@@ -179,9 +179,10 @@ void TimeSpectrum(uint3 id : SV_DispatchThreadID)
 {
     float4 wave = _WaveData[id];
     float phase = wave.w * _SimTime;
+    // h(k,t) = h0(k) e^{-iwt} + conj(h0(-k)) e^{+iwt}: with the e^{+ikx} inverse FFT the waves travel along +k (downwind)
     float2 e = float2(cos(phase), sin(phase));
     float4 h0 = _H0[id];
-    float2 h = CMul(h0.xy, e) + CMul(h0.zw, float2(e.x, -e.y));
+    float2 h = CMul(h0.xy, float2(e.x, -e.y)) + CMul(h0.zw, e);
     float2 ih = float2(-h.y, h.x);
 
     float2 dx = ih * wave.x * wave.y;

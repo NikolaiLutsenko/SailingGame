@@ -207,6 +207,9 @@ Shader "SailingGame/Ocean"
                 float contact = saturate(1.0 - contactThickness / max(_ContactFoamWidth, 0.01));
                 contact *= contact * saturate(n * 1.5 + 0.1) * _ContactFoamStrength * step(sceneEyeFlat, 5000.0);
                 foam = max(foam, contact);
+                // Foam churned up by the ship's own waves (bow wave, wake)
+                float wakeFoam = OceanWakeSample(i.baseXZ).z;
+                foam = max(foam, saturate(wakeFoam * (0.2 + 1.6 * n) - 0.2) * 0.9);
                 half3 foamLit = _FoamColor.rgb * (ambient + lightColor * (NdotL * 0.7 + 0.3) * lerp(0.5, 1.0, shadow));
                 color = lerp(color, foamLit, foam);
 

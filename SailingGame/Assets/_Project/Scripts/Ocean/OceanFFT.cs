@@ -57,6 +57,7 @@ namespace SailingGame.Ocean
         public static OceanFFT Instance { get; private set; }
         public float OceanTime { get; private set; }
         public float SeaLevel => transform.position.y;
+        public RenderTexture DisplacementTexture => displacement;
         public Vector3 LengthScales => lengthScales;
 
         RenderTexture h0k, h0, waveData, fieldA, fieldB, displacement, derivatives;
@@ -75,6 +76,7 @@ namespace SailingGame.Ocean
         static readonly int DerivativesId = Shader.PropertyToID("_OceanDerivatives");
         static readonly int LengthScalesId = Shader.PropertyToID("_OceanLengthScales");
         static readonly int TimeId = Shader.PropertyToID("_OceanTime");
+        static readonly int WindDirId = Shader.PropertyToID("_OceanWindDir");
 
         void OnEnable()
         {
@@ -251,6 +253,8 @@ namespace SailingGame.Ocean
             Shader.SetGlobalTexture(DerivativesId, derivatives);
             Shader.SetGlobalVector(LengthScalesId, new Vector4(lengthScales.x, lengthScales.y, lengthScales.z, 1f));
             Shader.SetGlobalFloat(TimeId, time);
+            float windRad = windDirection * Mathf.Deg2Rad;
+            Shader.SetGlobalVector(WindDirId, new Vector4(Mathf.Sin(windRad), Mathf.Cos(windRad), 0f, 0f));
 
             RequestReadback();
         }
@@ -305,6 +309,41 @@ namespace SailingGame.Ocean
                 sum += SampleCascade(c, xz.x / l, xz.y / l);
             }
             return sum;
+        }
+
+        /// <summary>Displacement with the short-wave cascades (1, 2) scaled, matching the hull shelter in the shader.</summary>
+        /// <remarks>
+        /// The smallest cascade (ripples) is left out: the ocean mesh is too coarse to show it as height,
+        /// it only appears in the shading.
+        /// </remarks>
+        public Vector3 GetDisplacementSheltered(Vector2 xz, float shortWaveScale)
+        {
+            if (!cpuValid) return Vector3.zero;
+            Vector3 sum = SampleCascade(0, xz.x / lengthScales.x, xz.y / lengthScales.x);
+            Vector3 shortWaves = SampleCascade(1, xz.x / lengthScales.y, xz.y / lengthScales.y);
+            return sum + shortWaves * shortWaveScale;
+        }
+
+        /// <summary>
+        /// Height of the visible water surface (with hull shelter applied) and the displacement of the surface point there.
+        /// </summary>
+        public float GetVisibleWaterHeight(Vector3 worldPos, float shortWaveScale, out Vector3 displacement)
+        {
+            var target = new Vector2(worldPos.x, worldPos.z);
+            Vector2 p = target;
+            for (int i = 0; i < 3; i++)
+            {
+                Vector3 d = GetDisplacementSheltered(p, shortWaveScale);
+                p = target - new Vector2(d.x, d.z);
+            }
+            displacement = GetDisplacementSheltered(p, shortWaveScale);
+            return SeaLevel + displacement.y;
+        }
+
+        /// <summary>Direction the waves travel toward (world, horizontal, unit).</summary>
+        public Vector3 WindVector
+        {
+            get { float r = windDirection * Mathf.Deg2Rad; return new Vector3(Mathf.Sin(r), 0f, Mathf.Cos(r)); }
         }
 
         /// <summary>World-space height of the water surface at the given world position (about 1-2 frames late).</summary>

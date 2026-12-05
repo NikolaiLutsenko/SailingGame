@@ -22,12 +22,12 @@ namespace SailingGame.Ship
 
         [Header("Behaviour")]
         [Tooltip("0 = bouncy, 1 = critically damped")]
-        [Range(0f, 1f)] public float damping = 0.6f;
+        [Range(0f, 1f)] public float damping = 0.35f;
         [Tooltip("Horizontal water resistance (keeps the ship from drifting)")]
         public float horizontalDrag = 0.4f;
-        public float angularDrag = 1.2f;
-        [Tooltip("Ignore the smallest wave cascade: a 40 m hull does not react to 1 m ripples")]
-        public bool ignoreSmallWaves = true;
+        public float angularDrag = 0.5f;
+        [Tooltip("How many wave cascades the hull feels. 1 = only long waves (> ~15 m): a 40 m hull rides over short chop")]
+        [Range(1, 3)] public int cascadesFelt = 1;
         [Tooltip("Centre of mass height relative to the waterline (negative = below)")]
         public float centerOfMassBelowWaterline = 1.8f;
 
@@ -121,7 +121,7 @@ namespace SailingGame.Ship
             foreach (Vector3 lp in localPoints)
             {
                 Vector3 wp = transform.TransformPoint(lp);
-                float water = ocean.GetWaterHeight(wp, ignoreSmallWaves ? 2 : OceanFFT.Cascades);
+                float water = ocean.GetWaterHeight(wp, cascadesFelt);
                 float depth = Mathf.Clamp(water - wp.y, 0f, maxDepth);
                 if (depth <= 0f) continue;
 

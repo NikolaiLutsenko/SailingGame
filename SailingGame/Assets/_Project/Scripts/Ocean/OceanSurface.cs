@@ -14,10 +14,10 @@ namespace SailingGame.Ocean
     public class OceanSurface : MonoBehaviour
     {
         [Tooltip("Vertices per ring. Also defines how fast rings grow (keeps cells roughly square)")]
-        [Range(32, 1024)] public int segments = 384;
+        [Range(32, 2048)] public int segments = 768;
         [Tooltip("Radius of the evenly spaced central disc, meters")]
         [Min(1f)] public float innerRadius = 8f;
-        [Range(1, 64)] public int innerRings = 8;
+        [Range(1, 128)] public int innerRings = 32;
         [Tooltip("Ocean extends to this distance, meters")]
         [Min(10f)] public float outerRadius = 6000f;
 
@@ -120,6 +120,8 @@ namespace SailingGame.Ocean
             mesh.bounds = new Bounds(Vector3.zero, new Vector3(outerRadius * 2f, 200f, outerRadius * 2f));
 
             GetComponent<MeshFilter>().sharedMesh = mesh;
+            // Lets the shader pick the displacement mip that the mesh can actually show
+            Shader.SetGlobalFloat("_OceanVertexCellFactor", 2f * Mathf.PI / segments);
         }
     }
 }

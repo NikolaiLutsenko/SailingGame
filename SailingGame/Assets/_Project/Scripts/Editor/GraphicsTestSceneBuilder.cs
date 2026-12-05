@@ -25,12 +25,18 @@ namespace SailingGame.EditorTools
         const string PostProfilePath = "Assets/_Project/Settings/GraphicsTestPost.asset";
         const string ShipPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf";
         const string OceanComputePath = "Assets/_Project/Shaders/OceanFFT.compute";
+        const string WakeComputePath = "Assets/_Project/Shaders/ShipWake.compute";
+        const string DropletMaterialPath = "Assets/_Project/Materials/SprayDroplets.mat";
+        const string MistMaterialPath = "Assets/_Project/Materials/SprayMist.mat";
         // Measured from the frigate mesh: main deck ~4.4 m above the keel; real draft ~3.1 m
         const float ShipDraft = 3.1f;
         const float ShipFreeboardToDeck = 1.3f;
 
-        // Camera looks roughly toward the sun (backlit waves glow), offset by this many degrees.
-        const float CameraAzimuthOffsetFromSun = 35f;
+        const float WindSpeed = 7f;
+        // Waves come from this many degrees off the bow
+        const float WaveAngleFromBow = 60f;
+        // Camera looks this many degrees off the wave direction (sees the windward side at an angle)
+        const float CameraAngleFromWind = -30f;
 
         [MenuItem("SailingGame/Create Graphics Test Scene")]
         public static void Create()
@@ -100,13 +106,14 @@ namespace SailingGame.EditorTools
             if (fft.compute == null) Debug.LogError($"Ocean compute shader not found at {OceanComputePath}");
             // Waves travel roughly away from the sun -> camera sees their backlit faces
             Vector3 sunFlat = new Vector3(sky.sunDirection.x, 0f, sky.sunDirection.z).normalized;
-            fft.windDirection = Mathf.Repeat(Mathf.Atan2(-sunFlat.x, -sunFlat.z) * Mathf.Rad2Deg + 20f, 360f);
+            fft.windSpeed = WindSpeed; // fresh breeze: ~1 m waves, right for a low-freeboard rowing frigate
             ocean.AddComponent<OceanSurface>();
             var oceanRenderer = ocean.GetComponent<MeshRenderer>();
             oceanRenderer.sharedMaterial = oceanMat;
             oceanRenderer.shadowCastingMode = ShadowCastingMode.Off;
 
             // --- Ship ---
+            Vector3 bowDir = Vector3.forward;
             Bounds shipBounds = new Bounds(new Vector3(0f, 8f, 0f), new Vector3(20f, 40f, 55f));
             var shipAsset = AssetDatabase.LoadAssetAtPath<GameObject>(ShipPath);
             if (shipAsset != null)
@@ -119,10 +126,37 @@ namespace SailingGame.EditorTools
                 model.transform.SetParent(ship.transform, false);
                 var hull = ship.AddComponent<ShipHull>();
                 MeasureHull(ship, hull);
+                bowDir = FindBowDirection(ship, hull);
+                hull.bowSign = ship.transform.InverseTransformDirection(bowDir).z >= 0f ? 1f : -1f;
+                // Waves come from ~60 degrees off the bow and hit the hull side at an angle
+                Vector3 waveTravel = -(Quaternion.Euler(0f, WaveAngleFromBow, 0f) * bowDir);
+                fft.windDirection = Mathf.Repeat(Mathf.Atan2(waveTravel.x, waveTravel.z) * Mathf.Rad2Deg, 360f);
                 // Start exactly at the design waterline; buoyancy takes over in Play
                 ship.transform.position = new Vector3(0f, -hull.waterlineY, 0f);
                 ship.AddComponent<Rigidbody>();
                 ship.AddComponent<ShipBuoyancy>();
+                var wake = ship.AddComponent<ShipWake>();
+                wake.compute = AssetDatabase.LoadAssetAtPath<ComputeShader>(WakeComputePath);
+                ship.AddComponent<ShipTestPropulsion>();
+                var splashes = ship.AddComponent<ShipSplashes>();
+                var sprayShader = Shader.Find("SailingGame/Spray");
+                AssetDatabase.DeleteAsset("Assets/_Project/Materials/Spray.mat"); // old single material
+                AssetDatabase.DeleteAsset(DropletMaterialPath);
+                AssetDatabase.DeleteAsset(MistMaterialPath);
+                var dropletMat = new Material(sprayShader);
+                dropletMat.SetFloat("_EdgeSharpness", 1f);
+                dropletMat.SetFloat("_Breakup", 0f);
+                dropletMat.SetFloat("_Softness", 0.15f);
+                dropletMat.SetFloat("_ForwardScatter", 2f);
+                AssetDatabase.CreateAsset(dropletMat, DropletMaterialPath);
+                var mistMat = new Material(sprayShader);
+                mistMat.SetFloat("_EdgeSharpness", 0f);
+                mistMat.SetFloat("_Breakup", 0.7f);
+                mistMat.SetFloat("_Softness", 1.2f);
+                mistMat.SetFloat("_ForwardScatter", 2.5f);
+                AssetDatabase.CreateAsset(mistMat, MistMaterialPath);
+                splashes.dropletMaterial = dropletMat;
+                splashes.mistMaterial = mistMat;
                 var renderers = ship.GetComponentsInChildren<Renderer>();
                 if (renderers.Length > 0)
                 {
@@ -149,7 +183,8 @@ namespace SailingGame.EditorTools
             camData.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
             camData.antialiasingQuality = AntialiasingQuality.High;
 
-            Vector3 lookDir = Quaternion.Euler(0f, CameraAzimuthOffsetFromSun, 0f) * sunFlat;
+            // Camera on the windward side, looking roughly downwind: waves approach and hit the near side
+            Vector3 lookDir = Quaternion.Euler(0f, CameraAngleFromWind, 0f) * fft.WindVector;
             var orbit = camGo.AddComponent<OrbitCamera>();
             orbit.target = GameObject.Find("AleksandrFrigate")?.transform;
             orbit.targetOffset = new Vector3(0f, 6f, 0f);
@@ -250,6 +285,22 @@ namespace SailingGame.EditorTools
             hull.halfWidths = widths;
             Debug.Log($"Hull measured: keel {keel:F2}, waterline {waterline:F2}, deck {hull.deckY:F2}, " +
                       $"length {zMax - zMin:F1} m ({zMin:F1}..{zMax:F1}), beam {(xMax - xMin):F1} m");
+        }
+
+        /// <summary>Bow = the end with the figurehead (falls back to +Z).</summary>
+        static Vector3 FindBowDirection(GameObject ship, ShipHull hull)
+        {
+            foreach (var r in ship.GetComponentsInChildren<Renderer>())
+            {
+                foreach (var m in r.sharedMaterials)
+                {
+                    if (m == null || !m.name.Contains("FigureHead")) continue;
+                    float z = ship.transform.InverseTransformPoint(r.bounds.center).z;
+                    float mid = (hull.zMin + hull.zMax) * 0.5f;
+                    return ship.transform.TransformDirection(z < mid ? Vector3.back : Vector3.forward);
+                }
+            }
+            return ship.transform.forward;
         }
 
         // ------------------------------------------------------------------ URP asset

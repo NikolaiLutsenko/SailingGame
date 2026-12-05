@@ -1,0 +1,209 @@
+// Dynamic waves around the ship (Tessendorf "eWave"): the surface height h and velocity potential phi
+// are evolved exactly in the frequency domain (deep-water dispersion w = sqrt(g|k|) for every wavelength),
+// while the hull acts in the spatial domain as a source (displaced water) and an obstacle (reflection).
+// The grid follows the ship.
+
+#pragma kernel HullDepth
+#pragma kernel FftRows
+#pragma kernel FftCols
+#pragma kernel Propagate
+#pragma kernel Apply
+#pragma kernel Probe
+
+#define N 512
+#define LOG_N 9
+#define PI 3.14159265
+
+int _Res;
+float _CellSize;
+float2 _Origin;          // world xz of the corner of cell (0,0)
+int2 _Shift;             // cells the grid moved since the previous step
+float _Dt;
+float _Damping;
+float _Gravity;
+float _SourceScale;
+float _FoamDecay;
+float _FoamGain;
+float _RingWidth;
+float _HullValid;
+float _SpongeCells;
+float _FftSign;
+
+RWTexture2D<float2> _Field;       // complex field for the FFT (in place)
+Texture2D<float2> _FieldIn;
+RWTexture2D<float2> _FieldOut;
+
+Texture2D<float4> _StateIn;       // h, previous h, foam, -   (what the ocean shader reads)
+RWTexture2D<float4> _StateOut;
+Texture2D<float> _HullPrev;
+RWTexture2D<float> _HullOut;
+RWTexture2D<float2> _HullDelta;   // displaced depth change this step, obstruction (0 = inside hull)
+Texture2D<float2> _HullDeltaIn;
+
+float4x4 _WorldToHull;
+float4 _HullA;           // zMin, zMax, keelY, waterlineY (hull local)
+float4 _HullB;           // centerX, max depth
+float4 _HullWidths[4];   // 16 half widths along the length (waterline)
+
+Texture2DArray<float4> _OceanDisp;
+SamplerState sampler_linear_repeat;
+float4 _OceanScales;     // cascade 0 size, -, sea level
+
+StructuredBuffer<float2> _ProbePos;
+RWStructuredBuffer<float2> _ProbeOut;
+int _ProbeCount;
+
+bool InGrid(int2 c) { return c.x >= 0 && c.y >= 0 && c.x < N && c.y < N; }
+
+float2 CMul(float2 a, float2 b) { return float2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
+
+float HalfWidth(float t)
+{
+    float f = saturate(t) * 15.0;
+    int i = min((int)f, 14);
+    int j = i + 1;
+    float a = _HullWidths[i >> 2][i & 3];
+    float b = _HullWidths[j >> 2][j & 3];
+    return lerp(a, b, f - i);
+}
+
+// ---------------------------------------------------------------- hull
+[numthreads(8, 8, 1)]
+void HullDepth(uint3 id : SV_DispatchThreadID)
+{
+    float2 xz = _Origin + (id.xy + 0.5) * _CellSize;
+
+    // Level of the long waves the hull rides on (the same ones the buoyancy feels)
+    float y = _OceanScales.z + _OceanDisp.SampleLevel(sampler_linear_repeat, float3(xz / _OceanScales.x, 0), 0).y;
+    float3 p = mul(_WorldToHull, float4(xz.x, y, xz.y, 1.0)).xyz;
+
+    float t = (p.z - _HullA.x) / max(_HullA.y - _HullA.x, 0.01);
+    float hw = max(HalfWidth(t), 0.05);
+    float ax = abs(p.x - _HullB.x);
+    float edge = max(ax - hw, max(_HullA.x - p.z, p.z - _HullA.y)); // > 0 outside the hull
+
+    // Hull bottom rises toward the sides and toward bow and stern
+    float side = saturate(ax / hw);
+    float endRise = saturate(1.0 - min(t, 1.0 - t) * 6.0);
+    float bottom = lerp(_HullA.z, _HullA.w, saturate(side * side * side + endRise * endRise));
+    float d = clamp(p.y - bottom, 0.0, _HullB.y);
+    // The displaced water shows up in a band just outside the hull
+    d *= 1.0 - smoothstep(0.0, _RingWidth, edge);
+
+    int2 src = int2(id.xy) + _Shift;
+    float prev = InGrid(src) ? _HullPrev[src] : d;
+    _HullOut[id.xy] = d;
+    float delta = _HullValid > 0.5 ? clamp(d - prev, -0.2, 0.2) : 0.0;
+    float obstruction = smoothstep(-0.6, 0.0, edge);
+    _HullDelta[id.xy] = float2(delta, obstruction);
+}
+
+// ---------------------------------------------------------------- FFT 512 (radix-2, groupshared)
+groupshared float2 sA[N];
+groupshared float2 sB[N];
+
+float2 Fft1D(uint i, float2 v)
+{
+    sA[reversebits(i) >> (32 - LOG_N)] = v;
+    bool inB = false;
+    for (uint s = 0; s < LOG_N; s++)
+    {
+        GroupMemoryBarrierWithGroupSync();
+        uint hs = 1u << s;
+        uint j = i & (2u * hs - 1u);
+        uint start = i - j;
+        uint k = j & (hs - 1u);
+        float2 e = inB ? sB[start + k] : sA[start + k];
+        float2 o = inB ? sB[start + k + hs] : sA[start + k + hs];
+        float ang = _FftSign * PI * k / hs;
+        float2 tw = CMul(float2(cos(ang), sin(ang)), o);
+        float2 r = j < hs ? e + tw : e - tw;
+        if (inB) sA[i] = r; else sB[i] = r;
+        inB = !inB;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    return inB ? sB[i] : sA[i];
+}
+
+[numthreads(N, 1, 1)]
+void FftRows(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
+{
+    uint2 p = uint2(gi, gid.y);
+    _Field[p] = Fft1D(gi, _Field[p]);
+}
+
+[numthreads(N, 1, 1)]
+void FftCols(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
+{
+    uint2 p = uint2(gid.x, gi);
+    _Field[p] = Fft1D(gi, _Field[p]);
+}
+
+// ---------------------------------------------------------------- exact propagation per wave number
+// Field = FFT(h + i*phi). Separate H and PHI using the symmetry of real fields, rotate each mode by w*dt.
+[numthreads(8, 8, 1)]
+void Propagate(uint3 id : SV_DispatchThreadID)
+{
+    uint2 m = (N - id.xy) & (N - 1);
+    float2 z = _FieldIn[id.xy];
+    float2 zm = _FieldIn[m];
+    float2 zmc = float2(zm.x, -zm.y);
+    float2 H = 0.5 * (z + zmc);
+    float2 dd = z - zmc;
+    float2 P = 0.5 * float2(dd.y, -dd.x); // (z - conj(z(-k))) / 2i
+
+    int2 n = int2(id.xy);
+    n = n >= N / 2 ? n - N : n;
+    float2 kv = n * (2.0 * PI / (N * _CellSize));
+    float kl = length(kv);
+    float w = sqrt(_Gravity * kl);
+    float c = cos(w * _Dt), s = sin(w * _Dt);
+    float b = kl > 0 ? kl / w * s : 0.0;               // dh/dt = |k| phi
+    float cc = kl > 0 ? -_Gravity / w * s : -_Gravity * _Dt; // dphi/dt = -g h
+    float2 H2 = c * H + b * P;
+    float2 P2 = cc * H + c * P;
+
+    // Damping; the flat (k = 0) level drains away; very short waves near the grid limit fade faster
+    float nyq = kl * _CellSize / PI;
+    float damp = exp(-_Damping * _Dt - 3.0 * _Dt * nyq * nyq * nyq * nyq);
+    if (kl == 0) damp *= 0.97;
+    damp /= (float)(N * N); // normalisation of the inverse FFT
+
+    _FieldOut[id.xy] = damp * (H2 + float2(-P2.y, P2.x));
+}
+
+// ---------------------------------------------------------------- hull source, obstacle, foam
+[numthreads(8, 8, 1)]
+void Apply(uint3 id : SV_DispatchThreadID)
+{
+    int2 c = int2(id.xy);
+    int2 s0 = c + _Shift;
+    float2 f = InGrid(s0) ? _FieldIn[s0] : 0;
+    float4 prev = InGrid(s0) ? _StateIn[s0] : 0;
+    float2 hull = _HullDeltaIn[c];
+
+    f.x += hull.x * _SourceScale;
+
+    float edgeCells = min(min(c.x, c.y), min(N - 1 - c.x, N - 1 - c.y));
+    float sponge = lerp(0.95, 1.0, saturate(edgeCells / _SpongeCells));
+    f *= hull.y * sponge;
+    f.x = clamp(f.x, -2.5, 2.5);
+
+    float rise = (f.x - prev.x) / _Dt;
+    // Foam only where the water is churned violently: the hull ramming into it, or water shooting up fast
+    float push = hull.x * _SourceScale / _Dt; // m/s of displaced water this step
+    float foam = prev.z * exp(-_Dt * _FoamDecay)
+               + _FoamGain * _Dt * (max(0.0, push - 0.35) * 0.6 + max(0.0, rise - 1.0) * 0.4);
+    _FieldOut[c] = f;
+    _StateOut[c] = float4(f.x, prev.x, saturate(foam) * sponge, 0);
+}
+
+[numthreads(64, 1, 1)]
+void Probe(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= _ProbeCount) return;
+    float2 g = (_ProbePos[id.x] - _Origin) / _CellSize - 0.5;
+    int2 c = int2(round(g));
+    float4 s = InGrid(c) ? _StateIn[c] : 0;
+    _ProbeOut[id.x] = float2(s.x, (s.x - s.y) / _Dt);
+}
