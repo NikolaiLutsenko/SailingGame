@@ -1,0 +1,323 @@
+using Unity.Collections;
+using UnityEngine;
+using UnityEngine.Rendering;
+#if UNITY_EDITOR
+using UnityEditor;
+#endif
+
+namespace SailingGame.Ocean
+{
+    /// <summary>
+    /// FFT ocean simulation (Tessendorf) on the GPU.
+    /// Produces displacement / derivative / turbulence textures for 3 cascades that the ocean shader samples,
+    /// and reads the displacement back to the CPU so gameplay can ask for the water height.
+    /// </summary>
+    [ExecuteAlways]
+    [DefaultExecutionOrder(-100)]
+    public class OceanFFT : MonoBehaviour
+    {
+        public const int Size = 256;
+        public const int Cascades = 3;
+        const float Gravity = 9.81f;
+
+        public ComputeShader compute;
+
+        [Header("Wind")]
+        [Tooltip("Direction the waves travel toward, degrees (0 = +Z, 90 = +X)")]
+        [Range(0f, 360f)] public float windDirection = 30f;
+        [Tooltip("Wind speed, m/s. ~5 calm, ~10 fresh breeze, ~20 storm")]
+        [Range(0.5f, 30f)] public float windSpeed = 10f;
+        [Tooltip("Distance over which the wind has been blowing, m. Bigger = longer, more developed waves")]
+        [Min(1000f)] public float fetch = 150000f;
+        [Tooltip("0 = waves from all directions, 1 = aligned with the wind")]
+        [Range(0f, 1f)] public float spreadBlend = 0.85f;
+        [Tooltip("Narrows the spread of long waves (swell)")]
+        [Range(0f, 1f)] public float swell = 0.5f;
+
+        [Header("Shape")]
+        [Tooltip("Overall wave height multiplier")]
+        [Range(0f, 3f)] public float heightScale = 1f;
+        [Tooltip("Horizontal displacement. Higher = sharper crests")]
+        [Range(0f, 2f)] public float choppiness = 1.1f;
+        [Tooltip("Suppresses very short waves")]
+        [Range(0f, 0.2f)] public float shortWavesFade = 0.02f;
+        [Range(1f, 7f)] public float peakEnhancement = 3.3f;
+        [Min(1f)] public float depth = 500f;
+        [Tooltip("Tile size of each cascade, meters (large, medium, small)")]
+        public Vector3 lengthScales = new Vector3(500f, 85f, 12f);
+        public int seed = 1;
+
+        [Header("Foam")]
+        [Tooltip("How fast foam disappears. Lower = longer foam trails")]
+        [Range(0.05f, 3f)] public float foamDecay = 0.5f;
+
+        [Header("Editor")]
+        public bool animateInEditMode = true;
+
+        public static OceanFFT Instance { get; private set; }
+        public float OceanTime { get; private set; }
+        public float SeaLevel => transform.position.y;
+        public Vector3 LengthScales => lengthScales;
+
+        RenderTexture h0k, h0, waveData, fieldA, fieldB, displacement, derivatives;
+        int kInit, kConj, kTime, kFftH, kFftV, kAssemble;
+        bool spectrumDirty = true;
+        bool firstFrame = true;
+        float lastSimTime = -1f;
+
+        // CPU copy of the displacement (raw half RGBA per texel, per cascade) for height queries.
+        // Decoded lazily on sample: only a few points per frame are ever queried.
+        readonly ushort[][] cpuDisp = new ushort[Cascades][];
+        bool cpuValid;
+        bool readbackPending;
+
+        static readonly int DisplacementId = Shader.PropertyToID("_OceanDisplacement");
+        static readonly int DerivativesId = Shader.PropertyToID("_OceanDerivatives");
+        static readonly int LengthScalesId = Shader.PropertyToID("_OceanLengthScales");
+        static readonly int TimeId = Shader.PropertyToID("_OceanTime");
+
+        void OnEnable()
+        {
+            Instance = this;
+            spectrumDirty = true;
+            firstFrame = true;
+            CreateResources();
+#if UNITY_EDITOR
+            EditorApplication.update += EditorTick;
+#endif
+        }
+
+        void OnDisable()
+        {
+#if UNITY_EDITOR
+            EditorApplication.update -= EditorTick;
+#endif
+            if (Instance == this) Instance = null;
+            ReleaseResources();
+            cpuValid = false;
+        }
+
+        void OnValidate() => spectrumDirty = true;
+
+        void Update()
+        {
+            if (Application.isPlaying) Simulate(Time.time, Time.deltaTime);
+        }
+
+#if UNITY_EDITOR
+        void EditorTick()
+        {
+            if (Application.isPlaying || !animateInEditMode || this == null) return;
+            float t = (float)(EditorApplication.timeSinceStartup % 3600.0);
+            if (lastSimTime >= 0f && t - lastSimTime < 1f / 60f && t >= lastSimTime) return; // edit mode: cap at 60 Hz
+            float dt = lastSimTime < 0f ? 0.016f : Mathf.Clamp(t - lastSimTime, 0f, 0.1f);
+            Simulate(t, dt);
+            SceneView.RepaintAll();
+        }
+#endif
+
+        // ------------------------------------------------------------------ resources
+
+        RenderTexture CreateArray(RenderTextureFormat format, bool mips)
+        {
+            var rt = new RenderTexture(Size, Size, 0, format, RenderTextureReadWrite.Linear)
+            {
+                dimension = TextureDimension.Tex2DArray,
+                volumeDepth = Cascades,
+                enableRandomWrite = true,
+                useMipMap = mips,
+                autoGenerateMips = false,
+                wrapMode = TextureWrapMode.Repeat,
+                filterMode = mips ? FilterMode.Trilinear : FilterMode.Point,
+                anisoLevel = mips ? 8 : 0,
+                hideFlags = HideFlags.DontSave,
+            };
+            rt.Create();
+            return rt;
+        }
+
+        void CreateResources()
+        {
+            if (compute == null || !SystemInfo.supportsComputeShaders) return;
+            h0k = CreateArray(RenderTextureFormat.RGFloat, false);
+            h0 = CreateArray(RenderTextureFormat.ARGBFloat, false);
+            waveData = CreateArray(RenderTextureFormat.ARGBFloat, false);
+            fieldA = CreateArray(RenderTextureFormat.ARGBFloat, false);
+            fieldB = CreateArray(RenderTextureFormat.ARGBFloat, false);
+            displacement = CreateArray(RenderTextureFormat.ARGBHalf, true);
+            derivatives = CreateArray(RenderTextureFormat.ARGBHalf, true);
+
+            kInit = compute.FindKernel("InitSpectrum");
+            kConj = compute.FindKernel("ConjugateSpectrum");
+            kTime = compute.FindKernel("TimeSpectrum");
+            kFftH = compute.FindKernel("FFTHorizontal");
+            kFftV = compute.FindKernel("FFTVertical");
+            kAssemble = compute.FindKernel("Assemble");
+        }
+
+        void ReleaseResources()
+        {
+            void Release(ref RenderTexture rt)
+            {
+                if (rt == null) return;
+                rt.Release();
+                DestroyImmediate(rt);
+                rt = null;
+            }
+            Release(ref h0k); Release(ref h0); Release(ref waveData);
+            Release(ref fieldA); Release(ref fieldB);
+            Release(ref displacement); Release(ref derivatives);
+        }
+
+        // ------------------------------------------------------------------ simulation
+
+        void InitSpectrum()
+        {
+            spectrumDirty = false;
+            float ws = Mathf.Max(windSpeed, 0.1f);
+            float alpha = 0.076f * Mathf.Pow(Gravity * fetch / ws / ws, -0.22f);
+            float peakOmega = 22f * Mathf.Pow(ws * fetch / Gravity / Gravity, -0.33f);
+
+            // UI angle: 0 = +Z, 90 = +X. Spectrum angle: atan2(kz, kx).
+            float windAngle = (90f - windDirection) * Mathf.Deg2Rad;
+
+            float b1 = 2f * Mathf.PI / lengthScales.y * 6f;
+            float b2 = 2f * Mathf.PI / lengthScales.z * 6f;
+
+            compute.SetVector("_LengthScales", new Vector4(lengthScales.x, lengthScales.y, lengthScales.z, 1f));
+            compute.SetVector("_CutoffsLow", new Vector4(0.0001f, b1, b2, 0f));
+            compute.SetVector("_CutoffsHigh", new Vector4(b1, b2, 9999f, 0f));
+            compute.SetInt("_Seed", seed);
+            compute.SetFloat("_Scale", heightScale);
+            compute.SetFloat("_WindAngle", windAngle);
+            compute.SetFloat("_SpreadBlend", spreadBlend);
+            compute.SetFloat("_Swell", swell);
+            compute.SetFloat("_Alpha", alpha);
+            compute.SetFloat("_PeakOmega", peakOmega);
+            compute.SetFloat("_Gamma", peakEnhancement);
+            compute.SetFloat("_ShortWavesFade", shortWavesFade);
+            compute.SetFloat("_Depth", depth);
+
+            compute.SetTexture(kInit, "_H0K", h0k);
+            compute.SetTexture(kInit, "_WaveData", waveData);
+            compute.Dispatch(kInit, Size / 8, Size / 8, Cascades);
+
+            compute.SetTexture(kConj, "_H0K", h0k);
+            compute.SetTexture(kConj, "_H0", h0);
+            compute.Dispatch(kConj, Size / 8, Size / 8, Cascades);
+        }
+
+        void Simulate(float time, float deltaTime)
+        {
+            if (compute == null) return;
+            if (displacement == null) CreateResources();
+            if (displacement == null) return;
+            if (spectrumDirty) InitSpectrum();
+
+            OceanTime = time;
+            lastSimTime = time;
+
+            compute.SetFloat("_SimTime", time);
+            // On the first frame push turbulence straight to "calm" so the sea doesn't start fully foamed
+            compute.SetFloat("_DeltaTime", firstFrame ? 100f : deltaTime);
+            compute.SetFloat("_Lambda", choppiness);
+            compute.SetFloat("_FoamDecay", foamDecay);
+            firstFrame = false;
+
+            compute.SetTexture(kTime, "_H0", h0);
+            compute.SetTexture(kTime, "_WaveData", waveData);
+            compute.SetTexture(kTime, "_FieldA", fieldA);
+            compute.SetTexture(kTime, "_FieldB", fieldB);
+            compute.Dispatch(kTime, Size / 8, Size / 8, Cascades);
+
+            compute.SetTexture(kFftH, "_FieldA", fieldA);
+            compute.SetTexture(kFftH, "_FieldB", fieldB);
+            compute.Dispatch(kFftH, 1, Size, Cascades);
+
+            compute.SetTexture(kFftV, "_FieldA", fieldA);
+            compute.SetTexture(kFftV, "_FieldB", fieldB);
+            compute.Dispatch(kFftV, 1, Size, Cascades);
+
+            compute.SetTexture(kAssemble, "_FieldA", fieldA);
+            compute.SetTexture(kAssemble, "_FieldB", fieldB);
+            compute.SetTexture(kAssemble, "_Displacement", displacement);
+            compute.SetTexture(kAssemble, "_Derivatives", derivatives);
+            compute.Dispatch(kAssemble, Size / 8, Size / 8, Cascades);
+
+            displacement.GenerateMips();
+            derivatives.GenerateMips();
+
+            Shader.SetGlobalTexture(DisplacementId, displacement);
+            Shader.SetGlobalTexture(DerivativesId, derivatives);
+            Shader.SetGlobalVector(LengthScalesId, new Vector4(lengthScales.x, lengthScales.y, lengthScales.z, 1f));
+            Shader.SetGlobalFloat(TimeId, time);
+
+            RequestReadback();
+        }
+
+        // ------------------------------------------------------------------ CPU height queries
+
+        void RequestReadback()
+        {
+            if (readbackPending || !SystemInfo.supportsAsyncGPUReadback) return;
+            readbackPending = true;
+            AsyncGPUReadback.Request(displacement, 0, 0, Size, 0, Size, 0, Cascades, TextureFormat.RGBAHalf, OnReadback);
+        }
+
+        void OnReadback(AsyncGPUReadbackRequest req)
+        {
+            readbackPending = false;
+            if (req.hasError || this == null) return;
+            for (int c = 0; c < Cascades; c++)
+            {
+                NativeArray<ushort> data = req.GetData<ushort>(c);
+                if (cpuDisp[c] == null || cpuDisp[c].Length != data.Length) cpuDisp[c] = new ushort[data.Length];
+                data.CopyTo(cpuDisp[c]);
+            }
+            cpuValid = true;
+        }
+
+        Vector3 SampleCascade(int c, float u, float v)
+        {
+            ushort[] d = cpuDisp[c];
+            float fx = u * Size - 0.5f, fy = v * Size - 0.5f;
+            int x0 = Mathf.FloorToInt(fx), y0 = Mathf.FloorToInt(fy);
+            float tx = fx - x0, ty = fy - y0;
+            int Wrap(int i) => ((i % Size) + Size) % Size;
+            int ax = Wrap(x0), bx = Wrap(x0 + 1), ay = Wrap(y0), by = Wrap(y0 + 1);
+            Vector3 Get(int x, int y)
+            {
+                int i = (y * Size + x) * 4;
+                return new Vector3(Mathf.HalfToFloat(d[i]), Mathf.HalfToFloat(d[i + 1]), Mathf.HalfToFloat(d[i + 2]));
+            }
+            return Vector3.Lerp(Vector3.Lerp(Get(ax, ay), Get(bx, ay), tx),
+                                Vector3.Lerp(Get(ax, by), Get(bx, by), tx), ty);
+        }
+
+        /// <summary>Displacement of the undisplaced surface point at world (x, z).</summary>
+        public Vector3 GetDisplacement(Vector2 xz)
+        {
+            if (!cpuValid) return Vector3.zero;
+            Vector3 sum = Vector3.zero;
+            for (int c = 0; c < Cascades; c++)
+            {
+                float l = lengthScales[c];
+                sum += SampleCascade(c, xz.x / l, xz.y / l);
+            }
+            return sum;
+        }
+
+        /// <summary>World-space height of the water surface at the given world position (about 1-2 frames late).</summary>
+        public float GetWaterHeight(Vector3 worldPos)
+        {
+            var target = new Vector2(worldPos.x, worldPos.z);
+            Vector2 p = target;
+            for (int i = 0; i < 3; i++)
+            {
+                Vector3 d = GetDisplacement(p);
+                p = target - new Vector2(d.x, d.z);
+            }
+            return SeaLevel + GetDisplacement(p).y;
+        }
+    }
+}

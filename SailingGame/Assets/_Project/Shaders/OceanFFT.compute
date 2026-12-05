@@ -1,0 +1,277 @@
+// FFT ocean simulation (Tessendorf) with a JONSWAP spectrum and 3 cascades.
+// Pipeline per frame: TimeSpectrum -> FFTHorizontal -> FFTVertical -> Assemble.
+// InitSpectrum + ConjugateSpectrum run only when wind/spectrum parameters change.
+
+#pragma kernel InitSpectrum
+#pragma kernel ConjugateSpectrum
+#pragma kernel TimeSpectrum
+#pragma kernel FFTHorizontal
+#pragma kernel FFTVertical
+#pragma kernel Assemble
+
+#define SIZE 256
+#define LOG_SIZE 8
+#define PI 3.14159265359
+#define G 9.81
+
+RWTexture2DArray<float2> _H0K;          // h0(k)
+RWTexture2DArray<float4> _H0;           // xy = h0(k), zw = conj(h0(-k))
+RWTexture2DArray<float4> _WaveData;     // kx, 1/|k|, kz, omega
+RWTexture2DArray<float4> _FieldA;       // complex (Dx + iDz), complex (Dy + iDxz)
+RWTexture2DArray<float4> _FieldB;       // complex (Dyx + iDyz), complex (Dxx + iDzz)
+RWTexture2DArray<float4> _Displacement; // Dx, Dy, Dz, turbulence
+RWTexture2DArray<float4> _Derivatives;  // Dyx, Dyz, Dxx, Dzz
+
+float4 _LengthScales;
+float4 _CutoffsLow;
+float4 _CutoffsHigh;
+
+float _SimTime;
+float _DeltaTime;
+float _Lambda;
+float _FoamDecay;
+uint _Seed;
+
+// Spectrum parameters
+float _Scale;
+float _WindAngle;   // radians, direction waves travel toward (atan2(z, x) convention)
+float _SpreadBlend;
+float _Swell;
+float _Alpha;
+float _PeakOmega;
+float _Gamma;
+float _ShortWavesFade;
+float _Depth;
+
+// ---------------------------------------------------------------- random
+
+uint Pcg(uint v)
+{
+    uint state = v * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+float Rand01(inout uint s)
+{
+    s = Pcg(s);
+    return (s & 0x00FFFFFFu) / 16777216.0;
+}
+
+float2 Gaussian(uint3 id)
+{
+    uint s = Pcg(id.x + Pcg(id.y + Pcg(id.z + Pcg(_Seed))));
+    float u1 = max(Rand01(s), 1e-7);
+    float u2 = Rand01(s);
+    float r = sqrt(-2.0 * log(u1));
+    return float2(r * cos(2.0 * PI * u2), r * sin(2.0 * PI * u2));
+}
+
+// ---------------------------------------------------------------- spectrum
+
+float Frequency(float k)
+{
+    return sqrt(G * k * tanh(min(k * _Depth, 20.0)));
+}
+
+float FrequencyDerivative(float k)
+{
+    float th = tanh(min(k * _Depth, 20.0));
+    float ch = cosh(min(k * _Depth, 20.0));
+    return G * (_Depth * k / ch / ch + th) / Frequency(k) / 2.0;
+}
+
+float NormalisationFactor(float s)
+{
+    float s2 = s * s, s3 = s2 * s, s4 = s3 * s;
+    if (s < 5.0) return -0.000564 * s4 + 0.00776 * s3 - 0.044 * s2 + 0.192 * s + 0.163;
+    return -4.80e-08 * s4 + 1.07e-05 * s3 - 9.53e-04 * s2 + 5.90e-02 * s + 3.93e-01;
+}
+
+float Cosine2s(float theta, float s)
+{
+    return NormalisationFactor(s) * pow(abs(cos(0.5 * theta)), 2.0 * s);
+}
+
+float SpreadPower(float omega)
+{
+    if (omega > _PeakOmega) return 9.77 * pow(abs(omega / _PeakOmega), -2.5);
+    return 6.97 * pow(abs(omega / _PeakOmega), 5.0);
+}
+
+float DirectionSpectrum(float theta, float omega)
+{
+    float rel = theta - _WindAngle;
+    float s = SpreadPower(omega) + 16.0 * tanh(min(omega / _PeakOmega, 20.0)) * _Swell * _Swell;
+    float c = cos(rel);
+    return lerp(2.0 / PI * c * c, Cosine2s(rel, s), _SpreadBlend);
+}
+
+float TMACorrection(float omega)
+{
+    float omegaH = omega * sqrt(_Depth / G);
+    if (omegaH <= 1.0) return 0.5 * omegaH * omegaH;
+    if (omegaH < 2.0) return 1.0 - 0.5 * (2.0 - omegaH) * (2.0 - omegaH);
+    return 1.0;
+}
+
+float JONSWAP(float omega)
+{
+    float sigma = omega <= _PeakOmega ? 0.07 : 0.09;
+    float d = omega - _PeakOmega;
+    float r = exp(-d * d / (2.0 * sigma * sigma * _PeakOmega * _PeakOmega));
+    float inv = 1.0 / omega;
+    float peakOverOmega = _PeakOmega / omega;
+    return _Scale * TMACorrection(omega) * _Alpha * G * G
+        * inv * inv * inv * inv * inv
+        * exp(-1.25 * peakOverOmega * peakOverOmega * peakOverOmega * peakOverOmega)
+        * pow(abs(_Gamma), r);
+}
+
+float ShortWavesFade(float kLength)
+{
+    return exp(-_ShortWavesFade * _ShortWavesFade * kLength * kLength);
+}
+
+[numthreads(8, 8, 1)]
+void InitSpectrum(uint3 id : SV_DispatchThreadID)
+{
+    float lengthScale = _LengthScales[id.z];
+    float deltaK = 2.0 * PI / lengthScale;
+    int nx = (int)id.x - SIZE / 2;
+    int nz = (int)id.y - SIZE / 2;
+    float2 k = float2(nx, nz) * deltaK;
+    float kLength = length(k);
+
+    if (kLength <= _CutoffsHigh[id.z] && kLength >= _CutoffsLow[id.z])
+    {
+        float kAngle = atan2(k.y, k.x);
+        float omega = Frequency(kLength);
+        _WaveData[id] = float4(k.x, 1.0 / kLength, k.y, omega);
+        float dOmegadk = FrequencyDerivative(kLength);
+        float spectrum = JONSWAP(omega) * DirectionSpectrum(kAngle, omega) * ShortWavesFade(kLength);
+        _H0K[id] = Gaussian(id) * sqrt(2.0 * spectrum * abs(dOmegadk) / kLength * deltaK * deltaK);
+    }
+    else
+    {
+        _H0K[id] = 0;
+        _WaveData[id] = float4(k.x, 1.0, k.y, 0.0);
+    }
+}
+
+[numthreads(8, 8, 1)]
+void ConjugateSpectrum(uint3 id : SV_DispatchThreadID)
+{
+    float2 h0K = _H0K[id];
+    float2 h0MinusK = _H0K[uint3((SIZE - id.x) % SIZE, (SIZE - id.y) % SIZE, id.z)];
+    _H0[id] = float4(h0K.x, h0K.y, h0MinusK.x, -h0MinusK.y);
+}
+
+// ---------------------------------------------------------------- time evolution
+
+float2 CMul(float2 a, float2 b)
+{
+    return float2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
+}
+
+[numthreads(8, 8, 1)]
+void TimeSpectrum(uint3 id : SV_DispatchThreadID)
+{
+    float4 wave = _WaveData[id];
+    float phase = wave.w * _SimTime;
+    float2 e = float2(cos(phase), sin(phase));
+    float4 h0 = _H0[id];
+    float2 h = CMul(h0.xy, e) + CMul(h0.zw, float2(e.x, -e.y));
+    float2 ih = float2(-h.y, h.x);
+
+    float2 dx = ih * wave.x * wave.y;
+    float2 dy = h;
+    float2 dz = ih * wave.z * wave.y;
+
+    float2 dxdx = -h * wave.x * wave.x * wave.y;
+    float2 dydx = ih * wave.x;
+    float2 dzdx = -h * wave.x * wave.z * wave.y;
+
+    float2 dydz = ih * wave.z;
+    float2 dzdz = -h * wave.z * wave.z * wave.y;
+
+    // Pack two real-valued results into one complex FFT: A + iB
+    _FieldA[id] = float4(dx.x - dz.y, dx.y + dz.x, dy.x - dzdx.y, dy.y + dzdx.x);
+    _FieldB[id] = float4(dydx.x - dydz.y, dydx.y + dydz.x, dxdx.x - dzdz.y, dxdx.y + dzdz.x);
+}
+
+// ---------------------------------------------------------------- inverse FFT (radix-2, groupshared)
+
+groupshared float4 sA[2][SIZE];
+groupshared float4 sB[2][SIZE];
+
+float4 CMul2(float4 a, float2 w)
+{
+    return float4(a.x * w.x - a.y * w.y, a.x * w.y + a.y * w.x,
+                  a.z * w.x - a.w * w.y, a.z * w.y + a.w * w.x);
+}
+
+void InverseFFT(uint i, uint3 coord)
+{
+    uint r = reversebits(i) >> (32 - LOG_SIZE);
+    sA[0][r] = _FieldA[coord];
+    sB[0][r] = _FieldB[coord];
+    GroupMemoryBarrierWithGroupSync();
+
+    uint src = 0;
+    [unroll]
+    for (uint s = 1; s <= LOG_SIZE; s++)
+    {
+        uint m = 1u << s;
+        uint halfM = m >> 1;
+        uint pos = i & (m - 1);
+        uint even = (i - pos) + (pos & (halfM - 1));
+        uint odd = even + halfM;
+        float angle = 2.0 * PI * pos / m;
+        float2 w = float2(cos(angle), sin(angle));
+        sA[1 - src][i] = sA[src][even] + CMul2(sA[src][odd], w);
+        sB[1 - src][i] = sB[src][even] + CMul2(sB[src][odd], w);
+        GroupMemoryBarrierWithGroupSync();
+        src = 1 - src;
+    }
+
+    _FieldA[coord] = sA[src][i];
+    _FieldB[coord] = sB[src][i];
+}
+
+[numthreads(SIZE, 1, 1)]
+void FFTHorizontal(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
+{
+    InverseFFT(threadId.x, uint3(threadId.x, groupId.y, groupId.z));
+}
+
+[numthreads(SIZE, 1, 1)]
+void FFTVertical(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
+{
+    InverseFFT(threadId.x, uint3(groupId.y, threadId.x, groupId.z));
+}
+
+// ---------------------------------------------------------------- assemble
+
+[numthreads(8, 8, 1)]
+void Assemble(uint3 id : SV_DispatchThreadID)
+{
+    float flip = ((id.x + id.y) & 1u) ? -1.0 : 1.0;
+    float4 a = _FieldA[id] * flip;
+    float4 b = _FieldB[id] * flip;
+
+    float2 dxDz = a.xy;
+    float2 dyDxz = a.zw;
+    float2 dyxDyz = b.xy;
+    float2 dxxDzz = b.zw;
+
+    float l = _Lambda;
+    float jacobian = (1.0 + l * dxxDzz.x) * (1.0 + l * dxxDzz.y) - l * l * dyDxz.y * dyDxz.y;
+
+    // Turbulence: drops instantly where the surface folds, recovers slowly -> trailing foam
+    float turbulence = _Displacement[id].w + _DeltaTime * _FoamDecay / max(jacobian, 0.5);
+    turbulence = min(jacobian, turbulence);
+
+    _Displacement[id] = float4(l * dxDz.x, dyDxz.x, l * dxDz.y, turbulence);
+    _Derivatives[id] = float4(dyxDyz, dxxDzz * l);
+}

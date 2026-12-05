@@ -57,3 +57,9 @@ mono_crash.*
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Reference images (third-party screenshots) — local only
+/Reference/
+
+# Screenshots for feedback — local only
+/Screenshots/

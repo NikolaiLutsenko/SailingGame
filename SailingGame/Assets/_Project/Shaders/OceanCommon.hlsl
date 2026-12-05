@@ -1,0 +1,77 @@
+#ifndef SAILINGGAME_OCEAN_COMMON_INCLUDED
+#define SAILINGGAME_OCEAN_COMMON_INCLUDED
+
+// Textures produced by OceanFFT.cs (3 cascades in a Texture2DArray)
+TEXTURE2D_ARRAY(_OceanDisplacement);  SAMPLER(sampler_OceanDisplacement);  // Dx, Dy, Dz, turbulence
+TEXTURE2D_ARRAY(_OceanDerivatives);   SAMPLER(sampler_OceanDerivatives);   // Dyx, Dyz, Dxx, Dzz
+float4 _OceanLengthScales;
+float _OceanTime;
+
+// Mip level so the vertex never samples detail finer than the mesh can show.
+// Mesh cell size grows roughly linearly with distance (~0.02 * distance for 384 segments).
+float OceanVertexLod(float distance, float lengthScale)
+{
+    float cell = max(distance * 0.018, 0.05);
+    float texel = lengthScale / 256.0;
+    return max(0.0, log2(cell / texel));
+}
+
+float3 OceanSampleDisplacement(float2 xz, float distance)
+{
+    float3 d = 0;
+    d += SAMPLE_TEXTURE2D_ARRAY_LOD(_OceanDisplacement, sampler_OceanDisplacement, xz / _OceanLengthScales.x, 0, OceanVertexLod(distance, _OceanLengthScales.x)).xyz;
+    d += SAMPLE_TEXTURE2D_ARRAY_LOD(_OceanDisplacement, sampler_OceanDisplacement, xz / _OceanLengthScales.y, 1, OceanVertexLod(distance, _OceanLengthScales.y)).xyz;
+    d += SAMPLE_TEXTURE2D_ARRAY_LOD(_OceanDisplacement, sampler_OceanDisplacement, xz / _OceanLengthScales.z, 2, OceanVertexLod(distance, _OceanLengthScales.z)).xyz;
+    return d;
+}
+
+float3 OceanDisplacedWorldPos(float3 positionOS, out float2 baseXZ, out float height)
+{
+    float3 wp = TransformObjectToWorld(positionOS);
+    baseXZ = wp.xz;
+    float dist = distance(_WorldSpaceCameraPos.xz, wp.xz);
+    float3 d = OceanSampleDisplacement(wp.xz, dist);
+    height = d.y;
+    return wp + d;
+}
+
+// Per-pixel normal from the summed slope derivatives (hardware mips handle filtering)
+float3 OceanNormal(float2 xz, out float4 turbulence)
+{
+    float2 uv0 = xz / _OceanLengthScales.x;
+    float2 uv1 = xz / _OceanLengthScales.y;
+    float2 uv2 = xz / _OceanLengthScales.z;
+
+    float4 der = SAMPLE_TEXTURE2D_ARRAY(_OceanDerivatives, sampler_OceanDerivatives, uv0, 0)
+               + SAMPLE_TEXTURE2D_ARRAY(_OceanDerivatives, sampler_OceanDerivatives, uv1, 1)
+               + SAMPLE_TEXTURE2D_ARRAY(_OceanDerivatives, sampler_OceanDerivatives, uv2, 2);
+
+    turbulence.x = SAMPLE_TEXTURE2D_ARRAY(_OceanDisplacement, sampler_OceanDisplacement, uv0, 0).w;
+    turbulence.y = SAMPLE_TEXTURE2D_ARRAY(_OceanDisplacement, sampler_OceanDisplacement, uv1, 1).w;
+    turbulence.z = SAMPLE_TEXTURE2D_ARRAY(_OceanDisplacement, sampler_OceanDisplacement, uv2, 2).w;
+    turbulence.w = 0;
+
+    float2 slope = float2(der.x / (1.0 + der.z), der.y / (1.0 + der.w));
+    return normalize(float3(-slope.x, 1.0, -slope.y));
+}
+
+float OceanHash21(float2 p)
+{
+    p = frac(p * float2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return frac(p.x * p.y);
+}
+
+float OceanValueNoise(float2 p)
+{
+    float2 i = floor(p);
+    float2 f = frac(p);
+    float a = OceanHash21(i);
+    float b = OceanHash21(i + float2(1, 0));
+    float c = OceanHash21(i + float2(0, 1));
+    float d = OceanHash21(i + float2(1, 1));
+    float2 u = f * f * (3.0 - 2.0 * f);
+    return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+}
+
+#endif
