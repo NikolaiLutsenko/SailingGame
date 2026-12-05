@@ -75,6 +75,7 @@
 *.a      filter=lfs diff=lfs merge=lfs -text
 *.exe    filter=lfs diff=lfs merge=lfs -text
 *.bytes  filter=lfs diff=lfs merge=lfs -text
+*.bin    filter=lfs diff=lfs merge=lfs -text
 *.raw    filter=lfs diff=lfs merge=lfs -text
 *.LightingData filter=lfs diff=lfs merge=lfs -text
 LightingData.asset filter=lfs diff=lfs merge=lfs -text
