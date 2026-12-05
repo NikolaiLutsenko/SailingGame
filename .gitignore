@@ -46,6 +46,9 @@ mono_crash.*
 *_BurstDebugInformation_DoNotShip/
 *_BackUpThisFolder_ButDontShipItWithYourGame/
 
+# Raw downloaded assets (archives, extracted sources) — not versioned
+/Blender/Downloads/
+
 # Blender backups
 *.blend1
 *.blend2
