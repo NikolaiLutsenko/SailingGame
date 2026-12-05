@@ -26,9 +26,10 @@ Material:
     m_Ints: []
     m_Floats:
     - _BubbleDensity: 0.25
-    - _FoamBias: 0.75
+    - _FoamCoverage: 0.6
+    - _FoamFadeDistance: 900
     - _FoamNoiseScale: 0.6
-    - _FoamScale: 3
+    - _FoamScale: 4.8
     - _ReflectionStrength: 1
     - _Roughness: 0.06
     - _RoughnessDistance: 0.0004

@@ -19,8 +19,9 @@ Shader "SailingGame/Ocean"
 
         [Header(Foam)]
         _FoamColor ("Foam Color", Color) = (0.9, 0.95, 0.95, 1)
-        _FoamBias ("Foam Amount", Range(0, 1.5)) = 0.75
-        _FoamScale ("Foam Contrast", Range(0.5, 10)) = 3
+        _FoamCoverage ("Foam Coverage", Range(0, 1)) = 0.6
+        _FoamScale ("Foam Contrast", Range(0.5, 10)) = 4.8
+        _FoamFadeDistance ("Foam Fade Distance (m)", Float) = 900
         _FoamNoiseScale ("Foam Noise Scale", Float) = 0.6
     }
 
@@ -45,8 +46,9 @@ Shader "SailingGame/Ocean"
             float _RoughnessDistance;
             half _SunSpecular;
             half4 _FoamColor;
-            half _FoamBias;
+            half _FoamCoverage;
             half _FoamScale;
+            float _FoamFadeDistance;
             float _FoamNoiseScale;
         CBUFFER_END
         ENDHLSL
@@ -152,13 +154,18 @@ Shader "SailingGame/Ocean"
                 half3 color = lerp(scatter, reflection, fresnel) + specular;
 
                 // --- Foam: turbulence (compression that recovers slowly) -> trailing foam streaks
-                float compression = (1.0 - turb.x) + (1.0 - turb.y) + 0.5 * (1.0 - turb.z);
+                // Only large and medium cascades: foam comes from breaking waves, not from ripples
+                float compression = (1.0 - turb.x) + 0.7 * (1.0 - turb.y);
                 float2 fp = i.baseXZ * _FoamNoiseScale;
                 float n = OceanValueNoise(fp + _OceanTime * 0.03) * 0.55
                         + OceanValueNoise(fp * 2.3 - _OceanTime * 0.05) * 0.3
                         + OceanValueNoise(fp * 5.1) * 0.15;
-                float foam = saturate((compression - (1.0 - _FoamBias)) * _FoamScale);
+                float threshold = lerp(1.0, 0.1, _FoamCoverage);
+                float foam = saturate((compression - threshold) * _FoamScale);
                 foam = saturate(foam * (0.35 + 1.3 * n) - 0.15 * (1.0 - foam));
+                // Far away the foam texture averages into a white haze: fade it out instead
+                float foamFade = saturate(1.0 - dist / max(_FoamFadeDistance, 1.0));
+                foam *= foamFade * foamFade;
                 half3 foamLit = _FoamColor.rgb * (ambient + lightColor * (NdotL * 0.7 + 0.3) * lerp(0.5, 1.0, shadow));
                 color = lerp(color, foamLit, foam);
 
