@@ -6,10 +6,16 @@ Shader "SailingGame/Ocean"
         _DeepColor ("Deep Color", Color) = (0.01, 0.07, 0.16, 1)
         _ScatterColor ("Scatter Color (light inside water)", Color) = (0.0, 0.42, 0.42, 1)
         _BubbleColor ("Bubble Color", Color) = (0.0, 0.3, 0.32, 1)
-        _WavePeakScatter ("Wave Peak Scatter (backlit crests)", Range(0, 5)) = 1.6
+        _WavePeakScatter ("Wave Peak Scatter (backlit crests)", Range(0, 5)) = 2.5
+        _FaceScatter ("Wave Face Scatter (turquoise crests)", Range(0, 3)) = 1.0
         _ViewScatter ("View Scatter (wave faces)", Range(0, 2)) = 0.45
         _BubbleDensity ("Bubble Density", Range(0, 1)) = 0.25
         _ScatterHeightScale ("Scatter Height Scale (m)", Float) = 1.5
+
+        [Header(Transparency)]
+        _Clarity ("Water Clarity (m)", Range(0.2, 20)) = 3
+        _Absorption ("Absorption (per channel, red goes first)", Color) = (1.0, 0.32, 0.2, 1)
+        _RefractionStrength ("Refraction Strength", Range(0, 0.2)) = 0.04
 
         [Header(Reflection and Sun)]
         _ReflectionStrength ("Sky Reflection Strength", Range(0, 2)) = 1
@@ -23,11 +29,14 @@ Shader "SailingGame/Ocean"
         _FoamScale ("Foam Contrast", Range(0.5, 10)) = 4.8
         _FoamFadeDistance ("Foam Fade Distance (m)", Float) = 900
         _FoamNoiseScale ("Foam Noise Scale", Float) = 0.6
+        _ContactFoamWidth ("Hull Contact Foam Width (m)", Range(0, 4)) = 1.2
+        _ContactFoamStrength ("Hull Contact Foam Strength", Range(0, 1)) = 0.85
     }
 
     SubShader
     {
-        Tags { "RenderType" = "Opaque" "RenderPipeline" = "UniversalPipeline" "Queue" = "Geometry" }
+        // Transparent queue: drawn after opaques so it can read the scene colour/depth beneath it
+        Tags { "RenderType" = "Transparent" "RenderPipeline" = "UniversalPipeline" "Queue" = "Transparent-10" }
 
         HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
@@ -38,6 +47,10 @@ Shader "SailingGame/Ocean"
             half4 _ScatterColor;
             half4 _BubbleColor;
             half _WavePeakScatter;
+            half _FaceScatter;
+            half _Clarity;
+            half4 _Absorption;
+            half _RefractionStrength;
             half _ViewScatter;
             half _BubbleDensity;
             float _ScatterHeightScale;
@@ -50,6 +63,8 @@ Shader "SailingGame/Ocean"
             half _FoamScale;
             float _FoamFadeDistance;
             float _FoamNoiseScale;
+            half _ContactFoamWidth;
+            half _ContactFoamStrength;
         CBUFFER_END
         ENDHLSL
 
@@ -71,6 +86,8 @@ Shader "SailingGame/Ocean"
             #pragma multi_compile_fog
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
 
             struct Attributes
             {
@@ -111,6 +128,7 @@ Shader "SailingGame/Ocean"
             half4 frag(Varyings i) : SV_Target
             {
                 float3 posWS = i.positionWS;
+                clip(OceanInsideHull(posWS) ? -1.0 : 1.0);
                 float3 V = GetWorldSpaceNormalizeViewDir(posWS);
                 float dist = distance(_WorldSpaceCameraPos, posWS);
 
@@ -141,7 +159,9 @@ Shader "SailingGame/Ocean"
                 float k1 = _WavePeakScatter * h * pow(saturate(dot(L, -V)), 4.0) * pow(saturate(0.5 - 0.5 * dot(L, N)), 3.0);
                 float k2 = _ViewScatter * pow(NdotV, 2.0);
                 float k3 = _BubbleDensity * NdotL;
-                half3 scatter = (k1 + k2) * _ScatterColor.rgb * lightColor * lerp(0.4, 1.0, shadow)
+                // Thin upper parts of the waves glow turquoise regardless of sun position
+                float k4 = _FaceScatter * pow(saturate(h), 1.5) * saturate(dot(N, V)) * (0.35 + 0.65 * saturate(dot(N, L) * 0.5 + 0.5));
+                half3 scatter = (k1 + k2 + k4) * _ScatterColor.rgb * lightColor * lerp(0.4, 1.0, shadow)
                               + k3 * _BubbleColor.rgb * lightColor * shadow
                               + _DeepColor.rgb * (ambient + lightColor * 0.15);
 
@@ -151,7 +171,22 @@ Shader "SailingGame/Ocean"
                 spec = min(spec, 200.0); // avoid fireflies
                 half3 specular = lightColor * spec * fresnel * NdotL * shadow * _SunSpecular;
 
-                half3 color = lerp(scatter, reflection, fresnel) + specular;
+                // --- Transparency: what is under the surface, absorbed with depth (red first, then green)
+                float2 screenUV = GetNormalizedScreenSpaceUV(i.positionCS);
+                float waterEye = LinearEyeDepth(i.positionCS.z, _ZBufferParams);
+                float sceneEyeFlat = LinearEyeDepth(SampleSceneDepth(screenUV), _ZBufferParams);
+                float2 refractUV = screenUV + N.xz * _RefractionStrength * saturate((sceneEyeFlat - waterEye) * 0.5) / (1.0 + dist * 0.01);
+                float sceneEye = LinearEyeDepth(SampleSceneDepth(refractUV), _ZBufferParams);
+                if (sceneEye < waterEye) // refracted sample is in front of the water: don't refract
+                {
+                    refractUV = screenUV;
+                    sceneEye = sceneEyeFlat;
+                }
+                float thickness = max(0.0, sceneEye - waterEye) * dist / max(waterEye, 1e-3);
+                float3 transmittance = exp(-thickness * _Absorption.rgb * (3.0 / max(_Clarity, 0.01)));
+                half3 underwater = SampleSceneColor(refractUV) * transmittance + scatter * (1.0 - transmittance);
+
+                half3 color = lerp(underwater, reflection, fresnel) + specular;
 
                 // --- Foam: turbulence (compression that recovers slowly) -> trailing foam streaks
                 // Only large and medium cascades: foam comes from breaking waves, not from ripples
@@ -166,6 +201,12 @@ Shader "SailingGame/Ocean"
                 // Far away the foam texture averages into a white haze: fade it out instead
                 float foamFade = saturate(1.0 - dist / max(_FoamFadeDistance, 1.0));
                 foam *= foamFade * foamFade;
+
+                // Foam ring where objects (the hull) cut through the surface
+                float contactThickness = max(0.0, sceneEyeFlat - waterEye) * dist / max(waterEye, 1e-3);
+                float contact = saturate(1.0 - contactThickness / max(_ContactFoamWidth, 0.01));
+                contact *= contact * saturate(n * 1.5 + 0.1) * _ContactFoamStrength * step(sceneEyeFlat, 5000.0);
+                foam = max(foam, contact);
                 half3 foamLit = _FoamColor.rgb * (ambient + lightColor * (NdotL * 0.7 + 0.3) * lerp(0.5, 1.0, shadow));
                 color = lerp(color, foamLit, foam);
 

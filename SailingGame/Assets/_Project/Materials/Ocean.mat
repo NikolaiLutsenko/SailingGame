@@ -26,18 +26,24 @@ Material:
     m_Ints: []
     m_Floats:
     - _BubbleDensity: 0.25
+    - _Clarity: 3
+    - _ContactFoamStrength: 0.85
+    - _ContactFoamWidth: 1.2
+    - _FaceScatter: 1
     - _FoamCoverage: 0.6
     - _FoamFadeDistance: 900
     - _FoamNoiseScale: 0.6
     - _FoamScale: 4.8
     - _ReflectionStrength: 1
+    - _RefractionStrength: 0.04
     - _Roughness: 0.06
     - _RoughnessDistance: 0.0004
     - _ScatterHeightScale: 1.5
     - _SunSpecular: 1.5
     - _ViewScatter: 0.45
-    - _WavePeakScatter: 1.6
+    - _WavePeakScatter: 2.5
     m_Colors:
+    - _Absorption: {r: 1, g: 0.31999996, b: 0.19999996, a: 1}
     - _BubbleColor: {r: 0, g: 0.29999998, b: 0.31999996, a: 1}
     - _DeepColor: {r: 0.01, g: 0.06999998, b: 0.15999997, a: 1}
     - _FoamColor: {r: 0.9, g: 0.95, b: 0.95, a: 1}

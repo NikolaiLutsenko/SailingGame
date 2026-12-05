@@ -294,12 +294,12 @@ namespace SailingGame.Ocean
                                 Vector3.Lerp(Get(ax, by), Get(bx, by), tx), ty);
         }
 
-        /// <summary>Displacement of the undisplaced surface point at world (x, z).</summary>
-        public Vector3 GetDisplacement(Vector2 xz)
+        /// <summary>Displacement of the undisplaced surface point at world (x, z), summing the first <paramref name="cascadeCount"/> cascades.</summary>
+        public Vector3 GetDisplacement(Vector2 xz, int cascadeCount = Cascades)
         {
             if (!cpuValid) return Vector3.zero;
             Vector3 sum = Vector3.zero;
-            for (int c = 0; c < Cascades; c++)
+            for (int c = 0; c < Mathf.Min(cascadeCount, Cascades); c++)
             {
                 float l = lengthScales[c];
                 sum += SampleCascade(c, xz.x / l, xz.y / l);
@@ -308,16 +308,16 @@ namespace SailingGame.Ocean
         }
 
         /// <summary>World-space height of the water surface at the given world position (about 1-2 frames late).</summary>
-        public float GetWaterHeight(Vector3 worldPos)
+        public float GetWaterHeight(Vector3 worldPos, int cascadeCount = Cascades)
         {
             var target = new Vector2(worldPos.x, worldPos.z);
             Vector2 p = target;
             for (int i = 0; i < 3; i++)
             {
-                Vector3 d = GetDisplacement(p);
+                Vector3 d = GetDisplacement(p, cascadeCount);
                 p = target - new Vector2(d.x, d.z);
             }
-            return SeaLevel + GetDisplacement(p).y;
+            return SeaLevel + GetDisplacement(p, cascadeCount).y;
         }
     }
 }

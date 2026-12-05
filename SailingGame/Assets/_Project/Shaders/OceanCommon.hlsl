@@ -55,6 +55,35 @@ float3 OceanNormal(float2 xz, out float4 turbulence)
     return normalize(float3(-slope.x, 1.0, -slope.y));
 }
 
+// Hull mask (set by ShipHull.cs): hides the water surface inside the ship
+float4x4 _OceanHullWorldToLocal;
+float4 _OceanHullParams;   // zMin, zMax, bottomY, topY (ship local space)
+float4 _OceanHullParams2;  // x = enabled, y = centerX, z = waterlineY, w = deckY
+float _OceanHullWidths64[64]; // [slice * 4 + level], levels: keel, half draft, waterline, deck
+
+// Hull footprint at deck level, conservative: the narrower of the waterline and deck widths,
+// so parts sticking out above the waterline (head rails, channels, galleries) are not included.
+float OceanHullWidthAtSlice(int s)
+{
+    float w2 = _OceanHullWidths64[s * 4 + 2];
+    float w3 = _OceanHullWidths64[s * 4 + 3];
+    return min(w2, w3);
+}
+
+// Water is only hidden ABOVE the deck: below it the hull itself already occludes the water inside.
+bool OceanInsideHull(float3 positionWS)
+{
+    if (_OceanHullParams2.x < 0.5) return false;
+    float3 p = mul(_OceanHullWorldToLocal, float4(positionWS, 1.0)).xyz;
+    float t = (p.z - _OceanHullParams.x) / max(_OceanHullParams.y - _OceanHullParams.x, 0.01);
+    float deckY = _OceanHullParams2.w;
+    if (t < 0.0 || t > 1.0 || p.y < deckY - 0.2 || p.y > _OceanHullParams.w) return false;
+    float f = t * 15.0;
+    int i = min((int)f, 14);
+    float halfWidth = min(OceanHullWidthAtSlice(i), OceanHullWidthAtSlice(i + 1)); // no overshoot at the bow/stern
+    return abs(p.x - _OceanHullParams2.y) < halfWidth;
+}
+
 float OceanHash21(float2 p)
 {
     p = frac(p * float2(123.34, 456.21));

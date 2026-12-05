@@ -1,6 +1,8 @@
 using System.IO;
 using SailingGame.CameraControl;
+using System.Collections.Generic;
 using SailingGame.Ocean;
+using SailingGame.Ship;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -23,7 +25,9 @@ namespace SailingGame.EditorTools
         const string PostProfilePath = "Assets/_Project/Settings/GraphicsTestPost.asset";
         const string ShipPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf";
         const string OceanComputePath = "Assets/_Project/Shaders/OceanFFT.compute";
-        const float ShipWaterlineOffset = -1.5f;
+        // Measured from the frigate mesh: main deck ~4.4 m above the keel; real draft ~3.1 m
+        const float ShipDraft = 3.1f;
+        const float ShipFreeboardToDeck = 1.3f;
 
         // Camera looks roughly toward the sun (backlit waves glow), offset by this many degrees.
         const float CameraAzimuthOffsetFromSun = 35f;
@@ -107,9 +111,18 @@ namespace SailingGame.EditorTools
             var shipAsset = AssetDatabase.LoadAssetAtPath<GameObject>(ShipPath);
             if (shipAsset != null)
             {
-                var ship = (GameObject)PrefabUtility.InstantiatePrefab(shipAsset);
-                ship.name = "AleksandrFrigate";
-                ship.transform.position = new Vector3(0f, ShipWaterlineOffset, 0f);
+                // Physics root with a clean orientation; the imported model (which carries its own
+                // Z-up -> Y-up rotation) is a child, so it can be swapped later without touching physics.
+                var ship = new GameObject("AleksandrFrigate");
+                var model = (GameObject)PrefabUtility.InstantiatePrefab(shipAsset);
+                model.name = "Model";
+                model.transform.SetParent(ship.transform, false);
+                var hull = ship.AddComponent<ShipHull>();
+                MeasureHull(ship, hull);
+                // Start exactly at the design waterline; buoyancy takes over in Play
+                ship.transform.position = new Vector3(0f, -hull.waterlineY, 0f);
+                ship.AddComponent<Rigidbody>();
+                ship.AddComponent<ShipBuoyancy>();
                 var renderers = ship.GetComponentsInChildren<Renderer>();
                 if (renderers.Length > 0)
                 {
@@ -139,7 +152,7 @@ namespace SailingGame.EditorTools
             Vector3 lookDir = Quaternion.Euler(0f, CameraAzimuthOffsetFromSun, 0f) * sunFlat;
             var orbit = camGo.AddComponent<OrbitCamera>();
             orbit.target = GameObject.Find("AleksandrFrigate")?.transform;
-            orbit.targetOffset = new Vector3(0f, shipBounds.center.y - ShipWaterlineOffset - 4f, 0f);
+            orbit.targetOffset = new Vector3(0f, 6f, 0f);
             orbit.yaw = Mathf.Atan2(lookDir.x, lookDir.z) * Mathf.Rad2Deg;
             orbit.pitch = 11f;
             orbit.distance = shipBounds.extents.magnitude * 2.2f;
@@ -150,6 +163,93 @@ namespace SailingGame.EditorTools
             Selection.activeGameObject = ocean;
             Debug.Log($"Graphics test scene created: {ScenePath}. Sun elevation {sky.sunElevation:F1}°, " +
                       $"sun color {sky.sunColor}, horizon {sky.horizonColor}");
+        }
+
+        // ------------------------------------------------------------------ hull measurement
+
+        /// <summary>Measures keel, underwater length and waterline widths from the ship's meshes (local space).</summary>
+        static void MeasureHull(GameObject ship, ShipHull hull)
+        {
+            var root = ship.transform;
+            var points = new List<Vector3>(700000);
+            foreach (var mf in ship.GetComponentsInChildren<MeshFilter>())
+            {
+                var mesh = mf.sharedMesh;
+                if (mesh == null) continue;
+                Matrix4x4 m = root.worldToLocalMatrix * mf.transform.localToWorldMatrix;
+                foreach (var v in mesh.vertices) points.Add(m.MultiplyPoint3x4(v));
+            }
+            if (points.Count == 0)
+            {
+                Debug.LogWarning("Hull measurement: no vertices readable, using defaults.");
+                return;
+            }
+
+            float keel = float.MaxValue;
+            foreach (var p in points) keel = Mathf.Min(keel, p.y);
+            float waterline = keel + ShipDraft;
+
+            // Underwater body -> length, centerline
+            float zMin = float.MaxValue, zMax = float.MinValue, xMin = float.MaxValue, xMax = float.MinValue;
+            foreach (var p in points)
+            {
+                if (p.y > waterline) continue;
+                zMin = Mathf.Min(zMin, p.z); zMax = Mathf.Max(zMax, p.z);
+                xMin = Mathf.Min(xMin, p.x); xMax = Mathf.Max(xMax, p.x);
+            }
+            float cx = (xMin + xMax) * 0.5f;
+
+            // Half-width per slice, from the hull just above the waterline (below the gun ports)
+            var widths = new float[ShipHull.Slices];
+            float bandTop = waterline + 0.6f;
+            foreach (var p in points)
+            {
+                if (p.y > bandTop) continue;
+                float t = (p.z - zMin) / Mathf.Max(zMax - zMin, 0.01f);
+                if (t < 0f || t > 1f) continue;
+                int i = Mathf.Clamp(Mathf.RoundToInt(t * (ShipHull.Slices - 1)), 0, ShipHull.Slices - 1);
+                widths[i] = Mathf.Max(widths[i], Mathf.Abs(p.x - cx));
+            }
+
+            // Ocean mask: whole hull up to the deck (wider and longer than the underwater body)
+            float deck = waterline + ShipFreeboardToDeck;
+            float mzMin = float.MaxValue, mzMax = float.MinValue;
+            foreach (var p in points)
+            {
+                if (p.y > deck) continue;
+                mzMin = Mathf.Min(mzMin, p.z); mzMax = Mathf.Max(mzMax, p.z);
+            }
+            // Width per slice at 4 heights (keel, half draft, waterline, deck): the hull narrows toward the keel
+            float[] levelY = { keel, (keel + waterline) * 0.5f, waterline, deck };
+            const float band = 0.5f;
+            var maskWidths = new float[ShipHull.Slices * ShipHull.Levels];
+            foreach (var p in points)
+            {
+                if (p.y > deck + band) continue;
+                float t = (p.z - mzMin) / Mathf.Max(mzMax - mzMin, 0.01f);
+                if (t < 0f || t > 1f) continue;
+                int i = Mathf.Clamp(Mathf.RoundToInt(t * (ShipHull.Slices - 1)), 0, ShipHull.Slices - 1);
+                for (int k = 0; k < ShipHull.Levels; k++)
+                {
+                    if (Mathf.Abs(p.y - levelY[k]) > band) continue;
+                    int idx = i * ShipHull.Levels + k;
+                    maskWidths[idx] = Mathf.Max(maskWidths[idx], Mathf.Abs(p.x - cx));
+                }
+            }
+            hull.maskZMin = mzMin;
+            hull.maskZMax = mzMax;
+            hull.maskHalfWidths = maskWidths;
+            hull.maskTopY = deck + 5f;
+
+            hull.centerX = cx;
+            hull.zMin = zMin;
+            hull.zMax = zMax;
+            hull.keelY = keel;
+            hull.waterlineY = waterline;
+            hull.deckY = waterline + ShipFreeboardToDeck;
+            hull.halfWidths = widths;
+            Debug.Log($"Hull measured: keel {keel:F2}, waterline {waterline:F2}, deck {hull.deckY:F2}, " +
+                      $"length {zMax - zMin:F1} m ({zMin:F1}..{zMax:F1}), beam {(xMax - xMin):F1} m");
         }
 
         // ------------------------------------------------------------------ URP asset
