@@ -21,6 +21,10 @@ int2 _Shift;             // cells the grid moved since the previous step
 float _Dt;
 float _Damping;
 float _Gravity;
+float _ShortWaveDamp;    // extra decay of very short ship waves (1/s at the reference length; grows with k^2)
+float _ShortWaveLength;  // reference length, m
+float _SinkScale;        // the stern leaves less of a hole than the bow pushes (viscous wake): < 1
+float _FoamSpeedScale;   // waves run faster with the scaled gravity: foam thresholds scale with it
 float _SourceScale;
 float _FoamDecay;
 float _FoamGain;
@@ -94,6 +98,7 @@ void HullDepth(uint3 id : SV_DispatchThreadID)
     float prev = InGrid(src) ? _HullPrev[src] : d;
     _HullOut[id.xy] = d;
     float delta = _HullValid > 0.5 ? clamp(d - prev, -0.2, 0.2) : 0.0;
+    delta *= delta < 0.0 ? _SinkScale : 1.0;
     float obstruction = smoothstep(-0.6, 0.0, edge);
     _HullDelta[id.xy] = float2(delta, obstruction);
 }
@@ -167,6 +172,9 @@ void Propagate(uint3 id : SV_DispatchThreadID)
     float nyq = kl * _CellSize / PI;
     float damp = exp(-_Damping * _Dt - 3.0 * _Dt * nyq * nyq * nyq * nyq);
     if (kl == 0) damp *= 0.97;
+    // Short ripples die quickly in real water (and are too fine for the ocean mesh): smooth crests, no sharp kinks
+    float ks = kl * _ShortWaveLength / (2.0 * PI);
+    damp *= exp(-_ShortWaveDamp * _Dt * ks * ks);
     damp /= (float)(N * N); // normalisation of the inverse FFT
 
     _FieldOut[id.xy] = damp * (H2 + float2(-P2.y, P2.x));
@@ -191,7 +199,8 @@ void Apply(uint3 id : SV_DispatchThreadID)
 
     float rise = (f.x - prev.x) / _Dt;
     // Foam only where the water is churned violently: the hull ramming into it, or water shooting up fast
-    float push = hull.x * _SourceScale / _Dt; // m/s of displaced water this step
+    float push = hull.x * _SourceScale / _Dt / _FoamSpeedScale; // m/s of displaced water this step (at real speed)
+    rise /= _FoamSpeedScale;
     float foam = prev.z * exp(-_Dt * _FoamDecay)
                + _FoamGain * _Dt * (max(0.0, push - 0.35) * 0.6 + max(0.0, rise - 1.0) * 0.4);
     _FieldOut[c] = f;

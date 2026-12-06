@@ -1,0 +1,70 @@
+// Ship trail: a world-aligned map that the ship paints its path into.
+// R = calm (short waves damped), G = foam. Both slowly spread sideways (diffusion) and fade with time,
+// so the trail widens behind the ship and curves wherever the ship turned.
+#pragma kernel Step
+
+Texture2D<float2> _Prev;
+RWTexture2D<float2> _Out;
+
+int _Res;
+int2 _Shift;            // grid moved by this many cells since the last step
+float2 _Origin;         // world xz of cell (0,0) corner
+float _CellSize;
+float _SeaLevel;
+float _CalmDecay;       // dt / lifetime (this step)
+float _FoamDecay;       // dt / lifetime (this step)
+float _Diffusion;       // D * dt / cell^2 (stable below 0.25)
+
+float4x4 _WorldToHull;
+float4 _Hull;           // zMin, zMax, centerX, bowSign
+float4 _HullWidths[4];  // 16 half-widths along the hull, zMin -> zMax
+float4 _Stamp;          // x = calm, y = foam, z = min half-width (m), w = stern zone (fraction of the length)
+
+float2 Load(int2 p)
+{
+    p += _Shift;
+    if (p.x < 0 || p.y < 0 || p.x >= _Res || p.y >= _Res) return 0;
+    return _Prev[p];
+}
+
+float HalfWidth(float t)
+{
+    t = saturate(t) * 15.0;
+    int i = min((int)t, 14);
+    int j = i + 1;
+    float a = _HullWidths[i >> 2][i & 3];
+    float b = _HullWidths[j >> 2][j & 3];
+    return lerp(a, b, t - i);
+}
+
+[numthreads(8, 8, 1)]
+void Step(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= _Res || (int)id.y >= _Res) return;
+    int2 p = int2(id.xy);
+
+    float2 c = Load(p);
+    float2 lap = Load(p + int2(1, 0)) + Load(p - int2(1, 0)) + Load(p + int2(0, 1)) + Load(p - int2(0, 1)) - 4.0 * c;
+    c += lap * _Diffusion;
+    c.x *= exp(-_CalmDecay);
+    c.y *= exp(-_FoamDecay);
+
+    // Paint the water behind the stern: the after part of the hull and a little astern of it
+    float2 xz = _Origin + (float2(p) + 0.5) * _CellSize;
+    float3 h = mul(_WorldToHull, float4(xz.x, _SeaLevel, xz.y, 1.0)).xyz;
+    float len = max(_Hull.y - _Hull.x, 0.01);
+    float t = (h.z - _Hull.x) / len;              // 0 at zMin, 1 at zMax
+    float bow = _Hull.w > 0.0 ? t : 1.0 - t;      // 0 at the stern, 1 at the bow
+    float zone = _Stamp.w;
+    if (bow > -0.08 && bow < zone)
+    {
+        float hw = max(HalfWidth(clamp(t, 0.04, 0.96)), _Stamp.z);
+        float d = abs(h.x - _Hull.z);
+        float across = 1.0 - smoothstep(hw * 0.75, hw * 1.15, d);
+        float along = (1.0 - smoothstep(zone * 0.5, zone, bow)) * smoothstep(-0.08, 0.0, bow);
+        float w = across * along;
+        c.x = max(c.x, w * _Stamp.x);
+        c.y = max(c.y, w * _Stamp.y);
+    }
+    _Out[p] = c;
+}

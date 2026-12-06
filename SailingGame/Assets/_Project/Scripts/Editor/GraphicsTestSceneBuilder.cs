@@ -27,14 +27,24 @@ namespace SailingGame.EditorTools
         const string ShipPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf";
         const string OceanComputePath = "Assets/_Project/Shaders/OceanFFT.compute";
         const string WakeComputePath = "Assets/_Project/Shaders/ShipWake.compute";
+        const string TrailComputePath = "Assets/_Project/Shaders/ShipTrail.compute";
         const string DropletMaterialPath = "Assets/_Project/Materials/SprayDroplets.mat";
         const string MistMaterialPath = "Assets/_Project/Materials/SprayMist.mat";
         const string SailPolarPath = "Assets/_Project/Data/SailPolar_Frigate.asset";
+        const string WindStreaksMaterialPath = "Assets/_Project/Materials/WindStreaks.mat";
         // Measured from the frigate mesh: main deck ~4.4 m above the keel; real draft ~3.1 m
         const float ShipDraft = 3.1f;
         const float ShipFreeboardToDeck = 1.3f;
 
         const float WindSpeed = 7f;
+
+        // Aleksandr frigate: rudder hinge measured from a side view of the stern (mesh space: Y along the ship, Z up)
+        static readonly SailRigBuilder.RudderSpec FrigateRudder = new SailRigBuilder.RudderSpec
+        {
+            hingeBottom = new Vector2(21.375f, -4.08f),
+            hingeTop = new Vector2(22.08f, 1.67f),
+            headTop = 2.30f,
+        };
         // Waves come from this many degrees off the bow
         const float WaveAngleFromBow = 60f;
         // Camera looks this many degrees off the wave direction (sees the windward side at an angle)
@@ -122,6 +132,7 @@ namespace SailingGame.EditorTools
             // --- Ship ---
             Vector3 bowDir = Vector3.forward;
             Bounds shipBounds = new Bounds(new Vector3(0f, 8f, 0f), new Vector3(20f, 40f, 55f));
+            SailPolar propulsionPolar = null;
             var shipAsset = AssetDatabase.LoadAssetAtPath<GameObject>(ShipPath);
             if (shipAsset != null)
             {
@@ -144,9 +155,12 @@ namespace SailingGame.EditorTools
                 ship.AddComponent<ShipBuoyancy>();
                 var wake = ship.AddComponent<ShipWake>();
                 wake.compute = AssetDatabase.LoadAssetAtPath<ComputeShader>(WakeComputePath);
+                ship.AddComponent<ShipTrail>().compute = AssetDatabase.LoadAssetAtPath<ComputeShader>(TrailComputePath);
                 var propulsion = ship.AddComponent<ShipTestPropulsion>();
-                propulsion.polar = LoadOrCreateSailPolar();
-                SailRigBuilder.Build(ship, hull);
+                propulsion.polar = propulsionPolar = LoadOrCreateSailPolar();
+                propulsion.minSteerSpeed = 3f; // stopped head to wind the ship still turns, slowly (~3°/s)
+                wake.gravityScale = propulsionPolar.gameSpeedMultiplier * propulsionPolar.gameSpeedMultiplier;
+                SailRigBuilder.Build(ship, hull, FrigateRudder);
                 var splashes = ship.AddComponent<ShipSplashes>();
                 var sprayShader = Shader.Find("SailingGame/Spray");
                 AssetDatabase.DeleteAsset("Assets/_Project/Materials/Spray.mat"); // old single material
@@ -186,6 +200,14 @@ namespace SailingGame.EditorTools
             wind.baseDirection = fft.windDirection;
             wind.baseSpeed = WindSpeed;
             windGo.SetActive(true);
+            // Visible wind: streaks flying over the water
+            AssetDatabase.DeleteAsset(WindStreaksMaterialPath);
+            var streaksMat = new Material(Shader.Find("SailingGame/WindStreaks"));
+            AssetDatabase.CreateAsset(streaksMat, WindStreaksMaterialPath);
+            var streaks = windGo.AddComponent<WindStreaks>();
+            streaks.material = streaksMat;
+            streaks.focus = GameObject.Find("AleksandrFrigate")?.transform;
+            if (propulsionPolar != null) streaks.speedScale = propulsionPolar.gameSpeedMultiplier;
 
             // --- TEMPORARY landmark buoys, to see that the ship moves
             var buoysGo = new GameObject("TestBuoys");

@@ -43,6 +43,12 @@ namespace SailingGame.Ship
         [Range(0f, 1f)] public float shelterStrength = 0.75f;
         [Tooltip("How far downwind the calm zone reaches, meters")]
         public float shelterLength = 70f;
+        [Tooltip("The shelter is for a ship at rest: it fades out between these speeds (m/s); under way the trail (ShipTrail) takes over")]
+        public Vector2 shelterFadeSpeed = new Vector2(1f, 4f);
+
+        /// <summary>Shelter strength right now (fades out as the ship gets under way).</summary>
+        public float EffectiveShelter { get; private set; }
+        Rigidbody body;
 
         [Tooltip("Shrinks the mask so no gap appears along the hull side")]
         public float maskInset = 0.1f;
@@ -84,7 +90,7 @@ namespace SailingGame.Ship
             float fade = Mathf.Exp(-Mathf.Max(0f, u - halfU * 0.1f) / Mathf.Max(shelterLength, 1f));
             float spread = 1f - Smooth(halfV * 0.55f + u * 0.15f, halfV * 1.15f + u * 0.3f, Mathf.Abs(v));
             float shelter = Mathf.Max(side, u >= 0f ? spread : 0f) * start * fade;
-            return 1f - shelterStrength * Mathf.Clamp01(shelter);
+            return 1f - EffectiveShelter * Mathf.Clamp01(shelter);
         }
 
         public float HalfWidthAt(float z)
@@ -121,7 +127,12 @@ namespace SailingGame.Ship
             axis = axis.sqrMagnitude > 1e-6f ? axis.normalized : Vector2.up;
             Shader.SetGlobalVector(ShipCenterId, new Vector4(c.x, c.z, enabled ? 1f : 0f, 0f));
             Shader.SetGlobalVector(ShipAxisId, new Vector4(axis.x, axis.y, 0f, 0f));
-            Shader.SetGlobalVector(ShipSizeId, new Vector4(Length, beam, shelterStrength, shelterLength));
+            if (body == null) body = GetComponent<Rigidbody>();
+            Vector3 vel = body != null ? body.linearVelocity : Vector3.zero;
+            vel.y = 0f;
+            float underWay = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(shelterFadeSpeed.x, shelterFadeSpeed.y, vel.magnitude));
+            EffectiveShelter = shelterStrength * (1f - underWay);
+            Shader.SetGlobalVector(ShipSizeId, new Vector4(Length, beam, EffectiveShelter, shelterLength));
         }
     }
 }

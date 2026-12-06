@@ -77,6 +77,12 @@ namespace SailingGame.Core
             gcAlloc = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame");
             mainThread = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread", 15);
             show = showOnStart;
+            if (!Application.isEditor)
+            {
+                // Benchmark build: uncapped, so the log shows what the game really costs (not the monitor's refresh rate)
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = -1;
+            }
             windowStart = Time.realtimeSinceStartup + warmupSeconds;
             OpenLog();
         }
@@ -89,9 +95,8 @@ namespace SailingGame.Core
 
         void OpenLog()
         {
-            string dir = Application.isEditor
-                ? Path.Combine(Path.GetDirectoryName(Application.dataPath) ?? ".", "Logs")
-                : Path.Combine(Application.persistentDataPath, "Logs");
+            // Editor: <project>/Logs. Build: <folder of the .exe>/Logs (dataPath is <exe>_Data) — never on drive C
+            string dir = Path.Combine(Path.GetDirectoryName(Application.dataPath) ?? ".", "Logs");
             Directory.CreateDirectory(dir);
             logPath = Path.Combine(dir, "perf.log");
             var sb = new StringBuilder();
@@ -118,6 +123,7 @@ namespace SailingGame.Core
         {
             var kb = Keyboard.current;
             if (kb != null && kb.f3Key.wasPressedThisFrame) show = !show;
+            if (!Application.isEditor && kb != null && kb.escapeKey.wasPressedThisFrame) Application.Quit();
 
             FrameTimingManager.CaptureFrameTimings();
             float now = Time.realtimeSinceStartup;

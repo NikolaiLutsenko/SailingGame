@@ -20,11 +20,23 @@ namespace SailingGame.Ship
 
         [Header("Waves")]
         [Tooltip("How fast the ship's own waves die out, 1/s")]
-        public float damping = 0.12f;
+        public float damping = 0.07f;
         [Tooltip("How strongly the hull pushes the water")]
-        public float sourceStrength = 0.5f;
+        public float sourceStrength = 0.9f;
         [Tooltip("Width of the band around the hull where displaced water appears, meters")]
         public float ringWidth = 1.5f;
+        [Tooltip("Gravity for the ship's waves = real gravity × this. Ships run faster than real (SailPolar.gameSpeedMultiplier), " +
+                 "which would stretch the wake waves (length grows with speed²) far beyond the grid. Use the multiplier squared " +
+                 "so the V-shaped wake looks like a real ship's at real speed")]
+        public float gravityScale = 1f;
+        [Tooltip("Waves this short (m) die at shortWaveDamp per second; shorter ones faster (∝ 1/length²)")]
+        public float shortWaveLength = 1.5f;
+        [Tooltip("Decay of the short waves, 1/s at shortWaveLength")]
+        public float shortWaveDamp = 2f;
+        [Tooltip("The stern leaves a weaker hole than the bow pushes (the turbulent wake fills it): 1 = same, 0 = none")]
+        [Range(0f, 1f)] public float sternSink = 0.5f;
+        [Tooltip("Under way the grid moves astern by up to this much, so more of the wake fits in it, meters")]
+        public float lookBehind = 32f;
 
         [Header("Foam")]
         public float foamLifetime = 4f;
@@ -45,6 +57,7 @@ namespace SailingGame.Ship
         static readonly int WakeTexelId = Shader.PropertyToID("_ShipWakeTexel");
 
         ShipHull hull;
+        Rigidbody body;
         RenderTexture stateA, stateB, hullA, hullB, hullDelta, fieldF, fieldG;
         ComputeBuffer probePosBuffer, probeOutBuffer;
         int kHull, kRows, kCols, kPropagate, kApply, kProbe;
@@ -182,6 +195,11 @@ namespace SailingGame.Ship
 
             // Grid follows the hull, snapped to whole cells
             Vector3 c = hull.transform.TransformPoint(new Vector3(hull.centerX, hull.waterlineY, (hull.zMin + hull.zMax) * 0.5f));
+            if (body == null) body = GetComponent<Rigidbody>();
+            Vector3 vel = body != null ? body.linearVelocity : Vector3.zero;
+            vel.y = 0f;
+            float speed = vel.magnitude;
+            if (speed > 0.1f) c -= vel / speed * (lookBehind * Mathf.Clamp01(speed / 5f));
             var newOrigin = new Vector2Int(Mathf.RoundToInt(c.x / cellSize) - resolution / 2, Mathf.RoundToInt(c.z / cellSize) - resolution / 2);
             Vector2Int shift = hasOrigin ? newOrigin - originCell : Vector2Int.zero;
             originCell = newOrigin;
@@ -193,7 +211,11 @@ namespace SailingGame.Ship
             compute.SetVector("_Origin", origin);
             compute.SetFloat("_Dt", dt);
             compute.SetFloat("_Damping", damping);
-            compute.SetFloat("_Gravity", Physics.gravity.magnitude);
+            compute.SetFloat("_Gravity", Physics.gravity.magnitude * Mathf.Max(gravityScale, 0.1f));
+            compute.SetFloat("_SinkScale", sternSink);
+            compute.SetFloat("_ShortWaveDamp", shortWaveDamp);
+            compute.SetFloat("_ShortWaveLength", shortWaveLength);
+            compute.SetFloat("_FoamSpeedScale", Mathf.Sqrt(Mathf.Max(gravityScale, 0.1f)));
             compute.SetFloat("_SourceScale", sourceStrength / steps);
             compute.SetFloat("_FoamDecay", 1f / Mathf.Max(foamLifetime, 0.1f));
             compute.SetFloat("_FoamGain", foamAmount);

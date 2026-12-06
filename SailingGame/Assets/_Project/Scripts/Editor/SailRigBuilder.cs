@@ -43,6 +43,7 @@ namespace SailingGame.EditorTools
             public Vector2[] uv;
             public int[] tris;
             public bool[] removed;      // per triangle
+            public Matrix4x4 toShip;    // mesh space -> ship local
             public List<Island> islands = new List<Island>();
         }
 
@@ -78,7 +79,24 @@ namespace SailingGame.EditorTools
 
         static Vector2Int CellOf(Vector3 p) => new Vector2Int(Mathf.FloorToInt(p.y / Cell), Mathf.FloorToInt(p.z / Cell));
 
-        public static void Build(GameObject ship, ShipHull hull)
+        /// <summary>
+        /// Where the rudder is in a model that is one solid mesh. Given in the model's own mesh space
+        /// (measured from a side view of the stern): the hinge line (front edge of the blade, through the pintles)
+        /// and the height of the rudder head. Everything aft of the hinge, close to the centreline, below the head,
+        /// made of one of the listed materials, is cut out and turns with the helm.
+        /// </summary>
+        public class RudderSpec
+        {
+            public Vector2 hingeBottom;   // (along, up) in mesh space
+            public Vector2 hingeTop;      // (along, up) in mesh space
+            public float headTop;         // top of the rudder head, "up" in mesh space
+            public float halfWidth = 0.45f;
+            public string[] materials = { "WoodBrown", "MetalRusty", "Rope_02" };
+            // mesh space axes: which component is "along the ship" and which is "up"
+            public int alongAxis = 1, upAxis = 2;
+        }
+
+        public static void Build(GameObject ship, ShipHull hull, RudderSpec rudderSpec = null)
         {
             var root = ship.transform;
             float bow = hull.bowSign;
@@ -99,6 +117,7 @@ namespace SailingGame.EditorTools
                     local = new Vector3[raw.Length], normals = mesh.normals, tangents = mesh.tangents, uv = mesh.uv,
                     tris = mesh.GetTriangles(0),
                 };
+                s.toShip = m;
                 for (int i = 0; i < raw.Length; i++) s.local[i] = m.MultiplyPoint3x4(raw[i]);
                 for (int i = 0; i < s.normals.Length; i++) s.normals[i] = m.MultiplyVector(s.normals[i]).normalized;
                 for (int i = 0; i < s.tangents.Length; i++)
@@ -380,13 +399,15 @@ namespace SailingGame.EditorTools
                 }
             }
 
+            // ---------- rudder: cut out by triangles (the blade touches the sternpost along the hinge)
+            if (rudderSpec != null && sources.Count > 0) BuildRudder(ship, hull, sources, rudderSpec, generated);
+
             // ---------- the model without the cut-out pieces
             foreach (var s in sources)
             {
-                bool any = false;
                 foreach (var isl in s.islands)
-                    if (isl.used) { any = true; foreach (int t in isl.triStarts) s.removed[t / 3] = true; }
-                if (!any) continue;
+                    if (isl.used) foreach (int t in isl.triStarts) s.removed[t / 3] = true;
+                if (System.Array.IndexOf(s.removed, true) < 0) continue;
                 var keep = new List<int>(s.tris.Length);
                 for (int t = 0; t < s.tris.Length; t += 3)
                     if (!s.removed[t / 3]) { keep.Add(s.tris[t]); keep.Add(s.tris[t + 1]); keep.Add(s.tris[t + 2]); }
@@ -412,6 +433,64 @@ namespace SailingGame.EditorTools
             AssetDatabase.SaveAssets();
             Debug.Log($"Rig: {masts.Count} masts, {yards.Count} yards, {sails.Count} sails " +
                       $"({jibs} jibs, {stays} staysails), {clusters.Count} fore-and-aft bundles.");
+        }
+
+        static void BuildRudder(GameObject ship, ShipHull hull, List<Source> sources, RudderSpec spec, List<Mesh> generated)
+        {
+            Vector3 MeshPoint(Vector2 alongUp)
+            {
+                var v = Vector3.zero;
+                v[spec.alongAxis] = alongUp.x;
+                v[spec.upAxis] = alongUp.y;
+                return v;
+            }
+            Matrix4x4 m = sources[0].toShip;
+            Vector3 bottom = m.MultiplyPoint3x4(MeshPoint(spec.hingeBottom));
+            Vector3 top = m.MultiplyPoint3x4(MeshPoint(spec.hingeTop));
+            bottom.x = top.x = hull.centerX;
+            float headTop = m.MultiplyPoint3x4(MeshPoint(new Vector2(spec.hingeTop.x, spec.headTop))).y;
+            Vector3 axis = (top - bottom).normalized;
+            Vector3 aft = new Vector3(0f, 0f, -hull.bowSign);
+            // Unit vector across the hinge line pointing aft (perpendicular to the hinge, in the centre plane)
+            Vector3 aftOfHinge = (aft - axis * Vector3.Dot(aft, axis)).normalized;
+
+            var parts = new List<Island>();
+            int count = 0;
+            foreach (var s in sources)
+            {
+                bool wanted = false;
+                foreach (var name in spec.materials) wanted |= s.matName.Contains(name);
+                if (!wanted) continue;
+                var isl = new Island { src = s };
+                for (int t = 0; t < s.tris.Length; t += 3)
+                {
+                    if (s.removed[t / 3]) continue;
+                    Vector3 c = (s.local[s.tris[t]] + s.local[s.tris[t + 1]] + s.local[s.tris[t + 2]]) / 3f;
+                    if (Mathf.Abs(c.x - hull.centerX) > spec.halfWidth || c.y > headTop) continue;
+                    if (Vector3.Dot(c - bottom, aftOfHinge) < 0.01f) continue;      // forward of the hinge: sternpost
+                    if (Vector3.Dot(c - bottom, aft) > 4f) continue;                // far astern: not the rudder
+                    isl.triStarts.Add(t);
+                    s.removed[t / 3] = true;
+                    count++;
+                }
+                if (isl.triStarts.Count > 0) parts.Add(isl);
+            }
+            if (parts.Count == 0)
+            {
+                Debug.LogWarning("Rudder: nothing found aft of the hinge line.");
+                return;
+            }
+
+            // Pivot on the hinge, local Y along the hinge: the rudder turns about its local Y
+            var pivot = new GameObject("Rudder").transform;
+            pivot.SetParent(ship.transform, false);
+            pivot.localPosition = (bottom + top) * 0.5f;
+            pivot.localRotation = Quaternion.LookRotation(Vector3.Cross(Vector3.right, axis), axis);
+            MakePart(pivot, "Blade", parts, Vector3.zero, Quaternion.identity, generated);
+            var rudder = ship.GetComponent<ShipRudder>();
+            if (rudder == null) rudder = ship.AddComponent<ShipRudder>();
+            rudder.pivot = pivot;
+            Debug.Log($"Rudder: {count} triangles cut out, hinge {Vector3.Distance(bottom, top):F1} m.");
         }
 
         // ------------------------------------------------------------------ helpers
@@ -681,40 +760,18 @@ namespace SailingGame.EditorTools
             return go.transform;
         }
 
-        /// <summary>Off-white canvas, 1 m × 1 m tile: a seam at the panel edge and a faint weave.</summary>
+        /// <summary>Sailcloth material (SailingGame/SailCanvas): panels, seams, light through the cloth, wrinkles.</summary>
         static Material CreateCanvasMaterial()
         {
-            const int size = 128;
-            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
-            var rnd = new System.Random(7);
-            var px = new Color32[size * size];
-            for (int y = 0; y < size; y++)
-            for (int x = 0; x < size; x++)
-            {
-                float v = 1f - (float)rnd.NextDouble() * 0.04f;
-                v *= 1f - 0.025f * Mathf.Abs(Mathf.Sin(y * 0.9f));               // weave
-                if (x < 2 || x >= size - 1) v *= 0.8f;                           // seam between panels
-                else if (x == 6 || x == size - 6) v *= 0.92f;                    // stitching
-                byte b = (byte)Mathf.Clamp(Mathf.RoundToInt(v * 255f), 0, 255);
-                px[y * size + x] = new Color32(b, b, b, 255);
-            }
-            tex.SetPixels32(px);
-            tex.Apply();
-            File.WriteAllBytes(CanvasTexturePath, tex.EncodeToPNG());
-            Object.DestroyImmediate(tex);
-            AssetDatabase.ImportAsset(CanvasTexturePath);
-            var importer = (TextureImporter)AssetImporter.GetAtPath(CanvasTexturePath);
-            importer.wrapMode = TextureWrapMode.Repeat;
-            importer.mipmapEnabled = true;
-            importer.anisoLevel = 4;
-            importer.SaveAndReimport();
-            var canvasTex = AssetDatabase.LoadAssetAtPath<Texture2D>(CanvasTexturePath);
-
             AssetDatabase.DeleteAsset(CanvasMaterialPath);
-            var mat = new Material(Shader.Find("Universal Render Pipeline/Lit"));
-            mat.SetTexture("_BaseMap", canvasTex);
-            mat.SetColor("_BaseColor", new Color(0.88f, 0.84f, 0.74f));
-            mat.SetFloat("_Smoothness", 0.1f);
+            AssetDatabase.DeleteAsset(CanvasTexturePath); // the old tiled texture: the shader draws the canvas itself
+            var shader = Shader.Find("SailingGame/SailCanvas");
+            if (shader == null)
+            {
+                Debug.LogError("Rig: shader 'SailingGame/SailCanvas' not found.");
+                shader = Shader.Find("Universal Render Pipeline/Lit");
+            }
+            var mat = new Material(shader);
             AssetDatabase.CreateAsset(mat, CanvasMaterialPath);
             return mat;
         }

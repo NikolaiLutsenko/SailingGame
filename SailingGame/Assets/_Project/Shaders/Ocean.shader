@@ -192,9 +192,7 @@ Shader "SailingGame/Ocean"
                 // Only large and medium cascades: foam comes from breaking waves, not from ripples
                 float compression = (1.0 - turb.x) + 0.7 * (1.0 - turb.y);
                 float2 fp = i.baseXZ * _FoamNoiseScale;
-                float n = OceanValueNoise(fp + _OceanTime * 0.03) * 0.55
-                        + OceanValueNoise(fp * 2.3 - _OceanTime * 0.05) * 0.3
-                        + OceanValueNoise(fp * 5.1) * 0.15;
+                float n = OceanFoamNoise(fp + _OceanTime * float2(0.03, 0.02));
                 float threshold = lerp(1.0, 0.1, _FoamCoverage);
                 float foam = saturate((compression - threshold) * _FoamScale);
                 foam = saturate(foam * (0.35 + 1.3 * n) - 0.15 * (1.0 - foam));
@@ -210,6 +208,10 @@ Shader "SailingGame/Ocean"
                 // Foam churned up by the ship's own waves (bow wave, wake)
                 float wakeFoam = OceanWakeSample(i.baseXZ).z;
                 foam = max(foam, saturate(wakeFoam * (0.2 + 1.6 * n) - 0.2) * 0.9);
+                // Foam left along the ship's path: broken up into patches, thinner as it spreads
+                float trailFoam = OceanTrailSample(i.baseXZ).y;
+                float trailNoise = OceanFoamNoise(i.baseXZ * 0.35 + 7.3);
+                foam = max(foam, saturate(trailFoam * (0.3 + 1.6 * trailNoise * n) - 0.12) * 0.85);
                 half3 foamLit = _FoamColor.rgb * (ambient + lightColor * (NdotL * 0.7 + 0.3) * lerp(0.5, 1.0, shadow));
                 color = lerp(color, foamLit, foam);
 

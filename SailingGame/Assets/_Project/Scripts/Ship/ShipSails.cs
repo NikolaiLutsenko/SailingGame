@@ -1,6 +1,9 @@
 using System;
 using SailingGame.Wind;
+using Unity.Collections;
+using Unity.Jobs;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.InputSystem;
 
 namespace SailingGame.Ship
@@ -59,10 +62,32 @@ namespace SailingGame.Ship
 
         [Header("Look")]
         [Tooltip("Depth of a square sail's belly in a good wind, fraction of the canvas that is out (grows as the sail unrolls)")]
-        public float squareBelly = 0.3f;
+        public float squareBelly = 0.34f;
         [Tooltip("Depth of a fore-and-aft sail's belly, fraction of the luff length")]
-        public float foreAftBelly = 0.11f;
-        public int columns = 12, rows = 10;
+        public float foreAftBelly = 0.125f;
+        [Tooltip("Extra belly running dead downwind (the whole wind presses straight into the canvas), fraction")]
+        [Range(0f, 1f)] public float runningBelly = 0.3f;
+        [Tooltip("Head to wind the wind presses on the front of the canvas: belly backwards, fraction of a full belly")]
+        [Range(0f, 0.5f)] public float backwindBelly = 0.12f;
+        [Tooltip("Square sails: how far the deepest point moves across toward leeward when the wind hits the sail at an angle")]
+        [Range(0f, 1f)] public float bellySkew = 0.6f;
+        [Tooltip("Square sails: how much the belly is also blown sideways (downwind) when the wind hits the sail at an angle")]
+        [Range(0f, 1f)] public float bellySideShift = 0.25f;
+        public int columns = 16, rows = 14;
+
+        [Header("Motion")]
+        [Tooltip("Natural frequency of the canvas answering a gust, Hz (the belly fills with a little overshoot)")]
+        public float bellySpringHz = 0.9f;
+        [Tooltip("0 = rings forever, 1 = no overshoot")]
+        [Range(0.05f, 1f)] public float bellyDamping = 0.35f;
+        [Tooltip("Each sail breathes a little on its own, fraction of the belly")]
+        [Range(0f, 0.3f)] public float bellyFlicker = 0.06f;
+        [Tooltip("Length of the waves the wind drives across the canvas, m")]
+        public float rippleWavelength = 4f;
+        [Tooltip("Height of those waves on a full sail, fraction of the belly depth")]
+        [Range(0f, 0.3f)] public float rippleAmount = 0.09f;
+        [Tooltip("Height of the flogging waves on a slack sail, fraction of the belly depth")]
+        [Range(0f, 1f)] public float flogAmount = 0.2f;
 
         /// <summary>Commanded sail level, 0..1 (what the player asked for).</summary>
         public float Level { get; private set; }
@@ -74,11 +99,30 @@ namespace SailingGame.Ship
         ShipHull hull;
         Mesh[] meshes;
         Renderer[] renderers;
-        Vector3[] verts;
-        Vector2[] uvs;
+        // Shapes are built by a Burst job (SailShapeJob), scheduled in Update and finished in LateUpdate
+        NativeArray<SailVertex> jobVerts;
+        NativeArray<SailUV> jobUVs;
+        NativeArray<SailFrame> jobFrames;
+        NativeArray<Unity.Mathematics.float3> jobMin, jobMax;
+        JobHandle shapeJob;
+        bool shapeJobPending, shapeJobWritesUV;
+        int vertsPerSail;
+        float[] dyn, dynVel;          // per sail: belly with inertia (a damped spring)
+        float[] puff;                 // per sail: local gust (1 = plain wind)
+        float[] flowSigns;            // per square sail: which way the wind crosses it (kept until clearly reversed)
+        float uvDeployed = -1f;       // UVs are re-sent only when the amount of sail out changes
+        MaterialPropertyBlock block;
+        float windSpeed, targetGustRaw = 1f, run;
+        static readonly int SailStateId = Shader.PropertyToID("_SailState");
+        static readonly int SailFlowId = Shader.PropertyToID("_SailFlow");
+        static readonly int SailSizeId = Shader.PropertyToID("_SailSize");
         float holdTimer;
         int lastDir;
         float fill = 1f, gust = 1f, leeward = 1f, brace;
+        Vector3 windWorld = Vector3.forward; // where the wind blows TO, smoothed (sails react with some lag)
+
+        /// <summary>+1 = full belly forward (wind from behind the canvas), down to -backwindBelly head to wind.</summary>
+        float BellyAmount => Mathf.Lerp(-backwindBelly, 1f, fill);
 
         void Awake()
         {
@@ -86,14 +130,32 @@ namespace SailingGame.Ship
             Level = Deployed = Mathf.Clamp01(startLevel);
             if (canvasMaterial == null)
             {
-                canvasMaterial = new Material(Shader.Find("Universal Render Pipeline/Lit"));
-                canvasMaterial.SetColor("_BaseColor", new Color(0.88f, 0.84f, 0.74f));
-                canvasMaterial.SetFloat("_Smoothness", 0.1f);
+                var canvas = Shader.Find("SailingGame/SailCanvas");
+                canvasMaterial = new Material(canvas != null ? canvas : Shader.Find("Universal Render Pipeline/Lit"));
+                if (canvas == null) canvasMaterial.SetFloat("_Cull", 0f);
             }
 
-            int n = (columns + 1) * (rows + 1);
-            verts = new Vector3[n * 2];
-            uvs = new Vector2[n * 2];
+            // One sheet, drawn from both sides by the canvas shader
+            int n = vertsPerSail = (columns + 1) * (rows + 1);
+            jobVerts = new NativeArray<SailVertex>(n * sails.Length, Allocator.Persistent);
+            jobUVs = new NativeArray<SailUV>(n * sails.Length, Allocator.Persistent);
+            jobFrames = new NativeArray<SailFrame>(sails.Length, Allocator.Persistent);
+            jobMin = new NativeArray<Unity.Mathematics.float3>(sails.Length, Allocator.Persistent);
+            jobMax = new NativeArray<Unity.Mathematics.float3>(sails.Length, Allocator.Persistent);
+            var layout = new[]
+            {
+                new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3, 0),
+                new VertexAttributeDescriptor(VertexAttribute.Normal, VertexAttributeFormat.Float32, 3, 0),
+                new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 2, 1),
+                new VertexAttributeDescriptor(VertexAttribute.TexCoord1, VertexAttributeFormat.Float32, 2, 1),
+            };
+            dyn = new float[sails.Length];
+            dynVel = new float[sails.Length];
+            puff = new float[sails.Length];
+            flowSigns = new float[sails.Length];
+            for (int i = 0; i < flowSigns.Length; i++) flowSigns[i] = 1f;
+            for (int i = 0; i < puff.Length; i++) puff[i] = 1f;
+            block = new MaterialPropertyBlock();
             int[] tris = BuildTriangles();
             meshes = new Mesh[sails.Length];
             renderers = new Renderer[sails.Length];
@@ -103,9 +165,16 @@ namespace SailingGame.Ship
                 go.transform.SetParent(sails[i].frame != null ? sails[i].frame : transform, false);
                 var mesh = new Mesh { name = go.name };
                 mesh.MarkDynamic();
-                mesh.vertices = verts;
-                mesh.uv = uvs;
-                mesh.triangles = tris;
+                mesh.SetVertexBufferParams(n, layout);
+                mesh.SetIndexBufferParams(tris.Length, n > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16);
+                if (n > 65535) mesh.SetIndexBufferData(tris, 0, 0, tris.Length, NoChecks);
+                else
+                {
+                    var t16 = new ushort[tris.Length];
+                    for (int t = 0; t < tris.Length; t++) t16[t] = (ushort)tris[t];
+                    mesh.SetIndexBufferData(t16, 0, 0, t16.Length, NoChecks);
+                }
+                mesh.SetSubMesh(0, new SubMeshDescriptor(0, tris.Length), NoChecks);
                 go.AddComponent<MeshFilter>().sharedMesh = mesh;
                 var r = go.AddComponent<MeshRenderer>();
                 r.sharedMaterial = canvasMaterial;
@@ -113,8 +182,13 @@ namespace SailingGame.Ship
                 renderers[i] = r;
             }
             UpdateWind(true);
+            for (int i = 0; i < sails.Length; i++) dyn[i] = BellyTarget(i, 0f);
             UpdateVisuals(0f);
+            FinishShapes();
         }
+
+        const MeshUpdateFlags NoChecks = MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontRecalculateBounds |
+                                         MeshUpdateFlags.DontResetBoneBounds;
 
         void Update()
         {
@@ -123,9 +197,34 @@ namespace SailingGame.Ship
             float rate = Level > Deployed ? 1f / Mathf.Max(setTime, 0.1f) : 1f / Mathf.Max(furlTime, 0.1f);
             Deployed = Mathf.MoveTowards(Deployed, Level, rate * Time.deltaTime);
             UpdateWind(false);
+            UpdateBellySprings(Time.deltaTime, Time.time);
             foreach (var y in yards)
                 if (y != null) y.localRotation = Quaternion.AngleAxis(brace, Vector3.up);
             UpdateVisuals(Time.time);
+        }
+
+        void LateUpdate()
+        {
+            using var perf = SailingGame.Core.PerfTimer.Measure("Sails");
+            FinishShapes();
+        }
+
+        /// <summary>Waits for the shape job (it ran alongside the rest of the frame) and hands the meshes to the GPU.</summary>
+        void FinishShapes()
+        {
+            if (!shapeJobPending) return;
+            shapeJob.Complete();
+            shapeJobPending = false;
+            int n = vertsPerSail;
+            for (int i = 0; i < sails.Length; i++)
+            {
+                if (jobFrames[i].visible == 0) continue;
+                var mesh = meshes[i];
+                mesh.SetVertexBufferData(jobVerts, i * n, 0, n, 0, NoChecks);
+                if (shapeJobWritesUV) mesh.SetVertexBufferData(jobUVs, i * n, 0, n, 1, NoChecks);
+                Vector3 mn = jobMin[i], mx = jobMax[i];
+                mesh.bounds = new Bounds((mn + mx) * 0.5f, mx - mn);
+            }
         }
 
         void ReadInput()
@@ -161,6 +260,11 @@ namespace SailingGame.Ship
                 targetFill = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(36f, 56f, twa));
                 targetGust = Mathf.Clamp(wind.Speed / Mathf.Max(wind.baseSpeed, 0.1f), 0.7f, 1.4f) *
                              Mathf.Clamp(wind.baseSpeed / 8f, 0.5f, 1.2f);
+                targetGustRaw = targetGust;
+                windSpeed = wind.Speed;
+                // Running dead downwind the wind presses straight into the canvas: a deeper belly
+                float targetRun = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(110f, 180f, twa));
+                run = instant ? targetRun : Mathf.Lerp(run, targetRun, 1f - Mathf.Exp(-Time.deltaTime * 1.5f));
 
                 // Where the wind blows TO, in the ship's frame
                 Vector3 windTo = transform.InverseTransformDirection(wind.DirectionVector);
@@ -169,20 +273,25 @@ namespace SailingGame.Ship
                 {
                     windTo.Normalize();
                     float off = Vector3.SignedAngle(BowLocal, windTo, Vector3.up);
-                    targetBrace = Mathf.Sign(off) * braceByWind.Evaluate(Mathf.Abs(off));
-                    if (Mathf.Abs(windTo.x) > 0.05f) targetLee = Mathf.Sign(windTo.x);
+                    // Head to wind the side the wind comes from flips back and forth with every wave: the crew keeps
+                    // the yards and sheets where they are until the wind is clearly on the other side
+                    float braceSide = Mathf.Abs(off) > 150f && Mathf.Abs(brace) > 1f ? Mathf.Sign(brace) : Mathf.Sign(off);
+                    targetBrace = braceSide * braceByWind.Evaluate(Mathf.Abs(off));
+                    if (Mathf.Abs(windTo.x) > 0.3f) targetLee = Mathf.Sign(windTo.x);
                 }
             }
             float k = instant ? 1f : 1f - Mathf.Exp(-Time.deltaTime * 2f);
             fill = Mathf.Lerp(fill, targetFill, k);
             gust = Mathf.Lerp(gust, targetGust, k);
             leeward = Mathf.Lerp(leeward, targetLee, instant ? 1f : 1f - Mathf.Exp(-Time.deltaTime * 1.2f));
+            if (wind != null) windWorld = instant ? wind.DirectionVector : Vector3.Slerp(windWorld, wind.DirectionVector, k);
             brace = instant ? targetBrace : Mathf.MoveTowardsAngle(brace, targetBrace, braceSpeed * Time.deltaTime);
         }
 
         void UpdateVisuals(float time)
         {
             if (meshes == null) return;
+            FinishShapes();
             float d = Deployed;
             for (int i = 0; i < sails.Length; i++)
             {
@@ -196,137 +305,146 @@ namespace SailingGame.Ship
                 }
                 bool visible = d > 0.005f;
                 renderers[i].enabled = visible;
-                if (!visible) continue;
+                if (!visible) { jobFrames[i] = new SailFrame(); continue; }
                 switch (s.kind)
                 {
-                    case SailKind.Square: BuildSquare(s, d, time, i); break;
-                    case SailKind.Staysail: BuildStaysail(s, d, time, i); break;
-                    default: BuildGaff(s, d, time, i); break;
+                    case SailKind.Square: jobFrames[i] = SquareFrame(s, d, time, i); break;
+                    case SailKind.Staysail: jobFrames[i] = StaysailFrame(s, d, time, i); break;
+                    default: jobFrames[i] = GaffFrame(s, d, time, i); break;
                 }
-                var mesh = meshes[i];
-                mesh.vertices = verts;
-                mesh.uv = uvs;
-                mesh.RecalculateNormals();
-                mesh.RecalculateBounds();
             }
+            // UVs only change with the amount of sail out
+            shapeJobWritesUV = d != uvDeployed;
+            shapeJob = new SailShapeJob
+            {
+                frames = jobFrames, columns = columns, rows = rows, writeUV = shapeJobWritesUV,
+                vertices = jobVerts, uvs = jobUVs, boundsMin = jobMin, boundsMax = jobMax,
+            }.Schedule(sails.Length, 1);
+            JobHandle.ScheduleBatchedJobs();
+            shapeJobPending = true;
+            uvDeployed = d;
         }
 
         float Slack => 1f - Mathf.Clamp01(fill);
 
-        /// <summary>Flutter: small ripples on a full sail, wild flogging on a slack one. u, v in 0..1.</summary>
-        float Flutter(float time, float u, float v, float phase, float edge)
+        /// <summary>What the belly of sail i wants to be right now (gust, running, its own small breathing).</summary>
+        float BellyTarget(int i, float time)
         {
-            float wave = Mathf.Sin(time * 7f + v * 6f + u * 4f + phase) * Mathf.Sin(time * 3.1f + u * 5f + phase * 0.7f);
-            return wave * (0.35f * Slack + 0.05f * edge);
+            float own = (Mathf.PerlinNoise(time * 0.45f, i * 3.7f) - 0.5f) * 2f;
+            float local = puff != null && i < puff.Length ? puff[i] : 1f;
+            return BellyAmount * targetGustRaw * local * (1f + runningBelly * run) * (1f + bellyFlicker * own);
         }
 
-        void SetVertex(int k, Vector3 p, Vector2 uv)
+        /// <summary>The canvas has mass: the belly follows the wind as a damped spring, so a gust fills it with a small snap.</summary>
+        void UpdateBellySprings(float dt, float time)
         {
-            int n = (columns + 1) * (rows + 1);
-            verts[k] = p; verts[k + n] = p;
-            uvs[k] = uv; uvs[k + n] = uv;
+            if (dyn == null || dt <= 0f) return;
+            float w = 2f * Mathf.PI * Mathf.Max(bellySpringHz, 0.05f);
+            int steps = Mathf.CeilToInt(dt / 0.02f);
+            float h = dt / steps;
+            var wind = WindSystem.Instance;
+            for (int i = 0; i < sails.Length; i++)
+            {
+                // A puff hits each sail where it is: the fore sails first, then the ones aft
+                puff[i] = wind != null && renderers[i] != null ? wind.GustAt(renderers[i].bounds.center) : 1f;
+                float target = BellyTarget(i, time);
+                for (int k = 0; k < steps; k++)
+                {
+                    dynVel[i] += (w * w * (target - dyn[i]) - 2f * bellyDamping * w * dynVel[i]) * h;
+                    dyn[i] += dynVel[i] * h;
+                }
+            }
         }
 
-        void BuildSquare(Sail s, float deployed, float time, int index)
+        // Waves the wind drives across the canvas, from the windward edge to the leeward one: a light shiver on a
+        // full sail (stronger at the free edges and when a puff hits), wild flogging on a slack one (see SailShapeJob).
+        float RippleK => 2f * Mathf.PI / Mathf.Max(rippleWavelength, 0.5f);
+        /// <summary>Phase the waves have travelled by now (they run along the canvas at about a third of the wind speed).</summary>
+        float RipplePhase(float time) => RippleK * (1.5f + 0.35f * windSpeed + 3f * Slack) * time;
+
+        /// <summary>How hard the belly is moving right now (a gust hitting it), 0..~2.</summary>
+        float GustHit(int i) => Mathf.Min(Mathf.Abs(dynVel[i]) * 3f, 2f);
+
+        /// <summary>Per-sail values for the canvas shader: slack, ripple strength, flow direction (in UV metres), size, kind.</summary>
+        void PushShaderState(int i, Vector2 flow, float width, float height, float deployed)
         {
-            Vector3 forward = BowLocal; // in the yard's frame: braced together with the yard
-            Vector3 side = Vector3.right;
+            float slack = Slack;
+            block.SetVector(SailStateId, new Vector4(slack, 0.25f + 0.75f * slack, i * 0.37f, Mathf.Clamp01(fill)));
+            flow = flow.sqrMagnitude > 1e-6f ? flow.normalized : Vector2.right;
+            block.SetVector(SailFlowId, new Vector4(flow.x, flow.y, 0f, 0f));
+            block.SetVector(SailSizeId, new Vector4(width, height, (float)sails[i].kind, deployed));
+            renderers[i].SetPropertyBlock(block);
+        }
+
+        SailFrame BaseFrame(Sail s, float deployed, float time, int index, float depth, float phase)
+        {
+            return new SailFrame
+            {
+                kind = (int)s.kind, visible = 1,
+                p0 = s.p0, p1 = s.p1, p2 = s.p2, p3 = s.p3, w0 = s.w0, w1 = s.w1,
+                deployed = deployed, depth = depth, amount = dyn[index],
+                bowSign = hull.bowSign, leeward = leeward, sideShift = bellySideShift, flowSign = 1f,
+                k = RippleK, travelled = RipplePhase(time), phase = phase, time = time,
+                rippleAmount = rippleAmount, flogAmount = flogAmount, slack = Slack, hit = GustHit(index),
+            };
+        }
+
+        SailFrame SquareFrame(Sail s, float deployed, float time, int index)
+        {
             float height = Mathf.Max(s.p0.y - s.p1.y, 0.1f);
             // The belly grows with the canvas that is out: depth is a fraction of the CURRENT length of the sail
-            float depth = squareBelly * height * deployed * gust;
+            var f = BaseFrame(s, deployed, time, index, squareBelly * height * deployed, index * 1.7f);
             // While the sail comes down its foot hangs free; once fully set the sheets pull it to the yard below
-            float footBelly = Mathf.Lerp(0.8f, s.footBelly, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.85f, 1f, deployed)));
-            for (int r = 0; r <= rows; r++)
-            {
-                float v = (float)r / rows;          // 0 at the yard, 1 at the sail's current foot
-                float along = v * deployed;         // how far down the full sail this row is
-                Vector3 centre = Vector3.Lerp(s.p0, s.p1, along);
-                float halfWidth = Mathf.Lerp(s.w0, s.w1, along);
-                // Belly along the current length: none at the yard, deepest in the middle, the foot as free as it is
-                float profile = (Mathf.Sin(Mathf.PI * v) + footBelly * v * v) / (1f + 0.25f * footBelly);
-                for (int c = 0; c <= columns; c++)
-                {
-                    float u = (float)c / columns * 2f - 1f;
-                    float across = 1f - u * u;
-                    float belly = depth * fill * across * profile;
-                    float wobble = depth * Flutter(time, u, v, index * 1.7f, v) * across * v;
-                    Vector3 p = centre + side * (u * halfWidth) + forward * (belly + wobble);
-                    SetVertex(r * (columns + 1) + c, p, new Vector2(u * halfWidth, -along * height));
-                }
-            }
+            f.footBelly = Mathf.Lerp(0.8f, s.footBelly, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.85f, 1f, deployed)));
+            // Wind across the sail (in the yard's frame): the deepest point moves toward leeward and the canvas leans downwind
+            Vector3 windLocal = (s.frame != null ? s.frame : transform).InverseTransformDirection(windWorld);
+            f.windAcross = windLocal.x;
+            f.skew = Mathf.Clamp(windLocal.x * bellySkew, -0.6f, 0.6f);
+            if (Mathf.Abs(windLocal.x) > 0.3f) flowSigns[index] = Mathf.Sign(windLocal.x);
+            f.flowSign = flowSigns[index];
+            PushShaderState(index, new Vector2(f.flowSign, 0.35f), 2f * Mathf.Max(s.w0, s.w1), height, deployed);
+            return f;
         }
 
-        void BuildStaysail(Sail s, float deployed, float time, int index)
+        SailFrame StaysailFrame(Sail s, float deployed, float time, int index)
         {
-            // Hoisted up the stay: the whole triangle grows from the tack
             float luff = Vector3.Distance(s.p0, s.p1);
             float foot = Vector3.Distance(s.p0, s.p2);
-            float depth = foreAftBelly * luff * gust;
-            Vector3 lee = new Vector3(leeward, 0f, 0f);
-            for (int r = 0; r <= rows; r++)
-            {
-                float t = (float)r / rows;          // 0 on the stay, 1 at the clew
-                for (int c = 0; c <= columns; c++)
-                {
-                    float sL = (float)c / columns;  // 0 at the tack, 1 at the head
-                    Vector3 onLuff = Vector3.Lerp(s.p0, s.p1, sL);
-                    Vector3 p = Vector3.Lerp(onLuff, s.p2, t);
-                    float profile = Mathf.Sin(Mathf.PI * Mathf.Lerp(sL, 0.5f, t)) * Mathf.Sin(Mathf.PI * Mathf.Min(t * 0.8f + 0.1f, 1f)) * (1f - t * 0.6f);
-                    float belly = depth * fill * profile;
-                    float wobble = depth * Flutter(time, sL, t, index * 2.3f, t);
-                    p += lee * (belly + wobble);
-                    p = s.p0 + (p - s.p0) * deployed;
-                    SetVertex(r * (columns + 1) + c, p, new Vector2(sL * luff, t * foot) * deployed);
-                }
-            }
+            PushShaderState(index, new Vector2(0.25f, 1f), luff, foot, deployed);
+            return BaseFrame(s, deployed, time, index, foreAftBelly * luff, index * 2.3f);
         }
 
-        void BuildGaff(Sail s, float deployed, float time, int index)
+        SailFrame GaffFrame(Sail s, float deployed, float time, int index)
         {
-            // Opens out from the mast along the gaff and the boom
             float luff = Vector3.Distance(s.p0, s.p1);
             float head = Vector3.Distance(s.p1, s.p2);
-            float depth = foreAftBelly * Mathf.Max(luff, head) * deployed * gust;
-            Vector3 lee = new Vector3(leeward, 0f, 0f);
-            for (int r = 0; r <= rows; r++)
-            {
-                float v = (float)r / rows;          // 0 at the gaff, 1 at the boom
-                for (int c = 0; c <= columns; c++)
-                {
-                    float u = (float)c / columns * deployed; // 0 at the mast, 1 at the leech
-                    Vector3 top = Vector3.Lerp(s.p1, s.p2, u);
-                    Vector3 bottom = Vector3.Lerp(s.p0, s.p3, u);
-                    Vector3 p = Vector3.Lerp(top, bottom, v);
-                    float profile = (Mathf.Sin(Mathf.PI * u) * 0.75f + u * 0.25f) * Mathf.Sin(Mathf.PI * Mathf.Lerp(0.08f, 0.92f, v));
-                    float belly = depth * fill * profile;
-                    float wobble = depth * Flutter(time, u, v, index * 3.1f, u);
-                    p += lee * (belly + wobble);
-                    SetVertex(r * (columns + 1) + c, p, new Vector2(u * head, -v * luff));
-                }
-            }
+            PushShaderState(index, new Vector2(1f, 0.15f), head, luff, deployed);
+            return BaseFrame(s, deployed, time, index, foreAftBelly * Mathf.Max(luff, head) * deployed, index * 3.1f);
         }
 
         int[] BuildTriangles()
         {
-            int n = (columns + 1) * (rows + 1);
-            var tris = new int[columns * rows * 12];
+            var tris = new int[columns * rows * 6];
             int t = 0;
             for (int r = 0; r < rows; r++)
             for (int c = 0; c < columns; c++)
             {
                 int a = r * (columns + 1) + c, b = a + 1, d = a + columns + 1, e = d + 1;
-                // Front side
+                // One side; the canvas shader draws both and flips the normal on the back
                 tris[t++] = a; tris[t++] = b; tris[t++] = d;
                 tris[t++] = b; tris[t++] = e; tris[t++] = d;
-                // Back side: separate vertices with reversed winding, so both sides are lit correctly
-                tris[t++] = a + n; tris[t++] = d + n; tris[t++] = b + n;
-                tris[t++] = b + n; tris[t++] = d + n; tris[t++] = e + n;
             }
             return tris;
         }
 
         void OnDestroy()
         {
+            shapeJob.Complete();
+            if (jobVerts.IsCreated) jobVerts.Dispose();
+            if (jobUVs.IsCreated) jobUVs.Dispose();
+            if (jobFrames.IsCreated) jobFrames.Dispose();
+            if (jobMin.IsCreated) jobMin.Dispose();
+            if (jobMax.IsCreated) jobMax.Dispose();
             if (meshes == null) return;
             foreach (var m in meshes) if (m != null) Destroy(m);
         }

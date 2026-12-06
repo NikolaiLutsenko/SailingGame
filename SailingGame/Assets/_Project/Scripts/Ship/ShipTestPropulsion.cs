@@ -10,8 +10,10 @@ namespace SailingGame.Ship
     /// Q / E — turn the WIND by 15 degrees.
     /// </summary>
     [RequireComponent(typeof(Rigidbody), typeof(ShipHull))]
-    public class ShipTestPropulsion : MonoBehaviour
+    public class ShipTestPropulsion : MonoBehaviour, IShipSteering
     {
+        public float Rudder => rudder;
+
         public SailPolar polar;
         [Tooltip("Maximum push, m/s^2")]
         public float maxAcceleration = 0.9f;
@@ -25,7 +27,7 @@ namespace SailingGame.Ship
         public float maxTurnRate = 12f;
         [Tooltip("The rudder acts as if the ship moved at least this fast, m/s. Real ships cannot steer without speed; " +
                  "a small minimum keeps the ship from getting stuck head to wind")]
-        public float minSteerSpeed = 0.6f;
+        public float minSteerSpeed = 3f;
         [Tooltip("Seconds to move the rudder from centre to hard over")]
         public float rudderTime = 1.5f;
         [Tooltip("How strongly the keel resists sideways drift, 1/s")]
@@ -91,9 +93,11 @@ namespace SailingGame.Ship
             // Constant turning radius: turn rate = speed / radius (faster ship turns faster, same circle)
             float steerSpeed = Mathf.Max(Mathf.Abs(speed), minSteerSpeed);
             float turnRate = Mathf.Min(steerSpeed / Mathf.Max(turnRadius, 1f), maxTurnRate * Mathf.Deg2Rad);
-            float desiredYawRate = rudder * turnRate * Mathf.Sign(speed + 0.01f);
+            // Only a ship clearly going astern steers reversed (stopped head to wind it still answers the helm, slowly)
+            float desiredYawRate = rudder * turnRate * (speed < -0.5f ? -1f : 1f);
             float yawRate = rb.angularVelocity.y;
-            float yawAccel = Mathf.Clamp((desiredYawRate - yawRate) * 1.5f, -0.08f, 0.08f);
+            // Feed-forward the water's resistance to turning (angular damping), so the ship really reaches the asked rate
+            float yawAccel = Mathf.Clamp((desiredYawRate - yawRate) * 1.5f + desiredYawRate * rb.angularDamping, -0.08f, 0.08f);
             rb.AddTorque(Vector3.up * yawAccel, ForceMode.Acceleration);
 
             if (targetSpeed <= 0f) return;

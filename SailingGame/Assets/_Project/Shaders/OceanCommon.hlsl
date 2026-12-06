@@ -8,13 +8,28 @@ float4 _OceanLengthScales;
 float _OceanTime;
 float4 _OceanWindDir;       // xy = direction the waves travel toward (world x, z)
 
+// Ship trail along its path (set by ShipTrail.cs): x = calm, y = foam
+TEXTURE2D(_ShipTrailTex); SAMPLER(sampler_ShipTrailTex);
+float4 _ShipTrailParams; // xy = grid origin (world xz), z = 1 / grid size, w = enabled
+float _ShipTrailCalm;    // how much short waves are damped in the trail
+
+float2 OceanTrailSample(float2 xz)
+{
+    if (_ShipTrailParams.w < 0.5) return 0;
+    float2 uv = (xz - _ShipTrailParams.xy) * _ShipTrailParams.z;
+    float2 e = min(uv, 1.0 - uv);
+    float fade = saturate(min(e.x, e.y) / 0.05); // fades out toward the grid edge
+    if (fade <= 0.0) return 0;
+    return saturate(SAMPLE_TEXTURE2D_LOD(_ShipTrailTex, sampler_ShipTrailTex, uv, 0).xy) * fade;
+}
+
 // Hull shelter (set by ShipHull.cs): short waves are damped inside and downwind of the hull
 float4 _OceanShipCenter;    // xy = hull centre (world x, z), z = enabled
 float4 _OceanShipAxis;      // xy = ship forward (world x, z)
 float4 _OceanShipSize;      // x = length, y = beam, z = shelter strength, w = shelter length (m)
 
 // 1 = open water, lower = sheltered by the hull
-float OceanShelter(float2 xz)
+float OceanHullShelter(float2 xz)
 {
     if (_OceanShipCenter.z < 0.5) return 1.0;
     float2 w = _OceanWindDir.xy;
@@ -38,6 +53,12 @@ float OceanShelter(float2 xz)
     return 1.0 - _OceanShipSize.z * saturate(shelter);
 }
 
+// 1 = open water, lower = calm: the hull's shelter (ship at rest) and the trail it leaves along its path
+float OceanShelter(float2 xz)
+{
+    return min(OceanHullShelter(xz), 1.0 - _ShipTrailCalm * OceanTrailSample(xz).x);
+}
+
 // Dynamic waves around the ship (set by ShipWake.cs): x = height, z = foam
 TEXTURE2D(_ShipWakeTex); SAMPLER(sampler_ShipWakeTex);
 float4 _ShipWakeParams;  // xy = grid origin (world xz), z = 1 / grid size, w = enabled
@@ -51,6 +72,19 @@ float4 OceanWakeSample(float2 xz)
     float fade = saturate(min(e.x, e.y) / 0.08); // fades out toward the grid edge
     if (fade <= 0.0) return 0;
     return SAMPLE_TEXTURE2D_LOD(_ShipWakeTex, sampler_ShipWakeTex, uv, 0) * fade;
+}
+
+// Ship wave height smoothed to the ocean mesh's cell size: crests shorter than a triangle would otherwise
+// break into sharp facets (the mesh can only show what its vertices sample)
+float OceanWakeHeightForMesh(float2 xz, float cell)
+{
+    float h = OceanWakeSample(xz).x;
+    if (cell <= _ShipWakeTexel.x * 1.5) return h;
+    float r = cell * 0.5;
+    float sum = h * 2.0
+              + OceanWakeSample(xz + float2(r, 0)).x + OceanWakeSample(xz - float2(r, 0)).x
+              + OceanWakeSample(xz + float2(0, r)).x + OceanWakeSample(xz - float2(0, r)).x;
+    return sum / 6.0;
 }
 
 float2 OceanWakeSlope(float2 xz)
@@ -81,7 +115,7 @@ float3 OceanSampleDisplacement(float2 xz, float distance)
     float3 shortWaves = SAMPLE_TEXTURE2D_ARRAY_LOD(_OceanDisplacement, sampler_OceanDisplacement, xz / _OceanLengthScales.y, 1, OceanVertexLod(distance, _OceanLengthScales.y)).xyz
                       + SAMPLE_TEXTURE2D_ARRAY_LOD(_OceanDisplacement, sampler_OceanDisplacement, xz / _OceanLengthScales.z, 2, OceanVertexLod(distance, _OceanLengthScales.z)).xyz;
     d += shortWaves * shelter;
-    d.y += OceanWakeSample(xz).x;
+    d.y += OceanWakeHeightForMesh(xz, max(distance * _OceanVertexCellFactor, 0.05));
     return d;
 }
 
@@ -170,5 +204,16 @@ float OceanValueNoise(float2 p)
     float2 u = f * f * (3.0 - 2.0 * f);
     return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
 }
+
+// Foam breakup noise: octaves rotated against each other, so the square grid of value noise never shows
+float OceanFoamNoise(float2 p)
+{
+    const float2x2 r1 = float2x2(0.799, -0.602, 0.602, 0.799);   // 37 degrees
+    const float2x2 r2 = float2x2(0.485, 0.875, -0.875, 0.485);   // -61 degrees
+    return OceanValueNoise(mul(r1, p)) * 0.55
+         + OceanValueNoise(mul(r2, p) * 2.3 + 17.1) * 0.3
+         + OceanValueNoise(mul(r1, mul(r2, p)) * 5.1 + 41.3) * 0.15;
+}
+
 
 #endif

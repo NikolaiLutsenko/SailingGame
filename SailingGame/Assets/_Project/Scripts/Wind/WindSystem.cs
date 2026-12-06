@@ -33,6 +33,17 @@ namespace SailingGame.Wind
         [Tooltip("Gusts also veer the wind a little, degrees")]
         [Range(0f, 20f)] public float gustVeer = 4f;
 
+        [Header("Gust puffs")]
+        [Tooltip("Local puffs of stronger wind that fly over the water with the wind and hit the sails one after another. " +
+                 "Extra wind in a puff, fraction of the speed")]
+        [Range(0f, 1f)] public float puffStrength = 0.35f;
+        [Tooltip("Size of a puff along the wind, m")]
+        public float puffLength = 28f;
+        [Tooltip("Size of a puff across the wind, m")]
+        public float puffWidth = 40f;
+        [Tooltip("How much of the sea is inside a puff at any moment (0..1)")]
+        [Range(0f, 1f)] public float puffCoverage = 0.35f;
+
         [Header("Ocean")]
         [Tooltip("Drive the ocean spectrum from this wind")]
         public bool driveOcean = true;
@@ -122,6 +133,25 @@ namespace SailingGame.Wind
             bow.y = 0f;
             if (bow.sqrMagnitude < 1e-6f) return 0f;
             return Vector3.SignedAngle(bow, -DirectionVector, Vector3.up);
+        }
+
+        /// <summary>
+        /// Local wind multiplier at a point (1 = the plain wind, up to 1 + puffStrength inside a puff).
+        /// Puffs are a noise pattern carried by the wind, so neighbouring sails feel the same puff a moment apart.
+        /// </summary>
+        public float GustAt(Vector3 position)
+        {
+            if (puffStrength <= 0f) return 1f;
+            float t = Application.isPlaying ? Time.time : 0f;
+            Vector3 dir = DirectionVector;
+            float along = Vector3.Dot(position, dir) - baseSpeed * t;
+            float across = position.x * -dir.z + position.z * dir.x;
+            float n = Mathf.PerlinNoise(along / Mathf.Max(puffLength, 1f) + seedOffset, across / Mathf.Max(puffWidth, 1f) + 91.7f) * 0.75f
+                    + Mathf.PerlinNoise(along / Mathf.Max(puffLength * 0.4f, 1f), across / Mathf.Max(puffWidth * 0.4f, 1f) + seedOffset) * 0.25f;
+            // Coverage sets how much of the noise is "inside" a puff; the edge is fairly sharp (a puff arrives as a hit)
+            float threshold = Mathf.Lerp(0.72f, 0.38f, puffCoverage);
+            float puff = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(threshold, threshold + 0.12f, n));
+            return 1f + puffStrength * puff;
         }
 
         public static Vector3 DirToVector(float degrees)
