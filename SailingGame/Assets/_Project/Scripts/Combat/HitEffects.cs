@@ -64,8 +64,11 @@ namespace SailingGame.Combat
             using var _ = PerfTimer.Measure("HitFX");
             Vector3 carrier = h.ship != null && h.ship.Body != null ? h.ship.Body.GetPointVelocity(h.point) : Vector3.zero;
             Vector3 ballDir = h.velocity.sqrMagnitude > 1e-4f ? h.velocity.normalized : -h.normal;
-            float speedK = Mathf.Clamp01(h.velocity.magnitude / 200f);
+            float speedK = Mathf.Clamp01(h.velocity.magnitude / 150f);
+            float splinterScale = h.ammo != null ? h.ammo.splinterScale : 1f;
+            bool holes = h.ammo == null || h.ammo.holeScale > 0f;
 
+            if (h.part == HitPart.Deck) return;   // the crew on deck: no wood hit
             if (h.part == HitPart.Sail)
             {
                 GunSmoke.Instance?.Dust(h.point, ballDir, carrier, dustSize * 0.45f, 2, 0.85f);
@@ -74,7 +77,7 @@ namespace SailingGame.Combat
 
             // Splinters: on entry most fly on inside (the real killers on a gun deck), a third bursts back out of the hole;
             // out the far side they all fly outward with the ball
-            int count = Mathf.RoundToInt(splintersPerHit * (h.exit ? 1.4f : 1f) * Mathf.Lerp(0.5f, 1f, speedK) * (h.part == HitPart.Hull ? 1f : 0.6f));
+            int count = Mathf.RoundToInt(splintersPerHit * splinterScale * (h.exit ? 1.4f : 1f) * Mathf.Lerp(0.5f, 1f, speedK) * (h.part == HitPart.Hull ? 1f : 0.6f));
             Vector3 outward = h.normal;
             for (int i = 0; i < count; i++)
             {
@@ -85,10 +88,20 @@ namespace SailingGame.Combat
                 EmitSplinter(h.point + outward * 0.05f, d * speed + carrier);
             }
 
-            float dust = dustSize * (h.exit ? 1.3f : 1f) * (h.part == HitPart.Hull ? 1f : 0.7f);
-            GunSmoke.Instance?.Dust(h.point + outward * 0.3f, h.exit ? ballDir : outward, carrier, dust, dustPuffs);
+            float dust = dustSize * (h.exit ? 1.3f : 1f) * (h.part == HitPart.Hull ? 1f : 0.7f) * (holes ? 1f : 0.35f);
+            GunSmoke.Instance?.Dust(h.point + outward * 0.3f, h.exit ? ballDir : outward, carrier, dust, holes ? dustPuffs : 1);
 
-            if (h.part == HitPart.Hull && holeMaterial != null && h.ship != null) AddHole(h);
+            if (h.part == HitPart.Hull && holes && holeMaterial != null && h.ship != null) AddHole(h);
+        }
+
+        /// <summary>A burst of splinters (a mast snapping): count pieces flying out around dir, carried along with carrier.</summary>
+        public void Splinters(Vector3 pos, Vector3 dir, Vector3 carrier, int count, float spread = 0.9f)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 d = (dir + Random.insideUnitSphere * spread + Vector3.up * 0.3f).normalized;
+                EmitSplinter(pos + Random.insideUnitSphere * 0.3f, d * Random.Range(splinterSpeed.x, splinterSpeed.y) * 0.6f + carrier);
+            }
         }
 
         void EmitSplinter(Vector3 pos, Vector3 vel)
@@ -107,6 +120,14 @@ namespace SailingGame.Combat
                 startColor = Color.Lerp(new Color(0.36f, 0.26f, 0.17f), new Color(0.78f, 0.64f, 0.46f), Random.value),
             };
             splinters.Emit(ep, 1);
+        }
+
+        /// <summary>Removes every shot hole from a ship (repaired).</summary>
+        public void ClearHoles(ShipHitZones ship)
+        {
+            if (!holes.TryGetValue(ship, out var list)) return;
+            foreach (var go in list) if (go != null) Destroy(go);
+            holes.Remove(ship);
         }
 
         void AddHole(in CannonballSystem.ShipHit h)

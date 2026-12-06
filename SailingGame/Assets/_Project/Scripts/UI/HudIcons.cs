@@ -1,0 +1,138 @@
+using System;
+using UnityEngine;
+
+namespace SailingGame.UI
+{
+    /// <summary>
+    /// Small HUD icons drawn in code (no image files): a gun, a round shot, a chain shot, grapeshot.
+    /// Shapes are signed-distance fields, so the edges are smooth at any size they are made at.
+    /// </summary>
+    public static class HudIcons
+    {
+        static Texture2D gun, round, chain, grape, white;
+
+        public static Texture2D White => white != null ? white : white = Texture2D.whiteTexture;
+
+        /// <summary>A gun on its carriage, muzzle to the left (white: tint it with GUI.color).</summary>
+        public static Texture2D Gun => gun != null ? gun : gun = Make(64, 32, (x, y) =>
+        {
+            // Barrel: a tapered tube, breech on the right, muzzle swell on the left
+            float barrel = TaperedCapsule(x, y, 54f, 19f, 8f, 19f, 6.5f, 4.5f);
+            float swell = Capsule(x, y, 7f, 19f, 10f, 19f, 5.5f);
+            float cascabel = Circle(x, y, 57f, 19f, 3f);
+            // Carriage (a low block under the barrel) and two trucks (wheels)
+            float carriage = Box(x, y, 40f, 12.5f, 14f, 4f, 1.5f);
+            float wheel1 = Circle(x, y, 30f, 7f, 5.5f), wheel2 = Circle(x, y, 50f, 7f, 5.5f);
+            float d = Min(barrel, swell, cascabel, carriage, wheel1, wheel2);
+            return new Color(1f, 1f, 1f, Cover(d));
+        });
+
+        /// <summary>A round shot: one dark iron ball.</summary>
+        public static Texture2D RoundShot => round != null ? round : round = Make(64, 64, (x, y) => Ball(x, y, 32f, 32f, 17f));
+
+        /// <summary>Chain shot: two half-balls joined by a chain.</summary>
+        public static Texture2D ChainShot => chain != null ? chain : chain = Make(64, 64, (x, y) =>
+        {
+            // Halves: discs cut flat on the inner side, at the ends of a diagonal
+            Color a = HalfBall(x, y, 15f, 47f, 11f, new Vector2(1f, -1f));
+            Color b = HalfBall(x, y, 49f, 17f, 11f, new Vector2(-1f, 1f));
+            // Chain: links along a sagging line between the flat faces
+            float links = float.MaxValue;
+            for (int i = 0; i <= 5; i++)
+            {
+                float t = i / 5f;
+                float cx = Mathf.Lerp(22f, 42f, t), cy = Mathf.Lerp(40f, 24f, t) - Mathf.Sin(t * Mathf.PI) * 5f;
+                links = Mathf.Min(links, Mathf.Abs(Circle(x, y, cx, cy, 2.6f)) - 0.9f);
+            }
+            Color c = new Color(0.62f, 0.62f, 0.6f, Cover(links));
+            return Over(Over(c, a), b);
+        });
+
+        /// <summary>Grapeshot: a cluster of small balls.</summary>
+        public static Texture2D Grapeshot => grape != null ? grape : grape = Make(64, 64, (x, y) =>
+        {
+            Color c = Color.clear;
+            // Back to front, so the lower balls sit in front
+            Vector3[] balls =
+            {
+                new Vector3(24f, 44f, 8f), new Vector3(40f, 44f, 8f), new Vector3(32f, 36f, 8f),
+                new Vector3(18f, 30f, 8f), new Vector3(46f, 30f, 8f), new Vector3(32f, 24f, 8f),
+                new Vector3(22f, 16f, 8f), new Vector3(42f, 16f, 8f), new Vector3(32f, 10f, 7f),
+            };
+            foreach (var b in balls) c = Over(Ball(x, y, b.x, b.y, b.z), c);
+            return c;
+        });
+
+        public static Texture2D Ammo(int kind) => kind switch { 1 => ChainShot, 2 => Grapeshot, _ => RoundShot };
+
+        // ------------------------------------------------------------------ drawing
+
+        static Texture2D Make(int w, int h, Func<float, float, Color> shade)
+        {
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+            var px = new Color[w * h];
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                    px[y * w + x] = shade(x + 0.5f, y + 0.5f);
+            tex.SetPixels(px);
+            tex.Apply(true, true);
+            tex.hideFlags = HideFlags.HideAndDontSave;
+            return tex;
+        }
+
+        /// <summary>An iron ball, lit from the upper left.</summary>
+        static Color Ball(float x, float y, float cx, float cy, float r)
+        {
+            float d = Circle(x, y, cx, cy, r);
+            float a = Cover(d);
+            if (a <= 0f) return Color.clear;
+            Vector2 n = new Vector2(x - cx, y - cy) / r;
+            float z = Mathf.Sqrt(Mathf.Max(0f, 1f - n.sqrMagnitude));
+            float light = Mathf.Clamp01(Vector3.Dot(new Vector3(n.x, n.y, z), new Vector3(-0.5f, 0.55f, 0.67f)));
+            float g = 0.16f + 0.5f * light + 0.35f * Mathf.Pow(light, 12f);
+            // A light rim so the dark ball reads on a dark background
+            float rim = Mathf.Clamp01(1f - Mathf.Abs(d + 1f) / 1.2f) * 0.35f;
+            g = Mathf.Max(g, rim + 0.25f * (1f - z));
+            return new Color(g, g, g * 1.02f, a);
+        }
+
+        static Color HalfBall(float x, float y, float cx, float cy, float r, Vector2 inward)
+        {
+            Color c = Ball(x, y, cx, cy, r);
+            // Cut the disc flat on the side facing the chain
+            float cut = Vector2.Dot(new Vector2(x - cx, y - cy), inward.normalized) - r * 0.35f;
+            c.a *= Cover(cut);
+            return c;
+        }
+
+        static Color Over(Color top, Color under)
+        {
+            float a = top.a + under.a * (1f - top.a);
+            if (a <= 1e-5f) return Color.clear;
+            Color c = (top * top.a + under * under.a * (1f - top.a)) / a;
+            c.a = a;
+            return c;
+        }
+
+        /// <summary>Coverage of a pixel from its signed distance (negative = inside).</summary>
+        static float Cover(float d) => Mathf.Clamp01(0.5f - d);
+        static float Min(params float[] d) { float m = float.MaxValue; foreach (float v in d) m = Mathf.Min(m, v); return m; }
+        static float Circle(float x, float y, float cx, float cy, float r) => Mathf.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy)) - r;
+
+        static float Capsule(float x, float y, float ax, float ay, float bx, float by, float r) =>
+            TaperedCapsule(x, y, ax, ay, bx, by, r, r);
+
+        static float TaperedCapsule(float x, float y, float ax, float ay, float bx, float by, float ra, float rb)
+        {
+            Vector2 p = new Vector2(x - ax, y - ay), ab = new Vector2(bx - ax, by - ay);
+            float t = Mathf.Clamp01(Vector2.Dot(p, ab) / Mathf.Max(ab.sqrMagnitude, 1e-5f));
+            return (p - ab * t).magnitude - Mathf.Lerp(ra, rb, t);
+        }
+
+        static float Box(float x, float y, float cx, float cy, float hx, float hy, float round)
+        {
+            float qx = Mathf.Abs(x - cx) - hx + round, qy = Mathf.Abs(y - cy) - hy + round;
+            return new Vector2(Mathf.Max(qx, 0f), Mathf.Max(qy, 0f)).magnitude + Mathf.Min(Mathf.Max(qx, qy), 0f) - round;
+        }
+    }
+}

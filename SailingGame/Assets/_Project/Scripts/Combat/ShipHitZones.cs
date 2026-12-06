@@ -4,7 +4,8 @@ using UnityEngine;
 
 namespace SailingGame.Combat
 {
-    public enum HitPart { Hull, Mast, Yard, Sail }
+    /// <summary>What a ball hit. Deck = it flew low across the open deck (over the rail), through the crew there.</summary>
+    public enum HitPart { Hull, Mast, Yard, Sail, Deck }
 
     /// <summary>
     /// Where cannonballs can hit a ship. Built for any ship from what was measured on its model:
@@ -34,6 +35,8 @@ namespace SailingGame.Combat
         [Tooltip("The mast goes up this far above its highest yard")]
         public float mastAboveTopYard = 2.5f;
         public float yardRadius = 0.18f;
+        [Tooltip("A ball this low over the rail (m) flies through the people on deck")]
+        public float deckSweepHeight = 1.2f;
 
         public static readonly List<ShipHitZones> All = new List<ShipHitZones>();
         static readonly Dictionary<Collider, (ShipHitZones ship, HitPart part, int index)> zoneOf =
@@ -45,9 +48,33 @@ namespace SailingGame.Combat
         public Collider HullCollider { get; private set; }
         /// <summary>The object the colliders are on (it follows the ship).</summary>
         public Transform ZoneRoot => zoneRoot;
+        /// <summary>Masts, bow first (index = the Mast zone index): position along the ship and top, ship space.</summary>
+        public IReadOnlyList<(float z, float top)> Masts => mastList;
+        /// <summary>Which mast a yard (Yard zone index) is on.</summary>
+        readonly List<Collider> mastColliders = new List<Collider>(), yardColliders = new List<Collider>();
+
+        /// <summary>A mast (and its yards) can be hit or not (it went over the side).</summary>
+        public void SetMastActive(int mast, bool on)
+        {
+            if (mast >= 0 && mast < mastColliders.Count && mastColliders[mast] != null) mastColliders[mast].enabled = on;
+            for (int i = 0; i < yardColliders.Count; i++)
+                if (YardMast(i) == mast && yardColliders[i] != null) yardColliders[i].enabled = on;
+        }
+
+        public int YardMast(int yardIndex) => yardIndex >= 0 && yardIndex < yardMast.Count ? yardMast[yardIndex] : -1;
+        /// <summary>The mast nearest to a point along the ship (ship-space Z), or -1 if there are none.</summary>
+        public int NearestMast(float z)
+        {
+            int best = -1;
+            for (int i = 0; i < mastList.Count; i++)
+                if (best < 0 || Mathf.Abs(mastList[i].z - z) < Mathf.Abs(mastList[best].z - z)) best = i;
+            return best;
+        }
 
         Transform zoneRoot;
         readonly List<(Transform zone, Transform source)> yardZones = new List<(Transform, Transform)>();
+        readonly List<(float z, float top)> mastList = new List<(float, float)>();
+        readonly List<int> yardMast = new List<int>();
         Mesh hullMesh;
 
         void Awake()
@@ -92,6 +119,41 @@ namespace SailingGame.Combat
             return false;
         }
 
+        /// <summary>
+        /// Does a ball's move from <paramref name="a"/> to <paramref name="b"/> (world) cross the space just above the rail,
+        /// over the deck, where the crew stands? <paramref name="point"/> = where (world).
+        /// </summary>
+        public bool CrossesDeck(Vector3 a, Vector3 b, out Vector3 point)
+        {
+            point = default;
+            int S = hullSlices;
+            if (S < 2 || hullTopY.Length != S || Hull == null) return false;
+            var t = transform;
+            Vector3 la = t.InverseTransformPoint(a), lb = t.InverseTransformPoint(b);
+            float zLo = Mathf.Min(hullZMin, hullZMax), zHi = Mathf.Max(hullZMin, hullZMax);
+            if (Mathf.Max(la.z, lb.z) < zLo || Mathf.Min(la.z, lb.z) > zHi) return false;
+            float maxHalf = 0f;
+            foreach (float w in Hull.halfWidths) maxHalf = Mathf.Max(maxHalf, w);
+            float cx = Hull.centerX;
+            if (Mathf.Max(la.x, lb.x) < cx - maxHalf || Mathf.Min(la.x, lb.x) > cx + maxHalf) return false;
+            if (Mathf.Max(la.y, lb.y) < hullMinTop || Mathf.Min(la.y, lb.y) > hullMaxTop + deckSweepHeight) return false;
+            int steps = Mathf.Clamp(Mathf.CeilToInt(Vector3.Distance(la, lb) / 0.5f), 1, 16);
+            for (int k = 0; k <= steps; k++)
+            {
+                Vector3 p = Vector3.Lerp(la, lb, k / (float)steps);
+                if (p.z < zLo || p.z > zHi) continue;
+                int si = Mathf.Clamp(Mathf.RoundToInt(Mathf.InverseLerp(hullZMin, hullZMax, p.z) * (S - 1)), 0, S - 1);
+                float top = hullTopY[si];
+                if (p.y < top || p.y > top + deckSweepHeight) continue;
+                if (Mathf.Abs(p.x - cx) > Hull.HalfWidthAt(p.z)) continue;
+                point = t.TransformPoint(p);
+                return true;
+            }
+            return false;
+        }
+
+        float hullMinTop = float.MaxValue, hullMaxTop = float.MinValue;
+
         void Sync()
         {
             if (zoneRoot == null) return;
@@ -117,6 +179,7 @@ namespace SailingGame.Combat
             rb.detectCollisions = true;
 
             // Hull
+            foreach (float top in hullTopY) { hullMinTop = Mathf.Min(hullMinTop, top); hullMaxTop = Mathf.Max(hullMaxTop, top); }
             hullMesh = BuildHullMesh();
             if (hullMesh != null)
             {
@@ -156,6 +219,8 @@ namespace SailingGame.Combat
                     cap.radius = mastRadius;
                     cap.height = top - bottom;
                     zoneOf[cap] = (this, HitPart.Mast, i);
+                    mastColliders.Add(cap);
+                    mastList.Add((masts[i].z, top));
 
                     foreach (var y in masts[i].yards)
                     {
@@ -171,6 +236,8 @@ namespace SailingGame.Combat
                         yc.radius = yardRadius;
                         yc.height = b.size.x;
                         zoneOf[yc] = (this, HitPart.Yard, yardIndex++);
+                        yardColliders.Add(yc);
+                        yardMast.Add(i);
                         yardZones.Add((yg.transform, y));
                     }
                 }

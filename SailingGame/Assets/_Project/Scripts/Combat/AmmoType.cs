@@ -1,0 +1,146 @@
+using UnityEngine;
+
+namespace SailingGame.Combat
+{
+    public enum AmmoKind { Round = 0, Chain = 1, Grape = 2 }
+
+    /// <summary>
+    /// A kind of shot (data only, balance without code): how it flies, how fast it loads, what it does to each part.
+    /// Round shot — hull and guns, long range. Chain shot — two half-balls on a chain, tumbling: tears sails, cuts yards
+    /// and masts, hardly goes through a hull; shorter range, slower to load. Grapeshot — a bag of 9 small balls that
+    /// spreads: kills the crew on deck, pocks the sails; short range, quick to load.
+    /// </summary>
+    [CreateAssetMenu(menuName = "SailingGame/Ammo Type", fileName = "Ammo")]
+    public class AmmoType : ScriptableObject
+    {
+        public AmmoKind kind;
+        public string displayName = "Round shot";
+
+        [Header("Flight")]
+        [Tooltip("Muzzle velocity, m/s")]
+        public float muzzleSpeed = 150f;
+        [Tooltip("Diameter of one ball / pellet, m")]
+        public float diameter = 0.117f;
+        [Tooltip("Mass of one ball / pellet, kg")]
+        public float mass = 5.4f;
+        [Tooltip("Air drag times that of a ball of this size (a tumbling chain shot drags much more)")]
+        public float dragScale = 1f;
+        [Tooltip("The guns are not raised higher than this for this shot, degrees (its useful range)")]
+        public float maxElevation = 15f;
+        [Tooltip("Random spread of each gun, degrees: x = left / right, y = up / down")]
+        public Vector2 dispersion = new Vector2(0.3f, 0.08f);
+        [Tooltip("Balls per shot (grapeshot: a bag of 9)")]
+        [Min(1)] public int pellets = 1;
+        [Tooltip("Cone the pellets spread in, degrees (half-angle)")]
+        public float pelletSpread = 0f;
+
+        [Header("Loading")]
+        [Tooltip("Reload time times the ship's broadside reload")]
+        public float reloadMultiplier = 1f;
+
+        [Header("Against a ship")]
+        [Tooltip("Speed lost through one hull side, m/s (v' = sqrt(v² − this²)); higher than the speed = it never goes through")]
+        public float hullPenetrationSpeed = 95f;
+        [Tooltip("The same for a yard")]
+        public float yardPenetrationSpeed = 60f;
+        [Tooltip("Part of its speed kept after tearing through a sail")]
+        [Range(0.3f, 1f)] public float sailSpeedKept = 0.97f;
+        [Tooltip("Shot-hole size (and leak) times a round shot's; 0 = no hole")]
+        public float holeScale = 1f;
+        [Tooltip("Hole it tears in a sail: radius (m) and stretch (1 = round, more = a long rip)")]
+        public float sailHoleRadius = 0.35f;
+        public float sailHoleStretch = 1f;
+        [Tooltip("Splinters times a round shot's")]
+        public float splinterScale = 1f;
+        [Tooltip("Damage to each part times a round shot's")]
+        public float hullDamage = 1f, mastDamage = 1f, yardDamage = 1f, sailDamage = 1f;
+        [Tooltip("Damage to a gun the shot passes close to, times a round shot's (a round shot close by wrecks it at once)")]
+        public float gunDamage = 1f;
+        [Tooltip("Crew killed by a hit through the side at gun-deck height (splinters), min..max")]
+        public Vector2Int crewKillsHull = new Vector2Int(0, 4);
+        [Tooltip("Crew killed by a shot sweeping across the open deck, min..max")]
+        public Vector2Int crewKillsDeck = new Vector2Int(0, 3);
+
+        [Header("Look")]
+        [Tooltip("Drawn this many times bigger than it is (so it can be followed)")]
+        public float visualScale = 2.5f;
+        [Tooltip("Never drawn smaller than this many pixels")]
+        public float minPixels = 5f;
+        [Tooltip("Chain shot: distance between the two halves, m (0 = a single ball)")]
+        public float chainSpan = 0f;
+        [Tooltip("Turns per second of a chain shot")]
+        public float spinRate = 6f;
+        [Tooltip("Smoke trail density times a round shot's (0 = none)")]
+        public float trailScale = 1f;
+        [Tooltip("Splash size times a round shot's")]
+        public float splashScale = 1f;
+
+        /// <summary>Air drag: a = k v², k = 0.5 ρ Cd A / m.</summary>
+        public float DragK => 0.5f * 1.225f * 0.47f * (Mathf.PI * diameter * diameter * 0.25f) / Mathf.Max(mass, 0.01f) * dragScale;
+
+        public static AmmoType CreateDefault(AmmoKind kind)
+        {
+            var a = CreateInstance<AmmoType>();
+            a.name = kind.ToString();
+            a.Apply(kind);
+            return a;
+        }
+
+        /// <summary>The default values of a kind (12-pounder).</summary>
+        public void Apply(AmmoKind k)
+        {
+            kind = k;
+            switch (k)
+            {
+                case AmmoKind.Round:
+                    displayName = "Round shot";
+                    break;
+                case AmmoKind.Chain:
+                    displayName = "Chain shot";
+                    muzzleSpeed = 125f;
+                    dragScale = 3f;
+                    maxElevation = 10f;
+                    dispersion = new Vector2(0.6f, 0.25f);
+                    reloadMultiplier = 1.5f;
+                    hullPenetrationSpeed = 400f;
+                    yardPenetrationSpeed = 30f;
+                    sailSpeedKept = 0.9f;
+                    holeScale = 0.3f;
+                    splinterScale = 0.5f;
+                    hullDamage = 0.2f; mastDamage = 3f; yardDamage = 4f; sailDamage = 10f;
+                    gunDamage = 0.3f;
+                    crewKillsHull = new Vector2Int(0, 2);
+                    crewKillsDeck = new Vector2Int(0, 3);
+                    chainSpan = 2.5f;
+                    sailHoleRadius = 0.6f;
+                    sailHoleStretch = 3.5f;
+                    splashScale = 0.8f;
+                    break;
+                case AmmoKind.Grape:
+                    displayName = "Grapeshot";
+                    muzzleSpeed = 120f;
+                    diameter = 0.055f;
+                    mass = 0.68f;
+                    maxElevation = 6f;
+                    pellets = 9;
+                    pelletSpread = 2.5f;
+                    reloadMultiplier = 0.7f;
+                    hullPenetrationSpeed = 400f;
+                    yardPenetrationSpeed = 400f;
+                    sailSpeedKept = 0.95f;
+                    holeScale = 0f;
+                    splinterScale = 0.12f;
+                    sailHoleRadius = 0.1f;
+                    hullDamage = 0f; mastDamage = 0.05f; yardDamage = 0.1f; sailDamage = 0.3f;
+                    gunDamage = 0.15f;
+                    crewKillsHull = new Vector2Int(0, 1);
+                    crewKillsDeck = new Vector2Int(0, 1);
+                    visualScale = 3f;
+                    minPixels = 3f;
+                    trailScale = 0.15f;
+                    splashScale = 0.25f;
+                    break;
+            }
+        }
+    }
+}

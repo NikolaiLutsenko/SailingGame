@@ -1,0 +1,45 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 550f50e9b104216458eaa96dc0639776, type: 3}
+  m_Name: Grape
+  m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Combat.AmmoType
+  kind: 2
+  displayName: Grapeshot
+  muzzleSpeed: 120
+  diameter: 0.055
+  mass: 0.68
+  dragScale: 1
+  maxElevation: 6
+  dispersion: {x: 0.3, y: 0.08}
+  pellets: 9
+  pelletSpread: 2.5
+  reloadMultiplier: 0.7
+  hullPenetrationSpeed: 400
+  yardPenetrationSpeed: 400
+  sailSpeedKept: 0.95
+  holeScale: 0
+  sailHoleRadius: 0.1
+  sailHoleStretch: 1
+  splinterScale: 0.12
+  hullDamage: 0
+  mastDamage: 0.05
+  yardDamage: 0.1
+  sailDamage: 0.3
+  gunDamage: 0.15
+  crewKillsHull: {x: 0, y: 1}
+  crewKillsDeck: {x: 0, y: 1}
+  visualScale: 3
+  minPixels: 3
+  chainSpan: 0
+  spinRate: 6
+  trailScale: 0.15
+  splashScale: 0.25

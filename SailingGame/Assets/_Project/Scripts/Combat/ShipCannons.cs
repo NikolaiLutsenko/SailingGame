@@ -64,18 +64,15 @@ namespace SailingGame.Combat
         public float muzzleJump = 2.5f;
 
         [Header("Shot")]
-        [Tooltip("Muzzle velocity of the ball, m/s")]
-        public float muzzleSpeed = 200f;
+        [Tooltip("Round shot, chain shot, grapeshot (keys 1 / 2 / 3 for the player). Speed, spread and range come from these")]
+        public AmmoType[] ammoTypes = new AmmoType[3];
         [Tooltip("Barrel elevation above the deck, degrees (until aiming sets it per side)")]
         public float elevation = 0.75f;
         [Tooltip("Elevation is held against the horizon (the crew compensates the roll), so aiming can show where balls go. " +
                  "Off = the barrel's angle to the deck, the roll throws the shots up or down")]
         public bool holdElevationToHorizon = true;
-        [Tooltip("How far the barrels can be lowered / raised, degrees")]
-        public Vector2 elevationLimits = new Vector2(-2f, 6f);
-        [Tooltip("Random spread of the shots, degrees: x = left / right, y = up / down " +
-                 "(at these flat angles a little up / down moves the fall a lot, so it is kept smaller)")]
-        public Vector2 dispersion = new Vector2(0.3f, 0.08f);
+        [Tooltip("How far the barrels can be lowered / raised, degrees (each shot type may raise them less)")]
+        public Vector2 elevationLimits = new Vector2(-3f, 15f);
         [Tooltip("Each gun can be turned this many degrees left / right toward the target")]
         public float traverseLimit = 6f;
 
@@ -104,53 +101,187 @@ namespace SailingGame.Combat
         readonly float[] readyAt = new float[2];
         readonly float[] sideElevation = { float.NaN, float.NaN };
         readonly Vector3[] sideAim = { new Vector3(float.NaN, 0f, 0f), new Vector3(float.NaN, 0f, 0f) };
+        readonly Transform[] sideAimTarget = new Transform[2];
 
         /// <summary>
         /// Aim a side at a point on the water. Every gun is laid for it by itself the moment it fires: turned toward it
         /// (within <see cref="traverseLimit"/>) and raised for its distance, so how high its muzzle is on the waves
         /// doesn't scatter the shots.
         /// </summary>
-        public void SetAimPoint(Broadside side, Vector3 point)
+        public void SetAimPoint(Broadside side, Vector3 point, Transform target = null)
         {
-            if (side != Broadside.Other) sideAim[(int)side] = point;
+            if (side == Broadside.Other) return;
+            // A point on a ship is kept in that ship's space, so the ripple of the broadside follows her
+            sideAimTarget[(int)side] = target;
+            sideAim[(int)side] = target != null ? target.InverseTransformPoint(point) : point;
         }
 
         public bool TryGetAimPoint(Broadside side, out Vector3 point)
         {
             point = side == Broadside.Other ? new Vector3(float.NaN, 0f, 0f) : sideAim[(int)side];
-            return !float.IsNaN(point.x);
+            if (float.IsNaN(point.x)) return false;
+            var target = sideAimTarget[(int)side];
+            if (target != null) point = target.TransformPoint(point);
+            return true;
         }
 
+        // ------------------------------------------------------------------ ammo
+
+        int selectedAmmo;
+        readonly int[] loadedAmmo = new int[2];
+
+        public AmmoType Ammo(int index) => ammoTypes[Mathf.Clamp(index, 0, ammoTypes.Length - 1)];
+        public int SelectedAmmoIndex => selectedAmmo;
+        public AmmoType SelectedAmmo => Ammo(selectedAmmo);
+
+        /// <summary>
+        /// Choose the shot to load. A side that is loaded keeps what is in its guns and loads the new kind after its next
+        /// broadside; a side that is reloading loads the new kind right away.
+        /// </summary>
+        public void SelectAmmo(int index) => selectedAmmo = Mathf.Clamp(index, 0, ammoTypes.Length - 1);
+
+        /// <summary>What a side's guns hold (while reloading: what they are being loaded with).</summary>
+        public int LoadedAmmoIndex(Broadside side)
+        {
+            if (side == Broadside.Other) return selectedAmmo;
+            int s = (int)side;
+            if (Time.time < readyAt[s]) loadedAmmo[s] = selectedAmmo;
+            return loadedAmmo[s];
+        }
+
+        public AmmoType LoadedAmmo(Broadside side) => Ammo(LoadedAmmoIndex(side));
+
+        /// <summary>Barrel elevation limits for a shot type, degrees.</summary>
+        public Vector2 ElevationLimits(AmmoType ammo) => new Vector2(elevationLimits.x, Mathf.Min(elevationLimits.y, ammo.maxElevation));
+
+        void EnsureAmmo()
+        {
+            if (ammoTypes == null || ammoTypes.Length < 3) System.Array.Resize(ref ammoTypes, 3);
+            for (int k = 0; k < 3; k++)
+                if (ammoTypes[k] == null) ammoTypes[k] = AmmoType.CreateDefault((AmmoKind)k);
+        }
+
+        // ------------------------------------------------------------------ laying and ballistics
+        // Every method has a form for the shot a side has loaded and one for a given shot type.
+
         /// <summary>How a gun is laid for a point: degrees up and degrees turned (+ = to the right).</summary>
-        public void LayFor(Cannon c, Vector3 point, out float elevationDeg, out float yaw)
+        public void LayFor(Cannon c, Vector3 point, out float elevationDeg, out float yaw) =>
+            LayFor(c, LoadedAmmo(c.side), point, out elevationDeg, out yaw);
+
+        public void LayFor(Cannon c, AmmoType ammo, Vector3 point, out float elevationDeg, out float yaw, float hint = float.NaN)
         {
             Vector3 muzzle = c.MuzzlePosition;
             Vector3 to = point - muzzle;
             to.y = 0f;
             yaw = to.sqrMagnitude > 1e-4f ? Mathf.Clamp(Vector3.SignedAngle(FireLine(c), to, Vector3.up), -traverseLimit, traverseLimit) : 0f;
             float range = Vector3.Dot(point - muzzle, FireLine(c, yaw));
-            elevationDeg = ElevationFor(c, range, yaw);
+            elevationDeg = ElevationToHit(c, ammo, range, point.y, yaw, hint);
         }
 
         /// <summary>
-        /// Flight of a ball from this gun, fired now, to the mean sea level (the same physics as the real ball).
+        /// Elevation (within the limits) that brings this gun's ball to <paramref name="height"/> (world Y) when it has
+        /// flown <paramref name="range"/> m along the line of fire: a point on the water or on a ship's side.
+        /// </summary>
+        public float ElevationToHit(Cannon c, float range, float height, float yaw = 0f) =>
+            ElevationToHit(c, LoadedAmmo(c.side), range, height, yaw);
+
+        public float ElevationToHit(Cannon c, AmmoType ammo, float range, float height, float yaw = 0f, float hint = float.NaN)
+        {
+            Vector2 lim = ElevationLimits(ammo);
+            float lo = lim.x, hi = lim.y;
+            // Starting from a nearby answer (last frame's): a few secant steps instead of a full bisection
+            if (!float.IsNaN(hint))
+            {
+                const float Tolerance = 0.02f;   // m of height at the target
+                float e0 = Mathf.Clamp(hint, lo, hi), f0 = HeightAtRange(c, ammo, e0, yaw, range) - height;
+                if (Mathf.Abs(f0) < Tolerance) return e0;
+                float e1 = Mathf.Clamp(e0 + (f0 > 0f ? -0.15f : 0.15f), lo, hi), f1 = HeightAtRange(c, ammo, e1, yaw, range) - height;
+                for (int k = 0; k < 4 && Mathf.Abs(f1) >= Tolerance; k++)
+                {
+                    float den = f1 - f0;
+                    if (Mathf.Abs(den) < 1e-5f || float.IsInfinity(den) || float.IsNaN(den)) break;
+                    float e2 = Mathf.Clamp(e1 - f1 * (e1 - e0) / den, lo, hi);
+                    e0 = e1; f0 = f1;
+                    e1 = e2; f1 = HeightAtRange(c, ammo, e2, yaw, range) - height;
+                }
+                if (Mathf.Abs(f1) < Tolerance) return e1;
+            }
+            if (HeightAtRange(c, ammo, lo, yaw, range) >= height) return lo;
+            if (HeightAtRange(c, ammo, hi, yaw, range) <= height) return hi;
+            for (int k = 0; k < 12; k++)
+            {
+                float mid = 0.5f * (lo + hi);
+                if (HeightAtRange(c, ammo, mid, yaw, range) < height) lo = mid; else hi = mid;
+            }
+            return 0.5f * (lo + hi);
+        }
+
+        /// <summary>Height (world Y) of this gun's ball when it has flown <paramref name="range"/> m along the line of fire.</summary>
+        public float HeightAtRange(Cannon c, float elevationDeg, float yaw, float range) =>
+            HeightAtRange(c, LoadedAmmo(c.side), elevationDeg, yaw, range);
+
+        public float HeightAtRange(Cannon c, AmmoType ammo, float elevationDeg, float yaw, float range)
+        {
+            const float Step = 0.02f, MaxTime = 12f;
+            float dragK = ammo.DragK;
+            Vector3 g = BallGravity;
+            Vector3 muzzle = c.MuzzlePosition, pos = muzzle;
+            Vector3 vel = ShotVelocity(c, ammo, elevationDeg, 0f, yaw);
+            Vector3 line = FireLine(c, yaw);
+            float along = 0f;
+            for (float t = 0f; t < MaxTime; t += Step)
+            {
+                Vector3 prev = pos;
+                float prevAlong = along;
+                CannonballSystem.Step(ref pos, ref vel, dragK, g, Step);
+                along = Vector3.Dot(pos - muzzle, line);
+                if (along >= range)
+                {
+                    float f = (range - prevAlong) / Mathf.Max(along - prevAlong, 1e-5f);
+                    return Mathf.Lerp(prev.y, pos.y, f);
+                }
+            }
+            return float.NegativeInfinity;
+        }
+
+        static Vector3 BallGravity => CannonballSystem.Instance != null ? CannonballSystem.Instance.BallGravity : CannonballSystem.DefaultBallGravity;
+
+        /// <summary>
+        /// Flight of a ball from this gun, fired now, to the mean sea level (the same physics as the real ball),
+        /// or to a plane across the line of fire <paramref name="stopRange"/> m out (a ship's side).
         /// Optionally fills <paramref name="points"/> with the arc.
         /// </summary>
         public void Predict(Cannon c, float elevationDeg, float pitch, float yaw, out Vector3 hit, out float time,
-                            List<Vector3> points = null, float sampleTime = 0.08f)
+                            List<Vector3> points = null, float sampleTime = 0.08f, float stopRange = float.PositiveInfinity) =>
+            Predict(c, LoadedAmmo(c.side), elevationDeg, pitch, yaw, out hit, out time, points, sampleTime, stopRange);
+
+        public void Predict(Cannon c, AmmoType ammo, float elevationDeg, float pitch, float yaw, out Vector3 hit, out float time,
+                            List<Vector3> points = null, float sampleTime = 0.08f, float stopRange = float.PositiveInfinity)
         {
             const float Step = 0.02f, MaxTime = 12f;
             float sea = OceanFFT.Instance != null ? OceanFFT.Instance.SeaLevel : 0f;
-            float dragK = CannonballSystem.Instance != null ? CannonballSystem.Instance.DragK : 0.00057f;
-            Vector3 pos = c.MuzzlePosition;
-            Vector3 vel = ShotVelocity(c, elevationDeg, pitch, yaw);
+            float dragK = ammo.DragK;
+            Vector3 g = BallGravity;
+            Vector3 pos = c.MuzzlePosition, muzzle = pos;
+            Vector3 vel = ShotVelocity(c, ammo, elevationDeg, pitch, yaw);
+            Vector3 line = FireLine(c, yaw);
             float t = 0f, nextSample = sampleTime;
             points?.Add(pos);
             while (t < MaxTime)
             {
                 Vector3 prev = pos;
-                CannonballSystem.Step(ref pos, ref vel, dragK, Step);
+                CannonballSystem.Step(ref pos, ref vel, dragK, g, Step);
                 t += Step;
+                float along = Vector3.Dot(pos - muzzle, line);
+                if (along >= stopRange && pos.y > sea)
+                {
+                    float prevAlong = Vector3.Dot(prev - muzzle, line);
+                    float f = (stopRange - prevAlong) / Mathf.Max(along - prevAlong, 1e-5f);
+                    hit = Vector3.Lerp(prev, pos, f);
+                    time = t - Step * (1f - f);
+                    points?.Add(hit);
+                    return;
+                }
                 if (pos.y <= sea)
                 {
                     float f = (prev.y - sea) / Mathf.Max(prev.y - pos.y, 1e-5f);
@@ -175,24 +306,13 @@ namespace SailingGame.Combat
         }
 
         /// <summary>How far (m, along the line of fire) a ball from this gun falls at an elevation.</summary>
-        public float RangeAt(Cannon c, float elevationDeg, float pitch = 0f, float yaw = 0f)
-        {
-            Predict(c, elevationDeg, pitch, yaw, out Vector3 hit, out _);
-            return Vector3.Dot(hit - c.MuzzlePosition, FireLine(c, yaw));
-        }
+        public float RangeAt(Cannon c, float elevationDeg, float pitch = 0f, float yaw = 0f) =>
+            RangeAt(c, LoadedAmmo(c.side), elevationDeg, pitch, yaw);
 
-        /// <summary>Elevation (within the limits) that drops this gun's ball at a range; range grows with elevation here.</summary>
-        public float ElevationFor(Cannon c, float range, float yaw = 0f)
+        public float RangeAt(Cannon c, AmmoType ammo, float elevationDeg, float pitch = 0f, float yaw = 0f)
         {
-            float lo = elevationLimits.x, hi = elevationLimits.y;
-            if (range <= RangeAt(c, lo, 0f, yaw)) return lo;
-            if (range >= RangeAt(c, hi, 0f, yaw)) return hi;
-            for (int k = 0; k < 12; k++)
-            {
-                float mid = 0.5f * (lo + hi);
-                if (RangeAt(c, mid, 0f, yaw) < range) lo = mid; else hi = mid;
-            }
-            return 0.5f * (lo + hi);
+            Predict(c, ammo, elevationDeg, pitch, yaw, out Vector3 hit, out _);
+            return Vector3.Dot(hit - c.MuzzlePosition, FireLine(c, yaw));
         }
 
         /// <summary>Barrel elevation of a side, degrees.</summary>
@@ -208,10 +328,10 @@ namespace SailingGame.Combat
         public Rigidbody Body => body;
 
         /// <summary>
-        /// Velocity of a ball leaving this gun now, at an elevation (degrees) plus an extra pitch / yaw (degrees, for spread):
+        /// Velocity of a shot leaving this gun now, at an elevation (degrees) plus an extra pitch / yaw (degrees, for spread):
         /// the same formula a real shot uses, so aiming can predict it.
         /// </summary>
-        public Vector3 ShotVelocity(Cannon c, float elevationDeg, float pitch = 0f, float yaw = 0f)
+        public Vector3 ShotVelocity(Cannon c, AmmoType ammo, float elevationDeg, float pitch = 0f, float yaw = 0f)
         {
             Vector3 dir;
             if (holdElevationToHorizon)
@@ -227,12 +347,67 @@ namespace SailingGame.Combat
                 dir = c.pivot.rotation * (Quaternion.Euler(-elevationDeg + pitch, yaw, 0f) * Vector3.forward);
             // With the gun held to the horizon only the ship's own speed is added, not the swing of the roll
             Vector3 shipVel = body == null ? Vector3.zero : holdElevationToHorizon ? body.linearVelocity : body.GetPointVelocity(c.MuzzlePosition);
-            return dir * muzzleSpeed + shipVel;
+            return dir * ammo.muzzleSpeed + shipVel;
         }
+
+        // ------------------------------------------------------------------ wrecked guns
+
+        bool[] destroyed;
+        float[] gunHealth;   // 100 = whole
+        readonly int[] alive = new int[2];
+
+        /// <summary>0..100 health of a gun.</summary>
+        public float GunHealth(int gun) => gunHealth != null && gun >= 0 && gun < gunHealth.Length ? gunHealth[gun] : 0f;
+
+        /// <summary>Takes health from a gun; at 0 it is wrecked.</summary>
+        public void DamageGun(int i, float amount)
+        {
+            if (gunHealth == null || i < 0 || i >= gunHealth.Length || destroyed[i]) return;
+            gunHealth[i] -= amount;
+            if (gunHealth[i] <= 0f) DestroyGun(i);
+        }
+
+        public bool IsDestroyed(int gun) => destroyed != null && gun >= 0 && gun < destroyed.Length && destroyed[gun];
+        /// <summary>Guns on a side that can still fire.</summary>
+        public int AliveCount(Broadside side) => side == Broadside.Other ? 0 : alive[(int)side];
+
+        /// <summary>A gun is knocked off its carriage: it won't fire again until repaired.</summary>
+        public void DestroyGun(int i)
+        {
+            if (destroyed == null || i < 0 || i >= cannons.Length || destroyed[i]) return;
+            destroyed[i] = true;
+            gunHealth[i] = 0f;
+            var c = cannons[i];
+            if (c.side != Broadside.Other) alive[(int)c.side]--;
+            if (!float.IsNaN(fireAt[i])) { fireAt[i] = float.NaN; pending--; }
+            if (animating[i]) { animating[i] = false; active--; }
+            if (c.gun != null)
+            {
+                // Thrown askew, the muzzle dropped, shoved back from the port
+                c.gun.localRotation = Quaternion.Euler(Random.Range(8f, 22f), Random.Range(-35f, 35f), Random.Range(-25f, 25f));
+                c.gun.localPosition = new Vector3(Random.Range(-0.3f, 0.3f), -0.25f, -Random.Range(0.4f, 1.1f));
+            }
+        }
+
+        /// <summary>Every gun back on its carriage.</summary>
+        public void RepairGuns()
+        {
+            if (destroyed == null) return;
+            alive[0] = alive[1] = 0;
+            for (int i = 0; i < cannons.Length; i++)
+            {
+                destroyed[i] = false;
+                gunHealth[i] = 100f;
+                if (cannons[i].gun != null && !animating[i]) { cannons[i].gun.localPosition = Vector3.zero; cannons[i].gun.localRotation = Quaternion.identity; }
+                if (cannons[i].side != Broadside.Other) alive[(int)cannons[i].side]++;
+            }
+        }
+
         readonly int[] count = new int[2];
         float[] fireAt;     // pending shot time, or NaN
         float[] firedAt;    // last shot time
         float[] recoilScale;
+        int[] shotAmmo;     // the shot each gun is firing
         bool[] animating;
         int pending, active;
         float heelWatchUntil, heelStart, heelPeak;
@@ -254,11 +429,16 @@ namespace SailingGame.Combat
             firedAt = new float[n];
             recoilScale = new float[n];
             animating = new bool[n];
+            destroyed = new bool[n];
+            gunHealth = new float[n];
+            for (int i = 0; i < n; i++) gunHealth[i] = 100f;
+            shotAmmo = new int[n];
+            EnsureAmmo();
             for (int i = 0; i < n; i++)
             {
                 fireAt[i] = float.NaN;
                 firedAt[i] = float.NegativeInfinity;
-                if (cannons[i].side != Broadside.Other) count[(int)cannons[i].side]++;
+                if (cannons[i].side != Broadside.Other) { count[(int)cannons[i].side]++; alive[(int)cannons[i].side]++; }
             }
         }
 
@@ -267,7 +447,7 @@ namespace SailingGame.Combat
         public float ReloadRemaining(Broadside side) =>
             side == Broadside.Other ? 0f : Mathf.Max(0f, readyAt[(int)side] - Time.time);
 
-        public bool IsReady(Broadside side) => GunCount(side) > 0 && ReloadRemaining(side) <= 0f;
+        public bool IsReady(Broadside side) => AliveCount(side) > 0 && ReloadRemaining(side) <= 0f;
 
         /// <summary>Fires every gun on one side, if it is loaded. Returns false if it was still reloading.</summary>
         public bool Fire(Broadside side)
@@ -275,10 +455,12 @@ namespace SailingGame.Combat
             if (!IsReady(side)) return false;
             // Bow to stern (the array is in that order), each gun a little after the previous one
             float now = Time.time;
+            int loaded = LoadedAmmoIndex(side);   // what is in the guns now; the reload takes the selected kind
             float t = Random.Range(0f, 0.05f), last = 0f;
             for (int i = 0; i < cannons.Length; i++)
             {
-                if (cannons[i].side != side || cannons[i].pivot == null) continue;
+                if (cannons[i].side != side || cannons[i].pivot == null || destroyed[i]) continue;
+                shotAmmo[i] = loaded;
                 float delay = t;
                 if (Random.value < hangFireChance) delay += Random.Range(hangFireDelay.x, hangFireDelay.y);
                 fireAt[i] = now + delay;
@@ -286,7 +468,7 @@ namespace SailingGame.Combat
                 last = Mathf.Max(last, delay);
                 t += Mathf.Max(0.02f, rippleInterval + Random.Range(-rippleJitter, rippleJitter));
             }
-            readyAt[(int)side] = now + last + reloadTime;
+            readyAt[(int)side] = now + last + reloadTime * SelectedAmmo.reloadMultiplier;
             if (logHeel && body != null)
             {
                 heelWatchUntil = now + last + 4f;
@@ -363,12 +545,18 @@ namespace SailingGame.Combat
             // The ball: along the bore (the ship's roll moves it), raised by the elevation, a little spread,
             // plus the ship's own velocity at the muzzle
             Vector3 muzzle = c.MuzzlePosition;
+            var ammo = Ammo(shotAmmo[i]);
             Vector2 spread = Random.insideUnitCircle;
             Vector3 shipVel = body != null ? body.GetPointVelocity(muzzle) : Vector3.zero;
             float elev = GetElevation(c.side), yaw = 0f;
-            if (TryGetAimPoint(c.side, out Vector3 aim)) LayFor(c, aim, out elev, out yaw);
-            CannonballSystem.Instance?.Launch(muzzle,
-                ShotVelocity(c, elev, spread.y * dispersion.y, yaw + spread.x * dispersion.x), this);
+            if (TryGetAimPoint(c.side, out Vector3 aim)) LayFor(c, ammo, aim, out elev, out yaw);
+            float pitch = spread.y * ammo.dispersion.y, turn = yaw + spread.x * ammo.dispersion.x;
+            // Grapeshot: the bag bursts at the muzzle, the pellets spread in a cone
+            for (int p = 0; p < ammo.pellets; p++)
+            {
+                Vector2 cone = p == 0 && ammo.pellets == 1 ? Vector2.zero : Random.insideUnitCircle * ammo.pelletSpread;
+                CannonballSystem.Instance?.Launch(muzzle, ShotVelocity(c, ammo, elev, pitch + cone.y, turn + cone.x), this, ammo, p == 0);
+            }
             GunSmoke.Instance?.Shot(muzzle, c.Direction, shipVel, c.muzzleRadius);
 
             // The gun kicks the ship back, and (fired high on the side) rolls it away from the shot.

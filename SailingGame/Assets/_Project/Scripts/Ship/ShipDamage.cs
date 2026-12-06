@@ -1,0 +1,621 @@
+using System.Collections.Generic;
+using SailingGame.Combat;
+using SailingGame.Core;
+using SailingGame.Ocean;
+using UnityEngine;
+
+namespace SailingGame.Ship
+{
+    /// <summary>
+    /// Damage model of a ship (one module for every ship), driven by <see cref="CannonballSystem.HitShip"/>.
+    /// - Every part the hit zones know (hull, each mast, yard and sail) has health; for now masts, yards and sails
+    ///   only count their damage (breaking and effects on sailing come next).
+    /// - Hull: every shot hole is kept in ship space. Water comes in through each hole by Torricelli's law,
+    ///   driven by how deep the hole is under the water outside and above the water inside: holes below the waterline
+    ///   leak all the time, holes just above it when a wave or the heel puts them under.
+    /// - The water in the hold has weight: it settles toward the low side and end (free surface, with a lag),
+    ///   and water coming in lands by its hole first, so the damaged side lists and its holes go deeper.
+    /// - Pumps take water out at a steady rate (later tied to the crew).
+    /// - When the deck goes under (or the ship rolls over) she founders: the hold floods and she goes down.
+    /// </summary>
+    [RequireComponent(typeof(Rigidbody), typeof(ShipHull))]
+    public class ShipDamage : MonoBehaviour
+    {
+        const float WaterDensity = 1025f;
+        const float DischargeCoefficient = 0.6f;
+
+        [Header("Shot holes (12-pounder)")]
+        [Tooltip("Radius of the hole where a ball went in, m (the ball is ~0.12 m across; splintered edges make it larger)")]
+        public Vector2 entryHoleRadius = new Vector2(0.07f, 0.10f);
+        [Tooltip("Radius of the hole where a ball came out (wood torn outward), m")]
+        public Vector2 exitHoleRadius = new Vector2(0.11f, 0.17f);
+        [Tooltip("A ball stuck in the side plugs most of its hole")]
+        [Range(0f, 1f)] public float stuckHoleOpen = 0.3f;
+        [Tooltip("A new hole this close to an old one makes that one bigger, m")]
+        public float mergeDistance = 0.35f;
+
+        [Header("Flooding")]
+        [Tooltip("Game-time speed-up of the leaks (a real frigate takes hours to sink from shot holes)")]
+        public float leakScale = 3f;
+        [Tooltip("Pumps, m^3 of water per second (game time)")]
+        public float pumpRate = 0.15f;
+        [Tooltip("Share of the hull's box (length x beam x keel-to-deck) that holds water")]
+        [Range(0.3f, 1f)] public float holdCoefficient = 0.62f;
+        [Tooltip("How far the water runs to the low side (1 = a free surface across the whole hold)")]
+        [Range(0f, 1f)] public float freeSurface = 0.6f;
+        [Tooltip("Seconds for the water to settle after the ship tilts")]
+        public float sloshTime = 4f;
+        [Tooltip("How often the water height outside every hole is measured, s")]
+        public float sampleInterval = 0.1f;
+
+        [Header("Sinking")]
+        [Tooltip("She founders when the deck amidships is this deep under the water (m) for a moment, with the hold this flooded")]
+        public float founderDeckDepth = 0.3f;
+        [Range(0f, 1f)] public float founderMinFlooding = 0.6f;
+        [Tooltip("...or when she heels this far, degrees")]
+        public float founderHeel = 55f;
+        [Tooltip("While foundering the open deck takes water this fast, m^3/s")]
+        public float founderFloodRate = 25f;
+        [Tooltip("While foundering the ship loses this share of her buoyancy (air escaping, deck under), reached in founderTime")]
+        [Range(0f, 1f)] public float founderLostBuoyancy = 0.5f;
+        public float founderTime = 15f;
+        [Tooltip("Once the deck is this deep, the wreck is gone, m")]
+        public float goneDepth = 35f;
+
+        [Header("Part health (a full-speed hit takes this much of 100)")]
+        public float hullHitDamage = 1f;
+        [Tooltip("Each mast's section (its spar, yards and sails) has 100 HP; these hits take from it")]
+        public float mastHitDamage = 25f;
+        public float yardHitDamage = 10f;
+        public float sailHitDamage = 4f;
+        [Tooltip("Ship speed with every section at 0 HP (share of full speed); between, speed follows the sections' average")]
+        [Range(0f, 1f)] public float speedWithNoRig = 0f;
+
+        [Header("Crew (a simple count until Stage 4)")]
+        public int crewMax = 200;
+        [Tooltip("Killed by a hit through the side below the gun deck (the hold), min..max. Hits at gun-deck height and " +
+                 "shots sweeping the deck kill as the shot type says (AmmoType)")]
+        public Vector2Int killedBelowDeck = new Vector2Int(0, 1);
+        [Tooltip("Killed by falling wreckage when a mast or yard is hit, min..max")]
+        public Vector2Int killedSpar = new Vector2Int(0, 2);
+        [Tooltip("Gun crew killed when their gun is wrecked, min..max")]
+        public Vector2Int killedWithGun = new Vector2Int(1, 3);
+
+        [Header("Guns")]
+        [Tooltip("A shot passing this close to a gun (m) does it full damage; it falls to nothing at gunHitFar")]
+        public float gunHitNear = 0.5f;
+        public float gunHitFar = 1.2f;
+        [Tooltip("Damage (of a gun's 100) a round shot does passing right by it (times AmmoType.gunDamage, ±20%)")]
+        public float gunHitDamage = 130f;
+
+        [Header("Status bars")]
+        public bool showStatus = true;
+        [Tooltip("Bar width at close range, px")]
+        public float barWidth = 130f;
+        public float barHeight = 7f;
+        [Tooltip("Above this distance the bars shrink (down to 60%), m")]
+        public float barFullSizeDistance = 120f;
+
+        public struct Hole
+        {
+            public Vector3 local;   // ship space, on the hull side
+            public float area;      // m^2
+            public float outsideY;  // water height outside, sampled
+        }
+
+        public static readonly List<ShipDamage> All = new List<ShipDamage>();
+
+        public IReadOnlyList<Hole> Holes => holes;
+        /// <summary>Water in the hold, m^3.</summary>
+        public float WaterVolume { get; private set; }
+        /// <summary>Water in the hold as a share of what puts the deck under (1 = deck awash).</summary>
+        public float Flooding => reserveVolume > 0f ? WaterVolume / reserveVolume : 0f;
+        public int LeakingHoles { get; private set; }
+        /// <summary>Net water coming in, m^3/s (negative = pumps winning).</summary>
+        public float Inflow { get; private set; }
+        public bool Foundering { get; private set; }
+        public float Heel => Mathf.Asin(Mathf.Clamp(transform.right.y, -1f, 1f)) * Mathf.Rad2Deg;
+        public int Crew { get; private set; }
+        public int MastCount => sectionDamage.Length;
+        /// <summary>0..1 health of a mast's section: the mast, its yards and its sails (bow first).</summary>
+        public float MastHealth(int mast) => mast >= 0 && mast < sectionDamage.Length ? Mathf.Clamp01(1f - sectionDamage[mast] / 100f) : 1f;
+        /// <summary>Share of full speed the rig can still give (the sections' average).</summary>
+        public float SailPower
+        {
+            get
+            {
+                if (sectionDamage.Length == 0) return 1f;
+                float sum = 0f;
+                for (int i = 0; i < sectionDamage.Length; i++) sum += MastHealth(i);
+                return Mathf.Lerp(speedWithNoRig, 1f, sum / sectionDamage.Length);
+            }
+        }
+
+        Rigidbody rb;
+        ShipHull hull;
+        ShipHitZones zones;
+        SailingGame.Combat.ShipCannons cannons;
+        ShipSails sails;
+        ShipMasts masts;
+        static AmmoType defaultAmmo;
+        readonly List<Hole> holes = new List<Hole>(128);
+        readonly Dictionary<(HitPart, int), float> partDamage = new Dictionary<(HitPart, int), float>();
+        float[] sectionDamage = new float[0];
+        int[] sailMast = new int[0];
+        float length, beam, holdArea, capacity, reserveVolume;
+        Vector3 waterCg;    // ship space
+        float sampleTimer, deckUnderTime, founderStart, nextDeckWarning;
+        Vector3 startPos;
+        Quaternion startRot;
+        bool startMask;
+        GUIStyle style;
+        string perfKey;
+
+        void Awake()
+        {
+            rb = GetComponent<Rigidbody>();
+            hull = GetComponent<ShipHull>();
+            zones = GetComponent<ShipHitZones>();
+            cannons = GetComponent<ShipCannons>();
+            masts = GetComponent<ShipMasts>();
+            startPos = transform.position;
+            startRot = transform.rotation;
+            startMask = hull.maskOcean;
+            length = hull.Length;
+            beam = 0f;
+            foreach (float w in hull.halfWidths) beam = Mathf.Max(beam, w * 2f);
+            holdArea = holdCoefficient * length * Mathf.Max(beam, 1f);
+            capacity = holdArea * (hull.deckY - hull.keelY);
+            // Same waterplane as ShipBuoyancy: what the deck can take before it goes under
+            float waterplane = 0.72f * length * Mathf.Max(beam, 1f);
+            reserveVolume = waterplane * Mathf.Max(hull.deckY - hull.waterlineY, 0.2f);
+            waterCg = new Vector3(hull.centerX, hull.keelY, (hull.zMin + hull.zMax) * 0.5f);
+            perfKey = $"{name} water m3";
+            if (!All.Contains(this)) All.Add(this);
+        }
+
+        void OnDestroy() => All.Remove(this);
+
+        void Start()
+        {
+            Crew = crewMax;
+            // Sections: one per mast; every sail belongs to the mast it hangs from (staysails and jibs by their head)
+            int masts = zones != null ? zones.Masts.Count : 0;
+            sectionDamage = new float[masts];
+            sails = GetComponent<ShipSails>();
+            if (sails == null || masts == 0) return;
+            sailMast = new int[sails.sails.Length];
+            for (int i = 0; i < sails.sails.Length; i++)
+            {
+                var s = sails.sails[i];
+                Vector3 p = s.kind == ShipSails.SailKind.Square ? (s.p0 + s.p1) * 0.5f : s.p1;
+                Vector3 local = transform.InverseTransformPoint(s.frame != null ? s.frame.TransformPoint(p) : transform.TransformPoint(p));
+                sailMast[i] = zones.NearestMast(local.z);
+            }
+        }
+
+        void OnEnable() => CannonballSystem.HitShip += OnHit;
+        void OnDisable() => CannonballSystem.HitShip -= OnHit;
+
+        /// <summary>0..1 health of a part (1 = untouched). Index as in <see cref="ShipHitZones"/>.</summary>
+        public float PartHealth(HitPart part, int index) =>
+            partDamage.TryGetValue((part, index), out float d) ? Mathf.Clamp01(1f - d / 100f) : 1f;
+
+        void OnHit(CannonballSystem.ShipHit h)
+        {
+            if (zones == null || h.ship != zones) return;
+            using var _ = PerfTimer.Measure("Damage");
+            var ammo = h.ammo != null ? h.ammo : defaultAmmo ??= AmmoType.CreateDefault(AmmoKind.Round);
+            if (h.part == HitPart.Deck)
+            {
+                Kill(ammo.crewKillsDeck);
+                return;
+            }
+            float energy = Mathf.Clamp01(h.velocity.sqrMagnitude / (150f * 150f));
+            float dmg = h.part switch
+            {
+                HitPart.Hull => hullHitDamage * ammo.hullDamage,
+                HitPart.Mast => mastHitDamage * ammo.mastDamage,
+                HitPart.Yard => yardHitDamage * ammo.yardDamage,
+                _ => sailHitDamage * ammo.sailDamage,
+            } * Mathf.Lerp(0.3f, 1f, energy);
+            var key = (h.part, h.index);
+            partDamage.TryGetValue(key, out float old);
+            partDamage[key] = old + dmg;
+
+            int mast = h.part switch
+            {
+                HitPart.Mast => h.index,
+                HitPart.Yard => zones.YardMast(h.index),
+                HitPart.Sail => h.index >= 0 && h.index < sailMast.Length ? sailMast[h.index] : -1,
+                _ => -1,
+            };
+            if (mast >= 0 && mast < sectionDamage.Length)
+            {
+                sectionDamage[mast] = Mathf.Min(sectionDamage[mast] + dmg, 100f);
+                UpdateWear(mast);
+                // The section is done: the mast goes over the side, away from the shot
+                if (sectionDamage[mast] >= 100f && masts != null) masts.Fall(mast, h.velocity);
+            }
+            if (h.part == HitPart.Sail && sails != null) sails.AddHole(h.index, h.uv, ammo.sailHoleRadius, ammo.sailHoleStretch);
+
+            if (h.part == HitPart.Hull)
+            {
+                // Through the side at gun-deck height the splinters fly among the gun crews; below it, into the hold
+                bool gunDeck = transform.InverseTransformPoint(h.point).y > hull.deckY - 0.3f;
+                Vector2Int k = gunDeck ? ammo.crewKillsHull : killedBelowDeck;
+                Kill(h.exit ? new Vector2Int(k.x / 2, k.y / 2) : k);
+                if (!h.exit) HitGuns(h, ammo);
+                if (ammo.holeScale > 0f) AddHole(h, ammo.holeScale);
+            }
+            else if (h.part != HitPart.Sail && (h.part == HitPart.Mast ? ammo.mastDamage : ammo.yardDamage) >= 0.5f)
+                Kill(killedSpar);
+        }
+
+        /// <summary>The sails of a mast look as battered as the mast's section is hurt.</summary>
+        void UpdateWear(int mast)
+        {
+            if (sails == null) return;
+            float w = 1f - MastHealth(mast);
+            for (int i = 0; i < sailMast.Length; i++)
+                if (sailMast[i] == mast) sails.SetWear(i, w);
+        }
+
+        void Kill(Vector2Int range) => Crew = Mathf.Max(0, Crew - Random.Range(range.x, range.y + 1));
+
+        /// <summary>Guns near the shot's path through the side are knocked off their carriages.</summary>
+        void HitGuns(in CannonballSystem.ShipHit h, AmmoType ammo)
+        {
+            if (cannons == null || ammo.gunDamage <= 0f) return;
+            Vector3 dir = h.velocity.sqrMagnitude > 1e-4f ? h.velocity.normalized : -h.normal;
+            Vector3 a = h.point, b = h.point + dir * (h.stopped ? 0.8f : beam * 1.1f);
+            for (int i = 0; i < cannons.cannons.Length; i++)
+            {
+                var c = cannons.cannons[i];
+                if (c.pivot == null || cannons.IsDestroyed(i)) continue;
+                float d = SegmentDistance(a, b, c.pivot.position, c.MuzzlePosition);
+                float near = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(gunHitNear, gunHitFar, d));
+                if (near <= 0f) continue;
+                cannons.DamageGun(i, gunHitDamage * ammo.gunDamage * near * Random.Range(0.8f, 1.2f));
+                if (cannons.IsDestroyed(i)) Kill(killedWithGun);
+            }
+        }
+
+        /// <summary>Shortest distance between segments p1-q1 and p2-q2.</summary>
+        static float SegmentDistance(Vector3 p1, Vector3 q1, Vector3 p2, Vector3 q2)
+        {
+            Vector3 d1 = q1 - p1, d2 = q2 - p2, r = p1 - p2;
+            float a = Vector3.Dot(d1, d1), e = Vector3.Dot(d2, d2), f = Vector3.Dot(d2, r);
+            float s, t;
+            if (a < 1e-8f && e < 1e-8f) return r.magnitude;
+            if (a < 1e-8f) { s = 0f; t = Mathf.Clamp01(f / e); }
+            else
+            {
+                float c = Vector3.Dot(d1, r);
+                if (e < 1e-8f) { t = 0f; s = Mathf.Clamp01(-c / a); }
+                else
+                {
+                    float bb = Vector3.Dot(d1, d2), denom = a * e - bb * bb;
+                    s = denom > 1e-8f ? Mathf.Clamp01((bb * f - c * e) / denom) : 0f;
+                    t = (bb * s + f) / e;
+                    if (t < 0f) { t = 0f; s = Mathf.Clamp01(-c / a); }
+                    else if (t > 1f) { t = 1f; s = Mathf.Clamp01((bb - c) / a); }
+                }
+            }
+            return Vector3.Distance(p1 + d1 * s, p2 + d2 * t);
+        }
+
+        void AddHole(in CannonballSystem.ShipHit h, float scale)
+        {
+            Vector2 range = h.exit ? exitHoleRadius : entryHoleRadius;
+            float r = Random.Range(range.x, range.y) * scale;
+            float area = Mathf.PI * r * r * (h.stopped && !h.exit ? stuckHoleOpen : 1f);
+            Vector3 local = transform.InverseTransformPoint(h.point);
+            for (int i = 0; i < holes.Count; i++)
+            {
+                if ((holes[i].local - local).sqrMagnitude > mergeDistance * mergeDistance) continue;
+                var m = holes[i];
+                m.area += area;
+                holes[i] = m;
+                return;
+            }
+            float seaLevel = OceanFFT.Instance != null ? OceanFFT.Instance.SeaLevel : 0f;
+            holes.Add(new Hole { local = local, area = area, outsideY = seaLevel });
+            sampleTimer = 0f; // measure the new hole right away
+        }
+
+        void FixedUpdate()
+        {
+            if (WaterVolume <= 0f && holes.Count == 0 && !Foundering) return;
+            using var _ = PerfTimer.Measure("Damage");
+            var ocean = OceanFFT.Instance;
+            float dt = Time.fixedDeltaTime;
+            float g = Physics.gravity.magnitude;
+            float seaLevel = ocean != null ? ocean.SeaLevel : 0f;
+
+            // Water height outside each hole (sampled a few times a second; high, dry holes are skipped)
+            sampleTimer -= dt;
+            if (sampleTimer <= 0f && ocean != null)
+            {
+                sampleTimer = sampleInterval;
+                for (int i = 0; i < holes.Count; i++)
+                {
+                    var hl = holes[i];
+                    Vector3 wp = transform.TransformPoint(hl.local);
+                    hl.outsideY = wp.y > seaLevel + 4f ? seaLevel : ocean.GetWaterHeight(wp);
+                    holes[i] = hl;
+                }
+            }
+
+            // Inside water: depth in the hold and its surface (horizontal in the world)
+            float depth = Mathf.Min(WaterVolume / holdArea, hull.deckY - hull.keelY);
+            float insideY = transform.TransformPoint(new Vector3(waterCg.x, hull.keelY + depth, waterCg.z)).y;
+
+            // Leaks: flow through each hole from the higher water to the lower one
+            float inflow = 0f, inPositive = 0f;
+            int leaking = 0;
+            Vector3 inflowAt = Vector3.zero;
+            for (int i = 0; i < holes.Count; i++)
+            {
+                var hl = holes[i];
+                if (hl.local.y > hull.deckY && !Foundering) continue; // above the deck: water on deck runs off through the scuppers
+                float y = transform.TransformPoint(hl.local).y;
+                float hOut = Mathf.Max(hl.outsideY - y, 0f);
+                float hIn = WaterVolume > 0f ? Mathf.Max(insideY - y, 0f) : 0f;
+                float head = hOut - hIn;
+                if (Mathf.Abs(head) < 1e-4f) continue;
+                float q = Mathf.Sign(head) * DischargeCoefficient * hl.area * Mathf.Sqrt(2f * g * Mathf.Abs(head)) * leakScale;
+                inflow += q;
+                if (q > 0f) { leaking++; inPositive += q; inflowAt += hl.local * q; }
+            }
+            LeakingHoles = leaking;
+
+            float extra = 0f;
+            if (Foundering) extra = founderFloodRate;
+            float pumps = Foundering ? 0f : pumpRate;
+            float dV = (inflow + extra - pumps) * dt;
+            Inflow = inflow + extra - pumps;
+
+            // Water coming in lands by its holes first
+            float added = (inPositive + extra) * dt;
+            if (added > 0f && WaterVolume + added > 0f)
+            {
+                float positiveFlow = inPositive;
+                Vector3 landAt = positiveFlow > 1e-6f ? inflowAt / positiveFlow : waterCg;
+                if (extra > 0f) landAt = Vector3.Lerp(landAt, waterCg, extra / (positiveFlow + extra));
+                float wNew = Mathf.Min(added / (WaterVolume + added), 1f);
+                waterCg.x = Mathf.Lerp(waterCg.x, Mathf.Lerp(hull.centerX, landAt.x, 0.6f), wNew);
+                waterCg.z = Mathf.Lerp(waterCg.z, landAt.z, wNew);
+            }
+            WaterVolume = Mathf.Clamp(WaterVolume + dV, 0f, capacity);
+
+            if (WaterVolume > 0f)
+            {
+                // Free surface: the water runs to the low side and the low end, with a lag
+                depth = Mathf.Min(WaterVolume / holdArea, hull.deckY - hull.keelY);
+                Vector3 down = transform.InverseTransformDirection(Vector3.down);
+                float up = Mathf.Max(-down.y, 0.2f);
+                float h = Mathf.Max(depth, 0.3f);
+                float eqX = hull.centerX + Mathf.Clamp(freeSurface * beam * beam / (12f * h) * down.x / up, -0.3f * beam, 0.3f * beam);
+                float midZ = (hull.zMin + hull.zMax) * 0.5f;
+                float eqZ = midZ + Mathf.Clamp(freeSurface * length * length / (12f * h) * down.z / up, -0.3f * length, 0.3f * length);
+                float k = 1f - Mathf.Exp(-dt / Mathf.Max(sloshTime, 0.1f));
+                waterCg.x = Mathf.Lerp(waterCg.x, eqX, k);
+                waterCg.z = Mathf.Lerp(waterCg.z, eqZ, k);
+                waterCg.y = hull.keelY + depth * 0.5f;
+
+                rb.AddForceAtPosition(Vector3.down * (WaterDensity * WaterVolume * g), transform.TransformPoint(waterCg), ForceMode.Force);
+            }
+
+            // Foundering: the deck amidships goes under, or she rolls over
+            Vector3 deckMid = transform.TransformPoint(new Vector3(hull.centerX, hull.deckY, (hull.zMin + hull.zMax) * 0.5f));
+            float waterAtDeck = ocean != null ? ocean.GetWaterHeight(deckMid, 1) : seaLevel;
+            if (!Foundering)
+            {
+                bool deckUnder = waterAtDeck - deckMid.y > founderDeckDepth;
+                // Only a flooded ship founders: a wave over a dry ship's deck runs off again
+                deckUnderTime = deckUnder && Flooding > founderMinFlooding ? deckUnderTime + dt : 0f;
+                if (deckUnder && Flooding <= founderMinFlooding && Time.time > nextDeckWarning)
+                {
+                    nextDeckWarning = Time.time + 5f;
+                    Debug.LogWarning($"[Damage] {name}: deck amidships {waterAtDeck - deckMid.y:F2} m under water with a dry-ish hold " +
+                                     $"(flooding {Flooding * 100f:F0}%): deck y {deckMid.y:F2}, water {waterAtDeck:F2}, sea {seaLevel:F2}, " +
+                                     $"ship y {transform.position.y:F2}, heel {Heel:F1}°, pitch {transform.eulerAngles.x:F1}°", this);
+                }
+                if (deckUnderTime > 1.5f || (Mathf.Abs(Heel) > founderHeel && Flooding > 0.3f)) Founder();
+            }
+            else
+            {
+                float t = Mathf.Clamp01((Time.time - founderStart) / Mathf.Max(founderTime, 0.1f));
+                rb.AddForce(Vector3.down * (rb.mass * g * founderLostBuoyancy * t), ForceMode.Force);
+                if (deckMid.y < seaLevel - goneDepth) gameObject.SetActive(false);
+            }
+
+            PerfTimer.SetValue(perfKey, WaterVolume);
+        }
+
+        void Founder()
+        {
+            Foundering = true;
+            founderStart = Time.time;
+            hull.maskOcean = false; // the deck is under: water must show over it
+            Debug.Log($"{name} founders: {WaterVolume:F0} m3 of water, {holes.Count} holes, heel {Heel:F0}°", this);
+        }
+
+        /// <summary>Patches every hole, pumps the hold dry and heals every part. With <paramref name="resetPose"/> the ship goes back where she started.</summary>
+        public void Repair(bool resetPose)
+        {
+            holes.Clear();
+            partDamage.Clear();
+            System.Array.Clear(sectionDamage, 0, sectionDamage.Length);
+            Crew = crewMax;
+            if (cannons != null) cannons.RepairGuns();
+            if (sails != null) sails.ClearDamage();
+            if (masts != null) masts.Restore();
+            WaterVolume = 0f;
+            Inflow = 0f;
+            LeakingHoles = 0;
+            Foundering = false;
+            deckUnderTime = 0f;
+            waterCg = new Vector3(hull.centerX, hull.keelY, (hull.zMin + hull.zMax) * 0.5f);
+            hull.maskOcean = startMask;
+            if (zones != null) HitEffects.Instance?.ClearHoles(zones);
+            bool wasGone = !gameObject.activeSelf;
+            if (resetPose || wasGone)
+            {
+                transform.SetPositionAndRotation(startPos, startRot);
+                rb.position = startPos;
+                rb.rotation = startRot;
+                gameObject.SetActive(true);
+                rb.linearVelocity = Vector3.zero;
+                rb.angularVelocity = Vector3.zero;
+            }
+        }
+
+        /// <summary>Repairs every ship: <paramref name="player"/> where she is, the others back at their start.</summary>
+        public static void RepairAll(ShipDamage player)
+        {
+            foreach (var d in All.ToArray())
+                if (d != null) d.Repair(d != player);
+        }
+
+        // ------------------------------------------------------------------ status bars
+
+        static Texture2D white;
+        static readonly Color BarBack = new Color(0f, 0f, 0f, 0.55f);
+        static readonly Color CrewFull = new Color(0.92f, 0.92f, 0.88f), CrewLow = new Color(0.9f, 0.18f, 0.12f);
+        static readonly Color WaterColor = new Color(0.25f, 0.55f, 1f), WaterDanger = new Color(0.55f, 0.8f, 1f);
+        static readonly Color CanvasColor = new Color(0.9f, 0.82f, 0.64f), CanvasGone = new Color(0.35f, 0.35f, 0.35f, 0.8f);
+        string infoText, portText, starboardText;
+        static readonly Color GunsOk = new Color(0.95f, 0.93f, 0.88f, 0.95f), GunsLow = new Color(1f, 0.42f, 0.32f, 1f);
+        Vector2Int gunsShown = new Vector2Int(-1, -1);
+        int infoHoles = -1, infoHeel = int.MinValue;
+        bool infoSinking;
+
+        float BarAnchorHeight()
+        {
+            float top = hull.deckY + 25f;
+            if (zones != null) foreach (var m in zones.Masts) top = Mathf.Max(top, m.top);
+            return top + 4f;
+        }
+
+        float anchorHeight = -1f;
+
+        void OnGUI()
+        {
+            if (!showStatus || Event.current.type != EventType.Repaint) return;
+            var cam = Camera.main;
+            if (cam == null) return;
+            if (anchorHeight < 0f) anchorHeight = BarAnchorHeight();
+            // Above the ship's origin, straight up in the world: the bars don't sway with the ship
+            Vector3 top = transform.position + Vector3.up * anchorHeight;
+            Vector3 sp = cam.WorldToScreenPoint(top);
+            if (sp.z <= 0f) return;
+            if (white == null) white = Texture2D.whiteTexture;
+            style ??= new GUIStyle(GUI.skin.label) { fontSize = 11, alignment = TextAnchor.MiddleRight, normal = { textColor = Color.white } };
+
+            float scale = Mathf.Clamp(barFullSizeDistance / Mathf.Max(sp.z, 1f), 0.6f, 1f);
+            float w = barWidth * scale, h = Mathf.Max(3f, barHeight * scale), gap = Mathf.Max(3f, 4f * scale);
+            float block = h * 3f + gap * 2f;
+            float x = sp.x - w * 0.5f, y0 = Screen.height - sp.y - block, y = y0;
+
+            // Sails: one section per mast, bow first
+            int n = Mathf.Max(1, sectionDamage.Length);
+            float sg = Mathf.Max(2f, 3f * scale), sw = (w - sg * (n - 1)) / n;
+            for (int i = 0; i < n; i++)
+            {
+                float hp = sectionDamage.Length == 0 ? 1f : MastHealth(i);
+                float sx = x + i * (sw + sg);
+                Fill(sx - 1f, y - 1f, sw + 2f, h + 2f, BarBack);
+                if (hp <= 0f) Fill(sx, y, sw, h, CanvasGone);
+                else Fill(sx, y, sw * hp, h, CanvasColor);
+            }
+            y += h + gap;
+            // Crew
+            float crew = crewMax > 0 ? Crew / (float)crewMax : 0f;
+            Bar(x, y, w, h, crew, Color.Lerp(CrewLow, CrewFull, crew));
+            y += h + gap;
+            // Water: fills up as the ship floods (blinks while it comes in fast)
+            float blink = Inflow > 0.3f ? 0.5f + 0.5f * Mathf.Sin(Time.time * 10f) : 0f;
+            Bar(x, y, w, h, Foundering ? 1f : Mathf.Clamp01(Flooding), Color.Lerp(WaterColor, WaterDanger, blink));
+            y += h + gap;
+
+            // Guns that can still fire: a gun icon each side of the bars (muzzle outward) with the count beside it
+            if (cannons != null)
+            {
+                int pa = cannons.AliveCount(Broadside.Port), sa = cannons.AliveCount(Broadside.Starboard);
+                int pt = cannons.GunCount(Broadside.Port), st = cannons.GunCount(Broadside.Starboard);
+                if (pa != gunsShown.x || sa != gunsShown.y || portText == null)
+                {
+                    gunsShown = new Vector2Int(pa, sa);
+                    portText = pa.ToString();
+                    starboardText = sa.ToString();
+                }
+                float ih = Mathf.Max(12f, 17f * scale), iw = ih * 2f, cy = y0 + block * 0.5f, pad = 6f * scale;
+                var c = style.normal.textColor;
+                int fs = style.fontSize;
+                style.fontSize = Mathf.RoundToInt(Mathf.Lerp(11f, 14f, (scale - 0.6f) / 0.4f));
+                // Port: [count][icon] on the left
+                Color pc = pa * 2 < pt ? GunsLow : GunsOk;
+                Icon(new Rect(x - pad - iw, cy - ih * 0.5f, iw, ih), false, pc);
+                style.alignment = TextAnchor.MiddleRight;
+                style.normal.textColor = pc;
+                GUI.Label(new Rect(x - pad - iw - 44f, cy - 10f, 42f, 20f), portText, style);
+                // Starboard: [icon][count] on the right
+                Color scol = sa * 2 < st ? GunsLow : GunsOk;
+                Icon(new Rect(x + w + pad, cy - ih * 0.5f, iw, ih), true, scol);
+                style.alignment = TextAnchor.MiddleLeft;
+                style.normal.textColor = scol;
+                GUI.Label(new Rect(x + w + pad + iw + 2f, cy - 10f, 42f, 20f), starboardText, style);
+                style.normal.textColor = c;
+                style.fontSize = fs;
+                style.alignment = TextAnchor.MiddleRight;
+            }
+
+            // Small debug line while the balance is tuned
+            int heel = Mathf.RoundToInt(Heel);
+            if (holes.Count != infoHoles || heel != infoHeel || Foundering != infoSinking)
+            {
+                infoHoles = holes.Count; infoHeel = heel; infoSinking = Foundering;
+                infoText = (Foundering ? "SINKING   " : "") + $"holes {infoHoles}   heel {infoHeel}°";
+            }
+            if (holes.Count > 0 || Mathf.Abs(heel) > 2 || Foundering)
+            {
+                var c = style.normal.textColor;
+                style.alignment = TextAnchor.UpperCenter;
+                style.normal.textColor = Foundering ? new Color(1f, 0.5f, 0.4f) : new Color(1f, 1f, 1f, 0.8f);
+                GUI.Label(new Rect(sp.x - 150f, y, 300f, 20f), infoText, style);
+                style.normal.textColor = c;
+                style.alignment = TextAnchor.MiddleRight;
+            }
+        }
+
+        static void Bar(float x, float y, float w, float h, float fill, Color color)
+        {
+            Fill(x - 1f, y - 1f, w + 2f, h + 2f, BarBack);
+            Fill(x, y, w * Mathf.Clamp01(fill), h, color);
+        }
+
+        /// <summary>The gun icon with a dark shadow; <paramref name="mirror"/> = muzzle to the right.</summary>
+        static void Icon(Rect r, bool mirror, Color color)
+        {
+            var tex = SailingGame.UI.HudIcons.Gun;
+            var uv = mirror ? new Rect(1f, 0f, -1f, 1f) : new Rect(0f, 0f, 1f, 1f);
+            var old = GUI.color;
+            GUI.color = new Color(0f, 0f, 0f, 0.6f);
+            GUI.DrawTextureWithTexCoords(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), tex, uv);
+            GUI.color = color;
+            GUI.DrawTextureWithTexCoords(r, tex, uv);
+            GUI.color = old;
+        }
+
+        static void Fill(float x, float y, float w, float h, Color c)
+        {
+            if (w <= 0f) return;
+            var old = GUI.color;
+            GUI.color = c;
+            GUI.DrawTexture(new Rect(x, y, w, h), white);
+            GUI.color = old;
+        }
+    }
+}

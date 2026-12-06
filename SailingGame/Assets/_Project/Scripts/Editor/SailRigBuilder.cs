@@ -405,6 +405,9 @@ namespace SailingGame.EditorTools
             // ---------- cannons: barrel + carriage of every gun become one object that can recoil
             BuildCannons(ship, hull, islands, cannonSpec ?? new CannonSpec(), generated);
 
+            // ---------- masts: cut above the deck, so they can be shot away (the yards move under them)
+            BuildMasts(ship, hull, islands, masts, pivots, rigRoot, generated);
+
             // ---------- the model without the cut-out pieces
             foreach (var s in sources)
             {

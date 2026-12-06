@@ -60,7 +60,23 @@ namespace SailingGame.Combat
         readonly List<Vector3> line = new List<Vector3>(256);
         readonly List<int> sideGuns = new List<int>(32);
         readonly List<HitMark> hits = new List<HitMark>(64);
-        Vector3 aimPoint, labelPoint;
+        Vector3 aimPoint, aimLocal;
+        Vector3 labelLeft, labelRight, labelNear;   // far corners of the zone (range / time above them), its near edge (reload below)
+        Transform aimTarget;   // the ship under the cursor, if any
+        AmmoType aimAmmo;      // what the aimed side has loaded
+        // The last solution of the flights (reused while nothing moves)
+        Vector3 zoneOrigin, zoneAcross, zoneDepth, solvedAim, solvedShipPos;
+        Vector2 zoneMin, zoneMax;
+        bool zoneFlat;
+        float zoneY;
+        readonly Vector2[] corners = new Vector2[4];
+        float solvedTime = float.NegativeInfinity, solvedShipYaw;
+        Broadside solvedSide = Broadside.Other;
+        bool solvedOnShip;
+        int solvedGuns = -1;
+        float[] elevationHint = new float[0];   // per gun: its last elevation (a starting point for the next)
+        float aimStop = float.PositiveInfinity;   // aiming at a ship: the flight ends at her side, this far along the line of fire
+        readonly RaycastHit[] rayHits = new RaycastHit[16];
         float range, flightTime, maxRange;
         bool outOfRange;
         Cannon aimReference;   // the middle gun of the aimed side
@@ -72,6 +88,8 @@ namespace SailingGame.Combat
         void OnEnable()
         {
             cannons = GetComponent<ShipCannons>();
+            elevationHint = new float[cannons.cannons.Length];
+            System.Array.Fill(elevationHint, float.NaN);
             zoneMesh = new Mesh { name = "Aim Zone", indexFormat = IndexFormat.UInt32 };
             arcMesh = new Mesh { name = "Aim Arc", indexFormat = IndexFormat.UInt32 };
             zoneMesh.MarkDynamic();
@@ -124,14 +142,37 @@ namespace SailingGame.Combat
             var mouse = Mouse.current;
             if (mouse == null || cannons.cannons.Length == 0) return;
 
-            // While the right button orbits the camera the aim stays where it was
+            // While the right button orbits the camera the aim stays where it was.
+            // Over another ship the aim is the point on her (side, mast) under the cursor, not the water behind her
             float sea = ocean != null ? ocean.SeaLevel : 0f;
             if (!mouse.rightButton.isPressed)
             {
                 Ray ray = cam.ScreenPointToRay(mouse.position.ReadValue());
-                if (ray.direction.y > -1e-4f) return;   // above the horizon
-                aimPoint = ray.origin + ray.direction * ((sea - ray.origin.y) / ray.direction.y);
+                aimTarget = null;
+                if (ShipHitZones.All.Count > 1)
+                {
+                    ShipHitZones.SyncAll();
+                    int n = Physics.RaycastNonAlloc(ray, rayHits, 3000f, ~0, QueryTriggerInteraction.Ignore);
+                    float nearest = float.MaxValue;
+                    for (int i = 0; i < n; i++)
+                    {
+                        if (rayHits[i].distance >= nearest) continue;
+                        if (!ShipHitZones.Lookup(rayHits[i].collider, out var ship, out _, out _)) continue;
+                        if (ship.gameObject == gameObject) continue;
+                        nearest = rayHits[i].distance;
+                        aimPoint = rayHits[i].point;
+                        aimTarget = ship.transform;
+                    }
+                }
+                if (aimTarget == null)
+                {
+                    if (ray.direction.y > -1e-4f) return;   // above the horizon
+                    aimPoint = ray.origin + ray.direction * ((sea - ray.origin.y) / ray.direction.y);
+                }
+                else aimLocal = aimTarget.InverseTransformPoint(aimPoint);
             }
+            else if (aimTarget != null) aimPoint = aimTarget.TransformPoint(aimLocal);
+            bool onShip = aimTarget != null && aimPoint.y > sea;
 
             // Which side faces the point
             Vector3 toAim = aimPoint - transform.position;
@@ -150,58 +191,118 @@ namespace SailingGame.Combat
 
             sideGuns.Clear();
             for (int i = 0; i < cannons.cannons.Length; i++)
-                if (cannons.cannons[i].side == side && cannons.cannons[i].pivot != null) sideGuns.Add(i);
+                if (cannons.cannons[i].side == side && cannons.cannons[i].pivot != null && !cannons.IsDestroyed(i)) sideGuns.Add(i);
+            if (sideGuns.Count == 0) return;   // every gun on that side is wrecked
             Vector3 fwd = transform.forward;
             sideGuns.Sort((a, b) => Vector3.Dot(cannons.cannons[b].pivot.position, fwd).CompareTo(Vector3.Dot(cannons.cannons[a].pivot.position, fwd)));
             Cannon reference = aimReference = cannons.cannons[sideGuns[sideGuns.Count / 2]];
 
             // The guns turn toward the point (a few degrees) and rise for its distance
-            cannons.SetAimPoint(side, aimPoint);
+            cannons.SetAimPoint(side, aimPoint, onShip ? aimTarget : null);
             AimedSide = side;
             HasAim = true;
-            Vector3 muzzle = reference.MuzzlePosition;
-            cannons.LayFor(reference, aimPoint, out aimElevation, out aimYaw);
-            float want = Vector3.Dot(aimPoint - muzzle, cannons.FireLine(reference, aimYaw));
-            maxRange = cannons.RangeAt(reference, cannons.elevationLimits.y, 0f, aimYaw);
-            outOfRange = want > maxRange + 1f;
-
-            // Spread of the fall, from the reference gun: up / down spread → short / long, left / right → sideways
-            cannons.Predict(reference, aimElevation, 0f, aimYaw, out Vector3 hit, out flightTime);
-            range = Vector3.Dot(hit - muzzle, cannons.FireLine(reference, aimYaw));
-            Vector2 disp = cannons.dispersion;
-            float far = Mathf.Max(1f, cannons.RangeAt(reference, aimElevation, -disp.y, aimYaw) - range);
-            float near = Mathf.Max(1f, range - cannons.RangeAt(reference, aimElevation, disp.y, aimYaw));
-            float lateral = Mathf.Max(1f, range * Mathf.Tan(disp.x * Mathf.Deg2Rad));
-
+            var ammo = cannons.LoadedAmmo(side);
             float reload = cannons.ReloadRemaining(side);
             Color baseColor = outOfRange ? outOfRangeColor : reload > 0f ? reloadingColor : readyColor;
-            float fade = reload > 0f ? reloadingFade : 1f;
 
-            // Where each gun's ball falls, laid the way it will be when it fires; the zone is one flat rounded
-            // rectangle around all of them plus the spread (flat at sea level, drawn over the waves)
-            Vector3 u = cannons.FireLine(reference, aimYaw);          // depth (along the shot)
-            Vector3 v = Vector3.Cross(Vector3.up, u);                  // across
-            Vector3 o = new Vector3(hit.x, sea, hit.z);
+            // The flights are worked out again only when something moved enough to show (it is the costly part):
+            // at most ~30 times a second, and at least 10 (the ship rides the waves)
+            float now = Time.time;
+            float yaw = transform.eulerAngles.y;
+            bool changed = side != solvedSide || ammo != aimAmmo || onShip != solvedOnShip || sideGuns.Count != solvedGuns;
+            bool moved = (aimPoint - solvedAim).sqrMagnitude > 0.09f || (transform.position - solvedShipPos).sqrMagnitude > 0.09f ||
+                         Mathf.Abs(Mathf.DeltaAngle(yaw, solvedShipYaw)) > 0.2f;
+            if (changed || (moved && now - solvedTime > 1f / 30f) || now - solvedTime > 0.1f)
+            {
+                if (changed) System.Array.Fill(elevationHint, float.NaN);
+                solvedSide = side; solvedOnShip = onShip; solvedGuns = sideGuns.Count;
+                solvedAim = aimPoint; solvedShipPos = transform.position; solvedShipYaw = yaw; solvedTime = now;
+                aimAmmo = ammo;
+                Solve(reference, ammo, onShip, sea);
+                baseColor = outOfRange ? outOfRangeColor : reload > 0f ? reloadingColor : readyColor;
+            }
+            float fade = reload > 0f ? reloadingFade : 1f;
+            zoneFlat = !onShip;
+            zoneY = sea + heightAboveWater;
+            DrawZone(zoneMin.x, zoneMax.x, zoneMin.y, zoneMax.y, baseColor, fade);
+            if (fireWithLeftMouse && mouse.leftButton.wasPressedThisFrame) cannons.Fire(side);
+        }
+
+        /// <summary>Works out the flights: the middle gun's (range, time, arc) and where every gun's ball lands (the zone).</summary>
+        void Solve(Cannon reference, AmmoType ammo, bool onShip, float sea)
+        {
+            Vector3 muzzle = reference.MuzzlePosition;
+            int refIndex = System.Array.IndexOf(cannons.cannons, reference);
+            cannons.LayFor(reference, ammo, aimPoint, out aimElevation, out aimYaw, elevationHint[refIndex]);
+            elevationHint[refIndex] = aimElevation;
+            float want = Vector3.Dot(aimPoint - muzzle, cannons.FireLine(reference, aimYaw));
+            float topElevation = cannons.ElevationLimits(ammo).y;
+            maxRange = cannons.RangeAt(reference, ammo, topElevation, 0f, aimYaw);
+            outOfRange = onShip
+                ? cannons.HeightAtRange(reference, ammo, topElevation, aimYaw, want) < aimPoint.y - 0.5f
+                : want > maxRange + 1f;
+            aimStop = onShip ? want : float.PositiveInfinity;
+
+            // Spread, from the reference gun. On the water: up / down spread → short / long, left / right → sideways.
+            // On a ship's side: up / down and sideways on a plane across the line of fire
+            cannons.Predict(reference, ammo, aimElevation, 0f, aimYaw, out Vector3 hit, out flightTime, null, 0.08f, aimStop);
+            range = Vector3.Dot(hit - muzzle, cannons.FireLine(reference, aimYaw));
+            Vector2 disp = ammo.dispersion + Vector2.one * ammo.pelletSpread;   // grapeshot: the pellets' cone too
+            float far, near;
+            if (onShip)
+            {
+                far = near = Mathf.Max(0.5f, range * Mathf.Tan(disp.y * Mathf.Deg2Rad));
+            }
+            else
+            {
+                far = Mathf.Max(1f, cannons.RangeAt(reference, ammo, aimElevation, -disp.y, aimYaw) - range);
+                near = Mathf.Max(1f, range - cannons.RangeAt(reference, ammo, aimElevation, disp.y, aimYaw));
+            }
+            float lateral = Mathf.Max(1f, range * Mathf.Tan(disp.x * Mathf.Deg2Rad));
+
+            // Where each gun's ball falls (or meets the ship), laid the way it will be when it fires; the zone is one
+            // rounded rectangle around all of them plus the spread: flat at sea level drawn over the waves, or upright
+            // on the target ship's side
+            Vector3 v = Vector3.Cross(Vector3.up, cannons.FireLine(reference, aimYaw));   // across
+            Vector3 u = onShip ? Vector3.up : cannons.FireLine(reference, aimYaw);       // depth along the shot / up the side
+            Vector3 o = onShip ? hit - cannons.FireLine(reference, aimYaw) * 0.3f : new Vector3(hit.x, sea, hit.z);
             float vMin = float.MaxValue, vMax = float.MinValue, uMin = float.MaxValue, uMax = float.MinValue;
             foreach (int gi in sideGuns)
             {
                 var c = cannons.cannons[gi];
-                cannons.LayFor(c, aimPoint, out float e, out float y);
-                cannons.Predict(c, e, 0f, y, out Vector3 h, out _);
+                cannons.LayFor(c, ammo, aimPoint, out float e, out float y, elevationHint[gi]);
+                elevationHint[gi] = e;
+                float stop = onShip ? Vector3.Dot(aimPoint - c.MuzzlePosition, cannons.FireLine(c, y)) : float.PositiveInfinity;
+                cannons.Predict(c, ammo, e, 0f, y, out Vector3 h, out _, null, 0.08f, stop);
                 float dv = Vector3.Dot(h - o, v), du = Vector3.Dot(h - o, u);
                 vMin = Mathf.Min(vMin, dv); vMax = Mathf.Max(vMax, dv);
                 uMin = Mathf.Min(uMin, du); uMax = Mathf.Max(uMax, du);
             }
             vMin -= lateral; vMax += lateral; uMin -= near; uMax += far;
-            float y0 = sea + heightAboveWater;
-            Vector3 At(float a, float b) { Vector3 p = o + v * a + u * b; p.y = y0; return p; }
+            zoneOrigin = o; zoneAcross = v; zoneDepth = u;
+            zoneMin = new Vector2(vMin, uMin); zoneMax = new Vector2(vMax, uMax);
 
+            // The arc of the middle gun
+            path.Clear();
+            cannons.Predict(aimReference, ammo, aimElevation, 0f, aimYaw, out _, out _, path, 0.02f, aimStop);
+        }
+
+        /// <summary>The zone on the water (or on the target's side), from the last solution; rebuilt every frame (it faces the camera).</summary>
+        Vector3 At(float a, float b)
+        {
+            Vector3 p = zoneOrigin + zoneAcross * a + zoneDepth * b;
+            if (zoneFlat) p.y = zoneY;
+            return p;
+        }
+
+        void DrawZone(float vMin, float vMax, float uMin, float uMax, Color baseColor, float fade)
+        {
             // Outline: rounded rectangle
             float rc = 0.45f * Mathf.Min(vMax - vMin, uMax - uMin);
             line.Clear();
             const int CornerSteps = 6;
-            Vector2[] corners = { new Vector2(vMax - rc, uMax - rc), new Vector2(vMin + rc, uMax - rc),
-                                  new Vector2(vMin + rc, uMin + rc), new Vector2(vMax - rc, uMin + rc) };
+            corners[0] = new Vector2(vMax - rc, uMax - rc); corners[1] = new Vector2(vMin + rc, uMax - rc);
+            corners[2] = new Vector2(vMin + rc, uMin + rc); corners[3] = new Vector2(vMax - rc, uMin + rc);
             for (int k = 0; k < 4; k++)
                 for (int j = 0; j <= CornerSteps; j++)
                 {
@@ -227,15 +328,14 @@ namespace SailingGame.Combat
             line.Add(At(vMin + rc * 0.3f, 0f));
             line.Add(At(vMax - rc * 0.3f, 0f));
             AddRibbon(line, false, aimLinePixels, WithAlpha(baseColor, aimLineAlpha * fade));
-            labelPoint = At(0f, uMax) + Vector3.up * 3f;
-            if (fireWithLeftMouse && mouse.leftButton.wasPressedThisFrame) cannons.Fire(side);
+            labelLeft = At(vMin + rc * 0.3f, uMax);
+            labelRight = At(vMax - rc * 0.3f, uMax);
+            labelNear = At(0f, uMin);
         }
 
         /// <summary>One dashed flight arc, from the middle gun of the aimed side, faint near the ship.</summary>
         void AddArc()
         {
-            path.Clear();
-            cannons.Predict(aimReference, aimElevation, 0f, aimYaw, out _, out _, path, 0.02f);
             float reload = cannons.ReloadRemaining(AimedSide);
             Color baseColor = outOfRange ? outOfRangeColor : reload > 0f ? reloadingColor : readyColor;
             float fade = reload > 0f ? reloadingFade : 1f;
@@ -309,18 +409,38 @@ namespace SailingGame.Combat
 
         void OnGUI()
         {
-            if (!HasAim || cam == null) return;
-            Vector3 sp = cam.WorldToScreenPoint(labelPoint);
-            if (sp.z <= 0f) return;
-            labelStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 16, fontStyle = FontStyle.Bold, alignment = TextAnchor.LowerCenter };
+            if (!HasAim || cam == null || Event.current.type != EventType.Repaint) return;
+            Vector3 a = cam.WorldToScreenPoint(labelLeft), b = cam.WorldToScreenPoint(labelRight), n = cam.WorldToScreenPoint(labelNear);
+            if (a.z <= 0f || b.z <= 0f) return;
+            labelStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 16, fontStyle = FontStyle.Bold };
+            // GUI space: y down
+            float ax = Mathf.Min(a.x, b.x), bx = Mathf.Max(a.x, b.x);
+            float top = Screen.height - Mathf.Max(a.y, b.y);
+            float mid = 0.5f * (ax + bx);
+            if (bx - ax < 150f) { ax = mid - 75f; bx = mid + 75f; }   // a narrow zone: keep the two numbers apart
+            Color main = outOfRange ? outOfRangeColor : Color.white;
+            if (outOfRange)
+                Shadowed(new Rect(mid - 200f, top - 26f, 400f, 24f), $"OUT OF RANGE (max {maxRange:F0} m)", TextAnchor.LowerCenter, main);
+            else
+            {
+                // Range on the left, flight time on the right, above the far edge of the zone
+                Shadowed(new Rect(ax, top - 26f, 200f, 24f), $"{range:F0} m", TextAnchor.LowerLeft, main);
+                Shadowed(new Rect(bx - 200f, top - 26f, 200f, 24f), $"{flightTime:F1} s", TextAnchor.LowerRight, main);
+            }
+            // Reloading: under the zone
             float reload = cannons.ReloadRemaining(AimedSide);
-            string text = outOfRange ? $"OUT OF RANGE (max {maxRange:F0} m)" : $"{range:F0} m   {flightTime:F1} s";
-            if (reload > 0f) text += $"\nreloading {reload:F0} s";
-            var rect = new Rect(sp.x - 150f, Screen.height - sp.y - 48f, 300f, 48f);
+            if (reload > 0f && n.z > 0f)
+                Shadowed(new Rect(n.x - 150f, Screen.height - n.y + 4f, 300f, 24f), $"reloading {reload:F0} s", TextAnchor.UpperCenter,
+                         new Color(0.85f, 0.88f, 0.92f, 0.95f));
+        }
+
+        void Shadowed(Rect r, string text, TextAnchor anchor, Color color)
+        {
+            labelStyle.alignment = anchor;
             labelStyle.normal.textColor = new Color(0f, 0f, 0f, 0.7f);
-            GUI.Label(new Rect(rect.x + 1f, rect.y + 1f, rect.width, rect.height), text, labelStyle);
-            labelStyle.normal.textColor = outOfRange ? outOfRangeColor : Color.white;
-            GUI.Label(rect, text, labelStyle);
+            GUI.Label(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), text, labelStyle);
+            labelStyle.normal.textColor = color;
+            GUI.Label(r, text, labelStyle);
         }
 
         Vector3 OnWater(Vector3 p, OceanFFT ocean)

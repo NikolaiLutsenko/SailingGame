@@ -1,0 +1,45 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 550f50e9b104216458eaa96dc0639776, type: 3}
+  m_Name: Round
+  m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Combat.AmmoType
+  kind: 0
+  displayName: Round shot
+  muzzleSpeed: 150
+  diameter: 0.117
+  mass: 5.4
+  dragScale: 1
+  maxElevation: 15
+  dispersion: {x: 0.3, y: 0.08}
+  pellets: 1
+  pelletSpread: 0
+  reloadMultiplier: 1
+  hullPenetrationSpeed: 95
+  yardPenetrationSpeed: 60
+  sailSpeedKept: 0.97
+  holeScale: 1
+  sailHoleRadius: 0.35
+  sailHoleStretch: 1
+  splinterScale: 1
+  hullDamage: 1
+  mastDamage: 1
+  yardDamage: 1
+  sailDamage: 1
+  gunDamage: 1
+  crewKillsHull: {x: 0, y: 4}
+  crewKillsDeck: {x: 0, y: 3}
+  visualScale: 2.5
+  minPixels: 5
+  chainSpan: 0
+  spinRate: 6
+  trailScale: 1
+  splashScale: 1

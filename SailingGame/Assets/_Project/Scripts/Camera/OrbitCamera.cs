@@ -9,7 +9,7 @@ namespace SailingGame.CameraControl
     /// <summary>
     /// Gameplay camera around the player's ship. Right mouse + drag: orbit. Mouse wheel: zoom. Up / Down arrows: view angle.
     /// Free: follows the ship's heading softly (the angle you set is kept relative to the ship as it turns).
-    /// Lock-on: an enemy held in the middle of the screen (central 30%) for a moment while you aren't orbiting
+    /// Lock-on: an enemy held in the middle of the screen (central 65%) for a moment while you aren't orbiting
     ///   becomes the camera's target. The camera then looks at it from behind your ship (a little to the side so your
     ///   hull doesn't cover it), whatever your ship does, and pulls back so both ships stay in frame. A small bracket marks it.
     /// Orbiting more than ~35° away from it releases it: the camera eases back to its default place, close behind-left of
@@ -54,8 +54,8 @@ namespace SailingGame.CameraControl
         [Header("Lock-on")]
         [Tooltip("Enemies farther than this (m) are never locked; a locked one this far × 1.5 is let go")]
         public float lockRange = 900f;
-        [Tooltip("Part of the screen (centred) the enemy must be in to lock on: 0.3 = middle 30%")]
-        [Range(0.05f, 0.8f)] public float lockZone = 0.3f;
+        [Tooltip("Part of the screen (centred) the enemy must be in to lock on: 0.45 = middle 45%")]
+        [Range(0.05f, 0.8f)] public float lockZone = 0.65f;
         [Tooltip("Seconds the enemy must stay there (without orbiting) to lock on")]
         public float lockDelay = 0.5f;
         [Tooltip("The camera looks this many degrees to the side of the line from your ship to the enemy")]
@@ -66,6 +66,12 @@ namespace SailingGame.CameraControl
         [Range(0f, 1f)] public float lockPivot = 0.5f;
         [Tooltip("Locked on, the camera stands this much farther back than the closest distance that fits both ships")]
         public float lockDistanceScale = 1.25f;
+        [Tooltip("Locked on: where your ship sits on the screen (0..1 from the bottom-left corner)")]
+        public Vector2 lockScreenMe = new Vector2(0.25f, 0.27f);
+        [Tooltip("Locked on: where the enemy sits on the screen")]
+        public Vector2 lockScreenEnemy = new Vector2(0.58f, 0.52f);
+        [Tooltip("Locked on: the camera stands this many of your ship's lengths behind her (the mouse wheel scales it)")]
+        public float lockBack = 1.0f;
         [Tooltip("Height of a ship's mast tops above its waterline, m (kept in frame)")]
         public float shipHeight = 30f;
         [Tooltip("Seconds to swing over when the camera locks on or lets go")]
@@ -194,7 +200,8 @@ namespace SailingGame.CameraControl
             curDistance = Mathf.Lerp(curDistance, Mathf.Clamp(wantDistance, minDistance, maxDistance), t);
             pivotOffset = Vector3.SmoothDamp(pivotOffset, wantPivot, ref pivotVel, transitionTime * 0.4f, Mathf.Infinity, dt);
 
-            Place(curYaw, curPitch, curDistance);
+            if (locked != null) PlaceLocked(t);
+            else Place(curYaw, curPitch, curDistance);
             Shake(dt);
             markerAlpha = Mathf.MoveTowards(markerAlpha, locked != null ? 1f : 0f, dt * 3f);
         }
@@ -358,6 +365,59 @@ namespace SailingGame.CameraControl
 
             transform.position = pos;
             transform.rotation = Quaternion.LookRotation(pivot - pos, Vector3.up);
+        }
+
+        /// <summary>
+        /// Locked on: your ship in the lower-left part of the screen, the enemy a little right of the centre.
+        /// Solved directly: the view axis is turned off the enemy by its screen offset, and the camera stands behind
+        /// your ship, out to the side and up so your ship falls on its screen spot (a few fixed-point steps).
+        /// </summary>
+        void PlaceLocked(float t)
+        {
+            if (cam == null) { Place(curYaw, curPitch, curDistance); return; }
+            Vector3 lift = Vector3.up * (shipHeight * 0.2f);
+            Vector3 M = target.position + lift, E = locked.position + lift;
+            Vector3 F = E - M;
+            F.y = 0f;
+            float span = F.magnitude;
+            if (span < 1f) { Place(curYaw, curPitch, curDistance); return; }
+            F /= span;
+            Vector3 R = Vector3.Cross(Vector3.up, F);
+
+            float tanV = Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad), tanH = tanV * cam.aspect;
+            float yawOff = Mathf.Atan((lockScreenEnemy.x - 0.5f) * 2f * tanH);      // the axis is this far left of the enemy
+            float pitchOff = Mathf.Atan((lockScreenEnemy.y - 0.5f) * 2f * tanV);    // ... and this far below it
+            float aMe = Mathf.Atan((0.5f - lockScreenMe.x) * 2f * tanH);            // your ship this far left of the axis
+            float vMe = Mathf.Atan((0.5f - lockScreenMe.y) * 2f * tanV);            // ... and this far below it
+            float length = hull != null ? hull.Length : 40f;
+            float b = Mathf.Min(length * lockBack * (distance / Mathf.Max(defaultDistance, 1f)), span * 0.6f);
+
+            float r = 0f, h = 10f, axisYaw = 0f, axisDown = 0f;   // axis angles relative to F, radians
+            for (int k = 0; k < 4; k++)
+            {
+                Vector3 C = M - F * b + R * r + Vector3.up * h;
+                Vector3 toE = E - C;
+                float eYaw = Mathf.Atan2(Vector3.Dot(toE, R), Vector3.Dot(toE, F));
+                float eFlat = new Vector2(Vector3.Dot(toE, R), Vector3.Dot(toE, F)).magnitude;
+                axisYaw = eYaw - yawOff;
+                axisDown = Mathf.Atan2(C.y - E.y, eFlat) + pitchOff;
+                r = b * Mathf.Tan(Mathf.Clamp(aMe - axisYaw, -1.2f, 1.2f));
+                h = Mathf.Sqrt(b * b + r * r) * Mathf.Tan(Mathf.Clamp(axisDown + vMe, 0.02f, 1.2f));
+            }
+            Vector3 pos = M - F * b + R * r + Vector3.up * h;
+            var ocean = OceanFFT.Instance;
+            if (ocean != null) pos.y = Mathf.Max(pos.y, ocean.GetWaterHeight(pos) + minHeightAboveWater);
+            Vector3 axis = Quaternion.AngleAxis(axisYaw * Mathf.Rad2Deg, Vector3.up) * F;
+            Quaternion rot = Quaternion.LookRotation(axis, Vector3.up) * Quaternion.Euler(axisDown * Mathf.Rad2Deg, 0f, 0f);
+
+            transform.position = Vector3.Lerp(transform.position, pos, t);
+            transform.rotation = Quaternion.Slerp(transform.rotation, rot, t);
+            // Keep the orbit values in step, so letting go starts from here
+            Vector3 pivot = target.position + pivotOffset;
+            Vector3 back = transform.position - pivot;
+            curDistance = back.magnitude;
+            curYaw = Mathf.Atan2(-back.x, -back.z) * Mathf.Rad2Deg;
+            curPitch = Mathf.Asin(Mathf.Clamp(back.y / Mathf.Max(curDistance, 0.01f), -1f, 1f)) * Mathf.Rad2Deg;
         }
 
         /// <summary>Places the camera at the configured yaw / pitch / distance without smoothing (also usable in edit mode).</summary>

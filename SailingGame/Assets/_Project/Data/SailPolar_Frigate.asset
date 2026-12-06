@@ -110,3 +110,6 @@ MonoBehaviour:
     m_RotationOrder: 4
   speedToWindRatio: 0.7
   maxSpeed: 6
+  gameSpeedMultiplier: 3.75
+  upwindMin: 0.3
+  closeHauledMin: 0.45

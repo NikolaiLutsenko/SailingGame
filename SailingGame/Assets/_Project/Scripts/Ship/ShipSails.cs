@@ -118,6 +118,108 @@ namespace SailingGame.Ship
         static readonly int SailStateId = Shader.PropertyToID("_SailState");
         static readonly int SailFlowId = Shader.PropertyToID("_SailFlow");
         static readonly int SailSizeId = Shader.PropertyToID("_SailSize");
+        static readonly int SailHolesId = Shader.PropertyToID("_SailHoles");
+        static readonly int SailHoleCountId = Shader.PropertyToID("_SailHoleCount");
+        static readonly int SailDamageId = Shader.PropertyToID("_SailDamage");
+
+        // ------------------------------------------------------------------ damage (holes and wear, drawn by the canvas shader)
+
+        public const int MaxHolesPerSail = 16;
+        Vector4[][] holes;     // per sail: centre (UV metres), radius, stretch
+        int[] holeCount, holeNext;
+        float[] wear;          // per sail 0..1
+
+        void EnsureDamageArrays()
+        {
+            if (holes != null && holes.Length == sails.Length) return;
+            holes = new Vector4[sails.Length][];
+            for (int i = 0; i < sails.Length; i++) holes[i] = new Vector4[MaxHolesPerSail];
+            holeCount = new int[sails.Length];
+            holeNext = new int[sails.Length];
+            wear = new float[sails.Length];
+        }
+
+        /// <summary>A shot hole in a sail: where (canvas UV metres, as <see cref="RaycastSails"/> gives), radius (m), stretch (1 = round, more = a long rip).</summary>
+        public void AddHole(int sail, Vector2 uv, float radius, float stretch = 1f)
+        {
+            if (sail < 0 || sail >= sails.Length) return;
+            EnsureDamageArrays();
+            holes[sail][holeNext[sail]] = new Vector4(uv.x, uv.y, radius, Mathf.Max(1f, stretch));
+            holeNext[sail] = (holeNext[sail] + 1) % MaxHolesPerSail;   // the oldest goes when it is full
+            holeCount[sail] = Mathf.Min(holeCount[sail] + 1, MaxHolesPerSail);
+        }
+
+        /// <summary>How battered a sail looks, 0..1: holes, rips, frayed edges, soot; it also holds the wind less well.</summary>
+        public void SetWear(int sail, float amount)
+        {
+            if (sail < 0 || sail >= sails.Length) return;
+            EnsureDamageArrays();
+            wear[sail] = Mathf.Clamp01(amount);
+        }
+
+        /// <summary>Every sail whole again.</summary>
+        public void ClearDamage()
+        {
+            EnsureDamageArrays();
+            for (int i = 0; i < sails.Length; i++) { holeCount[i] = holeNext[i] = 0; wear[i] = 0f; }
+        }
+
+        // ------------------------------------------------------------------ frozen sails (their mast went over the side)
+
+        bool[] frozen;
+        (Transform parent, Vector3 pos, Quaternion rot)[] furledHome;
+        readonly System.Collections.Generic.HashSet<Transform> frozenYards = new System.Collections.Generic.HashSet<Transform>();
+
+        public bool IsFrozen(int sail) => frozen != null && sail >= 0 && sail < frozen.Length && frozen[sail];
+
+        /// <summary>
+        /// Sail i stops where it is: its shape no longer follows the wind (a fallen mast takes it along). A sail not hung
+        /// from a yard moves under <paramref name="carrier"/>; <paramref name="hide"/> = it is gone (it was set on a stay).
+        /// </summary>
+        public void FreezeSail(int i, Transform carrier, bool hide)
+        {
+            if (frozen == null || i < 0 || i >= sails.Length || frozen[i]) return;
+            frozen[i] = true;
+            var s = sails[i];
+            if (hide)
+            {
+                renderers[i].enabled = false;
+                if (s.furled != null) s.furled.gameObject.SetActive(false);
+                return;
+            }
+            if (carrier == null) return;
+            if (s.frame == null) renderers[i].transform.SetParent(carrier, true);
+            if (s.furled != null && !s.furled.IsChildOf(carrier)) s.furled.SetParent(carrier, true);
+        }
+
+        /// <summary>A yard that no longer turns with the braces (it went over the side).</summary>
+        public void FreezeYard(Transform yard) { if (yard != null) frozenYards.Add(yard); }
+
+        /// <summary>Every sail and yard back in its place and working (repaired).</summary>
+        public void Unfreeze()
+        {
+            frozenYards.Clear();
+            if (frozen == null) return;
+            for (int i = 0; i < sails.Length; i++)
+            {
+                if (!frozen[i]) continue;
+                frozen[i] = false;
+                var t = renderers[i].transform;
+                t.SetParent(sails[i].frame != null ? sails[i].frame : transform, false);
+                t.localPosition = Vector3.zero;
+                t.localRotation = Quaternion.identity;
+                var f = sails[i].furled;
+                if (f != null && furledHome[i].parent != null)
+                {
+                    f.SetParent(furledHome[i].parent, false);
+                    f.localPosition = furledHome[i].pos;
+                    f.localRotation = furledHome[i].rot;
+                }
+            }
+            uvDeployed = -1f;   // rewrite every sail's UVs
+        }
+
+        float Wear(int i) => wear != null && i < wear.Length ? wear[i] : 0f;
         float holdTimer;
         int lastDir;
         float fill = 1f, gust = 1f, leeward = 1f, brace;
@@ -183,6 +285,10 @@ namespace SailingGame.Ship
                 meshes[i] = mesh;
                 renderers[i] = r;
             }
+            frozen = new bool[sails.Length];
+            furledHome = new (Transform, Vector3, Quaternion)[sails.Length];
+            for (int i = 0; i < sails.Length; i++)
+                if (sails[i].furled != null) furledHome[i] = (sails[i].furled.parent, sails[i].furled.localPosition, sails[i].furled.localRotation);
             UpdateWind(true);
             for (int i = 0; i < sails.Length; i++) dyn[i] = BellyTarget(i, 0f);
             UpdateVisuals(0f);
@@ -201,7 +307,7 @@ namespace SailingGame.Ship
             UpdateWind(false);
             UpdateBellySprings(Time.deltaTime, Time.time);
             foreach (var y in yards)
-                if (y != null) y.localRotation = Quaternion.AngleAxis(brace, Vector3.up);
+                if (y != null && !frozenYards.Contains(y)) y.localRotation = Quaternion.AngleAxis(brace, Vector3.up);
             UpdateVisuals(Time.time);
         }
 
@@ -298,6 +404,7 @@ namespace SailingGame.Ship
             for (int i = 0; i < sails.Length; i++)
             {
                 var s = sails[i];
+                if (frozen[i]) { jobFrames[i] = new SailFrame(); continue; }
                 if (s.furled != null)
                 {
                     // The bundle gets thinner as canvas comes off it; gone when the sail is fully set
@@ -370,8 +477,13 @@ namespace SailingGame.Ship
         /// <summary>Per-sail values for the canvas shader: slack, ripple strength, flow direction (in UV metres), size, kind.</summary>
         void PushShaderState(int i, Vector2 flow, float width, float height, float deployed)
         {
-            float slack = Slack;
+            // A torn sail can't hold the wind: it hangs slacker and shivers more
+            float slack = Mathf.Max(Slack, Wear(i) * 0.6f);
             block.SetVector(SailStateId, new Vector4(slack, 0.25f + 0.75f * slack, i * 0.37f, Mathf.Clamp01(fill)));
+            EnsureDamageArrays();
+            block.SetVectorArray(SailHolesId, holes[i]);
+            block.SetFloat(SailHoleCountId, holeCount[i]);
+            block.SetFloat(SailDamageId, wear[i]);
             flow = flow.sqrMagnitude > 1e-6f ? flow.normalized : Vector2.right;
             block.SetVector(SailFlowId, new Vector4(flow.x, flow.y, 0f, 0f));
             block.SetVector(SailSizeId, new Vector4(width, height, (float)sails[i].kind, deployed));
@@ -384,10 +496,10 @@ namespace SailingGame.Ship
             {
                 kind = (int)s.kind, visible = 1,
                 p0 = s.p0, p1 = s.p1, p2 = s.p2, p3 = s.p3, w0 = s.w0, w1 = s.w1,
-                deployed = deployed, depth = depth, amount = dyn[index],
+                deployed = deployed, depth = depth * (1f - 0.45f * Wear(index)), amount = dyn[index],
                 bowSign = hull.bowSign, leeward = leeward, sideShift = bellySideShift, flowSign = 1f,
                 k = RippleK, travelled = RipplePhase(time), phase = phase, time = time,
-                rippleAmount = rippleAmount, flogAmount = flogAmount, slack = Slack, hit = GustHit(index),
+                rippleAmount = rippleAmount, flogAmount = flogAmount, slack = Mathf.Max(Slack, Wear(index) * 0.6f), hit = GustHit(index),
             };
         }
 
@@ -442,7 +554,7 @@ namespace SailingGame.Ship
             float best = float.MaxValue;
             for (int i = 0; i < meshes.Length; i++)
             {
-                if (i == skipSail || renderers[i] == null || !renderers[i].enabled) continue;
+                if (i == skipSail || renderers[i] == null || !renderers[i].enabled || frozen[i]) continue;
                 var t = renderers[i].transform;
                 Vector3 la = t.InverseTransformPoint(a), lb = t.InverseTransformPoint(b);
                 Vector3 d = lb - la;

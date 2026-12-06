@@ -62,7 +62,7 @@ namespace SailingGame.Combat
 
         struct Puff { public float shotTime, time, size, lifetime, heat, powder; public Vector3 position, velocity, shipVelocity; }
         readonly List<Puff> pendingPuffs = new List<Puff>(256);
-        ParticleSystem.VelocityOverLifetimeModule smokeWind;
+        ParticleSystem.ForceOverLifetimeModule smokeWind;
 
         class Blink { public Light light; public float start; }
         readonly List<Blink> lights = new List<Blink>();
@@ -105,7 +105,9 @@ namespace SailingGame.Combat
                 limit.drag = airDrag;
                 limit.multiplyDragByParticleSize = false;
                 limit.multiplyDragByParticleVelocity = false;
-                smokeWind = smoke.velocityOverLifetime;
+                // Wind: a force of drag × wind against the drag above makes the smoke settle at exactly the wind's
+                // velocity (dv/dt = drag · (wind − v)): light smoke goes wherever the air goes, as fast as it blows
+                smokeWind = smoke.forceOverLifetime;
                 smokeWind.enabled = true;
                 smokeWind.space = ParticleSystemSimulationSpace.World;
                 var noise = smoke.noise;
@@ -320,7 +322,7 @@ namespace SailingGame.Combat
             if (smoke != null)
             {
                 var wind = WindSystem.Instance;
-                Vector3 w = wind != null ? wind.Velocity * windScale : Vector3.zero;
+                Vector3 w = (wind != null ? wind.Velocity * windScale : Vector3.zero) * airDrag;
                 smokeWind.x = w.x;
                 smokeWind.y = 0f;
                 smokeWind.z = w.z;

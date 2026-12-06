@@ -22,19 +22,32 @@ namespace SailingGame.Wind
         [Min(0.5f)] public float maxSpeed = 6f;
 
         [Tooltip("Game speed multiplier on top of the realistic speeds above (realistic speeds feel too slow in a game)")]
-        [Min(0.1f)] public float gameSpeedMultiplier = 2.5f;
+        [Min(0.1f)] public float gameSpeedMultiplier = 3.75f;
+
+        [Tooltip("Game rule: she always makes some way, even head to wind (fraction of the best speed); real ships stop there")]
+        [Range(0f, 1f)] public float upwindMin = 0.3f;
+        [Tooltip("... rising to this at 60° off the wind (close-hauled); beyond it the curve above takes over")]
+        [Range(0f, 1f)] public float closeHauledMin = 0.45f;
+
+        /// <summary>Fraction of the best speed at a true wind angle: the curve, but never below the game's upwind floor.</summary>
+        float Fraction(float trueWindAngle)
+        {
+            float a = Mathf.Abs(trueWindAngle);
+            float floor = a < 60f ? Mathf.Lerp(upwindMin, closeHauledMin, Mathf.SmoothStep(0f, 1f, a / 60f)) : 0f;
+            return Mathf.Max(Mathf.Clamp01(speedByAngle.Evaluate(a)), floor);
+        }
 
         /// <summary>Target speed through the water, m/s, for a true wind angle (degrees, 0..180) and wind speed (m/s).</summary>
         public float TargetSpeed(float trueWindAngle, float windSpeed)
         {
-            float fraction = Mathf.Clamp01(speedByAngle.Evaluate(Mathf.Abs(trueWindAngle)));
+            float fraction = Fraction(trueWindAngle);
             // Smooth saturation instead of a hard clamp: speed grows with the wind, then levels off near hull speed
             float raw = fraction * speedToWindRatio * Mathf.Max(windSpeed, 0f);
             return maxSpeed * (float)System.Math.Tanh(raw / maxSpeed) * gameSpeedMultiplier;
         }
 
         /// <summary>Fraction of the best speed for a true wind angle, 0..1.</summary>
-        public float Efficiency(float trueWindAngle) => Mathf.Clamp01(speedByAngle.Evaluate(Mathf.Abs(trueWindAngle)));
+        public float Efficiency(float trueWindAngle) => Fraction(trueWindAngle);
 
         public static AnimationCurve DefaultCurve()
         {

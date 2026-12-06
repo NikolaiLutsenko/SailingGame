@@ -9,6 +9,9 @@ Shader "SailingGame/SailCanvas"
     //    yard, tension creases from the clews, slack folds, and small wind ripples running across the canvas.
     // UV0 = metres (x along the edge the sail hangs from, y away from it); UV1 = the same 0..1.
     // Per-sail values come from a MaterialPropertyBlock: _SailState, _SailFlow, _SailSize.
+    //  - Damage: shot holes where balls went through (_SailHoles, UV metres) with ragged, scorched edges, and general
+    //    wear growing with _SailDamage (0..1, from the mast's health): holes, rips along the panels, frayed free edges,
+    //    soot. Holes are cut in every pass, so light and shadows go through them.
     Properties
     {
         _Color ("Canvas Colour", Color) = (0.96, 0.93, 0.86, 1)
@@ -55,6 +58,59 @@ Shader "SailingGame/SailCanvas"
             float4 _SailFlow;
             float4 _SailSize;
         CBUFFER_END
+
+        // Per sail (property block), outside the material buffer: shot holes and wear
+        float4 _SailHoles[16];   // xy = centre (UV metres), z = radius (m), w = stretch (a long rip: chain shot)
+        float _SailHoleCount;
+        float _SailDamage;
+
+        float Hash21(float2 p)
+        {
+            p = frac(p * float2(123.34, 456.21));
+            p += dot(p, p + 45.32);
+            return frac(p.x * p.y);
+        }
+
+        float Noise(float2 p)
+        {
+            float2 i = floor(p), f = frac(p);
+            float a = Hash21(i), b = Hash21(i + float2(1, 0)), c = Hash21(i + float2(0, 1)), d = Hash21(i + 1);
+            float2 u = f * f * (3 - 2 * f);
+            return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+        }
+
+        // How far a point of the canvas is from being torn away: < 0 = a hole (cut it), small = the torn edge.
+        // m = UV metres, n01 = UV 0..1, size = canvas size (m), seed = per sail
+        float CanvasKeep(float2 m, float2 n01, float2 size, float seed)
+        {
+            float keep = 4.0;
+            int count = (int)_SailHoleCount;
+            [loop] for (int k = 0; k < 16; k++)
+            {
+                if (k >= count) break;
+                float4 h = _SailHoles[k];
+                float2 d = m - h.xy;
+                float ang = Hash21(float2(k * 1.7, seed)) * 6.2831853;
+                float2 dir = float2(cos(ang), sin(ang));
+                float2 q = float2(dot(d, dir) / max(h.w, 1.0), dot(d, float2(-dir.y, dir.x)));
+                float r = max(h.z, 0.01);
+                float rag = 0.65 + 0.7 * Noise(normalize(q + 1e-5) * 2.3 + float2(k * 7.1, seed)) * (0.7 + 0.3 * Noise(q / r * 3.0));
+                keep = min(keep, (length(q) / (r * rag) - 1.0) * r * 4.0);
+            }
+            float D = _SailDamage;
+            if (D > 0.01)
+            {
+                // Wear: holes and rips (longer along the panels, where the seams give) that grow with the damage
+                float field = Noise(m * 0.55 + seed * 11.0) * 0.55 + Noise(float2(m.x * 2.4, m.y * 0.45) + seed * 5.0) * 0.45;
+                float t = 1.0 - 0.55 * pow(D, 1.3);
+                keep = min(keep, (t - field) * 5.0);
+                // The free edges fray and tear away (not the edge it hangs from)
+                float edgeD = min(min(n01.x, 1.0 - n01.x) * size.x, (1.0 - n01.y) * size.y);
+                float fray = D * D * 3.0 * Noise(m * 1.6 + seed * 3.0);
+                keep = min(keep, edgeD + 0.15 * (1.0 - saturate(D * 3.0)) - fray);   // light wear: edges whole, no dark rim
+            }
+            return keep;
+        }
     ENDHLSL
 
     SubShader
@@ -103,21 +159,6 @@ Shader "SailingGame/SailCanvas"
                 o.uv = float4(v.uv, v.uv01);
                 o.fogCoord = ComputeFogFactor(o.positionCS.z);
                 return o;
-            }
-
-            float Hash21(float2 p)
-            {
-                p = frac(p * float2(123.34, 456.21));
-                p += dot(p, p + 45.32);
-                return frac(p.x * p.y);
-            }
-
-            float Noise(float2 p)
-            {
-                float2 i = floor(p), f = frac(p);
-                float a = Hash21(i), b = Hash21(i + float2(1, 0)), c = Hash21(i + float2(0, 1)), d = Hash21(i + 1);
-                float2 u = f * f * (3 - 2 * f);
-                return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
             }
 
             // Distance (m) to the nearest panel seam
@@ -177,6 +218,8 @@ Shader "SailingGame/SailCanvas"
             {
                 float2 m = i.uv.xy;     // metres
                 float2 n01 = i.uv.zw;   // 0..1
+                float keep = CanvasKeep(m, n01, _SailSize.xy, _SailState.z);
+                clip(keep);
                 float t = _Time.y;
                 float3 posWS = i.positionWS;
                 float3 V = GetWorldSpaceNormalizeViewDir(posWS);
@@ -249,6 +292,11 @@ Shader "SailingGame/SailCanvas"
                 half3 albedo = _Color.rgb * panelTone * (1.0 - _SeamDarken * seam - 0.4 * _SeamDarken * stitch) * (1.0 + weave);
                 albedo *= 1.0 - 0.04 * doubled;
                 albedo *= lerp(half3(1, 1, 1), half3(0.82, 0.76, 0.66), saturate(dirt * 3.0)) * (1.0 - dirt * 0.5);
+                // Torn edges are scorched and frayed; a battered sail is grimy with powder smoke
+                float rim = 1.0 - smoothstep(0.0, 0.12, keep);
+                albedo *= lerp(half3(1, 1, 1), half3(0.32, 0.27, 0.22), rim * (0.6 + 0.4 * Noise(m * 9.0)));
+                float soot = _SailDamage * (0.5 + 0.5 * Noise(m * 0.4 + _SailState.z * 2.0));
+                albedo *= lerp(half3(1, 1, 1), half3(0.62, 0.58, 0.52), saturate(soot * 0.7));
 
                 // --- Light
                 // Shadow: a few taps across the sheet soften the edge (shadows of sails high up have a wide penumbra),
@@ -331,10 +379,20 @@ Shader "SailingGame/SailCanvas"
             {
                 float4 positionOS : POSITION;
                 float3 normalOS   : NORMAL;
+                float2 uv         : TEXCOORD0;
+                float2 uv01       : TEXCOORD1;
             };
 
-            float4 vertShadow(AttributesShadow v) : SV_POSITION
+            struct VaryingsShadow
             {
+                float4 positionCS : SV_POSITION;
+                float4 uv         : TEXCOORD0;
+            };
+
+            VaryingsShadow vertShadow(AttributesShadow v)
+            {
+                VaryingsShadow o;
+                o.uv = float4(v.uv, v.uv01);
                 float3 p = TransformObjectToWorld(v.positionOS.xyz);
                 float3 n = TransformObjectToWorldNormal(v.normalOS);
                 #if defined(_CASTING_PUNCTUAL_LIGHT_SHADOW)
@@ -350,10 +408,15 @@ Shader "SailingGame/SailCanvas"
                 #else
                     c.z = max(c.z, UNITY_NEAR_CLIP_VALUE);
                 #endif
-                return c;
+                o.positionCS = c;
+                return o;
             }
 
-            half4 fragShadow() : SV_Target { return 0; }
+            half4 fragShadow(VaryingsShadow i) : SV_Target
+            {
+                clip(CanvasKeep(i.uv.xy, i.uv.zw, _SailSize.xy, _SailState.z));
+                return 0;
+            }
             ENDHLSL
         }
 
@@ -370,14 +433,24 @@ Shader "SailingGame/SailCanvas"
             #pragma vertex vertDepth
             #pragma fragment fragDepth
 
-            float4 vertDepth(float4 positionOS : POSITION) : SV_POSITION
+            struct VaryingsDepth
             {
-                return TransformObjectToHClip(positionOS.xyz);
+                float4 positionCS : SV_POSITION;
+                float4 uv         : TEXCOORD0;
+            };
+
+            VaryingsDepth vertDepth(float4 positionOS : POSITION, float2 uv : TEXCOORD0, float2 uv01 : TEXCOORD1)
+            {
+                VaryingsDepth o;
+                o.positionCS = TransformObjectToHClip(positionOS.xyz);
+                o.uv = float4(uv, uv01);
+                return o;
             }
 
-            half fragDepth(float4 positionCS : SV_POSITION) : SV_Target
+            half fragDepth(VaryingsDepth i) : SV_Target
             {
-                return positionCS.z;
+                clip(CanvasKeep(i.uv.xy, i.uv.zw, _SailSize.xy, _SailState.z));
+                return i.positionCS.z;
             }
             ENDHLSL
         }
@@ -399,6 +472,8 @@ Shader "SailingGame/SailCanvas"
             {
                 float4 positionOS : POSITION;
                 float3 normalOS   : NORMAL;
+                float2 uv         : TEXCOORD0;
+                float2 uv01       : TEXCOORD1;
             };
 
             struct VaryingsDN
@@ -406,11 +481,13 @@ Shader "SailingGame/SailCanvas"
                 float4 positionCS : SV_POSITION;
                 float3 normalWS   : TEXCOORD0;
                 float3 positionWS : TEXCOORD1;
+                float4 uv         : TEXCOORD2;
             };
 
             VaryingsDN vertDN(AttributesDN v)
             {
                 VaryingsDN o;
+                o.uv = float4(v.uv, v.uv01);
                 o.positionWS = TransformObjectToWorld(v.positionOS.xyz);
                 o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
@@ -419,6 +496,7 @@ Shader "SailingGame/SailCanvas"
 
             half4 fragDN(VaryingsDN i) : SV_Target
             {
+                clip(CanvasKeep(i.uv.xy, i.uv.zw, _SailSize.xy, _SailState.z));
                 float3 n = i.normalWS;
                 float nn = dot(n, n);
                 float3 toCam = GetWorldSpaceNormalizeViewDir(i.positionWS);

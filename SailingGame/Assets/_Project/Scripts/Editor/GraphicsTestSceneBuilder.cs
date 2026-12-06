@@ -197,7 +197,14 @@ namespace SailingGame.EditorTools
                 propulsion.minSteerSpeed = 3f; // stopped head to wind the ship still turns, slowly (~3°/s)
                 wake.gravityScale = propulsionPolar.gameSpeedMultiplier * propulsionPolar.gameSpeedMultiplier;
                 ShipHitZonesBuilder.Build(ship, hull);   // before the rig is cut out of the model
+                ship.AddComponent<ShipDamage>();
                 SailRigBuilder.Build(ship, hull, FrigateRudder);
+                var shipCannons = ship.GetComponent<ShipCannons>();
+                if (shipCannons != null)
+                {
+                    shipCannons.ammoTypes = LoadOrCreateAmmo();
+                    ship.AddComponent<SailingGame.UI.AmmoHud>();
+                }
                 // Player aiming (mouse on the water); the rig builder has added the guns
                 AssetDatabase.DeleteAsset(AimOverlayMaterialPath);
                 var aimMat = new Material(Shader.Find("SailingGame/AimOverlay"));
@@ -354,6 +361,7 @@ namespace SailingGame.EditorTools
             Vector3 starboard = Vector3.Cross(Vector3.up, bowDir).normalized;
             dummy.transform.SetPositionAndRotation(player.transform.position + starboard * DummyDistance, player.transform.rotation);
             Object.DestroyImmediate(dummy.GetComponent<ShipAiming>());
+            Object.DestroyImmediate(dummy.GetComponent<SailingGame.UI.AmmoHud>());
             Object.DestroyImmediate(dummy.GetComponent<ShipTestPropulsion>());
             Object.DestroyImmediate(dummy.GetComponent<ShipTrail>());
             Object.DestroyImmediate(dummy.GetComponent<ShipWake>());
@@ -370,6 +378,28 @@ namespace SailingGame.EditorTools
         // ------------------------------------------------------------------ hull measurement
 
         /// <summary>Measures keel, underwater length and waterline widths from the ship's meshes (local space).</summary>
+        /// <summary>Round shot, chain shot, grapeshot: assets in Data/Ammo (made with default values the first time; edit them there).</summary>
+        static AmmoType[] LoadOrCreateAmmo()
+        {
+            const string folder = "Assets/_Project/Data/Ammo";
+            if (!AssetDatabase.IsValidFolder("Assets/_Project/Data")) AssetDatabase.CreateFolder("Assets/_Project", "Data");
+            if (!AssetDatabase.IsValidFolder(folder)) AssetDatabase.CreateFolder("Assets/_Project/Data", "Ammo");
+            var result = new AmmoType[3];
+            for (int k = 0; k < 3; k++)
+            {
+                var kind = (AmmoKind)k;
+                string path = $"{folder}/{kind}.asset";
+                var a = AssetDatabase.LoadAssetAtPath<AmmoType>(path);
+                if (a == null)
+                {
+                    a = AmmoType.CreateDefault(kind);
+                    AssetDatabase.CreateAsset(a, path);
+                }
+                result[k] = a;
+            }
+            return result;
+        }
+
         static SailPolar LoadOrCreateSailPolar()
         {
             var polar = AssetDatabase.LoadAssetAtPath<SailPolar>(SailPolarPath);
