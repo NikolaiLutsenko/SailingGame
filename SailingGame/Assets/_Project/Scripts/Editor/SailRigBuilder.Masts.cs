@@ -42,7 +42,7 @@ namespace SailingGame.EditorTools
         static float MastHash(int i) => Mathf.Repeat(Mathf.Sin(i * 12.9898f + 3.1f) * 43758.5453f, 1f);
 
         static void BuildMasts(GameObject ship, ShipHull hull, List<Island> islands, List<List<Yard>> masts,
-                               List<Transform> pivots, Transform rigRoot, List<Mesh> generated)
+                               List<Transform> pivots, Transform rigRoot, List<Mesh> generated, List<YardRope> yardRopes)
         {
             int count = masts.Count;
             var axis = new Vector2[count];       // (x, z) of each mast
@@ -191,13 +191,59 @@ namespace SailingGame.EditorTools
                 ropes += kv.Value.Count;
             }
 
+            // Ropes led to a yardarm: stretched to follow their yard(s) (ShipYardRopes), one object per yard(s) and
+            // masts they hang on; gone when their yard's mast, or any mast they touch, falls
+            var ropeGroups = new Dictionary<(Yard, Yard, int), List<YardRope>>();
+            foreach (var r in yardRopes)
+            {
+                int mask = 0;
+                for (int mi = 0; mi < count; mi++)
+                    if (masts[mi].Contains(r.yardA) || masts[mi].Contains(r.yardB)) mask |= 1 << mi;
+                foreach (int v in IslandVertices(r.island))
+                {
+                    Vector3 p = r.island.src.local[v];
+                    var c = Cell3(p);
+                    for (int mi = 0; mi < count; mi++)
+                        if ((mask & (1 << mi)) == 0 && p.y > breakY[mi] + 0.3f && Near3(cells[mi], c)) mask |= 1 << mi;
+                }
+                var key = (r.yardA, r.yardB, mask);
+                if (!ropeGroups.TryGetValue(key, out var group)) ropeGroups[key] = group = new List<YardRope>();
+                group.Add(r);
+            }
+            var ropeEntries = new List<ShipYardRopes.Rope>();
+            int ropesFollowing = 0;
+            foreach (var kv in ropeGroups)
+            {
+                var (yardA, yardB, mask) = kv.Key;
+                var parts = new List<Island>();
+                var endsA = new List<Vector3>();
+                var endsB = new List<Vector3>();
+                foreach (var r in kv.Value) { parts.Add(r.island); endsA.Add(r.endA); endsB.Add(r.endB); }
+                var t = MakePart(rigRoot, $"YardRopes{ropeEntries.Count + 1}", parts, Vector3.zero, Quaternion.identity, generated);
+                var entry = new ShipYardRopes.Rope
+                {
+                    filter = t.GetComponent<MeshFilter>(), source = t.GetComponent<MeshFilter>()?.sharedMesh, endsA = endsA.ToArray(), endsB = endsB.ToArray(),
+                    yardA = yardA != null ? yardA.pivot : null, yardB = yardB != null ? yardB.pivot : null,
+                };
+                // Rest pose of each yard seen from the rope (rope objects sit at the rig root, identity)
+                if (entry.yardA != null) entry.restA = t.worldToLocalMatrix * entry.yardA.localToWorldMatrix;
+                if (entry.yardB != null) entry.restB = t.worldToLocalMatrix * entry.yardB.localToWorldMatrix;
+                if (entry.filter == null || (entry.yardA == null && entry.yardB == null)) continue;
+                ropeEntries.Add(entry);
+                ropesFollowing += kv.Value.Count;
+                for (int mi = 0; mi < count; mi++) if ((mask & (1 << mi)) != 0) mastObjects[mi].rigging.Add(t.gameObject);
+            }
+            var ropeComp = ship.GetComponent<ShipYardRopes>();
+            if (ropeComp == null) ropeComp = ship.AddComponent<ShipYardRopes>();
+            ropeComp.ropes = ropeEntries.ToArray();
+
             var comp = ship.GetComponent<ShipMasts>();
             if (comp == null) comp = ship.AddComponent<ShipMasts>();
             comp.masts = mastObjects;
             for (int mi = 0; mi < count; mi++)
                 Debug.Log($"Masts: Mast{mi + 1} cut at {breakY[mi] - hull.deckY:F1} m above the deck, {mastObjects[mi].length:F1} m above the cut, " +
                           $"{wreck[mi].Count} pieces, {mastObjects[mi].rigging.Count} rigging groups");
-            Debug.Log($"Masts: {count} masts, {cutTris} mast triangles cut, {ropes} rigging ropes.");
+            Debug.Log($"Masts: {count} masts, {cutTris} mast triangles cut, {ropes} rigging ropes, {ropesFollowing} ropes follow the yards ({ropeEntries.Count} objects).");
         }
     }
 }

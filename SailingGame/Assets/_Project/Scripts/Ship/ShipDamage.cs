@@ -39,6 +39,9 @@ namespace SailingGame.Ship
         public float leakScale = 3f;
         [Tooltip("Pumps, m^3 of water per second (game time)")]
         public float pumpRate = 0.15f;
+        [Tooltip("Carpenters plug holes, m² of hole per second (normal duties; the lowest leaking hole first). " +
+                 "All hands to the leaks: faster (ShipCrewOrders)")]
+        public float plugRate = 0.0008f;
         [Tooltip("Share of the hull's box (length x beam x keel-to-deck) that holds water")]
         [Range(0.3f, 1f)] public float holdCoefficient = 0.62f;
         [Tooltip("How far the water runs to the low side (1 = a free surface across the whole hold)")]
@@ -91,8 +94,10 @@ namespace SailingGame.Ship
         [Header("Status bars")]
         public bool showStatus = true;
         [Tooltip("Bar width at close range, px")]
-        public float barWidth = 130f;
-        public float barHeight = 7f;
+        public float barWidth = 170f;
+        public float barHeight = 9f;
+        [Tooltip("Gap between the ship's waterline on screen and the top of the bars, px")]
+        public float barGapBelowShip = 10f;
         [Tooltip("Above this distance the bars shrink (down to 60%), m")]
         public float barFullSizeDistance = 120f;
 
@@ -113,6 +118,8 @@ namespace SailingGame.Ship
         public int LeakingHoles { get; private set; }
         /// <summary>Net water coming in, m^3/s (negative = pumps winning).</summary>
         public float Inflow { get; private set; }
+        /// <summary>Water the pumps throw over the side now, m³/s.</summary>
+        public float PumpFlow { get; private set; }
         public bool Foundering { get; private set; }
         public float Heel => Mathf.Asin(Mathf.Clamp(transform.right.y, -1f, 1f)) * Mathf.Rad2Deg;
         public int Crew { get; private set; }
@@ -137,6 +144,7 @@ namespace SailingGame.Ship
         SailingGame.Combat.ShipCannons cannons;
         ShipSails sails;
         ShipMasts masts;
+        ShipCrewOrders crewOrders;
         static AmmoType defaultAmmo;
         readonly List<Hole> holes = new List<Hole>(128);
         readonly Dictionary<(HitPart, int), float> partDamage = new Dictionary<(HitPart, int), float>();
@@ -158,6 +166,7 @@ namespace SailingGame.Ship
             zones = GetComponent<ShipHitZones>();
             cannons = GetComponent<ShipCannons>();
             masts = GetComponent<ShipMasts>();
+            crewOrders = GetComponent<ShipCrewOrders>();
             startPos = transform.position;
             startRot = transform.rotation;
             startMask = hull.maskOcean;
@@ -372,7 +381,9 @@ namespace SailingGame.Ship
 
             float extra = 0f;
             if (Foundering) extra = founderFloodRate;
-            float pumps = Foundering ? 0f : pumpRate;
+            float pumps = Foundering || WaterVolume <= 0f ? 0f : pumpRate * (crewOrders != null ? crewOrders.PumpingFactor : 1f);
+            PumpFlow = Mathf.Min(pumps, WaterVolume / Mathf.Max(dt, 1e-4f) + Mathf.Max(inflow, 0f));
+            if (!Foundering) PlugHoles(dt);
             float dV = (inflow + extra - pumps) * dt;
             Inflow = inflow + extra - pumps;
 
@@ -434,6 +445,33 @@ namespace SailingGame.Ship
             PerfTimer.SetValue(perfKey, WaterVolume);
         }
 
+        /// <summary>
+        /// Carpenters at work: they plug the lowest hole below the deck (it leaks the most), then the next; a plugged hole
+        /// stops leaking (its mark on the side stays).
+        /// </summary>
+        void PlugHoles(float dt)
+        {
+            float work = plugRate * (crewOrders != null ? crewOrders.PluggingFactor : 1f) * dt;
+            while (work > 0f && holes.Count > 0)
+            {
+                int best = -1;
+                float lowest = float.MaxValue;
+                for (int i = 0; i < holes.Count; i++)
+                    if (holes[i].local.y <= hull.deckY && holes[i].local.y < lowest) { lowest = holes[i].local.y; best = i; }
+                if (best < 0) return;
+                var hl = holes[best];
+                float done = Mathf.Min(work, hl.area);
+                hl.area -= done;
+                work -= done;
+                if (hl.area <= 1e-5f)
+                {
+                    holes.RemoveAt(best);
+                    Debug.Log($"[Damage] {name}: a hole is plugged ({holes.Count} left)");
+                }
+                else holes[best] = hl;
+            }
+        }
+
         void Founder()
         {
             Foundering = true;
@@ -454,6 +492,8 @@ namespace SailingGame.Ship
             if (masts != null) masts.Restore();
             WaterVolume = 0f;
             Inflow = 0f;
+            PumpFlow = 0f;
+            if (crewOrders != null) crewOrders.ResetDuty();
             LeakingHoles = 0;
             Foundering = false;
             deckUnderTime = 0f;
@@ -470,6 +510,13 @@ namespace SailingGame.Ship
                 rb.linearVelocity = Vector3.zero;
                 rb.angularVelocity = Vector3.zero;
             }
+        }
+
+        /// <summary>Where a repair that resets the pose puts the ship back (a new battle sets it).</summary>
+        public void SetHome(Vector3 position, Quaternion rotation)
+        {
+            startPos = position;
+            startRot = rotation;
         }
 
         /// <summary>Repairs every ship: <paramref name="player"/> where she is, the others back at their start.</summary>
@@ -491,33 +538,67 @@ namespace SailingGame.Ship
         Vector2Int gunsShown = new Vector2Int(-1, -1);
         int infoHoles = -1, infoHeel = int.MinValue;
         bool infoSinking;
+        CrewDuty infoDuty;
 
-        float BarAnchorHeight()
+        /// <summary>GUI y of the bottom of what the status panel drew last (other labels go under it); NaN = not shown.</summary>
+        public float StatusBottom { get; private set; } = float.NaN;
+
+        static readonly Color TextColor = new Color(1f, 0.95f, 0.84f, 1f);
+        GUIStyle infoStyle;
+
+        /// <summary>
+        /// Lowest point of the hull's waterline on screen (GUI y, down), and the ship's centre x. Measured with her
+        /// heading only, so the panel doesn't sway with the roll.
+        /// </summary>
+        bool ShipBottomOnScreen(Camera cam, out float centreX, out float bottomY)
         {
-            float top = hull.deckY + 25f;
-            if (zones != null) foreach (var m in zones.Masts) top = Mathf.Max(top, m.top);
-            return top + 4f;
+            centreX = bottomY = 0f;
+            Vector3 c = cam.WorldToScreenPoint(transform.position);
+            if (c.z <= 0f) return false;
+            centreX = c.x;
+            bottomY = Screen.height - c.y;
+            var yaw = Quaternion.Euler(0f, transform.eulerAngles.y, 0f);
+            float hw = beam * 0.5f;
+            for (int k = 0; k < 4; k++)
+            {
+                Vector3 local = new Vector3(hull.centerX + (k % 2 == 0 ? -hw : hw), hull.waterlineY, k < 2 ? hull.zMin : hull.zMax);
+                Vector3 p = cam.WorldToScreenPoint(transform.position + yaw * local);
+                if (p.z > 0f) bottomY = Mathf.Max(bottomY, Screen.height - p.y);
+            }
+            return true;
         }
-
-        float anchorHeight = -1f;
 
         void OnGUI()
         {
             if (!showStatus || Event.current.type != EventType.Repaint) return;
+            StatusBottom = float.NaN;
             var cam = Camera.main;
             if (cam == null) return;
-            if (anchorHeight < 0f) anchorHeight = BarAnchorHeight();
-            // Above the ship's origin, straight up in the world: the bars don't sway with the ship
-            Vector3 top = transform.position + Vector3.up * anchorHeight;
-            Vector3 sp = cam.WorldToScreenPoint(top);
-            if (sp.z <= 0f) return;
+            // The ship the camera follows: when the camera is locked on an enemy (or she is off the screen) her panel
+            // sits in the lower-left corner, full size, so her state is always in sight
+            orbit ??= cam.GetComponent<SailingGame.CameraControl.OrbitCamera>();
+            bool own = orbit != null && orbit.target == transform;
+            bool onScreen = ShipBottomOnScreen(cam, out float cx, out float shipBottom);
+            bool docked = own && (orbit.Locked != null || !onScreen || shipBottom > Screen.height - 40f ||
+                                  cx < 0f || cx > Screen.width);
+            if (!onScreen && !docked) return;
             if (white == null) white = Texture2D.whiteTexture;
-            style ??= new GUIStyle(GUI.skin.label) { fontSize = 11, alignment = TextAnchor.MiddleRight, normal = { textColor = Color.white } };
+            style ??= new GUIStyle(GUI.skin.label) { fontSize = 13, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleRight };
+            infoStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 12, alignment = TextAnchor.UpperCenter };
 
-            float scale = Mathf.Clamp(barFullSizeDistance / Mathf.Max(sp.z, 1f), 0.6f, 1f);
-            float w = barWidth * scale, h = Mathf.Max(3f, barHeight * scale), gap = Mathf.Max(3f, 4f * scale);
+            float distance = Vector3.Distance(cam.transform.position, transform.position);
+            float scale = docked ? 1f : Mathf.Clamp(barFullSizeDistance / Mathf.Max(distance, 1f), 0.6f, 1f);
+            float w = barWidth * scale, h = Mathf.Max(4f, barHeight * scale), gap = Mathf.Max(3f, 4f * scale);
             float block = h * 3f + gap * 2f;
-            float x = sp.x - w * 0.5f, y0 = Screen.height - sp.y - block, y = y0;
+            if (docked)
+            {
+                // Lower-left corner, clear of the gun icon and its count on the left
+                cx = 24f + 46f + 46f + w * 0.5f;
+                shipBottom = Screen.height - 150f;
+                infoStyle.fontSize = 12;
+                Shadowed(new Rect(cx - 150f, shipBottom - 22f, 300f, 20f), "YOUR SHIP", infoStyle, new Color(TextColor.r, TextColor.g, TextColor.b, 0.7f));
+            }
+            float x = cx - w * 0.5f, y0 = shipBottom + (docked ? 0f : barGapBelowShip * scale), y = y0;
 
             // Sails: one section per mast, bow first
             int n = Mathf.Max(1, sectionDamage.Length);
@@ -533,13 +614,16 @@ namespace SailingGame.Ship
             y += h + gap;
             // Crew
             float crew = crewMax > 0 ? Crew / (float)crewMax : 0f;
-            Bar(x, y, w, h, crew, Color.Lerp(CrewLow, CrewFull, crew));
+            Color crewColor = Color.Lerp(CrewLow, CrewFull, crew);
+            Bar(x, y, w, h, crew, crewColor);
             y += h + gap;
             // Water: fills up as the ship floods (blinks while it comes in fast)
             float blink = Inflow > 0.3f ? 0.5f + 0.5f * Mathf.Sin(Time.time * 10f) : 0f;
             Bar(x, y, w, h, Foundering ? 1f : Mathf.Clamp01(Flooding), Color.Lerp(WaterColor, WaterDanger, blink));
             y += h + gap;
 
+            int fs = Mathf.RoundToInt(Mathf.Lerp(12f, 16f, (scale - 0.6f) / 0.4f));
+            style.fontSize = fs;
             // Guns that can still fire: a gun icon each side of the bars (muzzle outward) with the count beside it
             if (cannons != null)
             {
@@ -551,43 +635,68 @@ namespace SailingGame.Ship
                     portText = pa.ToString();
                     starboardText = sa.ToString();
                 }
-                float ih = Mathf.Max(12f, 17f * scale), iw = ih * 2f, cy = y0 + block * 0.5f, pad = 6f * scale;
-                var c = style.normal.textColor;
-                int fs = style.fontSize;
-                style.fontSize = Mathf.RoundToInt(Mathf.Lerp(11f, 14f, (scale - 0.6f) / 0.4f));
+                float ih = Mathf.Max(13f, 20f * scale), iw = ih * 2f, cy = y0 + block * 0.5f, pad = 6f * scale;
                 // Port: [count][icon] on the left
                 Color pc = pa * 2 < pt ? GunsLow : GunsOk;
                 Icon(new Rect(x - pad - iw, cy - ih * 0.5f, iw, ih), false, pc);
                 style.alignment = TextAnchor.MiddleRight;
-                style.normal.textColor = pc;
-                GUI.Label(new Rect(x - pad - iw - 44f, cy - 10f, 42f, 20f), portText, style);
+                Shadowed(new Rect(x - pad - iw - 46f, cy - 11f, 44f, 22f), portText, style, pc);
                 // Starboard: [icon][count] on the right
                 Color scol = sa * 2 < st ? GunsLow : GunsOk;
                 Icon(new Rect(x + w + pad, cy - ih * 0.5f, iw, ih), true, scol);
                 style.alignment = TextAnchor.MiddleLeft;
-                style.normal.textColor = scol;
-                GUI.Label(new Rect(x + w + pad + iw + 2f, cy - 10f, 42f, 20f), starboardText, style);
-                style.normal.textColor = c;
-                style.fontSize = fs;
-                style.alignment = TextAnchor.MiddleRight;
+                Shadowed(new Rect(x + w + pad + iw + 2f, cy - 11f, 44f, 22f), starboardText, style, scol);
             }
+
+            // Crew: a sailor and how many men are left, under the bars
+            if (crewText == null || crewShown != Crew) { crewShown = Crew; crewText = Crew.ToString(); }
+            float ch = Mathf.Max(14f, 18f * scale);
+            Color crewLabel = crew < 0.35f ? Color.Lerp(CrewLow, TextColor, 0.25f) : TextColor;
+            float textW = fs * 0.62f * crewText.Length + 4f;
+            float startX = cx - (ch + 3f + textW) * 0.5f;
+            DrawShadowedTexture(new Rect(startX, y + 1f, ch, ch), SailingGame.UI.HudIcons.Crew, crewLabel);
+            style.alignment = TextAnchor.MiddleLeft;
+            Shadowed(new Rect(startX + ch + 3f, y, textW + 20f, ch + 2f), crewText, style, crewLabel);
+            y += ch + gap;
 
             // Small debug line while the balance is tuned
             int heel = Mathf.RoundToInt(Heel);
-            if (holes.Count != infoHoles || heel != infoHeel || Foundering != infoSinking)
+            var duty = crewOrders != null ? crewOrders.Duty : CrewDuty.Normal;
+            if (holes.Count != infoHoles || heel != infoHeel || Foundering != infoSinking || duty != infoDuty)
             {
-                infoHoles = holes.Count; infoHeel = heel; infoSinking = Foundering;
-                infoText = (Foundering ? "SINKING   " : "") + $"holes {infoHoles}   heel {infoHeel}°";
+                infoHoles = holes.Count; infoHeel = heel; infoSinking = Foundering; infoDuty = duty;
+                infoText = (Foundering ? "SINKING   " : "") + (duty == CrewDuty.Leaks ? "ALL HANDS: LEAKS   " : "") + $"holes {infoHoles}   heel {infoHeel}°";
             }
-            if (holes.Count > 0 || Mathf.Abs(heel) > 2 || Foundering)
+            if (holes.Count > 0 || Mathf.Abs(heel) > 2 || Foundering || duty != CrewDuty.Normal)
             {
-                var c = style.normal.textColor;
-                style.alignment = TextAnchor.UpperCenter;
-                style.normal.textColor = Foundering ? new Color(1f, 0.5f, 0.4f) : new Color(1f, 1f, 1f, 0.8f);
-                GUI.Label(new Rect(sp.x - 150f, y, 300f, 20f), infoText, style);
-                style.normal.textColor = c;
-                style.alignment = TextAnchor.MiddleRight;
+                infoStyle.fontSize = Mathf.Max(11, fs - 2);
+                Shadowed(new Rect(cx - 150f, y, 300f, 20f), infoText, infoStyle,
+                         Foundering ? new Color(1f, 0.5f, 0.4f) : new Color(TextColor.r, TextColor.g, TextColor.b, 0.85f));
+                y += 18f;
             }
+            StatusBottom = y;
+        }
+
+        string crewText;
+        int crewShown = -1;
+        SailingGame.CameraControl.OrbitCamera orbit;
+
+        static void Shadowed(Rect r, string text, GUIStyle s, Color color)
+        {
+            s.normal.textColor = new Color(0f, 0f, 0f, 0.75f * color.a);
+            GUI.Label(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), text, s);
+            s.normal.textColor = color;
+            GUI.Label(r, text, s);
+        }
+
+        static void DrawShadowedTexture(Rect r, Texture tex, Color color)
+        {
+            var old = GUI.color;
+            GUI.color = new Color(0f, 0f, 0f, 0.6f);
+            GUI.DrawTexture(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), tex);
+            GUI.color = color;
+            GUI.DrawTexture(r, tex);
+            GUI.color = old;
         }
 
         static void Bar(float x, float y, float w, float h, float fill, Color color)

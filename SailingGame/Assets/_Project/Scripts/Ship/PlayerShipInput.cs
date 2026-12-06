@@ -6,61 +6,44 @@ using UnityEngine.InputSystem;
 namespace SailingGame.Ship
 {
     /// <summary>
-    /// TEMPORARY test drive (stage 1): the speed comes from the wind, the polar diagram and the sail level.
-    /// W / S — sails (ShipSails). A / D — rudder (hold; it returns to centre when released).
-    /// Q / E — fire the port / starboard broadside (ShipCannons). , / . — turn the WIND by 15 degrees.
-    /// 1 / 2 / 3 — load round shot / chain shot / grapeshot (after the next broadside if the guns are loaded).
-    /// R — repair every ship (the target goes back to its anchorage).
+    /// The player's keyboard as orders to <see cref="ShipHelmControl"/> (the mouse aims through <see cref="ShipAiming"/>).
+    /// W / S — sail order in 2% steps at the crew's pace. A / D — move the helm; it stays where it was left.
+    /// Q / E — fire the port / starboard broadside. 1 / 2 / 3 — load round shot / chain shot / grapeshot
+    /// (after the next broadside if the guns are loaded). , / . — turn the WIND by 15 degrees (test).
+    /// G — all hands to the leaks and pumps (again: back to normal duties).
+    /// T — TEST: a fire on your deck; Shift+T — on the enemy the camera is locked on; Ctrl+T — put out every fire.
+    /// R — repair every ship (the others go back to where they started). Draws the player's HUD.
     /// </summary>
-    [RequireComponent(typeof(Rigidbody), typeof(ShipHull))]
-    public class ShipTestPropulsion : MonoBehaviour, IShipSteering
+    [RequireComponent(typeof(ShipHelmControl))]
+    public class PlayerShipInput : MonoBehaviour
     {
-        public float Rudder => rudder;
-
-        public SailPolar polar;
-        [Tooltip("Maximum push, m/s^2")]
-        public float maxAcceleration = 0.9f;
         [Tooltip(", / . turn the wind by this many degrees")]
         public float windStep = 15f;
-
-        [Header("Rudder")]
-        [Tooltip("Turning radius with full rudder, m (~1.5 hull lengths)")]
-        public float turnRadius = 60f;
-        [Tooltip("Turn rate limit, degrees per second")]
-        public float maxTurnRate = 12f;
-        [Tooltip("The rudder acts as if the ship moved at least this fast, m/s. Real ships cannot steer without speed; " +
-                 "a small minimum keeps the ship from getting stuck head to wind")]
-        public float minSteerSpeed = 3f;
-        [Tooltip("Seconds to move the rudder from centre to hard over")]
-        public float rudderTime = 1.5f;
         [Tooltip("A / D move the helm and it stays where it was left: seconds of holding a key from centre to hard over")]
         public float helmTime = 1.6f;
         [Tooltip("Passing through the centre the helm stops there this long (easy to put it back amidships)")]
         public float helmDetent = 0.35f;
         [Tooltip("Helm this close to the centre counts as amidships")]
         [Range(0f, 0.2f)] public float helmDeadZone = 0.05f;
-        [Tooltip("How strongly the keel resists sideways drift, 1/s")]
-        public float lateralDrag = 1.5f;
 
-        Rigidbody rb;
-        ShipHull hull;
+        ShipHelmControl helm;
         ShipSails sails;
         ShipCannons cannons;
         ShipDamage damage;
-        GUIStyle style;
-        float targetSpeed;
-        float rudder;   // -1 = hard to port (left), +1 = hard to starboard (right)
-        float steerInput;   // the helm as ordered, -1..1: stays where it was left
+        ShipCrewOrders crew;
+        GUIStyle style, bannerStyle;
+        float steerInput;   // the helm as moved with A / D, -1..1: stays where it was left
         float detentLeft;   // seconds the helm still holds at the centre
+        float sailHoldTimer;
+        int sailLastDir;
 
         void Awake()
         {
-            rb = GetComponent<Rigidbody>();
-            hull = GetComponent<ShipHull>();
+            helm = GetComponent<ShipHelmControl>();
             sails = GetComponent<ShipSails>();
             cannons = GetComponent<ShipCannons>();
             damage = GetComponent<ShipDamage>();
-            if (polar == null) polar = SailPolar.CreateDefault();
+            crew = GetComponent<ShipCrewOrders>();
         }
 
         void Update()
@@ -68,27 +51,45 @@ namespace SailingGame.Ship
             var keyboard = Keyboard.current;
             if (keyboard == null) return;
             UpdateHelm(keyboard);
+            helm.HelmOrder = Mathf.Abs(steerInput) <= helmDeadZone ? 0f : steerInput;
+            UpdateSails(keyboard);
+
             var wind = WindSystem.Instance;
             if (wind != null)
             {
                 if (keyboard.commaKey.wasPressedThisFrame) wind.baseDirection = Mathf.Repeat(wind.baseDirection - windStep, 360f);
                 if (keyboard.periodKey.wasPressedThisFrame) wind.baseDirection = Mathf.Repeat(wind.baseDirection + windStep, 360f);
             }
-            if (cannons != null)
-            {
-                if (keyboard.qKey.wasPressedThisFrame) cannons.Fire(Broadside.Port);
-                if (keyboard.eKey.wasPressedThisFrame) cannons.Fire(Broadside.Starboard);
-                if (keyboard.digit1Key.wasPressedThisFrame) cannons.SelectAmmo((int)AmmoKind.Round);
-                if (keyboard.digit2Key.wasPressedThisFrame) cannons.SelectAmmo((int)AmmoKind.Chain);
-                if (keyboard.digit3Key.wasPressedThisFrame) cannons.SelectAmmo((int)AmmoKind.Grape);
-            }
-            if (keyboard.rKey.wasPressedThisFrame) ShipDamage.RepairAll(GetComponent<ShipDamage>());
+            if (keyboard.qKey.wasPressedThisFrame) helm.Fire(Broadside.Port);
+            if (keyboard.eKey.wasPressedThisFrame) helm.Fire(Broadside.Starboard);
+            if (keyboard.digit1Key.wasPressedThisFrame) helm.SelectAmmo(AmmoKind.Round);
+            if (keyboard.digit2Key.wasPressedThisFrame) helm.SelectAmmo(AmmoKind.Chain);
+            if (keyboard.digit3Key.wasPressedThisFrame) helm.SelectAmmo(AmmoKind.Grape);
+            if (keyboard.gKey.wasPressedThisFrame && crew != null) crew.Order(CrewDuty.Leaks);
+            if (keyboard.rKey.wasPressedThisFrame) ShipDamage.RepairAll(damage);
+            if (keyboard.tKey.wasPressedThisFrame) TestFire(keyboard);
         }
 
         /// <summary>
         /// A / D move the helm while held (the longer, the harder over) and it stays there when let go.
         /// On the way back it stops at the centre for a moment, so putting it amidships is easy; holding on goes past.
         /// </summary>
+        void TestFire(Keyboard keyboard)
+        {
+            if (keyboard.ctrlKey.isPressed)
+            {
+                foreach (var f in FindObjectsByType<ShipFire>(FindObjectsSortMode.None)) f.ExtinguishAll();
+                return;
+            }
+            ShipFire fire = GetComponent<ShipFire>();
+            if (keyboard.shiftKey.isPressed)
+            {
+                var cam = Camera.main != null ? Camera.main.GetComponent<SailingGame.CameraControl.OrbitCamera>() : null;
+                fire = cam != null && cam.Locked != null ? cam.Locked.GetComponentInParent<ShipFire>() : null;
+            }
+            if (fire != null) fire.IgniteRandomOnDeck();
+        }
+
         void UpdateHelm(Keyboard keyboard)
         {
             int dir = (keyboard.dKey.isPressed ? 1 : 0) - (keyboard.aKey.isPressed ? 1 : 0);
@@ -109,55 +110,27 @@ namespace SailingGame.Ship
             steerInput = next;
         }
 
-        /// <summary>Helm order -1..1 with the dead zone at the centre.</summary>
-        float HelmOrder => Mathf.Abs(steerInput) <= helmDeadZone ? 0f : steerInput;
-
-        /// <summary>Set sail, 0..1 (no ShipSails component = full sail).</summary>
-        float SailLevel => sails != null ? sails.Deployed : 1f;
-
-        Vector3 Bow
+        /// <summary>W / S step the sail order (2%) at the crew's pace, so the sails follow the keys closely.</summary>
+        void UpdateSails(Keyboard keyboard)
         {
-            get
+            if (sails == null) return;
+            int dir = (keyboard.wKey.isPressed ? 1 : 0) - (keyboard.sKey.isPressed ? 1 : 0);
+            if (dir == 0) { sailLastDir = 0; return; }
+            if (dir != sailLastDir) sailHoldTimer = 0f;   // a fresh press steps at once
+            sailLastDir = dir;
+            float step = Mathf.Max(sails.step, 0.001f);
+            float interval = step * (dir > 0 ? sails.setTime : sails.furlTime);
+            sailHoldTimer -= Time.deltaTime;
+            float level = helm.SailOrder;
+            while (sailHoldTimer <= 0f)
             {
-                Vector3 bow = transform.forward * hull.bowSign;
-                bow.y = 0f;
-                return bow.sqrMagnitude > 1e-4f ? bow.normalized : Vector3.forward;
+                sailHoldTimer += Mathf.Max(interval, 0.01f);
+                level = Mathf.Clamp01(Mathf.Round((level + dir * step) / step) * step);
             }
+            helm.SailOrder = level;
         }
 
-        void FixedUpdate()
-        {
-            var wind = WindSystem.Instance;
-            Vector3 bow = Bow;
-            float speed = Vector3.Dot(rb.linearVelocity, bow);
-            targetSpeed = wind != null ? polar.TargetSpeed(wind.TrueWindAngle(bow), wind.Speed) * SailLevel * (damage != null ? damage.SailPower : 1f) : 0f;
-
-            // --- Keel: kills sideways drift, so after a turn the ship goes where the bow points
-            Vector3 side = Vector3.Cross(Vector3.up, bow);
-            float sideSpeed = Vector3.Dot(rb.linearVelocity, side);
-            rb.AddForce(-side * (sideSpeed * lateralDrag), ForceMode.Acceleration);
-
-            // --- Rudder: moves gradually; the turn rate grows with the speed through the water
-            float rudderStep = Time.fixedDeltaTime / Mathf.Max(rudderTime, 0.05f);
-            rudder = Mathf.MoveTowards(rudder, HelmOrder, rudderStep);
-            // Constant turning radius: turn rate = speed / radius (faster ship turns faster, same circle)
-            float steerSpeed = Mathf.Max(Mathf.Abs(speed), minSteerSpeed);
-            float turnRate = Mathf.Min(steerSpeed / Mathf.Max(turnRadius, 1f), maxTurnRate * Mathf.Deg2Rad);
-            // Only a ship clearly going astern steers reversed (stopped head to wind it still answers the helm, slowly)
-            float desiredYawRate = rudder * turnRate * (speed < -0.5f ? -1f : 1f);
-            float yawRate = rb.angularVelocity.y;
-            // Feed-forward the water's resistance to turning (angular damping), so the ship really reaches the asked rate
-            float yawAccel = Mathf.Clamp((desiredYawRate - yawRate) * 1.5f + desiredYawRate * rb.angularDamping, -0.08f, 0.08f);
-            rb.AddTorque(Vector3.up * yawAccel, ForceMode.Acceleration);
-
-            if (targetSpeed <= 0f) return;
-            // Thrust = water drag at the target speed (so the ship can actually reach it)
-            // + a limited extra push toward the target (a heavy ship gains speed slowly)
-            float hold = targetSpeed * rb.linearDamping;
-            float extra = Mathf.Clamp((targetSpeed - speed) * 0.5f, -maxAcceleration, maxAcceleration);
-            float accel = Mathf.Max(0f, hold + extra);
-            rb.AddForce(bow * accel, ForceMode.Acceleration);
-        }
+        // ------------------------------------------------------------------ HUD
 
         static readonly Color HelmBack = new Color(0f, 0f, 0f, 0.45f), HelmGold = new Color(1f, 0.82f, 0.35f, 1f);
 
@@ -178,11 +151,11 @@ namespace SailingGame.Ship
             GUI.color = new Color(1f, 1f, 1f, 0.6f);
             GUI.DrawTexture(new Rect(c - 0.5f, y - 3f, 1f, h + 6f), white);
             // Rudder (where it actually is): a white bar from the centre
-            float r = rudder * w * 0.5f;
+            float r = helm.Rudder * w * 0.5f;
             GUI.color = new Color(1f, 1f, 1f, 0.55f);
             GUI.DrawTexture(new Rect(Mathf.Min(c, c + r), y + 3f, Mathf.Abs(r), h - 6f), white);
             // Helm order: a gold marker
-            float o = c + HelmOrder * w * 0.5f;
+            float o = c + helm.HelmOrder * w * 0.5f;
             GUI.color = HelmGold;
             GUI.DrawTexture(new Rect(o - 2f, y - 2f, 4f, h + 4f), white);
             GUI.color = old;
@@ -212,6 +185,32 @@ namespace SailingGame.Ship
             GUI.color = old;
         }
 
+        /// <summary>All hands on one job: a banner above the helm indicator; otherwise a hint while she takes water.</summary>
+        void DrawDuty()
+        {
+            if (crew == null || Event.current.type != EventType.Repaint) return;
+            bannerStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 16, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+            float y = Screen.height - 26f - 56f - 18f - 10f - 30f;
+            string text;
+            Color color;
+            if (crew.Duty != CrewDuty.Normal)
+            {
+                text = ShipCrewOrders.DutyText(crew.Duty) + "  (G — back to duties)";
+                color = new Color(1f, 0.78f, 0.35f, 0.75f + 0.25f * Mathf.Sin(Time.time * 4f));
+            }
+            else if (damage != null && (damage.LeakingHoles > 0 || damage.Flooding > 0.05f))
+            {
+                text = $"taking water {damage.Flooding * 100f:F0}%   G — all hands to the leaks";
+                color = new Color(0.75f, 0.88f, 1f, 0.85f);
+            }
+            else return;
+            var r = new Rect(0f, y, Screen.width, 24f);
+            bannerStyle.normal.textColor = new Color(0f, 0f, 0f, 0.7f * color.a);
+            GUI.Label(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), text, bannerStyle);
+            bannerStyle.normal.textColor = color;
+            GUI.Label(r, text, bannerStyle);
+        }
+
         string BroadsideText(Broadside side)
         {
             int guns = cannons.AliveCount(side);
@@ -229,30 +228,34 @@ namespace SailingGame.Ship
         void OnGUI()
         {
             style ??= new GUIStyle(GUI.skin.label) { fontSize = 18, normal = { textColor = Color.white } };
-            float knots = Vector3.Dot(rb.linearVelocity, Bow) * 1.944f;
+            float knots = helm.Speed * 1.944f;
+            float set = helm.SailSet;
             GUI.Label(new Rect(16, 12, 900, 30),
-                $"W / S — sails: {SailLevel * 100f:F0}%{(sails != null && Mathf.Abs(sails.Level - sails.Deployed) > 0.005f ? $" → {sails.Level * 100f:F0}%" : "")}   " +
-                $"speed {knots:F1} kn (target {targetSpeed * 1.944f:F1})", style);
+                $"W / S — sails: {set * 100f:F0}%{(sails != null && Mathf.Abs(sails.Level - sails.Deployed) > 0.005f ? $" → {sails.Level * 100f:F0}%" : "")}   " +
+                $"speed {knots:F1} kn (target {helm.TargetSpeed * 1.944f:F1})", style);
             var wind = WindSystem.Instance;
             if (wind == null)
             {
                 GUI.Label(new Rect(16, 38, 900, 30), "No WindSystem in the scene", style);
                 return;
             }
+            float rudder = helm.Rudder;
             string rudderText = Mathf.Abs(rudder) < 0.02f ? "centre" :
                 $"{Mathf.Abs(rudder) * 100f:F0}% {(rudder > 0f ? "right" : "left")}";
             GUI.Label(new Rect(16, 64, 900, 30), $"A / D — rudder: {rudderText}", style);
             DrawHelm();
             DrawSailGauge();
+            DrawDuty();
             if (cannons != null)
                 GUI.Label(new Rect(16, 90, 900, 30),
                     $"mouse — aim, left click — fire there;  Q / E — fire:   port {BroadsideText(Broadside.Port)}   starboard {BroadsideText(Broadside.Starboard)}", style);
 
-            float signed = wind.SignedTrueWindAngle(Bow);
+            Vector3 bow = helm.Bow;
+            float signed = wind.SignedTrueWindAngle(bow);
             float twa = Mathf.Abs(signed);
             GUI.Label(new Rect(16, 38, 900, 30),
                 $", / . — turn wind   wind {wind.Speed:F1} m/s from {(signed >= 0f ? "starboard" : "port")} {twa:F0}°   " +
-                $"{PointOfSail(twa)}   efficiency {polar.Efficiency(twa) * 100f:F0}%", style);
+                $"{PointOfSail(twa)}   efficiency {helm.polar.Efficiency(twa) * 100f:F0}%", style);
         }
     }
 }

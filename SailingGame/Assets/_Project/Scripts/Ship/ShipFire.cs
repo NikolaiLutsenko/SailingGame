@@ -1,0 +1,419 @@
+using System.Collections.Generic;
+using SailingGame.Combat;
+using SailingGame.Core;
+using SailingGame.Wind;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace SailingGame.Ship
+{
+    /// <summary>
+    /// Fires burning on a ship — the look only, for now (spreading, damage and fighting them come next):
+    /// each fire is a few overlapping flame billboards from the baked flipbook (moving with the ship, leaning with the
+    /// apparent wind), a column of dark smoke the wind carries away (seen from far), embers and a flickering light.
+    /// Any ship; the materials come from <see cref="FireFx"/>.
+    /// </summary>
+    [RequireComponent(typeof(ShipHull))]
+    public class ShipFire : MonoBehaviour
+    {
+        [Header("Flames")]
+        [Tooltip("Size of a fire's flame billboard at full strength, m (the baked fire is about this wide)")]
+        public float flameSize = 4.5f;
+        [Tooltip("A new flame billboard every this many seconds per fire (they overlap and fade into each other)")]
+        public float flameInterval = 0.3f;
+        public Vector2 flameLifetime = new Vector2(1.1f, 1.5f);
+        [Tooltip("Flames spread this far around a fire's centre, m")]
+        public float flameScatter = 0.6f;
+        [Header("Glowing bed on the deck (seen from above)")]
+        [Tooltip("A glowing patch every this many seconds per fire")]
+        public float bedInterval = 0.12f;
+        public Vector2 bedSize = new Vector2(1.2f, 2.2f);
+        [Range(0f, 1f)] public float bedBrightness = 0.35f;
+        [Header("Smoke column")]
+        [Tooltip("Puffs per second per fire: many big ones, so they merge into one column")]
+        public float smokePerSecond = 4f;
+        public Vector2 smokeSize = new Vector2(5f, 8f);
+        public Vector2 smokeLifetime = new Vector2(16f, 24f);
+        [Tooltip("Speed the smoke leaves the fire upward, m/s (it slows down higher up)")]
+        public float smokeRise = 4f;
+        [Tooltip("Hot smoke keeps rising at about this speed, m/s")]
+        public float smokeBuoyancy = 0.7f;
+        [Header("Embers")]
+        public float embersPerSecond = 14f;
+        [Header("Light")]
+        public float lightIntensity = 6f;
+        public float lightRange = 28f;
+        public Color lightColor = new Color(1f, 0.55f, 0.22f);
+        [Header("Test")]
+        [Tooltip("A test fire burns this long, s, then dies down")]
+        public float testBurnTime = 90f;
+
+        class Fire { public Vector3 local; public float strength, size, start, burnTime, nextFlame, nextBed; }
+        readonly List<Fire> fires = new List<Fire>();
+
+        public int Count => fires.Count;
+
+        ShipHull hull;
+        Rigidbody rb;
+        ParticleSystem flames, smoke, embers, bed;
+        ParticleSystemRenderer flameRenderer;
+        ParticleSystem.ForceOverLifetimeModule smokeWind, emberWind;
+        MaterialPropertyBlock block;
+        Light glow;
+        float smokeCarry, emberCarry;
+        bool built;
+        static readonly int WindId = Shader.PropertyToID("_Wind");
+        const float SmokeDrag = 0.6f, EmberDrag = 1.2f;
+
+        void Awake()
+        {
+            hull = GetComponent<ShipHull>();
+            rb = GetComponent<Rigidbody>();
+        }
+
+        /// <summary>Lights a fire at a point on the ship (world space). Strength 0..1 sets its size.</summary>
+        public void Ignite(Vector3 worldPoint, float size = 1f, float burnTime = -1f)
+        {
+            Build();
+            fires.Add(new Fire
+            {
+                local = transform.InverseTransformPoint(worldPoint),
+                size = size,
+                start = Time.time,
+                burnTime = burnTime > 0f ? burnTime : testBurnTime,
+            });
+            Debug.Log($"[Fire] {name}: fire at {transform.InverseTransformPoint(worldPoint)} ({fires.Count} burning)");
+        }
+
+        /// <summary>Lights a test fire somewhere on the upper deck.</summary>
+        public void IgniteRandomOnDeck()
+        {
+            float z = Mathf.Lerp(hull.zMin, hull.zMax, Random.Range(0.2f, 0.8f));
+            float x = hull.centerX + hull.HalfWidthAt(z) * Random.Range(-0.5f, 0.5f);
+            Vector3 top = transform.TransformPoint(new Vector3(x, hull.deckY + 6f, z));
+            Vector3 point = transform.TransformPoint(new Vector3(x, hull.deckY, z));
+            // The deck is not flat (sheer, raised quarterdeck): find it under the point
+            foreach (var hit in Physics.RaycastAll(top, -transform.up, 12f, ~0, QueryTriggerInteraction.Ignore))
+                if (hit.rigidbody == rb && hit.point.y > point.y - 3f) { point = hit.point; break; }
+            Ignite(point, Random.Range(0.8f, 1.1f));
+        }
+
+        public void ExtinguishAll()
+        {
+            fires.Clear();
+            if (glow != null) glow.enabled = false;
+        }
+
+        void Build()
+        {
+            if (built) return;
+            var fx = FireFx.Instance;
+            if (fx == null) return;
+            built = true;
+            block = new MaterialPropertyBlock();
+
+            // Flames move with the ship (local), the frame's bottom at the fire
+            flames = CreateSystem("Fire Flames", 400, fx.flameMaterial, ParticleSystemSimulationSpace.Local);
+            if (flames != null)
+            {
+                flameRenderer = flames.GetComponent<ParticleSystemRenderer>();
+                flameRenderer.renderMode = ParticleSystemRenderMode.VerticalBillboard;
+                flameRenderer.sortMode = ParticleSystemSortMode.Distance;
+                flameRenderer.SetActiveVertexStreams(new List<ParticleSystemVertexStream>
+                {
+                    ParticleSystemVertexStream.Position, ParticleSystemVertexStream.Color,
+                    ParticleSystemVertexStream.UV, ParticleSystemVertexStream.UV2,
+                    ParticleSystemVertexStream.AnimBlend, ParticleSystemVertexStream.Center,
+                    ParticleSystemVertexStream.SizeXYZ, ParticleSystemVertexStream.StableRandomX,
+                });
+                var sheet = flames.textureSheetAnimation;
+                sheet.enabled = true;
+                sheet.mode = ParticleSystemAnimationMode.Grid;
+                sheet.numTilesX = fx.flameGrid;
+                sheet.numTilesY = fx.flameGrid;
+                sheet.animation = ParticleSystemAnimationType.WholeSheet;
+                // The baked fire lasts 4 s (64 frames); a flame lives ~1.3 s: it plays a third of it from a random frame.
+                // The first ~20 frames still show the fire catching (a puff rising): skipped
+                sheet.frameOverTime = new ParticleSystem.MinMaxCurve(0.33f, AnimationCurve.Linear(0f, 0f, 1f, 1f));
+                int frames = fx.flameGrid * fx.flameGrid;
+                sheet.startFrame = new ParticleSystem.MinMaxCurve(frames * 0.31f, frames * 0.66f);
+                var color = flames.colorOverLifetime;
+                color.enabled = true;
+                var g = new Gradient();
+                g.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                          new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.3f), new GradientAlphaKey(1f, 0.65f), new GradientAlphaKey(0f, 1f) });
+                color.color = g;
+            }
+
+            // Smoke: a column the wind carries away
+            smoke = CreateSystem("Fire Smoke", 600, fx.smokeMaterial, ParticleSystemSimulationSpace.World);
+            if (smoke != null)
+            {
+                var r = smoke.GetComponent<ParticleSystemRenderer>();
+                r.sortMode = ParticleSystemSortMode.Distance;
+                r.SetActiveVertexStreams(new List<ParticleSystemVertexStream>
+                {
+                    ParticleSystemVertexStream.Position, ParticleSystemVertexStream.Color,
+                    ParticleSystemVertexStream.UV, ParticleSystemVertexStream.UV2,
+                    ParticleSystemVertexStream.AnimBlend, ParticleSystemVertexStream.StableRandomX,
+                    ParticleSystemVertexStream.AgePercent,
+                });
+                var sheet = smoke.textureSheetAnimation;
+                sheet.enabled = true;
+                sheet.mode = ParticleSystemAnimationMode.Grid;
+                sheet.numTilesX = fx.smokeGrid;
+                sheet.numTilesY = fx.smokeGrid;
+                sheet.animation = ParticleSystemAnimationType.WholeSheet;
+                // Skip the gun puff's burst: already billowing smoke, evolving slowly
+                // Skip the gun puff's burst: already big, billowing smoke that fills the frame, evolving slowly
+                sheet.frameOverTime = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0.5f, 1f, 0.999f));
+                var main = smoke.main;
+                main.gravityModifier = -smokeBuoyancy * SmokeDrag / Mathf.Max(Physics.gravity.magnitude, 0.1f);
+                var size = smoke.sizeOverLifetime;
+                size.enabled = true;
+                // The column widens as it rises
+                size.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(
+                    new Keyframe(0f, 0.45f, 4f, 4f), new Keyframe(0.25f, 1.2f, 1.5f, 1.5f), new Keyframe(1f, 3.2f, 1.2f, 1.2f)));
+                var color = smoke.colorOverLifetime;
+                color.enabled = true;
+                var g = new Gradient();
+                // G: from the dark smoke right over the fire to grey higher up (GunSmoke: dust tint -> smoke tint);
+                // dense near the fire, thinning out as it spreads
+                g.SetKeys(new[] { new GradientColorKey(new Color(1f, 0f, 1f), 0f), new GradientColorKey(new Color(1f, 0.15f, 1f), 0.15f),
+                                  new GradientColorKey(new Color(1f, 1f, 1f), 0.7f) },
+                          new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(0.85f, 0.05f), new GradientAlphaKey(0.55f, 0.35f),
+                                  new GradientAlphaKey(0.25f, 0.75f), new GradientAlphaKey(0f, 1f) });
+                color.color = g;
+                var limit = smoke.limitVelocityOverLifetime;
+                limit.enabled = true;
+                limit.drag = SmokeDrag;
+                limit.multiplyDragByParticleSize = false;
+                limit.multiplyDragByParticleVelocity = false;
+                smokeWind = smoke.forceOverLifetime;
+                smokeWind.enabled = true;
+                smokeWind.space = ParticleSystemSimulationSpace.World;
+                var noise = smoke.noise;
+                noise.enabled = true;
+                noise.strength = 0.6f;
+                noise.frequency = 0.06f;
+                noise.scrollSpeed = 0.1f;
+                noise.damping = false;
+            }
+
+            // Embers: sparks that rise with the hot air and drift off
+            embers = CreateSystem("Fire Embers", 500, fx.emberMaterial, ParticleSystemSimulationSpace.World);
+            if (embers != null)
+            {
+                var r = embers.GetComponent<ParticleSystemRenderer>();
+                r.renderMode = ParticleSystemRenderMode.Stretch;
+                r.velocityScale = 0.03f;
+                r.lengthScale = 1f;
+                r.SetActiveVertexStreams(new List<ParticleSystemVertexStream>
+                {
+                    ParticleSystemVertexStream.Position, ParticleSystemVertexStream.Color,
+                    ParticleSystemVertexStream.UV, ParticleSystemVertexStream.StableRandomX,
+                    ParticleSystemVertexStream.AgePercent,
+                });
+                var limit = embers.limitVelocityOverLifetime;
+                limit.enabled = true;
+                limit.drag = EmberDrag;
+                limit.multiplyDragByParticleSize = false;
+                limit.multiplyDragByParticleVelocity = false;
+                emberWind = embers.forceOverLifetime;
+                emberWind.enabled = true;
+                emberWind.space = ParticleSystemSimulationSpace.World;
+                var noise = embers.noise;
+                noise.enabled = true;
+                noise.strength = 1.5f;
+                noise.frequency = 0.5f;
+                noise.damping = false;
+                var color = embers.colorOverLifetime;
+                color.enabled = true;
+                var g = new Gradient();
+                g.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                          new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0.8f, 0.6f), new GradientAlphaKey(0f, 1f) });
+                color.color = g;
+            }
+
+            // A glowing bed of burning wood under the flames: lies on the deck, seen best from above
+            bed = CreateSystem("Fire Bed", 300, fx.emberMaterial, ParticleSystemSimulationSpace.Local);
+            if (bed != null)
+            {
+                var r = bed.GetComponent<ParticleSystemRenderer>();
+                r.renderMode = ParticleSystemRenderMode.HorizontalBillboard;
+                r.SetActiveVertexStreams(new List<ParticleSystemVertexStream>
+                {
+                    ParticleSystemVertexStream.Position, ParticleSystemVertexStream.Color,
+                    ParticleSystemVertexStream.UV, ParticleSystemVertexStream.StableRandomX,
+                    ParticleSystemVertexStream.AgePercent,
+                });
+                var color = bed.colorOverLifetime;
+                color.enabled = true;
+                var g = new Gradient();
+                g.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                          new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.3f), new GradientAlphaKey(0f, 1f) });
+                color.color = g;
+            }
+
+            var lightGo = new GameObject("Fire Light");
+            lightGo.transform.SetParent(transform, false);
+            glow = lightGo.AddComponent<Light>();
+            glow.type = LightType.Point;
+            glow.color = lightColor;
+            glow.range = lightRange;
+            glow.shadows = LightShadows.None;
+            glow.enabled = false;
+        }
+
+        ParticleSystem CreateSystem(string systemName, int maxParticles, Material material, ParticleSystemSimulationSpace space)
+        {
+            if (material == null) return null;
+            var go = new GameObject(systemName);
+            go.transform.SetParent(transform, false);
+            var ps = go.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var main = ps.main;
+            main.playOnAwake = false;
+            main.loop = false;
+            main.simulationSpace = space;
+            main.maxParticles = maxParticles;
+            main.gravityModifier = 0f;
+            var emission = ps.emission;
+            emission.enabled = false;
+            var shape = ps.shape;
+            shape.enabled = false;
+            var r = go.GetComponent<ParticleSystemRenderer>();
+            r.renderMode = ParticleSystemRenderMode.Billboard;
+            r.sharedMaterial = material;
+            r.shadowCastingMode = ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            ps.Play();
+            return ps;
+        }
+
+        void Update()
+        {
+            if (fires.Count == 0) { if (glow != null && glow.enabled) glow.enabled = false; return; }
+            using var _ = PerfTimer.Measure("Fire");
+            float now = Time.time, dt = Time.deltaTime;
+            var wind = WindSystem.Instance;
+            Vector3 windVel = wind != null ? wind.Velocity : Vector3.zero;
+            Vector3 shipVel = rb != null ? rb.linearVelocity : Vector3.zero;
+
+            float total = 0f;
+            Vector3 lightAt = Vector3.zero;
+            var ep = new ParticleSystem.EmitParams();
+            for (int i = fires.Count - 1; i >= 0; i--)
+            {
+                var f = fires[i];
+                float age = now - f.start;
+                // Catches over a few seconds, burns, dies down over the last 10 s
+                f.strength = Mathf.Clamp01(age / 4f) * Mathf.Clamp01((f.burnTime - age) / 10f);
+                if (age > f.burnTime) { fires.RemoveAt(i); continue; }
+                float s = f.strength * f.size;
+                total += s;
+                lightAt += f.local * s;
+                Vector3 world = transform.TransformPoint(f.local);
+                Vector3 pointVel = rb != null ? rb.GetPointVelocity(world) : Vector3.zero;
+
+                if (flames != null && now >= f.nextFlame && s > 0.05f)
+                {
+                    f.nextFlame = now + flameInterval * Random.Range(0.7f, 1.3f);
+                    float size = flameSize * Mathf.Lerp(0.4f, 1f, s) * Random.Range(0.85f, 1.15f);
+                    Vector2 jitter = Random.insideUnitCircle * flameScatter;
+                    // The baked fire sits just above the frame's bottom edge (0.04 of its height)
+                    ep = new ParticleSystem.EmitParams
+                    {
+                        position = f.local + new Vector3(jitter.x, size * 0.46f, jitter.y),
+                        velocity = Vector3.zero,
+                        startSize = size,
+                        startLifetime = Random.Range(flameLifetime.x, flameLifetime.y),
+                        startColor = Color.white,
+                        applyShapeToPosition = false,
+                    };
+                    flames.Emit(ep, 1);
+                }
+
+                if (bed != null && now >= f.nextBed && s > 0.05f)
+                {
+                    f.nextBed = now + bedInterval * Random.Range(0.6f, 1.4f);
+                    Vector2 j = Random.insideUnitCircle * flameScatter * 1.6f;
+                    ep = new ParticleSystem.EmitParams
+                    {
+                        position = f.local + new Vector3(j.x, 0.12f, j.y),
+                        velocity = Vector3.zero,
+                        startSize = Random.Range(bedSize.x, bedSize.y) * Mathf.Lerp(0.5f, 1f, s),
+                        startLifetime = Random.Range(0.6f, 1.1f),
+                        startColor = new Color(bedBrightness, bedBrightness, bedBrightness, 1f),
+                        applyShapeToPosition = false,
+                    };
+                    bed.Emit(ep, 1);
+                }
+
+                if (smoke != null)
+                {
+                    smokeCarry += smokePerSecond * s * dt;
+                    while (smokeCarry >= 1f)
+                    {
+                        smokeCarry -= 1f;
+                        ep = new ParticleSystem.EmitParams
+                        {
+                            position = world + Vector3.up * (flameSize * 0.55f * s) + Random.insideUnitSphere * 0.8f,
+                            velocity = pointVel + Vector3.up * smokeRise * Random.Range(0.7f, 1.3f),
+                            startSize = Random.Range(smokeSize.x, smokeSize.y) * Mathf.Lerp(0.6f, 1f, s),
+                            startLifetime = Random.Range(smokeLifetime.x, smokeLifetime.y),
+                            // R: fire glow inside the young smoke; G: dark -> grey comes from the colour over lifetime
+                            startColor = new Color(0.8f, 1f, 1f, 1f),
+                        };
+                        smoke.Emit(ep, 1);
+                    }
+                }
+
+                if (embers != null)
+                {
+                    emberCarry += embersPerSecond * s * dt;
+                    while (emberCarry >= 1f)
+                    {
+                        emberCarry -= 1f;
+                        Vector2 j = Random.insideUnitCircle * flameScatter * 1.5f;
+                        ep = new ParticleSystem.EmitParams
+                        {
+                            position = world + transform.rotation * new Vector3(j.x, Random.Range(0.3f, 2.5f), j.y),
+                            velocity = pointVel + Vector3.up * Random.Range(3f, 7f) + Random.insideUnitSphere * 1.5f,
+                            startSize = Random.Range(0.04f, 0.09f),
+                            startLifetime = Random.Range(1.5f, 3.5f),
+                            startColor = Color.white,
+                        };
+                        embers.Emit(ep, 1);
+                    }
+                }
+            }
+
+            // The wind: smoke and embers drift with it; flames lean with the apparent wind over the deck
+            Vector3 apparent = windVel - shipVel;
+            apparent.y = 0f;
+            if (flameRenderer != null)
+            {
+                flameRenderer.GetPropertyBlock(block);
+                block.SetVector(WindId, apparent);
+                flameRenderer.SetPropertyBlock(block);
+            }
+            if (smoke != null) { smokeWind.x = windVel.x * SmokeDrag; smokeWind.y = 0f; smokeWind.z = windVel.z * SmokeDrag; }
+            if (embers != null) { emberWind.x = windVel.x * EmberDrag; emberWind.y = 3f; emberWind.z = windVel.z * EmberDrag; }
+
+            if (glow != null)
+            {
+                glow.enabled = total > 0.01f;
+                if (glow.enabled)
+                {
+                    float flicker = 0.75f + 0.25f * Mathf.PerlinNoise(now * 7f, 0.3f) + 0.1f * Mathf.PerlinNoise(now * 23f, 2.1f);
+                    glow.transform.localPosition = lightAt / total + Vector3.up * 2f;
+                    glow.intensity = lightIntensity * Mathf.Sqrt(total) * flicker;
+                    glow.range = lightRange * Mathf.Lerp(0.7f, 1.3f, Mathf.Clamp01(total / 3f));
+                }
+            }
+        }
+
+        void OnDisable() => ExtinguishAll();
+    }
+}

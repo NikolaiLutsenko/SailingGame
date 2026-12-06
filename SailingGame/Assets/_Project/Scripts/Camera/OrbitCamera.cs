@@ -85,7 +85,7 @@ namespace SailingGame.CameraControl
                  "farther when it must, to see that point from up high), m")]
         public float zoomBack = 14f;
         [Tooltip("... and at least this high above the deck, m")]
-        public float zoomAboveDeck = 10f;
+        public float zoomAboveDeck = 20f;
         [Tooltip("Locked and zoomed: where the enemy sits when she is to starboard (mirrored when she is to port)")]
         public Vector2 zoomScreenEnemy = new Vector2(0.68f, 0.55f);
         [Tooltip("Locked and zoomed: the enemy takes about this part of the screen's width")]
@@ -112,7 +112,9 @@ namespace SailingGame.CameraControl
         [Tooltip("Shake added by each of your guns firing (0..1 scale)")]
         public float shakePerGun = 0.045f;
         [Tooltip("Shake added when a ball hits your ship")]
-        public float shakePerHit = 0.35f;
+        public float shakePerHit = 0.14f;
+        [Tooltip("Hits on your ship never shake the camera more than this (a whole broadside hitting home included)")]
+        public float maxHitShake = 0.45f;
         public float maxShake = 0.75f;
         [Tooltip("Rotation at full shake, degrees")]
         public float shakeAngle = 1.4f;
@@ -184,7 +186,7 @@ namespace SailingGame.CameraControl
         void OnHit(CannonballSystem.ShipHit h)
         {
             if (h.ship != null && h.ship.gameObject == targetShip && !h.exit)
-                trauma = Mathf.Min(maxShake, trauma + shakePerHit);
+                trauma = Mathf.Max(trauma, Mathf.Min(maxHitShake, trauma + shakePerHit));
         }
 
         /// <summary>Compass heading of the ship's bow, degrees.</summary>

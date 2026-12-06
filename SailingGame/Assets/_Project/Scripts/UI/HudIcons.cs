@@ -4,12 +4,12 @@ using UnityEngine;
 namespace SailingGame.UI
 {
     /// <summary>
-    /// Small HUD icons drawn in code (no image files): a gun, a round shot, a chain shot, grapeshot.
+    /// Small HUD icons drawn in code (no image files): a gun, a round shot, a chain shot, grapeshot, a sailor.
     /// Shapes are signed-distance fields, so the edges are smooth at any size they are made at.
     /// </summary>
     public static class HudIcons
     {
-        static Texture2D gun, round, chain, grape, white;
+        static Texture2D gun, round, chain, grape, white, crew;
 
         public static Texture2D White => white != null ? white : white = Texture2D.whiteTexture;
 
@@ -61,6 +61,15 @@ namespace SailingGame.UI
             };
             foreach (var b in balls) c = Over(Ball(x, y, b.x, b.y, b.z), c);
             return c;
+        });
+
+        /// <summary>A sailor: head and shoulders (white: tint it with GUI.color).</summary>
+        public static Texture2D Crew => crew != null ? crew : crew = Make(64, 64, (x, y) =>
+        {
+            float head = Circle(x, y, 32f, 45f, 10.5f);
+            float body = Box(x, y, 32f, 13f, 18f, 14f, 10f);
+            body = Mathf.Max(body, -Circle(x, y, 32f, 45f, 14f));   // a thin gap under the head
+            return new Color(1f, 1f, 1f, Cover(Mathf.Min(head, body)));
         });
 
         public static Texture2D Ammo(int kind) => kind switch { 1 => ChainShot, 2 => Grapeshot, _ => RoundShot };

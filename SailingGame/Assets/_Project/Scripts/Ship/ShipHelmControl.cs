@@ -1,0 +1,162 @@
+using SailingGame.Combat;
+using SailingGame.Wind;
+using UnityEngine;
+
+namespace SailingGame.Ship
+{
+    /// <summary>
+    /// What the ship does, by orders: helm (-1..1), sail level (0..1), shot to load, where each side aims, fire a side.
+    /// Whoever commands the ship — the player's keyboard and mouse (<see cref="PlayerShipInput"/>) or the AI
+    /// (<see cref="SailingGame.AI.ShipAI"/>) — gives the same orders, so every ship behaves the same.
+    /// The speed comes from the wind, the polar diagram, the set sail and the damage; the rudder turns the ship.
+    /// </summary>
+    [RequireComponent(typeof(Rigidbody), typeof(ShipHull))]
+    public class ShipHelmControl : MonoBehaviour, IShipSteering
+    {
+        public SailPolar polar;
+        [Tooltip("Maximum push, m/s^2")]
+        public float maxAcceleration = 0.9f;
+
+        [Header("Rudder")]
+        [Tooltip("Turning radius with full rudder, m (~1.5 hull lengths)")]
+        public float turnRadius = 60f;
+        [Tooltip("Turn rate limit, degrees per second")]
+        public float maxTurnRate = 12f;
+        [Tooltip("The rudder acts as if the ship moved at least this fast, m/s. Real ships cannot steer without speed; " +
+                 "a small minimum keeps the ship from getting stuck head to wind")]
+        public float minSteerSpeed = 3f;
+        [Tooltip("Seconds to move the rudder from centre to hard over")]
+        public float rudderTime = 1.5f;
+        [Tooltip("Turning radius and turn rate limit by the sail set (0 = bare poles, 1 = full sail): more canvas, wider and " +
+                 "slower turn — taking sail in while still carrying way turns her tighter (x = radius ×, y = rate limit ×)")]
+        public Vector2 noSailTurn = new Vector2(0.6f, 1.25f);
+        public Vector2 fullSailTurn = new Vector2(1.3f, 0.8f);
+        [Tooltip("How strongly the keel resists sideways drift, 1/s")]
+        public float lateralDrag = 1.5f;
+
+        Rigidbody rb;
+        ShipHull hull;
+        ShipSails sails;
+        ShipCannons cannons;
+        ShipDamage damage;
+        ShipCrewOrders crew;
+        float helmOrder;    // -1 = hard to port (left), +1 = hard to starboard (right)
+        float rudder;       // where the blade actually is (follows the order at rudderTime)
+        float targetSpeed;
+
+        // ------------------------------------------------------------------ orders
+
+        /// <summary>Helm order, -1 (hard to port, turn left) .. +1 (hard to starboard, turn right). The rudder follows it.</summary>
+        public float HelmOrder
+        {
+            get => helmOrder;
+            set => helmOrder = Mathf.Clamp(value, -1f, 1f);
+        }
+
+        /// <summary>Sail order, 0..1: the crew sets or takes in sail toward it (no ShipSails = always full sail).</summary>
+        public float SailOrder
+        {
+            get => sails != null ? sails.Level : 1f;
+            set { if (sails != null) sails.SetLevel(value); }
+        }
+
+        /// <summary>Shot to load next (it goes in after the next broadside if the guns are already loaded).</summary>
+        public void SelectAmmo(AmmoKind kind)
+        {
+            if (cannons != null) cannons.SelectAmmo((int)kind);
+        }
+
+        /// <summary>Lay a side's guns on a point (on the water, or on a ship — then the point rides with her).</summary>
+        public void AimAt(Broadside side, Vector3 point, Transform target = null)
+        {
+            if (cannons != null) cannons.SetAimPoint(side, point, target);
+        }
+
+        /// <summary>Fire a side (Other = both). True if any gun went off.</summary>
+        public bool Fire(Broadside side)
+        {
+            if (cannons == null) return false;
+            if (side != Broadside.Other) return cannons.Fire(side);
+            bool port = cannons.Fire(Broadside.Port);
+            bool starboard = cannons.Fire(Broadside.Starboard);
+            return port || starboard;
+        }
+
+        // ------------------------------------------------------------------ state
+
+        /// <summary>Rudder blade: -1 = hard to port, +1 = hard to starboard (lags behind the helm order).</summary>
+        public float Rudder => rudder;
+        /// <summary>Sail actually set, 0..1.</summary>
+        public float SailSet => sails != null ? sails.Deployed : 1f;
+        /// <summary>Speed the wind, sails and damage would give now, m/s.</summary>
+        public float TargetSpeed => targetSpeed;
+        /// <summary>Speed through the water along the bow, m/s (negative = going astern).</summary>
+        public float Speed => rb != null ? Vector3.Dot(rb.linearVelocity, Bow) : 0f;
+        public ShipSails Sails => sails;
+        public ShipCannons Cannons => cannons;
+        public ShipDamage Damage => damage;
+        public Rigidbody Body => rb;
+
+        /// <summary>Turning radius now, m (grows with the sail set).</summary>
+        public float TurnRadius => turnRadius * Vector2.Lerp(noSailTurn, fullSailTurn, SailSet).x;
+
+        /// <summary>Where the bow points, level.</summary>
+        public Vector3 Bow
+        {
+            get
+            {
+                Vector3 bow = transform.forward * (hull != null ? hull.bowSign : 1f);
+                bow.y = 0f;
+                return bow.sqrMagnitude > 1e-4f ? bow.normalized : Vector3.forward;
+            }
+        }
+
+        void Awake()
+        {
+            rb = GetComponent<Rigidbody>();
+            hull = GetComponent<ShipHull>();
+            sails = GetComponent<ShipSails>();
+            cannons = GetComponent<ShipCannons>();
+            damage = GetComponent<ShipDamage>();
+            crew = GetComponent<ShipCrewOrders>();
+            if (polar == null) polar = SailPolar.CreateDefault();
+        }
+
+        void FixedUpdate()
+        {
+            var wind = WindSystem.Instance;
+            Vector3 bow = Bow;
+            float speed = Vector3.Dot(rb.linearVelocity, bow);
+            targetSpeed = wind != null ? polar.TargetSpeed(wind.TrueWindAngle(bow), wind.Speed) * SailSet * (damage != null ? damage.SailPower : 1f) *
+                          (crew != null ? crew.SpeedFactor : 1f) : 0f;
+
+            // --- Keel: kills sideways drift, so after a turn the ship goes where the bow points
+            Vector3 side = Vector3.Cross(Vector3.up, bow);
+            float sideSpeed = Vector3.Dot(rb.linearVelocity, side);
+            rb.AddForce(-side * (sideSpeed * lateralDrag), ForceMode.Acceleration);
+
+            // --- Rudder: moves gradually; the turn rate grows with the speed through the water
+            float rudderStep = Time.fixedDeltaTime / Mathf.Max(rudderTime, 0.05f);
+            rudder = Mathf.MoveTowards(rudder, helmOrder, rudderStep);
+            // Constant turning radius: turn rate = speed / radius (faster ship turns faster, same circle)
+            float steerSpeed = Mathf.Max(Mathf.Abs(speed), minSteerSpeed);
+            Vector2 sailTurn = Vector2.Lerp(noSailTurn, fullSailTurn, SailSet);
+            float turnRate = Mathf.Min(steerSpeed / Mathf.Max(turnRadius * sailTurn.x, 1f), maxTurnRate * sailTurn.y * Mathf.Deg2Rad) *
+                             (crew != null ? crew.TurnFactor : 1f);
+            // Only a ship clearly going astern steers reversed (stopped head to wind it still answers the helm, slowly)
+            float desiredYawRate = rudder * turnRate * (speed < -0.5f ? -1f : 1f);
+            float yawRate = rb.angularVelocity.y;
+            // Feed-forward the water's resistance to turning (angular damping), so the ship really reaches the asked rate
+            float yawAccel = Mathf.Clamp((desiredYawRate - yawRate) * 1.5f + desiredYawRate * rb.angularDamping, -0.08f, 0.08f);
+            rb.AddTorque(Vector3.up * yawAccel, ForceMode.Acceleration);
+
+            if (targetSpeed <= 0f) return;
+            // Thrust = water drag at the target speed (so the ship can actually reach it)
+            // + a limited extra push toward the target (a heavy ship gains speed slowly)
+            float hold = targetSpeed * rb.linearDamping;
+            float extra = Mathf.Clamp((targetSpeed - speed) * 0.5f, -maxAcceleration, maxAcceleration);
+            float accel = Mathf.Max(0f, hold + extra);
+            rb.AddForce(bow * accel, ForceMode.Acceleration);
+        }
+    }
+}

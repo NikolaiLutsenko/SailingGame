@@ -14,6 +14,7 @@ namespace SailingGame.Combat
     /// one dashed flight arc, range and flight time; rings where this ship's balls hit the water.
     /// A side that is reloading is faint; beyond the longest range — red.
     /// Left mouse fires the aimed side (Q / E still fire their own side at its last aim).
+    /// Aim and fire go out as orders through <see cref="SailingGame.Ship.ShipHelmControl"/> when the ship has one.
     /// </summary>
     [RequireComponent(typeof(ShipCannons))]
     public class ShipAiming : MonoBehaviour
@@ -29,6 +30,11 @@ namespace SailingGame.Combat
         [Range(0f, 1f)] public float outlineAlpha = 0.55f;
         [Range(0f, 1f)] public float aimLineAlpha = 0.9f;
         [Range(0f, 1f)] public float arcAlpha = 0.3f;
+        [Tooltip("The dashed arc of the middle gun (the per-gun flight lines below show every ball)")]
+        public bool showMiddleArc = false;
+        [Tooltip("A faint line along each live gun's flight, from the muzzle to where its ball lands")]
+        [Range(0f, 1f)] public float gunArcAlpha = 0.26f;
+        public float gunArcPixels = 1.6f;
         [Tooltip("How much fainter everything is while the side reloads")]
         [Range(0f, 1f)] public float reloadingFade = 0.45f;
         public float outlinePixels = 1.5f;
@@ -58,6 +64,7 @@ namespace SailingGame.Combat
         struct HitMark { public Vector3 pos; public float time; public bool skip; }
 
         ShipCannons cannons;
+        SailingGame.Ship.ShipHelmControl helm;
         Mesh zoneMesh, arcMesh;
         Material zoneMaterial;
         readonly List<Vector3> verts = new List<Vector3>(2048);
@@ -75,6 +82,8 @@ namespace SailingGame.Combat
         Vector3 zoneOrigin, zoneAcross, zoneDepth, solvedAim, solvedShipPos;
         Vector2 zoneMin, zoneMax;
         readonly List<Vector3> gunMarks = new List<Vector3>(32);   // per live gun of the aimed side: (across, depth, spread radius)
+        readonly List<List<Vector3>> gunPaths = new List<List<Vector3>>(32);   // per live gun: its flight (pooled)
+        int gunPathCount;
         float[] fanRange = new float[0];   // per kind of shot: its reach from this ship (refreshed now and then)
         float fanRangeTime = float.NegativeInfinity, fanShow;
         bool zoneFlat;
@@ -99,6 +108,7 @@ namespace SailingGame.Combat
         void OnEnable()
         {
             cannons = GetComponent<ShipCannons>();
+            helm = GetComponent<SailingGame.Ship.ShipHelmControl>();
             elevationHint = new float[cannons.cannons.Length];
             System.Array.Fill(elevationHint, float.NaN);
             zoneMesh = new Mesh { name = "Aim Zone", indexFormat = IndexFormat.UInt32 };
@@ -149,7 +159,8 @@ namespace SailingGame.Combat
             verts.Clear(); colors.Clear(); tris.Clear();
             // The other side: depth-tested, so it never draws over the own hull
             AddRangeFans(ocean != null ? ocean.SeaLevel : 0f, false);
-            if (HasAim) AddArc();
+            if (HasAim) AddGunArcs();
+            if (HasAim && showMiddleArc) AddArc();
             Draw(arcMesh, overlayMaterial);
         }
 
@@ -234,7 +245,8 @@ namespace SailingGame.Combat
             Cannon reference = aimReference = cannons.cannons[sideGuns[sideGuns.Count / 2]];
 
             // The guns turn toward the point (a few degrees) and rise for its distance
-            cannons.SetAimPoint(side, aimPoint, onShip ? aimTarget : null);
+            if (helm != null) helm.AimAt(side, aimPoint, onShip ? aimTarget : null);
+            else cannons.SetAimPoint(side, aimPoint, onShip ? aimTarget : null);
             AimedSide = side;
             HasAim = true;
             var ammo = cannons.LoadedAmmo(side);
@@ -261,7 +273,11 @@ namespace SailingGame.Combat
             zoneFlat = !onShip;
             zoneY = sea + heightAboveWater;
             DrawMarks(baseColor, fade);
-            if (fireWithLeftMouse && mouse.leftButton.wasPressedThisFrame) cannons.Fire(side);
+            if (fireWithLeftMouse && mouse.leftButton.wasPressedThisFrame)
+            {
+                if (helm != null) helm.Fire(side);
+                else cannons.Fire(side);
+            }
         }
 
         /// <summary>
@@ -344,13 +360,17 @@ namespace SailingGame.Combat
             // Each ball's mark: as wide as its spread across (grapeshot: where the pellets go)
             float spread = range * Mathf.Tan((ammo.dispersion.x + ammo.pelletSpread) * Mathf.Deg2Rad);
             gunMarks.Clear();
+            gunPathCount = 0;
             foreach (int gi in sideGuns)
             {
                 var c = cannons.cannons[gi];
                 cannons.LayFor(c, ammo, aimPoint, out float e, out float y, elevationHint[gi]);
                 elevationHint[gi] = e;
                 float stop = onShip ? Vector3.Dot(aimPoint - c.MuzzlePosition, cannons.FireLine(c, y)) : float.PositiveInfinity;
-                cannons.Predict(c, ammo, e, 0f, y, out Vector3 h, out _, null, 0.08f, stop);
+                if (gunPaths.Count <= gunPathCount) gunPaths.Add(new List<Vector3>(64));
+                var flight = gunPaths[gunPathCount++];
+                flight.Clear();
+                cannons.Predict(c, ammo, e, 0f, y, out Vector3 h, out _, flight, 0.05f, stop);
                 float dv = Vector3.Dot(h - o, v), du = Vector3.Dot(h - o, u);
                 gunMarks.Add(new Vector3(dv, du, spread));
                 vMin = Mathf.Min(vMin, dv); vMax = Mathf.Max(vMax, dv);
@@ -497,6 +517,30 @@ namespace SailingGame.Combat
                 Color edge = WithAlpha(Color.white, fanAlpha * 0.6f * fanShow);
                 line.Clear(); line.Add(p0); line.Add(p0 + d0 * far); AddRibbon(line, false, 1.8f, edge);
                 line.Clear(); line.Add(p1); line.Add(p1 + d1 * far); AddRibbon(line, false, 1.8f, edge);
+            }
+        }
+
+        /// <summary>A faint line along every live gun's flight (the side's colour), fading in from the muzzle.</summary>
+        void AddGunArcs()
+        {
+            float reload = cannons.ReloadRemaining(AimedSide);
+            Color baseColor = outOfRange ? outOfRangeColor : reload > 0f ? reloadingColor : readyColor;
+            float fade = reload > 0f ? reloadingFade : 1f;
+            for (int g = 0; g < gunPathCount; g++)
+            {
+                var flight = gunPaths[g];
+                if (flight.Count < 2) continue;
+                // Three pieces, stronger toward the fall: near the ship it would only clutter
+                int n = flight.Count;
+                for (int part = 0; part < 3; part++)
+                {
+                    int from = n * part / 3, to = Mathf.Min(n - 1, n * (part + 1) / 3);
+                    if (to <= from) continue;
+                    line.Clear();
+                    for (int i = from; i <= to; i++) line.Add(flight[i]);
+                    float strength = part == 0 ? 0.25f : part == 1 ? 0.65f : 1f;
+                    AddRibbon(line, false, gunArcPixels, WithAlpha(baseColor, gunArcAlpha * fade * strength));
+                }
             }
         }
 

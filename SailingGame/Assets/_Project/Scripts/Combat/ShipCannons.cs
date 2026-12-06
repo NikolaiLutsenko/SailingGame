@@ -97,6 +97,8 @@ namespace SailingGame.Combat
 
         /// <summary>A gun fired (the moment its charge goes off).</summary>
         public event Action<Cannon> Fired;
+        /// <summary>Reload time multiplier: the crew busy elsewhere, water in the hold (ShipCrewOrders).</summary>
+        public float ReloadScale { get; set; } = 1f;
 
         readonly float[] readyAt = new float[2];
         readonly float[] sideElevation = { float.NaN, float.NaN };
@@ -468,7 +470,7 @@ namespace SailingGame.Combat
                 last = Mathf.Max(last, delay);
                 t += Mathf.Max(0.02f, rippleInterval + Random.Range(-rippleJitter, rippleJitter));
             }
-            readyAt[(int)side] = now + last + reloadTime * SelectedAmmo.reloadMultiplier;
+            readyAt[(int)side] = now + last + reloadTime * SelectedAmmo.reloadMultiplier * Mathf.Max(ReloadScale, 0.1f);
             if (logHeel && body != null)
             {
                 heelWatchUntil = now + last + 4f;

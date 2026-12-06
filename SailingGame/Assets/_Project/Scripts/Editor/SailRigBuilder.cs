@@ -63,6 +63,7 @@ namespace SailingGame.EditorTools
             public float xMin = float.MaxValue, xMax = float.MinValue;
             public float y, z;
             public int pieces;
+            public Transform pivot;
             public readonly List<Island> parts = new List<Island>();
             public readonly List<Island> bundle = new List<Island>();
             public readonly HashSet<Vector2Int> bundleCells = new HashSet<Vector2Int>();
@@ -225,6 +226,11 @@ namespace SailingGame.EditorTools
                 }
             }
 
+            // ---------- what hangs at the yardarms (blocks, rope ends) turns with the yard; ropes led to a yardarm
+            // stretch to follow it (ShipYardRopes)
+            CollectYardarmPieces(islands, yards);
+            var yardRopes = FindYardRopes(islands, yards);
+
             // ---------- build objects
             var generated = new List<Mesh>();
             var rigRoot = new GameObject("Rig").transform;
@@ -247,6 +253,7 @@ namespace SailingGame.EditorTools
                     pivot.SetParent(rigRoot, false);
                     pivot.localPosition = y.Center;
                     pivots.Add(pivot);
+                    y.pivot = pivot;
                     MakePart(pivot, "Spar", y.parts, Vector3.zero, Quaternion.identity, generated);
                     Transform furled;
                     if (y.bundle.Count > 0)
@@ -406,7 +413,7 @@ namespace SailingGame.EditorTools
             BuildCannons(ship, hull, islands, cannonSpec ?? new CannonSpec(), generated);
 
             // ---------- masts: cut above the deck, so they can be shot away (the yards move under them)
-            BuildMasts(ship, hull, islands, masts, pivots, rigRoot, generated);
+            BuildMasts(ship, hull, islands, masts, pivots, rigRoot, generated, yardRopes);
 
             // ---------- the model without the cut-out pieces
             foreach (var s in sources)

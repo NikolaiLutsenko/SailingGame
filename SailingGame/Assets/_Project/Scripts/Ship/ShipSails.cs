@@ -4,7 +4,6 @@ using Unity.Collections;
 using Unity.Jobs;
 using UnityEngine;
 using UnityEngine.Rendering;
-using UnityEngine.InputSystem;
 
 namespace SailingGame.Ship
 {
@@ -45,9 +44,7 @@ namespace SailingGame.Ship
         public Material canvasMaterial;
 
         [Header("Control")]
-        [Tooltip("W/S set and take in sail. Off for ships the player doesn't sail (AI, target dummy): use SetLevel")]
-        public bool playerControlled = true;
-        [Tooltip("Sail level step, 0..1 (0.02 = 2%)")]
+        [Tooltip("Sail order step for the player's W / S, 0..1 (0.02 = 2%)")]
         public float step = 0.02f;
         [Tooltip("Seconds from no sail to full sail")]
         public float setTime = 6f;
@@ -95,6 +92,8 @@ namespace SailingGame.Ship
         public float Level { get; private set; }
         /// <summary>Actually set sail, 0..1 (follows Level at the crew's speed). Thrust uses this.</summary>
         public float Deployed { get; private set; }
+        /// <summary>Sail handling takes this many times longer (the crew is busy elsewhere: ShipCrewOrders).</summary>
+        public float CrewTimeScale { get; set; } = 1f;
         /// <summary>Current brace angle of the yards, degrees.</summary>
         public float Brace => brace;
 
@@ -220,8 +219,6 @@ namespace SailingGame.Ship
         }
 
         float Wear(int i) => wear != null && i < wear.Length ? wear[i] : 0f;
-        float holdTimer;
-        int lastDir;
         float fill = 1f, gust = 1f, leeward = 1f, brace;
         Vector3 windWorld = Vector3.forward; // where the wind blows TO, smoothed (sails react with some lag)
 
@@ -301,8 +298,7 @@ namespace SailingGame.Ship
         void Update()
         {
             using var perf = SailingGame.Core.PerfTimer.Measure("Sails");
-            if (playerControlled) ReadInput();
-            float rate = Level > Deployed ? 1f / Mathf.Max(setTime, 0.1f) : 1f / Mathf.Max(furlTime, 0.1f);
+            float rate = (Level > Deployed ? 1f / Mathf.Max(setTime, 0.1f) : 1f / Mathf.Max(furlTime, 0.1f)) / Mathf.Max(CrewTimeScale, 0.1f);
             Deployed = Mathf.MoveTowards(Deployed, Level, rate * Time.deltaTime);
             UpdateWind(false);
             UpdateBellySprings(Time.deltaTime, Time.time);
@@ -332,23 +328,6 @@ namespace SailingGame.Ship
                 if (shapeJobWritesUV) mesh.SetVertexBufferData(jobUVs, i * n, 0, n, 1, NoChecks);
                 Vector3 mn = jobMin[i], mx = jobMax[i];
                 mesh.bounds = new Bounds((mn + mx) * 0.5f, mx - mn);
-            }
-        }
-
-        void ReadInput()
-        {
-            var keyboard = Keyboard.current;
-            int dir = keyboard == null ? 0 : (keyboard.wKey.isPressed ? 1 : 0) - (keyboard.sKey.isPressed ? 1 : 0);
-            if (dir == 0) { lastDir = 0; return; }
-            if (dir != lastDir) holdTimer = 0f; // a fresh press steps at once
-            lastDir = dir;
-            // The command moves at the crew's pace, so the sails follow the keys closely
-            float interval = step * (dir > 0 ? setTime : furlTime);
-            holdTimer -= Time.deltaTime;
-            while (holdTimer <= 0f)
-            {
-                holdTimer += Mathf.Max(interval, 0.01f);
-                Level = Mathf.Clamp01(Mathf.Round((Level + dir * step) / step) * step);
             }
         }
 
@@ -536,7 +515,7 @@ namespace SailingGame.Ship
             return BaseFrame(s, deployed, time, index, foreAftBelly * Mathf.Max(luff, head) * deployed, index * 3.1f);
         }
 
-        /// <summary>Orders a sail level, 0..1 (for ships not sailed by the player).</summary>
+        /// <summary>Sail order, 0..1: the crew sets or takes in sail toward it (at setTime / furlTime).</summary>
         public void SetLevel(float level) => Level = Mathf.Clamp01(level);
 
         int[] sailTris;

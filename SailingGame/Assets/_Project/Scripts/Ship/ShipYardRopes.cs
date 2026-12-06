@@ -1,0 +1,112 @@
+using System;
+using UnityEngine;
+
+namespace SailingGame.Ship
+{
+    /// <summary>
+    /// Ropes led to a yardarm (braces, lifts): when the yard is braced round, the rope's end at the yardarm goes with it
+    /// and the rope stretches from its other end (a rope between two yards follows both). Set up by the rig builder;
+    /// any ship. The mesh is rebuilt only while a yard moves.
+    /// </summary>
+    public class ShipYardRopes : MonoBehaviour
+    {
+        [Serializable]
+        public class Rope
+        {
+            public MeshFilter filter;
+            public Mesh source;                     // the built mesh (yards square); each ship stretches its own copy
+            public Transform yardA, yardB;          // the yard at each end (null = that end stays put)
+            public Vector3[] endsA, endsB;          // each rope's two ends (A at yardA), in this object's space
+            public Matrix4x4 restA, restB;          // each yard's pose seen from the rope, as built (yards square)
+        }
+
+        public Rope[] ropes = Array.Empty<Rope>();
+
+        class State
+        {
+            public Mesh mesh;
+            public Vector3[] rest, verts;
+            public float[] t;                       // 0 at end A .. 1 at end B
+            public Matrix4x4 invA, invB, lastA, lastB;
+            public bool dirty = true;
+        }
+
+        State[] states;
+
+        void Awake()
+        {
+            states = new State[ropes.Length];
+            for (int i = 0; i < ropes.Length; i++)
+            {
+                var r = ropes[i];
+                if (r.filter == null) continue;
+                if (r.source == null) r.source = r.filter.sharedMesh;
+                if (r.source == null) continue;
+                var mesh = Instantiate(r.source);   // own copy: ships share the built mesh
+                mesh.name = r.source.name + " (stretched)";
+                mesh.MarkDynamic();
+                r.filter.sharedMesh = mesh;
+                var st = new State { mesh = mesh, rest = mesh.vertices };
+                st.verts = (Vector3[])st.rest.Clone();
+                st.t = new float[st.rest.Length];
+                // Each vertex: how far along the nearest of the ropes it is
+                for (int v = 0; v < st.rest.Length; v++)
+                {
+                    Vector3 p = st.rest[v];
+                    float bestD = float.MaxValue;
+                    for (int k = 0; k < r.endsA.Length; k++)
+                    {
+                        Vector3 ab = r.endsB[k] - r.endsA[k];
+                        float t = Mathf.Clamp01(Vector3.Dot(p - r.endsA[k], ab) / Mathf.Max(ab.sqrMagnitude, 1e-4f));
+                        float d = (r.endsA[k] + ab * t - p).sqrMagnitude;
+                        if (d < bestD) { bestD = d; st.t[v] = t; }
+                    }
+                }
+                st.invA = r.restA.inverse;
+                st.invB = r.restB.inverse;
+                states[i] = st;
+            }
+        }
+
+        void OnDestroy()
+        {
+            if (states == null) return;
+            foreach (var st in states) if (st != null && st.mesh != null) Destroy(st.mesh);
+        }
+
+        static bool Same(in Matrix4x4 a, in Matrix4x4 b)
+        {
+            for (int k = 0; k < 16; k++) if (Mathf.Abs(a[k] - b[k]) > 1e-4f) return false;
+            return true;
+        }
+
+        void LateUpdate()
+        {
+            if (states == null) return;
+            for (int i = 0; i < ropes.Length; i++)
+            {
+                var st = states[i];
+                var r = ropes[i];
+                if (st == null || !r.filter.gameObject.activeInHierarchy) continue;
+                Matrix4x4 toRope = r.filter.transform.worldToLocalMatrix;
+                Matrix4x4 a = r.yardA != null ? toRope * r.yardA.localToWorldMatrix * st.invA : Matrix4x4.identity;
+                Matrix4x4 b = r.yardB != null ? toRope * r.yardB.localToWorldMatrix * st.invB : Matrix4x4.identity;
+                if (!st.dirty && Same(a, st.lastA) && Same(b, st.lastB)) continue;
+                st.dirty = false;
+                st.lastA = a;
+                st.lastB = b;
+                for (int v = 0; v < st.rest.Length; v++)
+                {
+                    Vector3 p = st.rest[v];
+                    float t = st.t[v];
+                    Vector3 moved = p;
+                    if (r.yardA != null) moved += (1f - t) * (a.MultiplyPoint3x4(p) - p);
+                    if (r.yardB != null) moved += t * (b.MultiplyPoint3x4(p) - p);
+                    st.verts[v] = moved;
+                }
+                st.mesh.vertices = st.verts;
+                st.mesh.RecalculateBounds();
+            }
+        }
+    }
+}

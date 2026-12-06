@@ -46,6 +46,10 @@ namespace SailingGame.EditorTools
         const string GunSmokeMapAPath = "Assets/_Project/Art/VFX/GunSmoke_6way_A.png";
         const string GunSmokeMapBPath = "Assets/_Project/Art/VFX/GunSmoke_6way_B.png";
         const int GunSmokeGrid = 8;
+        const string FireFlipbookPath = "Assets/_Project/Art/VFX/Fire_Flipbook.png";
+        const string FireMaterialPath = "Assets/_Project/Materials/ShipFire.mat";
+        const string FireSmokeMaterialPath = "Assets/_Project/Materials/FireSmoke.mat";
+        const int FireGrid = 8;
         // Measured from the frigate mesh: main deck ~4.4 m above the keel; real draft ~3.1 m
         const float ShipDraft = 3.1f;
         const float ShipFreeboardToDeck = 1.3f;
@@ -77,6 +81,27 @@ namespace SailingGame.EditorTools
             importer.sRGBTexture = true;
             importer.alphaSource = TextureImporterAlphaSource.FromInput;
             importer.alphaIsTransparency = true;
+            importer.mipmapEnabled = true;
+            importer.wrapMode = TextureWrapMode.Clamp;
+            importer.filterMode = FilterMode.Trilinear;
+            importer.maxTextureSize = 2048;
+            importer.textureCompression = TextureImporterCompression.CompressedHQ;
+            importer.SaveAndReimport();
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        }
+
+        /// <summary>The fire flipbook holds data (R heat, G smoke opacity), not colour: linear, no alpha.</summary>
+        static Texture2D LoadFireFlipbook(string path)
+        {
+            var importer = AssetImporter.GetAtPath(path) as TextureImporter;
+            if (importer == null)
+            {
+                Debug.LogWarning($"Fire flipbook not found at {path} — run Tools/Blender/bake_fire.py");
+                return null;
+            }
+            importer.textureType = TextureImporterType.Default;
+            importer.sRGBTexture = false;
+            importer.alphaSource = TextureImporterAlphaSource.None;
             importer.mipmapEnabled = true;
             importer.wrapMode = TextureWrapMode.Clamp;
             importer.filterMode = FilterMode.Trilinear;
@@ -192,12 +217,16 @@ namespace SailingGame.EditorTools
                 var wake = ship.AddComponent<ShipWake>();
                 wake.compute = AssetDatabase.LoadAssetAtPath<ComputeShader>(WakeComputePath);
                 ship.AddComponent<ShipTrail>().compute = AssetDatabase.LoadAssetAtPath<ComputeShader>(TrailComputePath);
-                var propulsion = ship.AddComponent<ShipTestPropulsion>();
+                var propulsion = ship.AddComponent<ShipHelmControl>();
+                ship.AddComponent<PlayerShipInput>();
                 propulsion.polar = propulsionPolar = LoadOrCreateSailPolar();
                 propulsion.minSteerSpeed = 3f; // stopped head to wind the ship still turns, slowly (~3°/s)
                 wake.gravityScale = propulsionPolar.gameSpeedMultiplier * propulsionPolar.gameSpeedMultiplier;
                 ShipHitZonesBuilder.Build(ship, hull);   // before the rig is cut out of the model
                 ship.AddComponent<ShipDamage>();
+                ship.AddComponent<ShipCrewOrders>();
+                ship.AddComponent<ShipPumpWater>();
+                ship.AddComponent<ShipFire>();
                 SailRigBuilder.Build(ship, hull, FrigateRudder);
                 var shipCannons = ship.GetComponent<ShipCannons>();
                 if (shipCannons != null)
@@ -235,7 +264,9 @@ namespace SailingGame.EditorTools
                     shipBounds = renderers[0].bounds;
                     foreach (var r in renderers) shipBounds.Encapsulate(r.bounds);
                 }
+                ship.AddComponent<ShipTeam>().team = ShipTeam.PlayerTeam;
                 CreateTargetDummy(ship, bowDir);
+                CreateBattle(ship, bowDir);
             }
             else
             {
@@ -304,6 +335,27 @@ namespace SailingGame.EditorTools
             AssetDatabase.DeleteAsset(ShotHoleMaterialPath);
             var holeMat = new Material(Shader.Find("SailingGame/ShotHole")) { enableInstancing = true };
             AssetDatabase.CreateAsset(holeMat, ShotHoleMaterialPath);
+            // Ship fires: flame flipbook, a dark smoke column (the gun smoke maps, tinted), embers
+            AssetDatabase.DeleteAsset(FireMaterialPath);
+            var fireMat = new Material(Shader.Find("SailingGame/ShipFire"));
+            fireMat.SetTexture("_MainTex", LoadFireFlipbook(FireFlipbookPath));
+            AssetDatabase.CreateAsset(fireMat, FireMaterialPath);
+            AssetDatabase.DeleteAsset(FireSmokeMaterialPath);
+            var fireSmokeMat = new Material(smokeMat);
+            // Dark brown over the fire (vertex G = 0), grey-brown higher up (G = 1): light enough for the 6-way lighting
+            // to give it a sunlit top and a shaded side
+            fireSmokeMat.SetColor("_DustTint", new Color(0.24f, 0.2f, 0.17f));
+            fireSmokeMat.SetColor("_Tint", new Color(0.46f, 0.43f, 0.4f));
+            fireSmokeMat.SetFloat("_GlowTime", 0.06f);
+            fireSmokeMat.SetFloat("_GlowStrength", 4f);
+            fireSmokeMat.SetFloat("_Opacity", 1.0f);
+            AssetDatabase.CreateAsset(fireSmokeMat, FireSmokeMaterialPath);
+            var fireFx = combatGo.AddComponent<FireFx>();
+            fireFx.flameMaterial = fireMat;
+            fireFx.smokeMaterial = fireSmokeMat;
+            fireFx.emberMaterial = flashMat;
+            fireFx.flameGrid = FireGrid;
+            fireFx.smokeGrid = GunSmokeGrid;
             var hitFx = combatGo.AddComponent<HitEffects>();
             hitFx.splinterMaterial = splinterMat;
             hitFx.holeMaterial = holeMat;
@@ -350,29 +402,79 @@ namespace SailingGame.EditorTools
         // ------------------------------------------------------------------ target dummy
 
         /// <summary>
-        /// A copy of the finished player ship, made into a target: at anchor off the starboard side, sails furled,
-        /// no player input, no aiming. It keeps its own buoyancy, rig, guns and hit zones. The wake, the trail and
-        /// the ocean hull mask stay with the player's ship (they are one-ship shader globals for now).
+        /// A copy of the finished player ship under AI command (ShipAI gives the same helm orders the player's input
+        /// does): no player input, no aiming, sails furled. It keeps its own buoyancy, rig, guns and hit zones. The wake,
+        /// the trail and the ocean hull mask stay with the player's ship (they are one-ship shader globals for now).
         /// </summary>
+        static GameObject CreateAIShip(GameObject player, string name, Vector3 position, int team)
+        {
+            var ship = Object.Instantiate(player);
+            ship.name = name;
+            ship.transform.SetPositionAndRotation(position, player.transform.rotation);
+            Object.DestroyImmediate(ship.GetComponent<ShipAiming>());
+            Object.DestroyImmediate(ship.GetComponent<SailingGame.UI.AmmoHud>());
+            Object.DestroyImmediate(ship.GetComponent<PlayerShipInput>());
+            Object.DestroyImmediate(ship.GetComponent<ShipTrail>());
+            Object.DestroyImmediate(ship.GetComponent<ShipWake>());
+            ship.GetComponent<ShipHull>().oceanGlobals = false;
+            var sails = ship.GetComponent<ShipSails>();
+            if (sails != null) sails.startLevel = 0f;
+            ship.GetComponent<ShipTeam>().team = team;
+            ship.AddComponent<SailingGame.AI.ShipAI>();
+            return ship;
+        }
+
+        /// <summary>The target dummy: an AI ship that does nothing, at anchor off the starboard side.</summary>
         static void CreateTargetDummy(GameObject player, Vector3 bowDir)
         {
-            var dummy = Object.Instantiate(player);
-            dummy.name = "TargetFrigate";
             Vector3 starboard = Vector3.Cross(Vector3.up, bowDir).normalized;
-            dummy.transform.SetPositionAndRotation(player.transform.position + starboard * DummyDistance, player.transform.rotation);
-            Object.DestroyImmediate(dummy.GetComponent<ShipAiming>());
-            Object.DestroyImmediate(dummy.GetComponent<SailingGame.UI.AmmoHud>());
-            Object.DestroyImmediate(dummy.GetComponent<ShipTestPropulsion>());
-            Object.DestroyImmediate(dummy.GetComponent<ShipTrail>());
-            Object.DestroyImmediate(dummy.GetComponent<ShipWake>());
-            dummy.GetComponent<ShipHull>().oceanGlobals = false;
-            var sails = dummy.GetComponent<ShipSails>();
-            if (sails != null)
-            {
-                sails.playerControlled = false;
-                sails.startLevel = 0f;
-            }
+            var dummy = CreateAIShip(player, "TargetFrigate", player.transform.position + starboard * DummyDistance, 1);
+            dummy.GetComponent<SailingGame.AI.ShipAI>().passive = true;
             dummy.AddComponent<ShipAnchor>();
+        }
+
+        /// <summary>
+        /// Test battles (BattleManager): two enemy ships and an ally, inactive until a battle places them;
+        /// the difficulty assets in Data/AI (made once with default values; edit them there).
+        /// </summary>
+        static void CreateBattle(GameObject player, Vector3 bowDir)
+        {
+            Vector3 park = player.transform.position - bowDir * 2000f;   // out of the way until a battle places them
+            var enemy1 = CreateAIShip(player, "Enemy1", park, 1);
+            var enemy2 = CreateAIShip(player, "Enemy2", park + Vector3.right * 200f, 1);
+            var ally = CreateAIShip(player, "Ally", park + Vector3.right * 400f, ShipTeam.PlayerTeam);
+            enemy1.SetActive(false);
+            enemy2.SetActive(false);
+            ally.SetActive(false);
+
+            var go = new GameObject("Battle");
+            var battle = go.AddComponent<SailingGame.AI.BattleManager>();
+            battle.player = player.GetComponent<ShipTeam>();
+            battle.dummy = GameObject.Find("TargetFrigate");
+            battle.enemies = new[] { enemy1.GetComponent<SailingGame.AI.ShipAI>(), enemy2.GetComponent<SailingGame.AI.ShipAI>() };
+            battle.ally = ally.GetComponent<SailingGame.AI.ShipAI>();
+            battle.difficulties = LoadOrCreateDifficulties();
+        }
+
+        static SailingGame.AI.AIDifficulty[] LoadOrCreateDifficulties()
+        {
+            const string folder = "Assets/_Project/Data/AI";
+            if (!AssetDatabase.IsValidFolder("Assets/_Project/Data")) AssetDatabase.CreateFolder("Assets/_Project", "Data");
+            if (!AssetDatabase.IsValidFolder(folder)) AssetDatabase.CreateFolder("Assets/_Project/Data", "AI");
+            string[] levels = { "Easy", "Normal", "Hard" };
+            var result = new SailingGame.AI.AIDifficulty[levels.Length];
+            for (int k = 0; k < levels.Length; k++)
+            {
+                string path = $"{folder}/{levels[k]}.asset";
+                var d = AssetDatabase.LoadAssetAtPath<SailingGame.AI.AIDifficulty>(path);
+                if (d == null)
+                {
+                    d = SailingGame.AI.AIDifficulty.Create(levels[k]);
+                    AssetDatabase.CreateAsset(d, path);
+                }
+                result[k] = d;
+            }
+            return result;
         }
 
         // ------------------------------------------------------------------ hull measurement
