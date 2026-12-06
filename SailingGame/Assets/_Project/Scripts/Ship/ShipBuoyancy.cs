@@ -28,6 +28,9 @@ namespace SailingGame.Ship
         public float angularDrag = 0.5f;
         [Tooltip("How many wave cascades the hull feels. 1 = only long waves (> ~15 m): a 40 m hull rides over short chop")]
         [Range(1, 3)] public int cascadesFelt = 1;
+        [Tooltip("How much the ship rolls with the waves: 1 = each side feels its own water height, " +
+                 "0 = both sides feel the average (no rolling from waves). The ship still rights itself and heels from other pushes")]
+        [Range(0f, 1f)] public float waveRollResponse = 0.4f;
         [Tooltip("Centre of mass height relative to the waterline (negative = below)")]
         public float centerOfMassBelowWaterline = 1.8f;
 
@@ -39,6 +42,8 @@ namespace SailingGame.Ship
         Vector3[] localPoints;
         float pointArea;      // waterplane area represented by each point
         float pointDamping;   // N per (m/s) per point
+        float[] waterAt;      // per point, this step
+        Vector3[] worldAt;
 
         void Awake()
         {
@@ -118,11 +123,28 @@ namespace SailingGame.Ship
 
             float g = Physics.gravity.magnitude;
             float maxDepth = hull.deckY - hull.keelY + 2f;
-
-            foreach (Vector3 lp in localPoints)
+            int n = localPoints.Length;
+            if (waterAt == null || waterAt.Length != n) { waterAt = new float[n]; worldAt = new Vector3[n]; }
+            for (int i = 0; i < n; i++)
             {
-                Vector3 wp = transform.TransformPoint(lp);
-                float water = ocean.GetWaterHeight(wp, cascadesFelt);
+                worldAt[i] = transform.TransformPoint(localPoints[i]);
+                waterAt[i] = ocean.GetWaterHeight(worldAt[i], cascadesFelt);
+            }
+            // Less rolling from waves: across each station, the sides feel partly the station's average water height
+            int across = Mathf.Max(1, pointsAcross);
+            if (across > 1 && waveRollResponse < 1f)
+                for (int s0 = 0; s0 + across <= n; s0 += across)
+                {
+                    float mean = 0f;
+                    for (int j = 0; j < across; j++) mean += waterAt[s0 + j];
+                    mean /= across;
+                    for (int j = 0; j < across; j++) waterAt[s0 + j] = Mathf.Lerp(mean, waterAt[s0 + j], waveRollResponse);
+                }
+
+            for (int i = 0; i < n; i++)
+            {
+                Vector3 wp = worldAt[i];
+                float water = waterAt[i];
                 float depth = Mathf.Clamp(water - wp.y, 0f, maxDepth);
                 if (depth <= 0f) continue;
 

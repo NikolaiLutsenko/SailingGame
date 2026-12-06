@@ -51,6 +51,7 @@ namespace SailingGame.Ship
         const float StepRate = 60f;
         const int resolution = 512; // fixed by the FFT in ShipWake.compute
         const int MaxProbes = 64;
+        const int MaxImpulses = 32;
 
         static readonly int WakeTexId = Shader.PropertyToID("_ShipWakeTex");
         static readonly int WakeParamsId = Shader.PropertyToID("_ShipWakeParams");
@@ -59,7 +60,9 @@ namespace SailingGame.Ship
         ShipHull hull;
         Rigidbody body;
         RenderTexture stateA, stateB, hullA, hullB, hullDelta, fieldF, fieldG;
-        ComputeBuffer probePosBuffer, probeOutBuffer;
+        ComputeBuffer probePosBuffer, probeOutBuffer, impulseBuffer;
+        readonly Vector4[] impulses = new Vector4[MaxImpulses * 2];
+        int impulseCount;
         int kHull, kRows, kCols, kPropagate, kApply, kProbe;
         Vector2Int originCell;
         bool hasOrigin, hullValid;
@@ -73,6 +76,23 @@ namespace SailingGame.Ship
 
         /// <summary>Height (x) and vertical speed (y) of the ship's waves at the probes set with SetProbes (a frame or two late).</summary>
         public Vector2 GetProbe(int i) => i < MaxProbes ? probeResults[i] : Vector2.zero;
+
+        /// <summary>
+        /// Starts a ring of waves running out from a world point (a gun's muzzle blast, an explosion): a few crests of
+        /// <paramref name="wavelength"/> m and <paramref name="height"/> m that already travel outward (height and water motion
+        /// of a real travelling wave). <paramref name="bias"/> 0 = the same all round, 1 = almost only toward
+        /// <paramref name="direction"/> (horizontal). Points outside the grid are ignored.
+        /// </summary>
+        public void AddWaveRing(Vector3 worldPos, Vector3 direction, float height, float wavelength, float bias)
+        {
+            if (impulseCount >= MaxImpulses) return;
+            var d = new Vector2(direction.x, direction.z);
+            d = d.sqrMagnitude > 1e-6f ? d.normalized : Vector2.right;
+            wavelength = Mathf.Max(wavelength, cellSize * 6f);
+            impulses[impulseCount * 2] = new Vector4(worldPos.x, worldPos.z, d.x, d.y);
+            impulses[impulseCount * 2 + 1] = new Vector4(height, wavelength, wavelength * 1.5f, Mathf.Clamp01(bias));
+            impulseCount++;
+        }
 
         public void SetProbes(Vector2[] positions, int count)
         {
@@ -105,6 +125,8 @@ namespace SailingGame.Ship
             fieldG = CreateRT(RenderTextureFormat.RGFloat, false);
             probePosBuffer = new ComputeBuffer(MaxProbes, sizeof(float) * 2);
             probeOutBuffer = new ComputeBuffer(MaxProbes, sizeof(float) * 2);
+            impulseBuffer = new ComputeBuffer(MaxImpulses * 2, sizeof(float) * 4);
+            impulseCount = 0;
 
             hasOrigin = false;
             hullValid = false;
@@ -119,6 +141,7 @@ namespace SailingGame.Ship
             Release(ref fieldF); Release(ref fieldG);
             probePosBuffer?.Release(); probePosBuffer = null;
             probeOutBuffer?.Release(); probeOutBuffer = null;
+            impulseBuffer?.Release(); impulseBuffer = null;
         }
 
         RenderTexture CreateRT(RenderTextureFormat format, bool bilinear)
@@ -246,6 +269,9 @@ namespace SailingGame.Ship
 
             // --- Wave steps: FFT -> exact propagation -> inverse FFT -> hull source/obstacle
             compute.SetTexture(kApply, "_HullDeltaIn", hullDelta);
+            // Blasts: pressed into the water once, on the first step
+            if (impulseCount > 0) impulseBuffer.SetData(impulses, 0, 0, impulseCount * 2);
+            compute.SetBuffer(kApply, "_Impulses", impulseBuffer);
             for (int s = 0; s < steps; s++)
             {
                 compute.SetInts("_Shift", 0, 0);
@@ -257,6 +283,7 @@ namespace SailingGame.Ship
 
                 // the grid shift is applied once, together with the hull change computed above
                 if (s == 0) compute.SetInts("_Shift", shift.x, shift.y);
+                compute.SetInt("_ImpulseCount", s == 0 ? impulseCount : 0);
                 compute.SetTexture(kApply, "_FieldIn", fieldG);
                 compute.SetTexture(kApply, "_FieldOut", fieldF);
                 compute.SetTexture(kApply, "_StateIn", stateA);
@@ -264,6 +291,7 @@ namespace SailingGame.Ship
                 compute.Dispatch(kApply, groups, groups, 1);
                 (stateA, stateB) = (stateB, stateA);
             }
+            impulseCount = 0;
 
             Shader.SetGlobalTexture(WakeTexId, stateA);
             Shader.SetGlobalVector(WakeParamsId, new Vector4(origin.x, origin.y, 1f / (resolution * cellSize), 1f));

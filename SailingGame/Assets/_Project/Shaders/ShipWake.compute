@@ -57,6 +57,9 @@ StructuredBuffer<float2> _ProbePos;
 RWStructuredBuffer<float2> _ProbeOut;
 int _ProbeCount;
 
+StructuredBuffer<float4> _Impulses;  // pairs: (world x, world z, dir x, dir z), (height, wavelength, start radius, bias)
+int _ImpulseCount;
+
 bool InGrid(int2 c) { return c.x >= 0 && c.y >= 0 && c.x < N && c.y < N; }
 
 float2 CMul(float2 a, float2 b) { return float2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
@@ -191,6 +194,28 @@ void Apply(uint3 id : SV_DispatchThreadID)
     float2 hull = _HullDeltaIn[c];
 
     f.x += hull.x * _SourceScale;
+
+    // Blasts: a ring of a few crests that already runs outward (once). A travelling deep-water wave
+    // h = A cos(k s), phi = A g / w sin(k s) (s = distance past the ring's start radius) moves toward +s.
+    float2 wp = _Origin + (float2(c) + 0.5) * _CellSize;
+    for (int n = 0; n < _ImpulseCount; n++)
+    {
+        float4 ia = _Impulses[n * 2];
+        float4 ib = _Impulses[n * 2 + 1];
+        float2 d = wp - ia.xy;
+        float r = length(d);
+        float kw = 2.0 * PI / ib.y;
+        float s = r - ib.z;
+        // Smooth envelope (narrow spectrum: few short waves to lag behind inside the ring); the centre stays calm
+        float env = exp(-(s * s) / (0.75 * ib.y * ib.y));
+        env *= smoothstep(0.3 * ib.y, 1.0 * ib.y, r);
+        float cosA = r > 1e-3 ? dot(d / r, ia.zw) : 1.0;
+        float fan = (1.0 - ib.w) + ib.w * pow(saturate(0.5 + 0.5 * cosA), 2.0);
+        float a = ib.x * env * fan;
+        float w = sqrt(_Gravity * kw);
+        f.x += a * cos(kw * s);
+        f.y += a * (_Gravity / w) * sin(kw * s);
+    }
 
     float edgeCells = min(min(c.x, c.y), min(N - 1 - c.x, N - 1 - c.y));
     float sponge = lerp(0.95, 1.0, saturate(edgeCells / _SpongeCells));

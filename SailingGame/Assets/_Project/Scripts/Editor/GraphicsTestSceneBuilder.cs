@@ -1,5 +1,6 @@
 using System.IO;
 using SailingGame.CameraControl;
+using SailingGame.Combat;
 using System.Collections.Generic;
 using SailingGame.Ocean;
 using SailingGame.Ship;
@@ -32,6 +33,15 @@ namespace SailingGame.EditorTools
         const string MistMaterialPath = "Assets/_Project/Materials/SprayMist.mat";
         const string SailPolarPath = "Assets/_Project/Data/SailPolar_Frigate.asset";
         const string WindStreaksMaterialPath = "Assets/_Project/Materials/WindStreaks.mat";
+        const string CannonballMaterialPath = "Assets/_Project/Materials/Cannonball.mat";
+        const string BallTrailMaterialPath = "Assets/_Project/Materials/CannonballTrail.mat";
+        const string GunSmokeMaterialPath = "Assets/_Project/Materials/GunSmoke.mat";
+        const string MuzzleFlashMaterialPath = "Assets/_Project/Materials/MuzzleFlash.mat";
+        const string AimOverlayMaterialPath = "Assets/_Project/Materials/AimOverlay.mat";
+        // Baked by Tools/Blender/bake_gun_smoke.py
+        const string GunSmokeMapAPath = "Assets/_Project/Art/VFX/GunSmoke_6way_A.png";
+        const string GunSmokeMapBPath = "Assets/_Project/Art/VFX/GunSmoke_6way_B.png";
+        const int GunSmokeGrid = 8;
         // Measured from the frigate mesh: main deck ~4.4 m above the keel; real draft ~3.1 m
         const float ShipDraft = 3.1f;
         const float ShipFreeboardToDeck = 1.3f;
@@ -49,6 +59,28 @@ namespace SailingGame.EditorTools
         const float WaveAngleFromBow = 60f;
         // Camera looks this many degrees off the wave direction (sees the windward side at an angle)
         const float CameraAngleFromWind = -30f;
+
+        /// <summary>A 6-way smoke atlas: colour data with straight alpha, mipmaps, no wrapping between frames.</summary>
+        static Texture2D LoadSmokeMap(string path)
+        {
+            var importer = AssetImporter.GetAtPath(path) as TextureImporter;
+            if (importer == null)
+            {
+                Debug.LogWarning($"Smoke flipbook not found at {path} — run Tools/Blender/bake_gun_smoke.py");
+                return null;
+            }
+            importer.textureType = TextureImporterType.Default;
+            importer.sRGBTexture = true;
+            importer.alphaSource = TextureImporterAlphaSource.FromInput;
+            importer.alphaIsTransparency = true;
+            importer.mipmapEnabled = true;
+            importer.wrapMode = TextureWrapMode.Clamp;
+            importer.filterMode = FilterMode.Trilinear;
+            importer.maxTextureSize = 2048;
+            importer.textureCompression = TextureImporterCompression.CompressedHQ;
+            importer.SaveAndReimport();
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        }
 
         [MenuItem("SailingGame/Create Graphics Test Scene")]
         public static void Create()
@@ -161,6 +193,11 @@ namespace SailingGame.EditorTools
                 propulsion.minSteerSpeed = 3f; // stopped head to wind the ship still turns, slowly (~3°/s)
                 wake.gravityScale = propulsionPolar.gameSpeedMultiplier * propulsionPolar.gameSpeedMultiplier;
                 SailRigBuilder.Build(ship, hull, FrigateRudder);
+                // Player aiming (mouse on the water); the rig builder has added the guns
+                AssetDatabase.DeleteAsset(AimOverlayMaterialPath);
+                var aimMat = new Material(Shader.Find("SailingGame/AimOverlay"));
+                AssetDatabase.CreateAsset(aimMat, AimOverlayMaterialPath);
+                ship.AddComponent<ShipAiming>().overlayMaterial = aimMat;
                 var splashes = ship.AddComponent<ShipSplashes>();
                 var sprayShader = Shader.Find("SailingGame/Spray");
                 AssetDatabase.DeleteAsset("Assets/_Project/Materials/Spray.mat"); // old single material
@@ -208,6 +245,43 @@ namespace SailingGame.EditorTools
             streaks.material = streaksMat;
             streaks.focus = GameObject.Find("AleksandrFrigate")?.transform;
             if (propulsionPolar != null) streaks.speedScale = propulsionPolar.gameSpeedMultiplier;
+
+            // --- Gunnery effects (one system for all ships): cannonballs in flight, muzzle flash and powder smoke
+            AssetDatabase.DeleteAsset(CannonballMaterialPath);
+            var ballMat = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+            ballMat.SetColor("_BaseColor", new Color(0.07f, 0.065f, 0.06f));
+            ballMat.SetFloat("_Metallic", 0.6f);
+            ballMat.SetFloat("_Smoothness", 0.35f);
+            ballMat.enableInstancing = true;
+            AssetDatabase.CreateAsset(ballMat, CannonballMaterialPath);
+            AssetDatabase.DeleteAsset(BallTrailMaterialPath);
+            var ballTrailMat = new Material(Shader.Find("SailingGame/Spray"));
+            ballTrailMat.SetColor("_Color", new Color(0.78f, 0.78f, 0.78f, 1f));
+            ballTrailMat.SetFloat("_EdgeSharpness", 0f);
+            ballTrailMat.SetFloat("_Breakup", 0.7f);
+            ballTrailMat.SetFloat("_Softness", 1f);
+            ballTrailMat.SetFloat("_ForwardScatter", 1f);
+            AssetDatabase.CreateAsset(ballTrailMat, BallTrailMaterialPath);
+            AssetDatabase.DeleteAsset(GunSmokeMaterialPath);
+            var smokeMat = new Material(Shader.Find("SailingGame/GunSmoke"));
+            smokeMat.SetTexture("_MapA", LoadSmokeMap(GunSmokeMapAPath));
+            smokeMat.SetTexture("_MapB", LoadSmokeMap(GunSmokeMapBPath));
+            smokeMat.SetFloat("_Grid", GunSmokeGrid);
+            AssetDatabase.CreateAsset(smokeMat, GunSmokeMaterialPath);
+            AssetDatabase.DeleteAsset(MuzzleFlashMaterialPath);
+            var flashMat = new Material(Shader.Find("SailingGame/MuzzleFlash"));
+            AssetDatabase.CreateAsset(flashMat, MuzzleFlashMaterialPath);
+            var combatGo = new GameObject("Gunnery FX");
+            combatGo.SetActive(false);
+            var balls = combatGo.AddComponent<CannonballSystem>();
+            balls.ballMaterial = ballMat;
+            balls.trailMaterial = ballTrailMat;
+            balls.splashDropletMaterial = AssetDatabase.LoadAssetAtPath<Material>(DropletMaterialPath);
+            balls.splashMistMaterial = AssetDatabase.LoadAssetAtPath<Material>(MistMaterialPath);
+            var gunSmoke = combatGo.AddComponent<GunSmoke>();
+            gunSmoke.smokeMaterial = smokeMat;
+            gunSmoke.flashMaterial = flashMat;
+            combatGo.SetActive(true);
 
             // --- TEMPORARY landmark buoys, to see that the ship moves
             var buoysGo = new GameObject("TestBuoys");

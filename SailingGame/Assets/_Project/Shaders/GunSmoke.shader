@@ -1,0 +1,175 @@
+Shader "SailingGame/GunSmoke"
+{
+    // Powder smoke from a baked flipbook with 6-way lighting (Tools/Blender/bake_gun_smoke.py).
+    // The puff was rendered lit from each of 6 directions; here they are mixed by where the sun is relative to the
+    // billboard, so the real simulated billows get a lit and a shaded side that follow our sun. Sky light uses the same maps.
+    //   _MapA: R = lit from right, G = top, B = back (behind the puff), A = opacity
+    //   _MapB: R = lit from left,  G = bottom, B = front (camera side)
+    // Particles are not rotated (the maps are in camera space); half of them are mirrored, which swaps right and left.
+    // Particle vertex streams: Position, Color, UV (xy), UV2 (zw), AnimBlend (TEXCOORD1.x), StableRandomX (TEXCOORD1.y), AgePercent (TEXCOORD1.z).
+    Properties
+    {
+        _MapA ("6-way A (right, top, back, alpha)", 2D) = "black" {}
+        _MapB ("6-way B (left, bottom, front)", 2D) = "black" {}
+        _Grid ("Flipbook Grid", Float) = 8
+        _Tint ("Smoke Tint", Color) = (1, 0.97, 0.92, 1)
+        _SunScale ("Sun Strength", Range(0, 3)) = 1.1
+        _SkyScale ("Sky Strength", Range(0, 3)) = 1.0
+        _Opacity ("Opacity", Range(0, 3)) = 1.2
+        _Softness ("Soft Particle Distance (m)", Range(0.01, 5)) = 1.5
+        _NearFade ("Fade Near Camera (m)", Range(0.1, 5)) = 1.5
+        _ShadowLift ("Lift Shadows Toward The Average", Range(0, 1)) = 0.45
+        _YoungLift ("Extra Lift While Young", Range(0, 1)) = 0.3
+        _GlowStrength ("Fire Glow Inside Young Smoke", Range(0, 20)) = 6
+        _GlowTime ("Fire Glow Lasts (part of life)", Range(0.01, 0.3)) = 0.07
+        _ErodeStart ("Dissolve Starts At Age", Range(0, 1)) = 0.15
+        _ErodeMax ("Dissolve Amount At The End", Range(0, 1)) = 0.9
+    }
+
+    SubShader
+    {
+        Tags { "RenderType" = "Transparent" "Queue" = "Transparent" "RenderPipeline" = "UniversalPipeline" "IgnoreProjector" = "True" }
+
+        Pass
+        {
+            Name "GunSmoke"
+            Tags { "LightMode" = "UniversalForward" }
+            Blend SrcAlpha OneMinusSrcAlpha
+            ZWrite Off
+            Cull Off
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma multi_compile_fog
+
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+            #include "FireCommon.hlsl"
+
+            TEXTURE2D(_MapA); SAMPLER(sampler_MapA);
+            TEXTURE2D(_MapB); SAMPLER(sampler_MapB);
+
+            CBUFFER_START(UnityPerMaterial)
+                float4 _MapA_ST;
+                float _Grid;
+                half4 _Tint;
+                half _SunScale;
+                half _SkyScale;
+                half _Opacity;
+                half _Softness;
+                half _NearFade;
+                half _ShadowLift;
+                half _YoungLift;
+                half _GlowStrength;
+                half _GlowTime;
+                half _ErodeStart;
+                half _ErodeMax;
+            CBUFFER_END
+
+            struct Attributes
+            {
+                float4 positionOS : POSITION;
+                half4 color       : COLOR;
+                float4 uv         : TEXCOORD0;   // xy = this frame, zw = next frame
+                float4 extra      : TEXCOORD1;   // x = blend to next frame, y = random, z = age 0..1
+            };
+
+            struct Varyings
+            {
+                float4 positionCS : SV_POSITION;
+                half4 color       : COLOR;
+                float4 uv         : TEXCOORD0;
+                float4 extra      : TEXCOORD1;
+                float3 positionWS : TEXCOORD2;
+                float fogCoord    : TEXCOORD3;
+            };
+
+            Varyings vert(Attributes v)
+            {
+                Varyings o;
+                o.positionWS = TransformObjectToWorld(v.positionOS.xyz);
+                o.positionCS = TransformWorldToHClip(o.positionWS);
+                o.color = v.color;
+                o.uv = v.uv;
+                o.extra = v.extra;
+                o.fogCoord = ComputeFogFactor(o.positionCS.z);
+                return o;
+            }
+
+            // Mirror a flipbook uv inside its own tile
+            float2 MirrorInTile(float2 uv)
+            {
+                float2 t = uv * _Grid;
+                float2 cell = floor(t);
+                float2 local = t - cell;
+                local.x = 1.0 - local.x;
+                return (cell + local) / _Grid;
+            }
+
+            half4 frag(Varyings i) : SV_Target
+            {
+                bool mirrored = i.extra.y > 0.5;
+                float2 uv0 = mirrored ? MirrorInTile(i.uv.xy) : i.uv.xy;
+                float2 uv1 = mirrored ? MirrorInTile(i.uv.zw) : i.uv.zw;
+                half4 a = lerp(SAMPLE_TEXTURE2D(_MapA, sampler_MapA, uv0), SAMPLE_TEXTURE2D(_MapA, sampler_MapA, uv1), i.extra.x);
+                half4 b = lerp(SAMPLE_TEXTURE2D(_MapB, sampler_MapB, uv0), SAMPLE_TEXTURE2D(_MapB, sampler_MapB, uv1), i.extra.x);
+                half right = mirrored ? b.r : a.r;
+                half left = mirrored ? a.r : b.r;
+                half top = a.g, bottom = b.g, back = a.b, front = b.b;
+
+                // Dissolving: the thin parts go first (edges fray, holes open, wisps), the thick core lasts longest
+                float age = i.extra.z;
+                float erode = saturate((age - _ErodeStart) / max(1.0 - _ErodeStart, 1e-3));
+                erode = erode * erode * (3.0 - 2.0 * erode) * _ErodeMax;
+                float density = saturate(a.a * _Opacity);
+                density = saturate((density - erode) / max(1.0 - erode, 0.08)) * (1.0 - erode * 0.35);
+                float alpha = density * i.color.a;
+                float2 screenUV = GetNormalizedScreenSpaceUV(i.positionCS);
+                float sceneEye = LinearEyeDepth(SampleSceneDepth(screenUV), _ZBufferParams);
+                float particleEye = LinearEyeDepth(i.positionCS.z, _ZBufferParams);
+                alpha *= saturate((sceneEye - particleEye) / _Softness);
+                alpha *= saturate((particleEye - _NearFade * 0.5) / _NearFade);
+                clip(alpha - 0.002);
+
+                // Sun in the billboard's frame (camera right, up, toward the camera)
+                float3 camRight = UNITY_MATRIX_V[0].xyz;
+                float3 camUp = UNITY_MATRIX_V[1].xyz;
+                float3 toCam = GetWorldSpaceNormalizeViewDir(i.positionWS);
+                Light sun = GetMainLight();
+                float3 L = sun.direction;
+                float lx = dot(L, camRight), ly = dot(L, camUp), lz = dot(L, toCam);
+                // Squared weights add up to 1 for any direction
+                half sunLight = right * lx * lx * step(0, lx) + left * lx * lx * step(lx, 0)
+                              + top * ly * ly * step(0, ly) + bottom * ly * ly * step(ly, 0)
+                              + front * lz * lz * step(0, lz) + back * lz * lz * step(lz, 0);
+
+                // White smoke scatters light many times inside: its shaded side is never black. Pull the shadows toward
+                // the puff's average brightness; a young, dense puff glows a bit more (and the flash is still in it)
+                half average = (right + left + top + bottom + front + back) / 6.0;
+                half lift = saturate(_ShadowLift + _YoungLift * (1.0 - saturate(age / 0.3)));
+                sunLight = lerp(sunLight, max(sunLight, average * 1.1), lift);
+
+                // Sky: from above (top map), from below (bottom map, the sea), all round (sides)
+                half sides = (right + left + front + back) * 0.25;
+                half3 sky = SampleSH(float3(0, 1, 0)) * top * 0.45
+                          + SampleSH(float3(0, -1, 0)) * bottom * 0.25
+                          + SampleSH(normalize(float3(toCam.x, 0.0, toCam.z) + 1e-4)) * sides * 0.55;
+
+                half3 color = _Tint.rgb * (sun.color * sunLight * _SunScale + sky * _SkyScale);
+                // Fire still burning inside the young smoke near the muzzle (vertex colour R = how hot this puff starts):
+                // glows from its dense core, cools from yellow through orange to red, then it is just smoke
+                float heat = i.color.r * (1.0 - smoothstep(0.0, _GlowTime, age));
+                float T = lerp(800.0, 2600.0, heat * saturate(a.a * 1.3));
+                float glow = pow(saturate((T - 800.0) / 1800.0), 2.0);
+                color += BlackbodyColor(T) * glow * _GlowStrength * heat;
+                color = MixFog(color, i.fogCoord);
+                return half4(color, alpha);
+            }
+            ENDHLSL
+        }
+    }
+    FallBack Off
+}

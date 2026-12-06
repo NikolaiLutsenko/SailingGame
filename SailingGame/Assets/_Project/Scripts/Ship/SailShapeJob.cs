@@ -60,6 +60,8 @@ namespace SailingGame.Ship
         [NativeDisableParallelForRestriction] public NativeArray<float3> boundsMin, boundsMax;
 
         const float Pi = math.PI;
+        // Square sails: the side edges (leeches) bow out this part of the belly at the middle (cloth, not a rigid frame)
+        const float LeechBelly = 0.44f;
 
         public void Execute(int i)
         {
@@ -121,7 +123,9 @@ namespace SailingGame.Ship
             float profile = (math.sin(Pi * v) + f.footBelly * v * v) / (1f + 0.25f * f.footBelly);
             float u = (float)c / columns * 2f - 1f;
             float across = 1f - u * u;
-            float shape = across * (1f + f.skew * u) / (1f + math.abs(f.skew) * 0.25f);
+            // The corners stay at the yards (the vertical profile is 0 there); between them the edges bow out too
+            float acrossBelly = LeechBelly + (1f - LeechBelly) * across;
+            float shape = acrossBelly * (1f + f.skew * u) / (1f + math.abs(f.skew) * 0.25f);
             float belly = f.depth * f.amount * shape * profile;
             float edge = math.max(v, math.abs(u));
             float alongFlow = u * (f.w0 + f.w1) * 0.5f * f.flowSign + along * height * 0.35f;

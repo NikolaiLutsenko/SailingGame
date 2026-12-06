@@ -1,3 +1,4 @@
+using SailingGame.Combat;
 using SailingGame.Wind;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -7,7 +8,7 @@ namespace SailingGame.Ship
     /// <summary>
     /// TEMPORARY test drive (stage 1): the speed comes from the wind, the polar diagram and the sail level.
     /// W / S — sails (ShipSails). A / D — rudder (hold; it returns to centre when released).
-    /// Q / E — turn the WIND by 15 degrees.
+    /// Q / E — fire the port / starboard broadside (ShipCannons). , / . — turn the WIND by 15 degrees.
     /// </summary>
     [RequireComponent(typeof(Rigidbody), typeof(ShipHull))]
     public class ShipTestPropulsion : MonoBehaviour, IShipSteering
@@ -17,7 +18,7 @@ namespace SailingGame.Ship
         public SailPolar polar;
         [Tooltip("Maximum push, m/s^2")]
         public float maxAcceleration = 0.9f;
-        [Tooltip("Q / E turn the wind by this many degrees")]
+        [Tooltip(", / . turn the wind by this many degrees")]
         public float windStep = 15f;
 
         [Header("Rudder")]
@@ -36,6 +37,7 @@ namespace SailingGame.Ship
         Rigidbody rb;
         ShipHull hull;
         ShipSails sails;
+        ShipCannons cannons;
         GUIStyle style;
         float targetSpeed;
         float rudder;   // -1 = hard to port (left), +1 = hard to starboard (right)
@@ -46,6 +48,7 @@ namespace SailingGame.Ship
             rb = GetComponent<Rigidbody>();
             hull = GetComponent<ShipHull>();
             sails = GetComponent<ShipSails>();
+            cannons = GetComponent<ShipCannons>();
             if (polar == null) polar = SailPolar.CreateDefault();
         }
 
@@ -57,8 +60,13 @@ namespace SailingGame.Ship
             var wind = WindSystem.Instance;
             if (wind != null)
             {
-                if (keyboard.qKey.wasPressedThisFrame) wind.baseDirection = Mathf.Repeat(wind.baseDirection - windStep, 360f);
-                if (keyboard.eKey.wasPressedThisFrame) wind.baseDirection = Mathf.Repeat(wind.baseDirection + windStep, 360f);
+                if (keyboard.commaKey.wasPressedThisFrame) wind.baseDirection = Mathf.Repeat(wind.baseDirection - windStep, 360f);
+                if (keyboard.periodKey.wasPressedThisFrame) wind.baseDirection = Mathf.Repeat(wind.baseDirection + windStep, 360f);
+            }
+            if (cannons != null)
+            {
+                if (keyboard.qKey.wasPressedThisFrame) cannons.Fire(Broadside.Port);
+                if (keyboard.eKey.wasPressedThisFrame) cannons.Fire(Broadside.Starboard);
             }
         }
 
@@ -109,6 +117,14 @@ namespace SailingGame.Ship
             rb.AddForce(bow * accel, ForceMode.Acceleration);
         }
 
+        string BroadsideText(Broadside side)
+        {
+            int guns = cannons.GunCount(side);
+            if (guns == 0) return "no guns";
+            float left = cannons.ReloadRemaining(side);
+            return left > 0f ? $"({guns}) reloading {left:F1} s" : $"({guns}) READY";
+        }
+
         static string PointOfSail(float twa) =>
             twa < 45f ? "IN IRONS (no-go)" :
             twa < 67f ? "close-hauled" :
@@ -131,10 +147,13 @@ namespace SailingGame.Ship
             string rudderText = Mathf.Abs(rudder) < 0.02f ? "centre" :
                 $"{Mathf.Abs(rudder) * 100f:F0}% {(rudder > 0f ? "right" : "left")}";
             GUI.Label(new Rect(16, 64, 900, 30), $"A / D — rudder: {rudderText}", style);
+            if (cannons != null)
+                GUI.Label(new Rect(16, 90, 900, 30),
+                    $"mouse — aim, left click — fire there;  Q / E — fire:   port {BroadsideText(Broadside.Port)}   starboard {BroadsideText(Broadside.Starboard)}", style);
             float signed = wind.SignedTrueWindAngle(Bow);
             float twa = Mathf.Abs(signed);
             GUI.Label(new Rect(16, 38, 900, 30),
-                $"Q / E — turn wind   wind {wind.Speed:F1} m/s from {(signed >= 0f ? "starboard" : "port")} {twa:F0}°   " +
+                $", / . — turn wind   wind {wind.Speed:F1} m/s from {(signed >= 0f ? "starboard" : "port")} {twa:F0}°   " +
                 $"{PointOfSail(twa)}   efficiency {polar.Efficiency(twa) * 100f:F0}%", style);
         }
     }

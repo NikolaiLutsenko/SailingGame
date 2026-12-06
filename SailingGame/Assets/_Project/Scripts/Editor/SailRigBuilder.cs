@@ -15,7 +15,7 @@ namespace SailingGame.EditorTools
     /// - fore-and-aft sails: jibs (bowsprit), staysails (on the stays between masts), spanker (gaff).
     /// Works in the ship's local space: +Y up, length along Z, "forward" = +Z * bowSign.
     /// </summary>
-    public static class SailRigBuilder
+    public static partial class SailRigBuilder
     {
         const string MeshesPath = "Assets/_Project/Art/Ships/AleksandrFrigate/Generated/Rig.asset";
         const string OldMeshesPath = "Assets/_Project/Art/Ships/AleksandrFrigate/Generated/FurledSails.asset";
@@ -96,7 +96,7 @@ namespace SailingGame.EditorTools
             public int alongAxis = 1, upAxis = 2;
         }
 
-        public static void Build(GameObject ship, ShipHull hull, RudderSpec rudderSpec = null)
+        public static void Build(GameObject ship, ShipHull hull, RudderSpec rudderSpec = null, CannonSpec cannonSpec = null)
         {
             var root = ship.transform;
             float bow = hull.bowSign;
@@ -401,6 +401,9 @@ namespace SailingGame.EditorTools
 
             // ---------- rudder: cut out by triangles (the blade touches the sternpost along the hinge)
             if (rudderSpec != null && sources.Count > 0) BuildRudder(ship, hull, sources, rudderSpec, generated);
+
+            // ---------- cannons: barrel + carriage of every gun become one object that can recoil
+            BuildCannons(ship, hull, islands, cannonSpec ?? new CannonSpec(), generated);
 
             // ---------- the model without the cut-out pieces
             foreach (var s in sources)

@@ -1,0 +1,287 @@
+using System;
+using System.Collections.Generic;
+using SailingGame.Core;
+using SailingGame.Ocean;
+using UnityEngine;
+using UnityEngine.Rendering;
+using Random = UnityEngine.Random;
+
+namespace SailingGame.Combat
+{
+    /// <summary>
+    /// All cannonballs in flight (one system for every ship): ballistics with gravity and air drag,
+    /// the ball drawn in flight (instanced, stretched a little along its motion so it doesn't strobe) with a light trail,
+    /// water: a flat hit skips (ricochet), a steep one throws up a splash column and the ball is gone.
+    /// </summary>
+    public class CannonballSystem : MonoBehaviour
+    {
+        public static CannonballSystem Instance { get; private set; }
+
+        [Header("Ball")]
+        [Tooltip("Ball diameter, m (12-pounder ≈ 0.117)")]
+        public float diameter = 0.117f;
+        [Tooltip("Ball mass, kg (12-pounder ≈ 5.4)")]
+        public float mass = 5.4f;
+        [Tooltip("Drag coefficient of a sphere")]
+        public float dragCoefficient = 0.47f;
+        [Tooltip("The ball is drawn this many times bigger than it is, so it can be seen from the game camera")]
+        public float visualScale = 2.5f;
+        [Tooltip("Never drawn smaller than this many pixels, so a ball can be followed from far away")]
+        public float minPixels = 5f;
+        [Tooltip("Seconds of motion shown as the ball's length (a hint of motion blur)")]
+        public float streakTime = 0.012f;
+        public float maxLifetime = 10f;
+
+        [Header("Water")]
+        [Tooltip("Below this angle to the surface (degrees) a fast ball skips off the water")]
+        public float ricochetAngle = 7f;
+        public float ricochetMinSpeed = 60f;
+        public int maxRicochets = 3;
+
+        [Header("Look")]
+        public Material ballMaterial;
+        public Material trailMaterial;
+        public Material splashDropletMaterial;
+        public Material splashMistMaterial;
+        [Tooltip("A trail puff every this many metres of flight")]
+        public float trailSpacing = 3f;
+
+        struct Ball
+        {
+            public Vector3 pos, vel;
+            public float age, trailCarry;
+            public int ricochets;
+            public UnityEngine.Object owner;
+        }
+
+        /// <summary>A ball touched the water: who fired it, where, and whether it skipped on (true) or went in.</summary>
+        public static event Action<UnityEngine.Object, Vector3, bool> Impact;
+
+        readonly List<Ball> balls = new List<Ball>(256);
+        readonly List<Matrix4x4> matrices = new List<Matrix4x4>(256);
+        Mesh sphere;
+        RenderParams renderParams;
+        ParticleSystem trail, splashDrops, splashMist;
+        float dragK, pixelSize;
+
+        public int Count => balls.Count;
+
+        /// <summary>Air drag: a = k v², k = 0.5 ρ Cd A / m.</summary>
+        public float DragK => 0.5f * 1.225f * dragCoefficient * (Mathf.PI * diameter * diameter * 0.25f) / Mathf.Max(mass, 0.01f);
+
+        /// <summary>One step of a ball's flight (the same physics for real balls and the aiming prediction).</summary>
+        public static void Step(ref Vector3 pos, ref Vector3 vel, float dragK, float dt)
+        {
+            float speed = vel.magnitude;
+            vel += (Physics.gravity - vel * (dragK * speed)) * dt;
+            pos += vel * dt;
+        }
+
+        void OnEnable()
+        {
+            Instance = this;
+            var tmp = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            sphere = tmp.GetComponent<MeshFilter>().sharedMesh;
+            Destroy(tmp);
+            if (ballMaterial == null) ballMaterial = new Material(Shader.Find("Universal Render Pipeline/Lit")) { color = new Color(0.06f, 0.06f, 0.06f) };
+            ballMaterial.enableInstancing = true;
+            renderParams = new RenderParams(ballMaterial) { shadowCastingMode = ShadowCastingMode.Off, receiveShadows = true };
+
+            trail = CreateSystem("Ball Trail", 3000, -0.02f, trailMaterial, false, 0.6f);
+            splashDrops = CreateSystem("Ball Splash Drops", 6000, 1f, splashDropletMaterial, true, 1f);
+            splashMist = CreateSystem("Ball Splash Mist", 800, 0.12f, splashMistMaterial, false, 1f);
+        }
+
+        void OnDisable()
+        {
+            if (Instance == this) Instance = null;
+        }
+
+        /// <summary>A new ball at <paramref name="position"/> with world velocity <paramref name="velocity"/>.</summary>
+        public void Launch(Vector3 position, Vector3 velocity, UnityEngine.Object owner = null)
+        {
+            balls.Add(new Ball { pos = position, vel = velocity, owner = owner });
+        }
+
+        void Update()
+        {
+            if (balls.Count == 0) return;
+            using var _ = PerfTimer.Measure("Cannonballs");
+            float dt = Time.deltaTime;
+            // Air drag: a = k v^2, k = 0.5 rho Cd A / m
+            dragK = DragK;
+            var ocean = OceanFFT.Instance;
+            float r0 = diameter * 0.5f * visualScale;
+            var cam = Camera.main;
+            Vector3 camPos = cam != null ? cam.transform.position : Vector3.zero;
+            pixelSize = cam != null ? 2f * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) / Mathf.Max(1, Screen.height) : 0f;
+            matrices.Clear();
+
+            for (int i = balls.Count - 1; i >= 0; i--)
+            {
+                var b = balls[i];
+                Vector3 prev = b.pos;
+                Step(ref b.pos, ref b.vel, dragK, dt);
+                float speed;
+                b.age += dt;
+
+                float water = ocean != null ? ocean.GetWaterHeight(b.pos, 2) : 0f;
+                if (b.pos.y <= water)
+                {
+                    speed = b.vel.magnitude;
+                    float angle = Mathf.Asin(Mathf.Clamp(-b.vel.y / Mathf.Max(speed, 0.01f), -1f, 1f)) * Mathf.Rad2Deg;
+                    if (angle < ricochetAngle && speed > ricochetMinSpeed && b.ricochets < maxRicochets)
+                    {
+                        // Skips: loses a good part of its speed, bounces off at a shallow angle
+                        b.ricochets++;
+                        b.vel = new Vector3(b.vel.x * 0.7f, -b.vel.y * 0.45f, b.vel.z * 0.7f);
+                        b.pos.y = water + 0.01f;
+                        Splash(new Vector3(b.pos.x, water, b.pos.z), b.vel, 0.45f);
+                        Impact?.Invoke(b.owner, new Vector3(b.pos.x, water, b.pos.z), true);
+                    }
+                    else
+                    {
+                        Splash(new Vector3(b.pos.x, water, b.pos.z), b.vel, 1f);
+                        Impact?.Invoke(b.owner, new Vector3(b.pos.x, water, b.pos.z), false);
+                        balls.RemoveAt(i);
+                        continue;
+                    }
+                }
+                if (b.age > maxLifetime) { balls.RemoveAt(i); continue; }
+
+                EmitTrail(ref b, prev, Mathf.Max(1f, 4f * pixelSize * Vector3.Distance(camPos, b.pos) / 0.35f));
+                balls[i] = b;
+
+                speed = b.vel.magnitude;
+                float r = Mathf.Max(r0, 0.5f * minPixels * pixelSize * Vector3.Distance(camPos, b.pos));
+                float len = Mathf.Max(r * 2f, speed * streakTime);
+                Quaternion rot = speed > 0.01f ? Quaternion.LookRotation(b.vel / speed) : Quaternion.identity;
+                matrices.Add(Matrix4x4.TRS(b.pos, rot, new Vector3(r * 2f, r * 2f, len)));
+            }
+
+            if (matrices.Count > 0) Graphics.RenderMeshInstanced(renderParams, sphere, 0, matrices);
+            PerfTimer.SetValue("balls", balls.Count);
+        }
+
+        void EmitTrail(ref Ball b, Vector3 prev, float grow)
+        {
+            if (trail == null || trailSpacing <= 0f) return;
+            Vector3 seg = b.pos - prev;
+            float segLen = seg.magnitude;
+            float d = trailSpacing - b.trailCarry;
+            var ep = new ParticleSystem.EmitParams();
+            while (d <= segLen)
+            {
+                ep.position = prev + seg * (d / Mathf.Max(segLen, 1e-4f));
+                ep.velocity = Random.insideUnitSphere * 0.3f;
+                ep.startSize = Random.Range(0.25f, 0.45f) * grow;
+                ep.startLifetime = Random.Range(0.6f, 1.1f);
+                ep.startColor = new Color(0.85f, 0.85f, 0.85f, 0.32f);
+                trail.Emit(ep, 1);
+                d += trailSpacing;
+            }
+            b.trailCarry = segLen - (d - trailSpacing);
+        }
+
+        /// <summary>Water thrown up by a ball. power 1 = a ball plunging in, less for a skip.</summary>
+        void Splash(Vector3 at, Vector3 ballVel, float power)
+        {
+            Vector3 flat = new Vector3(ballVel.x, 0f, ballVel.z);
+            Vector3 fwd = flat.sqrMagnitude > 1e-4f ? flat.normalized : Vector3.forward;
+            var ep = new ParticleSystem.EmitParams();
+            if (splashDrops != null)
+            {
+                int n = Mathf.RoundToInt(140 * power);
+                for (int i = 0; i < n; i++)
+                {
+                    // A column: mostly up, leaning a little the way the ball went; a few drops thrown wide
+                    Vector2 c = Random.insideUnitCircle;
+                    bool wide = Random.value < 0.25f;
+                    float up = (wide ? Random.Range(3f, 7f) : Random.Range(7f, 15f)) * Mathf.Sqrt(power);
+                    Vector3 side = new Vector3(c.x, 0f, c.y) * (wide ? 4f : 1.6f);
+                    ep.position = at + new Vector3(c.x, 0f, c.y) * 0.4f;
+                    ep.velocity = Vector3.up * up + side + fwd * Random.Range(0f, 2.5f) * power;
+                    ep.startSize = Random.value < 0.8f ? Random.Range(0.1f, 0.22f) : Random.Range(0.25f, 0.5f);
+                    ep.startLifetime = Random.Range(1.2f, 2.6f);
+                    ep.startColor = Color.white;
+                    splashDrops.Emit(ep, 1);
+                }
+            }
+            if (splashMist != null)
+            {
+                int n = Mathf.RoundToInt(24 * power);
+                for (int i = 0; i < n; i++)
+                {
+                    Vector2 c = Random.insideUnitCircle;
+                    ep.position = at + new Vector3(c.x, Random.Range(0f, 5f) * power, c.y) * 0.8f;
+                    ep.velocity = Vector3.up * Random.Range(3f, 9f) * power + new Vector3(c.x, 0f, c.y) * 1.5f;
+                    ep.startSize = Random.Range(2.5f, 5f) * Mathf.Lerp(0.6f, 1f, power);
+                    ep.startLifetime = Random.Range(1.5f, 3f);
+                    ep.startColor = new Color(1f, 1f, 1f, 0.5f);
+                    splashMist.Emit(ep, 1);
+                }
+            }
+        }
+
+        ParticleSystem CreateSystem(string systemName, int maxParticles, float gravity, Material material, bool stretched, float alpha)
+        {
+            if (material == null) return null;
+            var go = new GameObject(systemName);
+            go.transform.SetParent(transform, false);
+            var ps = go.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var main = ps.main;
+            main.playOnAwake = false;
+            main.loop = false;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.maxParticles = maxParticles;
+            main.gravityModifier = gravity;
+            var emission = ps.emission;
+            emission.enabled = false;
+            var shape = ps.shape;
+            shape.enabled = false;
+
+            var sizeOverLife = ps.sizeOverLifetime;
+            sizeOverLife.enabled = true;
+            sizeOverLife.size = stretched
+                ? new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 1f, 1f, 0.5f))
+                : new ParticleSystem.MinMaxCurve(1f, AnimationCurve.EaseInOut(0f, 0.6f, 1f, 2.4f));
+            var colorOverLife = ps.colorOverLifetime;
+            colorOverLife.enabled = true;
+            var grad = new Gradient();
+            grad.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(alpha, 0.06f), new GradientAlphaKey(alpha * 0.6f, 0.5f), new GradientAlphaKey(0f, 1f) });
+            colorOverLife.color = grad;
+            var limit = ps.limitVelocityOverLifetime;
+            limit.enabled = true;
+            limit.drag = stretched ? 0.2f : 0.8f;
+
+            var renderer = go.GetComponent<ParticleSystemRenderer>();
+            if (stretched)
+            {
+                renderer.renderMode = ParticleSystemRenderMode.Stretch;
+                renderer.velocityScale = 0.06f;
+                renderer.lengthScale = 1.5f;
+                renderer.sortMode = ParticleSystemSortMode.None;
+            }
+            else
+            {
+                renderer.renderMode = ParticleSystemRenderMode.Billboard;
+                renderer.sortMode = ParticleSystemSortMode.Distance;
+            }
+            renderer.sharedMaterial = material;
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            renderer.SetActiveVertexStreams(new List<ParticleSystemVertexStream>
+            {
+                ParticleSystemVertexStream.Position,
+                ParticleSystemVertexStream.Color,
+                ParticleSystemVertexStream.UV,
+                ParticleSystemVertexStream.StableRandomX,
+            });
+            ps.Play();
+            return ps;
+        }
+    }
+}
