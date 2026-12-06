@@ -45,6 +45,8 @@ namespace SailingGame.Ship
         public Material canvasMaterial;
 
         [Header("Control")]
+        [Tooltip("W/S set and take in sail. Off for ships the player doesn't sail (AI, target dummy): use SetLevel")]
+        public bool playerControlled = true;
         [Tooltip("Sail level step, 0..1 (0.02 = 2%)")]
         public float step = 0.02f;
         [Tooltip("Seconds from no sail to full sail")]
@@ -156,7 +158,7 @@ namespace SailingGame.Ship
             for (int i = 0; i < flowSigns.Length; i++) flowSigns[i] = 1f;
             for (int i = 0; i < puff.Length; i++) puff[i] = 1f;
             block = new MaterialPropertyBlock();
-            int[] tris = BuildTriangles();
+            int[] tris = sailTris = BuildTriangles();
             meshes = new Mesh[sails.Length];
             renderers = new Renderer[sails.Length];
             for (int i = 0; i < sails.Length; i++)
@@ -193,7 +195,7 @@ namespace SailingGame.Ship
         void Update()
         {
             using var perf = SailingGame.Core.PerfTimer.Measure("Sails");
-            ReadInput();
+            if (playerControlled) ReadInput();
             float rate = Level > Deployed ? 1f / Mathf.Max(setTime, 0.1f) : 1f / Mathf.Max(furlTime, 0.1f);
             Deployed = Mathf.MoveTowards(Deployed, Level, rate * Time.deltaTime);
             UpdateWind(false);
@@ -420,6 +422,72 @@ namespace SailingGame.Ship
             float head = Vector3.Distance(s.p1, s.p2);
             PushShaderState(index, new Vector2(1f, 0.15f), head, luff, deployed);
             return BaseFrame(s, deployed, time, index, foreAftBelly * Mathf.Max(luff, head) * deployed, index * 3.1f);
+        }
+
+        /// <summary>Orders a sail level, 0..1 (for ships not sailed by the player).</summary>
+        public void SetLevel(float level) => Level = Mathf.Clamp01(level);
+
+        int[] sailTris;
+        readonly System.Collections.Generic.List<Vector3> hitVerts = new System.Collections.Generic.List<Vector3>(512);
+        readonly System.Collections.Generic.List<Vector2> hitUVs = new System.Collections.Generic.List<Vector2>(512);
+
+        /// <summary>
+        /// Does the segment a→b (world) go through a set sail? Tests the canvas as it was last drawn.
+        /// Returns the nearest hit: which sail, where, the canvas normal (toward a) and the canvas UV.
+        /// </summary>
+        public bool RaycastSails(Vector3 a, Vector3 b, int skipSail, out int sail, out Vector3 point, out Vector3 normal, out Vector2 uv)
+        {
+            sail = -1; point = normal = Vector3.zero; uv = Vector2.zero;
+            if (meshes == null || sailTris == null) return false;
+            float best = float.MaxValue;
+            for (int i = 0; i < meshes.Length; i++)
+            {
+                if (i == skipSail || renderers[i] == null || !renderers[i].enabled) continue;
+                var t = renderers[i].transform;
+                Vector3 la = t.InverseTransformPoint(a), lb = t.InverseTransformPoint(b);
+                Vector3 d = lb - la;
+                Bounds bounds = meshes[i].bounds;
+                bounds.Expand(0.3f);
+                if (!bounds.IntersectRay(new Ray(la, d), out float enter) || enter > d.magnitude) continue;
+                meshes[i].GetVertices(hitVerts);
+                bool uvs = false;
+                for (int k = 0; k < sailTris.Length; k += 3)
+                {
+                    Vector3 v0 = hitVerts[sailTris[k]], v1 = hitVerts[sailTris[k + 1]], v2 = hitVerts[sailTris[k + 2]];
+                    if (!SegmentTriangle(la, d, v0, v1, v2, out float tt, out float bu, out float bv) || tt >= best) continue;
+                    if (!uvs) { meshes[i].GetUVs(0, hitUVs); uvs = true; }
+                    best = tt;
+                    sail = i;
+                    Vector3 lp = la + d * tt;
+                    point = t.TransformPoint(lp);
+                    Vector3 n = Vector3.Cross(v1 - v0, v2 - v0).normalized;
+                    if (Vector3.Dot(n, d) > 0f) n = -n;
+                    normal = t.TransformDirection(n);
+                    uv = hitUVs.Count > sailTris[k + 2]
+                        ? hitUVs[sailTris[k]] * (1f - bu - bv) + hitUVs[sailTris[k + 1]] * bu + hitUVs[sailTris[k + 2]] * bv
+                        : Vector2.zero;
+                }
+            }
+            return sail >= 0;
+        }
+
+        /// <summary>Möller–Trumbore, both sides; t in 0..1 along the segment.</summary>
+        static bool SegmentTriangle(Vector3 o, Vector3 d, Vector3 v0, Vector3 v1, Vector3 v2, out float t, out float u, out float v)
+        {
+            t = u = v = 0f;
+            Vector3 e1 = v1 - v0, e2 = v2 - v0;
+            Vector3 p = Vector3.Cross(d, e2);
+            float det = Vector3.Dot(e1, p);
+            if (Mathf.Abs(det) < 1e-9f) return false;
+            float inv = 1f / det;
+            Vector3 s = o - v0;
+            u = Vector3.Dot(s, p) * inv;
+            if (u < 0f || u > 1f) return false;
+            Vector3 q = Vector3.Cross(s, e1);
+            v = Vector3.Dot(d, q) * inv;
+            if (v < 0f || u + v > 1f) return false;
+            t = Vector3.Dot(e2, q) * inv;
+            return t >= 0f && t <= 1f;
         }
 
         int[] BuildTriangles()

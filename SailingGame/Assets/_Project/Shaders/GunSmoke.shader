@@ -13,6 +13,7 @@ Shader "SailingGame/GunSmoke"
         _MapB ("6-way B (left, bottom, front)", 2D) = "black" {}
         _Grid ("Flipbook Grid", Float) = 8
         _Tint ("Smoke Tint", Color) = (1, 0.97, 0.92, 1)
+        _DustTint ("Wood Dust Tint (vertex colour G = 0)", Color) = (0.7, 0.62, 0.52, 1)
         _SunScale ("Sun Strength", Range(0, 3)) = 1.1
         _SkyScale ("Sky Strength", Range(0, 3)) = 1.0
         _Opacity ("Opacity", Range(0, 3)) = 1.2
@@ -56,6 +57,7 @@ Shader "SailingGame/GunSmoke"
                 float4 _MapA_ST;
                 float _Grid;
                 half4 _Tint;
+                half4 _DustTint;
                 half _SunScale;
                 half _SkyScale;
                 half _Opacity;
@@ -158,7 +160,9 @@ Shader "SailingGame/GunSmoke"
                           + SampleSH(float3(0, -1, 0)) * bottom * 0.25
                           + SampleSH(normalize(float3(toCam.x, 0.0, toCam.z) + 1e-4)) * sides * 0.55;
 
-                half3 color = _Tint.rgb * (sun.color * sunLight * _SunScale + sky * _SkyScale);
+                // Vertex colour G: 1 = powder smoke, 0 = dust and smoke from smashed wood (a hit)
+                half3 tint = lerp(_DustTint.rgb, _Tint.rgb, i.color.g);
+                half3 color = tint * (sun.color * sunLight * _SunScale + sky * _SkyScale);
                 // Fire still burning inside the young smoke near the muzzle (vertex colour R = how hot this puff starts):
                 // glows from its dense core, cools from yellow through orange to red, then it is just smoke
                 float heat = i.color.r * (1.0 - smoothstep(0.0, _GlowTime, age));

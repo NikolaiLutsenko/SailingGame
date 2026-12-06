@@ -12,6 +12,8 @@ namespace SailingGame.Combat
     /// All cannonballs in flight (one system for every ship): ballistics with gravity and air drag,
     /// the ball drawn in flight (instanced, stretched a little along its motion so it doesn't strobe) with a light trail,
     /// water: a flat hit skips (ricochet), a steep one throws up a splash column and the ball is gone.
+    /// Ships (ShipHitZones): a ball goes through the hull side and out the other side if it still has the speed,
+    /// through sails, through a yard if fast enough; a mast stops it. Every hit is reported by <see cref="HitShip"/>.
     /// </summary>
     public class CannonballSystem : MonoBehaviour
     {
@@ -38,6 +40,16 @@ namespace SailingGame.Combat
         public float ricochetMinSpeed = 60f;
         public int maxRicochets = 3;
 
+        [Header("Ships")]
+        [Tooltip("Speed a ball loses going through one hull side, m/s (v' = sqrt(v² − this²)); slower balls stick in the side")]
+        public float hullPenetrationSpeed = 95f;
+        [Tooltip("The same for a yard")]
+        public float yardPenetrationSpeed = 60f;
+        [Tooltip("Part of its speed a ball keeps after tearing through a sail")]
+        [Range(0.5f, 1f)] public float sailSpeedKept = 0.97f;
+        [Tooltip("Random turn of a ball coming out of the far side, degrees (it met beams, guns, the deck inside)")]
+        public float exitDeflection = 4f;
+
         [Header("Look")]
         public Material ballMaterial;
         public Material trailMaterial;
@@ -52,13 +64,48 @@ namespace SailingGame.Combat
             public float age, trailCarry;
             public int ricochets;
             public UnityEngine.Object owner;
+            public GameObject ownerShip;
+            // Inside a hull (went in through one side): which, and where it will come out (zone-root local)
+            public ShipHitZones insideShip;
+            public Collider insideHull;
+            public Vector3 exitLocal, exitNormalLocal;
+            // The sail it already tore through (a ball can't hit the same canvas twice)
+            public ShipHitZones sailShip;
+            public int sail;
+            // Water touches are reported (Impact) only when the ball is done, and not at all if it hit a ship:
+            // a ball that skipped off the water and then hit a ship is a hit, not a miss
+            public bool hitShip;
+            public int skips;
+            public Vector3 skip0, skip1, skip2;
         }
 
-        /// <summary>A ball touched the water: who fired it, where, and whether it skipped on (true) or went in.</summary>
+        /// <summary>A ball hit a ship.</summary>
+        public struct ShipHit
+        {
+            public UnityEngine.Object owner;
+            public ShipHitZones ship;
+            public HitPart part;
+            public int index;
+            public Vector3 point, normal, velocity;
+            /// <summary>Sails: where on the canvas (0..1).</summary>
+            public Vector2 uv;
+            /// <summary>Coming out of the far side of the hull (the normal points out of that side).</summary>
+            public bool exit;
+            /// <summary>The ball stopped here (stuck in the side, smashed against a mast).</summary>
+            public bool stopped;
+        }
+
+        public static event Action<ShipHit> HitShip;
+
+        /// <summary>
+        /// A ball that hit no ship touched the water: who fired it, where, and whether it skipped on (true) or went in.
+        /// Sent when the ball is done (its skips first), so a ball that ends up hitting a ship sends nothing.
+        /// </summary>
         public static event Action<UnityEngine.Object, Vector3, bool> Impact;
 
         readonly List<Ball> balls = new List<Ball>(256);
         readonly List<Matrix4x4> matrices = new List<Matrix4x4>(256);
+        readonly RaycastHit[] rayHits = new RaycastHit[16];
         Mesh sphere;
         RenderParams renderParams;
         ParticleSystem trail, splashDrops, splashMist;
@@ -100,7 +147,7 @@ namespace SailingGame.Combat
         /// <summary>A new ball at <paramref name="position"/> with world velocity <paramref name="velocity"/>.</summary>
         public void Launch(Vector3 position, Vector3 velocity, UnityEngine.Object owner = null)
         {
-            balls.Add(new Ball { pos = position, vel = velocity, owner = owner });
+            balls.Add(new Ball { pos = position, vel = velocity, owner = owner, ownerShip = (owner as Component)?.gameObject, sail = -1 });
         }
 
         void Update()
@@ -116,6 +163,8 @@ namespace SailingGame.Combat
             Vector3 camPos = cam != null ? cam.transform.position : Vector3.zero;
             pixelSize = cam != null ? 2f * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) / Mathf.Max(1, Screen.height) : 0f;
             matrices.Clear();
+            bool ships = ShipHitZones.All.Count > 0;
+            if (ships) ShipHitZones.SyncAll();
 
             for (int i = balls.Count - 1; i >= 0; i--)
             {
@@ -124,9 +173,10 @@ namespace SailingGame.Combat
                 Step(ref b.pos, ref b.vel, dragK, dt);
                 float speed;
                 b.age += dt;
+                if (ships && !TraceShips(ref b, prev, ocean)) { balls.RemoveAt(i); continue; }
 
                 float water = ocean != null ? ocean.GetWaterHeight(b.pos, 2) : 0f;
-                if (b.pos.y <= water)
+                if (b.insideHull == null && b.pos.y <= water)
                 {
                     speed = b.vel.magnitude;
                     float angle = Mathf.Asin(Mathf.Clamp(-b.vel.y / Mathf.Max(speed, 0.01f), -1f, 1f)) * Mathf.Rad2Deg;
@@ -137,17 +187,19 @@ namespace SailingGame.Combat
                         b.vel = new Vector3(b.vel.x * 0.7f, -b.vel.y * 0.45f, b.vel.z * 0.7f);
                         b.pos.y = water + 0.01f;
                         Splash(new Vector3(b.pos.x, water, b.pos.z), b.vel, 0.45f);
-                        Impact?.Invoke(b.owner, new Vector3(b.pos.x, water, b.pos.z), true);
+                        Vector3 at = new Vector3(b.pos.x, water, b.pos.z);
+                        if (b.skips == 0) b.skip0 = at; else if (b.skips == 1) b.skip1 = at; else b.skip2 = at;
+                        b.skips++;
                     }
                     else
                     {
                         Splash(new Vector3(b.pos.x, water, b.pos.z), b.vel, 1f);
-                        Impact?.Invoke(b.owner, new Vector3(b.pos.x, water, b.pos.z), false);
+                        ReportWater(b, new Vector3(b.pos.x, water, b.pos.z));
                         balls.RemoveAt(i);
                         continue;
                     }
                 }
-                if (b.age > maxLifetime) { balls.RemoveAt(i); continue; }
+                if (b.age > maxLifetime) { ReportWater(b, null); balls.RemoveAt(i); continue; }
 
                 EmitTrail(ref b, prev, Mathf.Max(1f, 4f * pixelSize * Vector3.Distance(camPos, b.pos) / 0.35f));
                 balls[i] = b;
@@ -161,6 +213,146 @@ namespace SailingGame.Combat
 
             if (matrices.Count > 0) Graphics.RenderMeshInstanced(renderParams, sphere, 0, matrices);
             PerfTimer.SetValue("balls", balls.Count);
+        }
+
+        void ReportWater(in Ball b, Vector3? plunge)
+        {
+            if (b.hitShip || Impact == null) return;
+            if (b.skips > 0) Impact(b.owner, b.skip0, true);
+            if (b.skips > 1) Impact(b.owner, b.skip1, true);
+            if (b.skips > 2) Impact(b.owner, b.skip2, true);
+            if (plunge.HasValue) Impact(b.owner, plunge.Value, false);
+        }
+
+        static Vector3 Penetrate(Vector3 vel, float loss)
+        {
+            float s = vel.magnitude;
+            if (s <= loss) return Vector3.zero;
+            return vel * (Mathf.Sqrt(s * s - loss * loss) / s);
+        }
+
+        void Raise(ref Ball b, ShipHitZones ship, HitPart part, int index, Vector3 point, Vector3 normal, Vector3 vel, bool exit, bool stopped, Vector2 uv = default)
+        {
+            b.hitShip = true;
+            HitShip?.Invoke(new ShipHit
+            {
+                owner = b.owner, ship = ship, part = part, index = index, point = point, normal = normal,
+                velocity = vel, uv = uv, exit = exit, stopped = stopped,
+            });
+        }
+
+        /// <summary>
+        /// Follows the ball's move from <paramref name="from"/> to b.pos through every ship part on the way.
+        /// Returns false when the ball has stopped (it is then removed).
+        /// </summary>
+        bool TraceShips(ref Ball b, Vector3 from, OceanFFT ocean)
+        {
+            Vector3 a = from, end = b.pos;
+            for (int guard = 0; guard < 8; guard++)
+            {
+                Vector3 seg = end - a;
+                float len = seg.magnitude;
+                if (len < 1e-5f) break;
+                Vector3 dir = seg / len;
+
+                // The nearest thing on the way: 0 = a collider (hull, mast, yard), 1 = a sail, 2 = out of the hull
+                int kind = -1;
+                float best = len;
+                RaycastHit hit = default;
+                ShipHitZones ship = null;
+                HitPart part = HitPart.Hull;
+                int index = 0;
+                Vector3 sailPoint = default, sailNormal = default;
+                Vector2 sailUV = default;
+
+                int n = Physics.RaycastNonAlloc(a, dir, rayHits, len, ~0, QueryTriggerInteraction.Ignore);
+                for (int k = 0; k < n; k++)
+                {
+                    var h = rayHits[k];
+                    if (h.collider == b.insideHull || h.distance >= best) continue;
+                    if (!ShipHitZones.Lookup(h.collider, out var z, out var p, out int idx) || z.gameObject == b.ownerShip) continue;
+                    kind = 0; best = h.distance; hit = h; ship = z; part = p; index = idx;
+                }
+                foreach (var z in ShipHitZones.All)
+                {
+                    if (z.gameObject == b.ownerShip || z.Sails == null) continue;
+                    if (!z.Sails.RaycastSails(a, a + dir * best, z == b.sailShip ? b.sail : -1, out int si, out var sp, out var sn, out var suv)) continue;
+                    float d = Vector3.Dot(sp - a, dir);
+                    if (d >= best) continue;
+                    kind = 1; best = d; ship = z; part = HitPart.Sail; index = si; sailPoint = sp; sailNormal = sn; sailUV = suv;
+                }
+                if (b.insideHull != null)
+                {
+                    Vector3 exitW = b.insideShip.ZoneRoot.TransformPoint(b.exitLocal);
+                    float d = Vector3.Dot(exitW - a, dir);
+                    if (d < best) { kind = 2; best = Mathf.Max(d, 0f); }
+                }
+                if (kind < 0) break;
+
+                float before = b.vel.magnitude;
+                Vector3 point = a + dir * best;
+                switch (kind)
+                {
+                    case 0 when part == HitPart.Hull:
+                    {
+                        point = hit.point;
+                        // Where it would come out: look back from beyond the hull toward the entry
+                        bool through = hit.collider.Raycast(new Ray(point + dir * 40f, -dir), out var back, 40f) &&
+                                       back.distance < 40f - 0.05f;
+                        Vector3 vin = b.vel;
+                        b.vel = Penetrate(b.vel, hullPenetrationSpeed);
+                        bool stuck = b.vel == Vector3.zero || !through;
+                        Raise(ref b, ship, part, index, point, hit.normal, vin, false, stuck);
+                        if (stuck) return false;
+                        b.insideShip = ship;
+                        b.insideHull = hit.collider;
+                        b.exitLocal = ship.ZoneRoot.InverseTransformPoint(back.point);
+                        b.exitNormalLocal = ship.ZoneRoot.InverseTransformDirection(back.normal);
+                        break;
+                    }
+                    case 0 when part == HitPart.Mast:
+                        point = hit.point;
+                        Raise(ref b, ship, part, index, point, hit.normal, b.vel, false, true);
+                        return false;
+                    case 0:
+                    {
+                        point = hit.point;
+                        Vector3 vin = b.vel;
+                        b.vel = Penetrate(b.vel, yardPenetrationSpeed);
+                        Raise(ref b, ship, part, index, point, hit.normal, vin, false, b.vel == Vector3.zero);
+                        if (b.vel == Vector3.zero) return false;
+                        break;
+                    }
+                    case 1:
+                        point = sailPoint;
+                        Raise(ref b, ship, HitPart.Sail, index, point, sailNormal, b.vel, false, false, sailUV);
+                        b.vel *= sailSpeedKept;
+                        b.sailShip = ship;
+                        b.sail = index;
+                        break;
+                    default:
+                    {
+                        // Out through the far side, unless it lost its speed inside or that side is under water
+                        var s = b.insideShip;
+                        Vector3 normal = s.ZoneRoot.TransformDirection(b.exitNormalLocal);
+                        float water = ocean != null ? ocean.GetWaterHeight(point, 2) : 0f;
+                        b.insideShip = null;
+                        b.insideHull = null;
+                        Vector3 vin = b.vel;
+                        b.vel = point.y < water ? Vector3.zero : Penetrate(b.vel, hullPenetrationSpeed);
+                        if (b.vel == Vector3.zero) return false;   // stays inside the ship
+                        b.vel = Quaternion.AngleAxis(Random.Range(-exitDeflection, exitDeflection), Random.onUnitSphere) * b.vel;
+                        Raise(ref b, s, HitPart.Hull, 0, point, normal, vin, true, false);
+                        break;
+                    }
+                }
+                // The rest of this frame's move, at the new speed and heading
+                float rest = (len - best) * (b.vel.magnitude / Mathf.Max(before, 1e-3f));
+                a = point + b.vel.normalized * 0.02f;
+                end = a + b.vel.normalized * rest;
+                b.pos = end;
+            }
+            return true;
         }
 
         void EmitTrail(ref Ball b, Vector3 prev, float grow)

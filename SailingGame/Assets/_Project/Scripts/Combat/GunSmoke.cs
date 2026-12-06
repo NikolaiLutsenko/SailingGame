@@ -60,7 +60,7 @@ namespace SailingGame.Combat
 
         ParticleSystem smoke, flash, flame, sparks;
 
-        struct Puff { public float shotTime, time, size, lifetime, heat; public Vector3 position, velocity, shipVelocity; }
+        struct Puff { public float shotTime, time, size, lifetime, heat, powder; public Vector3 position, velocity, shipVelocity; }
         readonly List<Puff> pendingPuffs = new List<Puff>(256);
         ParticleSystem.VelocityOverLifetimeModule smokeWind;
 
@@ -174,6 +174,33 @@ namespace SailingGame.Combat
             color.color = g;
         }
 
+        /// <summary>
+        /// Dust and smoke thrown out where a ball smashed into wood or canvas: <paramref name="count"/> puffs
+        /// around <paramref name="at"/>, blown out along <paramref name="dir"/>; <paramref name="powder"/> 0 = brown wood dust, 1 = white.
+        /// <paramref name="carrier"/> is the velocity of the ship that was hit (the dust starts moving with it).
+        /// </summary>
+        public void Dust(Vector3 at, Vector3 dir, Vector3 carrier, float size, int count, float powder = 0f)
+        {
+            float now = Time.time;
+            for (int i = 0; i < count; i++)
+            {
+                float t = (i + Random.value) / Mathf.Max(count, 1);
+                Vector3 axis = (dir + Random.insideUnitSphere * 0.6f).normalized;
+                pendingPuffs.Add(new Puff
+                {
+                    shotTime = now,
+                    time = now + t * 0.06f,
+                    position = at + axis * Mathf.Lerp(0.2f, 1.6f, t) * size,
+                    shipVelocity = carrier,
+                    velocity = axis * Mathf.Lerp(6f, 2f, t) + Vector3.up * 0.5f,
+                    size = size * Random.Range(0.7f, 1.3f) / Mathf.Max(puffFill, 0.05f),
+                    lifetime = Random.Range(lifetime.x, lifetime.y) * 0.8f,
+                    heat = 0f,
+                    powder = powder,
+                });
+            }
+        }
+
         /// <summary>A gun fired: muzzle position, bore direction, the ship's velocity at the muzzle, muzzle radius.</summary>
         public void Shot(Vector3 muzzle, Vector3 dir, Vector3 shipVelocity, float muzzleRadius)
         {
@@ -205,6 +232,7 @@ namespace SailingGame.Combat
                         size = width / Mathf.Max(puffFill, 0.05f),
                         lifetime = jetTime + Random.Range(lifetime.x, lifetime.y),
                         heat = Mathf.Clamp01(1f - t * 1.7f),   // the first part of the jet is still burning
+                        powder = 1f,
                     });
                 }
             }
@@ -284,7 +312,7 @@ namespace SailingGame.Combat
                     ep.velocity = p.velocity + p.shipVelocity * 0.3f;
                     ep.startSize = p.size;
                     ep.startLifetime = p.lifetime;
-                    ep.startColor = new Color(p.heat, 1f, 1f, 1f);   // R = heat for the shader's fire glow
+                    ep.startColor = new Color(p.heat, p.powder, 1f, 1f);   // R = heat for the shader's fire glow, G = powder smoke (0 = wood dust)
                     smoke.Emit(ep, 1);
                     pendingPuffs.RemoveAt(i);
                 }

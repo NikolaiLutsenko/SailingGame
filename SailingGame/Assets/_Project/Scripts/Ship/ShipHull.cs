@@ -30,6 +30,8 @@ namespace SailingGame.Ship
         public float bowSign = 1f;
 
         [Header("Ocean mask")]
+        [Tooltip("This hull drives the ocean's wave shelter (one ship for now, the player's). The hull mask works for every ship")]
+        public bool oceanGlobals = true;
         [Tooltip("Hide the ocean surface inside the hull")]
         public bool maskOcean = true;
         [Tooltip("Mask extent along Z (whole hull, including parts above the waterline)")]
@@ -56,14 +58,21 @@ namespace SailingGame.Ship
         public float Length => zMax - zMin;
         public float Draft => waterlineY - keelY;
 
-        static readonly int MatrixId = Shader.PropertyToID("_OceanHullWorldToLocal");
-        static readonly int ParamsId = Shader.PropertyToID("_OceanHullParams");
-        static readonly int Params2Id = Shader.PropertyToID("_OceanHullParams2");
-        static readonly int WidthsId = Shader.PropertyToID("_OceanHullWidths64");
+        /// <summary>Most ships the ocean can hide water inside at once (OCEAN_MAX_HULLS in OceanCommon.hlsl).</summary>
+        public const int MaxMaskedHulls = 4;
+        static readonly int MatrixId = Shader.PropertyToID("_OceanHullsWorldToLocal");
+        static readonly int ParamsId = Shader.PropertyToID("_OceanHullsParams");
+        static readonly int Params2Id = Shader.PropertyToID("_OceanHullsParams2");
+        static readonly int WidthsId = Shader.PropertyToID("_OceanHullsWidths");
+        static readonly int CountId = Shader.PropertyToID("_OceanHullCount");
         static readonly int ShipCenterId = Shader.PropertyToID("_OceanShipCenter");
         static readonly int ShipAxisId = Shader.PropertyToID("_OceanShipAxis");
         static readonly int ShipSizeId = Shader.PropertyToID("_OceanShipSize");
-        static readonly float[] widthBuffer = new float[Slices * Levels];
+        static readonly float[] widthBuffer = new float[MaxMaskedHulls * Slices * Levels];
+        static readonly Matrix4x4[] matrixBuffer = new Matrix4x4[MaxMaskedHulls];
+        static readonly Vector4[] paramsBuffer = new Vector4[MaxMaskedHulls], params2Buffer = new Vector4[MaxMaskedHulls];
+        static readonly System.Collections.Generic.List<ShipHull> active = new System.Collections.Generic.List<ShipHull>();
+        static int pushedFrame = -1;
 
         /// <summary>
         /// CPU copy of OceanShelter() in OceanCommon.hlsl: 1 = open water, lower = short waves damped by this hull.
@@ -101,23 +110,53 @@ namespace SailingGame.Ship
             return Mathf.Lerp(halfWidths[i], halfWidths[i + 1], t - i);
         }
 
-        void OnEnable() => Push();
+        void OnEnable()
+        {
+            if (!active.Contains(this)) active.Add(this);
+            pushedFrame = -1;
+            Push();
+        }
+
         void LateUpdate() => Push();
 
         void OnDisable()
         {
-            Shader.SetGlobalVector(Params2Id, Vector4.zero);
+            active.Remove(this);
+            pushedFrame = -1;
+            PushMasks();
+            if (!oceanGlobals) return;
             Shader.SetGlobalVector(ShipCenterId, Vector4.zero);
+        }
+
+        /// <summary>Every enabled hull's water mask, sent once per frame (whichever hull updates first).</summary>
+        static void PushMasks()
+        {
+            if (pushedFrame == Time.frameCount && Application.isPlaying) return;
+            pushedFrame = Time.frameCount;
+            int n = 0;
+            foreach (var h in active)
+            {
+                if (n >= MaxMaskedHulls) break;
+                if (h == null || !h.maskOcean || h.maskHalfWidths == null || h.maskHalfWidths.Length != Slices * Levels) continue;
+                for (int i = 0; i < Slices * Levels; i++)
+                    widthBuffer[n * Slices * Levels + i] = Mathf.Max(0f, h.maskHalfWidths[i] - h.maskInset);
+                matrixBuffer[n] = h.transform.worldToLocalMatrix;
+                paramsBuffer[n] = new Vector4(h.maskZMin, h.maskZMax, h.keelY - 1f, h.maskTopY);
+                params2Buffer[n] = new Vector4(1f, h.centerX, h.waterlineY, h.deckY);
+                n++;
+            }
+            for (int k = n; k < MaxMaskedHulls; k++) params2Buffer[k] = Vector4.zero;
+            Shader.SetGlobalMatrixArray(MatrixId, matrixBuffer);
+            Shader.SetGlobalVectorArray(ParamsId, paramsBuffer);
+            Shader.SetGlobalVectorArray(Params2Id, params2Buffer);
+            Shader.SetGlobalFloatArray(WidthsId, widthBuffer);
+            Shader.SetGlobalFloat(CountId, n);
         }
 
         void Push()
         {
-            if (maskHalfWidths == null || maskHalfWidths.Length != Slices * Levels) return;
-            for (int i = 0; i < widthBuffer.Length; i++) widthBuffer[i] = Mathf.Max(0f, maskHalfWidths[i] - maskInset);
-            Shader.SetGlobalMatrix(MatrixId, transform.worldToLocalMatrix);
-            Shader.SetGlobalVector(ParamsId, new Vector4(maskZMin, maskZMax, keelY - 1f, maskTopY));
-            Shader.SetGlobalVector(Params2Id, new Vector4(maskOcean && enabled ? 1f : 0f, centerX, waterlineY, deckY));
-            Shader.SetGlobalFloatArray(WidthsId, widthBuffer);
+            PushMasks();
+            if (!oceanGlobals) return;
 
             float beam = 0f;
             if (halfWidths != null) foreach (float w in halfWidths) beam = Mathf.Max(beam, w * 2f);

@@ -38,6 +38,10 @@ namespace SailingGame.EditorTools
         const string GunSmokeMaterialPath = "Assets/_Project/Materials/GunSmoke.mat";
         const string MuzzleFlashMaterialPath = "Assets/_Project/Materials/MuzzleFlash.mat";
         const string AimOverlayMaterialPath = "Assets/_Project/Materials/AimOverlay.mat";
+        const string SplinterMaterialPath = "Assets/_Project/Materials/Splinters.mat";
+        const string ShotHoleMaterialPath = "Assets/_Project/Materials/ShotHole.mat";
+        // Target dummy: the same frigate at anchor, this far off the player's starboard side, broadside on
+        const float DummyDistance = 150f;
         // Baked by Tools/Blender/bake_gun_smoke.py
         const string GunSmokeMapAPath = "Assets/_Project/Art/VFX/GunSmoke_6way_A.png";
         const string GunSmokeMapBPath = "Assets/_Project/Art/VFX/GunSmoke_6way_B.png";
@@ -192,6 +196,7 @@ namespace SailingGame.EditorTools
                 propulsion.polar = propulsionPolar = LoadOrCreateSailPolar();
                 propulsion.minSteerSpeed = 3f; // stopped head to wind the ship still turns, slowly (~3°/s)
                 wake.gravityScale = propulsionPolar.gameSpeedMultiplier * propulsionPolar.gameSpeedMultiplier;
+                ShipHitZonesBuilder.Build(ship, hull);   // before the rig is cut out of the model
                 SailRigBuilder.Build(ship, hull, FrigateRudder);
                 // Player aiming (mouse on the water); the rig builder has added the guns
                 AssetDatabase.DeleteAsset(AimOverlayMaterialPath);
@@ -223,6 +228,7 @@ namespace SailingGame.EditorTools
                     shipBounds = renderers[0].bounds;
                     foreach (var r in renderers) shipBounds.Encapsulate(r.bounds);
                 }
+                CreateTargetDummy(ship, bowDir);
             }
             else
             {
@@ -281,6 +287,19 @@ namespace SailingGame.EditorTools
             var gunSmoke = combatGo.AddComponent<GunSmoke>();
             gunSmoke.smokeMaterial = smokeMat;
             gunSmoke.flashMaterial = flashMat;
+            // Hits on ships: splinters, dust, shot holes
+            AssetDatabase.DeleteAsset(SplinterMaterialPath);
+            var splinterMat = new Material(Shader.Find("Universal Render Pipeline/Particles/Lit"));
+            splinterMat.SetColor("_BaseColor", Color.white);   // each splinter brings its own wood colour
+            splinterMat.SetFloat("_Smoothness", 0.15f);
+            splinterMat.enableInstancing = true;
+            AssetDatabase.CreateAsset(splinterMat, SplinterMaterialPath);
+            AssetDatabase.DeleteAsset(ShotHoleMaterialPath);
+            var holeMat = new Material(Shader.Find("SailingGame/ShotHole")) { enableInstancing = true };
+            AssetDatabase.CreateAsset(holeMat, ShotHoleMaterialPath);
+            var hitFx = combatGo.AddComponent<HitEffects>();
+            hitFx.splinterMaterial = splinterMat;
+            hitFx.holeMaterial = holeMat;
             combatGo.SetActive(true);
 
             // --- TEMPORARY landmark buoys, to see that the ship moves
@@ -319,6 +338,33 @@ namespace SailingGame.EditorTools
             Selection.activeGameObject = ocean;
             Debug.Log($"Graphics test scene created: {ScenePath}. Sun elevation {sky.sunElevation:F1}°, " +
                       $"sun color {sky.sunColor}, horizon {sky.horizonColor}");
+        }
+
+        // ------------------------------------------------------------------ target dummy
+
+        /// <summary>
+        /// A copy of the finished player ship, made into a target: at anchor off the starboard side, sails furled,
+        /// no player input, no aiming. It keeps its own buoyancy, rig, guns and hit zones. The wake, the trail and
+        /// the ocean hull mask stay with the player's ship (they are one-ship shader globals for now).
+        /// </summary>
+        static void CreateTargetDummy(GameObject player, Vector3 bowDir)
+        {
+            var dummy = Object.Instantiate(player);
+            dummy.name = "TargetFrigate";
+            Vector3 starboard = Vector3.Cross(Vector3.up, bowDir).normalized;
+            dummy.transform.SetPositionAndRotation(player.transform.position + starboard * DummyDistance, player.transform.rotation);
+            Object.DestroyImmediate(dummy.GetComponent<ShipAiming>());
+            Object.DestroyImmediate(dummy.GetComponent<ShipTestPropulsion>());
+            Object.DestroyImmediate(dummy.GetComponent<ShipTrail>());
+            Object.DestroyImmediate(dummy.GetComponent<ShipWake>());
+            dummy.GetComponent<ShipHull>().oceanGlobals = false;
+            var sails = dummy.GetComponent<ShipSails>();
+            if (sails != null)
+            {
+                sails.playerControlled = false;
+                sails.startLevel = 0f;
+            }
+            dummy.AddComponent<ShipAnchor>();
         }
 
         // ------------------------------------------------------------------ hull measurement

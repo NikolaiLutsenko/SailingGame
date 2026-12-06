@@ -152,18 +152,20 @@ float3 OceanNormal(float2 xz, out float4 turbulence)
     return normalize(float3(-slope.x, 1.0, -slope.y));
 }
 
-// Hull mask (set by ShipHull.cs): hides the water surface inside the ship
-float4x4 _OceanHullWorldToLocal;
-float4 _OceanHullParams;   // zMin, zMax, bottomY, topY (ship local space)
-float4 _OceanHullParams2;  // x = enabled, y = centerX, z = waterlineY, w = deckY
-float _OceanHullWidths64[64]; // [slice * 4 + level], levels: keel, half draft, waterline, deck
+// Hull masks (set by ShipHull.cs): hide the water surface inside every ship (up to OCEAN_MAX_HULLS)
+#define OCEAN_MAX_HULLS 4
+float4x4 _OceanHullsWorldToLocal[OCEAN_MAX_HULLS];
+float4 _OceanHullsParams[OCEAN_MAX_HULLS];   // zMin, zMax, bottomY, topY (ship local space)
+float4 _OceanHullsParams2[OCEAN_MAX_HULLS];  // x = enabled, y = centerX, z = waterlineY, w = deckY
+float _OceanHullsWidths[OCEAN_MAX_HULLS * 64]; // per hull 64: [slice * 4 + level], levels: keel, half draft, waterline, deck
+float _OceanHullCount;
 
 // Hull footprint at deck level, conservative: the narrower of the waterline and deck widths,
 // so parts sticking out above the waterline (head rails, channels, galleries) are not included.
-float OceanHullWidthAtSlice(int s)
+float OceanHullWidthAtSlice(int h, int s)
 {
-    float w2 = _OceanHullWidths64[s * 4 + 2];
-    float w3 = _OceanHullWidths64[s * 4 + 3];
+    float w2 = _OceanHullsWidths[h * 64 + s * 4 + 2];
+    float w3 = _OceanHullsWidths[h * 64 + s * 4 + 3];
     return min(w2, w3);
 }
 
@@ -171,19 +173,27 @@ float OceanHullWidthAtSlice(int s)
 // Between the waterline and the deck the gun ports are open holes, so water inside must be hidden there too;
 // that band uses an extra inset so the mask never pokes out of the hull side (no "hole" in the sea).
 #define OCEAN_GUNDECK_INSET 0.3
-bool OceanInsideHull(float3 positionWS)
+bool OceanInsideOneHull(int h, float3 positionWS)
 {
-    if (_OceanHullParams2.x < 0.5) return false;
-    float3 p = mul(_OceanHullWorldToLocal, float4(positionWS, 1.0)).xyz;
-    float t = (p.z - _OceanHullParams.x) / max(_OceanHullParams.y - _OceanHullParams.x, 0.01);
-    float waterlineY = _OceanHullParams2.z;
-    float deckY = _OceanHullParams2.w;
-    if (t < 0.0 || t > 1.0 || p.y < waterlineY || p.y > _OceanHullParams.w) return false;
+    if (_OceanHullsParams2[h].x < 0.5) return false;
+    float4 prm = _OceanHullsParams[h];
+    float4 prm2 = _OceanHullsParams2[h];
+    float3 p = mul(_OceanHullsWorldToLocal[h], float4(positionWS, 1.0)).xyz;
+    float t = (p.z - prm.x) / max(prm.y - prm.x, 0.01);
+    if (t < 0.0 || t > 1.0 || p.y < prm2.z || p.y > prm.w) return false;
     float f = t * 15.0;
     int i = min((int)f, 14);
-    float halfWidth = min(OceanHullWidthAtSlice(i), OceanHullWidthAtSlice(i + 1)); // no overshoot at the bow/stern
-    if (p.y < deckY - 0.2) halfWidth -= OCEAN_GUNDECK_INSET;
-    return abs(p.x - _OceanHullParams2.y) < halfWidth;
+    float halfWidth = min(OceanHullWidthAtSlice(h, i), OceanHullWidthAtSlice(h, i + 1)); // no overshoot at the bow/stern
+    if (p.y < prm2.w - 0.2) halfWidth -= OCEAN_GUNDECK_INSET;
+    return abs(p.x - prm2.y) < halfWidth;
+}
+
+bool OceanInsideHull(float3 positionWS)
+{
+    int n = min((int)_OceanHullCount, OCEAN_MAX_HULLS);
+    for (int h = 0; h < n; h++)
+        if (OceanInsideOneHull(h, positionWS)) return true;
+    return false;
 }
 
 float OceanHash21(float2 p)
