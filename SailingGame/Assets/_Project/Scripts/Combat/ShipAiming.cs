@@ -28,7 +28,7 @@ namespace SailingGame.Combat
         [Range(0f, 1f)] public float fillAlpha = 0.14f;
         [Range(0f, 1f)] public float outlineAlpha = 0.55f;
         [Range(0f, 1f)] public float aimLineAlpha = 0.9f;
-        [Range(0f, 1f)] public float arcAlpha = 0.6f;
+        [Range(0f, 1f)] public float arcAlpha = 0.3f;
         [Tooltip("How much fainter everything is while the side reloads")]
         [Range(0f, 1f)] public float reloadingFade = 0.45f;
         public float outlinePixels = 1.5f;
@@ -38,6 +38,13 @@ namespace SailingGame.Combat
         public Vector2 arcDash = new Vector2(6f, 4f);
         [Tooltip("Drawn this high above the water, m")]
         public float heightAboveWater = 0.25f;
+        [Tooltip("Each gun's mark is never drawn smaller than this, pixels (radius)")]
+        public float markMinPixels = 6f;
+        [Tooltip("Locked on an enemy: faint fans on the water showing how far each kind of shot reaches from each side")]
+        public bool showRangeFans = true;
+        [Range(0f, 1f)] public float fanAlpha = 0.5f;
+        [Range(0f, 1f)] public float fanFillAlpha = 0.09f;
+        public Color[] fanColors = { new Color(1f, 0.85f, 0.45f, 1f), new Color(0.6f, 0.85f, 1f, 1f), new Color(1f, 0.55f, 0.45f, 1f) };
 
         [Header("Hits")]
         [Tooltip("A ring on the water where each of this ship's balls hits, for this many seconds")]
@@ -67,6 +74,9 @@ namespace SailingGame.Combat
         // The last solution of the flights (reused while nothing moves)
         Vector3 zoneOrigin, zoneAcross, zoneDepth, solvedAim, solvedShipPos;
         Vector2 zoneMin, zoneMax;
+        readonly List<Vector3> gunMarks = new List<Vector3>(32);   // per live gun of the aimed side: (across, depth, spread radius)
+        float[] fanRange = new float[0];   // per kind of shot: its reach from this ship (refreshed now and then)
+        float fanRangeTime = float.NegativeInfinity, fanShow;
         bool zoneFlat;
         float zoneY;
         readonly Vector2[] corners = new Vector2[4];
@@ -83,6 +93,7 @@ namespace SailingGame.Combat
         float aimElevation, aimYaw;
         GUIStyle labelStyle;
         Camera cam;
+        SailingGame.CameraControl.OrbitCamera orbit;
         float pixelSize;   // world size of one pixel at 1 m from the camera
 
         void OnEnable()
@@ -127,12 +138,17 @@ namespace SailingGame.Combat
             var ocean = OceanFFT.Instance;
 
             verts.Clear(); colors.Clear(); tris.Clear();
+            if (orbit == null && cam != null) orbit = cam.GetComponent<SailingGame.CameraControl.OrbitCamera>();
             Aim(ocean);
             AddHitMarks(ocean);
+            // The side facing the enemy: over the waves (crests must not cut it up)
+            AddRangeFans(ocean != null ? ocean.SeaLevel : 0f, true);
             Draw(zoneMesh, zoneMaterial);
 
             // The arc goes into the depth-tested mesh (hidden behind the hull and sails)
             verts.Clear(); colors.Clear(); tris.Clear();
+            // The other side: depth-tested, so it never draws over the own hull
+            AddRangeFans(ocean != null ? ocean.SeaLevel : 0f, false);
             if (HasAim) AddArc();
             Draw(arcMesh, overlayMaterial);
         }
@@ -145,7 +161,10 @@ namespace SailingGame.Combat
             // While the right button orbits the camera the aim stays where it was.
             // Over another ship the aim is the point on her (side, mast) under the cursor, not the water behind her
             float sea = ocean != null ? ocean.SeaLevel : 0f;
-            if (!mouse.rightButton.isPressed)
+            // Only while the right button actually orbits the camera does the aim hold still
+            if (orbit == null && cam != null) orbit = cam.GetComponent<SailingGame.CameraControl.OrbitCamera>();
+            bool orbiting = orbit != null ? orbit.IsOrbiting : mouse.rightButton.isPressed;
+            if (!orbiting)
             {
                 Ray ray = cam.ScreenPointToRay(mouse.position.ReadValue());
                 aimTarget = null;
@@ -162,6 +181,23 @@ namespace SailingGame.Combat
                         nearest = rayHits[i].distance;
                         aimPoint = rayHits[i].point;
                         aimTarget = ship.transform;
+                    }
+                    // Not on her hull or a spar (the sails, the rigging, the gaps between the masts have no collider):
+                    // anywhere over a ship, from the waterline to the mast tops, the point is in her centre plane —
+                    // at her true distance, at the height under the cursor (chain shot at the sails)
+                    if (aimTarget == null)
+                    {
+                        float bestT = float.MaxValue;
+                        foreach (var z in ShipHitZones.All)
+                        {
+                            if (z.gameObject == gameObject || !z.gameObject.activeInHierarchy) continue;
+                            if (RigPoint(z, ray, out Vector3 p, out float t) && t < bestT)
+                            {
+                                bestT = t;
+                                aimPoint = p;
+                                aimTarget = z.transform;
+                            }
+                        }
                     }
                 }
                 if (aimTarget == null)
@@ -224,8 +260,46 @@ namespace SailingGame.Combat
             float fade = reload > 0f ? reloadingFade : 1f;
             zoneFlat = !onShip;
             zoneY = sea + heightAboveWater;
-            DrawZone(zoneMin.x, zoneMax.x, zoneMin.y, zoneMax.y, baseColor, fade);
+            DrawMarks(baseColor, fade);
             if (fireWithLeftMouse && mouse.leftButton.wasPressedThisFrame) cannons.Fire(side);
+        }
+
+        /// <summary>
+        /// Does the ray pass through a ship's whole outline (hull and rig: beam × length × waterline..mast tops)?
+        /// Then the point where it crosses her centre plane (or the middle of its way through, looking along her).
+        /// </summary>
+        static bool RigPoint(ShipHitZones ship, Ray ray, out Vector3 point, out float distance)
+        {
+            point = Vector3.zero;
+            distance = 0f;
+            var hull = ship.Hull;
+            if (hull == null) return false;
+            float w = 0f;
+            foreach (float hw in hull.halfWidths) w = Mathf.Max(w, hw);
+            float top = hull.deckY + 6f;
+            foreach (var m in ship.Masts) top = Mathf.Max(top, m.top);
+            Vector3 min = new Vector3(hull.centerX - w - 0.5f, hull.waterlineY - 0.5f, hull.zMin);
+            Vector3 max = new Vector3(hull.centerX + w + 0.5f, top, hull.zMax);
+            Transform t = ship.transform;
+            Vector3 o = t.InverseTransformPoint(ray.origin), d = t.InverseTransformDirection(ray.direction);
+            float tIn = 0f, tOut = float.MaxValue;
+            for (int k = 0; k < 3; k++)
+            {
+                if (Mathf.Abs(d[k]) < 1e-6f)
+                {
+                    if (o[k] < min[k] || o[k] > max[k]) return false;
+                    continue;
+                }
+                float a = (min[k] - o[k]) / d[k], b = (max[k] - o[k]) / d[k];
+                if (a > b) (a, b) = (b, a);
+                tIn = Mathf.Max(tIn, a);
+                tOut = Mathf.Min(tOut, b);
+                if (tIn > tOut) return false;
+            }
+            float tc = Mathf.Abs(d.x) > 1e-3f ? (hull.centerX - o.x) / d.x : -1f;
+            distance = tc >= tIn && tc <= tOut ? tc : 0.5f * (tIn + tOut);
+            point = t.TransformPoint(o + d * distance);
+            return true;
         }
 
         /// <summary>Works out the flights: the middle gun's (range, time, arc) and where every gun's ball lands (the zone).</summary>
@@ -267,6 +341,9 @@ namespace SailingGame.Combat
             Vector3 u = onShip ? Vector3.up : cannons.FireLine(reference, aimYaw);       // depth along the shot / up the side
             Vector3 o = onShip ? hit - cannons.FireLine(reference, aimYaw) * 0.3f : new Vector3(hit.x, sea, hit.z);
             float vMin = float.MaxValue, vMax = float.MinValue, uMin = float.MaxValue, uMax = float.MinValue;
+            // Each ball's mark: as wide as its spread across (grapeshot: where the pellets go)
+            float spread = range * Mathf.Tan((ammo.dispersion.x + ammo.pelletSpread) * Mathf.Deg2Rad);
+            gunMarks.Clear();
             foreach (int gi in sideGuns)
             {
                 var c = cannons.cannons[gi];
@@ -275,6 +352,7 @@ namespace SailingGame.Combat
                 float stop = onShip ? Vector3.Dot(aimPoint - c.MuzzlePosition, cannons.FireLine(c, y)) : float.PositiveInfinity;
                 cannons.Predict(c, ammo, e, 0f, y, out Vector3 h, out _, null, 0.08f, stop);
                 float dv = Vector3.Dot(h - o, v), du = Vector3.Dot(h - o, u);
+                gunMarks.Add(new Vector3(dv, du, spread));
                 vMin = Mathf.Min(vMin, dv); vMax = Mathf.Max(vMax, dv);
                 uMin = Mathf.Min(uMin, du); uMax = Mathf.Max(uMax, du);
             }
@@ -295,42 +373,131 @@ namespace SailingGame.Combat
             return p;
         }
 
-        void DrawZone(float vMin, float vMax, float uMin, float uMax, Color baseColor, float fade)
+        /// <summary>A small ring where each live gun's ball will land (or meet the ship), as wide as its spread.</summary>
+        void DrawMarks(Color baseColor, float fade)
         {
-            // Outline: rounded rectangle
-            float rc = 0.45f * Mathf.Min(vMax - vMin, uMax - uMin);
-            line.Clear();
-            const int CornerSteps = 6;
-            corners[0] = new Vector2(vMax - rc, uMax - rc); corners[1] = new Vector2(vMin + rc, uMax - rc);
-            corners[2] = new Vector2(vMin + rc, uMin + rc); corners[3] = new Vector2(vMax - rc, uMin + rc);
-            for (int k = 0; k < 4; k++)
-                for (int j = 0; j <= CornerSteps; j++)
-                {
-                    float a = (k + j / (float)CornerSteps) * Mathf.PI * 0.5f;
-                    line.Add(At(corners[k].x + Mathf.Cos(a) * rc, corners[k].y + Mathf.Sin(a) * rc));
-                }
-
-            // Soft fill: a fan from the middle, stronger inside, fading to the edge
-            int centre = verts.Count;
-            verts.Add(At(0.5f * (vMin + vMax), 0.5f * (uMin + uMax)));
-            colors.Add(WithAlpha(baseColor, fillAlpha * fade));
-            int ring = verts.Count;
-            Color edge = WithAlpha(baseColor, fillAlpha * fade * 0.35f);
-            foreach (var p in line) { verts.Add(p); colors.Add(edge); }
-            for (int k = 0; k < line.Count; k++)
+            const int Steps = 20;
+            Vector3 camPos = cam.transform.position;
+            float vMin = float.MaxValue, vMax = float.MinValue, uMin = float.MaxValue, uMax = float.MinValue;
+            foreach (var g in gunMarks)
             {
-                tris.Add(centre); tris.Add(ring + k); tris.Add(ring + (k + 1) % line.Count);
+                Vector3 c = At(g.x, g.y);
+                float r = Mathf.Max(g.z, markMinPixels * pixelSize * Vector3.Distance(camPos, c));
+                line.Clear();
+                for (int j = 0; j < Steps; j++)
+                {
+                    float a = j / (float)Steps * Mathf.PI * 2f;
+                    line.Add(At(g.x + Mathf.Cos(a) * r, g.y + Mathf.Sin(a) * r));
+                }
+                // Faint fill and a crisp ring
+                int centre = verts.Count;
+                verts.Add(c);
+                colors.Add(WithAlpha(baseColor, fillAlpha * fade * 1.5f));
+                int ring = verts.Count;
+                foreach (var p in line) { verts.Add(p); colors.Add(WithAlpha(baseColor, fillAlpha * fade * 0.5f)); }
+                for (int k = 0; k < Steps; k++) { tris.Add(centre); tris.Add(ring + k); tris.Add(ring + (k + 1) % Steps); }
+                AddRibbon(line, true, outlinePixels * 1.3f, WithAlpha(baseColor, outlineAlpha * 1.4f * fade));
+                vMin = Mathf.Min(vMin, g.x - r); vMax = Mathf.Max(vMax, g.x + r);
+                uMin = Mathf.Min(uMin, g.y - r); uMax = Mathf.Max(uMax, g.y + r);
             }
-            AddRibbon(line, true, outlinePixels, WithAlpha(baseColor, outlineAlpha * fade));
+            if (gunMarks.Count == 0) return;
+            labelLeft = At(vMin, uMax);
+            labelRight = At(vMax, uMax);
+            labelNear = At(0.5f * (vMin + vMax), uMin);
+        }
 
-            // The aimed line across the zone, at the middle gun's fall
-            line.Clear();
-            line.Add(At(vMin + rc * 0.3f, 0f));
-            line.Add(At(vMax - rc * 0.3f, 0f));
-            AddRibbon(line, false, aimLinePixels, WithAlpha(baseColor, aimLineAlpha * fade));
-            labelLeft = At(vMin + rc * 0.3f, uMax);
-            labelRight = At(vMax - rc * 0.3f, uMax);
-            labelNear = At(0f, uMin);
+        /// <summary>
+        /// Locked on an enemy: from each side, the water its guns can reach — from the foremost to the aftmost live gun,
+        /// each turned as far as it goes — out to the reach of every kind of shot (the loaded one a little stronger).
+        /// </summary>
+        void AddRangeFans(float sea, bool facingPass)
+        {
+            bool locked = showRangeFans && orbit != null && orbit.Locked != null;
+            if (facingPass) fanShow = Mathf.MoveTowards(fanShow, locked ? 1f : 0f, Time.deltaTime * 2f);
+            if (fanShow <= 0.001f) return;
+            int kinds = cannons.ammoTypes.Length;
+            if (fanRange.Length != kinds) { fanRange = new float[kinds]; fanRangeTime = float.NegativeInfinity; }
+            if (facingPass && Time.time - fanRangeTime > 1f)
+            {
+                fanRangeTime = Time.time;
+                Cannon any = null;
+                for (int i = 0; i < cannons.cannons.Length && any == null; i++)
+                    if (cannons.cannons[i].pivot != null && !cannons.IsDestroyed(i)) any = cannons.cannons[i];
+                if (any != null)
+                    for (int k = 0; k < kinds; k++)
+                    {
+                        var a = cannons.Ammo(k);
+                        if (a != null) fanRange[k] = cannons.RangeAt(any, a, cannons.ElevationLimits(a).y, 0f, 0f);
+                    }
+            }
+            float y = sea + heightAboveWater + (facingPass ? 0f : 0.4f);
+            Vector3 enemy = orbit != null && orbit.Locked != null ? orbit.Locked.position : transform.position;
+            for (int side = 0; side < 2; side++)
+            {
+                Cannon fore = null, aft = null;
+                float fMax = float.MinValue, fMin = float.MaxValue;
+                Vector3 fwd = transform.forward;
+                for (int i = 0; i < cannons.cannons.Length; i++)
+                {
+                    var c = cannons.cannons[i];
+                    if ((int)c.side != side || c.pivot == null || cannons.IsDestroyed(i)) continue;
+                    float f = Vector3.Dot(c.pivot.position, fwd);
+                    if (f > fMax) { fMax = f; fore = c; }
+                    if (f < fMin) { fMin = f; aft = c; }
+                }
+                if (fore == null) continue;
+                bool facing = Vector3.Dot(cannons.FireLine(fore), enemy - fore.MuzzlePosition) > 0f;
+                if (facing != facingPass) continue;
+                Vector3 p0 = fore.MuzzlePosition, p1 = aft.MuzzlePosition;
+                p0.y = p1.y = y;
+                Vector3 d0 = cannons.FireLine(fore, cannons.traverseLimit * Mathf.Sign(Vector3.Dot(Vector3.Cross(Vector3.up, cannons.FireLine(fore)), fwd)));
+                Vector3 d1 = cannons.FireLine(aft, -cannons.traverseLimit * Mathf.Sign(Vector3.Dot(Vector3.Cross(Vector3.up, cannons.FireLine(aft)), fwd)));
+                d0.y = d1.y = 0f;
+                d0.Normalize(); d1.Normalize();
+                int loaded = cannons.LoadedAmmoIndex((Broadside)side);
+                for (int k = 0; k < kinds; k++)
+                {
+                    var ammo = cannons.Ammo(k);
+                    if (ammo == null) continue;
+                    float R = fanRange[k];
+                    if (R <= 1f) continue;
+                    Color col = fanColors.Length > 0 ? fanColors[Mathf.Min(k, fanColors.Length - 1)] : Color.white;
+                    float strength = (k == loaded ? 1f : 0.55f) * fanShow;
+                    // The far edge: from the fore gun's reach round to the aft gun's
+                    line.Clear();
+                    const int Steps = 16;
+                    for (int j = 0; j <= Steps; j++)
+                    {
+                        float t = j / (float)Steps;
+                        Vector3 dir = Vector3.Slerp(d0, d1, t);
+                        line.Add(Vector3.Lerp(p0, p1, t) + dir * R);
+                    }
+                    if (k == loaded)
+                    {
+                        // A very faint fill for the loaded shot
+                        int start = verts.Count;
+                        for (int j = 0; j <= Steps; j++)
+                        {
+                            float t = j / (float)Steps;
+                            verts.Add(Vector3.Lerp(p0, p1, t)); colors.Add(WithAlpha(col, fanFillAlpha * fanShow));
+                            verts.Add(line[j]); colors.Add(WithAlpha(col, fanFillAlpha * 0.4f * fanShow));
+                        }
+                        for (int j = 0; j < Steps; j++)
+                        {
+                            int a = start + j * 2, b = a + 2;
+                            tris.Add(a); tris.Add(b); tris.Add(a + 1);
+                            tris.Add(a + 1); tris.Add(b); tris.Add(b + 1);
+                        }
+                    }
+                    AddRibbon(line, false, k == loaded ? 3f : 2.2f, WithAlpha(col, fanAlpha * strength));
+                }
+                // The two straight edges, out to the longest reach
+                float far = 0f;
+                foreach (float r in fanRange) far = Mathf.Max(far, r);
+                Color edge = WithAlpha(Color.white, fanAlpha * 0.6f * fanShow);
+                line.Clear(); line.Add(p0); line.Add(p0 + d0 * far); AddRibbon(line, false, 1.8f, edge);
+                line.Clear(); line.Add(p1); line.Add(p1 + d1 * far); AddRibbon(line, false, 1.8f, edge);
+            }
         }
 
         /// <summary>One dashed flight arc, from the middle gun of the aimed side, faint near the ship.</summary>

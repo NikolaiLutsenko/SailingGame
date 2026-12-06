@@ -188,6 +188,30 @@ namespace SailingGame.Ship
             GUI.color = old;
         }
 
+        /// <summary>
+        /// Sail gauge left of the shot selector, same style as the helm: the sail ordered with W / S (gold mark) and
+        /// the canvas actually out (white, from the bottom), quarter marks.
+        /// </summary>
+        void DrawSailGauge()
+        {
+            if (sails == null || Event.current.type != EventType.Repaint) return;
+            const float w = 10f, h = 56f, selectorHalf = 94f, gap = 16f;
+            float x = Screen.width * 0.5f - selectorHalf - gap - w, y = Screen.height - 26f - h;
+            var white = Texture2D.whiteTexture;
+            var old = GUI.color;
+            GUI.color = HelmBack;
+            GUI.DrawTexture(new Rect(x, y, w, h), white);
+            GUI.color = new Color(1f, 1f, 1f, 0.55f);
+            float out_ = Mathf.Clamp01(sails.Deployed) * h;
+            GUI.DrawTexture(new Rect(x + 3f, y + h - out_, w - 6f, out_), white);
+            GUI.color = new Color(1f, 1f, 1f, 0.35f);
+            for (int k = 1; k < 4; k++) GUI.DrawTexture(new Rect(x - 3f, y + h * k / 4f, 3f, 1f), white);
+            float o = y + h - Mathf.Clamp01(sails.Level) * h;
+            GUI.color = HelmGold;
+            GUI.DrawTexture(new Rect(x - 2f, o - 2f, w + 4f, 4f), white);
+            GUI.color = old;
+        }
+
         string BroadsideText(Broadside side)
         {
             int guns = cannons.AliveCount(side);
@@ -219,6 +243,7 @@ namespace SailingGame.Ship
                 $"{Mathf.Abs(rudder) * 100f:F0}% {(rudder > 0f ? "right" : "left")}";
             GUI.Label(new Rect(16, 64, 900, 30), $"A / D — rudder: {rudderText}", style);
             DrawHelm();
+            DrawSailGauge();
             if (cannons != null)
                 GUI.Label(new Rect(16, 90, 900, 30),
                     $"mouse — aim, left click — fire there;  Q / E — fire:   port {BroadsideText(Broadside.Port)}   starboard {BroadsideText(Broadside.Starboard)}", style);

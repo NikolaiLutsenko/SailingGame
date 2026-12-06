@@ -7,13 +7,14 @@ using UnityEngine.InputSystem;
 namespace SailingGame.CameraControl
 {
     /// <summary>
-    /// Gameplay camera around the player's ship. Right mouse + drag: orbit. Mouse wheel: zoom. Up / Down arrows: view angle.
-    /// Free: follows the ship's heading softly (the angle you set is kept relative to the ship as it turns).
-    /// Lock-on: an enemy held in the middle of the screen (central 65%) for a moment while you aren't orbiting
-    ///   becomes the camera's target. The camera then looks at it from behind your ship (a little to the side so your
-    ///   hull doesn't cover it), whatever your ship does, and pulls back so both ships stay in frame. A small bracket marks it.
-    /// Orbiting more than ~35° away from it releases it: the camera eases back to its default place, close behind-left of
-    ///   your ship. The same enemy can be locked again only after it has left the middle of the screen.
+    /// Gameplay camera around the player's ship. Mouse wheel: distance. Up / Down arrows: view angle.
+    /// Right mouse button: drag = orbit; a short click = zoom in (narrower view) / back out;
+    ///   held — orbit; an enemy kept in the lock zone (central 65%) for 1 s is locked on; locked, dragging the view far
+    ///   off the enemy (~35° or out of the zone) lets it go.
+    /// Free: follows the ship's heading softly (the angle you set is kept relative to the ship as it turns); the ship
+    ///   sits right of the centre, so more sea shows on the left.
+    /// Locked: your ship in the lower-left corner, the enemy right of the centre, whatever your ship does; zoomed in,
+    ///   the enemy comes up close and only part of your ship shows in the corner. A small bracket marks the enemy.
     /// Shakes a little with your own broadsides and harder when your ship is hit.
     /// </summary>
     public class OrbitCamera : MonoBehaviour
@@ -72,6 +73,35 @@ namespace SailingGame.CameraControl
         public Vector2 lockScreenEnemy = new Vector2(0.58f, 0.52f);
         [Tooltip("Locked on: the camera stands this many of your ship's lengths behind her (the mouse wheel scales it)")]
         public float lockBack = 1.0f;
+        [Header("Zoom (right mouse click)")]
+        [Tooltip("Not locked on: the field of view times this")]
+        [Range(0.2f, 1f)] public float zoomFov = 0.42f;
+        [Tooltip("Locked and zoomed: the point of your ship kept in the lower corner — on the side facing the enemy, " +
+                 "this far forward of the stern, m")]
+        public float zoomQuarterFromStern = 4f;
+        [Tooltip("... where it sits on the screen when the enemy is to starboard (mirrored when she is to port)")]
+        public Vector2 zoomScreenMe = new Vector2(0.14f, 0.16f);
+        [Tooltip("... the camera stands at least this far behind that point (across your deck, away from the enemy; " +
+                 "farther when it must, to see that point from up high), m")]
+        public float zoomBack = 14f;
+        [Tooltip("... and at least this high above the deck, m")]
+        public float zoomAboveDeck = 10f;
+        [Tooltip("Locked and zoomed: where the enemy sits when she is to starboard (mirrored when she is to port)")]
+        public Vector2 zoomScreenEnemy = new Vector2(0.68f, 0.55f);
+        [Tooltip("Locked and zoomed: the enemy takes about this part of the screen's width")]
+        [Range(0.1f, 0.8f)] public float zoomEnemyWidth = 0.4f;
+        [Tooltip("Seconds to zoom in / out")]
+        public float zoomTime = 0.35f;
+        [Header("Right mouse button")]
+        [Tooltip("A press shorter than this, without moving the mouse, is a click (zoom in / out), s")]
+        public float clickTime = 0.25f;
+        [Tooltip("With the right button held, an enemy in the lock zone this long is locked on, s")]
+        public float lockHold = 1f;
+        [Tooltip("Moving the cursor this many pixels with the button down: not a click (no zoom)")]
+        public float dragPixels = 25f;
+        [Header("Free camera")]
+        [Tooltip("Not locked on: where your ship sits on the screen (0..1 from the bottom-left)")]
+        public Vector2 freeScreenShip = new Vector2(0.62f, 0.45f);
         [Tooltip("Height of a ship's mast tops above its waterline, m (kept in frame)")]
         public float shipHeight = 30f;
         [Tooltip("Seconds to swing over when the camera locks on or lets go")]
@@ -107,6 +137,13 @@ namespace SailingGame.CameraControl
         Camera cam;
 
         Transform locked, blocked, candidate;
+        float zoom, zoomVel, baseFov = -1f;
+        bool zoomOn, rmbMoved;
+        float rmbDownTime = -1f, lockDrag;
+        Vector2 rmbFrom;
+        bool RmbHeld, relockAfterRelease;   // let go while the button is held: no new lock until it is released
+        /// <summary>The right button is orbiting the camera right now (the aim holds still meanwhile).</summary>
+        public bool IsOrbiting { get; private set; }
         float candidateTime, lockDev, sinceSwitch = 99f, lastOrbitTime = -99f, markerAlpha;
 
         void OnEnable()
@@ -200,6 +237,12 @@ namespace SailingGame.CameraControl
             curDistance = Mathf.Lerp(curDistance, Mathf.Clamp(wantDistance, minDistance, maxDistance), t);
             pivotOffset = Vector3.SmoothDamp(pivotOffset, wantPivot, ref pivotVel, transitionTime * 0.4f, Mathf.Infinity, dt);
 
+            zoom = Mathf.SmoothDamp(zoom, zoomOn ? 1f : 0f, ref zoomVel, Mathf.Max(zoomTime, 0.01f) * 0.5f, Mathf.Infinity, dt);
+            if (cam != null)
+            {
+                if (baseFov < 0f) baseFov = cam.fieldOfView;
+                if (locked == null) cam.fieldOfView = baseFov * Mathf.Lerp(1f, zoomFov, zoom);   // locked: set in PlaceLocked
+            }
             if (locked != null) PlaceLocked(t);
             else Place(curYaw, curPitch, curDistance);
             Shake(dt);
@@ -208,40 +251,56 @@ namespace SailingGame.CameraControl
 
         // ------------------------------------------------------------------ lock-on
 
+        /// <summary>Is a ship inside the lock zone (the middle part of the screen)?</summary>
+        bool InZone(Transform e)
+        {
+            if (cam == null || e == null) return false;
+            Vector3 v = cam.WorldToViewportPoint(e.position + Vector3.up * (shipHeight * 0.3f));
+            float half = lockZone * 0.5f;
+            return v.z > 0f && Mathf.Abs(v.x - 0.5f) < half && Mathf.Abs(v.y - 0.5f) < half;
+        }
+
+        /// <summary>
+        /// With the right button held: the enemy nearest the middle of the screen, inside the lock zone and in range,
+        /// is locked on once it has stayed there lockHold seconds (a ring round the cursor fills meanwhile).
+        /// </summary>
         void TryLock(float dt)
         {
-            if (cam == null) return;
             Transform best = null;
-            float bestD = float.MaxValue;
-            float half = lockZone * 0.5f;
-            foreach (var z in ShipHitZones.All)
+            if (RmbHeld && !relockAfterRelease && cam != null)
             {
-                if (z.gameObject == targetShip) continue;
-                Transform e = z.transform;
-                Vector3 v = cam.WorldToViewportPoint(e.position + Vector3.up * (shipHeight * 0.3f));
-                bool inZone = v.z > 0f && Mathf.Abs(v.x - 0.5f) < half && Mathf.Abs(v.y - 0.5f) < half;
-                if (e == blocked && !inZone) blocked = null;   // it has left the middle: it can be locked again
-                if (!inZone || e == blocked || (e.position - target.position).sqrMagnitude > lockRange * lockRange) continue;
-                float d = new Vector2(v.x - 0.5f, v.y - 0.5f).sqrMagnitude;
-                if (d < bestD) { bestD = d; best = e; }
+                float bestD = float.MaxValue;
+                foreach (var z in ShipHitZones.All)
+                {
+                    if (z.gameObject == targetShip || !z.gameObject.activeInHierarchy) continue;
+                    Transform e = z.transform;
+                    if (!InZone(e) || (e.position - target.position).sqrMagnitude > lockRange * lockRange) continue;
+                    Vector3 v = cam.WorldToViewportPoint(e.position + Vector3.up * (shipHeight * 0.3f));
+                    float d = new Vector2(v.x - 0.5f, v.y - 0.5f).sqrMagnitude;
+                    if (d < bestD) { bestD = d; best = e; }
+                }
             }
-            bool orbiting = Time.unscaledTime - lastOrbitTime < 0.05f;
-            if (best == null || orbiting) { candidate = null; return; }
+            if (best == null) { candidate = null; candidateTime = 0f; return; }
             if (best != candidate) { candidate = best; candidateTime = 0f; }
             candidateTime += dt;
-            if (candidateTime < lockDelay) return;
+            if (candidateTime < lockHold) return;
 
             locked = best;
             candidate = null;
-            // Stay on the side the camera is already on
+            candidateTime = 0f;
+            blocked = null;
+            lockDrag = 0f;
             float side = Mathf.DeltaAngle(Bearing(target.position, locked.position), curYaw);
             lockDev = side >= 0f ? lockSideAngle : -lockSideAngle;
             sinceSwitch = 0f;
+            Debug.Log($"[Camera] locked on {locked.name} ({Vector3.Distance(target.position, locked.position):F0} m)", this);
         }
 
         /// <summary>Lets the target go; after the player turned away, back to the default place behind-left.</summary>
         void Release(bool toDefault)
         {
+            if (RmbHeld) relockAfterRelease = true;
+            lockDrag = 0f;
             blocked = locked;
             locked = null;
             sinceSwitch = 0f;
@@ -316,24 +375,43 @@ namespace SailingGame.CameraControl
 
             if (mouse != null)
             {
-                if (mouse.rightButton.isPressed)
+                // Right button: a short click (mouse still) = zoom in / out. Held: free camera — it orbits, and an enemy
+                // kept in the lock zone for lockHold seconds is locked on (see TryLock); locked — dragging turns the view
+                // off the enemy, and far enough (or the enemy out of the zone) lets it go.
+                var rmb = mouse.rightButton;
+                float now = Time.unscaledTime;
+                Vector2 delta = mouse.delta.ReadValue();
+                Vector2 cursor = mouse.position.ReadValue();
+                if (rmb.wasPressedThisFrame) { rmbDownTime = now; rmbMoved = false; rmbFrom = cursor; }
+                IsOrbiting = false;
+                RmbHeld = rmb.isPressed && rmbDownTime >= 0f;
+                if (RmbHeld)
                 {
-                    Vector2 delta = mouse.delta.ReadValue();
-                    if (delta.sqrMagnitude > 0.01f) lastOrbitTime = Time.unscaledTime;
-                    if (locked != null)
+                    if (!rmbMoved && ((cursor - rmbFrom).magnitude > dragPixels || delta.magnitude > dragPixels * 4f)) rmbMoved = true;
+                    if (locked == null)
                     {
-                        lockDev += delta.x * orbitSensitivity;
-                        if (Mathf.Abs(lockDev) > releaseAngle + lockSideAngle) Release(true);
+                        IsOrbiting = true;
+                        lastOrbitTime = now;
+                        relYaw += delta.x * orbitSensitivity;
+                        pitch -= delta.y * orbitSensitivity;
                     }
-                    else relYaw += delta.x * orbitSensitivity;
-                    pitch -= delta.y * orbitSensitivity;
+                    else
+                    {
+                        lockDrag += delta.x * orbitSensitivity;
+                        pitch -= delta.y * orbitSensitivity;
+                        if (Mathf.Abs(lockDrag) > releaseAngle) { Debug.Log($"[Camera] let go of {locked.name}: turned {lockDrag:F0}° away", this); Release(false); }
+                        else if (Mathf.Abs(lockDrag) > 3f && !InZone(locked)) { Debug.Log($"[Camera] let go of {locked.name}: out of the lock zone", this); Release(false); }
+                    }
                 }
-                else if (locked != null)
+                if (rmb.wasReleasedThisFrame && rmbDownTime >= 0f)
                 {
-                    // Let go of the button without turning far enough: back to the usual side angle
-                    float home = lockDev >= 0f ? lockSideAngle : -lockSideAngle;
-                    lockDev = Mathf.Lerp(lockDev, home, 1f - Mathf.Exp(-3f * dt));
+                    if (!rmbMoved && now - rmbDownTime <= clickTime) zoomOn = !zoomOn;
+                    rmbDownTime = -1f;
+                    RmbHeld = false;
+                    relockAfterRelease = false;
                 }
+                // Let go of the button without turning far enough: the view swings back onto the enemy
+                if (!RmbHeld) lockDrag = Mathf.Lerp(lockDrag, 0f, 1f - Mathf.Exp(-4f * dt));
                 float scroll = mouse.scroll.ReadValue().y;
                 // Scroll units differ between setups (±1 or ±120 per notch): only the direction matters
                 if (Mathf.Abs(scroll) > 0.01f)
@@ -364,51 +442,100 @@ namespace SailingGame.CameraControl
             }
 
             transform.position = pos;
-            transform.rotation = Quaternion.LookRotation(pivot - pos, Vector3.up);
+            // The ship off the centre (right of it): the view turns left / up by the matching angles
+            float tanV = cam != null ? Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) : 0.4f;
+            float tanH = tanV * (cam != null ? cam.aspect : 1.78f);
+            float yawOff = Mathf.Atan((freeScreenShip.x - 0.5f) * 2f * tanH) * Mathf.Rad2Deg;
+            float pitchOff = Mathf.Atan((freeScreenShip.y - 0.5f) * 2f * tanV) * Mathf.Rad2Deg;
+            float free = locked == null ? 1f : 0f;
+            // Turned about the world's up and then the camera's own level right axis: the horizon stays level
+            Vector3 look = (pivot - pos).normalized;
+            float lookYaw = Mathf.Atan2(look.x, look.z) * Mathf.Rad2Deg;
+            float lookPitch = -Mathf.Asin(Mathf.Clamp(look.y, -1f, 1f)) * Mathf.Rad2Deg;
+            Quaternion want = Quaternion.Euler(lookPitch + pitchOff * free, lookYaw - yawOff * free, 0f);
+            // Just after letting an enemy go the view swings over instead of jumping
+            float swing = Application.isPlaying && sinceSwitch < transitionTime ? 1f - Mathf.Exp(-6f * Time.unscaledDeltaTime) : 1f;
+            transform.rotation = Quaternion.Slerp(transform.rotation, want, swing);
         }
 
         /// <summary>
         /// Locked on: your ship in the lower-left part of the screen, the enemy a little right of the centre.
-        /// Solved directly: the view axis is turned off the enemy by its screen offset, and the camera stands behind
-        /// your ship, out to the side and up so your ship falls on its screen spot (a few fixed-point steps).
+        /// Zoomed (right click): a low shot along the broadside — from behind one of your guns on the side facing the
+        /// enemy, its muzzle in the lower-left corner, the enemy big right of the centre (the view narrows to fit her).
         /// </summary>
         void PlaceLocked(float t)
         {
             if (cam == null) { Place(curYaw, curPitch, curDistance); return; }
+            if (baseFov < 0f) baseFov = cam.fieldOfView;
             Vector3 lift = Vector3.up * (shipHeight * 0.2f);
-            Vector3 M = target.position + lift, E = locked.position + lift;
-            Vector3 F = E - M;
-            F.y = 0f;
-            float span = F.magnitude;
-            if (span < 1f) { Place(curYaw, curPitch, curDistance); return; }
-            F /= span;
-            Vector3 R = Vector3.Cross(Vector3.up, F);
-
-            float tanV = Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad), tanH = tanV * cam.aspect;
-            float yawOff = Mathf.Atan((lockScreenEnemy.x - 0.5f) * 2f * tanH);      // the axis is this far left of the enemy
-            float pitchOff = Mathf.Atan((lockScreenEnemy.y - 0.5f) * 2f * tanV);    // ... and this far below it
-            float aMe = Mathf.Atan((0.5f - lockScreenMe.x) * 2f * tanH);            // your ship this far left of the axis
-            float vMe = Mathf.Atan((0.5f - lockScreenMe.y) * 2f * tanV);            // ... and this far below it
+            Vector3 E = locked.position + lift;
             float length = hull != null ? hull.Length : 40f;
-            float b = Mathf.Min(length * lockBack * (distance / Mathf.Max(defaultDistance, 1f)), span * 0.6f);
 
-            float r = 0f, h = 10f, axisYaw = 0f, axisDown = 0f;   // axis angles relative to F, radians
-            for (int k = 0; k < 4; k++)
+            // The usual locked view
+            float tanV0 = Mathf.Tan(baseFov * 0.5f * Mathf.Deg2Rad);
+            Vector3 M = target.position + lift;
+            float span = Vector3.Distance(new Vector3(M.x, 0f, M.z), new Vector3(E.x, 0f, E.z));
+            if (span < 1f) { Place(curYaw, curPitch, curDistance); return; }
+            float b = Mathf.Min(length * lockBack * (distance / Mathf.Max(defaultDistance, 1f)), span * 0.6f);
+            // Mirrored by the side the enemy is on: enemy to starboard — your ship on the left, the enemy on the right;
+            // to port — the other way round (it swings over smoothly when she crosses the bow or the stern)
+            Vector3 bow = target.forward * (hull != null ? hull.bowSign : 1f);
+            bow.y = 0f;
+            bow = bow.sqrMagnitude > 1e-4f ? bow.normalized : Vector3.forward;
+            Vector3 right = Vector3.Cross(Vector3.up, bow);
+            float across = Vector3.Dot(E - target.position, right);
+            if (Mathf.Abs(across) > 0.1f * span) enemySide = Mathf.Sign(across);
+            mirror = Mathf.MoveTowards(mirror, enemySide, Time.unscaledDeltaTime * 1.5f);
+            Vector2 Mir(Vector2 p) => new Vector2(0.5f + (p.x - 0.5f) * mirror, p.y);
+            Frame(M, E, Mir(lockScreenMe), Mir(lockScreenEnemy), b, float.NegativeInfinity, tanV0, out Vector3 pos, out Quaternion rot);
+            float fov = baseFov;
+
+            // The zoomed shot: over your own stern toward the enemy — the stern quarter on the side facing her in the
+            // lower corner (left when she is to starboard), the enemy big on the other side; high over the deck, and
+            // not rolling with the ship (steadier)
+            float z = Mathf.SmoothStep(0f, 1f, zoom);
+            if (z > 0.001f)
             {
-                Vector3 C = M - F * b + R * r + Vector3.up * h;
-                Vector3 toE = E - C;
-                float eYaw = Mathf.Atan2(Vector3.Dot(toE, R), Vector3.Dot(toE, F));
-                float eFlat = new Vector2(Vector3.Dot(toE, R), Vector3.Dot(toE, F)).magnitude;
-                axisYaw = eYaw - yawOff;
-                axisDown = Mathf.Atan2(C.y - E.y, eFlat) + pitchOff;
-                r = b * Mathf.Tan(Mathf.Clamp(aMe - axisYaw, -1.2f, 1.2f));
-                h = Mathf.Sqrt(b * b + r * r) * Mathf.Tan(Mathf.Clamp(axisDown + vMe, 0.02f, 1.2f));
+                if (lockedHull == null || lockedHull.transform != locked) lockedHull = locked.GetComponent<ShipHull>();
+                float le = lockedHull != null ? lockedHull.Length : length;
+                float deck = hull != null ? hull.deckY : 0f;
+                float bowSign = hull != null ? hull.bowSign : 1f;
+                float sternZ = hull != null ? (bowSign > 0f ? hull.zMin : hull.zMax) : -length * 0.5f;
+                float quarterZ = sternZ + bowSign * zoomQuarterFromStern;
+                float half = hull != null ? hull.HalfWidthAt(quarterZ) : 4f;
+                // Ship-local x of the side facing the enemy (starboard is +x when the bow is +z)
+                float sideX = (hull != null ? hull.centerX : 0f) + enemySide * bowSign * half * 0.8f;
+                smoothShipY = float.IsNaN(smoothShipY) ? target.position.y : Mathf.Lerp(smoothShipY, target.position.y, 1f - Mathf.Exp(-1.5f * Time.unscaledDeltaTime));
+                Vector3 q = target.TransformPoint(new Vector3(sideX, deck + 1f, quarterZ));
+                q.y = smoothShipY + deck + 1f;
+
+                // Narrow the view so the enemy takes the asked part of the width (and her masts still fit)
+                Vector3 view = E - q;
+                float d = Mathf.Max(view.magnitude, 10f);
+                Vector3 ef = locked.forward; ef.y = 0f;
+                Vector3 vf = view; vf.y = 0f;
+                float sin = ef.sqrMagnitude > 1e-4f && vf.sqrMagnitude > 1e-4f ? Mathf.Abs(Vector3.Cross(ef.normalized, vf.normalized).y) : 1f;
+                float wide = Mathf.Max(le * sin, le * 0.45f) / d;               // her width, radians
+                float tanH = Mathf.Tan(wide * 0.5f / Mathf.Max(zoomEnemyWidth, 0.05f));
+                float tanV = Mathf.Max(tanH / Mathf.Max(cam.aspect, 0.1f), shipHeight * 0.85f / (d * 2f * 0.45f));
+                float zoomFovDeg = Mathf.Clamp(2f * Mathf.Atan(tanV) * Mathf.Rad2Deg, 6f, baseFov);
+
+                Frame(q, E, Mir(zoomScreenMe), Mir(zoomScreenEnemy), zoomBack, smoothShipY + deck + zoomAboveDeck,
+                      Mathf.Tan(zoomFovDeg * 0.5f * Mathf.Deg2Rad), out Vector3 pz, out Quaternion rz, true);
+                pos = Vector3.Lerp(pos, pz, z);
+                rot = Quaternion.Slerp(rot, rz, z);
+                fov = Mathf.Lerp(baseFov, zoomFovDeg, z);
             }
-            Vector3 pos = M - F * b + R * r + Vector3.up * h;
+            // Dragging with the right button turns the whole view round your ship, off the enemy
+            if (Mathf.Abs(lockDrag) > 0.01f)
+            {
+                Quaternion q = Quaternion.AngleAxis(lockDrag, Vector3.up);
+                pos = target.position + q * (pos - target.position);
+                rot = q * rot;
+            }
             var ocean = OceanFFT.Instance;
             if (ocean != null) pos.y = Mathf.Max(pos.y, ocean.GetWaterHeight(pos) + minHeightAboveWater);
-            Vector3 axis = Quaternion.AngleAxis(axisYaw * Mathf.Rad2Deg, Vector3.up) * F;
-            Quaternion rot = Quaternion.LookRotation(axis, Vector3.up) * Quaternion.Euler(axisDown * Mathf.Rad2Deg, 0f, 0f);
+            cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, fov, t);
 
             transform.position = Vector3.Lerp(transform.position, pos, t);
             transform.rotation = Quaternion.Slerp(transform.rotation, rot, t);
@@ -418,6 +545,53 @@ namespace SailingGame.CameraControl
             curDistance = back.magnitude;
             curYaw = Mathf.Atan2(-back.x, -back.z) * Mathf.Rad2Deg;
             curPitch = Mathf.Asin(Mathf.Clamp(back.y / Mathf.Max(curDistance, 0.01f), -1f, 1f)) * Mathf.Rad2Deg;
+        }
+
+        ShipHull lockedHull;
+        float enemySide = 1f, mirror = 1f, smoothShipY = float.NaN;
+
+        /// <summary>
+        /// Puts point M on screen spot sMe and point E on sEnemy (0..1 from the bottom-left), with the camera b metres behind M
+        /// (along the line from M to E) and never lower than minY: the view axis is turned off E by its screen offset, then
+        /// the camera moves out to the side and up so M lands on its spot (a few fixed-point steps). The horizon stays level.
+        /// </summary>
+        void Frame(Vector3 M, Vector3 E, Vector2 sMe, Vector2 sEnemy, float b, float minY, float tanV, out Vector3 pos, out Quaternion rot, bool backOff = false)
+        {
+            Vector3 F = E - M;
+            F.y = 0f;
+            F = F.sqrMagnitude > 1e-4f ? F.normalized : Vector3.forward;
+            Vector3 R = Vector3.Cross(Vector3.up, F);
+            float tanH = tanV * cam.aspect;
+            float yawOff = Mathf.Atan((sEnemy.x - 0.5f) * 2f * tanH);      // the axis is this far left of E
+            float pitchOff = Mathf.Atan((sEnemy.y - 0.5f) * 2f * tanV);    // ... and this far below it
+            float aMe = Mathf.Atan((0.5f - sMe.x) * 2f * tanH);            // M this far left of the axis
+            float vMe = Mathf.Atan((0.5f - sMe.y) * 2f * tanV);            // ... and this far below it
+            float r = 0f, h = 10f, axisYaw = 0f, axisDown = 0f;            // axis angles relative to F, radians
+            for (int k = 0; k < 5; k++)
+            {
+                Vector3 C = M - F * b + R * r + Vector3.up * h;
+                Vector3 toE = E - C;
+                float eYaw = Mathf.Atan2(Vector3.Dot(toE, R), Vector3.Dot(toE, F));
+                float eFlat = new Vector2(Vector3.Dot(toE, R), Vector3.Dot(toE, F)).magnitude;
+                axisYaw = eYaw - yawOff;
+                axisDown = Mathf.Atan2(C.y - E.y, eFlat) + pitchOff;
+                r = b * Mathf.Tan(Mathf.Clamp(aMe - axisYaw, -1.2f, 1.2f));
+                float down = Mathf.Clamp(axisDown + vMe, 0.02f, 1.2f);
+                h = Mathf.Sqrt(b * b + r * r) * Mathf.Tan(down);
+                if (h < minY - M.y)
+                {
+                    h = minY - M.y;
+                    // Held up high: step back until M is seen at its spot again (a long lens over it)
+                    if (backOff)
+                    {
+                        float flat = h / Mathf.Tan(down);
+                        b = Mathf.Sqrt(Mathf.Max(flat * flat - r * r, 1f));
+                    }
+                }
+            }
+            pos = M - F * b + R * r + Vector3.up * h;
+            Vector3 axis = Quaternion.AngleAxis(axisYaw * Mathf.Rad2Deg, Vector3.up) * F;
+            rot = Quaternion.LookRotation(axis, Vector3.up) * Quaternion.Euler(axisDown * Mathf.Rad2Deg, 0f, 0f);
         }
 
         /// <summary>Places the camera at the configured yaw / pitch / distance without smoothing (also usable in edit mode).</summary>
@@ -434,9 +608,31 @@ namespace SailingGame.CameraControl
 
         static Texture2D white;
 
+        /// <summary>While the right button is held still: a ring round the cursor fills up until it locks on / lets go.</summary>
+        void DrawHoldRing()
+        {
+            if (Event.current.type != EventType.Repaint || candidate == null || locked != null || Mouse.current == null) return;
+            float progress = Mathf.Clamp01(candidateTime / Mathf.Max(lockHold, 0.01f));
+            if (progress <= 0f) return;
+            Vector2 m = Mouse.current.position.ReadValue();
+            m.y = Screen.height - m.y;
+            const int Dots = 16;
+            const float radius = 16f, size = 3f;
+            var old = GUI.color;
+            for (int i = 0; i < Dots; i++)
+            {
+                float a = i / (float)Dots * Mathf.PI * 2f - Mathf.PI * 0.5f;
+                bool on = i < Mathf.CeilToInt(progress * Dots);
+                GUI.color = on ? new Color(1f, 0.82f, 0.35f, 0.95f) : new Color(1f, 1f, 1f, 0.25f);
+                GUI.DrawTexture(new Rect(m.x + Mathf.Cos(a) * radius - size * 0.5f, m.y + Mathf.Sin(a) * radius - size * 0.5f, size, size), Texture2D.whiteTexture);
+            }
+            GUI.color = old;
+        }
+
         void OnGUI()
         {
-            if (markerAlpha <= 0.01f || cam == null) return;
+            DrawHoldRing();
+            if (markerAlpha <= 0.01f || cam == null) return;   // (the hold ring is drawn above)
             var e = locked != null ? locked : blocked;
             if (e == null) return;
             if (white == null) white = Texture2D.whiteTexture;

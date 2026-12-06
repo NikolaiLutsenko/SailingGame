@@ -38,13 +38,17 @@ namespace SailingGame.Ship
         [Tooltip("The fall goes this many degrees either way from straight away from the shot")]
         public float directionJitter = 25f;
         [Tooltip("A mast always goes over a side at least this much (0..1, the rest along the ship)")]
-        [Range(0f, 1f)] public float minSideways = 0.55f;
+        [Range(0f, 1f)] public float minSideways = 0.7f;
         [Tooltip("Turn about its own axis while falling, degrees either way (on top of the turn that lays the yards flat)")]
         public float twistJitter = 18f;
         [Tooltip("The top ends this far under the water, m")]
         public float tipUnderWater = 0.8f;
         [Tooltip("How it lies varies by this many degrees either way")]
         public float restJitter = 4f;
+        [Tooltip("The ship's side stands this high above the deck: a falling mast or its yards stop on it, m")]
+        public float railHeight = 1.1f;
+        [Tooltip("A falling mast keeps at least this clear of the yardarms of a mast still standing, m")]
+        public float yardClearance = 1f;
         [Tooltip("Splinters where it snaps")]
         public int splinters = 45;
 
@@ -64,9 +68,10 @@ namespace SailingGame.Ship
         class State
         {
             public bool down, landed, reported;
-            public float angle, speed, rest, twist, gravityK, heel, landedAt, bounce;
+            public float angle, speed, rest, restPlan, twist, gravityK, heel, landedAt, bounce;
             public Vector3 dir, axis;
             public Vector3 homePos;
+            public readonly List<Vector3> probes = new List<Vector3>();   // points of the mast and its yardarms (pivot space)
             public Quaternion homeRot;
         }
 
@@ -173,6 +178,13 @@ namespace SailingGame.Ship
                 float sx = d.x >= 0f ? 1f : -1f, sz = d.z >= 0f ? 1f : -1f;
                 d = new Vector3(sx * minSideways, 0f, sz * Mathf.Sqrt(1f - minSideways * minSideways));
             }
+            // Never through a mast still standing: swing the fall further over the side until it clears its yardarms
+            d.Normalize();
+            for (int k = 0; k < 18 && !ClearOfMasts(i, d); k++)
+            {
+                float a = 5f * (d.x >= 0f ? 1f : -1f) * (d.z >= 0f ? 1f : -1f);
+                d = Quaternion.AngleAxis(a, Vector3.up) * d;
+            }
             st.dir = d.normalized;
             st.axis = Vector3.Cross(Vector3.up, st.dir).normalized;
 
@@ -199,7 +211,21 @@ namespace SailingGame.Ship
             float above = m.pivot.position.y - SeaLevel;
             float c0 = Mathf.Clamp(-(above + tipUnderWater) / Mathf.Max(m.length, 2f), -0.5f, 0.2f);
             st.rest = Mathf.Clamp(Mathf.Acos(c0) * Mathf.Rad2Deg + (R() * 2f - 1f) * restJitter, 78f, 112f);
+            st.restPlan = st.rest;
             st.heel = Mathf.Lerp(wreckHeel.x, wreckHeel.y, R());
+            // Points that must not go into the ship: along the mast and the ends of its yards
+            st.probes.Clear();
+            for (float s2 = 2f; s2 <= m.length; s2 += 1.5f) st.probes.Add(Vector3.up * s2);
+            foreach (Transform c in m.pivot)
+            {
+                if (!c.name.Contains("_Yard")) continue;
+                float half = SparHalf(c, out Vector3 centre);
+                if (half <= 0f) continue;
+                Vector3 mid = c.localPosition + c.localRotation * centre;
+                Vector3 across = c.localRotation * Vector3.right * half;
+                st.probes.Add(mid + across);
+                st.probes.Add(mid - across);
+            }
             st.angle = 0f;
             st.down = true;
             st.landed = st.reported = false;
@@ -239,6 +265,55 @@ namespace SailingGame.Ship
             if (sails != null) sails.Unfreeze();
         }
 
+        /// <summary>Half length of a yard (its spar) and the spar's centre in the yard's space; 0 = no spar.</summary>
+        static float SparHalf(Transform yard, out Vector3 centre)
+        {
+            centre = Vector3.zero;
+            var spar = yard.Find("Spar");
+            var mf = spar != null ? spar.GetComponent<MeshFilter>() : null;
+            if (mf == null || mf.sharedMesh == null) return 0f;
+            Bounds b = mf.sharedMesh.bounds;
+            centre = spar.localPosition + b.center;
+            return b.size.x * 0.5f;
+        }
+
+        /// <summary>Does a mast falling along d (pivot's parent space) keep clear of every other standing mast and its yards?</summary>
+        bool ClearOfMasts(int i, Vector3 d)
+        {
+            float L = masts[i].length;
+            for (int j = 0; j < masts.Length; j++)
+            {
+                if (j == i || state[j].down || masts[j].pivot == null) continue;
+                Vector3 rel = state[j].homePos - state[i].homePos;
+                rel.y = 0f;
+                float along = Vector3.Dot(rel, d);
+                if (along <= 0f || along > L) continue;
+                float lateral = Mathf.Abs(d.x * rel.z - d.z * rel.x);
+                float span = 0f;
+                foreach (Transform c in masts[j].pivot)
+                    if (c.name.Contains("_Yard")) span = Mathf.Max(span, SparHalf(c, out _));
+                if (lateral < span + yardClearance) return false;
+            }
+            return true;
+        }
+
+        /// <summary>At this angle, would any point of the mast or its yards be inside the hull (below the rail)?</summary>
+        bool HitsShip(Mast m, State st, float angle)
+        {
+            if (hull == null) return false;
+            var parent = m.pivot.parent != null ? m.pivot.parent : transform;
+            float progress = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(angle / Mathf.Max(st.restPlan, 1f)));
+            Quaternion rot = Quaternion.AngleAxis(angle, st.axis) * Quaternion.AngleAxis(st.twist * progress, Vector3.up) * st.homeRot;
+            float top = hull.deckY + railHeight;
+            foreach (var probe in st.probes)
+            {
+                Vector3 p = transform.InverseTransformPoint(parent.TransformPoint(st.homePos + rot * probe));
+                if (p.y > top || p.y < hull.keelY || p.z < hull.zMin || p.z > hull.zMax) continue;
+                if (Mathf.Abs(p.x - hull.centerX) < hull.HalfWidthAt(p.z)) return true;
+            }
+            return false;
+        }
+
         Vector3 MastDirection(State st) =>
             Quaternion.AngleAxis(st.angle, st.axis) * Vector3.up;
 
@@ -258,7 +333,15 @@ namespace SailingGame.Ship
                     // A rod toppling about its foot: θ'' = 3g / (2L) · sin θ
                     float a = Mathf.Max(st.angle * Mathf.Deg2Rad, 0.03f);
                     st.speed += 1.5f * Physics.gravity.magnitude / L * Mathf.Sin(a) * st.gravityK * dt;
+                    float before = st.angle;
                     st.angle += st.speed * Mathf.Rad2Deg * dt;
+                    // It comes down on the ship's side or deck: it stops there
+                    if (st.angle < st.rest && HitsShip(m, st, st.angle))
+                    {
+                        st.angle = before;
+                        st.rest = before;
+                        Debug.Log($"[Masts] {name}: {m.name} came down on the ship at {before:F0}°", this);
+                    }
                     if (st.angle >= st.rest)
                     {
                         st.angle = st.rest;
@@ -275,7 +358,7 @@ namespace SailingGame.Ship
                     float t = Time.time - st.landedAt;
                     angle = st.rest - st.bounce * Mathf.Exp(-t / 0.6f) * Mathf.Abs(Mathf.Sin(t * Mathf.PI * 1.4f));
                 }
-                float progress = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(angle / Mathf.Max(st.rest, 1f)));
+                float progress = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(angle / Mathf.Max(st.restPlan, 1f)));
                 m.pivot.localRotation = Quaternion.AngleAxis(angle, st.axis) * Quaternion.AngleAxis(st.twist * progress, Vector3.up) * st.homeRot;
 
                 if (st.landed && !st.reported && Time.time - st.landedAt > wreckSettle + 3f)
