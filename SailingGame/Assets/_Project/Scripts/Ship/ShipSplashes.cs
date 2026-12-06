@@ -30,13 +30,25 @@ namespace SailingGame.Ship
         public float minImpact = 0.3f;
 
         [Header("Spray")]
-        public float dropletsPerUnitIntensity = 70f;
-        public int maxDropletsPerSplash = 260;
-        public float upSpeed = 4.5f;
+        public float dropletsPerUnitIntensity = 45f;
+        public int maxDropletsPerSplash = 140;
+        public float upSpeed = 3f;
         public float outSpeed = 2.5f;
         [Tooltip("Droplet thickness, meters (they are stretched along their velocity)")]
         public Vector2 dropletSize = new Vector2(0.04f, 0.12f);
         public Vector2 mistSize = new Vector2(1.5f, 3.5f);
+        [Tooltip("Share of the ship's own velocity the mist keeps (otherwise the ship drives through it)")]
+        [Range(0f, 1f)] public float inheritShipVelocity = 0.75f;
+        [Tooltip("How fast spray slides back along the hull, as a share of the ship's speed")]
+        [Range(0f, 1f)] public float sprayDriftAft = 0.35f;
+
+        [Header("Bow wave spray")]
+        [Tooltip("Ship speed (m/s) above which the bow throws spray all the time")]
+        public float bowSprayMinSpeed = 3f;
+        [Tooltip("Droplets per second per side, per m/s above the minimum speed (on average; it comes in gusts)")]
+        public float bowSprayRate = 5f;
+        [Tooltip("Part of the hull (from the bow) that throws the bow wave")]
+        [Range(0.05f, 0.5f)] public float bowSprayZone = 0.2f;
 
         struct Probe
         {
@@ -45,6 +57,7 @@ namespace SailingGame.Ship
             public Vector3 lastDisplacement;
             public float lastSplash;
             public float bowness;     // 0 = stern, 1 = bow
+            public bool side;
             public bool valid;
         }
 
@@ -54,6 +67,8 @@ namespace SailingGame.Ship
         ShipWake wake;
         Vector2[] probeXZ;
         ParticleSystem droplets, mist;
+        // Per side (0 = port / -X, 1 = starboard / +X): how deep the bow is in the water, how fast the water rises
+        readonly float[] bowImmersion = new float[2], bowRise = new float[2], bowDebt = new float[2];
 
         void Awake()
         {
@@ -61,7 +76,9 @@ namespace SailingGame.Ship
             rb = GetComponent<Rigidbody>();
             wake = GetComponent<ShipWake>();
             BuildProbes();
-            droplets = CreateSystem("Spray Droplets", 12000, 1.0f, 0.95f, dropletMaterial, true);
+            // Droplets live in the ship's space: they move with it, and their streaks show only the speed
+            // relative to the hull (in world space a 15 m/s ship turns every droplet into a long streak)
+            droplets = CreateSystem("Spray Droplets", 4000, 1.0f, 0.95f, dropletMaterial, true);
             mist = CreateSystem("Spray Mist", 1500, 0.15f, 0.14f, mistMaterial, false);
         }
 
@@ -76,11 +93,15 @@ namespace SailingGame.Ship
                     float z = Mathf.Lerp(hull.zMin, hull.zMax, t);
                     float hw = hull.HalfWidthAt(z);
                     if (hw < 0.3f) continue;
+                    // Hull normal at the waterline: near the bow the side turns forward
+                    float dz = 0.5f;
+                    float slope = (hull.HalfWidthAt(z + dz) - hull.HalfWidthAt(z - dz)) / (2f * dz);
                     list.Add(new Probe
                     {
                         local = new Vector3(hull.centerX + side * hw, hull.waterlineY, z),
-                        outward = new Vector3(side, 0f, 0f),
+                        outward = new Vector3(side, 0f, -slope).normalized,
                         bowness = hull.bowSign > 0f ? t : 1f - t,
+                        side = true,
                     });
                 }
             }
@@ -101,7 +122,7 @@ namespace SailingGame.Ship
             var main = ps.main;
             main.playOnAwake = false;
             main.loop = false;
-            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.simulationSpace = stretched ? ParticleSystemSimulationSpace.Local : ParticleSystemSimulationSpace.World;
             main.maxParticles = maxParticles;
             main.gravityModifier = gravity;
             main.startColor = new Color(1f, 1f, 1f, alpha);
@@ -127,7 +148,7 @@ namespace SailingGame.Ship
 
             var limit = ps.limitVelocityOverLifetime;
             limit.enabled = true;
-            limit.drag = stretched ? 0.25f : 1.5f;
+            limit.drag = stretched ? 0.25f : 0.5f;
 
             var renderer = go.GetComponent<ParticleSystemRenderer>();
             if (stretched)
@@ -140,7 +161,7 @@ namespace SailingGame.Ship
             {
                 renderer.renderMode = ParticleSystemRenderMode.Billboard;
             }
-            renderer.sortMode = ParticleSystemSortMode.Distance;
+            renderer.sortMode = stretched ? ParticleSystemSortMode.None : ParticleSystemSortMode.Distance;
             renderer.sharedMaterial = material;
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             renderer.receiveShadows = false;
@@ -158,11 +179,14 @@ namespace SailingGame.Ship
 
         void FixedUpdate()
         {
+            using var perf = SailingGame.Core.PerfTimer.Measure("Spray");
             var ocean = OceanFFT.Instance;
             if (ocean == null || probes == null) return;
             float dt = Time.fixedDeltaTime;
             float now = Time.time;
             Vector3 windDir = ocean.WindVector;
+            bowImmersion[0] = bowImmersion[1] = float.NegativeInfinity;
+            bowRise[0] = bowRise[1] = 0f;
 
             for (int i = 0; i < probes.Length; i++)
             {
@@ -199,12 +223,21 @@ namespace SailingGame.Ship
                 float slam = -hullVel.y - slamThreshold;
                 if (slam > 0f && p.bowness > 0.67f) impact += slam;
 
-                if (impact < minImpact || Mathf.Abs(water - wp.y) > surfaceBand || now - p.lastSplash < cooldown) continue;
+                if (p.side && p.bowness >= 1f - bowSprayZone)
+                {
+                    int si = p.local.x > hull.centerX ? 1 : 0;
+                    bowImmersion[si] = Mathf.Max(bowImmersion[si], water - wp.y);
+                    bowRise[si] = Mathf.Max(bowRise[si], rel.y + dyn.y);
+                }
+
+                bool atSurface = Mathf.Abs(water - wp.y) <= surfaceBand;
+                if (impact < minImpact || !atSurface || now - p.lastSplash < cooldown) continue;
 
                 p.lastSplash = now;
-                Emit(new Vector3(samplePos.x, water, samplePos.z), outward, impact);
+                Emit(new Vector3(wp.x, water, wp.z), outward, impact, hullVel);
             }
             if (wake != null) wake.SetProbes(probeXZ, probes.Length);
+            BowWave(dt);
         }
 
         int splashCount;
@@ -213,35 +246,137 @@ namespace SailingGame.Ship
 
         void LateUpdate()
         {
+            // Reported to the performance monitor (Logs/perf.log) instead of the console
+            SailingGame.Core.PerfTimer.SetValue("drops", droplets.particleCount);
+            SailingGame.Core.PerfTimer.SetValue("mist", mist.particleCount);
             if (Time.time < splashLogTime) return;
-            Debug.Log($"[Spray] {splashCount} splashes in 2 s, total intensity {splashIntensity:F1}");
+            SailingGame.Core.PerfTimer.SetValue("splashes/2s", splashCount);
             splashCount = 0;
             splashIntensity = 0f;
             splashLogTime = Time.time + 2f;
         }
 
-        void Emit(Vector3 pos, Vector3 outward, float intensity)
+        /// <summary>
+        /// The bow wave: while the ship moves, the forward part of the hull keeps peeling a low sheet of spray
+        /// off its sides. It comes in uneven gusts (more when the bow digs in), from random points along the bow,
+        /// in small clumps; each droplet starts just inside the planking so it seems to come off the hull itself.
+        /// </summary>
+        void BowWave(float dt)
+        {
+            Vector3 fwd = transform.forward * hull.bowSign;
+            Vector3 vel = rb != null ? rb.linearVelocity : Vector3.zero;
+            float speed = Vector3.Dot(vel, fwd);
+            float excess = speed - bowSprayMinSpeed;
+            if (excess <= 0f) { bowDebt[0] = bowDebt[1] = 0f; return; }
+
+            float bowZ = hull.bowSign > 0f ? hull.zMax : hull.zMin;
+            float zoneLength = hull.Length * bowSprayZone;
+            for (int si = 0; si < 2; si++)
+            {
+                if (bowImmersion[si] < -surfaceBand) continue; // bow lifted out of the water
+                float side = si == 0 ? -1f : 1f;
+                float dig = Mathf.Clamp(1f + bowImmersion[si] * 0.8f + Mathf.Max(0f, bowRise[si]) * 0.25f, 0.15f, 3f);
+                float noise = Mathf.PerlinNoise(Time.time * 1.3f, si * 7.31f + 0.5f);
+                float pulse = noise * noise * 2.2f;
+                bowDebt[si] += bowSprayRate * excess * dig * pulse * dt;
+
+                int clumps = 0;
+                while (bowDebt[si] >= 1f && clumps < 12)
+                {
+                    clumps++;
+                    int size = Random.Range(1, 7);
+                    bowDebt[si] -= size;
+
+                    // Mostly near the stem
+                    float t = Random.value;
+                    float z = bowZ - hull.bowSign * (0.03f + t * t) * zoneLength;
+                    float hw = hull.HalfWidthAt(z);
+                    if (hw < 0.15f) continue;
+                    float slope = (hull.HalfWidthAt(z + 0.5f) - hull.HalfWidthAt(z - 0.5f));
+                    Vector3 n = transform.TransformDirection(new Vector3(side, 0f, -slope));
+                    n.y = 0f;
+                    n.Normalize();
+                    float y = hull.waterlineY + Mathf.Clamp(bowImmersion[si], -0.5f, 1.5f) + Random.Range(-0.2f, 0.3f);
+                    Vector3 start = transform.TransformPoint(new Vector3(hull.centerX + side * hw, y, z)) - n * 0.3f;
+                    Vector3 aft = Vector3.Cross(Vector3.up, n);
+                    if (Vector3.Dot(aft, fwd) > 0f) aft = -aft;
+
+                    float strength = Random.Range(0.4f, 1.3f) * Mathf.Sqrt(dig);
+                    Vector3 clumpVel = aft * (speed * Random.Range(0.25f, 0.6f))
+                                     + n * (Random.Range(0.8f, 2.2f) * strength)
+                                     + Vector3.up * (Random.Range(0.1f, 1.4f) * strength);
+                    float life = Random.Range(0.35f, 0.9f);
+                    for (int k = 0; k < size; k++)
+                        EmitDroplet(start + Random.insideUnitSphere * 0.15f, clumpVel + Random.insideUnitSphere * 0.4f,
+                            DropletSize() * 0.8f, life * Random.Range(0.75f, 1.25f));
+                }
+
+                // Now and then a faint puff of mist where the bow wave breaks
+                if (Random.value < 0.012f * dig * pulse * Mathf.Min(excess, 10f))
+                {
+                    float z = bowZ - hull.bowSign * Random.Range(0.05f, 0.5f) * zoneLength;
+                    Vector3 n = transform.TransformDirection(new Vector3(side, 0f, 0f));
+                    Vector3 pos = transform.TransformPoint(new Vector3(hull.centerX + side * hull.HalfWidthAt(z), hull.waterlineY, z));
+                    var ep = new ParticleSystem.EmitParams
+                    {
+                        position = pos + n * 0.5f + Vector3.up * Random.Range(0.2f, 0.8f),
+                        velocity = new Vector3(vel.x, 0f, vel.z) * inheritShipVelocity + n * Random.Range(1.5f, 3f) + Vector3.up * Random.Range(0.2f, 0.6f),
+                        startSize = Random.Range(mistSize.x, mistSize.y) * 0.7f,
+                        startLifetime = Random.Range(1.5f, 2.5f),
+                    };
+                    mist.Emit(ep, 1);
+                }
+            }
+        }
+
+        /// <summary>Mostly fine droplets, a few big ones.</summary>
+        float DropletSize() => Mathf.Lerp(dropletSize.x, dropletSize.y, Random.value * Random.value * Random.value);
+
+        /// <summary>Droplet at a world position with a velocity relative to the hull (the system lives in ship space).</summary>
+        void EmitDroplet(Vector3 worldPos, Vector3 relativeVelocity, float size, float lifetime)
+        {
+            var t = droplets.transform;
+            var ep = new ParticleSystem.EmitParams
+            {
+                position = t.InverseTransformPoint(worldPos),
+                velocity = t.InverseTransformDirection(relativeVelocity),
+                startSize = size,
+                startLifetime = lifetime,
+            };
+            droplets.Emit(ep, 1);
+        }
+
+        void Emit(Vector3 pos, Vector3 outward, float intensity, Vector3 hullVel)
         {
             splashCount++;
             splashIntensity += intensity;
-            int count = Mathf.Clamp(Mathf.RoundToInt(intensity * dropletsPerUnitIntensity), 15, maxDropletsPerSplash);
-            float power = Mathf.Clamp(intensity, 0.3f, 3f);
+            int count = Mathf.Clamp(Mathf.RoundToInt(intensity * dropletsPerUnitIntensity * Random.Range(0.5f, 1.5f)), 10, maxDropletsPerSplash);
+            float power = Mathf.Clamp(intensity, 0.3f, 2f);
             var ep = new ParticleSystem.EmitParams();
 
             // Droplets: a fan-shaped sheet thrown up and out along the hull, stretched by their speed
             Vector3 along = Vector3.Cross(outward, Vector3.up);
+            // Keep part of the ship's speed, or the ship sails through its own spray and it ends up on deck
+            Vector3 inherited = new Vector3(hullVel.x, 0f, hullVel.z) * inheritShipVelocity;
+            Vector3 fwd = transform.forward * hull.bowSign;
+            float shipSpeed = Mathf.Max(0f, Vector3.Dot(hullVel, fwd));
+            // Each splash differs: where along the hull, how wide, which way the fan leans
+            pos += along * Random.Range(-1.2f, 1.2f);
+            float width = Random.Range(0.6f, 2f);
+            float lean = Random.Range(-0.6f, 0.6f);
             for (int i = 0; i < count; i++)
             {
                 float spreadAlong = Random.Range(-1f, 1f);
-                ep.position = pos + along * (spreadAlong * 1.5f) + outward * 0.25f + Vector3.up * Random.Range(0f, 0.3f);
+                // Starts just inside the planking: the hull hides the first instant, so it comes off the hull itself
+                Vector3 position = pos + along * (spreadAlong * width) - outward * 0.25f + Vector3.up * Random.Range(0f, 0.3f);
                 float speed = upSpeed * power * Mathf.Lerp(0.4f, 1.3f, Random.value * Random.value);
-                ep.velocity = Vector3.up * speed
-                            + outward * (outSpeed * Random.Range(0.2f, 1.1f))
-                            + along * (spreadAlong * Random.Range(0.3f, 1.5f))
-                            + Random.insideUnitSphere * 0.5f;
-                ep.startSize = Random.Range(dropletSize.x, dropletSize.y);
-                ep.startLifetime = Random.Range(0.7f, 1.4f);
-                droplets.Emit(ep, 1);
+                // Relative to the hull: up and out, then carried back along the side by the passing water
+                Vector3 velocity = Vector3.up * speed
+                                 + outward * (outSpeed * Random.Range(0.2f, 1.1f))
+                                 + along * ((spreadAlong + lean) * Random.Range(0.3f, 1.5f))
+                                 - fwd * (shipSpeed * sprayDriftAft * Random.Range(0.6f, 1.2f))
+                                 + Random.insideUnitSphere * 0.5f;
+                EmitDroplet(position, velocity, DropletSize(), Random.Range(0.6f, 1.4f));
             }
 
             // Mist: a few large, faint puffs that linger and drift
@@ -249,7 +384,7 @@ namespace SailingGame.Ship
             for (int i = 0; i < mistCount; i++)
             {
                 ep.position = pos + along * Random.Range(-1.5f, 1.5f) + outward * 0.6f + Vector3.up * Random.Range(0.5f, 1.5f * power);
-                ep.velocity = Vector3.up * Random.Range(0.5f, 1.5f) * power + outward * Random.Range(0.3f, 1.2f);
+                ep.velocity = Vector3.up * Random.Range(0.5f, 1.5f) * power + outward * Random.Range(1.5f, 3f) + inherited * 0.8f;
                 ep.startSize = Random.Range(mistSize.x, mistSize.y);
                 ep.startLifetime = Random.Range(2f, 3.5f);
                 mist.Emit(ep, 1);

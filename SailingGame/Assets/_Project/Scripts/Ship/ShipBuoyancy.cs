@@ -112,6 +112,7 @@ namespace SailingGame.Ship
 
         void FixedUpdate()
         {
+            using var perf = SailingGame.Core.PerfTimer.Measure("Buoyancy");
             var ocean = OceanFFT.Instance;
             if (ocean == null || localPoints == null) return;
 

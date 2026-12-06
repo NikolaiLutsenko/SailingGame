@@ -101,8 +101,21 @@ namespace SailingGame.Ocean
 
         void OnValidate() => spectrumDirty = true;
 
+        /// <summary>
+        /// Set the wind that shapes the waves (called by WindSystem). Rebuilds the spectrum,
+        /// so call it only when the mean wind has changed noticeably.
+        /// </summary>
+        public void SetWind(float direction, float speed)
+        {
+            if (Mathf.Approximately(direction, windDirection) && Mathf.Approximately(speed, windSpeed)) return;
+            windDirection = direction;
+            windSpeed = speed;
+            spectrumDirty = true;
+        }
+
         void Update()
         {
+            using var perf = SailingGame.Core.PerfTimer.Measure("Ocean");
             if (Application.isPlaying) Simulate(Time.time, Time.deltaTime);
         }
 

@@ -6,7 +6,7 @@ namespace SailingGame.CameraControl
 {
     /// <summary>
     /// Orbit camera around a target (the ship).
-    /// Right mouse + drag: orbit. Mouse wheel: zoom. W / S: lower / raise the view angle.
+    /// Right mouse + drag: orbit. Mouse wheel: zoom. Up / Down arrows: lower / raise the view angle.
     /// Base for the gameplay camera of Stage 1.
     /// </summary>
     public class OrbitCamera : MonoBehaviour
@@ -27,7 +27,7 @@ namespace SailingGame.CameraControl
         [Header("Input")]
         public float orbitSensitivity = 0.15f;
         public float zoomSensitivity = 0.12f;
-        [Tooltip("Degrees per second for W / S")]
+        [Tooltip("Degrees per second for the Up / Down arrows")]
         public float pitchKeySpeed = 35f;
         [Tooltip("Higher = snappier")]
         public float smoothing = 10f;
@@ -76,8 +76,9 @@ namespace SailingGame.CameraControl
 
             if (keyboard != null)
             {
-                if (keyboard.wKey.isPressed) pitch -= pitchKeySpeed * Time.unscaledDeltaTime;
-                if (keyboard.sKey.isPressed) pitch += pitchKeySpeed * Time.unscaledDeltaTime;
+                // W / S are the sails now; camera angle moved to the arrow keys
+                if (keyboard.upArrowKey.isPressed) pitch -= pitchKeySpeed * Time.unscaledDeltaTime;
+                if (keyboard.downArrowKey.isPressed) pitch += pitchKeySpeed * Time.unscaledDeltaTime;
             }
 
             pitch = Mathf.Clamp(pitch, minPitch, maxPitch);

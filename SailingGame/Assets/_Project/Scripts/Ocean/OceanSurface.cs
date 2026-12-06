@@ -47,11 +47,13 @@ namespace SailingGame.Ocean
 
         void Update()
         {
+            using var perf = SailingGame.Core.PerfTimer.Measure("OceanSurface");
             if (dirty) Rebuild();
         }
 
         void LateUpdate()
         {
+            using var perf = SailingGame.Core.PerfTimer.Measure("OceanSurface");
             if (!Application.isPlaying) return;
             Camera cam = targetCamera != null ? targetCamera : Camera.main;
             if (cam == null) return;

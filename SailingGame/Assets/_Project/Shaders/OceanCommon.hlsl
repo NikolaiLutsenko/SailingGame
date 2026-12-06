@@ -133,17 +133,22 @@ float OceanHullWidthAtSlice(int s)
     return min(w2, w3);
 }
 
-// Water is only hidden ABOVE the deck: below it the hull itself already occludes the water inside.
+// Water is hidden from the waterline up. Below the waterline the hull itself occludes the water inside.
+// Between the waterline and the deck the gun ports are open holes, so water inside must be hidden there too;
+// that band uses an extra inset so the mask never pokes out of the hull side (no "hole" in the sea).
+#define OCEAN_GUNDECK_INSET 0.3
 bool OceanInsideHull(float3 positionWS)
 {
     if (_OceanHullParams2.x < 0.5) return false;
     float3 p = mul(_OceanHullWorldToLocal, float4(positionWS, 1.0)).xyz;
     float t = (p.z - _OceanHullParams.x) / max(_OceanHullParams.y - _OceanHullParams.x, 0.01);
+    float waterlineY = _OceanHullParams2.z;
     float deckY = _OceanHullParams2.w;
-    if (t < 0.0 || t > 1.0 || p.y < deckY - 0.2 || p.y > _OceanHullParams.w) return false;
+    if (t < 0.0 || t > 1.0 || p.y < waterlineY || p.y > _OceanHullParams.w) return false;
     float f = t * 15.0;
     int i = min((int)f, 14);
     float halfWidth = min(OceanHullWidthAtSlice(i), OceanHullWidthAtSlice(i + 1)); // no overshoot at the bow/stern
+    if (p.y < deckY - 0.2) halfWidth -= OCEAN_GUNDECK_INSET;
     return abs(p.x - _OceanHullParams2.y) < halfWidth;
 }
 

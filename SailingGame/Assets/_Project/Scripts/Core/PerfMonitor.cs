@@ -1,0 +1,220 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using Unity.Profiling;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace SailingGame.Core
+{
+    /// <summary>
+    /// Cheap timer for our own systems: <c>using var _ = PerfTimer.Measure("Sails");</c> at the top of a method.
+    /// Values (counts, sizes) can be reported with <see cref="SetValue"/>.
+    /// </summary>
+    public static class PerfTimer
+    {
+        internal class Section { public long ticks; public int calls; }
+
+        internal static readonly Dictionary<string, Section> sections = new Dictionary<string, Section>();
+        internal static readonly Dictionary<string, float> values = new Dictionary<string, float>();
+
+        public readonly struct Scope : IDisposable
+        {
+            readonly Section section;
+            readonly long start;
+            internal Scope(Section s) { section = s; start = Stopwatch.GetTimestamp(); }
+            public void Dispose()
+            {
+                if (section == null) return;
+                section.ticks += Stopwatch.GetTimestamp() - start;
+                section.calls++;
+            }
+        }
+
+        public static Scope Measure(string name)
+        {
+            if (!sections.TryGetValue(name, out var s)) sections[name] = s = new Section();
+            return new Scope(s);
+        }
+
+        public static void SetValue(string name, float value) => values[name] = value;
+    }
+
+    /// <summary>
+    /// Performance monitor. F3 shows a small table; every few seconds a summary line goes to Logs/perf.log
+    /// in the Unity project, so the numbers can be read without describing them.
+    /// Frame time, CPU main / render thread, GPU, draw calls, triangles, garbage, and our own systems.
+    /// </summary>
+    public class PerfMonitor : MonoBehaviour
+    {
+        [Tooltip("Seconds between lines in the log file")]
+        public float logInterval = 5f;
+        [Tooltip("Frames ignored after start (loading spikes)")]
+        public float warmupSeconds = 3f;
+        public bool showOnStart;
+
+        ProfilerRecorder batches, setPass, triangles, gcAlloc, mainThread;
+        readonly List<float> frameMs = new List<float>(2048);
+        readonly FrameTiming[] timing = new FrameTiming[1];
+        double cpuMain, cpuRender, gpu;
+        int timingFrames;
+        double batchesSum, setPassSum, trisSum, gcSum, mainSum;
+        int statFrames;
+        float windowStart;
+        bool show;
+        string hudText = "";
+        string logPath;
+        readonly Dictionary<string, double> sectionMs = new Dictionary<string, double>();
+
+        void OnEnable()
+        {
+            batches = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Batches Count");
+            setPass = ProfilerRecorder.StartNew(ProfilerCategory.Render, "SetPass Calls Count");
+            triangles = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Triangles Count");
+            gcAlloc = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame");
+            mainThread = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread", 15);
+            show = showOnStart;
+            windowStart = Time.realtimeSinceStartup + warmupSeconds;
+            OpenLog();
+        }
+
+        void OnDisable()
+        {
+            batches.Dispose(); setPass.Dispose(); triangles.Dispose(); gcAlloc.Dispose(); mainThread.Dispose();
+            Append("=== stop ===");
+        }
+
+        void OpenLog()
+        {
+            string dir = Application.isEditor
+                ? Path.Combine(Path.GetDirectoryName(Application.dataPath) ?? ".", "Logs")
+                : Path.Combine(Application.persistentDataPath, "Logs");
+            Directory.CreateDirectory(dir);
+            logPath = Path.Combine(dir, "perf.log");
+            var sb = new StringBuilder();
+            sb.Append("=== start ").Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture))
+              .Append(" | Unity ").Append(Application.unityVersion)
+              .Append(" | ").Append(SystemInfo.graphicsDeviceName).Append(" (").Append(SystemInfo.graphicsDeviceType).Append(')')
+              .Append(" | CPU ").Append(SystemInfo.processorType)
+              .Append(" | ").Append(Screen.width).Append('x').Append(Screen.height)
+              .Append(" | quality ").Append(QualitySettings.names[QualitySettings.GetQualityLevel()])
+              .Append(" | vsync ").Append(QualitySettings.vSyncCount)
+              .Append(" | editor ").Append(Application.isEditor)
+              .Append(" ===");
+            Append(sb.ToString());
+        }
+
+        void Append(string line)
+        {
+            if (logPath == null) return;
+            try { File.AppendAllText(logPath, line + "\n"); }
+            catch (Exception) { /* a locked file must never break the game */ }
+        }
+
+        void Update()
+        {
+            var kb = Keyboard.current;
+            if (kb != null && kb.f3Key.wasPressedThisFrame) show = !show;
+
+            FrameTimingManager.CaptureFrameTimings();
+            float now = Time.realtimeSinceStartup;
+            if (now < windowStart)
+            {
+                ResetWindow();
+                return;
+            }
+
+            frameMs.Add(Time.unscaledDeltaTime * 1000f);
+            if (FrameTimingManager.GetLatestTimings(1, timing) > 0)
+            {
+                cpuMain += timing[0].cpuMainThreadFrameTime;
+                cpuRender += timing[0].cpuRenderThreadFrameTime;
+                gpu += timing[0].gpuFrameTime;
+                timingFrames++;
+            }
+            batchesSum += batches.LastValue;
+            setPassSum += setPass.LastValue;
+            trisSum += triangles.LastValue;
+            gcSum += gcAlloc.LastValue;
+            mainSum += mainThread.LastValue * 1e-6;
+            statFrames++;
+
+            if (now - windowStart >= logInterval) Flush(now);
+        }
+
+        void ResetWindow()
+        {
+            frameMs.Clear();
+            cpuMain = cpuRender = gpu = 0; timingFrames = 0;
+            batchesSum = setPassSum = trisSum = gcSum = mainSum = 0; statFrames = 0;
+            foreach (var s in PerfTimer.sections.Values) { s.ticks = 0; s.calls = 0; }
+            windowStart = Mathf.Max(windowStart, Time.realtimeSinceStartup);
+        }
+
+        void Flush(float now)
+        {
+            int n = frameMs.Count;
+            if (n == 0) { ResetWindow(); return; }
+            frameMs.Sort();
+            double sum = 0;
+            foreach (float f in frameMs) sum += f;
+            float avg = (float)(sum / n);
+            float p95 = frameMs[Mathf.Min(n - 1, (int)(n * 0.95f))];
+            float max = frameMs[n - 1];
+            double tickToMs = 1000.0 / Stopwatch.Frequency;
+
+            var ci = CultureInfo.InvariantCulture;
+            var sb = new StringBuilder();
+            sb.Append(DateTime.Now.ToString("HH:mm:ss", ci))
+              .AppendFormat(ci, " fps {0:F0} | frame avg {1:F2} p95 {2:F2} max {3:F2} ms", 1000f / avg, avg, p95, max);
+            if (timingFrames > 0)
+                sb.AppendFormat(ci, " | cpu main {0:F2} render {1:F2} gpu {2:F2} ms",
+                    cpuMain / timingFrames, cpuRender / timingFrames, gpu / timingFrames);
+            else if (mainSum > 0)
+                sb.AppendFormat(ci, " | main thread {0:F2} ms (no GPU timing)", mainSum / statFrames);
+            if (statFrames > 0)
+                sb.AppendFormat(ci, " | batches {0:F0} setpass {1:F0} tris {2:F0}k gc {3:F1} KB/frame",
+                    batchesSum / statFrames, setPassSum / statFrames, trisSum / statFrames / 1000.0, gcSum / statFrames / 1024.0);
+
+            sectionMs.Clear();
+            if (PerfTimer.sections.Count > 0)
+            {
+                sb.Append(" | ours");
+                foreach (var kv in PerfTimer.sections)
+                {
+                    double ms = kv.Value.ticks * tickToMs / n;
+                    sectionMs[kv.Key] = ms;
+                    sb.AppendFormat(ci, " {0} {1:F3}", kv.Key, ms);
+                }
+                sb.Append(" ms/frame");
+            }
+            if (PerfTimer.values.Count > 0)
+            {
+                sb.Append(" |");
+                foreach (var kv in PerfTimer.values) sb.AppendFormat(ci, " {0} {1:0.##}", kv.Key, kv.Value);
+            }
+#if UNITY_EDITOR
+            sb.Append(" | scene views ").Append(UnityEditor.SceneView.sceneViews.Count)
+              .Append(Application.isFocused ? "" : " | UNFOCUSED");
+#endif
+            Append(sb.ToString());
+            hudText = sb.ToString().Replace(" | ", "\n");
+            windowStart = now;
+            ResetWindow();
+        }
+
+        void OnGUI()
+        {
+            if (!show) return;
+            var style = new GUIStyle(GUI.skin.box);
+            style.alignment = TextAnchor.UpperLeft;
+            style.fontSize = 13;
+            string text = string.IsNullOrEmpty(hudText) ? "Performance: collecting..." : hudText;
+            var size = style.CalcSize(new GUIContent(text));
+            GUI.Box(new Rect(Screen.width - size.x - 12f, 10f, size.x + 4f, size.y + 4f), text, style);
+        }
+    }
+}

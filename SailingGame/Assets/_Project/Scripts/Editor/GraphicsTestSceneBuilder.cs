@@ -3,6 +3,7 @@ using SailingGame.CameraControl;
 using System.Collections.Generic;
 using SailingGame.Ocean;
 using SailingGame.Ship;
+using SailingGame.Wind;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -28,6 +29,7 @@ namespace SailingGame.EditorTools
         const string WakeComputePath = "Assets/_Project/Shaders/ShipWake.compute";
         const string DropletMaterialPath = "Assets/_Project/Materials/SprayDroplets.mat";
         const string MistMaterialPath = "Assets/_Project/Materials/SprayMist.mat";
+        const string SailPolarPath = "Assets/_Project/Data/SailPolar_Frigate.asset";
         // Measured from the frigate mesh: main deck ~4.4 m above the keel; real draft ~3.1 m
         const float ShipDraft = 3.1f;
         const float ShipFreeboardToDeck = 1.3f;
@@ -41,6 +43,11 @@ namespace SailingGame.EditorTools
         [MenuItem("SailingGame/Create Graphics Test Scene")]
         public static void Create()
         {
+            if (EditorApplication.isPlaying)
+            {
+                Debug.LogWarning("Stop Play mode first, then create the scene.");
+                return;
+            }
             if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
             if (File.Exists(ScenePath) &&
                 !EditorUtility.DisplayDialog("Graphics Test Scene",
@@ -137,7 +144,9 @@ namespace SailingGame.EditorTools
                 ship.AddComponent<ShipBuoyancy>();
                 var wake = ship.AddComponent<ShipWake>();
                 wake.compute = AssetDatabase.LoadAssetAtPath<ComputeShader>(WakeComputePath);
-                ship.AddComponent<ShipTestPropulsion>();
+                var propulsion = ship.AddComponent<ShipTestPropulsion>();
+                propulsion.polar = LoadOrCreateSailPolar();
+                SailRigBuilder.Build(ship, hull);
                 var splashes = ship.AddComponent<ShipSplashes>();
                 var sprayShader = Shader.Find("SailingGame/Spray");
                 AssetDatabase.DeleteAsset("Assets/_Project/Materials/Spray.mat"); // old single material
@@ -169,6 +178,19 @@ namespace SailingGame.EditorTools
                 Debug.LogWarning($"Ship model not found at {ShipPath}");
             }
 
+            // --- Wind: the single source of wind; it drives the ocean spectrum from now on.
+            // Created inactive so its fields are set before OnEnable pushes them to the ocean.
+            var windGo = new GameObject("Wind");
+            windGo.SetActive(false);
+            var wind = windGo.AddComponent<WindSystem>();
+            wind.baseDirection = fft.windDirection;
+            wind.baseSpeed = WindSpeed;
+            windGo.SetActive(true);
+
+            // --- TEMPORARY landmark buoys, to see that the ship moves
+            var buoysGo = new GameObject("TestBuoys");
+            buoysGo.AddComponent<TestBuoys>().target = GameObject.Find("AleksandrFrigate")?.transform;
+
             // --- Camera: low cinematic angle (horizon visible), facing roughly toward the sun, orbitable in Play ---
             var camGo = new GameObject("Main Camera");
             camGo.tag = "MainCamera";
@@ -185,6 +207,9 @@ namespace SailingGame.EditorTools
 
             // Camera on the windward side, looking roughly downwind: waves approach and hit the near side
             Vector3 lookDir = Quaternion.Euler(0f, CameraAngleFromWind, 0f) * fft.WindVector;
+            camGo.AddComponent<SailingGame.Core.PerfMonitor>();
+            // GPU / CPU frame timings for the performance monitor
+            PlayerSettings.enableFrameTimingStats = true;
             var orbit = camGo.AddComponent<OrbitCamera>();
             orbit.target = GameObject.Find("AleksandrFrigate")?.transform;
             orbit.targetOffset = new Vector3(0f, 6f, 0f);
@@ -203,6 +228,16 @@ namespace SailingGame.EditorTools
         // ------------------------------------------------------------------ hull measurement
 
         /// <summary>Measures keel, underwater length and waterline widths from the ship's meshes (local space).</summary>
+        static SailPolar LoadOrCreateSailPolar()
+        {
+            var polar = AssetDatabase.LoadAssetAtPath<SailPolar>(SailPolarPath);
+            if (polar != null) return polar;
+            if (!AssetDatabase.IsValidFolder("Assets/_Project/Data")) AssetDatabase.CreateFolder("Assets/_Project", "Data");
+            polar = ScriptableObject.CreateInstance<SailPolar>();
+            AssetDatabase.CreateAsset(polar, SailPolarPath);
+            return polar;
+        }
+
         static void MeasureHull(GameObject ship, ShipHull hull)
         {
             var root = ship.transform;

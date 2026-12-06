@@ -1,40 +1,67 @@
+using SailingGame.Wind;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
 namespace SailingGame.Ship
 {
     /// <summary>
-    /// TEMPORARY test drive: press T (in the Game view) to start / stop moving forward,
-    /// to see the bow wave and the wake. Real sailing comes in stage 1.
+    /// TEMPORARY test drive (stage 1): the speed comes from the wind, the polar diagram and the sail level.
+    /// W / S — sails (ShipSails). A / D — rudder (hold; it returns to centre when released).
+    /// Q / E — turn the WIND by 15 degrees.
     /// </summary>
     [RequireComponent(typeof(Rigidbody), typeof(ShipHull))]
     public class ShipTestPropulsion : MonoBehaviour
     {
-        [Tooltip("Target speed, m/s (2 m/s is about 4 knots)")]
-        public float targetSpeed = 2f;
+        public SailPolar polar;
         [Tooltip("Maximum push, m/s^2")]
-        public float maxAcceleration = 0.6f;
+        public float maxAcceleration = 0.9f;
+        [Tooltip("Q / E turn the wind by this many degrees")]
+        public float windStep = 15f;
+
+        [Header("Rudder")]
+        [Tooltip("Turning radius with full rudder, m (~1.5 hull lengths)")]
+        public float turnRadius = 60f;
+        [Tooltip("Turn rate limit, degrees per second")]
+        public float maxTurnRate = 12f;
+        [Tooltip("The rudder acts as if the ship moved at least this fast, m/s. Real ships cannot steer without speed; " +
+                 "a small minimum keeps the ship from getting stuck head to wind")]
+        public float minSteerSpeed = 0.6f;
+        [Tooltip("Seconds to move the rudder from centre to hard over")]
+        public float rudderTime = 1.5f;
+        [Tooltip("How strongly the keel resists sideways drift, 1/s")]
+        public float lateralDrag = 1.5f;
 
         Rigidbody rb;
         ShipHull hull;
-        bool running;
+        ShipSails sails;
         GUIStyle style;
+        float targetSpeed;
+        float rudder;   // -1 = hard to port (left), +1 = hard to starboard (right)
+        float steerInput;
 
         void Awake()
         {
             rb = GetComponent<Rigidbody>();
             hull = GetComponent<ShipHull>();
+            sails = GetComponent<ShipSails>();
+            if (polar == null) polar = SailPolar.CreateDefault();
         }
 
         void Update()
         {
             var keyboard = Keyboard.current;
-            if (keyboard != null && keyboard.tKey.wasPressedThisFrame)
+            if (keyboard == null) return;
+            steerInput = (keyboard.dKey.isPressed ? 1f : 0f) - (keyboard.aKey.isPressed ? 1f : 0f);
+            var wind = WindSystem.Instance;
+            if (wind != null)
             {
-                running = !running;
-                Debug.Log($"[Test drive] {(running ? "ON" : "OFF")}");
+                if (keyboard.qKey.wasPressedThisFrame) wind.baseDirection = Mathf.Repeat(wind.baseDirection - windStep, 360f);
+                if (keyboard.eKey.wasPressedThisFrame) wind.baseDirection = Mathf.Repeat(wind.baseDirection + windStep, 360f);
             }
         }
+
+        /// <summary>Set sail, 0..1 (no ShipSails component = full sail).</summary>
+        float SailLevel => sails != null ? sails.Deployed : 1f;
 
         Vector3 Bow
         {
@@ -48,20 +75,63 @@ namespace SailingGame.Ship
 
         void FixedUpdate()
         {
-            if (!running) return;
+            var wind = WindSystem.Instance;
             Vector3 bow = Bow;
             float speed = Vector3.Dot(rb.linearVelocity, bow);
-            // Hold the target speed against the water drag
-            float accel = Mathf.Clamp((targetSpeed - speed) * 0.8f + targetSpeed * rb.linearDamping, 0f, maxAcceleration);
+            targetSpeed = wind != null ? polar.TargetSpeed(wind.TrueWindAngle(bow), wind.Speed) * SailLevel : 0f;
+
+            // --- Keel: kills sideways drift, so after a turn the ship goes where the bow points
+            Vector3 side = Vector3.Cross(Vector3.up, bow);
+            float sideSpeed = Vector3.Dot(rb.linearVelocity, side);
+            rb.AddForce(-side * (sideSpeed * lateralDrag), ForceMode.Acceleration);
+
+            // --- Rudder: moves gradually; the turn rate grows with the speed through the water
+            float rudderStep = Time.fixedDeltaTime / Mathf.Max(rudderTime, 0.05f);
+            rudder = Mathf.MoveTowards(rudder, steerInput, rudderStep);
+            // Constant turning radius: turn rate = speed / radius (faster ship turns faster, same circle)
+            float steerSpeed = Mathf.Max(Mathf.Abs(speed), minSteerSpeed);
+            float turnRate = Mathf.Min(steerSpeed / Mathf.Max(turnRadius, 1f), maxTurnRate * Mathf.Deg2Rad);
+            float desiredYawRate = rudder * turnRate * Mathf.Sign(speed + 0.01f);
+            float yawRate = rb.angularVelocity.y;
+            float yawAccel = Mathf.Clamp((desiredYawRate - yawRate) * 1.5f, -0.08f, 0.08f);
+            rb.AddTorque(Vector3.up * yawAccel, ForceMode.Acceleration);
+
+            if (targetSpeed <= 0f) return;
+            // Thrust = water drag at the target speed (so the ship can actually reach it)
+            // + a limited extra push toward the target (a heavy ship gains speed slowly)
+            float hold = targetSpeed * rb.linearDamping;
+            float extra = Mathf.Clamp((targetSpeed - speed) * 0.5f, -maxAcceleration, maxAcceleration);
+            float accel = Mathf.Max(0f, hold + extra);
             rb.AddForce(bow * accel, ForceMode.Acceleration);
         }
+
+        static string PointOfSail(float twa) =>
+            twa < 45f ? "IN IRONS (no-go)" :
+            twa < 67f ? "close-hauled" :
+            twa < 105f ? "beam reach" :
+            twa < 160f ? "broad reach" : "running";
 
         void OnGUI()
         {
             style ??= new GUIStyle(GUI.skin.label) { fontSize = 18, normal = { textColor = Color.white } };
             float knots = Vector3.Dot(rb.linearVelocity, Bow) * 1.944f;
-            GUI.Label(new Rect(16, 12, 600, 30),
-                $"T — test drive: {(running ? "ON" : "OFF")}   speed {knots:F1} kn", style);
+            GUI.Label(new Rect(16, 12, 900, 30),
+                $"W / S — sails: {SailLevel * 100f:F0}%{(sails != null && Mathf.Abs(sails.Level - sails.Deployed) > 0.005f ? $" → {sails.Level * 100f:F0}%" : "")}   " +
+                $"speed {knots:F1} kn (target {targetSpeed * 1.944f:F1})", style);
+            var wind = WindSystem.Instance;
+            if (wind == null)
+            {
+                GUI.Label(new Rect(16, 38, 900, 30), "No WindSystem in the scene", style);
+                return;
+            }
+            string rudderText = Mathf.Abs(rudder) < 0.02f ? "centre" :
+                $"{Mathf.Abs(rudder) * 100f:F0}% {(rudder > 0f ? "right" : "left")}";
+            GUI.Label(new Rect(16, 64, 900, 30), $"A / D — rudder: {rudderText}", style);
+            float signed = wind.SignedTrueWindAngle(Bow);
+            float twa = Mathf.Abs(signed);
+            GUI.Label(new Rect(16, 38, 900, 30),
+                $"Q / E — turn wind   wind {wind.Speed:F1} m/s from {(signed >= 0f ? "starboard" : "port")} {twa:F0}°   " +
+                $"{PointOfSail(twa)}   efficiency {polar.Efficiency(twa) * 100f:F0}%", style);
         }
     }
 }

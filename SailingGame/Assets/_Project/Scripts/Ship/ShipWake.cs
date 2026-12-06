@@ -169,6 +169,7 @@ namespace SailingGame.Ship
 
         void Update()
         {
+            using var perf = SailingGame.Core.PerfTimer.Measure("Wake");
             var ocean = OceanFFT.Instance;
             if (ocean == null || ocean.DisplacementTexture == null) return;
 
