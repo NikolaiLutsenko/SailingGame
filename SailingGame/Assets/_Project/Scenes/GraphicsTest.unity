@@ -26097,7 +26097,7 @@ MonoBehaviour:
   ricochetMinSpeed: 60
   maxRicochets: 3
   ricochetSpeedKept: 0.85
-  underwaterDragScale: 120
+  underwaterDragScale: 60
   underwaterMinSpeed: 25
   underwaterMaxDepth: 6
   hullPenetrationSpeed: 95

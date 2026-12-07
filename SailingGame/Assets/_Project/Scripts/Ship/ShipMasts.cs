@@ -155,12 +155,18 @@ namespace SailingGame.Ship
 
         float SeaLevel => OceanFFT.Instance != null ? OceanFFT.Instance.SeaLevel : 0f;
 
+        /// <summary>A mast of any ship starts to go over the side: the ship and the foot of the mast (world).</summary>
+        public static event Action<ShipMasts, Vector3> MastFell;
+        /// <summary>A fallen mast comes down on the water (or settles): the ship and the foot of the mast (world).</summary>
+        public static event Action<ShipMasts, Vector3> MastLanded;
+
         /// <summary>Mast i goes over the side, away from a shot travelling along <paramref name="shotVelocity"/> (world).</summary>
         public void Fall(int i, Vector3 shotVelocity)
         {
             if (state == null || i < 0 || i >= masts.Length || state[i].down) return;
             var m = masts[i];
             if (m.pivot == null) return;
+            MastFell?.Invoke(this, m.pivot.position);
             var st = state[i];
             var parent = m.pivot.parent != null ? m.pivot.parent : transform;
             var rnd = new System.Random(unchecked(i * 7919 + Environment.TickCount));
@@ -349,6 +355,7 @@ namespace SailingGame.Ship
                         st.landedAt = Time.time;
                         st.bounce = Mathf.Min(5f, st.speed * Mathf.Rad2Deg * 0.04f);
                         SplashAlong(m, st);
+                        MastLanded?.Invoke(this, m.pivot.position);
                     }
                 }
                 float angle = st.angle;

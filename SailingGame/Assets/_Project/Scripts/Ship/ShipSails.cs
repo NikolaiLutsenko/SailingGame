@@ -164,6 +164,8 @@ namespace SailingGame.Ship
         public float CrewTimeScale { get; set; } = 1f;
         /// <summary>Current brace angle of the yards, degrees.</summary>
         public float Brace => brace;
+        /// <summary>How full the canvas is with wind: 1 drawing, toward 0 luffing (head to wind).</summary>
+        public float Fill => fill;
 
         ShipHull hull;
         Mesh[] meshes;

@@ -228,6 +228,10 @@ namespace SailingGame.Combat
             smashedMaterial.SetFloat("_TornWidth", 0.42f);
             smashedMaterial.SetFloat("_SpikeLength", 0.9f);
             smashedMaterial.SetFloat("_SootAmount", 1f);
+            // Layers, bottom to top: smashed planking, pocks, shot holes (the hole material's own queue, Transparent-60).
+            // Each kind in its own queue, so where they overlap the order never changes with the view
+            smashedMaterial.renderQueue = holeMaterial.renderQueue - 2;
+            pockMaterial.renderQueue = holeMaterial.renderQueue - 1;
         }
 
         void AddHole(in CannonballSystem.ShipHit h)
@@ -270,6 +274,17 @@ namespace SailingGame.Combat
             }
         }
 
+        static readonly int SeedId = Shader.PropertyToID("_Seed");
+        static MaterialPropertyBlock decalBlock;
+        static int decalPriority;
+
+        /// <summary>Drawing order for marks on hulls (shot holes, smashed planking, burn marks): each new one above the rest.</summary>
+        public static int NextDecalPriority()
+        {
+            if (++decalPriority > 1000000) decalPriority = 1;
+            return decalPriority;
+        }
+
         GameObject AddDecal(in CannonballSystem.ShipHit h, Dictionary<ShipHitZones, Queue<GameObject>> dict, int max,
                             Material material, float size, float depth, string label)
         {
@@ -288,6 +303,13 @@ namespace SailingGame.Combat
                 go.transform.SetParent(root, false);
             }
             list.Enqueue(go);
+            // Its own pattern (the shader must not seed it by world position: the ship moves, the pattern would boil)
+            // and its own place in the drawing order: newer marks on top, so overlapping marks never swap as the camera moves
+            var rend = go.GetComponent<MeshRenderer>();
+            decalBlock ??= new MaterialPropertyBlock();
+            decalBlock.SetFloat(SeedId, Random.value);
+            rend.SetPropertyBlock(decalBlock);
+            rend.rendererPriority = NextDecalPriority();
             // +Z of the box points into the side; a little spin so no two look alike
             Vector3 n = h.normal.sqrMagnitude > 1e-4f ? h.normal.normalized : -h.velocity.normalized;
             Quaternion rot = Quaternion.LookRotation(-n, Mathf.Abs(n.y) > 0.9f ? root.forward : Vector3.up) *

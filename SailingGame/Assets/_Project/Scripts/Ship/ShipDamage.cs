@@ -31,6 +31,9 @@ namespace SailingGame.Ship
         public Vector2 exitHoleRadius = new Vector2(0.11f, 0.17f);
         [Tooltip("A ball stuck in the side plugs most of its hole")]
         [Range(0f, 1f)] public float stuckHoleOpen = 0.3f;
+        [Tooltip("A hole below the waterline is this much bigger (and a ball stuck there leaves it fully open): a shot " +
+                 "'between wind and water' was the one that sank ships")]
+        public float underwaterHoleScale = 2.5f;
         [Tooltip("A new hole this close to an old one makes that one bigger, m")]
         public float mergeDistance = 0.35f;
 
@@ -80,7 +83,7 @@ namespace SailingGame.Ship
         public float hullHPMax = 1000f;
         [Tooltip("HP a full-speed round shot through the side takes (times AmmoType.hullHPScale), divided by hullToughness; " +
                  "coming out the far side a third. 2026-12-07: 8 -> 11.2 (+40%): a first-rate goes down in ~3-4 broadsides of a first-rate")]
-        public float hullHitHP = 11.2f;
+        public float hullHitHP = 16f;
         [Tooltip("HP a fire of ordinary size burns away per second (less as the crew beats it down)")]
         public float fireHPPerSecond = 3f;
 
@@ -549,6 +552,9 @@ namespace SailingGame.Ship
         }
 
         /// <summary>Guns near the shot's path through the side are knocked off their carriages.</summary>
+        /// <summary>A ball hit a gun of any ship: the ship and the gun (world).</summary>
+        public static event System.Action<ShipDamage, Vector3> GunHit;
+
         void HitGuns(in CannonballSystem.ShipHit h, AmmoType ammo)
         {
             if (cannons == null || ammo.gunDamage <= 0f) return;
@@ -562,6 +568,7 @@ namespace SailingGame.Ship
                 float near = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(gunHitNear, gunHitFar, d));
                 if (near <= 0f) continue;
                 cannons.DamageGun(i, gunHitDamage * ammo.gunDamage * near * Random.Range(0.8f, 1.2f));
+                GunHit?.Invoke(this, c.pivot.position);
                 if (cannons.IsDestroyed(i)) Kill(killedWithGun);
             }
         }
@@ -594,8 +601,9 @@ namespace SailingGame.Ship
         {
             Vector2 range = h.exit ? exitHoleRadius : entryHoleRadius;
             float r = Random.Range(range.x, range.y) * scale;
-            float area = Mathf.PI * r * r * (h.stopped && !h.exit ? stuckHoleOpen : 1f) / Mathf.Max(hullToughness, 0.1f);
             Vector3 local = transform.InverseTransformPoint(h.point);
+            bool below = hull != null && local.y < hull.waterlineY;
+            float area = Mathf.PI * r * r * (below ? underwaterHoleScale : h.stopped && !h.exit ? stuckHoleOpen : 1f) / Mathf.Max(hullToughness, 0.1f);
             for (int i = 0; i < holes.Count; i++)
             {
                 if ((holes[i].local - local).sqrMagnitude > mergeDistance * mergeDistance) continue;

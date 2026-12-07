@@ -39,8 +39,8 @@ namespace SailingGame.Combat
         public Vector2 lifetime = new Vector2(1.5f, 2.5f);
         [Tooltip("Seconds the jet holds together before it starts to drift and dissolve (added to the lifetime)")]
         public float jetTime = 0.3f;
-        [Tooltip("Gun smoke puffs: size times this (2026-12-07: +15%)")]
-        public float smokeScale = 1.15f;
+        [Tooltip("Gun smoke puffs: size times this (2026-12-07: +15%, then +15% again)")]
+        public float smokeScale = 1.32f;
         [Tooltip("Gun smoke puffs: lifetime times this (2026-12-07: x1.7, it lingers and spreads)")]
         public float smokeLifetimeScale = 1.7f;
         [Tooltip("How much a puff has grown by the end of its life (it spreads out as it thins)")]

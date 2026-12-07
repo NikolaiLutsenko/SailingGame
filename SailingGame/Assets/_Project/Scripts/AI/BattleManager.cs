@@ -63,9 +63,13 @@ namespace SailingGame.AI
         AIDifficulty Difficulty => difficulties != null && difficulties.Length > 0
             ? difficulties[Mathf.Clamp(difficultyIndex, 0, difficulties.Length - 1)] : null;
 
+        /// <summary>A battle (or target practice) starts or restarts.</summary>
+        public static event System.Action<BattleMode> Began;
+
         public void Begin(BattleMode mode)
         {
             Mode = mode;
+            Began?.Invoke(mode);
             startedAt = Time.time;
             announced = false;
             if (player == null) return;

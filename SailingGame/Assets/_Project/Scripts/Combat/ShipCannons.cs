@@ -105,6 +105,10 @@ namespace SailingGame.Combat
 
         /// <summary>A gun fired (the moment its charge goes off).</summary>
         public event Action<Cannon> Fired;
+        /// <summary>Any ship's gun fired (for systems that serve every ship, such as sound).</summary>
+        public static event Action<ShipCannons, Cannon> AnyFired;
+        /// <summary>Any ship ordered a broadside (it was loaded): sent before its first gun goes off.</summary>
+        public static event Action<ShipCannons, Broadside> BroadsideOrdered;
         /// <summary>Reload time multiplier: the crew busy elsewhere, water in the hold (ShipCrewOrders).</summary>
         public float ReloadScale { get; set; } = 1f;
 
@@ -529,6 +533,7 @@ namespace SailingGame.Combat
         public bool Fire(Broadside side)
         {
             if (!IsReady(side)) return false;
+            BroadsideOrdered?.Invoke(this, side);
             // Bow to stern (the array is in that order), each gun a little after the previous one
             float now = Time.time;
             int loaded = LoadedAmmoIndex(side);   // what is in the guns now; the reload takes the selected kind
@@ -656,6 +661,7 @@ namespace SailingGame.Combat
             }
 
             Fired?.Invoke(c);
+            AnyFired?.Invoke(this, c);
         }
 
         void LateUpdate()

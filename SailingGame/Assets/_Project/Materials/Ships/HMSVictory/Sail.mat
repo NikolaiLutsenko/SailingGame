@@ -45,6 +45,7 @@ Material:
     - _AODirt: 0.2
     - _AOFlat: 0.66512924
     - _AOStrength: 1
+    - _BattleDamage: 0
     - _Brightness: 1
     - _BumpScale: 1
     - _ColorVariation: 0.02

@@ -132,6 +132,19 @@ namespace SailingGame.AI
                 helm.SailOrder = idleSail;
                 return;
             }
+            // Going down (hull shot to pieces or the sea over her): no more sailing, gunnery or crew jobs
+            if (damage != null && damage.Foundering)
+            {
+                if (mode != Mode.Struck)
+                {
+                    SetMode(Mode.Struck, "foundering");
+                    team.Struck = true;
+                    if (crewOrders != null) crewOrders.ResetDuty();
+                }
+                helm.HelmOrder = 0f;
+                helm.SailOrder = 0f;
+                return;
+            }
             if (mode == Mode.Struck)
             {
                 if (!Repaired)

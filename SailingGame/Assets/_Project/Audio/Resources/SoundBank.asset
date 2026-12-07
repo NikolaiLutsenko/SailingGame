@@ -1,0 +1,537 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: afa58965a5a99f541ba2066cf876c380, type: 3}
+  m_Name: SoundBank
+  m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Audio.SoundBank
+  entries:
+  - id: anchor_drop
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: 9317bb10d337733499f277b85aaabbdf, type: 3}
+    - {fileID: 8300000, guid: 53d7e259d71dc4f4cb6f01e80bc5322a, type: 3}
+    - {fileID: 8300000, guid: da629d95a4af32746af9857038e1481c, type: 3}
+    - {fileID: 8300000, guid: a04274431aec976499b2aa5e031136cb, type: 3}
+    - {fileID: 8300000, guid: 34d6d364d0c6ac84ba1dc0960a5fc036, type: 3}
+    - {fileID: 8300000, guid: 518c55172446245438e76486aa0315e3, type: 3}
+    volume: 1
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 1
+    minDistance: 12
+    maxDistance: 600
+    maxVoices: 6
+    minInterval: 0.02
+  - id: ball_whistle
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: e35474b90a070c847a75d079af744c9d, type: 3}
+    - {fileID: 8300000, guid: 0b1ea1f585d9e5e4ebb4ed55b19bce99, type: 3}
+    - {fileID: 8300000, guid: 069be5fa47f0b5846b980e7c354070a1, type: 3}
+    volume: 0.7
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 1
+    minDistance: 6
+    maxDistance: 120
+    maxVoices: 4
+    minInterval: 0.05
+  - id: beat_to_quarters
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: 643b1b2ca6de6074a9ce1d5c79f510d7, type: 3}
+    - {fileID: 8300000, guid: 938c040522d439b49b5ff65068216fbc, type: 3}
+    - {fileID: 8300000, guid: c8a74870f2e594e4e83b6eeef2cc04f7, type: 3}
+    volume: 0.8
+    pitch: {x: 1, y: 1}
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 10
+    maxVoices: 1
+    minInterval: 2
+  - id: cannon_broadside
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: 871f9981ae93a2f4d944af6af18b5e86, type: 3}
+    - {fileID: 8300000, guid: 3ea03b079b95bcb4c88c81d7440ff6fb, type: 3}
+    - {fileID: 8300000, guid: 326d807ece2d7ca409f943239ccfda62, type: 3}
+    volume: 1
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 1
+    minDistance: 60
+    maxDistance: 3500
+    maxVoices: 2
+    minInterval: 0.02
+  - id: cannon_fire_close
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: 267772c3ac53e6c4ab81e7c43a17b7ad, type: 3}
+    - {fileID: 8300000, guid: 264d3284e6d09b742bf46445caf21e89, type: 3}
+    - {fileID: 8300000, guid: 6c6cdfab8acd50a45bc3e6ac1eeddf17, type: 3}
+    - {fileID: 8300000, guid: 6279091919f2b1540861fdbd3bbc3c81, type: 3}
+    - {fileID: 8300000, guid: b49e6c48ae0d38942a128200b3e39fa4, type: 3}
+    - {fileID: 8300000, guid: 67c08021527cfa04381b60a08a72d0cc, type: 3}
+    - {fileID: 8300000, guid: 0e33da15abd4bea46a3099ae9616e584, type: 3}
+    - {fileID: 8300000, guid: 2b03ca4a36dd4df42acb7aa3bb9de717, type: 3}
+    - {fileID: 8300000, guid: 7b1b8f4fb434be945bc88b9d02e20168, type: 3}
+    - {fileID: 8300000, guid: 56bce780cb207414ea0a06d8cd8a6fde, type: 3}
+    - {fileID: 8300000, guid: 06118646ae8d143478f675774193a7cf, type: 3}
+    - {fileID: 8300000, guid: 6a5fafc35eabe0d44ba43ca63de612be, type: 3}
+    - {fileID: 8300000, guid: ce3a017c9f185c74d925a1780fe672c9, type: 3}
+    volume: 1
+    pitch: {x: 0.9, y: 1.08}
+    spatialBlend: 1
+    minDistance: 25
+    maxDistance: 900
+    maxVoices: 10
+    minInterval: 0.03
+  - id: cannon_fire_distant
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: 5f1ba5bb9901b394ea062f28de55f1d3, type: 3}
+    - {fileID: 8300000, guid: dbecac635dcd16f4c9cad93756b670c6, type: 3}
+    - {fileID: 8300000, guid: 9c8517f8b0b29ee4385bbe0c60c2188e, type: 3}
+    - {fileID: 8300000, guid: 99c1b7de8dbfc3e4791d1f2d7f6c6b18, type: 3}
+    - {fileID: 8300000, guid: 3272aa49e7bc1f04fb36063fd13a7214, type: 3}
+    - {fileID: 8300000, guid: 703821833cb1ae34aa498e6cd69e25d7, type: 3}
+    volume: 0.9
+    pitch: {x: 0.85, y: 1.05}
+    spatialBlend: 1
+    minDistance: 220
+    maxDistance: 3500
+    maxVoices: 6
+    minInterval: 0.08
+  - id: cannon_reload
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: 04a25f61ab62efc40a2f0a65b2c44bba, type: 3}
+    - {fileID: 8300000, guid: e279376e7e8382d46a8b8201e85221fe, type: 3}
+    - {fileID: 8300000, guid: 44497af83398739468a54b09cdee663f, type: 3}
+    - {fileID: 8300000, guid: fa3cd9b00ea195744b8cdda806ddf31e, type: 3}
+    - {fileID: 8300000, guid: affbd9ca4732fcb4c82279d5abeed2e5, type: 3}
+    - {fileID: 8300000, guid: 11a93d091ff5e734fad079e389cf372d, type: 3}
+    volume: 0.6
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 1
+    minDistance: 8
+    maxDistance: 150
+    maxVoices: 4
+    minInterval: 0.02
+  - id: cannon_runout
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: d0216deac91290543ae893a73e68c148, type: 3}
+    - {fileID: 8300000, guid: 3ed7d4ec33e950a448c811a604790d21, type: 3}
+    - {fileID: 8300000, guid: ac1651ebfb2601d43872250a5824cafd, type: 3}
+    - {fileID: 8300000, guid: 6808fcd62de8bf844b969771bfbe4244, type: 3}
+    - {fileID: 8300000, guid: 6e993e42d375386429b96d92aee596f1, type: 3}
+    volume: 0.6
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 1
+    minDistance: 8
+    maxDistance: 150
+    maxVoices: 4
+    minInterval: 0.02
+  - id: chain_whirr
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: 9538e40f947f1fb4dacecb68864688e7, type: 3}
+    - {fileID: 8300000, guid: a0e30732c1170094586054ffb3236f99, type: 3}
+    - {fileID: 8300000, guid: b3deb27265556074c803941937562c5c, type: 3}
+    volume: 0.7
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 1
+    minDistance: 6
+    maxDistance: 120
+    maxVoices: 4
+    minInterval: 0.05
+  - id: crew_cheer
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: 30f73ca58b0946840a25bb3416986aca, type: 3}
+    - {fileID: 8300000, guid: 5f892a5f224604e489d308e596403091, type: 3}
+    volume: 0.9
+    pitch: {x: 0.98, y: 1.02}
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 10
+    maxVoices: 1
+    minInterval: 1
+  - id: crew_orders
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: fb25e59a612552f4b83d68fe9d06e5ea, type: 3}
+    - {fileID: 8300000, guid: 716a67c18ade165418515c9b99ba91b1, type: 3}
+    - {fileID: 8300000, guid: 37ca8c6dbbb08474a9464bd8876c6453, type: 3}
+    volume: 0.6
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 1
+    minDistance: 10
+    maxDistance: 200
+    maxVoices: 2
+    minInterval: 1
+  - id: crew_wounded
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: 5ec44ada3163cb447868db4c4f70acdb, type: 3}
+    - {fileID: 8300000, guid: b00af5b0e1868904aa802930c26d07f1, type: 3}
+    - {fileID: 8300000, guid: ea83831307d8ac041be30962302eea6c, type: 3}
+    - {fileID: 8300000, guid: 705347724904d46439438a8eaebf7288, type: 3}
+    volume: 0.6
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 1
+    minDistance: 10
+    maxDistance: 200
+    maxVoices: 2
+    minInterval: 1
+  - id: grape_whizz
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: d76bed89818cc784dbbd319daacfce50, type: 3}
+    - {fileID: 8300000, guid: 8e3b88f3ea0818341a12c36efae6e197, type: 3}
+    volume: 0.7
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 1
+    minDistance: 6
+    maxDistance: 120
+    maxVoices: 4
+    minInterval: 0.05
+  - id: gulls
+    bus: 1
+    clips:
+    - {fileID: 8300000, guid: 32ab31afafcf49d4a8822374e84529dd, type: 3}
+    - {fileID: 8300000, guid: f3e39561e92fd284abc0ba33d8058708, type: 3}
+    - {fileID: 8300000, guid: 2ceee20d48bce03468144bef9ae17db9, type: 3}
+    - {fileID: 8300000, guid: 1435bc6407f603e4896922d552345c1d, type: 3}
+    volume: 0.4
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 10
+    maxVoices: 1
+    minInterval: 4
+  - id: helm_turn
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: e3ac1e344172fc14bae9ec7abd04a738, type: 3}
+    - {fileID: 8300000, guid: cafafa7427c61a648af66e1b83440bea, type: 3}
+    - {fileID: 8300000, guid: dd799a4e68d685044925e5e4ff5cd7f4, type: 3}
+    - {fileID: 8300000, guid: d8836741817c510429bada2e26dc814d, type: 3}
+    - {fileID: 8300000, guid: 9957cae436732b74ea260b931ad0693d, type: 3}
+    - {fileID: 8300000, guid: 6b584540b5a409949bd6b8acf751f364, type: 3}
+    - {fileID: 8300000, guid: dc92d1b049fc0b746a3ac36d87e7228c, type: 3}
+    volume: 1
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 1
+    minDistance: 12
+    maxDistance: 600
+    maxVoices: 6
+    minInterval: 0.02
+  - id: hit_grape_deck
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: b23c97db16492324b9e086cd66224b78, type: 3}
+    - {fileID: 8300000, guid: 53229b04a37b2ed45ab6721197839af9, type: 3}
+    - {fileID: 8300000, guid: adb3429d90656d14fa509929f3d528be, type: 3}
+    - {fileID: 8300000, guid: 1d14bb2a195da1246baca6c22bd2a605, type: 3}
+    volume: 0.9
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 1
+    minDistance: 16
+    maxDistance: 500
+    maxVoices: 3
+    minInterval: 0.12
+  - id: hit_gun
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: a2eabfc14c2c56e48a167450d8d78015, type: 3}
+    - {fileID: 8300000, guid: a9db138a47a9a3e499ddfee4f46e3ed4, type: 3}
+    - {fileID: 8300000, guid: 2e4bf55560a85a744a6b0a8966dae8ae, type: 3}
+    volume: 1
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 1
+    minDistance: 18
+    maxDistance: 700
+    maxVoices: 6
+    minInterval: 0.03
+  - id: hit_hull
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: cafd316ca3919734faa4aa48f302b73e, type: 3}
+    - {fileID: 8300000, guid: 81ba5c47e3a2d3a43ad233b71d3f68db, type: 3}
+    - {fileID: 8300000, guid: db068e2f0c3d93642884e60ddc87371d, type: 3}
+    - {fileID: 8300000, guid: 019d3ad6da19c5c4c98a840992bedab4, type: 3}
+    - {fileID: 8300000, guid: c1dee8ceaf34607449c59edbff495f78, type: 3}
+    - {fileID: 8300000, guid: ea4a16d9ebf5ef8419e8f8e587eefdd4, type: 3}
+    - {fileID: 8300000, guid: 9173cc83d3888494abae2599e3557937, type: 3}
+    volume: 1
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 1
+    minDistance: 18
+    maxDistance: 700
+    maxVoices: 6
+    minInterval: 0.03
+  - id: hit_rigging
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: 364698dbea2508446a7c36f3fa895133, type: 3}
+    - {fileID: 8300000, guid: c8676228729494846933bd7e6a6b72f9, type: 3}
+    - {fileID: 8300000, guid: a38f06d59da611640b508e73aaadc113, type: 3}
+    - {fileID: 8300000, guid: 6cd1167907a2f7549ab731faced6efec, type: 3}
+    - {fileID: 8300000, guid: c39b788cf7014cf4f951262090cf423d, type: 3}
+    - {fileID: 8300000, guid: 15e9992b6897a67438d504f474d4820f, type: 3}
+    - {fileID: 8300000, guid: 73bfce04b1c1f0846a07b065b58c8624, type: 3}
+    - {fileID: 8300000, guid: f77ffe3ded7c15b4cbd1b88555b12cdb, type: 3}
+    volume: 0.8
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 1
+    minDistance: 14
+    maxDistance: 500
+    maxVoices: 5
+    minInterval: 0.04
+  - id: hit_sail
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: 8b989b53c98c2b749b331705dc504c5c, type: 3}
+    - {fileID: 8300000, guid: 6e2e6cf59c6b1b744ae9e471dc5cac14, type: 3}
+    - {fileID: 8300000, guid: 3edfe8a59c5c4aa4bbdf4e2ad1246233, type: 3}
+    - {fileID: 8300000, guid: 775bdf197e02f8e4f8b660b209ccbc48, type: 3}
+    - {fileID: 8300000, guid: 28f1bf7f1adc5904eba54f786224d797, type: 3}
+    - {fileID: 8300000, guid: c557d34878cfed742ad9d831d62eb003, type: 3}
+    - {fileID: 8300000, guid: 199da50e6fa0091439eb6cecfaefc20a, type: 3}
+    volume: 0.8
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 1
+    minDistance: 14
+    maxDistance: 500
+    maxVoices: 5
+    minInterval: 0.04
+  - id: hull_creak_loop
+    bus: 1
+    clips:
+    - {fileID: 8300000, guid: 749b42fe328493d46b87a1697df1a0e9, type: 3}
+    - {fileID: 8300000, guid: 5efcdb4356a413a4bb6712117c105023, type: 3}
+    - {fileID: 8300000, guid: 4d6e75131a9a68f4583b08e17bf9ec83, type: 3}
+    volume: 0.7
+    pitch: {x: 0.97, y: 1.03}
+    spatialBlend: 1
+    minDistance: 10
+    maxDistance: 150
+    maxVoices: 4
+    minInterval: 0.02
+  - id: hull_water_loop
+    bus: 1
+    clips:
+    - {fileID: 8300000, guid: 5d86e45d483544b479d39047187c980a, type: 3}
+    - {fileID: 8300000, guid: 2f38fc052da038e4db34abc2cd6adb56, type: 3}
+    - {fileID: 8300000, guid: dc72c1d079f4ac64f9e86cb38b7b73b7, type: 3}
+    volume: 0.7
+    pitch: {x: 0.97, y: 1.03}
+    spatialBlend: 1
+    minDistance: 10
+    maxDistance: 150
+    maxVoices: 4
+    minInterval: 0.02
+  - id: mast_crack
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: 2213c78f83dd7034bb6ea6cf9d62fbde, type: 3}
+    - {fileID: 8300000, guid: 6a6edd8e6b1017b4ba0d042867e7d3e2, type: 3}
+    - {fileID: 8300000, guid: 8262da0138a1efb42847692b6198a414, type: 3}
+    - {fileID: 8300000, guid: 61ab9783a478cb746b34c56c74ea6a02, type: 3}
+    - {fileID: 8300000, guid: 16dc21cc8758f9a4daadd5ca6ca06343, type: 3}
+    volume: 1
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 1
+    minDistance: 45
+    maxDistance: 1800
+    maxVoices: 3
+    minInterval: 0.02
+  - id: mast_fall
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: 9c8e6f1dbdd04b244b5f6375588e03e5, type: 3}
+    - {fileID: 8300000, guid: 6c0cd76309f8dff48bac120f8b2524f4, type: 3}
+    - {fileID: 8300000, guid: 594b9805d45cf5c4abdfe5fcba4587ef, type: 3}
+    - {fileID: 8300000, guid: 21c7558a02039a0459ea44c47375074a, type: 3}
+    - {fileID: 8300000, guid: dcf7201051b45ce439b87946881200c2, type: 3}
+    volume: 1
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 1
+    minDistance: 45
+    maxDistance: 1800
+    maxVoices: 3
+    minInterval: 0.02
+  - id: pump_loop
+    bus: 1
+    clips:
+    - {fileID: 8300000, guid: 0769f3c5115c6e84abce9814d512fa92, type: 3}
+    - {fileID: 8300000, guid: c4aac1ba804355a4b950ee0939b67061, type: 3}
+    - {fileID: 8300000, guid: 07ab7612ea02b1f4ebb75a295464f64b, type: 3}
+    volume: 0.7
+    pitch: {x: 0.97, y: 1.03}
+    spatialBlend: 1
+    minDistance: 10
+    maxDistance: 150
+    maxVoices: 4
+    minInterval: 0.02
+  - id: sail_fill
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: e2652ea8f9929ed4f9ba5a5060d635e0, type: 3}
+    - {fileID: 8300000, guid: 5ae075e453aef4c45a0eaddf20958580, type: 3}
+    - {fileID: 8300000, guid: 4f802f5a7ea60304d995db74e4b80f21, type: 3}
+    volume: 1
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 1
+    minDistance: 12
+    maxDistance: 600
+    maxVoices: 6
+    minInterval: 0.02
+  - id: sail_luff
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: 0a6ee227b71c7304e9431a60db66681e, type: 3}
+    - {fileID: 8300000, guid: e33a0f9cfed6d554d9f74df133aa2a7c, type: 3}
+    - {fileID: 8300000, guid: cc9c3df81fc0fbf458bb66ba2f419232, type: 3}
+    - {fileID: 8300000, guid: 761646507e04ff04da32f0f5beafcdaf, type: 3}
+    - {fileID: 8300000, guid: 9a9de0629e073d54591474fa80b435a0, type: 3}
+    - {fileID: 8300000, guid: 4eafbdb74907e934ea905e922597951a, type: 3}
+    volume: 1
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 1
+    minDistance: 12
+    maxDistance: 600
+    maxVoices: 6
+    minInterval: 0.02
+  - id: sail_set
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: 838d916639226cc408ed502e86b101f5, type: 3}
+    - {fileID: 8300000, guid: e6b29284538dc0f48af04bdf7615dd9b, type: 3}
+    - {fileID: 8300000, guid: e17a62914366f2745b4aa239127117d4, type: 3}
+    - {fileID: 8300000, guid: 74b5ba762a251c146ab76b5644b751da, type: 3}
+    - {fileID: 8300000, guid: 79fc590b7c082dc4ca1433b78812ba60, type: 3}
+    - {fileID: 8300000, guid: dbc0175c79d6fd84dbed84bf261814fc, type: 3}
+    volume: 1
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 1
+    minDistance: 12
+    maxDistance: 600
+    maxVoices: 6
+    minInterval: 0.02
+  - id: sea_loop
+    bus: 1
+    clips:
+    - {fileID: 8300000, guid: 3c6c7287c6424cf4ab449be01d84f452, type: 3}
+    - {fileID: 8300000, guid: 808f6b830126a104a812231cfaa0b1e9, type: 3}
+    volume: 0.6
+    pitch: {x: 1, y: 1}
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 10
+    maxVoices: 2
+    minInterval: 0.02
+  - id: ship_sinking
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: 4625fbd8215a48b42892962716a7f414, type: 3}
+    - {fileID: 8300000, guid: 75824de014638fd46b626738810ecb19, type: 3}
+    volume: 1
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 1
+    minDistance: 70
+    maxDistance: 2500
+    maxVoices: 2
+    minInterval: 0.02
+  - id: splash_ball
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: fffc89f7623d21a4d839f8733bab56df, type: 3}
+    - {fileID: 8300000, guid: 2b304340e90bafa4b84e15bdda2d181b, type: 3}
+    - {fileID: 8300000, guid: 98e0e85cc84e9474f8495f5d2ade4aff, type: 3}
+    - {fileID: 8300000, guid: 932c6330a37e6f24ba7b260aefb5b4cf, type: 3}
+    - {fileID: 8300000, guid: b315f1dca654791409d49c2ade35b0b6, type: 3}
+    volume: 0.8
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 1
+    minDistance: 18
+    maxDistance: 800
+    maxVoices: 8
+    minInterval: 0.03
+  - id: splash_debris
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: cc13f54c00ebdaa45bffd5675eca4956, type: 3}
+    - {fileID: 8300000, guid: f2b181b2f0e1815458b3fe16bb7a8bab, type: 3}
+    - {fileID: 8300000, guid: c23c702e82f531d49a7efdb774074d55, type: 3}
+    - {fileID: 8300000, guid: 3f485606b19ec2944b333d3645876ea8, type: 3}
+    volume: 0.6
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 1
+    minDistance: 12
+    maxDistance: 400
+    maxVoices: 4
+    minInterval: 0.1
+  - id: ui_click
+    bus: 3
+    clips:
+    - {fileID: 8300000, guid: 7ecdeaf39b39fcb449476f9a6bf51ac2, type: 3}
+    volume: 0.6
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 10
+    maxVoices: 3
+    minInterval: 0.03
+  - id: wind_light_loop
+    bus: 1
+    clips:
+    - {fileID: 8300000, guid: 9cc83be8b9f126b4198f3fc7e03384fa, type: 3}
+    - {fileID: 8300000, guid: 4f1b9bca9fb261946b237071e55193ac, type: 3}
+    - {fileID: 8300000, guid: b9fbe0ff1b099b1418fd6fa85478ce1c, type: 3}
+    - {fileID: 8300000, guid: 905fa36104726d04ca5f13cb7b8b0177, type: 3}
+    - {fileID: 8300000, guid: 1d7c552f848442b42b998088a393b9c3, type: 3}
+    volume: 0.6
+    pitch: {x: 1, y: 1}
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 10
+    maxVoices: 2
+    minInterval: 0.02
+  - id: wind_strong_loop
+    bus: 1
+    clips:
+    - {fileID: 8300000, guid: ce5ae62da47312c438e220693762b9c4, type: 3}
+    - {fileID: 8300000, guid: b48ae8aa0c0badc4497dd162b72b5a27, type: 3}
+    volume: 0.6
+    pitch: {x: 1, y: 1}
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 10
+    maxVoices: 2
+    minInterval: 0.02
+  - id: yard_brace
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: 365e1e944976fef4189b8cd81614021c, type: 3}
+    - {fileID: 8300000, guid: 6ea280f9da23fca4db1a7e4ac86c9d36, type: 3}
+    - {fileID: 8300000, guid: 61df9d56baa482e4a872e3f8f0fb1953, type: 3}
+    - {fileID: 8300000, guid: dc1b6e66121a7cb428d6c1fff263307d, type: 3}
+    - {fileID: 8300000, guid: 9f71dd983310dc8469c21c3113dfe52d, type: 3}
+    - {fileID: 8300000, guid: 00bda473b23fd524288cc9f1dd36df9f, type: 3}
+    - {fileID: 8300000, guid: 6e68fac48bb993b4a895b09d303d0e59, type: 3}
+    - {fileID: 8300000, guid: c49782fdcf0f041489af27a5dccefd80, type: 3}
+    volume: 1
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 1
+    minDistance: 12
+    maxDistance: 600
+    maxVoices: 6
+    minInterval: 0.02

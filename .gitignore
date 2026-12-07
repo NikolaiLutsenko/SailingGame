@@ -84,3 +84,9 @@ desktop.ini
 
 # Downloaded CC0 texture sources (Tools/Textures/build_detail_textures.py fetches them again)
 /ArtSource/PolyHaven/
+
+# Generated audio takes (Tools/Audio/generate.py, process.py); picks are copied into Assets by review.py
+/ArtSource/Audio/
+
+# Python bytecode
+__pycache__/
