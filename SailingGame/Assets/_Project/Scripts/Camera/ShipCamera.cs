@@ -15,7 +15,10 @@ namespace SailingGame.CameraControl
     ///   wheel: distance; Shift + wheel: where the ship sits across the screen. Keeps its angle relative to the
     ///   ship's heading, following her turns a little late.
     /// Focus (right button held 1.5 s on an enemy — again to switch or drop): behind and above your ship, looking
-    ///   straight at the enemy; the same controls, the wheel-button look swings back onto her when let go.
+    ///   at the enemy; the same controls, the wheel-button look swings back onto her when let go.
+    /// Aim (right click; click again to go back — to focus if an enemy is picked): on your deck at the rail, looking
+    ///   out over the side the camera faced, narrow view; wheel button: look within the side, push on past its edge
+    ///   to flip sides; the wheel does nothing. A pick taken here keeps the camera on deck.
     /// Shakes a little with your own broadsides and harder when your ship is hit; never goes under the waves.
     /// </summary>
     [RequireComponent(typeof(Camera))]
@@ -27,6 +30,7 @@ namespace SailingGame.CameraControl
         [SerializeField] CameraInput input = new CameraInput();
         [SerializeField] FreeMode free = new FreeMode();
         [SerializeField] FocusMode focus = new FocusMode();
+        [SerializeField] DeckAimMode aim = new DeckAimMode();
         [Tooltip("Seconds the camera glides between the free view and focus")]
         [SerializeField] float blendTime = 0.8f;
         [SerializeField] CameraShake shake = new CameraShake();
@@ -103,14 +107,22 @@ namespace SailingGame.CameraControl
 
             CameraInputFrame frame = input.Read();
             UpdateTarget(frame);
-            CameraMode want = ctx.Target != null ? CameraMode.Focus : CameraMode.Free;
-            if (want != Mode) SwitchTo(want);
+            // Aim is entered and left by a click, sharply; free and focus follow the pick, gliding
+            CameraMode orbit = ctx.Target != null ? CameraMode.Focus : CameraMode.Free;
+            if (frame.click) SwitchTo(Mode == CameraMode.Aim ? orbit : CameraMode.Aim, false);
+            else if (Mode != CameraMode.Aim && orbit != Mode) SwitchTo(orbit, true);
 
-            CameraPose pose = Mode == CameraMode.Focus ? focus.Tick(ctx, frame, dt) : free.Tick(ctx, frame, dt);
+            CameraPose pose = Mode switch
+            {
+                CameraMode.Focus => focus.Tick(ctx, frame, dt),
+                CameraMode.Aim => aim.Tick(ctx, frame, dt),
+                _ => free.Tick(ctx, frame, dt),
+            };
             pose = Blend(pose, dt);
             KeepAboveWater(ref pose);
             lastPose = pose;
-            transform.SetPositionAndRotation(pose.position, pose.rotation * shake.Tick(dt, 1f));
+            float shakeScale = Mode == CameraMode.Aim ? aim.shakeScale : 1f;
+            transform.SetPositionAndRotation(pose.position, pose.rotation * shake.Tick(dt, shakeScale));
             cam.fieldOfView = pose.fov;
         }
 
@@ -123,14 +135,15 @@ namespace SailingGame.CameraControl
             ctx.Target = selector.Current;
         }
 
-        void SwitchTo(CameraMode mode)
+        void SwitchTo(CameraMode mode, bool glide)
         {
             Debug.Log($"[Camera] mode {Mode} → {mode}", this);
             // Glide from where the camera is now, kept relative to your ship so the glide doesn't lag behind her
             blendFrom = lastPose;
             blendFromOffset = lastPose.position - target.position;
-            blendT = 0f;
+            blendT = glide ? 0f : 1f;
             if (mode == CameraMode.Focus) focus.Enter(ctx);
+            else if (mode == CameraMode.Aim) aim.Enter(ctx, lastPose.rotation * Vector3.forward);
             else free.Resume(ctx);
             Mode = mode;
         }
