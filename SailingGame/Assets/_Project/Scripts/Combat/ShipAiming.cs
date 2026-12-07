@@ -50,6 +50,9 @@ namespace SailingGame.Combat
         public bool showRangeFans = true;
         [Range(0f, 1f)] public float fanAlpha = 0.5f;
         [Range(0f, 1f)] public float fanFillAlpha = 0.09f;
+        [Tooltip("Aiming from the deck the fill would tint all the near sea: none this close to the ship (only the " +
+                 "edge lines), m; from there it grows to full at the reach")]
+        public float deckFillClear = 100f;
         public Color[] fanColors = { new Color(1f, 0.85f, 0.45f, 1f), new Color(0.6f, 0.85f, 1f, 1f), new Color(1f, 0.55f, 0.45f, 1f) };
 
         [Header("Hits")]
@@ -116,7 +119,8 @@ namespace SailingGame.Combat
         float aimElevation, aimYaw;
         GUIStyle labelStyle;
         Camera cam;
-        SailingGame.CameraControl.OrbitCamera orbit;
+        SailingGame.CameraControl.ShipCamera shipCamera;
+        TargetSelector selector;
         float pixelSize;   // world size of one pixel at 1 m from the camera
 
         void OnEnable()
@@ -170,7 +174,8 @@ namespace SailingGame.Combat
             var ocean = OceanFFT.Instance;
 
             verts.Clear(); colors.Clear(); tris.Clear();
-            if (orbit == null && cam != null) orbit = cam.GetComponent<SailingGame.CameraControl.OrbitCamera>();
+            if (shipCamera == null && cam != null) shipCamera = cam.GetComponent<SailingGame.CameraControl.ShipCamera>();
+            if (selector == null) selector = GetComponent<TargetSelector>();
             Aim(ocean);
             // The side facing the enemy: over the waves (crests must not cut it up)
             AddRangeFans(ocean != null ? ocean.SeaLevel : 0f, true);
@@ -194,12 +199,10 @@ namespace SailingGame.Combat
             var mouse = Mouse.current;
             if (mouse == null || cannons.cannons.Length == 0) return;
 
-            // While the right button orbits the camera the aim stays where it was.
+            // While the camera looks round (wheel button held) the aim stays where it was.
             // Over another ship the aim is the point on her (side, mast) under the cursor, not the water behind her
             float sea = ocean != null ? ocean.SeaLevel : 0f;
-            // Only while the right button actually orbits the camera does the aim hold still
-            if (orbit == null && cam != null) orbit = cam.GetComponent<SailingGame.CameraControl.OrbitCamera>();
-            bool orbiting = orbit != null ? orbit.IsOrbiting : mouse.rightButton.isPressed;
+            bool orbiting = shipCamera != null ? shipCamera.IsLooking : mouse.middleButton.isPressed;
             if (!orbiting)
             {
                 Ray ray = cam.ScreenPointToRay(mouse.position.ReadValue());
@@ -526,7 +529,7 @@ namespace SailingGame.Combat
         /// </summary>
         void AddRangeFans(float sea, bool facingPass)
         {
-            bool locked = showRangeFans && orbit != null && orbit.Locked != null;
+            bool locked = showRangeFans && selector != null && selector.Current != null;
             if (facingPass) fanShow = Mathf.MoveTowards(fanShow, locked ? 1f : 0f, Time.deltaTime * 2f);
             if (fanShow <= 0.001f) return;
             int kinds = cannons.ammoTypes.Length;
@@ -545,7 +548,8 @@ namespace SailingGame.Combat
                     }
             }
             float y = sea + heightAboveWater + (facingPass ? 0f : 0.4f);
-            Vector3 enemy = orbit != null && orbit.Locked != null ? orbit.Locked.position : transform.position;
+            bool onDeck = shipCamera != null && shipCamera.Mode == SailingGame.CameraControl.CameraMode.Aim;
+            Vector3 enemy = selector != null && selector.Current != null ? selector.Current.transform.position : transform.position;
             for (int side = 0; side < 2; side++)
             {
                 Cannon fore = null, aft = null;
@@ -586,7 +590,8 @@ namespace SailingGame.Combat
                         Vector3 dir = Vector3.Slerp(d0, d1, t);
                         line.Add(Vector3.Lerp(p0, p1, t) + dir * R);
                     }
-                    if (k == loaded)
+                    if (k == loaded && onDeck) AddDeckFill(p0, p1, d0, d1, R, col, Steps);
+                    else if (k == loaded)
                     {
                         // A very faint fill for the loaded shot
                         int start = verts.Count;
@@ -611,6 +616,34 @@ namespace SailingGame.Combat
                 Color edge = WithAlpha(Color.white, fanAlpha * 0.6f * fanShow);
                 line.Clear(); line.Add(p0); line.Add(p0 + d0 * far); AddRibbon(line, false, 1.8f, edge);
                 line.Clear(); line.Add(p1); line.Add(p1 + d1 * far); AddRibbon(line, false, 1.8f, edge);
+            }
+        }
+
+        /// <summary>
+        /// The loaded shot's fill seen from the deck: clear for <see cref="deckFillClear"/> off the side, then
+        /// growing to full at its reach <paramref name="R"/>.
+        /// </summary>
+        void AddDeckFill(Vector3 p0, Vector3 p1, Vector3 d0, Vector3 d1, float R, Color col, int steps)
+        {
+            float clear = Mathf.Min(deckFillClear, R);
+            Color none = WithAlpha(col, 0f), full = WithAlpha(col, fanFillAlpha * fanShow);
+            int start = verts.Count;
+            for (int j = 0; j <= steps; j++)
+            {
+                float t = j / (float)steps;
+                Vector3 from = Vector3.Lerp(p0, p1, t), dir = Vector3.Slerp(d0, d1, t);
+                verts.Add(from); colors.Add(none);
+                verts.Add(from + dir * clear); colors.Add(none);
+                verts.Add(from + dir * R); colors.Add(full);
+            }
+            for (int j = 0; j < steps; j++)
+            {
+                int a = start + j * 3, b = a + 3;
+                for (int row = 0; row < 2; row++)
+                {
+                    tris.Add(a + row); tris.Add(b + row); tris.Add(a + row + 1);
+                    tris.Add(a + row + 1); tris.Add(b + row); tris.Add(b + row + 1);
+                }
             }
         }
 

@@ -95,3 +95,6 @@ desktop.ini
 __pycache__/
 # Bot knowledge: everyone's battle summaries are kept (battles/); the matrix is made from them
 /SailingGame/BattleData/BotKnowledge.json
+
+# ===== Temp working docs (kept between sessions, not versioned) =====
+.temp_*

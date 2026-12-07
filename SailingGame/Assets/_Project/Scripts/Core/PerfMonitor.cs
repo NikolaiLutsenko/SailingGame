@@ -12,7 +12,8 @@ namespace SailingGame.Core
 {
     /// <summary>
     /// Cheap timer for our own systems: <c>using var _ = PerfTimer.Measure("Sails");</c> at the top of a method.
-    /// Values (counts, sizes) can be reported with <see cref="SetValue"/>.
+    /// Values (counts, sizes) can be reported with <see cref="SetValue"/>; a state (e.g. the camera's mode) with
+    /// <see cref="SetState"/> — the log line shows how much of the time each state held.
     /// </summary>
     public static class PerfTimer
     {
@@ -20,6 +21,7 @@ namespace SailingGame.Core
 
         internal static readonly Dictionary<string, Section> sections = new Dictionary<string, Section>();
         internal static readonly Dictionary<string, float> values = new Dictionary<string, float>();
+        internal static readonly Dictionary<string, string> states = new Dictionary<string, string>();
 
         public readonly struct Scope : IDisposable
         {
@@ -41,6 +43,9 @@ namespace SailingGame.Core
         }
 
         public static void SetValue(string name, float value) => values[name] = value;
+
+        /// <summary>The state <paramref name="name"/> is now <paramref name="value"/> (set on a change, not per frame).</summary>
+        public static void SetState(string name, string value) => states[name] = value;
     }
 
     /// <summary>
@@ -68,6 +73,8 @@ namespace SailingGame.Core
         string hudText = "";
         string logPath;
         readonly Dictionary<string, double> sectionMs = new Dictionary<string, double>();
+        // Frames each state value held in this window, per state
+        readonly Dictionary<string, Dictionary<string, int>> stateFrames = new Dictionary<string, Dictionary<string, int>>();
 
         void OnEnable()
         {
@@ -147,8 +154,19 @@ namespace SailingGame.Core
             gcSum += gcAlloc.LastValue;
             mainSum += mainThread.LastValue * 1e-6;
             statFrames++;
+            CountStates();
 
             if (now - windowStart >= logInterval) Flush(now);
+        }
+
+        void CountStates()
+        {
+            foreach (var kv in PerfTimer.states)
+            {
+                if (!stateFrames.TryGetValue(kv.Key, out var frames)) stateFrames[kv.Key] = frames = new Dictionary<string, int>();
+                frames.TryGetValue(kv.Value, out int count);
+                frames[kv.Value] = count + 1;
+            }
         }
 
         void ResetWindow()
@@ -157,6 +175,7 @@ namespace SailingGame.Core
             cpuMain = cpuRender = gpu = 0; timingFrames = 0;
             batchesSum = setPassSum = trisSum = gcSum = mainSum = 0; statFrames = 0;
             foreach (var s in PerfTimer.sections.Values) { s.ticks = 0; s.calls = 0; }
+            foreach (var d in stateFrames.Values) d.Clear();
             windowStart = Mathf.Max(windowStart, Time.realtimeSinceStartup);
         }
 
@@ -201,6 +220,12 @@ namespace SailingGame.Core
             {
                 sb.Append(" |");
                 foreach (var kv in PerfTimer.values) sb.AppendFormat(ci, " {0} {1:0.##}", kv.Key, kv.Value);
+            }
+            foreach (var st in stateFrames)
+            {
+                if (st.Value.Count == 0) continue;
+                sb.Append(" | ").Append(st.Key);
+                foreach (var kv in st.Value) sb.AppendFormat(ci, " {0} {1:F0}%", kv.Key, 100f * kv.Value / statFrames);
             }
 #if UNITY_EDITOR
             sb.Append(" | scene views ").Append(UnityEditor.SceneView.sceneViews.Count)

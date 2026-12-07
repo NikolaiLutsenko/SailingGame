@@ -147,8 +147,6 @@ namespace SailingGame.EditorTools
         };
         // Waves come from this many degrees off the bow
         const float WaveAngleFromBow = 60f;
-        // Camera looks this many degrees off the wave direction (sees the windward side at an angle)
-        const float CameraAngleFromWind = -30f;
 
         /// <summary>A 6-way smoke atlas: colour data with straight alpha, mipmaps, no wrapping between frames.</summary>
         static Texture2D LoadSmokeMap(string path)
@@ -284,7 +282,6 @@ namespace SailingGame.EditorTools
 
             // --- Ship ---
             Vector3 bowDir = Vector3.forward;
-            Bounds shipBounds = new Bounds(new Vector3(0f, 8f, 0f), new Vector3(20f, 40f, 55f));
             SailPolar propulsionPolar = null;
             ShipSurfaceBuilder.PrepareTextures(ShipPath);   // before loading: may reimport the model
             if (Profile.texturesModelPath != null) ShipSurfaceBuilder.PrepareTextures(Profile.texturesModelPath);
@@ -341,6 +338,9 @@ namespace SailingGame.EditorTools
                 var aimMat = new Material(Shader.Find("SailingGame/AimOverlay"));
                 AssetDatabase.CreateAsset(aimMat, AimOverlayMaterialPath);
                 ship.AddComponent<ShipAiming>().overlayMaterial = aimMat;
+                // The enemy picked by holding the right button (camera focus, range fans) and what the pick shows
+                ship.AddComponent<TargetSelector>();
+                ship.AddComponent<SailingGame.UI.TargetingHud>();
                 var splashes = ship.AddComponent<ShipSplashes>();
                 var sprayShader = Shader.Find("SailingGame/Spray");
                 AssetDatabase.DeleteAsset("Assets/_Project/Materials/Spray.mat"); // old single material
@@ -360,12 +360,6 @@ namespace SailingGame.EditorTools
                 AssetDatabase.CreateAsset(mistMat, MistMaterialPath);
                 splashes.dropletMaterial = dropletMat;
                 splashes.mistMaterial = mistMat;
-                var renderers = ship.GetComponentsInChildren<Renderer>();
-                if (renderers.Length > 0)
-                {
-                    shipBounds = renderers[0].bounds;
-                    foreach (var r in renderers) shipBounds.Encapsulate(r.bounds);
-                }
                 ship.AddComponent<ShipTeam>().team = ShipTeam.PlayerTeam;
                 CreateTargetDummy(ship, bowDir);
                 CreateBattle(ship, bowDir);
@@ -505,18 +499,12 @@ namespace SailingGame.EditorTools
             camData.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
             camData.antialiasingQuality = AntialiasingQuality.High;
 
-            // Camera on the windward side, looking roughly downwind: waves approach and hit the near side
-            Vector3 lookDir = Quaternion.Euler(0f, CameraAngleFromWind, 0f) * fft.WindVector;
             camGo.AddComponent<SailingGame.Core.PerfMonitor>();
             // GPU / CPU frame timings for the performance monitor
             PlayerSettings.enableFrameTimingStats = true;
-            var orbit = camGo.AddComponent<OrbitCamera>();
-            orbit.target = GameObject.Find(Profile.name)?.transform;
-            orbit.targetOffset = new Vector3(0f, 6f, 0f);
-            orbit.yaw = Mathf.Atan2(lookDir.x, lookDir.z) * Mathf.Rad2Deg;
-            orbit.pitch = 11f;
-            orbit.distance = shipBounds.extents.magnitude * 2.2f;
-            orbit.SnapToConfigured();
+            var shipCamera = camGo.AddComponent<ShipCamera>();
+            shipCamera.target = GameObject.Find(Profile.name)?.transform;
+            shipCamera.SnapToConfigured();
 
             DynamicGI.UpdateEnvironment();
             EditorSceneManager.SaveScene(scene, ScenePath);
