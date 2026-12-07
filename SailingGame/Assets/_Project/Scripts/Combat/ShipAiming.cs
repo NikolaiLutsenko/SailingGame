@@ -114,7 +114,8 @@ namespace SailingGame.Combat
         float aimElevation, aimYaw;
         GUIStyle labelStyle;
         Camera cam;
-        SailingGame.CameraControl.OrbitCamera orbit;
+        SailingGame.CameraControl.ShipCamera shipCamera;
+        TargetSelector selector;
         float pixelSize;   // world size of one pixel at 1 m from the camera
 
         void OnEnable()
@@ -160,7 +161,8 @@ namespace SailingGame.Combat
             var ocean = OceanFFT.Instance;
 
             verts.Clear(); colors.Clear(); tris.Clear();
-            if (orbit == null && cam != null) orbit = cam.GetComponent<SailingGame.CameraControl.OrbitCamera>();
+            if (shipCamera == null && cam != null) shipCamera = cam.GetComponent<SailingGame.CameraControl.ShipCamera>();
+            if (selector == null) selector = GetComponent<TargetSelector>();
             Aim(ocean);
             AddHitMarks(ocean);
             // The side facing the enemy: over the waves (crests must not cut it up)
@@ -181,12 +183,10 @@ namespace SailingGame.Combat
             var mouse = Mouse.current;
             if (mouse == null || cannons.cannons.Length == 0) return;
 
-            // While the right button orbits the camera the aim stays where it was.
+            // While the camera looks round (wheel button held) the aim stays where it was.
             // Over another ship the aim is the point on her (side, mast) under the cursor, not the water behind her
             float sea = ocean != null ? ocean.SeaLevel : 0f;
-            // Only while the right button actually orbits the camera does the aim hold still
-            if (orbit == null && cam != null) orbit = cam.GetComponent<SailingGame.CameraControl.OrbitCamera>();
-            bool orbiting = orbit != null ? orbit.IsOrbiting : mouse.rightButton.isPressed;
+            bool orbiting = shipCamera != null ? shipCamera.IsLooking : mouse.middleButton.isPressed;
             if (!orbiting)
             {
                 Ray ray = cam.ScreenPointToRay(mouse.position.ReadValue());
@@ -493,7 +493,7 @@ namespace SailingGame.Combat
         /// </summary>
         void AddRangeFans(float sea, bool facingPass)
         {
-            bool locked = showRangeFans && orbit != null && orbit.Locked != null;
+            bool locked = showRangeFans && selector != null && selector.Current != null;
             if (facingPass) fanShow = Mathf.MoveTowards(fanShow, locked ? 1f : 0f, Time.deltaTime * 2f);
             if (fanShow <= 0.001f) return;
             int kinds = cannons.ammoTypes.Length;
@@ -512,7 +512,7 @@ namespace SailingGame.Combat
                     }
             }
             float y = sea + heightAboveWater + (facingPass ? 0f : 0.4f);
-            Vector3 enemy = orbit != null && orbit.Locked != null ? orbit.Locked.position : transform.position;
+            Vector3 enemy = selector != null && selector.Current != null ? selector.Current.transform.position : transform.position;
             for (int side = 0; side < 2; side++)
             {
                 Cannon fore = null, aft = null;
