@@ -158,6 +158,8 @@ namespace SailingGame.Audio
             var lgo = new GameObject("Audio Listener");
             lgo.transform.SetParent(transform, false);
             listener = lgo.transform;
+            // only one ear: ours (the camera's off at once, not on the first PlaceEar: Unity warns of two listeners)
+            foreach (var l in FindObjectsByType<AudioListener>(FindObjectsSortMode.None)) l.enabled = false;
             ear = lgo.AddComponent<AudioListener>();
             for (int i = 0; i < voices; i++) pool.Add(new Voice { src = NewSource("Voice " + i) });
             nextGulls = Random.Range(gullsEvery.x * 0.3f, gullsEvery.y * 0.5f);

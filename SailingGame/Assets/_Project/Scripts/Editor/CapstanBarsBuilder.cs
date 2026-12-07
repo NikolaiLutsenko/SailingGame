@@ -70,8 +70,7 @@ namespace SailingGame.EditorTools
             mesh.SetTriangles(ropeTris, 1);
             mesh.RecalculateTangents();
             mesh.RecalculateBounds();
-            AssetDatabase.DeleteAsset(assetPath);
-            AssetDatabase.CreateAsset(mesh, assetPath);
+            mesh = GeneratedAssets.Save(mesh, assetPath);   // GUID from the path: same on every machine
 
             var go = new GameObject("CapstanBars");
             go.transform.SetParent(ship.transform, false);

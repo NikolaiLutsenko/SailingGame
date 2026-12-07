@@ -38,7 +38,7 @@ Shader "SailingGame/ShipSurface"
         _WeedColor ("Weed Tint", Color) = (0.42, 0.46, 0.3, 1)
         _SaltStrength ("Salt Streaks", Range(0, 1)) = 0
 
-        [Header(Detail Material (CC0 PBR set, ship space))]
+        [Header(Detail Material  CC0 PBR set in ship space)]
         [NoScaleOffset] _DetailArray ("Detail Array (R bright, G rough, B AO, A height)", 2DArray) = "" {}
         _DetailSlice ("Slice (-1 = none)", Float) = -1
         _DetailScale ("Metres Per Tile", Float) = 2
@@ -47,7 +47,7 @@ Shader "SailingGame/ShipSurface"
         _DetailAO ("Crevices", Range(0, 1)) = 0.6
         _DetailBump ("Relief", Range(0, 3)) = 1
 
-        [Header(Battle Damage (per ship, set by ShipDamage))]
+        [Header(Battle Damage  per ship and set by ShipDamage)]
         _BattleDamage ("Battle Damage", Range(0, 1)) = 0
 
         [HideInInspector] _Cull ("Cull", Float) = 2

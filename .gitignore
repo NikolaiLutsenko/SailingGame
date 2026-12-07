@@ -81,6 +81,9 @@ desktop.ini
 /ShipProjects/*/Renders/
 /SailingGame/Assets/_Project/Art/Ships/HMSVictory/Generated/
 /SailingGame/Assets/_Project/Art/Ships/HMSVictory/Generated.meta
+# Temp folder of GeneratedAssets.SaveEach (removed after each save; left only if the editor died mid-save)
+/SailingGame/Assets/_GeneratedTmp/
+/SailingGame/Assets/_GeneratedTmp.meta
 
 # Downloaded CC0 texture sources (Tools/Textures/build_detail_textures.py fetches them again)
 /ArtSource/PolyHaven/

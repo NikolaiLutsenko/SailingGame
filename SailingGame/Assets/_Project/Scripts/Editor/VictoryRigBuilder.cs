@@ -244,7 +244,7 @@ namespace SailingGame.EditorTools
             // ---------------- LODs
             int lodCount = AttachLods(ship, nodes, lodModelPath);
 
-            SaveMeshes(generated, generatedFolder + "/VictoryRig.asset");
+            GeneratedAssets.SaveMeshes(generated, generatedFolder + "/Rig", generatedFolder + "/VictoryRig.asset");
             Debug.Log($"[VictoryRig] {yardPivots.Count} yards, {sails.Count} sails, {ropes.Count} yard ropes, " +
                       $"{mastList.Count} masts, {guns.Count} guns (port {perSide[0]}, starboard {perSide[1]}), {lodCount} LOD meshes; " +
                       $"axes x{sx:+0;-0} z{sz:+0;-0}");
@@ -352,17 +352,6 @@ namespace SailingGame.EditorTools
             return (Part(false), Part(true));
         }
 
-        static void SaveMeshes(List<Mesh> meshes, string path)
-        {
-            if (meshes.Count == 0) return;
-            string dir = Path.GetDirectoryName(path).Replace('\\', '/');
-            if (!AssetDatabase.IsValidFolder(dir))
-                AssetDatabase.CreateFolder(Path.GetDirectoryName(dir).Replace('\\', '/'), Path.GetFileName(dir));
-            AssetDatabase.DeleteAsset(path);
-            AssetDatabase.CreateAsset(meshes[0], path);
-            for (int i = 1; i < meshes.Count; i++) AssetDatabase.AddObjectToAsset(meshes[i], path);
-            AssetDatabase.SaveAssets();
-        }
 
         static Vector3 V(float[] a, int i) => new Vector3(a[3 * i], a[3 * i + 1], a[3 * i + 2]);
     }
