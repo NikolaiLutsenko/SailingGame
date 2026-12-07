@@ -51,7 +51,7 @@ namespace SailingGame.AI
 
         public BattleMode Mode { get; private set; }
 
-        /// <summary>+2: she got away from you; -2: you got away from her (0 while it goes on).</summary>
+        /// <summary>+2: the enemy escaped; -2: the player escaped (0 while it goes on).</summary>
         int escaped;
         float farSince = -1f, lastHit;
 
@@ -206,21 +206,21 @@ namespace SailingGame.AI
             float ourAway = pb != null ? Vector3.Dot(pb.linearVelocity, -away) : 0f;
             bool sheRan = near.CurrentMode == ShipAI.Mode.Retreat || herAway >= ourAway;
             escaped = sheRan ? 2 : -2;
-            Debug.Log($"[Battle] {(sheRan ? near.name + " got away" : "you got away")} — {(far ? $"over {escapeDistance:F0} m for {escapeTime:F0} s" : $"no hits for {quietTime:F0} s at {dist:F0} m")} " +
-                      $"(she {near.CurrentMode}, opening {herAway:F1} m/s; you {ourAway:F1} m/s)");
+            Debug.Log($"[Battle] {(sheRan ? near.name + " escaped" : "player escaped")} — {(far ? $"over {escapeDistance:F0} m for {escapeTime:F0} s" : $"no hits for {quietTime:F0} s at {dist:F0} m")} " +
+                      $"(enemy {near.CurrentMode}, opening {herAway:F1} m/s; you {ourAway:F1} m/s)");
         }
 
-        /// <summary>For the record and the screen: "player won", "player lost", "she got away", "you got away", "" while it goes on.</summary>
+        /// <summary>For the record and the screen: "player won", "player lost", "enemy escaped", "player escaped", "" while it goes on.</summary>
         public string OutcomeText => Outcome switch
         {
             1 => "player won",
             -1 => "player lost",
-            2 => "she got away",
-            -2 => "you got away",
+            2 => "enemy escaped",
+            -2 => "player escaped",
             _ => "",
         };
 
-        /// <summary>+1 won, -1 lost, +2 she got away, -2 you got away, 0 still fighting (or target practice).</summary>
+        /// <summary>+1 won, -1 lost, +2 enemy escaped, -2 player escaped, 0 still fighting (or target practice).</summary>
         public int Outcome
         {
             get
@@ -252,7 +252,7 @@ namespace SailingGame.AI
             int outcome = Outcome;
             if (outcome == 0) return;
             bigStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 46, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-            string text = outcome == 1 ? "VICTORY" : outcome == -1 ? "DEFEAT" : outcome == 2 ? "SHE GOT AWAY" : "YOU GOT AWAY";
+            string text = outcome == 1 ? "VICTORY" : outcome == -1 ? "DEFEAT" : outcome == 2 ? "ENEMY ESCAPED" : "YOU ESCAPED";
             var r = new Rect(0f, Screen.height * 0.22f, Screen.width, 60f);
             bigStyle.normal.textColor = new Color(0f, 0f, 0f, 0.6f);
             GUI.Label(new Rect(r.x + 2f, r.y + 2f, r.width, r.height), text, bigStyle);

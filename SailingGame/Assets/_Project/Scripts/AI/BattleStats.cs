@@ -16,7 +16,7 @@ namespace SailingGame.AI
     /// Grape 0.7x), by distance; the best at each distance and by how much; and a verdict. Then accuracy, each shot,
     /// where the balls fall, where on her they strike, which situations paid, moves, the battles.
     ///
-    /// "Toward her defeat" (one number per broadside): men over 88% of her crew (she is beaten at 12% left) + HP over her
+    /// "Toward enemy defeat" (one number per broadside): men over 88% of her crew (she is beaten at 12% left) + HP over her
     /// hull (beaten at 1%). Masts and flooding count separately (they slow her, sink her), not in it.
     /// </summary>
     public static class BattleStats
@@ -132,8 +132,8 @@ namespace SailingGame.AI
             {
                 title = "Shot balance",
                 note = "Is any shot too strong? Every broadside of anyone. Per minute = what a broadside did x 60 / its reload (Round 10 s, " +
-                       "Chain 15 s, Grape 7 s at full crew). Toward defeat = men over 88% of her crew + HP over 99% of her hull. " +
-                       "Masts and holes below the water count apart (they slow and sink her).",
+                       "Chain 15 s, Grape 7 s at full crew). Toward defeat = men over 88% of the enemy crew + HP over 99% of the enemy hull. " +
+                       "Masts and holes below the water count apart (they slow and sink the ship).",
             };
             var t = new Table
             {
@@ -159,7 +159,7 @@ namespace SailingGame.AI
             // The best at each distance
             var bt = new Table
             {
-                title = "Toward her defeat per minute, by distance (n = broadsides; best in green)",
+                title = "Toward enemy defeat per minute, by distance (n = broadsides; best in green)",
                 headers = new[] { "distance", "Round", "Chain", "Grape", "best", "lead" },
             };
             var winners = new List<(int bin, int k, float lead, bool sure)>();
@@ -251,7 +251,7 @@ namespace SailingGame.AI
             var s = new Section
             {
                 title = "Accuracy by distance",
-                note = "Per broadside. Hits/gun = balls that struck her per gun fired (grape: each pellet counts). For the AI: what its model expected → what it got.",
+                note = "Per broadside. Hits/gun = balls that struck the enemy per gun fired (grape: each pellet counts). For the AI: what its model expected → what it got.",
             };
             var t = new Table { headers = new[] { "distance", "yours", "hits/gun", "men", "HP", "AI's", "hits/gun", "men", "HP", "AI expected → got" } };
             foreach (int d in all.Select(v => Bin(v.dist, 100f)).Distinct().OrderBy(x => x))
@@ -313,7 +313,7 @@ namespace SailingGame.AI
             var s = new Section
             {
                 title = "Where the balls fall",
-                note = "First touch of the water of each ball, from where she was then: along the line of fire (+ over, − short), across it " +
+                note = "First touch of the water of each ball, from where the enemy was then: along the line of fire (+ over, − short), across it " +
                        "(+ right, − left as the gunner looks); spread = how wide; strip = nearest … farthest splash of the whole run. " +
                        "A mean far from 0 is a steady mistake (range, lead); a big spread a wild one.",
             };
@@ -336,7 +336,7 @@ namespace SailingGame.AI
 
         static Section Spots(List<BotKnowledge.VolleyRow> all)
         {
-            var s = new Section { title = "Where on her the balls strike", note = "Share of all hits by spot (MECHANICS.md → M3.7), and by shot." };
+            var s = new Section { title = "Where on the enemy the balls strike", note = "Share of all hits by spot (MECHANICS.md → M3.7), and by shot." };
             foreach (bool p in new[] { true, false })
             {
                 var spots = SpotCounts(all.Where(v => v.player == p));
@@ -384,9 +384,9 @@ namespace SailingGame.AI
 
         static Section Situations(List<BotKnowledge.VolleyRow> all)
         {
-            var s = new Section { title = "Which situations paid", note = "Per broadside: toward her defeat (%), and hits per gun." };
-            Situation(s, "Her side toward us", all, v => v.foeSideReload > 2f ? "empty (reloading)" : "loaded");
-            Situation(s, "Her angle to us (off her bow)", all, v => v.aspect < 35f ? "bow on (raking)" : v.aspect > 145f ? "stern on (raking)" : "broadside on");
+            var s = new Section { title = "Which situations paid", note = "Per broadside: toward enemy defeat (%), and hits per gun." };
+            Situation(s, "Enemy side toward us", all, v => v.foeSideReload > 2f ? "empty (reloading)" : "loaded");
+            Situation(s, "Enemy angle to us (off its bow)", all, v => v.aspect < 35f ? "bow on (raking)" : v.aspect > 145f ? "stern on (raking)" : "broadside on");
             Situation(s, "Our heel", all, v => Mathf.Abs(v.heel) < 3f ? "< 3°" : Mathf.Abs(v.heel) < 6f ? "3–6°" : "> 6°");
             Situation(s, "Wind off our bow", all.Where(v => v.wind > 0f).ToList(), v => v.twa < 60f ? "close (< 60°)" : v.twa < 120f ? "abeam" : "running (> 120°)");
             Situation(s, "Our helm", all, v => Mathf.Abs(v.helm) < 0.15f ? "straight" : Mathf.Abs(v.helm) < 0.6f ? "small turn" : "hard over");
@@ -417,7 +417,7 @@ namespace SailingGame.AI
             var s = new Section
             {
                 title = "Moves",
-                note = $"Each move scored by the exchange over the next {BotKnowledge.MoveWindow:F0} s: her losses minus ours (men over the crew + HP over the hull). " +
+                note = $"Each move scored by the exchange over the next {BotKnowledge.MoveWindow:F0} s: enemy losses minus ours (men over the crew + HP over the hull). " +
                        $"Good above +{BotKnowledge.GoodScore * 100f:F0}%, bad below −{BotKnowledge.GoodScore * 100f:F0}%. The AI's tactic chances follow these.",
             };
             if (moves.Count == 0) { s.lines.Add(new Cell("No moves recorded yet.", Tone.Dim)); return s; }
@@ -440,7 +440,7 @@ namespace SailingGame.AI
             {
                 title = "Positions",
                 note = "Where two ships stood to each other (taken every 2 s for every ship, yours and the AI's) and what it was worth: " +
-                       $"the exchange over the next {BotKnowledge.MoveWindow:F0} s (her losses minus ours, men over the crew + HP over the hull). " +
+                       $"the exchange over the next {BotKnowledge.MoveWindow:F0} s (enemy losses minus ours, men over the crew + HP over the hull). " +
                        "The AI steers toward the good ones (MECHANICS.md → M6.6). Only positions seen 10+ times.",
             };
             var cells = new List<int>();

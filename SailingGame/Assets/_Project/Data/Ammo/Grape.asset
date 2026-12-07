@@ -33,6 +33,7 @@ MonoBehaviour:
   hullDamage: 0
   hullHPScale: 0.048
   crewKillScale: 0.8
+  crewKillFalloff: {x: 107, y: 93, z: 0.91}
   mastDamage: 0.05
   yardDamage: 0.1
   sailDamage: 0.3

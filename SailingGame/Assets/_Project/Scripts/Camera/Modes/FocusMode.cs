@@ -32,10 +32,10 @@ namespace SailingGame.CameraControl
         [Tooltip("Farthest the wheel takes the camera, m")]
         public float maxDistance = 600f;
         [Tooltip("At a full side step your ship's centre stands this far off the screen's centre, part of the " +
-                 "half-width (1 = on the edge, half of her out of the frame): her sails no longer hide the enemy")]
+                 "half-width (1 = on the edge, half of it out of the frame): its sails no longer hide the enemy")]
         [Range(0f, 1.5f)] public float sideReach = 0.9f;
         [Tooltip("At a full side step the enemy stands this far off the centre on the other side, part of the " +
-                 "half-width: your ship left — she is right, and the other way round")]
+                 "half-width: your ship left — the enemy is right, and the other way round")]
         [Range(0f, 1f)] public float enemyReach = 0.5f;
 
         [Header("Input")]

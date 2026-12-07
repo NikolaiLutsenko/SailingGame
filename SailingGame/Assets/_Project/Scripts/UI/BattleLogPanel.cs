@@ -30,6 +30,9 @@ namespace SailingGame.UI
         class Volley
         {
             public int id;
+            public int ver;          // bumped on every change: the cached text and row height are redone only then
+            public string detail;
+            public int detailVer = -1;
             public float t, dist, expected = -1f;
             public string shooter;
             public bool player;
@@ -48,6 +51,10 @@ namespace SailingGame.UI
             public Volley volley;   // a broadside, or
             public string text;     // a line about the AI's mind / a move
             public Color color;
+            // The row height, measured once per width / tab / change (measuring every row every frame made ~800 KB of garbage)
+            public float h = -1f, hWidth;
+            public bool hFull;
+            public int hVer;
         }
 
         static Rect panel;
@@ -154,6 +161,7 @@ namespace SailingGame.UI
             v.hp += hp;
             v.gunsLost += guns;
             v.masts += masts;
+            v.ver++;
             var loc = HitLocation.Of(h, ship);
             string key = loc.Key(HitLocation.GunDecks(ship.GetComponent<ShipCannons>()).Length, HitLocation.MastCount(ship));
             v.where[key] = v.where.TryGetValue(key, out int n) ? n + 1 : 1;
@@ -172,7 +180,7 @@ namespace SailingGame.UI
 
         void OnLanded(int volley)
         {
-            if (byVolley.TryGetValue(volley, out var v)) v.landed = true;
+            if (byVolley.TryGetValue(volley, out var v)) { v.landed = true; v.ver++; }
         }
 
         void LateUpdate()
@@ -181,7 +189,7 @@ namespace SailingGame.UI
             for (int i = 0; i < entries.Count && i < 20; i++)
             {
                 var v = entries[i].volley;
-                if (v != null && !v.player && v.expected < 0f && ShipAI.ExpectedByVolley.TryGetValue(v.id, out float e)) v.expected = e;
+                if (v != null && !v.player && v.expected < 0f && ShipAI.ExpectedByVolley.TryGetValue(v.id, out float e)) { v.expected = e; v.ver++; }
             }
         }
 
@@ -221,6 +229,7 @@ namespace SailingGame.UI
                 case "AI: hold on": return "бот: триматись";
                 case "AI: put off repairs": return "бот: відкласти ремонт";
                 case "AI: repair under fire": return "бот: ремонт під вогнем";
+                case "AI: rake the cripple": return "бот: зайти в мертву зону ворога";
             }
             string Ammo(string a) => a == "Round" ? "ядра" : a == "Chain" ? "книпелі" : a == "Grape" ? "картеч" : a;
             if (move.StartsWith("load ")) return "зарядити " + Ammo(move.Substring(5));
@@ -284,15 +293,25 @@ namespace SailingGame.UI
             GUI.color = keep;
         }
 
+        static readonly GUIContent measure = new GUIContent();
+
         float RowHeight(Entry e, float lh, float width)
         {
+            if (!full) return e.volley != null ? lh : 0f;
+            int ver = e.volley != null ? e.volley.ver : 0;
+            if (e.h >= 0f && e.hFull == full && Mathf.Abs(e.hWidth - width) < 0.5f && e.hVer == ver) return e.h;
             if (e.volley != null)
             {
-                if (!full) return lh;
-                return lh * 0.95f + wrap.CalcHeight(new GUIContent(Detail(e.volley)), width - lh * 1.6f - 4f) + 4f;
+                measure.text = Detail(e.volley);
+                e.h = lh * 0.95f + wrap.CalcHeight(measure, width - lh * 1.6f - 4f) + 4f;
             }
-            if (!full) return 0f;
-            return Mathf.Max(lh, wrap.CalcHeight(new GUIContent(e.text), width - lh * 1.6f) + 3f);
+            else
+            {
+                measure.text = e.text;
+                e.h = Mathf.Max(lh, wrap.CalcHeight(measure, width - lh * 1.6f) + 3f);
+            }
+            e.hFull = full; e.hWidth = width; e.hVer = ver;
+            return e.h;
         }
 
         void DrawRow(Entry e, float x, float y, float width, float lh, float a)
@@ -303,7 +322,7 @@ namespace SailingGame.UI
                 float x0 = x;
                 Label(ref x0, y, lh, $"{e.t:0}s", A(Dim, a), small, lh * 1.6f);
                 GUI.color = A(e.color, a);
-                GUI.Label(new Rect(x + lh * 1.6f, y + 2f, width - lh * 1.6f, wrap.CalcHeight(new GUIContent(e.text), width - lh * 1.6f) + 2f), e.text, wrap);
+                GUI.Label(new Rect(x + lh * 1.6f, y + 2f, width - lh * 1.6f, e.h > 0f ? e.h - 1f : lh), e.text, wrap);
                 return;
             }
 
@@ -334,6 +353,12 @@ namespace SailingGame.UI
         }
 
         string Detail(Volley v)
+        {
+            if (v.detailVer != v.ver || v.detail == null) { v.detail = BuildDetail(v); v.detailVer = v.ver; }
+            return v.detail;
+        }
+
+        string BuildDetail(Volley v)
         {
             var sb = new System.Text.StringBuilder();
             if (v.dist > 0f) sb.Append($"{v.dist:F0} m");

@@ -44,7 +44,7 @@ namespace SailingGame.Ship
         public float underwaterLeakBoost = 1.5f;
         [Tooltip("Pumps, m^3 of water per second (game time), worked by the reference crew (ShipCrewOrders.referenceCrew): more men, more water")]
         public float pumpRate = 0.3f;
-        [Tooltip("The hull is shot to pieces (she sinks) when its HP falls to this share of the full, 0..1")]
+        [Tooltip("The hull is shot to pieces (the ship sinks) when its HP falls to this share of the full, 0..1")]
         [Range(0f, 0.1f)] public float brokenUpAt = 0.01f;
         [Tooltip("Carpenters plug holes, m² of hole per second for the reference crew (normal duties; the lowest leaking hole first). " +
                  "All hands to the leaks: faster (ShipCrewOrders)")]
@@ -62,27 +62,27 @@ namespace SailingGame.Ship
         public float sampleInterval = 0.1f;
 
         [Header("Sinking")]
-        [Tooltip("She founders when the deck amidships is this deep under the water (m) for a moment, with the hold this flooded")]
+        [Tooltip("The ship founders when the deck amidships is this deep under the water (m) for a moment, with the hold this flooded")]
         public float founderDeckDepth = 0.3f;
         [Range(0f, 1f)] public float founderMinFlooding = 0.6f;
-        [Tooltip("...or when she heels this far, degrees")]
+        [Tooltip("...or when the ship heels this far, degrees")]
         public float founderHeel = 55f;
         [Tooltip("While foundering the open deck takes water this fast, m^3/s")]
         public float founderFloodRate = 25f;
-        [Tooltip("While foundering the ship loses this share of her buoyancy (air escaping, deck under), reached in founderTime")]
+        [Tooltip("While foundering the ship loses this share of its buoyancy (air escaping, deck under), reached in founderTime")]
         [Range(0f, 1f)] public float founderLostBuoyancy = 0.5f;
         public float founderTime = 15f;
         [Tooltip("Once the deck is this deep, the wreck is gone, m")]
         public float goneDepth = 35f;
 
-        [Header("How strongly she is built (1 = a frigate; a first-rate's 60 cm of oak ~1.6)")]
+        [Header("How strongly the ship is built (1 = a frigate; a first-rate's 60 cm of oak ~1.6)")]
         [Tooltip("Thickness of the sides: a ball loses this many times more speed going through them (more balls stay " +
                  "in the timbers, fewer come out the far side) and the holes are this many times smaller in area")]
         public float hullToughness = 1f;
         [Tooltip("Masts, yards and sails: every hit takes this many times less of a section's 100 HP")]
         public float rigToughness = 1f;
 
-        [Header("Hull strength (HP): at 0 she breaks up and sinks")]
+        [Header("Hull strength (HP): at 0 the ship breaks up and sinks")]
         [Tooltip("HP of the hull: frames, beams, knees, planking. A frigate ~1000, a first-rate ~3000")]
         public float hullHPMax = 1000f;
         [Tooltip("HP a full-speed round shot through the side takes (times AmmoType.hullHPScale), divided by hullToughness; " +
@@ -92,7 +92,7 @@ namespace SailingGame.Ship
         public float fireHPPerSecond = 3f;
 
         [Header("Fire from hits")]
-        [Tooltip("Chance a full-speed round shot through the side above the water sets her on fire (burning wad, hot iron " +
+        [Tooltip("Chance a full-speed round shot through the side above the water sets the ship on fire (burning wad, hot iron " +
                  "in the splinters, a lantern or cartridge hit), times AmmoType.hullDamage")]
         [Range(0f, 0.2f)] public float fireChancePerHit = 0.025f;
         [Tooltip("No new fire from hits while this many already burn")]
@@ -105,12 +105,12 @@ namespace SailingGame.Ship
         public float fireGunDamagePerSecond = 4f;
 
         [Header("Battered look")]
-        [Tooltip("Every time the hull loses this share of its HP, wreckage is spread somewhere on her sides (not only " +
+        [Tooltip("Every time the hull loses this share of its HP, wreckage is spread somewhere on its sides (not only " +
                  "where the balls struck); the surface shader also grows grime, chipped paint and smoke streaks all over")]
         public float scatterEveryHealth = 0.04f;
 
-        [Header("Crew needed to work her")]
-        [Tooltip("Below this share of the full crew there are not enough hands to sail and fight her: she is lost " +
+        [Header("Crew needed to work the ship")]
+        [Tooltip("Below this share of the full crew there are not enough hands to sail and fight the ship: it is lost " +
                  "(a bigger ship needs more men: 12% of a frigate's 250 is 30, of a first-rate's 850 is 102)")]
         [Range(0f, 0.5f)] public float minCrewShare = 0.12f;
 
@@ -447,7 +447,7 @@ namespace SailingGame.Ship
             foreach (var m in ownMaterials) if (m != null) m.SetFloat(BattleDamageId, d);
         }
 
-        /// <summary>Wreckage somewhere on her sides, between the waterline and a little above the deck.</summary>
+        /// <summary>Wreckage somewhere on its sides, between the waterline and a little above the deck.</summary>
         void ScatterWreckage()
         {
             var fx = HitEffects.Instance;
@@ -491,7 +491,7 @@ namespace SailingGame.Ship
             if (HullHP <= hullHPMax * Mathf.Clamp01(brokenUpAt)) HullHP = 0f;
             if (HullHP <= 0f && !Foundering)
             {
-                Debug.Log($"[Damage] {name}: hull HP 0 ({why}): she breaks up and sinks");
+                Debug.Log($"[Damage] {name}: hull HP 0 ({why}): the ship breaks up and sinks");
                 Founder();
             }
         }
@@ -526,7 +526,7 @@ namespace SailingGame.Ship
             {
                 unmannedHandled = true;
                 if (sails != null) sails.SetTier(0);
-                Debug.Log($"[Damage] {name}: only {Crew} men left of {crewMax} (need {MinCrew}): she can no longer be worked");
+                Debug.Log($"[Damage] {name}: only {Crew} men left of {crewMax} (need {MinCrew}): the ship can no longer be worked");
             }
             else if (!Unmanned) unmannedHandled = false;
         }
@@ -567,7 +567,7 @@ namespace SailingGame.Ship
             var ammo = h.ammo != null ? h.ammo : defaultAmmo ??= AmmoType.CreateDefault(AmmoKind.Round);
             float energy = Mathf.Clamp01(h.velocity.sqrMagnitude / (150f * 150f));
             // A spent ball or pellet kills fewer men: the same 0.3..1 of its force as for the hull
-            float killForce = Mathf.Lerp(0.3f, 1f, energy);
+            float killForce = Mathf.Lerp(0.3f, 1f, energy) * ammo.KillFalloff(h.velocity.magnitude);
             if (h.part == HitPart.Deck)
             {
                 Kill(ammo.crewKillsDeck, ammo.crewKillScale * killForce);

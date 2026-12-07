@@ -90,7 +90,7 @@ namespace SailingGame.Combat
                  "(a broadside of 16 guns ≈ a few degrees of heel)")]
         public float heelKick = 1.6f;
         [Tooltip("A broadside of more guns than this heels the ship no more than this many would " +
-                 "(a three-decker's 50 guns don't roll her five times as far: she is that much heavier and stiffer)")]
+                 "(a three-decker's 50 guns don't roll the ship five times as far: it is that much heavier and stiffer)")]
         public int heelKickBroadside = 16;
         [Tooltip("Writes the peak heel after each broadside to the console")]
         public bool logHeel = true;
@@ -498,7 +498,7 @@ namespace SailingGame.Combat
         // ------------------------------------------------------------------ ports under water
 
         [Header("Ports under water")]
-        [Tooltip("A gun whose port has been under the sea this long on average (s) does not fire (she has settled or " +
+        [Tooltip("A gun whose port has been under the sea this long on average (s) does not fire (the ship has settled or " +
                  "heels hard); a single wave over it does not count")]
         public float portUnderwaterTime = 1f;
         [Tooltip("The port counts as under water this far below the surface, m")]

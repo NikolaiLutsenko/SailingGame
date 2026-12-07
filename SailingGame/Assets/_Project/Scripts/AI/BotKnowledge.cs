@@ -23,7 +23,7 @@ namespace SailingGame.AI
     public static class BotKnowledge
     {
         /// <summary>Raise by one whenever damage, ammo, accuracy or other balance numbers change (MECHANICS.md).</summary>
-        public const int MechanicsVersion = 2;
+        public const int MechanicsVersion = 3;
 
         public const float Bin = 50f;
         public const int Bins = 14;
@@ -199,11 +199,11 @@ namespace SailingGame.AI
             return (((dist * AngleCells + aspect) * AngleCells + bearing) * WindCells + wind) * 2 + gauge;
         }
 
-        static readonly string[] AspectName = { "her bow on", "her bow quarter", "her broadside", "her stern quarter", "her stern on" };
+        static readonly string[] AspectName = { "enemy bow on", "enemy bow quarter", "enemy broadside on", "enemy stern quarter", "enemy stern on" };
         static readonly string[] BearingName = { "ahead", "fore quarter", "abeam", "aft quarter", "astern" };
         static readonly string[] WindName = { "close-hauled", "reaching", "running" };
 
-        static readonly string[] AspectUa = { "вона носом до нас", "вона скулою до нас", "вона бортом до нас", "вона раковиною до нас", "вона кормою до нас" };
+        static readonly string[] AspectUa = { "ворог носом до нас", "ворог скулою до нас", "ворог бортом до нас", "ворог раковиною до нас", "ворог кормою до нас" };
         static readonly string[] BearingUa = { "попереду", "з носа збоку", "на траверзі", "з корми збоку", "за кормою" };
         static readonly string[] WindUa = { "ми в бейдевінд", "ми в галфвінд", "ми у фордевінд" };
 
@@ -216,7 +216,7 @@ namespace SailingGame.AI
             int aspect = cell % AngleCells; cell /= AngleCells;
             int dist = cell;
             string d = dist >= DistCells - 1 ? $"{(DistCells - 1) * 100}+ м" : $"{dist * 100}–{dist * 100 + 100} м";
-            return $"{d}, вона {BearingUa[bearing]}, {AspectUa[aspect]}, {WindUa[wind]}, {(gauge == 1 ? "вітер у нас" : "вітер у неї")}";
+            return $"{d}, ворог {BearingUa[bearing]}, {AspectUa[aspect]}, {WindUa[wind]}, {(gauge == 1 ? "вітер у нас" : "вітер у ворога")}";
         }
 
         public static string CellName(int cell)
@@ -227,7 +227,7 @@ namespace SailingGame.AI
             int aspect = cell % AngleCells; cell /= AngleCells;
             int dist = cell;
             string d = dist >= DistCells - 1 ? $"{(DistCells - 1) * 100}+ m" : $"{dist * 100}-{dist * 100 + 100} m";
-            return $"{d}, she is {BearingName[bearing]}, {AspectName[aspect]}, we are {WindName[wind]}, {(gauge == 1 ? "we have the wind" : "she has the wind")}";
+            return $"{d}, enemy {BearingName[bearing]}, {AspectName[aspect]}, we are {WindName[wind]}, {(gauge == 1 ? "we have the wind" : "enemy has the wind")}";
         }
 
         public const float MoveWindow = 20f;

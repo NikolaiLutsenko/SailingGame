@@ -31,7 +31,7 @@ namespace SailingGame.CameraControl
         [Range(0.3f, 1f)] public float shroudEdge = 0.85f;
         [Tooltip("The view looks this far below level, degrees")]
         public float lookDown = 3f;
-        [Tooltip("How much of the ship's roll and pitch the camera follows (her heave it follows in full)")]
+        [Tooltip("How much of the ship's roll and pitch the camera follows (its heave it follows in full)")]
         [Range(0f, 1f)] public float tilt = 0.3f;
 
         [Header("Look round")]

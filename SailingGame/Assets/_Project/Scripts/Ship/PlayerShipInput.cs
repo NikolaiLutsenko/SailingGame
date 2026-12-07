@@ -195,7 +195,7 @@ namespace SailingGame.Ship
                 if (crew.Duty == CrewDuty.Leaks && damage != null)
                 {
                     float holesLeft = crew.HolesTime - crew.JobElapsed;
-                    if (crew.Pumping) text += $"   (pumping her dry: {damage.Flooding * 100f:F0}% water)";
+                    if (crew.Pumping) text += $"   (pumping the hold dry: {damage.Flooding * 100f:F0}% water)";
                     else if (holesLeft > 0f) text += $"   (holes plugged in {Mathf.CeilToInt(holesLeft)} s, then the masts, then the pumps)";
                     else if (damage.RaisingMast || damage.FallenMasts > 0)
                         text += $"   (hauling up the masts: {damage.FallenMasts + (damage.RaisingMast ? 1 : 0)} to go, then the pumps)";

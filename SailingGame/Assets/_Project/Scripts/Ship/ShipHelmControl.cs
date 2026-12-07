@@ -18,9 +18,9 @@ namespace SailingGame.Ship
         public float maxAcceleration = 0.9f;
 
         [Header("Damage to the rig")]
-        [Tooltip("With every mast gone, she gains speed this many times slower (fewer sails, less push); in between by the rig's health")]
+        [Tooltip("With every mast gone, the ship gains speed this many times slower (fewer sails, less push); in between by the rig's health")]
         [Range(0f, 1f)] public float accelerationWithNoRig = 0.25f;
-        [Tooltip("With every mast gone she turns this many times slower: a ship turns with her sails too (headsails and " +
+        [Tooltip("With every mast gone the ship turns this many times slower: a ship turns with its sails too (headsails and " +
                  "mizzen help the rudder); in between by the rig's health")]
         [Range(0f, 1f)] public float turnWithNoRig = 0.45f;
         [Tooltip("Sails shot to rags (all of them): top speed x this; in between by how much canvas still holds the wind")]
@@ -53,7 +53,7 @@ namespace SailingGame.Ship
         [Tooltip("Seconds to move the rudder from centre to hard over")]
         public float rudderTime = 1.5f;
         [Tooltip("Turning radius and turn rate limit by the sail set (0 = bare poles, 1 = full sail): more canvas, wider and " +
-                 "slower turn — taking sail in while still carrying way turns her tighter (x = radius ×, y = rate limit ×)")]
+                 "slower turn — taking sail in while still carrying way turns the ship tighter (x = radius ×, y = rate limit ×)")]
         public Vector2 noSailTurn = new Vector2(0.6f, 1.25f);
         public Vector2 fullSailTurn = new Vector2(1.3f, 0.8f);
         [Tooltip("How strongly the keel resists sideways drift, 1/s")]

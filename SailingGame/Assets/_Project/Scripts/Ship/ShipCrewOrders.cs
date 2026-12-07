@@ -52,9 +52,9 @@ namespace SailingGame.Ship
         [Tooltip("Once no hole below the waterline is left and every mast stands, the pumps move this many times more water " +
                  "still (on top of all hands at the pumps)")]
         public float dryPumpBoost = 6f;
-        [Tooltip("Repairs end when the water in the hold is down to this share of what she can take (0..1)")]
+        [Tooltip("Repairs end when the water in the hold is down to this share of what the hold can take (0..1)")]
         [Range(0f, 0.3f)] public float repairDoneWater = 0.05f;
-        [Tooltip("Pumping at the end of the repairs never takes longer than this, s: with much water in her the pumps are " +
+        [Tooltip("Pumping at the end of the repairs never takes longer than this, s: with much water in the hold the pumps are " +
                  "manned harder (a time the player can count on, not one that swings with the water)")]
         public float maxPumpTime = 40f;
         [Tooltip("The whole repair job (holes, masts, pumps) this many times faster (2026-12-07: +10%)")]
@@ -303,7 +303,7 @@ namespace SailingGame.Ship
                     float water = WaterToPump;
                     pumpMinRate = water > 0.01f ? water / Mathf.Max(maxPumpTime, 1f) : 0f;
                     pumpPlanned = water > 0.01f ? water / FinalPumps : 0f;
-                    Debug.Log($"[Crew] {name}: holes and masts done — pumping her out ({damage.Flooding * 100f:F0}% water, " +
+                    Debug.Log($"[Crew] {name}: holes and masts done — pumping the hold out ({damage.Flooding * 100f:F0}% water, " +
                               $"down to {repairDoneWater * 100f:F0}%, ~{pumpPlanned:F0} s)");
                 }
                 if (pumpPhase)

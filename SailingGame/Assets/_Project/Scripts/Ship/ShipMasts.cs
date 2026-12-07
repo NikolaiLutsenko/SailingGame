@@ -55,11 +55,11 @@ namespace SailingGame.Ship
         public int splinters = 45;
 
         [Header("Wreck alongside")]
-        [Tooltip("Drag of a wreck in the water, 1/s of the speed of the side it lies on (slows her, pulls her round to it)")]
+        [Tooltip("Drag of a wreck in the water, 1/s of the speed of the side it lies on (slows the ship, pulls it round to that side)")]
         public float wreckDrag = 0.12f;
         [Tooltip("Heel from a wreck hanging over the side, degrees min..max")]
         public Vector2 wreckHeel = new Vector2(3f, 4f);
-        [Tooltip("All the wrecks together never heel her more than this, degrees (two masts on one side don't put the deck under)")]
+        [Tooltip("All the wrecks together never heel the ship more than this, degrees (two masts on one side don't put the deck under)")]
         public float maxWreckHeel = 5f;
         [Tooltip("Seconds for the drag and the heel to build up once it is in the water")]
         public float wreckSettle = 2.5f;

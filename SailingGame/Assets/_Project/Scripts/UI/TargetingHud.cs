@@ -27,12 +27,12 @@ namespace SailingGame.UI
         [Header("Frame")]
         [Tooltip("The frame stands this far outside the enemy's box, px")]
         public float framePad = 10f;
-        [Tooltip("Growing, the frame overshoots her size by this much (1.08 = 8%) before it snaps in")]
+        [Tooltip("Growing, the frame overshoots its size by this much (1.08 = 8%) before it snaps in")]
         public float overshoot = 1.08f;
         [Tooltip("Seconds the snap-in takes once the pick takes")]
         public float snapTime = 0.15f;
         [Tooltip("The frame grows out of this point of the enemy's box, up from its bottom (0..1): the lower third " +
-                 "is her hull, so it opens mostly upwards")]
+                 "is the hull, so it opens mostly upwards")]
         [Range(0f, 1f)] public float growFrom = 0.2f;
         [Tooltip("Opacity of the frame as it starts to grow")]
         [Range(0f, 1f)] public float startAlpha = 0.15f;

@@ -21,14 +21,14 @@ namespace SailingGame.Combat
     /// </summary>
     public class TargetSelector : MonoBehaviour
     {
-        [Tooltip("An enemy counts as under the cursor this far outside her screen box, as part of the screen height")]
+        [Tooltip("An enemy counts as under the cursor this far outside its screen box, as part of the screen height")]
         [Range(0f, 0.3f)] public float reach = 0.09f;
         [Tooltip("Two enemies closer to the cursor than this apart (part of the reach) are as near: the nearer to " +
                  "your ship wins")]
         [Range(0f, 1f)] public float tie = 0.15f;
         [Tooltip("Height of the screen box over the deck when a ship has no measured masts, m")]
         public float fallbackMastHeight = 30f;
-        [Tooltip("The picked enemy is dropped this long after she is defeated (struck or sinking), s")]
+        [Tooltip("The picked enemy is dropped this long after it is defeated (struck or sinking), s")]
         public float releaseDelay = 5f;
 
         ShipTeam current, own;

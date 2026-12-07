@@ -33,10 +33,10 @@ namespace SailingGame.Ship
         [Range(0f, 1f)] public float waveRollResponse = 0.4f;
         [Tooltip("Centre of mass height relative to the waterline (negative = below)")]
         public float centerOfMassBelowWaterline = 1.8f;
-        [Tooltip("Each point's push acts at the middle of its submerged column measured along the ship's own up, so when she " +
+        [Tooltip("Each point's push acts at the middle of its submerged column measured along the ship's own up, so when the ship " +
                  "heels the centre of buoyancy moves toward the low side, as in a real hull. Off = straight up from the keel point: " +
                  "the keel swings to the high side and takes the push with it, which in a deep hull (keel far below the centre of " +
-                 "mass) eats nearly all the stability and lets her lie down in a hard turn")]
+                 "mass) eats nearly all the stability and lets the ship lie down in a hard turn")]
         public bool buoyancyFollowsHeel = false;
 
         [Header("Debug")]

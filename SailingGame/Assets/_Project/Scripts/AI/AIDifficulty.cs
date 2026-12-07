@@ -15,12 +15,12 @@ namespace SailingGame.AI
         [Tooltip("On average, how much of the target's motion during the flight the AI allows for (1 = right on average; " +
                  "the mistake of each broadside is leadError)")]
         [Range(0f, 1.2f)] public float leadAccuracy = 1f;
-        [Tooltip("Mistake in the lead, a share of her motion during the flight (a new one for every broadside, standard " +
-                 "deviation): Easy 0.3, Normal 0.15, Hard 0.07 — even the best judges her speed a little wrong")]
+        [Tooltip("Mistake in the lead, a share of the target's motion during the flight (a new one for every broadside, standard " +
+                 "deviation): Easy 0.3, Normal 0.15, Hard 0.07 — even the best judges the target's speed a little wrong")]
         [Range(0f, 1f)] public float leadError = 0.15f;
         [Tooltip("Seconds the shot must stay good before the AI fires (reaction)")]
         public float reactionTime = 0.7f;
-        [Tooltip("Fires only when each ball has at least this chance to hit (from the spread, its own aiming error, distance and her angle); " +
+        [Tooltip("Fires only when each ball has at least this chance to hit (from the spread, its own aiming error, distance and the target's angle); " +
                  "also sets the ranges it fights at")]
         [Range(0f, 1f)] public float minCoverage = 0.3f;
 

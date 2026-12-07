@@ -49,7 +49,7 @@ namespace SailingGame.Combat
         public int holesToSmash = 2;
         public Vector2 smashedSize = new Vector2(1.6f, 2.6f);
         public int maxSmashedPerShip = 40;
-        [Tooltip("Below this hull health the wreck smokes from her shot holes (more and thicker the worse she is)")]
+        [Tooltip("Below this hull health the wreck smokes from its shot holes (more and thicker the worse it is)")]
         [Range(0f, 1f)] public float smokeBelowHealth = 0.6f;
 
         [Header("Readable at a distance (a broadside of 40 balls)")]
