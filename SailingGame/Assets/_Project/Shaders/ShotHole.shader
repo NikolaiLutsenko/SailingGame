@@ -54,6 +54,12 @@ Shader "SailingGame/ShotHole"
                 half _FacingCutoff;
             CBUFFER_END
 
+            // Each mark's own random pattern, set once when it is placed (DecalSeed). Not taken from where the mark is in
+            // the world: the ship moves every frame, and the pattern would boil.
+            UNITY_INSTANCING_BUFFER_START(DecalProps)
+                UNITY_DEFINE_INSTANCED_PROP(float, _Seed)
+            UNITY_INSTANCING_BUFFER_END(DecalProps)
+
             struct Attributes
             {
                 float4 positionOS : POSITION;
@@ -112,8 +118,7 @@ Shader "SailingGame/ShotHole"
                 float facing = dot(surfaceN, holeN);
                 clip(facing - _FacingCutoff);
 
-                float3 originWS = TransformObjectToWorld(float3(0, 0, 0));
-                float seed = Hash21(originWS.xz * 0.37 + originWS.y);
+                float seed = UNITY_ACCESS_INSTANCED_PROP(DecalProps, _Seed);
                 float2 p = local.xy * 2.0;           // -1..1 across the box
                 float r = length(p);
                 float ang = atan2(p.y, p.x) / (2.0 * PI) + 0.5;   // 0..1 round the hole

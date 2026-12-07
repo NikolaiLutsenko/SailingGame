@@ -17,7 +17,9 @@ namespace SailingGame.EditorTools
     /// </summary>
     public static partial class SailRigBuilder
     {
-        const string MeshesPath = "Assets/_Project/Art/Ships/AleksandrFrigate/Generated/Rig.asset";
+        // one file per mesh, GUIDs from the path (GeneratedAssets): the scene's references are the same on every machine
+        const string MeshesFolder = "Assets/_Project/Art/Ships/AleksandrFrigate/Generated/Rig";
+        const string OldMeshesPath2 = "Assets/_Project/Art/Ships/AleksandrFrigate/Generated/Rig.asset";
         const string OldMeshesPath = "Assets/_Project/Art/Ships/AleksandrFrigate/Generated/FurledSails.asset";
         const string CanvasTexturePath = "Assets/_Project/Art/Ships/SailCanvas.png";
         const string CanvasMaterialPath = "Assets/_Project/Materials/SailCanvas.mat";
@@ -436,13 +438,7 @@ namespace SailingGame.EditorTools
             comp.yards = pivots.ToArray();
             comp.canvasMaterial = CreateCanvasMaterial();
 
-            string dir2 = Path.GetDirectoryName(MeshesPath).Replace('\\', '/');
-            if (!AssetDatabase.IsValidFolder(dir2))
-                AssetDatabase.CreateFolder(Path.GetDirectoryName(dir2).Replace('\\', '/'), Path.GetFileName(dir2));
-            AssetDatabase.DeleteAsset(OldMeshesPath);
-            AssetDatabase.DeleteAsset(MeshesPath);
-            AssetDatabase.CreateAsset(generated[0], MeshesPath);
-            for (int i = 1; i < generated.Count; i++) AssetDatabase.AddObjectToAsset(generated[i], MeshesPath);
+            GeneratedAssets.SaveMeshes(generated, MeshesFolder, OldMeshesPath, OldMeshesPath2);
             AssetDatabase.SaveAssets();
             Debug.Log($"Rig: {masts.Count} masts, {yards.Count} yards, {sails.Count} sails " +
                       $"({jibs} jibs, {stays} staysails), {clusters.Count} fore-and-aft bundles.");

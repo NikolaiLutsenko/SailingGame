@@ -43,6 +43,14 @@ namespace SailingGame.AI
         [Tooltip("Helm: degrees off the heading for hard over")]
         public float helmFullAt = 20f;
 
+        [Header("Turn to fire")]
+        [Tooltip("A loaded side whose guns miss her by up to this many degrees: put the helm over, fire, then back to the course")]
+        public float maxFireTurn = 50f;
+        [Tooltip("Never turns to fire closer to the wind than this, degrees (she would lose her way)")]
+        public float fireNoGo = 40f;
+        [Tooltip("Starts the turn this many seconds before the side is reloaded")]
+        public float fireTurnEarly = 2f;
+
         [Header("Debug")]
         [Tooltip("Lines in the Scene view (and the Game view with Gizmos on): heading (yellow), goal (cyan), target (red); a label under the ship")]
         public bool showDebug = true;
@@ -81,6 +89,10 @@ namespace SailingGame.AI
         readonly Vector2[] aimNoise = new Vector2[2];
         readonly bool[] noiseRolled = new bool[2];
         readonly Dictionary<ShipTeam, float> mastTops = new Dictionary<ShipTeam, float>();
+        int fireTurnSide = -1;                       // the side being brought to bear, -1 = none
+        float fireTurnUntil;                         // give up the turn after this
+        readonly float[] fireTurnBlocked = new float[2];   // after giving up: not this side again until then
+        readonly string[] noShot = { "", "" };                // why each side did not fire last time it looked (for the log)
         GUIStyle style, struckStyle;
 
         // ------------------------------------------------------------------ life
@@ -118,6 +130,8 @@ namespace SailingGame.AI
             noiseRolled[0] = noiseRolled[1] = false;
             rangeTime = float.NegativeInfinity;
             mastTops.Clear();
+            fireTurnSide = -1;
+            fireTurnBlocked[0] = fireTurnBlocked[1] = 0f;
             ammo = pendingAmmo = AmmoKind.Round;
             helm.SelectAmmo(AmmoKind.Round);
             loggedSail = -1f;
@@ -130,6 +144,19 @@ namespace SailingGame.AI
             {
                 helm.HelmOrder = 0f;
                 helm.SailOrder = idleSail;
+                return;
+            }
+            // Going down (hull shot to pieces or the sea over her): no more sailing, gunnery or crew jobs
+            if (damage != null && damage.Foundering)
+            {
+                if (mode != Mode.Struck)
+                {
+                    SetMode(Mode.Struck, "foundering");
+                    team.Struck = true;
+                    if (crewOrders != null) crewOrders.ResetDuty();
+                }
+                helm.HelmOrder = 0f;
+                helm.SailOrder = 0f;
                 return;
             }
             if (mode == Mode.Struck)
@@ -241,7 +268,7 @@ namespace SailingGame.AI
             }
             else fireNoticed = -1f;
             bool leaking = damage != null && damage.UnderwaterHoles > 0;
-            bool masts = damage != null && damage.MastRepairNeeded(crewOrders.mastRepairTo) > 0.3f;
+            bool masts = damage != null && (damage.MastRepairNeeded(crewOrders.mastRepairTo) > 0.3f || damage.FallenMasts > 0);
             // More holes than the carpenters can handle: the water only gains, so all hands once it starts to tell
             bool overwhelmed = damage != null && damage.NeedsAllHands && flood > 0.08f;
             if ((leaking && (overwhelmed || flood > 0.5f || (flood > 0.2f && mode == Mode.Retreat))) || (masts && mode == Mode.Retreat))
@@ -298,7 +325,7 @@ namespace SailingGame.AI
             return ourWait > 3f ? 1f : 0f;
         }
 
-        float Wait(Broadside side) => cannons.MannedCount(side) > 0 ? cannons.ReloadRemaining(side) : float.PositiveInfinity;
+        float Wait(Broadside side) => cannons.FirableCount(side) > 0 ? cannons.ReloadRemaining(side) : float.PositiveInfinity;
 
         /// <summary>
         /// The shot for the situation: close in — grape at her deck; middle range while her rig is strong — chain to
@@ -423,6 +450,9 @@ namespace SailingGame.AI
             }
             desiredHeading = ChooseHeading(wind);
             hasHeading = true;
+            bool fighting = mode == Mode.Approach || mode == Mode.Broadside || mode == Mode.Rake;
+            if (fighting && TurnToFire(wind, dist, out float fireHeading)) desiredHeading = fireHeading;
+            else if (fireTurnSide >= 0) fireTurnSide = -1;
             if (mode == Mode.Broadside || (mode == Mode.Rake && !hasGoal)) sailOrder = KeepAbeamSail(wind, to, dist);
             // A big turn in the fight: take in sail while she still carries her way — she turns tighter and faster
             if (mode != Mode.Retreat && dist < range[(int)AmmoKind.Round] * 1.1f &&
@@ -450,6 +480,68 @@ namespace SailingGame.AI
             float full = helm.polar.TargetSpeed(wind.TrueWindAngle(bow), wind.Speed) * power;
             if (full < 0.5f) return 1f;
             return Mathf.Clamp(Mathf.Round(want / full / 0.05f) * 0.05f, 0.3f, 1f);
+        }
+
+        /// <summary>
+        /// Turn to fire: a side that is loaded (or nearly) with her in its reach, but not in its arc (the guns only
+        /// traverse a few degrees): the heading that brings that side's middle gun to bear on where she will be when the
+        /// balls arrive. The smaller turn wins; the side being brought round is kept unless the other is clearly
+        /// nearer. Not into the wind, not into another ship. Gives up after a while (then leaves that side alone a few
+        /// seconds); once the side has fired the tactic's own heading takes over again — back to the course.
+        /// </summary>
+        bool TurnToFire(WindSystem wind, float dist, out float heading)
+        {
+            heading = 0f;
+            if (cannons == null || target == null || !target.Fighting) return false;
+            if (fireTurnSide >= 0 && Time.time > fireTurnUntil)
+            {
+                if (log)
+                {
+                    float off = hasHeading ? Mathf.DeltaAngle(Heading(helm.Bow), desiredHeading) : 0f;
+                    string why = noShot[fireTurnSide].Length > 0 ? noShot[fireTurnSide] : "side not loaded yet";
+                    Debug.Log($"[AI] {name}: turn to fire {(Broadside)fireTurnSide} — gave up (heading off {off:F0}°, " +
+                              $"turning {rb.angularVelocity.y * Mathf.Rad2Deg:F1}°/s, speed {helm.Speed:F1} m/s; last check: {why})");
+                }
+                fireTurnBlocked[fireTurnSide] = Time.time + 5f;
+                fireTurnSide = -1;
+            }
+            float cur = Heading(helm.Bow);
+            int bestSide = -1;
+            float bestScore = float.MaxValue, bestH = 0f, bestTurn = 0f;
+            for (int s = 0; s < 2; s++)
+            {
+                var side = (Broadside)s;
+                if (Time.time < fireTurnBlocked[s] || cannons.FirableCount(side) == 0 || cannons.ReloadRemaining(side) > fireTurnEarly) continue;
+                var gun = MiddleGun(side);
+                if (gun == null) continue;
+                var a = cannons.LoadedAmmo(side);
+                if (dist > range[(int)a.kind] * 0.9f || dist < 20f) continue;
+                float tof = dist / Mathf.Max(a.muzzleSpeed, 1f) * 1.15f;
+                Vector3 aim = Flat(target.transform.position + target.Velocity * (tof * difficulty.leadAccuracy) - gun.MuzzlePosition);
+                float offset = Mathf.DeltaAngle(cur, Heading(Flat(cannons.FireLine(gun))));   // where this side points, from the bow
+                float h = Heading(aim) - offset;
+                float turn = Mathf.Abs(Mathf.DeltaAngle(cur, h));
+                if (turn > maxFireTurn + (s == fireTurnSide ? 15f : 0f)) continue;
+                Vector3 dir = Dir(h);
+                if (wind.TrueWindAngle(dir) < fireNoGo) continue;
+                if (CollisionRisk(dir, Mathf.Max(helm.Speed, 1f)) > 0.3f) continue;
+                float score = turn - (s == fireTurnSide ? 15f : 0f);
+                if (score < bestScore) { bestScore = score; bestSide = s; bestH = h; bestTurn = turn; }
+            }
+            if (bestSide < 0)
+            {
+                fireTurnSide = -1;
+                return false;
+            }
+            if (bestSide != fireTurnSide)
+            {
+                fireTurnSide = bestSide;
+                fireTurnUntil = Time.time + 6f + bestTurn / 6f;
+                if (log && bestTurn > cannons.traverseLimit)
+                    Debug.Log($"[AI] {name}: turn to fire {(Broadside)bestSide} — {bestTurn:F0}° ({dist:F0} m, {cannons.LoadedAmmo((Broadside)bestSide).kind})");
+            }
+            heading = bestH;
+            return true;
         }
 
         /// <summary>Lie with the side that will be loaded first toward her, closing or opening to the ideal range.</summary>
@@ -549,7 +641,7 @@ namespace SailingGame.AI
             for (int s = 0; s < 2; s++)
             {
                 var side = (Broadside)s;
-                if (!cannons.IsReady(side)) { goodSince[s] = -1f; continue; }
+                if (!cannons.IsReady(side)) { goodSince[s] = -1f; noShot[s] = "reloading"; continue; }
                 var gun = MiddleGun(side);
                 if (gun == null) continue;
                 var a = cannons.LoadedAmmo(side);
@@ -561,6 +653,7 @@ namespace SailingGame.AI
                 if (raw.sqrMagnitude < 1f || raw.magnitude > range[(int)a.kind] * 1.2f ||
                     Vector3.Angle(Flat(cannons.FireLine(gun)), raw) > cannons.traverseLimit + 15f)
                 {
+                    noShot[s] = $"far off: {Vector3.Angle(Flat(cannons.FireLine(gun)), raw):F0}° from the guns, {raw.magnitude:F0} m";
                     goodSince[s] = -1f;
                     continue;
                 }
@@ -603,7 +696,16 @@ namespace SailingGame.AI
                 bool good = inArc && inReach && coverage >= difficulty.minCoverage && LineClear(muzzle, p);
 
                 helm.AimAt(side, p);
-                if (!good) { goodSince[s] = -1f; continue; }
+                if (!good)
+                {
+                    noShot[s] = !inArc ? $"out of arc {off:F1}° (limit {cannons.traverseLimit:F0}°)"
+                              : !inReach ? $"out of reach {dist:F0} m of {range[(int)a.kind] * 0.95f:F0}"
+                              : coverage < difficulty.minCoverage ? $"spread too wide (covers {coverage * 100f:F0}%)"
+                              : "a friend in the way";
+                    goodSince[s] = -1f;
+                    continue;
+                }
+                noShot[s] = "waiting reaction time";
                 if (goodSince[s] < 0f) goodSince[s] = Time.time;
                 if (Time.time - goodSince[s] < difficulty.reactionTime) continue;
                 if (helm.Fire(side))
@@ -612,6 +714,7 @@ namespace SailingGame.AI
                                        $"error {aimNoise[s].x:+0.00;-0.00}°/{aimNoise[s].y:+0.00;-0.00}°");
                     noiseRolled[s] = false;
                     goodSince[s] = -1f;
+                    if (fireTurnSide == s) fireTurnSide = -1;   // fired: back to the course
                 }
             }
         }

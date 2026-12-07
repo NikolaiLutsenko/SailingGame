@@ -1,0 +1,513 @@
+{
+  "_doc": "Sound catalog for Tools/Audio/generate.py (Stable Audio 3 Medium via ComfyUI). id = file name stem in Unity; seconds = generated length (one-shots are trimmed afterwards); count = variations per run; loop = make a seamless loop; mono = fold to mono (3D sounds in the world). 'Length: N seconds.' is appended to every prompt automatically.",
+  "defaults": {
+    "seconds": 3,
+    "count": 8,
+    "loop": false,
+    "mono": true
+  },
+  "sounds": [
+    {
+      "id": "cannon_fire_close",
+      "group": "Cannons",
+      "seconds": 4,
+      "count": 12,
+      "prompt": "Single 18th century muzzle-loading naval cannon firing on a wooden warship deck, massive black powder blast with a sharp crack and deep chest-thumping boom, brief rattle of the wooden gun carriage recoiling, dry open-air sea, close perspective."
+    },
+    {
+      "id": "cannon_fire_distant",
+      "group": "Cannons",
+      "seconds": 6,
+      "count": 8,
+      "prompt": "Distant naval cannon shot rolling across the open sea, muffled low thump followed by a long rumbling echo that fades out, no high frequencies, far perspective."
+    },
+    {
+      "id": "cannon_broadside",
+      "group": "Cannons",
+      "seconds": 7,
+      "count": 6,
+      "mono": false,
+      "prompt": "Rippling broadside of many naval cannons firing one after another along the side of a wooden warship, staggered heavy black powder booms over two seconds, deep rolling rumble tail, open sea, cinematic."
+    },
+    {
+      "id": "cannon_reload",
+      "group": "Cannons",
+      "seconds": 4,
+      "count": 6,
+      "prompt": "Gun crew reloading an old naval cannon, wooden ramrod pushed down an iron barrel, soft powder cartridge thud, iron cannonball rolling in, rope and wood handling, close perspective."
+    },
+    {
+      "id": "cannon_runout",
+      "group": "Cannons",
+      "seconds": 3,
+      "count": 6,
+      "prompt": "Heavy wooden gun carriage on iron wheels rolled across a wooden deck, rumbling trucks and creaking rope tackles, ending with a solid thud against the hull."
+    },
+    {
+      "id": "ball_whistle",
+      "group": "Projectiles",
+      "seconds": 2,
+      "count": 8,
+      "prompt": "Heavy iron cannonball flying past overhead, low tearing whoosh and whistle with doppler shift, outdoor."
+    },
+    {
+      "id": "grape_whizz",
+      "group": "Projectiles",
+      "seconds": 2,
+      "count": 6,
+      "prompt": "Spray of grapeshot lead balls whizzing past, many sharp hissing zips flying by at once, outdoor."
+    },
+    {
+      "id": "chain_whirr",
+      "group": "Projectiles",
+      "seconds": 2,
+      "count": 6,
+      "prompt": "Two heavy iron balls joined together tumbling end over end through the air, deep pulsing whoop-whoop-whoop whirring like a spinning propeller blade, passing quickly overhead with doppler shift, low pitched, outdoor, no jingling."
+    },
+    {
+      "id": "splash_ball",
+      "group": "Projectiles",
+      "seconds": 3,
+      "count": 10,
+      "prompt": "Cannonball plunging into the sea, heavy water splash with a deep gulp, spray falling back onto the water surface, outdoor."
+    },
+    {
+      "id": "splash_debris",
+      "group": "Projectiles",
+      "seconds": 3,
+      "count": 6,
+      "prompt": "Wooden debris and splinters falling into the sea, scattered light splashes and patter on the water, outdoor."
+    },
+    {
+      "id": "hit_hull",
+      "group": "Impacts",
+      "seconds": 2,
+      "count": 10,
+      "prompt": "Cannonball smashing through a thick oak ship hull, violent wood splintering crunch, cracking timber and flying splinters, close perspective."
+    },
+    {
+      "id": "hit_sail",
+      "group": "Impacts",
+      "seconds": 2,
+      "count": 8,
+      "prompt": "Cannonball tearing through a heavy canvas sail, sharp fabric rip and loud flap of torn cloth, outdoor."
+    },
+    {
+      "id": "hit_rigging",
+      "group": "Impacts",
+      "seconds": 2,
+      "count": 6,
+      "prompt": "Thick ship rope under huge tension suddenly parting with a loud dull snap, the heavy rope end whipping through the air with a fast low whoosh, then a soft wooden thud, outdoor."
+    },
+    {
+      "id": "hit_grape_deck",
+      "group": "Impacts",
+      "seconds": 2,
+      "count": 6,
+      "prompt": "Hail of grapeshot hitting a wooden ship deck and bulwark, rapid peppering of wooden thuds and small splinters, outdoor."
+    },
+    {
+      "id": "hit_gun",
+      "group": "Impacts",
+      "seconds": 2,
+      "count": 5,
+      "prompt": "Cannonball striking an iron cannon on a ship, loud ringing metallic clang mixed with a wooden crunch, close perspective."
+    },
+    {
+      "id": "mast_crack",
+      "group": "Destruction",
+      "seconds": 4,
+      "count": 5,
+      "prompt": "Huge wooden ship mast cracking and splitting, long deep groaning creak building into a loud splintering snap."
+    },
+    {
+      "id": "mast_fall",
+      "group": "Destruction",
+      "seconds": 6,
+      "count": 5,
+      "mono": false,
+      "prompt": "Tall wooden ship mast toppling over with all its rigging, ropes snapping one after another, heavy crash of timber and canvas, then a huge splash into the sea."
+    },
+    {
+      "id": "ship_sinking",
+      "group": "Destruction",
+      "seconds": 12,
+      "count": 3,
+      "mono": false,
+      "prompt": "Wooden sailing ship sinking, deep groaning timbers under strain, water rushing in and gurgling, large air bubbles bursting at the surface."
+    },
+    {
+      "id": "fire_ignite",
+      "group": "Fire",
+      "seconds": 3,
+      "count": 5,
+      "prompt": "Fire igniting with a soft whoosh, flames catching on tarred wood and canvas, crackling starts."
+    },
+    {
+      "id": "fire_loop",
+      "group": "Fire",
+      "seconds": 14,
+      "count": 3,
+      "loop": true,
+      "prompt": "Large fire burning steadily on a wooden ship deck, crackling and popping timber, roaring flames, outdoor, constant intensity."
+    },
+    {
+      "id": "fire_out",
+      "group": "Fire",
+      "seconds": 3,
+      "count": 4,
+      "prompt": "Bucket of water thrown onto burning wood, loud hiss of steam and sizzling as the flames die out."
+    },
+    {
+      "id": "hull_creak_loop",
+      "group": "Ship",
+      "seconds": 16,
+      "count": 3,
+      "loop": true,
+      "mono": false,
+      "prompt": "Wooden sailing ship hull creaking and groaning gently as it rolls on the ocean swell, timber and rope stress, constant, no music."
+    },
+    {
+      "id": "hull_water_loop",
+      "group": "Ship",
+      "seconds": 16,
+      "count": 3,
+      "loop": true,
+      "mono": false,
+      "prompt": "Sea water rushing and splashing along a wooden ship hull while sailing, rhythmic wash and bow spray, constant."
+    },
+    {
+      "id": "sail_luff",
+      "group": "Ship",
+      "seconds": 4,
+      "count": 5,
+      "prompt": "Large canvas sail flapping and luffing in strong wind, heavy fabric snapping and fluttering, outdoor."
+    },
+    {
+      "id": "sail_fill",
+      "group": "Ship",
+      "seconds": 2,
+      "count": 5,
+      "prompt": "Large canvas sail suddenly filling with wind with a deep whump, ropes pulling tight and creaking."
+    },
+    {
+      "id": "sail_set",
+      "group": "Ship",
+      "seconds": 4,
+      "count": 5,
+      "prompt": "Sailors hauling ropes through wooden pulley blocks, a canvas sail unfurling and dropping open, ropes squeaking."
+    },
+    {
+      "id": "yard_brace",
+      "group": "Ship",
+      "seconds": 3,
+      "count": 4,
+      "prompt": "Heavy wooden yard being swung round on a ship mast, ropes creaking through wooden blocks, low wooden rumble."
+    },
+    {
+      "id": "helm_turn",
+      "group": "Ship",
+      "seconds": 2,
+      "count": 4,
+      "prompt": "Large wooden ship steering wheel being turned, creaking wood and tiller ropes straining."
+    },
+    {
+      "id": "anchor_drop",
+      "group": "Ship",
+      "seconds": 6,
+      "count": 3,
+      "prompt": "Ship anchor let go, heavy iron chain running out fast and rattling over wood, then a deep splash."
+    },
+    {
+      "id": "pump_loop",
+      "group": "Ship",
+      "seconds": 8,
+      "count": 2,
+      "loop": true,
+      "prompt": "Ship bilge pump worked by hand, rhythmic wooden piston squeak and water gushing out, constant pace."
+    },
+    {
+      "id": "sea_loop",
+      "group": "Ambience",
+      "seconds": 20,
+      "count": 3,
+      "loop": true,
+      "mono": false,
+      "prompt": "Open ocean ambience far from land, waves rolling and breaking softly, gentle breeze, no birds, no music."
+    },
+    {
+      "id": "wind_light_loop",
+      "group": "Ambience",
+      "seconds": 20,
+      "count": 3,
+      "loop": true,
+      "mono": false,
+      "prompt": "Steady light wind at sea, soft airy breeze humming through ship rigging and ropes, constant."
+    },
+    {
+      "id": "wind_strong_loop",
+      "group": "Ambience",
+      "seconds": 20,
+      "count": 3,
+      "loop": true,
+      "mono": false,
+      "prompt": "Strong gale howling through ship rigging, whistling ropes and gusts, constant intensity."
+    },
+    {
+      "id": "gulls",
+      "group": "Ambience",
+      "seconds": 6,
+      "count": 4,
+      "prompt": "A few seagulls calling in the distance over the sea, outdoor."
+    },
+    {
+      "id": "captain_fire",
+      "group": "Crew",
+      "seconds": 2,
+      "count": 12,
+      "prompt": "TTS (Chatterbox): an officer shouts the order to fire.",
+      "engine": "tts",
+      "exaggeration": [
+        1.4,
+        2.0
+      ],
+      "cfg_weight": 0.15,
+      "temperature": 1.0,
+      "voices": [
+        "voices_examples/male/male_01.wav",
+        "voices_examples/male/male_02.wav",
+        "voices_examples/higgs_audio/en_man.wav",
+        "voices_examples/higgs_audio/chadwick.wav",
+        "voices_examples/higgs_audio/broom_salesman.wav",
+        "none"
+      ],
+      "lines": [
+        "FIRE!!!",
+        "FIRE!!! FIRE!!!",
+        "FIRE AS SHE BEARS!!!",
+        "GIVE 'EM A BROADSIDE, LADS! FIRE!!!",
+        "NOW!!! FIRE!!!",
+        "FIRE, DAMN YOU!!!"
+      ],
+      "fx": "shout"
+    },
+    {
+      "id": "captain_ready",
+      "group": "Crew",
+      "seconds": 2,
+      "count": 10,
+      "prompt": "TTS (Chatterbox): a gun captain calls that the guns are loaded.",
+      "engine": "tts",
+      "exaggeration": [
+        1.4,
+        2.0
+      ],
+      "cfg_weight": 0.15,
+      "temperature": 1.0,
+      "voices": [
+        "voices_examples/male/male_01.wav",
+        "voices_examples/male/male_02.wav",
+        "voices_examples/higgs_audio/en_man.wav",
+        "voices_examples/higgs_audio/chadwick.wav",
+        "voices_examples/higgs_audio/broom_salesman.wav",
+        "none"
+      ],
+      "lines": [
+        "READY!!!",
+        "GUNS READY, SIR!!!",
+        "LOADED AND READY!!!",
+        "READY TO FIRE!!!",
+        "GUNS ARE LOADED, SIR!!!"
+      ],
+      "fx": "shout"
+    },
+    {
+      "id": "crew_cheer",
+      "group": "Crew",
+      "seconds": 3,
+      "count": 4,
+      "mono": false,
+      "prompt": "Crowd of sailors cheering hurrah together on a ship deck, outdoor, enthusiastic."
+    },
+    {
+      "id": "crew_orders",
+      "group": "Crew",
+      "seconds": 4,
+      "count": 5,
+      "prompt": "Ship officer shouting orders, sailors yelling back in the distance, battle commotion, unintelligible words."
+    },
+    {
+      "id": "order_quarters",
+      "group": "Crew",
+      "seconds": 3,
+      "count": 8,
+      "prompt": "TTS: battle begins, officer calls the crew to stations.",
+      "engine": "tts",
+      "exaggeration": [
+        1.4,
+        2.0
+      ],
+      "cfg_weight": 0.15,
+      "temperature": 1.0,
+      "voices": [
+        "voices_examples/male/male_01.wav",
+        "voices_examples/male/male_02.wav",
+        "voices_examples/higgs_audio/en_man.wav",
+        "voices_examples/higgs_audio/chadwick.wav",
+        "voices_examples/higgs_audio/broom_salesman.wav",
+        "none"
+      ],
+      "lines": [
+        "BEAT TO QUARTERS!!!",
+        "CLEAR FOR ACTION!!!",
+        "ALL HANDS TO QUARTERS!!!",
+        "CLEAR THE DECKS! MOVE IT!!!",
+        "MAN YOUR GUNS, LADS!!!"
+      ],
+      "fx": "shout"
+    },
+    {
+      "id": "order_make_sail",
+      "group": "Crew",
+      "seconds": 3,
+      "count": 8,
+      "prompt": "TTS: officer orders more sail set.",
+      "engine": "tts",
+      "exaggeration": [
+        1.4,
+        2.0
+      ],
+      "cfg_weight": 0.15,
+      "temperature": 1.0,
+      "voices": [
+        "voices_examples/male/male_01.wav",
+        "voices_examples/male/male_02.wav",
+        "voices_examples/higgs_audio/en_man.wav",
+        "voices_examples/higgs_audio/chadwick.wav",
+        "voices_examples/higgs_audio/broom_salesman.wav",
+        "none"
+      ],
+      "lines": [
+        "MAKE SAIL!!!",
+        "LOOSE TOPSAILS!!!",
+        "SET THE COURSES! SMARTLY NOW!!!",
+        "MORE SAIL, LADS!!!",
+        "HANDS ALOFT! MAKE SAIL!!!"
+      ],
+      "fx": "shout"
+    },
+    {
+      "id": "order_shorten_sail",
+      "group": "Crew",
+      "seconds": 3,
+      "count": 8,
+      "prompt": "TTS: officer orders sail taken in.",
+      "engine": "tts",
+      "exaggeration": [
+        1.4,
+        2.0
+      ],
+      "cfg_weight": 0.15,
+      "temperature": 1.0,
+      "voices": [
+        "voices_examples/male/male_01.wav",
+        "voices_examples/male/male_02.wav",
+        "voices_examples/higgs_audio/en_man.wav",
+        "voices_examples/higgs_audio/chadwick.wav",
+        "voices_examples/higgs_audio/broom_salesman.wav",
+        "none"
+      ],
+      "lines": [
+        "SHORTEN SAIL!!!",
+        "TAKE IN THE TOPSAILS!!!",
+        "CLEW UP THE COURSES!!!",
+        "HANDS ALOFT! SHORTEN SAIL!!!",
+        "TAKE IN SAIL, LADS!!!"
+      ],
+      "fx": "shout"
+    },
+    {
+      "id": "order_repairs",
+      "group": "Crew",
+      "seconds": 3,
+      "count": 8,
+      "prompt": "TTS: officer sends all hands to repairs and pumps.",
+      "engine": "tts",
+      "exaggeration": [
+        1.4,
+        2.0
+      ],
+      "cfg_weight": 0.15,
+      "temperature": 1.0,
+      "voices": [
+        "voices_examples/male/male_01.wav",
+        "voices_examples/male/male_02.wav",
+        "voices_examples/higgs_audio/en_man.wav",
+        "voices_examples/higgs_audio/chadwick.wav",
+        "voices_examples/higgs_audio/broom_salesman.wav",
+        "none"
+      ],
+      "lines": [
+        "ALL HANDS TO THE PUMPS!!!",
+        "CARPENTERS BELOW!!! NOW!!!",
+        "MAN THE PUMPS!!!",
+        "PLUG THOSE HOLES!!! MOVE!!!",
+        "WE'RE TAKING WATER!!! TO THE PUMPS!!!"
+      ],
+      "fx": "shout"
+    },
+    {
+      "id": "order_firefight",
+      "group": "Crew",
+      "seconds": 3,
+      "count": 8,
+      "prompt": "TTS: officer orders the crew to fight a fire on deck.",
+      "engine": "tts",
+      "exaggeration": [
+        1.4,
+        2.0
+      ],
+      "cfg_weight": 0.15,
+      "temperature": 1.0,
+      "voices": [
+        "voices_examples/male/male_01.wav",
+        "voices_examples/male/male_02.wav",
+        "voices_examples/higgs_audio/en_man.wav",
+        "voices_examples/higgs_audio/chadwick.wav",
+        "voices_examples/higgs_audio/broom_salesman.wav",
+        "none"
+      ],
+      "lines": [
+        "FIRE ON DECK!!! BUCKETS!!!",
+        "FIGHT THAT FIRE, LADS!!!",
+        "WATER ON THE FIRE!!! QUICKLY!!!",
+        "ALL HANDS!!! PUT OUT THAT FIRE!!!",
+        "WET THE SAILS!!! BUCKETS, NOW!!!"
+      ],
+      "fx": "shout"
+    },
+    {
+      "id": "crew_wounded",
+      "group": "Crew",
+      "seconds": 3,
+      "count": 4,
+      "prompt": "Wounded sailors groaning and crying out in pain amid battle, distant, unintelligible."
+    },
+    {
+      "id": "beat_to_quarters",
+      "group": "UI",
+      "seconds": 5,
+      "count": 3,
+      "mono": false,
+      "prompt": "Ship brass bell rung rapidly as an alarm while a military snare drum beats to quarters, outdoor."
+    },
+    {
+      "id": "ui_click",
+      "group": "UI",
+      "seconds": 1,
+      "count": 6,
+      "mono": false,
+      "prompt": "Short soft wooden click, subtle UI button feedback, dry."
+    }
+  ]
+}

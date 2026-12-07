@@ -29,6 +29,7 @@ Material:
     - _CoreTemperature: 3400
     - _EdgeTemperature: 900
     - _Intensity: 14
+    - _NearFade: 2.5
     - _Turbulence: 0.8
     m_Colors: []
   m_BuildTextureStacks: []

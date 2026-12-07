@@ -55,16 +55,16 @@ namespace SailingGame.Ship
         // ------------------------------------------------------------------ burn marks
         // Each fire chars a box around it (deck, bulwark, the side by the hole, guns): the mark grows while it burns,
         // its cracks glow while it is alight, and it stays after the fire is out. Every mark is shaped differently
-        // (the shader seeds it by position), turned and sized at random; a fire near an old mark burns that one on.
+        // (its own random seed, _Seed), turned and sized at random; a fire near an old mark burns that one on.
 
-        class Mark { public Transform t; public Renderer r; public float burn, glow; }
+        class Mark { public Transform t; public Renderer r; public float burn, glow, seed; }
         readonly List<Mark> marks = new List<Mark>();
         [Header("Burn marks")]
         public Vector2 markSize = new Vector2(2.6f, 3.8f);
         [Tooltip("Seconds of full fire to char a mark completely")]
         public float markBurnTime = 18f;
         public int maxMarks = 24;
-        static readonly int BurnId = Shader.PropertyToID("_Burn"), GlowId = Shader.PropertyToID("_Glow");
+        static readonly int BurnId = Shader.PropertyToID("_Burn"), GlowId = Shader.PropertyToID("_Glow"), SeedId = Shader.PropertyToID("_Seed");
         static Mesh cubeMesh;
         MaterialPropertyBlock markBlock;
 
@@ -101,6 +101,8 @@ namespace SailingGame.Ship
                 mark = new Mark { t = go.transform, r = r };
             }
             marks.Add(mark);
+            mark.seed = Random.value;
+            mark.r.rendererPriority = HitEffects.NextDecalPriority();
             mark.burn = 0f;
             mark.glow = 0f;
             float s = Random.Range(markSize.x, markSize.y) * Mathf.Lerp(0.8f, 1.2f, size);
@@ -117,6 +119,7 @@ namespace SailingGame.Ship
             markBlock ??= new MaterialPropertyBlock();
             markBlock.SetFloat(BurnId, m.burn);
             markBlock.SetFloat(GlowId, m.glow);
+            markBlock.SetFloat(SeedId, m.seed);
             m.r.SetPropertyBlock(markBlock);
         }
 

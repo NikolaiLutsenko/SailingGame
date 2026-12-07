@@ -105,6 +105,10 @@ namespace SailingGame.Combat
 
         /// <summary>A gun fired (the moment its charge goes off).</summary>
         public event Action<Cannon> Fired;
+        /// <summary>Any ship's gun fired (for systems that serve every ship, such as sound).</summary>
+        public static event Action<ShipCannons, Cannon> AnyFired;
+        /// <summary>Any ship ordered a broadside (it was loaded): sent before its first gun goes off.</summary>
+        public static event Action<ShipCannons, Broadside> BroadsideOrdered;
         /// <summary>Reload time multiplier: the crew busy elsewhere, water in the hold (ShipCrewOrders).</summary>
         public float ReloadScale { get; set; } = 1f;
 
@@ -117,6 +121,10 @@ namespace SailingGame.Combat
         readonly float[] sideElevation = { float.NaN, float.NaN };
         readonly Vector3[] sideAim = { new Vector3(float.NaN, 0f, 0f), new Vector3(float.NaN, 0f, 0f) };
         readonly Transform[] sideAimTarget = new Transform[2];
+        // The aim taken when a broadside was ordered: every gun of that broadside fires at it, wherever the aim goes meanwhile
+        readonly Vector3[] firingAim = { new Vector3(float.NaN, 0f, 0f), new Vector3(float.NaN, 0f, 0f) };
+        readonly Transform[] firingAimTarget = new Transform[2];
+        readonly int[] firingPending = new int[2];
 
         /// <summary>
         /// Aim a side at a point on the water. Every gun is laid for it by itself the moment it fires: turned toward it
@@ -140,6 +148,17 @@ namespace SailingGame.Combat
             return true;
         }
 
+        /// <summary>The aim locked when the broadside now going off was ordered (the live aim if none is).</summary>
+        bool TryGetFiringAim(Broadside side, out Vector3 point)
+        {
+            if (side == Broadside.Other || firingPending[(int)side] <= 0) return TryGetAimPoint(side, out point);
+            point = firingAim[(int)side];
+            if (float.IsNaN(point.x)) return false;
+            var target = firingAimTarget[(int)side];
+            if (target != null) point = target.TransformPoint(point);
+            return true;
+        }
+
         // ------------------------------------------------------------------ ammo
 
         int selectedAmmo;
@@ -153,16 +172,16 @@ namespace SailingGame.Combat
         /// Choose the shot to load. A side that is loaded keeps what is in its guns and loads the new kind after its next
         /// broadside; a side that is reloading loads the new kind right away.
         /// </summary>
-        public void SelectAmmo(int index) => selectedAmmo = Mathf.Clamp(index, 0, ammoTypes.Length - 1);
+        public void SelectAmmo(int index)
+        {
+            selectedAmmo = Mathf.Clamp(index, 0, ammoTypes.Length - 1);
+            // A side being reloaded takes the new kind at once (set here, not when somebody asks: the AI never asks a reloading side)
+            for (int s = 0; s < 2; s++)
+                if (Time.time < readyAt[s]) loadedAmmo[s] = selectedAmmo;
+        }
 
         /// <summary>What a side's guns hold (while reloading: what they are being loaded with).</summary>
-        public int LoadedAmmoIndex(Broadside side)
-        {
-            if (side == Broadside.Other) return selectedAmmo;
-            int s = (int)side;
-            if (Time.time < readyAt[s]) loadedAmmo[s] = selectedAmmo;
-            return loadedAmmo[s];
-        }
+        public int LoadedAmmoIndex(Broadside side) => side == Broadside.Other ? selectedAmmo : loadedAmmo[(int)side];
 
         public AmmoType LoadedAmmo(Broadside side) => Ammo(LoadedAmmoIndex(side));
 
@@ -394,7 +413,12 @@ namespace SailingGame.Combat
             gunHealth[i] = 0f;
             var c = cannons[i];
             if (c.side != Broadside.Other) alive[(int)c.side]--;
-            if (!float.IsNaN(fireAt[i])) { fireAt[i] = float.NaN; pending--; }
+            if (!float.IsNaN(fireAt[i]))
+            {
+                fireAt[i] = float.NaN;
+                pending--;
+                if (c.side != Broadside.Other && firingPending[(int)c.side] > 0) firingPending[(int)c.side]--;
+            }
             if (animating[i]) { animating[i] = false; active--; }
             if (c.gun != null)
             {
@@ -429,8 +453,57 @@ namespace SailingGame.Combat
         public bool IsManned(int gun) => manned == null || (gun >= 0 && gun < manned.Length && manned[gun]);
         /// <summary>Guns on a side that can fire now: whole and with a crew.</summary>
         public int MannedCount(Broadside side) => side == Broadside.Other ? 0 : manned == null ? alive[(int)side] : mannedCount[(int)side];
-        /// <summary>A gun that can fire: not wrecked, manned.</summary>
-        public bool CanFire(int gun) => !IsDestroyed(gun) && IsManned(gun);
+        /// <summary>A gun that can fire: not wrecked, manned, its port above the sea.</summary>
+        public bool CanFire(int gun) => !IsDestroyed(gun) && IsManned(gun) && !IsDrowned(gun);
+
+        // ------------------------------------------------------------------ ports under water
+
+        [Header("Ports under water")]
+        [Tooltip("A gun whose port has been under the sea this long on average (s) does not fire (she has settled or " +
+                 "heels hard); a single wave over it does not count")]
+        public float portUnderwaterTime = 1f;
+        [Tooltip("The port counts as under water this far below the surface, m")]
+        public float portMargin = 0.1f;
+
+        float[] wetness;
+        bool[] drowned;
+        readonly int[] firableCount = new int[2];
+        float wetCheckAt;
+        int loggedDrowned;
+
+        /// <summary>The gun's port is under the sea (for about a second): it cannot fire.</summary>
+        public bool IsDrowned(int gun) => drowned != null && gun >= 0 && gun < drowned.Length && drowned[gun];
+        /// <summary>Guns on a side that can fire now: whole, manned, ports above the sea.</summary>
+        public int FirableCount(Broadside side) => side == Broadside.Other ? 0 : manned == null ? alive[(int)side] : firableCount[(int)side];
+
+        /// <summary>Ten times a second: is each port under the sea? Averaged over portUnderwaterTime.</summary>
+        void UpdatePorts()
+        {
+            const float Step = 0.1f;
+            if (Time.time < wetCheckAt) return;
+            float dt = wetCheckAt > 0f ? Mathf.Min(Time.time - wetCheckAt + Step, 0.5f) : Step;
+            wetCheckAt = Time.time + Step;
+            if (wetness == null || wetness.Length != cannons.Length) { wetness = new float[cannons.Length]; drowned = new bool[cannons.Length]; }
+            var ocean = OceanFFT.Instance;
+            float sea = ocean != null ? ocean.SeaLevel : 0f;
+            float k = 1f - Mathf.Exp(-dt / Mathf.Max(portUnderwaterTime, 0.05f));
+            int total = 0;
+            for (int i = 0; i < cannons.Length; i++)
+            {
+                var c = cannons[i];
+                if (c.pivot == null) continue;
+                Vector3 p = c.pivot.position;
+                bool under = p.y < sea + 5f && ocean != null && p.y < ocean.GetWaterHeight(p, 1) - portMargin;
+                wetness[i] += ((under ? 1f : 0f) - wetness[i]) * k;
+                drowned[i] = drowned[i] ? wetness[i] > 0.4f : wetness[i] > 0.6f;
+                if (drowned[i]) total++;
+            }
+            if (total != loggedDrowned)
+            {
+                Debug.Log($"[Cannons] {name}: {total} gun ports under water");
+                loggedDrowned = total;
+            }
+        }
 
         /// <summary>
         /// Crews to the guns: the full crew mans them all (down to crewToManAllGuns of it); with fewer men the guns of a
@@ -453,6 +526,10 @@ namespace SailingGame.Combat
                     if (m) got++;
                 }
                 mannedCount[s] = got;
+                int ok = 0;
+                foreach (int i in manOrder)
+                    if ((int)cannons[i].side == s && manned[i] && !IsDrowned(i)) ok++;
+                firableCount[s] = ok;
             }
         }
 
@@ -523,28 +600,35 @@ namespace SailingGame.Combat
         public float ReloadRemaining(Broadside side) =>
             side == Broadside.Other ? 0f : Mathf.Max(0f, readyAt[(int)side] - Time.time);
 
-        public bool IsReady(Broadside side) => MannedCount(side) > 0 && ReloadRemaining(side) <= 0f;
+        public bool IsReady(Broadside side) => FirableCount(side) > 0 && ReloadRemaining(side) <= 0f;
 
         /// <summary>Fires every gun on one side, if it is loaded. Returns false if it was still reloading.</summary>
         public bool Fire(Broadside side)
         {
             if (!IsReady(side)) return false;
+            BroadsideOrdered?.Invoke(this, side);
+            // The guns are laid now: the aim is locked for this broadside
+            firingAim[(int)side] = sideAim[(int)side];
+            firingAimTarget[(int)side] = sideAimTarget[(int)side];
+            firingPending[(int)side] = 0;
             // Bow to stern (the array is in that order), each gun a little after the previous one
             float now = Time.time;
             int loaded = LoadedAmmoIndex(side);   // what is in the guns now; the reload takes the selected kind
             float t = Random.Range(0f, 0.05f), last = 0f;
             for (int i = 0; i < cannons.Length; i++)
             {
-                if (cannons[i].side != side || cannons[i].pivot == null || destroyed[i] || !manned[i]) continue;
+                if (cannons[i].side != side || cannons[i].pivot == null || destroyed[i] || !manned[i] || IsDrowned(i)) continue;
                 shotAmmo[i] = loaded;
                 float delay = t;
                 if (Random.value < hangFireChance) delay += Random.Range(hangFireDelay.x, hangFireDelay.y);
                 fireAt[i] = now + delay;
                 pending++;
+                firingPending[(int)side]++;
                 last = Mathf.Max(last, delay);
                 t += Mathf.Max(0.02f, rippleInterval + Random.Range(-rippleJitter, rippleJitter));
             }
             readyAt[(int)side] = now + last + reloadTime * SelectedAmmo.reloadMultiplier * Mathf.Max(ReloadScale, 0.1f);
+            loadedAmmo[(int)side] = selectedAmmo;   // the reload takes the selected kind
             if (logHeel && body != null)
             {
                 heelWatchUntil = now + last + 4f;
@@ -581,6 +665,7 @@ namespace SailingGame.Combat
 
         void Update()
         {
+            UpdatePorts();
             UpdateManning();
             if (heelWatchUntil > 0f && body != null)
             {
@@ -626,7 +711,8 @@ namespace SailingGame.Combat
             Vector2 spread = Random.insideUnitCircle;
             Vector3 shipVel = body != null ? body.GetPointVelocity(muzzle) : Vector3.zero;
             float elev = GetElevation(c.side), yaw = 0f;
-            if (TryGetAimPoint(c.side, out Vector3 aim)) LayFor(c, ammo, aim, out elev, out yaw);
+            if (TryGetFiringAim(c.side, out Vector3 aim)) LayFor(c, ammo, aim, out elev, out yaw);
+            if (c.side != Broadside.Other && firingPending[(int)c.side] > 0) firingPending[(int)c.side]--;
             float pitch = spread.y * ammo.dispersion.y, turn = yaw + spread.x * ammo.dispersion.x;
             // Grapeshot: the bag bursts at the muzzle, the pellets spread in a cone
             for (int p = 0; p < ammo.pellets; p++)
@@ -656,6 +742,7 @@ namespace SailingGame.Combat
             }
 
             Fired?.Invoke(c);
+            AnyFired?.Invoke(this, c);
         }
 
         void LateUpdate()

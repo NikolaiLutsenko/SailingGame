@@ -47,7 +47,7 @@ namespace SailingGame.Combat
         [Tooltip("A ball that goes into the water runs on under it: water drag = air drag times this. A game convention " +
                  "(real water stops it within a metre or so): a round shot keeps enough speed to hole a hull 3–4 m on, " +
                  "so a shot just short of the waterline holes the ship below it")]
-        public float underwaterDragScale = 120f;
+        public float underwaterDragScale = 60f;
         [Tooltip("Under water the ball is gone below this speed (m/s) or this deep under the surface (m)")]
         public float underwaterMinSpeed = 25f;
         public float underwaterMaxDepth = 6f;
@@ -83,6 +83,7 @@ namespace SailingGame.Combat
             public float age, trailCarry;
             public int ricochets;
             public UnityEngine.Object owner;
+            public int id;                  // unique per ball (sound: a ball whistles past once)
             public GameObject ownerShip;
             // Inside a hull (went in through one side): which, and where it will come out (zone-root local)
             public ShipHitZones insideShip;
@@ -176,8 +177,17 @@ namespace SailingGame.Combat
             balls.Add(new Ball
             {
                 pos = position, vel = velocity, owner = owner, ownerShip = (owner as Component)?.gameObject, sail = -1,
-                ammo = ammo, dragK = ammo != null ? ammo.DragK : DragK, primary = primary,
+                ammo = ammo, dragK = ammo != null ? ammo.DragK : DragK, primary = primary, id = ++lastBallId,
             });
+        }
+
+        int lastBallId;
+
+        /// <summary>Ball i in flight (0..<see cref="Count"/>-1): for systems that follow the balls, such as sound.</summary>
+        public void GetBall(int i, out int id, out Vector3 position, out Vector3 velocity, out AmmoType ammo, out UnityEngine.Object owner)
+        {
+            var b = balls[i];
+            id = b.id; position = b.pos; velocity = b.vel; ammo = b.ammo; owner = b.owner;
         }
 
         /// <summary>Chain shot: the direction from one half to the other (spinning about the line of flight).</summary>

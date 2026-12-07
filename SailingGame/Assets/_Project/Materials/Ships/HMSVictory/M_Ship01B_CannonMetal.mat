@@ -25,7 +25,7 @@ Material:
     serializedVersion: 3
     m_TexEnvs:
     - _AOVolume:
-        m_Texture: {fileID: 11700000, guid: 8b06bf77c8f80df41a5a77d3149e8a39, type: 2}
+        m_Texture: {fileID: 11700000, guid: f61a8c1139b97370086d064091e816a2, type: 2}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _BaseMap:
@@ -45,6 +45,7 @@ Material:
     - _AODirt: 0.35
     - _AOFlat: 0.66512924
     - _AOStrength: 1
+    - _BattleDamage: 0
     - _Brightness: 1
     - _BumpScale: 1
     - _ColorVariation: 0.03

@@ -41,6 +41,8 @@ namespace SailingGame.CameraControl
 
         /// <summary>The ship the camera follows.</summary>
         public Transform Target => target;
+        /// <summary>The picked enemy (null = none).</summary>
+        public Transform PickedEnemy => ctx.Target != null ? ctx.Target.transform : null;
         public CameraMode Mode { get; private set; } = CameraMode.Free;
         /// <summary>The wheel button is held: the mouse looks round (aiming should hold still meanwhile).</summary>
         public bool IsLooking => input.Looking;
@@ -57,6 +59,11 @@ namespace SailingGame.CameraControl
         void OnEnable()
         {
             cam = GetComponent<Camera>();
+            // A NaN or infinite pixel from any shader would be smeared by the bloom into a white block over half the
+            // screen: the camera replaces such pixels before post-processing
+            var urp = cam != null ? cam.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>() : null;
+            if (urp != null) urp.stopNaN = true;
+            if (GetComponent<RigSeeThrough>() == null) gameObject.AddComponent<RigSeeThrough>();
             Bind();
             CannonballSystem.HitShip += OnHit;
         }

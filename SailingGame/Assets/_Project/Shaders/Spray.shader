@@ -9,6 +9,7 @@ Shader "SailingGame/Spray"
         _Breakup ("Noise Breakup", Range(0, 1)) = 0.6
         _EdgeSharpness ("Edge Sharpness (0 soft mist, 1 crisp droplet)", Range(0, 1)) = 0
         _ForwardScatter ("Glow Toward The Sun", Range(0, 4)) = 1.5
+        _NearFade ("Fade Near The Camera (m)", Range(0, 6)) = 2.5
     }
 
     SubShader
@@ -39,6 +40,7 @@ Shader "SailingGame/Spray"
                 half _Breakup;
                 half _EdgeSharpness;
                 half _ForwardScatter;
+                half _NearFade;
             CBUFFER_END
 
             struct Attributes
@@ -101,6 +103,8 @@ Shader "SailingGame/Spray"
                 float sceneEye = LinearEyeDepth(SampleSceneDepth(screenUV), _ZBufferParams);
                 float particleEye = LinearEyeDepth(i.positionCS.z, _ZBufferParams);
                 alpha *= saturate((sceneEye - particleEye) / _Softness);
+                // Gone near the camera: one flying past the lens would fill half the screen
+                alpha *= saturate((particleEye - _NearFade * 0.4) / max(_NearFade * 0.6, 1e-3));
 
                 Light mainLight = GetMainLight();
                 half3 ambient = SampleSH(float3(0, 1, 0));

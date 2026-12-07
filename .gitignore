@@ -81,9 +81,18 @@ desktop.ini
 /ShipProjects/*/Renders/
 /SailingGame/Assets/_Project/Art/Ships/HMSVictory/Generated/
 /SailingGame/Assets/_Project/Art/Ships/HMSVictory/Generated.meta
+# Temp folder of GeneratedAssets.SaveEach (removed after each save; left only if the editor died mid-save)
+/SailingGame/Assets/_GeneratedTmp/
+/SailingGame/Assets/_GeneratedTmp.meta
 
 # Downloaded CC0 texture sources (Tools/Textures/build_detail_textures.py fetches them again)
 /ArtSource/PolyHaven/
+
+# Generated audio takes (Tools/Audio/generate.py, process.py); picks are copied into Assets by review.py
+/ArtSource/Audio/
+
+# Python bytecode
+__pycache__/
 
 # ===== Temp working docs (kept between sessions, not versioned) =====
 .temp_*

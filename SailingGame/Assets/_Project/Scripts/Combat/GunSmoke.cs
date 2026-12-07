@@ -39,12 +39,12 @@ namespace SailingGame.Combat
         public Vector2 lifetime = new Vector2(1.5f, 2.5f);
         [Tooltip("Seconds the jet holds together before it starts to drift and dissolve (added to the lifetime)")]
         public float jetTime = 0.3f;
-        [Tooltip("Gun smoke puffs: size times this (2026-12-07: +15%)")]
-        public float smokeScale = 1.15f;
+        [Tooltip("Gun smoke puffs: size times this (2026-12-07: +15%, then +15% again)")]
+        public float smokeScale = 1.32f;
         [Tooltip("Gun smoke puffs: lifetime times this (2026-12-07: x1.7, it lingers and spreads)")]
         public float smokeLifetimeScale = 1.7f;
         [Tooltip("How much a puff has grown by the end of its life (it spreads out as it thins)")]
-        public float smokeGrowth = 2.1f;
+        public float smokeGrowth = 6f;
         [Tooltip("Smoke drifts with the wind times this")]
         public float windScale = 1f;
         [Tooltip("Slow swirling of the cloud")]
@@ -97,20 +97,18 @@ namespace SailingGame.Combat
                     new Keyframe(0f, 0.14f, 2.5f, 2.5f), new Keyframe(0.12f, 0.35f, 1.1f, 1.1f), new Keyframe(1f, 0.999f, 0.6f, 0.6f)));
                 var size = smoke.sizeOverLifetime;
                 size.enabled = true;
-                // Spreads all its life: fast while the blast is fresh, slower and slower as it drifts off
+                // Spreads all its life, to the very end: fast while the blast is fresh, then steadily as it drifts off
                 size.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(
-                    new Keyframe(0f, 1f, 2.2f, 2.2f), new Keyframe(0.35f, Mathf.Lerp(1f, smokeGrowth, 0.55f), 1.2f, 1.2f),
-                    new Keyframe(1f, smokeGrowth, 0.4f, 0.4f)));
+                    new Keyframe(0f, 1f, 3f, 3f), new Keyframe(0.3f, Mathf.Lerp(1f, smokeGrowth, 0.42f), 1.3f, 1.3f),
+                    new Keyframe(1f, smokeGrowth, 1f, 1f)));
                 var color = smoke.colorOverLifetime;
                 color.enabled = true;
                 var g = new Gradient();
                 g.SetKeys(
                     new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 0.25f), new GradientColorKey(Color.white, 1f) },
-                    // Dense jet, then it thins out bit by bit while the wind carries it
-                    // Alpha only softens the very end: the shader dissolves the smoke by eroding it (GunSmoke: age)
-                    // and spreads: the more it has spread, the thinner it is, gone smoothly at the end
-                    new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0.9f, 0.25f), new GradientAlphaKey(0.65f, 0.55f),
-                            new GradientAlphaKey(0.32f, 0.8f), new GradientAlphaKey(0f, 1f) });
+                    // Small and thick at first; the more it spreads the thinner it is, till it is gone. The fade itself is
+                    // the shader's (GunSmoke: age, eased out); this only makes sure the last of it goes to nothing
+                    new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(1f, 0.8f), new GradientAlphaKey(0f, 1f) });
                 color.color = g;
                 var limit = smoke.limitVelocityOverLifetime;
                 limit.enabled = true;

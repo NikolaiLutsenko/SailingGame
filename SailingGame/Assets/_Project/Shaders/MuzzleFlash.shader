@@ -12,6 +12,7 @@ Shader "SailingGame/MuzzleFlash"
         _EdgeTemperature ("Edge Temperature (K)", Range(500, 2000)) = 900
         _Cooling ("Cooling Over Life", Range(0, 1)) = 0.7
         _Turbulence ("Turbulence", Range(0, 1.5)) = 0.8
+        _NearFade ("Fade Near The Camera (m)", Range(0, 6)) = 2.5
     }
 
     SubShader
@@ -41,6 +42,7 @@ Shader "SailingGame/MuzzleFlash"
                 half _EdgeTemperature;
                 half _Cooling;
                 half _Turbulence;
+                half _NearFade;
             CBUFFER_END
 
             struct Attributes
@@ -95,6 +97,8 @@ Shader "SailingGame/MuzzleFlash"
                 float sceneEye = LinearEyeDepth(SampleSceneDepth(screenUV), _ZBufferParams);
                 float particleEye = LinearEyeDepth(i.positionCS.z, _ZBufferParams);
                 a *= saturate((sceneEye - particleEye) / 0.4);
+                // Gone near the camera: one flying past the lens would fill half the screen
+                a *= saturate((particleEye - _NearFade * 0.4) / max(_NearFade * 0.6, 1e-3));
 
                 return half4(col * glow * _Intensity * i.color.rgb, a);
             }

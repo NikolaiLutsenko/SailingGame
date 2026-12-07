@@ -3096,7 +3096,7 @@ MonoBehaviour:
   hullHitDamage: 1
   mastHitDamage: 25
   yardHitDamage: 10
-  sailHitDamage: 4
+  sailHitDamage: 2.8
   speedWithNoRig: 0
   crewMax: 200
   killedBelowDeck: {x: 0, y: 1}
@@ -13369,7 +13369,7 @@ MonoBehaviour:
   hullHitDamage: 1
   mastHitDamage: 25
   yardHitDamage: 10
-  sailHitDamage: 4
+  sailHitDamage: 2.8
   speedWithNoRig: 0
   crewMax: 200
   killedBelowDeck: {x: 0, y: 1}
@@ -17170,7 +17170,7 @@ MonoBehaviour:
   hullHitDamage: 1
   mastHitDamage: 25
   yardHitDamage: 10
-  sailHitDamage: 4
+  sailHitDamage: 2.8
   speedWithNoRig: 0
   crewMax: 200
   killedBelowDeck: {x: 0, y: 1}
@@ -26097,7 +26097,7 @@ MonoBehaviour:
   ricochetMinSpeed: 60
   maxRicochets: 3
   ricochetSpeedKept: 0.85
-  underwaterDragScale: 120
+  underwaterDragScale: 60
   underwaterMinSpeed: 25
   underwaterMaxDepth: 6
   hullPenetrationSpeed: 95
@@ -34464,7 +34464,7 @@ MonoBehaviour:
   hullHitDamage: 1
   mastHitDamage: 25
   yardHitDamage: 10
-  sailHitDamage: 4
+  sailHitDamage: 2.8
   speedWithNoRig: 0
   crewMax: 200
   killedBelowDeck: {x: 0, y: 1}
@@ -46343,7 +46343,7 @@ MonoBehaviour:
   hullHitDamage: 1
   mastHitDamage: 25
   yardHitDamage: 10
-  sailHitDamage: 4
+  sailHitDamage: 2.8
   speedWithNoRig: 0
   crewMax: 200
   killedBelowDeck: {x: 0, y: 1}

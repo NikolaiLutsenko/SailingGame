@@ -163,12 +163,9 @@ namespace SailingGame.EditorTools
             tex.Apply(false, false);
             EnsureFolder(generatedFolder);
             string aoPath = generatedFolder + "/SurfaceAO.asset";
-            AssetDatabase.DeleteAsset(aoPath);
-            AssetDatabase.CreateAsset(tex, aoPath);
+            tex = GeneratedAssets.Save(tex, aoPath);   // GUID from the path: the materials' reference is the same everywhere
 
             // ---------- ship-space sample positions into TEXCOORD2 (meshes from the model are copied; generated ones changed)
-            string meshPath = generatedFolder + "/SurfaceMeshes.asset";
-            AssetDatabase.DeleteAsset(meshPath);
             var done = new Dictionary<Mesh, Matrix4x4>();
             var copies = new List<Mesh>();
             foreach (var p in parts)
@@ -188,11 +185,8 @@ namespace SailingGame.EditorTools
                 WriteShipPositions(mesh, p.toShip);
                 if (own) EditorUtility.SetDirty(mesh);
             }
-            if (copies.Count > 0)
-            {
-                AssetDatabase.CreateAsset(copies[0], meshPath);
-                for (int i = 1; i < copies.Count; i++) AssetDatabase.AddObjectToAsset(copies[i], meshPath);
-            }
+            // one file per mesh, GUIDs from the path (GeneratedAssets): the scene's references are the same on every machine
+            GeneratedAssets.SaveMeshes(copies, generatedFolder + "/Surface", generatedFolder + "/SurfaceMeshes.asset");
 
             // ---------- materials
             EnsureFolder(materialFolder);

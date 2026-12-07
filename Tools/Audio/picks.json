@@ -1,0 +1,249 @@
+{
+  "anchor_drop": [
+    "anchor_drop_s1386500321_01.wav",
+    "anchor_drop_s1386500321_02.wav",
+    "anchor_drop_s1386500321_03.wav",
+    "anchor_drop_s2083723070_01.wav",
+    "anchor_drop_s2083723070_02.wav",
+    "anchor_drop_s2083723070_03.wav"
+  ],
+  "ball_whistle": [
+    "ball_whistle_s512204994_02.wav",
+    "ball_whistle_s512204994_05.wav",
+    "ball_whistle_s512204994_06.wav"
+  ],
+  "beat_to_quarters": [
+    "beat_to_quarters_s737267879_01.wav",
+    "beat_to_quarters_s737267879_02.wav",
+    "beat_to_quarters_s737267879_03.wav"
+  ],
+  "cannon_broadside": [
+    "cannon_broadside_s1383459847_01.wav",
+    "cannon_broadside_s1383459847_05.wav",
+    "cannon_broadside_s1383459847_06.wav"
+  ],
+  "cannon_fire_close": [
+    "cannon_fire_close_s369842376_07.wav",
+    "cannon_fire_close_s624688723_01.wav",
+    "cannon_fire_close_s624688723_02.wav",
+    "cannon_fire_close_s673703881_01.wav",
+    "cannon_fire_close_s673703881_03.wav",
+    "cannon_fire_close_s673703881_04.wav",
+    "cannon_fire_close_s673703881_05.wav",
+    "cannon_fire_close_s673703881_06.wav",
+    "cannon_fire_close_s673703881_07.wav",
+    "cannon_fire_close_s673703881_08.wav",
+    "cannon_fire_close_s673703881_09.wav",
+    "cannon_fire_close_s673703881_11.wav",
+    "cannon_fire_close_s673703881_12.wav"
+  ],
+  "cannon_fire_distant": [
+    "cannon_fire_distant_s1558507199_01.wav",
+    "cannon_fire_distant_s1558507199_03.wav",
+    "cannon_fire_distant_s1558507199_04.wav",
+    "cannon_fire_distant_s1558507199_05.wav",
+    "cannon_fire_distant_s1558507199_06.wav",
+    "cannon_fire_distant_s1558507199_08.wav"
+  ],
+  "cannon_reload": [
+    "cannon_reload_s1379677390_01.wav",
+    "cannon_reload_s1379677390_02.wav",
+    "cannon_reload_s1379677390_03.wav",
+    "cannon_reload_s1379677390_04.wav",
+    "cannon_reload_s1379677390_05.wav",
+    "cannon_reload_s1379677390_06.wav"
+  ],
+  "cannon_runout": [
+    "cannon_runout_s193131402_01.wav",
+    "cannon_runout_s193131402_02.wav",
+    "cannon_runout_s193131402_04.wav",
+    "cannon_runout_s193131402_05.wav",
+    "cannon_runout_s193131402_06.wav"
+  ],
+  "captain_ready": [
+    "captain_ready_s1773946773_07.wav",
+    "captain_ready_s1969463361_01.wav"
+  ],
+  "chain_whirr": [
+    "chain_whirr_s1084525784_01.wav",
+    "chain_whirr_s1084525784_05.wav",
+    "chain_whirr_s1084525784_06.wav"
+  ],
+  "crew_cheer": [
+    "crew_cheer_s727156363_03.wav",
+    "crew_cheer_s727156363_04.wav"
+  ],
+  "crew_wounded": [
+    "crew_wounded_s126146743_02.wav",
+    "crew_wounded_s126146743_03.wav",
+    "crew_wounded_s126146743_04.wav",
+    "crew_wounded_s230360500_02.wav"
+  ],
+  "fire_ignite": [
+    "fire_ignite_s650578396_04.wav",
+    "fire_ignite_s650578396_05.wav"
+  ],
+  "fire_loop": [
+    "fire_loop_s2037154046_01.wav",
+    "fire_loop_s2037154046_02.wav",
+    "fire_loop_s2037154046_03.wav"
+  ],
+  "fire_out": [
+    "fire_out_s924753066_01.wav",
+    "fire_out_s924753066_02.wav",
+    "fire_out_s924753066_04.wav"
+  ],
+  "grape_whizz": [
+    "grape_whizz_s913420930_01.wav",
+    "grape_whizz_s913420930_04.wav"
+  ],
+  "gulls": [
+    "gulls_s741863143_01.wav",
+    "gulls_s741863143_02.wav",
+    "gulls_s741863143_03.wav",
+    "gulls_s741863143_04.wav"
+  ],
+  "helm_turn": [
+    "helm_turn_s1382515439_01.wav",
+    "helm_turn_s1382515439_02.wav",
+    "helm_turn_s1382515439_03.wav",
+    "helm_turn_s1382515439_04.wav",
+    "helm_turn_s930303541_02.wav",
+    "helm_turn_s930303541_03.wav",
+    "helm_turn_s930303541_04.wav"
+  ],
+  "hit_grape_deck": [
+    "hit_grape_deck_s712939789_01.wav",
+    "hit_grape_deck_s712939789_02.wav",
+    "hit_grape_deck_s712939789_03.wav",
+    "hit_grape_deck_s712939789_04.wav"
+  ],
+  "hit_gun": [
+    "hit_gun_s1849028343_02.wav",
+    "hit_gun_s1849028343_03.wav",
+    "hit_gun_s1849028343_05.wav"
+  ],
+  "hit_hull": [
+    "hit_hull_s799271531_01.wav",
+    "hit_hull_s799271531_02.wav",
+    "hit_hull_s799271531_03.wav",
+    "hit_hull_s799271531_04.wav",
+    "hit_hull_s799271531_05.wav",
+    "hit_hull_s799271531_08.wav",
+    "hit_hull_s799271531_10.wav"
+  ],
+  "hit_rigging": [
+    "hit_rigging_s1093276257_06.wav",
+    "hit_rigging_s1407569619_01.wav",
+    "hit_rigging_s1407569619_02.wav",
+    "hit_rigging_s1407569619_03.wav",
+    "hit_rigging_s1407569619_05.wav",
+    "hit_rigging_s1475721978_01.wav",
+    "hit_rigging_s1475721978_02.wav",
+    "hit_rigging_s1475721978_03.wav"
+  ],
+  "hit_sail": [
+    "hit_sail_s1972108272_01.wav",
+    "hit_sail_s1972108272_02.wav",
+    "hit_sail_s1972108272_03.wav",
+    "hit_sail_s1972108272_04.wav",
+    "hit_sail_s1972108272_06.wav",
+    "hit_sail_s1972108272_07.wav",
+    "hit_sail_s1972108272_08.wav"
+  ],
+  "hull_creak_loop": [
+    "hull_creak_loop_s1325659860_01.wav",
+    "hull_creak_loop_s1325659860_02.wav",
+    "hull_creak_loop_s1325659860_03.wav"
+  ],
+  "hull_water_loop": [
+    "hull_water_loop_s1563337630_01.wav",
+    "hull_water_loop_s1563337630_02.wav",
+    "hull_water_loop_s1563337630_03.wav"
+  ],
+  "mast_crack": [
+    "mast_crack_s1729449281_01.wav",
+    "mast_crack_s1729449281_02.wav",
+    "mast_crack_s1729449281_03.wav",
+    "mast_crack_s1729449281_04.wav",
+    "mast_crack_s1729449281_05.wav"
+  ],
+  "mast_fall": [
+    "mast_fall_s987717416_01.wav",
+    "mast_fall_s987717416_02.wav",
+    "mast_fall_s987717416_03.wav",
+    "mast_fall_s987717416_04.wav",
+    "mast_fall_s987717416_05.wav"
+  ],
+  "pump_loop": [
+    "pump_loop_s1584995264_01.wav",
+    "pump_loop_s598185896_01.wav",
+    "pump_loop_s598185896_02.wav"
+  ],
+  "sail_fill": [
+    "sail_fill_s1337528917_04.wav",
+    "sail_fill_s751533286_01.wav",
+    "sail_fill_s751533286_04.wav"
+  ],
+  "sail_luff": [
+    "sail_luff_s1914724440_01.wav",
+    "sail_luff_s1914724440_05.wav",
+    "sail_luff_s1922422615_01.wav",
+    "sail_luff_s1922422615_02.wav",
+    "sail_luff_s1922422615_03.wav",
+    "sail_luff_s1922422615_05.wav"
+  ],
+  "sail_set": [
+    "sail_set_s271585117_04.wav",
+    "sail_set_s885245488_01.wav",
+    "sail_set_s885245488_02.wav",
+    "sail_set_s885245488_03.wav",
+    "sail_set_s885245488_04.wav",
+    "sail_set_s885245488_05.wav"
+  ],
+  "sea_loop": [
+    "sea_loop_s1620843253_01.wav",
+    "sea_loop_s1620843253_02.wav"
+  ],
+  "ship_sinking": [
+    "ship_sinking_s1148054152_01.wav",
+    "ship_sinking_s1148054152_02.wav"
+  ],
+  "splash_ball": [
+    "splash_ball_s1955336587_06.wav",
+    "splash_ball_s1955336587_07.wav",
+    "splash_ball_s1955336587_08.wav",
+    "splash_ball_s1955336587_09.wav",
+    "splash_ball_s1955336587_10.wav"
+  ],
+  "splash_debris": [
+    "splash_debris_s234148439_01.wav",
+    "splash_debris_s234148439_04.wav",
+    "splash_debris_s234148439_05.wav",
+    "splash_debris_s234148439_06.wav"
+  ],
+  "ui_click": [
+    "ui_click_s1752463566_05.wav"
+  ],
+  "wind_light_loop": [
+    "wind_light_loop_s1222013588_01.wav",
+    "wind_light_loop_s1222013588_02.wav",
+    "wind_light_loop_s1222013588_03.wav",
+    "wind_light_loop_s1626328295_01.wav",
+    "wind_light_loop_s1626328295_02.wav"
+  ],
+  "wind_strong_loop": [
+    "wind_strong_loop_s225870300_01.wav",
+    "wind_strong_loop_s225870300_02.wav"
+  ],
+  "yard_brace": [
+    "yard_brace_s1215266053_01.wav",
+    "yard_brace_s1215266053_02.wav",
+    "yard_brace_s1215266053_03.wav",
+    "yard_brace_s1215266053_04.wav",
+    "yard_brace_s931704348_01.wav",
+    "yard_brace_s931704348_02.wav",
+    "yard_brace_s931704348_03.wav",
+    "yard_brace_s931704348_04.wav"
+  ]
+}

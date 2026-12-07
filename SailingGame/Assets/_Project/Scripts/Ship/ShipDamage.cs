@@ -31,12 +31,17 @@ namespace SailingGame.Ship
         public Vector2 exitHoleRadius = new Vector2(0.11f, 0.17f);
         [Tooltip("A ball stuck in the side plugs most of its hole")]
         [Range(0f, 1f)] public float stuckHoleOpen = 0.3f;
+        [Tooltip("A hole below the waterline is this much bigger (and a ball stuck there leaves it fully open): a shot " +
+                 "'between wind and water' was the one that sank ships")]
+        public float underwaterHoleScale = 2.5f;
         [Tooltip("A new hole this close to an old one makes that one bigger, m")]
         public float mergeDistance = 0.35f;
 
         [Header("Flooding")]
         [Tooltip("Game-time speed-up of the leaks (a real frigate takes hours to sink from shot holes)")]
         public float leakScale = 3f;
+        [Tooltip("Holes below the waterline let the sea in this many times faster (on top of leakScale; water going out is not changed)")]
+        public float underwaterLeakBoost = 1.5f;
         [Tooltip("Pumps, m^3 of water per second (game time), worked by the reference crew (ShipCrewOrders.referenceCrew): more men, more water")]
         public float pumpRate = 0.3f;
         [Tooltip("Carpenters plug holes, m² of hole per second for the reference crew (normal duties; the lowest leaking hole first). " +
@@ -80,7 +85,7 @@ namespace SailingGame.Ship
         public float hullHPMax = 1000f;
         [Tooltip("HP a full-speed round shot through the side takes (times AmmoType.hullHPScale), divided by hullToughness; " +
                  "coming out the far side a third. 2026-12-07: 8 -> 11.2 (+40%): a first-rate goes down in ~3-4 broadsides of a first-rate")]
-        public float hullHitHP = 11.2f;
+        public float hullHitHP = 16f;
         [Tooltip("HP a fire of ordinary size burns away per second (less as the crew beats it down)")]
         public float fireHPPerSecond = 3f;
 
@@ -109,10 +114,12 @@ namespace SailingGame.Ship
 
         [Header("Part health (a full-speed hit takes this much of 100)")]
         public float hullHitDamage = 1f;
-        [Tooltip("Each mast's section (its spar, yards and sails) has 100 HP; these hits take from it")]
+        [Tooltip("Each mast's section (its spar, yards and sails) has sectionHP; these hits take from it")]
         public float mastHitDamage = 25f;
         public float yardHitDamage = 10f;
-        public float sailHitDamage = 4f;
+        public float sailHitDamage = 2.8f;   // 2026-12-07: -30% (chain and grape are multiples of it)
+        [Tooltip("HP of each mast's section (spar, yards, sails) against the hits above (2026-12-07: x1.5 = 150)")]
+        public float sectionHP = 150f;
         [Tooltip("Ship speed with every section at 0 HP (share of full speed); between, speed follows the sections' average")]
         [Range(0f, 1f)] public float speedWithNoRig = 0f;
 
@@ -236,6 +243,54 @@ namespace SailingGame.Ship
             return sum;
         }
 
+        /// <summary>Masts shot away and still lying over the side (not yet on their way up).</summary>
+        public int FallenMasts
+        {
+            get
+            {
+                int n = 0;
+                for (int i = 0; i < sectionDamage.Length; i++)
+                    if (sectionDamage[i] >= 100f && masts != null && !masts.IsRaising(i)) n++;
+                return n;
+            }
+        }
+
+        /// <summary>A mast on its way back up.</summary>
+        public bool RaisingMast
+        {
+            get
+            {
+                if (masts == null) return false;
+                for (int i = 0; i < sectionDamage.Length; i++) if (masts.IsRaising(i)) return true;
+                return false;
+            }
+        }
+
+        float[] raisedHealth;
+
+        /// <summary>Haul the first fallen mast back up over <paramref name="seconds"/>; it stands with <paramref name="health"/>. False if none.</summary>
+        public bool RaiseNextMast(float seconds, float health)
+        {
+            if (masts == null) return false;
+            for (int i = 0; i < sectionDamage.Length; i++)
+            {
+                if (sectionDamage[i] < 100f || masts.IsRaising(i)) continue;
+                if (!masts.Raise(i, seconds)) continue;
+                raisedHealth ??= new float[sectionDamage.Length];
+                raisedHealth[i] = Mathf.Clamp01(health);
+                return true;
+            }
+            return false;
+        }
+
+        void OnMastRaised(int i)
+        {
+            if (i < 0 || i >= sectionDamage.Length) return;
+            float h = raisedHealth != null ? raisedHealth[i] : 0.5f;
+            sectionDamage[i] = (1f - h) * 100f;
+            UpdateWear(i);
+        }
+
         /// <summary>Fishes the standing masts: takes away this share of what each lacks up to <paramref name="toHealth"/>.</summary>
         public void RepairMasts(float toHealth, float share)
         {
@@ -288,6 +343,7 @@ namespace SailingGame.Ship
             zones = GetComponent<ShipHitZones>();
             cannons = GetComponent<ShipCannons>();
             masts = GetComponent<ShipMasts>();
+            if (masts != null) masts.Raised += OnMastRaised;
             crewOrders = GetComponent<ShipCrewOrders>();
             startPos = transform.position;
             startRot = transform.rotation;
@@ -411,6 +467,7 @@ namespace SailingGame.Ship
         void OnDestroy()
         {
             All.Remove(this);
+            if (masts != null) masts.Raised -= OnMastRaised;
             foreach (var m in ownMaterials) if (m != null) Destroy(m);
         }
 
@@ -492,6 +549,9 @@ namespace SailingGame.Ship
                 HitPart.Yard => yardHitDamage * ammo.yardDamage,
                 _ => sailHitDamage * ammo.sailDamage,
             } * Mathf.Lerp(0.3f, 1f, energy) / (h.part == HitPart.Hull ? 1f : Mathf.Max(rigToughness, 0.1f));
+            // Chain and grape tear set canvas and drag the spars with it; through furled sails they mostly fly clear
+            if (h.part != HitPart.Hull)
+                dmg *= Mathf.Lerp(ammo.rigDamageSailsFurled, ammo.rigDamageSailsSet, sails != null ? sails.Deployed : 1f);
             var key = (h.part, h.index);
             partDamage.TryGetValue(key, out float old);
             partDamage[key] = old + dmg;
@@ -505,7 +565,7 @@ namespace SailingGame.Ship
             };
             if (mast >= 0 && mast < sectionDamage.Length)
             {
-                sectionDamage[mast] = Mathf.Min(sectionDamage[mast] + dmg, 100f);
+                sectionDamage[mast] = Mathf.Min(sectionDamage[mast] + dmg * 100f / Mathf.Max(sectionHP, 1f), 100f);
                 UpdateWear(mast);
                 // The section is done: the mast goes over the side, away from the shot
                 if (sectionDamage[mast] >= 100f && masts != null) masts.Fall(mast, h.velocity);
@@ -549,6 +609,9 @@ namespace SailingGame.Ship
         }
 
         /// <summary>Guns near the shot's path through the side are knocked off their carriages.</summary>
+        /// <summary>A ball hit a gun of any ship: the ship and the gun (world).</summary>
+        public static event System.Action<ShipDamage, Vector3> GunHit;
+
         void HitGuns(in CannonballSystem.ShipHit h, AmmoType ammo)
         {
             if (cannons == null || ammo.gunDamage <= 0f) return;
@@ -562,6 +625,7 @@ namespace SailingGame.Ship
                 float near = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(gunHitNear, gunHitFar, d));
                 if (near <= 0f) continue;
                 cannons.DamageGun(i, gunHitDamage * ammo.gunDamage * near * Random.Range(0.8f, 1.2f));
+                GunHit?.Invoke(this, c.pivot.position);
                 if (cannons.IsDestroyed(i)) Kill(killedWithGun);
             }
         }
@@ -594,8 +658,9 @@ namespace SailingGame.Ship
         {
             Vector2 range = h.exit ? exitHoleRadius : entryHoleRadius;
             float r = Random.Range(range.x, range.y) * scale;
-            float area = Mathf.PI * r * r * (h.stopped && !h.exit ? stuckHoleOpen : 1f) / Mathf.Max(hullToughness, 0.1f);
             Vector3 local = transform.InverseTransformPoint(h.point);
+            bool below = hull != null && local.y < hull.waterlineY;
+            float area = Mathf.PI * r * r * (below ? underwaterHoleScale : h.stopped && !h.exit ? stuckHoleOpen : 1f) / Mathf.Max(hullToughness, 0.1f);
             for (int i = 0; i < holes.Count; i++)
             {
                 if ((holes[i].local - local).sqrMagnitude > mergeDistance * mergeDistance) continue;
@@ -651,6 +716,7 @@ namespace SailingGame.Ship
                 float head = hOut - hIn;
                 if (Mathf.Abs(head) < 1e-4f) continue;
                 float q = Mathf.Sign(head) * DischargeCoefficient * hl.area * Mathf.Sqrt(2f * g * Mathf.Abs(head)) * leakScale;
+                if (q > 0f) q *= underwaterLeakBoost;
                 inflow += q;
                 if (q > 0f) { leaking++; inPositive += q; inflowAt += hl.local * q; }
             }

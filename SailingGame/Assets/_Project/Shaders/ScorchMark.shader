@@ -52,6 +52,12 @@ Shader "SailingGame/ScorchMark"
                 half _EmberIntensity;
             CBUFFER_END
 
+            // Each mark's own random pattern, set once when it is placed (DecalSeed). Not taken from where the mark is in
+            // the world: the ship moves every frame, and the pattern would boil.
+            UNITY_INSTANCING_BUFFER_START(DecalProps)
+                UNITY_DEFINE_INSTANCED_PROP(float, _Seed)
+            UNITY_INSTANCING_BUFFER_END(DecalProps)
+
             struct Attributes
             {
                 float4 positionOS : POSITION;
@@ -133,8 +139,7 @@ Shader "SailingGame/ScorchMark"
                 float3 local = TransformWorldToObject(positionWS);   // -0.5..0.5 in the box, local Y = ship up
                 clip(0.5 - abs(local));
 
-                float3 originWS = TransformObjectToWorld(float3(0, 0, 0));
-                float seed = Hash31(originWS * 0.37);
+                float seed = UNITY_ACCESS_INSTANCED_PROP(DecalProps, _Seed);
                 float3 p = local * 2.0;    // -1..1
                 // Flames go up: the mark reaches higher above the fire than below or sideways
                 float3 q = float3(p.x, p.y > 0.0 ? p.y * 0.62 : p.y * 1.6, p.z);

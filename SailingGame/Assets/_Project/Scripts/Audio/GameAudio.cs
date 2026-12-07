@@ -1,0 +1,743 @@
+using System.Collections.Generic;
+using SailingGame.AI;
+using SailingGame.CameraControl;
+using SailingGame.Combat;
+using SailingGame.Ocean;
+using SailingGame.Ship;
+using SailingGame.Wind;
+using UnityEngine;
+
+namespace SailingGame.Audio
+{
+    /// <summary>
+    /// All game sound, one object for every ship. Creates itself when a scene starts (if the SoundBank exists), so
+    /// scenes need no setup. It listens to what already happens in the game:
+    /// - guns (<see cref="ShipCannons.AnyFired"/>): a close blast, blending into a distant rumble far off (a far ship's
+    ///   whole broadside as one rolling broadside); then the gun crews running out and reloading, near ships only;
+    /// - balls flying past the ear whistle (round shot, grape, chain each its own);
+    /// - hits (<see cref="CannonballSystem.HitShip"/>): wood, canvas, rigging, grapeshot, a gun struck; misses: splashes;
+    /// - masts going over and landing in the sea, fires lit / out / burning, a ship foundering, victory;
+    /// - every ship: sails set or taken in, canvas luffing head to wind, yards braced round, crew hit, crew ordered to a
+    ///   job, pumps working; the player's helm and ammo choice; an anchor let go; the drum when a battle begins;
+    /// - beds: open sea, wind by its strength, gulls when it is quiet, the player's hull creaking and water along it.
+    /// The ear sits between the camera and what it looks at. A shot is heard a moment after it is seen (sound travels),
+    /// scaled down by <see cref="delayScale"/>: the true delay (1.6 s at 550 m) reads as lag in a game.
+    /// Sound fades with distance more gently than real life (<see cref="distanceFalloff"/>), so the enemy's battle
+    /// (masts, hits half a kilometre off) is heard over the sea. A sound id with no clips yet is skipped silently.
+    /// </summary>
+    public class GameAudio : MonoBehaviour
+    {
+        public static GameAudio Instance { get; private set; }
+
+        public SoundBank bank;
+
+        [Header("Volume")]
+        [Range(0f, 1f)] public float master = 1f;
+        [Range(0f, 1f)] public float sfx = 1f;
+        [Range(0f, 1f)] public float ambience = 0.56f;
+        [Range(0f, 1f)] public float music = 0.7f;
+        [Range(0f, 1f)] public float ui = 1f;
+
+        [Header("Listening point")]
+        [Tooltip("0 = at the camera, 1 = at what the camera looks at (the ship). Lower: zooming out makes the ship quieter")]
+        [Range(0f, 1f)] public float listenerTowardTarget = 0.4f;
+
+        [Header("Distance")]
+        [Tooltip("How fast sound fades with distance beyond a sound's min distance: 1 = real life (1/d), 0.5 = gentler (1/√d)")]
+        [Range(0.2f, 1f)] public float distanceFalloff = 0.5f;
+        [Tooltip("m/s")]
+        public float speedOfSound = 343f;
+        [Tooltip("Delay = distance / speed of sound × this. 1 = physical (550 m → 1.6 s), 0 = none")]
+        [Range(0f, 1f)] public float delayScale = 0.4f;
+        [Tooltip("Never more delay than this, s")]
+        public float maxDelay = 0.8f;
+        [Tooltip("Guns: only the close blast up to x m, only the distant rumble beyond y m, a blend between")]
+        public Vector2 cannonNearFar = new Vector2(120f, 420f);
+        [Tooltip("Gun crews (run-out, reload) and other small ship sounds only for ships closer than this, m")]
+        public float crewSoundRange = 220f;
+
+        [Header("Balls flying past")]
+        [Tooltip("A ball passing closer than this to the ear whistles, m")]
+        public float whistleRadius = 45f;
+        [Tooltip("Start the whistle this long before the ball is closest, s")]
+        public float whistleLead = 0.45f;
+
+        [Header("Ambience")]
+        [Tooltip("Wind speed (m/s) where the strong wind starts to come in, and where it is full")]
+        public Vector2 strongWind = new Vector2(9f, 16f);
+        [Tooltip("Player ship speed (m/s) at which water along the hull is full")]
+        public float fullWaterSpeed = 6f;
+        [Tooltip("Gulls every so often (s) while no gun has fired for 20 s")]
+        public Vector2 gullsEvery = new Vector2(25f, 70f);
+        [Tooltip("Camera height above the sea (m) where the sea is full, and where it is down to seaHighVolume")]
+        public Vector2 seaByHeight = new Vector2(15f, 250f);
+        [Range(0f, 1f)] public float seaHighVolume = 0.25f;
+        [Tooltip("How fast loops fade in and out, volume per second")]
+        public float loopFade = 1.5f;
+
+        [Min(8)] public int voices = 64;
+        [Tooltip("Log a warning when one sound (not guns/hits/splashes) plays more than this many times in 10 s")]
+        public int spamWarning = 12;
+
+        class Voice { public AudioSource src; public string id; public double start, busyUntil; }
+
+        class Loop
+        {
+            public AudioSource src;
+            public SoundBank.Entry entry;
+            public float target, current;
+            public int touched;
+        }
+
+        struct Scheduled
+        {
+            public float at;
+            public string id;
+            public Transform follow;
+            public Vector3 position;
+            public float volume, pitch;
+        }
+
+        /// <summary>What the sound system remembers about a ship from frame to frame.</summary>
+        class ShipState
+        {
+            public ShipHelmControl helm;
+            public ShipCrewOrders orders;
+            public int tier = -1, crew = -1, ammo = -1;
+            public CrewDuty duty;
+            public float brace, rudder;
+            public float nextBrace, nextHelm, nextLuff, nextSail, nextOrders;
+            public bool braceMoving;
+            public int ready = -1;   // bit 0 port, bit 1 starboard loaded (player); -1 = not known yet
+            public float lastShot = -99f, broadsideUntil = -99f;
+            public bool hasBrace;
+        }
+
+        readonly List<Voice> pool = new List<Voice>();
+        readonly Dictionary<(int, string), Loop> loops = new Dictionary<(int, string), Loop>();
+        readonly List<(int, string)> deadLoops = new List<(int, string)>();
+        readonly List<Scheduled> scheduled = new List<Scheduled>();
+        readonly Dictionary<ShipFire, int> fireCounts = new Dictionary<ShipFire, int>();
+        readonly HashSet<ShipDamage> foundering = new HashSet<ShipDamage>();
+        readonly Dictionary<ShipTeam, ShipState> ships = new Dictionary<ShipTeam, ShipState>();
+        readonly Dictionary<ShipCannons, ShipTeam> gunOwners = new Dictionary<ShipCannons, ShipTeam>();
+        readonly HashSet<ShipAnchor> anchors = new HashSet<ShipAnchor>();
+        readonly HashSet<int> whistled = new HashSet<int>();
+        readonly Dictionary<string, (float start, int n)> playCounts = new Dictionary<string, (float, int)>();
+        readonly Dictionary<(float, float), AnimationCurve> rolloffs = new Dictionary<(float, float), AnimationCurve>();
+        ShipFire[] fires = System.Array.Empty<ShipFire>();
+        Transform listener;
+        AudioListener ear;
+        Camera lastCamera;
+        ShipTeam player;
+        BattleManager battle;
+        int lastOutcome;
+        float nextScan, nextGulls, lastGunTime = -99f;
+        float rolloffBuiltFor = -1f;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void Bootstrap()
+        {
+            if (Instance != null) return;
+            var bank = Resources.Load<SoundBank>(SoundBank.ResourcePath);
+            if (bank == null)
+            {
+                Debug.Log("[Audio] No SoundBank yet (SailingGame → Audio → Rebuild Sound Bank): no sound");
+                return;
+            }
+            var go = new GameObject("GameAudio");
+            DontDestroyOnLoad(go);
+            var a = go.AddComponent<GameAudio>();
+            a.bank = bank;
+        }
+
+        void Awake()
+        {
+            if (Instance != null && Instance != this) { Destroy(gameObject); return; }
+            Instance = this;
+            var lgo = new GameObject("Audio Listener");
+            lgo.transform.SetParent(transform, false);
+            listener = lgo.transform;
+            // only one ear: ours (the camera's off at once, not on the first PlaceEar: Unity warns of two listeners)
+            foreach (var l in FindObjectsByType<AudioListener>(FindObjectsSortMode.None)) l.enabled = false;
+            ear = lgo.AddComponent<AudioListener>();
+            for (int i = 0; i < voices; i++) pool.Add(new Voice { src = NewSource("Voice " + i) });
+            nextGulls = Random.Range(gullsEvery.x * 0.3f, gullsEvery.y * 0.5f);
+        }
+
+        void OnEnable()
+        {
+            ShipCannons.AnyFired += OnFired;
+            CannonballSystem.HitShip += OnHit;
+            CannonballSystem.Impact += OnImpact;
+            ShipMasts.MastFell += OnMastFell;
+            ShipMasts.MastLanded += OnMastLanded;
+            ShipDamage.GunHit += OnGunHit;
+            BattleManager.Began += OnBattleBegan;
+            ShipCannons.BroadsideOrdered += OnBroadsideOrdered;
+        }
+
+        void OnDisable()
+        {
+            ShipCannons.AnyFired -= OnFired;
+            CannonballSystem.HitShip -= OnHit;
+            CannonballSystem.Impact -= OnImpact;
+            ShipMasts.MastFell -= OnMastFell;
+            ShipMasts.MastLanded -= OnMastLanded;
+            ShipDamage.GunHit -= OnGunHit;
+            BattleManager.Began -= OnBattleBegan;
+            ShipCannons.BroadsideOrdered -= OnBroadsideOrdered;
+        }
+
+        void OnDestroy()
+        {
+            if (Instance == this) Instance = null;
+        }
+
+        AudioSource NewSource(string name)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(transform, false);
+            var s = go.AddComponent<AudioSource>();
+            s.playOnAwake = false;
+            s.dopplerLevel = 0f;
+            return s;
+        }
+
+        float Bus(SoundBus b) => b switch
+        {
+            SoundBus.Ambience => ambience,
+            SoundBus.Music => music,
+            SoundBus.UI => ui,
+            _ => sfx,
+        };
+
+        public Vector3 EarPosition => listener != null ? listener.position : Vector3.zero;
+
+        float Distance(Vector3 p) => Vector3.Distance(EarPosition, p);
+
+        /// <summary>
+        /// Full volume up to min distance, then (min/d)^falloff, faded out to nothing over the last fifth up to max.
+        /// Unity's custom rolloff runs over 0..maxDistance.
+        /// </summary>
+        void ApplyDistance(AudioSource s, SoundBank.Entry e)
+        {
+            s.spatialBlend = e.spatialBlend;
+            s.minDistance = e.minDistance;
+            s.maxDistance = e.maxDistance;
+            if (e.spatialBlend <= 0.01f) return;
+            if (!Mathf.Approximately(rolloffBuiltFor, distanceFalloff)) { rolloffs.Clear(); rolloffBuiltFor = distanceFalloff; }
+            var key = (e.minDistance, e.maxDistance);
+            if (!rolloffs.TryGetValue(key, out var curve))
+            {
+                float min = Mathf.Max(0.1f, e.minDistance), max = Mathf.Max(min * 1.01f, e.maxDistance);
+                var keys = new List<Keyframe> { new Keyframe(0f, 1f), new Keyframe(min / max, 1f) };
+                const int steps = 16;
+                for (int i = 1; i <= steps; i++)
+                {
+                    float d = min * Mathf.Pow(max / min, i / (float)steps);   // spaced evenly on a log scale
+                    float x = d / max;
+                    float g = Mathf.Pow(min / d, distanceFalloff) * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.8f, 1f, x)));
+                    keys.Add(new Keyframe(x, g));
+                }
+                curve = new AnimationCurve(keys.ToArray());
+                for (int i = 0; i < curve.length; i++) curve.SmoothTangents(i, 0f);
+                rolloffs[key] = curve;
+            }
+            s.rolloffMode = AudioRolloffMode.Custom;
+            s.SetCustomCurve(AudioSourceCurveType.CustomRolloff, curve);
+        }
+
+        // ---------------------------------------------------------------- one-shots
+
+        /// <summary>Plays a variation of <paramref name="id"/> at a point (3D) or, for 2D sounds, anywhere.</summary>
+        public void Play(string id, Vector3 position, float volume = 1f, float pitchScale = 1f, float delay = 0f)
+        {
+            if (bank == null || volume <= 0.001f) return;
+            var e = bank.Get(id);
+            if (e == null || !e.HasClips) return;
+            float now = Time.unscaledTime;
+            if (now - e.lastPlayed < e.minInterval) return;
+
+            bool spatial = e.spatialBlend > 0.01f;
+            float dist = spatial ? Distance(position) : 0f;
+            if (dist > e.maxDistance) return;
+            e.lastPlayed = now;
+            if (spatial && speedOfSound > 0f) delay += Mathf.Min(maxDelay, dist / speedOfSound * delayScale);
+
+            var clip = e.Pick();
+            var v = TakeVoice(e.id, e.maxVoices);
+            var s = v.src;
+            s.Stop();
+            s.clip = clip;
+            s.loop = false;
+            s.transform.position = spatial ? position : EarPosition;
+            s.volume = e.volume * volume * Bus(e.bus);
+            s.pitch = Random.Range(e.pitch.x, e.pitch.y) * pitchScale;
+            ApplyDistance(s, e);
+            double start = AudioSettings.dspTime + delay;
+            s.PlayScheduled(start);
+            v.id = e.id;
+            v.start = start;
+            v.busyUntil = start + clip.length / Mathf.Max(0.05f, s.pitch);
+            CountPlay(e.id);
+        }
+
+        /// <summary>Something playing over and over is a bug somewhere (a state flickering): say which sound.</summary>
+        void CountPlay(string id)
+        {
+            if (spamWarning <= 0 || id.StartsWith("cannon_fire") || id.StartsWith("hit_") || id.StartsWith("splash") ||
+                id == "ball_whistle" || id == "grape_whizz" || id == "chain_whirr" || id == "cannon_runout" || id == "cannon_reload") return;
+            float now = Time.unscaledTime;
+            playCounts.TryGetValue(id, out var c);
+            if (now - c.start > 10f) c = (now, 0);
+            c.n++;
+            if (c.n == spamWarning + 1) Debug.LogWarning($"[Audio] {id} played {c.n} times in {now - c.start:F1} s: something keeps triggering it");
+            playCounts[id] = c;
+        }
+
+        /// <summary>A 2D sound (UI, stingers).</summary>
+        public void Play2D(string id, float volume = 1f) => Play(id, EarPosition, volume);
+
+        /// <summary>Plays later (game time), at a transform that may move meanwhile (a gun on a rolling ship).</summary>
+        public void PlayLater(float seconds, string id, Transform follow, Vector3 position, float volume = 1f, float pitch = 1f)
+        {
+            scheduled.Add(new Scheduled { at = Time.time + seconds, id = id, follow = follow, position = position, volume = volume, pitch = pitch });
+        }
+
+        void RunScheduled()
+        {
+            for (int i = scheduled.Count - 1; i >= 0; i--)
+            {
+                var s = scheduled[i];
+                if (Time.time < s.at) continue;
+                scheduled.RemoveAt(i);
+                if (s.follow == null && s.position == Vector3.zero) continue;   // its gun is gone
+                Play(s.id, s.follow != null ? s.follow.position : s.position, s.volume, s.pitch);
+            }
+        }
+
+        Voice TakeVoice(string id, int maxVoices)
+        {
+            double now = AudioSettings.dspTime;
+            int same = 0;
+            Voice oldestSame = null, free = null, oldest = null;
+            foreach (var v in pool)
+            {
+                bool busy = v.busyUntil > now;
+                if (busy && v.id == id)
+                {
+                    same++;
+                    if (oldestSame == null || v.start < oldestSame.start) oldestSame = v;
+                }
+                if (!busy && free == null) free = v;
+                if (oldest == null || v.start < oldest.start) oldest = v;
+            }
+            if (same >= maxVoices && oldestSame != null) return oldestSame;
+            return free ?? oldest;
+        }
+
+        // ---------------------------------------------------------------- loops
+
+        /// <summary>
+        /// Keeps a looping sound going this frame for an owner (one loop per owner and id), fading toward
+        /// <paramref name="volume"/>. A loop nobody asks for fades out and stops.
+        /// </summary>
+        public void SetLoop(Object owner, string id, Vector3 position, float volume)
+        {
+            if (bank == null) return;
+            var key = (owner != null ? owner.GetInstanceID() : 0, id);
+            if (!loops.TryGetValue(key, out var l))
+            {
+                if (volume <= 0.001f) return;
+                var e = bank.Get(id);
+                if (e == null || !e.HasClips) return;
+                l = new Loop { src = NewSource("Loop " + id), entry = e };
+                var s = l.src;
+                s.clip = e.Pick();
+                s.loop = true;
+                ApplyDistance(s, e);
+                s.pitch = Random.Range(e.pitch.x, e.pitch.y);
+                s.volume = 0f;
+                if (s.clip.loadState == AudioDataLoadState.Loaded)
+                    s.time = Random.Range(0f, s.clip.length * 0.9f);   // two ships never loop in step
+                s.Play();
+                loops[key] = l;
+            }
+            l.target = volume;
+            l.touched = Time.frameCount;
+            l.src.transform.position = l.entry.spatialBlend > 0.01f ? position : EarPosition;
+        }
+
+        void UpdateLoops()
+        {
+            float step = loopFade * Time.unscaledDeltaTime;
+            deadLoops.Clear();
+            foreach (var kv in loops)
+            {
+                var l = kv.Value;
+                if (l.touched != Time.frameCount) l.target = 0f;
+                l.current = Mathf.MoveTowards(l.current, l.target, step);
+                l.src.volume = l.current * l.entry.volume * Bus(l.entry.bus);
+                if (l.current <= 0f && l.target <= 0f) deadLoops.Add(kv.Key);
+            }
+            foreach (var k in deadLoops)
+            {
+                Destroy(loops[k].src.gameObject);
+                loops.Remove(k);
+            }
+        }
+
+        // ---------------------------------------------------------------- game events
+
+        ShipTeam TeamOf(ShipCannons guns)
+        {
+            if (!gunOwners.TryGetValue(guns, out var t))
+                gunOwners[guns] = t = guns.GetComponentInParent<ShipTeam>();
+            return t;
+        }
+
+        ShipState StateOf(ShipTeam t)
+        {
+            if (t == null) return null;
+            if (!ships.TryGetValue(t, out var st))
+                ships[t] = st = new ShipState { helm = t.Helm, orders = t.GetComponentInParent<ShipCrewOrders>() ?? t.GetComponentInChildren<ShipCrewOrders>() };
+            return st;
+        }
+
+        void OnFired(ShipCannons guns, Cannon c)
+        {
+            Vector3 p = c.MuzzlePosition;
+            float dist = Distance(p);
+            float far = Mathf.InverseLerp(cannonNearFar.x, cannonNearFar.y, dist);
+            var st = StateOf(TeamOf(guns));
+            float now = Time.time;
+            bool newBroadside = st == null || now - st.lastShot > 1.5f;
+            if (st != null) st.lastShot = now;
+            lastGunTime = now;
+
+            // Far off, a whole broadside is one rolling roar rather than a stack of single shots
+            if (st != null && far > 0.6f && newBroadside && guns.GunCount(c.side) >= 4)
+            {
+                Play("cannon_broadside", p, far);
+                st.broadsideUntil = now + 2.5f;
+            }
+            bool broadsideCovers = st != null && now < st.broadsideUntil && HasClips("cannon_broadside");
+            if (far < 0.97f) Play("cannon_fire_close", p, 1f - far * far);
+            if (far > 0.03f && !broadsideCovers) Play("cannon_fire_distant", p, Mathf.Sqrt(far));
+
+            if (dist > crewSoundRange || c.pivot == null) return;
+            // The crew: hauls the gun out again after the recoil, and reloads during the broadside's reload
+            PlayLater(guns.recoilTime + guns.restTime + Random.Range(0f, 0.3f), "cannon_runout", c.pivot, p, 0.8f);
+            if (newBroadside)
+            {
+                float cycle = guns.recoilTime + guns.restTime + guns.runOutTime;
+                for (int k = 0; k < 3; k++)
+                    PlayLater(cycle * 0.5f + Random.Range(0f, Mathf.Max(1f, guns.reloadTime * 0.5f)), "cannon_reload", c.pivot, p, 0.8f);
+            }
+        }
+
+        bool HasClips(string id)
+        {
+            var e = bank != null ? bank.Get(id) : null;
+            return e != null && e.HasClips;
+        }
+
+        /// <summary>A spoken order (order_*), or the old wordless crew_orders while it has no takes.</summary>
+        string Order(string id) => HasClips(id) ? id : "crew_orders";
+
+        void OnHit(CannonballSystem.ShipHit h)
+        {
+            float v = h.exit ? 0.45f : 1f;
+            bool grape = h.ammo != null && h.ammo.kind == AmmoKind.Grape;
+            switch (h.part)
+            {
+                case HitPart.Hull:
+                case HitPart.Deck:
+                    Play(grape ? "hit_grape_deck" : "hit_hull", h.point, v);
+                    // splinters and planking knocked out of the far side drop into the sea
+                    if (h.exit && !grape && Random.value < 0.35f) PlayLater(0.5f, "splash_debris", null, h.point, 0.6f);
+                    break;
+                case HitPart.Mast:
+                    Play(grape ? "hit_grape_deck" : "hit_hull", h.point, v * 0.85f, 0.85f);
+                    break;
+                case HitPart.Yard:
+                    Play("hit_rigging", h.point, v);
+                    break;
+                case HitPart.Sail:
+                    Play("hit_sail", h.point, grape ? 0.5f : v);
+                    break;
+            }
+        }
+
+        void OnBroadsideOrdered(ShipCannons guns, Broadside side)
+        {
+            var t = TeamOf(guns);
+            if (t == null) return;
+            if (t == player) Play("captain_fire", t.transform.position + t.transform.up * 3f);
+            else if (Distance(t.transform.position) < crewSoundRange) Play("captain_fire", t.transform.position, 0.7f);
+        }
+
+        void OnGunHit(ShipDamage ship, Vector3 gun) => Play("hit_gun", gun);
+
+        void OnImpact(Object owner, Vector3 point, bool skipped)
+        {
+            if (skipped) Play("splash_ball", point, 0.45f, 1.25f);
+            else Play("splash_ball", point);
+        }
+
+        void OnMastFell(ShipMasts masts, Vector3 foot)
+        {
+            Play("mast_crack", foot);
+            Play("mast_fall", foot, 1f, 1f, 0.7f);
+            var st = StateOf(masts.GetComponentInParent<ShipTeam>());
+            if (st != null) PlayLater(1.2f, "crew_wounded", masts.transform, foot, 0.8f);
+        }
+
+        void OnMastLanded(ShipMasts masts, Vector3 foot) => Play("splash_debris", foot, 1f, 0.8f);
+
+        void OnBattleBegan(BattleManager.BattleMode mode)
+        {
+            if (mode == BattleManager.BattleMode.TargetPractice) return;
+            Play2D("beat_to_quarters");
+            if (player != null) PlayLater(1.5f, Order("order_quarters"), player.transform, player.transform.position, 0.8f);
+        }
+
+        // ---------------------------------------------------------------- per frame
+
+        void LateUpdate()
+        {
+            PlaceEar();
+            if (Time.unscaledTime >= nextScan) Scan();
+            RunScheduled();
+            Whistles();
+            Ambience();
+            Fires();
+            Ships();
+            Outcome();
+            UpdateLoops();
+            AudioListener.volume = master;
+        }
+
+        void PlaceEar()
+        {
+            var cam = Camera.main;
+            if (cam == null) return;
+            if (cam != lastCamera)
+            {
+                // only one ear: ours
+                foreach (var l in FindObjectsByType<AudioListener>(FindObjectsSortMode.None))
+                    if (l != ear) l.enabled = false;
+                lastCamera = cam;
+            }
+            Vector3 focus = cam.transform.position;
+            var orbit = cam.GetComponent<ShipCamera>();
+            if (orbit != null && orbit.target != null) focus = orbit.target.position;
+            listener.SetPositionAndRotation(Vector3.Lerp(cam.transform.position, focus, listenerTowardTarget), cam.transform.rotation);
+        }
+
+        void Scan()
+        {
+            nextScan = Time.unscaledTime + 1f;
+            fires = FindObjectsByType<ShipFire>(FindObjectsSortMode.None);
+            if (battle == null) battle = FindFirstObjectByType<BattleManager>();
+            if (player == null || !player.isActiveAndEnabled)
+            {
+                player = null;
+                foreach (var t in ShipTeam.All)
+                    if (t != null && t.isActiveAndEnabled && t.team == ShipTeam.PlayerTeam && t.GetComponent<PlayerShipInput>() != null)
+                        player = t;
+            }
+            // An anchor let go (a ship that starts anchored, such as the target dummy)
+            foreach (var a in FindObjectsByType<ShipAnchor>(FindObjectsSortMode.None))
+                if (a.isActiveAndEnabled && anchors.Add(a)) PlayLater(Random.Range(0.5f, 1.5f), "anchor_drop", a.transform, a.transform.position);
+            anchors.RemoveWhere(a => a == null || !a.isActiveAndEnabled);
+        }
+
+        void Whistles()
+        {
+            var balls = CannonballSystem.Instance;
+            if (balls == null) return;
+            if (whistled.Count > 4096) whistled.Clear();
+            // balls passing the player's ship (the ear may be well up toward the camera)
+            Vector3 earPos = player != null ? player.transform.position : EarPosition;
+            ShipCannons own = player != null && player.Helm != null ? player.Helm.Cannons : null;
+            bool round = false, grape = false, chain = false;   // one whistle of each kind per frame (a grape bag is dozens of balls)
+            for (int i = 0; i < balls.Count; i++)
+            {
+                balls.GetBall(i, out int id, out var pos, out var vel, out var ammo, out var owner);
+                if (own != null && owner == own) continue;           // our own shots fly away from us
+                float v2 = vel.sqrMagnitude;
+                if (v2 < 100f || whistled.Contains(id)) continue;
+                Vector3 rel = pos - earPos;
+                float t = -Vector3.Dot(rel, vel) / v2;               // time until closest to the ear
+                if (t <= 0f || t > whistleLead) continue;
+                Vector3 closest = pos + vel * t;
+                float d = Vector3.Distance(closest, earPos);
+                if (d > whistleRadius) continue;
+                whistled.Add(id);
+                var kind = ammo != null ? ammo.kind : AmmoKind.Round;
+                float vol = Mathf.Lerp(1f, 0.35f, d / whistleRadius);
+                if (kind == AmmoKind.Grape) { if (!grape) Play("grape_whizz", closest, vol); grape = true; }
+                else if (kind == AmmoKind.Chain) { if (!chain) Play("chain_whirr", closest, vol); chain = true; }
+                else { if (!round) Play("ball_whistle", closest, vol); round = true; }
+            }
+        }
+
+        void Ambience()
+        {
+            float sea = OceanFFT.Instance != null ? OceanFFT.Instance.SeaLevel : 0f;
+            float camHeight = lastCamera != null ? lastCamera.transform.position.y - sea : 0f;
+            SetLoop(this, "sea_loop", EarPosition, Mathf.Lerp(1f, seaHighVolume, Mathf.InverseLerp(seaByHeight.x, seaByHeight.y, camHeight)));
+            float wind = WindSystem.Instance != null ? WindSystem.Instance.Speed : 6f;
+            float strong = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(strongWind.x, strongWind.y, wind));
+            float light = Mathf.Clamp01(wind / Mathf.Max(1f, strongWind.x)) * (1f - strong);
+            SetLoop(this, "wind_light_loop", EarPosition, light);
+            SetLoop(this, "wind_strong_loop", EarPosition, strong);
+
+            if (Time.time > nextGulls)
+            {
+                nextGulls = Time.time + Random.Range(gullsEvery.x, gullsEvery.y);
+                if (Time.time - lastGunTime > 20f) Play2D("gulls", Random.Range(0.5f, 1f));
+            }
+
+            if (player == null) return;
+            Vector3 at = player.transform.position;
+            float speed = player.Body != null ? player.Body.linearVelocity.magnitude : 0f;
+            float run = Mathf.SmoothStep(0f, 1f, speed / Mathf.Max(0.1f, fullWaterSpeed));
+            SetLoop(player, "hull_water_loop", at, run);
+            SetLoop(player, "hull_creak_loop", at, 0.35f + 0.5f * run);
+        }
+
+        void Fires()
+        {
+            foreach (var f in fires)
+            {
+                if (f == null || !f.isActiveAndEnabled) continue;
+                int n = f.Count;
+                fireCounts.TryGetValue(f, out int was);
+                if (n > was)
+                {
+                    f.GetFire(n - 1, out var p, out _);
+                    Play("fire_ignite", p);
+                }
+                else if (n < was) Play("fire_out", f.transform.position, n == 0 ? 1f : 0.6f);
+                fireCounts[f] = n;
+                if (n > 0)
+                {
+                    f.GetFire(0, out var p, out _);
+                    SetLoop(f, "fire_loop", p, Mathf.Clamp01(0.45f + 0.3f * f.TotalSize));
+                }
+            }
+        }
+
+        void Ships()
+        {
+            float dt = Mathf.Max(Time.deltaTime, 1e-4f), now = Time.time;
+            foreach (var t in ShipTeam.All)
+            {
+                if (t == null || !t.isActiveAndEnabled) continue;
+                var dmg = t.Damage;
+                Vector3 at = t.transform.position;
+                bool near = Distance(at) < crewSoundRange * 2f;
+                var st = StateOf(t);
+
+                if (dmg != null)
+                {
+                    if (dmg.Foundering) { if (foundering.Add(dmg)) Play("ship_sinking", at); }
+                    else foundering.Remove(dmg);
+
+                    // men cut down by a hit
+                    if (st.crew >= 0 && dmg.Crew <= st.crew - 2) Play("crew_wounded", at, Mathf.Clamp01((st.crew - dmg.Crew) / 10f) * 0.6f + 0.4f);
+                    st.crew = dmg.Crew;
+
+                    // pumps going
+                    float pumping = dmg.pumpRate > 0f ? Mathf.Clamp01(dmg.PumpFlow / dmg.pumpRate) : 0f;
+                    SetLoop(dmg, "pump_loop", at, near && pumping > 0.02f ? 0.3f + 0.7f * pumping : 0f);
+                }
+
+                // A beaten ship (sinking, struck, unmanned) makes no more working sounds: the AI may still fiddle with her
+                bool beaten = dmg != null && (dmg.Defeated || t.Struck);
+
+                // all hands to a job
+                if (st.orders != null)
+                {
+                    if (!beaten && st.orders.Duty != st.duty && st.orders.Busy && now > st.nextOrders)
+                    {
+                        if (st.orders.Duty != CrewDuty.Normal)
+                            Play(Order(st.orders.Duty == CrewDuty.Fire ? "order_firefight" : "order_repairs"), at);
+                        st.nextOrders = now + 6f;
+                    }
+                    st.duty = st.orders.Duty;
+                }
+
+                var helm = st.helm;
+                if (helm == null || beaten) continue;
+                var sails = helm.Sails;
+                Vector3 aloft = at + t.transform.up * 15f;
+                if (sails != null)
+                {
+                    // sails set or taken in
+                    // (the AI sets sails as 0..1 rounded to a tier: near a step it can flick back and forth, so a pause between)
+                    if (st.tier >= 0 && sails.Tier != st.tier && now > st.nextSail)
+                    {
+                        st.nextSail = now + 5f;
+                        Play("sail_set", aloft, 1f, sails.Tier > st.tier ? 1f : 0.9f);
+                        if (sails.Tier > st.tier) PlayLater(2.5f, "sail_fill", t.transform, aloft);
+                        if (t == player) PlayLater(0.2f, Order(sails.Tier > st.tier ? "order_make_sail" : "order_shorten_sail"), t.transform, at, 0.8f);
+                    }
+                    st.tier = sails.Tier;
+
+                    // canvas shaking head to wind
+                    if (sails.Deployed > 0.25f && sails.Fill < 0.4f && now > st.nextLuff)
+                    {
+                        Play("sail_luff", aloft, Mathf.Clamp01((0.4f - sails.Fill) / 0.3f) * sails.Deployed);
+                        st.nextLuff = now + Random.Range(3f, 5f);
+                    }
+
+                    // yards swung round
+                    // only when the yards start to swing (not all the time a drifting ship's yards follow the wind round)
+                    float b = sails.Brace;
+                    bool moving = st.hasBrace && Mathf.Abs(Mathf.DeltaAngle(st.brace, b)) / dt > 3f;
+                    if (moving && !st.braceMoving && now > st.nextBrace)
+                    {
+                        Play("yard_brace", aloft, 0.8f);
+                        st.nextBrace = now + 6f;
+                    }
+                    st.braceMoving = moving;
+                    st.brace = b;
+                    st.hasBrace = true;
+                }
+
+                if (t == player)
+                {
+                    // the wheel put over
+                    if (Mathf.Abs(helm.Rudder - st.rudder) / dt > 0.3f && now > st.nextHelm)
+                    {
+                        Play("helm_turn", at, 0.6f);
+                        st.nextHelm = now + 1.5f;
+                    }
+                    st.rudder = helm.Rudder;
+
+                    // another kind of shot chosen (keys 1-3 or the HUD); a side loaded again: the gun captain calls it
+                    var guns = helm.Cannons;
+                    if (guns != null)
+                    {
+                        int ready = (guns.IsReady(Broadside.Port) ? 1 : 0) | (guns.IsReady(Broadside.Starboard) ? 2 : 0);
+                        if (st.ready >= 0 && (ready & ~st.ready) != 0) Play("captain_ready", at + t.transform.up * 3f);
+                        st.ready = ready;
+                        if (st.ammo >= 0 && guns.SelectedAmmoIndex != st.ammo) Play2D("ui_click");
+                        st.ammo = guns.SelectedAmmoIndex;
+                    }
+                }
+            }
+        }
+
+        void Outcome()
+        {
+            int o = battle != null ? battle.Outcome : 0;
+            if (o != lastOutcome && o > 0) Play2D("crew_cheer");
+            lastOutcome = o;
+        }
+    }
+}

@@ -25,8 +25,8 @@ Shader "SailingGame/GunSmoke"
         _GlowTime ("Fire Glow Lasts (part of life)", Range(0.01, 0.3)) = 0.07
         _UnderGlow ("Lit From Below By Fire (vertex R)", Range(0, 10)) = 0
         _UnderGlowTime ("Lit From Below Lasts (part of life)", Range(0.01, 0.5)) = 0.12
-        _ErodeStart ("Dissolve Starts At Age", Range(0, 1)) = 0.15
-        _ErodeMax ("Dissolve Amount At The End", Range(0, 1)) = 0.9
+        _ErodeStart ("Thinning Starts At Age", Range(0, 1)) = 0.04
+        _ErodeMax ("Thinning Strength", Range(0, 1)) = 1
     }
 
     SubShader
@@ -126,12 +126,17 @@ Shader "SailingGame/GunSmoke"
                 half left = mirrored ? a.r : b.r;
                 half top = a.g, bottom = b.g, back = a.b, front = b.b;
 
-                // Dissolving: the thin parts go first (edges fray, holes open, wisps), the thick core lasts longest
+                // Thinning: the whole puff grows more and more see-through as it spreads (it keeps its size and
+                // outline: nothing is eaten away from the edges, so it never shrinks to a core)
                 float age = i.extra.z;
-                float erode = saturate((age - _ErodeStart) / max(1.0 - _ErodeStart, 1e-3));
-                erode = erode * erode * (3.0 - 2.0 * erode) * _ErodeMax;
-                float density = saturate(a.a * _Opacity);
-                density = saturate((density - erode) / max(1.0 - erode, 0.08)) * (1.0 - erode * 0.35);
+                // Fastest at first and easing off: no long dense spell, no sudden end — a long faint tail
+                float thin = saturate((age - _ErodeStart) / max(1.0 - _ErodeStart, 1e-3));
+                thin = lerp(1.0, pow(1.0 - thin, 1.6), _ErodeMax);
+                // The late frames of the flipbook reach the edges of their tile: fade out round the middle of the
+                // frame, so the sprite's square (and the next frame bleeding in at its border) never shows
+                float2 local = frac(i.uv.xy * _Grid) - 0.5;
+                float tileEdge = 1.0 - smoothstep(0.36, 0.49, length(local));
+                float density = saturate(a.a * _Opacity) * thin * tileEdge;
                 float alpha = density * i.color.a;
                 float2 screenUV = GetNormalizedScreenSpaceUV(i.positionCS);
                 float sceneEye = LinearEyeDepth(SampleSceneDepth(screenUV), _ZBufferParams);
