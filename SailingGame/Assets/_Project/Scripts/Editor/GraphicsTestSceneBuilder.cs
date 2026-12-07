@@ -337,6 +337,9 @@ namespace SailingGame.EditorTools
                 var aimMat = new Material(Shader.Find("SailingGame/AimOverlay"));
                 AssetDatabase.CreateAsset(aimMat, AimOverlayMaterialPath);
                 ship.AddComponent<ShipAiming>().overlayMaterial = aimMat;
+                // The enemy picked by holding the right button (camera focus, range fans) and what the pick shows
+                ship.AddComponent<TargetSelector>();
+                ship.AddComponent<SailingGame.UI.TargetingHud>();
                 var splashes = ship.AddComponent<ShipSplashes>();
                 var sprayShader = Shader.Find("SailingGame/Spray");
                 AssetDatabase.DeleteAsset("Assets/_Project/Materials/Spray.mat"); // old single material

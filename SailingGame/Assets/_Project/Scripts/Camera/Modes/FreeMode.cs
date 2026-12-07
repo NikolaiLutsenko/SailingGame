@@ -17,13 +17,19 @@ namespace SailingGame.CameraControl
         [Header("Start")]
         [Tooltip("Degrees round from astern; + = camera on the port (left) quarter")]
         public float startYaw = 35f;
+        [Tooltip("Camera height angle above level at start, degrees")]
         public float startPitch = 14f;
+        [Tooltip("Distance from your ship at start, m")]
         public float startDistance = 70f;
 
         [Header("Limits")]
+        [Tooltip("Lowest the camera goes, degrees above level")]
         [Range(-10f, 89f)] public float minPitch = 2f;
+        [Tooltip("Highest the camera goes, degrees above level")]
         [Range(-10f, 89f)] public float maxPitch = 80f;
+        [Tooltip("Nearest the wheel brings the camera, m")]
         public float minDistance = 15f;
+        [Tooltip("Farthest the wheel takes the camera, m")]
         public float maxDistance = 600f;
 
         [Header("Input")]

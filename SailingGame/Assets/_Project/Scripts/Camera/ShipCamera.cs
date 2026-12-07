@@ -1,7 +1,6 @@
 using SailingGame.Combat;
 using SailingGame.Core;
 using SailingGame.Ocean;
-using SailingGame.UI;
 using UnityEngine;
 
 namespace SailingGame.CameraControl
@@ -15,11 +14,13 @@ namespace SailingGame.CameraControl
     ///   wheel: distance; Shift + wheel: where the ship sits across the screen. Keeps its angle relative to the
     ///   ship's heading, following her turns a little late.
     /// Focus (right button held 1.5 s on an enemy — again to switch or drop): behind and above your ship, looking
-    ///   at the enemy; the same controls, the wheel-button look swings back onto her when let go.
-    /// Aim (right click; click again to go back — to focus if an enemy is picked): on your deck at the rail, looking
-    ///   out over the side the camera faced, narrow view; wheel button: look within the side, push on past its edge
-    ///   to flip sides; the wheel does nothing. A pick taken here keeps the camera on deck.
-    /// Shakes a little with your own broadsides and harder when your ship is hit; never goes under the waves.
+    ///   at the enemy; wheel: distance; Shift + wheel: swings round your ship — she to one edge, the enemy to the
+    ///   other (the shift is shared with the free view); the wheel-button look swings back onto her when let go.
+    /// Aim (right click; click again to go back — to focus if an enemy is picked): on your deck by the middle mast,
+    ///   looking out over the side the camera faced, narrow view; wheel button: look within the side (it stays),
+    ///   pushed on past its edge it turns over the deck to the other side; the wheel does nothing. A pick taken
+    ///   here keeps the camera on deck.
+    /// Shakes with your own broadsides and when your ship is hit (harder on deck); never goes under the waves.
     /// </summary>
     [RequireComponent(typeof(Camera))]
     public class ShipCamera : MonoBehaviour
@@ -46,6 +47,8 @@ namespace SailingGame.CameraControl
         public CameraMode Mode { get; private set; } = CameraMode.Free;
         /// <summary>The wheel button is held: the mouse looks round (aiming should hold still meanwhile).</summary>
         public bool IsLooking => input.Looking;
+
+        static readonly string[] ModeNames = System.Enum.GetNames(typeof(CameraMode));
 
         readonly CameraContext ctx = new CameraContext();
         Camera cam;
@@ -89,11 +92,10 @@ namespace SailingGame.CameraControl
                 if (cannons != null) cannons.Fired += OnFired;
             }
             if (target == null) return;
-            // The picked enemy and its HUD live on the ship (aiming reads the pick too); scenes built before them
-            // get them here
+            // The picked enemy lives on the ship (the scene builder puts it there with its HUD; aiming reads it too);
+            // without it the camera can't pick, so a ship lacking it gets a bare one
             if (!target.TryGetComponent(out selector)) selector = target.gameObject.AddComponent<TargetSelector>();
-            if (!target.TryGetComponent(out TargetingHud _)) target.gameObject.AddComponent<TargetingHud>();
-            Mode = CameraMode.Free;
+            SetMode(CameraMode.Free);
             blendT = 1f;
             free.Reset(ctx);
         }
@@ -152,7 +154,14 @@ namespace SailingGame.CameraControl
             if (mode == CameraMode.Focus) focus.Enter(ctx);
             else if (mode == CameraMode.Aim) aim.Enter(ctx, lastPose.rotation * Vector3.forward);
             else free.Resume(ctx);
+            SetMode(mode);
+        }
+
+        /// <summary>The mode, also for the performance log (which shows how long each one held).</summary>
+        void SetMode(CameraMode mode)
+        {
             Mode = mode;
+            PerfTimer.SetState("camera", ModeNames[(int)mode]);
         }
 
         CameraPose Blend(CameraPose pose, float dt)

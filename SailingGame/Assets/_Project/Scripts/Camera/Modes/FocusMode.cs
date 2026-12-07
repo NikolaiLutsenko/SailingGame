@@ -17,13 +17,19 @@ namespace SailingGame.CameraControl
         public Vector3 pivotOffset = new Vector3(0f, 6f, 0f);
 
         [Header("Start")]
+        [Tooltip("Camera height angle above level at start, degrees")]
         public float startPitch = 20f;
+        [Tooltip("Distance from your ship at start, m")]
         public float startDistance = 70f;
 
         [Header("Limits")]
+        [Tooltip("Lowest the camera goes, degrees above level (the fit to keep the enemy in frame may not go lower either)")]
         [Range(0f, 89f)] public float minPitch = 5f;
+        [Tooltip("Highest the camera goes, degrees above level")]
         [Range(0f, 89f)] public float maxPitch = 80f;
+        [Tooltip("Nearest the wheel brings the camera, m")]
         public float minDistance = 20f;
+        [Tooltip("Farthest the wheel takes the camera, m")]
         public float maxDistance = 600f;
         [Tooltip("At a full side step your ship's centre stands this far off the screen's centre, part of the " +
                  "half-width (1 = on the edge, half of her out of the frame): her sails no longer hide the enemy")]

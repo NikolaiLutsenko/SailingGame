@@ -21,7 +21,7 @@ namespace SailingGame.CameraControl
 
         [Header("Place")]
         [Tooltip("Eye height above the deck, m")]
-        public float eyeHeight = 2.5f;
+        public float eyeHeight = 2f;
         [Tooltip("The camera is moved on this far towards the bow from where the shrouds put it, m")]
         public float towardBow = 1f;
         [Tooltip("Field of view, degrees (narrower than the free view's)")]
