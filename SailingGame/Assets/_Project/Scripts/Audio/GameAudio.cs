@@ -736,7 +736,7 @@ namespace SailingGame.Audio
         void Outcome()
         {
             int o = battle != null ? battle.Outcome : 0;
-            if (o != lastOutcome && o > 0) Play2D("crew_cheer");
+            if (o != lastOutcome && o == 1) Play2D("crew_cheer");   // a victory (not when she gets away)
             lastOutcome = o;
         }
     }

@@ -65,6 +65,13 @@ namespace SailingGame.AI
         [Range(0f, 1f)] public float shyChance = 0.6f;
         [Tooltip("Chance (per battle) that he fights on with few men instead of running (running does not bring men back)")]
         [Range(0f, 1f)] public float fightsOnChance = 0.4f;
+        [Tooltip("Chance (per battle) that he steers toward the positions that paid in every battle on the project (distance, " +
+                 "her angle, where she is off his bow, his point of sailing, who has the wind) and away from those that cost")]
+        [Range(0f, 1f)] public float readsPositionsChance = 0.7f;
+        [Tooltip("How strongly a learned position pulls the heading (the goal and the wanted heading weigh ~1)")]
+        public float positionWeight = 0.25f;
+        [Tooltip("Seconds ahead the position of a heading is judged at")]
+        public float positionLookAhead = 10f;
         [Tooltip("Chance (per battle) that he fights at the distance the players' broadsides did best from (from every " +
                  "battle on the project, BotKnowledge), blended with his own reckoning")]
         [Range(0f, 1f)] public float copyPlayersChance = 0.6f;
@@ -127,7 +134,7 @@ namespace SailingGame.AI
 
         // Character of this battle and the rolls of the moment
         float minFightSail = 0.85f;
-        bool fightsOn, copiesPlayers;
+        bool fightsOn, copiesPlayers, readsPositions;
         float deferUntil = -1f, deferRollAt = -1f;     // repairs put off until then; next roll
         float closeUntil = -1f, windowRolledAt = -1f;  // closing in for grape until then; her reload window rolled for
         float shyUntil = -1f, shyRolledAt = -1f;
@@ -195,17 +202,48 @@ namespace SailingGame.AI
         }
 
         /// <summary>A new battle, a new captain: which habits he has this time (each a chance).</summary>
+        /// <summary>The captain's thoughts, in Ukrainian, for the battle log window (the English log stays for the records).</summary>
+        public static event System.Action<ShipAI, string> Thought;
+
+        void Think(string ua)
+        {
+            if (log) Thought?.Invoke(this, ua);
+        }
+
+        public static string Ua(AmmoKind k) => k switch { AmmoKind.Round => "ядра", AmmoKind.Chain => "книпелі", _ => "картеч" };
+        public static string Ua(Broadside s) => s == Broadside.Port ? "лівий борт" : s == Broadside.Starboard ? "правий борт" : "?";
+        public static string Ua(Mode m) => m switch
+        {
+            Mode.Idle => "чекає",
+            Mode.Approach => "зближення",
+            Mode.Broadside => "бій бортом",
+            Mode.Rake => "поздовжній залп",
+            Mode.Evade => "ухиляється",
+            Mode.Retreat => "відступ",
+            _ => "здався",
+        };
+        static string Pct(float share) => $"{share * 100f:F0}%";
+
         void RollCharacter()
         {
             minFightSail = Random.value < keepsWayChance ? 0.85f : 0.6f;
             fightsOn = Random.value < Learned("AI: fight on", "AI: run with few men", fightsOnChance);
             copiesPlayers = Random.value < copyPlayersChance;
+            readsPositions = Random.value < readsPositionsChance;
             deferUntil = deferRollAt = closeUntil = windowRolledAt = shyUntil = shyRolledAt = ammoRollAt = -1f;
             loggedFightOn = false;
             if (log) Debug.Log($"[AI] {name}: character this battle — sail in a fight ≥ {minFightSail * 100f:F0}% (chance {keepsWayChance:P0}), " +
                                $"{(fightsOn ? "fights on with few men" : "runs when too few men")} (chance {fightsOnChance:P0}); each time: " +
                                $"puts off repairs in her reach {patienceChance:P0}, closes in when she is empty {boldChance:P0}, " +
-                               $"turns away from her loaded side {shyChance:P0}, shot choice temperature {ammoTemperature:F2}");
+                               $"turns away from her loaded side {shyChance:P0}, shot choice temperature {ammoTemperature:F2}; " +
+                               $"{(readsPositions ? "steers by the positions that paid" : "ignores what positions paid")} (chance {readsPositionsChance:P0}), " +
+                               $"{(copiesPlayers ? "fights at the players' best range" : "keeps his own range")} (chance {copyPlayersChance:P0})");
+            Think($"характер цього бою — у бою тримає ≥ {minFightSail * 100f:F0}% вітрил; " +
+                  $"{(fightsOn ? "б'ється далі, навіть коли мало людей" : "тікає, коли мало людей")} (шанс {Pct(fightsOnChance)}); щоразу: " +
+                  $"відкладає ремонт під її гарматами {Pct(patienceChance)}, зближується, коли її борт порожній {Pct(boldChance)}, " +
+                  $"відвертає від її зарядженого борту {Pct(shyChance)}; " +
+                  $"{(readsPositions ? "обирає позиції, що окупались у минулих боях" : "не зважає на минулі позиції")}, " +
+                  $"{(copiesPlayers ? "б'ється з дистанції, найкращої для гравців" : "тримає свою дистанцію")}");
         }
 
         /// <summary>
@@ -279,6 +317,7 @@ namespace SailingGame.AI
 
         void Update()
         {
+            lastUpdateTime = Time.time;
             var wind = WindSystem.Instance;
             if (passive || wind == null)
             {
@@ -291,7 +330,7 @@ namespace SailingGame.AI
             {
                 if (mode != Mode.Struck)
                 {
-                    SetMode(Mode.Struck, "foundering");
+                    SetMode(Mode.Struck, "foundering", "тоне");
                     LogSummary("foundering");
                     team.Struck = true;
                     if (crewOrders != null) crewOrders.ResetDuty();
@@ -309,7 +348,7 @@ namespace SailingGame.AI
                     return;
                 }
                 team.Struck = false;
-                SetMode(Mode.Idle, "repaired");
+                SetMode(Mode.Idle, "repaired", "відремонтувався");
             }
             if (Time.time >= nextThink)
             {
@@ -339,7 +378,7 @@ namespace SailingGame.AI
             PickTarget();
             if (target == null)
             {
-                SetMode(Mode.Idle, "no enemy");
+                SetMode(Mode.Idle, "no enemy", "ворога немає");
                 return;
             }
 
@@ -377,6 +416,7 @@ namespace SailingGame.AI
                 if (log && mode != Mode.Retreat && !loggedFightOn)
                 {
                     Debug.Log($"[AI] {name}: decision — few men ({crew * 100f:F0}%), but fights on (his character)");
+                    Think($"рішення — людей мало ({crew * 100f:F0}%), але б'ється далі (такий характер)");
                     BattleRecorder.Move(team, "AI: fight on");
                 }
                 loggedFightOn = true;
@@ -399,7 +439,9 @@ namespace SailingGame.AI
             Consider(Mode.Retreat, uRetreat);
             SetMode(best, $"{target.name} {dist:F0} m; weighed approach {uApproach:F2}, broadside {uBroadside:F2}, " +
                           $"rake {uRake:F2}, evade {uEvade:F2}, retreat {uRetreat:F2}; crew {crew * 100f:F0}%, flooding {flood * 100f:F0}%, " +
-                          $"rig {power * 100f:F0}%, she sees us {rel:F0}° off her bow, our speed edge {speedEdge:F2}");
+                          $"rig {power * 100f:F0}%, she sees us {rel:F0}° off her bow, our speed edge {speedEdge:F2}",
+                    $"{target.name} {dist:F0} м; зважив: зближення {uApproach:F2}, бортом {uBroadside:F2}, поздовжній {uRake:F2}, " +
+                    $"ухилитись {uEvade:F2}, відступ {uRetreat:F2}; людей {crew * 100f:F0}%, води {flood * 100f:F0}%, рангоут {power * 100f:F0}%");
             ChooseAmmo(dist, to);
             ChooseDuty(flood, inFight);
         }
@@ -423,10 +465,13 @@ namespace SailingGame.AI
                     fireDelay = urgent ? 0f : inFight ? Random.Range(5f, 9f) : Random.Range(1f, 3f);
                     if (log) Debug.Log($"[AI] {name}: decision — fire aboard ({fire.Count} fires, size {fire.TotalSize:F1}, hull {damage?.HullHealth * 100f:F0}%): " +
                                        $"{(urgent ? "urgent, all hands at once" : inFight ? $"in the fight, guns first, all hands in {fireDelay:F1} s" : $"all hands in {fireDelay:F1} s")}");
+                    Think($"рішення — пожежа на борту ({fire.Count} вогнищ, корпус {damage?.HullHealth * 100f:F0}%): " +
+                          $"{(urgent ? "терміново, всі гасити" : inFight ? $"бій, спершу гармати, всі гасити через {fireDelay:F0} с" : $"всі гасити через {fireDelay:F0} с")}");
                 }
                 if (Time.time - fireNoticed >= fireDelay && crewOrders.StartJob(CrewDuty.Fire))
                 {
                     if (log) Debug.Log($"[AI] {name}: decision — ALL HANDS TO THE FIRE (waited {Time.time - fireNoticed:F1} s)");
+                    Think("рішення — ВСІ ГАСИТИ ПОЖЕЖУ");
                     fireNoticed = -1f;
                     return;
                 }
@@ -437,9 +482,12 @@ namespace SailingGame.AI
             // More holes than the carpenters can handle: the water only gains, so all hands once it starts to tell
             bool overwhelmed = damage != null && damage.NeedsAllHands && flood > 0.08f;
             bool repair = (leaking && (overwhelmed || flood > 0.5f || (flood > 0.2f && mode == Mode.Retreat))) || (masts && mode == Mode.Retreat);
-            string why = "";
+            string why = "", whyUa = "";
             if (repair)
             {
+                whyUa = "ремонт: " + (leaking ? $"{damage.UnderwaterHoles} пробоїн під водою, " : "") + $"води {flood * 100f:F0}%" +
+                        (overwhelmed ? ", теслярі не встигають" : "") + (masts ? $", щогли впали {damage.FallenMasts} / пошкоджені" : "") +
+                        (mode == Mode.Retreat ? ", відступ" : "");
                 why = "repairs: ";
                 if (leaking) why += $"{damage.UnderwaterHoles} holes under water, ";
                 why += $"flooding {flood * 100f:F0}%";
@@ -449,6 +497,9 @@ namespace SailingGame.AI
             }
             else if (leaking || masts)
             {
+                whyUa = "ремонт поки ні: " + (leaking ? $"{damage.UnderwaterHoles} пробоїн, води {flood * 100f:F0}% (всі на ремонт з 50%, у відступі з 20%" +
+                        (damage.NeedsAllHands ? ", або з 8%, коли теслярі не встигають" : "") + ")" : "") +
+                        (masts ? (leaking ? "; " : "") + "щогли лагодить лише у відступі" : "");
                 why = "no repairs yet: ";
                 if (leaking)
                 {
@@ -460,7 +511,11 @@ namespace SailingGame.AI
             }
             // Logged when the situation changes (not every time a number in it moves)
             string key = repair ? "repair" : $"{(leaking ? "holes" : "")}{(masts ? "masts" : "")}{(overwhelmed ? "+" : "")}";
-            if (log && why.Length > 0 && key != loggedDutyWhy) Debug.Log($"[AI] {name}: decision — {why}");
+            if (log && why.Length > 0 && key != loggedDutyWhy)
+            {
+                Debug.Log($"[AI] {name}: decision — {why}");
+                Think($"рішення — {whyUa}");
+            }
             loggedDutyWhy = why.Length > 0 ? key : "";
             // In her reach and nothing urgent: a patient captain puts it off (the guns would load three times slower)
             if (repair && flood < 0.5f && !(overwhelmed && flood > 0.3f) && target != null && InHerReach())
@@ -474,11 +529,15 @@ namespace SailingGame.AI
                     BattleRecorder.Move(team, wait ? "AI: put off repairs" : "AI: repair under fire");
                     if (log) Debug.Log($"[AI] {name}: decision — {(wait ? "puts off the repairs for now" : "repairs anyway")}: in her reach, " +
                                        $"flooding {flood * 100f:F0}% (chance to wait {pWait:P0})");
+                    Think($"рішення — {(wait ? "поки відкладає ремонт" : "ремонтується все одно")}: під її гарматами, води {flood * 100f:F0}% (шанс чекати {Pct(pWait)})");
                 }
                 if (Time.time < deferUntil) return;
             }
             if (repair && crewOrders.StartJob(CrewDuty.Leaks) && log)
+            {
                 Debug.Log($"[AI] {name}: decision — ALL HANDS TO REPAIRS (~{crewOrders.EstimateTime(CrewDuty.Leaks):F0} s)");
+                Think($"рішення — ВСІ НА РЕМОНТ (~{crewOrders.EstimateTime(CrewDuty.Leaks):F0} с)");
+            }
         }
 
         float fireNoticed = -1f, fireDelay;
@@ -506,6 +565,8 @@ namespace SailingGame.AI
                 BattleRecorder.Move(team, go ? "AI: close in" : "AI: keep the range");
                 if (log) Debug.Log($"[AI] {name}: decision — her {facing} side is empty for {Mathf.Min(herWait, 99f):F0} s, ours loaded: " +
                                    $"{(go ? "closes in for grape" : "keeps the range")} (chance {pBold:P0})");
+                Think($"рішення — її борт до нас порожній уже {Mathf.Min(herWait, 99f):F0} с, наш заряджений: " +
+                      $"{(go ? "зближується на картеч" : "тримає дистанцію")} (шанс {Pct(pBold)})");
             }
             float shy = Learned("AI: turn away", "AI: hold on", shyChance) * difficulty.evades;
             if (herWait <= 0.5f && ourWait > 3f && dist < range[(int)AmmoKind.Round] && Time.time > shyRolledAt && shy > 0f)
@@ -516,15 +577,18 @@ namespace SailingGame.AI
                 BattleRecorder.Move(team, go ? "AI: turn away" : "AI: hold on");
                 if (log) Debug.Log($"[AI] {name}: decision — her {facing} side is loaded, ours empty for {ourWait:F0} s: " +
                                    $"{(go ? "turns bow or stern to her" : "holds on")} (chance {shy:P0})");
+                Think($"рішення — її борт до нас заряджений, наш порожній ще {ourWait:F0} с: " +
+                      $"{(go ? "повертається до неї носом чи кормою" : "тримається")} (шанс {Pct(shy)})");
             }
             if (herWait < 1f) closeUntil = Mathf.Min(closeUntil, Time.time);   // she is loaded again: back to the range
             if (ourWait < 0.5f) shyUntil = Mathf.Min(shyUntil, Time.time);       // we are loaded again
         }
 
-        void SetMode(Mode m, string why)
+        void SetMode(Mode m, string why, string ua = null)
         {
             if (m == mode) return;
             if (log) Debug.Log($"[AI] {name}: {mode} → {m} ({why})");
+            Think($"{Ua(mode)} → {Ua(m)}" + (ua != null ? $" ({ua})" : ""));
             mode = m;
         }
 
@@ -535,6 +599,7 @@ namespace SailingGame.AI
             helm.HelmOrder = 0f;
             helm.SailOrder = 0f;
             Debug.Log($"[AI] {name}: STRIKES HER COLOURS (crew {crew * 100f:F0}%, flooding {flood * 100f:F0}%, rig {power * 100f:F0}%)");
+            Think($"СПУСКАЄ ПРАПОР (людей {crew * 100f:F0}%, води {flood * 100f:F0}%, рангоут {power * 100f:F0}%)");
             LogSummary("struck");
         }
 
@@ -553,7 +618,11 @@ namespace SailingGame.AI
                 float score = d + 220f * hunters - (t == target ? 120f : 0f);
                 if (score < bestScore) { bestScore = score; best = t; }
             }
-            if (best != target && log && best != null) Debug.Log($"[AI] {name}: target → {best.name}");
+            if (best != target && log && best != null)
+            {
+                Debug.Log($"[AI] {name}: target → {best.name}");
+                Think($"ціль → {best.name}");
+            }
             target = best;
         }
 
@@ -600,7 +669,11 @@ namespace SailingGame.AI
             }
             if (want == ammo)
             {
-                if (pendingAmmo != want && log) Debug.Log($"[AI] {name}: decision — changed its mind, stays with {ammo} (wanted {pendingAmmo}, {dist:F0} m)");
+                if (pendingAmmo != want && log)
+                {
+                    Debug.Log($"[AI] {name}: decision — changed its mind, stays with {ammo} (wanted {pendingAmmo}, {dist:F0} m)");
+                    Think($"рішення — передумав, лишає {Ua(ammo)} (хотів {Ua(pendingAmmo)}, {dist:F0} м)");
+                }
                 pendingAmmo = want;
                 return;
             }
@@ -608,12 +681,15 @@ namespace SailingGame.AI
             {
                 if (log) Debug.Log($"[AI] {name}: decision — would load {want} instead of {ammo} ({dist:F0} m, her rig " +
                                    $"{target.Damage?.SailPower * 100f:F0}%, crew {target.Damage?.Crew}, flooding {target.Damage?.Flooding * 100f:F0}%); holds 3 s first");
+                Think($"рішення — зарядив би {Ua(want)} замість {Ua(ammo)} ({dist:F0} м; у неї рангоут {target.Damage?.SailPower * 100f:F0}%, " +
+                      $"людей {target.Damage?.Crew}, води {target.Damage?.Flooding * 100f:F0}%); 3 с думає");
                 pendingAmmo = want;
                 pendingSince = Time.time;
             }
             bool bothReloading = cannons != null && !cannons.IsReady(Broadside.Port) && !cannons.IsReady(Broadside.Starboard);
             if (!bothReloading && Time.time - pendingSince < 3f) return;
             if (log) Debug.Log($"[AI] {name}: load {want} ({dist:F0} m)");
+            Think($"заряджає {Ua(want)} ({dist:F0} м)");
             ammo = want;
             helm.SelectAmmo(want);
         }
@@ -659,6 +735,8 @@ namespace SailingGame.AI
             if (log)
                 Debug.Log($"[AI] {name}: shot worth at {dist:F0} m (share of her defeat per broadside): Round {v[0] * 100f:F1}% (p {p[0] / sum:P0}), " +
                           $"Chain {v[1] * 100f:F1}% (p {p[1] / sum:P0}), Grape {v[2] * 100f:F1}% (p {p[2] / sum:P0}) → draws {(AmmoKind)pick}");
+            Think($"цінність снарядів на {dist:F0} м (частка її поразки за залп): ядра {v[0] * 100f:F1}% (шанс {Pct(p[0] / sum)}), " +
+                  $"книпелі {v[1] * 100f:F1}% ({Pct(p[1] / sum)}), картеч {v[2] * 100f:F1}% ({Pct(p[2] / sum)}) → обрав {Ua((AmmoKind)pick)}");
             return (AmmoKind)pick;
         }
 
@@ -699,6 +777,14 @@ namespace SailingGame.AI
                 if (value > best) { best = value; range = (i + 0.5f) * BotKnowledge.Bin; count = c; }
             }
             return best >= 0f;
+        }
+
+        string PlayersRangeUa()
+        {
+            var sb = new System.Text.StringBuilder();
+            for (int k = 0; k < 3; k++)
+                if (PlayersBestRange(k, out float r, out float n)) sb.Append($"{Ua((AmmoKind)k)} {r:F0} м ({n:F0} залпів) ");
+            return sb.Length > 0 ? sb.ToString() : "ще невідома";
         }
 
         string PlayersRangeText()
@@ -807,6 +893,8 @@ namespace SailingGame.AI
                 }
             if (log) Debug.Log($"[AI] {name}: knowledge — {kd.battles} battles, {kd.volleys} broadsides; its own " +
                                $"({difficulty?.name}): expected {exp:F0} hits, got {got:F0}; player's favourite range {PlayersRangeText()}");
+            Think($"знання — {kd.battles} боїв, {kd.volleys} залпів; свої ({difficulty?.name}): очікував {exp:F0} влучань, було {got:F0}; " +
+                  $"улюблена дистанція гравців: {PlayersRangeUa()}");
         }
         class PendingVolley { public float dist, expected; public int got, kind; }
         readonly Dictionary<int, PendingVolley> pendingVolleys = new Dictionary<int, PendingVolley>();
@@ -855,6 +943,8 @@ namespace SailingGame.AI
             calGot[v.kind * CalBins + i] += v.got;
             if (log) Debug.Log($"[AI] {name}: accuracy at {v.dist:F0} m ({(AmmoKind)v.kind}) — expected {v.expected:F0} hits, got {v.got}; " +
                                $"{i * CalBin:F0}-{(i + 1) * CalBin:F0} m: real/expected {before:F2} → {CalRatio(v.kind, i):F2}");
+            Think($"влучність на {v.dist:F0} м ({Ua((AmmoKind)v.kind)}) — очікував {v.expected:F0} влучань, було {v.got}; " +
+                  $"на {i * CalBin:F0}–{(i + 1) * CalBin:F0} м реальна/очікувана {before:F2} → {CalRatio(v.kind, i):F2}");
             // The ranges it fights at follow what it really hits
             if (target != null) RateRanges();
         }
@@ -1123,6 +1213,8 @@ namespace SailingGame.AI
                     string why = noShot[fireTurnSide].Length > 0 ? noShot[fireTurnSide] : "side not loaded yet";
                     Debug.Log($"[AI] {name}: volley {(Broadside)fireTurnSide} — gave up (heading off {off:F0}°, " +
                               $"turning {rb.angularVelocity.y * Mathf.Rad2Deg:F1}°/s of {helm.TurnRateNow:F1}, speed {helm.Speed:F1} m/s; last check: {why})");
+                    Think($"залп з {Ua((Broadside)fireTurnSide)} — не вийшов (курс ще на {off:F0}° убік, " +
+                          $"повертає {rb.angularVelocity.y * Mathf.Rad2Deg:F1}°/с з {helm.TurnRateNow:F1}, хід {helm.Speed:F1} м/с)");
                 }
                 fireTurnBlocked[fireTurnSide] = Time.time + 5f;
                 fireTurnSide = -1;
@@ -1184,7 +1276,10 @@ namespace SailingGame.AI
             if (bestSide < 0)
             {
                 if (log && hadSide >= 0)
+                {
                     Debug.Log($"[AI] {name}: volley plan dropped — Port: {planWhy[0]}; Starboard: {planWhy[1]}");
+                    Think("план залпу скасовано — жоден борт зараз не має доброго пострілу");
+                }
                 fireTurnSide = -1;
                 return false;
             }
@@ -1198,10 +1293,16 @@ namespace SailingGame.AI
                     Debug.Log($"[AI] {name}: volley {(Broadside)bestSide} planned{(hadSide >= 0 && hadSide != bestSide ? $" (instead of {(Broadside)hadSide})" : "")}: " +
                               $"loaded in {bestReady:F1} s, turn {bestTurn:F0}° takes ~{bestTurnTime:F1} s, then {bestDist:F0} m, chance {bestChance * 100f:F0}%; " +
                               $"other side: {planWhy[1 - bestSide]}");
+                if (!mustTurn)
+                    Think($"планує залп з {Ua((Broadside)bestSide)}{(hadSide >= 0 && hadSide != bestSide ? $" (замість {Ua((Broadside)hadSide)})" : "")}: " +
+                          $"заряджений через {bestReady:F0} с, поворот на {bestTurn:F0}° займе ~{bestTurnTime:F0} с, потім {bestDist:F0} м, шанс {bestChance * 100f:F0}%");
                 if (log && mustTurn && bestTurn > cannons.traverseLimit)
                     Debug.Log($"[AI] {name}: volley {(Broadside)bestSide} — turning {bestTurn:F0}° now: ~{bestTurnTime:F1} s at " +
                               $"{helm.TurnRateNow:F1}°/s, loaded in {bestReady:F1} s; then {bestDist:F0} m, chance {bestChance * 100f:F0}% " +
                               $"({cannons.LoadedAmmo((Broadside)bestSide).kind})");
+                if (mustTurn && bestTurn > cannons.traverseLimit)
+                    Think($"залп з {Ua((Broadside)bestSide)} — повертає на {bestTurn:F0}° зараз: ~{bestTurnTime:F0} с, " +
+                          $"заряджений через {bestReady:F0} с; потім {bestDist:F0} м, шанс {bestChance * 100f:F0}% ({Ua(cannons.LoadedAmmo((Broadside)bestSide).kind)})");
             }
             heading = bestH;
             return true;
@@ -1238,7 +1339,8 @@ namespace SailingGame.AI
             if (gDir.sqrMagnitude > 1e-4f) gDir.Normalize();
             float signNow = wind.SignedTrueWindAngle(bow);
 
-            float best = float.NegativeInfinity, bestH = cur;
+            float best = float.NegativeInfinity, bestH = cur, bestPos = 0f, bestN = 0f;
+            int bestCell = -1;
             for (int k = 0; k < 72; k++)
             {
                 float h = k * 5f;
@@ -1258,9 +1360,56 @@ namespace SailingGame.AI
                 score -= 0.12f * Mathf.Abs(Mathf.DeltaAngle(cur, h)) / 180f;
                 if (hasHeading) score += 0.03f * Mathf.Cos(Mathf.DeltaAngle(desiredHeading, h) * Mathf.Deg2Rad);
                 score -= 3f * CollisionRisk(dir, Mathf.Max(vNow, 0.5f * (vNow + v)));
-                if (score > best) { best = score; bestH = h; }
+                float pv = PositionWorth(dir, v, out int pc, out float pn);
+                score += pv;
+                if (score > best) { best = score; bestH = h; bestPos = pv; bestCell = pc; bestN = pn; }
             }
+            LogPosition(wind, bestH, bestCell, bestPos, bestN);
             return bestH;
+        }
+
+        /// <summary>
+        /// What the position this heading brings us to in positionLookAhead seconds has been worth in every battle on the
+        /// project (BotKnowledge: the 20 s exchange of damage from it, any ship's): a pull toward positions that paid and
+        /// away from those that cost, positionWeight at most, by how often it was seen (full from 30). Only for a captain
+        /// who reads positions this battle, only while fighting (not running away, not on a volley plan).
+        /// </summary>
+        float PositionWorth(Vector3 dir, float speed, out int cell, out float n)
+        {
+            cell = -1; n = 0f;
+            var kd = BotKnowledge.Current;
+            var wind = WindSystem.Instance;
+            if (!readsPositions || kd == null || kd.posN == null || kd.posN.Length < BotKnowledge.PositionCells || target == null || wind == null) return 0f;
+            if (mode == Mode.Retreat || mode == Mode.Struck || mode == Mode.Idle) return 0f;
+            Vector3 me = transform.position + dir * speed * positionLookAhead;
+            Vector3 her = target.transform.position + Flat(target.Velocity) * positionLookAhead;
+            Vector3 herBow = target.Helm != null ? target.Helm.Bow : target.transform.forward;
+            cell = BotKnowledge.PositionCell(me, dir, her, herBow, wind.DirectionVector);
+            float mean = kd.Position(cell, out n);
+            if (n < 5f) return 0f;
+            return positionWeight * Mathf.Clamp(mean / 0.05f, -1f, 1f) * Mathf.Min(n / 30f, 1f);
+        }
+
+        float positionLoggedAt = -99f;
+        int positionLoggedCell = -1;
+
+        /// <summary>Now and then: where we stand (and what that has been worth), and where the chosen heading takes us.</summary>
+        void LogPosition(WindSystem wind, float heading, int cell, float pull, float n)
+        {
+            if (!log || !readsPositions || target == null || cell < 0 || Time.time - positionLoggedAt < 10f || cell == positionLoggedCell) return;
+            var kd = BotKnowledge.Current;
+            if (kd == null) return;
+            positionLoggedAt = Time.time;
+            positionLoggedCell = cell;
+            Vector3 herBow = target.Helm != null ? target.Helm.Bow : target.transform.forward;
+            int now = BotKnowledge.PositionCell(transform.position, helm.Bow, target.transform.position, herBow, wind.DirectionVector);
+            float vNow = kd.Position(now, out float nNow);
+            float vThen = kd.Position(cell, out _);
+            Debug.Log($"[AI] {name}: position — now {BotKnowledge.CellName(now)} (worth {vNow * 100f:+0.0;-0.0}% over 20 s, seen {nNow:F0}x); " +
+                      $"heading {heading:F0}° leads in {positionLookAhead:F0} s to {BotKnowledge.CellName(cell)} " +
+                      $"({vThen * 100f:+0.0;-0.0}%, seen {n:F0}x, pull {pull:+0.00;-0.00})");
+            Think($"позиція — зараз {BotKnowledge.CellNameUa(now)} (у минулих боях {vNow * 100f:+0.0;-0.0}% за 20 с, бачив {nNow:F0} р.); " +
+                  $"курс {heading:F0}° за {positionLookAhead:F0} с веде до: {BotKnowledge.CellNameUa(cell)} ({vThen * 100f:+0.0;-0.0}%, бачив {n:F0} р.)");
         }
 
         /// <summary>0..~1.3: how soon and how close this heading brings us to another ship (straight-line look-ahead).</summary>
@@ -1315,6 +1464,8 @@ namespace SailingGame.AI
                 {
                     if (log) Debug.Log($"[AI] {name}: decision — {side}: draws the {a.kind} (can't reach her at " +
                                        $"{Flat(target.transform.position - transform.position).magnitude:F0} m or she is nearly done), loads {ammo}");
+                    Think($"рішення — {Ua(side)}: витягає {Ua(a.kind)} (не дістає на {Flat(target.transform.position - transform.position).magnitude:F0} м " +
+                          $"або їй майже кінець), заряджає {Ua(ammo)}");
                     noShot[s] = "redrawing";
                     continue;
                 }
@@ -1499,14 +1650,19 @@ namespace SailingGame.AI
         }
 
         /// <summary>The battle's gunnery in one line: volleys, how often, from how far, with what chance.</summary>
+        float lastUpdateTime;
+
         void LogSummary(string why)
         {
             if (summaryLogged || !log || target == null && volleys == 0) return;
             summaryLogged = true;
-            float span = Time.time - battleStart;
+            float span = Mathf.Max(Time.time, lastUpdateTime) - battleStart;   // Time.time may read 0 as Play stops
             Debug.Log($"[AI] {name}: gunnery summary ({why}): {volleys} volleys in {span:F0} s (Port {volleysBySide[0]}, " +
                       $"Starboard {volleysBySide[1]}), every {(volleys > 1 ? sumInterval / (volleys - 1) : 0f):F1} s, " +
                       $"average {sumDist / Mathf.Max(volleys, 1):F0} m, average chance {sumChance / Mathf.Max(volleys, 1) * 100f:F0}%");
+            Think($"підсумок стрільби: {volleys} залпів за {span:F0} с (лівий {volleysBySide[0]}, правий {volleysBySide[1]}), " +
+                  $"кожні {(volleys > 1 ? sumInterval / (volleys - 1) : 0f):F0} с, в середньому {sumDist / Mathf.Max(volleys, 1):F0} м, " +
+                  $"шанс {sumChance / Mathf.Max(volleys, 1) * 100f:F0}%");
         }
 
         /// <summary>

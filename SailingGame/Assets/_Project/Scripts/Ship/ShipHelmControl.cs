@@ -17,6 +17,27 @@ namespace SailingGame.Ship
         [Tooltip("Maximum push, m/s^2")]
         public float maxAcceleration = 0.9f;
 
+        [Header("Damage to the rig")]
+        [Tooltip("With every mast gone, she gains speed this many times slower (fewer sails, less push); in between by the rig's health")]
+        [Range(0f, 1f)] public float accelerationWithNoRig = 0.25f;
+        [Tooltip("With every mast gone she turns this many times slower: a ship turns with her sails too (headsails and " +
+                 "mizzen help the rudder); in between by the rig's health")]
+        [Range(0f, 1f)] public float turnWithNoRig = 0.45f;
+        [Tooltip("Sails shot to rags (all of them): top speed x this; in between by how much canvas still holds the wind")]
+        [Range(0f, 1f)] public float speedWithRaggedSails = 0.7f;
+        [Tooltip("Sails shot to rags: turn rate x this")]
+        [Range(0f, 1f)] public float turnWithRaggedSails = 0.75f;
+        [Tooltip("Sails shot to rags: acceleration x this")]
+        [Range(0f, 1f)] public float accelerationWithRaggedSails = 0.6f;
+
+        /// <summary>0..1: how much of her canvas still holds the wind (shot holes; the sails of fallen masts count in the rig).</summary>
+        float Canvas => sails != null ? sails.CanvasHealth : 1f;
+        float Rig => damage != null ? damage.RigHealth : 1f;
+        /// <summary>Turn rate x: fewer masts and torn sails, slower turns.</summary>
+        public float DamageTurnFactor => Mathf.Lerp(turnWithNoRig, 1f, Rig) * Mathf.Lerp(turnWithRaggedSails, 1f, Canvas);
+        /// <summary>Acceleration x: fewer masts and torn sails, slower to gain way.</summary>
+        public float DamageAccelerationFactor => Mathf.Lerp(accelerationWithNoRig, 1f, Rig) * Mathf.Lerp(accelerationWithRaggedSails, 1f, Canvas);
+
         [Header("Rudder")]
         [Tooltip("Turning radius with full rudder, m (~1.5 hull lengths). Replaced at start by turnRadiusInLengths if that is > 0")]
         public float turnRadius = 60f;
@@ -118,7 +139,7 @@ namespace SailingGame.Ship
                 float steerSpeed = Mathf.Max(Mathf.Abs(Speed), minSteerSpeed);
                 Vector2 sailTurn = Vector2.Lerp(noSailTurn, fullSailTurn, SailSet);
                 float rate = Mathf.Min(steerSpeed / Mathf.Max(turnRadius * sailTurn.x, 1f), maxTurnRate * sailTurn.y * Mathf.Deg2Rad) *
-                             (crew != null ? crew.TurnFactor : 1f);
+                             (crew != null ? crew.TurnFactor : 1f) * DamageTurnFactor;
                 return rate * Mathf.Rad2Deg;
             }
         }
@@ -157,6 +178,7 @@ namespace SailingGame.Ship
             Vector3 bow = Bow;
             float speed = Vector3.Dot(rb.linearVelocity, bow);
             targetSpeed = wind != null ? polar.TargetSpeed(wind.TrueWindAngle(bow), wind.Speed) * SailSet * (damage != null ? damage.SailPower : 1f) *
+                          Mathf.Lerp(speedWithRaggedSails, 1f, Canvas) *
                           (crew != null ? crew.SpeedFactor : 1f) : 0f;
 
             // --- Keel: kills sideways drift, so after a turn the ship goes where the bow points
@@ -171,7 +193,7 @@ namespace SailingGame.Ship
             float steerSpeed = Mathf.Max(Mathf.Abs(speed), minSteerSpeed);
             Vector2 sailTurn = Vector2.Lerp(noSailTurn, fullSailTurn, SailSet);
             float turnRate = Mathf.Min(steerSpeed / Mathf.Max(turnRadius * sailTurn.x, 1f), maxTurnRate * sailTurn.y * Mathf.Deg2Rad) *
-                             (crew != null ? crew.TurnFactor : 1f);
+                             (crew != null ? crew.TurnFactor : 1f) * DamageTurnFactor;
             // Only a ship clearly going astern steers reversed (stopped head to wind it still answers the helm, slowly)
             float desiredYawRate = rudder * turnRate * (speed < -0.5f ? -1f : 1f);
             float yawRate = rb.angularVelocity.y;
@@ -183,7 +205,8 @@ namespace SailingGame.Ship
             // Thrust = water drag at the target speed (so the ship can actually reach it)
             // + a limited extra push toward the target (a heavy ship gains speed slowly)
             float hold = targetSpeed * rb.linearDamping;
-            float extra = Mathf.Clamp((targetSpeed - speed) * 0.5f, -maxAcceleration, maxAcceleration);
+            float gain = maxAcceleration * DamageAccelerationFactor;   // slowing down is the water's work: not less with a wrecked rig
+            float extra = Mathf.Clamp((targetSpeed - speed) * 0.5f, -maxAcceleration, gain);
             float accel = Mathf.Max(0f, hold + extra);
             rb.AddForce(bow * accel, ForceMode.Acceleration);
         }

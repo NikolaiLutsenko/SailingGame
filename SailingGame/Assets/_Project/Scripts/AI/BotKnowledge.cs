@@ -23,7 +23,7 @@ namespace SailingGame.AI
     public static class BotKnowledge
     {
         /// <summary>Raise by one whenever damage, ammo, accuracy or other balance numbers change (MECHANICS.md).</summary>
-        public const int MechanicsVersion = 1;
+        public const int MechanicsVersion = 2;
 
         public const float Bin = 50f;
         public const int Bins = 14;
@@ -40,8 +40,95 @@ namespace SailingGame.AI
             public int ammo;
             public float dist, aspect, speed, foeSpeed, foeSideReload, loadedFor;
             public float expected = -1f;   // the AI's model (its own broadsides only)
-            public int hits, aimedHits, deck, crew, guns, masts;
+            public int hits, aimedHits, deck, crew, guns, masts;   // guns: dismounted on her (what it did)
+            public int gunsFired;
+            public float reload;                  // s this broadside's guns need to load again (its shot, its crew)
+            public float foeCrewMax, foeHullMax;  // her full crew and hull (to weigh what it did)
             public float hp;
+
+            // The picture at the moment of firing (from the record's "fire" event)
+            public float t, x, z, heading, foeX, foeZ, foeHeading;   // positions, m; headings, degrees from north
+            public float windFrom, wind, twa, heel, sail, helm, turnRate; // wind: from (deg), speed at the ship; twa = its angle off our bow
+            public float bearing, closing, bearingRate, elevation, sinceOurLast;
+            public float foeSail, foeHelm, foeHull, foeCrew, foeRig, hull, crewLeft, flood;
+            // Where we aimed: the aim point on her (along her course + = toward her bow, across, height over the waterline)
+            // and the lead mistake (aim point minus where she'd really be after the flight, at her speed then)
+            public float aimRange, aimAlong, aimAcross, aimHeight, leadErrAlong, leadErrAcross, flightEst;
+            // Where the balls fell: first touch of the water of each ball, relative to her at that moment, along our line
+            // of fire (+ = over her, - = short) and across it (+ = to the right as we look), mean and spread, m
+            public int splashes;
+            public float missLong, missSide, spreadLong, spreadSide, flight;
+            // ... and where they went in (after skipping on), and the whole strip of splashes from the first touch to the last
+            public int wentIn;
+            // Where on her the balls struck (her hull by height and length, rig, deck; "where" = every spot with its count)
+            public int hullHits, belowWater, waterline, gunDeck1, gunDeck2, gunDeck3, upperWorks, bow, waist, stern, rudder,
+                       sparHits, sailHits, raked, exits;
+            public string where;
+            public float endLong, endSide, stripNear, stripFar, stripLeft, stripRight;
+        }
+
+        // ------------------------------------------------------------------ reading a flat JSON line (the records)
+
+        /// <summary>A value of a flat JSON line ("key":value or "key":"value"): the text, without quotes; null if absent.</summary>
+        public static string JsonStr(string line, string key)
+        {
+            string k = "\"" + key + "\":";
+            int i = line.IndexOf(k, StringComparison.Ordinal);
+            if (i < 0) return null;
+            i += k.Length;
+            if (i < line.Length && line[i] == '"')
+            {
+                int j = line.IndexOf('"', i + 1);
+                return j < 0 ? null : line.Substring(i + 1, j - i - 1);
+            }
+            int end = i;
+            while (end < line.Length && line[end] != ',' && line[end] != '}') end++;
+            return line.Substring(i, end - i);
+        }
+
+        public static float JsonNum(string line, string key, float fallback = 0f)
+        {
+            string v = JsonStr(line, key);
+            return v != null && float.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float f)
+                ? f : fallback;
+        }
+
+        /// <summary>Fills a broadside row's picture from its "fire" line (and the battle's wind direction).</summary>
+        public static void FillFromFire(VolleyRow v, string fire, float windFrom)
+        {
+            v.t = JsonNum(fire, "t"); v.x = JsonNum(fire, "x"); v.z = JsonNum(fire, "z"); v.heading = JsonNum(fire, "heading");
+            v.foeHeading = JsonNum(fire, "foeHeading");
+            v.windFrom = windFrom; v.wind = JsonNum(fire, "wind"); v.twa = JsonNum(fire, "twa"); v.heel = JsonNum(fire, "heel");
+            v.sail = JsonNum(fire, "sail"); v.helm = JsonNum(fire, "helm"); v.turnRate = JsonNum(fire, "turnRate");
+            v.bearing = JsonNum(fire, "bearing"); v.closing = JsonNum(fire, "closing"); v.bearingRate = JsonNum(fire, "bearingRate");
+            v.elevation = JsonNum(fire, "elevation"); v.sinceOurLast = JsonNum(fire, "sinceOurLast", -1f);
+            v.foeSail = JsonNum(fire, "foeSail"); v.foeHelm = JsonNum(fire, "foeHelm"); v.foeHull = JsonNum(fire, "foeHull");
+            v.foeCrew = JsonNum(fire, "foeCrew"); v.foeRig = JsonNum(fire, "foeRig");
+            v.hull = JsonNum(fire, "hull"); v.crewLeft = JsonNum(fire, "crew"); v.flood = JsonNum(fire, "flood");
+            v.aimRange = JsonNum(fire, "aimRange"); v.aimAlong = JsonNum(fire, "aimAlong"); v.aimAcross = JsonNum(fire, "aimAcross");
+            v.aimHeight = JsonNum(fire, "aimHeight"); v.leadErrAlong = JsonNum(fire, "leadErrAlong"); v.leadErrAcross = JsonNum(fire, "leadErrAcross");
+            v.flightEst = JsonNum(fire, "flightEst");
+            // Her position from ours, the distance and her bearing off our bow
+            float brg = (v.heading + v.bearing) * Mathf.Deg2Rad, d = JsonNum(fire, "dist");
+            v.foeX = v.x + Mathf.Sin(brg) * d;
+            v.foeZ = v.z + Mathf.Cos(brg) * d;
+        }
+
+        /// <summary>Fills the "where the balls fell" numbers from its "result" line.</summary>
+        public static void FillFromResult(VolleyRow v, string result)
+        {
+            v.splashes = (int)JsonNum(result, "splashes"); v.missLong = JsonNum(result, "missLong"); v.missSide = JsonNum(result, "missSide");
+            v.spreadLong = JsonNum(result, "spreadLong"); v.spreadSide = JsonNum(result, "spreadSide"); v.flight = JsonNum(result, "flight");
+            v.hullHits = (int)JsonNum(result, "hullHits"); v.belowWater = (int)JsonNum(result, "belowWater");
+            v.waterline = (int)JsonNum(result, "waterline"); v.gunDeck1 = (int)JsonNum(result, "gunDeck1");
+            v.gunDeck2 = (int)JsonNum(result, "gunDeck2"); v.gunDeck3 = (int)JsonNum(result, "gunDeck3");
+            v.upperWorks = (int)JsonNum(result, "upperWorks"); v.bow = (int)JsonNum(result, "bow"); v.waist = (int)JsonNum(result, "waist");
+            v.stern = (int)JsonNum(result, "stern"); v.rudder = (int)JsonNum(result, "rudder"); v.sparHits = (int)JsonNum(result, "sparHits");
+            v.sailHits = (int)JsonNum(result, "sailHits"); v.raked = (int)JsonNum(result, "raked"); v.exits = (int)JsonNum(result, "exits");
+            v.where = JsonStr(result, "where");
+            v.wentIn = (int)JsonNum(result, "wentIn"); v.endLong = JsonNum(result, "endLong"); v.endSide = JsonNum(result, "endSide");
+            v.stripNear = JsonNum(result, "stripNear"); v.stripFar = JsonNum(result, "stripFar");
+            v.stripLeft = JsonNum(result, "stripLeft"); v.stripRight = JsonNum(result, "stripRight");
         }
 
         /// <summary>
@@ -61,9 +148,11 @@ namespace SailingGame.AI
         {
             public int version;
             public string id, mode, difficulty, outcome;
-            public float windSpeed, duration;
+            public float windSpeed, windFrom, duration;
+            public int converter;   // made from a full record by this version of the converter (0: written by the game)
             public List<VolleyRow> volleys = new List<VolleyRow>();
             public List<MoveRow> moves = new List<MoveRow>();
+            public List<PosRow> positions = new List<PosRow>();
         }
 
         /// <summary>One move, everyone's (player or AI) and every battle's: how often, how it went on average, how many went well / badly.</summary>
@@ -74,6 +163,71 @@ namespace SailingGame.AI
             public bool player;
             public float count, sum, sumSq, good, bad;
             public float Mean => count > 0f ? sum / count : 0f;
+        }
+
+        /// <summary>A position (cell) held by a ship, scored like a move: n times seen, sum of the 20 s exchanges, good / bad.</summary>
+        [Serializable]
+        public class PosRow
+        {
+            public int cell;
+            public float n, sum, good, bad;
+        }
+
+        // ------------------------------------------------------------------ positions
+        // Where two ships stand to each other, in a few words (1050 cells):
+        // distance (100 m steps to 600+) · her angle to us (bow on .. broadside .. stern on) · where she is off our bow
+        // (ahead .. abeam .. astern) · our point of sailing (close-hauled, reaching, running) · who has the wind (us / her).
+
+        public const int DistCells = 7, AngleCells = 5, WindCells = 3;
+        public const int PositionCells = DistCells * AngleCells * AngleCells * WindCells * 2;
+        public const float PositionInterval = 2f;
+
+        static int AngleCell(float deg) => deg < 30f ? 0 : deg < 70f ? 1 : deg < 110f ? 2 : deg < 150f ? 3 : 4;
+
+        /// <summary>The cell of a position: our place and bow, hers, and where the wind blows to (all flat, world).</summary>
+        public static int PositionCell(Vector3 me, Vector3 myBow, Vector3 her, Vector3 herBow, Vector3 windTo)
+        {
+            Vector3 toHer = her - me; toHer.y = 0f;
+            float d = toHer.magnitude;
+            int dist = Mathf.Clamp(Mathf.FloorToInt(d / 100f), 0, DistCells - 1);
+            Vector3 dir = d > 0.1f ? toHer / d : myBow;
+            int aspect = AngleCell(Vector3.Angle(herBow, -dir));   // 0 her bow toward us .. 4 her stern
+            int bearing = AngleCell(Vector3.Angle(myBow, dir));    // 0 she is ahead .. 4 astern
+            float twa = Vector3.Angle(myBow, -windTo);             // 0 head to wind .. 180 dead before it
+            int wind = twa < 60f ? 0 : twa < 120f ? 1 : 2;
+            int gauge = Vector3.Dot(-dir, -windTo) > 0f ? 1 : 0;   // 1: we are upwind of her (we have the wind)
+            return (((dist * AngleCells + aspect) * AngleCells + bearing) * WindCells + wind) * 2 + gauge;
+        }
+
+        static readonly string[] AspectName = { "her bow on", "her bow quarter", "her broadside", "her stern quarter", "her stern on" };
+        static readonly string[] BearingName = { "ahead", "fore quarter", "abeam", "aft quarter", "astern" };
+        static readonly string[] WindName = { "close-hauled", "reaching", "running" };
+
+        static readonly string[] AspectUa = { "вона носом до нас", "вона скулою до нас", "вона бортом до нас", "вона раковиною до нас", "вона кормою до нас" };
+        static readonly string[] BearingUa = { "попереду", "з носа збоку", "на траверзі", "з корми збоку", "за кормою" };
+        static readonly string[] WindUa = { "ми в бейдевінд", "ми в галфвінд", "ми у фордевінд" };
+
+        /// <summary>The cell of a position, in Ukrainian (the battle log window).</summary>
+        public static string CellNameUa(int cell)
+        {
+            int gauge = cell % 2; cell /= 2;
+            int wind = cell % WindCells; cell /= WindCells;
+            int bearing = cell % AngleCells; cell /= AngleCells;
+            int aspect = cell % AngleCells; cell /= AngleCells;
+            int dist = cell;
+            string d = dist >= DistCells - 1 ? $"{(DistCells - 1) * 100}+ м" : $"{dist * 100}–{dist * 100 + 100} м";
+            return $"{d}, вона {BearingUa[bearing]}, {AspectUa[aspect]}, {WindUa[wind]}, {(gauge == 1 ? "вітер у нас" : "вітер у неї")}";
+        }
+
+        public static string CellName(int cell)
+        {
+            int gauge = cell % 2; cell /= 2;
+            int wind = cell % WindCells; cell /= WindCells;
+            int bearing = cell % AngleCells; cell /= AngleCells;
+            int aspect = cell % AngleCells; cell /= AngleCells;
+            int dist = cell;
+            string d = dist >= DistCells - 1 ? $"{(DistCells - 1) * 100}+ m" : $"{dist * 100}-{dist * 100 + 100} m";
+            return $"{d}, she is {BearingName[bearing]}, {AspectName[aspect]}, we are {WindName[wind]}, {(gauge == 1 ? "we have the wind" : "she has the wind")}";
         }
 
         public const float MoveWindow = 20f;
@@ -89,6 +243,15 @@ namespace SailingGame.AI
             public float[] hitSum = new float[Kinds * Bins * 4];                  // hits, crew, hp, guns
             public float[] playerSum = new float[Kinds * Bins * Aspects * 4];     // count, hits, crew, hp
             public List<MoveStat> moves = new List<MoveStat>();
+            public float[] posN = new float[PositionCells], posSum = new float[PositionCells];
+            public float[] posGood = new float[PositionCells], posBad = new float[PositionCells];
+
+            /// <summary>What holding this position has been worth (mean 20 s exchange) and how often it was seen.</summary>
+            public float Position(int cell, out float n)
+            {
+                n = posN != null && cell >= 0 && cell < posN.Length ? posN[cell] : 0f;
+                return n > 0f ? posSum[cell] / n : 0f;
+            }
 
             public MoveStat Move(string move, bool player)
             {
@@ -150,6 +313,15 @@ namespace SailingGame.AI
                 if (b == null || b.volleys == null) continue;
                 float w = b.version == MechanicsVersion ? 1f : 0.25f;
                 d.battles++;
+                if (b.positions != null)
+                    foreach (var p in b.positions)
+                    {
+                        if (p == null || p.cell < 0 || p.cell >= PositionCells) continue;
+                        d.posN[p.cell] += p.n * w;
+                        d.posSum[p.cell] += p.sum * w;
+                        d.posGood[p.cell] += p.good * w;
+                        d.posBad[p.cell] += p.bad * w;
+                    }
                 if (b.moves != null)
                     foreach (var m in b.moves)
                     {

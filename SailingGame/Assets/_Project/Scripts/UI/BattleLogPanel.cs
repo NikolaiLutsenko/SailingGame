@@ -38,6 +38,7 @@ namespace SailingGame.UI
             public int guns;
             public bool landed;
             public int hits, crew, gunsLost, masts, hull, below, sails, spars, deck;
+            public readonly Dictionary<string, int> where = new Dictionary<string, int>();
             public float hp;
         }
 
@@ -84,7 +85,7 @@ namespace SailingGame.UI
             CannonballSystem.VolleyLanded += OnLanded;
             BattleManager.Began += OnBegan;
             BattleRecorder.MoveScored += OnMove;
-            Application.logMessageReceived += OnLog;
+            ShipAI.Thought += OnThought;
             battleStart = Time.time;
         }
 
@@ -95,7 +96,7 @@ namespace SailingGame.UI
             CannonballSystem.VolleyLanded -= OnLanded;
             BattleManager.Began -= OnBegan;
             BattleRecorder.MoveScored -= OnMove;
-            Application.logMessageReceived -= OnLog;
+            ShipAI.Thought -= OnThought;
             panel = default;
         }
 
@@ -153,14 +154,15 @@ namespace SailingGame.UI
             v.hp += hp;
             v.gunsLost += guns;
             v.masts += masts;
+            var loc = HitLocation.Of(h, ship);
+            string key = loc.Key(HitLocation.GunDecks(ship.GetComponent<ShipCannons>()).Length, HitLocation.MastCount(ship));
+            v.where[key] = v.where.TryGetValue(key, out int n) ? n + 1 : 1;
             switch (h.part)
             {
                 case HitPart.Hull:
                     v.hull++;
                     // Below the waterline, from a shot that holes her (round, chain; not grape): water comes in
-                    var hull = ship.GetComponent<ShipHull>();
-                    if (hull != null && (h.ammo == null || h.ammo.holeScale > 0f) &&
-                        ship.transform.InverseTransformPoint(h.point).y < hull.waterlineY) v.below++;
+                    if (loc.level == HitLocation.Level.BelowWater && (h.ammo == null || h.ammo.holeScale > 0f)) v.below++;
                     break;
                 case HitPart.Sail: v.sails++; break;
                 case HitPart.Deck: v.deck++; break;
@@ -187,36 +189,47 @@ namespace SailingGame.UI
 
         void OnMove(ShipTeam ship, bool player, string move, float dist, float score, string verdict)
         {
-            string who = player ? "You" : ship != null ? ship.name : "?";
+            string who = player ? "Ти" : ship != null ? ship.name : "?";
             Color c = verdict == "good" ? Good : verdict == "bad" ? Bad : Dim;
+            string v = verdict == "good" ? "ВДАЛО" : verdict == "bad" ? "НЕВДАЛО" : "нейтрально";
             Add(new Entry
             {
                 t = Time.time - battleStart, color = c,
-                text = $"{who}: {move} ({dist:F0} m) → {score * 100f:+0.0;-0.0}% {verdict.ToUpperInvariant()}",
+                text = $"{who}: {MoveUa(move)} ({dist:F0} м) → {score * 100f:+0.0;-0.0}% {v}",
             });
         }
 
-        void OnLog(string message, string stack, LogType type)
-        {
-            if (!message.StartsWith("[AI] ")) return;
-            int colon = message.IndexOf(": ", 5, System.StringComparison.Ordinal);
-            if (colon < 0) return;
-            string who = message.Substring(5, colon - 5), what = message.Substring(colon + 2);
-            // Its mind, not its steering: character, knowledge, decisions (not every heading or sail), accuracy, shot worth
-            bool mind = what.StartsWith("character") || what.StartsWith("knowledge") || what.StartsWith("accuracy") ||
-                        what.StartsWith("shot worth") || what.StartsWith("load ") || what.StartsWith("target") ||
-                        what.StartsWith("volley") || what.StartsWith("gunnery summary") || IsModeChange(what) ||
-                        (what.StartsWith("decision") && !what.StartsWith("decision — heading") && !what.StartsWith("decision — sail"));
-            if (!mind) return;
-            Add(new Entry { t = Time.time - battleStart, color = Mind, text = $"{who}: {what}" });
-        }
+        /// <summary>The captain's mind, in Ukrainian: character, knowledge, decisions, accuracy, shot worth, plans, position.</summary>
+        void OnThought(ShipAI who, string what) =>
+            Add(new Entry { t = Time.time - battleStart, color = Mind, text = $"{(who != null ? who.name : "?")}: {what}" });
 
-        /// <summary>"Approach → Broadside (…)": the AI changed what it is doing.</summary>
-        static bool IsModeChange(string what)
+        /// <summary>A move from the journal, in Ukrainian.</summary>
+        static string MoveUa(string move)
         {
-            int sp = what.IndexOf(' ');
-            if (sp <= 0 || !what.Substring(sp).StartsWith(" → ")) return false;
-            return System.Enum.TryParse<ShipAI.Mode>(what.Substring(0, sp), out _);
+            switch (move)
+            {
+                case "sail in": return "прибрати вітрила";
+                case "full sail": return "всі вітрила";
+                case "hard over": return "кермо до краю";
+                case "repairs": return "всі на ремонт";
+                case "fight the fire": return "гасити пожежу";
+                case "AI: fight on": return "бот: битися далі";
+                case "AI: run with few men": return "бот: тікати, коли мало людей";
+                case "AI: close in": return "бот: зближуватись";
+                case "AI: keep the range": return "бот: тримати дистанцію";
+                case "AI: turn away": return "бот: відвернути";
+                case "AI: hold on": return "бот: триматись";
+                case "AI: put off repairs": return "бот: відкласти ремонт";
+                case "AI: repair under fire": return "бот: ремонт під вогнем";
+            }
+            string Ammo(string a) => a == "Round" ? "ядра" : a == "Chain" ? "книпелі" : a == "Grape" ? "картеч" : a;
+            if (move.StartsWith("load ")) return "зарядити " + Ammo(move.Substring(5));
+            if (move.StartsWith("volley "))
+            {
+                var parts = move.Split(' ');
+                return parts.Length >= 3 ? $"залп: {Ammo(parts[1])} {parts[2]}" : move;
+            }
+            return move;
         }
 
         // ------------------------------------------------------------------ drawing
@@ -273,7 +286,11 @@ namespace SailingGame.UI
 
         float RowHeight(Entry e, float lh, float width)
         {
-            if (e.volley != null) return full ? lh * 1.85f : lh;
+            if (e.volley != null)
+            {
+                if (!full) return lh;
+                return lh * 0.95f + wrap.CalcHeight(new GUIContent(Detail(e.volley)), width - lh * 1.6f - 4f) + 4f;
+            }
             if (!full) return 0f;
             return Mathf.Max(lh, wrap.CalcHeight(new GUIContent(e.text), width - lh * 1.6f) + 3f);
         }
@@ -309,25 +326,24 @@ namespace SailingGame.UI
             }
             if (!full) return;
 
-            // Second line: distance, where the balls went, what the AI expected
+            // Below: distance, where on her the balls struck, what the AI expected
             float x2 = lh * 1.6f + 4f, y2 = y + lh * 0.9f;
+            string detail = Detail(v);
+            GUI.color = A(Dim, a);
+            GUI.Label(new Rect(x2, y2, width - x2, wrap.CalcHeight(new GUIContent(detail), width - x2) + 2f), detail, wrap);
+        }
+
+        string Detail(Volley v)
+        {
             var sb = new System.Text.StringBuilder();
             if (v.dist > 0f) sb.Append($"{v.dist:F0} m");
             if (v.landed)
             {
                 sb.Append($" · {v.hits} hits");
-                if (v.hits > 0)
-                {
-                    sb.Append($": hull {v.hull}");
-                    if (v.below > 0) sb.Append($" ({v.below} below water)");
-                    if (v.sails > 0) sb.Append($", sails {v.sails}");
-                    if (v.spars > 0) sb.Append($", spars {v.spars}");
-                    if (v.deck > 0) sb.Append($", deck {v.deck}");
-                }
+                if (v.hits > 0) sb.Append(": ").Append(BattleRecorder.WhereText(v.where));
             }
             if (v.expected >= 0f) sb.Append($" · AI expected {v.expected:F1}");
-            GUI.color = A(Dim, a);
-            GUI.Label(new Rect(x2, y2, width - x2, lh * 0.9f), sb.ToString(), small);
+            return sb.ToString();
         }
 
         static Color A(Color c, float a) => new Color(c.r, c.g, c.b, c.a * a);

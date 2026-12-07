@@ -98,3 +98,4 @@ __pycache__/
 
 # ===== Temp working docs (kept between sessions, not versioned) =====
 .temp_*
+/SailingGame/BattleData/report.html

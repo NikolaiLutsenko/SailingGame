@@ -256,6 +256,65 @@ namespace SailingGame.Ship
             wear[sail] = Mathf.Clamp01(amount);
         }
 
+        /// <summary>
+        /// The sailmakers at work (repairs): every shot hole closes by <paramref name="metres"/> of its radius (gone when
+        /// closed) and each sail's battering from shot holes eases by <paramref name="wearShare"/> (0..1). Both the look and
+        /// the wind it holds come back.
+        /// </summary>
+        public void Mend(float metres, float wearShare)
+        {
+            if (holes == null) return;
+            for (int i = 0; i < sails.Length; i++)
+            {
+                hitWear[i] = Mathf.Max(0f, hitWear[i] - wearShare);
+                int n = Mathf.Min(holeCount[i], MaxHolesPerSail);
+                if (n == 0) continue;
+                var list = holes[i];
+                int kept = 0;
+                for (int k = 0; k < n; k++)
+                {
+                    var h = list[k];
+                    h.z -= metres * Mathf.Max(1f, h.w * 0.5f);   // a long rip takes longer to sew
+                    if (h.z > 0.04f) list[kept++] = h;
+                }
+                for (int k = kept; k < MaxHolesPerSail; k++) list[k] = Vector4.zero;
+                holeCount[i] = kept;
+                holeNext[i] = kept % MaxHolesPerSail;
+            }
+        }
+
+        /// <summary>
+        /// How much of the canvas still holds the wind, 0..1: each sail still aloft (not on a fallen mast — that counts in
+        /// the rig) weighed by its area, less its battering from shot holes (a sail shot to rags holds 30%).
+        /// </summary>
+        public float CanvasHealth
+        {
+            get
+            {
+                if (hitWear == null || sailArea == null) return 1f;
+                float total = 0f, held = 0f;
+                for (int i = 0; i < sails.Length && i < sailArea.Length; i++)
+                {
+                    if (IsFrozen(i)) continue;
+                    total += sailArea[i];
+                    held += sailArea[i] * (1f - 0.7f * Mathf.Clamp01(hitWear[i]));
+                }
+                return total > 0f ? held / total : 1f;
+            }
+        }
+
+        /// <summary>Shot holes still open in the sails (all sails).</summary>
+        public int OpenHoles
+        {
+            get
+            {
+                if (holeCount == null) return 0;
+                int n = 0;
+                foreach (int c in holeCount) n += Mathf.Min(c, MaxHolesPerSail);
+                return n;
+            }
+        }
+
         /// <summary>Every sail whole again.</summary>
         public void ClearDamage()
         {

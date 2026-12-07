@@ -120,6 +120,17 @@ namespace SailingGame.Combat
         [Range(0.1f, 1f)] public float crewToManAllGuns = 0.75f;
 
         readonly float[] readyAt = new float[2];
+        // When each side's reload began (its last gun fired, or the charge was drawn)
+        readonly float[] reloadStart = new float[2];
+        [Tooltip("For this long after a broadside the crews have not rammed the new charge home yet: choosing another shot " +
+                 "changes what goes in without starting the reload again (the reload takes that shot's time from its start), s")]
+        public float freeSwitchWindow = 3f;
+
+        /// <summary>The selected shot can still go into this reloading side without starting again.</summary>
+        public bool CanSwitchFree(Broadside side) =>
+            side != Broadside.Other && Time.time < readyAt[(int)side] && Time.time - reloadStart[(int)side] <= freeSwitchWindow;
+
+        float ReloadSeconds(AmmoType a) => reloadTime * (a != null ? a.reloadMultiplier : 1f) * Mathf.Max(ReloadScale, 0.1f);
         readonly float[] sideElevation = { float.NaN, float.NaN };
         readonly Vector3[] sideAim = { new Vector3(float.NaN, 0f, 0f), new Vector3(float.NaN, 0f, 0f) };
         readonly Transform[] sideAimTarget = new Transform[2];
@@ -177,15 +188,19 @@ namespace SailingGame.Combat
         public AmmoType SelectedAmmo => Ammo(selectedAmmo);
 
         /// <summary>
-        /// Choose the shot to load. A side that is loaded keeps what is in its guns and loads the new kind after its next
-        /// broadside; a side that is reloading loads the new kind right away.
+        /// Choose the shot to load. A side within freeSwitchWindow of its broadside takes the new kind into this reload (its
+        /// time becomes the new shot's, counted from the reload's start); any other side keeps what is in (or going into)
+        /// its guns and loads the new kind after its next broadside — or now, from scratch, with <see cref="Redraw"/>.
         /// </summary>
         public void SelectAmmo(int index)
         {
             selectedAmmo = Mathf.Clamp(index, 0, ammoTypes.Length - 1);
-            // A side being reloaded takes the new kind at once (set here, not when somebody asks: the AI never asks a reloading side)
             for (int s = 0; s < 2; s++)
-                if (Time.time < readyAt[s]) loadedAmmo[s] = selectedAmmo;
+            {
+                if (!CanSwitchFree((Broadside)s) || loadedAmmo[s] == selectedAmmo) continue;
+                loadedAmmo[s] = selectedAmmo;
+                readyAt[s] = reloadStart[s] + ReloadSeconds(SelectedAmmo);
+            }
         }
 
         /// <summary>What a side's guns hold (while reloading: what they are being loaded with).</summary>
@@ -358,6 +373,22 @@ namespace SailingGame.Combat
         }
 
         /// <summary>Barrel elevation of a side, degrees.</summary>
+        /// <summary>The elevation the guns of a side are laid at for its aim (each gun lays itself as it fires), mean, degrees.</summary>
+        public float LaidElevation(Broadside side)
+        {
+            if (side == Broadside.Other || !TryGetAimPoint(side, out Vector3 aim)) return GetElevation(side);
+            float sum = 0f;
+            int n = 0;
+            for (int i = 0; i < cannons.Length; i++)
+            {
+                if (cannons[i].side != side || cannons[i].pivot == null || destroyed[i]) continue;
+                LayFor(cannons[i], LoadedAmmo(side), aim, out float e, out _);
+                sum += e;
+                n++;
+            }
+            return n > 0 ? sum / n : GetElevation(side);
+        }
+
         public float GetElevation(Broadside side) =>
             side == Broadside.Other || float.IsNaN(sideElevation[(int)side]) ? elevation : sideElevation[(int)side];
 
@@ -626,7 +657,8 @@ namespace SailingGame.Combat
             if (side == Broadside.Other || loadedAmmo[(int)side] == selectedAmmo) return false;
             int was = loadedAmmo[(int)side];
             loadedAmmo[(int)side] = selectedAmmo;
-            readyAt[(int)side] = Time.time + reloadTime * SelectedAmmo.reloadMultiplier * Mathf.Max(ReloadScale, 0.1f);
+            reloadStart[(int)side] = Time.time;
+            readyAt[(int)side] = Time.time + ReloadSeconds(SelectedAmmo);
             Debug.Log($"[Cannons] {name}: {side} — draws the {Ammo(was).kind}, loads {SelectedAmmo.kind} ({ReloadRemaining(side):F0} s)");
             return true;
         }
@@ -662,7 +694,8 @@ namespace SailingGame.Combat
                 last = Mathf.Max(last, delay);
                 t += Mathf.Max(0.02f, rippleInterval + Random.Range(-rippleJitter, rippleJitter));
             }
-            readyAt[(int)side] = now + last + reloadTime * SelectedAmmo.reloadMultiplier * Mathf.Max(ReloadScale, 0.1f);
+            reloadStart[(int)side] = now + last;
+            readyAt[(int)side] = now + last + ReloadSeconds(SelectedAmmo);
             loadedAmmo[(int)side] = selectedAmmo;   // the reload takes the selected kind
             if (logHeel && body != null)
             {

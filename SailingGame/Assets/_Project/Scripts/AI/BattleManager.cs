@@ -1,3 +1,4 @@
+using SailingGame.Combat;
 using SailingGame.Ship;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -38,7 +39,21 @@ namespace SailingGame.AI
         [Tooltip("Mean wind speed of a battle, m/s (~4 light breeze .. ~11 fresh)")]
         public Vector2 windSpeedRange = new Vector2(4f, 11f);
 
+        [Header("Getting away")]
+        [Tooltip("A side gets away when it keeps more than this from every ship of the other side, m ...")]
+        public float escapeDistance = 700f;
+        [Tooltip("... for this long, s")]
+        public float escapeTime = 60f;
+        [Tooltip("Or when nobody has hit anybody for this long and they are further apart than quietDistance, s: the one " +
+                 "opening the distance (a retreating AI first) got away")]
+        public float quietTime = 120f;
+        public float quietDistance = 400f;
+
         public BattleMode Mode { get; private set; }
+
+        /// <summary>+2: she got away from you; -2: you got away from her (0 while it goes on).</summary>
+        int escaped;
+        float farSince = -1f, lastHit;
 
         GUIStyle bigStyle, smallStyle;
         float startedAt;
@@ -59,10 +74,11 @@ namespace SailingGame.AI
                 difficultyIndex = (difficultyIndex + 1) % Mathf.Max(1, difficulties.Length);
                 Begin(Mode);
             }
+            WatchEscape();
             if (!announced && Outcome != 0)
             {
                 announced = true;
-                Debug.Log($"[Battle] {(Outcome > 0 ? "VICTORY" : "DEFEAT")} after {Time.time - startedAt:F0} s");
+                Debug.Log($"[Battle] {OutcomeText.ToUpperInvariant()} after {Time.time - startedAt:F0} s");
             }
         }
 
@@ -78,6 +94,9 @@ namespace SailingGame.AI
             Began?.Invoke(mode);
             startedAt = Time.time;
             announced = false;
+            escaped = 0;
+            farSince = -1f;
+            lastHit = Time.time;
             if (player == null) return;
             // A new battle after the first: the player's ship is repaired (where she is; brought back if she sank)
             var playerDamage = player.GetComponent<ShipDamage>();
@@ -151,12 +170,63 @@ namespace SailingGame.AI
 
         static Vector3 Rotate(Vector3 dir, float degrees) => Quaternion.AngleAxis(degrees, Vector3.up) * dir;
 
-        /// <summary>+1 won, -1 lost, 0 still fighting (or target practice).</summary>
+        void OnEnable() => ShipDamage.HitDone += OnAnyHit;
+        void OnDisable() => ShipDamage.HitDone -= OnAnyHit;
+        void OnAnyHit(ShipDamage s, CannonballSystem.ShipHit h, int crew, float hp, int guns, int masts) => lastHit = Time.time;
+
+        /// <summary>
+        /// A side that keeps away gets away and the battle ends: further than escapeDistance from every ship of the other
+        /// side for escapeTime; or nobody hit anybody for quietTime while further apart than quietDistance. Who got away:
+        /// a retreating AI, else the ship opening the distance faster.
+        /// </summary>
+        void WatchEscape()
+        {
+            if (escaped != 0 || Mode == BattleMode.TargetPractice || player == null || !player.Fighting) return;
+            ShipAI near = null;
+            float dist = float.MaxValue;
+            foreach (var e in enemies)
+            {
+                if (e == null || !e.gameObject.activeInHierarchy || e.Team == null || !e.Team.Fighting) continue;
+                float d = Vector3.Distance(e.transform.position, player.transform.position);
+                if (d < dist) { dist = d; near = e; }
+            }
+            if (near == null) return;
+            if (dist > escapeDistance) { if (farSince < 0f) farSince = Time.time; }
+            else farSince = -1f;
+            bool far = farSince >= 0f && Time.time - farSince >= escapeTime;
+            bool quiet = Time.time - lastHit >= quietTime && dist > quietDistance;
+            if (!far && !quiet) return;
+
+            Vector3 away = near.transform.position - player.transform.position;
+            away.y = 0f;
+            away.Normalize();
+            var pb = player.GetComponent<Rigidbody>();
+            var eb = near.GetComponent<Rigidbody>();
+            float herAway = eb != null ? Vector3.Dot(eb.linearVelocity, away) : 0f;
+            float ourAway = pb != null ? Vector3.Dot(pb.linearVelocity, -away) : 0f;
+            bool sheRan = near.CurrentMode == ShipAI.Mode.Retreat || herAway >= ourAway;
+            escaped = sheRan ? 2 : -2;
+            Debug.Log($"[Battle] {(sheRan ? near.name + " got away" : "you got away")} — {(far ? $"over {escapeDistance:F0} m for {escapeTime:F0} s" : $"no hits for {quietTime:F0} s at {dist:F0} m")} " +
+                      $"(she {near.CurrentMode}, opening {herAway:F1} m/s; you {ourAway:F1} m/s)");
+        }
+
+        /// <summary>For the record and the screen: "player won", "player lost", "she got away", "you got away", "" while it goes on.</summary>
+        public string OutcomeText => Outcome switch
+        {
+            1 => "player won",
+            -1 => "player lost",
+            2 => "she got away",
+            -2 => "you got away",
+            _ => "",
+        };
+
+        /// <summary>+1 won, -1 lost, +2 she got away, -2 you got away, 0 still fighting (or target practice).</summary>
         public int Outcome
         {
             get
             {
                 if (Mode == BattleMode.TargetPractice || player == null) return 0;
+                if (escaped != 0 && player.Fighting) return escaped;
                 if (!player.Fighting) return -1;
                 foreach (var e in enemies)
                     if (e != null && e.gameObject.activeInHierarchy && e.Team != null && e.Team.Fighting) return 0;
@@ -177,16 +247,16 @@ namespace SailingGame.AI
                 _ => "2 on 2",
             };
             GUI.Label(new Rect(Screen.width - 620f, 40f, 600f, 22f), $"{mode} · AI {diff}", smallStyle);
-            GUI.Label(new Rect(Screen.width - 620f, 62f, 600f, 22f), "F5 target · F6 1v1 · F7 1v2 · F8 2v2 · F9 difficulty", smallStyle);
+            GUI.Label(new Rect(Screen.width - 620f, 62f, 600f, 22f), "F5 target · F6 1v1 · F7 1v2 · F8 2v2 · F9 difficulty · F10 stats", smallStyle);
 
             int outcome = Outcome;
             if (outcome == 0) return;
             bigStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 46, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-            string text = outcome > 0 ? "VICTORY" : "DEFEAT";
+            string text = outcome == 1 ? "VICTORY" : outcome == -1 ? "DEFEAT" : outcome == 2 ? "SHE GOT AWAY" : "YOU GOT AWAY";
             var r = new Rect(0f, Screen.height * 0.22f, Screen.width, 60f);
             bigStyle.normal.textColor = new Color(0f, 0f, 0f, 0.6f);
             GUI.Label(new Rect(r.x + 2f, r.y + 2f, r.width, r.height), text, bigStyle);
-            bigStyle.normal.textColor = outcome > 0 ? new Color(1f, 0.85f, 0.4f) : new Color(1f, 0.4f, 0.3f);
+            bigStyle.normal.textColor = outcome == 1 ? new Color(1f, 0.85f, 0.4f) : outcome == -1 ? new Color(1f, 0.4f, 0.3f) : new Color(0.8f, 0.85f, 0.9f);
             GUI.Label(r, text, bigStyle);
         }
 

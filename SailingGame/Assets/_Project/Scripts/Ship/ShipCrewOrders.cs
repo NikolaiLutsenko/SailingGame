@@ -44,7 +44,11 @@ namespace SailingGame.Ship
         [Range(0f, 1f)] public float mastRepairTo = 0.7f;
         [Tooltip("Seconds to haul up each mast shot away (one after another, with the animation). A big crew does not make " +
                  "it faster (only so many men on the tackles); a crew below the reference one does it slower")]
-        public float repairPerFallenMast = 15f;
+        public float repairPerFallenMast = 18f;
+        [Tooltip("Repairs: shot holes in the sails close by this many metres of radius a second (a long rip slower)")]
+        public float sailMendSpeed = 0.03f;
+        [Tooltip("Repairs: seconds for the sails' battering from shot holes to be mended away (full crew)")]
+        public float sailMendTime = 30f;
         [Tooltip("Once no hole below the waterline is left and every mast stands, the pumps move this many times more water " +
                  "still (on top of all hands at the pumps)")]
         public float dryPumpBoost = 6f;
@@ -284,6 +288,12 @@ namespace SailingGame.Ship
                     damage.RepairMasts(mastRepairTo, t >= mastsEnd ? 1f : dt / Mathf.Max(left, dt));
                 }
                 if (t >= HolesTime && !damage.RaisingMast && damage.FallenMasts > 0) damage.RaiseNextMast(RaiseTime, mastRepairTo);
+                // The sailmakers sew the shot holes all through the job
+                if (sails != null)
+                {
+                    float rate = Mathf.Min(Workforce, 1f) * Mathf.Max(repairSpeed, 0.1f);
+                    sails.Mend(sailMendSpeed * rate * dt, rate * dt / Mathf.Max(sailMendTime, 1f));
+                }
                 // 3. Pump her dry
                 bool mastsDone = t >= mastsEnd && !damage.RaisingMast && damage.FallenMasts == 0;
                 if (!pumpPhase && mastsDone)

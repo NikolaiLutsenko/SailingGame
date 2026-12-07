@@ -132,6 +132,12 @@ namespace SailingGame.Combat
         /// <summary>The last ball of a broadside is done (hit or in the sea): its id.</summary>
         public static event Action<int> VolleyLanded;
 
+        /// <summary>
+        /// A ball of a broadside touched the water (each skip and where it goes in): volley id, where, its first touch,
+        /// its last (it went in: the end of its run on the surface).
+        /// </summary>
+        public static event Action<int, Vector3, bool, bool> TouchedWater;
+
         /// <summary>A new broadside of this many guns: its id, to give to <see cref="Launch"/> and <see cref="GunFired"/>.</summary>
         public int OpenVolley(int guns)
         {
@@ -341,6 +347,7 @@ namespace SailingGame.Combat
                         b.pos.y = water + 0.01f;
                         Splash(new Vector3(b.pos.x, water, b.pos.z), b.vel, 0.45f * splashScale);
                         Vector3 at = new Vector3(b.pos.x, water, b.pos.z);
+                        if (b.volley != 0) TouchedWater?.Invoke(b.volley, at, b.skips == 0, false);
                         if (b.skips == 0) b.skip0 = at; else if (b.skips == 1) b.skip1 = at; else b.skip2 = at;
                         b.skips++;
                     }
@@ -351,6 +358,7 @@ namespace SailingGame.Combat
                         b.underwater = true;
                         b.plungeAt = new Vector3(b.pos.x, water, b.pos.z);
                         b.plungeAge = b.age;
+                        if (b.volley != 0) TouchedWater?.Invoke(b.volley, b.plungeAt, b.skips == 0, true);
                         if (!NearShip(b.pos)) BallDoneForVolley(ref b);
                         balls[i] = b;
                         continue;

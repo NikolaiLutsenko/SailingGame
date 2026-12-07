@@ -306,14 +306,17 @@ namespace SailingGame.Ship
         }
 
         /// <summary>Share of full speed the rig can still give (the sections' average).</summary>
-        public float SailPower
+        public float SailPower => Mathf.Lerp(speedWithNoRig, 1f, RigHealth);
+
+        /// <summary>The rig as a whole, 0..1: the masts' health averaged (a mast over the side counts 0 until it is up again).</summary>
+        public float RigHealth
         {
             get
             {
                 if (sectionDamage.Length == 0) return 1f;
                 float sum = 0f;
                 for (int i = 0; i < sectionDamage.Length; i++) sum += MastHealth(i);
-                return Mathf.Lerp(speedWithNoRig, 1f, sum / sectionDamage.Length);
+                return sum / sectionDamage.Length;
             }
         }
 

@@ -67,8 +67,8 @@ namespace SailingGame.Ship
             if (keyboard.digit1Key.wasPressedThisFrame) { helm.SelectAmmo(AmmoKind.Round); pick = true; }
             if (keyboard.digit2Key.wasPressedThisFrame) { helm.SelectAmmo(AmmoKind.Chain); pick = true; }
             if (keyboard.digit3Key.wasPressedThisFrame) { helm.SelectAmmo(AmmoKind.Grape); pick = true; }
-            // Shift + 1/2/3: also draw the charge already in the guns and load this kind now (a whole reload)
-            if (pick && keyboard.shiftKey.isPressed) { helm.Redraw(Broadside.Port); helm.Redraw(Broadside.Starboard); }
+            // A side loaded with another kind draws its charge and loads this one now (a whole reload)
+            if (pick) { helm.Redraw(Broadside.Port); helm.Redraw(Broadside.Starboard); }
             // G / F: start the job, or call it off (only after ShipCrewOrders.cancelAfter seconds)
             if (keyboard.gKey.wasPressedThisFrame && crew != null) crew.Toggle(CrewDuty.Leaks);
             if (keyboard.fKey.wasPressedThisFrame && crew != null) crew.Toggle(CrewDuty.Fire);

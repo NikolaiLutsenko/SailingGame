@@ -60,7 +60,7 @@ namespace SailingGame.CameraControl
 
             // Scroll units differ between setups (±1 or ±120 per notch): only the direction matters
             float scroll = mouse.scroll.ReadValue().y;
-            if (Mathf.Abs(scroll) > 0.01f && !SailingGame.UI.BattleLogPanel.Blocks(f.cursor))   // over the log the wheel scrolls it
+            if (Mathf.Abs(scroll) > 0.01f && !SailingGame.UI.BattleLogPanel.Blocks(f.cursor) && !SailingGame.UI.StatsWindow.IsOpen)   // over the log the wheel scrolls it
             {
                 var kb = Keyboard.current;
                 bool shiftHeld = kb != null && kb.shiftKey.isPressed;

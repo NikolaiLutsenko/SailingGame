@@ -36,17 +36,85 @@ namespace SailingGame.AI
             public CrewDuty duty = CrewDuty.Normal;
         }
 
-        class Shot { public string ship; public bool player; public string side, ammo; public int guns; public float t; public string context; }
-        class Tally { public int hits, crew, guns, masts, hull, below, rig, sail, deck, aimed; public float hp; }
+        class Shot
+        {
+            public string ship; public bool player; public string side, ammo; public int guns; public float t; public string context;
+            public Vector3 from; public ShipTeam foe;
+            public int n; public float sumL, sumS, sqL, sqS;   // where the balls first fell: along / across our line of fire to her
+            public int nEnd; public float endL, endS;           // where they went in (the end of their run)
+            public float minL = float.MaxValue, maxL = float.MinValue, minS = float.MaxValue, maxS = float.MinValue;   // the strip
+        }
+        class Tally
+        {
+            public int hits, crew, guns, masts, hull, below, rig, sail, deck, aimed; public float hp;
+            public int boot, upper, bow, waist, stern, rudder, raked, exits;
+            public int[] gunDeck = new int[4];
+            public readonly Dictionary<string, int> where = new Dictionary<string, int>();
+        }
 
         // The short summary of the battle for the AI's knowledge (BotKnowledge): one row per broadside
         BotKnowledge.BattleSummary summary;
         readonly Dictionary<int, BotKnowledge.VolleyRow> rows = new Dictionary<int, BotKnowledge.VolleyRow>();
         string summaryPath;
+        BotKnowledge.VolleyRow lastRow;
 
         // Moves waiting for their outcome: who, what, and both ships' men and hull at that moment
         class PendingMove { public ShipTeam ship, foe; public string move; public bool player; public float t, dist, myMen, myHp, herMen, herHp; }
         readonly List<PendingMove> moves = new List<PendingMove>();
+
+        // Positions held, every BotKnowledge.PositionInterval seconds for every ship, scored after the same 20 s
+        class PendingPos { public ShipTeam ship, foe; public int cell; public float t, myMen, myHp, herMen, herHp; }
+        readonly List<PendingPos> positions = new List<PendingPos>();
+        readonly Dictionary<int, BotKnowledge.PosRow> posRows = new Dictionary<int, BotKnowledge.PosRow>();
+        float nextPos;
+
+        void TakePositions()
+        {
+            var wind = WindSystem.Instance;
+            if (wind == null || summary == null) return;
+            foreach (var ship in ShipTeam.All)
+            {
+                if (ship == null || !ship.isActiveAndEnabled || !ship.Fighting || ship.Damage == null) continue;
+                var foe = Foe(ship);
+                if (foe == null || foe.Damage == null) continue;
+                Vector3 bow = ship.Helm != null ? ship.Helm.Bow : ship.transform.forward;
+                Vector3 herBow = foe.Helm != null ? foe.Helm.Bow : foe.transform.forward;
+                positions.Add(new PendingPos
+                {
+                    ship = ship, foe = foe, t = Time.time,
+                    cell = BotKnowledge.PositionCell(ship.transform.position, bow, foe.transform.position, herBow, wind.DirectionVector),
+                    myMen = ship.Damage.Crew, myHp = ship.Damage.HullHP, herMen = foe.Damage.Crew, herHp = foe.Damage.HullHP,
+                });
+            }
+        }
+
+        /// <summary>Damage dealt minus damage taken since, as shares of each one's crew and hull.</summary>
+        static float Exchange(ShipTeam ship, ShipTeam foe, float myMen, float myHp, float herMen, float herHp)
+        {
+            var me = ship.Damage;
+            var her = foe.Damage;
+            float dealt = (herMen - her.Crew) / Mathf.Max(her.crewMax, 1f) + (herHp - her.HullHP) / Mathf.Max(her.hullHPMax, 1f);
+            float taken = (myMen - me.Crew) / Mathf.Max(me.crewMax, 1f) + (myHp - me.HullHP) / Mathf.Max(me.hullHPMax, 1f);
+            return dealt - taken;
+        }
+
+        void ScorePositions(bool all)
+        {
+            for (int i = positions.Count - 1; i >= 0; i--)
+            {
+                var p = positions[i];
+                float age = Time.time - p.t;
+                if (age < BotKnowledge.MoveWindow && !(all && age >= 5f)) { if (all) positions.RemoveAt(i); continue; }
+                positions.RemoveAt(i);
+                if (p.ship == null || p.foe == null || p.ship.Damage == null || p.foe.Damage == null) continue;
+                float score = Exchange(p.ship, p.foe, p.myMen, p.myHp, p.herMen, p.herHp) * Mathf.Min(1f, BotKnowledge.MoveWindow / Mathf.Max(age, 1f));
+                if (!posRows.TryGetValue(p.cell, out var r)) posRows[p.cell] = r = new BotKnowledge.PosRow { cell = p.cell };
+                r.n++;
+                r.sum += score;
+                if (score > BotKnowledge.GoodScore) r.good++;
+                else if (score < -BotKnowledge.GoodScore) r.bad++;
+            }
+        }
 
         /// <summary>
         /// A move made (by the player's orders or the AI's choices): scored after BotKnowledge.MoveWindow seconds by the
@@ -124,6 +192,7 @@ namespace SailingGame.AI
             ShipCannons.VolleyFired += OnVolleyFired;
             ShipDamage.HitDone += OnHitDone;
             CannonballSystem.VolleyLanded += OnVolleyLanded;
+            CannonballSystem.TouchedWater += OnTouchedWater;
         }
 
         void OnDisable()
@@ -132,6 +201,7 @@ namespace SailingGame.AI
             ShipCannons.VolleyFired -= OnVolleyFired;
             ShipDamage.HitDone -= OnHitDone;
             CannonballSystem.VolleyLanded -= OnVolleyLanded;
+            CannonballSystem.TouchedWater -= OnTouchedWater;
             Close("quit");
         }
 
@@ -150,6 +220,9 @@ namespace SailingGame.AI
             rows.Clear();
             ScoreMoves(true);
             moves.Clear();
+            positions.Clear();
+            posRows.Clear();
+            nextPos = 0f;
             summary = null;
             summaryPath = null;
             if (mode == BattleManager.BattleMode.TargetPractice) return;
@@ -165,6 +238,7 @@ namespace SailingGame.AI
                 {
                     version = BotKnowledge.MechanicsVersion, id = stamp, mode = mode.ToString(), difficulty = difficulty,
                     windSpeed = w0 != null ? w0.baseSpeed : 0f, outcome = "unfinished",
+                    windFrom = w0 != null ? WindFrom(w0) : 0f,
                 };
                 file = new StreamWriter(path, false, new UTF8Encoding(false));
                 Debug.Log($"[Record] battle recorded to {path}");
@@ -185,6 +259,7 @@ namespace SailingGame.AI
         void Close(string why)
         {
             ScoreMoves(true);
+            ScorePositions(true);
             WriteSummary(why);
             if (file == null) return;
             if (!ended)
@@ -198,18 +273,24 @@ namespace SailingGame.AI
             file = null;
         }
 
+        // When Play stops, OnDisable can see Time.time already reset: the last time seen in Update stands for it
+        float lastSeen;
+        float Now => Mathf.Max(Time.time, lastSeen);
+
         void Update()
         {
+            lastSeen = Time.time;
             if (file == null) return;
-            float t = Time.time - started;
+            float t = Now - started;
             if (!ended && battle != null && battle.Outcome != 0)
             {
                 ended = true;
                 Begin("end");
-                Str("outcome", battle.Outcome > 0 ? "player won" : "player lost");
+                Str("outcome", battle.OutcomeText);
                 End();
-                if (summary != null) summary.outcome = battle.Outcome > 0 ? "player won" : "player lost";
+                if (summary != null) summary.outcome = battle.OutcomeText;
                 ScoreMoves(true);
+                ScorePositions(true);
                 WriteSummary(null);
             }
             foreach (var ship in ShipTeam.All)
@@ -217,7 +298,12 @@ namespace SailingGame.AI
                 if (ship == null || !ship.isActiveAndEnabled) continue;
                 WatchOrders(ship);
             }
-            if (!ended) ScoreMoves(false);
+            if (!ended)
+            {
+                ScoreMoves(false);
+                ScorePositions(false);
+                if (Time.time >= nextPos) { nextPos = Time.time + BotKnowledge.PositionInterval; TakePositions(); }
+            }
             if (t >= nextState)
             {
                 nextState = t + stateInterval;
@@ -314,7 +400,7 @@ namespace SailingGame.AI
             Begin("fire");
             Str("side", side.ToString()); Str("ammo", ammo != null ? ammo.kind.ToString() : "?"); Int("guns", guns); Int("volley", volley);
             Num("loadedFor", cannons.LoadedFor(side));
-            Num("elevation", cannons.GetElevation(side));
+            Num("elevation", cannons.LaidElevation(side));
             if (lastFired.TryGetValue(ship, out float prev)) Num("sinceOurLast", Time.time - prev);
             lastFired[ship] = Time.time;
             ShipFields(ship);
@@ -326,7 +412,8 @@ namespace SailingGame.AI
                 var foe = Foe(ship);
                 var row = new BotKnowledge.VolleyRow
                 {
-                    player = IsPlayer(ship), difficulty = summary.difficulty, ammo = ammo != null ? (int)ammo.kind : 0,
+                    player = IsPlayer(ship), difficulty = summary.difficulty, ammo = ammo != null ? (int)ammo.kind : 0, gunsFired = guns,
+                    reload = cannons.reloadTime * (ammo != null ? ammo.reloadMultiplier : 1f) * Mathf.Max(cannons.ReloadScale, 0.1f),
                     speed = ship.Helm != null ? ship.Helm.Speed : 0f, loadedFor = cannons.LoadedFor(side),
                 };
                 if (foe != null)
@@ -337,13 +424,20 @@ namespace SailingGame.AI
                     row.dist = to.magnitude;
                     row.aspect = Vector3.Angle(foeBow, -to);
                     row.foeSpeed = foe.Helm != null ? foe.Helm.Speed : 0f;
+                    if (foe.Damage != null) { row.foeCrewMax = foe.Damage.crewMax; row.foeHullMax = foe.Damage.hullHPMax; }
                     var fc = foe.Helm != null ? foe.Helm.Cannons : null;
                     if (fc != null)
                         row.foeSideReload = fc.ReloadRemaining(Vector3.SignedAngle(foeBow, -to, Vector3.up) >= 0f ? Broadside.Starboard : Broadside.Port);
                 }
                 rows[volley] = row;
             }
-            if (volley != 0) shots[volley] = new Shot { ship = ship.name, player = IsPlayer(ship), side = side.ToString(), ammo = ammo != null ? ammo.kind.ToString() : "?", guns = guns, t = Time.time - started };
+            if (volley != 0 && rows.TryGetValue(volley, out var row0))
+                BotKnowledge.FillFromFire(row0, sb.ToString(), summary != null ? summary.windFrom : 0f);
+            if (volley != 0) shots[volley] = new Shot
+            {
+                ship = ship.name, player = IsPlayer(ship), side = side.ToString(), ammo = ammo != null ? ammo.kind.ToString() : "?", guns = guns,
+                t = Now - started, from = ship.transform.position, foe = Foe(ship),
+            };
         }
 
         void OnHitDone(ShipDamage ship, CannonballSystem.ShipHit h, int crew, float hp, int guns, int masts)
@@ -353,18 +447,73 @@ namespace SailingGame.AI
             if (!map.TryGetValue(ship, out var tl)) map[ship] = tl = new Tally();
             tl.hits++; tl.crew += crew; tl.hp += hp; tl.guns += guns; tl.masts += masts;
             if (!h.exit && h.part != HitPart.Deck) tl.aimed++;
+            var loc = HitLocation.Of(h, ship);
+            int decks = HitLocation.GunDecks(ship.GetComponent<ShipCannons>()).Length, mastCount = HitLocation.MastCount(ship);
+            string key = loc.Key(decks, mastCount);
+            tl.where[key] = tl.where.TryGetValue(key, out int n) ? n + 1 : 1;
+            if (loc.raked) tl.raked++;
+            if (h.exit) tl.exits++;
             switch (h.part)
             {
                 case HitPart.Hull:
                     tl.hull++;
-                    var hull = ship.GetComponent<ShipHull>();
-                    if (hull != null && ship.transform.InverseTransformPoint(h.point).y < hull.waterlineY) tl.below++;
+                    // Below the water: counted as a hole only from a shot that holes her (not grape)
+                    if (loc.level == HitLocation.Level.BelowWater && (h.ammo == null || h.ammo.holeScale > 0f)) tl.below++;
+                    else if (loc.level == HitLocation.Level.Boot) tl.boot++;
+                    else if (loc.level == HitLocation.Level.GunDeck) tl.gunDeck[Mathf.Clamp(loc.gunDeck - 1, 0, 3)]++;
+                    else tl.upper++;
+                    if (loc.rudder) tl.rudder++;
+                    if (loc.section == HitLocation.Section.Bow) tl.bow++;
+                    else if (loc.section == HitLocation.Section.Stern) tl.stern++;
+                    else tl.waist++;
                     break;
                 case HitPart.Sail: tl.sail++; break;
                 case HitPart.Deck: tl.deck++; break;
                 default: tl.rig++; break;   // masts and yards
             }
+
+            // Every hit on its own: where, what it did. Not every pellet of grape (hundreds a broadside: their spots are
+            // counted in the result's "where") unless it dismounted a gun or brought a mast down
+            if (h.ammo != null && h.ammo.pellets > 1 && guns == 0 && masts == 0) return;
+            Begin("hit");
+            Int("volley", h.volley); Str("ship", ship.name); Str("ammo", h.ammo != null ? h.ammo.kind.ToString() : "Round");
+            Str("part", h.part.ToString()); Str("where", key); Str("level", loc.level.ToString()); Int("gunDeck", loc.gunDeck);
+            Str("section", loc.section.ToString()); Str("side", loc.port ? "Port" : "Starboard");
+            Bool("exit", h.exit); Bool("raked", loc.raked); Bool("rudder", loc.rudder); Bool("stopped", h.stopped);
+            Int("mast", loc.mast); Int("tier", loc.tier); Str("module", loc.module);
+            Num("lx", loc.local.x); Num("ly", loc.local.y); Num("lz", loc.local.z); Num("speed", h.velocity.magnitude);
+            Int("crewKilled", crew); Num("hpLost", hp); Int("gunsLost", guns); Int("mastsDown", masts);
+            End();
         }
+
+        /// <summary>A ball's first touch of the water: where, relative to her now, along and across our line of fire.</summary>
+        void OnTouchedWater(int volley, Vector3 at, bool first, bool last)
+        {
+            if (!shots.TryGetValue(volley, out var s) || s.foe == null) return;
+            Vector3 her = s.foe.transform.position;
+            Vector3 line = her - s.from; line.y = 0f;
+            if (line.sqrMagnitude < 1f) return;
+            line.Normalize();
+            Vector3 right = Vector3.Cross(Vector3.up, line);
+            Vector3 off = at - her; off.y = 0f;
+            float l = Vector3.Dot(off, line), sd = Vector3.Dot(off, right);
+            if (first) { s.n++; s.sumL += l; s.sumS += sd; s.sqL += l * l; s.sqS += sd * sd; }
+            if (last) { s.nEnd++; s.endL += l; s.endS += sd; }
+            s.minL = Mathf.Min(s.minL, l); s.maxL = Mathf.Max(s.maxL, l);
+            s.minS = Mathf.Min(s.minS, sd); s.maxS = Mathf.Max(s.maxS, sd);
+        }
+
+        /// <summary>"below water · bow 2; main mast 1; …", most first.</summary>
+        public static string WhereText(Dictionary<string, int> where)
+        {
+            var list = new List<KeyValuePair<string, int>>(where);
+            list.Sort((a, b) => b.Value.CompareTo(a.Value));
+            var sb0 = new StringBuilder();
+            foreach (var kv in list) sb0.Append(sb0.Length > 0 ? "; " : "").Append(kv.Key).Append(' ').Append(kv.Value);
+            return sb0.ToString();
+        }
+
+        static float WindFrom(WindSystem w) => Mathf.Repeat(w.baseDirection + 180f, 360f);   // as in the "begin" event
 
         void OnVolleyLanded(int volley)
         {
@@ -376,17 +525,28 @@ namespace SailingGame.AI
             Str("ship", shot.ship); Bool("player", shot.player); Str("side", shot.side); Str("ammo", shot.ammo);
             Int("guns", shot.guns); Int("volley", volley); Num("fired", shot.t);
             int hits = 0, crew = 0, guns = 0, masts = 0, hullHits = 0, below = 0, rig = 0, sail = 0, deck = 0; float hp = 0f;
+            int boot = 0, upper = 0, bow = 0, waist = 0, stern = 0, rudder = 0, raked = 0, exits = 0;
+            var gd = new int[4];
+            var where = new Dictionary<string, int>();
             string targets = "";
             if (map != null)
                 foreach (var kv in map)
                 {
                     hits += kv.Value.hits; crew += kv.Value.crew; hp += kv.Value.hp; guns += kv.Value.guns; masts += kv.Value.masts;
                     hullHits += kv.Value.hull; below += kv.Value.below; rig += kv.Value.rig; sail += kv.Value.sail; deck += kv.Value.deck;
+                    var t = kv.Value;
+                    boot += t.boot; upper += t.upper; bow += t.bow; waist += t.waist; stern += t.stern; rudder += t.rudder;
+                    raked += t.raked; exits += t.exits;
+                    for (int i = 0; i < 4; i++) gd[i] += t.gunDeck[i];
+                    foreach (var w in t.where) where[w.Key] = where.TryGetValue(w.Key, out int c0) ? c0 + w.Value : w.Value;
                     if (kv.Key != null) targets += (targets.Length > 0 ? "," : "") + kv.Key.name;
                 }
             Int("hits", hits); Int("crewKilled", crew); Num("hpLost", hp); Int("gunsLost", guns); Int("mastsDown", masts);
             Str("targets", targets);
             Int("hullHits", hullHits); Int("belowWater", below); Int("sparHits", rig); Int("sailHits", sail); Int("deckSweeps", deck);
+            Int("waterline", boot); Int("gunDeck1", gd[0]); Int("gunDeck2", gd[1]); Int("gunDeck3", gd[2]); Int("upperWorks", upper);
+            Int("bow", bow); Int("waist", waist); Int("stern", stern); Int("rudder", rudder); Int("raked", raked); Int("exits", exits);
+            Str("where", WhereText(where));
             if (rows.TryGetValue(volley, out var row))
             {
                 rows.Remove(volley);
@@ -396,9 +556,22 @@ namespace SailingGame.AI
                 if (!row.player && ShipAI.ExpectedByVolley.TryGetValue(volley, out float exp)) { row.expected = exp; Num("expected", exp); }
                 ShipAI.ExpectedByVolley.Remove(volley);
                 summary.volleys.Add(row);
+                lastRow = row;
             }
-            Num("flight", Time.time - started - shot.t);
+            Num("flight", Now - started - shot.t);
+            Int("splashes", shot.n);
+            if (shot.n > 0)
+            {
+                float mL = shot.sumL / shot.n, mS = shot.sumS / shot.n;
+                Num("missLong", mL); Num("missSide", mS);
+                Num("spreadLong", Mathf.Sqrt(Mathf.Max(0f, shot.sqL / shot.n - mL * mL)));
+                Num("spreadSide", Mathf.Sqrt(Mathf.Max(0f, shot.sqS / shot.n - mS * mS)));
+                // The strip of splashes, first touch to where they went in: nearest / farthest, leftmost / rightmost
+                Num("stripNear", shot.minL); Num("stripFar", shot.maxL); Num("stripLeft", shot.minS); Num("stripRight", shot.maxS);
+            }
+            if (shot.nEnd > 0) { Int("wentIn", shot.nEnd); Num("endLong", shot.endL / shot.nEnd); Num("endSide", shot.endS / shot.nEnd); }
             End();
+            if (lastRow != null) { BotKnowledge.FillFromResult(lastRow, sb.ToString()); lastRow = null; }
         }
 
         // ------------------------------------------------------------------ the picture
@@ -546,8 +719,9 @@ namespace SailingGame.AI
         void WriteSummary(string why)
         {
             if (summary == null || summaryPath == null || summary.volleys.Count == 0) return;
+            summary.positions = new List<BotKnowledge.PosRow>(posRows.Values);
             if (why != null && summary.outcome == "unfinished") summary.outcome = why;
-            summary.duration = Time.time - started;
+            summary.duration = Now - started;
             try { File.WriteAllText(summaryPath, JsonUtility.ToJson(summary)); }
             catch (System.Exception e) { Debug.LogWarning($"[Record] cannot write the summary: {e.Message}"); }
         }
@@ -557,7 +731,7 @@ namespace SailingGame.AI
         void Begin(string kind)
         {
             sb.Clear();
-            sb.Append("{\"e\":\"").Append(kind).Append("\",\"t\":").Append((Time.time - started).ToString("0.00", CultureInfo.InvariantCulture));
+            sb.Append("{\"e\":\"").Append(kind).Append("\",\"t\":").Append((Now - started).ToString("0.00", CultureInfo.InvariantCulture));
         }
 
         void End()
