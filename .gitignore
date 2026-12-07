@@ -93,3 +93,5 @@ desktop.ini
 
 # Python bytecode
 __pycache__/
+# Bot knowledge: everyone's battle summaries are kept (battles/); the matrix is made from them
+/SailingGame/BattleData/BotKnowledge.json

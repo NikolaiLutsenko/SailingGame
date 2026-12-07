@@ -298,7 +298,8 @@ namespace SailingGame.Combat
             zoneFlat = !onShip;
             zoneY = sea + heightAboveWater;
             DrawMarks(baseColor, fade);
-            if (fireWithLeftMouse && mouse.leftButton.wasPressedThisFrame && !SailingGame.UI.CrewOrdersHud.Blocks(mouse.position.ReadValue()))
+            if (fireWithLeftMouse && mouse.leftButton.wasPressedThisFrame && !SailingGame.UI.CrewOrdersHud.Blocks(mouse.position.ReadValue()) &&
+                !SailingGame.UI.BattleLogPanel.Blocks(mouse.position.ReadValue()))
             {
                 // Fire at the aim that was on the screen when the button went down: a jerk of the mouse in the same
                 // frame doesn't throw the broadside off (from here on ShipCannons holds the aim for the whole ripple)

@@ -15,8 +15,8 @@ namespace SailingGame.Ship
     }
 
     /// <summary>
-    /// The crew's duty and what it costs. "All hands" jobs (repairs, fire) are timed: once ordered they cannot be called
-    /// off, the time comes from the damage (more holes below the waterline, worse masts, more fires = longer; it scales with the
+    /// The crew's duty and what it costs. "All hands" jobs (repairs, fire) are timed: once ordered they can be called off
+    /// only after cancelAfter seconds, the time comes from the damage (more holes below the waterline, worse masts, more fires = longer; it scales with the
     /// number of hands, see Workforce), the work goes on bit by bit and is done when the time is up. One job at a time. While it lasts the sails
     /// are set and taken in far slower and the guns reload far slower.
     /// Also the debuffs of water in the hold (she is heavy and low): slower, turns slower, slower reload.
@@ -44,10 +44,24 @@ namespace SailingGame.Ship
         [Range(0f, 1f)] public float mastRepairTo = 0.7f;
         [Tooltip("Seconds to haul up each mast shot away (one after another, with the animation). A big crew does not make " +
                  "it faster (only so many men on the tackles); a crew below the reference one does it slower")]
-        public float repairPerFallenMast = 12f;
-        [Tooltip("Repairs end only when the hold is dry. Once no hole below the waterline is left and every mast stands, " +
-                 "the pumps move this many times more water still (on top of all hands at the pumps)")]
-        public float dryPumpBoost = 3f;
+        public float repairPerFallenMast = 15f;
+        [Tooltip("Once no hole below the waterline is left and every mast stands, the pumps move this many times more water " +
+                 "still (on top of all hands at the pumps)")]
+        public float dryPumpBoost = 6f;
+        [Tooltip("Repairs end when the water in the hold is down to this share of what she can take (0..1)")]
+        [Range(0f, 0.3f)] public float repairDoneWater = 0.05f;
+        [Tooltip("Pumping at the end of the repairs never takes longer than this, s: with much water in her the pumps are " +
+                 "manned harder (a time the player can count on, not one that swings with the water)")]
+        public float maxPumpTime = 40f;
+        [Tooltip("The whole repair job (holes, masts, pumps) this many times faster (2026-12-07: +10%)")]
+        public float repairSpeed = 1.1f;
+        [Tooltip("During the repairs a part of the hands fights a fire too: its damage is held down by this share and it " +
+                 "burns out this many times sooner (x = held down 0..1, y = burns out faster)")]
+        public Vector2 repairFireFighting = new Vector2(0.5f, 2f);
+
+        [Header("Calling a job off")]
+        [Tooltip("An all-hands job can be called off (the same key or button) only this long after it began, s")]
+        public float cancelAfter = 20f;
 
         [Header("Fire: how long")]
         public float fireBaseTime = 8f;
@@ -116,14 +130,14 @@ namespace SailingGame.Ship
                 int holes = damage.UnderwaterHoles;
                 float masts = damage.MastRepairNeeded(mastRepairTo);
                 int fallen = damage.FallenMasts;
-                if (holes == 0 && masts < 0.01f && fallen == 0 && damage.WaterVolume < 0.05f) return 0f;
-                float speed = Workforce * Mathf.Max(jobSpeed, 0.1f);
+                if (holes == 0 && masts < 0.01f && fallen == 0 && damage.Flooding <= repairDoneWater) return 0f;
+                float speed = Workforce * Mathf.Max(jobSpeed, 0.1f) * Mathf.Max(repairSpeed, 0.1f);
                 plannedHoles = (repairBaseTime + repairPerHole * holes) / speed;
                 plannedFish = masts >= 0.01f ? repairPerMast * masts / Mathf.Max(mastRepairTo, 0.1f) / speed : 0f;
                 plannedFallen = fallen;
                 plannedRaise = fallen * RaiseTime;
-                // The water now, pumped by all hands (boosted: by then no hole is left)
-                return plannedHoles + plannedFish + plannedRaise + PumpTime(damage.WaterVolume, true);
+                // The water now, pumped by all hands (boosted: by then no hole is left), never longer than maxPumpTime
+                return plannedHoles + plannedFish + plannedRaise + PumpTime(WaterToPump, true);
             }
             else if (duty == CrewDuty.Fire && fire != null)
             {
@@ -143,7 +157,24 @@ namespace SailingGame.Ship
         /// <summary>Seconds until the fire has taken hold and can be fought (0 = now, or no fire).</summary>
         public float FireReadyIn => fire != null && fire.Count > 0 ? Mathf.Max(0f, fireTakeHoldTime - fire.OldestAge) : 0f;
 
-        /// <summary>All hands to a job. Not while another runs, not if there is nothing to do; cannot be called off.</summary>
+        /// <summary>The job under way can be called off now (it has run at least cancelAfter seconds).</summary>
+        public bool CanCancel => Busy && JobElapsed >= cancelAfter;
+        /// <summary>Seconds until the job under way can be called off (0 = now).</summary>
+        public float CancelIn => Busy ? Mathf.Max(0f, cancelAfter - JobElapsed) : 0f;
+
+        /// <summary>Call the job off (the same key or button as started it): back to normal duties, what is done stays done.</summary>
+        public bool CancelJob()
+        {
+            if (!CanCancel) return false;
+            Debug.Log($"[Crew] {name}: {DutyText(Duty)} — called off after {JobElapsed:F0} s");
+            ResetDuty();
+            return true;
+        }
+
+        /// <summary>The job's key or button: start it, or call it off if it is the one under way.</summary>
+        public bool Toggle(CrewDuty duty) => Duty == duty ? CancelJob() : StartJob(duty);
+
+        /// <summary>All hands to a job. Not while another runs, not if there is nothing to do.</summary>
         public bool StartJob(CrewDuty duty)
         {
             if (!CanStart(duty)) return false;
@@ -167,13 +198,23 @@ namespace SailingGame.Ship
         }
 
         /// <summary>Seconds to haul up one mast: not faster with a big crew, slower with a small one.</summary>
-        float RaiseTime => repairPerFallenMast / Mathf.Min(Workforce, 1f);
+        float RaiseTime => repairPerFallenMast / Mathf.Min(Workforce, 1f) / Mathf.Max(repairSpeed, 0.1f);
 
         /// <summary>All hands at the pumps, m³/s (boosted: no hole left and every mast standing).</summary>
         float AllHandsPumps(bool boosted) =>
-            (damage != null ? damage.pumpRate : 0.3f) * allHandsPumping * Workforce * (boosted ? Mathf.Max(dryPumpBoost, 1f) : 1f);
+            (damage != null ? damage.pumpRate : 0.3f) * allHandsPumping * Workforce * Mathf.Max(repairSpeed, 0.1f) *
+            (boosted ? Mathf.Max(dryPumpBoost, 1f) : 1f);
 
-        float PumpTime(float water, bool boosted) => water > 0.01f ? water / Mathf.Max(AllHandsPumps(boosted), 1e-3f) : 0f;
+        /// <summary>Water above the level the repairs stop at, m³.</summary>
+        float WaterToPump => damage != null && damage.Flooding > repairDoneWater
+            ? damage.WaterVolume * (1f - repairDoneWater / Mathf.Max(damage.Flooding, 1e-4f)) : 0f;
+
+        float PumpTime(float water, bool boosted) =>
+            water > 0.01f ? Mathf.Min(water / Mathf.Max(AllHandsPumps(boosted), 1e-3f), maxPumpTime) : 0f;
+
+        /// <summary>The pumps at the end of the repairs, m³/s: all hands, and harder if that would take longer than maxPumpTime.</summary>
+        float FinalPumps => Mathf.Max(AllHandsPumps(Dry), pumpMinRate);
+        float pumpMinRate;
 
         /// <summary>Holes and masts done: the pumps get the boost.</summary>
         bool Dry => damage != null && damage.UnderwaterHoles == 0 && damage.FallenMasts == 0 && !damage.RaisingMast;
@@ -202,11 +243,19 @@ namespace SailingGame.Ship
         /// <summary>How fast holes are plugged: all hands in proportion to the men; the carpenters alone (a small gang) slowly,
         /// only with the square root of the hands.</summary>
         public float PluggingFactor => Duty == CrewDuty.Leaks ? allHandsPlugging * Workforce : Mathf.Sqrt(Workforce);
-        public float PumpingFactor => (Duty == CrewDuty.Leaks ? allHandsPumping * (pumpPhase && Dry ? Mathf.Max(dryPumpBoost, 1f) : 1f) : 1f) * Workforce;
+        public float PumpingFactor => Duty != CrewDuty.Leaks ? Workforce
+            : pumpPhase ? FinalPumps / Mathf.Max(damage != null ? damage.pumpRate : 0.3f, 1e-4f)
+            : allHandsPumping * Workforce * Mathf.Max(repairSpeed, 0.1f);
 
         void Update()
         {
             if (Busy) Work(Time.deltaTime);
+            // Repairs under way and a fire aboard: some of the hands fight it too
+            if (Duty == CrewDuty.Leaks && fire != null)
+            {
+                fire.Suppression = fire.Count > 0 ? Mathf.Clamp01(repairFireFighting.x) : 0f;
+                if (fire.Count > 0 && repairFireFighting.y > 1f) fire.BurnFaster(Time.deltaTime * (repairFireFighting.y - 1f));
+            }
             bool allHands = Busy;
             if (sails != null) sails.CrewTimeScale = allHands ? allHandsSailSlowdown : 1f;
             if (cannons != null) cannons.ReloadScale = (allHands ? allHandsReloadSlowdown : 1f) * (1f + floodedReloadPenalty * Flooding);
@@ -241,23 +290,26 @@ namespace SailingGame.Ship
                 {
                     pumpPhase = true;
                     pumpStart = t;
-                    pumpPlanned = PumpTime(damage.WaterVolume, Dry);
-                    Debug.Log($"[Crew] {name}: holes and masts done — pumping her dry ({damage.Flooding * 100f:F0}% water, ~{pumpPlanned:F0} s)");
+                    float water = WaterToPump;
+                    pumpMinRate = water > 0.01f ? water / Mathf.Max(maxPumpTime, 1f) : 0f;
+                    pumpPlanned = water > 0.01f ? water / FinalPumps : 0f;
+                    Debug.Log($"[Crew] {name}: holes and masts done — pumping her out ({damage.Flooding * 100f:F0}% water, " +
+                              $"down to {repairDoneWater * 100f:F0}%, ~{pumpPlanned:F0} s)");
                 }
                 if (pumpPhase)
                 {
-                    float drain = Mathf.Max(-damage.Inflow, 0.25f * AllHandsPumps(Dry));
-                    JobLeft = damage.WaterVolume > 0.01f ? damage.WaterVolume / drain : 0f;
+                    // Time left from the water above the stop level and the pumps (steady: new holes are plugged by all hands as they come)
+                    JobLeft = WaterToPump / Mathf.Max(FinalPumps, 1e-3f);
                     // Never for ever: if the sea keeps gaining (more holes than the hands can plug), give it up
-                    bool stuck = t - pumpStart > 3f * pumpPlanned + 30f;
+                    bool stuck = t - pumpStart > 2f * pumpPlanned + 20f;
                     if (stuck) Debug.Log($"[Crew] {name}: the pumps cannot gain on the water — repairs stopped");
-                    done = JobLeft <= 0f || stuck;
+                    done = damage.Flooding <= repairDoneWater || stuck;
                     if (done) JobLeft = 0f;
                 }
                 else
                 {
                     JobLeft = Mathf.Max(0f, mastsEnd - t) + (damage.RaisingMast ? RaiseTime * 0.5f : 0f) +
-                              damage.FallenMasts * RaiseTime + PumpTime(damage.WaterVolume, true);
+                              damage.FallenMasts * RaiseTime + PumpTime(WaterToPump, true);
                     done = false;
                 }
                 JobTime = JobElapsed + JobLeft;

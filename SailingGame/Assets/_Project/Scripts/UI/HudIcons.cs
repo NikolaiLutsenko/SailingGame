@@ -9,7 +9,7 @@ namespace SailingGame.UI
     /// </summary>
     public static class HudIcons
     {
-        static Texture2D gun, round, chain, grape, white, crew, flame, hammer;
+        static Texture2D gun, round, chain, grape, white, crew, flame, hammer, leak;
 
         public static Texture2D White => white != null ? white : white = Texture2D.whiteTexture;
 
@@ -98,6 +98,19 @@ namespace SailingGame.UI
             Color wood = new Color(0.72f, 0.5f, 0.28f, Cover(handle));
             Color iron = new Color(0.78f, 0.8f, 0.84f, Cover(Mathf.Min(head, claw)));
             return Over(iron, wood);
+        });
+
+        /// <summary>A hole below the waterline: a plank side with a dark hole, the sea line across it, water pouring in.</summary>
+        public static Texture2D Leak => leak != null ? leak : leak = Make(64, 64, (x, y) =>
+        {
+            float side = Box(x, y, 32f, 32f, 28f, 26f, 4f);
+            Color wood = new Color(0.62f, 0.44f, 0.26f, Cover(side));
+            if (Mathf.Repeat(y, 13f) < 1.2f) wood = new Color(0.4f, 0.27f, 0.15f, wood.a);   // plank seams
+            Color sea = new Color(0.15f, 0.45f, 0.85f, Cover(side) * (y < 38f ? 0.75f : 0f));
+            Color hole = new Color(0.05f, 0.04f, 0.03f, Cover(Circle(x, y, 32f, 24f, 9f)));
+            float line = Cover(Mathf.Abs(y - 38f) - 1.3f) * Cover(side);
+            Color wave = new Color(0.75f, 0.9f, 1f, line);
+            return Over(wave, Over(hole, Over(sea, wood)));
         });
 
         public static Texture2D Ammo(int kind) => kind switch { 1 => ChainShot, 2 => Grapeshot, _ => RoundShot };

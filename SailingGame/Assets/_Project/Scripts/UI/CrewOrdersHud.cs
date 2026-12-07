@@ -70,10 +70,10 @@ namespace SailingGame.UI
                 var r = new Rect(x0 + i * (size + spacing), y, size, size);
                 if (e.type == EventType.Repaint) Rects.Add(r);
                 bool running = crew.Duty == b.duty;
-                bool can = crew.CanStart(b.duty);
+                bool can = crew.CanStart(b.duty) || (running && crew.CanCancel);
                 if (e.type == EventType.MouseDown && e.button == 0 && r.Contains(e.mousePosition))
                 {
-                    if (can) crew.StartJob(b.duty);
+                    if (can) crew.Toggle(b.duty);
                     e.Use();
                     continue;
                 }
@@ -110,7 +110,11 @@ namespace SailingGame.UI
                   running ? activeColor : new Color(1f, 1f, 1f, can ? 0.85f : 0.4f));
             Label(new Rect(r.x + 2f, r.y + 1f, 16f, 16f), b.key, small, new Color(1f, 1f, 1f, can ? 0.75f : 0.3f));
             if (running)
+            {
                 Label(r, $"{Mathf.CeilToInt(crew.JobLeft)}", big, activeColor);
+                string stop = crew.CanCancel ? $"{b.key}: stop" : $"stop in {Mathf.CeilToInt(crew.CancelIn)}";
+                Label(new Rect(r.x - 10f, r.yMax + 2f, r.width + 20f, 16f), stop, small, new Color(1f, 1f, 1f, crew.CanCancel ? 0.9f : 0.5f));
+            }
             else
             {
                 float t = crew.EstimateTime(b.duty);

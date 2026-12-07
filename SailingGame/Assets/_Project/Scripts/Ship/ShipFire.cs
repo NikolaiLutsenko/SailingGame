@@ -198,6 +198,12 @@ namespace SailingGame.Ship
             Ignite(point, Random.Range(0.8f, 1.1f));
         }
 
+        /// <summary>Hands at it: every fire burns out this many seconds sooner.</summary>
+        public void BurnFaster(float seconds)
+        {
+            for (int i = 0; i < fires.Count; i++) fires[i].burnTime -= seconds;
+        }
+
         public void ExtinguishAll()
         {
             foreach (var f in fires) FireOut(f);

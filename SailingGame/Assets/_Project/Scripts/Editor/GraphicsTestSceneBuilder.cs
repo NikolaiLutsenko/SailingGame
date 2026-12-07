@@ -208,6 +208,7 @@ namespace SailingGame.EditorTools
                 Debug.LogWarning("Stop Play mode first, then create the scene.");
                 return;
             }
+            BotKnowledgeBuilder.Rebuild(true);   // the AI starts from everyone's battles
             if (ask && !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
             if (ask && File.Exists(ScenePath) &&
                 !EditorUtility.DisplayDialog("Graphics Test Scene",

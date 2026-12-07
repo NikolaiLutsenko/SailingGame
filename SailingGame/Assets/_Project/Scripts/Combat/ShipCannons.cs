@@ -109,6 +109,8 @@ namespace SailingGame.Combat
         public static event Action<ShipCannons, Cannon> AnyFired;
         /// <summary>Any ship ordered a broadside (it was loaded): sent before its first gun goes off.</summary>
         public static event Action<ShipCannons, Broadside> BroadsideOrdered;
+        /// <summary>A broadside went: the ship, the side, its id (CannonballSystem), guns firing, the shot.</summary>
+        public static event Action<ShipCannons, Broadside, int, int, AmmoType> VolleyFired;
         /// <summary>Reload time multiplier: the crew busy elsewhere, water in the hold (ShipCrewOrders).</summary>
         public float ReloadScale { get; set; } = 1f;
 
@@ -138,6 +140,12 @@ namespace SailingGame.Combat
             sideAimTarget[(int)side] = target;
             sideAim[(int)side] = target != null ? target.InverseTransformPoint(point) : point;
         }
+
+        /// <summary>The ship (or other transform) a side's aim rides with, null = a point on the water.</summary>
+        public Transform AimTarget(Broadside side) => side == Broadside.Other ? null : sideAimTarget[(int)side];
+
+        /// <summary>How long a side has been loaded and waiting, s (0 while reloading).</summary>
+        public float LoadedFor(Broadside side) => side == Broadside.Other ? 0f : Mathf.Max(0f, Time.time - readyAt[(int)side]);
 
         public bool TryGetAimPoint(Broadside side, out Vector3 point)
         {
@@ -468,8 +476,8 @@ namespace SailingGame.Combat
         float[] wetness;
         bool[] drowned;
         readonly int[] firableCount = new int[2];
-        float wetCheckAt;
-        int loggedDrowned;
+        float wetCheckAt, portsLoggedAt;
+        readonly int[] loggedDrowned = new int[2], drownedNow = new int[2];
 
         /// <summary>The gun's port is under the sea (for about a second): it cannot fire.</summary>
         public bool IsDrowned(int gun) => drowned != null && gun >= 0 && gun < drowned.Length && drowned[gun];
@@ -487,7 +495,7 @@ namespace SailingGame.Combat
             var ocean = OceanFFT.Instance;
             float sea = ocean != null ? ocean.SeaLevel : 0f;
             float k = 1f - Mathf.Exp(-dt / Mathf.Max(portUnderwaterTime, 0.05f));
-            int total = 0;
+            drownedNow[0] = drownedNow[1] = 0;
             for (int i = 0; i < cannons.Length; i++)
             {
                 var c = cannons[i];
@@ -496,12 +504,17 @@ namespace SailingGame.Combat
                 bool under = p.y < sea + 5f && ocean != null && p.y < ocean.GetWaterHeight(p, 1) - portMargin;
                 wetness[i] += ((under ? 1f : 0f) - wetness[i]) * k;
                 drowned[i] = drowned[i] ? wetness[i] > 0.4f : wetness[i] > 0.6f;
-                if (drowned[i]) total++;
+                if (drowned[i] && c.side != Broadside.Other) drownedNow[(int)c.side]++;
             }
-            if (total != loggedDrowned)
+            // Per side, at most every 2 s (and always when a side's last one comes out, or its first goes under)
+            bool changed = drownedNow[0] != loggedDrowned[0] || drownedNow[1] != loggedDrowned[1];
+            bool edge = (drownedNow[0] == 0) != (loggedDrowned[0] == 0) || (drownedNow[1] == 0) != (loggedDrowned[1] == 0);
+            if (changed && (edge || Time.time - portsLoggedAt >= 2f))
             {
-                Debug.Log($"[Cannons] {name}: {total} gun ports under water");
-                loggedDrowned = total;
+                Debug.Log($"[Cannons] {name}: gun ports under water — Port {drownedNow[0]}/{count[0]}, Starboard {drownedNow[1]}/{count[1]}");
+                loggedDrowned[0] = drownedNow[0];
+                loggedDrowned[1] = drownedNow[1];
+                portsLoggedAt = Time.time;
             }
         }
 
@@ -538,6 +551,7 @@ namespace SailingGame.Combat
         float[] firedAt;    // last shot time
         float[] recoilScale;
         int[] shotAmmo;     // the shot each gun is firing
+        int[] shotVolley;   // the broadside each gun is firing in (CannonballSystem's id)
         bool[] animating;
         int pending, active;
         float heelWatchUntil, heelStart, heelPeak;
@@ -575,6 +589,7 @@ namespace SailingGame.Combat
             gunHealth = new float[n];
             for (int i = 0; i < n; i++) gunHealth[i] = 100f;
             shotAmmo = new int[n];
+            shotVolley = new int[n];
             manned = new bool[n];
             crewSource = GetComponentInParent<ShipDamage>();
             var shipT = body != null ? body.transform : transform;
@@ -602,6 +617,20 @@ namespace SailingGame.Combat
 
         public bool IsReady(Broadside side) => FirableCount(side) > 0 && ReloadRemaining(side) <= 0f;
 
+        /// <summary>
+        /// Draw the charge: a side loaded (or loading) with another kind of shot than the one selected is unloaded and
+        /// loaded again with the selected kind — a whole reload from now. False if it already has the selected kind.
+        /// </summary>
+        public bool Redraw(Broadside side)
+        {
+            if (side == Broadside.Other || loadedAmmo[(int)side] == selectedAmmo) return false;
+            int was = loadedAmmo[(int)side];
+            loadedAmmo[(int)side] = selectedAmmo;
+            readyAt[(int)side] = Time.time + reloadTime * SelectedAmmo.reloadMultiplier * Mathf.Max(ReloadScale, 0.1f);
+            Debug.Log($"[Cannons] {name}: {side} — draws the {Ammo(was).kind}, loads {SelectedAmmo.kind} ({ReloadRemaining(side):F0} s)");
+            return true;
+        }
+
         /// <summary>Fires every gun on one side, if it is loaded. Returns false if it was still reloading.</summary>
         public bool Fire(Broadside side)
         {
@@ -615,10 +644,16 @@ namespace SailingGame.Combat
             float now = Time.time;
             int loaded = LoadedAmmoIndex(side);   // what is in the guns now; the reload takes the selected kind
             float t = Random.Range(0f, 0.05f), last = 0f;
+            int guns = 0;
+            for (int i = 0; i < cannons.Length; i++)
+                if (cannons[i].side == side && cannons[i].pivot != null && !destroyed[i] && manned[i] && !IsDrowned(i)) guns++;
+            int volley = CannonballSystem.Instance != null ? CannonballSystem.Instance.OpenVolley(guns) : 0;
+            VolleyFired?.Invoke(this, side, volley, guns, Ammo(LoadedAmmoIndex(side)));
             for (int i = 0; i < cannons.Length; i++)
             {
                 if (cannons[i].side != side || cannons[i].pivot == null || destroyed[i] || !manned[i] || IsDrowned(i)) continue;
                 shotAmmo[i] = loaded;
+                shotVolley[i] = volley;
                 float delay = t;
                 if (Random.value < hangFireChance) delay += Random.Range(hangFireDelay.x, hangFireDelay.y);
                 fireAt[i] = now + delay;
@@ -718,8 +753,10 @@ namespace SailingGame.Combat
             for (int p = 0; p < ammo.pellets; p++)
             {
                 Vector2 cone = p == 0 && ammo.pellets == 1 ? Vector2.zero : Random.insideUnitCircle * ammo.pelletSpread;
-                CannonballSystem.Instance?.Launch(muzzle, ShotVelocity(c, ammo, elev, pitch + cone.y, turn + cone.x), this, ammo, p == 0);
+                CannonballSystem.Instance?.Launch(muzzle, ShotVelocity(c, ammo, elev, pitch + cone.y, turn + cone.x), this, ammo, p == 0, shotVolley[i]);
             }
+            CannonballSystem.Instance?.GunFired(shotVolley[i]);
+            shotVolley[i] = 0;
             GunSmoke.Instance?.Shot(muzzle, c.Direction, shipVel, c.muzzleRadius);
 
             // The gun kicks the ship back, and (fired high on the side) rolls it away from the shot.

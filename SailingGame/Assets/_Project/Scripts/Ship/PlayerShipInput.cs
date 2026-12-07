@@ -9,6 +9,7 @@ namespace SailingGame.Ship
     /// The player's keyboard as orders to <see cref="ShipHelmControl"/> (the mouse aims through <see cref="ShipAiming"/>).
     /// W / S — sail order in 2% steps at the crew's pace. A / D — move the helm; it stays where it was left.
     /// Q / E — fire the port / starboard broadside. 1 / 2 / 3 — load round shot / chain shot / grapeshot
+    /// (Shift + 1/2/3 — draw the charge already in the guns and load that kind at once: a whole reload)
     /// (after the next broadside if the guns are loaded). , / . — turn the WIND by 15 degrees (test).
     /// G — all hands to the leaks and pumps (again: back to normal duties).
     /// T — TEST: a fire on your deck; Shift+T — on the enemy the camera is locked on; Ctrl+T — put out every fire.
@@ -62,11 +63,15 @@ namespace SailingGame.Ship
             }
             if (keyboard.qKey.wasPressedThisFrame) helm.Fire(Broadside.Port);
             if (keyboard.eKey.wasPressedThisFrame) helm.Fire(Broadside.Starboard);
-            if (keyboard.digit1Key.wasPressedThisFrame) helm.SelectAmmo(AmmoKind.Round);
-            if (keyboard.digit2Key.wasPressedThisFrame) helm.SelectAmmo(AmmoKind.Chain);
-            if (keyboard.digit3Key.wasPressedThisFrame) helm.SelectAmmo(AmmoKind.Grape);
-            if (keyboard.gKey.wasPressedThisFrame && crew != null) crew.StartJob(CrewDuty.Leaks);
-            if (keyboard.fKey.wasPressedThisFrame && crew != null) crew.StartJob(CrewDuty.Fire);
+            bool pick = false;
+            if (keyboard.digit1Key.wasPressedThisFrame) { helm.SelectAmmo(AmmoKind.Round); pick = true; }
+            if (keyboard.digit2Key.wasPressedThisFrame) { helm.SelectAmmo(AmmoKind.Chain); pick = true; }
+            if (keyboard.digit3Key.wasPressedThisFrame) { helm.SelectAmmo(AmmoKind.Grape); pick = true; }
+            // Shift + 1/2/3: also draw the charge already in the guns and load this kind now (a whole reload)
+            if (pick && keyboard.shiftKey.isPressed) { helm.Redraw(Broadside.Port); helm.Redraw(Broadside.Starboard); }
+            // G / F: start the job, or call it off (only after ShipCrewOrders.cancelAfter seconds)
+            if (keyboard.gKey.wasPressedThisFrame && crew != null) crew.Toggle(CrewDuty.Leaks);
+            if (keyboard.fKey.wasPressedThisFrame && crew != null) crew.Toggle(CrewDuty.Fire);
             if (keyboard.rKey.wasPressedThisFrame) ShipDamage.RepairAll(damage);
             if (keyboard.tKey.wasPressedThisFrame) TestFire(keyboard);
         }

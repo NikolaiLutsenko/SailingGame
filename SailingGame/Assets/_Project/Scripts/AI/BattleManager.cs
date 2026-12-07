@@ -32,6 +32,12 @@ namespace SailingGame.AI
         [Tooltip("The ally starts this far to the player's side, m")]
         public float allyDistance = 160f;
 
+        [Header("Wind")]
+        [Tooltip("Every battle starts with a new wind: any direction, a speed in windSpeedRange")]
+        public bool randomWind = true;
+        [Tooltip("Mean wind speed of a battle, m/s (~4 light breeze .. ~11 fresh)")]
+        public Vector2 windSpeedRange = new Vector2(4f, 11f);
+
         public BattleMode Mode { get; private set; }
 
         GUIStyle bigStyle, smallStyle;
@@ -102,7 +108,18 @@ namespace SailingGame.AI
                     break;
             }
             string what = mode == BattleMode.TargetPractice ? "target practice" : $"{mode}, {(Difficulty != null ? Difficulty.name : "?")}";
+            var wind = SailingGame.Wind.WindSystem.Instance;
+            if (randomWind && wind != null && mode != BattleMode.TargetPractice)
+                wind.SetBase(Random.Range(0f, 360f), Random.Range(windSpeedRange.x, windSpeedRange.y));
+            if (wind != null)
+            {
+                // Where the wind comes from, seen from the player's bow (0 = right ahead)
+                float from = Mathf.Repeat(wind.baseDirection + 180f, 360f);
+                float rel = Vector3.SignedAngle(bow, Rotate(Vector3.forward, from), Vector3.up);
+                what += $", wind {wind.baseSpeed:F1} m/s from {from:F0}° ({rel:+0;-0}° off the player's bow)";
+            }
             Debug.Log($"[Battle] new battle: {what}");
+            BattleRecorder.Instance?.BeginBattle(this, mode, Difficulty != null ? Difficulty.name : "?");
         }
 
         /// <summary>Puts an AI ship at a point, heading <paramref name="turn"/> degrees from the player's heading, and starts its AI.</summary>

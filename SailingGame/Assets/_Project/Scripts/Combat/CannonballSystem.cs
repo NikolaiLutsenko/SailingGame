@@ -80,10 +80,12 @@ namespace SailingGame.Combat
             public bool underwater;
             public Collider cutSpar;        // chain shot: the yard it just cut through (its wide sweep would meet it again)
             public Vector3 plungeAt;        // where it went into the water
+            public float plungeAge;         // its age then
             public float age, trailCarry;
             public int ricochets;
             public UnityEngine.Object owner;
             public int id;                  // unique per ball (sound: a ball whistles past once)
+            public int volley;              // the broadside it belongs to (0 = none; set to 0 once it no longer counts)
             public GameObject ownerShip;
             // Inside a hull (went in through one side): which, and where it will come out (zone-root local)
             public ShipHitZones insideShip;
@@ -115,6 +117,77 @@ namespace SailingGame.Combat
             public bool stopped;
             /// <summary>What was fired (null = plain round shot).</summary>
             public AmmoType ammo;
+            /// <summary>The broadside the ball belongs to (0 = none): see <see cref="VolleyLanded"/>.</summary>
+            public int volley;
+        }
+
+        // ------------------------------------------------------------------ broadsides
+        // A broadside is done when every gun ordered has fired and no ball of it is still flying (or running on under water)
+
+        class VolleyState { public int gunsToFire, inFlight; public float opened; }
+        readonly Dictionary<int, VolleyState> volleys = new Dictionary<int, VolleyState>();
+        readonly List<int> volleyDone = new List<int>();
+        static int lastVolleyId;
+
+        /// <summary>The last ball of a broadside is done (hit or in the sea): its id.</summary>
+        public static event Action<int> VolleyLanded;
+
+        /// <summary>A new broadside of this many guns: its id, to give to <see cref="Launch"/> and <see cref="GunFired"/>.</summary>
+        public int OpenVolley(int guns)
+        {
+            int id = ++lastVolleyId;
+            volleys[id] = new VolleyState { gunsToFire = guns, opened = Time.time };
+            return id;
+        }
+
+        /// <summary>One gun of the broadside has gone off (after its balls were launched).</summary>
+        public void GunFired(int volley)
+        {
+            if (volley == 0 || !volleys.TryGetValue(volley, out var v)) return;
+            v.gunsToFire--;
+            CheckVolley(volley, v);
+        }
+
+        void BallGone(in Ball b)
+        {
+            if (b.volley == 0 || !volleys.TryGetValue(b.volley, out var v)) return;
+            v.inFlight--;
+            CheckVolley(b.volley, v);
+        }
+
+        /// <summary>
+        /// Gone into the sea away from any ship: done for the broadside's report (it may still run on a little under
+        /// water, but the report does not wait for a ball sinking slowly).
+        /// </summary>
+        void BallDoneForVolley(ref Ball b)
+        {
+            if (b.volley == 0) return;
+            BallGone(b);
+            b.volley = 0;
+        }
+
+        void CheckVolley(int id, VolleyState v)
+        {
+            if (v.gunsToFire > 0 || v.inFlight > 0) return;
+            volleys.Remove(id);
+            VolleyLanded?.Invoke(id);
+        }
+
+        /// <summary>Within 60 m of any ship's centre (a ball under water there can still hole her below the waterline).</summary>
+        static bool NearShip(Vector3 p)
+        {
+            foreach (var z in ShipHitZones.All)
+                if (z != null && (z.transform.position - p).sqrMagnitude < 60f * 60f) return true;
+            return false;
+        }
+
+        /// <summary>A broadside never finished (a gun that never fired, a ball lost): closed after half a minute.</summary>
+        void ExpireVolleys()
+        {
+            if (volleys.Count == 0) return;
+            volleyDone.Clear();
+            foreach (var kv in volleys) if (Time.time - kv.Value.opened > 30f) volleyDone.Add(kv.Key);
+            foreach (int id in volleyDone) { volleys.Remove(id); VolleyLanded?.Invoke(id); }
         }
 
         public static event Action<ShipHit> HitShip;
@@ -172,12 +245,14 @@ namespace SailingGame.Combat
         }
 
         /// <summary>A new ball at <paramref name="position"/> with world velocity <paramref name="velocity"/>.</summary>
-        public void Launch(Vector3 position, Vector3 velocity, UnityEngine.Object owner = null, AmmoType ammo = null, bool primary = true)
+        public void Launch(Vector3 position, Vector3 velocity, UnityEngine.Object owner = null, AmmoType ammo = null, bool primary = true, int volley = 0)
         {
+            if (volley != 0 && volleys.TryGetValue(volley, out var v)) v.inFlight++;
+            else volley = 0;
             balls.Add(new Ball
             {
                 pos = position, vel = velocity, owner = owner, ownerShip = (owner as Component)?.gameObject, sail = -1,
-                ammo = ammo, dragK = ammo != null ? ammo.DragK : DragK, primary = primary, id = ++lastBallId,
+                ammo = ammo, dragK = ammo != null ? ammo.DragK : DragK, primary = primary, id = ++lastBallId, volley = volley,
             });
         }
 
@@ -225,6 +300,7 @@ namespace SailingGame.Combat
             bool ships = ShipHitZones.All.Count > 0;
             if (ships) ShipHitZones.SyncAll();
 
+            ExpireVolleys();
             for (int i = balls.Count - 1; i >= 0; i--)
             {
                 var b = balls[i];
@@ -234,15 +310,18 @@ namespace SailingGame.Combat
                 else Step(ref b.pos, ref b.vel, b.dragK, gravity, dt);
                 float speed;
                 b.age += dt;
-                if (ships && !TraceShips(ref b, prev, ocean)) { balls.RemoveAt(i); continue; }
+                if (ships && !TraceShips(ref b, prev, ocean)) { BallGone(b); balls.RemoveAt(i); continue; }
                 if (ships && b.insideHull == null) SweepDecks(ref b, prev);
                 float splashScale = b.ammo != null ? b.ammo.splashScale : 1f;
 
                 if (b.underwater)
                 {
+                    // Near a ship it may still hole her under water — but only in its first moments there
+                    if (b.volley != 0 && b.age - b.plungeAge > 1.5f) BallDoneForVolley(ref b);
                     if (b.insideHull == null && (b.vel.magnitude < underwaterMinSpeed || b.pos.y < b.plungeAt.y - underwaterMaxDepth))
                     {
                         ReportWater(b, b.plungeAt);
+                        BallGone(b);
                         balls.RemoveAt(i);
                         continue;
                     }
@@ -271,11 +350,13 @@ namespace SailingGame.Combat
                         Splash(new Vector3(b.pos.x, water, b.pos.z), b.vel, splashScale);
                         b.underwater = true;
                         b.plungeAt = new Vector3(b.pos.x, water, b.pos.z);
+                        b.plungeAge = b.age;
+                        if (!NearShip(b.pos)) BallDoneForVolley(ref b);
                         balls[i] = b;
                         continue;
                     }
                 }
-                if (b.age > maxLifetime) { ReportWater(b, b.underwater ? b.plungeAt : (Vector3?)null); balls.RemoveAt(i); continue; }
+                if (b.age > maxLifetime) { ReportWater(b, b.underwater ? b.plungeAt : (Vector3?)null); BallGone(b); balls.RemoveAt(i); continue; }
 
                 EmitTrail(ref b, prev, Mathf.Max(1f, 4f * pixelSize * Vector3.Distance(camPos, b.pos) / 0.35f));
                 balls[i] = b;
@@ -328,7 +409,7 @@ namespace SailingGame.Combat
             HitShip?.Invoke(new ShipHit
             {
                 owner = b.owner, ship = ship, part = part, index = index, point = point, normal = normal,
-                velocity = vel, uv = uv, exit = exit, stopped = stopped, ammo = b.ammo,
+                velocity = vel, uv = uv, exit = exit, stopped = stopped, ammo = b.ammo, volley = b.volley,
             });
         }
 

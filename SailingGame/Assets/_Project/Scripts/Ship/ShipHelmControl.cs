@@ -70,6 +70,9 @@ namespace SailingGame.Ship
             if (cannons != null) cannons.SelectAmmo((int)kind);
         }
 
+        /// <summary>Draw the charge of a side and load the selected shot instead (a whole reload). True if it does.</summary>
+        public bool Redraw(Broadside side) => cannons != null && cannons.Redraw(side);
+
         /// <summary>Lay a side's guns on a point (on the water, or on a ship — then the point rides with her).</summary>
         public void AimAt(Broadside side, Vector3 point, Transform target = null)
         {
@@ -103,6 +106,22 @@ namespace SailingGame.Ship
 
         /// <summary>Turning radius now, m (grows with the sail set).</summary>
         public float TurnRadius => turnRadius * Vector2.Lerp(noSailTurn, fullSailTurn, SailSet).x;
+
+        /// <summary>
+        /// How fast she turns now with the helm hard over, degrees per second: her speed over the turning radius, at most
+        /// the turn rate limit (both by the sail set), less with water in the hold. The same numbers FixedUpdate uses.
+        /// </summary>
+        public float TurnRateNow
+        {
+            get
+            {
+                float steerSpeed = Mathf.Max(Mathf.Abs(Speed), minSteerSpeed);
+                Vector2 sailTurn = Vector2.Lerp(noSailTurn, fullSailTurn, SailSet);
+                float rate = Mathf.Min(steerSpeed / Mathf.Max(turnRadius * sailTurn.x, 1f), maxTurnRate * sailTurn.y * Mathf.Deg2Rad) *
+                             (crew != null ? crew.TurnFactor : 1f);
+                return rate * Mathf.Rad2Deg;
+            }
+        }
 
         /// <summary>Where the bow points, level.</summary>
         public Vector3 Bow

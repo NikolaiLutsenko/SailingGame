@@ -105,6 +105,15 @@ namespace SailingGame.Wind
             Direction = Mathf.Repeat(MeanDirection + N(t / gustPeriod, seedOffset + 73.1f) * gustVeer, 360f);
         }
 
+        /// <summary>A new mean wind (a new battle): direction it blows toward and speed; the waves are rebuilt for it.</summary>
+        public void SetBase(float direction, float speed)
+        {
+            baseDirection = Mathf.Repeat(direction, 360f);
+            baseSpeed = Mathf.Max(0f, speed);
+            Evaluate(Application.isPlaying ? Time.time : 0f);
+            PushToOcean(force: true);
+        }
+
         void PushToOcean(bool force)
         {
             if (!driveOcean) return;

@@ -13,7 +13,8 @@ MonoBehaviour:
   m_Name: Normal
   m_EditorClassIdentifier: Assembly-CSharp::SailingGame.AI.AIDifficulty
   aimError: 0.6
-  leadAccuracy: 0.85
+  leadAccuracy: 1
+  leadError: 0.15
   reactionTime: 0.7
   minCoverage: 0.3
   reassessInterval: 1.5

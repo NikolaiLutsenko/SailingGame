@@ -10,13 +10,18 @@ namespace SailingGame.AI
     public class AIDifficulty : ScriptableObject
     {
         [Header("Gunnery")]
-        [Tooltip("Aiming mistake, degrees (a new one for every broadside): sideways and in range")]
+        [Tooltip("Aiming mistake, degrees (a new one for every broadside, at 300 m: less close in, more far out): sideways and in range")]
         public float aimError = 0.6f;
-        [Tooltip("How much of the target's motion during the flight the AI allows for (1 = exactly)")]
-        [Range(0f, 1.2f)] public float leadAccuracy = 0.85f;
+        [Tooltip("On average, how much of the target's motion during the flight the AI allows for (1 = right on average; " +
+                 "the mistake of each broadside is leadError)")]
+        [Range(0f, 1.2f)] public float leadAccuracy = 1f;
+        [Tooltip("Mistake in the lead, a share of her motion during the flight (a new one for every broadside, standard " +
+                 "deviation): Easy 0.3, Normal 0.15, Hard 0.07 — even the best judges her speed a little wrong")]
+        [Range(0f, 1f)] public float leadError = 0.15f;
         [Tooltip("Seconds the shot must stay good before the AI fires (reaction)")]
         public float reactionTime = 0.7f;
-        [Tooltip("Fires only when the broadside's spread covers at least this much of the target (0..1)")]
+        [Tooltip("Fires only when each ball has at least this chance to hit (from the spread, its own aiming error, distance and her angle); " +
+                 "also sets the ranges it fights at")]
         [Range(0f, 1f)] public float minCoverage = 0.3f;
 
         [Header("Tactics")]
@@ -38,11 +43,11 @@ namespace SailingGame.AI
             switch (level)
             {
                 case "Easy":
-                    d.aimError = 1.3f; d.leadAccuracy = 0.5f; d.reactionTime = 1.6f; d.minCoverage = 0.15f;
+                    d.aimError = 1.3f; d.leadAccuracy = 0.9f; d.leadError = 0.3f; d.reactionTime = 1.6f; d.minCoverage = 0.15f;
                     d.reassessInterval = 3f; d.seeksRaking = 0f; d.evades = 0f; d.switchesAmmo = false; d.retreats = false;
                     break;
                 case "Hard":
-                    d.aimError = 0.25f; d.leadAccuracy = 1f; d.reactionTime = 0.25f; d.minCoverage = 0.45f;
+                    d.aimError = 0.25f; d.leadAccuracy = 1f; d.leadError = 0.07f; d.reactionTime = 0.25f; d.minCoverage = 0.45f;
                     d.reassessInterval = 0.75f; d.seeksRaking = 1f; d.evades = 1f; d.switchesAmmo = true; d.retreats = true;
                     break;
             }

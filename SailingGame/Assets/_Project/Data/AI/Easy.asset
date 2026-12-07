@@ -13,7 +13,8 @@ MonoBehaviour:
   m_Name: Easy
   m_EditorClassIdentifier: Assembly-CSharp::SailingGame.AI.AIDifficulty
   aimError: 1.3
-  leadAccuracy: 0.5
+  leadAccuracy: 0.9
+  leadError: 0.3
   reactionTime: 1.6
   minCoverage: 0.15
   reassessInterval: 3

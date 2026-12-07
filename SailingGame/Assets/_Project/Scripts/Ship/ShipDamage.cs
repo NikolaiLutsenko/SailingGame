@@ -44,6 +44,8 @@ namespace SailingGame.Ship
         public float underwaterLeakBoost = 1.5f;
         [Tooltip("Pumps, m^3 of water per second (game time), worked by the reference crew (ShipCrewOrders.referenceCrew): more men, more water")]
         public float pumpRate = 0.3f;
+        [Tooltip("The hull is shot to pieces (she sinks) when its HP falls to this share of the full, 0..1")]
+        [Range(0f, 0.1f)] public float brokenUpAt = 0.01f;
         [Tooltip("Carpenters plug holes, m² of hole per second for the reference crew (normal duties; the lowest leaking hole first). " +
                  "All hands to the leaks: faster (ShipCrewOrders)")]
         public float plugRate = 0.0006f;
@@ -482,6 +484,8 @@ namespace SailingGame.Ship
                 nextScatter -= scatterEveryHealth;
                 ScatterWreckage();
             }
+            // Nothing left of her but splinters: she goes (not a ship hanging on with a handful of HP)
+            if (HullHP <= hullHPMax * Mathf.Clamp01(brokenUpAt)) HullHP = 0f;
             if (HullHP <= 0f && !Foundering)
             {
                 Debug.Log($"[Damage] {name}: hull HP 0 ({why}): she breaks up and sinks");
@@ -531,17 +535,41 @@ namespace SailingGame.Ship
         public float PartHealth(HitPart part, int index) =>
             partDamage.TryGetValue((part, index), out float d) ? Mathf.Clamp01(1f - d / 100f) : 1f;
 
+        /// <summary>
+        /// What one ball did to a ship: the ship, the hit, men killed, hull HP lost, guns dismounted, masts brought down
+        /// (for the broadside report).
+        /// </summary>
+        public static event System.Action<ShipDamage, CannonballSystem.ShipHit, int, float, int, int> HitDone;
+
         void OnHit(CannonballSystem.ShipHit h)
         {
             if (zones == null || h.ship != zones) return;
+            int crew0 = Crew, guns0 = DestroyedGuns(), masts0 = FallenMasts;
+            float hp0 = HullHP;
+            ApplyHit(h);
+            HitDone?.Invoke(this, h, crew0 - Crew, hp0 - HullHP, DestroyedGuns() - guns0, FallenMasts - masts0);
+        }
+
+        int DestroyedGuns()
+        {
+            if (cannons == null) return 0;
+            int n = 0;
+            for (int i = 0; i < cannons.cannons.Length; i++) if (cannons.IsDestroyed(i)) n++;
+            return n;
+        }
+
+        void ApplyHit(CannonballSystem.ShipHit h)
+        {
             using var _ = PerfTimer.Measure("Damage");
             var ammo = h.ammo != null ? h.ammo : defaultAmmo ??= AmmoType.CreateDefault(AmmoKind.Round);
+            float energy = Mathf.Clamp01(h.velocity.sqrMagnitude / (150f * 150f));
+            // A spent ball or pellet kills fewer men: the same 0.3..1 of its force as for the hull
+            float killForce = Mathf.Lerp(0.3f, 1f, energy);
             if (h.part == HitPart.Deck)
             {
-                Kill(ammo.crewKillsDeck, ammo.crewKillScale);
+                Kill(ammo.crewKillsDeck, ammo.crewKillScale * killForce);
                 return;
             }
-            float energy = Mathf.Clamp01(h.velocity.sqrMagnitude / (150f * 150f));
             float dmg = h.part switch
             {
                 HitPart.Hull => hullHitDamage * ammo.hullDamage,
@@ -577,7 +605,7 @@ namespace SailingGame.Ship
                 // Through the side at gun-deck height the splinters fly among the gun crews; below it, into the hold
                 bool gunDeck = transform.InverseTransformPoint(h.point).y > hull.deckY - 0.3f;
                 Vector2Int k = gunDeck ? ammo.crewKillsHull : killedBelowDeck;
-                Kill(h.exit ? new Vector2Int(k.x / 2, k.y / 2) : k, ammo.crewKillScale);
+                Kill(h.exit ? new Vector2Int(k.x / 2, k.y / 2) : k, ammo.crewKillScale * killForce);
                 if (!h.exit) HitGuns(h, ammo);
                 DamageHull(hullHitHP * ammo.hullHPScale * Mathf.Lerp(0.3f, 1f, energy) * (h.exit ? 0.33f : 1f) / Mathf.Max(hullToughness, 0.1f),
                            "shot to pieces");
