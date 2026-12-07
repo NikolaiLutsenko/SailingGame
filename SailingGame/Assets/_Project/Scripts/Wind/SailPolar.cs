@@ -22,7 +22,7 @@ namespace SailingGame.Wind
         [Min(0.5f)] public float maxSpeed = 6f;
 
         [Tooltip("Game speed multiplier on top of the realistic speeds above (realistic speeds feel too slow in a game)")]
-        [Min(0.1f)] public float gameSpeedMultiplier = 3.75f;
+        [Min(0.1f)] public float gameSpeedMultiplier = 3.2f;
 
         [Tooltip("Game rule: she always makes some way, even head to wind (fraction of the best speed); real ships stop there")]
         [Range(0f, 1f)] public float upwindMin = 0.3f;

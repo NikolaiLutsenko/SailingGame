@@ -13758,7 +13758,7 @@ MonoBehaviour:
   damping: 0.07
   sourceStrength: 0.9
   ringWidth: 1.5
-  gravityScale: 14.0625
+  gravityScale: 10.24
   shortWaveLength: 1.5
   shortWaveDamp: 2
   sternSink: 0.5
@@ -62397,7 +62397,7 @@ MonoBehaviour:
   amplitude: 0.12
   width: 0.2
   opacity: 0.35
-  speedScale: 3.75
+  speedScale: 3.2
   seaLevel: 0
 --- !u!114 &1902837197
 MonoBehaviour:
@@ -67118,7 +67118,7 @@ MonoBehaviour:
   fetch: 150000
   spreadBlend: 0.85
   swell: 0.5
-  heightScale: 1
+  heightScale: 0.85
   choppiness: 1.1
   shortWavesFade: 0.02
   peakEnhancement: 3.3

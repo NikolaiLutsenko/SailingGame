@@ -22,9 +22,16 @@ Material:
   m_LockedProperties: 
   m_SavedProperties:
     serializedVersion: 3
-    m_TexEnvs: []
+    m_TexEnvs:
+    - _ClothArray:
+        m_Texture: {fileID: 18700000, guid: bb2780173574e194282f2d83a5e76cea, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
+    - _ClothScale: 0.6
+    - _ClothSlice: 5
+    - _ClothStrength: 0.5
     - _Detail: 1
     - _DetailFade: 160
     - _Dirt: 0.15

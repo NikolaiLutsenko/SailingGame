@@ -18,10 +18,14 @@ namespace SailingGame.Ship
         public float maxAcceleration = 0.9f;
 
         [Header("Rudder")]
-        [Tooltip("Turning radius with full rudder, m (~1.5 hull lengths)")]
+        [Tooltip("Turning radius with full rudder, m (~1.5 hull lengths). Replaced at start by turnRadiusInLengths if that is > 0")]
         public float turnRadius = 60f;
-        [Tooltip("Turn rate limit, degrees per second")]
+        [Tooltip("Turn rate limit, degrees per second (for a ship of referenceLength; longer ships less)")]
         public float maxTurnRate = 12f;
+        [Tooltip("Turning radius in hull lengths (any ship: a first-rate turns a far wider circle than a frigate); 0 = use turnRadius")]
+        public float turnRadiusInLengths = 1.5f;
+        [Tooltip("Hull length the turn rate limit is given for, m (the frigate's); a longer ship's limit is lower in proportion")]
+        public float referenceLength = 40f;
         [Tooltip("The rudder acts as if the ship moved at least this fast, m/s. Real ships cannot steer without speed; " +
                  "a small minimum keeps the ship from getting stuck head to wind")]
         public float minSteerSpeed = 3f;
@@ -120,6 +124,12 @@ namespace SailingGame.Ship
             damage = GetComponent<ShipDamage>();
             crew = GetComponent<ShipCrewOrders>();
             if (polar == null) polar = SailPolar.CreateDefault();
+            // A bigger ship turns a wider circle and, at most, more slowly
+            if (hull != null && hull.Length > 1f)
+            {
+                if (turnRadiusInLengths > 0f) turnRadius = hull.Length * turnRadiusInLengths;
+                if (referenceLength > 0f) maxTurnRate *= Mathf.Min(1f, referenceLength / hull.Length);
+            }
         }
 
         void FixedUpdate()

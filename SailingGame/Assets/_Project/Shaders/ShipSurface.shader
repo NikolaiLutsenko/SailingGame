@@ -38,6 +38,18 @@ Shader "SailingGame/ShipSurface"
         _WeedColor ("Weed Tint", Color) = (0.42, 0.46, 0.3, 1)
         _SaltStrength ("Salt Streaks", Range(0, 1)) = 0
 
+        [Header(Detail Material (CC0 PBR set, ship space))]
+        [NoScaleOffset] _DetailArray ("Detail Array (R bright, G rough, B AO, A height)", 2DArray) = "" {}
+        _DetailSlice ("Slice (-1 = none)", Float) = -1
+        _DetailScale ("Metres Per Tile", Float) = 2
+        _DetailAlbedo ("Colour", Range(0, 1)) = 0.6
+        _DetailRough ("Roughness", Range(0, 1)) = 0.6
+        _DetailAO ("Crevices", Range(0, 1)) = 0.6
+        _DetailBump ("Relief", Range(0, 3)) = 1
+
+        [Header(Battle Damage (per ship, set by ShipDamage))]
+        _BattleDamage ("Battle Damage", Range(0, 1)) = 0
+
         [HideInInspector] _Cull ("Cull", Float) = 2
     }
 
@@ -84,6 +96,7 @@ Shader "SailingGame/ShipSurface"
                 float4 tangentOS  : TANGENT;
                 float2 uv         : TEXCOORD0;
                 float3 shipPos    : TEXCOORD2;
+                float3 shipNormal : TEXCOORD3;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -96,6 +109,7 @@ Shader "SailingGame/ShipSurface"
                 half4 tangentWS   : TEXCOORD3;
                 float3 shipPos    : TEXCOORD4;
                 half fogFactor    : TEXCOORD5;
+                float3 shipNormal : TEXCOORD6;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -113,6 +127,7 @@ Shader "SailingGame/ShipSurface"
                 o.tangentWS = half4(nrm.tangentWS, sign);
                 o.uv = TRANSFORM_TEX(v.uv, _BaseMap);
                 o.shipPos = v.shipPos;
+                o.shipNormal = v.shipNormal;
                 o.fogFactor = ComputeFogFactor(pos.positionCS.z);
                 return o;
             }
@@ -124,6 +139,7 @@ Shader "SailingGame/ShipSurface"
                 SurfaceData s;
                 half ao;
                 InitializeShipSurfaceData(i.uv, i.shipPos, viewDist, i.normalWS.y, s, ao);
+                float relief = ApplyShipDetail(s, i.shipPos, i.shipNormal);
 
                 InputData d = (InputData)0;
                 d.positionWS = i.positionWS;
@@ -139,6 +155,18 @@ Shader "SailingGame/ShipSurface"
                 d.normalWS = n;
             #endif
                 d.normalWS = NormalizeNormalPerPixel(d.normalWS);
+                // Relief of the detail material: bump from the height's screen derivatives (no tangents), up close only
+                float bumpFade = saturate(1.0 - viewDist / 70.0);
+                if (bumpFade > 0.0)
+                {
+                    float3 dpdx = ddx(i.positionWS), dpdy = ddy(i.positionWS);
+                    float hx = ddx(relief) * bumpFade, hy = ddy(relief) * bumpFade;
+                    float3 r1 = cross(dpdy, d.normalWS), r2 = cross(d.normalWS, dpdx);
+                    float det = dot(dpdx, r1);
+                    float3 grad = (det < 0.0 ? -1.0 : 1.0) * (hx * r1 + hy * r2);
+                    float3 bumped = abs(det) * d.normalWS - grad;
+                    if (dot(bumped, bumped) > 1e-20) d.normalWS = normalize(bumped);
+                }
                 d.viewDirectionWS = GetWorldSpaceNormalizeViewDir(i.positionWS);
                 d.shadowCoord = TransformWorldToShadowCoord(i.positionWS);
                 d.fogCoord = InitializeInputDataFog(float4(i.positionWS, 1.0), i.fogFactor);

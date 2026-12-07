@@ -18,7 +18,7 @@ MonoBehaviour:
   diameter: 0.117
   mass: 5.4
   dragScale: 3
-  maxElevation: 10
+  maxElevation: 14
   dispersion: {x: 0.6, y: 0.25}
   pellets: 1
   pelletSpread: 0
@@ -31,6 +31,7 @@ MonoBehaviour:
   sailHoleStretch: 3.5
   splinterScale: 0.5
   hullDamage: 0.2
+  hullHPScale: 0.3
   mastDamage: 3
   yardDamage: 4
   sailDamage: 10

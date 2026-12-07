@@ -39,6 +39,12 @@ namespace SailingGame.Combat
         public Vector2 lifetime = new Vector2(1.5f, 2.5f);
         [Tooltip("Seconds the jet holds together before it starts to drift and dissolve (added to the lifetime)")]
         public float jetTime = 0.3f;
+        [Tooltip("Gun smoke puffs: size times this (2026-12-07: +15%)")]
+        public float smokeScale = 1.15f;
+        [Tooltip("Gun smoke puffs: lifetime times this (2026-12-07: x1.7, it lingers and spreads)")]
+        public float smokeLifetimeScale = 1.7f;
+        [Tooltip("How much a puff has grown by the end of its life (it spreads out as it thins)")]
+        public float smokeGrowth = 2.1f;
         [Tooltip("Smoke drifts with the wind times this")]
         public float windScale = 1f;
         [Tooltip("Slow swirling of the cloud")]
@@ -76,7 +82,8 @@ namespace SailingGame.Combat
             {
                 var main = smoke.main;
                 main.gravityModifier = -0.012f;   // warm smoke rises a little
-                // No rotation: the 6-way light maps are in camera space (the shader mirrors half of the puffs instead)
+                // Each puff turned at random (and turning slowly) so no two look alike: the shader takes the light maps'
+                // frame from the sprite itself, so the light still comes from the right side
                 // The baked puff grows by itself through the flipbook: the burst plays fast while the jet forms, then slowly
                 var sheet = smoke.textureSheetAnimation;
                 sheet.enabled = true;
@@ -90,7 +97,10 @@ namespace SailingGame.Combat
                     new Keyframe(0f, 0.14f, 2.5f, 2.5f), new Keyframe(0.12f, 0.35f, 1.1f, 1.1f), new Keyframe(1f, 0.999f, 0.6f, 0.6f)));
                 var size = smoke.sizeOverLifetime;
                 size.enabled = true;
-                size.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 1f, 1f, 1.2f));
+                // Spreads all its life: fast while the blast is fresh, slower and slower as it drifts off
+                size.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(
+                    new Keyframe(0f, 1f, 2.2f, 2.2f), new Keyframe(0.35f, Mathf.Lerp(1f, smokeGrowth, 0.55f), 1.2f, 1.2f),
+                    new Keyframe(1f, smokeGrowth, 0.4f, 0.4f)));
                 var color = smoke.colorOverLifetime;
                 color.enabled = true;
                 var g = new Gradient();
@@ -98,7 +108,9 @@ namespace SailingGame.Combat
                     new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 0.25f), new GradientColorKey(Color.white, 1f) },
                     // Dense jet, then it thins out bit by bit while the wind carries it
                     // Alpha only softens the very end: the shader dissolves the smoke by eroding it (GunSmoke: age)
-                    new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(1f, 0.6f), new GradientAlphaKey(0.7f, 0.85f), new GradientAlphaKey(0f, 1f) });
+                    // and spreads: the more it has spread, the thinner it is, gone smoothly at the end
+                    new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0.9f, 0.25f), new GradientAlphaKey(0.65f, 0.55f),
+                            new GradientAlphaKey(0.32f, 0.8f), new GradientAlphaKey(0f, 1f) });
                 color.color = g;
                 var limit = smoke.limitVelocityOverLifetime;
                 limit.enabled = true;
@@ -261,8 +273,8 @@ namespace SailingGame.Combat
                         position = muzzle + axis * dist + Vector3.up * Random.Range(-0.1f, 0.3f) * width,
                         shipVelocity = shipVelocity,
                         velocity = axis * Mathf.Lerp(puffDrift.x, puffDrift.y, t),
-                        size = width / Mathf.Max(puffFill, 0.05f),
-                        lifetime = jetTime + Random.Range(lifetime.x, lifetime.y),
+                        size = width / Mathf.Max(puffFill, 0.05f) * smokeScale,
+                        lifetime = (jetTime + Random.Range(lifetime.x, lifetime.y)) * smokeLifetimeScale,
                         heat = Mathf.Clamp01(1f - t * 1.7f),   // the first part of the jet is still burning
                         powder = 1f,
                     });
@@ -344,6 +356,8 @@ namespace SailingGame.Combat
                     ep.velocity = p.velocity + p.shipVelocity * 0.3f;
                     ep.startSize = p.size;
                     ep.startLifetime = p.lifetime;
+                    ep.rotation = Random.Range(0f, 360f);
+                    ep.angularVelocity = Random.Range(-12f, 12f);
                     ep.startColor = new Color(p.heat, p.powder, 1f, 1f);   // R = heat for the shader's fire glow, G = powder smoke (0 = wood dust)
                     smoke.Emit(ep, 1);
                     pendingPuffs.RemoveAt(i);

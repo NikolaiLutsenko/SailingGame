@@ -216,18 +216,30 @@ namespace SailingGame.AI
             Consider(Mode.Retreat, uRetreat);
             SetMode(best, $"{target.name} {dist:F0} m");
             ChooseAmmo(dist, to);
-            ChooseDuty(flood);
+            ChooseDuty(flood, inFight);
         }
 
         /// <summary>
-        /// All-hands jobs, the same ones the player orders (timed, cannot be called off, one at a time): fight a fire
-        /// as soon as one burns (it spreads and kills); repairs when the hold fills (sooner while running away), or
-        /// when a mast is badly hurt and the enemy is not close.
+        /// All-hands jobs, the same ones the player orders (timed, cannot be called off, one at a time). A fire: once it
+        /// has taken hold the captain weighs it: in the thick of a fight he keeps the men at the guns a while longer
+        /// (5-9 s), out of it he sends them at once (1-3 s); a fire eating the hull fast, or the hull nearly gone, at once.
+        /// Repairs when the hold fills (sooner while running away), or when a mast is badly hurt and she runs.
         /// </summary>
-        void ChooseDuty(float flood)
+        void ChooseDuty(float flood, bool inFight)
         {
-            if (crewOrders == null || crewOrders.Busy) return;
-            if (crewOrders.CanStart(CrewDuty.Fire)) { crewOrders.StartJob(CrewDuty.Fire); return; }
+            if (crewOrders == null || crewOrders.Busy) { fireNoticed = -1f; return; }
+            var fire = crewOrders.GetComponent<ShipFire>();
+            if (fire != null && fire.Count > 0 && crewOrders.FireReadyIn <= 0f)
+            {
+                if (fireNoticed < 0f)
+                {
+                    fireNoticed = Time.time;
+                    bool urgent = fire.TotalSize > 2.2f || (damage != null && damage.HullHealth < 0.25f);
+                    fireDelay = urgent ? 0f : inFight ? Random.Range(5f, 9f) : Random.Range(1f, 3f);
+                }
+                if (Time.time - fireNoticed >= fireDelay && crewOrders.StartJob(CrewDuty.Fire)) { fireNoticed = -1f; return; }
+            }
+            else fireNoticed = -1f;
             bool leaking = damage != null && damage.UnderwaterHoles > 0;
             bool masts = damage != null && damage.MastRepairNeeded(crewOrders.mastRepairTo) > 0.3f;
             // More holes than the carpenters can handle: the water only gains, so all hands once it starts to tell
@@ -235,6 +247,8 @@ namespace SailingGame.AI
             if ((leaking && (overwhelmed || flood > 0.5f || (flood > 0.2f && mode == Mode.Retreat))) || (masts && mode == Mode.Retreat))
                 crewOrders.StartJob(CrewDuty.Leaks);
         }
+
+        float fireNoticed = -1f, fireDelay;
 
         void SetMode(Mode m, string why)
         {

@@ -39,6 +39,19 @@ namespace SailingGame.Combat
         [Tooltip("Holes kept per ship; the oldest goes first")]
         public int maxHolesPerShip = 160;
 
+        [Header("Battered look")]
+        [Tooltip("Grape and musket balls: small splintered pocks in the planking (share of the pellets that leave one)")]
+        [Range(0f, 1f)] public float pockChance = 0.6f;
+        public Vector2 pockSize = new Vector2(0.12f, 0.22f);
+        public int maxPocksPerShip = 400;
+        [Tooltip("Where shot holes crowd together the planking between them is smashed: a big torn, sooty patch")]
+        public float smashedRadius = 1.4f;
+        public int holesToSmash = 2;
+        public Vector2 smashedSize = new Vector2(1.6f, 2.6f);
+        public int maxSmashedPerShip = 40;
+        [Tooltip("Below this hull health the wreck smokes from her shot holes (more and thicker the worse she is)")]
+        [Range(0f, 1f)] public float smokeBelowHealth = 0.6f;
+
         [Header("Readable at a distance (a broadside of 40 balls)")]
         [Tooltip("Planks and chunks torn out of the side per hull hit (big, dark, heavy: seen from far away)")]
         public Vector2Int chunksPerHit = new Vector2Int(3, 6);
@@ -132,7 +145,11 @@ namespace SailingGame.Combat
             float dust = dustSize * 1.5f * (h.exit ? 1.3f : 1f) * (h.part == HitPart.Hull ? 1f : 0.7f) * (holes ? 1f : 0.35f);
             smoke?.Dust(h.point + outward * 0.3f, h.exit ? ballDir : outward, carrier, dust, holes ? dustPuffs : 1, 0.35f);
 
+            MakeDecalMaterials();
             if (h.part == HitPart.Hull && holes && holeMaterial != null && h.ship != null) AddHole(h);
+            // Grape and musket balls: no hole through the side, but the planking is pocked and splintered
+            if (h.part == HitPart.Hull && !holes && pockMaterial != null && h.ship != null && Random.value < pockChance)
+                AddDecal(h, pocks, maxPocksPerShip, pockMaterial, Random.Range(pockSize.x, pockSize.y), 0.6f, "Shot Pock");
         }
 
         /// <summary>A burst of splinters (a mast snapping): count pieces flying out around dir, carried along with carrier.</summary>
@@ -185,37 +202,135 @@ namespace SailingGame.Combat
         /// <summary>Removes every shot hole from a ship (repaired).</summary>
         public void ClearHoles(ShipHitZones ship)
         {
-            if (!holes.TryGetValue(ship, out var list)) return;
-            foreach (var go in list) if (go != null) Destroy(go);
-            holes.Remove(ship);
+            foreach (var dict in new[] { holes, pocks, smashed })
+            {
+                if (!dict.TryGetValue(ship, out var list)) continue;
+                foreach (var go in list) if (go != null) Destroy(go);
+                dict.Remove(ship);
+            }
+        }
+
+        readonly Dictionary<ShipHitZones, Queue<GameObject>> pocks = new Dictionary<ShipHitZones, Queue<GameObject>>();
+        readonly Dictionary<ShipHitZones, Queue<GameObject>> smashed = new Dictionary<ShipHitZones, Queue<GameObject>>();
+        Material pockMaterial, smashedMaterial;
+
+        /// <summary>The shot-hole decal in two more looks: a small pock (grape), a big smashed patch (holes run together).</summary>
+        void MakeDecalMaterials()
+        {
+            if (holeMaterial == null || pockMaterial != null) return;
+            pockMaterial = new Material(holeMaterial) { name = "Shot Pock", enableInstancing = true };
+            pockMaterial.SetFloat("_HoleRadius", 0.1f);
+            pockMaterial.SetFloat("_TornWidth", 0.14f);
+            pockMaterial.SetFloat("_SpikeLength", 0.25f);
+            pockMaterial.SetFloat("_SootAmount", 0.3f);
+            smashedMaterial = new Material(holeMaterial) { name = "Smashed Planking", enableInstancing = true };
+            smashedMaterial.SetFloat("_HoleRadius", 0.09f);
+            smashedMaterial.SetFloat("_TornWidth", 0.42f);
+            smashedMaterial.SetFloat("_SpikeLength", 0.9f);
+            smashedMaterial.SetFloat("_SootAmount", 1f);
         }
 
         void AddHole(in CannonballSystem.ShipHit h)
         {
+            Vector2 range = h.exit ? exitHoleSize : entryHoleSize;
+            var go = AddDecal(h, holes, maxHolesPerShip, holeMaterial, Random.Range(range.x, range.y), holeDepth, "Shot Hole");
+            // Holes crowding together: the planking between them gives way
+            if (!holes.TryGetValue(h.ship, out var list) || smashedMaterial == null) return;
+            Vector3 local = go.transform.localPosition;
+            int near = 0;
+            foreach (var other in list)
+                if (other != go && (other.transform.localPosition - local).sqrMagnitude < smashedRadius * smashedRadius) near++;
+            if (near < holesToSmash) return;
+            if (smashed.TryGetValue(h.ship, out var done))
+                foreach (var s in done)
+                    if ((s.transform.localPosition - local).sqrMagnitude < smashedRadius * smashedRadius * 0.5f) return;
+            AddDecal(h, smashed, maxSmashedPerShip, smashedMaterial, Random.Range(smashedSize.x, smashedSize.y), holeDepth * 1.2f, "Smashed Planking");
+        }
+
+        /// <summary>
+        /// Wreckage spread over a ship as her hull HP falls (ShipDamage), not only where the balls struck: a smashed patch
+        /// of planking with pocks round it, at a point on her side (world) facing out along normal.
+        /// </summary>
+        public void ScatterDamage(ShipHitZones ship, Vector3 point, Vector3 normal)
+        {
+            if (ship == null || holeMaterial == null) return;
+            MakeDecalMaterials();
+            var h = new CannonballSystem.ShipHit { ship = ship, point = point, normal = normal, velocity = -normal };
+            AddDecal(h, smashed, maxSmashedPerShip, smashedMaterial, Random.Range(smashedSize.x, smashedSize.y), holeDepth * 1.2f, "Smashed Planking");
+            Vector3 t1 = Vector3.Cross(normal, Vector3.up);
+            if (t1.sqrMagnitude < 1e-4f) t1 = Vector3.Cross(normal, Vector3.forward);
+            t1.Normalize();
+            Vector3 t2 = Vector3.Cross(normal, t1);
+            int n = Random.Range(3, 7);
+            for (int i = 0; i < n; i++)
+            {
+                Vector2 o = Random.insideUnitCircle * 1.6f;
+                h.point = point + t1 * o.x + t2 * o.y;
+                AddDecal(h, pocks, maxPocksPerShip, pockMaterial, Random.Range(pockSize.x, pockSize.y) * 1.3f, 1.2f, "Shot Pock");
+            }
+        }
+
+        GameObject AddDecal(in CannonballSystem.ShipHit h, Dictionary<ShipHitZones, Queue<GameObject>> dict, int max,
+                            Material material, float size, float depth, string label)
+        {
             var root = h.ship.transform;
-            if (!holes.TryGetValue(h.ship, out var list)) holes[h.ship] = list = new Queue<GameObject>();
+            if (!dict.TryGetValue(h.ship, out var list)) dict[h.ship] = list = new Queue<GameObject>();
             GameObject go;
-            if (list.Count >= maxHolesPerShip) go = list.Dequeue();
+            if (list.Count >= max) go = list.Dequeue();
             else
             {
-                go = new GameObject("Shot Hole");
+                go = new GameObject(label);
                 go.AddComponent<MeshFilter>().sharedMesh = cube;
                 var r = go.AddComponent<MeshRenderer>();
-                r.sharedMaterial = holeMaterial;
+                r.sharedMaterial = material;
                 r.shadowCastingMode = ShadowCastingMode.Off;
                 r.receiveShadows = false;
                 go.transform.SetParent(root, false);
             }
             list.Enqueue(go);
-            // +Z of the box points into the side; a little spin so no two holes look alike
+            // +Z of the box points into the side; a little spin so no two look alike
             Vector3 n = h.normal.sqrMagnitude > 1e-4f ? h.normal.normalized : -h.velocity.normalized;
             Quaternion rot = Quaternion.LookRotation(-n, Mathf.Abs(n.y) > 0.9f ? root.forward : Vector3.up) *
                              Quaternion.AngleAxis(Random.Range(0f, 360f), Vector3.forward);
-            Vector2 range = h.exit ? exitHoleSize : entryHoleSize;
-            float size = Random.Range(range.x, range.y);
             go.transform.SetPositionAndRotation(h.point, rot);
             // The scale is in ship space; the ship root is unscaled
-            go.transform.localScale = new Vector3(size, size, holeDepth);
+            go.transform.localScale = new Vector3(size, size, depth);
+            return go;
+        }
+
+        // ------------------------------------------------------------------ a battered ship smokes
+
+        readonly Dictionary<ShipHitZones, (SailingGame.Ship.ShipDamage damage, float next)> smokers =
+            new Dictionary<ShipHitZones, (SailingGame.Ship.ShipDamage, float)>();
+        readonly List<ShipHitZones> smokerKeys = new List<ShipHitZones>();
+
+        void Update()
+        {
+            var smoke = GunSmoke.Instance;
+            if (smoke == null || holes.Count == 0) return;
+            smokerKeys.Clear();
+            smokerKeys.AddRange(holes.Keys);
+            foreach (var ship in smokerKeys)
+            {
+                if (ship == null || !ship.gameObject.activeInHierarchy || !holes.TryGetValue(ship, out var list) || list.Count == 0) continue;
+                if (!smokers.TryGetValue(ship, out var st)) st = (ship.GetComponent<SailingGame.Ship.ShipDamage>(), 0f);
+                if (st.damage == null) continue;
+                float hurt = Mathf.InverseLerp(smokeBelowHealth, 0f, st.damage.HullHealth);
+                if (hurt <= 0f || Time.time < st.next) { smokers[ship] = st; continue; }
+                st.next = Time.time + Mathf.Lerp(0.9f, 0.15f, hurt) * Random.Range(0.7f, 1.3f);
+                smokers[ship] = st;
+                // From one of her shot holes, drifting off the side
+                int pick = Random.Range(0, list.Count), k = 0;
+                foreach (var go in list)
+                {
+                    if (k++ != pick || go == null) continue;
+                    Vector3 outward = -go.transform.forward;
+                    Vector3 carrier = ship.Body != null ? ship.Body.GetPointVelocity(go.transform.position) : Vector3.zero;
+                    smoke.Dust(go.transform.position + outward * 0.4f, outward + Vector3.up * 0.6f, carrier,
+                               dustSize * Mathf.Lerp(1f, 2.2f, hurt), 1, 0.7f);
+                    break;
+                }
+            }
         }
 
         ParticleSystem CreateSplinters()

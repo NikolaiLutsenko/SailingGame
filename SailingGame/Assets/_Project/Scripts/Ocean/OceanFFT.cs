@@ -36,7 +36,7 @@ namespace SailingGame.Ocean
 
         [Header("Shape")]
         [Tooltip("Overall wave height multiplier")]
-        [Range(0f, 3f)] public float heightScale = 1f;
+        [Range(0f, 3f)] public float heightScale = 0.85f;
         [Tooltip("Horizontal displacement. Higher = sharper crests")]
         [Range(0f, 2f)] public float choppiness = 1.1f;
         [Tooltip("Suppresses very short waves")]

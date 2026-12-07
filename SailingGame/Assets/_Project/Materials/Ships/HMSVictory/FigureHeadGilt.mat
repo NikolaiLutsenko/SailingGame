@@ -35,6 +35,10 @@ Material:
         m_Texture: {fileID: 0}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
+    - _DetailArray:
+        m_Texture: {fileID: 18700000, guid: bb2780173574e194282f2d83a5e76cea, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
     - _AODirt: 0.45
@@ -45,6 +49,12 @@ Material:
     - _ColorVariation: 0.05
     - _Cull: 0
     - _Cutoff: 0.5
+    - _DetailAO: 0.6
+    - _DetailAlbedo: 0.3
+    - _DetailBump: 0.4
+    - _DetailRough: 0.3
+    - _DetailScale: 1
+    - _DetailSlice: 3
     - _GrainStrength: 0
     - _HullWet: 0
     - _Metallic: 0.55

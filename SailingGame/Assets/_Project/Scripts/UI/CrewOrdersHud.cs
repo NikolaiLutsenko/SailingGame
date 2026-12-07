@@ -116,6 +116,7 @@ namespace SailingGame.UI
                 float t = crew.EstimateTime(b.duty);
                 string time = t > 0f ? $"{Mathf.CeilToInt(t)} s" : "—";
                 if (crew.Busy && t > 0f) time = "wait";
+                else if (b.duty == CrewDuty.Fire && crew.FireReadyIn > 0f) time = $"spreads {Mathf.CeilToInt(crew.FireReadyIn)}";
                 Label(new Rect(r.x - 10f, r.yMax + 2f, r.width + 20f, 16f), time, small, new Color(1f, 1f, 1f, can ? 0.9f : 0.4f));
             }
             GUI.color = old;

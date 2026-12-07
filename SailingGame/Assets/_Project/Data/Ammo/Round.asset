@@ -31,6 +31,7 @@ MonoBehaviour:
   sailHoleStretch: 1
   splinterScale: 1
   hullDamage: 1
+  hullHPScale: 1
   mastDamage: 1
   yardDamage: 1
   sailDamage: 1

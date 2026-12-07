@@ -5,7 +5,7 @@ Shader "SailingGame/GunSmoke"
     // billboard, so the real simulated billows get a lit and a shaded side that follow our sun. Sky light uses the same maps.
     //   _MapA: R = lit from right, G = top, B = back (behind the puff), A = opacity
     //   _MapB: R = lit from left,  G = bottom, B = front (camera side)
-    // Particles are not rotated (the maps are in camera space); half of them are mirrored, which swaps right and left.
+    // Particles may be rotated (the maps' frame is taken from the sprite via screen derivatives); half are mirrored (swaps right and left).
     // Particle vertex streams: Position, Color, UV (xy), UV2 (zw), AnimBlend (TEXCOORD1.x), StableRandomX (TEXCOORD1.y), AgePercent (TEXCOORD1.z).
     Properties
     {

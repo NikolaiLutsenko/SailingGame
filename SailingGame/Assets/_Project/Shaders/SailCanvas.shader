@@ -30,6 +30,10 @@ Shader "SailingGame/SailCanvas"
         _Sheen ("Cloth Sheen", Range(0, 0.3)) = 0.06
         _Detail ("Wrinkles / Ripples Strength", Range(0, 3)) = 1
         _DetailFade ("Detail Fade Distance (m)", Range(20, 400)) = 160
+        [NoScaleOffset] _ClothArray ("Cloth Detail (CC0 linen: R bright, G rough, B AO, A height)", 2DArray) = "" {}
+        _ClothSlice ("Cloth Slice (-1 = none)", Float) = -1
+        _ClothScale ("Cloth Metres Per Tile", Float) = 0.6
+        _ClothStrength ("Cloth Weave Strength", Range(0, 1)) = 0.5
 
         [HideInInspector] _SailState ("State", Vector) = (0, 0.25, 0, 1)  // slack, ripple, seed, fill
         [HideInInspector] _SailFlow ("Flow", Vector) = (1, 0, 0, 0)       // wind direction across the canvas (UV metres)
@@ -56,10 +60,15 @@ Shader "SailingGame/SailCanvas"
             half _Sheen;
             half _Detail;
             float _DetailFade;
+            half _ClothSlice;
+            float _ClothScale;
+            half _ClothStrength;
             float4 _SailState;
             float4 _SailFlow;
             float4 _SailSize;
         CBUFFER_END
+
+        TEXTURE2D_ARRAY(_ClothArray); SAMPLER(sampler_ClothArray);
 
         // Per sail (property block), outside the material buffer: shot holes and wear
         float4 _SailHoles[16];   // xy = centre (UV metres), z = radius (m), w = stretch (a long rip: chain shot)
@@ -321,6 +330,13 @@ Shader "SailingGame/SailCanvas"
                 float weave = (Hash21(floor(m * 60.0)) - 0.5) * 0.05 * saturate(1.0 - dist / 25.0);
 
                 half3 albedo = _Color.rgb * panelTone * (1.0 - _SeamDarken * seam - 0.4 * _SeamDarken * stitch) * (1.0 + weave);
+                // Real cloth: the weave and slubs of a CC0 linen scan, at its real size along the canvas
+                if (_ClothSlice > -0.5)
+                {
+                    half4 cloth = SAMPLE_TEXTURE2D_ARRAY(_ClothArray, sampler_ClothArray, m / max(_ClothScale, 0.05), _ClothSlice);
+                    half k = _ClothStrength * saturate(1.0 - dist / _DetailFade);
+                    albedo *= lerp(1.0, cloth.r * 2.0 * lerp(1.0, cloth.b, 0.5), k);
+                }
                 albedo *= 1.0 - 0.04 * doubled;
                 albedo *= lerp(half3(1, 1, 1), half3(0.82, 0.76, 0.66), saturate(dirt * 3.0)) * (1.0 - dirt * 0.5);
                 // Torn edges are scorched and frayed; a battered sail is grimy with powder smoke

@@ -81,3 +81,6 @@ desktop.ini
 /ShipProjects/*/Renders/
 /SailingGame/Assets/_Project/Art/Ships/HMSVictory/Generated/
 /SailingGame/Assets/_Project/Art/Ships/HMSVictory/Generated.meta
+
+# Downloaded CC0 texture sources (Tools/Textures/build_detail_textures.py fetches them again)
+/ArtSource/PolyHaven/

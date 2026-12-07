@@ -18,6 +18,8 @@ namespace SailingGame.Combat
         public bool ownSmokeFlipbook;
         [Tooltip("SailingGame/MuzzleFlash: embers")]
         public Material emberMaterial;
+        [Tooltip("Burn marks left where a fire burned (SailingGame/ScorchMark decal)")]
+        public Material scorchMaterial;
         [Tooltip("Frames along each side of the flame flipbook")]
         public int flameGrid = 8;
         [Tooltip("Frames along each side of the smoke flipbook")]

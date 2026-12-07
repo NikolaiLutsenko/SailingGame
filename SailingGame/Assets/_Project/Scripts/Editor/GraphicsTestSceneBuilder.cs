@@ -274,6 +274,7 @@ namespace SailingGame.EditorTools
             if (fft.compute == null) Debug.LogError($"Ocean compute shader not found at {OceanComputePath}");
             // Waves travel roughly away from the sun -> camera sees their backlit faces
             Vector3 sunFlat = new Vector3(sky.sunDirection.x, 0f, sky.sunDirection.z).normalized;
+            fft.heightScale = 0.85f;   // 2026-12-07: waves 15% lower
             fft.windSpeed = WindSpeed; // fresh breeze: ~1 m waves, right for a low-freeboard rowing frigate
             ocean.AddComponent<OceanSurface>();
             var oceanRenderer = ocean.GetComponent<MeshRenderer>();
@@ -466,6 +467,17 @@ namespace SailingGame.EditorTools
             fireFx.flameMaterial = fireMat;
             fireFx.smokeMaterial = fireSmokeMat;
             fireFx.emberMaterial = flashMat;
+            // Burn marks where fires burned (decal; every mark shaped differently by the shader)
+            const string ScorchMaterialPath = "Assets/_Project/Materials/ScorchMark.mat";
+            AssetDatabase.DeleteAsset(ScorchMaterialPath);
+            var scorchShader = Shader.Find("SailingGame/ScorchMark");
+            if (scorchShader != null)
+            {
+                var scorchMat = new Material(scorchShader) { enableInstancing = true };
+                AssetDatabase.CreateAsset(scorchMat, ScorchMaterialPath);
+                fireFx.scorchMaterial = scorchMat;
+            }
+            else Debug.LogWarning("Shader SailingGame/ScorchMark not found: no burn marks");
             fireFx.flameGrid = FireGrid;
             fireFx.smokeGrid = GunSmokeGrid;
             fireFx.ownSmokeFlipbook = ownFireSmoke;

@@ -785,6 +785,13 @@ namespace SailingGame.EditorTools
                 shader = Shader.Find("Universal Render Pipeline/Lit");
             }
             var mat = new Material(shader);
+            // The weave of real linen (CC0 detail pack, same array as the hull's detail)
+            var cloth = ShipSurfaceBuilder.DetailArray();
+            if (cloth != null && mat.HasProperty("_ClothArray"))
+            {
+                mat.SetTexture("_ClothArray", cloth);
+                mat.SetFloat("_ClothSlice", ShipSurfaceBuilder.Canvas);
+            }
             AssetDatabase.CreateAsset(mat, CanvasMaterialPath);
             return mat;
         }

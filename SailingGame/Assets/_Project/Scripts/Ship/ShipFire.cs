@@ -50,7 +50,89 @@ namespace SailingGame.Ship
         [Tooltip("A test fire burns this long, s, then dies down")]
         public float testBurnTime = 90f;
 
-        class Fire { public Vector3 local; public float strength, size, start, burnTime, nextFlame, nextBed; }
+        class Fire { public Vector3 local; public float strength, size, start, burnTime, nextFlame, nextBed; public Mark mark; }
+
+        // ------------------------------------------------------------------ burn marks
+        // Each fire chars a box around it (deck, bulwark, the side by the hole, guns): the mark grows while it burns,
+        // its cracks glow while it is alight, and it stays after the fire is out. Every mark is shaped differently
+        // (the shader seeds it by position), turned and sized at random; a fire near an old mark burns that one on.
+
+        class Mark { public Transform t; public Renderer r; public float burn, glow; }
+        readonly List<Mark> marks = new List<Mark>();
+        [Header("Burn marks")]
+        public Vector2 markSize = new Vector2(2.6f, 3.8f);
+        [Tooltip("Seconds of full fire to char a mark completely")]
+        public float markBurnTime = 18f;
+        public int maxMarks = 24;
+        static readonly int BurnId = Shader.PropertyToID("_Burn"), GlowId = Shader.PropertyToID("_Glow");
+        static Mesh cubeMesh;
+        MaterialPropertyBlock markBlock;
+
+        Mark MarkAt(Vector3 local, float size)
+        {
+            foreach (var m in marks)
+                if (m.t != null && (m.t.localPosition - local).sqrMagnitude < 1.5f * 1.5f) return m;
+            var fx = FireFx.Instance;
+            if (fx == null) return null;
+            if (fx.scorchMaterial == null)
+            {
+                // A scene built before burn marks existed: make the material here (the scene builder saves one)
+                var shader = Shader.Find("SailingGame/ScorchMark");
+                if (shader == null) return null;
+                fx.scorchMaterial = new Material(shader) { name = "ScorchMark (runtime)", enableInstancing = true };
+            }
+            if (cubeMesh == null)
+            {
+                var tmp = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                cubeMesh = tmp.GetComponent<MeshFilter>().sharedMesh;
+                Destroy(tmp);
+            }
+            Mark mark;
+            if (marks.Count >= maxMarks) { mark = marks[0]; marks.RemoveAt(0); }
+            else
+            {
+                var go = new GameObject("Burn Mark");
+                go.transform.SetParent(transform, false);
+                go.AddComponent<MeshFilter>().sharedMesh = cubeMesh;
+                var r = go.AddComponent<MeshRenderer>();
+                r.sharedMaterial = fx.scorchMaterial;
+                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                r.receiveShadows = false;
+                mark = new Mark { t = go.transform, r = r };
+            }
+            marks.Add(mark);
+            mark.burn = 0f;
+            mark.glow = 0f;
+            float s = Random.Range(markSize.x, markSize.y) * Mathf.Lerp(0.8f, 1.2f, size);
+            mark.t.localPosition = local + Vector3.up * s * 0.15f;   // it reaches up more than down
+            mark.t.localRotation = Quaternion.AngleAxis(Random.Range(0f, 360f), Vector3.up);
+            mark.t.localScale = new Vector3(s * Random.Range(0.8f, 1.2f), s, s * Random.Range(0.8f, 1.2f));
+            PushMark(mark);
+            return mark;
+        }
+
+        void PushMark(Mark m)
+        {
+            if (m?.r == null) return;
+            markBlock ??= new MaterialPropertyBlock();
+            markBlock.SetFloat(BurnId, m.burn);
+            markBlock.SetFloat(GlowId, m.glow);
+            m.r.SetPropertyBlock(markBlock);
+        }
+
+        /// <summary>Removes every burn mark (the ship repaired).</summary>
+        public void ClearMarks()
+        {
+            foreach (var m in marks) if (m.t != null) Destroy(m.t.gameObject);
+            marks.Clear();
+        }
+
+        void FireOut(Fire f)
+        {
+            if (f.mark == null) return;
+            f.mark.glow = 0f;
+            PushMark(f.mark);
+        }
         readonly List<Fire> fires = new List<Fire>();
 
         public int Count => fires.Count;
@@ -58,6 +140,14 @@ namespace SailingGame.Ship
         public float TotalSize { get { float s = 0f; foreach (var f in fires) s += f.size; return s; } }
         /// <summary>0..1: how far the crew has beaten the fires down (ShipCrewOrders sets it while they fight them).</summary>
         public float Suppression { get; set; }
+        /// <summary>How long the oldest fire has burned, s (0 = none).</summary>
+        public float OldestAge { get { float a = 0f; foreach (var f in fires) a = Mathf.Max(a, Time.time - f.start); return a; } }
+        /// <summary>Fire i: where it burns (world) and how strong it is now (0..1, times its size).</summary>
+        public void GetFire(int i, out Vector3 world, out float strength)
+        {
+            world = transform.TransformPoint(fires[i].local);
+            strength = fires[i].strength * fires[i].size;
+        }
 
         ShipHull hull;
         Rigidbody rb;
@@ -87,6 +177,7 @@ namespace SailingGame.Ship
                 size = size,
                 start = Time.time,
                 burnTime = burnTime > 0f ? burnTime : testBurnTime,
+                mark = MarkAt(transform.InverseTransformPoint(worldPoint), size),
             });
             Debug.Log($"[Fire] {name}: fire at {transform.InverseTransformPoint(worldPoint)} ({fires.Count} burning)");
         }
@@ -106,6 +197,7 @@ namespace SailingGame.Ship
 
         public void ExtinguishAll()
         {
+            foreach (var f in fires) FireOut(f);
             fires.Clear();
             if (glow != null) glow.enabled = false;
         }
@@ -316,8 +408,14 @@ namespace SailingGame.Ship
                 float age = now - f.start;
                 // Catches over a few seconds, burns, dies down over the last 10 s
                 f.strength = Mathf.Clamp01(age / 4f) * Mathf.Clamp01((f.burnTime - age) / 10f) * (1f - Suppression);
-                if (age > f.burnTime) { fires.RemoveAt(i); continue; }
+                if (age > f.burnTime) { FireOut(f); fires.RemoveAt(i); continue; }
                 float s = f.strength * f.size;
+                if (f.mark != null)
+                {
+                    f.mark.burn = Mathf.Min(1f, f.mark.burn + dt * s / Mathf.Max(markBurnTime, 0.1f));
+                    f.mark.glow = Mathf.Clamp01(s * 1.3f);
+                    PushMark(f.mark);
+                }
                 total += s;
                 lightAt += f.local * s;
                 Vector3 world = transform.TransformPoint(f.local);

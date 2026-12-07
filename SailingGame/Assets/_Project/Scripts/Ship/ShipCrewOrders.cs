@@ -35,18 +35,20 @@ namespace SailingGame.Ship
         public float allHandsPumping = 4f;
 
         [Header("Repairs: how long")]
-        public float repairBaseTime = 6f;
+        public float repairBaseTime = 5f;
         [Tooltip("Seconds per hole below the waterline")]
-        public float repairPerHole = 3f;
+        public float repairPerHole = 2f;
         [Tooltip("Seconds per mast fished from wrecked up to the repair limit (scaled by how much there is to do)")]
-        public float repairPerMast = 27f;
+        public float repairPerMast = 19f;
         [Tooltip("Damaged masts are fished up to this health (a repair at sea, not a new mast); masts shot away stay gone")]
         [Range(0f, 1f)] public float mastRepairTo = 0.6f;
 
         [Header("Fire: how long")]
         public float fireBaseTime = 8f;
         [Tooltip("Seconds per fire burning (scaled by its size)")]
-        public float firePerFire = 12f;
+        public float firePerFire = 15f;
+        [Tooltip("A fire must burn this long before the crew can fight it (they have to see it, rig the pumps and buckets)")]
+        public float fireTakeHoldTime = 6f;
 
         [Header("Hands: every ship, by the number of men")]
         [Tooltip("The crew the job times, the pumps and the carpenters above are tuned for (a frigate's). A ship with more " +
@@ -104,12 +106,18 @@ namespace SailingGame.Ship
                 float size = fire.TotalSize;
                 if (fire.Count == 0) return 0f;
                 work = fireBaseTime + firePerFire * size;
+                // Only so many men fit round a fire with buckets and hoses: more hands help, but far from in proportion
+                return work / Mathf.Sqrt(Workforce);
             }
             if (work <= 0f) return 0f;
             return work / Workforce;
         }
 
-        public bool CanStart(CrewDuty duty) => !Busy && duty != CrewDuty.Normal && EstimateTime(duty) > 0f;
+        public bool CanStart(CrewDuty duty) => !Busy && duty != CrewDuty.Normal && EstimateTime(duty) > 0f &&
+                                               (duty != CrewDuty.Fire || FireReadyIn <= 0f);
+
+        /// <summary>Seconds until the fire has taken hold and can be fought (0 = now, or no fire).</summary>
+        public float FireReadyIn => fire != null && fire.Count > 0 ? Mathf.Max(0f, fireTakeHoldTime - fire.OldestAge) : 0f;
 
         /// <summary>All hands to a job. Not while another runs, not if there is nothing to do; cannot be called off.</summary>
         public bool StartJob(CrewDuty duty)

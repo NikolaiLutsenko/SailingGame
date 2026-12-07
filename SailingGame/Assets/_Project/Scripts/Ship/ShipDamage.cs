@@ -78,10 +78,29 @@ namespace SailingGame.Ship
         [Header("Hull strength (HP): at 0 she breaks up and sinks")]
         [Tooltip("HP of the hull: frames, beams, knees, planking. A frigate ~1000, a first-rate ~3000")]
         public float hullHPMax = 1000f;
-        [Tooltip("HP a full-speed round shot through the side takes (times AmmoType.hullDamage); coming out the far side half")]
-        public float hullHitHP = 10f;
+        [Tooltip("HP a full-speed round shot through the side takes (times AmmoType.hullHPScale), divided by hullToughness; " +
+                 "coming out the far side a third. 2026-12-07: 8 -> 11.2 (+40%): a first-rate goes down in ~3-4 broadsides of a first-rate")]
+        public float hullHitHP = 11.2f;
         [Tooltip("HP a fire of ordinary size burns away per second (less as the crew beats it down)")]
         public float fireHPPerSecond = 3f;
+
+        [Header("Fire from hits")]
+        [Tooltip("Chance a full-speed round shot through the side above the water sets her on fire (burning wad, hot iron " +
+                 "in the splinters, a lantern or cartridge hit), times AmmoType.hullDamage")]
+        [Range(0f, 0.2f)] public float fireChancePerHit = 0.025f;
+        [Tooltip("No new fire from hits while this many already burn")]
+        public int maxFiresFromHits = 4;
+        [Tooltip("Men a full fire kills per second near it, on average (burns, smoke, men jumping over the side)")]
+        public float fireCrewKillsPerSecond = 0.25f;
+        [Tooltip("Guns this close to a fire are damaged by it, m")]
+        public float fireGunRadius = 4f;
+        [Tooltip("Damage per second (of a gun's 100) a full fire does to a gun right next to it")]
+        public float fireGunDamagePerSecond = 4f;
+
+        [Header("Battered look")]
+        [Tooltip("Every time the hull loses this share of its HP, wreckage is spread somewhere on her sides (not only " +
+                 "where the balls struck); the surface shader also grows grime, chipped paint and smoke streaks all over")]
+        public float scatterEveryHealth = 0.04f;
 
         [Header("Crew needed to work her")]
         [Tooltip("Below this share of the full crew there are not enough hands to sail and fight her: she is lost " +
@@ -286,12 +305,13 @@ namespace SailingGame.Ship
             if (!All.Contains(this)) All.Add(this);
         }
 
-        void OnDestroy() => All.Remove(this);
 
         void Start()
         {
             Crew = crewMax;
             HullHP = hullHPMax;
+            OwnMaterials();
+            nextScatter = 1f - scatterEveryHealth;
             fire = GetComponent<ShipFire>();
             // Sections: one per mast; every sail belongs to the mast it hangs from (staysails and jibs by their head)
             int masts = zones != null ? zones.Masts.Count : 0;
@@ -311,11 +331,100 @@ namespace SailingGame.Ship
         ShipFire fire;
         bool unmannedHandled;
 
+        /// <summary>A hit through the side above the water may start a fire just inside it, on the gun deck.</summary>
+        void TryIgnite(in CannonballSystem.ShipHit h, AmmoType ammo, float energy)
+        {
+            if (fire == null || Foundering || fire.Count >= maxFiresFromHits) return;
+            Vector3 local = transform.InverseTransformPoint(h.point);
+            if (local.y < hull.waterlineY + 0.3f) return;
+            if (Random.value > fireChancePerHit * ammo.hullDamage * Mathf.Lerp(0.5f, 1f, energy)) return;
+            // A little inboard of the hole, on the deck it went through
+            Vector3 inward = h.velocity.sqrMagnitude > 1e-4f ? h.velocity.normalized : -h.normal;
+            if (h.exit) inward = -inward;
+            fire.Ignite(h.point + inward * 1.2f, Random.Range(0.6f, 1f));
+        }
+
+        // ------------------------------------------------------------------ battered look
+
+        static readonly int BattleDamageId = Shader.PropertyToID("_BattleDamage");
+        readonly List<Material> ownMaterials = new List<Material>();
+        float nextScatter = 1f, shownDamage = -1f;
+
+        /// <summary>
+        /// The ship's surface materials are shared by every ship built from the same model: give this one its own copies,
+        /// so her battle damage shows on her alone.
+        /// </summary>
+        void OwnMaterials()
+        {
+            var copies = new Dictionary<Material, Material>();
+            foreach (var r in GetComponentsInChildren<Renderer>(true))
+            {
+                var mats = r.sharedMaterials;
+                bool changed = false;
+                for (int i = 0; i < mats.Length; i++)
+                {
+                    var m = mats[i];
+                    if (m == null || !m.HasProperty(BattleDamageId)) continue;
+                    if (!copies.TryGetValue(m, out var c))
+                    {
+                        c = new Material(m) { name = m.name + " (" + name + ")" };
+                        copies[m] = c;
+                        ownMaterials.Add(c);
+                    }
+                    mats[i] = c;
+                    changed = true;
+                }
+                if (changed) r.sharedMaterials = mats;
+            }
+        }
+
+        void UpdateBattleLook()
+        {
+            float d = 1f - HullHealth;
+            if (Mathf.Abs(d - shownDamage) < 0.005f) return;
+            shownDamage = d;
+            foreach (var m in ownMaterials) if (m != null) m.SetFloat(BattleDamageId, d);
+        }
+
+        /// <summary>Wreckage somewhere on her sides, between the waterline and a little above the deck.</summary>
+        void ScatterWreckage()
+        {
+            var fx = HitEffects.Instance;
+            if (fx == null || zones == null) return;
+            for (int attempt = 0; attempt < 4; attempt++)
+            {
+                float z = Mathf.Lerp(hull.zMin, hull.zMax, Random.Range(0.08f, 0.92f));
+                float y = Random.Range(hull.waterlineY + 0.3f, hull.deckY + 0.8f);
+                float side = Random.value < 0.5f ? -1f : 1f;
+                Vector3 from = transform.TransformPoint(new Vector3(hull.centerX + side * (hull.HalfWidthAt(z) + 5f), y, z));
+                Vector3 dir = transform.TransformDirection(new Vector3(-side, 0f, 0f));
+                float best = float.MaxValue;
+                RaycastHit hit = default;
+                foreach (var h in Physics.RaycastAll(from, dir, 12f, ~0, QueryTriggerInteraction.Ignore))
+                    if (h.rigidbody == rb && h.distance < best) { best = h.distance; hit = h; }
+                if (best == float.MaxValue) continue;
+                fx.ScatterDamage(zones, hit.point, hit.normal);
+                return;
+            }
+        }
+
+        void OnDestroy()
+        {
+            All.Remove(this);
+            foreach (var m in ownMaterials) if (m != null) Destroy(m);
+        }
+
         /// <summary>Takes HP off the hull; at 0 her frames give way and she goes down.</summary>
         public void DamageHull(float hp, string why)
         {
             if (hp <= 0f || HullHP <= 0f) return;
             HullHP = Mathf.Max(0f, HullHP - hp);
+            UpdateBattleLook();
+            for (int guard = 0; guard < 6 && scatterEveryHealth > 0f && HullHealth < nextScatter; guard++)
+            {
+                nextScatter -= scatterEveryHealth;
+                ScatterWreckage();
+            }
             if (HullHP <= 0f && !Foundering)
             {
                 Debug.Log($"[Damage] {name}: hull HP 0 ({why}): she breaks up and sinks");
@@ -325,9 +434,29 @@ namespace SailingGame.Ship
 
         void Update()
         {
-            // Fire eats the timbers
+            // Fire eats the timbers, burns the men near it and ruins the guns beside it
             if (fire != null && fire.Count > 0)
-                DamageHull(fireHPPerSecond * fire.TotalSize * (1f - fire.Suppression) * Time.deltaTime, "burnt out");
+            {
+                float dt = Time.deltaTime, held = 1f - fire.Suppression;
+                DamageHull(fireHPPerSecond * fire.TotalSize * held * dt, "burnt out");
+                for (int f = 0; f < fire.Count; f++)
+                {
+                    fire.GetFire(f, out Vector3 at, out float strength);
+                    strength *= held;
+                    if (strength <= 0.01f) continue;
+                    if (Random.value < fireCrewKillsPerSecond * strength * dt) Crew = Mathf.Max(0, Crew - 1);
+                    if (cannons == null) continue;
+                    for (int i = 0; i < cannons.cannons.Length; i++)
+                    {
+                        var c = cannons.cannons[i];
+                        if (c.pivot == null || cannons.IsDestroyed(i)) continue;
+                        float d = Vector3.Distance(c.pivot.position, at);
+                        if (d > fireGunRadius) continue;
+                        cannons.DamageGun(i, fireGunDamagePerSecond * strength * (1f - d / fireGunRadius) * dt);
+                        if (cannons.IsDestroyed(i)) Kill(killedWithGun);
+                    }
+                }
+            }
             // Too few hands: the sails come in, the guns fall silent (ShipCannons mans guns by the crew), she drifts
             if (Unmanned && !unmannedHandled)
             {
@@ -352,7 +481,7 @@ namespace SailingGame.Ship
             var ammo = h.ammo != null ? h.ammo : defaultAmmo ??= AmmoType.CreateDefault(AmmoKind.Round);
             if (h.part == HitPart.Deck)
             {
-                Kill(ammo.crewKillsDeck);
+                Kill(ammo.crewKillsDeck, ammo.crewKillScale);
                 return;
             }
             float energy = Mathf.Clamp01(h.velocity.sqrMagnitude / (150f * 150f));
@@ -388,9 +517,11 @@ namespace SailingGame.Ship
                 // Through the side at gun-deck height the splinters fly among the gun crews; below it, into the hold
                 bool gunDeck = transform.InverseTransformPoint(h.point).y > hull.deckY - 0.3f;
                 Vector2Int k = gunDeck ? ammo.crewKillsHull : killedBelowDeck;
-                Kill(h.exit ? new Vector2Int(k.x / 2, k.y / 2) : k);
+                Kill(h.exit ? new Vector2Int(k.x / 2, k.y / 2) : k, ammo.crewKillScale);
                 if (!h.exit) HitGuns(h, ammo);
-                DamageHull(hullHitHP * ammo.hullDamage * Mathf.Lerp(0.3f, 1f, energy) * (h.exit ? 0.5f : 1f), "shot to pieces");
+                DamageHull(hullHitHP * ammo.hullHPScale * Mathf.Lerp(0.3f, 1f, energy) * (h.exit ? 0.33f : 1f) / Mathf.Max(hullToughness, 0.1f),
+                           "shot to pieces");
+                TryIgnite(h, ammo, energy);
                 if (ammo.holeScale > 0f) AddHole(h, ammo.holeScale);
             }
             else if (h.part != HitPart.Sail && (h.part == HitPart.Mast ? ammo.mastDamage : ammo.yardDamage) >= 0.5f)
@@ -407,6 +538,15 @@ namespace SailingGame.Ship
         }
 
         void Kill(Vector2Int range) => Crew = Mathf.Max(0, Crew - Random.Range(range.x, range.y + 1));
+
+        /// <summary>Kills from a shot, times the shot's crewKillScale (a fraction rounds up or down at random).</summary>
+        void Kill(Vector2Int range, float scale)
+        {
+            float n = Random.Range(range.x, range.y + 1) * scale;
+            int whole = Mathf.FloorToInt(n);
+            if (Random.value < n - whole) whole++;
+            Crew = Mathf.Max(0, Crew - whole);
+        }
 
         /// <summary>Guns near the shot's path through the side are knocked off their carriages.</summary>
         void HitGuns(in CannonballSystem.ShipHit h, AmmoType ammo)
@@ -632,6 +772,8 @@ namespace SailingGame.Ship
             System.Array.Clear(sectionDamage, 0, sectionDamage.Length);
             Crew = crewMax;
             HullHP = hullHPMax;
+            nextScatter = 1f - scatterEveryHealth;
+            UpdateBattleLook();
             if (cannons != null) cannons.RepairGuns();
             if (sails != null) sails.ClearDamage();
             if (masts != null) masts.Restore();
@@ -645,6 +787,7 @@ namespace SailingGame.Ship
             waterCg = new Vector3(hull.centerX, hull.keelY, (hull.zMin + hull.zMax) * 0.5f);
             hull.maskOcean = startMask;
             if (zones != null) HitEffects.Instance?.ClearHoles(zones);
+            if (fire != null) { fire.ExtinguishAll(); fire.ClearMarks(); }
             bool wasGone = !gameObject.activeSelf;
             if (resetPose || wasGone)
             {

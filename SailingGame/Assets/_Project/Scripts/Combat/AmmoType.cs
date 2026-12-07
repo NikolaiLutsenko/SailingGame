@@ -54,6 +54,10 @@ namespace SailingGame.Combat
         public float splinterScale = 1f;
         [Tooltip("Damage to each part times a round shot's")]
         public float hullDamage = 1f, mastDamage = 1f, yardDamage = 1f, sailDamage = 1f;
+        [Tooltip("Hull HP a hit of this shot takes, times ShipDamage.hullHitHP (per pellet for grape: 9 pellets x 0.04 ~ a third of a round shot)")]
+        public float hullHPScale = 1f;
+        [Tooltip("Men this shot kills, times this (crewKillsHull / crewKillsDeck)")]
+        public float crewKillScale = 1f;
         [Tooltip("Damage to a gun the shot passes close to, times a round shot's (a round shot close by wrecks it at once)")]
         public float gunDamage = 1f;
         [Tooltip("Crew killed by a hit through the side at gun-deck height (splinters), min..max")]
@@ -99,7 +103,7 @@ namespace SailingGame.Combat
                     displayName = "Chain shot";
                     muzzleSpeed = 125f;
                     dragScale = 3f;
-                    maxElevation = 10f;
+                    maxElevation = 14f;   // high enough to reach the rig at close range
                     dispersion = new Vector2(0.6f, 0.25f);
                     reloadMultiplier = 1.5f;
                     hullPenetrationSpeed = 400f;
@@ -113,6 +117,7 @@ namespace SailingGame.Combat
                     crewKillsDeck = new Vector2Int(0, 3);
                     chainSpan = 2.5f;
                     sailHoleRadius = 0.6f;
+                    hullHPScale = 0.3f;
                     sailHoleStretch = 3.5f;
                     splashScale = 0.8f;
                     break;
@@ -121,7 +126,7 @@ namespace SailingGame.Combat
                     muzzleSpeed = 120f;
                     diameter = 0.055f;
                     mass = 0.68f;
-                    maxElevation = 6f;
+                    maxElevation = 12f;   // high enough to sweep the tops and sails
                     pellets = 9;
                     pelletSpread = 2.5f;
                     reloadMultiplier = 0.7f;
@@ -130,7 +135,9 @@ namespace SailingGame.Combat
                     sailSpeedKept = 0.95f;
                     holeScale = 0f;
                     splinterScale = 0.12f;
-                    sailHoleRadius = 0.14f;   // x2 the area of a musket-ball hole: grape is the anti-canvas shot
+                    sailHoleRadius = 0.14f;
+                    hullHPScale = 0.048f;   // 2026-12-07: +20%
+                    crewKillScale = 0.8f;   // 2026-12-07: -20%   // x2 the area of a musket-ball hole: grape is the anti-canvas shot
                     hullDamage = 0f; mastDamage = 0.05f; yardDamage = 0.1f; sailDamage = 0.6f;
                     gunDamage = 0.15f;
                     crewKillsHull = new Vector2Int(0, 1);
