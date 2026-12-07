@@ -151,6 +151,11 @@ namespace SailingGame.CameraControl
         void OnEnable()
         {
             cam = GetComponent<Camera>();
+            // A NaN or infinite pixel from any shader would be smeared by the bloom into a white block over half the
+            // screen: the camera replaces such pixels before post-processing
+            var urp = cam != null ? cam.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>() : null;
+            if (urp != null) urp.stopNaN = true;
+            if (GetComponent<RigSeeThrough>() == null) gameObject.AddComponent<RigSeeThrough>();
             Bind();
             heading = Heading();
             relYaw = followHeading ? Mathf.DeltaAngle(heading, yaw) : yaw;

@@ -88,6 +88,7 @@ Shader "SailingGame/ShipSurface"
 
             #include "ShipSurfaceInput.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "RigFade.hlsl"
 
             struct Attributes
             {
@@ -135,6 +136,7 @@ Shader "SailingGame/ShipSurface"
             half4 frag(Varyings i, FRONT_FACE_TYPE frontFace : FRONT_FACE_SEMANTIC) : SV_Target
             {
                 UNITY_SETUP_INSTANCE_ID(i);
+                RigFadeClipWS(i.positionCS, i.positionWS);
                 float viewDist = distance(i.positionWS, GetCameraPositionWS());
                 SurfaceData s;
                 half ao;
@@ -212,10 +214,18 @@ Shader "SailingGame/ShipSurface"
             HLSLPROGRAM
             #pragma target 4.5
             #pragma vertex DepthOnlyVertex
-            #pragma fragment DepthOnlyFragment
+            #pragma fragment ShipDepthOnlyFragment
             #pragma multi_compile_instancing
             #include "ShipSurfaceInput.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/DepthOnlyPass.hlsl"
+            #include "RigFade.hlsl"
+
+            half ShipDepthOnlyFragment(Varyings input) : SV_TARGET
+            {
+                UNITY_SETUP_INSTANCE_ID(input);
+                RigFadeClip(input.positionCS);
+                return DepthOnlyFragment(input);
+            }
             ENDHLSL
         }
 
@@ -229,12 +239,28 @@ Shader "SailingGame/ShipSurface"
             HLSLPROGRAM
             #pragma target 4.5
             #pragma vertex DepthNormalsVertex
-            #pragma fragment DepthNormalsFragment
+            #pragma fragment ShipDepthNormalsFragment
             #pragma shader_feature_local _NORMALMAP
             #pragma multi_compile_instancing
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RenderingLayers.hlsl"
             #include "ShipSurfaceInput.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/LitDepthNormalsPass.hlsl"
+            #include "RigFade.hlsl"
+
+            void ShipDepthNormalsFragment(Varyings input, out half4 outNormalWS : SV_Target0
+            #ifdef _WRITE_RENDERING_LAYERS
+                , out uint outRenderingLayers : SV_Target1
+            #endif
+            )
+            {
+                UNITY_SETUP_INSTANCE_ID(input);
+                RigFadeClip(input.positionCS);
+                DepthNormalsFragment(input, outNormalWS
+                #ifdef _WRITE_RENDERING_LAYERS
+                    , outRenderingLayers
+                #endif
+                );
+            }
             ENDHLSL
         }
     }

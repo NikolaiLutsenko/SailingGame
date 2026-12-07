@@ -42,6 +42,7 @@ Shader "SailingGame/SailCanvas"
 
     HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+        #include "RigFade.hlsl"
 
         CBUFFER_START(UnityPerMaterial)
             half4 _Color;
@@ -260,6 +261,7 @@ Shader "SailingGame/SailCanvas"
                 float2 n01 = i.uv.zw;   // 0..1
                 float keep = CanvasKeep(m, n01, _SailSize.xy, _SailState.z);
                 clip(keep);
+                RigFadeClipWS(i.positionCS, i.positionWS);
                 float t = _Time.y;
                 float3 posWS = i.positionWS;
                 float3 V = GetWorldSpaceNormalizeViewDir(posWS);
@@ -500,6 +502,7 @@ Shader "SailingGame/SailCanvas"
             half fragDepth(VaryingsDepth i) : SV_Target
             {
                 clip(CanvasKeep(i.uv.xy, i.uv.zw, _SailSize.xy, _SailState.z));
+                RigFadeClip(i.positionCS);
                 return i.positionCS.z;
             }
             ENDHLSL
@@ -547,6 +550,7 @@ Shader "SailingGame/SailCanvas"
             half4 fragDN(VaryingsDN i) : SV_Target
             {
                 clip(CanvasKeep(i.uv.xy, i.uv.zw, _SailSize.xy, _SailState.z));
+                RigFadeClipWS(i.positionCS, i.positionWS);
                 float3 n = i.normalWS;
                 float nn = dot(n, n);
                 float3 toCam = GetWorldSpaceNormalizeViewDir(i.positionWS);

@@ -138,6 +138,18 @@ MonoBehaviour:
     maxDistance: 150
     maxVoices: 4
     minInterval: 0.02
+  - id: captain_ready
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: 34da467aae2e9604196ab7e6376a61fc, type: 3}
+    - {fileID: 8300000, guid: dfeb967e158791749b1eaaa472aaffe1, type: 3}
+    volume: 0.8
+    pitch: {x: 0.95, y: 1.05}
+    spatialBlend: 1
+    minDistance: 20
+    maxDistance: 300
+    maxVoices: 1
+    minInterval: 1
   - id: chain_whirr
     bus: 0
     clips:
@@ -165,10 +177,7 @@ MonoBehaviour:
     minInterval: 1
   - id: crew_orders
     bus: 0
-    clips:
-    - {fileID: 8300000, guid: fb25e59a612552f4b83d68fe9d06e5ea, type: 3}
-    - {fileID: 8300000, guid: 716a67c18ade165418515c9b99ba91b1, type: 3}
-    - {fileID: 8300000, guid: 37ca8c6dbbb08474a9464bd8876c6453, type: 3}
+    clips: []
     volume: 0.6
     pitch: {x: 0.94, y: 1.06}
     spatialBlend: 1
@@ -190,6 +199,44 @@ MonoBehaviour:
     maxDistance: 200
     maxVoices: 2
     minInterval: 1
+  - id: fire_ignite
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: 3dfc91e97ffd78c4192a593578c6115c, type: 3}
+    - {fileID: 8300000, guid: f036eec6e61814141810e1c11f2c6202, type: 3}
+    volume: 0.8
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 1
+    minDistance: 12
+    maxDistance: 400
+    maxVoices: 4
+    minInterval: 0.1
+  - id: fire_loop
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: c99419e75a372da44b0168ace8a9e909, type: 3}
+    - {fileID: 8300000, guid: 1c44784020370d64799153a069c0dfc9, type: 3}
+    - {fileID: 8300000, guid: de0c4fdba60845b419cf73b077df8caf, type: 3}
+    volume: 0.8
+    pitch: {x: 0.95, y: 1.05}
+    spatialBlend: 1
+    minDistance: 10
+    maxDistance: 400
+    maxVoices: 8
+    minInterval: 0.02
+  - id: fire_out
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: 20756f78d2fce1b448f25a8ca310ba9c, type: 3}
+    - {fileID: 8300000, guid: 71affaf0f08bf814c8ee9d59aa8e2db8, type: 3}
+    - {fileID: 8300000, guid: 8ed8f8a4b80fba44292f6d15832baa17, type: 3}
+    volume: 0.8
+    pitch: {x: 0.94, y: 1.06}
+    spatialBlend: 1
+    minDistance: 12
+    maxDistance: 400
+    maxVoices: 4
+    minInterval: 0.1
   - id: grape_whizz
     bus: 0
     clips:

@@ -54,6 +54,9 @@ namespace SailingGame.Combat
         public float splinterScale = 1f;
         [Tooltip("Damage to each part times a round shot's")]
         public float hullDamage = 1f, mastDamage = 1f, yardDamage = 1f, sailDamage = 1f;
+        [Tooltip("Rig damage (sail, yard, mast) times this with all sail set / all sail taken in (between: by the canvas set). " +
+                 "Set canvas catches chain and grape and drags the spars with it; furled, they mostly fly through the rigging")]
+        public float rigDamageSailsSet = 1f, rigDamageSailsFurled = 1f;
         [Tooltip("Hull HP a hit of this shot takes, times ShipDamage.hullHitHP (per pellet for grape: 9 pellets x 0.04 ~ a third of a round shot)")]
         public float hullHPScale = 1f;
         [Tooltip("Men this shot kills, times this (crewKillsHull / crewKillsDeck)")]
@@ -98,6 +101,7 @@ namespace SailingGame.Combat
             {
                 case AmmoKind.Round:
                     displayName = "Round shot";
+                    rigDamageSailsSet = 1f; rigDamageSailsFurled = 0.6f;   // furled canvas: less to tear, for any shot
                     break;
                 case AmmoKind.Chain:
                     displayName = "Chain shot";
@@ -112,6 +116,7 @@ namespace SailingGame.Combat
                     holeScale = 0.3f;
                     splinterScale = 0.5f;
                     hullDamage = 0.2f; mastDamage = 3f; yardDamage = 4f; sailDamage = 10f;
+                    rigDamageSailsSet = 1.2f; rigDamageSailsFurled = 0.4f;
                     gunDamage = 0.3f;
                     crewKillsHull = new Vector2Int(0, 2);
                     crewKillsDeck = new Vector2Int(0, 3);
@@ -138,7 +143,8 @@ namespace SailingGame.Combat
                     sailHoleRadius = 0.14f;
                     hullHPScale = 0.048f;   // 2026-12-07: +20%
                     crewKillScale = 0.8f;   // 2026-12-07: -20%   // x2 the area of a musket-ball hole: grape is the anti-canvas shot
-                    hullDamage = 0f; mastDamage = 0.05f; yardDamage = 0.1f; sailDamage = 0.6f;
+                    hullDamage = 0f; mastDamage = 0.05f; yardDamage = 0.1f; sailDamage = 0.3f;   // 2026-12-07: /2 (9 pellets: ~3x a round shot, ~1/3.7 of chain)
+                    rigDamageSailsSet = 1.2f; rigDamageSailsFurled = 0.4f;
                     gunDamage = 0.15f;
                     crewKillsHull = new Vector2Int(0, 1);
                     crewKillsDeck = new Vector2Int(0, 1);

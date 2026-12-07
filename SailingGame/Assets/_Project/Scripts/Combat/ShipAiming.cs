@@ -57,6 +57,8 @@ namespace SailingGame.Combat
         public float hitMarkTime = 2.5f;
         public Vector2 hitMarkRadius = new Vector2(1.5f, 7f);
         public Color hitMarkColor = new Color(1f, 1f, 1f, 0.9f);
+        [Tooltip("The hit rings ride this much higher over the waves (on top of heightAboveWater), m")]
+        public float hitMarkLift = 0.3f;
 
         public bool HasAim { get; private set; }
         public Broadside AimedSide { get; private set; }
@@ -65,8 +67,8 @@ namespace SailingGame.Combat
 
         ShipCannons cannons;
         SailingGame.Ship.ShipHelmControl helm;
-        Mesh zoneMesh, arcMesh;
-        Material zoneMaterial;
+        Mesh zoneMesh, arcMesh, hitMesh;
+        Material zoneMaterial, hitMaterial;
         readonly List<Vector3> verts = new List<Vector3>(2048);
         readonly List<Color> colors = new List<Color>(2048);
         readonly List<int> tris = new List<int>(4096);
@@ -125,14 +127,20 @@ namespace SailingGame.Combat
             System.Array.Fill(elevationHint, float.NaN);
             zoneMesh = new Mesh { name = "Aim Zone", indexFormat = IndexFormat.UInt32 };
             arcMesh = new Mesh { name = "Aim Arc", indexFormat = IndexFormat.UInt32 };
+            hitMesh = new Mesh { name = "Aim Hits", indexFormat = IndexFormat.UInt32 };
             zoneMesh.MarkDynamic();
             arcMesh.MarkDynamic();
+            hitMesh.MarkDynamic();
             if (overlayMaterial != null)
             {
                 // The marks on the water are drawn over the waves (a wave crest must not cut the band into patches)
                 zoneMaterial = new Material(overlayMaterial) { name = "Aim Zone (over water)" };
                 zoneMaterial.SetFloat("_ZTest", (float)CompareFunction.Always);
                 zoneMaterial.SetFloat("_HiddenAlpha", 0f);
+                // The rings where the balls fall: depth-tested and laid on the waves, so a ship in front hides them
+                hitMaterial = new Material(overlayMaterial) { name = "Aim Hits (depth-tested)" };
+                hitMaterial.SetFloat("_ZTest", (float)CompareFunction.LessEqual);
+                hitMaterial.SetFloat("_HiddenAlpha", 0f);
             }
             CannonballSystem.Impact += OnImpact;
         }
@@ -143,6 +151,8 @@ namespace SailingGame.Combat
             if (zoneMesh != null) Destroy(zoneMesh);
             if (arcMesh != null) Destroy(arcMesh);
             if (zoneMaterial != null) Destroy(zoneMaterial);
+            if (hitMesh != null) Destroy(hitMesh);
+            if (hitMaterial != null) Destroy(hitMaterial);
         }
 
         void OnImpact(Object owner, Vector3 pos, bool skip)
@@ -162,7 +172,6 @@ namespace SailingGame.Combat
             verts.Clear(); colors.Clear(); tris.Clear();
             if (orbit == null && cam != null) orbit = cam.GetComponent<SailingGame.CameraControl.OrbitCamera>();
             Aim(ocean);
-            AddHitMarks(ocean);
             // The side facing the enemy: over the waves (crests must not cut it up)
             AddRangeFans(ocean != null ? ocean.SeaLevel : 0f, true);
             Draw(zoneMesh, zoneMaterial);
@@ -174,6 +183,10 @@ namespace SailingGame.Combat
             if (HasAim) AddGunArcs();
             if (HasAim && showMiddleArc) AddArc();
             Draw(arcMesh, overlayMaterial);
+
+            verts.Clear(); colors.Clear(); tris.Clear();
+            AddHitMarks(ocean);
+            Draw(hitMesh, hitMaterial);
         }
 
         void Aim(OceanFFT ocean)
@@ -287,10 +300,29 @@ namespace SailingGame.Combat
             DrawMarks(baseColor, fade);
             if (fireWithLeftMouse && mouse.leftButton.wasPressedThisFrame && !SailingGame.UI.CrewOrdersHud.Blocks(mouse.position.ReadValue()))
             {
-                if (helm != null) helm.Fire(side);
-                else cannons.Fire(side);
+                // Fire at the aim that was on the screen when the button went down: a jerk of the mouse in the same
+                // frame doesn't throw the broadside off (from here on ShipCannons holds the aim for the whole ripple)
+                Broadside fireSide = side;
+                if (shownAim.valid && shownAim.frame == Time.frameCount - 1)
+                {
+                    fireSide = shownAim.side;
+                    Vector3 p = shownAim.target != null ? shownAim.target.TransformPoint(shownAim.point) : shownAim.point;
+                    if (helm != null) helm.AimAt(fireSide, p, shownAim.target);
+                    else cannons.SetAimPoint(fireSide, p, shownAim.target);
+                }
+                if (helm != null) helm.Fire(fireSide);
+                else cannons.Fire(fireSide);
             }
+            var shipTarget = onShip ? aimTarget : null;
+            shownAim = new ShownAim
+            {
+                valid = true, frame = Time.frameCount, side = side, target = shipTarget,
+                point = shipTarget != null ? shipTarget.InverseTransformPoint(aimPoint) : aimPoint,
+            };
         }
+
+        struct ShownAim { public bool valid; public int frame; public Broadside side; public Transform target; public Vector3 point; }
+        ShownAim shownAim;
 
         /// <summary>
         /// Does the ray pass through a ship's whole outline (hull and rig: beam × length × waterline..mast tops)?
@@ -648,7 +680,6 @@ namespace SailingGame.Combat
         void AddHitMarks(OceanFFT ocean)
         {
             float now = Time.time;
-            float sea = ocean != null ? ocean.SeaLevel : 0f;
             for (int i = hits.Count - 1; i >= 0; i--)
             {
                 float age = (now - hits[i].time) / hitMarkTime;
@@ -660,7 +691,8 @@ namespace SailingGame.Combat
                 {
                     float a = j / 20f * Mathf.PI * 2f;
                     Vector3 p = hits[i].pos + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * radius;
-                    p.y = sea + heightAboveWater;
+                    p = OnWater(p, ocean);
+                    p.y += hitMarkLift;
                     line.Add(p);
                 }
                 AddRibbon(line, true, hits[i].skip ? 1.5f : 2.5f, WithAlpha(hitMarkColor, hitMarkColor.a * (1f - age)));

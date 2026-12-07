@@ -35,6 +35,8 @@ MonoBehaviour:
   mastDamage: 1
   yardDamage: 1
   sailDamage: 1
+  rigDamageSailsSet: 1
+  rigDamageSailsFurled: 0.6
   gunDamage: 1
   crewKillsHull: {x: 0, y: 4}
   crewKillsDeck: {x: 0, y: 3}

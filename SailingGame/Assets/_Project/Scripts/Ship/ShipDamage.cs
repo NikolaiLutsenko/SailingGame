@@ -40,6 +40,8 @@ namespace SailingGame.Ship
         [Header("Flooding")]
         [Tooltip("Game-time speed-up of the leaks (a real frigate takes hours to sink from shot holes)")]
         public float leakScale = 3f;
+        [Tooltip("Holes below the waterline let the sea in this many times faster (on top of leakScale; water going out is not changed)")]
+        public float underwaterLeakBoost = 1.5f;
         [Tooltip("Pumps, m^3 of water per second (game time), worked by the reference crew (ShipCrewOrders.referenceCrew): more men, more water")]
         public float pumpRate = 0.3f;
         [Tooltip("Carpenters plug holes, m² of hole per second for the reference crew (normal duties; the lowest leaking hole first). " +
@@ -112,10 +114,12 @@ namespace SailingGame.Ship
 
         [Header("Part health (a full-speed hit takes this much of 100)")]
         public float hullHitDamage = 1f;
-        [Tooltip("Each mast's section (its spar, yards and sails) has 100 HP; these hits take from it")]
+        [Tooltip("Each mast's section (its spar, yards and sails) has sectionHP; these hits take from it")]
         public float mastHitDamage = 25f;
         public float yardHitDamage = 10f;
-        public float sailHitDamage = 4f;
+        public float sailHitDamage = 2.8f;   // 2026-12-07: -30% (chain and grape are multiples of it)
+        [Tooltip("HP of each mast's section (spar, yards, sails) against the hits above (2026-12-07: x1.5 = 150)")]
+        public float sectionHP = 150f;
         [Tooltip("Ship speed with every section at 0 HP (share of full speed); between, speed follows the sections' average")]
         [Range(0f, 1f)] public float speedWithNoRig = 0f;
 
@@ -239,6 +243,54 @@ namespace SailingGame.Ship
             return sum;
         }
 
+        /// <summary>Masts shot away and still lying over the side (not yet on their way up).</summary>
+        public int FallenMasts
+        {
+            get
+            {
+                int n = 0;
+                for (int i = 0; i < sectionDamage.Length; i++)
+                    if (sectionDamage[i] >= 100f && masts != null && !masts.IsRaising(i)) n++;
+                return n;
+            }
+        }
+
+        /// <summary>A mast on its way back up.</summary>
+        public bool RaisingMast
+        {
+            get
+            {
+                if (masts == null) return false;
+                for (int i = 0; i < sectionDamage.Length; i++) if (masts.IsRaising(i)) return true;
+                return false;
+            }
+        }
+
+        float[] raisedHealth;
+
+        /// <summary>Haul the first fallen mast back up over <paramref name="seconds"/>; it stands with <paramref name="health"/>. False if none.</summary>
+        public bool RaiseNextMast(float seconds, float health)
+        {
+            if (masts == null) return false;
+            for (int i = 0; i < sectionDamage.Length; i++)
+            {
+                if (sectionDamage[i] < 100f || masts.IsRaising(i)) continue;
+                if (!masts.Raise(i, seconds)) continue;
+                raisedHealth ??= new float[sectionDamage.Length];
+                raisedHealth[i] = Mathf.Clamp01(health);
+                return true;
+            }
+            return false;
+        }
+
+        void OnMastRaised(int i)
+        {
+            if (i < 0 || i >= sectionDamage.Length) return;
+            float h = raisedHealth != null ? raisedHealth[i] : 0.5f;
+            sectionDamage[i] = (1f - h) * 100f;
+            UpdateWear(i);
+        }
+
         /// <summary>Fishes the standing masts: takes away this share of what each lacks up to <paramref name="toHealth"/>.</summary>
         public void RepairMasts(float toHealth, float share)
         {
@@ -291,6 +343,7 @@ namespace SailingGame.Ship
             zones = GetComponent<ShipHitZones>();
             cannons = GetComponent<ShipCannons>();
             masts = GetComponent<ShipMasts>();
+            if (masts != null) masts.Raised += OnMastRaised;
             crewOrders = GetComponent<ShipCrewOrders>();
             startPos = transform.position;
             startRot = transform.rotation;
@@ -414,6 +467,7 @@ namespace SailingGame.Ship
         void OnDestroy()
         {
             All.Remove(this);
+            if (masts != null) masts.Raised -= OnMastRaised;
             foreach (var m in ownMaterials) if (m != null) Destroy(m);
         }
 
@@ -495,6 +549,9 @@ namespace SailingGame.Ship
                 HitPart.Yard => yardHitDamage * ammo.yardDamage,
                 _ => sailHitDamage * ammo.sailDamage,
             } * Mathf.Lerp(0.3f, 1f, energy) / (h.part == HitPart.Hull ? 1f : Mathf.Max(rigToughness, 0.1f));
+            // Chain and grape tear set canvas and drag the spars with it; through furled sails they mostly fly clear
+            if (h.part != HitPart.Hull)
+                dmg *= Mathf.Lerp(ammo.rigDamageSailsFurled, ammo.rigDamageSailsSet, sails != null ? sails.Deployed : 1f);
             var key = (h.part, h.index);
             partDamage.TryGetValue(key, out float old);
             partDamage[key] = old + dmg;
@@ -508,7 +565,7 @@ namespace SailingGame.Ship
             };
             if (mast >= 0 && mast < sectionDamage.Length)
             {
-                sectionDamage[mast] = Mathf.Min(sectionDamage[mast] + dmg, 100f);
+                sectionDamage[mast] = Mathf.Min(sectionDamage[mast] + dmg * 100f / Mathf.Max(sectionHP, 1f), 100f);
                 UpdateWear(mast);
                 // The section is done: the mast goes over the side, away from the shot
                 if (sectionDamage[mast] >= 100f && masts != null) masts.Fall(mast, h.velocity);
@@ -659,6 +716,7 @@ namespace SailingGame.Ship
                 float head = hOut - hIn;
                 if (Mathf.Abs(head) < 1e-4f) continue;
                 float q = Mathf.Sign(head) * DischargeCoefficient * hl.area * Mathf.Sqrt(2f * g * Mathf.Abs(head)) * leakScale;
+                if (q > 0f) q *= underwaterLeakBoost;
                 inflow += q;
                 if (q > 0f) { leaking++; inPositive += q; inflowAt += hl.local * q; }
             }

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using SailingGame.Wind;
 using Unity.Collections;
 using Unity.Jobs;
@@ -167,6 +168,9 @@ namespace SailingGame.Ship
         /// <summary>How full the canvas is with wind: 1 drawing, toward 0 luffing (head to wind).</summary>
         public float Fill => fill;
 
+        /// <summary>The canvas of each sail (made at start; empty before).</summary>
+        public IReadOnlyList<Renderer> SailRenderers => renderers ?? (IReadOnlyList<Renderer>)Array.Empty<Renderer>();
+
         ShipHull hull;
         Mesh[] meshes;
         Renderer[] renderers;
@@ -295,23 +299,29 @@ namespace SailingGame.Ship
         {
             frozenYards.Clear();
             if (frozen == null) return;
-            for (int i = 0; i < sails.Length; i++)
+            for (int i = 0; i < sails.Length; i++) UnfreezeSail(i);
+        }
+
+        /// <summary>A yard turns with the braces again (its mast was raised).</summary>
+        public void ThawYard(Transform yard) { if (yard != null) frozenYards.Remove(yard); }
+
+        /// <summary>Sail i back in its place and working (its mast was raised).</summary>
+        public void UnfreezeSail(int i)
+        {
+            if (frozen == null || i < 0 || i >= sails.Length || !frozen[i]) return;
+            frozen[i] = false;
+            var t = renderers[i].transform;
+            t.SetParent(sails[i].frame != null ? sails[i].frame : transform, false);
+            t.localPosition = Vector3.zero;
+            t.localRotation = Quaternion.identity;
+            var f = sails[i].furled;
+            if (f != null && furledHome[i].parent != null)
             {
-                if (!frozen[i]) continue;
-                frozen[i] = false;
-                var t = renderers[i].transform;
-                t.SetParent(sails[i].frame != null ? sails[i].frame : transform, false);
-                t.localPosition = Vector3.zero;
-                t.localRotation = Quaternion.identity;
-                var f = sails[i].furled;
-                if (f != null && furledHome[i].parent != null)
-                {
-                    f.SetParent(furledHome[i].parent, false);
-                    f.localPosition = furledHome[i].pos;
-                    f.localRotation = furledHome[i].rot;
-                }
+                f.SetParent(furledHome[i].parent, false);
+                f.localPosition = furledHome[i].pos;
+                f.localRotation = furledHome[i].rot;
             }
-            if (uvOut != null) for (int i = 0; i < uvOut.Length; i++) uvOut[i] = -1f;   // rewrite every sail's UVs
+            if (uvOut != null && i < uvOut.Length) uvOut[i] = -1f;   // rewrite its UVs
         }
 
         /// <summary>How battered a sail is: its mast's damage or its own shot holes, whichever is worse.</summary>

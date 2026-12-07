@@ -14,7 +14,9 @@ namespace SailingGame.Ship
     /// It ends up over the side with its top in the water: the yards and the sails go with it frozen in their shape,
     /// the shrouds and stays of that mast are gone, the stays' sails with them. Lying alongside, the wreck drags in the
     /// water (the ship slows and is pulled round toward it) and its weight heels her a few degrees.
-    /// Nothing on a fallen mast can be hit any more. <see cref="Restore"/> puts everything back (repair).
+    /// Nothing on a fallen mast can be hit any more. <see cref="Raise"/> hauls one back up (all hands to repairs: it swings
+    /// up out of the water with its yards and sails, then the shrouds and stays are set up again);
+    /// <see cref="Restore"/> puts everything back at once (a new battle).
     /// </summary>
     public class ShipMasts : MonoBehaviour
     {
@@ -64,10 +66,15 @@ namespace SailingGame.Ship
 
         public int Count => masts.Length;
         public bool IsDown(int i) => state != null && i >= 0 && i < state.Length && state[i].down;
+        /// <summary>Mast i is being hauled back up (it still counts as down until it stands).</summary>
+        public bool IsRaising(int i) => state != null && i >= 0 && i < state.Length && state[i].raising;
+        /// <summary>A mast of this ship stands again after <see cref="Raise"/>: its index.</summary>
+        public event Action<int> Raised;
 
         class State
         {
-            public bool down, landed, reported;
+            public bool down, landed, reported, raising;
+            public float raiseStart, raiseTime, raiseFrom;
             public float angle, speed, rest, restPlan, twist, gravityK, heel, landedAt, bounce;
             public Vector3 dir, axis;
             public Vector3 homePos;
@@ -253,6 +260,51 @@ namespace SailingGame.Ship
                       $"lies at {st.rest:F0}°, {m.length:F0} m)", this);
         }
 
+        /// <summary>
+        /// Haul fallen mast i back up over <paramref name="seconds"/>: it stops dragging in the water at once and swings up
+        /// (slowly at first and at the end) with its yards and sails; when it stands, its rigging is set up again and its
+        /// sails work. False if it is not down or already on its way up.
+        /// </summary>
+        public bool Raise(int i, float seconds)
+        {
+            if (state == null || i < 0 || i >= masts.Length || masts[i].pivot == null) return false;
+            var st = state[i];
+            if (!st.down || st.raising) return false;
+            st.raising = true;
+            st.landed = false;   // no more drag or heel from the wreck
+            st.raiseStart = Time.time;
+            st.raiseTime = Mathf.Max(seconds, 0.5f);
+            st.raiseFrom = st.angle;
+            Debug.Log($"[Masts] {name}: hauling {masts[i].name} up ({st.raiseTime:F0} s)", this);
+            return true;
+        }
+
+        void FinishRaise(int i)
+        {
+            var st = state[i];
+            var m = masts[i];
+            st.down = st.landed = st.raising = false;
+            st.angle = 0f;
+            m.pivot.localPosition = st.homePos;
+            m.pivot.localRotation = st.homeRot;
+            foreach (var go in m.rigging) if (go != null) go.SetActive(true);
+            if (zones != null) zones.SetMastActive(i, true);
+            if (sails != null)
+            {
+                foreach (Transform c in m.pivot) if (c.name.Contains("_Yard")) sails.ThawYard(c);
+                // Its sails work again; a staysail also needs the mast its stay runs down to
+                if (sailMast != null)
+                    for (int s = 0; s < sailMast.Length; s++)
+                    {
+                        if (sailMast[s] != i && sailFoot[s] != i) continue;
+                        if (IsDown(sailMast[s]) || IsDown(sailFoot[s])) continue;
+                        sails.UnfreezeSail(s);
+                    }
+            }
+            Debug.Log($"[Masts] {name}: {m.name} stands again", this);
+            Raised?.Invoke(i);
+        }
+
         /// <summary>Every mast standing again, with its rigging, yards and sails (repair).</summary>
         public void Restore()
         {
@@ -262,7 +314,7 @@ namespace SailingGame.Ship
                 var st = state[i];
                 var m = masts[i];
                 if (!st.down) continue;
-                st.down = st.landed = false;
+                st.down = st.landed = st.raising = false;
                 st.angle = 0f;
                 if (m.pivot != null) { m.pivot.localPosition = st.homePos; m.pivot.localRotation = st.homeRot; }
                 foreach (var go in m.rigging) if (go != null) go.SetActive(true);
@@ -333,6 +385,15 @@ namespace SailingGame.Ship
                 var st = state[i];
                 var m = masts[i];
                 if (!st.down || m.pivot == null) continue;
+                if (st.raising)
+                {
+                    float t = Mathf.Clamp01((Time.time - st.raiseStart) / st.raiseTime);
+                    st.angle = st.raiseFrom * (1f - Mathf.SmoothStep(0f, 1f, t));
+                    float pr = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(st.angle / Mathf.Max(st.restPlan, 1f)));
+                    m.pivot.localRotation = Quaternion.AngleAxis(st.angle, st.axis) * Quaternion.AngleAxis(st.twist * pr, Vector3.up) * st.homeRot;
+                    if (t >= 1f) FinishRaise(i);
+                    continue;
+                }
                 float L = Mathf.Max(m.length, 2f);
                 if (!st.landed)
                 {
