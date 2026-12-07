@@ -14,17 +14,18 @@ Shader "SailingGame/SailCanvas"
     //    soot. Holes are cut in every pass, so light and shadows go through them.
     Properties
     {
-        _Color ("Canvas Colour", Color) = (0.96, 0.93, 0.86, 1)
+        _Color ("Canvas Colour", Color) = (0.86, 0.81, 0.71, 1)
         _PanelWidth ("Panel Width (m)", Range(0.3, 1.2)) = 0.6
         _SeamDarken ("Seam Darkening", Range(0, 0.5)) = 0.12
         _Dirt ("Weather Stains", Range(0, 1)) = 0.15
         _Translucency ("Light Through The Cloth", Range(0, 1)) = 0.45
         _TransColor ("Colour Of Light Through The Cloth", Color) = (1.0, 0.86, 0.62, 1)
         _ForwardGlow ("Glow Looking Toward The Sun", Range(0, 4)) = 1.0
-        _ShadeSide ("Sky Light On The Shaded Side", Range(0, 1)) = 1
-        _Wrap ("Soft Light Wrap (cloth)", Range(0, 1)) = 0.6
-        _Scatter ("Sunlight Scattered Inside The Cloth", Range(0, 1)) = 0.35
-        _ShadowFloor ("Light Left In Shadow (through other sails, sky)", Range(0, 1)) = 0.6
+        _ShadeSide ("Sky Light On The Shaded Side", Range(0, 1)) = 0.6
+        _Wrap ("Soft Light Wrap (cloth)", Range(0, 1)) = 0.3
+        _Scatter ("Sunlight Scattered Inside The Cloth", Range(0, 1)) = 0.12
+        _ShadowFloor ("Light Left In Shadow (through other sails, sky)", Range(0, 1)) = 0.4
+        _SkyLight ("Sky Light Strength (the rig and other sails hide part of the sky)", Range(0, 1.5)) = 1
         _ShadowSoftness ("Shadow Edge Softness (m)", Range(0, 2)) = 0.7
         _Sheen ("Cloth Sheen", Range(0, 0.3)) = 0.06
         _Detail ("Wrinkles / Ripples Strength", Range(0, 3)) = 1
@@ -50,6 +51,7 @@ Shader "SailingGame/SailCanvas"
             half _Wrap;
             half _Scatter;
             half _ShadowFloor;
+            half _SkyLight;
             float _ShadowSoftness;
             half _Sheen;
             half _Detail;
@@ -79,6 +81,21 @@ Shader "SailingGame/SailCanvas"
             return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
         }
 
+        // Fractal noise 0..1: big shapes with ragged, frayed detail on their edges
+        float Fbm(float2 p, int octaves = 5)
+        {
+            float v = 0.0, w = 0.5, sum = 0.0;
+            [unroll] for (int o = 0; o < 5; o++)
+            {
+                if (o >= octaves) break;
+                v += Noise(p) * w;
+                sum += w;
+                p = float2(p.x * 1.6 - p.y * 1.2, p.x * 1.2 + p.y * 1.6) + 17.3;   // x2, turned: no grid
+                w *= 0.5;
+            }
+            return v / sum;
+        }
+
         // How far a point of the canvas is from being torn away: < 0 = a hole (cut it), small = the torn edge.
         // m = UV metres, n01 = UV 0..1, size = canvas size (m), seed = per sail
         float CanvasKeep(float2 m, float2 n01, float2 size, float seed)
@@ -90,23 +107,37 @@ Shader "SailingGame/SailCanvas"
                 if (k >= count) break;
                 float4 h = _SailHoles[k];
                 float2 d = m - h.xy;
-                float ang = Hash21(float2(k * 1.7, seed)) * 6.2831853;
+                float hk = Hash21(float2(k * 1.7, seed));
+                float ang = hk * 6.2831853;
                 float2 dir = float2(cos(ang), sin(ang));
                 float2 q = float2(dot(d, dir) / max(h.w, 1.0), dot(d, float2(-dir.y, dir.x)));
                 float r = max(h.z, 0.01);
-                float rag = 0.65 + 0.7 * Noise(normalize(q + 1e-5) * 2.3 + float2(k * 7.1, seed)) * (0.7 + 0.3 * Noise(q / r * 3.0));
+                // A ragged hole: its outline wanders (big lobes and fine teeth), the more so the bigger it is
+                float rag = 0.55 + 0.9 * Fbm(q / r * 1.4 + float2(k * 7.1, seed * 3.0), 3);
                 keep = min(keep, (length(q) / (r * rag) - 1.0) * r * 4.0);
+                // Many holes split on along the cloths (the weave gives up or down the panel): a tapering rip
+                float ripLen = r * (1.5 + 3.0 * frac(hk * 13.7)) * step(0.35, frac(hk * 5.3));
+                float along = d.y * (frac(hk * 29.1) > 0.5 ? 1.0 : -1.0);
+                if (ripLen > 0.0 && along > 0.0)
+                {
+                    float t = saturate(along / ripLen);
+                    float halfW = r * 0.3 * (1.0 - t) * (0.5 + Noise(float2(along * 6.0, k * 3.3 + seed)));
+                    float wander = (Noise(float2(along * 1.5, k * 5.1 + seed)) - 0.5) * r * 0.8;
+                    keep = min(keep, max((abs(d.x - wander) - halfW) * 6.0, (along - ripLen) * 3.0));
+                }
             }
             float D = _SailDamage;
             if (D > 0.01)
             {
-                // Wear: holes and rips (longer along the panels, where the seams give) that grow with the damage
-                float field = Noise(m * 0.55 + seed * 11.0) * 0.55 + Noise(float2(m.x * 2.4, m.y * 0.45) + seed * 5.0) * 0.45;
-                float t = 1.0 - 0.55 * pow(D, 1.3);
-                keep = min(keep, (t - field) * 5.0);
+                // Wear: big ragged gaps with frayed edges and loose flecks around them, more and wider with the damage,
+                // a little longer up and down the panels (the seams hold across, the cloth gives along)
+                float2 p = float2(m.x * 0.55, m.y * 0.4) + seed * 11.0;
+                float field = Fbm(p);
+                float t = 0.74 - 0.3 * pow(D, 0.9);
+                keep = min(keep, (t - field) * 7.0);
                 // The free edges fray and tear away (not the edge it hangs from)
                 float edgeD = min(min(n01.x, 1.0 - n01.x) * size.x, (1.0 - n01.y) * size.y);
-                float fray = D * D * 3.0 * Noise(m * 1.6 + seed * 3.0);
+                float fray = D * D * 3.0 * Fbm(m * 1.3 + seed * 3.0, 3);
                 keep = min(keep, edgeD + 0.15 * (1.0 - saturate(D * 3.0)) - fray);   // light wear: edges whole, no dark rim
             }
             return keep;
@@ -293,8 +324,11 @@ Shader "SailingGame/SailCanvas"
                 albedo *= 1.0 - 0.04 * doubled;
                 albedo *= lerp(half3(1, 1, 1), half3(0.82, 0.76, 0.66), saturate(dirt * 3.0)) * (1.0 - dirt * 0.5);
                 // Torn edges are scorched and frayed; a battered sail is grimy with powder smoke
-                float rim = 1.0 - smoothstep(0.0, 0.12, keep);
-                albedo *= lerp(half3(1, 1, 1), half3(0.32, 0.27, 0.22), rim * (0.6 + 0.4 * Noise(m * 9.0)));
+                // Some edges scorched black by the hot shot and powder, others just frayed and grubby
+                float scorch = Noise(m * 1.1 + _SailState.z * 4.0);
+                float rim = 1.0 - smoothstep(0.0, 0.05 + 0.2 * scorch, keep);
+                albedo *= lerp(half3(1, 1, 1), lerp(half3(0.55, 0.5, 0.43), half3(0.12, 0.1, 0.08), scorch),
+                               rim * (0.6 + 0.4 * Noise(m * 9.0)));
                 float soot = _SailDamage * (0.5 + 0.5 * Noise(m * 0.4 + _SailState.z * 2.0));
                 albedo *= lerp(half3(1, 1, 1), half3(0.62, 0.58, 0.52), saturate(soot * 0.7));
 
@@ -344,7 +378,7 @@ Shader "SailingGame/SailCanvas"
                 // Sky light on this side, and a little through the cloth from the other
                 // (the side away from the sun sees less sky: the sail's own body and the rig block part of it)
                 half shade = lerp(_ShadeSide, 1.0, smoothstep(-0.3, 0.3, sideL));
-                half3 ambient = SampleSH(N) * albedo * shade + SampleSH(-N) * albedo * _TransColor.rgb * (trans * 0.3);
+                half3 ambient = (SampleSH(N) * albedo * shade + SampleSH(-N) * albedo * _TransColor.rgb * (trans * 0.3)) * _SkyLight;
                 color += ambient;
 
                 color = MixFog(color, i.fogCoord);

@@ -23,6 +23,8 @@ Shader "SailingGame/GunSmoke"
         _YoungLift ("Extra Lift While Young", Range(0, 1)) = 0.3
         _GlowStrength ("Fire Glow Inside Young Smoke", Range(0, 20)) = 6
         _GlowTime ("Fire Glow Lasts (part of life)", Range(0.01, 0.3)) = 0.07
+        _UnderGlow ("Lit From Below By Fire (vertex R)", Range(0, 10)) = 0
+        _UnderGlowTime ("Lit From Below Lasts (part of life)", Range(0.01, 0.5)) = 0.12
         _ErodeStart ("Dissolve Starts At Age", Range(0, 1)) = 0.15
         _ErodeMax ("Dissolve Amount At The End", Range(0, 1)) = 0.9
     }
@@ -67,6 +69,8 @@ Shader "SailingGame/GunSmoke"
                 half _YoungLift;
                 half _GlowStrength;
                 half _GlowTime;
+                half _UnderGlow;
+                half _UnderGlowTime;
                 half _ErodeStart;
                 half _ErodeMax;
             CBUFFER_END
@@ -136,17 +140,21 @@ Shader "SailingGame/GunSmoke"
                 alpha *= saturate((particleEye - _NearFade * 0.5) / _NearFade);
                 clip(alpha - 0.002);
 
-                // Sun in the billboard's frame (camera right, up, toward the camera)
-                float3 camRight = UNITY_MATRIX_V[0].xyz;
-                float3 camUp = UNITY_MATRIX_V[1].xyz;
+                // The light maps' frame: the texture's own right and up on the billboard (from the screen derivatives, so a
+                // puff turned or flipped keeps its light from the right side), and toward the camera
                 float3 toCam = GetWorldSpaceNormalizeViewDir(i.positionWS);
+                float3 dp1 = ddx(i.positionWS), dp2 = ddy(i.positionWS);
+                float2 duv1 = ddx(i.uv.xy), duv2 = ddy(i.uv.xy);
+                float3 dp2perp = cross(dp2, toCam), dp1perp = cross(toCam, dp1);
+                float3 texRight = dp2perp * duv1.x + dp1perp * duv2.x;
+                float3 texUp = dp2perp * duv1.y + dp1perp * duv2.y;
+                texRight = dot(texRight, texRight) > 1e-20 ? normalize(texRight) : UNITY_MATRIX_V[0].xyz;
+                texUp = dot(texUp, texUp) > 1e-20 ? normalize(texUp) : UNITY_MATRIX_V[1].xyz;
                 Light sun = GetMainLight();
-                float3 L = sun.direction;
-                float lx = dot(L, camRight), ly = dot(L, camUp), lz = dot(L, toCam);
                 // Squared weights add up to 1 for any direction
-                half sunLight = right * lx * lx * step(0, lx) + left * lx * lx * step(lx, 0)
-                              + top * ly * ly * step(0, ly) + bottom * ly * ly * step(ly, 0)
-                              + front * lz * lz * step(0, lz) + back * lz * lz * step(lz, 0);
+                #define SIX_WAY(D) (right * pow(saturate(dot(D, texRight)), 2) + left * pow(saturate(-dot(D, texRight)), 2)                                   + top * pow(saturate(dot(D, texUp)), 2) + bottom * pow(saturate(-dot(D, texUp)), 2)                                   + front * pow(saturate(dot(D, toCam)), 2) + back * pow(saturate(-dot(D, toCam)), 2))
+                half sunLight = SIX_WAY(sun.direction);
+                half litUp = SIX_WAY(float3(0, 1, 0)), litDown = SIX_WAY(float3(0, -1, 0));
 
                 // White smoke scatters light many times inside: its shaded side is never black. Pull the shadows toward
                 // the puff's average brightness; a young, dense puff glows a bit more (and the flash is still in it)
@@ -156,8 +164,8 @@ Shader "SailingGame/GunSmoke"
 
                 // Sky: from above (top map), from below (bottom map, the sea), all round (sides)
                 half sides = (right + left + front + back) * 0.25;
-                half3 sky = SampleSH(float3(0, 1, 0)) * top * 0.45
-                          + SampleSH(float3(0, -1, 0)) * bottom * 0.25
+                half3 sky = SampleSH(float3(0, 1, 0)) * litUp * 0.45
+                          + SampleSH(float3(0, -1, 0)) * litDown * 0.25
                           + SampleSH(normalize(float3(toCam.x, 0.0, toCam.z) + 1e-4)) * sides * 0.55;
 
                 // Vertex colour G: 1 = powder smoke, 0 = dust and smoke from smashed wood (a hit)
@@ -169,6 +177,9 @@ Shader "SailingGame/GunSmoke"
                 float T = lerp(800.0, 2600.0, heat * saturate(a.a * 1.3));
                 float glow = pow(saturate((T - 800.0) / 1800.0), 2.0);
                 color += BlackbodyColor(T) * glow * _GlowStrength * heat;
+                // A fire under the smoke lights its underside orange (the bottom-lit map), fading as the puff rises
+                half under = i.color.r * _UnderGlow * (1.0 - smoothstep(0.0, _UnderGlowTime, age));
+                color += BlackbodyColor(1500.0) * litDown * under;
                 color = MixFog(color, i.fogCoord);
                 return half4(color, alpha);
             }

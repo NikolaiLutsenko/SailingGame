@@ -38,6 +38,8 @@ namespace SailingGame.Ship
         public float smokeRise = 4f;
         [Tooltip("Hot smoke keeps rising at about this speed, m/s")]
         public float smokeBuoyancy = 0.7f;
+        [Tooltip("Each puff turns this fast, degrees per second (either way, at random)")]
+        public Vector2 smokeSpin = new Vector2(3f, 12f);
         [Header("Embers")]
         public float embersPerSecond = 14f;
         [Header("Light")]
@@ -52,6 +54,10 @@ namespace SailingGame.Ship
         readonly List<Fire> fires = new List<Fire>();
 
         public int Count => fires.Count;
+        /// <summary>Size of all the fires together (1 = one ordinary fire).</summary>
+        public float TotalSize { get { float s = 0f; foreach (var f in fires) s += f.size; return s; } }
+        /// <summary>0..1: how far the crew has beaten the fires down (ShipCrewOrders sets it while they fight them).</summary>
+        public float Suppression { get; set; }
 
         ShipHull hull;
         Rigidbody rb;
@@ -164,9 +170,10 @@ namespace SailingGame.Ship
                 sheet.numTilesX = fx.smokeGrid;
                 sheet.numTilesY = fx.smokeGrid;
                 sheet.animation = ParticleSystemAnimationType.WholeSheet;
-                // Skip the gun puff's burst: already billowing smoke, evolving slowly
-                // Skip the gun puff's burst: already big, billowing smoke that fills the frame, evolving slowly
-                sheet.frameOverTime = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0.5f, 1f, 0.999f));
+                // The fire's own billow: played whole over the puff's life. The gun smoke stand-in: skip its burst
+                sheet.frameOverTime = fx.ownSmokeFlipbook
+                    ? new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0f, 1f, 0.999f))
+                    : new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0.5f, 1f, 0.999f));
                 var main = smoke.main;
                 main.gravityModifier = -smokeBuoyancy * SmokeDrag / Mathf.Max(Physics.gravity.magnitude, 0.1f);
                 var size = smoke.sizeOverLifetime;
@@ -308,7 +315,7 @@ namespace SailingGame.Ship
                 var f = fires[i];
                 float age = now - f.start;
                 // Catches over a few seconds, burns, dies down over the last 10 s
-                f.strength = Mathf.Clamp01(age / 4f) * Mathf.Clamp01((f.burnTime - age) / 10f);
+                f.strength = Mathf.Clamp01(age / 4f) * Mathf.Clamp01((f.burnTime - age) / 10f) * (1f - Suppression);
                 if (age > f.burnTime) { fires.RemoveAt(i); continue; }
                 float s = f.strength * f.size;
                 total += s;
@@ -362,6 +369,10 @@ namespace SailingGame.Ship
                             velocity = pointVel + Vector3.up * smokeRise * Random.Range(0.7f, 1.3f),
                             startSize = Random.Range(smokeSize.x, smokeSize.y) * Mathf.Lerp(0.6f, 1f, s),
                             startLifetime = Random.Range(smokeLifetime.x, smokeLifetime.y),
+                            // Each puff turned its own way and slowly turning, so the column is not one billow repeated
+                            // (the smoke shader turns its light maps with it)
+                            rotation = Random.Range(0f, 360f),
+                            angularVelocity = Random.Range(smokeSpin.x, smokeSpin.y) * (Random.value < 0.5f ? -1f : 1f),
                             // R: fire glow inside the young smoke; G: dark -> grey comes from the colour over lifetime
                             startColor = new Color(0.8f, 1f, 1f, 1f),
                         };

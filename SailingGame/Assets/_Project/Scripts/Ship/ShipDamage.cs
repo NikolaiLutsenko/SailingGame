@@ -37,11 +37,14 @@ namespace SailingGame.Ship
         [Header("Flooding")]
         [Tooltip("Game-time speed-up of the leaks (a real frigate takes hours to sink from shot holes)")]
         public float leakScale = 3f;
-        [Tooltip("Pumps, m^3 of water per second (game time)")]
-        public float pumpRate = 0.15f;
-        [Tooltip("Carpenters plug holes, m² of hole per second (normal duties; the lowest leaking hole first). " +
+        [Tooltip("Pumps, m^3 of water per second (game time), worked by the reference crew (ShipCrewOrders.referenceCrew): more men, more water")]
+        public float pumpRate = 0.3f;
+        [Tooltip("Carpenters plug holes, m² of hole per second for the reference crew (normal duties; the lowest leaking hole first). " +
                  "All hands to the leaks: faster (ShipCrewOrders)")]
-        public float plugRate = 0.0008f;
+        public float plugRate = 0.0006f;
+        [Tooltip("On normal duties the carpenters cope with this many holes below the waterline (reference crew; grows with the " +
+                 "square root of the hands). With more they cannot keep up and stop gaining on them: all hands to the leaks is needed")]
+        public int carpentersCope = 3;
         [Tooltip("Share of the hull's box (length x beam x keel-to-deck) that holds water")]
         [Range(0.3f, 1f)] public float holdCoefficient = 0.62f;
         [Tooltip("How far the water runs to the low side (1 = a free surface across the whole hold)")]
@@ -64,6 +67,26 @@ namespace SailingGame.Ship
         public float founderTime = 15f;
         [Tooltip("Once the deck is this deep, the wreck is gone, m")]
         public float goneDepth = 35f;
+
+        [Header("How strongly she is built (1 = a frigate; a first-rate's 60 cm of oak ~1.6)")]
+        [Tooltip("Thickness of the sides: a ball loses this many times more speed going through them (more balls stay " +
+                 "in the timbers, fewer come out the far side) and the holes are this many times smaller in area")]
+        public float hullToughness = 1f;
+        [Tooltip("Masts, yards and sails: every hit takes this many times less of a section's 100 HP")]
+        public float rigToughness = 1f;
+
+        [Header("Hull strength (HP): at 0 she breaks up and sinks")]
+        [Tooltip("HP of the hull: frames, beams, knees, planking. A frigate ~1000, a first-rate ~3000")]
+        public float hullHPMax = 1000f;
+        [Tooltip("HP a full-speed round shot through the side takes (times AmmoType.hullDamage); coming out the far side half")]
+        public float hullHitHP = 10f;
+        [Tooltip("HP a fire of ordinary size burns away per second (less as the crew beats it down)")]
+        public float fireHPPerSecond = 3f;
+
+        [Header("Crew needed to work her")]
+        [Tooltip("Below this share of the full crew there are not enough hands to sail and fight her: she is lost " +
+                 "(a bigger ship needs more men: 12% of a frigate's 250 is 30, of a first-rate's 850 is 102)")]
+        [Range(0f, 0.5f)] public float minCrewShare = 0.12f;
 
         [Header("Part health (a full-speed hit takes this much of 100)")]
         public float hullHitDamage = 1f;
@@ -106,6 +129,7 @@ namespace SailingGame.Ship
             public Vector3 local;   // ship space, on the hull side
             public float area;      // m^2
             public float outsideY;  // water height outside, sampled
+            public bool wet;        // has had the sea over it (the ship settled or heeled): leaks, so it is on the carpenters' list
         }
 
         public static readonly List<ShipDamage> All = new List<ShipDamage>();
@@ -123,9 +147,88 @@ namespace SailingGame.Ship
         public bool Foundering { get; private set; }
         public float Heel => Mathf.Asin(Mathf.Clamp(transform.right.y, -1f, 1f)) * Mathf.Rad2Deg;
         public int Crew { get; private set; }
+        /// <summary>Hull HP left (0..hullHPMax).</summary>
+        public float HullHP { get; private set; }
+        public float HullHealth => hullHPMax > 0f ? Mathf.Clamp01(HullHP / hullHPMax) : 1f;
+        /// <summary>The fewest men that can still work her.</summary>
+        public int MinCrew => Mathf.CeilToInt(crewMax * minCrewShare);
+        /// <summary>Too few men left to sail and fight her: she is out of the fight.</summary>
+        public bool Unmanned => Crew < MinCrew;
+        /// <summary>Out of the fight for good: sinking (water or hull broken) or not enough hands.</summary>
+        public bool Defeated => Foundering || Unmanned || !gameObject.activeInHierarchy;
         public int MastCount => sectionDamage.Length;
         /// <summary>0..1 health of a mast's section: the mast, its yards and its sails (bow first).</summary>
         public float MastHealth(int mast) => mast >= 0 && mast < sectionDamage.Length ? Mathf.Clamp01(1f - sectionDamage[mast] / 100f) : 1f;
+        // ------------------------------------------------------------------ repairs (ShipCrewOrders: "all hands to repairs")
+
+        [Header("Repairs")]
+        [Tooltip("Holes up to this high above the waterline count as below it (waves and heel put them under)")]
+        public float underwaterMargin = 0.5f;
+
+        /// <summary>A hole that lets water in: below the waterline, or one the sea has reached since (she settled or heeled).</summary>
+        bool Underwater(in Hole h) => h.wet || h.local.y <= hull.waterlineY + underwaterMargin;
+
+        /// <summary>Holes below the waterline (still open).</summary>
+        public int UnderwaterHoles
+        {
+            get { int n = 0; foreach (var h in holes) if (Underwater(h)) n++; return n; }
+        }
+
+        /// <summary>Open area of the holes below the waterline, m².</summary>
+        public float UnderwaterHoleArea
+        {
+            get { float a = 0f; foreach (var h in holes) if (Underwater(h)) a += h.area; return a; }
+        }
+
+        /// <summary>Plugs this much hole area below the waterline, the lowest holes first.</summary>
+        public void PlugUnderwater(float area)
+        {
+            while (area > 0f)
+            {
+                int best = -1;
+                float lowest = float.MaxValue;
+                for (int i = 0; i < holes.Count; i++)
+                    if (Underwater(holes[i]) && holes[i].local.y < lowest) { lowest = holes[i].local.y; best = i; }
+                if (best < 0) return;
+                var hl = holes[best];
+                float done = Mathf.Min(area, hl.area);
+                hl.area -= done;
+                area -= done;
+                if (hl.area <= 1e-5f) holes.RemoveAt(best);
+                else holes[best] = hl;
+            }
+        }
+
+        public void PlugAllUnderwater()
+        {
+            for (int i = holes.Count - 1; i >= 0; i--)
+                if (Underwater(holes[i])) holes.RemoveAt(i);
+        }
+
+        /// <summary>
+        /// How much the masts still standing are below <paramref name="toHealth"/>, summed (0 = nothing to fish).
+        /// Masts shot away do not count: they cannot be repaired at sea.
+        /// </summary>
+        public float MastRepairNeeded(float toHealth)
+        {
+            float sum = 0f;
+            for (int i = 0; i < sectionDamage.Length; i++)
+                if (sectionDamage[i] < 100f) sum += Mathf.Max(0f, toHealth - MastHealth(i));
+            return sum;
+        }
+
+        /// <summary>Fishes the standing masts: takes away this share of what each lacks up to <paramref name="toHealth"/>.</summary>
+        public void RepairMasts(float toHealth, float share)
+        {
+            float target = (1f - toHealth) * 100f;
+            for (int i = 0; i < sectionDamage.Length; i++)
+            {
+                if (sectionDamage[i] >= 100f || sectionDamage[i] <= target) continue;
+                sectionDamage[i] -= (sectionDamage[i] - target) * Mathf.Clamp01(share);
+                UpdateWear(i);
+            }
+        }
+
         /// <summary>Share of full speed the rig can still give (the sections' average).</summary>
         public float SailPower
         {
@@ -188,6 +291,8 @@ namespace SailingGame.Ship
         void Start()
         {
             Crew = crewMax;
+            HullHP = hullHPMax;
+            fire = GetComponent<ShipFire>();
             // Sections: one per mast; every sail belongs to the mast it hangs from (staysails and jibs by their head)
             int masts = zones != null ? zones.Masts.Count : 0;
             sectionDamage = new float[masts];
@@ -201,6 +306,36 @@ namespace SailingGame.Ship
                 Vector3 local = transform.InverseTransformPoint(s.frame != null ? s.frame.TransformPoint(p) : transform.TransformPoint(p));
                 sailMast[i] = zones.NearestMast(local.z);
             }
+        }
+
+        ShipFire fire;
+        bool unmannedHandled;
+
+        /// <summary>Takes HP off the hull; at 0 her frames give way and she goes down.</summary>
+        public void DamageHull(float hp, string why)
+        {
+            if (hp <= 0f || HullHP <= 0f) return;
+            HullHP = Mathf.Max(0f, HullHP - hp);
+            if (HullHP <= 0f && !Foundering)
+            {
+                Debug.Log($"[Damage] {name}: hull HP 0 ({why}): she breaks up and sinks");
+                Founder();
+            }
+        }
+
+        void Update()
+        {
+            // Fire eats the timbers
+            if (fire != null && fire.Count > 0)
+                DamageHull(fireHPPerSecond * fire.TotalSize * (1f - fire.Suppression) * Time.deltaTime, "burnt out");
+            // Too few hands: the sails come in, the guns fall silent (ShipCannons mans guns by the crew), she drifts
+            if (Unmanned && !unmannedHandled)
+            {
+                unmannedHandled = true;
+                if (sails != null) sails.SetTier(0);
+                Debug.Log($"[Damage] {name}: only {Crew} men left of {crewMax} (need {MinCrew}): she can no longer be worked");
+            }
+            else if (!Unmanned) unmannedHandled = false;
         }
 
         void OnEnable() => CannonballSystem.HitShip += OnHit;
@@ -227,7 +362,7 @@ namespace SailingGame.Ship
                 HitPart.Mast => mastHitDamage * ammo.mastDamage,
                 HitPart.Yard => yardHitDamage * ammo.yardDamage,
                 _ => sailHitDamage * ammo.sailDamage,
-            } * Mathf.Lerp(0.3f, 1f, energy);
+            } * Mathf.Lerp(0.3f, 1f, energy) / (h.part == HitPart.Hull ? 1f : Mathf.Max(rigToughness, 0.1f));
             var key = (h.part, h.index);
             partDamage.TryGetValue(key, out float old);
             partDamage[key] = old + dmg;
@@ -255,6 +390,7 @@ namespace SailingGame.Ship
                 Vector2Int k = gunDeck ? ammo.crewKillsHull : killedBelowDeck;
                 Kill(h.exit ? new Vector2Int(k.x / 2, k.y / 2) : k);
                 if (!h.exit) HitGuns(h, ammo);
+                DamageHull(hullHitHP * ammo.hullDamage * Mathf.Lerp(0.3f, 1f, energy) * (h.exit ? 0.5f : 1f), "shot to pieces");
                 if (ammo.holeScale > 0f) AddHole(h, ammo.holeScale);
             }
             else if (h.part != HitPart.Sail && (h.part == HitPart.Mast ? ammo.mastDamage : ammo.yardDamage) >= 0.5f)
@@ -318,7 +454,7 @@ namespace SailingGame.Ship
         {
             Vector2 range = h.exit ? exitHoleRadius : entryHoleRadius;
             float r = Random.Range(range.x, range.y) * scale;
-            float area = Mathf.PI * r * r * (h.stopped && !h.exit ? stuckHoleOpen : 1f);
+            float area = Mathf.PI * r * r * (h.stopped && !h.exit ? stuckHoleOpen : 1f) / Mathf.Max(hullToughness, 0.1f);
             Vector3 local = transform.InverseTransformPoint(h.point);
             for (int i = 0; i < holes.Count; i++)
             {
@@ -370,6 +506,7 @@ namespace SailingGame.Ship
                 if (hl.local.y > hull.deckY && !Foundering) continue; // above the deck: water on deck runs off through the scuppers
                 float y = transform.TransformPoint(hl.local).y;
                 float hOut = Mathf.Max(hl.outsideY - y, 0f);
+                if (hOut > 0f && !hl.wet) { hl.wet = true; holes[i] = hl; }
                 float hIn = WaterVolume > 0f ? Mathf.Max(insideY - y, 0f) : 0f;
                 float head = hOut - hIn;
                 if (Mathf.Abs(head) < 1e-4f) continue;
@@ -449,8 +586,15 @@ namespace SailingGame.Ship
         /// Carpenters at work: they plug the lowest hole below the deck (it leaks the most), then the next; a plugged hole
         /// stops leaking (its mark on the side stays).
         /// </summary>
+        /// <summary>Holes below the waterline the carpenters can plug on their own, on normal duties.</summary>
+        public int CarpentersCope => Mathf.Max(1, Mathf.RoundToInt(carpentersCope * Mathf.Sqrt(crewOrders != null ? crewOrders.Workforce : 1f)));
+        /// <summary>Too many holes below the waterline for the carpenters alone: only all hands to the leaks will stop them.</summary>
+        public bool NeedsAllHands => UnderwaterHoles > CarpentersCope;
+
         void PlugHoles(float dt)
         {
+            // Normal duties: a few holes the carpenters plug by themselves, slowly; more and they are overwhelmed
+            if ((crewOrders == null || crewOrders.Duty != CrewDuty.Leaks) && NeedsAllHands) return;
             float work = plugRate * (crewOrders != null ? crewOrders.PluggingFactor : 1f) * dt;
             while (work > 0f && holes.Count > 0)
             {
@@ -487,6 +631,7 @@ namespace SailingGame.Ship
             partDamage.Clear();
             System.Array.Clear(sectionDamage, 0, sectionDamage.Length);
             Crew = crewMax;
+            HullHP = hullHPMax;
             if (cannons != null) cannons.RepairGuns();
             if (sails != null) sails.ClearDamage();
             if (masts != null) masts.Restore();
@@ -531,6 +676,7 @@ namespace SailingGame.Ship
         static Texture2D white;
         static readonly Color BarBack = new Color(0f, 0f, 0f, 0.55f);
         static readonly Color CrewFull = new Color(0.92f, 0.92f, 0.88f), CrewLow = new Color(0.9f, 0.18f, 0.12f);
+        static readonly Color HullFull = new Color(0.45f, 0.85f, 0.3f), HullLow = new Color(0.95f, 0.2f, 0.12f);
         static readonly Color WaterColor = new Color(0.25f, 0.55f, 1f), WaterDanger = new Color(0.55f, 0.8f, 1f);
         static readonly Color CanvasColor = new Color(0.9f, 0.82f, 0.64f), CanvasGone = new Color(0.35f, 0.35f, 0.35f, 0.8f);
         string infoText, portText, starboardText;
@@ -589,7 +735,7 @@ namespace SailingGame.Ship
             float distance = Vector3.Distance(cam.transform.position, transform.position);
             float scale = docked ? 1f : Mathf.Clamp(barFullSizeDistance / Mathf.Max(distance, 1f), 0.6f, 1f);
             float w = barWidth * scale, h = Mathf.Max(4f, barHeight * scale), gap = Mathf.Max(3f, 4f * scale);
-            float block = h * 3f + gap * 2f;
+            float block = h * 4f + gap * 3f;
             if (docked)
             {
                 // Lower-left corner, clear of the gun icon and its count on the left
@@ -600,6 +746,12 @@ namespace SailingGame.Ship
             }
             float x = cx - w * 0.5f, y0 = shipBottom + (docked ? 0f : barGapBelowShip * scale), y = y0;
 
+            // Hull HP: green to red, blinks when low
+            float hpShare = HullHealth;
+            Color hpColor = Color.Lerp(HullLow, HullFull, hpShare);
+            if (hpShare < 0.25f) hpColor.a = 0.6f + 0.4f * Mathf.Sin(Time.time * 8f);
+            Bar(x, y, w, h, hpShare, hpColor);
+            y += h + gap;
             // Sails: one section per mast, bow first
             int n = Mathf.Max(1, sectionDamage.Length);
             float sg = Mathf.Max(2f, 3f * scale), sw = (w - sg * (n - 1)) / n;

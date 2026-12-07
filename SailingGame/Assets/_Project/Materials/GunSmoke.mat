@@ -44,6 +44,8 @@ Material:
     - _SkyScale: 1
     - _Softness: 1.5
     - _SunScale: 1.1
+    - _UnderGlow: 0
+    - _UnderGlowTime: 0.12
     - _YoungLift: 0.3
     m_Colors:
     - _DustTint: {r: 0.7, g: 0.62, b: 0.52, a: 1}

@@ -10,7 +10,7 @@ namespace SailingGame.AI
     /// F5 — target practice (the anchored dummy), F6 — duel 1 on 1, F7 — 1 against 2, F8 — 2 on 2 (an AI ally),
     /// F9 — difficulty (easy / normal / hard; starts a new battle). R still repairs every ship and puts the AI ships
     /// back where the battle started them.
-    /// Won: every enemy sunk or struck. Lost: your ship sinks.
+    /// Won: every enemy sunk (water or hull HP 0), struck or without the men to work her. Lost: the same for your ship.
     /// </summary>
     public class BattleManager : MonoBehaviour
     {

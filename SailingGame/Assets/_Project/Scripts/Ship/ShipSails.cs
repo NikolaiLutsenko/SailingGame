@@ -8,7 +8,8 @@ using UnityEngine.Rendering;
 namespace SailingGame.Ship
 {
     /// <summary>
-    /// Sails: level 0..100% (W raises, S lowers, in 2% steps while held). Setting sail is quicker than taking it in.
+    /// Sails in three tiers on every mast still standing (W sets the next tier, S takes one in): upper sails, then the
+    /// topsails with the fore-and-aft sails, then the courses. Setting sail is quicker than taking it in.
     /// Square sails unroll down from their yards; jibs and staysails are hoisted up their stays; the spanker opens
     /// out from the mast along the gaff. Furled bundles shrink as the canvas comes off them.
     /// Yards are braced round to the wind; every sail bellies out with the wind and flogs when it can't fill.
@@ -44,11 +45,9 @@ namespace SailingGame.Ship
         public Material canvasMaterial;
 
         [Header("Control")]
-        [Tooltip("Sail order step for the player's W / S, 0..1 (0.02 = 2%)")]
-        public float step = 0.02f;
-        [Tooltip("Seconds from no sail to full sail")]
+        [Tooltip("Seconds to set one sail (all of a tier come out together)")]
         public float setTime = 6f;
-        [Tooltip("Seconds from full sail to none (taking sail in is slower)")]
+        [Tooltip("Seconds to take one sail in (slower than setting it)")]
         public float furlTime = 9f;
         [Range(0f, 1f)] public float startLevel = 0f;
 
@@ -88,10 +87,79 @@ namespace SailingGame.Ship
         [Tooltip("Height of the flogging waves on a slack sail, fraction of the belly depth")]
         [Range(0f, 1f)] public float flogAmount = 0.2f;
 
-        /// <summary>Commanded sail level, 0..1 (what the player asked for).</summary>
-        public float Level { get; private set; }
-        /// <summary>Actually set sail, 0..1 (follows Level at the crew's speed). Thrust uses this.</summary>
+        /// <summary>
+        /// Sail ordered, in tiers ("floors" of canvas on every mast still standing): 0 = none, 1 = the upper sails
+        /// (topgallants, royals), 2 = + the topsails and every fore-and-aft sail (jibs, staysails, spanker),
+        /// 3 = + the courses (the big lowest sails).
+        /// </summary>
+        public int Tier { get; private set; }
+        public const int TierCount = 3;
+        /// <summary>Commanded sail level, 0..1 (= Tier / TierCount).</summary>
+        public float Level => (float)Tier / TierCount;
+        /// <summary>Actually set sail, 0..1: the share of the full canvas area out now (each sail follows its tier at the crew's speed). Thrust uses this.</summary>
         public float Deployed { get; private set; }
+        /// <summary>Tier each sail belongs to (1 upper, 2 middle, 3 lower), measured from the rig.</summary>
+        public int SailTier(int i) { EnsureTiers(); return sailTier[i]; }
+
+        int[] sailTier;
+        float[] sailOut, sailArea, uvOut;
+
+        /// <summary>
+        /// Sorts the sails into tiers from the rig itself (any ship): the square sails are grouped by mast (yards stand
+        /// over one another, at one spot along the hull) and counted from the bottom: the lowest is the course (tier 3),
+        /// the next the topsail (2), everything above (topgallant, royal) the upper tier (1). Fore-and-aft sails: tier 2.
+        /// </summary>
+        void EnsureTiers()
+        {
+            if (sailTier != null && sailTier.Length == sails.Length) return;
+            int n = sails.Length;
+            sailTier = new int[n];
+            sailOut = new float[n];
+            sailArea = new float[n];
+            uvOut = new float[n];
+            var pos = new Vector3[n];
+            for (int i = 0; i < n; i++)
+            {
+                var sl = sails[i];
+                Vector3 c = sl.kind == SailKind.Square ? (sl.p0 + sl.p1) * 0.5f : sl.p1;
+                pos[i] = transform.InverseTransformPoint(sl.frame != null ? sl.frame.TransformPoint(c) : transform.TransformPoint(c));
+                sailArea[i] = sl.kind switch
+                {
+                    SailKind.Square => (sl.w0 + sl.w1) * Mathf.Abs(sl.p0.y - sl.p1.y),
+                    SailKind.Staysail => 0.5f * Vector3.Cross(sl.p1 - sl.p0, sl.p2 - sl.p0).magnitude,
+                    _ => 0.5f * Vector3.Cross(sl.p2 - sl.p0, sl.p3 - sl.p1).magnitude,
+                };
+                sailArea[i] = Mathf.Max(sailArea[i], 0.5f);
+                sailTier[i] = 2;
+            }
+            for (int i = 0; i < n; i++)
+            {
+                if (sails[i].kind != SailKind.Square) continue;
+                int below = 0, above = 0;   // square sails lower / higher on the same mast (within 3 m along the hull)
+                for (int j = 0; j < n; j++)
+                    if (j != i && sails[j].kind == SailKind.Square && Mathf.Abs(pos[j].z - pos[i].z) < 3f)
+                    {
+                        if (pos[j].y < pos[i].y) below++;
+                        else above++;
+                    }
+                int k = below + above + 1;
+                // The highest is always upper, the lowest always lower (a mast of two: course + topsail), between: middle;
+                // on a tall mast (royals) the two highest are upper
+                sailTier[i] = k == 1 ? 2 : below == 0 ? 3 : above == 0 ? 1 : (k >= 4 && above == 1) ? 1 : 2;
+            }
+            float start = Mathf.Clamp01(startLevel);
+            Tier = Mathf.RoundToInt(start * TierCount);
+            for (int i = 0; i < n; i++) sailOut[i] = uvOut[i] = Tier >= sailTier[i] ? 1f : 0f;
+            UpdateDeployedShare();
+        }
+
+
+        void UpdateDeployedShare()
+        {
+            float total = 0f, set = 0f;
+            for (int i = 0; i < sails.Length; i++) { total += sailArea[i]; set += sailArea[i] * sailOut[i]; }
+            Deployed = total > 0f ? set / total : 0f;
+        }
         /// <summary>Sail handling takes this many times longer (the crew is busy elsewhere: ShipCrewOrders).</summary>
         public float CrewTimeScale { get; set; } = 1f;
         /// <summary>Current brace angle of the yards, degrees.</summary>
@@ -111,7 +179,6 @@ namespace SailingGame.Ship
         float[] dyn, dynVel;          // per sail: belly with inertia (a damped spring)
         float[] puff;                 // per sail: local gust (1 = plain wind)
         float[] flowSigns;            // per square sail: which way the wind crosses it (kept until clearly reversed)
-        float uvDeployed = -1f;       // UVs are re-sent only when the amount of sail out changes
         MaterialPropertyBlock block;
         float windSpeed, targetGustRaw = 1f, run;
         static readonly int SailStateId = Shader.PropertyToID("_SailState");
@@ -136,16 +203,43 @@ namespace SailingGame.Ship
             holeCount = new int[sails.Length];
             holeNext = new int[sails.Length];
             wear = new float[sails.Length];
+            hitWear = new float[sails.Length];
+            canvasArea = new float[sails.Length];
         }
+
+        float[] hitWear, canvasArea;
+        [Tooltip("How fast shot holes batter a sail: its wear grows by this times the share of its canvas shot away")]
+        public float hitWearPerArea = 3f;
 
         /// <summary>A shot hole in a sail: where (canvas UV metres, as <see cref="RaycastSails"/> gives), radius (m), stretch (1 = round, more = a long rip).</summary>
         public void AddHole(int sail, Vector2 uv, float radius, float stretch = 1f)
         {
             if (sail < 0 || sail >= sails.Length) return;
             EnsureDamageArrays();
-            holes[sail][holeNext[sail]] = new Vector4(uv.x, uv.y, radius, Mathf.Max(1f, stretch));
-            holeNext[sail] = (holeNext[sail] + 1) % MaxHolesPerSail;   // the oldest goes when it is full
-            holeCount[sail] = Mathf.Min(holeCount[sail] + 1, MaxHolesPerSail);
+            var list = holes[sail];
+            if (holeCount[sail] < MaxHolesPerSail)
+            {
+                list[holeNext[sail]] = new Vector4(uv.x, uv.y, radius, Mathf.Max(1f, stretch));
+                holeNext[sail] = (holeNext[sail] + 1) % MaxHolesPerSail;
+                holeCount[sail]++;
+            }
+            else
+            {
+                // Full: the shot tears the nearest hole wider (holes run together into big ragged gaps)
+                int best = 0;
+                float bd = float.MaxValue;
+                for (int k = 0; k < MaxHolesPerSail; k++)
+                {
+                    float d = (new Vector2(list[k].x, list[k].y) - uv).magnitude - list[k].z;
+                    if (d < bd) { bd = d; best = k; }
+                }
+                var h = list[best];
+                float r2 = h.z * h.z, n2 = radius * radius;
+                Vector2 c = Vector2.Lerp(new Vector2(h.x, h.y), uv, n2 / (r2 + n2) * 0.6f);
+                list[best] = new Vector4(c.x, c.y, Mathf.Sqrt(r2 + n2 * 1.6f), Mathf.Max(h.w, stretch));
+            }
+            float area = canvasArea[sail] > 1f ? canvasArea[sail] : 60f;
+            hitWear[sail] = Mathf.Clamp01(hitWear[sail] + hitWearPerArea * Mathf.PI * radius * radius * Mathf.Max(1f, stretch) / area);
         }
 
         /// <summary>How battered a sail looks, 0..1: holes, rips, frayed edges, soot; it also holds the wind less well.</summary>
@@ -160,7 +254,7 @@ namespace SailingGame.Ship
         public void ClearDamage()
         {
             EnsureDamageArrays();
-            for (int i = 0; i < sails.Length; i++) { holeCount[i] = holeNext[i] = 0; wear[i] = 0f; }
+            for (int i = 0; i < sails.Length; i++) { holeCount[i] = holeNext[i] = 0; wear[i] = hitWear[i] = 0f; }
         }
 
         // ------------------------------------------------------------------ frozen sails (their mast went over the side)
@@ -215,10 +309,11 @@ namespace SailingGame.Ship
                     f.localRotation = furledHome[i].rot;
                 }
             }
-            uvDeployed = -1f;   // rewrite every sail's UVs
+            if (uvOut != null) for (int i = 0; i < uvOut.Length; i++) uvOut[i] = -1f;   // rewrite every sail's UVs
         }
 
-        float Wear(int i) => wear != null && i < wear.Length ? wear[i] : 0f;
+        /// <summary>How battered a sail is: its mast's damage or its own shot holes, whichever is worse.</summary>
+        public float Wear(int i) => wear != null && i < wear.Length ? Mathf.Max(wear[i], hitWear[i]) : 0f;
         float fill = 1f, gust = 1f, leeward = 1f, brace;
         Vector3 windWorld = Vector3.forward; // where the wind blows TO, smoothed (sails react with some lag)
 
@@ -228,7 +323,6 @@ namespace SailingGame.Ship
         void Awake()
         {
             hull = GetComponent<ShipHull>();
-            Level = Deployed = Mathf.Clamp01(startLevel);
             if (canvasMaterial == null)
             {
                 var canvas = Shader.Find("SailingGame/SailCanvas");
@@ -298,8 +392,17 @@ namespace SailingGame.Ship
         void Update()
         {
             using var perf = SailingGame.Core.PerfTimer.Measure("Sails");
-            float rate = (Level > Deployed ? 1f / Mathf.Max(setTime, 0.1f) : 1f / Mathf.Max(furlTime, 0.1f)) / Mathf.Max(CrewTimeScale, 0.1f);
-            Deployed = Mathf.MoveTowards(Deployed, Level, rate * Time.deltaTime);
+            EnsureTiers();
+            // Every sail of the tiers ordered comes out (all of a tier together), the others are taken in
+            float crew = Mathf.Max(CrewTimeScale, 0.1f);
+            for (int i = 0; i < sails.Length; i++)
+            {
+                if (frozen != null && frozen[i]) continue;
+                float target = Tier >= sailTier[i] ? 1f : 0f;
+                float rate = (target > sailOut[i] ? 1f / Mathf.Max(setTime, 0.1f) : 1f / Mathf.Max(furlTime, 0.1f)) / crew;
+                sailOut[i] = Mathf.MoveTowards(sailOut[i], target, rate * Time.deltaTime);
+            }
+            UpdateDeployedShare();
             UpdateWind(false);
             UpdateBellySprings(Time.deltaTime, Time.time);
             foreach (var y in yards)
@@ -379,10 +482,12 @@ namespace SailingGame.Ship
         {
             if (meshes == null) return;
             FinishShapes();
-            float d = Deployed;
+            EnsureTiers();
+            bool uvChanged = false;
             for (int i = 0; i < sails.Length; i++)
             {
                 var s = sails[i];
+                float d = sailOut[i];
                 if (frozen[i]) { jobFrames[i] = new SailFrame(); continue; }
                 if (s.furled != null)
                 {
@@ -402,7 +507,9 @@ namespace SailingGame.Ship
                 }
             }
             // UVs only change with the amount of sail out
-            shapeJobWritesUV = d != uvDeployed;
+            for (int i = 0; i < sails.Length; i++)
+                if (sailOut[i] != uvOut[i]) { uvChanged = true; uvOut[i] = sailOut[i]; }
+            shapeJobWritesUV = uvChanged;
             shapeJob = new SailShapeJob
             {
                 frames = jobFrames, columns = columns, rows = rows, writeUV = shapeJobWritesUV,
@@ -410,7 +517,6 @@ namespace SailingGame.Ship
             }.Schedule(sails.Length, 1);
             JobHandle.ScheduleBatchedJobs();
             shapeJobPending = true;
-            uvDeployed = d;
         }
 
         float Slack => 1f - Mathf.Clamp01(fill);
@@ -462,7 +568,8 @@ namespace SailingGame.Ship
             EnsureDamageArrays();
             block.SetVectorArray(SailHolesId, holes[i]);
             block.SetFloat(SailHoleCountId, holeCount[i]);
-            block.SetFloat(SailDamageId, wear[i]);
+            block.SetFloat(SailDamageId, Wear(i));
+            canvasArea[i] = width * height;
             flow = flow.sqrMagnitude > 1e-6f ? flow.normalized : Vector2.right;
             block.SetVector(SailFlowId, new Vector4(flow.x, flow.y, 0f, 0f));
             block.SetVector(SailSizeId, new Vector4(width, height, (float)sails[i].kind, deployed));
@@ -515,8 +622,15 @@ namespace SailingGame.Ship
             return BaseFrame(s, deployed, time, index, foreAftBelly * Mathf.Max(luff, head) * deployed, index * 3.1f);
         }
 
-        /// <summary>Sail order, 0..1: the crew sets or takes in sail toward it (at setTime / furlTime).</summary>
-        public void SetLevel(float level) => Level = Mathf.Clamp01(level);
+        /// <summary>Sail order as 0..1 (the AI's): rounded to the nearest tier, any canvas asked for gives at least the upper tier.</summary>
+        public void SetLevel(float level)
+        {
+            level = Mathf.Clamp01(level);
+            SetTier(level > 0.02f ? Mathf.Max(1, Mathf.RoundToInt(level * TierCount)) : 0);
+        }
+
+        /// <summary>Sail order in tiers, 0..3 (W adds one, S takes one away).</summary>
+        public void SetTier(int tier) => Tier = Mathf.Clamp(tier, 0, TierCount);
 
         int[] sailTris;
         readonly System.Collections.Generic.List<Vector3> hitVerts = new System.Collections.Generic.List<Vector3>(512);

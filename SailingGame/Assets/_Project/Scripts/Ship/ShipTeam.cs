@@ -22,7 +22,7 @@ namespace SailingGame.Ship
         public bool Struck { get; set; }
 
         /// <summary>Still in the fight: afloat, not sinking, not struck.</summary>
-        public bool Fighting => isActiveAndEnabled && !Struck && (Damage == null || !Damage.Foundering);
+        public bool Fighting => isActiveAndEnabled && !Struck && (Damage == null || !Damage.Defeated);
 
         public Vector3 Velocity => Body != null ? Body.linearVelocity : Vector3.zero;
 

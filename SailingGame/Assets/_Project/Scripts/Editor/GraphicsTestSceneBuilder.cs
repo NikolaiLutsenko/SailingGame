@@ -20,12 +20,86 @@ namespace SailingGame.EditorTools
     /// </summary>
     public static class GraphicsTestSceneBuilder
     {
-        const string ScenePath = "Assets/_Project/Scenes/GraphicsTest.unity";
+        /// <summary>Which ship the test scene is built around (model, draft, how its rig is made).</summary>
+        public class ShipProfile
+        {
+            public string name, modelPath, scenePath, generatedFolder, materialFolder, texturesModelPath;
+            public float draft, freeboardToDeck;
+            public float centerOfMassBelowWaterline = 1.8f;
+            public bool buoyancyFollowsHeel;
+            public int crewMax = 200;
+            public float hullToughness = 1f, rigToughness = 1f;
+            public float hullHP = 1000f;
+            public System.Action<GameObject, ShipHull> buildRig;
+            public ShipHitZonesBuilder.HullSpec hitZones;
+        }
+
+        static readonly ShipProfile Frigate = new ShipProfile
+        {
+            name = "AleksandrFrigate",
+            modelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",
+            scenePath = "Assets/_Project/Scenes/GraphicsTest.unity",
+            generatedFolder = "Assets/_Project/Art/Ships/AleksandrFrigate/Generated",
+            materialFolder = "Assets/_Project/Materials/Ships/AleksandrFrigate",
+            // Measured from the frigate mesh: main deck ~4.4 m above the keel; real draft ~3.1 m
+            draft = 3.1f, freeboardToDeck = 1.3f,
+            // Rowing (archipelago) frigate "Aleksandr", 1790: 250 men (ru.wikipedia: list of Russian rowing frigates)
+            crewMax = 250,
+            buildRig = BuildFrigateRig,
+        };
+
+        static void BuildFrigateRig(GameObject ship, ShipHull hull)
+        {
+            SailRigBuilder.Build(ship, hull, FrigateRudder);
+            // The model's two capstans have no bars: add them (drumheads measured from the model, mesh space)
+            var model = ship.transform.Find("Model");
+            var modelFilter = model != null ? model.GetComponentInChildren<MeshFilter>() : null;
+            if (modelFilter != null)
+                CapstanBarsBuilder.Build(ship, ship.transform.worldToLocalMatrix * modelFilter.transform.localToWorldMatrix,
+                    Vector3.forward, FrigateCapstans, "WoodBrown", "Rope_02",
+                    "Assets/_Project/Art/Ships/AleksandrFrigate/Generated/CapstanBars.asset");
+        }
+
+        // HMS Victory (Tools/Blender/ShipBuilder): origin at the waterline, keel 6.6 m below it, upper deck ~7.4 m above
+        const string VictoryFolder = "Assets/_Project/Art/Ships/HMSVictory";
+        static readonly ShipProfile Victory = new ShipProfile
+        {
+            name = "HMSVictory",
+            modelPath = VictoryFolder + "/HMSVictory.gltf",
+            scenePath = "Assets/_Project/Scenes/VictoryTest.unity",
+            generatedFolder = VictoryFolder + "/Generated",
+            materialFolder = "Assets/_Project/Materials/Ships/HMSVictory",
+            texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",   // shared textures
+            draft = 6.6f, freeboardToDeck = 7.4f,
+            // ballast and the lower-deck 32-pounders: low in a deep hull (the frigate's 1.8 m scaled by the draft)
+            centerOfMassBelowWaterline = 3.6f,
+            // deep hull: the keel is 3 m below the centre of mass, the push must follow the heel or she lies down in a turn
+            buoyancyFollowsHeel = true,
+            // Complement of a first-rate 100-gun ship: ~850 (821 aboard at Trafalgar, 1805)
+            crewMax = 850,
+            // Sides ~60 cm of oak at the lower gun deck, masts ~1 m thick at the deck: far tougher than a frigate
+            hullToughness = 1.6f, rigToughness = 1.5f,
+            // A first-rate: three gun decks of heavy frames, ~3x a frigate
+            hullHP = 3000f,
+            buildRig = (ship, hull) => VictoryRigBuilder.Build(ship, hull, VictoryFolder + "/HMSVictory.rig.json",
+                                                               VictoryFolder + "/HMSVictory_LOD.gltf", VictoryFolder + "/Generated"),
+            hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "HullBlack", "HullOchre", "Copper" }, maxAboveDeck = 3f },
+        };
+
+        static ShipProfile Profile = Frigate;
+        public static string ScenePath => Profile.scenePath;
+        public static string PlayerShipName => Profile.name;
+        static string ShipPath => Profile.modelPath;
+        static float ShipDraft => Profile.draft;
+        static float ShipFreeboardToDeck => Profile.freeboardToDeck;
         const string OceanMaterialPath = "Assets/_Project/Materials/Ocean.mat";
         const string SkyMaterialPath = "Assets/_Project/Materials/Sky.mat";
         const string SkyTexturePath = "Assets/_Project/Art/Sky/Kloofendal48d_PartlyCloudy_PureSky_4k.hdr";
+        // The same sky with the sun's disc clipped (Tools/Blender/clip_sky_sun.py): skybox and ambient light. The disc
+        // holds 2.5x the light of the whole sky; in the ambient it became a second, soft sun lighting everything from
+        // all sides (flat sails and hull). The Sun light is the sun; the original HDRI only tells where it is.
+        const string SkyNoSunTexturePath = "Assets/_Project/Art/Sky/Kloofendal48d_PartlyCloudy_PureSky_4k_NoSun.hdr";
         const string PostProfilePath = "Assets/_Project/Settings/GraphicsTestPost.asset";
-        const string ShipPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf";
         const string OceanComputePath = "Assets/_Project/Shaders/OceanFFT.compute";
         const string WakeComputePath = "Assets/_Project/Shaders/ShipWake.compute";
         const string TrailComputePath = "Assets/_Project/Shaders/ShipTrail.compute";
@@ -49,14 +123,22 @@ namespace SailingGame.EditorTools
         const string FireFlipbookPath = "Assets/_Project/Art/VFX/Fire_Flipbook.png";
         const string FireMaterialPath = "Assets/_Project/Materials/ShipFire.mat";
         const string FireSmokeMaterialPath = "Assets/_Project/Materials/FireSmoke.mat";
+        // Baked by Tools/Blender/bake_fire_smoke.py: a thick, slowly rolling billow (same 6-way layout as the gun smoke)
+        const string FireSmokeMapAPath = "Assets/_Project/Art/VFX/FireSmoke_6way_A.png";
+        const string FireSmokeMapBPath = "Assets/_Project/Art/VFX/FireSmoke_6way_B.png";
         const int FireGrid = 8;
-        // Measured from the frigate mesh: main deck ~4.4 m above the keel; real draft ~3.1 m
-        const float ShipDraft = 3.1f;
-        const float ShipFreeboardToDeck = 1.3f;
 
         const float WindSpeed = 7f;
 
         // Aleksandr frigate: rudder hinge measured from a side view of the stern (mesh space: Y along the ship, Z up)
+        // Aleksandr frigate: drumheads of its two capstans (mesh space: X across, Y along the ship, Z up), measured from
+        // the model's iron rings (the top drumhead of each; the bow is toward -Y)
+        static readonly CapstanBarsBuilder.Spec[] FrigateCapstans =
+        {
+            new CapstanBarsBuilder.Spec { drumhead = new Vector3(0.13f, 9.75f, 3.55f) },
+            new CapstanBarsBuilder.Spec { drumhead = new Vector3(0.13f, -3.18f, 1.34f) },
+        };
+
         static readonly SailRigBuilder.RudderSpec FrigateRudder = new SailRigBuilder.RudderSpec
         {
             hingeBottom = new Vector2(21.375f, -4.08f),
@@ -112,15 +194,22 @@ namespace SailingGame.EditorTools
         }
 
         [MenuItem("SailingGame/Create Graphics Test Scene")]
-        public static void Create()
+        public static void Create() { Profile = Frigate; Create(true); }
+
+        /// <summary>The same test scene around HMS Victory (Assets/_Project/Scenes/VictoryTest.unity).</summary>
+        [MenuItem("SailingGame/Create HMS Victory Test Scene")]
+        public static void CreateVictory() { Profile = Victory; Create(true); }
+
+        /// <param name="ask">false: no dialogs (automated runs: ShipViewCapture)</param>
+        public static void Create(bool ask)
         {
             if (EditorApplication.isPlaying)
             {
                 Debug.LogWarning("Stop Play mode first, then create the scene.");
                 return;
             }
-            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
-            if (File.Exists(ScenePath) &&
+            if (ask && !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+            if (ask && File.Exists(ScenePath) &&
                 !EditorUtility.DisplayDialog("Graphics Test Scene",
                     "Scene already exists. Recreate it from scratch?", "Recreate", "Cancel"))
                 return;
@@ -137,15 +226,16 @@ namespace SailingGame.EditorTools
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
             // --- Sky (HDRI) ---
-            var skyTex = PrepareSkyTexture();
+            var skyTex = PrepareSkyTexture(SkyTexturePath);
             var sky = AnalyzeSky(skyTex);
-            var skyMat = CreateSkyMaterial(skyTex);
+            var skyNoSun = AssetImporter.GetAtPath(SkyNoSunTexturePath) != null ? PrepareSkyTexture(SkyNoSunTexturePath) : null;
+            var skyMat = CreateSkyMaterial(skyNoSun != null ? skyNoSun : skyTex);
 
             // --- Sun, matched to the HDRI ---
             var sunGo = new GameObject("Sun");
             var sun = sunGo.AddComponent<Light>();
             sun.type = LightType.Directional;
-            sun.intensity = 2.2f;
+            sun.intensity = 2.6f;   // the sky's ambient no longer carries the sun (was 2.2 with it)
             sun.color = sky.sunColor;
             sun.shadows = LightShadows.Soft;
             sun.shadowStrength = 0.9f;
@@ -194,12 +284,14 @@ namespace SailingGame.EditorTools
             Vector3 bowDir = Vector3.forward;
             Bounds shipBounds = new Bounds(new Vector3(0f, 8f, 0f), new Vector3(20f, 40f, 55f));
             SailPolar propulsionPolar = null;
+            ShipSurfaceBuilder.PrepareTextures(ShipPath);   // before loading: may reimport the model
+            if (Profile.texturesModelPath != null) ShipSurfaceBuilder.PrepareTextures(Profile.texturesModelPath);
             var shipAsset = AssetDatabase.LoadAssetAtPath<GameObject>(ShipPath);
             if (shipAsset != null)
             {
                 // Physics root with a clean orientation; the imported model (which carries its own
                 // Z-up -> Y-up rotation) is a child, so it can be swapped later without touching physics.
-                var ship = new GameObject("AleksandrFrigate");
+                var ship = new GameObject(Profile.name);
                 var model = (GameObject)PrefabUtility.InstantiatePrefab(shipAsset);
                 model.name = "Model";
                 model.transform.SetParent(ship.transform, false);
@@ -213,7 +305,9 @@ namespace SailingGame.EditorTools
                 // Start exactly at the design waterline; buoyancy takes over in Play
                 ship.transform.position = new Vector3(0f, -hull.waterlineY, 0f);
                 ship.AddComponent<Rigidbody>();
-                ship.AddComponent<ShipBuoyancy>();
+                var buoyancy = ship.AddComponent<ShipBuoyancy>();
+                buoyancy.centerOfMassBelowWaterline = Profile.centerOfMassBelowWaterline;
+                buoyancy.buoyancyFollowsHeel = Profile.buoyancyFollowsHeel;
                 var wake = ship.AddComponent<ShipWake>();
                 wake.compute = AssetDatabase.LoadAssetAtPath<ComputeShader>(WakeComputePath);
                 ship.AddComponent<ShipTrail>().compute = AssetDatabase.LoadAssetAtPath<ComputeShader>(TrailComputePath);
@@ -222,12 +316,18 @@ namespace SailingGame.EditorTools
                 propulsion.polar = propulsionPolar = LoadOrCreateSailPolar();
                 propulsion.minSteerSpeed = 3f; // stopped head to wind the ship still turns, slowly (~3°/s)
                 wake.gravityScale = propulsionPolar.gameSpeedMultiplier * propulsionPolar.gameSpeedMultiplier;
-                ShipHitZonesBuilder.Build(ship, hull);   // before the rig is cut out of the model
-                ship.AddComponent<ShipDamage>();
+                ShipHitZonesBuilder.Build(ship, hull, Profile.hitZones);   // before the rig is cut out of the model
+                var dmg = ship.AddComponent<ShipDamage>();
+                dmg.crewMax = Profile.crewMax;
+                dmg.hullToughness = Profile.hullToughness;
+                dmg.rigToughness = Profile.rigToughness;
+                dmg.hullHPMax = Profile.hullHP;
                 ship.AddComponent<ShipCrewOrders>();
                 ship.AddComponent<ShipPumpWater>();
                 ship.AddComponent<ShipFire>();
-                SailRigBuilder.Build(ship, hull, FrigateRudder);
+                Profile.buildRig(ship, hull);
+                // Wood that looks used: baked AO, per-plank variation, wet waterline (after the rig has cut the model up)
+                ShipSurfaceBuilder.Build(ship, hull, Profile.generatedFolder, Profile.materialFolder);
                 var shipCannons = ship.GetComponent<ShipCannons>();
                 if (shipCannons != null)
                 {
@@ -287,7 +387,7 @@ namespace SailingGame.EditorTools
             AssetDatabase.CreateAsset(streaksMat, WindStreaksMaterialPath);
             var streaks = windGo.AddComponent<WindStreaks>();
             streaks.material = streaksMat;
-            streaks.focus = GameObject.Find("AleksandrFrigate")?.transform;
+            streaks.focus = GameObject.Find(Profile.name)?.transform;
             if (propulsionPolar != null) streaks.speedScale = propulsionPolar.gameSpeedMultiplier;
 
             // --- Gunnery effects (one system for all ships): cannonballs in flight, muzzle flash and powder smoke
@@ -342,6 +442,15 @@ namespace SailingGame.EditorTools
             AssetDatabase.CreateAsset(fireMat, FireMaterialPath);
             AssetDatabase.DeleteAsset(FireSmokeMaterialPath);
             var fireSmokeMat = new Material(smokeMat);
+            // Its own baked billow when there is one (else the gun smoke maps)
+            var fireSmokeA = AssetImporter.GetAtPath(FireSmokeMapAPath) != null ? LoadSmokeMap(FireSmokeMapAPath) : null;
+            var fireSmokeB = fireSmokeA != null ? LoadSmokeMap(FireSmokeMapBPath) : null;
+            bool ownFireSmoke = fireSmokeA != null && fireSmokeB != null;
+            if (ownFireSmoke)
+            {
+                fireSmokeMat.SetTexture("_MapA", fireSmokeA);
+                fireSmokeMat.SetTexture("_MapB", fireSmokeB);
+            }
             // Dark brown over the fire (vertex G = 0), grey-brown higher up (G = 1): light enough for the 6-way lighting
             // to give it a sunlit top and a shaded side
             fireSmokeMat.SetColor("_DustTint", new Color(0.24f, 0.2f, 0.17f));
@@ -349,6 +458,9 @@ namespace SailingGame.EditorTools
             fireSmokeMat.SetFloat("_GlowTime", 0.06f);
             fireSmokeMat.SetFloat("_GlowStrength", 4f);
             fireSmokeMat.SetFloat("_Opacity", 1.0f);
+            // Lit orange from below by the fire while it is low over the flames
+            fireSmokeMat.SetFloat("_UnderGlow", 2.5f);
+            fireSmokeMat.SetFloat("_UnderGlowTime", 0.12f);
             AssetDatabase.CreateAsset(fireSmokeMat, FireSmokeMaterialPath);
             var fireFx = combatGo.AddComponent<FireFx>();
             fireFx.flameMaterial = fireMat;
@@ -356,6 +468,7 @@ namespace SailingGame.EditorTools
             fireFx.emberMaterial = flashMat;
             fireFx.flameGrid = FireGrid;
             fireFx.smokeGrid = GunSmokeGrid;
+            fireFx.ownSmokeFlipbook = ownFireSmoke;
             var hitFx = combatGo.AddComponent<HitEffects>();
             hitFx.splinterMaterial = splinterMat;
             hitFx.holeMaterial = holeMat;
@@ -363,7 +476,7 @@ namespace SailingGame.EditorTools
 
             // --- TEMPORARY landmark buoys, to see that the ship moves
             var buoysGo = new GameObject("TestBuoys");
-            buoysGo.AddComponent<TestBuoys>().target = GameObject.Find("AleksandrFrigate")?.transform;
+            buoysGo.AddComponent<TestBuoys>().target = GameObject.Find(Profile.name)?.transform;
 
             // --- Camera: low cinematic angle (horizon visible), facing roughly toward the sun, orbitable in Play ---
             var camGo = new GameObject("Main Camera");
@@ -385,7 +498,7 @@ namespace SailingGame.EditorTools
             // GPU / CPU frame timings for the performance monitor
             PlayerSettings.enableFrameTimingStats = true;
             var orbit = camGo.AddComponent<OrbitCamera>();
-            orbit.target = GameObject.Find("AleksandrFrigate")?.transform;
+            orbit.target = GameObject.Find(Profile.name)?.transform;
             orbit.targetOffset = new Vector3(0f, 6f, 0f);
             orbit.yaw = Mathf.Atan2(lookDir.x, lookDir.z) * Mathf.Rad2Deg;
             orbit.pitch = 11f;
@@ -641,12 +754,12 @@ namespace SailingGame.EditorTools
 
         // ------------------------------------------------------------------ sky
 
-        static Texture2D PrepareSkyTexture()
+        static Texture2D PrepareSkyTexture(string path)
         {
-            var importer = AssetImporter.GetAtPath(SkyTexturePath) as TextureImporter;
+            var importer = AssetImporter.GetAtPath(path) as TextureImporter;
             if (importer == null)
             {
-                Debug.LogError($"Sky HDRI not found at {SkyTexturePath}");
+                Debug.LogError($"Sky HDRI not found at {path}");
                 return null;
             }
 
@@ -666,7 +779,7 @@ namespace SailingGame.EditorTools
                 importer.textureCompression = TextureImporterCompression.CompressedHQ;
                 importer.SaveAndReimport();
             }
-            return AssetDatabase.LoadAssetAtPath<Texture2D>(SkyTexturePath);
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
         }
 
         static Material CreateSkyMaterial(Texture2D tex)
@@ -791,7 +904,7 @@ namespace SailingGame.EditorTools
             bloom.highQualityFiltering.Override(true);
 
             var color = Add<ColorAdjustments>();
-            color.postExposure.Override(0.2f);
+            color.postExposure.Override(0.45f);   // +0.25: the ambient without the sun is darker
             color.contrast.Override(12f);
             color.saturation.Override(15f);
 

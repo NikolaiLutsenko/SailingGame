@@ -1,0 +1,391 @@
+using System.Collections.Generic;
+using System.IO;
+using SailingGame.Ship;
+using Unity.Collections;
+using UnityEditor;
+using UnityEngine;
+
+namespace SailingGame.EditorTools
+{
+    /// <summary>
+    /// Makes a ship's wood look like used wood instead of plastic (editor, at scene build time, any ship):
+    /// 1. Bakes ambient occlusion into a 3D texture around the hull: for every cell near the geometry, rays in all
+    ///    directions measure how enclosed it is (under the bulwarks, between the guns, in the gun ports, where the deck
+    ///    meets the sides). The model's planking is low-poly, so per-vertex AO would not show any of that.
+    /// 2. Writes each vertex's ship-space position (pushed a little off the surface) into TEXCOORD2: the shader samples
+    ///    the AO there and uses it for per-plank variation and the waterline. Moving parts keep their baked values.
+    /// 3. Swaps the imported glTF materials for SailingGame/ShipSurface ones (same colour / normal maps), with a
+    ///    roughness set per kind of material (wood, iron, rope, glass…) instead of the model's single value.
+    /// Run after the rig builder (it cuts the model into the objects that the game moves).
+    /// </summary>
+    public static class ShipSurfaceBuilder
+    {
+        const float Voxel = 0.25f;            // AO cell size, m
+        const float RayLength = 3f;           // occluders further away than this do not darken
+        const int RayCount = 64;
+        // Samples are taken this far off the surface: more than a cell, so the trilinear lookup never reaches cells
+        // inside the wood
+        const float SampleOffset = Voxel * 1.2f;
+        const float AboveDeck = 5f;           // the box reaches this high above the deck (rigging above: no AO)
+        const int BakeLayer = 31;
+        static readonly Vector3 BakeOffset = new Vector3(0f, -10000f, 0f);
+
+        class MatSpec
+        {
+            public string[] names;
+            public float smoothness = 0.12f, metallic, smoothVar = 0.06f, colorVar = 0.08f, grain = 0.12f, dirt = 0.35f;
+            public float saturation = 1f, brightness = 1f;   // weathered paint
+            public bool hull;
+        }
+
+        // First match wins (material names contain these)
+        static readonly MatSpec[] Specs =
+        {
+            new MatSpec { names = new[] { "Glass" }, smoothness = 0.9f, smoothVar = 0f, colorVar = 0f, grain = 0f, dirt = 0f },
+            new MatSpec { names = new[] { "Lantern", "Spyglass" }, smoothness = 0.4f, metallic = 0.6f, smoothVar = 0.05f, colorVar = 0.03f, grain = 0f },
+            new MatSpec { names = new[] { "CannonMetal", "BarrelMetal" }, smoothness = 0.32f, metallic = 0.35f, smoothVar = 0.05f, colorVar = 0.03f, grain = 0f },
+            new MatSpec { names = new[] { "MetalRusty" }, smoothness = 0.18f, metallic = 0.15f, smoothVar = 0.05f, colorVar = 0.05f, grain = 0f, hull = true },
+            // HMS Victory (procedural model, own material names)
+            new MatSpec { names = new[] { "Gilt" }, smoothness = 0.42f, metallic = 0.55f, smoothVar = 0.08f, colorVar = 0.05f, grain = 0f, dirt = 0.45f },
+            new MatSpec { names = new[] { "Iron" }, smoothness = 0.3f, metallic = 0.35f, smoothVar = 0.06f, colorVar = 0.04f, grain = 0f, dirt = 0.3f },
+            new MatSpec { names = new[] { "Copper" }, smoothness = 0.3f, metallic = 0.45f, smoothVar = 0.12f, colorVar = 0.12f, grain = 0f, hull = true },
+            new MatSpec { names = new[] { "PortLidRed", "RoyalRed" }, smoothness = 0.16f, smoothVar = 0.07f, colorVar = 0.08f, grain = 0.1f, hull = true, saturation = 0.75f, brightness = 0.75f },
+            new MatSpec { names = new[] { "HullOchre" }, smoothness = 0.16f, smoothVar = 0.07f, colorVar = 0.09f, grain = 0.1f, hull = true, saturation = 0.85f, brightness = 0.9f },
+            new MatSpec { names = new[] { "HullBlack", "PortBlack", "RoyalBlue" }, smoothness = 0.18f, smoothVar = 0.08f, colorVar = 0.06f, grain = 0.1f, hull = true },
+            new MatSpec { names = new[] { "Deck", "BoatWhite" }, smoothness = 0.1f, smoothVar = 0.06f, colorVar = 0.1f, grain = 0.14f, dirt = 0.45f },
+            new MatSpec { names = new[] { "MastOchre", "MastWood", "YardWood", "SpritYard", "DarkWood", "Carriage" }, smoothness = 0.12f, smoothVar = 0.05f, colorVar = 0.08f, grain = 0.12f, dirt = 0.4f },
+            new MatSpec { names = new[] { "Gasket", "Hammocks" }, smoothness = 0.04f, smoothVar = 0.02f, colorVar = 0.05f, grain = 0f, dirt = 0.3f },
+            new MatSpec { names = new[] { "Rope" }, smoothness = 0.04f, smoothVar = 0.02f, colorVar = 0.05f, grain = 0f, dirt = 0.25f },
+            new MatSpec { names = new[] { "Sail", "Flag" }, smoothness = 0.05f, smoothVar = 0.01f, colorVar = 0.02f, grain = 0f, dirt = 0.2f },
+            // Red paint band: the texture's red is almost pure (178, 53, 32) and glows like neon in the light
+            new MatSpec { names = new[] { "Plank_03" }, smoothness = 0.16f, smoothVar = 0.07f, colorVar = 0.08f, grain = 0.1f, hull = true, saturation = 0.7f, brightness = 0.72f },
+            // Ochre band
+            new MatSpec { names = new[] { "Plank_04" }, smoothness = 0.16f, smoothVar = 0.07f, colorVar = 0.08f, grain = 0.1f, hull = true, saturation = 0.85f, brightness = 0.9f },
+            new MatSpec { names = new[] { "Plank" }, smoothness = 0.14f, smoothVar = 0.07f, colorVar = 0.08f, grain = 0.12f, hull = true },
+            new MatSpec { names = new[] { "WoodPlain" }, smoothness = 0.1f, smoothVar = 0.06f, colorVar = 0.1f, grain = 0.14f, dirt = 0.4f },
+            new MatSpec { names = new[] { "WoodBrown", "WoodDark" }, smoothness = 0.12f, smoothVar = 0.05f, colorVar = 0.07f, grain = 0.12f, hull = true },
+            new MatSpec { names = new[] { "" }, smoothness = 0.12f },   // other wood (carriages, barrels, figurehead)
+        };
+
+        /// <summary>
+        /// glTF normal maps come in as plain sRGB textures: mark them as normal maps (linear), before the model is loaded.
+        /// </summary>
+        public static void PrepareTextures(string modelPath)
+        {
+            string dir = Path.GetDirectoryName(modelPath).Replace('\\', '/');
+            foreach (var guid in AssetDatabase.FindAssets("t:Texture2D", new[] { dir }))
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guid);
+                if (!Path.GetFileNameWithoutExtension(path).ToLowerInvariant().EndsWith("_normal")) continue;
+                if (!(AssetImporter.GetAtPath(path) is TextureImporter imp) || imp.textureType == TextureImporterType.NormalMap) continue;
+                imp.textureType = TextureImporterType.NormalMap;
+                imp.SaveAndReimport();
+            }
+        }
+
+        struct Part
+        {
+            public MeshFilter filter;
+            public MeshRenderer renderer;
+            public Matrix4x4 toShip;
+        }
+
+        /// <summary>Off: the ship keeps its imported materials (before / after captures).</summary>
+        public static bool Enabled = true;
+
+        public static void Build(GameObject ship, ShipHull hull, string generatedFolder, string materialFolder)
+        {
+            if (!Enabled) return;
+            var t0 = System.Diagnostics.Stopwatch.StartNew();
+            var root = ship.transform;
+            var parts = new List<Part>();
+            foreach (var mr in ship.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                var mf = mr.GetComponent<MeshFilter>();
+                if (mf == null || mf.sharedMesh == null || !HasModelMaterial(mr)) continue;
+                parts.Add(new Part { filter = mf, renderer = mr, toShip = root.worldToLocalMatrix * mf.transform.localToWorldMatrix });
+            }
+            if (parts.Count == 0) { Debug.LogWarning("[ShipSurface] no model renderers found"); return; }
+
+            // ---------- the box around the hull, ship space
+            var box = new Bounds();
+            bool first = true;
+            foreach (var p in parts)
+            {
+                var b = p.filter.sharedMesh.bounds;
+                for (int c = 0; c < 8; c++)
+                {
+                    var corner = p.toShip.MultiplyPoint3x4(b.center + Vector3.Scale(b.extents,
+                        new Vector3((c & 1) == 0 ? -1 : 1, (c & 2) == 0 ? -1 : 1, (c & 4) == 0 ? -1 : 1)));
+                    if (first) { box = new Bounds(corner, Vector3.zero); first = false; }
+                    else box.Encapsulate(corner);
+                }
+            }
+            Vector3 min = box.min - Vector3.one * 0.6f;
+            Vector3 max = box.max + Vector3.one * 0.6f;
+            min.y = Mathf.Max(min.y, hull.keelY - 0.6f);
+            max.y = Mathf.Min(max.y, hull.deckY + AboveDeck);
+            var dims = new Vector3Int(Mathf.CeilToInt((max.x - min.x) / Voxel), Mathf.CeilToInt((max.y - min.y) / Voxel),
+                                      Mathf.CeilToInt((max.z - min.z) / Voxel));
+            Vector3 size = (Vector3)dims * Voxel;
+
+            // ---------- occluders: the whole model as one collider, far below the scene on its own layer
+            var occluder = BuildOccluderMesh(parts);
+            var bakeGo = new GameObject("~AOBake") { hideFlags = HideFlags.DontSave, layer = BakeLayer };
+            bakeGo.transform.position = BakeOffset;
+            var col = bakeGo.AddComponent<MeshCollider>();
+            col.sharedMesh = occluder;
+            Physics.SyncTransforms();
+            byte[] ao;
+            try { ao = BakeVolume(min + BakeOffset, dims); }
+            finally
+            {
+                Object.DestroyImmediate(bakeGo);
+                Object.DestroyImmediate(occluder);
+            }
+
+            var tex = new Texture3D(dims.x, dims.y, dims.z, TextureFormat.R8, false)
+            {
+                name = ship.name + "_AO",
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear,
+            };
+            tex.SetPixelData(ao, 0);
+            tex.Apply(false, false);
+            EnsureFolder(generatedFolder);
+            string aoPath = generatedFolder + "/SurfaceAO.asset";
+            AssetDatabase.DeleteAsset(aoPath);
+            AssetDatabase.CreateAsset(tex, aoPath);
+
+            // ---------- ship-space sample positions into TEXCOORD2 (meshes from the model are copied; generated ones changed)
+            string meshPath = generatedFolder + "/SurfaceMeshes.asset";
+            AssetDatabase.DeleteAsset(meshPath);
+            var done = new Dictionary<Mesh, Matrix4x4>();
+            var copies = new List<Mesh>();
+            foreach (var p in parts)
+            {
+                var mesh = p.filter.sharedMesh;
+                string assetPath = AssetDatabase.GetAssetPath(mesh);
+                bool own = !string.IsNullOrEmpty(assetPath) && assetPath.EndsWith(".asset") && !done.ContainsKey(mesh);
+                if (!own)
+                {
+                    if (done.TryGetValue(mesh, out var m) && m == p.toShip) continue;   // same mesh, same place: already done
+                    mesh = Object.Instantiate(mesh);
+                    mesh.name = p.filter.sharedMesh.name + "_Surface";
+                    copies.Add(mesh);
+                    p.filter.sharedMesh = mesh;
+                }
+                done[mesh] = p.toShip;
+                WriteShipPositions(mesh, p.toShip);
+                if (own) EditorUtility.SetDirty(mesh);
+            }
+            if (copies.Count > 0)
+            {
+                AssetDatabase.CreateAsset(copies[0], meshPath);
+                for (int i = 1; i < copies.Count; i++) AssetDatabase.AddObjectToAsset(copies[i], meshPath);
+            }
+
+            // ---------- materials
+            EnsureFolder(materialFolder);
+            var shader = Shader.Find("SailingGame/ShipSurface");
+            float offsetFrac = SampleOffset / RayLength;
+            // What the bake gives just off an open flat surface: half the rays hit it, at offset / cos(angle)
+            float flat = 1f - 0.5f * (1f - offsetFrac * (1f + Mathf.Log(1f / offsetFrac)));
+            var made = new Dictionary<Material, Material>();
+            int converted = 0;
+            foreach (var p in parts)
+            {
+                var mats = p.renderer.sharedMaterials;
+                for (int i = 0; i < mats.Length; i++)
+                {
+                    if (mats[i] == null || !IsModelMaterial(mats[i])) continue;
+                    if (!made.TryGetValue(mats[i], out var mat))
+                    {
+                        mat = MakeMaterial(mats[i], shader, tex, min, size, flat, hull.waterlineY);
+                        string path = $"{materialFolder}/{Sanitize(mats[i].name)}.mat";
+                        AssetDatabase.DeleteAsset(path);
+                        AssetDatabase.CreateAsset(mat, path);
+                        made[mats[i]] = mat;
+                    }
+                    mats[i] = mat;
+                    converted++;
+                }
+                p.renderer.sharedMaterials = mats;
+            }
+            AssetDatabase.SaveAssets();
+            Debug.Log($"[ShipSurface] {ship.name}: AO {dims.x}x{dims.y}x{dims.z} cells of {Voxel} m, {parts.Count} parts, " +
+                      $"{made.Count} materials ({converted} slots), {copies.Count} meshes copied, {t0.ElapsedMilliseconds / 1000f:0.0} s");
+        }
+
+        static bool IsModelMaterial(Material m) => m != null && m.shader != null &&
+            (m.shader.name.Contains("glTF") || m.shader.name == "SailingGame/ShipSurface");
+
+        static bool HasModelMaterial(MeshRenderer r)
+        {
+            foreach (var m in r.sharedMaterials) if (IsModelMaterial(m)) return true;
+            return false;
+        }
+
+        static Mesh BuildOccluderMesh(List<Part> parts)
+        {
+            var combine = new List<CombineInstance>();
+            foreach (var p in parts)
+            {
+                var mesh = p.filter.sharedMesh;
+                for (int s = 0; s < mesh.subMeshCount; s++)
+                    combine.Add(new CombineInstance { mesh = mesh, subMeshIndex = s, transform = p.toShip });
+            }
+            var all = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32, name = "AOOccluder" };
+            all.CombineMeshes(combine.ToArray(), true, true, false);
+            return all;
+        }
+
+        /// <summary>Openness of every cell (0 = enclosed, 255 = nothing within reach), x fastest, then y, then z.</summary>
+        static byte[] BakeVolume(Vector3 worldMin, Vector3Int dims)
+        {
+            int cells = dims.x * dims.y * dims.z;
+            var ao = new byte[cells];
+            var dirs = new Vector3[RayCount];
+            float golden = Mathf.PI * (3f - Mathf.Sqrt(5f));
+            for (int i = 0; i < RayCount; i++)
+            {
+                float y = 1f - (i + 0.5f) * 2f / RayCount;
+                float r = Mathf.Sqrt(1f - y * y);
+                dirs[i] = new Vector3(Mathf.Cos(golden * i) * r, y, Mathf.Sin(golden * i) * r);
+            }
+            // A second set, turned, for every other cell (less banding)
+            var turn = Quaternion.Euler(37f, 61f, 13f);
+            var dirs2 = new Vector3[RayCount];
+            for (int i = 0; i < RayCount; i++) dirs2[i] = turn * dirs[i];
+
+            // Cells with nothing within reach are fully open: only the rest is ray traced
+            var near = new List<int>(cells / 3);
+            int mask = 1 << BakeLayer;
+            for (int i = 0; i < cells; i++)
+            {
+                if (Physics.CheckSphere(CellCenter(worldMin, dims, i), RayLength, mask, QueryTriggerInteraction.Ignore)) near.Add(i);
+                else ao[i] = 255;
+            }
+
+            var query = new QueryParameters(mask, false, QueryTriggerInteraction.Ignore, true);
+            const int CellsPerBatch = 16384;
+            var commands = new NativeArray<RaycastCommand>(CellsPerBatch * RayCount, Allocator.TempJob);
+            var hits = new NativeArray<RaycastHit>(CellsPerBatch * RayCount, Allocator.TempJob);
+            try
+            {
+                for (int start = 0; start < near.Count; start += CellsPerBatch)
+                {
+                    if (EditorUtility.DisplayCancelableProgressBar("Ship surface", "Baking ambient occlusion",
+                            (float)start / near.Count))
+                        break;
+                    int n = Mathf.Min(CellsPerBatch, near.Count - start);
+                    for (int c = 0; c < n; c++)
+                    {
+                        int cell = near[start + c];
+                        Vector3 from = CellCenter(worldMin, dims, cell);
+                        var set = (cell & 1) == 0 ? dirs : dirs2;
+                        for (int k = 0; k < RayCount; k++)
+                            commands[c * RayCount + k] = new RaycastCommand(from, set[k], query, RayLength);
+                    }
+                    var cmdSlice = commands.GetSubArray(0, n * RayCount);
+                    var hitSlice = hits.GetSubArray(0, n * RayCount);
+                    RaycastCommand.ScheduleBatch(cmdSlice, hitSlice, 256, 1).Complete();
+                    for (int c = 0; c < n; c++)
+                    {
+                        float occl = 0f;
+                        for (int k = 0; k < RayCount; k++)
+                        {
+                            var h = hitSlice[c * RayCount + k];
+                            if (h.normal.sqrMagnitude > 0f) occl += 1f - h.distance / RayLength;
+                        }
+                        float vis = 1f - occl / RayCount;
+                        ao[near[start + c]] = (byte)Mathf.Clamp(Mathf.RoundToInt(vis * 255f), 0, 255);
+                    }
+                }
+            }
+            finally
+            {
+                commands.Dispose();
+                hits.Dispose();
+                EditorUtility.ClearProgressBar();
+            }
+            return ao;
+        }
+
+        static Vector3 CellCenter(Vector3 min, Vector3Int dims, int i)
+        {
+            int x = i % dims.x, y = (i / dims.x) % dims.y, z = i / (dims.x * dims.y);
+            return min + new Vector3(x + 0.5f, y + 0.5f, z + 0.5f) * Voxel;
+        }
+
+        static void WriteShipPositions(Mesh mesh, Matrix4x4 toShip)
+        {
+            var v = mesh.vertices;
+            var n = mesh.normals;
+            var uv2 = new Vector3[v.Length];
+            for (int i = 0; i < v.Length; i++)
+            {
+                Vector3 normal = i < n.Length ? toShip.MultiplyVector(n[i]).normalized : Vector3.zero;
+                uv2[i] = toShip.MultiplyPoint3x4(v[i]) + normal * SampleOffset;
+            }
+            mesh.SetUVs(2, uv2);
+        }
+
+        static Material MakeMaterial(Material src, Shader shader, Texture3D ao, Vector3 min, Vector3 size, float flat, float waterlineY)
+        {
+            var spec = Specs[Specs.Length - 1];
+            foreach (var s in Specs)
+            {
+                bool hit = false;
+                foreach (var name in s.names) hit |= src.name.Contains(name);
+                if (hit) { spec = s; break; }
+            }
+            var m = new Material(shader) { name = src.name, enableInstancing = true };
+            if (src.HasProperty("baseColorTexture"))
+            {
+                m.SetTexture("_BaseMap", src.GetTexture("baseColorTexture"));
+                m.SetTextureScale("_BaseMap", src.GetTextureScale("baseColorTexture"));
+                m.SetTextureOffset("_BaseMap", src.GetTextureOffset("baseColorTexture"));
+            }
+            if (src.HasProperty("baseColorFactor")) m.SetColor("_BaseColor", src.GetColor("baseColorFactor"));
+            var normal = src.HasProperty("normalTexture") ? src.GetTexture("normalTexture") : null;
+            if (normal != null)
+            {
+                m.SetTexture("_BumpMap", normal);
+                m.SetFloat("_BumpScale", src.HasProperty("normalTexture_scale") ? src.GetFloat("normalTexture_scale") : 1f);
+                m.SetFloat("_UseNormalMap", 1f);
+                m.EnableKeyword("_NORMALMAP");
+            }
+            m.SetFloat("_Smoothness", spec.smoothness);
+            m.SetFloat("_Metallic", spec.metallic);
+            m.SetFloat("_SmoothnessVariation", spec.smoothVar);
+            m.SetFloat("_ColorVariation", spec.colorVar);
+            m.SetFloat("_GrainStrength", spec.grain);
+            m.SetFloat("_AODirt", spec.dirt);
+            m.SetFloat("_Saturation", spec.saturation);
+            m.SetFloat("_Brightness", spec.brightness);
+            m.SetTexture("_AOVolume", ao);
+            m.SetVector("_AOVolumeMin", min);
+            m.SetVector("_AOVolumeInvSize", new Vector3(1f / size.x, 1f / size.y, 1f / size.z));
+            m.SetFloat("_AOFlat", flat);
+            m.SetFloat("_HullWet", spec.hull ? 1f : 0f);
+            m.SetFloat("_WaterlineY", waterlineY);
+            if (src.HasProperty("_Cull")) m.SetFloat("_Cull", src.GetFloat("_Cull"));
+            return m;
+        }
+
+        static string Sanitize(string s)
+        {
+            foreach (char c in Path.GetInvalidFileNameChars()) s = s.Replace(c, '_');
+            return s;
+        }
+
+        static void EnsureFolder(string folder)
+        {
+            if (AssetDatabase.IsValidFolder(folder)) return;
+            string parent = Path.GetDirectoryName(folder).Replace('\\', '/');
+            EnsureFolder(parent);
+            AssetDatabase.CreateFolder(parent, Path.GetFileName(folder));
+        }
+    }
+}

@@ -1,0 +1,167 @@
+using System.Collections.Generic;
+using SailingGame.Core;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace SailingGame.Combat
+{
+    /// <summary>
+    /// Draws a ship's guns with GPU instancing: every gun shares a few meshes and materials, so instead of one draw call per gun
+    /// and material (98 guns × 4 materials on a first rate, again for the shadows) there is one per mesh part and material.
+    /// The gun renderers stay in place (bounds, hit tests, LOD membership) but are not drawn themselves; their transforms are
+    /// read every frame, so recoil, a gun knocked askew and the ship's motion all show. Guns whose meshes or materials are not
+    /// shared are simply batched among themselves. Added by <see cref="ShipCannons"/> on any ship (instancedGuns).
+    /// </summary>
+    [DefaultExecutionOrder(100)]   // after ShipCannons has moved the guns this frame
+    public class CannonInstancer : MonoBehaviour
+    {
+        class Batch
+        {
+            public Mesh mesh;
+            public int subMesh;
+            public Material material;
+            public ShadowCastingMode shadows;
+            public bool receiveShadows;
+            public int layer;
+            public uint renderingLayers;
+            public readonly List<Transform> parts = new List<Transform>();
+            public Matrix4x4[] matrices;
+        }
+
+        readonly List<Batch> batches = new List<Batch>();
+        readonly List<MeshRenderer> hidden = new List<MeshRenderer>();
+        static readonly Dictionary<Material, Material> instancedCopies = new Dictionary<Material, Material>();
+        LODGroup lodGroup;
+        float cullBelow;   // the guns' last LOD ends at this screen height (0 = always drawn)
+
+        void Start()
+        {
+            var cannons = GetComponent<ShipCannons>();
+            if (cannons == null) { enabled = false; return; }
+            var renderers = new List<MeshRenderer>();
+            foreach (var c in cannons.cannons)
+                if (c.gun != null) renderers.AddRange(c.gun.GetComponentsInChildren<MeshRenderer>(true));
+
+            // The guns vanish where their last LOD ends (as their own renderers would)
+            lodGroup = GetComponentInChildren<LODGroup>();
+            if (lodGroup == null) lodGroup = GetComponentInParent<LODGroup>();
+            if (lodGroup != null && renderers.Count > 0)
+            {
+                var lods = lodGroup.GetLODs();
+                int last = -1;
+                for (int l = 0; l < lods.Length; l++)
+                    foreach (var r in lods[l].renderers)
+                        if (r == renderers[0]) { last = l; break; }
+                cullBelow = last >= 0 ? lods[last].screenRelativeTransitionHeight : 0f;
+                if (last < 0) lodGroup = null;
+            }
+
+            var byKey = new Dictionary<(Mesh, int, Material, ShadowCastingMode, int), Batch>();
+            foreach (var r in renderers)
+            {
+                if (r.name.Contains("_LOD")) continue;   // a lower LOD of its own: left to the LOD group
+                var mf = r.GetComponent<MeshFilter>();
+                if (mf == null || mf.sharedMesh == null) continue;
+                var mats = r.sharedMaterials;
+                int subs = Mathf.Min(mats.Length, mf.sharedMesh.subMeshCount);
+                bool all = true;
+                for (int s = 0; s < subs; s++) if (Instanced(mats[s]) == null) all = false;
+                if (!all || subs == 0) continue;   // a shader without instancing: draw it the normal way
+                for (int s = 0; s < subs; s++)
+                {
+                    var key = (mf.sharedMesh, s, mats[s], r.shadowCastingMode, r.gameObject.layer);
+                    if (!byKey.TryGetValue(key, out var b))
+                    {
+                        b = new Batch
+                        {
+                            mesh = mf.sharedMesh, subMesh = s, material = Instanced(mats[s]), shadows = r.shadowCastingMode,
+                            receiveShadows = r.receiveShadows, layer = r.gameObject.layer, renderingLayers = r.renderingLayerMask,
+                        };
+                        byKey[key] = b;
+                        batches.Add(b);
+                    }
+                    b.parts.Add(r.transform);
+                }
+                r.forceRenderingOff = true;
+                hidden.Add(r);
+            }
+            foreach (var b in batches) b.matrices = new Matrix4x4[b.parts.Count];
+            if (batches.Count == 0) enabled = false;
+            Debug.Log($"[Guns] {name}: {hidden.Count} gun renderers drawn instanced in {batches.Count} batches" +
+                      (lodGroup != null ? $", hidden below {cullBelow:F3} of the screen" : ""));
+        }
+
+        /// <summary>The material itself if it already instances, else a shared copy that does (null = its shader cannot).</summary>
+        static Material Instanced(Material m)
+        {
+            if (m == null || m.shader == null || !m.shader.isSupported) return null;
+            if (m.enableInstancing) return m;
+            if (!instancedCopies.TryGetValue(m, out var copy))
+            {
+                copy = new Material(m) { name = m.name + " (instanced)", enableInstancing = true };
+                if (!copy.enableInstancing) copy = null;   // the shader has no instancing variant
+                instancedCopies[m] = copy;
+            }
+            return copy;
+        }
+
+        void OnDisable()
+        {
+            foreach (var r in hidden) if (r != null) r.forceRenderingOff = false;
+        }
+
+        void OnEnable()
+        {
+            foreach (var r in hidden) if (r != null) r.forceRenderingOff = true;
+        }
+
+        void LateUpdate()
+        {
+            using var _ = PerfTimer.Measure("GunDraw");
+            if (lodGroup != null && cullBelow > 0f && ScreenHeight() < cullBelow) return;
+            Bounds bounds = default;
+            bool any = false;
+            foreach (var b in batches)
+            {
+                for (int i = 0; i < b.parts.Count; i++)
+                {
+                    var t = b.parts[i];
+                    b.matrices[i] = t.localToWorldMatrix;
+                    Vector3 p = b.matrices[i].GetColumn(3);
+                    if (!any) { bounds = new Bounds(p, Vector3.zero); any = true; }
+                    else bounds.Encapsulate(p);
+                }
+            }
+            if (!any) return;
+            bounds.Expand(6f);   // the guns' own size, askew ones too
+            foreach (var b in batches)
+            {
+                var rp = new RenderParams(b.material)
+                {
+                    worldBounds = bounds,
+                    shadowCastingMode = b.shadows,
+                    receiveShadows = b.receiveShadows,
+                    layer = b.layer,
+                    renderingLayerMask = b.renderingLayers,
+                    // Off = the scene's ambient probe, as the guns' own renderers get it with no baked probes. BlendProbes
+                    // would interpolate a probe per gun per draw on the CPU
+                    lightProbeUsage = LightProbeUsage.Off,
+                };
+                Graphics.RenderMeshInstanced(rp, b.mesh, b.subMesh, b.matrices, b.matrices.Length);
+            }
+        }
+
+        /// <summary>The ship's height on the main camera's screen, as its LOD group measures it.</summary>
+        float ScreenHeight()
+        {
+            var cam = Camera.main;
+            if (cam == null || cam.orthographic) return 1f;
+            var t = lodGroup.transform;
+            Vector3 s = t.lossyScale;
+            float size = lodGroup.size * Mathf.Max(Mathf.Abs(s.x), Mathf.Max(Mathf.Abs(s.y), Mathf.Abs(s.z)));
+            float dist = Vector3.Distance(cam.transform.position, t.TransformPoint(lodGroup.localReferencePoint));
+            float tanHalf = Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad);
+            return size * 0.5f / Mathf.Max(dist * tanHalf, 1e-4f) * QualitySettings.lodBias;
+        }
+    }
+}

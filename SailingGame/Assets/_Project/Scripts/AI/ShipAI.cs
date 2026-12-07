@@ -177,7 +177,7 @@ namespace SailingGame.AI
             float crew = damage != null ? damage.Crew / (float)Mathf.Max(1, damage.crewMax) : 1f;
             float flood = damage != null ? damage.Flooding : 0f;
             float power = damage != null ? damage.SailPower : 1f;
-            if (crew < 0.12f || flood > 0.85f || (power < 0.05f && flood > 0.5f))
+            if ((damage != null && damage.Unmanned) || flood > 0.85f || (power < 0.05f && flood > 0.5f))
             {
                 Strike(crew, flood, power);
                 return;
@@ -220,18 +220,20 @@ namespace SailingGame.AI
         }
 
         /// <summary>
-        /// All hands to the leaks when the hold fills (while running away, or when it gets serious in the fight);
-        /// back to the guns and sails once she is nearly dry and nothing leaks.
+        /// All-hands jobs, the same ones the player orders (timed, cannot be called off, one at a time): fight a fire
+        /// as soon as one burns (it spreads and kills); repairs when the hold fills (sooner while running away), or
+        /// when a mast is badly hurt and the enemy is not close.
         /// </summary>
         void ChooseDuty(float flood)
         {
-            if (crewOrders == null) return;
-            bool leaking = damage != null && damage.LeakingHoles > 0;
-            if (crewOrders.Duty == CrewDuty.Normal)
-            {
-                if (flood > 0.5f || (flood > 0.2f && mode == Mode.Retreat)) crewOrders.Order(CrewDuty.Leaks);
-            }
-            else if (crewOrders.Duty == CrewDuty.Leaks && flood < 0.05f && !leaking) crewOrders.Order(CrewDuty.Leaks);   // the same order again: back to duties
+            if (crewOrders == null || crewOrders.Busy) return;
+            if (crewOrders.CanStart(CrewDuty.Fire)) { crewOrders.StartJob(CrewDuty.Fire); return; }
+            bool leaking = damage != null && damage.UnderwaterHoles > 0;
+            bool masts = damage != null && damage.MastRepairNeeded(crewOrders.mastRepairTo) > 0.3f;
+            // More holes than the carpenters can handle: the water only gains, so all hands once it starts to tell
+            bool overwhelmed = damage != null && damage.NeedsAllHands && flood > 0.08f;
+            if ((leaking && (overwhelmed || flood > 0.5f || (flood > 0.2f && mode == Mode.Retreat))) || (masts && mode == Mode.Retreat))
+                crewOrders.StartJob(CrewDuty.Leaks);
         }
 
         void SetMode(Mode m, string why)
@@ -282,7 +284,7 @@ namespace SailingGame.AI
             return ourWait > 3f ? 1f : 0f;
         }
 
-        float Wait(Broadside side) => cannons.AliveCount(side) > 0 ? cannons.ReloadRemaining(side) : float.PositiveInfinity;
+        float Wait(Broadside side) => cannons.MannedCount(side) > 0 ? cannons.ReloadRemaining(side) : float.PositiveInfinity;
 
         /// <summary>
         /// The shot for the situation: close in — grape at her deck; middle range while her rig is strong — chain to
@@ -328,7 +330,7 @@ namespace SailingGame.AI
             rangeTime = Time.time;
             Cannon any = null;
             for (int i = 0; i < cannons.cannons.Length && any == null; i++)
-                if (cannons.cannons[i].pivot != null && !cannons.IsDestroyed(i)) any = cannons.cannons[i];
+                if (cannons.cannons[i].pivot != null && cannons.CanFire(i)) any = cannons.cannons[i];
             if (any == null) return;
             for (int k = 0; k < 3 && k < cannons.ammoTypes.Length; k++)
             {
@@ -653,7 +655,7 @@ namespace SailingGame.AI
             for (int i = 0; i < cannons.cannons.Length; i++)
             {
                 var c = cannons.cannons[i];
-                if (c.side != side || c.pivot == null || cannons.IsDestroyed(i)) continue;
+                if (c.side != side || c.pivot == null || !cannons.CanFire(i)) continue;
                 float f = Vector3.Dot(c.pivot.position, fwd);
                 lo = Mathf.Min(lo, f); hi = Mathf.Max(hi, f);
             }
@@ -663,7 +665,7 @@ namespace SailingGame.AI
             for (int i = 0; i < cannons.cannons.Length; i++)
             {
                 var c = cannons.cannons[i];
-                if (c.side != side || c.pivot == null || cannons.IsDestroyed(i)) continue;
+                if (c.side != side || c.pivot == null || !cannons.CanFire(i)) continue;
                 float d = Mathf.Abs(Vector3.Dot(c.pivot.position, fwd) - mid);
                 if (d < bestD) { bestD = d; best = c; }
             }

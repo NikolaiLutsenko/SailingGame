@@ -203,6 +203,36 @@ namespace SailingGame.Combat
             }
         }
 
+        /// <summary>
+        /// A ball smashing into timber: a short hot flash (iron on oak, the burning wad that came with it) and a spray
+        /// of sparks off the hole. Not realistic in strength, but it is what makes each hit of a broadside readable.
+        /// </summary>
+        public void Impact(Vector3 at, Vector3 outward, Vector3 carrier, float scale, int sparkCount)
+        {
+            var ep = new ParticleSystem.EmitParams { rotation = 0f };
+            if (flash != null)
+            {
+                ep.position = at + outward * 0.4f;
+                ep.velocity = carrier + outward * 2f;
+                ep.startSize = flashSize * 0.75f * scale * Random.Range(0.8f, 1.2f);
+                ep.startLifetime = Random.Range(0.07f, 0.12f);
+                ep.startColor = Color.white;
+                flash.Emit(ep, 1);
+            }
+            if (sparks != null)
+            {
+                for (int i = 0; i < sparkCount; i++)
+                {
+                    ep.position = at + outward * 0.15f;
+                    ep.velocity = carrier + (outward + Random.insideUnitSphere * 0.9f + Vector3.up * 0.3f).normalized * Random.Range(6f, 22f);
+                    ep.startSize = Random.Range(0.04f, 0.08f);
+                    ep.startLifetime = Random.Range(0.25f, 0.7f);
+                    ep.startColor = Color.white;
+                    sparks.Emit(ep, 1);
+                }
+            }
+        }
+
         /// <summary>A gun fired: muzzle position, bore direction, the ship's velocity at the muzzle, muzzle radius.</summary>
         public void Shot(Vector3 muzzle, Vector3 dir, Vector3 shipVelocity, float muzzleRadius)
         {

@@ -14,6 +14,8 @@ namespace SailingGame.Combat
         public Material flameMaterial;
         [Tooltip("SailingGame/GunSmoke, tinted dark: the smoke column over a fire")]
         public Material smokeMaterial;
+        [Tooltip("The smoke material has the fire's own baked billow (plays all of it); else the gun smoke (skips its burst)")]
+        public bool ownSmokeFlipbook;
         [Tooltip("SailingGame/MuzzleFlash: embers")]
         public Material emberMaterial;
         [Tooltip("Frames along each side of the flame flipbook")]

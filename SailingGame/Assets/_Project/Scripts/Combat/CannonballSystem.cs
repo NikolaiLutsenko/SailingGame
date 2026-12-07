@@ -190,7 +190,12 @@ namespace SailingGame.Combat
             return Quaternion.AngleAxis(b.age * spin * 360f, fwd) * across.normalized;
         }
 
-        float HullLoss(in Ball b) => b.ammo != null ? b.ammo.hullPenetrationSpeed : hullPenetrationSpeed;
+        /// <summary>Speed a ball loses through a ship's side: the shot's own figure times how thick her sides are.</summary>
+        float HullLoss(in Ball b, ShipHitZones ship)
+        {
+            float loss = b.ammo != null ? b.ammo.hullPenetrationSpeed : hullPenetrationSpeed;
+            return ship != null && ship.TryGetComponent<SailingGame.Ship.ShipDamage>(out var d) ? loss * Mathf.Max(d.hullToughness, 0.1f) : loss;
+        }
         float YardLoss(in Ball b) => b.ammo != null ? b.ammo.yardPenetrationSpeed : yardPenetrationSpeed;
         float SailKept(in Ball b) => b.ammo != null ? b.ammo.sailSpeedKept : sailSpeedKept;
 
@@ -414,7 +419,7 @@ namespace SailingGame.Combat
                         bool through = hit.collider.Raycast(new Ray(point + dir * 40f, -dir), out var back, 40f) &&
                                        back.distance < 40f - 0.05f;
                         Vector3 vin = b.vel;
-                        b.vel = Penetrate(b.vel, HullLoss(b));
+                        b.vel = Penetrate(b.vel, HullLoss(b, ship));
                         bool stuck = b.vel == Vector3.zero || !through;
                         Raise(ref b, ship, part, index, point, hit.normal, vin, false, stuck);
                         if (stuck) return false;
@@ -454,7 +459,7 @@ namespace SailingGame.Combat
                         b.insideShip = null;
                         b.insideHull = null;
                         Vector3 vin = b.vel;
-                        b.vel = point.y < water ? Vector3.zero : Penetrate(b.vel, HullLoss(b));
+                        b.vel = point.y < water ? Vector3.zero : Penetrate(b.vel, HullLoss(b, s));
                         if (b.vel == Vector3.zero) return false;   // stays inside the ship
                         b.vel = Quaternion.AngleAxis(Random.Range(-exitDeflection, exitDeflection), Random.onUnitSphere) * b.vel;
                         Raise(ref b, s, HitPart.Hull, 0, point, normal, vin, true, false);

@@ -27,13 +27,13 @@ MonoBehaviour:
   yardPenetrationSpeed: 400
   sailSpeedKept: 0.95
   holeScale: 0
-  sailHoleRadius: 0.1
+  sailHoleRadius: 0.14
   sailHoleStretch: 1
   splinterScale: 0.12
   hullDamage: 0
   mastDamage: 0.05
   yardDamage: 0.1
-  sailDamage: 0.3
+  sailDamage: 0.6
   gunDamage: 0.15
   crewKillsHull: {x: 0, y: 1}
   crewKillsDeck: {x: 0, y: 1}

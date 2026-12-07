@@ -30,16 +30,17 @@ Material:
     - _Dirt: 0.15
     - _ForwardGlow: 1
     - _PanelWidth: 0.6
-    - _Scatter: 0.35
+    - _Scatter: 0.12
     - _SeamDarken: 0.12
-    - _ShadeSide: 1
-    - _ShadowFloor: 0.6
+    - _ShadeSide: 0.6
+    - _ShadowFloor: 0.4
     - _ShadowSoftness: 0.7
     - _Sheen: 0.06
+    - _SkyLight: 1
     - _Translucency: 0.45
-    - _Wrap: 0.6
+    - _Wrap: 0.3
     m_Colors:
-    - _Color: {r: 0.96, g: 0.93, b: 0.86, a: 1}
+    - _Color: {r: 0.86, g: 0.81, b: 0.71, a: 1}
     - _SailFlow: {r: 1, g: 0, b: 0, a: 0}
     - _SailSize: {r: 10, g: 8, b: 0, a: 1}
     - _SailState: {r: 0, g: 0.25, b: 0, a: 1}

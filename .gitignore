@@ -75,3 +75,9 @@ desktop.ini
 /Blender/*.log
 *.blend1
 /waveletNoiseTile.bin
+
+# Ship projects: third-party plans (copyrighted) and preview renders — local only
+/ShipProjects/*/Plans/
+/ShipProjects/*/Renders/
+/SailingGame/Assets/_Project/Art/Ships/HMSVictory/Generated/
+/SailingGame/Assets/_Project/Art/Ships/HMSVictory/Generated.meta

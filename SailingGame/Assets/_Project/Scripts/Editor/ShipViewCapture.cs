@@ -1,0 +1,107 @@
+using System.IO;
+using SailingGame.Ship;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+
+namespace SailingGame.EditorTools
+{
+    /// <summary>
+    /// Renders the player ship of the graphics test scene from a few fixed angles into PNGs (E:/SailingGame/Screenshots/auto),
+    /// to check how the ship looks without starting the game. Edit mode: the sea may be flat, effects do not run.
+    /// Batch: Unity -batchmode -projectPath … -executeMethod SailingGame.EditorTools.ShipViewCapture.BuildAndCapture -quit
+    /// </summary>
+    public static class ShipViewCapture
+    {
+        const int Width = 1600, Height = 900;
+
+        public static void BuildAndCapture()
+        {
+            GraphicsTestSceneBuilder.Create(false);
+            Capture();
+        }
+
+        /// <summary>The same, with the ship's original (imported) materials: for before / after pictures.</summary>
+        public static void BuildAndCaptureOriginal()
+        {
+            ShipSurfaceBuilder.Enabled = false;
+            try { GraphicsTestSceneBuilder.Create(false); Capture("original"); }
+            finally { ShipSurfaceBuilder.Enabled = true; }
+        }
+
+        [MenuItem("SailingGame/Capture Ship Views")]
+        public static void CaptureMenu() => Capture();
+
+        public static void Capture(string tag = "")
+        {
+            // The open test scene (frigate or Victory); otherwise the last one built
+            var ship = GameObject.Find("HMSVictory") ?? GameObject.Find("AleksandrFrigate");
+            if (ship == null)
+            {
+                EditorSceneManager.OpenScene(GraphicsTestSceneBuilder.ScenePath);
+                ship = GameObject.Find(GraphicsTestSceneBuilder.PlayerShipName);
+            }
+            DynamicGI.UpdateEnvironment();
+            var hull = ship != null ? ship.GetComponent<ShipHull>() : null;
+            if (hull == null) { Debug.LogError("[Capture] no player ship with ShipHull in the scene"); return; }
+            if (ship.name == "HMSVictory" && string.IsNullOrEmpty(tag)) tag = "victory";
+            var mainCam = Camera.main;
+            string dir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "Screenshots", "auto", tag));
+            Directory.CreateDirectory(dir);
+
+            var go = new GameObject("~CaptureCam") { hideFlags = HideFlags.DontSave };
+            var cam = go.AddComponent<Camera>();
+            if (mainCam != null)
+            {
+                cam.CopyFrom(mainCam);
+                var src = mainCam.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
+                var dst = go.AddComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
+                if (src != null)
+                {
+                    dst.renderPostProcessing = src.renderPostProcessing;
+                    dst.antialiasing = src.antialiasing;
+                    dst.antialiasingQuality = src.antialiasingQuality;
+                }
+            }
+            cam.fieldOfView = 40f;
+            cam.nearClipPlane = 0.1f;
+            var rt = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32) { antiAliasing = 1 };
+            cam.targetTexture = rt;
+
+            var t = ship.transform;
+            float len = hull.Length, mid = (hull.zMin + hull.zMax) * 0.5f, bow = hull.bowSign;
+            float deck = hull.deckY, wl = hull.waterlineY;
+            float half = hull.HalfWidthAt(mid);
+            Vector3 P(float x, float y, float z) => t.TransformPoint(new Vector3(hull.centerX + x, y, z));
+            Vector3 Mid(float y) => P(0f, y, mid);
+            // name, eye, look-at
+            var views = new (string, Vector3, Vector3)[]
+            {
+                ("1_broadside", P(len * 0.95f, wl + 3f, mid), Mid(deck - 1f)),
+                ("2_bow_quarter", P(len * 0.55f, deck + 9f, mid + bow * len * 0.75f), Mid(deck)),
+                ("3_stern_quarter", P(-len * 0.5f, deck + 6f, mid - bow * len * 0.7f), Mid(deck)),
+                ("4_waterline_close", P(half + 9f, wl + 1.2f, mid + bow * len * 0.12f), P(half, wl + 0.6f, mid - bow * len * 0.05f)),
+                ("5_deck", P(half * 0.3f, deck + 7f, mid - bow * len * 0.3f), P(0f, deck, mid + bow * len * 0.1f)),
+                ("6_guns_close", P(half + 4.5f, deck + 0.8f, mid), P(half - 0.5f, deck + 0.2f, mid - bow * 4f)),
+            };
+            foreach (var (name, eye, at) in views)
+            {
+                go.transform.position = eye;
+                go.transform.rotation = Quaternion.LookRotation(at - eye, Vector3.up);
+                cam.Render();
+                RenderTexture.active = rt;
+                var tex = new Texture2D(Width, Height, TextureFormat.RGB24, false);
+                tex.ReadPixels(new Rect(0, 0, Width, Height), 0, 0);
+                tex.Apply();
+                RenderTexture.active = null;
+                File.WriteAllBytes(Path.Combine(dir, name + ".png"), tex.EncodeToPNG());
+                Object.DestroyImmediate(tex);
+            }
+            cam.targetTexture = null;
+            Object.DestroyImmediate(go);
+            rt.Release();
+            Object.DestroyImmediate(rt);
+            Debug.Log($"[Capture] {views.Length} views written to {dir}");
+        }
+    }
+}

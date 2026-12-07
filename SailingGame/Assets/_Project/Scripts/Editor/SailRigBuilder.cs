@@ -774,7 +774,7 @@ namespace SailingGame.EditorTools
         }
 
         /// <summary>Sailcloth material (SailingGame/SailCanvas): panels, seams, light through the cloth, wrinkles.</summary>
-        static Material CreateCanvasMaterial()
+        internal static Material CreateCanvasMaterial()
         {
             AssetDatabase.DeleteAsset(CanvasMaterialPath);
             AssetDatabase.DeleteAsset(CanvasTexturePath); // the old tiled texture: the shader draws the canvas itself

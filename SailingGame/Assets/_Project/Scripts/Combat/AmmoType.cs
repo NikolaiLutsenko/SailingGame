@@ -130,8 +130,8 @@ namespace SailingGame.Combat
                     sailSpeedKept = 0.95f;
                     holeScale = 0f;
                     splinterScale = 0.12f;
-                    sailHoleRadius = 0.1f;
-                    hullDamage = 0f; mastDamage = 0.05f; yardDamage = 0.1f; sailDamage = 0.3f;
+                    sailHoleRadius = 0.14f;   // x2 the area of a musket-ball hole: grape is the anti-canvas shot
+                    hullDamage = 0f; mastDamage = 0.05f; yardDamage = 0.1f; sailDamage = 0.6f;
                     gunDamage = 0.15f;
                     crewKillsHull = new Vector2Int(0, 1);
                     crewKillsDeck = new Vector2Int(0, 1);

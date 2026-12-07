@@ -37,11 +37,32 @@ namespace SailingGame.Combat
         [Tooltip("Depth of the box the hole is projected through, m (must cover the gap between hit zone and real hull)")]
         public float holeDepth = 1.4f;
         [Tooltip("Holes kept per ship; the oldest goes first")]
-        public int maxHolesPerShip = 64;
+        public int maxHolesPerShip = 160;
+
+        [Header("Readable at a distance (a broadside of 40 balls)")]
+        [Tooltip("Planks and chunks torn out of the side per hull hit (big, dark, heavy: seen from far away)")]
+        public Vector2Int chunksPerHit = new Vector2Int(3, 6);
+        public Vector2 chunkLength = new Vector2(0.4f, 1.3f);
+        [Tooltip("Flash size at the hit, times the muzzle fireball's")]
+        public float impactFlash = 1f;
+        public int impactSparks = 10;
+        [Tooltip("Hits on one ship within this time count as one volley: the small stuff thins out, the big stuff stays")]
+        public float volleyWindow = 0.5f;
 
         ParticleSystem splinters;
         Mesh cube;
         readonly Dictionary<ShipHitZones, Queue<GameObject>> holes = new Dictionary<ShipHitZones, Queue<GameObject>>();
+        readonly Dictionary<ShipHitZones, (float time, float count)> volley = new Dictionary<ShipHitZones, (float, float)>();
+
+        /// <summary>How many hits this ship took in the last moment (decays), this one included.</summary>
+        float VolleyCount(ShipHitZones ship)
+        {
+            if (ship == null) return 1f;
+            volley.TryGetValue(ship, out var v);
+            float n = v.count * Mathf.Exp(-(Time.time - v.time) / Mathf.Max(volleyWindow, 0.05f)) + 1f;
+            volley[ship] = (Time.time, n);
+            return n;
+        }
 
         void OnEnable()
         {
@@ -69,6 +90,9 @@ namespace SailingGame.Combat
             bool holes = h.ammo == null || h.ammo.holeScale > 0f;
 
             if (h.part == HitPart.Deck) return;   // the crew on deck: no wood hit
+            // In a broadside the splinters of 40 hits would only blur into a haze (and fill the particle budget):
+            // fewer each, the flash, chunks and dust (what reads from afar) stay
+            float thin = h.part == HitPart.Sail ? 1f : 1f / Mathf.Sqrt(VolleyCount(h.ship));
             if (h.part == HitPart.Sail)
             {
                 GunSmoke.Instance?.Dust(h.point, ballDir, carrier, dustSize * 0.45f, 2, 0.85f);
@@ -77,7 +101,7 @@ namespace SailingGame.Combat
 
             // Splinters: on entry most fly on inside (the real killers on a gun deck), a third bursts back out of the hole;
             // out the far side they all fly outward with the ball
-            int count = Mathf.RoundToInt(splintersPerHit * splinterScale * (h.exit ? 1.4f : 1f) * Mathf.Lerp(0.5f, 1f, speedK) * (h.part == HitPart.Hull ? 1f : 0.6f));
+            int count = Mathf.RoundToInt(splintersPerHit * splinterScale * thin * (h.exit ? 1.4f : 1f) * Mathf.Lerp(0.5f, 1f, speedK) * (h.part == HitPart.Hull ? 1f : 0.6f));
             Vector3 outward = h.normal;
             for (int i = 0; i < count; i++)
             {
@@ -88,8 +112,25 @@ namespace SailingGame.Combat
                 EmitSplinter(h.point + outward * 0.05f, d * speed + carrier);
             }
 
-            float dust = dustSize * (h.exit ? 1.3f : 1f) * (h.part == HitPart.Hull ? 1f : 0.7f) * (holes ? 1f : 0.35f);
-            GunSmoke.Instance?.Dust(h.point + outward * 0.3f, h.exit ? ballDir : outward, carrier, dust, holes ? dustPuffs : 1);
+            // Chunks: whole bits of plank and frame knocked out, tumbling slowly and splashing in the sea
+            if (holes && splinterScale >= 0.5f)
+            {
+                int chunks = Random.Range(chunksPerHit.x, chunksPerHit.y + 1) * (h.part == HitPart.Hull ? 1 : 0) + (h.exit ? 2 : 0);
+                Vector3 throwDir = h.exit ? ballDir : outward;
+                for (int i = 0; i < chunks; i++)
+                {
+                    Vector3 d = (throwDir + Random.insideUnitSphere * 0.7f + Vector3.up * 0.5f).normalized;
+                    EmitChunk(h.point + outward * 0.1f, d * Random.Range(4f, 12f) * Mathf.Lerp(0.6f, 1f, speedK) + carrier);
+                }
+            }
+
+            // The hit itself: a hot flash and sparks (iron into oak), then the dust and powder smoke of the shattered wood
+            var smoke = GunSmoke.Instance;
+            if (smoke != null && holes && h.part != HitPart.Sail)
+                smoke.Impact(h.point, h.exit ? ballDir : outward, carrier, impactFlash * (h.part == HitPart.Hull ? 1f : 0.6f) * Mathf.Lerp(0.6f, 1f, speedK),
+                             Mathf.RoundToInt(impactSparks * thin * 2f));
+            float dust = dustSize * 1.5f * (h.exit ? 1.3f : 1f) * (h.part == HitPart.Hull ? 1f : 0.7f) * (holes ? 1f : 0.35f);
+            smoke?.Dust(h.point + outward * 0.3f, h.exit ? ballDir : outward, carrier, dust, holes ? dustPuffs : 1, 0.35f);
 
             if (h.part == HitPart.Hull && holes && holeMaterial != null && h.ship != null) AddHole(h);
         }
@@ -118,6 +159,25 @@ namespace SailingGame.Combat
                 startLifetime = Random.Range(2.5f, 4f),
                 // Freshly split wood is pale; painted / weathered outer planks are darker
                 startColor = Color.Lerp(new Color(0.36f, 0.26f, 0.17f), new Color(0.78f, 0.64f, 0.46f), Random.value),
+            };
+            splinters.Emit(ep, 1);
+        }
+
+        /// <summary>A chunk of the side: a plank end or a bit of frame, painted on one face, heavy and slow to spin.</summary>
+        void EmitChunk(Vector3 pos, Vector3 vel)
+        {
+            float len = Random.Range(chunkLength.x, chunkLength.y);
+            var ep = new ParticleSystem.EmitParams
+            {
+                position = pos,
+                velocity = vel,
+                startSize3D = new Vector3(len * Random.Range(0.15f, 0.3f), len * Random.Range(0.05f, 0.1f), len),
+                rotation3D = new Vector3(Random.Range(0f, 360f), Random.Range(0f, 360f), Random.Range(0f, 360f)),
+                angularVelocity3D = Random.insideUnitSphere * 300f,
+                startLifetime = Random.Range(4f, 6f),
+                // Hull paint (black, ochre) or dark weathered oak
+                startColor = Random.value < 0.5f ? new Color(0.09f, 0.08f, 0.07f)
+                           : Random.value < 0.5f ? new Color(0.62f, 0.45f, 0.18f) : new Color(0.3f, 0.22f, 0.15f),
             };
             splinters.Emit(ep, 1);
         }
@@ -169,7 +229,7 @@ namespace SailingGame.Combat
             main.playOnAwake = false;
             main.loop = false;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.maxParticles = 4000;
+            main.maxParticles = 6000;
             main.gravityModifier = 1f;
             main.startRotation3D = true;
             main.startSize3D = true;

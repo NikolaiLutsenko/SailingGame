@@ -1,0 +1,17 @@
+{
+ "out": "E:/SailingGame/ShipProjects/HMS_Victory/Data/outlines_raw.json",
+ "debug": "E:/SailingGame/ShipProjects/HMS_Victory/Renders/extract_debug",
+ "parts": [
+  {"name": "B02", "image": "../Plans/Previews/Table01.png", "seed": [286, 1331], "window": 560, "threshold": 0.88},
+  {"name": "B03", "image": "../Plans/Previews/Table01.png", "seed": [860, 1350], "window": 560, "threshold": 0.88},
+  {"name": "B04", "image": "../Plans/Previews/Table01.png", "seed": [1437, 924], "window": 560, "threshold": 0.88},
+  {"name": "B05", "image": "../Plans/Previews/Table01.png", "seed": [1442, 1387], "window": 560, "threshold": 0.88},
+  {"name": "B06", "image": "../Plans/Previews/Table01.png", "seed": [1446, 1863], "window": 560, "threshold": 0.88},
+  {"name": "B07", "image": "../Plans/Previews/Table01.png", "seed": [1446, 2458], "window": 560, "threshold": 0.88},
+  {"name": "B08", "image": "../Plans/Previews/Table01.png", "seed": [863, 1842], "window": 560, "threshold": 0.88},
+  {"name": "B09", "image": "../Plans/Previews/Table01.png", "seed": [863, 2470], "window": 560, "threshold": 0.88},
+  {"name": "B10", "image": "../Plans/Previews/Table01.png", "seed": [283, 1814], "window": 560, "threshold": 0.88},
+  {"name": "B11", "image": "../Plans/Previews/Table01.png", "seed": [275, 2458], "window": 560, "threshold": 0.88},
+  {"name": "KEEL", "image": "../Plans/Previews/Table02.png", "seed": [780, 1150], "window": 900, "solid": false}
+ ]
+}

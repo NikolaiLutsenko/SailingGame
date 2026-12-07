@@ -34,8 +34,6 @@ namespace SailingGame.Ship
         GUIStyle style, bannerStyle;
         float steerInput;   // the helm as moved with A / D, -1..1: stays where it was left
         float detentLeft;   // seconds the helm still holds at the centre
-        float sailHoldTimer;
-        int sailLastDir;
 
         void Awake()
         {
@@ -44,6 +42,8 @@ namespace SailingGame.Ship
             cannons = GetComponent<ShipCannons>();
             damage = GetComponent<ShipDamage>();
             crew = GetComponent<ShipCrewOrders>();
+            // The repair / fire buttons belong to the player's ship only (AI copies lose this component)
+            if (crew != null && GetComponent<SailingGame.UI.CrewOrdersHud>() == null) gameObject.AddComponent<SailingGame.UI.CrewOrdersHud>();
         }
 
         void Update()
@@ -65,7 +65,8 @@ namespace SailingGame.Ship
             if (keyboard.digit1Key.wasPressedThisFrame) helm.SelectAmmo(AmmoKind.Round);
             if (keyboard.digit2Key.wasPressedThisFrame) helm.SelectAmmo(AmmoKind.Chain);
             if (keyboard.digit3Key.wasPressedThisFrame) helm.SelectAmmo(AmmoKind.Grape);
-            if (keyboard.gKey.wasPressedThisFrame && crew != null) crew.Order(CrewDuty.Leaks);
+            if (keyboard.gKey.wasPressedThisFrame && crew != null) crew.StartJob(CrewDuty.Leaks);
+            if (keyboard.fKey.wasPressedThisFrame && crew != null) crew.StartJob(CrewDuty.Fire);
             if (keyboard.rKey.wasPressedThisFrame) ShipDamage.RepairAll(damage);
             if (keyboard.tKey.wasPressedThisFrame) TestFire(keyboard);
         }
@@ -111,23 +112,12 @@ namespace SailingGame.Ship
         }
 
         /// <summary>W / S step the sail order (2%) at the crew's pace, so the sails follow the keys closely.</summary>
+        /// <summary>W sets the next tier of sails on every mast still standing, S takes the highest tier set in.</summary>
         void UpdateSails(Keyboard keyboard)
         {
             if (sails == null) return;
-            int dir = (keyboard.wKey.isPressed ? 1 : 0) - (keyboard.sKey.isPressed ? 1 : 0);
-            if (dir == 0) { sailLastDir = 0; return; }
-            if (dir != sailLastDir) sailHoldTimer = 0f;   // a fresh press steps at once
-            sailLastDir = dir;
-            float step = Mathf.Max(sails.step, 0.001f);
-            float interval = step * (dir > 0 ? sails.setTime : sails.furlTime);
-            sailHoldTimer -= Time.deltaTime;
-            float level = helm.SailOrder;
-            while (sailHoldTimer <= 0f)
-            {
-                sailHoldTimer += Mathf.Max(interval, 0.01f);
-                level = Mathf.Clamp01(Mathf.Round((level + dir * step) / step) * step);
-            }
-            helm.SailOrder = level;
+            if (keyboard.wKey.wasPressedThisFrame) sails.SetTier(sails.Tier + 1);
+            if (keyboard.sKey.wasPressedThisFrame) sails.SetTier(sails.Tier - 1);
         }
 
         // ------------------------------------------------------------------ HUD
@@ -178,7 +168,7 @@ namespace SailingGame.Ship
             float out_ = Mathf.Clamp01(sails.Deployed) * h;
             GUI.DrawTexture(new Rect(x + 3f, y + h - out_, w - 6f, out_), white);
             GUI.color = new Color(1f, 1f, 1f, 0.35f);
-            for (int k = 1; k < 4; k++) GUI.DrawTexture(new Rect(x - 3f, y + h * k / 4f, 3f, 1f), white);
+            for (int k = 1; k < ShipSails.TierCount; k++) GUI.DrawTexture(new Rect(x - 3f, y + h * k / ShipSails.TierCount, 3f, 1f), white);
             float o = y + h - Mathf.Clamp01(sails.Level) * h;
             GUI.color = HelmGold;
             GUI.DrawTexture(new Rect(x - 2f, o - 2f, w + 4f, 4f), white);
@@ -193,15 +183,26 @@ namespace SailingGame.Ship
             float y = Screen.height - 26f - 56f - 18f - 10f - 30f;
             string text;
             Color color;
-            if (crew.Duty != CrewDuty.Normal)
+            if (crew.Busy)
             {
-                text = ShipCrewOrders.DutyText(crew.Duty) + "  (G — back to duties)";
+                text = $"{ShipCrewOrders.DutyText(crew.Duty)}   {Mathf.CeilToInt(crew.JobLeft)} s";
+                float holesLeft = crew.HolesTime - (crew.JobTime - crew.JobLeft);
+                if (crew.Duty == CrewDuty.Leaks && holesLeft > 0f && crew.HolesTime < crew.JobTime - 1f)
+                    text += $"   (holes plugged in {Mathf.CeilToInt(holesLeft)} s, then the masts)";
                 color = new Color(1f, 0.78f, 0.35f, 0.75f + 0.25f * Mathf.Sin(Time.time * 4f));
             }
             else if (damage != null && (damage.LeakingHoles > 0 || damage.Flooding > 0.05f))
             {
-                text = $"taking water {damage.Flooding * 100f:F0}%   G — all hands to the leaks";
-                color = new Color(0.75f, 0.88f, 1f, 0.85f);
+                if (damage.NeedsAllHands)
+                {
+                    text = $"taking water {damage.Flooding * 100f:F0}% — too many holes for the carpenters: order repairs";
+                    color = new Color(1f, 0.6f, 0.45f, 0.8f + 0.2f * Mathf.Sin(Time.time * 5f));
+                }
+                else
+                {
+                    text = $"taking water {damage.Flooding * 100f:F0}%" + (damage.UnderwaterHoles > 0 ? " — carpenters at the holes" : "");
+                    color = new Color(0.75f, 0.88f, 1f, 0.85f);
+                }
             }
             else return;
             var r = new Rect(0f, y, Screen.width, 24f);
@@ -213,10 +214,12 @@ namespace SailingGame.Ship
 
         string BroadsideText(Broadside side)
         {
-            int guns = cannons.AliveCount(side);
-            if (guns == 0) return cannons.GunCount(side) == 0 ? "no guns" : "all guns wrecked";
+            int whole = cannons.AliveCount(side), guns = cannons.MannedCount(side);
+            if (whole == 0) return cannons.GunCount(side) == 0 ? "no guns" : "all guns wrecked";
+            if (guns == 0) return "no men for the guns";
+            string n = guns < whole ? $"{guns}/{whole} manned" : $"{guns}";
             float left = cannons.ReloadRemaining(side);
-            return left > 0f ? $"({guns}) reloading {left:F1} s" : $"({guns}) READY";
+            return left > 0f ? $"({n}) reloading {left:F1} s" : $"({n}) READY";
         }
 
         static string PointOfSail(float twa) =>
@@ -225,13 +228,21 @@ namespace SailingGame.Ship
             twa < 105f ? "beam reach" :
             twa < 160f ? "broad reach" : "running";
 
+        static string TierName(int tier) => tier switch
+        {
+            0 => "none",
+            1 => "upper",
+            2 => "upper + middle",
+            _ => "all (upper + middle + lower)",
+        };
+
         void OnGUI()
         {
             style ??= new GUIStyle(GUI.skin.label) { fontSize = 18, normal = { textColor = Color.white } };
             float knots = helm.Speed * 1.944f;
             float set = helm.SailSet;
             GUI.Label(new Rect(16, 12, 900, 30),
-                $"W / S — sails: {set * 100f:F0}%{(sails != null && Mathf.Abs(sails.Level - sails.Deployed) > 0.005f ? $" → {sails.Level * 100f:F0}%" : "")}   " +
+                $"W / S — sails: {TierName(sails != null ? sails.Tier : 3)} ({set * 100f:F0}% canvas)   " +
                 $"speed {knots:F1} kn (target {helm.TargetSpeed * 1.944f:F1})", style);
             var wind = WindSystem.Instance;
             if (wind == null)

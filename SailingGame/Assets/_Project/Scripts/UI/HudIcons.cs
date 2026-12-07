@@ -9,7 +9,7 @@ namespace SailingGame.UI
     /// </summary>
     public static class HudIcons
     {
-        static Texture2D gun, round, chain, grape, white, crew;
+        static Texture2D gun, round, chain, grape, white, crew, flame, hammer;
 
         public static Texture2D White => white != null ? white : white = Texture2D.whiteTexture;
 
@@ -70,6 +70,34 @@ namespace SailingGame.UI
             float body = Box(x, y, 32f, 13f, 18f, 14f, 10f);
             body = Mathf.Max(body, -Circle(x, y, 32f, 45f, 14f));   // a thin gap under the head
             return new Color(1f, 1f, 1f, Cover(Mathf.Min(head, body)));
+        });
+
+        /// <summary>A flame: an outer orange tongue, a yellow core (for "fight the fire").</summary>
+        public static Texture2D Flame => flame != null ? flame : flame = Make(64, 64, (x, y) =>
+        {
+            // A teardrop: round at the bottom, drawn up to a point, the tip leaning a little
+            float outer = Mathf.Min(Circle(x, y, 32f, 22f, 15f), TaperedCapsule(x, y, 32f, 24f, 37f, 58f, 13f, 0.5f));
+            outer = Mathf.Min(outer, TaperedCapsule(x, y, 22f, 22f, 17f, 44f, 7f, 0.5f));   // a side tongue
+            float inner = Mathf.Min(Circle(x, y, 32f, 19f, 8.5f), TaperedCapsule(x, y, 32f, 20f, 34f, 42f, 7.5f, 0.5f));
+            float t = Mathf.Clamp01((y - 8f) / 50f);
+            Color o = new Color(1f, Mathf.Lerp(0.42f, 0.2f, t), 0.08f, Cover(outer));
+            Color i = new Color(1f, Mathf.Lerp(0.95f, 0.75f, t), 0.45f, Cover(inner));
+            return Over(i, o);
+        });
+
+        /// <summary>A carpenter's hammer: wooden handle, iron head (for "repairs").</summary>
+        public static Texture2D Hammer => hammer != null ? hammer : hammer = Make(64, 64, (x, y) =>
+        {
+            // Turned 40 degrees: handle from the lower left, head at the upper right
+            float a = 40f * Mathf.Deg2Rad, ca = Mathf.Cos(a), sa = Mathf.Sin(a);
+            float dx = x - 32f, dy = y - 32f;
+            float u = dx * ca + dy * sa, v = -dx * sa + dy * ca;   // u along the handle, v across
+            float handle = Box(u, v, -4f, 0f, 22f, 3.6f, 3f);
+            float head = Min(Box(u, v, 18f, 0f, 6f, 13f, 1.5f), Box(u, v, 18f, 14f, 4f, 4f, 1f));
+            float claw = Box(u, v, 18f, -15f, 3f, 5f, 2.5f);
+            Color wood = new Color(0.72f, 0.5f, 0.28f, Cover(handle));
+            Color iron = new Color(0.78f, 0.8f, 0.84f, Cover(Mathf.Min(head, claw)));
+            return Over(iron, wood);
         });
 
         public static Texture2D Ammo(int kind) => kind switch { 1 => ChainShot, 2 => Grapeshot, _ => RoundShot };

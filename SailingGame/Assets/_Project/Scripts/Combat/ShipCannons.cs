@@ -76,6 +76,11 @@ namespace SailingGame.Combat
         [Tooltip("Each gun can be turned this many degrees left / right toward the target")]
         public float traverseLimit = 6f;
 
+        [Header("Rendering")]
+        [Tooltip("Draw all the guns of a kind in one go (GPU instancing): a gun deck is one draw call per material, not one per gun. " +
+                 "The guns still move, recoil and get knocked askew as before")]
+        public bool instancedGuns = true;
+
         [Header("Kick on the ship and the water")]
         [Tooltip("Momentum of one shot (ball + powder gas), N·s; a 12-pounder ≈ 1600")]
         public float shotImpulse = 1600f;
@@ -84,6 +89,9 @@ namespace SailingGame.Combat
         [Tooltip("Each shot rolls the ship away from the firing side by this much angular speed, degrees/s " +
                  "(a broadside of 16 guns ≈ a few degrees of heel)")]
         public float heelKick = 1.6f;
+        [Tooltip("A broadside of more guns than this heels the ship no more than this many would " +
+                 "(a three-decker's 50 guns don't roll her five times as far: she is that much heavier and stiffer)")]
+        public int heelKickBroadside = 16;
         [Tooltip("Writes the peak heel after each broadside to the console")]
         public bool logHeel = true;
         [Tooltip("The blast hits the water this far out from the muzzle (m, along the bore) and sends waves out from there")]
@@ -99,6 +107,11 @@ namespace SailingGame.Combat
         public event Action<Cannon> Fired;
         /// <summary>Reload time multiplier: the crew busy elsewhere, water in the hold (ShipCrewOrders).</summary>
         public float ReloadScale { get; set; } = 1f;
+
+        [Header("Gun crews")]
+        [Tooltip("Share of the full crew (ShipDamage.crewMax) that still mans every gun of a side (the two sides share their " +
+                 "crews; the rest sail the ship). Below it guns fall silent in proportion, the light upper-deck ones first")]
+        [Range(0.1f, 1f)] public float crewToManAllGuns = 0.75f;
 
         readonly float[] readyAt = new float[2];
         readonly float[] sideElevation = { float.NaN, float.NaN };
@@ -405,6 +418,44 @@ namespace SailingGame.Combat
             }
         }
 
+        // ------------------------------------------------------------------ gun crews
+
+        bool[] manned;
+        int[] manOrder;               // guns by priority: lowest deck (heaviest) first
+        readonly int[] mannedCount = new int[2];
+        ShipDamage crewSource;
+
+        /// <summary>Whether a gun has a crew now (an unmanned gun does not fire).</summary>
+        public bool IsManned(int gun) => manned == null || (gun >= 0 && gun < manned.Length && manned[gun]);
+        /// <summary>Guns on a side that can fire now: whole and with a crew.</summary>
+        public int MannedCount(Broadside side) => side == Broadside.Other ? 0 : manned == null ? alive[(int)side] : mannedCount[(int)side];
+        /// <summary>A gun that can fire: not wrecked, manned.</summary>
+        public bool CanFire(int gun) => !IsDestroyed(gun) && IsManned(gun);
+
+        /// <summary>
+        /// Crews to the guns: the full crew mans them all (down to crewToManAllGuns of it); with fewer men the guns of a
+        /// side are manned in proportion, heaviest (lowest deck) first; a wrecked gun's crew goes to the next one.
+        /// </summary>
+        void UpdateManning()
+        {
+            if (manned == null) return;
+            float share = 1f;
+            if (crewSource != null && crewSource.crewMax > 0)
+                share = Mathf.Clamp01(crewSource.Crew / (crewSource.crewMax * Mathf.Max(crewToManAllGuns, 0.01f)));
+            for (int s = 0; s < 2; s++)
+            {
+                int want = Mathf.CeilToInt(count[s] * share - 1e-4f), got = 0;
+                foreach (int i in manOrder)
+                {
+                    if ((int)cannons[i].side != s) continue;
+                    bool m = got < want && !destroyed[i] && cannons[i].pivot != null;
+                    manned[i] = m;
+                    if (m) got++;
+                }
+                mannedCount[s] = got;
+            }
+        }
+
         readonly int[] count = new int[2];
         float[] fireAt;     // pending shot time, or NaN
         float[] firedAt;    // last shot time
@@ -420,10 +471,22 @@ namespace SailingGame.Combat
         Rigidbody body;
         ShipWake wake;
 
+        int[] gunsOnSide;
+        int GunsOnSide(Broadside side)
+        {
+            if (gunsOnSide == null)
+            {
+                gunsOnSide = new int[3];
+                foreach (var g in cannons) if (g != null) gunsOnSide[(int)g.side]++;
+            }
+            return gunsOnSide[(int)side];
+        }
+
         float CycleTime => recoilTime + restTime + runOutTime;
 
         void Awake()
         {
+            if (instancedGuns && GetComponent<CannonInstancer>() == null) gameObject.AddComponent<CannonInstancer>();
             body = GetComponentInParent<Rigidbody>();
             wake = GetComponentInParent<ShipWake>();
             int n = cannons.Length;
@@ -435,6 +498,17 @@ namespace SailingGame.Combat
             gunHealth = new float[n];
             for (int i = 0; i < n; i++) gunHealth[i] = 100f;
             shotAmmo = new int[n];
+            manned = new bool[n];
+            crewSource = GetComponentInParent<ShipDamage>();
+            var shipT = body != null ? body.transform : transform;
+            manOrder = new int[n];
+            for (int i = 0; i < n; i++) manOrder[i] = i;
+            System.Array.Sort(manOrder, (a, b) =>
+            {
+                float ya = cannons[a].pivot != null ? shipT.InverseTransformPoint(cannons[a].pivot.position).y : 0f;
+                float yb = cannons[b].pivot != null ? shipT.InverseTransformPoint(cannons[b].pivot.position).y : 0f;
+                return ya.CompareTo(yb);
+            });
             EnsureAmmo();
             for (int i = 0; i < n; i++)
             {
@@ -449,7 +523,7 @@ namespace SailingGame.Combat
         public float ReloadRemaining(Broadside side) =>
             side == Broadside.Other ? 0f : Mathf.Max(0f, readyAt[(int)side] - Time.time);
 
-        public bool IsReady(Broadside side) => AliveCount(side) > 0 && ReloadRemaining(side) <= 0f;
+        public bool IsReady(Broadside side) => MannedCount(side) > 0 && ReloadRemaining(side) <= 0f;
 
         /// <summary>Fires every gun on one side, if it is loaded. Returns false if it was still reloading.</summary>
         public bool Fire(Broadside side)
@@ -461,7 +535,7 @@ namespace SailingGame.Combat
             float t = Random.Range(0f, 0.05f), last = 0f;
             for (int i = 0; i < cannons.Length; i++)
             {
-                if (cannons[i].side != side || cannons[i].pivot == null || destroyed[i]) continue;
+                if (cannons[i].side != side || cannons[i].pivot == null || destroyed[i] || !manned[i]) continue;
                 shotAmmo[i] = loaded;
                 float delay = t;
                 if (Random.value < hangFireChance) delay += Random.Range(hangFireDelay.x, hangFireDelay.y);
@@ -507,6 +581,7 @@ namespace SailingGame.Combat
 
         void Update()
         {
+            UpdateManning();
             if (heelWatchUntil > 0f && body != null)
             {
                 if (!kickLogged && Time.time >= kickEnd)
@@ -567,7 +642,11 @@ namespace SailingGame.Combat
             {
                 Vector3 back = new Vector3(-c.Direction.x, 0f, -c.Direction.z).normalized;
                 if (shotImpulse > 0f) body.AddForce(back * (shotImpulse * hullKickScale), ForceMode.Impulse);
-                if (heelKick > 0f) body.AddTorque(Vector3.Cross(Vector3.up, back) * (heelKick * Mathf.Deg2Rad), ForceMode.VelocityChange);
+                if (heelKick > 0f)
+                {
+                    float share = Mathf.Min(1f, heelKickBroadside / (float)Mathf.Max(1, GunsOnSide(c.side)));
+                    body.AddTorque(Vector3.Cross(Vector3.up, back) * (heelKick * share * Mathf.Deg2Rad), ForceMode.VelocityChange);
+                }
             }
             // The blast hits the water off the side and sends rings out
             if (wake != null && blastWaveHeight > 0f)

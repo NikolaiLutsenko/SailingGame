@@ -1,0 +1,656 @@
+{
+ "_comment": "HMS Victory build parameters. Pixel values refer to Plans/Previews PNGs (1800 px wide). Real-world checks: gun deck 56.7 m, beam 15.8 m.",
+ "name": "HMSVictory",
+ "outlines": "outlines_raw.json",
+ "scale_bulkhead": 0.02938,
+ "scale_keel": 0.04118,
+ "keel_bottom_px": 1223,
+ "planking": 0.12,
+ "stations": {
+  "B02": 310,
+  "B03": 391,
+  "B04": 505,
+  "B05": 630,
+  "B06": 753,
+  "B07": 876,
+  "B08": 1011,
+  "B09": 1161,
+  "B10": 1290,
+  "B11": 1490
+ },
+ "interpolate": {
+  "B04": [
+   "B03",
+   "B05"
+  ]
+ },
+ "stem": {
+  "forefoot_until_px_y": 1050,
+  "head_px": [
+   175,
+   925
+  ],
+  "beakhead_flat": 0.85
+ },
+ "stern": {
+  "post_px_x": 1535,
+  "counter": [
+   [
+    7.4,
+    1535
+   ],
+   [
+    10.8,
+    1600
+   ],
+   [
+    17.0,
+    1640
+   ]
+  ],
+  "transom_from_z": [
+   5.5,
+   9.5
+  ],
+  "transom_width": 0.85
+ },
+ "top": {
+  "bulkhead_tops": true,
+  "bow_z": 13.8,
+  "taffrail_z": 16.9,
+  "quarterdeck_step_px": 836,
+  "well": {
+   "_comment": "open waist: keel px from (to = quarterdeck break); half_width of the well (fits the boats); gangway = minimum gangway width, m",
+   "from_px": 500,
+   "gangway": 1.5,
+   "beams": 7,
+   "low_bulwark": 1.1,
+   "half_width": 3.5
+  }
+ },
+ "deck_below_rail": 2.0,
+ "waterline_z": 6.6,
+ "sheer": 0.5,
+ "ports": [
+  {
+   "row": "Lower",
+   "z": 8.7,
+   "count": 15,
+   "from_px": 300,
+   "to_px": 1440,
+   "size": [
+    1.0,
+    0.9
+   ]
+  },
+  {
+   "row": "Middle",
+   "z": 10.7,
+   "count": 14,
+   "from_px": 345,
+   "to_px": 1395,
+   "size": [
+    0.95,
+    0.85
+   ]
+  },
+  {
+   "row": "Upper",
+   "z": 12.85,
+   "count": 15,
+   "from_px": 300,
+   "to_px": 1440,
+   "size": [
+    0.9,
+    0.8
+   ]
+  },
+  {
+   "row": "Quarter",
+   "z": 14.55,
+   "count": 6,
+   "from_px": 1040,
+   "to_px": 1400,
+   "size": [
+    0.75,
+    0.7
+   ],
+   "above_deck": 0.78
+  }
+ ],
+ "masts": {
+  "_comment": "kit mm at 1:78 from sheet 5 (Table08); position = keel px; rake deg aft",
+  "Fore": {
+   "x_px": 275,
+   "heel_z": 2.0,
+   "rake": 1.0,
+   "lower": [
+    400,
+    10,
+    7.5
+   ],
+   "top": [
+    260,
+    6,
+    5
+   ],
+   "tgallant": [
+    205,
+    4,
+    2
+   ],
+   "yards": [
+    [
+     350,
+     7,
+     4,
+     "Course"
+    ],
+    [
+     260,
+     5,
+     3,
+     "Topsail"
+    ],
+    [
+     170,
+     3,
+     2,
+     "Topgallant"
+    ],
+    [
+     125,
+     2,
+     1.2,
+     "Royal"
+    ]
+   ]
+  },
+  "Main": {
+   "x_px": 872,
+   "heel_z": 1.5,
+   "rake": 2.0,
+   "lower": [
+    445,
+    12,
+    9.9
+   ],
+   "top": [
+    285,
+    8,
+    6
+   ],
+   "tgallant": [
+    245,
+    5,
+    2.5
+   ],
+   "yards": [
+    [
+     410,
+     8,
+     4.5,
+     "Course"
+    ],
+    [
+     295,
+     6,
+     4,
+     "Topsail"
+    ],
+    [
+     195,
+     4,
+     2,
+     "Topgallant"
+    ],
+    [
+     143,
+     3,
+     2,
+     "Royal"
+    ]
+   ]
+  },
+  "Mizzen": {
+   "x_px": 1260,
+   "heel_z": 1.0,
+   "rake": 3.0,
+   "lower": [
+    387,
+    8,
+    6.6
+   ],
+   "top": [
+    215,
+    6,
+    4
+   ],
+   "tgallant": [
+    165,
+    4,
+    2
+   ],
+   "yards": [
+    [
+     280,
+     6,
+     3,
+     "Crossjack"
+    ],
+    [
+     195,
+     4,
+     2.5,
+     "Topsail"
+    ],
+    [
+     130,
+     3,
+     1.5,
+     "Topgallant"
+    ]
+   ],
+   "boom": [
+    280,
+    6,
+    3
+   ],
+   "gaff": [
+    185,
+    5,
+    3
+   ]
+  },
+  "Bowsprit": {
+   "length": [
+    230,
+    10,
+    8
+   ],
+   "jib": [
+    250,
+    6,
+    4
+   ],
+   "flying": [
+    225,
+    4,
+    2
+   ],
+   "steeve": 25
+  }
+ },
+ "deck_items": {
+  "_comment": "From the top view on sheet 4 (Plans/Previews/Table03.png, displayed 1610 px wide). Mapped to keel px via the three mast holes; x is the centreline.",
+  "map_masts_disp": [
+   [
+    483,
+    275
+   ],
+   [
+    1225,
+    872
+   ],
+   [
+    1747,
+    1260
+   ]
+  ],
+  "m_per_disp": 0.0331,
+  "centre_x_disp": 902,
+  "gratings": [
+   [
+    405,
+    470,
+    878,
+    930
+   ],
+   [
+    553,
+    610,
+    875,
+    930
+   ],
+   [
+    660,
+    715,
+    875,
+    930
+   ],
+   [
+    1215,
+    1268,
+    848,
+    890
+   ],
+   [
+    1215,
+    1268,
+    935,
+    975
+   ],
+   [
+    1755,
+    1840,
+    872,
+    935
+   ],
+   [
+    812,
+    918,
+    857,
+    947
+   ],
+   [
+    1011,
+    1123,
+    857,
+    947
+   ]
+  ],
+  "bitts": [
+   [
+    460,
+    850,
+    955
+   ],
+   [
+    520,
+    850,
+    955
+   ],
+   [
+    1297,
+    840,
+    965
+   ]
+  ],
+  "capstan": [
+   1500
+  ],
+  "wheel": [
+   1590
+  ],
+  "chimney": [
+   [
+    628,
+    902
+   ]
+  ],
+  "carronades": [
+   [
+    440,
+    790
+   ],
+   [
+    440,
+    1015
+   ]
+  ],
+  "skids": {
+   "y": [
+    845,
+    900,
+    950,
+    1003,
+    1055,
+    1105
+   ],
+   "x": [
+    800,
+    1005
+   ],
+   "height": 1.6
+  },
+  "boats": [
+   [
+    858,
+    1112,
+    902,
+    2.2,
+    1.0
+   ],
+   [
+    870,
+    1080,
+    839,
+    1.9,
+    0.85
+   ],
+   [
+    870,
+    1080,
+    965,
+    1.9,
+    0.85
+   ]
+  ],
+  "hammocks": {
+   "_comment": "cap rail on top of the bulwark (was a hammock netting)",
+   "from_px": 200,
+   "to_px": 1590,
+   "width": 0.5,
+   "height": 0.14,
+   "sink": 0.05,
+   "overhang": 0.06,
+   "material": "HullBlack"
+  },
+  "hammock_cranes": {
+   "from_px": 210,
+   "to_px": 1580,
+   "step_m": 1.1,
+   "height": 0.95,
+   "rails": [
+    0.45,
+    0.93
+   ]
+  },
+  "casks": [
+   [
+    420,
+    2.4,
+    4
+   ],
+   [
+    420,
+    -3.1,
+    4
+   ],
+   [
+    1050,
+    -3.0,
+    2
+   ]
+  ],
+  "stern_boat": {
+   "y": [
+    870,
+    1060
+   ],
+   "width": 2.0,
+   "depth": 0.8,
+   "aft": 2.7,
+   "dz": 0.1
+  },
+  "companions": [
+   [
+    1368,
+    1455,
+    862,
+    943
+   ]
+  ]
+ },
+ "hull_details": {
+  "_comment": "v3 details: head, catheads/anchors, channels, entry steps, stern galleries, quarterdeck breastwork. Heights in m above keel bottom.",
+  "head": {
+   "platform_z": 12.4,
+   "figure_up": 0.6,
+   "rails_dz": [
+    0.3,
+    0.9,
+    1.5
+   ],
+   "bulkhead_arches": {
+    "bay": 1.3,
+    "inset": 0.3,
+    "above_deck": 0.9
+   }
+  },
+  "cathead": {
+   "aft_px": 30,
+   "below_rail": 0.3,
+   "angle": 35,
+   "length": 2.8
+  },
+  "anchor": {
+   "shank": 4.8,
+   "droop": 38,
+   "stock": 4.2,
+   "arm": 1.9
+  },
+  "entry_steps": {
+   "px": 748,
+   "replaces_row": "Middle"
+  },
+  "stern": {
+   "quarter": {
+    "from_z": 10.0,
+    "to_z": 15.6,
+    "length": 4.4,
+    "out": 1.1,
+    "finial": 1.4,
+    "dome": 1.0,
+    "wrap": 0.35,
+    "tiers": [
+     [
+      10.5,
+      11.95
+     ],
+     [
+      12.05,
+      13.95
+     ],
+     [
+      14.05,
+      15.6
+     ]
+    ],
+    "window_pitch": 1.1
+   },
+   "lanterns_x": [
+    -2.6,
+    0,
+    2.6
+   ],
+   "transom": {
+    "from_z": 9.7,
+    "bulge": 0.75,
+    "crest": 1.2,
+    "walk": 0.35,
+    "tiers": [
+     [
+      10.5,
+      11.95,
+      false
+     ],
+     [
+      11.95,
+      13.95,
+      true
+     ],
+     [
+      13.95,
+      15.95,
+      true
+     ]
+    ],
+    "window_pitch": 1.45
+   }
+  },
+  "ladders_x": [
+   -2.2,
+   2.2
+  ],
+  "extras": {
+   "pin_rails": [
+    "Fore",
+    "Main",
+    "Mizzen"
+   ],
+   "belfry_px": 480,
+   "binnacle_px": 1142,
+   "skylight": [
+    1420,
+    40,
+    1.8
+   ],
+   "coils": [
+    [
+     900,
+     -1.2
+    ],
+    [
+     1060,
+     1.6
+    ],
+    [
+     350,
+     0.9
+    ]
+   ],
+   "fife_rails": {
+    "Fore": [
+     1.8,
+     1.6
+    ],
+    "Main": [
+     2.0,
+     1.8
+    ],
+    "Mizzen": [
+     1.5,
+     1.3
+    ]
+   },
+   "forecastle_ladders": true
+  },
+  "entry_port": {
+   "z": 10.5
+  },
+  "well_ladders_x": [
+   -3.9,
+   3.9
+  ]
+ },
+ "ratlines": {
+  "start": 0.9,
+  "stop": 1.4,
+  "step": 0.55,
+  "r": 0.025
+ },
+ "bulwark_red": true,
+ "profile_top_trim": 0.3,
+ "smooth_angle": 50,
+ "cull_interior": true,
+ "bevel": {
+  "objects": [
+   "DeckFittings",
+   "HullDetails",
+   "Rudder",
+   "Top_",
+   "Cap_",
+   "Crosstrees_"
+  ],
+  "width": 0.04,
+  "segments": 2,
+  "angle": 40
+ },
+ "port_lid_rows": [
+  "Lower",
+  "Middle",
+  "Upper",
+  "Quarter"
+ ]
+}

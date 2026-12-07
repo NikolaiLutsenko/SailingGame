@@ -33,6 +33,11 @@ namespace SailingGame.Ship
         [Range(0f, 1f)] public float waveRollResponse = 0.4f;
         [Tooltip("Centre of mass height relative to the waterline (negative = below)")]
         public float centerOfMassBelowWaterline = 1.8f;
+        [Tooltip("Each point's push acts at the middle of its submerged column measured along the ship's own up, so when she " +
+                 "heels the centre of buoyancy moves toward the low side, as in a real hull. Off = straight up from the keel point: " +
+                 "the keel swings to the high side and takes the push with it, which in a deep hull (keel far below the centre of " +
+                 "mass) eats nearly all the stability and lets her lie down in a hard turn")]
+        public bool buoyancyFollowsHeel = false;
 
         [Header("Debug")]
         public bool drawGizmos = true;
@@ -151,7 +156,7 @@ namespace SailingGame.Ship
                 float buoyancy = WaterDensity * g * pointArea * depth;
                 // Apply at the centre of the submerged water column, not at the keel:
                 // pushing from below the centre of mass would act like an inverted pendulum and capsize the ship.
-                Vector3 applyAt = new Vector3(wp.x, wp.y + depth * 0.5f, wp.z);
+                Vector3 applyAt = buoyancyFollowsHeel ? wp + transform.up * (depth * 0.5f) : new Vector3(wp.x, wp.y + depth * 0.5f, wp.z);
                 float vy = rb.GetPointVelocity(applyAt).y;
                 float drag = -pointDamping * vy;
                 rb.AddForceAtPosition(new Vector3(0f, buoyancy + drag, 0f), applyAt, ForceMode.Force);

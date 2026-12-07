@@ -81,9 +81,21 @@ namespace SailingGame.Combat
         // The last solution of the flights (reused while nothing moves)
         Vector3 zoneOrigin, zoneAcross, zoneDepth, solvedAim, solvedShipPos;
         Vector2 zoneMin, zoneMax;
-        readonly List<Vector3> gunMarks = new List<Vector3>(32);   // per live gun of the aimed side: (across, depth, spread radius)
-        readonly List<List<Vector3>> gunPaths = new List<List<Vector3>>(32);   // per live gun: its flight (pooled)
+        /// <summary>Where a deck's broadside lands: a band from its foremost gun's fall (a) to its aftmost's (b), r = spread.</summary>
+        struct DeckMark { public Vector2 a, b; public float r; }
+        readonly List<DeckMark> gunMarks = new List<DeckMark>(8);   // per gun deck of the aimed side (zone coordinates: across, depth)
+        readonly List<List<Vector3>> gunPaths = new List<List<Vector3>>(8);   // per gun deck: the middle gun's flight (pooled)
         int gunPathCount;
+        readonly List<List<int>> decks = new List<List<int>>(8);   // the aimed side's live guns by deck, bow to stern (pooled)
+        int deckCount;
+        readonly List<float> deckYs = new List<float>(8);
+        readonly int[] deckPick = new int[3];
+        [Tooltip("Guns this close in height (m, ship space) are on the same deck: one arc and one band each")]
+        public float deckGap = 0.9f;
+        [Tooltip("Flights worked out again at most this often while the aim or the ship moves, per second")]
+        public float solveRateMoving = 20f;
+        [Tooltip("...and at least this often when nothing moves (the ship rides the waves), per second")]
+        public float solveRateIdle = 5f;
         float[] fanRange = new float[0];   // per kind of shot: its reach from this ship (refreshed now and then)
         float fanRangeTime = float.NegativeInfinity, fanShow;
         bool zoneFlat;
@@ -238,7 +250,7 @@ namespace SailingGame.Combat
 
             sideGuns.Clear();
             for (int i = 0; i < cannons.cannons.Length; i++)
-                if (cannons.cannons[i].side == side && cannons.cannons[i].pivot != null && !cannons.IsDestroyed(i)) sideGuns.Add(i);
+                if (cannons.cannons[i].side == side && cannons.cannons[i].pivot != null && cannons.CanFire(i)) sideGuns.Add(i);
             if (sideGuns.Count == 0) return;   // every gun on that side is wrecked
             Vector3 fwd = transform.forward;
             sideGuns.Sort((a, b) => Vector3.Dot(cannons.cannons[b].pivot.position, fwd).CompareTo(Vector3.Dot(cannons.cannons[a].pivot.position, fwd)));
@@ -254,13 +266,13 @@ namespace SailingGame.Combat
             Color baseColor = outOfRange ? outOfRangeColor : reload > 0f ? reloadingColor : readyColor;
 
             // The flights are worked out again only when something moved enough to show (it is the costly part):
-            // at most ~30 times a second, and at least 10 (the ship rides the waves)
+            // at most solveRateMoving times a second, and at least solveRateIdle (the ship rides the waves)
             float now = Time.time;
             float yaw = transform.eulerAngles.y;
             bool changed = side != solvedSide || ammo != aimAmmo || onShip != solvedOnShip || sideGuns.Count != solvedGuns;
             bool moved = (aimPoint - solvedAim).sqrMagnitude > 0.09f || (transform.position - solvedShipPos).sqrMagnitude > 0.09f ||
                          Mathf.Abs(Mathf.DeltaAngle(yaw, solvedShipYaw)) > 0.2f;
-            if (changed || (moved && now - solvedTime > 1f / 30f) || now - solvedTime > 0.1f)
+            if (changed || (moved && now - solvedTime > 1f / Mathf.Max(solveRateMoving, 1f)) || now - solvedTime > 1f / Mathf.Max(solveRateIdle, 0.5f))
             {
                 if (changed) System.Array.Fill(elevationHint, float.NaN);
                 solvedSide = side; solvedOnShip = onShip; solvedGuns = sideGuns.Count;
@@ -273,7 +285,7 @@ namespace SailingGame.Combat
             zoneFlat = !onShip;
             zoneY = sea + heightAboveWater;
             DrawMarks(baseColor, fade);
-            if (fireWithLeftMouse && mouse.leftButton.wasPressedThisFrame)
+            if (fireWithLeftMouse && mouse.leftButton.wasPressedThisFrame && !SailingGame.UI.CrewOrdersHud.Blocks(mouse.position.ReadValue()))
             {
                 if (helm != null) helm.Fire(side);
                 else cannons.Fire(side);
@@ -316,6 +328,28 @@ namespace SailingGame.Combat
             distance = tc >= tIn && tc <= tOut ? tc : 0.5f * (tIn + tOut);
             point = t.TransformPoint(o + d * distance);
             return true;
+        }
+
+        /// <summary>The aimed side's live guns (sideGuns, bow to stern) split into decks by their height in the ship.</summary>
+        void GroupDecks()
+        {
+            deckYs.Clear();   // per deck: the height of its first gun
+            deckCount = 0;
+            foreach (int gi in sideGuns)
+            {
+                float y = transform.InverseTransformPoint(cannons.cannons[gi].pivot.position).y;
+                int d = -1;
+                for (int j = 0; j < deckCount; j++)
+                    if (Mathf.Abs(deckYs[j] - y) < deckGap) { d = j; break; }
+                if (d < 0)
+                {
+                    if (decks.Count <= deckCount) decks.Add(new List<int>(32));
+                    decks[deckCount].Clear();
+                    deckYs.Add(y);
+                    d = deckCount++;
+                }
+                decks[d].Add(gi);
+            }
         }
 
         /// <summary>Works out the flights: the middle gun's (range, time, arc) and where every gun's ball lands (the zone).</summary>
@@ -361,20 +395,37 @@ namespace SailingGame.Combat
             float spread = range * Mathf.Tan((ammo.dispersion.x + ammo.pelletSpread) * Mathf.Deg2Rad);
             gunMarks.Clear();
             gunPathCount = 0;
-            foreach (int gi in sideGuns)
+            GroupDecks();
+            for (int d = 0; d < deckCount; d++)
             {
-                var c = cannons.cannons[gi];
-                cannons.LayFor(c, ammo, aimPoint, out float e, out float y, elevationHint[gi]);
-                elevationHint[gi] = e;
-                float stop = onShip ? Vector3.Dot(aimPoint - c.MuzzlePosition, cannons.FireLine(c, y)) : float.PositiveInfinity;
-                if (gunPaths.Count <= gunPathCount) gunPaths.Add(new List<Vector3>(64));
-                var flight = gunPaths[gunPathCount++];
-                flight.Clear();
-                cannons.Predict(c, ammo, e, 0f, y, out Vector3 h, out _, flight, 0.05f, stop);
-                float dv = Vector3.Dot(h - o, v), du = Vector3.Dot(h - o, u);
-                gunMarks.Add(new Vector3(dv, du, spread));
-                vMin = Mathf.Min(vMin, dv); vMax = Mathf.Max(vMax, dv);
-                uMin = Mathf.Min(uMin, du); uMax = Mathf.Max(uMax, du);
+                // Per deck: the foremost and the aftmost gun mark the ends of where its balls fall, the middle one draws the arc
+                var deck = decks[d];
+                int first = deck[0], last = deck[deck.Count - 1], mid = deck[deck.Count / 2];
+                Vector2 a = Vector2.zero, b = Vector2.zero;
+                deckPick[0] = first; deckPick[1] = mid; deckPick[2] = last;
+                for (int pi = 0; pi < 3; pi++)
+                {
+                    int gi = deckPick[pi];
+                    if (pi > 0 && (gi == first || (pi == 2 && gi == mid))) continue;   // short decks: each gun once
+                    var c = cannons.cannons[gi];
+                    cannons.LayFor(c, ammo, aimPoint, out float e, out float y, elevationHint[gi]);
+                    elevationHint[gi] = e;
+                    float stop = onShip ? Vector3.Dot(aimPoint - c.MuzzlePosition, cannons.FireLine(c, y)) : float.PositiveInfinity;
+                    List<Vector3> flight = null;
+                    if (gi == mid)
+                    {
+                        if (gunPaths.Count <= gunPathCount) gunPaths.Add(new List<Vector3>(64));
+                        flight = gunPaths[gunPathCount++];
+                        flight.Clear();
+                    }
+                    cannons.Predict(c, ammo, e, 0f, y, out Vector3 h, out _, flight, 0.05f, stop);
+                    var m = new Vector2(Vector3.Dot(h - o, v), Vector3.Dot(h - o, u));
+                    if (gi == first) a = m;
+                    if (gi == last) b = m;
+                    vMin = Mathf.Min(vMin, m.x); vMax = Mathf.Max(vMax, m.x);
+                    uMin = Mathf.Min(uMin, m.y); uMax = Mathf.Max(uMax, m.y);
+                }
+                gunMarks.Add(new DeckMark { a = a, b = b, r = spread });
             }
             vMin -= lateral; vMax += lateral; uMin -= near; uMax += far;
             zoneOrigin = o; zoneAcross = v; zoneDepth = u;
@@ -393,7 +444,7 @@ namespace SailingGame.Combat
             return p;
         }
 
-        /// <summary>A small ring where each live gun's ball will land (or meet the ship), as wide as its spread.</summary>
+        /// <summary>Per gun deck, a band from where its first to its last gun's ball lands (or meets the ship), as wide as the spread.</summary>
         void DrawMarks(Color baseColor, float fade)
         {
             const int Steps = 20;
@@ -401,24 +452,34 @@ namespace SailingGame.Combat
             float vMin = float.MaxValue, vMax = float.MinValue, uMin = float.MaxValue, uMax = float.MinValue;
             foreach (var g in gunMarks)
             {
-                Vector3 c = At(g.x, g.y);
-                float r = Mathf.Max(g.z, markMinPixels * pixelSize * Vector3.Distance(camPos, c));
+                // A band (stadium) from the deck's first fall to its last, as wide as the spread
+                Vector2 mid2 = 0.5f * (g.a + g.b);
+                Vector3 c = At(mid2.x, mid2.y);
+                float r = Mathf.Max(g.r, markMinPixels * pixelSize * Vector3.Distance(camPos, c));
+                Vector2 axis = g.b - g.a;
+                Vector2 dir = axis.sqrMagnitude > 1e-6f ? axis.normalized : Vector2.right;
+                Vector2 nrm = new Vector2(-dir.y, dir.x);
                 line.Clear();
-                for (int j = 0; j < Steps; j++)
+                for (int end = 0; end < 2; end++)
                 {
-                    float a = j / (float)Steps * Mathf.PI * 2f;
-                    line.Add(At(g.x + Mathf.Cos(a) * r, g.y + Mathf.Sin(a) * r));
+                    Vector2 cen = end == 0 ? g.b : g.a;
+                    Vector2 fwd2 = end == 0 ? dir : -dir, side2 = end == 0 ? nrm : -nrm;
+                    for (int j = 0; j <= Steps / 2; j++)
+                    {
+                        float ang = Mathf.PI * j / (Steps / 2);
+                        Vector2 q = cen + (side2 * Mathf.Cos(ang) + fwd2 * Mathf.Sin(ang)) * r;
+                        line.Add(At(q.x, q.y));
+                    }
                 }
-                // Faint fill and a crisp ring
                 int centre = verts.Count;
                 verts.Add(c);
                 colors.Add(WithAlpha(baseColor, fillAlpha * fade * 1.5f));
-                int ring = verts.Count;
+                int ring = verts.Count, nr = line.Count;
                 foreach (var p in line) { verts.Add(p); colors.Add(WithAlpha(baseColor, fillAlpha * fade * 0.5f)); }
-                for (int k = 0; k < Steps; k++) { tris.Add(centre); tris.Add(ring + k); tris.Add(ring + (k + 1) % Steps); }
+                for (int k = 0; k < nr; k++) { tris.Add(centre); tris.Add(ring + k); tris.Add(ring + (k + 1) % nr); }
                 AddRibbon(line, true, outlinePixels * 1.3f, WithAlpha(baseColor, outlineAlpha * 1.4f * fade));
-                vMin = Mathf.Min(vMin, g.x - r); vMax = Mathf.Max(vMax, g.x + r);
-                uMin = Mathf.Min(uMin, g.y - r); uMax = Mathf.Max(uMax, g.y + r);
+                vMin = Mathf.Min(vMin, Mathf.Min(g.a.x, g.b.x) - r); vMax = Mathf.Max(vMax, Mathf.Max(g.a.x, g.b.x) + r);
+                uMin = Mathf.Min(uMin, Mathf.Min(g.a.y, g.b.y) - r); uMax = Mathf.Max(uMax, Mathf.Max(g.a.y, g.b.y) + r);
             }
             if (gunMarks.Count == 0) return;
             labelLeft = At(vMin, uMax);
@@ -442,7 +503,7 @@ namespace SailingGame.Combat
                 fanRangeTime = Time.time;
                 Cannon any = null;
                 for (int i = 0; i < cannons.cannons.Length && any == null; i++)
-                    if (cannons.cannons[i].pivot != null && !cannons.IsDestroyed(i)) any = cannons.cannons[i];
+                    if (cannons.cannons[i].pivot != null && cannons.CanFire(i)) any = cannons.cannons[i];
                 if (any != null)
                     for (int k = 0; k < kinds; k++)
                     {
@@ -460,7 +521,7 @@ namespace SailingGame.Combat
                 for (int i = 0; i < cannons.cannons.Length; i++)
                 {
                     var c = cannons.cannons[i];
-                    if ((int)c.side != side || c.pivot == null || cannons.IsDestroyed(i)) continue;
+                    if ((int)c.side != side || c.pivot == null || !cannons.CanFire(i)) continue;
                     float f = Vector3.Dot(c.pivot.position, fwd);
                     if (f > fMax) { fMax = f; fore = c; }
                     if (f < fMin) { fMin = f; aft = c; }
@@ -520,7 +581,7 @@ namespace SailingGame.Combat
             }
         }
 
-        /// <summary>A faint line along every live gun's flight (the side's colour), fading in from the muzzle.</summary>
+        /// <summary>A faint line along each gun deck's flight (its middle gun; the side's colour), fading in from the muzzle.</summary>
         void AddGunArcs()
         {
             float reload = cannons.ReloadRemaining(AimedSide);
