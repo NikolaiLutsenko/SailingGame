@@ -93,3 +93,6 @@ desktop.ini
 
 # Python bytecode
 __pycache__/
+
+# ===== Temp working docs (kept between sessions, not versioned) =====
+.temp_*

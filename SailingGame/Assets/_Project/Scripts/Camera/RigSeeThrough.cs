@@ -8,7 +8,7 @@ namespace SailingGame.CameraControl
     /// Your own sails don't hide the enemy: where they stand between the camera and an enemy ship (with
     /// <see cref="includeSpars"/> also the masts, yards, furled canvas and ropes) they thin out (a fine dither, see RigFade.hlsl) over a soft box round her, and fill in again when she is
     /// clear. Up to four enemies at once — the locked one first, then the nearest. Shadows stay whole.
-    /// On the gameplay camera; <see cref="OrbitCamera"/> adds it if it is missing.
+    /// On the gameplay camera; <see cref="ShipCamera"/> adds it if it is missing.
     /// </summary>
     [DefaultExecutionOrder(1000)]   // after the camera has moved this frame
     public class RigSeeThrough : MonoBehaviour
@@ -47,7 +47,7 @@ namespace SailingGame.CameraControl
         }
 
         Camera cam;
-        OrbitCamera orbit;
+        ShipCamera orbit;
         GameObject rigShip;
         readonly List<Renderer> rigRenderers = new List<Renderer>();
         int sailCount = -1;
@@ -61,7 +61,7 @@ namespace SailingGame.CameraControl
         void OnEnable()
         {
             cam = GetComponent<Camera>();
-            orbit = GetComponent<OrbitCamera>();
+            orbit = GetComponent<ShipCamera>();
         }
 
         void OnDisable()
@@ -87,7 +87,7 @@ namespace SailingGame.CameraControl
                 if ((s.transform.position - camPos).sqrMagnitude > maxDistance * maxDistance) continue;
                 candidates.Add(s);
             }
-            Transform locked = orbit != null ? orbit.Locked : null;
+            Transform locked = orbit != null ? orbit.PickedEnemy : null;
             sortLocked = locked;
             sortFrom = camPos;
             candidates.Sort(byPriority ??= ByPriority);

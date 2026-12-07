@@ -531,7 +531,7 @@ namespace SailingGame.Audio
                 lastCamera = cam;
             }
             Vector3 focus = cam.transform.position;
-            var orbit = cam.GetComponent<OrbitCamera>();
+            var orbit = cam.GetComponent<ShipCamera>();
             if (orbit != null && orbit.target != null) focus = orbit.target.position;
             listener.SetPositionAndRotation(Vector3.Lerp(cam.transform.position, focus, listenerTowardTarget), cam.transform.rotation);
         }

@@ -85,8 +85,9 @@ namespace SailingGame.Ship
             ShipFire fire = GetComponent<ShipFire>();
             if (keyboard.shiftKey.isPressed)
             {
-                var cam = Camera.main != null ? Camera.main.GetComponent<SailingGame.CameraControl.OrbitCamera>() : null;
-                fire = cam != null && cam.Locked != null ? cam.Locked.GetComponentInParent<ShipFire>() : null;
+                var selector = GetComponent<TargetSelector>();
+                var target = selector != null ? selector.Current : null;
+                fire = target != null ? target.GetComponentInParent<ShipFire>() : null;
             }
             if (fire != null) fire.IgniteRandomOnDeck();
         }

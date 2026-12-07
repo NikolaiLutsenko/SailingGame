@@ -929,12 +929,13 @@ namespace SailingGame.Ship
             StatusBottom = float.NaN;
             var cam = Camera.main;
             if (cam == null) return;
-            // The ship the camera follows: when the camera is locked on an enemy (or she is off the screen) her panel
+            // The ship the camera follows: when an enemy is picked (or she is off the screen) her panel
             // sits in the lower-left corner, full size, so her state is always in sight
-            orbit ??= cam.GetComponent<SailingGame.CameraControl.OrbitCamera>();
-            bool own = orbit != null && orbit.target == transform;
+            shipCamera ??= cam.GetComponent<SailingGame.CameraControl.ShipCamera>();
+            bool own = shipCamera != null && shipCamera.Target == transform;
+            if (own && selector == null) selector = GetComponent<TargetSelector>();
             bool onScreen = ShipBottomOnScreen(cam, out float cx, out float shipBottom);
-            bool docked = own && (orbit.Locked != null || !onScreen || shipBottom > Screen.height - 40f ||
+            bool docked = own && ((selector != null && selector.Current != null) || !onScreen || shipBottom > Screen.height - 40f ||
                                   cx < 0f || cx > Screen.width);
             if (!onScreen && !docked) return;
             if (white == null) white = Texture2D.whiteTexture;
@@ -1040,7 +1041,8 @@ namespace SailingGame.Ship
 
         string crewText;
         int crewShown = -1;
-        SailingGame.CameraControl.OrbitCamera orbit;
+        SailingGame.CameraControl.ShipCamera shipCamera;
+        TargetSelector selector;
 
         static void Shadowed(Rect r, string text, GUIStyle s, Color color)
         {
