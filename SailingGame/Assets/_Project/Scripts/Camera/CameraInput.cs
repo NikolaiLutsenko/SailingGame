@@ -38,7 +38,7 @@ namespace SailingGame.CameraControl
         [Tooltip("A right press shorter than this is a click, s")]
         public float clickTime = 0.25f;
         [Tooltip("A right press this long is a hold (take / switch / drop the target), s")]
-        public float holdTime = 1f;
+        public float holdTime = 1.5f;
 
         float rmbDownTime = -1f;
         bool holdFired, looking;

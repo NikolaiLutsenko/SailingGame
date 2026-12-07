@@ -1,6 +1,7 @@
 using SailingGame.Combat;
 using SailingGame.Core;
 using SailingGame.Ocean;
+using SailingGame.UI;
 using UnityEngine;
 
 namespace SailingGame.CameraControl
@@ -13,6 +14,8 @@ namespace SailingGame.CameraControl
     /// Free: orbits your ship — wheel button + mouse: round / up-down (the cursor hides and comes back where it was);
     ///   wheel: distance; Shift + wheel: where the ship sits across the screen. Keeps its angle relative to the
     ///   ship's heading, following her turns a little late.
+    /// Focus (right button held 1.5 s on an enemy — again to switch or drop): behind and above your ship, looking
+    ///   straight at the enemy; the same controls, the wheel-button look swings back onto her when let go.
     /// Shakes a little with your own broadsides and harder when your ship is hit; never goes under the waves.
     /// </summary>
     [RequireComponent(typeof(Camera))]
@@ -23,6 +26,9 @@ namespace SailingGame.CameraControl
 
         [SerializeField] CameraInput input = new CameraInput();
         [SerializeField] FreeMode free = new FreeMode();
+        [SerializeField] FocusMode focus = new FocusMode();
+        [Tooltip("Seconds the camera glides between the free view and focus")]
+        [SerializeField] float blendTime = 0.8f;
         [SerializeField] CameraShake shake = new CameraShake();
 
         [Header("Water")]
@@ -39,6 +45,10 @@ namespace SailingGame.CameraControl
         Camera cam;
         Transform boundShip;
         ShipCannons cannons;
+        TargetSelector selector;
+        CameraPose lastPose, blendFrom;
+        Vector3 blendFromOffset;
+        float blendT = 1f;
 
         void OnEnable()
         {
@@ -68,8 +78,12 @@ namespace SailingGame.CameraControl
                 if (cannons != null) cannons.Fired += OnFired;
             }
             if (target == null) return;
-            // The picked enemy lives on the ship (aiming and the HUD read it too); scenes built before it get one here
-            if (!target.TryGetComponent(out TargetSelector _)) target.gameObject.AddComponent<TargetSelector>();
+            // The picked enemy and its HUD live on the ship (aiming reads the pick too); scenes built before them
+            // get them here
+            if (!target.TryGetComponent(out selector)) selector = target.gameObject.AddComponent<TargetSelector>();
+            if (!target.TryGetComponent(out TargetingHud _)) target.gameObject.AddComponent<TargetingHud>();
+            Mode = CameraMode.Free;
+            blendT = 1f;
             free.Reset(ctx);
         }
 
@@ -88,11 +102,46 @@ namespace SailingGame.CameraControl
             float dt = Time.unscaledDeltaTime;
 
             CameraInputFrame frame = input.Read();
-            CameraPose pose = free.Tick(ctx, frame, dt);
+            UpdateTarget(frame);
+            CameraMode want = ctx.Target != null ? CameraMode.Focus : CameraMode.Free;
+            if (want != Mode) SwitchTo(want);
 
+            CameraPose pose = Mode == CameraMode.Focus ? focus.Tick(ctx, frame, dt) : free.Tick(ctx, frame, dt);
+            pose = Blend(pose, dt);
             KeepAboveWater(ref pose);
+            lastPose = pose;
             transform.SetPositionAndRotation(pose.position, pose.rotation * shake.Tick(dt, 1f));
             cam.fieldOfView = pose.fov;
+        }
+
+        /// <summary>Right button held: the selector previews what the hold will do, and acts when it completes.</summary>
+        void UpdateTarget(in CameraInputFrame frame)
+        {
+            if (frame.holdDone) selector.Commit(frame.cursor, cam);
+            else if (frame.holdProgress >= 0f) selector.Hold(frame.holdProgress, frame.cursor, cam);
+            else selector.CancelHold();
+            ctx.Target = selector.Current;
+        }
+
+        void SwitchTo(CameraMode mode)
+        {
+            Debug.Log($"[Camera] mode {Mode} → {mode}", this);
+            // Glide from where the camera is now, kept relative to your ship so the glide doesn't lag behind her
+            blendFrom = lastPose;
+            blendFromOffset = lastPose.position - target.position;
+            blendT = 0f;
+            if (mode == CameraMode.Focus) focus.Enter(ctx);
+            else free.Resume(ctx);
+            Mode = mode;
+        }
+
+        CameraPose Blend(CameraPose pose, float dt)
+        {
+            if (blendT >= 1f) return pose;
+            blendT = Mathf.Min(1f, blendT + dt / Mathf.Max(blendTime, 0.01f));
+            CameraPose from = blendFrom;
+            from.position = target.position + blendFromOffset;
+            return CameraPose.Lerp(from, pose, Mathf.SmoothStep(0f, 1f, blendT));
         }
 
         void KeepAboveWater(ref CameraPose pose)
@@ -109,6 +158,7 @@ namespace SailingGame.CameraControl
             Bind();
             if (target == null) return;
             CameraPose pose = free.Tick(ctx, new CameraInputFrame { holdProgress = -1f }, 0f);
+            lastPose = pose;
             transform.SetPositionAndRotation(pose.position, pose.rotation);
         }
     }

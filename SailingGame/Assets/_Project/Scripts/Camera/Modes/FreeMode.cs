@@ -31,13 +31,15 @@ namespace SailingGame.CameraControl
         public float lookSensitivity = 0.15f;
         [Tooltip("Each wheel notch changes the distance by this factor (e^x)")]
         public float zoomStep = 0.12f;
-        [Tooltip("Each Shift + wheel notch moves the ship this much across the screen (0..1 of its width)")]
+        [Tooltip("Each Shift + wheel notch moves the ship this much across the screen (0..1 of its width); the " +
+                 "shift is shared with focus")]
         public float shiftStep = 0.08f;
         [Tooltip("Seconds the side shift takes to glide after the wheel (smooth across notches)")]
         public float shiftSmoothTime = 0.4f;
 
         [Header("Framing")]
-        [Tooltip("Where your ship sits on the screen at start (0..1 from the bottom-left)")]
+        [Tooltip("Where your ship sits on the screen at start (0..1 from the bottom-left); x also sets the shared " +
+                 "side shift")]
         public Vector2 screenShip = new Vector2(0.62f, 0.45f);
         [Tooltip("Shift + wheel keeps the ship this close to the centre: 0.33 = within a third of the width either way")]
         [Range(0f, 0.45f)] public float maxShift = 0.33f;
@@ -48,7 +50,7 @@ namespace SailingGame.CameraControl
         [Tooltip("Higher = the camera follows your input more snappily")]
         public float smoothing = 10f;
 
-        float relYaw, pitch, distance, screenX;
+        float relYaw, pitch, distance;
         float heading, headingVel, curYaw, curPitch, curDistance, curScreenX, screenXVel;
 
         /// <summary>Puts the camera at its start place right away.</summary>
@@ -57,15 +59,29 @@ namespace SailingGame.CameraControl
             relYaw = startYaw;
             pitch = startPitch;
             distance = startDistance;
-            screenX = screenShip.x;
+            ctx.Shift = maxShift > 0f ? Mathf.Clamp((screenShip.x - 0.5f) / maxShift, -1f, 1f) : 0f;
             heading = ctx.Heading;
             headingVel = 0f;
             curYaw = heading + relYaw;
             curPitch = pitch;
             curDistance = distance;
-            curScreenX = screenX;
+            curScreenX = ScreenX(ctx);
             screenXVel = 0f;
         }
+
+        /// <summary>Back from another mode: the player's angle and distance stay (the shift is shared); only the following restarts.</summary>
+        public void Resume(CameraContext ctx)
+        {
+            heading = ctx.Heading;
+            headingVel = 0f;
+            curYaw = heading + relYaw;
+            curPitch = pitch;
+            curDistance = distance;
+            curScreenX = ScreenX(ctx);
+            screenXVel = 0f;
+        }
+
+        float ScreenX(CameraContext ctx) => 0.5f + ctx.Shift * maxShift;
 
         public CameraPose Tick(CameraContext ctx, in CameraInputFrame input, float dt)
         {
@@ -75,10 +91,10 @@ namespace SailingGame.CameraControl
                 pitch -= input.lookDelta.y * lookSensitivity;
             }
             if (input.zoom != 0f) distance *= Mathf.Exp(-input.zoom * zoomStep);
-            if (input.shift != 0f) screenX += input.shift * shiftStep;
+            if (input.shift != 0f && maxShift > 0f)
+                ctx.Shift = Mathf.Clamp(ctx.Shift + input.shift * shiftStep / maxShift, -1f, 1f);
             pitch = Mathf.Clamp(pitch, minPitch, maxPitch);
             distance = Mathf.Clamp(distance, minDistance, maxDistance);
-            screenX = Mathf.Clamp(screenX, 0.5f - maxShift, 0.5f + maxShift);
 
             heading = Mathf.SmoothDampAngle(heading, ctx.Heading, ref headingVel, headingLag, Mathf.Infinity, dt);
             float k = OrbitMath.Smooth(smoothing, dt);
@@ -86,7 +102,7 @@ namespace SailingGame.CameraControl
             curPitch = Mathf.Lerp(curPitch, pitch, k);
             curDistance = Mathf.Lerp(curDistance, distance, k);
             // Glides with its own speed carried over between notches (an exponential step jerked on every notch)
-            curScreenX = Mathf.SmoothDamp(curScreenX, screenX, ref screenXVel, shiftSmoothTime, Mathf.Infinity, dt);
+            curScreenX = Mathf.SmoothDamp(curScreenX, ScreenX(ctx), ref screenXVel, shiftSmoothTime, Mathf.Infinity, dt);
 
             return OrbitMath.Around(ctx.Ship.position + pivotOffset, curYaw, curPitch, curDistance,
                                     new Vector2(curScreenX, screenShip.y), ctx.BaseFov, ctx.Aspect);

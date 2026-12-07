@@ -9,6 +9,13 @@ namespace SailingGame.CameraControl
         public Camera Cam { get; private set; }
         public Transform Ship { get; private set; }
         public ShipHull Hull { get; private set; }
+        /// <summary>The picked enemy (null = none).</summary>
+        public ShipTeam Target { get; set; }
+        /// <summary>
+        /// Side shift the player set with Shift + wheel, shared by the modes so the camera doesn't jump across the
+        /// battle when they switch: -1..1, + = your ship right of the centre. Each mode maps it to its own reach.
+        /// </summary>
+        public float Shift { get; set; }
         /// <summary>The camera's own field of view (set on the Camera component), degrees.</summary>
         public float BaseFov { get; private set; } = 40f;
 
