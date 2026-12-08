@@ -28,6 +28,7 @@ Material:
     - _Breakup: 0
     - _EdgeSharpness: 1
     - _ForwardScatter: 2
+    - _GlowCap: 3
     - _NearFade: 2.5
     - _Softness: 0.15
     m_Colors:
