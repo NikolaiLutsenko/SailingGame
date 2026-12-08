@@ -48,9 +48,9 @@ namespace SailingGame.Weather
         /// <summary>
         /// The same choice with every rule kept: a missing layer gets a default; a state the biome does not allow becomes
         /// the nearest allowed one (Beaufort); a cloudiness the state does not allow — the nearest allowed level.
-        /// Every fix is logged.
+        /// Every fix is logged (unless <paramref name="log"/> is false: the overlay asks every frame to warn before Apply).
         /// </summary>
-        public static WeatherSelection Validate(WeatherDatabase db, WeatherSelection sel)
+        public static WeatherSelection Validate(WeatherDatabase db, WeatherSelection sel, bool log = true)
         {
             var asked = sel;
             if (sel.biome == null) sel.biome = db.battleBiome != null ? db.battleBiome : First(db.biomes);
@@ -59,7 +59,7 @@ namespace SailingGame.Weather
                 sel.state = Nearest(sel.biome.allowedStates, s => s.beaufort, sel.state != null ? sel.state.beaufort : 4);
             if (sel.state != null && !sel.state.Allows(sel.cloudiness))
                 sel.cloudiness = Nearest(sel.state.allowedCloudiness, c => c.level, sel.cloudiness != null ? sel.cloudiness.level : 0);
-            if (!asked.Equals(sel) && asked.biome != null && asked.state != null && asked.cloudiness != null && asked.time != null)
+            if (log && !asked.Equals(sel) && asked.biome != null && asked.state != null && asked.cloudiness != null && asked.time != null)
                 Debug.LogWarning($"[Weather] not allowed: {asked} → {sel}");
             return sel;
         }

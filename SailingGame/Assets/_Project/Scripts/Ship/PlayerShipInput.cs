@@ -50,7 +50,7 @@ namespace SailingGame.Ship
         void Update()
         {
             var keyboard = Keyboard.current;
-            if (keyboard == null) return;
+            if (keyboard == null || SailingGame.UI.WeatherOverlay.Typing) return;   // digits typed into the seed are not ammo keys
             UpdateHelm(keyboard);
             helm.HelmOrder = Mathf.Abs(steerInput) <= helmDeadZone ? 0f : steerInput;
             UpdateSails(keyboard);

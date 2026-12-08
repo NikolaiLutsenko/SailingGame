@@ -151,6 +151,7 @@ namespace SailingGame.AI
             public float windSpeed, windFrom, duration;
             public int seed;                                        // weather (from 2026-12-08; empty in older battles):
             public string biome, timeOfDay, weather, cloudiness;    // the battle's seed and the asset names it chose
+            public bool weatherEdited;  // the weather was changed by hand in the battle (overlay F11): not learnt from
             public int converter;   // made from a full record by this version of the converter (0: written by the game)
             public List<VolleyRow> volleys = new List<VolleyRow>();
             public List<MoveRow> moves = new List<MoveRow>();
@@ -306,13 +307,13 @@ namespace SailingGame.AI
             }
         }
 
-        /// <summary>Folds battle summaries into a matrix (older mechanics count a quarter).</summary>
+        /// <summary>Folds battle summaries into a matrix (older mechanics count a quarter; weather changed by hand — not at all).</summary>
         public static Data Aggregate(IEnumerable<BattleSummary> battles)
         {
             var d = new Data { version = MechanicsVersion };
             foreach (var b in battles)
             {
-                if (b == null || b.volleys == null) continue;
+                if (b == null || b.volleys == null || b.weatherEdited) continue;
                 float w = b.version == MechanicsVersion ? 1f : 0.25f;
                 d.battles++;
                 if (b.positions != null)

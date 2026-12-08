@@ -251,7 +251,7 @@ namespace SailingGame.AI
                 _ => "2 on 2",
             };
             GUI.Label(new Rect(Screen.width - 620f, 40f, 600f, 22f), $"{mode} · AI {diff}", smallStyle);
-            GUI.Label(new Rect(Screen.width - 620f, 62f, 600f, 22f), "F5 target · F6 1v1 · F7 1v2 · F8 2v2 · F9 difficulty · F10 stats", smallStyle);
+            GUI.Label(new Rect(Screen.width - 620f, 62f, 600f, 22f), "F5 target · F6 1v1 · F7 1v2 · F8 2v2 · F9 difficulty · F10 stats · F11 weather", smallStyle);
 
             int outcome = Outcome;
             if (outcome == 0) return;

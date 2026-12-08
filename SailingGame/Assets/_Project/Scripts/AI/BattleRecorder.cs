@@ -240,16 +240,7 @@ namespace SailingGame.AI
                     windSpeed = w0 != null ? w0.baseSpeed : 0f, outcome = "unfinished",
                     windFrom = w0 != null ? WindFrom(w0) : 0f,
                 };
-                var weather = SailingGame.Weather.WeatherSystem.Instance;
-                if (weather != null && weather.Selection.state != null)
-                {
-                    var sel = weather.Selection;
-                    summary.seed = weather.Seed;
-                    summary.biome = sel.biome != null ? sel.biome.name : null;
-                    summary.timeOfDay = sel.time != null ? sel.time.name : null;
-                    summary.weather = sel.state.name;
-                    summary.cloudiness = sel.cloudiness != null ? sel.cloudiness.name : null;
-                }
+                TakeWeather(summary);
                 file = new StreamWriter(path, false, new UTF8Encoding(false));
                 Debug.Log($"[Record] battle recorded to {path}");
             }
@@ -263,12 +254,46 @@ namespace SailingGame.AI
             Begin("begin");
             Str("mode", mode.ToString()); Str("difficulty", difficulty);
             if (wind != null) { Num("windFrom", Mathf.Repeat(wind.baseDirection + 180f, 360f)); Num("windSpeed", wind.baseSpeed); }
-            if (!string.IsNullOrEmpty(summary.weather))
-            {
-                Int("seed", summary.seed); Str("biome", summary.biome ?? ""); Str("timeOfDay", summary.timeOfDay ?? "");
-                Str("weather", summary.weather); Str("cloudiness", summary.cloudiness ?? "");
-            }
+            WeatherFields(summary);
             End();
+        }
+
+        /// <summary>
+        /// The weather was changed by hand in the battle (the debug overlay, F11): a "weather" event with the new weather,
+        /// and the summary is marked — such a battle stays out of the AI's knowledge (M12). The summary keeps the weather
+        /// the battle began with.
+        /// </summary>
+        public void WeatherEdited()
+        {
+            if (file == null || summary == null) return;
+            summary.weatherEdited = true;
+            var now = new BotKnowledge.BattleSummary();
+            TakeWeather(now);
+            var wind = WindSystem.Instance;
+            Begin("weather");
+            if (wind != null) { Num("windFrom", Mathf.Repeat(wind.baseDirection + 180f, 360f)); Num("windSpeed", wind.baseSpeed); }
+            WeatherFields(now);
+            End();
+        }
+
+        /// <summary>The weather now (seed and the asset names) into a summary.</summary>
+        static void TakeWeather(BotKnowledge.BattleSummary into)
+        {
+            var weather = SailingGame.Weather.WeatherSystem.Instance;
+            if (weather == null || weather.Selection.state == null) return;
+            var sel = weather.Selection;
+            into.seed = weather.Seed;
+            into.biome = sel.biome != null ? sel.biome.name : null;
+            into.timeOfDay = sel.time != null ? sel.time.name : null;
+            into.weather = sel.state.name;
+            into.cloudiness = sel.cloudiness != null ? sel.cloudiness.name : null;
+        }
+
+        void WeatherFields(BotKnowledge.BattleSummary from)
+        {
+            if (string.IsNullOrEmpty(from.weather)) return;
+            Int("seed", from.seed); Str("biome", from.biome ?? ""); Str("timeOfDay", from.timeOfDay ?? "");
+            Str("weather", from.weather); Str("cloudiness", from.cloudiness ?? "");
         }
 
         void Close(string why)

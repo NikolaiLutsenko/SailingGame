@@ -143,6 +143,9 @@ namespace SailingGame.EditorTools
                             b.weather = Str(line, "weather");
                             b.cloudiness = Str(line, "cloudiness");
                             break;
+                        case "weather":   // changed by hand in the battle (overlay F11)
+                            b.weatherEdited = true;
+                            break;
                         case "fire":
                         {
                             int id = (int)Num(line, "volley", 0f);
