@@ -20,4 +20,12 @@ half3 WeatherFogColor(float3 viewDirWS)
     return sky * lerp(_WeatherFog.y, _WeatherFog.z, toSun * toSun);
 }
 
+// The sun's light on white particles (smoke, spray), its colour greyed toward its brightness: saturation 1 = as is.
+// The low sun's full orange on them, next to the blue sky light, read as pink
+half3 SunOnParticles(half3 sunColor, half saturation)
+{
+    half lum = dot(sunColor, half3(0.2126, 0.7152, 0.0722));
+    return lerp(lum.xxx, sunColor, saturation);
+}
+
 #endif

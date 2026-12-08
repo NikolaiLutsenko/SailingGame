@@ -7,19 +7,22 @@ Shader "SailingGame/GunSmoke"
     //   _MapB: R = lit from left,  G = bottom, B = front (camera side)
     // Particles may be rotated (the maps' frame is taken from the sprite via screen derivatives); half are mirrored (swaps right and left).
     // Particle vertex streams: Position, Color, UV (xy), UV2 (zw), AnimBlend (TEXCOORD1.x), StableRandomX (TEXCOORD1.y), AgePercent (TEXCOORD1.z).
+    // No sun shadow: on the smoke it flickered at dawn (long shadows across the drifting puffs, 2026-12-08).
     Properties
     {
         _MapA ("6-way A (right, top, back, alpha)", 2D) = "black" {}
         _MapB ("6-way B (left, bottom, front)", 2D) = "black" {}
         _Grid ("Flipbook Grid", Float) = 8
-        _Tint ("Smoke Tint", Color) = (1, 0.97, 0.92, 1)
+        _Tint ("Smoke Tint", Color) = (0.75, 0.7275, 0.69, 1)   // 0.75 of white: under the weather light it shone (2026-12-08)
         _DustTint ("Wood Dust Tint (vertex colour G = 0)", Color) = (0.7, 0.62, 0.52, 1)
-        _SunScale ("Sun Strength", Range(0, 3)) = 1.1
+        _SunScale ("Sun Strength", Range(0, 3)) = 1.3
         _SkyScale ("Sky Strength", Range(0, 3)) = 1.0
+        _SunSaturation ("Sun Colour Saturation (lit side)", Range(0, 1)) = 0.8
+        _LiftSaturation ("Shaded Side: Sun Colour Kept", Range(0, 1)) = 0
         _Opacity ("Opacity", Range(0, 3)) = 1.2
         _Softness ("Soft Particle Distance (m)", Range(0.01, 5)) = 1.5
         _NearFade ("Fade Near Camera (m)", Range(0.1, 5)) = 1.5
-        _ShadowLift ("Lift Shadows Toward The Average", Range(0, 1)) = 0.45
+        _ShadowLift ("Lift Shadows Toward The Average", Range(0, 1)) = 0.3
         _YoungLift ("Extra Lift While Young", Range(0, 1)) = 0.3
         _GlowStrength ("Fire Glow Inside Young Smoke", Range(0, 20)) = 6
         _GlowTime ("Fire Glow Lasts (part of life)", Range(0.01, 0.3)) = 0.07
@@ -51,6 +54,7 @@ Shader "SailingGame/GunSmoke"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
             #include "FireCommon.hlsl"
+            #include "WeatherFog.hlsl"
 
             TEXTURE2D(_MapA); SAMPLER(sampler_MapA);
             TEXTURE2D(_MapB); SAMPLER(sampler_MapB);
@@ -62,6 +66,8 @@ Shader "SailingGame/GunSmoke"
                 half4 _DustTint;
                 half _SunScale;
                 half _SkyScale;
+                half _SunSaturation;
+                half _LiftSaturation;
                 half _Opacity;
                 half _Softness;
                 half _NearFade;
@@ -161,11 +167,11 @@ Shader "SailingGame/GunSmoke"
                 half sunLight = SIX_WAY(sun.direction);
                 half litUp = SIX_WAY(float3(0, 1, 0)), litDown = SIX_WAY(float3(0, -1, 0));
 
-                // White smoke scatters light many times inside: its shaded side is never black. Pull the shadows toward
-                // the puff's average brightness; a young, dense puff glows a bit more (and the flash is still in it)
+                // White smoke scatters light many times inside: its shaded side is never black. Lift the shadows toward
+                // the puff's average brightness; a young, dense puff glows a bit more (and the flash is still in it).
                 half average = (right + left + top + bottom + front + back) / 6.0;
                 half lift = saturate(_ShadowLift + _YoungLift * (1.0 - saturate(age / 0.3)));
-                sunLight = lerp(sunLight, max(sunLight, average * 1.1), lift);
+                half liftLight = (max(sunLight, average * 1.1) - sunLight) * lift;
 
                 // Sky: from above (top map), from below (bottom map, the sea), all round (sides)
                 half sides = (right + left + front + back) * 0.25;
@@ -173,9 +179,15 @@ Shader "SailingGame/GunSmoke"
                           + SampleSH(float3(0, -1, 0)) * litDown * 0.25
                           + SampleSH(normalize(float3(toCam.x, 0.0, toCam.z) + 1e-4)) * sides * 0.55;
 
+                // The lit side in the sun's colour, a little greyed (_SunSaturation 0.8: at 1 pink at dusk); the lifted
+                // shaded side weaker (_ShadowLift 0.3) and grey (_LiftSaturation 0): lifted in the sun's colour the whole
+                // flat puff went pink at dusk (2026-12-08)
+                half3 sunLit = SunOnParticles(sun.color, _SunSaturation);
+                half3 liftColor = SunOnParticles(sun.color, _LiftSaturation);
+
                 // Vertex colour G: 1 = powder smoke, 0 = dust and smoke from smashed wood (a hit)
                 half3 tint = lerp(_DustTint.rgb, _Tint.rgb, i.color.g);
-                half3 color = tint * (sun.color * sunLight * _SunScale + sky * _SkyScale);
+                half3 color = tint * ((sunLit * sunLight + liftColor * liftLight) * _SunScale + sky * _SkyScale);
                 // Fire still burning inside the young smoke near the muzzle (vertex colour R = how hot this puff starts):
                 // glows from its dense core, cools from yellow through orange to red, then it is just smoke
                 float heat = i.color.r * (1.0 - smoothstep(0.0, _GlowTime, age));
@@ -185,7 +197,7 @@ Shader "SailingGame/GunSmoke"
                 // A fire under the smoke lights its underside orange (the bottom-lit map), fading as the puff rises
                 half under = i.color.r * _UnderGlow * (1.0 - smoothstep(0.0, _UnderGlowTime, age));
                 color += BlackbodyColor(1500.0) * litDown * under;
-                color = MixFog(color, i.fogCoord);
+                color = MixFogColor(color, WeatherFogColor(toCam), i.fogCoord);
                 return half4(color, alpha);
             }
             ENDHLSL

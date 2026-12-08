@@ -31,6 +31,7 @@ Material:
     - _GlowCap: 3
     - _NearFade: 2.5
     - _Softness: 0.15
+    - _SunSaturation: 0.45
     m_Colors:
     - _Color: {r: 0.92, g: 0.96, b: 1, a: 1}
   m_BuildTextureStacks: []

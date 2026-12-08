@@ -11,6 +11,7 @@ Shader "SailingGame/Spray"
         _ForwardScatter ("Glow Toward The Sun", Range(0, 4)) = 1.5
         _GlowCap ("Glow Toward The Sun: soft cap (x sun)", Range(0.5, 10)) = 3
         _NearFade ("Fade Near The Camera (m)", Range(0, 6)) = 2.5
+        _SunSaturation ("Sun Colour Saturation", Range(0, 1)) = 0.45
     }
 
     SubShader
@@ -45,6 +46,7 @@ Shader "SailingGame/Spray"
                 half _ForwardScatter;
                 half _NearFade;
                 half _GlowCap;
+                half _SunSaturation;
             CBUFFER_END
 
             struct Attributes
@@ -129,7 +131,8 @@ Shader "SailingGame/Spray"
                 float phase = (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * cosTheta, 1e-3), 1.5) * 0.25;
                 float glow = _ForwardScatter * phase;
                 glow /= 1.0 + glow / max(_GlowCap, 0.1);
-                half3 sun = mainLight.color * i.shadow;
+                // Its colour half greyed (_SunSaturation): the full low sun made the spray pink at dusk
+                half3 sun = SunOnParticles(mainLight.color, _SunSaturation) * i.shadow;
                 half3 lit = _Color.rgb * (ambient * 0.9 + sun * (0.5 + glow));
                 half3 color = lit * i.color.rgb;
                 color = MixFogColor(color, WeatherFogColor(V), i.fogCoord);
