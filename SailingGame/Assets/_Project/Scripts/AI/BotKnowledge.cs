@@ -23,7 +23,7 @@ namespace SailingGame.AI
     public static class BotKnowledge
     {
         /// <summary>Raise by one whenever damage, ammo, accuracy or other balance numbers change (MECHANICS.md).</summary>
-        public const int MechanicsVersion = 7;   // 5: ships colliding do damage, the AI rams; 6: collision damage by weight, rams ÷1.6, the AI reads the wind; 7: weak-wind waves fully developed, lower and shorter (M8.1) (2026-12-08)
+        public const int MechanicsVersion = 8;   // 5: ships colliding do damage, the AI rams; 6: collision damage by weight, rams ÷1.6, the AI reads the wind; 7: weak-wind waves fully developed, lower and shorter (M8.1); 8: waves slow and push the ship (M8.2) (2026-12-08)
 
         public const float Bin = 50f;
         public const int Bins = 14;
@@ -149,6 +149,8 @@ namespace SailingGame.AI
         {
             public int version;
             public string id, mode, difficulty, outcome;
+            public string captains;   // the AI captains: "ShipName: name; ..." (MECHANICS.md M6.9; empty before 2026-12-08)
+            public List<string> captainDetails = new List<string>();   // each in full: {"ship":…, "captain":{name, axes, tricks, habits}}
             public float windSpeed, windFrom, duration;
             public int seed;                                        // weather (from 2026-12-08; empty in older battles):
             public string biome, timeOfDay, weather, cloudiness;    // the battle's seed and the asset names it chose

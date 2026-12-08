@@ -30,7 +30,7 @@ namespace SailingGame.UI
         public static bool Blocks(Vector2 mouseScreen) =>
             IsOpen || new Rect(Screen.width - 112f, Screen.height - 46f, 100f, 36f).Contains(mouseScreen);   // (GUI y down, mouse y up)
 
-        static bool OtherOpen => ShipSelectWindow.IsOpen || StatsWindow.IsOpen;
+        static bool OtherOpen => ShipSelectWindow.IsOpen || StatsWindow.IsOpen || BattleSummaryWindow.IsOpen;
 
         void Update()
         {

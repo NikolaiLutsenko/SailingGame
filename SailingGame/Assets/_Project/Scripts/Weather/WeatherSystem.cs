@@ -33,14 +33,28 @@ namespace SailingGame.Weather
         void OnEnable() => Instance = this;
         void OnDisable() { if (Instance == this) Instance = null; }
 
-        /// <summary>A new random battle's weather (inside the database's battle wind limit), applied at once.</summary>
-        public bool BeginRandomBattle()
+        /// <summary>
+        /// A new battle's weather, applied at once: random inside the database's battle wind limit, except what the
+        /// pre-battle screen chose. <paramref name="time"/> — this time of day; <paramref name="state"/> — this state, its
+        /// wind anywhere in its whole band (the limit does not apply: the player asked for it) and a cloudiness it allows.
+        /// Null = random. MECHANICS.md M17.4.
+        /// </summary>
+        public bool BeginRandomBattle(TimeOfDay time = null, WeatherState state = null)
         {
             if (database == null) { Debug.LogWarning("[Weather] no WeatherDatabase: the wind is left as it is"); return false; }
             int s = fixedSeed != 0 ? fixedSeed : seeds.Next(1, 1 << 24);   // < 2^24: exact as a float in the battle record
             var rng = new System.Random(s);
             var sel = WeatherResolver.RandomBattle(database, rng, database.battleWindLimit);
-            Set(s, sel, WeatherResolver.Resolve(sel, rng, database.battleWindLimit));
+            Vector2 limit = database.battleWindLimit;
+            if (state != null)
+            {
+                sel.state = state;
+                sel.cloudiness = WeatherResolver.Pick(state.allowedCloudiness, rng);
+                limit = WeatherResolver.NoLimit;
+            }
+            if (time != null) sel.time = time;
+            if (state != null || time != null) sel = WeatherResolver.Validate(database, sel);
+            Set(s, sel, WeatherResolver.Resolve(sel, rng, limit));
             return true;
         }
 

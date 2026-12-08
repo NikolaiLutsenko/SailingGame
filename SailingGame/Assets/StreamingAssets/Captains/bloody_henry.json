@@ -1,0 +1,37 @@
+{
+    "name": "Кривавий Генрі",
+    "preset": true,
+    "axes": {
+        "aggression": 0.95,
+        "risk": 0.85,
+        "range": 0.15,
+        "fireDiscipline": 0.2,
+        "rigTarget": 0.1,
+        "crewTarget": 0.9,
+        "manoeuvre": 0.5,
+        "seamanship": 0.4,
+        "cunning": 0.2,
+        "nerve": 0.75,
+        "repairDelay": 0.85,
+        "predation": 0.7,
+        "stubbornness": 0.6,
+        "unpredictability": 0.4,
+        "learning": 0.2,
+        "teamwork": 0.3
+    },
+    "tricks": {
+        "cripple": 0.0,
+        "feint": 0.0,
+        "ambush": 0.0,
+        "tacticalRepair": 0.0,
+        "crossBow": 0.6,
+        "mastHunt": 0.0,
+        "weatherGauge": 0.0,
+        "hitRepairer": 0.8,
+        "chase": 0.0
+    },
+    "habits": [
+        "neverStrikes",
+        "hothead"
+    ]
+}

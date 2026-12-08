@@ -115,7 +115,7 @@ namespace SailingGame.Weather
             return null;
         }
 
-        static T Pick<T>(T[] items, System.Random rng) where T : Object
+        public static T Pick<T>(T[] items, System.Random rng) where T : Object
         {
             if (items == null || items.Length == 0) return null;
             return items[rng.Next(items.Length)];

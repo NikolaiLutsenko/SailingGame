@@ -1,0 +1,239 @@
+using System.Collections.Generic;
+using SailingGame.AI;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace SailingGame.UI
+{
+    /// <summary>
+    /// After the battle (victory, defeat or an escape): who you fought — each AI captain of the battle with his axes,
+    /// tricks and habits — and his journal: every decision (leaning, worth, chance, yes / no) and event, with how it went
+    /// over the next 20 s (good / bad / even, the exchange of damage; "оцінюється…" while the 20 s run). Opens by itself
+    /// 2.5 s after the result; the button under the result opens it again. Save the captain (a random one too) from here.
+    /// The game is not paused (the last moves are still being scored). Made by itself. MECHANICS.md M6.9.9.
+    /// </summary>
+    public class BattleSummaryWindow : MonoBehaviour
+    {
+        public static bool IsOpen => instance != null && instance.open;
+
+        /// <summary>Over the window: a click there does not fire the guns.</summary>
+        public static bool Blocks(Vector2 mouseScreen)
+        {
+            if (instance == null) return false;
+            var p = new Vector2(mouseScreen.x, Screen.height - mouseScreen.y);
+            return (instance.open && instance.box.Contains(p)) || (!instance.open && instance.reopen.Contains(p));
+        }
+
+        static BattleSummaryWindow instance;
+        BattleManager battle;
+        bool open, shownThisBattle;
+        float resultAt = -1f;
+        int tab;
+        Rect box, reopen;
+        Vector2 scroll;
+        string saved = "";
+        GUIStyle title, head, text, small, wrap, button, good, bad, even, pending;
+        static readonly Color Back = new Color(0.05f, 0.06f, 0.08f, 0.95f);
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void Make()
+        {
+            if (instance != null) return;
+            var go = new GameObject("BattleSummaryWindow");
+            DontDestroyOnLoad(go);
+            instance = go.AddComponent<BattleSummaryWindow>();
+        }
+
+        void OnEnable() => BattleManager.Began += OnBegan;
+        void OnDisable() => BattleManager.Began -= OnBegan;
+
+        void OnBegan(BattleManager.BattleMode m)
+        {
+            open = shownThisBattle = false;
+            resultAt = -1f;
+            tab = 0;
+            saved = "";
+        }
+
+        void Update()
+        {
+            if (battle == null) battle = FindFirstObjectByType<BattleManager>();
+            if (battle == null) return;
+            int outcome = battle.Outcome;
+            if (outcome == 0) { resultAt = -1f; return; }
+            if (resultAt < 0f) resultAt = Time.unscaledTime;
+            if (!shownThisBattle && Time.unscaledTime - resultAt > 2.5f && !ShipSelectWindow.IsOpen && !GameMenu.IsOpen)
+            {
+                shownThisBattle = true;
+                open = true;
+                scroll = Vector2.zero;
+            }
+            var kb = Keyboard.current;
+            if (open && kb != null && kb.escapeKey.wasPressedThisFrame) open = false;
+        }
+
+        void Styles()
+        {
+            if (title != null) return;
+            title = new GUIStyle(GUI.skin.label) { fontSize = 26, fontStyle = FontStyle.Bold };
+            head = new GUIStyle(GUI.skin.label) { fontSize = 16, fontStyle = FontStyle.Bold };
+            head.normal.textColor = new Color(0.9f, 0.85f, 0.7f);
+            text = new GUIStyle(GUI.skin.label) { fontSize = 13 };
+            text.normal.textColor = new Color(0.88f, 0.88f, 0.88f);
+            small = new GUIStyle(GUI.skin.label) { fontSize = 11, clipping = TextClipping.Clip };
+            small.normal.textColor = new Color(0.62f, 0.62f, 0.6f);
+            wrap = new GUIStyle(text) { wordWrap = true, richText = true };
+            button = new GUIStyle(GUI.skin.button) { fontSize = 14 };
+            good = new GUIStyle(text) { fontStyle = FontStyle.Bold, alignment = TextAnchor.UpperRight };
+            good.normal.textColor = new Color(0.45f, 0.9f, 0.45f);
+            bad = new GUIStyle(good); bad.normal.textColor = new Color(1f, 0.45f, 0.4f);
+            even = new GUIStyle(good); even.normal.textColor = new Color(0.75f, 0.75f, 0.75f);
+            pending = new GUIStyle(good) { fontStyle = FontStyle.Italic }; pending.normal.textColor = new Color(0.6f, 0.6f, 0.6f);
+        }
+
+        static string OutcomeUa(int o) => o switch { 1 => "ПЕРЕМОГА", -1 => "ПОРАЗКА", 2 => "ВОРОГ ВТІК", -2 => "ТИ ВТІК", _ => "" };
+
+        void OnGUI()
+        {
+            if (battle == null || battle.Outcome == 0 || ShipSelectWindow.IsOpen || CaptainBuilderWindow.IsOpen) return;
+            Styles();
+            GUI.depth = -50;
+            if (!open)
+            {
+                reopen = new Rect(Screen.width / 2f - 110f, Screen.height * 0.22f + 66f, 220f, 34f);
+                if (GUI.Button(reopen, "Підсумок бою", button)) { open = true; scroll = Vector2.zero; }
+                return;
+            }
+            var ais = battle.Captained();
+            float w = Mathf.Min(1280f, Screen.width - 30f), h = Mathf.Min(800f, Screen.height - 30f);
+            box = new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
+            var back = GUI.color; GUI.color = Back;
+            GUI.DrawTexture(box, Texture2D.whiteTexture);
+            GUI.color = back;
+
+            int outcome = battle.Outcome;
+            title.normal.textColor = outcome == 1 ? new Color(1f, 0.85f, 0.4f) : outcome == -1 ? new Color(1f, 0.45f, 0.35f) : new Color(0.8f, 0.85f, 0.9f);
+            GUI.Label(new Rect(box.x + 20, box.y + 10, 400, 36), $"{OutcomeUa(outcome)} — підсумок бою", title);
+            GUI.Label(new Rect(box.x + 440, box.y + 22, w - 460, 20), $"{battle.Mode} · {(battle.difficulties != null && battle.difficulties.Length > 0 ? battle.difficulties[Mathf.Clamp(battle.difficultyIndex, 0, battle.difficulties.Length - 1)].name : "?")}", small);
+            if (ais.Count == 0)
+            {
+                GUI.Label(new Rect(box.x + 20, box.y + 60, w - 40, 24), "У цьому бою не було капітанів-ботів.", text);
+                Buttons(null);
+                return;
+            }
+            // A tab per captain (1 against 2, 2 on 2)
+            tab = Mathf.Clamp(tab, 0, ais.Count - 1);
+            float tx = box.x + 20;
+            for (int i = 0; i < ais.Count; i++)
+            {
+                var a = ais[i];
+                string label = $"{a.Captain.name} — {(a.Team != null && a.Team.team == SailingGame.Ship.ShipTeam.PlayerTeam ? "союзник" : "ворог")}";
+                float bw = Mathf.Min(300f, 30f + label.Length * 8f);
+                if (GUI.Button(new Rect(tx, box.y + 52, bw, 28), label, i == tab ? head : button)) { tab = i; scroll = Vector2.zero; }
+                tx += bw + 6;
+            }
+            var ai = ais[tab];
+            var c = ai.Captain;
+            float top = box.y + 90f, bottom = box.yMax - 60f;
+            float leftW = w * 0.36f;
+            Portrait(new Rect(box.x + 20, top, leftW, bottom - top), ai, c);
+            Journal(new Rect(box.x + 40 + leftW, top, w - leftW - 60, bottom - top), ai);
+            Buttons(c);
+        }
+
+        /// <summary>The captain: name, where he came from, his axes as bars, tricks, habits.</summary>
+        void Portrait(Rect r, ShipAI ai, Captain c)
+        {
+            GUI.Label(new Rect(r.x, r.y, r.width, 22), c.name, head);
+            string state = ai.Team != null && ai.Team.Struck ? "спустив прапор" : ai.Team != null && !ai.Team.Fighting ? "вибув з бою" : $"режим: {ShipAI.Ua(ai.CurrentMode)}";
+            GUI.Label(new Rect(r.x, r.y + 22, r.width, 18), $"{ai.name} · {state} · {(c.preset ? "готовий капітан" : c.saved ? "твій капітан" : c.generated ? "згенерований" : "випадковий")}", small);
+            GUI.Label(new Rect(r.x, r.y + 40, r.width, 36), c.Sketch(4), wrap);
+            float y = r.y + 78f, row = Mathf.Min(24f, (r.height - 200f) / Captain.AxisCount);
+            float labelW = 150f, barW = r.width - labelW - 40f;
+            for (int i = 0; i < Captain.AxisCount; i++)
+            {
+                GUI.Label(new Rect(r.x, y, labelW, row), new GUIContent(Captain.AxisTitle[i], $"0 — {Captain.AxisLow[i]}, 1 — {Captain.AxisHigh[i]}"), text);
+                var bar = new Rect(r.x + labelW, y + row * 0.25f, barW, row * 0.5f);
+                var col = GUI.color;
+                GUI.color = new Color(1f, 1f, 1f, 0.12f);
+                GUI.DrawTexture(bar, Texture2D.whiteTexture);
+                float v = c.axes[i];
+                GUI.color = Color.Lerp(new Color(0.45f, 0.65f, 0.9f), new Color(0.95f, 0.55f, 0.35f), v);
+                GUI.DrawTexture(new Rect(bar.x, bar.y, bar.width * v, bar.height), Texture2D.whiteTexture);
+                GUI.color = col;
+                GUI.Label(new Rect(bar.xMax + 6, y, 40, row), v.ToString("0.00"), small);
+                y += row;
+            }
+            y += 6f;
+            string more = $"<b>Вміння:</b> {c.TricksText()}\n<b>Звички:</b> {c.HabitsText()}\n<b>Як бити:</b> {string.Join("; ", c.Weaknesses())}";
+            GUI.Label(new Rect(r.x, y, r.width, r.yMax - y), more, wrap);
+            if (!string.IsNullOrEmpty(GUI.tooltip)) GUI.Label(new Rect(r.x, r.yMax - 16, r.width, 16), GUI.tooltip, small);
+        }
+
+        /// <summary>His decisions and events, oldest first, with how each went over 20 s.</summary>
+        void Journal(Rect r, ShipAI ai)
+        {
+            var list = new List<CaptainJournal.Entry>();
+            foreach (var e in CaptainJournal.Entries) if (e.ai == ai) list.Add(e);
+            int n = 0, g = 0, b = 0, ev = 0, yes = 0;
+            foreach (var e in list)
+            {
+                if (!e.decision) continue;
+                n++;
+                if (e.go) yes++;
+                if (!e.scored) continue;
+                if (e.verdict == "good") g++; else if (e.verdict == "bad") b++; else ev++;
+            }
+            GUI.Label(new Rect(r.x, r.y, r.width, 22), "Рішення капітана", head);
+            GUI.Label(new Rect(r.x, r.y + 22, r.width, 18),
+                $"рішень {n} (так — {yes}); оцінені за 20 с: вдалих {g}, невдалих {b}, нейтральних {ev}. Оцінка — обмін шкодою: її втрати мінус наші (люди + корпус).", small);
+            float timeW = 52f, verdictW = 96f, textW = r.width - timeW - verdictW - 30f;
+            float total = 0f;
+            var heights = new float[list.Count];
+            for (int i = 0; i < list.Count; i++) { heights[i] = Mathf.Max(20f, wrap.CalcHeight(new GUIContent(list[i].text), textW)) + 4f; total += heights[i]; }
+            var view = new Rect(r.x, r.y + 44, r.width, r.height - 44);
+            scroll = GUI.BeginScrollView(view, scroll, new Rect(0, 0, r.width - 18, Mathf.Max(total, view.height - 2)));
+            float y = 0f;
+            for (int i = 0; i < list.Count; i++)
+            {
+                var e = list[i];
+                GUI.Label(new Rect(0, y, timeW, 20), $"{(int)(e.t / 60f)}:{(int)(e.t % 60f):00}", small);
+                string body = e.decision ? e.text : $"<i>{e.text}</i>";
+                GUI.Label(new Rect(timeW, y, textW, heights[i]), body, wrap);
+                GUIStyle st; string v;
+                if (e.move == null) { st = even; v = e.decision ? "" : ""; }
+                else if (!e.scored) { st = pending; v = "оцінюється…"; }
+                else
+                {
+                    st = e.verdict == "good" ? good : e.verdict == "bad" ? bad : even;
+                    v = $"{(e.verdict == "good" ? "вдало" : e.verdict == "bad" ? "невдало" : "нейтрально")} {e.score * 100f:+0.0;-0.0}%";
+                }
+                GUI.Label(new Rect(timeW + textW + 6, y, verdictW + 10, 20), v, st);
+                y += heights[i];
+            }
+            GUI.EndScrollView();
+        }
+
+        void Buttons(Captain c)
+        {
+            float by = box.yMax - 48;
+            if (c != null && !c.saved)
+            {
+                if (GUI.Button(new Rect(box.x + 20, by, 220, 34), "Зберегти цього капітана", button))
+                {
+                    var copy = c.Clone();
+                    copy.preset = false;
+                    saved = CaptainLibrary.Save(copy, true) ? $"збережено: {copy.name} — він тепер у списку капітанів" : "не вдалося зберегти (див. лог)";
+                }
+                GUI.Label(new Rect(box.x + 250, by + 8, 520, 20), saved, small);
+            }
+            if (GUI.Button(new Rect(box.xMax - 380, by, 200, 34), "Новий бій (F4)", button))
+            {
+                open = false;
+                var sel = FindFirstObjectByType<ShipSelectWindow>();
+                if (sel != null) sel.OpenChoice();
+            }
+            if (GUI.Button(new Rect(box.xMax - 170, by, 150, 34), "Закрити (Esc)", button)) open = false;
+        }
+    }
+}

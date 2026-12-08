@@ -1,0 +1,37 @@
+{
+    "name": "Адмірал Вальд",
+    "preset": true,
+    "axes": {
+        "aggression": 0.5,
+        "risk": 0.4,
+        "range": 0.55,
+        "fireDiscipline": 0.6,
+        "rigTarget": 0.15,
+        "crewTarget": 0.2,
+        "manoeuvre": 0.2,
+        "seamanship": 0.5,
+        "cunning": 0.25,
+        "nerve": 0.8,
+        "repairDelay": 0.7,
+        "predation": 0.35,
+        "stubbornness": 0.85,
+        "unpredictability": 0.1,
+        "learning": 0.4,
+        "teamwork": 0.8
+    },
+    "tricks": {
+        "cripple": 0.0,
+        "feint": 0.0,
+        "ambush": 0.7,
+        "tacticalRepair": 0.0,
+        "crossBow": 0.0,
+        "mastHunt": 0.0,
+        "weatherGauge": 0.0,
+        "hitRepairer": 0.0,
+        "chase": 0.0
+    },
+    "habits": [
+        "opensFar",
+        "slowThinker"
+    ]
+}

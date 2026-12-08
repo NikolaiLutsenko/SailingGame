@@ -271,6 +271,8 @@ namespace SailingGame.AI
                 summary = new BotKnowledge.BattleSummary
                 {
                     version = BotKnowledge.MechanicsVersion, id = stamp, mode = mode.ToString(), difficulty = difficulty,
+                    captains = manager != null ? manager.CaptainsRecord() : "",
+                    captainDetails = manager != null ? manager.CaptainDetails() : new List<string>(),
                     windSpeed = w0 != null ? w0.baseSpeed : 0f, outcome = "unfinished",
                     windFrom = w0 != null ? WindFrom(w0) : 0f,
                 };
@@ -287,6 +289,11 @@ namespace SailingGame.AI
             var wind = WindSystem.Instance;
             Begin("begin");
             Str("mode", mode.ToString()); Str("difficulty", difficulty);
+            if (manager != null)
+            {
+                Str("captains", manager.CaptainsRecord());
+                Str("captainDetails", "[" + string.Join(",", manager.CaptainDetails()) + "]");
+            }
             if (wind != null) { Num("windFrom", Mathf.Repeat(wind.baseDirection + 180f, 360f)); Num("windSpeed", wind.baseSpeed); }
             WeatherFields(summary);
             SunFields();
@@ -677,6 +684,8 @@ namespace SailingGame.AI
             float sign = ship.Hull != null ? ship.Hull.bowSign : 1f;
             Num("heel", -Mathf.Asin(Mathf.Clamp((ship.transform.right * sign).y, -1f, 1f)) * Mathf.Rad2Deg);
             Num("trim", Mathf.Asin(Mathf.Clamp((ship.transform.forward * sign).y, -1f, 1f)) * Mathf.Rad2Deg);
+            var floats = ship.GetComponent<ShipBuoyancy>();
+            if (floats != null) { Num("waveAccel", floats.WaveAcceleration); Num("bowBuried", floats.BowBuried); }   // M8.2
             if (h != null)
             {
                 Num("heading", Mathf.Repeat(Mathf.Atan2(h.Bow.x, h.Bow.z) * Mathf.Rad2Deg, 360f));

@@ -4,7 +4,9 @@ namespace SailingGame.AI
 {
     /// <summary>
     /// How good an AI captain is. One asset per level (Data/AI/Easy|Normal|Hard); edit the numbers there, no code.
-    /// The AI never gets more than the player has: these only make it worse or slower than perfect.
+    /// The AI never gets more than the player has: these only make it worse or slower than perfect. The hands (aim,
+    /// reaction) and the head (how well he judges a chance, how good it must be); what he wants is his character
+    /// (Captain, MECHANICS.md M6.9). No level forbids any action any more (2026-12-08).
     /// </summary>
     [CreateAssetMenu(menuName = "SailingGame/AI Difficulty", fileName = "AIDifficulty")]
     public class AIDifficulty : ScriptableObject
@@ -25,16 +27,14 @@ namespace SailingGame.AI
         [Range(0f, 1f)] public float minCoverage = 0.3f;
 
         [Header("Tactics")]
-        [Tooltip("Seconds between rethinking what to do")]
+        [Tooltip("Seconds between rethinking what to do (× his habits: Slow thinker 1.5, Fidgety 0.6)")]
         public float reassessInterval = 1.5f;
-        [Tooltip("How much it wants to rake: cross the target's stern or bow (0 = never tries)")]
-        [Range(0f, 1f)] public float seeksRaking = 0.5f;
-        [Tooltip("How much it avoids lying broadside to a loaded enemy side while its own guns reload (0 = never)")]
-        [Range(0f, 1f)] public float evades = 0.6f;
-        [Tooltip("Changes shot for the situation (off = round shot only)")]
-        public bool switchesAmmo = true;
-        [Tooltip("Runs downwind when badly hurt (and comes back when the pumps have done their work)")]
-        public bool retreats = true;
+
+        [Header("Judgement (MECHANICS.md M6.9.8): the head, over any captain's character")]
+        [Tooltip("His mistake in judging how much an action is worth now (standard deviation, on a 0..1 worth): Easy 0.25, Normal 0.12, Hard 0.05")]
+        [Range(0f, 0.5f)] public float judgeError = 0.12f;
+        [Tooltip("He only weighs an action whose worth, as he sees it, is at least this (0..1): Easy 0.1 (takes poor chances), Normal 0.25, Hard 0.4")]
+        [Range(0f, 0.8f)] public float actThreshold = 0.25f;
 
         public static AIDifficulty Create(string level)
         {
@@ -44,11 +44,11 @@ namespace SailingGame.AI
             {
                 case "Easy":
                     d.aimError = 1.3f; d.leadAccuracy = 0.9f; d.leadError = 0.3f; d.reactionTime = 1.6f; d.minCoverage = 0.15f;
-                    d.reassessInterval = 3f; d.seeksRaking = 0f; d.evades = 0f; d.switchesAmmo = false; d.retreats = false;
+                    d.reassessInterval = 3f; d.judgeError = 0.25f; d.actThreshold = 0.1f;
                     break;
                 case "Hard":
                     d.aimError = 0.25f; d.leadAccuracy = 1f; d.leadError = 0.07f; d.reactionTime = 0.25f; d.minCoverage = 0.45f;
-                    d.reassessInterval = 0.75f; d.seeksRaking = 1f; d.evades = 1f; d.switchesAmmo = true; d.retreats = true;
+                    d.reassessInterval = 0.75f; d.judgeError = 0.05f; d.actThreshold = 0.4f;
                     break;
             }
             return d;

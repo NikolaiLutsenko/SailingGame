@@ -1,0 +1,37 @@
+{
+    "name": "Старий Моряк",
+    "preset": true,
+    "axes": {
+        "aggression": 0.2,
+        "risk": 0.1,
+        "range": 0.85,
+        "fireDiscipline": 0.85,
+        "rigTarget": 0.35,
+        "crewTarget": 0.2,
+        "manoeuvre": 0.5,
+        "seamanship": 0.8,
+        "cunning": 0.4,
+        "nerve": 0.9,
+        "repairDelay": 0.15,
+        "predation": 0.6,
+        "stubbornness": 0.5,
+        "unpredictability": 0.1,
+        "learning": 0.7,
+        "teamwork": 0.6
+    },
+    "tricks": {
+        "cripple": 0.7,
+        "feint": 0.0,
+        "ambush": 0.6,
+        "tacticalRepair": 0.9,
+        "crossBow": 0.0,
+        "mastHunt": 0.0,
+        "weatherGauge": 0.0,
+        "hitRepairer": 0.0,
+        "chase": 0.0
+    },
+    "habits": [
+        "sparesMen",
+        "fearsFire"
+    ]
+}

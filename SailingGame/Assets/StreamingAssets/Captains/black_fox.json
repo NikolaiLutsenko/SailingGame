@@ -1,0 +1,36 @@
+{
+    "name": "Чорний Лис",
+    "preset": true,
+    "axes": {
+        "aggression": 0.65,
+        "risk": 0.75,
+        "range": 0.5,
+        "fireDiscipline": 0.7,
+        "rigTarget": 0.6,
+        "crewTarget": 0.4,
+        "manoeuvre": 0.75,
+        "seamanship": 0.7,
+        "cunning": 0.95,
+        "nerve": 0.6,
+        "repairDelay": 0.5,
+        "predation": 0.7,
+        "stubbornness": 0.2,
+        "unpredictability": 0.85,
+        "learning": 0.8,
+        "teamwork": 0.4
+    },
+    "tricks": {
+        "cripple": 0.0,
+        "feint": 0.9,
+        "ambush": 0.8,
+        "tacticalRepair": 0.0,
+        "crossBow": 0.0,
+        "mastHunt": 0.0,
+        "weatherGauge": 0.0,
+        "hitRepairer": 0.7,
+        "chase": 0.0
+    },
+    "habits": [
+        "vengeful"
+    ]
+}

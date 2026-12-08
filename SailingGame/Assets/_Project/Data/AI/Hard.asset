@@ -18,7 +18,5 @@ MonoBehaviour:
   reactionTime: 0.25
   minCoverage: 0.45
   reassessInterval: 0.75
-  seeksRaking: 1
-  evades: 1
-  switchesAmmo: 1
-  retreats: 1
+  judgeError: 0.05
+  actThreshold: 0.4

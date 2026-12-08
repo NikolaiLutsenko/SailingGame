@@ -39,6 +39,16 @@ namespace SailingGame.Ship
                  "mass) eats nearly all the stability and lets the ship lie down in a hard turn")]
         public bool buoyancyFollowsHeel = false;
 
+        [Header("Waves and speed (MECHANICS.md M8.2)")]
+        [Tooltip("A wave slope under the hull pushes the ship down it: climbing a wave face slows her, running down it speeds her " +
+                 "up. Acceleration = -g × slope of the water along the hull × this (1 = the water pressure of a long wave)")]
+        [Range(0f, 2f)] public float waveSlopePush = 1f;
+        [Tooltip("The bow buried in a wave above her own waterline brakes her: acceleration = this × metres of water above the " +
+                 "bow's waterline × speed ahead (1/(m·s)). Head seas cost speed, a calm sea nothing")]
+        public float bowBuryDrag = 0.05f;
+        [Tooltip("At most this much braking or pushing from the waves, m/s²")]
+        public float maxWaveAcceleration = 2.5f;
+
         [Header("Debug")]
         public bool drawGizmos = true;
 
@@ -49,6 +59,11 @@ namespace SailingGame.Ship
         float pointDamping;   // N per (m/s) per point
         float[] waterAt;      // per point, this step
         Vector3[] worldAt;
+
+        /// <summary>Waves' push along the bow now, m/s² (− = slowing her): wave slope + bow buried in a wave.</summary>
+        public float WaveAcceleration { get; private set; }
+        /// <summary>Metres of water above the bow's own waterline now (0 = the bow rides clear).</summary>
+        public float BowBuried { get; private set; }
 
         void Awake()
         {
@@ -161,6 +176,57 @@ namespace SailingGame.Ship
                 float drag = -pointDamping * vy;
                 rb.AddForceAtPosition(new Vector3(0f, buoyancy + drag, 0f), applyAt, ForceMode.Force);
             }
+
+            WavesAlong(g, across);
+        }
+
+        /// <summary>
+        /// The waves act on the speed too (M8.2): the water's slope along the hull pushes her down it (Froude–Krylov: on a
+        /// long wave a floating body feels g × slope), and a bow buried in a wave above her waterline brakes her (green water,
+        /// slamming). Uses the water heights buoyancy has just sampled (the long waves only).
+        /// </summary>
+        void WavesAlong(float g, int across)
+        {
+            int n = localPoints.Length, nz = n / across;
+            WaveAcceleration = 0f; BowBuried = 0f;
+            if (nz < 2) return;
+            float bowSign = hull.bowSign >= 0f ? 1f : -1f;
+            Vector3 bow = transform.forward * bowSign;
+            bow.y = 0f;
+            if (bow.sqrMagnitude < 1e-4f) return;
+            bow.Normalize();
+
+            // Slope of the water along the bow: a least-squares line through each station's mean water height
+            float ms = 0f, mh = 0f;
+            for (int k = 0; k < nz; k++)
+            {
+                float h = 0f, sAlong = 0f;
+                for (int j = 0; j < across; j++) { h += waterAt[k * across + j]; sAlong += Vector3.Dot(worldAt[k * across + j], bow); }
+                ms += sAlong / across; mh += h / across;
+            }
+            ms /= nz; mh /= nz;
+            float cov = 0f, var = 0f;
+            for (int k = 0; k < nz; k++)
+            {
+                float h = 0f, sAlong = 0f;
+                for (int j = 0; j < across; j++) { h += waterAt[k * across + j]; sAlong += Vector3.Dot(worldAt[k * across + j], bow); }
+                float ds = sAlong / across - ms;
+                cov += ds * (h / across - mh); var += ds * ds;
+            }
+            float slope = var > 1e-3f ? Mathf.Clamp(cov / var, -0.5f, 0.5f) : 0f;   // + = the water rises toward the bow
+            float accel = -g * slope * waveSlopePush;
+
+            // The bow station: water above her own waterline there
+            int bowStation = bowSign > 0f ? nz - 1 : 0;
+            float water = 0f, keel = 0f;
+            for (int j = 0; j < across; j++) { water += waterAt[bowStation * across + j]; keel += worldAt[bowStation * across + j].y; }
+            water /= across; keel /= across;
+            BowBuried = Mathf.Max(0f, water - (keel + hull.Draft));
+            float ahead = Vector3.Dot(rb.linearVelocity, bow);
+            if (ahead > 0f) accel -= bowBuryDrag * BowBuried * ahead;
+
+            WaveAcceleration = Mathf.Clamp(accel, -maxWaveAcceleration, maxWaveAcceleration);
+            if (WaveAcceleration != 0f) rb.AddForce(bow * WaveAcceleration, ForceMode.Acceleration);
         }
 
         void OnDrawGizmosSelected()

@@ -65,7 +65,7 @@ namespace SailingGame.CameraControl
             bool shiftHeld = kb != null && kb.shiftKey.isPressed;
             float scroll = shiftHeld && Mathf.Abs(sv.y) < 0.01f ? sv.x : sv.y;
             if (Mathf.Abs(scroll) > 0.01f && !SailingGame.UI.BattleLogPanel.Blocks(f.cursor) && !SailingGame.UI.StatsWindow.IsOpen &&
-                !SailingGame.UI.WeatherOverlay.Blocks(f.cursor))   // over the log the wheel scrolls it; over the weather window nothing
+                !SailingGame.UI.WeatherOverlay.Blocks(f.cursor) && !SailingGame.UI.BattleSummaryWindow.IsOpen)   // over the log the wheel scrolls it; over the weather window or the battle summary nothing
             {
                 if (shiftHeld) f.shift = Mathf.Sign(scroll);
                 else f.zoom = Mathf.Sign(scroll);

@@ -1,0 +1,36 @@
+{
+    "name": "Шторм",
+    "preset": true,
+    "axes": {
+        "aggression": 0.6,
+        "risk": 0.5,
+        "range": 0.6,
+        "fireDiscipline": 0.5,
+        "rigTarget": 0.5,
+        "crewTarget": 0.3,
+        "manoeuvre": 0.95,
+        "seamanship": 1.0,
+        "cunning": 0.6,
+        "nerve": 0.7,
+        "repairDelay": 0.5,
+        "predation": 0.6,
+        "stubbornness": 0.3,
+        "unpredictability": 0.4,
+        "learning": 0.6,
+        "teamwork": 0.5
+    },
+    "tricks": {
+        "cripple": 0.8,
+        "feint": 0.0,
+        "ambush": 0.0,
+        "tacticalRepair": 0.0,
+        "crossBow": 0.8,
+        "mastHunt": 0.0,
+        "weatherGauge": 1.0,
+        "hitRepairer": 0.0,
+        "chase": 0.0
+    },
+    "habits": [
+        "neverThroughWind"
+    ]
+}

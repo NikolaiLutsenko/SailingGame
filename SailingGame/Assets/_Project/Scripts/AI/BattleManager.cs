@@ -26,6 +26,11 @@ namespace SailingGame.AI
         public AIDifficulty[] difficulties = new AIDifficulty[3];
         public int difficultyIndex = 1;
         public BattleMode startMode = BattleMode.Duel;
+        /// <summary>The enemy captain chosen in the menu (null = a new random one for each enemy, each battle; the ally is always random). MECHANICS.md M6.9.9.</summary>
+        [System.NonSerialized] public Captain enemyCaptain;
+        /// <summary>The time of day and the wind (weather state) chosen in the menu: null = random. MECHANICS.md M17.4.</summary>
+        [System.NonSerialized] public SailingGame.Weather.TimeOfDay battleTime;
+        [System.NonSerialized] public SailingGame.Weather.WeatherState battleState;
 
         [Header("Placement")]
         [Tooltip("Distance to the enemy at the start, m")]
@@ -137,7 +142,7 @@ namespace SailingGame.AI
                 var weather = SailingGame.Weather.WeatherSystem.Instance;
                 if (weather == null)
                     Debug.LogWarning("[Battle] no WeatherSystem in the scene (rebuild it: SailingGame → Create … Test Scene): the wind is left as it is");
-                else if (weather.BeginRandomBattle())
+                else if (weather.BeginRandomBattle(battleTime, battleState))
                     what += $", weather {weather.Selection} (seed {weather.Seed})";
             }
             if (wind != null)
@@ -146,6 +151,12 @@ namespace SailingGame.AI
                 float from = Mathf.Repeat(wind.baseDirection + 180f, 360f);
                 float rel = Vector3.SignedAngle(bow, Rotate(Vector3.forward, from), Vector3.up);
                 what += $", wind {wind.baseSpeed:F1} m/s from {from:F0}° ({rel:+0;-0}° off the player's bow)";
+            }
+            battleAIs.Clear();
+            if (mode != BattleMode.TargetPractice)
+            {
+                foreach (var e in enemies) if (e != null && e.gameObject.activeInHierarchy) battleAIs.Add(e);
+                if (ally != null && ally.gameObject.activeInHierarchy) battleAIs.Add(ally);
             }
             Debug.Log($"[Battle] new battle: {what}");
             BattleRecorder.Instance?.BeginBattle(this, mode, Difficulty != null ? Difficulty.name : "?");
@@ -174,6 +185,7 @@ namespace SailingGame.AI
             var t = go.GetComponent<ShipTeam>();
             if (t != null) t.team = team;
             ai.passive = false;
+            ai.requested = team == ShipTeam.PlayerTeam ? null : enemyCaptain;   // ResetBrain below takes him (or draws one)
             ai.difficulty = Difficulty != null ? Difficulty : ai.difficulty;
             ai.ResetBrain();
         }
@@ -221,6 +233,42 @@ namespace SailingGame.AI
                       $"(enemy {near.CurrentMode}, opening {herAway:F1} m/s; you {ourAway:F1} m/s)");
         }
 
+        /// <summary>" · капітан: Чорний Лис" (or two, 1 against 2): the enemy captains of this battle.</summary>
+        string Captains()
+        {
+            if (Mode == BattleMode.TargetPractice || enemies == null) return "";
+            var names = new System.Collections.Generic.List<string>();
+            foreach (var e in enemies)
+                if (e != null && e.gameObject.activeInHierarchy && e.Captain != null) names.Add(e.Captain.name);
+            return names.Count == 0 ? "" : $" · капітан{(names.Count > 1 ? "и" : "")}: {string.Join(", ", names)}";
+        }
+
+        /// <summary>The AI ships of this battle (enemies, then the ally), as placed when it began — a ship that sank since stays in.</summary>
+        public System.Collections.Generic.List<ShipAI> Captained()
+        {
+            var list = new System.Collections.Generic.List<ShipAI>();
+            foreach (var a in battleAIs) if (a != null && a.Captain != null) list.Add(a);
+            return list;
+        }
+
+        readonly System.Collections.Generic.List<ShipAI> battleAIs = new System.Collections.Generic.List<ShipAI>();
+
+        /// <summary>The captains of this battle for the record: "ShipName: Чорний Лис; ShipName2: Капітан Сивий".</summary>
+        public string CaptainsRecord()
+        {
+            var parts = new System.Collections.Generic.List<string>();
+            foreach (var a in Captained()) parts.Add($"{a.name}: {a.Captain.name}");
+            return string.Join("; ", parts);
+        }
+
+        /// <summary>Each captain of this battle in full (ship, name, axes, tricks, habits), one JSON line each, for the record.</summary>
+        public System.Collections.Generic.List<string> CaptainDetails()
+        {
+            var list = new System.Collections.Generic.List<string>();
+            foreach (var a in Captained()) list.Add($"{{\"ship\":\"{a.name}\",\"captain\":{a.Captain.RecordLine()}}}");
+            return list;
+        }
+
         /// <summary>For the record and the screen: "player won", "player lost", "enemy escaped", "player escaped", "" while it goes on.</summary>
         public string OutcomeText => Outcome switch
         {
@@ -257,7 +305,7 @@ namespace SailingGame.AI
                 BattleMode.OneVsTwo => "1 against 2",
                 _ => "2 on 2",
             };
-            GUI.Label(new Rect(Screen.width - 620f, 40f, 600f, 22f), $"{mode} · AI {diff}", smallStyle);
+            GUI.Label(new Rect(Screen.width - 620f, 40f, 600f, 22f), $"{mode} · AI {diff}{Captains()}", smallStyle);
             GUI.Label(new Rect(Screen.width - 620f, 62f, 600f, 22f), "F5 target · F6 1v1 · F7 1v2 · F8 2v2 · F9 difficulty · F10 stats · F11 weather", smallStyle);
 
             int outcome = Outcome;

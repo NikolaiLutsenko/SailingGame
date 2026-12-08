@@ -25,7 +25,7 @@ namespace SailingGame.AI
     [RequireComponent(typeof(ShipHelmControl))]
     public class ShipAI : MonoBehaviour
     {
-        public enum Mode { Idle, Approach, Broadside, Rake, Evade, Retreat, Struck, Ram }
+        public enum Mode { Idle, Approach, Broadside, Rake, Evade, Retreat, Struck, Ram, Lure }
 
         public AIDifficulty difficulty;
         [Tooltip("Does nothing: helm amidships, idle sail (a target dummy at anchor)")]
@@ -54,27 +54,11 @@ namespace SailingGame.AI
         [Tooltip("Never turns to fire closer to the wind than this, degrees (the ship would lose way)")]
         public float fireNoGo = 40f;
 
-        [Header("Captain's character (each tactic is a chance, not a rule)")]
-        [Tooltip("Chance (per battle) that he keeps plenty of sail in a fight (min 85%) — a ship with way on turns fast; else min 60%")]
-        [Range(0f, 1f)] public float keepsWayChance = 0.8f;
-        [Tooltip("Chance (each time it comes up) that he puts off repairs while in the enemy's reach, unless the water or a fire is urgent")]
-        [Range(0f, 1f)] public float patienceChance = 0.75f;
-        [Tooltip("Chance (each time the enemy's side toward us is empty and ours loaded) that he closes in for grapeshot range")]
-        [Range(0f, 1f)] public float boldChance = 0.6f;
-        [Tooltip("Chance (each time) that he turns bow or stern to the enemy's loaded side while his own guns are empty")]
-        [Range(0f, 1f)] public float shyChance = 0.6f;
-        [Tooltip("Chance (per battle) that he fights on with few men instead of running (running does not bring men back)")]
-        [Range(0f, 1f)] public float fightsOnChance = 0.4f;
-        [Tooltip("Chance (per battle) that he makes use of an enemy who can hardly turn (dismasted, no way on, barely swinging): " +
-                 "he takes station off her bow or stern, where her guns can't bear and his can")]
-        [Range(0f, 1f)] public float exploitsCrippleChance = 0.85f;
-        [Tooltip("Chance (each time a ram is worth it: way on, her side open to our stem, the blow hurting her far more " +
-                 "than us) that he runs his stem into her side (MECHANICS.md M16.4); times 0.4..1 by seeksRaking, never on Easy")]
-        [Range(0f, 1f)] public float ramChance = 0.6f;
-        [Tooltip("Chance (rolled every windRollEvery seconds) that he reckons with the wind when he turns (MECHANICS.md M6.7): " +
-                 "how long a turn takes each way round — through the wind a ship loses her way and barely swings — and picks the " +
-                 "quicker way, or a heading he can reach without it; times 0.5..1 by the difficulty's evades")]
-        [Range(0f, 1f)] public float readsWindChance = 0.8f;
+        [Header("Captain (MECHANICS.md M6.9): his axes, tricks and habits set every chance and number below")]
+        [Tooltip("How much the worth of an action now outweighs his leaning: the odds of his leaning × e^(K·(worth − 0.5)). " +
+                 "Lower — more of his character, higher — more reason (MECHANICS.md M6.9.3)")]
+        public float decisionSharpness = 6f;
+        [Tooltip("Seconds between his rolls on reckoning with the wind in his turns (MECHANICS.md M6.7)")]
         public float windRollEvery = 15f;   // 2026-12-08: 20 -> 15 s (the user: 20 s between decisions is too long)
         [Tooltip("A ram is only looked for within this distance, m")]
         public float ramRange = 350f;
@@ -84,18 +68,13 @@ namespace SailingGame.AI
         public float minRamSpeed = 3f;
         [Tooltip("After a ram (or one let go) not another for this long, s")]
         public float ramCooldown = 30f;
-        [Tooltip("Chance (per battle) that he steers toward the positions that paid in every battle on the project (distance, " +
-                 "the enemy's angle, where the enemy is off his bow, his point of sailing, who has the wind) and away from those that cost")]
-        [Range(0f, 1f)] public float readsPositionsChance = 0.7f;
         [Tooltip("How strongly a learned position pulls the heading (the goal and the wanted heading weigh ~1)")]
         public float positionWeight = 0.25f;
         [Tooltip("Seconds ahead the position of a heading is judged at")]
         public float positionLookAhead = 10f;
-        [Tooltip("Chance (per battle) that he fights at the distance the players' broadsides did best from (from every " +
-                 "battle on the project, BotKnowledge), blended with his own reckoning")]
-        [Range(0f, 1f)] public float copyPlayersChance = 0.6f;
-        [Tooltip("Shot choice: how sharply he prefers the shot worth most (lower = nearly always the best, higher = more often another)")]
-        [Range(0.05f, 1f)] public float ammoTemperature = 0.25f;
+
+        /// <summary>The captain asked for in the next battle (BattleManager: the menu's choice); null = a random one each battle.</summary>
+        [System.NonSerialized] public Captain requested;
 
         [Header("Debug")]
         [Tooltip("Lines in the Scene view (and the Game view with Gizmos on): heading (yellow), goal (cyan), target (red); a label under the ship")]
@@ -109,6 +88,10 @@ namespace SailingGame.AI
         public Mode CurrentMode => mode;
         public ShipTeam Target => target;
         public ShipTeam Team => team;
+        /// <summary>This battle's captain (drawn by ResetBrain, or on the first Start).</summary>
+        public Captain Captain => captain;
+        Captain captain;
+        string captainOrigin = "";
 
         ShipHelmControl helm;
         ShipTeam team;
@@ -151,13 +134,30 @@ namespace SailingGame.AI
         readonly float[] noShotLoggedAt = new float[2];
         string loggedDutyWhy = "";
 
-        // Character of this battle and the rolls of the moment
+        // His character's rolls of this battle and of the moment (MECHANICS.md M6.9)
         float minFightSail = 0.85f;
-        bool fightsOn, copiesPlayers, readsPositions, exploitsCripple;
+        bool fightsOn, copiesPlayers, readsPositions, crippleOn;
+        float crippleRollAt = -1f, fightOnRollAt = -1f;
+        // Tricks (M6.9.6): feint, ambush, tactical repair, crossing her bow, chase, weather gauge, hitting her while she repairs, mast hunt
+        float lureUntil = -1f, lureStart, feintRollAt = -1f, springUntil = -1f;
+        bool ambushChecked, ambushOn;
+        int ambushBase;
+        float tacRollAt = -1f, tacRepairUntil = -1f, tacStart;
+        bool tacRepairing;
+        float crossUntil = -1f, crossRollAt = -1f;
+        Vector3 crossPoint;
+        float chaseUntil = -1f, chaseRollAt = -1f;
+        float gaugeUntil = -1f, gaugeRollAt = -1f;
+        float hitRepRollAt = -1f;
+        int huntMast = -1;
+        float huntRollAt = -1f;
+        // Habits (M6.9.7) and nerve (M6.9.5)
+        float vengeUntil = -1f, mastPanicUntil = -1f, recentLoss;
+        int ownFallen;
+        readonly float[] lastWorth = new float[3];   // the last draw's worth of each shot (before his taste), for 'close in for grape'
         // What we see of the enemy's handling: the fastest she has swung lately (deg/s, slowly forgotten), and how helpless she is
         float enemyYawPeak = 5f, enemyHelpless;
         ShipTeam watched;
-        bool loggedCripple;
         float deferUntil = -1f, deferRollAt = -1f;     // repairs put off until then; next roll
         float closeUntil = -1f, windowRolledAt = -1f;  // closing in for grape until then; her reload window rolled for
         float shyUntil = -1f, shyRolledAt = -1f;
@@ -205,26 +205,68 @@ namespace SailingGame.AI
             if (!All.Contains(this)) All.Add(this);
             ShipCannons.VolleyFired += OnVolleyFired;
             ShipDamage.HitDone += OnHitForCalibration;
+            ShipDamage.HitDone += OnHitTaken;
             CannonballSystem.VolleyLanded += OnVolleyLandedForCalibration;
             if (!learning) { ShipDamage.HitDone += Learn; learning = true; }
         }
 
         /// <summary>
-        /// A tactic's chance, moved by how it and its opposite have gone in every battle on the project (BotKnowledge's
-        /// journal of moves): each needs 5 tries to count; the better one's average exchange over 20 s, the likelier —
-        /// up to ±25 points, never below 5% or above 95%. Still a chance: a move that went badly is still tried now and then.
+        /// His leaning toward a move, moved by how it and its opposite have gone in every battle on the project (BotKnowledge's
+        /// journal of moves): each needs 5 tries to count; the better one's average exchange over 20 s, the likelier — by at
+        /// most his Learning (±5..±15 points), kept within 10..90%. MECHANICS.md M6.9.3.
         /// </summary>
-        float Learned(string move, string opposite, float chance)
+        float Learned(string move, string opposite, float lean)
         {
             var kd = BotKnowledge.Current;
             var a = kd?.Move(move, false);
             var b = kd?.Move(opposite, false);
-            if (a == null || b == null || a.count < 5f || b.count < 5f) return chance;
-            float shift = Mathf.Clamp((a.Mean - b.Mean) * 5f, -0.25f, 0.25f);
-            return Mathf.Clamp(chance + shift, 0.05f, 0.95f);
+            if (a == null || b == null || a.count < 5f || b.count < 5f) return lean;
+            float lim = Cap.LearnShift;
+            float shift = Mathf.Clamp((a.Mean - b.Mean) * 5f, -lim, lim);
+            return Mathf.Clamp(lean + shift, 0.10f, 0.90f);
         }
 
-        /// <summary>A new battle, a new captain: which habits he has this time (each a chance).</summary>
+        /// <summary>
+        /// A decision (MECHANICS.md M6.9.3): his leaning (from his axes, moved by the battles on the project), the worth of
+        /// the action now as he sees it (his level's mistake + his unpredictability; a trick × his mastery), his level's
+        /// threshold (gate), then the chance — odds of the leaning × e^(K·(seen − 0.5)), 5..95% — and the roll.
+        /// Recorded as a move (scored over the next 20 s) when move / noMove are given; shown in the logs and the
+        /// captain's journal unless <paramref name="show"/> is false.
+        /// </summary>
+        bool Decide(string what, string ua, float lean, float worth, string move = null, string noMove = null,
+                    Trick? trick = null, string whyUa = "", bool gate = true, bool show = true)
+        {
+            var cap = Cap;
+            float c = move != null && noMove != null ? Learned(move, noMove, lean) : lean;
+            float sigma = difficulty.judgeError + 0.10f * cap[Axis.Unpredictability];
+            float seen = Mathf.Clamp01(worth + Gauss() * sigma);
+            if (trick.HasValue) seen *= 0.4f + 0.6f * cap.Mastery(trick.Value);
+            if (gate && seen < difficulty.actThreshold)
+            {
+                if (log && show) Debug.Log($"[AI] {name}: weighs {what} — worth {worth:F2}, sees {seen:F2}: under his level's {difficulty.actThreshold:F2}, not even considered");
+                return false;
+            }
+            float odds = c / Mathf.Max(1f - c, 1e-3f) * Mathf.Exp(decisionSharpness * (seen - 0.5f));
+            float p = Mathf.Clamp(odds / (1f + odds), 0.05f, 0.95f);
+            bool go = Random.value < p;
+            if (move != null && noMove != null) BattleRecorder.Move(team, go ? move : noMove);
+            if (!show) return go;
+            string line = $"{ua}{(whyUa.Length > 0 ? " (" + whyUa + ")" : "")}: схильність {Pct(c)}, вигідність {worth:F2} (бачить {seen:F2}) → шанс {Pct(p)} → {(go ? "ТАК" : "ні")}";
+            if (log) Debug.Log($"[AI] {name}: decision — {what}: leaning {c:P0}, worth {worth:F2} (sees {seen:F2}) → chance {p:P0} → {(go ? "YES" : "no")}");
+            Think("рішення — " + line);
+            CaptainJournal.Add(this, line, move != null && noMove != null ? (go ? move : noMove) : null, true, go);
+            return go;
+        }
+
+        /// <summary>Something worth knowing in his journal (a trick sprung, a ram home); a move if given (scored over 20 s).</summary>
+        void Note(string en, string ua, string move = null)
+        {
+            if (log) Debug.Log($"[AI] {name}: {en}");
+            Think(ua);
+            if (move != null) BattleRecorder.Move(team, move);
+            CaptainJournal.Add(this, ua, move, false, true);
+        }
+
         /// <summary>The captain's thoughts, in Ukrainian, for the battle log window (the English log stays for the records).</summary>
         public static event System.Action<ShipAI, string> Thought;
 
@@ -244,6 +286,7 @@ namespace SailingGame.AI
             Mode.Evade => "ухиляється",
             Mode.Retreat => "відступ",
             Mode.Ram => "таран",
+            Mode.Lure => "фальшивий відступ",
             _ => "здався",
         };
         static string Pct(float share) => $"{share * 100f:F0}%";
@@ -274,33 +317,52 @@ namespace SailingGame.AI
             return Mathf.Clamp01(slow * (0.55f + 0.45f * sluggish) + (fallen > 0 ? 0.2f : 0f));
         }
 
+        /// <summary>
+        /// The captain of this battle: the one asked for (the menu's choice), else a new random one (CaptainLibrary.Random,
+        /// for this battle only). Everything he does differently follows from his axes, tricks and habits (MECHANICS.md M6.9).
+        /// </summary>
+        void ChooseCaptain()
+        {
+            captain = requested != null ? requested : CaptainLibrary.Random();
+            captainOrigin = requested == null ? "випадковий" : requested.generated ? "згенерований" : "обраний";
+            var c = captain;
+            if (log)
+            {
+                var sb = new System.Text.StringBuilder();
+                for (int i = 0; i < Captain.AxisCount; i++) sb.Append($"{Captain.AxisKey[i]} {c.axes[i]:F2}, ");
+                Debug.Log($"[AI] {name}: captain — {c.name} ({(requested == null ? "random" : requested.generated ? "generated" : "chosen")}): {sb}" +
+                          $"tricks: {c.TricksText()}; habits: {c.HabitsText()}; range x{c.RangeScale:F2}, holds fire x{c.HoldFire:F2}, " +
+                          $"runs at water {Pct(c.RetreatFlood)} / men {Pct(c.RetreatCrew)} / rig {Pct(c.RetreatRig)}, repairs at water {Pct(c.RepairFlood)}");
+            }
+            Think($"капітан — {c.name} ({captainOrigin}): {c.Sketch()}; вміння: {c.TricksText()}; звички: {c.HabitsText()}");
+            CaptainJournal.Add(this, $"капітан {c.name} ({captainOrigin}): {c.Sketch()}", null, false, true);
+        }
+
+        /// <summary>His character (a default captain if none yet: the first saved, or an even one).</summary>
+        Captain Cap => captain ??= requested ?? (CaptainLibrary.All.Count > 0 ? CaptainLibrary.All[0] : new Captain());
+
+        /// <summary>The once-a-battle rolls (no move to score: they last the whole battle) and every trick and habit reset.</summary>
         void RollCharacter()
         {
-            minFightSail = Random.value < keepsWayChance ? 0.85f : 0.6f;
-            fightsOn = Random.value < Learned("AI: fight on", "AI: run with few men", fightsOnChance);
-            copiesPlayers = Random.value < copyPlayersChance;
-            readsPositions = Random.value < readsPositionsChance;
-            exploitsCripple = Random.value < exploitsCrippleChance;
-            loggedCripple = false;
+            var c = Cap;
+            bool keeps = Decide("keeps way in a fight (≥ 85% sail)", "тримати хід у бою (≥ 85% вітрил)", c.Lean(Act.KeepsWay), 0.5f, gate: false);
+            minFightSail = keeps ? 0.85f : 0.6f;
+            readsPositions = Decide("steers by the positions that paid", "обирати позиції, що окупались у минулих боях", c.Lean(Act.ReadsPositions), 0.5f, gate: false);
+            copiesPlayers = Decide("fights at the players' best range", "битись з дистанції, найкращої для гравців", c.Lean(Act.CopyPlayers), 0.5f, gate: false);
+            fightsOn = crippleOn = false;
+            crippleRollAt = fightOnRollAt = -1f;
             deferUntil = deferRollAt = closeUntil = windowRolledAt = shyUntil = shyRolledAt = ammoRollAt = -1f;
             ramUntil = ramRolledAt = -1f;
             windRolledAt = -1f;
             turnSign = 0;
             loggedFightOn = false;
-            if (log) Debug.Log($"[AI] {name}: character this battle — sail in a fight ≥ {minFightSail * 100f:F0}% (chance {keepsWayChance:P0}), " +
-                               $"{(fightsOn ? "fights on with few men" : "runs when too few men")} (chance {fightsOnChance:P0}); each time: " +
-                               $"puts off repairs in the enemy's reach {patienceChance:P0}, closes in when the enemy is empty {boldChance:P0}, " +
-                               $"turns away from the enemy's loaded side {shyChance:P0}, shot choice temperature {ammoTemperature:F2}; " +
-                               $"{(readsPositions ? "steers by the positions that paid" : "ignores what positions paid")} (chance {readsPositionsChance:P0}), " +
-                               $"{(copiesPlayers ? "fights at the players' best range" : "keeps his own range")} (chance {copyPlayersChance:P0}), " +
-                               $"{(exploitsCripple ? "goes for the dead arc of an enemy who can't turn" : "ignores a crippled enemy's dead arc")} (chance {exploitsCrippleChance:P0})");
-            Think($"характер цього бою — у бою тримає ≥ {minFightSail * 100f:F0}% вітрил; " +
-                  $"{(fightsOn ? "б'ється далі, навіть коли мало людей" : "тікає, коли мало людей")} (шанс {Pct(fightsOnChance)}); щоразу: " +
-                  $"відкладає ремонт під гарматами ворога {Pct(patienceChance)}, зближується, коли борт ворога порожній {Pct(boldChance)}, " +
-                  $"відвертає від зарядженого борту ворога {Pct(shyChance)}; " +
-                  $"{(readsPositions ? "обирає позиції, що окупались у минулих боях" : "не зважає на минулі позиції")}, " +
-                  $"{(copiesPlayers ? "б'ється з дистанції, найкращої для гравців" : "тримає свою дистанцію")}, " +
-                  $"{(exploitsCripple ? "заходить у мертву зону ворога, що не може повертати" : "не користається безпорадністю ворога")}");
+            lureUntil = feintRollAt = springUntil = -1f;
+            ambushChecked = ambushOn = false;
+            tacRollAt = tacRepairUntil = -1f; tacRepairing = false;
+            crossUntil = crossRollAt = chaseUntil = chaseRollAt = gaugeUntil = gaugeRollAt = hitRepRollAt = huntRollAt = -1f;
+            huntMast = -1;
+            vengeUntil = mastPanicUntil = -1f; recentLoss = 0f;
+            ownFallen = damage != null ? damage.FallenMasts : 0;
         }
 
         /// <summary>
@@ -332,6 +394,7 @@ namespace SailingGame.AI
         {
             ShipCannons.VolleyFired -= OnVolleyFired;
             ShipDamage.HitDone -= OnHitForCalibration;
+            ShipDamage.HitDone -= OnHitTaken;
             CannonballSystem.VolleyLanded -= OnVolleyLandedForCalibration;
             All.Remove(this);
             LogSummary("disabled");
@@ -340,7 +403,7 @@ namespace SailingGame.AI
         void Start()
         {
             SeedFromKnowledge();
-            RollCharacter();
+            if (captain == null) { ChooseCaptain(); RollCharacter(); }   // a battle (ResetBrain) has not drawn one yet
             if (log) Debug.Log($"[AI] {name}: under AI command ({(passive ? "passive" : difficulty.name)}, team {team.team})");
             battleStart = Time.time;
         }
@@ -359,6 +422,7 @@ namespace SailingGame.AI
             rangeTime = float.NegativeInfinity;
             mastTops.Clear();
             LogSummary("new battle");
+            ChooseCaptain();
             fireTurnSide = -1;
             committed = false;
             fireTurnBlocked[0] = fireTurnBlocked[1] = 0f;
@@ -410,7 +474,7 @@ namespace SailingGame.AI
             }
             if (Time.time >= nextThink)
             {
-                nextThink = Time.time + difficulty.reassessInterval * Random.Range(0.85f, 1.15f);
+                nextThink = Time.time + difficulty.reassessInterval * Cap.ThinkScale * Random.Range(0.85f, 1.15f);
                 Think();
                 if (mode == Mode.Struck) return;
             }
@@ -439,11 +503,13 @@ namespace SailingGame.AI
                 SetMode(Mode.Idle, "no enemy", "ворога немає");
                 return;
             }
-
+            var cap = Cap;
             float crew = damage != null ? damage.Crew / (float)Mathf.Max(1, damage.crewMax) : 1f;
             float flood = damage != null ? damage.Flooding : 0f;
             float power = damage != null ? damage.SailPower : 1f;
-            if ((damage != null && damage.Unmanned) || flood > 0.85f || (power < 0.05f && flood > 0.5f))
+            WatchOwnMasts();
+            // Strikes: the game's limit for men (M3.6), his own for the water (habits: Never strikes 92%, Strikes early 70% / 20% men)
+            if ((damage != null && damage.Unmanned) || flood > cap.StrikeFlood || (power < 0.05f && flood > 0.5f) || (cap.StrikeCrew > 0f && crew < cap.StrikeCrew))
             {
                 Strike(crew, flood, power);
                 return;
@@ -459,55 +525,75 @@ namespace SailingGame.AI
             float rakeGeometry = Mathf.Max(Mathf.InverseLerp(110f, 165f, rel), 0.6f * Mathf.InverseLerp(70f, 15f, rel));
             float speedEdge = Mathf.Clamp01((helm.TargetSpeed - (target.Helm != null ? target.Helm.TargetSpeed : 0f)) / 3f + 0.5f);
 
-            bool hurt = flood > 0.45f || crew < 0.3f || power < 0.35f;
-            bool stillHurt = mode == Mode.Retreat && (flood > 0.2f || crew < 0.3f || power < 0.35f);
+            // When he runs: his character's limits (M6.9.5); he comes back when the water is under 45% of his limit
+            bool hurt = flood > cap.RetreatFlood || crew < cap.RetreatCrew || power < cap.RetreatRig;
+            bool stillHurt = mode == Mode.Retreat && (flood > cap.RetreatFlood * 0.45f || crew < cap.RetreatCrew || power < cap.RetreatRig);
 
             float uApproach = inFight ? 0.15f : 1f;
             float uBroadside = inFight ? 0.75f : 0f;
-            float uRake = inFight ? difficulty.seeksRaking * (0.5f + 0.4f * rakeGeometry + 0.3f * (speedEdge - 0.5f)) : 0f;
-            // An enemy who can hardly turn: take station in her dead arc (off her bow or stern), where she can't answer
-            enemyHelpless = exploitsCripple && inFight ? EnemyHelplessness() : 0f;
-            if (enemyHelpless > 0.5f)
+            // Raking: weight × 0.5·(0.4 + 1.2 × his leaning) — 0.29..0.71 (Normal 0.5 before 2026-12-08)
+            float rakeDrive = 0.5f * (0.4f + 1.2f * cap.Lean(Act.Rake));
+            float uRake = inFight ? rakeDrive * (0.5f + 0.4f * rakeGeometry + 0.3f * (speedEdge - 0.5f)) : 0f;
+            // Trick: an enemy who can hardly turn — take station in her dead arc (off her bow or stern), where she can't answer
+            enemyHelpless = inFight ? EnemyHelplessness() : 0f;
+            if (cap.Has(Trick.Cripple) && enemyHelpless > 0.5f)
             {
-                uRake = Mathf.Max(uRake, (1.5f * enemyHelpless + 0.3f) * (0.4f + 0.6f * difficulty.seeksRaking));
-                if (!loggedCripple && uRake > 0.9f)
+                if (Time.time > crippleRollAt)
                 {
-                    loggedCripple = true;
+                    crippleRollAt = Time.time + 20f;
                     float spd = target.Helm != null ? target.Helm.Speed : 0f;
                     int fallen = target.Damage != null ? target.Damage.FallenMasts : 0;
-                    BattleRecorder.Move(team, "AI: rake the cripple");
-                    if (log) Debug.Log($"[AI] {name}: decision — the enemy can hardly turn (speed {spd:F1} m/s, swung at most {enemyYawPeak:F1}°/s lately, " +
-                                       $"{fallen} masts down; helpless {enemyHelpless:F2}): takes station off the bow or stern, out of the enemy's arc");
-                    Think($"рішення — ворог майже не повертає (хід {spd:F1} м/с, повертав не більше {enemyYawPeak:F1}°/с, " +
-                          $"щогл впало {fallen}): заходить з носа чи корми, де гармати ворога не дістають");
+                    crippleOn = Decide($"the dead arc of an enemy who can hardly turn (speed {spd:F1} m/s, swung ≤ {enemyYawPeak:F1}°/s, {fallen} masts down)",
+                                       "мертва зона ворога, що майже не повертає", cap.Lean(Trick.Cripple), enemyHelpless,
+                                       "AI: rake the cripple", "AI: leave the cripple", Trick.Cripple,
+                                       $"хід ворога {spd:F1} м/с, повертав ≤ {enemyYawPeak:F1}°/с, щогл впало {fallen}");
                 }
+                if (crippleOn) uRake = Mathf.Max(uRake, (1.5f * enemyHelpless + 0.3f) * (0.5f + 0.5f * cap.Mastery(Trick.Cripple)));
             }
-            else if (enemyHelpless < 0.3f) loggedCripple = false;
+            else if (enemyHelpless < 0.3f) { crippleOn = false; crippleRollAt = -1f; }
             RollWind();
             float uRam = RamDecision(dist, inFight, hurt);
             float uEvade = 0f;   // see ReloadWindows: turning away from her loaded side is a chance, not a rule
-            float uRetreat = difficulty.retreats && (hurt || stillHurt) ? 1.2f : 0f;
-            // Only the men are short (hull and rig sound): running does not bring them back — this captain may fight on
-            bool onlyMen = crew < 0.3f && flood <= 0.45f && power >= 0.35f;
-            if (uRetreat > 0f && onlyMen && fightsOn)
+            float uRetreat = hurt || stillHurt ? 1.2f : 0f;
+            // Only the men are short (hull and rig sound): running does not bring them back — he may fight on
+            bool onlyMen = crew < cap.RetreatCrew && flood <= cap.RetreatFlood && power >= cap.RetreatRig;
+            if (uRetreat > 0f && onlyMen)
             {
-                if (log && mode != Mode.Retreat && !loggedFightOn)
+                if (Time.time > fightOnRollAt)
                 {
-                    Debug.Log($"[AI] {name}: decision — few men ({crew * 100f:F0}%), but fights on (his character)");
-                    Think($"рішення — людей мало ({crew * 100f:F0}%), але б'ється далі (такий характер)");
-                    BattleRecorder.Move(team, "AI: fight on");
+                    fightOnRollAt = Time.time + 20f;
+                    fightsOn = Decide($"fights on with few men ({crew * 100f:F0}%)", "битись далі з малим екіпажем", cap.Lean(Act.FightsOn),
+                                      StrengthWorth(), "AI: fight on", "AI: run with few men", null, $"людей {crew * 100f:F0}%");
                 }
-                loggedFightOn = true;
-                uRetreat = 0f;
+                if (fightsOn) uRetreat = 0f;
             }
+            else { fightsOn = false; fightOnRollAt = -1f; }
             ReloadWindows(dist, inFight);
             if (shyUntil > Time.time) uEvade = Mathf.Max(uEvade, 1f);
 
+            // Tricks and habits of the moment (M6.9.6, M6.9.7)
+            float uLure = FeintDecision(dist, inFight, hurt, rel);
+            if (springUntil > Time.time) uBroadside = Mathf.Max(uBroadside, 1.5f);
+            if (CrossBowDecision(dist, inFight, hurt, rel)) uRake = Mathf.Max(uRake, 1.35f);
+            if (ChaseDecision(dist, inFight, hurt, rel)) uApproach = Mathf.Max(uApproach, 1.1f);
+            if (WeatherGaugeDecision(dist, inFight)) uApproach += 0.3f;
+            HitRepairerDecision(dist, inFight);
+            AmbushDecision(dist, inFight);
+            if (cap.Has(Habit.Hothead) && recentLoss > 0.03f && inFight && !hurt)
+            {
+                Note($"hothead: a broadside cost {recentLoss * 100f:F1}% — closes in for 20 s", $"гарячковий: залп коштував {recentLoss * 100f:F1}% — 20 с кидається впритул", "AI: close in");
+                closeUntil = Time.time + 20f;
+                recentLoss = 0f;
+            }
+            if (tacRepairUntil > Time.time || (tacRepairing && crewOrders != null && crewOrders.Busy)) uRetreat = Mathf.Max(uRetreat, 1.3f);
+            else tacRepairing = false;
+
             Mode best = Mode.Approach;
             float bestU = float.NegativeInfinity;
+            float hyst = cap.Hysteresis;
             void Consider(Mode m, float u)
             {
-                if (m == mode) u += 0.15f;   // don't flip-flop
+                if (m == mode) u += hyst;   // don't flip-flop (his stubbornness)
                 if (u > bestU) { bestU = u; best = m; }
             }
             Consider(Mode.Approach, uApproach);
@@ -516,36 +602,225 @@ namespace SailingGame.AI
             Consider(Mode.Evade, uEvade);
             Consider(Mode.Retreat, uRetreat);
             Consider(Mode.Ram, uRam);
+            Consider(Mode.Lure, uLure);
             SetMode(best, $"{target.name} {dist:F0} m; weighed approach {uApproach:F2}, broadside {uBroadside:F2}, " +
-                          $"rake {uRake:F2}, evade {uEvade:F2}, retreat {uRetreat:F2}, ram {uRam:F2}; crew {crew * 100f:F0}%, flooding {flood * 100f:F0}%, " +
+                          $"rake {uRake:F2}, evade {uEvade:F2}, retreat {uRetreat:F2}, ram {uRam:F2}, feint {uLure:F2}; crew {crew * 100f:F0}%, flooding {flood * 100f:F0}%, " +
                           $"rig {power * 100f:F0}%, enemy sees us {rel:F0}° off its bow, our speed edge {speedEdge:F2}",
                     $"{target.name} {dist:F0} м; зважив: зближення {uApproach:F2}, бортом {uBroadside:F2}, поздовжній {uRake:F2}, " +
-                    $"ухилитись {uEvade:F2}, відступ {uRetreat:F2}, таран {uRam:F2}; людей {crew * 100f:F0}%, води {flood * 100f:F0}%, рангоут {power * 100f:F0}%");
+                    $"ухилитись {uEvade:F2}, відступ {uRetreat:F2}, таран {uRam:F2}, фальшивий відступ {uLure:F2}; людей {crew * 100f:F0}%, води {flood * 100f:F0}%, рангоут {power * 100f:F0}%");
             ChooseAmmo(dist, to);
             ChooseDuty(flood, inFight);
+        }
+
+        /// <summary>Our losses as the larger share of hull or men (0..1), for his nerve.</summary>
+        float Losses => damage == null ? 0f : Mathf.Max(1f - damage.HullHealth, 1f - damage.Crew / (float)Mathf.Max(1, damage.crewMax));
+
+        /// <summary>His aiming mistake now: his level's × his nerve (losses shake him; a mast of his own just gone over, more).</summary>
+        float AimError => difficulty.aimError * Cap.NerveScale(Losses, Time.time < mastPanicUntil);
+
+        /// <summary>A mast of ours has gone over: nerve shaken for 10 s; a vengeful captain wants chain for 60 s.</summary>
+        void WatchOwnMasts()
+        {
+            int fallen = damage != null ? damage.FallenMasts : 0;
+            if (fallen > ownFallen)
+            {
+                mastPanicUntil = Time.time + 10f;
+                if (Cap.Has(Habit.Vengeful) && !Cap.Has(Habit.HatesChain))
+                {
+                    vengeUntil = Time.time + 60f;
+                    Note("vengeful: a mast of ours is down — chain at hers for 60 s", "мстивий: нашу щоглу збито — 60 с книпелі по її щоглах");
+                }
+            }
+            ownFallen = fallen;
+        }
+
+        /// <summary>0..1: our strength against hers (guns toward each other × share of men): 0.5 → 0, 1.5 → 1. For fighting on with few men.</summary>
+        float StrengthWorth()
+        {
+            if (target == null || target.Damage == null || cannons == null) return 0.5f;
+            var theirs = target.Helm != null ? target.Helm.Cannons : null;
+            float ours = Mathf.Max(cannons.FirableCount(Broadside.Port), cannons.FirableCount(Broadside.Starboard)) *
+                         (damage != null ? damage.Crew / (float)Mathf.Max(1, damage.crewMax) : 1f);
+            float hers = (theirs != null ? Mathf.Max(theirs.FirableCount(Broadside.Port), theirs.FirableCount(Broadside.Starboard)) : 30f) *
+                         target.Damage.Crew / (float)Mathf.Max(1, target.Damage.crewMax);
+            return Mathf.InverseLerp(0.5f, 1.5f, ours / Mathf.Max(hers, 0.1f));
+        }
+
+        // ------------------------------------------------------------------ tricks (MECHANICS.md M6.9.6)
+
+        /// <summary>
+        /// Feint: sound and in her reach, with her coming at us bow on, he may run (mode Lure, 40 s at most); if she follows
+        /// bow on (we within 30° of her bow — her guns can't bear) nearer than his range × 1.3, he springs it: lies broadside
+        /// (15 s). She does not follow for 30 s, or we are out of reach — he lets it go.
+        /// </summary>
+        float FeintDecision(float dist, bool inFight, bool hurt, float rel)
+        {
+            var cap = Cap;
+            if (lureUntil > Time.time)
+            {
+                float ideal = IdealRange(ammo);
+                if (rel < 30f && dist < ideal * 1.3f && Time.time - lureStart > 8f)
+                {
+                    lureUntil = -1f;
+                    springUntil = Time.time + 15f;
+                    Note($"the feint works: she follows bow on at {dist:F0} m — lies broadside", $"пастка спрацювала: ворог женеться носом на {dist:F0} м — лягає бортом", "AI: spring the feint");
+                    return 0f;
+                }
+                if (dist > worthRange[(int)AmmoKind.Round] * 1.3f || (Time.time - lureStart > 30f && rel > 60f) || hurt)
+                {
+                    lureUntil = -1f;
+                    Note("the feint does not work: she does not follow", "пастка не спрацювала: ворог не женеться — кидає фальшивий відступ");
+                    return 0f;
+                }
+                return 1.4f;
+            }
+            if (!cap.Has(Trick.Feint) || !inFight || hurt || Time.time < feintRollAt || target.Helm == null) return 0f;
+            float closing = Vector3.Dot(Flat(target.Velocity), Flat(transform.position - target.transform.position).normalized);
+            if (rel > 40f || closing < 0.5f || dist < IdealRange(ammo) * 0.9f) return 0f;
+            feintRollAt = Time.time + 45f;
+            float ourWait = Mathf.Min(Wait(Broadside.Port), Wait(Broadside.Starboard));
+            float e = 0.6f * Mathf.InverseLerp(0.5f, 3f, closing) + 0.4f * (ourWait < 2f ? 1f : 0.3f);
+            if (!Decide($"a feint (she closes at {closing:F1} m/s bow on)", "фальшивий відступ", cap.Lean(Trick.Feint), e,
+                        "AI: feint", "AI: no feint", Trick.Feint, $"ворог іде на нас носом, {closing:F1} м/с")) return 0f;
+            lureUntil = Time.time + 40f;
+            lureStart = Time.time;
+            return 1.4f;
+        }
+
+        /// <summary>
+        /// Crossing her bow: she heads at us (we within 25° of her bow), 150..450 m, we have way — get across her course
+        /// ahead of her stem and rake her there (Rake toward a point ahead of her bow). Worth: how much sooner we are there than she is.
+        /// </summary>
+        bool CrossBowDecision(float dist, bool inFight, bool hurt, float rel)
+        {
+            if (crossUntil > Time.time)
+            {
+                if (target.Helm != null) crossPoint = target.transform.position + target.Helm.Bow * Mathf.Clamp(dist * 0.4f, 60f, 150f);
+                return true;
+            }
+            var cap = Cap;
+            if (!cap.Has(Trick.CrossBow) || !inFight || hurt || Time.time < crossRollAt || target.Helm == null) return false;
+            if (rel > 25f || dist < 150f || dist > 450f || helm.Speed < 3f) return false;
+            crossRollAt = Time.time + 30f;
+            float ahead = Mathf.Clamp(dist * 0.4f, 60f, 150f);
+            Vector3 p = target.transform.position + target.Helm.Bow * ahead;
+            float ours = Flat(p - transform.position).magnitude / Mathf.Max(helm.Speed, 3f);
+            float hers = ahead / Mathf.Max(target.Helm.Speed, 0.5f);
+            float e = Mathf.InverseLerp(0.5f, 2f, hers / Mathf.Max(ours, 1f));
+            if (!Decide($"crossing her bow ({ours:F0} s for us, {hers:F0} s for her)", "прохід під носом ворога", cap.Lean(Trick.CrossBow), e,
+                        "AI: cross her bow", "AI: no crossing", Trick.CrossBow, $"нам {ours:F0} с, їй {hers:F0} с до точки")) return false;
+            crossPoint = p;
+            crossUntil = Time.time + Mathf.Min(ours * 1.5f + 5f, 40f);
+            return true;
+        }
+
+        /// <summary>Chase: she runs (opening, her stern to us) — go after her (straight, full sail, chain liked ×1.5) for 40 s.</summary>
+        bool ChaseDecision(float dist, bool inFight, bool hurt, float rel)
+        {
+            if (chaseUntil > Time.time) return true;
+            var cap = Cap;
+            if (!cap.Has(Trick.Chase) || hurt || Time.time < chaseRollAt || target.Helm == null || target.Damage == null) return false;
+            float away = Vector3.Dot(Flat(target.Velocity), Flat(target.transform.position - transform.position).normalized);
+            if (away < 1f || rel < 110f || dist < IdealRange(ammo) * 1.1f) return false;
+            chaseRollAt = Time.time + 30f;
+            float edge = helm.polar != null ? helm.TargetSpeed - target.Helm.TargetSpeed : 0f;
+            float herDamage = Mathf.Max(1f - target.Damage.HullHealth, 1f - target.Damage.Crew / (float)Mathf.Max(1, target.Damage.crewMax));
+            float e = 0.6f * Mathf.InverseLerp(-1f, 1.5f, edge) + 0.4f * herDamage;
+            if (!Decide($"a chase (she opens at {away:F1} m/s)", "переслідування втікача", cap.Lean(Trick.Chase), e,
+                        "AI: chase", "AI: let her go", Trick.Chase, $"вона відходить {away:F1} м/с, наша перевага в ході {edge:+0.0;-0.0} м/с")) return false;
+            chaseUntil = Time.time + 40f;
+            return true;
+        }
+
+        /// <summary>Weather gauge: before the fight, from leeward, he may go round to her windward side first (90 s at most).</summary>
+        bool WeatherGaugeDecision(float dist, bool inFight)
+        {
+            var wind = WindSystem.Instance;
+            if (wind == null) return false;
+            float windward = Vector3.Dot(Flat(transform.position - target.transform.position), -Flat(wind.DirectionVector).normalized);
+            if (gaugeUntil > Time.time)
+            {
+                if (inFight || windward > IdealRange(ammo) * 0.5f)
+                {
+                    gaugeUntil = -1f;
+                    Note("weather gauge: done", windward > 0f ? "навітряна позиція: вітер наш" : "навітряна позиція: бій почався раніше");
+                    return false;
+                }
+                return true;
+            }
+            var cap = Cap;
+            if (!cap.Has(Trick.WeatherGauge) || inFight || Time.time < gaugeRollAt) return false;
+            gaugeRollAt = Time.time + 60f;
+            float e = 0.5f * Mathf.InverseLerp(3f, 9f, wind.Speed) + 0.5f * (windward < 0f ? 1f : 0.2f);
+            if (!Decide($"the weather gauge (wind {wind.Speed:F1} m/s, {(windward < 0f ? "we are to leeward" : "we have it")})", "вийти на навітряну позицію",
+                        cap.Lean(Trick.WeatherGauge), e, "AI: weather gauge", "AI: no weather gauge", Trick.WeatherGauge,
+                        $"вітер {wind.Speed:F1} м/с, {(windward < 0f ? "ми під вітром" : "вітер уже наш")}")) return false;
+            gaugeUntil = Time.time + 90f;
+            return true;
+        }
+
+        /// <summary>
+        /// Hitting her while she repairs: her side toward us stays silent longer than 1.3 × her usual reload (her men are
+        /// busy: guns load three times slower) — close in for 15 s.
+        /// </summary>
+        void HitRepairerDecision(float dist, bool inFight)
+        {
+            var cap = Cap;
+            var theirs = target.Helm != null ? target.Helm.Cannons : null;
+            if (!cap.Has(Trick.HitRepairer) || !inFight || theirs == null || Time.time < hitRepRollAt || closeUntil > Time.time) return;
+            var facing = SideFacing(theirs, transform.position);
+            if (theirs.FirableCount(facing) == 0) return;
+            float slow = theirs.ReloadRemaining(facing) / Mathf.Max(theirs.reloadTime, 1f);
+            if (slow < 1.3f) return;
+            hitRepRollAt = Time.time + 30f;
+            if (Decide($"pressing her while her guns are slow ({slow:F1}× her reload)", "тиснути, поки ворог ремонтується", cap.Lean(Trick.HitRepairer),
+                       Mathf.InverseLerp(1.3f, 2.5f, slow), "AI: hit the repairer", "AI: leave the repairer", Trick.HitRepairer,
+                       $"її борт мовчить {slow:F1}× довше звичайного"))
+                closeUntil = Time.time + 15f;
+        }
+
+        /// <summary>Ambush: the first time she comes within reach this battle he may hold his first broadside for a sure one.</summary>
+        void AmbushDecision(float dist, bool inFight)
+        {
+            if (!inFight) { if (dist > worthRange[(int)AmmoKind.Round] * 1.5f) ambushChecked = false; return; }   // the fight broke off: again next time
+            if (ambushChecked) { if (ambushOn && volleys > ambushBase) ambushOn = false; return; }
+            ambushChecked = true;
+            ambushOn = false;
+            var cap = Cap;
+            if (!cap.Has(Trick.Ambush)) return;
+            var theirs = target.Helm != null ? target.Helm.Cannons : null;
+            bool herEmpty = theirs != null && !theirs.IsReady(SideFacing(theirs, transform.position));
+            float closing = Vector3.Dot(Flat(target.Velocity) - Flat(rb != null ? rb.linearVelocity : Vector3.zero), Flat(transform.position - target.transform.position).normalized);
+            float e = 0.4f + 0.3f * (herEmpty ? 1f : 0f) + 0.3f * (closing > 0.5f ? 1f : 0f);
+            ambushOn = Decide("an ambush: hold the first broadside for a sure one", "засідка: перший залп — лише напевно", cap.Lean(Trick.Ambush), e,
+                              "AI: ambush", "AI: no ambush", Trick.Ambush, herEmpty ? "її борт порожній" : "");
+            ambushBase = volleys;
         }
 
         /// <summary>
         /// All-hands jobs, the same ones the player orders (timed, cannot be called off, one at a time). A fire: once it
         /// has taken hold the captain weighs it: in the thick of a fight he keeps the men at the guns a while longer
-        /// (5-9 s), out of it he sends them at once (1-3 s); a fire eating the hull fast, or the hull nearly gone, at once.
-        /// Repairs when the hold fills (sooner while running away), or when a mast is badly hurt and she runs.
+        /// (5-9 s), out of it he sends them at once (1-3 s); a fire eating the hull fast, the hull nearly gone, or a captain
+        /// who fears fire, at once. Repairs when the hold fills past his limit (sooner while running away), or when a mast
+        /// is badly hurt and she runs. Not urgent and in her reach: a tactical repair (trick) or putting it off (a decision).
         /// </summary>
         void ChooseDuty(float flood, bool inFight)
         {
-            if (crewOrders == null || crewOrders.Busy) { fireNoticed = -1f; return; }
+            if (crewOrders == null) { fireNoticed = -1f; return; }
+            if (crewOrders.Busy) { fireNoticed = -1f; if (tacRepairUntil > 0f) { tacRepairing = true; tacRepairUntil = -1f; } return; }
+            var cap = Cap;
             var fire = crewOrders.GetComponent<ShipFire>();
             if (fire != null && fire.Count > 0 && crewOrders.FireReadyIn <= 0f)
             {
                 if (fireNoticed < 0f)
                 {
                     fireNoticed = Time.time;
-                    bool urgent = fire.TotalSize > 2.2f || (damage != null && damage.HullHealth < 0.25f);
+                    bool urgent = fire.TotalSize > 2.2f || (damage != null && damage.HullHealth < 0.25f) || cap.Has(Habit.FearsFire);
                     fireDelay = urgent ? 0f : inFight ? Random.Range(5f, 9f) : Random.Range(1f, 3f);
                     if (log) Debug.Log($"[AI] {name}: decision — fire aboard ({fire.Count} fires, size {fire.TotalSize:F1}, hull {damage?.HullHealth * 100f:F0}%): " +
                                        $"{(urgent ? "urgent, all hands at once" : inFight ? $"in the fight, guns first, all hands in {fireDelay:F1} s" : $"all hands in {fireDelay:F1} s")}");
                     Think($"рішення — пожежа на борту ({fire.Count} вогнищ, корпус {damage?.HullHealth * 100f:F0}%): " +
-                          $"{(urgent ? "терміново, всі гасити" : inFight ? $"бій, спершу гармати, всі гасити через {fireDelay:F0} с" : $"всі гасити через {fireDelay:F0} с")}");
+                          $"{(urgent ? (cap.Has(Habit.FearsFire) ? "боїться вогню — всі гасити одразу" : "терміново, всі гасити") : inFight ? $"бій, спершу гармати, всі гасити через {fireDelay:F0} с" : $"всі гасити через {fireDelay:F0} с")}");
                 }
                 if (Time.time - fireNoticed >= fireDelay && crewOrders.StartJob(CrewDuty.Fire))
                 {
@@ -560,7 +835,8 @@ namespace SailingGame.AI
             bool masts = damage != null && (damage.MastRepairNeeded(crewOrders.mastRepairTo) > 0.3f || damage.FallenMasts > 0);
             // More holes than the carpenters can handle: the water only gains, so all hands once it starts to tell
             bool overwhelmed = damage != null && damage.NeedsAllHands && flood > 0.08f;
-            bool repair = (leaking && (overwhelmed || flood > 0.5f || (flood > 0.2f && mode == Mode.Retreat))) || (masts && mode == Mode.Retreat);
+            float repairAt = cap.RepairFlood;   // his character: all hands at this much water in a fight (M6.9.5)
+            bool repair = (leaking && (overwhelmed || flood > repairAt || (flood > Mathf.Min(0.2f, repairAt) && mode == Mode.Retreat))) || (masts && mode == Mode.Retreat);
             string why = "", whyUa = "";
             if (repair)
             {
@@ -576,13 +852,13 @@ namespace SailingGame.AI
             }
             else if (leaking || masts)
             {
-                whyUa = "ремонт поки ні: " + (leaking ? $"{damage.UnderwaterHoles} пробоїн, води {flood * 100f:F0}% (всі на ремонт з 50%, у відступі з 20%" +
+                whyUa = "ремонт поки ні: " + (leaking ? $"{damage.UnderwaterHoles} пробоїн, води {flood * 100f:F0}% (всі на ремонт з {repairAt * 100f:F0}%, у відступі з 20%" +
                         (damage.NeedsAllHands ? ", або з 8%, коли теслярі не встигають" : "") + ")" : "") +
                         (masts ? (leaking ? "; " : "") + "щогли лагодить лише у відступі" : "");
                 why = "no repairs yet: ";
                 if (leaking)
                 {
-                    why += $"{damage.UnderwaterHoles} holes, flooding {flood * 100f:F0}% (all hands at 50%, or 20% running away";
+                    why += $"{damage.UnderwaterHoles} holes, flooding {flood * 100f:F0}% (all hands at {repairAt * 100f:F0}%, or 20% running away";
                     if (damage.NeedsAllHands) why += ", or 8% when the carpenters can't keep up";
                     why += ")";
                 }
@@ -596,19 +872,41 @@ namespace SailingGame.AI
                 Think($"рішення — {whyUa}");
             }
             loggedDutyWhy = why.Length > 0 ? key : "";
-            // In her reach and nothing urgent: a patient captain puts it off (the guns would load three times slower)
-            if (repair && flood < 0.5f && !(overwhelmed && flood > 0.3f) && target != null && InHerReach())
+            bool urgentWater = flood >= Mathf.Max(repairAt, 0.5f) || (overwhelmed && flood > 0.3f);
+            if (!repair) tacRepairUntil = -1f;   // nothing to repair any more: no reason to keep stern to her
+            // Tactical repair (trick): stern to her first, all hands when she can't answer — out of her reach, her side
+            // toward us empty, or 25 s gone
+            if (tacRepairUntil > Time.time && repair)
+            {
+                var theirs = target != null && target.Helm != null ? target.Helm.Cannons : null;
+                float herWait = theirs != null ? theirs.ReloadRemaining(SideFacing(theirs, transform.position)) : 99f;
+                bool ready = target == null || !InHerReach() || herWait > 4f || Time.time - tacStart > 25f || urgentWater;
+                if (!ready) return;
+                tacRepairUntil = Time.time + 2f;   // stern to her until the job has started
+            }
+            else if (repair && !urgentWater && target != null && InHerReach() && cap.Has(Trick.TacticalRepair) && Time.time > tacRollAt)
+            {
+                tacRollAt = Time.time + 20f;
+                float e = 1f - Mathf.Clamp01(flood / Mathf.Max(repairAt * 1.3f, 0.05f));
+                if (Decide($"a tactical repair (flooding {flood * 100f:F0}%)", "тактичний ремонт: спершу кормою до ворога", cap.Lean(Trick.TacticalRepair), e,
+                           "AI: tactical repair", "AI: plain repair", Trick.TacticalRepair, $"води {flood * 100f:F0}%"))
+                {
+                    tacRepairUntil = Time.time + 40f;
+                    tacStart = Time.time;
+                    return;
+                }
+            }
+            // In her reach and nothing urgent: he may put it off (the guns would load three times slower)
+            else if (repair && !urgentWater && target != null && InHerReach() && tacRepairUntil <= Time.time)
             {
                 if (Time.time > deferRollAt)
                 {
                     deferRollAt = Time.time + 12f;
-                    float pWait = Learned("AI: put off repairs", "AI: repair under fire", patienceChance);
-                    bool wait = Random.value < pWait;
+                    float ourWait = cannons != null ? Mathf.Min(Wait(Broadside.Port), Wait(Broadside.Starboard)) : 99f;
+                    float e = (1f - Mathf.Clamp01(flood / Mathf.Max(repairAt, 0.05f))) * (ourWait < 3f ? 1f : 0.6f);
+                    bool wait = Decide($"putting off the repairs in the enemy's reach (flooding {flood * 100f:F0}%)", "відкласти ремонт під гарматами ворога",
+                                       cap.Lean(Act.Patience), e, "AI: put off repairs", "AI: repair under fire", null, $"води {flood * 100f:F0}%");
                     deferUntil = wait ? Time.time + 12f : -1f;
-                    BattleRecorder.Move(team, wait ? "AI: put off repairs" : "AI: repair under fire");
-                    if (log) Debug.Log($"[AI] {name}: decision — {(wait ? "puts off the repairs for now" : "repairs anyway")}: in the enemy's reach, " +
-                                       $"flooding {flood * 100f:F0}% (chance to wait {pWait:P0})");
-                    Think($"рішення — {(wait ? "поки відкладає ремонт" : "ремонтується все одно")}: під гарматами ворога, води {flood * 100f:F0}% (шанс чекати {Pct(pWait)})");
                 }
                 if (Time.time < deferUntil) return;
             }
@@ -624,40 +922,41 @@ namespace SailingGame.AI
 
         /// <summary>
         /// Her reload against ours (seen, not guessed: her side toward us has fired and is reloading). Her side empty for
-        /// more than 5 s and ours loaded (or nearly): he may close in to grapeshot range while it lasts (boldChance). Her
-        /// side loaded and ours empty for more than 3 s: he may turn bow or stern to her (shyChance, scaled by the
-        /// difficulty). Each window is rolled once.
+        /// more than 5 s and ours loaded (or nearly): he may close in to grapeshot range while it lasts — worth: whether he
+        /// gets there before she is loaded again and how much better grape is now. Her side loaded and ours empty for more
+        /// than 3 s: he may turn bow or stern to her — worth: how long ours still takes and how close she is. Each window is
+        /// weighed once (MECHANICS.md M6.9.4).
         /// </summary>
         void ReloadWindows(float dist, bool inFight)
         {
             var theirs = target.Helm != null ? target.Helm.Cannons : null;
             if (theirs == null || cannons == null || !inFight) return;
+            var cap = Cap;
             var facing = SideFacing(theirs, transform.position);
             float herWait = theirs.FirableCount(facing) > 0 ? theirs.ReloadRemaining(facing) : float.PositiveInfinity;
             float ourWait = Mathf.Min(Wait(Broadside.Port), Wait(Broadside.Starboard));
-            if (herWait > 5f && ourWait < 2f && dist > IdealRange(AmmoKind.Grape) && Time.time > windowRolledAt)
+            float grape = IdealRange(AmmoKind.Grape);
+            if (herWait > 5f && ourWait < 2f && dist > grape && Time.time > windowRolledAt)
             {
-                windowRolledAt = Time.time + Mathf.Min(herWait, 15f);
-                float pBold = Learned("AI: close in", "AI: keep the range", boldChance);
-                bool go = Random.value < pBold;
-                if (go) closeUntil = Time.time + Mathf.Min(herWait, 15f);
-                BattleRecorder.Move(team, go ? "AI: close in" : "AI: keep the range");
-                if (log) Debug.Log($"[AI] {name}: decision — enemy {facing} side is empty for {Mathf.Min(herWait, 99f):F0} s, ours loaded: " +
-                                   $"{(go ? "closes in for grape" : "keeps the range")} (chance {pBold:P0})");
-                Think($"рішення — борт ворога до нас порожній уже {Mathf.Min(herWait, 99f):F0} с, наш заряджений: " +
-                      $"{(go ? "зближується на картеч" : "тримає дистанцію")} (шанс {Pct(pBold)})");
+                float window = Mathf.Min(herWait, 15f);
+                windowRolledAt = Time.time + window;
+                float closeTime = Mathf.Max(dist - grape, 0f) / Mathf.Max(helm.TargetSpeed, 2f);
+                float fits = Mathf.Clamp01(window / Mathf.Max(closeTime, 1f));
+                float cur = lastWorth[(int)ammo];
+                float grapeEdge = cur > 0f ? Mathf.InverseLerp(0.8f, 1.5f, lastWorth[(int)AmmoKind.Grape] / cur) : 0.5f;
+                if (Decide($"closing in for grape (her {facing} side empty for {Mathf.Min(herWait, 99f):F0} s, {closeTime:F0} s to get there)",
+                           "зблизитись на картеч, поки борт ворога порожній", cap.Lean(Act.Bold), 0.6f * fits + 0.4f * grapeEdge,
+                           "AI: close in", "AI: keep the range", null, $"її борт порожній ще {Mathf.Min(herWait, 99f):F0} с, дійти — {closeTime:F0} с"))
+                    closeUntil = Time.time + window;
             }
-            float shy = Learned("AI: turn away", "AI: hold on", shyChance) * difficulty.evades;
-            if (herWait <= 0.5f && ourWait > 3f && dist < range[(int)AmmoKind.Round] && Time.time > shyRolledAt && shy > 0f)
+            float reach = range[(int)AmmoKind.Round];
+            if (herWait <= 0.5f && ourWait > 3f && dist < reach && Time.time > shyRolledAt)
             {
                 shyRolledAt = Time.time + ourWait;
-                bool go = Random.value < shy;
-                if (go) shyUntil = Time.time + Mathf.Min(ourWait, 12f);
-                BattleRecorder.Move(team, go ? "AI: turn away" : "AI: hold on");
-                if (log) Debug.Log($"[AI] {name}: decision — enemy {facing} side is loaded, ours empty for {ourWait:F0} s: " +
-                                   $"{(go ? "turns bow or stern to the enemy" : "holds on")} (chance {shy:P0})");
-                Think($"рішення — борт ворога до нас заряджений, наш порожній ще {ourWait:F0} с: " +
-                      $"{(go ? "повертається до ворога носом чи кормою" : "тримається")} (шанс {Pct(shy)})");
+                float e = 0.5f * Mathf.InverseLerp(3f, 12f, ourWait) + 0.5f * Mathf.InverseLerp(reach, 0.4f * reach, dist);
+                if (Decide($"turning bow or stern to her loaded {facing} side (ours empty for {ourWait:F0} s)", "відвернути від зарядженого борту ворога",
+                           cap.Lean(Act.Shy), e, "AI: turn away", "AI: hold on", null, $"наш борт порожній ще {ourWait:F0} с, до неї {dist:F0} м"))
+                    shyUntil = Time.time + Mathf.Min(ourWait, 12f);
             }
             if (herWait < 1f) closeUntil = Mathf.Min(closeUntil, Time.time);   // she is loaded again: back to the range
             if (ourWait < 0.5f) shyUntil = Mathf.Min(shyUntil, Time.time);       // we are loaded again
@@ -674,18 +973,37 @@ namespace SailingGame.AI
         float windRolledAt = -1f;
         int turnSign;               // the way round the helm takes: +1 / -1, 0 = the shorter way
 
-        /// <summary>Every windRollEvery seconds: does he reckon with the wind in his turns this while (a chance, scaled by the difficulty).</summary>
+        /// <summary>
+        /// Every windRollEvery seconds: does he reckon with the wind in his turns this while (M6.7, a decision M6.9.4:
+        /// worth 0.9 when the shorter turn to where he wants to go passes within 30° of the wind, else 0.4). A captain who
+        /// never turns through the wind (habit) always does. Shown only when it changes.
+        /// </summary>
         void RollWind()
         {
             if (Time.time < windRolledAt) return;
             windRolledAt = Time.time + windRollEvery;
-            float p = Learned("AI: reads the wind", "AI: ignores the wind", readsWindChance) * (0.5f + 0.5f * difficulty.evades);
             bool was = readsWind;
-            readsWind = Random.value < p;
-            BattleRecorder.Move(team, readsWind ? "AI: reads the wind" : "AI: ignores the wind");
+            var cap = Cap;
+            if (cap.Has(Habit.NeverThroughWind)) readsWind = true;
+            else
+            {
+                var wind = WindSystem.Instance;
+                float e = 0.4f;
+                if (wind != null && hasHeading)
+                {
+                    float cur = Heading(helm.Bow);
+                    int shorter = Mathf.DeltaAngle(cur, desiredHeading) >= 0f ? 1 : -1;
+                    TurnPath(wind, cur, desiredHeading, shorter, out bool eye);
+                    if (eye) e = 0.9f;
+                }
+                readsWind = Decide("reckoning with the wind in his turns", "зважати на вітер у поворотах", cap.Lean(Act.ReadsWind), e,
+                                   "AI: reads the wind", "AI: ignores the wind", null, e > 0.5f ? "поворот іде через вітер" : "", gate: false, show: false);
+            }
             if (readsWind == was) return;
-            if (log) Debug.Log($"[AI] {name}: decision — {(readsWind ? "reckons with the wind in his turns" : "turns the shorter way, wind or no wind")} (chance {p:P0})");
-            Think(readsWind ? $"рішення — зважає на вітер у поворотах (шанс {Pct(p)})" : $"рішення — повертає коротшим шляхом, не зважаючи на вітер (шанс зважати {Pct(p)})");
+            if (log) Debug.Log($"[AI] {name}: decision — {(readsWind ? "reckons with the wind in his turns" : "turns the shorter way, wind or no wind")}");
+            string ua = readsWind ? "зважає на вітер у поворотах" : "повертає коротшим шляхом, не зважаючи на вітер";
+            Think("рішення — " + ua);
+            CaptainJournal.Add(this, ua, null, true, readsWind);
         }
 
         /// <summary>
@@ -728,27 +1046,28 @@ namespace SailingGame.AI
             int shorter = delta >= 0f ? 1 : -1;
             sign = 0;
             if (!readsWind || wind == null || Mathf.Abs(delta) < 10f) return TurnTime(Mathf.Abs(delta));
-            float a = TurnPath(wind, cur, to, shorter, out _), b = TurnPath(wind, cur, to, -shorter, out _);
+            float a = TurnPath(wind, cur, to, shorter, out bool eyeA), b = TurnPath(wind, cur, to, -shorter, out bool eyeB);
             sign = b < a * 0.9f ? -shorter : shorter;   // the long way only when clearly quicker
+            // A captain who never turns through the wind (habit): the way round that keeps off it, if there is one
+            if (Cap.Has(Habit.NeverThroughWind) && eyeA != eyeB) { sign = eyeA ? -shorter : shorter; return eyeA ? b : a; }
             return Mathf.Min(a, b);
         }
 
         /// <summary>
-        /// Weight of the Ram mode now. A chance of going for it is rolled each time a ram is worth it (RamWorth over 0.5,
-        /// rolls at most once per ramCooldown); once going, he holds to it while it is still worth something, until his
-        /// stem strikes or the time runs out. Never on Easy (seeksRaking 0), never hurt.
+        /// Weight of the Ram mode now. Weighed each time a ram is worth something (RamWorth over 0.2, at most once per
+        /// ramCooldown) as a decision (M6.9.3: his leaning × the worth); once going, he holds to it while it is still
+        /// worth something, until his stem strikes or the time runs out. Never when hurt.
         /// </summary>
         float RamDecision(float dist, bool inFight, bool hurt)
         {
             var col = ShipCollisions.Instance;
-            if (col == null || difficulty.seeksRaking <= 0f || target == null) return 0f;
+            if (col == null || target == null) return 0f;
             // The blow is struck: back to the guns (her side is right there)
             if (ramUntil > 0f && Time.time - col.LastBlow(team, target) < 3f)
             {
                 ramUntil = -1f;
                 ramRolledAt = Time.time + ramCooldown;
-                if (log) Debug.Log($"[AI] {name}: decision — the ram is home, back to the guns");
-                Think("рішення — таран вдався, назад до гармат");
+                Note("the ram is home, back to the guns", "таран вдався, назад до гармат");
                 return 0f;
             }
             if (hurt || !inFight || dist > ramRange) { ramUntil = Mathf.Min(ramUntil, -1f); return 0f; }
@@ -758,20 +1077,15 @@ namespace SailingGame.AI
                 if (worth > 0.2f) { ramAim = aim; return 1.3f + 0.3f * worth; }
                 ramUntil = -1f;
                 ramRolledAt = Time.time + ramCooldown * 0.5f;
-                if (log) Debug.Log($"[AI] {name}: decision — gives up the ram (no longer worth it: {worth:F2})");
-                Think("рішення — кидає таран: більше не варто");
+                Note($"gives up the ram (no longer worth it: {worth:F2})", "кидає таран: більше не варто");
                 return 0f;
             }
-            if (worth <= 0.5f || Time.time < ramRolledAt) return 0f;
-            float p = Learned("AI: ram", "AI: no ram", ramChance) * (0.4f + 0.6f * difficulty.seeksRaking);
-            bool go = Random.value < p;
+            if (worth <= 0.2f || Time.time < ramRolledAt) return 0f;
             ramRolledAt = Time.time + ramCooldown;
             col.Reckon(team, target, closing, out float hpHer, out float hpUs, out float holes);
-            BattleRecorder.Move(team, go ? "AI: ram" : "AI: no ram");
-            if (log) Debug.Log($"[AI] {name}: decision — a ram is worth it ({worth:F2}: in {t:F0} s at {closing:F1} m/s into the enemy's side, " +
-                               $"reckoned −{hpHer:F0} HP and {holes:F2} m² of holes to it, −{hpUs:F0} HP to us): {(go ? "RAMS" : "keeps to the guns")} (chance {p:P0})");
-            Think($"рішення — таран вигідний ({worth:F2}: за {t:F0} с, {closing:F1} м/с у борт ворога, йому −{hpHer:F0} HP і пробоїни {holes:F2} м², " +
-                  $"нам −{hpUs:F0} HP): {(go ? "ТАРАНИТЬ" : "лишається при гарматах")} (шанс {Pct(p)})");
+            bool go = Decide($"a ram (in {t:F0} s at {closing:F1} m/s into her side, reckoned −{hpHer:F0} HP and {holes:F2} m² of holes to her, −{hpUs:F0} HP to us)",
+                             "таран", Cap.Lean(Act.Ram), worth, "AI: ram", "AI: no ram", null,
+                             $"за {t:F0} с, {closing:F1} м/с у борт; їй −{hpHer:F0} HP і пробоїни {holes:F2} м², нам −{hpUs:F0} HP");
             if (!go) return 0f;
             ramUntil = Time.time + t + 10f;
             ramAim = aim;
@@ -860,7 +1174,9 @@ namespace SailingGame.AI
                 int hunters = 0;
                 foreach (var ai in All)
                     if (ai != this && ai.team != null && ai.team.team == team.team && ai.target == t && ai.mode != Mode.Struck) hunters++;
-                float score = d + 220f * hunters - (t == target ? 120f : 0f);
+                // His teamwork spreads us over several (80..360 m per hunter); a predator is drawn to a hurt one (up to −200 m)
+                float hurtShare = t.Damage != null ? Mathf.Max(1f - t.Damage.HullHealth, 1f - t.Damage.Crew / (float)Mathf.Max(1, t.Damage.crewMax)) : 0f;
+                float score = d + Cap.TeamSpread * hunters - (t == target ? 120f : 0f) - 200f * Cap[Axis.Predation] * hurtShare;
                 if (score < bestScore) { bestScore = score; best = t; }
             }
             if (best != target && log && best != null)
@@ -890,6 +1206,9 @@ namespace SailingGame.AI
             return dist < range[(int)AmmoKind.Round] * 0.95f && target.Fighting;
         }
 
+        /// <summary>The hit chance a ball must have before he fires: his level's minimum × his fire discipline (0.85..1.35), at most 90%.</summary>
+        float MinChance => Mathf.Min(difficulty.minCoverage * Cap.HoldFire, 0.9f);
+
         float Wait(Broadside side) => cannons.FirableCount(side) > 0 ? cannons.ReloadRemaining(side) : float.PositiveInfinity;
 
         /// <summary>
@@ -901,7 +1220,7 @@ namespace SailingGame.AI
         void ChooseAmmo(float dist, Vector3 to)
         {
             AmmoKind want = AmmoKind.Round;
-            if (difficulty.switchesAmmo && target.Damage != null)
+            if (target.Damage != null)
             {
                 // A new draw every 8 s (or at once if the shot drawn can no longer reach her)
                 bool reaches = dist <= worthRange[(int)rolledAmmo];
@@ -912,6 +1231,8 @@ namespace SailingGame.AI
                 }
                 want = rolledAmmo;
             }
+            if (want == AmmoKind.Chain) MastHuntDecision();
+            else huntMast = -1;
             if (want == ammo)
             {
                 if (pendingAmmo != want && log)
@@ -970,21 +1291,67 @@ namespace SailingGame.AI
                 v[k] *= 60f / Mathf.Max(cannons.reloadTime * Mathf.Max(a.reloadMultiplier, 0.1f), 1f);
                 if ((AmmoKind)k == AmmoKind.Chain)
                     v[k] += hits * 0.004f * d.SailPower * (speedEdge > 0.5f ? 1.5f : 0.6f);
-                best = Mathf.Max(best, v[k]);
             }
+            // His taste in shot (M6.9.4): the worth as he sees it; chasing — chain ×1.5
+            var raw = (float[])v.Clone();
+            for (int k = 0; k < 3; k++) lastWorth[k] = raw[k];
+            var cap = Cap;
+            Vector3 bias = cap.AmmoTaste;
+            if (chaseUntil > Time.time) bias.y *= 1.5f;
+            for (int k = 0; k < 3; k++) { v[k] *= Mathf.Max(bias[k], 0f); best = Mathf.Max(best, v[k]); }
             if (best <= 0f) return AmmoKind.Round;
-            float sum = 0f;
+            // Vengeful: a mast of ours went over — chain at hers while it lasts, if chain reaches
+            if (vengeUntil > Time.time && v[(int)AmmoKind.Chain] > 0f)
+            {
+                Think("мстивий: книпелі по її щоглах");
+                return AmmoKind.Chain;
+            }
+            float temperature = cap.AmmoTemperature, sum = 0f;
             var p = new float[3];
-            for (int k = 0; k < 3; k++) { p[k] = v[k] > 0f ? Mathf.Exp((v[k] - best) / (ammoTemperature * best)) : 0f; sum += p[k]; }
+            for (int k = 0; k < 3; k++) { p[k] = v[k] > 0f ? Mathf.Exp((v[k] - best) / (temperature * best)) : 0f; sum += p[k]; }
+            // Every shot that reaches her keeps at least 5% (unless a habit forbids it)
+            for (int k = 0; k < 3; k++) p[k] /= sum;
+            sum = 0f;
+            for (int k = 0; k < 3; k++) { if (v[k] > 0f) p[k] = Mathf.Max(p[k], 0.05f); sum += p[k]; }
             float r = Random.value * sum, acc = 0f;
             int pick = 0;
             for (int k = 0; k < 3; k++) { acc += p[k]; if (p[k] > 0f && r <= acc) { pick = k; break; } }
             if (log)
-                Debug.Log($"[AI] {name}: shot worth at {dist:F0} m (share of the enemy's defeat per minute): Round {v[0] * 100f:F1}% (p {p[0] / sum:P0}), " +
-                          $"Chain {v[1] * 100f:F1}% (p {p[1] / sum:P0}), Grape {v[2] * 100f:F1}% (p {p[2] / sum:P0}) → draws {(AmmoKind)pick}");
-            Think($"цінність снарядів на {dist:F0} м (частка поразки ворога за хвилину): ядра {v[0] * 100f:F1}% (шанс {Pct(p[0] / sum)}), " +
-                  $"книпелі {v[1] * 100f:F1}% ({Pct(p[1] / sum)}), картеч {v[2] * 100f:F1}% ({Pct(p[2] / sum)}) → обрав {Ua((AmmoKind)pick)}");
+                Debug.Log($"[AI] {name}: shot worth at {dist:F0} m (share of the enemy's defeat per minute; his taste x{bias.x:F1}/{bias.y:F1}/{bias.z:F1}): " +
+                          $"Round {raw[0] * 100f:F1}% (p {p[0] / sum:P0}), Chain {raw[1] * 100f:F1}% (p {p[1] / sum:P0}), Grape {raw[2] * 100f:F1}% (p {p[2] / sum:P0}) → draws {(AmmoKind)pick}");
+            Think($"цінність снарядів на {dist:F0} м (частка поразки ворога за хвилину): ядра {raw[0] * 100f:F1}% (шанс {Pct(p[0] / sum)}), " +
+                  $"книпелі {raw[1] * 100f:F1}% ({Pct(p[1] / sum)}), картеч {raw[2] * 100f:F1}% ({Pct(p[2] / sum)}) → обрав {Ua((AmmoKind)pick)}" +
+                  $" (смак капітана: ×{bias.x:F1} / ×{bias.y:F1} / ×{bias.z:F1})");
             return (AmmoKind)pick;
+        }
+
+        /// <summary>
+        /// Mast hunt (trick): with chain, he may aim at her most hurt mast still standing (worth: how near it is to going
+        /// over, from what is seen) until it falls. Weighed every 20 s while chain is his shot.
+        /// </summary>
+        void MastHuntDecision()
+        {
+            var d = target != null ? target.Damage : null;
+            if (d == null) { huntMast = -1; return; }
+            if (huntMast >= 0 && (huntMast >= d.MastCount || d.MastHealth(huntMast) <= 0f))
+            {
+                Note($"mast hunt: mast {huntMast} is down", "полювання на щогли: щогла впала");
+                huntMast = -1;
+            }
+            var cap = Cap;
+            if (!cap.Has(Trick.MastHunt) || huntMast >= 0 || Time.time < huntRollAt) return;
+            huntRollAt = Time.time + 20f;
+            int weakest = -1;
+            float low = 2f;
+            for (int i = 0; i < d.MastCount; i++)
+            {
+                float h = d.MastHealth(i);
+                if (h > 0f && h < low) { low = h; weakest = i; }
+            }
+            if (weakest < 0) return;
+            if (Decide($"hunting her weakest mast ({weakest}, {low * 100f:F0}%)", "полювання на щогли", cap.Lean(Trick.MastHunt),
+                       Mathf.InverseLerp(0.1f, 0.8f, 1f - low), "AI: hunt a mast", "AI: chain anywhere", Trick.MastHunt, $"найслабша щогла — {low * 100f:F0}%"))
+                huntMast = weakest;
         }
 
         /// <summary>
@@ -994,7 +1361,8 @@ namespace SailingGame.AI
         /// </summary>
         float IdealRange(AmmoKind k)
         {
-            float own = bestRange[(int)k];
+            // His character: nearer or further than the table's best, never past where the shot still hits
+            float own = Mathf.Clamp(bestRange[(int)k] * Cap.RangeScale, 50f, Mathf.Max(worthRange[(int)k], 50f));
             if (!copiesPlayers || !PlayersBestRange((int)k, out float theirs, out float n)) return own;
             return Mathf.Lerp(own, Mathf.Min(theirs, worthRange[(int)k]), Mathf.Min(n / 20f, 0.6f));
         }
@@ -1250,6 +1618,17 @@ namespace SailingGame.AI
             ExpectedByVolley[volley] = firingExpected;
         }
 
+        /// <summary>What hits on us cost lately (share of men + share of hull, forgotten over ~4 s): a hothead answers it (M6.9.7).</summary>
+        void OnHitTaken(ShipDamage ship, CannonballSystem.ShipHit h, int crew, float hp, int guns, int masts)
+        {
+            if (ship != damage || damage == null) return;
+            recentLoss *= Mathf.Exp(-(Time.time - recentLossAt) / 4f);
+            recentLossAt = Time.time;
+            recentLoss += crew / (float)Mathf.Max(1, damage.crewMax) + hp / Mathf.Max(damage.hullHPMax, 1f);
+        }
+
+        float recentLossAt;
+
         void OnHitForCalibration(ShipDamage ship, CannonballSystem.ShipHit h, int crew, float hp, int guns, int masts)
         {
             if (h.volley == 0 || h.exit || h.part == HitPart.Deck || !pendingVolleys.TryGetValue(h.volley, out var v)) return;
@@ -1306,7 +1685,7 @@ namespace SailingGame.AI
             float length = h.Length, beam = 2f * Mathf.Max(h.HalfWidthAt((h.zMin + h.zMax) * 0.5f), length * 0.12f);
             float width = length * sinA + beam * Mathf.Sqrt(Mathf.Max(0f, 1f - sinA * sinA));
             // insideUnitCircle: each axis has a standard deviation of half the radius
-            float aimDeg = difficulty.aimError * BearingScale(dist);
+            float aimDeg = AimError * BearingScale(dist);
             float sx = Mathf.Sqrt(Mathf.Pow(0.5f * a.dispersion.x + 0.5f * a.pelletSpread, 2f) + aimDeg * aimDeg);
             // The lead mistake moves the aim along her course: across our line of fire when she is broadside on
             float lead = LeadSigma(dist, tofAt);
@@ -1321,7 +1700,7 @@ namespace SailingGame.AI
                 default: yMin = h.waterlineY - 2f; yMax = h.deckY + 1.5f; break;   // under water the ball still holes her 3-4 m on
             }
             float sigmaDisp = dist * Mathf.Tan(0.5f * a.dispersion.y * Mathf.Deg2Rad);
-            float rangeErr = Mathf.Sqrt(Mathf.Pow(dist * Mathf.Tan(difficulty.aimError * Mathf.Deg2Rad) * 4f * RangeScale(dist), 2f) +
+            float rangeErr = Mathf.Sqrt(Mathf.Pow(dist * Mathf.Tan(AimError * Mathf.Deg2Rad) * 4f * RangeScale(dist), 2f) +
                                         Mathf.Pow(lead * Mathf.Sqrt(Mathf.Max(0f, 1f - sinA * sinA)), 2f));
             float sigmaAim = rangeErr * Mathf.Tan(descent * Mathf.Deg2Rad);
             float sigmaY = Mathf.Max(Mathf.Sqrt(sigmaDisp * sigmaDisp + sigmaAim * sigmaAim), 0.05f) * spread;
@@ -1405,10 +1784,12 @@ namespace SailingGame.AI
             {
                 case Mode.Approach:
                 {
-                    // Head for a point on her windward side, where she will be
+                    // Head for a point on her windward side, where she will be (weather gauge: further to windward;
+                    // a chase: straight for her)
                     float lead = Mathf.Clamp(dist / Mathf.Max(helm.TargetSpeed, 4f), 0f, 40f);
                     Vector3 windward = -wind.DirectionVector;
-                    goal = tp + Flat(target.Velocity) * lead + Flat(windward).normalized * ideal * 0.6f;
+                    float offset = chaseUntil > Time.time ? 0f : gaugeUntil > Time.time ? 1.3f : 0.6f;
+                    goal = tp + Flat(target.Velocity) * lead + Flat(windward).normalized * ideal * offset;
                     hasGoal = true;
                     break;
                 }
@@ -1432,6 +1813,15 @@ namespace SailingGame.AI
                     float swing = Vector3.SignedAngle(fromHer, end, Vector3.up);
                     Vector3 step = Quaternion.AngleAxis(Mathf.Clamp(swing, -50f, 50f), Vector3.up) * fromHer;
                     goal = tp + step * station;
+                    hasGoal = true;
+                    break;
+                }
+                case Mode.Rake when crossUntil > Time.time:
+                {
+                    // Crossing her bow: for the point ahead of her stem; there (within 30° of her bow) lie broadside
+                    float rel = Vector3.Angle(tBow, -to.normalized);
+                    if (rel < 30f) { PreferBroadside(bearing, dist, Mathf.Min(ideal, dist)); break; }
+                    goal = crossPoint;
                     hasGoal = true;
                     break;
                 }
@@ -1468,6 +1858,7 @@ namespace SailingGame.AI
                     break;
                 }
                 case Mode.Retreat:
+                case Mode.Lure:
                 {
                     // Stern to her first (the smallest target, out of her broadside), downwind if that is near enough
                     Vector3 away = Flat(wind.DirectionVector).normalized * 0.4f + (dist > 1f ? -to / dist : Vector3.zero);
@@ -1482,11 +1873,13 @@ namespace SailingGame.AI
             {
                 Mode.Approach => $"approach: to the enemy's windward side, {Flat(goal - pos).magnitude:F0} m to go",
                 Mode.Broadside => $"broadside: {BestSide()} toward the enemy, range {dist:F0} m (wants {ideal:F0})",
+                Mode.Rake when crossUntil > Time.time => "crossing the enemy's bow",
                 Mode.Rake when enemyHelpless > 0.5f => hasGoal ? $"dead arc: round to the enemy's bow or stern ({Flat(goal - pos).magnitude:F0} m to go)"
                                                                 : $"dead arc: lying off the enemy's bow or stern, broadside to it ({dist:F0} m)",
                 Mode.Rake => hasGoal ? "rake: across the enemy's bow or stern" : $"rake: lying broadside there ({dist:F0} m)",
                 Mode.Evade => "evade: bow or stern to the enemy's loaded guns",
-                Mode.Retreat => "retreat: away, off the wind",
+                Mode.Retreat => tacRepairUntil > Time.time || tacRepairing ? "tactical repair: stern to the enemy" : "retreat: away, off the wind",
+                Mode.Lure => "feint: running, to draw the enemy in bow on",
                 Mode.Ram => $"ram: stem into the enemy's side, {Flat(goal - pos).magnitude:F0} m to go",
                 _ => mode.ToString(),
             };
@@ -1646,7 +2039,7 @@ namespace SailingGame.AI
                 if (risk > 0.3f) { planWhy[s] = $"collision risk {risk:F2} on the firing heading"; continue; }
                 Vector3 lineDir = Dir(Heading(Flat(target.transform.position + herVel * t - transform.position - myVel * t)));
                 float chance = HitChance(k, a, d, Mathf.Abs(Vector3.Cross(tBow, lineDir).y));
-                if (chance < difficulty.minCoverage * 0.7f) { planWhy[s] = $"hit chance then only {chance * 100f:F0}% at {d:F0} m"; continue; }
+                if (chance < MinChance * 0.7f) { planWhy[s] = $"hit chance then only {chance * 100f:F0}% at {d:F0} m"; continue; }
                 // Soonest volley first; a poor chance counts as a few seconds later; keep to the side already chosen
                 float score = t + (1f - chance) * 6f - (s == fireTurnSide ? 2f : 0f);
                 if (score < bestScore)
@@ -1880,7 +2273,8 @@ namespace SailingGame.AI
                 // This broadside's mistakes: bearing, range, her speed (drawn once per broadside)
                 if (!noiseRolled[s])
                 {
-                    aimNoise[s] = new Vector2(Gauss() * difficulty.aimError, Gauss() * difficulty.aimError);
+                    float err = AimError;   // his level's × his nerve (M6.9.5)
+                    aimNoise[s] = new Vector2(Gauss() * err, Gauss() * err);
                     leadNoise[s] = Gauss() * difficulty.leadError;
                     noiseRolled[s] = true;
                 }
@@ -1915,7 +2309,10 @@ namespace SailingGame.AI
                 float chance = HitChance((int)a.kind, a, dist, sinA);
                 // The turn onto this heading is about to be given up: a fair shot is better than none
                 bool lastChance = committed && fireTurnSide == s && fireTurnUntil - Time.time < 2f;
-                float need = lastChance ? difficulty.minCoverage * 0.5f : difficulty.minCoverage;
+                float need = lastChance ? MinChance * 0.5f : MinChance;
+                // Ambush (trick): the first broadside only a sure one, or close in; Opens far (habit): the first one even a poor one
+                if (ambushOn && volleys == ambushBase && dist > IdealRange(a.kind) * 0.7f) need = Mathf.Min(MinChance * 1.6f, 0.9f);
+                else if (volleys == 0 && !ambushOn && Cap.Has(Habit.OpensFar)) need = MinChance * 0.4f;
                 bool good = inArc && inReach && chance >= need && LineClear(muzzle, p);
 
                 helm.AimAt(side, p);
@@ -2096,6 +2493,10 @@ namespace SailingGame.AI
                         }
                         mastTops[target] = top;
                     }
+                    // Mast hunt: at that mast, half its height
+                    var mz = huntMast >= 0 ? target.GetComponent<ShipHitZones>() : null;
+                    if (mz != null && huntMast < mz.Masts.Count)
+                        return new Vector3(h.centerX, h.deckY + 0.5f * (mz.Masts[huntMast].top - h.deckY), mz.Masts[huntMast].z);
                     return new Vector3(h.centerX, h.deckY + 0.5f * (top - h.deckY), mid);
                 case AmmoKind.Grape:
                     return new Vector3(h.centerX, h.deckY + 1.2f, mid);

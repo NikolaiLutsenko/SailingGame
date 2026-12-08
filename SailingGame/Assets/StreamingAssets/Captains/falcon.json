@@ -1,0 +1,36 @@
+{
+    "name": "Сокіл",
+    "preset": true,
+    "axes": {
+        "aggression": 0.55,
+        "risk": 0.45,
+        "range": 0.75,
+        "fireDiscipline": 0.5,
+        "rigTarget": 0.85,
+        "crewTarget": 0.2,
+        "manoeuvre": 0.85,
+        "seamanship": 0.85,
+        "cunning": 0.5,
+        "nerve": 0.5,
+        "repairDelay": 0.4,
+        "predation": 0.85,
+        "stubbornness": 0.4,
+        "unpredictability": 0.35,
+        "learning": 0.5,
+        "teamwork": 0.4
+    },
+    "tricks": {
+        "cripple": 0.9,
+        "feint": 0.0,
+        "ambush": 0.0,
+        "tacticalRepair": 0.0,
+        "crossBow": 0.0,
+        "mastHunt": 0.9,
+        "weatherGauge": 0.6,
+        "hitRepairer": 0.0,
+        "chase": 0.8
+    },
+    "habits": [
+        "vengeful"
+    ]
+}
