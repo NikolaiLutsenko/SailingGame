@@ -1,0 +1,124 @@
+using UnityEngine;
+
+namespace SailingGame.Weather
+{
+    /// <summary>
+    /// Turns a choice of weather into numbers. Pure functions of the database, the choice and a random source made
+    /// from the battle's seed: the same seed and choice always give the same weather.
+    /// </summary>
+    public static class WeatherResolver
+    {
+        /// <summary>No limit on the wind: an explicit choice uses the whole band of its state.</summary>
+        public static readonly Vector2 NoLimit = new Vector2(0f, float.MaxValue);
+
+        /// <summary>
+        /// A random battle's weather: the database's battle biome; a state weighted by how much of its band lies inside
+        /// <paramref name="windLimit"/> (so the mean wind is spread evenly over the limit); any time of day; a
+        /// cloudiness the state allows.
+        /// </summary>
+        public static WeatherSelection RandomBattle(WeatherDatabase db, System.Random rng, Vector2 windLimit)
+        {
+            var biome = db.battleBiome != null ? db.battleBiome : First(db.biomes);
+            WeatherState state = null;
+            if (biome != null)
+            {
+                float total = 0f;
+                foreach (var s in biome.allowedStates) total += Overlap(s, windLimit);
+                float pick = (float)rng.NextDouble() * total;
+                foreach (var s in biome.allowedStates)
+                {
+                    float w = Overlap(s, windLimit);
+                    if (w <= 0f) continue;
+                    state = s;
+                    if ((pick -= w) < 0f) break;
+                }
+                if (state == null)
+                    Debug.LogWarning($"[Weather] no state of {biome.name} has wind inside {windLimit.x}–{windLimit.y} m/s");
+            }
+            var sel = new WeatherSelection
+            {
+                biome = biome,
+                time = Pick(db.times, rng),
+                state = state,
+                cloudiness = state != null ? Pick(state.allowedCloudiness, rng) : null,
+            };
+            return Validate(db, sel);
+        }
+
+        /// <summary>
+        /// The same choice with every rule kept: a missing layer gets a default; a state the biome does not allow becomes
+        /// the nearest allowed one (Beaufort); a cloudiness the state does not allow — the nearest allowed level.
+        /// Every fix is logged.
+        /// </summary>
+        public static WeatherSelection Validate(WeatherDatabase db, WeatherSelection sel)
+        {
+            var asked = sel;
+            if (sel.biome == null) sel.biome = db.battleBiome != null ? db.battleBiome : First(db.biomes);
+            if (sel.time == null) sel.time = First(db.times);
+            if (sel.biome != null && !sel.biome.Allows(sel.state))
+                sel.state = Nearest(sel.biome.allowedStates, s => s.beaufort, sel.state != null ? sel.state.beaufort : 4);
+            if (sel.state != null && !sel.state.Allows(sel.cloudiness))
+                sel.cloudiness = Nearest(sel.state.allowedCloudiness, c => c.level, sel.cloudiness != null ? sel.cloudiness.level : 0);
+            if (!asked.Equals(sel) && asked.biome != null && asked.state != null && asked.cloudiness != null && asked.time != null)
+                Debug.LogWarning($"[Weather] not allowed: {asked} → {sel}");
+            return sel;
+        }
+
+        /// <summary>The numbers of a (valid) choice: a mean wind somewhere in the state's band (inside the limit), any direction.</summary>
+        public static WeatherSnapshot Resolve(WeatherSelection sel, System.Random rng, Vector2 windLimit)
+        {
+            var s = sel.state;
+            if (s == null) return default;
+            Vector2 band = Clip(s, windLimit);
+            if (band.y < band.x) band = s.windSpeed;   // the limit misses the state (an explicit choice): its own band
+            return new WeatherSnapshot
+            {
+                windDirection = (float)rng.NextDouble() * 360f,
+                windSpeed = Mathf.Lerp(band.x, band.y, (float)rng.NextDouble()),
+                directionDrift = s.directionDrift,
+                driftPeriod = s.driftPeriod,
+                gustStrength = s.gustStrength,
+                gustPeriod = s.gustPeriod,
+                gustVeer = s.gustVeer,
+                puffStrength = s.puffStrength,
+                puffCoverage = s.puffCoverage,
+            };
+        }
+
+        static Vector2 Clip(WeatherState s, Vector2 limit) =>
+            new Vector2(Mathf.Max(s.windSpeed.x, limit.x), Mathf.Min(s.windSpeed.y, limit.y));
+
+        static float Overlap(WeatherState s, Vector2 limit)
+        {
+            if (s == null) return 0f;
+            Vector2 b = Clip(s, limit);
+            return Mathf.Max(0f, b.y - b.x);
+        }
+
+        static T First<T>(T[] items) where T : Object
+        {
+            if (items != null) foreach (var i in items) if (i != null) return i;
+            return null;
+        }
+
+        static T Pick<T>(T[] items, System.Random rng) where T : Object
+        {
+            if (items == null || items.Length == 0) return null;
+            return items[rng.Next(items.Length)];
+        }
+
+        static T Nearest<T>(T[] items, System.Func<T, int> key, int target) where T : Object
+        {
+            T best = null;
+            int bestGap = int.MaxValue;
+            if (items != null)
+                foreach (var i in items)
+                {
+                    if (i == null) continue;
+                    int gap = Mathf.Abs(key(i) - target);
+                    if (gap < bestGap) { best = i; bestGap = gap; }
+                }
+            return best;
+        }
+    }
+}

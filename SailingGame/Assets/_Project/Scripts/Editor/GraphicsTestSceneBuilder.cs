@@ -377,6 +377,8 @@ namespace SailingGame.EditorTools
             wind.baseDirection = fft.windDirection;
             wind.baseSpeed = WindSpeed;
             windGo.SetActive(true);
+            // Weather: what each battle's wind comes from (Data/Weather)
+            windGo.AddComponent<SailingGame.Weather.WeatherSystem>().database = WeatherDataBuilder.Rebuild();
             // Visible wind: streaks flying over the water
             AssetDatabase.DeleteAsset(WindStreaksMaterialPath);
             var streaksMat = new Material(Shader.Find("SailingGame/WindStreaks"));

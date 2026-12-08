@@ -137,6 +137,11 @@ namespace SailingGame.EditorTools
                             b.difficulty = Str(line, "difficulty");
                             b.windSpeed = Num(line, "windSpeed", 0f);
                             b.windFrom = Num(line, "windFrom", 0f);
+                            b.seed = (int)Num(line, "seed", 0f);
+                            b.biome = Str(line, "biome");
+                            b.timeOfDay = Str(line, "timeOfDay");
+                            b.weather = Str(line, "weather");
+                            b.cloudiness = Str(line, "cloudiness");
                             break;
                         case "fire":
                         {

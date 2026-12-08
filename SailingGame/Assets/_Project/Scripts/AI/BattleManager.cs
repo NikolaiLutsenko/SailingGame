@@ -33,11 +33,9 @@ namespace SailingGame.AI
         [Tooltip("The ally starts this far to the player's side, m")]
         public float allyDistance = 160f;
 
-        [Header("Wind")]
-        [Tooltip("Every battle starts with a new wind: any direction, a speed in windSpeedRange")]
+        [Header("Weather")]
+        [Tooltip("Every battle starts with new weather (WeatherSystem: a new seed, state, wind; the wind limit is in the WeatherDatabase)")]
         public bool randomWind = true;
-        [Tooltip("Mean wind speed of a battle, m/s (~4 light breeze .. ~11 fresh)")]
-        public Vector2 windSpeedRange = new Vector2(4f, 11f);
 
         [Header("Getting away")]
         [Tooltip("A side gets away when it keeps more than this from every ship of the other side, m ...")]
@@ -128,8 +126,14 @@ namespace SailingGame.AI
             }
             string what = mode == BattleMode.TargetPractice ? "target practice" : $"{mode}, {(Difficulty != null ? Difficulty.name : "?")}";
             var wind = SailingGame.Wind.WindSystem.Instance;
-            if (randomWind && wind != null && mode != BattleMode.TargetPractice)
-                wind.SetBase(Random.Range(0f, 360f), Random.Range(windSpeedRange.x, windSpeedRange.y));
+            if (randomWind && mode != BattleMode.TargetPractice)
+            {
+                var weather = SailingGame.Weather.WeatherSystem.Instance;
+                if (weather == null)
+                    Debug.LogWarning("[Battle] no WeatherSystem in the scene (rebuild it: SailingGame → Create … Test Scene): the wind is left as it is");
+                else if (weather.BeginRandomBattle())
+                    what += $", weather {weather.Selection} (seed {weather.Seed})";
+            }
             if (wind != null)
             {
                 // Where the wind comes from, seen from the player's bow (0 = right ahead)

@@ -1,0 +1,29 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 68f2ebb9eed345e4fb40f6e6a76a66cb, type: 3}
+  m_Name: Strong
+  m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Weather.WeatherState
+  displayName: Strong
+  beaufort: 7
+  windSpeed: {x: 12, y: 19}
+  directionDrift: 8
+  driftPeriod: 240
+  gustStrength: 0.2
+  gustPeriod: 12
+  gustVeer: 4
+  puffStrength: 0.35
+  puffCoverage: 0.35
+  allowedCloudiness:
+  - {fileID: 11400000, guid: 0eb5390687ac2044a90ce318eda2fb84, type: 2}
+  - {fileID: 11400000, guid: 9f8a0f6bff7678147b2d08790c2c2961, type: 2}
+  - {fileID: 11400000, guid: 8f19e71123b68194f97676dcb8f242aa, type: 2}
+  - {fileID: 11400000, guid: 647317dd1e2a7f14a9b55b23558bc486, type: 2}

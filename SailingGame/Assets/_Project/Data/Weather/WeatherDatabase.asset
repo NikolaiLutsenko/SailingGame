@@ -1,0 +1,37 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7f9ab05a1d0bdf84db5430f499c7c9cb, type: 3}
+  m_Name: WeatherDatabase
+  m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Weather.WeatherDatabase
+  biomes:
+  - {fileID: 11400000, guid: 4559929a6748c0f4dac4b683ac6be1ce, type: 2}
+  - {fileID: 11400000, guid: 12bd4029a9fc9dc4685ab5f1af088e1b, type: 2}
+  times:
+  - {fileID: 11400000, guid: 6dd61afd3787ae3408c2d8d619b8ba9f, type: 2}
+  - {fileID: 11400000, guid: 0dae00c5ce9483547bca15d684df94b1, type: 2}
+  - {fileID: 11400000, guid: 41db6c2353c33814fbd8123549809259, type: 2}
+  - {fileID: 11400000, guid: 190cf663cdb011e4bb93e75c338e5f68, type: 2}
+  - {fileID: 11400000, guid: c463ad5f0c85baa4087dc9e7109daaa9, type: 2}
+  states:
+  - {fileID: 11400000, guid: 796fab4e24e6bb6438e482f9f7fbc8cf, type: 2}
+  - {fileID: 11400000, guid: fef9b5f80c73da8478dba04494c23a1d, type: 2}
+  - {fileID: 11400000, guid: 4d5e30e44fcd4334c9f2f719d9b4c496, type: 2}
+  - {fileID: 11400000, guid: 084191ff0e2ab1d4f82691d006db0784, type: 2}
+  - {fileID: 11400000, guid: ab833f642caf08042bf1aab4e388e760, type: 2}
+  - {fileID: 11400000, guid: c32984c22992a38478877997de079ec4, type: 2}
+  cloudiness:
+  - {fileID: 11400000, guid: 0eb5390687ac2044a90ce318eda2fb84, type: 2}
+  - {fileID: 11400000, guid: 9f8a0f6bff7678147b2d08790c2c2961, type: 2}
+  - {fileID: 11400000, guid: 8f19e71123b68194f97676dcb8f242aa, type: 2}
+  - {fileID: 11400000, guid: 647317dd1e2a7f14a9b55b23558bc486, type: 2}
+  battleBiome: {fileID: 11400000, guid: 4559929a6748c0f4dac4b683ac6be1ce, type: 2}
+  battleWindLimit: {x: 4, y: 11}

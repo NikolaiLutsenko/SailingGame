@@ -1,0 +1,22 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 553b438651e3a6447a60067a3146b6c5, type: 3}
+  m_Name: Temperate
+  m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Weather.WeatherBiome
+  displayName: Temperate
+  allowedStates:
+  - {fileID: 11400000, guid: 796fab4e24e6bb6438e482f9f7fbc8cf, type: 2}
+  - {fileID: 11400000, guid: fef9b5f80c73da8478dba04494c23a1d, type: 2}
+  - {fileID: 11400000, guid: 4d5e30e44fcd4334c9f2f719d9b4c496, type: 2}
+  - {fileID: 11400000, guid: 084191ff0e2ab1d4f82691d006db0784, type: 2}
+  - {fileID: 11400000, guid: ab833f642caf08042bf1aab4e388e760, type: 2}
+  - {fileID: 11400000, guid: c32984c22992a38478877997de079ec4, type: 2}

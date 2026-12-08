@@ -240,6 +240,16 @@ namespace SailingGame.AI
                     windSpeed = w0 != null ? w0.baseSpeed : 0f, outcome = "unfinished",
                     windFrom = w0 != null ? WindFrom(w0) : 0f,
                 };
+                var weather = SailingGame.Weather.WeatherSystem.Instance;
+                if (weather != null && weather.Selection.state != null)
+                {
+                    var sel = weather.Selection;
+                    summary.seed = weather.Seed;
+                    summary.biome = sel.biome != null ? sel.biome.name : null;
+                    summary.timeOfDay = sel.time != null ? sel.time.name : null;
+                    summary.weather = sel.state.name;
+                    summary.cloudiness = sel.cloudiness != null ? sel.cloudiness.name : null;
+                }
                 file = new StreamWriter(path, false, new UTF8Encoding(false));
                 Debug.Log($"[Record] battle recorded to {path}");
             }
@@ -253,6 +263,11 @@ namespace SailingGame.AI
             Begin("begin");
             Str("mode", mode.ToString()); Str("difficulty", difficulty);
             if (wind != null) { Num("windFrom", Mathf.Repeat(wind.baseDirection + 180f, 360f)); Num("windSpeed", wind.baseSpeed); }
+            if (!string.IsNullOrEmpty(summary.weather))
+            {
+                Int("seed", summary.seed); Str("biome", summary.biome ?? ""); Str("timeOfDay", summary.timeOfDay ?? "");
+                Str("weather", summary.weather); Str("cloudiness", summary.cloudiness ?? "");
+            }
             End();
         }
 
