@@ -50,6 +50,7 @@ namespace SailingGame.UI
             public float t;
             public Volley volley;   // a broadside, or
             public string text;     // a line about the AI's mind / a move
+            public string brief;    // set: shown in Short too, as this one line (a collision)
             public Color color;
             // The row height, measured once per width / tab / change (measuring every row every frame made ~800 KB of garbage)
             public float h = -1f, hWidth;
@@ -93,6 +94,7 @@ namespace SailingGame.UI
             BattleManager.Began += OnBegan;
             BattleRecorder.MoveScored += OnMove;
             ShipAI.Thought += OnThought;
+            ShipCollisions.Collided += OnCollided;
             battleStart = Time.time;
         }
 
@@ -104,6 +106,7 @@ namespace SailingGame.UI
             BattleManager.Began -= OnBegan;
             BattleRecorder.MoveScored -= OnMove;
             ShipAI.Thought -= OnThought;
+            ShipCollisions.Collided -= OnCollided;
             panel = default;
         }
 
@@ -193,6 +196,41 @@ namespace SailingGame.UI
             }
         }
 
+        // ------------------------------------------------------------------ collisions
+
+        /// <summary>Ships ran into each other: in both tabs (short: one line; full: what each lost).</summary>
+        void OnCollided(ShipCollisions.Impact i)
+        {
+            string Who(ShipTeam s) => s == null ? "?" : s.GetComponent<PlayerShipInput>() != null ? "Ти" : s.name;
+            string Whom(ShipTeam s) => s == null ? "?" : s.GetComponent<PlayerShipInput>() != null ? "тебе" : s.name;
+            string Lost(in ShipDamage.CollisionDamage d)
+            {
+                var parts = new List<string> { $"−{d.hp:F0} HP" };
+                if (d.holes > 0) parts.Add($"{d.holes} пробоїн під водою");
+                if (d.crew > 0) parts.Add($"−{d.crew} людей");
+                if (d.guns > 0) parts.Add($"−{d.guns} гармат");
+                if (d.rig > 0.05f) parts.Add($"фок-щогла −{d.rig:F0}%");
+                if (d.mastDown) parts.Add("фок-щогла ВПАЛА");
+                return string.Join(", ", parts);
+            }
+            bool weStruck = i.striker != null && i.striker.GetComponent<PlayerShipInput>() != null;
+            bool weWereStruck = i.struck != null && i.struck.GetComponent<PlayerShipInput>() != null;
+            bool mine = weStruck || weWereStruck;
+            float ours = weStruck ? i.toStriker.hp : i.toStruck.hp, theirs = weStruck ? i.toStruck.hp : i.toStriker.hp;
+            string what = i.kind == ShipCollisions.Kind.Ram ? $"{Who(i.striker)} таранить {Whom(i.struck)}"
+                        : i.kind == ShipCollisions.Kind.HeadOn ? $"{Who(i.striker)} і {Who(i.struck)}: зіткнення ніс у ніс"
+                        : $"{Who(i.striker)} і {Who(i.struck)}: зіткнення бортами";
+            Add(new Entry
+            {
+                t = Time.time - battleStart,
+                color = !mine ? Dmg : theirs >= ours ? Blue : Red,
+                brief = $"{what} ({i.speed:F1} м/с): {(i.struck != null ? i.struck.name : "?")} −{i.toStruck.hp:F0} HP" +
+                        (i.toStruck.holes > 0 ? $", {i.toStruck.holes} пробоїн" : "") + $"; {(i.striker != null ? i.striker.name : "?")} −{i.toStriker.hp:F0} HP",
+                text = $"{what}: швидкість зближення {i.speed:F1} м/с, удар {i.energy:F1} МДж. " +
+                       $"{(i.struck != null ? i.struck.name : "?")}: {Lost(i.toStruck)}. {(i.striker != null ? i.striker.name : "?")}: {Lost(i.toStriker)}.",
+            });
+        }
+
         // ------------------------------------------------------------------ the AI's mind and the moves
 
         void OnMove(ShipTeam ship, bool player, string move, float dist, float score, string verdict)
@@ -230,6 +268,11 @@ namespace SailingGame.UI
                 case "AI: put off repairs": return "бот: відкласти ремонт";
                 case "AI: repair under fire": return "бот: ремонт під вогнем";
                 case "AI: rake the cripple": return "бот: зайти в мертву зону ворога";
+                case "ram": return "таран";
+                case "AI: ram": return "бот: таран";
+                case "AI: no ram": return "бот: не таранить";
+                case "AI: reads the wind": return "бот: зважає на вітер";
+                case "AI: ignores the wind": return "бот: не зважає на вітер";
             }
             string Ammo(string a) => a == "Round" ? "ядра" : a == "Chain" ? "книпелі" : a == "Grape" ? "картеч" : a;
             if (move.StartsWith("load ")) return "зарядити " + Ammo(move.Substring(5));
@@ -297,7 +340,7 @@ namespace SailingGame.UI
 
         float RowHeight(Entry e, float lh, float width)
         {
-            if (!full) return e.volley != null ? lh : 0f;
+            if (!full) return e.volley != null || e.brief != null ? lh : 0f;
             int ver = e.volley != null ? e.volley.ver : 0;
             if (e.h >= 0f && e.hFull == full && Mathf.Abs(e.hWidth - width) < 0.5f && e.hVer == ver) return e.h;
             if (e.volley != null)
@@ -318,8 +361,15 @@ namespace SailingGame.UI
         {
             if (e.volley == null)
             {
-                if (!full) return;
                 float x0 = x;
+                if (!full)
+                {
+                    if (e.brief == null) return;
+                    Label(ref x0, y, lh, $"{e.t:0}s", A(Dim, a), small, lh * 1.6f);
+                    GUI.color = A(e.color, a);
+                    GUI.Label(new Rect(x + lh * 1.6f, y + 2f, width - lh * 1.6f, lh), e.brief, text);
+                    return;
+                }
                 Label(ref x0, y, lh, $"{e.t:0}s", A(Dim, a), small, lh * 1.6f);
                 GUI.color = A(e.color, a);
                 GUI.Label(new Rect(x + lh * 1.6f, y + 2f, width - lh * 1.6f, e.h > 0f ? e.h - 1f : lh), e.text, wrap);

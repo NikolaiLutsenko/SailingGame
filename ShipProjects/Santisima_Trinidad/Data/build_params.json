@@ -1,0 +1,841 @@
+{
+ "_comment": "Santisima Trinidad (1769, as rebuilt 1795-1805 with four gun decks). Plans: Instituto de Historia y Cultura Naval 1983, Plano 1 (stcuader.tiff, lines, E 1:75, 400 dpi) etc. Keel pixels = Plans/Previews/sheer_keel.png: the sheer plan deskewed 1.66 deg, mirrored (bow left) and scaled to 0.04118 m/px (the same unit as Victory, so the generator's pixel offsets mean the same metres). Heights in m above the keel bottom. See ../NOTES.md and MECHANICS.md M13.",
+ "name": "SantisimaTrinidad",
+ "outlines": "outlines_raw.json",
+ "scale_bulkhead": 0.01,
+ "scale_keel": 0.04118,
+ "keel_bottom_px": 486,
+ "planking": 0.25,
+ "stations": {
+  "A13": 1523,
+  "A12": 1462,
+  "A10": 1417,
+  "A09": 1357,
+  "A08": 1297,
+  "A07": 1237,
+  "A06": 1176,
+  "A05": 1115,
+  "A04": 1053,
+  "A03": 990,
+  "A02": 929,
+  "A01": 869,
+  "F01": 759,
+  "F02": 699,
+  "F03": 638,
+  "F04": 577,
+  "F05": 517,
+  "F06": 456,
+  "F07": 397,
+  "F08": 338,
+  "F09": 278,
+  "F10": 239
+ },
+ "stem": {
+  "forefoot_until_px_y": 300,
+  "head_px": [
+   222,
+   182
+  ],
+  "beakhead_flat": 0.85,
+  "above_head_rake": 0.0
+ },
+ "stern": {
+  "post_px_x": 1588,
+  "counter": [
+   [
+    8.0,
+    1590
+   ],
+   [
+    9.7,
+    1600
+   ],
+   [
+    10.9,
+    1622
+   ],
+   [
+    12.6,
+    1650
+   ],
+   [
+    15.9,
+    1672
+   ],
+   [
+    18.0,
+    1688
+   ]
+  ],
+  "transom_from_z": [
+   7.0,
+   11.0
+  ],
+  "transom_width": 0.85
+ },
+ "top": {
+  "bow_z": 15.9,
+  "taffrail_z": 18.0,
+  "quarterdeck_step_px": 1310,
+  "_comment": "rail = top of the side from the sheer plan (forecastle 15.9 -> waist 15.1 -> quarterdeck 16.0 -> poop 16.6-17.7); deck = the 4th (top) deck 14.0 m, the poop (toldilla) 16.0 m aft of px 1310; well = foso del combes (Plano 3), its floor the 3rd deck 1.9 m lower",
+  "rail": [
+   [
+    222,
+    15.92
+   ],
+   [
+    300,
+    15.65
+   ],
+   [
+    400,
+    15.44
+   ],
+   [
+    500,
+    15.32
+   ],
+   [
+    600,
+    15.1
+   ],
+   [
+    700,
+    15.19
+   ],
+   [
+    900,
+    15.27
+   ],
+   [
+    945,
+    15.27
+   ],
+   [
+    955,
+    15.55
+   ],
+   [
+    1100,
+    16.0
+   ],
+   [
+    1300,
+    16.1
+   ],
+   [
+    1312,
+    16.6
+   ],
+   [
+    1400,
+    16.76
+   ],
+   [
+    1500,
+    17.05
+   ],
+   [
+    1600,
+    17.46
+   ],
+   [
+    1650,
+    17.7
+   ]
+  ],
+  "deck": [
+   [
+    150,
+    14.0
+   ],
+   [
+    1305,
+    14.0
+   ],
+   [
+    1315,
+    16.0
+   ],
+   [
+    1700,
+    16.0
+   ]
+  ],
+  "well": {
+   "from_px": 575,
+   "to_px": 905,
+   "half_width": 2.4,
+   "gangway": 1.5,
+   "lift": 2.2,
+   "gun_row": "Upper",
+   "rail": "hammocks"
+  }
+ },
+ "deck_below_rail": 1.5,
+ "waterline_z": 7.8,
+ "sheer": 0.2,
+ "band_material": "HullRed",
+ "ports": [
+  {
+   "row": "Lower",
+   "z": 9.2,
+   "count": 15,
+   "from_px": 305,
+   "to_px": 1402,
+   "size": [
+    0.86,
+    0.78
+   ]
+  },
+  {
+   "row": "Middle",
+   "z": 11.18,
+   "count": 15,
+   "from_px": 265,
+   "to_px": 1365,
+   "size": [
+    0.82,
+    0.72
+   ]
+  },
+  {
+   "row": "Upper",
+   "z": 12.85,
+   "count": 15,
+   "from_px": 313,
+   "to_px": 1405,
+   "size": [
+    0.78,
+    0.64
+   ]
+  },
+  {
+   "row": "Quarter",
+   "z": 14.75,
+   "count": 16,
+   "from_px": 260,
+   "to_px": 1445,
+   "size": [
+    0.7,
+    0.55
+   ]
+  }
+ ],
+ "port_lid_rows": [
+  "Lower",
+  "Middle",
+  "Upper"
+ ],
+ "masts": {
+  "_comment": "Positions: the mast stumps on the sheer plan (keel px). Spar sizes: Victory's (kit mm at 1:78) until measured from Plano 4/5/6 - the two first-rates are within a few per cent.",
+  "Fore": {
+   "x_px": 350,
+   "heel_z": 2.0,
+   "rake": 1.0,
+   "lower": [
+    400,
+    10,
+    7.5
+   ],
+   "top": [
+    260,
+    6,
+    5
+   ],
+   "tgallant": [
+    205,
+    4,
+    2
+   ],
+   "yards": [
+    [
+     350,
+     7,
+     4,
+     "Course"
+    ],
+    [
+     260,
+     5,
+     3,
+     "Topsail"
+    ],
+    [
+     170,
+     3,
+     2,
+     "Topgallant"
+    ],
+    [
+     125,
+     2,
+     1.2,
+     "Royal"
+    ]
+   ]
+  },
+  "Main": {
+   "x_px": 975,
+   "heel_z": 1.5,
+   "rake": 2.0,
+   "lower": [
+    445,
+    12,
+    9.9
+   ],
+   "top": [
+    285,
+    8,
+    6
+   ],
+   "tgallant": [
+    245,
+    5,
+    2.5
+   ],
+   "yards": [
+    [
+     410,
+     8,
+     4.5,
+     "Course"
+    ],
+    [
+     295,
+     6,
+     4,
+     "Topsail"
+    ],
+    [
+     195,
+     4,
+     2,
+     "Topgallant"
+    ],
+    [
+     143,
+     3,
+     2,
+     "Royal"
+    ]
+   ]
+  },
+  "Mizzen": {
+   "x_px": 1352,
+   "heel_z": 1.0,
+   "rake": 3.0,
+   "lower": [
+    387,
+    8,
+    6.6
+   ],
+   "top": [
+    215,
+    6,
+    4
+   ],
+   "tgallant": [
+    165,
+    4,
+    2
+   ],
+   "yards": [
+    [
+     280,
+     6,
+     3,
+     "Crossjack"
+    ],
+    [
+     195,
+     4,
+     2.5,
+     "Topsail"
+    ],
+    [
+     130,
+     3,
+     1.5,
+     "Topgallant"
+    ]
+   ],
+   "boom": [
+    280,
+    6,
+    3
+   ],
+   "gaff": [
+    185,
+    5,
+    3
+   ]
+  },
+  "Bowsprit": {
+   "length": [
+    230,
+    10,
+    8
+   ],
+   "jib": [
+    250,
+    6,
+    4
+   ],
+   "flying": [
+    225,
+    4,
+    2
+   ],
+   "steeve": 25
+  }
+ },
+ "ratlines": {
+  "start": 0.9,
+  "stop": 1.4,
+  "step": 0.55,
+  "r": 0.025
+ },
+ "bulwark_red": true,
+ "profile_top_trim": 0.0,
+ "smooth_angle": 50,
+ "cull_interior": true,
+ "bevel": {
+  "objects": [
+   "DeckFittings",
+   "HullDetails",
+   "Rudder",
+   "Top_",
+   "Cap_",
+   "Crosstrees_"
+  ],
+  "width": 0.04,
+  "segments": 1,
+  "angle": 50,
+  "_comment": "1 segment (a chamfer catches the light as well), 50 deg: 8-sided round parts (hammocks, deadeyes) are not bevelled. 2 segments at 40 deg made 100k tris into 408k (2026-12-08, MECHANICS M15)."
+ },
+ "deck_items": {
+  "_comment": "Plano 3 (Cubiertas y botes, E 1:75), the middle plan 'Cubierta alcazar y castillo': Plans/Previews/st3.png px (y along the ship, bow up; x across). Mapped to keel px by the three masts (trinquete y 452, palo mayor 1050, mesana 1406); 42.8 mm per px across. Boats: the plan draws the lancha and the bote apart, put here on skids over the foso del combes; stern boat on davits as on the model photos.",
+  "map_masts_disp": [
+   [
+    452,
+    350
+   ],
+   [
+    1050,
+    975
+   ],
+   [
+    1406,
+    1352
+   ]
+  ],
+  "m_per_disp": 0.0428,
+  "centre_x_disp": 680,
+  "gratings": [
+   [
+    350,
+    385,
+    651,
+    701
+   ],
+   [
+    502,
+    534,
+    652,
+    702
+   ],
+   [
+    536,
+    566,
+    652,
+    702
+   ],
+   [
+    1199,
+    1240,
+    660,
+    711
+   ],
+   [
+    1242,
+    1281,
+    660,
+    711
+   ],
+   [
+    1283,
+    1322,
+    660,
+    711
+   ]
+  ],
+  "bitts": [
+   [
+    431,
+    652,
+    704
+   ],
+   [
+    471,
+    652,
+    704
+   ],
+   [
+    1032,
+    650,
+    712
+   ],
+   [
+    1075,
+    650,
+    712
+   ]
+  ],
+  "capstan": [],
+  "wheel": [
+   1440
+  ],
+  "chimney": [
+   [
+    600,
+    680
+   ]
+  ],
+  "carronades": [],
+  "skids": {
+   "y": [
+    700,
+    760,
+    820,
+    880,
+    940
+   ],
+   "x": [
+    606,
+    754
+   ],
+   "height": 1.6
+  },
+  "boats": [
+   [
+    700,
+    920,
+    654,
+    2.1,
+    1.0
+   ],
+   [
+    716,
+    898,
+    707,
+    1.85,
+    0.85
+   ]
+  ],
+  "hammocks": {
+   "_comment": "cap rail on top of the bulwark (was a hammock netting)",
+   "from_px": 240,
+   "to_px": 1640,
+   "width": 0.5,
+   "height": 0.14,
+   "sink": 0.05,
+   "overhang": 0.06,
+   "material": "HullBlack"
+  },
+  "stern_boat": {
+   "y": [
+    880,
+    1050
+   ],
+   "width": 2.4,
+   "depth": 0.9,
+   "aft": 3.0,
+   "dz": 0.25
+  },
+  "companions": [
+   [
+    1119,
+    1169,
+    659,
+    710
+   ],
+   [
+    1354,
+    1384,
+    661,
+    712
+   ]
+  ],
+  "boat_style": {
+   "outside": "BoatRed",
+   "inside": "TrimOchre",
+   "band": "HullBlack",
+   "sheer": 0.32,
+   "stern_full": 0.15
+  },
+  "hammock_cranes": {
+   "from_px": 560,
+   "to_px": 1300,
+   "step_m": 1.2,
+   "height": 0.7,
+   "rails": [
+    0.35,
+    0.68
+   ],
+   "filled": true
+  },
+  "_boats_comment": "two boats side by side inside the well's width (2 x 2.4 m): the third one stuck into the hammock nettings at the well's edges (user feedback 2026-12-08)"
+ },
+ "hull_details": {
+  "_comment": "Head, catheads/anchors, channels, entry steps, stern galleries. Victory's set, heights moved to Trinidad's decks (4 tiers of stern galleries, Plano 2 stpopa).",
+  "head": {
+   "platform_z": 12.7,
+   "figure_up": 0.6,
+   "rails_dz": [
+    0.3,
+    0.9,
+    1.5
+   ],
+   "bulkhead_arches": {
+    "bay": 1.3,
+    "inset": 0.3,
+    "above_deck": 0.9
+   }
+  },
+  "cathead": {
+   "aft_px": 30,
+   "below_rail": 0.3,
+   "angle": 35,
+   "length": 2.8
+  },
+  "anchor": {
+   "shank": 4.8,
+   "droop": 38,
+   "stock": 4.2,
+   "arm": 1.9
+  },
+  "entry_steps": {
+   "px": 894,
+   "replaces_row": "Middle"
+  },
+  "stern": {
+   "quarter": {
+    "from_z": 10.4,
+    "to_z": 17.4,
+    "length": 4.4,
+    "out": 1.1,
+    "finial": 1.4,
+    "dome": 1.0,
+    "wrap": 0.35,
+    "tiers": [
+     [
+      10.8,
+      12.3
+     ],
+     [
+      12.4,
+      14.2
+     ],
+     [
+      14.3,
+      15.9
+     ],
+     [
+      16.0,
+      17.4
+     ]
+    ],
+    "window_pitch": 1.1
+   },
+   "lanterns_x": [
+    -2.6,
+    0,
+    2.6
+   ],
+   "transom": {
+    "from_z": 10.2,
+    "bulge": 0.75,
+    "crest": 2.2,
+    "walk": 0.35,
+    "tiers": [
+     [
+      10.8,
+      12.3,
+      false
+     ],
+     [
+      12.4,
+      14.2,
+      true
+     ],
+     [
+      14.3,
+      15.9,
+      true
+     ],
+     [
+      16.0,
+      17.6,
+      true
+     ]
+    ],
+    "window_pitch": 1.2,
+    "arch_scrolls": 9,
+    "name_plaque": [
+     0.35,
+     0.45
+    ],
+    "lattice": true
+   },
+   "pier_material": "DarkWood",
+   "trim_material": "Gilt",
+   "_trim_comment": "Model photo (photo_2026-12-08_10-29-31): dark stern field, gilt frames, rails and lattice. User feedback 2026-12-08: the light-wood stern should be gold."
+  },
+  "ladders_x": [
+   -2.2,
+   2.2
+  ],
+  "extras": {
+   "pin_rails": [
+    "Fore",
+    "Main",
+    "Mizzen"
+   ],
+   "belfry_px": 520,
+   "binnacle_px": 1260,
+   "skylight": [
+    1470,
+    40,
+    1.8
+   ],
+   "fife_rails": {
+    "Fore": [
+     1.8,
+     1.6
+    ],
+    "Main": [
+     2.0,
+     1.8
+    ],
+    "Mizzen": [
+     1.5,
+     1.3
+    ]
+   },
+   "forecastle_ladders": true
+  },
+  "entry_port": {
+   "z": 11.2
+  },
+  "well_ladders_x": [
+   -3.3,
+   3.3
+  ],
+  "breastwork": {
+   "turned": true,
+   "material": "TrimOchre",
+   "buckets": false
+  },
+  "fenders": {
+   "from_px": 560,
+   "to_px": 880,
+   "count": 4,
+   "spacing_px": 45,
+   "z": [
+    9.65,
+    15.3
+   ],
+   "avoid_px": [
+    894
+   ]
+  }
+ },
+ "trim_material": "TrimOchre",
+ "trim_tint": [
+  1.0,
+  0.78,
+  0.36
+ ],
+ "paint": {
+  "_comment": "From the model photos (Reference/photo_2026-12-08_*): red sides, narrow black wales between the gun rows edged with thin white lines, a black main wale, the unpainted bottom.",
+  "default": "HullRed",
+  "bottom": "BottomWood",
+  "bands": [
+   [
+    8.1,
+    8.16,
+    "HullWhite"
+   ],
+   [
+    8.16,
+    8.62,
+    "HullBlack"
+   ],
+   [
+    8.62,
+    8.68,
+    "HullWhite"
+   ],
+   [
+    9.92,
+    9.98,
+    "HullWhite"
+   ],
+   [
+    9.98,
+    10.42,
+    "HullBlack"
+   ],
+   [
+    10.42,
+    10.48,
+    "HullWhite"
+   ],
+   [
+    11.77,
+    11.83,
+    "HullWhite"
+   ],
+   [
+    11.83,
+    12.23,
+    "HullBlack"
+   ],
+   [
+    12.23,
+    12.29,
+    "HullWhite"
+   ],
+   [
+    13.54,
+    13.6,
+    "HullWhite"
+   ],
+   [
+    13.6,
+    14.0,
+    "HullBlack"
+   ],
+   [
+    14.0,
+    14.06,
+    "HullWhite"
+   ]
+  ]
+ },
+ "props": {
+  "seed": 1769,
+  "groups": 90
+ },
+ "texture_dir": "SantisimaTrinidad/textures",
+ "texture_overrides": {
+  "deck": "Trinidad_Deck",
+  "Plank_03": "Trinidad_PaintRed",
+  "Plank_02": "Trinidad_PaintBlack",
+  "Plank_05": "Trinidad_PaintWhite",
+  "Plank_01": "Trinidad_Bottom",
+  "WoodPlain_01": "Trinidad_Wood",
+  "Sail.002": "Trinidad_Canvas"
+ }
+}

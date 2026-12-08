@@ -42,36 +42,43 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _AODirt: 0.35
+    - _AODirt: 0.4
     - _AOFlat: 0.66512924
     - _AOStrength: 1
+    - _Algae: 0
     - _BattleDamage: 0
     - _Brightness: 1
     - _BumpScale: 1
-    - _ColorVariation: 0.08
+    - _ColorVariation: 0.1
     - _Cull: 0
     - _Cutoff: 0.5
     - _DetailAO: 0.6
-    - _DetailAlbedo: 0.4
-    - _DetailBump: 0.8
-    - _DetailRough: 0.4
+    - _DetailAlbedo: 0.6
+    - _DetailBump: 1
+    - _DetailRough: 0.5
     - _DetailScale: 0.8
     - _DetailSlice: 2
     - _GrainStrength: 0.12
+    - _HueVariation: 0.04
     - _HullWet: 0
     - _Metallic: 0
+    - _PlankLength: 6
+    - _PlankWidth: 0.24
+    - _Puddles: 0
     - _SaltStrength: 0
     - _Saturation: 1
+    - _SeamStrength: 0
     - _Smoothness: 0.12
-    - _SmoothnessVariation: 0.06
+    - _SmoothnessVariation: 0.05
     - _UseNormalMap: 1
     - _WaterlineY: -0.00000047683716
+    - _Wear: 0.35
     - _WetDarken: 0.6
     - _WetHeight: 1.1
     - _WetSmoothness: 0.55
     m_Colors:
     - _AOVolumeInvSize: {r: 0.030075189, g: 0.050632913, b: 0.009615385, a: 0}
-    - _AOVolumeMin: {r: -16.59, g: -7.2000003, b: -35.82047, a: 0}
+    - _AOVolumeMin: {r: -16.59, g: -7.2000003, b: -35.81885, a: 0}
     - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
     - _WeedColor: {r: 0.41999996, g: 0.45999992, b: 0.29999998, a: 1}
   m_BuildTextureStacks: []

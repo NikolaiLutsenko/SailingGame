@@ -29,11 +29,11 @@ Material:
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _BaseMap:
-        m_Texture: {fileID: 2800000, guid: e74ef6d8a52ddbe43b2c6a7a813b122b, type: 3}
+        m_Texture: {fileID: 2800000, guid: 8f278778811f2e84ea6f217cc3e77cd5, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _BumpMap:
-        m_Texture: {fileID: 2800000, guid: 10b091f67cdccbd47934f1cc39ca5136, type: 3}
+        m_Texture: {fileID: 2800000, guid: 3f44fd3bb0f3175418d23c80744d21af, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _DetailArray:
@@ -45,6 +45,7 @@ Material:
     - _AODirt: 0.35
     - _AOFlat: 0.66512924
     - _AOStrength: 1
+    - _Algae: 0.8
     - _BattleDamage: 0
     - _Brightness: 1
     - _BumpScale: 1
@@ -58,20 +59,26 @@ Material:
     - _DetailScale: 2.4
     - _DetailSlice: 0
     - _GrainStrength: 0.1
+    - _HueVariation: 0.03
     - _HullWet: 1
     - _Metallic: 0
+    - _PlankLength: 8
+    - _PlankWidth: 0.3
+    - _Puddles: 0
     - _SaltStrength: 0
     - _Saturation: 1
+    - _SeamStrength: 0
     - _Smoothness: 0.18
     - _SmoothnessVariation: 0.08
     - _UseNormalMap: 1
     - _WaterlineY: -0.00000047683716
+    - _Wear: 0.4
     - _WetDarken: 0.6
     - _WetHeight: 1.1
     - _WetSmoothness: 0.55
     m_Colors:
     - _AOVolumeInvSize: {r: 0.030075189, g: 0.050632913, b: 0.009615385, a: 0}
-    - _AOVolumeMin: {r: -16.59, g: -7.2000003, b: -35.82047, a: 0}
+    - _AOVolumeMin: {r: -16.59, g: -7.2000003, b: -35.81885, a: 0}
     - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
     - _WeedColor: {r: 0.41999996, g: 0.45999992, b: 0.29999998, a: 1}
   m_BuildTextureStacks: []

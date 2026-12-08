@@ -114,7 +114,7 @@ blender -b --factory-startup -P Tools/Blender/ShipBuilder/build_ship.py -- ShipP
 
 Відгук: у Unity гармата ніби стирчить зі стіни; потрібна ніша з чорними стінками.
 - Порти закритих гарматних палуб і так вирізались як ніша 0.6 м (`PortBlack`), але `cull_interior` видаляв її задню стінку (глибше за 0.38 м всередині корпусу), тож було видно наскрізь корабель. Тепер грані `PortBlack` чистка не чіпає.
-- Після перезбірки в Unity треба заново запустити `SailingGame/Create HMS Victory Test Scene`, бо `Generated/SurfaceMeshes.asset` будується з gltf.
+- Після перезбірки в Unity треба заново запустити `SailingGame/Create Game Scene`, бо `Generated/SurfaceMeshes.asset` будується з gltf.
 - Рендери: `Renders/v16_recess_back/`.
 
 ## Версія 17 (2026-12-07) — банки й настил шлюпок у межах бортів

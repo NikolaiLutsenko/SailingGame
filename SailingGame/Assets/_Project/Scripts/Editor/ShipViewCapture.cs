@@ -7,7 +7,7 @@ using UnityEngine;
 namespace SailingGame.EditorTools
 {
     /// <summary>
-    /// Renders the player ship of the graphics test scene from a few fixed angles into PNGs (E:/SailingGame/Screenshots/auto),
+    /// Renders every ship of the game scene from a few fixed angles into PNGs (E:/SailingGame/Screenshots/auto),
     /// to check how the ship looks without starting the game. Edit mode: the sea may be flat, effects do not run.
     /// Batch: Unity -batchmode -projectPath … -executeMethod SailingGame.EditorTools.ShipViewCapture.BuildAndCapture -quit
     /// </summary>
@@ -32,19 +32,39 @@ namespace SailingGame.EditorTools
         [MenuItem("SailingGame/Capture Ship Views")]
         public static void CaptureMenu() => Capture();
 
+        /// <summary>Every ship of the game scene in turn (each switched on alone), into Screenshots/auto/[tag/]ship name.</summary>
         public static void Capture(string tag = "")
         {
-            // The open test scene (frigate or Victory); otherwise the last one built
-            var ship = GameObject.Find("HMSVictory") ?? GameObject.Find("AleksandrFrigate");
-            if (ship == null)
+            var window = Object.FindFirstObjectByType<SailingGame.UI.ShipSelectWindow>(FindObjectsInactive.Include);
+            if (window == null)
             {
                 EditorSceneManager.OpenScene(GraphicsTestSceneBuilder.ScenePath);
-                ship = GameObject.Find(GraphicsTestSceneBuilder.PlayerShipName);
+                window = Object.FindFirstObjectByType<SailingGame.UI.ShipSelectWindow>(FindObjectsInactive.Include);
             }
+            if (window == null || window.ships.Length == 0) { Debug.LogError("[Capture] no ships in the game scene"); return; }
+            var was = new bool[window.ships.Length];
+            for (int i = 0; i < was.Length; i++) was[i] = window.ships[i].player != null && window.ships[i].player.gameObject.activeSelf;
+            try
+            {
+                foreach (var e in window.ships)
+                {
+                    if (e.player == null) continue;
+                    foreach (var o in window.ships) if (o.player != null) o.player.gameObject.SetActive(o == e);
+                    string sub = e.player.name;
+                    CaptureShip(e.player.gameObject, string.IsNullOrEmpty(tag) ? sub : Path.Combine(tag, sub));
+                }
+            }
+            finally
+            {
+                for (int i = 0; i < was.Length; i++) if (window.ships[i].player != null) window.ships[i].player.gameObject.SetActive(was[i]);
+            }
+        }
+
+        static void CaptureShip(GameObject ship, string tag)
+        {
             DynamicGI.UpdateEnvironment();
             var hull = ship != null ? ship.GetComponent<ShipHull>() : null;
             if (hull == null) { Debug.LogError("[Capture] no player ship with ShipHull in the scene"); return; }
-            if (ship.name == "HMSVictory" && string.IsNullOrEmpty(tag)) tag = "victory";
             var mainCam = Camera.main;
             string dir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "Screenshots", "auto", tag));
             Directory.CreateDirectory(dir);

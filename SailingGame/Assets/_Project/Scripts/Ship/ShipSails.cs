@@ -721,34 +721,103 @@ namespace SailingGame.Ship
         public void SetTier(int tier) => Tier = Mathf.Clamp(tier, 0, TierCount);
 
         int[] sailTris;
-        readonly System.Collections.Generic.List<Vector3> hitVerts = new System.Collections.Generic.List<Vector3>(512);
-        readonly System.Collections.Generic.List<Vector2> hitUVs = new System.Collections.Generic.List<Vector2>(512);
+        // Ball tests against the canvas (CannonballSystem, every ball every frame): the sails' vertices and UVs are read
+        // from their meshes once a frame, not once per ball (a grape broadside is ~400 pellets: copying every sail's
+        // vertices for each of them cost ~1 ms a frame, perf.log 2026-12-08), and a ball far from all of this ship's
+        // canvas is turned away by one box test. MECHANICS.md -> M15
+        System.Collections.Generic.List<Vector3>[] hitVerts;
+        System.Collections.Generic.List<Vector2>[] hitUVs;
+        int[] vertsFrame, uvsFrame;
+        Bounds allSails;
+        int allSailsFrame = -1;
+        bool anySail;
+
+        /// <summary>World box round every set sail of this ship, once a frame.</summary>
+        bool SailsBox(out Bounds box)
+        {
+            if (allSailsFrame != Time.frameCount)
+            {
+                allSailsFrame = Time.frameCount;
+                anySail = false;
+                for (int i = 0; i < meshes.Length; i++)
+                {
+                    if (renderers[i] == null || !renderers[i].enabled || frozen[i]) continue;
+                    if (!anySail) { allSails = renderers[i].bounds; anySail = true; }
+                    else allSails.Encapsulate(renderers[i].bounds);
+                }
+                if (anySail) allSails.Expand(0.6f);
+            }
+            box = allSails;
+            return anySail;
+        }
+
+        static bool SegmentHitsBox(Bounds box, Vector3 a, Vector3 b)
+        {
+            Vector3 d = b - a;
+            float len = d.magnitude;
+            if (len < 1e-5f) return box.Contains(a);
+            return box.IntersectRay(new Ray(a, d / len), out float enter) && enter <= len;
+        }
+
+        System.Collections.Generic.List<Vector3> SailVerts(int i)
+        {
+            if (hitVerts == null || hitVerts.Length != meshes.Length)
+            {
+                hitVerts = new System.Collections.Generic.List<Vector3>[meshes.Length];
+                hitUVs = new System.Collections.Generic.List<Vector2>[meshes.Length];
+                vertsFrame = new int[meshes.Length];
+                uvsFrame = new int[meshes.Length];
+                for (int k = 0; k < meshes.Length; k++) { vertsFrame[k] = uvsFrame[k] = -1; }
+            }
+            if (vertsFrame[i] != Time.frameCount)
+            {
+                hitVerts[i] ??= new System.Collections.Generic.List<Vector3>(vertsPerSail);
+                meshes[i].GetVertices(hitVerts[i]);
+                vertsFrame[i] = Time.frameCount;
+            }
+            return hitVerts[i];
+        }
+
+        System.Collections.Generic.List<Vector2> SailUVs(int i)
+        {
+            SailVerts(i);
+            if (uvsFrame[i] != Time.frameCount)
+            {
+                hitUVs[i] ??= new System.Collections.Generic.List<Vector2>(vertsPerSail);
+                meshes[i].GetUVs(0, hitUVs[i]);
+                uvsFrame[i] = Time.frameCount;
+            }
+            return hitUVs[i];
+        }
 
         /// <summary>
-        /// Does the segment a→b (world) go through a set sail? Tests the canvas as it was last drawn.
-        /// Returns the nearest hit: which sail, where, the canvas normal (toward a) and the canvas UV.
+        /// The first sail a ball's move from <paramref name="a"/> to <paramref name="b"/> (world) goes through, skipping
+        /// <paramref name="skipSail"/> (the one it just tore). Point, normal (toward the ball) and UV on that sail.
         /// </summary>
         public bool RaycastSails(Vector3 a, Vector3 b, int skipSail, out int sail, out Vector3 point, out Vector3 normal, out Vector2 uv)
         {
             sail = -1; point = normal = Vector3.zero; uv = Vector2.zero;
             if (meshes == null || sailTris == null) return false;
+            if (!SailsBox(out var box) || !SegmentHitsBox(box, a, b)) return false;
             float best = float.MaxValue;
             for (int i = 0; i < meshes.Length; i++)
             {
                 if (i == skipSail || renderers[i] == null || !renderers[i].enabled || frozen[i]) continue;
+                var wb = renderers[i].bounds;
+                wb.Expand(0.6f);
+                if (!SegmentHitsBox(wb, a, b)) continue;
                 var t = renderers[i].transform;
                 Vector3 la = t.InverseTransformPoint(a), lb = t.InverseTransformPoint(b);
                 Vector3 d = lb - la;
                 Bounds bounds = meshes[i].bounds;
                 bounds.Expand(0.3f);
                 if (!bounds.IntersectRay(new Ray(la, d), out float enter) || enter > d.magnitude) continue;
-                meshes[i].GetVertices(hitVerts);
-                bool uvs = false;
+                var verts = SailVerts(i);
                 for (int k = 0; k < sailTris.Length; k += 3)
                 {
-                    Vector3 v0 = hitVerts[sailTris[k]], v1 = hitVerts[sailTris[k + 1]], v2 = hitVerts[sailTris[k + 2]];
+                    Vector3 v0 = verts[sailTris[k]], v1 = verts[sailTris[k + 1]], v2 = verts[sailTris[k + 2]];
                     if (!SegmentTriangle(la, d, v0, v1, v2, out float tt, out float bu, out float bv) || tt >= best) continue;
-                    if (!uvs) { meshes[i].GetUVs(0, hitUVs); uvs = true; }
+                    var uvs = SailUVs(i);
                     best = tt;
                     sail = i;
                     Vector3 lp = la + d * tt;
@@ -756,8 +825,8 @@ namespace SailingGame.Ship
                     Vector3 n = Vector3.Cross(v1 - v0, v2 - v0).normalized;
                     if (Vector3.Dot(n, d) > 0f) n = -n;
                     normal = t.TransformDirection(n);
-                    uv = hitUVs.Count > sailTris[k + 2]
-                        ? hitUVs[sailTris[k]] * (1f - bu - bv) + hitUVs[sailTris[k + 1]] * bu + hitUVs[sailTris[k + 2]] * bv
+                    uv = uvs.Count > sailTris[k + 2]
+                        ? uvs[sailTris[k]] * (1f - bu - bv) + uvs[sailTris[k + 1]] * bu + uvs[sailTris[k + 2]] * bv
                         : Vector2.zero;
                 }
             }

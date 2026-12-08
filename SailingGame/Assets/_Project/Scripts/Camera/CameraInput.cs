@@ -58,13 +58,15 @@ namespace SailingGame.CameraControl
             ReadRightButton(mouse.rightButton, now, ref f);
             ReadLook(mouse, ref f);
 
-            // Scroll units differ between setups (±1 or ±120 per notch): only the direction matters
-            float scroll = mouse.scroll.ReadValue().y;
+            // Scroll units differ between setups (±1 or ±120 per notch): only the direction matters.
+            // macOS and many mouse / touchpad drivers turn Shift + wheel into a horizontal scroll: take either axis then.
+            Vector2 sv = mouse.scroll.ReadValue();
+            var kb = Keyboard.current;
+            bool shiftHeld = kb != null && kb.shiftKey.isPressed;
+            float scroll = shiftHeld && Mathf.Abs(sv.y) < 0.01f ? sv.x : sv.y;
             if (Mathf.Abs(scroll) > 0.01f && !SailingGame.UI.BattleLogPanel.Blocks(f.cursor) && !SailingGame.UI.StatsWindow.IsOpen &&
                 !SailingGame.UI.WeatherOverlay.Blocks(f.cursor))   // over the log the wheel scrolls it; over the weather window nothing
             {
-                var kb = Keyboard.current;
-                bool shiftHeld = kb != null && kb.shiftKey.isPressed;
                 if (shiftHeld) f.shift = Mathf.Sign(scroll);
                 else f.zoom = Mathf.Sign(scroll);
             }

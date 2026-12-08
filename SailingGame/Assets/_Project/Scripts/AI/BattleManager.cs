@@ -57,12 +57,18 @@ namespace SailingGame.AI
         float startedAt;
         bool announced, begunOnce;
 
-        void Start() => Begin(startMode);
+        [Tooltip("The ship choice window (Battle scene) starts the first battle, not Start")]
+        public bool waitForShipChoice;
+
+        void Start()
+        {
+            if (!waitForShipChoice) Begin(startMode);
+        }
 
         void Update()
         {
             var k = Keyboard.current;
-            if (k == null) return;
+            if (k == null || SailingGame.UI.ShipSelectWindow.IsOpen) return;
             if (k.f5Key.wasPressedThisFrame) Begin(BattleMode.TargetPractice);
             if (k.f6Key.wasPressedThisFrame) Begin(BattleMode.Duel);
             if (k.f7Key.wasPressedThisFrame) Begin(BattleMode.OneVsTwo);
@@ -174,8 +180,9 @@ namespace SailingGame.AI
 
         static Vector3 Rotate(Vector3 dir, float degrees) => Quaternion.AngleAxis(degrees, Vector3.up) * dir;
 
-        void OnEnable() => ShipDamage.HitDone += OnAnyHit;
-        void OnDisable() => ShipDamage.HitDone -= OnAnyHit;
+        void OnEnable() { ShipDamage.HitDone += OnAnyHit; ShipCollisions.Collided += OnCollided; }
+        void OnDisable() { ShipDamage.HitDone -= OnAnyHit; ShipCollisions.Collided -= OnCollided; }
+        void OnCollided(ShipCollisions.Impact i) => lastHit = Time.time;
         void OnAnyHit(ShipDamage s, CannonballSystem.ShipHit h, int crew, float hp, int guns, int masts) => lastHit = Time.time;
 
         /// <summary>

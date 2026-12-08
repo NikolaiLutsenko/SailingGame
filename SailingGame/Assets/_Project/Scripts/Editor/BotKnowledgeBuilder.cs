@@ -172,7 +172,7 @@ namespace SailingGame.EditorTools
                             v.hp = Num(line, "hpLost", 0f);
                             v.guns = (int)Num(line, "gunsLost", 0f);
                             v.masts = (int)Num(line, "mastsDown", 0f);
-                            if (!v.player) v.expected = Num(line, "expected", -1f);
+                            if (!v.player) { v.expected = Num(line, "expected", -1f); v.spread = Num(line, "spread", 0f); }
                             BotKnowledge.FillFromResult(v, line);
                             b.volleys.Add(v);
                             break;

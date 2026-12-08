@@ -1,0 +1,13 @@
+{
+ "_comment": "Texture set shared by all ships' procedural models (generate_comfy.py). Gold: used by the Gilt / FigureHeadGilt materials (metallic), MECHANICS.md -> M14.",
+ "out_dir": "SailingGame/Assets/_Project/Art/Ships/Shared/textures",
+ "seed": 4401,
+ "suffix": "seamless tileable texture, the surface fills the entire frame edge to edge, flat orthographic view, even diffuse lighting, no shadows, no vignette, no borders, photorealistic, highly detailed",
+ "textures": {
+  "Gilt_GoldLeaf": {
+   "normal": 1.0,
+   "prompt": "close-up of genuine gold leaf applied over carved wood, fine crinkles and tiny wrinkles of the thin gold foil, many small overlapping leaf fragments with bright and darker gold tones, rich warm metallic gold, slight aged patina, uniform small-scale detail across the whole frame",
+   "seed": 29
+  }
+ }
+}

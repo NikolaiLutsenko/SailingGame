@@ -47,7 +47,7 @@ namespace SailingGame.AI
             public readonly List<Cell> lines = new List<Cell>();   // verdicts, remarks (before the tables)
         }
 
-        public static readonly string[] Ammo = { "Round", "Chain", "Grape" };
+        public static readonly string[] Ammo = { "Ядро", "Книпель", "Картеч" };
         static readonly float[] DefaultReload = { 10f, 15f, 7f };   // older records: the base reload x the shot's
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
@@ -85,6 +85,9 @@ namespace SailingGame.AI
 
         static float CrewMax(BotKnowledge.VolleyRow v) => v.foeCrewMax > 0f ? v.foeCrewMax : 850f;
         static float HullMax(BotKnowledge.VolleyRow v) => v.foeHullMax > 0f ? v.foeHullMax : 3000f;
+        /// <summary>Balls of a broadside that hit (round and chain: each once, never more than guns; a raking ball used to count once
+        /// per part it struck). Grape: every pellet hit.</summary>
+        static int BallsHit(BotKnowledge.VolleyRow v) => v.ammo != 2 && v.gunsFired > 0 ? Mathf.Min(v.aimedHits, v.gunsFired) : v.hits;
 
         /// <summary>Toward her defeat, share: men over 88% of her crew + HP over 99% of her hull.</summary>
         public static float Defeat(BotKnowledge.VolleyRow v) => v.crew / (0.88f * CrewMax(v)) + v.hp / (0.99f * HullMax(v));
@@ -101,7 +104,88 @@ namespace SailingGame.AI
         static string Num(double v, string f = "F1") => v.ToString(f, Inv);
         static string Pct(float a, float b) => b > 0f ? (100f * a / b).ToString("F0", Inv) + "%" : "—";
         static string Signed(double v, string f = "F0") => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.Abs(v).ToString(f, Inv);
-        static Cell Who(bool player) => new Cell(player ? "you" : "AI", player ? Tone.You : Tone.AI);
+        static Cell Who(bool player) => new Cell(player ? "ти" : "бот", player ? Tone.You : Tone.AI);
+
+        // ------------------------------------------------------------------ Ukrainian names for what the records keep in English
+        // (records, BotKnowledge and the bot match moves by their English keys: only what is shown is translated)
+
+        static readonly Dictionary<string, string> MoveNames = new Dictionary<string, string>
+        {
+            { "hard over", "кермо на борт" }, { "sail in", "прибрати вітрила" }, { "full sail", "усі вітрила" },
+            { "repairs", "ремонт" }, { "fight the fire", "гасити пожежу" },
+            { "AI: close in", "бот: зближується" }, { "AI: keep the range", "бот: тримає дистанцію" },
+            { "AI: fight on", "бот: б'ється далі" }, { "AI: run with few men", "бот: тікає, бо мало людей" },
+            { "AI: turn away", "бот: відвертає ніс чи корму" }, { "AI: hold on", "бот: тримає курс" },
+            { "AI: put off repairs", "бот: відкладає ремонт" }, { "AI: repair under fire", "бот: ремонт під вогнем" },
+            { "AI: rake the cripple", "бот: заходить у мертвий сектор скаліченого" },
+        };
+
+        static string AmmoKey(string k) => k == "Round" ? "ядро" : k == "Chain" ? "книпель" : k == "Grape" ? "картеч" : k;
+        static string AmmoAcc(string k) => k == "Round" ? "ядра" : k == "Chain" ? "книпелі" : k == "Grape" ? "картеч" : k;
+
+        /// <summary>A recorded move ("load Grape", "volley Round 200-300 m", "AI: close in"…) in Ukrainian.</summary>
+        public static string MoveUa(string m)
+        {
+            if (string.IsNullOrEmpty(m)) return "";
+            if (MoveNames.TryGetValue(m, out var ua)) return ua;
+            if (m.StartsWith("load ")) return "зарядити " + AmmoAcc(m.Substring(5));
+            if (m.StartsWith("volley "))
+            {
+                var p = m.Substring(7).Split(' ');
+                if (p.Length >= 2) return $"залп {AmmoKey(p[0])}, {p[1].Replace('-', '–')} м";
+            }
+            return m;
+        }
+
+        static readonly (string en, string ua)[] SpotWords =
+        {
+            ("below water", "нижче води"), ("waterline", "ватерлінія"), ("upper works", "надбудови"), ("over the deck", "над палубою"),
+            ("lower gun deck", "нижня гарматна палуба"), ("middle gun deck", "середня гарматна палуба"),
+            ("upper gun deck", "верхня гарматна палуба"), ("gun deck", "гарматна палуба"),
+            ("stern post (rudder)", "ахтерштевень (стерно)"), ("bow", "ніс"), ("waist", "середина"), ("stern", "корма"),
+            ("fore", "фок"), ("main", "грот"), ("mizzen", "бізань"), ("jigger", "джигер"),
+            ("mast", "щогла"), ("yard", "рея"), ("sail", "вітрило"), ("lower", "нижнє"), ("middle", "середнє"), ("upper", "верхнє"),
+        };
+
+        /// <summary>A hit spot key ("middle gun deck · waist", "main sail lower", "fore mast"…) in Ukrainian.</summary>
+        public static string SpotUa(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return "";
+            var parts = key.Split(new[] { " · " }, StringSplitOptions.None);
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string x = parts[i];
+                // a mast, yard or sail: "<mast> mast" -> "щогла <фок>", "<mast> sail <tier>" -> "вітрило <фок> <нижнє>"
+                var w = x.Split(' ');
+                if (w.Length >= 2 && (w[1] == "mast" || w[1] == "yard" || w[1] == "sail") && !x.StartsWith("gun deck"))
+                {
+                    string what = Word(w[1]), mast = Word(w[0]);
+                    parts[i] = w.Length >= 3 ? $"{what} {mast}, {Word(w[2])}" : $"{what} {mast}";
+                    continue;
+                }
+                if (x.StartsWith("gun deck ") && int.TryParse(x.Substring(9), out int n)) { parts[i] = $"гарматна палуба {n}"; continue; }
+                parts[i] = Word(x);
+            }
+            return string.Join(" · ", parts);
+        }
+
+        static string Word(string en)
+        {
+            foreach (var (e, u) in SpotWords) if (e == en) return u;
+            return en;
+        }
+
+        static string ModeUa(string m) => m switch
+        {
+            "Duel" => "дуель", "OneVsTwo" => "1 проти 2", "TwoVsTwo" => "2 на 2", "TargetPractice" => "стрільби", null => "", _ => m,
+        };
+
+        static string LevelUa(string d) => d switch { "Easy" => "легкий", "Normal" => "звичайний", "Hard" => "важкий", null => "?", _ => d };
+
+        static string OutcomeUa(string o) => o switch
+        {
+            "player won" => "перемога", "player lost" => "поразка", null => "", "" => "", _ => "не закінчено",
+        };
 
         // ------------------------------------------------------------------ the sections
 
@@ -130,15 +214,15 @@ namespace SailingGame.AI
         {
             var s = new Section
             {
-                title = "Shot balance",
-                note = "Is any shot too strong? Every broadside of anyone. Per minute = what a broadside did x 60 / its reload (Round 10 s, " +
-                       "Chain 15 s, Grape 7 s at full crew). Toward defeat = men over 88% of the enemy crew + HP over 99% of the enemy hull. " +
-                       "Masts and holes below the water count apart (they slow and sink the ship).",
+                title = "Баланс снарядів",
+                note = "Чи не задужий якийсь снаряд? Усі залпи всіх кораблів. За хвилину = що зробив залп × 60 / його перезарядка (ядро 10 с, " +
+                       "книпель 15 с, картеч 7 с при повному екіпажі). До поразки = люди / 88% екіпажу ворога + HP / 99% корпусу ворога. " +
+                       "Щогли й пробоїни нижче води рахуються окремо (вони сповільнюють і топлять корабель).",
             };
             var t = new Table
             {
-                title = "Each shot, all distances",
-                headers = new[] { "shot", "broadsides", "used", "distance", "hits/gun", "men", "HP", "masts", "below water", "defeat/broadside", "defeat/min", "masts/min" },
+                title = "Кожен снаряд, усі дистанції",
+                headers = new[] { "снаряд", "залпів", "частка", "дистанція", "влуч./гармату", "люди", "HP", "щогли", "нижче води", "до поразки/залп", "до поразки/хв", "щогли/хв" },
             };
             float maxMin = 0f;
             for (int k = 0; k < 3; k++) maxMin = Mathf.Max(maxMin, PerMinute(all.Where(v => v.ammo == k).ToList(), Defeat));
@@ -148,8 +232,8 @@ namespace SailingGame.AI
                 if (r.Count == 0) { t.Add(Ammo[k], new Cell("—", Tone.Dim)); continue; }
                 int fired = r.Sum(v => v.gunsFired);
                 float dm = PerMinute(r, Defeat);
-                t.Add(Ammo[k], r.Count.ToString(), Pct(r.Count, all.Count), Num(r.Average(v => v.dist), "F0") + " m",
-                      fired > 0 ? Num(r.Where(v => v.gunsFired > 0).Sum(v => v.hits) / (float)fired, "F2") : "—",
+                t.Add(Ammo[k], r.Count.ToString(), Pct(r.Count, all.Count), Num(r.Average(v => v.dist), "F0") + " м",
+                      fired > 0 ? Num(r.Where(v => v.gunsFired > 0).Sum(BallsHit) / (float)fired, "F2") : "—",
                       Num(r.Average(v => v.crew)), Num(r.Average(v => v.hp), "F0"), Num(r.Average(v => v.masts), "F2"),
                       Num(r.Average(v => v.belowWater), "F1"), Num(r.Average(Defeat) * 100f) + "%",
                       new Cell(Num(dm * 100f) + "%", Tone.Plain, maxMin > 0f ? dm / maxMin : -1f), Num(PerMinute(r, v => v.masts), "F2"));
@@ -159,8 +243,8 @@ namespace SailingGame.AI
             // The best at each distance
             var bt = new Table
             {
-                title = "Toward enemy defeat per minute, by distance (n = broadsides; best in green)",
-                headers = new[] { "distance", "Round", "Chain", "Grape", "best", "lead" },
+                title = "До поразки ворога за хвилину, за дистанцією (у дужках — залпів; найкращий зеленим)",
+                headers = new[] { "дистанція", "Ядро", "Книпель", "Картеч", "найкращий", "відрив" },
             };
             var winners = new List<(int bin, int k, float lead, bool sure)>();
             foreach (int d in all.Select(v => Bin(v.dist, 100f)).Distinct().OrderBy(x => x))
@@ -181,14 +265,14 @@ namespace SailingGame.AI
                     else if (second < 0 || vals[k] > vals[second]) second = k;
                 }
                 var row = new Cell[6];
-                row[0] = $"{d}–{d + 100} m";
+                row[0] = $"{d}–{d + 100} м";
                 for (int k = 0; k < 3; k++)
                     row[k + 1] = vals[k] < 0f ? new Cell("—", Tone.Dim)
                         : new Cell($"{Num(vals[k] * 100f)}% ({n[k]})", k == best ? Tone.Good : n[k] < 8 ? Tone.Dim : Tone.Plain);
                 bool sure = best >= 0 && n[best] >= 8 && (second < 0 || n[second] >= 8);
                 float lead = best >= 0 && second >= 0 && vals[second] > 0f ? vals[best] / vals[second] : float.PositiveInfinity;
                 row[4] = best >= 0 ? new Cell(Ammo[best], sure ? Tone.Good : Tone.Dim) : new Cell("—", Tone.Dim);
-                row[5] = second >= 0 ? new Cell($"x{(float.IsInfinity(lead) ? "∞" : Num(lead, "F1"))}", sure ? Tone.Plain : Tone.Dim) : new Cell("alone", Tone.Dim);
+                row[5] = second >= 0 ? new Cell($"x{(float.IsInfinity(lead) ? "∞" : Num(lead, "F1"))}", sure ? Tone.Plain : Tone.Dim) : new Cell("один", Tone.Dim);
                 bt.Add(row);
                 if (best >= 0 && second >= 0) winners.Add((d, best, lead, sure));
             }
@@ -197,7 +281,7 @@ namespace SailingGame.AI
             // Verdict
             var sureOnes = winners.Where(w => w.sure).ToList();
             if (sureOnes.Count == 0)
-                s.lines.Add(new Cell("Too few broadsides to judge yet: each shot needs 8+ at a distance to compare there.", Tone.Dim));
+                s.lines.Add(new Cell("Поки замало залпів для висновку: щоб порівняти снаряди на дистанції, кожному там потрібно 8+ залпів.", Tone.Dim));
             else
             {
                 for (int k = 0; k < 3; k++)
@@ -209,17 +293,17 @@ namespace SailingGame.AI
                     bool dominant = won.Count == sureOnes.Count && sureOnes.Count >= 3 && meanLead >= 1.5f;
                     bool strong = won.Count * 2 > sureOnes.Count && meanLead >= 2f;
                     var tone = dominant || strong ? Tone.Bad : Tone.Plain;
-                    string verdict = dominant ? " — LOOKS DOMINANT: best everywhere, by far" : strong ? " — maybe too strong: best at most distances by x2+" : "";
-                    s.lines.Add(new Cell($"{Ammo[k]} is best at {where} m (by x{Num(meanLead, "F1")} on average){verdict}", tone));
+                    string verdict = dominant ? " — СХОЖЕ НА ПЕРЕВАГУ: найкращий скрізь і з великим відривом" : strong ? " — можливо, задужий: найкращий на більшості дистанцій у 2+ рази" : "";
+                    s.lines.Add(new Cell($"{Ammo[k]} — найкращий снаряд на {where} м (у середньому в {Num(meanLead, "F1")} раза){verdict}", tone));
                 }
                 for (int k = 0; k < 3; k++)
                     if (all.Any(v => v.ammo == k) && !sureOnes.Any(w => w.k == k))
-                        s.lines.Add(new Cell($"{Ammo[k]} is the best nowhere (by men and hull) — fine if it has another job " +
-                                             $"(Chain: masts {Num(PerMinute(all.Where(v => v.ammo == k).ToList(), v => v.masts), "F2")}/min).", Tone.Dim));
+                        s.lines.Add(new Cell($"{Ammo[k]} — ніде не найкращий снаряд (за людьми й корпусом) — це нормально, якщо в нього інша робота " +
+                                             $"(щогли: {Num(PerMinute(all.Where(v => v.ammo == k).ToList(), v => v.masts), "F2")}/хв).", Tone.Dim));
             }
 
             // Who wins with what
-            var wt = new Table { title = "Your main shot in a battle and how it went", headers = new[] { "main shot", "battles", "won", "lost" } };
+            var wt = new Table { title = "Твій головний снаряд у бою і чим бій закінчився", headers = new[] { "головний снаряд", "боїв", "перемог", "поразок" } };
             foreach (var g in battles.Where(b => b.volleys != null && b.volleys.Any(v => v.player))
                                      .GroupBy(b => b.volleys.Where(v => v.player).GroupBy(v => v.ammo).OrderByDescending(x => x.Count()).First().Key))
                 wt.Add(Ammo[Mathf.Clamp(g.Key, 0, 2)], g.Count().ToString(),
@@ -233,12 +317,12 @@ namespace SailingGame.AI
         static Section Overview(List<BotKnowledge.BattleSummary> battles, List<BotKnowledge.VolleyRow> all)
         {
             int won = battles.Count(b => b.outcome == "player won"), lost = battles.Count(b => b.outcome == "player lost");
-            var s = new Section { title = "Overview" };
-            s.lines.Add(new Cell($"{battles.Count} battles: you won {won}, lost {lost}, {battles.Count - won - lost} unfinished"));
-            s.lines.Add(new Cell($"{all.Count(v => v.player)} broadsides of yours, {all.Count(v => !v.player)} of the AI · mechanics v{BotKnowledge.MechanicsVersion}", Tone.Dim));
-            var t = new Table { title = "By the AI's level", headers = new[] { "AI level", "battles", "you won", "you lost" } };
+            var s = new Section { title = "Огляд" };
+            s.lines.Add(new Cell($"Боїв: {battles.Count}. Перемог: {won}, поразок: {lost}, не закінчено: {battles.Count - won - lost}"));
+            s.lines.Add(new Cell($"Твоїх залпів: {all.Count(v => v.player)}, залпів бота: {all.Count(v => !v.player)} · версія механік {BotKnowledge.MechanicsVersion}", Tone.Dim));
+            var t = new Table { title = "За рівнем бота", headers = new[] { "рівень бота", "боїв", "перемог", "поразок" } };
             foreach (var g in battles.GroupBy(b => b.difficulty ?? "?").OrderBy(g => g.Key))
-                t.Add(g.Key, g.Count().ToString(), new Cell(g.Count(b => b.outcome == "player won").ToString(), Tone.Good),
+                t.Add(LevelUa(g.Key), g.Count().ToString(), new Cell(g.Count(b => b.outcome == "player won").ToString(), Tone.Good),
                       new Cell(g.Count(b => b.outcome == "player lost").ToString(), Tone.Bad));
             s.tables.Add(t);
             return s;
@@ -250,16 +334,16 @@ namespace SailingGame.AI
         {
             var s = new Section
             {
-                title = "Accuracy by distance",
-                note = "Per broadside. Hits/gun = balls that struck the enemy per gun fired (grape: each pellet counts). For the AI: what its model expected → what it got.",
+                title = "Влучність за дистанцією",
+                note = "За залп. Влуч./гармату = скільки снарядів влучило у ворога на кожну гармату, що вистрілила (картеч: кожна куля окремо). Для бота: скільки влучань чекала його модель → скільки вийшло.",
             };
-            var t = new Table { headers = new[] { "distance", "yours", "hits/gun", "men", "HP", "AI's", "hits/gun", "men", "HP", "AI expected → got" } };
+            var t = new Table { headers = new[] { "дистанція", "твоїх залпів", "влуч./гармату", "люди", "HP", "залпів бота", "влуч./гармату", "люди", "HP", "бот чекав → вийшло" } };
             foreach (int d in all.Select(v => Bin(v.dist, 100f)).Distinct().OrderBy(x => x))
             {
                 var y = all.Where(v => v.player && Bin(v.dist, 100f) == d).ToList();
                 var a = all.Where(v => !v.player && Bin(v.dist, 100f) == d).ToList();
                 var ae = a.Where(v => v.expected >= 0f).ToList();
-                var row = new List<Cell> { $"{d}–{d + 100} m" };
+                var row = new List<Cell> { $"{d}–{d + 100} м" };
                 row.AddRange(Acc(y, Tone.You));
                 row.AddRange(Acc(a, Tone.AI));
                 row.Add(ae.Count > 0 ? new Cell($"{Num(ae.Sum(v => v.expected), "F0")} → {ae.Sum(v => v.aimedHits)}") : new Cell("—", Tone.Dim));
@@ -273,11 +357,11 @@ namespace SailingGame.AI
         {
             if (r.Count == 0) return new[] { new Cell("—", Tone.Dim), new Cell(""), new Cell(""), new Cell("") };
             int fired = r.Sum(v => v.gunsFired);
-            float hpg = fired > 0 ? r.Where(v => v.gunsFired > 0).Sum(v => v.hits) / (float)fired : -1f;
+            float hpg = fired > 0 ? r.Where(v => v.gunsFired > 0).Sum(BallsHit) / (float)fired : -1f;
             return new[]
             {
                 new Cell(r.Count.ToString(), tone),
-                hpg >= 0f ? new Cell(Num(hpg, "F2"), Tone.Plain, Mathf.Clamp01(hpg)) : new Cell($"{Num(r.Average(v => v.hits))}/brd", Tone.Dim),
+                hpg >= 0f ? new Cell(Num(hpg, "F2"), Tone.Plain, Mathf.Clamp01(hpg)) : new Cell($"{Num(r.Average(v => v.hits))}/залп", Tone.Dim),
                 new Cell(Num(r.Average(v => v.crew))), new Cell(Num(r.Average(v => v.hp), "F0")),
             };
         }
@@ -286,18 +370,18 @@ namespace SailingGame.AI
 
         static Section EachShot(List<BotKnowledge.VolleyRow> all)
         {
-            var s = new Section { title = "Each shot by distance", note = "Per broadside: men killed, hull HP, masts brought down, guns dismounted, holes below the water." };
+            var s = new Section { title = "Кожен снаряд за дистанцією", note = "За залп: убиті люди, HP корпусу, збиті щогли, збиті гармати, пробоїни нижче води." };
             for (int k = 0; k < 3; k++)
             {
                 var kv = all.Where(v => v.ammo == k).ToList();
                 if (kv.Count == 0) continue;
-                var t = new Table { title = Ammo[k], headers = new[] { "distance", "who", "n", "men", "HP", "masts", "guns", "below water" } };
+                var t = new Table { title = Ammo[k], headers = new[] { "дистанція", "хто", "залпів", "люди", "HP", "щогли", "гармати", "нижче води" } };
                 foreach (int d in kv.Select(v => Bin(v.dist, 100f)).Distinct().OrderBy(x => x))
                     foreach (bool p in new[] { true, false })
                     {
                         var r = kv.Where(v => v.player == p && Bin(v.dist, 100f) == d).ToList();
                         if (r.Count == 0) continue;
-                        t.Add($"{d}–{d + 100} m", Who(p), r.Count.ToString(), Num(r.Average(v => v.crew)), Num(r.Average(v => v.hp), "F0"),
+                        t.Add($"{d}–{d + 100} м", Who(p), r.Count.ToString(), Num(r.Average(v => v.crew)), Num(r.Average(v => v.hp), "F0"),
                               Num(r.Average(v => v.masts), "F2"), Num(r.Average(v => v.guns), "F2"), Num(r.Average(v => v.belowWater), "F1"));
                     }
                 s.tables.Add(t);
@@ -312,21 +396,21 @@ namespace SailingGame.AI
             var fell = all.Where(v => v.splashes > 0).ToList();
             var s = new Section
             {
-                title = "Where the balls fall",
-                note = "First touch of the water of each ball, from where the enemy was then: along the line of fire (+ over, − short), across it " +
-                       "(+ right, − left as the gunner looks); spread = how wide; strip = nearest … farthest splash of the whole run. " +
-                       "A mean far from 0 is a steady mistake (range, lead); a big spread a wild one.",
+                title = "Куди падають снаряди",
+                note = "Перший дотик води кожним снарядом відносно того, де тоді був ворог: уздовж лінії вогню (+ переліт, − недоліт), поперек " +
+                       "(+ праворуч, − ліворуч, як дивиться навідник); розкид = наскільки широко; смуга = найближчий … найдальший сплеск залпу. " +
+                       "Середнє далеко від 0 — стала помилка (дистанція, упередження); великий розкид — випадкова.",
             };
-            if (fell.Count == 0) { s.lines.Add(new Cell("Not recorded yet (older battles).", Tone.Dim)); return s; }
-            var t = new Table { headers = new[] { "distance", "who", "n", "short/over", "left/right", "spread along", "spread across", "strip" } };
+            if (fell.Count == 0) { s.lines.Add(new Cell("Ще не записано (старі бої).", Tone.Dim)); return s; }
+            var t = new Table { headers = new[] { "дистанція", "хто", "залпів", "недоліт/переліт", "ліворуч/праворуч", "розкид уздовж", "розкид поперек", "смуга" } };
             foreach (int d in fell.Select(v => Bin(v.dist, 100f)).Distinct().OrderBy(x => x))
                 foreach (bool p in new[] { true, false })
                 {
                     var r = fell.Where(v => v.player == p && Bin(v.dist, 100f) == d).ToList();
                     if (r.Count == 0) continue;
-                    t.Add($"{d}–{d + 100} m", Who(p), r.Count.ToString(), Signed(r.Average(v => v.missLong)) + " m", Signed(r.Average(v => v.missSide)) + " m",
-                          Num(r.Average(v => v.spreadLong), "F0") + " m", Num(r.Average(v => v.spreadSide), "F0") + " m",
-                          $"{Signed(r.Average(v => v.stripNear))} … {Signed(r.Average(v => v.stripFar))} m");
+                    t.Add($"{d}–{d + 100} м", Who(p), r.Count.ToString(), Signed(r.Average(v => v.missLong)) + " м", Signed(r.Average(v => v.missSide)) + " м",
+                          Num(r.Average(v => v.spreadLong), "F0") + " м", Num(r.Average(v => v.spreadSide), "F0") + " м",
+                          $"{Signed(r.Average(v => v.stripNear))} … {Signed(r.Average(v => v.stripFar))} м");
                 }
             s.tables.Add(t);
             return s;
@@ -336,18 +420,18 @@ namespace SailingGame.AI
 
         static Section Spots(List<BotKnowledge.VolleyRow> all)
         {
-            var s = new Section { title = "Where on the enemy the balls strike", note = "Share of all hits by spot (MECHANICS.md → M3.7), and by shot." };
+            var s = new Section { title = "Куди у ворога влучають", note = "Частка всіх влучань за місцем (MECHANICS.md → M3.7) і за снарядом." };
             foreach (bool p in new[] { true, false })
             {
                 var spots = SpotCounts(all.Where(v => v.player == p));
                 int total = spots.Values.Sum();
-                var t = new Table { title = (p ? "Your hits" : "The AI's hits") + $" ({total})", headers = new[] { "spot", "hits", "share" } };
-                if (total == 0) t.Add(new Cell("not recorded yet", Tone.Dim));
+                var t = new Table { title = (p ? "Твої влучання" : "Влучання бота") + $" ({total})", headers = new[] { "місце", "влучань", "частка" } };
+                if (total == 0) t.Add(new Cell("ще не записано", Tone.Dim));
                 foreach (var kv in spots.OrderByDescending(x => x.Value).Take(18))
-                    t.Add(kv.Key, kv.Value.ToString(), new Cell(Pct(kv.Value, total), Tone.Plain, kv.Value / (float)total));
+                    t.Add(SpotUa(kv.Key), kv.Value.ToString(), new Cell(Pct(kv.Value, total), Tone.Plain, kv.Value / (float)total));
                 s.tables.Add(t);
             }
-            var bt = new Table { title = "By shot: hull height and length", headers = new[] { "shot", "hull hits", "below water", "waterline", "lower deck", "middle", "upper", "upper works", "bow", "waist", "stern", "rudder", "raked" } };
+            var bt = new Table { title = "За снарядом: висота й довжина корпусу", headers = new[] { "снаряд", "у корпус", "нижче води", "ватерлінія", "нижня палуба", "середня", "верхня", "надбудови", "ніс", "середина", "корма", "стерно", "поздовжні" } };
             for (int k = 0; k < 3; k++)
             {
                 var r = all.Where(v => v.ammo == k && v.hullHits > 0).ToList();
@@ -384,19 +468,19 @@ namespace SailingGame.AI
 
         static Section Situations(List<BotKnowledge.VolleyRow> all)
         {
-            var s = new Section { title = "Which situations paid", note = "Per broadside: toward enemy defeat (%), and hits per gun." };
-            Situation(s, "Enemy side toward us", all, v => v.foeSideReload > 2f ? "empty (reloading)" : "loaded");
-            Situation(s, "Enemy angle to us (off its bow)", all, v => v.aspect < 35f ? "bow on (raking)" : v.aspect > 145f ? "stern on (raking)" : "broadside on");
-            Situation(s, "Our heel", all, v => Mathf.Abs(v.heel) < 3f ? "< 3°" : Mathf.Abs(v.heel) < 6f ? "3–6°" : "> 6°");
-            Situation(s, "Wind off our bow", all.Where(v => v.wind > 0f).ToList(), v => v.twa < 60f ? "close (< 60°)" : v.twa < 120f ? "abeam" : "running (> 120°)");
-            Situation(s, "Our helm", all, v => Mathf.Abs(v.helm) < 0.15f ? "straight" : Mathf.Abs(v.helm) < 0.6f ? "small turn" : "hard over");
-            Situation(s, "Side loaded for", all, v => v.loadedFor < 2f ? "< 2 s (at once)" : v.loadedFor < 10f ? "2–10 s" : "> 10 s");
+            var s = new Section { title = "Які ситуації окупились", note = "За залп: до поразки ворога (%) і влучань на гармату." };
+            Situation(s, "Борт ворога до нас", all, v => v.foeSideReload > 2f ? "порожній (перезаряджається)" : "заряджений");
+            Situation(s, "Кут ворога до нас (від його носа)", all, v => v.aspect < 35f ? "носом (поздовжній)" : v.aspect > 145f ? "кормою (поздовжній)" : "бортом");
+            Situation(s, "Наш крен", all, v => Mathf.Abs(v.heel) < 3f ? "< 3°" : Mathf.Abs(v.heel) < 6f ? "3–6°" : "> 6°");
+            Situation(s, "Вітер від нашого носа", all.Where(v => v.wind > 0f).ToList(), v => v.twa < 60f ? "гостро (< 60°)" : v.twa < 120f ? "у бік" : "попутний (> 120°)");
+            Situation(s, "Наше кермо", all, v => Mathf.Abs(v.helm) < 0.15f ? "прямо" : Mathf.Abs(v.helm) < 0.6f ? "легкий поворот" : "на борт");
+            Situation(s, "Борт був заряджений", all, v => v.loadedFor < 2f ? "< 2 с (одразу)" : v.loadedFor < 10f ? "2–10 с" : "> 10 с");
             return s;
         }
 
         static void Situation(Section s, string title, List<BotKnowledge.VolleyRow> rows, Func<BotKnowledge.VolleyRow, string> key)
         {
-            var t = new Table { title = title, headers = new[] { "", "who", "n", "defeat", "hits/gun" } };
+            var t = new Table { title = title, headers = new[] { "", "хто", "залпів", "до поразки", "влуч./гармату" } };
             foreach (var g in rows.GroupBy(key).OrderBy(g => g.Key))
                 foreach (bool p in new[] { true, false })
                 {
@@ -404,7 +488,7 @@ namespace SailingGame.AI
                     if (r.Count == 0) continue;
                     int fired = r.Sum(v => v.gunsFired);
                     t.Add(g.Key, Who(p), r.Count.ToString(), Num(r.Average(Defeat) * 100f) + "%",
-                          fired > 0 ? Num(r.Where(v => v.gunsFired > 0).Sum(v => v.hits) / (float)fired, "F2") : "—");
+                          fired > 0 ? Num(r.Where(v => v.gunsFired > 0).Sum(BallsHit) / (float)fired, "F2") : "—");
                 }
             s.tables.Add(t);
         }
@@ -416,16 +500,16 @@ namespace SailingGame.AI
             var moves = BotKnowledge.Aggregate(battles).moves;
             var s = new Section
             {
-                title = "Moves",
-                note = $"Each move scored by the exchange over the next {BotKnowledge.MoveWindow:F0} s: enemy losses minus ours (men over the crew + HP over the hull). " +
-                       $"Good above +{BotKnowledge.GoodScore * 100f:F0}%, bad below −{BotKnowledge.GoodScore * 100f:F0}%. The AI's tactic chances follow these.",
+                title = "Маневри",
+                note = $"Кожен маневр оцінено обміном за наступні {BotKnowledge.MoveWindow:F0} с: втрати ворога мінус наші (люди / екіпаж + HP / корпус). " +
+                       $"Добрий — понад +{BotKnowledge.GoodScore * 100f:F0}%, поганий — нижче −{BotKnowledge.GoodScore * 100f:F0}%. Від цього залежать шанси тактик бота.",
             };
-            if (moves.Count == 0) { s.lines.Add(new Cell("No moves recorded yet.", Tone.Dim)); return s; }
-            var t = new Table { headers = new[] { "move", "who", "n", "mean", "good", "bad" } };
+            if (moves.Count == 0) { s.lines.Add(new Cell("Маневрів ще не записано.", Tone.Dim)); return s; }
+            var t = new Table { headers = new[] { "маневр", "хто", "разів", "в середньому", "добрих", "поганих" } };
             foreach (var m in moves.OrderByDescending(m => m.Mean))
             {
                 var tone = m.Mean > BotKnowledge.GoodScore ? Tone.Good : m.Mean < -BotKnowledge.GoodScore ? Tone.Bad : Tone.Plain;
-                t.Add(m.move, Who(m.player), Num(m.count, "F0"), new Cell(Signed(m.Mean * 100f, "F1") + "%", tone), Pct(m.good, m.count), Pct(m.bad, m.count));
+                t.Add(MoveUa(m.move), Who(m.player), Num(m.count, "F0"), new Cell(Signed(m.Mean * 100f, "F1") + "%", tone), Pct(m.good, m.count), Pct(m.bad, m.count));
             }
             s.tables.Add(t);
             return s;
@@ -438,28 +522,28 @@ namespace SailingGame.AI
             var d = BotKnowledge.Aggregate(battles);
             var s = new Section
             {
-                title = "Positions",
-                note = "Where two ships stood to each other (taken every 2 s for every ship, yours and the AI's) and what it was worth: " +
-                       $"the exchange over the next {BotKnowledge.MoveWindow:F0} s (enemy losses minus ours, men over the crew + HP over the hull). " +
-                       "The AI steers toward the good ones (MECHANICS.md → M6.6). Only positions seen 10+ times.",
+                title = "Позиції",
+                note = "Як два кораблі стояли один до одного (кожні 2 с для кожного корабля, твого й бота) і чого це було варте: " +
+                       $"обмін за наступні {BotKnowledge.MoveWindow:F0} с (втрати ворога мінус наші, люди / екіпаж + HP / корпус). " +
+                       "Бот прямує до добрих позицій (MECHANICS.md → M6.6). Лише позиції, які траплялися 10+ разів.",
             };
             var cells = new List<int>();
             for (int c = 0; c < BotKnowledge.PositionCells && c < d.posN.Length; c++) if (d.posN[c] >= 10f) cells.Add(c);
-            if (cells.Count == 0) { s.lines.Add(new Cell("Not enough yet: play a few battles.", Tone.Dim)); return s; }
+            if (cells.Count == 0) { s.lines.Add(new Cell("Поки замало даних: зіграй кілька боїв.", Tone.Dim)); return s; }
             Table T(string title, IEnumerable<int> list)
             {
-                var t = new Table { title = title, headers = new[] { "position", "seen", "worth", "good", "bad" } };
+                var t = new Table { title = title, headers = new[] { "позиція", "разів", "вартість", "добрих", "поганих" } };
                 foreach (int c in list)
                 {
                     float mean = d.posSum[c] / d.posN[c];
                     var tone = mean > BotKnowledge.GoodScore ? Tone.Good : mean < -BotKnowledge.GoodScore ? Tone.Bad : Tone.Plain;
-                    t.Add(BotKnowledge.CellName(c), Num(d.posN[c], "F0"), new Cell(Signed(mean * 100f, "F1") + "%", tone),
+                    t.Add(BotKnowledge.CellNameUa(c), Num(d.posN[c], "F0"), new Cell(Signed(mean * 100f, "F1") + "%", tone),
                           Pct(d.posGood[c], d.posN[c]), Pct(d.posBad[c], d.posN[c]));
                 }
                 return t;
             }
-            s.tables.Add(T("Best", cells.OrderByDescending(c => d.posSum[c] / d.posN[c]).Take(15)));
-            s.tables.Add(T("Worst", cells.OrderBy(c => d.posSum[c] / d.posN[c]).Take(15)));
+            s.tables.Add(T("Найкращі", cells.OrderByDescending(c => d.posSum[c] / d.posN[c]).Take(15)));
+            s.tables.Add(T("Найгірші", cells.OrderBy(c => d.posSum[c] / d.posN[c]).Take(15)));
             return s;
         }
 
@@ -467,14 +551,14 @@ namespace SailingGame.AI
 
         static Section Battles(List<BotKnowledge.BattleSummary> battles)
         {
-            var s = new Section { title = "Battles" };
-            var t = new Table { headers = new[] { "battle", "mode", "AI", "outcome", "length", "wind", "yours", "hits", "AI's", "hits" } };
+            var s = new Section { title = "Бої" };
+            var t = new Table { headers = new[] { "бій", "вид", "бот", "результат", "тривалість", "вітер", "твоїх залпів", "влучань", "залпів бота", "влучань" } };
             foreach (var b in battles.OrderByDescending(b => b.id))
             {
                 var vs = b.volleys ?? new List<BotKnowledge.VolleyRow>();
                 var oc = b.outcome == "player won" ? Tone.Good : b.outcome == "player lost" ? Tone.Bad : Tone.Dim;
-                t.Add(new Cell(b.id + (b.converter > 0 ? " (from record)" : "")), b.mode ?? "", b.difficulty ?? "", new Cell(b.outcome ?? "", oc),
-                      Num(b.duration / 60f) + " min", Num(b.windSpeed) + " m/s",
+                t.Add(new Cell(b.id + (b.converter > 0 ? " (із запису)" : "")), ModeUa(b.mode), LevelUa(b.difficulty), new Cell(OutcomeUa(b.outcome), oc),
+                      Num(b.duration / 60f) + " хв", Num(b.windSpeed) + " м/с",
                       new Cell(vs.Count(v => v.player).ToString(), Tone.You), vs.Where(v => v.player).Sum(v => v.hits).ToString(),
                       new Cell(vs.Count(v => !v.player).ToString(), Tone.AI), vs.Where(v => !v.player).Sum(v => v.hits).ToString());
             }

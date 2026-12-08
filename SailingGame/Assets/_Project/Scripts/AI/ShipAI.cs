@@ -25,7 +25,7 @@ namespace SailingGame.AI
     [RequireComponent(typeof(ShipHelmControl))]
     public class ShipAI : MonoBehaviour
     {
-        public enum Mode { Idle, Approach, Broadside, Rake, Evade, Retreat, Struck }
+        public enum Mode { Idle, Approach, Broadside, Rake, Evade, Retreat, Struck, Ram }
 
         public AIDifficulty difficulty;
         [Tooltip("Does nothing: helm amidships, idle sail (a target dummy at anchor)")]
@@ -68,6 +68,22 @@ namespace SailingGame.AI
         [Tooltip("Chance (per battle) that he makes use of an enemy who can hardly turn (dismasted, no way on, barely swinging): " +
                  "he takes station off her bow or stern, where her guns can't bear and his can")]
         [Range(0f, 1f)] public float exploitsCrippleChance = 0.85f;
+        [Tooltip("Chance (each time a ram is worth it: way on, her side open to our stem, the blow hurting her far more " +
+                 "than us) that he runs his stem into her side (MECHANICS.md M16.4); times 0.4..1 by seeksRaking, never on Easy")]
+        [Range(0f, 1f)] public float ramChance = 0.6f;
+        [Tooltip("Chance (rolled every windRollEvery seconds) that he reckons with the wind when he turns (MECHANICS.md M6.7): " +
+                 "how long a turn takes each way round — through the wind a ship loses her way and barely swings — and picks the " +
+                 "quicker way, or a heading he can reach without it; times 0.5..1 by the difficulty's evades")]
+        [Range(0f, 1f)] public float readsWindChance = 0.8f;
+        public float windRollEvery = 15f;   // 2026-12-08: 20 -> 15 s (the user: 20 s between decisions is too long)
+        [Tooltip("A ram is only looked for within this distance, m")]
+        public float ramRange = 350f;
+        [Tooltip("...and when we can strike her within this many seconds")]
+        public float ramTime = 45f;
+        [Tooltip("Our speed on the way in at least this, m/s")]
+        public float minRamSpeed = 3f;
+        [Tooltip("After a ram (or one let go) not another for this long, s")]
+        public float ramCooldown = 30f;
         [Tooltip("Chance (per battle) that he steers toward the positions that paid in every battle on the project (distance, " +
                  "the enemy's angle, where the enemy is off his bow, his point of sailing, who has the wind) and away from those that cost")]
         [Range(0f, 1f)] public float readsPositionsChance = 0.7f;
@@ -227,6 +243,7 @@ namespace SailingGame.AI
             Mode.Rake => "поздовжній залп",
             Mode.Evade => "ухиляється",
             Mode.Retreat => "відступ",
+            Mode.Ram => "таран",
             _ => "здався",
         };
         static string Pct(float share) => $"{share * 100f:F0}%";
@@ -266,6 +283,9 @@ namespace SailingGame.AI
             exploitsCripple = Random.value < exploitsCrippleChance;
             loggedCripple = false;
             deferUntil = deferRollAt = closeUntil = windowRolledAt = shyUntil = shyRolledAt = ammoRollAt = -1f;
+            ramUntil = ramRolledAt = -1f;
+            windRolledAt = -1f;
+            turnSign = 0;
             loggedFightOn = false;
             if (log) Debug.Log($"[AI] {name}: character this battle — sail in a fight ≥ {minFightSail * 100f:F0}% (chance {keepsWayChance:P0}), " +
                                $"{(fightsOn ? "fights on with few men" : "runs when too few men")} (chance {fightsOnChance:P0}); each time: " +
@@ -463,6 +483,8 @@ namespace SailingGame.AI
                 }
             }
             else if (enemyHelpless < 0.3f) loggedCripple = false;
+            RollWind();
+            float uRam = RamDecision(dist, inFight, hurt);
             float uEvade = 0f;   // see ReloadWindows: turning away from her loaded side is a chance, not a rule
             float uRetreat = difficulty.retreats && (hurt || stillHurt) ? 1.2f : 0f;
             // Only the men are short (hull and rig sound): running does not bring them back — this captain may fight on
@@ -493,11 +515,12 @@ namespace SailingGame.AI
             Consider(Mode.Rake, uRake);
             Consider(Mode.Evade, uEvade);
             Consider(Mode.Retreat, uRetreat);
+            Consider(Mode.Ram, uRam);
             SetMode(best, $"{target.name} {dist:F0} m; weighed approach {uApproach:F2}, broadside {uBroadside:F2}, " +
-                          $"rake {uRake:F2}, evade {uEvade:F2}, retreat {uRetreat:F2}; crew {crew * 100f:F0}%, flooding {flood * 100f:F0}%, " +
+                          $"rake {uRake:F2}, evade {uEvade:F2}, retreat {uRetreat:F2}, ram {uRam:F2}; crew {crew * 100f:F0}%, flooding {flood * 100f:F0}%, " +
                           $"rig {power * 100f:F0}%, enemy sees us {rel:F0}° off its bow, our speed edge {speedEdge:F2}",
                     $"{target.name} {dist:F0} м; зважив: зближення {uApproach:F2}, бортом {uBroadside:F2}, поздовжній {uRake:F2}, " +
-                    $"ухилитись {uEvade:F2}, відступ {uRetreat:F2}; людей {crew * 100f:F0}%, води {flood * 100f:F0}%, рангоут {power * 100f:F0}%");
+                    $"ухилитись {uEvade:F2}, відступ {uRetreat:F2}, таран {uRam:F2}; людей {crew * 100f:F0}%, води {flood * 100f:F0}%, рангоут {power * 100f:F0}%");
             ChooseAmmo(dist, to);
             ChooseDuty(flood, inFight);
         }
@@ -638,6 +661,172 @@ namespace SailingGame.AI
             }
             if (herWait < 1f) closeUntil = Mathf.Min(closeUntil, Time.time);   // she is loaded again: back to the range
             if (ourWait < 0.5f) shyUntil = Mathf.Min(shyUntil, Time.time);       // we are loaded again
+        }
+
+        // ------------------------------------------------------------------ ramming (MECHANICS.md M16.4)
+
+        float ramUntil = -1f, ramRolledAt = -1f;
+        Vector3 ramAim;
+
+        // ------------------------------------------------------------------ the wind in a turn (MECHANICS.md M6.7)
+
+        bool readsWind;
+        float windRolledAt = -1f;
+        int turnSign;               // the way round the helm takes: +1 / -1, 0 = the shorter way
+
+        /// <summary>Every windRollEvery seconds: does he reckon with the wind in his turns this while (a chance, scaled by the difficulty).</summary>
+        void RollWind()
+        {
+            if (Time.time < windRolledAt) return;
+            windRolledAt = Time.time + windRollEvery;
+            float p = Learned("AI: reads the wind", "AI: ignores the wind", readsWindChance) * (0.5f + 0.5f * difficulty.evades);
+            bool was = readsWind;
+            readsWind = Random.value < p;
+            BattleRecorder.Move(team, readsWind ? "AI: reads the wind" : "AI: ignores the wind");
+            if (readsWind == was) return;
+            if (log) Debug.Log($"[AI] {name}: decision — {(readsWind ? "reckons with the wind in his turns" : "turns the shorter way, wind or no wind")} (chance {p:P0})");
+            Think(readsWind ? $"рішення — зважає на вітер у поворотах (шанс {Pct(p)})" : $"рішення — повертає коротшим шляхом, не зважаючи на вітер (шанс зважати {Pct(p)})");
+        }
+
+        /// <summary>
+        /// Seconds to swing from <paramref name="from"/> to <paramref name="to"/> going round one way (sign +1 / -1), on what
+        /// she will do on the way: on each 5° her speed goes toward what the wind gives there (gaining at her acceleration,
+        /// losing it to the water's drag), and she swings as fast as that speed lets her. Head to wind she loses her way
+        /// and swings at a crawl. <paramref name="eye"/>: the way goes within 30° of the wind.
+        /// </summary>
+        float TurnPath(WindSystem wind, float from, float to, int sign, out bool eye)
+        {
+            eye = false;
+            float total = sign > 0 ? Mathf.Repeat(to - from, 360f) : Mathf.Repeat(from - to, 360f);
+            if (total < 1f) return 0f;
+            float v = Mathf.Max(helm.Speed, 0f), sail = helm.SailSet;
+            float power = damage != null ? Mathf.Max(damage.SailPower, 0.05f) : 1f;
+            float drag = rb != null ? rb.linearDamping : 0.4f;
+            float t = 0f, h = from;
+            for (float done = 0f; done < total; done += 5f)
+            {
+                float d = Mathf.Min(5f, total - done);
+                float dt = d / Mathf.Max(helm.TurnRateAt(v, sail) * 0.85f, 0.2f);
+                float twa = wind.TrueWindAngle(Dir(h + sign * d * 0.5f));
+                if (twa < 30f) eye = true;
+                float target = helm.polar.TargetSpeed(twa, wind.Speed) * sail * power;
+                v = target > v ? Mathf.Min(target, v + helm.maxAcceleration * 0.7f * dt) : Mathf.Max(target, v * Mathf.Exp(-drag * dt));
+                t += dt;
+                h += sign * d;
+            }
+            return t + helm.rudderTime * 0.7f + 0.8f;
+        }
+
+        /// <summary>
+        /// How long the turn onto <paramref name="to"/> takes and which way round he goes: reckoning with the wind, the
+        /// quicker way (TurnPath both ways); not, the shorter way at today's rate (TurnTime).
+        /// </summary>
+        float TurnChoice(WindSystem wind, float to, out int sign)
+        {
+            float cur = Heading(helm.Bow);
+            float delta = Mathf.DeltaAngle(cur, to);
+            int shorter = delta >= 0f ? 1 : -1;
+            sign = 0;
+            if (!readsWind || wind == null || Mathf.Abs(delta) < 10f) return TurnTime(Mathf.Abs(delta));
+            float a = TurnPath(wind, cur, to, shorter, out _), b = TurnPath(wind, cur, to, -shorter, out _);
+            sign = b < a * 0.9f ? -shorter : shorter;   // the long way only when clearly quicker
+            return Mathf.Min(a, b);
+        }
+
+        /// <summary>
+        /// Weight of the Ram mode now. A chance of going for it is rolled each time a ram is worth it (RamWorth over 0.5,
+        /// rolls at most once per ramCooldown); once going, he holds to it while it is still worth something, until his
+        /// stem strikes or the time runs out. Never on Easy (seeksRaking 0), never hurt.
+        /// </summary>
+        float RamDecision(float dist, bool inFight, bool hurt)
+        {
+            var col = ShipCollisions.Instance;
+            if (col == null || difficulty.seeksRaking <= 0f || target == null) return 0f;
+            // The blow is struck: back to the guns (her side is right there)
+            if (ramUntil > 0f && Time.time - col.LastBlow(team, target) < 3f)
+            {
+                ramUntil = -1f;
+                ramRolledAt = Time.time + ramCooldown;
+                if (log) Debug.Log($"[AI] {name}: decision — the ram is home, back to the guns");
+                Think("рішення — таран вдався, назад до гармат");
+                return 0f;
+            }
+            if (hurt || !inFight || dist > ramRange) { ramUntil = Mathf.Min(ramUntil, -1f); return 0f; }
+            float worth = RamWorth(out Vector3 aim, out float closing, out float t);
+            if (ramUntil > Time.time)
+            {
+                if (worth > 0.2f) { ramAim = aim; return 1.3f + 0.3f * worth; }
+                ramUntil = -1f;
+                ramRolledAt = Time.time + ramCooldown * 0.5f;
+                if (log) Debug.Log($"[AI] {name}: decision — gives up the ram (no longer worth it: {worth:F2})");
+                Think("рішення — кидає таран: більше не варто");
+                return 0f;
+            }
+            if (worth <= 0.5f || Time.time < ramRolledAt) return 0f;
+            float p = Learned("AI: ram", "AI: no ram", ramChance) * (0.4f + 0.6f * difficulty.seeksRaking);
+            bool go = Random.value < p;
+            ramRolledAt = Time.time + ramCooldown;
+            col.Reckon(team, target, closing, out float hpHer, out float hpUs, out float holes);
+            BattleRecorder.Move(team, go ? "AI: ram" : "AI: no ram");
+            if (log) Debug.Log($"[AI] {name}: decision — a ram is worth it ({worth:F2}: in {t:F0} s at {closing:F1} m/s into the enemy's side, " +
+                               $"reckoned −{hpHer:F0} HP and {holes:F2} m² of holes to it, −{hpUs:F0} HP to us): {(go ? "RAMS" : "keeps to the guns")} (chance {p:P0})");
+            Think($"рішення — таран вигідний ({worth:F2}: за {t:F0} с, {closing:F1} м/с у борт ворога, йому −{hpHer:F0} HP і пробоїни {holes:F2} м², " +
+                  $"нам −{hpUs:F0} HP): {(go ? "ТАРАНИТЬ" : "лишається при гарматах")} (шанс {Pct(p)})");
+            if (!go) return 0f;
+            ramUntil = Time.time + t + 10f;
+            ramAim = aim;
+            return 1.3f + 0.3f * worth;
+        }
+
+        /// <summary>
+        /// 0..1: how much a ram is worth now, judged on what is seen — where her middle will be when we reach it at the
+        /// speed we can make on that heading, how square our stem meets her side there and how fast we close into it;
+        /// the blow as ShipCollisions reckons it (HP to her less HP to us, her holes), against what a good broadside does
+        /// (~300 HP). Her loaded side looking at us on the way in (she rakes our bow) makes it worth less; an enemy who
+        /// can't turn out of the way, more.
+        /// </summary>
+        float RamWorth(out Vector3 aim, out float closing, out float t)
+        {
+            aim = default; closing = 0f; t = 0f;
+            var col = ShipCollisions.Instance;
+            var wind = WindSystem.Instance;
+            if (col == null || wind == null || target == null || target.Body == null || rb == null) return 0f;
+            Vector3 pos = transform.position, tp = target.transform.position, tv = Flat(target.Velocity);
+            float power = damage != null ? Mathf.Max(damage.SailPower, 0.05f) : 1f;
+            float v = Mathf.Max(helm.Speed, minRamSpeed);
+            Vector3 dir = Vector3.zero;
+            t = Flat(tp - pos).magnitude / v;
+            for (int i = 0; i < 4; i++)
+            {
+                aim = tp + tv * t;
+                dir = Flat(aim - pos);
+                float d = dir.magnitude;
+                if (d < 1f) return 0f;
+                dir /= d;
+                // The speed we can make on that heading (not more than we will have, picking up way)
+                float vh = helm.polar.TargetSpeed(wind.TrueWindAngle(dir), wind.Speed) * power;
+                v = Mathf.Max(0.5f * (Mathf.Max(helm.Speed, 0f) + vh), 0.1f);
+                t = d / v;
+            }
+            if (t > ramTime || v < minRamSpeed) return 0f;
+            Vector3 herBow = target.Helm != null ? target.Helm.Bow : target.transform.forward;
+            Vector3 sideN = Vector3.Cross(Vector3.up, herBow);
+            if (Vector3.Dot(sideN, pos - aim) < 0f) sideN = -sideN;   // her side toward us
+            float square = Mathf.Abs(Vector3.Cross(dir, herBow).y);      // 1 = stem square into her side
+            if (square < 0.5f) return 0f;                               // along her: a glancing blow, or into her stem
+            closing = Vector3.Dot(dir * v - tv, -sideN);
+            if (closing < 1.5f) return 0f;
+            col.Reckon(team, target, closing, out float hpHer, out float hpUs, out float holes);
+            float worth = (hpHer - hpUs) / 300f + holes / 0.08f * 0.2f;
+            // Her guns toward us loaded by the time we are in: she rakes us bow on all the way in
+            var theirs = target.Helm != null ? target.Helm.Cannons : null;
+            if (theirs != null)
+            {
+                var facing = SideFacing(theirs, pos);
+                if (theirs.FirableCount(facing) > 0 && theirs.ReloadRemaining(facing) < t * 0.7f) worth *= 0.6f;
+            }
+            worth += 0.25f * enemyHelpless;
+            return Mathf.Clamp01(worth) * Mathf.InverseLerp(0.5f, 0.85f, square);
         }
 
         void SetMode(Mode m, string why, string ua = null)
@@ -913,7 +1102,70 @@ namespace SailingGame.AI
         /// side from below the waterline to the rail; chain — the rig; grape — side and deck) against the spread in
         /// elevation and our error in range turned into height by how steeply the shot comes down.
         /// </summary>
-        float HitChance(int k, AmmoType a, float dist, float sinA) => RawHitChance(k, a, dist, sinA) * Calibration(k, dist);
+        float HitChance(int k, AmmoType a, float dist, float sinA) =>
+            SpreadScale(k, dist, out float spread) ? RawHitChance(k, a, dist, sinA, spread)
+                                                    : RawHitChance(k, a, dist, sinA) * Calibration(k, dist);
+
+        // ------------------------------------------------------------------ how wide it really shoots (size-aware)
+        // A broadside that lands tells how much wider than the model the balls really went: the spread scale s at which
+        // the model, against THAT target (her length, beam, height, the angle she lay at), expects as many hits as it got.
+        // Learnt per shot and 50 m as a mean of log s. Unlike a share of hits, it carries over between ships: the same
+        // wild aim misses a low frigate often and a towering three-decker seldom (2026-12-08: against the Trinidad it
+        // expected 17 hits of 49 and got 49, its share of hits learnt on smaller ships). MECHANICS.md -> M6.
+        // Where nothing is known yet the old share of hits (Calibration) stands in.
+
+        const float SpreadPrior = 1.5f;   // broadsides' worth of "s = 1" each bin starts with
+        readonly float[] spreadLog = new float[3 * CalBins], spreadW = new float[3 * CalBins];
+
+        float SpreadLog(int j) => spreadLog[j] / (spreadW[j] + SpreadPrior);
+
+        /// <summary>The learnt spread scale at this distance (between the bins); false where no broadside of it landed yet.</summary>
+        bool SpreadScale(int k, float dist, out float scale)
+        {
+            scale = 1f;
+            float x = Mathf.Clamp(dist / CalBin - 0.5f, 0f, CalBins - 1);
+            int i = Mathf.Min((int)x, CalBins - 2);
+            float u = x - i;
+            int ja = Mathf.Clamp(k, 0, 2) * CalBins + i, jb = ja + 1;
+            bool ka = spreadW[ja] > 0f, kb = spreadW[jb] > 0f;
+            if (!ka && !kb) return false;
+            float lg = ka && kb ? Mathf.Lerp(SpreadLog(ja), SpreadLog(jb), u) : ka ? SpreadLog(ja) : SpreadLog(jb);
+            scale = Mathf.Clamp(Mathf.Exp(lg), 0.5f, 6f);
+            return true;
+        }
+
+        /// <summary>Spread scale each landed broadside of the AI showed (for the battle record), by broadside id.</summary>
+        public static readonly Dictionary<int, float> SpreadByVolley = new Dictionary<int, float>();
+        static readonly Dictionary<int, ShipAI> volleyOwner = new Dictionary<int, ShipAI>();
+
+        /// <summary>
+        /// The spread scale broadside <paramref name="volley"/> showed (0: not one of the AI's, or nothing to tell): worked
+        /// out once, by whoever asks first when it lands (the AI itself, the battle record).
+        /// </summary>
+        public static float SpreadFor(int volley)
+        {
+            if (SpreadByVolley.TryGetValue(volley, out float s)) return s;
+            if (!volleyOwner.TryGetValue(volley, out var ai) || ai == null || !ai.pendingVolleys.TryGetValue(volley, out var v)) return 0f;
+            s = ai.SolveSpread(v);
+            if (SpreadByVolley.Count > 500) SpreadByVolley.Clear();
+            SpreadByVolley[volley] = s;
+            return s;
+        }
+
+        /// <summary>The s at which the model, against the target of the broadside, expects the hits it got (0 = can't tell).</summary>
+        float SolveSpread(PendingVolley v)
+        {
+            if (v.balls <= 0 || v.ammo == null || v.target == null || v.target != target) return 0f;
+            float want = Mathf.Clamp(v.got, 0.5f, v.balls - 0.5f);
+            float lo = Mathf.Log(0.3f), hi = Mathf.Log(8f);
+            for (int it = 0; it < 20; it++)
+            {
+                float mid = 0.5f * (lo + hi);
+                float expect = v.balls * RawHitChance(v.kind, v.ammo, v.dist, v.sinA, Mathf.Exp(mid));
+                if (expect > want) lo = mid; else hi = mid;   // more expected than got: it shoots wider than that
+            }
+            return Mathf.Exp(0.5f * (lo + hi));
+        }
 
         // ------------------------------------------------------------------ what it really hits
         // Per 50 m of distance: balls expected to hit (by the model) and balls that did, over its own broadsides (this
@@ -937,6 +1189,8 @@ namespace SailingGame.AI
             seededFor = lvl;
             System.Array.Clear(calExpected, 0, calExpected.Length);
             System.Array.Clear(calGot, 0, calGot.Length);
+            System.Array.Clear(spreadLog, 0, spreadLog.Length);
+            System.Array.Clear(spreadW, 0, spreadW.Length);
             var kd = BotKnowledge.Current;
             if (kd == null || kd.accExpected == null || kd.accExpected.Length < 3 * 3 * CalBins) return;
             int level = BotKnowledge.LevelIndex(difficulty != null ? difficulty.name : "Normal");
@@ -947,6 +1201,11 @@ namespace SailingGame.AI
                     int j = (level * 3 + k) * BotKnowledge.Bins + i;
                     calExpected[k * CalBins + i] += kd.accExpected[j];
                     calGot[k * CalBins + i] += kd.accGot[j];
+                    if (kd.accSpreadW != null && j < kd.accSpreadW.Length && kd.accSpreadLog != null && j < kd.accSpreadLog.Length)
+                    {
+                        spreadLog[k * CalBins + i] += kd.accSpreadLog[j];
+                        spreadW[k * CalBins + i] += kd.accSpreadW[j];
+                    }
                     exp += kd.accExpected[j]; got += kd.accGot[j];
                 }
             if (log) Debug.Log($"[AI] {name}: knowledge — {kd.battles} battles, {kd.volleys} broadsides; its own " +
@@ -954,9 +1213,9 @@ namespace SailingGame.AI
             Think($"знання — {kd.battles} боїв, {kd.volleys} залпів; свої ({difficulty?.name}): очікував {exp:F0} влучань, було {got:F0}; " +
                   $"улюблена дистанція гравців: {PlayersRangeUa()}");
         }
-        class PendingVolley { public float dist, expected; public int got, kind; }
+        class PendingVolley { public float dist, expected, sinA; public int got, kind, balls; public AmmoType ammo; public ShipTeam target; public readonly HashSet<int> hitBalls = new HashSet<int>(); }
         readonly Dictionary<int, PendingVolley> pendingVolleys = new Dictionary<int, PendingVolley>();
-        float firingDist, firingExpected;
+        float firingDist, firingExpected, firingSinA;
         bool firingNow;
 
         /// <summary>Hits it really gets at this distance over the hits the model expects (0.15..1.2), between the bins.</summary>
@@ -980,7 +1239,13 @@ namespace SailingGame.AI
         void OnVolleyFired(ShipCannons who, Broadside side, int volley, int guns, AmmoType a)
         {
             if (who != cannons || !firingNow || volley == 0) return;
-            pendingVolleys[volley] = new PendingVolley { dist = firingDist, expected = firingExpected, kind = (int)a.kind };
+            pendingVolleys[volley] = new PendingVolley
+            {
+                dist = firingDist, expected = firingExpected, kind = (int)a.kind, sinA = firingSinA, ammo = a, target = target,
+                balls = guns * Mathf.Max(a.pellets, 1),
+            };
+            if (volleyOwner.Count > 500) volleyOwner.Clear();
+            volleyOwner[volley] = this;
             if (ExpectedByVolley.Count > 500) ExpectedByVolley.Clear();
             ExpectedByVolley[volley] = firingExpected;
         }
@@ -988,13 +1253,16 @@ namespace SailingGame.AI
         void OnHitForCalibration(ShipDamage ship, CannonballSystem.ShipHit h, int crew, float hp, int guns, int masts)
         {
             if (h.volley == 0 || h.exit || h.part == HitPart.Deck || !pendingVolleys.TryGetValue(h.volley, out var v)) return;
-            if (target != null && ship == target.Damage) v.got++;
+            // Each ball once: one raking along her deck hits many parts (2026-12-08: 87 "hits" from 43 guns)
+            if (target != null && ship == target.Damage && (h.ball == 0 || v.hitBalls.Add(h.ball))) v.got++;
         }
 
         void OnVolleyLandedForCalibration(int volley)
         {
             if (!pendingVolleys.TryGetValue(volley, out var v)) return;
+            float spread = SpreadFor(volley);
             pendingVolleys.Remove(volley);
+            volleyOwner.Remove(volley);
             int i = Mathf.Clamp(Mathf.FloorToInt(v.dist / CalBin), 0, CalBins - 1);
             float before = CalRatio(v.kind, i);
             calExpected[v.kind * CalBins + i] += v.expected;
@@ -1003,6 +1271,17 @@ namespace SailingGame.AI
                                $"{i * CalBin:F0}-{(i + 1) * CalBin:F0} m: real/expected {before:F2} → {CalRatio(v.kind, i):F2}");
             Think($"влучність на {v.dist:F0} м ({Ua((AmmoKind)v.kind)}) — очікував {v.expected:F0} влучань, було {v.got}; " +
                   $"на {i * CalBin:F0}–{(i + 1) * CalBin:F0} м реальна/очікувана {before:F2} → {CalRatio(v.kind, i):F2}");
+            if (spread > 0f)
+            {
+                int j = v.kind * CalBins + i;
+                float was = Mathf.Exp(SpreadLog(j));
+                spreadLog[j] += Mathf.Log(spread);
+                spreadW[j] += 1f;
+                if (log) Debug.Log($"[AI] {name}: spread at {v.dist:F0} m — this broadside x{spread:F2} of the model; " +
+                                   $"{i * CalBin:F0}-{(i + 1) * CalBin:F0} m: x{was:F2} → x{Mathf.Exp(SpreadLog(j)):F2}");
+                Think($"розкид на {v.dist:F0} м — цей залп у {spread:F2} раза ширший за модель; " +
+                      $"на {i * CalBin:F0}–{(i + 1) * CalBin:F0} м було ×{was:F2}, стало ×{Mathf.Exp(SpreadLog(j)):F2}");
+            }
             // The ranges it fights at follow what it really hits
             if (target != null) RateRanges();
         }
@@ -1020,7 +1299,7 @@ namespace SailingGame.AI
         float LeadSigma(float dist, float tof) =>
             (target != null ? Flat(target.Velocity).magnitude : 0f) * tof * difficulty.leadError * RangeScale(dist);
 
-        float RawHitChance(int k, AmmoType a, float dist, float sinA)
+        float RawHitChance(int k, AmmoType a, float dist, float sinA, float spread = 1f)
         {
             var h = target != null ? target.Hull : null;
             if (h == null || !Lookup(k, dist, out float tofAt, out _, out float descent)) return 0f;
@@ -1031,7 +1310,7 @@ namespace SailingGame.AI
             float sx = Mathf.Sqrt(Mathf.Pow(0.5f * a.dispersion.x + 0.5f * a.pelletSpread, 2f) + aimDeg * aimDeg);
             // The lead mistake moves the aim along her course: across our line of fire when she is broadside on
             float lead = LeadSigma(dist, tofAt);
-            float sigmaX = Mathf.Max(Mathf.Sqrt(Mathf.Pow(dist * Mathf.Tan(sx * Mathf.Deg2Rad), 2f) + Mathf.Pow(lead * sinA, 2f)), 0.05f);
+            float sigmaX = Mathf.Max(Mathf.Sqrt(Mathf.Pow(dist * Mathf.Tan(sx * Mathf.Deg2Rad), 2f) + Mathf.Pow(lead * sinA, 2f)), 0.05f) * spread;
             float pX = Erf(width * 0.5f / (sigmaX * 1.41421f));
 
             float aimY = AimLocal((AmmoKind)k).y, yMin, yMax;
@@ -1045,7 +1324,7 @@ namespace SailingGame.AI
             float rangeErr = Mathf.Sqrt(Mathf.Pow(dist * Mathf.Tan(difficulty.aimError * Mathf.Deg2Rad) * 4f * RangeScale(dist), 2f) +
                                         Mathf.Pow(lead * Mathf.Sqrt(Mathf.Max(0f, 1f - sinA * sinA)), 2f));
             float sigmaAim = rangeErr * Mathf.Tan(descent * Mathf.Deg2Rad);
-            float sigmaY = Mathf.Max(Mathf.Sqrt(sigmaDisp * sigmaDisp + sigmaAim * sigmaAim), 0.05f);
+            float sigmaY = Mathf.Max(Mathf.Sqrt(sigmaDisp * sigmaDisp + sigmaAim * sigmaAim), 0.05f) * spread;
             float pY = Phi((yMax - aimY) / sigmaY) - Phi((yMin - aimY) / sigmaY);
             return Mathf.Clamp01(pX * pY);
         }
@@ -1180,6 +1459,14 @@ namespace SailingGame.AI
                     preferredWeight = 1.5f;
                     break;
                 }
+                case Mode.Ram:
+                {
+                    // Stem into her side: where her middle will be when we get there
+                    if (RamWorth(out Vector3 aim, out _, out _) > 0f) ramAim = aim;
+                    goal = ramAim;
+                    hasGoal = true;
+                    break;
+                }
                 case Mode.Retreat:
                 {
                     // Stern to her first (the smallest target, out of her broadside), downwind if that is near enough
@@ -1200,11 +1487,12 @@ namespace SailingGame.AI
                 Mode.Rake => hasGoal ? "rake: across the enemy's bow or stern" : $"rake: lying broadside there ({dist:F0} m)",
                 Mode.Evade => "evade: bow or stern to the enemy's loaded guns",
                 Mode.Retreat => "retreat: away, off the wind",
+                Mode.Ram => $"ram: stem into the enemy's side, {Flat(goal - pos).magnitude:F0} m to go",
                 _ => mode.ToString(),
             };
             bool fighting = mode == Mode.Approach || mode == Mode.Broadside || mode == Mode.Rake;
             // Running away she still fires, if a small turn brings a side to bear
-            float turnCap = fighting ? 150f : mode == Mode.Retreat ? 35f : 0f;
+            float turnCap = fighting ? 150f : mode == Mode.Retreat ? 35f : mode == Mode.Ram ? 15f : 0f;   // ramming: only a side nearly bearing
             if (turnCap > 0f && PlanVolley(wind, turnCap, out float fireHeading, out float slack))
             {
                 if (slack <= volleyMargin)
@@ -1229,12 +1517,26 @@ namespace SailingGame.AI
             }
             else { fireTurnSide = -1; committed = false; }
             if (mode == Mode.Broadside || (mode == Mode.Rake && !hasGoal)) sailOrder = KeepAbeamSail(wind, to, dist);
-            // Turning to fire: she answers the helm only with way on her — no less than this much sail while slow
-            if (committed && helm.Speed < 4.5f) sailOrder = Mathf.Max(sailOrder, 0.8f);
-            // A big turn in the fight: take in sail while she still carries her way — she turns tighter and faster
-            if (mode != Mode.Retreat && dist < range[(int)AmmoKind.Round] * 1.1f &&
-                Mathf.Abs(Mathf.DeltaAngle(Heading(helm.Bow), desiredHeading)) > 70f)
-                sailOrder = Mathf.Min(sailOrder, 0.45f);
+            // Which way round the helm goes (reckoning with the wind: the quicker way, M6.7), and does the way go through the wind
+            bool throughWind = false;
+            float turnLeft = Mathf.Abs(Mathf.DeltaAngle(Heading(helm.Bow), desiredHeading));
+            turnSign = 0;
+            if (readsWind && turnLeft > 10f)
+            {
+                TurnChoice(wind, desiredHeading, out turnSign);
+                float cur0 = Heading(helm.Bow);
+                int way = turnSign != 0 ? turnSign : (Mathf.DeltaAngle(cur0, desiredHeading) >= 0f ? 1 : -1);
+                TurnPath(wind, cur0, desiredHeading, way, out throughWind);
+                if (turnSign != 0 && Mathf.Sign(Mathf.DeltaAngle(cur0, desiredHeading)) != turnSign) headingWhy += " (the long way round: through the wind would be slower)";
+            }
+            // Sails are set in tiers (3, like the player's W / S: ShipSails.SetLevel): he thinks in tiers too (M6.7).
+            // Turning to fire, slow: way on her — at least two tiers
+            if (committed && helm.Speed < 4.5f) sailOrder = Mathf.Max(sailOrder, 2f / 3f);
+            // A big turn in the fight: one tier in (never fewer than two of three) — only with way on her (a ship
+            // without it swings slower, not faster), and not when the turn goes through the wind (she needs her way there)
+            if (mode != Mode.Retreat && dist < range[(int)AmmoKind.Round] * 1.1f && turnLeft > 70f && helm.Speed >= 4f && !throughWind)
+                sailOrder = Mathf.Min(sailOrder, 2f / 3f);
+            sailOrder = Mathf.Round(Mathf.Clamp01(sailOrder) * 3f) / 3f;
             if (log)
             {
                 float h = Mathf.Repeat(desiredHeading, 360f);
@@ -1249,7 +1551,7 @@ namespace SailingGame.AI
             }
             if (log && Mathf.Abs(sailOrder - loggedSail) > 0.2f)
             {
-                Debug.Log($"[AI] {name}: sail {sailOrder * 100f:F0}% ({mode})");
+                Debug.Log($"[AI] {name}: sail {Mathf.RoundToInt(sailOrder * 3f)}/3 tiers ({mode})");
                 loggedSail = sailOrder;
             }
         }
@@ -1331,7 +1633,7 @@ namespace SailingGame.AI
                     Vector3 aim = her + herVel * (tof * difficulty.leadAccuracy);   // the mean lead; the mistake is drawn when it fires
                     h = Heading(Flat(aim - me)) - offset;
                     turn = Mathf.Abs(Mathf.DeltaAngle(cur, h));
-                    tTurn = TurnTime(turn);
+                    tTurn = readsWind ? TurnChoice(wind, h, out _) : TurnTime(turn);
                     t = Mathf.Max(ready, tTurn);
                 }
                 if (!reach) { planWhy[s] = $"out of reach then: {d:F0} m ({a.kind} reaches {range[k] * 0.95f:F0})"; continue; }
@@ -1440,6 +1742,13 @@ namespace SailingGame.AI
                 // Not close to the wind: there she loses her way and with it her helm (the other side of the wanted heading will do)
                 if (twa < 50f) score -= 0.6f * Mathf.InverseLerp(50f, 30f, twa);
                 score -= 0.12f * Mathf.Abs(Mathf.DeltaAngle(cur, h)) / 180f;
+                // Reckoning with the wind: a heading costs the time to get onto it (through the wind she barely swings)
+                if (readsWind && Mathf.Abs(Mathf.DeltaAngle(cur, h)) > 10f)
+                {
+                    int sh = Mathf.DeltaAngle(cur, h) >= 0f ? 1 : -1;
+                    float tt = Mathf.Min(TurnPath(wind, cur, h, sh, out _), TurnPath(wind, cur, h, -sh, out _));
+                    score -= 0.3f * Mathf.Clamp(tt / 25f, 0f, 2f);
+                }
                 if (hasHeading) score += 0.03f * Mathf.Cos(Mathf.DeltaAngle(desiredHeading, h) * Mathf.Deg2Rad);
                 score -= 3f * CollisionRisk(dir, Mathf.Max(vNow, 0.5f * (vNow + v)));
                 float pv = PositionWorth(dir, v, out int pc, out float pn);
@@ -1503,6 +1812,7 @@ namespace SailingGame.AI
             foreach (var other in ShipTeam.All)
             {
                 if (other == null || other == team) continue;
+                if (mode == Mode.Ram && other == target) continue;   // that one we mean to hit
                 Vector3 rp = Flat(other.transform.position - pos);
                 float reach = safe + (speed + 8f) * lookAhead;
                 if (rp.sqrMagnitude > reach * reach) continue;
@@ -1523,6 +1833,8 @@ namespace SailingGame.AI
         {
             if (!hasHeading) { helm.HelmOrder = 0f; return; }
             float err = Mathf.DeltaAngle(Heading(helm.Bow), desiredHeading);
+            // The long way round (the short one goes through the wind): keep going that way till nearly there
+            if (turnSign != 0 && Mathf.Abs(err) > 15f && Mathf.Sign(err) != turnSign) err += 360f * turnSign;
             float yawRate = rb.angularVelocity.y * Mathf.Rad2Deg;
             float fullAt = committed ? fireHelmFullAt : helmFullAt;
             float lead = committed ? helmLead * 0.7f : helmLead;
@@ -1625,6 +1937,7 @@ namespace SailingGame.AI
                 // What the model expects of this broadside (balls into her, not counting the deck), for the accuracy check
                 firingDist = dist;
                 firingExpected = guns * Mathf.Max(a.pellets, 1) * chance;
+                firingSinA = sinA;
                 firingNow = true;
                 bool fired = helm.Fire(side);
                 firingNow = false;

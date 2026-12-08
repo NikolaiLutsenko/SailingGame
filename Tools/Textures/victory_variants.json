@@ -1,0 +1,11 @@
+{
+ "_comment": "HMS Victory: tone variants of the Santisima Trinidad's generated set (tone_variant.py), mirrored and shifted so the planks don't repeat hers. Victory's colours: black sides, yellow-ochre bands, red-orange port lids.",
+ "src_dir": "SantisimaTrinidad/textures",
+ "out_dir": "HMSVictory/textures",
+ "variants": {
+  "Victory_PaintBlack": {"src": "Trinidad_PaintBlack", "mirror": true, "roll": [0.37, 0.21], "mult": [0.92, 0.95, 1.02]},
+  "Victory_PaintOchre": {"src": "Trinidad_PaintWhite", "mirror": true, "roll": [0.61, 0.43], "colorize": [0.78, 0.6, 0.3], "gamma": 1.05},
+  "Victory_PaintRed": {"src": "Trinidad_PaintRed", "mirror": true, "roll": [0.29, 0.66], "saturation": 1.1, "mult": [1.08, 0.92, 0.85]},
+  "Victory_Wood": {"src": "Trinidad_Wood", "mirror": true, "roll": [0.5, 0.17], "mult": [1.04, 0.98, 0.9]}
+ }
+}

@@ -644,13 +644,39 @@
    "Crosstrees_"
   ],
   "width": 0.04,
-  "segments": 2,
-  "angle": 40
+  "segments": 1,
+  "angle": 50,
+  "_comment": "1 segment (a chamfer catches the light as well), 50 deg: 8-sided round parts (hammocks, deadeyes) are not bevelled. 2 segments at 40 deg made 100k tris into 408k (2026-12-08, MECHANICS M15)."
  },
  "port_lid_rows": [
   "Lower",
   "Middle",
   "Upper",
   "Quarter"
- ]
+ ],
+ "trim_material": "TrimOchre",
+ "trim_tint": [
+  1.0,
+  0.8,
+  0.4
+ ],
+ "props": {
+  "seed": 1765,
+  "groups": 80,
+  "zones": {
+   "well": {
+    "casks": 3,
+    "crates": 2,
+    "coils": 2,
+    "canvas": 2
+   }
+  }
+ },
+ "texture_dir": "HMSVictory/textures",
+ "texture_overrides": {
+  "Plank_02": "Victory_PaintBlack",
+  "Plank_04": "Victory_PaintOchre",
+  "Plank_03": "Victory_PaintRed",
+  "WoodPlain_01": "Victory_Wood"
+ }
 }

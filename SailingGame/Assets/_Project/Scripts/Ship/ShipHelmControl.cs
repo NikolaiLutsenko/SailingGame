@@ -132,16 +132,16 @@ namespace SailingGame.Ship
         /// How fast she turns now with the helm hard over, degrees per second: her speed over the turning radius, at most
         /// the turn rate limit (both by the sail set), less with water in the hold. The same numbers FixedUpdate uses.
         /// </summary>
-        public float TurnRateNow
+        public float TurnRateNow => TurnRateAt(Speed, SailSet);
+
+        /// <summary>The same at another speed through the water and sail set (0..1 of the canvas): for planning a turn.</summary>
+        public float TurnRateAt(float speed, float sailSet)
         {
-            get
-            {
-                float steerSpeed = Mathf.Max(Mathf.Abs(Speed), minSteerSpeed);
-                Vector2 sailTurn = Vector2.Lerp(noSailTurn, fullSailTurn, SailSet);
-                float rate = Mathf.Min(steerSpeed / Mathf.Max(turnRadius * sailTurn.x, 1f), maxTurnRate * sailTurn.y * Mathf.Deg2Rad) *
-                             (crew != null ? crew.TurnFactor : 1f) * DamageTurnFactor;
-                return rate * Mathf.Rad2Deg;
-            }
+            float steerSpeed = Mathf.Max(Mathf.Abs(speed), minSteerSpeed);
+            Vector2 sailTurn = Vector2.Lerp(noSailTurn, fullSailTurn, sailSet);
+            float rate = Mathf.Min(steerSpeed / Mathf.Max(turnRadius * sailTurn.x, 1f), maxTurnRate * sailTurn.y * Mathf.Deg2Rad) *
+                         (crew != null ? crew.TurnFactor : 1f) * DamageTurnFactor;
+            return rate * Mathf.Rad2Deg;
         }
 
         /// <summary>Where the bow points, level.</summary>

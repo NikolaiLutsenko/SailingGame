@@ -1,0 +1,54 @@
+{
+ "_comment": "Santisima Trinidad's own texture set (generate_comfy.py). replaces = the shared texture it stands in for on this ship (build_params texture_overrides). The planks and their gaps are in the textures (the shader's own seams stay off on these materials, MECHANICS.md -> M14).",
+ "out_dir": "SailingGame/Assets/_Project/Art/Ships/SantisimaTrinidad/textures",
+ "seed": 1769,
+ "suffix": "seamless tileable texture, the planks fill the entire frame edge to edge, tight joints, flat orthographic view, even diffuse overcast lighting, no shadows, no vignette, no borders, photorealistic, highly detailed",
+ "textures": {
+  "Trinidad_Deck": {
+   "replaces": "deck",
+   "normal": 2.0,
+   "prompt": "weathered pine ship deck planks running vertically, 8 long narrow planks with a few staggered butt joints, dark tar-caulked seams, light warm grey-brown weathered wood, holystoned, faint tar smudges and salt stains",
+   "rotate": 90,
+   "seed": 3,
+   "tint": [
+    0.84,
+    0.8,
+    0.74
+   ]
+  },
+  "Trinidad_PaintRed": {
+   "replaces": "Plank_03",
+   "normal": 1.5,
+   "prompt": "ship hull planks running vertically, 8 long narrow wooden planks painted with dull brick red iron oxide paint, weathered and faded by sun and salt, small flakes of paint missing showing brown wood, fine cracks, faint dark grime streaks",
+   "seed": -34
+  },
+  "Trinidad_PaintBlack": {
+   "replaces": "Plank_02",
+   "normal": 1.5,
+   "prompt": "ship hull planks running vertically, 8 narrow planks coated with black pitch tar paint, satin, weathered, smooth surface, light scuffs, faint grey salt bloom",
+   "seed": 9
+  },
+  "Trinidad_PaintWhite": {
+   "replaces": "Plank_05",
+   "normal": 1.2,
+   "prompt": "ship hull planks running vertically, 8 narrow planks painted with off-white chalky lead paint, slightly yellowed and dirty, fine cracks"
+  },
+  "Trinidad_Bottom": {
+   "replaces": "Plank_01",
+   "normal": 2.0,
+   "prompt": "unpainted ship hull planks running vertically, 8 narrow weathered oak planks, warm light brown with darker water stains, rough surface, treenails"
+  },
+  "Trinidad_Wood": {
+   "replaces": "WoodPlain_01",
+   "normal": 1.5,
+   "prompt": "close-up of one planed natural oak timber surface, light honey colour, fine straight grain running vertically, a few small knots, slightly worn, no gaps"
+  },
+  "Trinidad_Canvas": {
+   "replaces": "Sail.002",
+   "normal": 1.0,
+   "prompt": "macro photo of heavy unbleached linen canvas fabric, coarse plain weave, light greyish cream colour, faint stains",
+   "seed": 5,
+   "suffix": "seamless tileable texture, the fabric fills the entire frame, flat orthographic view, even diffuse lighting, no shadows, no folds, no seams, no borders, photorealistic, highly detailed"
+  }
+ }
+}

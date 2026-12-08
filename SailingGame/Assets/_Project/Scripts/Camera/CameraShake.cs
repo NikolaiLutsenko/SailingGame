@@ -17,6 +17,10 @@ namespace SailingGame.CameraControl
         public float perHit = 0.14f;
         [Tooltip("Hits on your ship never shake the camera more than this (a whole broadside hitting home included)")]
         public float maxHit = 0.45f;
+        [Tooltip("Shake from your ship running into another (or being run into), per MJ of the blow")]
+        public float perCollisionMJ = 0.06f;
+        [Tooltip("Collisions never shake more than this")]
+        public float maxCollision = 0.75f;
         [Tooltip("Shake never goes above this")]
         public float max = 0.75f;
         [Tooltip("Rotation at full shake, degrees")]
@@ -29,6 +33,9 @@ namespace SailingGame.CameraControl
         float trauma;
 
         public void OnGunFired() => trauma = Mathf.Min(max, trauma + perGun);
+
+        public void OnCollision(float energyMJ) =>
+            trauma = Mathf.Max(trauma, Mathf.Min(maxCollision, trauma + 0.2f + perCollisionMJ * energyMJ));
 
         public void OnShipHit() => trauma = Mathf.Max(trauma, Mathf.Min(maxHit, trauma + perHit));
 

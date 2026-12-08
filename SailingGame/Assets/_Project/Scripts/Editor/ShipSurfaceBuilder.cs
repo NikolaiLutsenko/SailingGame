@@ -39,6 +39,10 @@ namespace SailingGame.EditorTools
             // Detail material (DetailSlices): slice, metres per tile, strengths
             public int detail = -1;
             public float detailScale = 2f, detailAlbedo = 0.6f, detailRough = 0.5f, detailAO = 0.6f, detailBump = 1f;
+            // Planking and everyday wear (MECHANICS.md -> M14): hue per plank, chipped paint and grime, puddles on decks,
+            // slime and weed at the waterline. seams: the shader's own plank seams, only for a texture without plank gaps
+            // (every planked texture of ours has its gaps painted in: two sets of seams would show)
+            public float seams, plankWidth = 0.24f, plankLength = 6f, hue = 0.03f, wear = 0.25f, puddles, algae;
         }
 
         // Slices of Art/Textures/Detail/DetailPack.png (Tools/Textures/build_detail_textures.py, CC0 from Poly Haven):
@@ -50,28 +54,38 @@ namespace SailingGame.EditorTools
         // First match wins (material names contain these)
         static readonly MatSpec[] Specs =
         {
-            new MatSpec { names = new[] { "Glass" }, smoothness = 0.9f, smoothVar = 0f, colorVar = 0f, grain = 0f, dirt = 0f },
-            new MatSpec { names = new[] { "Lantern", "Spyglass" }, smoothness = 0.4f, metallic = 0.6f, smoothVar = 0.05f, colorVar = 0.03f, grain = 0f, detail = Iron, detailScale = 0.6f, detailAlbedo = 0.4f, detailBump = 0.4f },
-            new MatSpec { names = new[] { "CannonMetal", "BarrelMetal" }, smoothness = 0.32f, metallic = 0.35f, smoothVar = 0.05f, colorVar = 0.03f, grain = 0f, detail = Iron, detailScale = 1.2f, detailAlbedo = 0.5f, detailRough = 0.6f, detailBump = 0.6f },
+            new MatSpec { names = new[] { "Glass" }, smoothness = 0.9f, smoothVar = 0f, colorVar = 0f, grain = 0f, dirt = 0f, wear = 0f },
+            new MatSpec { names = new[] { "GunBore" }, smoothness = 0.05f, smoothVar = 0f, colorVar = 0f, grain = 0f, dirt = 0f, wear = 0f, hue = 0f },   // the dark inside of a barrel
+            new MatSpec { names = new[] { "PropWater" }, smoothness = 0.95f, smoothVar = 0f, colorVar = 0f, grain = 0f, dirt = 0f, wear = 0f },
+            new MatSpec { names = new[] { "Lantern", "Spyglass" }, smoothness = 0.4f, metallic = 0.6f, smoothVar = 0.05f, colorVar = 0.03f, grain = 0f, detail = Iron, detailScale = 0.6f, detailAlbedo = 0.4f, detailBump = 0.4f, wear = 0.1f },
+            new MatSpec { names = new[] { "CannonMetal", "BarrelMetal", "CaskHoop" }, smoothness = 0.32f, metallic = 0.35f, smoothVar = 0.05f, colorVar = 0.03f, grain = 0f, detail = Iron, detailScale = 1.2f, detailAlbedo = 0.5f, detailRough = 0.6f, detailBump = 0.6f, wear = 0.15f },
             new MatSpec { names = new[] { "MetalRusty" }, smoothness = 0.18f, metallic = 0.15f, smoothVar = 0.05f, colorVar = 0.05f, grain = 0f, hull = true, detail = Iron, detailScale = 1.5f, detailAlbedo = 0.6f, detailRough = 0.6f },
-            // HMS Victory (procedural model, own material names)
-            new MatSpec { names = new[] { "Gilt" }, smoothness = 0.42f, metallic = 0.55f, smoothVar = 0.08f, colorVar = 0.05f, grain = 0f, dirt = 0.45f, detail = Iron, detailScale = 1f, detailAlbedo = 0.3f, detailRough = 0.3f, detailBump = 0.4f },
-            new MatSpec { names = new[] { "Iron" }, smoothness = 0.3f, metallic = 0.35f, smoothVar = 0.06f, colorVar = 0.04f, grain = 0f, dirt = 0.3f, detail = Iron, detailScale = 1.2f, detailAlbedo = 0.5f, detailRough = 0.6f, detailBump = 0.6f },
-            new MatSpec { names = new[] { "Copper" }, smoothness = 0.3f, metallic = 0.45f, smoothVar = 0.12f, colorVar = 0.12f, grain = 0f, hull = true, detail = CopperPlate, detailScale = 1.6f, detailAlbedo = 0.7f, detailRough = 0.6f, detailBump = 1.2f },
-            new MatSpec { names = new[] { "PortLidRed", "RoyalRed" }, smoothness = 0.16f, smoothVar = 0.07f, colorVar = 0.08f, grain = 0.1f, hull = true, saturation = 0.75f, brightness = 0.75f, detail = PaintedPlanks, detailScale = 2.4f, detailAlbedo = 0.55f, detailRough = 0.5f, detailBump = 1.2f },
-            new MatSpec { names = new[] { "HullOchre" }, smoothness = 0.16f, smoothVar = 0.07f, colorVar = 0.09f, grain = 0.1f, hull = true, saturation = 0.85f, brightness = 0.9f, detail = PaintedPlanks, detailScale = 2.4f, detailAlbedo = 0.55f, detailRough = 0.5f, detailBump = 1.2f },
-            new MatSpec { names = new[] { "HullBlack", "PortBlack", "RoyalBlue" }, smoothness = 0.18f, smoothVar = 0.08f, colorVar = 0.06f, grain = 0.1f, hull = true, detail = PaintedPlanks, detailScale = 2.4f, detailAlbedo = 0.7f, detailRough = 0.5f, detailBump = 1.2f },
-            new MatSpec { names = new[] { "Deck", "BoatWhite" }, smoothness = 0.1f, smoothVar = 0.06f, colorVar = 0.1f, grain = 0.14f, dirt = 0.45f, detail = DeckPlanks, detailScale = 3f, detailAlbedo = 0.6f, detailRough = 0.6f, detailBump = 1.2f },
-            new MatSpec { names = new[] { "MastOchre", "MastWood", "YardWood", "SpritYard", "DarkWood", "Carriage" }, smoothness = 0.12f, smoothVar = 0.05f, colorVar = 0.08f, grain = 0.12f, dirt = 0.4f, detail = SparWood, detailScale = 0.8f, detailAlbedo = 0.6f, detailRough = 0.5f, detailBump = 1f },
-            new MatSpec { names = new[] { "Gasket", "Hammocks" }, smoothness = 0.04f, smoothVar = 0.02f, colorVar = 0.05f, grain = 0f, dirt = 0.3f, detail = Hessian, detailScale = 0.5f, detailAlbedo = 0.5f, detailRough = 0.4f, detailBump = 0.6f },
-            new MatSpec { names = new[] { "Rope" }, smoothness = 0.04f, smoothVar = 0.02f, colorVar = 0.05f, grain = 0f, dirt = 0.25f, detail = Hessian, detailScale = 0.25f, detailAlbedo = 0.5f, detailRough = 0.4f, detailBump = 0.5f },
-            new MatSpec { names = new[] { "Sail", "Flag" }, smoothness = 0.05f, smoothVar = 0.01f, colorVar = 0.02f, grain = 0f, dirt = 0.2f, detail = Canvas, detailScale = 0.6f, detailAlbedo = 0.4f, detailRough = 0.3f, detailBump = 0.5f },
+            // Gold leaf: a metal, glossy, with darker tarnish in the crevices (dirt) - not yellow paint. Its variation is in
+            // its own texture (Shared/Gilt_GoldLeaf): no per-plank tones (they striped the round carvings like wood)
+            new MatSpec { names = new[] { "Gilt" }, smoothness = 0.66f, metallic = 1f, smoothVar = 0.03f, colorVar = 0f, hue = 0f, grain = 0f, dirt = 0.55f, detail = Iron, detailScale = 0.6f, detailAlbedo = 0.08f, detailRough = 0.25f, detailBump = 0.25f, wear = 0.06f },
+            new MatSpec { names = new[] { "Iron" }, smoothness = 0.3f, metallic = 0.35f, smoothVar = 0.06f, colorVar = 0.04f, grain = 0f, dirt = 0.3f, detail = Iron, detailScale = 1.2f, detailAlbedo = 0.5f, detailRough = 0.6f, detailBump = 0.6f, wear = 0.15f },
+            new MatSpec { names = new[] { "Copper" }, smoothness = 0.3f, metallic = 0.45f, smoothVar = 0.12f, colorVar = 0.12f, grain = 0f, hull = true, detail = CopperPlate, detailScale = 1.6f, detailAlbedo = 0.7f, detailRough = 0.6f, detailBump = 1.2f, wear = 0f, algae = 0.9f },
+            new MatSpec { names = new[] { "PortLidRed", "RoyalRed" }, smoothness = 0.16f, smoothVar = 0.07f, colorVar = 0.08f, grain = 0.1f, hull = true, saturation = 0.75f, brightness = 0.75f, detail = PaintedPlanks, detailScale = 2.4f, detailAlbedo = 0.55f, detailRough = 0.5f, detailBump = 1.2f, wear = 0.35f },
+            new MatSpec { names = new[] { "HullOchre" }, smoothness = 0.16f, smoothVar = 0.07f, colorVar = 0.09f, grain = 0.1f, hull = true, saturation = 0.85f, brightness = 0.9f, detail = PaintedPlanks, detailScale = 2.4f, detailAlbedo = 0.55f, detailRough = 0.5f, detailBump = 1.2f, plankWidth = 0.28f, plankLength = 8f, wear = 0.35f, algae = 0.8f },
+            // boats: painted planks of their sides (clinker-narrow), not the deck's
+            new MatSpec { names = new[] { "BoatWhite", "BoatRed" }, smoothness = 0.18f, smoothVar = 0.07f, colorVar = 0.09f, grain = 0.1f, saturation = 0.85f, brightness = 0.9f, detail = PaintedPlanks, detailScale = 2.4f, detailAlbedo = 0.55f, detailRough = 0.5f, detailBump = 1.2f, plankWidth = 0.14f, plankLength = 5f, wear = 0.5f },
+            // Santisima Trinidad: red sides, thin white lines, unpainted bottom
+            new MatSpec { names = new[] { "HullRed" }, smoothness = 0.16f, smoothVar = 0.07f, colorVar = 0.1f, grain = 0.1f, hull = true, saturation = 0.85f, brightness = 0.85f, detail = PaintedPlanks, detailScale = 2.4f, detailAlbedo = 0.55f, detailRough = 0.5f, detailBump = 1.2f, plankWidth = 0.3f, plankLength = 8f, hue = 0.04f, wear = 0.45f, algae = 0.8f },
+            new MatSpec { names = new[] { "HullWhite" }, smoothness = 0.18f, smoothVar = 0.06f, colorVar = 0.06f, grain = 0.08f, hull = true, saturation = 0.8f, brightness = 0.82f, detail = PaintedPlanks, detailScale = 2.4f, detailAlbedo = 0.5f, detailRough = 0.5f, detailBump = 1f, wear = 0.4f, algae = 0.8f },
+            new MatSpec { names = new[] { "BottomWood" }, smoothness = 0.12f, smoothVar = 0.06f, colorVar = 0.12f, grain = 0.14f, hull = true, dirt = 0.45f, detail = DeckPlanks, detailScale = 3f, detailAlbedo = 0.6f, detailRough = 0.6f, detailBump = 1.2f, plankWidth = 0.3f, plankLength = 8f, hue = 0.05f, wear = 0.3f, algae = 1f },
+            new MatSpec { names = new[] { "HullBlack", "PortBlack", "RoyalBlue" }, smoothness = 0.18f, smoothVar = 0.08f, colorVar = 0.06f, grain = 0.1f, hull = true, detail = PaintedPlanks, detailScale = 2.4f, detailAlbedo = 0.7f, detailRough = 0.5f, detailBump = 1.2f, plankWidth = 0.3f, plankLength = 8f, wear = 0.4f, algae = 0.8f },
+            // Decks: every plank its own shade, caulked seams, worn paths, a few puddles
+            new MatSpec { names = new[] { "Deck" }, smoothness = 0.1f, smoothVar = 0.08f, colorVar = 0.14f, grain = 0.14f, dirt = 0.45f, detail = DeckPlanks, detailScale = 3f, detailAlbedo = 0.6f, detailRough = 0.6f, detailBump = 1.2f, plankWidth = 0.25f, plankLength = 7f, hue = 0.05f, wear = 0.5f, puddles = 0.35f },
+            new MatSpec { names = new[] { "MastOchre", "TrimOchre", "MastWood", "YardWood", "SpritYard", "DarkWood", "Carriage", "PropWood", "PropDarkWood", "CaskWood" }, smoothness = 0.12f, smoothVar = 0.05f, colorVar = 0.1f, grain = 0.12f, dirt = 0.4f, detail = SparWood, detailScale = 0.8f, detailAlbedo = 0.6f, detailRough = 0.5f, detailBump = 1f, hue = 0.04f, wear = 0.35f },
+            new MatSpec { names = new[] { "Gasket", "Hammocks", "PropSack" }, smoothness = 0.04f, smoothVar = 0.02f, colorVar = 0.08f, grain = 0f, dirt = 0.3f, detail = Hessian, detailScale = 0.5f, detailAlbedo = 0.5f, detailRough = 0.4f, detailBump = 0.8f, hue = 0.04f, wear = 0f },
+            new MatSpec { names = new[] { "Rope" }, smoothness = 0.04f, smoothVar = 0.02f, colorVar = 0.05f, grain = 0f, dirt = 0.25f, detail = Hessian, detailScale = 0.25f, detailAlbedo = 0.5f, detailRough = 0.4f, detailBump = 0.5f, wear = 0f },
+            new MatSpec { names = new[] { "Sail", "Flag", "PropCanvas" }, smoothness = 0.05f, smoothVar = 0.01f, colorVar = 0.02f, grain = 0f, dirt = 0.2f, detail = Canvas, detailScale = 0.6f, detailAlbedo = 0.4f, detailRough = 0.3f, detailBump = 0.5f, wear = 0f },
             // Red paint band: the texture's red is almost pure (178, 53, 32) and glows like neon in the light
-            new MatSpec { names = new[] { "Plank_03" }, smoothness = 0.16f, smoothVar = 0.07f, colorVar = 0.08f, grain = 0.1f, hull = true, saturation = 0.7f, brightness = 0.72f, detail = PaintedPlanks, detailScale = 2.4f, detailAlbedo = 0.35f, detailRough = 0.5f, detailBump = 0.8f },
+            new MatSpec { names = new[] { "Plank_03" }, smoothness = 0.16f, smoothVar = 0.07f, colorVar = 0.08f, grain = 0.1f, hull = true, saturation = 0.7f, brightness = 0.72f, detail = PaintedPlanks, detailScale = 2.4f, detailAlbedo = 0.35f, detailRough = 0.5f, detailBump = 0.8f, wear = 0.35f },
             // Ochre band
-            new MatSpec { names = new[] { "Plank_04" }, smoothness = 0.16f, smoothVar = 0.07f, colorVar = 0.08f, grain = 0.1f, hull = true, saturation = 0.85f, brightness = 0.9f, detail = PaintedPlanks, detailScale = 2.4f, detailAlbedo = 0.35f, detailRough = 0.5f, detailBump = 0.8f },
-            new MatSpec { names = new[] { "Plank" }, smoothness = 0.14f, smoothVar = 0.07f, colorVar = 0.08f, grain = 0.12f, hull = true, detail = PaintedPlanks, detailScale = 2.4f, detailAlbedo = 0.35f, detailRough = 0.5f, detailBump = 0.8f },
-            new MatSpec { names = new[] { "WoodPlain" }, smoothness = 0.1f, smoothVar = 0.06f, colorVar = 0.1f, grain = 0.14f, dirt = 0.4f, detail = DeckPlanks, detailScale = 3f, detailAlbedo = 0.4f, detailRough = 0.6f, detailBump = 1f },
+            new MatSpec { names = new[] { "Plank_04" }, smoothness = 0.16f, smoothVar = 0.07f, colorVar = 0.08f, grain = 0.1f, hull = true, saturation = 0.85f, brightness = 0.9f, detail = PaintedPlanks, detailScale = 2.4f, detailAlbedo = 0.35f, detailRough = 0.5f, detailBump = 0.8f, wear = 0.35f },
+            new MatSpec { names = new[] { "Plank" }, smoothness = 0.14f, smoothVar = 0.07f, colorVar = 0.08f, grain = 0.12f, hull = true, detail = PaintedPlanks, detailScale = 2.4f, detailAlbedo = 0.35f, detailRough = 0.5f, detailBump = 0.8f, wear = 0.35f },
+            new MatSpec { names = new[] { "WoodPlain" }, smoothness = 0.1f, smoothVar = 0.06f, colorVar = 0.1f, grain = 0.14f, dirt = 0.4f, detail = DeckPlanks, detailScale = 3f, detailAlbedo = 0.4f, detailRough = 0.6f, detailBump = 1f, hue = 0.04f, wear = 0.4f, puddles = 0.25f },
             new MatSpec { names = new[] { "WoodBrown", "WoodDark" }, smoothness = 0.12f, smoothVar = 0.05f, colorVar = 0.07f, grain = 0.12f, hull = true, detail = SparWood, detailScale = 0.8f, detailAlbedo = 0.4f, detailRough = 0.5f, detailBump = 0.8f },
             new MatSpec { names = new[] { "" }, smoothness = 0.12f, detail = SparWood, detailScale = 0.8f, detailAlbedo = 0.4f, detailRough = 0.4f, detailBump = 0.8f },   // other wood (carriages, barrels, figurehead)
         };
@@ -81,16 +95,30 @@ namespace SailingGame.EditorTools
         /// </summary>
         public static void PrepareTextures(string modelPath)
         {
+            // The model's own folder and the textures every ship shares (gold leaf)
             string dir = Path.GetDirectoryName(modelPath).Replace('\\', '/');
-            foreach (var guid in AssetDatabase.FindAssets("t:Texture2D", new[] { dir }))
+            var dirs = new List<string> { dir };
+            if (AssetDatabase.IsValidFolder(SharedTexDir)) dirs.Add(SharedTexDir);
+            foreach (var guid in AssetDatabase.FindAssets("t:Texture2D", dirs.ToArray()))
             {
                 string path = AssetDatabase.GUIDToAssetPath(guid);
-                if (!Path.GetFileNameWithoutExtension(path).ToLowerInvariant().EndsWith("_normal")) continue;
-                if (!(AssetImporter.GetAtPath(path) is TextureImporter imp) || imp.textureType == TextureImporterType.NormalMap) continue;
-                imp.textureType = TextureImporterType.NormalMap;
-                imp.SaveAndReimport();
+                if (!(AssetImporter.GetAtPath(path) is TextureImporter imp)) continue;
+                bool normal = Path.GetFileNameWithoutExtension(path).ToLowerInvariant().EndsWith("_normal");
+                // Sharp up close and at a slant (MECHANICS.md -> M14.5): the full 4096 px the generator makes,
+                // BC7 instead of BC1 (no blocky smear on the plank grain), trilinear + 8x anisotropic, Kaiser mips
+                // (a box filter blurs every mip a little more)
+                bool changed = false;
+                if (normal && imp.textureType != TextureImporterType.NormalMap) { imp.textureType = TextureImporterType.NormalMap; changed = true; }
+                if (imp.maxTextureSize != 4096) { imp.maxTextureSize = 4096; changed = true; }
+                if (imp.textureCompression != TextureImporterCompression.CompressedHQ) { imp.textureCompression = TextureImporterCompression.CompressedHQ; changed = true; }
+                if (imp.filterMode != FilterMode.Trilinear) { imp.filterMode = FilterMode.Trilinear; changed = true; }
+                if (imp.anisoLevel != 8) { imp.anisoLevel = 8; changed = true; }
+                if (imp.mipmapFilter != TextureImporterMipFilter.KaiserFilter) { imp.mipmapFilter = TextureImporterMipFilter.KaiserFilter; changed = true; }
+                if (changed) imp.SaveAndReimport();
             }
         }
+
+        const string SharedTexDir = "Assets/_Project/Art/Ships/Shared";
 
         struct Part
         {
@@ -168,8 +196,12 @@ namespace SailingGame.EditorTools
             // ---------- ship-space sample positions into TEXCOORD2 (meshes from the model are copied; generated ones changed)
             var done = new Dictionary<Mesh, Matrix4x4>();
             var copies = new List<Mesh>();
+            var instancedGuns = InstancedGunRenderers(ship);
             foreach (var p in parts)
             {
+                // Guns drawn instanced keep the model's one shared mesh: a copy per gun with its own TEXCOORD2 made each gun a
+                // batch of its own (596 draws on a first rate, 2026-12-08). The shader takes their ship space from world space
+                if (instancedGuns.Contains(p.renderer)) continue;
                 var mesh = p.filter.sharedMesh;
                 string assetPath = AssetDatabase.GetAssetPath(mesh);
                 bool own = !string.IsNullOrEmpty(assetPath) && assetPath.EndsWith(".asset") && !done.ContainsKey(mesh);
@@ -321,6 +353,19 @@ namespace SailingGame.EditorTools
             return min + new Vector3(x + 0.5f, y + 0.5f, z + 0.5f) * Voxel;
         }
 
+        /// <summary>The gun renderers CannonInstancer will draw (not their own lower LODs, which the LOD group draws).</summary>
+        static HashSet<MeshRenderer> InstancedGunRenderers(GameObject ship)
+        {
+            var set = new HashSet<MeshRenderer>();
+            var cannons = ship.GetComponent<SailingGame.Combat.ShipCannons>();
+            if (cannons == null || !cannons.instancedGuns || cannons.cannons == null) return set;
+            foreach (var c in cannons.cannons)
+                if (c.gun != null)
+                    foreach (var r in c.gun.GetComponentsInChildren<MeshRenderer>(true))
+                        if (!r.name.Contains("_LOD")) set.Add(r);
+            return set;
+        }
+
         static void WriteShipPositions(Mesh mesh, Matrix4x4 toShip)
         {
             var v = mesh.vertices;
@@ -385,6 +430,13 @@ namespace SailingGame.EditorTools
             m.SetFloat("_DetailRough", spec.detailRough);
             m.SetFloat("_DetailAO", spec.detailAO);
             m.SetFloat("_DetailBump", spec.detailBump);
+            m.SetFloat("_SeamStrength", spec.seams);
+            m.SetFloat("_PlankWidth", spec.plankWidth);
+            m.SetFloat("_PlankLength", spec.plankLength);
+            m.SetFloat("_HueVariation", spec.hue);
+            m.SetFloat("_Wear", spec.wear);
+            m.SetFloat("_Puddles", spec.puddles);
+            m.SetFloat("_Algae", spec.algae);
             if (src.HasProperty("_Cull")) m.SetFloat("_Cull", src.GetFloat("_Cull"));
             return m;
         }

@@ -23,7 +23,7 @@ namespace SailingGame.AI
     public static class BotKnowledge
     {
         /// <summary>Raise by one whenever damage, ammo, accuracy or other balance numbers change (MECHANICS.md).</summary>
-        public const int MechanicsVersion = 4;
+        public const int MechanicsVersion = 7;   // 5: ships colliding do damage, the AI rams; 6: collision damage by weight, rams ÷1.6, the AI reads the wind; 7: weak-wind waves fully developed, lower and shorter (M8.1) (2026-12-08)
 
         public const float Bin = 50f;
         public const int Bins = 14;
@@ -40,6 +40,7 @@ namespace SailingGame.AI
             public int ammo;
             public float dist, aspect, speed, foeSpeed, foeSideReload, loadedFor;
             public float expected = -1f;   // the AI's model (its own broadsides only)
+            public float spread;           // how much wider than its model this broadside of the AI went, against its target (0 = not known)
             public int hits, aimedHits, deck, crew, guns, masts;   // guns: dismounted on her (what it did)
             public int gunsFired;
             public float reload;                  // s this broadside's guns need to load again (its shot, its crew)
@@ -242,6 +243,8 @@ namespace SailingGame.AI
         {
             public int version, battles, volleys;
             public float[] accExpected = new float[Levels * Kinds * Bins];
+            // Size-aware accuracy (ShipAI.SpreadScale): sum of log(spread) and its weight, per level, shot and distance
+            public float[] accSpreadLog = new float[Levels * Kinds * Bins], accSpreadW = new float[Levels * Kinds * Bins];
             public float[] accGot = new float[Levels * Kinds * Bins];
             public float[] hitSum = new float[Kinds * Bins * 4];                  // hits, crew, hp, guns
             public float[] playerSum = new float[Kinds * Bins * Aspects * 4];     // count, hits, crew, hp
@@ -346,7 +349,14 @@ namespace SailingGame.AI
                     {
                         int i = (LevelIndex(v.difficulty) * Kinds + v.ammo) * Bins + bin;
                         d.accExpected[i] += v.expected * w;
-                        d.accGot[i] += v.aimedHits * w;
+                        // Records before 2026-12-08 counted a raking ball once per part it hit: never more balls than guns
+                        int got = v.ammo != 2 && v.gunsFired > 0 ? Mathf.Min(v.aimedHits, v.gunsFired) : v.aimedHits;
+                        d.accGot[i] += got * w;
+                        if (v.spread > 0f)
+                        {
+                            d.accSpreadLog[i] += Mathf.Log(v.spread) * w;
+                            d.accSpreadW[i] += w;
+                        }
                     }
                     int h = (v.ammo * Bins + bin) * 4;
                     d.hitSum[h] += v.hits * w;

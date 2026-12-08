@@ -1,0 +1,119 @@
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace SailingGame.UI
+{
+    /// <summary>
+    /// The game menu: a "Меню" button in the top right corner (or Esc) opens it, the game waits while it is open.
+    /// New battle (back to the ship choice: your ship and the enemy's), statistics, quit. Created on its own in every
+    /// scene, like the statistics window. MECHANICS.md → M11.4.
+    /// </summary>
+    public class GameMenu : MonoBehaviour
+    {
+        public static bool IsOpen { get; private set; }
+
+        float pausedScale = 1f;
+        bool otherWasOpen;   // another window was open last frame: its own Esc closed it, not ours to open the menu
+        GUIStyle corner, item, title;
+        static readonly Color Back = new Color(0.06f, 0.07f, 0.09f, 0.96f);
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void Create()
+        {
+            if (FindAnyObjectByType<GameMenu>() != null) return;
+            var go = new GameObject("Game Menu");
+            DontDestroyOnLoad(go);
+            go.AddComponent<GameMenu>();
+        }
+
+        /// <summary>The menu takes this mouse click (open, or over its corner button): guns must not fire on it.</summary>
+        public static bool Blocks(Vector2 mouseScreen) =>
+            IsOpen || new Rect(Screen.width - 112f, Screen.height - 46f, 100f, 36f).Contains(mouseScreen);   // (GUI y down, mouse y up)
+
+        static bool OtherOpen => ShipSelectWindow.IsOpen || StatsWindow.IsOpen;
+
+        void Update()
+        {
+            var kb = Keyboard.current;
+            if (kb != null && kb.escapeKey.wasPressedThisFrame && !otherWasOpen && !OtherOpen)
+            {
+                if (IsOpen) Close();
+                else Open();
+            }
+        }
+
+        void LateUpdate() => otherWasOpen = OtherOpen;
+
+        void OnDisable()
+        {
+            if (IsOpen) Close();
+        }
+
+        void Open()
+        {
+            IsOpen = true;
+            pausedScale = Time.timeScale > 0f ? Time.timeScale : 1f;
+            Time.timeScale = 0f;
+        }
+
+        void Close()
+        {
+            IsOpen = false;
+            Time.timeScale = pausedScale;
+        }
+
+        void Styles()
+        {
+            if (corner != null) return;
+            corner = new GUIStyle(GUI.skin.button) { fontSize = 16, fontStyle = FontStyle.Bold };
+            item = new GUIStyle(GUI.skin.button) { fontSize = 18, alignment = TextAnchor.MiddleCenter };
+            title = new GUIStyle(GUI.skin.label) { fontSize = 24, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+            title.normal.textColor = new Color(0.95f, 0.9f, 0.78f);
+        }
+
+        void OnGUI()
+        {
+            if (ShipSelectWindow.IsOpen || StatsWindow.IsOpen) return;   // their own windows over everything
+            Styles();
+            GUI.depth = -90;
+            if (!IsOpen)
+            {
+                if (GUI.Button(new Rect(Screen.width - 112f, 10f, 100f, 36f), "≡  Меню", corner)) Open();
+                return;
+            }
+
+            float w = 360f, h = 300f;
+            var box = new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
+            var back = GUI.color; GUI.color = Back;
+            GUI.DrawTexture(box, Texture2D.whiteTexture);
+            GUI.color = back;
+            GUI.Label(new Rect(box.x, box.y + 14, w, 34), "Меню", title);
+
+            float y = box.y + 66f, bw = w - 60f, bx = box.x + 30f;
+            if (GUI.Button(new Rect(bx, y, bw, 44), "Продовжити  (Esc)", item)) Close();
+            y += 52f;
+            if (GUI.Button(new Rect(bx, y, bw, 44), "Новий бій: вибір кораблів", item))
+            {
+                Close();
+                var select = FindAnyObjectByType<ShipSelectWindow>();
+                if (select != null) select.OpenChoice();
+            }
+            y += 52f;
+            if (GUI.Button(new Rect(bx, y, bw, 44), "Статистика боїв  (F10)", item))
+            {
+                Close();
+                var stats = FindAnyObjectByType<StatsWindow>();
+                if (stats != null) stats.Toggle();
+            }
+            y += 52f;
+            if (GUI.Button(new Rect(bx, y, bw, 44), "Вийти з гри", item))
+            {
+#if UNITY_EDITOR
+                UnityEditor.EditorApplication.isPlaying = false;
+#else
+                Application.Quit();
+#endif
+            }
+        }
+    }
+}

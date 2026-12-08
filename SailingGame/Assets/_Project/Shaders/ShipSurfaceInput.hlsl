@@ -45,7 +45,20 @@ CBUFFER_START(UnityPerMaterial)
     half _DetailBump;
     // How battered this ship is, 0..1 (1 - hull HP; ShipDamage sets it on the ship's own copies of the materials)
     half _BattleDamage;
+    // Planking laid out in ship space (decks fore and aft across X, sides and ends stacked up in Y): dark caulked seams,
+    // staggered butt joints, each plank its own shade and hue
+    half _SeamStrength;
+    half _PlankWidth;           // m
+    half _PlankLength;          // m between butt joints
+    half _HueVariation;
+    // Everyday wear (not battle damage): paint chipped to the wood, worn paths on the decks, grime running down the sides
+    half _Wear;
+    half _Puddles;              // standing water on the decks: dark, glossy patches
+    half _Algae;                // green slime and weed at the waterline, barnacles below (hull planking only)
 CBUFFER_END
+
+static half gShipPuddle;        // this pixel's puddle (0..1): ApplyShipDetail flattens the relief under water
+static half gShipSeam;          // this pixel's seam (0..1): sunk into the relief (height map), so it catches shadow
 
 TEXTURE3D(_AOVolume); SAMPLER(sampler_AOVolume);
 TEXTURE2D_ARRAY(_DetailArray); SAMPLER(sampler_DetailArray);
@@ -103,20 +116,23 @@ half4 SampleShipDetail(float3 shipPos, float3 shipNormal)
 float ApplyShipDetail(inout SurfaceData s, float3 shipPos, float3 shipNormal)
 {
     // No slice, or a mesh without ship-space normals (TEXCOORD3 = 0): no detail
-    if (_DetailSlice < -0.5 || dot(shipNormal, shipNormal) < 0.25) return 0.0;
+    half keep = 1.0 - gShipPuddle;
+    float seamDepth = -gShipSeam * 0.006 * keep;   // caulked seams ~6 mm down
+    if (_DetailSlice < -0.5 || dot(shipNormal, shipNormal) < 0.25) return seamDepth;
     half4 d = SampleShipDetail(shipPos, shipNormal);
     s.albedo *= lerp(1.0, d.r * 2.0, _DetailAlbedo);
     s.smoothness = lerp(s.smoothness, saturate(1.0 - d.g) * 0.7, _DetailRough);
     s.occlusion *= lerp(1.0, d.b, _DetailAO);
     s.albedo *= lerp(1.0, d.b, _DetailAO * 0.5);
     s.smoothness = saturate(s.smoothness);
-    return d.a * _DetailBump * 0.012;   // relief ~1 cm at full strength
+    return d.a * _DetailBump * 0.012 * keep + seamDepth;   // relief ~1 cm at full strength (none under a puddle)
 }
 
 /// Fills URP's SurfaceData for a point of the ship. shipPos: ship-space position (TEXCOORD2); viewDist: metres;
 /// upWS: world-space normal Y (decks facing up never get the wet band).
-void InitializeShipSurfaceData(float2 uv, float3 shipPos, float viewDist, half upWS, out SurfaceData s, out half dirtAO)
+void InitializeShipSurfaceData(float2 uv, float3 shipPos, float3 shipNormal, float viewDist, half upWS, out SurfaceData s, out half dirtAO)
 {
+    gShipPuddle = 0.0; gShipSeam = 0.0;
     s = (SurfaceData)0;
     half4 albedo = SampleAlbedoAlpha(uv, TEXTURE2D_ARGS(_BaseMap, sampler_BaseMap));
     s.albedo = albedo.rgb * _BaseColor.rgb;
@@ -132,11 +148,35 @@ void InitializeShipSurfaceData(float2 uv, float3 shipPos, float viewDist, half u
     s.normalTS = half3(0, 0, 1);
 #endif
 
-    // Each plank a little different: colour and how worn / glossy it is
-    float plank = PlankCell(shipPos);
-    float plank2 = frac(plank * 7.31);
+    // The plank this point is on: a deck plank (normal up) runs fore and aft and is counted across X; a side or an end
+    // plank is counted up in Y (ends run athwartships). Butt joints staggered from row to row.
+    bool hasN = dot(shipNormal, shipNormal) > 0.25;
+    half isDeck = hasN ? step(0.6, abs(shipNormal.y)) : 0.0;
+    half isEnd = hasN ? step(0.75, abs(shipNormal.z)) * (1.0 - isDeck) : 0.0;
+    float W = max(_PlankWidth, 0.05), L = max(_PlankLength, 1.0);
+    float across = lerp(shipPos.y, shipPos.x, isDeck);
+    float row = floor(across / W);
+    float along = lerp(shipPos.z, shipPos.x, isEnd) + ShipHash3(float3(row, isDeck, 7.0)) * L;
+    float col = floor(along / L);
+    float plank = _SeamStrength > 0.001 ? ShipHash3(float3(row, col, isDeck + 3.0) + 0.5) : PlankCell(shipPos);
+    float plank2 = frac(plank * 7.31), plank3 = frac(plank * 13.7);
     s.albedo *= 1.0 + _ColorVariation * (plank - 0.5) * 2.0;
+    s.albedo *= 1.0 + _HueVariation * (plank3 - 0.5) * 2.0 * half3(1.0, 0.1, -1.0);   // warmer / greyer planks
     s.smoothness += _SmoothnessVariation * (plank2 - 0.5) * 2.0;
+    // Seams: dark caulking (oakum and pitch) and the shadow down between two planks, fading out with distance
+    if (_SeamStrength > 0.001)
+    {
+        float fa = frac(across / W), fb = frac(along / L);
+        float dA = min(fa, 1.0 - fa) * W, dB = min(fb, 1.0 - fb) * L;
+        float aaA = fwidth(across) + 1e-4, aaB = fwidth(along) + 1e-4;
+        half seam = 1.0 - smoothstep(0.004, 0.006 + aaA, dA);
+        half butt = 1.0 - smoothstep(0.003, 0.005 + aaB, dB);
+        half sm = max(seam, butt * 0.8) * _SeamStrength * saturate(1.0 - viewDist / 80.0);
+        s.albedo *= 1.0 - sm * 0.7;
+        s.smoothness *= 1.0 - sm * 0.6;
+        s.occlusion = 1.0 - sm * 0.45;     // multiplied with the AO below
+        gShipSeam = sm;
+    }
     // Fine grain along the planks, only up close
     half grainFade = saturate(1.0 - viewDist / 25.0);
     float grain = ShipNoise3(shipPos * float3(38.0, 38.0, 1.2));
@@ -148,7 +188,37 @@ void InitializeShipSurfaceData(float2 uv, float3 shipPos, float viewDist, half u
     ao = lerp(1.0, ao, _AOStrength);
     dirtAO = ao;
     s.albedo *= lerp(1.0 - _AODirt, 1.0, ao);
-    s.occlusion = ao;
+    s.occlusion = (_SeamStrength > 0.001 ? s.occlusion : 1.0) * ao;
+
+    // Everyday wear: paint knocked off to bare wood in small flakes (more where hands and feet go: low down and in
+    // the crevices' edges), light worn paths on the decks, dark grime running down the sides
+    if (_Wear > 0.001)
+    {
+        float wn = ShipNoise3(shipPos * float3(2.6, 6.5, 1.3) + 31.0) * 0.62 + ShipNoise3(shipPos * 19.0 + 4.0) * 0.38;
+        half chip = smoothstep(1.0 - _Wear * 0.3, 1.025 - _Wear * 0.3, wn) * (1.0 - isDeck);
+        half3 bare = half3(0.42, 0.31, 0.2) * (0.75 + 0.5 * ShipNoise3(shipPos * float3(30.0, 30.0, 1.5)));
+        bare = lerp(bare, s.albedo * 0.45, _Metallic);                                   // on metal: dark worn spots
+        s.albedo = lerp(s.albedo, bare, chip);
+        s.smoothness = lerp(s.smoothness, 0.06, chip);
+        float path = ShipNoise3(float3(shipPos.x * 0.7, 0.0, shipPos.z * 0.45) + 11.0);
+        s.albedo *= 1.0 + isDeck * _Wear * 0.22 * smoothstep(0.5, 0.8, path);           // scrubbed, sun-bleached
+        float drip = ShipNoise3(shipPos * float3(4.5, 0.22, 4.5) + 2.0) * 0.8 + ShipNoise3(shipPos * 11.0) * 0.2;
+        s.albedo *= 1.0 - (1.0 - isDeck) * _Wear * 0.3 * smoothstep(0.58, 0.88, drip);   // grime streaks
+        s.albedo *= 1.0 - _Wear * 0.25 * (1.0 - ao);                                      // dirt in the corners
+    }
+    // Puddles on the decks: dark wet wood, mirror-like water, a damp rim
+    if (_Puddles > 0.001 && hasN && shipNormal.y > 0.8)
+    {
+        float pn = ShipNoise3(float3(shipPos.x * 0.9, 0.0, shipPos.z * 0.55) + 5.0) * 0.7 + ShipNoise3(shipPos * 3.3 + 1.0) * 0.3;
+        float t = 1.0 - _Puddles * 0.45;
+        half water = smoothstep(t, t + 0.02, pn);
+        half damp = smoothstep(t - 0.09, t, pn) * (1.0 - water);
+        s.albedo *= lerp(1.0, 0.55, max(water, damp * 0.6));
+        s.smoothness = lerp(s.smoothness, 0.95, water);
+        s.smoothness = lerp(s.smoothness, 0.5, damp * 0.7);
+        s.normalTS = normalize(lerp(s.normalTS, half3(0, 0, 1), water));
+        gShipPuddle = water;
+    }
 
     // Battle damage all over the ship, growing as her hull HP falls: grime and soot in big blotches, paint knocked
     // off down to raw splintered wood, dark powder-smoke streaks running up the sides
@@ -188,6 +258,19 @@ void InitializeShipSurfaceData(float2 uv, float3 shipPos, float viewDist, half u
         s.albedo *= lerp(1.0, _WetDarken, max(wet, weed));
         s.albedo = lerp(s.albedo, s.albedo * 1.35 + 0.015, salt);   // a slight pale bloom on the wood, never white
         s.smoothness = lerp(s.smoothness, _WetSmoothness, max(wet, weed * 0.8));
+        // Green slime and weed in a ragged band at the waterline, strands hanging down, barnacles lower down
+        if (_Algae > 0.001)
+        {
+            float strands = ShipNoise3(shipPos * float3(7.0, 0.5, 7.0) + 13.0);
+            half band = smoothstep(0.3, -0.05, h + (strands - 0.5) * 0.6 + (edge - 0.5) * 0.3) * smoothstep(-1.6, -0.4, h);
+            half3 slime = lerp(half3(0.1, 0.16, 0.06), half3(0.3, 0.34, 0.12), ShipNoise3(shipPos * 4.0 + 2.0));
+            half a = band * _Algae * (0.55 + 0.45 * strands);
+            s.albedo = lerp(s.albedo, slime, a);
+            s.smoothness = lerp(s.smoothness, 0.62, a);
+            half barn = step(0.8, ShipNoise3(shipPos * 26.0)) * smoothstep(-0.1, -0.5, h) * _Algae;
+            s.albedo = lerp(s.albedo, half3(0.55, 0.53, 0.48), barn * 0.8);
+            s.smoothness = lerp(s.smoothness, 0.1, barn);
+        }
     }
     s.smoothness = saturate(s.smoothness);
 }

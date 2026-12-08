@@ -202,7 +202,7 @@ namespace SailingGame.Combat
         /// <summary>Removes every shot hole from a ship (repaired).</summary>
         public void ClearHoles(ShipHitZones ship)
         {
-            foreach (var dict in new[] { holes, pocks, smashed })
+            foreach (var dict in new[] { holes, pocks, smashed, crushed })
             {
                 if (!dict.TryGetValue(ship, out var list)) continue;
                 foreach (var go in list) if (go != null) Destroy(go);
@@ -212,7 +212,38 @@ namespace SailingGame.Combat
 
         readonly Dictionary<ShipHitZones, Queue<GameObject>> pocks = new Dictionary<ShipHitZones, Queue<GameObject>>();
         readonly Dictionary<ShipHitZones, Queue<GameObject>> smashed = new Dictionary<ShipHitZones, Queue<GameObject>>();
-        Material pockMaterial, smashedMaterial;
+        readonly Dictionary<ShipHitZones, Queue<GameObject>> crushed = new Dictionary<ShipHitZones, Queue<GameObject>>();
+        Material pockMaterial, smashedMaterial, crushedMaterial;
+        [Tooltip("Collision marks (stove-in, scraped planking) kept per ship")]
+        public int maxCrushedPerShip = 16;
+
+        /// <summary>
+        /// Where a ship struck another (ShipCollisions): not a shot hole but planking stove in and split along the grain —
+        /// a long patch lying along the side (<paramref name="length"/> × <paramref name="height"/>, m, level, no spin),
+        /// pale fresh-split wood with a narrow dark gap, no powder soot. A scrape (sides grinding) is a long low strip.
+        /// </summary>
+        public void CrushMark(ShipHitZones ship, Vector3 point, Vector3 normal, float length, float height)
+        {
+            if (ship == null || holeMaterial == null) return;
+            MakeDecalMaterials();
+            var h = new CannonballSystem.ShipHit { ship = ship, point = point, normal = normal, velocity = -normal };
+            var go = AddDecal(h, crushed, maxCrushedPerShip, crushedMaterial, 1f, 1.6f, "Crushed Planking", false);
+            go.transform.localScale = new Vector3(Mathf.Max(length, 0.3f), Mathf.Max(height, 0.2f), 1.6f);
+        }
+
+        /// <summary>
+        /// Draws each mark on a hull once at <paramref name="at"/> (FxWarmup, behind the ship choice window): the GPU
+        /// builds their pipeline states then, not at the first hit of the battle.
+        /// </summary>
+        public void WarmUp(Vector3 at, Camera cam)
+        {
+            if (cube == null) return;
+            if (holeMaterial != null) MakeDecalMaterials();
+            foreach (var m in new[] { holeMaterial, smashedMaterial, pockMaterial, crushedMaterial })
+                if (m != null)
+                    Graphics.RenderMesh(new RenderParams(m) { camera = cam, shadowCastingMode = ShadowCastingMode.Off },
+                                        cube, 0, Matrix4x4.TRS(at, Quaternion.identity, Vector3.one * 0.3f));
+        }
 
         /// <summary>The shot-hole decal in two more looks: a small pock (grape), a big smashed patch (holes run together).</summary>
         void MakeDecalMaterials()
@@ -231,6 +262,13 @@ namespace SailingGame.Combat
             // Layers, bottom to top: smashed planking, pocks, shot holes (the hole material's own queue, Transparent-60).
             // Each kind in its own queue, so where they overlap the order never changes with the view
             smashedMaterial.renderQueue = holeMaterial.renderQueue - 2;
+            // A collision: split pale wood, a thin dark gap, no soot (no powder) — lies under the shot marks
+            crushedMaterial = new Material(holeMaterial) { name = "Crushed Planking", enableInstancing = true };
+            crushedMaterial.SetFloat("_HoleRadius", 0.05f);
+            crushedMaterial.SetFloat("_TornWidth", 0.36f);
+            crushedMaterial.SetFloat("_SpikeLength", 0.3f);
+            crushedMaterial.SetFloat("_SootAmount", 0.05f);
+            crushedMaterial.renderQueue = holeMaterial.renderQueue - 3;
             pockMaterial.renderQueue = holeMaterial.renderQueue - 1;
         }
 
@@ -286,7 +324,7 @@ namespace SailingGame.Combat
         }
 
         GameObject AddDecal(in CannonballSystem.ShipHit h, Dictionary<ShipHitZones, Queue<GameObject>> dict, int max,
-                            Material material, float size, float depth, string label)
+                            Material material, float size, float depth, string label, bool spin = true)
         {
             var root = h.ship.transform;
             if (!dict.TryGetValue(h.ship, out var list)) dict[h.ship] = list = new Queue<GameObject>();
@@ -313,7 +351,7 @@ namespace SailingGame.Combat
             // +Z of the box points into the side; a little spin so no two look alike
             Vector3 n = h.normal.sqrMagnitude > 1e-4f ? h.normal.normalized : -h.velocity.normalized;
             Quaternion rot = Quaternion.LookRotation(-n, Mathf.Abs(n.y) > 0.9f ? root.forward : Vector3.up) *
-                             Quaternion.AngleAxis(Random.Range(0f, 360f), Vector3.forward);
+                             Quaternion.AngleAxis(spin ? Random.Range(0f, 360f) : 0f, Vector3.forward);
             go.transform.SetPositionAndRotation(h.point, rot);
             // The scale is in ship space; the ship root is unscaled
             go.transform.localScale = new Vector3(size, size, depth);
