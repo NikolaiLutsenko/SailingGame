@@ -13,11 +13,27 @@ float4 _WeatherSunDir;
 half3 WeatherFogColor(float3 viewDirWS)
 {
     if (_WeatherFog.x < 0.5) return unity_FogColor.rgb;
-    float3 d = normalize(float3(-viewDirWS.x, 0.02, -viewDirWS.z));
+    // Looking steeply down the horizon's azimuth is undefined: straight under the camera it spun round the nadir, and
+    // the bright sun-side haze fanned out from under the camera and moved with it. The view's horizontal part (h)
+    // fades the directional colour into the horizon averaged all round (toSun² averages 1/4 over a full circle)
+    float2 hv = -viewDirWS.xz;
+    float h = length(hv);
+    const float e = 0.0199960; // 0.02 / |(1, 0.02)|, the same height above the horizon
+    const float c = 0.9998;
+    half3 ring = (SAMPLE_TEXTURECUBE_LOD(_WeatherSkyCube, sampler_WeatherSkyCube, float3( c, e, 0), 3).rgb
+                + SAMPLE_TEXTURECUBE_LOD(_WeatherSkyCube, sampler_WeatherSkyCube, float3(-c, e, 0), 3).rgb
+                + SAMPLE_TEXTURECUBE_LOD(_WeatherSkyCube, sampler_WeatherSkyCube, float3(0, e,  c), 3).rgb
+                + SAMPLE_TEXTURECUBE_LOD(_WeatherSkyCube, sampler_WeatherSkyCube, float3(0, e, -c), 3).rgb) * 0.25;
+    half3 around = ring * lerp(_WeatherFog.y, _WeatherFog.z, 0.25);
+    if (h < 1e-4) return around;
+
+    float2 dir = hv / h;
+    float3 d = float3(dir.x * c, e, dir.y * c);
     half3 sky = SAMPLE_TEXTURECUBE_LOD(_WeatherSkyCube, sampler_WeatherSkyCube, d, 3).rgb;
     float2 s = _WeatherSunDir.xz;
-    float toSun = dot(s, s) > 1e-6 ? saturate(dot(normalize(d.xz), normalize(s))) : 0.0;
-    return sky * lerp(_WeatherFog.y, _WeatherFog.z, toSun * toSun);
+    float toSun = dot(s, s) > 1e-6 ? saturate(dot(dir, normalize(s))) : 0.0;
+    half3 along = sky * lerp(_WeatherFog.y, _WeatherFog.z, toSun * toSun);
+    return lerp(around, along, h * h);
 }
 
 // The sun's light on white particles (smoke, spray), its colour greyed toward its brightness: saturation 1 = as is.
