@@ -85,8 +85,13 @@ namespace SailingGame.Ship
         public float rippleWavelength = 4f;
         [Tooltip("Height of those waves on a full sail, fraction of the belly depth")]
         [Range(0f, 0.3f)] public float rippleAmount = 0.09f;
+        [Tooltip("Above this wind, m/s, the waves on the canvas run no faster (a hard-pressed sail is taut, it does not " +
+                 "shiver more)")]
+        [Min(1f)] public float rippleWindCap = 12f;
         [Tooltip("Height of the flogging waves on a slack sail, fraction of the belly depth")]
-        [Range(0f, 1f)] public float flogAmount = 0.2f;
+        // Was flogAmount = 0.2 (2026-12-08): edge-on to the wind the canvas thrashed at three times the ripples. Renamed so
+        // the scenes drop the old serialized value and take this one.
+        [Range(0f, 1f)] public float flogHeight = 0.07f;
 
         /// <summary>
         /// Sail ordered, in tiers ("floors" of canvas on every mast still standing): 0 = none, 1 = the upper sails
@@ -475,6 +480,7 @@ namespace SailingGame.Ship
             }
             UpdateDeployedShare();
             UpdateWind(false);
+            AdvanceRipples(Time.deltaTime);
             UpdateBellySprings(Time.deltaTime, Time.time);
             foreach (var y in yards)
                 if (y != null && !frozenYards.Contains(y)) y.localRotation = Quaternion.AngleAxis(brace, Vector3.up);
@@ -623,12 +629,23 @@ namespace SailingGame.Ship
 
         // Waves the wind drives across the canvas, from the windward edge to the leeward one: a light shiver on a
         // full sail (stronger at the free edges and when a puff hits), wild flogging on a slack one (see SailShapeJob).
+        // Two waves: the main one and a shorter, slower one at half its height (one sine looked machine-made).
         float RippleK => 2f * Mathf.PI / Mathf.Max(rippleWavelength, 0.5f);
-        /// <summary>Phase the waves have travelled by now (they run along the canvas at about a third of the wind speed).</summary>
-        float RipplePhase(float time) => RippleK * (1.5f + 0.35f * windSpeed + 3f * Slack) * time;
+        float ripplePhase, ripplePhase2;
 
-        /// <summary>How hard the belly is moving right now (a gust hitting it), 0..~2.</summary>
-        float GustHit(int i) => Mathf.Min(Mathf.Abs(dynVel[i]) * 3f, 2f);
+        /// <summary>
+        /// The waves run along the canvas at about a third of the wind (no faster than rippleWindCap allows). The phase is
+        /// summed frame by frame: speed × absolute time made every gust jump the phase, the more the longer the game ran.
+        /// </summary>
+        void AdvanceRipples(float dt)
+        {
+            float speed = 1.5f + 0.35f * Mathf.Min(windSpeed, rippleWindCap) + 1.5f * Slack;   // a slack sail flogs faster
+            ripplePhase = Mathf.Repeat(ripplePhase + RippleK * speed * dt, 2f * Mathf.PI);
+            ripplePhase2 = Mathf.Repeat(ripplePhase2 + RippleK * SailFrame.SecondK * SailFrame.SecondSpeed * speed * dt, 2f * Mathf.PI);
+        }
+
+        /// <summary>How hard the belly is moving right now (a gust hitting it), 0..1.</summary>
+        float GustHit(int i) => Mathf.Min(Mathf.Abs(dynVel[i]) * 3f, 1f);
 
         /// <summary>Per-sail values for the canvas shader: slack, ripple strength, flow direction (in UV metres), size, kind.</summary>
         void PushShaderState(int i, Vector2 flow, float width, float height, float deployed)
@@ -655,8 +672,8 @@ namespace SailingGame.Ship
                 p0 = s.p0, p1 = s.p1, p2 = s.p2, p3 = s.p3, w0 = s.w0, w1 = s.w1,
                 deployed = deployed, depth = depth * (1f - 0.45f * Wear(index)), amount = dyn[index],
                 bowSign = hull.bowSign, leeward = leeward, sideShift = bellySideShift, flowSign = 1f,
-                k = RippleK, travelled = RipplePhase(time), phase = phase, time = time,
-                rippleAmount = rippleAmount, flogAmount = flogAmount, slack = Mathf.Max(Slack, Wear(index) * 0.6f), hit = GustHit(index),
+                k = RippleK, travelled = ripplePhase, travelled2 = ripplePhase2, phase = phase, time = time,
+                rippleAmount = rippleAmount, flogAmount = flogHeight, slack = Mathf.Max(Slack, Wear(index) * 0.6f), hit = GustHit(index),
             };
         }
 

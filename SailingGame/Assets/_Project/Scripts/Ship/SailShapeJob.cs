@@ -40,7 +40,13 @@ namespace SailingGame.Ship
         public float leeward;       // fore-and-aft: belly goes to local x = leeward
         public float sideShift;     // square: canvas leans downwind
         // waves running across the canvas
-        public float k, travelled, phase, time;
+        public float k, travelled, travelled2, phase, time;
+        /// <summary>
+        /// The second canvas wave: this much shorter than the first (k ×) and this fast relative to it. Its frequency is
+        /// then 1.6 × 0.87 = 1.39 of the first: far from 1, so no slow beat (at 0.7 it was 1.12 and the waves faded in and
+        /// out where they stood), and not a simple ratio, so the pattern keeps changing as it runs instead of a rigid copy.
+        /// </summary>
+        public const float SecondK = 1.6f, SecondSpeed = 0.87f;
         public float rippleAmount, flogAmount, slack, hit;
     }
 
@@ -107,11 +113,19 @@ namespace SailingGame.Ship
             boundsMax[i] = mx;
         }
 
+        /// <summary>The canvas waves at a distance along the flow: the main one plus a shorter, slower one at half height.</summary>
+        static float Wave(in SailFrame f, float x) =>
+            (math.sin(f.k * x - f.travelled + f.phase) +
+             0.5f * math.sin(SailFrame.SecondK * f.k * x - f.travelled2 + 2.1f * f.phase)) * (1f / 1.5f);
+
         static float Mod(in SailFrame f, float across) =>
             0.65f + 0.35f * math.sin(f.k * 0.45f * across + 0.9f * f.time + f.phase * 1.3f);
 
         static float Amp(in SailFrame f, float edge) =>
-            f.rippleAmount * (0.4f + 0.6f * edge) * (1f + f.hit) + f.flogAmount * f.slack;
+            f.rippleAmount * (0.4f + 0.6f * edge) * (1f + GustBoost * f.hit) + f.flogAmount * f.slack;
+
+        /// <summary>A gust hitting the belly adds at most this much to the waves (a gust hits every sail at once: more pulsed them all).</summary>
+        const float GustBoost = 0.35f;
 
         void Square(in SailFrame f, int r, int c, out float3 p, out float2 m, out float2 u01)
         {
@@ -129,7 +143,7 @@ namespace SailingGame.Ship
             float belly = f.depth * f.amount * shape * profile;
             float edge = math.max(v, math.abs(u));
             float alongFlow = u * (f.w0 + f.w1) * 0.5f * f.flowSign + along * height * 0.35f;
-            float wave = math.sin(f.k * alongFlow - f.travelled + f.phase) * Mod(f, along * height);
+            float wave = Wave(f, alongFlow) * Mod(f, along * height);
             float wobble = f.depth * wave * Amp(f, edge) * (0.3f + 0.7f * across) * v;
             float lean = math.abs(belly) * f.windAcross * f.sideShift;
             p = centre + new float3(u * halfWidth + lean, 0f, 0f) + new float3(0f, 0f, f.bowSign) * (belly + wobble);
@@ -147,7 +161,10 @@ namespace SailingGame.Ship
             p = math.lerp(math.lerp(f.p0, f.p1, sL), f.p2, t);
             float profile = math.sin(Pi * math.lerp(sL, 0.5f, t)) * math.sin(Pi * math.min(t * 0.8f + 0.1f, 1f)) * (1f - t * 0.6f);
             float belly = f.depth * f.amount * profile;
-            float wobble = f.depth * math.sin(f.k * t * foot - f.travelled + f.phase) * Mod(f, sL * luff) * Amp(f, t) * math.min(t * 4f, 1f);
+            // The grid closes in on the clew (t = 1), held by the sheet: the waves fade out before it instead of piling
+            // into the corner; they are strongest along the free foot and leech in between
+            float clew = math.saturate((1f - t) * 2.5f);
+            float wobble = f.depth * Wave(f, t * foot) * Mod(f, sL * luff) * Amp(f, t * clew) * math.min(t * 4f, 1f) * clew;
             p += new float3(f.leeward, 0f, 0f) * (belly + wobble);
             p = f.p0 + (p - f.p0) * f.deployed;
             m = new float2(sL * luff, t * foot);
@@ -164,7 +181,7 @@ namespace SailingGame.Ship
             p = math.lerp(math.lerp(f.p1, f.p2, u), math.lerp(f.p0, f.p3, u), v);
             float profile = (math.sin(Pi * u) * 0.75f + u * 0.25f) * math.sin(Pi * math.lerp(0.08f, 0.92f, v));
             float belly = f.depth * f.amount * profile;
-            float wobble = f.depth * math.sin(f.k * u * head - f.travelled + f.phase) * Mod(f, v * luff) * Amp(f, u) * math.min(u * 4f, 1f);
+            float wobble = f.depth * Wave(f, u * head) * Mod(f, v * luff) * Amp(f, u) * math.min(u * 4f, 1f);
             p += new float3(f.leeward, 0f, 0f) * (belly + wobble);
             m = new float2(u * head, v * luff);
             u01 = new float2(u, v);
