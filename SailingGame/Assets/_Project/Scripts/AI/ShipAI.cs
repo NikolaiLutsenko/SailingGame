@@ -75,7 +75,7 @@ namespace SailingGame.AI
                  "how long a turn takes each way round — through the wind a ship loses her way and barely swings — and picks the " +
                  "quicker way, or a heading he can reach without it; times 0.5..1 by the difficulty's evades")]
         [Range(0f, 1f)] public float readsWindChance = 0.8f;
-        public float windRollEvery = 20f;
+        public float windRollEvery = 15f;   // 2026-12-08: 20 -> 15 s (the user: 20 s between decisions is too long)
         [Tooltip("A ram is only looked for within this distance, m")]
         public float ramRange = 350f;
         [Tooltip("...and when we can strike her within this many seconds")]
