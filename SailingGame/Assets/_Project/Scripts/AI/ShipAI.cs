@@ -68,6 +68,10 @@ namespace SailingGame.AI
         public float minRamSpeed = 3f;
         [Tooltip("After a ram (or one let go) not another for this long, s")]
         public float ramCooldown = 30f;
+        [Tooltip("Running in to ram: HP a ball of her raking broadside takes from us (records 2026-12-08: 7-8.5 HP a hit), MECHANICS.md M16.4")]
+        public float ramRakeHPPerBall = 8f;
+        [Tooltip("...and the share of her guns that hit our bow on the way in")]
+        public float ramRakeHitShare = 0.8f;
         [Tooltip("How strongly a learned position pulls the heading (the goal and the wanted heading weigh ~1)")]
         public float positionWeight = 0.25f;
         [Tooltip("Seconds ahead the position of a heading is judged at")]
@@ -1074,7 +1078,7 @@ namespace SailingGame.AI
             float worth = RamWorth(out Vector3 aim, out float closing, out float t);
             if (ramUntil > Time.time)
             {
-                if (worth > 0.2f) { ramAim = aim; return 1.3f + 0.3f * worth; }
+                if (worth > Cap.RamHold) { ramAim = aim; return 1.3f + 0.3f * worth; }
                 ramUntil = -1f;
                 ramRolledAt = Time.time + ramCooldown * 0.5f;
                 Note($"gives up the ram (no longer worth it: {worth:F2})", "кидає таран: більше не варто");
@@ -1083,9 +1087,12 @@ namespace SailingGame.AI
             if (worth <= 0.2f || Time.time < ramRolledAt) return 0f;
             ramRolledAt = Time.time + ramCooldown;
             col.Reckon(team, target, closing, out float hpHer, out float hpUs, out float holes);
-            bool go = Decide($"a ram (in {t:F0} s at {closing:F1} m/s into her side, reckoned −{hpHer:F0} HP and {holes:F2} m² of holes to her, −{hpUs:F0} HP to us)",
+            float rake = RamRakeHP(transform.position, t), seen = rake * Cap.RamDread;
+            bool sinks = target.Damage != null && hpHer >= target.Damage.HullHP;
+            bool go = Decide($"a ram (in {t:F0} s at {closing:F1} m/s into her side, reckoned −{hpHer:F0} HP and {holes:F2} m² of holes to her{(sinks ? ", sinks her" : "")}, −{hpUs:F0} HP to us; her fire on the way in −{rake:F0} HP, he fears it x{Cap.RamDread:F2})",
                              "таран", Cap.Lean(Act.Ram), worth, "AI: ram", "AI: no ram", null,
-                             $"за {t:F0} с, {closing:F1} м/с у борт; їй −{hpHer:F0} HP і пробоїни {holes:F2} м², нам −{hpUs:F0} HP");
+                             $"за {t:F0} с, {closing:F1} м/с у борт; їй −{hpHer:F0} HP і пробоїни {holes:F2} м²{(sinks ? " — потопить" : "")}, нам −{hpUs:F0} HP; " +
+                             $"її вогонь на підході −{rake:F0} HP, він бачить −{seen:F0}");
             if (!go) return 0f;
             ramUntil = Time.time + t + 10f;
             ramAim = aim;
@@ -1131,16 +1138,34 @@ namespace SailingGame.AI
             closing = Vector3.Dot(dir * v - tv, -sideN);
             if (closing < 1.5f) return 0f;
             col.Reckon(team, target, closing, out float hpHer, out float hpUs, out float holes);
-            float worth = (hpHer - hpUs) / 300f + holes / 0.08f * 0.2f;
-            // Her guns toward us loaded by the time we are in: she rakes us bow on all the way in
-            var theirs = target.Helm != null ? target.Helm.Cannons : null;
-            if (theirs != null)
-            {
-                var facing = SideFacing(theirs, pos);
-                if (theirs.FirableCount(facing) > 0 && theirs.ReloadRemaining(facing) < t * 0.7f) worth *= 0.6f;
-            }
+            // Her side toward us fires at our bow all the way in and ours can't answer: every volley she gets off before
+            // the blow (her guns × a share hitting × HP a ball), as much as his nerve and his care for risk let him see it
+            float rake = RamRakeHP(pos, t) * Cap.RamDread;
+            float myHP = damage != null ? damage.HullHP : float.MaxValue;
+            if (rake >= myHP) return 0f;                                 // he reckons she sinks us before we get there
+            float worth = (hpHer - hpUs - rake) / 300f + holes / 0.08f * 0.2f;
+            // The blow alone sinks her: the end of the fight is worth a lot
+            if (target.Damage != null && hpHer >= target.Damage.HullHP) worth += 0.5f;
             worth += 0.25f * enemyHelpless;
             return Mathf.Clamp01(worth) * Mathf.InverseLerp(0.5f, 0.85f, square);
+        }
+
+        /// <summary>
+        /// HP her side toward us takes from our bow before the blow lands t s from now: her first volley when that side is
+        /// loaded, then one every reload (+2 s to lay the guns). A ram from 200 m into a loaded side is many volleys
+        /// with none back (2026-12-08: a bot ran 44 s into three raking broadsides and sank 25 m short).
+        /// </summary>
+        float RamRakeHP(Vector3 pos, float t)
+        {
+            var theirs = target != null && target.Helm != null ? target.Helm.Cannons : null;
+            if (theirs == null) return 0f;
+            var facing = SideFacing(theirs, pos);
+            int guns = theirs.FirableCount(facing);
+            float first = theirs.ReloadRemaining(facing);
+            if (guns <= 0 || first >= t) return 0f;
+            float cycle = Mathf.Max(theirs.reloadTime * Mathf.Max(theirs.ReloadScale, 1f) + 2f, 4f);
+            int volleys = 1 + Mathf.FloorToInt((t - first) / cycle);
+            return volleys * guns * ramRakeHitShare * ramRakeHPPerBall;
         }
 
         void SetMode(Mode m, string why, string ua = null)
@@ -2030,7 +2055,7 @@ namespace SailingGame.AI
                     t = Mathf.Max(ready, tTurn);
                 }
                 if (!reach) { planWhy[s] = $"out of reach then: {d:F0} m ({a.kind} reaches {range[k] * 0.95f:F0})"; continue; }
-                float limit = Mathf.Min(Mathf.Max(maxFireTurn, rate * ready), turnCap) + (s == fireTurnSide ? 15f : 0f);
+                float limit = Mathf.Min(Mathf.Max(maxFireTurn * Cap.FireTurnScale, rate * ready), turnCap) + (s == fireTurnSide ? 15f : 0f);
                 if (turn > limit) { planWhy[s] = $"turn {turn:F0}° too big (≤ {limit:F0}° now)"; continue; }
                 Vector3 dir = Dir(h);
                 float twa = wind.TrueWindAngle(dir);

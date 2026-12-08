@@ -238,6 +238,7 @@ namespace SailingGame.UI
                 sb.Append($"всі на ремонт з {c.RepairFlood * 100f:F0}% води · здається: вода > {c.StrikeFlood * 100f:F0}%{(c.StrikeCrew > 0f ? $", люди < {c.StrikeCrew * 100f:F0}%" : "")}\n");
                 var t = c.AmmoTaste;
                 sb.Append($"смак: ядра ×{t.x:F2}, книпелі ×{t.y:F2}, картеч ×{t.z:F2} · свобода вибору {c.AmmoTemperature:F2}\n");
+                sb.Append($"поворот під залп до {50f * c.FireTurnScale:F0}° · таран: страх вогню на підході ×{c.RamDread:F2}, кидає при вигідності < {c.RamHold:F2}\n");
                 sb.Append($"упертість режиму +{c.Hysteresis:F2} · командність {c.TeamSpread:F0} м · навчання ±{c.LearnShift * 100f:F0} п.\n");
                 sb.Append($"\n<b>Схильності</b> (при середній вигідності — це і є шанс)\n");
                 for (int i = 0; i < Captain.ActTitle.Length; i++)

@@ -104,11 +104,18 @@ namespace SailingGame.AI
         /// <summary>× the level's seconds between his rethinks.</summary>
         public float ThinkScale => Has(Habit.SlowThinker) ? 1.5f : Has(Habit.Fidgety) ? 0.6f : 1f;
         public float AmmoTemperature => Mathf.Clamp(0.12f + 0.25f * this[Axis.Unpredictability] - 0.08f * this[Axis.Stubbornness], 0.08f, 0.4f);
-        /// <summary>His taste in shot, × the worth of round / chain / grape.</summary>
+        /// <summary>His taste in shot, × the worth of round / chain / grape (2026-12-08: wider, 0.4..1.6 — a captain who
+        /// hardly cares for the rig took chain as often as anyone and brought a mast down twice).</summary>
         public Vector3 AmmoTaste => new Vector3(
-            0.8f + 0.5f * Inv(Axis.RigTarget) * Inv(Axis.CrewTarget),
-            Has(Habit.HatesChain) ? 0f : 0.7f + 0.6f * this[Axis.RigTarget],
-            (0.7f + 0.6f * this[Axis.CrewTarget]) * (Has(Habit.SparesMen) ? 0.6f : 1f));
+            0.7f + 0.8f * Inv(Axis.RigTarget) * Inv(Axis.CrewTarget),
+            Has(Habit.HatesChain) ? 0f : 0.4f + 1.2f * this[Axis.RigTarget],
+            (0.4f + 1.2f * this[Axis.CrewTarget]) * (Has(Habit.SparesMen) ? 0.6f : 1f));
+        /// <summary>× ShipAI.maxFireTurn: how far he will swing to bring a loaded side to bear: 0.5..1.5 (25..75° at 50).</summary>
+        public float FireTurnScale => 0.5f + 1.0f * this[Axis.Manoeuvre];
+        /// <summary>× the fire he reckons he takes bow on, running in to ram: 0.3 (reckless, cool) .. 1.1 (careful, jumpy).</summary>
+        public float RamDread => 0.3f + 0.8f * (0.6f * Inv(Axis.Risk) + 0.4f * Inv(Axis.Nerve));
+        /// <summary>A ram under way is given up when its worth falls under this: 0.1 (stubborn) .. 0.3.</summary>
+        public float RamHold => 0.3f - 0.2f * this[Axis.Stubbornness];
         /// <summary>Strikes when the hold is fuller than this (the game's own limit for men stays: MECHANICS.md M3.6).</summary>
         public float StrikeFlood => Has(Habit.NeverStrikes) ? 0.92f : Has(Habit.StrikesEarly) ? 0.70f : 0.85f;
         /// <summary>Strikes with fewer men than this share (0 = only the game's limit).</summary>
