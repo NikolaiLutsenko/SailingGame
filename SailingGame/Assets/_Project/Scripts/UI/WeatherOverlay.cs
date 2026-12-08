@@ -32,6 +32,18 @@ namespace SailingGame.UI
         const float SunStep = 0.2f, SunSettle = 0.5f;
         GUIStyle text, bold, title, button;
 
+        // The light & colour panel (beside the window): knobs to TRY the gun smoke, the spray and the sky's light; nothing
+        // is kept. A sky knob re-bakes (throttled like the sun). In the editor the materials are the assets: every value
+        // is put back (Reset, and when the overlay goes: the end of play), so none is saved into them
+        static Rect tuneWindow;
+        bool tuneOpen, skyDirty;
+        float tuneHeight = -1f, lastSkyBake = -10f;
+        Material[] smokeMats, sprayMats;
+        WeatherSky sky;
+        readonly System.Collections.Generic.Dictionary<(Material, string), float> origFloats = new();
+        readonly System.Collections.Generic.Dictionary<Material, Color> origTints = new();
+        float[] origSky;
+
         static readonly Color Back = new Color(0.06f, 0.07f, 0.09f, 0.9f), Gold = new Color(1f, 0.85f, 0.45f),
                               Dim = new Color(0.55f, 0.6f, 0.66f), Off = new Color(1f, 1f, 1f, 0.4f),
                               Warn = new Color(1f, 0.75f, 0.35f);
@@ -47,8 +59,11 @@ namespace SailingGame.UI
         }
 
         /// <summary>True when the mouse (Input System position: origin at the bottom left) is over the window.</summary>
-        public static bool Blocks(Vector2 mouseScreen) =>
-            IsOpen && window.Contains(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y));
+        public static bool Blocks(Vector2 mouseScreen)
+        {
+            var p = new Vector2(mouseScreen.x, Screen.height - mouseScreen.y);
+            return IsOpen && (window.Contains(p) || tuneWindow.Contains(p));
+        }
 
         void Update()
         {
@@ -64,6 +79,12 @@ namespace SailingGame.UI
             }
             if (w == null) return;
             float now = Time.unscaledTime;
+            if (skyDirty && sky != null && now - lastSkyBake >= SunStep)
+            {
+                sky.Refresh();
+                skyDirty = false;
+                lastSkyBake = now;
+            }
             if (pendingHour >= 0f && now - lastSunApply >= SunStep)
             {
                 w.SetSolarHour(pendingHour);
@@ -78,7 +99,11 @@ namespace SailingGame.UI
             }
         }
 
-        void OnDisable() => IsOpen = false;
+        void OnDisable()
+        {
+            IsOpen = false;
+            RestoreTuning(rebake: false);
+        }
 
         // ------------------------------------------------------------------ drawing
 
@@ -113,7 +138,186 @@ namespace SailingGame.UI
             GUI.DrawTexture(window, HudIcons.White);
             GUI.color = Color.white;
             height = Draw(ws, db, x + pad, y + pad, inner, lh, measure: false) - y + pad;
+
+            if (tuneOpen)
+            {
+                float tx = x + width + 8f, tw = 460f * k;
+                if (tuneHeight < 0f) tuneHeight = DrawTuning(tx + pad, y + pad, tw - pad * 2f, lh, measure: true) - y + pad;
+                tuneWindow = new Rect(tx, y, tw, tuneHeight);
+                GUI.color = Back;
+                GUI.DrawTexture(tuneWindow, HudIcons.White);
+                GUI.color = Color.white;
+                tuneHeight = DrawTuning(tx + pad, y + pad, tw - pad * 2f, lh, measure: false) - y + pad;
+            }
+            else tuneWindow = Rect.zero;
             GUI.color = keep;
+        }
+
+        // ------------------------------------------------------------------ light & colour
+
+        /// <summary>The light & colour panel; returns the bottom. With <paramref name="measure"/> nothing is drawn or set.</summary>
+        float DrawTuning(float x, float y, float width, float lh, bool measure)
+        {
+            Label(new Rect(x, y, width, lh * 1.2f), "LIGHT & COLOUR", title, Color.white, measure);
+            y += lh * 1.4f;
+            if (smokeMats == null) FindTuned();
+
+            // The gun smoke (GunSmoke.mat only: the fire's smoke has its own tint and opacity)
+            Label(new Rect(x, y, width, lh), "Gun smoke", bold, Gold, measure);
+            y += lh;
+            if (smokeMats.Length == 0) { Label(new Rect(x, y, width, lh), "no GunSmoke material loaded", text, Dim, measure); y += lh; }
+            else
+            {
+                var tint = smokeMats[0].GetColor("_Tint");
+                float bright = Mathf.Max(tint.r, Mathf.Max(tint.g, tint.b), 1e-3f);
+                float nb = Slider(ref y, x, width, lh, "Whiteness (tint)", bright, 0.2f, 1.2f, measure);
+                if (nb != bright) SetColor(smokeMats, "_Tint", new Color(tint.r / bright * nb, tint.g / bright * nb, tint.b / bright * nb, tint.a));
+                MatSlider(ref y, x, width, lh, smokeMats, "_SunScale", "Sun", 0f, 3f, measure);
+                MatSlider(ref y, x, width, lh, smokeMats, "_SkyScale", "Sky", 0f, 3f, measure);
+                MatSlider(ref y, x, width, lh, smokeMats, "_ShadowLift", "Shaded side lift", 0f, 1f, measure);
+                MatSlider(ref y, x, width, lh, smokeMats, "_YoungLift", "... young puff", 0f, 1f, measure);
+                MatSlider(ref y, x, width, lh, smokeMats, "_SunSaturation", "Sun colour (lit)", 0f, 1f, measure);
+                MatSlider(ref y, x, width, lh, smokeMats, "_LiftSaturation", "Sun colour (shaded)", 0f, 1f, measure);
+                MatSlider(ref y, x, width, lh, smokeMats, "_Opacity", "Opacity", 0f, 3f, measure);
+            }
+            y += lh * 0.4f;
+
+            // Spray and splashes (every Spray material: their own glow toward the sun stays)
+            Label(new Rect(x, y, width, lh), "Spray & splashes", bold, Gold, measure);
+            y += lh;
+            if (sprayMats.Length > 0)
+            {
+                MatSlider(ref y, x, width, lh, sprayMats, "_SunSaturation", "Sun colour", 0f, 1f, measure);
+                MatSlider(ref y, x, width, lh, sprayMats, "_GlowCap", "Glow cap (× sun)", 0.5f, 10f, measure);
+            }
+            y += lh * 0.4f;
+
+            // The sky and the light (WeatherSky): a change re-bakes
+            Label(new Rect(x, y, width, lh), "Sky & light", bold, Gold, measure);
+            y += lh;
+            if (sky != null)
+            {
+                SkySlider(ref y, x, width, lh, "Sun light", ref sky.sunIntensity, 0f, 5f, measure);
+                SkySlider(ref y, x, width, lh, "Sky light (ambient)", ref sky.skyExposure, 5f, 40f, measure);
+                SkySlider(ref y, x, width, lh, "Sky look", ref sky.skyLook, 0.1f, 1f, measure);
+                SkySlider(ref y, x, width, lh, "Fog look", ref sky.fogLook, 0.3f, 1f, measure);
+                SkySlider(ref y, x, width, lh, "Fog look to sun", ref sky.fogLookToSun, 0.3f, 1.2f, measure);
+                SkySlider(ref y, x, width, lh, "Exposure", ref sky.baseExposure, -1f, 2f, measure);
+                SkySlider(ref y, x, width, lh, "Low sun lift", ref sky.exposureResponse, 0f, 1f, measure);
+                SkySlider(ref y, x, width, lh, "... at most (stops)", ref sky.maxExposureBoost, 0f, 2f, measure);
+            }
+            else { Label(new Rect(x, y, width, lh), "no WeatherSky in the scene", text, Dim, measure); y += lh; }
+            y += lh * 0.3f;
+
+            if (!measure)
+            {
+                float bw = (width - 6f) * 0.5f;
+                if (GUI.Button(new Rect(x, y, bw, lh * 1.2f), "Log the values (Console)", button)) LogTuning();
+                if (GUI.Button(new Rect(x + bw + 6f, y, bw, lh * 1.2f), "Reset", button)) RestoreTuning(rebake: true);
+            }
+            return y + lh * 1.2f;
+        }
+
+        void FindTuned()
+        {
+            var smoke = new System.Collections.Generic.List<Material>();
+            var spray = new System.Collections.Generic.List<Material>();
+            foreach (var m in Resources.FindObjectsOfTypeAll<Material>())
+            {
+                if (m == null || m.shader == null) continue;
+                if (m.shader.name == "SailingGame/GunSmoke" && m.name.StartsWith("GunSmoke")) smoke.Add(m);
+                else if (m.shader.name == "SailingGame/Spray") spray.Add(m);
+            }
+            smokeMats = smoke.ToArray();
+            sprayMats = spray.ToArray();
+            sky = FindAnyObjectByType<WeatherSky>();
+            if (sky != null && origSky == null) origSky = SkyValues();
+        }
+
+        float[] SkyValues() => new[] { sky.sunIntensity, sky.skyExposure, sky.skyLook, sky.fogLook, sky.fogLookToSun,
+                                       sky.baseExposure, sky.exposureResponse, sky.maxExposureBoost };
+
+        /// <summary>Every knob back to where it was before the panel touched it.</summary>
+        void RestoreTuning(bool rebake)
+        {
+            foreach (var kv in origFloats) if (kv.Key.Item1 != null) kv.Key.Item1.SetFloat(kv.Key.Item2, kv.Value);
+            foreach (var kv in origTints) if (kv.Key != null) kv.Key.SetColor("_Tint", kv.Value);
+            origFloats.Clear();
+            origTints.Clear();
+            if (sky != null && origSky != null)
+            {
+                var o = origSky;
+                sky.sunIntensity = o[0]; sky.skyExposure = o[1]; sky.skyLook = o[2]; sky.fogLook = o[3]; sky.fogLookToSun = o[4];
+                sky.baseExposure = o[5]; sky.exposureResponse = o[6]; sky.maxExposureBoost = o[7];
+                if (rebake) skyDirty = true;
+            }
+        }
+
+        /// <summary>A name, a slider and the value; returns the value (moved or not).</summary>
+        float Slider(ref float y, float x, float width, float lh, string name, float v, float min, float max, bool measure)
+        {
+            float lw = 150f * (lh / 22f), cw = 48f * (lh / 22f);
+            Label(new Rect(x, y, lw, lh), name, text, Dim, measure);
+            Label(new Rect(x + width - cw, y, cw, lh), v.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture), text, Color.white, measure);
+            if (!measure)
+            {
+                GUI.color = Color.white;
+                v = GUI.HorizontalSlider(new Rect(x + lw, y + lh * 0.3f, width - lw - cw - 8f, lh), v, min, max);
+            }
+            y += lh + 2f;
+            return v;
+        }
+
+        void MatSlider(ref float y, float x, float width, float lh, Material[] mats, string prop, string name, float min, float max, bool measure)
+        {
+            if (!mats[0].HasProperty(prop)) return;
+            float v = mats[0].GetFloat(prop);
+            float nv = Slider(ref y, x, width, lh, name, v, min, max, measure);
+            if (nv == v) return;
+            foreach (var m in mats)
+            {
+                origFloats.TryAdd((m, prop), m.GetFloat(prop));
+                m.SetFloat(prop, nv);
+            }
+        }
+
+        void SkySlider(ref float y, float x, float width, float lh, string name, ref float field, float min, float max, bool measure)
+        {
+            float nv = Slider(ref y, x, width, lh, name, field, min, max, measure);
+            if (nv != field) { field = nv; skyDirty = true; }
+        }
+
+        void SetColor(Material[] mats, string prop, Color c)
+        {
+            foreach (var m in mats)
+            {
+                origTints.TryAdd(m, m.GetColor(prop));
+                m.SetColor(prop, c);
+            }
+        }
+
+        void LogTuning()
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var sb = new System.Text.StringBuilder("[Weather] tuning:");
+            void Mat(Material[] mats, params string[] props)
+            {
+                foreach (var m in mats)
+                {
+                    sb.Append($"\n  {m.name}:");
+                    foreach (var p in props)
+                        if (m.HasProperty(p)) sb.Append(' ').Append(p).Append('=').Append(m.GetFloat(p).ToString("0.###", inv));
+                    if (m.HasProperty("_Tint")) sb.Append(" _Tint=").Append(m.GetColor("_Tint").ToString("F3"));
+                }
+            }
+            Mat(smokeMats, "_SunScale", "_SkyScale", "_ShadowLift", "_YoungLift", "_SunSaturation", "_LiftSaturation", "_Opacity");
+            Mat(sprayMats, "_SunSaturation", "_GlowCap");
+            if (sky != null)
+                sb.Append(System.FormattableString.Invariant(
+                    $"\n  WeatherSky: sunIntensity={sky.sunIntensity:0.###} skyExposure={sky.skyExposure:0.##} skyLook={sky.skyLook:0.###} fogLook={sky.fogLook:0.###} fogLookToSun={sky.fogLookToSun:0.###} baseExposure={sky.baseExposure:0.###} exposureResponse={sky.exposureResponse:0.###} maxExposureBoost={sky.maxExposureBoost:0.###}"));
+            var s = WeatherSystem.Instance != null ? WeatherSystem.Instance.Snapshot : default;
+            sb.Append(System.FormattableString.Invariant($"\n  (sun {s.sunElevation:F0}°)"));
+            Debug.Log(sb.ToString());
         }
 
         /// <summary>Lays the window out from (x, y); returns the bottom. With <paramref name="measure"/> nothing is drawn or clicked.</summary>
@@ -213,6 +417,13 @@ namespace SailingGame.UI
                     Changed(ws, "Random battle");
                     lastFix = null;
                 }
+            }
+            y += lh * 1.2f + 6f;
+            if (!measure && GUI.Button(new Rect(x, y, width, lh * 1.2f), tuneOpen ? "Light & colour  ◂" : "Light & colour  ▸", button))
+            {
+                tuneOpen = !tuneOpen;
+                tuneHeight = -1f;
+                smokeMats = null;   // found again: the materials loaded now
             }
             return y + lh * 1.2f;
         }
