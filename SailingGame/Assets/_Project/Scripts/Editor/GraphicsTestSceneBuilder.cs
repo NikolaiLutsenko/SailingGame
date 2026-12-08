@@ -15,7 +15,7 @@ namespace SailingGame.EditorTools
 {
     /// <summary>
     /// Menu: SailingGame → Create Graphics Test Scene.
-    /// Builds the Stage 0 test scene from scratch: HDRI sky, sun matched to the HDRI, fog,
+    /// Builds the Stage 0 test scene from scratch: the weather's sky and sun (Weather/WeatherSky, set at runtime), fog,
     /// post-processing, ocean, ship, camera. Also tunes the active URP asset (shadows, HDR).
     /// </summary>
     public static class GraphicsTestSceneBuilder
@@ -94,11 +94,6 @@ namespace SailingGame.EditorTools
         static float ShipFreeboardToDeck => Profile.freeboardToDeck;
         const string OceanMaterialPath = "Assets/_Project/Materials/Ocean.mat";
         const string SkyMaterialPath = "Assets/_Project/Materials/Sky.mat";
-        const string SkyTexturePath = "Assets/_Project/Art/Sky/Kloofendal48d_PartlyCloudy_PureSky_4k.hdr";
-        // The same sky with the sun's disc clipped (Tools/Blender/clip_sky_sun.py): skybox and ambient light. The disc
-        // holds 2.5x the light of the whole sky; in the ambient it became a second, soft sun lighting everything from
-        // all sides (flat sails and hull). The Sun light is the sun; the original HDRI only tells where it is.
-        const string SkyNoSunTexturePath = "Assets/_Project/Art/Sky/Kloofendal48d_PartlyCloudy_PureSky_4k_NoSun.hdr";
         const string PostProfilePath = "Assets/_Project/Settings/GraphicsTestPost.asset";
         const string OceanComputePath = "Assets/_Project/Shaders/OceanFFT.compute";
         const string WakeComputePath = "Assets/_Project/Shaders/ShipWake.compute";
@@ -224,35 +219,25 @@ namespace SailingGame.EditorTools
 
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            // --- Sky (HDRI) ---
-            var skyTex = PrepareSkyTexture(SkyTexturePath);
-            var sky = AnalyzeSky(skyTex);
-            var skyNoSun = AssetImporter.GetAtPath(SkyNoSunTexturePath) != null ? PrepareSkyTexture(SkyNoSunTexturePath) : null;
-            var skyMat = CreateSkyMaterial(skyNoSun != null ? skyNoSun : skyTex);
-
-            // --- Sun, matched to the HDRI ---
+            // --- Sun and sky: placed, coloured and baked at runtime by WeatherSky (added with the weather below) ---
             var sunGo = new GameObject("Sun");
             var sun = sunGo.AddComponent<Light>();
             sun.type = LightType.Directional;
-            sun.intensity = 2.6f;   // the sky's ambient no longer carries the sun (was 2.2 with it)
-            sun.color = sky.sunColor;
+            sun.intensity = 2.6f;
             sun.shadows = LightShadows.Soft;
             sun.shadowStrength = 0.9f;
-            sunGo.transform.rotation = Quaternion.LookRotation(-sky.sunDirection);
-
             RenderSettings.sun = sun;
-            RenderSettings.skybox = skyMat;
-            RenderSettings.ambientMode = AmbientMode.Skybox;
+            RenderSettings.skybox = CreateSkyMaterial();
+            // Ambient light and reflections come from the baked sky (WeatherSky), not from Unity's own bake
+            RenderSettings.ambientMode = AmbientMode.Custom;
             RenderSettings.ambientIntensity = 1f;
-            RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
-            RenderSettings.defaultReflectionResolution = 512;
+            RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
             RenderSettings.reflectionIntensity = 1f;
 
-            // Haze: fog takes the colour of the sky just above the horizon
+            // Haze: WeatherSky gives the fog the colour of the horizon
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Exponential;
             RenderSettings.fogDensity = 0.00045f;
-            RenderSettings.fogColor = sky.horizonColor;
 
             // --- Post-processing ---
             var volumeGo = new GameObject("Global Volume");
@@ -271,8 +256,6 @@ namespace SailingGame.EditorTools
             var fft = ocean.AddComponent<OceanFFT>();
             fft.compute = AssetDatabase.LoadAssetAtPath<ComputeShader>(OceanComputePath);
             if (fft.compute == null) Debug.LogError($"Ocean compute shader not found at {OceanComputePath}");
-            // Waves travel roughly away from the sun -> camera sees their backlit faces
-            Vector3 sunFlat = new Vector3(sky.sunDirection.x, 0f, sky.sunDirection.z).normalized;
             fft.heightScale = 0.85f;   // 2026-12-07: waves 15% lower
             fft.windSpeed = WindSpeed; // fresh breeze: ~1 m waves, right for a low-freeboard rowing frigate
             ocean.AddComponent<OceanSurface>();
@@ -379,6 +362,14 @@ namespace SailingGame.EditorTools
             windGo.SetActive(true);
             // Weather: what each battle's wind comes from (Data/Weather)
             windGo.AddComponent<SailingGame.Weather.WeatherSystem>().database = WeatherDataBuilder.Rebuild();
+            // The weather's sky and light (inactive while its fields are set: it bakes as soon as it is enabled)
+            var skyGo = new GameObject("Sky");
+            skyGo.SetActive(false);
+            var weatherSky = skyGo.AddComponent<SailingGame.Weather.WeatherSky>();
+            weatherSky.sun = sun;
+            weatherSky.bakeShader = Shader.Find("Hidden/SailingGame/SkyBake");
+            if (weatherSky.bakeShader == null) Debug.LogError("Shader Hidden/SailingGame/SkyBake not found");
+            skyGo.SetActive(true);
             // Visible wind: streaks flying over the water
             AssetDatabase.DeleteAsset(WindStreaksMaterialPath);
             var streaksMat = new Material(Shader.Find("SailingGame/WindStreaks"));
@@ -508,11 +499,9 @@ namespace SailingGame.EditorTools
             shipCamera.target = GameObject.Find(Profile.name)?.transform;
             shipCamera.SnapToConfigured();
 
-            DynamicGI.UpdateEnvironment();
             EditorSceneManager.SaveScene(scene, ScenePath);
             Selection.activeGameObject = ocean;
-            Debug.Log($"Graphics test scene created: {ScenePath}. Sun elevation {sky.sunElevation:F1}°, " +
-                      $"sun color {sky.sunColor}, horizon {sky.horizonColor}");
+            Debug.Log($"Graphics test scene created: {ScenePath}. {weatherSky.Summary}");
         }
 
         // ------------------------------------------------------------------ target dummy
@@ -757,127 +746,13 @@ namespace SailingGame.EditorTools
 
         // ------------------------------------------------------------------ sky
 
-        static Texture2D PrepareSkyTexture(string path)
-        {
-            var importer = AssetImporter.GetAtPath(path) as TextureImporter;
-            if (importer == null)
-            {
-                Debug.LogError($"Sky HDRI not found at {path}");
-                return null;
-            }
-
-            bool changed = importer.textureShape != TextureImporterShape.Texture2D
-                           || importer.mipmapEnabled
-                           || importer.maxTextureSize != 4096
-                           || importer.wrapModeU != TextureWrapMode.Repeat
-                           || importer.wrapModeV != TextureWrapMode.Clamp;
-            if (changed)
-            {
-                importer.textureShape = TextureImporterShape.Texture2D;
-                importer.mipmapEnabled = false; // lat-long panorama: mips create a seam
-                importer.maxTextureSize = 4096;
-                importer.wrapModeU = TextureWrapMode.Repeat;
-                importer.wrapModeV = TextureWrapMode.Clamp;
-                importer.filterMode = FilterMode.Bilinear;
-                importer.textureCompression = TextureImporterCompression.CompressedHQ;
-                importer.SaveAndReimport();
-            }
-            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
-        }
-
-        static Material CreateSkyMaterial(Texture2D tex)
+        /// <summary>The skybox: SailingGame/Sky shows what WeatherSky bakes (all from globals, the asset never changes).</summary>
+        static Material CreateSkyMaterial()
         {
             AssetDatabase.DeleteAsset(SkyMaterialPath);
-            var mat = new Material(Shader.Find("Skybox/Panoramic"));
-            mat.SetTexture("_MainTex", tex);
-            mat.SetFloat("_Mapping", 1f);   // Latitude Longitude
-            mat.SetFloat("_ImageType", 0f); // 360
-            mat.SetFloat("_Exposure", 1f);
-            mat.SetFloat("_Rotation", 0f);
-            mat.DisableKeyword("_MAPPING_6_FRAMES_LAYOUT");
-            mat.EnableKeyword("_MAPPING_LATITUDE_LONGITUDE_LAYOUT");
+            var mat = new Material(Shader.Find("SailingGame/Sky"));
             AssetDatabase.CreateAsset(mat, SkyMaterialPath);
             return mat;
-        }
-
-        struct SkyInfo
-        {
-            public Vector3 sunDirection; // direction toward the sun
-            public float sunElevation;
-            public Color sunColor;
-            public Color horizonColor;
-        }
-
-        /// <summary>
-        /// Finds the sun (brightest texel) and the horizon colour on the GPU-downsampled panorama.
-        /// Mapping matches Unity's Skybox/Panoramic: u = 0.5 - atan2(z, x) / 2π, v = 1 - acos(y) / π.
-        /// </summary>
-        static SkyInfo AnalyzeSky(Texture2D tex)
-        {
-            var info = new SkyInfo
-            {
-                sunDirection = Quaternion.Euler(-30f, 145f, 0f) * Vector3.forward,
-                sunElevation = 30f,
-                sunColor = new Color(1f, 0.95f, 0.86f),
-                horizonColor = new Color(0.65f, 0.75f, 0.85f),
-            };
-            if (tex == null) return info;
-
-            const int w = 2048, h = 1024;
-            var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
-            Graphics.Blit(tex, rt);
-            var prev = RenderTexture.active;
-            RenderTexture.active = rt;
-            var read = new Texture2D(w, h, TextureFormat.RGBAFloat, false, true);
-            read.ReadPixels(new Rect(0, 0, w, h), 0, 0);
-            read.Apply();
-            RenderTexture.active = prev;
-            RenderTexture.ReleaseTemporary(rt);
-
-            Color[] px = read.GetPixels();
-            Object.DestroyImmediate(read);
-
-            float best = -1f;
-            int bestIndex = 0;
-            Vector3 horizon = Vector3.zero;
-            int horizonCount = 0;
-            for (int y = 0; y < h; y++)
-            {
-                float v = (y + 0.5f) / h;
-                float latitudeDeg = 90f - (1f - v) * 180f;
-                for (int x = 0; x < w; x++)
-                {
-                    Color c = px[y * w + x];
-                    float lum = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
-                    if (lum > best) { best = lum; bestIndex = y * w + x; }
-                    if (latitudeDeg > 0.5f && latitudeDeg < 5f)
-                    {
-                        horizon += new Vector3(c.r, c.g, c.b);
-                        horizonCount++;
-                    }
-                }
-            }
-
-            int bx = bestIndex % w, by = bestIndex / w;
-            float u = (bx + 0.5f) / w, vv = (by + 0.5f) / h;
-            float lat = (1f - vv) * Mathf.PI;          // polar angle from +Y
-            float lon = (0.5f - u) * 2f * Mathf.PI;    // atan2(z, x)
-            info.sunDirection = new Vector3(Mathf.Sin(lat) * Mathf.Cos(lon), Mathf.Cos(lat), Mathf.Sin(lat) * Mathf.Sin(lon)).normalized;
-            info.sunElevation = 90f - lat * Mathf.Rad2Deg;
-
-            Color s = px[bestIndex];
-            float m = Mathf.Max(s.r, Mathf.Max(s.g, s.b));
-            if (m > 0f) info.sunColor = new Color(s.r / m, s.g / m, s.b / m);
-
-            if (horizonCount > 0)
-            {
-                horizon /= horizonCount;
-                float hm = Mathf.Max(horizon.x, Mathf.Max(horizon.y, horizon.z));
-                if (hm > 1f) horizon /= hm;
-                // Fog colour is specified in gamma space
-                info.horizonColor = new Color(horizon.x, horizon.y, horizon.z).gamma;
-            }
-            return info;
         }
 
         // ------------------------------------------------------------------ post-processing

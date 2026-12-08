@@ -89,6 +89,7 @@ Shader "SailingGame/ShipSurface"
             #include "ShipSurfaceInput.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "RigFade.hlsl"
+            #include "WeatherFog.hlsl"
 
             struct Attributes
             {
@@ -177,7 +178,7 @@ Shader "SailingGame/ShipSurface"
                 d.shadowMask = half4(1, 1, 1, 1);
 
                 half4 color = UniversalFragmentPBR(d, s);
-                color.rgb = MixFog(color.rgb, d.fogCoord);
+                color.rgb = MixFogColor(color.rgb, WeatherFogColor(d.viewDirectionWS), d.fogCoord);
                 return half4(color.rgb, 1.0);
             }
             ENDHLSL

@@ -41,6 +41,19 @@ namespace SailingGame.Weather
         public float gustStrength, gustPeriod, gustVeer;
         public float puffStrength, puffCoverage;
 
+        [Header("Sun and air")]
+        [Tooltip("Sun elevation above the horizon, degrees")]
+        public float sunElevation;
+        [Tooltip("Sun's compass bearing, degrees from north (+Z) clockwise")]
+        public float sunAzimuth;
+        [Tooltip("Local solar hour the sun stands at (12 = due south)")]
+        public float solarHour;
+        [Tooltip("Haze of the air (turbidity): 2 clear … 3.5 hazy")]
+        public float turbidity;
+
+        /// <summary>World direction toward the sun.</summary>
+        public Vector3 SunDirection => SunPosition.Direction(sunElevation, sunAzimuth);
+
         public static WeatherSnapshot Lerp(in WeatherSnapshot a, in WeatherSnapshot b, float t) => new WeatherSnapshot
         {
             windDirection = Mathf.Repeat(Mathf.LerpAngle(a.windDirection, b.windDirection, t), 360f),
@@ -52,6 +65,10 @@ namespace SailingGame.Weather
             gustVeer = Mathf.Lerp(a.gustVeer, b.gustVeer, t),
             puffStrength = Mathf.Lerp(a.puffStrength, b.puffStrength, t),
             puffCoverage = Mathf.Lerp(a.puffCoverage, b.puffCoverage, t),
+            sunElevation = Mathf.Lerp(a.sunElevation, b.sunElevation, t),
+            sunAzimuth = Mathf.Repeat(Mathf.LerpAngle(a.sunAzimuth, b.sunAzimuth, t), 360f),
+            solarHour = Mathf.Lerp(a.solarHour, b.solarHour, t),
+            turbidity = Mathf.Lerp(a.turbidity, b.turbidity, t),
         };
     }
 }

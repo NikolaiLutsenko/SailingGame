@@ -25,6 +25,11 @@ namespace SailingGame.UI
         string seedText = "";
         string lastFix;   // what the last Apply had to fix (shown until the next one)
         float height = -1f;   // of the window, from the last drawing (-1: measure first)
+        // The sun slider: the hour asked for, applied at most every SunStep s (each one re-bakes the sky and the light);
+        // the battle's record is marked once the sun has stood still for SunSettle s
+        float pendingHour = -1f, lastSunApply = -10f;
+        bool sunToRecord;
+        const float SunStep = 0.2f, SunSettle = 0.5f;
         GUIStyle text, bold, title, button;
 
         static readonly Color Back = new Color(0.06f, 0.07f, 0.09f, 0.9f), Gold = new Color(1f, 0.85f, 0.45f),
@@ -47,14 +52,30 @@ namespace SailingGame.UI
 
         void Update()
         {
-            var kb = Keyboard.current;
-            if (kb == null || !kb.f11Key.wasPressedThisFrame) return;
-            IsOpen = !IsOpen;
-            GUIUtility.keyboardControl = 0;
-            height = -1f;
-            lastFix = null;
             var w = WeatherSystem.Instance;
-            if (IsOpen && w != null) { choice = w.Selection; seedText = w.Seed.ToString(); }
+            var kb = Keyboard.current;
+            if (kb != null && kb.f11Key.wasPressedThisFrame)
+            {
+                IsOpen = !IsOpen;
+                GUIUtility.keyboardControl = 0;
+                height = -1f;
+                lastFix = null;
+                if (IsOpen && w != null) { choice = w.Selection; seedText = w.Seed.ToString(); }
+            }
+            if (w == null) return;
+            float now = Time.unscaledTime;
+            if (pendingHour >= 0f && now - lastSunApply >= SunStep)
+            {
+                w.SetSolarHour(pendingHour);
+                pendingHour = -1f;
+                lastSunApply = now;
+                sunToRecord = true;
+            }
+            if (sunToRecord && pendingHour < 0f && now - lastSunApply >= SunSettle)
+            {
+                sunToRecord = false;
+                Record(w, "sun");
+            }
         }
 
         void OnDisable() => IsOpen = false;
@@ -125,11 +146,23 @@ namespace SailingGame.UI
                       text, apart ? new Color(1f, 0.6f, 0.5f) : Dim, measure);
                 y += lh;
             }
-            y += lh * 0.5f;
+            if (ws.Selection.state != null)
+                Label(new Rect(x, y, width, lh), System.FormattableString.Invariant(
+                          $"sun {s.sunElevation:F0}° · bearing {s.sunAzimuth:F0}° ({SunPosition.Compass(s.sunAzimuth)}) · {SunPosition.Clock(s.solarHour)} solar · haze {s.turbidity:F1}"),
+                      text, Color.white, measure);
+            y += lh * 1.5f;
 
-            // Choice
+            // Choice. The time of day sets the sun at once (its base place), the rest waits for Apply
             y = Row(x, y, width, lh, "Biome", db.biomes, choice.biome, _ => true, b => choice.biome = b, measure);
-            y = Row(x, y, width, lh, "Time", db.times, choice.time, _ => true, t => choice.time = t, measure);
+            y = Row(x, y, width, lh, "Time", db.times, choice.time, _ => true, t =>
+            {
+                choice.time = t;
+                if (ws.Selection.state == null) return;
+                pendingHour = -1f;
+                ws.SetTime(t);
+                Record(ws, "time " + t.displayName);
+            }, measure);
+            y = SunSlider(ws, x, y, width, lh, measure);
             y = Row(x, y, width, lh, "State", db.states, choice.state,
                     st => choice.biome == null || choice.biome.Allows(st), st => choice.state = st, measure);
             y = Row(x, y, width, lh, "Clouds", db.cloudiness, choice.cloudiness,
@@ -169,7 +202,8 @@ namespace SailingGame.UI
                 {
                     if (!int.TryParse(seedText, out int seed) || seed == 0) { seed = seeds.Next(1, 1 << 24); }
                     var asked = choice;
-                    ws.Apply(choice, seed);
+                    pendingHour = -1f;
+                    ws.Apply(choice, seed, keepSun: true);
                     Changed(ws, "Apply");
                     lastFix = Complete(asked) && !asked.Equals(ws.Selection) ? $"Last Apply fixed {asked} (not allowed)" : null;
                 }
@@ -183,15 +217,45 @@ namespace SailingGame.UI
             return y + lh * 1.2f;
         }
 
+        /// <summary>
+        /// The sun, finely: a solar hour between this biome's sunrise and sunset, so the sun keeps to its real path
+        /// across the sky. Applied (throttled) in Update.
+        /// </summary>
+        float SunSlider(WeatherSystem ws, float x, float y, float width, float lh, bool measure)
+        {
+            var sel = ws.Selection;
+            if (sel.state == null || sel.biome == null) return y;
+            float lw = 64f * (lh / 22f), cw = 52f * (lh / 22f);
+            Label(new Rect(x, y, lw, lh), "Sun", text, Dim, measure);
+            SunPosition.Daylight(sel.biome.latitude, sel.biome.solarDeclination, out float rise, out float set);
+            float shown = pendingHour >= 0f ? pendingHour : ws.Snapshot.solarHour;
+            Label(new Rect(x + width - cw, y, cw, lh), SunPosition.Clock(shown), text, Color.white, measure);
+            if (!measure)
+            {
+                GUI.color = Color.white;
+                float v = GUI.HorizontalSlider(new Rect(x + lw, y + lh * 0.3f, width - lw - cw - 8f, lh), shown, rise + 0.05f, set - 0.05f);
+                if (Mathf.Abs(v - shown) > 1e-4f) pendingHour = v;
+            }
+            return y + lh + 4f;
+        }
+
         /// <summary>After a change: the choice shows what was applied (fixed by the rules), the battle's record is marked.</summary>
         void Changed(WeatherSystem ws, string how)
         {
             GUIUtility.keyboardControl = 0;
             choice = ws.Selection;
             seedText = ws.Seed.ToString();
+            Record(ws, how);
+        }
+
+        /// <summary>The log line, and the battle's record marked (weather changed by hand).</summary>
+        void Record(WeatherSystem ws, string how)
+        {
             var wind = WindSystem.Instance;
-            Debug.Log($"[Weather] overlay {how}: {ws.Selection} (seed {ws.Seed})" +
-                      (wind != null ? $", wind {wind.baseSpeed:F1} m/s from {From(wind.baseDirection):F0}°" : ""));
+            var s = ws.Snapshot;
+            Debug.Log(System.FormattableString.Invariant($"[Weather] overlay {how}: {ws.Selection} (seed {ws.Seed})") +
+                      (wind != null ? System.FormattableString.Invariant($", wind {wind.baseSpeed:F1} m/s from {From(wind.baseDirection):F0}°") : "") +
+                      System.FormattableString.Invariant($", sun {s.sunElevation:F0}° at {s.sunAzimuth:F0}° ({SunPosition.Clock(s.solarHour)} solar)"));
             BattleRecorder.Instance?.WeatherEdited();
         }
 

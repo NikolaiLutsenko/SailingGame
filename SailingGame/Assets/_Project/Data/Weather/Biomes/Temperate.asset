@@ -13,6 +13,7 @@ MonoBehaviour:
   m_Name: Temperate
   m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Weather.WeatherBiome
   displayName: Temperate
+  place: Bay of Biscay / the Channel
   allowedStates:
   - {fileID: 11400000, guid: 796fab4e24e6bb6438e482f9f7fbc8cf, type: 2}
   - {fileID: 11400000, guid: fef9b5f80c73da8478dba04494c23a1d, type: 2}
@@ -20,3 +21,5 @@ MonoBehaviour:
   - {fileID: 11400000, guid: 084191ff0e2ab1d4f82691d006db0784, type: 2}
   - {fileID: 11400000, guid: ab833f642caf08042bf1aab4e388e760, type: 2}
   - {fileID: 11400000, guid: c32984c22992a38478877997de079ec4, type: 2}
+  latitude: 45
+  solarDeclination: 15

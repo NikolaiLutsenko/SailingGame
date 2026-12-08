@@ -89,6 +89,8 @@ Shader "SailingGame/Ocean"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
 
+            #include "WeatherFog.hlsl"
+
             struct Attributes
             {
                 float4 positionOS : POSITION;
@@ -186,7 +188,7 @@ Shader "SailingGame/Ocean"
                 float3 transmittance = exp(-thickness * _Absorption.rgb * (3.0 / max(_Clarity, 0.01)));
                 half3 underwater = SampleSceneColor(refractUV) * transmittance + scatter * (1.0 - transmittance);
 
-                half3 color = lerp(underwater, reflection, fresnel) + specular;
+                half3 color = lerp(underwater, reflection, fresnel);
 
                 // --- Foam: turbulence (compression that recovers slowly) -> trailing foam streaks
                 // Only large and medium cascades: foam comes from breaking waves, not from ripples
@@ -214,8 +216,15 @@ Shader "SailingGame/Ocean"
                 foam = max(foam, saturate(trailFoam * (0.3 + 1.6 * trailNoise * n) - 0.12) * 0.85);
                 half3 foamLit = _FoamColor.rgb * (ambient + lightColor * (NdotL * 0.7 + 0.3) * lerp(0.5, 1.0, shadow));
                 color = lerp(color, foamLit, foam);
+                specular *= 1.0 - foam;
 
-                color = MixFog(color, i.fogCoord);
+                // Fog: the sea fades into its own horizon. The sun's glitter is far brighter than the haze it shines
+                // through: it is dimmed much less, so the glitter path reaches the horizon (it vanished in the fog)
+                color = MixFogColor(color, WeatherFogColor(V), i.fogCoord);
+            #if defined(FOG_LINEAR) || defined(FOG_EXP) || defined(FOG_EXP2)
+                specular *= pow(ComputeFogIntensity(i.fogCoord), 0.3);
+            #endif
+                color += specular;
                 return half4(color, 1);
             }
             ENDHLSL

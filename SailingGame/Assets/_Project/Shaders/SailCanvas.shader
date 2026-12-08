@@ -173,6 +173,7 @@ Shader "SailingGame/SailCanvas"
             #pragma multi_compile_fog
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "WeatherFog.hlsl"
 
             struct Attributes
             {
@@ -399,7 +400,7 @@ Shader "SailingGame/SailCanvas"
                 half3 ambient = (SampleSH(N) * albedo * shade + SampleSH(-N) * albedo * _TransColor.rgb * (trans * 0.3)) * _SkyLight;
                 color += ambient;
 
-                color = MixFog(color, i.fogCoord);
+                color = MixFogColor(color, WeatherFogColor(V), i.fogCoord);
                 // Never let a bad value reach the bloom (it turns one pixel into a big flash)
                 color = any(isnan(color)) || any(isinf(color)) ? half3(0, 0, 0) : clamp(color, 0.0, 64.0);
                 return half4(color, 1);

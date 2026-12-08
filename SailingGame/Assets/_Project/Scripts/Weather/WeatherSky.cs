@@ -1,0 +1,372 @@
+using Unity.Collections;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+
+namespace SailingGame.Weather
+{
+    /// <summary>
+    /// The sky and the light of the weather, set once per change (a battle, Apply, the time of day or the sun in the
+    /// overlay) — the time of day does not move during a battle, so nothing here runs per frame:
+    /// the sun light (direction from the snapshot, colour and strength from the air it crosses); the sky baked into a
+    /// cubemap (Hidden/SailingGame/SkyBake) that the skybox (SailingGame/Sky) shows and the sea reflects; the ambient
+    /// light and the fog colour read back from a small map of the same sky; a post exposure that lifts dawn and sunset.
+    /// Runs in the editor too (the battle biome at noon until a battle has weather).
+    /// </summary>
+    [ExecuteAlways]
+    public class WeatherSky : MonoBehaviour
+    {
+        public Light sun;
+        public Shader bakeShader;
+
+        [Header("Calibration (2026-12-08, against the old HDRI sky)")]
+        [Tooltip("Sky radiance → scene units: at noon-ish (48°) the light from the sky overhead is ~0.45 (the old, partly " +
+                 "cloudy HDRI gave 0.63; a clear sky lights less and the shadows are deeper)")]
+        public float skyExposure = 21f;
+        [Tooltip("Light scattered more than once: the air is also lit by this × the sky's mean (Rayleigh) light. Keeps " +
+                 "the sky away from a low sun blue-grey instead of yellow-black")]
+        public float multipleScattering = 1.5f;
+        [Tooltip("The haze glow around the sun is softly capped near this (scene units): near a low sun it would cover a " +
+                 "quarter of the sky, brighter than the disc. 0.6: after the tone mapping the glow stays well below white " +
+                 "and the disc stands out (2.5 drowned it; 0.6 still a little bright, 2026-12-08)")]
+        public float mieGlowCap = 0.42f;
+        [Tooltip("How bright the sky LOOKS (skybox, sea reflections, fog) against the light it gives (ambient, kept as " +
+                 "calibrated). At 1 a low sun's sky came out near white on screen, painful (2026-12-08). The exposure " +
+                 "boost for a dim sun lifts the scene, not the sky: the sky is dimmed by it too")]
+        [Range(0.1f, 1f)] public float skyLook = 0.5f;
+        [Tooltip("The fog against the horizon as it looks, away from the sun: darker, so the distant sea stays sea (at 1 " +
+                 "it was too light, most under a high sun, 2026-12-08). The far edge of the sea meets the sky as a darker line")]
+        [Range(0.3f, 1f)] public float fogLook = 0.7f;
+        [Tooltip("... and toward the sun (the sea's fog there: the bright horizon under the sun; darker made the dawn sea grey)")]
+        [Range(0.3f, 1.2f)] public float fogLookToSun = 1f;
+        [Tooltip("Sun light intensity at 48° in the day's air (the old HDRI sun); lower and redder through more air")]
+        public float sunIntensity = 2.6f;
+        [Tooltip("The sun's disc in the sky: its radiance (× the colour that gets through the air). Enough to be white after " +
+                 "the tone mapping; more only spreads the bloom into a blur around it")]
+        public float discBrightness = 10f;
+        [Tooltip("The disc's angular radius, degrees (the real sun: 0.27)")]
+        [Range(0.1f, 2f)] public float discRadius = 0.4f;
+
+        [Header("Exposure")]
+        [Tooltip("Post exposure of the scene's profile (GraphicsTestPost): this volume overrides it, so it carries it")]
+        public float baseExposure = 0.45f;
+        [Tooltip("A dim sun lifts the exposure: + this × log2(how many times dimmer than at 48°), stops")]
+        public float exposureResponse = 0.35f;
+        [Tooltip("... at most this many stops")]
+        public float maxExposureBoost = 0.6f;
+
+        [Header("Quality")]
+        [Tooltip("Sky cubemap face, pixels. The sky is smooth (the disc is drawn on top), 256 is plenty")]
+        public int cubeSize = 256;
+
+        const int LatW = 64, LatH = 32;
+
+        RenderTexture cube, latLong;
+        Material bakeMat;
+        CommandBuffer cmd;
+        readonly MaterialPropertyBlock[] faces = new MaterialPropertyBlock[7];
+        GameObject volumeGo;
+        VolumeProfile profile;
+        ColorAdjustments exposure;
+
+        static readonly int ScaleId = Shader.PropertyToID("_SkyScale"), FogId = Shader.PropertyToID("_WeatherFog");
+        static readonly int MultipleId = Shader.PropertyToID("_SkyMultiple"), MieOnId = Shader.PropertyToID("_SkyMieOn"),
+                            MieCapId = Shader.PropertyToID("_SkyMieCap");
+        static readonly int SunDirId = Shader.PropertyToID("_SkySunDir"), MieId = Shader.PropertyToID("_SkyMie"),
+                            ExposureId = Shader.PropertyToID("_SkyExposure"), FaceId = Shader.PropertyToID("_SkyFace"),
+                            CubeId = Shader.PropertyToID("_WeatherSkyCube"), WSunDirId = Shader.PropertyToID("_WeatherSunDir"),
+                            DiscId = Shader.PropertyToID("_WeatherSunDisc");
+
+        /// <summary>What the last bake did, for the overlay and the log.</summary>
+        public string Summary { get; private set; } = "";
+
+        void OnEnable()
+        {
+            WeatherSystem.Changed += OnChanged;
+            Refresh();
+        }
+
+        void OnDisable()
+        {
+            WeatherSystem.Changed -= OnChanged;
+            Release();
+            Shader.SetGlobalVector(FogId, Vector4.zero);   // the sea back on Unity's fog
+        }
+
+#if UNITY_EDITOR
+        void OnValidate()
+        {
+            UnityEditor.EditorApplication.delayCall += () => { if (this != null && isActiveAndEnabled) Refresh(); };
+        }
+#endif
+
+        void OnChanged(WeatherSystem w) => Bake(w.Snapshot);
+
+        /// <summary>Bakes the weather now, or the preview (the battle biome at noon) if there is none yet.</summary>
+        public void Refresh()
+        {
+            var w = WeatherSystem.Instance != null ? WeatherSystem.Instance : FindAnyObjectByType<WeatherSystem>();
+            if (w != null && w.Selection.state != null) { Bake(w.Snapshot); return; }
+            var db = w != null ? w.database : null;
+            var sel = new WeatherSelection();
+            if (db != null)
+            {
+                sel.biome = db.battleBiome != null ? db.battleBiome : (db.biomes.Length > 0 ? db.biomes[0] : null);
+                foreach (var t in db.times) if (t != null && t.side == TimeOfDay.Side.Noon) sel.time = t;
+            }
+            var snap = new WeatherSnapshot();
+            WeatherResolver.SetSun(ref snap, sel, SunPosition.BaseHour(sel.biome, sel.time));
+            Bake(snap);
+        }
+
+        // ------------------------------------------------------------------ the bake
+
+        void Bake(in WeatherSnapshot snap)
+        {
+            if (bakeShader == null) { Debug.LogWarning("[Weather] WeatherSky has no bake shader (rebuild the scene)"); return; }
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            Ensure();
+            Vector3 toSun = snap.SunDirection;
+            float mie = Mie(snap.turbidity);
+
+            // The sun light: the colour that gets through the air, dimmer the more air it crosses
+            Vector3 t = Transmittance(snap.sunElevation, mie);
+            float rel = Lum(t) / ReferenceLum;
+            if (sun != null)
+            {
+                sun.transform.rotation = Quaternion.LookRotation(-toSun);
+                float m = Mathf.Max(t.x, Mathf.Max(t.y, t.z), 1e-4f);
+                sun.color = new Color(t.x / m, t.y / m, t.z / m);
+                sun.intensity = sunIntensity * rel;
+            }
+
+            // The exposure (a dim sun lifts the scene) and how bright the sky looks under it
+            float boost = Mathf.Clamp(-exposureResponse * Mathf.Log(Mathf.Max(rel, 1e-3f), 2f), 0f, maxExposureBoost);
+            float look = skyLook * Mathf.Pow(2f, -boost);
+            for (int f = 0; f < 6; f++) faces[f].SetFloat(ScaleId, look);
+
+            // First the light scattered once by the air itself (no haze glow): its mean lights the air again
+            bakeMat.SetVector(SunDirId, toSun);
+            bakeMat.SetFloat(MieId, mie);
+            bakeMat.SetFloat(ExposureId, skyExposure);
+            bakeMat.SetFloat(MieCapId, Mathf.Max(mieGlowCap, 0.01f));
+            bakeMat.SetFloat(MieOnId, 0f);
+            bakeMat.SetVector(MultipleId, Vector4.zero);
+            cmd.Clear();
+            cmd.SetRenderTarget(latLong);
+            cmd.DrawProcedural(Matrix4x4.identity, bakeMat, 0, MeshTopology.Triangles, 3, 1, faces[6]);
+            Graphics.ExecuteCommandBuffer(cmd);
+            Vector3 airLight = Vector3.zero;
+            if (ReadSky(out var first))
+            {
+                float wsum = 0f;
+                for (int y = 0; y < LatH / 2; y++)   // the upper half: cos-weighted mean over the sky
+                {
+                    float w = Mathf.Cos((0.5f - (y + 0.5f) / LatH) * Mathf.PI);
+                    for (int x = 0; x < LatW; x++) { var c = first[y * LatW + x]; airLight += new Vector3(c.r, c.g, c.b) * w; wsum += w; }
+                }
+                airLight *= multipleScattering / (wsum * skyExposure);
+            }
+
+            // The sky: six cube faces and the small latitude-longitude map, in one go on the GPU
+            bakeMat.SetFloat(MieOnId, 1f);
+            bakeMat.SetVector(MultipleId, airLight);
+            cmd.Clear();
+            for (int f = 0; f < 6; f++)
+            {
+                cmd.SetRenderTarget(cube, 0, (CubemapFace)f);
+                cmd.DrawProcedural(Matrix4x4.identity, bakeMat, 0, MeshTopology.Triangles, 3, 1, faces[f]);
+            }
+            cmd.GenerateMips(cube);
+            cmd.SetRenderTarget(latLong);
+            cmd.DrawProcedural(Matrix4x4.identity, bakeMat, 0, MeshTopology.Triangles, 3, 1, faces[6]);
+            Graphics.ExecuteCommandBuffer(cmd);
+
+            Shader.SetGlobalTexture(CubeId, cube);
+            Shader.SetGlobalVector(FogId, new Vector4(1f, fogLook, fogLookToSun, 0f));   // the sea's fog (Ocean shader)
+            Shader.SetGlobalVector(WSunDirId, toSun);
+            Shader.SetGlobalVector(DiscId, new Vector4(t.x * discBrightness, t.y * discBrightness, t.z * discBrightness,
+                                                       Mathf.Sin(discRadius * Mathf.Deg2Rad)));
+            // The sea's reflections: the sky without the disc (the sun's glint is the water shader's own)
+            RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
+            RenderSettings.customReflectionTexture = cube;
+
+            // Ambient light and fog from the same sky
+            string ambient = ReadSky(out var px) ? ApplyAmbientAndFog(px, snap.sunAzimuth, look) : "";
+
+            exposure.postExposure.value = baseExposure + boost;
+
+            Summary = System.FormattableString.Invariant(
+                $"sun {snap.sunElevation:F0}° at {snap.sunAzimuth:F0}° ({SunPosition.Compass(snap.sunAzimuth)}), {SunPosition.Clock(snap.solarHour)} solar, haze {snap.turbidity:F1}");
+            Color lc = sun != null ? sun.color : Color.black;
+            float li = sun != null ? sun.intensity : 0f;
+            Debug.Log(System.FormattableString.Invariant(
+                $"[Weather] sky: {Summary}; light {li:F2} ({lc.r:F2}, {lc.g:F2}, {lc.b:F2}), exposure +{boost:F2}; {ambient}; baked in {clock.Elapsed.TotalMilliseconds:F1} ms"));
+        }
+
+        /// <summary>The small sky map, read back now; rows top (up) first.</summary>
+        bool ReadSky(out Color[] px)
+        {
+            px = null;
+            var req = AsyncGPUReadback.Request(latLong, 0, TextureFormat.RGBAFloat);
+            req.WaitForCompletion();
+            if (req.hasError)
+            {
+                Debug.LogWarning("[Weather] could not read the sky back: the ambient light and fog are left as they were");
+                return false;
+            }
+            NativeArray<Color> raw = req.GetData<Color>();
+            // Which way up the rows came back: the alpha carries the direction's height
+            bool topFirst = raw[0].a > raw[(LatH - 1) * LatW].a;
+            px = new Color[LatW * LatH];
+            for (int y = 0; y < LatH; y++)
+                NativeArray<Color>.Copy(raw, (topFirst ? y : LatH - 1 - y) * LatW, px, y * LatW, LatW);
+            return true;
+        }
+
+        /// <summary>
+        /// The ambient probe (each texel of the map as a light from its direction) and the fog colour: the horizon away
+        /// from the sun (the glow around a low sun would tint all the fog).
+        /// </summary>
+        string ApplyAmbientAndFog(Color[] px, float sunAzimuth, float look)
+        {
+            var sh = new SphericalHarmonicsL2();
+            Vector3 horizon = Vector3.zero, upDirect = Vector3.zero;
+            int horizonN = 0;
+            float dEl = Mathf.PI / LatH, dAz = 2f * Mathf.PI / LatW;
+            for (int y = 0; y < LatH; y++)
+            {
+                float el = (0.5f - (y + 0.5f) / LatH) * Mathf.PI;
+                for (int x = 0; x < LatW; x++)
+                {
+                    float az = (x + 0.5f) / LatW * 2f * Mathf.PI;
+                    var dir = new Vector3(Mathf.Cos(el) * Mathf.Sin(az), Mathf.Sin(el), Mathf.Cos(el) * Mathf.Cos(az));
+                    var c = px[y * LatW + x];
+                    float w = Mathf.Cos(el) * dEl * dAz / Mathf.PI;   // solid angle / π: a Lambert surface facing it
+                    sh.AddDirectionalLight(dir, new Color(c.r, c.g, c.b), w);
+                    if (dir.y > 0f) upDirect += new Vector3(c.r, c.g, c.b) * (w * dir.y);
+                    if (el > 0f && el < 6f * Mathf.Deg2Rad && Mathf.Abs(Mathf.DeltaAngle(az * Mathf.Rad2Deg, sunAzimuth)) > 60f)
+                    { horizon += new Vector3(c.r, c.g, c.b); horizonN++; }
+                }
+            }
+            // Unity's AddDirectionalLight is scaled its own way (it came out 2× the sky's light, 2026-12-08): match the
+            // probe to the light the sky really gives a surface facing up
+            var probe = new Color[1];
+            sh.Evaluate(new[] { Vector3.up }, probe);
+            float probeUp = Lum(new Vector3(probe[0].r, probe[0].g, probe[0].b));
+            if (probeUp > 1e-6f) sh *= Lum(upDirect) / probeUp;
+            RenderSettings.ambientMode = AmbientMode.Custom;
+            RenderSettings.ambientProbe = sh;
+
+            if (horizonN > 0)
+            {
+                horizon *= look * fogLook / horizonN;   // the horizon as it looks, a little darker
+                float m = Mathf.Max(horizon.x, Mathf.Max(horizon.y, horizon.z));
+                if (m > 1f) horizon /= m;
+                RenderSettings.fogColor = new Color(horizon.x, horizon.y, horizon.z).gamma;   // fog colour is in gamma space
+            }
+            sh.Evaluate(new[] { Vector3.up }, probe);
+            return System.FormattableString.Invariant(
+                $"ambient up {Lum(new Vector3(probe[0].r, probe[0].g, probe[0].b)):F2} (sky {Lum(upDirect):F2}, probe was {probeUp:F2}), fog {RenderSettings.fogColor.r:F2} {RenderSettings.fogColor.g:F2} {RenderSettings.fogColor.b:F2}");
+        }
+
+        // ------------------------------------------------------------------ the air (the same model as SkyAtmosphereBake)
+
+        const float R = 6360e3f, RA = 6420e3f, HR = 8000f, HM = 1200f, Cam = 10f, BM = 21e-6f, MieExt = 1.11f;
+        static readonly Vector3 BR = new Vector3(5.802e-6f, 13.558e-6f, 33.1e-6f), BO = new Vector3(0.650e-6f, 1.881e-6f, 0.085e-6f);
+
+        /// <summary>Mie density scale of a haze (turbidity): 2.5 → 1.</summary>
+        static float Mie(float turbidity) => Mathf.Max(turbidity - 1f, 0f) / 1.5f;
+
+        static float Lum(Vector3 c) => 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z;
+
+        static float referenceLum = -1f;
+        /// <summary>How much of the sun gets through at 48° in the day's air (where sunIntensity is set).</summary>
+        static float ReferenceLum => referenceLum > 0f ? referenceLum : referenceLum = Lum(Transmittance(48f, Mie(2.5f)));
+
+        /// <summary>The share of sunlight (per colour) that gets through the air to the sea at an elevation.</summary>
+        public static Vector3 Transmittance(float elevation, float mie)
+        {
+            float e = elevation * Mathf.Deg2Rad;
+            var d = new Vector3(Mathf.Cos(e), Mathf.Sin(e), 0f);
+            var p = new Vector3(0f, R + Cam, 0f);
+            // Exit from the top of the air: in doubles, the radii are large
+            double b = (double)p.x * d.x + (double)p.y * d.y, c = (double)p.y * p.y - (double)RA * RA;
+            float tmax = (float)(-b + System.Math.Sqrt(b * b - c));
+            float odR = 0f, odM = 0f, odO = 0f, prev = 0f;
+            const int steps = 64;
+            for (int i = 0; i < steps; i++)
+            {
+                float f = (i + 1f) / steps, t = tmax * f * f;
+                float tm = (prev + t) * 0.5f, ds = t - prev;
+                prev = t;
+                double qx = p.x + d.x * tm, qy = p.y + d.y * tm;
+                float h = (float)(System.Math.Sqrt(qx * qx + qy * qy) - R);
+                odR += Mathf.Exp(-h / HR) * ds;
+                odM += Mathf.Exp(-h / HM) * ds;
+                odO += Mathf.Max(0f, 1f - Mathf.Abs(h - 25e3f) / 15e3f) * ds;   // ozone
+            }
+            float m = BM * mie * MieExt * odM;
+            return new Vector3(Mathf.Exp(-(BR.x * odR + m + BO.x * odO)), Mathf.Exp(-(BR.y * odR + m + BO.y * odO)),
+                               Mathf.Exp(-(BR.z * odR + m + BO.z * odO)));
+        }
+
+        // ------------------------------------------------------------------ resources
+
+        void Ensure()
+        {
+            if (bakeMat == null) bakeMat = new Material(bakeShader) { hideFlags = HideFlags.HideAndDontSave };
+            if (cube == null || cube.width != cubeSize)
+            {
+                if (cube != null) { cube.Release(); DestroyImmediate(cube); }
+                cube = new RenderTexture(cubeSize, cubeSize, 0, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear)
+                {
+                    dimension = TextureDimension.Cube, useMipMap = true, autoGenerateMips = false,
+                    filterMode = FilterMode.Trilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave,
+                    name = "Weather Sky",
+                };
+                cube.Create();
+            }
+            if (latLong == null)
+            {
+                latLong = new RenderTexture(LatW, LatH, 0, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear)
+                    { filterMode = FilterMode.Point, hideFlags = HideFlags.HideAndDontSave, name = "Weather Sky Map" };
+                latLong.Create();
+            }
+            if (cmd == null) cmd = new CommandBuffer { name = "Weather Sky Bake" };
+            for (int i = 0; i < faces.Length; i++)
+            {
+                if (faces[i] == null) faces[i] = new MaterialPropertyBlock();
+                faces[i].SetInt(FaceId, i);
+                if (i == 6) faces[i].SetFloat(ScaleId, 1f);   // the light map: the sky's full light
+            }
+            if (volumeGo == null)
+            {
+                volumeGo = new GameObject("Weather Exposure") { hideFlags = HideFlags.HideAndDontSave };
+                var volume = volumeGo.AddComponent<Volume>();
+                volume.isGlobal = true;
+                volume.priority = 10f;   // above the scene's profile: this exposure wins
+                profile = ScriptableObject.CreateInstance<VolumeProfile>();
+                profile.hideFlags = HideFlags.HideAndDontSave;
+                exposure = profile.Add<ColorAdjustments>(false);
+                exposure.postExposure.overrideState = true;   // only the exposure: contrast, saturation stay the scene's
+                volume.sharedProfile = profile;
+            }
+        }
+
+        void Release()
+        {
+            void Kill(Object o) { if (o != null) DestroyImmediate(o); }
+            if (cube != null) cube.Release();
+            if (latLong != null) latLong.Release();
+            Kill(cube); Kill(latLong); Kill(bakeMat); Kill(volumeGo); Kill(exposure); Kill(profile);
+            cube = latLong = null;
+            bakeMat = null;
+            volumeGo = null;
+            profile = null;
+            exposure = null;
+            cmd?.Release();
+            cmd = null;
+        }
+    }
+}

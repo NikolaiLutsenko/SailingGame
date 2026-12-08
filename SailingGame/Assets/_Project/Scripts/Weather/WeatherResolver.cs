@@ -64,14 +64,17 @@ namespace SailingGame.Weather
             return sel;
         }
 
-        /// <summary>The numbers of a (valid) choice: a mean wind somewhere in the state's band (inside the limit), any direction.</summary>
+        /// <summary>
+        /// The numbers of a (valid) choice: a mean wind somewhere in the state's band (inside the limit), any direction;
+        /// the sun where the time of day puts it in this biome (no randomness: the seed does not move the sun).
+        /// </summary>
         public static WeatherSnapshot Resolve(WeatherSelection sel, System.Random rng, Vector2 windLimit)
         {
             var s = sel.state;
             if (s == null) return default;
             Vector2 band = Clip(s, windLimit);
             if (band.y < band.x) band = s.windSpeed;   // the limit misses the state (an explicit choice): its own band
-            return new WeatherSnapshot
+            var snap = new WeatherSnapshot
             {
                 windDirection = (float)rng.NextDouble() * 360f,
                 windSpeed = Mathf.Lerp(band.x, band.y, (float)rng.NextDouble()),
@@ -83,6 +86,17 @@ namespace SailingGame.Weather
                 puffStrength = s.puffStrength,
                 puffCoverage = s.puffCoverage,
             };
+            SetSun(ref snap, sel, SunPosition.BaseHour(sel.biome, sel.time));
+            return snap;
+        }
+
+        /// <summary>The sun at a solar hour in the choice's biome (its latitude and season); the air of its time of day.</summary>
+        public static void SetSun(ref WeatherSnapshot snap, WeatherSelection sel, float hour)
+        {
+            float lat = sel.biome != null ? sel.biome.latitude : 45f, dec = sel.biome != null ? sel.biome.solarDeclination : 15f;
+            SunPosition.FromHour(lat, dec, hour, out snap.sunElevation, out snap.sunAzimuth);
+            snap.solarHour = hour;
+            snap.turbidity = sel.time != null ? sel.time.turbidity : 2.5f;
         }
 
         static Vector2 Clip(WeatherState s, Vector2 limit) =>

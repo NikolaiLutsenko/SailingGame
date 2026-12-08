@@ -21,6 +21,9 @@ namespace SailingGame.Weather
 
         public static WeatherSystem Instance { get; private set; }
 
+        /// <summary>The weather has changed (a battle, Apply, the time of day or the sun in the overlay): sky, light.</summary>
+        public static event System.Action<WeatherSystem> Changed;
+
         public int Seed => seed;
         public WeatherSelection Selection => selection;
         public WeatherSnapshot Snapshot => snapshot;
@@ -42,12 +45,33 @@ namespace SailingGame.Weather
         }
 
         /// <summary>An explicit choice (debug overlay, pre-battle screen): fixed by the rules, its whole wind band.</summary>
-        public void Apply(WeatherSelection choice, int withSeed)
+        /// <param name="keepSun">The overlay's Apply: a sun moved by hand stays where it is if the biome and the time of
+        /// day stay (else the time of day's base place)</param>
+        public void Apply(WeatherSelection choice, int withSeed, bool keepSun = false)
         {
             if (database == null) return;
             var rng = new System.Random(withSeed);
             var sel = WeatherResolver.Validate(database, choice);
-            Set(withSeed, sel, WeatherResolver.Resolve(sel, rng, WeatherResolver.NoLimit));
+            var snap = WeatherResolver.Resolve(sel, rng, WeatherResolver.NoLimit);
+            if (keepSun && selection.state != null && sel.biome == selection.biome && sel.time == selection.time)
+                WeatherResolver.SetSun(ref snap, sel, snapshot.solarHour);
+            Set(withSeed, sel, snap);
+        }
+
+        /// <summary>Another time of day, the rest kept: the sun goes to its base place (debug overlay).</summary>
+        public void SetTime(TimeOfDay time)
+        {
+            if (selection.state == null || time == null) return;
+            selection.time = time;
+            SetSolarHour(SunPosition.BaseHour(selection.biome, time));
+        }
+
+        /// <summary>The sun at another solar hour of this biome's day, the rest kept (debug overlay).</summary>
+        public void SetSolarHour(float hour)
+        {
+            if (selection.state == null) return;
+            WeatherResolver.SetSun(ref snapshot, selection, hour);
+            Changed?.Invoke(this);
         }
 
         void Set(int s, WeatherSelection sel, WeatherSnapshot snap)
@@ -56,6 +80,7 @@ namespace SailingGame.Weather
             selection = sel;
             snapshot = snap;
             Push();
+            Changed?.Invoke(this);
         }
 
         void Push()

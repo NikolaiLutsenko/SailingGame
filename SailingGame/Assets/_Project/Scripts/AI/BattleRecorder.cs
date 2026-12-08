@@ -255,6 +255,7 @@ namespace SailingGame.AI
             Str("mode", mode.ToString()); Str("difficulty", difficulty);
             if (wind != null) { Num("windFrom", Mathf.Repeat(wind.baseDirection + 180f, 360f)); Num("windSpeed", wind.baseSpeed); }
             WeatherFields(summary);
+            SunFields();
             End();
         }
 
@@ -273,7 +274,17 @@ namespace SailingGame.AI
             Begin("weather");
             if (wind != null) { Num("windFrom", Mathf.Repeat(wind.baseDirection + 180f, 360f)); Num("windSpeed", wind.baseSpeed); }
             WeatherFields(now);
+            SunFields();
             End();
+        }
+
+        /// <summary>Where the sun stood (from 2026-12-08: the time of day places it; the overlay can move it).</summary>
+        void SunFields()
+        {
+            var weather = SailingGame.Weather.WeatherSystem.Instance;
+            if (weather == null || weather.Selection.state == null) return;
+            var s = weather.Snapshot;
+            Num("sunElevation", s.sunElevation); Num("sunAzimuth", s.sunAzimuth); Num("solarHour", s.solarHour);
         }
 
         /// <summary>The weather now (seed and the asset names) into a summary.</summary>

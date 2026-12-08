@@ -13,3 +13,7 @@ MonoBehaviour:
   m_Name: Day
   m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Weather.TimeOfDay
   displayName: Day
+  side: 1
+  elevation: 0
+  noonShare: 0
+  turbidity: 2.5

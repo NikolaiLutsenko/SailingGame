@@ -13,9 +13,12 @@ MonoBehaviour:
   m_Name: Northern
   m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Weather.WeatherBiome
   displayName: Northern
+  place: "Labrador Sea / Hudson Strait (La P\xE9rouse, 1782)"
   allowedStates:
   - {fileID: 11400000, guid: 796fab4e24e6bb6438e482f9f7fbc8cf, type: 2}
   - {fileID: 11400000, guid: fef9b5f80c73da8478dba04494c23a1d, type: 2}
   - {fileID: 11400000, guid: 4d5e30e44fcd4334c9f2f719d9b4c496, type: 2}
   - {fileID: 11400000, guid: 084191ff0e2ab1d4f82691d006db0784, type: 2}
   - {fileID: 11400000, guid: ab833f642caf08042bf1aab4e388e760, type: 2}
+  latitude: 62
+  solarDeclination: 15

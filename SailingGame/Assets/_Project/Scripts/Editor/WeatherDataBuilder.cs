@@ -27,8 +27,24 @@ namespace SailingGame.EditorTools
         };
         static readonly (string id, string name)[] Clouds =
             { ("Clear", "Clear"), ("Few", "Light clouds"), ("Broken", "Heavy clouds"), ("Overcast", "Overcast") };
-        static readonly (string id, string name)[] Times =
-            { ("Dawn", "Dawn"), ("Morning", "Morning"), ("Day", "Day"), ("Evening", "Evening"), ("Sunset", "Sunset") };
+        // The sun: dawn and sunset at a fixed low elevation; morning and evening at 40% of the noon one (the same moment of
+        // the day at every latitude); morning air clearer, evening a little hazier (task C, 2026-12-08; more haze made
+        // the low sun's glow and the whole evening too yellow)
+        static readonly (string id, string name, TimeOfDay.Side side, float elevation, float noonShare, float turbidity)[] Times =
+        {
+            ("Dawn",    "Dawn",    TimeOfDay.Side.Morning, 3f, 0f,   2.2f),
+            ("Morning", "Morning", TimeOfDay.Side.Morning, 0f, 0.4f, 2.2f),
+            ("Day",     "Day",     TimeOfDay.Side.Noon,    0f, 0f,   2.5f),
+            ("Evening", "Evening", TimeOfDay.Side.Evening, 0f, 0.4f, 2.7f),
+            ("Sunset",  "Sunset",  TimeOfDay.Side.Evening, 4f, 0f,   2.8f),
+        };
+        // Real seas of the 1780s, mid-May (the sun's declination +15°)
+        static readonly (string id, string name, string place, float latitude)[] Biomes =
+        {
+            ("Temperate", "Temperate", "Bay of Biscay / the Channel", 45f),
+            ("Northern",  "Northern",  "Labrador Sea / Hudson Strait (La Pérouse, 1782)", 62f),
+        };
+        const float MidMay = 15f;
 
         [MenuItem("SailingGame/Weather/Rebuild Weather Data")]
         public static WeatherDatabase Rebuild()
@@ -42,13 +58,31 @@ namespace SailingGame.EditorTools
                 a.windSpeed = new Vector2(s.lo, s.hi);
                 a.allowedCloudiness = s.clouds == null ? clouds : clouds.Where((c, i) => s.clouds.Contains(Clouds[i].id)).ToArray();
             })).ToArray();
-            var times = Times.Select(t => LoadOrCreate<TimeOfDay>("Times", t.id, a => a.displayName = t.name)).ToArray();
-            var temperate = LoadOrCreate<WeatherBiome>("Biomes", "Temperate", a => { a.displayName = "Temperate"; a.allowedStates = states; });
-            var northern = LoadOrCreate<WeatherBiome>("Biomes", "Northern", a =>
+            var times = Times.Select(t =>
             {
-                a.displayName = "Northern";
-                a.allowedStates = states.Where((s, i) => States[i].id != "Hurricane").ToArray();   // no hurricanes in the north
-            });
+                var a = LoadOrCreate<TimeOfDay>("Times", t.id, x => x.displayName = t.name);
+                // The sun came later (task C): fill it in assets made before, once. Unfilled = no elevation, no share and
+                // not noon (a filled one always has one of these)
+                if (a.elevation == 0f && a.noonShare == 0f && a.side != TimeOfDay.Side.Noon)
+                {
+                    a.side = t.side; a.elevation = t.elevation; a.noonShare = t.noonShare; a.turbidity = t.turbidity;
+                    EditorUtility.SetDirty(a);
+                }
+                return a;
+            }).ToArray();
+            WeatherBiome Biome(int i, WeatherState[] allowed)
+            {
+                var b = Biomes[i];
+                var a = LoadOrCreate<WeatherBiome>("Biomes", b.id, x => { x.displayName = b.name; x.allowedStates = allowed; });
+                if (string.IsNullOrEmpty(a.place))   // the place and the sun came later (task C)
+                {
+                    a.place = b.place; a.latitude = b.latitude; a.solarDeclination = MidMay;
+                    EditorUtility.SetDirty(a);
+                }
+                return a;
+            }
+            var temperate = Biome(0, states);
+            var northern = Biome(1, states.Where((s, i) => States[i].id != "Hurricane").ToArray());   // no hurricanes in the north
 
             var db = AssetDatabase.LoadAssetAtPath<WeatherDatabase>(DatabasePath);
             if (db == null)
