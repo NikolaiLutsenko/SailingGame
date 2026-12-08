@@ -115,6 +115,8 @@ namespace SailingGame.EditorTools
                 case "mast_crack":
                 case "mast_fall": Set(1f, 45f, 1800f, 3); break;
                 case "ship_sinking": Set(1f, 70f, 2500f, 2); break;
+                case "ship_collision": Set(1f, 40f, 1800f, 3, 0.3f); e.pitch = new Vector2(0.92f, 1.05f); break;
+                case "hull_scrape_loop": Set(0.8f, 15f, 400f, 3); e.pitch = new Vector2(0.95f, 1.05f); break;
                 case "fire_loop": Set(0.8f, 10f, 400f, 8); e.pitch = new Vector2(0.95f, 1.05f); break;
                 case "fire_ignite":
                 case "fire_out": Set(0.8f, 12f, 400f, 4, 0.1f); break;

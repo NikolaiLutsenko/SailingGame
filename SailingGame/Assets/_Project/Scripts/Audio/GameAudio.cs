@@ -175,6 +175,7 @@ namespace SailingGame.Audio
             ShipDamage.GunHit += OnGunHit;
             BattleManager.Began += OnBattleBegan;
             ShipCannons.BroadsideOrdered += OnBroadsideOrdered;
+            ShipCollisions.Collided += OnCollided;
         }
 
         void OnDisable()
@@ -187,6 +188,7 @@ namespace SailingGame.Audio
             ShipDamage.GunHit -= OnGunHit;
             BattleManager.Began -= OnBattleBegan;
             ShipCannons.BroadsideOrdered -= OnBroadsideOrdered;
+            ShipCollisions.Collided -= OnCollided;
         }
 
         void OnDestroy()
@@ -343,16 +345,19 @@ namespace SailingGame.Audio
         /// Keeps a looping sound going this frame for an owner (one loop per owner and id), fading toward
         /// <paramref name="volume"/>. A loop nobody asks for fades out and stops.
         /// </summary>
-        public void SetLoop(Object owner, string id, Vector3 position, float volume)
+        public void SetLoop(Object owner, string id, Vector3 position, float volume) => SetLoop(owner, id, position, volume, id);
+
+        /// <summary>The same, keyed by <paramref name="key"/> but playing <paramref name="sound"/> (one sound in two roles per owner).</summary>
+        void SetLoop(Object owner, string key0, Vector3 position, float volume, string sound)
         {
             if (bank == null) return;
-            var key = (owner != null ? owner.GetInstanceID() : 0, id);
+            var key = (owner != null ? owner.GetInstanceID() : 0, key0);
             if (!loops.TryGetValue(key, out var l))
             {
                 if (volume <= 0.001f) return;
-                var e = bank.Get(id);
+                var e = bank.Get(sound);
                 if (e == null || !e.HasClips) return;
-                l = new Loop { src = NewSource("Loop " + id), entry = e };
+                l = new Loop { src = NewSource("Loop " + sound), entry = e };
                 var s = l.src;
                 s.clip = e.Pick();
                 s.loop = true;
@@ -496,6 +501,40 @@ namespace SailingGame.Audio
 
         void OnMastLanded(ShipMasts masts, Vector3 foot) => Play("splash_debris", foot, 1f, 0.8f);
 
+        /// <summary>
+        /// Two ships struck (ShipCollisions): a deep crunch of timbers, louder and lower the harder the blow; then the
+        /// men crying out and wreckage in the water. Its own sound (ship_collision) once it has takes; until then a
+        /// cracking mast and a hull hit, pitched down.
+        /// </summary>
+        void OnCollided(ShipCollisions.Impact i)
+        {
+            float v = Mathf.Clamp(0.45f + 0.12f * i.energy, 0.45f, 1.3f);
+            float pitch = Mathf.Lerp(1f, 0.75f, Mathf.InverseLerp(1f, 20f, i.energy));
+            Vector3 p = i.point + Vector3.up * 2f;
+            if (HasClips("ship_collision")) Play("ship_collision", p, v, pitch);
+            else
+            {
+                Play("mast_crack", p, v, pitch * 0.85f);
+                Play("hit_hull", p, v, pitch * 0.7f, 0.05f);
+            }
+            if (i.energy > 2f) PlayLater(0.6f, "splash_debris", null, i.point, Mathf.Min(1f, 0.3f + 0.05f * i.energy));
+            if (i.toStruck.crew + i.toStriker.crew > 0) PlayLater(0.9f, "crew_wounded", null, p, 0.8f);
+        }
+
+        /// <summary>Hulls grinding along each other while they touch (hull_scrape_loop; until it has takes, the creak, harder).</summary>
+        void Grinding()
+        {
+            var c = ShipCollisions.Instance;
+            if (c == null) return;
+            string id = HasClips("hull_scrape_loop") ? "hull_scrape_loop" : "hull_creak_loop";
+            foreach (var t in c.Touching)
+            {
+                if (t.a == null) continue;
+                float vol = Mathf.Clamp01(0.35f + 0.25f * t.slide);
+                SetLoop(t.a, id + "#touch", t.point + Vector3.up * 2f, vol, id);
+            }
+        }
+
         void OnBattleBegan(BattleManager.BattleMode mode)
         {
             if (mode == BattleManager.BattleMode.TargetPractice) return;
@@ -515,6 +554,7 @@ namespace SailingGame.Audio
             Fires();
             Ships();
             Outcome();
+            Grinding();
             UpdateLoops();
             AudioListener.volume = master;
         }

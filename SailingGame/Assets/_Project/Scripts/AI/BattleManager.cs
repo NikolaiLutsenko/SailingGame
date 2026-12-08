@@ -176,8 +176,9 @@ namespace SailingGame.AI
 
         static Vector3 Rotate(Vector3 dir, float degrees) => Quaternion.AngleAxis(degrees, Vector3.up) * dir;
 
-        void OnEnable() => ShipDamage.HitDone += OnAnyHit;
-        void OnDisable() => ShipDamage.HitDone -= OnAnyHit;
+        void OnEnable() { ShipDamage.HitDone += OnAnyHit; ShipCollisions.Collided += OnCollided; }
+        void OnDisable() { ShipDamage.HitDone -= OnAnyHit; ShipCollisions.Collided -= OnCollided; }
+        void OnCollided(ShipCollisions.Impact i) => lastHit = Time.time;
         void OnAnyHit(ShipDamage s, CannonballSystem.ShipHit h, int crew, float hp, int guns, int masts) => lastHit = Time.time;
 
         /// <summary>

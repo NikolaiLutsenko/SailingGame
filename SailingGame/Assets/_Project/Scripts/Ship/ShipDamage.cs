@@ -481,15 +481,21 @@ namespace SailingGame.Ship
         }
 
         /// <summary>Takes HP off the hull; at 0 her frames give way and she goes down.</summary>
-        public void DamageHull(float hp, string why)
+        public void DamageHull(float hp, string why) => DamageHull(hp, why, true);
+
+        /// <summary>
+        /// The same; <paramref name="scatter"/> false: no shot wreckage spread over her sides for this loss (a collision
+        /// leaves its own mark where it struck, HitEffects.CrushMark), the next spread counts from here.
+        /// </summary>
+        public void DamageHull(float hp, string why, bool scatter)
         {
             if (hp <= 0f || HullHP <= 0f) return;
             HullHP = Mathf.Max(0f, HullHP - hp);
             UpdateBattleLook();
-            for (int guard = 0; guard < 6 && scatterEveryHealth > 0f && HullHealth < nextScatter; guard++)
+            for (int guard = 0; guard < 60 && scatterEveryHealth > 0f && HullHealth < nextScatter; guard++)
             {
                 nextScatter -= scatterEveryHealth;
-                ScatterWreckage();
+                if (scatter && guard < 6) ScatterWreckage();
             }
             // Nothing left of her but splinters: she goes (not a ship hanging on with a handful of HP)
             if (HullHP <= hullHPMax * Mathf.Clamp01(brokenUpAt)) HullHP = 0f;
@@ -687,6 +693,91 @@ namespace SailingGame.Ship
                 }
             }
             return Vector3.Distance(p1 + d1 * s, p2 + d2 * t);
+        }
+
+        /// <summary>What a collision did to one ship (for the log, the record and the AI).</summary>
+        public struct CollisionDamage
+        {
+            public float hp;          // hull HP lost
+            public int holes;         // new holes below the waterline
+            public float holeArea;    // their area, m^2
+            public int crew;          // men killed
+            public int guns;          // guns dismounted
+            public float rig;         // damage to the foremast section, % of it
+            public bool mastDown;     // the foremast went over the side
+        }
+
+        /// <summary>
+        /// A collision with another ship (ShipCollisions, MECHANICS.md M16): the stem or side stove in at
+        /// <paramref name="point"/> (world, at the waterline), <paramref name="outward"/> = level, out of this hull.
+        /// <paramref name="hp"/> and <paramref name="holeArea"/> are before this hull's toughness; the planking is
+        /// broken in pieces of <paramref name="holeEach"/> m^2 spread along the side, just below the water.
+        /// <paramref name="rig"/>: section damage (as from shot) to the mast nearest the bow — the bowsprit and the
+        /// foremast stays go when the stem strikes.
+        /// </summary>
+        public CollisionDamage TakeCollision(Vector3 point, Vector3 outward, Vector3 push, float hp, float holeArea, float holeEach,
+                                             int maxHoles, float crewKilled, float gunDamage, float gunRadius, float rig, string why)
+        {
+            var r = new CollisionDamage();
+            if (Foundering || hull == null) return r;
+            int crew0 = Crew, guns0 = DestroyedGuns();
+            float hp0 = HullHP;
+            Vector3 local = transform.InverseTransformPoint(point);
+            float side = Mathf.Sign(local.x - hull.centerX);
+            if (side == 0f) side = 1f;
+
+            // Planking stove in just below the water, in pieces along the side (one hole would be one job for the carpenters)
+            float area = holeArea / Mathf.Max(hullToughness, 0.1f);
+            int n = area > 1e-4f ? Mathf.Clamp(Mathf.CeilToInt(area / Mathf.Max(holeEach, 0.005f)), 1, Mathf.Max(maxHoles, 1)) : 0;
+            float seaLevel = OceanFFT.Instance != null ? OceanFFT.Instance.SeaLevel : 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float z = Mathf.Clamp(local.z + (n > 1 ? Mathf.Lerp(-1f, 1f, i / (float)(n - 1)) * Mathf.Min(0.6f * n, 3f) : 0f) + Random.Range(-0.3f, 0.3f),
+                                      hull.zMin + 0.5f, hull.zMax - 0.5f);
+                float y = hull.waterlineY - Random.Range(0.2f, 1.4f);
+                var at = new Vector3(hull.centerX + side * hull.HalfWidthAt(z), y, z);
+                holes.Add(new Hole { local = at, area = area / n, outsideY = seaLevel });   // apart by > mergeDistance: separate holes
+                r.holes++;
+            }
+            r.holeArea = area;
+            if (n > 0) sampleTimer = 0f;
+
+            Kill(new Vector2Int(Mathf.FloorToInt(crewKilled * 0.5f), Mathf.CeilToInt(crewKilled * 1.5f)));
+
+            // Guns by the stove-in side are thrown off their carriages
+            if (cannons != null && gunDamage > 0f)
+                for (int i = 0; i < cannons.cannons.Length; i++)
+                {
+                    var c = cannons.cannons[i];
+                    if (c.pivot == null || cannons.IsDestroyed(i)) continue;
+                    Vector3 g = c.pivot.position - point;
+                    g.y *= 0.5f;   // decks above the waterline still feel it
+                    float d = g.magnitude;
+                    if (d > gunRadius) continue;
+                    cannons.DamageGun(i, gunDamage * (1f - d / gunRadius) * Random.Range(0.8f, 1.2f));
+                    GunHit?.Invoke(this, c.pivot.position);
+                    if (cannons.IsDestroyed(i)) Kill(killedWithGun);
+                }
+
+            // The stem struck: bowsprit and foremast stays
+            if (rig > 0f && zones != null && sectionDamage.Length > 0)
+            {
+                int mast = zones.NearestMast(hull.bowSign > 0f ? hull.zMax : hull.zMin);
+                if (mast >= 0 && mast < sectionDamage.Length && sectionDamage[mast] < 100f)
+                {
+                    float before = sectionDamage[mast];
+                    sectionDamage[mast] = Mathf.Min(before + rig / Mathf.Max(rigToughness, 0.1f) * 100f / Mathf.Max(sectionHP, 1f), 100f);
+                    r.rig = sectionDamage[mast] - before;
+                    UpdateWear(mast);
+                    if (sectionDamage[mast] >= 100f && masts != null) { masts.Fall(mast, push); r.mastDown = true; }
+                }
+            }
+
+            DamageHull(hp / Mathf.Max(hullToughness, 0.1f), why, false);
+            r.hp = hp0 - HullHP;
+            r.crew = crew0 - Crew;
+            r.guns = DestroyedGuns() - guns0;
+            return r;
         }
 
         void AddHole(in CannonballSystem.ShipHit h, float scale)

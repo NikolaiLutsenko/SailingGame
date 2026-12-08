@@ -126,17 +126,48 @@ namespace SailingGame.AI
         /// <summary>A move has been scored: ship, player?, move, distance, score (+ good for whoever made it), verdict.</summary>
         public static event System.Action<ShipTeam, bool, string, float, float, string> MoveScored;
 
-        void AddMove(ShipTeam ship, string move)
+        void AddMove(ShipTeam ship, string move) => AddMove(ship, move, null, default, default);
+
+        /// <summary>
+        /// A move, scored from before a collision that already happened: what the blow took from each ship is added
+        /// back (the move is judged with the blow itself in it).
+        /// </summary>
+        void AddMove(ShipTeam ship, string move, ShipTeam other, ShipDamage.CollisionDamage mine, ShipDamage.CollisionDamage hers)
         {
             if (summary == null || ship == null || ship.Damage == null) return;
             var foe = Foe(ship);
             if (foe == null || foe.Damage == null) return;
+            bool back = other != null && foe == other;
             moves.Add(new PendingMove
             {
                 ship = ship, foe = foe, move = move, player = IsPlayer(ship), t = Time.time,
                 dist = (foe.transform.position - ship.transform.position).magnitude,
-                myMen = ship.Damage.Crew, myHp = ship.Damage.HullHP, herMen = foe.Damage.Crew, herHp = foe.Damage.HullHP,
+                myMen = ship.Damage.Crew + (back ? mine.crew : 0), myHp = ship.Damage.HullHP + (back ? mine.hp : 0f),
+                herMen = foe.Damage.Crew + (back ? hers.crew : 0), herHp = foe.Damage.HullHP + (back ? hers.hp : 0f),
             });
+        }
+
+        /// <summary>
+        /// Ships ran into each other: a line in the record; the player's ram is a move of his (judged from before the
+        /// blow). The AI's ram is its move already, from when it decided.
+        /// </summary>
+        void OnCollided(ShipCollisions.Impact i)
+        {
+            if (file != null)
+            {
+                Begin("collision");
+                Str("kind", i.kind.ToString());
+                Str("striker", i.striker != null ? i.striker.name : "?");
+                Str("struck", i.struck != null ? i.struck.name : "?");
+                Num("speed", i.speed); Num("energy", i.energy);
+                Num("struckHp", i.toStruck.hp); Int("struckHoles", i.toStruck.holes); Num("struckHoleArea", i.toStruck.holeArea);
+                Int("struckCrew", i.toStruck.crew); Int("struckGuns", i.toStruck.guns);
+                Num("strikerHp", i.toStriker.hp); Int("strikerCrew", i.toStriker.crew); Num("strikerRig", i.toStriker.rig);
+                Bool("strikerMastDown", i.toStriker.mastDown);
+                End();
+            }
+            if (i.kind == ShipCollisions.Kind.Ram && i.striker != null && IsPlayer(i.striker))
+                AddMove(i.striker, "ram", i.struck, i.toStriker, i.toStruck);
         }
 
         /// <summary>Moves whose 20 s are up (or every one with at least 5 s, when the battle ends): scored, logged, kept.</summary>
@@ -194,6 +225,7 @@ namespace SailingGame.AI
             ShipDamage.HitDone += OnHitDone;
             CannonballSystem.VolleyLanded += OnVolleyLanded;
             CannonballSystem.TouchedWater += OnTouchedWater;
+            ShipCollisions.Collided += OnCollided;
         }
 
         void OnDisable()
@@ -203,6 +235,7 @@ namespace SailingGame.AI
             ShipDamage.HitDone -= OnHitDone;
             CannonballSystem.VolleyLanded -= OnVolleyLanded;
             CannonballSystem.TouchedWater -= OnTouchedWater;
+            ShipCollisions.Collided -= OnCollided;
             Close("quit");
         }
 

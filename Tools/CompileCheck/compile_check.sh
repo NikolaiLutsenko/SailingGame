@@ -12,6 +12,7 @@ for f in "$P"/Library/ScriptAssemblies/*.dll; do
   case "$(basename "$f")" in Assembly-CSharp*) ;; *) echo "-r:\"$f\"" >> "$RSP";; esac
 done
 find "$P/Assets" -name "*.dll" -path "*Plugins*" | while read f; do echo "-r:\"$f\"" >> "$RSP"; done
+rm -f "$OUT/Assembly-CSharp.dll" "$OUT/Assembly-CSharp-Editor.dll"   # a failed build must not pass on the last good one
 RT="$OUT/rt.rsp"; ED="$OUT/ed.rsp"; : > "$RT"; : > "$ED"
 find "$P/Assets" -name "*.cs" | while read f; do
   case "$f" in */Editor/*) echo "\"$f\"" >> "$ED";; *) echo "\"$f\"" >> "$RT";; esac

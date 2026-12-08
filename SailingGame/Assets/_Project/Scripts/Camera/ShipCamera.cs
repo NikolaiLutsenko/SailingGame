@@ -69,11 +69,13 @@ namespace SailingGame.CameraControl
             if (GetComponent<RigSeeThrough>() == null) gameObject.AddComponent<RigSeeThrough>();
             Bind();
             CannonballSystem.HitShip += OnHit;
+            SailingGame.Ship.ShipCollisions.Collided += OnCollided;
         }
 
         void OnDisable()
         {
             CannonballSystem.HitShip -= OnHit;
+            SailingGame.Ship.ShipCollisions.Collided -= OnCollided;
             if (cannons != null) cannons.Fired -= OnFired;
             cannons = null;
             boundShip = null;
@@ -105,6 +107,15 @@ namespace SailingGame.CameraControl
         void OnHit(CannonballSystem.ShipHit h)
         {
             if (h.ship != null && target != null && h.ship.gameObject == target.gameObject && !h.exit) shake.OnShipHit();
+        }
+
+        /// <summary>Your ship ran into another or was run into: a jolt as hard as the blow.</summary>
+        void OnCollided(SailingGame.Ship.ShipCollisions.Impact i)
+        {
+            if (target == null) return;
+            var go = target.gameObject;
+            if ((i.striker != null && i.striker.gameObject == go) || (i.struck != null && i.struck.gameObject == go))
+                shake.OnCollision(i.energy);
         }
 
         void LateUpdate()

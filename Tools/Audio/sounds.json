@@ -508,6 +508,21 @@
       "count": 6,
       "mono": false,
       "prompt": "Short soft wooden click, subtle UI button feedback, dry."
+    },
+    {
+      "id": "ship_collision",
+      "group": "Destruction",
+      "seconds": 4,
+      "count": 8,
+      "prompt": "Two huge wooden sailing warships colliding, massive heavy crunch of oak timbers smashing and splintering, deep groaning impact boom, planks cracking and breaking, creaking aftermath, outdoor at sea."
+    },
+    {
+      "id": "hull_scrape_loop",
+      "group": "Ship",
+      "seconds": 12,
+      "count": 4,
+      "loop": true,
+      "prompt": "Two wooden ship hulls grinding and scraping against each other at sea, heavy rough timber rubbing, low groaning creaks and squeals of wood under strain, water sloshing between them, constant, no music."
     }
   ]
 }
