@@ -120,8 +120,8 @@ namespace SailingGame.Ship
         public float mastHitDamage = 25f;
         public float yardHitDamage = 10f;
         public float sailHitDamage = 2.8f;   // 2026-12-07: -30% (chain and grape are multiples of it)
-        [Tooltip("HP of each mast's section (spar, yards, sails) against the hits above (2026-12-07: x1.5 = 150)")]
-        public float sectionHP = 150f;
+        [Tooltip("HP of each mast's section (spar, yards, sails) against the hits above (2026-12-07: x1.5 = 150; 2026-12-08: +33% = 200, MECHANICS.md M2.1)")]
+        public float sectionHP = 200f;
         [Tooltip("Ship speed with every section at 0 HP (share of full speed); between, speed follows the sections' average")]
         [Range(0f, 1f)] public float speedWithNoRig = 0f;
 

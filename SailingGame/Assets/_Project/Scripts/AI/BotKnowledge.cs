@@ -23,7 +23,7 @@ namespace SailingGame.AI
     public static class BotKnowledge
     {
         /// <summary>Raise by one whenever damage, ammo, accuracy or other balance numbers change (MECHANICS.md).</summary>
-        public const int MechanicsVersion = 8;   // 5: ships colliding do damage, the AI rams; 6: collision damage by weight, rams ÷1.6, the AI reads the wind; 7: weak-wind waves fully developed, lower and shorter (M8.1); 8: waves slow and push the ship (M8.2) (2026-12-08)
+        public const int MechanicsVersion = 9;   // 9: masts +33% (sectionHP 200), the AI weighs the fire it takes running in to ram (2026-12-08); 5: ships colliding do damage, the AI rams; 6: collision damage by weight, rams ÷1.6, the AI reads the wind; 7: weak-wind waves fully developed, lower and shorter (M8.1); 8: waves slow and push the ship (M8.2) (2026-12-08)
 
         public const float Bin = 50f;
         public const int Bins = 14;
