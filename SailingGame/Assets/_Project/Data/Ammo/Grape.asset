@@ -19,7 +19,12 @@ MonoBehaviour:
   mass: 0.68
   dragScale: 1
   maxElevation: 8.5
-  dispersion: {x: 0.3, y: 0.08}
+  spreadHeight: 5
+  spreadRange: 205
+  effectiveShare: 0.6
+  spreadAtEffective: 0.78
+  spreadCloseExponent: 2.77
+  spreadMin: 0.3
   pellets: 9
   pelletSpread: 2.5
   reloadMultiplier: 0.7
@@ -31,15 +36,15 @@ MonoBehaviour:
   sailHoleStretch: 1
   splinterScale: 0.12
   hullDamage: 0
-  hullHPScale: 0.048
-  crewKillScale: 0.8
+  hullHPScale: 0.0446
+  crewKillScale: 0.744
   crewKillFalloff: {x: 107, y: 93, z: 0.91}
-  mastDamage: 0.05
-  yardDamage: 0.1
-  sailDamage: 0.3
+  mastDamage: 0.0465
+  yardDamage: 0.093
+  sailDamage: 0.279
   rigDamageSailsSet: 1.2
   rigDamageSailsFurled: 0.4
-  gunDamage: 0.15
+  gunDamage: 0.14
   crewKillsHull: {x: 0, y: 1}
   crewKillsDeck: {x: 0, y: 1}
   visualScale: 3

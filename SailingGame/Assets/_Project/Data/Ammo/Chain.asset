@@ -19,7 +19,12 @@ MonoBehaviour:
   mass: 5.4
   dragScale: 3
   maxElevation: 14
-  dispersion: {x: 0.6, y: 0.25}
+  spreadHeight: 7.5
+  spreadRange: 300
+  effectiveShare: 0.6
+  spreadAtEffective: 0.78
+  spreadCloseExponent: 2.77
+  spreadMin: 0.3
   pellets: 1
   pelletSpread: 0
   reloadMultiplier: 1.5

@@ -499,6 +499,7 @@ namespace SailingGame.AI
             Str("side", side.ToString()); Str("ammo", ammo != null ? ammo.kind.ToString() : "?"); Int("guns", guns); Int("volley", volley);
             Num("loadedFor", cannons.LoadedFor(side));
             Num("elevation", cannons.LaidElevation(side));
+            Num("lay", cannons.FiringSpread(side));   // spread x its fully converged one (M5.6)
             if (lastFired.TryGetValue(ship, out float prev)) Num("sinceOurLast", Time.time - prev);
             lastFired[ship] = Time.time;
             ShipFields(ship);
@@ -512,7 +513,7 @@ namespace SailingGame.AI
                 {
                     player = IsPlayer(ship), difficulty = summary.difficulty, ammo = ammo != null ? (int)ammo.kind : 0, gunsFired = guns,
                     reload = cannons.reloadTime * (ammo != null ? ammo.reloadMultiplier : 1f) * Mathf.Max(cannons.ReloadScale, 0.1f),
-                    speed = ship.Helm != null ? ship.Helm.Speed : 0f, loadedFor = cannons.LoadedFor(side),
+                    speed = ship.Helm != null ? ship.Helm.Speed : 0f, loadedFor = cannons.LoadedFor(side), lay = cannons.FiringSpread(side),
                 };
                 if (foe != null)
                 {

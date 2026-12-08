@@ -112,6 +112,11 @@ namespace SailingGame.AI
             (0.4f + 1.2f * this[Axis.CrewTarget]) * (Has(Habit.SparesMen) ? 0.6f : 1f));
         /// <summary>× ShipAI.maxFireTurn: how far he will swing to bring a loaded side to bear: 0.5..1.5 (25..75° at 50).</summary>
         public float FireTurnScale => 0.5f + 1.0f * this[Axis.Manoeuvre];
+        /// <summary>
+        /// Degrees a second his limit for a turn onto a firing heading grows once a side has waited loaded 5 s with her in
+        /// reach: 1 (calm, holds fire) .. 3 (aggressive, fires at once). MECHANICS.md M6.3, M6.9.5
+        /// </summary>
+        public float FireTurnGrowth => 2f * (0.5f + 0.5f * this[Axis.Aggression] + 0.5f * Inv(Axis.FireDiscipline));
         /// <summary>× the fire he reckons he takes bow on, running in to ram: 0.3 (reckless, cool) .. 1.1 (careful, jumpy).</summary>
         public float RamDread => 0.3f + 0.8f * (0.6f * Inv(Axis.Risk) + 0.4f * Inv(Axis.Nerve));
         /// <summary>A ram under way is given up when its worth falls under this: 0.1 (stubborn) .. 0.3.</summary>
@@ -122,6 +127,13 @@ namespace SailingGame.AI
         public float StrikeCrew => Has(Habit.StrikesEarly) ? 0.2f : 0f;
         /// <summary>How far the battles on the project may move a leaning: ±0.05..±0.15.</summary>
         public float LearnShift => 0.05f + 0.10f * this[Axis.Learning];
+
+        /// <summary>
+        /// How far from converged (ShipCannons.Bloom, 0 = fully) he lets his guns be when he fires (MECHANICS.md M5.6, M6.9.5):
+        /// iron nerve 0.05 (waits ~5 s of the 7), none 0.4 (~2.6 s); under fire a jumpy one fires sooner still, up to 0.8.
+        /// </summary>
+        public float ConvergeWant(bool underFire) =>
+            Mathf.Clamp01(0.05f + 0.35f * Inv(Axis.Nerve) + (underFire ? 0.4f * Inv(Axis.Nerve) : 0f));
 
         /// <summary>× his aiming mistake: losses (the larger share of hull or men) shake a captain with little nerve; a mast of his own going over, for 10 s more.</summary>
         public float NerveScale(float losses, bool mastJustFell)
@@ -252,7 +264,7 @@ namespace SailingGame.AI
             if (this[Axis.Manoeuvre] >= 0.7f) s.Add("постійно маневрує, шукає твою корму й ніс");
             if (this[Axis.Seamanship] >= 0.7f) s.Add("добре читає вітер, не втрачає хід");
             if (this[Axis.Cunning] >= 0.7f) s.Add("хитрий: обирає позиції, що окупались");
-            if (this[Axis.Nerve] >= 0.7f) s.Add("залізні нерви: під вогнем цілиться так само");
+            if (this[Axis.Nerve] >= 0.7f) s.Add("залізні нерви: під вогнем цілиться так само й чекає зведення гармат");
             if (this[Axis.Risk] <= 0.3f) s.Add("береже корабель: рано ремонтується й рано відходить");
             if (this[Axis.Predation] >= 0.7f) s.Add("одразу помічає твою слабкість і добиває");
             if (this[Axis.Learning] >= 0.7f) s.Add("вчиться на минулих боях");
@@ -274,7 +286,7 @@ namespace SailingGame.AI
             if (this[Axis.RigTarget] >= 0.7f) w.Add("ріже такелаж, а твій корпус цілий — вигравай обмін ядрами");
             if (this[Axis.Range] >= 0.7f) w.Add("здалеку влучає мало — зближуйся, і він почне відходити");
             if (this[Axis.Range] <= 0.3f) w.Add("поки він зближується, у тебе кілька вільних залпів");
-            if (this[Axis.Nerve] <= 0.3f) w.Add("під вогнем панікує: після кількох влучань мажe");
+            if (this[Axis.Nerve] <= 0.3f) w.Add("під вогнем панікує: стріляє, не дочекавшись зведення, а після кількох влучань мажe");
             if (this[Axis.Seamanship] <= 0.3f) w.Add("погано читає вітер: заманюй у поворот через вітер");
             if (this[Axis.FireDiscipline] <= 0.3f) w.Add("стріляє навмання й рано — витримай перший залп і відповідай впритул");
             if (this[Axis.Unpredictability] <= 0.2f) w.Add("діє за шаблоном — за кілька хвилин його видно наскрізь");

@@ -197,6 +197,165 @@ namespace SailingGame.Combat
             return true;
         }
 
+        // ------------------------------------------------------------------ convergence (MECHANICS.md M5.6)
+        // Each side's guns are laid by their crews: after the aim moves, the ship turns or rolls, or the side fires, the
+        // broadside spreads wide (up to unconvergedSpread x) and closes in to the shot's own spread over convergeTime.
+        // "Bloom" 0 = converged, 1 = not at all; it closes as (1 - t / convergeTime)^2 (quick at first, then slower).
+
+        [Header("Convergence (MECHANICS.md M5.6)")]
+        [Tooltip("Seconds for a side to converge from not at all to fully, with a full gun crew")]
+        public float convergeTime = 7f;
+        [Tooltip("Spread of a side not converged at all, x its fully converged spread")]
+        public float unconvergedSpread = 4f;
+        [Tooltip("The side spreads wider gradually while the aim swings (as the ship sees it: her own turn counts), the faster " +
+                 "the swing the faster it grows: bloom a second = bloomGrowth x ((rate - bloomRateAllowed) / (bloomReferenceRate - " +
+                 "bloomRateAllowed))^bloomRateExponent, at most maxBloomGrowth. Rate in degrees a second")]
+        public float bloomGrowth = 0.2f;
+        public float bloomReferenceRate = 6f;
+        [Tooltip("Swing the crews follow without losing the lay, degrees a second (a slowly crossing target, the own ship drifting)")]
+        public float bloomRateAllowed = 1.5f;
+        public float bloomRateExponent = 1.5f;
+        [Tooltip("The side never spreads faster than this a second (even a flick of the aim takes a while to throw it wide)")]
+        public float maxBloomGrowth = 0.7f;
+        [Tooltip("The aimed distance changing by a share a second counts as a swing of this many degrees a second")]
+        public float rangeRateDegrees = 40f;
+        [Tooltip("The ship's roll rate counts as a swing times this (the crews follow the roll)")]
+        public float rollRateWeight = 0.5f;
+        [Tooltip("The swing rate is smoothed over this long (the camera riding the waves makes a point on the water far off tremble), s")]
+        public float layJitterSmoothing = 0.3f;
+        [Tooltip("With no gunners missing x1; every share of a side's guns unmanned adds this x to the time")]
+        public float shortCrewSlowdown = 1f;
+
+        readonly float[] bloom = { 1f, 1f };
+        readonly float[] firingSpread = { 1f, 1f };
+        readonly Vector3[] lastLay = new Vector3[2];   // per side: bearing from the bow, elevation (degrees), distance (m) of its aim
+        readonly bool[] hasLay = new bool[2];
+        readonly float[] swingRate = new float[2];   // per side: smoothed swing of its aim, degrees a second
+        float lastShipYaw = float.NaN;
+        readonly float[] reach = new float[3];
+        float reachTime = float.NegativeInfinity;
+
+        /// <summary>How far a side is from converged: 0 = fully, 1 = not at all.</summary>
+        public float Bloom(Broadside side) => side == Broadside.Other ? 1f : bloom[(int)side];
+        /// <summary>How converged a side is, 0..1 (1 = fully).</summary>
+        public float Convergence(Broadside side) => 1f - Bloom(side);
+        /// <summary>A side's spread now, x its fully converged spread (1..unconvergedSpread).</summary>
+        public float SpreadScale(Broadside side) => SpreadScaleAt(Bloom(side));
+        public float SpreadScaleAt(float b) => 1f + (Mathf.Max(unconvergedSpread, 1f) - 1f) * Mathf.Clamp01(b);
+        /// <summary>The spread scale the broadside now going off (or the last one) was ordered with.</summary>
+        public float FiringSpread(Broadside side) => side == Broadside.Other ? 1f : firingSpread[(int)side];
+        /// <summary>Seconds for a side to converge from one bloom to another, now (its gun crew as it is), nothing disturbing it.</summary>
+        public float SecondsToConverge(Broadside side, float from, float to) =>
+            Mathf.Max(0f, ConvergeSeconds(side) * (Mathf.Sqrt(Mathf.Clamp01(from)) - Mathf.Sqrt(Mathf.Clamp01(to))));
+        /// <summary>How fast a side spreads at this swing of its aim (degrees a second): bloom a second.</summary>
+        public float BloomGrowth(float rate)
+        {
+            float x = (rate - bloomRateAllowed) / Mathf.Max(bloomReferenceRate - bloomRateAllowed, 0.1f);
+            return x <= 0f ? 0f : Mathf.Min(bloomGrowth * Mathf.Pow(x, bloomRateExponent), maxBloomGrowth);
+        }
+
+        /// <summary>A side's bloom after this many seconds with nothing disturbing it.</summary>
+        public float BloomIn(Broadside side, float seconds)
+        {
+            float r = Mathf.Sqrt(Bloom(side)) - Mathf.Max(seconds, 0f) / ConvergeSeconds(side);
+            return r > 0f ? r * r : 0f;
+        }
+
+        /// <summary>
+        /// A side's bloom after the ship turns this many degrees at this rate (degrees a second), from its bloom now: it
+        /// spreads by the swing and converges meanwhile (MECHANICS.md M5.6). For the AI's plans.
+        /// </summary>
+        public float BloomAfterTurn(Broadside side, float degrees, float rate)
+        {
+            float b = Bloom(side), T = ConvergeSeconds(side);
+            rate = Mathf.Max(rate, 0.1f);
+            float time = Mathf.Abs(degrees) / rate, g = BloomGrowth(rate);
+            int n = Mathf.Clamp(Mathf.CeilToInt(time / 0.25f), 1, 80);
+            float dt = time / n;
+            for (int i = 0; i < n; i++)
+            {
+                b = Mathf.Clamp01(b + g * dt);
+                float r = Mathf.Sqrt(b) - dt / T;
+                b = r > 0f ? r * r : 0f;
+            }
+            return b;
+        }
+
+        float ConvergeSeconds(Broadside side)
+        {
+            float share = count[(int)side] > 0 ? (float)MannedCount(side) / count[(int)side] : 1f;
+            return Mathf.Max(convergeTime, 0.1f) * (1f + shortCrewSlowdown * (1f - Mathf.Clamp01(share)));
+        }
+
+        /// <summary>
+        /// This ship's reach with a shot, m: its highest gun at the shot's top elevation (as the range fans show it).
+        /// </summary>
+        public float Reach(AmmoType ammo)
+        {
+            if (ammo == null) return 400f;
+            int k = Mathf.Clamp((int)ammo.kind, 0, reach.Length - 1);
+            if (Time.time - reachTime > 5f || reach[k] <= 0f)
+            {
+                reachTime = Time.time;
+                Cannon top = null;
+                foreach (var c in cannons)
+                    if (c.pivot != null && (top == null || c.pivot.position.y > top.pivot.position.y)) top = c;
+                for (int i = 0; i < reach.Length; i++)
+                {
+                    var a = Ammo(i);
+                    reach[i] = top != null && a != null ? Mathf.Max(RangeAt(top, a, ElevationLimits(a).y, 0f, 0f), 50f) : 400f;
+                }
+            }
+            return reach[k];
+        }
+
+        void UpdateConvergence(float dt)
+        {
+            if (dt <= 0f) return;
+            float yaw = transform.eulerAngles.y;
+            float turned = float.IsNaN(lastShipYaw) ? 0f : Mathf.Abs(Mathf.DeltaAngle(lastShipYaw, yaw));
+            lastShipYaw = yaw;
+            float roll = body != null ? Mathf.Abs(Vector3.Dot(body.angularVelocity, transform.forward)) * Mathf.Rad2Deg : 0f;
+            float k = 1f - Mathf.Exp(-dt / Mathf.Max(layJitterSmoothing, 1e-3f));
+            for (int s = 0; s < 2; s++)
+            {
+                // How fast the aim swings as the ship sees it (bearing from the bow and height, degrees a second; the
+                // distance changing counts too), smoothed: a trembling point on the water is no swing
+                float raw = turned / dt;   // no aim: the guns swing with the ship
+                if (TryGetAimPoint((Broadside)s, out Vector3 p))
+                {
+                    Vector3 to = p - transform.position;
+                    float flat = new Vector2(to.x, to.z).magnitude;
+                    var lay = new Vector3(Mathf.DeltaAngle(yaw, Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg),
+                                          Mathf.Atan2(to.y, Mathf.Max(flat, 1f)) * Mathf.Rad2Deg, flat);
+                    if (hasLay[s])
+                    {
+                        var was = lastLay[s];
+                        raw = (Mathf.Abs(Mathf.DeltaAngle(was.x, lay.x)) + Mathf.Abs(lay.y - was.y) +
+                               Mathf.Abs(lay.z - was.z) / Mathf.Max(was.z, 20f) * rangeRateDegrees) / dt;
+                    }
+                    else raw = 0f;
+                    lastLay[s] = lay;
+                    hasLay[s] = true;
+                }
+                swingRate[s] = Mathf.Lerp(swingRate[s], raw, k);
+                // Spreads gradually, the faster the swing the faster; converges all the while: d(b)/dt = -2 sqrt(b) / T
+                float b = Mathf.Clamp01(bloom[s] + BloomGrowth(swingRate[s] + roll * rollRateWeight) * dt);
+                float r = Mathf.Sqrt(b) - dt / ConvergeSeconds((Broadside)s);
+                bloom[s] = r > 0f ? r * r : 0f;
+            }
+        }
+
+        /// <summary>How fast a side's aim swings now, degrees a second (smoothed).</summary>
+        public float SwingRate(Broadside side) => side == Broadside.Other ? 0f : swingRate[(int)side];
+
+        static Vector2 Gauss2(float clamp)
+        {
+            float u = Mathf.Max(Random.value, 1e-6f), v = Random.value;
+            float m = Mathf.Min(Mathf.Sqrt(-2f * Mathf.Log(u)), clamp);
+            return new Vector2(Mathf.Cos(2f * Mathf.PI * v), Mathf.Sin(2f * Mathf.PI * v)) * m;
+        }
+
         // ------------------------------------------------------------------ ammo
 
         int selectedAmmo;
@@ -705,6 +864,9 @@ namespace SailingGame.Combat
             firingAim[(int)side] = sideAim[(int)side];
             firingAimTarget[(int)side] = sideAimTarget[(int)side];
             firingPending[(int)side] = 0;
+            // The spread is the one it was ordered at; the guns, run out again, have to be laid afresh (M5.6)
+            firingSpread[(int)side] = SpreadScale(side);
+            bloom[(int)side] = 1f;
             // Bow to stern (the array is in that order), each gun a little after the previous one
             float now = Time.time;
             int loaded = LoadedAmmoIndex(side);   // what is in the guns now; the reload takes the selected kind
@@ -766,6 +928,7 @@ namespace SailingGame.Combat
 
         void Update()
         {
+            UpdateConvergence(Time.deltaTime);
             UpdatePorts();
             UpdateManning();
             if (heelWatchUntil > 0f && body != null)
@@ -809,12 +972,19 @@ namespace SailingGame.Combat
             // plus the ship's own velocity at the muzzle
             Vector3 muzzle = c.MuzzlePosition;
             var ammo = Ammo(shotAmmo[i]);
-            Vector2 spread = Random.insideUnitCircle;
             Vector3 shipVel = body != null ? body.GetPointVelocity(muzzle) : Vector3.zero;
             float elev = GetElevation(c.side), yaw = 0f;
-            if (TryGetFiringAim(c.side, out Vector3 aim)) LayFor(c, ammo, aim, out elev, out yaw);
+            bool aimed = TryGetFiringAim(c.side, out Vector3 aim);
+            if (aimed) LayFor(c, ammo, aim, out elev, out yaw);
             if (c.side != Broadside.Other && firingPending[(int)c.side] > 0) firingPending[(int)c.side]--;
-            float pitch = spread.y * ammo.dispersion.y, turn = yaw + spread.x * ammo.dispersion.x;
+            // The spread (M5.6): the shot's own at this distance x how converged the side was when ordered; a normal
+            // scatter (most balls near the aim, a few far out), cut at 2.5 standard deviations
+            float dist = aimed
+                ? new Vector2(aim.x - muzzle.x, aim.z - muzzle.z).magnitude
+                : RangeAt(c, ammo, elev, 0f, yaw);
+            float sigma = ammo.SpreadSigmaDeg(dist) * FiringSpread(c.side);
+            Vector2 spread = Gauss2(2.5f) * sigma;
+            float pitch = spread.y, turn = yaw + spread.x;
             // Grapeshot: the bag bursts at the muzzle, the pellets spread in a cone
             for (int p = 0; p < ammo.pellets; p++)
             {

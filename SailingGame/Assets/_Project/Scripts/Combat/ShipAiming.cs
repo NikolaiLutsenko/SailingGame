@@ -55,6 +55,16 @@ namespace SailingGame.Combat
         public float deckFillClear = 100f;
         public Color[] fanColors = { new Color(1f, 0.85f, 0.45f, 1f), new Color(0.6f, 0.85f, 1f, 1f), new Color(1f, 0.55f, 0.45f, 1f) };
 
+        [Header("Convergence (MECHANICS.md M5.6)")]
+        [Tooltip("The circle where ~86% of the balls land now: drawn round the aim, shrinking as the side converges")]
+        public float convergencePixels = 2.4f;
+        [Range(0f, 1f)] public float convergenceAlpha = 0.85f;
+        [Tooltip("The faint circle the side can still converge to")]
+        public float convergedPixels = 1.2f;
+        [Range(0f, 1f)] public float convergedAlpha = 0.35f;
+        [Tooltip("Not yet converged the circle is this colour; converged, the side's colour")]
+        public Color unconvergedColor = new Color(1f, 1f, 1f, 1f);
+
         [Header("Hits")]
         [Tooltip("A ring on the water where each of this ship's balls hits, for this many seconds")]
         public float hitMarkTime = 2.5f;
@@ -114,6 +124,10 @@ namespace SailingGame.Combat
         float aimStop = float.PositiveInfinity;   // aiming at a ship: the flight ends at her side, this far along the line of fire
         readonly RaycastHit[] rayHits = new RaycastHit[16];
         float range, flightTime, maxRange;
+        // The spread from the last solution (M5.6): the circle's radius fully converged (degrees, without the grape cone),
+        // the grape cone (degrees), and how far short / long one degree of it falls on the water (m)
+        float circleDeg, coneDeg, farPerDeg, nearPerDeg;
+        float convergence;   // the aimed side's, 0..1
         bool outOfRange;
         Cannon aimReference;   // the middle gun of the aimed side
         float aimElevation, aimYaw;
@@ -393,6 +407,7 @@ namespace SailingGame.Combat
         void Solve(Cannon reference, AmmoType ammo, bool onShip, float sea)
         {
             Vector3 muzzle = reference.MuzzlePosition;
+            zoneFlatSolve = !onShip;
             int refIndex = System.Array.IndexOf(cannons.cannons, reference);
             cannons.LayFor(reference, ammo, aimPoint, out aimElevation, out aimYaw, elevationHint[refIndex]);
             elevationHint[refIndex] = aimElevation;
@@ -408,18 +423,19 @@ namespace SailingGame.Combat
             // On a ship's side: up / down and sideways on a plane across the line of fire
             cannons.Predict(reference, ammo, aimElevation, 0f, aimYaw, out Vector3 hit, out flightTime, null, 0.08f, aimStop);
             range = Vector3.Dot(hit - muzzle, cannons.FireLine(reference, aimYaw));
-            Vector2 disp = ammo.dispersion + Vector2.one * ammo.pelletSpread;   // grapeshot: the pellets' cone too
-            float far, near;
-            if (onShip)
-            {
-                far = near = Mathf.Max(0.5f, range * Mathf.Tan(disp.y * Mathf.Deg2Rad));
-            }
+            // The circle fully converged (2 standard deviations, M5.6); grapeshot: the pellets' cone too. How far short and
+            // long it reaches on the water is worked out for it once and scaled as the side converges
+            circleDeg = 2f * ammo.SpreadSigmaDeg(Mathf.Max(range, 1f));
+            coneDeg = ammo.pelletSpread;
+            float probe = Mathf.Max(circleDeg + coneDeg, 0.01f);
+            if (onShip) farPerDeg = nearPerDeg = 0f;
             else
             {
-                far = Mathf.Max(1f, cannons.RangeAt(reference, ammo, aimElevation, -disp.y, aimYaw) - range);
-                near = Mathf.Max(1f, range - cannons.RangeAt(reference, ammo, aimElevation, disp.y, aimYaw));
+                farPerDeg = Mathf.Max(0f, cannons.RangeAt(reference, ammo, aimElevation, -probe, aimYaw) - range) / probe;
+                nearPerDeg = Mathf.Max(0f, range - cannons.RangeAt(reference, ammo, aimElevation, probe, aimYaw)) / probe;
             }
-            float lateral = Mathf.Max(1f, range * Mathf.Tan(disp.x * Mathf.Deg2Rad));
+            Vector3 ext = CircleExtent(cannons.SpreadScale(solvedSide));
+            float far = ext.y, near = ext.z, lateral = ext.x;
 
             // Where each gun's ball falls (or meets the ship), laid the way it will be when it fires; the zone is one
             // rounded rectangle around all of them plus the spread: flat at sea level drawn over the waves, or upright
@@ -428,8 +444,8 @@ namespace SailingGame.Combat
             Vector3 u = onShip ? Vector3.up : cannons.FireLine(reference, aimYaw);       // depth along the shot / up the side
             Vector3 o = onShip ? hit - cannons.FireLine(reference, aimYaw) * 0.3f : new Vector3(hit.x, sea, hit.z);
             float vMin = float.MaxValue, vMax = float.MinValue, uMin = float.MaxValue, uMax = float.MinValue;
-            // Each ball's mark: as wide as its spread across (grapeshot: where the pellets go)
-            float spread = range * Mathf.Tan((ammo.dispersion.x + ammo.pelletSpread) * Mathf.Deg2Rad);
+            // Each ball's mark: as wide as its spread across (grapeshot: where the pellets go); scaled every frame as it converges
+            float spread = lateral;
             gunMarks.Clear();
             gunPathCount = 0;
             GroupDecks();
@@ -473,6 +489,19 @@ namespace SailingGame.Combat
             cannons.Predict(aimReference, ammo, aimElevation, 0f, aimYaw, out _, out _, path, 0.02f, aimStop);
         }
 
+        /// <summary>
+        /// The circle where ~86% of the balls land at a spread scale (1 = fully converged), m: x = across, y = long, z = short
+        /// (on a ship's side: y, z = up, down).
+        /// </summary>
+        Vector3 CircleExtent(float scale)
+        {
+            float deg = circleDeg * scale + coneDeg;
+            float across = Mathf.Max(0.3f, range * Mathf.Tan(deg * Mathf.Deg2Rad));
+            if (!zoneFlatSolve) return new Vector3(across, across, across);
+            return new Vector3(across, Mathf.Max(0.5f, farPerDeg * deg), Mathf.Max(0.5f, nearPerDeg * deg));
+        }
+        bool zoneFlatSolve;
+
         /// <summary>The zone on the water (or on the target's side), from the last solution; rebuilt every frame (it faces the camera).</summary>
         Vector3 At(float a, float b)
         {
@@ -487,12 +516,14 @@ namespace SailingGame.Combat
             const int Steps = 20;
             Vector3 camPos = cam.transform.position;
             float vMin = float.MaxValue, vMax = float.MinValue, uMin = float.MaxValue, uMax = float.MinValue;
+            Vector3 now = CircleExtent(cannons.SpreadScale(AimedSide));
+            convergence = cannons.Convergence(AimedSide);
             foreach (var g in gunMarks)
             {
-                // A band (stadium) from the deck's first fall to its last, as wide as the spread
+                // A band (stadium) from the deck's first fall to its last, as wide as the spread now
                 Vector2 mid2 = 0.5f * (g.a + g.b);
                 Vector3 c = At(mid2.x, mid2.y);
-                float r = Mathf.Max(g.r, markMinPixels * pixelSize * Vector3.Distance(camPos, c));
+                float r = Mathf.Max(now.x, markMinPixels * pixelSize * Vector3.Distance(camPos, c));
                 Vector2 axis = g.b - g.a;
                 Vector2 dir = axis.sqrMagnitude > 1e-6f ? axis.normalized : Vector2.right;
                 Vector2 nrm = new Vector2(-dir.y, dir.x);
@@ -519,9 +550,29 @@ namespace SailingGame.Combat
                 uMin = Mathf.Min(uMin, Mathf.Min(g.a.y, g.b.y) - r); uMax = Mathf.Max(uMax, Mathf.Max(g.a.y, g.b.y) + r);
             }
             if (gunMarks.Count == 0) return;
+            // The convergence circle round the aim (M5.6): now, and the faint one it can still close to
+            Vector3 best = CircleExtent(1f);
+            AddCircle(best, WithAlpha(baseColor, convergedAlpha * fade), convergedPixels);
+            Color ringColor = Color.Lerp(unconvergedColor, baseColor, convergence * convergence);
+            AddCircle(now, WithAlpha(ringColor, convergenceAlpha * fade), convergencePixels);
+            vMin = Mathf.Min(vMin, -now.x); vMax = Mathf.Max(vMax, now.x);
+            uMin = Mathf.Min(uMin, -now.z); uMax = Mathf.Max(uMax, now.y);
             labelLeft = At(vMin, uMax);
             labelRight = At(vMax, uMax);
             labelNear = At(0.5f * (vMin + vMax), uMin);
+        }
+
+        /// <summary>An ellipse round the aim (zone coordinates 0, 0): x across, y long / up, z short / down.</summary>
+        void AddCircle(Vector3 e, Color color, float pixels)
+        {
+            const int N = 48;
+            line.Clear();
+            for (int j = 0; j < N; j++)
+            {
+                float a = j / (float)N * Mathf.PI * 2f, sn = Mathf.Sin(a);
+                line.Add(At(Mathf.Cos(a) * e.x, sn * (sn >= 0f ? e.y : e.z)));
+            }
+            AddRibbon(line, true, pixels, color);
         }
 
         /// <summary>
@@ -769,11 +820,17 @@ namespace SailingGame.Combat
                 Shadowed(new Rect(ax, top - 26f, 200f, 24f), $"{range:F0} m", TextAnchor.LowerLeft, main);
                 Shadowed(new Rect(bx - 200f, top - 26f, 200f, 24f), $"{flightTime:F1} s", TextAnchor.LowerRight, main);
             }
-            // Reloading: under the zone
+            // Under the zone: how converged the side is (M5.6), then the reload
             float reload = cannons.ReloadRemaining(AimedSide);
-            if (reload > 0f && n.z > 0f)
-                Shadowed(new Rect(n.x - 150f, Screen.height - n.y + 4f, 300f, 24f), $"reloading {reload:F0} s", TextAnchor.UpperCenter,
-                         new Color(0.85f, 0.88f, 0.92f, 0.95f));
+            if (n.z > 0f)
+            {
+                float y = Screen.height - n.y + 4f;
+                Color conv = convergence >= 0.97f ? readyColor : Color.Lerp(unconvergedColor, readyColor, convergence * 0.5f);
+                Shadowed(new Rect(n.x - 150f, y, 300f, 24f), $"aim {convergence * 100f:F0}%", TextAnchor.UpperCenter, conv);
+                if (reload > 0f)
+                    Shadowed(new Rect(n.x - 150f, y + 20f, 300f, 24f), $"reloading {reload:F0} s", TextAnchor.UpperCenter,
+                             new Color(0.85f, 0.88f, 0.92f, 0.95f));
+            }
         }
 
         void Shadowed(Rect r, string text, TextAnchor anchor, Color color)

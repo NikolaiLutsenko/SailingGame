@@ -27,8 +27,22 @@ namespace SailingGame.Combat
         public float dragScale = 1f;
         [Tooltip("The guns are not raised higher than this for this shot, degrees (its useful range)")]
         public float maxElevation = 15f;
-        [Tooltip("Random spread of each gun, degrees: x = left / right, y = up / down")]
-        public Vector2 dispersion = new Vector2(0.3f, 0.08f);
+        [Header("Spread (MECHANICS.md M5.6): a circle round the aim, fully converged")]
+        [Tooltip("The silhouette the spread is measured against, m: an average frigate's side, waterline to rail (round, grape); " +
+                 "chain, a tumbling shot at the rig, x1.5")]
+        public float spreadHeight = 5f;
+        [Tooltip("The shot's range the spread is reckoned from, m (fixed, the same from any ship)")]
+        public float spreadRange = 400f;
+        [Tooltip("Effective range, a share of spreadRange")]
+        [Range(0.2f, 1f)] public float effectiveShare = 0.6f;
+        [Tooltip("At the effective range the circle (where ~86% of the balls land) is this share of spreadHeight: every ball on her, " +
+                 "but no picking a spot. From there out to the reach it grows with the distance (the same angle): 1.3x at the reach")]
+        public float spreadAtEffective = 0.78f;
+        [Tooltip("Closer than the effective range the circle shrinks faster: x (distance / effective)^this. " +
+                 "2.77: at 60% of the effective range a quarter of it (a gun port, a mast can be picked)")]
+        public float spreadCloseExponent = 2.77f;
+        [Tooltip("Never tighter than this circle, m (point blank)")]
+        public float spreadMin = 0.3f;
         [Tooltip("Balls per shot (grapeshot: a bag of 9)")]
         [Min(1)] public int pellets = 1;
         [Tooltip("Cone the pellets spread in, degrees (half-angle)")]
@@ -90,6 +104,22 @@ namespace SailingGame.Combat
         [Tooltip("Splash size times a round shot's")]
         public float splashScale = 1f;
 
+        /// <summary>
+        /// Diameter of the circle (m) round the aim where ~86% of this shot's balls land at <paramref name="dist"/>, fully
+        /// converged. MECHANICS.md M5.6
+        /// </summary>
+        public float SpreadCircle(float dist)
+        {
+            float e = Mathf.Max(effectiveShare, 0.05f);
+            float f = Mathf.Max(dist, 0f) / Mathf.Max(spreadRange, 1f) / e;   // 1 = the effective range
+            float d = spreadHeight * spreadAtEffective * (f < 1f ? Mathf.Pow(f, spreadCloseExponent) : f);
+            return Mathf.Max(d, spreadMin);
+        }
+
+        /// <summary>Spread of one ball, degrees (standard deviation each way, fully converged): the circle is 2 of them round the aim.</summary>
+        public float SpreadSigmaDeg(float dist) =>
+            Mathf.Atan(SpreadCircle(dist) * 0.25f / Mathf.Max(dist, 1f)) * Mathf.Rad2Deg;
+
         /// <summary>Air drag: a = k v², k = 0.5 ρ Cd A / m.</summary>
         public float DragK => 0.5f * 1.225f * 0.47f * (Mathf.PI * diameter * diameter * 0.25f) / Mathf.Max(mass, 0.01f) * dragScale;
 
@@ -116,7 +146,8 @@ namespace SailingGame.Combat
                     muzzleSpeed = 125f;
                     dragScale = 3f;
                     maxElevation = 14f;   // high enough to reach the rig at close range
-                    dispersion = new Vector2(0.6f, 0.25f);
+                    spreadHeight = 7.5f;   // aimed at the rig, a tumbling shot: a wider circle (M5.6)
+                    spreadRange = 300f;
                     reloadMultiplier = 1.5f;
                     hullPenetrationSpeed = 400f;
                     yardPenetrationSpeed = 30f;
@@ -141,6 +172,7 @@ namespace SailingGame.Combat
                     mass = 0.68f;
                     maxElevation = 8.5f;  // reach ~205 m level to level (was 12: ~275; user 2026-12-08: 60–70 m shorter)
                     pellets = 9;
+                    spreadRange = 205f;
                     pelletSpread = 2.5f;
                     reloadMultiplier = 0.7f;
                     hullPenetrationSpeed = 400f;
@@ -149,12 +181,12 @@ namespace SailingGame.Combat
                     holeScale = 0f;
                     splinterScale = 0.12f;
                     sailHoleRadius = 0.14f;
-                    hullHPScale = 0.048f;   // 2026-12-07: +20%
-                    crewKillScale = 0.8f;   // 2026-12-07: -20%
+                    hullHPScale = 0.0446f;   // 2026-12-07: +20%; 2026-12-08: -7%
+                    crewKillScale = 0.744f;  // 2026-12-07: -20%; 2026-12-08: -7%
                     crewKillFalloff = new Vector3(107f, 93f, 0.91f);   // 2026-12-08: -9% from ~120 m (107 m/s) to ~250 m (93 m/s)   // x2 the area of a musket-ball hole: grape is the anti-canvas shot
-                    hullDamage = 0f; mastDamage = 0.05f; yardDamage = 0.1f; sailDamage = 0.3f;   // 2026-12-07: /2 (9 pellets: ~3x a round shot, ~1/3.7 of chain)
+                    hullDamage = 0f; mastDamage = 0.0465f; yardDamage = 0.093f; sailDamage = 0.279f;   // 2026-12-08: -7%; 2026-12-07: /2 (9 pellets: ~3x a round shot, ~1/3.7 of chain)
                     rigDamageSailsSet = 1.2f; rigDamageSailsFurled = 0.4f;
-                    gunDamage = 0.15f;
+                    gunDamage = 0.14f;   // 2026-12-08: -7%
                     crewKillsHull = new Vector2Int(0, 1);
                     crewKillsDeck = new Vector2Int(0, 1);
                     visualScale = 3f;
