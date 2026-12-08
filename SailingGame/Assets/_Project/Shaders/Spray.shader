@@ -9,6 +9,7 @@ Shader "SailingGame/Spray"
         _Breakup ("Noise Breakup", Range(0, 1)) = 0.6
         _EdgeSharpness ("Edge Sharpness (0 soft mist, 1 crisp droplet)", Range(0, 1)) = 0
         _ForwardScatter ("Glow Toward The Sun", Range(0, 4)) = 1.5
+        _GlowCap ("Glow Toward The Sun: soft cap (x sun)", Range(0.5, 10)) = 3
         _NearFade ("Fade Near The Camera (m)", Range(0, 6)) = 2.5
     }
 
@@ -29,10 +30,12 @@ Shader "SailingGame/Spray"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile_fog
+            #pragma multi_compile_vertex _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+            #include "WeatherFog.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
                 half4 _Color;
@@ -41,6 +44,7 @@ Shader "SailingGame/Spray"
                 half _EdgeSharpness;
                 half _ForwardScatter;
                 half _NearFade;
+                half _GlowCap;
             CBUFFER_END
 
             struct Attributes
@@ -57,6 +61,7 @@ Shader "SailingGame/Spray"
                 float3 uvSeed     : TEXCOORD0;
                 float3 positionWS : TEXCOORD1;
                 float fogCoord    : TEXCOORD2;
+                half shadow       : TEXCOORD3;   // the sun's shadow, once per corner: a coarse edge, cheap
             };
 
             Varyings vert(Attributes v)
@@ -67,6 +72,12 @@ Shader "SailingGame/Spray"
                 o.color = v.color;
                 o.uvSeed = float3(v.uv.xy, v.uv.z);
                 o.fogCoord = ComputeFogFactor(o.positionCS.z);
+                half rt = MainLightRealtimeShadow(TransformWorldToShadowCoord(o.positionWS));
+            #if defined(MAIN_LIGHT_CALCULATE_SHADOWS)
+                o.shadow = lerp(rt, 1.0, GetMainLightShadowFade(o.positionWS));
+            #else
+                o.shadow = rt;
+            #endif
                 return o;
             }
 
@@ -106,16 +117,22 @@ Shader "SailingGame/Spray"
                 // Gone near the camera: one flying past the lens would fill half the screen
                 alpha *= saturate((particleEye - _NearFade * 0.4) / max(_NearFade * 0.6, 1e-3));
 
+                // The sun only where it reaches: spray in the shadow of the hull and the sails gets the sky's light alone
+                // (without the shadow it glowed under the ship, orange at dusk). The shadow comes from the vertices
                 Light mainLight = GetMainLight();
                 half3 ambient = SampleSH(float3(0, 1, 0));
-                // Water droplets scatter light strongly forward: they glow when backlit by the sun
+                // Water droplets scatter light strongly forward: they glow when backlit by the sun. Softly capped near
+                // _GlowCap x the sun (the phase peak gave ~12x: a lamp at dusk)
                 float3 V = GetWorldSpaceNormalizeViewDir(i.positionWS);
                 float cosTheta = dot(-V, mainLight.direction);
                 const float g = 0.7;
                 float phase = (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * cosTheta, 1e-3), 1.5) * 0.25;
-                half3 lit = _Color.rgb * (ambient * 0.9 + mainLight.color * (0.5 + _ForwardScatter * phase));
+                float glow = _ForwardScatter * phase;
+                glow /= 1.0 + glow / max(_GlowCap, 0.1);
+                half3 sun = mainLight.color * i.shadow;
+                half3 lit = _Color.rgb * (ambient * 0.9 + sun * (0.5 + glow));
                 half3 color = lit * i.color.rgb;
-                color = MixFog(color, i.fogCoord);
+                color = MixFogColor(color, WeatherFogColor(V), i.fogCoord);
                 return half4(color, saturate(alpha * i.color.a * _Color.a));
             }
             ENDHLSL
