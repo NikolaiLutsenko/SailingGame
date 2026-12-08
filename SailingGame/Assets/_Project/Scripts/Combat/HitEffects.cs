@@ -439,12 +439,16 @@ namespace SailingGame.Combat
             renderer.sharedMaterial = splinterMaterial;
             renderer.shadowCastingMode = ShadowCastingMode.On;
             renderer.receiveShadows = true;
+            // GPU-instanced mesh particles: the per-instance buffer must match the shader's DefaultParticleInstanceData
+            // (transform, color, animFrame). Without AnimFrame the stride is 52 bytes vs the shader's 56: every instance
+            // reads a shifted transform and shards turn into hundred-metre streaks far from the hit
             renderer.SetActiveVertexStreams(new List<ParticleSystemVertexStream>
             {
                 ParticleSystemVertexStream.Position,
                 ParticleSystemVertexStream.Normal,
                 ParticleSystemVertexStream.Color,
                 ParticleSystemVertexStream.UV,
+                ParticleSystemVertexStream.AnimFrame,
             });
             ps.Play();
             return ps;
