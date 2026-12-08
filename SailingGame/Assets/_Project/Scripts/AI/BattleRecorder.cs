@@ -47,6 +47,7 @@ namespace SailingGame.AI
         class Tally
         {
             public int hits, crew, guns, masts, hull, below, rig, sail, deck, aimed; public float hp;
+            public readonly HashSet<int> aimedBalls = new HashSet<int>();   // aimed = balls that hit, each once (a raking ball hits many parts)
             public int boot, upper, bow, waist, stern, rudder, raked, exits;
             public int[] gunDeck = new int[4];
             public readonly Dictionary<string, int> where = new Dictionary<string, int>();
@@ -446,7 +447,7 @@ namespace SailingGame.AI
             if (!tallies.TryGetValue(h.volley, out var map)) tallies[h.volley] = map = new Dictionary<ShipDamage, Tally>();
             if (!map.TryGetValue(ship, out var tl)) map[ship] = tl = new Tally();
             tl.hits++; tl.crew += crew; tl.hp += hp; tl.guns += guns; tl.masts += masts;
-            if (!h.exit && h.part != HitPart.Deck) tl.aimed++;
+            if (!h.exit && h.part != HitPart.Deck && (h.ball == 0 || tl.aimedBalls.Add(h.ball))) tl.aimed++;
             var loc = HitLocation.Of(h, ship);
             int decks = HitLocation.GunDecks(ship.GetComponent<ShipCannons>()).Length, mastCount = HitLocation.MastCount(ship);
             string key = loc.Key(decks, mastCount);
@@ -554,6 +555,7 @@ namespace SailingGame.AI
                 if (map != null) foreach (var kv in map) aimed += kv.Value.aimed;
                 row.hits = hits; row.aimedHits = aimed; row.deck = deck; row.crew = crew; row.hp = hp; row.guns = guns; row.masts = masts;
                 if (!row.player && ShipAI.ExpectedByVolley.TryGetValue(volley, out float exp)) { row.expected = exp; Num("expected", exp); }
+                if (!row.player) { float sp = ShipAI.SpreadFor(volley); if (sp > 0f) { row.spread = sp; Num("spread", sp); } }
                 ShipAI.ExpectedByVolley.Remove(volley);
                 summary.volleys.Add(row);
                 lastRow = row;

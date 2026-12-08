@@ -299,13 +299,20 @@ namespace SailingGame.EditorTools
             var r0 = all.Where(r => !lod1.Contains(r) && !lod2.Contains(r)).ToArray();
             var r1 = all.Where(r => !lod2.Contains(r) && !replaced.Contains(r)).ToArray();
             var r2 = all.Where(r => !lod1.Contains(r) && !replaced.Contains(r) && !Small(r) && !IsUnderGuns(r)).ToArray();
-            foreach (var r in lod1.Concat(lod2)) r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+            // Small things on deck (DeckProps, DeckDressing) cast no shadow once simplified: at that size it is a speck
+            foreach (var r in lod1.Concat(lod2))
+                r.shadowCastingMode = r.name.StartsWith("DeckProps") || r.name.StartsWith("DeckDressing")
+                    ? UnityEngine.Rendering.ShadowCastingMode.Off : UnityEngine.Rendering.ShadowCastingMode.On;
             var group = ship.GetComponent<LODGroup>();
             if (group == null) group = ship.AddComponent<LODGroup>();
-            group.SetLODs(new[] { new LOD(0.3f, r0), new LOD(0.1f, r1), new LOD(0.008f, r2) });
+            // Screen heights (lodBias 1, the camera's 40 deg): a 70 m first rate is at LOD0 to ~130 m (the start view,
+            // 70 m, is LOD0), LOD1 to ~500 m, LOD2 to ~12 km. MECHANICS.md -> M15
+            group.SetLODs(new[] { new LOD(LodFull, r0), new LOD(LodMid, r1), new LOD(LodFar, r2) });
             group.RecalculateBounds();
             return count;
         }
+
+        internal const float LodFull = 0.75f, LodMid = 0.2f, LodFar = 0.006f;
 
         static bool IsUnderGuns(Renderer r) => r.transform.parent != null && r.transform.parent.parent != null &&
                                                r.transform.parent.parent.name == "Cannons";

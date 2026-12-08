@@ -913,7 +913,70 @@ namespace SailingGame.AI
         /// side from below the waterline to the rail; chain — the rig; grape — side and deck) against the spread in
         /// elevation and our error in range turned into height by how steeply the shot comes down.
         /// </summary>
-        float HitChance(int k, AmmoType a, float dist, float sinA) => RawHitChance(k, a, dist, sinA) * Calibration(k, dist);
+        float HitChance(int k, AmmoType a, float dist, float sinA) =>
+            SpreadScale(k, dist, out float spread) ? RawHitChance(k, a, dist, sinA, spread)
+                                                    : RawHitChance(k, a, dist, sinA) * Calibration(k, dist);
+
+        // ------------------------------------------------------------------ how wide it really shoots (size-aware)
+        // A broadside that lands tells how much wider than the model the balls really went: the spread scale s at which
+        // the model, against THAT target (her length, beam, height, the angle she lay at), expects as many hits as it got.
+        // Learnt per shot and 50 m as a mean of log s. Unlike a share of hits, it carries over between ships: the same
+        // wild aim misses a low frigate often and a towering three-decker seldom (2026-12-08: against the Trinidad it
+        // expected 17 hits of 49 and got 49, its share of hits learnt on smaller ships). MECHANICS.md -> M6.
+        // Where nothing is known yet the old share of hits (Calibration) stands in.
+
+        const float SpreadPrior = 1.5f;   // broadsides' worth of "s = 1" each bin starts with
+        readonly float[] spreadLog = new float[3 * CalBins], spreadW = new float[3 * CalBins];
+
+        float SpreadLog(int j) => spreadLog[j] / (spreadW[j] + SpreadPrior);
+
+        /// <summary>The learnt spread scale at this distance (between the bins); false where no broadside of it landed yet.</summary>
+        bool SpreadScale(int k, float dist, out float scale)
+        {
+            scale = 1f;
+            float x = Mathf.Clamp(dist / CalBin - 0.5f, 0f, CalBins - 1);
+            int i = Mathf.Min((int)x, CalBins - 2);
+            float u = x - i;
+            int ja = Mathf.Clamp(k, 0, 2) * CalBins + i, jb = ja + 1;
+            bool ka = spreadW[ja] > 0f, kb = spreadW[jb] > 0f;
+            if (!ka && !kb) return false;
+            float lg = ka && kb ? Mathf.Lerp(SpreadLog(ja), SpreadLog(jb), u) : ka ? SpreadLog(ja) : SpreadLog(jb);
+            scale = Mathf.Clamp(Mathf.Exp(lg), 0.5f, 6f);
+            return true;
+        }
+
+        /// <summary>Spread scale each landed broadside of the AI showed (for the battle record), by broadside id.</summary>
+        public static readonly Dictionary<int, float> SpreadByVolley = new Dictionary<int, float>();
+        static readonly Dictionary<int, ShipAI> volleyOwner = new Dictionary<int, ShipAI>();
+
+        /// <summary>
+        /// The spread scale broadside <paramref name="volley"/> showed (0: not one of the AI's, or nothing to tell): worked
+        /// out once, by whoever asks first when it lands (the AI itself, the battle record).
+        /// </summary>
+        public static float SpreadFor(int volley)
+        {
+            if (SpreadByVolley.TryGetValue(volley, out float s)) return s;
+            if (!volleyOwner.TryGetValue(volley, out var ai) || ai == null || !ai.pendingVolleys.TryGetValue(volley, out var v)) return 0f;
+            s = ai.SolveSpread(v);
+            if (SpreadByVolley.Count > 500) SpreadByVolley.Clear();
+            SpreadByVolley[volley] = s;
+            return s;
+        }
+
+        /// <summary>The s at which the model, against the target of the broadside, expects the hits it got (0 = can't tell).</summary>
+        float SolveSpread(PendingVolley v)
+        {
+            if (v.balls <= 0 || v.ammo == null || v.target == null || v.target != target) return 0f;
+            float want = Mathf.Clamp(v.got, 0.5f, v.balls - 0.5f);
+            float lo = Mathf.Log(0.3f), hi = Mathf.Log(8f);
+            for (int it = 0; it < 20; it++)
+            {
+                float mid = 0.5f * (lo + hi);
+                float expect = v.balls * RawHitChance(v.kind, v.ammo, v.dist, v.sinA, Mathf.Exp(mid));
+                if (expect > want) lo = mid; else hi = mid;   // more expected than got: it shoots wider than that
+            }
+            return Mathf.Exp(0.5f * (lo + hi));
+        }
 
         // ------------------------------------------------------------------ what it really hits
         // Per 50 m of distance: balls expected to hit (by the model) and balls that did, over its own broadsides (this
@@ -937,6 +1000,8 @@ namespace SailingGame.AI
             seededFor = lvl;
             System.Array.Clear(calExpected, 0, calExpected.Length);
             System.Array.Clear(calGot, 0, calGot.Length);
+            System.Array.Clear(spreadLog, 0, spreadLog.Length);
+            System.Array.Clear(spreadW, 0, spreadW.Length);
             var kd = BotKnowledge.Current;
             if (kd == null || kd.accExpected == null || kd.accExpected.Length < 3 * 3 * CalBins) return;
             int level = BotKnowledge.LevelIndex(difficulty != null ? difficulty.name : "Normal");
@@ -947,6 +1012,11 @@ namespace SailingGame.AI
                     int j = (level * 3 + k) * BotKnowledge.Bins + i;
                     calExpected[k * CalBins + i] += kd.accExpected[j];
                     calGot[k * CalBins + i] += kd.accGot[j];
+                    if (kd.accSpreadW != null && j < kd.accSpreadW.Length && kd.accSpreadLog != null && j < kd.accSpreadLog.Length)
+                    {
+                        spreadLog[k * CalBins + i] += kd.accSpreadLog[j];
+                        spreadW[k * CalBins + i] += kd.accSpreadW[j];
+                    }
                     exp += kd.accExpected[j]; got += kd.accGot[j];
                 }
             if (log) Debug.Log($"[AI] {name}: knowledge — {kd.battles} battles, {kd.volleys} broadsides; its own " +
@@ -954,9 +1024,9 @@ namespace SailingGame.AI
             Think($"знання — {kd.battles} боїв, {kd.volleys} залпів; свої ({difficulty?.name}): очікував {exp:F0} влучань, було {got:F0}; " +
                   $"улюблена дистанція гравців: {PlayersRangeUa()}");
         }
-        class PendingVolley { public float dist, expected; public int got, kind; }
+        class PendingVolley { public float dist, expected, sinA; public int got, kind, balls; public AmmoType ammo; public ShipTeam target; public readonly HashSet<int> hitBalls = new HashSet<int>(); }
         readonly Dictionary<int, PendingVolley> pendingVolleys = new Dictionary<int, PendingVolley>();
-        float firingDist, firingExpected;
+        float firingDist, firingExpected, firingSinA;
         bool firingNow;
 
         /// <summary>Hits it really gets at this distance over the hits the model expects (0.15..1.2), between the bins.</summary>
@@ -980,7 +1050,13 @@ namespace SailingGame.AI
         void OnVolleyFired(ShipCannons who, Broadside side, int volley, int guns, AmmoType a)
         {
             if (who != cannons || !firingNow || volley == 0) return;
-            pendingVolleys[volley] = new PendingVolley { dist = firingDist, expected = firingExpected, kind = (int)a.kind };
+            pendingVolleys[volley] = new PendingVolley
+            {
+                dist = firingDist, expected = firingExpected, kind = (int)a.kind, sinA = firingSinA, ammo = a, target = target,
+                balls = guns * Mathf.Max(a.pellets, 1),
+            };
+            if (volleyOwner.Count > 500) volleyOwner.Clear();
+            volleyOwner[volley] = this;
             if (ExpectedByVolley.Count > 500) ExpectedByVolley.Clear();
             ExpectedByVolley[volley] = firingExpected;
         }
@@ -988,13 +1064,16 @@ namespace SailingGame.AI
         void OnHitForCalibration(ShipDamage ship, CannonballSystem.ShipHit h, int crew, float hp, int guns, int masts)
         {
             if (h.volley == 0 || h.exit || h.part == HitPart.Deck || !pendingVolleys.TryGetValue(h.volley, out var v)) return;
-            if (target != null && ship == target.Damage) v.got++;
+            // Each ball once: one raking along her deck hits many parts (2026-12-08: 87 "hits" from 43 guns)
+            if (target != null && ship == target.Damage && (h.ball == 0 || v.hitBalls.Add(h.ball))) v.got++;
         }
 
         void OnVolleyLandedForCalibration(int volley)
         {
             if (!pendingVolleys.TryGetValue(volley, out var v)) return;
+            float spread = SpreadFor(volley);
             pendingVolleys.Remove(volley);
+            volleyOwner.Remove(volley);
             int i = Mathf.Clamp(Mathf.FloorToInt(v.dist / CalBin), 0, CalBins - 1);
             float before = CalRatio(v.kind, i);
             calExpected[v.kind * CalBins + i] += v.expected;
@@ -1003,6 +1082,17 @@ namespace SailingGame.AI
                                $"{i * CalBin:F0}-{(i + 1) * CalBin:F0} m: real/expected {before:F2} → {CalRatio(v.kind, i):F2}");
             Think($"влучність на {v.dist:F0} м ({Ua((AmmoKind)v.kind)}) — очікував {v.expected:F0} влучань, було {v.got}; " +
                   $"на {i * CalBin:F0}–{(i + 1) * CalBin:F0} м реальна/очікувана {before:F2} → {CalRatio(v.kind, i):F2}");
+            if (spread > 0f)
+            {
+                int j = v.kind * CalBins + i;
+                float was = Mathf.Exp(SpreadLog(j));
+                spreadLog[j] += Mathf.Log(spread);
+                spreadW[j] += 1f;
+                if (log) Debug.Log($"[AI] {name}: spread at {v.dist:F0} m — this broadside x{spread:F2} of the model; " +
+                                   $"{i * CalBin:F0}-{(i + 1) * CalBin:F0} m: x{was:F2} → x{Mathf.Exp(SpreadLog(j)):F2}");
+                Think($"розкид на {v.dist:F0} м — цей залп у {spread:F2} раза ширший за модель; " +
+                      $"на {i * CalBin:F0}–{(i + 1) * CalBin:F0} м було ×{was:F2}, стало ×{Mathf.Exp(SpreadLog(j)):F2}");
+            }
             // The ranges it fights at follow what it really hits
             if (target != null) RateRanges();
         }
@@ -1020,7 +1110,7 @@ namespace SailingGame.AI
         float LeadSigma(float dist, float tof) =>
             (target != null ? Flat(target.Velocity).magnitude : 0f) * tof * difficulty.leadError * RangeScale(dist);
 
-        float RawHitChance(int k, AmmoType a, float dist, float sinA)
+        float RawHitChance(int k, AmmoType a, float dist, float sinA, float spread = 1f)
         {
             var h = target != null ? target.Hull : null;
             if (h == null || !Lookup(k, dist, out float tofAt, out _, out float descent)) return 0f;
@@ -1031,7 +1121,7 @@ namespace SailingGame.AI
             float sx = Mathf.Sqrt(Mathf.Pow(0.5f * a.dispersion.x + 0.5f * a.pelletSpread, 2f) + aimDeg * aimDeg);
             // The lead mistake moves the aim along her course: across our line of fire when she is broadside on
             float lead = LeadSigma(dist, tofAt);
-            float sigmaX = Mathf.Max(Mathf.Sqrt(Mathf.Pow(dist * Mathf.Tan(sx * Mathf.Deg2Rad), 2f) + Mathf.Pow(lead * sinA, 2f)), 0.05f);
+            float sigmaX = Mathf.Max(Mathf.Sqrt(Mathf.Pow(dist * Mathf.Tan(sx * Mathf.Deg2Rad), 2f) + Mathf.Pow(lead * sinA, 2f)), 0.05f) * spread;
             float pX = Erf(width * 0.5f / (sigmaX * 1.41421f));
 
             float aimY = AimLocal((AmmoKind)k).y, yMin, yMax;
@@ -1045,7 +1135,7 @@ namespace SailingGame.AI
             float rangeErr = Mathf.Sqrt(Mathf.Pow(dist * Mathf.Tan(difficulty.aimError * Mathf.Deg2Rad) * 4f * RangeScale(dist), 2f) +
                                         Mathf.Pow(lead * Mathf.Sqrt(Mathf.Max(0f, 1f - sinA * sinA)), 2f));
             float sigmaAim = rangeErr * Mathf.Tan(descent * Mathf.Deg2Rad);
-            float sigmaY = Mathf.Max(Mathf.Sqrt(sigmaDisp * sigmaDisp + sigmaAim * sigmaAim), 0.05f);
+            float sigmaY = Mathf.Max(Mathf.Sqrt(sigmaDisp * sigmaDisp + sigmaAim * sigmaAim), 0.05f) * spread;
             float pY = Phi((yMax - aimY) / sigmaY) - Phi((yMin - aimY) / sigmaY);
             return Mathf.Clamp01(pX * pY);
         }
@@ -1625,6 +1715,7 @@ namespace SailingGame.AI
                 // What the model expects of this broadside (balls into her, not counting the deck), for the accuracy check
                 firingDist = dist;
                 firingExpected = guns * Mathf.Max(a.pellets, 1) * chance;
+                firingSinA = sinA;
                 firingNow = true;
                 bool fired = helm.Fire(side);
                 firingNow = false;

@@ -32,7 +32,7 @@ namespace SailingGame.EditorTools
         static string Html(System.Collections.Generic.List<BattleStats.Section> sections)
         {
             var sb = new StringBuilder();
-            sb.Append("<!DOCTYPE html><html><head><meta charset='utf-8'><title>Battle report</title><style>")
+            sb.Append("<!DOCTYPE html><html><head><meta charset='utf-8'><title>Звіт про бої</title><style>")
               .Append("body{font:14px/1.45 system-ui,Segoe UI,sans-serif;background:#12151a;color:#dde3ea;margin:24px auto;max-width:1200px;padding:0 16px}")
               .Append("h1{font-size:24px}h2{font-size:18px;margin-top:34px;border-bottom:1px solid #333b45;padding-bottom:4px}h3{font-size:14px;margin:16px 0 2px}")
               .Append("table{border-collapse:collapse;margin:4px 0 10px;font-variant-numeric:tabular-nums}")
@@ -41,7 +41,7 @@ namespace SailingGame.EditorTools
               .Append(".Dim{color:#7d8794}.bar{display:inline-block;height:9px;border-radius:2px;vertical-align:middle;margin-left:6px;background:#9fd0ff}")
               .Append(".note{color:#9aa6b4;max-width:950px}nav a{color:#9fd0ff;margin-right:14px}")
               .Append("</style></head><body>");
-            sb.Append($"<h1>Battle report</h1><p class='Dim'>made {DateTime.Now:yyyy-MM-dd HH:mm} · the same as the in-game window (F10)</p><nav>");
+            sb.Append($"<h1>Звіт про бої</h1><p class='Dim'>створено {DateTime.Now:yyyy-MM-dd HH:mm} · те саме, що у вікні гри (F10)</p><nav>");
             for (int i = 0; i < sections.Count; i++) sb.Append($"<a href='#s{i}'>{Esc(sections[i].title)}</a>");
             sb.Append("</nav>");
             for (int i = 0; i < sections.Count; i++)

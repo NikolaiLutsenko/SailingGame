@@ -6,23 +6,17 @@ using UnityEngine;
 namespace SailingGame.EditorTools
 {
     /// <summary>
-    /// Menu: SailingGame → Build Perf Test. Builds the graphics test scene as a Windows .exe (release, not development,
-    /// so the numbers are what a player gets) into SailingGame/Builds/PerfTest. Run it, sail around ~30 s, press Esc;
-    /// the perf log is written to Builds/PerfTest/Logs/perf.log. SailingGame → Build Perf Test (HMS Victory) does the same
-    /// with the Victory test scene into Builds/PerfTest_Victory.
+    /// Menu: SailingGame → Build Game. Builds the game scene as a Windows .exe (release, not development, so the
+    /// numbers are what a player gets) into SailingGame/Builds/Game; the perf log goes to Builds/Game/Logs/perf.log.
     /// </summary>
     public static class PerfBuild
     {
         const string ExeName = "SailingGame.exe";
 
-        [MenuItem("SailingGame/Build Perf Test")]
+        /// <summary>The game (Game scene: ship choice at the start) into Builds/Game.</summary>
+        [MenuItem("SailingGame/Build Game")]
         public static void Build() =>
-            Build("Assets/_Project/Scenes/GraphicsTest.unity", "Builds/PerfTest", "SailingGame → Create Graphics Test Scene");
-
-        /// <summary>The same perf build around HMS Victory, into Builds/PerfTest_Victory (its own perf.log).</summary>
-        [MenuItem("SailingGame/Build Perf Test (HMS Victory)")]
-        public static void BuildVictory() =>
-            Build("Assets/_Project/Scenes/VictoryTest.unity", "Builds/PerfTest_Victory", "SailingGame → Create HMS Victory Test Scene");
+            Build(GraphicsTestSceneBuilder.GameScenePath, "Builds/Game", "SailingGame → Create Game Scene");
 
         static void Build(string scenePath, string outputDir, string createMenu)
         {
@@ -33,7 +27,7 @@ namespace SailingGame.EditorTools
             }
             if (!File.Exists(scenePath))
             {
-                EditorUtility.DisplayDialog("Build Perf Test", $"Create the test scene first ({createMenu}).", "OK");
+                EditorUtility.DisplayDialog("Build Game", $"Create the game scene first ({createMenu}).", "OK");
                 return;
             }
 
@@ -56,12 +50,12 @@ namespace SailingGame.EditorTools
             var summary = report.summary;
             if (summary.result == BuildResult.Succeeded)
             {
-                Debug.Log($"Perf test built in {summary.totalTime.TotalSeconds:F0} s: {options.locationPathName}");
+                Debug.Log($"Game built in {summary.totalTime.TotalSeconds:F0} s: {options.locationPathName}");
                 EditorUtility.RevealInFinder(options.locationPathName);
             }
             else
             {
-                Debug.LogError($"Perf test build failed: {summary.result}, {summary.totalErrors} errors (see the console).");
+                Debug.LogError($"Game build failed: {summary.result}, {summary.totalErrors} errors (see the console).");
             }
         }
     }

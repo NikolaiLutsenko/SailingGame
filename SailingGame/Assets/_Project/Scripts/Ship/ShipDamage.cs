@@ -363,6 +363,10 @@ namespace SailingGame.Ship
             reserveVolume = waterplane * Mathf.Max(hull.deckY - hull.waterlineY, 0.2f);
             waterCg = new Vector3(hull.centerX, hull.keelY, (hull.zMin + hull.zMax) * 0.5f);
             perfKey = $"{name} water m3";
+            // Full crew and hull from the first frame: Start comes a frame late for a ship spawned mid-frame (the ship
+            // choice), and with Crew 0 the battle read her as unmanned and scored "player lost" at 0 s (2026-12-08)
+            Crew = crewMax;
+            HullHP = hullHPMax;
             if (!All.Contains(this)) All.Add(this);
         }
 

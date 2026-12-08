@@ -130,7 +130,8 @@ namespace SailingGame.Core
         {
             var kb = Keyboard.current;
             if (kb != null && kb.f3Key.wasPressedThisFrame) show = !show;
-            if (!Application.isEditor && kb != null && kb.escapeKey.wasPressedThisFrame) Application.Quit();
+            // (Esc opens the game menu, which has "quit": UI/GameMenu. It used to quit the build outright, even from
+            // the ship choice window, whose own Esc only closes it)
 
             FrameTimingManager.CaptureFrameTimings();
             float now = Time.realtimeSinceStartup;
@@ -245,7 +246,7 @@ namespace SailingGame.Core
             style.fontSize = 13;
             string text = string.IsNullOrEmpty(hudText) ? "Performance: collecting..." : hudText;
             var size = style.CalcSize(new GUIContent(text));
-            GUI.Box(new Rect(Screen.width - size.x - 12f, 10f, size.x + 4f, size.y + 4f), text, style);
+            GUI.Box(new Rect(Screen.width - size.x - 12f, 54f, size.x + 4f, size.y + 4f), text, style);   // under the menu button
         }
     }
 }

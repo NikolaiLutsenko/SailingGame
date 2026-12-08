@@ -214,6 +214,20 @@ namespace SailingGame.Combat
         readonly Dictionary<ShipHitZones, Queue<GameObject>> smashed = new Dictionary<ShipHitZones, Queue<GameObject>>();
         Material pockMaterial, smashedMaterial;
 
+        /// <summary>
+        /// Draws each mark on a hull once at <paramref name="at"/> (FxWarmup, behind the ship choice window): the GPU
+        /// builds their pipeline states then, not at the first hit of the battle.
+        /// </summary>
+        public void WarmUp(Vector3 at, Camera cam)
+        {
+            if (cube == null) return;
+            if (holeMaterial != null) MakeDecalMaterials();
+            foreach (var m in new[] { holeMaterial, smashedMaterial, pockMaterial })
+                if (m != null)
+                    Graphics.RenderMesh(new RenderParams(m) { camera = cam, shadowCastingMode = ShadowCastingMode.Off },
+                                        cube, 0, Matrix4x4.TRS(at, Quaternion.identity, Vector3.one * 0.3f));
+        }
+
         /// <summary>The shot-hole decal in two more looks: a small pock (grape), a big smashed patch (holes run together).</summary>
         void MakeDecalMaterials()
         {

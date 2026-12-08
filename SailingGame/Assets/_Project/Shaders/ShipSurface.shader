@@ -50,6 +50,15 @@ Shader "SailingGame/ShipSurface"
         [Header(Battle Damage  per ship and set by ShipDamage)]
         _BattleDamage ("Battle Damage", Range(0, 1)) = 0
 
+        [Header(Planking and Wear)]
+        _SeamStrength ("Plank Seams", Range(0, 1)) = 0
+        _PlankWidth ("Plank Width (m)", Float) = 0.24
+        _PlankLength ("Plank Length (m)", Float) = 6
+        _HueVariation ("Hue Variation Per Plank", Range(0, 0.2)) = 0.03
+        _Wear ("Everyday Wear", Range(0, 1)) = 0.3
+        _Puddles ("Puddles On Decks", Range(0, 1)) = 0
+        _Algae ("Slime And Weed At The Waterline", Range(0, 1)) = 0
+
         [HideInInspector] _Cull ("Cull", Float) = 2
     }
 
@@ -90,6 +99,12 @@ Shader "SailingGame/ShipSurface"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "RigFade.hlsl"
 
+            // Instanced guns (CannonInstancer) share one mesh with no ship-space data of its own: the draw sets these (property
+            // block, per ship), and the ship-space position and normal come from world space. Globals, not material values: the
+            // ship's other renderers never set them (0 = read TEXCOORD2/3). MECHANICS.md -> M15
+            float4x4 _WorldToShip;
+            float _ShipSpaceFromWorld;
+
             struct Attributes
             {
                 float4 positionOS : POSITION;
@@ -129,6 +144,13 @@ Shader "SailingGame/ShipSurface"
                 o.uv = TRANSFORM_TEX(v.uv, _BaseMap);
                 o.shipPos = v.shipPos;
                 o.shipNormal = v.shipNormal;
+                if (_ShipSpaceFromWorld > 0.5)
+                {
+                    // As ShipSurfaceBuilder writes them: the normal in ship space, the AO sample 0.3 m (SampleOffset) off the surface
+                    float3 nShip = normalize(mul((float3x3)_WorldToShip, (float3)nrm.normalWS));
+                    o.shipNormal = nShip;
+                    o.shipPos = mul(_WorldToShip, float4(pos.positionWS, 1.0)).xyz + nShip * 0.3;
+                }
                 o.fogFactor = ComputeFogFactor(pos.positionCS.z);
                 return o;
             }
@@ -140,7 +162,7 @@ Shader "SailingGame/ShipSurface"
                 float viewDist = distance(i.positionWS, GetCameraPositionWS());
                 SurfaceData s;
                 half ao;
-                InitializeShipSurfaceData(i.uv, i.shipPos, viewDist, i.normalWS.y, s, ao);
+                InitializeShipSurfaceData(i.uv, i.shipPos, i.shipNormal, viewDist, i.normalWS.y, s, ao);
                 float relief = ApplyShipDetail(s, i.shipPos, i.shipNormal);
 
                 InputData d = (InputData)0;
@@ -168,6 +190,17 @@ Shader "SailingGame/ShipSurface"
                     float3 grad = (det < 0.0 ? -1.0 : 1.0) * (hx * r1 + hy * r2);
                     float3 bumped = abs(det) * d.normalWS - grad;
                     if (dot(bumped, bumped) > 1e-20) d.normalWS = normalize(bumped);
+                }
+                // Specular anti-aliasing (Kaplanyan & Hoffman 2016): where the normal swings within a pixel (plank seams
+                // in the normal map, the derivative bump above, small round parts far off) a sharp highlight hops from
+                // pixel to pixel and the seams flicker as the camera moves. Widen the highlight by that swing instead.
+                // MECHANICS.md -> M14.5
+                {
+                    float3 dndx = ddx(d.normalWS), dndy = ddy(d.normalWS);
+                    float variance = 0.25 * (dot(dndx, dndx) + dot(dndy, dndy));
+                    float kernel = min(2.0 * variance, 0.18);
+                    float a = PerceptualRoughnessToRoughness(1.0 - s.smoothness);
+                    s.smoothness = 1.0 - RoughnessToPerceptualRoughness(sqrt(saturate(a * a + kernel)));
                 }
                 d.viewDirectionWS = GetWorldSpaceNormalizeViewDir(i.positionWS);
                 d.shadowCoord = TransformWorldToShadowCoord(i.positionWS);

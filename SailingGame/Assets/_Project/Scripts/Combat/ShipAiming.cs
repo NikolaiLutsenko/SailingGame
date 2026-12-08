@@ -301,7 +301,7 @@ namespace SailingGame.Combat
             zoneFlat = !onShip;
             zoneY = sea + heightAboveWater;
             DrawMarks(baseColor, fade);
-            if (fireWithLeftMouse && mouse.leftButton.wasPressedThisFrame && !SailingGame.UI.StatsWindow.IsOpen && !SailingGame.UI.CrewOrdersHud.Blocks(mouse.position.ReadValue()) &&
+            if (fireWithLeftMouse && mouse.leftButton.wasPressedThisFrame && !SailingGame.UI.StatsWindow.IsOpen && !SailingGame.UI.GameMenu.Blocks(mouse.position.ReadValue()) && !SailingGame.UI.CrewOrdersHud.Blocks(mouse.position.ReadValue()) &&
                 !SailingGame.UI.BattleLogPanel.Blocks(mouse.position.ReadValue()))
             {
                 // Fire at the aim that was on the screen when the button went down: a jerk of the mouse in the same
@@ -537,9 +537,11 @@ namespace SailingGame.Combat
             if (facingPass && Time.time - fanRangeTime > 1f)
             {
                 fanRangeTime = Time.time;
+                // The farthest any live gun reaches: the highest one (the upper deck carries farther than the lower)
                 Cannon any = null;
-                for (int i = 0; i < cannons.cannons.Length && any == null; i++)
-                    if (cannons.cannons[i].pivot != null && cannons.CanFire(i)) any = cannons.cannons[i];
+                for (int i = 0; i < cannons.cannons.Length; i++)
+                    if (cannons.cannons[i].pivot != null && cannons.CanFire(i) &&
+                        (any == null || cannons.cannons[i].pivot.position.y > any.pivot.position.y)) any = cannons.cannons[i];
                 if (any != null)
                     for (int k = 0; k < kinds; k++)
                     {
@@ -610,9 +612,10 @@ namespace SailingGame.Combat
                     }
                     AddRibbon(line, false, k == loaded ? 3f : 2.2f, WithAlpha(col, fanAlpha * strength));
                 }
-                // The two straight edges, out to the longest reach
-                float far = 0f;
-                foreach (float r in fanRange) far = Mathf.Max(far, r);
+                // The two straight edges end where the loaded shot ends (they went on to the round shot's reach whatever
+                // was loaded, so with grape the cone looked twice as long as it reached; user 2026-12-08). MECHANICS.md -> M10
+                float far = loaded >= 0 && loaded < fanRange.Length && fanRange[loaded] > 1f ? fanRange[loaded] : 0f;
+                if (far <= 0f) foreach (float r in fanRange) far = Mathf.Max(far, r);
                 Color edge = WithAlpha(Color.white, fanAlpha * 0.6f * fanShow);
                 line.Clear(); line.Add(p0); line.Add(p0 + d0 * far); AddRibbon(line, false, 1.8f, edge);
                 line.Clear(); line.Add(p1); line.Add(p1 + d1 * far); AddRibbon(line, false, 1.8f, edge);

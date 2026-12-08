@@ -18,7 +18,7 @@ MonoBehaviour:
   diameter: 0.055
   mass: 0.68
   dragScale: 1
-  maxElevation: 12
+  maxElevation: 8.5
   dispersion: {x: 0.3, y: 0.08}
   pellets: 9
   pelletSpread: 2.5

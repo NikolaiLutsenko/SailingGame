@@ -111,8 +111,27 @@ namespace SailingGame.Combat
         public static event Action<ShipCannons, Broadside> BroadsideOrdered;
         /// <summary>A broadside went: the ship, the side, its id (CannonballSystem), guns firing, the shot.</summary>
         public static event Action<ShipCannons, Broadside, int, int, AmmoType> VolleyFired;
-        /// <summary>Reload time multiplier: the crew busy elsewhere, water in the hold (ShipCrewOrders).</summary>
-        public float ReloadScale { get; set; } = 1f;
+        /// <summary>Reload time multiplier: the crew busy elsewhere, water in the hold (ShipCrewOrders). It slows the reload only
+        /// while it holds: a change rescales what is left of a reload under way (2026-12-08: a charge drawn one second before
+        /// "all hands" ended kept its ×3 for the whole 30 s). MECHANICS.md → M1.2</summary>
+        public float ReloadScale
+        {
+            get => reloadScale;
+            set
+            {
+                float was = Mathf.Max(reloadScale, 0.1f), now = Mathf.Max(value, 0.1f);
+                reloadScale = value;
+                if (Mathf.Approximately(was, now)) return;
+                float t = Time.time;
+                for (int s = 0; s < 2; s++)
+                {
+                    // Not before the reload has begun (the guns of a broadside still going off)
+                    float from = Mathf.Max(t, reloadStart[s]);
+                    if (readyAt[s] > from) readyAt[s] = from + (readyAt[s] - from) * (now / was);
+                }
+            }
+        }
+        float reloadScale = 1f;
 
         [Header("Gun crews")]
         [Tooltip("Share of the full crew (ShipDamage.crewMax) that still mans every gun of a side (the two sides share their " +
@@ -462,8 +481,9 @@ namespace SailingGame.Combat
             if (c.gun != null)
             {
                 // Thrown askew, the muzzle dropped, shoved back from the port
-                c.gun.localRotation = Quaternion.Euler(Random.Range(8f, 22f), Random.Range(-35f, 35f), Random.Range(-25f, 25f));
-                c.gun.localPosition = new Vector3(Random.Range(-0.3f, 0.3f), -0.25f, -Random.Range(0.4f, 1.1f));
+                // (offsets in the pivot's frame: X across, Y up, Z out of the muzzle)
+                c.gun.localRotation = Quaternion.Euler(Random.Range(8f, 22f), Random.Range(-35f, 35f), Random.Range(-25f, 25f)) * restRot[i];
+                c.gun.localPosition = restPos[i] + new Vector3(Random.Range(-0.3f, 0.3f), -0.25f, -Random.Range(0.4f, 1.1f));
             }
         }
 
@@ -476,7 +496,7 @@ namespace SailingGame.Combat
             {
                 destroyed[i] = false;
                 gunHealth[i] = 100f;
-                if (cannons[i].gun != null && !animating[i]) { cannons[i].gun.localPosition = Vector3.zero; cannons[i].gun.localRotation = Quaternion.identity; }
+                if (cannons[i].gun != null && !animating[i]) { cannons[i].gun.localPosition = restPos[i]; cannons[i].gun.localRotation = restRot[i]; }
                 if (cannons[i].side != Broadside.Other) alive[(int)cannons[i].side]++;
             }
         }
@@ -584,6 +604,11 @@ namespace SailingGame.Combat
         int[] shotAmmo;     // the shot each gun is firing
         int[] shotVolley;   // the broadside each gun is firing in (CannonballSystem's id)
         bool[] animating;
+        // Each gun's pose on its pivot at rest, as built (a model's gun may sit turned on its pivot: the rig builders
+        // keep its world pose). Recoil, the muzzle's jump, dismounting and repair work from it; writing identity
+        // instead turned such guns 90 degrees along the side after their first shot (bug 2026-12-08)
+        Vector3[] restPos;
+        Quaternion[] restRot;
         int pending, active;
         float heelWatchUntil, heelStart, heelPeak;
         Broadside heelSide;
@@ -617,6 +642,14 @@ namespace SailingGame.Combat
             recoilScale = new float[n];
             animating = new bool[n];
             destroyed = new bool[n];
+            restPos = new Vector3[n];
+            restRot = new Quaternion[n];
+            for (int i = 0; i < n; i++)
+            {
+                var g = cannons[i].gun;
+                restPos[i] = g != null ? g.localPosition : Vector3.zero;
+                restRot[i] = g != null ? g.localRotation : Quaternion.identity;
+            }
             gunHealth = new float[n];
             for (int i = 0; i < n; i++) gunHealth[i] = 100f;
             shotAmmo = new int[n];
@@ -827,7 +860,7 @@ namespace SailingGame.Combat
                 float age = now - firedAt[i];
                 if (age >= CycleTime || gun == null)
                 {
-                    if (gun != null) { gun.localPosition = Vector3.zero; gun.localRotation = Quaternion.identity; }
+                    if (gun != null) { gun.localPosition = restPos[i]; gun.localRotation = restRot[i]; }
                     animating[i] = false;
                     active--;
                     continue;
@@ -851,8 +884,9 @@ namespace SailingGame.Combat
                 }
                 // The muzzle jumps at the shot and settles back as the gun runs in
                 float jump = muzzleJump * recoilScale[i] * (age < 0.03f ? age / 0.03f : Mathf.Exp(-(age - 0.03f) / 0.12f));
-                gun.localPosition = new Vector3(0f, 0f, -back * recoilDistance * recoilScale[i]);
-                gun.localRotation = Quaternion.Euler(-jump, 0f, 0f);
+                // Back along the bore and the muzzle up, about the pivot's axes (the bore is the pivot's Z)
+                gun.localPosition = restPos[i] + new Vector3(0f, 0f, -back * recoilDistance * recoilScale[i]);
+                gun.localRotation = Quaternion.Euler(-jump, 0f, 0f) * restRot[i];
             }
         }
 

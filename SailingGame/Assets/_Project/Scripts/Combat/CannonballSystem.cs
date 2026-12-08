@@ -119,6 +119,8 @@ namespace SailingGame.Combat
             public AmmoType ammo;
             /// <summary>The broadside the ball belongs to (0 = none): see <see cref="VolleyLanded"/>.</summary>
             public int volley;
+            /// <summary>The ball's own id: one ball raking along a deck reports several hits, all with the same id.</summary>
+            public int ball;
         }
 
         // ------------------------------------------------------------------ broadsides
@@ -248,6 +250,17 @@ namespace SailingGame.Combat
         void OnDisable()
         {
             if (Instance == this) Instance = null;
+        }
+
+        readonly List<Matrix4x4> warmMatrix = new List<Matrix4x4>(1);
+
+        /// <summary>Draws one ball at <paramref name="at"/> (FxWarmup: the GPU builds its pipeline state before the first shot).</summary>
+        public void WarmUp(Vector3 at)
+        {
+            if (sphere == null) return;
+            warmMatrix.Clear();
+            warmMatrix.Add(Matrix4x4.TRS(at, Quaternion.identity, Vector3.one * 0.2f));
+            Graphics.RenderMeshInstanced(renderParams, sphere, 0, warmMatrix);
         }
 
         /// <summary>A new ball at <paramref name="position"/> with world velocity <paramref name="velocity"/>.</summary>
@@ -414,10 +427,11 @@ namespace SailingGame.Combat
         void Raise(ref Ball b, ShipHitZones ship, HitPart part, int index, Vector3 point, Vector3 normal, Vector3 vel, bool exit, bool stopped, Vector2 uv = default)
         {
             b.hitShip = true;
+            using var _ = PerfTimer.Measure("BallHitEvents");   // (inside "Cannonballs": damage, effects, sound, records)
             HitShip?.Invoke(new ShipHit
             {
                 owner = b.owner, ship = ship, part = part, index = index, point = point, normal = normal,
-                velocity = vel, uv = uv, exit = exit, stopped = stopped, ammo = b.ammo, volley = b.volley,
+                velocity = vel, uv = uv, exit = exit, stopped = stopped, ammo = b.ammo, volley = b.volley, ball = b.id,
             });
         }
 
@@ -460,7 +474,8 @@ namespace SailingGame.Combat
                 Vector2 sailUV = default;
 
                 Vector3 shift = Vector3.zero;   // hit point minus the ball's centre (chain shot: a half or the chain hit, off the centre)
-                int n = Physics.RaycastNonAlloc(a, dir, rayHits, len, ~0, QueryTriggerInteraction.Ignore);
+                int n;
+                using (PerfTimer.Measure("BallRays")) n = Physics.RaycastNonAlloc(a, dir, rayHits, len, ~0, QueryTriggerInteraction.Ignore);
                 for (int k = 0; k < n; k++)
                 {
                     var h = rayHits[k];
@@ -486,6 +501,7 @@ namespace SailingGame.Combat
                     }
                 }
                 Vector3 across = halfSpan > 0f ? ChainAxis(b) * halfSpan : Vector3.zero;
+                using (PerfTimer.Measure("BallSails"))
                 foreach (var z in ShipHitZones.All)
                 {
                     if (z.gameObject == b.ownerShip || z.Sails == null) continue;
@@ -600,6 +616,7 @@ namespace SailingGame.Combat
         /// <summary>Water thrown up by a ball. power 1 = a ball plunging in, less for a skip.</summary>
         public void Splash(Vector3 at, Vector3 ballVel, float power)
         {
+            using var _ = PerfTimer.Measure("BallSplash");
             Vector3 flat = new Vector3(ballVel.x, 0f, ballVel.z);
             Vector3 fwd = flat.sqrMagnitude > 1e-4f ? flat.normalized : Vector3.forward;
             var ep = new ParticleSystem.EmitParams();

@@ -100,7 +100,7 @@ LODGroup, перевірка компіляції; (C) користувач за
 - Експорт: `HMSVictory.gltf/.bin` (10.9 МБ, текстури спільні з `../AleksandrFrigate/textures`), `HMSVictory_LOD.gltf`
   (Decimate collapse 0.3/0.08 для Hull, HullDetails, DeckFittings, Shrouds: 276k → 83k → 22k трикутників),
   `HMSVictory.rig.json` (кути вітрил, зрізи щогл, кінці брасів/топенантів, осі гармат).
-- Unity: меню **SailingGame → Create HMS Victory Test Scene** → `Scenes/VictoryTest.unity`; `VictoryRigBuilder`
+- Unity: меню **SailingGame → Create Game Scene** → `Scenes/Game.unity` (до 2026-12-08 — Create HMS Victory Test Scene); `VictoryRigBuilder`
   (риг за іменами об'єктів: прямі вітрила, кліверы/стаксели/бізань, браси за реями (ShipYardRopes), падіння щогл
   (ShipMasts), кермо, гармати (ShipCannons), LODGroup); профілі кораблів у GraphicsTestSceneBuilder;
   матеріали Victory в ShipSurfaceBuilder (AO, варіації, мокра ватерлінія). Capture Ship Views → Screenshots/auto/victory.
@@ -120,7 +120,7 @@ LODGroup, перевірка компіляції; (C) користувач за
 
 ### v11 (2026-12-07)
 - Скріни користувача 09:26–09:33 були зі сцени, зібраної ДО експорту v10 (старі гармати/лесенка) — після кожного
-  експорту треба перезапускати Create HMS Victory Test Scene (модель розпаковується в сцену).
+  експорту треба перезапускати Create Game Scene (модель розпаковується в сцену).
 - Перекидання при пострілі: heelKick (VelocityChange на постріл) був під фрегат; тепер ділиться на кількість гармат
   борту понад heelKickBroadside=16 (ShipCannons). Центр мас Victory 3.6 м під ватерлінією (профіль сцени).
 - Палуба: власна текстура `HMSVictory/textures/VictoryDeck_*` (make_deck_texture.py: дошки 0.22 м, шви, стики,

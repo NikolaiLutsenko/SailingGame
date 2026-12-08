@@ -1,0 +1,296 @@
+{
+ "_comment": "Body plan (Plano 1, stcuader.tiff, 400 dpi, E 1:75): left = after body (sections 1-13, 11 not drawn), right = fore body (2-1 coincide). Crop pixels after 0.5 resampling: 1 px = 2 x 0.0635 mm x 75 = 9.525 mm. Scan rotated ~1.6 deg: centre_lean/wl_slope undo it. z_offset: keel depth under the rabbet (z is from the keel bottom, as for Victory).",
+ "image": "E:/SailingGame/ShipProjects/Santisima_Trinidad/Plans/stcuader.tiff",
+ "crop": [
+  700,
+  2400,
+  4100,
+  6000
+ ],
+ "scale": 0.5,
+ "threshold": 160,
+ "min_blob": 150,
+ "step": 4,
+ "max_turn_steps": 8,
+ "centre_x": 870,
+ "base_y": 1690,
+ "m_per_px": 0.009525,
+ "sections": [
+  {
+   "name": "A01",
+   "side": "aft",
+   "seed": [
+    77,
+    1200
+   ],
+   "dir": [
+    0,
+    -1
+   ]
+  },
+  {
+   "name": "A02",
+   "side": "aft",
+   "dir": [
+    0,
+    -1
+   ],
+   "seeds": [
+    [
+     84,
+     1200
+    ],
+    [
+     134,
+     700
+    ]
+   ]
+  },
+  {
+   "name": "A03",
+   "side": "aft",
+   "seed": [
+    94,
+    1200
+   ],
+   "dir": [
+    0,
+    -1
+   ]
+  },
+  {
+   "name": "A04",
+   "side": "aft",
+   "seed": [
+    111,
+    1200
+   ],
+   "dir": [
+    0,
+    -1
+   ]
+  },
+  {
+   "name": "A05",
+   "side": "aft",
+   "seed": [
+    128,
+    1200
+   ],
+   "dir": [
+    0,
+    -1
+   ]
+  },
+  {
+   "name": "A06",
+   "side": "aft",
+   "seed": [
+    158,
+    1200
+   ],
+   "dir": [
+    0,
+    -1
+   ]
+  },
+  {
+   "name": "A07",
+   "side": "aft",
+   "seed": [
+    191,
+    1200
+   ],
+   "dir": [
+    0,
+    -1
+   ]
+  },
+  {
+   "name": "A08",
+   "side": "aft",
+   "seed": [
+    248,
+    1200
+   ],
+   "dir": [
+    0,
+    -1
+   ]
+  },
+  {
+   "name": "A09",
+   "side": "aft",
+   "seed": [
+    340,
+    1200
+   ],
+   "dir": [
+    0,
+    -1
+   ]
+  },
+  {
+   "name": "A10",
+   "side": "aft",
+   "seed": [
+    450,
+    1200
+   ],
+   "dir": [
+    0,
+    -1
+   ]
+  },
+  {
+   "name": "A12",
+   "side": "aft",
+   "seed": [
+    617,
+    1200
+   ],
+   "dir": [
+    0,
+    -1
+   ]
+  },
+  {
+   "name": "A13",
+   "side": "aft",
+   "seed": [
+    780,
+    1200
+   ],
+   "dir": [
+    0,
+    -1
+   ]
+  },
+  {
+   "name": "F01",
+   "side": "fore",
+   "seed": [
+    1629,
+    1180
+   ],
+   "dir": [
+    0,
+    -1
+   ]
+  },
+  {
+   "name": "F03",
+   "side": "fore",
+   "seed": [
+    1620,
+    1180
+   ],
+   "dir": [
+    0,
+    -1
+   ]
+  },
+  {
+   "name": "F04",
+   "side": "fore",
+   "seed": [
+    1612,
+    1180
+   ],
+   "dir": [
+    0,
+    -1
+   ]
+  },
+  {
+   "name": "F05",
+   "side": "fore",
+   "seed": [
+    1599,
+    1180
+   ],
+   "dir": [
+    0,
+    -1
+   ]
+  },
+  {
+   "name": "F06",
+   "side": "fore",
+   "seed": [
+    1578,
+    1180
+   ],
+   "dir": [
+    0,
+    -1
+   ]
+  },
+  {
+   "name": "F07",
+   "side": "fore",
+   "seed": [
+    1539,
+    1180
+   ],
+   "dir": [
+    0,
+    -1
+   ]
+  },
+  {
+   "name": "F08",
+   "side": "fore",
+   "seed": [
+    1457,
+    1180
+   ],
+   "dir": [
+    0,
+    -1
+   ]
+  },
+  {
+   "name": "F09",
+   "side": "fore",
+   "seed": [
+    1259,
+    1180
+   ],
+   "dir": [
+    0,
+    -1
+   ]
+  },
+  {
+   "name": "F10",
+   "side": "fore",
+   "dir": [
+    0,
+    -1
+   ],
+   "seeds": [
+    [
+     1084,
+     1180
+    ],
+    [
+     1263,
+     850
+    ]
+   ]
+  }
+ ],
+ "out": "E:/SailingGame/ShipProjects/Santisima_Trinidad/Data/sections_raw.json",
+ "debug": "E:/SailingGame/ShipProjects/Santisima_Trinidad/Renders/extract_debug/body_plan.png",
+ "centre_lean": -0.028,
+ "wl_slope": -0.029,
+ "z_offset": 0.57,
+ "clip": {
+  "A02": [
+   0,
+   14.3,
+   7.6
+  ]
+ }
+}

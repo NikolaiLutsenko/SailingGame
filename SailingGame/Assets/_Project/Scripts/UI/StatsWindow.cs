@@ -45,7 +45,7 @@ namespace SailingGame.UI
             if (IsOpen) Close();
         }
 
-        void Toggle()
+        public void Toggle()
         {
             if (IsOpen) Close();
             else Open();
@@ -103,10 +103,10 @@ namespace SailingGame.UI
             GUI.color = Color.white;
 
             // Header
-            GUI.Label(new Rect(win.x + 16f, win.y + 10f, win.width * 0.6f, lh * 1.3f), $"BATTLE STATISTICS  ·  {battles} battles", title);
+            GUI.Label(new Rect(win.x + 16f, win.y + 10f, win.width * 0.6f, lh * 1.3f), $"СТАТИСТИКА БОЇВ  ·  боїв: {battles}", title);
             float bw = 110f * k;
-            if (GUI.Button(new Rect(win.xMax - 16f - bw, win.y + 10f, bw, lh), "Close (F10)", tab)) { Close(); GUI.color = keep; return; }
-            if (GUI.Button(new Rect(win.xMax - 24f - bw * 2f, win.y + 10f, bw, lh), "Refresh", tab)) Refresh();
+            if (GUI.Button(new Rect(win.xMax - 16f - bw, win.y + 10f, bw, lh), "Закрити (F10)", tab)) { Close(); GUI.color = keep; return; }
+            if (GUI.Button(new Rect(win.xMax - 24f - bw * 2f, win.y + 10f, bw, lh), "Оновити", tab)) Refresh();
 
             // Sections
             float top = win.y + 16f + lh * 1.4f, side = 220f * k;
@@ -119,7 +119,7 @@ namespace SailingGame.UI
             GUI.color = Color.white;
             if (battles == 0)
             {
-                GUI.Label(new Rect(win.x + side + 40f, top, win.width - side - 60f, lh * 3f), "No battles yet: play one and open this again.", note);
+                GUI.Label(new Rect(win.x + side + 40f, top, win.width - side - 60f, lh * 3f), "Боїв ще нема: зіграй бій і відкрий це вікно знову.", note);
                 GUI.color = keep;
                 return;
             }

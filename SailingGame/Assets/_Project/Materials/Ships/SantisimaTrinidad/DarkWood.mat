@@ -1,0 +1,85 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: DarkWood
+  m_Shader: {fileID: 4800000, guid: 2267c94729f4e5c4fb2d20650a901acf, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords:
+  - _NORMALMAP
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 1
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _AOVolume:
+        m_Texture: {fileID: 11700000, guid: a96d5a94c0e8c12a356d5a51c9db3cde, type: 2}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _BaseMap:
+        m_Texture: {fileID: 2800000, guid: a1e8de4396747074ba287ce12e90a09f, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _BumpMap:
+        m_Texture: {fileID: 2800000, guid: f76b7cc10fa357c41b163c0c2fbf686a, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _DetailArray:
+        m_Texture: {fileID: 18700000, guid: bb2780173574e194282f2d83a5e76cea, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _AODirt: 0.4
+    - _AOFlat: 0.66512924
+    - _AOStrength: 1
+    - _Algae: 0
+    - _BattleDamage: 0
+    - _Brightness: 1
+    - _BumpScale: 1
+    - _ColorVariation: 0.1
+    - _Cull: 0
+    - _Cutoff: 0.5
+    - _DetailAO: 0.6
+    - _DetailAlbedo: 0.6
+    - _DetailBump: 1
+    - _DetailRough: 0.5
+    - _DetailScale: 0.8
+    - _DetailSlice: 2
+    - _GrainStrength: 0.12
+    - _HueVariation: 0.04
+    - _HullWet: 0
+    - _Metallic: 0
+    - _PlankLength: 6
+    - _PlankWidth: 0.24
+    - _Puddles: 0
+    - _SaltStrength: 0
+    - _Saturation: 1
+    - _SeamStrength: 0
+    - _Smoothness: 0.12
+    - _SmoothnessVariation: 0.05
+    - _UseNormalMap: 1
+    - _WaterlineY: 0
+    - _Wear: 0.35
+    - _WetDarken: 0.6
+    - _WetHeight: 1.1
+    - _WetSmoothness: 0.55
+    m_Colors:
+    - _AOVolumeInvSize: {r: 0.030075189, g: 0.050632913, b: 0.00954654, a: 0}
+    - _AOVolumeMin: {r: -16.59, g: -8.400001, b: -37.424076, a: 0}
+    - _BaseColor: {r: 1, g: 0.9639762, b: 0.93092453, a: 1}
+    - _WeedColor: {r: 0.41999996, g: 0.45999992, b: 0.29999998, a: 1}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1

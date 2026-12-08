@@ -6,7 +6,8 @@ Coordinates: bow toward -Y, up +Z, origin = midship at the waterline (glTF expor
 Hierarchy: <Name> (empty) -> Hull, Rudder, Mast_Fore/Main/Mizzen (+ tops, yards, furled sails, shrouds),
 Bowsprit, Cannon_<L|R>_<Row>_<nn>.
 """
-import bpy, bmesh, json, sys, os, math, time
+import bpy
+import random, bmesh, json, sys, os, math, time
 import numpy as np
 from mathutils import Vector, Matrix, Euler
 
@@ -90,7 +91,7 @@ def stem_px(z):
     if y >= HEAD_Y:
         t = (FY - y) / (FY - HEAD_Y)
         return x_f + t * (HEAD_X - x_f)
-    return HEAD_X - (HEAD_Y - y) * 0.12
+    return HEAD_X - (HEAD_Y - y) * ST.get("above_head_rake", 0.12)
 
 SN = P["stern"]
 def stern_px(z):
@@ -143,50 +144,74 @@ def sheer(px):
     return P["sheer"] * ((px - mid) / half) ** 2
 
 TP = P["top"]
-_top_pts = [(stem_px(TP["bow_z"]), TP["bow_z"])]
 qd = TP["quarterdeck_step_px"]
-for name, sx in STATIONS:
-    _top_pts.append((sx, btop(name)))
-_top_pts.append((qd - 3, np.interp(qd - 3, [s for _, s in STATIONS], [btop(n) for n, _ in STATIONS])))
-fwd = [t for t in _top_pts if t[0] < qd]; aft = sorted(t for t in _top_pts if t[0] > qd)
-waist_z = max(z for x, z in fwd if x > qd - 200)
-# stations between the break and the first one that is really higher (waist-height bulkheads of the kit
-# that stand under the quarterdeck) are raised to the quarterdeck level
-qd_z = next((z for x, z in aft if z > waist_z + 0.5), None)
-if qd_z is not None:
-    x_hi = next(x for x, z in aft if z > waist_z + 0.5)
-    aft = [(x, max(z, qd_z)) if x < x_hi else (x, z) for x, z in aft]
-# raised forecastle: the whole side forward of the break goes up to the quarterdeck; the old waist deck stays as
-# the floor of an open well amidships (WELL, keel px) under gangways along the sides
-WELL_CFG = TP.get("well")
-LIFT = 0.0
-if WELL_CFG and qd_z is not None:
-    LIFT = min(z for x, z in aft if x < qd + 200) - waist_z
-    RAIL_DROP = P["deck_below_rail"] - WELL_CFG.get("low_bulwark", P["deck_below_rail"])   # lower rail forward
-    fwd = [(x, z + LIFT - RAIL_DROP) for x, z in fwd]
-    waist_z += LIFT - RAIL_DROP
-WELL = (WELL_CFG["from_px"], qd) if WELL_CFG else None
-GANGWAY = WELL_CFG.get("gangway", 0.0) if WELL_CFG else 0.0
-def well_hw(px):
-    """Half-width of the open well: parallel sides (`half_width`, wide enough for the boats), the gangways take
-    the rest of the beam but never less than `gangway`."""
-    z = top_z(px) - (WELL_CFG.get("low_bulwark", P["deck_below_rail"]) if px < TP["quarterdeck_step_px"] else P["deck_below_rail"])
-    side = hull_hb(px, z) - 0.36
-    return min(WELL_CFG.get("half_width", 99.0), side - GANGWAY)
-_top_pts = sorted(fwd + [(qd - 3, waist_z), (qd + 3, min(z for x, z in aft if x < qd + 200))] + aft)
-_top_pts.append((stern_px(TP["taffrail_z"]), TP["taffrail_z"]))
-_top_pts = sorted(_top_pts)
-def top_base(px):
-    return float(np.interp(px, [p[0] for p in _top_pts], [p[1] for p in _top_pts]))
-def top_z(px):
-    return top_base(px) + sheer(px)
-def dbr(px):
-    """Deck below the rail: low bulwark forward of the quarterdeck break when the waist is an open well."""
-    if WELL_CFG and px < TP["quarterdeck_step_px"]: return WELL_CFG.get("low_bulwark", P["deck_below_rail"])
-    return P["deck_below_rail"]
-def deck_top(px):
-    """Keel height of the top deck (forecastle, gangways, quarterdeck...)."""
-    return top_z(px) - dbr(px)
+if "rail" in TP:
+    # Explicit lines from a sheer plan (Santisima Trinidad): the rail (top of the side) and the deck under it,
+    # [[keel px, m above the keel bottom], ...]; the open waist (well) is given whole: from/to px and its drop
+    _top_pts = sorted(tuple(p) for p in TP["rail"])
+    _top_pts.append((stern_px(TP["taffrail_z"]), TP["taffrail_z"])); _top_pts = sorted(_top_pts)
+    _deck_pts = sorted(tuple(p) for p in TP["deck"])
+    WELL_CFG = TP.get("well")
+    LIFT = WELL_CFG["lift"] if WELL_CFG else 0.0
+    WELL = (WELL_CFG["from_px"], WELL_CFG["to_px"]) if WELL_CFG else None
+    GANGWAY = WELL_CFG.get("gangway", 0.0) if WELL_CFG else 0.0
+    def top_base(px):
+        return float(np.interp(px, [p[0] for p in _top_pts], [p[1] for p in _top_pts]))
+    def top_z(px):
+        return top_base(px) + sheer(px)
+    def deck_top(px):
+        """Keel height of the top deck (forecastle, gangways, quarterdeck, poop...)."""
+        return float(np.interp(px, [p[0] for p in _deck_pts], [p[1] for p in _deck_pts])) + sheer(px)
+    def dbr(px):
+        return top_z(px) - deck_top(px)
+    def well_hw(px):
+        side = hull_hb(px, deck_top(px)) - 0.36
+        return min(WELL_CFG.get("half_width", 99.0), side - GANGWAY)
+else:
+    _top_pts = [(stem_px(TP["bow_z"]), TP["bow_z"])]
+    for name, sx in STATIONS:
+        _top_pts.append((sx, btop(name)))
+    _top_pts.append((qd - 3, np.interp(qd - 3, [s for _, s in STATIONS], [btop(n) for n, _ in STATIONS])))
+    fwd = [t for t in _top_pts if t[0] < qd]; aft = sorted(t for t in _top_pts if t[0] > qd)
+    waist_z = max(z for x, z in fwd if x > qd - 200)
+    # stations between the break and the first one that is really higher (waist-height bulkheads of the kit
+    # that stand under the quarterdeck) are raised to the quarterdeck level
+    qd_z = next((z for x, z in aft if z > waist_z + 0.5), None)
+    if qd_z is not None:
+        x_hi = next(x for x, z in aft if z > waist_z + 0.5)
+        aft = [(x, max(z, qd_z)) if x < x_hi else (x, z) for x, z in aft]
+    # raised forecastle: the whole side forward of the break goes up to the quarterdeck; the old waist deck stays as
+    # the floor of an open well amidships (WELL, keel px) under gangways along the sides
+    WELL_CFG = TP.get("well")
+    LIFT = 0.0
+    if WELL_CFG and qd_z is not None:
+        LIFT = min(z for x, z in aft if x < qd + 200) - waist_z
+        RAIL_DROP = P["deck_below_rail"] - WELL_CFG.get("low_bulwark", P["deck_below_rail"])   # lower rail forward
+        fwd = [(x, z + LIFT - RAIL_DROP) for x, z in fwd]
+        waist_z += LIFT - RAIL_DROP
+    WELL = (WELL_CFG["from_px"], qd) if WELL_CFG else None
+    GANGWAY = WELL_CFG.get("gangway", 0.0) if WELL_CFG else 0.0
+    def well_hw(px):
+        """Half-width of the open well: parallel sides (`half_width`, wide enough for the boats), the gangways take
+        the rest of the beam but never less than `gangway`."""
+        z = top_z(px) - (WELL_CFG.get("low_bulwark", P["deck_below_rail"]) if px < TP["quarterdeck_step_px"] else P["deck_below_rail"])
+        side = hull_hb(px, z) - 0.36
+        return min(WELL_CFG.get("half_width", 99.0), side - GANGWAY)
+    _top_pts = sorted(fwd + [(qd - 3, waist_z), (qd + 3, min(z for x, z in aft if x < qd + 200))] + aft)
+    _top_pts.append((stern_px(TP["taffrail_z"]), TP["taffrail_z"]))
+    _top_pts = sorted(_top_pts)
+    def top_base(px):
+        return float(np.interp(px, [p[0] for p in _top_pts], [p[1] for p in _top_pts]))
+    def top_z(px):
+        return top_base(px) + sheer(px)
+    def dbr(px):
+        """Deck below the rail: low bulwark forward of the quarterdeck break when the waist is an open well."""
+        if WELL_CFG and px < TP["quarterdeck_step_px"]: return WELL_CFG.get("low_bulwark", P["deck_below_rail"])
+        return P["deck_below_rail"]
+    def deck_top(px):
+        """Keel height of the top deck (forecastle, gangways, quarterdeck...)."""
+        return top_z(px) - dbr(px)
+
 def in_well(px, margin=0.0):
     return WELL is not None and WELL[0] - margin < px < WELL[1] + margin
 def deck_kz(px, x=0.0):
@@ -204,7 +229,7 @@ def zb(z):    # keel height -> blender Z
     return z - WL
 
 print(f"[data] stem@WL {X_BOW:.0f}px stern@WL {X_STERN:.0f}px  length@WL {(X_STERN - X_BOW) * SK:.1f} m  "
-      f"beam {2 * max(hull_hb(px, 11) for px in range(400, 1200, 20)):.2f} m  ({time.time() - T0:.1f}s)")
+      f"beam {2 * max(hull_hb(px, z_) for px in range(int(X_BOW), int(X_STERN), 20) for z_ in (WL, WL + 3)):.2f} m  ({time.time() - T0:.1f}s)")
 
 # ---------------------------------------------------------------- scene + materials
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -212,8 +237,17 @@ scene = bpy.context.scene
 coll = scene.collection
 
 _img_cache = {}
+# A ship's own texture set (MECHANICS.md -> M14): texture_dir (under Art/Ships) holds <stem>_baseColor/_normal.png;
+# texture_overrides maps a shared texture name ("Plank_03", ..., "deck") to the stem that replaces it on this ship
+OWN_TEX_DIR = (os.path.normpath(os.path.join(os.path.dirname(os.path.dirname(TEX)), "..", P["texture_dir"])).replace("\\", "/")
+               if P.get("texture_dir") else None)
+TEX_OVR = P.get("texture_overrides", {})
+SHARED_TEX_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.dirname(TEX)), "..", "Shared", "textures")).replace("\\", "/")
 def img(name, kind):
-    p = TEX.format(name, kind)
+    if name.startswith("Shared/"):    # the set shared by all procedural ships (Art/Ships/Shared/textures)
+        p = f"{SHARED_TEX_DIR}/{name[7:]}_{kind}.png"
+    else:
+        p = f"{OWN_TEX_DIR}/{TEX_OVR[name]}_{kind}.png" if name in TEX_OVR else TEX.format(name, kind)
     if p not in _img_cache:
         im = bpy.data.images.load(p)
         if kind == "normal":
@@ -247,9 +281,17 @@ def material(name, tex=None, tint=(1, 1, 1), rough=0.85, metal=0.0, color=None):
 
 material("HullBlack", "Plank_02", (1.0, 1.0, 1.0))
 material("HullOchre", "Plank_04", (1.0, 0.95, 0.85))
+material("HullRed", "Plank_03", (1.0, 1.0, 1.0))                # Santisima Trinidad: red bands between black wales
+BAND = P.get("band_material", "HullOchre")
+# Painted trim of the fittings and the stern (frames, rails, balusters...): Victory's ochre planks; a ship can give its
+# own trim material, painted wood without planks (vertical work must not look like the deck)
+OCH = P.get("trim_material", "HullOchre")
+if OCH != "HullOchre":
+    material(OCH, "WoodPlain_01", tuple(P.get("trim_tint", (1.0, 0.8, 0.4))))
 material("Copper", "MetalRusty", (0.92, 0.52, 0.36), rough=0.45, metal=0.65)
 material("Deck", None, (1, 1, 1))
 _deck_tex = "E:/SailingGame/SailingGame/Assets/_Project/Art/Ships/HMSVictory/textures/VictoryDeck_{}.png"
+if "deck" in TEX_OVR: _deck_tex = OWN_TEX_DIR + "/" + TEX_OVR["deck"] + "_{}.png"
 def _deck_material():
     m = MATS["Deck"]; nt = m.node_tree; bsdf = nt.nodes.get("Principled BSDF")
     it = nt.nodes.new("ShaderNodeTexImage"); it.image = bpy.data.images.load(_deck_tex.format("baseColor"))
@@ -316,6 +358,23 @@ def add_box(bm, uv, c, ax, ay, az, sx, sy, sz, mi, uvs=1.0):
             l[uv].uv = ((co.y + co.x) / uvs, co.z / uvs)
     return faces
 
+def hammock_roll(i, h, M):
+    """A stowed hammock as it stands in the netting: an upright roll of canvas, squeezed flat between its neighbours
+    (0.34 x 0.26 m), bulging a little in the middle, lashed twice; i varies its height, lean and turn. Returns
+    (canvas, lashings) bmeshes placed by M (base at the origin)."""
+    r_ = [0.15, 0.174, 0.176, 0.168, 0.14, 0.07]                          # a rounded top, not a point
+    body = spar_bm(h, r_, segs=8, start=0, uvscale=0.8)                   # (8 sides: ~400 of them on a first rate)
+    lean = Matrix.Rotation(0.08 * math.sin(i * 1.7), 4, "Y") @ Matrix.Rotation(0.06 * math.cos(i * 2.3), 4, "X")
+    S = Matrix.Diagonal((1.0, 0.78, 1.0, 1.0)) @ Matrix.Rotation(0.4 * math.sin(i * 0.9), 4, "Z")
+    body.transform(M @ lean @ S)
+    lash = bmesh.new(); lash.loops.layers.uv.new()
+    for t_ in (0.3, 0.7):
+        rr = 0.172 + 0.006
+        ring_ = spar_bm(0.03, [rr, rr], segs=8, start=h * t_ - 0.015, cap=False)
+        me_ = bpy.data.meshes.new("tmp"); ring_.to_mesh(me_); ring_.free(); lash.from_mesh(me_); bpy.data.meshes.remove(me_)
+    lash.transform(M @ lean @ S)
+    return body, lash
+
 def spar_bm(length, radii, segs=10, along="Z", start=0.0, uvscale=2.0, cap=True):
     """Tapered round spar: radii sampled uniformly along its length."""
     bm = bmesh.new(); uv = bm.loops.layers.uv.new()
@@ -348,13 +407,21 @@ NT = 200
 OCHRE_BANDS = []
 for r in P["ports"][:3]:
     OCHRE_BANDS.append((r["z"] - r["size"][1] / 2 - 0.12, r["z"] + r["size"][1] / 2 + 0.12))
+# A ship's own paint scheme (Santisima Trinidad): bands [z0, z1, material] over a default colour, its own bottom
+PAINT = P.get("paint")
+SHELL_MATS = ["HullBlack", BAND, "Copper", "Deck", "PortBlack", "PortLidRed", "SternGlass", "MastWood"]
+if PAINT:
+    material("HullWhite", "Plank_05", (1.0, 1.0, 1.0))                 # white-painted strakes
+    material("BottomWood", "Plank_01", (1.05, 1.0, 0.92))              # the unpainted (tallowed) bottom
+    SHELL_MATS += ["HullWhite", "BottomWood"]
+    OCHRE_BANDS = [(a, b) for a, b, _ in PAINT["bands"]]
 Z_COMMON = min(top_base(px) for px in range(int(X_BOW), int(X_STERN), 5)) - 0.15
 levels = list(np.linspace(0, Z_COMMON, 48) ** 1.0)
 levels += [WL + 0.3] + [e for band in OCHRE_BANDS for e in band]
 levels = sorted(levels)
 clean = []
 for z in levels:
-    if not clean or z - clean[-1] > 0.08:
+    if not clean or z - clean[-1] > (0.035 if PAINT else 0.08):
         clean.append(z)
     else:
         clean[-1] = z if z in [WL + 0.3] + [e for band in OCHRE_BANDS for e in band] else clean[-1]
@@ -397,6 +464,11 @@ mid_face = max(bm.faces, key=lambda f: f.calc_center_median().x)
 if mid_face.normal.x < 0:
     for f in bm.faces: f.normal_flip()
 def paint_base(zbase):
+    if PAINT:
+        if zbase < WL + PAINT.get("bottom_above_wl", 0.3): return SHELL_MATS.index(PAINT.get("bottom", "Copper"))
+        for a, b, m in PAINT["bands"]:
+            if a - 1e-4 <= zbase <= b + 1e-4: return SHELL_MATS.index(m)
+        return SHELL_MATS.index(PAINT.get("default", BAND))
     if zbase < WL + 0.3: return 2                 # copper
     for a, b in OCHRE_BANDS:
         if a - 1e-4 <= zbase <= b + 1e-4: return 1
@@ -405,8 +477,9 @@ for f in bm.faces:
     f.material_index = paint_base(sum(BASE[v] for v in f.verts) / len(f.verts))
     for l in f.loops:
         co = l.vert.co
-        l[uv].uv = (co.y / 3.0, co.z / 3.0) if abs(f.normal.y) < 0.7 else (co.x / 3.0, co.z / 3.0)
-shell = new_obj("HullShell", bm, ["HullBlack", "HullOchre", "Copper"])
+        # the planks in the textures run along V: V along the ship (and across the ends), so the strakes lie fore and aft
+        l[uv].uv = (co.z / 2.4, co.y / 2.4) if abs(f.normal.y) < 0.7 else (co.z / 2.4, co.x / 2.4)
+shell = new_obj("HullShell", bm, SHELL_MATS)
 mod = shell.modifiers.new("Solidify", "SOLIDIFY")
 mod.thickness = 0.35; mod.offset = -1.0; mod.use_even_offset = True
 dg = bpy.context.evaluated_depsgraph_get()
@@ -423,7 +496,7 @@ if P.get("bulwark_red", False):
 bpy.data.objects.remove(shell)
 huv = hbm.loops.layers.uv.active or hbm.loops.layers.uv.new()
 # material slots for the joined hull: 0 black 1 ochre 2 copper 3 deck 4 portblack 5 lid 6 glass
-HULL_MATS = ["HullBlack", "HullOchre", "Copper", "Deck", "PortBlack", "PortLidRed", "SternGlass", "MastWood"]
+HULL_MATS = SHELL_MATS
 print(f"[hull] shell {len(hbm.faces)} faces ({time.time() - t1:.1f}s)")
 
 # ---------------------------------------------------------------- decks
@@ -448,7 +521,9 @@ def hull_face(vs, mi, want):
     f.material_index = mi
     for l in f.loops:
         co = l.vert.co
-        l[huv].uv = (co.y / 4.0, co.x / 4.0) if abs(f.normal.z) > 0.7 else ((co.y + co.x) / 3.0, co.z / 3.0)
+        # planks along V, as on the shell (y + x stood them on end: chevrons in the port boxes)
+        l[huv].uv = ((co.y / 4.0, co.x / 4.0) if abs(f.normal.z) > 0.7 else
+                     (co.z / 2.4, co.y / 2.4) if abs(f.normal.x) >= abs(f.normal.y) else (co.z / 2.4, co.x / 2.4))
     return f
 def well_deck():
     """Gangways along the sides at the top-deck level, the waist floor LIFT lower, bulkheads at both ends."""
@@ -543,6 +618,13 @@ for row in P["ports"]:
 
 PRB = bmesh.new(); PRUV = PRB.loops.layers.uv.new()   # port linings: own object, kept out of the hidden-face cull
 # open ports: bisect the planking and bulwark round the opening, drop what is inside, line the sides red
+def port_uv(f):
+    """Port box planks along V as on the shell (U up; (y + x, z) stood them on end and made chevrons)."""
+    n_ = f.normal
+    for l in f.loops:
+        co = l.vert.co
+        l[PRUV].uv = ((co.x / 1.5, co.y / 1.5) if abs(n_.z) > 0.7 else
+                      (co.z / 1.5, co.y / 1.5) if abs(n_.x) >= abs(n_.y) else (co.z / 1.5, co.x / 1.5))
 for p, nrm, tan, up, w, hgt, closed in PORT_CUTS:
     def near(f):
         d_ = f.calc_center_median() - p
@@ -566,11 +648,11 @@ for p, nrm, tan, up, w, hgt, closed in PORT_CUTS:
         vs = [PRB.verts.new(v) for v in (ro[k], ro[(k + 1) % 4], ri[(k + 1) % 4], ri[k])]
         f = PRB.faces.new(vs); f.material_index = 4 if closed else 5; f.normal_update()
         if f.normal.dot(p - f.calc_center_median()) < 0: f.normal_flip()
-        for l in f.loops: l[PRUV].uv = ((l.vert.co.y + l.vert.co.x) / 1.5, l.vert.co.z / 1.5)
+        port_uv(f)
     if closed:                                            # back of the recess: the dark of the gun deck
         f = PRB.faces.new([PRB.verts.new(v) for v in ri]); f.material_index = 4; f.normal_update()
         if f.normal.dot(nrm) < 0: f.normal_flip()
-        for l in f.loops: l[PRUV].uv = ((l.vert.co.y + l.vert.co.x) / 1.5, l.vert.co.z / 1.5)
+        port_uv(f)
 PORT_LINING = PRB
 print(f"[ports] {sum(1 for c in PORT_CUTS if not c[-1])} ports cut open, {sum(1 for c in PORT_CUTS if c[-1])} recessed")
 
@@ -623,6 +705,7 @@ def cannon_bm(L, r0, r1, drop=None):
     return bm
 CANNONS = []; GUNS_OPEN = []; GUN_ISSUES = []
 GUN = {"Lower": (3.0, 0.3, 0.2), "Middle": (2.9, 0.28, 0.19), "Upper": (2.7, 0.25, 0.17), "Quarter": (2.0, 0.21, 0.15)}
+GUN.update({k: tuple(v) for k, v in P.get("guns", {}).items()})   # barrel length, breech and muzzle radius per row
 # The guns are the Aleksandr frigate's (extract_cannon.py): the full gun with its tackle and trucks where the deck
 # under it is open to view, a lite one (barrel and carriage) on the closed gun decks; one shared mesh each,
 # scaled to the row's barrel length
@@ -650,6 +733,46 @@ _gb = bmesh.new(); _gb.from_mesh(GUN_FULL.data)
 _rope = {i for i, m in enumerate(GUN_FULL.data.materials) if m and "CannonRope" in m.name}
 bmesh.ops.delete(_gb, geom=[f for f in _gb.faces if f.material_index in _rope], context="FACES")
 _gb.to_mesh(GUN_FULL.data); _gb.free()
+# Our own turned barrel instead of the frigate's: its low-poly barrel flared into a trumpet at the muzzle with a knife
+# edge (feedback 2026-12-08: "the metal is a pixel thick, you could cut yourself"). Lathe profile in the library's
+# units (bore axis = local X from the breech, barrel_length 2.38): cascabel, base and reinforce rings, the chase,
+# a muzzle swell with a 12 cm thick face and a dark bore (GunBore) half a metre deep. UVs on the iron part of the
+# CannonMetal texture (its left 2/3 is plain cast iron).
+BARREL_PROFILE = [(-0.25, 0.0), (-0.23, 0.06), (-0.16, 0.05), (-0.1, 0.09), (-0.03, 0.2), (0.0, 0.252),
+                  (0.07, 0.252), (0.08, 0.234), (0.9, 0.214), (0.91, 0.226), (0.95, 0.226), (0.96, 0.206),
+                  (1.3, 0.196), (1.31, 0.208), (1.34, 0.208), (1.35, 0.188), (2.15, 0.165), (2.3, 0.205),
+                  (2.38, 0.212), (2.385, 0.2), (2.385, 0.092), (2.0, 0.092), (2.0, 0.0)]
+BORE_FROM = 20                                  # band index where the bore (GunBore) starts (band 19 = the iron muzzle face)
+material("GunBore", color=(0.015, 0.014, 0.013), rough=0.9)
+def turned_barrel(me):
+    bm_ = bmesh.new(); bm_.from_mesh(me)
+    uvl = bm_.loops.layers.uv.active or bm_.loops.layers.uv.new()
+    mi_ = next(i for i, m in enumerate(me.materials) if m and "CannonMetal" in m.name)
+    bmesh.ops.delete(bm_, geom=[f_ for f_ in bm_.faces if f_.material_index == mi_], context="FACES")
+    if "GunBore" not in [m.name for m in me.materials if m]: me.materials.append(MATS["GunBore"])
+    bi_ = [m.name for m in me.materials].index("GunBore")
+    SEG = 12; rings = []
+    for x_, r_ in BARREL_PROFILE:
+        if r_ == 0.0: rings.append([bm_.verts.new((x_, 0, 0))]); continue
+        rings.append([bm_.verts.new((x_, r_ * math.cos(2 * math.pi * k / SEG), r_ * math.sin(2 * math.pi * k / SEG))) for k in range(SEG)])
+    vacc = [0.0]
+    for (x0, r0_), (x1, r1_) in zip(BARREL_PROFILE, BARREL_PROFILE[1:]): vacc.append(vacc[-1] + math.hypot(x1 - x0, r1_ - r0_))
+    for i in range(len(rings) - 1):
+        A, B = rings[i], rings[i + 1]; mat_ = bi_ if i >= BORE_FROM else mi_
+        for k in range(SEG):
+            k2 = (k + 1) % SEG
+            vs_ = ([A[0], B[k2], B[k]] if len(A) == 1 else [A[k], A[k2], B[0]] if len(B) == 1 else [A[k], A[k2], B[k2], B[k]])
+            f_ = bm_.faces.new(vs_); f_.material_index = mat_
+            # smooth round, flat on the shoulders of the rings and the muzzle face (hard edges there)
+            f_.smooth = abs(BARREL_PROFILE[i][0] - BARREL_PROFILE[i + 1][0]) > 1e-4
+            for l_ in f_.loops:
+                kk = next((j for j in range(SEG) if (len(A) > 1 and l_.vert is A[j]) or (len(B) > 1 and l_.vert is B[j])), k)
+                if kk == 0 and k == SEG - 1: kk = SEG
+                ii = i if (l_.vert in A) else i + 1
+                l_[uvl].uv = (0.02 + 0.62 * kk / SEG, vacc[ii] / 3.0)
+    bmesh.ops.recalc_face_normals(bm_, faces=[f_ for f_ in bm_.faces if f_.material_index in (mi_, bi_)])
+    bm_.to_mesh(me); bm_.free()
+for _g in (GUN_FULL, GUN_LITE): turned_barrel(_g.data)
 ROW_H = {r["row"]: r["size"][1] for r in P["ports"]}
 for sname, rname, k, p, nrm, tan, up in cannons:
     L, r0, r1 = GUN[rname]
@@ -694,7 +817,7 @@ for g_ in GUN_ISSUES: print("  [gun]", g_)
 
 # ---------------------------------------------------------------- masts, yards, furled sails, shrouds
 M = P["masts"]
-KIT = 0.078  # kit mm -> m at 1:78
+KIT = P.get("kit_scale", 0.078)  # spar sizes in kit mm -> m (Victory: 1:78); 1.0 = given in metres
 
 def taper(dmax, dmin, n=5):
     return [(dmax + (dmin - dmax) * i / (n - 1)) * KIT / 2 for i in range(n)]
@@ -760,23 +883,32 @@ def rope_bm(a, b, r=0.05):
     bm.transform(Matrix.Translation(a) @ rot)
     return bm
 
-def rope_into(bm_, a, b, r=0.03, segs=3, mi=0):
-    """Thin closed-side rope segment added straight into bm_ (faces oriented outward)."""
+ROPE_LAY = 0.25     # m of rope per texture tile along it (the strands of Rope_01 show their lay)
+def rope_into(bm_, a, b, r=0.03, segs=3, mi=0, v0=None):
+    """Thin closed-side rope segment added straight into bm_ (faces oriented outward). Smooth shaded (a round rope,
+    not a three-sided prism) and UV-mapped: U round it, V along it from v0 (metres; None = from 0 at a)."""
     a, b = Vector(a), Vector(b); t = (b - a).normalized()
     u = t.cross(Vector((0, 0, 1)))
     if u.length < 1e-3: u = t.cross(Vector((1, 0, 0)))
     u.normalize(); w = t.cross(u)
     offs = [(u * math.cos(2 * math.pi * s / segs) + w * math.sin(2 * math.pi * s / segs)) * r for s in range(segs)]
     ra = [bm_.verts.new(a + o) for o in offs]; rb_ = [bm_.verts.new(b + o) for o in offs]
+    uvl = bm_.loops.layers.uv.active or bm_.loops.layers.uv.new()
+    va = (v0 or 0.0) / ROPE_LAY; vb = va + (b - a).length / ROPE_LAY
     for s in range(segs):
         s2 = (s + 1) % segs
         f = bm_.faces.new([ra[s], ra[s2], rb_[s2], rb_[s]]); f.normal_update()
-        if f.normal.dot(offs[s] + offs[s2]) < 0: f.normal_flip()
-        f.material_index = mi
+        flip = f.normal.dot(offs[s] + offs[s2]) < 0
+        if flip: f.normal_flip()
+        f.material_index = mi; f.smooth = True
+        uu = {ra[s]: (s / segs, va), ra[s2]: ((s + 1) / segs, va), rb_[s2]: ((s + 1) / segs, vb), rb_[s]: (s / segs, vb)}
+        for l_ in f.loops: l_[uvl].uv = uu[l_.vert]
 
 def path_into(bm_, pts, r=0.03, mi=0):
+    v_ = 0.0
     for i in range(len(pts) - 1):
-        rope_into(bm_, pts[i], pts[i + 1], r, mi=mi)
+        rope_into(bm_, pts[i], pts[i + 1], r, mi=mi, v0=v_)
+        v_ += (Vector(pts[i + 1]) - Vector(pts[i])).length
 
 def flemish_into(bm_, c, R=0.32, r=0.026, mi=0, turns=None):
     """A rope flaked down in a flat spiral (Flemish coil), lying on the deck at c."""
@@ -794,7 +926,7 @@ def bm_merge(dst, src):
 
 def deadeye_bm(c, mi, r=0.2):
     """Round deadeye: a thick wooden disc with rounded rim, face across the ship (axis X), centred at c."""
-    bm = spar_bm(0.14, [r * 0.8, r, r, r * 0.8], segs=14, along="X", start=-0.07)
+    bm = spar_bm(0.14, [r * 0.8, r, r, r * 0.8], segs=8, along="X", start=-0.07)
     for f in bm.faces: f.material_index = mi
     bm.transform(Matrix.Translation(Vector(c)))
     return bm
@@ -1053,12 +1185,21 @@ def dress_cyl(c, r, h, mat, axis="Z", segs=8):
 
 DI = P.get("deck_items"); COMP_AT = []
 if DI:
-    material("Hammocks", "Sail.002", (0.72, 0.70, 0.64), rough=0.95)
+    # stowed hammocks: grubby canvas in two shades (never white)
+    # (tints are linear: 0.3 is about half as bright to the eye)
+    material("Hammocks", "Sail.002", (0.34, 0.29, 0.21), rough=0.95)
+    material("Hammocks2", "Sail.002", (0.25, 0.23, 0.19), rough=0.95)
     material("DarkWood", "WoodBrown", (1.0, 0.92, 0.85))
     material("CaskWood", "BarrelWood_02", (1.0, 1.0, 1.0))
     material("CaskHoop", "BarrelMetal_01", (1.0, 1.0, 1.0), rough=0.5, metal=0.4)
     material("BoatWhite", "WoodPlain_01", (1.0, 0.97, 0.88))
-    FIT_MATS = ["DarkWood", "HullBlack", "Deck", "Iron", "HullOchre", "Hammocks", "MastWood", "BoatWhite", "CaskWood", "CaskHoop", "Rope"]
+    # each ship its own boats: paint outside / inside, sheer, how full the stern is (deck_items.boat_style)
+    BS = {"outside": "BoatWhite", "inside": "MastWood", "band": "HullBlack", "sheer": 0.18, "stern_full": 0.35}
+    BS.update(DI.get("boat_style", {}))
+    if BS["outside"] == "BoatRed": material("BoatRed", "Plank_03", (0.95, 0.9, 0.88))
+    FIT_MATS = ["DarkWood", "HullBlack", "Deck", "Iron", OCH, "Hammocks", "MastWood", "BoatWhite", "CaskWood", "CaskHoop", "Rope", "Hammocks2"]
+    for mn_ in (BS["outside"], BS["inside"], BS["band"]):
+        if mn_ not in FIT_MATS: FIT_MATS.append(mn_)
     FI = {n: i for i, n in enumerate(FIT_MATS)}
     mpts = DI["map_masts_disp"]
     def d2px(yd):
@@ -1076,7 +1217,7 @@ if DI:
     def merge(tmp, mat):
         for f in tmp.faces: f.material_index = FI[mat]
         me = bpy.data.meshes.new("tmp"); tmp.to_mesh(me); tmp.free(); fb.from_mesh(me); bpy.data.meshes.remove(me)
-    def cyl(c, r, h, mat, axis="Z", segs=14):
+    def cyl(c, r, h, mat, axis="Z", segs=10):
         tmp = spar_bm(h, [r, r], segs=segs, along="Z", start=-h / 2)
         rot = Matrix() if axis == "Z" else Matrix.Rotation(math.pi / 2, 4, "Y" if axis == "X" else "X")
         tmp.transform(Matrix.Translation(Vector(c)) @ rot)
@@ -1243,6 +1384,7 @@ if DI:
             box((dx(xd), yb(pc), z - sk["height"] / 2), 0.25, 0.25, sk["height"], "DarkWood")
         skid_top = max(skid_top, z + 0.15)
     # boats on the skids: open hull, bottom boards and thwarts visible from above
+    BOAT_FACES = set()
     def boat(y0, y1, xd, W, D):
         """Closed boat hull: outer skin, inner skin, gunwale and transom; faces oriented explicitly."""
         pa, pb = d2px(y0), d2px(y1)
@@ -1255,8 +1397,8 @@ if DI:
             if t < 0.55:
                 hw = W / 2 * max(0.04, math.sin(math.pi * t / 1.1) ** 0.6)
             else:
-                hw = W / 2 * (1 - 0.35 * ((t - 0.55) / 0.45) ** 2)   # full quarters, transom stern
-            sh = 0.18 * ((2 * t - 1) ** 2)                            # sheer: ends rise
+                hw = W / 2 * (1 - BS["stern_full"] * ((t - 0.55) / 0.45) ** 2)   # full quarters, transom stern
+            sh = BS["sheer"] * ((2 * t - 1) ** 2)                     # sheer: ends rise
             dd = D * (0.55 + 0.45 * math.sin(math.pi * min(1, t * 1.15)) ** 0.5)
             ring_o, ring_i = [], []
             for k in range(m):
@@ -1270,15 +1412,15 @@ if DI:
             outer.append(ring_o); inner.append(ring_i)
             axis.append(Vector((cx, yy, zg + sh - dd * 0.4)))
         faces = []
-        def face(vs, want_out, ref, mat="HullOchre"):
+        def face(vs, want_out, ref, mat=OCH):
             f = fb.faces.new(vs); f.normal_update()
             d = f.calc_center_median() - ref
             if (f.normal.dot(d) > 0) != want_out: f.normal_flip()
             f.material_index = FI[mat]; faces.append(f)
         for i in range(n - 1):
             for k in range(m - 1):
-                face([outer[i][k], outer[i][k + 1], outer[i + 1][k + 1], outer[i + 1][k]], True, axis[i], "HullBlack" if k in (0, m - 2) else "BoatWhite")
-                face([inner[i][k], inner[i][k + 1], inner[i + 1][k + 1], inner[i + 1][k]], False, axis[i], "Deck")
+                face([outer[i][k], outer[i][k + 1], outer[i + 1][k + 1], outer[i + 1][k]], True, axis[i], BS["band"] if k in (0, m - 2) else BS["outside"])
+                face([inner[i][k], inner[i][k + 1], inner[i + 1][k + 1], inner[i + 1][k]], False, axis[i], BS["inside"])
             for k in (0, m - 1):   # gunwales: normal up
                 f = fb.faces.new([outer[i][k], inner[i][k], inner[i + 1][k], outer[i + 1][k]]); f.normal_update()
                 if f.normal.z < 0: f.normal_flip()
@@ -1287,11 +1429,22 @@ if DI:
         for e in (0, n - 1):   # stem and transom: outward along the boat axis
             for k in range(m - 1):
                 face([outer[e][k], outer[e][k + 1], inner[e][k + 1], inner[e][k]], True, mid)
-        face(list(outer[n - 1]), True, mid, "HullBlack")        # transom outside
-        face(list(inner[n - 1]), False, mid, "Deck")            # transom inside
+        face(list(outer[n - 1]), True, mid, BS["band"])         # transom outside
+        face(list(inner[n - 1]), False, mid, BS["inside"])      # transom inside
         f = fb.faces.new([outer[n - 1][0], outer[n - 1][m - 1], inner[n - 1][m - 1], inner[n - 1][0]]); f.normal_update()
         if f.normal.z < 0: f.normal_flip()
         f.material_index = FI["DarkWood"]
+        # strakes run along the boat: V = along its length, U = round the girth (set here, before the stern boat is
+        # turned across the stern; the planar pass at the end leaves these faces alone)
+        # U from the strake (ring index k) the vertex is on: every plank follows the boat's own lines, no loops at the ends
+        strake = {}
+        for ring_ in outer + inner:
+            for k_, v_ in enumerate(ring_): strake[v_] = k_
+        for f_ in faces:
+            for l_ in f_.loops:
+                co_ = l_.vert.co
+                l_[fuv].uv = (strake.get(l_.vert, 0) * 0.16, co_.y / 1.6)
+            BOAT_FACES.add(f_)
         L = abs(yb(pb) - yb(pa))
         def inner_hw(i, z):
             """Half-width of the inner skin of ring i at height z (None: the ring's bottom is above z)."""
@@ -1385,6 +1538,15 @@ if DI:
                 px += hc["step_m"] / SK
             for h, pts in rails.items():
                 path_into(fb, pts, 0.03, mi=FI["HullBlack"])
+            if hc.get("filled"):   # the nettings stuffed with rolled hammocks
+                px = hc["from_px"]; i_ = 0
+                while px <= hc["to_px"]:
+                    zt_ = top_z(px) + hm["height"]
+                    xi = side * (hull_hb(px, top_z(px) - 0.05) - 0.12)
+                    hh = hc["height"] * (0.85 + 0.12 * math.sin(i_ * 2.1) * math.cos(i_ * 0.7))
+                    body, lash = hammock_roll(i_, hh, Matrix.Translation((xi, yb(px), zb(zt_ + 0.02))))
+                    merge(body, "Hammocks2" if (i_ * 7) % 5 in (1, 3) else "Hammocks"); merge(lash, "Rope")
+                    px += 0.27 / SK; i_ += 1
     # casks
     for px_, x_, n_ in DI.get("casks", []):
         for k in range(n_):
@@ -1432,7 +1594,11 @@ if DI:
             if sgn < 0 and pport.y > 0: continue                     # one rack per gap
             rc = pport - ax_ * 0.55 + along * (1.6 * sgn); rc.z = dz
             box((rc.x, rc.y, rc.z + 0.08), 0.24, 1.3, 0.16, "DarkWood")
-            for k in range(7):
+            # the garland holds 7, but how many are in it varies (some taken to the guns, gaps here and there)
+            rr_ = random.Random(int(abs(rc.y) * 1000) + int(abs(rc.x) * 7) + P.get("props", {}).get("seed", 0))
+            n_ = rr_.choice((0, 2, 3, 4, 5, 6, 7, 7))
+            slots = sorted(rr_.sample(range(7), n_))
+            for k in slots:
                 ball((rc.x, rc.y - 0.54 + 0.18 * k, rc.z + 0.24))
     # chain pumps by the mainmast: case, cistern, crank with handles
     mpx = M["Main"]["x_px"]
@@ -1463,6 +1629,7 @@ if DI:
     for x_, r_ in xs_:
         cyl((x_, (ya_ + yb2) / 2, skid_top + r_), r_, abs(yb2 - ya_), "MastWood", axis="Y", segs=8)
     for f in fb.faces:
+        if f in BOAT_FACES or FIT_MATS[f.material_index] == "Rope": continue      # (ropes carry their own UVs)
         for l in f.loops:
             co = l.vert.co
             l[fuv].uv = ((co.y + co.x) / 2.0, co.z / 2.0) if abs(f.normal.z) < 0.7 else (co.x / 2.0, co.y / 2.0)
@@ -1486,11 +1653,14 @@ HD = P.get("hull_details")
 if HD:
     for mn, args in (("DarkWood", ("WoodDark", (0.9, 0.85, 0.8))),):
         if mn not in MATS: material(mn, *args)
-    material("Gilt", color=(0.62, 0.4, 0.1), rough=0.45, metal=0.35)
-    material("FigureHeadGilt", color=(0.66, 0.44, 0.12), rough=0.4, metal=0.4)
+    # gold leaf: a metal (full metallic, warm gold albedo), not yellow paint
+    # (Tools/Textures/make_gold_texture.py: leaves, crinkles, patina)
+    material("Gilt", "Shared/Gilt_GoldLeaf", (1.0, 1.0, 1.0), rough=0.32, metal=1.0)
+    material("FigureHeadGilt", "Shared/Gilt_GoldLeaf", (1.03, 1.02, 1.0), rough=0.3, metal=1.0)
     material("RoyalBlue", color=(0.05, 0.09, 0.32), rough=0.5)
     material("RoyalRed", color=(0.45, 0.04, 0.03), rough=0.5)
-    DET_MATS = ["HullBlack", "HullOchre", "DarkWood", "Iron", "SternGlass", "Gilt", "Deck", "FigureHeadGilt", "RoyalBlue", "RoyalRed", "Rope", "PortBlack"]
+    DET_MATS = ["HullBlack", OCH, "DarkWood", "Iron", "SternGlass", "Gilt", "Deck", "FigureHeadGilt", "RoyalBlue", "RoyalRed", "Rope", "PortBlack"]
+    if WELL and WELL_CFG.get("rail") == "hammocks": DET_MATS += ["Hammocks", "Hammocks2"]
     DM = {n: i for i, n in enumerate(DET_MATS)}
     X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
     db = bmesh.new(); duv = db.loops.layers.uv.new()
@@ -1593,7 +1763,7 @@ if HD:
         cur = [Bs + X * (s * (0.8 + 0.14 * math.sin(a))) + U_ * (0.14 - 0.14 * math.cos(a)) * 1.0 for a in
                (math.pi * k / 8 for k in range(13))]
         dmerge(tube_path(cur, 0.05, 5), "FigureHeadGilt")
-    blob(fig + Vector((0, 0.75, fz - 0.75)), 0.32, 0.6, 0.35, "HullOchre")      # bracket on the stem head
+    blob(fig + Vector((0, 0.75, fz - 0.75)), 0.32, 0.6, 0.35, OCH)      # bracket on the stem head
     for s in (-1, 1):                                            # trailboards: carved gilt mouldings along the knee
         for dz_ in (0.35, 0.85):
             top_by_col = {}
@@ -1635,9 +1805,9 @@ if HD:
             p0 = (s * (hb_stem(z0) - 0.1), yb(stem_px(z0)) + 0.05, zb(z0))
             p2 = (s * 0.35, fig.y + 0.7 + 0.15 * k, fig.z + fz - 0.5 - 0.25 * k)
             p1 = (s * (hb_stem(z0) * 0.55 + 0.3), (p0[1] + p2[1]) / 2 + 0.4, min(p0[2], p2[2]) - 0.9 + 0.2 * k)
-            dmerge(tube_path(bezier(p0, p1, p2, 14), 0.09 if k else 0.12, 6), "HullOchre")
+            dmerge(tube_path(bezier(p0, p1, p2, 14), 0.09 if k else 0.12, 6), OCH)
         # timber head (upright) at the bulkhead corner
-        dbox((s * (hb_stem(zh) - 0.15), y_bh - 0.1, zb(zh + 0.9)), 0.25, 0.25, 1.8, "HullOchre")
+        dbox((s * (hb_stem(zh) - 0.15), y_bh - 0.1, zb(zh + 0.9)), 0.25, 0.25, 1.8, OCH)
 
     # ---- beakhead bulkhead: a row of arches (ochre pilasters and arches on black panels) from the head platform
     # up past the forecastle deck, like the reference model
@@ -1657,11 +1827,11 @@ if HD:
             dbox((xc, yfr + 0.03, zm), bw - 0.1, 0.04, H_, "PortBlack")                       # dark panel
             zc_ = zb(z1) - r - 0.1
             arc = [Vector((xc - r * math.cos(math.pi * j / 10), yfr - 0.02, zc_ + r * math.sin(math.pi * j / 10))) for j in range(11)]
-            dmerge(tube_path(arc, 0.07, 6), "HullOchre")
+            dmerge(tube_path(arc, 0.07, 6), OCH)
         for i in range(n + 1):
-            dbox((-w + bw * i, yfr - 0.02, zm), 0.2, 0.1, H_, "HullOchre")                    # pilasters
-        dbox((0, yfr - 0.03, zb(z1) + 0.06), 2 * w + 0.2, 0.12, 0.14, "HullOchre")           # cornice
-        dbox((0, yfr - 0.03, zb(z0) + 0.05), 2 * w + 0.2, 0.12, 0.1, "HullOchre")            # sill
+            dbox((-w + bw * i, yfr - 0.02, zm), 0.2, 0.1, H_, OCH)                    # pilasters
+        dbox((0, yfr - 0.03, zb(z1) + 0.06), 2 * w + 0.2, 0.12, 0.14, OCH)           # cornice
+        dbox((0, yfr - 0.03, zb(z0) + 0.05), 2 * w + 0.2, 0.12, 0.1, OCH)            # sill
 
     # ---- catheads + anchors
     ch = HD["cathead"]
@@ -1784,7 +1954,7 @@ if HD:
         if "entry_port" in HD: z_end = HD["entry_port"]["z"] + sheer(es["px"]) - 0.5   # up to the entry port's sill
         while zz < z_end:
             p, nrm, tan, up = surface_frame(es["px"], zz, s)
-            add_box(db, duv, p + nrm * 0.06, nrm, tan, up, 0.14, 0.6, 0.12, DM["HullOchre"], 2.0)
+            add_box(db, duv, p + nrm * 0.06, nrm, tan, up, 0.14, 0.6, 0.12, DM[OCH], 2.0)
             zz += 0.45
 
     # ---- stern: curved transom with galleries, rounded quarter galleries, lanterns
@@ -1840,6 +2010,9 @@ if HD:
     def arc_len(fn, u0, u1, z):
         pts = [fn(u0 + (u1 - u0) * i / 40, z) for i in range(41)]
         return sum((pts[i + 1] - pts[i]).length for i in range(40))
+    PIER = sg.get("pier_material", "HullBlack")      # between the windows: black (Victory) or gilt pilasters
+    # window frames, tier mouldings, balcony rails and lattice: ochre (Victory) or gold leaf (the Trinidad's model: dark field, gilt carving)
+    TRIM = sg.get("trim_material", OCH)
     def windows(fn, OUT, u0, u1, zw0, zw1, pitch, nU=25):
         """Row of sash windows: glass band, black piers, ochre frames, muntins, sill and head."""
         US_ = urange(u0, u1, nU)
@@ -1848,26 +2021,39 @@ if HD:
         n = max(2, round(al / pitch)); pil = 0.34
         for i in range(n + 1):
             ub = u0 + (u1 - u0) * i / n
-            post(fn, OUT, ub, zw0, zw1, 0.0, pil, 0.07, "HullBlack")
+            # the pier follows the (curved, raked) surface: a straight box set on the tangent at mid-height stuck out
+            # in a sharp wedge at the bottom of every tier of the quarter galleries
+            ua_, ub_ = max(u0, ub - pil / 2 * k), min(u1, ub + pil / 2 * k)
+            slab(fn, OUT, urange(ua_, ub_, 3), zw0, zw1, 0.0, 0.07, PIER)
             for sgn in (-1, 1):
                 uf = ub + sgn * (pil / 2 + 0.04) * k
                 if u0 - 1e-6 <= uf <= u1 + 1e-6:
-                    post(fn, OUT, uf, zw0, zw1, 0.0, 0.08, 0.09, "HullOchre")
+                    slab(fn, OUT, [uf - 0.04 * k, uf + 0.04 * k], zw0, zw1, 0.0, 0.09, TRIM)        # frames on the surface
             if i < n:
-                post(fn, OUT, u0 + (u1 - u0) * (i + 0.5) / n, zw0, zw1, 0.0, 0.04, 0.05, "HullOchre")
+                um_ = u0 + (u1 - u0) * (i + 0.5) / n
+                slab(fn, OUT, [um_ - 0.02 * k, um_ + 0.02 * k], zw0, zw1, 0.0, 0.05, TRIM)
         for zz in (zw0, zw1):
-            slab(fn, OUT, US_, zz - 0.06, zz + 0.05, 0.0, 0.1, "HullOchre")
+            slab(fn, OUT, US_, zz - 0.06, zz + 0.05, 0.0, 0.1, TRIM)
         zm = (zw0 + zw1) / 2
-        slab(fn, OUT, US_, zm - 0.025, zm + 0.025, 0.0, 0.05, "HullOchre")
+        slab(fn, OUT, US_, zm - 0.025, zm + 0.025, 0.0, 0.05, TRIM)
     def balustrade(fn, OUT, u0, u1, z0, h, walk, nU=25):
         US_ = urange(u0, u1, nU)
-        slab(fn, OUT, US_, z0 - 0.1, z0 + 0.06, -0.1, walk + 0.12, "HullOchre")          # walkway edge
+        slab(fn, OUT, US_, z0 - 0.1, z0 + 0.06, -0.1, walk + 0.12, TRIM)          # walkway edge
         slab(fn, OUT, US_, z0 + 0.06, z0 + h, -0.05, 0.06, "HullBlack")                 # dark back
         al = arc_len(fn, u0, u1, z0 + h / 2)
-        for u in urange(u0, u1, max(3, int(al / 0.2))):
-            post(fn, OUT, u, z0 + 0.06, z0 + h - 0.1, walk - 0.14, 0.09, 0.09, "HullOchre")
-        slab(fn, OUT, US_, z0 + h - 0.12, z0 + h, walk - 0.2, 0.18, "HullOchre")          # hand rail
-        slab(fn, OUT, US_, z0 + 0.06, z0 + 0.16, walk - 0.18, 0.14, "HullOchre")          # foot rail
+        if tr.get("lattice"):   # crossed laths in bays (the Trinidad's galleries on the model photos)
+            nbay = max(3, int(al / 0.62)); za_, zb2 = z0 + 0.14, z0 + h - 0.14
+            for i in range(nbay):
+                ua, ub_ = u0 + (u1 - u0) * i / nbay, u0 + (u1 - u0) * (i + 1) / nbay
+                for p1, p2 in (((ua, za_), (ub_, zb2)), ((ua, zb2), (ub_, za_))):
+                    a_ = spt(fn, OUT, p1[0], p1[1], walk - 0.12); b_ = spt(fn, OUT, p2[0], p2[1], walk - 0.12)
+                    dmerge(tube_path([a_, b_], 0.035, 4), TRIM)
+                post(fn, OUT, ua, z0 + 0.06, z0 + h - 0.1, walk - 0.14, 0.1, 0.1, TRIM)
+        else:
+          for u in urange(u0, u1, max(3, int(al / 0.2))):
+            post(fn, OUT, u, z0 + 0.06, z0 + h - 0.1, walk - 0.14, 0.09, 0.09, TRIM)
+        slab(fn, OUT, US_, z0 + h - 0.12, z0 + h, walk - 0.2, 0.18, TRIM)          # hand rail
+        slab(fn, OUT, US_, z0 + 0.06, z0 + 0.16, walk - 0.18, 0.14, TRIM)          # foot rail
     US = urange(-0.95, 0.95, 25)
     for z0, z1, open_ in tr["tiers"]:
         bh_ = 0.95 if open_ else 0.0
@@ -1876,7 +2062,7 @@ if HD:
         windows(tr_fn, OUT_T, -0.95, 0.95, z0 + bh_ + 0.15, z1 - 0.15, tr["window_pitch"])
         slab(tr_fn, OUT_T, US, z1 - 0.04, z1 + 0.03, 0.0, 0.06, "Gilt")
     # name band at the bottom: black with ochre/gilt mouldings
-    slab(tr_fn, OUT_T, urange(-1, 1, 27), zA - 0.02, zA + 0.16, 0.0, 0.14, "HullOchre")
+    slab(tr_fn, OUT_T, urange(-1, 1, 27), zA - 0.02, zA + 0.16, 0.0, 0.14, TRIM)
     slab(tr_fn, OUT_T, US, tr["tiers"][0][0] - 0.1, tr["tiers"][0][0] + 0.0, 0.0, 0.08, "Gilt")
     # gilt edging along the arched top and down the sides, royal arms in the middle
     edge = [tr_fn(u, ztop_t(u)) + Vector((0, 0.05, 0.02)) for u in urange(-1, 1, 25)]
@@ -1886,6 +2072,21 @@ if HD:
     for s in (-1, 1):
         side_edge = [tr_fn(s * 0.985, z) + Vector((0, 0.08, 0)) for z in urange(zA, zT, 14)]
         dmerge(tube_path(side_edge, 0.13, 6), "Gilt")
+    if tr.get("arch_scrolls"):
+        # carved gilt scrollwork along the arched crest, and a second (outer) arch down to the counter
+        for u in urange(-0.85, 0.85, int(tr["arch_scrolls"])):
+            p_ = tr_fn(u, ztop_t(u) - 0.2) + Vector((0, 0.1, 0))
+            blob(p_, 0.42, 0.12, 0.2, "Gilt")
+        for s_ in (-1, 1):
+            outer_edge = [tr_fn(s_ * 1.0, z) + Vector((s_ * 0.12, 0.12, 0)) for z in urange(zA - 0.4, zT, 16)]
+            dmerge(tube_path(outer_edge, 0.18, 6), "Gilt")
+    if tr.get("name_plaque"):
+        # the name board under the lowest windows: black, gilt border
+        w_, h_ = tr["name_plaque"]
+        zc_ = zA + 0.45
+        slab(tr_fn, OUT_T, urange(-w_, w_, 9), zc_ - h_ / 2, zc_ + h_ / 2, 0.02, 0.06, "HullBlack")
+        for zz in (zc_ - h_ / 2, zc_ + h_ / 2):
+            slab(tr_fn, OUT_T, urange(-w_, w_, 9), zz - 0.03, zz + 0.03, 0.02, 0.09, "Gilt")
     pc_ = tr_fn(0, zT + CR * 0.4)
     blob(pc_ + Vector((0, 0.12, 0)), 0.8, 0.16, 0.5, "Gilt")
     for s in (-1, 1):
@@ -1919,7 +2120,7 @@ if HD:
         loft_sheet(cols, "HullBlack")
         for z0, z1 in qg["tiers"]:
             windows(fn, OUT_Q, 0.12, 0.99, z0 + 0.3, z1 - 0.2, qg["window_pitch"], 14)
-            slab(fn, OUT_Q, urange(0.04, 1.0, 16), z0 - 0.02, z0 + 0.14, 0.0, 0.14, "HullOchre")
+            slab(fn, OUT_Q, urange(0.04, 1.0, 16), z0 - 0.02, z0 + 0.14, 0.0, 0.14, TRIM)
             slab(fn, OUT_Q, urange(0.06, 1.0, 16), z1 - 0.06, z1, 0.0, 0.08, "Gilt")
         # finial drop and dome knob
         pf = fn(0.62, qz0 - FIN)
@@ -1966,12 +2167,18 @@ if HD:
                 dbox(((x_ + c0) / 2, yq, zq + 1.0), c0 - x_, 0.15, 0.12, "DarkWood")
                 for xe_ in (x_, c0): dbox((xe_, yq, zq + 0.5), 0.12, 0.12, 1.0, "DarkWood")   # end posts
             x_ = c1
-        nb = int(2 * hbq / 0.4)
+        BW = HD.get("breastwork", {})
+        turned = BW.get("turned", False)
+        nb = int(2 * hbq / (0.22 if turned else 0.4))
         for i in range(nb + 1):
             xb_ = -hbq + 2 * hbq * i / nb
             if any(abs(xb_ - lx) < 0.7 for lx in lxs): continue
-            dbox((xb_, yq, zq + 0.5), 0.09, 0.09, 1.0, "DarkWood")
-        for i in range(14):                                       # fire buckets hung along the breastwork
+            if turned:   # turned balusters (the Spanish 'balaustrada' of Plano 3)
+                bal = spar_bm(0.9, [0.045, 0.07, 0.04, 0.06, 0.035], segs=8, start=0)
+                bal.transform(Matrix.Translation((xb_, yq, zq + 0.05))); dmerge(bal, BW.get("material", OCH))
+            else:
+                dbox((xb_, yq, zq + 0.5), 0.09, 0.09, 1.0, "DarkWood")
+        for i in range(14 if BW.get("buckets", True) else 0):     # fire buckets hung along the breastwork
             xb_ = -hbq + 0.6 + (2 * hbq - 1.2) * i / 13
             if any(abs(xb_ - lx) < 0.8 for lx in lxs): continue
             yk = yq + dirw * 0.14
@@ -1999,7 +2206,28 @@ if HD:
                 dmerge(tube_path([a + Vector((sx_, 0, 0)), a + Vector((sx_, 0, 0.75))], 0.03, 6), "HullBlack")
 
     # ---- rails along the gangways' inner edges, the long sides of the well: stanchions with two rails
-    if WELL:
+    if WELL and WELL_CFG.get("rail") == "hammocks":
+        # stowed hammocks in nettings along the gangways' inner edges (the model photos): iron cranes, rope rails,
+        # a row of grey-white rolls between them
+        for s_ in (-1, 1):
+            n_ = max(2, int(abs(yb(WELL[1]) - yb(WELL[0])) / 1.1))
+            rails_ = {0.35: [], 0.8: []}
+            for i in range(n_ + 1):
+                px_ = WELL[0] + (WELL[1] - WELL[0]) * i / n_
+                zt_ = zb(deck_top(px_)); xe = s_ * (well_hw(px_) + 0.1)
+                dbox((xe, yb(px_), zt_ + 0.45), 0.06, 0.06, 0.9, "Iron")
+                for h_ in rails_: rails_[h_].append(Vector((xe, yb(px_), zt_ + h_)))
+            for h_, pts_ in rails_.items(): dmerge(tube_path(pts_, 0.025, 5), "HullBlack")
+            dbox((s_ * (well_hw(WELL[0]) + 0.1), yb((WELL[0] + WELL[1]) / 2), zb(deck_top((WELL[0] + WELL[1]) / 2)) + 0.06),
+                 0.42, abs(yb(WELL[1]) - yb(WELL[0])), 0.12, "DarkWood")                       # the trough
+            L_ = abs(yb(WELL[1]) - yb(WELL[0])); k_ = int(L_ / 0.27)
+            for i in range(k_):
+                px_ = WELL[0] + (WELL[1] - WELL[0]) * (i + 0.5) / k_
+                zt_ = zb(deck_top(px_)); xe = s_ * (well_hw(px_) + 0.1)
+                hh = 0.66 + 0.08 * math.sin(i * 2.3) * math.cos(i * 0.6)
+                body, lash = hammock_roll(i + 50 * (s_ > 0), hh, Matrix.Translation((xe, yb(px_), zt_ + 0.12)))
+                dmerge(body, "Hammocks2" if (i * 7) % 5 in (1, 3) else "Hammocks"); dmerge(lash, "Rope")
+    elif WELL:
         for s_ in (-1, 1):
             n_ = max(2, int(abs(yb(WELL[1]) - yb(WELL[0])) / 1.2))
             top_r, mid_r = [], []
@@ -2119,14 +2347,56 @@ if HD:
             add_box(db, duv, p + nrm * 0.05 + up * 0.6, nrm, tan, up, 0.1, 1.2, 1.7, DM["PortLidRed"] if "PortLidRed" in DM else DM["HullBlack"], 2.0)
 
     for f in db.faces:
+        if DET_MATS[f.material_index] == "Rope": continue                           # (ropes carry their own UVs)
         for l in f.loops:
             co = l.vert.co
-            l[duv].uv = ((co.y + co.x) / 2.0, co.z / 2.0) if abs(f.normal.z) < 0.7 else (co.x / 2.0, co.y / 2.0)
+            # planks run along V: on the sides V goes along the ship (or across it on faces turned fore/aft), U up,
+            # as on the hull shell; (y + x, z) stood them on end and made chevrons on curved parts (quarter galleries)
+            n_ = f.normal
+            l[duv].uv = ((co.x / 2.4, co.y / 2.4) if abs(n_.z) >= 0.7 else
+                         (co.z / 2.4, co.y / 2.4) if abs(n_.x) >= abs(n_.y) else (co.z / 2.4, co.x / 2.4))
+    # ---- fenders: vertical black battens up the side amidships (the model photos), only where no gun port is
+    FD = HD.get("fenders")
+    if FD:
+        PORT_PX = [(r_["z"], r_["size"], r_["from_px"] + (r_["to_px"] - r_["from_px"]) * k / max(1, r_["count"] - 1))
+                   for r_ in P["ports"] for k in range(r_["count"])]
+        z0f, z1f = FD["z"]
+        def clear(px_):
+            if any(abs(px_ - p_) < (sz_[0] / 2 + 0.25) / SK and z0f - 0.3 < zr_ < z1f + 0.3 for zr_, sz_, p_ in PORT_PX):
+                return False
+            return all(abs(px_ - a_) > 14 for a_ in FD.get("avoid_px", []))
+        picked = []
+        for px_ in range(FD["from_px"], FD["to_px"]):
+            if clear(px_) and all(abs(px_ - q_) > FD.get("spacing_px", 30) for q_ in picked):
+                picked.append(px_)
+            if len(picked) >= FD["count"]: break
+        for px_ in picked:
+            for s_ in (-1, 1):
+                zs_ = [z0f + (z1f - z0f) * i / 10 for i in range(11)]
+                pts_ = [Vector((s_ * (hull_hb(px_, z_) + 0.08), yb(px_), zb(z_))) for z_ in zs_]
+                for a_, b_ in zip(pts_, pts_[1:]):
+                    d_ = b_ - a_
+                    frame_box(db, (a_ + b_) / 2, d_, 1, d_.length + 0.02, 0.24, 0.16, DM["HullBlack"])
+        print(f"[fenders] at px {picked}")
+    # gold: box-projected UVs (the blobs, scrolls and lantern parts are built without any), 0.8 m per tile
+    duv_ = db.loops.layers.uv.active
+    for f in db.faces:
+        if DET_MATS[f.material_index] not in ("Gilt", "FigureHeadGilt"): continue
+        nx, ny, nz = (abs(c_) for c_ in f.normal)
+        for l in f.loops:
+            co = l.vert.co
+            l[duv_].uv = ((co.y, co.z) if nx >= max(ny, nz) else (co.x, co.z) if ny >= nz else (co.x, co.y))
+            l[duv_].uv = (l[duv_].uv[0] / 0.8, l[duv_].uv[1] / 0.8)
     new_obj("HullDetails", db, DET_MATS, parent=root)
 for f in DRESS.faces:
+    if DRESS_MATS[f.material_index] == "Rope": continue                             # (ropes carry their own UVs)
     for l in f.loops:
         co = l.vert.co; l[DRESS_UV].uv = ((co.y + co.x) / 1.5, co.z / 1.5) if abs(f.normal.z) < 0.7 else (co.x / 1.5, co.y / 1.5)
-new_obj("DeckDressing", DRESS, DRESS_MATS, parent=root)
+if len(DRESS.faces):                              # (nothing to dress without deck_items: no object, no materials)
+    new_obj("DeckDressing", DRESS, DRESS_MATS, parent=root)
+# deck props scattered over the open decks (deck_props.py, params "props")
+_pp = os.path.join(os.path.dirname(os.path.abspath(__file__)), "deck_props.py")
+exec(compile(open(_pp, encoding="utf-8").read(), _pp, "exec"), globals())
 
 # ---------------------------------------------------------------- cull faces nobody can see
 # The game never shows the inside of the hull below the top deck: a face goes if all of its corners
@@ -2213,7 +2483,7 @@ if OUT_GLB != "-":
         bpy.ops.export_scene.gltf(filepath=path, export_format="GLTF_SEPARATE", export_texture_dir="_tex_tmp",
                                   export_yup=True, export_apply=True, **kw)
         folder = os.path.dirname(path)
-        tex_dirs = [os.path.dirname(TEX.format("x", "y")), os.path.dirname(_deck_tex)]
+        tex_dirs = [os.path.dirname(TEX.format("x", "y")), os.path.dirname(_deck_tex), SHARED_TEX_DIR] + ([OWN_TEX_DIR] if OWN_TEX_DIR else [])
         with open(path, encoding="utf-8") as f_: g_ = json.load(f_)
         for im_ in g_.get("images", []):
             fn = os.path.basename(im_["uri"])
@@ -2235,13 +2505,18 @@ if OUT_GLB != "-":
         json.dump(RIG, f_, indent=1)
     # ---- LODs: decimated copies (quadric edge collapse) of the heavy static parts, baked to ship space;
     # the game hangs each under its original (named <orig>_LOD1 / _LOD2), so it hides with it
-    LODS = P.get("lods", {"ratios": [0.3, 0.08], "prefixes": ["Hull", "HullDetails", "DeckFittings", "Shrouds_"]})
+    # DeckDressing and DeckProps (small things on deck) get a LOD1 copy and no LOD2 one: beyond LOD1 they are not drawn
+    # (MECHANICS.md -> M15)
+    LODS = P.get("lods", {"ratios": [0.3, 0.08], "prefixes": ["Hull", "HullDetails", "DeckFittings", "Shrouds_", "DeckDressing"]})
+    if P.get("props") and "DeckProps" not in LODS["prefixes"]: LODS["prefixes"] = LODS["prefixes"] + ["DeckProps"]
+    LOD_LAST = {"DeckProps": 1, "DeckDressing": 1}
     made = []
     src_objs = [o for o in bpy.data.objects if o.type == "MESH" and
                 any(o.name == p_ or (p_.endswith("_") and o.name.startswith(p_)) for p_ in LODS["prefixes"])]
     lod_stats = []
     for li, ratio in enumerate(LODS["ratios"], start=1):
         for o in src_objs:
+            if li > LOD_LAST.get(o.name, 99): continue
             me = o.data.copy()
             me.transform(o.matrix_world)
             ob = bpy.data.objects.new(f"{o.name}_LOD{li}", me)
@@ -2303,6 +2578,10 @@ if RENDERS != "-":
     views["09_bow_close"] = ((-20, yh - 16, 12), (0, yh + 4, 6), True)
     views["10_stern_close"] = ((-17, ys_ + 20, 12), (0, ys_ - 2, 7), True)
     views["12_stern_low"] = ((-24, ys_ + 26, 3), (0, ys_ - 8, 7), True)
+    views["19_quarter_gallery"] = ((-17, ys_ - 4, 6), (-6, ys_ + 0.5, 6.5), True)
+    views["20_stern_boat"] = ((-7, ys_ + 13, 3.5), (0, ys_ + 3, 9.5), True)
+    views["21_gilt"] = ((-5, ys_ + 9, 13), (0, ys_ + 1, 10.5), True)
+    views["22_quarter_aft"] = ((-16, ys_ + 13, 9), (-5, ys_ - 2, 9), True)
     yboat = yb(d2px(max(b_[1] for b_ in DI["boats"]))) if DI else 0     # boats' transoms
     views["13_boats"] = ((4.5, yboat + 6.5, 11.5), (0, yboat - 1.5, 8.2), True)
     views["11_waist"] = ((-14, 6, 16), (0, -2, 7.5), True)

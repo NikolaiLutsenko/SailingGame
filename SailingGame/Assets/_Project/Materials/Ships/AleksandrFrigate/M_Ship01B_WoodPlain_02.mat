@@ -25,7 +25,7 @@ Material:
     serializedVersion: 3
     m_TexEnvs:
     - _AOVolume:
-        m_Texture: {fileID: 11700000, guid: 1c6ad3af844f2b846b04a169dd0326f6, type: 2}
+        m_Texture: {fileID: 11700000, guid: a9988bd8346f6905e6d615a026eea001, type: 2}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _BaseMap:
@@ -36,25 +36,43 @@ Material:
         m_Texture: {fileID: 2800000, guid: d8358ebaae54883418773905353906db, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
+    - _DetailArray:
+        m_Texture: {fileID: 18700000, guid: bb2780173574e194282f2d83a5e76cea, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
     - _AODirt: 0.4
     - _AOFlat: 0.66512924
     - _AOStrength: 1
+    - _Algae: 0
+    - _BattleDamage: 0
     - _Brightness: 1
     - _BumpScale: 1
     - _ColorVariation: 0.1
     - _Cull: 0
     - _Cutoff: 0.5
+    - _DetailAO: 0.6
+    - _DetailAlbedo: 0.4
+    - _DetailBump: 1
+    - _DetailRough: 0.6
+    - _DetailScale: 3
+    - _DetailSlice: 1
     - _GrainStrength: 0.14
+    - _HueVariation: 0.04
     - _HullWet: 0
     - _Metallic: 0
+    - _PlankLength: 6
+    - _PlankWidth: 0.24
+    - _Puddles: 0.25
     - _SaltStrength: 0
     - _Saturation: 1
+    - _SeamStrength: 0
     - _Smoothness: 0.1
     - _SmoothnessVariation: 0.06
     - _UseNormalMap: 1
     - _WaterlineY: -1.1341553
+    - _Wear: 0.4
     - _WetDarken: 0.6
     - _WetHeight: 1.1
     - _WetSmoothness: 0.55

@@ -139,7 +139,7 @@ namespace SailingGame.Combat
                     muzzleSpeed = 120f;
                     diameter = 0.055f;
                     mass = 0.68f;
-                    maxElevation = 12f;   // high enough to sweep the tops and sails
+                    maxElevation = 8.5f;  // reach ~205 m level to level (was 12: ~275; user 2026-12-08: 60–70 m shorter)
                     pellets = 9;
                     pelletSpread = 2.5f;
                     reloadMultiplier = 0.7f;
