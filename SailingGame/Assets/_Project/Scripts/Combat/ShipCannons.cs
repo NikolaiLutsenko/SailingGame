@@ -855,10 +855,40 @@ namespace SailingGame.Combat
             return true;
         }
 
-        /// <summary>Fires every gun on one side, if it is loaded. Returns false if it was still reloading.</summary>
-        public bool Fire(Broadside side)
+        [Tooltip("A player's order to fire this close to the end of the reload is kept and carried out the moment the side is " +
+                 "loaded, s (2026-12-09: the sight read \"reloading 0 s\" for the last half second and a click then did nothing)")]
+        public float fireQueueWindow = 0.6f;
+        readonly float[] queuedUntil = { -1f, -1f };
+
+        /// <summary>Why a side would not fire now (for the player's log and HUD), or null if it would.</summary>
+        public string WontFireReason(Broadside side)
         {
-            if (!IsReady(side)) return false;
+            if (side == Broadside.Other) return "no side";
+            if (GunCount(side) == 0) return "no guns";
+            if (AliveCount(side) == 0) return "all guns wrecked";
+            if (MannedCount(side) == 0) return "no men for the guns";
+            if (FirableCount(side) == 0) return $"gun ports under water ({MannedCount(side)} manned guns)";
+            float left = ReloadRemaining(side);
+            return left > 0f ? $"reloading {left:F1} s" : null;
+        }
+
+        /// <summary>
+        /// Fires every gun on one side, if it is loaded. Returns false if it was still reloading. With
+        /// <paramref name="queue"/> (the player's orders) an order given less than fireQueueWindow before the end of the reload
+        /// is kept and fires the moment the side is loaded; any other refusal is logged with its reason.
+        /// </summary>
+        public bool Fire(Broadside side, bool queue = false)
+        {
+            if (!IsReady(side))
+            {
+                if (!queue || side == Broadside.Other) return false;
+                if (FirableCount(side) > 0 && ReloadRemaining(side) <= fireQueueWindow)
+                    queuedUntil[(int)side] = Time.time + fireQueueWindow + 0.1f;
+                else
+                    Debug.Log($"[Cannons] {name}: {side} won't fire — {WontFireReason(side)}");
+                return false;
+            }
+            if (side != Broadside.Other) queuedUntil[(int)side] = -1f;
             BroadsideOrdered?.Invoke(this, side);
             // The guns are laid now: the aim is locked for this broadside
             firingAim[(int)side] = sideAim[(int)side];
@@ -931,6 +961,12 @@ namespace SailingGame.Combat
             UpdateConvergence(Time.deltaTime);
             UpdatePorts();
             UpdateManning();
+            for (int s = 0; s < 2; s++)
+            {
+                if (queuedUntil[s] < 0f) continue;
+                if (Time.time > queuedUntil[s]) { queuedUntil[s] = -1f; continue; }
+                if (IsReady((Broadside)s)) Fire((Broadside)s);
+            }
             if (heelWatchUntil > 0f && body != null)
             {
                 if (!kickLogged && Time.time >= kickEnd)

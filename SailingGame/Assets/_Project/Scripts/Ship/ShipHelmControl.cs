@@ -14,6 +14,32 @@ namespace SailingGame.Ship
     public class ShipHelmControl : MonoBehaviour, IShipSteering
     {
         public SailPolar polar;
+
+        [Header("Speed by class")]
+        [Tooltip("Top speed x for a frigate (fewer guns than lineShipGuns). 2026-12-09: frigates +10%, ships of the line -10% (all used to sail alike)")]
+        public float frigateSpeed = 1.1f;
+        [Tooltip("Top speed x for a ship of the line (lineShipGuns guns or more)")]
+        public float lineShipSpeed = 0.9f;
+        [Tooltip("A ship with this many guns or more is a ship of the line (the rate system's 60+)")]
+        public int lineShipGuns = 60;
+        float classSpeed = -1f;
+
+        /// <summary>Top speed x for the ship's class: frigate or ship of the line, by her guns (MECHANICS.md M2.3).</summary>
+        public float ClassSpeed
+        {
+            get
+            {
+                if (classSpeed >= 0f) return classSpeed;
+                int guns = cannons != null ? cannons.GunCount(Broadside.Port) + cannons.GunCount(Broadside.Starboard) : 0;
+                if (guns <= 0) return 1f;   // the guns are not set up yet
+                classSpeed = guns >= lineShipGuns ? lineShipSpeed : frigateSpeed;
+                return classSpeed;
+            }
+        }
+
+        /// <summary>The speed this ship makes at a true wind angle with full sail and no damage (the polar x her class).</summary>
+        public float PolarSpeed(float trueWindAngle, float windSpeed) => polar.TargetSpeed(trueWindAngle, windSpeed) * ClassSpeed;
+
         [Tooltip("Maximum push, m/s^2")]
         public float maxAcceleration = 0.9f;
 
@@ -101,12 +127,13 @@ namespace SailingGame.Ship
         }
 
         /// <summary>Fire a side (Other = both). True if any gun went off.</summary>
-        public bool Fire(Broadside side)
+        /// <param name="queue">The player's order: kept if the side is a moment from loaded (ShipCannons.Fire).</param>
+        public bool Fire(Broadside side, bool queue = false)
         {
             if (cannons == null) return false;
-            if (side != Broadside.Other) return cannons.Fire(side);
-            bool port = cannons.Fire(Broadside.Port);
-            bool starboard = cannons.Fire(Broadside.Starboard);
+            if (side != Broadside.Other) return cannons.Fire(side, queue);
+            bool port = cannons.Fire(Broadside.Port, queue);
+            bool starboard = cannons.Fire(Broadside.Starboard, queue);
             return port || starboard;
         }
 
@@ -177,7 +204,7 @@ namespace SailingGame.Ship
             var wind = WindSystem.Instance;
             Vector3 bow = Bow;
             float speed = Vector3.Dot(rb.linearVelocity, bow);
-            targetSpeed = wind != null ? polar.TargetSpeed(wind.TrueWindAngle(bow), wind.Speed) * SailSet * (damage != null ? damage.SailPower : 1f) *
+            targetSpeed = wind != null ? PolarSpeed(wind.TrueWindAngle(bow), wind.Speed) * SailSet * (damage != null ? damage.SailPower : 1f) *
                           Mathf.Lerp(speedWithRaggedSails, 1f, Canvas) *
                           (crew != null ? crew.SpeedFactor : 1f) : 0f;
 

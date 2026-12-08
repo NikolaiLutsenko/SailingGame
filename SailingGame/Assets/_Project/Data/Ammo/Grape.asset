@@ -26,8 +26,8 @@ MonoBehaviour:
   spreadCloseExponent: 2.77
   spreadMin: 0.3
   pellets: 9
-  pelletSpread: 2.5
-  reloadMultiplier: 0.7
+  pelletSpread: 1.8
+  reloadMultiplier: 0.77
   hullPenetrationSpeed: 400
   yardPenetrationSpeed: 400
   sailSpeedKept: 0.95

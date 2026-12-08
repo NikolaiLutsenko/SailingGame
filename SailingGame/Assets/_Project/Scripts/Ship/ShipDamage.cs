@@ -72,6 +72,8 @@ namespace SailingGame.Ship
         [Tooltip("While foundering the ship loses this share of its buoyancy (air escaping, deck under), reached in founderTime")]
         [Range(0f, 1f)] public float founderLostBuoyancy = 0.5f;
         public float founderTime = 15f;
+        [Tooltip("A repair in place sets a ship upright when she is heeled or pitched more than this (or foundering), degrees")]
+        public float refloatTilt = 25f;
         [Tooltip("Once the deck is this deep, the wreck is gone, m")]
         public float goneDepth = 35f;
 
@@ -956,9 +958,15 @@ namespace SailingGame.Ship
             Debug.Log($"{name} founders: {WaterVolume:F0} m3 of water, {holes.Count} holes, heel {Heel:F0}°", this);
         }
 
-        /// <summary>Patches every hole, pumps the hold dry and heals every part. With <paramref name="resetPose"/> the ship goes back where she started.</summary>
+        /// <summary>
+        /// Patches every hole, pumps the hold dry and heals every part. With <paramref name="resetPose"/> the ship goes back
+        /// where she started. Without it a ship that was going down (foundering, or heeled / pitched more than
+        /// <see cref="refloatTilt"/>) is set upright on the water where she is, on her heading (2026-12-08: a new battle
+        /// started while the player's frigate was sinking bow first kept her at -70° trim, under the water).
+        /// </summary>
         public void Repair(bool resetPose)
         {
+            bool sinking = Foundering || Vector3.Angle(transform.up, Vector3.up) > refloatTilt;
             holes.Clear();
             partDamage.Clear();
             System.Array.Clear(sectionDamage, 0, sectionDamage.Length);
@@ -989,6 +997,22 @@ namespace SailingGame.Ship
                 gameObject.SetActive(true);
                 rb.linearVelocity = Vector3.zero;
                 rb.angularVelocity = Vector3.zero;
+            }
+            else if (sinking)
+            {
+                Vector3 fwd = transform.forward;
+                fwd.y = 0f;
+                if (fwd.sqrMagnitude < 1e-4f) { fwd = transform.up; fwd.y = 0f; }   // standing on her bow or stern
+                if (fwd.sqrMagnitude < 1e-4f) fwd = startRot * Vector3.forward;
+                Vector3 pos = transform.position;
+                pos.y = startPos.y;
+                var rot = Quaternion.LookRotation(fwd.normalized, Vector3.up);
+                transform.SetPositionAndRotation(pos, rot);
+                rb.position = pos;
+                rb.rotation = rot;
+                rb.linearVelocity = Vector3.zero;
+                rb.angularVelocity = Vector3.zero;
+                Debug.Log($"[Damage] {name}: was going down — set upright on the water where she was", this);
             }
         }
 

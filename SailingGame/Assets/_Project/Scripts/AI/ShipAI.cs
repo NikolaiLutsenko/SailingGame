@@ -68,6 +68,18 @@ namespace SailingGame.AI
         public float minRamSpeed = 3f;
         [Tooltip("After a ram (or one let go) not another for this long, s")]
         public float ramCooldown = 30f;
+        [Tooltip("A ram is given up only after its worth stays under his hold this long, s (2026-12-09: the worth jumps as the ships " +
+                 "turn; he took up a ram and dropped it 1-3 s later five times in one battle)")]
+        public float ramGiveUpDelay = 4f;
+        [Tooltip("A feint (false retreat) is only begun this close, m: further off there is nothing to lure her into (2026-12-09)")]
+        public float feintMaxRange = 300f;
+        [Tooltip("Rig this low (SailPower), he can't run: no retreat, he fights where he lies (2026-12-09)")]
+        public float cantRunRig = 0.2f;
+        [Tooltip("A side loaded longer than this, s, waits for less convergence: convergePatienceDecay of bloom more each second (2026-12-09)")]
+        public float convergePatienceAfter = 8f;
+        public float convergePatienceDecay = 0.03f;
+        [Tooltip("...but never fires on less convergence than this from waiting alone")]
+        public float convergePatienceFloor = 0.25f;
         [Tooltip("Running in to ram: HP a ball of her raking broadside takes from us (records 2026-12-08: 7-8.5 HP a hit), MECHANICS.md M16.4")]
         public float ramRakeHPPerBall = 8f;
         [Tooltip("...and the share of her guns that hit our bow on the way in")]
@@ -166,7 +178,8 @@ namespace SailingGame.AI
         float closeUntil = -1f, windowRolledAt = -1f;  // closing in for grape until then; her reload window rolled for
         // A retreat that gets nowhere (the distance not growing over 10 s): stern to her until 60 m further off
         float retreatCheckAt = -1f, retreatCheckDist, retreatStuckDist;
-        bool retreatStuck;
+        bool retreatStuck, cantRunNoted;
+        float ramLowSince = -1f;   // since when the ram under way has been worth less than his hold
 
         void UpdateRetreatProgress(float dist)
         {
@@ -599,6 +612,17 @@ namespace SailingGame.AI
                 if (fightsOn) uRetreat = 0f;
             }
             else { fightsOn = false; fightOnRollAt = -1f; }
+            // No rig, no running: stern to her at a standstill only hides the guns (battle_20261209_000651_4cfe: dismasted,
+            // 0.2 m/s, he "retreated" 120 s without a shot and sank). He fights where he lies
+            bool cantRun = power < cantRunRig;
+            if (cantRun && uRetreat > 0f)
+            {
+                if (!cantRunNoted)
+                    Note($"can't run (rig {power * 100f:F0}%): fights where he lies", $"не може тікати (рангоут {power * 100f:F0}%): б'ється на місці", "AI: fight dismasted");
+                cantRunNoted = true;
+                uRetreat = 0f;
+            }
+            else if (!cantRun) cantRunNoted = false;
             ReloadWindows(dist, inFight, !hurt && !stillHurt && mode != Mode.Retreat);
             if (shyUntil > Time.time) uEvade = Mathf.Max(uEvade, 1f);
 
@@ -616,7 +640,7 @@ namespace SailingGame.AI
                 closeUntil = Time.time + 20f;
                 recentLoss = 0f;
             }
-            if (tacRepairUntil > Time.time || (tacRepairing && crewOrders != null && crewOrders.Busy)) uRetreat = Mathf.Max(uRetreat, 1.3f);
+            if (!cantRun && (tacRepairUntil > Time.time || (tacRepairing && crewOrders != null && crewOrders.Busy))) uRetreat = Mathf.Max(uRetreat, 1.3f);
             else tacRepairing = false;
 
             Mode best = Mode.Approach;
@@ -707,7 +731,7 @@ namespace SailingGame.AI
             }
             if (!cap.Has(Trick.Feint) || !inFight || hurt || Time.time < feintRollAt || target.Helm == null) return 0f;
             float closing = Vector3.Dot(Flat(target.Velocity), Flat(transform.position - target.transform.position).normalized);
-            if (rel > 40f || closing < 0.5f || dist < IdealRange(ammo) * 0.9f) return 0f;
+            if (rel > 40f || closing < 0.5f || dist < IdealRange(ammo) * 0.9f || dist > feintMaxRange) return 0f;
             feintRollAt = Time.time + 45f;
             float ourWait = Mathf.Min(Wait(Broadside.Port), Wait(Broadside.Starboard));
             float e = 0.6f * Mathf.InverseLerp(0.5f, 3f, closing) + 0.4f * (ourWait < 2f ? 1f : 0.3f);
@@ -1059,7 +1083,7 @@ namespace SailingGame.AI
                 float dt = d / Mathf.Max(helm.TurnRateAt(v, sail) * 0.85f, 0.2f);
                 float twa = wind.TrueWindAngle(Dir(h + sign * d * 0.5f));
                 if (twa < 30f) eye = true;
-                float target = helm.polar.TargetSpeed(twa, wind.Speed) * sail * power;
+                float target = helm.PolarSpeed(twa, wind.Speed) * sail * power;
                 v = target > v ? Mathf.Min(target, v + helm.maxAcceleration * 0.7f * dt) : Mathf.Max(target, v * Mathf.Exp(-drag * dt));
                 t += dt;
                 h += sign * d;
@@ -1106,7 +1130,11 @@ namespace SailingGame.AI
             float worth = RamWorth(out Vector3 aim, out float closing, out float t);
             if (ramUntil > Time.time)
             {
-                if (worth > Cap.RamHold) { ramAim = aim; return 1.3f + 0.3f * worth; }
+                if (worth > Cap.RamHold) { ramAim = aim; ramLowSince = -1f; return 1.3f + 0.3f * worth; }
+                // A moment's dip (the ships turning) is not the end of it: on toward the last good aim for a while
+                if (ramLowSince < 0f) ramLowSince = Time.time;
+                if (Time.time - ramLowSince < ramGiveUpDelay) return 1.3f;
+                ramLowSince = -1f;
                 ramUntil = -1f;
                 ramRolledAt = Time.time + ramCooldown * 0.5f;
                 Note($"gives up the ram (no longer worth it: {worth:F2})", "кидає таран: більше не варто");
@@ -1124,6 +1152,7 @@ namespace SailingGame.AI
             if (!go) return 0f;
             ramUntil = Time.time + t + 10f;
             ramAim = aim;
+            ramLowSince = -1f;
             return 1.3f + 0.3f * worth;
         }
 
@@ -1153,7 +1182,7 @@ namespace SailingGame.AI
                 if (d < 1f) return 0f;
                 dir /= d;
                 // The speed we can make on that heading (not more than we will have, picking up way)
-                float vh = helm.polar.TargetSpeed(wind.TrueWindAngle(dir), wind.Speed) * power;
+                float vh = helm.PolarSpeed(wind.TrueWindAngle(dir), wind.Speed) * power;
                 v = Mathf.Max(0.5f * (Mathf.Max(helm.Speed, 0f) + vh), 0.1f);
                 t = d / v;
             }
@@ -1535,6 +1564,19 @@ namespace SailingGame.AI
         /// worse under fire — her loaded side on us in her reach, or hits just taken.
         /// </summary>
         float WantBloom => Cap.ConvergeWant(UnderFire());
+
+        /// <summary>
+        /// The spread he waits for on this side: his nerve's (WantBloom), less patient the longer the side has been loaded
+        /// past convergePatienceAfter (2026-12-09: an iron-nerved captain wanting 95% held a loaded side 47 s while the
+        /// ship's motion never let it pass 60%). Never past convergePatienceFloor's convergence from waiting alone.
+        /// </summary>
+        float WantBloomFor(Broadside side)
+        {
+            float want = WantBloom;
+            float over = cannons.LoadedFor(side) - convergePatienceAfter;
+            if (over > 0f) want = Mathf.Max(want, Mathf.Min(want + over * convergePatienceDecay, 1f - convergePatienceFloor));
+            return want;
+        }
 
         /// <summary>The spread his plans count on: the guns converged as far as he waits for (when calm).</summary>
         float PlanLay => cannons != null ? cannons.SpreadScaleAt(Cap.ConvergeWant(false)) : 1f;
@@ -1940,7 +1982,7 @@ namespace SailingGame.AI
                 {
                     // Stern to her first (the smallest target, out of her broadside), downwind if that is near enough;
                     // getting nowhere for 10 s: stern to her, wind or no wind (MECHANICS.md M6.2)
-                    UpdateRetreatProgress(dist);
+                    if (mode == Mode.Retreat) UpdateRetreatProgress(dist);   // a feint is meant to let her close (2026-12-09)
                     float downwind = retreatStuck ? 0f : 0.4f;
                     Vector3 away = Flat(wind.DirectionVector).normalized * downwind + (dist > 1f ? -to / dist : Vector3.zero);
                     goal = pos + (away.sqrMagnitude > 1e-4f ? away.normalized : helm.Bow) * 1000f;
@@ -2043,7 +2085,7 @@ namespace SailingGame.AI
             float theirAlong = Vector3.Dot(Flat(target.Velocity), bow);
             float want = theirAlong - Mathf.Clamp((rel - 90f) * 0.12f, -3f, 3f);
             float power = damage != null ? Mathf.Max(damage.SailPower, 0.05f) : 1f;
-            float full = helm.polar.TargetSpeed(wind.TrueWindAngle(bow), wind.Speed) * power;
+            float full = helm.PolarSpeed(wind.TrueWindAngle(bow), wind.Speed) * power;
             if (full < 0.5f) return 1f;
             // Never below his minimum (85% or 60%, his character): a ship barely moving barely turns
             return Mathf.Clamp(Mathf.Round(want / full / 0.05f) * 0.05f, minFightSail, 1f);
@@ -2196,7 +2238,7 @@ namespace SailingGame.AI
             Vector3 bow = helm.Bow;
             float cur = Heading(bow);
             float power = damage != null ? Mathf.Max(damage.SailPower, 0.05f) : 1f;
-            float maxV = Mathf.Max(helm.polar.TargetSpeed(130f, wind.Speed) * power, 0.1f);
+            float maxV = Mathf.Max(helm.PolarSpeed(130f, wind.Speed) * power, 0.1f);
             float vNow = Mathf.Max(helm.Speed, 0f);
             Vector3 gDir = hasGoal ? Flat(goal - pos) : Vector3.zero;
             if (gDir.sqrMagnitude > 1e-4f) gDir.Normalize();
@@ -2209,7 +2251,7 @@ namespace SailingGame.AI
                 float h = k * 5f;
                 Vector3 dir = Dir(h);
                 float twa = wind.TrueWindAngle(dir);
-                float v = helm.polar.TargetSpeed(twa, wind.Speed) * power;
+                float v = helm.PolarSpeed(twa, wind.Speed) * power;
                 float score = 0f;
                 if (hasGoal)
                 {
@@ -2395,7 +2437,7 @@ namespace SailingGame.AI
                 Vector3 tBow = target.Helm != null ? target.Helm.Bow : target.transform.forward;
                 float sinA = Mathf.Abs(Vector3.Cross(tBow, lineDir).y);
                 // The spread now, as converged as the side is, and once it has converged as far as he waits for (M5.6)
-                float layNow = cannons.SpreadScale(side), bloomNow = cannons.Bloom(side), wantBloom = WantBloom;
+                float layNow = cannons.SpreadScale(side), bloomNow = cannons.Bloom(side), wantBloom = WantBloomFor(side);
                 float chance = HitChance((int)a.kind, a, dist, sinA, layNow);
                 float settled = bloomNow > wantBloom ? HitChance((int)a.kind, a, dist, sinA, cannons.SpreadScaleAt(wantBloom)) : chance;
                 // The turn onto this heading is about to be given up: a fair shot is better than none
@@ -2423,13 +2465,16 @@ namespace SailingGame.AI
                 if (Time.time - goodSince[s] < difficulty.reactionTime) continue;
                 // Waits for the guns to converge (his nerve, M6.9.5) — unless it gains little, she is leaving the arc,
                 // the plan is about to be given up, or he has waited past all reason (the roll may never let them settle)
-                if (bloomNow > wantBloom && !lastChance)
+                // Those reasons to fire unconverged count only for a shot still worth its powder now (2026-12-09: "last
+                // chance" volleys at 400 m and x4 spread, 0 hits of 15)
+                if (bloomNow > wantBloom)
                 {
                     bool leaving = Mathf.Abs(off) > cannons.traverseLimit - 0.5f;
                     float waited = Time.time - goodSince[s] - difficulty.reactionTime;
                     bool tooLong = waited > cannons.SecondsToConverge(side, 1f, wantBloom) + 3f;
                     bool gains = chance < need || chance < settled * 0.9f;
-                    if (!leaving && gains && !(tooLong && chance >= need * 0.5f))
+                    bool fair = chance >= MinChance * 0.5f;
+                    if (gains && !(fair && (leaving || lastChance || tooLong)))
                     {
                         noShot[s] = $"converging {(1f - bloomNow) * 100f:F0}% (waits for {(1f - wantBloom) * 100f:F0}%)";
                         LogNoShot(s);

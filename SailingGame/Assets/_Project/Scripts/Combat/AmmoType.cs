@@ -139,6 +139,7 @@ namespace SailingGame.Combat
             {
                 case AmmoKind.Round:
                     displayName = "Round shot";
+                    reloadMultiplier = 1.1f;   // 2026-12-09: every shot +10% (was 1)
                     rigDamageSailsSet = 1f; rigDamageSailsFurled = 0.6f;   // furled canvas: less to tear, for any shot
                     break;
                 case AmmoKind.Chain:
@@ -148,7 +149,7 @@ namespace SailingGame.Combat
                     maxElevation = 14f;   // high enough to reach the rig at close range
                     spreadHeight = 7.5f;   // aimed at the rig, a tumbling shot: a wider circle (M5.6)
                     spreadRange = 300f;
-                    reloadMultiplier = 1.5f;
+                    reloadMultiplier = 1.65f;   // 2026-12-09: +10% (was 1.5)
                     hullPenetrationSpeed = 400f;
                     yardPenetrationSpeed = 30f;
                     sailSpeedKept = 0.9f;
@@ -173,8 +174,8 @@ namespace SailingGame.Combat
                     maxElevation = 8.5f;  // reach ~205 m level to level (was 12: ~275; user 2026-12-08: 60–70 m shorter)
                     pellets = 9;
                     spreadRange = 205f;
-                    pelletSpread = 2.5f;
-                    reloadMultiplier = 0.7f;
+                    pelletSpread = 1.8f;   // 2026-12-09: the cone tighter (was 2.5: at 140 m Ø 12 m, half the pellets over and under her)
+                    reloadMultiplier = 0.77f;   // 2026-12-09: +10% (was 0.7)
                     hullPenetrationSpeed = 400f;
                     yardPenetrationSpeed = 400f;
                     sailSpeedKept = 0.95f;

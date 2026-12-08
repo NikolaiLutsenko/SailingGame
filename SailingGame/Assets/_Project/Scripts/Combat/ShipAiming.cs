@@ -329,8 +329,8 @@ namespace SailingGame.Combat
                     if (helm != null) helm.AimAt(fireSide, p, shownAim.target);
                     else cannons.SetAimPoint(fireSide, p, shownAim.target);
                 }
-                if (helm != null) helm.Fire(fireSide);
-                else cannons.Fire(fireSide);
+                if (helm != null) helm.Fire(fireSide, true);
+                else cannons.Fire(fireSide, true);
             }
             var shipTarget = onShip ? aimTarget : null;
             shownAim = new ShownAim
@@ -827,8 +827,11 @@ namespace SailingGame.Combat
                 float y = Screen.height - n.y + 4f;
                 Color conv = convergence >= 0.97f ? readyColor : Color.Lerp(unconvergedColor, readyColor, convergence * 0.5f);
                 Shadowed(new Rect(n.x - 150f, y, 300f, 24f), $"aim {convergence * 100f:F0}%", TextAnchor.UpperCenter, conv);
-                if (reload > 0f)
-                    Shadowed(new Rect(n.x - 150f, y + 20f, 300f, 24f), $"reloading {reload:F0} s", TextAnchor.UpperCenter,
+                string wont = cannons.FirableCount(AimedSide) == 0 ? cannons.WontFireReason(AimedSide) : null;
+                if (wont != null)
+                    Shadowed(new Rect(n.x - 200f, y + 20f, 400f, 24f), wont, TextAnchor.UpperCenter, outOfRangeColor);
+                else if (reload > 0f)
+                    Shadowed(new Rect(n.x - 150f, y + 20f, 300f, 24f), $"reloading {Mathf.Ceil(reload):F0} s", TextAnchor.UpperCenter,
                              new Color(0.85f, 0.88f, 0.92f, 0.95f));
             }
         }

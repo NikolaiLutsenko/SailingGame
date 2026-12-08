@@ -61,8 +61,8 @@ namespace SailingGame.Ship
                 if (keyboard.commaKey.wasPressedThisFrame) wind.baseDirection = Mathf.Repeat(wind.baseDirection - windStep, 360f);
                 if (keyboard.periodKey.wasPressedThisFrame) wind.baseDirection = Mathf.Repeat(wind.baseDirection + windStep, 360f);
             }
-            if (keyboard.qKey.wasPressedThisFrame) helm.Fire(Broadside.Port);
-            if (keyboard.eKey.wasPressedThisFrame) helm.Fire(Broadside.Starboard);
+            if (keyboard.qKey.wasPressedThisFrame) helm.Fire(Broadside.Port, true);
+            if (keyboard.eKey.wasPressedThisFrame) helm.Fire(Broadside.Starboard, true);
             bool pick = false;
             if (keyboard.digit1Key.wasPressedThisFrame) { helm.SelectAmmo(AmmoKind.Round); pick = true; }
             if (keyboard.digit2Key.wasPressedThisFrame) { helm.SelectAmmo(AmmoKind.Chain); pick = true; }
@@ -229,6 +229,7 @@ namespace SailingGame.Ship
             int whole = cannons.AliveCount(side), guns = cannons.MannedCount(side);
             if (whole == 0) return cannons.GunCount(side) == 0 ? "no guns" : "all guns wrecked";
             if (guns == 0) return "no men for the guns";
+            if (cannons.FirableCount(side) == 0) return $"({guns}) PORTS UNDER WATER";
             string n = guns < whole ? $"{guns}/{whole} manned" : $"{guns}";
             float left = cannons.ReloadRemaining(side);
             return left > 0f ? $"({n}) reloading {left:F1} s" : $"({n}) READY";

@@ -27,7 +27,7 @@ MonoBehaviour:
   spreadMin: 0.3
   pellets: 1
   pelletSpread: 0
-  reloadMultiplier: 1
+  reloadMultiplier: 1.1
   hullPenetrationSpeed: 95
   yardPenetrationSpeed: 60
   sailSpeedKept: 0.97
