@@ -14,6 +14,7 @@ Shader "SailingGame/ShipSurface"
         [Toggle(_NORMALMAP)] _UseNormalMap ("Use Normal Map", Float) = 0
         _Smoothness ("Smoothness", Range(0, 1)) = 0.12
         _Metallic ("Metallic", Range(0, 1)) = 0
+        _ShadowSkyKeep ("Metal: Sky Reflection Kept In Shadow", Range(0, 1)) = 0.4
         _SmoothnessVariation ("Smoothness Variation Per Plank", Range(0, 0.3)) = 0.06
         _ColorVariation ("Colour Variation Per Plank", Range(0, 0.3)) = 0.08
         _GrainStrength ("Fine Grain Up Close", Range(0, 0.5)) = 0.12
@@ -130,6 +131,73 @@ Shader "SailingGame/ShipSurface"
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
+            // URP's UniversalFragmentPBR (17.3), minus debug display and clear coat, with one change: the sky reflection
+            // toward the sun (the baked cubemap holds the Mie glow around it, though not the disc) is shadowed by the
+            // main light's shadow. URP leaves reflections unshadowed, so shaded iron glinted with the light behind it.
+            // MECHANICS.md -> M14.6
+            half4 ShipFragmentPBR(InputData d, SurfaceData s)
+            {
+                BRDFData brdf;
+                InitializeBRDFData(s, brdf);
+                half4 shadowMask = CalculateShadowMask(d);
+                AmbientOcclusionFactor aoFactor = CreateAmbientOcclusionFactor(d, s);
+                uint meshRenderingLayers = GetMeshRenderingLayer();
+                Light mainLight = GetMainLight(d, shadowMask, aoFactor);
+                MixRealtimeAndBakedGI(mainLight, d.normalWS, d.bakedGI);
+                LightingData ld = CreateLightingData(d, s);
+
+                half3 R = reflect(-d.viewDirectionWS, d.normalWS);
+                half toSun = saturate(dot(R, mainLight.direction));
+                toSun *= toSun; toSun *= toSun; toSun *= toSun;              // ^8: ~0.3 at 30°, ~0.06 at 45° off the sun
+                // The rest of the sky too, on metal: shaded gilt mirrored the bright (at dusk red) sky and glowed like a
+                // lamp against the dark paint around it
+                half keep = lerp(1.0h, _ShadowSkyKeep, s.metallic) * (1.0h - toSun);
+                half sunOcc = lerp(1.0h, mainLight.shadowAttenuation, 1.0h - keep);
+                half NoV = saturate(dot(d.normalWS, d.viewDirectionWS));
+                half3 indirectDiffuse = d.bakedGI * aoFactor.indirectAmbientOcclusion;
+                half3 indirectSpecular = GlossyEnvironmentReflection(R, d.positionWS, brdf.perceptualRoughness, 1.0h,
+                                                                     d.normalizedScreenSpaceUV)
+                                       * aoFactor.indirectAmbientOcclusion * sunOcc;
+                ld.giColor = EnvironmentBRDF(brdf, indirectDiffuse, indirectSpecular, Pow4(1.0h - NoV));
+
+                BRDFData noClearCoat = (BRDFData)0;
+            #ifdef _LIGHT_LAYERS
+                if (IsMatchingLightLayer(mainLight.layerMask, meshRenderingLayers))
+            #endif
+                    ld.mainLightColor = LightingPhysicallyBased(brdf, noClearCoat, mainLight, d.normalWS, d.viewDirectionWS, 0.0h, false);
+
+            #if defined(_ADDITIONAL_LIGHTS)
+                InputData inputData = d;   // URP's LIGHT_LOOP_BEGIN reads it by this name
+                uint pixelLightCount = GetAdditionalLightsCount();
+                #if USE_CLUSTER_LIGHT_LOOP
+                [loop] for (uint lightIndex = 0; lightIndex < min(URP_FP_DIRECTIONAL_LIGHTS_COUNT, MAX_VISIBLE_LIGHTS); lightIndex++)
+                {
+                    CLUSTER_LIGHT_LOOP_SUBTRACTIVE_LIGHT_CHECK
+                    Light light = GetAdditionalLight(lightIndex, d, shadowMask, aoFactor);
+                #ifdef _LIGHT_LAYERS
+                    if (IsMatchingLightLayer(light.layerMask, meshRenderingLayers))
+                #endif
+                        ld.additionalLightsColor += LightingPhysicallyBased(brdf, noClearCoat, light, d.normalWS, d.viewDirectionWS, 0.0h, false);
+                }
+                #endif
+                LIGHT_LOOP_BEGIN(pixelLightCount)
+                    Light light = GetAdditionalLight(lightIndex, d, shadowMask, aoFactor);
+                #ifdef _LIGHT_LAYERS
+                    if (IsMatchingLightLayer(light.layerMask, meshRenderingLayers))
+                #endif
+                        ld.additionalLightsColor += LightingPhysicallyBased(brdf, noClearCoat, light, d.normalWS, d.viewDirectionWS, 0.0h, false);
+                LIGHT_LOOP_END
+            #endif
+            #if defined(_ADDITIONAL_LIGHTS_VERTEX)
+                ld.vertexLightingColor += d.vertexLighting * brdf.diffuse;
+            #endif
+            #if REAL_IS_HALF
+                return min(CalculateFinalColor(ld, s.alpha), HALF_MAX);
+            #else
+                return CalculateFinalColor(ld, s.alpha);
+            #endif
+            }
+
             Varyings vert(Attributes v)
             {
                 Varyings o = (Varyings)0;
@@ -210,7 +278,7 @@ Shader "SailingGame/ShipSurface"
                 d.bakedGI = SampleSH(d.normalWS);
                 d.shadowMask = half4(1, 1, 1, 1);
 
-                half4 color = UniversalFragmentPBR(d, s);
+                half4 color = ShipFragmentPBR(d, s);
                 color.rgb = MixFogColor(color.rgb, WeatherFogColor(d.viewDirectionWS), d.fogCoord);
                 return half4(color.rgb, 1.0);
             }

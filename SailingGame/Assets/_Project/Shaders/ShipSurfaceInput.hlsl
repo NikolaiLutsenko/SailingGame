@@ -15,6 +15,7 @@ CBUFFER_START(UnityPerMaterial)
     half _BumpScale;
     half _Smoothness;
     half _Metallic;
+    half _ShadowSkyKeep;        // share of the sky reflection a fully metallic surface keeps in the sun's shadow
     half _SmoothnessVariation;
     half _ColorVariation;
     half _GrainStrength;
