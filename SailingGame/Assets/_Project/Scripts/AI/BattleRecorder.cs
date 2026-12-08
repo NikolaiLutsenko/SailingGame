@@ -34,6 +34,7 @@ namespace SailingGame.AI
             public float helm = float.NaN, sail = float.NaN;
             public int ammo = -1;
             public CrewDuty duty = CrewDuty.Normal;
+            public float hardOverAt = -99f;   // the helm twitching between ¾ and full counts as one hard over (MECHANICS.md M12)
         }
 
         class Shot
@@ -443,7 +444,12 @@ namespace SailingGame.AI
             if (!float.IsNaN(w.helm) && helm != w.helm)
             {
                 Order(ship, "helm", helm.ToString("0.00", CultureInfo.InvariantCulture));
-                if (Mathf.Abs(helm) >= 1f && Mathf.Abs(w.helm) < 1f) AddMove(ship, "hard over");
+                if (Mathf.Abs(helm) >= 1f && Mathf.Abs(w.helm) < 1f)
+                {
+                    // 2026-12-08: a bot's helm going −0.75 ↔ −1 three times in 0.5 s gave three "hard over", each scored
+                    if (Time.time - w.hardOverAt > 5f) AddMove(ship, "hard over");
+                    w.hardOverAt = Time.time;
+                }
             }
             if (!float.IsNaN(w.sail) && sail != w.sail)
             {
