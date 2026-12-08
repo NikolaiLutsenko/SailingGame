@@ -177,6 +177,7 @@ namespace SailingGame.UI
                 MatSlider(ref y, x, width, lh, smokeMats, "_ShadowLift", "Shaded side lift", 0f, 1f, measure);
                 MatSlider(ref y, x, width, lh, smokeMats, "_YoungLift", "... young puff", 0f, 1f, measure);
                 MatSlider(ref y, x, width, lh, smokeMats, "_SunSaturation", "Sun colour (lit)", 0f, 1f, measure);
+                MatSlider(ref y, x, width, lh, smokeMats, "_SunHue", "Sun hue → yellow", 0.2f, 1f, measure);
                 MatSlider(ref y, x, width, lh, smokeMats, "_LiftSaturation", "Sun colour (shaded)", 0f, 1f, measure);
                 MatSlider(ref y, x, width, lh, smokeMats, "_Opacity", "Opacity", 0f, 3f, measure);
             }
@@ -310,7 +311,7 @@ namespace SailingGame.UI
                     if (m.HasProperty("_Tint")) sb.Append(" _Tint=").Append(m.GetColor("_Tint").ToString("F3"));
                 }
             }
-            Mat(smokeMats, "_SunScale", "_SkyScale", "_ShadowLift", "_YoungLift", "_SunSaturation", "_LiftSaturation", "_Opacity");
+            Mat(smokeMats, "_SunScale", "_SkyScale", "_ShadowLift", "_YoungLift", "_SunSaturation", "_LiftSaturation", "_SunHue", "_Opacity");
             Mat(sprayMats, "_SunSaturation", "_GlowCap");
             if (sky != null)
                 sb.Append(System.FormattableString.Invariant(

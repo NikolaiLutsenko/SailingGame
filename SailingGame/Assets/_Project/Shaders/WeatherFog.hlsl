@@ -28,4 +28,17 @@ half3 SunOnParticles(half3 sunColor, half saturation)
     return lerp(lum.xxx, sunColor, saturation);
 }
 
+// The sun's hue on particles moved toward yellow: each channel of the colour (scaled to its brightest) raised to
+// power k < 1 lifts the weak green and blue. Dusk (1, 0.37, 0.06) at k 0.5: (1, 0.61, 0.24); the near-white day sun
+// barely moves. Brightness kept. Dull smoke in the deep-red low sun read red and pink, where bright sails, pushed
+// to yellow by the tonemapper, did not (2026-12-08)
+half3 SunHueToYellow(half3 sunColor, half k)
+{
+    half m = max(sunColor.r, max(sunColor.g, sunColor.b));
+    if (m < 1e-4) return sunColor;
+    half3 c = pow(sunColor / m, k);
+    half lum = dot(sunColor, half3(0.2126, 0.7152, 0.0722));
+    return c * (lum / max(dot(c, half3(0.2126, 0.7152, 0.0722)), 1e-4));
+}
+
 #endif

@@ -16,7 +16,8 @@ Shader "SailingGame/GunSmoke"
         _Tint ("Smoke Tint", Color) = (0.75, 0.7275, 0.69, 1)   // 0.75 of white: under the weather light it shone (2026-12-08)
         _DustTint ("Wood Dust Tint (vertex colour G = 0)", Color) = (0.7, 0.62, 0.52, 1)
         _SunScale ("Sun Strength", Range(0, 3)) = 1.3
-        _SkyScale ("Sky Strength", Range(0, 3)) = 1.0
+        _SkyScale ("Sky Strength", Range(0, 3)) = 2.0
+        _SunHue ("Sun Hue Toward Yellow (1 as is, lower more yellow)", Range(0.2, 1)) = 0.5
         _SunSaturation ("Sun Colour Saturation (lit side)", Range(0, 1)) = 0.8
         _LiftSaturation ("Shaded Side: Sun Colour Kept", Range(0, 1)) = 0
         _Opacity ("Opacity", Range(0, 3)) = 1.2
@@ -68,6 +69,7 @@ Shader "SailingGame/GunSmoke"
                 half _SkyScale;
                 half _SunSaturation;
                 half _LiftSaturation;
+                half _SunHue;
                 half _Opacity;
                 half _Softness;
                 half _NearFade;
@@ -182,8 +184,10 @@ Shader "SailingGame/GunSmoke"
                 // The lit side in the sun's colour, a little greyed (_SunSaturation 0.8: at 1 pink at dusk); the lifted
                 // shaded side weaker (_ShadowLift 0.3) and grey (_LiftSaturation 0): lifted in the sun's colour the whole
                 // flat puff went pink at dusk (2026-12-08)
-                half3 sunLit = SunOnParticles(sun.color, _SunSaturation);
-                half3 liftColor = SunOnParticles(sun.color, _LiftSaturation);
+                // Its hue first moved toward yellow (_SunHue): the deep-red dusk sun made the smoke red (2026-12-08)
+                half3 sunHue = SunHueToYellow(sun.color, _SunHue);
+                half3 sunLit = SunOnParticles(sunHue, _SunSaturation);
+                half3 liftColor = SunOnParticles(sunHue, _LiftSaturation);
 
                 // Vertex colour G: 1 = powder smoke, 0 = dust and smoke from smashed wood (a hit)
                 half3 tint = lerp(_DustTint.rgb, _Tint.rgb, i.color.g);
