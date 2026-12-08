@@ -12,9 +12,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 68f2ebb9eed345e4fb40f6e6a76a66cb, type: 3}
   m_Name: Calm
   m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Weather.WeatherState
-  displayName: Calm
+  displayName: Near calm
   beaufort: 1
-  windSpeed: {x: 0, y: 2.5}
+  windSpeed: {x: 1.5, y: 2.5}
   directionDrift: 8
   driftPeriod: 240
   gustStrength: 0.2

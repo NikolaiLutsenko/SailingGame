@@ -28,6 +28,9 @@ namespace SailingGame.Wind
         [Range(0f, 1f)] public float upwindMin = 0.3f;
         [Tooltip("... rising to this at 60° off the wind (close-hauled); beyond it the curve above takes over")]
         [Range(0f, 1f)] public float closeHauledMin = 0.45f;
+        [Tooltip("Game rule: the sails always pull as if the wind were at least this, m/s (a dead calm would leave the " +
+                 "ships standing; the weather's lowest state, Near calm, starts here)")]
+        [Min(0f)] public float minDriveWind = 1.5f;
 
         /// <summary>Fraction of the best speed at a true wind angle: the curve, but never below the game's upwind floor.</summary>
         float Fraction(float trueWindAngle)
@@ -42,7 +45,7 @@ namespace SailingGame.Wind
         {
             float fraction = Fraction(trueWindAngle);
             // Smooth saturation instead of a hard clamp: speed grows with the wind, then levels off near hull speed
-            float raw = fraction * speedToWindRatio * Mathf.Max(windSpeed, 0f);
+            float raw = fraction * speedToWindRatio * Mathf.Max(windSpeed, minDriveWind);
             return maxSpeed * (float)System.Math.Tanh(raw / maxSpeed) * gameSpeedMultiplier;
         }
 

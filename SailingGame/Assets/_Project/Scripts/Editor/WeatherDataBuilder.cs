@@ -18,7 +18,7 @@ namespace SailingGame.EditorTools
         // Wind of every state starts as WindSystem's current values (drift ±8° / 240 s, gusts 20% / 12 s / 4°, puffs 35%)
         static readonly (string id, string name, int beaufort, float lo, float hi, string[] clouds)[] States =
         {
-            ("Calm",      "Calm",      1,  0f,   2.5f, null),
+            ("Calm",      "Near calm", 1,  1.5f, 2.5f, null),   // never quite still: ships must move (2026-12-08)
             ("Light",     "Light",     3,  2.5f, 6.5f, null),
             ("Fresh",     "Fresh",     5,  6.5f, 12f,  null),
             ("Strong",    "Strong",    7,  12f,  19f,  null),

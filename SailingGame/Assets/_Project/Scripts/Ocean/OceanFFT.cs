@@ -29,6 +29,9 @@ namespace SailingGame.Ocean
         [Range(0.5f, 30f)] public float windSpeed = 10f;
         [Tooltip("Distance over which the wind has been blowing, m. Bigger = longer, more developed waves")]
         [Min(1000f)] public float fetch = 150000f;
+        [Tooltip("Dimensionless fetch g·F/U² at which a sea is fully developed (JONSWAP meets Pierson-Moskowitz, ~2.2e4). " +
+                 "A weak wind's sea stops growing there, so the fetch above only matters for strong winds")]
+        [Min(1000f)] public float fullyDevelopedFetch = 22000f;
         [Tooltip("0 = waves from all directions, 1 = aligned with the wind")]
         [Range(0f, 1f)] public float spreadBlend = 0.85f;
         [Tooltip("Narrows the spread of long waves (swell)")]
@@ -190,8 +193,10 @@ namespace SailingGame.Ocean
         {
             spectrumDirty = false;
             float ws = Mathf.Max(windSpeed, 0.1f);
-            float alpha = 0.076f * Mathf.Pow(Gravity * fetch / ws / ws, -0.22f);
-            float peakOmega = 22f * Mathf.Pow(ws * fetch / Gravity / Gravity, -0.33f);
+            // A weak wind's sea is fully developed long before the fetch runs out: it grows no further (smaller, shorter waves)
+            float f = Mathf.Min(fetch, fullyDevelopedFetch * ws * ws / Gravity);
+            float alpha = 0.076f * Mathf.Pow(Gravity * f / ws / ws, -0.22f);
+            float peakOmega = 22f * Mathf.Pow(ws * f / Gravity / Gravity, -0.33f);
 
             // UI angle: 0 = +Z, 90 = +X. Spectrum angle: atan2(kz, kx).
             float windAngle = (90f - windDirection) * Mathf.Deg2Rad;
