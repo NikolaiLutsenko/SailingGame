@@ -23,11 +23,18 @@ namespace SailingGame.World
             public readonly List<Vector3> n = new List<Vector3>();
             public readonly List<Vector2> uv = new List<Vector2>();
             public readonly List<int>[] tris = { new List<int>(), new List<int>() };
+            public readonly List<Color> col = new List<Color>();   // only if every vertex has one (ground patches)
 
             public int Vert(Vector3 p, Vector3 normal, Vector2 t)
             {
                 v.Add(p); n.Add(normal.normalized); uv.Add(t);
                 return v.Count - 1;
+            }
+
+            public int Vert(Vector3 p, Vector3 normal, Vector2 t, Color c)
+            {
+                col.Add(c);
+                return Vert(p, normal, t);
             }
 
             public void Tri(int sub, int a, int b, int c) { tris[sub].Add(a); tris[sub].Add(b); tris[sub].Add(c); }
@@ -41,6 +48,7 @@ namespace SailingGame.World
                 m.SetVertices(v);
                 m.SetNormals(n);
                 m.SetUVs(0, uv);
+                if (col.Count == v.Count) m.SetColors(col);
                 m.subMeshCount = subs;
                 for (int s = 0; s < subs; s++) m.SetTriangles(tris[s], s, false);
                 m.RecalculateBounds();
@@ -105,6 +113,22 @@ namespace SailingGame.World
             float Rad(float t) => Mathf.Lerp(0.26f, 0.15f, t) * (1f + 0.6f * Mathf.Pow(1f - t, 8f));
             int sides = lod == 0 ? 8 : lod == 1 ? 5 : 3, rings = lod == 0 ? 12 : lod == 1 ? 4 : 1;
             Tube(b, 0, Path, Rad, sides, rings, 1.6f, 1f);
+            // M19.15 (the user's reference: roots and other ground under a palm on the sand): a flare of short roots
+            // from the foot, arching down into the sand (the palm stands 0.4 m deep: they leave it at 0.45–0.9)
+            if (lod < 2)
+            {
+                int roots = lod == 0 ? Random.Range(7, 11) : 5;
+                float ra0 = Random.Range(0f, 6.2832f);
+                for (int q = 0; q < roots; q++)
+                {
+                    float az = ra0 + q * 6.2832f / roots + Random.Range(-0.25f, 0.25f);
+                    Vector3 d = new Vector3(Mathf.Cos(az), 0f, Mathf.Sin(az));
+                    float L = Random.Range(0.55f, 1.1f), y0 = Random.Range(0.55f, 0.9f), r0 = Random.Range(0.05f, 0.085f);
+                    Vector3 RootPath(float t) => d * (0.2f + L * t) + Vector3.up * (y0 * (1f - t * t) + 0.05f - 0.25f * t);
+                    float RootRad(float t) => Mathf.Lerp(r0, r0 * 0.3f, t);
+                    Tube(b, 0, RootPath, RootRad, lod == 0 ? 5 : 3, lod == 0 ? 3 : 1, 0.6f, 0.5f);
+                }
+            }
 
             Vector3 top = Path(1f);
             int fronds = lod == 0 ? Random.Range(10, 14) : lod == 1 ? 8 : 5;
@@ -211,51 +235,205 @@ namespace SailingGame.World
 
         // ------------------------------------------------------------------ bush
 
+        /// <summary>Undergrowth kinds (M19.13; the user: "few kinds of bushes"): 0 round leafy bush, 1 a bigger wider one,
+        /// 2 fern, 3 tall narrow shrub, 4 large upright fern, 5 low wide mound. Ferns are fronds (the palm's leaf texture,
+        /// IslandFlora), the rest leaf cards (the bush's).</summary>
+        public static bool BushIsFern(int variant) => variant == 2 || variant == 4;
+
         public static Mesh Bush(int variant, int lod)
         {
             var old = Seed(3000 + variant);
             var b = new Builder();
-            float R = BushHeight * Random.Range(0.6f, 0.85f);
-            Vector3 centre = new Vector3(0f, BushHeight * 0.35f, 0f);
-            int cards = lod == 0 ? 14 : lod == 1 ? 6 : 3;
-            float size = lod == 0 ? 2f : lod == 1 ? 2.6f : 3.2f;
+            if (BushIsFern(variant))
+            {
+                // a rosette of fronds from the ground: rising, then arching over
+                bool big = variant == 4;
+                int fronds = lod == 0 ? (big ? 14 : 11) : lod == 1 ? 7 : 4;
+                int segs = lod == 0 ? 5 : lod == 1 ? 3 : 1;
+                float a0 = Random.Range(0f, 360f);
+                for (int f = 0; f < fronds; f++)
+                {
+                    float az = (a0 + f * 360f / fronds + Random.Range(-15f, 15f)) * Mathf.Deg2Rad;
+                    Vector3 dir = new Vector3(Mathf.Cos(az), 0f, Mathf.Sin(az));
+                    Vector3 across = Vector3.Cross(Vector3.up, dir);
+                    float L = (big ? Random.Range(1.9f, 2.6f) : Random.Range(1.1f, 1.6f)) * (lod == 2 ? 1.15f : 1f);
+                    float rise = big ? Random.Range(1.4f, 2.0f) : Random.Range(0.9f, 1.5f);
+                    float droop = rise * Random.Range(0.75f, 1.0f);
+                    float W = L * 0.42f;
+                    int prevL = -1, prevC = -1, prevR = -1;
+                    for (int sg = 0; sg <= segs; sg++)
+                    {
+                        float t = sg / (float)segs;
+                        Vector3 c = dir * (L * t) + Vector3.up * (L * (rise * t - droop * t * t) + 0.05f);
+                        float w = W * 0.5f * Mathf.Sin(Mathf.Lerp(0.25f, 1f, t) * Mathf.PI * 0.95f + 0.1f);
+                        Vector3 slope = (dir + Vector3.up * (rise - 2f * droop * t)).normalized;
+                        Vector3 nrm = Vector3.Cross(slope, across).normalized;
+                        if (nrm.y < 0f) nrm = -nrm;
+                        Vector3 outward = (dir * 0.5f + nrm).normalized;
+                        float v = t * 0.96f + 0.02f;
+                        int l = b.Vert(c - across * w - nrm * w * 0.25f, outward, new Vector2(0f, v));
+                        int cc = b.Vert(c, outward, new Vector2(0.5f, v));
+                        int r = b.Vert(c + across * w - nrm * w * 0.25f, outward, new Vector2(1f, v));
+                        if (sg > 0)
+                        {
+                            b.Quad(0, prevL, l, cc, prevC);
+                            b.Quad(0, prevC, cc, r, prevR);
+                        }
+                        prevL = l; prevC = cc; prevR = r;
+                    }
+                }
+                Random.state = old;
+                return b.Build($"Fern {variant} LOD{lod}");
+            }
+            // leaf-card shrubs of different builds
+            float hMul = variant == 3 ? 1.6f : variant == 5 ? 0.55f : variant == 1 ? 1.15f : 1f;
+            float rMul = variant == 3 ? 0.55f : variant == 5 ? 1.5f : variant == 1 ? 1.25f : 1f;
+            float H = BushHeight * hMul;
+            float R = BushHeight * Random.Range(0.6f, 0.85f) * rMul;
+            Vector3 centre = new Vector3(0f, H * 0.35f, 0f);
+            int cards = (lod == 0 ? 14 : lod == 1 ? 6 : 3) * (variant == 5 || variant == 1 ? 2 : 1) / (lod == 2 ? 1 : 1);
+            float size = (lod == 0 ? 2f : lod == 1 ? 2.6f : 3.2f) * (variant == 5 ? 0.85f : 1f);
             for (int k = 0; k < cards; k++)
             {
-                Vector3 p = centre + Vector3.Scale(Random.insideUnitSphere, new Vector3(R * 0.7f, BushHeight * 0.3f, R * 0.7f));
+                Vector3 p = centre + Vector3.Scale(Random.insideUnitSphere, new Vector3(R * 0.7f, H * 0.3f, R * 0.7f));
                 p.y = Mathf.Max(p.y, size * 0.25f);
-                Card(b, 0, p, size * Random.Range(0.8f, 1.2f), centre - Vector3.up * BushHeight * 0.4f, centre);
+                Card(b, 0, p, size * Random.Range(0.8f, 1.2f), centre - Vector3.up * H * 0.4f, centre);
             }
             Random.state = old;
             return b.Build($"Bush {variant} LOD{lod}");
         }
 
+        // ------------------------------------------------------------------ ground under palms (M19.15)
+
+        public const int GroundPatchVariants = 6, DryFrondVariants = 6;
+
+        /// <summary>
+        /// The ground under a palm on the sand (the user's reference: roots, dry leaves and darker earth round the foot;
+        /// "not the same each time"): a flat disc of ragged outline (three lobes of random phase), radius ≈ 1 (scaled 2–4
+        /// m), a little domed. Vertex alpha fades it out toward the edge; GroundPatch.shader draws litter, dark earth and
+        /// roots over the sand in it, each by a hash of its place.
+        /// </summary>
+        public static Mesh GroundPatch(int variant, int lod)
+        {
+            var old = Seed(5000 + variant);
+            var b = new Builder();
+            int seg = lod == 0 ? 24 : lod == 1 ? 14 : 8, rings = lod == 0 ? 5 : lod == 1 ? 3 : 2;
+            float p1 = Random.Range(0f, 6.28f), p2 = Random.Range(0f, 6.28f), p3 = Random.Range(0f, 6.28f);
+            float a1 = Random.Range(0.12f, 0.25f), a2 = Random.Range(0.08f, 0.18f), a3 = Random.Range(0.04f, 0.1f);
+            float sx = Random.Range(0.75f, 1.25f);
+            float R(float th) => 1f + a1 * Mathf.Sin(2f * th + p1) + a2 * Mathf.Sin(3f * th + p2) + a3 * Mathf.Sin(5f * th + p3);
+            int centre = b.Vert(new Vector3(0f, 0.05f, 0f), Vector3.up, new Vector2(0.5f, 0.5f), Color.white);
+            int prevRing = -1;
+            for (int r = 1; r <= rings; r++)
+            {
+                float t = r / (float)rings;
+                int ringStart = b.v.Count;
+                for (int q = 0; q < seg; q++)
+                {
+                    float th = q * 6.2832f / seg;
+                    float rr = R(th) * t;
+                    Vector3 p = new Vector3(Mathf.Cos(th) * rr * sx, 0.05f * (1f - t * t), Mathf.Sin(th) * rr / sx);
+                    float a = 1f - Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((t - 0.4f) / 0.6f));
+                    b.Vert(p, Vector3.up, new Vector2(p.x * 0.5f + 0.5f, p.z * 0.5f + 0.5f), new Color(1f, 1f, 1f, a));
+                }
+                for (int q = 0; q < seg; q++)
+                {
+                    int q1 = (q + 1) % seg;
+                    if (r == 1) b.Tri(0, centre, ringStart + q1, ringStart + q);
+                    else b.Quad(0, prevRing + q, prevRing + q1, ringStart + q1, ringStart + q);
+                }
+                prevRing = ringStart;
+            }
+            Random.state = old;
+            return b.Build($"Palm ground {variant} LOD{lod}");
+        }
+
+        /// <summary>A dead palm frond lying on the ground (M19.15): the frond of Palm, flattened, its tip on the sand,
+        /// a little twisted; length ≈ 3–4.5 m. The palm's leaf texture, tinted dry (IslandFlora).</summary>
+        public static Mesh DryFrond(int variant, int lod)
+        {
+            var old = Seed(6000 + variant);
+            var b = new Builder();
+            float L = Random.Range(3f, 4.5f), W = L * Random.Range(0.45f, 0.6f);
+            float arch = Random.Range(0.08f, 0.25f), bend = Random.Range(-0.35f, 0.35f), twist = Random.Range(-0.4f, 0.4f);
+            int segs = lod == 0 ? 6 : lod == 1 ? 3 : 1;
+            int pl = -1, pc = -1, pr = -1;
+            for (int s = 0; s <= segs; s++)
+            {
+                float t = s / (float)segs;
+                Vector3 c = new Vector3(L * (t - 0.4f), 0.04f + arch * Mathf.Sin(Mathf.PI * t), bend * L * t * t);
+                Vector3 across = new Vector3(-bend * 2f * t, Mathf.Sin(twist * t), 1f).normalized;
+                float w = W * 0.5f * Mathf.Lerp(0.6f, 1f, Mathf.Sin(Mathf.PI * Mathf.Lerp(0.15f, 1f, t)));
+                float v = t * 0.96f + 0.02f;
+                // the leaflets droop to the ground on both sides of the midrib
+                int l = b.Vert(c - across * w - Vector3.up * (c.y - 0.02f), Vector3.up, new Vector2(0f, v));
+                int cc = b.Vert(c, Vector3.up, new Vector2(0.5f, v));
+                int r = b.Vert(c + across * w - Vector3.up * (c.y - 0.02f), Vector3.up, new Vector2(1f, v));
+                if (s > 0) { b.Quad(0, pl, l, cc, pc); b.Quad(0, pc, cc, r, pr); }
+                pl = l; pc = cc; pr = r;
+            }
+            Random.state = old;
+            return b.Build($"Dry frond {variant} LOD{lod}");
+        }
+
         // ------------------------------------------------------------------ rock
 
+        /// <param name="variant">0–3 a single broken stone; 4 a flat slab; 5 three stones grown into each other; 6 five
+        /// (2026-12-09, the user: flat ones, chunky ones, "several stones one in another for a strange shape")</param>
         /// <param name="uvPerUnit">texture tiles per unit of the mesh (radius 1): small rocks tile less, big ones more</param>
         public static Mesh Rock(int variant, int lod, float uvPerUnit)
         {
             var old = Seed(4000 + variant);
             int subdiv = lod == 0 ? 3 : lod == 1 ? 2 : 1;
+            var b = new Builder();
+            if (variant < 4)
+                RockPiece(b, subdiv, 77 + variant * 13, new Vector3(Random.Range(0.8f, 1.3f), Random.Range(0.55f, 0.9f), Random.Range(0.8f, 1.3f)),
+                          Vector3.zero, 1f, uvPerUnit);
+            else if (variant == 4)
+                // a slab: wide, low, a flat broken top
+                RockPiece(b, subdiv, 501, new Vector3(Random.Range(1.3f, 1.6f), 0.32f, Random.Range(0.9f, 1.2f)), Vector3.zero, 1f, uvPerUnit, true);
+            else
+            {
+                // a cluster: a main stone and smaller ones pushed into it (they overlap, so it reads as one odd rock)
+                int pieces = variant == 5 ? 3 : 5;
+                for (int p = 0; p < pieces; p++)
+                {
+                    float sc = p == 0 ? 0.8f : Random.Range(0.4f, 0.65f);
+                    float ang = Random.Range(0f, Mathf.PI * 2f);
+                    Vector3 off = p == 0 ? Vector3.zero : new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang)) * Random.Range(0.55f, 0.85f)
+                                                         + Vector3.up * Random.Range(-0.15f, 0.25f);
+                    bool slab = p > 0 && Random.value < 0.35f;
+                    Vector3 sq = slab ? new Vector3(1.4f, 0.35f, 1f) : new Vector3(Random.Range(0.75f, 1.25f), Random.Range(0.6f, 1.1f), Random.Range(0.75f, 1.25f));
+                    RockPiece(b, Mathf.Max(1, subdiv - (p == 0 ? 0 : 1)), 601 + variant * 37 + p * 11, sq, off, sc, uvPerUnit, slab);
+                }
+            }
+            Random.state = old;
+            return b.Build($"Rock {variant} LOD{lod}");
+        }
+
+        /// <summary>One stone into <paramref name="b"/>: a noisy icosphere squashed, cut by a few planes (flat broken faces),
+        /// with a flatter base, at <paramref name="offset"/> × <paramref name="scale"/>.</summary>
+        static void RockPiece(Builder b, int subdiv, int seed, Vector3 squash, Vector3 offset, float scale, float uvPerUnit, bool flatTop = false)
+        {
             Icosphere(subdiv, out var pos, out var tris);
-            var squash = new Vector3(Random.Range(0.8f, 1.3f), Random.Range(0.55f, 0.9f), Random.Range(0.8f, 1.3f));
-            int seed = 77 + variant * 13;
-            // a few cutting planes: flat faces like broken limestone blocks
             int cuts = Random.Range(2, 5);
-            var planeN = new Vector3[cuts];
-            var planeD = new float[cuts];
+            var planeN = new Vector3[cuts + (flatTop ? 1 : 0)];
+            var planeD = new float[planeN.Length];
             for (int c = 0; c < cuts; c++) { planeN[c] = Random.onUnitSphere; planeD[c] = Random.Range(0.72f, 0.92f); }
+            if (flatTop) { planeN[cuts] = new Vector3(Random.Range(-0.15f, 0.15f), 1f, Random.Range(-0.15f, 0.15f)).normalized; planeD[cuts] = squash.y * 0.75f; }
             for (int i = 0; i < pos.Count; i++)
             {
                 Vector3 d = pos[i];
                 float r = 1f + 0.28f * Noise3(seed, d * 1.4f) + 0.1f * Noise3(seed + 1, d * 3.7f) + 0.035f * Noise3(seed + 2, d * 9f);
                 Vector3 p = Vector3.Scale(d * r, squash);
-                for (int c = 0; c < cuts; c++)
+                for (int c = 0; c < planeN.Length; c++)
                 {
                     float over = Vector3.Dot(p, planeN[c]) - planeD[c];
                     if (over > 0f) p -= planeN[c] * over * 0.85f;
                 }
-                if (p.y < -0.35f) p.y = -0.35f + (p.y + 0.35f) * 0.3f;   // a flatter base (sits on the ground)
-                pos[i] = p;
+                float baseY = -0.35f * squash.y / 0.7f;
+                if (p.y < baseY) p.y = baseY + (p.y - baseY) * 0.3f;   // a flatter base (sits on the ground)
+                pos[i] = p * scale + offset;
             }
             // smooth normals on the shared vertices, then each triangle gets its own vertices with a box-projected UV
             var nrm = new Vector3[pos.Count];
@@ -264,7 +442,6 @@ namespace SailingGame.World
                 Vector3 fn = Vector3.Cross(pos[tris[t + 1]] - pos[tris[t]], pos[tris[t + 2]] - pos[tris[t]]);
                 nrm[tris[t]] += fn; nrm[tris[t + 1]] += fn; nrm[tris[t + 2]] += fn;
             }
-            var b = new Builder();
             for (int t = 0; t < tris.Count; t += 3)
             {
                 Vector3 a = pos[tris[t]], bb = pos[tris[t + 1]], c = pos[tris[t + 2]];
@@ -277,8 +454,6 @@ namespace SailingGame.World
                 int i2 = b.Vert(c, nrm[tris[t + 2]], proj(c) * uvPerUnit);
                 b.Tri(0, i0, i1, i2);
             }
-            Random.state = old;
-            return b.Build($"Rock {variant} LOD{lod}");
         }
 
         // ------------------------------------------------------------------ cliff masses (PLAN_TerrainAAA §8)
@@ -295,7 +470,9 @@ namespace SailingGame.World
         public static Mesh Cliff(int shape, int kind, int lod)
         {
             var old = Seed(5000 + shape * 7 + kind * 31);
-            int subdiv = lod == 0 ? 4 : lod == 1 ? 3 : 2;
+            // 2026-12-09 (the user: "could be good with more polygons, then LODs"): 20480 / 1280 / 320 triangles (was
+            // 5120 / 1280 / 320); the same shape at every level, so the switch is not seen
+            int subdiv = lod == 0 ? 5 : lod == 1 ? 3 : 2;
             Icosphere(subdiv, out var pos, out var tris);
             Vector3 squash = shape switch
             {
@@ -331,6 +508,16 @@ namespace SailingGame.World
                 pn.Add(n.normalized);
                 pd.Add(Random.Range(0.55f, 0.85f));
             }
+            // chips: many small planes just under the surface — the edges and corners break into small facets and steps
+            // (the fine geometry the extra triangles are for)
+            int chips = 18 + Random.Range(0, 8);
+            for (int c = 0; c < chips; c++)
+            {
+                Vector3 n = Random.onUnitSphere;
+                if (n.y < -0.3f) n.y = -n.y;   // not on the buried foot
+                pn.Add(n.normalized);
+                pd.Add(Random.Range(0.8f, 0.95f));
+            }
 
             var onPlane = new int[pos.Count];
             for (int i = 0; i < pos.Count; i++)
@@ -364,8 +551,8 @@ namespace SailingGame.World
                     float k = 1f + 0.06f * (f < 0.65f ? 1f : -1.4f);
                     p.x *= k; p.z *= k;
                 }
-                // fine roughness, small enough to keep the broken faces flat
-                p += d * 0.018f * Noise3(seed + 4, d * 11f);
+                // fine roughness, small enough to keep the broken faces flat; a ridged octave makes cracks and small ribs
+                p += d * (0.018f * Noise3(seed + 4, d * 11f) - 0.022f * Mathf.Abs(Noise3(seed + 5, d * 6.5f)));
                 float foot = -0.55f * squash.y;
                 if (p.y < foot) p.y = foot + (p.y - foot) * 0.25f;
                 pos[i] = p;

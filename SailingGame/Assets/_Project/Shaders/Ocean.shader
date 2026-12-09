@@ -310,11 +310,24 @@ Shader "SailingGame/Ocean"
                 foam = max(foam, saturate(trailFoam * (0.3 + 1.6 * trailNoise * n) - 0.12) * 0.85);
                 // Surf: lines of broken water rolling in toward the shore, a steady white band at the waterline;
                 // and foam where waves break over reef crests and banks just under the surface (M19.5)
-                float shore = saturate(1.0 - isle.y / max(_SurfWidth, 0.1));
+                // M19.13 (the user: every coast, a closed lagoon too, ringed by the same thick double band): the surf
+                // scales with how open the spot is to the sea, and its width wanders along the shore (≈ 150 m noise)
+                float exposure = OceanIslandExposure(i.baseXZ);
+                float wander = 0.65 + 0.8 * saturate(OceanFoamNoise(i.baseXZ * 0.0067 + 3.1));
+                float surfW = max(_SurfWidth, 0.1) * lerp(0.6, 1.0, exposure) * wander;
+                float shore = saturate(1.0 - isle.y / surfW);
                 float phase = (isle.y + _OceanTime * _SurfSpeed) / max(_SurfSpacing, 0.5) * 6.2831853 + n * 2.5;
                 float surfLine = pow(saturate(sin(phase) * 0.5 + 0.5), 5.0);
-                float surf = shore * (shore * 0.55 + surfLine * 0.9);
+                float surf = shore * (shore * 0.55 + surfLine * 0.9 * lerp(0.4, 1.0, exposure)) * lerp(0.55, 1.0, exposure);
                 float shoalFoam = step(0.05, floorDepth) * saturate(1.0 - floorDepth / max(_ShoalFoamDepth, 0.05)) * saturate(0.5 + i.height);
+                // M19.15 (the user's flat sand bank a metre under the sea, milky white with foam all over): waves break
+                // where the floor rises — the edge of a bank or a reef — and on the open side, not over the whole flat
+                {
+                    float2 gx = float2(ddx(isle.x), ddy(isle.x));
+                    float2 sx = float2(length(ddx(i.baseXZ)), length(ddy(i.baseXZ)));
+                    float floorSlope = max(abs(gx.x) / max(sx.x, 1e-3), abs(gx.y) / max(sx.y, 1e-3));
+                    shoalFoam *= saturate((floorSlope - 0.012) / 0.04) * lerp(0.25, 1.0, exposure);
+                }
                 float shoreFade = saturate(1.0 - dist / max(_FoamFadeDistance * 2.5, 1.0));
                 foam = max(foam, saturate(max(surf, shoalFoam) * (0.3 + 1.4 * n) - 0.1) * _SurfStrength * shoreFade);
                 half3 foamLit = _FoamColor.rgb * (ambient + lightColor * (NdotL * 0.7 + 0.3) * lerp(0.5, 1.0, shadow));

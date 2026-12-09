@@ -37,7 +37,8 @@ namespace SailingGame.EditorTools
             ("Rock_Sandstone", 22f, 0.06f, 0.9f, 1f),
             ("Seabed_Pebbles", 5f, 0.15f, 0.8f, 1f),     // 2026-12-09: the shallows' pebbles and cobbles
             ("Seabed_Rock", 12f, 0.1f, 0.8f, 1f),        // 2026-12-09: rock under water, grown over with algae
-            // 2026-12-09 (night): kinds of beach (PLAN_TerrainAAA.md 6) — IslandMap.BeachKinds
+            // 2026-12-09 (night): kinds of beach (PLAN_TerrainAAA.md 6). Shingle and beachrock are no longer laid on the
+            // beaches (CLAUDE.md: no stone textures in the sand; MECHANICS.md M19.11): the slots stay, unweighted
             ("Sand_Black", 7f, 0.15f, 0.7f, 1f),          // basalt islands (v11: tile 6 → 7, normal 0.4 → 0.7 — the pebbles)
             ("Sand_Golden", 6f, 0.12f, 0.4f, 1f),         // sandstone islands
             ("Beach_Shingle", 5f, 0.2f, 0.8f, 1f),        // exposed headlands

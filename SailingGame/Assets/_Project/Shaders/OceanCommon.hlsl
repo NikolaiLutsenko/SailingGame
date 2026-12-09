@@ -33,6 +33,16 @@ float OceanIslandTop(float2 xz)
     return SAMPLE_TEXTURE2D_LOD(_IslandMapTex, sampler_IslandMapTex, uv, 0).w;
 }
 
+// How open to the sea this spot is, 0 (closed lagoon) … 1 (open sea): IslandMap.Exposure, M19.13
+TEXTURE2D(_IslandExposureTex); SAMPLER(sampler_IslandExposureTex);
+float OceanIslandExposure(float2 xz)
+{
+    if (_IslandMapParams2.x < 0.5) return 1.0;
+    float2 uv = ((xz - _IslandMapParams.xy) * _IslandMapParams.z + 0.5) / _IslandMapParams.w;
+    if (any(uv < 0.0) || any(uv > 1.0)) return 1.0;
+    return SAMPLE_TEXTURE2D_LOD(_IslandExposureTex, sampler_IslandExposureTex, uv, 0).r;
+}
+
 // Share of the open sea's wave height over this ground (same formula as IslandMap.WaveScale on the CPU)
 float OceanIslandWaveScale(float ground)
 {

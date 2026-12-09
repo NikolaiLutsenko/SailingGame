@@ -103,10 +103,10 @@ namespace SailingGame.MapGen
             int nq = near[k];
             float tilt = g == RockRelief.Sandstone && nq < stTan.Length && stTan[nq] > 0f
                 ? stTan[nq] * ((x - m.islands[nq].x) * stDx[nq] + (z - m.islands[nq].z) * stDz[nq]) : 0f;
-            return baseH + fade * r * Detail(x, z, g, baseH, tilt);
+            return baseH + fade * r * Detail(x, z, g, baseH, tilt, Smooth(0.75f, 1f, r));
         }
 
-        float Detail(float x, float z, byte g, float h, float tilt = 0f)
+        float Detail(float x, float z, byte g, float h, float tilt, float wallShare)   // wallShare: rock 0.75 → 1, how much of a wall
         {
             // domain warp: no straight noise rows
             float wx = x + 10f * Noise2D.Simplex(seed + 11, x / 50f, z / 50f);
@@ -140,7 +140,12 @@ namespace SailingGame.MapGen
                     break;
                 }
             }
-            return d;
+            // M19.15 (the user: rather than blocks set on a wall, "generate the terrain in that shape at once"): walls
+            // get buttresses and gullies ≈ 35 m apart and broken ledges ≈ 12 m — on a steep face a height step is a step
+            // out of the face, so the wall itself is broken rock, not a smooth slope with masses stuck on
+            float wallRelief = 7f * (Noise2D.Ridged(seed + 5, wx / 35f, wz / 35f, 3) - 0.45f)
+                             + 2.5f * Blocks(wx / 9f + 57f, wz / 9f - 13f);
+            return d + wallRelief * wallShare;
         }
 
         /// <summary>Jittered cells, each a flat slab at its own height, with steep but not vertical edges between: −1…1.</summary>

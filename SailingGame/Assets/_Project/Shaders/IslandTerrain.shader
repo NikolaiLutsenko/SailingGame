@@ -14,6 +14,10 @@ Shader "SailingGame/IslandTerrain"
         _BorderWarp ("Border warp, m (x: over 45 m, y: over 11 m)", Vector) = (16, 5, 0, 0)
         _MacroVar ("Macro variation (x: brightness ±, y: dry/lush tint)", Vector) = (0.2, 1, 0, 0)
         _Canopy ("Forest from afar (x: crowns amount)", Vector) = (0.85, 0, 0, 0)
+        _Wet ("Wet sand band (x: top above the sea, m; y: fade, m; z: amount; w: inland reach, m)", Vector) = (1.2, 0.7, 0.85, 14)
+        _AOStrength ("Baked AO (x: lighting, y: colour)", Vector) = (1, 0.45, 0, 0)
+        _DetailNormal ("Close-up detail normal (x: strength, y: fade end, m)", Vector) = (0.6, 45, 0, 0)
+        [NoScaleOffset] _AOTex ("Baked AO (set from script)", 2D) = "white" {}
     }
 
     SubShader
@@ -33,6 +37,10 @@ Shader "SailingGame/IslandTerrain"
         float4 _BorderWarp;                        // x: big warp (m), y: fine warp (m)
         float4 _MacroVar;                          // x: brightness swing (±), y: dry / lush tint amount
         float4 _Canopy;                            // x: how much the forest far away turns into crowns (0…1)
+        float4 _LayerFar[TERRAIN_MAX_LAYERS];      // x: how much the layer is smoothed far away (albedo → its mean, normal flat)
+        float4 _Wet;                               // x: top of the wet band above the sea (m), y: its fade (m), z: amount, w: how far inland (m)
+        float4 _AOStrength;                        // x: baked AO on the light, y: on the colour
+        float4 _DetailNormal;                      // x: close-up detail normal strength, y: where it is gone (m)
         ENDHLSL
 
         Pass
@@ -64,6 +72,10 @@ Shader "SailingGame/IslandTerrain"
 
             TEXTURE2D_ARRAY(_AlbedoArr); SAMPLER(sampler_AlbedoArr);
             TEXTURE2D_ARRAY(_NormalArr); SAMPLER(sampler_NormalArr);
+            TEXTURE2D(_AOTex); SAMPLER(sampler_AOTex);
+            // the sea's water map (IslandMap.FineWater, global): y = signed distance to the shore, m (negative on land)
+            TEXTURE2D(_IslandMapTex); SAMPLER(sampler_IslandMapTex);
+            float4 _IslandMapParams;   // xy = world xz of texel (0, 0), z = texels per m, w = texels per side
 
             struct Attributes
             {
@@ -121,7 +133,7 @@ Shader "SailingGame/IslandTerrain"
             //   between variants runs round stones rather than through them;
             // - far away the same layer at a 4.3× larger tile is mixed in (up to half from 300 m on): no chequerboard
             //   from the air, and its normal fades to 40 %.
-            void SampleLayer(uint l, float2 xz, float2 dx, float2 dy, float far, out half4 albedo, out half3 normalTS)
+            void SampleLayer(uint l, float2 xz, float2 dx, float2 dy, float far, float near, out half4 albedo, out half3 normalTS)
             {
                 float4 st = _LayerST[l];
                 float2 uv = xz * st.x, gx = dx * st.x, gy = dy * st.x;
@@ -165,6 +177,23 @@ Shader "SailingGame/IslandTerrain"
                     }
                     albedo.rgb = lerp(albedo.rgb, af, far * 0.5);
                     n *= 1.0 - 0.6 * far;
+                    // coarse-grained layers (the pebbly black sand) smoothed far away: their speckle turns to a
+                    // grainy mess from afar (2026-12-09, the user; MECHANICS.md M19.11)
+                    float fs = _LayerFar[l].x * far;
+                    [branch] if (fs > 0.001)
+                    {
+                        half3 mean = SAMPLE_TEXTURE2D_ARRAY_LOD(_AlbedoArr, sampler_AlbedoArr, float2(0.5, 0.5), l, 11).rgb;
+                        albedo.rgb = lerp(albedo.rgb, mean, fs * 0.85);
+                        n *= 1.0 - fs;
+                    }
+                }
+                // close-up detail (PLAN_TerrainAAA 1.6, MECHANICS.md M19.11): the layer's own normal at a 3.7× finer tile,
+                // turned, added under ≈ 45 m — the ground keeps a fine grain right under the camera instead of blurring
+                [branch] if (near > 0.001)
+                {
+                    float2 ud = mul(float2x2(0.6, -0.8, 0.8, 0.6), uv) * 3.7 + 0.31;
+                    half2 nd = SAMPLE_TEXTURE2D_ARRAY_GRAD(_NormalArr, sampler_NormalArr, ud, l, gx * 3.7, gy * 3.7).rg * 2.0h - 1.0h;
+                    n += mul(float2x2(0.6, 0.8, -0.8, 0.6), nd) * (half)(near * _DetailNormal.x);
                 }
                 albedo.rgb *= _LayerTint[l].rgb;
                 half z = sqrt(saturate(1.0h - dot(n, n)));
@@ -172,18 +201,38 @@ Shader "SailingGame/IslandTerrain"
             }
 
             // The three layers at one projection's coordinates, blended by height: albedo, smoothness, tangent normal
-            void LayersAt(float2 xz, float2 dx, float2 dy, uint i0, uint i1, uint i2, float w0, float w1, float w2, float far,
+            void LayersAt(float2 xz, float2 dx, float2 dy, uint i0, uint i1, uint i2, float w0, float w1, float w2, float far, float near,
                           out half3 albedo, out half smooth, out half3 nTS)
             {
                 half4 a0 = 0, a1 = 0, a2 = 0;
                 half3 n0 = half3(0, 0, 1), n1 = n0, n2 = n0;
-                SampleLayer(i0, xz, dx, dy, far, a0, n0);
-                SampleLayer(i1, xz, dx, dy, far, a1, n1);
+                SampleLayer(i0, xz, dx, dy, far, near, a0, n0);
+                SampleLayer(i1, xz, dx, dy, far, near, a1, n1);
                 [branch] if (w2 > 0.01)
                 {
                     half4 ta; half3 tn;
-                    SampleLayer(i2, xz, dx, dy, far, ta, tn);
+                    SampleLayer(i2, xz, dx, dy, far, near, ta, tn);
                     a2 = ta; n2 = tn;
+                }
+                // M19.13 (the user: "the joints of elements that do not match in colour" — bare rock next to green grass
+                // read as a cut-out): where rock meets green, the rock takes on the green's colour (moss and soil in its
+                // cracks), the more the greener the mix, so the border fades instead of switching
+                {
+                    bool g0 = i0 == 1u || i0 == 2u || i0 == 15u, g1 = i1 == 1u || i1 == 2u || i1 == 15u, g2 = i2 == 1u || i2 == 2u || i2 == 15u;
+                    float gW = (g0 ? w0 : 0.0) + (g1 ? w1 : 0.0) + (g2 ? w2 : 0.0);
+                    [branch] if (gW > 0.02 && gW < 0.98)
+                    {
+                        half3 gA = ((g0 ? a0.rgb * w0 : 0.0h) + (g1 ? a1.rgb * w1 : 0.0h) + (g2 ? a2.rgb * w2 : 0.0h)) / max(gW, 1e-4);
+                        // M19.15 (the user: the green on the rocks too dark): 0.65 → 0.3, and toward the green's lighter tone
+                        half moss = (half)(saturate(gW * 1.8) * 0.3);
+                        gA = lerp(gA, gA * 1.6h, 0.5h);
+                        bool r0 = i0 == 3u || i0 == 6u || i0 == 7u, r1 = i1 == 3u || i1 == 6u || i1 == 7u, r2 = i2 == 3u || i2 == 6u || i2 == 7u;
+                        // multiply-tint: the rock keeps its cracks and grain, its colour goes the green's way
+                        half3 lumG = max(dot(gA, half3(0.3h, 0.59h, 0.11h)), 0.02h);
+                        if (r0) a0.rgb = lerp(a0.rgb, gA * (dot(a0.rgb, half3(0.3h, 0.59h, 0.11h)) / lumG), moss);
+                        if (r1) a1.rgb = lerp(a1.rgb, gA * (dot(a1.rgb, half3(0.3h, 0.59h, 0.11h)) / lumG), moss);
+                        if (r2) a2.rgb = lerp(a2.rgb, gA * (dot(a2.rgb, half3(0.3h, 0.59h, 0.11h)) / lumG), moss);
+                    }
                 }
                 // height blend: the layer standing higher shows through first
                 float h0 = w0 + a0.a * _LayerST[i0].w, h1 = w1 + a1.a * _LayerST[i1].w, h2 = w2 + a2.a * _LayerST[i2].w;
@@ -215,6 +264,54 @@ Shader "SailingGame/IslandTerrain"
                     float4 c = SAMPLE_TEXTURE2D_ARRAY(_ControlArr, sampler_ControlArr, cuv, s);
                     w[4 * s] = c.r; w[4 * s + 1] = c.g; w[4 * s + 2] = c.b; w[4 * s + 3] = c.a;
                 }
+                // The wet sand at the waterline, from this pixel's own height (2026-12-09, the user: a "chocolate bar" of
+                // squares on the wet sand — the band came from the 13.7 m weight texels): white and golden sand turn to
+                // the wet layer from _Wet.x m above the sea down to 0.4 m under it; black sand is dark already.
+                // M19.12 (the user: "the wet sand only by the water"): and only within _Wet.w m of the shore — low flats
+                // inland, under 1.2 m but far from the sea, were wet all over
+                float3 Ng = normalize(i.normalWS);
+                float y = i.positionWS.y;
+                {
+                    float2 wuv = ((i.positionWS.xz - _IslandMapParams.xy) * _IslandMapParams.z + 0.5) / max(_IslandMapParams.w, 1.0);
+                    float shoreDist = _IslandMapParams.w > 0.5 ? SAMPLE_TEXTURE2D_LOD(_IslandMapTex, sampler_IslandMapTex, wuv, 0).y : 0.0;
+                    float inland = max(0.0, -shoreDist);
+                    float wet = saturate((_Wet.x - y) / max(_Wet.y, 0.01)) * saturate((y + 0.4) / 0.4) * _Wet.z
+                              * saturate(1.0 - (inland - _Wet.w) / max(_Wet.w * 0.6, 1.0));
+                    float take = (w[0] + w[11]) * wet;
+                    w[0] *= 1.0 - wet; w[11] *= 1.0 - wet; w[13] += take;
+                }
+                // M19.15 (CLAUDE.md: no stone textures on the beach or in the surf; the user saw a strip of cobbles at the
+                // waterline): the sea floor's pebbles and rock (8, 9) only deeper than 1 m, fully from 2 m — above, they
+                // turn to the beach's own sand (the strongest of white, black, golden here)
+                {
+                    float keep = saturate((-y - 1.0) / 1.0);
+                    float moved = (w[8] + w[9]) * (1.0 - keep);
+                    w[8] *= keep; w[9] *= keep;
+                    uint sl = w[10] > w[0] && w[10] >= w[11] ? 10u : (w[11] > w[0] ? 11u : 0u);
+                    [unroll] for (int q = 0; q < TERRAIN_MAX_LAYERS; q++) w[q] += (uint)q == sl ? moved : 0.0;
+                }
+                // Walls too steep for sand (M19.12; the user's sea stack, half its wall golden sand): a stack or a cliff
+                // narrower than a few 13.7 m weight texels takes the beach's and the sea floor's layers up its sides. On
+                // ground steeper than ≈ 40° (fully from ≈ 52°) sand, wet sand and the sea-floor layers turn to the
+                // island's rock (AO texture G), under water to the algae-grown rock
+                {
+                    // M19.15 (the user: rock smudges on the beaches): never at the beach — below 0.5 m (the beach's steep berm
+                    // at the waterline, the surf, the shallows) the soft layers stay, fully rock only from 2.5 m up
+                    float steep = saturate((0.77 - Ng.y) / 0.16) * saturate((y - 0.5) / 2.0);
+                    [branch] if (steep > 0.001)
+                    {
+                        float kind = SAMPLE_TEXTURE2D(_AOTex, sampler_AOTex, i.positionOS.xz * _ControlUV.xy).g;
+                        uint rockL = (kind < 0.25 ? 3u : (kind < 0.75 ? 6u : 7u));
+                        float moved = 0.0;
+                        [unroll] for (int q = 0; q < TERRAIN_MAX_LAYERS; q++)
+                        {
+                            bool soft = q == 0 || q == 4 || q == 5 || q == 8 || q == 10 || q == 11 || q == 12 || q == 13 || q == 14;
+                            float m = soft && (uint)q != rockL ? w[q] * steep : 0.0;
+                            moved += m; w[q] -= m;
+                        }
+                        [unroll] for (int r = 0; r < TERRAIN_MAX_LAYERS; r++) w[r] += (uint)r == rockL ? moved : 0.0;
+                    }
+                }
                 uint i0 = 0, i1 = 0, i2 = 0;
                 float w0 = -1, w1 = -1, w2 = -1;
                 [unroll] for (int l = 0; l < TERRAIN_MAX_LAYERS; l++)
@@ -233,7 +330,8 @@ Shader "SailingGame/IslandTerrain"
                 float2 xz = i.positionOS.xz;
                 float viewDist = distance(i.positionWS, GetCameraPositionWS());
                 float far = smoothstep(40.0, 300.0, viewDist);
-                float3 N = normalize(i.normalWS);
+                float near = 1.0 - smoothstep(_DetailNormal.y * 0.4, _DetailNormal.y, viewDist);
+                float3 N = Ng;
 
                 // Projections (PLAN_TerrainAAA.md 1.5): from above on gentle ground; on steep walls (karst towers, cliffs,
                 // MECHANICS.md M19.7) from the side, along x and along z weighted by the wall's facing — a planar map
@@ -249,7 +347,7 @@ Shader "SailingGame/IslandTerrain"
                 [branch] if (wTop > 0.02)
                 {
                     half3 a; half sm; half3 nt;
-                    LayersAt(xz, dxT, dyT, i0, i1, i2, w0, w1, w2, far, a, sm, nt);
+                    LayersAt(xz, dxT, dyT, i0, i1, i2, w0, w1, w2, far, near, a, sm, nt);
                     float3 T = normalize(cross(N, float3(0, 0, 1)));   // u along +x, v along +z
                     float3 B = cross(T, N);
                     albedo += a * wTop; smooth += sm * wTop; nWS += (T * nt.x + B * nt.y + N * nt.z) * wTop;
@@ -257,14 +355,14 @@ Shader "SailingGame/IslandTerrain"
                 [branch] if (wX > 0.02)   // a wall facing ±x: u along z, v up
                 {
                     half3 a; half sm; half3 nt;
-                    LayersAt(zy, dxX, dyX, i0, i1, i2, w0, w1, w2, far, a, sm, nt);
+                    LayersAt(zy, dxX, dyX, i0, i1, i2, w0, w1, w2, far, near, a, sm, nt);
                     float3 T = normalize(float3(0, 0, 1) - N * N.z), B = normalize(float3(0, 1, 0) - N * N.y);
                     albedo += a * wX; smooth += sm * wX; nWS += (T * nt.x + B * nt.y + N * nt.z) * wX;
                 }
                 [branch] if (wZ > 0.02)   // a wall facing ±z: u along x, v up
                 {
                     half3 a; half sm; half3 nt;
-                    LayersAt(xy, dxZ, dyZ, i0, i1, i2, w0, w1, w2, far, a, sm, nt);
+                    LayersAt(xy, dxZ, dyZ, i0, i1, i2, w0, w1, w2, far, near, a, sm, nt);
                     float3 T = normalize(float3(1, 0, 0) - N * N.x), B = normalize(float3(0, 1, 0) - N * N.y);
                     albedo += a * wZ; smooth += sm * wZ; nWS += (T * nt.x + B * nt.y + N * nt.z) * wZ;
                 }
@@ -304,8 +402,12 @@ Shader "SailingGame/IslandTerrain"
                     float gzn = ValueNoise((cp + float2(0, e)) / 9.0) - ValueNoise((cp - float2(0, e)) / 9.0);
                     nWS = normalize(nWS) + half3(-gxn, 0, -gzn) * (half)(2.2 * canopy);
                 }
+                // Baked AO (IslandMap.AmbientOcclusion; PLAN_TerrainAAA 7.4, MECHANICS.md M19.11): valleys and the feet of
+                // walls darker, also in the colour, so they read under an overcast sky too
+                half ao = SAMPLE_TEXTURE2D(_AOTex, sampler_AOTex, xz * _ControlUV.xy).r;
+                sd.albedo *= lerp(1.0h, ao, (half)_AOStrength.y);
                 sd.smoothness = smooth;
-                sd.occlusion = 1.0h;
+                sd.occlusion = lerp(1.0h, ao, (half)_AOStrength.x);
                 sd.alpha = 1.0h;
 
                 InputData d = (InputData)0;

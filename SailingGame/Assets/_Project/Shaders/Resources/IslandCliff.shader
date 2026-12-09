@@ -26,6 +26,8 @@ Shader "SailingGame/IslandCliff"
         float4 _IslandLayerTint[16];    // as the terrain's _LayerTint
         float4 _IslandMapOrigin;        // xyz: the terrain's world position (its object-space origin)
         float4 _IslandMacroVar;         // as the terrain's _MacroVar
+        TEXTURE2D(_IslandAOTex); SAMPLER(sampler_IslandAOTex);   // the terrain's baked AO (IslandMap.AmbientOcclusion)
+        float4 _IslandAOParams;         // x: 1 / terrain size, y: AO on the light, z: AO on the colour (as the terrain's _AOStrength)
         CBUFFER_START(UnityPerMaterial)
         float _RockLayer, _MossLayer, _MossCover, _Darken;
         CBUFFER_END
@@ -67,6 +69,7 @@ Shader "SailingGame/IslandCliff"
                 float3 positionWS : TEXCOORD0;
                 half3 normalWS    : TEXCOORD1;
                 half fogFactor    : TEXCOORD2;
+                nointerpolation float mossK : TEXCOORD3;   // this mass's share of the vegetation (M19.15: most are bare)
             };
 
             Varyings vert(Attributes v)
@@ -78,6 +81,11 @@ Shader "SailingGame/IslandCliff"
                 o.positionWS = pos.positionWS;
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
                 o.fogFactor = ComputeFogFactor(pos.positionCS.z);
+                // M19.15 (the user: "the pillars with a green top — take it away, only very rarely"): one mass in eight
+                // keeps its vegetation, the rest only a trace in the deepest hollows
+                float3 org = float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23);
+                float hsh = frac(sin(dot(org.xz, float2(12.9898, 78.233))) * 43758.5453);
+                o.mossK = hsh < 0.125 ? 1.0 : 0.12;
                 return o;
             }
 
@@ -124,14 +132,15 @@ Shader "SailingGame/IslandCliff"
                 // broken by a slow noise into patches
                 half up = saturate((n.y - 0.45h) / 0.3h);
                 float patches = 0.5 + 0.5 * ValueNoise(p.xz / 9.0 + 5.3);
-                half moss = saturate((up * _MossCover * (0.6 + 0.8 * patches) - rock.a * 0.6h) * 3.0h);
+                half moss = saturate((up * _MossCover * i.mossK * (0.6 + 0.8 * patches) - rock.a * 0.6h) * 3.0h);
                 half3 albedo = rock.rgb;
                 half3 nWS = rockN;
                 half smooth = (half)_IslandLayerST[rl].z;
                 if (moss > 0.001h)
                 {
                     float sm = _IslandLayerST[ml].x;
-                    half3 ma = SAMPLE_TEXTURE2D_ARRAY(_IslandAlbedoArr, sampler_IslandAlbedoArr, p.xz * sm, ml).rgb * (half3)_IslandLayerTint[ml].rgb;
+                    // M19.15 (the user: "the green moss on the rocks is too dark"): a lighter, yellower green
+                    half3 ma = SAMPLE_TEXTURE2D_ARRAY(_IslandAlbedoArr, sampler_IslandAlbedoArr, p.xz * sm, ml).rgb * (half3)_IslandLayerTint[ml].rgb * half3(1.35h, 1.3h, 1.0h);
                     albedo = lerp(albedo, ma, moss);
                     nWS = normalize(lerp(nWS, n, moss));
                     smooth = lerp(smooth, (half)_IslandLayerST[ml].z, moss);
@@ -147,9 +156,13 @@ Shader "SailingGame/IslandCliff"
                 }
 
                 SurfaceData sd = (SurfaceData)0;
+                // the terrain's baked AO at this spot (M19.12, the user: light blocks on a dark wall "show that you just
+                // added stones into the hills"): a mass takes the same darkening as the wall it stands on
+                half ao = _IslandAOParams.x > 0.0 ? SAMPLE_TEXTURE2D(_IslandAOTex, sampler_IslandAOTex, p.xz * _IslandAOParams.x).r : 1.0h;
+                albedo *= lerp(1.0h, ao, (half)_IslandAOParams.z);
                 sd.albedo = albedo;
                 sd.smoothness = smooth;
-                sd.occlusion = 1.0h;
+                sd.occlusion = lerp(1.0h, ao, (half)_IslandAOParams.y);
                 sd.alpha = 1.0h;
 
                 InputData d = (InputData)0;

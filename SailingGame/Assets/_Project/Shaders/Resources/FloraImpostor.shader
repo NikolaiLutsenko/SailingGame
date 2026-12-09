@@ -1,0 +1,218 @@
+// Far plants as impostors (World/FloraImpostors, MECHANICS.md M19.14): one quad per tree, palm or bush, facing the
+// camera, drawn in a single procedural call. Each plant was baked from 8 × 8 directions over the upper hemisphere
+// (hemi-octahedral grid) into a texture-array slice: colour premultiplied by coverage, and the mesh normal. The quad
+// shows the three baked views nearest to the real one, each reprojected onto the view ray (so they line up), blended
+// by how near they are. Lit as URP Lit lights the leaf meshes (matte: sun × N·L plus the sky's SH, no reflections),
+// so a plant does not change colour when it turns from mesh to impostor.
+Shader "Hidden/SailingGame/FloraImpostor"
+{
+    SubShader
+    {
+        Tags { "RenderType" = "TransparentCutout" "Queue" = "AlphaTest" "RenderPipeline" = "UniversalPipeline" }
+        Cull Off
+
+        HLSLINCLUDE
+        #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+        #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
+
+        StructuredBuffer<float4> _ImpInst;          // per plant two: (base position, scale), (yaw rad, slice, 0, 0)
+        float4 _ImpBounds[24];                      // per slice: the mesh's bounding sphere, centre xyz and radius
+        float4 _ImpParams;
+        float _ImpDebug;                            // 1: colour unlit, 2: normal (world), 3: N·L (FloraImpostors: -impostorDebug)                          // x: grid (frames a side), y: frame size, px, z: cut-out, w: deepest mip
+        TEXTURE2D_ARRAY(_ImpAlbedo); SAMPLER(sampler_ImpAlbedo);
+        TEXTURE2D_ARRAY(_ImpNormal);
+
+        float3 RotY(float3 p, float c, float s) { return float3(p.x * c + p.z * s, p.y, -p.x * s + p.z * c); }
+        float3 UnrotY(float3 p, float c, float s) { return float3(p.x * c - p.z * s, p.y, p.x * s + p.z * c); }
+
+        float2 HemiOctEncode(float3 d)
+        {
+            d /= abs(d.x) + abs(d.y) + abs(d.z);
+            return float2(d.x + d.z, d.x - d.z) * 0.5 + 0.5;
+        }
+        float3 HemiOctDecode(float2 uv)
+        {
+            float2 p = uv * 2.0 - 1.0;
+            float x = (p.x + p.y) * 0.5, z = (p.x - p.y) * 0.5;
+            return normalize(float3(x, 1.0 - abs(x) - abs(z), z));
+        }
+        // the baked camera's axes for the view from direction d (FloraImpostors.Basis: the same rule)
+        void Basis(float3 d, out float3 r, out float3 u)
+        {
+            float3 f = -d;
+            float3 up0 = abs(d.y) > 0.999 ? float3(0, 0, 1) : float3(0, 1, 0);
+            r = normalize(cross(up0, f));
+            u = cross(f, r);
+        }
+
+        struct Varyings
+        {
+            float4 positionCS : SV_POSITION;
+            float3 positionWS : TEXCOORD0;
+            float4 uv01       : TEXCOORD1;   // the point in frames 0 and 1 (0…1 inside the frame)
+            float2 uv2        : TEXCOORD2;
+            nointerpolation float4 frame01 : TEXCOORD3;   // frames' grid cells
+            nointerpolation float4 frame2w : TEXCOORD4;   // xy frame 2, z slice, w yaw
+            nointerpolation float3 weights : TEXCOORD5;
+            half fogFactor    : TEXCOORD6;
+        };
+
+        Varyings ImpostorVert(uint vid : SV_VertexID, uint iid : SV_InstanceID)
+        {
+            Varyings o = (Varyings)0;
+            const float2 corners[6] = { float2(-1, -1), float2(1, -1), float2(1, 1), float2(-1, -1), float2(1, 1), float2(-1, 1) };
+            float2 c = corners[vid % 6];
+            float4 a = _ImpInst[iid * 2], b = _ImpInst[iid * 2 + 1];
+            uint slice = (uint)b.y;
+            float4 bd = _ImpBounds[slice];
+            float cy = cos(b.x), sy = sin(b.x), s = a.w;
+            float3 C = a.xyz + RotY(bd.xyz, cy, sy) * s;
+            float R = bd.w * s;
+
+            float3 V = normalize(_WorldSpaceCameraPos - C);
+            float3 r, u;
+            Basis(V, r, u);
+            float3 P = C + (r * c.x + u * c.y) * R;
+
+            // the view in the plant's own frame; from below, the horizon's views
+            float3 dl = UnrotY(V, cy, sy);
+            dl.y = max(dl.y, 0.0);
+            dl = normalize(dl + float3(0, 1e-4, 0));
+            float3 Q = UnrotY(P - C, cy, sy) / s;   // the vertex, plant space, from the centre
+
+            float N1 = _ImpParams.x - 1.0;
+            float2 g = HemiOctEncode(dl) * N1;
+            float2 g0 = min(floor(g), N1 - 1.0), f = g - g0;
+            float2 fA, fB, fC; float3 w;
+            if (f.x + f.y < 1.0) { fA = g0; fB = g0 + float2(1, 0); fC = g0 + float2(0, 1); w = float3(1.0 - f.x - f.y, f.x, f.y); }
+            else { fA = g0 + float2(1, 1); fB = g0 + float2(1, 0); fC = g0 + float2(0, 1); w = float3(f.x + f.y - 1.0, 1.0 - f.y, 1.0 - f.x); }
+
+            float2 uvk[3];
+            float2 fr[3] = { fA, fB, fC };
+            [unroll] for (int k = 0; k < 3; k++)
+            {
+                float3 dk = HemiOctDecode(fr[k] / N1), rk, uk;
+                Basis(dk, rk, uk);
+                // where the view ray through this vertex crosses the baked view's plane (through the centre)
+                float t = dot(Q, dk) / max(dot(dl, dk), 0.1);
+                float3 Q2 = Q - dl * t;
+                uvk[k] = float2(dot(Q2, rk), dot(Q2, uk)) / (2.0 * bd.w) + 0.5;
+            }
+            o.uv01 = float4(uvk[0], uvk[1]);
+            o.uv2 = uvk[2];
+            o.frame01 = float4(fA, fB);
+            o.frame2w = float4(fC, slice, b.x);
+            o.weights = w;
+
+            // depth: the quad through the centre would sink into a slope; its depth is taken nearer the camera
+            float4 cs = TransformWorldToHClip(P);
+            float4 csNear = TransformWorldToHClip(P + V * R * 0.6);
+            o.positionCS = float4(cs.xy, csNear.z / csNear.w * cs.w, cs.w);
+            o.positionWS = P;
+            o.fogFactor = ComputeFogFactor(cs.z);
+            return o;
+        }
+
+        // the three views blended: colour (premultiplied) and normal (plant space), coverage in a
+        void ImpostorSample(Varyings i, out half3 albedo, out half alpha, out float3 nOS)
+        {
+            float N = _ImpParams.x;
+            float slice = i.frame2w.z;
+            // one mip for all three, from the frame's own scale on screen; never so deep the frames run together
+            float2 dx = ddx(i.uv01.xy), dy = ddy(i.uv01.xy);
+            float lod = clamp(0.5 * log2(max(dot(dx, dx), dot(dy, dy)) * _ImpParams.y * _ImpParams.y), 0.0, _ImpParams.w);
+            float2 fr[3] = { i.frame01.xy, i.frame01.zw, i.frame2w.xy };
+            float2 uv[3] = { i.uv01.xy, i.uv01.zw, i.uv2 };
+            float wk[3] = { i.weights.x, i.weights.y, i.weights.z };
+            half4 acc = 0; float4 nacc = 0;
+            [unroll] for (int k = 0; k < 3; k++)
+            {
+                float2 q = uv[k];
+                if (wk[k] < 1e-3 || any(q < 0.0) || any(q > 1.0)) continue;
+                float2 auv = (fr[k] + q) / N;
+                acc += SAMPLE_TEXTURE2D_ARRAY_LOD(_ImpAlbedo, sampler_ImpAlbedo, auv, slice, lod) * (half)wk[k];
+                nacc += SAMPLE_TEXTURE2D_ARRAY_LOD(_ImpNormal, sampler_ImpAlbedo, auv, slice, lod) * wk[k];
+            }
+            alpha = acc.a;
+            albedo = SRGBToLinear(acc.rgb / max(acc.a, 1e-3h));   // stored gamma-encoded (FloraImpostorCapture)
+            nOS = normalize(nacc.rgb / max(nacc.a, 1e-3) * 2.0 - 1.0);
+        }
+        ENDHLSL
+
+        Pass
+        {
+            Name "ForwardLit"
+            Tags { "LightMode" = "UniversalForward" }
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex ImpostorVert
+            #pragma fragment frag
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Fog.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+
+            half4 frag(Varyings i) : SV_Target
+            {
+                half3 albedo; half alpha; float3 nOS;
+                ImpostorSample(i, albedo, alpha, nOS);
+                clip(alpha - _ImpParams.z);
+                float yaw = i.frame2w.w;
+                half3 n = (half3)RotY(nOS, cos(yaw), sin(yaw));
+                // as URP Lit lights the leaves (IslandArtBuilder: matte, no reflections, no highlights): the diffuse
+                // share of a dielectric (0.96) under the sun and the sky; beyond the shadow distance, no shadow
+                Light sun = GetMainLight();
+                half3 diffuse = albedo * 0.96h;
+                // (no sun.distanceAttenuation: it comes from the per-object unity_LightData, which a procedural draw never gets —
+                // it read 0 and the impostors were lit by the sky alone, ≈ 3 × darker than the meshes)
+                half3 col = diffuse * (sun.color * saturate(dot(n, sun.direction)) + SampleSH(n));
+                if (_ImpDebug > 0.5) return half4(_ImpDebug < 1.5 ? albedo : _ImpDebug < 2.5 ? n * 0.5h + 0.5h : saturate(dot(n, sun.direction)).xxx, 1.0h);
+                col = MixFog(col, InitializeInputDataFog(float4(i.positionWS, 1.0), i.fogFactor));
+                return half4(col, 1.0h);
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "DepthOnly"
+            Tags { "LightMode" = "DepthOnly" }
+            ZWrite On
+            ColorMask R
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex ImpostorVert
+            #pragma fragment fragDepth
+            half fragDepth(Varyings i) : SV_Target
+            {
+                half3 albedo; half alpha; float3 nOS;
+                ImpostorSample(i, albedo, alpha, nOS);
+                clip(alpha - _ImpParams.z);
+                return i.positionCS.z;
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "DepthNormals"
+            Tags { "LightMode" = "DepthNormals" }
+            ZWrite On
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex ImpostorVert
+            #pragma fragment fragDN
+            half4 fragDN(Varyings i) : SV_Target
+            {
+                half3 albedo; half alpha; float3 nOS;
+                ImpostorSample(i, albedo, alpha, nOS);
+                clip(alpha - _ImpParams.z);
+                float yaw = i.frame2w.w;
+                return half4(normalize(RotY(nOS, cos(yaw), sin(yaw))), 0.0h);
+            }
+            ENDHLSL
+        }
+    }
+    FallBack Off
+}
