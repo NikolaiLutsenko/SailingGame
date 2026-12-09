@@ -94,6 +94,9 @@ namespace SailingGame.Weather
         public float fineStepShare = 0.006f;
         [Tooltip("Inside a cloud the light toward the sun is measured on every n-th step, reused between (1 = every step)")]
         [Range(1, 4)] public int lightEvery = 2;
+        // The optimisation probes, switched in the weather overlay (not saved): the anvils, the tall clouds' shadow on
+        // other clouds, the cells' sideways bend
+        [System.NonSerialized] public bool probeAnvils = true, probeTallShadow = true, probeCellWarp = true;
         [Tooltip("Up to here the light toward the sun takes three short steps with every detail: towers shade each other, m")]
         public float nearLight = 9000f;
         [Tooltip("From here the light toward the sun reads the map alone, m")]
@@ -134,7 +137,7 @@ namespace SailingGame.Weather
             LightEveryId = Shader.PropertyToID("_CloudLightEvery"),
             LeanId = Shader.PropertyToID("_CloudLean"),
             AnvilId = Shader.PropertyToID("_CloudAnvil"), FarAnvilId = Shader.PropertyToID("_CloudAnvilFar"),
-            AnvilOutId = Shader.PropertyToID("_AnvilOut"), AnvilInfoId = Shader.PropertyToID("_CloudAnvilInfo"),
+            ProbeId = Shader.PropertyToID("_CloudProbe"), AnvilOutId = Shader.PropertyToID("_AnvilOut"), AnvilInfoId = Shader.PropertyToID("_CloudAnvilInfo"),
             RainAId = Shader.PropertyToID("_RainCellsA"), RainBId = Shader.PropertyToID("_RainCellsB"), RainCountId = Shader.PropertyToID("_RainCellCount"), BaseId = Shader.PropertyToID("_CloudBase"),
             ReflectId = Shader.PropertyToID("_CloudReflect"), SkyLookId = Shader.PropertyToID("_WeatherSkyLook"),
             ErosionId = Shader.PropertyToID("_CloudErosion"), ErodeId = Shader.PropertyToID("_CloudErode"), WispId = Shader.PropertyToID("_CloudWisp"),
@@ -229,6 +232,7 @@ namespace SailingGame.Weather
 
         void OnDestroy()
         {
+            timedCmd?.Release();
             if (Instance != this) return;
             Instance = null;
             SceneManager.sceneLoaded -= OnScene;
@@ -296,8 +300,21 @@ namespace SailingGame.Weather
             }
         }
 
+        // TEMPORARY (the GPU timers, CloudGpuTimers): the dispatches in a named sample so the profiler times them
+        CommandBuffer timedCmd;
+        void TimedDispatch(string name, int kernel, int groups)
+        {
+            timedCmd ??= new CommandBuffer { name = name };
+            timedCmd.Clear();
+            timedCmd.BeginSample(name);
+            timedCmd.DispatchCompute(cs, kernel, groups, groups, 1);
+            timedCmd.EndSample(name);
+            Graphics.ExecuteCommandBuffer(timedCmd);
+        }
+
         void LateUpdate()
         {
+            CloudGpuTimers.Tick(this);   // TEMPORARY
             if (!skyChecked)
             {
                 var sky = FindAnyObjectByType<WeatherSky>();
@@ -372,13 +389,14 @@ namespace SailingGame.Weather
                     anvilMid = Mathf.Max(anvilMid, look.baseHeight + h * 0.9f - 1000f);
                 }
             // z: under heavy clouds (Heavy, Overcast) the anvils are mostly hidden: drawn only roughly (2026-12-09, the user)
-            var anvilInfo = new Vector4(anyAnvil ? 1f : 0f, anvilMid, look.coverage >= anvilCoarseFrom ? 1f : 0f, 0f);
+            Shader.SetGlobalVector(ProbeId, new Vector4(probeTallShadow ? 1f : 0f, probeCellWarp ? 1f : 0f, 0f, 0f));
+            var anvilInfo = new Vector4(anyAnvil && probeAnvils ? 1f : 0f, anvilMid, look.coverage >= anvilCoarseFrom ? 1f : 0f, 0f);
             cs.SetVector(AnvilInfoId, anvilInfo);
             Shader.SetGlobalVector(AnvilInfoId, anvilInfo);
             cs.SetTexture(kMap, AnvilOutId, anvil);
             cs.SetTexture(kMap, MapOutId, map);
             int gm = MapSize / 8;
-            cs.Dispatch(kMap, gm, gm, 1);
+            TimedDispatch("Clouds Map", kMap, gm);
 
             cs.SetVector(CsShadowRectId, new Vector4(shadowCorner.x, shadowCorner.y, sTexel, shadowStrength));
             cs.SetVector(SunDirId, toSun);
@@ -387,7 +405,7 @@ namespace SailingGame.Weather
             cs.SetTexture(kShadow, AnvilId, anvil);
             cs.SetTexture(kShadow, FarAnvilId, farAnvil);
             int gs = ShadowSize / 8;
-            cs.Dispatch(kShadow, gs, gs, 1);
+            TimedDispatch("Clouds Shadow", kShadow, gs);
 
             // The far map: the same clouds over a wider square, for the clouds past the near one
             float fRange = Mathf.Max(farDistance, range);
@@ -396,7 +414,7 @@ namespace SailingGame.Weather
             cs.SetVector(MapRectId, farRect);
             cs.SetTexture(kMap, MapOutId, farMap);
             cs.SetTexture(kMap, AnvilOutId, farAnvil);
-            cs.Dispatch(kMap, gm, gm, 1);
+            TimedDispatch("Clouds Map", kMap, gm);
 
             Shader.SetGlobalTexture(MapId, map);
             Shader.SetGlobalTexture(FarMapId, farMap);

@@ -165,6 +165,10 @@ static const float3x3 CloudRotE = float3x3(-0.276,  0.659,  0.700,
 // A rain cell's map is read a little aside, by a slow 3D noise (±450 m, ~1.8 km tile): each height of it sits a little
 // elsewhere, so its sides are not its map outline stood straight up — they were smooth walls with the texture drawn
 // into streaks (2026-12-09). Only on the cells (the rain share): the base clouds stay as they were
+// The optimisation probes (the weather overlay, 2026-12-09): x — the tall clouds' shadow on other clouds, y — the
+// cells' sideways bend; 1 on, 0 off
+float4 _CloudProbe;
+
 float2 CloudCellWarp(float3 p)
 {
     float3 q = (p + _CloudNoiseOffset.xyz) / 1800.0;
@@ -178,7 +182,7 @@ float4 CloudMapAtPoint(float3 p, float h, float t)
 {
     float2 xz = p.xz - CloudLeanAt(h);
     float4 m = CloudMapAtDistance(xz, t);
-    [branch] if (m.w > 0.001)
+    [branch] if (m.w > 0.001 && _CloudProbe.y > 0.5)
         m = CloudMapAtDistance(xz - CloudCellWarp(p) * saturate(m.w * 5.0), t);
     return m;
 }

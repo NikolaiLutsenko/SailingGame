@@ -149,7 +149,7 @@ Shader "Hidden/SailingGame/Clouds"
             float TallSunDepth(float3 p, float h, float3 L, float distance)
             {
                 float tall = _CloudFar.w;
-                if (tall <= _CloudLayer.y + 1.0) return 0.0;
+                if (tall <= _CloudLayer.y + 1.0 || _CloudProbe.x < 0.5) return 0.0;
                 float ly = max(L.y, 0.05);
                 float slab = min(tall * 0.35 / ly, 8000.0);   // the path through each third (a cell is not wider)
                 float od = 0.0;

@@ -82,6 +82,13 @@ namespace SailingGame.UI
 
         // ------------------------------------------------------------------ drawing
 
+        void Probe(ref float x, float y, float w, float h, string name, ref bool on)
+        {
+            GUI.color = on ? Gold : Color.white;
+            if (GUI.Button(new Rect(x, y, w, h), $"{name} {(on ? "on" : "off")}", button)) on = !on;
+            x += w + 6f;
+        }
+
         void OnGUI()
         {
             if (!IsOpen) return;
@@ -242,11 +249,19 @@ namespace SailingGame.UI
             Label(new Rect(x, y, width, lh), System.FormattableString.Invariant(
                       $"CLOUDS   ·   GPU frame {gpuMs:F2} ms (compare on / off)"), bold, Gold, measure);
             y += lh;
+            Label(new Rect(x, y, width, lh), CloudGpuTimers.Line, bold, Color.white, measure);   // TEMPORARY
+            y += lh;
             if (!measure)
             {
                 GUI.color = c.show ? Gold : Color.white;
                 float bw = 110f * (lh / 22f);
                 if (GUI.Button(new Rect(x, y, bw, lh), c.show ? "Clouds on" : "Clouds off", button)) c.show = !c.show;
+                // The optimisation probes: what the thunderstorm clouds cost, piece by piece
+                float px = x + bw + 6f;
+                Probe(ref px, y, bw, lh, "Anvils", ref c.probeAnvils);
+                Probe(ref px, y, bw, lh, "Tall shadow", ref c.probeTallShadow);
+                Probe(ref px, y, bw, lh, "Cell bend", ref c.probeCellWarp);
+                GUI.color = Color.white;
             }
             y += lh + 4f;
             y = Slider(x, y, width, lh, lw, cw, "Cover", ref c.look.coverage, 0f, 1f, $"{c.look.coverage * 100f:F0}%", measure);
