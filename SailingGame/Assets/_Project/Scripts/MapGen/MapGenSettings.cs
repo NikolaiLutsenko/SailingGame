@@ -53,13 +53,17 @@ namespace SailingGame.MapGen
         public float islandSizeScale = 2f;
         /// <summary>v7: extra scale of the main island on a "main island" map (was 1.6 when islands were ×1).</summary>
         public float mainIslandScale = 1.25f;
+        /// <summary>v11: the largest bound radius an island may have, generator units (× 2.7 m); a bigger one is rolled
+        /// again smaller. 1450 ≈ 3.9 km.</summary>
+        public float maxIslandBound = 1450f;
         /// <summary>Minimum gap between two islands' bound circles, meters (a frigate must be able to turn in it).</summary>
         /// v6: 130 (× 2.7 ≈ 350 m; was 200 → 600 m at ×3).
         public float minChannel = 130f;
         /// <summary>v6: land above this height (game m) rises only at <see cref="peakSoften"/> — the ×worldScale peaks
         /// grew into unreal Alps (user 2026-12-09).</summary>
-        public float peakKnee = 300f;
-        public float peakSoften = 0.4f;
+        /// v11 (2026-12-09, the user: "the islands went flat"): 300 m / 0.4 → 420 m / 0.5.
+        public float peakKnee = 420f;
+        public float peakSoften = 0.5f;
 
         // ---- Islands ----
         /// <summary>Relative chance of each theme, in <see cref="MapTheme"/> order (sandy; sand + forest; forest + mountains; mixed).</summary>

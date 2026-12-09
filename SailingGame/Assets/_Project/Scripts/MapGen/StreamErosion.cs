@@ -14,8 +14,14 @@ namespace SailingGame.MapGen
     public static class StreamErosion
     {
         public const int Iterations = 28;
-        public const float K = 0.025f;       // per iteration, × √(area, units²); 0.0045 barely showed, 0.04 shaved the land 14 %
+        public const float K = 0.035f;       // per iteration, × √(area, units²); 0.0045 barely showed, 0.04 shaved the land 14 %;
+                                             // v10: 0.025 → 0.035 to keep the valleys as deep with the channel threshold and blur below
         public const float Talus = 0.9f;     // steepest a valley side stays (rise / run, ≈ 42°)
+        // 2026-12-09 (v10, the user's "staircase" on the beaches): a channel only where enough water gathers. Without it
+        // every coast cell with a few cells of slope above it cut itself toward the sea (× 0.22 over 28 steps) along its
+        // D8 line: a comb of one-cell grooves along every coast that the sand filled in rectangles
+        public const float ChannelCells = 8f;    // a cell cuts from 4 cells of area draining through it, fully from 32 (24 left the slopes smooth)
+        public const int SmoothRadius = 1;       // the cut is blurred over ±1 cell: no one-cell slots, V valleys stay
 
         public static void Run(float[] h, int res, float cell)
         {
@@ -36,6 +42,7 @@ namespace SailingGame.MapGen
             float diag = cell * 1.41421356f;
             float[] offD = { cell, cell, cell, cell, diag, diag, diag, diag };
             float cellA = cell * cell;
+            var h0 = (float[])h.Clone();
 
             for (int it = 0; it < Iterations; it++)
             {
@@ -68,7 +75,8 @@ namespace SailingGame.MapGen
                 {
                     int r = rcv[k];
                     if (r == k) continue;
-                    float f = K * (float)Math.Sqrt(area[k]) / dist[k];
+                    float ch = MapMath.Smoothstep(ChannelCells * 0.5f, ChannelCells * 4f, area[k] / cellA);
+                    float f = K * (float)Math.Sqrt(area[k]) / dist[k] * ch;
                     float hr = Math.Max(0f, h[r]);
                     float nh = (h[k] + f * hr) / (1f + f);
                     h[k] = Math.Max(nh, 0.05f);   // land stays land: the coast is set before
@@ -83,6 +91,22 @@ namespace SailingGame.MapGen
                     if (d > 0f) { h[k] -= d * 0.5f; h[r] += d * 0.5f; }
                 }
             }
+
+            // the cut, blurred (land only; the coast stays where it was)
+            var cut = new float[n];
+            var tmp = new float[n];
+            foreach (int k in land) cut[k] = h0[k] - h[k];
+            for (int pass = 0; pass < 2; pass++)
+                for (int j = 1; j < res - 1; j++)
+                    for (int i = 1; i < res - 1; i++)
+                    {
+                        int k = j * res + i;
+                        float acc = 0f;
+                        for (int q = -SmoothRadius; q <= SmoothRadius; q++)
+                            acc += pass == 0 ? cut[k + q] : tmp[k + q * res];
+                        (pass == 0 ? tmp : cut)[k] = acc / (2 * SmoothRadius + 1);
+                    }
+            foreach (int k in land) h[k] = Math.Max(0.05f, h0[k] - cut[k]);
         }
     }
 }

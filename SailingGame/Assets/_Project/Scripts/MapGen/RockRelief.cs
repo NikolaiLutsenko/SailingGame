@@ -26,6 +26,29 @@ namespace SailingGame.MapGen
             return (byte)(r < basalt ? Basalt : r < basalt + 0.15f ? Sandstone : Limestone);
         }
 
+        /// <summary>Rock kind of the map's island <paramref name="index"/>: a volcano (v11, Island.crater) is always
+        /// basalt, every other island as <see cref="Geology(int, MapTheme, int)"/>.</summary>
+        public static byte Geology(MapData map, int index) =>
+            map.islands[index].crater > 0f ? Basalt : Geology(map.seed, map.theme, index);
+
+        /// <summary>
+        /// v11 (PLAN_MapGen next step 1, the user's Skellig reference): half of the sandstone islands have their beds
+        /// tilted — dipping 17…35° toward (dx, dz). Their terraces are then inclined planes: long dip slopes on one side,
+        /// steep scarps on the other (cuestas, like Skellig Michael), instead of level steps. tanDip 0 = level beds.
+        /// The same answer in generator units and in metres (a slope has no unit).
+        /// </summary>
+        public static void Strata(MapData map, int index, out float dx, out float dz, out float tanDip)
+        {
+            dx = 1f; dz = 0f; tanDip = 0f;
+            if (index < 0 || index >= map.islands.Count || Geology(map, index) != Sandstone) return;
+            ulong hsh = MapHash.Hash((ulong)(uint)map.seed, 0x57A7A, (ulong)index);
+            float r0 = (hsh & 0xFFFF) / 65535f, r1 = ((hsh >> 16) & 0xFFFF) / 65535f, r2 = ((hsh >> 32) & 0xFFFF) / 65535f;
+            if (r0 >= 0.5f) return;
+            float a = r1 * 6.2831853f;
+            dx = (float)Math.Cos(a); dz = (float)Math.Sin(a);
+            tanDip = 0.3f + 0.4f * r2;
+        }
+
         /// <summary>Islands with rock of their own (towers, ridges, cliffs, beaches by geology); cays, atolls and banks are coral.</summary>
         public static bool Rocky(IslandArchetype t) =>
             t == IslandArchetype.Mountain || t == IslandArchetype.Ridge || t == IslandArchetype.Crescent ||
@@ -44,9 +67,11 @@ namespace SailingGame.MapGen
             if (ni == 0) return;
             var geo = new byte[ni];
             var rocky = new bool[ni];
+            var sDx = new float[ni]; var sDz = new float[ni]; var sTan = new float[ni];
             for (int i = 0; i < ni; i++)
             {
-                geo[i] = Geology(map.seed, map.theme, i);
+                Strata(map, i, out sDx[i], out sDz[i], out sTan[i]);
+                geo[i] = Geology(map, i);
                 rocky[i] = Rocky(map.islands[i].type);
             }
 
@@ -65,11 +90,15 @@ namespace SailingGame.MapGen
             // night, the user: pillars beside the flattest island looked odd — by a tall mountain they would not)
             var nearHigh = (float[])h0.Clone();
             MaxFilter(nearHigh, res, 12);
+            // the highest ground within 4 cells (≈ 65 m): how high a sea cliff here would stand (v11)
+            var ahead = (float[])h0.Clone();
+            MaxFilter(ahead, res, 4);
             var smooth = (float[])h0.Clone();
             Blur(smooth, res, 4); Blur(smooth, res, 4);
 
             ulong sFlute = MapHash.Hash(seed, 0xB0C1), sTer = MapHash.Hash(seed, 0xB0C2), sCliff = MapHash.Hash(seed, 0xB0C3);
             ulong sTower = MapHash.Hash(seed, 0xB0C4), sStack = MapHash.Hash(seed, 0xB0C5), sWall = MapHash.Hash(seed, 0xB0C6);
+            ulong sPlunge = MapHash.Hash(seed, 0xB0C7);
 
             for (int j = 0; j < res; j++)
             {
@@ -94,6 +123,17 @@ namespace SailingGame.MapGen
                             float rise = top * MapMath.Smoothstep(0f, 1.6f, inl) * (1f - MapMath.Smoothstep(6f, 14f, inl));
                             v += hf * rise;
                         }
+                        // v11 (PLAN_MapGen next step 2): sea cliffs where a mountain comes close to the shore —
+                        // high ground (≥ 40 u ≈ 110 m, fully from 70 u) within ≈ 200 m: the coastal strip is lifted to
+                        // ≈ 85 % of the ground behind it within 65 m, so the land falls straight into the sea instead
+                        // of sloping down to a beach. In stretches (noise, ≈ 60 % of such coast) and not in bays.
+                        float pl = MapMath.Smoothstep(40f, 70f, nearHigh[k]) * MapMath.Smoothstep(0.55f, 0.45f, landFrac[k])
+                                 * MapMath.Smoothstep(-0.15f, 0.15f, Noise2D.Fbm(sPlunge, x / 260f, z / 260f, 2));
+                        if (pl > 0f && inl < 6f)
+                        {
+                            float wall = 0.85f * ahead[k] * MapMath.Smoothstep(0f, 1.3f, inl);
+                            v = MapMath.Lerp(v, Math.Max(v, wall), pl);
+                        }
                         float m = MapMath.Smoothstep(3f, 15f, h0[k]);   // the shore keeps its shape
                         if (g == Basalt && m > 0f)
                         {
@@ -108,18 +148,21 @@ namespace SailingGame.MapGen
                         else if (g == Sandstone && h0[k] > 5f)
                         {
                             float warp = 2.5f * Noise2D.Fbm(sTer, x / 90f, z / 90f, 2);
-                            float q = (v + warp) / TerraceStep, f = q - (float)Math.Floor(q);
-                            float stepped = ((float)Math.Floor(q) + MapMath.Smoothstep(0.55f, 0.92f, f)) * TerraceStep - warp;
-                            v = MapMath.Lerp(v, stepped, MapMath.Smoothstep(5f, 12f, h0[k]) * 0.85f);
+                            // tilted beds (v11): step the height above the dipping bed plane, not the height itself
+                            float tilt = sTan[o] * ((x - map.islands[o].x) * sDx[o] + (z - map.islands[o].z) * sDz[o]);
+                            float stepH = sTan[o] > 0f ? TerraceStep * 1.4f : TerraceStep;
+                            float q = (v + warp - tilt) / stepH, f = q - (float)Math.Floor(q);
+                            float stepped = ((float)Math.Floor(q) + MapMath.Smoothstep(0.55f, 0.92f, f)) * stepH - warp + tilt;
+                            v = MapMath.Lerp(v, stepped, MapMath.Smoothstep(5f, 12f, h0[k]) * (sTan[o] > 0f ? 0.95f : 0.85f));
                         }
                         v = Math.Max(0.05f, v);
                     }
 
                     // karst towers (land and shallows) and sea stacks (limestone and basalt, shallows only)
                     if (g == Limestone && v > -5f)
-                        v = Math.Max(v, Towers(map, h0, nearHigh, x, z, TowerGrid, sTower, sWall, false));
+                        v = Math.Max(v, Towers(map, h0, nearHigh, inland, x, z, TowerGrid, sTower, sWall, false));
                     if (g != Sandstone && v < 0f && v > -5f)
-                        v = Math.Max(v, Towers(map, h0, nearHigh, x, z, StackGrid, sStack, sWall, true));
+                        v = Math.Max(v, Towers(map, h0, nearHigh, inland, x, z, StackGrid, sStack, sWall, true));
                     outH[k] = v;
                 }
             }
@@ -127,7 +170,7 @@ namespace SailingGame.MapGen
         }
 
         /// <summary>The highest tower over (x, z) from the jittered grid around it; float.MinValue if none.</summary>
-        static float Towers(MapData map, float[] h0, float[] nearHigh, float x, float z, float grid, ulong seed, ulong sWall, bool stacks)
+        static float Towers(MapData map, float[] h0, float[] nearHigh, float[] inland, float x, float z, float grid, ulong seed, ulong sWall, bool stacks)
         {
             float best = float.MinValue;
             int gx0 = (int)Math.Floor(x / grid), gz0 = (int)Math.Floor(z / grid);
@@ -142,27 +185,62 @@ namespace SailingGame.MapGen
                     float baseH = map.Sample(cx, cz);
                     // where a tower may stand: karst — on the land (fewer high up) and in water down to 5 u;
                     // stacks — only in the shallows 0.5…5 u deep, near the coast
-                    float p;
-                    if (stacks) p = baseH < -0.5f && baseH > -5f ? 0.14f : 0f;   // 2026-12-09 (§8): was 0.3 — a ring of spikes round every basalt island
-                    else p = baseH > -5f ? (baseH < 0f ? 0.55f : baseH < 12f ? 0.35f : 0f) : 0f;   // the shallows and the low land by the sea
-                    // only by high ground: none if nothing within ≈ 200 m rises over 12 u (≈ 32 m), all from 30 u (≈ 80 m)
                     int ci = Math.Max(0, Math.Min(map.resolution - 1, (int)Math.Round((cx - map.origin) / map.cellSize)));
                     int cj = Math.Max(0, Math.Min(map.resolution - 1, (int)Math.Round((cz - map.origin) / map.cellSize)));
-                    p *= MapMath.Smoothstep(12f, 30f, nearHigh[cj * map.resolution + ci]);
+                    int ck = cj * map.resolution + ci;
+                    // where a tower may stand: karst — in water down to 5 u and on the low land by the sea;
+                    // stacks — only in the shallows 0.5…5 u deep, near the coast
+                    float p;
+                    if (stacks) p = baseH < -0.5f && baseH > -5f ? 0.14f : 0f;   // 2026-12-09 (§8): was 0.3 — a ring of spikes round every basalt island
+                    else if (baseH < 0f) p = baseH > -5f ? 0.55f : 0f;
+                    // v10 (2026-12-09, the user: "towers in the middle of nearly flat islands look odd"): on land only
+                    // within ≈ 8 cells (≈ 130 m) of the water, as on the references (Phi Phi, El Nido: the karst rises
+                    // from the sea and the shore), no longer anywhere below 12 u
+                    else p = baseH < 12f ? 0.35f * MapMath.Smoothstep(8f, 3f, inland[ck]) : 0f;
+                    // only by high ground: none if nothing within ≈ 200 m rises over 12 u (≈ 32 m), all from 30 u (≈ 80 m);
+                    // v10: towers on the land need a real massif — from 30 u, all from 55 u (≈ 150 m)
+                    p *= stacks || baseH < 0f ? MapMath.Smoothstep(12f, 30f, nearHigh[ck]) : MapMath.Smoothstep(30f, 55f, nearHigh[ck]);
                     if (r2 >= p) continue;
+                    // v10: no two towers alike — an outline stretched up to 2.2× along a random direction, and one of
+                    // four forms: dome, tilted block, crown of spires, fin (a long blade with a ragged crest)
+                    ulong h2 = MapHash.Hash(hsh, 0x70E7);
+                    float q0 = (h2 & 0xFFFF) / 65535f, q1 = ((h2 >> 16) & 0xFFFF) / 65535f,
+                          q2 = ((h2 >> 32) & 0xFFFF) / 65535f, q3 = ((h2 >> 48) & 0xFFFF) / 65535f;
+                    int form = stacks ? (q0 < 0.6f ? 0 : 2) : (int)(q0 * 3.999f);
+                    float stretch = form == 3 ? 1.8f + 0.6f * q1 : 1f + 0.8f * q1;
+                    float ang = q2 * 6.2831853f, ca = (float)Math.Cos(ang), sa = (float)Math.Sin(ang);
                     // a tower must be several heightmap samples (≈ 4 u) across, or it reads as a cone (first try: 6–15 u)
                     float rad = stacks ? 6f + 6f * r3 : 14f + 18f * r3;
                     float tall = stacks ? 8f + 12f * r2 / Math.Max(p, 0.01f) : 14f + 26f * r2 / Math.Max(p, 0.01f);
+                    if (form == 2) tall *= 1.2f;
                     float top = Math.Max(baseH, 0f) + tall;
-                    // ragged outline, near-vertical wall (≈ 4 u wide), domed top with a little roughness
-                    float d = (float)Math.Sqrt((x - cx) * (x - cx) + (z - cz) * (z - cz));
+                    float ex = x - cx, ez = z - cz;
+                    float lu = (ex * ca + ez * sa) / (float)Math.Sqrt(stretch), lv = (-ex * sa + ez * ca) * (float)Math.Sqrt(stretch);
+                    // ragged outline, near-vertical wall (≈ 4 u wide)
+                    float d = (float)Math.Sqrt(lu * lu + lv * lv);
                     d *= 1f + 0.3f * Noise2D.Fbm(sWall + hsh, x / 14f, z / 14f, 2);
                     if (d >= rad) continue;
                     float wall = MapMath.Smoothstep(rad, rad - 5f, d);
                     float u = d / rad;
-                    float hgt = top * (1f - 0.15f * u * u) + 1.5f * Noise2D.Fbm(sWall + 7UL, x / 9f, z / 9f, 2);
+                    float rough = 1.5f * Noise2D.Fbm(sWall + 7UL, x / 9f, z / 9f, 2);
+                    float hgt;
+                    switch (form)
+                    {
+                        case 1:   // tilted block: a flat top dipping 25–50 % of its height across the tower
+                            hgt = top * (1f - (0.25f + 0.25f * q3) * 0.5f * (1f + lu / (rad * (float)Math.Sqrt(stretch)))) + rough;
+                            break;
+                        case 2:   // crown of spires: ridged noise cuts the top into pinnacles 30–45 % of the height deep
+                            hgt = top * (1f - (0.3f + 0.15f * q3) * (1f - Noise2D.Ridged(sWall + hsh + 3UL, x / 7f, z / 7f, 2)) - 0.1f * u * u) + rough;
+                            break;
+                        case 3:   // fin: the crest falls toward both ends, ragged along its length
+                            hgt = top * (1f - 0.35f * u * u + 0.08f * Noise2D.Fbm(sWall + hsh + 5UL, lu / 6f, 0.5f, 2)) + rough;
+                            break;
+                        default:  // dome
+                            hgt = top * (1f - 0.15f * u * u) + rough;
+                            break;
+                    }
                     float ground = map.Sample(x, z);
-                    float v = MapMath.Lerp(ground, hgt, wall);
+                    float v = MapMath.Lerp(ground, Math.Max(ground, hgt), wall);
                     if (v > best) best = v;
                 }
             return best;

@@ -53,6 +53,10 @@ namespace SailingGame.MapGen
         public float ridgeAmount;       // 0…1: how much ridged noise carves peaks and valleys
         public float ridgeScale;        // wavelength of the ridges, in radii
         public float massif;            // 0…1: one side of the island higher than the other
+        // v11 (2026-12-09, the user: "all the islands went flat… even a big volcano crater would be a good idea"):
+        // a volcano — a concave cone with a crater at the top: the crater's width as a share of the way from the coast to
+        // the summit (0 = no crater) and how deep it sinks below the rim, as a share of the rim's height
+        public float crater, craterDepth;
         public float cliffiness;        // −1…1: bias of the coast toward beach (−) or cliff (+)
         public float cliffHeight;       // m
         public float warp;              // large-scale shape warp, in radii
@@ -80,8 +84,9 @@ namespace SailingGame.MapGen
         public ulong noiseSeed;
         public int variant;             // Cay: 0 round, 1 curved spit, 2 group of islets. Sandbank: 0 arc, 1 patch, 2 group of patches
         // v6 (user 2026-12-09): a channel cut right through the island, "like a river one can sail along" —
-        // a meandering band across it: direction (rad), offset of its line from the center (m), meander amplitude (m)
-        // and wavenumber (rad/m) and phase, half-width at the waterline (m), depth in the middle (m); 0 = no channel.
+        // a meandering band across it: direction (rad), offset of its line from the center (m), half-width at the
+        // waterline (m), depth in the middle (m); 0 = no channel. v10: channelAmp (12…45) sets how hard it meanders
+        // and channelFreq (2π / 160…340) its meander length, channelPhase where the bends fall (see BuildChannel).
         public float channelAng, channelOff, channelAmp, channelFreq, channelPhase, channelHalfW, channelDepth;
         // v6: a lake inside the island (at sea level: the sea surface is one plane): center offset from the island's
         // center (world m), radius (m), aspect, rotation; 0 = no lake.
@@ -90,6 +95,12 @@ namespace SailingGame.MapGen
         // cached
         float cos, sin, rEff;
         ulong sWarpU, sWarpV, sCoast, sCliff, sRidge, sDetail, sMassif, sIslet, sCut;
+        // the channel's center line in the island's channel frame (a along channelAng, b across), and its segments
+        // binned by a (ChannelBin wide) for the distance query
+        float[] chA, chB;
+        int[][] chBins;
+        float chA0;
+        const float ChannelBin = 40f;
 
         public bool HasLand => peak > 0f;
         public bool HasChannel => channelHalfW > 0f;
@@ -144,6 +155,64 @@ namespace SailingGame.MapGen
             sMassif = MapHash.Hash(noiseSeed, 7);
             sIslet = MapHash.Hash(noiseSeed, 8);
             sCut = MapHash.Hash(noiseSeed, 9);
+            BuildChannel();
+        }
+
+        /// <summary>
+        /// v10 (2026-12-09, the user: "the river runs along a straight line in zigzags without ever turning away"): the
+        /// center line is a sine-generated curve, the classic model of river meanders (Langbein &amp; Leopold 1966) — its
+        /// heading swings ω·sin(2πs/λ) along the arc length s, so the bends are round loops rather than a wobble on a
+        /// ruler; the meander length wanders ±30 % and a slow drift (±0.45 rad over ≈ 2.5 meanders) bends the whole
+        /// course. ω 0.55…1.3 rad (≈ 30…75°) from channelAmp; λ ≈ 11 channel widths (natural rivers 10…14) × 0.75…1.25
+        /// from channelFreq. Before v10 the line was a sine of amplitude 12…45 on a straight axis.
+        /// </summary>
+        void BuildChannel()
+        {
+            chA = chB = null; chBins = null;
+            if (!HasChannel) return;
+            float omega = 0.55f + 0.75f * MapMath.Saturate((channelAmp - 12f) / 33f);
+            float wl = 6.2831853f / Math.Max(1e-4f, channelFreq);
+            float lambda = 2f * channelHalfW * 11f * (0.75f + 0.5f * MapMath.Saturate((wl - 160f) / 180f));
+            float reach = radius * Math.Max(1f, Math.Max(aspect, 1f / Math.Max(aspect, 0.05f))) * 2.2f + 400f;
+            float ds = Math.Max(2f, channelHalfW * 0.35f);
+            var fa = new System.Collections.Generic.List<float>();
+            var fb = new System.Collections.Generic.List<float>();
+            var ba = new System.Collections.Generic.List<float>();
+            var bb = new System.Collections.Generic.List<float>();
+            for (int dir = 1; dir >= -1; dir -= 2)
+            {
+                var la = dir > 0 ? fa : ba;
+                var lb = dir > 0 ? fb : bb;
+                float a = 0f, b = channelOff, ph = channelPhase, s = 0f;
+                for (int step = 0; step < 6000 && Math.Abs(a) < reach; step++)
+                {
+                    la.Add(a); lb.Add(b);
+                    float drift = 0.45f * Noise2D.Fbm(sCut + 2, s / (lambda * 2.5f), 0.71f, 2);
+                    float th = omega * (float)Math.Sin(ph) + drift;
+                    // walking backwards the curve is the same one, so its heading is mirrored
+                    a += dir * ds * (float)Math.Cos(th);
+                    b += dir * ds * (float)Math.Sin(th);
+                    ph += dir * 6.2831853f * ds / lambda * (1f + 0.3f * Noise2D.Fbm(sCut + 3, s / lambda, 0.29f, 2));
+                    s += dir * ds;
+                }
+            }
+            ba.Reverse(); bb.Reverse();
+            ba.RemoveAt(ba.Count - 1); bb.RemoveAt(bb.Count - 1);   // the start point is in both halves
+            ba.AddRange(fa); bb.AddRange(fb);
+            chA = ba.ToArray(); chB = bb.ToArray();
+            float amin = float.MaxValue, amax = float.MinValue;
+            foreach (float a in chA) { amin = Math.Min(amin, a); amax = Math.Max(amax, a); }
+            chA0 = amin;
+            int nb = (int)((amax - amin) / ChannelBin) + 1;
+            var bins = new System.Collections.Generic.List<int>[nb];
+            for (int q = 0; q < nb; q++) bins[q] = new System.Collections.Generic.List<int>();
+            for (int q = 0; q + 1 < chA.Length; q++)
+            {
+                int b0 = (int)((Math.Min(chA[q], chA[q + 1]) - amin) / ChannelBin), b1 = (int)((Math.Max(chA[q], chA[q + 1]) - amin) / ChannelBin);
+                for (int t = b0; t <= b1 && t < nb; t++) bins[t].Add(q);
+            }
+            chBins = new int[nb][];
+            for (int q = 0; q < nb; q++) chBins[q] = bins[q].ToArray();
         }
 
         /// <summary>Normalized shape field at a world point: 1 at the center, 0 on the coast, negative in the sea.</summary>
@@ -254,15 +323,34 @@ namespace SailingGame.MapGen
         /// <summary>Distance from the channel's center line, m, scaled by a slow width wobble (v6).</summary>
         public float ChannelDist(float px, float pz)
         {
+            if (chBins == null) return float.MaxValue;
             float dx = px - x, dz = pz - z;
             float c = (float)Math.Cos(channelAng), sn = (float)Math.Sin(channelAng);
             float a = dx * c + dz * sn, b = -dx * sn + dz * c;
-            float ph = a * channelFreq + channelPhase;
-            float curve = channelOff + channelAmp * (float)Math.Sin(ph)
-                        + 0.35f * channelAmp * (float)Math.Sin(ph * 2.3f + 1.7f);
-            float slope = channelAmp * channelFreq * ((float)Math.Cos(ph) + 0.8f * (float)Math.Cos(ph * 2.3f + 1.7f));
+            // nothing beyond 1.5 half-widths (× wobble) matters to LandMask or ChannelBed: search that far, then give up
+            float reachQ = channelHalfW * 2.5f;
+            int b0 = (int)Math.Floor((a - reachQ - chA0) / ChannelBin), b1 = (int)Math.Floor((a + reachQ - chA0) / ChannelBin);
+            float best = float.MaxValue;
+            if (b1 >= 0 && b0 < chBins.Length)
+            for (int t = Math.Max(b0, 0); t <= Math.Min(b1, chBins.Length - 1); t++)
+                foreach (int q in chBins[t])
+                {
+                    float ax = chA[q], bx = chB[q], ex = chA[q + 1] - ax, ez = chB[q + 1] - bx;
+                    float u = MapMath.Saturate(((a - ax) * ex + (b - bx) * ez) / Math.Max(1e-6f, ex * ex + ez * ez));
+                    float qx = a - ax - u * ex, qz = b - bx - u * ez;
+                    float d2 = qx * qx + qz * qz;
+                    if (d2 < best) best = d2;
+                }
+            if (best > reachQ * reachQ)
+                // far from the line: the distance still matters (LandMask takes the smaller of it and the coast's),
+                // every 4th vertex is close enough there
+                for (int q = 0; q < chA.Length; q += 4)
+                {
+                    float qx = a - chA[q], qz = b - chB[q];
+                    best = Math.Min(best, qx * qx + qz * qz);
+                }
             float wobble = 1f + 0.3f * Noise2D.Fbm(sCut, a / 90f, 0.37f, 2);
-            return Math.Abs(b - curve) / (float)Math.Sqrt(1f + slope * slope) / Math.Max(0.5f, wobble);
+            return (float)Math.Sqrt(best) / Math.Max(0.5f, wobble);
         }
 
         /// <summary>
@@ -306,7 +394,14 @@ namespace SailingGame.MapGen
 
             float rise = Math.Max(0f, peak * heightMul - MapMath.Lerp(beachTop, cliffTop, cf));
             float t = MapMath.Saturate(inland / Math.Max(inlandMax, 1f));
-            float dome = (float)Math.Pow(t, exponent);
+            float dome;
+            if (crater > 0f && t > 1f - crater)
+            {
+                // inside the crater: a steep inner wall from the rim down to a flat floor
+                float u = (t - (1f - crater)) / crater;
+                dome = 1f - craterDepth * MapMath.Smoothstep(0f, 0.45f, u);
+            }
+            else dome = (float)Math.Pow(crater > 0f ? t / (1f - crater) : t, exponent);
             // one side of the island higher than the other
             float ml = radius * 1.1f;
             float side = 1f + massif * Noise2D.Fbm(sMassif, (px - x) / ml, (pz - z) / ml, 2) * 1.4f;
@@ -438,7 +533,8 @@ namespace SailingGame.MapGen
                 case IslandArchetype.Mountain:
                     isl.radius = r.Range(320f, 650f) * sizeScale;
                     isl.aspect = r.Range(0.5f, 0.9f);
-                    isl.peak = r.Range(110f, 210f) * hs * (0.8f + 0.2f * sizeScale);
+                    // v11: 110…210 → 140…250 (the user: "the islands went flat, I no longer see real mountains")
+                    isl.peak = r.Range(140f, 250f) * hs * (0.8f + 0.2f * sizeScale);
                     isl.exponent = r.Range(0.7f, 1.0f);
                     isl.ridgeAmount = r.Range(0.45f, 0.65f);
                     isl.ridgeScale = r.Range(0.5f, 0.8f);
@@ -446,12 +542,29 @@ namespace SailingGame.MapGen
                     isl.cliffiness = r.Range(-0.1f, 0.45f);
                     isl.cliffHeight = r.Range(14f, 38f);
                     lobes = r.Range(1, 4);
+                    {
+                        // v11: 40 % of mountains (55 % on mountain maps) are volcanoes; their own random stream, so
+                        // every other mountain stays as it was
+                        var rv = new MapRandom(MapHash.Hash(MapHash.Hash(mapSeed, MapStream.Shape, (ulong)id), 0x7017CA));
+                        bool mountainMap = theme != null && theme.heightScale > 1.05f;
+                        if (rv.Chance(mountainMap ? 0.55f : 0.4f))
+                        {
+                            isl.aspect = rv.Range(0.72f, 0.95f);          // round-ish cones
+                            isl.exponent = rv.Range(1.35f, 1.8f);          // concave: gentle skirts, steep top
+                            isl.peak *= rv.Range(1.1f, 1.3f);
+                            isl.ridgeAmount *= 0.45f;                      // the stream erosion cuts its radial gullies
+                            isl.massif *= 0.4f;
+                            isl.crater = rv.Range(0.1f, 0.2f);
+                            isl.craterDepth = rv.Range(0.18f, 0.4f);
+                            lobes = Math.Min(lobes, 1);
+                        }
+                    }
                     break;
 
                 case IslandArchetype.Ridge:
                     isl.radius = r.Range(420f, 850f) * Math.Min(sizeScale, 1.3f * baseScale);
                     isl.aspect = r.Range(0.22f, 0.5f);
-                    isl.peak = r.Range(60f, 140f) * hs;
+                    isl.peak = r.Range(75f, 160f) * hs;   // v11: was 60…140
                     isl.exponent = r.Range(0.7f, 1.0f);
                     isl.ridgeAmount = r.Range(0.45f, 0.65f);
                     isl.ridgeScale = r.Range(0.25f, 0.4f);

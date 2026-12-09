@@ -22,7 +22,7 @@ namespace MapGenPreview
         static int Main(string[] args)
         {
             int start = 1, count = 16, tile = 440, cols = 4, big = -1;
-            string outPath = null;
+            string outPath = null, dumpPath = null;
             var settings = new MapGenSettings();
             for (int a = 0; a < args.Length; a++)
             {
@@ -36,6 +36,7 @@ namespace MapGenPreview
                     case "--big": big = int.Parse(Next()); break;
                     case "--cell": settings.cellSize = float.Parse(Next(), CultureInfo.InvariantCulture); break;
                     case "--out": outPath = Next(); break;
+                    case "--dump": dumpPath = Next(); break;
                     case "--noerosion": settings.erosion = false; break;
                     default: Console.Error.WriteLine("unknown option " + args[a]); return 2;
                 }
@@ -46,6 +47,13 @@ namespace MapGenPreview
             {
                 var map = ArchipelagoGenerator.Generate(big, settings);
                 PrintStats(map);
+                if (dumpPath != null)
+                {
+                    // raw heights (float32, row-major, resolution² values) and a header line: resolution cellSize origin
+                    using (var w = new BinaryWriter(File.Create(dumpPath)))
+                        foreach (float v in map.height) w.Write(v);
+                    File.WriteAllText(dumpPath + ".txt", $"{map.resolution} {map.cellSize.ToString(CultureInfo.InvariantCulture)} {map.origin.ToString(CultureInfo.InvariantCulture)}");
+                }
                 var img = Render(map, 1400);
                 outPath ??= Path.Combine(dir, $"map_v{MapData.GeneratorVersion}_seed{big}.png");
                 img.Save(outPath);
@@ -88,7 +96,7 @@ namespace MapGenPreview
                 else if (h > -20f) nav++;
             }
             float n = m.height.Length / 100f;
-            var types = m.islands.GroupBy(i => i.type).OrderBy(x => x.Key)
+            var types = m.islands.GroupBy(i => i.crater > 0f ? "Volcano" : i.type.ToString()).OrderBy(x => x.Key)
                                  .Select(x => $"{x.Key}×{x.Count()}");
             Console.WriteLine($"seed {m.seed,5}  {m.theme,-15} {m.style,-10} land {land / n,4:F1}%  <3.5m {g / n,4:F1}%  3.5–8.5m {l / n,4:F1}%  " +
                               $"8.5–20m {nav / n,4:F1}%  {m.generationSeconds,4:F1}s{(m.startsFound ? "" : "  NO START")}  [{string.Join(", ", types)}]");
