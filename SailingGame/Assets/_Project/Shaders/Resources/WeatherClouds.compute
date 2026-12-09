@@ -4,6 +4,7 @@
 #pragma kernel Erosion
 #pragma kernel Map
 #pragma kernel Shadow
+#pragma kernel ClusterGrid
 
 #include "../CloudsCommon.hlsl"
 
@@ -11,6 +12,14 @@ RWTexture3D<float> _DetailOut;
 RWTexture3D<float2> _ErosionOut;
 RWTexture2D<float2> _MapOut;
 RWTexture2D<float> _ShadowOut;
+// The clusters at the cells' corners, for the map (2026-12-09: Cells read the cluster noise for each of the 3×3 cells
+// around every texel, in both grids — ~18 of ~25 Fbm a texel, ~5 ms a frame). x < 256: the big clouds' grid; x ≥ 256:
+// the small ones'. Made per map by ClusterGrid, read by Map; a cell outside the grid is worked out on the spot
+RWTexture2D<float> _GridOut;
+Texture2D<float> _Grid;
+float4 _GridOrigin;    // xy: the big grid's first cell (index); zw: the small grid's
+uint _MapRow0;         // the first row this dispatch makes (the far map is made a slice a frame)
+#define GRID_SIDE 256
 
 uint _DetailSize, _MapSize, _ShadowSize, _ErosionSize;
 float4 _MapParams;     // x: coverage 0..1; y: cell size, m; z: the clouds' clock, s; w: one cloud's life, s
@@ -145,7 +154,16 @@ void AddCloud(inout float3 acc, float v, float age)
 // cluster changes shrinks or grows (2026-12-09: decided per pixel, it was cut into flat walls and jumped).
 // gaps — how much the clouds also live between the clusters (the small ones: fair-weather cumulus dot the gaps).
 // Returns the coverage and the age of the cloud that gives it.
-float3 Cells(float2 q, float size, float clock, float life, float coverage, float gaps, float seed, float scale)
+float CellCluster(float2 c, float size, float clock, float coverage, int grid)
+{
+    int2 gi = int2(c - (grid == 0 ? _GridOrigin.xy : _GridOrigin.zw));
+    float v;
+    [branch] if (all(gi >= 0) && all(gi < GRID_SIDE)) v = _Grid[uint2(gi.x + grid * GRID_SIDE, gi.y)];
+    else v = Cluster(c * size, clock, coverage);
+    return v;
+}
+
+float3 Cells(float2 q, float size, float clock, float life, float coverage, float gaps, float seed, int grid, float scale)
 {
     float2 g = q / size, i = floor(g), f = frac(g);
     float3 acc = 0.0;   // the most coverage; the ages' weights; their sum weighted
@@ -156,7 +174,7 @@ float3 Cells(float2 q, float size, float clock, float life, float coverage, floa
         float lifeT = clock / life + Hash12(c + seed * 17.3);
         float n = floor(lifeT), age = frac(lifeT);
         float3 r = Hash32(c * 1.37 + n * 31.7 + seed);
-        float m = max(Cluster(c * size, clock, coverage), gaps * 0.35 * saturate(coverage * 3.0));
+        float m = max(CellCluster(c, size, clock, coverage, grid), gaps * 0.35 * saturate(coverage * 3.0));
         float alive = saturate((m * 1.3 - r.x) / 0.15);
         float env = smoothstep(0.0, 0.35, age) * (1.0 - smoothstep(0.65, 1.0, age));
         float2 centre = o + 0.2 + 0.6 * r.yz;
@@ -179,6 +197,7 @@ float3 Cells(float2 q, float size, float clock, float life, float coverage, floa
 [numthreads(8, 8, 1)]
 void Map(uint3 id : SV_DispatchThreadID)
 {
+    id.y += _MapRow0;
     if (any(id.xy >= _MapSize)) return;
     float texel = 1.0 / (_CloudMapRect.z * _MapSize);
     float2 p = _CloudMapRect.xy + (id.xy + 0.5) * texel;
@@ -189,8 +208,8 @@ void Map(uint3 id : SV_DispatchThreadID)
     q += (float2(Fbm(q / 1500.0), Fbm(q / 1500.0 + 7.1)) - 0.5) * 700.0;
     q += (float2(Fbm(q / 500.0 + 1.3), Fbm(q / 500.0 + 5.9)) - 0.5) * 220.0;
     float clock = _MapParams.z, life = _MapParams.w, size = _MapParams.y, cov = _MapParams.x;
-    float3 acc = Cells(q, size, clock, life, cov, 0.0, 0.0, 1.0);
-    float3 small = Cells(q + 333.0, size * 0.45, clock * 1.3, life, cov, 1.0, 1.0, 0.8);
+    float3 acc = Cells(q, size, clock, life, cov, 0.0, 0.0, 0, 1.0);
+    float3 small = Cells(q + 333.0, size * 0.45, clock * 1.3, life, cov, 1.0, 1.0, 1, 0.8);
     acc = float3(max(acc.x, small.x), acc.yz + small.yz);
     // The cluster's body: inside a cluster the clouds join into one mass, the cells' clouds stand on it as towers.
     // Fair weather has none (separate clouds); with more coverage it thickens (overcast: a whole sheet, thick enough
@@ -203,6 +222,16 @@ void Map(uint3 id : SV_DispatchThreadID)
         AddCloud(acc, body, 0.5);   // the body is mid-life: no growing, no fraying
     }
     _MapOut[id.xy] = float2(acc.x, acc.y > 0.0 ? acc.z / acc.y : 0.0);
+}
+
+// The clusters at the cells' corners (the same sums Cells would do, so the map comes out the same)
+[numthreads(8, 8, 1)]
+void ClusterGrid(uint3 id : SV_DispatchThreadID)
+{
+    float clock = _MapParams.z, size = _MapParams.y, cov = _MapParams.x;
+    bool small = id.x >= GRID_SIDE;
+    float2 c = small ? _GridOrigin.zw + float2(id.x - GRID_SIDE, id.y) : _GridOrigin.xy + float2(id.xy);
+    _GridOut[id.xy] = small ? Cluster(c * (size * 0.45), clock * 1.3, cov) : Cluster(c * size, clock, cov);
 }
 
 // ------------------------------------------------------------------ the shadow on the sea

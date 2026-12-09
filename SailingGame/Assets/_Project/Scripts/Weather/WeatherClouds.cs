@@ -109,17 +109,18 @@ namespace SailingGame.Weather
 
         ComputeShader cs;
         Material material;
-        RenderTexture detail, erosionTex, map, farMap, shadow;
+        RenderTexture detail, erosionTex, map, farMap, farBack, shadow;
         CloudsRenderPass pass;
         static readonly Vector3[] Up = { Vector3.up };
         readonly Color[] probe = new Color[1];
         Light sunLight;
-        int kDetail, kErosion, kMap, kShadow;
+        int kDetail, kErosion, kMap, kShadow, kGrid;
         float clock;
         Vector2 drift;
         Vector3 billowShift;
 
         static readonly int MapId = Shader.PropertyToID("_CloudMap"), DetailId = Shader.PropertyToID("_CloudDetail"),
+            MapRow0Id = Shader.PropertyToID("_MapRow0"), GridOutId = Shader.PropertyToID("_GridOut"), GridId = Shader.PropertyToID("_Grid"), GridOriginId = Shader.PropertyToID("_GridOrigin"),
             MapRectId = Shader.PropertyToID("_CloudMapRect"), LayerId = Shader.PropertyToID("_CloudLayer"),
             SunColorId = Shader.PropertyToID("_CloudSunColor"), CloudSunDirId = Shader.PropertyToID("_CloudSunDir"),
             AmbientId = Shader.PropertyToID("_CloudAmbient"),
@@ -163,6 +164,7 @@ namespace SailingGame.Weather
             kErosion = cs.FindKernel("Erosion");
             kMap = cs.FindKernel("Map");
             kShadow = cs.FindKernel("Shadow");
+            kGrid = cs.FindKernel("ClusterGrid");
 
             detail = new RenderTexture(DetailSize, DetailSize, 0, RenderTextureFormat.R8, RenderTextureReadWrite.Linear)
             {
@@ -178,7 +180,10 @@ namespace SailingGame.Weather
             erosionTex.Create();
             map = Map2D(MapSize, RenderTextureFormat.RGHalf, TextureWrapMode.Clamp, "Cloud Map");
             farMap = Map2D(MapSize, RenderTextureFormat.RGHalf, TextureWrapMode.Clamp, "Cloud Map Far");
+            farBack = Map2D(MapSize, RenderTextureFormat.RGHalf, TextureWrapMode.Clamp, "Cloud Map Far (building)");
             shadow = Map2D(ShadowSize, RenderTextureFormat.RHalf, TextureWrapMode.Clamp, "Cloud Shadow");
+            grid = Grid2D("Cloud Cluster Grid");
+            farGrid = Grid2D("Cloud Cluster Grid Far");
 
             cs.SetInt("_DetailSize", DetailSize);
             cs.SetTexture(kDetail, DetailOutId, detail);
@@ -222,10 +227,10 @@ namespace SailingGame.Weather
             Shader.SetGlobalVector(ShadowRectId, Vector4.zero);
             Shader.SetGlobalVector(ReflectId, Vector4.zero);
             void Kill(Object o) { if (o != null) Destroy(o); }
-            Kill(material); Kill(detail); Kill(erosionTex); Kill(map); Kill(farMap); Kill(shadow);
+            Kill(material); Kill(detail); Kill(erosionTex); Kill(map); Kill(farMap); Kill(farBack); Kill(shadow); Kill(grid); Kill(farGrid);
         }
 
-        void OnScene(Scene s, LoadSceneMode m) { skyChecked = false; blend = 1f; }
+        void OnScene(Scene s, LoadSceneMode m) { skyChecked = false; blend = 1f; nearBuilt = farFront = default; farSlice = 0; }
 
         CloudLook from, target;
         float blend = 1f;
@@ -316,11 +321,25 @@ namespace SailingGame.Weather
             cs.SetVector(BaseId, cloudBase);
             cs.SetInt("_MapSize", MapSize);
             cs.SetInt("_ShadowSize", ShadowSize);
-            cs.SetVector(MapParamsId, new Vector4(look.coverage, Mathf.Max(look.cellSize, 100f), clock, Mathf.Max(life, 1f)));
-            cs.SetVector(MapDriftId, drift);
-            cs.SetTexture(kMap, MapOutId, map);
+            var mapParams = new Vector4(look.coverage, Mathf.Max(look.cellSize, 100f), clock, Mathf.Max(life, 1f));
+            // The maps cheaper (2026-12-09, ~2.4 ms for both every frame): the near one every 2nd frame, the far one a
+            // slice (1/8) a frame into a second texture, shown once whole. A map shown between its builds drifts with
+            // the air: its corner moves by the air's drift since it was built (under half a texel a frame)
             int gm = MapSize / 8;
-            TimedDispatch(CloudGpuTimers.Map, kMap, gm, gm);
+            bool live = !probeMapFrozen;
+            if (live && ((Time.frameCount & 1) == 0 || !nearBuilt.valid))
+            {
+                cs.SetVector(MapParamsId, mapParams);
+                cs.SetVector(MapDriftId, drift);
+                cs.SetVector(MapRectId, mapRect);
+                cs.SetInt(MapRow0Id, 0);
+                cs.SetTexture(kMap, MapOutId, map);
+                BuildGrid(grid, mapCorner, mapParams, drift);
+                TimedDispatch(CloudGpuTimers.Map, kMap, gm, gm);
+                nearBuilt = new BuiltMap(mapRect, drift);
+            }
+            mapRect = nearBuilt.Now(drift);
+            cs.SetVector(MapRectId, mapRect);
 
             cs.SetVector(CsShadowRectId, new Vector4(shadowCorner.x, shadowCorner.y, sTexel, shadowStrength));
             cs.SetVector(SunDirId, toSun);
@@ -333,9 +352,14 @@ namespace SailingGame.Weather
             float fRange = Mathf.Max(farDistance, range);
             float fTexel = 2f * fRange / MapSize;
             var farRect = new Vector4(Mathf.Floor(c.x / fTexel) * fTexel - fRange, Mathf.Floor(c.z / fTexel) * fTexel - fRange, 1f / (2f * fRange), 0f);
-            cs.SetVector(MapRectId, farRect);
-            cs.SetTexture(kMap, MapOutId, farMap);
-            TimedDispatch(CloudGpuTimers.Map, kMap, gm, gm);
+            if (live)
+            {
+                // The first time (or after a long jump of the camera) all of it at once, else a slice
+                bool whole = !farFront.valid || (new Vector2(c.x, c.z) - farFront.Centre).sqrMagnitude > FarJump * FarJump;
+                if (whole) farSlice = 0;
+                do FarSlice(farRect, mapParams, gm); while (whole && farSlice != 0);
+            }
+            farRect = farFront.Now(drift);
 
             Shader.SetGlobalTexture(MapId, map);
             Shader.SetGlobalTexture(FarMapId, farMap);
@@ -377,6 +401,83 @@ namespace SailingGame.Weather
             if (sunLight != null) under += sunLight.color.linear * sunLight.intensity * (0.25f * Mathf.Exp(-depth * 0.06f));
             under *= Shader.GetGlobalFloat(SkyLookId) * brightness;
             Shader.SetGlobalVector(ReflectId, new Vector4(under.r, under.g, under.b, 1f / Mathf.Max(look.hazeDistance, 1f)));
+        }
+
+        // A map as last built: its square and the air's drift then
+        readonly struct BuiltMap
+        {
+            readonly Vector4 rect;
+            readonly Vector2 drift;
+            public readonly bool valid;
+            public BuiltMap(Vector4 rect, Vector2 drift) { this.rect = rect; this.drift = drift; valid = true; }
+            /// <summary>The centre of its square as built, world xz.</summary>
+            public Vector2 Centre => new Vector2(rect.x, rect.y) + Vector2.one * (0.5f / rect.z);
+            /// <summary>Its square now: moved with the air since it was built.</summary>
+            public Vector4 Now(Vector2 driftNow) => new Vector4(rect.x + driftNow.x - drift.x, rect.y + driftNow.y - drift.y, rect.z, rect.w);
+        }
+        BuiltMap nearBuilt, farFront;
+
+        // The far map in slices: a cycle of FarSlices frames builds it into farBack from one snapshot (its square, the
+        // air's drift, the clock, the look, taken at the cycle's start, so the slices fit), then it is shown
+        const int FarSlices = 8;
+        const float FarJump = 20000f;   // the camera moved this far from the shown far map: build it whole, m
+        int farSlice;
+        Vector4 farCycleRect, farCycleParams, farCycleGrid;
+        Vector2 farCycleDrift;
+
+        void FarSlice(Vector4 rect, Vector4 mapParams, int gm)
+        {
+            if (farSlice == 0)
+            {
+                farCycleRect = rect; farCycleParams = mapParams; farCycleDrift = drift;
+                farCycleGrid = BuildGrid(farGrid, new Vector2(rect.x, rect.y), mapParams, drift);
+            }
+            cs.SetVector(MapParamsId, farCycleParams);
+            cs.SetVector(MapDriftId, farCycleDrift);
+            cs.SetVector(MapRectId, farCycleRect);
+            cs.SetVector(GridOriginId, farCycleGrid);
+            cs.SetTexture(kMap, GridId, farGrid);
+            int rows = MapSize / FarSlices;
+            cs.SetInt(MapRow0Id, farSlice * rows);
+            cs.SetTexture(kMap, MapOutId, farBack);
+            TimedDispatch(CloudGpuTimers.Map, kMap, gm, rows / 8);
+            if (++farSlice < FarSlices) return;
+            farSlice = 0;
+            (farMap, farBack) = (farBack, farMap);
+            farFront = new BuiltMap(farCycleRect, farCycleDrift);
+        }
+
+        // The clusters at the cells' corners for a map's square (the compute's ClusterGrid): the cells its texels can
+        // reach — the air drifted, the outlines bent up to ±1.26 km, the 3×3 search one cell further
+        const int GridSide = 256;
+        const float GridBend = 1260f + 200f;
+        RenderTexture grid, farGrid;   // the near map's and the far one's (the far one lives through a cycle)
+
+        /// <summary>Builds a map's cluster grid and binds it for the map; gives the grid's origin.</summary>
+        Vector4 BuildGrid(RenderTexture target, Vector2 corner, Vector4 mapParams, Vector2 airDrift)
+        {
+            float size = mapParams.y, small = size * 0.45f;
+            Vector2 lo = corner - airDrift - Vector2.one * GridBend;
+            var origin = new Vector4(
+                Mathf.Floor(lo.x / size) - 1f, Mathf.Floor(lo.y / size) - 1f,
+                Mathf.Floor((lo.x + 333f) / small) - 1f, Mathf.Floor((lo.y + 333f) / small) - 1f);
+            cs.SetVector(GridOriginId, origin);
+            cs.SetVector(MapParamsId, mapParams);
+            cs.SetTexture(kGrid, GridOutId, target);
+            cs.SetTexture(kMap, GridId, target);
+            // Cells past the grid's side (very small cells) are worked out in the map itself, as before
+            TimedDispatch(CloudGpuTimers.Map, kGrid, GridSide * 2 / 8, GridSide / 8);
+            return origin;
+        }
+
+        static RenderTexture Grid2D(string name)
+        {
+            var t = new RenderTexture(GridSide * 2, GridSide, 0, RenderTextureFormat.RFloat, RenderTextureReadWrite.Linear)
+            {
+                enableRandomWrite = true, filterMode = FilterMode.Point, name = name,
+            };
+            t.Create();
+            return t;
         }
 
         static RenderTexture Map2D(int size, RenderTextureFormat format, TextureWrapMode wrap, string name)
