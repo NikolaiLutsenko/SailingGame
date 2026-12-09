@@ -15,7 +15,7 @@ MonoBehaviour:
   displayName: Light clouds
   level: 1
   clouds:
-    coverage: 0.25
+    coverage: 0.06
     baseHeight: 1850
     thickness: 450
     cellSize: 1800
@@ -24,6 +24,9 @@ MonoBehaviour:
     billows: 0.16
     extinction: 0.02
     hazeDistance: 60000
+    storms: 0
+    stormSize: 0
+    anvils: 0
   post:
     temperature: 0
     tint: 0

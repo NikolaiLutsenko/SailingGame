@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: Broken
   m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Weather.Cloudiness
   displayName: Heavy clouds
-  level: 2
+  level: 4
   clouds:
     coverage: 0.6
     baseHeight: 1750
@@ -24,6 +24,9 @@ MonoBehaviour:
     billows: 0.16
     extinction: 0.022
     hazeDistance: 50000
+    storms: 5
+    stormSize: 0.4
+    anvils: 0
   post:
     temperature: -2
     tint: 0

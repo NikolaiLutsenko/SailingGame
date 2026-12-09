@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: Overcast
   m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Weather.Cloudiness
   displayName: Overcast
-  level: 3
+  level: 5
   clouds:
     coverage: 0.88
     baseHeight: 1550
@@ -24,6 +24,9 @@ MonoBehaviour:
     billows: 0.12
     extinction: 0.03
     hazeDistance: 35000
+    storms: 8
+    stormSize: 0.4
+    anvils: 0
   post:
     temperature: -4
     tint: 0

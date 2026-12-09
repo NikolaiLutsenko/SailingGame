@@ -24,6 +24,9 @@ MonoBehaviour:
     billows: 0.16
     extinction: 0.02
     hazeDistance: 70000
+    storms: 0
+    stormSize: 0
+    anvils: 0
   post:
     temperature: 0
     tint: 0
