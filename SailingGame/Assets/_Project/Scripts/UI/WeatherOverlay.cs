@@ -252,6 +252,8 @@ namespace SailingGame.UI
                 // TEMPORARY probe: the maps frozen (no map / shadow dispatches)
                 GUI.color = c.probeMapFrozen ? Gold : Color.white;
                 if (GUI.Button(new Rect(x + bw + 6f, y, bw * 1.2f, lh), c.probeMapFrozen ? "Maps frozen" : "Maps live", button)) c.probeMapFrozen = !c.probeMapFrozen;
+                GUI.color = c.probeFarWhole ? Gold : Color.white;
+                if (GUI.Button(new Rect(x + bw * 2.2f + 12f, y, bw * 1.2f, lh), c.probeFarWhole ? "Far whole" : "Far slices", button)) c.probeFarWhole = !c.probeFarWhole;
                 GUI.color = Color.white;
             }
             y += lh + 4f;

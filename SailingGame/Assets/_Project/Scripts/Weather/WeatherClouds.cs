@@ -88,6 +88,8 @@ namespace SailingGame.Weather
         [Range(1, 4)] public int lightEvery = 2;
         // TEMPORARY probe (CloudGpuTimers): the maps and the sea shadow left as they are, no dispatches (what they cost)
         [System.NonSerialized] public bool probeMapFrozen;
+        // TEMPORARY probe: the far map built whole every frame (A/B of the slices)
+        [System.NonSerialized] public bool probeFarWhole;
         [Tooltip("Up to here the light toward the sun takes three short steps with every detail: towers shade each other, m")]
         public float nearLight = 9000f;
         [Tooltip("From here the light toward the sun reads the map alone, m")]
@@ -355,7 +357,7 @@ namespace SailingGame.Weather
             if (live)
             {
                 // The first time (or after a long jump of the camera) all of it at once, else a slice
-                bool whole = !farFront.valid || (new Vector2(c.x, c.z) - farFront.Centre).sqrMagnitude > FarJump * FarJump;
+                bool whole = probeFarWhole || !farFront.valid || (new Vector2(c.x, c.z) - farFront.Centre).sqrMagnitude > FarJump * FarJump;
                 if (whole) farSlice = 0;
                 do FarSlice(farRect, mapParams, gm); while (whole && farSlice != 0);
             }

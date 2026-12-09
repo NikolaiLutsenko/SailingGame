@@ -54,10 +54,15 @@ float2 CloudMapFarAt(float2 xz)
 
 float2 CloudMapAtDistance(float2 xz, float t)
 {
-    if (t <= _CloudFar.x) return CloudMapAt(xz);
-    float2 far = CloudMapFarAt(xz);
-    if (t >= _CloudFar.y) return far;
-    return lerp(CloudMapAt(xz), far, (t - _CloudFar.x) / (_CloudFar.y - _CloudFar.x));
+    // (real branches: flattened, every read took both maps — 2026-12-09)
+    float2 m;
+    [branch] if (t <= _CloudFar.x) m = CloudMapAt(xz);
+    else
+    {
+        m = CloudMapFarAt(xz);
+        [branch] if (t < _CloudFar.y) m = lerp(CloudMapAt(xz), m, (t - _CloudFar.x) / (_CloudFar.y - _CloudFar.x));
+    }
+    return m;
 }
 
 // The coverage a point at this share of the layer's height needs to be inside a cloud: a round dome, and near the base
@@ -146,10 +151,13 @@ float CloudDensity(float3 p, float h, float2 m, float distance, out float crevic
     float b2 = CloudBall(q, _CloudNoiseScale.x, float3(0.0, 0.0, 0.0));
     float cov = m.x + (b2 - 0.55) * _CloudNoiseAmount.x * grow * side;
     float on2 = saturate(b2 * 2.0 - 0.6);                   // the towers on the towers sit on the towers' bulges
-    float b3 = fine3 > 0.0 ? CloudBall(mul(CloudRot3, q), _CloudNoiseScale.y, float3(0.31, 0.17, 0.73)) : 0.55;
+    // (real branches: a ?: read both 3D noises past their fade too)
+    float b3 = 0.55;
+    [branch] if (fine3 > 0.0) b3 = CloudBall(mul(CloudRot3, q), _CloudNoiseScale.y, float3(0.31, 0.17, 0.73));
     cov += (b3 - 0.55) * _CloudNoiseAmount.y * on2 * grow * sideMid * fine3;
     float on3 = on2 * saturate(b3 * 2.0 - 0.6);
-    float b4 = fine4 > 0.0 ? CloudBall(mul(CloudRot4, q), _CloudNoiseScale.z, float3(0.59, 0.83, 0.11)) : 0.55;
+    float b4 = 0.55;
+    [branch] if (fine4 > 0.0) b4 = CloudBall(mul(CloudRot4, q), _CloudNoiseScale.z, float3(0.59, 0.83, 0.11));
     cov += (b4 - 0.55) * _CloudNoiseAmount.z * lerp(0.5, 1.0, on3) * sideFine * fine4;
     // A dissolving cloud shrinks, thins and frays. The fraying reads two levels turned different ways and averaged
     // (2026-12-09: eaten along one noise's cell walls, a dissolving cloud showed a lattice)
