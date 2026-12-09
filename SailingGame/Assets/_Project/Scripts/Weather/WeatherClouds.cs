@@ -365,12 +365,13 @@ namespace SailingGame.Weather
             cs.SetVector(StormId, storm);
             Shader.SetGlobalVector(StormId, storm);
             var mapParams = new Vector4(look.coverage, Mathf.Max(look.cellSize, 100f), clock, Mathf.Max(life, 1f));
-            // The maps cheaper (2026-12-09, ~2.4 ms for both every frame): the near one every 2nd frame, the far one a
+            // The maps cheaper (2026-12-09, ~2.4 ms for both every frame): the near one every 4th frame (was every 2nd;
+            // the user's measurement: the maps ~0.85–1.3 ms, a steady share of every frame), the far one a
             // slice (1/8) a frame into a second texture, shown once whole. A map shown between its builds drifts with
             // the air: its corner moves by the air's drift since it was built (under half a texel a frame)
             int gm = MapSize / 8;
             bool live = !probeMapFrozen;
-            if (live && ((Time.frameCount & 1) == 0 || !nearBuilt.valid))
+            if (live && ((Time.frameCount & 3) == 0 || !nearBuilt.valid))
             {
                 cs.SetVector(MapParamsId, mapParams);
                 cs.SetVector(MapDriftId, drift);
