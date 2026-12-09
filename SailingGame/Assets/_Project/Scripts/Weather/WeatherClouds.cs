@@ -121,6 +121,7 @@ namespace SailingGame.Weather
             AmbientId = Shader.PropertyToID("_CloudAmbient"),
             ShadowMapId = Shader.PropertyToID("_CloudShadowMap"), ShadowRectId = Shader.PropertyToID("_CloudShadowRect"),
             RayId = Shader.PropertyToID("_CloudRay"), LodId = Shader.PropertyToID("_CloudLod"), BaseId = Shader.PropertyToID("_CloudBase"),
+            ReflectId = Shader.PropertyToID("_CloudReflect"), SkyLookId = Shader.PropertyToID("_WeatherSkyLook"),
             ErosionId = Shader.PropertyToID("_CloudErosion"), ErodeId = Shader.PropertyToID("_CloudErode"), WispId = Shader.PropertyToID("_CloudWisp"),
             ErosionOutId = Shader.PropertyToID("_ErosionOut"),
             FarMapId = Shader.PropertyToID("_CloudMapFar"), FarRectId = Shader.PropertyToID("_CloudMapFarRect"), FarId = Shader.PropertyToID("_CloudFar"), DetailLightId = Shader.PropertyToID("_CloudDetailLight"), LightId = Shader.PropertyToID("_CloudLight"),
@@ -191,6 +192,17 @@ namespace SailingGame.Weather
             Debug.Log("[Weather] clouds: on, half resolution + checkerboard (F11 → Clouds)");
         }
 
+#if UNITY_EDITOR
+        /// <summary>Out of play mode (after a script reload too) no clouds are drawn: their globals off.</summary>
+        [UnityEditor.InitializeOnLoadMethod]
+        static void EditorReset()
+        {
+            if (Application.isPlaying) return;
+            Shader.SetGlobalVector("_CloudReflect", Vector4.zero);
+            Shader.SetGlobalVector("_CloudShadowRect", Vector4.zero);
+        }
+#endif
+
         void OnDestroy()
         {
             if (Instance != this) return;
@@ -199,7 +211,10 @@ namespace SailingGame.Weather
             WeatherSystem.Changed -= OnWeather;
             RenderPipelineManager.beginCameraRendering -= OnCamera;
             pass?.Dispose();
+            // The globals outlive play mode in the editor: with the maps destroyed, the sea in the scene view read the
+            // mirror of clouds from a missing (white) map — white blotches (2026-12-09)
             Shader.SetGlobalVector(ShadowRectId, Vector4.zero);
+            Shader.SetGlobalVector(ReflectId, Vector4.zero);
             void Kill(Object o) { if (o != null) Destroy(o); }
             Kill(material); Kill(detail); Kill(erosionTex); Kill(map); Kill(farMap); Kill(shadow);
         }
@@ -244,7 +259,7 @@ namespace SailingGame.Weather
             }
             var cam = Camera.main;
             on = show && haveSky && cam != null;
-            if (!on) { Shader.SetGlobalVector(ShadowRectId, Vector4.zero); return; }
+            if (!on) { Shader.SetGlobalVector(ShadowRectId, Vector4.zero); Shader.SetGlobalVector(ReflectId, Vector4.zero); return; }
 
             float dt = Time.deltaTime;
             if (blend < 1f)
@@ -333,6 +348,14 @@ namespace SailingGame.Weather
             }
             RenderSettings.ambientProbe.Evaluate(Up, probe);
             material.SetVector(AmbientId, new Vector4(probe[0].r, probe[0].g, probe[0].b, 0f));
+
+            // The undersides as the sea mirrors them: what the march gives a base — the sky's light from below (× 0.6),
+            // dimmed by the cloud above, and the sun deep through it (its weakest scattering order) — in the sky's units
+            float depth = look.thickness * look.extinction;
+            Color under = probe[0] * (0.6f * ambient * Mathf.Exp(-depth * 0.06f));
+            if (sunLight != null) under += sunLight.color.linear * sunLight.intensity * (0.25f * Mathf.Exp(-depth * 0.06f));
+            under *= Shader.GetGlobalFloat(SkyLookId) * brightness;
+            Shader.SetGlobalVector(ReflectId, new Vector4(under.r, under.g, under.b, 1f / Mathf.Max(look.hazeDistance, 1f)));
         }
 
         static RenderTexture Map2D(int size, RenderTextureFormat format, TextureWrapMode wrap, string name)

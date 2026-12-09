@@ -90,6 +90,7 @@ Shader "SailingGame/Ocean"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
 
             #include "WeatherFog.hlsl"
+            #include "CloudsCommon.hlsl"
 
             struct Attributes
             {
@@ -154,11 +155,11 @@ Shader "SailingGame/Ocean"
                 float roughness = saturate(_Roughness + dist * _RoughnessDistance);
                 float3 R = reflect(-V, N);
                 R.y = abs(R.y);
-                half3 reflection = GlossyEnvironmentReflection(R, sqrt(roughness), 1.0) * _ReflectionStrength;
-                // Under a cloud the sea also mirrors its dark base, not the clear sky: far away the sea is almost all
-                // reflection, and the clouds' shadows vanished there (2026-12-09). A stand-in until the reflections
-                // hold the clouds (task E4)
-                reflection *= lerp(1.0h, cloudShade, 0.6h);
+                // The sky and the clouds in it (their undersides, from the cloud maps)
+                half3 reflection = CloudReflection(posWS, R, GlossyEnvironmentReflection(R, sqrt(roughness), 1.0)) * _ReflectionStrength;
+                // Under a cloud's shadow the sea's mirror dims a little too: far away the sea is almost all reflection,
+                // and the clouds' shadows vanished there (2026-12-09; 0.6 before the clouds were mirrored)
+                reflection *= lerp(1.0h, cloudShade, 0.35h);
 
                 // --- Subsurface scattering (Atlas, GDC 2019)
                 half3 ambient = SampleSH(float3(0, 1, 0));

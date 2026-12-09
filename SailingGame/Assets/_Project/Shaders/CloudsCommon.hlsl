@@ -30,6 +30,7 @@ float4 _CloudNoiseFade;     // x: small towers gone by, m; y: billows gone by, m
 float4 _CloudNoiseOffset;   // xyz: where the noise has moved (with the air, and rising), m
 float4 _CloudErode;         // x: 1 / the edges' noise tile, m; y: how much of the edge it thins; z: gone by this
                             // distance, m; w: how far the billows' noise bends it (tile shares)
+float4 _CloudReflect;       // rgb: the clouds' undersides as the sea mirrors them (in the sky cube's units); a: 1 / haze, m (0 = off)
 float4 _CloudWisp;          // x: how far wisps reach out past the surface (coverage); y: their density
 float4 _CloudBase;          // x: a big cloud's base sags this far below a small one's, m; y: bases vary ± this, m;
                             // z: 1 / the tile of that variation, m
@@ -196,6 +197,19 @@ float CloudDensity(float3 p, float h, float2 m, float distance, out float crevic
         d = max(d, wisp);
     }
     return d * CloudBottom(above) * (1.0 - 0.5 * dissolve);
+}
+
+// The sea's mirror of the clouds (2026-12-09, the user: the water mirrored the clear sky above the clouds): where the
+// reflected ray meets the clouds' lower part, their undersides (a flat colour from WeatherClouds), sunk into the sky
+// with the distance. Read from the cloud maps alone: cheap, no 3D detail (a rough sea blurs it anyway)
+half3 CloudReflection(float3 pos, float3 R, half3 sky)
+{
+    if (_CloudReflect.a <= 0.0 || R.y <= 0.01) return sky;
+    float h = _CloudLayer.x + _CloudLayer.y * 0.15;
+    float t = max(h - pos.y, 0.0) / R.y;
+    float2 m = CloudMapAtDistance(pos.xz + R.xz * t, t);
+    float a = saturate(CloudShapeK(m.x, h, 2.0) * 1.5) * exp(-t * _CloudReflect.a);
+    return lerp(sky, (half3)_CloudReflect.rgb, (half)a);
 }
 
 // How much cloud there is straight above a point inside one, m (darkens the bases of tall clouds)
