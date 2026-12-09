@@ -241,7 +241,7 @@ namespace SailingGame.EditorTools
             Profile = AllShips[0];               // the scene is built around the first ship; the others join it
             BotKnowledgeBuilder.Rebuild(true);   // the AI starts from everyone's battles
             sharedMaterialsMade = false;
-            if (ask && !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+            if (ask && !SaveOtherModifiedScenes()) return;
             if (ask && File.Exists(ScenePath) &&
                 !EditorUtility.DisplayDialog("Game Scene",
                     "Scene already exists. Recreate it from scratch?", "Recreate", "Cancel"))
@@ -257,7 +257,34 @@ namespace SailingGame.EditorTools
             ConfigureRenderPipeline();
 
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            try { Fill(scene, oceanShader); }
+            catch
+            {
+                // Don't leave a half-built Untitled scene open (the next Create would ask where to save it): back to
+                // the last saved game scene
+                Debug.LogError("[Scene] building the game scene failed (the error follows); the last saved scene is reopened");
+                if (File.Exists(ScenePath)) EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+                throw;
+            }
+        }
 
+        /// <summary>
+        /// Asks to save the open scenes that Create would throw away, except the game scene itself (it is about to be
+        /// made again) and Untitled ones (what a failed Create left behind). false: the user cancelled.
+        /// </summary>
+        static bool SaveOtherModifiedScenes()
+        {
+            var ask = new List<UnityEngine.SceneManagement.Scene>();
+            for (int i = 0; i < UnityEngine.SceneManagement.SceneManager.sceneCount; i++)
+            {
+                var sc = UnityEngine.SceneManagement.SceneManager.GetSceneAt(i);
+                if (sc.isDirty && !string.IsNullOrEmpty(sc.path) && sc.path != ScenePath) ask.Add(sc);
+            }
+            return ask.Count == 0 || EditorSceneManager.SaveModifiedScenesIfUserWantsTo(ask.ToArray());
+        }
+
+        static void Fill(UnityEngine.SceneManagement.Scene scene, Shader oceanShader)
+        {
             // --- Sun and sky: placed, coloured and baked at runtime by WeatherSky (added with the weather below) ---
             var sunGo = new GameObject("Sun");
             var sun = sunGo.AddComponent<Light>();

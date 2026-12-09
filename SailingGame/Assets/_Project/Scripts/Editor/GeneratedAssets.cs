@@ -101,7 +101,7 @@ namespace SailingGame.EditorTools
                 {
                     string dst = Path.Combine(projectRoot, paths[i]);
                     Directory.CreateDirectory(Path.GetDirectoryName(dst));
-                    File.Copy(Path.Combine(projectRoot, temps[i]), dst, true);
+                    CopyOver(Path.Combine(projectRoot, temps[i]), dst, paths[i]);
                     WriteMeta(dst + ".meta", GuidFor(paths[i]));
                 }
                 AssetDatabase.StartAssetEditing();
@@ -126,6 +126,23 @@ namespace SailingGame.EditorTools
                 AssetDatabase.DeleteAsset(TempFolder);
             }
             return result;
+        }
+
+        /// <summary>
+        /// File.Copy over an asset Unity may still hold memory-mapped from the scene just closed (Windows refuses:
+        /// "a file with a user-mapped section open"): unused assets are let go and the copy tried again, and if Unity
+        /// still holds it, the old asset is deleted first (its .meta is written again just after).
+        /// </summary>
+        static void CopyOver(string src, string dst, string assetPath)
+        {
+            try { File.Copy(src, dst, true); return; }
+            catch (IOException) { }
+            EditorUtility.UnloadUnusedAssetsImmediate();
+            try { File.Copy(src, dst, true); return; }
+            catch (IOException) { }
+            Debug.Log($"[GeneratedAssets] {assetPath} was held by Unity: deleted and written again");
+            AssetDatabase.DeleteAsset(assetPath);
+            File.Copy(src, dst, true);
         }
 
         static void WriteMeta(string metaPath, string guid)
