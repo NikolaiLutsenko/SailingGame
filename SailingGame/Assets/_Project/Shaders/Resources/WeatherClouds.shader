@@ -305,7 +305,9 @@ Shader "Hidden/SailingGame/Clouds"
                     float crevice = 0.0;
                     float dens = shape > 0.0 ? CloudDensity(p, h, m, t, crevice) : 0.0;
                     // The anvil: where it is denser than the tower it is the anvil's point — its own light and steps
-                    float anvilDens = anvilNear ? CloudAnvilDensity(p, h, an) : 0.0;
+                    float anvilDens = 0.0;
+                    [branch] if (anvilNear)   // its root only down to the tower's top here (300 m into it)
+                        anvilDens = CloudAnvilDensity(p, h, an, _CloudLayer.x + CloudTopShare(m.x) * CloudHeight(m) - 300.0);
                     bool anvilPt = anvilDens > dens;
                     dens = max(dens, anvilDens);
                     // Only an anvil here: it is smooth and big, so long steps in it (the first round: a 30 km slab

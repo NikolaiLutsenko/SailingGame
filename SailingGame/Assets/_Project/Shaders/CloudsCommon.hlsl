@@ -35,7 +35,8 @@ float4 _CloudErode;         // x: 1 / the edges' noise tile, m; y: how much of t
 float4 _CloudReflect;       // rgb: the clouds' undersides as the sea mirrors them (in the sky cube's units); a: 1 / haze, m (0 = off)
 float4 _CloudWisp;          // x: how far wisps reach out past the surface (coverage); y: their density
 // The cumulonimbus's anvils (the compute's Anvils, M17.7): r — how much anvil 0..1; g — its top; b — its bottom, m above
-// the sea. One map over the far square, built in the drifting air (they do not change: rebuilt now and then)
+// the sea; a — how far its root (over the main tower's core) hangs below its own bottom, m. All × r (CloudAnvilAt
+// divides). One map over the far square, built in the drifting air (they do not change: rebuilt now and then)
 Texture2D<float4> _CloudAnvil;
 float4 _CloudAnvilRect;     // xy: world xz of its corner; z: 1 / its side, m
 float4 _CloudAnvilInfo;     // x: 1 when there is any anvil; y: the lowest an anvil's slab (with its lumps) reaches, m;
@@ -191,7 +192,9 @@ float CloudDensity(float3 p, float h, float4 m, float distance, out float crevic
     float cov = m.x;
     // The lumps on its sides from 100–500 m up (were from 10–30% of its height, the lower 1–3 km a stood-up outline —
     // the user: walls too straight; on the base itself they stacked it into terraces, first round)
-    cov += (bL - 0.55) * CloudLumpAmount(k) * smoothstep(100.0, 500.0, above);
+    // Only where the cloud is there (× its coverage ×2): on its low skirt (0.1 at 10 km) a lump's push stood up as a
+    // column 2–3 km tall where hardly any cloud was (2026-12-09, the user's screenshot)
+    cov += (bL - 0.55) * CloudLumpAmount(k) * smoothstep(100.0, 500.0, above) * saturate(m.x * 2.0);
     // Its foot's edge rounded off over the first 700 m (first round: a right angle with the flat base). Only near its
     // edge (a low share): inside, the low parts would get holes in the base
     float foot = 1.0 - saturate(above / 700.0);
@@ -262,6 +265,9 @@ float4 CloudAnvilAt(float2 xz)
     float2 uv = (xz - _CloudAnvilRect.xy) * _CloudAnvilRect.z;
     float4 a = 0.0;
     [branch] if (all(uv >= 0.0) && all(uv <= 1.0)) a = _CloudAnvil.SampleLevel(cloud_linear_clamp_sampler, uv, 0);
+    // Its heights are stored × how much (premultiplied): at the edge the filter blended a top of 11 km with an empty
+    // texel's 0, the slab sank to any height there — vertical walls under the edges (the user's screenshot 2026-12-09)
+    a.yzw /= max(a.x, 1e-4);
     return a;
 }
 
@@ -278,9 +284,12 @@ float CloudAnvilSoft(float4 a, float h)
 // toward the edges. Big soft features only (the first round, the user: on a 30 km anvil ~350 m lumps, then ~600 m ones,
 // read as plain noise): ~3 km lobes (12 km tile) swell the slab and the underside (±700 m) and bite its edges; ~1.2 km
 // swells (5 km tile) faintly (±200 m). The top flat, a gentle swell only; the surfaces soft (300 / 200 m)
-float CloudAnvilDensity(float3 p, float h, float4 a)
+// The root reaches down only to the tower's top here (towerTop, m; 2026-12-09, the user's screenshot: where the tower
+// stood lower or the heads' noise left a gap, the root hung on its own — vertical walls under the head's edge)
+float CloudAnvilDensity(float3 p, float h, float4 a, float towerTop)
 {
-    float top = a.y, thick = max(a.y - a.z, 1.0);
+    float bottom = max(a.z, min(a.z + a.w, towerTop));
+    float top = a.y, thick = max(a.y - bottom, 1.0);
     float3 q = p + _CloudNoiseOffset.xyz * 0.5;
     float big = CloudBall(mul(CloudRotE, q), 1.0 / 12000.0, float3(0.37, 0.71, 0.19));
     float mid = CloudBall(q, 1.0 / 5000.0, float3(0.21, 0.63, 0.14));

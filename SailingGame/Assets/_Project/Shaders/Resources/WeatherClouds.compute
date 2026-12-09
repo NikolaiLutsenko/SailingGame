@@ -245,8 +245,15 @@ void Storms(inout float4 o, float2 qa, float2 q, float clock)
         // Where its top stands higher it takes the point — blended over ±300 m of the tops' difference (2026-12-09, the
         // user: big pieces popped in and out as the clouds moved: taken whole, the point's height, and with it the 3D
         // levels' strength, the lumps and the coarse detail, jumped where a living base cloud's top crossed its top)
-        float win = saturate((CloudTopShare(cov) * A.w - CloudTopShare(o.x) * o.z) / 600.0 + 0.5);
-        o.xyz = lerp(o.xyz, float3(cov, 0.5, A.w), win);   // mid-life: no growing, no fraying
+        float topO = CloudTopShare(o.x) * o.z, topS = CloudTopShare(cov) * A.w;
+        float win = saturate((topS - topO) / 600.0 + 0.5);
+        // Blended by the top, not the coverage and the height apart (2026-12-09, the user's screenshot: where a small
+        // cloud met a cumulonimbus's low skirt — 0.5 at 1.5 km and 0.1 at 10 km — the blend made 0.3 at 5.7 km, a top
+        // of ~2 km over both: vertical columns round the big, anvil-grown ones): the coverage blended, the height set
+        // so the top is the blend of the two tops
+        float c2 = lerp(o.x, cov, win);
+        float z2 = clamp(lerp(topO, topS, win) / max(CloudTopShare(c2), 0.02), min(o.z, A.w), max(o.z, A.w));
+        o.xyz = float3(c2, lerp(o.y, 0.5, win), z2);   // mid-life: no growing, no fraying
         o.w = max(o.w, body * win);
     }
 }
@@ -317,9 +324,9 @@ void Anvils(uint3 id : SV_DispatchThreadID)
         // (only in the main tower's core, always there: over 0.2–0.9 radii it hung on its own where the heads' noise
         // left gaps — see-through curtains and floating streaks, the user's screenshot 2026-12-09)
         float root = (1.0 - smoothstep(0.1, 0.35, length(q - towerTop) / R)) * A.w * 0.4;
-        an = float4(c, top, top - (500.0 + 2000.0 * c) - root, 0.0);
+        an = float4(c, top, top - (500.0 + 2000.0 * c) - root, root);
     }
-    _AnvilOut[id.xy] = an;
+    _AnvilOut[id.xy] = float4(an.x, an.yzw * an.x);   // heights premultiplied: the filter blends them right at edges
 }
 
 // The clusters at the cells' corners (the same sums Cells would do, so the map comes out the same)
