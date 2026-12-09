@@ -62,10 +62,12 @@ namespace SailingGame.Weather
         public float rise = 0.6f;
 
         [Header("Look")]
-        [Tooltip("The farthest cloud, m")]
+        [Tooltip("Half the side of the near map, m: the detailed clouds")]
         public float maxDistance = 40000f;
-        [Tooltip("Clouds this far are ~63% sunk into the sky behind them, m")]
-        public float hazeDistance = 30000f;
+        [Tooltip("The farthest cloud, m: past the near map a coarser one goes on toward the horizon")]
+        public float farDistance = 100000f;
+        [Tooltip("Clouds this far are ~63% sunk into the sky behind them, m (was 30 000: the far clouds were gone)")]
+        public float hazeDistance = 50000f;
         public float brightness = 0.8f;
         [Range(-0.2f, 0.95f)] public float forwardG = 0.6f;
         [Range(-0.9f, 0.2f)] public float backG = -0.25f;
@@ -98,7 +100,7 @@ namespace SailingGame.Weather
 
         ComputeShader cs;
         Material material;
-        RenderTexture detail, map, shadow;
+        RenderTexture detail, map, farMap, shadow;
         CloudsRenderPass pass;
         static readonly Vector3[] Up = { Vector3.up };
         readonly Color[] probe = new Color[1];
@@ -113,7 +115,8 @@ namespace SailingGame.Weather
             SunColorId = Shader.PropertyToID("_CloudSunColor"), CloudSunDirId = Shader.PropertyToID("_CloudSunDir"),
             AmbientId = Shader.PropertyToID("_CloudAmbient"),
             ShadowMapId = Shader.PropertyToID("_CloudShadowMap"), ShadowRectId = Shader.PropertyToID("_CloudShadowRect"),
-            RayId = Shader.PropertyToID("_CloudRay"), LodId = Shader.PropertyToID("_CloudLod"), BaseId = Shader.PropertyToID("_CloudBase"), DetailLightId = Shader.PropertyToID("_CloudDetailLight"), LightId = Shader.PropertyToID("_CloudLight"),
+            RayId = Shader.PropertyToID("_CloudRay"), LodId = Shader.PropertyToID("_CloudLod"), BaseId = Shader.PropertyToID("_CloudBase"),
+            FarMapId = Shader.PropertyToID("_CloudMapFar"), FarRectId = Shader.PropertyToID("_CloudMapFarRect"), FarId = Shader.PropertyToID("_CloudFar"), DetailLightId = Shader.PropertyToID("_CloudDetailLight"), LightId = Shader.PropertyToID("_CloudLight"),
             DetailOutId = Shader.PropertyToID("_DetailOut"), MapOutId = Shader.PropertyToID("_MapOut"),
             ShadowOutId = Shader.PropertyToID("_ShadowOut"), MapParamsId = Shader.PropertyToID("_MapParams"),
             MapDriftId = Shader.PropertyToID("_MapDrift"), CsShadowRectId = Shader.PropertyToID("_ShadowRect"),
@@ -154,6 +157,7 @@ namespace SailingGame.Weather
             };
             detail.Create();
             map = Map2D(MapSize, RenderTextureFormat.RGHalf, TextureWrapMode.Clamp, "Cloud Map");
+            farMap = Map2D(MapSize, RenderTextureFormat.RGHalf, TextureWrapMode.Clamp, "Cloud Map Far");
             shadow = Map2D(ShadowSize, RenderTextureFormat.RHalf, TextureWrapMode.Clamp, "Cloud Shadow");
 
             cs.SetInt("_DetailSize", DetailSize);
@@ -176,7 +180,7 @@ namespace SailingGame.Weather
             pass?.Dispose();
             Shader.SetGlobalVector(ShadowRectId, Vector4.zero);
             void Kill(Object o) { if (o != null) Destroy(o); }
-            Kill(material); Kill(detail); Kill(map); Kill(shadow);
+            Kill(material); Kill(detail); Kill(map); Kill(farMap); Kill(shadow);
         }
 
         void OnScene(Scene s, LoadSceneMode m) => skyChecked = false;
@@ -249,7 +253,18 @@ namespace SailingGame.Weather
             int gs = ShadowSize / 8;
             cs.Dispatch(kShadow, gs, gs, 1);
 
+            // The far map: the same clouds over a wider square, for the clouds past the near one
+            float fRange = Mathf.Max(farDistance, range);
+            float fTexel = 2f * fRange / MapSize;
+            var farRect = new Vector4(Mathf.Floor(c.x / fTexel) * fTexel - fRange, Mathf.Floor(c.z / fTexel) * fTexel - fRange, 1f / (2f * fRange), 0f);
+            cs.SetVector(MapRectId, farRect);
+            cs.SetTexture(kMap, MapOutId, farMap);
+            cs.Dispatch(kMap, gm, gm, 1);
+
             Shader.SetGlobalTexture(MapId, map);
+            Shader.SetGlobalTexture(FarMapId, farMap);
+            Shader.SetGlobalVector(FarRectId, farRect);
+            Shader.SetGlobalVector(FarId, new Vector4(range * 0.8f, range * 0.98f, fRange, 0f));
             Shader.SetGlobalTexture(DetailId, detail);
             Shader.SetGlobalVector(MapRectId, mapRect);
             Shader.SetGlobalVector(LayerId, layer);

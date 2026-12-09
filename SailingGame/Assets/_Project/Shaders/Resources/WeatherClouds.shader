@@ -114,16 +114,16 @@ Shader "Hidden/SailingGame/Clouds"
                 return lerp(HG(cosT, _CloudLight.x * k), HG(cosT, _CloudLight.y * k), _CloudLight.z);
             }
 
-            float SunFull(float3 p, float h, float3 L, float k, float distance)
+            float SunFull(float3 p, float h, float3 L, float k, float distance, float detailDistance)
             {
                 float c;
                 float3 q = p + L * k;
-                return CloudDensity(q, h + L.y * k, CloudMapAt(q.xz), distance, c);
+                return CloudDensity(q, h + L.y * k, CloudMapAtDistance(q.xz, distance), detailDistance, c);
             }
 
-            float SunMap(float3 p, float h, float3 L, float k)
+            float SunMap(float3 p, float h, float3 L, float k, float distance)
             {
-                return CloudShape(CloudMapAt(p.xz + L.xz * k).x, h + L.y * k);
+                return CloudShape(CloudMapAtDistance(p.xz + L.xz * k, distance).x, h + L.y * k);
             }
 
             // Optical depth toward the sun from a point, by the distance (E1 step 2–3, 2026-12-09):
@@ -136,25 +136,26 @@ Shader "Hidden/SailingGame/Clouds"
             {
                 float wNear = 1.0 - smoothstep(_CloudLod.x * 0.65, _CloudLod.x, distance);
                 float wFar = smoothstep(_CloudLod.y, _CloudLod.y * 1.3, distance);
-                float tail = SunMap(p, h, L, 420.0) * 300.0 + SunMap(p, h, L, 900.0) * 600.0;
+                float d = distance;
+                float tail = SunMap(p, h, L, 420.0, d) * 300.0 + SunMap(p, h, L, 900.0, d) * 600.0;
                 float od = 0.0;
                 [branch] if (wNear > 0.0)
                 {
                     // The detailed steps count a little heavier: the balls' own shade (2026-12-09: × 3 made the
                     // clouds grey and dirty; with a softer surface a milder one shapes them instead)
-                    float n = (SunFull(p, h, L, 20.0, distance) * 40.0 + SunFull(p, h, L, 60.0, distance) * 40.0
-                            + SunFull(p, h, L, 130.0, distance) * 100.0) * _CloudDetailLight.x
-                            + SunMap(p, h, L, 240.0) * 140.0;
+                    float n = (SunFull(p, h, L, 20.0, d, d) * 40.0 + SunFull(p, h, L, 60.0, d, d) * 40.0
+                            + SunFull(p, h, L, 130.0, d, d) * 100.0) * _CloudDetailLight.x
+                            + SunMap(p, h, L, 240.0, d) * 140.0;
                     od += wNear * n;
                 }
                 [branch] if (wNear < 1.0 && wFar < 1.0)
                 {
-                    float m = SunFull(p, h, L, 40.0, distance) * 80.0
-                            + SunFull(p, h, L, 160.0, distance * 4.0) * 160.0;   // towers only
+                    float m = SunFull(p, h, L, 40.0, d, d) * 80.0
+                            + SunFull(p, h, L, 160.0, d, d * 4.0) * 160.0;   // towers only
                     od += (1.0 - wNear) * (1.0 - wFar) * m;
                 }
                 [branch] if (wFar > 0.0)
-                    od += (1.0 - wNear) * wFar * (SunMap(p, h, L, 40.0) * 80.0 + SunMap(p, h, L, 160.0) * 160.0);
+                    od += (1.0 - wNear) * wFar * (SunMap(p, h, L, 40.0, d) * 80.0 + SunMap(p, h, L, 160.0, d) * 160.0);
                 return (od + tail) * _CloudLayer.z;
             }
 
@@ -171,7 +172,7 @@ Shader "Hidden/SailingGame/Clouds"
                 float b = (EarthR + hc) * V.y;
                 float tIn = ShellExit(b, hc, _CloudLayer.x - _CloudBase.x - _CloudBase.y);   // the lowest a base hangs
                 float tOut = ShellExit(b, hc, _CloudLayer.x + _CloudLayer.y);
-                float tMax = _CloudRay.x;
+                float tMax = _CloudFar.z;   // past the near map (_CloudRay.x) the far one goes on to the horizon
                 if (tIn > tMax) return 0.0;
                 tOut = min(tOut, tMax);
 
@@ -197,14 +198,16 @@ Shader "Hidden/SailingGame/Clouds"
                 float big = clamp(tIn * _CloudRay.w, 40.0, 800.0), small = clamp(tIn * _CloudLod.z, 12.0, 200.0);
                 float t = tIn + big * jitter;
                 int fine = 0;
-                [loop] for (int s = 0; s < 200; s++)
+                [loop] for (int s = 0; s < 256; s++)
                 {
                     if (t > tOut || T < 0.02) break;
-                    big = clamp(t * _CloudRay.w, 40.0, 800.0);
-                    small = clamp(t * _CloudLod.z, 12.0, 200.0);
+                    // Past the near map the steps grow faster: the very far clouds are a few pixels tall
+                    float farK = saturate((t - _CloudRay.x) / _CloudRay.x);
+                    big = clamp(t * _CloudRay.w, 40.0, lerp(800.0, 2000.0, farK));
+                    small = clamp(t * _CloudLod.z, 12.0, 200.0) * (1.0 + 2.0 * farK);
                     float3 p = cam + V * t;
                     float h = hc + V.y * t + t * t / (2.0 * EarthR);
-                    float2 m = CloudMapAt(p.xz);
+                    float2 m = CloudMapAtDistance(p.xz, t);
                     // cheap: could the 3D levels (and a base hanging lower than the average) reach here?
                     float shape = CloudShape(m.x + reach, h + _CloudBase.y * 0.5);
                     if (shape <= 0.0)

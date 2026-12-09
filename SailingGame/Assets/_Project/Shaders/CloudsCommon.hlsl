@@ -12,11 +12,15 @@
 #define SAILINGGAME_CLOUDS_COMMON
 
 Texture2D<float2> _CloudMap;      // r: coverage; g: the age (0..1 of its life) of the cloud there
+Texture2D<float2> _CloudMapFar;   // the same, coarser, to the far clouds near the horizon
 Texture3D<float> _CloudDetail;    // tiling Worley noise: 0 at the balls' centres, high between them
 SamplerState cloud_linear_clamp_sampler;
 SamplerState cloud_linear_repeat_sampler;
 
 float4 _CloudMapRect;       // xy: world xz of the map's corner; z: 1 / its size, m
+float4 _CloudMapFarRect;    // the same for the far map
+float4 _CloudFar;           // x: the near map gives way to the far one from here, m; y: ... fully by here; z: the farthest
+                            // cloud, m; w: 0
 float4 _CloudLayer;         // x: base height, m; y: the tallest top above the base, m; z: extinction, 1/m; w: edge sharpness
 float4 _CloudNoiseScale;    // x, y, z: 1 / noise tile of the towers, small towers, billows, m
 float4 _CloudNoiseAmount;   // x, y, z: how far each pushes the surface (coverage); w: how much the base's edge is rounded
@@ -32,6 +36,23 @@ float2 CloudMapAt(float2 xz)
     float2 uv = (xz - _CloudMapRect.xy) * _CloudMapRect.z;
     if (any(uv < 0.0) || any(uv > 1.0)) return 0.0;
     return _CloudMap.SampleLevel(cloud_linear_clamp_sampler, uv, 0);
+}
+
+// The map at a point a ray reaches at distance t: the near map (156 m a texel), then the far one (390 m) for the very
+// far clouds, blended between (E1, 2026-12-09)
+float2 CloudMapFarAt(float2 xz)
+{
+    float2 uv = (xz - _CloudMapFarRect.xy) * _CloudMapFarRect.z;
+    if (any(uv < 0.0) || any(uv > 1.0)) return 0.0;
+    return _CloudMapFar.SampleLevel(cloud_linear_clamp_sampler, uv, 0);
+}
+
+float2 CloudMapAtDistance(float2 xz, float t)
+{
+    if (t <= _CloudFar.x) return CloudMapAt(xz);
+    float2 far = CloudMapFarAt(xz);
+    if (t >= _CloudFar.y) return far;
+    return lerp(CloudMapAt(xz), far, (t - _CloudFar.x) / (_CloudFar.y - _CloudFar.x));
 }
 
 // The coverage a point at this share of the layer's height needs to be inside a cloud: a round dome, and near the base
