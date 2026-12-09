@@ -110,6 +110,33 @@ namespace SailingGame.Ship
             return Mathf.Lerp(halfWidths[i], halfWidths[i + 1], t - i);
         }
 
+        /// <summary>
+        /// Parts too small or too thin for their shadow to show, that still cost a draw per shadow cascade each
+        /// (MECHANICS.md -> M15.2): deck props and dressing, running rigging, mast caps, crosstrees, hoops, lanterns,
+        /// companions. The hull, its details, deck fittings, masts, yards, shrouds and stays keep theirs.
+        /// </summary>
+        static readonly string[] NoShadowParts =
+            { "DeckProps", "DeckDressing", "Running", "Cap_", "Crosstrees_", "Hoops_", "TopLantern", "Companions" };
+
+        void Awake()
+        {
+            if (!Application.isPlaying) return;   // [ExecuteAlways]: the saved scene stays as built
+            int off = 0;
+            foreach (var r in GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (r.shadowCastingMode == UnityEngine.Rendering.ShadowCastingMode.Off) continue;
+                string n = r.gameObject.name;
+                foreach (var prefix in NoShadowParts)
+                    if (n.StartsWith(prefix, System.StringComparison.Ordinal))
+                    {
+                        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                        off++;
+                        break;
+                    }
+            }
+            if (off > 0) Debug.Log($"[Shadows] {name}: {off} small parts cast no shadow");
+        }
+
         void OnEnable()
         {
             if (!active.Contains(this)) active.Add(this);

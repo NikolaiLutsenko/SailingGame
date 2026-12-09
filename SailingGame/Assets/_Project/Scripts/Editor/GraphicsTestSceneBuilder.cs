@@ -845,8 +845,12 @@ namespace SailingGame.EditorTools
             void SetFloat(string name, float v) { var p = so.FindProperty(name); if (p != null) p.floatValue = v; else Debug.LogWarning($"URP field {name} not found"); }
             void SetInt(string name, int v) { var p = so.FindProperty(name); if (p != null) p.intValue = v; else Debug.LogWarning($"URP field {name} not found"); }
 
-            SetFloat("m_ShadowDistance", 400f);
-            SetInt("m_ShadowCascadeCount", 4);
+            // 3 cascades to 300 m (MECHANICS.md -> M15.2): the near two keep the old 4-cascade reach (~50 / ~120 m), so a
+            // ship close by is as sharp; each cascade re-draws every caster in it
+            SetFloat("m_ShadowDistance", 300f);
+            SetInt("m_ShadowCascadeCount", 3);
+            var split3 = so.FindProperty("m_Cascade3Split");
+            if (split3 != null) split3.vector2Value = new Vector2(0.167f, 0.4f);
             SetInt("m_MainLightShadowmapResolution", 4096);
             SetInt("m_HDRColorBufferPrecision", 1);  // 64-bit
             SetInt("m_ColorGradingMode", 1);         // HDR
@@ -854,7 +858,7 @@ namespace SailingGame.EditorTools
             so.ApplyModifiedPropertiesWithoutUndo();
             EditorUtility.SetDirty(urp);
             AssetDatabase.SaveAssetIfDirty(urp);
-            Debug.Log($"URP asset '{urp.name}' configured: shadows 400 m @ 4096, HDR 64-bit, HDR grading.");
+            Debug.Log($"URP asset '{urp.name}' configured: shadows 3 cascades 300 m @ 4096, HDR 64-bit, HDR grading.");
         }
 
         // ------------------------------------------------------------------ sky

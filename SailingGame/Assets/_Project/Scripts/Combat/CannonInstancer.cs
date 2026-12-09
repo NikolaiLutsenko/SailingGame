@@ -74,12 +74,15 @@ namespace SailingGame.Combat
                 if (!all || subs == 0) continue;   // a shader without instancing: draw it the normal way
                 for (int s = 0; s < subs; s++)
                 {
-                    var key = (mf.sharedMesh, s, mats[s], r.shadowCastingMode, r.gameObject.layer);
+                    // The lite gun stands on a closed deck, inside the hull: the sun never reaches it, its shadow is
+                    // only a draw per cascade (MECHANICS.md -> M15.2)
+                    var shadows = mf.sharedMesh.name.Contains("Lite") ? ShadowCastingMode.Off : r.shadowCastingMode;
+                    var key = (mf.sharedMesh, s, mats[s], shadows, r.gameObject.layer);
                     if (!byKey.TryGetValue(key, out var b))
                     {
                         b = new Batch
                         {
-                            mesh = mf.sharedMesh, subMesh = s, material = Instanced(mats[s]), shadows = r.shadowCastingMode,
+                            mesh = mf.sharedMesh, subMesh = s, material = Instanced(mats[s]), shadows = shadows,
                             receiveShadows = r.receiveShadows, layer = r.gameObject.layer, renderingLayers = r.renderingLayerMask,
                             // the lite gun (closed decks, build_ship.py): all but the barrel and its bore is the carriage
                             closeOnly = mf.sharedMesh.name.Contains("Lite") && mats[s] != null &&
