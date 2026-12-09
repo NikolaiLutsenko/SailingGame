@@ -34,6 +34,8 @@ namespace SailingGame.Weather
         public float rainGrow = 1200f;
         [Tooltip("Wind shear: a cloud's upper part stands this far downwind per metre above its base (tall ones overhang)")]
         public float lean = 0.2f;
+        [Tooltip("From this cloud coverage the anvils are drawn only roughly (no noise, big steps, their own light only)")]
+        [Range(0f, 1f)] public float anvilCoarseFrom = 0.5f;
 
         [Header("Layer")]
         [Tooltip("How sharp the edge of a cloud is (coverage over its threshold × this)")]
@@ -369,7 +371,8 @@ namespace SailingGame.Weather
                     float h = Mathf.Max(cells.PlaceOf(i).w - look.baseHeight, layer.y);
                     anvilMid = Mathf.Max(anvilMid, look.baseHeight + h * 0.9f - 1000f);
                 }
-            var anvilInfo = new Vector4(anyAnvil ? 1f : 0f, anvilMid, 0f, 0f);
+            // z: under heavy clouds (Heavy, Overcast) the anvils are mostly hidden: drawn only roughly (2026-12-09, the user)
+            var anvilInfo = new Vector4(anyAnvil ? 1f : 0f, anvilMid, look.coverage >= anvilCoarseFrom ? 1f : 0f, 0f);
             cs.SetVector(AnvilInfoId, anvilInfo);
             Shader.SetGlobalVector(AnvilInfoId, anvilInfo);
             cs.SetTexture(kMap, AnvilOutId, anvil);

@@ -143,6 +143,34 @@ Shader "Hidden/SailingGame/Clouds"
                 return od;
             }
 
+            // Tall clouds (rain cells, their anvils' roots) between a point and the sun past the near steps (2.15 km):
+            // read where the sun's ray crosses a third and two thirds of the tallest top. A cell shades its own foot
+            // and every cloud in its shadow, the base clouds under or beside it too (E2R step 4, 2026-12-09, the user)
+            float TallSunDepth(float3 p, float h, float3 L, float distance)
+            {
+                float tall = _CloudFar.w;
+                if (tall <= _CloudLayer.y + 1.0) return 0.0;
+                float ly = max(L.y, 0.05);
+                float slab = min(tall * 0.35 / ly, 8000.0);   // the path through each third (a cell is not wider)
+                float od = 0.0;
+                [unroll] for (int i = 0; i < 2; i++)
+                {
+                    float hk = _CloudLayer.x + tall * (i == 0 ? 0.35 : 0.7);
+                    float k = (hk - h) / ly;
+                    if (k < 2150.0 || k > 40000.0) continue;
+                    float3 q = p + L * k;
+                    od += CloudShapeK(CloudMapAtDistance(q.xz - CloudLeanAt(hk), distance), hk, 1.5) * slab;
+                }
+                return od;
+            }
+
+            // ... for a point of an anvil alone: no near detail steps (the anvil has no small detail), the far map steps,
+            // the tall clouds and the anvils
+            float SunDepthAnvil(float3 p, float h, float3 L, float d)
+            {
+                return (SunTail(p, h, L, d) + TallSunDepth(p, h, L, d) + CloudAnvilSunDepth(p, h, L, d)) * _CloudLayer.z;
+            }
+
             // Optical depth toward the sun from a point, by the distance (E1 step 2–3, 2026-12-09):
             //   near — three short steps with every detail (20 / 60 / 130 m): neighbouring towers and billows shade
             //     one another, the crevices between them go dark; then the map;
@@ -173,7 +201,37 @@ Shader "Hidden/SailingGame/Clouds"
                 }
                 [branch] if (wFar > 0.0)
                     od += (1.0 - wNear) * wFar * (SunMap(p, h, L, 40.0, d) * 80.0 + SunMap(p, h, L, 160.0, d) * 160.0);
-                return (od + tail + CloudAnvilSunDepth(p, h, L, d)) * _CloudLayer.z;
+                return (od + tail + TallSunDepth(p, h, L, d) + CloudAnvilSunDepth(p, h, L, d)) * _CloudLayer.z;
+            }
+
+            float4 _RainCellsA[48], _RainCellsB[48];   // the rain cells (x, z, radius, top), (grown, presence, seed, anvil)
+            int _RainCellCount;
+
+            // Where the ray leaves the last rain cell it passes (with its anvil): each cell bounded by an upright
+            // cylinder, ~2.3 radii (its lobed outline), ~5.5 with an anvil, up to its top. Past the base layer the ray
+            // goes on only that far: before, every ray marched up to the tallest top, 10 km, cells or not (2026-12-09,
+            // the user: thunderstorms 11 ms)
+            float CellsExit(float3 cam, float3 V, float b, float hc)
+            {
+                float tEnd = 0.0;
+                float2 d = V.xz;
+                float a = max(dot(d, d), 1e-6);
+                for (int i = 0; i < _RainCellCount; i++)
+                {
+                    float4 A = _RainCellsA[i], B = _RainCellsB[i];
+                    float r = A.z * (B.w > 0.0 ? 5.5 : 2.3) + 800.0;
+                    float2 o = cam.xz - A.xy;
+                    float hb = dot(o, d), c = dot(o, o) - r * r;
+                    float disc = hb * hb - a * c;
+                    if (disc <= 0.0) continue;
+                    float sq = sqrt(disc);
+                    float tEnter = (-hb - sq) / a, tLeave = (-hb + sq) / a;
+                    if (tLeave <= 0.0) continue;
+                    float tTop = ShellExit(b, hc, A.w * 1.05 + 300.0);
+                    if (tEnter > tTop) continue;   // over the cell's top by the time it reaches it
+                    tEnd = max(tEnd, min(tLeave, tTop));
+                }
+                return tEnd;
             }
 
             float4 Frag(Varyings i) : SV_Target
@@ -188,7 +246,9 @@ Shader "Hidden/SailingGame/Clouds"
                 float hc = cam.y;
                 float b = (EarthR + hc) * V.y;
                 float tIn = ShellExit(b, hc, _CloudLayer.x - _CloudBase.x - _CloudBase.y);   // the lowest a base hangs
-                float tOut = ShellExit(b, hc, _CloudLayer.x + max(_CloudLayer.y, _CloudFar.w));   // rain cells stand taller
+                float tOut = ShellExit(b, hc, _CloudLayer.x + _CloudLayer.y);
+                [branch] if (_CloudFar.w > _CloudLayer.y + 1.0)   // rain cells stand taller: as far as the ray meets them
+                    tOut = max(tOut, min(CellsExit(cam, V, b, hc), ShellExit(b, hc, _CloudLayer.x + _CloudFar.w)));
                 float tMax = _CloudFar.z;   // past the near map (_CloudRay.x) the far one goes on to the horizon
                 if (tIn > tMax) return 0.0;
                 tOut = min(tOut, tMax);
@@ -233,16 +293,32 @@ Shader "Hidden/SailingGame/Clouds"
                     float3 p = cam + V * t;
                     float h = hc + V.y * t + t * t / (2.0 * EarthR);
                     float4 m = CloudMapAtPoint(p, h, t);
+                    // (Behind a cloud an anvil already costs nothing: the ray ends once it sees no more, T < 3%. Leaving
+                    // the anvils out once T < 35% made it worse, +4 ms: without them the ray no longer ended and went
+                    // on to the horizon — taken back, 2026-12-09)
                     float4 an = _CloudAnvilInfo.x > 0.0 ? CloudAnvilAtDistance(p.xz, t) : 0.0;
+                    bool coarse = _CloudAnvilInfo.z > 0.5;   // heavy clouds: the anvils only roughly
                     // cheap: could the 3D levels (and a base hanging lower than the average) reach here?
                     float shape = CloudShape(float4(m.x + reach * (1.0 + 0.6 * m.w) + 0.2 * m.w, m.yzw), h + _CloudBase.y * 0.5);
-                    if (shape <= 0.0 && CloudAnvilShape(an, h) <= 0.0)
+                    float anvilHere = CloudAnvilShape(an, h);
+                    if (shape <= 0.0 && anvilHere <= 0.0)
                     {
                         lightAge = 0; lightFresh = true;
-                        t += fine > 0 ? small : big;
+                        // Above the base layer with no rain cell under the ray's point, nothing can be there: much
+                        // bigger steps (the march goes up to the tallest top now, 2026-12-09: 11 ms)
+                        float empty = (h > _CloudLayer.x + _CloudLayer.y + 200.0 && m.w < 0.001 && an.x < 0.001) ? 3.0 : 1.0;
+                        t += fine > 0 ? small : big * empty;
                         fine = max(fine - 1, 0);
                         continue;
                     }
+                    // Only an anvil here: it is smooth and big, so steps × 3 inside it, and its light without the near
+                    // detail steps (crossing a 30 km slab in fine steps with full light was most of the 11 ms)
+                    bool anvilOnly = shape <= 0.0;
+                    // (an anvil: at least 400 m — a 30 km slab crossed in fine steps cost most of a thunderstorm's 5–9 ms)
+                    float stepIn = anvilOnly ? max(small * 3.0, min(400.0 + t * 0.01, 1500.0)) * (coarse ? 2.0 : 1.0) : small;
+                    // In a rain cell (its share in the map) the steps ×1.6: a body 10–20 km across, crossed in the base
+                    // clouds' fine steps, was most of a thunderstorm's cost
+                    stepIn *= 1.0 + 0.6 * saturate(m.w * 2.0);
                     if (fine == 0)
                     {
                         // Hit with a big step: back up and cross the cloud in small ones
@@ -252,16 +328,19 @@ Shader "Hidden/SailingGame/Clouds"
                     }
                     fine = 8;
                     float crevice;
-                    float dens = CloudDensity(p, h, m, t, crevice);
-                    [branch] if (an.x > 0.001) dens = max(dens, CloudAnvilDensity(p, h, an, t));
+                    float dens = anvilOnly ? 0.0 : CloudDensity(p, h, m, t, crevice);
+                    if (anvilOnly) crevice = 0.0;
+                    [branch] if (an.x > 0.001) dens = max(dens, coarse ? CloudAnvilSoft(an, h) : CloudAnvilDensity(p, h, an, t));
                     if (dens > 0.001)
                     {
                         if (tFirst < 0.0) tFirst = t;
                         float sigma = dens * _CloudLayer.z;
                         if (lightAge <= 0)
                         {
-                            od = SunDepth(p, h, L, t);
-                            lightAge = lightFresh ? 1 + (int)(lightShift * _CloudLightEvery) : (int)_CloudLightEvery;
+                            od = anvilOnly ? (coarse ? CloudAnvilSunDepth(p, h, L, t) * _CloudLayer.z : SunDepthAnvil(p, h, L, t))
+                                           : SunDepth(p, h, L, t);
+                            int every = (int)_CloudLightEvery * (anvilOnly ? 2 : 1);   // an anvil's light changes slowly
+                            lightAge = lightFresh ? 1 + (int)(lightShift * every) : every;
                             lightFresh = false;
                         }
                         lightAge--;
@@ -277,16 +356,18 @@ Shader "Hidden/SailingGame/Clouds"
                             a *= aStep * (o == 0 ? _CloudDetailLight.y : 1.0); kd *= kdStep; kg *= 0.5;
                         }
                         float hf = saturate((h - _CloudLayer.x) / CloudHeight(m));
-                        // (capped at 2 km of cloud above: under a rain cell's 4 km tower the base went black)
-                        float3 amb = lerp(ambLow, ambTop, hf) * exp(-min(CloudAbove(m, h), 2000.0) * _CloudLayer.z * 0.06);
+                        // (capped at 3.5 km of cloud above: a rain cell's base dark and heavy, not black; was 2 km)
+                        float3 amb = lerp(ambLow, ambTop, hf) * exp(-min(CloudAbove(m, h), 3500.0) * _CloudLayer.z * 0.06);
+                        // Under an anvil the sky's light is shut out too (the clouds under it, the tower's foot)
+                        if (an.x > 0.001 && h < an.z) amb *= lerp(1.0, 0.35, saturate(an.x * 3.0));
                         amb *= 1.0 - _CloudLod.w * crevice;   // the sky reaches into crevices less
                         float3 S = (sunCol * lit + amb) * sigma;
-                        float Ts = exp(-sigma * small);
+                        float Ts = exp(-sigma * stepIn);
                         col += T * (S - S * Ts) / max(sigma, 1e-6);
                         T *= Ts;
                     }
                     else { lightAge = 0; lightFresh = true; }
-                    t += small;
+                    t += stepIn;
                 }
                 if (tFirst < 0.0) return 0.0;
 
