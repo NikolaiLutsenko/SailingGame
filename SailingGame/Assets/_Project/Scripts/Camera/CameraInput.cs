@@ -70,35 +70,7 @@ namespace SailingGame.CameraControl
                 if (shiftHeld) f.shift = Mathf.Sign(scroll);
                 else f.zoom = Mathf.Sign(scroll);
             }
-            if (logInput) LogInput(mouse, kb, sv, f);
             return f;
-        }
-
-        [Tooltip("TEMPORARY diagnostics (2026-12-09): log the modifier keys, the wheel and its button to the console, " +
-                 "to find why Shift + wheel does nothing on one machine")]
-        public bool logInput = true;
-        bool lastShift, lastCtrl, lastAlt, lastMiddle, loggedDevices;
-
-        void LogInput(Mouse mouse, Keyboard kb, Vector2 sv, in CameraInputFrame f)
-        {
-            if (!loggedDevices)
-            {
-                loggedDevices = true;
-                var sb = new System.Text.StringBuilder("[CameraInput] devices:");
-                foreach (var d in InputSystem.devices) sb.Append($" {d.layout} '{d.displayName}' ({d.description.manufacturer} {d.description.product});");
-                Debug.Log(sb.ToString());
-            }
-            bool shift = kb != null && kb.shiftKey.isPressed, ctrl = kb != null && kb.ctrlKey.isPressed,
-                 alt = kb != null && kb.altKey.isPressed, middle = mouse.middleButton.isPressed;
-            if (shift != lastShift || ctrl != lastCtrl || alt != lastAlt || middle != lastMiddle)
-                Debug.Log($"[CameraInput] keys: shift {shift} (L {kb?.leftShiftKey.isPressed} R {kb?.rightShiftKey.isPressed}), " +
-                          $"ctrl {ctrl}, alt {alt}, wheel button {middle}");
-            lastShift = shift; lastCtrl = ctrl; lastAlt = alt; lastMiddle = middle;
-            if (sv != Vector2.zero)
-                Debug.Log($"[CameraInput] wheel raw ({sv.x:F2}, {sv.y:F2}), shift {shift}, ctrl {ctrl} → zoom {f.zoom}, side shift {f.shift}" +
-                          (f.zoom == 0f && f.shift == 0f ? $" (blocked: log {SailingGame.UI.BattleLogPanel.Blocks(f.cursor)}, " +
-                           $"stats {SailingGame.UI.StatsWindow.IsOpen}, weather {SailingGame.UI.WeatherOverlay.Blocks(f.cursor)}, " +
-                           $"summary {SailingGame.UI.BattleSummaryWindow.IsOpen})" : ""));
         }
 
         void ReadRightButton(ButtonControl rmb, float now, ref CameraInputFrame f)
