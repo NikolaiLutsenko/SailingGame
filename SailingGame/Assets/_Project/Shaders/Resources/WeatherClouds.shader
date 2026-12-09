@@ -133,9 +133,11 @@ Shader "Hidden/SailingGame/Clouds"
             float SunTail(float3 p, float h, float3 L, float distance)
             {
                 float od = 0.0;
-                const float k[4] = { 330.0, 520.0, 760.0, 1050.0 };
-                const float w[4] = { 200.0, 220.0, 260.0, 320.0 };
-                [unroll] for (int i = 0; i < 4; i++)
+                // ... and on to 2.6 km: a low sun crosses a whole cloud sideways, 1 km of it let the light through
+                // the backs of big clouds (2026-12-09, the user: clouds against a low sun glowed, not dark)
+                const float k[6] = { 330.0, 520.0, 760.0, 1050.0, 1500.0, 2150.0 };
+                const float w[6] = { 200.0, 220.0, 260.0, 320.0, 450.0, 650.0 };
+                [unroll] for (int i = 0; i < 6; i++)
                     od += CloudShapeK(CloudMapAtDistance(p.xz + L.xz * k[i], distance).x, h + L.y * k[i], 1.5) * w[i];
                 return od;
             }
@@ -246,11 +248,15 @@ Shader "Hidden/SailingGame/Clouds"
                         float sigma = dens * _CloudLayer.z;
                         float od = SunDepth(p, h, L, t);
                         // Several scattering orders: each fainter, reaching deeper, less forward
+                        // Looking toward the sun the deep orders fade faster and reach less deep: a thick cloud against
+                        // the sun is a dark silhouette, only its thin edges glow (2026-12-09, the user)
+                        float back = smoothstep(0.2, 0.95, cosT);
+                        float kdStep = lerp(0.35, 0.6, back), aStep = lerp(0.5, 0.3, back);
                         float lit = 0.0, a = 1.0, kd = 1.0, kg = 1.0;
                         [unroll] for (int o = 0; o < 3; o++)
                         {
                             lit += a * exp(-od * kd) * Phase(cosT, kg);
-                            a *= 0.5 * (o == 0 ? _CloudDetailLight.y : 1.0); kd *= 0.35; kg *= 0.5;
+                            a *= aStep * (o == 0 ? _CloudDetailLight.y : 1.0); kd *= kdStep; kg *= 0.5;
                         }
                         float hf = saturate((h - _CloudLayer.x) / _CloudLayer.y);
                         float3 amb = lerp(ambLow, ambTop, hf) * exp(-CloudAbove(m.x, h) * _CloudLayer.z * 0.06);
