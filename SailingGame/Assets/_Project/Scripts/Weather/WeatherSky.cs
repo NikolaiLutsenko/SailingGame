@@ -145,7 +145,7 @@ namespace SailingGame.Weather
             // Under thick clouds the sun's light, the sky and its glow are grey (the light also dimmer): what comes
             // through is scattered by the cloud, not the low sun's yellow and pink (2026-12-09, the user; thin clouds
             // keep it). Heavy (0.6) ~83% grey, overcast (0.88) all grey. The simple form for E2; under each cloud — E3
-            float cloudy = CloudLook.Greyness(snap.clouds.coverage, cloudGreyFrom, cloudGreyTo);
+            float cloudy = snap.clouds.Grey(cloudGreyFrom, cloudGreyTo);   // (less where the level keeps the sun: squall clouds)
             Color tint = Color.Lerp(BrokenTint, OvercastTint, CloudLook.Overcastness(cloudy));
             if (sun != null)
             {

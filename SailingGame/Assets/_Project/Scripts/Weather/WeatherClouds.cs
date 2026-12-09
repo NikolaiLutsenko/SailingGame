@@ -44,15 +44,6 @@ namespace SailingGame.Weather
                  "kilometres away barely moves in a battle)")]
         public float driftSpeed = 4f;
 
-        [Header("Cumulonimbus (E2R round 2, StormCells)")]
-        [Tooltip("How many cumulonimbus per 80 × 80 km (apart from the coverage; F11 → Storms)")]
-        [Range(0f, 8f)] public float stormCount = 0f;
-        [Tooltip("How big: 0 — showers' (radius 1.2–6.5 km, tops to 5 km), 1 — thunderstorms' (8–12 km, to 10 km)")]
-        [Range(0f, 1f)] public float stormSize = 0.5f;
-        [Tooltip("How many anvils per 80 × 80 km: over the biggest cumulonimbus; with fewer of them, more come, too small " +
-                 "ones grow (F11 → Anvils; M17.7)")]
-        [Range(0f, 3f)] public float anvilCount = 0f;   // (the user: 3 is the most that looks right)
-
         [Header("Cauliflower: 3D balls on balls (levels 2–4)")]
         [Tooltip("Noise tile of the towers / towers on towers / billows, m (its balls are about a quarter of it)")]
         public float towerTile = 2000f, smallTowerTile = 600f, billowTile = 240f;
@@ -95,13 +86,8 @@ namespace SailingGame.Weather
         public float fineStepShare = 0.006f;
         [Tooltip("Inside a cloud the light toward the sun is measured on every n-th step, reused between (1 = every step)")]
         [Range(1, 4)] public int lightEvery = 2;
-        // TEMPORARY probe (CloudGpuTimers): the maps and the sea shadow left as they are, no dispatches (what they cost)
-        [System.NonSerialized] public bool probeMapFrozen;
-        // TEMPORARY probe: the far map built whole every frame (A/B of the slices)
-        [System.NonSerialized] public bool probeFarWhole;
-        // TEMPORARY probes: the cumulonimbus with every 3D level (as step 1) instead of the coarse one; every cloud
-        // motion (life, drift, rising billows) stopped, for A/B in one view
-        [System.NonSerialized] public bool probeStormFine, probeFreeze;
+        // Debug (F11 → Frozen): every cloud motion (life, drift, rising billows) stopped, for A/B in one view
+        [System.NonSerialized] public bool probeFreeze;
         [Tooltip("Up to here the light toward the sun takes three short steps with every detail: towers shade each other, m")]
         public float nearLight = 9000f;
         [Tooltip("From here the light toward the sun reads the map alone, m")]
@@ -261,7 +247,7 @@ namespace SailingGame.Weather
             var next = w.Snapshot.clouds;
             if (next.ToString() == target.ToString()) return;   // the sun or the time of day moved, not the clouds
             target = next;
-            if (w.BattleStart || transition <= 0f) { look = from = target; blend = 1f; }
+            if (w.BattleStart || w.Instant || transition <= 0f) { look = from = target; blend = 1f; }
             else { from = look; blend = 0f; }
             Debug.Log($"[Weather] clouds → {w.Selection}: {target}" + (blend < 1f ? $" (over {transition:F0} s)" : ""));
         }
@@ -283,7 +269,6 @@ namespace SailingGame.Weather
         CommandBuffer timedCmd;
         void TimedDispatch(ProfilingSampler sampler, int kernel, int gx, int gy)
         {
-            if (probeMapFrozen) return;
             timedCmd ??= new CommandBuffer { name = "Clouds Compute" };
             timedCmd.Clear();
             using (new ProfilingScope(timedCmd, sampler))
@@ -326,7 +311,7 @@ namespace SailingGame.Weather
             // A clear sky (no coverage, no cumulonimbus, no anvils): no maps, no march (2026-12-09: ~1.3 ms for an empty
             // sky — the maps 0.85, the march 0.5). The clock and the drift go on; the maps are built whole when clouds
             // come back
-            if (look.coverage <= 0.001f && stormCount <= 0f && anvilCount <= 0f)
+            if (look.coverage <= 0.001f && look.storms <= 0f && look.anvils <= 0f)
             {
                 on = false;
                 nearBuilt = farFront = anvilBuilt = default;
@@ -359,9 +344,9 @@ namespace SailingGame.Weather
             cs.SetInt("_ShadowSize", ShadowSize);
             // The cumulonimbus: in the air (it drifts), the copy of their tile nearest the camera; the march's and the
             // shadow's ceiling at the tallest of them
-            storms.Update(stormCount, stormSize, anvilCount, new Vector2(c.x, c.z) - drift, look.baseHeight, layer.y, Mathf.Max(farDistance, maxDistance));
+            storms.Update(look.storms, look.stormSize, look.anvils, new Vector2(c.x, c.z) - drift, look.baseHeight, layer.y, Mathf.Max(farDistance, maxDistance));
             storms.Bind(cs);
-            var storm = new Vector4(storms.Tallest, 0f, probeStormFine ? 0f : 1f, 0f);
+            var storm = new Vector4(storms.Tallest, 0f, 1f, 0f);   // z 1: the cumulonimbus with the coarse 3D level
             cs.SetVector(StormId, storm);
             Shader.SetGlobalVector(StormId, storm);
             var mapParams = new Vector4(look.coverage, Mathf.Max(look.cellSize, 100f), clock, Mathf.Max(life, 1f));
@@ -370,8 +355,7 @@ namespace SailingGame.Weather
             // slice (1/8) a frame into a second texture, shown once whole. A map shown between its builds drifts with
             // the air: its corner moves by the air's drift since it was built (under half a texel a frame)
             int gm = MapSize / 8;
-            bool live = !probeMapFrozen;
-            if (live && ((Time.frameCount & 3) == 0 || !nearBuilt.valid))
+            if (((Time.frameCount & 3) == 0 || !nearBuilt.valid))
             {
                 cs.SetVector(MapParamsId, mapParams);
                 cs.SetVector(MapDriftId, drift);
@@ -390,10 +374,9 @@ namespace SailingGame.Weather
             float fTexel = 2f * fRange / MapSize;
             var farCorner = AirSnap(new Vector2(c.x, c.z), fTexel, fRange);
             var farRect = new Vector4(farCorner.x, farCorner.y, 1f / (2f * fRange), 0f);
-            if (live)
-            {
+            {   // the far map
                 // The first time (or after a long jump of the camera) all of it at once, else a slice
-                bool whole = probeFarWhole || !farFront.valid || (new Vector2(c.x, c.z) - farFront.Centre).sqrMagnitude > FarJump * FarJump;
+                bool whole = !farFront.valid || (new Vector2(c.x, c.z) - farFront.Centre).sqrMagnitude > FarJump * FarJump;
                 if (whole) farSlice = 0;
                 do FarSlice(farRect, mapParams, gm); while (whole && farSlice != 0);
             }
@@ -402,7 +385,7 @@ namespace SailingGame.Weather
             // The anvils' map: over the far square, in the air. They do not change with time, only drift: rebuilt whole
             // every 8th frame (the wind's turn, the knobs, the camera moved on) and shown drifted between
             bool anyAnvil = storms.Anvils > 0f && storms.Sent > 0;
-            if (anyAnvil && live && ((Time.frameCount & 7) == 0 || !anvilBuilt.valid))
+            if (anyAnvil && ((Time.frameCount & 7) == 0 || !anvilBuilt.valid))
             {
                 Vector3 w3 = wind != null ? WindSystem.DirToVector(wind.MeanDirection) : Vector3.right;   // the drift's way
                 var wd = new Vector2(w3.x, w3.z);

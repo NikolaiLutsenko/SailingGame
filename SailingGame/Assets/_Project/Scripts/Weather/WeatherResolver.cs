@@ -46,6 +46,31 @@ namespace SailingGame.Weather
         }
 
         /// <summary>
+        /// A state of the biome that allows <paramref name="clouds"/>, weighted as a random battle's (by how much of its
+        /// band lies inside <paramref name="windLimit"/>); if none reaches the limit, any of them (inLimit false).
+        /// </summary>
+        public static WeatherState StateFor(WeatherBiome biome, Cloudiness clouds, System.Random rng, Vector2 windLimit, out bool inLimit)
+        {
+            inLimit = false;
+            if (biome == null) return null;
+            var fit = System.Array.FindAll(biome.allowedStates, s => s != null && s.Allows(clouds));
+            float total = 0f;
+            foreach (var s in fit) total += Overlap(s, windLimit);
+            if (total <= 0f) return Pick(fit, rng);
+            inLimit = true;
+            float pick = (float)rng.NextDouble() * total;
+            WeatherState state = null;
+            foreach (var s in fit)
+            {
+                float w = Overlap(s, windLimit);
+                if (w <= 0f) continue;
+                state = s;
+                if ((pick -= w) < 0f) break;
+            }
+            return state;
+        }
+
+        /// <summary>
         /// The same choice with every rule kept: a missing layer gets a default; a state the biome does not allow becomes
         /// the nearest allowed one (Beaufort); a cloudiness the state does not allow — the nearest allowed level.
         /// Every fix is logged (unless <paramref name="log"/> is false: the overlay asks every frame to warn before Apply).
@@ -133,7 +158,7 @@ namespace SailingGame.Weather
             {
                 // Under an overcast the hour's warm grade goes (a sunset's warmth on a grey sky read pink, 2026-12-09)
                 float keep = sel.cloudiness != null && sel.cloudiness.clouds.IsSet
-                    ? 1f - CloudLook.Overcastness(CloudLook.Greyness(sel.cloudiness.clouds.coverage)) : 1f;
+                    ? 1f - CloudLook.Overcastness(sel.cloudiness.clouds.Grey()) : 1f;
                 var tp = sel.time.post;
                 tp.temperature *= keep; tp.tint *= keep; tp.saturation *= keep;
                 g += tp;

@@ -17,17 +17,23 @@ namespace SailingGame.EditorTools
         const string DatabasePath = Root + "/WeatherDatabase.asset";
 
         // Wind of every state starts as WindSystem's current values (drift ±8° / 240 s, gusts 20% / 12 s / 4°, puffs 35%)
+        // The clouds each allows (2026-12-09, the user: strong wind not without clouds, heavy clouds not without wind)
         static readonly (string id, string name, int beaufort, float lo, float hi, string[] clouds)[] States =
         {
-            ("Calm",      "Near calm", 1,  1.5f, 2.5f, null),   // never quite still: ships must move (2026-12-08)
-            ("Light",     "Light",     3,  2.5f, 6.5f, null),
-            ("Fresh",     "Fresh",     5,  6.5f, 12f,  null),
-            ("Strong",    "Strong",    7,  12f,  19f,  null),
-            ("Storm",     "Storm",     9,  19f,  26f,  new[] { "Few", "Broken", "Overcast" }),
-            ("Hurricane", "Hurricane", 11, 26f,  33f,  new[] { "Broken", "Overcast" }),
+            // Bands from 2026-12-10 (the user: the strong ones were unplayable): Beaufort 2–7, was 1–11 (12–33 m/s at the top)
+            ("Calm",      "Near calm", 2,  1.5f, 3f,   new[] { "Clear", "Few", "Scattered" }),   // never quite still: ships must move (2026-12-08)
+            ("Light",     "Light",     3,  3f,   5.5f, new[] { "Clear", "Few", "Scattered", "Squally", "Broken" }),
+            ("Fresh",     "Fresh",     4,  5.5f, 8f,   null),
+            ("Strong",    "Strong",    5,  8f,   11f,  new[] { "Few", "Scattered", "Squally", "Broken", "Overcast" }),
+            ("Storm",     "Storm",     6,  11f,  14f,  new[] { "Squally", "Broken", "Overcast" }),
+            ("Hurricane", "Hurricane", 7,  14f,  17f,  new[] { "Broken", "Overcast" }),
         };
+        // Six levels from 2026-12-09 (the user, with the pre-battle weather ring)
         static readonly (string id, string name)[] Clouds =
-            { ("Clear", "Clear"), ("Few", "Light clouds"), ("Broken", "Heavy clouds"), ("Overcast", "Overcast") };
+        {
+            ("Clear", "Clear"), ("Few", "Light clouds"), ("Scattered", "Medium clouds"), ("Squally", "Squall clouds"),
+            ("Broken", "Heavy clouds"), ("Overcast", "Overcast"),
+        };
         // Rain clouds (task E2R, 2026-12-09): a layer of its own; a random battle's weights 60 / 30 / 10. Thunderstorms
         // draw as showers until the cumulonimbus come
         static readonly (string id, string name, float weight, RainLook cells)[] Rains =
@@ -41,11 +47,15 @@ namespace SailingGame.EditorTools
         // the low sun's glow and the whole evening too yellow)
         static readonly (string id, string name, TimeOfDay.Side side, float elevation, float noonShare, float turbidity)[] Times =
         {
-            ("Dawn",    "Dawn",    TimeOfDay.Side.Morning, 3f, 0f,   2.2f),
+            // First light and dusk: the sun as low as it goes; dawn and sunset still red but bright (2026-12-10, the user;
+            // dawn 3° and sunset 4° before)
+            ("FirstLight", "First light", TimeOfDay.Side.Morning, 1f, 0f, 2.2f),
+            ("Dawn",    "Dawn",    TimeOfDay.Side.Morning, 6f, 0f,   2.2f),
             ("Morning", "Morning", TimeOfDay.Side.Morning, 0f, 0.4f, 2.2f),
             ("Day",     "Day",     TimeOfDay.Side.Noon,    0f, 0f,   2.5f),
             ("Evening", "Evening", TimeOfDay.Side.Evening, 0f, 0.4f, 2.7f),
-            ("Sunset",  "Sunset",  TimeOfDay.Side.Evening, 4f, 0f,   2.8f),
+            ("Sunset",  "Sunset",  TimeOfDay.Side.Evening, 6f, 0f,   2.8f),
+            ("Dusk",    "Dusk",    TimeOfDay.Side.Evening, 1f, 0f,   2.8f),
         };
         // Real seas of the 1780s, mid-May (the sun's declination +15°)
         static readonly (string id, string name, string place, float latitude)[] Biomes =
@@ -60,16 +70,22 @@ namespace SailingGame.EditorTools
         // the assets made before got these by hand
         static readonly Dictionary<string, PostGrade> Grades = new Dictionary<string, PostGrade>
         {
+            ["FirstLight"] = G(temperature: -3f, saturation: -8f),   // the blue hour (2026-12-10, the user)
             ["Dawn"] = G(temperature: 3f, saturation: -5f),
-            ["Day"] = G(contrast: 3f),
+            ["Morning"] = G(temperature: -1f, contrast: 2f),   // fresh and clear, apart from the evening (2026-12-10)
+            ["Day"] = G(saturation: -6f),   // a high sun shows the sea's own deep blue: was contrast +3 (too blue / too cyan, 2026-12-10, the user)
             ["Evening"] = G(temperature: 4f),
             ["Sunset"] = G(temperature: 10f, saturation: 5f),
-            ["Strong"] = G(temperature: -4f, saturation: -8f, contrast: -3f),
-            ["Storm"] = G(temperature: -10f, saturation: -25f, contrast: -8f, exposure: -0.2f),
-            ["Hurricane"] = G(temperature: -14f, saturation: -35f, contrast: -10f, exposure: -0.35f),
+            ["Dusk"] = G(temperature: 6f, saturation: 5f),   // the sun at 1° is red enough by itself (2026-12-10)
+            // The wind's grade softer with its bands (2026-12-10, the user: Storm 11–14, Hurricane 14–17 m/s now; Strong
+            // 8–11 is an ordinary wind)
+            ["Storm"] = G(temperature: -3f, saturation: -8f, contrast: -2f),
+            ["Hurricane"] = G(temperature: -6f, saturation: -14f, contrast: -4f, exposure: -0.1f),
             ["Northern"] = G(temperature: -4f, saturation: -5f),
             // Cloudiness (2026-12-09, with the clouds): clear a touch crisper, the heavier the greyer and flatter
             ["Clear"] = G(saturation: 3f, contrast: 2f),
+            ["Few"] = G(saturation: 2f),
+            ["Squally"] = G(saturation: 6f, contrast: 10f),   // bright sun, dramatic clouds: contrast, a touch of colour (2026-12-10, the user)
             ["Broken"] = G(temperature: -2f, saturation: -6f, contrast: -3f),
             ["Overcast"] = G(temperature: -4f, saturation: -14f, contrast: -8f),
         };
@@ -82,19 +98,23 @@ namespace SailingGame.EditorTools
         // The clouds of each cloudiness level (task E2 step 1, 2026-12-09). Applied to new assets; the assets made before
         // got these by hand. Overcast is cumulus packed close until its own layer (step 3). Bases +750 m (2026-12-09, the
         // user: all the clouds 500–1000 m higher)
+        // Six levels and their cumulonimbus (storms / size / anvils) from 2026-12-09, the user's numbers
         static readonly Dictionary<string, CloudLook> Looks = new Dictionary<string, CloudLook>
         {
             ["Clear"] = L(0f, 1850f, 450f, 2000f, 0.20f, 0.18f, 0.16f, 0.02f, 70000f),
-            ["Few"] = L(0.25f, 1850f, 450f, 1800f, 0.22f, 0.20f, 0.16f, 0.02f, 60000f),
-            ["Broken"] = L(0.6f, 1750f, 750f, 2600f, 0.32f, 0.22f, 0.16f, 0.022f, 50000f),
-            ["Overcast"] = L(0.88f, 1550f, 600f, 3000f, 0.12f, 0.12f, 0.12f, 0.03f, 35000f),
+            ["Few"] = L(0.06f, 1850f, 450f, 1800f, 0.22f, 0.20f, 0.16f, 0.02f, 60000f),
+            ["Scattered"] = L(0.2f, 1850f, 450f, 1800f, 0.22f, 0.20f, 0.16f, 0.02f, 60000f, 1f),
+            ["Squally"] = L(0.4f, 1750f, 750f, 2600f, 0.32f, 0.22f, 0.16f, 0.022f, 50000f, 3f, 0.4f, 0.5f, 1f),
+            ["Broken"] = L(0.6f, 1750f, 750f, 2600f, 0.32f, 0.22f, 0.16f, 0.022f, 50000f, 5f, 0.4f),
+            ["Overcast"] = L(0.88f, 1550f, 600f, 3000f, 0.12f, 0.12f, 0.12f, 0.03f, 35000f, 8f, 0.4f),
         };
 
         static CloudLook L(float coverage, float baseHeight, float thickness, float cellSize, float towers, float smallTowers,
-                           float billows, float extinction, float haze) => new CloudLook
+                           float billows, float extinction, float haze, float storms = 0f, float stormSize = 0f, float anvils = 0f, float sunKeep = 0f) => new CloudLook
         {
             coverage = coverage, baseHeight = baseHeight, thickness = thickness, cellSize = cellSize, towers = towers,
             smallTowers = smallTowers, billows = billows, extinction = extinction, hazeDistance = haze,
+            storms = storms, stormSize = stormSize, anvils = anvils, sunKeep = sunKeep,
         };
 
         [MenuItem("SailingGame/Weather/Rebuild Weather Data")]

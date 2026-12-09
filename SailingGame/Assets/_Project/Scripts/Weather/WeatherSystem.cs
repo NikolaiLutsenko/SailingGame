@@ -38,10 +38,11 @@ namespace SailingGame.Weather
         /// <summary>
         /// A new battle's weather, applied at once: random inside the database's battle wind limit, except what the
         /// pre-battle screen chose. <paramref name="time"/> — this time of day; <paramref name="state"/> — this state, its
-        /// wind anywhere in its whole band (the limit does not apply: the player asked for it) and a cloudiness it allows.
-        /// Null = random. MECHANICS.md M17.4.
+        /// wind anywhere in its whole band (the limit does not apply: the player asked for it) and a cloudiness it allows;
+        /// <paramref name="clouds"/> — this cloudiness, and (no state chosen) a state that allows it, by the limit as a
+        /// random battle's. Null = random. MECHANICS.md M17.4.
         /// </summary>
-        public bool BeginRandomBattle(TimeOfDay time = null, WeatherState state = null)
+        public bool BeginRandomBattle(TimeOfDay time = null, WeatherState state = null, Cloudiness clouds = null)
         {
             if (database == null) { Debug.LogWarning("[Weather] no WeatherDatabase: the wind is left as it is"); return false; }
             int s = fixedSeed != 0 ? fixedSeed : seeds.Next(1, 1 << 24);   // < 2^24: exact as a float in the battle record
@@ -52,11 +53,17 @@ namespace SailingGame.Weather
             if (state != null)
             {
                 sel.state = state;
-                sel.cloudiness = WeatherResolver.Pick(state.allowedCloudiness, rng);
+                sel.cloudiness = clouds != null ? clouds : WeatherResolver.Pick(state.allowedCloudiness, rng);
                 limit = WeatherResolver.NoLimit;
             }
+            else if (clouds != null)
+            {
+                sel.cloudiness = clouds;
+                sel.state = WeatherResolver.StateFor(sel.biome, clouds, rng, limit, out bool inLimit);
+                if (!inLimit) limit = WeatherResolver.NoLimit;   // no state with these clouds has wind inside the limit
+            }
             if (time != null) sel.time = time;
-            if (state != null || time != null) sel = WeatherResolver.Validate(database, sel);
+            if (state != null || time != null || clouds != null) sel = WeatherResolver.Validate(database, sel);
             BattleStart = true;
             Set(s, sel, WeatherResolver.Resolve(sel, rng, limit));
             return true;
@@ -94,6 +101,40 @@ namespace SailingGame.Weather
             BattleStart = false;
             Changed?.Invoke(this);
         }
+
+        /// <summary>
+        /// The wind's numbers set by hand (F11: direction, speed, drift, gusts, puffs), the rest kept; the wind only, no
+        /// sky bake. MECHANICS.md M17.2.
+        /// </summary>
+        public void TuneWind(in WeatherSnapshot wind)
+        {
+            if (selection.state == null) return;
+            snapshot.windDirection = wind.windDirection;
+            snapshot.windSpeed = wind.windSpeed;
+            snapshot.directionDrift = wind.directionDrift;
+            snapshot.gustStrength = wind.gustStrength;
+            snapshot.puffStrength = wind.puffStrength;
+            snapshot.puffCoverage = wind.puffCoverage;
+            BattleStart = false;
+            Push();
+        }
+
+        /// <summary>
+        /// The clouds' look set by hand (F11: how many of each kind…): at once, no blend; the sky is baked again (its
+        /// grey follows the coverage). MECHANICS.md M17.2.
+        /// </summary>
+        public void TuneClouds(in CloudLook look)
+        {
+            if (selection.state == null) return;
+            snapshot.clouds = look;
+            BattleStart = false;
+            Instant = true;
+            Changed?.Invoke(this);
+            Instant = false;
+        }
+
+        /// <summary>True while a change by hand is announced: the clouds take it at once, not over their transition.</summary>
+        public bool Instant { get; private set; }
 
         void Set(int s, WeatherSelection sel, WeatherSnapshot snap)
         {

@@ -15,7 +15,7 @@ namespace SailingGame.UI
     /// <summary>
     /// The new battle window at the start of the game (Game scene: every ship of the game is built into it, inactive):
     /// your ship and the enemy's (drop-downs), the enemy captain, the map (its minimap and seed), the time of day (a
-    /// 24-hour dial), the wind (a scale of weather states) and the kind of battle. The game waits while it is open; F4
+    /// 24-hour dial), the weather (a ring: clouds above, wind below) and the kind of battle. The game waits while it is open; F4
     /// opens it again (a new battle). Swaps the player's ship for the camera, the battle, the wind streaks;
     /// enemies and the ally come from the chosen type's AI copies. See MECHANICS.md → M11.3, M17.4, M19.4.
     /// </summary>
@@ -38,9 +38,8 @@ namespace SailingGame.UI
         Captain captain;
         /// <summary>A captain generated here or sent from the builder without saving: listed until the game closes.</summary>
         Captain temp;
-        /// <summary>The time of day and the wind of the next battle (null = random, the default). MECHANICS.md M17.4.</summary>
-        TimeOfDay time;
-        WeatherState state;
+        /// <summary>The time of day, the wind and the clouds of the next battle (null = random, the default). MECHANICS.md M17.4.</summary>
+        readonly WeatherDials dials = new WeatherDials();
 
         public static bool IsOpen { get; private set; }
 
@@ -52,7 +51,7 @@ namespace SailingGame.UI
             (BattleManager.BattleMode.Duel, "Дуель 1 на 1", "Один ворог за 550 м."),
             (BattleManager.BattleMode.OneVsTwo, "1 проти 2", "Два вороги обраного типу."),
             (BattleManager.BattleMode.TwoVsTwo, "2 на 2", "Союзник — того ж типу, що й твій корабель."),
-            (BattleManager.BattleMode.TargetPractice, "Стрільби", "Манекен замість ворога; погода не міняється."),
+            (BattleManager.BattleMode.TargetPractice, "Стрільби", "Манекен замість ворога."),
         };
 
         // ------------------------------------------------------------------ layout (unscaled; the whole window scales to fit the screen)
@@ -64,7 +63,7 @@ namespace SailingGame.UI
         static readonly Color Gold = new Color(1f, 0.82f, 0.38f);
 
         GUIStyle title, head, sub, text, note, noteLine, noteCenter, button, chosen, go, small, smallChosen, dialLabel, dialGold, dialCenter, dialCenterGold,
-            dialLeft, beaufort, field, popupRow, popupRowOn, popupRowNote, textCenter, headCenter;
+            dialLeft, field, popupRow, popupRowOn, popupRowNote, textCenter, headCenter;
 
         // ------------------------------------------------------------------ drop-downs
 
@@ -86,9 +85,7 @@ namespace SailingGame.UI
 
         // ------------------------------------------------------------------ dials
 
-        Texture2D dayRing, windScale, disc;
-        float ringRise = -1f, ringSet = -1f;
-        WeatherState[] windStates;
+        Texture2D disc;
 
         void Start()
         {
@@ -127,6 +124,7 @@ namespace SailingGame.UI
             SailingGame.Core.GameTime.Hold(this);
             drop = Drop.None;
             seedDirty = false;
+            dials.ForgetRolled();
             if (IslandMap.Instance != null) IslandMap.Instance.EnsureNext();
         }
 
@@ -193,8 +191,10 @@ namespace SailingGame.UI
             battle.enemies = new[] { foe.enemy1, foe.enemy2 };
             battle.ally = me.ally;
             battle.enemyCaptain = captain;
-            battle.battleTime = time;
-            battle.battleState = state;
+            battle.battleTime = dials.time;
+            dials.RollUnchosen();
+            battle.battleState = dials.state;
+            battle.battleClouds = dials.cloudsChoice;
             if (shipCamera != null) { shipCamera.target = ship.transform; shipCamera.SnapToConfigured(); }
             if (streaks != null) streaks.focus = ship.transform;
             var islands = IslandMap.Instance;
@@ -203,7 +203,8 @@ namespace SailingGame.UI
             Close();
             chosenOnce = true;
             Debug.Log($"[Ships] you: {me.title}, enemy: {foe.title}, {mode}, captain: {(captain != null ? captain.name : "random")}, " +
-                      $"time: {(time != null ? time.displayName : "random")}, wind: {(state != null ? state.displayName : "random")}, " +
+                      $"time: {(dials.time != null ? dials.time.displayName : "random")}, wind: {dials.state.displayName}, " +
+                      $"clouds: {dials.cloudsChoice.displayName}, " +
                       $"map seed: {(islands != null ? islands.NextSeed.ToString() : "none")}");
             battle.Begin(mode);
         }
@@ -256,8 +257,6 @@ namespace SailingGame.UI
             dialCenterGold = new GUIStyle(dialCenter);
             dialCenterGold.normal.textColor = Gold;
             dialLeft = new GUIStyle(dialLabel) { alignment = TextAnchor.MiddleLeft };
-            beaufort = new GUIStyle(dialLabel) { fontStyle = FontStyle.Bold };
-            beaufort.normal.textColor = new Color(0.08f, 0.08f, 0.1f);
             textCenter = new GUIStyle(text) { alignment = TextAnchor.MiddleCenter };
             headCenter = new GUIStyle(head) { alignment = TextAnchor.MiddleCenter };
             disc = DialArt.Disc();
@@ -570,160 +569,6 @@ namespace SailingGame.UI
             _ => "змішана",
         };
 
-        // ------------------------------------------------------------------ the time of day: a 24-hour dial
-
-        void TimeDial(Rect panel, WeatherDatabase db)
-        {
-            GUI.Label(new Rect(panel.x + 14, panel.y + 6, panel.width, 28), "Час доби", head);
-            if (db == null) { GUI.Label(new Rect(panel.x + 14, panel.y + 40, panel.width - 28, 40), "Немає бази погоди.", note); return; }
-            var biome = db.battleBiome;
-            float rise = 6f, set = 18f;
-            if (biome != null) SunPosition.Daylight(biome.latitude, biome.solarDeclination, out rise, out set);
-            if (dayRing == null || rise != ringRise || set != ringSet) { dayRing = DialArt.DayRing(rise, set); ringRise = rise; ringSet = set; }
-
-            var c = new Vector2(panel.center.x, panel.y + 40 + 26 + DialR);
-            GUI.DrawTexture(new Rect(c.x - DialR, c.y - DialR, 2 * DialR, 2 * DialR), dayRing);
-            var ev = Event.current;
-            float mid = DialR * (DialArt.RingIn + DialArt.RingOut) * 0.5f;
-            int hover = -1;
-            Vector2 m = ev.mousePosition - c;
-            bool onRing = m.magnitude > DialR * DialArt.RingIn - 10f && m.magnitude < DialR + 12f;
-            float best = 22f;   // degrees: how near a click on the ring must be to a time
-            for (int i = 0; i < db.times.Length; i++)
-            {
-                if (db.times[i] == null || !onRing) continue;
-                float da = Mathf.Abs(Mathf.DeltaAngle(DialArt.AngleOf(m), DialArt.HourAngle(SunPosition.BaseHour(biome, db.times[i]))));
-                if (da < best) { best = da; hover = i; }
-            }
-            bool centerHover = m.magnitude < DialR * CenterR;
-            if (ev.type == EventType.MouseDown && ev.button == 0)
-            {
-                if (hover >= 0) { time = db.times[hover]; ev.Use(); }
-                else if (centerHover) { time = null; ev.Use(); }
-            }
-
-            // the hand to the chosen time
-            if (time != null)
-            {
-                var d = DialArt.Dir(DialArt.HourAngle(SunPosition.BaseHour(biome, time)));
-                Line(c + d * DialR * CenterR, c + d * (mid - 8f), 3f, Gold);
-            }
-            // the center: random
-            Dot(c, DialR * CenterR, time == null ? new Color(0.32f, 0.24f, 0.1f, 1f) : centerHover ? new Color(0.22f, 0.23f, 0.27f) : new Color(0.16f, 0.17f, 0.2f));
-            GUI.Label(new Rect(c.x - 40, c.y - 12, 80, 24), "Випадково", time == null ? dialCenterGold : dialCenter);
-
-            // the times of the base: dots on the ring where the sun is at that time, names outside
-            for (int i = 0; i < db.times.Length; i++)
-            {
-                var t = db.times[i];
-                if (t == null) continue;
-                float hour = SunPosition.BaseHour(biome, t);
-                var d = DialArt.Dir(DialArt.HourAngle(hour));
-                bool on = t == time;
-                var at = c + d * mid;
-                Dot(at, on ? 11f : hover == i ? 10f : 8f, new Color(0f, 0f, 0f, 0.6f));
-                Dot(at, on ? 9f : hover == i ? 8f : 6f, on ? Gold : hover == i ? Color.white : new Color(1f, 0.95f, 0.8f));
-                SideLabel(c + d * (DialR + 10f), d, $"{t.displayName}\n{SunPosition.Clock(hour)}", on ? dialGold : dialLabel);
-            }
-
-            string s = time == null ? "Час доби випадковий." : $"{time.displayName}: сонце о {SunPosition.Clock(SunPosition.BaseHour(biome, time))} (сонячний час).";
-            GUI.Label(new Rect(panel.x + 14, panel.yMax - 46, panel.width - 28, 40), s + "\nТицни точку на колі або центр.", note);
-        }
-
-        // ------------------------------------------------------------------ the wind: a scale of weather states
-
-        static readonly Color[] WindStops =
-        {
-            new Color(0.55f, 0.78f, 0.95f), new Color(0.45f, 0.82f, 0.62f), new Color(0.93f, 0.85f, 0.38f),
-            new Color(0.95f, 0.58f, 0.27f), new Color(0.86f, 0.32f, 0.26f), new Color(0.62f, 0.27f, 0.58f),
-        };
-
-        static Color WindColour(float t)
-        {
-            float f = Mathf.Clamp01(t) * (WindStops.Length - 1);
-            int i = Mathf.Min(WindStops.Length - 2, (int)f);
-            return Color.Lerp(WindStops[i], WindStops[i + 1], f - i);
-        }
-
-        /// <summary>Scale position (segment units) of a wind speed among the states' bands.</summary>
-        static float WindUnits(WeatherState[] st, float v)
-        {
-            for (int i = 0; i < st.Length; i++)
-                if (v <= st[i].windSpeed.y || i == st.Length - 1)
-                    return i + Mathf.Clamp01((v - st[i].windSpeed.x) / Mathf.Max(0.01f, st[i].windSpeed.y - st[i].windSpeed.x));
-            return 0f;
-        }
-
-        void WindDial(Rect panel, WeatherDatabase db)
-        {
-            GUI.Label(new Rect(panel.x + 14, panel.y + 6, panel.width, 28), "Вітер", head);
-            if (db == null) return;
-            var biome = db.battleBiome;
-            var list = new List<WeatherState>();
-            foreach (var st in db.states) if (st != null && (biome == null || biome.Allows(st))) list.Add(st);
-            if (list.Count == 0) return;
-            var states = list.ToArray();
-            int k = states.Length;
-            Vector2 lim = db.battleWindLimit;
-            if (windScale == null || windStates == null || windStates.Length != k || !System.Linq.Enumerable.SequenceEqual(windStates, states))
-            {
-                var cols = new Color[k];
-                for (int i = 0; i < k; i++) cols[i] = WindColour(k > 1 ? i / (k - 1f) : 0f);
-                windScale = DialArt.WindScale(cols, WindUnits(states, lim.x), WindUnits(states, lim.y));
-                windStates = states;
-            }
-
-            var c = new Vector2(panel.center.x, panel.y + 40 + 26 + DialR);
-            GUI.DrawTexture(new Rect(c.x - DialR, c.y - DialR, 2 * DialR, 2 * DialR), windScale);
-            float seg = DialArt.WindSweep / k, start = -DialArt.WindSweep * 0.5f;
-            float mid = DialR * (DialArt.RingIn + DialArt.RingOut) * 0.5f;
-
-            var ev = Event.current;
-            Vector2 m = ev.mousePosition - c;
-            int hover = -1;
-            if (m.magnitude > DialR * DialArt.RingIn - 10f && m.magnitude < DialR + 12f)
-            {
-                float s = Mathf.Repeat(DialArt.AngleOf(m) - start, 360f);
-                if (s <= DialArt.WindSweep) hover = Mathf.Min(k - 1, (int)(s / seg));
-            }
-            bool centerHover = m.magnitude < DialR * CenterR;
-            if (ev.type == EventType.MouseDown && ev.button == 0)
-            {
-                if (hover >= 0) { state = states[hover]; ev.Use(); }
-                else if (centerHover) { state = null; ev.Use(); }
-            }
-
-            // the hand to the chosen state
-            int chosenAt = System.Array.IndexOf(states, state);
-            if (chosenAt >= 0)
-            {
-                var d = DialArt.Dir(start + (chosenAt + 0.5f) * seg);
-                Line(c + d * DialR * CenterR, c + d * (DialR * DialArt.RingIn - 10f), 3f, Gold);
-            }
-            Dot(c, DialR * CenterR, state == null ? new Color(0.32f, 0.24f, 0.1f, 1f) : centerHover ? new Color(0.22f, 0.23f, 0.27f) : new Color(0.16f, 0.17f, 0.2f));
-            GUI.Label(new Rect(c.x - 40, c.y - 20, 80, 24), "Випадково", state == null ? dialCenterGold : dialCenter);
-            GUI.Label(new Rect(c.x - 40, c.y + 2, 80, 20), $"{lim.x:0.#}–{lim.y:0.#} м/с", noteCenter);
-
-            for (int i = 0; i < k; i++)
-            {
-                var st = states[i];
-                var d = DialArt.Dir(start + (i + 0.5f) * seg);
-                bool on = st == state;
-                // the Beaufort number on the segment
-                var at = c + d * mid;
-                if (on || hover == i) { Dot(at, 12f, new Color(0f, 0f, 0f, 0.55f)); Dot(at, 10f, on ? Gold : Color.white); }
-                GUI.Label(new Rect(at.x - 15, at.y - 10, 30, 20), st.beaufort.ToString(), beaufort);
-                SideLabel(c + d * (DialR + 10f), d, $"{st.displayName}\n{st.windSpeed.x:0.#}–{st.windSpeed.y:0.#}", on ? dialGold : dialLabel);
-            }
-
-            string text0 = state == null
-                ? $"Випадковий: {lim.x:0.#}–{lim.y:0.#} м/с (біла дуга)."
-                : $"{state.displayName}: {state.windSpeed.x:0.#}–{state.windSpeed.y:0.#} м/с.";
-            if (state != null && state.windSpeed.y > lim.y + 0.01f) text0 += "\nБот майже не воював при такому вітрі.";
-            else text0 += "\nЦифри — бали Бофорта; напрям випадковий.";
-            GUI.Label(new Rect(panel.x + 14, panel.yMax - 46, panel.width - 28, 40), text0, note);
-        }
-
         // ------------------------------------------------------------------ the battle: kind and start
 
         void BattlePanel(Rect panel)
@@ -830,8 +675,8 @@ namespace SailingGame.UI
             var p2 = new Rect(Pad + pw + Gap, py, pw, PanelH);
             var p3 = new Rect(Pad + 2 * (pw + Gap), py, pw, PanelH);
             Fill(p1, PanelBack); Fill(p2, PanelBack); Fill(p3, PanelBack);
-            TimeDial(p1, db);
-            WindDial(p2, db);
+            dials.TimeDial(p1, db);
+            dials.WeatherDial(p2, db);
             BattlePanel(p3);
 
             // The open list on top of everything

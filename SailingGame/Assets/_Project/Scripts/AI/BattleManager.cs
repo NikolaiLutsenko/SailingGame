@@ -28,9 +28,10 @@ namespace SailingGame.AI
         public BattleMode startMode = BattleMode.Duel;
         /// <summary>The enemy captain chosen in the menu (null = a new random one for each enemy, each battle; the ally is always random). MECHANICS.md M6.9.9.</summary>
         [System.NonSerialized] public Captain enemyCaptain;
-        /// <summary>The time of day and the wind (weather state) chosen in the menu: null = random. MECHANICS.md M17.4.</summary>
+        /// <summary>The time of day, the wind (weather state) and the clouds chosen in the menu: null = random. MECHANICS.md M17.4.</summary>
         [System.NonSerialized] public SailingGame.Weather.TimeOfDay battleTime;
         [System.NonSerialized] public SailingGame.Weather.WeatherState battleState;
+        [System.NonSerialized] public SailingGame.Weather.Cloudiness battleClouds;
 
         [Tooltip("The player's guns are held this long after a battle starts, s: the click that started it (or a stray one) fires nothing. MECHANICS.md M11.5")]
         public float startFireHold = 4f;
@@ -167,12 +168,12 @@ namespace SailingGame.AI
             SailSet.DrawForBattle();   // the canvas of each side (MECHANICS.md -> M2.4)
             string what = mode == BattleMode.TargetPractice ? "target practice" : $"{mode}, {(Difficulty != null ? Difficulty.name : "?")}";
             var wind = SailingGame.Wind.WindSystem.Instance;
-            if (randomWind && mode != BattleMode.TargetPractice)
+            if (randomWind)   // target practice too: its weather is the menu's (2026-12-10, the user)
             {
                 var weather = SailingGame.Weather.WeatherSystem.Instance;
                 if (weather == null)
                     Debug.LogWarning("[Battle] no WeatherSystem in the scene (rebuild it: SailingGame → Create … Test Scene): the wind is left as it is");
-                else if (weather.BeginRandomBattle(battleTime, battleState))
+                else if (weather.BeginRandomBattle(battleTime, battleState, battleClouds))
                     what += $", weather {weather.Selection} (seed {weather.Seed})";
             }
             if (wind != null)

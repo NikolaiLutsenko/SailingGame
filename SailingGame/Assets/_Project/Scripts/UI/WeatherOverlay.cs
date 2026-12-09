@@ -7,10 +7,11 @@ using UnityEngine.InputSystem;
 namespace SailingGame.UI
 {
     /// <summary>
-    /// Debug: F11 opens a small weather window (the game goes on, so a change is seen at once). It shows the weather
-    /// now (choice, seed, snapshot, the live wind) and picks a new one: every asset of the database, the ones the rules
-    /// do not allow dimmed but clickable (the resolver fixes them and says so). A change in a battle marks its record
-    /// (BattleRecorder.WeatherEdited): such battles stay out of the AI's knowledge. Made by itself at start.
+    /// Debug: F11 opens the weather window (the game goes on, so a change is seen at once). Since 2026-12-10 (the
+    /// user): the pre-battle menu's two dials (time of day; clouds and wind), then every number finely — the sun's
+    /// hour, the wind (direction, speed, drift, gusts, puffs), the clouds (coverage, cumulonimbus, their size, anvils,
+    /// the sun kept, life speed). A change in a battle marks its record (BattleRecorder.WeatherEdited): such battles stay
+    /// out of the AI's knowledge. Made by itself at start. MECHANICS.md M17.2.
     /// </summary>
     public class WeatherOverlay : MonoBehaviour
     {
@@ -19,23 +20,28 @@ namespace SailingGame.UI
         /// <summary>A text field of the window has the keyboard: the ship's keys must not hear the typing.</summary>
         public static bool Typing => IsOpen && GUIUtility.keyboardControl != 0;
 
+        /// <summary>The window on the screen (GUI coordinates, after the scale).</summary>
         static Rect window;
 
-        WeatherSelection choice;
-        string seedText = "";
-        string lastFix;   // what the last Apply had to fix (shown until the next one)
-        float height = -1f;   // of the window, from the last drawing (-1: measure first)
-        // The sun slider: the hour asked for, applied at most every SunStep s (each one re-bakes the sky and the light);
-        // the battle's record is marked once the sun has stood still for SunSettle s
-        float pendingHour = -1f, lastSunApply = -10f;
-        bool sunToRecord;
-        const float SunStep = 0.2f, SunSettle = 0.5f;
-        GUIStyle text, bold, title, button;
+        readonly WeatherDials dials = new WeatherDials { timeDice = true };
+        float height = 700f;   // of the window (unscaled), from the last drawing
 
+        // The sun and the clouds re-bake the sky: applied at most every Step s; the battle's record is marked once
+        // nothing has moved for Settle s
+        float pendingHour = -1f;
+        bool cloudsPending;
+        CloudLook pendingLook;
+        float lastApply = -10f, lastEdit = -10f;
+        string toRecord;
+        const float Step = 0.2f, Settle = 0.5f;
+
+        GUIStyle text, bold, title, button;
+        readonly FrameTiming[] timing = new FrameTiming[1];
+        float gpuMs;
+
+        const float W = 720f, Pad = 12f, Lh = 22f, LabelW = 96f, ValueW = 90f;
         static readonly Color Back = new Color(0.06f, 0.07f, 0.09f, 0.9f), Gold = new Color(1f, 0.85f, 0.45f),
-                              Dim = new Color(0.55f, 0.6f, 0.66f), Off = new Color(1f, 1f, 1f, 0.4f),
-                              Warn = new Color(1f, 0.75f, 0.35f);
-        static readonly System.Random seeds = new System.Random();
+                              Dim = new Color(0.55f, 0.6f, 0.66f), PanelBack = new Color(0.10f, 0.11f, 0.14f, 1f);
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Create()
@@ -58,23 +64,18 @@ namespace SailingGame.UI
             {
                 IsOpen = !IsOpen;
                 GUIUtility.keyboardControl = 0;
-                height = -1f;
-                lastFix = null;
-                if (IsOpen && w != null) { choice = w.Selection; seedText = w.Seed.ToString(); }
             }
             if (w == null) return;
             float now = Time.unscaledTime;
-            if (pendingHour >= 0f && now - lastSunApply >= SunStep)
+            if (now - lastApply >= Step)
             {
-                w.SetSolarHour(pendingHour);
-                pendingHour = -1f;
-                lastSunApply = now;
-                sunToRecord = true;
+                if (pendingHour >= 0f) { w.SetSolarHour(pendingHour); pendingHour = -1f; lastApply = now; }
+                if (cloudsPending) { w.TuneClouds(pendingLook); cloudsPending = false; lastApply = now; }
             }
-            if (sunToRecord && pendingHour < 0f && now - lastSunApply >= SunSettle)
+            if (toRecord != null && pendingHour < 0f && !cloudsPending && now - lastEdit >= Settle)
             {
-                sunToRecord = false;
-                Record(w, "sun");
+                Record(w, toRecord);
+                toRecord = null;
             }
         }
 
@@ -85,233 +86,188 @@ namespace SailingGame.UI
         void OnGUI()
         {
             if (!IsOpen) return;
-            float k = Mathf.Max(Screen.height / 1080f, 0.7f);
-            float lh = Mathf.Round(22f * k);
-            int fs = Mathf.RoundToInt(13f * k);
+            float k = Mathf.Clamp(Screen.height / 1080f, 0.6f, 1.5f);
+            k = Mathf.Min(k, (Screen.height - 20f) / height);   // the whole window on the screen
             if (text == null)
             {
-                text = new GUIStyle(GUI.skin.label) { wordWrap = false, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(0, 0, 0, 0) };
+                text = new GUIStyle(GUI.skin.label) { fontSize = 13, wordWrap = false, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(0, 0, 0, 0) };
                 bold = new GUIStyle(text) { fontStyle = FontStyle.Bold };
-                title = new GUIStyle(bold);
-                button = new GUIStyle(GUI.skin.button) { padding = new RectOffset(8, 8, 2, 2) };
+                title = new GUIStyle(bold) { fontSize = 16 };
+                button = new GUIStyle(GUI.skin.button) { fontSize = 13, padding = new RectOffset(8, 8, 2, 2) };
             }
-            text.fontSize = bold.fontSize = button.fontSize = fs;
-            title.fontSize = Mathf.RoundToInt(16f * k);
-
-            var ws = WeatherSystem.Instance;
-            var db = ws != null ? ws.database : null;
-            float width = 540f * k, pad = 12f * k;
-            float x = 16f, y = Mathf.Max(130f, 150f * k);   // below the controls hint (PlayerShipInput)
-            float inner = width - pad * 2f;
-            Color keep = GUI.color;
-
-            // The height is known after the layout: the last drawing's is kept, measured (nothing shown) only on opening.
-            // A layout change (a choice, the screen size) is picked up by the next GUI event.
-            if (height < 0f) height = Draw(ws, db, x + pad, y + pad, inner, lh, measure: true) - y + pad;
-            window = new Rect(x, y, width, height);
+            float x0 = 16f, y0 = Mathf.Max(10f, Mathf.Min(130f, Screen.height - height * k - 10f));   // below the controls hint
+            window = new Rect(x0, y0, W * k, height * k);
+            var keep = GUI.color;
+            var oldMatrix = GUI.matrix;
+            GUI.matrix = Matrix4x4.TRS(new Vector3(x0, y0, 0f), Quaternion.identity, new Vector3(k, k, 1f));
             GUI.color = Back;
-            GUI.DrawTexture(window, HudIcons.White);
+            GUI.DrawTexture(new Rect(0f, 0f, W, height), HudIcons.White);
             GUI.color = Color.white;
-            height = Draw(ws, db, x + pad, y + pad, inner, lh, measure: false) - y + pad;
+            height = Draw(WeatherSystem.Instance, Pad, Pad, W - 2f * Pad) + Pad;
+            GUI.matrix = oldMatrix;
             GUI.color = keep;
         }
 
-        /// <summary>Lays the window out from (x, y); returns the bottom. With <paramref name="measure"/> nothing is drawn or clicked.</summary>
-        float Draw(WeatherSystem ws, WeatherDatabase db, float x, float y, float width, float lh, bool measure)
+        /// <summary>Lays the window out from (x, y); returns the bottom.</summary>
+        float Draw(WeatherSystem ws, float x, float y, float width)
         {
-            Label(new Rect(x, y, width, lh * 1.2f), "WEATHER  ·  F11", title, Color.white, measure);
-            y += lh * 1.4f;
-            if (ws == null || db == null)
+            Label(new Rect(x, y, width, Lh * 1.2f), "WEATHER  ·  F11", title, Color.white);
+            y += Lh * 1.4f;
+            var db = ws != null ? ws.database : null;
+            if (ws == null || db == null || ws.Selection.state == null)
             {
-                Label(new Rect(x, y, width, lh), ws == null ? "No WeatherSystem in the scene (rebuild it)" : "No WeatherDatabase", text, Dim, measure);
-                return y + lh;
+                Label(new Rect(x, y, width, Lh), ws == null ? "No WeatherSystem in the scene (rebuild it)" : db == null ? "No WeatherDatabase" : "No weather yet", text, Dim);
+                return y + Lh;
             }
 
             // Now
             var s = ws.Snapshot;
-            Label(new Rect(x, y, width, lh), $"{ws.Selection}   ·   seed {ws.Seed}", bold, Gold, measure);
-            y += lh;
-            Label(new Rect(x, y, width, lh),
-                  $"mean wind {s.windSpeed:F1} m/s from {From(s.windDirection):F0}°   ·   drift ±{s.directionDrift:F0}° / {s.driftPeriod:F0} s", text, Color.white, measure);
-            y += lh;
-            Label(new Rect(x, y, width, lh),
-                  $"gusts {s.gustStrength * 100f:F0}% / {s.gustPeriod:F0} s, veer {s.gustVeer:F0}°   ·   puffs +{s.puffStrength * 100f:F0}%, {s.puffCoverage * 100f:F0}% of the sea", text, Color.white, measure);
-            y += lh;
+            Label(new Rect(x, y, width, Lh), $"{ws.Selection}   ·   seed {ws.Seed}", bold, Gold);
+            y += Lh;
             var wind = WindSystem.Instance;
             if (wind != null)
             {
                 bool apart = Mathf.Abs(Mathf.DeltaAngle(wind.baseDirection, s.windDirection)) > 0.5f || Mathf.Abs(wind.baseSpeed - s.windSpeed) > 0.05f;
-                Label(new Rect(x, y, width, lh),
-                      $"live wind {wind.Speed:F1} m/s from {From(wind.Direction):F0}°" + (apart ? "   ·   off the weather (, . keys)" : ""),
-                      text, apart ? new Color(1f, 0.6f, 0.5f) : Dim, measure);
-                y += lh;
+                Label(new Rect(x, y, width, Lh), System.FormattableString.Invariant(
+                          $"live wind {wind.Speed:F1} m/s from {From(wind.Direction):F0}°") + (apart ? "   ·   off the weather (, . keys)" : ""),
+                      text, apart ? new Color(1f, 0.6f, 0.5f) : Dim);
+                y += Lh;
             }
-            if (ws.Selection.state != null)
-                Label(new Rect(x, y, width, lh), System.FormattableString.Invariant(
-                          $"sun {s.sunElevation:F0}° · bearing {s.sunAzimuth:F0}° ({SunPosition.Compass(s.sunAzimuth)}) · {SunPosition.Clock(s.solarHour)} solar · haze {s.turbidity:F1}"),
-                      text, Color.white, measure);
-            if (ws.Selection.state != null)
-            {
-                y += lh;
-                Label(new Rect(x, y, width, lh), $"post {s.grade.Clamped()}", text, Color.white, measure);
-            }
-            y += lh * 1.5f;
+            Label(new Rect(x, y, width, Lh), System.FormattableString.Invariant(
+                      $"sun {s.sunElevation:F1}° · bearing {s.sunAzimuth:F0}° ({SunPosition.Compass(s.sunAzimuth)}) · haze {s.turbidity:F1}   ·   post {s.grade.Clamped()}"),
+                  text, Dim);
+            y += Lh * 1.3f;
 
-            // Choice. The time of day sets the sun at once (its base place), the rest waits for Apply
-            y = Row(x, y, width, lh, "Biome", db.biomes, choice.biome, _ => true, b => choice.biome = b, measure);
-            y = Row(x, y, width, lh, "Time", db.times, choice.time, _ => true, t =>
+            // The menu's dials: a click applies at once (time — the sun to its base place; clouds and wind — the
+            // weather again with this seed, the clouds blend over their transition)
+            var sel = ws.Selection;
+            dials.time = sel.time; dials.state = sel.state; dials.cloudsChoice = sel.cloudiness;
+            float pw = (width - Pad) * 0.5f;
+            var p1 = new Rect(x, y, pw, 300f);
+            var p2 = new Rect(x + pw + Pad, y, pw, 300f);
+            Fill(p1, PanelBack); Fill(p2, PanelBack);
+            dials.TimeDial(p1, db);
+            dials.WeatherDial(p2, db);
+            if (dials.Changed)
             {
-                choice.time = t;
-                if (ws.Selection.state == null) return;
-                pendingHour = -1f;
-                ws.SetTime(t);
-                Record(ws, "time " + t.displayName);
-            }, measure);
-            y = SunSlider(ws, x, y, width, lh, measure);
-            y = Row(x, y, width, lh, "State", db.states, choice.state,
-                    st => choice.biome == null || choice.biome.Allows(st), st => choice.state = st, measure);
-            y = Row(x, y, width, lh, "Clouds", db.cloudiness, choice.cloudiness,
-                    c => choice.state == null || choice.state.Allows(c), c => choice.cloudiness = c, measure);
-            y = Row(x, y, width, lh, "Rain", db.rain, choice.rain, _ => true, r => choice.rain = r, measure);
-            // Not allowed: what Apply will make of it (the same fix the resolver logs)
-            if (Complete(choice))
-            {
-                var fix = WeatherResolver.Validate(db, choice, log: false);
-                if (!fix.Equals(choice))
+                dials.Changed = false;
+                if (dials.time != sel.time && dials.time != null)
                 {
-                    Label(new Rect(x, y, width, lh), $"Not allowed → Apply gives {fix}", bold, Warn, measure);
-                    y += lh;
-                }
-            }
-            if (!string.IsNullOrEmpty(lastFix))
-            {
-                Label(new Rect(x, y, width, lh), lastFix, text, Warn, measure);
-                y += lh;
-            }
-            y += lh * 0.3f;
-
-            // Seed and the actions
-            float lw = 64f * (lh / 22f);
-            Label(new Rect(x, y, lw, lh), "Seed", text, Dim, measure);
-            float fx = x + lw, fw = 110f * (lh / 22f), bw = 70f * (lh / 22f);
-            if (!measure)
-            {
-                GUI.color = Color.white;
-                seedText = GUI.TextField(new Rect(fx, y, fw, lh), seedText, 9);
-                if (GUI.Button(new Rect(fx + fw + 6f, y, bw, lh), "New", button)) { seedText = seeds.Next(1, 1 << 24).ToString(); GUIUtility.keyboardControl = 0; }
-            }
-            y += lh + 6f;
-            if (!measure)
-            {
-                float aw = (width - 6f) * 0.5f;
-                if (GUI.Button(new Rect(x, y, aw, lh * 1.2f), "Apply", button))
-                {
-                    if (!int.TryParse(seedText, out int seed) || seed == 0) { seed = seeds.Next(1, 1 << 24); }
-                    var asked = choice;
                     pendingHour = -1f;
-                    ws.Apply(choice, seed, keepSun: true);
-                    Changed(ws, "Apply");
-                    lastFix = Complete(asked) && !asked.Equals(ws.Selection) ? $"Last Apply fixed {asked} (not allowed)" : null;
+                    ws.SetTime(dials.time);
+                    Record(ws, "time " + dials.time.displayName);
                 }
-                if (GUI.Button(new Rect(x + aw + 6f, y, aw, lh * 1.2f), $"Random battle ({db.battleWindLimit.x:F0}–{db.battleWindLimit.y:F0} m/s)", button))
+                if (dials.state != sel.state || dials.cloudsChoice != sel.cloudiness)
                 {
-                    ws.BeginRandomBattle();
-                    Changed(ws, "Random battle");
-                    lastFix = null;
+                    var next = sel;
+                    next.state = dials.state;
+                    next.cloudiness = dials.cloudsChoice;
+                    ws.Apply(next, ws.Seed, keepSun: true);
+                    cloudsPending = false;
+                    Record(ws, "weather");
                 }
             }
-            y += lh * 1.2f + lh * 0.5f;
-            return CloudsPanel(x, y, width, lh, measure);
+            y += 300f + Lh * 0.6f;
+
+            // The sun, finely: a solar hour between this biome's sunrise and sunset (the sun keeps to its real path)
+            Section(x, ref y, width, "SUN");
+            if (sel.biome != null)
+            {
+                SunPosition.Daylight(sel.biome.latitude, sel.biome.solarDeclination, out float rise, out float set);
+                float shown = pendingHour >= 0f ? pendingHour : s.solarHour;
+                float v = Slider(x, ref y, width, "Solar hour", shown, rise + 0.02f, set - 0.02f, SunPosition.Clock(shown));
+                if (Mathf.Abs(v - shown) > 1e-4f) { pendingHour = v; Edited("sun"); }
+            }
+
+            // The wind: its mean and how restless it is (the state's numbers until the next weather)
+            Section(x, ref y, width, "WIND");
+            var tune = s;
+            bool windMoved = false;
+            float from = From(s.windDirection);
+            float f2 = Slider(x, ref y, width, "From", from, 0f, 360f, System.FormattableString.Invariant($"{from:F0}° {SunPosition.Compass(from)}"));
+            if (Mathf.Abs(f2 - from) > 0.01f) { tune.windDirection = Mathf.Repeat(f2 + 180f, 360f); windMoved = true; }
+            windMoved |= Tuned(x, ref y, width, "Speed", ref tune.windSpeed, 0f, 25f, v => $"{v:F1} m/s");
+            windMoved |= Tuned(x, ref y, width, "Drift ±", ref tune.directionDrift, 0f, 45f, v => $"{v:F0}°");
+            windMoved |= Tuned(x, ref y, width, "Gusts", ref tune.gustStrength, 0f, 0.6f, v => $"{v * 100f:F0}%");
+            windMoved |= Tuned(x, ref y, width, "Puffs", ref tune.puffStrength, 0f, 1f, v => $"+{v * 100f:F0}%");
+            windMoved |= Tuned(x, ref y, width, "Puff share", ref tune.puffCoverage, 0f, 1f, v => $"{v * 100f:F0}% sea");
+            if (windMoved) { ws.TuneWind(tune); Edited("wind"); }
+
+            // The clouds: how many of each kind (the cloudiness level's until the next weather)
+            Section(x, ref y, width, "CLOUDS");
+            var look = cloudsPending ? pendingLook : s.clouds;
+            bool lookMoved = false;
+            lookMoved |= Tuned(x, ref y, width, "Cover", ref look.coverage, 0f, 1f, v => $"{v * 100f:F0}%");
+            lookMoved |= Tuned(x, ref y, width, "Storms", ref look.storms, 0f, 8f, v => $"{v:F1} / 80 km");
+            lookMoved |= Tuned(x, ref y, width, "Storm size", ref look.stormSize, 0f, 1f, v => $"{v * 100f:F0}%");
+            lookMoved |= Tuned(x, ref y, width, "Anvils", ref look.anvils, 0f, 3f, v => $"{v:F1} / 80 km");
+            lookMoved |= Tuned(x, ref y, width, "Sun kept", ref look.sunKeep, 0f, 1f, v => $"{v * 100f:F0}%");
+            if (lookMoved) { pendingLook = look; cloudsPending = true; Edited("clouds"); }
+            var c = WeatherClouds.Instance;
+            if (c != null)
+            {
+                Tuned(x, ref y, width, "Life ×", ref c.lifeSpeed, 0f, 40f, v => $"×{v:F0}");
+                y = CloudsDebug(c, x, y, width);
+            }
+            return y;
         }
 
-        readonly FrameTiming[] timing = new FrameTiming[1];
-        float gpuMs;
-
-        /// <summary>The clouds on and off, their coverage and life speed, and the GPU frame time to compare.</summary>
-        float CloudsPanel(float x, float y, float width, float lh, bool measure)
+        /// <summary>
+        /// The clouds on / off and frozen, the GPU time to compare (the passes' timers: TEMPORARY, the clouds' round).
+        /// </summary>
+        float CloudsDebug(WeatherClouds c, float x, float y, float width)
         {
-            var c = WeatherClouds.Instance;
-            if (c == null) return y;
-            float lw = 64f * (lh / 22f), cw = 52f * (lh / 22f);
-            if (!measure && Event.current.type == EventType.Repaint)
+            if (Event.current.type == EventType.Repaint)
             {
                 FrameTimingManager.CaptureFrameTimings();
                 if (FrameTimingManager.GetLatestTimings(1, timing) > 0 && timing[0].gpuFrameTime > 0)
                     gpuMs = Mathf.Lerp(gpuMs, (float)timing[0].gpuFrameTime, gpuMs > 0f ? 0.05f : 1f);
             }
-            Label(new Rect(x, y, width, lh), System.FormattableString.Invariant(
-                      $"CLOUDS   ·   GPU frame {gpuMs:F2} ms (compare on / off)"), bold, Gold, measure);
-            y += lh;
-            Label(new Rect(x, y, width, lh), CloudGpuTimers.Line, bold, Color.white, measure);   // TEMPORARY
-            y += lh;
-            if (!measure)
+            y += 4f;
+            Label(new Rect(x, y, width, Lh), System.FormattableString.Invariant($"GPU frame {gpuMs:F2} ms   ·   {CloudGpuTimers.Line}"), text, Dim);
+            y += Lh + 2f;
+            float bw = (width - 4f) / 2f;
+            bool Toggle(int i, bool on, string yes, string no)
             {
-                GUI.color = c.show ? Gold : Color.white;
-                float bw = 110f * (lh / 22f);
-                if (GUI.Button(new Rect(x, y, bw, lh), c.show ? "Clouds on" : "Clouds off", button)) c.show = !c.show;
-                // TEMPORARY probe: the maps frozen (no map / shadow dispatches)
-                GUI.color = c.probeMapFrozen ? Gold : Color.white;
-                if (GUI.Button(new Rect(x + bw + 6f, y, bw * 1.2f, lh), c.probeMapFrozen ? "Maps frozen" : "Maps live", button)) c.probeMapFrozen = !c.probeMapFrozen;
-                GUI.color = c.probeFarWhole ? Gold : Color.white;
-                if (GUI.Button(new Rect(x + bw * 2.2f + 12f, y, bw * 1.2f, lh), c.probeFarWhole ? "Far whole" : "Far slices", button)) c.probeFarWhole = !c.probeFarWhole;
-                // TEMPORARY probes: the cumulonimbus's detail; every cloud motion stopped (clean A/B in one view)
-                GUI.color = c.probeStormFine ? Gold : Color.white;
-                if (GUI.Button(new Rect(x, y + lh + 4f, bw * 1.3f, lh), c.probeStormFine ? "Storm fine" : "Storm coarse", button)) c.probeStormFine = !c.probeStormFine;
-                GUI.color = c.probeFreeze ? Gold : Color.white;
-                if (GUI.Button(new Rect(x + bw * 1.3f + 6f, y + lh + 4f, bw * 1.3f, lh), c.probeFreeze ? "Clouds frozen" : "Clouds moving", button)) c.probeFreeze = !c.probeFreeze;
+                GUI.color = on ? Gold : Color.white;
+                bool hit = GUI.Button(new Rect(x + i * (bw + 4f), y, bw, Lh), on ? yes : no, button);
                 GUI.color = Color.white;
+                return hit;
             }
-            y += (lh + 4f) * 2f;
-            y = Slider(x, y, width, lh, lw, cw, "Cover", ref c.look.coverage, 0f, 1f, $"{c.look.coverage * 100f:F0}%", measure);
-            y = Slider(x, y, width, lh, lw, cw, "Life ×", ref c.lifeSpeed, 0f, 40f, $"×{c.lifeSpeed:F0}", measure);
-            y = Slider(x, y, width, lh, lw, cw, "Storms", ref c.stormCount, 0f, 8f, $"{c.stormCount:F1}", measure);
-            y = Slider(x, y, width, lh, lw, cw, "Size", ref c.stormSize, 0f, 1f, $"{c.stormSize * 100f:F0}%", measure);
-            y = Slider(x, y, width, lh, lw, cw, "Anvils", ref c.anvilCount, 0f, 3f, $"{c.anvilCount:F1}", measure);
-            return y;
+            if (Toggle(0, c.show, "Clouds on", "Clouds off")) c.show = !c.show;
+            if (Toggle(1, c.probeFreeze, "Clouds frozen", "Clouds moving")) c.probeFreeze = !c.probeFreeze;
+            return y + Lh + 4f;
         }
 
-        float Slider(float x, float y, float width, float lh, float lw, float cw, string name, ref float v, float lo, float hi,
-                     string shown, bool measure)
+        void Section(float x, ref float y, float width, string name)
         {
-            Label(new Rect(x, y, lw, lh), name, text, Dim, measure);
-            Label(new Rect(x + width - cw, y, cw, lh), shown, text, Color.white, measure);
-            if (!measure)
-            {
-                GUI.color = Color.white;
-                v = GUI.HorizontalSlider(new Rect(x + lw, y + lh * 0.3f, width - lw - cw - 8f, lh), v, lo, hi);
-            }
-            return y + lh + 4f;
+            y += 4f;
+            Label(new Rect(x, y, width, Lh), name, bold, Gold);
+            y += Lh;
         }
 
-        /// <summary>
-        /// The sun, finely: a solar hour between this biome's sunrise and sunset, so the sun keeps to its real path
-        /// across the sky. Applied (throttled) in Update.
-        /// </summary>
-        float SunSlider(WeatherSystem ws, float x, float y, float width, float lh, bool measure)
+        float Slider(float x, ref float y, float width, string name, float v, float lo, float hi, string shown)
         {
-            var sel = ws.Selection;
-            if (sel.state == null || sel.biome == null) return y;
-            float lw = 64f * (lh / 22f), cw = 52f * (lh / 22f);
-            Label(new Rect(x, y, lw, lh), "Sun", text, Dim, measure);
-            SunPosition.Daylight(sel.biome.latitude, sel.biome.solarDeclination, out float rise, out float set);
-            float shown = pendingHour >= 0f ? pendingHour : ws.Snapshot.solarHour;
-            Label(new Rect(x + width - cw, y, cw, lh), SunPosition.Clock(shown), text, Color.white, measure);
-            if (!measure)
-            {
-                GUI.color = Color.white;
-                float v = GUI.HorizontalSlider(new Rect(x + lw, y + lh * 0.3f, width - lw - cw - 8f, lh), shown, rise + 0.05f, set - 0.05f);
-                if (Mathf.Abs(v - shown) > 1e-4f) pendingHour = v;
-            }
-            return y + lh + 4f;
+            Label(new Rect(x, y, LabelW, Lh), name, text, Dim);
+            Label(new Rect(x + width - ValueW, y, ValueW, Lh), shown, text, Color.white);
+            GUI.color = Color.white;
+            v = GUI.HorizontalSlider(new Rect(x + LabelW, y + Lh * 0.3f, width - LabelW - ValueW - 8f, Lh), v, lo, hi);
+            y += Lh + 2f;
+            return v;
         }
 
-        /// <summary>After a change: the choice shows what was applied (fixed by the rules), the battle's record is marked.</summary>
-        void Changed(WeatherSystem ws, string how)
+        bool Tuned(float x, ref float y, float width, string name, ref float v, float lo, float hi, System.Func<float, string> shown)
         {
-            GUIUtility.keyboardControl = 0;
-            choice = ws.Selection;
-            seedText = ws.Seed.ToString();
-            Record(ws, how);
+            float n = Slider(x, ref y, width, name, v, lo, hi, shown(v));
+            if (Mathf.Abs(n - v) < 1e-5f) return false;
+            v = n;
+            return true;
+        }
+
+        void Edited(string what)
+        {
+            lastEdit = Time.unscaledTime;
+            toRecord = toRecord == null || toRecord == what ? what : "tune";
         }
 
         /// <summary>The log line, and the battle's record marked (weather changed by hand).</summary>
@@ -321,52 +277,22 @@ namespace SailingGame.UI
             var s = ws.Snapshot;
             Debug.Log(System.FormattableString.Invariant($"[Weather] overlay {how}: {ws.Selection} (seed {ws.Seed})") +
                       (wind != null ? System.FormattableString.Invariant($", wind {wind.baseSpeed:F1} m/s from {From(wind.baseDirection):F0}°") : "") +
-                      System.FormattableString.Invariant($", sun {s.sunElevation:F0}° at {s.sunAzimuth:F0}° ({SunPosition.Clock(s.solarHour)} solar)"));
+                      System.FormattableString.Invariant($", sun {s.sunElevation:F1}° at {s.sunAzimuth:F0}° ({SunPosition.Clock(s.solarHour)} solar), clouds {s.clouds}"));
             BattleRecorder.Instance?.WeatherEdited();
         }
 
-        /// <summary>One layer: its name, then a button per asset (wrapping); the chosen one gold, the not allowed ones dim.</summary>
-        float Row<T>(float x, float y, float width, float lh, string name, T[] items, T chosen, System.Func<T, bool> allowed,
-                     System.Action<T> pick, bool measure) where T : ScriptableObject
+        static void Fill(Rect r, Color c)
         {
-            float lw = 64f * (lh / 22f);
-            Label(new Rect(x, y, lw, lh), name, text, Dim, measure);
-            float bx = x + lw, right = x + width;
-            if (items != null)
-                foreach (var item in items)
-                {
-                    if (item == null) continue;
-                    string label = DisplayName(item);
-                    float bw = button.CalcSize(new GUIContent(label)).x;
-                    if (bx + bw > right && bx > x + lw) { bx = x + lw; y += lh + 3f; }
-                    if (!measure)
-                    {
-                        GUI.color = item == chosen ? Gold : allowed(item) ? Color.white : Off;
-                        if (GUI.Button(new Rect(bx, y, bw, lh), label, button)) pick(item);
-                    }
-                    bx += bw + 4f;
-                }
-            return y + lh + 4f;
+            var back = GUI.color; GUI.color = c;
+            GUI.DrawTexture(r, HudIcons.White);
+            GUI.color = back;
         }
 
-        static bool Complete(WeatherSelection s) => s.biome != null && s.time != null && s.state != null && s.cloudiness != null;
-
-        static void Label(Rect r, string s, GUIStyle style, Color c, bool measure)
+        static void Label(Rect r, string s, GUIStyle style, Color c)
         {
-            if (measure) return;
             GUI.color = c;
             GUI.Label(r, s, style);
         }
-
-        static string DisplayName(ScriptableObject o) => o switch
-        {
-            WeatherBiome b => b.displayName,
-            TimeOfDay t => t.displayName,
-            WeatherState s => $"{s.displayName} {s.windSpeed.x:0.#}–{s.windSpeed.y:0.#}",
-            Cloudiness c => c.displayName,
-            Rain r => r.displayName,
-            _ => o.name,
-        };
 
         /// <summary>Where the wind comes FROM (what a sailor says), from the direction it blows toward.</summary>
         static float From(float toward) => Mathf.Repeat(toward + 180f, 360f);
