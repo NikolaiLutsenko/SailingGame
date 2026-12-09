@@ -58,6 +58,14 @@ namespace SailingGame.Weather
         public float smallTowerFade = 25000f, billowFade = 15000f;
         [Tooltip("Edge sharpness near the camera (the balls show on a crisp surface), back to the layer's by this distance, m")]
         public float nearSharpness = 9f, sharpnessFade = 20000f;
+        [Tooltip("The edges' fine noise (after Nubis): its tile, m; how much of the outer band it thins; gone by, m; " +
+                 "how far the billows bend it (tile shares)")]
+        public float erosionTile = 150f;
+        [Range(0f, 1f)] public float erosion = 0.45f;
+        public float erosionFade = 8000f, erosionWarp = 0.25f;
+        [Tooltip("Wisps past the surface: how far they reach out (coverage) and how dense they are")]
+        public float wispReach = 0.07f;
+        [Range(0f, 1f)] public float wispDensity = 0.3f;
         [Tooltip("Billows rise this fast, m/s (× life speed)")]
         public float rise = 0.6f;
 
@@ -100,12 +108,12 @@ namespace SailingGame.Weather
 
         ComputeShader cs;
         Material material;
-        RenderTexture detail, map, farMap, shadow;
+        RenderTexture detail, erosionTex, map, farMap, shadow;
         CloudsRenderPass pass;
         static readonly Vector3[] Up = { Vector3.up };
         readonly Color[] probe = new Color[1];
         Light sunLight;
-        int kDetail, kMap, kShadow;
+        int kDetail, kErosion, kMap, kShadow;
         float clock;
         Vector2 drift;
         Vector3 billowShift;
@@ -116,6 +124,8 @@ namespace SailingGame.Weather
             AmbientId = Shader.PropertyToID("_CloudAmbient"),
             ShadowMapId = Shader.PropertyToID("_CloudShadowMap"), ShadowRectId = Shader.PropertyToID("_CloudShadowRect"),
             RayId = Shader.PropertyToID("_CloudRay"), LodId = Shader.PropertyToID("_CloudLod"), BaseId = Shader.PropertyToID("_CloudBase"),
+            ErosionId = Shader.PropertyToID("_CloudErosion"), ErodeId = Shader.PropertyToID("_CloudErode"), WispId = Shader.PropertyToID("_CloudWisp"),
+            ErosionOutId = Shader.PropertyToID("_ErosionOut"),
             FarMapId = Shader.PropertyToID("_CloudMapFar"), FarRectId = Shader.PropertyToID("_CloudMapFarRect"), FarId = Shader.PropertyToID("_CloudFar"), DetailLightId = Shader.PropertyToID("_CloudDetailLight"), LightId = Shader.PropertyToID("_CloudLight"),
             DetailOutId = Shader.PropertyToID("_DetailOut"), MapOutId = Shader.PropertyToID("_MapOut"),
             ShadowOutId = Shader.PropertyToID("_ShadowOut"), MapParamsId = Shader.PropertyToID("_MapParams"),
@@ -147,6 +157,7 @@ namespace SailingGame.Weather
             }
             material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
             kDetail = cs.FindKernel("Detail");
+            kErosion = cs.FindKernel("Erosion");
             kMap = cs.FindKernel("Map");
             kShadow = cs.FindKernel("Shadow");
 
@@ -156,6 +167,12 @@ namespace SailingGame.Weather
                 wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Bilinear, name = "Cloud Billows",
             };
             detail.Create();
+            erosionTex = new RenderTexture(DetailSize, DetailSize, 0, RenderTextureFormat.RGHalf, RenderTextureReadWrite.Linear)
+            {
+                dimension = TextureDimension.Tex3D, volumeDepth = DetailSize, enableRandomWrite = true,
+                wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Bilinear, name = "Cloud Edges",
+            };
+            erosionTex.Create();
             map = Map2D(MapSize, RenderTextureFormat.RGHalf, TextureWrapMode.Clamp, "Cloud Map");
             farMap = Map2D(MapSize, RenderTextureFormat.RGHalf, TextureWrapMode.Clamp, "Cloud Map Far");
             shadow = Map2D(ShadowSize, RenderTextureFormat.RHalf, TextureWrapMode.Clamp, "Cloud Shadow");
@@ -164,6 +181,9 @@ namespace SailingGame.Weather
             cs.SetTexture(kDetail, DetailOutId, detail);
             int g = DetailSize / 4;
             cs.Dispatch(kDetail, g, g, g);
+            cs.SetInt("_ErosionSize", DetailSize);
+            cs.SetTexture(kErosion, ErosionOutId, erosionTex);
+            cs.Dispatch(kErosion, g, g, g);
 
             pass = new CloudsRenderPass(material);
             RenderPipelineManager.beginCameraRendering += OnCamera;
@@ -180,7 +200,7 @@ namespace SailingGame.Weather
             pass?.Dispose();
             Shader.SetGlobalVector(ShadowRectId, Vector4.zero);
             void Kill(Object o) { if (o != null) Destroy(o); }
-            Kill(material); Kill(detail); Kill(map); Kill(farMap); Kill(shadow);
+            Kill(material); Kill(detail); Kill(erosionTex); Kill(map); Kill(farMap); Kill(shadow);
         }
 
         void OnScene(Scene s, LoadSceneMode m) => skyChecked = false;
@@ -266,6 +286,9 @@ namespace SailingGame.Weather
             Shader.SetGlobalVector(FarRectId, farRect);
             Shader.SetGlobalVector(FarId, new Vector4(range * 0.8f, range * 0.98f, fRange, 0f));
             Shader.SetGlobalTexture(DetailId, detail);
+            Shader.SetGlobalTexture(ErosionId, erosionTex);
+            Shader.SetGlobalVector(WispId, new Vector4(Mathf.Max(wispReach, 0.001f), wispDensity, 0f, 0f));
+            Shader.SetGlobalVector(ErodeId, new Vector4(1f / Mathf.Max(erosionTile, 1f), erosion, Mathf.Max(erosionFade, 1f), erosionWarp));
             Shader.SetGlobalVector(MapRectId, mapRect);
             Shader.SetGlobalVector(LayerId, layer);
             Shader.SetGlobalVector(BaseId, cloudBase);

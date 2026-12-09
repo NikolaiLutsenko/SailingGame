@@ -1,16 +1,18 @@
 // The clouds' maps (Weather/WeatherClouds): the billow noise (once), the coverage map and the shadow on the sea (every
 // frame). Cells of cumulus are born, grow and dissolve each on its own clock; their air drifts with the wind.
 #pragma kernel Detail
+#pragma kernel Erosion
 #pragma kernel Map
 #pragma kernel Shadow
 
 #include "../CloudsCommon.hlsl"
 
 RWTexture3D<float> _DetailOut;
+RWTexture3D<float2> _ErosionOut;
 RWTexture2D<float2> _MapOut;
 RWTexture2D<float> _ShadowOut;
 
-uint _DetailSize, _MapSize, _ShadowSize;
+uint _DetailSize, _MapSize, _ShadowSize, _ErosionSize;
 float4 _MapParams;     // x: coverage 0..1; y: cell size, m; z: the clouds' clock, s; w: one cloud's life, s
 float4 _MapDrift;      // xy: how far the air has drifted, m
 float4 _ShadowRect;    // xy: world xz of the shadow map's corner; z: its texel, m; w: shadow strength
@@ -77,6 +79,34 @@ void Detail(uint3 id : SV_DispatchThreadID)
     float3 uvw = (id + 0.5) / _DetailSize;
     float w = WorleyTiled(uvw * 4.0, 4.0) * 0.625 + WorleyTiled(uvw * 8.0, 8.0) * 0.25 + WorleyTiled(uvw * 16.0, 16.0) * 0.125;
     _DetailOut[id] = saturate(w * 1.2);
+}
+
+// ------------------------------------------------------------------ the edges' fine noise (E1, after Nubis)
+
+float PerlinTiled(float3 p, float period)
+{
+    float3 i = floor(p), f = frac(p);
+    float3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    float v[8];
+    [unroll] for (int k = 0; k < 8; k++)
+    {
+        float3 o = float3(k & 1, (k >> 1) & 1, (k >> 2) & 1);
+        float3 c = fmod(i + o + period, period);
+        float3 g = normalize(Hash33(c * 3.17 + 0.5) * 2.0 - 1.0 + 1e-4);
+        v[k] = dot(g, f - o);
+    }
+    return lerp(lerp(lerp(v[0], v[1], u.x), lerp(v[2], v[3], u.x), u.y),
+                lerp(lerp(v[4], v[5], u.x), lerp(v[6], v[7], u.x), u.y), u.z);
+}
+
+[numthreads(4, 4, 4)]
+void Erosion(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id >= _ErosionSize)) return;
+    float3 uvw = (id + 0.5) / _ErosionSize;
+    float wisp = PerlinTiled(uvw * 4.0, 4.0) * 0.5 + PerlinTiled(uvw * 8.0, 8.0) * 0.3 + PerlinTiled(uvw * 16.0, 16.0) * 0.2;
+    float w = WorleyTiled(uvw * 4.0, 4.0) * 0.5 + WorleyTiled(uvw * 8.0, 8.0) * 0.3 + WorleyTiled(uvw * 16.0, 16.0) * 0.2;
+    _ErosionOut[id] = float2(saturate(wisp * 0.9 + 0.5), saturate(1.0 - w * 1.4));
 }
 
 // ------------------------------------------------------------------ coverage

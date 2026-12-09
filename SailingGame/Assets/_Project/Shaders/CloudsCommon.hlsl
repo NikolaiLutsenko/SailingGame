@@ -14,6 +14,7 @@
 Texture2D<float2> _CloudMap;      // r: coverage; g: the age (0..1 of its life) of the cloud there
 Texture2D<float2> _CloudMapFar;   // the same, coarser, to the far clouds near the horizon
 Texture3D<float> _CloudDetail;    // tiling Worley noise: 0 at the balls' centres, high between them
+Texture3D<float2> _CloudErosion;  // fine tiling noise for the edges: r — wisps (Perlin fBm), g — billows (Worley, 1 at centres)
 SamplerState cloud_linear_clamp_sampler;
 SamplerState cloud_linear_repeat_sampler;
 
@@ -27,6 +28,9 @@ float4 _CloudNoiseAmount;   // x, y, z: how far each pushes the surface (coverag
 float4 _CloudNoiseFade;     // x: small towers gone by, m; y: billows gone by, m; z: edge sharpness near the camera;
                             // w: back to the layer's sharpness (_CloudLayer.w) by this distance, m
 float4 _CloudNoiseOffset;   // xyz: where the noise has moved (with the air, and rising), m
+float4 _CloudErode;         // x: 1 / the edges' noise tile, m; y: how much of the edge it thins; z: gone by this
+                            // distance, m; w: how far the billows' noise bends it (tile shares)
+float4 _CloudWisp;          // x: how far wisps reach out past the surface (coverage); y: their density
 float4 _CloudBase;          // x: a big cloud's base sags this far below a small one's, m; y: bases vary ± this, m;
                             // z: 1 / the tile of that variation, m
 
@@ -92,7 +96,7 @@ float CloudShape(float coverage, float h)
 }
 
 // How far the 3D levels can push the surface out: the cheap test before the full density must not miss them
-float CloudReach() { return 0.45 * (_CloudNoiseAmount.x + _CloudNoiseAmount.y + _CloudNoiseAmount.z); }
+float CloudReach() { return 0.45 * (_CloudNoiseAmount.x + _CloudNoiseAmount.y + _CloudNoiseAmount.z) + _CloudWisp.x; }
 
 // Each level reads the same tiling noise turned another way (2026-12-09: only scaled, the levels lined up on one
 // grid and the noise looked the same everywhere). Rotations about tilted axes, not about one of x/y/z
@@ -148,13 +152,39 @@ float CloudDensity(float3 p, float h, float2 m, float distance, out float crevic
     }
     cov -= dissolve * (0.08 + fray * 0.18);
 
+    // The edges (E1, 2026-12-09, after Nubis): a fine noise, bent by the billows so it does not lie on a grid, thins
+    // the outer band of the cloud — the sides turn see-through and ragged, the inside stays solid. Wisps at the base,
+    // small billows higher up. Only near (finer than a pixel further away)
+    float fineE = saturate(1.0 - distance / _CloudErode.z);
+    float erode = 0.0, detail = 0.5;
+    [branch] if (fineE > 0.0)
+    {
+        float3 warp = (float3(b4, b3, b4) - 0.55) * _CloudErode.w;
+        float2 n = _CloudErosion.SampleLevel(cloud_linear_repeat_sampler, mul(CloudRot3, q) * _CloudErode.x + warp, 0);
+        detail = lerp(n.x, 1.0 - n.y, saturate(hf * 2.5));         // high where the edge is eaten
+        cov -= (detail - 0.5) * 0.05 * fineE;                      // the outline itself, a little
+        erode = detail * _CloudErode.y * fineE;
+    }
+
     // Deep between the towers, and (near) between the billows too
     crevice = saturate((0.55 - lerp(b2, b3, fine3)) * 2.5);
     crevice = max(crevice, saturate((0.5 - b4) * 2.0) * on2 * fine4 * 0.6);
     // A crisp surface near: at the layer's sharpness the edge was a fog ~150 m deep, and the 40–150 m balls drowned
     // in it (E1 step 4, 2026-12-09). Far, the soft edge stays (a crisp one there would only flicker)
     float sharp = lerp(_CloudNoiseFade.z, _CloudLayer.w, saturate(distance / _CloudNoiseFade.w));
-    return saturate((cov - CloudThreshold(hf)) * sharp) * CloudBottom(above) * (1.0 - 0.5 * dissolve);
+    float excess = cov - CloudThreshold(hf);
+    float d = saturate(excess * sharp);
+    float band = 1.0 - saturate(excess * 3.0);   // the outer band (as wide as the old soft edge); 0 deep inside
+    d *= saturate(1.0 - erode * band * 2.0);
+    // Past the surface: thin wisps and small puffs reach out of the cloud (2026-12-09, the user: details going
+    // beyond the cloud's bounds), thinning to nothing at _CloudWisp.x out
+    [branch] if (excess < 0.0 && fineE > 0.0)
+    {
+        float outside = saturate(1.0 + excess / _CloudWisp.x);
+        float wisp = saturate((0.55 - detail) * 4.0) * outside * outside * _CloudWisp.y * fineE;
+        d = max(d, wisp);
+    }
+    return d * CloudBottom(above) * (1.0 - 0.5 * dissolve);
 }
 
 // How much cloud there is straight above a point inside one, m (darkens the bases of tall clouds)
