@@ -48,6 +48,11 @@ namespace SailingGame.Ship
         /// </summary>
         public const float SecondK = 1.6f, SecondSpeed = 0.87f;
         public float rippleAmount, flogAmount, slack, hit;
+        // square: the furled roll on the yard (yard frame): its middle, full radius, half its length
+        public float3 rollCentre;
+        public float rollRadius, rollHalf;
+        // square: 1 = rolled up on the yard .. 0 = hanging; 1 = clews and foot hauled up to the yard .. 0 = sheeted home
+        public float roll, gather;
     }
 
     /// <summary>
@@ -60,6 +65,14 @@ namespace SailingGame.Ship
         [ReadOnly] public NativeArray<SailFrame> frames;
         public int columns, rows;
         public bool writeUV;
+
+        /// <summary>Share of a square sail's setting (0..1) spent unrolling it on the yard; the rest lowers the clews.</summary>
+        public const float UnrollShare = 0.3f;
+        /// <summary>How much of a square sail is still rolled up, by the share set (1 = furled).</summary>
+        public static float RollOf(float deployed) => 1f - SmoothStep(math.saturate(deployed / UnrollShare));
+        /// <summary>How far its clews and foot are hauled up to the yard, by the share set (1 = up at the yard).</summary>
+        public static float GatherOf(float deployed) => 1f - SmoothStep(math.saturate((deployed - UnrollShare) / (1f - UnrollShare)));
+        static float SmoothStep(float x) => x * x * (3f - 2f * x);
 
         [NativeDisableParallelForRestriction] public NativeArray<SailVertex> vertices;
         [NativeDisableParallelForRestriction] public NativeArray<SailUV> uvs;
@@ -127,28 +140,73 @@ namespace SailingGame.Ship
         /// <summary>A gust hitting the belly adds at most this much to the waves (a gust hits every sail at once: more pulsed them all).</summary>
         const float GustBoost = 0.35f;
 
+        /// <summary>
+        /// A square sail, row r = a fixed line of its cloth (0 = head at the yard, 1 = foot). Three stages blend:
+        ///  - set: hangs its full height, bellied by the wind (the belly comes as the clews are sheeted home);
+        ///  - gathered (clewlines, buntlines): the clews and foot hauled up toward the yard, the corners first and inward, so
+        ///    the canvas hangs in a short bunch, the middle lowest, the slack cloth in folds (4 rows a fold) fore and aft;
+        ///  - rolled: that bunch taken up over the yard and rolled into a spiral on top of it, the foot first (the core).
+        /// </summary>
         void Square(in SailFrame f, int r, int c, out float3 p, out float2 m, out float2 u01)
         {
             float height = math.max(f.p0.y - f.p1.y, 0.1f);
-            float v = (float)r / rows;                  // 0 at the yard, 1 at the sail's current foot
-            float along = v * f.deployed;               // how far down the full sail this row is
-            float3 centre = math.lerp(f.p0, f.p1, along);
-            float halfWidth = math.lerp(f.w0, f.w1, along);
-            float profile = (math.sin(Pi * v) + f.footBelly * v * v) / (1f + 0.25f * f.footBelly);
+            float a = (float)r / rows;                  // where in the cloth: 0 head .. 1 foot
             float u = (float)c / columns * 2f - 1f;
             float across = 1f - u * u;
-            // The corners stay at the yards (the vertical profile is 0 there); between them the edges bow out too
+            float g = f.gather;
+
+            // --- hanging (set .. gathered)
+            // The corners come up sooner and go in toward the middle of the yard; the middle of the foot hangs lowest
+            float gu = math.saturate(g * (1f + 0.35f * math.abs(u)));
+            float bunch = math.min(height, 1.6f) * (0.55f + 0.45f * across);       // depth of the clewed-up bunch, m
+            float drop = a * math.lerp(height, bunch, gu);
+            float halfWidth = math.lerp(f.w0, f.w1, a);
+            float halfHere = math.lerp(halfWidth, f.w0 * math.lerp(1f, 0.72f, a), gu);
+            float set = 1f - g;
+            float profile = (math.sin(Pi * a) + f.footBelly * a * a) / (1f + 0.25f * f.footBelly);
             float acrossBelly = LeechBelly + (1f - LeechBelly) * across;
             float shape = acrossBelly * (1f + f.skew * u) / (1f + math.abs(f.skew) * 0.25f);
             float belly = f.depth * f.amount * shape * profile;
-            float edge = math.max(v, math.abs(u));
-            float alongFlow = u * (f.w0 + f.w1) * 0.5f * f.flowSign + along * height * 0.35f;
-            float wave = Wave(f, alongFlow) * Mod(f, along * height);
-            float wobble = f.depth * wave * Amp(f, edge) * (0.3f + 0.7f * across) * v;
+            float edge = math.max(a, math.abs(u));
+            float alongFlow = u * (f.w0 + f.w1) * 0.5f * f.flowSign + a * height * 0.35f;
+            float wave = Wave(f, alongFlow) * Mod(f, a * height);
+            float wobble = f.depth * wave * Amp(f, edge) * (0.3f + 0.7f * across) * a + 0.04f * g * wave * a;   // gathered: a little flap
             float lean = math.abs(belly) * f.windAcross * f.sideShift;
-            p = centre + new float3(u * halfWidth + lean, 0f, 0f) + new float3(0f, 0f, f.bowSign) * (belly + wobble);
-            m = new float2(u * halfWidth, along * height);
-            u01 = new float2((u + 1f) * 0.5f, along);
+            // Slack cloth between the gathered lines: folds, as deep as the cloth has to spare (a zigzag of 4 rows)
+            float ratio = a > 1e-3f ? drop / (a * height) : 1f;
+            float fold = 4f * height / rows;
+            float pleat = 0.25f * fold * math.sqrt(math.max(1f - ratio * ratio, 0f))
+                        * math.sin(Pi * 0.5f * r + 0.9f * math.sin(u * 2.7f + f.phase)) * (0.6f + 0.4f * across);
+            float sag = 0.25f * gu * math.sin(Pi * a) * across;                     // the bunch bellies out a little
+            float3 hang = new float3(f.p0.x + u * halfHere + lean, f.p0.y - drop, f.p0.z)
+                        + new float3(0f, 0f, f.bowSign) * (belly + wobble + pleat + sag);
+
+            // --- rolled up on top of the yard: a spiral of 1.15 turns, the foot at the core, the head out at the yard
+            float3 rolled = RollPoint(f, 1f - a, u, r);
+            // Rolling up takes the foot first; the head (already at the yard) last
+            float w = math.saturate(f.roll * 1.5f - (1f - a) * 0.5f);
+            w = w * w * (3f - 2f * w);
+            // On its way the cloth goes over the fore side of the yard, not through it
+            float3 over = new float3(0f, 0.15f, f.bowSign * (f.rollRadius + 0.35f)) * math.sin(Pi * w) * math.saturate(a * 4f);
+            p = math.lerp(hang, rolled, w) + over;
+            m = new float2(u * halfWidth, a * height);
+            u01 = new float2((u + 1f) * 0.5f, a);
+        }
+
+        /// <summary>A point of the roll on the yard: t = 0 core .. 1 the outer turn (meets the yard), u across the sail.</summary>
+        static float3 RollPoint(in SailFrame f, float t, float u, int r)
+        {
+            float bunt = 0.5f + 0.5f * math.sqrt(math.max(1f - u * u, 0f));     // fatter in the middle (the bunt)
+            float lump = 1f + 0.09f * math.sin(u * 23f + r * 1.7f) * math.sin(u * 9f - r * 0.6f + 1.3f);
+            float rho = f.rollRadius * bunt * lump * (0.3f + 0.7f * t);
+            // e1 points from the roll's middle to the yard, e2 across it
+            float2 toYard = new float2(f.p0.y - f.rollCentre.y, f.p0.z - f.rollCentre.z);
+            float l = math.length(toYard);
+            float2 e1 = l > 1e-4f ? toYard / l : new float2(-1f, 0f);
+            float2 e2 = new float2(-e1.y, e1.x);
+            float th = -(1f - t) * 2f * Pi * 1.15f;
+            float2 q = (e1 * math.cos(th) + e2 * math.sin(th)) * rho;
+            return new float3(f.p0.x + u * f.rollHalf, f.rollCentre.y + q.x, f.rollCentre.z + q.y);
         }
 
         void Staysail(in SailFrame f, int r, int c, out float3 p, out float2 m, out float2 u01)

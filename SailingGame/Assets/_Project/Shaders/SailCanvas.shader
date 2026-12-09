@@ -304,8 +304,16 @@ Shader "SailingGame/SailCanvas"
                 N = dot(N, V) < 0.0 ? -N : N;
                 float3 baseN = N;
 
+                // A square sail's stage (as SailShapeJob.RollOf / GatherOf from the share set, _SailSize.w): rolled up on
+                // the yard, then hanging gathered in its gear, then sheeted home
+                bool squareSail = _SailSize.z < 0.5;
+                float rollAmt = squareSail ? 1.0 - smoothstep(0.0, 0.3, _SailSize.w) : 0.0;
+                float gatherAmt = squareSail ? 1.0 - smoothstep(0.3, 1.0, _SailSize.w) : 0.0;
+                float rolled = smoothstep(0.9, 1.0, rollAmt);                       // tied up: gaskets on
+
                 // --- Fine shape -> normal (surface gradient, no tangents needed)
-                float detail = _Detail * saturate(1.0 - dist / _DetailFade);
+                // no wind waves on a roll, fewer on a sail hanging in its gear
+                float detail = _Detail * saturate(1.0 - dist / _DetailFade) * (1.0 - 0.75 * max(rollAmt, 0.6 * gatherAmt));
                 if (detail > 0.001)
                 {
                     const float e = 0.03;
@@ -375,7 +383,7 @@ Shader "SailingGame/SailCanvas"
                     float y = m.y;
                     reef = (1.0 - smoothstep(0.05, 0.07, abs(y - size.y * 0.16))) + (1.0 - smoothstep(0.05, 0.07, abs(y - size.y * 0.32)));
                 }
-                float doubled = saturate(seam + tabling + patch * 0.8 + reef + patch2 * 0.9);
+                float doubled = saturate(seam + tabling + patch * 0.8 + reef + patch2 * 0.9 + rollAmt + 0.5 * gatherAmt);
 
                 // Weather: soft stains, rain streaks, more toward the foot; fine weave close up
                 float stains = Noise(m * 0.35 + _SailState.z * 13.0) * 0.6 + Noise(m * 1.3) * 0.4;
@@ -428,6 +436,25 @@ Shader "SailingGame/SailCanvas"
                     albedo *= 1.0 + yarn * _Yarn;
                 }
                 albedo *= 1.0 - 0.04 * doubled;
+                // The roll: folds shade each other a little; gaskets (small ropes) tie it to the yard every ~1.1 m
+                albedo *= 1.0 - 0.12 * rollAmt * (1.0 - Noise(m * float2(3.0, 9.0) + sailSeed));
+                if (rolled > 0.01)
+                {
+                    float gx = abs(frac(m.x / 1.1 + 0.5 + Hash21(float2(sailSeed, 4.4)) * 0.3) - 0.5) * 1.1;
+                    float gasket = 1.0 - smoothstep(0.022, 0.034, gx);
+                    half twist = 0.8 + 0.25 * sin((m.y * 40.0 + m.x * 30.0));
+                    albedo = lerp(albedo, half3(0.36, 0.29, 0.21) * twist, gasket * rolled);
+                }
+                albedo *= lerp(half3(1, 1, 1), half3(0.82, 0.76, 0.66), saturate(dirt * 3.0)) * (1.0 - dirt * 0.5);
+                // Torn edges are scorched and frayed; a battered sail is grimy with powder smoke
+                // Some edges scorched black by the hot shot and powder, others just frayed and grubby
+                float scorch = Noise(m * 1.1 + _SailState.z * 4.0);
+                float rim = 1.0 - smoothstep(0.0, 0.05 + 0.2 * scorch, keep);
+                albedo *= lerp(half3(1, 1, 1), lerp(half3(0.55, 0.5, 0.43), half3(0.12, 0.1, 0.08), scorch),
+                               rim * (0.6 + 0.4 * Noise(m * 9.0)));
+                float soot = _SailDamage * (0.5 + 0.5 * Noise(m * 0.4 + _SailState.z * 2.0));
+                albedo *= lerp(half3(1, 1, 1), half3(0.62, 0.58, 0.52), saturate(soot * 0.7));
+
                 // --- Light
                 // Shadow: a few taps across the sheet soften the edge (shadows of sails high up have a wide penumbra),
                 // and never fully black: other sails let light through and the sky fills the rest

@@ -12,7 +12,12 @@ namespace SailingGame.Ship
     /// Sails in three tiers on every mast still standing (W sets the next tier, S takes one in): upper sails, then the
     /// topsails with the fore-and-aft sails, then the courses. Setting sail is quicker than taking it in.
     /// Square sails unroll down from their yards; jibs and staysails are hoisted up their stays; the spanker opens
-    /// out from the mast along the gaff. Furled bundles shrink as the canvas comes off them.
+    /// out from the mast along the gaff. A square sail is set and furled as at sea (MECHANICS.md -> M7.4): the roll on top
+    /// of the yard opens and the canvas drops, hanging in folds in its gear; then the sheets bring the clews down and it
+    /// fills. Taking it in, the clews and the foot are hauled up to the yard (the cloth gathers in festoons) and the bunch
+    /// is rolled up on the yard. One mesh and material all the way, the cloth keeps its place in the texture; the model's
+    /// furled bundles of square sails are only measured for where the roll lies and hidden. Fore-and-aft bundles (model)
+    /// shrink as the canvas comes off them.
     /// Yards are braced round to the wind; every sail bellies out with the wind and flogs when it can't fill.
     /// The rig (yards, bundles, sail corners) is measured from the model by the scene builder (SailRigBuilder).
     /// Positions are in the sail's frame: the yard pivot for square sails, the ship's local space otherwise.
@@ -73,6 +78,15 @@ namespace SailingGame.Ship
         [Tooltip("Square sails: how much the belly is also blown sideways (downwind) when the wind hits the sail at an angle")]
         [Range(0f, 1f)] public float bellySideShift = 0.25f;
         public int columns = 16, rows = 14;
+        /// <summary>
+        /// Rows of every sail mesh, at least this many: a square sail's cloth hangs in folds while it is clewed up (a fold
+        /// is 4 rows), and the same rows make its roll on the yard.
+        /// </summary>
+        public const int MinRows = 24;
+        int GridRows => Mathf.Max(rows, MinRows);
+        /// <summary>Per square sail: where the roll lies in the yard's frame (from the model's bundle), its full radius, half-length.</summary>
+        Vector3[] rollCentre;
+        float[] rollRadius, rollHalf;
 
         [Header("Motion")]
         [Tooltip("Natural frequency of the canvas answering a gust, Hz (the belly fills with a little overshoot)")]
@@ -428,7 +442,8 @@ namespace SailingGame.Ship
             }
 
             // One sheet, drawn from both sides by the canvas shader
-            int n = vertsPerSail = (columns + 1) * (rows + 1);
+            int n = vertsPerSail = (columns + 1) * (GridRows + 1);
+            MeasureRolls();
             jobVerts = new NativeArray<SailVertex>(n * sails.Length, Allocator.Persistent);
             jobUVs = new NativeArray<SailUV>(n * sails.Length, Allocator.Persistent);
             jobFrames = new NativeArray<SailFrame>(sails.Length, Allocator.Persistent);
@@ -588,14 +603,19 @@ namespace SailingGame.Ship
                 var s = sails[i];
                 float d = sailOut[i];
                 if (frozen[i]) { jobFrames[i] = new SailFrame(); continue; }
+                bool square = s.kind == SailKind.Square;
                 if (s.furled != null)
                 {
-                    // The bundle gets thinner as canvas comes off it; gone when the sail is fully set
-                    float k = Mathf.Lerp(1f, 0.25f, d);
-                    s.furled.localScale = new Vector3(k, k, 1f);
-                    s.furled.gameObject.SetActive(d < 0.97f);
+                    if (square) s.furled.gameObject.SetActive(false);   // the canvas rolls up itself
+                    else
+                    {
+                        // The bundle gets thinner as canvas comes off it; gone when the sail is fully set
+                        float k = Mathf.Lerp(1f, 0.25f, d);
+                        s.furled.localScale = new Vector3(k, k, 1f);
+                        s.furled.gameObject.SetActive(d < 0.97f);
+                    }
                 }
-                bool visible = d > 0.005f;
+                bool visible = square || d > 0.005f;
                 renderers[i].enabled = visible;
                 if (!visible) { jobFrames[i] = new SailFrame(); continue; }
                 switch (s.kind)
@@ -611,7 +631,7 @@ namespace SailingGame.Ship
             shapeJobWritesUV = uvChanged;
             shapeJob = new SailShapeJob
             {
-                frames = jobFrames, columns = columns, rows = rows, writeUV = shapeJobWritesUV,
+                frames = jobFrames, columns = columns, rows = GridRows, writeUV = shapeJobWritesUV,
                 vertices = jobVerts, uvs = jobUVs, boundsMin = jobMin, boundsMax = jobMax,
             }.Schedule(sails.Length, 1);
             JobHandle.ScheduleBatchedJobs();
@@ -703,7 +723,12 @@ namespace SailingGame.Ship
         {
             float height = Mathf.Max(s.p0.y - s.p1.y, 0.1f);
             // The belly grows with the canvas that is out: depth is a fraction of the CURRENT length of the sail
-            var f = BaseFrame(s, deployed, time, index, squareBelly * height * deployed, index * 1.7f);
+            // Setting: unrolled (0 .. UnrollShare), then the clews come down; the belly comes as the sheets are hauled home
+            float roll = SailShapeJob.RollOf(deployed), gather = SailShapeJob.GatherOf(deployed);
+            float sheeted = 1f - gather;
+            var f = BaseFrame(s, deployed, time, index, squareBelly * height * sheeted * Mathf.Sqrt(sheeted), index * 1.7f);
+            f.roll = roll;
+            f.gather = gather;
             // While the sail comes down its foot hangs free; once fully set the sheets pull it to the yard below
             f.footBelly = Mathf.Lerp(0.8f, s.footBelly, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.85f, 1f, deployed)));
             // Wind across the sail (in the yard's frame): the deepest point moves toward leeward and the canvas leans downwind
@@ -712,6 +737,9 @@ namespace SailingGame.Ship
             f.skew = Mathf.Clamp(windLocal.x * bellySkew, -0.6f, 0.6f);
             if (Mathf.Abs(windLocal.x) > 0.3f) flowSigns[index] = Mathf.Sign(windLocal.x);
             f.flowSign = flowSigns[index];
+            f.rollRadius = rollRadius[index];
+            f.rollCentre = rollCentre[index];
+            f.rollHalf = rollHalf[index];
             PushShaderState(index, new Vector2(f.flowSign, 0.35f), 2f * Mathf.Max(s.w0, s.w1), height, deployed);
             return f;
         }
@@ -754,6 +782,13 @@ namespace SailingGame.Ship
         int allSailsFrame = -1;
         bool anySail;
 
+        /// <summary>
+        /// Shot can hit sail i: it is shown, working and its canvas is out of the roll (a square sail still rolled up or
+        /// just unrolling is not a target; fore-and-aft: any canvas out).
+        /// </summary>
+        bool SailHittable(int i) => renderers[i] != null && renderers[i].enabled && !frozen[i] &&
+                                    (sailOut == null || sailOut[i] > (sails[i].kind == SailKind.Square ? SailShapeJob.UnrollShare : 0.005f));
+
         /// <summary>World box round every set sail of this ship, once a frame.</summary>
         bool SailsBox(out Bounds box)
         {
@@ -763,7 +798,7 @@ namespace SailingGame.Ship
                 anySail = false;
                 for (int i = 0; i < meshes.Length; i++)
                 {
-                    if (renderers[i] == null || !renderers[i].enabled || frozen[i]) continue;
+                    if (!SailHittable(i)) continue;
                     if (!anySail) { allSails = renderers[i].bounds; anySail = true; }
                     else allSails.Encapsulate(renderers[i].bounds);
                 }
@@ -824,7 +859,7 @@ namespace SailingGame.Ship
             float best = float.MaxValue;
             for (int i = 0; i < meshes.Length; i++)
             {
-                if (i == skipSail || renderers[i] == null || !renderers[i].enabled || frozen[i]) continue;
+                if (i == skipSail || !SailHittable(i)) continue;
                 var wb = renderers[i].bounds;
                 wb.Expand(0.6f);
                 if (!SegmentHitsBox(wb, a, b)) continue;
@@ -874,11 +909,53 @@ namespace SailingGame.Ship
             return t >= 0f && t <= 1f;
         }
 
+        /// <summary>
+        /// Where each square sail's roll lies: the model's furled bundle (cut out by SailRigBuilder) measured in the yard's
+        /// frame: its middle, half its thickness, its length. No bundle: just above the yard, 0.3 m thick.
+        /// </summary>
+        void MeasureRolls()
+        {
+            int n = sails.Length;
+            rollCentre = new Vector3[n];
+            rollRadius = new float[n];
+            rollHalf = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                var s = sails[i];
+                if (s.kind != SailKind.Square) continue;
+                rollCentre[i] = s.p0 + new Vector3(0f, 0.32f, 0f);
+                rollRadius[i] = 0.3f;
+                rollHalf[i] = s.w0 * 0.85f;
+                if (s.furled == null) continue;
+                Transform frame = s.frame != null ? s.frame : transform;
+                bool any = false;
+                var b = new Bounds();
+                foreach (var mf in s.furled.GetComponentsInChildren<MeshFilter>(true))
+                {
+                    if (mf.sharedMesh == null) continue;
+                    var mb = mf.sharedMesh.bounds;
+                    Matrix4x4 toFrame = frame.worldToLocalMatrix * mf.transform.localToWorldMatrix;
+                    for (int k = 0; k < 8; k++)
+                    {
+                        var corner = mb.center + Vector3.Scale(mb.extents, new Vector3((k & 1) == 0 ? -1 : 1, (k & 2) == 0 ? -1 : 1, (k & 4) == 0 ? -1 : 1));
+                        var q = toFrame.MultiplyPoint3x4(corner);
+                        if (!any) { b = new Bounds(q, Vector3.zero); any = true; }
+                        else b.Encapsulate(q);
+                    }
+                }
+                if (!any) continue;
+                // The bundle with its gaskets; the roll is a little thinner than its box
+                rollCentre[i] = new Vector3(s.p0.x, b.center.y, b.center.z);
+                rollRadius[i] = Mathf.Clamp((b.extents.y + b.extents.z) * 0.5f * 0.85f, 0.08f, 1.2f);
+                rollHalf[i] = Mathf.Clamp(b.extents.x * 0.95f, 0.5f, Mathf.Max(s.w0, s.w1) * 1.05f);
+            }
+        }
+
         int[] BuildTriangles()
         {
-            var tris = new int[columns * rows * 6];
+            var tris = new int[columns * GridRows * 6];
             int t = 0;
-            for (int r = 0; r < rows; r++)
+            for (int r = 0; r < GridRows; r++)
             for (int c = 0; c < columns; c++)
             {
                 int a = r * (columns + 1) + c, b = a + 1, d = a + columns + 1, e = d + 1;
