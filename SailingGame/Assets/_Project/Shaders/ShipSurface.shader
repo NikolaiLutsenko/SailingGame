@@ -143,6 +143,7 @@ Shader "SailingGame/ShipSurface"
                 AmbientOcclusionFactor aoFactor = CreateAmbientOcclusionFactor(d, s);
                 uint meshRenderingLayers = GetMeshRenderingLayer();
                 Light mainLight = GetMainLight(d, shadowMask, aoFactor);
+                mainLight.shadowAttenuation *= CloudShadow(d.positionWS);
                 MixRealtimeAndBakedGI(mainLight, d.normalWS, d.bakedGI);
                 LightingData ld = CreateLightingData(d, s);
 

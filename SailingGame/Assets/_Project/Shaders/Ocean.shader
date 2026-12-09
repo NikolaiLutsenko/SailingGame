@@ -139,7 +139,8 @@ Shader "SailingGame/Ocean"
 
                 Light mainLight = GetMainLight(TransformWorldToShadowCoord(posWS));
                 float3 L = mainLight.direction;
-                half shadow = mainLight.shadowAttenuation;
+                half cloudShade = CloudShadow(posWS);
+                half shadow = mainLight.shadowAttenuation * cloudShade;
                 half3 lightColor = mainLight.color;
 
                 float NdotV = max(dot(N, V), 1e-4);
@@ -154,6 +155,10 @@ Shader "SailingGame/Ocean"
                 float3 R = reflect(-V, N);
                 R.y = abs(R.y);
                 half3 reflection = GlossyEnvironmentReflection(R, sqrt(roughness), 1.0) * _ReflectionStrength;
+                // Under a cloud the sea also mirrors its dark base, not the clear sky: far away the sea is almost all
+                // reflection, and the clouds' shadows vanished there (2026-12-09). A stand-in until the reflections
+                // hold the clouds (task E4)
+                reflection *= lerp(1.0h, cloudShade, 0.6h);
 
                 // --- Subsurface scattering (Atlas, GDC 2019)
                 half3 ambient = SampleSH(float3(0, 1, 0));

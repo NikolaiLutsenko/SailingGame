@@ -219,7 +219,50 @@ namespace SailingGame.UI
                     lastFix = null;
                 }
             }
-            return y + lh * 1.2f;
+            y += lh * 1.2f + lh * 0.5f;
+            return CloudsPanel(x, y, width, lh, measure);
+        }
+
+        readonly FrameTiming[] timing = new FrameTiming[1];
+        float gpuMs;
+
+        /// <summary>Prototype E0: the clouds on and off, their coverage and life speed, and the GPU frame time to compare.</summary>
+        float CloudsPanel(float x, float y, float width, float lh, bool measure)
+        {
+            var c = WeatherClouds.Instance;
+            if (c == null) return y;
+            float lw = 64f * (lh / 22f), cw = 52f * (lh / 22f);
+            if (!measure && Event.current.type == EventType.Repaint)
+            {
+                FrameTimingManager.CaptureFrameTimings();
+                if (FrameTimingManager.GetLatestTimings(1, timing) > 0 && timing[0].gpuFrameTime > 0)
+                    gpuMs = Mathf.Lerp(gpuMs, (float)timing[0].gpuFrameTime, gpuMs > 0f ? 0.05f : 1f);
+            }
+            Label(new Rect(x, y, width, lh), System.FormattableString.Invariant(
+                      $"CLOUDS (prototype E0)   ·   GPU frame {gpuMs:F2} ms (compare on / off)"), bold, Gold, measure);
+            y += lh;
+            if (!measure)
+            {
+                GUI.color = c.show ? Gold : Color.white;
+                if (GUI.Button(new Rect(x, y, 90f * (lh / 22f), lh), c.show ? "Clouds on" : "Clouds off", button)) c.show = !c.show;
+            }
+            y += lh + 4f;
+            y = Slider(x, y, width, lh, lw, cw, "Cover", ref c.coverage, 0f, 1f, $"{c.coverage * 100f:F0}%", measure);
+            y = Slider(x, y, width, lh, lw, cw, "Life ×", ref c.lifeSpeed, 0f, 40f, $"×{c.lifeSpeed:F0}", measure);
+            return y;
+        }
+
+        float Slider(float x, float y, float width, float lh, float lw, float cw, string name, ref float v, float lo, float hi,
+                     string shown, bool measure)
+        {
+            Label(new Rect(x, y, lw, lh), name, text, Dim, measure);
+            Label(new Rect(x + width - cw, y, cw, lh), shown, text, Color.white, measure);
+            if (!measure)
+            {
+                GUI.color = Color.white;
+                v = GUI.HorizontalSlider(new Rect(x + lw, y + lh * 0.3f, width - lw - cw - 8f, lh), v, lo, hi);
+            }
+            return y + lh + 4f;
         }
 
         /// <summary>

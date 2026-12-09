@@ -66,6 +66,7 @@ namespace SailingGame.Weather
         CommandBuffer cmd;
         readonly MaterialPropertyBlock[] faces = new MaterialPropertyBlock[7];
 
+        static readonly int LookId = Shader.PropertyToID("_WeatherSkyLook");
         static readonly int ScaleId = Shader.PropertyToID("_SkyScale"), FogId = Shader.PropertyToID("_WeatherFog");
         static readonly int MultipleId = Shader.PropertyToID("_SkyMultiple"), MieOnId = Shader.PropertyToID("_SkyMieOn"),
                             MieCapId = Shader.PropertyToID("_SkyMieCap");
@@ -142,6 +143,7 @@ namespace SailingGame.Weather
             float boost = Mathf.Clamp(-exposureResponse * Mathf.Log(Mathf.Max(rel, 1e-3f), 2f), 0f, maxExposureBoost);
             float look = skyLook * Mathf.Pow(2f, -boost);
             for (int f = 0; f < 6; f++) faces[f].SetFloat(ScaleId, look);
+            Shader.SetGlobalFloat(LookId, look);   // the clouds look as bright as the sky behind them (WeatherClouds)
 
             // First the light scattered once by the air itself (no haze glow): its mean lights the air again
             bakeMat.SetVector(SunDirId, toSun);

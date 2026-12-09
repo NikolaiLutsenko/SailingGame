@@ -8,6 +8,19 @@ TEXTURECUBE(_WeatherSkyCube);
 SAMPLER(sampler_WeatherSkyCube);
 float4 _WeatherFog;       // x: on; y: fog against the horizon away from the sun; z: toward the sun
 float4 _WeatherSunDir;
+TEXTURE2D(_CloudShadowMap);
+SAMPLER(sampler_CloudShadowMap);
+float4 _CloudShadowRect;  // xy: world xz of the map's corner; z: 1 / its size, m; w: on (Weather/WeatherClouds)
+
+// The clouds' shadow: how much of the sun gets through the clouds above a point (1 without clouds)
+half CloudShadow(float3 positionWS)
+{
+    if (_CloudShadowRect.w < 0.5) return 1.0h;
+    float2 uv = (positionWS.xz - _CloudShadowRect.xy) * _CloudShadowRect.z;
+    half s = SAMPLE_TEXTURE2D_LOD(_CloudShadowMap, sampler_CloudShadowMap, uv, 0).r;
+    float2 out2 = abs(uv - 0.5) * 2.0;   // beyond the map: fade to no shadow
+    return lerp(s, 1.0h, saturate((max(out2.x, out2.y) - 0.9) * 10.0));
+}
 
 // viewDirWS: from the surface toward the camera (GetWorldSpaceNormalizeViewDir)
 half3 WeatherFogColor(float3 viewDirWS)
