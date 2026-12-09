@@ -1,0 +1,383 @@
+// The islands' own terrain shader (PLAN_TerrainAAA.md step 1, MECHANICS.md M19.6 "Own terrain shader").
+// One pass for all surface layers (URP's Terrain/Lit took three passes of four for our 10). The layers' textures sit in
+// two Texture2DArrays (Editor/IslandArtBuilder): albedo with a height in A, normal XY. The layer weights come from
+// four RGBA8 control slices (World/IslandMap, 4 layers a slice, up to 16 layers); each pixel takes its three strongest layers and
+// blends them by height: sand runs into the gaps between pebbles, grass grows in the hollows of the gravel, instead of a
+// soft cross-fade. Lighting is URP's PBR plus the clouds' shadow and the weather's fog (as the ships and the sea).
+Shader "SailingGame/IslandTerrain"
+{
+    Properties
+    {
+        [NoScaleOffset] _AlbedoArr ("Albedo + height (array)", 2DArray) = "" {}
+        [NoScaleOffset] _NormalArr ("Normal XY (array)", 2DArray) = "" {}
+        _BlendDepth ("Height blend depth (soft → sharp: 0.5 → 0.05)", Range(0.02, 1)) = 0.3
+        _BorderWarp ("Border warp, m (x: over 45 m, y: over 11 m)", Vector) = (16, 5, 0, 0)
+        _MacroVar ("Macro variation (x: brightness ±, y: dry/lush tint)", Vector) = (0.2, 1, 0, 0)
+    }
+
+    SubShader
+    {
+        Tags { "Queue" = "Geometry-100" "RenderType" = "Opaque" "RenderPipeline" = "UniversalPipeline" "UniversalMaterialType" = "Lit" "TerrainCompatible" = "True" }
+
+        HLSLINCLUDE
+        #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+        // Set from script on the runtime copy of the material (IslandMap.ApplyCustomTerrain), not saved with it
+        #define TERRAIN_SLICES 4
+        #define TERRAIN_MAX_LAYERS 16
+        TEXTURE2D_ARRAY(_ControlArr); SAMPLER(sampler_ControlArr);
+        float4 _ControlUV;                         // xy: 1 / terrain size (object xz → control uv)
+        float4 _LayerST[TERRAIN_MAX_LAYERS];       // x: 1 / tile (m), y: normal strength, z: smoothness, w: height-blend strength
+        float4 _LayerTint[TERRAIN_MAX_LAYERS];     // rgb: colour multiplier (TerrainLayer.diffuseRemapMax)
+        float _BlendDepth;
+        float4 _BorderWarp;                        // x: big warp (m), y: fine warp (m)
+        float4 _MacroVar;                          // x: brightness swing (±), y: dry / lush tint amount
+        ENDHLSL
+
+        Pass
+        {
+            Name "ForwardLit"
+            Tags { "LightMode" = "UniversalForward" }
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex vert
+            #pragma fragment frag
+
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
+            #pragma multi_compile_fragment _ _REFLECTION_PROBE_BLENDING
+            #pragma multi_compile_fragment _ _REFLECTION_PROBE_BOX_PROJECTION
+            #pragma multi_compile_fragment _ _REFLECTION_PROBE_ATLAS
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
+            #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
+            #pragma multi_compile_fragment _ _LIGHT_COOKIES
+            #pragma multi_compile _ _LIGHT_LAYERS
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RenderingLayers.hlsl"
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Fog.hlsl"
+
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "WeatherFog.hlsl"
+
+            TEXTURE2D_ARRAY(_AlbedoArr); SAMPLER(sampler_AlbedoArr);
+            TEXTURE2D_ARRAY(_NormalArr); SAMPLER(sampler_NormalArr);
+
+            struct Attributes
+            {
+                float4 positionOS : POSITION;
+                float3 normalOS   : NORMAL;
+            };
+
+            struct Varyings
+            {
+                float4 positionCS : SV_POSITION;
+                float3 positionWS : TEXCOORD0;
+                float3 positionOS : TEXCOORD1;   // map-local: the textures stay put on the land wherever the map lies
+                half3 normalWS    : TEXCOORD2;
+                half fogFactor    : TEXCOORD3;
+            };
+
+            Varyings vert(Attributes v)
+            {
+                Varyings o = (Varyings)0;
+                VertexPositionInputs pos = GetVertexPositionInputs(v.positionOS.xyz);
+                o.positionCS = pos.positionCS;
+                o.positionWS = pos.positionWS;
+                o.positionOS = v.positionOS.xyz;
+                o.normalWS = TransformObjectToWorldNormal(v.normalOS);
+                o.fogFactor = ComputeFogFactor(pos.positionCS.z);
+                return o;
+            }
+
+            #include "IslandPBR.hlsl"
+
+            // Value noise −1…1 (no texture): bilinear over hashed lattice corners, smooth-stepped
+            float Hash21(float2 p) { p = frac(p * float2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return frac((p.x + p.y) * p.x) * 2.0 - 1.0; }
+            float ValueNoise(float2 p)
+            {
+                float2 c = floor(p), f = frac(p);
+                f = f * f * (3.0 - 2.0 * f);
+                return lerp(lerp(Hash21(c), Hash21(c + float2(1, 0)), f.x), lerp(Hash21(c + float2(0, 1)), Hash21(c + float2(1, 1)), f.x), f.y);
+            }
+
+            // One variant of a layer's tile: shifted by a random offset and turned by 0/90/180/270° (r). The normal's XY
+            // is turned back, so the light stays right. Explicit gradients: the layers (and variants) a pixel takes
+            // differ from its neighbours', so the hardware's own derivatives would be wrong at the seams
+            void SampleVariant(uint l, float2 uv, float2 dx, float2 dy, float2 off, uint r, out half4 albedo, out half2 nxy)
+            {
+                float2x2 R = r == 0 ? float2x2(1, 0, 0, 1) : r == 1 ? float2x2(0, -1, 1, 0) : r == 2 ? float2x2(-1, 0, 0, -1) : float2x2(0, 1, -1, 0);
+                float2 u = mul(R, uv) + off;
+                albedo = SAMPLE_TEXTURE2D_ARRAY_GRAD(_AlbedoArr, sampler_AlbedoArr, u, l, mul(R, dx), mul(R, dy));
+                half2 n = SAMPLE_TEXTURE2D_ARRAY_GRAD(_NormalArr, sampler_NormalArr, u, l, mul(R, dx), mul(R, dy)).rg * 2.0h - 1.0h;
+                nxy = mul(transpose(R), n);
+            }
+
+            // One layer, without a visible repeat (PLAN_TerrainAAA.md 1.4, MECHANICS.md M19.6 "Anti-tiling"):
+            // - variants (Quilez's "texture repetition", technique 3): a slow noise (≈ 3 tiles) picks, at each place,
+            //   a pair of random variants of the tile (offset + quarter turn) and blends them — by height, so the seam
+            //   between variants runs round stones rather than through them;
+            // - far away the same layer at a 4.3× larger tile is mixed in (up to half from 300 m on): no chequerboard
+            //   from the air, and its normal fades to 40 %.
+            void SampleLayer(uint l, float2 xz, float2 dx, float2 dy, float far, out half4 albedo, out half3 normalTS)
+            {
+                float4 st = _LayerST[l];
+                float2 uv = xz * st.x, gx = dx * st.x, gy = dy * st.x;
+                float k = (ValueNoise(uv / 3.1 + l * 7.31) * 0.5 + 0.5) * 6.0;
+                float ia = floor(k), f = frac(k);
+                float2 ha = float2(Hash21(float2(ia, l)), Hash21(float2(ia + 19.0, l))) * 0.5 + 0.5;
+                float2 hb = float2(Hash21(float2(ia + 1.0, l)), Hash21(float2(ia + 20.0, l))) * 0.5 + 0.5;
+                uint ra = (uint)(ha.x * 3.999), rb = (uint)(hb.x * 3.999);
+                half4 aa = 0, ab = 0; half2 na = 0, nb = 0;
+                float t = smoothstep(0.25, 0.75, f);
+                [branch] if (t < 0.999) SampleVariant(l, uv, gx, gy, ha * 37.0, ra, aa, na);
+                [branch] if (t > 0.001) SampleVariant(l, uv, gx, gy, hb * 37.0, rb, ab, nb);
+                // height-aware: the higher of the two shows through first
+                t = saturate(t + (ab.a - aa.a) * 0.6 * saturate(t * (1.0 - t) * 4.0));
+                albedo = lerp(aa, ab, t);
+                half2 n = lerp(na, nb, t);
+                [branch] if (far > 0.001)
+                {
+                    float2 uf = uv * 0.2317 + 0.37;
+                    half3 af = SAMPLE_TEXTURE2D_ARRAY_GRAD(_AlbedoArr, sampler_AlbedoArr, uf, l, gx * 0.2317, gy * 0.2317).rgb;
+                    albedo.rgb = lerp(albedo.rgb, af, far * 0.5);
+                    n *= 1.0 - 0.6 * far;
+                }
+                albedo.rgb *= _LayerTint[l].rgb;
+                half z = sqrt(saturate(1.0h - dot(n, n)));
+                normalTS = half3(n * st.y, z);
+            }
+
+            // The three layers at one projection's coordinates, blended by height: albedo, smoothness, tangent normal
+            void LayersAt(float2 xz, float2 dx, float2 dy, uint i0, uint i1, uint i2, float w0, float w1, float w2, float far,
+                          out half3 albedo, out half smooth, out half3 nTS)
+            {
+                half4 a0 = 0, a1 = 0, a2 = 0;
+                half3 n0 = half3(0, 0, 1), n1 = n0, n2 = n0;
+                SampleLayer(i0, xz, dx, dy, far, a0, n0);
+                SampleLayer(i1, xz, dx, dy, far, a1, n1);
+                [branch] if (w2 > 0.01)
+                {
+                    half4 ta; half3 tn;
+                    SampleLayer(i2, xz, dx, dy, far, ta, tn);
+                    a2 = ta; n2 = tn;
+                }
+                // height blend: the layer standing higher shows through first
+                float h0 = w0 + a0.a * _LayerST[i0].w, h1 = w1 + a1.a * _LayerST[i1].w, h2 = w2 + a2.a * _LayerST[i2].w;
+                float top = max(h0, max(h1, h2)) - _BlendDepth;
+                // a layer with no weight here never shows, however high its stones (saturate(w × 8))
+                float b0 = max(h0 - top, 0.0) * saturate(w0 * 8.0);
+                float b1 = max(h1 - top, 0.0) * saturate(w1 * 8.0);
+                float b2 = max(h2 - top, 0.0) * saturate(w2 * 8.0);
+                float bs = max(b0 + b1 + b2, 1e-5);
+                b0 /= bs; b1 /= bs; b2 /= bs;
+                albedo = a0.rgb * b0 + a1.rgb * b1 + a2.rgb * b2;
+                smooth = _LayerST[i0].z * b0 + _LayerST[i1].z * b1 + _LayerST[i2].z * b2;
+                nTS = normalize(n0 * b0 + n1 * b1 + n2 * b2);
+            }
+
+            half4 frag(Varyings i) : SV_Target
+            {
+                // --- the three strongest layers here ---
+                // The weights are read a little off the pixel, the offset a warped noise (≈ ±16 m over 45 m, ±5 m over
+                // 11 m): the borders between layers run ragged instead of along the smooth contours of the 11 m weight
+                // grid (first build of the shader: sharp round blobs)
+                float2 pxz = i.positionOS.xz;
+                float2 warp = float2(ValueNoise(pxz / 45.0), ValueNoise(pxz / 45.0 + 17.3)) * _BorderWarp.x
+                            + float2(ValueNoise(pxz / 11.0 + 5.1), ValueNoise(pxz / 11.0 + 41.7)) * _BorderWarp.y;
+                float2 cuv = (pxz + warp) * _ControlUV.xy;
+                float w[TERRAIN_MAX_LAYERS];
+                [unroll] for (int s = 0; s < TERRAIN_SLICES; s++)
+                {
+                    float4 c = SAMPLE_TEXTURE2D_ARRAY(_ControlArr, sampler_ControlArr, cuv, s);
+                    w[4 * s] = c.r; w[4 * s + 1] = c.g; w[4 * s + 2] = c.b; w[4 * s + 3] = c.a;
+                }
+                uint i0 = 0, i1 = 0, i2 = 0;
+                float w0 = -1, w1 = -1, w2 = -1;
+                [unroll] for (int l = 0; l < TERRAIN_MAX_LAYERS; l++)
+                {
+                    float v = w[l];
+                    // branch-free (an if / else-if chain here made fxc emit a read of an unwritten register)
+                    bool g0 = v > w0, g1 = v > w1, g2 = v > w2;
+                    w2 = g1 ? w1 : (g2 ? v : w2); i2 = g1 ? i1 : (g2 ? (uint)l : i2);
+                    w1 = g0 ? w0 : (g1 ? v : w1); i1 = g0 ? i0 : (g1 ? (uint)l : i1);
+                    w0 = g0 ? v : w0;             i0 = g0 ? (uint)l : i0;
+                }
+                w1 = max(w1, 0.0); w2 = max(w2, 0.0);
+                float sum = max(w0 + w1 + w2, 1e-4);
+                w0 /= sum; w1 /= sum; w2 /= sum;
+
+                float2 xz = i.positionOS.xz;
+                float viewDist = distance(i.positionWS, GetCameraPositionWS());
+                float far = smoothstep(40.0, 300.0, viewDist);
+                float3 N = normalize(i.normalWS);
+
+                // Projections (PLAN_TerrainAAA.md 1.5): from above on gentle ground; on steep walls (karst towers, cliffs,
+                // MECHANICS.md M19.7) from the side, along x and along z weighted by the wall's facing — a planar map
+                // from above smeared the texture down a wall into streaks. Between 41° and 57° both blend
+                float side = saturate((0.75 - N.y) / 0.2);
+                float2 wsXZ = pow(abs(N.xz), 4.0);
+                wsXZ /= max(wsXZ.x + wsXZ.y, 1e-5);
+                float wTop = 1.0 - side, wX = side * wsXZ.x, wZ = side * wsXZ.y;
+                half3 albedo = 0, nWS = 0; half smooth = 0;
+                // derivatives outside the branches (undefined inside them)
+                float2 zy = i.positionOS.zy, xy = i.positionOS.xy;
+                float2 dxT = ddx(xz), dyT = ddy(xz), dxX = ddx(zy), dyX = ddy(zy), dxZ = ddx(xy), dyZ = ddy(xy);
+                [branch] if (wTop > 0.02)
+                {
+                    half3 a; half sm; half3 nt;
+                    LayersAt(xz, dxT, dyT, i0, i1, i2, w0, w1, w2, far, a, sm, nt);
+                    float3 T = normalize(cross(N, float3(0, 0, 1)));   // u along +x, v along +z
+                    float3 B = cross(T, N);
+                    albedo += a * wTop; smooth += sm * wTop; nWS += (T * nt.x + B * nt.y + N * nt.z) * wTop;
+                }
+                [branch] if (wX > 0.02)   // a wall facing ±x: u along z, v up
+                {
+                    half3 a; half sm; half3 nt;
+                    LayersAt(zy, dxX, dyX, i0, i1, i2, w0, w1, w2, far, a, sm, nt);
+                    float3 T = normalize(float3(0, 0, 1) - N * N.z), B = normalize(float3(0, 1, 0) - N * N.y);
+                    albedo += a * wX; smooth += sm * wX; nWS += (T * nt.x + B * nt.y + N * nt.z) * wX;
+                }
+                [branch] if (wZ > 0.02)   // a wall facing ±z: u along x, v up
+                {
+                    half3 a; half sm; half3 nt;
+                    LayersAt(xy, dxZ, dyZ, i0, i1, i2, w0, w1, w2, far, a, sm, nt);
+                    float3 T = normalize(float3(1, 0, 0) - N * N.x), B = normalize(float3(0, 1, 0) - N * N.y);
+                    albedo += a * wZ; smooth += sm * wZ; nWS += (T * nt.x + B * nt.y + N * nt.z) * wZ;
+                }
+                float wAll = max(wTop * (wTop > 0.02) + wX * (wX > 0.02) + wZ * (wZ > 0.02), 1e-4);
+                albedo /= wAll; smooth /= wAll;
+
+                SurfaceData sd = (SurfaceData)0;
+                sd.albedo = albedo;
+                // macro variation (1.4): two slow noises (≈ 600 m and 170 m) — the land brighter / darker by up to ±20 %
+                // and a little drier (warmer) or lusher (cooler) in broad patches, so no two hillsides are the same tone
+                {
+                    float m1 = ValueNoise(xz / 600.0 + 3.7), m2 = ValueNoise(xz / 170.0 + 11.1), m3 = ValueNoise(xz / 420.0 + 23.9);
+                    sd.albedo *= 1.0 + _MacroVar.x * (0.65 * m1 + 0.35 * m2);
+                    sd.albedo *= lerp(half3(1, 1, 1), half3(1.07, 1.0, 0.86), saturate(m3) * _MacroVar.y);
+                    sd.albedo *= lerp(half3(1, 1, 1), half3(0.92, 1.02, 0.95), saturate(-m3) * _MacroVar.y);
+                }
+                sd.smoothness = smooth;
+                sd.occlusion = 1.0h;
+                sd.alpha = 1.0h;
+
+                InputData d = (InputData)0;
+                d.positionWS = i.positionWS;
+                d.positionCS = i.positionCS;
+                d.normalWS = normalize(nWS);
+                // specular anti-aliasing (as ShipSurface, Kaplanyan & Hoffman 2016): no glittering pebbles far away
+                {
+                    float3 dndx = ddx(d.normalWS), dndy = ddy(d.normalWS);
+                    float variance = 0.25 * (dot(dndx, dndx) + dot(dndy, dndy));
+                    float kernel = min(2.0 * variance, 0.18);
+                    float ar = PerceptualRoughnessToRoughness(1.0 - sd.smoothness);
+                    sd.smoothness = 1.0 - RoughnessToPerceptualRoughness(sqrt(saturate(ar * ar + kernel)));
+                }
+                d.viewDirectionWS = GetWorldSpaceNormalizeViewDir(i.positionWS);
+                d.shadowCoord = TransformWorldToShadowCoord(i.positionWS);
+                d.fogCoord = InitializeInputDataFog(float4(i.positionWS, 1.0), i.fogFactor);
+                d.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(i.positionCS);
+                d.bakedGI = SampleSH(d.normalWS);
+                d.shadowMask = half4(1, 1, 1, 1);
+
+                half4 color = TerrainFragmentPBR(d, sd);
+                color.rgb = MixFogColor(color.rgb, WeatherFogColor(d.viewDirectionWS), d.fogCoord);
+                return half4(color.rgb, 1.0);
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "ShadowCaster"
+            Tags { "LightMode" = "ShadowCaster" }
+            ZWrite On
+            ZTest LEqual
+            ColorMask 0
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex vertShadow
+            #pragma fragment fragNothing
+            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+
+            float3 _LightDirection;
+            float3 _LightPosition;
+
+            float4 vertShadow(float4 positionOS : POSITION, float3 normalOS : NORMAL) : SV_POSITION
+            {
+                float3 positionWS = TransformObjectToWorld(positionOS.xyz);
+                float3 normalWS = TransformObjectToWorldNormal(normalOS);
+            #if _CASTING_PUNCTUAL_LIGHT_SHADOW
+                float3 lightDirectionWS = normalize(_LightPosition - positionWS);
+            #else
+                float3 lightDirectionWS = _LightDirection;
+            #endif
+                return ApplyShadowClamping(TransformWorldToHClip(ApplyShadowBias(positionWS, normalWS, lightDirectionWS)));
+            }
+
+            half4 fragNothing() : SV_Target { return 0; }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "DepthOnly"
+            Tags { "LightMode" = "DepthOnly" }
+            ZWrite On
+            ColorMask R
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex vertDepth
+            #pragma fragment fragDepth
+
+            float4 vertDepth(float4 positionOS : POSITION) : SV_POSITION { return TransformObjectToHClip(positionOS.xyz); }
+            half fragDepth(float4 positionCS : SV_POSITION) : SV_Target { return positionCS.z; }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "DepthNormals"
+            Tags { "LightMode" = "DepthNormals" }
+            ZWrite On
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex vertDN
+            #pragma fragment fragDN
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RenderingLayers.hlsl"
+
+            struct DNVaryings
+            {
+                float4 positionCS : SV_POSITION;
+                half3 normalWS    : TEXCOORD0;
+            };
+
+            DNVaryings vertDN(float4 positionOS : POSITION, float3 normalOS : NORMAL)
+            {
+                DNVaryings o;
+                o.positionCS = TransformObjectToHClip(positionOS.xyz);
+                o.normalWS = TransformObjectToWorldNormal(normalOS);
+                return o;
+            }
+
+            void fragDN(DNVaryings i, out half4 outNormalWS : SV_Target0
+            #ifdef _WRITE_RENDERING_LAYERS
+                , out uint outRenderingLayers : SV_Target1
+            #endif
+            )
+            {
+                outNormalWS = half4(NormalizeNormalPerPixel(i.normalWS), 0.0);
+            #ifdef _WRITE_RENDERING_LAYERS
+                outRenderingLayers = EncodeMeshRenderingLayer();
+            #endif
+            }
+            ENDHLSL
+        }
+    }
+    FallBack Off
+}

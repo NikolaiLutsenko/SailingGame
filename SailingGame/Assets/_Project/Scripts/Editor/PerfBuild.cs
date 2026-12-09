@@ -44,6 +44,9 @@ namespace SailingGame.EditorTools
                 return false;
             }
 
+            // the terrain's texture arrays are not in git (~110 MB): made from the PNGs if missing or stale
+            if (IslandArtBuilder.EnsureTerrainArrays(false) == null) Debug.LogWarning("Build Game: no terrain texture arrays — the islands fall back to URP Terrain/Lit");
+
             string projectRoot = Path.GetDirectoryName(Application.dataPath);
             string outDir = Path.Combine(projectRoot, outputDir);
             Directory.CreateDirectory(outDir);

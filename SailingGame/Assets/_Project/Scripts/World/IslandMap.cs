@@ -42,8 +42,15 @@ namespace SailingGame.World
         [Tooltip("Surface layers made from the ComfyUI textures (scene builder, MECHANICS.md M19.6), in this order: sand, " +
                  "grass, forest canopy, karst limestone, mud, reef, basalt, sandstone. Empty = plain procedural colours")]
         public TerrainLayer[] layerAssets = new TerrainLayer[0];
+        [Tooltip("Our one-pass terrain shader's material (SailingGame/IslandTerrain, made by IslandArtBuilder; PLAN_TerrainAAA.md " +
+                 "step 1). Empty or without its texture arrays = URP Terrain/Lit (terrainMaterial). -terrainLegacy forces the old one")]
+        public Material customTerrainMaterial;
+        [Tooltip("Height blend depth of the custom shader: smaller = sharper borders where one layer's stones stand above another's")]
+        [Range(0.02f, 1f)] public float heightBlendDepth = 0.3f;
+        [Tooltip("Custom shader: the layer borders are warped by noise this far, m — over 45 m and over 11 m (ragged, not smooth contours)")]
+        public Vector2 borderWarp = new Vector2(16f, 5f);
         [Tooltip("Heightmap: 2^n + 1 samples across the whole map")]
-        public int heightmapResolution = 1025;
+        public int heightmapResolution = 2049;
         [Tooltip("Surface layer weights: texels across the whole map")]
         public int alphamapResolution = 1024;
         [Tooltip("Terrain LOD error in pixels: more = cheaper, coarser far away")]
@@ -99,6 +106,8 @@ namespace SailingGame.World
             /// sea-floor brightness (0…1, blurred), 1.</summary>
             public ushort[] water;
             public IslandFlora.Data flora;
+            /// <summary>Layer weights for the custom shader: <see cref="ControlSlices"/> RGBA8 slices of ar², 4 layers each.</summary>
+            public byte[] control;
         }
 
         Texture2D waterTex;
@@ -110,8 +119,12 @@ namespace SailingGame.World
         // (IslandFlora.RockKindMap): grey karst limestone, dark basalt, ochre sandstone (the user's references 2026-12-09)
         // Under water also pebbles and algae-grown rock (2026-12-09, the user: "more variety under the water: pebbles,
         // rocks"). 10 layers: the terrain is drawn in three passes of four (was two)
+        // 2026-12-09 (night, the user: "different sand textures and options"): five beach layers — black volcanic
+        // sand (basalt islands), golden sand (sandstone islands), shingle on exposed headlands, the wet band at the
+        // waterline, beachrock slabs (PLAN_TerrainAAA.md section 6, MECHANICS.md M19.6 "Beaches")
         const int LSand = 0, LGrass = 1, LForest = 2, LRock = 3, LMud = 4, LReef = 5, LBasalt = 6, LSandstone = 7,
-                  LPebbles = 8, LSeaRock = 9, LayerCount = 10;
+                  LPebbles = 8, LSeaRock = 9, LSandBlack = 10, LSandGolden = 11, LShingle = 12, LSandWet = 13,
+                  LBeachrock = 14, LayerCount = 15;
         static readonly int[] RockLayer = { LRock, LBasalt, LSandstone };
         static readonly int[] BiomeLayer =
         {
@@ -289,10 +302,12 @@ namespace SailingGame.World
             var map = ArchipelagoGenerator.Generate(seed, s);
             var b = new Built { map = map };
             var rockKind = IslandFlora.RockKindMap(map);
+            // finer than the 6-unit grid: cubic spline + rock detail per geology (MECHANICS.md M19.7, PLAN_TerrainAAA §8)
+            var detail = new TerrainDetail(map, rockKind);
 
             float minH = float.MaxValue, maxH = float.MinValue;
             foreach (var h in map.height) { if (h < minH) minH = h; if (h > maxH) maxH = h; }
-            minH -= 1f; maxH += 1f;
+            minH -= 1f; maxH += 8f;   // room for the rock detail over the highest grid point
             b.minH = minH; b.maxH = maxH;
             float span = maxH - minH, size = map.size;
 
@@ -301,7 +316,7 @@ namespace SailingGame.World
             {
                 float wz = map.origin + z * size / (hr - 1);
                 for (int x = 0; x < hr; x++)
-                    b.heights[z, x] = (map.Sample(map.origin + x * size / (hr - 1), wz) - minH) / span;
+                    b.heights[z, x] = System.Math.Max(0f, System.Math.Min(1f, (detail.Height(map.origin + x * size / (hr - 1), wz) - minH) / span));
             }
 
             // layer weights: bilinear over the four nearest cells, each cell giving its weight to its biome's layer
@@ -326,13 +341,36 @@ namespace SailingGame.World
             }
             SoftenSeabed(b.alpha, b.heights, b.minH, b.maxH - b.minH, seabedBlur);
             SeabedPatches(b.alpha, b.heights, b.minH, b.maxH - b.minH, map.origin, size, (ulong)seed);
+            BeachKinds(b.alpha, b.heights, b.minH, b.maxH - b.minH, map, rockKind, (ulong)seed);
+            b.control = PackControl(b.alpha);
             b.water = WaterMap(map);
             b.minimap = MapMinimap.Pixels(map, MinimapSize);
             b.hudMinimap = MapMinimap.Pixels(map, HudMinimapSize);
-            if (flora.HasValue) b.flora = IslandFlora.Scatter(map, flora.Value, rockKind);
+            if (flora.HasValue) b.flora = IslandFlora.Scatter(map, flora.Value, rockKind, detail);
             AddCanopy(b.water, map, b.flora);
             b.seconds = (float)t.Elapsed.TotalSeconds;
             return b;
+        }
+
+        /// <summary>Control slices of the custom terrain shader (IslandTerrain.shader: TERRAIN_SLICES).</summary>
+        const int ControlSlices = 4;
+
+        /// <summary>The layer weights as bytes for the custom shader: slice s holds layers 4s…4s+3 in RGBA.</summary>
+        static byte[] PackControl(float[,,] alpha)
+        {
+            int ar = alpha.GetLength(0), layers = alpha.GetLength(2), plane = ar * ar * 4;
+            var c = new byte[ControlSlices * plane];
+            for (int z = 0; z < ar; z++)
+                for (int x = 0; x < ar; x++)
+                {
+                    float sum = 0f;
+                    for (int l = 0; l < layers; l++) sum += alpha[z, x, l];
+                    float inv = sum > 0f ? 255f / sum : 0f;
+                    int p = (z * ar + x) * 4;
+                    for (int l = 0; l < layers && l < ControlSlices * 4; l++)
+                        c[(l >> 2) * plane + p + (l & 3)] = (byte)System.Math.Min(255, (int)(alpha[z, x, l] * inv + 0.5f));
+                }
+            return c;
         }
 
         /// <summary>
@@ -556,7 +594,68 @@ namespace SailingGame.World
         static int Layer(byte biome, byte rockKind)
         {
             int l = biome < BiomeLayer.Length ? BiomeLayer[biome] : LMud;
-            return l == LRock ? RockLayer[rockKind < RockLayer.Length ? rockKind : 0] : l;
+            if (l == LRock) return RockLayer[rockKind < RockLayer.Length ? rockKind : 0];
+            // the sand by the island's rock: black on basalt, golden on sandstone, white coral sand elsewhere
+            if (l == LSand) return rockKind == RockRelief.Basalt ? LSandBlack : rockKind == RockRelief.Sandstone ? LSandGolden : LSand;
+            return l;
+        }
+
+        /// <summary>
+        /// Kinds of beach (MECHANICS.md M19.6 "Beaches"): on headlands open to the waves (little land around within
+        /// ≈ 80 m) the sand gives way to shingle; at the waterline a band of wet sand (0…1.2 m above the water, not on
+        /// black sand: it is dark already) and patches of beachrock slabs (−1…+0.8 m, limestone and sandstone coasts).
+        /// Each only takes the sand's share of a texel, never grass or rock.
+        /// </summary>
+        static void BeachKinds(float[,,] alpha, float[,] heights, float minH, float span, MapData map, byte[] rockKind, ulong seed)
+        {
+            int ar = alpha.GetLength(0), hr = heights.GetLength(0), res = map.resolution;
+            float size = map.size;
+            // how much land is round each map cell (headland < 0.42 < bay)
+            var landFrac = new float[res * res];
+            for (int k = 0; k < landFrac.Length; k++) landFrac[k] = map.height[k] > 0f ? 1f : 0f;
+            var tmp = new float[landFrac.Length];
+            for (int pass = 0; pass < 2; pass++) { BoxBlur(landFrac, tmp, res, 5, true); BoxBlur(tmp, landFrac, res, 5, false); }
+            ulong sShingle = seed * 0x2545F4914F6CDD1DUL + 0xBEA1UL, sRock = seed * 0x9E3779B97F4A7C15UL + 0xBEA2UL;
+            int[] sands = { LSand, LSandBlack, LSandGolden };
+            for (int z = 0; z < ar; z++)
+            {
+                float wz = map.origin + (z + 0.5f) / ar * size;
+                int j = System.Math.Min(res - 1, (int)(((z + 0.5f) / ar * size) / map.cellSize + 0.5f));
+                for (int x = 0; x < ar; x++)
+                {
+                    float h = heights[z * (hr - 1) / ar, x * (hr - 1) / ar] * span + minH;
+                    if (h < -2f || h > 6f) continue;
+                    float sandW = alpha[z, x, LSand] + alpha[z, x, LSandBlack] + alpha[z, x, LSandGolden];
+                    if (sandW <= 0.01f) continue;
+                    float wx = map.origin + (x + 0.5f) / ar * size;
+                    int i = System.Math.Min(res - 1, (int)(((x + 0.5f) / ar * size) / map.cellSize + 0.5f));
+                    int k = j * res + i;
+                    byte kind = rockKind[k];
+                    // shingle on exposed headlands, broken into stretches
+                    float head = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((0.46f - landFrac[k]) / 0.14f));
+                    float shingle = head * Mathf.Clamp01((Noise2D.Fbm(sShingle, wx / 120f, wz / 120f, 2) + 0.35f) / 0.3f);
+                    // the wet band and beachrock right at the waterline
+                    float wet = kind == RockRelief.Basalt ? 0f : Mathf.Clamp01((1.2f - h) / 0.7f) * Mathf.Clamp01((h + 0.4f) / 0.4f) * 0.85f;
+                    float slabs = kind == RockRelief.Basalt ? 0f
+                                : Mathf.Clamp01((0.8f - h) / 0.5f) * Mathf.Clamp01((h + 1f) / 0.5f)
+                                  * Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((Noise2D.Fbm(sRock, wx / 28f, wz / 28f, 3) - 0.18f) / 0.15f));
+                    Take(LShingle, shingle);
+                    Take(LBeachrock, slabs * 0.9f);
+                    Take(LSandWet, wet);
+
+                    // moves `amount` of what is left of the sand's share into layer `to`
+                    void Take(int to, float amount)
+                    {
+                        if (amount <= 0f) return;
+                        foreach (int l in sands)
+                        {
+                            float m = alpha[z, x, l] * amount;
+                            alpha[z, x, l] -= m;
+                            alpha[z, x, to] += m;
+                        }
+                    }
+                }
+            }
         }
 
         /// <summary>The trees, bushes and rocks (M19.6) on the same object; null = bare islands.</summary>
@@ -580,9 +679,22 @@ namespace SailingGame.World
             data.heightmapResolution = heightmapResolution;
             data.size = new Vector3(Map.size, b.maxH - b.minH, Map.size);
             data.SetHeights(0, 0, b.heights);
-            data.terrainLayers = layers;
-            data.alphamapResolution = alphamapResolution;
-            data.SetAlphamaps(0, 0, b.alpha);
+            bool custom = UseCustomShader();
+            if (custom)
+            {
+                // The weights live in our control array; the Terrain gets one layer and is drawn in one pass
+                data.terrainLayers = new[] { layers[0] };
+                data.alphamapResolution = 16;
+                var one = new float[16, 16, 1];
+                for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) one[z, x, 0] = 1f;
+                data.SetAlphamaps(0, 0, one);
+            }
+            else
+            {
+                data.terrainLayers = layers;
+                data.alphamapResolution = alphamapResolution;
+                data.SetAlphamaps(0, 0, b.alpha);
+            }
             data.baseMapResolution = 1024;
             terrainBaseY = b.minH;
 
@@ -594,7 +706,8 @@ namespace SailingGame.World
                 terrain = go.AddComponent<Terrain>();
             }
             terrain.terrainData = data;
-            if (terrainMaterial != null) terrain.materialTemplate = terrainMaterial;
+            if (custom) terrain.materialTemplate = CustomMaterial(b);
+            else if (terrainMaterial != null) terrain.materialTemplate = terrainMaterial;
             terrain.heightmapPixelError = pixelError;
             // Never the far 'basemap' shader: in the build the land beyond its distance (was 2500 m) was not drawn and the
             // trees on it hung in the air (user's screenshot 2026-12-09). The full shader everywhere, the LOD stays.
@@ -638,11 +751,71 @@ namespace SailingGame.World
 
         float terrainBaseY;
 
+        /// <summary>How much each layer's own height wins over its weight in the custom shader's height blend
+        /// (layer order as <see cref="LayerCount"/>): stones and rock stand out, sand and mud fill in.</summary>
+        static readonly float[] HeightBlend = { 0.35f, 0.6f, 0.6f, 0.9f, 0.6f, 0.8f, 0.9f, 0.7f, 1f, 0.9f,
+                                                0.35f, 0.35f, 1f, 0.3f, 0.9f };   // black, golden, shingle, wet, beachrock
+
+        Material customInstance;
+        Texture2DArray controlTex;
+        static readonly int ControlArrId = Shader.PropertyToID("_ControlArr"), ControlUvId = Shader.PropertyToID("_ControlUV"),
+            LayerStId = Shader.PropertyToID("_LayerST"), LayerTintId = Shader.PropertyToID("_LayerTint"),
+            BlendDepthId = Shader.PropertyToID("_BlendDepth"), BorderWarpId = Shader.PropertyToID("_BorderWarp"), AlbedoArrId = Shader.PropertyToID("_AlbedoArr");
+
+        /// <summary>The custom one-pass shader is used: its material has the texture arrays, the layers are the
+        /// ComfyUI ones and -terrainLegacy is not on the command line.</summary>
+        bool UseCustomShader() =>
+            customTerrainMaterial != null && customTerrainMaterial.GetTexture(AlbedoArrId) != null && layers == layerAssets
+            && System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-terrainLegacy") < 0;
+
+        /// <summary>The runtime copy of the custom material with this map's control array and the layers' settings.</summary>
+        Material CustomMaterial(Built b)
+        {
+            if (customInstance == null)
+                customInstance = new Material(customTerrainMaterial) { name = "Islands Terrain (runtime)", hideFlags = HideFlags.DontSave };
+            int ar = alphamapResolution;
+            if (controlTex == null || controlTex.width != ar)
+            {
+                if (controlTex != null) DestroyImmediate(controlTex);
+                controlTex = new Texture2DArray(ar, ar, ControlSlices, TextureFormat.RGBA32, true, true)
+                {
+                    name = "Islands Terrain Control", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear,
+                    hideFlags = HideFlags.DontSave,
+                };
+            }
+            int plane = ar * ar * 4;
+            for (int s = 0; s < ControlSlices; s++) controlTex.SetPixelData(b.control, 0, s, s * plane);
+            controlTex.Apply(true, false);
+
+            var st = new Vector4[16];
+            var tint = new Vector4[16];
+            for (int l = 0; l < layers.Length && l < 16; l++)
+            {
+                var L = layers[l];
+                st[l] = new Vector4(1f / Mathf.Max(0.1f, L.tileSize.x), L.normalScale, L.smoothness, l < HeightBlend.Length ? HeightBlend[l] : 0.6f);
+                tint[l] = L.diffuseRemapMax;
+            }
+            customInstance.SetTexture(ControlArrId, controlTex);
+            customInstance.SetVector(ControlUvId, new Vector4(1f / Map.size, 1f / Map.size, 0f, 0f));
+            customInstance.SetVectorArray(LayerStId, st);
+            customInstance.SetVectorArray(LayerTintId, tint);
+            customInstance.SetFloat(BlendDepthId, heightBlendDepth);
+            customInstance.SetVector(BorderWarpId, borderWarp);
+            // the cliff masses (IslandCliff.shader) read the same textures, tiles and tints: one rock with the terrain
+            Shader.SetGlobalTexture("_IslandAlbedoArr", customInstance.GetTexture("_AlbedoArr"));
+            Shader.SetGlobalTexture("_IslandNormalArr", customInstance.GetTexture("_NormalArr"));
+            Shader.SetGlobalVectorArray("_IslandLayerST", st);
+            Shader.SetGlobalVectorArray("_IslandLayerTint", tint);
+            Shader.SetGlobalVector("_IslandMacroVar", customInstance.GetVector("_MacroVar"));
+            return customInstance;
+        }
+
         void PlaceTerrain()
         {
             if (terrain == null || Map == null) return;
             // Unity Terrain can't rotate: the map keeps its axes, only its position follows the battle
             terrain.transform.position = new Vector3(Offset.x + Map.origin, terrainBaseY, Offset.z + Map.origin);
+            Shader.SetGlobalVector("_IslandMapOrigin", terrain.transform.position);   // IslandCliff.shader: the terrain's coordinates
             if (Flora != null) Flora.Place(Offset);
             PushWater();
         }
@@ -665,6 +838,9 @@ namespace SailingGame.World
             if (data != null) DestroyImmediate(data);
             if (waterTex != null) DestroyImmediate(waterTex);
             if (hudMinimapTex != null) DestroyImmediate(hudMinimapTex);
+            if (controlTex != null) DestroyImmediate(controlTex);
+            if (customInstance != null) DestroyImmediate(customInstance);
+            controlTex = null; customInstance = null;
             terrain = null; data = null; waterTex = null; hudMinimapTex = null;
             Map = null;
             Shader.SetGlobalVector(WaterParams2Id, Vector4.zero);
@@ -691,8 +867,13 @@ namespace SailingGame.World
             colours[LSandstone] = new Color(0.62f, 0.47f, 0.32f);
             colours[LPebbles] = new Color(0.52f, 0.48f, 0.40f);
             colours[LSeaRock] = new Color(0.27f, 0.27f, 0.22f);
-            float[] tile = { 9f, 14f, 18f, 12f, 16f, 7f, 12f, 12f, 5f, 12f };
-            float[] grain = { 0.08f, 0.14f, 0.16f, 0.2f, 0.12f, 0.22f, 0.2f, 0.2f, 0.25f, 0.22f };
+            colours[LSandBlack] = new Color(0.16f, 0.15f, 0.14f);
+            colours[LSandGolden] = new Color(0.78f, 0.62f, 0.38f);
+            colours[LShingle] = new Color(0.5f, 0.47f, 0.42f);
+            colours[LSandWet] = new Color(0.55f, 0.48f, 0.36f);
+            colours[LBeachrock] = new Color(0.45f, 0.44f, 0.4f);
+            float[] tile = { 9f, 14f, 18f, 12f, 16f, 7f, 12f, 12f, 5f, 12f, 6f, 6f, 5f, 6f, 10f };
+            float[] grain = { 0.08f, 0.14f, 0.16f, 0.2f, 0.12f, 0.22f, 0.2f, 0.2f, 0.25f, 0.22f, 0.1f, 0.08f, 0.25f, 0.06f, 0.2f };
             var result = new TerrainLayer[LayerCount];
             for (int l = 0; l < LayerCount; l++)
             {
