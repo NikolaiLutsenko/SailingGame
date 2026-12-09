@@ -144,7 +144,10 @@ Shader "SailingGame/Ocean"
                 // The ships' shadows on the sea 20% darker (2026-12-09, the user; the clouds' are darker by their own
                 // strength, WeatherClouds.shadowStrength)
                 half castShade = saturate(1.0h - (1.0h - mainLight.shadowAttenuation) * 1.2h);
-                half shadow = castShade * cloudShade;
+                // Both shut out the same sun: the darker wins, they do not multiply. Under a cloud's full shadow the
+                // ship's is gone (there is no sun left to cast it; 2026-12-09, the user); under a thin one it shows
+                // only as far as it is darker
+                half shadow = min(castShade, cloudShade);
                 half3 lightColor = mainLight.color;
 
                 float NdotV = max(dot(N, V), 1e-4);
