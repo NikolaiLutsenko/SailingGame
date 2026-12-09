@@ -13,6 +13,7 @@ Shader "SailingGame/IslandTerrain"
         _BlendDepth ("Height blend depth (soft → sharp: 0.5 → 0.05)", Range(0.02, 1)) = 0.3
         _BorderWarp ("Border warp, m (x: over 45 m, y: over 11 m)", Vector) = (16, 5, 0, 0)
         _MacroVar ("Macro variation (x: brightness ±, y: dry/lush tint)", Vector) = (0.2, 1, 0, 0)
+        _Canopy ("Forest from afar (x: crowns amount)", Vector) = (0.85, 0, 0, 0)
     }
 
     SubShader
@@ -27,10 +28,11 @@ Shader "SailingGame/IslandTerrain"
         TEXTURE2D_ARRAY(_ControlArr); SAMPLER(sampler_ControlArr);
         float4 _ControlUV;                         // xy: 1 / terrain size (object xz → control uv)
         float4 _LayerST[TERRAIN_MAX_LAYERS];       // x: 1 / tile (m), y: normal strength, z: smoothness, w: height-blend strength
-        float4 _LayerTint[TERRAIN_MAX_LAYERS];     // rgb: colour multiplier (TerrainLayer.diffuseRemapMax)
+        float4 _LayerTint[TERRAIN_MAX_LAYERS];     // rgb: colour multiplier (TerrainLayer.diffuseRemapMax), a: how much of the tile's large-scale structure is taken out (0…1)
         float _BlendDepth;
         float4 _BorderWarp;                        // x: big warp (m), y: fine warp (m)
         float4 _MacroVar;                          // x: brightness swing (±), y: dry / lush tint amount
+        float4 _Canopy;                            // x: how much the forest far away turns into crowns (0…1)
         ENDHLSL
 
         Pass
@@ -136,10 +138,31 @@ Shader "SailingGame/IslandTerrain"
                 t = saturate(t + (ab.a - aa.a) * 0.6 * saturate(t * (1.0 - t) * 4.0));
                 albedo = lerp(aa, ab, t);
                 half2 n = lerp(na, nb, t);
+                // 2026-12-09 (the user: the undergrowth "is pretty but the pattern shows from afar"): what repeats every
+                // tile is its large-scale structure — darker and lighter patches a few metres across. Take it out
+                // (the tile minus its own mip-8 copy, ≈ 1/8 tile per texel, plus the layer's mean colour): the small
+                // leaves stay and the land's large-scale tone comes from the macro variation, which does not repeat
+                float flat = _LayerTint[l].a;
+                [branch] if (flat > 0.001)
+                {
+                    float2x2 Ra = ra == 0 ? float2x2(1, 0, 0, 1) : ra == 1 ? float2x2(0, -1, 1, 0) : ra == 2 ? float2x2(-1, 0, 0, -1) : float2x2(0, 1, -1, 0);
+                    float2x2 Rb = rb == 0 ? float2x2(1, 0, 0, 1) : rb == 1 ? float2x2(0, -1, 1, 0) : rb == 2 ? float2x2(-1, 0, 0, -1) : float2x2(0, 1, -1, 0);
+                    half3 la = SAMPLE_TEXTURE2D_ARRAY_LOD(_AlbedoArr, sampler_AlbedoArr, mul(Ra, uv) + ha * 37.0, l, 8).rgb;
+                    half3 lb = SAMPLE_TEXTURE2D_ARRAY_LOD(_AlbedoArr, sampler_AlbedoArr, mul(Rb, uv) + hb * 37.0, l, 8).rgb;
+                    half3 mean = SAMPLE_TEXTURE2D_ARRAY_LOD(_AlbedoArr, sampler_AlbedoArr, float2(0.5, 0.5), l, 11).rgb;
+                    albedo.rgb = max(0.0h, albedo.rgb + (mean - lerp(la, lb, t)) * flat);
+                }
                 [branch] if (far > 0.001)
                 {
                     float2 uf = uv * 0.2317 + 0.37;
                     half3 af = SAMPLE_TEXTURE2D_ARRAY_GRAD(_AlbedoArr, sampler_AlbedoArr, uf, l, gx * 0.2317, gy * 0.2317).rgb;
+                    // a flattened layer takes the far copy flattened too (its patches would come back 4.3× larger)
+                    [branch] if (flat > 0.001)
+                    {
+                        half3 lf = SAMPLE_TEXTURE2D_ARRAY_LOD(_AlbedoArr, sampler_AlbedoArr, uf, l, 8).rgb;
+                        half3 mf = SAMPLE_TEXTURE2D_ARRAY_LOD(_AlbedoArr, sampler_AlbedoArr, float2(0.5, 0.5), l, 11).rgb;
+                        af = max(0.0h, af + (mf - lf) * flat);
+                    }
                     albedo.rgb = lerp(albedo.rgb, af, far * 0.5);
                     n *= 1.0 - 0.6 * far;
                 }
@@ -257,6 +280,29 @@ Shader "SailingGame/IslandTerrain"
                     sd.albedo *= 1.0 + _MacroVar.x * (0.65 * m1 + 0.35 * m2);
                     sd.albedo *= lerp(half3(1, 1, 1), half3(1.07, 1.0, 0.86), saturate(m3) * _MacroVar.y);
                     sd.albedo *= lerp(half3(1, 1, 1), half3(0.92, 1.02, 0.95), saturate(-m3) * _MacroVar.y);
+                }
+                // Forest from afar (v11, PLAN_MapGen next step 3, PLAN_TerrainAAA 7.1; MECHANICS.md M19.9): from 250 m out
+                // to 900 m the forest floor gives way to a canopy seen from above — dark olive crowns (the references,
+                // sRGB ≈ 71/94/55, darker in the gaps), lumpy at ≈ 9 and 3.5 m, lit by their own bumps. The tree models
+                // stand there too (up to 4.5 km); this fills the gaps between them, so a wooded hill reads as one
+                // mass of crowns instead of trees on a lawn.
+                float wSum = 0;
+                [unroll] for (int q = 0; q < TERRAIN_MAX_LAYERS; q++) wSum += w[q];
+                float forestW = saturate((w[2] + w[15]) / max(wSum, 1e-4) * 1.25);
+                float canopy = smoothstep(250.0, 900.0, viewDist) * forestW * (1.0 - side) * _Canopy.x;
+                [branch] if (canopy > 0.001)
+                {
+                    float2 cp = xz + 13.7;
+                    float l1 = ValueNoise(cp / 9.0), l2 = ValueNoise(cp / 3.5 + 5.3);
+                    float lump = 0.6 * l1 + 0.4 * l2;
+                    half3 crown = half3(0.063, 0.112, 0.038) * (half)(0.75 + 0.45 * lump);
+                    sd.albedo = lerp(sd.albedo, crown, canopy);
+                    smooth = lerp(smooth, 0.04, canopy);
+                    // the crowns' bumps: gradient of the same noise
+                    float e = 1.2;
+                    float gxn = ValueNoise((cp + float2(e, 0)) / 9.0) - ValueNoise((cp - float2(e, 0)) / 9.0);
+                    float gzn = ValueNoise((cp + float2(0, e)) / 9.0) - ValueNoise((cp - float2(0, e)) / 9.0);
+                    nWS = normalize(nWS) + half3(-gxn, 0, -gzn) * (half)(2.2 * canopy);
                 }
                 sd.smoothness = smooth;
                 sd.occlusion = 1.0h;

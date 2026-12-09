@@ -38,11 +38,14 @@ namespace SailingGame.EditorTools
             ("Seabed_Pebbles", 5f, 0.15f, 0.8f, 1f),     // 2026-12-09: the shallows' pebbles and cobbles
             ("Seabed_Rock", 12f, 0.1f, 0.8f, 1f),        // 2026-12-09: rock under water, grown over with algae
             // 2026-12-09 (night): kinds of beach (PLAN_TerrainAAA.md 6) — IslandMap.BeachKinds
-            ("Sand_Black", 6f, 0.15f, 0.4f, 1f),          // basalt islands
+            ("Sand_Black", 7f, 0.15f, 0.7f, 1f),          // basalt islands (v11: tile 6 → 7, normal 0.4 → 0.7 — the pebbles)
             ("Sand_Golden", 6f, 0.12f, 0.4f, 1f),         // sandstone islands
             ("Beach_Shingle", 5f, 0.2f, 0.8f, 1f),        // exposed headlands
             ("Sand_Wet", 7f, 0.35f, 0.3f, 1f),            // the band at the waterline
             ("Beachrock", 10f, 0.15f, 0.7f, 1f),          // slabs at the waterline
+            // 2026-12-09 (v11, the user: "more kinds of grass — the dark undergrowth everywhere is too dark"): a light
+            // forest floor (grass, small plants, dry leaves) in patches inside the forest and the grass — IslandMap.GroundPatches
+            ("Ground_Litter", 8f, 0.06f, 0.45f, 1f),
         };
 
         /// <summary>The texture of a terrain layer. The sandstone slopes no longer take the rock texture: its straight
@@ -102,7 +105,11 @@ namespace SailingGame.EditorTools
                 // real black sand is dark grey, not a hole
                 if (name == "Sand_Golden") layer.diffuseRemapMax = new Vector4(0.75f, 0.68f, 0.55f, 1f);
                 if (name == "Sand_Wet") layer.diffuseRemapMax = new Vector4(0.5f, 0.48f, 0.45f, 1f);
-                if (name == "Sand_Black") layer.diffuseRemapMax = new Vector4(3f, 3f, 3f, 1f);
+                // v11 (the user: the black beach read as one flat dark band): the new texture with pebbles averages
+                // sRGB 54/61/68 (was 30/31/35, ×3) — × (1.5, 1.4, 1.28): dark grey, a touch warm, ≈ linear 0.07
+                if (name == "Sand_Black") layer.diffuseRemapMax = new Vector4(1.5f, 1.4f, 1.28f, 1f);
+                // the light forest floor is lime like the grass texture (63/88/20): the same kind of correction, a little lighter
+                if (name == "Ground_Litter") layer.diffuseRemapMax = new Vector4(1.15f, 0.95f, 2f, 1f);
                 // the grass texture is lime (sRGB 48/82/13, hue 89°, saturation 0.83); real grass is a duller
                 // yellow-green (references ≈ 71/94/55, saturation ≈ 0.5): more red and blue → ≈ 58/76/31 (2026-12-09, §8)
                 if (name == "Ground_Grass") layer.diffuseRemapMax = new Vector4(1.2f, 0.93f, 2.4f, 1f);

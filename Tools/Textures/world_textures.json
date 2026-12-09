@@ -31,6 +31,14 @@
       "prompt": "looking straight down onto dense low tropical jungle undergrowth, a continuous tangle of small dark green fern fronds, creeping vines, low shrubs and broad leafy ground plants overlapping each other, many tiny leaves of similar size, deep shadowy gaps between, dark olive and deep green tones, no bare soil, no large single leaves, no flowers, evenly spread over the whole frame",
       "_comment": "2026-12-09: canopy crowns gave way to leaf litter; late night, the user: the leaf litter with its big leaves looked odd under the few palms — now dense low undergrowth, small even features (no tiling grid)"
     },
+    "Ground_Litter": {
+      "seam": "both",
+      "size": 2048,
+      "normal": 1.8,
+      "seed": 211,
+      "prompt": "looking straight down onto a sunny tropical forest floor clearing, a mix of short fresh green grass blades, small round leafy ground plants, clover-like leaves and young seedlings, scattered dry fallen leaves in tan and brown, a few patches of reddish brown earth, light yellow-green and fresh green tones, many small features of similar size evenly spread over the whole frame, no large single leaves, no flowers, no stones",
+      "_comment": "2026-12-09 (v11), the user: 'more kinds of grass — the dark undergrowth everywhere is too dark': lighter patches inside the forest and the grass (IslandMap.GroundPatches)"
+    },
     "Ground_Rock": {
       "seam": "both",
       "size": 2048,
@@ -141,9 +149,9 @@
       "seam": "both",
       "size": 2048,
       "normal": 1.2,
-      "seed": 61,
-      "prompt": "macro photograph of flat black volcanic sand seen from directly above, fine dark charcoal grey basalt grains with tiny glinting crystals, completely flat and level, uniform even grain over the whole frame, no ripples, no waves, no ridges, no lines, no streaks, no footprints",
-      "_comment": "2026-12-09: beaches of basalt islands (PLAN_TerrainAAA 6)"
+      "seed": 67,
+      "prompt": "a dark volcanic beach seen from directly above, medium grey and dark grey basalt sand, many scattered rounded pebbles of black basalt and pale grey stone 1 to 4 centimetres, streaks and patches of lighter ash grey dry sand between darker damp grey sand, high detail, varied texture, overall medium dark grey tone, no footprints",
+      "_comment": "2026-12-09: beaches of basalt islands (PLAN_TerrainAAA 6); night (v11), the user: the black beach read as one flat dark band with no texture — lighter mixed grains, small pebbles, swash marks"
     },
     "Sand_Golden": {
       "seam": "both",
