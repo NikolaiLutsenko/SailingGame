@@ -375,16 +375,22 @@ Shader "Hidden/SailingGame/Clouds"
                 bool fresh = !checker || all(abs(fmod(hp, 2.0) - _CloudFrame.xy) < 0.5);
                 float4 now = March(m);
 
-                // This frame's neighbourhood: the history is kept inside it (a cloud that moved leaves no ghost)
-                float4 lo = now, hi = now;
+                // This frame's neighbourhood: the history is kept inside it (a cloud that moved leaves no ghost). The
+                // opacity and the colour apart — the colour as it is, not premultiplied: clamped channel by channel, an
+                // edge's opacity was pulled up with its colour left as it was — a rim darker than both the cloud and the
+                // sky, against the light (2026-12-09, the user's screenshots)
+                float aLo = now.a, aHi = now.a;
+                float3 cLo = 1e6, cHi = -1e6;
                 [unroll] for (int y = -1; y <= 1; y++)
                 [unroll] for (int x = -1; x <= 1; x++)
                 {
                     float4 c = March(m + int2(x, y));
-                    lo = min(lo, c); hi = max(hi, c);
+                    aLo = min(aLo, c.a); aHi = max(aHi, c.a);
+                    if (c.a > 0.02) { float3 u = c.rgb / c.a; cLo = min(cLo, u); cHi = max(cHi, u); }
                 }
-                float4 pad = (hi - lo) * 0.25 + 0.01;   // a little slack: the grain is not detail
-                lo -= pad; hi += pad;
+                float aPad = (aHi - aLo) * 0.25 + 0.01;   // a little slack: the grain is not detail
+                float3 cPad = max(cHi - cLo, 0.0) * 0.25 + 0.01;
+                aLo -= aPad; aHi += aPad; cLo -= cPad; cHi += cPad;
 
                 float2 uv;
                 float3 dir = PixelDir((hp + 0.5) * _CloudHistorySize.zw);
@@ -403,10 +409,17 @@ Shader "Hidden/SailingGame/Clouds"
                 }
                 if (_CloudCam.w > 0.5 && PrevUV(prevDir, uv))
                 {
-                    float4 past = clamp(SAMPLE_TEXTURE2D_LOD(_CloudHistoryTex, sampler_cloud_linear_clamp, uv, 0), lo, hi);
+                    float4 h = SAMPLE_TEXTURE2D_LOD(_CloudHistoryTex, sampler_cloud_linear_clamp, uv, 0);
+                    float a = clamp(h.a, aLo, aHi);
+                    // its colour: its own where it had any, else this frame's
+                    float3 u = h.a > 0.02 ? h.rgb / h.a : (now.a > 0.02 ? now.rgb / now.a : 0.0);
+                    if (cHi.x >= cLo.x) u = clamp(u, cLo, cHi);   // (no cloud round it: no colour to keep it in)
+                    float4 past = float4(u * a, a);
                     // The new frame's share 0.1 (was 0.35 with the checkerboard, 0.2 without — 2026-12-09, the user: grain
-                    // on the cumulonimbus; of the suspects only more history took it away)
-                    return fresh ? lerp(past, now, 0.1) : past;
+                    // on the cumulonimbus; of the suspects only more history took it away); on edges (the opacity round
+                    // it differs) up to 0.35: there the history lags the most
+                    float share = lerp(0.1, 0.35, saturate((aHi - aLo - 0.1) * 2.0));
+                    return fresh ? lerp(past, now, share) : past;
                 }
                 if (fresh) return now;
                 // Nothing to go on (sky just turned into view): this frame's samples blended smoothly, not the nearest
