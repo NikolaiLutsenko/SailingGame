@@ -27,9 +27,10 @@ MonoBehaviour:
     storms: 3
     stormSize: 0.4
     anvils: 0.5
+    sunKeep: 1
   post:
-    temperature: -1
+    temperature: 0
     tint: 0
-    saturation: -3
-    contrast: -2
+    saturation: 6
+    contrast: 10
     exposure: 0

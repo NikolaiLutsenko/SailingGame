@@ -18,8 +18,8 @@ MonoBehaviour:
   noonShare: 0
   turbidity: 2.2
   post:
-    temperature: 3
+    temperature: -3
     tint: 0
-    saturation: -5
+    saturation: -8
     contrast: 0
     exposure: 0

@@ -27,8 +27,8 @@ MonoBehaviour:
   - {fileID: 11400000, guid: 8f19e71123b68194f97676dcb8f242aa, type: 2}
   - {fileID: 11400000, guid: 647317dd1e2a7f14a9b55b23558bc486, type: 2}
   post:
-    temperature: -10
+    temperature: -3
     tint: 0
-    saturation: -25
-    contrast: -8
-    exposure: -0.2
+    saturation: -8
+    contrast: -2
+    exposure: 0
