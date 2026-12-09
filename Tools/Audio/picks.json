@@ -180,6 +180,15 @@
     "pump_loop_s598185896_01.wav",
     "pump_loop_s598185896_02.wav"
   ],
+  "repair_hammer_loop": [
+    "repair_hammer_loop_s1158452219_02.wav",
+    "repair_hammer_loop_s305308684_03.wav"
+  ],
+  "repair_saw_loop": [
+    "repair_saw_loop_s1777461208_01.wav",
+    "repair_saw_loop_s1777461208_02.wav",
+    "repair_saw_loop_s1777461208_03.wav"
+  ],
   "sail_fill": [
     "sail_fill_s1337528917_04.wav",
     "sail_fill_s751533286_01.wav",

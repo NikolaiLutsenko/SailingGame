@@ -227,6 +227,22 @@
       "prompt": "Ship bilge pump worked by hand, rhythmic wooden piston squeak and water gushing out, constant pace."
     },
     {
+      "id": "repair_hammer_loop",
+      "group": "Ship",
+      "seconds": 12,
+      "count": 4,
+      "loop": true,
+      "prompt": "Ship carpenters repairing a damaged wooden warship below deck, several mallets and hammers knocking on oak planks at an irregular working pace, iron nails driven in, caulking irons tapped into seams, muffled wooden interior, constant, no voices, no music."
+    },
+    {
+      "id": "repair_saw_loop",
+      "group": "Ship",
+      "seconds": 12,
+      "count": 4,
+      "loop": true,
+      "prompt": "Large hand saw cutting through a thick wooden plank on a ship deck, steady back and forth sawing strokes with short pauses, wood creaking, a carpenter at work, constant, no voices, no music."
+    },
+    {
       "id": "sea_loop",
       "group": "Ambience",
       "seconds": 20,

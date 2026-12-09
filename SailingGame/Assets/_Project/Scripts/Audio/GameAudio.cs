@@ -19,7 +19,7 @@ namespace SailingGame.Audio
     /// - masts going over and landing in the sea, fires lit / out / burning, a ship foundering, victory;
     /// - every ship: sails set or taken in, canvas luffing head to wind, yards braced round, crew hit, crew ordered to a
     ///   job, pumps working; the player's helm and ammo choice; an anchor let go; the drum when a battle begins;
-    /// - beds: open sea, wind by its strength, gulls when it is quiet, the player's hull creaking and water along it.
+    /// - beds: open sea, wind by its strength, gulls when it is quiet, water along the player's hull (the hull creaks under repairs).
     /// The ear sits between the camera and what it looks at. A shot is heard a moment after it is seen (sound travels),
     /// scaled down by <see cref="delayScale"/>: the true delay (1.6 s at 550 m) reads as lag in a game.
     /// Sound fades with distance more gently than real life (<see cref="distanceFalloff"/>), so the enemy's battle
@@ -647,7 +647,8 @@ namespace SailingGame.Audio
             float speed = player.Body != null ? player.Body.linearVelocity.magnitude : 0f;
             float run = Mathf.SmoothStep(0f, 1f, speed / Mathf.Max(0.1f, fullWaterSpeed));
             SetLoop(player, "hull_water_loop", at, run);
-            SetLoop(player, "hull_creak_loop", at, 0.35f + 0.5f * run);
+            // (No creaking bed under the player any more: always on, it grated (the user, 2026-12-09). The hull creaks
+            // while the crew is at repairs, with their hammers and saws: Ships())
         }
 
         void Fires()
@@ -710,6 +711,12 @@ namespace SailingGame.Audio
                         st.nextOrders = now + 6f;
                     }
                     st.duty = st.orders.Duty;
+
+                    // All hands to repairs: carpenters hammering and sawing below, the timbers creaking as they work
+                    bool repairing = !beaten && near && st.orders.Duty == CrewDuty.Leaks;
+                    SetLoop(st.orders, "repair_hammer_loop", at, repairing ? 0.9f : 0f);
+                    SetLoop(st.orders, "repair_saw_loop", at, repairing ? 0.6f : 0f);
+                    SetLoop(st.orders, "hull_creak_loop", at, repairing ? 0.5f : 0f);
                 }
 
                 var helm = st.helm;

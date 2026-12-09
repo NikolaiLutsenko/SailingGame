@@ -123,6 +123,8 @@ namespace SailingGame.EditorTools
                 case "hull_creak_loop":
                 case "hull_water_loop":
                 case "pump_loop":
+                case "repair_hammer_loop":
+                case "repair_saw_loop":
                     Set(0.7f, 10f, 150f, 4); e.bus = SoundBus.Ambience; e.spatialBlend = 1f; e.pitch = new Vector2(0.97f, 1.03f); break;
                 case "sea_loop":
                 case "wind_light_loop":

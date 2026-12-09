@@ -428,6 +428,31 @@ MonoBehaviour:
     maxDistance: 150
     maxVoices: 4
     minInterval: 0.02
+  - id: repair_hammer_loop
+    bus: 1
+    clips:
+    - {fileID: 8300000, guid: ba76ffbb672f60d4d8a26bc212241d20, type: 3}
+    - {fileID: 8300000, guid: cd9a2ba0c9b9ddb429adf44e2359ab82, type: 3}
+    volume: 0.7
+    pitch: {x: 0.97, y: 1.03}
+    spatialBlend: 1
+    minDistance: 10
+    maxDistance: 150
+    maxVoices: 4
+    minInterval: 0.02
+  - id: repair_saw_loop
+    bus: 1
+    clips:
+    - {fileID: 8300000, guid: 707883858b2f6c44b874e0fbce9ca2e5, type: 3}
+    - {fileID: 8300000, guid: a2c37e0c680df1e4d8ab914235081891, type: 3}
+    - {fileID: 8300000, guid: 0f1ea627de2abd442a79d481fa5544b5, type: 3}
+    volume: 0.7
+    pitch: {x: 0.97, y: 1.03}
+    spatialBlend: 1
+    minDistance: 10
+    maxDistance: 150
+    maxVoices: 4
+    minInterval: 0.02
   - id: sail_fill
     bus: 0
     clips:
