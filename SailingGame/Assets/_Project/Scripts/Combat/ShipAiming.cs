@@ -92,6 +92,10 @@ namespace SailingGame.Combat
         readonly List<Vector3> path = new List<Vector3>(256);
         readonly List<Vector3> line = new List<Vector3>(256);
         readonly List<int> sideGuns = new List<int>(32);
+        // Each gun's place along the ship, read once a frame for the sort (the comparer read two guns' positions per
+        // comparison: hundreds of transform reads a frame)
+        float[] alongShip = new float[0];
+        System.Comparison<int> byAlong;
         readonly List<HitMark> hits = new List<HitMark>(64);
         Vector3 aimPoint, aimLocal;
         Vector3 labelLeft, labelRight, labelNear;   // far corners of the zone (range / time above them), its near edge (reload below)
@@ -203,7 +207,8 @@ namespace SailingGame.Combat
             verts.Clear(); colors.Clear(); tris.Clear();
             if (shipCamera == null && cam != null) shipCamera = cam.GetComponent<SailingGame.CameraControl.ShipCamera>();
             if (selector == null) selector = GetComponent<TargetSelector>();
-            Aim(ocean);
+            using (PerfTimer.Measure("Aiming.Aim")) Aim(ocean);
+            using var fans = PerfTimer.Measure("Aiming.Draw");   // the range fans, arcs, hit marks and their meshes
             // The side facing the enemy: over the waves (crests must not cut it up)
             AddRangeFans(ocean != null ? ocean.SeaLevel : 0f, true);
             Draw(zoneMesh, zoneMaterial);
@@ -234,6 +239,7 @@ namespace SailingGame.Combat
             {
                 Ray ray = cam.ScreenPointToRay(mouse.position.ReadValue());
                 aimTarget = null;
+                using var pick = PerfTimer.Measure("Aiming.Pick");   // what is under the cursor
                 if (ShipHitZones.All.Count > 1)
                 {
                     ShipHitZones.SyncAll();
@@ -304,7 +310,10 @@ namespace SailingGame.Combat
                 if (cannons.cannons[i].side == side && cannons.cannons[i].pivot != null && cannons.CanFire(i)) sideGuns.Add(i);
             if (sideGuns.Count == 0) return;   // every gun on that side is wrecked
             Vector3 fwd = transform.forward;
-            sideGuns.Sort((a, b) => Vector3.Dot(cannons.cannons[b].pivot.position, fwd).CompareTo(Vector3.Dot(cannons.cannons[a].pivot.position, fwd)));
+            if (alongShip.Length != cannons.cannons.Length) alongShip = new float[cannons.cannons.Length];
+            foreach (int i in sideGuns) alongShip[i] = Vector3.Dot(cannons.cannons[i].pivot.position, fwd);
+            byAlong ??= (a, b) => alongShip[b].CompareTo(alongShip[a]);
+            sideGuns.Sort(byAlong);
             Cannon reference = aimReference = cannons.cannons[sideGuns[sideGuns.Count / 2]];
 
             // The guns turn toward the point (a few degrees) and rise for its distance
@@ -325,6 +334,7 @@ namespace SailingGame.Combat
                          Mathf.Abs(Mathf.DeltaAngle(yaw, solvedShipYaw)) > 0.2f;
             if (changed || (moved && now - solvedTime > 1f / Mathf.Max(solveRateMoving, 1f)) || now - solvedTime > 1f / Mathf.Max(solveRateIdle, 0.5f))
             {
+                using var solveTimer = PerfTimer.Measure("Aiming.Solve");
                 if (changed) System.Array.Fill(elevationHint, float.NaN);
                 solvedSide = side; solvedOnShip = onShip; solvedGuns = sideGuns.Count;
                 solvedAim = aimPoint; solvedShipPos = transform.position; solvedShipYaw = yaw; solvedTime = now;

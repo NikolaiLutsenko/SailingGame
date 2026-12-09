@@ -105,9 +105,16 @@ namespace SailingGame.Combat
             if (hullMesh != null) Destroy(hullMesh);
         }
 
+        static int syncedFrame = -1;
+
         /// <summary>Moves every ship's zones to where the ship is now (call before testing balls against them).</summary>
         public static void SyncAll()
         {
+            // Outside the physics step the ships do not move again within a frame: the aim (ShipAiming) and the balls
+            // (CannonballSystem) both asking in one frame sync once (Physics.SyncTransforms flushes every moved transform)
+            bool step = Time.inFixedTimeStep;
+            if (!step && syncedFrame == Time.frameCount) return;
+            syncedFrame = step ? -1 : Time.frameCount;
             foreach (var z in All) z.Sync();
             Physics.SyncTransforms();
         }

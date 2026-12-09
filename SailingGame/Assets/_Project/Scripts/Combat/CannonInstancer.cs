@@ -26,8 +26,14 @@ namespace SailingGame.Combat
             public uint renderingLayers;
             public bool closeOnly;                  // a closed-deck gun's carriage: drawn only while the ship is at LOD0
             public readonly List<Transform> parts = new List<Transform>();
+            public int[] index;                     // parts[i] in the instancer's list of distinct guns
             public Matrix4x4[] matrices;
         }
+
+        // A gun is in 5-7 batches (one per submesh); its matrix is read once a frame here and copied to each
+        // (it was read per batch: ~1100 reads a ship a frame instead of ~114; GunDraw ~0.16 ms, perf.log 2026-12-09)
+        readonly List<Transform> guns = new List<Transform>();
+        Matrix4x4[] gunMatrices;
 
         readonly List<Batch> batches = new List<Batch>();
         readonly List<MeshRenderer> hidden = new List<MeshRenderer>();
@@ -96,7 +102,18 @@ namespace SailingGame.Combat
                 r.forceRenderingOff = true;
                 hidden.Add(r);
             }
-            foreach (var b in batches) b.matrices = new Matrix4x4[b.parts.Count];
+            var gunIndex = new Dictionary<Transform, int>();
+            foreach (var b in batches)
+            {
+                b.matrices = new Matrix4x4[b.parts.Count];
+                b.index = new int[b.parts.Count];
+                for (int i = 0; i < b.parts.Count; i++)
+                {
+                    if (!gunIndex.TryGetValue(b.parts[i], out int k)) { gunIndex[b.parts[i]] = k = guns.Count; guns.Add(b.parts[i]); }
+                    b.index[i] = k;
+                }
+            }
+            gunMatrices = new Matrix4x4[guns.Count];
             if (batches.Count == 0) enabled = false;
             Debug.Log($"[Guns] {name}: {hidden.Count} gun renderers drawn instanced in {batches.Count} batches" +
                       (lodGroup != null ? $", hidden below {cullBelow:F3} of the screen" : ""));
@@ -138,18 +155,21 @@ namespace SailingGame.Combat
             bool far = lodGroup != null && h < detailBelow;
             Bounds bounds = default;
             bool any = false;
-            foreach (var b in batches)
+            for (int k = 0; k < guns.Count; k++)
             {
-                for (int i = 0; i < b.parts.Count; i++)
-                {
-                    var t = b.parts[i];
-                    b.matrices[i] = t.localToWorldMatrix;
-                    Vector3 p = b.matrices[i].GetColumn(3);
-                    if (!any) { bounds = new Bounds(p, Vector3.zero); any = true; }
-                    else bounds.Encapsulate(p);
-                }
+                var t = guns[k];
+                if (t == null) continue;
+                var m = gunMatrices[k] = t.localToWorldMatrix;
+                var p = new Vector3(m.m03, m.m13, m.m23);
+                if (!any) { bounds = new Bounds(p, Vector3.zero); any = true; }
+                else bounds.Encapsulate(p);
             }
             if (!any) return;
+            foreach (var b in batches)
+            {
+                if (far && b.closeOnly) continue;
+                for (int i = 0; i < b.index.Length; i++) b.matrices[i] = gunMatrices[b.index[i]];
+            }
             bounds.Expand(6f);   // the guns' own size, askew ones too
             if (shipSpace == null) { shipSpace = new MaterialPropertyBlock(); shipSpace.SetFloat(FromWorldId, 1f); }
             shipSpace.SetMatrix(WorldToShipId, transform.worldToLocalMatrix);
