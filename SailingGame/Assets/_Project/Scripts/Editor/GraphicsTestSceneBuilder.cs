@@ -329,6 +329,20 @@ namespace SailingGame.EditorTools
             oceanRenderer.sharedMaterial = oceanMat;
             oceanRenderer.shadowCastingMode = ShadowCastingMode.Off;
 
+            // --- Islands: a new map each battle, placed around the ships (World/IslandMap, MECHANICS.md M19) ---
+            const string TerrainMaterialPath = "Assets/_Project/Materials/IslandTerrain.mat";
+            AssetDatabase.DeleteAsset(TerrainMaterialPath);
+            var islandsGo = new GameObject("Islands");
+            var islandMap = islandsGo.AddComponent<SailingGame.World.IslandMap>();
+            var terrainShader = Shader.Find("Universal Render Pipeline/Terrain/Lit");
+            if (terrainShader != null)
+            {
+                var terrainMat = new Material(terrainShader);
+                AssetDatabase.CreateAsset(terrainMat, TerrainMaterialPath);
+                islandMap.terrainMaterial = terrainMat;
+            }
+            else Debug.LogWarning("Shader 'Universal Render Pipeline/Terrain/Lit' not found: the islands use Unity's default terrain material");
+
             // --- Ship ---
             Vector3 bowDir = Vector3.forward;
             SailPolar propulsionPolar = null;
@@ -462,10 +476,6 @@ namespace SailingGame.EditorTools
             hitFx.holeMaterial = holeMat;
             combatGo.SetActive(true);
 
-            // --- TEMPORARY landmark buoys, to see that the ship moves
-            var buoysGo = new GameObject("TestBuoys");
-            buoysGo.AddComponent<TestBuoys>().target = GameObject.Find(Profile.name)?.transform;
-
             // --- Camera: low cinematic angle (horizon visible), facing roughly toward the sun, orbitable in Play ---
             var camGo = new GameObject("Main Camera");
             camGo.tag = "MainCamera";
@@ -487,7 +497,7 @@ namespace SailingGame.EditorTools
             shipCamera.target = GameObject.Find(Profile.name)?.transform;
             shipCamera.SnapToConfigured();
             if (ship != null && battle != null)
-                BuildShipChoice(ship, battle, bowDir, shipCamera, streaks, buoysGo.GetComponent<TestBuoys>());
+                BuildShipChoice(ship, battle, bowDir, shipCamera, streaks);
 
             EditorSceneManager.SaveScene(scene, ScenePath);
             // the only scene of the game: File → Build uses it too
@@ -664,7 +674,7 @@ namespace SailingGame.EditorTools
         /// window that picks the player's ship and the enemy's at the start.
         /// </summary>
         static void BuildShipChoice(GameObject firstShip, SailingGame.AI.BattleManager battle, Vector3 bowDir,
-                                    ShipCamera cam, WindStreaks streaks, TestBuoys buoys)
+                                    ShipCamera cam, WindStreaks streaks)
         {
             var first = Profile;
             var entries = new List<SailingGame.UI.ShipSelectWindow.Entry>
@@ -704,7 +714,6 @@ namespace SailingGame.EditorTools
             window.battle = battle;
             window.shipCamera = cam;
             window.streaks = streaks;
-            window.buoys = buoys;
             window.enemyIndex = entries.Count > 1 ? 1 : 0;
         }
 

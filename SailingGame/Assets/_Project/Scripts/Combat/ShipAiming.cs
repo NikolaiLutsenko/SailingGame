@@ -346,7 +346,8 @@ namespace SailingGame.Combat
             zoneFlat = !onShip;
             zoneY = sea + heightAboveWater;
             DrawMarks(baseColor, fade);
-            if (fireWithLeftMouse && mouse.leftButton.wasPressedThisFrame && !SailingGame.UI.StatsWindow.IsOpen && !SailingGame.UI.GameMenu.Blocks(mouse.position.ReadValue()) && !SailingGame.UI.CrewOrdersHud.Blocks(mouse.position.ReadValue()) &&
+            if (fireWithLeftMouse && mouse.leftButton.wasPressedThisFrame && !SailingGame.UI.StatsWindow.IsOpen &&
+                !SailingGame.UI.ShipSelectWindow.IsOpen && !SailingGame.AI.BattleManager.PlayerFireHeld && !SailingGame.UI.GameMenu.Blocks(mouse.position.ReadValue()) && !SailingGame.UI.CrewOrdersHud.Blocks(mouse.position.ReadValue()) &&
                 !SailingGame.UI.BattleLogPanel.Blocks(mouse.position.ReadValue()) && !SailingGame.UI.WeatherOverlay.Blocks(mouse.position.ReadValue()) &&
                 !SailingGame.UI.BattleSummaryWindow.Blocks(mouse.position.ReadValue()))
             {

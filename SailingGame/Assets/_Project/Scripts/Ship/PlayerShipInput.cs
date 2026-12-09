@@ -51,6 +51,7 @@ namespace SailingGame.Ship
         {
             var keyboard = Keyboard.current;
             if (keyboard == null || SailingGame.UI.WeatherOverlay.Typing) return;   // digits typed into the seed are not ammo keys
+            if (SailingGame.UI.ShipSelectWindow.IsOpen) return;   // the new battle window: its seed field takes digits, Enter starts the battle
             UpdateHelm(keyboard);
             helm.HelmOrder = Mathf.Abs(steerInput) <= helmDeadZone ? 0f : steerInput;
             UpdateSails(keyboard);
@@ -61,8 +62,9 @@ namespace SailingGame.Ship
                 if (keyboard.commaKey.wasPressedThisFrame) wind.baseDirection = Mathf.Repeat(wind.baseDirection - windStep, 360f);
                 if (keyboard.periodKey.wasPressedThisFrame) wind.baseDirection = Mathf.Repeat(wind.baseDirection + windStep, 360f);
             }
-            if (keyboard.qKey.wasPressedThisFrame) helm.Fire(Broadside.Port, true);
-            if (keyboard.eKey.wasPressedThisFrame) helm.Fire(Broadside.Starboard, true);
+            bool held = SailingGame.AI.BattleManager.PlayerFireHeld;   // the first seconds of a battle (MECHANICS.md M11.5)
+            if (keyboard.qKey.wasPressedThisFrame && !held) helm.Fire(Broadside.Port, true);
+            if (keyboard.eKey.wasPressedThisFrame && !held) helm.Fire(Broadside.Starboard, true);
             bool pick = false;
             if (keyboard.digit1Key.wasPressedThisFrame) { helm.SelectAmmo(AmmoKind.Round); pick = true; }
             if (keyboard.digit2Key.wasPressedThisFrame) { helm.SelectAmmo(AmmoKind.Chain); pick = true; }

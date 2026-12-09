@@ -32,6 +32,12 @@ namespace SailingGame.AI
         [System.NonSerialized] public SailingGame.Weather.TimeOfDay battleTime;
         [System.NonSerialized] public SailingGame.Weather.WeatherState battleState;
 
+        [Tooltip("The player's guns are held this long after a battle starts, s: the click that started it (or a stray one) fires nothing. MECHANICS.md M11.5")]
+        public float startFireHold = 4f;
+        static float fireHeldUntil;
+        /// <summary>The player may not fire yet: a battle has just begun (<see cref="startFireHold"/>).</summary>
+        public static bool PlayerFireHeld => Time.time < fireHeldUntil;
+
         [Header("Placement")]
         [Tooltip("Distance to the enemy at the start, m")]
         public float enemyDistance = 550f;
@@ -102,6 +108,7 @@ namespace SailingGame.AI
             Mode = mode;
             Began?.Invoke(mode);
             startedAt = Time.time;
+            fireHeldUntil = Time.time + startFireHold;
             announced = false;
             escaped = 0;
             farSince = -1f;
@@ -120,19 +127,41 @@ namespace SailingGame.AI
             var helm = player.GetComponent<ShipHelmControl>();
             Vector3 bow = helm != null ? helm.Bow : player.transform.forward;
             Vector3 right = Vector3.Cross(Vector3.up, bow);
+            // Where everyone starts (relative to the player, who stays where he is)
+            Vector3 duelEnemy = p + Rotate(bow, 45f) * enemyDistance;
+            Vector3 firstEnemy = p + Rotate(bow, 40f) * enemyDistance;
+            Vector3 secondEnemy1v2 = p + Rotate(bow, 15f) * (enemyDistance + 120f);
+            Vector3 secondEnemy2v2 = p + Rotate(bow, 10f) * (enemyDistance + 120f);
+            Vector3 allyAt = p - right * allyDistance - bow * 40f;
+
+            // The battle's islands: a new map placed so that all these points are in open deep water (PLAN_MapGen.md)
+            var islands = SailingGame.World.IslandMap.Instance;
+            if (islands != null)
+            {
+                var spots = new System.Collections.Generic.List<Vector3>();
+                switch (mode)
+                {
+                    case BattleMode.TargetPractice: if (dummy != null) spots.Add(dummy.transform.position); break;
+                    case BattleMode.Duel: spots.Add(duelEnemy); break;
+                    case BattleMode.OneVsTwo: spots.Add(firstEnemy); spots.Add(secondEnemy1v2); break;
+                    case BattleMode.TwoVsTwo: spots.Add(allyAt); spots.Add(firstEnemy); spots.Add(secondEnemy2v2); break;
+                }
+                islands.PrepareBattle(p, spots);
+            }
+
             switch (mode)
             {
                 case BattleMode.Duel:
-                    Place(enemies[0], p + Rotate(bow, 45f) * enemyDistance, 225f + 30f, bow, 1);
+                    Place(enemies[0], duelEnemy, 225f + 30f, bow, 1);
                     break;
                 case BattleMode.OneVsTwo:
-                    Place(enemies[0], p + Rotate(bow, 40f) * enemyDistance, 225f + 30f, bow, 1);
-                    Place(enemies[1], p + Rotate(bow, 15f) * (enemyDistance + 120f), 225f + 20f, bow, 1);
+                    Place(enemies[0], firstEnemy, 225f + 30f, bow, 1);
+                    Place(enemies[1], secondEnemy1v2, 225f + 20f, bow, 1);
                     break;
                 case BattleMode.TwoVsTwo:
-                    Place(ally, p - right * allyDistance - bow * 40f, 0f, bow, ShipTeam.PlayerTeam);
-                    Place(enemies[0], p + Rotate(bow, 40f) * enemyDistance, 225f + 30f, bow, 1);
-                    Place(enemies[1], p + Rotate(bow, 10f) * (enemyDistance + 120f), 225f + 20f, bow, 1);
+                    Place(ally, allyAt, 0f, bow, ShipTeam.PlayerTeam);
+                    Place(enemies[0], firstEnemy, 225f + 30f, bow, 1);
+                    Place(enemies[1], secondEnemy2v2, 225f + 20f, bow, 1);
                     break;
             }
             SailSet.DrawForBattle();   // the canvas of each side (MECHANICS.md -> M2.4)
@@ -153,6 +182,7 @@ namespace SailingGame.AI
                 float rel = Vector3.SignedAngle(bow, Rotate(Vector3.forward, from), Vector3.up);
                 what += $", wind {wind.baseSpeed:F1} m/s from {from:F0}° ({rel:+0;-0}° off the player's bow)";
             }
+            if (islands != null && islands.Map != null) what += $", map seed {islands.lastSeed} ({islands.Map.theme})";
             battleAIs.Clear();
             if (mode != BattleMode.TargetPractice)
             {
@@ -193,7 +223,7 @@ namespace SailingGame.AI
 
         static Vector3 Rotate(Vector3 dir, float degrees) => Quaternion.AngleAxis(degrees, Vector3.up) * dir;
 
-        void OnEnable() { ShipDamage.HitDone += OnAnyHit; ShipCollisions.Collided += OnCollided; }
+        void OnEnable() { fireHeldUntil = 0f; ShipDamage.HitDone += OnAnyHit; ShipCollisions.Collided += OnCollided; }
         void OnDisable() { ShipDamage.HitDone -= OnAnyHit; ShipCollisions.Collided -= OnCollided; }
         void OnCollided(ShipCollisions.Impact i) => lastHit = Time.time;
         void OnAnyHit(ShipDamage s, CannonballSystem.ShipHit h, int crew, float hp, int guns, int masts) => lastHit = Time.time;
