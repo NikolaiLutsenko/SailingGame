@@ -31,6 +31,20 @@ namespace SailingGame.Weather
             towers = 0.3f, smallTowers = 0.22f, billows = 0.16f, extinction = 0.02f, hazeDistance = 50000f,
         };
 
+        /// <summary>
+        /// How grey the light and the sky are under clouds of this coverage, 0..1: from 0.25 to 0.85, fast at first
+        /// (Heavy 0.6 ≈ 0.83, Overcast 0.88 = 1). WeatherSky greys the sun and the sky by it, the resolver drops the
+        /// time of day's warm grade under an overcast (MECHANICS.md M17.3).
+        /// </summary>
+        public static float Greyness(float coverage, float from = 0.25f, float to = 0.85f)
+        {
+            float g = 1f - Mathf.InverseLerp(from, to, coverage);
+            return 1f - g * g;
+        }
+
+        /// <summary>How far the grey has gone from the warm yellow of light under broken clouds to an overcast's cool grey.</summary>
+        public static float Overcastness(float greyness) => Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.85f, 1f, greyness));
+
         /// <summary>A level without its clouds filled in (all zero) is read as the default look.</summary>
         public bool IsSet => thickness > 0f;
 

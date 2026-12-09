@@ -28,6 +28,8 @@ Shader "Hidden/SailingGame/SkyBake"
             float _SkyMieCap;       // the Mie glow, scene units, softly capped near this
             float _SkyScale;        // what is drawn: 1 for the light map; the cubemap (skybox, reflections) dimmer
             int _SkyFace;
+            float _SkyGrey;         // under thick clouds the sky's colours turn grey (WeatherSky, 0 clear … 1 overcast)
+            float3 _SkyGreyTint;    // ... toward this: warm yellow under broken clouds, a cool grey under an overcast
 
             static const float R = 6360e3, RA = 6420e3, HR = 8000.0, HM = 1200.0, CAM = 10.0;
             static const float3 BR = float3(5.802e-6, 13.558e-6, 33.1e-6);
@@ -155,7 +157,11 @@ Shader "Hidden/SailingGame/SkyBake"
                     float az = i.uv.x * 2.0 * PI, el = (0.5 - i.uv.y) * PI;
                     d = float3(cos(el) * sin(az), sin(el), cos(el) * cos(az));
                 }
-                return float4(Sky(d, sun) * _SkyScale, d.y * 0.5 + 0.5);
+                float3 c = Sky(d, sun);
+                // Under thick clouds: a grey glow, no red or yellow (2026-12-09, the user); the brightness kept
+                float3 tint = _SkyGreyTint / max(dot(_SkyGreyTint, float3(0.2126, 0.7152, 0.0722)), 1e-3);   // same brightness
+                c = lerp(c, dot(c, float3(0.2126, 0.7152, 0.0722)) * tint, _SkyGrey);
+                return float4(c * _SkyScale, d.y * 0.5 + 0.5);
             }
             ENDHLSL
         }

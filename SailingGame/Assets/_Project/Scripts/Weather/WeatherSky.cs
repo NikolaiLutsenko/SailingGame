@@ -41,6 +41,16 @@ namespace SailingGame.Weather
         [Range(0.3f, 1.2f)] public float fogLookToSun = 1f;
         [Tooltip("Sun light intensity at 48° in the day's air (the old HDRI sun); lower and redder through more air")]
         public float sunIntensity = 2.6f;
+        [Header("Under clouds")]
+        [Tooltip("The sun's light turns grey and dims from this cloud coverage to the next (fast at first: 1 − (1 − t)²)")]
+        [Range(0f, 1f)] public float cloudGreyFrom = 0.25f, cloudGreyTo = 0.85f;
+        [Tooltip("How far toward grey the sun's colour goes under thick clouds")]
+        [Range(0f, 1f)] public float cloudGrey = 1f;
+        [Tooltip("× the sun's intensity under thick clouds")]
+        [Range(0f, 1f)] public float cloudDim = 0.55f;
+        // What the low sun's colour goes toward under clouds: under broken clouds a warm yellow (greying the red alone
+        // left pink — 2026-12-09, the user: heavy yellower), under an overcast a grey a touch cool, no pink
+        static readonly Color BrokenTint = new Color(1f, 0.88f, 0.66f), OvercastTint = new Color(0.94f, 0.96f, 1f);
         [Tooltip("The sun's disc in the sky: its radiance (× the colour that gets through the air). Enough to be white after " +
                  "the tone mapping; more only spreads the bloom into a blur around it")]
         public float discBrightness = 10f;
@@ -66,7 +76,8 @@ namespace SailingGame.Weather
         CommandBuffer cmd;
         readonly MaterialPropertyBlock[] faces = new MaterialPropertyBlock[7];
 
-        static readonly int LookId = Shader.PropertyToID("_WeatherSkyLook");
+        static readonly int LookId = Shader.PropertyToID("_WeatherSkyLook"), GreyId = Shader.PropertyToID("_SkyGrey"),
+            GreyTintId = Shader.PropertyToID("_SkyGreyTint");
         static readonly int ScaleId = Shader.PropertyToID("_SkyScale"), FogId = Shader.PropertyToID("_WeatherFog");
         static readonly int MultipleId = Shader.PropertyToID("_SkyMultiple"), MieOnId = Shader.PropertyToID("_SkyMieOn"),
                             MieCapId = Shader.PropertyToID("_SkyMieCap");
@@ -131,12 +142,18 @@ namespace SailingGame.Weather
             // The sun light: the colour that gets through the air, dimmer the more air it crosses
             Vector3 t = Transmittance(snap.sunElevation, mie);
             float rel = Lum(t) / ReferenceLum;
+            // Under thick clouds the sun's light, the sky and its glow are grey (the light also dimmer): what comes
+            // through is scattered by the cloud, not the low sun's yellow and pink (2026-12-09, the user; thin clouds
+            // keep it). Heavy (0.6) ~83% grey, overcast (0.88) all grey. The simple form for E2; under each cloud — E3
+            float cloudy = CloudLook.Greyness(snap.clouds.coverage, cloudGreyFrom, cloudGreyTo);
+            Color tint = Color.Lerp(BrokenTint, OvercastTint, CloudLook.Overcastness(cloudy));
             if (sun != null)
             {
                 sun.transform.rotation = Quaternion.LookRotation(-toSun);
                 float m = Mathf.Max(t.x, Mathf.Max(t.y, t.z), 1e-4f);
-                sun.color = new Color(t.x / m, t.y / m, t.z / m);
-                sun.intensity = sunIntensity * rel;
+                var clear = new Color(t.x / m, t.y / m, t.z / m);
+                sun.color = Color.Lerp(clear, tint, cloudy * cloudGrey);
+                sun.intensity = sunIntensity * rel * Mathf.Lerp(1f, cloudDim, cloudy);
             }
 
             // The exposure (a dim sun lifts the scene) and how bright the sky looks under it
@@ -147,6 +164,8 @@ namespace SailingGame.Weather
 
             // First the light scattered once by the air itself (no haze glow): its mean lights the air again
             bakeMat.SetVector(SunDirId, toSun);
+            bakeMat.SetFloat(GreyId, cloudy * cloudGrey);   // the sky, its glow, the ambient and fog read from it: grey too
+            bakeMat.SetVector(GreyTintId, tint);
             bakeMat.SetFloat(MieId, mie);
             bakeMat.SetFloat(ExposureId, skyExposure);
             bakeMat.SetFloat(MieCapId, Mathf.Max(mieGlowCap, 0.01f));
@@ -185,7 +204,8 @@ namespace SailingGame.Weather
             Shader.SetGlobalTexture(CubeId, cube);
             Shader.SetGlobalVector(FogId, new Vector4(1f, fogLook, fogLookToSun, 0f));   // the sea's fog (Ocean shader)
             Shader.SetGlobalVector(WSunDirId, toSun);
-            Shader.SetGlobalVector(DiscId, new Vector4(t.x * discBrightness, t.y * discBrightness, t.z * discBrightness,
+            Vector3 disc = Vector3.Lerp(t, new Vector3(tint.r, tint.g, tint.b) * Lum(t), cloudy * cloudGrey);
+            Shader.SetGlobalVector(DiscId, new Vector4(disc.x * discBrightness, disc.y * discBrightness, disc.z * discBrightness,
                                                        Mathf.Sin(discRadius * Mathf.Deg2Rad)));
             // The sea's reflections: the sky without the disc (the sun's glint is the water shader's own)
             RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;

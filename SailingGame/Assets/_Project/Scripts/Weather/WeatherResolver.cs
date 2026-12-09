@@ -106,7 +106,15 @@ namespace SailingGame.Weather
         {
             var g = new PostGrade();
             if (sel.biome != null) g += sel.biome.post;
-            if (sel.time != null) g += sel.time.post;
+            if (sel.time != null)
+            {
+                // Under an overcast the hour's warm grade goes (a sunset's warmth on a grey sky read pink, 2026-12-09)
+                float keep = sel.cloudiness != null && sel.cloudiness.clouds.IsSet
+                    ? 1f - CloudLook.Overcastness(CloudLook.Greyness(sel.cloudiness.clouds.coverage)) : 1f;
+                var tp = sel.time.post;
+                tp.temperature *= keep; tp.tint *= keep; tp.saturation *= keep;
+                g += tp;
+            }
             if (sel.state != null) g += sel.state.post;
             if (sel.cloudiness != null) g += sel.cloudiness.post;
             snap.grade = g;
