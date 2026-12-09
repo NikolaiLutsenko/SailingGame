@@ -471,6 +471,13 @@ namespace SailingGame.MapGen
             if (s.erosion)
                 HydraulicErosion.Run(h, res, s.cellSize, s.erosionDroplets, MapHash.Hash(useed, MapStream.Erosion), s.erosionParams);
 
+            // river valleys from the summits to the sea (v9, MECHANICS.md M19.8); NO_STREAM=1 leaves it out
+            if (Environment.GetEnvironmentVariable("NO_STREAM") != "1") StreamErosion.Run(h, res, s.cellSize);
+
+            // sharp rock by geology: karst towers, basalt knife ridges, sandstone terraces, headland cliffs, stacks (v8)
+            // NO_RELIEF=1 (environment) leaves it out: before/after slope measurements of a seed
+            if (Environment.GetEnvironmentVariable("NO_RELIEF") != "1") RockRelief.Apply(map, h, owner, MapHash.Hash(useed, MapStream.Relief));
+
             map.biome = MapBiomes.Classify(map, owner, anyCoast ? dist : null, reef, seaRock, seaSand, MapHash.Hash(useed, MapStream.Biome));
             ScaleUp(map, s.worldScale, s.peakKnee, s.peakSoften);
             map.FindStarts(s.startSeparation, s.startOpenRadius, s.startMinDepth, MapHash.Hash(useed, MapStream.Layout, 99));

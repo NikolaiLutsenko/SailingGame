@@ -57,12 +57,14 @@ namespace SailingGame.MapGen
                     if (slope > 1.1f) b = Biome.Cliff;
                     else if ((hk < sandLine * (1f - slope * 2.5f)) || (toCoast < 20f && slope < 0.3f && hk < sandLine + 1f))
                         b = Biome.Sand;
-                    else if (hk > rockLine || slope > 0.75f) b = Biome.Rock;
+                    // 2026-12-09 (late night, §8): bare rock from 46° (was 37°): the valley sides the stream erosion leaves at
+                    // ≈ 40° are forest on the references; the rock shows on crests, cliffs and the walls of the masses
+                    else if (hk > rockLine || slope > 1.05f) b = Biome.Rock;
                     else
                     {
                         float v = 0.5f + 0.5f * Noise2D.Fbm(sVeg, x / 260f, z / 260f, 3) + 0.12f * Noise2D.Fbm(sVeg2, x / 55f, z / 55f, 2);
                         // forest thins out toward the rock line and on steep ground
-                        float chance = forest - Math.Max(0f, hk - (rockLine - 50f)) / 60f - Math.Max(0f, slope - 0.45f);
+                        float chance = forest - Math.Max(0f, hk - (rockLine - 50f)) / 60f - Math.Max(0f, slope - 0.75f);
                         b = v < chance ? Biome.Forest : Biome.Grass;
                     }
                     biome[k] = (byte)b;

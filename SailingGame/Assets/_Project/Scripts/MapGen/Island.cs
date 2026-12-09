@@ -599,16 +599,18 @@ namespace SailingGame.MapGen
             }
 
             // what grows on it (per island, so one map can mix sandy cays, green hills and rocky peaks)
+            // 2026-12-09 (§8): high islands forested to the shore and bare only at the top crags, as on the references
+            // (were forest 0.45–0.9, rock line 0.55–0.95 of the peak: grey hills over lime lawns)
             switch (type)
             {
                 case IslandArchetype.Mountain:
-                    isl.sandLine = r.Range(1.8f, 2.6f); isl.forest = r.Range(0.5f, 0.8f); isl.rockLine = isl.peak * r.Range(0.55f, 0.75f); break;
+                    isl.sandLine = r.Range(1.8f, 2.6f); isl.forest = r.Range(0.75f, 0.95f); isl.rockLine = isl.peak * r.Range(0.8f, 0.95f); break;
                 case IslandArchetype.Ridge:
-                    isl.sandLine = r.Range(1.8f, 2.6f); isl.forest = r.Range(0.45f, 0.75f); isl.rockLine = isl.peak * r.Range(0.6f, 0.8f); break;
+                    isl.sandLine = r.Range(1.8f, 2.6f); isl.forest = r.Range(0.7f, 0.92f); isl.rockLine = isl.peak * r.Range(0.85f, 0.97f); break;
                 case IslandArchetype.Crescent:
-                    isl.sandLine = r.Range(2f, 3f); isl.forest = r.Range(0.5f, 0.85f); isl.rockLine = isl.peak * r.Range(0.75f, 0.95f); break;
+                    isl.sandLine = r.Range(2f, 3f); isl.forest = r.Range(0.7f, 0.95f); isl.rockLine = isl.peak * r.Range(0.9f, 1f); break;
                 case IslandArchetype.Hills:
-                    isl.sandLine = r.Range(2f, 3.4f); isl.forest = r.Range(0.55f, 0.9f); break;
+                    isl.sandLine = r.Range(2f, 3.4f); isl.forest = r.Range(0.7f, 0.95f); break;
                 case IslandArchetype.Cay:
                     isl.sandLine = r.Range(3f, 6f); isl.forest = r.Range(0.05f, 0.45f); break;
                 case IslandArchetype.Atoll:
