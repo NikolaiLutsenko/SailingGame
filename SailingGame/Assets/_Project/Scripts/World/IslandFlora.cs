@@ -101,12 +101,13 @@ namespace SailingGame.World
             // the same choice that shapes the island's rock (MapGen/RockRelief: towers, knife ridges, terraces)
             // cays, atolls and banks are coral: white sand and pale rock, whatever their hash says
             for (int i = 0; i < n; i++)
-                isKind[i] = RockRelief.Rocky(m.islands[i].type) ? RockRelief.Geology(m.seed, m.theme, i) : RockRelief.Limestone;
+                isKind[i] = RockRelief.Rocky(m.islands[i].type) ? RockRelief.Geology(m, i) : RockRelief.Limestone;
             for (int j = 0; j < res; j++)
                 for (int i = 0; i < res; i++)
                 {
                     int k = j * res + i;
-                    if (m.height[k] < -6f) continue;
+                    // every cell, deep water too (was: none below −6 m, which left those cells "limestone" — white sand
+                    // under a golden or black beach, and the line between them followed the 16 m grid)
                     float x = m.WorldX(i), z = m.WorldZ(j), best = float.MaxValue;
                     int bi = 0;
                     for (int s = 0; s < n; s++)
@@ -176,14 +177,14 @@ namespace SailingGame.World
                     bool palmy = shore < 140f || hk < 14f;   // palms by the sea and on the lowlands
                     void Tree(float chance)
                     {
-                        if (!rng.Chance(chance * s.tree) || slope > 1.1f) return;   // 2026-12-09 (late night): was 0.9 — forest up the ≈ 40° valley sides
+                        if (!rng.Chance(chance * s.tree) || slope > 1.45f) return;   // v11: 1.1 → 1.45 with the forest up the steeper mountains   // 2026-12-09 (late night): was 0.9 — forest up the ≈ 40° valley sides
                         bool palm = rng.Chance(palmy ? 0.75f : 0.1f);
                         if (palm) { Put(PalmBase + rng.Range(0, Variants), Spread(ref rng, 0.6f, 1.5f), 0.4f, 0f); d.palms++; }
                         else { Put(TreeBase + rng.Range(0, Variants), Spread(ref rng, 0.55f, 1.7f), 0.5f, 3f); d.trees++; }
                     }
                     void Bush(float chance)
                     {
-                        if (!rng.Chance(chance * s.bush) || slope > 1.2f) return;
+                        if (!rng.Chance(chance * s.bush) || slope > 1.5f) return;   // v11: was 1.2
                         Put(BushBase + rng.Range(0, Variants), Spread(ref rng, 0.45f, 2f), 0.2f, 6f);
                         d.bushes++;
                     }
@@ -200,6 +201,26 @@ namespace SailingGame.World
                     {
                         if (!rng.Chance(chance * s.rock)) return;
                         float sc = rng.Range(minS, maxS);
+                        // 2026-12-09 (v11, the user: the blocks "do not fit on this gentle hill", tall slabs stood on a low
+                        // islet's top like tombstones): on land only where there is a wall — ≥ 30 m of relief within two
+                        // cells — and no block taller than the ground rising above it (a mass shows ≈ 0.85 × its scale)
+                        if (hk > 0f)
+                        {
+                            float lo = float.MaxValue, hi = float.MinValue, up = float.MinValue;
+                            for (int dj = -2; dj <= 2; dj++)
+                                for (int di = -2; di <= 2; di++)
+                                {
+                                    int q = k + dj * res + di;
+                                    if (q < 0 || q >= h.Length) continue;
+                                    float v = h[q];
+                                    if (v < lo) lo = v;
+                                    if (v > hi) hi = v;
+                                    if (di >= -1 && di <= 1 && dj >= -1 && dj <= 1 && v > up) up = v;
+                                }
+                            if (hi - lo < 30f) return;
+                            sc = Mathf.Min(sc, (up - hk + 3f) / 0.85f);
+                            if (sc < minS * 0.6f) return;
+                        }
                         float len = Mathf.Max(1e-4f, slope);
                         float dx = slope > 0.05f ? -gx / len : 0f, dz = slope > 0.05f ? -gz / len : 1f;
                         float yaw = Mathf.Atan2(dx, dz) * Mathf.Rad2Deg + rng.Range(-25f, 25f);
@@ -240,7 +261,8 @@ namespace SailingGame.World
                         case Biome.Rock:
                             Rock(0.22f, false, 1f, 4f, 0.35f);
                             // 2026-12-09 (§8): broken outcrops instead of the round big boulders
-                            if (slope > 0.6f) Cliff(0.2f * Mathf.Clamp01((slope - 0.6f) / 0.5f), 4f, 10f, kind == RockRelief.Sandstone ? 3 : 1);
+                            // v11: from slope 0.9 (was 0.6)
+                            if (slope > 0.9f) Cliff(0.2f * Mathf.Clamp01((slope - 0.9f) / 0.5f), 4f, 10f, kind == RockRelief.Sandstone ? 3 : 1);
                             Bush(0.12f); Tree(0.03f);
                             break;
                         case Biome.Cliff:
@@ -249,7 +271,9 @@ namespace SailingGame.World
                             // 2026-12-09 (§8): the round big boulders (eggs on the karst walls) gave way to cliff masses
                             // turned to the slope: on the walls they cover the heightmap's smooth face with broken rock
                             // scale 7–18 (≈ 20–50 m wide, 1.5–3 cells): a wall's pieces overlap into one face
-                            Cliff(0.5f + 0.45f * Mathf.Clamp01((slope - 0.8f) / 0.8f), 7f, 18f, WallShape());
+                            // v11: only from slope 1.25 (≈ 51°), fully from 2 — the cliff biome starts at 1.1 and the
+                            // smooth cones of small islets got a crust of blocks
+                            Cliff(0.95f * Mathf.Clamp01((slope - 1.25f) / 0.75f), 7f, 18f, WallShape());
                             // a tall wall (karst towers: ≈ 30 units over one cell) takes more pieces, at other heights
                             if (slope > 1.6f) Cliff(0.8f, 6f, 14f, WallShape());
                             if (slope > 2.6f) Cliff(0.8f, 6f, 14f, WallShape());
