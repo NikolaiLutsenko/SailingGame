@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Weather.TimeOfDay
   displayName: Sunset
   side: 2
-  elevation: 4
+  elevation: 6
   noonShare: 0
   turbidity: 2.8
   post:
