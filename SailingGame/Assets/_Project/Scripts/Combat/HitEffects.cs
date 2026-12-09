@@ -205,7 +205,8 @@ namespace SailingGame.Combat
             foreach (var dict in new[] { holes, pocks, smashed, crushed })
             {
                 if (!dict.TryGetValue(ship, out var list)) continue;
-                foreach (var go in list) if (go != null) Destroy(go);
+                foreach (var go in list) if (go != null) { decalSeed.Remove(go); Destroy(go); }
+                decalBatches.Remove(list);
                 dict.Remove(ship);
             }
         }
@@ -239,16 +240,22 @@ namespace SailingGame.Combat
         {
             if (cube == null) return;
             if (holeMaterial != null) MakeDecalMaterials();
-            foreach (var m in new[] { holeMaterial, smashedMaterial, pockMaterial, crushedMaterial })
+            decalSeeds[0] = 0.5f;
+            warmProps ??= new MaterialPropertyBlock();
+            warmProps.SetFloatArray(SeedId, decalSeeds);
+            decalMatrices[0] = Matrix4x4.TRS(at, Quaternion.identity, Vector3.one * 0.3f);
+            foreach (var m in new[] { holeDrawMaterial, smashedMaterial, pockMaterial, crushedMaterial })
                 if (m != null)
-                    Graphics.RenderMesh(new RenderParams(m) { camera = cam, shadowCastingMode = ShadowCastingMode.Off },
-                                        cube, 0, Matrix4x4.TRS(at, Quaternion.identity, Vector3.one * 0.3f));
+                    Graphics.RenderMeshInstanced(new RenderParams(m) { camera = cam, shadowCastingMode = ShadowCastingMode.Off, matProps = warmProps },
+                                                 cube, 0, decalMatrices, 1);
         }
 
         /// <summary>The shot-hole decal in two more looks: a small pock (grape), a big smashed patch (holes run together).</summary>
         void MakeDecalMaterials()
         {
             if (holeMaterial == null || pockMaterial != null) return;
+            // The scene's hole material is an asset: drawn instanced from a copy, the asset itself stays as it is
+            holeDrawMaterial = new Material(holeMaterial) { name = holeMaterial.name + " (instanced)", enableInstancing = true };
             pockMaterial = new Material(holeMaterial) { name = "Shot Pock", enableInstancing = true };
             pockMaterial.SetFloat("_HoleRadius", 0.1f);
             pockMaterial.SetFloat("_TornWidth", 0.14f);
@@ -274,8 +281,9 @@ namespace SailingGame.Combat
 
         void AddHole(in CannonballSystem.ShipHit h)
         {
+            MakeDecalMaterials();
             Vector2 range = h.exit ? exitHoleSize : entryHoleSize;
-            var go = AddDecal(h, holes, maxHolesPerShip, holeMaterial, Random.Range(range.x, range.y), holeDepth, "Shot Hole");
+            var go = AddDecal(h, holes, maxHolesPerShip, holeDrawMaterial, Random.Range(range.x, range.y), holeDepth, "Shot Hole");
             // Holes crowding together: the planking between them gives way
             if (!holes.TryGetValue(h.ship, out var list) || smashedMaterial == null) return;
             Vector3 local = go.transform.localPosition;
@@ -313,8 +321,87 @@ namespace SailingGame.Combat
         }
 
         static readonly int SeedId = Shader.PropertyToID("_Seed");
-        static MaterialPropertyBlock decalBlock;
         static int decalPriority;
+
+        // ------------------------------------------------------------------ marks drawn instanced
+        // Each mark used to be a renderer of its own with its own drawing priority: one draw call and one SetPass each,
+        // up to ~600 per ship, so a battered ship cost the frame more with every hit (perf.log 2026-12-09: SetPass
+        // 310 → 460 within a battle). Now the marks of one kind on one ship are one instanced draw. The order of the
+        // instances is the queue's (oldest first), so a newer mark still lies on top; the kinds keep their own queues.
+        // The GameObjects stay as the marks' places (moved with the ship, read for smoke and smashed planking).
+
+        const int MaxInstances = 1023;
+
+        /// <summary>The marks of one kind on one ship. They never move on the ship: their ship-space matrices and seeds
+        /// are gathered once per change (dirty), each frame only the ship's own matrix is applied.</summary>
+        class DecalBatch
+        {
+            public Material material;
+            public Transform root;
+            public readonly MaterialPropertyBlock props = new MaterialPropertyBlock();
+            public readonly Matrix4x4[] local = new Matrix4x4[MaxInstances];
+            public readonly float[] seeds = new float[MaxInstances];
+            public int count;
+            public Bounds localBounds;
+            public bool dirty = true;
+        }
+
+        readonly Dictionary<GameObject, float> decalSeed = new Dictionary<GameObject, float>();
+        readonly Dictionary<Queue<GameObject>, DecalBatch> decalBatches = new Dictionary<Queue<GameObject>, DecalBatch>();
+        readonly Matrix4x4[] decalMatrices = new Matrix4x4[MaxInstances];
+        readonly float[] decalSeeds = new float[MaxInstances];
+        readonly List<Queue<GameObject>> deadQueues = new List<Queue<GameObject>>();
+        MaterialPropertyBlock warmProps;
+        Material holeDrawMaterial;
+
+        /// <summary>The performance sweep (Core/PerfSweep) turns the marks' drawing off for a few seconds.</summary>
+        public static bool SweepHidden;
+
+        void LateUpdate()
+        {
+            using var _ = PerfTimer.Measure("HullMarks");
+            deadQueues.Clear();
+            foreach (var kv in decalBatches)
+            {
+                var b = kv.Value;
+                if (b.root == null) { deadQueues.Add(kv.Key); continue; }   // the ship is gone
+                if (b.dirty) Gather(kv.Key, b);
+                if (SweepHidden || b.count == 0 || b.material == null || !b.root.gameObject.activeInHierarchy) continue;
+                Matrix4x4 m = b.root.localToWorldMatrix;   // the ship root is unscaled
+                for (int i = 0; i < b.count; i++) decalMatrices[i] = m * b.local[i];
+                var bounds = new Bounds(m.MultiplyPoint3x4(b.localBounds.center), Vector3.one * (2f * b.localBounds.extents.magnitude));
+                var rp = new RenderParams(b.material)
+                {
+                    worldBounds = bounds,
+                    shadowCastingMode = ShadowCastingMode.Off,
+                    receiveShadows = false,
+                    lightProbeUsage = LightProbeUsage.Off,
+                    matProps = b.props,
+                };
+                Graphics.RenderMeshInstanced(rp, cube, 0, decalMatrices, b.count);
+            }
+            foreach (var q in deadQueues) decalBatches.Remove(q);
+        }
+
+        /// <summary>The batch's marks in ship space, in the queue's order (oldest first, the newest drawn on top).</summary>
+        void Gather(Queue<GameObject> queue, DecalBatch b)
+        {
+            b.dirty = false;
+            int n = 0;
+            foreach (var go in queue)
+            {
+                if (go == null || n >= MaxInstances) continue;
+                var t = go.transform;
+                b.local[n] = Matrix4x4.TRS(t.localPosition, t.localRotation, t.localScale);
+                b.seeds[n] = decalSeed.TryGetValue(go, out float seed) ? seed : 0.5f;
+                if (n == 0) b.localBounds = new Bounds(t.localPosition, Vector3.zero);
+                else b.localBounds.Encapsulate(t.localPosition);
+                n++;
+            }
+            b.count = n;
+            b.localBounds.Expand(6f);   // the marks' own size (a smashed patch is up to 2.6 m, a scrape longer)
+            b.props.SetFloatArray(SeedId, b.seeds);
+        }
 
         /// <summary>Drawing order for marks on hulls (shot holes, smashed planking, burn marks): each new one above the rest.</summary>
         public static int NextDecalPriority()
@@ -332,22 +419,17 @@ namespace SailingGame.Combat
             if (list.Count >= max) go = list.Dequeue();
             else
             {
-                go = new GameObject(label);
-                go.AddComponent<MeshFilter>().sharedMesh = cube;
-                var r = go.AddComponent<MeshRenderer>();
-                r.sharedMaterial = material;
-                r.shadowCastingMode = ShadowCastingMode.Off;
-                r.receiveShadows = false;
+                go = new GameObject(label);   // only a place: drawn instanced by LateUpdate
                 go.transform.SetParent(root, false);
             }
             list.Enqueue(go);
-            // Its own pattern (the shader must not seed it by world position: the ship moves, the pattern would boil)
-            // and its own place in the drawing order: newer marks on top, so overlapping marks never swap as the camera moves
-            var rend = go.GetComponent<MeshRenderer>();
-            decalBlock ??= new MaterialPropertyBlock();
-            decalBlock.SetFloat(SeedId, Random.value);
-            rend.SetPropertyBlock(decalBlock);
-            rend.rendererPriority = NextDecalPriority();
+            if (!decalBatches.TryGetValue(list, out var batch)) decalBatches[list] = batch = new DecalBatch();
+            batch.material = material;
+            batch.root = root;
+            batch.dirty = true;   // gathered in LateUpdate, after the caller placed the mark (CrushMark scales it)
+            // Its own pattern (the shader must not seed it by world position: the ship moves, the pattern would boil);
+            // its place in the drawing order is its place in the queue: newer marks on top
+            decalSeed[go] = Random.value;
             // +Z of the box points into the side; a little spin so no two look alike
             Vector3 n = h.normal.sqrMagnitude > 1e-4f ? h.normal.normalized : -h.velocity.normalized;
             Quaternion rot = Quaternion.LookRotation(-n, Mathf.Abs(n.y) > 0.9f ? root.forward : Vector3.up) *

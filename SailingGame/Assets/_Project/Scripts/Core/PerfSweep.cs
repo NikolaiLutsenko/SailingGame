@@ -1,0 +1,187 @@
+using System;
+using System.Collections.Generic;
+using SailingGame.Combat;
+using SailingGame.Ocean;
+using SailingGame.Ship;
+using SailingGame.Weather;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.Rendering.Universal;
+
+namespace SailingGame.Core
+{
+    /// <summary>
+    /// Performance sweep (Ctrl+F3): turns the heavy parts of the scene off one at a time, each for a few seconds, with
+    /// the whole scene measured between them, and writes one perf.log line per step tagged "sweep &lt;step&gt;". The
+    /// difference between a step and the full scene next to it is what that part costs. Added by PerfMonitor.
+    /// Keep the camera still while it runs (~1.5 min); any key in the menu does not stop it, Ctrl+F3 again does.
+    /// </summary>
+    public class PerfSweep : MonoBehaviour
+    {
+        [Tooltip("Seconds after a switch before measuring (the frame settles)")]
+        public float settle = 1f;
+        [Tooltip("Seconds measured per step")]
+        public float measure = 4f;
+
+        struct Step { public string name; public Action off, on; }
+
+        PerfMonitor monitor;
+        List<Step> steps;
+        int index = -1;      // position in the run: even = the full scene, odd = steps[index / 2] off
+        float phaseEnd;
+        bool measuring;
+        readonly List<Renderer> turnedOff = new List<Renderer>();
+        // The game is paused for the sweep: a battle going on changed the picture between steps (smoke, fires, hits,
+        // SetPass 360 -> 547 in one sweep, 2026-12-09), so neighbouring steps were not comparable. Paused, every step
+        // draws the same frame; the per-frame scripts still run (their own cost stays in), the simulation stands
+        float pausedScale = 1f;
+
+        public bool Running => index >= 0;
+
+        void Awake() => monitor = GetComponent<PerfMonitor>();
+
+        void Update()
+        {
+            var kb = Keyboard.current;
+            if (kb != null && kb.f3Key.wasPressedThisFrame && (kb.leftCtrlKey.isPressed || kb.rightCtrlKey.isPressed))
+            {
+                if (Running) Stop("stopped");
+                else Begin();
+            }
+            if (!Running || Time.realtimeSinceStartup < phaseEnd) return;
+
+            if (!measuring)
+            {
+                measuring = true;
+                monitor.RestartWindow();
+                phaseEnd = Time.realtimeSinceStartup + measure;
+                return;
+            }
+            // A step measured: log it, turn the part back on, go on
+            bool partOff = (index & 1) == 1;
+            monitor.FlushNow("sweep " + (partOff ? steps[index / 2].name + " off" : "full"));
+            if (partOff) steps[index / 2].on();
+            index++;
+            if (index > steps.Count * 2) { Stop("done"); return; }
+            if ((index & 1) == 1) steps[index / 2].off();
+            measuring = false;
+            phaseEnd = Time.realtimeSinceStartup + settle;
+        }
+
+        void Begin()
+        {
+            steps = BuildSteps();
+            pausedScale = Time.timeScale > 0f ? Time.timeScale : 1f;
+            Time.timeScale = 0f;
+            index = 0;
+            measuring = false;
+            phaseEnd = Time.realtimeSinceStartup + settle;
+            monitor.Note($"=== sweep start: {steps.Count} parts, {settle + measure:F0} s each with the full scene between, game paused ===");
+            Debug.Log("[Perf] sweep started (Ctrl+F3 stops it); keep the camera still");
+        }
+
+        void Stop(string why)
+        {
+            if (index >= 0 && (index & 1) == 1 && index / 2 < steps.Count) steps[index / 2].on();
+            index = -1;
+            Time.timeScale = pausedScale;
+            monitor.Note($"=== sweep {why} ===");
+            Debug.Log("[Perf] sweep " + why);
+        }
+
+        void OnDisable() { if (Running) Stop("stopped"); }
+
+        // ------------------------------------------------------------------ the parts
+
+        List<Step> BuildSteps()
+        {
+            var list = new List<Step>();
+
+            var clouds = WeatherClouds.Instance;
+            if (clouds != null)
+            {
+                bool was = clouds.show;
+                list.Add(new Step { name = "clouds", off = () => clouds.show = false, on = () => clouds.show = was });
+            }
+
+            var camData = Camera.main != null ? Camera.main.GetUniversalAdditionalCameraData() : null;
+            if (camData != null)
+            {
+                bool was = camData.renderPostProcessing;
+                list.Add(new Step { name = "post", off = () => camData.renderPostProcessing = false, on = () => camData.renderPostProcessing = was });
+            }
+
+            var lights = new List<(Light l, LightShadows s)>();
+            foreach (var l in FindObjectsByType<Light>(FindObjectsSortMode.None))
+                if (l.type == LightType.Directional && l.shadows != LightShadows.None) lights.Add((l, l.shadows));
+            if (lights.Count > 0)
+                list.Add(new Step
+                {
+                    name = "sunShadows",
+                    off = () => { foreach (var x in lights) x.l.shadows = LightShadows.None; },
+                    on = () => { foreach (var x in lights) x.l.shadows = x.s; },
+                });
+
+            // Sails: their own renderers (Sail_* under each ShipSails)
+            var sails = new List<Renderer>();
+            foreach (var s in FindObjectsByType<ShipSails>(FindObjectsSortMode.None))
+                foreach (var r in s.GetComponentsInChildren<Renderer>())
+                    if (r.gameObject.name.StartsWith("Sail_", StringComparison.Ordinal)) sails.Add(r);
+            AddRenderers(list, "sails", sails);
+
+            list.Add(new Step { name = "guns", off = () => CannonInstancer.SweepHidden = true, on = () => CannonInstancer.SweepHidden = false });
+            list.Add(new Step { name = "hullMarks", off = () => HitEffects.SweepHidden = true, on = () => HitEffects.SweepHidden = false });
+
+            // Fires (flames, their smoke, embers, burn marks) and the guns' smoke: what grows as a battle goes on
+            var fires = new List<Renderer>();
+            foreach (var f in FindObjectsByType<ShipFire>(FindObjectsSortMode.None))
+                foreach (var r in f.GetComponentsInChildren<Renderer>())
+                    if (r.gameObject.name.StartsWith("Fire ", StringComparison.Ordinal) || r.gameObject.name == "Burn Mark") fires.Add(r);
+            AddRenderers(list, "fires", fires);
+            if (GunSmoke.Instance != null)
+                AddRenderers(list, "gunSmoke", new List<Renderer>(GunSmoke.Instance.GetComponentsInChildren<Renderer>()));
+
+            // The ships themselves: every other renderer under a hull (hull, decks, rigging, props)
+            var hulls = new List<Renderer>();
+            foreach (var h in FindObjectsByType<ShipHull>(FindObjectsSortMode.None))
+                foreach (var r in h.GetComponentsInChildren<Renderer>())
+                    if (!sails.Contains(r) && !fires.Contains(r) && !(r is ParticleSystemRenderer)) hulls.Add(r);
+            AddRenderers(list, "shipModels", hulls);
+
+            var buoys = FindAnyObjectByType<TestBuoys>();
+            if (buoys != null)
+                list.Add(new Step { name = "testBuoys", off = () => buoys.gameObject.SetActive(false), on = () => buoys.gameObject.SetActive(true) });
+
+            var ocean = new List<Renderer>();
+            foreach (var o in FindObjectsByType<OceanSurface>(FindObjectsSortMode.None))
+                ocean.AddRange(o.GetComponents<Renderer>());
+            AddRenderers(list, "ocean", ocean);
+
+            var particles = new List<Renderer>();
+            foreach (var r in FindObjectsByType<ParticleSystemRenderer>(FindObjectsSortMode.None))
+                if (!fires.Contains(r) && (GunSmoke.Instance == null || !r.transform.IsChildOf(GunSmoke.Instance.transform))) particles.Add(r);
+            AddRenderers(list, "particles", particles);
+            return list;
+        }
+
+        void AddRenderers(List<Step> list, string name, List<Renderer> renderers)
+        {
+            if (renderers.Count == 0) return;
+            list.Add(new Step
+            {
+                name = $"{name}({renderers.Count})",
+                off = () =>
+                {
+                    turnedOff.Clear();
+                    foreach (var r in renderers)
+                        if (r != null && r.enabled) { r.enabled = false; turnedOff.Add(r); }
+                },
+                on = () =>
+                {
+                    foreach (var r in turnedOff) if (r != null) r.enabled = true;
+                    turnedOff.Clear();
+                },
+            });
+        }
+    }
+}

@@ -123,9 +123,13 @@ namespace SailingGame.Combat
             foreach (var r in hidden) if (r != null) r.forceRenderingOff = true;
         }
 
+        /// <summary>The performance sweep (Core/PerfSweep) turns the guns' drawing off for a few seconds.</summary>
+        public static bool SweepHidden;
+
         void LateUpdate()
         {
             using var _ = PerfTimer.Measure("GunDraw");
+            if (SweepHidden) return;
             float h = lodGroup != null ? ScreenHeight() : 1f;
             if (lodGroup != null && cullBelow > 0f && h < cullBelow) return;
             bool far = lodGroup != null && h < detailBelow;

@@ -34,9 +34,14 @@ namespace SailingGame.EditorTools
             string projectRoot = Path.GetDirectoryName(Application.dataPath);
             string outDir = Path.Combine(projectRoot, outputDir);
             Directory.CreateDirectory(outDir);
-            // Fresh log for every build
+            // Fresh log for every build; the last build's is kept beside it (perf_<its date>.log) to compare with
             string oldLog = Path.Combine(outDir, "Logs", "perf.log");
-            if (File.Exists(oldLog)) File.Delete(oldLog);
+            if (File.Exists(oldLog))
+            {
+                string kept = Path.Combine(outDir, "Logs", "perf_" + File.GetLastWriteTime(oldLog).ToString("yyyyMMdd_HHmmss") + ".log");
+                if (File.Exists(kept)) File.Delete(oldLog);
+                else File.Move(oldLog, kept);
+            }
 
             var options = new BuildPlayerOptions
             {

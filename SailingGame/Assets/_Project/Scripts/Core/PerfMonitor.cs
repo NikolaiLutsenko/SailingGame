@@ -75,6 +75,7 @@ namespace SailingGame.Core
         readonly Dictionary<string, double> sectionMs = new Dictionary<string, double>();
         // Frames each state value held in this window, per state
         readonly Dictionary<string, Dictionary<string, int>> stateFrames = new Dictionary<string, Dictionary<string, int>>();
+        PerfSweep sweep;
 
         void OnEnable()
         {
@@ -92,6 +93,7 @@ namespace SailingGame.Core
             }
             windowStart = Time.realtimeSinceStartup + warmupSeconds;
             OpenLog();
+            if (!TryGetComponent(out sweep)) sweep = gameObject.AddComponent<PerfSweep>();
         }
 
         void OnDisable()
@@ -129,7 +131,8 @@ namespace SailingGame.Core
         void Update()
         {
             var kb = Keyboard.current;
-            if (kb != null && kb.f3Key.wasPressedThisFrame) show = !show;
+            bool ctrl = kb != null && (kb.leftCtrlKey.isPressed || kb.rightCtrlKey.isPressed);
+            if (kb != null && kb.f3Key.wasPressedThisFrame && !ctrl) show = !show;   // Ctrl+F3: the sweep (PerfSweep)
             // (Esc opens the game menu, which has "quit": UI/GameMenu. It used to quit the build outright, even from
             // the ship choice window, whose own Esc only closes it)
 
@@ -157,8 +160,22 @@ namespace SailingGame.Core
             statFrames++;
             CountStates();
 
-            if (now - windowStart >= logInterval) Flush(now);
+            // During a sweep PerfSweep decides when a line is written
+            if (now - windowStart >= logInterval && (sweep == null || !sweep.Running)) Flush(now, null);
         }
+
+        /// <summary>Starts a fresh measuring window now (PerfSweep).</summary>
+        public void RestartWindow()
+        {
+            windowStart = Time.realtimeSinceStartup;
+            ResetWindow();
+        }
+
+        /// <summary>Writes the window so far as one line tagged with <paramref name="tag"/> (PerfSweep).</summary>
+        public void FlushNow(string tag) => Flush(Time.realtimeSinceStartup, tag);
+
+        /// <summary>Writes a line as it is.</summary>
+        public void Note(string line) => Append(line);
 
         void CountStates()
         {
@@ -180,7 +197,7 @@ namespace SailingGame.Core
             windowStart = Mathf.Max(windowStart, Time.realtimeSinceStartup);
         }
 
-        void Flush(float now)
+        void Flush(float now, string tag)
         {
             int n = frameMs.Count;
             if (n == 0) { ResetWindow(); return; }
@@ -195,6 +212,7 @@ namespace SailingGame.Core
             var ci = CultureInfo.InvariantCulture;
             var sb = new StringBuilder();
             sb.Append(DateTime.Now.ToString("HH:mm:ss", ci))
+              .Append(tag != null ? " [" + tag + "]" : "")
               .AppendFormat(ci, " fps {0:F0} | frame avg {1:F2} p95 {2:F2} max {3:F2} ms", 1000f / avg, avg, p95, max);
             if (timingFrames > 0)
                 sb.AppendFormat(ci, " | cpu main {0:F2} render {1:F2} gpu {2:F2} ms",

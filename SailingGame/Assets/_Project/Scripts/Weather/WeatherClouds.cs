@@ -253,6 +253,7 @@ namespace SailingGame.Weather
 
         void LateUpdate()
         {
+            using var perf = SailingGame.Core.PerfTimer.Measure("Clouds");
             if (!skyChecked)
             {
                 var sky = FindAnyObjectByType<WeatherSky>();
