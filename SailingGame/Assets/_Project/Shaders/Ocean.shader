@@ -13,7 +13,7 @@ Shader "SailingGame/Ocean"
         _ScatterHeightScale ("Scatter Height Scale (m)", Float) = 1.5
 
         [Header(Transparency)]
-        _Clarity ("Water Clarity (m)", Range(0.2, 20)) = 3
+        _Clarity ("Water Clarity (m)", Range(0.2, 20)) = 6
         _Absorption ("Absorption (per channel, red goes first)", Color) = (1.0, 0.32, 0.2, 1)
         _RefractionStrength ("Refraction Strength", Range(0, 0.2)) = 0.04
 
@@ -33,14 +33,15 @@ Shader "SailingGame/Ocean"
         _ContactFoamStrength ("Hull Contact Foam Strength", Range(0, 1)) = 0.85
 
         [Header(Shallows and Shore (map from World IslandMap))]
-        _ShallowColor ("Shallow Water Color (light from a sandy floor)", Color) = (0.10, 0.60, 0.55, 1)
+        _ShallowColor ("Shallow Water Color (light from a sandy floor)", Color) = (0.14, 0.70, 0.64, 1)
         _ShallowStrength ("Shallow Color Strength", Range(0, 3)) = 1
-        _ShallowFade ("Shallow Color Fade Depth (m)", Range(0.5, 30)) = 7
+        _ShallowFade ("Shallow Color Fade Depth (m)", Range(0.5, 30)) = 9
         _SurfWidth ("Surf Width From The Shore (m)", Range(0, 120)) = 40
         _SurfSpacing ("Surf Line Spacing (m)", Range(2, 40)) = 11
         _SurfSpeed ("Surf Speed Toward The Shore (m/s)", Range(0, 6)) = 2.2
         _SurfStrength ("Surf Strength", Range(0, 1)) = 0.85
         _ShoalFoamDepth ("Foam Over Reefs Shallower Than (m)", Range(0, 4)) = 1.3
+        _LandReflectColor ("Islands In The Mirror (lit colour)", Color) = (0.07, 0.11, 0.06, 1)
     }
 
     SubShader
@@ -83,6 +84,7 @@ Shader "SailingGame/Ocean"
             float _SurfSpeed;
             half _SurfStrength;
             float _ShoalFoamDepth;
+            half4 _LandReflectColor;
         CBUFFER_END
         ENDHLSL
 
@@ -185,6 +187,46 @@ Shader "SailingGame/Ocean"
                 // and the clouds' shadows vanished there (2026-12-09; 0.6 before the clouds were mirrored)
                 reflection *= lerp(1.0h, cloudShade, 0.35h);
 
+                // Islands in the mirror (2026-12-09, the user: a bright strip of sky under the island): the reflected
+                // ray walks the island map's top — the ground and the crowns of the woods on it (IslandMap.AddCanopy;
+                // the bare ground alone left the sky under every wood) — in steps growing ×1.25 from 10 m, to ~2.6 km,
+                // then halves the last step four times for a clean edge; where it goes under, the mirror shows the
+                // island — a dark green, fogged by the way there — instead of the sky
+                if (_IslandMapParams2.x > 0.5 && R.y < 0.3)
+                {
+                    float t = 10.0, tPrev = 0.0;
+                    float hitT = -1.0;
+                    [loop] for (int st = 0; st < 26; st++)
+                    {
+                        float3 q = posWS + R * t;
+                        if (OceanIslandTop(q.xz) > q.y) { hitT = t; break; }
+                        tPrev = t;
+                        t *= 1.25;
+                    }
+                    if (hitT > 0.0)
+                    {
+                        [unroll] for (int b = 0; b < 4; b++)
+                        {
+                            float tm = 0.5 * (tPrev + hitT);
+                            float3 qm = posWS + R * tm;
+                            if (OceanIslandTop(qm.xz) > qm.y) hitT = tm; else tPrev = tm;
+                        }
+                    }
+                    if (hitT > 0.0)
+                    {
+                        half3 land = _LandReflectColor.rgb * (SampleSH(float3(0, 1, 0)) + lightColor * 0.45h * shadow);
+                    #if defined(FOG_EXP)
+                        half seen = exp2(-unity_FogParams.x * hitT);   // as URP's ComputeFogIntensity
+                    #elif defined(FOG_EXP2)
+                        half seen = exp2(-unity_FogParams.x * unity_FogParams.x * hitT * hitT);
+                    #else
+                        half seen = 1.0h;
+                    #endif
+                        land = lerp(WeatherFogColor(-R), land, seen);
+                        reflection = land * _ReflectionStrength;
+                    }
+                }
+
                 // --- Subsurface scattering (Atlas, GDC 2019)
                 half3 ambient = SampleSH(float3(0, 1, 0));
                 float h = max(0.0, i.height) / max(_ScatterHeightScale, 0.01);
@@ -209,7 +251,13 @@ Shader "SailingGame/Ocean"
                 float a = max(roughness, 0.002); // roughness is GGX alpha
                 float spec = Ocean_D_GGX(NdotH, a) * Ocean_G_SchlickGGX(NdotL, a) * Ocean_G_SchlickGGX(NdotV, a) / (4.0 * NdotV);
                 spec = min(spec, 200.0); // avoid fireflies
-                half3 specular = lightColor * spec * fresnel * NdotL * shadow * _SunSpecular;
+                // The glint's Fresnel by the angle between the view and the half vector (the microfacet that mirrors
+                // the sun), not by N·V: far away N·V is near 0, that Fresnel ≈ 1, and the high sun's broad lobe lit
+                // the whole far sea white (2026-12-09, the user: "why is the water overexposed"; at a 60° sun 0.77
+                // against the right 0.05). Toward a low sun V·H is small too: the glitter path keeps its full shine
+                float VdotH = saturate(dot(V, H));
+                float fresnelSun = 0.02 + 0.98 * pow(1.0 - VdotH, 5.0);
+                half3 specular = lightColor * spec * fresnelSun * NdotL * shadow * _SunSpecular;
 
                 // --- Transparency: what is under the surface, absorbed with depth (red first, then green)
                 float2 screenUV = GetNormalizedScreenSpaceUV(i.positionCS);

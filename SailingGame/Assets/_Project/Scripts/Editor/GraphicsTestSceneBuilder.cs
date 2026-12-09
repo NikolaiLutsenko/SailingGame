@@ -303,7 +303,11 @@ namespace SailingGame.EditorTools
             // Haze: WeatherSky gives the fog the colour of the horizon
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Exponential;
-            RenderSettings.fogDensity = 0.00045f;
+            // 0.00045 → 0.00025 (2026-12-09, the user: the islands 2–3 km away were half lost in a blue haze; the
+            // references show them clear): half the colour is left at 2.8 km (was 1.5 km)
+            // → 0.00008 (2026-12-09, evening, the user: "a fog badly spoils the islands, weaken it a lot"; the scene
+            // still had 0.00045 — the 0.00025 above never reached it): 15% fog at 2 km, 27% at 4 km, half at 8.7 km
+            RenderSettings.fogDensity = 0.00008f;
 
             // --- Post-processing ---
             var volumeGo = new GameObject("Global Volume");
@@ -337,11 +341,21 @@ namespace SailingGame.EditorTools
             var terrainShader = Shader.Find("Universal Render Pipeline/Terrain/Lit");
             if (terrainShader != null)
             {
-                var terrainMat = new Material(terrainShader);
+                // Instancing variants on: the terrain is drawn instanced (IslandMap: drawInstanced) and the project strips
+                // instancing variants no material uses — without this the build drew the land flat at the sea floor,
+                // only the water's shallow colour showed where the islands were (2026-12-09)
+                var terrainMat = new Material(terrainShader) { enableInstancing = true };
+                // The slopes' light from the terrain's own normal map, per pixel: the inspector sets this keyword from
+                // _EnableInstancedPerPixelNormal, a material made by script did not get it (2026-12-09, the user: "the
+                // sunny and the shaded side of a high island are exactly the same colour")
+                terrainMat.SetFloat("_EnableInstancedPerPixelNormal", 1f);
+                terrainMat.EnableKeyword("_TERRAIN_INSTANCED_PERPIXEL_NORMAL");
                 AssetDatabase.CreateAsset(terrainMat, TerrainMaterialPath);
                 islandMap.terrainMaterial = terrainMat;
             }
             else Debug.LogWarning("Shader 'Universal Render Pipeline/Terrain/Lit' not found: the islands use Unity's default terrain material");
+            // Textures, terrain layers, trees, bushes and rocks (MECHANICS.md M19.6)
+            IslandArtBuilder.Setup(islandsGo, islandMap, islandMap.terrainMaterial);
 
             // --- Ship ---
             Vector3 bowDir = Vector3.forward;

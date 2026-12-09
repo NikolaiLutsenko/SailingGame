@@ -414,7 +414,7 @@ namespace SailingGame.MapGen
         }
 
         /// <summary>Rolls shape parameters for an archetype. sizeScale enlarges the island (main island of a map).</summary>
-        public static Island Roll(IslandArchetype type, int id, ulong mapSeed, ThemeProfile theme, float sizeScale = 1f)
+        public static Island Roll(IslandArchetype type, int id, ulong mapSeed, ThemeProfile theme, float sizeScale = 1f, float baseScale = 1f)
         {
             var r = new MapRandom(MapHash.Hash(mapSeed, MapStream.Shape, (ulong)id));
             var isl = new Island
@@ -449,7 +449,7 @@ namespace SailingGame.MapGen
                     break;
 
                 case IslandArchetype.Ridge:
-                    isl.radius = r.Range(420f, 850f) * Math.Min(sizeScale, 1.3f);
+                    isl.radius = r.Range(420f, 850f) * Math.Min(sizeScale, 1.3f * baseScale);
                     isl.aspect = r.Range(0.22f, 0.5f);
                     isl.peak = r.Range(60f, 140f) * hs;
                     isl.exponent = r.Range(0.7f, 1.0f);
@@ -520,7 +520,7 @@ namespace SailingGame.MapGen
                             lobes = r.Range(0, 3);
                             break;
                         case 1:   // long curved spit, often with a hook at one end
-                            isl.radius = r.Range(200f, 480f) * Math.Min(sizeScale, 1.2f);
+                            isl.radius = r.Range(200f, 480f) * Math.Min(sizeScale, 1.2f * baseScale);
                             isl.aspect = r.Range(0.07f, 0.14f);
                             isl.bend = r.Sign() * r.Range(0.02f, 0.3f);
                             isl.warp = r.Range(0.15f, 0.25f);
@@ -536,7 +536,7 @@ namespace SailingGame.MapGen
                     break;
 
                 case IslandArchetype.Atoll:
-                    isl.radius = r.Range(280f, 620f) * Math.Min(sizeScale, 1.2f);
+                    isl.radius = r.Range(280f, 620f) * Math.Min(sizeScale, 1.2f * baseScale);
                     isl.aspect = r.Range(0.55f, 0.95f);
                     isl.peak = r.Range(1.8f, 3.5f);   // islet height
                     isl.rimWidth = r.Range(0.12f, 0.22f);
@@ -674,6 +674,26 @@ namespace SailingGame.MapGen
                     isl.lobeU[i] = tip * r.Range(0.82f, 0.95f);
                     isl.lobeV[i] = Math.Sign(isl.bend) * isl.lobeR[i] * isl.lobeA[i] * 0.8f / isl.aspect;
                     isl.lobeH[i] = 0.8f;
+                }
+            }
+            // v7: a sand tail — a long low spit running out from the beach of a high island (the user's references
+            // 2026-12-09: white sand tails off forested islands). Own random stream: the rest of the island is unchanged.
+            if (type == IslandArchetype.Mountain || type == IslandArchetype.Hills || type == IslandArchetype.Crescent
+                || type == IslandArchetype.Ridge)
+            {
+                var rt = new MapRandom(MapHash.Hash(isl.noiseSeed, 0x7A11UL));
+                if (rt.Chance(0.3f))
+                {
+                    // along the minor axis (v) the lobe's long side (lobeA) points away from the island
+                    float side = rt.Chance(0.5f) ? 1f : -1f;
+                    float lr = rt.Range(0.1f, 0.17f), la = rt.Range(2.2f, 3.6f);
+                    float lu = rt.Range(-0.45f, 0.45f), lv = side * (1f + lr * la * 0.55f) / isl.aspect;
+                    System.Array.Resize(ref isl.lobeU, lobes + 1); System.Array.Resize(ref isl.lobeV, lobes + 1);
+                    System.Array.Resize(ref isl.lobeR, lobes + 1); System.Array.Resize(ref isl.lobeA, lobes + 1);
+                    System.Array.Resize(ref isl.lobeH, lobes + 1);
+                    isl.lobeU[lobes] = lu; isl.lobeV[lobes] = lv; isl.lobeR[lobes] = lr; isl.lobeA[lobes] = la;
+                    isl.lobeH[lobes] = 0.012f;   // barely above the sea: below the sand line, so it is beach
+                    lobes++;
                 }
             }
             // v6: a channel right through some big islands (deep for every ship, or only for frigates), a lake in some.

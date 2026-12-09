@@ -19,8 +19,9 @@ namespace SailingGame.MapGen
         /// </summary>
         public float worldScale = 2.7f;
         /// <summary>Side of the square map, generator units (× worldScale = meters in the game). Origin is the map center.
-        /// v6: 5200 (was 6000): the islands stand closer, the same number on a smaller sea.</summary>
-        public float mapSize = 5200f;
+        /// v6: 5200 (was 6000): the islands stand closer, the same number on a smaller sea. v7: 4160 (−20%, user
+        /// 2026-12-09: "the maps can be cut by another 20%") — 11.2 km in the game.</summary>
+        public float mapSize = 4160f;
         /// <summary>Grid step of the height field, meters.</summary>
         public float cellSize = 6f;
         /// <summary>No island bound circle reaches closer than this to the map edge, meters.</summary>
@@ -44,7 +45,14 @@ namespace SailingGame.MapGen
         /// <summary>v6 (user: "the largest islands bigger too, but not everywhere"): chance that a Scattered or Chain map
         /// gets one island this much larger.</summary>
         public float bigIslandChance = 0.5f;
-        public float bigIslandScale = 1.5f;
+        public float bigIslandScale = 1.25f;   // v7: was 1.5 (islands are ×islandSizeScale now)
+        /// <summary>v7 (user 2026-12-09: "fewer islands, but bigger" → chose "3–4 islands, ×2"): islands on a map (banks
+        /// and skerry groups come on top, as the theme says). 0 = the theme's own count.</summary>
+        public int islandCountMin = 3, islandCountMax = 4;
+        /// <summary>v7: every island (not banks, skerries) × this in size; the main / big island's extra scale comes on top.</summary>
+        public float islandSizeScale = 2f;
+        /// <summary>v7: extra scale of the main island on a "main island" map (was 1.6 when islands were ×1).</summary>
+        public float mainIslandScale = 1.25f;
         /// <summary>Minimum gap between two islands' bound circles, meters (a frigate must be able to turn in it).</summary>
         /// v6: 130 (× 2.7 ≈ 350 m; was 200 → 600 m at ×3).
         public float minChannel = 130f;

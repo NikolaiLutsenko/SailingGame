@@ -39,6 +39,9 @@ namespace SailingGame.World
         [Header("Terrain")]
         [Tooltip("Universal Render Pipeline/Terrain/Lit (made by the scene builder)")]
         public Material terrainMaterial;
+        [Tooltip("Surface layers made from the ComfyUI textures (scene builder, MECHANICS.md M19.6), in this order: sand, " +
+                 "grass, forest canopy, karst limestone, mud, reef, basalt, sandstone. Empty = plain procedural colours")]
+        public TerrainLayer[] layerAssets = new TerrainLayer[0];
         [Tooltip("Heightmap: 2^n + 1 samples across the whole map")]
         public int heightmapResolution = 1025;
         [Tooltip("Surface layer weights: texels across the whole map")]
@@ -75,6 +78,12 @@ namespace SailingGame.World
 
         /// <summary>Side of the minimap picture made with each map, pixels.</summary>
         public const int MinimapSize = 384;
+        /// <summary>Side of the battle HUD's minimap picture (UI/BattleMinimap), pixels: ≈ 14 m a pixel on a 14 km map.</summary>
+        public const int HudMinimapSize = 1024;
+
+        /// <summary>The map now in the world as a picture for the battle HUD (north up, row 0 = south); null before the first map.</summary>
+        public Texture2D HudMinimap => hudMinimapTex;
+        Texture2D hudMinimapTex;
 
         /// <summary>What the worker thread prepares: the map and the arrays the Terrain takes.</summary>
         class Built
@@ -85,9 +94,11 @@ namespace SailingGame.World
             public float minH, maxH;
             public float seconds;
             public Color32[] minimap;
+            public Color32[] hudMinimap;
             /// <summary>Water map for the sea shader, RGBA half per map vertex: ground height (m), distance to land (m),
             /// sea-floor brightness (0…1, blurred), 1.</summary>
             public ushort[] water;
+            public IslandFlora.Data flora;
         }
 
         Texture2D waterTex;
@@ -95,8 +106,13 @@ namespace SailingGame.World
         static readonly int WaterParamsId = Shader.PropertyToID("_IslandMapParams");
         static readonly int WaterParams2Id = Shader.PropertyToID("_IslandMapParams2");
 
-        // Surface layers (visual; the gameplay type of each cell is map.biome)
-        const int LSand = 0, LGrass = 1, LForest = 2, LRock = 3, LMud = 4, LReef = 5, LayerCount = 6;
+        // Surface layers (visual; the gameplay type of each cell is map.biome). Rock comes in three kinds, one per island
+        // (IslandFlora.RockKindMap): grey karst limestone, dark basalt, ochre sandstone (the user's references 2026-12-09)
+        // Under water also pebbles and algae-grown rock (2026-12-09, the user: "more variety under the water: pebbles,
+        // rocks"). 10 layers: the terrain is drawn in three passes of four (was two)
+        const int LSand = 0, LGrass = 1, LForest = 2, LRock = 3, LMud = 4, LReef = 5, LBasalt = 6, LSandstone = 7,
+                  LPebbles = 8, LSeaRock = 9, LayerCount = 10;
+        static readonly int[] RockLayer = { LRock, LBasalt, LSandstone };
         static readonly int[] BiomeLayer =
         {
             LMud,    // Water (fallback)
@@ -108,7 +124,7 @@ namespace SailingGame.World
             LRock,   // Cliff
             LSand,   // SeabedSand
             LMud,    // SeabedMud
-            LRock,   // SeabedRock
+            LSeaRock, // SeabedRock (rock under water is grown over with algae)
         };
 
         void OnEnable()
@@ -244,7 +260,9 @@ namespace SailingGame.World
             int s = pendingSeed, hr = heightmapResolution, ar = alphamapResolution;
             var st = settings;
             int blur = seabedBlur;
-            pending = Task.Run(() => Build(s, st, hr, ar, blur));
+            var fl = Flora;
+            IslandFlora.Settings? fs = fl != null ? fl.Capture() : (IslandFlora.Settings?)null;
+            pending = Task.Run(() => Build(s, st, hr, ar, blur, fs));
         }
 
         Built TakeNext()
@@ -265,11 +283,12 @@ namespace SailingGame.World
         }
 
         /// <summary>Worker thread: the map, then the Terrain's height and layer arrays.</summary>
-        static Built Build(int seed, MapGenSettings s, int hr, int ar, int seabedBlur)
+        static Built Build(int seed, MapGenSettings s, int hr, int ar, int seabedBlur, IslandFlora.Settings? flora)
         {
             var t = Stopwatch.StartNew();
             var map = ArchipelagoGenerator.Generate(seed, s);
             var b = new Built { map = map };
+            var rockKind = IslandFlora.RockKindMap(map);
 
             float minH = float.MaxValue, maxH = float.MinValue;
             foreach (var h in map.height) { if (h < minH) minH = h; if (h > maxH) maxH = h; }
@@ -299,15 +318,19 @@ namespace SailingGame.World
                     int i = System.Math.Min((int)fx, res - 2);
                     float tx = fx - i;
                     int k = j * res + i;
-                    b.alpha[z, x, Layer(map.biome[k])] += (1f - tx) * (1f - tz);
-                    b.alpha[z, x, Layer(map.biome[k + 1])] += tx * (1f - tz);
-                    b.alpha[z, x, Layer(map.biome[k + res])] += (1f - tx) * tz;
-                    b.alpha[z, x, Layer(map.biome[k + res + 1])] += tx * tz;
+                    b.alpha[z, x, Layer(map.biome[k], rockKind[k])] += (1f - tx) * (1f - tz);
+                    b.alpha[z, x, Layer(map.biome[k + 1], rockKind[k + 1])] += tx * (1f - tz);
+                    b.alpha[z, x, Layer(map.biome[k + res], rockKind[k + res])] += (1f - tx) * tz;
+                    b.alpha[z, x, Layer(map.biome[k + res + 1], rockKind[k + res + 1])] += tx * tz;
                 }
             }
             SoftenSeabed(b.alpha, b.heights, b.minH, b.maxH - b.minH, seabedBlur);
+            SeabedPatches(b.alpha, b.heights, b.minH, b.maxH - b.minH, map.origin, size, (ulong)seed);
             b.water = WaterMap(map);
             b.minimap = MapMinimap.Pixels(map, MinimapSize);
+            b.hudMinimap = MapMinimap.Pixels(map, HudMinimapSize);
+            if (flora.HasValue) b.flora = IslandFlora.Scatter(map, flora.Value, rockKind);
+            AddCanopy(b.water, map, b.flora);
             b.seconds = (float)t.Elapsed.TotalSeconds;
             return b;
         }
@@ -339,6 +362,70 @@ namespace SailingGame.World
                     for (int l = 0; l < layers; l++) { alpha[z, x, l] = Mathf.Lerp(alpha[z, x, l], a[z, x, l], t); sum += alpha[z, x, l]; }
                     if (sum > 0f) for (int l = 0; l < layers; l++) alpha[z, x, l] /= sum;
                 }
+        }
+
+        /// <summary>
+        /// Dark patches on the shallow sea floor: seagrass and coral rubble (the "mud" layer's texture) in clumps
+        /// 30–200 m across over the sand, from 1 m below the waterline down, as in the reference photos (2026-12-09,
+        /// the user: "under the water along the shore there is nothing, it looks perfectly smooth and all the same").
+        /// MECHANICS.md M19.6.
+        /// </summary>
+        static void SeabedPatches(float[,,] alpha, float[,] heights, float minH, float span, float origin, float size, ulong seed)
+        {
+            int ar = alpha.GetLength(0), layers = alpha.GetLength(2), hr = heights.GetLength(0);
+            ulong sWarp = seed * 0x9E3779B97F4A7C15UL + 0x5EA1UL, sPatch = seed * 0xBF58476D1CE4E5B9UL + 0x5EA2UL,
+                  sFine = seed * 0x94D049BB133111EBUL + 0x5EA3UL;
+            for (int z = 0; z < ar; z++)
+            {
+                float wz = origin + (z + 0.5f) / ar * size;
+                for (int x = 0; x < ar; x++)
+                {
+                    float h = heights[z * (hr - 1) / ar, x * (hr - 1) / ar] * span + minH;
+                    float depth = -h;
+                    if (depth < 1f) continue;
+                    float wx = origin + (x + 0.5f) / ar * size;
+                    // warped clumps with ragged edges; fewer right by the beach, more from ~4 m down
+                    float qx = Noise2D.Fbm(sWarp, wx / 260f, wz / 260f, 2) * 90f;
+                    float qz = Noise2D.Fbm(sWarp + 7UL, wx / 260f, wz / 260f, 2) * 90f;
+                    float n = Noise2D.Fbm(sPatch, (wx + qx) / 150f, (wz + qz) / 150f, 4) + 0.35f * Noise2D.Fbm(sFine, wx / 28f, wz / 28f, 2);
+                    float near = Mathf.Clamp01((depth - 1f) / 3f);
+                    float amount = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((n + 0.05f - 0.25f * (1f - near)) / 0.22f)) * near * 0.9f;
+                    if (amount <= 0f) continue;
+                    for (int l = 0; l < layers; l++) alpha[z, x, l] *= 1f - amount;
+                    alpha[z, x, LMud] += amount;
+                }
+            }
+            // Pebbles and cobbles in the shallows, 0.3–9 m (thickest at 1–4 m), and outcrops of algae-grown rock in
+            // the sand, 2–20 m: smaller clumps (≈ 20–90 m) of their own noise, so the sand, the seagrass, the pebbles
+            // and the rock make a patchwork (2026-12-09, the user: "more variety under the water: pebbles, rocks")
+            ulong sPeb = seed * 0xD6E8FEB86659FD93UL + 0x5EA4UL, sOut = seed * 0xA0761D6478BD642FUL + 0x5EA5UL;
+            for (int z = 0; z < ar; z++)
+            {
+                float wz = origin + (z + 0.5f) / ar * size;
+                for (int x = 0; x < ar; x++)
+                {
+                    float h = heights[z * (hr - 1) / ar, x * (hr - 1) / ar] * span + minH;
+                    float depth = -h;
+                    if (depth < 0.3f || depth > 20f) continue;
+                    float wx = origin + (x + 0.5f) / ar * size;
+                    float band = Mathf.Clamp01((depth - 0.3f) / 0.7f) * Mathf.Clamp01((9f - depth) / 5f);
+                    float np = Noise2D.Fbm(sPeb, wx / 70f, wz / 70f, 3) + 0.3f * Noise2D.Fbm(sFine + 3UL, wx / 14f, wz / 14f, 2);
+                    float peb = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((np - 0.12f) / 0.2f)) * band * 0.95f;
+                    float bandR = Mathf.Clamp01((depth - 2f) / 2f);
+                    float no = Noise2D.Fbm(sOut, wx / 45f, wz / 45f, 3) + 0.35f * Noise2D.Fbm(sFine + 5UL, wx / 9f, wz / 9f, 2);
+                    float outc = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((no - 0.38f) / 0.14f)) * bandR * 0.95f;
+                    if (peb > 0f)
+                    {
+                        for (int l = 0; l < layers; l++) alpha[z, x, l] *= 1f - peb;
+                        alpha[z, x, LPebbles] += peb;
+                    }
+                    if (outc > 0f)
+                    {
+                        for (int l = 0; l < layers; l++) alpha[z, x, l] *= 1f - outc;
+                        alpha[z, x, LSeaRock] += outc;
+                    }
+                }
+            }
         }
 
         /// <summary>Box blur of every layer along one axis (z = rows when <paramref name="alongX"/> is false).</summary>
@@ -391,15 +478,44 @@ namespace SailingGame.World
             for (int pass = 0; pass < 2; pass++) { BoxBlur(bright, tmp, res, 3, true); BoxBlur(tmp, bright, res, 3, false); }
 
             var px = new ushort[n * 4];
-            ushort one = FloatToHalf(1f);
             for (int k = 0; k < n; k++)
             {
                 px[4 * k] = FloatToHalf(map.height[k]);
                 px[4 * k + 1] = FloatToHalf(anyLand ? System.Math.Min(dist[k] * map.cellSize, 2000f) : 2000f);
                 px[4 * k + 2] = FloatToHalf(bright[k]);
-                px[4 * k + 3] = one;
+                px[4 * k + 3] = FloatToHalf(map.height[k]);   // the canopy's top, AddCanopy
             }
             return px;
+        }
+
+        /// <summary>
+        /// The water map's 4th channel: the top of what stands on the land (the ground, or the crowns of the plants on
+        /// it), m. The sea's mirror walks it, so the woods show in the water and not only the bare hills (2026-12-09,
+        /// the user: "our terrain is not reflected, the water shows the sky"). The tallest plant in each cell, then
+        /// averaged with the cells round it, so that a lone palm does not stand as a wall but a wood does.
+        /// </summary>
+        static void AddCanopy(ushort[] water, MapData map, IslandFlora.Data flora)
+        {
+            int res = map.resolution, n = res * res;
+            var tall = new float[n];   // m above the ground
+            if (flora != null)
+                foreach (var it in flora.items)
+                {
+                    float h = it.proto < IslandFlora.TreeBase ? FloraMeshes.PalmHeight
+                            : it.proto < IslandFlora.BushBase ? FloraMeshes.TreeHeight
+                            : it.proto < IslandFlora.RockBase ? FloraMeshes.BushHeight : 0.6f;
+                    h *= it.scale;
+                    int i = Mathf.Clamp(Mathf.RoundToInt((it.x - map.origin) / map.cellSize), 0, res - 1);
+                    int j = Mathf.Clamp(Mathf.RoundToInt((it.z - map.origin) / map.cellSize), 0, res - 1);
+                    int k = j * res + i;
+                    float above = it.y + h - System.Math.Max(map.height[k], 0f);
+                    if (above > tall[k]) tall[k] = above;
+                }
+            var tmp = new float[n];
+            BoxBlur(tall, tmp, res, 1, true);
+            BoxBlur(tmp, tall, res, 1, false);
+            for (int k = 0; k < n; k++)
+                water[4 * k + 3] = FloatToHalf(map.height[k] > 0f ? map.height[k] + tall[k] : map.height[k]);
         }
 
         static void BoxBlur(float[] src, float[] dst, int n, int r, bool alongX)
@@ -437,7 +553,15 @@ namespace SailingGame.World
             return (ushort)System.Math.Min(h, sign | 0x7BFFu);
         }
 
-        static int Layer(byte biome) => biome < BiomeLayer.Length ? BiomeLayer[biome] : LMud;
+        static int Layer(byte biome, byte rockKind)
+        {
+            int l = biome < BiomeLayer.Length ? BiomeLayer[biome] : LMud;
+            return l == LRock ? RockLayer[rockKind < RockLayer.Length ? rockKind : 0] : l;
+        }
+
+        /// <summary>The trees, bushes and rocks (M19.6) on the same object; null = bare islands.</summary>
+        IslandFlora Flora => flora != null ? flora : (flora = GetComponent<IslandFlora>());
+        IslandFlora flora;
 
         // ------------------------------------------------------------------ terrain
 
@@ -447,7 +571,7 @@ namespace SailingGame.World
             var t = Stopwatch.StartNew();
             Map = b.map;
             lastSeed = b.map.seed;
-            if (layers == null) layers = MakeLayers();
+            if (layers == null) layers = UsableAssets() ? layerAssets : MakeLayers();
             if (data == null)
             {
                 data = new TerrainData { name = "Islands" };
@@ -472,8 +596,14 @@ namespace SailingGame.World
             terrain.terrainData = data;
             if (terrainMaterial != null) terrain.materialTemplate = terrainMaterial;
             terrain.heightmapPixelError = pixelError;
-            terrain.basemapDistance = 2500f;
-            terrain.drawInstanced = true;
+            // Never the far 'basemap' shader: in the build the land beyond its distance (was 2500 m) was not drawn and the
+            // trees on it hung in the air (user's screenshot 2026-12-09). The full shader everywhere, the LOD stays.
+            terrain.basemapDistance = 100000f;
+            // Not instanced: the instanced terrain takes its normals from a normal-map texture that came out flat in
+            // the build — every slope was lit as level ground, the sunny and the shaded side of a hill the same colour,
+            // and the flat shore glowed like haze (2026-12-09, the user; seen side by side with -captureNoInstancing).
+            // The classic path has the mesh's own normals
+            terrain.drawInstanced = false;
             terrain.drawTreesAndFoliage = false;
             terrain.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
 
@@ -489,7 +619,21 @@ namespace SailingGame.World
             }
             waterTex.SetPixelData(b.water, 0);
             waterTex.Apply(false, false);
-            Debug.Log($"[Map] seed {lastSeed} made in {b.seconds:F2} s (worker), terrain set in {t.ElapsedMilliseconds} ms");
+
+            if (b.hudMinimap != null)
+            {
+                if (hudMinimapTex == null)
+                    hudMinimapTex = new Texture2D(HudMinimapSize, HudMinimapSize, TextureFormat.RGBA32, true)
+                    {
+                        name = "Battle Minimap", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear,
+                        anisoLevel = 4, hideFlags = HideFlags.DontSave,
+                    };
+                hudMinimapTex.SetPixels32(b.hudMinimap);
+                hudMinimapTex.Apply(true, false);
+            }
+            if (Flora != null) Flora.SetData(b.flora);
+            Debug.Log($"[Map] seed {lastSeed} made in {b.seconds:F2} s (worker), terrain set in {t.ElapsedMilliseconds} ms" +
+                      (b.flora != null ? $"; flora {b.flora.items.Length}: palms {b.flora.palms}, trees {b.flora.trees}, bushes {b.flora.bushes}, rocks {b.flora.rocks}" : ""));
         }
 
         float terrainBaseY;
@@ -499,6 +643,7 @@ namespace SailingGame.World
             if (terrain == null || Map == null) return;
             // Unity Terrain can't rotate: the map keeps its axes, only its position follows the battle
             terrain.transform.position = new Vector3(Offset.x + Map.origin, terrainBaseY, Offset.z + Map.origin);
+            if (Flora != null) Flora.Place(Offset);
             PushWater();
         }
 
@@ -519,12 +664,20 @@ namespace SailingGame.World
             if (terrain != null) DestroyImmediate(terrain.gameObject);
             if (data != null) DestroyImmediate(data);
             if (waterTex != null) DestroyImmediate(waterTex);
-            terrain = null; data = null; waterTex = null;
+            if (hudMinimapTex != null) DestroyImmediate(hudMinimapTex);
+            terrain = null; data = null; waterTex = null; hudMinimapTex = null;
             Map = null;
             Shader.SetGlobalVector(WaterParams2Id, Vector4.zero);
         }
 
-        /// <summary>Plain procedural layers until the ComfyUI textures (step 5): a colour with soft noise.</summary>
+        bool UsableAssets()
+        {
+            if (layerAssets == null || layerAssets.Length != LayerCount) return false;
+            foreach (var l in layerAssets) if (l == null) return false;
+            return true;
+        }
+
+        /// <summary>Plain procedural layers when the ComfyUI ones are missing: a colour with soft noise.</summary>
         static TerrainLayer[] MakeLayers()
         {
             var colours = new Color[LayerCount];
@@ -534,8 +687,12 @@ namespace SailingGame.World
             colours[LRock] = new Color(0.44f, 0.41f, 0.37f);
             colours[LMud] = new Color(0.32f, 0.29f, 0.21f);
             colours[LReef] = new Color(0.74f, 0.56f, 0.46f);
-            float[] tile = { 9f, 14f, 18f, 12f, 16f, 7f };
-            float[] grain = { 0.08f, 0.14f, 0.16f, 0.2f, 0.12f, 0.22f };
+            colours[LBasalt] = new Color(0.22f, 0.21f, 0.2f);
+            colours[LSandstone] = new Color(0.62f, 0.47f, 0.32f);
+            colours[LPebbles] = new Color(0.52f, 0.48f, 0.40f);
+            colours[LSeaRock] = new Color(0.27f, 0.27f, 0.22f);
+            float[] tile = { 9f, 14f, 18f, 12f, 16f, 7f, 12f, 12f, 5f, 12f };
+            float[] grain = { 0.08f, 0.14f, 0.16f, 0.2f, 0.12f, 0.22f, 0.2f, 0.2f, 0.25f, 0.22f };
             var result = new TerrainLayer[LayerCount];
             for (int l = 0; l < LayerCount; l++)
             {
@@ -546,6 +703,7 @@ namespace SailingGame.World
                     diffuseTexture = tex,
                     tileSize = new Vector2(tile[l], tile[l]),
                     smoothness = l == LSand || l == LMud ? 0.15f : 0.05f,
+                    smoothnessSource = TerrainLayerSmoothnessSource.Constant,   // not the albedo alpha (see IslandArtBuilder)
                     metallic = 0f,
                     hideFlags = HideFlags.DontSave,
                 };
@@ -594,7 +752,7 @@ namespace SailingGame.World
                 return;
             }
             int s = seed != 0 ? seed : Random.Range(1, int.MaxValue);
-            Apply(Build(s, settings, heightmapResolution, alphamapResolution, seabedBlur));
+            Apply(Build(s, settings, heightmapResolution, alphamapResolution, seabedBlur, Flora != null ? Flora.Capture() : (IslandFlora.Settings?)null));
             Offset = new Vector3(around.x, 0f, around.z);
             PlaceTerrain();
         }

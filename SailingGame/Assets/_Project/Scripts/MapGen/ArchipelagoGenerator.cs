@@ -19,6 +19,7 @@ namespace SailingGame.MapGen
             public Island island;           // null for a skerry cluster
             public float clusterRadius;     // skerry cluster
             public int index;
+            public float sizeScale = 1f;   // v7: a unit that doesn't fit is rolled again smaller
             public float x, z;
             public float Bound => island != null ? island.BoundRadius : clusterRadius + 70f;
             /// <summary>Extra distance from the bound circle until the water is ≥ 20 m deep (for the clear zone).</summary>
@@ -42,18 +43,21 @@ namespace SailingGame.MapGen
             // ---- what to place
             var units = new List<Unit>();
             int count = rng.Range(theme.islandMin, theme.islandMax + 1);
+            if (s.islandCountMin > 0) count = rng.Range(s.islandCountMin, Math.Max(s.islandCountMin, s.islandCountMax) + 1);   // v7: fewer, bigger
             // every repeat of an archetype makes it less likely (user 2026-12-09: "all islands elongated" on one map);
             // atolls get rare after the first
             var weights = (float[])theme.archetypeWeights.Clone();
+            // v7: with only 3–4 islands a slot is not spent on a skerry group (they come small)
+            if (s.islandCountMin > 0) weights[(int)IslandArchetype.Skerries] = 0f;
             bool bigOne = map.style != MapStyle.MainIsland && rng.Chance(s.bigIslandChance);
             for (int k = 0; k < count; k++)
             {
                 var u = new Unit { index = k };
-                float sizeScale = 1f;
+                float sizeScale = s.islandSizeScale;
                 if (k == 0 && (map.style == MapStyle.MainIsland || bigOne))
                 {
                     u.type = theme.mainArchetypes[rng.Range(0, theme.mainArchetypes.Length)];
-                    sizeScale = map.style == MapStyle.MainIsland ? 1.6f : s.bigIslandScale;
+                    sizeScale = (map.style == MapStyle.MainIsland ? s.mainIslandScale : s.bigIslandScale) * s.islandSizeScale;
                 }
                 else
                 {
@@ -61,8 +65,11 @@ namespace SailingGame.MapGen
                     weights[(int)u.type] *= u.type == IslandArchetype.Atoll ? 0.25f : 0.6f;
                 }
 
+                // v7: an atoll ×2 filled half the map and left no room for land: atolls stay at most ×1.2
+                if (u.type == IslandArchetype.Atoll) sizeScale = Math.Min(sizeScale, 1.2f);
                 if (u.type == IslandArchetype.Skerries) u.clusterRadius = rng.Range(80f, 220f);
-                else u.island = Island.Roll(u.type, k, useed, theme, sizeScale);
+                else u.island = Island.Roll(u.type, k, useed, theme, sizeScale, s.islandSizeScale);
+                u.sizeScale = sizeScale;
                 units.Add(u);
             }
 
@@ -82,11 +89,21 @@ namespace SailingGame.MapGen
             foreach (var u in order)
             {
                 bool ok = false;
-                for (int attempt = 0; attempt < 400 && !ok; attempt++)   // v6: 400 (was 120), the sea is smaller
+                // v7: an island that finds no room is rolled again 20% smaller (up to 3 times) rather than dropped
+                for (int shrink = 0; shrink < 4 && !ok; shrink++)
                 {
-                    SampleCandidate(map.style, u, main, s, ref rng, chainAngle, chainOffset, chainBend, out float cx, out float cz);
-                    if (!Fits(u, cx, cz, placed, s, s.minChannel)) continue;
-                    u.x = cx; u.z = cz; ok = true;
+                    if (shrink > 0)
+                    {
+                        if (u.island == null) break;
+                        u.sizeScale *= 0.8f;
+                        u.island = Island.Roll(u.type, u.index, useed, theme, u.sizeScale, s.islandSizeScale);
+                    }
+                    for (int attempt = 0; attempt < 400 && !ok; attempt++)   // v6: 400 (was 120), the sea is smaller
+                    {
+                        SampleCandidate(map.style, u, main, s, ref rng, chainAngle, chainOffset, chainBend, out float cx, out float cz);
+                        if (!Fits(u, cx, cz, placed, s, s.minChannel)) continue;
+                        u.x = cx; u.z = cz; ok = true;
+                    }
                 }
                 if (!ok) continue;   // map is full: drop it
                 placed.Add(u);
@@ -579,7 +596,7 @@ namespace SailingGame.MapGen
                 if (main != null && rng.Chance(0.7f))
                 {
                     float a = rng.Range(0f, 6.2831853f);
-                    float r = main.Bound + u.Bound + s.minChannel + rng.Range(0f, 1000f);   // v6: was 1300
+                    float r = main.Bound + u.Bound + s.minChannel + rng.Range(0f, 800f);   // v7: was 1000 (map −20%), v6: 1300
                     x = main.x + (float)Math.Cos(a) * r; z = main.z + (float)Math.Sin(a) * r;
                     return;
                 }

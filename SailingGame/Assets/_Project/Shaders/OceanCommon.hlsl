@@ -9,7 +9,8 @@ float _OceanTime;
 float4 _OceanWindDir;       // xy = direction the waves travel toward (world x, z)
 
 // Battle map under the sea (set by World/IslandMap.cs, MECHANICS.md M19.5), one texel per map vertex:
-// x = ground height (m, + land, − depth), y = distance to the nearest land (m), z = sea-floor brightness (0…1)
+// x = ground height (m, + land, − depth), y = distance to the nearest land (m), z = sea-floor brightness (0…1),
+// w = top of what stands there: the ground, or the crowns of the plants on it (m; IslandMap.AddCanopy)
 TEXTURE2D(_IslandMapTex); SAMPLER(sampler_IslandMapTex);
 float4 _IslandMapParams;   // xy = world xz of texel (0, 0), z = 1 / cell size, w = texels per side
 float4 _IslandMapParams2;  // x = enabled, y = depth where the waves are full (m), z = wave share at the shore, w = depth below which they die out (m)
@@ -21,6 +22,15 @@ float3 OceanIslandSample(float2 xz)
     float2 uv = ((xz - _IslandMapParams.xy) * _IslandMapParams.z + 0.5) / _IslandMapParams.w;
     if (any(uv < 0.0) || any(uv > 1.0)) return float3(-1000.0, 2000.0, 0.5);
     return SAMPLE_TEXTURE2D_LOD(_IslandMapTex, sampler_IslandMapTex, uv, 0).xyz;
+}
+
+// Top of the land and its woods at a point, m (the sea's mirror walks it); far below the sea off the map
+float OceanIslandTop(float2 xz)
+{
+    if (_IslandMapParams2.x < 0.5) return -1000.0;
+    float2 uv = ((xz - _IslandMapParams.xy) * _IslandMapParams.z + 0.5) / _IslandMapParams.w;
+    if (any(uv < 0.0) || any(uv > 1.0)) return -1000.0;
+    return SAMPLE_TEXTURE2D_LOD(_IslandMapTex, sampler_IslandMapTex, uv, 0).w;
 }
 
 // Share of the open sea's wave height over this ground (same formula as IslandMap.WaveScale on the CPU)

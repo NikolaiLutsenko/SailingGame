@@ -44,7 +44,7 @@ namespace SailingGame.MapGen
                 archetypeWeights = W(0f, 0f, 0f, 1f, 0f, 0.35f, 0f),
                 mainArchetypes = new[] { IslandArchetype.Atoll },
                 islandMin = 10, islandMax = 15, sandbankMin = 3, sandbankMax = 6,
-                heightScale = 1f, cliffBias = -0.6f, reefChance = 0.75f, coral = 0.8f,
+                heightScale = 1f, cliffBias = -0.6f, reefChance = 0.75f, coral = 0.95f,
             },
             new ThemeProfile
             {
@@ -52,7 +52,7 @@ namespace SailingGame.MapGen
                 archetypeWeights = W(0f, 0.3f, 0.45f, 0.6f, 0f, 0f, 1f),
                 mainArchetypes = new[] { IslandArchetype.Hills, IslandArchetype.Crescent },
                 islandMin = 9, islandMax = 13, sandbankMin = 2, sandbankMax = 5,
-                heightScale = 0.55f, cliffBias = -0.3f, reefChance = 0.35f, coral = 0.45f,
+                heightScale = 0.55f, cliffBias = -0.3f, reefChance = 0.35f, coral = 0.65f,
             },
             new ThemeProfile
             {
@@ -69,7 +69,7 @@ namespace SailingGame.MapGen
                 mainArchetypes = new[] { IslandArchetype.Mountain, IslandArchetype.Ridge, IslandArchetype.Crescent,
                                          IslandArchetype.Hills },
                 islandMin = 9, islandMax = 14, sandbankMin = 2, sandbankMax = 5,
-                heightScale = 1f, cliffBias = 0f, reefChance = 0.45f, coral = 0.55f,
+                heightScale = 1f, cliffBias = 0f, reefChance = 0.45f, coral = 0.75f,
             },
         };
     }

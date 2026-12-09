@@ -1,0 +1,141 @@
+{
+  "_comment": "Islands: terrain layers, rocks, bark and leaf cards (generate_comfy.py; PLAN_MapGen step 5, MECHANICS.md M19.6). Ground: seam both ways; leaves: cutout on white. Tropical archipelago, 18th century. Looks follow the user's references (Downloads/Telegram Desktop/MapReferences, 2026-12-09): lush tropical canopy, grey karst limestone, dark volcanic shore rock, white coral sand, turquoise lagoons with dark coral patches.",
+  "out_dir": "SailingGame/Assets/_Project/Art/Islands/Textures",
+  "seed": 7301,
+  "suffix": "seamless tileable texture, the surface fills the entire frame edge to edge, flat orthographic top-down view, even diffuse overcast lighting, no shadows, no vignette, no borders, photorealistic, highly detailed, uniform detail across the whole frame",
+  "textures": {
+    "Ground_Sand": {
+      "seam": "both",
+      "size": 2048,
+      "normal": 1.2,
+      "prompt": "macro photograph of dry tropical beach sand seen from directly above, warm cream and pale golden fine sand grains, perfectly even granular surface with no ripples, no lines, no streaks and no footprints, a few tiny shell fragments and darker specks scattered randomly",
+      "seed": 23,
+      "tint": [
+        0.86,
+        0.82,
+        0.74
+      ],
+      "_comment": "2026-12-09, the user: straight lines repeat on the sand — the old one had a wavy ridge across each tile"
+    },
+    "Ground_Grass": {
+      "seam": "both",
+      "size": 2048,
+      "normal": 1.6,
+      "prompt": "lush green tropical grass and low herbs on a hillside seen from directly above, dense fresh green and yellow-green blades, small clumps of ferns, a few patches of reddish-brown soil"
+    },
+    "Ground_Forest": {
+      "seam": "both",
+      "size": 2048,
+      "normal": 2.2,
+      "seed": 31,
+      "prompt": "looking straight down at a tropical rainforest floor, dense layer of fallen brown and olive leaves, patches of green moss, small fern fronds and low seedlings, thin twisting roots and twigs, dark damp soil showing between, evenly spread over the whole frame",
+      "_comment": "2026-12-09, the user: the old canopy-from-above texture (round crowns) under the trees spoiled everything; now the ground under the forest"
+    },
+    "Ground_Rock": {
+      "seam": "both",
+      "size": 2048,
+      "normal": 2.4,
+      "prompt": "weathered grey karst limestone rock face, sharp eroded ridges, vertical fluting and deep cracks, dark water streaks, patches of pale lichen and a little green moss",
+      "tint": [
+        0.78,
+        0.77,
+        0.73
+      ]
+    },
+    "Ground_Mud": {
+      "seam": "both",
+      "size": 2048,
+      "normal": 1.2,
+      "seed": 31,
+      "prompt": "looking straight down at a tropical lagoon sea floor with the water removed, dense dark green seagrass meadow and dark brown coral rubble with olive algae, irregular clumps, small gaps of pale sand, evenly spread over the whole frame, flat even lighting",
+      "_comment": "2026-12-09: was grey mud; the layer is now the dark seagrass / coral patches on the shallow sea floor (no land biome uses it), the user: 'under the water along the shore there is nothing, perfectly smooth'"
+    },
+    "Ground_Reef": {
+      "seam": "both",
+      "size": 2048,
+      "normal": 2.0,
+      "prompt": "looking straight down at an exposed coral reef flat at low tide, no water, a continuous mosaic of brown, olive, ochre and pale coral heads, branching coral and coral rubble with small patches of white sand between, evenly spread over the whole frame",
+      "seed": 9
+    },
+    "Rock_Basalt": {
+      "seam": "both",
+      "size": 2048,
+      "normal": 2.4,
+      "prompt": "dark weathered volcanic basalt rock surface, rough granular texture, small cracks, rust brown and dark grey tones, a little green lichen"
+    },
+    "Bark_Palm": {
+      "seam": "both",
+      "size": 1024,
+      "normal": 2.0,
+      "prompt": "close-up of a coconut palm tree trunk bark, horizontal ring scars of fallen leaves running across the frame, grey-brown fibrous weathered bark"
+    },
+    "Bark_Tree": {
+      "seam": "both",
+      "size": 1024,
+      "normal": 2.2,
+      "prompt": "close-up of tropical hardwood tree bark, deep vertical furrows running top to bottom, grey-brown bark with a little green moss"
+    },
+    "Leaf_Palm": {
+      "cutout": true,
+      "size": 2048,
+      "normal": 1.0,
+      "suffix": "flatbed scanner image on a pure white background, crisp sharp edges, even flat lighting, no shadow, the whole object in frame, highly detailed botanical scan",
+      "prompt": "one fresh green coconut palm leaf (Cocos nucifera) laid flat on white paper, vertical, stalk at the bottom center, a straight midrib to the top with dozens of long narrow pointed leaflets on both sides, each leaflet crisp and distinct",
+      "seed": 23
+    },
+    "Leaf_Broadleaf": {
+      "cutout": true,
+      "size": 2048,
+      "normal": 1.0,
+      "suffix": "flatbed scanner image on a pure white background, crisp sharp edges, even flat lighting, no shadow, the whole object in frame, highly detailed botanical scan",
+      "prompt": "a leafy branch of a tropical tree with many glossy oval green leaves of different sizes and shades arranged irregularly, filling a big roughly round shape, thin brown twigs"
+    },
+    "Leaf_Bush": {
+      "cutout": true,
+      "size": 2048,
+      "normal": 1.0,
+      "suffix": "flatbed scanner image on a pure white background, crisp sharp edges, even flat lighting, no shadow, the whole object in frame, highly detailed botanical scan",
+      "prompt": "a dense twig of a wild coastal shrub with many small oval dark green and olive leaves densely packed, filling a big roughly round shape"
+    },
+    "Rock_Sandstone": {
+      "seam": "both",
+      "size": 2048,
+      "normal": 2.4,
+      "prompt": "weathered ochre and tan sandstone cliff rock face, layered strata, vertical cracks and rough blocks, orange-brown and pale grey tones, patches of dark lichen",
+      "tint": [
+        0.88,
+        0.84,
+        0.86
+      ]
+    },
+    "Seabed_Pebbles": {
+      "seam": "both",
+      "size": 2048,
+      "normal": 1.8,
+      "seed": 41,
+      "prompt": "looking straight down at a shallow tropical sea floor with the water removed, rounded smooth pebbles and cobbles of grey, ochre and pale brown stone mixed with coarse sand and broken shells, a few tufts of olive algae, evenly spread over the whole frame, flat even lighting",
+      "_comment": "2026-12-09, the user: more sea-floor variety by the shore — pebbles, rocks (M19.6)"
+    },
+    "Seabed_Rock": {
+      "seam": "both",
+      "size": 2048,
+      "normal": 2.2,
+      "seed": 57,
+      "prompt": "close-up of a flat rocky shore platform at low tide seen from directly above, rough dark grey and brown rock slabs with deep cracks and small boulders, patches of olive green and brown algae and a little pink encrusting coralline algae, coarse sand in the cracks, the rock covers the entire frame, no water, no circle, flat even lighting",
+      "_comment": "2026-12-09, the user: rocks under water by the shore (M19.6)"
+    },
+    "Ground_Slope": {
+      "seam": "both",
+      "size": 2048,
+      "normal": 2.0,
+      "seed": 67,
+      "prompt": "macro photograph of bare weathered sandstone ground seen from directly above, muted tan and light brown crumbly rock and packed sandy soil, fine grit, tiny pebbles and small flat rock chips scattered uniformly and randomly, subtle soft colour variation, uniform texture with no rows, no stripes, no lines, no large stones, no plants",
+      "_comment": "2026-12-09, the user: straight repeating lines on the slopes; the Rock_Sandstone layer now uses this instead of the rock texture (the rock meshes keep Rock_Sandstone)",
+      "tint": [
+        0.9,
+        0.88,
+        0.86
+      ]
+    }
+  }
+}

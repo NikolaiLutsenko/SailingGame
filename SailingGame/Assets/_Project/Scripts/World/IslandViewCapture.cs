@@ -1,0 +1,327 @@
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using SailingGame.Core;
+using SailingGame.Weather;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace SailingGame.World
+{
+    /// <summary>
+    /// F12 in the game: the islands photographed from six fixed angles, like the reference photos (high aerial, low
+    /// aerial, from a ship, from above, along the shore, over the forest), in a clear day, without the HUD, into
+    /// Screenshots/islands/&lt;map seed&gt;. The weather and the time are put back after. For judging the islands' look
+    /// (PLAN_MapGen step 6) without asking for screenshots.
+    /// </summary>
+    public class IslandViewCapture : MonoBehaviour
+    {
+        const int Width = 1920, Height = 1080;
+        static IslandViewCapture instance;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void Create()
+        {
+            if (instance != null) return;
+            var go = new GameObject("~IslandViewCapture") { hideFlags = HideFlags.HideAndDontSave };
+            DontDestroyOnLoad(go);
+            instance = go.AddComponent<IslandViewCapture>();
+        }
+
+        bool busy;
+        string note;
+        float noteUntil;
+
+        void Start()
+        {
+            // The built game run with -captureIslands: starts the battle itself, takes the views and quits, so Claude
+            // can look at the islands and the sea after a change without asking for screenshots
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureIslands") >= 0)
+                StartCoroutine(Auto());
+        }
+
+        IEnumerator Auto()
+        {
+            // -postSat / -postCon <n>: the neutral grade's saturation and contrast; -postTonemap aces|neutral|none:
+            // to compare looks on the same views
+            var sky = FindFirstObjectByType<WeatherSky>();
+            if (sky != null)
+            {
+                if (float.TryParse(Arg("-postSat", ""), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float sat)) sky.post.saturation = sat;
+                if (float.TryParse(Arg("-postCon", ""), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float con)) sky.post.contrast = con;
+            }
+            string tm = Arg("-postTonemap", "");
+            if (tm != "")
+                foreach (var v in FindObjectsByType<UnityEngine.Rendering.Volume>(FindObjectsSortMode.None))
+                    if (v.sharedProfile != null && v.sharedProfile.TryGet(out UnityEngine.Rendering.Universal.Tonemapping t))
+                        t.mode.value = tm == "neutral" ? UnityEngine.Rendering.Universal.TonemappingMode.Neutral
+                                     : tm == "none" ? UnityEngine.Rendering.Universal.TonemappingMode.None
+                                     : UnityEngine.Rendering.Universal.TonemappingMode.ACES;
+            // -captureNoSea: the sea's surface hidden (to tell what on the shore is the sea's and what the land's)
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureNoSea") >= 0)
+                foreach (var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+                    if (r.sharedMaterial != null && r.sharedMaterial.shader != null && r.sharedMaterial.shader.name.Contains("Ocean"))
+                        r.enabled = false;
+            // -captureSeed <n>: the same map every run, to compare before and after a change
+            if (int.TryParse(Arg("-captureSeed", ""), out int mapSeed))
+            {
+                while (IslandMap.Instance == null) yield return null;
+                IslandMap.Instance.SetNextSeed(mapSeed);
+            }
+            float give = Time.realtimeSinceStartup + 120f;
+            UI.ShipSelectWindow window = null;
+            while (Time.realtimeSinceStartup < give)
+            {
+                if (window == null) window = FindFirstObjectByType<UI.ShipSelectWindow>();
+                if (window != null && window.StartNow()) break;
+                yield return null;
+            }
+            // -captureStartup: what the player sees in the first seconds of the battle (what pops in late)
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureStartup") >= 0)
+            {
+                string sdir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Screenshots", "startup"));
+                Directory.CreateDirectory(sdir);
+                float t0 = Time.realtimeSinceStartup;
+                int frame0 = Time.frameCount;
+                foreach (float at in new[] { 0f, 0.5f, 1f, 2f, 4f, 8f })
+                {
+                    while (Time.realtimeSinceStartup - t0 < at) yield return null;
+                    yield return new WaitForEndOfFrame();
+                    var shot = ScreenCapture.CaptureScreenshotAsTexture();
+                    File.WriteAllBytes(Path.Combine(sdir, $"t{at:0.0}s_f{Time.frameCount - frame0}.png"), shot.EncodeToPNG());
+                    Destroy(shot);
+                }
+                Debug.Log("[Capture] startup frames → " + sdir);
+            }
+            // the battle settles: the terrain is placed, the weather and the reflections are made
+            while (AI.BattleManager.Loading) yield return null;
+            float until = Time.realtimeSinceStartup + 4f;
+            while (Time.realtimeSinceStartup < until) yield return null;
+            yield return Run();
+            Application.Quit();
+        }
+
+        void Update()
+        {
+            var kb = Keyboard.current;
+            if (!busy && kb != null && kb.f12Key.wasPressedThisFrame) StartCoroutine(Run());
+        }
+
+        void OnGUI()
+        {
+            if (Time.unscaledTime > noteUntil || string.IsNullOrEmpty(note)) return;
+            GUI.Label(new Rect(20, Screen.height - 60, 900, 24), note);
+        }
+
+        IEnumerator Run()
+        {
+            var terrain = FindFirstObjectByType<Terrain>();
+            var main = Camera.main;
+            if (terrain == null || main == null) { Say("Фото островів: немає терену або камери"); yield break; }
+            if (!FindIsland(terrain, out Vector3 centre, out float radius, out Vector3 shore, out Vector3 outward))
+            { Say("Фото островів: на мапі немає суші"); yield break; }
+            busy = true;
+            GameTime.Hold(this);
+
+            // a clear day; the weather is put back after
+            var weather = WeatherSystem.Instance;
+            WeatherSelection was = default; int wasSeed = 0; bool changed = false;
+            if (weather != null && weather.database != null && weather.Selection.state != null)
+            {
+                was = weather.Selection; wasSeed = weather.Seed;
+                var sel = was;
+                // -captureTime / -captureState / -captureClouds <asset name> pick another weather for the views
+                sel.time = Find(weather.database.times, Arg("-captureTime", "Day")) ?? sel.time;
+                sel.state = Find(weather.database.states, Arg("-captureState", "Light")) ?? sel.state;
+                sel.cloudiness = Find(weather.database.cloudiness, Arg("-captureClouds", "Few")) ?? sel.cloudiness;
+                sel.rain = Find(weather.database.rain, "None") ?? sel.rain;
+                weather.Apply(sel, wasSeed);
+                changed = true;
+            }
+
+            string seed = IslandMap.Instance != null && IslandMap.Instance.Map != null ? IslandMap.Instance.Map.seed.ToString() : "map";
+            string root = Application.isEditor ? Path.Combine(Application.dataPath, "..", "..", "Screenshots", "islands")
+                                               : Path.Combine(Application.dataPath, "..", "Screenshots", "islands");
+            string tag = Arg("-captureTag", "");   // a sub-folder per variant
+            string dir = Path.GetFullPath(Path.Combine(root, seed, tag));
+            Directory.CreateDirectory(dir);
+
+            var go = new GameObject("~IslandCaptureCam") { hideFlags = HideFlags.DontSave };
+            var cam = go.AddComponent<Camera>();
+            cam.CopyFrom(main);
+            var src = main.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
+            var dst = go.AddComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
+            if (src != null)
+            {
+                dst.renderPostProcessing = src.renderPostProcessing;
+                dst.antialiasing = src.antialiasing;
+                dst.antialiasingQuality = src.antialiasingQuality;
+                dst.renderShadows = src.renderShadows;
+            }
+            cam.fieldOfView = 50f;
+            cam.farClipPlane = Mathf.Max(main.farClipPlane, 12000f);
+            var rt = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32) { antiAliasing = 1 };
+            cam.targetTexture = rt;
+            cam.depth = main.depth - 1;
+            IslandFlora.ViewOverride = cam;
+            // the clouds are drawn for Camera.main only: the capture camera is the main one while it works
+            string mainTag = main.tag;
+            main.tag = "Untagged";
+            go.tag = "MainCamera";
+
+            Vector3 side = Vector3.Cross(Vector3.up, outward);
+            float Ground(Vector3 p) => Mathf.Max(0f, terrain.SampleHeight(p) + terrain.transform.position.y);
+            Vector3 At(Vector3 p, float above) { p.y = Ground(p) + above; return p; }
+            Vector3 inland = centre - outward * radius * 0.25f;
+            var sunLight = RenderSettings.sun;
+            Vector3 sunward = sunLight != null ? Vector3.ProjectOnPlane(-sunLight.transform.forward, Vector3.up) : outward;
+            sunward = sunward.sqrMagnitude > 1e-4f ? sunward.normalized : outward;
+            // a point of the sea 600 m ahead along a direction: the view looks ~2.4° down, the horizon in the upper part
+            static Vector3 SeaAhead(Vector3 from, Vector3 dir) { var p = from + dir * 600f; p.y = 0f; return p; }
+            var views = new List<(string, Vector3, Vector3)>
+            {
+                ("1_aerial_high", centre + outward * radius * 2.2f + Vector3.up * radius * 0.9f, centre),
+                ("2_aerial_low", centre - outward * radius * 1.8f + side * radius * 0.8f + Vector3.up * radius * 0.35f, centre),
+                ("3_from_ship", shore + outward * 900f + side * 300f + Vector3.up * 9f, At(shore, 30f)),
+                ("4_from_above", centre + Vector3.up * radius * 2.6f - outward * radius * 0.6f, centre),
+                ("5_shore_close", shore + outward * 250f + side * 250f + Vector3.up * 120f, shore - side * 250f),
+                ("6_over_forest", At(inland, 70f) + outward * 120f, At(inland - outward * 400f, 0f)),
+                // from a ship's deck, the island in the mirror of the sea close by (2026-12-09)
+                ("7_shore_from_deck", shore + outward * 450f + Vector3.up * 12f, At(shore, 8f)),
+                // the beach from a boat 90 m out: the sand's colour, the surf, the sea floor by the shore
+                ("10_beach_close", shore + outward * 90f + side * 30f + Vector3.up * 7f, At(shore - outward * 20f, 1f)),
+                // over the open sea away from the island, toward the sun and away from it (the far sea's brightness)
+                ("8_open_sea_sunward", shore + outward * 1500f + Vector3.up * 25f, SeaAhead(shore + outward * 1500f, sunward)),
+                ("9_open_sea_downsun", shore + outward * 1500f + Vector3.up * 25f, SeaAhead(shore + outward * 1500f, -sunward)),
+            };
+            // -captureNoInstancing: the terrain drawn the classic way (diagnostics of its normals)
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureNoInstancing") >= 0) terrain.drawInstanced = false;
+            // -captureNoLand: the terrain hidden (to tell what draws over the land)
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureNoLand") >= 0) terrain.drawHeightmap = false;
+            // -captureFlatLand: the terrain layers without their normal maps (diagnostics)
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureFlatLand") >= 0)
+            {
+                var ls = terrain.terrainData.terrainLayers;
+                for (int i = 0; i < ls.Length; i++) { var c = Instantiate(ls[i]); c.normalMapTexture = null; ls[i] = c; }
+                terrain.terrainData.terrainLayers = ls;
+            }
+            int n = 0;
+            foreach (var (name, eye, at) in views)
+            {
+                go.transform.SetPositionAndRotation(eye, Quaternion.LookRotation(at - eye, Vector3.up));
+                // a few frames: the flora gathers for the new view, the sky and the exposure settle
+                // (the clouds build up their picture over many frames)
+                for (int f = 0; f < 40; f++) yield return null;
+                yield return new WaitForEndOfFrame();
+                RenderTexture.active = rt;
+                var tex = new Texture2D(Width, Height, TextureFormat.RGB24, false);
+                tex.ReadPixels(new Rect(0, 0, Width, Height), 0, 0);
+                tex.Apply();
+                RenderTexture.active = null;
+                File.WriteAllBytes(Path.Combine(dir, name + ".png"), tex.EncodeToPNG());
+                Destroy(tex);
+                n++;
+            }
+
+            IslandFlora.ViewOverride = null;
+            go.tag = "Untagged";
+            main.tag = mainTag;
+            cam.targetTexture = null;
+            Destroy(go);
+            rt.Release();
+            Destroy(rt);
+            if (changed) weather.Apply(was, wasSeed);
+            GameTime.Release(this);
+            busy = false;
+            Debug.Log($"[Capture] islands: {n} views written to {dir} (island centre {centre:F0}, radius {radius:F0} m)");
+            Say($"Фото островів: {n} знімків → {dir}");
+        }
+
+        static string Arg(string name, string fallback)
+        {
+            var args = System.Environment.GetCommandLineArgs();
+            int i = System.Array.IndexOf(args, name);
+            return i >= 0 && i + 1 < args.Length ? args[i + 1] : fallback;
+        }
+
+        void Say(string s) { note = s; noteUntil = Time.unscaledTime + 6f; Debug.Log("[Capture] " + s); }
+
+        static T Find<T>(T[] list, string name) where T : Object
+        {
+            if (list == null) return null;
+            foreach (var o in list) if (o != null && o.name == name) return o;
+            return null;
+        }
+
+        /// <summary>
+        /// The biggest land on the terrain (its land cells nearest to the heaviest one), its centre and radius, and a
+        /// shore point: from the centre along the longest open way out (where the island ends nearest).
+        /// </summary>
+        static bool FindIsland(Terrain t, out Vector3 centre, out float radius, out Vector3 shore, out Vector3 outward)
+        {
+            const int N = 160;
+            var pos = t.transform.position;
+            var size = t.terrainData.size;
+            float step = size.x / N;
+            var land = new bool[N * N];
+            int count = 0;
+            for (int j = 0; j < N; j++)
+                for (int i = 0; i < N; i++)
+                {
+                    var p = new Vector3(pos.x + (i + 0.5f) * step, 0f, pos.z + (j + 0.5f) * size.z / N);
+                    if (t.SampleHeight(p) + pos.y > 1f) { land[j * N + i] = true; count++; }
+                }
+            centre = shore = outward = Vector3.zero; radius = 0f;
+            if (count == 0) return false;
+
+            // largest connected piece
+            var label = new int[N * N];
+            int best = 0, bestSize = 0, next = 0;
+            var stack = new Stack<int>();
+            for (int k = 0; k < N * N; k++)
+            {
+                if (!land[k] || label[k] != 0) continue;
+                next++; int sz = 0;
+                stack.Push(k); label[k] = next;
+                while (stack.Count > 0)
+                {
+                    int c = stack.Pop(); sz++;
+                    int ci = c % N, cj = c / N;
+                    for (int d = 0; d < 4; d++)
+                    {
+                        int ni = ci + (d == 0 ? 1 : d == 1 ? -1 : 0), nj = cj + (d == 2 ? 1 : d == 3 ? -1 : 0);
+                        if (ni < 0 || nj < 0 || ni >= N || nj >= N) continue;
+                        int nk = nj * N + ni;
+                        if (land[nk] && label[nk] == 0) { label[nk] = next; stack.Push(nk); }
+                    }
+                }
+                if (sz > bestSize) { bestSize = sz; best = next; }
+            }
+            double sx = 0, sz2 = 0;
+            for (int k = 0; k < N * N; k++)
+                if (label[k] == best) { sx += k % N; sz2 += k / N; }
+            float cx = (float)(sx / bestSize), cz = (float)(sz2 / bestSize);
+            centre = new Vector3(pos.x + (cx + 0.5f) * step, 0f, pos.z + (cz + 0.5f) * size.z / N);
+            radius = Mathf.Max(400f, Mathf.Sqrt(bestSize / Mathf.PI) * step);
+            centre.y = Mathf.Max(0f, t.SampleHeight(centre) + pos.y) * 0.5f;
+
+            // the shore: the direction where the land ends soonest (a facing coast), walked out from the centre
+            float bestD = float.MaxValue;
+            for (int a = 0; a < 16; a++)
+            {
+                float ang = a * Mathf.PI * 2f / 16f;
+                var dir = new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang));
+                for (float d = 50f; d < radius * 3f; d += 25f)
+                {
+                    var p = new Vector3(centre.x, 0f, centre.z) + dir * d;
+                    if (t.SampleHeight(p) + pos.y > 0.5f) continue;
+                    if (d < bestD) { bestD = d; outward = dir; shore = p; }
+                    break;
+                }
+            }
+            if (bestD == float.MaxValue) { outward = Vector3.forward; shore = centre + outward * radius; }
+            shore.y = 0f;
+            return true;
+        }
+    }
+}
