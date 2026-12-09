@@ -27,7 +27,7 @@ namespace SailingGame.AI
         [Range(0f, 1f)] public float minCoverage = 0.3f;
 
         [Header("Tactics")]
-        [Tooltip("Seconds between rethinking what to do (× his habits: Slow thinker 1.5, Fidgety 0.6)")]
+        [Tooltip("Seconds between rethinking what to do (× his mind 1.6..0.625 and habits: Slow thinker 1.5, Fidgety 0.6)")]
         public float reassessInterval = 1.5f;
 
         [Header("Judgement (MECHANICS.md M6.9.8): the head, over any captain's character")]

@@ -186,7 +186,7 @@ namespace SailingGame.UI
             }
             GUI.Label(new Rect(r.x, r.y, r.width, 22), "Рішення капітана", head);
             GUI.Label(new Rect(r.x, r.y + 22, r.width, 18),
-                $"рішень {n} (так — {yes}); оцінені за 20 с: вдалих {g}, невдалих {b}, нейтральних {ev}. Оцінка — обмін шкодою: її втрати мінус наші (люди + корпус).", small);
+                $"рішень {n} (так — {yes}); оцінені за 20 с: вдалих {g}, невдалих {b}, нейтральних {ev}. Оцінка — обмін шкодою: його втрати мінус наші (люди + корпус).", small);
             float timeW = 52f, verdictW = 96f, textW = r.width - timeW - verdictW - 30f;
             float total = 0f;
             var heights = new float[list.Count];

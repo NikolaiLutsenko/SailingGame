@@ -17,7 +17,8 @@
         "stubbornness": 0.85,
         "unpredictability": 0.1,
         "learning": 0.4,
-        "teamwork": 0.8
+        "teamwork": 0.8,
+        "mind": 0.3
     },
     "tricks": {
         "cripple": 0.0,

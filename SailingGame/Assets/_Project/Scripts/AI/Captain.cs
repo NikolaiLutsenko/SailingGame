@@ -3,11 +3,11 @@ using UnityEngine;
 
 namespace SailingGame.AI
 {
-    /// <summary>The 16 axes of a captain's character, each 0..1 (MECHANICS.md M6.9.2).</summary>
+    /// <summary>The 17 axes of a captain's character, each 0..1 (MECHANICS.md M6.9.2). New axes go at the end (saved files keep their order).</summary>
     public enum Axis
     {
         Aggression, Risk, Range, FireDiscipline, RigTarget, CrewTarget, Manoeuvre, Seamanship,
-        Cunning, Nerve, RepairDelay, Predation, Stubbornness, Unpredictability, Learning, Teamwork,
+        Cunning, Nerve, RepairDelay, Predation, Stubbornness, Unpredictability, Learning, Teamwork, Mind,
     }
 
     /// <summary>Tricks: only a captain who has one uses it, with a mastery 0..1 (MECHANICS.md M6.9.6).</summary>
@@ -20,12 +20,12 @@ namespace SailingGame.AI
     public enum Act { Bold, Shy, Ram, Patience, FightsOn, KeepsWay, ReadsWind, ReadsPositions, CopyPlayers, Rake }
 
     /// <summary>
-    /// A captain: a name, 16 axes, tricks with their mastery, habits. Everything the AI does differently follows from
+    /// A captain: a name, 17 axes, tricks with their mastery, habits. Everything the AI does differently follows from
     /// these numbers (leanings, ranges, thresholds, taste in shot); nothing else is set by hand. MECHANICS.md M6.9.
     /// </summary>
     public class Captain
     {
-        public const int AxisCount = 16, TrickCount = 9, HabitCount = 11;
+        public const int AxisCount = 17, TrickCount = 9, HabitCount = 11;
 
         public string name = "Капітан";
         public readonly float[] axes = new float[AxisCount];
@@ -58,33 +58,110 @@ namespace SailingGame.AI
         float Inv(Axis a) => 1f - this[a];
         static float Lean(float mix) => 0.15f + 0.70f * Mathf.Clamp01(mix);
 
-        /// <summary>His leaning toward an action every captain has: 15..85%.</summary>
-        public float Lean(Act a) => a switch
+        /// <summary>One axis in a leaning: its weight, and whether it counts the other way round (1 − axis).</summary>
+        public readonly struct Term
         {
-            Act.Bold => Lean(0.5f * this[Axis.Aggression] + 0.3f * this[Axis.Risk] + 0.2f * Inv(Axis.Range)),
-            Act.Shy => Lean(0.4f * Inv(Axis.Risk) + 0.3f * this[Axis.Manoeuvre] + 0.3f * Inv(Axis.Aggression)),
-            Act.Ram => Lean(0.55f * this[Axis.Aggression] + 0.25f * this[Axis.Risk] + 0.2f * Inv(Axis.Range)),
-            Act.Patience => Lean(0.6f * this[Axis.RepairDelay] + 0.2f * this[Axis.Aggression] + 0.2f * this[Axis.Risk]),
-            Act.FightsOn => Lean(0.4f * this[Axis.Risk] + 0.3f * this[Axis.Nerve] + 0.3f * this[Axis.Aggression]),
-            Act.KeepsWay => Lean(0.6f * this[Axis.Seamanship] + 0.4f * this[Axis.Manoeuvre]),
-            Act.ReadsWind => Lean(this[Axis.Seamanship]),
-            Act.ReadsPositions => Lean(0.6f * this[Axis.Cunning] + 0.4f * this[Axis.Learning]),
-            Act.CopyPlayers => Lean(this[Axis.Learning]),
-            _ => Lean(0.6f * this[Axis.Manoeuvre] + 0.2f * this[Axis.Aggression] + 0.2f * this[Axis.Cunning]),   // Rake
+            public readonly Axis axis; public readonly float w; public readonly bool inv;
+            public Term(Axis axis, float w, bool inv = false) { this.axis = axis; this.w = w; this.inv = inv; }
+        }
+        static Term T(Axis a, float w) => new Term(a, w);
+        static Term N(Axis a, float w) => new Term(a, w, true);
+
+        /// <summary>What a leaning toward an action every captain has is made of (weights sum to 1). MECHANICS.md M6.9.4.</summary>
+        public static Term[] Mix(Act a) => a switch
+        {
+            Act.Bold => new[] { T(Axis.Aggression, 0.5f), T(Axis.Risk, 0.3f), N(Axis.Range, 0.2f) },
+            Act.Shy => new[] { N(Axis.Risk, 0.4f), T(Axis.Manoeuvre, 0.3f), N(Axis.Aggression, 0.3f) },
+            Act.Ram => new[] { T(Axis.Aggression, 0.55f), T(Axis.Risk, 0.25f), N(Axis.Range, 0.2f) },
+            Act.Patience => new[] { T(Axis.RepairDelay, 0.6f), T(Axis.Aggression, 0.2f), T(Axis.Risk, 0.2f) },
+            Act.FightsOn => new[] { T(Axis.Risk, 0.4f), T(Axis.Nerve, 0.3f), T(Axis.Aggression, 0.3f) },
+            Act.KeepsWay => new[] { T(Axis.Seamanship, 0.6f), T(Axis.Manoeuvre, 0.4f) },
+            Act.ReadsWind => new[] { T(Axis.Seamanship, 1f) },
+            Act.ReadsPositions => new[] { T(Axis.Cunning, 0.6f), T(Axis.Learning, 0.4f) },
+            Act.CopyPlayers => new[] { T(Axis.Learning, 1f) },
+            _ => new[] { T(Axis.Manoeuvre, 0.6f), T(Axis.Aggression, 0.2f), T(Axis.Cunning, 0.2f) },   // Rake
         };
 
-        /// <summary>His leaning toward a trick (if he has it): 15..85%.</summary>
-        public float Lean(Trick t) => t switch
+        /// <summary>What a leaning toward a trick is made of (weights sum to 1). MECHANICS.md M6.9.6.</summary>
+        public static Term[] Mix(Trick t) => t switch
         {
-            Trick.Cripple => Lean(0.6f * this[Axis.Predation] + 0.4f * this[Axis.Manoeuvre]),
-            Trick.Feint => Lean(0.7f * this[Axis.Cunning] + 0.3f * this[Axis.Risk]),
-            Trick.Ambush => Lean(0.6f * this[Axis.FireDiscipline] + 0.4f * this[Axis.Cunning]),
-            Trick.TacticalRepair => Lean(0.6f * Inv(Axis.Risk) + 0.4f * this[Axis.Cunning]),
-            Trick.CrossBow => Lean(0.5f * this[Axis.Aggression] + 0.3f * this[Axis.Manoeuvre] + 0.2f * this[Axis.Risk]),
-            Trick.MastHunt => Lean(0.7f * this[Axis.RigTarget] + 0.3f * this[Axis.Predation]),
-            Trick.WeatherGauge => Lean(0.7f * this[Axis.Seamanship] + 0.3f * Inv(Axis.Aggression)),
-            Trick.HitRepairer => Lean(0.5f * this[Axis.Aggression] + 0.5f * this[Axis.Predation]),
-            _ => Lean(0.6f * this[Axis.Predation] + 0.4f * this[Axis.Aggression]),   // Chase
+            Trick.Cripple => new[] { T(Axis.Predation, 0.6f), T(Axis.Manoeuvre, 0.4f) },
+            Trick.Feint => new[] { T(Axis.Cunning, 0.7f), T(Axis.Risk, 0.3f) },
+            Trick.Ambush => new[] { T(Axis.FireDiscipline, 0.6f), T(Axis.Cunning, 0.4f) },
+            Trick.TacticalRepair => new[] { N(Axis.Risk, 0.6f), T(Axis.Cunning, 0.4f) },
+            Trick.CrossBow => new[] { T(Axis.Aggression, 0.5f), T(Axis.Manoeuvre, 0.3f), T(Axis.Risk, 0.2f) },
+            Trick.MastHunt => new[] { T(Axis.RigTarget, 0.7f), T(Axis.Predation, 0.3f) },
+            Trick.WeatherGauge => new[] { T(Axis.Seamanship, 0.7f), N(Axis.Aggression, 0.3f) },
+            Trick.HitRepairer => new[] { T(Axis.Aggression, 0.5f), T(Axis.Predation, 0.5f) },
+            _ => new[] { T(Axis.Predation, 0.6f), T(Axis.Aggression, 0.4f) },   // Chase
+        };
+
+        float Lean(Term[] mix)
+        {
+            float m = 0f;
+            foreach (var t in mix) m += t.w * (t.inv ? Inv(t.axis) : this[t.axis]);
+            return Lean(m);
+        }
+
+        /// <summary>His leaning toward an action every captain has: 15..85%.</summary>
+        public float Lean(Act a) => Lean(Mix(a));
+
+        /// <summary>His leaning toward a trick (if he has it): 15..85%.</summary>
+        public float Lean(Trick t) => Lean(Mix(t));
+
+        /// <summary>
+        /// The tags of his character behind a leaning (MECHANICS.md M6.9.13): each axis of the mix in words ("#агресивний",
+        /// "#дуже обачний"), split into those that pushed him toward the action and those that held him back; an axis
+        /// pulling less than 0.04 of the mix (near the middle) is left out. Strongest first.
+        /// </summary>
+        public void Tags(Term[] mix, List<string> forIt, List<string> against)
+        {
+            var pulls = new List<(float pull, string word)>();
+            foreach (var t in mix)
+            {
+                float x = this[t.axis];
+                float pull = t.w * ((t.inv ? 1f - x : x) - 0.5f);
+                if (Mathf.Abs(pull) < 0.04f) continue;
+                pulls.Add((pull, "#" + AxisTag(t.axis)));
+            }
+            pulls.Sort((p, q) => Mathf.Abs(q.pull).CompareTo(Mathf.Abs(p.pull)));
+            foreach (var p in pulls) (p.pull > 0f ? forIt : against).Add(p.word);
+        }
+
+        /// <summary>An axis in words by where it stands: "дуже агресивний", "спокійний".</summary>
+        public string AxisTag(Axis a)
+        {
+            float v = this[a];
+            string w = v >= 0.5f ? AxisHigh[(int)a] : AxisLow[(int)a];
+            return (v >= 0.8f || v <= 0.2f ? "дуже " : "") + w;
+        }
+
+        /// <summary>His dread of risk in words, with the axes behind it: "#обачний #панікує — боїться ризику (×0.95)".</summary>
+        public string DreadTags()
+        {
+            float d = RiskDread;
+            string how = d >= 0.85f ? "дуже боїться ризику" : d >= 0.65f ? "боїться ризику" : d >= 0.5f ? "зважає на ризик" : "майже не зважає на ризик";
+            return $"#{AxisTag(Axis.Risk)} #{AxisTag(Axis.Nerve)} — {how} (×{d:F2})";
+        }
+
+        /// <summary>
+        /// × how much a plan may cost before it counts as going badly: his nerve, 0.7 (panics) .. 1.3 (iron). MECHANICS.md M6.10.
+        /// </summary>
+        public float HurtTolerance => 0.7f + 0.6f * this[Axis.Nerve];
+
+        /// <summary>What he means to do by each action every captain has (for his journal), in the order of Act.</summary>
+        public static readonly string[] ActGoal =
+        {
+            "зблизитись на картеч, поки його борт перезаряджається, і вдарити першим",
+            "стати носом чи кормою до його зарядженого борту, поки наш перезаряджається: його залп — у вузьку ціль",
+            "врізатись форштевнем у його борт",
+            "не знімати людей з гармат на ремонт, поки він поруч (гармати заряджаються втричі повільніше)",
+            "лишитись у бою з малим екіпажем, а не тікати",
+            "тримати ≥ 85% вітрил у бою, щоб не втрачати хід",
+            "повертати так, щоб не втрачати хід на вітрі",
+            "обирати курс до позицій, що окупались у минулих боях",
+            "битись з дистанції, найкращої для гравців",
+            "зайти з його корми чи носа для поздовжнього залпу",
         };
 
         // ------------------------------------------------------------------ numbers from the axes (M6.9.5)
@@ -102,7 +179,18 @@ namespace SailingGame.AI
         /// <summary>A target already hunted by a ship of ours looks this much further per hunter, m.</summary>
         public float TeamSpread => 80f + 280f * this[Axis.Teamwork];
         /// <summary>× the level's seconds between his rethinks.</summary>
-        public float ThinkScale => Has(Habit.SlowThinker) ? 1.5f : Has(Habit.Fidgety) ? 0.6f : 1f;
+        /// <summary>
+        /// × the level's seconds between his rethinks: his mind (slow 1.6 .. fast 0.625, smooth: 1.6^(1 − 2·mind)), × his
+        /// habits (Slow thinker 1.5, Fidgety 0.6). MECHANICS.md M6.9.5.
+        /// </summary>
+        public float ThinkScale => Mathf.Pow(1.6f, 1f - 2f * this[Axis.Mind]) * (Has(Habit.SlowThinker) ? 1.5f : Has(Habit.Fidgety) ? 0.6f : 1f);
+        /// <summary>
+        /// Seconds a plan under way must look bad (its worth less the risk he dreads under his hold) before he drops it:
+        /// a quick mind 1.5 s, a slow one 6.5 s (4 s in the middle), × his stubbornness 0.7..1.3. MECHANICS.md M6.10.
+        /// </summary>
+        public float AbortDelay => (1.5f + 5f * Inv(Axis.Mind)) * (0.7f + 0.6f * this[Axis.Stubbornness]);
+        /// <summary>A plan whose worth less his dread of its risk falls under this is going wrong: 0.1 (stubborn) .. 0.3. MECHANICS.md M6.10.</summary>
+        public float PlanHold => 0.3f - 0.2f * this[Axis.Stubbornness];
         public float AmmoTemperature => Mathf.Clamp(0.12f + 0.25f * this[Axis.Unpredictability] - 0.08f * this[Axis.Stubbornness], 0.08f, 0.4f);
         /// <summary>His taste in shot, × the worth of round / chain / grape (2026-12-08: wider, 0.4..1.6 — a captain who
         /// hardly cares for the rig took chain as often as anyone and brought a mast down twice).</summary>
@@ -117,10 +205,11 @@ namespace SailingGame.AI
         /// reach: 1 (calm, holds fire) .. 3 (aggressive, fires at once). MECHANICS.md M6.3, M6.9.5
         /// </summary>
         public float FireTurnGrowth => 2f * (0.5f + 0.5f * this[Axis.Aggression] + 0.5f * Inv(Axis.FireDiscipline));
-        /// <summary>× the fire he reckons he takes bow on, running in to ram: 0.3 (reckless, cool) .. 1.1 (careful, jumpy).</summary>
-        public float RamDread => 0.3f + 0.8f * (0.6f * Inv(Axis.Risk) + 0.4f * Inv(Axis.Nerve));
-        /// <summary>A ram under way is given up when its worth falls under this: 0.1 (stubborn) .. 0.3.</summary>
-        public float RamHold => 0.3f - 0.2f * this[Axis.Stubbornness];
+        /// <summary>
+        /// × the risk of every decision (what she may do to us while he does it), taken off its worth: 0.3 (reckless, cool)
+        /// .. 1.1 (careful, jumpy). Was the ram's alone (RamDread) until 2026-12-09. MECHANICS.md M6.9.3, M6.10.
+        /// </summary>
+        public float RiskDread => 0.3f + 0.8f * (0.6f * Inv(Axis.Risk) + 0.4f * Inv(Axis.Nerve));
         /// <summary>Strikes when the hold is fuller than this (the game's own limit for men stays: MECHANICS.md M3.6).</summary>
         public float StrikeFlood => Has(Habit.NeverStrikes) ? 0.92f : Has(Habit.StrikesEarly) ? 0.70f : 0.85f;
         /// <summary>Strikes with fewer men than this share (0 = only the game's limit).</summary>
@@ -148,22 +237,22 @@ namespace SailingGame.AI
         public static readonly string[] AxisKey =
         {
             "aggression", "risk", "range", "fireDiscipline", "rigTarget", "crewTarget", "manoeuvre", "seamanship",
-            "cunning", "nerve", "repairDelay", "predation", "stubbornness", "unpredictability", "learning", "teamwork",
+            "cunning", "nerve", "repairDelay", "predation", "stubbornness", "unpredictability", "learning", "teamwork", "mind",
         };
         public static readonly string[] AxisTitle =
         {
             "Агресивність", "Ризик", "Дистанція", "Вогонь", "Ціль", "Жорстокість", "Маневр", "Морська вправність",
-            "Хитрість", "Витримка", "Ремонт", "Хижість", "Упертість", "Непередбачуваність", "Навчання", "Командність",
+            "Хитрість", "Витримка", "Ремонт", "Хижість", "Упертість", "Непередбачуваність", "Навчання", "Командність", "Розум",
         };
         public static readonly string[] AxisLow =
         {
             "спокійний", "обачний", "ближній бій", "стріляє одразу", "корпус", "б'є корабель", "стоїть бортом", "сухопутний",
-            "прямолінійний", "панікує", "латає одразу", "ігнорує слабкість", "гнучкий", "передбачуваний", "тримається свого", "одинак",
+            "прямолінійний", "панікує", "латає одразу", "ігнорує слабкість", "гнучкий", "передбачуваний", "тримається свого", "одинак", "повільний розум",
         };
         public static readonly string[] AxisHigh =
         {
             "агресивний", "ризиковий", "далекий бій", "чекає певного влучання", "рангоут", "б'є людей", "постійно в русі", "живе вітром",
-            "хитрий", "залізний", "латає потім", "добиває", "упертий", "непередбачуваний", "вчиться", "командний",
+            "хитрий", "залізний", "латає потім", "добиває", "упертий", "непередбачуваний", "вчиться", "командний", "швидкий розум",
         };
 
         public static readonly string[] TrickKey = { "cripple", "feint", "ambush", "tacticalRepair", "crossBow", "mastHunt", "weatherGauge", "hitRepairer", "chase" };
@@ -268,6 +357,7 @@ namespace SailingGame.AI
             if (this[Axis.Risk] <= 0.3f) s.Add("береже корабель: рано ремонтується й рано відходить");
             if (this[Axis.Predation] >= 0.7f) s.Add("одразу помічає твою слабкість і добиває");
             if (this[Axis.Learning] >= 0.7f) s.Add("вчиться на минулих боях");
+            if (this[Axis.Mind] >= 0.7f) s.Add("швидкий розум: часто переглядає план і кидає його, щойно щось іде не так");
             if (Has(Habit.NeverStrikes)) s.Add("не здається до останнього");
             for (int i = 0; i < TrickCount; i++) if (tricks[i] >= 0.6f) s.Add($"вміє: {TrickTitle[i].ToLowerInvariant()}");
             if (s.Count == 0) s.Add("нічим особливо не вирізняється — рівний супротивник");
@@ -295,6 +385,7 @@ namespace SailingGame.AI
             if (Has(Habit.HatesChain)) w.Add("ніколи не б'є книпелями — твій рангоут у безпеці");
             if (Has(Habit.StrikesEarly)) w.Add("здається рано — дотисни");
             if (Has(Habit.SlowThinker)) w.Add("думає повільно — швидка зміна курсу його спантеличує");
+            if (this[Axis.Mind] <= 0.3f) w.Add("повільний розум: довго тримається плану, що вже не вдається — карай його за це");
             if (Has(Habit.Hothead)) w.Add("після відчутного залпу кидається впритул — будь готовий з другим бортом");
             if (w.Count == 0) w.Add("явних слабкостей немає — шукай їх у бою");
             return w;
@@ -307,7 +398,7 @@ namespace SailingGame.AI
         {
             public float aggression = 0.5f, risk = 0.5f, range = 0.5f, fireDiscipline = 0.5f, rigTarget = 0.5f, crewTarget = 0.5f,
                 manoeuvre = 0.5f, seamanship = 0.5f, cunning = 0.5f, nerve = 0.5f, repairDelay = 0.5f, predation = 0.5f,
-                stubbornness = 0.5f, unpredictability = 0.5f, learning = 0.5f, teamwork = 0.5f;
+                stubbornness = 0.5f, unpredictability = 0.5f, learning = 0.5f, teamwork = 0.5f, mind = 0.5f;
         }
 
         [System.Serializable]
@@ -332,7 +423,7 @@ namespace SailingGame.AI
             var a = j.axes;
             a.aggression = axes[0]; a.risk = axes[1]; a.range = axes[2]; a.fireDiscipline = axes[3]; a.rigTarget = axes[4]; a.crewTarget = axes[5];
             a.manoeuvre = axes[6]; a.seamanship = axes[7]; a.cunning = axes[8]; a.nerve = axes[9]; a.repairDelay = axes[10]; a.predation = axes[11];
-            a.stubbornness = axes[12]; a.unpredictability = axes[13]; a.learning = axes[14]; a.teamwork = axes[15];
+            a.stubbornness = axes[12]; a.unpredictability = axes[13]; a.learning = axes[14]; a.teamwork = axes[15]; a.mind = axes[16];
             var t = j.tricks;
             t.cripple = tricks[0]; t.feint = tricks[1]; t.ambush = tricks[2]; t.tacticalRepair = tricks[3]; t.crossBow = tricks[4];
             t.mastHunt = tricks[5]; t.weatherGauge = tricks[6]; t.hitRepairer = tricks[7]; t.chase = tricks[8];
@@ -347,7 +438,7 @@ namespace SailingGame.AI
             var c = new Captain { name = string.IsNullOrEmpty(j.name) ? "Капітан" : j.name, preset = j.preset };
             var a = j.axes ?? new AxesJson();
             float[] v = { a.aggression, a.risk, a.range, a.fireDiscipline, a.rigTarget, a.crewTarget, a.manoeuvre, a.seamanship,
-                          a.cunning, a.nerve, a.repairDelay, a.predation, a.stubbornness, a.unpredictability, a.learning, a.teamwork };
+                          a.cunning, a.nerve, a.repairDelay, a.predation, a.stubbornness, a.unpredictability, a.learning, a.teamwork, a.mind };
             for (int i = 0; i < AxisCount; i++) c.axes[i] = Mathf.Clamp01(v[i]);
             var t = j.tricks ?? new TricksJson();
             float[] m = { t.cripple, t.feint, t.ambush, t.tacticalRepair, t.crossBow, t.mastHunt, t.weatherGauge, t.hitRepairer, t.chase };

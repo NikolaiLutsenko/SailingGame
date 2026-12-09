@@ -129,6 +129,7 @@ namespace SailingGame.AI
             if (string.IsNullOrEmpty(m)) return "";
             if (MoveNames.TryGetValue(m, out var ua)) return ua;
             if (m.StartsWith("load ")) return "зарядити " + AmmoAcc(m.Substring(5));
+            if (m.StartsWith("AI: abort ")) return "бот: кидає план — " + ShipAI.PlanUaOf(m.Substring(10));
             if (m.StartsWith("volley "))
             {
                 var p = m.Substring(7).Split(' ');
