@@ -34,6 +34,7 @@ Shader "Hidden/SailingGame/Clouds"
     float4 _CloudDetailLight; // x: × the optical depth of the near detailed steps toward the sun (the balls' shade);
                               // y: × the second and third scattering orders (they fill the shade in)
     float4 _CloudScreen;      // xy: the camera target's pixels; z: turn our history upside down onto it
+    float4 _CloudMotion;      // xyz: how far the air moved since last frame minus how far the camera did, m
 
     TEXTURE2D(_CloudMarchTex);
     TEXTURE2D(_CloudHistoryTex);
@@ -59,6 +60,15 @@ Shader "Hidden/SailingGame/Clouds"
     #endif
         float4 w = mul(_CloudInvVP, float4(ndc, 0.5, 1.0));
         return normalize(w.xyz / w.w);
+    }
+
+    static const float EarthR = 6360000.0;
+
+    // The far crossing of a shell at height h from a camera at hc inside it (b = (R + hc) * dir.y): stable form
+    float ShellExit(float b, float hc, float h)
+    {
+        float c = (hc - h) * (2.0 * EarthR + hc + h);   // |o|² − r², without the huge squares
+        return -c / (b + sqrt(max(b * b - c, 0.0)));
     }
 
     bool PrevUV(float3 dir, out float2 uv)
@@ -93,15 +103,6 @@ Shader "Hidden/SailingGame/Clouds"
             #pragma vertex VertFull
             #pragma fragment Frag
 
-            static const float EarthR = 6360000.0;
-
-            // The far crossing of a shell at height h from a camera at hc inside it (b = (R + hc) * dir.y): stable form
-            float ShellExit(float b, float hc, float h)
-            {
-                float c = (hc - h) * (2.0 * EarthR + hc + h);   // |o|² − r², without the huge squares
-                return -c / (b + sqrt(max(b * b - c, 0.0)));
-            }
-
             // Henyey-Greenstein, × 4π (isotropic = 1)
             float HG(float cosT, float g)
             {
@@ -126,6 +127,19 @@ Shader "Hidden/SailingGame/Clouds"
                 return CloudShape(CloudMapAtDistance(p.xz + L.xz * k, distance).x, h + L.y * k);
             }
 
+            // The far light samples see a neighbouring cloud softly (sharpness 1.5, not the edge's 4) and in four steps,
+            // not two: a cloud crossing a sample switched the light in a step (2026-12-09; moving the samples every
+            // frame made grain per pixel, a whole cloud's light shake per frame)
+            float SunTail(float3 p, float h, float3 L, float distance)
+            {
+                float od = 0.0;
+                const float k[4] = { 330.0, 520.0, 760.0, 1050.0 };
+                const float w[4] = { 200.0, 220.0, 260.0, 320.0 };
+                [unroll] for (int i = 0; i < 4; i++)
+                    od += CloudShapeK(CloudMapAtDistance(p.xz + L.xz * k[i], distance).x, h + L.y * k[i], 1.5) * w[i];
+                return od;
+            }
+
             // Optical depth toward the sun from a point, by the distance (E1 step 2–3, 2026-12-09):
             //   near — three short steps with every detail (20 / 60 / 130 m): neighbouring towers and billows shade
             //     one another, the crevices between them go dark; then the map;
@@ -137,7 +151,7 @@ Shader "Hidden/SailingGame/Clouds"
                 float wNear = 1.0 - smoothstep(_CloudLod.x * 0.65, _CloudLod.x, distance);
                 float wFar = smoothstep(_CloudLod.y, _CloudLod.y * 1.3, distance);
                 float d = distance;
-                float tail = SunMap(p, h, L, 420.0, d) * 300.0 + SunMap(p, h, L, 900.0, d) * 600.0;
+                float tail = SunTail(p, h, L, d);
                 float od = 0.0;
                 [branch] if (wNear > 0.0)
                 {
@@ -300,7 +314,17 @@ Shader "Hidden/SailingGame/Clouds"
 
                 float2 uv;
                 float3 dir = PixelDir((hp + 0.5) * _CloudHistorySize.zw);
-                if (_CloudCam.w > 0.5 && PrevUV(dir, uv))
+                // Where this bit of cloud was last frame: the air moved with the wind (and the camera with the ship).
+                // Taken at the lower third of the layer. Without it a cloud moving across the sky was held back by its
+                // history and caught up in steps (2026-12-09: jerky with the drift ×4)
+                float3 prevDir = dir;
+                if (dir.y > 0.0)
+                {
+                    float hc = _CloudCam.y;
+                    float tMid = ShellExit((EarthR + hc) * dir.y, hc, _CloudLayer.x + _CloudLayer.y * 0.3);
+                    prevDir = normalize(dir * tMid - _CloudMotion.xyz);
+                }
+                if (_CloudCam.w > 0.5 && PrevUV(prevDir, uv))
                 {
                     float4 past = clamp(SAMPLE_TEXTURE2D_LOD(_CloudHistoryTex, sampler_cloud_linear_clamp, uv, 0), lo, hi);
                     return fresh ? lerp(past, now, checker ? 0.35 : 0.2) : past;

@@ -86,14 +86,16 @@ float CloudBaseVary(float2 xz)   // 0..1, the same tiling noise read flat at a b
 }
 
 // Density 0..1 from the map's coverage alone, with the bases' sag but not their variation (the shadow, far light)
-float CloudShape(float coverage, float h)
+float CloudShapeK(float coverage, float h, float sharpness)
 {
     float drop = CloudBaseDrop(coverage, 0.5);
     float above = h - _CloudLayer.x + drop;
     float hf = above / (_CloudLayer.y + drop);
     if (hf < 0.0 || hf > 1.0) return 0.0;
-    return saturate((coverage - CloudThreshold(hf)) * _CloudLayer.w) * CloudBottom(above);
+    return saturate((coverage - CloudThreshold(hf)) * sharpness) * CloudBottom(above);
 }
+
+float CloudShape(float coverage, float h) { return CloudShapeK(coverage, h, _CloudLayer.w); }
 
 // How far the 3D levels can push the surface out: the cheap test before the full density must not miss them
 float CloudReach() { return 0.45 * (_CloudNoiseAmount.x + _CloudNoiseAmount.y + _CloudNoiseAmount.z) + _CloudWisp.x; }
@@ -120,7 +122,8 @@ float CloudDensity(float3 p, float h, float2 m, float distance, out float crevic
 {
     crevice = 0.0;
     if (m.x <= 0.0) return 0.0;
-    float drop = CloudBaseDrop(m.x, CloudBaseVary(p.xz));
+    float vary = CloudBaseVary(p.xz + _CloudNoiseOffset.xz);   // moves with the air, as the rest of the noise
+    float drop = CloudBaseDrop(m.x, vary);
     float above = h - _CloudLayer.x + drop;
     float hf = above / (_CloudLayer.y + drop);
     if (hf < 0.0 || hf > 1.0) return 0.0;
@@ -130,7 +133,12 @@ float CloudDensity(float3 p, float h, float2 m, float distance, out float crevic
     // The base bulges much less than the sides and the top: with crisp edges 0.55 hung bellies under some clouds
     // (2026-12-09; was 0.4 → 0.55 → 0.3)
     float side = lerp(0.3, 1.0, saturate(hf * 4.0));
-    float3 q = p + _CloudNoiseOffset.xyz;
+    // The finer levels keep more on the base: texture, not bellies (small towers 45%, billows 70%)
+    float sideMid = lerp(0.45, 1.0, saturate(hf * 4.0));
+    float sideFine = lerp(0.7, 1.0, saturate(hf * 4.0));
+    // The noise bent by the slow 9 km pattern: on a wide base (high coverage) the towers' 2 km tile showed as a coarse
+    // repeating texture (2026-12-09)
+    float3 q = p + _CloudNoiseOffset.xyz + float3(1.0, 0.3, -0.8) * ((vary - 0.5) * 1600.0);
     float fine3 = saturate(1.0 - distance / _CloudNoiseFade.x);
     float fine4 = saturate(1.0 - distance / _CloudNoiseFade.y);
 
@@ -138,10 +146,10 @@ float CloudDensity(float3 p, float h, float2 m, float distance, out float crevic
     float cov = m.x + (b2 - 0.55) * _CloudNoiseAmount.x * grow * side;
     float on2 = saturate(b2 * 2.0 - 0.6);                   // the towers on the towers sit on the towers' bulges
     float b3 = fine3 > 0.0 ? CloudBall(mul(CloudRot3, q), _CloudNoiseScale.y, float3(0.31, 0.17, 0.73)) : 0.55;
-    cov += (b3 - 0.55) * _CloudNoiseAmount.y * on2 * grow * side * fine3;
+    cov += (b3 - 0.55) * _CloudNoiseAmount.y * on2 * grow * sideMid * fine3;
     float on3 = on2 * saturate(b3 * 2.0 - 0.6);
     float b4 = fine4 > 0.0 ? CloudBall(mul(CloudRot4, q), _CloudNoiseScale.z, float3(0.59, 0.83, 0.11)) : 0.55;
-    cov += (b4 - 0.55) * _CloudNoiseAmount.z * lerp(0.5, 1.0, on3) * side * fine4;
+    cov += (b4 - 0.55) * _CloudNoiseAmount.z * lerp(0.5, 1.0, on3) * sideFine * fine4;
     // A dissolving cloud shrinks, thins and frays. The fraying reads two levels turned different ways and averaged
     // (2026-12-09: eaten along one noise's cell walls, a dissolving cloud showed a lattice)
     float fray = 0.0;
@@ -169,6 +177,9 @@ float CloudDensity(float3 p, float h, float2 m, float distance, out float crevic
     // Deep between the towers, and (near) between the billows too
     crevice = saturate((0.55 - lerp(b2, b3, fine3)) * 2.5);
     crevice = max(crevice, saturate((0.5 - b4) * 2.0) * on2 * fine4 * 0.6);
+    // Not on the base: from below the towers' crevice pattern printed itself on a wide flat base as dark blotches
+    // (2026-12-09, overcast)
+    crevice *= lerp(0.15, 1.0, saturate(hf * 3.0));
     // A crisp surface near: at the layer's sharpness the edge was a fog ~150 m deep, and the 40–150 m balls drowned
     // in it (E1 step 4, 2026-12-09). Far, the soft edge stays (a crisp one there would only flicker)
     float sharp = lerp(_CloudNoiseFade.z, _CloudLayer.w, saturate(distance / _CloudNoiseFade.w));

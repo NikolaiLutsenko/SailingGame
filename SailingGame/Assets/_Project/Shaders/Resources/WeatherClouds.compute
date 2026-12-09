@@ -111,19 +111,30 @@ void Erosion(uint3 id : SV_DispatchThreadID)
 
 // ------------------------------------------------------------------ coverage
 
-// How much of the sea is clouded around a point of the air: fields of cloud with clear sea between
-float Cover(float2 q, float clock, float coverage)
+// Clusters (2026-12-09, the user: evenly spread clouds read as a set of buns — clouds should clump, big masses with
+// smaller clear gaps): a slow noise over the sea; where it is above a threshold the clouds gather. The threshold is
+// set by the coverage so the clusters take about that share of the sea (fitted on a model of this map: 0.25 → 16%,
+// 0.4 → 39%, 0.6 → 65%, 0.8 → 85%, 0.92 → 95%)
+float ClusterNoise(float2 q, float clock) { return Fbm(q / 7000.0 + clock * 0.00001 + 11.7); }
+
+float ClusterThreshold(float coverage)
 {
-    float field = smoothstep(0.25, 0.75, Fbm(q / 12000.0 + clock * 0.00001));
-    return saturate(coverage * (0.4 + 1.2 * field));
+    return 0.5 - 0.42 * (coverage - 0.5) - 0.25 * smoothstep(0.85, 1.0, coverage);
+}
+
+float Cluster(float2 q, float clock, float coverage)
+{
+    float th = ClusterThreshold(coverage);
+    return smoothstep(th - 0.06, th + 0.06, ClusterNoise(q, clock)) * saturate(coverage * 10.0);
 }
 
 // Cells of a grid: each holds at most one cloud per life, at a random place, of a random size and height; it is born
 // (35% of its life), stands, and dissolves (the last 35%). Lives are out of step, so the sky always has every age.
-// Whether a cloud is there is decided for the whole cloud (the cover at its cell), and smoothly: a cloud whose cover
-// changes shrinks or grows (2026-12-09: decided per pixel, it was cut into flat walls and jumped when the cover moved)
+// Whether a cloud is there is decided for the whole cloud (the cluster at its cell), and smoothly: a cloud whose
+// cluster changes shrinks or grows (2026-12-09: decided per pixel, it was cut into flat walls and jumped).
+// gaps — how much the clouds also live between the clusters (the small ones: fair-weather cumulus dot the gaps).
 // Returns the coverage and the age of the cloud that gives it.
-float2 Cells(float2 q, float size, float clock, float life, float coverage, float coverScale, float seed)
+float2 Cells(float2 q, float size, float clock, float life, float coverage, float gaps, float seed)
 {
     float2 g = q / size, i = floor(g), f = frac(g);
     float best = 0.0, bestAge = 0.0;
@@ -134,14 +145,21 @@ float2 Cells(float2 q, float size, float clock, float life, float coverage, floa
         float lifeT = clock / life + Hash12(c + seed * 17.3);
         float n = floor(lifeT), age = frac(lifeT);
         float3 r = Hash32(c * 1.37 + n * 31.7 + seed);
-        float alive = saturate((Cover(c * size, clock, coverage) * coverScale - r.x) / 0.15);
+        float m = max(Cluster(c * size, clock, coverage), gaps * 0.35 * saturate(coverage * 3.0));
+        float alive = saturate((m * 1.3 - r.x) / 0.15);
         float env = smoothstep(0.0, 0.35, age) * (1.0 - smoothstep(0.65, 1.0, age));
         float2 centre = o + 0.2 + 0.6 * r.yz;
         float3 r2 = Hash32(c * 2.71 + n * 13.1 + seed * 5.0);
-        float radius = (0.2 + 0.42 * r2.x * r2.x) * (0.55 + 0.45 * env);   // mostly small, some big
-        float tall = 0.3 + 0.45 * r2.y;   // leaves room in the layer for the towers
+        // Mostly small, some big; bigger inside a cluster (≤ 1.15 cells: the 3×3 search must reach it)
+        float radius = min((0.2 + 0.42 * r2.x * r2.x) * (0.55 + 0.45 * env) * (0.8 + 0.6 * m), 1.15);
+        float tall = 0.45 + 0.5 * r2.y;
+        // Some clouds drawn out along a random line (2026-12-09, the user: all near round — "pies")
+        float3 r3 = Hash32(c * 4.13 + n * 7.7 + seed * 3.0);
+        float stretch = 1.0 + 1.5 * saturate((r3.y - 0.55) / 0.45);
+        float2 axis; sincos(r3.x * 6.2831853, axis.y, axis.x);
         float2 dv = (centre - f) / radius;
-        float v = saturate(1.0 - dot(dv, dv)) * env * tall * alive;
+        dv = float2(dot(dv, axis) / stretch, (dv.x * axis.y - dv.y * axis.x) * sqrt(stretch));
+        float v = pow(saturate(1.0 - dot(dv, dv)), 0.85) * sqrt(env) * tall * alive;
         if (v > best) { best = v; bestAge = age; }
     }
     return float2(best, bestAge);
@@ -154,12 +172,27 @@ void Map(uint3 id : SV_DispatchThreadID)
     float texel = 1.0 / (_CloudMapRect.z * _MapSize);
     float2 p = _CloudMapRect.xy + (id.xy + 0.5) * texel;
     float2 q = p - _MapDrift.xy;                         // the air the clouds sit in
-    q += (float2(Fbm(q / 1800.0), Fbm(q / 1800.0 + 7.1)) - 0.5) * 600.0;   // ragged outlines
-    float clock = _MapParams.z, life = _MapParams.w, size = _MapParams.y;
-    float2 big = Cells(q, size, clock, life, _MapParams.x, 1.0, 0.0);
-    float2 small = Cells(q + 333.0, size * 0.45, clock * 1.3, life, _MapParams.x, 1.4, 1.0);
-    small.x *= (0.35 + 0.65 * saturate(big.x * 3.0)) * 0.8;
-    _MapOut[id.xy] = big.x >= small.x ? big : small;
+    // Ragged outlines, a fractal like the towers: three scales of bending (2026-12-09: one 600 m bend left the base
+    // near round)
+    q += (float2(Fbm(q / 4000.0 + 3.7), Fbm(q / 4000.0 + 9.2)) - 0.5) * 1600.0;
+    q += (float2(Fbm(q / 1500.0), Fbm(q / 1500.0 + 7.1)) - 0.5) * 700.0;
+    q += (float2(Fbm(q / 500.0 + 1.3), Fbm(q / 500.0 + 5.9)) - 0.5) * 220.0;
+    float clock = _MapParams.z, life = _MapParams.w, size = _MapParams.y, cov = _MapParams.x;
+    float2 big = Cells(q, size, clock, life, cov, 0.0, 0.0);
+    float2 small = Cells(q + 333.0, size * 0.45, clock * 1.3, life, cov, 1.0, 1.0);
+    small.x *= 0.8;
+    float2 v = big.x >= small.x ? big : small;
+    // The cluster's body: inside a cluster the clouds join into one mass, the cells' clouds stand on it as towers.
+    // Fair weather has none (separate clouds); with more coverage it thickens (overcast: a whole sheet, thick enough
+    // that the noise does not thin it into blotches; its own layer comes with E2 step 3)
+    float bodyOn = smoothstep(0.15, 0.6, cov);
+    [branch] if (bodyOn > 0.0)
+    {
+        float m = Cluster(q, clock, cov);
+        float body = bodyOn * pow(m, 0.7) * (lerp(0.3, 0.45, smoothstep(0.6, 1.0, cov)) + 0.15 * Fbm(q / 1500.0 + 2.1));
+        if (body > v.x) v = float2(body, 0.5);   // the body is mid-life: no growing, no fraying
+    }
+    _MapOut[id.xy] = v;
 }
 
 // ------------------------------------------------------------------ the shadow on the sea
