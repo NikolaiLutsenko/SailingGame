@@ -51,6 +51,10 @@ namespace SailingGame.Weather
         [Tooltip("Haze of the air (turbidity): 2 clear … 3.5 hazy")]
         public float turbidity;
 
+        [Header("Colour grade")]
+        [Tooltip("The weather's colour grade: the layers' Post grade summed (WeatherPost adds it to the neutral one)")]
+        public PostGrade grade;
+
         /// <summary>World direction toward the sun.</summary>
         public Vector3 SunDirection => SunPosition.Direction(sunElevation, sunAzimuth);
 
@@ -69,6 +73,7 @@ namespace SailingGame.Weather
             sunAzimuth = Mathf.Repeat(Mathf.LerpAngle(a.sunAzimuth, b.sunAzimuth, t), 360f),
             solarHour = Mathf.Lerp(a.solarHour, b.solarHour, t),
             turbidity = Mathf.Lerp(a.turbidity, b.turbidity, t),
+            grade = PostGrade.Lerp(a.grade, b.grade, t),
         };
     }
 }

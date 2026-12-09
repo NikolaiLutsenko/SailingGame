@@ -36,6 +36,10 @@ namespace SailingGame.Weather
         [Tooltip("Cloudiness this state allows (a hurricane needs heavy cloud)")]
         public Cloudiness[] allowedCloudiness = new Cloudiness[0];
 
+        [Header("Colour grade")]
+        [Tooltip("Added to the colour grade: a storm colder and duller")]
+        public PostGrade post;
+
         public bool Allows(Cloudiness c) => c != null && System.Array.IndexOf(allowedCloudiness, c) >= 0;
     }
 }

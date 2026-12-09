@@ -1,7 +1,6 @@
 using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
-using UnityEngine.Rendering.Universal;
 
 namespace SailingGame.Weather
 {
@@ -10,7 +9,8 @@ namespace SailingGame.Weather
     /// overlay) — the time of day does not move during a battle, so nothing here runs per frame:
     /// the sun light (direction from the snapshot, colour and strength from the air it crosses); the sky baked into a
     /// cubemap (Hidden/SailingGame/SkyBake) that the skybox (SailingGame/Sky) shows and the sea reflects; the ambient
-    /// light and the fog colour read back from a small map of the same sky; a post exposure that lifts dawn and sunset.
+    /// light and the fog colour read back from a small map of the same sky; the colour grade (WeatherPost): the
+    /// weather's grade and an exposure that lifts dawn and sunset.
     /// Runs in the editor too (the battle biome at noon until a battle has weather).
     /// </summary>
     [ExecuteAlways]
@@ -47,9 +47,9 @@ namespace SailingGame.Weather
         [Tooltip("The disc's angular radius, degrees (the real sun: 0.27)")]
         [Range(0.1f, 2f)] public float discRadius = 0.4f;
 
-        [Header("Exposure")]
-        [Tooltip("Post exposure of the scene's profile (GraphicsTestPost): this volume overrides it, so it carries it")]
-        public float baseExposure = 0.45f;
+        [Header("Colour grade (task D)")]
+        [Tooltip("The neutral grade; each weather layer adds its own (Post grade in Data/Weather)")]
+        public WeatherPost post = new WeatherPost();
         [Tooltip("A dim sun lifts the exposure: + this × log2(how many times dimmer than at 48°), stops")]
         public float exposureResponse = 0.35f;
         [Tooltip("... at most this many stops")]
@@ -65,9 +65,6 @@ namespace SailingGame.Weather
         Material bakeMat;
         CommandBuffer cmd;
         readonly MaterialPropertyBlock[] faces = new MaterialPropertyBlock[7];
-        GameObject volumeGo;
-        VolumeProfile profile;
-        ColorAdjustments exposure;
 
         static readonly int ScaleId = Shader.PropertyToID("_SkyScale"), FogId = Shader.PropertyToID("_WeatherFog");
         static readonly int MultipleId = Shader.PropertyToID("_SkyMultiple"), MieOnId = Shader.PropertyToID("_SkyMieOn"),
@@ -116,6 +113,7 @@ namespace SailingGame.Weather
             }
             var snap = new WeatherSnapshot();
             WeatherResolver.SetSun(ref snap, sel, SunPosition.BaseHour(sel.biome, sel.time));
+            WeatherResolver.SetGrade(ref snap, sel);
             Bake(snap);
         }
 
@@ -194,14 +192,14 @@ namespace SailingGame.Weather
             // Ambient light and fog from the same sky
             string ambient = ReadSky(out var px) ? ApplyAmbientAndFog(px, snap.sunAzimuth, look) : "";
 
-            exposure.postExposure.value = baseExposure + boost;
+            post.Apply(snap.grade, boost);
 
             Summary = System.FormattableString.Invariant(
                 $"sun {snap.sunElevation:F0}° at {snap.sunAzimuth:F0}° ({SunPosition.Compass(snap.sunAzimuth)}), {SunPosition.Clock(snap.solarHour)} solar, haze {snap.turbidity:F1}");
             Color lc = sun != null ? sun.color : Color.black;
             float li = sun != null ? sun.intensity : 0f;
             Debug.Log(System.FormattableString.Invariant(
-                $"[Weather] sky: {Summary}; light {li:F2} ({lc.r:F2}, {lc.g:F2}, {lc.b:F2}), exposure +{boost:F2}; {ambient}; baked in {clock.Elapsed.TotalMilliseconds:F1} ms"));
+                $"[Weather] sky: {Summary}; light {li:F2} ({lc.r:F2}, {lc.g:F2}, {lc.b:F2}), exposure +{boost:F2}; post {post.Weather}; {ambient}; baked in {clock.Elapsed.TotalMilliseconds:F1} ms"));
         }
 
         /// <summary>The small sky map, read back now; rows top (up) first.</summary>
@@ -340,18 +338,6 @@ namespace SailingGame.Weather
                 faces[i].SetInt(FaceId, i);
                 if (i == 6) faces[i].SetFloat(ScaleId, 1f);   // the light map: the sky's full light
             }
-            if (volumeGo == null)
-            {
-                volumeGo = new GameObject("Weather Exposure") { hideFlags = HideFlags.HideAndDontSave };
-                var volume = volumeGo.AddComponent<Volume>();
-                volume.isGlobal = true;
-                volume.priority = 10f;   // above the scene's profile: this exposure wins
-                profile = ScriptableObject.CreateInstance<VolumeProfile>();
-                profile.hideFlags = HideFlags.HideAndDontSave;
-                exposure = profile.Add<ColorAdjustments>(false);
-                exposure.postExposure.overrideState = true;   // only the exposure: contrast, saturation stay the scene's
-                volume.sharedProfile = profile;
-            }
         }
 
         void Release()
@@ -359,12 +345,10 @@ namespace SailingGame.Weather
             void Kill(Object o) { if (o != null) DestroyImmediate(o); }
             if (cube != null) cube.Release();
             if (latLong != null) latLong.Release();
-            Kill(cube); Kill(latLong); Kill(bakeMat); Kill(volumeGo); Kill(exposure); Kill(profile);
+            Kill(cube); Kill(latLong); Kill(bakeMat);
+            post.Release();
             cube = latLong = null;
             bakeMat = null;
-            volumeGo = null;
-            profile = null;
-            exposure = null;
             cmd?.Release();
             cmd = null;
         }

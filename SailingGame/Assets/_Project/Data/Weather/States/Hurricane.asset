@@ -25,3 +25,9 @@ MonoBehaviour:
   allowedCloudiness:
   - {fileID: 11400000, guid: 8f19e71123b68194f97676dcb8f242aa, type: 2}
   - {fileID: 11400000, guid: 647317dd1e2a7f14a9b55b23558bc486, type: 2}
+  post:
+    temperature: -14
+    tint: 0
+    saturation: -35
+    contrast: -10
+    exposure: -0.35

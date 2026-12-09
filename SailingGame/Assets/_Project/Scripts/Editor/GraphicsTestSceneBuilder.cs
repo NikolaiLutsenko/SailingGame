@@ -894,13 +894,8 @@ namespace SailingGame.EditorTools
             bloom.scatter.Override(0.65f);
             bloom.highQualityFiltering.Override(true);
 
-            var color = Add<ColorAdjustments>();
-            color.postExposure.Override(0.45f);   // +0.25: the ambient without the sun is darker
-            color.contrast.Override(12f);
-            color.saturation.Override(15f);
-
-            var wb = Add<WhiteBalance>();
-            wb.temperature.Override(-4f);
+            // The colour correction (exposure, contrast, saturation, white balance) is the weather's: WeatherPost owns it
+            // in its own volume (task D, 2026-12-09), so the neutral grade lives in one place
 
             var vignette = Add<Vignette>();
             vignette.intensity.Override(0.18f);

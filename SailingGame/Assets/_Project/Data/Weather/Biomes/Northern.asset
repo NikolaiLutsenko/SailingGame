@@ -22,3 +22,9 @@ MonoBehaviour:
   - {fileID: 11400000, guid: ab833f642caf08042bf1aab4e388e760, type: 2}
   latitude: 62
   solarDeclination: 15
+  post:
+    temperature: -4
+    tint: 0
+    saturation: -5
+    contrast: 0
+    exposure: 0

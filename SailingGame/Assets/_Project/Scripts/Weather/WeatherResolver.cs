@@ -87,6 +87,7 @@ namespace SailingGame.Weather
                 puffCoverage = s.puffCoverage,
             };
             SetSun(ref snap, sel, SunPosition.BaseHour(sel.biome, sel.time));
+            SetGrade(ref snap, sel);
             return snap;
         }
 
@@ -97,6 +98,17 @@ namespace SailingGame.Weather
             SunPosition.FromHour(lat, dec, hour, out snap.sunElevation, out snap.sunAzimuth);
             snap.solarHour = hour;
             snap.turbidity = sel.time != null ? sel.time.turbidity : 2.5f;
+        }
+
+        /// <summary>The colour grade: every layer's Post grade summed (WeatherPost keeps the sum within limits).</summary>
+        public static void SetGrade(ref WeatherSnapshot snap, WeatherSelection sel)
+        {
+            var g = new PostGrade();
+            if (sel.biome != null) g += sel.biome.post;
+            if (sel.time != null) g += sel.time.post;
+            if (sel.state != null) g += sel.state.post;
+            if (sel.cloudiness != null) g += sel.cloudiness.post;
+            snap.grade = g;
         }
 
         static Vector2 Clip(WeatherState s, Vector2 limit) =>

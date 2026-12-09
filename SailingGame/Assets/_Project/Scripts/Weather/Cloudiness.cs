@@ -12,5 +12,9 @@ namespace SailingGame.Weather
         public string displayName;
         [Tooltip("0 clear … 3 overcast: when a choice is not allowed, the nearest level is taken")]
         [Range(0, 3)] public int level;
+
+        [Header("Colour grade")]
+        [Tooltip("Added to the colour grade. Zero until the clouds come (task E): a grey picture under a clear sky looks wrong")]
+        public PostGrade post;
     }
 }

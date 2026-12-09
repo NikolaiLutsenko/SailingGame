@@ -23,3 +23,9 @@ MonoBehaviour:
   - {fileID: 11400000, guid: c32984c22992a38478877997de079ec4, type: 2}
   latitude: 45
   solarDeclination: 15
+  post:
+    temperature: 0
+    tint: 0
+    saturation: 0
+    contrast: 0
+    exposure: 0

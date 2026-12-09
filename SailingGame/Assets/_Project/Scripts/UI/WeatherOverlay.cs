@@ -150,6 +150,11 @@ namespace SailingGame.UI
                 Label(new Rect(x, y, width, lh), System.FormattableString.Invariant(
                           $"sun {s.sunElevation:F0}° · bearing {s.sunAzimuth:F0}° ({SunPosition.Compass(s.sunAzimuth)}) · {SunPosition.Clock(s.solarHour)} solar · haze {s.turbidity:F1}"),
                       text, Color.white, measure);
+            if (ws.Selection.state != null)
+            {
+                y += lh;
+                Label(new Rect(x, y, width, lh), $"post {s.grade.Clamped()}", text, Color.white, measure);
+            }
             y += lh * 1.5f;
 
             // Choice. The time of day sets the sun at once (its base place), the rest waits for Apply

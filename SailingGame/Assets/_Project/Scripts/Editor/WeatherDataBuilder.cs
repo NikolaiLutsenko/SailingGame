@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using SailingGame.Weather;
 using UnityEditor;
@@ -46,21 +47,42 @@ namespace SailingGame.EditorTools
         };
         const float MidMay = 15f;
 
+        // The colour grade each layer adds (task D, 2026-12-09): the hour only nudged (the sky already colours it), a
+        // storm colder and duller, the north colder. Cloudiness stays 0 until the clouds (task E). Applied to new assets;
+        // the assets made before got these by hand
+        static readonly Dictionary<string, PostGrade> Grades = new Dictionary<string, PostGrade>
+        {
+            ["Dawn"] = G(temperature: 3f, saturation: -5f),
+            ["Day"] = G(contrast: 3f),
+            ["Evening"] = G(temperature: 4f),
+            ["Sunset"] = G(temperature: 10f, saturation: 5f),
+            ["Strong"] = G(temperature: -4f, saturation: -8f, contrast: -3f),
+            ["Storm"] = G(temperature: -10f, saturation: -25f, contrast: -8f, exposure: -0.2f),
+            ["Hurricane"] = G(temperature: -14f, saturation: -35f, contrast: -10f, exposure: -0.35f),
+            ["Northern"] = G(temperature: -4f, saturation: -5f),
+        };
+
+        static PostGrade G(float temperature = 0f, float saturation = 0f, float contrast = 0f, float exposure = 0f) =>
+            new PostGrade { temperature = temperature, saturation = saturation, contrast = contrast, exposure = exposure };
+
+        static PostGrade GradeOf(string id) => Grades.TryGetValue(id, out var g) ? g : default;
+
         [MenuItem("SailingGame/Weather/Rebuild Weather Data")]
         public static WeatherDatabase Rebuild()
         {
             GeneratedAssets.EnsureFolder(Root);
-            var clouds = Clouds.Select((c, i) => LoadOrCreate<Cloudiness>("Clouds", c.id, a => { a.displayName = c.name; a.level = i; })).ToArray();
+            var clouds = Clouds.Select((c, i) => LoadOrCreate<Cloudiness>("Clouds", c.id, a => { a.displayName = c.name; a.level = i; a.post = GradeOf(c.id); })).ToArray();
             var states = States.Select(s => LoadOrCreate<WeatherState>("States", s.id, a =>
             {
                 a.displayName = s.name;
+                a.post = GradeOf(s.id);
                 a.beaufort = s.beaufort;
                 a.windSpeed = new Vector2(s.lo, s.hi);
                 a.allowedCloudiness = s.clouds == null ? clouds : clouds.Where((c, i) => s.clouds.Contains(Clouds[i].id)).ToArray();
             })).ToArray();
             var times = Times.Select(t =>
             {
-                var a = LoadOrCreate<TimeOfDay>("Times", t.id, x => x.displayName = t.name);
+                var a = LoadOrCreate<TimeOfDay>("Times", t.id, x => { x.displayName = t.name; x.post = GradeOf(t.id); });
                 // The sun came later (task C): fill it in assets made before, once. Unfilled = no elevation, no share and
                 // not noon (a filled one always has one of these)
                 if (a.elevation == 0f && a.noonShare == 0f && a.side != TimeOfDay.Side.Noon)
@@ -73,7 +95,7 @@ namespace SailingGame.EditorTools
             WeatherBiome Biome(int i, WeatherState[] allowed)
             {
                 var b = Biomes[i];
-                var a = LoadOrCreate<WeatherBiome>("Biomes", b.id, x => { x.displayName = b.name; x.allowedStates = allowed; });
+                var a = LoadOrCreate<WeatherBiome>("Biomes", b.id, x => { x.displayName = b.name; x.allowedStates = allowed; x.post = GradeOf(b.id); });
                 if (string.IsNullOrEmpty(a.place))   // the place and the sun came later (task C)
                 {
                     a.place = b.place; a.latitude = b.latitude; a.solarDeclination = MidMay;

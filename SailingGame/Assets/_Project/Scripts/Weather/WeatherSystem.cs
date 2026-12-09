@@ -77,6 +77,7 @@ namespace SailingGame.Weather
         {
             if (selection.state == null || time == null) return;
             selection.time = time;
+            WeatherResolver.SetGrade(ref snapshot, selection);
             SetSolarHour(SunPosition.BaseHour(selection.biome, time));
         }
 

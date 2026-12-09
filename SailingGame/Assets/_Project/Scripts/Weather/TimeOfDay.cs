@@ -25,5 +25,9 @@ namespace SailingGame.Weather
         [Header("Air")]
         [Tooltip("Haze (turbidity): 2 — clear morning air, 3.5 — warm, hazy evening")]
         [Range(1.5f, 6f)] public float turbidity = 2.5f;
+
+        [Header("Colour grade")]
+        [Tooltip("Added to the colour grade: only a nudge, the sky and the sun already colour the hour")]
+        public PostGrade post;
     }
 }

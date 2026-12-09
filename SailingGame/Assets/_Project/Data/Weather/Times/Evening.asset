@@ -17,3 +17,9 @@ MonoBehaviour:
   elevation: 0
   noonShare: 0.4
   turbidity: 2.7
+  post:
+    temperature: 4
+    tint: 0
+    saturation: 0
+    contrast: 0
+    exposure: 0

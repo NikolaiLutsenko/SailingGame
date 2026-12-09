@@ -14,3 +14,9 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Weather.Cloudiness
   displayName: Clear
   level: 0
+  post:
+    temperature: 0
+    tint: 0
+    saturation: 0
+    contrast: 0
+    exposure: 0
