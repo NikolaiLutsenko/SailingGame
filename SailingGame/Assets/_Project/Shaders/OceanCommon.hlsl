@@ -8,6 +8,29 @@ float4 _OceanLengthScales;
 float _OceanTime;
 float4 _OceanWindDir;       // xy = direction the waves travel toward (world x, z)
 
+// Battle map under the sea (set by World/IslandMap.cs, MECHANICS.md M19.5), one texel per map vertex:
+// x = ground height (m, + land, − depth), y = distance to the nearest land (m), z = sea-floor brightness (0…1)
+TEXTURE2D(_IslandMapTex); SAMPLER(sampler_IslandMapTex);
+float4 _IslandMapParams;   // xy = world xz of texel (0, 0), z = 1 / cell size, w = texels per side
+float4 _IslandMapParams2;  // x = enabled, y = depth where the waves are full (m), z = wave share at the shore, w = depth below which they die out (m)
+
+// Open sea (no map, or outside it): very deep, far from land
+float3 OceanIslandSample(float2 xz)
+{
+    if (_IslandMapParams2.x < 0.5) return float3(-1000.0, 2000.0, 0.5);
+    float2 uv = ((xz - _IslandMapParams.xy) * _IslandMapParams.z + 0.5) / _IslandMapParams.w;
+    if (any(uv < 0.0) || any(uv > 1.0)) return float3(-1000.0, 2000.0, 0.5);
+    return SAMPLE_TEXTURE2D_LOD(_IslandMapTex, sampler_IslandMapTex, uv, 0).xyz;
+}
+
+// Share of the open sea's wave height over this ground (same formula as IslandMap.WaveScale on the CPU)
+float OceanIslandWaveScale(float ground)
+{
+    if (_IslandMapParams2.x < 0.5) return 1.0;
+    return lerp(_IslandMapParams2.z, 1.0, saturate(-ground / max(_IslandMapParams2.y, 0.01)))
+         * saturate(-ground / max(_IslandMapParams2.w, 0.01));
+}
+
 // Ship trail along its path (set by ShipTrail.cs): x = calm, y = foam
 TEXTURE2D(_ShipTrailTex); SAMPLER(sampler_ShipTrailTex);
 float4 _ShipTrailParams; // xy = grid origin (world xz), z = 1 / grid size, w = enabled
@@ -115,6 +138,8 @@ float3 OceanSampleDisplacement(float2 xz, float distance)
     float3 shortWaves = SAMPLE_TEXTURE2D_ARRAY_LOD(_OceanDisplacement, sampler_OceanDisplacement, xz / _OceanLengthScales.y, 1, OceanVertexLod(distance, _OceanLengthScales.y)).xyz
                       + SAMPLE_TEXTURE2D_ARRAY_LOD(_OceanDisplacement, sampler_OceanDisplacement, xz / _OceanLengthScales.z, 2, OceanVertexLod(distance, _OceanLengthScales.z)).xyz;
     d += shortWaves * shelter;
+    // The waves shrink over the shallows (the CPU heights do the same: OceanFFT.WaveScaleAt)
+    d *= OceanIslandWaveScale(OceanIslandSample(xz).x);
     d.y += OceanWakeHeightForMesh(xz, max(distance * _OceanVertexCellFactor, 0.05));
     return d;
 }
@@ -139,12 +164,14 @@ float3 OceanNormal(float2 xz, out float4 turbulence)
     float shelter = OceanShelter(xz);
     // keep a little ripple even in the calmest spot
     float rippleShelter = lerp(0.35, 1.0, shelter);
-    float4 der = SAMPLE_TEXTURE2D_ARRAY(_OceanDerivatives, sampler_OceanDerivatives, uv0, 0)
-               + SAMPLE_TEXTURE2D_ARRAY(_OceanDerivatives, sampler_OceanDerivatives, uv1, 1) * shelter
-               + SAMPLE_TEXTURE2D_ARRAY(_OceanDerivatives, sampler_OceanDerivatives, uv2, 2) * rippleShelter;
+    // Over the shallows the waves are lower (and so less steep); the wind still ruffles the water there
+    float shoal = OceanIslandWaveScale(OceanIslandSample(xz).x);
+    float4 der = (SAMPLE_TEXTURE2D_ARRAY(_OceanDerivatives, sampler_OceanDerivatives, uv0, 0)
+               + SAMPLE_TEXTURE2D_ARRAY(_OceanDerivatives, sampler_OceanDerivatives, uv1, 1) * shelter) * shoal
+               + SAMPLE_TEXTURE2D_ARRAY(_OceanDerivatives, sampler_OceanDerivatives, uv2, 2) * rippleShelter * max(shoal, 0.6);
 
-    turbulence.x = SAMPLE_TEXTURE2D_ARRAY(_OceanDisplacement, sampler_OceanDisplacement, uv0, 0).w;
-    turbulence.y = lerp(1.0, SAMPLE_TEXTURE2D_ARRAY(_OceanDisplacement, sampler_OceanDisplacement, uv1, 1).w, shelter);
+    turbulence.x = lerp(1.0, SAMPLE_TEXTURE2D_ARRAY(_OceanDisplacement, sampler_OceanDisplacement, uv0, 0).w, shoal);
+    turbulence.y = lerp(1.0, SAMPLE_TEXTURE2D_ARRAY(_OceanDisplacement, sampler_OceanDisplacement, uv1, 1).w, shelter * shoal);
     turbulence.z = lerp(1.0, SAMPLE_TEXTURE2D_ARRAY(_OceanDisplacement, sampler_OceanDisplacement, uv2, 2).w, shelter);
     turbulence.w = shelter;
 

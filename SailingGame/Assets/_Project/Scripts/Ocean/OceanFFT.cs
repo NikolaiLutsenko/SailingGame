@@ -58,6 +58,15 @@ namespace SailingGame.Ocean
         public bool animateInEditMode = true;
 
         public static OceanFFT Instance { get; private set; }
+
+        /// <summary>
+        /// Share of the wave height at a world point (x, z), 1 = open sea; null = everywhere 1. Set by World/IslandMap:
+        /// waves shrink over the shallows (MECHANICS.md M19.5). The sea shader scales its waves the same way, so the
+        /// heights asked here match the surface that is seen.
+        /// </summary>
+        public static System.Func<float, float, float> WaveScaleAt;
+
+        static float WaveScale(Vector2 xz) => WaveScaleAt != null ? WaveScaleAt(xz.x, xz.y) : 1f;
         public float OceanTime { get; private set; }
         public float SeaLevel => transform.position.y;
         public RenderTexture DisplacementTexture => displacement;
@@ -326,7 +335,7 @@ namespace SailingGame.Ocean
                 float l = lengthScales[c];
                 sum += SampleCascade(c, xz.x / l, xz.y / l);
             }
-            return sum;
+            return sum * WaveScale(xz);
         }
 
         /// <summary>Displacement with the short-wave cascades (1, 2) scaled, matching the hull shelter in the shader.</summary>
@@ -339,7 +348,7 @@ namespace SailingGame.Ocean
             if (!cpuValid) return Vector3.zero;
             Vector3 sum = SampleCascade(0, xz.x / lengthScales.x, xz.y / lengthScales.x);
             Vector3 shortWaves = SampleCascade(1, xz.x / lengthScales.y, xz.y / lengthScales.y);
-            return sum + shortWaves * shortWaveScale;
+            return (sum + shortWaves * shortWaveScale) * WaveScale(xz);
         }
 
         /// <summary>

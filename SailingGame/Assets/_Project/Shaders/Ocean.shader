@@ -31,6 +31,16 @@ Shader "SailingGame/Ocean"
         _FoamNoiseScale ("Foam Noise Scale", Float) = 0.6
         _ContactFoamWidth ("Hull Contact Foam Width (m)", Range(0, 4)) = 1.2
         _ContactFoamStrength ("Hull Contact Foam Strength", Range(0, 1)) = 0.85
+
+        [Header(Shallows and Shore (map from World IslandMap))]
+        _ShallowColor ("Shallow Water Color (light from a sandy floor)", Color) = (0.10, 0.60, 0.55, 1)
+        _ShallowStrength ("Shallow Color Strength", Range(0, 3)) = 1
+        _ShallowFade ("Shallow Color Fade Depth (m)", Range(0.5, 30)) = 7
+        _SurfWidth ("Surf Width From The Shore (m)", Range(0, 120)) = 40
+        _SurfSpacing ("Surf Line Spacing (m)", Range(2, 40)) = 11
+        _SurfSpeed ("Surf Speed Toward The Shore (m/s)", Range(0, 6)) = 2.2
+        _SurfStrength ("Surf Strength", Range(0, 1)) = 0.85
+        _ShoalFoamDepth ("Foam Over Reefs Shallower Than (m)", Range(0, 4)) = 1.3
     }
 
     SubShader
@@ -65,6 +75,14 @@ Shader "SailingGame/Ocean"
             float _FoamNoiseScale;
             half _ContactFoamWidth;
             half _ContactFoamStrength;
+            half4 _ShallowColor;
+            half _ShallowStrength;
+            float _ShallowFade;
+            float _SurfWidth;
+            float _SurfSpacing;
+            float _SurfSpeed;
+            half _SurfStrength;
+            float _ShoalFoamDepth;
         CBUFFER_END
         ENDHLSL
 
@@ -179,6 +197,14 @@ Shader "SailingGame/Ocean"
                               + k3 * _BubbleColor.rgb * lightColor * shadow
                               + _DeepColor.rgb * (ambient + lightColor * 0.15);
 
+                // --- Shallows (PLAN_MapGen step 3, M19.5): sunlight comes back up from a near sea floor, so the water
+                // over a shallow glows turquoise (bright over sand, dull over mud and rock) and fades with depth. It is
+                // light inside the water: it shows where the bottom itself is already lost (deeper than ~3 m)
+                float3 isle = OceanIslandSample(i.baseXZ);
+                float floorDepth = max(0.0, -isle.x);
+                half shallow = exp(-floorDepth / max(_ShallowFade, 0.1)) * _ShallowStrength * lerp(0.35h, 1.0h, (half)isle.z);
+                scatter += _ShallowColor.rgb * (ambient + lightColor * saturate(L.y) * lerp(0.35h, 1.0h, shadow)) * shallow;
+
                 // --- Sun specular (GGX): sparkles near the camera, broad glitter far away
                 float a = max(roughness, 0.002); // roughness is GGX alpha
                 float spec = Ocean_D_GGX(NdotH, a) * Ocean_G_SchlickGGX(NdotL, a) * Ocean_G_SchlickGGX(NdotV, a) / (4.0 * NdotV);
@@ -190,13 +216,21 @@ Shader "SailingGame/Ocean"
                 float waterEye = LinearEyeDepth(i.positionCS.z, _ZBufferParams);
                 float sceneEyeFlat = LinearEyeDepth(SampleSceneDepth(screenUV), _ZBufferParams);
                 float2 refractUV = screenUV + N.xz * _RefractionStrength * saturate((sceneEyeFlat - waterEye) * 0.5) / (1.0 + dist * 0.01);
-                float sceneEye = LinearEyeDepth(SampleSceneDepth(refractUV), _ZBufferParams);
+                float sceneRaw = SampleSceneDepth(refractUV);
+                float sceneEye = LinearEyeDepth(sceneRaw, _ZBufferParams);
                 if (sceneEye < waterEye) // refracted sample is in front of the water: don't refract
                 {
                     refractUV = screenUV;
+                    sceneRaw = SampleSceneDepth(screenUV);
                     sceneEye = sceneEyeFlat;
                 }
                 float thickness = max(0.0, sceneEye - waterEye) * dist / max(waterEye, 1e-3);
+                // In a wave's trough the water over the sea floor is thinner along the view ray, and the bottom showed
+                // through for a moment (2026-12-09, the user): the path is at least the one from the MEAN sea level
+                // (the undisplaced surface) down to what is under the water, along the view
+                float3 underWS = ComputeWorldSpacePosition(refractUV, sceneRaw, UNITY_MATRIX_I_VP);
+                float meanDepth = max(0.0, (posWS.y - i.height) - underWS.y);
+                thickness = max(thickness, meanDepth / max(V.y, 0.25));
                 float3 transmittance = exp(-thickness * _Absorption.rgb * (3.0 / max(_Clarity, 0.01)));
                 half3 underwater = SampleSceneColor(refractUV) * transmittance + scatter * (1.0 - transmittance);
 
@@ -226,6 +260,15 @@ Shader "SailingGame/Ocean"
                 float trailFoam = OceanTrailSample(i.baseXZ).y;
                 float trailNoise = OceanFoamNoise(i.baseXZ * 0.35 + 7.3);
                 foam = max(foam, saturate(trailFoam * (0.3 + 1.6 * trailNoise * n) - 0.12) * 0.85);
+                // Surf: lines of broken water rolling in toward the shore, a steady white band at the waterline;
+                // and foam where waves break over reef crests and banks just under the surface (M19.5)
+                float shore = saturate(1.0 - isle.y / max(_SurfWidth, 0.1));
+                float phase = (isle.y + _OceanTime * _SurfSpeed) / max(_SurfSpacing, 0.5) * 6.2831853 + n * 2.5;
+                float surfLine = pow(saturate(sin(phase) * 0.5 + 0.5), 5.0);
+                float surf = shore * (shore * 0.55 + surfLine * 0.9);
+                float shoalFoam = step(0.05, floorDepth) * saturate(1.0 - floorDepth / max(_ShoalFoamDepth, 0.05)) * saturate(0.5 + i.height);
+                float shoreFade = saturate(1.0 - dist / max(_FoamFadeDistance * 2.5, 1.0));
+                foam = max(foam, saturate(max(surf, shoalFoam) * (0.3 + 1.4 * n) - 0.1) * _SurfStrength * shoreFade);
                 half3 foamLit = _FoamColor.rgb * (ambient + lightColor * (NdotL * 0.7 + 0.3) * lerp(0.5, 1.0, shadow));
                 color = lerp(color, foamLit, foam);
                 specular *= 1.0 - foam;
