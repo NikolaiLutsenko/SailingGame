@@ -68,6 +68,7 @@ Material:
     - _SaltStrength: 0
     - _Saturation: 0.8
     - _SeamStrength: 0
+    - _ShadowSkyKeep: 0.4
     - _Smoothness: 0.18
     - _SmoothnessVariation: 0.06
     - _UseNormalMap: 1

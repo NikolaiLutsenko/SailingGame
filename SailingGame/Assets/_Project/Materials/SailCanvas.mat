@@ -27,6 +27,14 @@ Material:
         m_Texture: {fileID: 18700000, guid: bb2780173574e194282f2d83a5e76cea, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
+    - _WeatherTex:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _WeaveTex:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
     - _ClothScale: 0.6
@@ -36,16 +44,26 @@ Material:
     - _DetailFade: 160
     - _Dirt: 0.15
     - _ForwardGlow: 1
+    - _NewCloths: 0
+    - _PanelVar: 0.06
     - _PanelWidth: 0.6
+    - _Patches: 0
     - _Scatter: 0.12
     - _SeamDarken: 0.12
+    - _SetSeed: 0
     - _ShadeSide: 0.6
     - _ShadowFloor: 0.4
     - _ShadowSoftness: 0.7
     - _Sheen: 0.06
     - _SkyLight: 1
     - _Translucency: 0.45
+    - _WeatherPatchy: 0.8
+    - _WeatherScale: 7
+    - _WeatherStrength: 0
+    - _WeaveScale: 0.035
+    - _WeaveStrength: 0.35
     - _Wrap: 0.3
+    - _Yarn: 0.05
     m_Colors:
     - _Color: {r: 0.86, g: 0.81, b: 0.71, a: 1}
     - _SailFlow: {r: 1, g: 0, b: 0, a: 0}

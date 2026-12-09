@@ -38,6 +38,7 @@ Material:
     - _GlowStrength: 6
     - _GlowTime: 0.07
     - _Grid: 8
+    - _LiftSaturation: 0
     - _NearFade: 1.5
     - _Opacity: 1.2
     - _ShadowLift: 0.3
