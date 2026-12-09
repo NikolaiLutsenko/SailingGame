@@ -362,5 +362,6 @@ void Shadow(uint3 id : SV_DispatchThreadID)
         depth += up * (over / 4);
     }
     depth *= _CloudLayer.z / ly;
+    depth += CloudAnvilOver(g, 0.0, _SunDir.xyz) * _CloudLayer.z;   // the anvils (step 2)
     _ShadowOut[id.xy] = exp(-depth * _ShadowRect.w);
 }

@@ -191,6 +191,22 @@ Shader "Hidden/SailingGame/Clouds"
                 return (od + tail) * _CloudLayer.z;
             }
 
+            // A tower's shade on its anvil (step 2, 2026-12-09, the user: dawns matter): the map's clouds (only a
+            // cumulonimbus reaches up there) along the way to the sun, out to 9 km — a low sun crosses the tower
+            // sideways; a high one is above it after the first sample
+            float TowerOverAnvil(float3 p, float h, float3 L, float distance)
+            {
+                const float k[5] = { 600.0, 1500.0, 3000.0, 5500.0, 9000.0 };
+                const float w[5] = { 700.0, 1200.0, 2000.0, 3000.0, 4000.0 };
+                float od = 0.0;
+                [branch] if (h + L.y * k[0] < _CloudLayer.x + _CloudStorm.x)
+                {
+                    [unroll] for (int i = 0; i < 5; i++)
+                        od += CloudShapeK(CloudMapAtDistance(p.xz + L.xz * k[i], distance), h + L.y * k[i], 1.5) * w[i];
+                }
+                return od;
+            }
+
             float4 MarchPixel(Varyings i, out float depth)
             {
                 depth = 0.0;
@@ -306,14 +322,14 @@ Shader "Hidden/SailingGame/Clouds"
                         float sigma = dens * _CloudLayer.z;
                         if (anvilPt)
                         {
-                            // The anvil's light: through itself only (the tower's shade on it, and its on the tower:
-                            // step 2); measured afresh after it
-                            od = CloudAnvilSunDepth(p, h, L) * _CloudLayer.z;
+                            // The anvil's light: through itself and the tower; measured afresh after it
+                            od = (CloudAnvilSunDepth(p, h, L) + TowerOverAnvil(p, h, L, t)) * _CloudLayer.z;
                             lightAge = 0; lightFresh = true;
                         }
                         else if (lightAge <= 0)
                         {
                             [branch] if (lightAgainst) od = SunDepthLite(p, h, L, t); else od = SunDepth(p, h, L, t);   // (HLSL's ?: runs both)
+                            od += CloudAnvilOver(p.xz, h, L) * _CloudLayer.z;   // an anvil above
                             lightAge = lightFresh ? 1 + (int)(lightShift * _CloudLightEvery) : (int)_CloudLightEvery;
                             lightFresh = false;
                         }

@@ -38,7 +38,8 @@ float4 _CloudWisp;          // x: how far wisps reach out past the surface (cove
 // the sea. One map over the far square, built in the drifting air (they do not change: rebuilt now and then)
 Texture2D<float4> _CloudAnvil;
 float4 _CloudAnvilRect;     // xy: world xz of its corner; z: 1 / its side, m
-float4 _CloudAnvilInfo;     // x: 1 when there is any anvil; y: the lowest an anvil's slab (with its lumps) reaches, m
+float4 _CloudAnvilInfo;     // x: 1 when there is any anvil; y: the lowest an anvil's slab (with its lumps) reaches, m;
+                            // z: the highest an anvil's top reaches; w: a first guess of a slab's middle, m
 float4 _CloudStorm;         // x: the tallest top above the base, m (the layer's or a cumulonimbus's): the march's ceiling;
                             // y: 0; z: 1 — the
                             // cumulonimbus coarse (TEMPORARY probe, F11 "Storm coarse / fine")
@@ -299,6 +300,25 @@ float CloudAnvilSunDepth(float3 p, float h, float3 L)
     float od = 0.0;
     [unroll] for (int i = 0; i < 3; i++)
         od += CloudAnvilSoft(CloudAnvilAt(p.xz + L.xz * ks[i]), h + L.y * ks[i]) * ws[i];
+    return od;
+}
+
+// An anvil's shade on what lies under it (the sea, the clouds below, the tower's top), density × m along the way to the
+// sun (step 2, 2026-12-09): where the way meets the slab's middle, the slab's thickness above the point ÷ the sun's
+// height. Two reads: one at a guess of the middle, one at the middle found there
+float CloudAnvilOver(float2 xz, float h, float3 L)
+{
+    float od = 0.0;
+    [branch] if (_CloudAnvilInfo.x > 0.0 && h < _CloudAnvilInfo.z)
+    {
+        float ly = max(L.y, 0.06);
+        float2 slope = L.xz / ly;
+        float4 a = CloudAnvilAt(xz + slope * max(_CloudAnvilInfo.w - h, 0.0));
+        float mid = a.x > 0.001 ? 0.5 * (a.y + a.z) : _CloudAnvilInfo.w;
+        a = CloudAnvilAt(xz + slope * max(mid - h, 0.0));
+        float thick = max(a.y - max(h, a.z), 0.0);
+        od = saturate(a.x * 3.0) * 0.7 * thick / ly;
+    }
     return od;
 }
 

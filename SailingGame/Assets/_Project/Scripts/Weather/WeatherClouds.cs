@@ -385,13 +385,6 @@ namespace SailingGame.Weather
             mapRect = nearBuilt.Now(drift);
             cs.SetVector(MapRectId, mapRect);
 
-            cs.SetVector(CsShadowRectId, new Vector4(shadowCorner.x, shadowCorner.y, sTexel, shadowStrength));
-            cs.SetVector(SunDirId, toSun);
-            cs.SetTexture(kShadow, MapId, map);
-            cs.SetTexture(kShadow, ShadowOutId, shadow);
-            int gs = ShadowSize / 8;
-            TimedDispatch(CloudGpuTimers.Shadow, kShadow, gs, gs);
-
             // The far map: the same clouds over a wider square, for the clouds past the near one
             float fRange = Mathf.Max(farDistance, range);
             float fTexel = 2f * fRange / MapSize;
@@ -422,8 +415,23 @@ namespace SailingGame.Weather
             }
             if (!anyAnvil) anvilBuilt = default;
             Shader.SetGlobalTexture(AnvilMapId, anvilMap);
-            Shader.SetGlobalVector(AnvilRectId, anvilBuilt.valid ? anvilBuilt.Now(drift) : Vector4.zero);
-            Shader.SetGlobalVector(AnvilInfoId, new Vector4(anvilBuilt.valid ? 1f : 0f, storms.AnvilLow, 0f, 0f));
+            var anvilRect = anvilBuilt.valid ? anvilBuilt.Now(drift) : Vector4.zero;
+            float anvilTop = look.baseHeight + storms.Tallest;
+            var anvilInfo = new Vector4(anvilBuilt.valid ? 1f : 0f, storms.AnvilLow, anvilTop, anvilTop - 1500f);
+            Shader.SetGlobalVector(AnvilRectId, anvilRect);
+            Shader.SetGlobalVector(AnvilInfoId, anvilInfo);
+
+            // The shadow on the sea: the clouds', and the anvils' (after their map)
+            cs.SetVector(MapRectId, mapRect);
+            cs.SetVector(CsShadowRectId, new Vector4(shadowCorner.x, shadowCorner.y, sTexel, shadowStrength));
+            cs.SetVector(SunDirId, toSun);
+            cs.SetVector(AnvilRectId, anvilRect);
+            cs.SetVector(AnvilInfoId, anvilInfo);
+            cs.SetTexture(kShadow, MapId, map);
+            cs.SetTexture(kShadow, AnvilMapId, anvilMap);
+            cs.SetTexture(kShadow, ShadowOutId, shadow);
+            int gs = ShadowSize / 8;
+            TimedDispatch(CloudGpuTimers.Shadow, kShadow, gs, gs);
 
             Shader.SetGlobalTexture(MapId, map);
             Shader.SetGlobalTexture(FarMapId, farMap);
