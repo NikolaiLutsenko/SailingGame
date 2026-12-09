@@ -125,7 +125,7 @@ Shader "Hidden/SailingGame/Clouds"
 
             float SunMap(float3 p, float h, float3 L, float k, float distance)
             {
-                return CloudShape(CloudMapAtDistance(p.xz + L.xz * k, distance).x, h + L.y * k);
+                return CloudShape(CloudMapAtDistance(p.xz + L.xz * k, distance), h + L.y * k);
             }
 
             // The far light samples see a neighbouring cloud softly (sharpness 1.5, not the edge's 4) and in four steps,
@@ -139,7 +139,7 @@ Shader "Hidden/SailingGame/Clouds"
                 const float k[6] = { 330.0, 520.0, 760.0, 1050.0, 1500.0, 2150.0 };
                 const float w[6] = { 200.0, 220.0, 260.0, 320.0, 450.0, 650.0 };
                 [unroll] for (int i = 0; i < 6; i++)
-                    od += CloudShapeK(CloudMapAtDistance(p.xz + L.xz * k[i], distance).x, h + L.y * k[i], 1.5) * w[i];
+                    od += CloudShapeK(CloudMapAtDistance(p.xz + L.xz * k[i], distance), h + L.y * k[i], 1.5) * w[i];
                 return od;
             }
 
@@ -188,7 +188,7 @@ Shader "Hidden/SailingGame/Clouds"
                 float hc = cam.y;
                 float b = (EarthR + hc) * V.y;
                 float tIn = ShellExit(b, hc, _CloudLayer.x - _CloudBase.x - _CloudBase.y);   // the lowest a base hangs
-                float tOut = ShellExit(b, hc, _CloudLayer.x + _CloudLayer.y);
+                float tOut = ShellExit(b, hc, _CloudLayer.x + _CloudStorm.x);   // the tallest top (a cumulonimbus's)
                 float tMax = _CloudFar.z;   // past the near map (_CloudRay.x) the far one goes on to the horizon
                 if (tIn > tMax) return 0.0;
                 tOut = min(tOut, tMax);
@@ -206,7 +206,6 @@ Shader "Hidden/SailingGame/Clouds"
                 float3 ambTop = _CloudAmbient.rgb * _CloudLight.w;
                 float3 ambLow = ambTop * 0.6;   // the base: lit by the sea and the sky round it, not a dark plate
 
-                float reach = CloudReach();
                 float T = 1.0, tFirst = -1.0;
                 float3 col = 0.0;
                 // Steps grow with the distance (a far pixel covers more): fine near, coarse at the horizon
@@ -232,9 +231,16 @@ Shader "Hidden/SailingGame/Clouds"
                     small = clamp(t * _CloudLod.z, 12.0, 200.0) * (1.0 + 2.0 * farK);
                     float3 p = cam + V * t;
                     float h = hc + V.y * t + t * t / (2.0 * EarthR);
-                    float2 m = CloudMapAtDistance(p.xz, t);
-                    // cheap: could the 3D levels (and a base hanging lower than the average) reach here?
-                    float shape = CloudShape(m.x + reach, h + _CloudBase.y * 0.5);
+                    float4 m = CloudMapAtDistance(p.xz, t);
+                    // cheap: could the 3D levels (and a base hanging lower than the average) reach here? On a
+                    // cumulonimbus with room for its bend; only then the bent map, and the test again on it
+                    float bend = CloudBendAt(m, t);
+                    float shape = CloudShape(float4(m.x + CloudReachAt(m) + CloudBendRoom(bend), m.yzw), h + _CloudBase.y * 0.5);
+                    [branch] if (shape > 0.0 && bend > 0.0)
+                    {
+                        m = CloudMapAtDistance(p.xz - CloudTallWarp(p) * bend, t);
+                        shape = CloudShape(float4(m.x + CloudReachAt(m), m.yzw), h + _CloudBase.y * 0.5);
+                    }
                     if (shape <= 0.0)
                     {
                         lightAge = 0; lightFresh = true;
@@ -274,8 +280,8 @@ Shader "Hidden/SailingGame/Clouds"
                             lit += a * exp(-od * kd) * Phase(cosT, kg);
                             a *= aStep * (o == 0 ? _CloudDetailLight.y : 1.0); kd *= kdStep; kg *= 0.5;
                         }
-                        float hf = saturate((h - _CloudLayer.x) / _CloudLayer.y);
-                        float3 amb = lerp(ambLow, ambTop, hf) * exp(-CloudAbove(m.x, h) * _CloudLayer.z * 0.06);
+                        float hf = saturate((h - _CloudLayer.x) / CloudHeight(m));
+                        float3 amb = lerp(ambLow, ambTop, hf) * exp(-CloudAbove(m, h) * _CloudLayer.z * 0.06);
                         amb *= 1.0 - _CloudLod.w * crevice;   // the sky reaches into crevices less
                         float3 S = (sunCol * lit + amb) * sigma;
                         float Ts = exp(-sigma * small);
@@ -283,7 +289,9 @@ Shader "Hidden/SailingGame/Clouds"
                         T *= Ts;
                     }
                     else { lightAge = 0; lightFresh = true; }
-                    t += small;
+                    // A tall cloud's finest detail is its lumps, not billows: longer steps in it (× up to 2.5), only deep
+                    // inside, where the density is full (2026-12-09: on its surface too they cut it into terraces)
+                    t += small * (1.0 + 1.8 * (1.0 - CloudTallK(m)) * saturate((dens - 0.6) * 2.5));
                 }
                 if (tFirst < 0.0) return 0.0;
 

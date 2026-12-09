@@ -32,9 +32,12 @@ namespace SailingGame.Weather
             // Into the game's perf log (F3, Logs/perf.log): the passes as values, the sky as states
             for (int i = 0; i < All.Length; i++) PerfTimer.SetValue("gpu " + All[i].name, ms[i]);
             PerfTimer.SetValue("cloud cover", c.look.coverage);
+            PerfTimer.SetValue("storms", c.stormCount);
+            PerfTimer.SetValue("storm size", c.stormSize);
             PerfTimer.SetState("clouds", c.show ? "on" : "off");
             PerfTimer.SetState("cloud maps", c.probeMapFrozen ? "frozen" : "live");
             PerfTimer.SetState("far map", c.probeFarWhole ? "whole" : "slices");
+            PerfTimer.SetState("storm bend", c.probeNoBend ? "off" : "on");
             if (!logged)
             {
                 logged = true;

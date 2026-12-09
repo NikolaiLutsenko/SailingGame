@@ -254,11 +254,15 @@ namespace SailingGame.UI
                 if (GUI.Button(new Rect(x + bw + 6f, y, bw * 1.2f, lh), c.probeMapFrozen ? "Maps frozen" : "Maps live", button)) c.probeMapFrozen = !c.probeMapFrozen;
                 GUI.color = c.probeFarWhole ? Gold : Color.white;
                 if (GUI.Button(new Rect(x + bw * 2.2f + 12f, y, bw * 1.2f, lh), c.probeFarWhole ? "Far whole" : "Far slices", button)) c.probeFarWhole = !c.probeFarWhole;
+                GUI.color = c.probeNoBend ? Gold : Color.white;   // TEMPORARY probe: the cumulonimbus's bend
+                if (GUI.Button(new Rect(x + bw * 3.4f + 18f, y, bw * 0.9f, lh), c.probeNoBend ? "Bend off" : "Bend on", button)) c.probeNoBend = !c.probeNoBend;
                 GUI.color = Color.white;
             }
             y += lh + 4f;
             y = Slider(x, y, width, lh, lw, cw, "Cover", ref c.look.coverage, 0f, 1f, $"{c.look.coverage * 100f:F0}%", measure);
             y = Slider(x, y, width, lh, lw, cw, "Life ×", ref c.lifeSpeed, 0f, 40f, $"×{c.lifeSpeed:F0}", measure);
+            y = Slider(x, y, width, lh, lw, cw, "Storms", ref c.stormCount, 0f, 8f, $"{c.stormCount:F1}", measure);
+            y = Slider(x, y, width, lh, lw, cw, "Size", ref c.stormSize, 0f, 1f, $"{c.stormSize * 100f:F0}%", measure);
             return y;
         }
 

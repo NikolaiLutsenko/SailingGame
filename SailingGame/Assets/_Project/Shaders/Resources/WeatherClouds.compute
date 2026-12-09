@@ -10,7 +10,7 @@
 
 RWTexture3D<float> _DetailOut;
 RWTexture3D<float2> _ErosionOut;
-RWTexture2D<float2> _MapOut;
+RWTexture2D<float4> _MapOut;   // coverage, age, height above the base (m), the cumulonimbus share
 RWTexture2D<float> _ShadowOut;
 // The clusters at the cells' corners, for the map (2026-12-09: Cells read the cluster noise for each of the 3×3 cells
 // around every texel, in both grids — ~18 of ~25 Fbm a texel, ~5 ms a frame). x < 256: the big clouds' grid; x ≥ 256:
@@ -26,6 +26,10 @@ float4 _MapParams;     // x: coverage 0..1; y: cell size, m; z: the clouds' cloc
 float4 _MapDrift;      // xy: how far the air has drifted, m
 float4 _ShadowRect;    // xy: world xz of the shadow map's corner; z: its texel, m; w: shadow strength
 float4 _SunDir;        // toward the sun
+// The cumulonimbus (Weather/StormCells, E2R round 2): A — air x, z (where it stands in the drifting air), base radius,
+// height above the base (m); B — x: presence 0..1, y: its seed
+float4 _StormA[48], _StormB[48];
+int _StormCount;
 
 // ------------------------------------------------------------------ noise (Dave Hoskins' hashes)
 
@@ -194,6 +198,53 @@ float3 Cells(float2 q, float size, float clock, float life, float coverage, floa
     return acc;
 }
 
+// A cumulonimbus's outline frame: drawn out ×1–2.5 along a random axis
+void StormFrame(float seed, out float2 axis, out float stretch)
+{
+    sincos(seed * 2.399, axis.y, axis.x);
+    stretch = 1.0 + 1.5 * frac(seed * 0.618);
+}
+
+// Where its main tower stands in that frame (radii, off the centre up to 0.4)
+float2 StormMainAt(float seed) { return (float2(frac(seed * 0.531), frac(seed * 0.297)) - 0.5) * 0.8; }
+
+// The cumulonimbus over the base clouds (E2R round 2, the shape of the first round's rain cells, 2026-12-09): each a
+// tall cloud of its own, a dome of its height on a ragged, lobed outline (the air's bent coordinates, plus a slow lobe
+// noise of its own), its top uneven (several heads, one main tower). Where its top stands higher than the base clouds'
+// it takes the point; the 3D levels make the rest. qa: the point in the air, not bent (the cull); q: bent
+void Storms(inout float4 o, float2 qa, float2 q, float clock)
+{
+    [loop] for (int i = 0; i < _StormCount; i++)
+    {
+        float4 A = _StormA[i], B = _StormB[i];
+        float2 d = qa - A.xy;
+        if (dot(d, d) > A.z * A.z * 5.0) continue;   // stretched and lobed it reaches ~2.2 radii
+        float2 rel = (q - A.xy) / A.z;                // in radii, in the bent air
+        // Each its own outline: drawn out ×1–2.5, lobes 0.35–0.85
+        float2 axis; float stretch;
+        StormFrame(B.y, axis, stretch);
+        float lobes = lerp(0.35, 0.85, frac(B.y * 0.377));
+        rel = float2(dot(rel, axis) / stretch, (rel.x * axis.y - rel.y * axis.x) * sqrt(stretch));
+        float r = length(rel);
+        r *= 1.0 + lobes * (Fbm(rel * 1.3 + B.y) - 0.5) * 1.6 + 0.3 * (Fbm(rel * 3.1 + B.y * 1.7) - 0.5);
+        // A rounded body, its sides sloping in as the dome rises (^0.7: √ stood the outer edge up as a wall)
+        float body = pow(saturate(1.0 - r * r), 0.7) * B.x;
+        if (body <= 0.0) continue;
+        // A strong noise over it in its coverage, not its height: low, middle and high parts, each with a rounded top —
+        // separate towers. They come and go: the noise slides slowly (a feature in ~6 min of game)
+        float2 flow = clock * 0.0004 * float2(0.8, 0.6);
+        float hn = Fbm(rel * 1.6 + B.y * 3.1 + 4.4 + flow) * 0.65 + Fbm(rel * 3.7 + B.y * 1.3 - flow * 1.7) * 0.35;
+        float heads = lerp(0.25, 0.95, smoothstep(0.25, 0.85, hn));
+        // ... with one main tower always (off the centre up to 0.4 radii, ~0.5 radii wide)
+        float2 dm = rel - StormMainAt(B.y);
+        heads = max(heads, 0.95 * exp(-dot(dm, dm) / 0.22));
+        float cov = body * heads;
+        if (CloudTopShare(cov) * A.w > CloudTopShare(o.x) * o.z)
+            o = float4(cov, 0.5, A.w, max(o.w, body));   // mid-life: no growing, no fraying
+        else o.w = max(o.w, body * 0.5);
+    }
+}
+
 [numthreads(8, 8, 1)]
 void Map(uint3 id : SV_DispatchThreadID)
 {
@@ -202,6 +253,7 @@ void Map(uint3 id : SV_DispatchThreadID)
     float texel = 1.0 / (_CloudMapRect.z * _MapSize);
     float2 p = _CloudMapRect.xy + (id.xy + 0.5) * texel;
     float2 q = p - _MapDrift.xy;                         // the air the clouds sit in
+    float2 qa = q;
     // Ragged outlines, a fractal like the towers: three scales of bending (2026-12-09: one 600 m bend left the base
     // near round)
     q += (float2(Fbm(q / 4000.0 + 3.7), Fbm(q / 4000.0 + 9.2)) - 0.5) * 1600.0;
@@ -221,7 +273,9 @@ void Map(uint3 id : SV_DispatchThreadID)
         float body = bodyOn * pow(abs(m), 0.7) * (lerp(0.3, 0.45, smoothstep(0.6, 1.0, cov)) + 0.15 * Fbm(q / 1500.0 + 2.1));
         AddCloud(acc, body, 0.5);   // the body is mid-life: no growing, no fraying
     }
-    _MapOut[id.xy] = float2(acc.x, acc.y > 0.0 ? acc.z / acc.y : 0.0);
+    float4 o = float4(acc.x, acc.y > 0.0 ? acc.z / acc.y : 0.0, _CloudLayer.y, 0.0);
+    [branch] if (_StormCount > 0) Storms(o, qa, q, clock);
+    _MapOut[id.xy] = o;
 }
 
 // The clusters at the cells' corners (the same sums Cells would do, so the map comes out the same)
@@ -248,8 +302,21 @@ void Shadow(uint3 id : SV_DispatchThreadID)
     [unroll] for (int k = 0; k < N; k++)
     {
         float h = _CloudLayer.x + _CloudLayer.y * (k + 0.5) / N;
-        sum += CloudShape(CloudMapAt(g + slope * h).x, h);
+        sum += CloudShape(CloudMapAt(g + slope * h), h);
     }
-    float depth = sum * (_CloudLayer.y / N) / ly * _CloudLayer.z;
+    float depth = sum * (_CloudLayer.y / N);
+    // ... and a cumulonimbus's part above the layer, in 4 more (the layer's 6 unchanged: its shadow stays as it was)
+    float over = _CloudStorm.x - _CloudLayer.y;
+    [branch] if (over > 1.0)
+    {
+        float up = 0.0;
+        [unroll] for (int j = 0; j < 4; j++)
+        {
+            float h = _CloudLayer.x + _CloudLayer.y + over * (j + 0.5) / 4;
+            up += CloudShape(CloudMapAt(g + slope * h), h);
+        }
+        depth += up * (over / 4);
+    }
+    depth *= _CloudLayer.z / ly;
     _ShadowOut[id.xy] = exp(-depth * _ShadowRect.w);
 }

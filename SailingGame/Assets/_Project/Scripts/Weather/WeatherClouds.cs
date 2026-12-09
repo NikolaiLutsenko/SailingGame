@@ -44,6 +44,12 @@ namespace SailingGame.Weather
                  "kilometres away barely moves in a battle)")]
         public float driftSpeed = 4f;
 
+        [Header("Cumulonimbus (E2R round 2, StormCells)")]
+        [Tooltip("How many cumulonimbus per 80 × 80 km (apart from the coverage; F11 → Storms)")]
+        [Range(0f, 8f)] public float stormCount = 0f;
+        [Tooltip("How big: 0 — showers' (radius 1.2–6.5 km, tops to 5 km), 1 — thunderstorms' (8–12 km, to 10 km)")]
+        [Range(0f, 1f)] public float stormSize = 0.5f;
+
         [Header("Cauliflower: 3D balls on balls (levels 2–4)")]
         [Tooltip("Noise tile of the towers / towers on towers / billows, m (its balls are about a quarter of it)")]
         public float towerTile = 2000f, smallTowerTile = 600f, billowTile = 240f;
@@ -90,6 +96,8 @@ namespace SailingGame.Weather
         [System.NonSerialized] public bool probeMapFrozen;
         // TEMPORARY probe: the far map built whole every frame (A/B of the slices)
         [System.NonSerialized] public bool probeFarWhole;
+        // TEMPORARY probe: the cumulonimbus's sideways bend off (A/B of its cost)
+        [System.NonSerialized] public bool probeNoBend;
         [Tooltip("Up to here the light toward the sun takes three short steps with every detail: towers shade each other, m")]
         public float nearLight = 9000f;
         [Tooltip("From here the light toward the sun reads the map alone, m")]
@@ -113,6 +121,7 @@ namespace SailingGame.Weather
         Material material;
         RenderTexture detail, erosionTex, map, farMap, farBack, shadow;
         CloudsRenderPass pass;
+        readonly StormCells storms = new StormCells(1);
         static readonly Vector3[] Up = { Vector3.up };
         readonly Color[] probe = new Color[1];
         Light sunLight;
@@ -138,7 +147,7 @@ namespace SailingGame.Weather
             MapDriftId = Shader.PropertyToID("_MapDrift"), CsShadowRectId = Shader.PropertyToID("_ShadowRect"),
             NoiseScaleId = Shader.PropertyToID("_CloudNoiseScale"), NoiseAmountId = Shader.PropertyToID("_CloudNoiseAmount"),
             NoiseFadeId = Shader.PropertyToID("_CloudNoiseFade"), NoiseOffsetId = Shader.PropertyToID("_CloudNoiseOffset"),
-            SunDirId = Shader.PropertyToID("_SunDir"), WeatherSunId = Shader.PropertyToID("_WeatherSunDir");
+            SunDirId = Shader.PropertyToID("_SunDir"), StormId = Shader.PropertyToID("_CloudStorm"), WeatherSunId = Shader.PropertyToID("_WeatherSunDir");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Create()
@@ -180,9 +189,9 @@ namespace SailingGame.Weather
                 wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Bilinear, name = "Cloud Edges",
             };
             erosionTex.Create();
-            map = Map2D(MapSize, RenderTextureFormat.RGHalf, TextureWrapMode.Clamp, "Cloud Map");
-            farMap = Map2D(MapSize, RenderTextureFormat.RGHalf, TextureWrapMode.Clamp, "Cloud Map Far");
-            farBack = Map2D(MapSize, RenderTextureFormat.RGHalf, TextureWrapMode.Clamp, "Cloud Map Far (building)");
+            map = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Map");
+            farMap = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Map Far");
+            farBack = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Map Far (building)");
             shadow = Map2D(ShadowSize, RenderTextureFormat.RHalf, TextureWrapMode.Clamp, "Cloud Shadow");
             grid = Grid2D("Cloud Cluster Grid");
             farGrid = Grid2D("Cloud Cluster Grid Far");
@@ -323,6 +332,13 @@ namespace SailingGame.Weather
             cs.SetVector(BaseId, cloudBase);
             cs.SetInt("_MapSize", MapSize);
             cs.SetInt("_ShadowSize", ShadowSize);
+            // The cumulonimbus: in the air (it drifts), the copy of their tile nearest the camera; the march's and the
+            // shadow's ceiling at the tallest of them
+            storms.Update(stormCount, stormSize, new Vector2(c.x, c.z) - drift, look.baseHeight, layer.y);
+            storms.Bind(cs);
+            var storm = new Vector4(storms.Tallest, probeNoBend ? 0f : 1f, 0f, 0f);
+            cs.SetVector(StormId, storm);
+            Shader.SetGlobalVector(StormId, storm);
             var mapParams = new Vector4(look.coverage, Mathf.Max(look.cellSize, 100f), clock, Mathf.Max(life, 1f));
             // The maps cheaper (2026-12-09, ~2.4 ms for both every frame): the near one every 2nd frame, the far one a
             // slice (1/8) a frame into a second texture, shown once whole. A map shown between its builds drifts with
