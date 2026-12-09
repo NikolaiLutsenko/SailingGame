@@ -99,3 +99,8 @@ __pycache__/
 # ===== Temp working docs (kept between sessions, not versioned) =====
 .temp_*
 /SailingGame/BattleData/report.html
+
+# Map generator preview tool (Tools/MapGenPreview): keep the project file, ignore build output
+!/Tools/MapGenPreview/MapGenPreview.csproj
+/Tools/MapGenPreview/bin/
+/Tools/MapGenPreview/obj/

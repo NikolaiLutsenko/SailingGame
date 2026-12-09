@@ -1,0 +1,281 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using SailingGame.MapGen;
+
+namespace MapGenPreview
+{
+    /// <summary>
+    /// Renders maps from the game's generator (Scripts/MapGen) into PNG files, without Unity.
+    ///   dotnet run -c Release -- --start 1 --count 16          contact sheet of seeds 1…16
+    ///   dotnet run -c Release -- --big 7                       one seed, large
+    /// Options: --tile px (sheet tile), --cols n, --cell m (grid step), --out path, --noerosion
+    /// Colors: sand / green / rock on land with hill shading; water bands by depth for ship drafts:
+    ///   0–3.5 m every ship grounds · 3.5–8.5 m frigate passes, ships of the line ground · 8.5–20 m all pass · 20+ m open sea.
+    /// White dot = player start, red dot = enemy start (550 m apart); the white bar is 1 km.
+    /// </summary>
+    static class Program
+    {
+        static int Main(string[] args)
+        {
+            int start = 1, count = 16, tile = 440, cols = 4, big = -1;
+            string outPath = null;
+            var settings = new MapGenSettings();
+            for (int a = 0; a < args.Length; a++)
+            {
+                string Next() => args[++a];
+                switch (args[a])
+                {
+                    case "--start": start = int.Parse(Next()); break;
+                    case "--count": count = int.Parse(Next()); break;
+                    case "--tile": tile = int.Parse(Next()); break;
+                    case "--cols": cols = int.Parse(Next()); break;
+                    case "--big": big = int.Parse(Next()); break;
+                    case "--cell": settings.cellSize = float.Parse(Next(), CultureInfo.InvariantCulture); break;
+                    case "--out": outPath = Next(); break;
+                    case "--noerosion": settings.erosion = false; break;
+                    default: Console.Error.WriteLine("unknown option " + args[a]); return 2;
+                }
+            }
+
+            string dir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../Screenshots/MapGen"));
+            if (big >= 0)
+            {
+                var map = ArchipelagoGenerator.Generate(big, settings);
+                PrintStats(map);
+                var img = Render(map, 1400);
+                outPath ??= Path.Combine(dir, $"map_v{MapData.GeneratorVersion}_seed{big}.png");
+                img.Save(outPath);
+                Console.WriteLine("saved " + outPath);
+                return 0;
+            }
+
+            var seeds = Enumerable.Range(start, count).ToArray();
+            var maps = new MapData[seeds.Length];
+            var tiles = new Image[seeds.Length];
+            var t0 = DateTime.Now;
+            Parallel.For(0, seeds.Length, k =>
+            {
+                maps[k] = ArchipelagoGenerator.Generate(seeds[k], settings);
+                tiles[k] = Render(maps[k], tile);
+            });
+            foreach (var m in maps) PrintStats(m);
+            Console.WriteLine($"total {(DateTime.Now - t0).TotalSeconds:F1} s");
+
+            int rows = (seeds.Length + cols - 1) / cols;
+            int gap = 6, legendH = 40;
+            var sheet = new Image(cols * tile + (cols + 1) * gap, rows * tile + (rows + 1) * gap + legendH, 24, 26, 30);
+            for (int k = 0; k < seeds.Length; k++)
+                sheet.Paste(tiles[k], gap + (k % cols) * (tile + gap), gap + (k / cols) * (tile + gap));
+            DrawLegend(sheet, gap, sheet.H - legendH + 6);
+            outPath ??= Path.Combine(dir, $"sheet_v{MapData.GeneratorVersion}_{seeds[0]}-{seeds[^1]}.png");
+            sheet.Save(outPath);
+            Console.WriteLine("saved " + outPath);
+            return 0;
+        }
+
+        static void PrintStats(MapData m)
+        {
+            int land = 0, g = 0, l = 0, nav = 0;
+            foreach (var h in m.height)
+            {
+                if (h >= 0f) land++;
+                else if (h > -3.5f) g++;
+                else if (h > -8.5f) l++;
+                else if (h > -20f) nav++;
+            }
+            float n = m.height.Length / 100f;
+            var types = m.islands.GroupBy(i => i.type).OrderBy(x => x.Key)
+                                 .Select(x => $"{x.Key}×{x.Count()}");
+            Console.WriteLine($"seed {m.seed,5}  {m.theme,-15} {m.style,-10} land {land / n,4:F1}%  <3.5m {g / n,4:F1}%  3.5–8.5m {l / n,4:F1}%  " +
+                              $"8.5–20m {nav / n,4:F1}%  {m.generationSeconds,4:F1}s{(m.startsFound ? "" : "  NO START")}  [{string.Join(", ", types)}]");
+            float near = float.MaxValue;
+            for (int j = 0; j < m.resolution; j += 2)
+                for (int i = 0; i < m.resolution; i += 2)
+                    if (m.height[j * m.resolution + i] >= 0f)
+                    {
+                        float dx = m.WorldX(i) - m.playerX, dz = m.WorldZ(j) - m.playerZ;
+                        near = MathF.Min(near, dx * dx + dz * dz);
+                    }
+            Console.WriteLine($"           map {m.size / 1000f:F1} km, highest {m.height.Max():F0} m, start → nearest land {MathF.Sqrt(near):F0} m");
+            var pieces = LandPieces(m);
+            Console.WriteLine($"           land pieces (ha, ≈ size m): {string.Join(", ", pieces.Select(a => $"{a / 1e4:F0} ({MathF.Sqrt(a):F0})"))}");
+        }
+
+        /// <summary>Areas of the separate pieces of land, m², largest first.</summary>
+        static List<float> LandPieces(MapData m)
+        {
+            int res = m.resolution;
+            var seen = new bool[m.height.Length];
+            var areas = new List<float>();
+            var stack = new Stack<int>();
+            for (int s = 0; s < m.height.Length; s++)
+            {
+                if (seen[s] || m.height[s] < 0f) continue;
+                int cnt = 0;
+                stack.Push(s); seen[s] = true;
+                while (stack.Count > 0)
+                {
+                    int k = stack.Pop(); cnt++;
+                    int i = k % res, j = k / res;
+                    void V(int q) { if (!seen[q] && m.height[q] >= 0f) { seen[q] = true; stack.Push(q); } }
+                    if (i > 0) V(k - 1); if (i < res - 1) V(k + 1); if (j > 0) V(k - res); if (j < res - 1) V(k + res);
+                }
+                areas.Add(cnt * m.cellSize * m.cellSize);
+            }
+            areas.Sort((a, b) => b.CompareTo(a));
+            return areas;
+        }
+
+        // ------------------------------------------------------------ rendering
+
+        static readonly (float depth, float r, float g, float b)[] WaterBands =
+        {
+            (3.5f, 176, 234, 222),   // everyone grounds
+            (8.5f, 104, 204, 206),   // frigate passes, ships of the line ground
+            (20f, 52, 158, 192),     // navigable shallow water
+        };
+
+        static Image Render(MapData m, int px)
+        {
+            var img = new Image(px, px);
+            float step = m.size / px;
+            float e = m.cellSize;
+            // heights per pixel first (contours need the neighbors)
+            var hp = new float[px * px];
+            for (int y = 0; y < px; y++)
+            {
+                float z = m.origin + m.size - (y + 0.5f) * step;   // image top = north (+z)
+                for (int x = 0; x < px; x++) hp[y * px + x] = m.Sample(m.origin + (x + 0.5f) * step, z);
+            }
+            for (int y = 0; y < px; y++)
+            {
+                float z = m.origin + m.size - (y + 0.5f) * step;
+                for (int x = 0; x < px; x++)
+                {
+                    float wx = m.origin + (x + 0.5f) * step;
+                    float h = hp[y * px + x];
+                    float gx = (m.Sample(wx + e, z) - m.Sample(wx - e, z)) / (2f * e);
+                    float gz = (m.Sample(wx, z + e) - m.Sample(wx, z - e)) / (2f * e);
+                    // light from the north-west, 35° up, relief exaggerated ×1.5 so heights read on a map
+                    float nx = -gx * 1.5f, ny = 1f, nz = -gz * 1.5f;
+                    float inv = 1f / MathF.Sqrt(nx * nx + ny * ny + nz * nz);
+                    float lit = (nx * -0.58f + ny * 0.57f + nz * 0.58f) * inv;
+                    float shade = 0.35f + 0.95f * MathF.Max(0f, lit);
+
+                    int ci = Math.Clamp((int)((wx - m.origin) / m.cellSize + 0.5f), 0, m.resolution - 1);
+                    int cj = Math.Clamp((int)((z - m.origin) / m.cellSize + 0.5f), 0, m.resolution - 1);
+                    var biome = (Biome)m.biome[cj * m.resolution + ci];
+
+                    float r, g, b;
+                    if (h >= 0f)
+                    {
+                        switch (biome)
+                        {
+                            case Biome.Sand: r = 226; g = 208; b = 156; break;
+                            case Biome.Grass: r = 140; g = 158; b = 84; break;
+                            case Biome.Forest: r = 54; g = 94; b = 46; break;
+                            case Biome.Rock: r = 138; g = 126; b = 112; break;
+                            default: r = 104; g = 92; b = 82; break;   // cliff
+                        }
+                        // higher ground a little lighter and browner (reads as altitude)
+                        float t = MathF.Min(1f, h / 220f);
+                        r += 40 * t; g += 18 * t; b += 10 * t;
+                        r *= shade; g *= shade; b *= shade;
+                        // contour every 25 m
+                        int band = (int)MathF.Floor(h / 25f);
+                        bool contour = (x + 1 < px && (int)MathF.Floor(hp[y * px + x + 1] / 25f) != band) ||
+                                       (y + 1 < px && (int)MathF.Floor(hp[(y + 1) * px + x] / 25f) != band);
+                        if (contour && h > 12f) { r *= 0.72f; g *= 0.72f; b *= 0.72f; }
+                        if (h < 0.25f) { r = 70; g = 62; b = 50; }   // waterline
+                    }
+                    else
+                    {
+                        float d = -h;
+                        r = g = b = -1;
+                        foreach (var band in WaterBands)
+                            if (d < band.depth) { r = band.r; g = band.g; b = band.b; break; }
+                        if (r < 0)
+                        {
+                            float t = MathF.Min(1f, (d - 20f) / 45f);
+                            r = 34 - 22 * t; g = 118 - 58 * t; b = 168 - 62 * t;
+                        }
+                        if (biome == Biome.Reef) { r = r * 0.3f + 214 * 0.7f; g = g * 0.3f + 112 * 0.7f; b = b * 0.3f + 104 * 0.7f; }
+                        else
+                        {
+                            // sea floor showing through the water: clearer in the shallows
+                            float vis = 0.12f + 0.38f * MathF.Exp(-d / 9f);
+                            (float br, float bg, float bb) = biome switch
+                            {
+                                Biome.SeabedSand => (236f, 222f, 168f),
+                                Biome.SeabedRock => (60f, 58f, 62f),
+                                Biome.SeabedMud => (96f, 92f, 52f),
+                                _ => (r, g, b),
+                            };
+                            r += (br - r) * vis; g += (bg - g) * vis; b += (bb - b) * vis;
+                        }
+                        float ws = 0.88f + 0.12f * MathF.Min(1.2f, shade);
+                        r *= ws; g *= ws; b *= ws;
+                    }
+                    img.Set(x, y, r, g, b);
+                }
+            }
+
+            // optional open zone in the center
+            var s = new MapGenSettings();
+            int c = px / 2;
+            if (s.clearZoneRadius > 0f)
+            {
+                float cr = s.clearZoneRadius / step;
+                for (int a = 0; a < 720; a++)
+                {
+                    float ang = a * MathF.PI / 360f;
+                    if ((a / 6) % 2 == 0)
+                        img.Blend(c + (int)(MathF.Cos(ang) * cr), c + (int)(MathF.Sin(ang) * cr), 255, 255, 255, 0.55f);
+                }
+            }
+            // battle start: player (white) and enemy (red), dotted line between
+            int Px(float wx) => (int)((wx - m.origin) / step);
+            int Py(float wz) => (int)((m.origin + m.size - wz) / step);
+            int x0 = Px(m.playerX), y0 = Py(m.playerZ), x1 = Px(m.enemyX), y1 = Py(m.enemyZ);
+            for (int k = 0; k <= 60; k++)
+                if (k % 2 == 0) img.Blend(x0 + (x1 - x0) * k / 60, y0 + (y1 - y0) * k / 60, 255, 255, 255, 0.7f);
+            int rad = Math.Max(3, px / 140);
+            for (int dy = -rad - 1; dy <= rad + 1; dy++)
+                for (int dx = -rad - 1; dx <= rad + 1; dx++)
+                {
+                    int d2 = dx * dx + dy * dy;
+                    if (d2 > (rad + 1) * (rad + 1)) continue;
+                    bool rim = d2 > rad * rad;
+                    img.Set(x0 + dx, y0 + dy, rim ? 0 : 255, rim ? 0 : 255, rim ? 0 : 255);
+                    img.Set(x1 + dx, y1 + dy, rim ? 0 : 235, rim ? 0 : 50, rim ? 0 : 40);
+                }
+            // 1 km scale bar
+            int bar = (int)(1000f / step);
+            img.Fill(8, px - 14, bar + 2, 6, 0, 0, 0);
+            img.Fill(9, px - 13, bar, 4, 255, 255, 255);
+            // label: seed and style initial
+            int scale = Math.Max(2, px / 170);
+            img.Text(8, 8, "#" + m.seed, scale, 255, 255, 255);
+            return img;
+        }
+
+        static void DrawLegend(Image sheet, int x, int y)
+        {
+            var items = new List<(string label, float r, float g, float b)>
+            {
+                ("0-3.5", 176, 234, 222), ("3.5-8.5", 104, 204, 206), ("8.5-20", 52, 158, 192),
+                ("20-40", 30, 105, 155), ("40-65", 12, 60, 106), ("", 214, 112, 104),
+            };
+            foreach (var it in items)
+            {
+                sheet.Fill(x, y, 26, 18, it.r, it.g, it.b);
+                if (it.label.Length > 0) sheet.Text(x + 32, y + 2, it.label + "m", 3, 230, 230, 230, false);
+                x += 32 + (it.label.Length + 2) * 12 + 18;
+            }
+        }
+    }
+}
