@@ -38,6 +38,7 @@ Shader "Hidden/SailingGame/Clouds"
     float4 _CloudMotion;      // xyz: how far the air moved since last frame minus how far the camera did, m
 
     TEXTURE2D(_CloudMarchTex);
+    TEXTURE2D(_CloudMarchDepth);   // the march's first hit, km (0: no cloud)
     TEXTURE2D(_CloudHistoryTex);
     SamplerState sampler_cloud_linear_clamp;
 
@@ -176,8 +177,9 @@ Shader "Hidden/SailingGame/Clouds"
                 return (od + tail) * _CloudLayer.z;
             }
 
-            float4 Frag(Varyings i) : SV_Target
+            float4 MarchPixel(Varyings i, out float depth)
             {
+                depth = 0.0;
                 // The history pixel this march pixel stands for (with the checkerboard: one of its 2×2)
                 float2 mp = floor(i.positionCS.xy);
                 float2 hp = _CloudFrame.z > 0.5 ? mp * 2.0 + _CloudFrame.xy : mp;
@@ -304,7 +306,17 @@ Shader "Hidden/SailingGame/Clouds"
                 float alpha = 1.0 - T;
                 col = lerp(sky * alpha, col, haze);
                 float edge = saturate((tMax - tFirst) / (0.25 * tMax));
+                depth = tFirst * 0.001;
                 return float4(col * edge, alpha * edge);   // premultiplied
+            }
+
+            struct MarchOut { float4 col : SV_Target0; float depth : SV_Target1; };
+
+            MarchOut Frag(Varyings i)
+            {
+                MarchOut o;
+                o.col = MarchPixel(i, o.depth);
+                return o;
             }
             ENDHLSL
         }
@@ -348,19 +360,24 @@ Shader "Hidden/SailingGame/Clouds"
                 float2 uv;
                 float3 dir = PixelDir((hp + 0.5) * _CloudHistorySize.zw);
                 // Where this bit of cloud was last frame: the air moved with the wind (and the camera with the ship).
-                // Taken at the lower third of the layer. Without it a cloud moving across the sky was held back by its
-                // history and caught up in steps (2026-12-09: jerky with the drift ×4)
+                // Without it a cloud moving across the sky was held back by its history and caught up in steps
+                // (2026-12-09: jerky with the drift ×4). At the march's first hit this frame; with no cloud there, at
+                // the lower third of the layer (was always there: on a cumulonimbus, 3–10 km up, the history missed —
+                // grain, and noise balls catching up over a few frames as the air drifted, the user, 2026-12-09)
                 float3 prevDir = dir;
                 if (dir.y > 0.0)
                 {
                     float hc = _CloudCam.y;
-                    float tMid = ShellExit((EarthR + hc) * dir.y, hc, _CloudLayer.x + _CloudLayer.y * 0.3);
+                    float tHit = LOAD_TEXTURE2D(_CloudMarchDepth, clamp(m, int2(0, 0), int2(_CloudMarchSize.xy) - 1)).r * 1000.0;
+                    float tMid = tHit > 0.0 ? tHit : ShellExit((EarthR + hc) * dir.y, hc, _CloudLayer.x + _CloudLayer.y * 0.3);
                     prevDir = normalize(dir * tMid - _CloudMotion.xyz);
                 }
                 if (_CloudCam.w > 0.5 && PrevUV(prevDir, uv))
                 {
                     float4 past = clamp(SAMPLE_TEXTURE2D_LOD(_CloudHistoryTex, sampler_cloud_linear_clamp, uv, 0), lo, hi);
-                    return fresh ? lerp(past, now, checker ? 0.35 : 0.2) : past;
+                    // The new frame's share 0.1 (was 0.35 with the checkerboard, 0.2 without — 2026-12-09, the user: grain
+                    // on the cumulonimbus; of the suspects only more history took it away)
+                    return fresh ? lerp(past, now, 0.1) : past;
                 }
                 if (fresh) return now;
                 // Nothing to go on (sky just turned into view): this frame's samples blended smoothly, not the nearest

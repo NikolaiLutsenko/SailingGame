@@ -15,7 +15,7 @@ namespace SailingGame.Weather
     public class CloudsRenderPass : ScriptableRenderPass
     {
         readonly Material material;
-        RTHandle march, historyA, historyB;
+        RTHandle march, marchDepth, historyA, historyB;
         bool flip, havePrev;
         Matrix4x4 prevVP;
         int lastHistoryW, lastHistoryH;
@@ -33,7 +33,7 @@ namespace SailingGame.Weather
             HistorySizeId = Shader.PropertyToID("_CloudHistorySize"), MarchSizeId = Shader.PropertyToID("_CloudMarchSize"),
             FrameId = Shader.PropertyToID("_CloudFrame"), CamId = Shader.PropertyToID("_CloudCam"),
             ScreenId = Shader.PropertyToID("_CloudScreen"), MotionId = Shader.PropertyToID("_CloudMotion"), MarchTexId = Shader.PropertyToID("_CloudMarchTex"),
-            HistoryTexId = Shader.PropertyToID("_CloudHistoryTex");
+            HistoryTexId = Shader.PropertyToID("_CloudHistoryTex"), MarchDepthId = Shader.PropertyToID("_CloudMarchDepth");
 
         // The 2×2 pixel marched on each of four frames: diagonal first, so a still picture fills evenly
         static readonly Vector2[] Order = { new Vector2(0, 0), new Vector2(1, 1), new Vector2(1, 0), new Vector2(0, 1) };
@@ -42,7 +42,7 @@ namespace SailingGame.Weather
         {
             public Material material;
             public int pass;
-            public TextureHandle a, b;
+            public TextureHandle a, b, c;
             public MaterialPropertyBlock props;
         }
 
@@ -57,16 +57,17 @@ namespace SailingGame.Weather
         public void Dispose()
         {
             march?.Release();
+            marchDepth?.Release();
             historyA?.Release();
             historyB?.Release();
-            march = historyA = historyB = null;
+            march = marchDepth = historyA = historyB = null;
         }
 
-        static bool Ensure(ref RTHandle h, int w, int hgt, string name)
+        static bool Ensure(ref RTHandle h, int w, int hgt, string name, GraphicsFormat format = GraphicsFormat.R16G16B16A16_SFloat)
         {
             if (h != null && h.rt != null && h.rt.width == w && h.rt.height == hgt) return false;
             h?.Release();
-            h = RTHandles.Alloc(w, hgt, colorFormat: GraphicsFormat.R16G16B16A16_SFloat, filterMode: FilterMode.Bilinear,
+            h = RTHandles.Alloc(w, hgt, colorFormat: format, filterMode: FilterMode.Bilinear,
                                 wrapMode: TextureWrapMode.Clamp, name: name);
             return true;
         }
@@ -80,6 +81,8 @@ namespace SailingGame.Weather
             int mw = checkerboard ? (hw + 1) / 2 : hw, mh = checkerboard ? (hh + 1) / 2 : hh;
             bool reset = Ensure(ref historyA, hw, hh, "Clouds History A") | Ensure(ref historyB, hw, hh, "Clouds History B");
             Ensure(ref march, mw, mh, "Clouds March");
+            // The march's first hit, km: the history is found at the cloud's own distance (a cumulonimbus 3–10 km up)
+            Ensure(ref marchDepth, mw, mh, "Clouds March Depth", GraphicsFormat.R16_SFloat);
             reset |= !havePrev || hw != lastHistoryW || hh != lastHistoryH || checkerboard != lastChecker;
             lastHistoryW = hw; lastHistoryH = hh; lastChecker = checkerboard;
 
@@ -109,6 +112,7 @@ namespace SailingGame.Weather
             material.SetVector(ScreenId, new Vector4(desc.width, desc.height, projFlipped ? 0f : 1f, 0f));
 
             TextureHandle marchTex = renderGraph.ImportTexture(march);
+            TextureHandle depthTex = renderGraph.ImportTexture(marchDepth);
             TextureHandle past = renderGraph.ImportTexture(flip ? historyB : historyA);
             TextureHandle next = renderGraph.ImportTexture(flip ? historyA : historyB);
             flip = !flip;
@@ -118,6 +122,7 @@ namespace SailingGame.Weather
                 data.material = material;
                 data.pass = 0;
                 builder.SetRenderAttachment(marchTex, 0, AccessFlags.WriteAll);
+                builder.SetRenderAttachment(depthTex, 1, AccessFlags.WriteAll);
                 builder.AllowPassCulling(false);
                 builder.SetRenderFunc((PassData d, RasterGraphContext ctx) =>
                     ctx.cmd.DrawProcedural(Matrix4x4.identity, d.material, d.pass, MeshTopology.Triangles, 3));
@@ -129,8 +134,10 @@ namespace SailingGame.Weather
                 data.pass = 1;
                 data.a = marchTex;
                 data.b = past;
+                data.c = depthTex;
                 data.props = resolveProps;
                 builder.UseTexture(marchTex);
+                builder.UseTexture(depthTex);
                 builder.UseTexture(past);
                 builder.SetRenderAttachment(next, 0, AccessFlags.WriteAll);
                 builder.AllowPassCulling(false);
@@ -138,6 +145,7 @@ namespace SailingGame.Weather
                 {
                     d.props.SetTexture(MarchTexId, d.a);
                     d.props.SetTexture(HistoryTexId, d.b);
+                    d.props.SetTexture(MarchDepthId, d.c);
                     ctx.cmd.DrawProcedural(Matrix4x4.identity, d.material, d.pass, MeshTopology.Triangles, 3, 1, d.props);
                 });
             }

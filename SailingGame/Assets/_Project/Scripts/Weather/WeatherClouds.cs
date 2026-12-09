@@ -316,10 +316,13 @@ namespace SailingGame.Weather
             billowShift.y -= rise * lifeSpeed * dt;
 
             Vector3 c = cam.transform.position;
-            // The maps follow the camera in whole texels (no shimmer)
+            // The maps follow the camera in whole texels of the drifting air (2026-12-09, the user: on the cumulonimbus
+            // noise balls popped in and out over a few frames as the air drifted, only then): whole texels of the world
+            // set each build's texels on other points of the air, the coverage there changed a little — and on a tall
+            // cloud the 3D levels' threshold takes that × 1/k (~6–7). Now a texel stays on its point of the air
             float range = maxDistance;
             float texel = 2f * range / MapSize;
-            var mapCorner = new Vector2(Mathf.Floor(c.x / texel) * texel - range, Mathf.Floor(c.z / texel) * texel - range);
+            var mapCorner = AirSnap(new Vector2(c.x, c.z), texel, range);
             var mapRect = new Vector4(mapCorner.x, mapCorner.y, 1f / (2f * range), 0f);
             float sTexel = 2f * shadowRange / ShadowSize;
             var shadowCorner = new Vector2(Mathf.Floor(c.x / sTexel) * sTexel - shadowRange, Mathf.Floor(c.z / sTexel) * sTexel - shadowRange);
@@ -370,7 +373,8 @@ namespace SailingGame.Weather
             // The far map: the same clouds over a wider square, for the clouds past the near one
             float fRange = Mathf.Max(farDistance, range);
             float fTexel = 2f * fRange / MapSize;
-            var farRect = new Vector4(Mathf.Floor(c.x / fTexel) * fTexel - fRange, Mathf.Floor(c.z / fTexel) * fTexel - fRange, 1f / (2f * fRange), 0f);
+            var farCorner = AirSnap(new Vector2(c.x, c.z), fTexel, fRange);
+            var farRect = new Vector4(farCorner.x, farCorner.y, 1f / (2f * fRange), 0f);
             if (live)
             {
                 // The first time (or after a long jump of the camera) all of it at once, else a slice
@@ -420,6 +424,13 @@ namespace SailingGame.Weather
             if (sunLight != null) under += sunLight.color.linear * sunLight.intensity * (0.25f * Mathf.Exp(-depth * 0.06f));
             under *= Shader.GetGlobalFloat(SkyLookId) * brightness;
             Shader.SetGlobalVector(ReflectId, new Vector4(under.r, under.g, under.b, 1f / Mathf.Max(look.hazeDistance, 1f)));
+        }
+
+        /// <summary>A map's corner round the camera, on whole texels of the air as it has drifted now.</summary>
+        Vector2 AirSnap(Vector2 cam, float texel, float range)
+        {
+            Vector2 a = cam - drift;
+            return new Vector2(Mathf.Floor(a.x / texel) * texel, Mathf.Floor(a.y / texel) * texel) + drift - Vector2.one * range;
         }
 
         // A map as last built: its square and the air's drift then
