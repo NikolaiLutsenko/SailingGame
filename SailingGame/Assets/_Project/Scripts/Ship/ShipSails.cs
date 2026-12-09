@@ -184,6 +184,12 @@ namespace SailingGame.Ship
         public float CrewTimeScale { get; set; } = 1f;
         /// <summary>Current brace angle of the yards, degrees.</summary>
         public float Brace => brace;
+        /// <summary>Brace angle the crew is hauling the yards round to, degrees.</summary>
+        public float BraceTarget => braceTarget;
+        /// <summary>The crew is setting or taking in canvas right now (some sail is unfurling or being furled).</summary>
+        public bool Handling { get; private set; }
+        /// <summary>While <see cref="Handling"/>: more canvas is coming out than going in.</summary>
+        public bool HandlingOut { get; private set; }
         /// <summary>How full the canvas is with wind: 1 drawing, toward 0 luffing (head to wind).</summary>
         public float Fill => fill;
 
@@ -425,7 +431,7 @@ namespace SailingGame.Ship
 
         /// <summary>How battered a sail is: its mast's damage or its own shot holes, whichever is worse.</summary>
         public float Wear(int i) => wear != null && i < wear.Length ? Mathf.Max(wear[i], hitWear[i]) : 0f;
-        float fill = 1f, gust = 1f, leeward = 1f, brace;
+        float fill = 1f, gust = 1f, leeward = 1f, brace, braceTarget;
         Vector3 windWorld = Vector3.forward; // where the wind blows TO, smoothed (sails react with some lag)
 
         /// <summary>+1 = full belly forward (wind from behind the canvas), down to -backwindBelly head to wind.</summary>
@@ -508,13 +514,18 @@ namespace SailingGame.Ship
             EnsureTiers();
             // Every sail of the tiers ordered comes out (all of a tier together), the others are taken in
             float crew = Mathf.Max(CrewTimeScale, 0.1f);
+            float goingOut = 0f, goingIn = 0f;
             for (int i = 0; i < sails.Length; i++)
             {
                 if (frozen != null && frozen[i]) continue;
                 float target = Tier >= sailTier[i] ? 1f : 0f;
+                if (target > sailOut[i]) goingOut += sailArea[i];
+                else if (target < sailOut[i]) goingIn += sailArea[i];
                 float rate = (target > sailOut[i] ? 1f / Mathf.Max(setTime, 0.1f) : 1f / Mathf.Max(furlTime, 0.1f)) / crew;
                 sailOut[i] = Mathf.MoveTowards(sailOut[i], target, rate * Time.deltaTime);
             }
+            Handling = goingOut + goingIn > 0f;
+            HandlingOut = goingOut >= goingIn;
             UpdateDeployedShare();
             UpdateWind(false);
             AdvanceRipples(Time.deltaTime);
@@ -589,6 +600,7 @@ namespace SailingGame.Ship
             gust = Mathf.Lerp(gust, targetGust, k);
             leeward = Mathf.Lerp(leeward, targetLee, instant ? 1f : 1f - Mathf.Exp(-Time.deltaTime * 1.2f));
             if (wind != null) windWorld = instant ? wind.DirectionVector : Vector3.Slerp(windWorld, wind.DirectionVector, k);
+            braceTarget = targetBrace;
             brace = instant ? targetBrace : Mathf.MoveTowardsAngle(brace, targetBrace, braceSpeed * Time.deltaTime);
         }
 

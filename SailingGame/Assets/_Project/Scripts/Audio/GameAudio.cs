@@ -55,6 +55,8 @@ namespace SailingGame.Audio
         public Vector2 cannonNearFar = new Vector2(120f, 420f);
         [Tooltip("Gun crews (run-out, reload) and other small ship sounds only for ships closer than this, m")]
         public float crewSoundRange = 220f;
+        [Tooltip("The yards creak round (yard_brace) only when they are this far (degrees) from where the crew hauls them: a real swing, not following the wind as the ship turns")]
+        public float braceSwingStart = 15f;
 
         [Header("Balls flying past")]
         [Tooltip("A ball passing closer than this to the ear whistles, m")]
@@ -105,12 +107,11 @@ namespace SailingGame.Audio
             public ShipCrewOrders orders;
             public int tier = -1, crew = -1, ammo = -1;
             public CrewDuty duty;
-            public float brace, rudder;
+            public float rudder;
             public float nextBrace, nextHelm, nextLuff, nextSail, nextOrders;
-            public bool braceMoving;
+            public bool braceMoving, handling;
             public int ready = -1;   // bit 0 port, bit 1 starboard loaded (player); -1 = not known yet
             public float lastShot = -99f, broadsideUntil = -99f;
-            public bool hasBrace;
         }
 
         readonly List<Voice> pool = new List<Voice>();
@@ -717,15 +718,17 @@ namespace SailingGame.Audio
                 Vector3 aloft = at + t.transform.up * 15f;
                 if (sails != null)
                 {
-                    // sails set or taken in
-                    // (the AI sets sails as 0..1 rounded to a tier: near a step it can flick back and forth, so a pause between)
-                    if (st.tier >= 0 && sails.Tier != st.tier && now > st.nextSail)
+                    // sails set or taken in: while the crew is actually working the canvas (some sail unfurling or
+                    // being furled), once when that work starts; the order is called when the player changes the tier
+                    if (sails.Handling && !st.handling && now > st.nextSail)
                     {
-                        st.nextSail = now + 5f;
-                        Play("sail_set", aloft, 1f, sails.Tier > st.tier ? 1f : 0.9f);
-                        if (sails.Tier > st.tier) PlayLater(2.5f, "sail_fill", t.transform, aloft);
-                        if (t == player) PlayLater(0.2f, Order(sails.Tier > st.tier ? "order_make_sail" : "order_shorten_sail"), t.transform, at, 0.8f);
+                        st.nextSail = now + 3f;
+                        Play("sail_set", aloft, 1f, sails.HandlingOut ? 1f : 0.9f);
+                        if (sails.HandlingOut) PlayLater(2.5f, "sail_fill", t.transform, aloft);
                     }
+                    st.handling = sails.Handling;
+                    if (t == player && st.tier >= 0 && sails.Tier != st.tier)
+                        PlayLater(0.2f, Order(sails.Tier > st.tier ? "order_make_sail" : "order_shorten_sail"), t.transform, at, 0.8f);
                     st.tier = sails.Tier;
 
                     // canvas shaking head to wind
@@ -735,18 +738,16 @@ namespace SailingGame.Audio
                         st.nextLuff = now + Random.Range(3f, 5f);
                     }
 
-                    // yards swung round
-                    // only when the yards start to swing (not all the time a drifting ship's yards follow the wind round)
-                    float b = sails.Brace;
-                    bool moving = st.hasBrace && Mathf.Abs(Mathf.DeltaAngle(st.brace, b)) / dt > 3f;
-                    if (moving && !st.braceMoving && now > st.nextBrace)
+                    // yards swung round: only a real swing (tacking, wearing, a sharp turn), when the yards are far
+                    // from where the crew is hauling them; not the few degrees they follow the wind as the ship turns
+                    float left = Mathf.Abs(Mathf.DeltaAngle(sails.Brace, sails.BraceTarget));
+                    if (left > braceSwingStart && !st.braceMoving && now > st.nextBrace)
                     {
                         Play("yard_brace", aloft, 0.8f);
                         st.nextBrace = now + 6f;
                     }
-                    st.braceMoving = moving;
-                    st.brace = b;
-                    st.hasBrace = true;
+                    if (left > braceSwingStart) st.braceMoving = true;
+                    else if (left < 2f) st.braceMoving = false;
                 }
 
                 if (t == player)
