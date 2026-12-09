@@ -22,6 +22,30 @@ namespace SailingGame.CameraControl
         [Header("Place")]
         [Tooltip("Eye height above the deck, m")]
         public float eyeHeight = 2f;
+        [Tooltip("The eyes stand at least this far above the top of the side (rail, hammock nettings) beside the " +
+                 "spot, m: the side must not hide the water")]
+        public float railClearance = 0.8f;
+        [Tooltip("The side is checked this far towards the bow and the stern from the spot too, m")]
+        public float railSpan = 2f;
+
+        /// <summary>A ship's own correction of the camera's spot (her hull, rails and hammocks are her own).</summary>
+        [Serializable]
+        public struct ShipSpot
+        {
+            [Tooltip("The ship's object name contains this (e.g. SantisimaTrinidad)")]
+            public string ship;
+            [Tooltip("The eyes this much higher than the rule above gives, m (may be negative)")]
+            public float raise;
+            [Tooltip("...and moved this far towards the bow, m (negative = towards the stern)")]
+            public float towardBow;
+        }
+
+        [Tooltip("Per ship corrections of the spot, on top of eye height and rail clearance (read when the view is entered)")]
+        public ShipSpot[] perShip =
+        {
+            // User 2026-12-09: after clearing the rail by 0.8 m still at least 1.5 m too low (hammocks fill the view)
+            new ShipSpot { ship = "SantisimaTrinidad", raise = 1.5f },
+        };
         [Tooltip("The camera is moved on this far towards the bow from where the shrouds put it, m")]
         public float towardBow = 1f;
         [Tooltip("Field of view, degrees (narrower than the free view's)")]
@@ -192,7 +216,31 @@ namespace SailingGame.CameraControl
                 z = mast + (mid >= mast ? off : -off);
             }
             float bow = hull != null ? hull.bowSign : 1f;
-            return new Vector3(centre, deck + eyeHeight, z + bow * towardBow);
+            z += bow * towardBow;
+            // The eyes clear the side beside the spot: deckY is one figure per ship (on the frigate it is the gun
+            // deck under her gangways), and a high side with hammocks on it fills the whole frame
+            float eye = deck + eyeHeight, railTop = float.NaN;
+            if (ship.TryGetComponent(out ShipHitZones hz))
+                for (float dz = -railSpan; dz <= railSpan + 0.01f; dz += railSpan)
+                {
+                    float rail = hz.RailTopAt(z + dz);
+                    if (float.IsNaN(rail)) continue;
+                    railTop = float.IsNaN(railTop) ? rail : Mathf.Max(railTop, rail);
+                    eye = Mathf.Max(eye, rail + railClearance);
+                }
+            float raise = 0f;
+            if (perShip != null)
+                foreach (var s in perShip)
+                    if (!string.IsNullOrEmpty(s.ship) && ship.name.Contains(s.ship))
+                    {
+                        raise = s.raise;
+                        eye += s.raise;
+                        z += bow * s.towardBow;
+                        break;
+                    }
+            Debug.Log($"[Camera] deck view on {ship.name}: eyes {eye:F2} m (deck {deck:F2} + {eyeHeight:F1}, rail top " +
+                      $"{railTop:F2} + {railClearance:F1}, own raise {raise:+0.0;-0.0;0}), {z:F1} m along");
+            return new Vector3(centre, eye, z);
         }
     }
 }

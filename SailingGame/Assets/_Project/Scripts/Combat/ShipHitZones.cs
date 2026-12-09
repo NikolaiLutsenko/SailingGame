@@ -152,6 +152,18 @@ namespace SailingGame.Combat
             return false;
         }
 
+        /// <summary>
+        /// The top of the side (rail, bulwark) at a point along the ship, ship space; NaN if the hull wasn't measured.
+        /// </summary>
+        public float RailTopAt(float z)
+        {
+            int S = hullSlices;
+            if (S < 2 || hullTopY.Length != S) return float.NaN;
+            float t = Mathf.Clamp01(Mathf.InverseLerp(hullZMin, hullZMax, z)) * (S - 1);
+            int i = Mathf.Min((int)t, S - 2);
+            return Mathf.Lerp(hullTopY[i], hullTopY[i + 1], t - i);
+        }
+
         float hullMinTop = float.MaxValue, hullMaxTop = float.MinValue;
 
         void Sync()
