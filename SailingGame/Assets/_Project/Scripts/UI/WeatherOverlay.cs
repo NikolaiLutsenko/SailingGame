@@ -227,7 +227,7 @@ namespace SailingGame.UI
         readonly FrameTiming[] timing = new FrameTiming[1];
         float gpuMs;
 
-        /// <summary>The clouds on and off, the checkerboard (E1), their coverage and life speed, and the GPU frame time to compare.</summary>
+        /// <summary>The clouds on and off, their coverage and life speed, and the GPU frame time to compare.</summary>
         float CloudsPanel(float x, float y, float width, float lh, bool measure)
         {
             var c = WeatherClouds.Instance;
@@ -247,12 +247,6 @@ namespace SailingGame.UI
                 GUI.color = c.show ? Gold : Color.white;
                 float bw = 110f * (lh / 22f);
                 if (GUI.Button(new Rect(x, y, bw, lh), c.show ? "Clouds on" : "Clouds off", button)) c.show = !c.show;
-                GUI.color = c.checkerboard ? Gold : Color.white;
-                if (GUI.Button(new Rect(x + bw + 6f, y, bw * 1.3f, lh), c.checkerboard ? "Checkerboard on" : "Checkerboard off", button))
-                    c.checkerboard = !c.checkerboard;
-                GUI.color = c.lightEvery > 1 ? Gold : Color.white;
-                if (GUI.Button(new Rect(x + bw * 2.3f + 12f, y, bw * 1.2f, lh), $"Light 1/{c.lightEvery}", button))
-                    c.lightEvery = c.lightEvery % 3 + 1;
             }
             y += lh + 4f;
             y = Slider(x, y, width, lh, lw, cw, "Cover", ref c.look.coverage, 0f, 1f, $"{c.look.coverage * 100f:F0}%", measure);
