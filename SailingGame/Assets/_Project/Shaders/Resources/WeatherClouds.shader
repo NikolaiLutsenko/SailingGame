@@ -1,48 +1,93 @@
-// The clouds (Weather/WeatherClouds): a dome round the camera, inside the far plane; each pixel above the horizon
-// marches through the cloud layer (CloudsCommon.hlsl) on a curved Earth. Big steps through clear air, small ones
-// inside a cloud. Light: the sun through the cloud toward it (a few steps on the map, several scattering orders),
-// the sky's ambient dimmed by the cloud above (dark bases), the far clouds fading into the sky behind them.
+// The clouds (Weather/WeatherClouds, drawn by Weather/CloudsRenderPass before the transparents), task E1:
+//   0 March — at half resolution, and with the checkerboard only one pixel of each 2×2 a frame (the march texture is a
+//     quarter of the history): each marches through the cloud layer (CloudsCommon.hlsl) on a curved Earth; big steps
+//     through clear air, small ones inside a cloud; the steps' offset changes every frame, so the history averages
+//     the grain away;
+//   1 Resolve — the history: last frame's clouds found again by direction (the clouds are kilometres away: the camera's
+//     move does not matter, only its turn), kept within this frame's neighbours (no ghosts), the new sample mixed in;
+//   2 Composite — the history laid over the sky at full resolution, only where nothing stands in front (depth test at
+//     the far plane: masts cut it pixel-sharp).
+// Light: the sun through the cloud toward it (several scattering orders), the sky's ambient dimmed by the cloud above
+// (dark bases) and in crevices, the far clouds sinking into the sky behind them.
 Shader "Hidden/SailingGame/Clouds"
 {
+    HLSLINCLUDE
+    #pragma target 4.5
+    #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+    #include "../CloudsCommon.hlsl"
+
+    TEXTURECUBE(_WeatherSkyCube);
+    SAMPLER(sampler_WeatherSkyCube);
+    float _WeatherSkyLook;
+
+    float4x4 _CloudInvVP;     // clip → direction (the camera's turn only, no move)
+    float4x4 _CloudPrevVP;    // last frame's: direction → clip
+    float4 _CloudHistorySize; // xy: pixels; zw: 1 / pixels
+    float4 _CloudMarchSize;   // xy: pixels; zw: 1 / pixels
+    float4 _CloudFrame;       // xy: the 2×2 pixel marched this frame; z: checkerboard on; w: this frame's step offset 0..1
+    float4 _CloudCam;         // xyz: camera position; w: history valid
+    float4 _CloudSunDir, _CloudSunColor, _CloudAmbient;
+    float4 _CloudRay;         // x: farthest cloud, m; y: haze distance, m; z: brightness; w: big step, share of the distance
+    float4 _CloudLight;       // x: forward scattering g; y: back g; z: share of back; w: ambient
+    float4 _CloudScreen;      // xy: the camera target's pixels; z: turn our history upside down onto it
+
+    TEXTURE2D(_CloudMarchTex);
+    TEXTURE2D(_CloudHistoryTex);
+    SamplerState sampler_cloud_linear_clamp;
+
+    struct Varyings { float4 positionCS : SV_POSITION; };
+
+    Varyings VertFull(uint id : SV_VertexID)
+    {
+        Varyings o;
+        float2 p = float2((id << 1) & 2, id & 2);
+        o.positionCS = float4(p * 2.0 - 1.0, UNITY_NEAR_CLIP_VALUE, 1.0);
+        return o;
+    }
+
+    // A pixel of our own textures (row 0 at the top) → its direction, and back
+    float3 PixelDir(float2 uv)
+    {
+    #if UNITY_UV_STARTS_AT_TOP
+        float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    #else
+        float2 ndc = uv * 2.0 - 1.0;
+    #endif
+        float4 w = mul(_CloudInvVP, float4(ndc, 0.5, 1.0));
+        return normalize(w.xyz / w.w);
+    }
+
+    bool PrevUV(float3 dir, out float2 uv)
+    {
+        float4 c = mul(_CloudPrevVP, float4(dir, 1.0));
+        uv = 0.0;
+        if (c.w <= 1e-4) return false;
+        float2 ndc = c.xy / c.w;
+    #if UNITY_UV_STARTS_AT_TOP
+        uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    #else
+        uv = ndc * 0.5 + 0.5;
+    #endif
+        return all(uv > 0.0) && all(uv < 1.0);
+    }
+    ENDHLSL
+
     SubShader
     {
-        // After the sky, before the sea (Transparent-10): the sea at the horizon covers the clouds behind it
-        Tags { "RenderType" = "Transparent" "Queue" = "Transparent-100" "RenderPipeline" = "UniversalPipeline" "IgnoreProjector" = "True" }
+        Tags { "RenderPipeline" = "UniversalPipeline" }
+        ZWrite Off
+        Cull Off
+
+        // ------------------------------------------------------------------ 0: march
         Pass
         {
-            Name "Clouds"
-            Tags { "LightMode" = "UniversalForward" }
-            ZWrite Off
-            ZTest LEqual
-            Cull Off
-            Blend One OneMinusSrcAlpha
+            Name "March"
+            ZTest Always
+            Blend Off
 
             HLSLPROGRAM
-            #pragma vertex Vert
+            #pragma vertex VertFull
             #pragma fragment Frag
-            #pragma target 4.5
-
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
-            #include "../CloudsCommon.hlsl"
-
-            TEXTURECUBE(_WeatherSkyCube);
-            SAMPLER(sampler_WeatherSkyCube);
-            float _WeatherSkyLook;
-
-            float4 _CloudRay;    // x: farthest cloud, m; y: haze distance, m; z: brightness; w: big step, share of the distance
-            float4 _CloudLight;  // x: forward scattering g; y: back g; z: share of back; w: ambient
-
-            struct Attributes { float4 positionOS : POSITION; };
-            struct Varyings { float4 positionCS : SV_POSITION; float3 positionWS : TEXCOORD0; };
-
-            Varyings Vert(Attributes v)
-            {
-                Varyings o;
-                o.positionWS = TransformObjectToWorld(v.positionOS.xyz);
-                o.positionCS = TransformWorldToHClip(o.positionWS);
-                return o;
-            }
 
             static const float EarthR = 6360000.0;
 
@@ -79,33 +124,34 @@ Shader "Hidden/SailingGame/Clouds"
                 return od * _CloudLayer.z;
             }
 
-            half4 Frag(Varyings i) : SV_Target
+            float4 Frag(Varyings i) : SV_Target
             {
-                float3 cam = _WorldSpaceCameraPos;
-                float3 V = normalize(i.positionWS - cam);
-                if (V.y < -0.01) discard;                 // below the horizon the layer is never reached
+                // The history pixel this march pixel stands for (with the checkerboard: one of its 2×2)
+                float2 mp = floor(i.positionCS.xy);
+                float2 hp = _CloudFrame.z > 0.5 ? mp * 2.0 + _CloudFrame.xy : mp;
+                float3 V = PixelDir((hp + 0.5) * _CloudHistorySize.zw);
+                if (V.y < -0.01) return 0.0;                // below the horizon the layer is never reached
 
+                float3 cam = _CloudCam.xyz;
                 float hc = cam.y;
                 float b = (EarthR + hc) * V.y;
                 float tIn = ShellExit(b, hc, _CloudLayer.x);
                 float tOut = ShellExit(b, hc, _CloudLayer.x + _CloudLayer.y);
                 float tMax = _CloudRay.x;
-                if (tIn > tMax) discard;
+                if (tIn > tMax) return 0.0;
                 tOut = min(tOut, tMax);
 
-                // A fixed jitter per pixel (no frame history yet): grain instead of bands. A plain hash: the
-                // interleaved gradient noise before it lay in vertical stripes (2026-12-09)
-                uint2 px = uint2(i.positionCS.xy);
+                // The steps' offset: a hash per pixel, moved on every frame (the history averages it)
+                uint2 px = uint2(hp);
                 uint hsh = px.x * 1973u + px.y * 9277u + 89173u;
                 hsh = (hsh ^ (hsh >> 13)) * 1274126177u;
                 hsh ^= hsh >> 16;
-                float jitter = (hsh & 0xFFFFu) / 65536.0;
+                float jitter = frac((hsh & 0xFFFFu) / 65536.0 + _CloudFrame.w);
 
-                Light sun = GetMainLight();
-                float3 L = sun.direction;
-                float3 sunCol = sun.color;
+                float3 L = _CloudSunDir.xyz;
+                float3 sunCol = _CloudSunColor.rgb;
                 float cosT = dot(V, L);
-                float3 ambTop = SampleSH(float3(0, 1, 0)) * _CloudLight.w;
+                float3 ambTop = _CloudAmbient.rgb * _CloudLight.w;
                 float3 ambLow = ambTop * 0.6;   // the base: lit by the sea and the sky round it, not a dark plate
 
                 float reach = CloudReach();
@@ -123,8 +169,7 @@ Shader "Hidden/SailingGame/Clouds"
                     float3 p = cam + V * t;
                     float h = hc + V.y * t + t * t / (2.0 * EarthR);
                     float2 m = CloudMapAt(p.xz);
-                    float cov = m.x;
-                    float shape = CloudShape(cov + reach, h);   // cheap: could the 3D levels reach here?
+                    float shape = CloudShape(m.x + reach, h);   // cheap: could the 3D levels reach here?
                     if (shape <= 0.0)
                     {
                         t += fine > 0 ? small : big;
@@ -154,7 +199,7 @@ Shader "Hidden/SailingGame/Clouds"
                             a *= 0.5; kd *= 0.35; kg *= 0.5;
                         }
                         float hf = saturate((h - _CloudLayer.x) / _CloudLayer.y);
-                        float3 amb = lerp(ambLow, ambTop, hf) * exp(-CloudAbove(cov, h) * _CloudLayer.z * 0.06);
+                        float3 amb = lerp(ambLow, ambTop, hf) * exp(-CloudAbove(m.x, h) * _CloudLayer.z * 0.06);
                         amb *= 1.0 - 0.45 * crevice;   // the sky reaches into crevices less
                         float3 S = (sunCol * lit + amb) * sigma;
                         float Ts = exp(-sigma * small);
@@ -163,7 +208,7 @@ Shader "Hidden/SailingGame/Clouds"
                     }
                     t += small;
                 }
-                if (tFirst < 0.0) discard;
+                if (tFirst < 0.0) return 0.0;
 
                 col *= _WeatherSkyLook * _CloudRay.z;
                 // Far clouds sink into the sky behind them, and fade out before the end of the march
@@ -172,9 +217,93 @@ Shader "Hidden/SailingGame/Clouds"
                 float alpha = 1.0 - T;
                 col = lerp(sky * alpha, col, haze);
                 float edge = saturate((tMax - tFirst) / (0.25 * tMax));
-                return half4(col * edge, alpha * edge);
+                return float4(col * edge, alpha * edge);   // premultiplied
             }
             ENDHLSL
         }
+
+        // ------------------------------------------------------------------ 1: resolve into the history
+        Pass
+        {
+            Name "Resolve"
+            ZTest Always
+            Blend Off
+
+            HLSLPROGRAM
+            #pragma vertex VertFull
+            #pragma fragment Frag
+
+            float4 March(int2 m)
+            {
+                m = clamp(m, int2(0, 0), int2(_CloudMarchSize.xy) - 1);
+                return LOAD_TEXTURE2D(_CloudMarchTex, m);
+            }
+
+            float4 Frag(Varyings i) : SV_Target
+            {
+                float2 hp = floor(i.positionCS.xy);
+                bool checker = _CloudFrame.z > 0.5;
+                int2 m = checker ? int2(floor(hp * 0.5)) : int2(hp);
+                bool fresh = !checker || all(abs(fmod(hp, 2.0) - _CloudFrame.xy) < 0.5);
+                float4 now = March(m);
+
+                // This frame's neighbourhood: the history is kept inside it (a cloud that moved leaves no ghost)
+                float4 lo = now, hi = now;
+                [unroll] for (int y = -1; y <= 1; y++)
+                [unroll] for (int x = -1; x <= 1; x++)
+                {
+                    float4 c = March(m + int2(x, y));
+                    lo = min(lo, c); hi = max(hi, c);
+                }
+                float4 pad = (hi - lo) * 0.25 + 0.01;   // a little slack: the grain is not detail
+                lo -= pad; hi += pad;
+
+                float2 uv;
+                float3 dir = PixelDir((hp + 0.5) * _CloudHistorySize.zw);
+                if (_CloudCam.w > 0.5 && PrevUV(dir, uv))
+                {
+                    float4 past = clamp(SAMPLE_TEXTURE2D_LOD(_CloudHistoryTex, sampler_cloud_linear_clamp, uv, 0), lo, hi);
+                    return fresh ? lerp(past, now, checker ? 0.35 : 0.2) : past;
+                }
+                if (fresh) return now;
+                // Nothing to go on (sky just turned into view): this frame's samples blended smoothly, not the nearest
+                // one — the nearest showed as 2×2 blocks with the checkerboard's straight edges on a quick turn (2026-12-09).
+                // A march texel stands at the history pixel 2m + this frame's cell
+                float2 mf = checker ? (hp - _CloudFrame.xy) * 0.5 : hp;
+                return SAMPLE_TEXTURE2D_LOD(_CloudMarchTex, sampler_cloud_linear_clamp, (mf + 0.5) * _CloudMarchSize.zw, 0);
+            }
+            ENDHLSL
+        }
+
+        // ------------------------------------------------------------------ 2: composite over the sky
+        Pass
+        {
+            Name "Composite"
+            ZTest LEqual
+            Blend One OneMinusSrcAlpha
+
+            HLSLPROGRAM
+            #pragma vertex VertFar
+            #pragma fragment Frag
+
+            Varyings VertFar(uint id : SV_VertexID)
+            {
+                Varyings o = VertFull(id);
+                o.positionCS.z = UNITY_RAW_FAR_CLIP_VALUE;   // passes only where nothing was drawn: the sky
+                return o;
+            }
+
+            float4 Frag(Varyings i) : SV_Target
+            {
+                // Which way up the camera's target lies against our history: found in the game, not by the theory
+                // (2026-12-09, D3D12 + intermediate texture: the clouds showed only turned the other way from
+                // IsCameraProjectionMatrixFlipped; otherwise they lay upside down under the sea)
+                float2 uv = i.positionCS.xy / _CloudScreen.xy;
+                if (_CloudScreen.z > 0.5) uv.y = 1.0 - uv.y;
+                return SAMPLE_TEXTURE2D_LOD(_CloudHistoryTex, sampler_cloud_linear_clamp, uv, 0);
+            }
+            ENDHLSL
+        }
+
     }
 }

@@ -1,6 +1,7 @@
 using SailingGame.Wind;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 
 namespace SailingGame.Weather
@@ -9,14 +10,17 @@ namespace SailingGame.Weather
     /// Clouds, prototype E0 (.temp_weather_E.md): 2.5D cumulus — the body a 2D map, the cauliflower 3D balls on balls
     /// (Shaders/CloudsCommon.hlsl). Every frame the GPU draws a coverage map round the camera
     /// (cells that are born, grow and dissolve; their air drifts with the wind) and the shadow it throws on the sea
-    /// (WeatherFog.hlsl → CloudShadow: the sea, hulls and sails dim the sun by it); a dome round the camera marches
-    /// through the layer (Hidden/SailingGame/Clouds). Made by itself in a scene with a WeatherSky; F11 tunes it.
+    /// (WeatherFog.hlsl → CloudShadow: the sea, hulls and sails dim the sun by it); CloudsRenderPass marches
+    /// through the layer at half resolution with the checkerboard and adds the frames up (task E1). Made by itself in a
+    /// scene with a WeatherSky; F11 tunes it.
     /// </summary>
     public class WeatherClouds : MonoBehaviour
     {
         public static WeatherClouds Instance { get; private set; }
 
         public bool show = true;
+        [Tooltip("March one pixel of each 2×2 a frame, the rest from the past frames (×4 cheaper; a little blur on a quick turn)")]
+        public bool checkerboard = true;
 
         [Header("Layer")]
         [Tooltip("Cloud base above the sea, m (fair-weather cumulus: ~1 km)")]
@@ -75,7 +79,10 @@ namespace SailingGame.Weather
         ComputeShader cs;
         Material material;
         RenderTexture detail, map, shadow;
-        GameObject dome;
+        CloudsRenderPass pass;
+        static readonly Vector3[] Up = { Vector3.up };
+        readonly Color[] probe = new Color[1];
+        Light sunLight;
         int kDetail, kMap, kShadow;
         float clock;
         Vector2 drift;
@@ -83,6 +90,8 @@ namespace SailingGame.Weather
 
         static readonly int MapId = Shader.PropertyToID("_CloudMap"), DetailId = Shader.PropertyToID("_CloudDetail"),
             MapRectId = Shader.PropertyToID("_CloudMapRect"), LayerId = Shader.PropertyToID("_CloudLayer"),
+            SunColorId = Shader.PropertyToID("_CloudSunColor"), CloudSunDirId = Shader.PropertyToID("_CloudSunDir"),
+            AmbientId = Shader.PropertyToID("_CloudAmbient"),
             ShadowMapId = Shader.PropertyToID("_CloudShadowMap"), ShadowRectId = Shader.PropertyToID("_CloudShadowRect"),
             RayId = Shader.PropertyToID("_CloudRay"), LightId = Shader.PropertyToID("_CloudLight"),
             DetailOutId = Shader.PropertyToID("_DetailOut"), MapOutId = Shader.PropertyToID("_MapOut"),
@@ -132,17 +141,10 @@ namespace SailingGame.Weather
             int g = DetailSize / 4;
             cs.Dispatch(kDetail, g, g, g);
 
-            dome = new GameObject("Cloud Dome") { hideFlags = HideFlags.DontSave };
-            dome.transform.SetParent(transform, false);
-            dome.AddComponent<MeshFilter>().sharedMesh = DomeMesh();
-            var r = dome.AddComponent<MeshRenderer>();
-            r.sharedMaterial = material;
-            r.shadowCastingMode = ShadowCastingMode.Off;
-            r.receiveShadows = false;
-            r.lightProbeUsage = LightProbeUsage.Off;
-            r.reflectionProbeUsage = ReflectionProbeUsage.Off;
+            pass = new CloudsRenderPass(material);
+            RenderPipelineManager.beginCameraRendering += OnCamera;
             SceneManager.sceneLoaded += OnScene;
-            Debug.Log("[Weather] clouds: prototype E0 on (F11 → Clouds)");
+            Debug.Log("[Weather] clouds: on, half resolution + checkerboard (F11 → Clouds)");
         }
 
         void OnDestroy()
@@ -150,6 +152,8 @@ namespace SailingGame.Weather
             if (Instance != this) return;
             Instance = null;
             SceneManager.sceneLoaded -= OnScene;
+            RenderPipelineManager.beginCameraRendering -= OnCamera;
+            pass?.Dispose();
             Shader.SetGlobalVector(ShadowRectId, Vector4.zero);
             void Kill(Object o) { if (o != null) Destroy(o); }
             Kill(material); Kill(detail); Kill(map); Kill(shadow);
@@ -157,14 +161,30 @@ namespace SailingGame.Weather
 
         void OnScene(Scene s, LoadSceneMode m) => skyChecked = false;
 
-        bool skyChecked, haveSky;
+        bool skyChecked, haveSky, on;
+
+        /// <summary>The game camera gets the clouds' pass (the scene view and others do not).</summary>
+        void OnCamera(ScriptableRenderContext context, Camera cam)
+        {
+            if (!on || cam != Camera.main) return;
+            var data = cam.GetUniversalAdditionalCameraData();
+            if (data == null || data.scriptableRenderer == null) return;
+            pass.checkerboard = checkerboard;
+            pass.cameraPosition = cam.transform.position;
+            data.scriptableRenderer.EnqueuePass(pass);
+        }
 
         void LateUpdate()
         {
-            if (!skyChecked) { haveSky = FindAnyObjectByType<WeatherSky>() != null; skyChecked = true; }
+            if (!skyChecked)
+            {
+                var sky = FindAnyObjectByType<WeatherSky>();
+                haveSky = sky != null;
+                sunLight = sky != null ? sky.sun : null;
+                skyChecked = true;
+            }
             var cam = Camera.main;
-            bool on = show && haveSky && cam != null;
-            dome.SetActive(on);
+            on = show && haveSky && cam != null;
             if (!on) { Shader.SetGlobalVector(ShadowRectId, Vector4.zero); return; }
 
             float dt = Time.deltaTime;
@@ -220,9 +240,15 @@ namespace SailingGame.Weather
             material.SetVector(RayId, new Vector4(maxDistance, Mathf.Max(hazeDistance, 1f), brightness, Mathf.Clamp(stepShare, 0.005f, 0.2f)));
             material.SetVector(LightId, new Vector4(forwardG, backG, backShare, ambient));
 
-            // The dome: round the camera, inside its far plane
-            dome.transform.position = c;
-            dome.transform.localScale = Vector3.one * (cam.farClipPlane * 0.9f);
+            // The light, given straight (a full-screen draw has no per-object probe or light setup of its own)
+            if (sunLight != null)
+            {
+                Color sc = sunLight.color.linear * sunLight.intensity;
+                material.SetVector(SunColorId, new Vector4(sc.r, sc.g, sc.b, 0f));
+                material.SetVector(CloudSunDirId, -sunLight.transform.forward);
+            }
+            RenderSettings.ambientProbe.Evaluate(Up, probe);
+            material.SetVector(AmbientId, new Vector4(probe[0].r, probe[0].g, probe[0].b, 0f));
         }
 
         static RenderTexture Map2D(int size, RenderTextureFormat format, TextureWrapMode wrap, string name)
@@ -233,35 +259,6 @@ namespace SailingGame.Weather
             };
             t.Create();
             return t;
-        }
-
-        /// <summary>A unit dome from a little below the horizon to the zenith (the camera never looks at the rest).</summary>
-        static Mesh DomeMesh()
-        {
-            const int seg = 48, rings = 16;
-            const float low = -4f * Mathf.Deg2Rad;
-            var verts = new Vector3[(seg + 1) * (rings + 1)];
-            for (int r = 0; r <= rings; r++)
-            {
-                float el = Mathf.Lerp(low, Mathf.PI * 0.5f, r / (float)rings);
-                for (int s = 0; s <= seg; s++)
-                {
-                    float az = s / (float)seg * Mathf.PI * 2f;
-                    verts[r * (seg + 1) + s] = new Vector3(Mathf.Cos(el) * Mathf.Sin(az), Mathf.Sin(el), Mathf.Cos(el) * Mathf.Cos(az));
-                }
-            }
-            var tris = new int[seg * rings * 6];
-            int k = 0;
-            for (int r = 0; r < rings; r++)
-                for (int s = 0; s < seg; s++)
-                {
-                    int a = r * (seg + 1) + s, b = a + seg + 1;
-                    tris[k++] = a; tris[k++] = b; tris[k++] = a + 1;
-                    tris[k++] = a + 1; tris[k++] = b; tris[k++] = b + 1;
-                }
-            var m = new Mesh { name = "Cloud Dome", vertices = verts, triangles = tris, hideFlags = HideFlags.HideAndDontSave };
-            m.bounds = new Bounds(Vector3.zero, Vector3.one * 2f);
-            return m;
         }
     }
 }
