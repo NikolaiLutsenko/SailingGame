@@ -150,6 +150,20 @@ Shader "Hidden/SailingGame/Clouds"
             //   middle — one full step, one of the towers only, then the map (as E0);
             //   far — the map alone (a pixel there is wider than a tower).
             // Between them the two are blended, so no seam shows.
+            // Against the sun (within ~41° of it) a cloud is a dark silhouette with glowing edges: its balls' own shade
+            // hardly shows there — near, one detailed step (130 m) instead of three (2026-12-09: dawn against the sun
+            // through 40% cover, the dearest view, ~0.5 ms less; the user saw no difference)
+            float SunDepthLite(float3 p, float h, float3 L, float distance)
+            {
+                float wNear = 1.0 - smoothstep(_CloudLod.x * 0.65, _CloudLod.x, distance);
+                float n1 = 0.0, rest = 0.0;
+                [branch] if (wNear > 0.0)
+                    n1 = SunFull(p, h, L, 130.0, distance, distance) * 180.0 * _CloudDetailLight.x + SunMap(p, h, L, 240.0, distance) * 140.0;
+                [branch] if (wNear < 1.0)
+                    rest = SunMap(p, h, L, 40.0, distance) * 80.0 + SunMap(p, h, L, 160.0, distance) * 160.0;
+                return (wNear * n1 + (1.0 - wNear) * rest + SunTail(p, h, L, distance)) * _CloudLayer.z;
+            }
+
             float SunDepth(float3 p, float h, float3 L, float distance)
             {
                 float wNear = 1.0 - smoothstep(_CloudLod.x * 0.65, _CloudLod.x, distance);
@@ -205,6 +219,7 @@ Shader "Hidden/SailingGame/Clouds"
                 float3 L = _CloudSunDir.xyz;
                 float3 sunCol = _CloudSunColor.rgb;
                 float cosT = dot(V, L);
+                bool lightAgainst = cosT > 0.75;   // within ~41° of the sun: the lighter light
                 float3 ambTop = _CloudAmbient.rgb * _CloudLight.w;
                 float3 ambLow = ambTop * 0.6;   // the base: lit by the sea and the sky round it, not a dark plate
 
@@ -233,6 +248,9 @@ Shader "Hidden/SailingGame/Clouds"
                 [loop] for (int s = 0; s < 256; s++)
                 {
                     if (t > tOut || T < 0.03) break;
+                    // ... or once what is left to see is sunk in the haze: the clouds further on are the sky's colour
+                    // already (2026-12-09, with the light above ~0.3–0.5 ms less at dawn against the sun)
+                    if (T * exp(-t / _CloudRay.y) < 0.03) break;
                     // Past the near map the steps grow faster: the very far clouds are a few pixels tall
                     float farK = saturate((t - _CloudRay.x) / _CloudRay.x);
                     big = clamp(t * _CloudRay.w, 40.0, lerp(800.0, 2000.0, farK));
@@ -295,7 +313,7 @@ Shader "Hidden/SailingGame/Clouds"
                         }
                         else if (lightAge <= 0)
                         {
-                            od = SunDepth(p, h, L, t);
+                            [branch] if (lightAgainst) od = SunDepthLite(p, h, L, t); else od = SunDepth(p, h, L, t);   // (HLSL's ?: runs both)
                             lightAge = lightFresh ? 1 + (int)(lightShift * _CloudLightEvery) : (int)_CloudLightEvery;
                             lightFresh = false;
                         }
