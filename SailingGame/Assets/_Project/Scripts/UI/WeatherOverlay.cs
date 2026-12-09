@@ -249,6 +249,9 @@ namespace SailingGame.UI
                 GUI.color = c.checkerboard ? Gold : Color.white;
                 if (GUI.Button(new Rect(x + bw + 6f, y, bw * 1.3f, lh), c.checkerboard ? "Checkerboard on" : "Checkerboard off", button))
                     c.checkerboard = !c.checkerboard;
+                GUI.color = c.lightEvery > 1 ? Gold : Color.white;
+                if (GUI.Button(new Rect(x + bw * 2.3f + 12f, y, bw * 1.2f, lh), $"Light 1/{c.lightEvery}", button))
+                    c.lightEvery = c.lightEvery % 3 + 1;
             }
             y += lh + 4f;
             y = Slider(x, y, width, lh, lw, cw, "Cover", ref c.look.coverage, 0f, 1f, $"{c.look.coverage * 100f:F0}%", measure);

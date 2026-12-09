@@ -84,6 +84,8 @@ namespace SailingGame.Weather
         [Header("Detail by distance (E1)")]
         [Tooltip("Step inside a cloud, share of the distance (12…200 m)")]
         public float fineStepShare = 0.006f;
+        [Tooltip("Inside a cloud the light toward the sun is measured on every n-th step, reused between (1 = every step)")]
+        [Range(1, 4)] public int lightEvery = 2;
         [Tooltip("Up to here the light toward the sun takes three short steps with every detail: towers shade each other, m")]
         public float nearLight = 9000f;
         [Tooltip("From here the light toward the sun reads the map alone, m")]
@@ -120,7 +122,8 @@ namespace SailingGame.Weather
             SunColorId = Shader.PropertyToID("_CloudSunColor"), CloudSunDirId = Shader.PropertyToID("_CloudSunDir"),
             AmbientId = Shader.PropertyToID("_CloudAmbient"),
             ShadowMapId = Shader.PropertyToID("_CloudShadowMap"), ShadowRectId = Shader.PropertyToID("_CloudShadowRect"),
-            RayId = Shader.PropertyToID("_CloudRay"), LodId = Shader.PropertyToID("_CloudLod"), BaseId = Shader.PropertyToID("_CloudBase"),
+            RayId = Shader.PropertyToID("_CloudRay"), LodId = Shader.PropertyToID("_CloudLod"),
+            LightEveryId = Shader.PropertyToID("_CloudLightEvery"), BaseId = Shader.PropertyToID("_CloudBase"),
             ReflectId = Shader.PropertyToID("_CloudReflect"), SkyLookId = Shader.PropertyToID("_WeatherSkyLook"),
             ErosionId = Shader.PropertyToID("_CloudErosion"), ErodeId = Shader.PropertyToID("_CloudErode"), WispId = Shader.PropertyToID("_CloudWisp"),
             ErosionOutId = Shader.PropertyToID("_ErosionOut"),
@@ -337,6 +340,7 @@ namespace SailingGame.Weather
             material.SetVector(RayId, new Vector4(maxDistance, Mathf.Max(look.hazeDistance, 1f), brightness, Mathf.Clamp(stepShare, 0.005f, 0.2f)));
             material.SetVector(LightId, new Vector4(forwardG, backG, backShare, ambient));
             material.SetVector(DetailLightId, new Vector4(Mathf.Max(detailShadow, 0f), multiScatter, 0f, 0f));
+            material.SetFloat(LightEveryId, Mathf.Max(lightEvery, 1));
             material.SetVector(LodId, new Vector4(Mathf.Max(nearLight, 1f), Mathf.Max(farLight, nearLight), Mathf.Clamp(fineStepShare, 0.001f, 0.05f), creviceDark));
 
             // The light, given straight (a full-screen draw has no per-object probe or light setup of its own)

@@ -29,6 +29,7 @@ Shader "Hidden/SailingGame/Clouds"
     float4 _CloudSunDir, _CloudSunColor, _CloudAmbient;
     float4 _CloudRay;         // x: farthest cloud, m; y: haze distance, m; z: brightness; w: big step, share of the distance
     float4 _CloudLight;       // x: forward scattering g; y: back g; z: share of back; w: ambient
+    float _CloudLightEvery;   // the light toward the sun is measured on every n-th step inside a cloud, reused between
     float4 _CloudLod;         // x: near light detail to, m; y: map-only light from, m; z: step inside a cloud, share of
                               // the distance; w: how much darker the crevices are in the sky's light
     float4 _CloudDetailLight; // x: × the optical depth of the near detailed steps toward the sun (the balls' shade);
@@ -214,9 +215,17 @@ Shader "Hidden/SailingGame/Clouds"
                 float big = clamp(tIn * _CloudRay.w, 40.0, 800.0), small = clamp(tIn * _CloudLod.z, 12.0, 200.0);
                 float t = tIn + big * jitter;
                 int fine = 0;
+                // The light toward the sun (the dearest part: up to 3 detailed and 7 map samples) changes slowly along
+                // the ray: measured on every n-th step in a cloud and reused between (2026-12-09: 4–5 ms on thick cloud);
+                // out of a cloud it is measured afresh
+                float od = 0.0;
+                int lightAge = 0;
+                bool lightFresh = true;   // the first light in a cloud: the reuse run starts at a random point
+                // (per pixel, moved every frame): with the same alignment everywhere the reuse showed as a faint grain
+                float lightShift = frac(jitter * 7.31 + 0.37);
                 [loop] for (int s = 0; s < 256; s++)
                 {
-                    if (t > tOut || T < 0.02) break;
+                    if (t > tOut || T < 0.03) break;
                     // Past the near map the steps grow faster: the very far clouds are a few pixels tall
                     float farK = saturate((t - _CloudRay.x) / _CloudRay.x);
                     big = clamp(t * _CloudRay.w, 40.0, lerp(800.0, 2000.0, farK));
@@ -228,6 +237,7 @@ Shader "Hidden/SailingGame/Clouds"
                     float shape = CloudShape(m.x + reach, h + _CloudBase.y * 0.5);
                     if (shape <= 0.0)
                     {
+                        lightAge = 0; lightFresh = true;
                         t += fine > 0 ? small : big;
                         fine = max(fine - 1, 0);
                         continue;
@@ -246,7 +256,13 @@ Shader "Hidden/SailingGame/Clouds"
                     {
                         if (tFirst < 0.0) tFirst = t;
                         float sigma = dens * _CloudLayer.z;
-                        float od = SunDepth(p, h, L, t);
+                        if (lightAge <= 0)
+                        {
+                            od = SunDepth(p, h, L, t);
+                            lightAge = lightFresh ? 1 + (int)(lightShift * _CloudLightEvery) : (int)_CloudLightEvery;
+                            lightFresh = false;
+                        }
+                        lightAge--;
                         // Several scattering orders: each fainter, reaching deeper, less forward
                         // Looking toward the sun the deep orders fade faster and reach less deep: a thick cloud against
                         // the sun is a dark silhouette, only its thin edges glow (2026-12-09, the user)
@@ -266,6 +282,7 @@ Shader "Hidden/SailingGame/Clouds"
                         col += T * (S - S * Ts) / max(sigma, 1e-6);
                         T *= Ts;
                     }
+                    else { lightAge = 0; lightFresh = true; }
                     t += small;
                 }
                 if (tFirst < 0.0) return 0.0;
