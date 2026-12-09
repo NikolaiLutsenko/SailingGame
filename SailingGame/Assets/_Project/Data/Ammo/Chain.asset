@@ -22,8 +22,8 @@ MonoBehaviour:
   spreadHeight: 7.5
   spreadRange: 300
   effectiveShare: 0.6
-  spreadAtEffective: 0.78
-  spreadCloseExponent: 2.77
+  spreadAtEffective: 0.86
+  spreadCloseExponent: 1.5
   spreadMin: 0.3
   pellets: 1
   pelletSpread: 0

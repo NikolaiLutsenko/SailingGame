@@ -8787,7 +8787,7 @@ MonoBehaviour:
   mastHitDamage: 25
   yardHitDamage: 10
   sailHitDamage: 2.8
-  sectionHP: 200
+  sectionHP: 220
   speedWithNoRig: 0
   crewMax: 850
   killedBelowDeck: {x: 0, y: 1}
@@ -20527,7 +20527,7 @@ MonoBehaviour:
   mastHitDamage: 25
   yardHitDamage: 10
   sailHitDamage: 2.8
-  sectionHP: 200
+  sectionHP: 220
   speedWithNoRig: 0
   crewMax: 850
   killedBelowDeck: {x: 0, y: 1}
@@ -25937,7 +25937,7 @@ MonoBehaviour:
   mastHitDamage: 25
   yardHitDamage: 10
   sailHitDamage: 2.8
-  sectionHP: 200
+  sectionHP: 220
   speedWithNoRig: 0
   crewMax: 850
   killedBelowDeck: {x: 0, y: 1}
@@ -71990,7 +71990,7 @@ MonoBehaviour:
   mastHitDamage: 25
   yardHitDamage: 10
   sailHitDamage: 2.8
-  sectionHP: 200
+  sectionHP: 220
   speedWithNoRig: 0
   crewMax: 850
   killedBelowDeck: {x: 0, y: 1}
@@ -88323,7 +88323,7 @@ MonoBehaviour:
   mastHitDamage: 25
   yardHitDamage: 10
   sailHitDamage: 2.8
-  sectionHP: 200
+  sectionHP: 220
   speedWithNoRig: 0
   crewMax: 850
   killedBelowDeck: {x: 0, y: 1}
