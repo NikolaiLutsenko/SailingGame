@@ -16,19 +16,32 @@ namespace SailingGame.EditorTools
         /// <summary>The game (Game scene: ship choice at the start) into Builds/Game.</summary>
         [MenuItem("SailingGame/Build Game")]
         public static void Build() =>
-            Build(GraphicsTestSceneBuilder.GameScenePath, "Builds/Game", "SailingGame → Create Game Scene");
+            Build(GraphicsTestSceneBuilder.GameScenePath, "Builds/Game", "SailingGame → Create Game Scene", false);
 
-        static void Build(string scenePath, string outputDir, string createMenu)
+        /// <summary>
+        /// From the command line (editor closed): Unity.exe -batchmode -quit -projectPath … -executeMethod
+        /// SailingGame.EditorTools.PerfBuild.BuildBatch [-dev]. -dev builds a development build into Builds/GameDev (the
+        /// GPU timers of CloudGpuTimers work only there). Exits with 1 on failure.
+        /// </summary>
+        public static void BuildBatch()
+        {
+            bool dev = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-dev") >= 0;
+            bool ok = Build(GraphicsTestSceneBuilder.GameScenePath, dev ? "Builds/GameDev" : "Builds/Game", "SailingGame → Create Game Scene", dev);
+            EditorApplication.Exit(ok ? 0 : 1);
+        }
+
+        static bool Build(string scenePath, string outputDir, string createMenu, bool dev)
         {
             if (EditorApplication.isPlaying)
             {
                 Debug.LogWarning("Stop Play mode first, then build.");
-                return;
+                return false;
             }
             if (!File.Exists(scenePath))
             {
-                EditorUtility.DisplayDialog("Build Game", $"Create the game scene first ({createMenu}).", "OK");
-                return;
+                if (Application.isBatchMode) Debug.LogError($"Build Game: no scene {scenePath}");
+                else EditorUtility.DisplayDialog("Build Game", $"Create the game scene first ({createMenu}).", "OK");
+                return false;
             }
 
             string projectRoot = Path.GetDirectoryName(Application.dataPath);
@@ -49,19 +62,18 @@ namespace SailingGame.EditorTools
                 locationPathName = Path.Combine(outDir, ExeName),
                 target = BuildTarget.StandaloneWindows64,
                 targetGroup = BuildTargetGroup.Standalone,
-                options = BuildOptions.None,
+                options = dev ? BuildOptions.Development : BuildOptions.None,
             };
             var report = BuildPipeline.BuildPlayer(options);
             var summary = report.summary;
             if (summary.result == BuildResult.Succeeded)
             {
                 Debug.Log($"Game built in {summary.totalTime.TotalSeconds:F0} s: {options.locationPathName}");
-                EditorUtility.RevealInFinder(options.locationPathName);
+                if (!Application.isBatchMode) EditorUtility.RevealInFinder(options.locationPathName);
+                return true;
             }
-            else
-            {
-                Debug.LogError($"Game build failed: {summary.result}, {summary.totalErrors} errors (see the console).");
-            }
+            Debug.LogError($"Game build failed: {summary.result}, {summary.totalErrors} errors (see the console).");
+            return false;
         }
     }
 }
