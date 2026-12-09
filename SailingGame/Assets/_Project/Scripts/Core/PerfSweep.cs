@@ -34,7 +34,6 @@ namespace SailingGame.Core
         // The game is paused for the sweep: a battle going on changed the picture between steps (smoke, fires, hits,
         // SetPass 360 -> 547 in one sweep, 2026-12-09), so neighbouring steps were not comparable. Paused, every step
         // draws the same frame; the per-frame scripts still run (their own cost stays in), the simulation stands
-        float pausedScale = 1f;
 
         public bool Running => index >= 0;
 
@@ -71,8 +70,7 @@ namespace SailingGame.Core
         void Begin()
         {
             steps = BuildSteps();
-            pausedScale = Time.timeScale > 0f ? Time.timeScale : 1f;
-            Time.timeScale = 0f;
+            SailingGame.Core.GameTime.Hold(this);
             index = 0;
             measuring = false;
             phaseEnd = Time.realtimeSinceStartup + settle;
@@ -84,7 +82,7 @@ namespace SailingGame.Core
         {
             if (index >= 0 && (index & 1) == 1 && index / 2 < steps.Count) steps[index / 2].on();
             index = -1;
-            Time.timeScale = pausedScale;
+            SailingGame.Core.GameTime.Release(this);
             monitor.Note($"=== sweep {why} ===");
             Debug.Log("[Perf] sweep " + why);
         }

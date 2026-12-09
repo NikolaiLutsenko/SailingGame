@@ -6,7 +6,7 @@ using UnityEngine;
 namespace SailingGame.CameraControl
 {
     /// <summary>The camera's modes.</summary>
-    public enum CameraMode { Free, Focus, Aim }
+    public enum CameraMode { Free, Focus, Aim, Fly }
 
     /// <summary>
     /// Gameplay camera of the player's ship.
@@ -20,6 +20,8 @@ namespace SailingGame.CameraControl
     ///   looking out over the side the camera faced, narrow view; wheel button: look within the side (it stays),
     ///   pushed on past its edge it turns over the deck to the other side; the wheel does nothing. A pick taken
     ///   here keeps the camera on deck.
+    /// Fly (V; again V to come back): the camera leaves the ship and flies over the world (FlyMode, MECHANICS.md M10.4);
+    ///   the ship's keys and guns are off meanwhile. Works in the active pause.
     /// Shakes with your own broadsides and when your ship is hit (harder on deck); never goes under the waves.
     /// </summary>
     [RequireComponent(typeof(Camera))]
@@ -32,6 +34,7 @@ namespace SailingGame.CameraControl
         [SerializeField] FreeMode free = new FreeMode();
         [SerializeField] FocusMode focus = new FocusMode();
         [SerializeField] DeckAimMode aim = new DeckAimMode();
+        [SerializeField] FlyMode fly = new FlyMode();
         [Tooltip("Seconds the camera glides between the free view and focus")]
         [SerializeField] float blendTime = 0.8f;
         [SerializeField] CameraShake shake = new CameraShake();
@@ -39,6 +42,13 @@ namespace SailingGame.CameraControl
         [Header("Water")]
         [Tooltip("Keep the camera at least this high above the waves, m")]
         public float minHeightAboveWater = 1.5f;
+        [Tooltip("In free flight keep the camera at least this high above the land, m")]
+        public float minHeightAboveLand = 2f;
+
+        /// <summary>The player's camera is in free flight (the ship's keys and guns are off).</summary>
+        public static bool Flying { get; private set; }
+        /// <summary>The free flight's cruising speed, m/s (for the HUD).</summary>
+        public float FlySpeed => fly.Speed;
 
         /// <summary>The ship the camera follows.</summary>
         public Transform Target => target;
@@ -80,6 +90,7 @@ namespace SailingGame.CameraControl
             cannons = null;
             boundShip = null;
             input.Release();
+            Flying = false;
         }
 
         void Bind()
@@ -98,6 +109,7 @@ namespace SailingGame.CameraControl
             // without it the camera can't pick, so a ship lacking it gets a bare one
             if (!target.TryGetComponent(out selector)) selector = target.gameObject.AddComponent<TargetSelector>();
             SetMode(CameraMode.Free);
+            Flying = false;
             blendT = 1f;
             free.Reset(ctx);
         }
@@ -124,6 +136,24 @@ namespace SailingGame.CameraControl
             using var perf = PerfTimer.Measure("Camera");
             if (target != boundShip) Bind();
             float dt = Time.unscaledDeltaTime;
+
+            if (input.FlyToggle())
+            {
+                if (Mode == CameraMode.Fly) LeaveFly();
+                else EnterFly();
+            }
+            if (Mode == CameraMode.Fly)
+            {
+                CameraPose fp = fly.Tick(input.ReadFly(), dt);
+                Vector3 before = fp.position;
+                KeepAboveWater(ref fp);
+                KeepAboveLand(ref fp);
+                if (fp.position != before) fly.Correct(fp.position);
+                lastPose = fp;
+                transform.SetPositionAndRotation(fp.position, fp.rotation);
+                cam.fieldOfView = fp.fov;
+                return;
+            }
 
             CameraInputFrame frame = input.Read();
             UpdateTarget(frame);
@@ -168,6 +198,40 @@ namespace SailingGame.CameraControl
             SetMode(mode);
         }
 
+        void EnterFly()
+        {
+            Debug.Log($"[Camera] mode {Mode} → Fly", this);
+            input.Release();
+            selector.CancelHold();
+            fly.Enter(lastPose);
+            SetMode(CameraMode.Fly);
+            Flying = true;
+        }
+
+        /// <summary>Back to the ship: glides from where the flight ended to the orbit (or the focus on the picked enemy).</summary>
+        void LeaveFly()
+        {
+            input.Release();
+            input.ResetButtons();
+            Flying = false;
+            Mode = CameraMode.Free;   // (SwitchTo logs the change from Free; the glide starts from the flight's last pose)
+            SwitchTo(ctx.Target != null ? CameraMode.Focus : CameraMode.Free, true);
+            blendTime0 = blendTime;
+            blendTime = flyReturnTime;
+        }
+
+        [Tooltip("Seconds the camera glides back to the ship after the free flight")]
+        [SerializeField] float flyReturnTime = 1.2f;
+        float blendTime0 = -1f;
+
+        /// <summary>In free flight: never inside an island.</summary>
+        void KeepAboveLand(ref CameraPose pose)
+        {
+            var map = SailingGame.World.IslandMap.Instance;
+            if (map != null && map.GroundAt(pose.position, out float ground))
+                pose.position.y = Mathf.Max(pose.position.y, ground + minHeightAboveLand);
+        }
+
         /// <summary>The mode, also for the performance log (which shows how long each one held).</summary>
         void SetMode(CameraMode mode)
         {
@@ -179,6 +243,7 @@ namespace SailingGame.CameraControl
         {
             if (blendT >= 1f) return pose;
             blendT = Mathf.Min(1f, blendT + dt / Mathf.Max(blendTime, 0.01f));
+            if (blendT >= 1f && blendTime0 >= 0f) { blendTime = blendTime0; blendTime0 = -1f; }   // the long glide back from the flight is over
             CameraPose from = blendFrom;
             from.position = target.position + blendFromOffset;
             return CameraPose.Lerp(from, pose, Mathf.SmoothStep(0f, 1f, blendT));

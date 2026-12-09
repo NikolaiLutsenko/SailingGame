@@ -52,6 +52,7 @@ namespace SailingGame.Ship
             var keyboard = Keyboard.current;
             if (keyboard == null || SailingGame.UI.WeatherOverlay.Typing) return;   // digits typed into the seed are not ammo keys
             if (SailingGame.UI.ShipSelectWindow.IsOpen) return;   // the new battle window: its seed field takes digits, Enter starts the battle
+            if (SailingGame.CameraControl.ShipCamera.Flying) return;   // free flight: W A S D Q E fly the camera (M10.4)
             UpdateHelm(keyboard);
             helm.HelmOrder = Mathf.Abs(steerInput) <= helmDeadZone ? 0f : steerInput;
             UpdateSails(keyboard);
@@ -62,7 +63,8 @@ namespace SailingGame.Ship
                 if (keyboard.commaKey.wasPressedThisFrame) wind.baseDirection = Mathf.Repeat(wind.baseDirection - windStep, 360f);
                 if (keyboard.periodKey.wasPressedThisFrame) wind.baseDirection = Mathf.Repeat(wind.baseDirection + windStep, 360f);
             }
-            bool held = SailingGame.AI.BattleManager.PlayerFireHeld;   // the first seconds of a battle (MECHANICS.md M11.5)
+            bool held = SailingGame.AI.BattleManager.PlayerFireHeld   // the first seconds of a battle (MECHANICS.md M11.5)
+                        || SailingGame.UI.ActivePause.On;                // no broadsides in the active pause (M11.6)
             if (keyboard.qKey.wasPressedThisFrame && !held) helm.Fire(Broadside.Port, true);
             if (keyboard.eKey.wasPressedThisFrame && !held) helm.Fire(Broadside.Starboard, true);
             bool pick = false;
@@ -99,16 +101,19 @@ namespace SailingGame.Ship
             if (fire != null) fire.IgniteRandomOnDeck();
         }
 
+        /// <summary>The helm order moves on the real clock in the active pause (an order given there, M11.6).</summary>
+        static float HelmDt => SailingGame.UI.ActivePause.On ? Time.unscaledDeltaTime : Time.deltaTime;
+
         void UpdateHelm(Keyboard keyboard)
         {
             int dir = (keyboard.dKey.isPressed ? 1 : 0) - (keyboard.aKey.isPressed ? 1 : 0);
             if (dir == 0) { detentLeft = 0f; return; }
             if (Mathf.Abs(steerInput) <= helmDeadZone && detentLeft > 0f)
             {
-                detentLeft -= Time.deltaTime;   // held at the centre
+                detentLeft -= HelmDt;   // held at the centre
                 return;
             }
-            float next = Mathf.Clamp(steerInput + dir * Time.deltaTime / Mathf.Max(helmTime, 0.05f), -1f, 1f);
+            float next = Mathf.Clamp(steerInput + dir * HelmDt / Mathf.Max(helmTime, 0.05f), -1f, 1f);
             // Crossing the centre from one side: stop there
             if (steerInput * dir < 0f && Mathf.Abs(steerInput) > helmDeadZone && (next * steerInput <= 0f || Mathf.Abs(next) <= helmDeadZone))
             {

@@ -264,7 +264,7 @@ namespace SailingGame.Core
             style.fontSize = 13;
             string text = string.IsNullOrEmpty(hudText) ? "Performance: collecting..." : hudText;
             var size = style.CalcSize(new GUIContent(text));
-            GUI.Box(new Rect(Screen.width - size.x - 12f, 54f, size.x + 4f, size.y + 4f), text, style);   // under the menu button
+            GUI.Box(new Rect(Screen.width - size.x - 12f, Mathf.Max(54f, SailingGame.UI.BattleMinimap.Bottom + 6f), size.x + 4f, size.y + 4f), text, style);   // under the menu button and the minimap
         }
     }
 }

@@ -12,7 +12,6 @@ namespace SailingGame.UI
     {
         public static bool IsOpen { get; private set; }
 
-        float pausedScale = 1f;
         bool otherWasOpen;   // another window was open last frame: its own Esc closed it, not ours to open the menu
         GUIStyle corner, item, title;
         static readonly Color Back = new Color(0.06f, 0.07f, 0.09f, 0.96f);
@@ -28,7 +27,10 @@ namespace SailingGame.UI
 
         /// <summary>The menu takes this mouse click (open, or over its corner button): guns must not fire on it.</summary>
         public static bool Blocks(Vector2 mouseScreen) =>
-            IsOpen || new Rect(Screen.width - 112f, Screen.height - 46f, 100f, 36f).Contains(mouseScreen);   // (GUI y down, mouse y up)
+            IsOpen || new Rect(ButtonX, Screen.height - 46f, 100f, 36f).Contains(mouseScreen);   // (GUI y down, mouse y up)
+
+        /// <summary>The corner button's left edge: left of the battle minimap when it shows (M10.5).</summary>
+        static float ButtonX => Screen.width - 112f - Mathf.Max(0f, BattleMinimap.ReservedWidth - 12f);
 
         static bool OtherOpen => ShipSelectWindow.IsOpen || StatsWindow.IsOpen || BattleSummaryWindow.IsOpen;
 
@@ -52,14 +54,13 @@ namespace SailingGame.UI
         void Open()
         {
             IsOpen = true;
-            pausedScale = Time.timeScale > 0f ? Time.timeScale : 1f;
-            Time.timeScale = 0f;
+            SailingGame.Core.GameTime.Hold(this);
         }
 
         void Close()
         {
             IsOpen = false;
-            Time.timeScale = pausedScale;
+            SailingGame.Core.GameTime.Release(this);
         }
 
         void Styles()
@@ -78,7 +79,7 @@ namespace SailingGame.UI
             GUI.depth = -90;
             if (!IsOpen)
             {
-                if (GUI.Button(new Rect(Screen.width - 112f, 10f, 100f, 36f), "≡  Меню", corner)) Open();
+                if (GUI.Button(new Rect(ButtonX, 10f, 100f, 36f), "≡  Меню", corner)) Open();
                 return;
             }
 

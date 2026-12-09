@@ -1,0 +1,283 @@
+using SailingGame.CameraControl;
+using SailingGame.Ship;
+using SailingGame.World;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace SailingGame.UI
+{
+    /// <summary>
+    /// The battle's minimap in the top right corner (MECHANICS.md M10.5, the user's request 2026-12-09): the map round
+    /// your ship, north up — islands, shallows and depths as in the pre-battle window (World/MapMinimap) — with your ship
+    /// (gold) and every other ship (enemies red, friends blue, out of the fight grey) as arrows along their bows. A ship
+    /// beyond the edge sits on the edge, pale, pointing the way she goes. A faint ring is the guns' reach (400 m). In free
+    /// flight the map follows the camera and shows where it is and looks. Wheel over the map: zoom (750 m … the whole
+    /// map); M: hide / show. Created on its own in every scene, like the menu.
+    /// </summary>
+    public class BattleMinimap : MonoBehaviour
+    {
+        public static BattleMinimap Instance { get; private set; }
+
+        [Tooltip("Side of the map on a 1080-line screen, px (grows with taller screens)")]
+        public float size = 260f;
+        [Tooltip("Margin from the screen's corner, px")]
+        public float margin = 12f;
+        [Tooltip("Half the side of the map's view at start, m")]
+        public float startRadius = 2500f;
+        [Tooltip("The wheel zooms within these, m (half the side)")]
+        public Vector2 radiusRange = new Vector2(750f, 5800f);
+        [Tooltip("Guns' reach drawn round your ship, m (MECHANICS.md M9: the ball flies ~400 m)")]
+        public float gunRange = 400f;
+
+        static readonly Color PlayerColor = new Color(1f, 0.83f, 0.3f);
+        static readonly Color EnemyColor = new Color(0.95f, 0.25f, 0.2f);
+        static readonly Color FriendColor = new Color(0.35f, 0.65f, 1f);
+        static readonly Color GoneColor = new Color(0.6f, 0.6f, 0.6f);
+        static readonly Color DeepSea = new Color32(12, 60, 106, 255);
+
+        bool hidden;
+        float radius, radiusGoal;
+        Texture2D arrow, ring, cone, white;
+        GUIStyle label, north;
+
+        /// <summary>The map's rectangle on the screen (GUI coordinates, y down); empty when hidden.</summary>
+        public static Rect ScreenRect { get; private set; }
+
+        /// <summary>Width taken from the top right corner by the map (and its margins), px: others place their HUD left of it.</summary>
+        public static float ReservedWidth => ScreenRect.width > 0f ? ScreenRect.width + 2f * (Instance != null ? Instance.margin : 12f) : 0f;
+
+        /// <summary>The bottom of the map and its caption (GUI y), px; 0 when hidden.</summary>
+        public static float Bottom => ScreenRect.height > 0f ? ScreenRect.yMax + 22f : 0f;
+
+        /// <summary>The cursor is over the map (mouse coordinates, y up): the wheel zooms it, a click doesn't fire.</summary>
+        public static bool Blocks(Vector2 mouseScreen)
+        {
+            var r = ScreenRect;
+            if (r.width <= 0f) return false;
+            return r.Contains(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y));
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void Create()
+        {
+            if (FindAnyObjectByType<BattleMinimap>() != null) return;
+            var go = new GameObject("Battle Minimap");
+            DontDestroyOnLoad(go);
+            go.AddComponent<BattleMinimap>();
+        }
+
+        void OnEnable()
+        {
+            Instance = this;
+            radius = radiusGoal = startRadius;
+        }
+
+        void OnDisable()
+        {
+            if (Instance == this) Instance = null;
+            ScreenRect = Rect.zero;
+        }
+
+        void OnDestroy()
+        {
+            foreach (var t in new[] { arrow, ring, cone }) if (t != null) Destroy(t);   // (white is Unity's own)
+        }
+
+        bool WindowOver => ShipSelectWindow.IsOpen || StatsWindow.IsOpen || GameMenu.IsOpen;
+
+        void Update()
+        {
+            var kb = Keyboard.current;
+            if (kb != null && kb.mKey.wasPressedThisFrame && !WeatherOverlay.Typing && !ShipSelectWindow.IsOpen) hidden = !hidden;
+
+            float s = size * Mathf.Max(1f, Screen.height / 1080f);
+            ScreenRect = hidden || WindowOver ? Rect.zero : new Rect(Screen.width - margin - s, margin, s, s);
+
+            var mouse = Mouse.current;
+            if (mouse != null && Blocks(mouse.position.ReadValue()))
+            {
+                float sv = mouse.scroll.ReadValue().y;
+                if (Mathf.Abs(sv) > 0.01f) radiusGoal = Mathf.Clamp(radiusGoal * Mathf.Exp(-Mathf.Sign(sv) * 0.2f), radiusRange.x, radiusRange.y);
+            }
+            radius = Mathf.Lerp(radius, radiusGoal, 1f - Mathf.Exp(-Time.unscaledDeltaTime * 12f));
+        }
+
+        void OnGUI()
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            var r = ScreenRect;
+            if (r.width <= 0f) return;
+            MakeArt();
+
+            var cam = Camera.main;
+            var shipCam = cam != null ? cam.GetComponent<ShipCamera>() : null;
+            Transform player = shipCam != null ? shipCam.Target : null;
+            bool flying = ShipCamera.Flying && cam != null;
+            Vector3 center = flying ? cam.transform.position : player != null ? player.position : Vector3.zero;
+            float half = radius;
+
+            // frame and the sea / map under it
+            Fill(new Rect(r.x - 3f, r.y - 3f, r.width + 6f, r.height + 6f), new Color(0.05f, 0.06f, 0.08f, 0.85f));
+            Fill(r, DeepSea);
+            var map = IslandMap.Instance;
+            if (map != null && map.Map != null && map.HudMinimap != null)
+            {
+                float mapSize = map.Map.size;
+                float cu = (center.x - map.Offset.x - map.Map.origin) / mapSize;
+                float cv = (center.z - map.Offset.z - map.Map.origin) / mapSize;
+                float h = half / mapSize;
+                // Clamp wrap smears the map's edge (deep sea) outward: right for the open sea beyond it
+                GUI.DrawTextureWithTexCoords(r, map.HudMinimap, new Rect(cu - h, cv - h, 2f * h, 2f * h), false);
+            }
+
+            float k = r.width / (2f * half);   // px per m
+            Vector2 ToScreen(Vector3 p) => new Vector2(r.center.x + (p.x - center.x) * k, r.center.y - (p.z - center.z) * k);
+
+            // guns' reach round your ship
+            if (player != null)
+            {
+                float d = 2f * gunRange * k;
+                if (d > 10f) Draw(ring, Centered(ToScreen(player.position), d), new Color(1f, 1f, 1f, 0.35f));
+            }
+
+            // ships: others first, yours on top
+            int myTeam = player != null && player.TryGetComponent(out ShipTeam pt) ? pt.team : ShipTeam.PlayerTeam;
+            float arrowPx = Mathf.Round(r.width * 0.075f);
+            foreach (var t in ShipTeam.All)
+            {
+                if (t == null || player != null && t.transform == player) continue;
+                Color c = !t.Fighting ? GoneColor : t.team == myTeam ? FriendColor : EnemyColor;
+                DrawShip(t.transform, t.Hull, ToScreen(t.transform.position), r, arrowPx, c);
+            }
+            if (player != null)
+            {
+                player.TryGetComponent(out ShipHull hull);
+                DrawShip(player, hull, ToScreen(player.position), r, arrowPx * 1.15f, PlayerColor);
+            }
+
+            // the flying camera: where it is and the way it looks
+            if (flying)
+            {
+                Vector3 f = cam.transform.forward;
+                float yaw = Mathf.Atan2(f.x, f.z) * Mathf.Rad2Deg;
+                Vector2 p = ClampInto(ToScreen(cam.transform.position), r, 4f, out _);
+                float c = r.width * 0.32f;
+                var m = GUI.matrix;
+                GUIUtility.RotateAroundPivot(yaw, p);
+                Draw(cone, new Rect(p.x - c * 0.5f, p.y - c, c, c), new Color(1f, 1f, 1f, 0.45f));
+                GUI.matrix = m;
+                Draw(white, Centered(p, 6f), Color.white);
+            }
+
+            // north, scale bar, caption
+            label ??= new GUIStyle(GUI.skin.label) { fontSize = 12, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(0, 0, 0, 0) };
+            north ??= new GUIStyle(label) { fontSize = 14, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+            Shadow(new Rect(r.center.x - 10f, r.y + 2f, 20f, 18f), "Пн", north, Color.white);
+
+            float barM = NiceLength(half * 0.5f);
+            float barPx = barM * k;
+            var bar = new Rect(r.x + 10f, r.yMax - 12f, barPx, 3f);
+            Fill(new Rect(bar.x - 1f, bar.y - 1f, bar.width + 2f, bar.height + 2f), new Color(0f, 0f, 0f, 0.6f));
+            Fill(bar, Color.white);
+            Shadow(new Rect(bar.x, bar.y - 17f, 120f, 16f), barM >= 1000f ? $"{barM / 1000f:0.#} км" : $"{barM:0} м", label, Color.white);
+
+            string caption = flying ? $"Камера · {shipCam.FlySpeed:0} м/с · M сховати" : "Колесо — масштаб · M сховати";
+            Shadow(new Rect(r.x, r.yMax + 3f, r.width, 16f), caption, label, new Color(1f, 1f, 1f, 0.7f));
+        }
+
+        /// <summary>One ship's arrow along her bow; beyond the map's edge — on the edge, smaller and pale.</summary>
+        void DrawShip(Transform ship, ShipHull hull, Vector2 p, Rect r, float px, Color c)
+        {
+            Vector3 bow = ship.forward * (hull != null ? hull.bowSign : 1f);
+            float heading = Mathf.Atan2(bow.x, bow.z) * Mathf.Rad2Deg;
+            p = ClampInto(p, r, px * 0.4f, out bool outside);
+            if (outside) { px *= 0.75f; c.a *= 0.6f; }
+            var m = GUI.matrix;
+            GUIUtility.RotateAroundPivot(heading, p);
+            Draw(arrow, Centered(p + new Vector2(1.5f, 1.5f), px), new Color(0f, 0f, 0f, 0.6f * c.a));   // shadow
+            Draw(arrow, Centered(p, px), c);
+            GUI.matrix = m;
+        }
+
+        static Vector2 ClampInto(Vector2 p, Rect r, float inset, out bool outside)
+        {
+            var q = new Vector2(Mathf.Clamp(p.x, r.xMin + inset, r.xMax - inset), Mathf.Clamp(p.y, r.yMin + inset, r.yMax - inset));
+            outside = q != p;
+            return q;
+        }
+
+        static Rect Centered(Vector2 p, float side) => new Rect(p.x - side * 0.5f, p.y - side * 0.5f, side, side);
+
+        void Fill(Rect r, Color c) => Draw(white, r, c);
+
+        static void Draw(Texture t, Rect r, Color c)
+        {
+            var old = GUI.color;
+            GUI.color = c;
+            GUI.DrawTexture(r, t);
+            GUI.color = old;
+        }
+
+        static void Shadow(Rect r, string text, GUIStyle style, Color c)
+        {
+            style.normal.textColor = new Color(0f, 0f, 0f, 0.8f * c.a);
+            GUI.Label(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), text, style);
+            style.normal.textColor = c;
+            GUI.Label(r, text, style);
+        }
+
+        /// <summary>1, 2 or 5 × a power of ten, not over <paramref name="m"/>.</summary>
+        static float NiceLength(float m)
+        {
+            float p = Mathf.Pow(10f, Mathf.Floor(Mathf.Log10(Mathf.Max(m, 1f))));
+            float n = m / p;
+            return (n >= 5f ? 5f : n >= 2f ? 2f : 1f) * p;
+        }
+
+        // ------------------------------------------------------------------ art (made once, white, tinted when drawn)
+
+        void MakeArt()
+        {
+            if (arrow != null) return;
+            white = Texture2D.whiteTexture;
+            arrow = Shape(64, (x, y) =>
+            {
+                // a pointed hull seen from above: the bow at the top, a notch at the stern
+                float u = x * 2f - 1f, v = 1f - y * 2f;   // u across, v up (bow +1)
+                float width = Mathf.Lerp(0.62f, 0f, Mathf.InverseLerp(-0.55f, 0.95f, v));
+                float side = width - Mathf.Abs(u);
+                float stern = v - (-0.8f + 0.35f * (1f - Mathf.Abs(u) / 0.62f));
+                return Mathf.Min(side * 0.5f, stern) * 32f;
+            });
+            ring = Shape(256, (x, y) =>
+            {
+                float d = Mathf.Sqrt((x - 0.5f) * (x - 0.5f) + (y - 0.5f) * (y - 0.5f));
+                return (0.006f - Mathf.Abs(d - 0.49f)) * 256f;
+            });
+            cone = Shape(128, (x, y) =>
+            {
+                // a 50° wedge from the bottom middle, fading with distance
+                float u = x - 0.5f, v = 1f - y;
+                float ang = Mathf.Abs(Mathf.Atan2(u, v)) * Mathf.Rad2Deg;
+                float inside = Mathf.Min((25f - ang) * 0.2f, (1f - v) * 8f);
+                return inside * (1f - v);
+            });
+        }
+
+        /// <summary>A white texture whose alpha is the given coverage (clamped 0…1); x, y in 0…1, y down.</summary>
+        static Texture2D Shape(int n, System.Func<float, float, float> alpha)
+        {
+            var t = new Texture2D(n, n, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, hideFlags = HideFlags.DontSave };
+            var px = new Color32[n * n];
+            for (int j = 0; j < n; j++)
+                for (int i = 0; i < n; i++)
+                {
+                    float a = Mathf.Clamp01(alpha((i + 0.5f) / n, 1f - (j + 0.5f) / n));   // texture row 0 is the bottom
+                    px[j * n + i] = new Color32(255, 255, 255, (byte)(a * 255f));
+                }
+            t.SetPixels32(px);
+            t.Apply(true, false);
+            return t;
+        }
+    }
+}

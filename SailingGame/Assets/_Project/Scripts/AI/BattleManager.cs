@@ -191,7 +191,49 @@ namespace SailingGame.AI
             }
             Debug.Log($"[Battle] new battle: {what}");
             BattleRecorder.Instance?.BeginBattle(this, mode, Difficulty != null ? Difficulty.name : "?");
+            StartLoading();
         }
+
+        // ------------------------------------------------------------------ loading screen
+
+        // The battle does not run until its world is ready (2026-12-09, the user: "the ship shows first, then everything
+        // loads in"; the battle must not start before the terrain is loaded). The terrain, the weather and the ships are
+        // set within Begin, but the plants gather for the camera on the next frame, the water, the clouds and the
+        // minimap settle over a few frames, and the first frames of a new map hitch. So the game stays stopped under a
+        // dark screen for at least LoadMinSeconds and LoadMinFrames, until the plants are gathered and a frame takes
+        // under LoadSmoothFrame s; at most LoadMaxSeconds
+        const float LoadMinSeconds = 1f, LoadMaxSeconds = 10f, LoadSmoothFrame = 0.05f;
+        const int LoadMinFrames = 30;
+        static readonly object LoadingKey = new object();
+        float loadingSince = -1f;
+        int loadingFrames;
+
+        /// <summary>The battle's world is still being made ready (the loading screen is up).</summary>
+        public static bool Loading { get; private set; }
+
+        void StartLoading()
+        {
+            Loading = true;
+            loadingSince = Time.realtimeSinceStartup;
+            loadingFrames = 0;
+            SailingGame.Core.GameTime.Hold(LoadingKey);
+        }
+
+        void LateUpdate()
+        {
+            if (!Loading) return;
+            loadingFrames++;
+            float waited = Time.realtimeSinceStartup - loadingSince;
+            var flora = SailingGame.World.IslandMap.Instance != null
+                ? SailingGame.World.IslandMap.Instance.GetComponent<SailingGame.World.IslandFlora>() : null;
+            bool ready = waited >= LoadMinSeconds && loadingFrames >= LoadMinFrames
+                         && (flora == null || flora.Ready) && Time.unscaledDeltaTime < LoadSmoothFrame;
+            if (!ready && waited < LoadMaxSeconds) return;
+            Loading = false;
+            SailingGame.Core.GameTime.Release(LoadingKey);
+            Debug.Log($"[Battle] world ready in {waited:F2} s, {loadingFrames} frames" + (ready ? "" : " (gave up waiting)"));
+        }
+
 
         /// <summary>Puts an AI ship at a point, heading <paramref name="turn"/> degrees from the player's heading, and starts its AI.</summary>
         void Place(ShipAI ai, Vector3 position, float turn, Vector3 playerBow, int team)
@@ -224,7 +266,11 @@ namespace SailingGame.AI
         static Vector3 Rotate(Vector3 dir, float degrees) => Quaternion.AngleAxis(degrees, Vector3.up) * dir;
 
         void OnEnable() { fireHeldUntil = 0f; ShipDamage.HitDone += OnAnyHit; ShipCollisions.Collided += OnCollided; }
-        void OnDisable() { ShipDamage.HitDone -= OnAnyHit; ShipCollisions.Collided -= OnCollided; }
+        void OnDisable()
+        {
+            ShipDamage.HitDone -= OnAnyHit; ShipCollisions.Collided -= OnCollided;
+            if (Loading) { Loading = false; SailingGame.Core.GameTime.Release(LoadingKey); }
+        }
         void OnCollided(ShipCollisions.Impact i) => lastHit = Time.time;
         void OnAnyHit(ShipDamage s, CannonballSystem.ShipHit h, int crew, float hp, int guns, int masts) => lastHit = Time.time;
 
@@ -324,8 +370,22 @@ namespace SailingGame.AI
             }
         }
 
+        GUIStyle loadingStyle;
+
         void OnGUI()
         {
+            if (Loading)
+            {
+                // over everything else on screen (the HUD draws at depth 0)
+                GUI.depth = -1000;
+                GUI.color = Color.black;
+                GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
+                GUI.color = Color.white;
+                loadingStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 30, alignment = TextAnchor.MiddleCenter };
+                loadingStyle.normal.textColor = new Color(1f, 1f, 1f, 0.85f);
+                GUI.Label(new Rect(0, 0, Screen.width, Screen.height), "Завантаження…", loadingStyle);
+                return;
+            }
             smallStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 15, alignment = TextAnchor.UpperRight };
             smallStyle.normal.textColor = new Color(1f, 1f, 1f, 0.85f);
             string diff = Difficulty != null ? Difficulty.name : "?";
@@ -336,8 +396,9 @@ namespace SailingGame.AI
                 BattleMode.OneVsTwo => "1 against 2",
                 _ => "2 on 2",
             };
-            GUI.Label(new Rect(Screen.width - 620f, 40f, 600f, 22f), $"{mode} · AI {diff}{Captains()}", smallStyle);
-            GUI.Label(new Rect(Screen.width - 620f, 62f, 600f, 22f), "F5 target · F6 1v1 · F7 1v2 · F8 2v2 · F9 difficulty · F10 stats · F11 weather", smallStyle);
+            float right = Screen.width - 20f - SailingGame.UI.BattleMinimap.ReservedWidth;   // left of the minimap (M10.5)
+            GUI.Label(new Rect(right - 600f, 52f, 600f, 22f), $"{mode} · AI {diff}{Captains()}", smallStyle);
+            GUI.Label(new Rect(right - 600f, 74f, 600f, 22f), "F5 target · F6 1v1 · F7 1v2 · F8 2v2 · F9 difficulty · F10 stats · F11 weather · Space pause · V camera · M map", smallStyle);
 
             int outcome = Outcome;
             if (outcome == 0) return;

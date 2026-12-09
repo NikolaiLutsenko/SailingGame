@@ -26,6 +26,20 @@ namespace SailingGame.CameraControl
         public Vector2 cursor;
     }
 
+    /// <summary>One frame of input for the free flight (FlyMode).</summary>
+    public struct FlyInputFrame
+    {
+        /// <summary>Right or wheel button held: the mouse looks round.</summary>
+        public bool look;
+        /// <summary>Mouse movement while looking, pixels.</summary>
+        public Vector2 lookDelta;
+        /// <summary>x: A / D (right +), y: Q / E (up +), z: W / S (forward +).</summary>
+        public Vector3 move;
+        public bool fast, slow;
+        /// <summary>Wheel notches: + = faster.</summary>
+        public float speedSteps;
+    }
+
     /// <summary>
     /// The only place the camera reads the mouse and keyboard and touches the cursor.
     /// Right button: a short press = click; held = a hold that completes after <see cref="holdTime"/>
@@ -65,7 +79,8 @@ namespace SailingGame.CameraControl
             bool shiftHeld = kb != null && kb.shiftKey.isPressed;
             float scroll = shiftHeld && Mathf.Abs(sv.y) < 0.01f ? sv.x : sv.y;
             if (Mathf.Abs(scroll) > 0.01f && !SailingGame.UI.BattleLogPanel.Blocks(f.cursor) && !SailingGame.UI.StatsWindow.IsOpen &&
-                !SailingGame.UI.WeatherOverlay.Blocks(f.cursor) && !SailingGame.UI.BattleSummaryWindow.IsOpen)   // over the log the wheel scrolls it; over the weather window or the battle summary nothing
+                !SailingGame.UI.WeatherOverlay.Blocks(f.cursor) && !SailingGame.UI.BattleSummaryWindow.IsOpen &&
+                !SailingGame.UI.BattleMinimap.Blocks(f.cursor))   // over the log the wheel scrolls it; over the minimap it zooms the map; over the weather window or the battle summary nothing
             {
                 if (shiftHeld) f.shift = Mathf.Sign(scroll);
                 else f.zoom = Mathf.Sign(scroll);
@@ -108,6 +123,59 @@ namespace SailingGame.CameraControl
             // The frame the cursor gets locked it jumps to the centre: that jump is not a look
             if (looking && !mouse.middleButton.wasPressedThisFrame) f.lookDelta = mouse.delta.ReadValue();
             if (looking) f.cursor = savedCursor;
+        }
+
+        /// <summary>V was pressed: the free flight on / off (not while a text field takes the keys or a window is open).</summary>
+        public bool FlyToggle()
+        {
+            var kb = Keyboard.current;
+            return kb != null && kb.vKey.wasPressedThisFrame && !SailingGame.UI.WeatherOverlay.Typing &&
+                   !SailingGame.UI.ShipSelectWindow.IsOpen && !SailingGame.UI.StatsWindow.IsOpen && !SailingGame.UI.GameMenu.IsOpen;
+        }
+
+        /// <summary>Input of the free flight; the ship's own keys are off meanwhile (PlayerShipInput).</summary>
+        public FlyInputFrame ReadFly()
+        {
+            var f = new FlyInputFrame();
+            var mouse = Mouse.current;
+            var kb = Keyboard.current;
+            bool windows = SailingGame.UI.GameMenu.IsOpen || SailingGame.UI.ShipSelectWindow.IsOpen || SailingGame.UI.StatsWindow.IsOpen;
+            if (mouse != null)
+            {
+                bool held = !windows && (mouse.rightButton.isPressed || mouse.middleButton.isPressed);
+                bool pressedNow = mouse.rightButton.wasPressedThisFrame || mouse.middleButton.wasPressedThisFrame;
+                if (held && !looking)
+                {
+                    looking = true;
+                    savedCursor = mouse.position.ReadValue();
+                    Cursor.lockState = CursorLockMode.Locked;
+                    Cursor.visible = false;
+                }
+                else if (!held && looking) Release();
+                f.look = looking;
+                if (looking && !pressedNow) f.lookDelta = mouse.delta.ReadValue();
+                Vector2 cursor = mouse.position.ReadValue();
+                float sv = mouse.scroll.ReadValue().y;
+                if (!windows && Mathf.Abs(sv) > 0.01f && !SailingGame.UI.BattleLogPanel.Blocks(cursor) && !SailingGame.UI.WeatherOverlay.Blocks(cursor) &&
+                    !SailingGame.UI.BattleMinimap.Blocks(cursor))
+                    f.speedSteps = Mathf.Sign(sv);
+            }
+            if (kb != null && !windows && !SailingGame.UI.WeatherOverlay.Typing)
+            {
+                f.move = new Vector3(Axis(kb.dKey, kb.aKey), Axis(kb.eKey, kb.qKey), Axis(kb.wKey, kb.sKey));
+                f.fast = kb.shiftKey.isPressed;
+                f.slow = kb.ctrlKey.isPressed;
+            }
+            return f;
+        }
+
+        static float Axis(KeyControl plus, KeyControl minus) => (plus.isPressed ? 1f : 0f) - (minus.isPressed ? 1f : 0f);
+
+        /// <summary>Forgets a right press begun before the flight (so leaving the flight is not a click).</summary>
+        public void ResetButtons()
+        {
+            rmbDownTime = -1f;
+            holdFired = false;
         }
 
         /// <summary>Stops looking: the cursor shows again where it was. Also call it when the camera is disabled.</summary>

@@ -200,6 +200,7 @@ namespace SailingGame.Combat
             HasAim = false;
             cam = Camera.main;
             if (cam == null || cannons == null) return;
+            if (SailingGame.CameraControl.ShipCamera.Flying) return;   // free flight: no aim, no fire (M10.4)
             using var perf = PerfTimer.Measure("Aiming");
             pixelSize = 2f * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) / Mathf.Max(1, Screen.height);
             var ocean = OceanFFT.Instance;
@@ -347,7 +348,8 @@ namespace SailingGame.Combat
             zoneY = sea + heightAboveWater;
             DrawMarks(baseColor, fade);
             if (fireWithLeftMouse && mouse.leftButton.wasPressedThisFrame && !SailingGame.UI.StatsWindow.IsOpen &&
-                !SailingGame.UI.ShipSelectWindow.IsOpen && !SailingGame.AI.BattleManager.PlayerFireHeld && !SailingGame.UI.GameMenu.Blocks(mouse.position.ReadValue()) && !SailingGame.UI.CrewOrdersHud.Blocks(mouse.position.ReadValue()) &&
+                !SailingGame.UI.ShipSelectWindow.IsOpen && !SailingGame.AI.BattleManager.PlayerFireHeld && !SailingGame.UI.ActivePause.On && !SailingGame.UI.GameMenu.Blocks(mouse.position.ReadValue()) &&
+                !SailingGame.UI.BattleMinimap.Blocks(mouse.position.ReadValue()) && !SailingGame.UI.CrewOrdersHud.Blocks(mouse.position.ReadValue()) &&
                 !SailingGame.UI.BattleLogPanel.Blocks(mouse.position.ReadValue()) && !SailingGame.UI.WeatherOverlay.Blocks(mouse.position.ReadValue()) &&
                 !SailingGame.UI.BattleSummaryWindow.Blocks(mouse.position.ReadValue()))
             {

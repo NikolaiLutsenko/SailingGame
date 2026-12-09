@@ -45,7 +45,6 @@ namespace SailingGame.UI
         public static bool IsOpen { get; private set; }
 
         BattleManager.BattleMode mode = BattleManager.BattleMode.Duel;
-        float pausedScale = 1f;
         bool chosenOnce;
 
         static readonly (BattleManager.BattleMode mode, string label, string note)[] Modes =
@@ -125,8 +124,7 @@ namespace SailingGame.UI
         void Open()
         {
             IsOpen = true;
-            pausedScale = Time.timeScale > 0f ? Time.timeScale : 1f;
-            Time.timeScale = 0f;
+            SailingGame.Core.GameTime.Hold(this);
             drop = Drop.None;
             seedDirty = false;
             if (IslandMap.Instance != null) IslandMap.Instance.EnsureNext();
@@ -136,13 +134,25 @@ namespace SailingGame.UI
         {
             IsOpen = false;
             drop = Drop.None;
-            Time.timeScale = pausedScale;
+            SailingGame.Core.GameTime.Release(this);
         }
 
         void SetPlayerActive(int i, bool on)
         {
             if (i < 0 || i >= ships.Length || ships[i].player == null) return;
             ships[i].player.gameObject.SetActive(on);
+        }
+
+        /// <summary>
+        /// The battle with what is chosen now, without a click (IslandViewCapture's -captureIslands). False while the
+        /// map is still being made.
+        /// </summary>
+        public bool StartNow()
+        {
+            if (!IsOpen) return true;
+            if (!MapReady) return false;
+            Apply();
+            return !IsOpen;
         }
 
         /// <summary>The chosen ships into the battle; a new battle starts.</summary>

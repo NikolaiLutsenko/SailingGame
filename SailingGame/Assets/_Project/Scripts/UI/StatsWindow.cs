@@ -18,7 +18,6 @@ namespace SailingGame.UI
         List<BattleStats.Section> sections;
         int battles, current;
         Vector2 scroll;
-        float pausedScale = 1f;
         GUIStyle text, bold, head, note, tab, title;
         readonly Dictionary<BattleStats.Table, float[]> widths = new Dictionary<BattleStats.Table, float[]>();
         int widthsFont;
@@ -55,14 +54,13 @@ namespace SailingGame.UI
         {
             Refresh();
             IsOpen = true;
-            pausedScale = Time.timeScale > 0f ? Time.timeScale : 1f;
-            Time.timeScale = 0f;
+            SailingGame.Core.GameTime.Hold(this);
         }
 
         void Close()
         {
             IsOpen = false;
-            Time.timeScale = pausedScale;
+            SailingGame.Core.GameTime.Release(this);
         }
 
         void Refresh()
