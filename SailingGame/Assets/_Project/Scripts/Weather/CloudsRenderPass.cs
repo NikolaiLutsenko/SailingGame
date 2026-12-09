@@ -113,7 +113,7 @@ namespace SailingGame.Weather
             TextureHandle next = renderGraph.ImportTexture(flip ? historyA : historyB);
             flip = !flip;
 
-            using (var builder = renderGraph.AddRasterRenderPass<PassData>("Clouds March", out var data))
+            using (var builder = renderGraph.AddRasterRenderPass<PassData>("Clouds March", out var data, CloudGpuTimers.March))
             {
                 data.material = material;
                 data.pass = 0;
@@ -123,7 +123,7 @@ namespace SailingGame.Weather
                     ctx.cmd.DrawProcedural(Matrix4x4.identity, d.material, d.pass, MeshTopology.Triangles, 3));
             }
 
-            using (var builder = renderGraph.AddRasterRenderPass<PassData>("Clouds Resolve", out var data))
+            using (var builder = renderGraph.AddRasterRenderPass<PassData>("Clouds Resolve", out var data, CloudGpuTimers.Resolve))
             {
                 data.material = material;
                 data.pass = 1;
@@ -142,7 +142,7 @@ namespace SailingGame.Weather
                 });
             }
 
-            using (var builder = renderGraph.AddRasterRenderPass<PassData>("Clouds Composite", out var data))
+            using (var builder = renderGraph.AddRasterRenderPass<PassData>("Clouds Composite", out var data, CloudGpuTimers.Composite))
             {
                 data.material = material;
                 data.pass = 2;

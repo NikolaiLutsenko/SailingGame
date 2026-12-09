@@ -86,6 +86,8 @@ namespace SailingGame.Weather
         public float fineStepShare = 0.006f;
         [Tooltip("Inside a cloud the light toward the sun is measured on every n-th step, reused between (1 = every step)")]
         [Range(1, 4)] public int lightEvery = 2;
+        // TEMPORARY probe (CloudGpuTimers): the maps and the sea shadow left as they are, no dispatches (what they cost)
+        [System.NonSerialized] public bool probeMapFrozen;
         [Tooltip("Up to here the light toward the sun takes three short steps with every detail: towers shade each other, m")]
         public float nearLight = 9000f;
         [Tooltip("From here the light toward the sun reads the map alone, m")]
@@ -208,6 +210,7 @@ namespace SailingGame.Weather
 
         void OnDestroy()
         {
+            timedCmd?.Release();
             if (Instance != this) return;
             Instance = null;
             SceneManager.sceneLoaded -= OnScene;
@@ -251,9 +254,22 @@ namespace SailingGame.Weather
             data.scriptableRenderer.EnqueuePass(pass);
         }
 
+        // TEMPORARY (CloudGpuTimers): the dispatches in a named sample so the profiler times them
+        CommandBuffer timedCmd;
+        void TimedDispatch(ProfilingSampler sampler, int kernel, int gx, int gy)
+        {
+            if (probeMapFrozen) return;
+            timedCmd ??= new CommandBuffer { name = "Clouds Compute" };
+            timedCmd.Clear();
+            using (new ProfilingScope(timedCmd, sampler))
+                timedCmd.DispatchCompute(cs, kernel, gx, gy, 1);
+            Graphics.ExecuteCommandBuffer(timedCmd);
+        }
+
         void LateUpdate()
         {
             using var perf = SailingGame.Core.PerfTimer.Measure("Clouds");
+            CloudGpuTimers.Tick(this);   // TEMPORARY
             if (!skyChecked)
             {
                 var sky = FindAnyObjectByType<WeatherSky>();
@@ -304,14 +320,14 @@ namespace SailingGame.Weather
             cs.SetVector(MapDriftId, drift);
             cs.SetTexture(kMap, MapOutId, map);
             int gm = MapSize / 8;
-            cs.Dispatch(kMap, gm, gm, 1);
+            TimedDispatch(CloudGpuTimers.Map, kMap, gm, gm);
 
             cs.SetVector(CsShadowRectId, new Vector4(shadowCorner.x, shadowCorner.y, sTexel, shadowStrength));
             cs.SetVector(SunDirId, toSun);
             cs.SetTexture(kShadow, MapId, map);
             cs.SetTexture(kShadow, ShadowOutId, shadow);
             int gs = ShadowSize / 8;
-            cs.Dispatch(kShadow, gs, gs, 1);
+            TimedDispatch(CloudGpuTimers.Shadow, kShadow, gs, gs);
 
             // The far map: the same clouds over a wider square, for the clouds past the near one
             float fRange = Mathf.Max(farDistance, range);
@@ -319,7 +335,7 @@ namespace SailingGame.Weather
             var farRect = new Vector4(Mathf.Floor(c.x / fTexel) * fTexel - fRange, Mathf.Floor(c.z / fTexel) * fTexel - fRange, 1f / (2f * fRange), 0f);
             cs.SetVector(MapRectId, farRect);
             cs.SetTexture(kMap, MapOutId, farMap);
-            cs.Dispatch(kMap, gm, gm, 1);
+            TimedDispatch(CloudGpuTimers.Map, kMap, gm, gm);
 
             Shader.SetGlobalTexture(MapId, map);
             Shader.SetGlobalTexture(FarMapId, farMap);
