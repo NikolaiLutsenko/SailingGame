@@ -1,0 +1,50 @@
+{
+  "out_dir": "SailingGame/Assets/_Project/Art/SailSets/Resources/SailSets",
+  "seed": 9100,
+  "prefix_weather": "Seamless tileable fabric texture, top view, flat, evenly lit, old heavy unbleached linen canvas, ",
+  "suffix_weather": "stains distributed randomly and evenly across the whole texture, uniform fabric everywhere, no seams, no folds, no wrinkles, no edges, no vignette, high resolution texture map",
+  "textures": {
+    "Weather_Light": {
+      "kind": "weather",
+      "contrast": 1.0,
+      "prompt": "many faint pale water marks and soft yellowish cloudy blotches",
+      "blur": 3.5,
+      "seed_abs": 9122,
+      "crop": 0.2
+    },
+    "Weather_Stained": {
+      "kind": "weather",
+      "contrast": 1.0,
+      "prompt": "many brown tide-line water stains of different sizes, grey mildew speckles and soft rust-coloured smears",
+      "blur": 3.5,
+      "seed_abs": 9254,
+      "crop": 0.2
+    },
+    "Weather_Old": {
+      "kind": "weather",
+      "contrast": 1.0,
+      "prompt": "grimy grey-brown weathered tarpaulin cloth covered all over with dark mildew speckles, mould spots, smoke grime and salt marks, the same density of marks everywhere",
+      "blur": 5,
+      "seed_abs": 9402,
+      "crop": 0.2,
+      "delight": 40
+    },
+    "Weather_Bleached": {
+      "kind": "weather",
+      "contrast": 1.0,
+      "prompt": "uneven patchy sun-bleaching, cloudy yellowed areas and whitish salt tide marks all over",
+      "blur": 3.5,
+      "seed_abs": 9516,
+      "crop": 0.3
+    },
+    "Sailcloth_Weave": {
+      "kind": "detail",
+      "seed_abs": 5500,
+      "threads": 32,
+      "denoise": 0.55,
+      "prompt": "Extreme close-up macro photograph of coarse hand-woven unbleached flax sailcloth, plain weave, slubby hand-spun threads of uneven thickness, natural greige linen colour"
+    }
+  },
+  "prefix_detail": "",
+  "suffix_detail": "the cloth fills the entire frame edge to edge, flat orthographic top view, even diffuse overcast lighting, no folds, no wrinkles, no seams, no edges, no vignette, no text, photorealistic texture scan, highly detailed"
+}

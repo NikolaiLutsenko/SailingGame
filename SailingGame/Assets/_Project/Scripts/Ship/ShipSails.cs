@@ -388,6 +388,27 @@ namespace SailingGame.Ship
             if (uvOut != null && i < uvOut.Length) uvOut[i] = -1f;   // rewrite its UVs
         }
 
+        /// <summary>The look of this ship's canvas (MECHANICS.md -> M2.4); null = the material as it is.</summary>
+        public SailSet CurrentSet { get; private set; }
+        bool ownMaterial;
+
+        /// <summary>
+        /// Dresses the canvas in a sail set: the ship gets her own copy of the canvas material (the scene's one is shared by
+        /// every ship). Before Awake it is kept and applied there.
+        /// </summary>
+        public void ApplySet(SailSet set)
+        {
+            CurrentSet = set;
+            if (set == null || renderers == null) return;
+            if (!ownMaterial && canvasMaterial != null)
+            {
+                canvasMaterial = new Material(canvasMaterial) { name = canvasMaterial.name + " (" + name + ")" };
+                ownMaterial = true;
+            }
+            set.ApplyTo(canvasMaterial, Mathf.Abs(GetInstanceID() % 997) * 0.731f);
+            foreach (var r in renderers) if (r != null) r.sharedMaterial = canvasMaterial;
+        }
+
         /// <summary>How battered a sail is: its mast's damage or its own shot holes, whichever is worse.</summary>
         public float Wear(int i) => wear != null && i < wear.Length ? Mathf.Max(wear[i], hitWear[i]) : 0f;
         float fill = 1f, gust = 1f, leeward = 1f, brace;
@@ -456,6 +477,7 @@ namespace SailingGame.Ship
             furledHome = new (Transform, Vector3, Quaternion)[sails.Length];
             for (int i = 0; i < sails.Length; i++)
                 if (sails[i].furled != null) furledHome[i] = (sails[i].furled.parent, sails[i].furled.localPosition, sails[i].furled.localRotation);
+            if (CurrentSet != null) ApplySet(CurrentSet);
             UpdateWind(true);
             for (int i = 0; i < sails.Length; i++) dyn[i] = BellyTarget(i, 0f);
             UpdateVisuals(0f);
@@ -875,6 +897,7 @@ namespace SailingGame.Ship
             if (jobFrames.IsCreated) jobFrames.Dispose();
             if (jobMin.IsCreated) jobMin.Dispose();
             if (jobMax.IsCreated) jobMax.Dispose();
+            if (ownMaterial && canvasMaterial != null) Destroy(canvasMaterial);
             if (meshes == null) return;
             foreach (var m in meshes) if (m != null) Destroy(m);
         }

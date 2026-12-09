@@ -135,6 +135,7 @@ namespace SailingGame.AI
                     Place(enemies[1], p + Rotate(bow, 10f) * (enemyDistance + 120f), 225f + 20f, bow, 1);
                     break;
             }
+            SailSet.DrawForBattle();   // the canvas of each side (MECHANICS.md -> M2.4)
             string what = mode == BattleMode.TargetPractice ? "target practice" : $"{mode}, {(Difficulty != null ? Difficulty.name : "?")}";
             var wind = SailingGame.Wind.WindSystem.Instance;
             if (randomWind && mode != BattleMode.TargetPractice)

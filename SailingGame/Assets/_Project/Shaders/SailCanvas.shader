@@ -12,6 +12,9 @@ Shader "SailingGame/SailCanvas"
     //  - Damage: shot holes where balls went through (_SailHoles, UV metres) with ragged, scorched edges, and general
     //    wear growing with _SailDamage (0..1, from the mast's health): holes, rips along the panels, frayed free edges,
     //    soot. Holes are cut in every pass, so light and shadows go through them.
+    //  - Sail set (ShipSails.ApplySet, MECHANICS.md -> M2.4): canvas colour, a weathering map (Flux, Resources/SailSets) laid
+    //    at several metres per tile, cloths replaced with newer, lighter canvas, and sewn-on patches (double cloth: they
+    //    show darker against the sun).
     Properties
     {
         _Color ("Canvas Colour", Color) = (0.86, 0.81, 0.71, 1)
@@ -34,6 +37,18 @@ Shader "SailingGame/SailCanvas"
         _ClothSlice ("Cloth Slice (-1 = none)", Float) = -1
         _ClothScale ("Cloth Metres Per Tile", Float) = 0.6
         _ClothStrength ("Cloth Weave Strength", Range(0, 1)) = 0.5
+        [NoScaleOffset] _WeatherTex ("Weathering Map (linear, 0.5 = no change)", 2D) = "grey" {}
+        _WeatherScale ("Weathering Metres Per Tile", Float) = 7
+        _WeatherStrength ("Weathering Strength", Range(0, 3)) = 0
+        _PanelVar ("Tone Difference Between Cloths", Range(0, 0.3)) = 0.06
+        _NewCloths ("Share Of Cloths Replaced With New Canvas", Range(0, 0.5)) = 0
+        _Patches ("Share Of Sewn-On Patches", Range(0, 0.5)) = 0
+        _SetSeed ("Set Seed (per ship)", Float) = 0
+        _WeatherPatchy ("Weathering In Patches (0 = even, 1 = clean and stained areas)", Range(0, 1)) = 0.8
+        [NoScaleOffset] _WeaveTex ("Sailcloth Weave (linear, 0.5 = no change)", 2D) = "grey" {}
+        _WeaveScale ("Weave Metres Per Tile", Float) = 0.035
+        _WeaveStrength ("Weave Strength", Range(0, 1)) = 0.35
+        _Yarn ("Uneven Hand-Spun Yarn (streaks along the threads)", Range(0, 0.15)) = 0.05
 
         [HideInInspector] _SailState ("State", Vector) = (0, 0.25, 0, 1)  // slack, ripple, seed, fill
         [HideInInspector] _SailFlow ("Flow", Vector) = (1, 0, 0, 0)       // wind direction across the canvas (UV metres)
@@ -64,12 +79,24 @@ Shader "SailingGame/SailCanvas"
             half _ClothSlice;
             float _ClothScale;
             half _ClothStrength;
+            float _WeatherScale;
+            half _WeatherStrength;
+            half _PanelVar;
+            half _NewCloths;
+            half _Patches;
+            float _SetSeed;
+            half _WeatherPatchy;
+            float _WeaveScale;
+            half _WeaveStrength;
+            half _Yarn;
             float4 _SailState;
             float4 _SailFlow;
             float4 _SailSize;
         CBUFFER_END
 
         TEXTURE2D_ARRAY(_ClothArray); SAMPLER(sampler_ClothArray);
+        TEXTURE2D(_WeatherTex); SAMPLER(sampler_WeatherTex);
+        TEXTURE2D(_WeaveTex); SAMPLER(sampler_WeaveTex);
 
         // Per sail (property block), outside the material buffer: shot holes and wear
         float4 _SailHoles[16];   // xy = centre (UV metres), z = radius (m), w = stretch (a long rip: chain shot)
@@ -310,7 +337,31 @@ Shader "SailingGame/SailCanvas"
                 float seam = 1.0 - smoothstep(0.004, 0.018, seamD);
                 float stitch = 1.0 - smoothstep(0.0015, 0.004, abs(seamD - 0.03));
                 float panel = floor(m.x / _PanelWidth + 0.5);
-                float panelTone = 1.0 + (Hash21(float2(panel, 3.1)) - 0.5) * 0.06;
+                float sailSeed = _SailState.z + _SetSeed;
+                float panelTone = 1.0 + (Hash21(float2(panel, 3.1 + _SetSeed)) - 0.5) * _PanelVar * 2.0;
+                // Cloths the sailmaker replaced: newer canvas, lighter and cooler, hardly stained yet
+                float newCloth = step(Hash21(float2(panel * 1.3, sailSeed * 7.7 + 0.5)), _NewCloths);
+                // Sewn-on patches: in cells a cloth wide and ~1.1 m high, a patch of random height, a little
+                // narrower than the cloth (sewn inside its seams), its own canvas tone; double cloth
+                float patch2 = 0.0, patchEdge = 0.0, patchTone = 1.0;
+                if (_Patches > 0.001)
+                {
+                    float cellY = floor(m.y / 1.1);
+                    float2 cell = float2(panel, cellY);
+                    float hp = Hash21(cell + sailSeed * 3.3);
+                    if (hp < _Patches)
+                    {
+                        float h1 = Hash21(cell * 1.7 + 11.0 + sailSeed);
+                        float py0 = cellY * 1.1 + 0.1 + 0.3 * h1, py1 = py0 + 0.35 + 0.55 * Hash21(cell * 2.3 + 5.0);
+                        float px = abs(m.x - panel * _PanelWidth);               // from the cloth's middle
+                        float halfW = _PanelWidth * (0.32 + 0.14 * Hash21(cell * 3.1 + 2.0));
+                        float dx = halfW - px, dy = min(m.y - py0, py1 - m.y);
+                        float inside = min(dx, dy);
+                        patch2 = smoothstep(-0.004, 0.004, inside);
+                        patchEdge = patch2 * (1.0 - smoothstep(0.006, 0.014, abs(inside - 0.012)));   // stitching
+                        patchTone = 1.0 + (Hash21(cell * 4.9 + 1.0) - 0.5) * 0.1;
+                    }
+                }
 
                 // Tabling along the edges, patches at the free corners (double cloth)
                 float2 e01 = min(n01, 1.0 - n01);
@@ -324,7 +375,7 @@ Shader "SailingGame/SailCanvas"
                     float y = m.y;
                     reef = (1.0 - smoothstep(0.05, 0.07, abs(y - size.y * 0.16))) + (1.0 - smoothstep(0.05, 0.07, abs(y - size.y * 0.32)));
                 }
-                float doubled = saturate(seam + tabling + patch * 0.8 + reef);
+                float doubled = saturate(seam + tabling + patch * 0.8 + reef + patch2 * 0.9);
 
                 // Weather: soft stains, rain streaks, more toward the foot; fine weave close up
                 float stains = Noise(m * 0.35 + _SailState.z * 13.0) * 0.6 + Noise(m * 1.3) * 0.4;
@@ -333,6 +384,24 @@ Shader "SailingGame/SailCanvas"
                 float weave = (Hash21(floor(m * 60.0)) - 0.5) * 0.05 * saturate(1.0 - dist / 25.0);
 
                 half3 albedo = _Color.rgb * panelTone * (1.0 - _SeamDarken * seam - 0.4 * _SeamDarken * stitch) * (1.0 + weave);
+                albedo *= lerp(half3(1, 1, 1), half3(1.05, 1.05, 1.065), newCloth);
+                albedo *= lerp(half3(1, 1, 1), patchTone * half3(1.0, 0.98, 0.95), patch2) * (1.0 - 0.18 * patchEdge);
+                // The set's weathering: big stains, mildew, bleaching; each sail sees its own part of the map
+                if (_WeatherStrength > 0.001)
+                {
+                    // Two looks at the map, the second turned 90 degrees at 1.37x the size: no repeat shows on a big sail
+                    float2 wuv = m / max(_WeatherScale, 0.5) + float2(Hash21(float2(sailSeed, 1.7)), Hash21(float2(sailSeed, 8.3))) * 4.0;
+                    float2 wuv2 = float2(-wuv.y, wuv.x) * 0.73 + 0.41;
+                    half3 w = (SAMPLE_TEXTURE2D(_WeatherTex, sampler_WeatherTex, wuv).rgb
+                             + SAMPLE_TEXTURE2D(_WeatherTex, sampler_WeatherTex, wuv2).rgb) * 0.7 - 0.7;
+                    w = max(w, -0.3);   // no stain darker than ~1/3 of the strength: grime, not ink
+                    half k = _WeatherStrength * (1.0 - 0.7 * newCloth) * (1.0 - 0.5 * patch2) * (0.8 + 0.4 * n01.y);   // more toward the foot
+                    // Not everywhere: areas of a few metres are nearly clean, others stained (where water stood, where
+                    // the sail lay furled wet), with a soft edge between
+                    float areas = Fbm(m * 0.13 + float2(sailSeed * 5.1, sailSeed * 2.3), 3);
+                    k *= lerp(1.0, lerp(0.05, 1.7, smoothstep(0.45, 0.62, areas)), _WeatherPatchy);
+                    albedo *= saturate(1.0 + w * k);
+                }
                 // Real cloth: the weave and slubs of a CC0 linen scan, at its real size along the canvas
                 if (_ClothSlice > -0.5)
                 {
@@ -340,17 +409,25 @@ Shader "SailingGame/SailCanvas"
                     half k = _ClothStrength * saturate(1.0 - dist / _DetailFade);
                     albedo *= lerp(1.0, cloth.r * 2.0 * lerp(1.0, cloth.b, 0.5), k);
                 }
+                // Sailcloth: hand-woven flax/hemp, plain weave, ~9 threads per cm (Flux on a drawn weave, Resources/SailSets)
+                if (_WeaveStrength > 0.001)
+                {
+                    half wv = SAMPLE_TEXTURE2D(_WeaveTex, sampler_WeaveTex, m / max(_WeaveScale, 0.005)).r - 0.5;
+                    albedo *= 1.0 + wv * 2.0 * _WeaveStrength * saturate(1.0 - dist / 30.0);
+                }
+                // Hand-spun yarn is uneven: bands of slightly lighter and darker threads run down the cloth (warp) and
+                // across it (weft). Faded out where a band gets smaller than ~2 pixels (no shimmer in the distance)
+                if (_Yarn > 0.001)
+                {
+                    float2 fw = fwidth(m);
+                    float warp = (Hash21(float2(floor(m.x / 0.008), panel + _SetSeed)) - 0.5) * 0.6
+                               + (Hash21(float2(floor(m.x / 0.03), 7.1 + panel)) - 0.5);
+                    float weft = (Hash21(float2(floor(m.y / 0.008), 3.3 + panel)) - 0.5) * 0.6
+                               + (Hash21(float2(floor(m.y / 0.035), 9.2 + panel)) - 0.5);
+                    float yarn = warp * saturate(1.0 - fw.x / 0.012) + weft * saturate(1.0 - fw.y / 0.014);
+                    albedo *= 1.0 + yarn * _Yarn;
+                }
                 albedo *= 1.0 - 0.04 * doubled;
-                albedo *= lerp(half3(1, 1, 1), half3(0.82, 0.76, 0.66), saturate(dirt * 3.0)) * (1.0 - dirt * 0.5);
-                // Torn edges are scorched and frayed; a battered sail is grimy with powder smoke
-                // Some edges scorched black by the hot shot and powder, others just frayed and grubby
-                float scorch = Noise(m * 1.1 + _SailState.z * 4.0);
-                float rim = 1.0 - smoothstep(0.0, 0.05 + 0.2 * scorch, keep);
-                albedo *= lerp(half3(1, 1, 1), lerp(half3(0.55, 0.5, 0.43), half3(0.12, 0.1, 0.08), scorch),
-                               rim * (0.6 + 0.4 * Noise(m * 9.0)));
-                float soot = _SailDamage * (0.5 + 0.5 * Noise(m * 0.4 + _SailState.z * 2.0));
-                albedo *= lerp(half3(1, 1, 1), half3(0.62, 0.58, 0.52), saturate(soot * 0.7));
-
                 // --- Light
                 // Shadow: a few taps across the sheet soften the edge (shadows of sails high up have a wide penumbra),
                 // and never fully black: other sails let light through and the sky fills the rest
