@@ -1,0 +1,133 @@
+{
+  "out_dir": "SailingGame/Assets/_Project/Art/Pennants/Resources/Pennants",
+  "seed": 51807,
+  "prefix": "A flat front-on textile scan of a long narrow horizontal strip of 18th century naval masthead pennant cloth that fills the whole image edge to edge, no background, no pole, no rope, ",
+  "suffix": "sewn from panels of coarse wool bunting with visible weave and stitched seams, slightly faded and weathered by sun and salt, even soft lighting, no shadows, no folds, perfectly flat, seamless, historical sailing ship flag",
+  "designs": {
+    "Spain_1": {
+      "name": "Spanish red and yellow",
+      "prompt": "three long horizontal stripes running the full length: red, yellow, red, the yellow stripe twice as wide",
+      "nation": "Spain",
+      "seed_abs": 51807
+    },
+    "Spain_2": {
+      "name": "Old Spanish navy: white with the red ragged Burgundy cross",
+      "nation": "Spain",
+      "prompt": "the cloth fills the frame completely to all four edges, at the left end a white field bearing a red diagonal X-shaped saltire made of two rough knotted tree branches with cut-off stubs (Spanish Cross of Burgundy, diagonal, not upright), the rest of the strip plain white",
+      "seed": 11
+    },
+    "Spain_3": {
+      "name": "Red and yellow, five stripes",
+      "nation": "Spain",
+      "prompt": "five narrow horizontal stripes of equal width running the full length, from top to bottom: red, yellow, red, yellow, red",
+      "seed": 11
+    },
+    "Spain_4": {
+      "name": "Yellow with a red middle stripe",
+      "nation": "Spain",
+      "prompt": "golden yellow cloth with one broad red horizontal stripe along the middle running the full length"
+    },
+    "England_1": {
+      "name": "British red, St George at the hoist",
+      "prompt": "at the left end a white square with a red St George cross, the rest of the strip plain deep red",
+      "nation": "England",
+      "seed_abs": 51938
+    },
+    "England_2": {
+      "name": "British white, St George at the hoist",
+      "prompt": "the cloth fills the frame completely to all four edges, at the left end a red St George cross on white, the rest of the strip plain white with a red stripe along the middle",
+      "nation": "England",
+      "seed_abs": 52076
+    },
+    "England_3": {
+      "name": "Blue squadron: St George at the hoist",
+      "nation": "England",
+      "prompt": "at the left end a white square with a red St George cross, the rest of the strip plain dark navy blue"
+    },
+    "England_4": {
+      "name": "St George at the hoist, red white blue fly",
+      "nation": "England",
+      "prompt": "at the left end a white square with a red St George cross, the rest of the strip three horizontal stripes red at the top, white in the middle, blue at the bottom"
+    },
+    "France_1": {
+      "name": "White strewn with golden lilies",
+      "nation": "France",
+      "prompt": "ivory white silk cloth powdered all over with many small golden fleurs-de-lis in neat rows"
+    },
+    "France_2": {
+      "name": "Royal blue strewn with golden lilies",
+      "nation": "France",
+      "prompt": "deep royal blue cloth powdered all over with many small golden fleurs-de-lis in neat rows"
+    },
+    "France_3": {
+      "name": "Tricolour at the hoist, white fly",
+      "nation": "France",
+      "prompt": "at the left end three vertical bands blue, white and red, the rest of the strip plain white"
+    },
+    "France_4": {
+      "name": "Blue white red stripes",
+      "nation": "France",
+      "prompt": "three equal horizontal stripes running the full length: blue at the top, white in the middle, red at the bottom"
+    },
+    "Russia_1": {
+      "name": "St Andrew at the hoist, white fly",
+      "nation": "Russia",
+      "prompt": "the cloth fills the frame completely to all four edges with no background visible, at the left end a white square with a large blue diagonal X-shaped St Andrew saltire cross, the rest of the strip plain white",
+      "seed": 11
+    },
+    "Russia_2": {
+      "name": "St Andrew at the hoist, red fly (red squadron of the Imperial navy)",
+      "nation": "Russia",
+      "prompt": "the cloth fills the frame completely to all four edges with no background visible, at the left end a white square with a large blue diagonal X-shaped St Andrew saltire cross, the rest of the strip plain deep red",
+      "seed": 21
+    },
+    "Russia_3": {
+      "name": "St Andrew at the hoist, blue fly (blue squadron of the Imperial navy)",
+      "nation": "Russia",
+      "prompt": "the cloth fills the frame completely to all four edges with no background visible, at the left end a white square with a large blue diagonal X-shaped St Andrew saltire cross, the rest of the strip plain dark blue",
+      "seed": 11
+    },
+    "Russia_4": {
+      "name": "St Andrew at the hoist, white with blue edges",
+      "nation": "Russia",
+      "prompt": "the cloth fills the frame completely to all four edges with no background visible, at the left end a white square with a large blue diagonal X-shaped St Andrew saltire cross, the rest of the strip white with blue edges along the top and the bottom",
+      "seed": 11
+    },
+    "Other_04": {
+      "name": "Blue with a white saltire at the hoist",
+      "prompt": "at the left end a white diagonal saltire cross on dark navy blue, the rest of the strip plain dark navy blue",
+      "nation": "Other",
+      "seed_abs": 52200
+    },
+    "Other_05": {
+      "name": "Dutch red white blue",
+      "prompt": "three equal horizontal stripes running the full length: red at the top, white in the middle, blue at the bottom",
+      "nation": "Other",
+      "seed_abs": 52331
+    },
+    "Other_07": {
+      "name": "Red white red",
+      "prompt": "three horizontal stripes running the full length: red at the top, white in the middle, red at the bottom",
+      "nation": "Other",
+      "seed_abs": 52593
+    },
+    "Other_08": {
+      "name": "Green and white",
+      "prompt": "two long horizontal stripes running the full length: dark green at the top, white at the bottom",
+      "nation": "Other",
+      "seed_abs": 52724
+    },
+    "Other_09": {
+      "name": "Black and gold",
+      "prompt": "three horizontal stripes running the full length: black, golden yellow, black",
+      "nation": "Other",
+      "seed_abs": 52855
+    },
+    "Other_10": {
+      "name": "Blue and white stripes",
+      "prompt": "seven thin horizontal stripes running the full length alternating blue and white",
+      "nation": "Other",
+      "seed_abs": 52986
+    }
+  }
+}

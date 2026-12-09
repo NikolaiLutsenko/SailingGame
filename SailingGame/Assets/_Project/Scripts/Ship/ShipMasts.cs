@@ -98,6 +98,8 @@ namespace SailingGame.Ship
             zones = GetComponent<ShipHitZones>();
             hull = GetComponent<ShipHull>();
             rb = GetComponent<Rigidbody>();
+            // Masthead pennants that show the wind (MECHANICS.md -> M18): every ship with masts gets them
+            if (masts.Length > 0 && GetComponent<ShipPennants>() == null) gameObject.AddComponent<ShipPennants>();
             state = new State[masts.Length];
             for (int i = 0; i < masts.Length; i++)
             {

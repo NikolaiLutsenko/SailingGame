@@ -11,6 +11,9 @@ namespace SailingGame.Ship
         [Tooltip("0 = the player's side")]
         public int team;
 
+        [Tooltip("The country she sails for: her pennants are drawn from its designs (MECHANICS.md -> M18)")]
+        public Nation nation = Nation.None;
+
         public static readonly List<ShipTeam> All = new List<ShipTeam>();
 
         public ShipDamage Damage { get; private set; }

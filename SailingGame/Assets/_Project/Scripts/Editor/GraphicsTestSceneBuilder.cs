@@ -26,6 +26,8 @@ namespace SailingGame.EditorTools
             public string name, modelPath, generatedFolder, materialFolder, texturesModelPath;
             /// <summary>For the ship choice window (Battle scene).</summary>
             public string title, note;
+            /// <summary>The country she sails for (pennants, MECHANICS.md -> M18).</summary>
+            public Nation nation = Nation.None;
             public float draft, freeboardToDeck;
             public float centerOfMassBelowWaterline = 1.8f;
             public bool buoyancyFollowsHeel;
@@ -40,6 +42,7 @@ namespace SailingGame.EditorTools
         {
             name = "AleksandrFrigate",
             title = "Фрегат «Олександр» (1790)",
+            nation = Nation.Russia,
             note = "Гребний фрегат: невеликий і верткий, одна батарея, 250 людей.",
             modelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",
             generatedFolder = "Assets/_Project/Art/Ships/AleksandrFrigate/Generated",
@@ -69,6 +72,7 @@ namespace SailingGame.EditorTools
         {
             name = "HMSVictory",
             title = "HMS Victory (1765)",
+            nation = Nation.England,
             note = "Британський лінійний корабель 1-го рангу: три гарматні палуби.",
             modelPath = VictoryFolder + "/HMSVictory.gltf",
             generatedFolder = VictoryFolder + "/Generated",
@@ -97,6 +101,7 @@ namespace SailingGame.EditorTools
         {
             name = "SantisimaTrinidad",
             title = "Santísima Trinidad (1769)",
+            nation = Nation.Spain,
             note = "Іспанський велетень: чотири гарматні палуби, найбільший корабель свого часу.",
             modelPath = TrinidadFolder + "/SantisimaTrinidad.gltf",
             generatedFolder = TrinidadFolder + "/Generated",
@@ -563,7 +568,9 @@ namespace SailingGame.EditorTools
             sharedMaterialsMade = true;
             splashes.dropletMaterial = dropletMat;
             splashes.mistMaterial = mistMat;
-            ship.AddComponent<ShipTeam>().team = ShipTeam.PlayerTeam;
+            var shipTeam = ship.AddComponent<ShipTeam>();
+            shipTeam.team = ShipTeam.PlayerTeam;
+            shipTeam.nation = Profile.nation;
             return ship;
         }
 
