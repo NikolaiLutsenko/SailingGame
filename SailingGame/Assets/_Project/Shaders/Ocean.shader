@@ -141,7 +141,10 @@ Shader "SailingGame/Ocean"
                 Light mainLight = GetMainLight(TransformWorldToShadowCoord(posWS));
                 float3 L = mainLight.direction;
                 half cloudShade = CloudShadow(posWS);
-                half shadow = mainLight.shadowAttenuation * cloudShade;
+                // The ships' shadows on the sea 20% darker (2026-12-09, the user; the clouds' are darker by their own
+                // strength, WeatherClouds.shadowStrength)
+                half castShade = saturate(1.0h - (1.0h - mainLight.shadowAttenuation) * 1.2h);
+                half shadow = castShade * cloudShade;
                 half3 lightColor = mainLight.color;
 
                 float NdotV = max(dot(N, V), 1e-4);

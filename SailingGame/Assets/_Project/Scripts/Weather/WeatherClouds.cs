@@ -101,7 +101,7 @@ namespace SailingGame.Weather
         [Tooltip("Half the side of the shadow map round the camera, m")]
         public float shadowRange = 20000f;
         [Tooltip("× the clouds' optical depth: thinner shadows, the sky's light still gets through")]
-        public float shadowStrength = 0.168f;   // 0.12 × 1.4 (2026-12-09, the user)
+        public float shadowStrength = 0.2016f;   // 0.12 × 1.4 × 1.2 (2026-12-09, the user, twice)
 
         const int DetailSize = 64, MapSize = 512, ShadowSize = 256;
 
