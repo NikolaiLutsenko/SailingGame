@@ -1150,7 +1150,11 @@ for yobj, L, mname in YARDS:
             pxr = M["Mizzen"]["x_px"] + 150
             tgt = Vector((s * (hull_hb(pxr, top_z(pxr) - 0.2) - 0.1), yb(pxr), zb(top_z(pxr) + 0.1)))
         elif mname == "Main":
-            tgt = mast_point("Mizzen", max(arm.z - 2.5, masts["Mizzen"][3].z + 2.5), s)
+            # never above the mizzen topgallant masthead (the shorter mizzen: the royal and topgallant braces
+            # ran on past her top into thin air, user's screenshot 2026-12-09)
+            mzm = masts["Mizzen"]
+            mz_top = mzm[3].z + (mzm[5] - mzm[6] + mzm[7] - mzm[8] + 0.85 * mzm[9]) * math.cos(mzm[4][0])
+            tgt = mast_point("Mizzen", min(max(arm.z - 2.5, mzm[3].z + 2.5), mz_top), s)
         else:
             tgt = mast_point("Main", arm.z - 1.5, s)
         mast_b = "Main" if mname in ("Fore", "Mizzen") else ("Mizzen" if "Course" not in yobj.name else None)
