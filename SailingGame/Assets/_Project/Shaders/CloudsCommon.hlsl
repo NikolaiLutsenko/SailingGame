@@ -15,6 +15,11 @@
 // the base, m (the layer's thickness, or a rain cell's: E2R step 3); a — how much of it is a rain cell (0..1)
 Texture2D<float4> _CloudMap;
 Texture2D<float4> _CloudMapFar;   // the same, coarser, to the far clouds near the horizon
+// The anvils of the cumulonimbus (E2R, 2026-12-09): r — how much anvil (0..1), g — its top, b — its bottom, m above
+// the sea
+Texture2D<float4> _CloudAnvil;
+Texture2D<float4> _CloudAnvilFar;
+float4 _CloudAnvilInfo;     // x: 1 when any cell has an anvil; y: the height the anvils' middles stand at, m
 Texture3D<float> _CloudDetail;    // tiling Worley noise: 0 at the balls' centres, high between them
 Texture3D<float2> _CloudErosion;  // fine tiling noise for the edges: r — wisps (Perlin fBm), g — billows (Worley, 1 at centres)
 SamplerState cloud_linear_clamp_sampler;
@@ -63,6 +68,56 @@ float4 CloudMapAtDistance(float2 xz, float t)
     return lerp(CloudMapAt(xz), far, (t - _CloudFar.x) / (_CloudFar.y - _CloudFar.x));
 }
 
+// The anvil at a point of the sea (the same squares as the cloud maps)
+float4 CloudAnvilAtDistance(float2 xz, float t)
+{
+    float2 uv = (xz - _CloudMapRect.xy) * _CloudMapRect.z;
+    float4 nearA = (any(uv < 0.0) || any(uv > 1.0)) ? 0.0 : _CloudAnvil.SampleLevel(cloud_linear_clamp_sampler, uv, 0);
+    if (t <= _CloudFar.x) return nearA;
+    float2 fuv = (xz - _CloudMapFarRect.xy) * _CloudMapFarRect.z;
+    float4 farA = (any(fuv < 0.0) || any(fuv > 1.0)) ? 0.0 : _CloudAnvilFar.SampleLevel(cloud_linear_clamp_sampler, fuv, 0);
+    if (t >= _CloudFar.y) return farA;
+    return lerp(nearA, farA, (t - _CloudFar.x) / (_CloudFar.y - _CloudFar.x));
+}
+
+// Could an anvil be here (the cheap test before the full density)?
+float CloudAnvilShape(float4 a, float h)
+{
+    if (a.x <= 0.001) return 0.0;
+    return (h > a.z - 1500.0 && h < a.y + 150.0) ? 1.0 : 0.0;   // (the lobes reach this far)
+}
+
+// The anvil's slab, soft, without its noise (density 0..1)
+float CloudAnvilSoft(float4 a, float h)
+{
+    return saturate(a.x * 3.0) * saturate((h - a.z) / 300.0) * saturate((a.y - h) / 150.0) * 0.7;
+}
+
+// How much anvil stands between a point and the sun (density × m):
+//   - through the anvil itself along the ray, three steps to 4 km (a low sun crosses it sideways: read only straight
+//     up, a back-lit anvil glowed over its dark tower, 2026-12-09);
+//   - where the ray crosses the anvils' middle: an anvil shades the tower and the clouds under it
+float CloudAnvilSunDepth(float3 p, float h, float3 L, float distance)
+{
+    if (_CloudAnvilInfo.x <= 0.0) return 0.0;
+    float ly = max(L.y, 0.05);
+    float od = 0.0;
+    [branch] if (h > _CloudAnvilInfo.y - 3000.0)
+    {
+        const float ks[3] = { 400.0, 1500.0, 4000.0 };
+        const float ws[3] = { 600.0, 1500.0, 3000.0 };
+        [unroll] for (int i = 0; i < 3; i++)
+            od += CloudAnvilSoft(CloudAnvilAtDistance(p.xz + L.xz * ks[i], distance), h + L.y * ks[i]) * ws[i];
+    }
+    float k = max(_CloudAnvilInfo.y - h, 0.0) / ly;
+    [branch] if (k > 4000.0)
+    {
+        float4 a = CloudAnvilAtDistance(p.xz + L.xz * min(k, 30000.0), distance);
+        od += saturate(a.x * 3.0) * max(a.y - a.z, 0.0) * 0.7 / ly;
+    }
+    return od;
+}
+
 // The coverage a point at this share of the layer's height needs to be inside a cloud: a round dome, and near the base
 // a little more (the base's edge rounds off instead of ending in a sharp rim)
 float CloudThreshold(float hf)
@@ -91,7 +146,9 @@ float CloudBaseVary(float2 xz)   // 0..1, the same tiling noise read flat at a b
 
 // Wind shear leans the clouds: higher up they stand further downwind, so a tall one overhangs its base on that side
 // (E2R, 2026-12-09, the user: no overhangs). The map is read this far back at height h
-float2 CloudLeanAt(float h) { return _CloudLean.xy * max(h - _CloudLayer.x, 0.0); }
+// Only over the first 3 km: a tall cell's top went on leaning (1.8 km at 9 km) and its upper part stood off its body,
+// cut off (2026-12-09, the user)
+float2 CloudLeanAt(float h) { return _CloudLean.xy * clamp(h - _CloudLayer.x, 0.0, 3000.0); }
 
 // Each level reads the same tiling noise turned another way (2026-12-09: only scaled, the levels lined up on one
 // grid and the noise looked the same everywhere). Rotations about tilted axes, not about one of x/y/z
@@ -113,7 +170,7 @@ float2 CloudCellWarp(float3 p)
     float3 q = (p + _CloudNoiseOffset.xyz) / 1800.0;
     float a = _CloudDetail.SampleLevel(cloud_linear_repeat_sampler, q, 0);
     float b = _CloudDetail.SampleLevel(cloud_linear_repeat_sampler, mul(CloudRot3, q) + 0.37, 0);
-    return (float2(a, b) - 0.45) * 900.0;
+    return (float2(a, b) - 0.45) * 600.0;   // ±300 m (±450 set a narrow top off its tower)
 }
 
 // The map at a point of a cloud: leaned with the wind, and on a rain cell bent aside by height
@@ -248,6 +305,27 @@ float CloudDensity(float3 p, float h, float4 m, float distance, out float crevic
         d = max(d, wisp);
     }
     return d * CloudBottom(above) * (1.0 - 0.5 * dissolve);
+}
+
+// An anvil's density: a slab under its top — the top flat and smooth, the bottom lumpy and ragged, thinning and
+// fraying toward the edges (E2R, 2026-12-09)
+float CloudAnvilDensity(float3 p, float h, float4 a, float distance)
+{
+    if (a.x <= 0.001) return 0.0;
+    float top = a.y, bottom = a.z, thick = max(top - bottom, 1.0);
+    if (h > top + 150.0 || h < bottom - 1500.0) return 0.0;
+    // Big, soft features only (2026-12-09, the user: on a 30 km anvil the ~350 m lumps, then ~600 m ones, read as
+    // plain noise): ~3 km lobes (12 km tile) swell the slab and the underside (±700 m) and bite its edges; ~1.2 km
+    // swells (5 km tile) faintly (±200 m). The top flat, a gentle swell only; the surfaces soft (300 / 200 m)
+    float3 q = p + _CloudNoiseOffset.xyz * 0.5;
+    float big = CloudBall(mul(CloudRotE, q), 1.0 / 12000.0, float3(0.37, 0.71, 0.19));
+    float mid = CloudBall(q, 1.0 / 5000.0, float3(0.21, 0.63, 0.14));
+    thick *= lerp(0.65, 1.25, big);
+    float b = top - thick - (big - 0.5) * 1400.0 - (mid - 0.5) * 400.0;
+    float t = top + (big - 0.5) * 300.0;
+    float d = saturate((h - b) / 300.0) * saturate((t - h) / 200.0);
+    d *= saturate(a.x * 3.0 + (big - 0.5) * 1.4 + (mid - 0.5) * 0.25 - 0.1);
+    return d * 0.7;
 }
 
 // The sea's mirror of the clouds (2026-12-09, the user: the water mirrored the clear sky above the clouds): where the

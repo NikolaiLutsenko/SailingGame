@@ -113,7 +113,7 @@ namespace SailingGame.Weather
 
         ComputeShader cs;
         Material material;
-        RenderTexture detail, erosionTex, map, farMap, shadow;
+        RenderTexture detail, erosionTex, map, farMap, shadow, anvil, farAnvil;
         CloudsRenderPass pass;
         static readonly Vector3[] Up = { Vector3.up };
         readonly Color[] probe = new Color[1];
@@ -131,6 +131,8 @@ namespace SailingGame.Weather
             RayId = Shader.PropertyToID("_CloudRay"), LodId = Shader.PropertyToID("_CloudLod"),
             LightEveryId = Shader.PropertyToID("_CloudLightEvery"),
             LeanId = Shader.PropertyToID("_CloudLean"),
+            AnvilId = Shader.PropertyToID("_CloudAnvil"), FarAnvilId = Shader.PropertyToID("_CloudAnvilFar"),
+            AnvilOutId = Shader.PropertyToID("_AnvilOut"), AnvilInfoId = Shader.PropertyToID("_CloudAnvilInfo"),
             RainAId = Shader.PropertyToID("_RainCellsA"), RainBId = Shader.PropertyToID("_RainCellsB"), RainCountId = Shader.PropertyToID("_RainCellCount"), BaseId = Shader.PropertyToID("_CloudBase"),
             ReflectId = Shader.PropertyToID("_CloudReflect"), SkyLookId = Shader.PropertyToID("_WeatherSkyLook"),
             ErosionId = Shader.PropertyToID("_CloudErosion"), ErodeId = Shader.PropertyToID("_CloudErode"), WispId = Shader.PropertyToID("_CloudWisp"),
@@ -186,6 +188,9 @@ namespace SailingGame.Weather
             map = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Map");
             farMap = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Map Far");
             shadow = Map2D(ShadowSize, RenderTextureFormat.RHalf, TextureWrapMode.Clamp, "Cloud Shadow");
+            // The anvils (E2R): how much, top
+            anvil = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Anvil");
+            farAnvil = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Anvil Far");
 
             cs.SetInt("_DetailSize", DetailSize);
             cs.SetTexture(kDetail, DetailOutId, detail);
@@ -234,7 +239,7 @@ namespace SailingGame.Weather
             Shader.SetGlobalVector(ReflectId, Vector4.zero);
             RainCells.Clear();
             void Kill(Object o) { if (o != null) Destroy(o); }
-            Kill(material); Kill(detail); Kill(erosionTex); Kill(map); Kill(farMap); Kill(shadow);
+            Kill(material); Kill(detail); Kill(erosionTex); Kill(map); Kill(farMap); Kill(shadow); Kill(anvil); Kill(farAnvil);
         }
 
         void OnScene(Scene s, LoadSceneMode m) { skyChecked = false; blend = 1f; }
@@ -354,6 +359,20 @@ namespace SailingGame.Weather
             if (wind != null) { Vector3 wd = WindSystem.DirToVector(wind.MeanDirection); leanV = new Vector2(wd.x, wd.z) * lean; }
             cs.SetVector(LeanId, leanV);
             Shader.SetGlobalVector(LeanId, leanV);
+            // The anvils: any, and where their middles stand (the light and the shadow read them there)
+            float anvilMid = 0f;
+            bool anyAnvil = false;
+            for (int i = 0; i < cells.Count; i++)
+                if (cells.ShapeOf(i).w > 0f)
+                {
+                    anyAnvil = true;   // its top at 90% of the cell's height (the compute's Map), the middle ~1 km under
+                    float h = Mathf.Max(cells.PlaceOf(i).w - look.baseHeight, layer.y);
+                    anvilMid = Mathf.Max(anvilMid, look.baseHeight + h * 0.9f - 1000f);
+                }
+            var anvilInfo = new Vector4(anyAnvil ? 1f : 0f, anvilMid, 0f, 0f);
+            cs.SetVector(AnvilInfoId, anvilInfo);
+            Shader.SetGlobalVector(AnvilInfoId, anvilInfo);
+            cs.SetTexture(kMap, AnvilOutId, anvil);
             cs.SetTexture(kMap, MapOutId, map);
             int gm = MapSize / 8;
             cs.Dispatch(kMap, gm, gm, 1);
@@ -362,6 +381,8 @@ namespace SailingGame.Weather
             cs.SetVector(SunDirId, toSun);
             cs.SetTexture(kShadow, MapId, map);
             cs.SetTexture(kShadow, ShadowOutId, shadow);
+            cs.SetTexture(kShadow, AnvilId, anvil);
+            cs.SetTexture(kShadow, FarAnvilId, farAnvil);
             int gs = ShadowSize / 8;
             cs.Dispatch(kShadow, gs, gs, 1);
 
@@ -371,10 +392,13 @@ namespace SailingGame.Weather
             var farRect = new Vector4(Mathf.Floor(c.x / fTexel) * fTexel - fRange, Mathf.Floor(c.z / fTexel) * fTexel - fRange, 1f / (2f * fRange), 0f);
             cs.SetVector(MapRectId, farRect);
             cs.SetTexture(kMap, MapOutId, farMap);
+            cs.SetTexture(kMap, AnvilOutId, farAnvil);
             cs.Dispatch(kMap, gm, gm, 1);
 
             Shader.SetGlobalTexture(MapId, map);
             Shader.SetGlobalTexture(FarMapId, farMap);
+            Shader.SetGlobalTexture(AnvilId, anvil);
+            Shader.SetGlobalTexture(FarAnvilId, farAnvil);
             Shader.SetGlobalVector(FarRectId, farRect);
             Shader.SetGlobalVector(FarId, far);
             Shader.SetGlobalTexture(DetailId, detail);

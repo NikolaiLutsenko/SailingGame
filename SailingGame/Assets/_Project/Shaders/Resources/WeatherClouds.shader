@@ -173,7 +173,7 @@ Shader "Hidden/SailingGame/Clouds"
                 }
                 [branch] if (wFar > 0.0)
                     od += (1.0 - wNear) * wFar * (SunMap(p, h, L, 40.0, d) * 80.0 + SunMap(p, h, L, 160.0, d) * 160.0);
-                return (od + tail) * _CloudLayer.z;
+                return (od + tail + CloudAnvilSunDepth(p, h, L, d)) * _CloudLayer.z;
             }
 
             float4 Frag(Varyings i) : SV_Target
@@ -233,9 +233,10 @@ Shader "Hidden/SailingGame/Clouds"
                     float3 p = cam + V * t;
                     float h = hc + V.y * t + t * t / (2.0 * EarthR);
                     float4 m = CloudMapAtPoint(p, h, t);
+                    float4 an = _CloudAnvilInfo.x > 0.0 ? CloudAnvilAtDistance(p.xz, t) : 0.0;
                     // cheap: could the 3D levels (and a base hanging lower than the average) reach here?
                     float shape = CloudShape(float4(m.x + reach * (1.0 + 0.6 * m.w) + 0.2 * m.w, m.yzw), h + _CloudBase.y * 0.5);
-                    if (shape <= 0.0)
+                    if (shape <= 0.0 && CloudAnvilShape(an, h) <= 0.0)
                     {
                         lightAge = 0; lightFresh = true;
                         t += fine > 0 ? small : big;
@@ -252,6 +253,7 @@ Shader "Hidden/SailingGame/Clouds"
                     fine = 8;
                     float crevice;
                     float dens = CloudDensity(p, h, m, t, crevice);
+                    [branch] if (an.x > 0.001) dens = max(dens, CloudAnvilDensity(p, h, an, t));
                     if (dens > 0.001)
                     {
                         if (tFirst < 0.0) tFirst = t;

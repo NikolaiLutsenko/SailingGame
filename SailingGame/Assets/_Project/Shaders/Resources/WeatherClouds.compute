@@ -10,6 +10,7 @@
 RWTexture3D<float> _DetailOut;
 RWTexture3D<float2> _ErosionOut;
 RWTexture2D<float4> _MapOut;
+RWTexture2D<float4> _AnvilOut;   // the anvils: how much, top, bottom (m)
 RWTexture2D<float> _ShadowOut;
 
 uint _DetailSize, _MapSize, _ShadowSize, _ErosionSize;
@@ -169,6 +170,16 @@ float2 Cells(float2 q, float size, float clock, float life, float coverage, floa
     return float2(best, bestAge);
 }
 
+// A rain cell's outline frame: drawn out ×1–2.5 along a random axis (the same numbers the cell's shape uses)
+void CellFrame(float seed, out float2 axis, out float stretch)
+{
+    sincos(seed * 2.399, axis.y, axis.x);
+    stretch = 1.0 + 1.5 * frac(seed * 0.618);
+}
+
+// Where a cell's main tower stands in that frame (radii, off the centre up to 0.4)
+float2 CellMainAt(float seed) { return (float2(frac(seed * 0.531), frac(seed * 0.297)) - 0.5) * 0.8; }
+
 [numthreads(8, 8, 1)]
 void Map(uint3 id : SV_DispatchThreadID)
 {
@@ -208,8 +219,8 @@ void Map(uint3 id : SV_DispatchThreadID)
         if (dot(d, d) > A.z * A.z * 5.0) continue;   // stretched and lobed it reaches ~2.2 radii
         float2 rel = (q - (A.xy - _MapDrift.xy)) / A.z;   // in radii, in the bent air (it drifts with the cell)
         // Each cell its own outline (2026-12-09, the user: three alike pancakes): drawn out ×1–2.5, lobes 0.35–0.85
-        float2 axis; sincos(B.z * 2.399, axis.y, axis.x);
-        float stretch = 1.0 + 1.5 * frac(B.z * 0.618);
+        float2 axis; float stretch;
+        CellFrame(B.z, axis, stretch);
         float lobes = lerp(0.35, 0.85, frac(B.z * 0.377));
         rel = float2(dot(rel, axis) / stretch, (rel.x * axis.y - rel.y * axis.x) * sqrt(stretch));
         float r = length(rel);
@@ -229,7 +240,7 @@ void Map(uint3 id : SV_DispatchThreadID)
         float heads = lerp(0.25, 0.95, smoothstep(0.25, 0.85, hn));
         // ... with one main tower always: where the noise ran low over a whole cell it stood flat (2026-12-09, the
         // user). Off the centre (up to 0.4 radii), ~0.5 radii wide
-        float2 mainAt = (float2(frac(B.z * 0.531), frac(B.z * 0.297)) - 0.5) * 0.8;
+        float2 mainAt = CellMainAt(B.z);
         float2 dm = rel - mainAt;
         heads = max(heads, 0.95 * exp(-dot(dm, dm) / 0.22));
         float cellCov = cellBody * heads;
@@ -240,6 +251,41 @@ void Map(uint3 id : SV_DispatchThreadID)
 
     // (Pieces breaking off the cells, 2026-12-09: popped and glitched at the map's scale — taken out, the user)
     _MapOut[id.xy] = o;
+
+    // Anvils (E2R, 2026-12-09): a grown cumulonimbus spreads its top downwind — a slab drawn out 2.8 radii downwind
+    // and 1.7 across, rounded off upwind over the main tower's top (where the tower stands, leaned with the wind:
+    // set off the cell's centre, a far anvil left a gap with its head), its outline ragged; its top at the tower's
+    float4 an = 0.0;
+    float2 wd = _CloudLean.xy;
+    float wl = length(wd);
+    wd = wl > 1e-6 ? wd / wl : float2(1.0, 0.0);
+    for (int k = 0; k < _RainCellCount; k++)
+    {
+        float4 A = _RainCellsA[k], B = _RainCellsB[k];
+        if (B.w <= 0.0) continue;
+        float R = A.z;
+        float2 axis; float stretch;
+        CellFrame(B.z, axis, stretch);
+        float2 ms = CellMainAt(B.z);
+        float2 mainRel = (ms.x * stretch) * axis + (ms.y / sqrt(stretch)) * float2(axis.y, -axis.x);
+        float2 towerTop = A.xy + mainRel * R + CloudLeanAt(A.w);
+        float2 centre = towerTop + wd * R * 0.9;
+        float2 dd = p - centre;
+        if (dot(dd, dd) > R * R * 16.0) continue;
+        float2 rel = (q - (centre - _MapDrift.xy)) / R;
+        float along = dot(rel, wd), across = rel.x * wd.y - rel.y * wd.x;
+        float2 e = float2(along / (along > 0.0 ? 2.8 : 1.3), across / 1.7);
+        float r = length(e) * (1.0 + 0.5 * (Fbm(rel * 0.9 + B.z * 2.3) - 0.5) + 0.25 * (Fbm(rel * 2.4 + B.z) - 0.5));
+        float c = saturate(1.0 - r * r) * B.w;
+        if (c <= an.x) continue;
+        // Its top a little under the cell's (where the main tower's top stands), and over the tower it reaches deep
+        // down into it: a root, so the head is not cut off from the anvil (2026-12-09, the user)
+        float height = max(A.w - _CloudLayer.x, _CloudLayer.y);
+        float top = _CloudLayer.x + height * 0.9;
+        float root = (1.0 - smoothstep(0.2, 0.9, length(p - towerTop) / R)) * height * 0.4;
+        an = float4(c, top, top - (300.0 + 1700.0 * c) - root, 0.0);
+    }
+    _AnvilOut[id.xy] = an;
 }
 
 // ------------------------------------------------------------------ the shadow on the sea
@@ -271,5 +317,7 @@ void Shadow(uint3 id : SV_DispatchThreadID)
         }
         depth += up * (over / 4.0) / ly * _CloudLayer.z;
     }
+    // ... and the anvils over it
+    depth += CloudAnvilSunDepth(float3(g.x, 0.0, g.y), 0.0, normalize(_SunDir.xyz), 0.0) * _CloudLayer.z;
     _ShadowOut[id.xy] = exp(-depth * _ShadowRect.w);
 }

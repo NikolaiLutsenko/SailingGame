@@ -86,7 +86,8 @@ namespace SailingGame.Weather
                 // one was a block with vertical walls (2026-12-09, the user's screenshot: small cells 4 km tall)
                 top = Mathf.Min(top, layerBase + radius * 1.2f);
                 gpuA[i] = new Vector4(cam.x + d.x, cam.z + d.y, radius, top);
-                gpuB[i] = new Vector4(g, Mathf.Clamp01(want - i), c.seed, 0f);
+                // The anvil spreads once the tower is (nearly) grown
+                gpuB[i] = new Vector4(g, Mathf.Clamp01(want - i), c.seed, look.anvil * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.7f, 1f, g)));
             }
             Shader.SetGlobalVectorArray(CellsAId, gpuA);
             Shader.SetGlobalVectorArray(CellsBId, gpuB);
