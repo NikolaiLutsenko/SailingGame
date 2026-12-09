@@ -13,8 +13,8 @@ MonoBehaviour:
   m_Name: Fresh
   m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Weather.WeatherState
   displayName: Fresh
-  beaufort: 5
-  windSpeed: {x: 6.5, y: 12}
+  beaufort: 4
+  windSpeed: {x: 5.5, y: 8}
   directionDrift: 8
   driftPeriod: 240
   gustStrength: 0.2

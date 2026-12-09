@@ -13,8 +13,8 @@ MonoBehaviour:
   m_Name: Hurricane
   m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Weather.WeatherState
   displayName: Hurricane
-  beaufort: 11
-  windSpeed: {x: 26, y: 33}
+  beaufort: 7
+  windSpeed: {x: 14, y: 17}
   directionDrift: 8
   driftPeriod: 240
   gustStrength: 0.2

@@ -13,8 +13,8 @@ MonoBehaviour:
   m_Name: Storm
   m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Weather.WeatherState
   displayName: Storm
-  beaufort: 9
-  windSpeed: {x: 19, y: 26}
+  beaufort: 6
+  windSpeed: {x: 11, y: 14}
   directionDrift: 8
   driftPeriod: 240
   gustStrength: 0.2

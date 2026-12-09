@@ -40,4 +40,4 @@ MonoBehaviour:
   - {fileID: 11400000, guid: bb5d4c49c28717e4e9e742946caef84a, type: 2}
   - {fileID: 11400000, guid: 98f9a7ef00417d94ca97b08fc23a0d3f, type: 2}
   battleBiome: {fileID: 11400000, guid: 4559929a6748c0f4dac4b683ac6be1ce, type: 2}
-  battleWindLimit: {x: 4, y: 11}
+  battleWindLimit: {x: 0, y: 100}
