@@ -210,6 +210,11 @@ Shader "Hidden/SailingGame/Clouds"
 
                 float T = 1.0, tFirst = -1.0;
                 float3 col = 0.0;
+                // The sky behind, for the haze: each step sinks into it by its own distance (2026-12-09, the user: by the
+                // first hit's alone, a far anvil seen through a near cloud's thin edge kept its own darker colour — a
+                // dark rim round near clouds wherever an anvil stood behind them)
+                float3 sky = SAMPLE_TEXTURECUBE_LOD(_WeatherSkyCube, sampler_WeatherSkyCube, V, 2).rgb;
+                float skyScale = 1.0 / max(_WeatherSkyLook * _CloudRay.z, 1e-6);   // col is scaled by this at the end
                 // Steps grow with the distance (a far pixel covers more): fine near, coarse at the horizon
                 // Inside a cloud the step follows the distance too, finer than before near (12 m at 2 km, was 20):
                 // the billows of the near clouds show
@@ -314,7 +319,8 @@ Shader "Hidden/SailingGame/Clouds"
                         amb *= 1.0 - _CloudLod.w * crevice;   // the sky reaches into crevices less
                         float3 S = (sunCol * lit + amb) * sigma;
                         float Ts = exp(-sigma * (shape <= 0.0 ? stepIn : small));
-                        col += T * (S - S * Ts) / max(sigma, 1e-6);
+                        float haze = exp(-t / _CloudRay.y);
+                        col += T * lerp(sky * skyScale * (1.0 - Ts), (S - S * Ts) / max(sigma, 1e-6), haze);
                         T *= Ts;
                     }
                     else { lightAge = 0; lightFresh = true; }
@@ -326,11 +332,8 @@ Shader "Hidden/SailingGame/Clouds"
                 if (tFirst < 0.0) return 0.0;
 
                 col *= _WeatherSkyLook * _CloudRay.z;
-                // Far clouds sink into the sky behind them, and fade out before the end of the march
-                float3 sky = SAMPLE_TEXTURECUBE_LOD(_WeatherSkyCube, sampler_WeatherSkyCube, V, 2).rgb;
-                float haze = exp(-tFirst / _CloudRay.y);
+                // Far clouds sink into the sky behind them (step by step, above), and fade out before the end of the march
                 float alpha = 1.0 - T;
-                col = lerp(sky * alpha, col, haze);
                 float edge = saturate((tMax - tFirst) / (0.25 * tMax));
                 depth = tFirst * 0.001;
                 return float4(col * edge, alpha * edge);   // premultiplied
