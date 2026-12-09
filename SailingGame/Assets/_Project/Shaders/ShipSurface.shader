@@ -143,7 +143,9 @@ Shader "SailingGame/ShipSurface"
                 AmbientOcclusionFactor aoFactor = CreateAmbientOcclusionFactor(d, s);
                 uint meshRenderingLayers = GetMeshRenderingLayer();
                 Light mainLight = GetMainLight(d, shadowMask, aoFactor);
-                mainLight.shadowAttenuation *= CloudShadow(d.positionWS);
+                // The ship's own shadows and the cloud's shut out the same sun: the darker wins (multiplied, a ship
+                // in a cloud's full shadow showed its own shadows twice dark; 2026-12-09, the user)
+                mainLight.shadowAttenuation = min(mainLight.shadowAttenuation, CloudShadow(d.positionWS));
                 MixRealtimeAndBakedGI(mainLight, d.normalWS, d.bakedGI);
                 LightingData ld = CreateLightingData(d, s);
 
