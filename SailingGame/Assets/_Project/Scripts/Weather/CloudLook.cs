@@ -27,7 +27,7 @@ namespace SailingGame.Weather
         /// <summary>Growing fair-weather cumulus: the look before E2.</summary>
         public static CloudLook Default => new CloudLook
         {
-            coverage = 0.4f, baseHeight = 1000f, thickness = 700f, cellSize = 2200f,
+            coverage = 0.4f, baseHeight = 1750f, thickness = 700f, cellSize = 2200f,
             towers = 0.3f, smallTowers = 0.22f, billows = 0.16f, extinction = 0.02f, hazeDistance = 50000f,
         };
 

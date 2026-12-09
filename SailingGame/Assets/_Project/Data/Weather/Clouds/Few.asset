@@ -16,7 +16,7 @@ MonoBehaviour:
   level: 1
   clouds:
     coverage: 0.25
-    baseHeight: 1100
+    baseHeight: 1850
     thickness: 450
     cellSize: 1800
     towers: 0.22
