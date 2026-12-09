@@ -31,18 +31,15 @@ namespace SailingGame.Weather
         public Vector2 radius;
         [Tooltip("How high a grown cell's top stands, m above the sea")]
         [Min(0f)] public float top;
-        [Tooltip("A grown cell spreads an anvil at its top, downwind (cumulonimbus): 0 none … 1 full")]
-        [Range(0f, 1f)] public float anvil;
 
         public static RainLook Lerp(in RainLook a, in RainLook b, float t) => new RainLook
         {
             count = Mathf.Lerp(a.count, b.count, t),
             radius = Vector2.Lerp(a.radius, b.radius, t),
             top = Mathf.Lerp(a.top, b.top, t),
-            anvil = Mathf.Lerp(a.anvil, b.anvil, t),
         };
 
         public override string ToString() => count <= 0f ? "none"
-            : System.FormattableString.Invariant($"{count:0.#} cells, r {radius.x:F0}–{radius.y:F0} m, top {top:F0} m{(anvil > 0f ? $", anvil {anvil:0.##}" : "")}");
+            : System.FormattableString.Invariant($"{count:0.#} cells, r {radius.x:F0}–{radius.y:F0} m, top {top:F0} m");
     }
 }

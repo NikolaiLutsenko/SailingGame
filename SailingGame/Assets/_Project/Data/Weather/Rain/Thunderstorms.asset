@@ -16,7 +16,6 @@ MonoBehaviour:
   level: 2
   battleWeight: 10
   cells:
-    count: 1.2
-    radius: {x: 8000, y: 12000}
-    top: 10000
-    anvil: 1
+    count: 5
+    radius: {x: 1500, y: 7000}
+    top: 5500

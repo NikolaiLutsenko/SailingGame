@@ -28,13 +28,13 @@ namespace SailingGame.EditorTools
         };
         static readonly (string id, string name)[] Clouds =
             { ("Clear", "Clear"), ("Few", "Light clouds"), ("Broken", "Heavy clouds"), ("Overcast", "Overcast") };
-        // Rain clouds (task E2R, 2026-12-09): a layer of its own; a random battle's weights 60 / 30 / 10. Thunderstorms:
-        // fewer, bigger, taller cells with anvils (cumulonimbus)
+        // Rain clouds (task E2R, 2026-12-09): a layer of its own; a random battle's weights 60 / 30 / 10. Thunderstorms
+        // draw as showers until the cumulonimbus come
         static readonly (string id, string name, float weight, RainLook cells)[] Rains =
         {
             ("None",          "No rain",       60f, default),
             ("Showers",       "Showers",       30f, new RainLook { count = 6f, radius = new Vector2(1200f, 6500f), top = 5000f }),
-            ("Thunderstorms", "Thunderstorms", 10f, new RainLook { count = 1.2f, radius = new Vector2(8000f, 12000f), top = 10000f, anvil = 1f }),
+            ("Thunderstorms", "Thunderstorms", 10f, new RainLook { count = 5f, radius = new Vector2(1500f, 7000f), top = 5500f }),
         };
         // The sun: dawn and sunset at a fixed low elevation; morning and evening at 40% of the noon one (the same moment of
         // the day at every latitude); morning air clearer, evening a little hazier (task C, 2026-12-08; more haze made
