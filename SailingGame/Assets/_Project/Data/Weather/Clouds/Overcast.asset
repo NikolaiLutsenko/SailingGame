@@ -14,6 +14,16 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Weather.Cloudiness
   displayName: Overcast
   level: 3
+  clouds:
+    coverage: 0.88
+    baseHeight: 800
+    thickness: 600
+    cellSize: 3000
+    towers: 0.12
+    smallTowers: 0.12
+    billows: 0.12
+    extinction: 0.03
+    hazeDistance: 35000
   post:
     temperature: 0
     tint: 0

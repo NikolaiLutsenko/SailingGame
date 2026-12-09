@@ -22,32 +22,31 @@ namespace SailingGame.Weather
         [Tooltip("March one pixel of each 2×2 a frame, the rest from the past frames (×4 cheaper; a little blur on a quick turn)")]
         public bool checkerboard = true;
 
+        [Header("Weather")]
+        [Tooltip("The clouds drawn now: from the weather (its cloudiness level, Data/Weather/Clouds), blended over the " +
+                 "transition when it changes. The overlay's Cover slider changes it until the next weather")]
+        public CloudLook look = CloudLook.Default;
+        [Tooltip("A change of weather (F11 Apply) blends the clouds over this, s; a battle's weather comes at once")]
+        public float transition = 20f;
+
         [Header("Layer")]
-        [Tooltip("Cloud base above the sea, m (fair-weather cumulus: ~1 km)")]
-        public float baseHeight = 1000f;
-        [Tooltip("The tallest tops above the base, m (fair-weather cumulus: wider than tall, 300–800 m; towering ones come with task E2)")]
-        public float thickness = 900f;
-        [Tooltip("Light lost per metre inside a full cloud, 1/m")]
-        public float extinction = 0.02f;
         [Tooltip("How sharp the edge of a cloud is (coverage over its threshold × this)")]
         public float edgeSharpness = 4f;
 
         [Header("Cells")]
-        [Range(0f, 1f)] public float coverage = 0.4f;
-        [Tooltip("Grid of the big clouds, m: one cloud per cell at most")]
-        public float cellSize = 2200f;
         [Tooltip("One cloud's life, real seconds (fair-weather cumulus: 10–20 min)")]
         public float life = 900f;
         [Tooltip("The clouds live this many times faster than real ones (the user's choice: ×4)")]
         public float lifeSpeed = 4f;
         [Tooltip("The air at the clouds moves faster than at the sea: × the mean wind")]
         public float driftWind = 1.5f;
+        [Tooltip("The drift sped up like the clouds' life (the user: the move with the wind was not seen; real ~10 m/s at " +
+                 "kilometres away barely moves in a battle)")]
+        public float driftSpeed = 4f;
 
         [Header("Cauliflower: 3D balls on balls (levels 2–4)")]
         [Tooltip("Noise tile of the towers / towers on towers / billows, m (its balls are about a quarter of it)")]
         public float towerTile = 2000f, smallTowerTile = 600f, billowTile = 240f;
-        [Tooltip("How far each level pushes the surface out and in (coverage)")]
-        [Range(0f, 1f)] public float towers = 0.3f, smallTowers = 0.22f, billows = 0.16f;
         [Tooltip("The base's edge rounded off (coverage added near the base)")]
         [Range(0f, 0.5f)] public float baseRounding = 0.15f;
         [Tooltip("A big cloud's base sags this far below a small one's, m")]
@@ -74,8 +73,6 @@ namespace SailingGame.Weather
         public float maxDistance = 40000f;
         [Tooltip("The farthest cloud, m: past the near map a coarser one goes on toward the horizon")]
         public float farDistance = 100000f;
-        [Tooltip("Clouds this far are ~63% sunk into the sky behind them, m (was 30 000: the far clouds were gone)")]
-        public float hazeDistance = 50000f;
         public float brightness = 0.8f;
         [Range(-0.2f, 0.95f)] public float forwardG = 0.6f;
         [Range(-0.9f, 0.2f)] public float backG = -0.25f;
@@ -188,6 +185,9 @@ namespace SailingGame.Weather
             pass = new CloudsRenderPass(material);
             RenderPipelineManager.beginCameraRendering += OnCamera;
             SceneManager.sceneLoaded += OnScene;
+            WeatherSystem.Changed += OnWeather;
+            if (WeatherSystem.Instance != null && WeatherSystem.Instance.Selection.state != null)
+                look = from = target = WeatherSystem.Instance.Snapshot.clouds;
             Debug.Log("[Weather] clouds: on, half resolution + checkerboard (F11 → Clouds)");
         }
 
@@ -196,6 +196,7 @@ namespace SailingGame.Weather
             if (Instance != this) return;
             Instance = null;
             SceneManager.sceneLoaded -= OnScene;
+            WeatherSystem.Changed -= OnWeather;
             RenderPipelineManager.beginCameraRendering -= OnCamera;
             pass?.Dispose();
             Shader.SetGlobalVector(ShadowRectId, Vector4.zero);
@@ -203,7 +204,21 @@ namespace SailingGame.Weather
             Kill(material); Kill(detail); Kill(erosionTex); Kill(map); Kill(farMap); Kill(shadow);
         }
 
-        void OnScene(Scene s, LoadSceneMode m) => skyChecked = false;
+        void OnScene(Scene s, LoadSceneMode m) { skyChecked = false; blend = 1f; }
+
+        CloudLook from, target;
+        float blend = 1f;
+
+        /// <summary>New weather: a battle's (the first in a while) comes at once, a change in the overlay blends.</summary>
+        void OnWeather(WeatherSystem w)
+        {
+            var next = w.Snapshot.clouds;
+            if (next.ToString() == target.ToString()) return;   // the sun or the time of day moved, not the clouds
+            target = next;
+            if (w.BattleStart || transition <= 0f) { look = from = target; blend = 1f; }
+            else { from = look; blend = 0f; }
+            Debug.Log($"[Weather] clouds → {w.Selection}: {target}" + (blend < 1f ? $" (over {transition:F0} s)" : ""));
+        }
 
         bool skyChecked, haveSky, on;
 
@@ -232,12 +247,18 @@ namespace SailingGame.Weather
             if (!on) { Shader.SetGlobalVector(ShadowRectId, Vector4.zero); return; }
 
             float dt = Time.deltaTime;
+            if (blend < 1f)
+            {
+                blend = Mathf.Min(1f, blend + Time.unscaledDeltaTime / Mathf.Max(transition, 0.01f));
+                look = CloudLook.Lerp(from, target, Mathf.SmoothStep(0f, 1f, blend));
+            }
             clock += dt * lifeSpeed;
             var wind = WindSystem.Instance;
             if (wind != null)
             {
-                Vector3 v = WindSystem.DirToVector(wind.MeanDirection) * (wind.baseSpeed * driftWind);
+                Vector3 v = WindSystem.DirToVector(wind.MeanDirection) * (wind.baseSpeed * driftWind * driftSpeed);
                 drift += new Vector2(v.x, v.z) * dt;
+                pass.airStep = new Vector3(v.x, 0f, v.z) * dt;
                 billowShift -= new Vector3(v.x, 0f, v.z) * dt;
             }
             billowShift.y -= rise * lifeSpeed * dt;
@@ -250,7 +271,7 @@ namespace SailingGame.Weather
             var mapRect = new Vector4(mapCorner.x, mapCorner.y, 1f / (2f * range), 0f);
             float sTexel = 2f * shadowRange / ShadowSize;
             var shadowCorner = new Vector2(Mathf.Floor(c.x / sTexel) * sTexel - shadowRange, Mathf.Floor(c.z / sTexel) * sTexel - shadowRange);
-            var layer = new Vector4(baseHeight, Mathf.Max(thickness, 10f), extinction, edgeSharpness);
+            var layer = new Vector4(look.baseHeight, Mathf.Max(look.thickness, 10f), look.extinction, edgeSharpness);
             Vector3 toSun = Shader.GetGlobalVector(WeatherSunId);   // WeatherSky
             if (toSun.sqrMagnitude < 0.5f) toSun = Vector3.up;
 
@@ -260,7 +281,7 @@ namespace SailingGame.Weather
             cs.SetVector(BaseId, cloudBase);
             cs.SetInt("_MapSize", MapSize);
             cs.SetInt("_ShadowSize", ShadowSize);
-            cs.SetVector(MapParamsId, new Vector4(coverage, Mathf.Max(cellSize, 100f), clock, Mathf.Max(life, 1f)));
+            cs.SetVector(MapParamsId, new Vector4(look.coverage, Mathf.Max(look.cellSize, 100f), clock, Mathf.Max(life, 1f)));
             cs.SetVector(MapDriftId, drift);
             cs.SetTexture(kMap, MapOutId, map);
             int gm = MapSize / 8;
@@ -293,12 +314,12 @@ namespace SailingGame.Weather
             Shader.SetGlobalVector(LayerId, layer);
             Shader.SetGlobalVector(BaseId, cloudBase);
             Shader.SetGlobalVector(NoiseScaleId, new Vector4(1f / Mathf.Max(towerTile, 1f), 1f / Mathf.Max(smallTowerTile, 1f), 1f / Mathf.Max(billowTile, 1f), 0f));
-            Shader.SetGlobalVector(NoiseAmountId, new Vector4(towers, smallTowers, billows, baseRounding));
+            Shader.SetGlobalVector(NoiseAmountId, new Vector4(look.towers, look.smallTowers, look.billows, baseRounding));
             Shader.SetGlobalVector(NoiseFadeId, new Vector4(Mathf.Max(smallTowerFade, 1f), Mathf.Max(billowFade, 1f), Mathf.Max(nearSharpness, edgeSharpness), Mathf.Max(sharpnessFade, 1f)));
             Shader.SetGlobalVector(NoiseOffsetId, billowShift);
             Shader.SetGlobalTexture(ShadowMapId, shadow);
             Shader.SetGlobalVector(ShadowRectId, new Vector4(shadowCorner.x, shadowCorner.y, 1f / (2f * shadowRange), 1f));
-            material.SetVector(RayId, new Vector4(maxDistance, Mathf.Max(hazeDistance, 1f), brightness, Mathf.Clamp(stepShare, 0.005f, 0.2f)));
+            material.SetVector(RayId, new Vector4(maxDistance, Mathf.Max(look.hazeDistance, 1f), brightness, Mathf.Clamp(stepShare, 0.005f, 0.2f)));
             material.SetVector(LightId, new Vector4(forwardG, backG, backShare, ambient));
             material.SetVector(DetailLightId, new Vector4(Mathf.Max(detailShadow, 0f), multiScatter, 0f, 0f));
             material.SetVector(LodId, new Vector4(Mathf.Max(nearLight, 1f), Mathf.Max(farLight, nearLight), Mathf.Clamp(fineStepShare, 0.001f, 0.05f), creviceDark));

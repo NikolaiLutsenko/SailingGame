@@ -14,6 +14,16 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Weather.Cloudiness
   displayName: Light clouds
   level: 1
+  clouds:
+    coverage: 0.25
+    baseHeight: 1100
+    thickness: 450
+    cellSize: 1800
+    towers: 0.22
+    smallTowers: 0.2
+    billows: 0.16
+    extinction: 0.02
+    hazeDistance: 60000
   post:
     temperature: 0
     tint: 0

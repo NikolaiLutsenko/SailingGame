@@ -27,6 +27,8 @@ namespace SailingGame.Weather
         public int Seed => seed;
         public WeatherSelection Selection => selection;
         public WeatherSnapshot Snapshot => snapshot;
+        /// <summary>The last change was a new battle's weather (comes at once), not a change in the overlay (may blend).</summary>
+        public bool BattleStart { get; private set; }
 
         static readonly System.Random seeds = new System.Random();
 
@@ -54,6 +56,7 @@ namespace SailingGame.Weather
             }
             if (time != null) sel.time = time;
             if (state != null || time != null) sel = WeatherResolver.Validate(database, sel);
+            BattleStart = true;
             Set(s, sel, WeatherResolver.Resolve(sel, rng, limit));
             return true;
         }
@@ -69,6 +72,7 @@ namespace SailingGame.Weather
             var snap = WeatherResolver.Resolve(sel, rng, WeatherResolver.NoLimit);
             if (keepSun && selection.state != null && sel.biome == selection.biome && sel.time == selection.time)
                 WeatherResolver.SetSun(ref snap, sel, snapshot.solarHour);
+            BattleStart = false;
             Set(withSeed, sel, snap);
         }
 
@@ -86,6 +90,7 @@ namespace SailingGame.Weather
         {
             if (selection.state == null) return;
             WeatherResolver.SetSun(ref snapshot, selection, hour);
+            BattleStart = false;
             Changed?.Invoke(this);
         }
 

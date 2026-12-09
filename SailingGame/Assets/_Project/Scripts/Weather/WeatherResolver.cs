@@ -88,6 +88,7 @@ namespace SailingGame.Weather
             };
             SetSun(ref snap, sel, SunPosition.BaseHour(sel.biome, sel.time));
             SetGrade(ref snap, sel);
+            SetClouds(ref snap, sel);
             return snap;
         }
 
@@ -109,6 +110,12 @@ namespace SailingGame.Weather
             if (sel.state != null) g += sel.state.post;
             if (sel.cloudiness != null) g += sel.cloudiness.post;
             snap.grade = g;
+        }
+
+        /// <summary>The clouds: the cloudiness level's look (no level, or one not filled in — the default cumulus).</summary>
+        public static void SetClouds(ref WeatherSnapshot snap, WeatherSelection sel)
+        {
+            snap.clouds = sel.cloudiness != null && sel.cloudiness.clouds.IsSet ? sel.cloudiness.clouds : CloudLook.Default;
         }
 
         static Vector2 Clip(WeatherState s, Vector2 limit) =>

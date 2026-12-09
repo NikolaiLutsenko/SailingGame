@@ -51,6 +51,10 @@ namespace SailingGame.Weather
         [Tooltip("Haze of the air (turbidity): 2 clear … 3.5 hazy")]
         public float turbidity;
 
+        [Header("Clouds")]
+        [Tooltip("The clouds' look: from the cloudiness level (WeatherClouds draws it)")]
+        public CloudLook clouds;
+
         [Header("Colour grade")]
         [Tooltip("The weather's colour grade: the layers' Post grade summed (WeatherPost adds it to the neutral one)")]
         public PostGrade grade;
@@ -74,6 +78,7 @@ namespace SailingGame.Weather
             solarHour = Mathf.Lerp(a.solarHour, b.solarHour, t),
             turbidity = Mathf.Lerp(a.turbidity, b.turbidity, t),
             grade = PostGrade.Lerp(a.grade, b.grade, t),
+            clouds = CloudLook.Lerp(a.clouds, b.clouds, t),
         };
     }
 }

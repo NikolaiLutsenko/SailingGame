@@ -67,11 +67,28 @@ namespace SailingGame.EditorTools
 
         static PostGrade GradeOf(string id) => Grades.TryGetValue(id, out var g) ? g : default;
 
+        // The clouds of each cloudiness level (task E2 step 1, 2026-12-09). Applied to new assets; the assets made before
+        // got these by hand. Overcast is cumulus packed close until its own layer (step 3)
+        static readonly Dictionary<string, CloudLook> Looks = new Dictionary<string, CloudLook>
+        {
+            ["Clear"] = L(0f, 1100f, 450f, 2000f, 0.20f, 0.18f, 0.16f, 0.02f, 70000f),
+            ["Few"] = L(0.25f, 1100f, 450f, 1800f, 0.22f, 0.20f, 0.16f, 0.02f, 60000f),
+            ["Broken"] = L(0.6f, 1000f, 750f, 2600f, 0.32f, 0.22f, 0.16f, 0.022f, 50000f),
+            ["Overcast"] = L(0.88f, 800f, 600f, 3000f, 0.12f, 0.12f, 0.12f, 0.03f, 35000f),
+        };
+
+        static CloudLook L(float coverage, float baseHeight, float thickness, float cellSize, float towers, float smallTowers,
+                           float billows, float extinction, float haze) => new CloudLook
+        {
+            coverage = coverage, baseHeight = baseHeight, thickness = thickness, cellSize = cellSize, towers = towers,
+            smallTowers = smallTowers, billows = billows, extinction = extinction, hazeDistance = haze,
+        };
+
         [MenuItem("SailingGame/Weather/Rebuild Weather Data")]
         public static WeatherDatabase Rebuild()
         {
             GeneratedAssets.EnsureFolder(Root);
-            var clouds = Clouds.Select((c, i) => LoadOrCreate<Cloudiness>("Clouds", c.id, a => { a.displayName = c.name; a.level = i; a.post = GradeOf(c.id); })).ToArray();
+            var clouds = Clouds.Select((c, i) => LoadOrCreate<Cloudiness>("Clouds", c.id, a => { a.displayName = c.name; a.level = i; a.post = GradeOf(c.id); a.clouds = Looks.TryGetValue(c.id, out var l) ? l : CloudLook.Default; })).ToArray();
             var states = States.Select(s => LoadOrCreate<WeatherState>("States", s.id, a =>
             {
                 a.displayName = s.name;

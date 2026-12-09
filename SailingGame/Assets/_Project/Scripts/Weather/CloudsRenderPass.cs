@@ -25,11 +25,14 @@ namespace SailingGame.Weather
         /// <summary>Set by WeatherClouds each frame before the camera renders.</summary>
         public bool checkerboard = true;
         public Vector3 cameraPosition;
+        /// <summary>How far the clouds' air moved since last frame, m (WeatherClouds).</summary>
+        public Vector3 airStep;
+        Vector3 lastCamera;
 
         static readonly int InvVPId = Shader.PropertyToID("_CloudInvVP"), PrevVPId = Shader.PropertyToID("_CloudPrevVP"),
             HistorySizeId = Shader.PropertyToID("_CloudHistorySize"), MarchSizeId = Shader.PropertyToID("_CloudMarchSize"),
             FrameId = Shader.PropertyToID("_CloudFrame"), CamId = Shader.PropertyToID("_CloudCam"),
-            ScreenId = Shader.PropertyToID("_CloudScreen"), MarchTexId = Shader.PropertyToID("_CloudMarchTex"),
+            ScreenId = Shader.PropertyToID("_CloudScreen"), MotionId = Shader.PropertyToID("_CloudMotion"), MarchTexId = Shader.PropertyToID("_CloudMarchTex"),
             HistoryTexId = Shader.PropertyToID("_CloudHistoryTex");
 
         // The 2×2 pixel marched on each of four frames: diagonal first, so a still picture fills evenly
@@ -96,6 +99,9 @@ namespace SailingGame.Weather
             material.SetVector(HistorySizeId, new Vector4(hw, hh, 1f / hw, 1f / hh));
             material.SetVector(MarchSizeId, new Vector4(mw, mh, 1f / mw, 1f / mh));
             material.SetVector(CamId, new Vector4(cameraPosition.x, cameraPosition.y, cameraPosition.z, reset ? 0f : 1f));
+            Vector3 motion = reset ? Vector3.zero : airStep - (cameraPosition - lastCamera);
+            lastCamera = cameraPosition;
+            material.SetVector(MotionId, motion);
             // Found in the game (D3D12, intermediate texture): our history goes onto the camera's target turned the other
             // way from what IsCameraProjectionMatrixFlipped says. Logged once so a different set-up can be told apart
             bool projFlipped = cameraData.IsCameraProjectionMatrixFlipped();

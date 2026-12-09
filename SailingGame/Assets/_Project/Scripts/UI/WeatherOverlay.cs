@@ -251,7 +251,7 @@ namespace SailingGame.UI
                     c.checkerboard = !c.checkerboard;
             }
             y += lh + 4f;
-            y = Slider(x, y, width, lh, lw, cw, "Cover", ref c.coverage, 0f, 1f, $"{c.coverage * 100f:F0}%", measure);
+            y = Slider(x, y, width, lh, lw, cw, "Cover", ref c.look.coverage, 0f, 1f, $"{c.look.coverage * 100f:F0}%", measure);
             y = Slider(x, y, width, lh, lw, cw, "Life ×", ref c.lifeSpeed, 0f, 40f, $"×{c.lifeSpeed:F0}", measure);
             return y;
         }
