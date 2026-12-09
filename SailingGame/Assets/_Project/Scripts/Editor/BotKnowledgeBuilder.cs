@@ -142,6 +142,7 @@ namespace SailingGame.EditorTools
                             b.timeOfDay = Str(line, "timeOfDay");
                             b.weather = Str(line, "weather");
                             b.cloudiness = Str(line, "cloudiness");
+                            b.rain = Str(line, "rain");
                             break;
                         case "weather":   // changed by hand in the battle (overlay F11)
                             b.weatherEdited = true;

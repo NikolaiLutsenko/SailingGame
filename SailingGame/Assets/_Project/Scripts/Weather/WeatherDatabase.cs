@@ -15,6 +15,8 @@ namespace SailingGame.Weather
         public WeatherState[] states = new WeatherState[0];
         [Tooltip("Clear … overcast")]
         public Cloudiness[] cloudiness = new Cloudiness[0];
+        [Tooltip("None … thunderstorms (task E2R)")]
+        public Rain[] rain = new Rain[0];
 
         [Header("Random battles")]
         [Tooltip("Biome of a random battle")]

@@ -155,6 +155,7 @@ namespace SailingGame.AI
             public float windSpeed, windFrom, duration;
             public int seed;                                        // weather (from 2026-12-08; empty in older battles):
             public string biome, timeOfDay, weather, cloudiness;    // the battle's seed and the asset names it chose
+            public string rain;                                     // the rain layer (from 2026-12-09; empty before = none)
             public bool weatherEdited;  // the weather was changed by hand in the battle (overlay F11): not learnt from
             public int converter;   // made from a full record by this version of the converter (0: written by the game)
             public List<VolleyRow> volleys = new List<VolleyRow>();

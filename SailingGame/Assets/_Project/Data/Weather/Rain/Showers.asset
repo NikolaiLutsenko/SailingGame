@@ -1,0 +1,21 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7cdd087b403b91248a60822b4e5a3c1c, type: 3}
+  m_Name: Showers
+  m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Weather.Rain
+  displayName: Showers
+  level: 1
+  battleWeight: 30
+  cells:
+    count: 6
+    radius: {x: 1200, y: 6500}
+    top: 5000

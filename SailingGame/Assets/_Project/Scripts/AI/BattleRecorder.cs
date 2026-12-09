@@ -340,13 +340,14 @@ namespace SailingGame.AI
             into.timeOfDay = sel.time != null ? sel.time.name : null;
             into.weather = sel.state.name;
             into.cloudiness = sel.cloudiness != null ? sel.cloudiness.name : null;
+            into.rain = sel.rain != null ? sel.rain.name : null;
         }
 
         void WeatherFields(BotKnowledge.BattleSummary from)
         {
             if (string.IsNullOrEmpty(from.weather)) return;
             Int("seed", from.seed); Str("biome", from.biome ?? ""); Str("timeOfDay", from.timeOfDay ?? "");
-            Str("weather", from.weather); Str("cloudiness", from.cloudiness ?? "");
+            Str("weather", from.weather); Str("cloudiness", from.cloudiness ?? ""); Str("rain", from.rain ?? "");
         }
 
         void Close(string why)

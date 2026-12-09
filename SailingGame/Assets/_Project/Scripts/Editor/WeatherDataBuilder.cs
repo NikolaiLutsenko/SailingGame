@@ -28,6 +28,14 @@ namespace SailingGame.EditorTools
         };
         static readonly (string id, string name)[] Clouds =
             { ("Clear", "Clear"), ("Few", "Light clouds"), ("Broken", "Heavy clouds"), ("Overcast", "Overcast") };
+        // Rain clouds (task E2R, 2026-12-09): a layer of its own; a random battle's weights 60 / 30 / 10. Thunderstorms
+        // draw as showers until the cumulonimbus come
+        static readonly (string id, string name, float weight, RainLook cells)[] Rains =
+        {
+            ("None",          "No rain",       60f, default),
+            ("Showers",       "Showers",       30f, new RainLook { count = 6f, radius = new Vector2(1200f, 6500f), top = 5000f }),
+            ("Thunderstorms", "Thunderstorms", 10f, new RainLook { count = 5f, radius = new Vector2(1500f, 7000f), top = 5500f }),
+        };
         // The sun: dawn and sunset at a fixed low elevation; morning and evening at 40% of the noon one (the same moment of
         // the day at every latitude); morning air clearer, evening a little hazier (task C, 2026-12-08; more haze made
         // the low sun's glow and the whole evening too yellow)
@@ -93,6 +101,7 @@ namespace SailingGame.EditorTools
         {
             GeneratedAssets.EnsureFolder(Root);
             var clouds = Clouds.Select((c, i) => LoadOrCreate<Cloudiness>("Clouds", c.id, a => { a.displayName = c.name; a.level = i; a.post = GradeOf(c.id); a.clouds = Looks.TryGetValue(c.id, out var l) ? l : CloudLook.Default; })).ToArray();
+            var rain = Rains.Select((r, i) => LoadOrCreate<Rain>("Rain", r.id, a => { a.displayName = r.name; a.level = i; a.battleWeight = r.weight; a.cells = r.cells; })).ToArray();
             var states = States.Select(s => LoadOrCreate<WeatherState>("States", s.id, a =>
             {
                 a.displayName = s.name;
@@ -138,6 +147,7 @@ namespace SailingGame.EditorTools
             db.times = times;
             db.states = states;
             db.cloudiness = clouds;
+            db.rain = rain;
             if (db.battleBiome == null) db.battleBiome = temperate;
             EditorUtility.SetDirty(db);
             AssetDatabase.SaveAssets();

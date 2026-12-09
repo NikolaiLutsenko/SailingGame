@@ -172,6 +172,7 @@ namespace SailingGame.UI
                     st => choice.biome == null || choice.biome.Allows(st), st => choice.state = st, measure);
             y = Row(x, y, width, lh, "Clouds", db.cloudiness, choice.cloudiness,
                     c => choice.state == null || choice.state.Allows(c), c => choice.cloudiness = c, measure);
+            y = Row(x, y, width, lh, "Rain", db.rain, choice.rain, _ => true, r => choice.rain = r, measure);
             // Not allowed: what Apply will make of it (the same fix the resolver logs)
             if (Complete(choice))
             {
@@ -360,3 +361,4 @@ namespace SailingGame.UI
         static float From(float toward) => Mathf.Repeat(toward + 180f, 360f);
     }
 }
+            Rain r => r.displayName,
