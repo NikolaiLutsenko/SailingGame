@@ -148,10 +148,6 @@ namespace SailingGame.Core
                     if (!sails.Contains(r) && !fires.Contains(r) && !(r is ParticleSystemRenderer)) hulls.Add(r);
             AddRenderers(list, "shipModels", hulls);
 
-            var buoys = FindAnyObjectByType<TestBuoys>();
-            if (buoys != null)
-                list.Add(new Step { name = "testBuoys", off = () => buoys.gameObject.SetActive(false), on = () => buoys.gameObject.SetActive(true) });
-
             var ocean = new List<Renderer>();
             foreach (var o in FindObjectsByType<OceanSurface>(FindObjectsSortMode.None))
                 ocean.AddRange(o.GetComponents<Renderer>());
