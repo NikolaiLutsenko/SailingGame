@@ -37,6 +37,15 @@ namespace SailingGame.EditorTools
             ("Rock_Sandstone", 22f, 0.06f, 0.9f, 1f),
             ("Seabed_Pebbles", 5f, 0.15f, 0.8f, 1f),     // 2026-12-09: the shallows' pebbles and cobbles
             ("Seabed_Rock", 12f, 0.1f, 0.8f, 1f),        // 2026-12-09: rock under water, grown over with algae
+            // 2026-12-09 (night): kinds of beach (PLAN_TerrainAAA.md 6) — IslandMap.BeachKinds
+            ("Sand_Black", 7f, 0.15f, 0.7f, 1f),          // basalt islands (v11: tile 6 → 7, normal 0.4 → 0.7 — the pebbles)
+            ("Sand_Golden", 6f, 0.12f, 0.4f, 1f),         // sandstone islands
+            ("Beach_Shingle", 5f, 0.2f, 0.8f, 1f),        // exposed headlands
+            ("Sand_Wet", 7f, 0.35f, 0.3f, 1f),            // the band at the waterline
+            ("Beachrock", 10f, 0.15f, 0.7f, 1f),          // slabs at the waterline
+            // 2026-12-09 (v11, the user: "more kinds of grass — the dark undergrowth everywhere is too dark"): a light
+            // forest floor (grass, small plants, dry leaves) in patches inside the forest and the grass — IslandMap.GroundPatches
+            ("Ground_Litter", 8f, 0.06f, 0.45f, 1f),
         };
 
         /// <summary>The texture of a terrain layer. The sandstone slopes no longer take the rock texture: its straight
@@ -88,9 +97,22 @@ namespace SailingGame.EditorTools
                 // The sand darker and warmer: its texture averages sRGB 205/191/162 (linear 0.61) — in the noon sun
                 // brighter than white, and the tone mapper greyed it: the beach read as a grey haze (2026-12-09, the
                 // user: "the sand is grey, not sandy"). × (0.75, 0.69, 0.6) → linear ≈ 0.45/0.36/0.22, a warm sand
-                if (name == "Ground_Sand") layer.diffuseRemapMax = new Vector4(0.75f, 0.69f, 0.6f, 1f);
+                if (name == "Ground_Sand") layer.diffuseRemapMax = new Vector4(0.87f, 0.95f, 1.2f, 1f);   // 2026-12-09 (late night): the new even sand texture averages 192/165/117 — × this keeps the beach the colour it was
                 // the slopes' gravel warmer and darker than the beach, or the hills read as white dunes (2026-12-09)
                 if (name == "Rock_Sandstone") layer.diffuseRemapMax = new Vector4(0.82f, 0.66f, 0.52f, 1f);
+                // the beaches (2026-12-09, night), measured against the white sand's linear ≈ 0.42/0.29/0.13:
+                // golden a little warmer, the wet band darker, black sand (texture linear 0.015) up to ≈ 0.045 —
+                // real black sand is dark grey, not a hole
+                if (name == "Sand_Golden") layer.diffuseRemapMax = new Vector4(0.75f, 0.68f, 0.55f, 1f);
+                if (name == "Sand_Wet") layer.diffuseRemapMax = new Vector4(0.5f, 0.48f, 0.45f, 1f);
+                // v11 (the user: the black beach read as one flat dark band): the new texture with pebbles averages
+                // sRGB 54/61/68 (was 30/31/35, ×3) — × (1.5, 1.4, 1.28): dark grey, a touch warm, ≈ linear 0.07
+                if (name == "Sand_Black") layer.diffuseRemapMax = new Vector4(1.5f, 1.4f, 1.28f, 1f);
+                // the light forest floor is lime like the grass texture (63/88/20): the same kind of correction, a little lighter
+                if (name == "Ground_Litter") layer.diffuseRemapMax = new Vector4(1.15f, 0.95f, 2f, 1f);
+                // the grass texture is lime (sRGB 48/82/13, hue 89°, saturation 0.83); real grass is a duller
+                // yellow-green (references ≈ 71/94/55, saturation ≈ 0.5): more red and blue → ≈ 58/76/31 (2026-12-09, §8)
+                if (name == "Ground_Grass") layer.diffuseRemapMax = new Vector4(1.2f, 0.93f, 2.4f, 1f);
                 // Constant smoothness (our textures have no alpha; URP multiplies the alpha by it anyway)
                 layer.smoothnessSource = TerrainLayerSmoothnessSource.Constant;
                 layer.metallic = 0f;
@@ -100,6 +122,10 @@ namespace SailingGame.EditorTools
             map.layerAssets = all ? layers : new TerrainLayer[0];
             if (!all) Debug.LogWarning("[Islands] some terrain textures are missing in " + Tex + " — run Tools/Textures/generate_comfy.py Tools/Textures/world_textures.json; plain colours meanwhile");
             if (terrainMaterial != null && all) terrainMaterial.EnableKeyword("_NORMALMAP");
+            // our own one-pass terrain shader (PLAN_TerrainAAA.md step 1): its texture arrays and material
+            map.customTerrainMaterial = all ? EnsureTerrainArrays(true) : null;
+            map.heightBlendDepth = 0.3f;                  // MECHANICS.md M19.6 "Own terrain shader"
+            map.borderWarp = new Vector2(16f, 5f);
 
             // --- plants and rocks ---
             var flora = islands.GetComponent<IslandFlora>();
@@ -113,11 +139,155 @@ namespace SailingGame.EditorTools
             flora.leafBush = Lit("Flora_LeafBush", "Leaf_Bush", true, 0f, 0.8f);
             flora.rock = new[]
             {
-                Lit("Rock_Limestone", "Ground_Rock", false, 0.1f, 0.7f),   // 2026-12-09: pale boulders stood out like eggs
+                Lit("Rock_Limestone", "Ground_Rock", false, 0.1f, 0.8f),   // 2026-12-09: 0.7 → 0.8, the cliff masses cover the walls and must match the terrain beside them
                 Lit("Rock_Basalt", "Rock_Basalt", false, 0.12f),
                 Lit("Rock_Sandstone", "Rock_Sandstone", false, 0.08f, 0.8f),   // 2026-12-09: bright orange blots on the slopes
             };
             AssetDatabase.SaveAssets();
+        }
+
+        // ------------------------------------------------------------------ own terrain shader (PLAN_TerrainAAA.md step 1)
+
+        const string ArraysDir = Out + "TerrainArrays/";   // gitignored: made from the PNGs (~110 MB)
+        const string AlbedoArrayPath = ArraysDir + "TerrainAlbedo.asset";
+        const string NormalArrayPath = ArraysDir + "TerrainNormal.asset";
+        public const string CustomTerrainMaterialPath = "Assets/_Project/Materials/IslandTerrainCustom.mat";
+        const int ArraySize = 2048;
+
+        /// <summary>
+        /// The texture arrays of the one-pass terrain shader (SailingGame/IslandTerrain) and its material. Albedo: BC7,
+        /// sRGB, the layer's height in A (from the albedo's brightness — light stones stand out, dark gaps sink; our
+        /// textures have no height map yet); normal: BC5, XY. Slices in IslandMap.layerAssets order. Made again only if
+        /// missing or older than a source PNG, unless <paramref name="force"/>. Returns the material (null if failed).
+        /// Also called before every build (PerfBuild), since the arrays are not in git.
+        /// </summary>
+        public static Material EnsureTerrainArrays(bool force)
+        {
+            var shader = Shader.Find("SailingGame/IslandTerrain");
+            if (shader == null) { Debug.LogError("[Islands] shader SailingGame/IslandTerrain not found"); return null; }
+            var albedo = AssetDatabase.LoadAssetAtPath<Texture2DArray>(AlbedoArrayPath);
+            var normal = AssetDatabase.LoadAssetAtPath<Texture2DArray>(NormalArrayPath);
+            bool stale = force || albedo == null || normal == null || albedo.depth != Layers.Length;
+            if (!stale)
+            {
+                var made = System.IO.File.GetLastWriteTimeUtc(AlbedoArrayPath);
+                foreach (var l in Layers)
+                {
+                    string t = TextureOf(l.tex);
+                    if (System.IO.File.GetLastWriteTimeUtc(Tex + t + "_baseColor.png") > made ||
+                        System.IO.File.GetLastWriteTimeUtc(Tex + t + "_normal.png") > made) { stale = true; break; }
+                }
+            }
+            if (stale)
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                if (!AssetDatabase.IsValidFolder(ArraysDir.TrimEnd('/'))) AssetDatabase.CreateFolder(Out.TrimEnd('/'), "TerrainArrays");
+                albedo = BuildArray(false);
+                normal = BuildArray(true);
+                if (albedo == null || normal == null) return null;
+                AssetDatabase.DeleteAsset(AlbedoArrayPath);
+                AssetDatabase.DeleteAsset(NormalArrayPath);
+                AssetDatabase.CreateAsset(albedo, AlbedoArrayPath);
+                AssetDatabase.CreateAsset(normal, NormalArrayPath);
+                Debug.Log($"[Islands] terrain texture arrays made: {Layers.Length} layers in {sw.Elapsed.TotalSeconds:F1} s");
+            }
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(CustomTerrainMaterialPath);
+            if (mat == null)
+            {
+                mat = new Material(shader) { name = "IslandTerrainCustom" };
+                AssetDatabase.CreateAsset(mat, CustomTerrainMaterialPath);
+            }
+            if (mat.shader != shader) mat.shader = shader;
+            if (mat.GetTexture("_AlbedoArr") != albedo || mat.GetTexture("_NormalArr") != normal)
+            {
+                mat.SetTexture("_AlbedoArr", albedo);
+                mat.SetTexture("_NormalArr", normal);
+                EditorUtility.SetDirty(mat);
+            }
+            AssetDatabase.SaveAssets();
+            return mat;
+        }
+
+        static Texture2DArray BuildArray(bool normals)
+        {
+            var fmt = normals ? TextureFormat.BC5 : TextureFormat.BC7;
+            var arr = new Texture2DArray(ArraySize, ArraySize, Layers.Length, fmt, true, normals)
+            {
+                name = normals ? "TerrainNormal" : "TerrainAlbedo",
+                wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = 8,
+            };
+            for (int s = 0; s < Layers.Length; s++)
+            {
+                string path = Tex + TextureOf(Layers[s].tex) + (normals ? "_normal.png" : "_baseColor.png");
+                if (!System.IO.File.Exists(path)) { Debug.LogError("[Islands] missing " + path); return null; }
+                var src = new Texture2D(2, 2, TextureFormat.RGBA32, false, normals);
+                src.LoadImage(System.IO.File.ReadAllBytes(path));
+                var px = Resized(src, ArraySize, normals);
+                Object.DestroyImmediate(src);
+                if (normals) for (int k = 0; k < px.Length; k++) { px[k].b = 0; px[k].a = 255; }   // BC5 keeps R, G
+                else AddHeight(px, ArraySize);
+                var tex = new Texture2D(ArraySize, ArraySize, TextureFormat.RGBA32, true, normals);
+                tex.SetPixels32(px);
+                tex.Apply(true, false);
+                EditorUtility.CompressTexture(tex, fmt, TextureCompressionQuality.Normal);
+                for (int m = 0; m < tex.mipmapCount; m++) arr.SetPixelData(tex.GetPixelData<byte>(m), m, s);
+                Object.DestroyImmediate(tex);
+            }
+            arr.Apply(false, true);
+            return arr;
+        }
+
+        /// <summary>The PNG's pixels at size × size (our PNGs are 2048² already; others are scaled on the GPU).</summary>
+        static Color32[] Resized(Texture2D src, int size, bool linear)
+        {
+            if (src.width == size && src.height == size) return src.GetPixels32();
+            var rt = RenderTexture.GetTemporary(size, size, 0, RenderTextureFormat.ARGB32,
+                                                linear ? RenderTextureReadWrite.Linear : RenderTextureReadWrite.sRGB);
+            Graphics.Blit(src, rt);
+            var prev = RenderTexture.active;
+            RenderTexture.active = rt;
+            var t = new Texture2D(size, size, TextureFormat.RGBA32, false, linear);
+            t.ReadPixels(new Rect(0, 0, size, size), 0, 0);
+            RenderTexture.active = prev;
+            RenderTexture.ReleaseTemporary(rt);
+            var px = t.GetPixels32();
+            Object.DestroyImmediate(t);
+            return px;
+        }
+
+        /// <summary>
+        /// A height for the height blend in A: the brightness minus its blur over ~40 px (≈ 12 cm on a 6 m tile — the
+        /// size of a stone or a clump), so only the small relief counts, not light and dark patches; spread to 0…1 at
+        /// ±2.5 standard deviations. Tileable: the blur wraps round.
+        /// </summary>
+        static void AddHeight(Color32[] px, int n)
+        {
+            var lum = new float[n * n];
+            for (int k = 0; k < lum.Length; k++) lum[k] = 0.3f * px[k].r + 0.59f * px[k].g + 0.11f * px[k].b;
+            var blur = (float[])lum.Clone();
+            var tmp = new float[lum.Length];
+            for (int pass = 0; pass < 3; pass++) { WrapBlur(blur, tmp, n, 20, true); WrapBlur(tmp, blur, n, 20, false); }
+            double s2 = 0;
+            for (int k = 0; k < lum.Length; k++) { lum[k] -= blur[k]; s2 += lum[k] * lum[k]; }
+            float sd = Mathf.Max(1f, (float)System.Math.Sqrt(s2 / lum.Length));
+            for (int k = 0; k < lum.Length; k++)
+                px[k].a = (byte)Mathf.Clamp(Mathf.RoundToInt(127.5f + lum[k] / (2.5f * sd) * 127.5f), 0, 255);
+        }
+
+        static void WrapBlur(float[] src, float[] dst, int n, int r, bool alongX)
+        {
+            float inv = 1f / (2 * r + 1);
+            for (int line = 0; line < n; line++)
+            {
+                float acc = 0f;
+                for (int k = -r; k <= r; k++) acc += src[Idx(line, (k + n) % n)];
+                for (int p = 0; p < n; p++)
+                {
+                    dst[Idx(line, p)] = acc * inv;
+                    acc += src[Idx(line, (p + r + 1) % n)] - src[Idx(line, (p - r + n) % n)];
+                }
+            }
+            int Idx(int line, int p) => alongX ? line * n + p : p * n + line;
         }
 
         /// <summary>A URP Lit material for instanced drawing; leaves: alpha clip, both faces.</summary>

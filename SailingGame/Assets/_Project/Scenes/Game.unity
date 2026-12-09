@@ -110986,6 +110986,7 @@ MonoBehaviour:
   bushLod: {x: 150, y: 400, z: 800}
   smallRockLod: {x: 150, y: 500, z: 1200}
   bigRockLod: {x: 400, y: 1600, z: 6000}
+  cliffLod: {x: 260, y: 1000, z: 6000}
   shadowLods: 1
   regatherMove: 20
   regatherTurn: 8
@@ -111023,9 +111024,10 @@ MonoBehaviour:
     islandCountMax: 4
     islandSizeScale: 2
     mainIslandScale: 1.25
+    maxIslandBound: 1450
     minChannel: 130
-    peakKnee: 300
-    peakSoften: 0.4
+    peakKnee: 420
+    peakSoften: 0.5
     themeWeights:
     - 0.6
     - 1
@@ -111105,7 +111107,7 @@ MonoBehaviour:
       - 0
       - 0.2
       - 0.9
-      mainArchetypes: 00000000010000000200000007000000
+      mainArchetypes: 0000000000000000010000000200000007000000
       islandMin: 9
       islandMax: 14
       sandbankMin: 2
@@ -111150,7 +111152,16 @@ MonoBehaviour:
   - {fileID: 8574412962073106934, guid: 89a5ebc9360c763439b65e51cf807ba8, type: 2}
   - {fileID: 8574412962073106934, guid: 04de0a4e4c287ed488f74afc617169b6, type: 2}
   - {fileID: 8574412962073106934, guid: 02cdaeb5cacdda844afec57316c57e07, type: 2}
-  heightmapResolution: 1025
+  - {fileID: 8574412962073106934, guid: 04a8efacb1ab4c341aa38a618fd5f259, type: 2}
+  - {fileID: 8574412962073106934, guid: d9dab3220f9e2eb4fab0d0742da015ab, type: 2}
+  - {fileID: 8574412962073106934, guid: 5e7bf3ef152061348bb4e00d271a3128, type: 2}
+  - {fileID: 8574412962073106934, guid: ad70929a6242a9f489e44257df87bd1d, type: 2}
+  - {fileID: 8574412962073106934, guid: d081af4761d01f542bfc983a2788a9fd, type: 2}
+  - {fileID: 8574412962073106934, guid: 2b0d9edb210716243a934bcdd16f501c, type: 2}
+  customTerrainMaterial: {fileID: 2100000, guid: 6a67564e6c6ee364c8062a8aa9cc16a9, type: 2}
+  heightBlendDepth: 0.3
+  borderWarp: {x: 16, y: 5}
+  heightmapResolution: 2049
   alphamapResolution: 1024
   pixelError: 4
   seabedBlur: 3
@@ -119839,7 +119850,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Ocean.OceanFFT
   compute: {fileID: 7200000, guid: 3170faab6612f3b489284eff28c49b49, type: 3}
-  windDirection: 24.704378
+  windDirection: 27.259129
   windSpeed: 7
   fetch: 150000
   fullyDevelopedFetch: 22000

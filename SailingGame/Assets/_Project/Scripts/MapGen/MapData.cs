@@ -13,7 +13,7 @@ namespace SailingGame.MapGen
         /// Generator version. Raise it whenever the algorithm changes so that a seed shared as "v1 #1234" still means
         /// the map it meant (old versions are not kept, but the mismatch is visible).
         /// </summary>
-        public const int GeneratorVersion = 7;
+        public const int GeneratorVersion = 11;
 
         public int seed;
         public int version = GeneratorVersion;

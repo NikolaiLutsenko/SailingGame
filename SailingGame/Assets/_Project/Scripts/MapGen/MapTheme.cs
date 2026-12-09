@@ -66,8 +66,9 @@ namespace SailingGame.MapGen
             {
                 name = "Mixed",
                 archetypeWeights = W(0.7f, 0.6f, 0.6f, 1.1f, 0.5f, 0.2f, 0.9f),
-                mainArchetypes = new[] { IslandArchetype.Mountain, IslandArchetype.Ridge, IslandArchetype.Crescent,
-                                         IslandArchetype.Hills },
+                // v11: the mountain twice (the user: "I no longer see real mountains")
+                mainArchetypes = new[] { IslandArchetype.Mountain, IslandArchetype.Mountain, IslandArchetype.Ridge,
+                                         IslandArchetype.Crescent, IslandArchetype.Hills },
                 islandMin = 9, islandMax = 14, sandbankMin = 2, sandbankMax = 5,
                 heightScale = 1f, cliffBias = 0f, reefChance = 0.45f, coral = 0.75f,
             },

@@ -8,14 +8,14 @@
       "seam": "both",
       "size": 2048,
       "normal": 1.2,
-      "prompt": "macro photograph of dry tropical beach sand seen from directly above, warm cream and pale golden fine sand grains, perfectly even granular surface with no ripples, no lines, no streaks and no footprints, a few tiny shell fragments and darker specks scattered randomly",
-      "seed": 23,
+      "prompt": "macro photograph of dry tropical beach sand seen from directly above, warm cream and pale golden sand, countless fine grains, soft natural irregular variation in tone and tiny shallow dimples all over, no pebbles, no shells, no stones, no ripples, no lines, no footprints",
+      "seed": 131,
       "tint": [
         0.86,
         0.82,
         0.74
       ],
-      "_comment": "2026-12-09, the user: straight lines repeat on the sand — the old one had a wavy ridge across each tile"
+      "_comment": "2026-12-09, the user: straight lines repeat on the sand; late night: the pebbles and shell bits made a visible grid — now fine even grains only"
     },
     "Ground_Grass": {
       "seam": "both",
@@ -27,9 +27,17 @@
       "seam": "both",
       "size": 2048,
       "normal": 2.2,
-      "seed": 31,
-      "prompt": "looking straight down at a tropical rainforest floor, dense layer of fallen brown and olive leaves, patches of green moss, small fern fronds and low seedlings, thin twisting roots and twigs, dark damp soil showing between, evenly spread over the whole frame",
-      "_comment": "2026-12-09, the user: the old canopy-from-above texture (round crowns) under the trees spoiled everything; now the ground under the forest"
+      "seed": 97,
+      "prompt": "looking straight down onto dense low tropical jungle undergrowth, a continuous tangle of small dark green fern fronds, creeping vines, low shrubs and broad leafy ground plants overlapping each other, many tiny leaves of similar size, deep shadowy gaps between, dark olive and deep green tones, no bare soil, no large single leaves, no flowers, evenly spread over the whole frame",
+      "_comment": "2026-12-09: canopy crowns gave way to leaf litter; late night, the user: the leaf litter with its big leaves looked odd under the few palms — now dense low undergrowth, small even features (no tiling grid)"
+    },
+    "Ground_Litter": {
+      "seam": "both",
+      "size": 2048,
+      "normal": 1.8,
+      "seed": 211,
+      "prompt": "looking straight down onto a sunny tropical forest floor clearing, a mix of short fresh green grass blades, small round leafy ground plants, clover-like leaves and young seedlings, scattered dry fallen leaves in tan and brown, a few patches of reddish brown earth, light yellow-green and fresh green tones, many small features of similar size evenly spread over the whole frame, no large single leaves, no flowers, no stones",
+      "_comment": "2026-12-09 (v11), the user: 'more kinds of grass — the dark undergrowth everywhere is too dark': lighter patches inside the forest and the grass (IslandMap.GroundPatches)"
     },
     "Ground_Rock": {
       "seam": "both",
@@ -136,6 +144,46 @@
         0.88,
         0.86
       ]
+    },
+    "Sand_Black": {
+      "seam": "both",
+      "size": 2048,
+      "normal": 1.2,
+      "seed": 67,
+      "prompt": "a dark volcanic beach seen from directly above, medium grey and dark grey basalt sand, many scattered rounded pebbles of black basalt and pale grey stone 1 to 4 centimetres, streaks and patches of lighter ash grey dry sand between darker damp grey sand, high detail, varied texture, overall medium dark grey tone, no footprints",
+      "_comment": "2026-12-09: beaches of basalt islands (PLAN_TerrainAAA 6); night (v11), the user: the black beach read as one flat dark band with no texture — lighter mixed grains, small pebbles, swash marks"
+    },
+    "Sand_Golden": {
+      "seam": "both",
+      "size": 2048,
+      "normal": 1.2,
+      "seed": 71,
+      "prompt": "macro photograph of dry pale golden beach sand seen from directly above, fine warm beige and light honey coloured quartz grains, a few white grains and tiny shell fragments scattered randomly, completely flat uniform even grain, no ripples, no lines, no streaks and no footprints",
+      "_comment": "2026-12-09: beaches of sandstone islands"
+    },
+    "Beach_Shingle": {
+      "seam": "both",
+      "size": 2048,
+      "normal": 2.0,
+      "seed": 47,
+      "prompt": "a shingle beach seen from directly above, tightly packed smooth rounded pebbles and cobbles 3 to 12 centimetres across, grey, white, tan and dark brown stones of mixed sizes, a little coarse sand between them, evenly spread over the whole frame",
+      "_comment": "2026-12-09: beaches on wave-exposed headlands"
+    },
+    "Sand_Wet": {
+      "seam": "both",
+      "size": 2048,
+      "normal": 1.0,
+      "seed": 67,
+      "prompt": "macro photograph of wet tropical beach sand seen from directly above, fine damp darker beige sand with a faint glossy sheen, a few tiny shell fragments scattered randomly, completely flat uniform even surface over the whole frame, no ripples, no water edge, no lines, no streaks, no footprints",
+      "_comment": "2026-12-09: the wet band along the waterline"
+    },
+    "Beachrock": {
+      "seam": "both",
+      "size": 2048,
+      "normal": 1.8,
+      "seed": 59,
+      "prompt": "flat grey beachrock slabs on a tropical shore seen from directly above, cemented sandstone plates broken by irregular cracks, small shallow puddles, patches of green and brown algae, pale sand filling the cracks, evenly spread over the whole frame",
+      "_comment": "2026-12-09: cemented slabs along the waterline of limestone and sandstone beaches"
     }
   }
 }

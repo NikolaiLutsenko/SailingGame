@@ -69,6 +69,13 @@ namespace SailingGame.MapGen
                 if (u.type == IslandArchetype.Atoll) sizeScale = Math.Min(sizeScale, 1.2f);
                 if (u.type == IslandArchetype.Skerries) u.clusterRadius = rng.Range(80f, 220f);
                 else u.island = Island.Roll(u.type, k, useed, theme, sizeScale, s.islandSizeScale);
+                // v11: no island wider than maxIslandBound — a main island 5 km in radius on the 11 km map left room for
+                // nothing else, so the other islands (the mountains among them) were dropped on most maps
+                for (int fit = 0; fit < 3 && u.island != null && u.Bound > s.maxIslandBound; fit++)
+                {
+                    sizeScale *= Math.Max(0.5f, s.maxIslandBound / u.Bound * 0.98f);
+                    u.island = Island.Roll(u.type, k, useed, theme, sizeScale, s.islandSizeScale);
+                }
                 u.sizeScale = sizeScale;
                 units.Add(u);
             }
@@ -89,8 +96,10 @@ namespace SailingGame.MapGen
             foreach (var u in order)
             {
                 bool ok = false;
-                // v7: an island that finds no room is rolled again 20% smaller (up to 3 times) rather than dropped
-                for (int shrink = 0; shrink < 4 && !ok; shrink++)
+                // v7: an island that finds no room is rolled again 20% smaller (up to 3 times) rather than dropped;
+                // v11: up to 5 times (to 33 %) — on most maps only the main island fitted, the mountains were dropped
+                // and every map was one ridge or one hill island (the user: "the islands went flat")
+                for (int shrink = 0; shrink < 6 && !ok; shrink++)
                 {
                     if (shrink > 0)
                     {
@@ -98,7 +107,7 @@ namespace SailingGame.MapGen
                         u.sizeScale *= 0.8f;
                         u.island = Island.Roll(u.type, u.index, useed, theme, u.sizeScale, s.islandSizeScale);
                     }
-                    for (int attempt = 0; attempt < 400 && !ok; attempt++)   // v6: 400 (was 120), the sea is smaller
+                    for (int attempt = 0; attempt < (shrink < 4 ? 400 : 250) && !ok; attempt++)   // v6: 400 (was 120), the sea is smaller
                     {
                         SampleCandidate(map.style, u, main, s, ref rng, chainAngle, chainOffset, chainBend, out float cx, out float cz);
                         if (!Fits(u, cx, cz, placed, s, s.minChannel)) continue;
@@ -471,8 +480,16 @@ namespace SailingGame.MapGen
             if (s.erosion)
                 HydraulicErosion.Run(h, res, s.cellSize, s.erosionDroplets, MapHash.Hash(useed, MapStream.Erosion), s.erosionParams);
 
+            // river valleys from the summits to the sea (v9, MECHANICS.md M19.8); NO_STREAM=1 leaves it out
+            if (Environment.GetEnvironmentVariable("NO_STREAM") != "1") StreamErosion.Run(h, res, s.cellSize);
+
+            // sharp rock by geology: karst towers, basalt knife ridges, sandstone terraces, headland cliffs, stacks (v8)
+            // NO_RELIEF=1 (environment) leaves it out: before/after slope measurements of a seed
+            if (Environment.GetEnvironmentVariable("NO_RELIEF") != "1") RockRelief.Apply(map, h, owner, MapHash.Hash(useed, MapStream.Relief));
+
             map.biome = MapBiomes.Classify(map, owner, anyCoast ? dist : null, reef, seaRock, seaSand, MapHash.Hash(useed, MapStream.Biome));
             ScaleUp(map, s.worldScale, s.peakKnee, s.peakSoften);
+            SmoothCoast(map.height, res);
             map.FindStarts(s.startSeparation, s.startOpenRadius, s.startMinDepth, MapHash.Hash(useed, MapStream.Layout, 99));
 
             map.generationSeconds = (float)timer.Elapsed.TotalSeconds;
@@ -480,6 +497,76 @@ namespace SailingGame.MapGen
         }
 
         static float Sq(float x) => x * x;
+
+        /// <summary>
+        /// v11 (2026-12-09, the user: "still a staircase, smaller"): the waterline is where the bilinear heights cross
+        /// 0. A land cell 0.05…50 m high next to a water cell several metres deep (or the other way round) puts that
+        /// crossing right at one of the cells, so the shore (and the surf, and grounding) followed the 16 m grid in steps —
+        /// worst along the channels (steep banks) and on the flat sediment beaches the erosion leaves at 0.05 m. Here a
+        /// smooth field — the signed distance to the shore (cells, + on land), blurred twice over 3×3 — says where the
+        /// shore runs between cells, and each land/water pair gets heights that cross 0 there: the water cell deepens
+        /// (to −25 m at most), or where it is already deeper than that needs, the land cell rises (by 6 m at most); two rounds.
+        /// </summary>
+        const int CoastRounds = 2;
+        const float CoastMaxDeepen = -25f, CoastMaxRaise = 6f;   // m
+
+        static void SmoothCoast(float[] h, int res)
+        {
+            int n = res * res;
+            var water = new bool[n];
+            var land = new bool[n];
+            bool anyW = false, anyL = false;
+            for (int k = 0; k < n; k++) { water[k] = h[k] <= 0f; land[k] = !water[k]; anyW |= water[k]; anyL |= land[k]; }
+            if (!anyW || !anyL) return;
+            var toWater = new float[n]; var toLand = new float[n];
+            DistanceField.Compute(water, res, toWater, new int[n]);
+            DistanceField.Compute(land, res, toLand, new int[n]);
+            var field = new float[n];
+            for (int k = 0; k < n; k++) field[k] = land[k] ? toWater[k] - 0.5f : 0.5f - toLand[k];
+            for (int pass = 0; pass < 2; pass++) BoxBlur(field, res, 1);
+            // cells at the waterline itself (0, or the ±0.05 m floors of the erosion and the sea floor) put the crossing
+            // exactly on the grid point: give them a height from the field (≈ 1 m a cell on land, 1.5 m at sea)
+            for (int k = 0; k < n; k++)
+                if (Math.Abs(h[k]) < 0.1f)
+                    h[k] = field[k] > 0f ? Math.Max(0.06f, field[k]) : Math.Min(-0.06f, 1.5f * field[k]);
+            int[] off = { -1, 1, -res, res };
+            var wantW = new float[n]; var cntW = new int[n];
+            var wantL = new float[n]; var cntL = new int[n];
+            // twice: a cell moved for one neighbour shifts the crossing toward its others
+            for (int round = 0; round < CoastRounds; round++)
+            {
+                System.Array.Clear(wantW, 0, n); System.Array.Clear(cntW, 0, n);
+                System.Array.Clear(wantL, 0, n); System.Array.Clear(cntL, 0, n);
+                for (int j = 1; j < res - 1; j++)
+                    for (int i = 1; i < res - 1; i++)
+                    {
+                        int l = j * res + i;
+                        if (h[l] <= 0f || field[l] <= 0f) continue;
+                        foreach (int o in off)
+                        {
+                            int w = l + o;
+                            if (h[w] > 0f || field[w] >= 0f) continue;
+                            // the field crosses 0 at t = fl / (fl − fw) from the land cell: heights with the same t
+                            float ratio = Math.Max(0.05f, Math.Min(20f, -field[w] / Math.Max(1e-3f, field[l])));   // = −hw / hl
+                            wantW[w] += -h[l] * ratio; cntW[w]++;
+                            wantL[l] += -h[w] / ratio; cntL[l]++;
+                        }
+                    }
+                for (int k = 0; k < n; k++)
+                {
+                    if (cntW[k] > 0)
+                    {
+                        float want = Math.Max(CoastMaxDeepen, wantW[k] / cntW[k]);
+                        if (want < h[k]) h[k] = Math.Min(-0.05f, want);
+                    }
+                    if (cntL[k] > 0)
+                    {
+                        float want = Math.Min(h[k] + CoastMaxRaise, wantL[k] / cntL[k]);
+                        if (want > h[k]) h[k] = want;
+                    }
+                }
+            }
+        }
 
         /// <summary>
         /// v6: generator units → game meters. Distances ×k, land heights ×k, water depths unchanged (drafts).

@@ -206,8 +206,12 @@ namespace SailingGame.World
                 terrain.terrainData.terrainLayers = ls;
             }
             int n = 0;
-            foreach (var (name, eye, at) in views)
+            foreach (var (name, eye0, at) in views)
             {
+                // never inside the land (2026-12-09: with the taller mountains of v11 a view 900 m out from the shore
+                // could stand inside another island and show the terrain from below)
+                var eye = eye0;
+                eye.y = Mathf.Max(eye.y, Ground(eye) + 6f);
                 go.transform.SetPositionAndRotation(eye, Quaternion.LookRotation(at - eye, Vector3.up));
                 // a few frames: the flora gathers for the new view, the sky and the exposure settle
                 // (the clouds build up their picture over many frames)

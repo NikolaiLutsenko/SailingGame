@@ -54,15 +54,20 @@ namespace SailingGame.MapGen
                     float rockLine0 = isl != null ? isl.rockLine : 999f;
                     Biome b;
                     float rockLine = rockLine0 + Math.Min(25f, rockLine0 * 0.2f) * Noise2D.Fbm(sRock, x / 300f, z / 300f, 2);
-                    if (slope > 1.1f) b = Biome.Cliff;
+                    // v11 (taller mountains, the user wants them green as on the references): cliff from 1.5 (≈ 56°,
+                    // was 1.1 ≈ 48°), bare rock from 1.3 (≈ 52°, was 1.05) — high tropical islands keep their forest on
+                    // slopes of 50–60°, the bare rock is the walls and crests
+                    if (slope > 1.5f) b = Biome.Cliff;
                     else if ((hk < sandLine * (1f - slope * 2.5f)) || (toCoast < 20f && slope < 0.3f && hk < sandLine + 1f))
                         b = Biome.Sand;
-                    else if (hk > rockLine || slope > 0.75f) b = Biome.Rock;
+                    // 2026-12-09 (late night, §8): bare rock from 46° (was 37°): the valley sides the stream erosion leaves at
+                    // ≈ 40° are forest on the references; the rock shows on crests, cliffs and the walls of the masses
+                    else if (hk > rockLine || slope > 1.3f) b = Biome.Rock;
                     else
                     {
                         float v = 0.5f + 0.5f * Noise2D.Fbm(sVeg, x / 260f, z / 260f, 3) + 0.12f * Noise2D.Fbm(sVeg2, x / 55f, z / 55f, 2);
                         // forest thins out toward the rock line and on steep ground
-                        float chance = forest - Math.Max(0f, hk - (rockLine - 50f)) / 60f - Math.Max(0f, slope - 0.45f);
+                        float chance = forest - Math.Max(0f, hk - (rockLine - 50f)) / 60f - 0.8f * Math.Max(0f, slope - 1f);   // v11: thins from slope 1 (was 0.75)
                         b = v < chance ? Biome.Forest : Biome.Grass;
                     }
                     biome[k] = (byte)b;

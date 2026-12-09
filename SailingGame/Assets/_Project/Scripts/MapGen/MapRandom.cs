@@ -30,6 +30,7 @@ namespace SailingGame.MapGen
         public const ulong Erosion = 5;
         public const ulong Biome = 6;
         public const ulong Reef = 7;
+        public const ulong Relief = 8;     // v8: RockRelief (towers, terraces, cliffs)
     }
 
     /// <summary>SplitMix64 generator. A struct: pass by ref.</summary>
