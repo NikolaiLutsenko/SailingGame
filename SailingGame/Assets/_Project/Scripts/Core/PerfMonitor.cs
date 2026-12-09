@@ -202,9 +202,18 @@ namespace SailingGame.Core
             int n = frameMs.Count;
             if (n == 0) { ResetWindow(); return; }
             frameMs.Sort();
+            // 2026-12-09: frames over 250 ms (the window losing focus — the game stops while you take a screenshot —
+            // or a map being put in) are counted apart: one 5 s stall in a 5 s window read as "140 fps" while every
+            // other frame took 3–4 ms
             double sum = 0;
-            foreach (float f in frameMs) sum += f;
-            float avg = (float)(sum / n);
+            int kept = 0, stalls = 0;
+            float stallMs = 0f;
+            foreach (float f in frameMs)
+            {
+                if (f > 250f) { stalls++; stallMs += f; continue; }
+                sum += f; kept++;
+            }
+            float avg = kept > 0 ? (float)(sum / kept) : (float)((sum + stallMs) / n);
             float p95 = frameMs[Mathf.Min(n - 1, (int)(n * 0.95f))];
             float max = frameMs[n - 1];
             double tickToMs = 1000.0 / Stopwatch.Frequency;
@@ -214,6 +223,7 @@ namespace SailingGame.Core
             sb.Append(DateTime.Now.ToString("HH:mm:ss", ci))
               .Append(tag != null ? " [" + tag + "]" : "")
               .AppendFormat(ci, " fps {0:F0} | frame avg {1:F2} p95 {2:F2} max {3:F2} ms", 1000f / avg, avg, p95, max);
+            if (stalls > 0) sb.AppendFormat(ci, " | stalls {0} ({1:F1} s, not in fps)", stalls, stallMs / 1000f);
             if (timingFrames > 0)
                 sb.AppendFormat(ci, " | cpu main {0:F2} render {1:F2} gpu {2:F2} ms",
                     cpuMain / timingFrames, cpuRender / timingFrames, gpu / timingFrames);
