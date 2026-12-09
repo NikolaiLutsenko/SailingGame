@@ -28,6 +28,12 @@ namespace SailingGame.Weather
         public CloudLook look = CloudLook.Default;
         [Tooltip("A change of weather (F11 Apply) blends the clouds over this, s; a battle's weather comes at once")]
         public float transition = 20f;
+        [Tooltip("The rain cells drawn now: from the weather's rain layer (Data/Weather/Rain), blended like the clouds")]
+        public RainLook rain;
+        [Tooltip("How long a rain cell grows from the base layer to its full top, life seconds (÷ lifeSpeed in game)")]
+        public float rainGrow = 1200f;
+        [Tooltip("Wind shear: a cloud's upper part stands this far downwind per metre above its base (tall ones overhang)")]
+        public float lean = 0.2f;
 
         [Header("Layer")]
         [Tooltip("How sharp the edge of a cloud is (coverage over its threshold × this)")]
@@ -123,7 +129,9 @@ namespace SailingGame.Weather
             AmbientId = Shader.PropertyToID("_CloudAmbient"),
             ShadowMapId = Shader.PropertyToID("_CloudShadowMap"), ShadowRectId = Shader.PropertyToID("_CloudShadowRect"),
             RayId = Shader.PropertyToID("_CloudRay"), LodId = Shader.PropertyToID("_CloudLod"),
-            LightEveryId = Shader.PropertyToID("_CloudLightEvery"), BaseId = Shader.PropertyToID("_CloudBase"),
+            LightEveryId = Shader.PropertyToID("_CloudLightEvery"),
+            LeanId = Shader.PropertyToID("_CloudLean"),
+            RainAId = Shader.PropertyToID("_RainCellsA"), RainBId = Shader.PropertyToID("_RainCellsB"), RainCountId = Shader.PropertyToID("_RainCellCount"), BaseId = Shader.PropertyToID("_CloudBase"),
             ReflectId = Shader.PropertyToID("_CloudReflect"), SkyLookId = Shader.PropertyToID("_WeatherSkyLook"),
             ErosionId = Shader.PropertyToID("_CloudErosion"), ErodeId = Shader.PropertyToID("_CloudErode"), WispId = Shader.PropertyToID("_CloudWisp"),
             ErosionOutId = Shader.PropertyToID("_ErosionOut"),
@@ -174,8 +182,9 @@ namespace SailingGame.Weather
                 wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Bilinear, name = "Cloud Edges",
             };
             erosionTex.Create();
-            map = Map2D(MapSize, RenderTextureFormat.RGHalf, TextureWrapMode.Clamp, "Cloud Map");
-            farMap = Map2D(MapSize, RenderTextureFormat.RGHalf, TextureWrapMode.Clamp, "Cloud Map Far");
+            // RGBA: coverage, age, how tall the clouds may grow here, rain cell share (E2R step 3)
+            map = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Map");
+            farMap = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Map Far");
             shadow = Map2D(ShadowSize, RenderTextureFormat.RHalf, TextureWrapMode.Clamp, "Cloud Shadow");
 
             cs.SetInt("_DetailSize", DetailSize);
@@ -191,7 +200,11 @@ namespace SailingGame.Weather
             SceneManager.sceneLoaded += OnScene;
             WeatherSystem.Changed += OnWeather;
             if (WeatherSystem.Instance != null && WeatherSystem.Instance.Selection.state != null)
+            {
                 look = from = target = WeatherSystem.Instance.Snapshot.clouds;
+                rain = rainFrom = rainTarget = WeatherSystem.Instance.Snapshot.rain;
+                cells.Build(WeatherSystem.Instance.Seed);
+            }
             Debug.Log("[Weather] clouds: on, half resolution + checkerboard (F11 → Clouds)");
         }
 
@@ -203,6 +216,7 @@ namespace SailingGame.Weather
             if (Application.isPlaying) return;
             Shader.SetGlobalVector("_CloudReflect", Vector4.zero);
             Shader.SetGlobalVector("_CloudShadowRect", Vector4.zero);
+            RainCells.Clear();
         }
 #endif
 
@@ -218,6 +232,7 @@ namespace SailingGame.Weather
             // mirror of clouds from a missing (white) map — white blotches (2026-12-09)
             Shader.SetGlobalVector(ShadowRectId, Vector4.zero);
             Shader.SetGlobalVector(ReflectId, Vector4.zero);
+            RainCells.Clear();
             void Kill(Object o) { if (o != null) Destroy(o); }
             Kill(material); Kill(detail); Kill(erosionTex); Kill(map); Kill(farMap); Kill(shadow);
         }
@@ -225,17 +240,26 @@ namespace SailingGame.Weather
         void OnScene(Scene s, LoadSceneMode m) { skyChecked = false; blend = 1f; }
 
         CloudLook from, target;
+        RainLook rainFrom, rainTarget;
         float blend = 1f;
+        readonly RainCells cells = new RainCells();
+
+        /// <summary>The rain cells now (task E2R): the drawing and, later, the squalls read them.</summary>
+        public RainCells Cells => cells;
 
         /// <summary>New weather: a battle's (the first in a while) comes at once, a change in the overlay blends.</summary>
         void OnWeather(WeatherSystem w)
         {
+            cells.Build(w.Seed);
             var next = w.Snapshot.clouds;
-            if (next.ToString() == target.ToString()) return;   // the sun or the time of day moved, not the clouds
+            var nextRain = w.Snapshot.rain;
+            // The sun or the time of day moved, not the clouds
+            if (next.ToString() == target.ToString() && nextRain.ToString() == rainTarget.ToString()) return;
             target = next;
-            if (w.BattleStart || transition <= 0f) { look = from = target; blend = 1f; }
-            else { from = look; blend = 0f; }
-            Debug.Log($"[Weather] clouds → {w.Selection}: {target}" + (blend < 1f ? $" (over {transition:F0} s)" : ""));
+            rainTarget = nextRain;
+            if (w.BattleStart || transition <= 0f) { look = from = target; rain = rainFrom = rainTarget; blend = 1f; }
+            else { from = look; rainFrom = rain; blend = 0f; }
+            Debug.Log($"[Weather] clouds → {w.Selection}: {target}; rain cells {rainTarget}" + (blend < 1f ? $" (over {transition:F0} s)" : ""));
         }
 
         bool skyChecked, haveSky, on;
@@ -251,6 +275,20 @@ namespace SailingGame.Weather
             data.scriptableRenderer.EnqueuePass(pass);
         }
 
+        /// <summary>The rain cells in the scene view (and the game view with gizmos on): base ring and top, until they are drawn.</summary>
+        void OnDrawGizmos()
+        {
+            if (!Application.isPlaying || Instance != this) return;
+            for (int i = 0; i < cells.Count; i++)
+            {
+                Vector4 p = cells.PlaceOf(i), sh = cells.ShapeOf(i);
+                Gizmos.color = new Color(0.3f, 0.6f, 1f, 0.3f + 0.7f * sh.y);
+                var b = new Vector3(p.x, look.baseHeight, p.y);
+                Gizmos.DrawWireSphere(b, p.z);
+                Gizmos.DrawLine(b, new Vector3(p.x, p.w, p.y));
+            }
+        }
+
         void LateUpdate()
         {
             if (!skyChecked)
@@ -262,13 +300,14 @@ namespace SailingGame.Weather
             }
             var cam = Camera.main;
             on = show && haveSky && cam != null;
-            if (!on) { Shader.SetGlobalVector(ShadowRectId, Vector4.zero); Shader.SetGlobalVector(ReflectId, Vector4.zero); return; }
+            if (!on) { Shader.SetGlobalVector(ShadowRectId, Vector4.zero); Shader.SetGlobalVector(ReflectId, Vector4.zero); RainCells.Clear(); return; }
 
             float dt = Time.deltaTime;
             if (blend < 1f)
             {
                 blend = Mathf.Min(1f, blend + Time.unscaledDeltaTime / Mathf.Max(transition, 0.01f));
                 look = CloudLook.Lerp(from, target, Mathf.SmoothStep(0f, 1f, blend));
+                rain = RainLook.Lerp(rainFrom, rainTarget, Mathf.SmoothStep(0f, 1f, blend));
             }
             clock += dt * lifeSpeed;
             var wind = WindSystem.Instance;
@@ -282,6 +321,7 @@ namespace SailingGame.Weather
             billowShift.y -= rise * lifeSpeed * dt;
 
             Vector3 c = cam.transform.position;
+            cells.Update(rain, dt * lifeSpeed, rainGrow, drift, c, look.baseHeight);
             // The maps follow the camera in whole texels (no shimmer)
             float range = maxDistance;
             float texel = 2f * range / MapSize;
@@ -301,6 +341,19 @@ namespace SailingGame.Weather
             cs.SetInt("_ShadowSize", ShadowSize);
             cs.SetVector(MapParamsId, new Vector4(look.coverage, Mathf.Max(look.cellSize, 100f), clock, Mathf.Max(life, 1f)));
             cs.SetVector(MapDriftId, drift);
+            // The rain cells into the maps, and how tall the tallest stands (the march and the shadow reach up to it)
+            cs.SetVectorArray(RainAId, cells.GpuA);
+            cs.SetVectorArray(RainBId, cells.GpuB);
+            cs.SetInt(RainCountId, cells.Count);
+            float tallest = layer.y;
+            for (int i = 0; i < cells.Count; i++) tallest = Mathf.Max(tallest, cells.PlaceOf(i).w * 1.05f - look.baseHeight);
+            float range0 = maxDistance, fRange0 = Mathf.Max(farDistance, range0);
+            var far = new Vector4(range0 * 0.8f, range0 * 0.98f, fRange0, tallest);
+            cs.SetVector(FarId, far);
+            Vector2 leanV = Vector2.zero;
+            if (wind != null) { Vector3 wd = WindSystem.DirToVector(wind.MeanDirection); leanV = new Vector2(wd.x, wd.z) * lean; }
+            cs.SetVector(LeanId, leanV);
+            Shader.SetGlobalVector(LeanId, leanV);
             cs.SetTexture(kMap, MapOutId, map);
             int gm = MapSize / 8;
             cs.Dispatch(kMap, gm, gm, 1);
@@ -323,7 +376,7 @@ namespace SailingGame.Weather
             Shader.SetGlobalTexture(MapId, map);
             Shader.SetGlobalTexture(FarMapId, farMap);
             Shader.SetGlobalVector(FarRectId, farRect);
-            Shader.SetGlobalVector(FarId, new Vector4(range * 0.8f, range * 0.98f, fRange, 0f));
+            Shader.SetGlobalVector(FarId, far);
             Shader.SetGlobalTexture(DetailId, detail);
             Shader.SetGlobalTexture(ErosionId, erosionTex);
             Shader.SetGlobalVector(WispId, new Vector4(Mathf.Max(wispReach, 0.001f), wispDensity, 0f, 0f));

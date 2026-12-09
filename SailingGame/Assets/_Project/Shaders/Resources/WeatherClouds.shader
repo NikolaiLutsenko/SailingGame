@@ -120,12 +120,12 @@ Shader "Hidden/SailingGame/Clouds"
             {
                 float c;
                 float3 q = p + L * k;
-                return CloudDensity(q, h + L.y * k, CloudMapAtDistance(q.xz, distance), detailDistance, c);
+                return CloudDensity(q, h + L.y * k, CloudMapAtPoint(q, h + L.y * k, distance), detailDistance, c);
             }
 
             float SunMap(float3 p, float h, float3 L, float k, float distance)
             {
-                return CloudShape(CloudMapAtDistance(p.xz + L.xz * k, distance).x, h + L.y * k);
+                return CloudShape(CloudMapAtDistance(p.xz + L.xz * k - CloudLeanAt(h + L.y * k), distance), h + L.y * k);
             }
 
             // The far light samples see a neighbouring cloud softly (sharpness 1.5, not the edge's 4) and in four steps,
@@ -139,7 +139,7 @@ Shader "Hidden/SailingGame/Clouds"
                 const float k[6] = { 330.0, 520.0, 760.0, 1050.0, 1500.0, 2150.0 };
                 const float w[6] = { 200.0, 220.0, 260.0, 320.0, 450.0, 650.0 };
                 [unroll] for (int i = 0; i < 6; i++)
-                    od += CloudShapeK(CloudMapAtDistance(p.xz + L.xz * k[i], distance).x, h + L.y * k[i], 1.5) * w[i];
+                    od += CloudShapeK(CloudMapAtDistance(p.xz + L.xz * k[i] - CloudLeanAt(h + L.y * k[i]), distance), h + L.y * k[i], 1.5) * w[i];
                 return od;
             }
 
@@ -188,7 +188,7 @@ Shader "Hidden/SailingGame/Clouds"
                 float hc = cam.y;
                 float b = (EarthR + hc) * V.y;
                 float tIn = ShellExit(b, hc, _CloudLayer.x - _CloudBase.x - _CloudBase.y);   // the lowest a base hangs
-                float tOut = ShellExit(b, hc, _CloudLayer.x + _CloudLayer.y);
+                float tOut = ShellExit(b, hc, _CloudLayer.x + max(_CloudLayer.y, _CloudFar.w));   // rain cells stand taller
                 float tMax = _CloudFar.z;   // past the near map (_CloudRay.x) the far one goes on to the horizon
                 if (tIn > tMax) return 0.0;
                 tOut = min(tOut, tMax);
@@ -232,9 +232,9 @@ Shader "Hidden/SailingGame/Clouds"
                     small = clamp(t * _CloudLod.z, 12.0, 200.0) * (1.0 + 2.0 * farK);
                     float3 p = cam + V * t;
                     float h = hc + V.y * t + t * t / (2.0 * EarthR);
-                    float2 m = CloudMapAtDistance(p.xz, t);
+                    float4 m = CloudMapAtPoint(p, h, t);
                     // cheap: could the 3D levels (and a base hanging lower than the average) reach here?
-                    float shape = CloudShape(m.x + reach, h + _CloudBase.y * 0.5);
+                    float shape = CloudShape(float4(m.x + reach * (1.0 + 0.6 * m.w) + 0.2 * m.w, m.yzw), h + _CloudBase.y * 0.5);
                     if (shape <= 0.0)
                     {
                         lightAge = 0; lightFresh = true;
@@ -274,8 +274,9 @@ Shader "Hidden/SailingGame/Clouds"
                             lit += a * exp(-od * kd) * Phase(cosT, kg);
                             a *= aStep * (o == 0 ? _CloudDetailLight.y : 1.0); kd *= kdStep; kg *= 0.5;
                         }
-                        float hf = saturate((h - _CloudLayer.x) / _CloudLayer.y);
-                        float3 amb = lerp(ambLow, ambTop, hf) * exp(-CloudAbove(m.x, h) * _CloudLayer.z * 0.06);
+                        float hf = saturate((h - _CloudLayer.x) / CloudHeight(m));
+                        // (capped at 2 km of cloud above: under a rain cell's 4 km tower the base went black)
+                        float3 amb = lerp(ambLow, ambTop, hf) * exp(-min(CloudAbove(m, h), 2000.0) * _CloudLayer.z * 0.06);
                         amb *= 1.0 - _CloudLod.w * crevice;   // the sky reaches into crevices less
                         float3 S = (sunCol * lit + amb) * sigma;
                         float Ts = exp(-sigma * small);

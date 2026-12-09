@@ -9,7 +9,7 @@
 
 RWTexture3D<float> _DetailOut;
 RWTexture3D<float2> _ErosionOut;
-RWTexture2D<float2> _MapOut;
+RWTexture2D<float4> _MapOut;
 RWTexture2D<float> _ShadowOut;
 
 uint _DetailSize, _MapSize, _ShadowSize, _ErosionSize;
@@ -17,6 +17,10 @@ float4 _MapParams;     // x: coverage 0..1; y: cell size, m; z: the clouds' cloc
 float4 _MapDrift;      // xy: how far the air has drifted, m
 float4 _ShadowRect;    // xy: world xz of the shadow map's corner; z: its texel, m; w: shadow strength
 float4 _SunDir;        // toward the sun
+// The rain cells (Weather/RainCells, E2R): A — world x, z, base radius, top (m above the sea); B — grown 0..1, presence
+// 0..1, seed
+float4 _RainCellsA[48], _RainCellsB[48];
+int _RainCellCount;
 
 // ------------------------------------------------------------------ noise (Dave Hoskins' hashes)
 
@@ -192,7 +196,50 @@ void Map(uint3 id : SV_DispatchThreadID)
         float body = bodyOn * pow(m, 0.7) * (lerp(0.3, 0.45, smoothstep(0.6, 1.0, cov)) + 0.15 * Fbm(q / 1500.0 + 2.1));
         if (body > v.x) v = float2(body, 0.5);   // the body is mid-life: no growing, no fraying
     }
-    _MapOut[id.xy] = v;
+    float4 o = float4(v, _CloudLayer.y, 0.0);
+
+    // Rain cells (E2R step 3): a tall cloud of its own over the base ones. Its body is a dome of the cell's height on
+    // a ragged, lobed outline (the air's bent coordinates, plus a slow lobe noise of its own), its top uneven (several
+    // heads). Where its top stands higher than the base clouds' it takes the point; the 3D levels make the rest
+    for (int i = 0; i < _RainCellCount; i++)
+    {
+        float4 A = _RainCellsA[i], B = _RainCellsB[i];
+        float2 d = p - A.xy;
+        if (dot(d, d) > A.z * A.z * 5.0) continue;   // stretched and lobed it reaches ~2.2 radii
+        float2 rel = (q - (A.xy - _MapDrift.xy)) / A.z;   // in radii, in the bent air (it drifts with the cell)
+        // Each cell its own outline (2026-12-09, the user: three alike pancakes): drawn out ×1–2.5, lobes 0.35–0.85
+        float2 axis; sincos(B.z * 2.399, axis.y, axis.x);
+        float stretch = 1.0 + 1.5 * frac(B.z * 0.618);
+        float lobes = lerp(0.35, 0.85, frac(B.z * 0.377));
+        rel = float2(dot(rel, axis) / stretch, (rel.x * axis.y - rel.y * axis.x) * sqrt(stretch));
+        float r = length(rel);
+        r *= 1.0 + lobes * (Fbm(rel * 1.3 + B.z) - 0.5) * 1.6 + 0.3 * (Fbm(rel * 3.1 + B.z * 1.7) - 0.5);
+        // A rounded body (its sides slope in as the dome rises, so the 3D levels shape them) ...
+        // (^0.7, not √: √ stood the outer edge up as a wall, its foot a right angle with the flat base)
+        float cellBody = pow(saturate(1.0 - r * r), 0.7) * B.y;
+        if (cellBody <= 0.0) continue;
+        float height = max(A.w - _CloudLayer.x, _CloudLayer.y);
+        // ... and a strong noise over the cell in its coverage, not in its height: low, middle and high parts, each
+        // with a rounded top — separate towers (2026-12-09: the height × noise with coverage ~1 stood the cell as a
+        // wall to that height and cut it off flat and wavy; the steep 2D edge showed as vertical streaks)
+        // The towers come and go: the noise slides slowly (a feature in ~6 min of game, 2026-12-09, the user: more life)
+        float2 flow = _MapParams.z * 0.0004 * float2(0.8, 0.6);
+        float hn = Fbm(rel * 1.6 + B.z * 3.1 + 4.4 + flow) * 0.65 + Fbm(rel * 3.7 + B.z * 1.3 - flow * 1.7) * 0.35;
+        // (a wide ramp, mostly under 1: saturated over a big patch, the top stood flat at the cell's height)
+        float heads = lerp(0.25, 0.95, smoothstep(0.25, 0.85, hn));
+        // ... with one main tower always: where the noise ran low over a whole cell it stood flat (2026-12-09, the
+        // user). Off the centre (up to 0.4 radii), ~0.5 radii wide
+        float2 mainAt = (float2(frac(B.z * 0.531), frac(B.z * 0.297)) - 0.5) * 0.8;
+        float2 dm = rel - mainAt;
+        heads = max(heads, 0.95 * exp(-dot(dm, dm) / 0.22));
+        float cellCov = cellBody * heads;
+        if (CloudTopShare(cellCov) * height > CloudTopShare(o.x) * o.z)
+            o = float4(cellCov, lerp(0.15, 0.5, B.x), height, max(o.w, cellBody));   // grows, never dissolves
+        else o.w = max(o.w, cellBody * 0.5);
+    }
+
+    // (Pieces breaking off the cells, 2026-12-09: popped and glitched at the map's scale — taken out, the user)
+    _MapOut[id.xy] = o;
 }
 
 // ------------------------------------------------------------------ the shadow on the sea
@@ -209,8 +256,20 @@ void Shadow(uint3 id : SV_DispatchThreadID)
     [unroll] for (int k = 0; k < N; k++)
     {
         float h = _CloudLayer.x + _CloudLayer.y * (k + 0.5) / N;
-        sum += CloudShape(CloudMapAt(g + slope * h).x, h);
+        sum += CloudShape(CloudMapAt(g + slope * h - CloudLeanAt(h)), h);
     }
     float depth = sum * (_CloudLayer.y / N) / ly * _CloudLayer.z;
+    // The rain cells' tall parts above the layer (E2R): a few more samples up to the tallest top
+    float over = _CloudFar.w - _CloudLayer.y;
+    [branch] if (over > 1.0)
+    {
+        float up = 0.0;
+        [unroll] for (int j = 0; j < 4; j++)
+        {
+            float h = _CloudLayer.x + _CloudLayer.y + over * (j + 0.5) / 4.0;
+            up += CloudShape(CloudMapAt(g + slope * h - CloudLeanAt(h)), h);
+        }
+        depth += up * (over / 4.0) / ly * _CloudLayer.z;
+    }
     _ShadowOut[id.xy] = exp(-depth * _ShadowRect.w);
 }

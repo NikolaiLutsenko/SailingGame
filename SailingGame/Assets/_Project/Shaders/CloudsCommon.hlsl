@@ -11,8 +11,10 @@
 #ifndef SAILINGGAME_CLOUDS_COMMON
 #define SAILINGGAME_CLOUDS_COMMON
 
-Texture2D<float2> _CloudMap;      // r: coverage; g: the age (0..1 of its life) of the cloud there
-Texture2D<float2> _CloudMapFar;   // the same, coarser, to the far clouds near the horizon
+// The maps: r — coverage; g — the age (0..1 of its life) of the cloud there; b — how tall the clouds here may grow above
+// the base, m (the layer's thickness, or a rain cell's: E2R step 3); a — how much of it is a rain cell (0..1)
+Texture2D<float4> _CloudMap;
+Texture2D<float4> _CloudMapFar;   // the same, coarser, to the far clouds near the horizon
 Texture3D<float> _CloudDetail;    // tiling Worley noise: 0 at the balls' centres, high between them
 Texture3D<float2> _CloudErosion;  // fine tiling noise for the edges: r — wisps (Perlin fBm), g — billows (Worley, 1 at centres)
 SamplerState cloud_linear_clamp_sampler;
@@ -21,7 +23,7 @@ SamplerState cloud_linear_repeat_sampler;
 float4 _CloudMapRect;       // xy: world xz of the map's corner; z: 1 / its size, m
 float4 _CloudMapFarRect;    // the same for the far map
 float4 _CloudFar;           // x: the near map gives way to the far one from here, m; y: ... fully by here; z: the farthest
-                            // cloud, m; w: 0
+                            // cloud, m; w: the tallest any cloud stands above the base now (the layer or a rain cell), m
 float4 _CloudLayer;         // x: base height, m; y: the tallest top above the base, m; z: extinction, 1/m; w: edge sharpness
 float4 _CloudNoiseScale;    // x, y, z: 1 / noise tile of the towers, small towers, billows, m
 float4 _CloudNoiseAmount;   // x, y, z: how far each pushes the surface (coverage); w: how much the base's edge is rounded
@@ -32,11 +34,12 @@ float4 _CloudErode;         // x: 1 / the edges' noise tile, m; y: how much of t
                             // distance, m; w: how far the billows' noise bends it (tile shares)
 float4 _CloudReflect;       // rgb: the clouds' undersides as the sea mirrors them (in the sky cube's units); a: 1 / haze, m (0 = off)
 float4 _CloudWisp;          // x: how far wisps reach out past the surface (coverage); y: their density
+float4 _CloudLean;          // xy: how far a cloud's upper part leans downwind, m per m above the base (wind shear)
 float4 _CloudBase;          // x: a big cloud's base sags this far below a small one's, m; y: bases vary ± this, m;
                             // z: 1 / the tile of that variation, m
 
-// Coverage and age at a point of the sea (0 outside the map)
-float2 CloudMapAt(float2 xz)
+// Coverage, age, height and rain share at a point of the sea (no cloud outside the map)
+float4 CloudMapAt(float2 xz)
 {
     float2 uv = (xz - _CloudMapRect.xy) * _CloudMapRect.z;
     if (any(uv < 0.0) || any(uv > 1.0)) return 0.0;
@@ -45,17 +48,17 @@ float2 CloudMapAt(float2 xz)
 
 // The map at a point a ray reaches at distance t: the near map (156 m a texel), then the far one (390 m) for the very
 // far clouds, blended between (E1, 2026-12-09)
-float2 CloudMapFarAt(float2 xz)
+float4 CloudMapFarAt(float2 xz)
 {
     float2 uv = (xz - _CloudMapFarRect.xy) * _CloudMapFarRect.z;
     if (any(uv < 0.0) || any(uv > 1.0)) return 0.0;
     return _CloudMapFar.SampleLevel(cloud_linear_clamp_sampler, uv, 0);
 }
 
-float2 CloudMapAtDistance(float2 xz, float t)
+float4 CloudMapAtDistance(float2 xz, float t)
 {
     if (t <= _CloudFar.x) return CloudMapAt(xz);
-    float2 far = CloudMapFarAt(xz);
+    float4 far = CloudMapFarAt(xz);
     if (t >= _CloudFar.y) return far;
     return lerp(CloudMapAt(xz), far, (t - _CloudFar.x) / (_CloudFar.y - _CloudFar.x));
 }
@@ -86,20 +89,9 @@ float CloudBaseVary(float2 xz)   // 0..1, the same tiling noise read flat at a b
     return _CloudDetail.SampleLevel(cloud_linear_repeat_sampler, float3(xz * _CloudBase.z, 0.37), 0);
 }
 
-// Density 0..1 from the map's coverage alone, with the bases' sag but not their variation (the shadow, far light)
-float CloudShapeK(float coverage, float h, float sharpness)
-{
-    float drop = CloudBaseDrop(coverage, 0.5);
-    float above = h - _CloudLayer.x + drop;
-    float hf = above / (_CloudLayer.y + drop);
-    if (hf < 0.0 || hf > 1.0) return 0.0;
-    return saturate((coverage - CloudThreshold(hf)) * sharpness) * CloudBottom(above);
-}
-
-float CloudShape(float coverage, float h) { return CloudShapeK(coverage, h, _CloudLayer.w); }
-
-// How far the 3D levels can push the surface out: the cheap test before the full density must not miss them
-float CloudReach() { return 0.45 * (_CloudNoiseAmount.x + _CloudNoiseAmount.y + _CloudNoiseAmount.z) + _CloudWisp.x; }
+// Wind shear leans the clouds: higher up they stand further downwind, so a tall one overhangs its base on that side
+// (E2R, 2026-12-09, the user: no overhangs). The map is read this far back at height h
+float2 CloudLeanAt(float h) { return _CloudLean.xy * max(h - _CloudLayer.x, 0.0); }
 
 // Each level reads the same tiling noise turned another way (2026-12-09: only scaled, the levels lined up on one
 // grid and the noise looked the same everywhere). Rotations about tilted axes, not about one of x/y/z
@@ -113,30 +105,74 @@ static const float3x3 CloudRotE = float3x3(-0.276,  0.659,  0.700,
                                             0.902,  0.420, -0.100,
                                            -0.360,  0.624, -0.694);
 
+// A rain cell's map is read a little aside, by a slow 3D noise (±450 m, ~1.8 km tile): each height of it sits a little
+// elsewhere, so its sides are not its map outline stood straight up — they were smooth walls with the texture drawn
+// into streaks (2026-12-09). Only on the cells (the rain share): the base clouds stay as they were
+float2 CloudCellWarp(float3 p)
+{
+    float3 q = (p + _CloudNoiseOffset.xyz) / 1800.0;
+    float a = _CloudDetail.SampleLevel(cloud_linear_repeat_sampler, q, 0);
+    float b = _CloudDetail.SampleLevel(cloud_linear_repeat_sampler, mul(CloudRot3, q) + 0.37, 0);
+    return (float2(a, b) - 0.45) * 900.0;
+}
+
+// The map at a point of a cloud: leaned with the wind, and on a rain cell bent aside by height
+float4 CloudMapAtPoint(float3 p, float h, float t)
+{
+    float2 xz = p.xz - CloudLeanAt(h);
+    float4 m = CloudMapAtDistance(xz, t);
+    [branch] if (m.w > 0.001)
+        m = CloudMapAtDistance(xz - CloudCellWarp(p) * saturate(m.w * 5.0), t);
+    return m;
+}
+
+// How tall the clouds at a map point may grow above the base, m: the layer's thickness, a rain cell's where one stands
+float CloudHeight(float4 m) { return max(m.z, 10.0); }
+
+// Density 0..1 from the map alone, with the bases' sag but not their variation (the shadow, far light)
+float CloudShapeK(float4 m, float h, float sharpness)
+{
+    float drop = CloudBaseDrop(m.x, 0.5);
+    float above = h - _CloudLayer.x + drop;
+    float hf = above / (CloudHeight(m) + drop);
+    if (hf < 0.0 || hf > 1.0) return 0.0;
+    return saturate((m.x - CloudThreshold(hf)) * sharpness) * CloudBottom(above);
+}
+
+float CloudShape(float4 m, float h) { return CloudShapeK(m, h, _CloudLayer.w); }
+
+// How far the 3D levels can push the surface out: the cheap test before the full density must not miss them
+float CloudReach() { return 0.45 * (_CloudNoiseAmount.x + _CloudNoiseAmount.y + _CloudNoiseAmount.z) + _CloudWisp.x; }
+
 float CloudBall(float3 p, float scale, float3 shift)
 {
     return 1.0 - _CloudDetail.SampleLevel(cloud_linear_repeat_sampler, p * scale + shift, 0);   // 1 at a ball's centre
 }
 
 // The full density at a point: the body, then levels 2–4. Also gives how deep in a crevice the point is (0..1)
-float CloudDensity(float3 p, float h, float2 m, float distance, out float crevice)
+float CloudDensity(float3 p, float h, float4 m, float distance, out float crevice)
 {
     crevice = 0.0;
     if (m.x <= 0.0) return 0.0;
     float vary = CloudBaseVary(p.xz + _CloudNoiseOffset.xz);   // moves with the air, as the rest of the noise
     float drop = CloudBaseDrop(m.x, vary);
     float above = h - _CloudLayer.x + drop;
-    float hf = above / (_CloudLayer.y + drop);
+    float hf = above / (CloudHeight(m) + drop);
     if (hf < 0.0 || hf > 1.0) return 0.0;
     float age = m.y;
+    // A rain cell's clouds are wilder: towers and billows push further (E2R, the user: more chaos in shape and billows)
+    float wild = 1.0 + 0.6 * m.w;
     float grow = 0.35 + 0.65 * smoothstep(0.1, 0.5, age);   // towers rise as the cloud matures
     float dissolve = smoothstep(0.65, 1.0, age);
     // The base bulges much less than the sides and the top: with crisp edges 0.55 hung bellies under some clouds
     // (2026-12-09; was 0.4 → 0.55 → 0.3)
-    float side = lerp(0.3, 1.0, saturate(hf * 4.0));
+    // The base's zones by the base layer's thickness, not the cloud's own height: on a rain cell 4 km tall a quarter
+    // of it left the lower kilometre a smooth stood-up outline, its texture stretched into streaks (2026-12-09)
+    float hb = above / (_CloudLayer.y + drop);
+    float side = lerp(0.3, 1.0, saturate(hb * 4.0));
     // The finer levels keep more on the base: texture, not bellies (small towers 45%, billows 70%)
-    float sideMid = lerp(0.45, 1.0, saturate(hf * 4.0));
-    float sideFine = lerp(0.7, 1.0, saturate(hf * 4.0));
+    float sideMid = lerp(0.45, 1.0, saturate(hb * 4.0));
+    float sideFine = lerp(0.7, 1.0, saturate(hb * 4.0));
     // The noise bent by the slow 9 km pattern: on a wide base (high coverage) the towers' 2 km tile showed as a coarse
     // repeating texture (2026-12-09)
     float3 q = p + _CloudNoiseOffset.xyz + float3(1.0, 0.3, -0.8) * ((vary - 0.5) * 1600.0);
@@ -144,13 +180,28 @@ float CloudDensity(float3 p, float h, float2 m, float distance, out float crevic
     float fine4 = saturate(1.0 - distance / _CloudNoiseFade.y);
 
     float b2 = CloudBall(q, _CloudNoiseScale.x, float3(0.0, 0.0, 0.0));
-    float cov = m.x + (b2 - 0.55) * _CloudNoiseAmount.x * grow * side;
+    float cov = m.x + (b2 - 0.55) * _CloudNoiseAmount.x * grow * side * wild;
+    // A rain cell's big lumps (~1.4 km, 3D): parts bulge out at some heights and draw in at others (E2R, 2026-12-09;
+    // not on the lower quarter: there they stacked the base into terraces). A bulge that grows the cell above its foot
+    // stood its sides up as vertical walls (twice) — taken back
+    float cellOn = saturate(m.w * 5.0);
+    [branch] if (cellOn > 0.0)
+    {
+        float b0 = CloudBall(mul(CloudRotE, q), _CloudNoiseScale.x * 0.4, float3(0.71, 0.23, 0.37));
+        cov += (b0 - 0.5) * 0.4 * m.w * smoothstep(0.25, 0.45, hf);
+        // The foot's edge rounded off over the first 700 m (a right angle with the flat base looked odd). Only near the
+        // edge (a low rain share): inside, the low parts of the cell would get holes in the base; and not by the share
+        // itself, which is 0 right at the edge (the first try rounded everything but the edge)
+        float foot = 1.0 - saturate(above / 700.0);
+        float edge = saturate(m.w * 20.0) * (1.0 - saturate(m.w * 2.5));
+        cov -= 0.35 * foot * foot * edge;
+    }
     float on2 = saturate(b2 * 2.0 - 0.6);                   // the towers on the towers sit on the towers' bulges
     float b3 = fine3 > 0.0 ? CloudBall(mul(CloudRot3, q), _CloudNoiseScale.y, float3(0.31, 0.17, 0.73)) : 0.55;
-    cov += (b3 - 0.55) * _CloudNoiseAmount.y * on2 * grow * sideMid * fine3;
+    cov += (b3 - 0.55) * _CloudNoiseAmount.y * on2 * grow * sideMid * fine3 * wild;
     float on3 = on2 * saturate(b3 * 2.0 - 0.6);
     float b4 = fine4 > 0.0 ? CloudBall(mul(CloudRot4, q), _CloudNoiseScale.z, float3(0.59, 0.83, 0.11)) : 0.55;
-    cov += (b4 - 0.55) * _CloudNoiseAmount.z * lerp(0.5, 1.0, on3) * sideFine * fine4;
+    cov += (b4 - 0.55) * _CloudNoiseAmount.z * lerp(0.5, 1.0, on3) * sideFine * fine4 * wild;
     // A dissolving cloud shrinks, thins and frays. The fraying reads two levels turned different ways and averaged
     // (2026-12-09: eaten along one noise's cell walls, a dissolving cloud showed a lattice)
     float fray = 0.0;
@@ -170,7 +221,7 @@ float CloudDensity(float3 p, float h, float2 m, float distance, out float crevic
     {
         float3 warp = (float3(b4, b3, b4) - 0.55) * _CloudErode.w;
         float2 n = _CloudErosion.SampleLevel(cloud_linear_repeat_sampler, mul(CloudRot3, q) * _CloudErode.x + warp, 0);
-        detail = lerp(n.x, 1.0 - n.y, saturate(hf * 2.5));         // high where the edge is eaten
+        detail = lerp(n.x, 1.0 - n.y, saturate(hb * 2.5));         // high where the edge is eaten
         cov -= (detail - 0.5) * 0.05 * fineE;                      // the outline itself, a little
         erode = detail * _CloudErode.y * fineE;
     }
@@ -180,7 +231,7 @@ float CloudDensity(float3 p, float h, float2 m, float distance, out float crevic
     crevice = max(crevice, saturate((0.5 - b4) * 2.0) * on2 * fine4 * 0.6);
     // Not on the base: from below the towers' crevice pattern printed itself on a wide flat base as dark blotches
     // (2026-12-09, overcast)
-    crevice *= lerp(0.15, 1.0, saturate(hf * 3.0));
+    crevice *= lerp(0.15, 1.0, saturate(hb * 3.0));
     // A crisp surface near: at the layer's sharpness the edge was a fog ~150 m deep, and the 40–150 m balls drowned
     // in it (E1 step 4, 2026-12-09). Far, the soft edge stays (a crisp one there would only flicker)
     float sharp = lerp(_CloudNoiseFade.z, _CloudLayer.w, saturate(distance / _CloudNoiseFade.w));
@@ -207,16 +258,17 @@ half3 CloudReflection(float3 pos, float3 R, half3 sky)
     if (_CloudReflect.a <= 0.0 || R.y <= 0.01) return sky;
     float h = _CloudLayer.x + _CloudLayer.y * 0.15;
     float t = max(h - pos.y, 0.0) / R.y;
-    float2 m = CloudMapAtDistance(pos.xz + R.xz * t, t);
-    float a = saturate(CloudShapeK(m.x, h, 2.0) * 1.5) * exp(-t * _CloudReflect.a);
+    float4 m = CloudMapAtDistance(pos.xz + R.xz * t - CloudLeanAt(h), t);
+    float a = saturate(CloudShapeK(m, h, 2.0) * 1.5) * exp(-t * _CloudReflect.a);
     return lerp(sky, (half3)_CloudReflect.rgb, (half)a);
 }
 
 // How much cloud there is straight above a point inside one, m (darkens the bases of tall clouds)
-float CloudAbove(float coverage, float h)
+float CloudAbove(float4 m, float h)
 {
-    float hf = (h - _CloudLayer.x) / _CloudLayer.y;
-    return max(CloudTopShare(coverage) - hf, 0.0) * _CloudLayer.y;
+    float height = CloudHeight(m);
+    float hf = (h - _CloudLayer.x) / height;
+    return max(CloudTopShare(m.x) - hf, 0.0) * height;
 }
 
 #endif

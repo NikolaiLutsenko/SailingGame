@@ -251,6 +251,24 @@ namespace SailingGame.UI
             y += lh + 4f;
             y = Slider(x, y, width, lh, lw, cw, "Cover", ref c.look.coverage, 0f, 1f, $"{c.look.coverage * 100f:F0}%", measure);
             y = Slider(x, y, width, lh, lw, cw, "Life ×", ref c.lifeSpeed, 0f, 40f, $"×{c.lifeSpeed:F0}", measure);
+            // The rain cells (E2R): how many, the nearest, how grown on average
+            var rc = c.Cells;
+            if (rc.Count > 0)
+            {
+                var cam = Camera.main;
+                float nearest = float.MaxValue, grown = 0f;
+                for (int i = 0; i < rc.Count; i++)
+                {
+                    Vector4 p = rc.PlaceOf(i);
+                    if (cam != null)
+                        nearest = Mathf.Min(nearest, Mathf.Max(0f, new Vector2(p.x - cam.transform.position.x, p.y - cam.transform.position.z).magnitude - p.z));
+                    grown += rc.ShapeOf(i).x;
+                }
+                Label(new Rect(x, y, width, lh), System.FormattableString.Invariant(
+                          $"rain cells {rc.Count} in ±80 km · nearest edge {nearest / 1000f:F1} km · grown {grown / rc.Count * 100f:F0}%"),
+                      text, Color.white, measure);
+                y += lh;
+            }
             return y;
         }
 
@@ -348,6 +366,7 @@ namespace SailingGame.UI
             TimeOfDay t => t.displayName,
             WeatherState s => $"{s.displayName} {s.windSpeed.x:0.#}–{s.windSpeed.y:0.#}",
             Cloudiness c => c.displayName,
+            Rain r => r.displayName,
             _ => o.name,
         };
 
@@ -355,4 +374,3 @@ namespace SailingGame.UI
         static float From(float toward) => Mathf.Repeat(toward + 180f, 360f);
     }
 }
-            Rain r => r.displayName,
