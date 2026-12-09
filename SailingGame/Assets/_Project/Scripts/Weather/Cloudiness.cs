@@ -18,7 +18,7 @@ namespace SailingGame.Weather
         public CloudLook clouds = CloudLook.Default;
 
         [Header("Colour grade")]
-        [Tooltip("Added to the colour grade. Zero until the clouds come (task E): a grey picture under a clear sky looks wrong")]
+        [Tooltip("Added to the colour grade: heavier clouds greyer and flatter")]
         public PostGrade post;
     }
 }

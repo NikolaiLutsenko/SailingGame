@@ -48,7 +48,7 @@ namespace SailingGame.EditorTools
         const float MidMay = 15f;
 
         // The colour grade each layer adds (task D, 2026-12-09): the hour only nudged (the sky already colours it), a
-        // storm colder and duller, the north colder. Cloudiness stays 0 until the clouds (task E). Applied to new assets;
+        // storm colder and duller, the north colder, heavier clouds greyer. Applied to new assets;
         // the assets made before got these by hand
         static readonly Dictionary<string, PostGrade> Grades = new Dictionary<string, PostGrade>
         {
@@ -60,6 +60,10 @@ namespace SailingGame.EditorTools
             ["Storm"] = G(temperature: -10f, saturation: -25f, contrast: -8f, exposure: -0.2f),
             ["Hurricane"] = G(temperature: -14f, saturation: -35f, contrast: -10f, exposure: -0.35f),
             ["Northern"] = G(temperature: -4f, saturation: -5f),
+            // Cloudiness (2026-12-09, with the clouds): clear a touch crisper, the heavier the greyer and flatter
+            ["Clear"] = G(saturation: 3f, contrast: 2f),
+            ["Broken"] = G(temperature: -2f, saturation: -6f, contrast: -3f),
+            ["Overcast"] = G(temperature: -4f, saturation: -14f, contrast: -8f),
         };
 
         static PostGrade G(float temperature = 0f, float saturation = 0f, float contrast = 0f, float exposure = 0f) =>
