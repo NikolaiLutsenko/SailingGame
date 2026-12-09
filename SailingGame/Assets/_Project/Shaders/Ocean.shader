@@ -152,7 +152,7 @@ Shader "SailingGame/Ocean"
                 float3 H = normalize(L + V);
                 float NdotH = saturate(dot(N, H));
 
-                float fresnel = 0.02 + 0.98 * pow(1.0 - NdotV, 5.0);
+                float fresnel = 0.02 + 0.98 * pow(abs(1.0 - NdotV), 5.0);
 
                 // --- Sky reflection
                 float roughness = saturate(_Roughness + dist * _RoughnessDistance);
@@ -168,7 +168,7 @@ Shader "SailingGame/Ocean"
                 half3 ambient = SampleSH(float3(0, 1, 0));
                 float h = max(0.0, i.height) / max(_ScatterHeightScale, 0.01);
                 float k1 = _WavePeakScatter * h * pow(saturate(dot(L, -V)), 4.0) * pow(saturate(0.5 - 0.5 * dot(L, N)), 3.0);
-                float k2 = _ViewScatter * pow(NdotV, 2.0);
+                float k2 = _ViewScatter * pow(abs(NdotV), 2.0);
                 float k3 = _BubbleDensity * NdotL;
                 // Thin upper parts of the waves glow turquoise regardless of sun position
                 float k4 = _FaceScatter * pow(saturate(h), 1.5) * saturate(dot(N, V)) * (0.35 + 0.65 * saturate(dot(N, L) * 0.5 + 0.5));
@@ -231,7 +231,7 @@ Shader "SailingGame/Ocean"
                 // through: it is dimmed much less, so the glitter path reaches the horizon (it vanished in the fog)
                 color = MixFogColor(color, WeatherFogColor(V), i.fogCoord);
             #if defined(FOG_LINEAR) || defined(FOG_EXP) || defined(FOG_EXP2)
-                specular *= pow(ComputeFogIntensity(i.fogCoord), 0.3);
+                specular *= pow(abs(ComputeFogIntensity(i.fogCoord)), 0.3);
             #endif
                 color += specular;
                 return half4(color, 1);

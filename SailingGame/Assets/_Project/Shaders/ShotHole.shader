@@ -130,7 +130,7 @@ Shader "SailingGame/ShotHole"
 
                 // Torn wood: a ring around the hole, with long splinter spikes (wood splits along the grain: local X)
                 float spikeN = Noise1(ang * 31.0 + seed * 31.0, 31.0);
-                float spikes = pow(spikeN, 4.0) * _SpikeLength * 2.0;
+                float spikes = pow(abs(spikeN), 4.0) * _SpikeLength * 2.0;
                 float grain = pow(abs(cos(ang * 2.0 * PI)), 3.0);   // longer along the grain
                 float tornR = holeR + _TornWidth * 2.0 * (0.6 + 0.6 * rough) + spikes * (0.4 + 0.8 * grain);
                 float torn = 1.0 - smoothstep(tornR - 0.02, tornR + 0.02, r);

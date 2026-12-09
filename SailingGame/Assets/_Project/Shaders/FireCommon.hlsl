@@ -6,8 +6,8 @@
 float3 BlackbodyColor(float T)
 {
     float t = clamp(T, 500.0, 12000.0) / 100.0;
-    float r = t <= 66.0 ? 1.0 : saturate(1.2929 * pow(t - 60.0, -0.1332));
-    float g = t <= 66.0 ? saturate(0.3901 * log(t) - 0.6318) : saturate(1.1298 * pow(t - 60.0, -0.0755));
+    float r = t <= 66.0 ? 1.0 : saturate(1.2929 * pow(abs(t - 60.0), -0.1332));
+    float g = t <= 66.0 ? saturate(0.3901 * log(t) - 0.6318) : saturate(1.1298 * pow(abs(t - 60.0), -0.0755));
     float b = t >= 66.0 ? 1.0 : (t <= 19.0 ? 0.0 : saturate(0.5432 * log(t - 10.0) - 1.1963));
     // Below ~1000 K the fit keeps too much green: fade it toward deep red
     g *= saturate((T - 600.0) / 900.0);

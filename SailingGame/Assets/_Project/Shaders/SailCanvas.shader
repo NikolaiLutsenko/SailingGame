@@ -143,7 +143,7 @@ Shader "SailingGame/SailCanvas"
                 // a little longer up and down the panels (the seams hold across, the cloth gives along)
                 float2 p = float2(m.x * 0.55, m.y * 0.4) + seed * 11.0;
                 float field = Fbm(p);
-                float t = 0.74 - 0.3 * pow(D, 0.9);
+                float t = 0.74 - 0.3 * pow(abs(D), 0.9);
                 keep = min(keep, (t - field) * 7.0);
                 // The free edges fray and tear away (not the edge it hangs from)
                 float edgeD = min(min(n01.x, 1.0 - n01.x) * size.x, (1.0 - n01.y) * size.y);

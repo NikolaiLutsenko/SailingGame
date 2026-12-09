@@ -65,7 +65,7 @@ float2 CloudMapAtDistance(float2 xz, float t)
 float CloudThreshold(float hf)
 {
     float low = 1.0 - saturate(hf / 0.25);
-    return 0.06 + 0.94 * pow(hf, 1.3) + _CloudNoiseAmount.w * low * low;
+    return 0.06 + 0.94 * pow(abs(hf), 1.3) + _CloudNoiseAmount.w * low * low;
 }
 
 // ... and back (the dome only): the share of the height the top reaches over this coverage

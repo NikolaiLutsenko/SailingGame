@@ -139,7 +139,7 @@ Shader "SailingGame/GunSmoke"
                 float age = i.extra.z;
                 // Fastest at first and easing off: no long dense spell, no sudden end — a long faint tail
                 float thin = saturate((age - _ErodeStart) / max(1.0 - _ErodeStart, 1e-3));
-                thin = lerp(1.0, pow(1.0 - thin, 1.6), _ErodeMax);
+                thin = lerp(1.0, pow(abs(1.0 - thin), 1.6), _ErodeMax);
                 // The late frames of the flipbook reach the edges of their tile: fade out round the middle of the
                 // frame, so the sprite's square (and the next frame bleeding in at its border) never shows
                 float2 local = frac(i.uv.xy * _Grid) - 0.5;

@@ -189,7 +189,7 @@ void Map(uint3 id : SV_DispatchThreadID)
     [branch] if (bodyOn > 0.0)
     {
         float m = Cluster(q, clock, cov);
-        float body = bodyOn * pow(m, 0.7) * (lerp(0.3, 0.45, smoothstep(0.6, 1.0, cov)) + 0.15 * Fbm(q / 1500.0 + 2.1));
+        float body = bodyOn * pow(abs(m), 0.7) * (lerp(0.3, 0.45, smoothstep(0.6, 1.0, cov)) + 0.15 * Fbm(q / 1500.0 + 2.1));
         if (body > v.x) v = float2(body, 0.5);   // the body is mid-life: no growing, no fraying
     }
     _MapOut[id.xy] = v;

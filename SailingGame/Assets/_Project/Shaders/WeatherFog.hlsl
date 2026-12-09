@@ -65,7 +65,7 @@ half3 SunHueToYellow(half3 sunColor, half k)
 {
     half m = max(sunColor.r, max(sunColor.g, sunColor.b));
     if (m < 1e-4) return sunColor;
-    half3 c = pow(sunColor / m, k);
+    half3 c = pow(abs(sunColor / m), k);
     half lum = dot(sunColor, half3(0.2126, 0.7152, 0.0722));
     return c * (lum / max(dot(c, half3(0.2126, 0.7152, 0.0722)), 1e-4));
 }

@@ -90,7 +90,7 @@ Shader "Hidden/SailingGame/SkyBake"
                 float tmax = RayExit(p, d, RA);
                 float mu = dot(d, sun);
                 float pr = 3.0 / (16.0 * PI) * (1.0 + mu * mu);
-                float pm = 3.0 / (8.0 * PI) * (1.0 - G * G) * (1.0 + mu * mu) / ((2.0 + G * G) * pow(1.0 + G * G - 2.0 * G * mu, 1.5));
+                float pm = 3.0 / (8.0 * PI) * (1.0 - G * G) * (1.0 + mu * mu) / ((2.0 + G * G) * pow(abs(1.0 + G * G - 2.0 * G * mu), 1.5));
                 float bm = BM * _SkyMie;
                 float3 sr = 0.0, sm = 0.0, ms = 0.0;
                 float3 od = 0.0;
