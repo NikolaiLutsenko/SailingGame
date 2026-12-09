@@ -323,6 +323,19 @@ namespace SailingGame.Weather
             }
             billowShift.y -= rise * lifeSpeed * dt;
 
+            // A clear sky (no coverage, no cumulonimbus, no anvils): no maps, no march (2026-12-09: ~1.3 ms for an empty
+            // sky — the maps 0.85, the march 0.5). The clock and the drift go on; the maps are built whole when clouds
+            // come back
+            if (look.coverage <= 0.001f && stormCount <= 0f && anvilCount <= 0f)
+            {
+                on = false;
+                nearBuilt = farFront = anvilBuilt = default;
+                farSlice = 0;
+                Shader.SetGlobalVector(ShadowRectId, Vector4.zero);
+                Shader.SetGlobalVector(ReflectId, Vector4.zero);
+                return;
+            }
+
             Vector3 c = cam.transform.position;
             // The maps follow the camera in whole texels of the drifting air (2026-12-09, the user: on the cumulonimbus
             // noise balls popped in and out over a few frames as the air drifted, only then): whole texels of the world
