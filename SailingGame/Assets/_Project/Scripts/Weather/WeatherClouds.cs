@@ -30,7 +30,7 @@ namespace SailingGame.Weather
         [Tooltip("Light lost per metre inside a full cloud, 1/m")]
         public float extinction = 0.02f;
         [Tooltip("How sharp the edge of a cloud is (coverage over its threshold × this)")]
-        public float edgeSharpness = 3f;
+        public float edgeSharpness = 4f;
 
         [Header("Cells")]
         [Range(0f, 1f)] public float coverage = 0.4f;
@@ -45,13 +45,19 @@ namespace SailingGame.Weather
 
         [Header("Cauliflower: 3D balls on balls (levels 2–4)")]
         [Tooltip("Noise tile of the towers / towers on towers / billows, m (its balls are about a quarter of it)")]
-        public float towerTile = 2000f, smallTowerTile = 600f, billowTile = 160f;
+        public float towerTile = 2000f, smallTowerTile = 600f, billowTile = 240f;
         [Tooltip("How far each level pushes the surface out and in (coverage)")]
-        [Range(0f, 1f)] public float towers = 0.3f, smallTowers = 0.18f, billows = 0.08f;
+        [Range(0f, 1f)] public float towers = 0.3f, smallTowers = 0.22f, billows = 0.16f;
         [Tooltip("The base's edge rounded off (coverage added near the base)")]
         [Range(0f, 0.5f)] public float baseRounding = 0.15f;
+        [Tooltip("A big cloud's base sags this far below a small one's, m")]
+        public float baseSag = 50f;
+        [Tooltip("Bases differ from cloud to cloud by up to this, m (a slow pattern over the sea, tile below)")]
+        public float baseVary = 150f, baseVaryTile = 9000f;
         [Tooltip("The towers on towers / billows are gone by this distance, m (smaller than a pixel they flicker)")]
-        public float smallTowerFade = 25000f, billowFade = 10000f;
+        public float smallTowerFade = 25000f, billowFade = 15000f;
+        [Tooltip("Edge sharpness near the camera (the balls show on a crisp surface), back to the layer's by this distance, m")]
+        public float nearSharpness = 9f, sharpnessFade = 20000f;
         [Tooltip("Billows rise this fast, m/s (× life speed)")]
         public float rise = 0.6f;
 
@@ -65,8 +71,22 @@ namespace SailingGame.Weather
         [Range(-0.9f, 0.2f)] public float backG = -0.25f;
         [Range(0f, 1f)] public float backShare = 0.3f;
         public float ambient = 1f;
-        [Tooltip("Big step through clear air, share of the distance (the step inside a cloud is a quarter)")]
+        [Tooltip("Big step through clear air, share of the distance")]
         public float stepShare = 0.03f;
+
+        [Header("Detail by distance (E1)")]
+        [Tooltip("Step inside a cloud, share of the distance (12…200 m)")]
+        public float fineStepShare = 0.006f;
+        [Tooltip("Up to here the light toward the sun takes three short steps with every detail: towers shade each other, m")]
+        public float nearLight = 9000f;
+        [Tooltip("From here the light toward the sun reads the map alone, m")]
+        public float farLight = 16000f;
+        [Tooltip("How much less of the sky's light reaches the crevices")]
+        [Range(0f, 1f)] public float creviceDark = 0.6f;
+        [Tooltip("× the optical depth of the near detailed steps toward the sun: the balls' own shade (3 was grey and dirty)")]
+        public float detailShadow = 1.8f;
+        [Tooltip("× the second and third scattering orders: how much they fill the shade in (0.6 was dirty)")]
+        [Range(0f, 1f)] public float multiScatter = 0.85f;
 
         [Header("Shadow")]
         [Tooltip("Half the side of the shadow map round the camera, m")]
@@ -93,7 +113,7 @@ namespace SailingGame.Weather
             SunColorId = Shader.PropertyToID("_CloudSunColor"), CloudSunDirId = Shader.PropertyToID("_CloudSunDir"),
             AmbientId = Shader.PropertyToID("_CloudAmbient"),
             ShadowMapId = Shader.PropertyToID("_CloudShadowMap"), ShadowRectId = Shader.PropertyToID("_CloudShadowRect"),
-            RayId = Shader.PropertyToID("_CloudRay"), LightId = Shader.PropertyToID("_CloudLight"),
+            RayId = Shader.PropertyToID("_CloudRay"), LodId = Shader.PropertyToID("_CloudLod"), BaseId = Shader.PropertyToID("_CloudBase"), DetailLightId = Shader.PropertyToID("_CloudDetailLight"), LightId = Shader.PropertyToID("_CloudLight"),
             DetailOutId = Shader.PropertyToID("_DetailOut"), MapOutId = Shader.PropertyToID("_MapOut"),
             ShadowOutId = Shader.PropertyToID("_ShadowOut"), MapParamsId = Shader.PropertyToID("_MapParams"),
             MapDriftId = Shader.PropertyToID("_MapDrift"), CsShadowRectId = Shader.PropertyToID("_ShadowRect"),
@@ -212,6 +232,8 @@ namespace SailingGame.Weather
 
             cs.SetVector(MapRectId, mapRect);
             cs.SetVector(LayerId, layer);
+            var cloudBase = new Vector4(Mathf.Max(baseSag, 0f), Mathf.Max(baseVary, 0f), 1f / Mathf.Max(baseVaryTile, 100f), 0f);
+            cs.SetVector(BaseId, cloudBase);
             cs.SetInt("_MapSize", MapSize);
             cs.SetInt("_ShadowSize", ShadowSize);
             cs.SetVector(MapParamsId, new Vector4(coverage, Mathf.Max(cellSize, 100f), clock, Mathf.Max(life, 1f)));
@@ -231,14 +253,17 @@ namespace SailingGame.Weather
             Shader.SetGlobalTexture(DetailId, detail);
             Shader.SetGlobalVector(MapRectId, mapRect);
             Shader.SetGlobalVector(LayerId, layer);
+            Shader.SetGlobalVector(BaseId, cloudBase);
             Shader.SetGlobalVector(NoiseScaleId, new Vector4(1f / Mathf.Max(towerTile, 1f), 1f / Mathf.Max(smallTowerTile, 1f), 1f / Mathf.Max(billowTile, 1f), 0f));
             Shader.SetGlobalVector(NoiseAmountId, new Vector4(towers, smallTowers, billows, baseRounding));
-            Shader.SetGlobalVector(NoiseFadeId, new Vector4(Mathf.Max(smallTowerFade, 1f), Mathf.Max(billowFade, 1f), 0f, 0f));
+            Shader.SetGlobalVector(NoiseFadeId, new Vector4(Mathf.Max(smallTowerFade, 1f), Mathf.Max(billowFade, 1f), Mathf.Max(nearSharpness, edgeSharpness), Mathf.Max(sharpnessFade, 1f)));
             Shader.SetGlobalVector(NoiseOffsetId, billowShift);
             Shader.SetGlobalTexture(ShadowMapId, shadow);
             Shader.SetGlobalVector(ShadowRectId, new Vector4(shadowCorner.x, shadowCorner.y, 1f / (2f * shadowRange), 1f));
             material.SetVector(RayId, new Vector4(maxDistance, Mathf.Max(hazeDistance, 1f), brightness, Mathf.Clamp(stepShare, 0.005f, 0.2f)));
             material.SetVector(LightId, new Vector4(forwardG, backG, backShare, ambient));
+            material.SetVector(DetailLightId, new Vector4(Mathf.Max(detailShadow, 0f), multiScatter, 0f, 0f));
+            material.SetVector(LodId, new Vector4(Mathf.Max(nearLight, 1f), Mathf.Max(farLight, nearLight), Mathf.Clamp(fineStepShare, 0.001f, 0.05f), creviceDark));
 
             // The light, given straight (a full-screen draw has no per-object probe or light setup of its own)
             if (sunLight != null)
