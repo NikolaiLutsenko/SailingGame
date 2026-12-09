@@ -49,9 +49,13 @@ namespace SailingGame.Combat
         [Tooltip("Locked on an enemy: faint fans on the water showing how far each kind of shot reaches from each side")]
         public bool showRangeFans = true;
         [Range(0f, 1f)] public float fanAlpha = 0.5f;
-        [Range(0f, 1f)] public float fanFillAlpha = 0.09f;
-        [Tooltip("Aiming from the deck the fill would tint all the near sea: none this close to the ship (only the " +
-                 "edge lines), m; from there it grows to full at the reach")]
+        [Tooltip("The loaded shot's fill over its ideal band; it fades out towards the ship (none where no gun can " +
+                 "fall) and towards the reach (none past it). MECHANICS.md -> M10.2")]
+        [Range(0f, 1f)] public float fanIdealAlpha = 0.2f;
+        [Tooltip("The ideal band starts at this share of the shot's effective range and ends at it (M5.6)")]
+        [Range(0.2f, 1f)] public float idealFrom = 0.6f;
+        [Tooltip("Aiming from the deck the fill would tint all the near sea: it is also faded in over this many m " +
+                 "from the side")]
         public float deckFillClear = 100f;
         public Color[] fanColors = { new Color(1f, 0.85f, 0.45f, 1f), new Color(0.6f, 0.85f, 1f, 1f), new Color(1f, 0.55f, 0.45f, 1f) };
 
@@ -92,6 +96,14 @@ namespace SailingGame.Combat
         Vector3 aimPoint, aimLocal;
         Vector3 labelLeft, labelRight, labelNear;   // far corners of the zone (range / time above them), its near edge (reload below)
         Transform aimTarget;   // the ship under the cursor, if any
+        Transform heldShip;    // the ship the aim was on last frame (it holds the aim a little past her edges)
+        [Header("Aim on a ship (MECHANICS.md M10.2)")]
+        [Tooltip("A ship takes the aim off the water only this far above the mean sea, m")]
+        public float takeAbove = 0.3f;
+        [Tooltip("The ship aimed at keeps the aim down to this far below the mean sea, m (her waterline rides the waves)")]
+        public float holdBelow = 0.8f;
+        [Tooltip("...and this far past her outline (bow, stern, sides, mast tops), m")]
+        public float holdMargin = 3f;
         AmmoType aimAmmo;      // what the aimed side has loaded
         // The last solution of the flights (reused while nothing moves)
         Vector3 zoneOrigin, zoneAcross, zoneDepth, solvedAim, solvedShipPos;
@@ -112,6 +124,7 @@ namespace SailingGame.Combat
         [Tooltip("...and at least this often when nothing moves (the ship rides the waves), per second")]
         public float solveRateIdle = 5f;
         float[] fanRange = new float[0];   // per kind of shot: its reach from this ship (refreshed now and then)
+        float[] fanMin = new float[0];     // ...and the nearest it can fall (the lowest gun at full depression)
         float fanRangeTime = float.NegativeInfinity, fanShow;
         bool zoneFlat;
         float zoneY;
@@ -244,7 +257,10 @@ namespace SailingGame.Combat
                         foreach (var z in ShipHitZones.All)
                         {
                             if (z.gameObject == gameObject || !z.gameObject.activeInHierarchy) continue;
-                            if (RigPoint(z, ray, out Vector3 p, out float t) && t < bestT)
+                            // The ship already aimed at holds the aim a little past her outline: the cursor on her
+                            // edge (the ends, the waterline as she rides the waves) doesn't flip it on and off her
+                            bool holds = z.transform == heldShip;
+                            if (RigPoint(z, ray, out Vector3 p, out float t, holds ? holdMargin : 0f, holds ? holdBelow : 0f) && t < bestT)
                             {
                                 bestT = t;
                                 aimPoint = p;
@@ -261,7 +277,12 @@ namespace SailingGame.Combat
                 else aimLocal = aimTarget.InverseTransformPoint(aimPoint);
             }
             else if (aimTarget != null) aimPoint = aimTarget.TransformPoint(aimLocal);
-            bool onShip = aimTarget != null && aimPoint.y > sea;
+            // On her or on the water, with a band between (the waves lift and drop her waterline through the mean sea):
+            // a new ship takes the aim only clearly above the water, the one aimed at keeps it a little below
+            bool held = aimTarget != null && aimTarget == heldShip;
+            bool onShip = aimTarget != null && aimPoint.y > sea + (held ? -holdBelow : takeAbove);
+            if (onShip) aimPoint.y = Mathf.Max(aimPoint.y, sea + 0.1f);
+            heldShip = onShip ? aimTarget : null;
 
             // Which side faces the point
             Vector3 toAim = aimPoint - transform.position;
@@ -347,7 +368,8 @@ namespace SailingGame.Combat
         /// Does the ray pass through a ship's whole outline (hull and rig: beam × length × waterline..mast tops)?
         /// Then the point where it crosses her centre plane (or the middle of its way through, looking along her).
         /// </summary>
-        static bool RigPoint(ShipHitZones ship, Ray ray, out Vector3 point, out float distance)
+        static bool RigPoint(ShipHitZones ship, Ray ray, out Vector3 point, out float distance, float margin = 0f,
+                             float below = 0f)
         {
             point = Vector3.zero;
             distance = 0f;
@@ -357,8 +379,8 @@ namespace SailingGame.Combat
             foreach (float hw in hull.halfWidths) w = Mathf.Max(w, hw);
             float top = hull.deckY + 6f;
             foreach (var m in ship.Masts) top = Mathf.Max(top, m.top);
-            Vector3 min = new Vector3(hull.centerX - w - 0.5f, hull.waterlineY - 0.5f, hull.zMin);
-            Vector3 max = new Vector3(hull.centerX + w + 0.5f, top, hull.zMax);
+            Vector3 min = new Vector3(hull.centerX - w - 0.5f - margin, hull.waterlineY - 0.5f - below, hull.zMin - margin);
+            Vector3 max = new Vector3(hull.centerX + w + 0.5f + margin, top + margin, hull.zMax + margin);
             Transform t = ship.transform;
             Vector3 o = t.InverseTransformPoint(ray.origin), d = t.InverseTransformDirection(ray.direction);
             float tIn = 0f, tOut = float.MaxValue;
@@ -585,20 +607,28 @@ namespace SailingGame.Combat
             if (facingPass) fanShow = Mathf.MoveTowards(fanShow, locked ? 1f : 0f, Time.deltaTime * 2f);
             if (fanShow <= 0.001f) return;
             int kinds = cannons.ammoTypes.Length;
-            if (fanRange.Length != kinds) { fanRange = new float[kinds]; fanRangeTime = float.NegativeInfinity; }
+            if (fanRange.Length != kinds) { fanRange = new float[kinds]; fanMin = new float[kinds]; fanRangeTime = float.NegativeInfinity; }
             if (facingPass && Time.time - fanRangeTime > 1f)
             {
                 fanRangeTime = Time.time;
-                // The farthest any live gun reaches: the highest one (the upper deck carries farther than the lower)
-                Cannon any = null;
+                // The farthest any live gun reaches: the highest one (the upper deck carries farther than the lower);
+                // the nearest: the lowest one at full depression (closer in, under the ship, no gun bears)
+                Cannon any = null, low = null;
                 for (int i = 0; i < cannons.cannons.Length; i++)
-                    if (cannons.cannons[i].pivot != null && cannons.CanFire(i) &&
-                        (any == null || cannons.cannons[i].pivot.position.y > any.pivot.position.y)) any = cannons.cannons[i];
+                {
+                    var c = cannons.cannons[i];
+                    if (c.pivot == null || !cannons.CanFire(i)) continue;
+                    if (any == null || c.pivot.position.y > any.pivot.position.y) any = c;
+                    if (low == null || c.pivot.position.y < low.pivot.position.y) low = c;
+                }
                 if (any != null)
                     for (int k = 0; k < kinds; k++)
                     {
                         var a = cannons.Ammo(k);
-                        if (a != null) fanRange[k] = cannons.RangeAt(any, a, cannons.ElevationLimits(a).y, 0f, 0f);
+                        if (a == null) continue;
+                        Vector2 lim = cannons.ElevationLimits(a);
+                        fanRange[k] = cannons.RangeAt(any, a, lim.y, 0f, 0f);
+                        fanMin[k] = Mathf.Max(0f, cannons.RangeAt(low, a, lim.x, 0f, 0f));
                     }
             }
             float y = sea + heightAboveWater + (facingPass ? 0f : 0.4f);
@@ -644,24 +674,7 @@ namespace SailingGame.Combat
                         Vector3 dir = Vector3.Slerp(d0, d1, t);
                         line.Add(Vector3.Lerp(p0, p1, t) + dir * R);
                     }
-                    if (k == loaded && onDeck) AddDeckFill(p0, p1, d0, d1, R, col, Steps);
-                    else if (k == loaded)
-                    {
-                        // A very faint fill for the loaded shot
-                        int start = verts.Count;
-                        for (int j = 0; j <= Steps; j++)
-                        {
-                            float t = j / (float)Steps;
-                            verts.Add(Vector3.Lerp(p0, p1, t)); colors.Add(WithAlpha(col, fanFillAlpha * fanShow));
-                            verts.Add(line[j]); colors.Add(WithAlpha(col, fanFillAlpha * 0.4f * fanShow));
-                        }
-                        for (int j = 0; j < Steps; j++)
-                        {
-                            int a = start + j * 2, b = a + 2;
-                            tris.Add(a); tris.Add(b); tris.Add(a + 1);
-                            tris.Add(a + 1); tris.Add(b); tris.Add(b + 1);
-                        }
-                    }
+                    if (k == loaded) AddFanFill(p0, p1, d0, d1, ammo, fanMin[k], R, col, Steps, onDeck);
                     AddRibbon(line, false, k == loaded ? 3f : 2.2f, WithAlpha(col, fanAlpha * strength));
                 }
                 // The two straight edges end where the loaded shot ends (they went on to the round shot's reach whatever
@@ -674,27 +687,60 @@ namespace SailingGame.Combat
             }
         }
 
-        /// <summary>
-        /// The loaded shot's fill seen from the deck: clear for <see cref="deckFillClear"/> off the side, then
-        /// growing to full at its reach <paramref name="R"/>.
-        /// </summary>
-        void AddDeckFill(Vector3 p0, Vector3 p1, Vector3 d0, Vector3 d1, float R, Color col, int steps)
+        /// <summary>The ideal band of a shot, m from the side: <see cref="idealFrom"/>..1 of its effective range (M5.6).</summary>
+        Vector2 IdealBand(AmmoType ammo, float minR, float R)
         {
-            float clear = Mathf.Min(deckFillClear, R);
-            Color none = WithAlpha(col, 0f), full = WithAlpha(col, fanFillAlpha * fanShow);
+            float outer = Mathf.Min(ammo.effectiveShare * ammo.spreadRange, R * 0.95f);
+            float inner = Mathf.Clamp(outer * idealFrom, minR, outer);
+            return new Vector2(inner, Mathf.Max(outer, inner));
+        }
+
+        /// <summary>
+        /// How strong the loaded shot's fill is at <paramref name="d"/> m off the side (0..1): none closer than the
+        /// guns can fall, rising to full over the ideal band, fading out to its reach, none past it.
+        /// </summary>
+        float FillProfile(float d, float minR, Vector2 ideal, float R, bool onDeck)
+        {
+            float a;
+            if (d <= minR || d >= R) a = 0f;
+            else if (d < ideal.x) a = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(minR, ideal.x, d));
+            else if (d <= ideal.y) a = 1f;
+            else a = Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(ideal.y, R, d));
+            // From the deck a fill near the ship tints all the near sea in the narrow view
+            if (onDeck) a *= Mathf.Clamp01(d / Mathf.Max(deckFillClear, 1f));
+            return a;
+        }
+
+        /// <summary>
+        /// The loaded shot's fill: clear under the ship and past the reach, strongest over its ideal band
+        /// (<see cref="IdealBand"/>), more transparent the farther from it. MECHANICS.md -> M10.2.
+        /// </summary>
+        void AddFanFill(Vector3 p0, Vector3 p1, Vector3 d0, Vector3 d1, AmmoType ammo, float minR, float R, Color col,
+                        int steps, bool onDeck)
+        {
+            minR = Mathf.Clamp(minR, 0f, R * 0.9f);
+            Vector2 ideal = IdealBand(ammo, minR, R);
+            // Rows across the fan: 4 between each pair of the profile's knees (minR, ideal in, ideal out, reach)
+            const int Sub = 4;
+            float[] knees = { minR, ideal.x, ideal.y, R };
+            int rows = (knees.Length - 1) * Sub + 1;
             int start = verts.Count;
             for (int j = 0; j <= steps; j++)
             {
                 float t = j / (float)steps;
                 Vector3 from = Vector3.Lerp(p0, p1, t), dir = Vector3.Slerp(d0, d1, t);
-                verts.Add(from); colors.Add(none);
-                verts.Add(from + dir * clear); colors.Add(none);
-                verts.Add(from + dir * R); colors.Add(full);
+                for (int r = 0; r < rows; r++)
+                {
+                    int seg = Mathf.Min(r / Sub, knees.Length - 2);
+                    float d = Mathf.Lerp(knees[seg], knees[seg + 1], (r - seg * Sub) / (float)Sub);
+                    verts.Add(from + dir * d);
+                    colors.Add(WithAlpha(col, fanIdealAlpha * fanShow * FillProfile(d, minR, ideal, R, onDeck)));
+                }
             }
             for (int j = 0; j < steps; j++)
             {
-                int a = start + j * 3, b = a + 3;
-                for (int row = 0; row < 2; row++)
+                int a = start + j * rows, b = a + rows;
+                for (int row = 0; row < rows - 1; row++)
                 {
                     tris.Add(a + row); tris.Add(b + row); tris.Add(a + row + 1);
                     tris.Add(a + row + 1); tris.Add(b + row); tris.Add(b + row + 1);
