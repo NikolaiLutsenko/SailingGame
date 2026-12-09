@@ -28,7 +28,7 @@ float4 _ShadowRect;    // xy: world xz of the shadow map's corner; z: its texel,
 float4 _SunDir;        // toward the sun
 // The cumulonimbus (Weather/StormCells, E2R round 2): A — air x, z (where it stands in the drifting air), base radius,
 // height above the base (m); B — x: presence 0..1, y: its seed
-float4 _StormA[48], _StormB[48];
+float4 _StormA[128], _StormB[128];
 int _StormCount;
 
 // ------------------------------------------------------------------ noise (Dave Hoskins' hashes)
@@ -239,9 +239,12 @@ void Storms(inout float4 o, float2 qa, float2 q, float clock)
         float2 dm = rel - StormMainAt(B.y);
         heads = max(heads, 0.95 * exp(-dot(dm, dm) / 0.22));
         float cov = body * heads;
-        if (CloudTopShare(cov) * A.w > CloudTopShare(o.x) * o.z)
-            o = float4(cov, 0.5, A.w, max(o.w, body));   // mid-life: no growing, no fraying
-        else o.w = max(o.w, body * 0.5);
+        // Where its top stands higher it takes the point — blended over ±300 m of the tops' difference (2026-12-09, the
+        // user: big pieces popped in and out as the clouds moved: taken whole, the point's height, and with it the 3D
+        // levels' strength, the lumps and the coarse detail, jumped where a living base cloud's top crossed its top)
+        float win = saturate((CloudTopShare(cov) * A.w - CloudTopShare(o.x) * o.z) / 600.0 + 0.5);
+        o.xyz = lerp(o.xyz, float3(cov, 0.5, A.w), win);   // mid-life: no growing, no fraying
+        o.w = max(o.w, body * win);
     }
 }
 

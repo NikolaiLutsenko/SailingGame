@@ -37,7 +37,8 @@ namespace SailingGame.Weather
             PerfTimer.SetState("clouds", c.show ? "on" : "off");
             PerfTimer.SetState("cloud maps", c.probeMapFrozen ? "frozen" : "live");
             PerfTimer.SetState("far map", c.probeFarWhole ? "whole" : "slices");
-            PerfTimer.SetState("storm bend", c.probeNoBend ? "off" : "on");
+            PerfTimer.SetState("storm detail", c.probeStormFine ? "fine" : "coarse");
+            PerfTimer.SetState("cloud motion", c.probeFreeze ? "frozen" : "moving");
             if (!logged)
             {
                 logged = true;

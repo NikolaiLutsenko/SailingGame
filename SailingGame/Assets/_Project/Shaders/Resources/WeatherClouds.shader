@@ -222,6 +222,7 @@ Shader "Hidden/SailingGame/Clouds"
                 bool lightFresh = true;   // the first light in a cloud: the reuse run starts at a random point
                 // (per pixel, moved every frame): with the same alignment everywhere the reuse showed as a faint grain
                 float lightShift = frac(jitter * 7.31 + 0.37);
+                float layerTop = _CloudLayer.x + _CloudLayer.y, lastBig = big;
                 [loop] for (int s = 0; s < 256; s++)
                 {
                     if (t > tOut || T < 0.03) break;
@@ -232,26 +233,26 @@ Shader "Hidden/SailingGame/Clouds"
                     float3 p = cam + V * t;
                     float h = hc + V.y * t + t * t / (2.0 * EarthR);
                     float4 m = CloudMapAtDistance(p.xz, t);
-                    // cheap: could the 3D levels (and a base hanging lower than the average) reach here? On a
-                    // cumulonimbus with room for its bend; only then the bent map, and the test again on it
-                    float bend = CloudBendAt(m, t);
-                    float shape = CloudShape(float4(m.x + CloudReachAt(m) + CloudBendRoom(bend), m.yzw), h + _CloudBase.y * 0.5);
-                    [branch] if (shape > 0.0 && bend > 0.0)
-                    {
-                        m = CloudMapAtDistance(p.xz - CloudTallWarp(p) * bend, t);
-                        shape = CloudShape(float4(m.x + CloudReachAt(m), m.yzw), h + _CloudBase.y * 0.5);
-                    }
+                    // cheap: could the 3D levels (and a base hanging lower than the average — a tall cloud's up to
+                    // ~270 m lower in its lumps) reach here?
+                    float low = _CloudBase.y * 0.5 + 300.0 * (1.0 - CloudTallK(m));
+                    float shape = CloudShape(float4(m.x + CloudReachAt(m), m.yzw), h + low);
                     if (shape <= 0.0)
                     {
                         lightAge = 0; lightFresh = true;
-                        t += fine > 0 ? small : big;
+                        // The march's ceiling is the tallest cumulonimbus's top, for every ray: above the base layer and
+                        // off any cumulonimbus only one can be up there (≥ 1.2 km wide), so the clear air there goes in
+                        // steps of ≥ 1 km (2026-12-09: one cumulonimbus anywhere made every ray climb to 10 km in
+                        // 40–800 m steps)
+                        lastBig = (h > layerTop && m.w <= 0.0 && m.z <= _CloudLayer.y * 1.01) ? max(big, 1000.0) : big;
+                        t += fine > 0 ? small : lastBig;
                         fine = max(fine - 1, 0);
                         continue;
                     }
                     if (fine == 0)
                     {
                         // Hit with a big step: back up and cross the cloud in small ones
-                        t = max(tIn, t - big) + small * jitter;
+                        t = max(tIn, t - lastBig) + small * jitter;
                         fine = 8;
                         continue;
                     }
@@ -290,7 +291,8 @@ Shader "Hidden/SailingGame/Clouds"
                     }
                     else { lightAge = 0; lightFresh = true; }
                     // A tall cloud's finest detail is its lumps, not billows: longer steps in it (× up to 2.5), only deep
-                    // inside, where the density is full (2026-12-09: on its surface too they cut it into terraces)
+                    // inside, where the density is full (2026-12-09: on its surface they cut it into terraces, twice —
+                    // with a softer edge too, as horizontal lines)
                     t += small * (1.0 + 1.8 * (1.0 - CloudTallK(m)) * saturate((dens - 0.6) * 2.5));
                 }
                 if (tFirst < 0.0) return 0.0;

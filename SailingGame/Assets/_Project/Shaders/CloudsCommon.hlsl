@@ -35,7 +35,8 @@ float4 _CloudErode;         // x: 1 / the edges' noise tile, m; y: how much of t
 float4 _CloudReflect;       // rgb: the clouds' undersides as the sea mirrors them (in the sky cube's units); a: 1 / haze, m (0 = off)
 float4 _CloudWisp;          // x: how far wisps reach out past the surface (coverage); y: their density
 float4 _CloudStorm;         // x: the tallest top above the base, m (the layer's or a cumulonimbus's): the march's ceiling;
-                            // y: 1 — the cumulonimbus's sideways bend on (TEMPORARY probe, F11 "Bend")
+                            // y: 0; z: 1 — the
+                            // cumulonimbus coarse (TEMPORARY probe, F11 "Storm coarse / fine")
 float4 _CloudBase;          // x: a big cloud's base sags this far below a small one's, m; y: bases vary ± this, m;
                             // z: 1 / the tile of that variation, m
 
@@ -134,24 +135,8 @@ static const float3x3 CloudRotE = float3x3(-0.276,  0.659,  0.700,
                                             0.902,  0.420, -0.100,
                                            -0.360,  0.624, -0.694);
 
-// A cumulonimbus's map is read a little aside, by a slow 3D noise (±300 m, ~1.8 km tile): each height of it sits a
-// little elsewhere, so its sides are not its map outline stood straight up (2026-12-09, the user's screenshot: with
-// the fine levels × k the map's texels showed on them as vertical stripes; first round: smooth walls, streaks). Only on
-// the cumulonimbus (its share in the map), to 60 km; only in the march, and only where the cloud may be (the march tests
-// the unbent map first, with room for the bend): on the whole column over its outline up to the march's ceiling, and in
-// the light's steps too, it doubled the march's cost (2.7 → 5–8 ms with 8 big ones, 2026-12-09). Not in the light
-float2 CloudTallWarp(float3 p)
-{
-    float3 q = (p + _CloudNoiseOffset.xyz) / 1800.0;
-    float a = _CloudDetail.SampleLevel(cloud_linear_repeat_sampler, q, 0);
-    float b = _CloudDetail.SampleLevel(cloud_linear_repeat_sampler, mul(CloudRot3, q) + 0.37, 0);
-    return (float2(a, b) - 0.45) * 600.0;
-}
-
-// How much of the bend a point of the map takes (0 off the cumulonimbus); and the coverage it may change by: 300 m
-// across a small cumulonimbus's edge is up to ~0.5 of its coverage, a big one's ~0.2 (the march's room for it)
-float CloudBendAt(float4 m, float t) { return saturate(m.w * 5.0) * (1.0 - smoothstep(45000.0, 60000.0, t)) * _CloudStorm.y; }
-float CloudBendRoom(float bend) { return 0.5 * bend; }
+// (A cumulonimbus's sideways bend — its map read ±200–300 m aside by height, from the first round — taken out
+// 2026-12-09: with its lumps on the lower walls and its base lumpy, the user found it better without)
 
 float CloudBall(float3 p, float scale, float3 shift)
 {
@@ -164,7 +149,16 @@ float CloudDensity(float3 p, float h, float4 m, float distance, out float crevic
     crevice = 0.0;
     if (m.x <= 0.0) return 0.0;
     float vary = CloudBaseVary(p.xz + _CloudNoiseOffset.xz);   // moves with the air, as the rest of the noise
+    // The noise bent by the slow 9 km pattern: on a wide base (high coverage) the towers' 2 km tile showed as a coarse
+    // repeating texture (2026-12-09)
+    float3 q = p + _CloudNoiseOffset.xyz + float3(1.0, 0.3, -0.8) * ((vary - 0.5) * 1600.0);
+    float k = CloudTallK(m);
+    // A tall cloud's lumps (~1.5 km balls) — read first: they shape its base too
+    float bL = 0.55;
+    [branch] if (k < 0.999) bL = CloudBall(mul(CloudRotE, q), _CloudNoiseScale.x / 3.0, float3(0.71, 0.23, 0.37));
     float drop = CloudBaseDrop(m.x, vary);
+    // Its base not one flat plate (2026-12-09, the user: too flat below): the lumps sag and lift it ± ~270 m
+    drop += (bL - 0.55) * 600.0 * (1.0 - k);
     float above = h - _CloudLayer.x + drop;
     float hf = above / (CloudHeight(m) + drop);
     if (hf < 0.0 || hf > 1.0) return 0.0;
@@ -180,20 +174,22 @@ float CloudDensity(float3 p, float h, float4 m, float distance, out float crevic
     // The finer levels keep more on the base: texture, not bellies (small towers 45%, billows 70%)
     float sideMid = lerp(0.45, 1.0, saturate(hb * 4.0));
     float sideFine = lerp(0.7, 1.0, saturate(hb * 4.0));
-    // The noise bent by the slow 9 km pattern: on a wide base (high coverage) the towers' 2 km tile showed as a coarse
-    // repeating texture (2026-12-09)
-    float3 q = p + _CloudNoiseOffset.xyz + float3(1.0, 0.3, -0.8) * ((vary - 0.5) * 1600.0);
-    float fine3 = saturate(1.0 - distance / _CloudNoiseFade.x);
-    float fine4 = saturate(1.0 - distance / _CloudNoiseFade.y);
+    // The cumulonimbus coarse (2026-12-09, the user: cheaper): no towers on towers, billows, edge erosion or wisps on it
+    // (by its share in the map, so the base clouds next to it keep theirs) — ~3 noise reads a step instead of ~6, in
+    // the march and in the light toward the sun alike; its lumps and towers shape it. (A softer edge with long steps on
+    // its surface too drew horizontal lines on it — the user's screenshot; taken back)
+    float coarse = saturate(m.w * 5.0) * _CloudStorm.z;
+    float fine3 = saturate(1.0 - distance / _CloudNoiseFade.x) * (1.0 - coarse);
+    float fine4 = saturate(1.0 - distance / _CloudNoiseFade.y) * (1.0 - coarse);
 
-    float k = CloudTallK(m);
     float cov = m.x;
-    [branch] if (k < 0.999)
-    {
-        // The lumps: not on the lowest part (they stacked the base into terraces, first round)
-        float bL = CloudBall(mul(CloudRotE, q), _CloudNoiseScale.x / 3.0, float3(0.71, 0.23, 0.37));
-        cov += (bL - 0.55) * CloudLumpAmount(k) * smoothstep(0.1, 0.3, hf);
-    }
+    // The lumps on its sides from 100–500 m up (were from 10–30% of its height, the lower 1–3 km a stood-up outline —
+    // the user: walls too straight; on the base itself they stacked it into terraces, first round)
+    cov += (bL - 0.55) * CloudLumpAmount(k) * smoothstep(100.0, 500.0, above);
+    // Its foot's edge rounded off over the first 700 m (first round: a right angle with the flat base). Only near its
+    // edge (a low share): inside, the low parts would get holes in the base
+    float foot = 1.0 - saturate(above / 700.0);
+    cov -= 0.35 * foot * foot * saturate(m.w * 20.0) * (1.0 - saturate(m.w * 2.5)) * (1.0 - k);
     float b2 = CloudBall(q, _CloudNoiseScale.x, float3(0.0, 0.0, 0.0));
     cov += (b2 - 0.55) * _CloudNoiseAmount.x * grow * side * k;
     float on2 = saturate(b2 * 2.0 - 0.6);                   // the towers on the towers sit on the towers' bulges
@@ -218,7 +214,7 @@ float CloudDensity(float3 p, float h, float4 m, float distance, out float crevic
     // The edges (E1, 2026-12-09, after Nubis): a fine noise, bent by the billows so it does not lie on a grid, thins
     // the outer band of the cloud — the sides turn see-through and ragged, the inside stays solid. Wisps at the base,
     // small billows higher up. Only near (finer than a pixel further away)
-    float fineE = saturate(1.0 - distance / _CloudErode.z);
+    float fineE = saturate(1.0 - distance / _CloudErode.z) * (1.0 - coarse);
     float erode = 0.0, detail = 0.5;
     [branch] if (fineE > 0.0)
     {

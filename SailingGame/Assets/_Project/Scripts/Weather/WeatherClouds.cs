@@ -96,8 +96,9 @@ namespace SailingGame.Weather
         [System.NonSerialized] public bool probeMapFrozen;
         // TEMPORARY probe: the far map built whole every frame (A/B of the slices)
         [System.NonSerialized] public bool probeFarWhole;
-        // TEMPORARY probe: the cumulonimbus's sideways bend off (A/B of its cost)
-        [System.NonSerialized] public bool probeNoBend;
+        // TEMPORARY probes: the cumulonimbus with every 3D level (as step 1) instead of the coarse one; every cloud
+        // motion (life, drift, rising billows) stopped, for A/B in one view
+        [System.NonSerialized] public bool probeStormFine, probeFreeze;
         [Tooltip("Up to here the light toward the sun takes three short steps with every detail: towers shade each other, m")]
         public float nearLight = 9000f;
         [Tooltip("From here the light toward the sun reads the map alone, m")]
@@ -297,7 +298,7 @@ namespace SailingGame.Weather
             on = show && haveSky && cam != null;
             if (!on) { Shader.SetGlobalVector(ShadowRectId, Vector4.zero); Shader.SetGlobalVector(ReflectId, Vector4.zero); return; }
 
-            float dt = Time.deltaTime;
+            float dt = probeFreeze ? 0f : Time.deltaTime;
             if (blend < 1f)
             {
                 blend = Mathf.Min(1f, blend + Time.unscaledDeltaTime / Mathf.Max(transition, 0.01f));
@@ -334,9 +335,9 @@ namespace SailingGame.Weather
             cs.SetInt("_ShadowSize", ShadowSize);
             // The cumulonimbus: in the air (it drifts), the copy of their tile nearest the camera; the march's and the
             // shadow's ceiling at the tallest of them
-            storms.Update(stormCount, stormSize, new Vector2(c.x, c.z) - drift, look.baseHeight, layer.y);
+            storms.Update(stormCount, stormSize, new Vector2(c.x, c.z) - drift, look.baseHeight, layer.y, Mathf.Max(farDistance, maxDistance));
             storms.Bind(cs);
-            var storm = new Vector4(storms.Tallest, probeNoBend ? 0f : 1f, 0f, 0f);
+            var storm = new Vector4(storms.Tallest, 0f, probeStormFine ? 0f : 1f, 0f);
             cs.SetVector(StormId, storm);
             Shader.SetGlobalVector(StormId, storm);
             var mapParams = new Vector4(look.coverage, Mathf.Max(look.cellSize, 100f), clock, Mathf.Max(life, 1f));
