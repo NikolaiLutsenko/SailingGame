@@ -34,6 +34,11 @@ float4 _CloudErode;         // x: 1 / the edges' noise tile, m; y: how much of t
                             // distance, m; w: how far the billows' noise bends it (tile shares)
 float4 _CloudReflect;       // rgb: the clouds' undersides as the sea mirrors them (in the sky cube's units); a: 1 / haze, m (0 = off)
 float4 _CloudWisp;          // x: how far wisps reach out past the surface (coverage); y: their density
+// The cumulonimbus's anvils (the compute's Anvils, M17.7): r — how much anvil 0..1; g — its top; b — its bottom, m above
+// the sea. One map over the far square, built in the drifting air (they do not change: rebuilt now and then)
+Texture2D<float4> _CloudAnvil;
+float4 _CloudAnvilRect;     // xy: world xz of its corner; z: 1 / its side, m
+float4 _CloudAnvilInfo;     // x: 1 when there is any anvil; y: the lowest an anvil's slab (with its lumps) reaches, m
 float4 _CloudStorm;         // x: the tallest top above the base, m (the layer's or a cumulonimbus's): the march's ceiling;
                             // y: 0; z: 1 — the
                             // cumulonimbus coarse (TEMPORARY probe, F11 "Storm coarse / fine")
@@ -248,6 +253,53 @@ float CloudDensity(float3 p, float h, float4 m, float distance, out float crevic
         d = max(d, wisp);
     }
     return d * CloudBottom(above) * (1.0 - 0.5 * dissolve);
+}
+
+// The anvil at a point of the sea (0 off its map)
+float4 CloudAnvilAt(float2 xz)
+{
+    float2 uv = (xz - _CloudAnvilRect.xy) * _CloudAnvilRect.z;
+    float4 a = 0.0;
+    [branch] if (all(uv >= 0.0) && all(uv <= 1.0)) a = _CloudAnvil.SampleLevel(cloud_linear_clamp_sampler, uv, 0);
+    return a;
+}
+
+// Could an anvil be here (the cheap test before its density; its lumps reach this far)?
+bool CloudAnvilNear(float4 a, float h) { return a.x > 0.001 && h > a.z - 1500.0 && h < a.y + 150.0; }
+
+// The anvil's slab, soft, without its noise (density 0..1): for the light through it
+float CloudAnvilSoft(float4 a, float h)
+{
+    return saturate(a.x * 3.0) * saturate((h - a.z) / 300.0) * saturate((a.y - h) / 150.0) * 0.7;
+}
+
+// An anvil's density: a slab under its top — the top flat and smooth, the bottom lumpy and ragged, thinning and fraying
+// toward the edges. Big soft features only (the first round, the user: on a 30 km anvil ~350 m lumps, then ~600 m ones,
+// read as plain noise): ~3 km lobes (12 km tile) swell the slab and the underside (±700 m) and bite its edges; ~1.2 km
+// swells (5 km tile) faintly (±200 m). The top flat, a gentle swell only; the surfaces soft (300 / 200 m)
+float CloudAnvilDensity(float3 p, float h, float4 a)
+{
+    float top = a.y, thick = max(a.y - a.z, 1.0);
+    float3 q = p + _CloudNoiseOffset.xyz * 0.5;
+    float big = CloudBall(mul(CloudRotE, q), 1.0 / 12000.0, float3(0.37, 0.71, 0.19));
+    float mid = CloudBall(q, 1.0 / 5000.0, float3(0.21, 0.63, 0.14));
+    thick *= lerp(0.65, 1.25, big);
+    float b = top - thick - (big - 0.5) * 1400.0 - (mid - 0.5) * 400.0;
+    float t = top + (big - 0.5) * 300.0;
+    float d = saturate((h - b) / 300.0) * saturate((t - h) / 200.0);
+    d *= saturate(a.x * 3.0 + (big - 0.5) * 1.4 + (mid - 0.5) * 0.25 - 0.1);
+    return d * 0.7;
+}
+
+// The light's way through the anvil itself toward the sun, density × m (three steps to 4 km)
+float CloudAnvilSunDepth(float3 p, float h, float3 L)
+{
+    const float ks[3] = { 400.0, 1500.0, 4000.0 };
+    const float ws[3] = { 600.0, 1500.0, 3000.0 };
+    float od = 0.0;
+    [unroll] for (int i = 0; i < 3; i++)
+        od += CloudAnvilSoft(CloudAnvilAt(p.xz + L.xz * ks[i]), h + L.y * ks[i]) * ws[i];
+    return od;
 }
 
 // The sea's mirror of the clouds (2026-12-09, the user: the water mirrored the clear sky above the clouds): where the

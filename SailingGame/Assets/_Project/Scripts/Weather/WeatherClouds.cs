@@ -49,6 +49,9 @@ namespace SailingGame.Weather
         [Range(0f, 8f)] public float stormCount = 0f;
         [Tooltip("How big: 0 — showers' (radius 1.2–6.5 km, tops to 5 km), 1 — thunderstorms' (8–12 km, to 10 km)")]
         [Range(0f, 1f)] public float stormSize = 0.5f;
+        [Tooltip("How many anvils per 80 × 80 km: over the biggest cumulonimbus; with fewer of them, more come, too small " +
+                 "ones grow (F11 → Anvils; M17.7)")]
+        [Range(0f, 3f)] public float anvilCount = 0f;   // (the user: 3 is the most that looks right)
 
         [Header("Cauliflower: 3D balls on balls (levels 2–4)")]
         [Tooltip("Noise tile of the towers / towers on towers / billows, m (its balls are about a quarter of it)")]
@@ -120,13 +123,13 @@ namespace SailingGame.Weather
 
         ComputeShader cs;
         Material material;
-        RenderTexture detail, erosionTex, map, farMap, farBack, shadow;
+        RenderTexture detail, erosionTex, map, farMap, farBack, shadow, anvilMap;
         CloudsRenderPass pass;
         readonly StormCells storms = new StormCells(1);
         static readonly Vector3[] Up = { Vector3.up };
         readonly Color[] probe = new Color[1];
         Light sunLight;
-        int kDetail, kErosion, kMap, kShadow, kGrid;
+        int kDetail, kErosion, kMap, kShadow, kGrid, kAnvils;
         float clock;
         Vector2 drift;
         Vector3 billowShift;
@@ -148,6 +151,9 @@ namespace SailingGame.Weather
             MapDriftId = Shader.PropertyToID("_MapDrift"), CsShadowRectId = Shader.PropertyToID("_ShadowRect"),
             NoiseScaleId = Shader.PropertyToID("_CloudNoiseScale"), NoiseAmountId = Shader.PropertyToID("_CloudNoiseAmount"),
             NoiseFadeId = Shader.PropertyToID("_CloudNoiseFade"), NoiseOffsetId = Shader.PropertyToID("_CloudNoiseOffset"),
+            AnvilOutId = Shader.PropertyToID("_AnvilOut"), AnvilWindId = Shader.PropertyToID("_AnvilWind"),
+            AnvilMapId = Shader.PropertyToID("_CloudAnvil"), AnvilRectId = Shader.PropertyToID("_CloudAnvilRect"),
+            AnvilInfoId = Shader.PropertyToID("_CloudAnvilInfo"),
             SunDirId = Shader.PropertyToID("_SunDir"), StormId = Shader.PropertyToID("_CloudStorm"), WeatherSunId = Shader.PropertyToID("_WeatherSunDir");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -177,6 +183,7 @@ namespace SailingGame.Weather
             kMap = cs.FindKernel("Map");
             kShadow = cs.FindKernel("Shadow");
             kGrid = cs.FindKernel("ClusterGrid");
+            kAnvils = cs.FindKernel("Anvils");
 
             detail = new RenderTexture(DetailSize, DetailSize, 0, RenderTextureFormat.R8, RenderTextureReadWrite.Linear)
             {
@@ -194,6 +201,7 @@ namespace SailingGame.Weather
             farMap = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Map Far");
             farBack = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Map Far (building)");
             shadow = Map2D(ShadowSize, RenderTextureFormat.RHalf, TextureWrapMode.Clamp, "Cloud Shadow");
+            anvilMap = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Anvils");
             grid = Grid2D("Cloud Cluster Grid");
             farGrid = Grid2D("Cloud Cluster Grid Far");
 
@@ -239,10 +247,10 @@ namespace SailingGame.Weather
             Shader.SetGlobalVector(ShadowRectId, Vector4.zero);
             Shader.SetGlobalVector(ReflectId, Vector4.zero);
             void Kill(Object o) { if (o != null) Destroy(o); }
-            Kill(material); Kill(detail); Kill(erosionTex); Kill(map); Kill(farMap); Kill(farBack); Kill(shadow); Kill(grid); Kill(farGrid);
+            Kill(material); Kill(detail); Kill(erosionTex); Kill(map); Kill(farMap); Kill(farBack); Kill(shadow); Kill(anvilMap); Kill(grid); Kill(farGrid);
         }
 
-        void OnScene(Scene s, LoadSceneMode m) { skyChecked = false; blend = 1f; nearBuilt = farFront = default; farSlice = 0; }
+        void OnScene(Scene s, LoadSceneMode m) { skyChecked = false; blend = 1f; nearBuilt = farFront = anvilBuilt = default; farSlice = 0; }
 
         CloudLook from, target;
         float blend = 1f;
@@ -338,7 +346,7 @@ namespace SailingGame.Weather
             cs.SetInt("_ShadowSize", ShadowSize);
             // The cumulonimbus: in the air (it drifts), the copy of their tile nearest the camera; the march's and the
             // shadow's ceiling at the tallest of them
-            storms.Update(stormCount, stormSize, new Vector2(c.x, c.z) - drift, look.baseHeight, layer.y, Mathf.Max(farDistance, maxDistance));
+            storms.Update(stormCount, stormSize, anvilCount, new Vector2(c.x, c.z) - drift, look.baseHeight, layer.y, Mathf.Max(farDistance, maxDistance));
             storms.Bind(cs);
             var storm = new Vector4(storms.Tallest, 0f, probeStormFine ? 0f : 1f, 0f);
             cs.SetVector(StormId, storm);
@@ -383,6 +391,25 @@ namespace SailingGame.Weather
                 do FarSlice(farRect, mapParams, gm); while (whole && farSlice != 0);
             }
             farRect = farFront.Now(drift);
+
+            // The anvils' map: over the far square, in the air. They do not change with time, only drift: rebuilt whole
+            // every 8th frame (the wind's turn, the knobs, the camera moved on) and shown drifted between
+            bool anyAnvil = storms.Anvils > 0f && storms.Sent > 0;
+            if (anyAnvil && live && ((Time.frameCount & 7) == 0 || !anvilBuilt.valid))
+            {
+                Vector3 w3 = wind != null ? WindSystem.DirToVector(wind.MeanDirection) : Vector3.right;   // the drift's way
+                var wd = new Vector2(w3.x, w3.z);
+                cs.SetVector(AnvilWindId, wd.sqrMagnitude > 1e-6f ? wd.normalized : Vector2.right);
+                cs.SetVector(MapDriftId, drift);
+                cs.SetVector(MapRectId, new Vector4(farCorner.x, farCorner.y, 1f / (2f * fRange), 0f));
+                cs.SetTexture(kAnvils, AnvilOutId, anvilMap);
+                cs.Dispatch(kAnvils, gm, gm, 1);
+                anvilBuilt = new BuiltMap(new Vector4(farCorner.x, farCorner.y, 1f / (2f * fRange), 0f), drift);
+            }
+            if (!anyAnvil) anvilBuilt = default;
+            Shader.SetGlobalTexture(AnvilMapId, anvilMap);
+            Shader.SetGlobalVector(AnvilRectId, anvilBuilt.valid ? anvilBuilt.Now(drift) : Vector4.zero);
+            Shader.SetGlobalVector(AnvilInfoId, new Vector4(anvilBuilt.valid ? 1f : 0f, storms.AnvilLow, 0f, 0f));
 
             Shader.SetGlobalTexture(MapId, map);
             Shader.SetGlobalTexture(FarMapId, farMap);
@@ -445,7 +472,7 @@ namespace SailingGame.Weather
             /// <summary>Its square now: moved with the air since it was built.</summary>
             public Vector4 Now(Vector2 driftNow) => new Vector4(rect.x + driftNow.x - drift.x, rect.y + driftNow.y - drift.y, rect.z, rect.w);
         }
-        BuiltMap nearBuilt, farFront;
+        BuiltMap nearBuilt, farFront, anvilBuilt;
 
         // The far map in slices: a cycle of FarSlices frames builds it into farBack from one snapshot (its square, the
         // air's drift, the clock, the look, taken at the cycle's start, so the slices fit), then it is shown

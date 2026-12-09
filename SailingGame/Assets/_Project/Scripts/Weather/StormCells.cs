@@ -24,12 +24,18 @@ namespace SailingGame.Weather
 
         readonly Cell[] cells = new Cell[Max];
         readonly Vector4[] gpuA = new Vector4[Max], gpuB = new Vector4[Max];
+        readonly int[] bySize = new int[Max];
+        readonly float[] anvilOf = new float[Max];
 
         /// <summary>Clouds there now (the last may be fading in); of them, <see cref="Sent"/> go to the GPU.</summary>
         public int Count { get; private set; }
         public int Sent { get; private set; }
         /// <summary>The tallest top above the base now, m (at least the layer's thickness).</summary>
         public float Tallest { get; private set; }
+        /// <summary>Clouds with an anvil now (the last may be fading in), and the lowest an anvil's slab reaches, m above
+        /// the sea (with its lumps; the march reads the anvils' map only above it).</summary>
+        public float Anvils { get; private set; }
+        public float AnvilLow { get; private set; }
 
         /// <summary>Places spread out (no two closer than they must be), each its own size, height and seed.</summary>
         public StormCells(int seed)
@@ -55,13 +61,27 @@ namespace SailingGame.Weather
         /// The clouds now. count: per 80 × 80 km (the last one fades in by the fraction); size 0..1: from showers'
         /// (radius 1.2–6.5 km, tops to 5 km) to thunderstorms' (8–12 km, to 10 km) — the first round's two levels.
         /// airCentre: the camera's place in the drifted air (the copy of the tile nearest it is taken); range: half the
-        /// far map's side, m (farther ones are not sent).
+        /// far map's side, m (farther ones are not sent). anvils: per 80 × 80 km too (2026-12-09, the user): the biggest
+        /// clouds get them (by their own size, so a knob moved does not hand an anvil to another cloud); if there are
+        /// fewer clouds, more come, and a cloud too small for one grows to an anvil's size (radius ≥ 7 km, top ≥ 9 km).
         /// </summary>
-        public void Update(float count, float size, Vector2 airCentre, float layerBase, float layerHeight, float range)
+        public void Update(float count, float size, float anvils, Vector2 airCentre, float layerBase, float layerHeight, float range)
         {
-            float want = Mathf.Clamp(count * (Period * Period / FieldArea), 0f, Max);
+            const float PerField = Period * Period / FieldArea;
+            float wantA = Mathf.Clamp(anvils * PerField, 0f, Max);
+            float want = Mathf.Max(Mathf.Clamp(count * PerField, 0f, Max), wantA);
             Count = Mathf.CeilToInt(want);
+            Anvils = wantA;
             Tallest = layerHeight;
+            AnvilLow = float.MaxValue;
+            // The anvils' order: the clouds there, biggest first (insertion sort, no garbage)
+            for (int i = 0; i < Count; i++)
+            {
+                int j = i;
+                for (; j > 0 && cells[bySize[j - 1]].size < cells[i].size; j--) bySize[j] = bySize[j - 1];
+                bySize[j] = i;
+            }
+            for (int r = 0; r < Count; r++) anvilOf[bySize[r]] = Mathf.Clamp01(wantA - r);
             size = Mathf.Clamp01(size);
             Vector2 radiusRange = Vector2.Lerp(new Vector2(1200f, 6500f), new Vector2(8000f, 12000f), size);
             float topMax = Mathf.Lerp(5000f, 10000f, size);
@@ -73,15 +93,23 @@ namespace SailingGame.Weather
                 // Many small, a few big (size²); tops from under half the most to all of it
                 float radius = Mathf.Lerp(radiusRange.x, radiusRange.y, c.size * c.size);
                 float top = Mathf.Lerp(topMax * 0.45f, topMax, c.height);
+                // With an anvil: at least an anvil's size (as much as it has one: the last fades in)
+                float anvil = anvilOf[i];
+                radius = Mathf.Lerp(radius, Mathf.Max(radius, Mathf.Lerp(7000f, 12000f, c.size)), anvil);
+                top = Mathf.Lerp(top, Mathf.Max(top, Mathf.Lerp(9000f, 11000f, c.height)), anvil);
                 // No taller than it is wide: in this 2.5D a cloud's sides are its map outline stood up, so a narrow tall
                 // one was a block with vertical walls (first round, the user's screenshot: small cells 4 km tall)
                 top = Mathf.Min(top, layerBase + radius * 1.2f);
                 float height = Mathf.Max(top - layerBase, layerHeight);
-                Tallest = Mathf.Max(Tallest, height);   // of all, not only the sent: the ceiling does not jump
-                float reach = range + radius * 2.3f + 1500f;   // lobed and bent it reaches ~2.2 radii
+                Tallest = Mathf.Max(Tallest, height + (anvil > 0f ? 200f : 0f));   // an anvil's top swells ±150 m   // of all, not only the sent: the ceiling does not jump
+                // The anvil's slab: at the top, 0.5–2.5 km thick, down 0.4 of the height into its tower; lumps ±0.9 km
+                if (anvil > 0f) AnvilLow = Mathf.Min(AnvilLow, layerBase + height * 0.6f - 2500f - 900f - 1500f);
+                // lobed and bent it reaches ~2.2 radii; its anvil ~5 (2.8 downwind from 0.9 off, lobed)
+                float reach = range + radius * (anvil > 0f ? 5.5f : 2.3f) + 1500f;
                 if (Mathf.Abs(d.x) > reach || Mathf.Abs(d.y) > reach) continue;
                 gpuA[n] = new Vector4(air.x, air.y, radius, height);
-                gpuB[n] = new Vector4(Mathf.Clamp01(want - i), c.seed, 0f, 0f);
+                float presence = Mathf.Clamp01(want - i);
+                gpuB[n] = new Vector4(presence, c.seed, anvil * presence, 0f);
                 n++;
             }
             Sent = n;

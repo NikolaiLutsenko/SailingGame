@@ -239,14 +239,18 @@ Shader "Hidden/SailingGame/Clouds"
                     // ~270 m lower in its lumps) reach here?
                     float low = _CloudBase.y * 0.5 + 300.0 * (1.0 - CloudTallK(m));
                     float shape = CloudShape(float4(m.x + CloudReachAt(m), m.yzw), h + low);
-                    if (shape <= 0.0)
+                    // ... or an anvil (its map read only up where anvils hang)
+                    float4 an = 0.0;
+                    [branch] if (_CloudAnvilInfo.x > 0.0 && h > _CloudAnvilInfo.y) an = CloudAnvilAt(p.xz);
+                    bool anvilNear = CloudAnvilNear(an, h);
+                    if (shape <= 0.0 && !anvilNear)
                     {
                         lightAge = 0; lightFresh = true;
                         // The march's ceiling is the tallest cumulonimbus's top, for every ray: above the base layer and
                         // off any cumulonimbus only one can be up there (≥ 1.2 km wide), so the clear air there goes in
                         // steps of ≥ 1 km (2026-12-09: one cumulonimbus anywhere made every ray climb to 10 km in
                         // 40–800 m steps)
-                        lastBig = (h > layerTop && m.w <= 0.0 && m.z <= _CloudLayer.y * 1.01) ? max(big, 1000.0) : big;
+                        lastBig = (h > layerTop && m.w <= 0.0 && m.z <= _CloudLayer.y * 1.01 && an.x <= 0.0) ? max(big, 1000.0) : big;
                         t += fine > 0 ? small : lastBig;
                         fine = max(fine - 1, 0);
                         continue;
@@ -259,19 +263,38 @@ Shader "Hidden/SailingGame/Clouds"
                         continue;
                     }
                     fine = 8;
-                    float crevice;
-                    float dens = CloudDensity(p, h, m, t, crevice);
+                    float crevice = 0.0;
+                    float dens = shape > 0.0 ? CloudDensity(p, h, m, t, crevice) : 0.0;
+                    // The anvil: where it is denser than the tower it is the anvil's point — its own light and steps
+                    float anvilDens = anvilNear ? CloudAnvilDensity(p, h, an) : 0.0;
+                    bool anvilPt = anvilDens > dens;
+                    dens = max(dens, anvilDens);
+                    // Only an anvil here: it is smooth and big, so long steps in it (the first round: a 30 km slab
+                    // crossed in fine steps cost most of a thunderstorm's 5–9 ms)
+                    float stepIn = shape <= 0.0 ? max(small * 3.0, min(400.0 + t * 0.01, 1500.0)) : small;
+                    // ... each step its own length (× 0.5–1.5, moved every frame; the history averages it): steps of one
+                    // length set the anvil's lumpy underside at the same heights in every pixel — copies of one outline
+                    // stacked up (2026-12-09, the user's screenshot); and half as long on its surface
+                    if (shape <= 0.0)
+                        stepIn *= (0.5 + frac(jitter + s * 0.618034)) * (anvilDens > 0.3 ? 1.0 : 0.5);
                     if (dens > 0.001)
                     {
                         if (tFirst < 0.0) tFirst = t;
                         float sigma = dens * _CloudLayer.z;
-                        if (lightAge <= 0)
+                        if (anvilPt)
+                        {
+                            // The anvil's light: through itself only (the tower's shade on it, and its on the tower:
+                            // step 2); measured afresh after it
+                            od = CloudAnvilSunDepth(p, h, L) * _CloudLayer.z;
+                            lightAge = 0; lightFresh = true;
+                        }
+                        else if (lightAge <= 0)
                         {
                             od = SunDepth(p, h, L, t);
                             lightAge = lightFresh ? 1 + (int)(lightShift * _CloudLightEvery) : (int)_CloudLightEvery;
                             lightFresh = false;
                         }
-                        lightAge--;
+                        if (!anvilPt) lightAge--;
                         // Several scattering orders: each fainter, reaching deeper, less forward
                         // Looking toward the sun the deep orders fade faster and reach less deep: a thick cloud against
                         // the sun is a dark silhouette, only its thin edges glow (2026-12-09, the user)
@@ -285,9 +308,12 @@ Shader "Hidden/SailingGame/Clouds"
                         }
                         float hf = saturate((h - _CloudLayer.x) / CloudHeight(m));
                         float3 amb = lerp(ambLow, ambTop, hf) * exp(-CloudAbove(m, h) * _CloudLayer.z * 0.06);
+                        if (anvilPt)   // the anvil: its underside lit by the sky below, its top by the sky above
+                            amb = lerp(ambLow, ambTop, saturate((h - an.z) / max(an.y - an.z, 1.0)))
+                                * exp(-max(an.y - h, 0.0) * 0.7 * _CloudLayer.z * 0.06);
                         amb *= 1.0 - _CloudLod.w * crevice;   // the sky reaches into crevices less
                         float3 S = (sunCol * lit + amb) * sigma;
-                        float Ts = exp(-sigma * small);
+                        float Ts = exp(-sigma * (shape <= 0.0 ? stepIn : small));
                         col += T * (S - S * Ts) / max(sigma, 1e-6);
                         T *= Ts;
                     }
@@ -295,7 +321,7 @@ Shader "Hidden/SailingGame/Clouds"
                     // A tall cloud's finest detail is its lumps, not billows: longer steps in it (× up to 2.5), only deep
                     // inside, where the density is full (2026-12-09: on its surface they cut it into terraces, twice —
                     // with a softer edge too, as horizontal lines)
-                    t += small * (1.0 + 1.8 * (1.0 - CloudTallK(m)) * saturate((dens - 0.6) * 2.5));
+                    t += shape <= 0.0 ? stepIn : small * (1.0 + 1.8 * (1.0 - CloudTallK(m)) * saturate((dens - 0.6) * 2.5));
                 }
                 if (tFirst < 0.0) return 0.0;
 

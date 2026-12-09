@@ -266,6 +266,7 @@ namespace SailingGame.UI
             y = Slider(x, y, width, lh, lw, cw, "Life ×", ref c.lifeSpeed, 0f, 40f, $"×{c.lifeSpeed:F0}", measure);
             y = Slider(x, y, width, lh, lw, cw, "Storms", ref c.stormCount, 0f, 8f, $"{c.stormCount:F1}", measure);
             y = Slider(x, y, width, lh, lw, cw, "Size", ref c.stormSize, 0f, 1f, $"{c.stormSize * 100f:F0}%", measure);
+            y = Slider(x, y, width, lh, lw, cw, "Anvils", ref c.anvilCount, 0f, 3f, $"{c.anvilCount:F1}", measure);
             return y;
         }
 

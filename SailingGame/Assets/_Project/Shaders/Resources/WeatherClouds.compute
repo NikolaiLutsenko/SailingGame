@@ -5,6 +5,7 @@
 #pragma kernel Map
 #pragma kernel Shadow
 #pragma kernel ClusterGrid
+#pragma kernel Anvils
 
 #include "../CloudsCommon.hlsl"
 
@@ -12,6 +13,8 @@ RWTexture3D<float> _DetailOut;
 RWTexture3D<float2> _ErosionOut;
 RWTexture2D<float4> _MapOut;   // coverage, age, height above the base (m), the cumulonimbus share
 RWTexture2D<float> _ShadowOut;
+RWTexture2D<float4> _AnvilOut;   // the anvils: how much, top, bottom (m above the sea)
+float4 _AnvilWind;               // xy: downwind (unit)
 // The clusters at the cells' corners, for the map (2026-12-09: Cells read the cluster noise for each of the 3×3 cells
 // around every texel, in both grids — ~18 of ~25 Fbm a texel, ~5 ms a frame). x < 256: the big clouds' grid; x ≥ 256:
 // the small ones'. Made per map by ClusterGrid, read by Map; a cell outside the grid is worked out on the spot
@@ -27,7 +30,7 @@ float4 _MapDrift;      // xy: how far the air has drifted, m
 float4 _ShadowRect;    // xy: world xz of the shadow map's corner; z: its texel, m; w: shadow strength
 float4 _SunDir;        // toward the sun
 // The cumulonimbus (Weather/StormCells, E2R round 2): A — air x, z (where it stands in the drifting air), base radius,
-// height above the base (m); B — x: presence 0..1, y: its seed
+// height above the base (m); B — x: presence 0..1, y: its seed, z: its anvil 0..1
 float4 _StormA[128], _StormB[128];
 int _StormCount;
 
@@ -279,6 +282,44 @@ void Map(uint3 id : SV_DispatchThreadID)
     float4 o = float4(acc.x, acc.y > 0.0 ? acc.z / acc.y : 0.0, _CloudLayer.y, 0.0);
     [branch] if (_StormCount > 0) Storms(o, qa, q, clock);
     _MapOut[id.xy] = o;
+}
+
+// The anvils (E2R round 2, the first round's shape, 2026-12-09): a cumulonimbus with one spreads its top downwind — a
+// slab drawn out 2.8 radii downwind and 1.3 upwind, 1.7 across, from just downwind of its main tower's top (set off the
+// cell's centre, a far anvil left a gap with its head), its outline ragged. Its top at the cloud's (2026-12-09, the
+// user: at 0.9 of it the anvil got lost in its big cloud), 0.5–2.5 km thick (thin at the edges), and over the tower it reaches deep down into it: a root, so the head is
+// not cut off from the anvil. In the air, unbent (the base clouds' bending is too fine for a 30 km slab)
+[numthreads(8, 8, 1)]
+void Anvils(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= _MapSize)) return;
+    float texel = 1.0 / (_CloudMapRect.z * _MapSize);
+    float2 q = _CloudMapRect.xy + (id.xy + 0.5) * texel - _MapDrift.xy;
+    float2 wd = _AnvilWind.xy;
+    float4 an = 0.0;
+    [loop] for (int i = 0; i < _StormCount; i++)
+    {
+        float4 A = _StormA[i], B = _StormB[i];
+        if (B.z <= 0.0) continue;
+        float R = A.z;
+        float2 axis; float stretch;
+        StormFrame(B.y, axis, stretch);
+        float2 ms = StormMainAt(B.y);
+        float2 towerTop = A.xy + ((ms.x * stretch) * axis + (ms.y / sqrt(stretch)) * float2(axis.y, -axis.x)) * R;
+        float2 rel = (q - (towerTop + wd * R * 0.9)) / R;
+        if (dot(rel, rel) > 16.0) continue;
+        float along = dot(rel, wd), across = rel.x * wd.y - rel.y * wd.x;
+        float2 e = float2(along / (along > 0.0 ? 2.8 : 1.3), across / 1.7);
+        float r = length(e) * (1.0 + 0.5 * (Fbm(rel * 0.9 + B.y * 2.3) - 0.5) + 0.25 * (Fbm(rel * 2.4 + B.y) - 0.5));
+        float c = saturate(1.0 - r * r) * B.z;
+        if (c <= an.x) continue;
+        float top = _CloudLayer.x + A.w;
+        // (only in the main tower's core, always there: over 0.2–0.9 radii it hung on its own where the heads' noise
+        // left gaps — see-through curtains and floating streaks, the user's screenshot 2026-12-09)
+        float root = (1.0 - smoothstep(0.1, 0.35, length(q - towerTop) / R)) * A.w * 0.4;
+        an = float4(c, top, top - (500.0 + 2000.0 * c) - root, 0.0);
+    }
+    _AnvilOut[id.xy] = an;
 }
 
 // The clusters at the cells' corners (the same sums Cells would do, so the map comes out the same)
