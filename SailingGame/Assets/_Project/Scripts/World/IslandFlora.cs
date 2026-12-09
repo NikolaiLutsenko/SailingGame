@@ -31,6 +31,7 @@ namespace SailingGame.World
         public Vector3 bushLod = new Vector3(150f, 400f, 800f);
         public Vector3 smallRockLod = new Vector3(150f, 500f, 1200f);
         public Vector3 bigRockLod = new Vector3(400f, 1600f, 6000f);
+        public Vector3 cliffLod = new Vector3(260f, 1000f, 6000f);
         [Tooltip("Shadows from the first this many levels (0 = none)")]
         [Range(0, 3)] public int shadowLods = 1;
         [Tooltip("What is drawn is gathered anew when the camera moves this far, m, or turns this much, degrees; the view is " +
@@ -49,10 +50,13 @@ namespace SailingGame.World
         public const int PalmBase = 0, TreeBase = PalmBase + Variants, BushBase = TreeBase + Variants;
         /// <summary>Rocks: base + (shape · 2 + big) · RockKinds + kind.</summary>
         public const int RockBase = BushBase + Variants;
-        public const int ProtoCount = RockBase + RockShapes * 2 * RockKinds;
+        /// <summary>Cliff masses (FloraMeshes.Cliff): base + shape · RockKinds + kind; each kind has its own meshes.</summary>
+        public const int CliffBase = RockBase + RockShapes * 2 * RockKinds;
+        public const int ProtoCount = CliffBase + FloraMeshes.CliffShapes * RockKinds;
         public const float ChunkSize = 400f;
 
         public static int RockProto(int shape, bool big, int kind) => RockBase + (shape * 2 + (big ? 1 : 0)) * RockKinds + kind;
+        public static int CliffProto(int shape, int kind) => CliffBase + shape * RockKinds + kind;
 
         /// <summary>One placed thing (map coordinates).</summary>
         public struct Instance
@@ -94,13 +98,10 @@ namespace SailingGame.World
             int n = m.islands.Count;
             if (n == 0) return kind;
             var isKind = new byte[n];
+            // the same choice that shapes the island's rock (MapGen/RockRelief: towers, knife ridges, terraces)
+            // cays, atolls and banks are coral: white sand and pale rock, whatever their hash says
             for (int i = 0; i < n; i++)
-            {
-                float r = (MapHash.Hash((ulong)(uint)m.seed, 0xF10A, (ulong)i) & 0xFFFF) / 65535f;
-                // mountainous maps are more often volcanic; elsewhere mostly karst (the references' grey cliffs)
-                float basalt = m.theme == MapTheme.ForestMountains ? 0.45f : 0.25f;
-                isKind[i] = (byte)(r < basalt ? 1 : r < basalt + 0.15f ? 2 : 0);
-            }
+                isKind[i] = RockRelief.Rocky(m.islands[i].type) ? RockRelief.Geology(m.seed, m.theme, i) : RockRelief.Limestone;
             for (int j = 0; j < res; j++)
                 for (int i = 0; i < res; i++)
                 {
@@ -121,7 +122,7 @@ namespace SailingGame.World
         }
 
         /// <summary>Places the plants and rocks of a map (deterministic from its seed).</summary>
-        public static Data Scatter(MapData m, Settings s, byte[] rockKind)
+        public static Data Scatter(MapData m, Settings s, byte[] rockKind, TerrainDetail detail = null)
         {
             int res = m.resolution;
             float cell = m.cellSize;
@@ -136,6 +137,10 @@ namespace SailingGame.World
             for (int k = 0; k < landMask.Length; k++) landMask[k] = !water[k];
             var toLand = new float[res * res];
             if (anyLand) DistanceField.Compute(landMask, res, toLand, new int[res * res]);
+
+            // the highest ground within ≈ 200 m: rock in the sea only off high rocky shores (as RockRelief's stacks)
+            var nearHigh = (float[])h.Clone();
+            RockRelief.MaxFilter(nearHigh, res, 12);
 
             var list = new List<Instance>(64 * 1024);
             ulong seed = MapHash.Hash((ulong)(uint)m.seed, 0xF10A);
@@ -161,7 +166,7 @@ namespace SailingGame.World
                     void Put(int proto, float scale, float sink, float tilt)
                     {
                         float x = x0 + rng.Range(-0.5f, 0.5f) * cell, z = z0 + rng.Range(-0.5f, 0.5f) * cell;
-                        float y = m.Sample(x, z);
+                        float y = detail != null ? detail.Height(x, z) : m.Sample(x, z);
                         list.Add(new Instance
                         {
                             proto = (ushort)proto, x = x, y = y - sink, z = z, yaw = rng.Range(0f, 360f),
@@ -171,14 +176,14 @@ namespace SailingGame.World
                     bool palmy = shore < 140f || hk < 14f;   // palms by the sea and on the lowlands
                     void Tree(float chance)
                     {
-                        if (!rng.Chance(chance * s.tree) || slope > 0.9f) return;
+                        if (!rng.Chance(chance * s.tree) || slope > 1.1f) return;   // 2026-12-09 (late night): was 0.9 — forest up the ≈ 40° valley sides
                         bool palm = rng.Chance(palmy ? 0.75f : 0.1f);
                         if (palm) { Put(PalmBase + rng.Range(0, Variants), Spread(ref rng, 0.6f, 1.5f), 0.4f, 0f); d.palms++; }
                         else { Put(TreeBase + rng.Range(0, Variants), Spread(ref rng, 0.55f, 1.7f), 0.5f, 3f); d.trees++; }
                     }
                     void Bush(float chance)
                     {
-                        if (!rng.Chance(chance * s.bush) || slope > 1f) return;
+                        if (!rng.Chance(chance * s.bush) || slope > 1.2f) return;
                         Put(BushBase + rng.Range(0, Variants), Spread(ref rng, 0.45f, 2f), 0.2f, 6f);
                         d.bushes++;
                     }
@@ -189,6 +194,28 @@ namespace SailingGame.World
                         Put(RockProto(rng.Range(0, RockShapes), big, kind), sc, sc * sinkShare, 25f);
                         d.rocks++;
                     }
+                    // a cliff mass (PLAN_TerrainAAA §8): its face turned downhill, leaning a little into the slope, the
+                    // back and foot buried; on walls they overlap into one broken rock face
+                    void Cliff(float chance, float minS, float maxS, int shape)
+                    {
+                        if (!rng.Chance(chance * s.rock)) return;
+                        float sc = rng.Range(minS, maxS);
+                        float len = Mathf.Max(1e-4f, slope);
+                        float dx = slope > 0.05f ? -gx / len : 0f, dz = slope > 0.05f ? -gz / len : 1f;
+                        float yaw = Mathf.Atan2(dx, dz) * Mathf.Rad2Deg + rng.Range(-25f, 25f);
+                        float x = x0 + rng.Range(-0.5f, 0.5f) * cell - dx * sc * 0.3f, z = z0 + rng.Range(-0.5f, 0.5f) * cell - dz * sc * 0.3f;
+                        float y = detail != null ? detail.Height(x, z) : m.Sample(x, z);
+                        list.Add(new Instance
+                        {
+                            proto = (ushort)CliffProto(shape, kind), x = x, y = y - sc * rng.Range(0.25f, 0.45f), z = z, yaw = yaw,
+                            tiltX = -rng.Range(0f, 12f), tiltZ = rng.Range(-6f, 6f), scale = sc,
+                        });
+                        d.rocks++;
+                    }
+                    // the shapes each rock breaks into: basalt columns and slabs, karst walls and spires, sandstone blocks
+                    int WallShape() => kind == RockRelief.Basalt ? (rng.Chance(0.5f) ? 2 : 0)
+                                     : kind == RockRelief.Sandstone ? (rng.Chance(0.5f) ? 1 : 3)
+                                     : (rng.Chance(0.7f) ? 0 : 2);
 
                     switch (b)
                     {
@@ -196,7 +223,7 @@ namespace SailingGame.World
                             // ≈ 1.2 trees a cell (was ≈ 2: 17 M triangles flying over a forest map); the canopy texture
                             // fills the gaps from afar
                             Tree(0.8f * (0.55f + 0.6f * clump)); Tree(0.45f * (0.55f + 0.6f * clump));
-                            Bush(0.3f);
+                            Bush(0.3f); Bush(0.2f * clump);   // 2026-12-09 (late night): denser undergrowth under the sparse palms
                             if (slope > 0.5f) Rock(0.05f, false, 1.2f, 3.5f, 0.35f);
                             break;
                         case Biome.Grass:
@@ -212,20 +239,29 @@ namespace SailingGame.World
                             break;
                         case Biome.Rock:
                             Rock(0.22f, false, 1f, 4f, 0.35f);
-                            Rock(0.015f, true, 5f, 12f, 0.5f);   // 2026-12-09: was 0.035, sink 0.4 — pale blobs all over the hills
+                            // 2026-12-09 (§8): broken outcrops instead of the round big boulders
+                            if (slope > 0.6f) Cliff(0.2f * Mathf.Clamp01((slope - 0.6f) / 0.5f), 4f, 10f, kind == RockRelief.Sandstone ? 3 : 1);
                             Bush(0.12f); Tree(0.03f);
                             break;
                         case Biome.Cliff:
-                            // big blocks hide the stretched heightmap of a cliff face (step 5 of the plan)
-                            Rock(0.07f, true, 8f, 20f, 0.55f);   // 2026-12-09: was 0.16, 8–22 m, sink 0.45
-                            Rock(0.25f, false, 1.5f, 4.5f, 0.3f);
+                            // Not on the walls themselves (steeper than ≈ 56°): there the blocks stuck out of the karst
+                            // towers' faces like eggs; the terrain shader textures walls from the side now (2026-12-09)
+                            // 2026-12-09 (§8): the round big boulders (eggs on the karst walls) gave way to cliff masses
+                            // turned to the slope: on the walls they cover the heightmap's smooth face with broken rock
+                            // scale 7–18 (≈ 20–50 m wide, 1.5–3 cells): a wall's pieces overlap into one face
+                            Cliff(0.5f + 0.45f * Mathf.Clamp01((slope - 0.8f) / 0.8f), 7f, 18f, WallShape());
+                            // a tall wall (karst towers: ≈ 30 units over one cell) takes more pieces, at other heights
+                            if (slope > 1.6f) Cliff(0.8f, 6f, 14f, WallShape());
+                            if (slope > 2.6f) Cliff(0.8f, 6f, 14f, WallShape());
+                            if (slope < 1.2f) Rock(0.25f, false, 1.5f, 4.5f, 0.3f);   // talus at the foot
                             break;
                         default:
                             // in the sea: stacks and boulders off rocky shores (the references: rocks in the surf)
-                            if (hk > -4f && toLand[k] * cell < 90f && (b == Biome.SeabedRock || rng.Chance(0.25f)))
+                            if (hk > -4f && toLand[k] * cell < 90f && nearHigh[k] > 35f && (b == Biome.SeabedRock || rng.Chance(0.25f)))
                             {
                                 Rock(0.07f, false, 1.5f, 5f, 0.3f);
-                                Rock(0.022f, true, 5f, 16f, 0.25f);
+                                // stacks and reefs of broken rock off the cliffs
+                                Cliff(0.012f, 4f, 11f, kind == RockRelief.Basalt ? 2 : kind == RockRelief.Sandstone ? 1 : (rng.Chance(0.5f) ? 2 : 0));
                             }
                             break;
                     }
@@ -376,6 +412,31 @@ namespace SailingGame.World
                             lodDist = big == 1 ? bigRockLod : smallRockLod,
                         };
                 }
+            // cliff masses: the terrain's own rock (IslandCliff.shader, globals from IslandMap) with vegetation on the
+            // tops; the plain rock materials only if the terrain runs URP's own shader (-terrainLegacy)
+            // a material asset (Shaders/Resources/IslandCliff.mat, instancing on): a shader alone in the build loses its
+            // instanced variant to stripping and the masses are not drawn at all
+            var cliffBase = Resources.Load<Material>("IslandCliff");
+            bool ownRock = cliffBase != null && Shader.GetGlobalTexture("_IslandAlbedoArr") != null;
+            for (int k = 0; k < RockKinds; k++)
+            {
+                Material cm = rock != null && k < rock.Length ? rock[k] : null;
+                if (ownRock)
+                {
+                    cm = new Material(cliffBase) { name = $"Cliff {k} (runtime)", hideFlags = HideFlags.DontSave, enableInstancing = true };
+                    // terrain layers (IslandMap: LRock 3, LBasalt 6, LSandstone 7; LForest 2 on the tops)
+                    cm.SetFloat("_RockLayer", k == 1 ? 6 : k == 2 ? 7 : 3);
+                    cm.SetFloat("_MossLayer", 2);
+                    cm.SetFloat("_MossCover", k == 2 ? 0.7f : 0.9f);
+                    tinted.Add(cm);
+                }
+                for (int sh = 0; sh < FloraMeshes.CliffShapes; sh++)
+                {
+                    var p = new Proto { mats = new[] { cm }, lodDist = cliffLod };
+                    for (int l = 0; l < 3; l++) p.lods[l] = FloraMeshes.Cliff(sh, k, l);
+                    protos[CliffProto(sh, k)] = p;
+                }
+            }
 
             rp = new RenderParams[ProtoCount * 2 * 3];
             for (int p = 0; p < ProtoCount; p++)
@@ -442,7 +503,7 @@ namespace SailingGame.World
             var proj = Matrix4x4.Perspective(vfov, aspect, 0.3f, cam.farClipPlane + regatherMove);
             GeometryUtility.CalculateFrustumPlanes(proj * (cam.worldToCameraMatrix * back), planes);
             System.Array.Clear(counts, 0, counts.Length);
-            float far = Mathf.Max(treeLod.z, bigRockLod.z);
+            float far = Mathf.Max(treeLod.z, Mathf.Max(bigRockLod.z, cliffLod.z));
             int cx = data.chunksX;
             int lastChunk = -1;
             Bounds bounds = default;

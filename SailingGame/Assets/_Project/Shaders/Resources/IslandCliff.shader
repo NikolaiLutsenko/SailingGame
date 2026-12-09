@@ -1,0 +1,274 @@
+// The islands' cliff masses (World/FloraMeshes.Cliff, MECHANICS.md M19.8), GPU-instanced by IslandFlora. They take their
+// rock from the terrain's own texture arrays, in the terrain's own map coordinates, tile and colour (IslandMap sets the
+// _Island* globals): a mass and the terrain wall beside it are the same rock, not a pasted-on boulder of another tone.
+// Triplanar (the meshes' UVs stretch on big pieces). Faces turned up grow over with the terrain's vegetation layer
+// (moss, ferns, the jungle floor) in the rock's hollows first, as on the references: green on every ledge, bare rock
+// on the walls.
+Shader "SailingGame/IslandCliff"
+{
+    Properties
+    {
+        _RockLayer ("Rock layer (terrain array slice)", Float) = 3
+        _MossLayer ("Vegetation layer on the tops (slice)", Float) = 2
+        _MossCover ("Vegetation on the tops (0 … 1)", Range(0, 1)) = 0.85
+        _Darken ("Rock colour × (crevices read darker than the terrain's flat wall)", Range(0.5, 1.5)) = 0.95
+    }
+
+    SubShader
+    {
+        Tags { "RenderType" = "Opaque" "RenderPipeline" = "UniversalPipeline" "UniversalMaterialType" = "Lit" }
+
+        HLSLINCLUDE
+        #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+        TEXTURE2D_ARRAY(_IslandAlbedoArr); SAMPLER(sampler_IslandAlbedoArr);
+        TEXTURE2D_ARRAY(_IslandNormalArr); SAMPLER(sampler_IslandNormalArr);
+        float4 _IslandLayerST[16];      // as the terrain's _LayerST: x 1/tile, y normal strength, z smoothness
+        float4 _IslandLayerTint[16];    // as the terrain's _LayerTint
+        float4 _IslandMapOrigin;        // xyz: the terrain's world position (its object-space origin)
+        float4 _IslandMacroVar;         // as the terrain's _MacroVar
+        CBUFFER_START(UnityPerMaterial)
+        float _RockLayer, _MossLayer, _MossCover, _Darken;
+        CBUFFER_END
+        ENDHLSL
+
+        Pass
+        {
+            Name "ForwardLit"
+            Tags { "LightMode" = "UniversalForward" }
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma multi_compile_instancing
+
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
+            #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Fog.hlsl"
+
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "../WeatherFog.hlsl"
+            #include "../IslandPBR.hlsl"
+
+            struct Attributes
+            {
+                float4 positionOS : POSITION;
+                float3 normalOS   : NORMAL;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+            };
+
+            struct Varyings
+            {
+                float4 positionCS : SV_POSITION;
+                float3 positionWS : TEXCOORD0;
+                half3 normalWS    : TEXCOORD1;
+                half fogFactor    : TEXCOORD2;
+            };
+
+            Varyings vert(Attributes v)
+            {
+                UNITY_SETUP_INSTANCE_ID(v);
+                Varyings o = (Varyings)0;
+                VertexPositionInputs pos = GetVertexPositionInputs(v.positionOS.xyz);
+                o.positionCS = pos.positionCS;
+                o.positionWS = pos.positionWS;
+                o.normalWS = TransformObjectToWorldNormal(v.normalOS);
+                o.fogFactor = ComputeFogFactor(pos.positionCS.z);
+                return o;
+            }
+
+            float Hash21(float2 p) { p = frac(p * float2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return frac((p.x + p.y) * p.x) * 2.0 - 1.0; }
+            float ValueNoise(float2 p)
+            {
+                float2 c = floor(p), f = frac(p);
+                f = f * f * (3.0 - 2.0 * f);
+                return lerp(lerp(Hash21(c), Hash21(c + float2(1, 0)), f.x), lerp(Hash21(c + float2(0, 1)), Hash21(c + float2(1, 1)), f.x), f.y);
+            }
+
+            // one layer, three projections; the normal by the whiteout blend, in world space
+            void Triplanar(uint l, float3 p, float3 n, float3 w, out half4 albedo, out half3 nWS)
+            {
+                float s = _IslandLayerST[l].x;
+                half4 ax = SAMPLE_TEXTURE2D_ARRAY(_IslandAlbedoArr, sampler_IslandAlbedoArr, p.zy * s, l);
+                half4 ay = SAMPLE_TEXTURE2D_ARRAY(_IslandAlbedoArr, sampler_IslandAlbedoArr, p.xz * s, l);
+                half4 az = SAMPLE_TEXTURE2D_ARRAY(_IslandAlbedoArr, sampler_IslandAlbedoArr, p.xy * s, l);
+                albedo = ax * w.x + ay * w.y + az * w.z;
+                half k = (half)_IslandLayerST[l].y;
+                half2 tx = (SAMPLE_TEXTURE2D_ARRAY(_IslandNormalArr, sampler_IslandNormalArr, p.zy * s, l).rg * 2.0h - 1.0h) * k;
+                half2 ty = (SAMPLE_TEXTURE2D_ARRAY(_IslandNormalArr, sampler_IslandNormalArr, p.xz * s, l).rg * 2.0h - 1.0h) * k;
+                half2 tz = (SAMPLE_TEXTURE2D_ARRAY(_IslandNormalArr, sampler_IslandNormalArr, p.xy * s, l).rg * 2.0h - 1.0h) * k;
+                // whiteout: tangent normals added to the surface normal in each plane, swizzled back to world axes
+                half3 nx = half3(tx.xy + n.zy, abs(n.x)) ;
+                half3 ny = half3(ty.xy + n.xz, abs(n.y));
+                half3 nz = half3(tz.xy + n.xy, abs(n.z));
+                nWS = normalize(nx.zyx * half3(sign(n.x), 1, 1) * w.x + ny.xzy * half3(1, sign(n.y), 1) * w.y + nz.xyz * half3(1, 1, sign(n.z)) * w.z);
+            }
+
+            half4 frag(Varyings i) : SV_Target
+            {
+                float3 p = i.positionWS - _IslandMapOrigin.xyz;   // the terrain's coordinates: textures line up with it
+                half3 n = normalize(i.normalWS);
+                float3 w = pow(abs(n), 4.0);
+                w /= max(1e-4, w.x + w.y + w.z);
+
+                uint rl = (uint)_RockLayer, ml = (uint)_MossLayer;
+                half4 rock; half3 rockN;
+                Triplanar(rl, p, n, w, rock, rockN);
+                rock.rgb *= (half3)_IslandLayerTint[rl].rgb * _Darken;
+
+                // vegetation on the tops: faces turned up past ≈ 40°, first in the rock's hollows (its height in A),
+                // broken by a slow noise into patches
+                half up = saturate((n.y - 0.45h) / 0.3h);
+                float patches = 0.5 + 0.5 * ValueNoise(p.xz / 9.0 + 5.3);
+                half moss = saturate((up * _MossCover * (0.6 + 0.8 * patches) - rock.a * 0.6h) * 3.0h);
+                half3 albedo = rock.rgb;
+                half3 nWS = rockN;
+                half smooth = (half)_IslandLayerST[rl].z;
+                if (moss > 0.001h)
+                {
+                    float sm = _IslandLayerST[ml].x;
+                    half3 ma = SAMPLE_TEXTURE2D_ARRAY(_IslandAlbedoArr, sampler_IslandAlbedoArr, p.xz * sm, ml).rgb * (half3)_IslandLayerTint[ml].rgb;
+                    albedo = lerp(albedo, ma, moss);
+                    nWS = normalize(lerp(nWS, n, moss));
+                    smooth = lerp(smooth, (half)_IslandLayerST[ml].z, moss);
+                }
+
+                // the terrain's macro variation, at the same places
+                {
+                    float2 xz = p.xz;
+                    float m1 = ValueNoise(xz / 600.0 + 3.7), m2 = ValueNoise(xz / 170.0 + 11.1), m3 = ValueNoise(xz / 420.0 + 23.9);
+                    albedo *= 1.0 + _IslandMacroVar.x * (0.65 * m1 + 0.35 * m2);
+                    albedo *= lerp(half3(1, 1, 1), half3(1.07, 1.0, 0.86), saturate(m3) * _IslandMacroVar.y);
+                    albedo *= lerp(half3(1, 1, 1), half3(0.92, 1.02, 0.95), saturate(-m3) * _IslandMacroVar.y);
+                }
+
+                SurfaceData sd = (SurfaceData)0;
+                sd.albedo = albedo;
+                sd.smoothness = smooth;
+                sd.occlusion = 1.0h;
+                sd.alpha = 1.0h;
+
+                InputData d = (InputData)0;
+                d.positionWS = i.positionWS;
+                d.positionCS = i.positionCS;
+                d.normalWS = nWS;
+                d.viewDirectionWS = GetWorldSpaceNormalizeViewDir(i.positionWS);
+                d.shadowCoord = TransformWorldToShadowCoord(i.positionWS);
+                d.fogCoord = InitializeInputDataFog(float4(i.positionWS, 1.0), i.fogFactor);
+                d.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(i.positionCS);
+                d.bakedGI = SampleSH(d.normalWS);
+                d.shadowMask = half4(1, 1, 1, 1);
+
+                half4 color = TerrainFragmentPBR(d, sd);
+                color.rgb = MixFogColor(color.rgb, WeatherFogColor(d.viewDirectionWS), d.fogCoord);
+                return half4(color.rgb, 1.0);
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "ShadowCaster"
+            Tags { "LightMode" = "ShadowCaster" }
+            ZWrite On
+            ZTest LEqual
+            ColorMask 0
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex vertShadow
+            #pragma fragment fragNothing
+            #pragma multi_compile_instancing
+            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+
+            float3 _LightDirection;
+            float3 _LightPosition;
+
+            struct A { float4 positionOS : POSITION; float3 normalOS : NORMAL; UNITY_VERTEX_INPUT_INSTANCE_ID };
+
+            float4 vertShadow(A v) : SV_POSITION
+            {
+                UNITY_SETUP_INSTANCE_ID(v);
+                float3 positionWS = TransformObjectToWorld(v.positionOS.xyz);
+                float3 normalWS = TransformObjectToWorldNormal(v.normalOS);
+            #if _CASTING_PUNCTUAL_LIGHT_SHADOW
+                float3 lightDirectionWS = normalize(_LightPosition - positionWS);
+            #else
+                float3 lightDirectionWS = _LightDirection;
+            #endif
+                return ApplyShadowClamping(TransformWorldToHClip(ApplyShadowBias(positionWS, normalWS, lightDirectionWS)));
+            }
+
+            half4 fragNothing() : SV_Target { return 0; }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "DepthOnly"
+            Tags { "LightMode" = "DepthOnly" }
+            ZWrite On
+            ColorMask R
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex vertDepth
+            #pragma fragment fragDepth
+            #pragma multi_compile_instancing
+
+            struct A { float4 positionOS : POSITION; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            float4 vertDepth(A v) : SV_POSITION { UNITY_SETUP_INSTANCE_ID(v); return TransformObjectToHClip(v.positionOS.xyz); }
+            half fragDepth(float4 positionCS : SV_POSITION) : SV_Target { return positionCS.z; }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "DepthNormals"
+            Tags { "LightMode" = "DepthNormals" }
+            ZWrite On
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex vertDN
+            #pragma fragment fragDN
+            #pragma multi_compile_instancing
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RenderingLayers.hlsl"
+
+            struct A { float4 positionOS : POSITION; float3 normalOS : NORMAL; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            struct DNVaryings
+            {
+                float4 positionCS : SV_POSITION;
+                half3 normalWS    : TEXCOORD0;
+            };
+
+            DNVaryings vertDN(A v)
+            {
+                UNITY_SETUP_INSTANCE_ID(v);
+                DNVaryings o;
+                o.positionCS = TransformObjectToHClip(v.positionOS.xyz);
+                o.normalWS = TransformObjectToWorldNormal(v.normalOS);
+                return o;
+            }
+
+            void fragDN(DNVaryings i, out half4 outNormalWS : SV_Target0
+            #ifdef _WRITE_RENDERING_LAYERS
+                , out uint outRenderingLayers : SV_Target1
+            #endif
+            )
+            {
+                outNormalWS = half4(NormalizeNormalPerPixel(i.normalWS), 0.0);
+            #ifdef _WRITE_RENDERING_LAYERS
+                outRenderingLayers = EncodeMeshRenderingLayer();
+            #endif
+            }
+            ENDHLSL
+        }
+    }
+    FallBack Off
+}

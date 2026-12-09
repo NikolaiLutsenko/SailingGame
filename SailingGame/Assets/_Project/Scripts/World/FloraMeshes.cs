@@ -281,6 +281,125 @@ namespace SailingGame.World
             return b.Build($"Rock {variant} LOD{lod}");
         }
 
+        // ------------------------------------------------------------------ cliff masses (PLAN_TerrainAAA §8)
+
+        public const int CliffShapes = 4;
+
+        /// <summary>
+        /// A piece of a cliff: a fractured rock mass with flat broken faces and sharp edges, the thing a heightmap cannot
+        /// hold (vertical faces, overhangs). Shapes: 0 wall slab, 1 block, 2 column / spire, 3 low ledge. Per geology
+        /// (<paramref name="kind"/>, RockRelief): basalt — hexagonal joint columns; karst limestone — vertical flutes and
+        /// a rounded crest; sandstone — horizontal beds standing out as ledges. Radius ≈ 1 at nominal size; local +z is the
+        /// face (turned downhill when placed), +y up.
+        /// </summary>
+        public static Mesh Cliff(int shape, int kind, int lod)
+        {
+            var old = Seed(5000 + shape * 7 + kind * 31);
+            int subdiv = lod == 0 ? 4 : lod == 1 ? 3 : 2;
+            Icosphere(subdiv, out var pos, out var tris);
+            Vector3 squash = shape switch
+            {
+                // a wall slab, wide along the cliff (its x runs along the contour): neighbours join into one ledge band
+                0 => kind == 0 ? new Vector3(1.1f, 1.75f, 0.55f) : new Vector3(1.75f, 1.2f, 0.6f),   // karst: taller
+                1 => new Vector3(1.0f, 0.85f, 0.9f),
+                2 => new Vector3(0.55f, 1.8f, 0.55f),
+                _ => new Vector3(1.35f, 0.55f, 1.0f),
+            };
+            int seed = 191 + shape * 17 + kind * 5;
+
+            // the fracture planes: mostly near-vertical (walls), a couple tilted (ledges, the broken top)
+            var pn = new List<Vector3>();
+            var pd = new List<float>();
+            if (kind == 1)
+            {
+                // basalt: joint columns — six vertical faces 60° apart, then a tilted top
+                float a0 = Random.Range(0f, 60f);
+                for (int c = 0; c < 6; c++)
+                {
+                    float a = (a0 + c * 60f + Random.Range(-6f, 6f)) * Mathf.Deg2Rad;
+                    pn.Add(new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)));
+                    pd.Add(Random.Range(0.62f, 0.85f));
+                }
+            }
+            int cuts = kind == 1 ? 3 : kind == 0 ? 10 + Random.Range(0, 4) : 7 + Random.Range(0, 4);
+            for (int c = 0; c < cuts; c++)
+            {
+                bool flat = c < 2;
+                Vector3 n = flat ? new Vector3(Random.Range(-0.5f, 0.5f), 1f, Random.Range(-0.5f, 0.5f))
+                                 : new Vector3(Random.Range(-1f, 1f), Random.Range(-0.35f, 0.35f), Random.Range(-1f, 1f));
+                if (c == 1) n.y = -0.25f;   // an undercut: some faces lean out over the foot
+                pn.Add(n.normalized);
+                pd.Add(Random.Range(0.55f, 0.85f));
+            }
+
+            var onPlane = new int[pos.Count];
+            for (int i = 0; i < pos.Count; i++)
+            {
+                Vector3 d = pos[i];
+                // karst less lumpy (its relief is the flutes), so the faces stay broken, not rounded
+                float lump = kind == 0 ? 0.12f : 0.22f;
+                float r = 1f + lump * Noise3(seed, d * 1.3f) + 0.08f * Noise3(seed + 1, d * 3.3f);
+                Vector3 p = Vector3.Scale(d * r, squash);
+                onPlane[i] = -1;
+                for (int c = 0; c < pn.Count; c++)
+                {
+                    // planes scale with the shape's own extent along them
+                    float ext = Vector3.Scale(pn[c], squash).magnitude;
+                    float over = Vector3.Dot(p, pn[c]) - pd[c] * ext;
+                    if (over > 0f) { p -= pn[c] * over; onPlane[i] = c; }
+                }
+                if (kind == 0)
+                {
+                    // karst flutes: vertical grooves cut into the faces
+                    float ang = Mathf.Atan2(p.z, p.x);
+                    float g = Mathf.Abs(Mathf.Sin(ang * 9f + 1.5f * Noise3(seed + 2, p * 0.8f)));
+                    float k = 1f - 0.11f * (1f - g * g);
+                    p.x *= k; p.z *= k;
+                }
+                else if (kind == 2)
+                {
+                    // sandstone beds: alternating hard (out) and soft (in) layers
+                    float bed = p.y * 4.5f + 0.4f * Noise3(seed + 3, p * 0.6f);
+                    float f = bed - Mathf.Floor(bed);
+                    float k = 1f + 0.06f * (f < 0.65f ? 1f : -1.4f);
+                    p.x *= k; p.z *= k;
+                }
+                // fine roughness, small enough to keep the broken faces flat
+                p += d * 0.018f * Noise3(seed + 4, d * 11f);
+                float foot = -0.55f * squash.y;
+                if (p.y < foot) p.y = foot + (p.y - foot) * 0.25f;
+                pos[i] = p;
+            }
+
+            var nrm = new Vector3[pos.Count];
+            for (int t = 0; t < tris.Count; t += 3)
+            {
+                Vector3 fn = Vector3.Cross(pos[tris[t + 1]] - pos[tris[t]], pos[tris[t + 2]] - pos[tris[t]]);
+                nrm[tris[t]] += fn; nrm[tris[t + 1]] += fn; nrm[tris[t + 2]] += fn;
+            }
+            var b = new Builder();
+            const float uvPerUnit = 2f;
+            for (int t = 0; t < tris.Count; t += 3)
+            {
+                int ia = tris[t], ib = tris[t + 1], ic = tris[t + 2];
+                Vector3 a = pos[ia], bb = pos[ib], c = pos[ic];
+                Vector3 fn = Vector3.Cross(bb - a, c - a);
+                // a triangle on one fracture plane is flat-shaded: a crisp edge where two planes meet
+                int pl = onPlane[ia];
+                bool hard = pl >= 0 && onPlane[ib] == pl && onPlane[ic] == pl;
+                Vector3 na = hard ? fn : nrm[ia], nb = hard ? fn : nrm[ib], nc = hard ? fn : nrm[ic];
+                Vector3 an = new Vector3(Mathf.Abs(fn.x), Mathf.Abs(fn.y), Mathf.Abs(fn.z));
+                System.Func<Vector3, Vector2> proj = an.x >= an.y && an.x >= an.z ? (q => new Vector2(q.z, q.y))
+                                                   : an.y >= an.z ? (q => new Vector2(q.x, q.z)) : (q => new Vector2(q.x, q.y));
+                int i0 = b.Vert(a, na, proj(a) * uvPerUnit);
+                int i1 = b.Vert(bb, nb, proj(bb) * uvPerUnit);
+                int i2 = b.Vert(c, nc, proj(c) * uvPerUnit);
+                b.Tri(0, i0, i1, i2);
+            }
+            Random.state = old;
+            return b.Build($"Cliff {shape}.{kind} LOD{lod}");
+        }
+
         static void Icosphere(int subdiv, out List<Vector3> pos, out List<int> tris)
         {
             float t = (1f + Mathf.Sqrt(5f)) / 2f;
