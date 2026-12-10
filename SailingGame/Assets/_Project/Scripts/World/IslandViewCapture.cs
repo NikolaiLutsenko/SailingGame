@@ -176,7 +176,8 @@ namespace SailingGame.World
                 sel.state = Find(weather.database.states, Arg("-captureState", "Light")) ?? sel.state;
                 sel.cloudiness = Find(weather.database.cloudiness, Arg("-captureClouds", "Few")) ?? sel.cloudiness;
                 sel.rain = Find(weather.database.rain, "None") ?? sel.rain;
-                weather.Apply(sel, wasSeed);
+                // -captureWeatherSeed: the same sun hour, waves and clouds in every run, for A/B pairs (2026-12-10)
+                weather.Apply(sel, int.TryParse(Arg("-captureWeatherSeed", ""), out int ws) ? ws : wasSeed);
                 // the clouds at once, not over their 20 s blend from the saved weather (2026-12-10: a storm fading out
                 // through the views spoiled the frame-to-frame comparisons of -captureSpin)
                 weather.TuneClouds(weather.Snapshot.clouds);
