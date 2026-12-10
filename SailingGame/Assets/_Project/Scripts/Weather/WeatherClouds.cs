@@ -101,14 +101,15 @@ namespace SailingGame.Weather
 
         [Header("Shadow")]
         [Tooltip("Half the side of the shadow map round the camera, m")]
-        public float shadowRange = 20000f;
+        public float shadowRange = 30000f;
         [Tooltip("× the clouds' optical depth: thinner shadows, the sky's light still gets through")]
         public float shadowStrength = 0.2016f;   // 0.12 × 1.4 × 1.2 (2026-12-09, the user, twice); 0.15 tried on 2026-12-10: the shadows faded
 
-        const int DetailSize = 64, MapSize = 512, ShadowSize = 256;
+        const int DetailSize = 64, MapSize = 512, ShadowSize = 384;
 
         ComputeShader cs;
         Material material;
+        Vector4 shadowRect;   // the shadow map's place as last built
         RenderTexture detail, erosionTex, map, farMap, farBack, shadow, anvilMap;
         CloudsRenderPass pass;
         readonly StormCells storms = new StormCells(1);
@@ -186,7 +187,7 @@ namespace SailingGame.Weather
             map = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Map");
             farMap = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Map Far");
             farBack = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Map Far (building)");
-            shadow = Map2D(ShadowSize, RenderTextureFormat.RHalf, TextureWrapMode.Clamp, "Cloud Shadow");
+            shadow = Map2D(ShadowSize, RenderTextureFormat.RHalf, TextureWrapMode.Clamp, "Cloud Shadow", true);   // its last mip: the mean, for past the map
             anvilMap = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Anvils");
             grid = Grid2D("Cloud Cluster Grid");
             farGrid = Grid2D("Cloud Cluster Grid Far");
@@ -406,15 +407,23 @@ namespace SailingGame.Weather
 
             // The shadow on the sea: the clouds', and the anvils' (after their map)
             cs.SetVector(MapRectId, mapRect);
-            cs.SetVector(CsShadowRectId, new Vector4(shadowCorner.x, shadowCorner.y, sTexel, shadowStrength));
-            cs.SetVector(SunDirId, toSun);
-            cs.SetVector(AnvilRectId, anvilRect);
-            cs.SetVector(AnvilInfoId, anvilInfo);
-            cs.SetTexture(kShadow, MapId, map);
-            cs.SetTexture(kShadow, AnvilMapId, anvilMap);
-            cs.SetTexture(kShadow, ShadowOutId, shadow);
-            int gs = ShadowSize / 8;
-            TimedDispatch(CloudGpuTimers.Shadow, kShadow, gs, gs);
+            // Every 2nd frame (2026-12-10): pays for the wider map, the clouds drift under a metre a frame
+            if ((Time.frameCount & 1) == 0 || shadowRect.w < 0.5f)
+            {
+                cs.SetVector(CsShadowRectId, new Vector4(shadowCorner.x, shadowCorner.y, sTexel, shadowStrength));
+                cs.SetVector(SunDirId, toSun);
+                cs.SetVector(AnvilRectId, anvilRect);
+                cs.SetVector(AnvilInfoId, anvilInfo);
+                cs.SetTexture(kShadow, MapId, map);
+                cs.SetTexture(kShadow, FarMapId, farMap);   // a low sun's slant reaches past the near map
+                cs.SetVector(FarRectId, farRect);
+                cs.SetTexture(kShadow, AnvilMapId, anvilMap);
+                cs.SetTexture(kShadow, ShadowOutId, shadow);
+                int gs = ShadowSize / 8;
+                TimedDispatch(CloudGpuTimers.Shadow, kShadow, gs, gs);
+                shadow.GenerateMips();
+                shadowRect = new Vector4(shadowCorner.x, shadowCorner.y, 1f / (2f * shadowRange), 1f);
+            }
 
             Shader.SetGlobalTexture(MapId, map);
             Shader.SetGlobalTexture(FarMapId, farMap);
@@ -432,7 +441,7 @@ namespace SailingGame.Weather
             Shader.SetGlobalVector(NoiseFadeId, new Vector4(Mathf.Max(smallTowerFade, 1f), Mathf.Max(billowFade, 1f), Mathf.Max(nearSharpness, edgeSharpness), Mathf.Max(sharpnessFade, 1f)));
             Shader.SetGlobalVector(NoiseOffsetId, billowShift);
             Shader.SetGlobalTexture(ShadowMapId, shadow);
-            Shader.SetGlobalVector(ShadowRectId, new Vector4(shadowCorner.x, shadowCorner.y, 1f / (2f * shadowRange), 1f));
+            Shader.SetGlobalVector(ShadowRectId, shadowRect);
             material.SetVector(RayId, new Vector4(maxDistance, Mathf.Max(look.hazeDistance, 1f), brightness, Mathf.Clamp(stepShare, 0.005f, 0.2f)));
             material.SetVector(LightId, new Vector4(forwardG, backG, backShare, ambient));
             material.SetVector(DetailLightId, new Vector4(Mathf.Max(detailShadow, 0f), multiScatter, 0f, 0f));
@@ -542,11 +551,12 @@ namespace SailingGame.Weather
             return t;
         }
 
-        static RenderTexture Map2D(int size, RenderTextureFormat format, TextureWrapMode wrap, string name)
+        static RenderTexture Map2D(int size, RenderTextureFormat format, TextureWrapMode wrap, string name, bool mips = false)
         {
             var t = new RenderTexture(size, size, 0, format, RenderTextureReadWrite.Linear)
             {
                 enableRandomWrite = true, wrapMode = wrap, filterMode = FilterMode.Bilinear, name = name,
+                useMipMap = mips, autoGenerateMips = false,
             };
             t.Create();
             return t;

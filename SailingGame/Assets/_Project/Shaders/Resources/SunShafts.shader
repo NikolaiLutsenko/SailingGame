@@ -94,11 +94,11 @@ Shader "Hidden/SailingGame/SunShafts"
 
             float4 frag(Varyings i) : SV_Target
             {
-                // ±5 km of the map's 40 km
+                // ±5 km
                 float sum = 0.0;
                 [loop] for (int y = 0; y < 12; y++)
                     [loop] for (int x = 0; x < 12; x++)
-                        sum += Sharpen(SoftGapAt(saturate(i.uv + (float2(x, y) - 5.5) / 5.5 * 0.125)));
+                        sum += Sharpen(SoftGapAt(saturate(i.uv + (float2(x, y) - 5.5) / 5.5 * 5000.0 * _CloudShadowRect.z)));
                 return sum / 144.0;
             }
             ENDHLSL

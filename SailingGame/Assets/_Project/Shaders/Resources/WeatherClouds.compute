@@ -341,6 +341,14 @@ void ClusterGrid(uint3 id : SV_DispatchThreadID)
 
 // ------------------------------------------------------------------ the shadow on the sea
 
+// The near map, and past its edge the far one
+float4 ShadowCloudsAt(float2 xz)
+{
+    float2 uv = (xz - _CloudMapRect.xy) * _CloudMapRect.z;
+    [branch] if (all(uv >= 0.0) && all(uv <= 1.0)) return CloudMapAt(xz);
+    return CloudMapFarAt(xz);
+}
+
 [numthreads(8, 8, 1)]
 void Shadow(uint3 id : SV_DispatchThreadID)
 {
@@ -353,7 +361,7 @@ void Shadow(uint3 id : SV_DispatchThreadID)
     [unroll] for (int k = 0; k < N; k++)
     {
         float h = _CloudLayer.x + _CloudLayer.y * (k + 0.5) / N;
-        sum += CloudShape(CloudMapAt(g + slope * h), h);
+        sum += CloudShape(ShadowCloudsAt(g + slope * h), h);
     }
     float depth = sum * (_CloudLayer.y / N);
     // ... and a cumulonimbus's part above the layer, in 4 more (the layer's 6 unchanged: its shadow stays as it was)
@@ -364,7 +372,7 @@ void Shadow(uint3 id : SV_DispatchThreadID)
         [unroll] for (int j = 0; j < 4; j++)
         {
             float h = _CloudLayer.x + _CloudLayer.y + over * (j + 0.5) / 4;
-            up += CloudShape(CloudMapAt(g + slope * h), h);
+            up += CloudShape(ShadowCloudsAt(g + slope * h), h);
         }
         depth += up * (over / 4);
     }

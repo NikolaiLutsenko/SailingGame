@@ -18,8 +18,12 @@ half CloudShadow(float3 positionWS)
     if (_CloudShadowRect.w < 0.5) return 1.0h;
     float2 uv = (positionWS.xz - _CloudShadowRect.xy) * _CloudShadowRect.z;
     half s = SAMPLE_TEXTURE2D_LOD(_CloudShadowMap, sampler_CloudShadowMap, uv, 0).r;
-    float2 out2 = abs(uv - 0.5) * 2.0;   // beyond the map: fade to no shadow
-    return lerp(s, 1.0h, saturate((max(out2.x, out2.y) - 0.9) * 10.0));
+    // Beyond the map: its mean (the last mip), so the far sea under clouds is not in full sun (2026-12-10, the user)
+    float2 out2 = abs(uv - 0.5) * 2.0;
+    half past = saturate((max(out2.x, out2.y) - 0.9) * 10.0);
+    [branch] if (past > 0.0h)
+        s = lerp(s, SAMPLE_TEXTURE2D_LOD(_CloudShadowMap, sampler_CloudShadowMap, float2(0.5, 0.5), 16).r, past);
+    return s;
 }
 
 float4 _WeatherSunGap;    // rgb: × the sun's light, its own colour instead of the one greyed by the clouds; w: how much
