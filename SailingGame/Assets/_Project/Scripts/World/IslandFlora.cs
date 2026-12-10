@@ -249,6 +249,7 @@ namespace SailingGame.World
             var list = new List<Instance>(64 * 1024);
             ulong seed = MapHash.Hash((ulong)(uint)m.seed, 0xF10A);
             ulong sClump = MapHash.Hash(seed, 1);
+            ulong sGrove = MapHash.Hash(seed, 2);   // M19.18: palm groves on the beaches
             var d = new Data();
 
             for (int j = 1; j < res - 1; j++)
@@ -431,9 +432,27 @@ namespace SailingGame.World
                         d.rocks++;
                     }
                     // the shapes each rock breaks into: basalt columns and slabs, karst walls and spires, sandstone blocks
-                    int WallShape() => kind == RockRelief.Basalt ? (rng.Chance(0.5f) ? 2 : 0)
-                                     : kind == RockRelief.Sandstone ? (rng.Chance(0.5f) ? 1 : 3)
-                                     : (rng.Chance(0.7f) ? 0 : 2);
+                    // M19.16 (the user: green on every ledge, as on the references): undergrowth where the detailed
+                    // ground of a rock wall is a bench (TerrainDetail ledges), not a riser — the shader greens the same
+                    // benches (IslandTerrain.shader, _Ledge)
+                    void LedgePlants(int tries, float chance)
+                    {
+                        for (int t = 0; t < tries; t++)
+                        {
+                            if (!rng.Chance(chance * s.bush)) continue;
+                            float x = x0 + rng.Range(-0.5f, 0.5f) * cell, z = z0 + rng.Range(-0.5f, 0.5f) * cell;
+                            const float e = 1.5f;
+                            float y = G(x, z);
+                            float sx = (G(x + e, z) - G(x - e, z)) / (2f * e), sz = (G(x, z + e) - G(x, z - e)) / (2f * e);
+                            if (sx * sx + sz * sz > 0.7f * 0.7f || y < 3f) continue;   // ≈ 35°: the risers stay bare
+                            list.Add(new Instance
+                            {
+                                proto = (ushort)(BushBase + rng.Range(0, Variants)), x = x, y = y - 0.2f, z = z, yaw = rng.Range(0f, 360f),
+                                tiltX = rng.Range(-6f, 6f), tiltZ = rng.Range(-6f, 6f), scale = Spread(ref rng, 0.45f, 1.6f),
+                            });
+                            d.bushes++;
+                        }
+                    }
 
                     switch (b)
                     {
@@ -458,7 +477,16 @@ namespace SailingGame.World
                             break;
                         case Biome.Sand:
                             // palms on the back of the beach (the references: a fringe of palms over white sand)
-                            if (hk > 0.6f && shore > 12f) Tree(0.22f * (0.4f + clump));
+                            // M19.18 (the user: the palms on the sand "look the same everywhere — a density with noise"):
+                            // groves ≈ 60–150 m (sharp threshold of a slow noise) with tight clumps ≈ 25 m inside, bare
+                            // stretches between, the odd lone palm; thicker toward the back of the beach
+                            if (hk > 0.6f && shore > 12f)
+                            {
+                                float grove = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((Noise2D.Fbm(sGrove, x0 / 110f, z0 / 110f, 2) + 0.05f) / 0.35f));
+                                float tight = 0.35f + 0.65f * Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((Noise2D.Fbm(sGrove + 1, x0 / 25f, z0 / 25f, 2) + 0.15f) / 0.4f));
+                                float back = Mathf.Clamp01((shore - 12f) / 30f);
+                                Tree(0.03f + 0.75f * grove * grove * tight * (0.5f + 0.5f * back));
+                            }
                             Bush(hk > 0.8f && shore > 18f ? 0.08f : 0f);
                             // stones on the beach as objects only, in groups (the shingle / slab textures are gone)
                             StoneGroup(hk < 2.5f ? 0.035f : 0.015f, 1.6f);
@@ -466,10 +494,11 @@ namespace SailingGame.World
                         case Biome.Rock:
                             Rock(0.22f, false, 1f, 4f, 0.35f);
                             if (screeHere > 0.05f) Rock(0.3f * screeHere, false, 0.6f, 2.5f, 0.3f);
-                            // 2026-12-09 (§8): broken outcrops instead of the round big boulders
-                            // v11: from slope 0.9 (was 0.6)
-                            if (slope > 0.9f) Cliff(0.2f * Mathf.Clamp01((slope - 0.9f) / 0.5f), 4f, 10f, kind == RockRelief.Sandstone ? 3 : 1);
+                            // M19.16 (the user: "you made separate stone objects and just set them into our gentle low-poly
+                            // rocks"): no cliff masses on land any more — the terrain's own relief (TerrainDetail: plates,
+                            // ledges, buttresses) is the rock
                             Bush(0.12f);   // M19.13: no trees on bare rock (a lone green tree on grey stone stood out)
+                            LedgePlants(3, 0.35f);
                             break;
                         case Biome.Cliff:
                             // Not on the walls themselves (steeper than ≈ 56°): there the blocks stuck out of the karst
@@ -482,10 +511,9 @@ namespace SailingGame.World
                             // M19.15 (the user: the joints of masses and wall "still show — or make the terrain that shape
                             // at once"): a third of the masses; the wall's own relief (TerrainDetail: buttresses and
                             // gullies) carries the broken face
-                            Cliff(0.35f * Mathf.Clamp01((slope - 1.25f) / 0.75f), 7f, 18f, WallShape());
-                            // a tall wall (karst towers: ≈ 30 units over one cell) takes more pieces, at other heights
-                            if (slope > 1.6f) Cliff(0.25f, 6f, 14f, WallShape());
-                            if (slope > 2.6f) Cliff(0.25f, 6f, 14f, WallShape());
+                            // M19.16: none at all now (see Biome.Rock) — the masses stood out of the walls like
+                            // separate objects; the walls carry ledges and plates of their own, with green on the benches
+                            LedgePlants(3, 0.3f);
                             if (slope < 1.2f) Rock(0.25f, false, 1.5f, 4.5f, 0.3f);   // talus at the foot
                             break;
                         default:
@@ -849,9 +877,13 @@ namespace SailingGame.World
             imp?.Upload();
         }
 
+        /// <summary>PerfSweep: the flora (meshes, impostors) or its shadows left out, to measure what they cost.</summary>
+        public static bool SweepHidden, SweepImpostorsHidden, SweepNoShadows;
+
         void Draw()
         {
-            imp?.Draw(gameObject.layer);
+            if (SweepHidden) return;
+            if (!SweepImpostorsHidden) imp?.Draw(gameObject.layer);
             for (int p = 0; p < ProtoCount; p++)
                 for (int l = 0; l < 3; l++)
                 {
@@ -862,6 +894,7 @@ namespace SailingGame.World
                     {
                         var r = rp[(p * 2 + s) * 3 + l];
                         if (r.material == null) continue;
+                        if (SweepNoShadows) r.shadowCastingMode = ShadowCastingMode.Off;
                         for (int start = 0; start < n; start += 1023)
                             Graphics.RenderMeshInstanced(r, mesh, s, buffers[p * 3 + l], Mathf.Min(1023, n - start), start);
                     }

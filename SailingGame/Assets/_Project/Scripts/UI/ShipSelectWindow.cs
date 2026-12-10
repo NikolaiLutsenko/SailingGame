@@ -515,7 +515,17 @@ namespace SailingGame.UI
             }
             else Fill(img, PanelBack);
             if (!ready)
+            {
                 GUI.Label(img, islands.NextFailed ? "Мапа не вийшла (див. Console)" : "Малюю мапу…", headCenter);
+                // M19.16 (the user: the map takes longer to make — show its stages): a small bar and the stage's name
+                if (!islands.NextFailed)
+                {
+                    var bar = new Rect(img.x + img.width * 0.15f, img.center.y + 22, img.width * 0.7f, 6);
+                    Fill(new Rect(bar.x - 1, bar.y - 1, bar.width + 2, bar.height + 2), new Color(0f, 0f, 0f, 0.55f));
+                    Fill(new Rect(bar.x, bar.y, bar.width * Mathf.Clamp01(islands.NextProgress), bar.height), new Color(0.85f, 0.72f, 0.42f, 1f));
+                    GUI.Label(new Rect(img.x, bar.yMax + 4, img.width, 20), islands.NextStage, noteCenter);
+                }
+            }
             else
             {
                 // north and the scale: the map is 14 km (v6); the battle starts in open water (M19.1)

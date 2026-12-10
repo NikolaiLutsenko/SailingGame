@@ -19,6 +19,10 @@ namespace SailingGame.Weather
         bool flip, havePrev;
         Matrix4x4 prevVP;
         int lastHistoryW, lastHistoryH;
+        Quaternion lastRot = Quaternion.identity;
+        static readonly int TurnId = Shader.PropertyToID("_CloudTurn");
+        // -cloudNoTurn: without the turn's help (to compare in -captureSpin)
+        static readonly bool NoTurnHelp = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-cloudNoTurn") >= 0;
         bool lastChecker;
         bool? loggedFlip;
 
@@ -92,6 +96,14 @@ namespace SailingGame.Weather
             view.SetColumn(3, new Vector4(0f, 0f, 0f, 1f));
             Matrix4x4 vp = GL.GetGPUProjectionMatrix(cam.projectionMatrix, false) * view;
             material.SetMatrix(InvVPId, vp.inverse);
+            // M19.18 (the user: at sunset a turn of 10° or more and "everything flickers, as if the sun's rays went for a
+            // split second"): after a quick turn the history put clouds where there were none (a ghost of a cloud over the
+            // sun, gone 5–30 frames later). A turn of over 0.5° in a frame starts the history afresh (this frame's march,
+            // smoothed, the grain settles in a few frames); slower turns get more of the new frame (Clouds.shader)
+            float turnDeg = havePrev && !NoTurnHelp ? Quaternion.Angle(lastRot, cam.transform.rotation) : 0f;
+            lastRot = cam.transform.rotation;
+            if (turnDeg > 0.5f) reset = true;
+            material.SetFloat(TurnId, reset ? 0f : turnDeg);
             material.SetMatrix(PrevVPId, reset ? vp : prevVP);
             prevVP = vp;
             havePrev = true;

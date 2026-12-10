@@ -111161,7 +111161,7 @@ MonoBehaviour:
   customTerrainMaterial: {fileID: 2100000, guid: 6a67564e6c6ee364c8062a8aa9cc16a9, type: 2}
   heightBlendDepth: 0.3
   borderWarp: {x: 16, y: 5}
-  heightmapResolution: 2049
+  heightmapResolution: 4097
   alphamapResolution: 1024
   pixelError: 4
   seabedBlur: 3

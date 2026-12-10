@@ -59,6 +59,20 @@ half3 WeatherFogColor(float3 viewDirWS)
     return lerp(around, along, h * h);
 }
 
+// M19.18 (the user: an island far away at sunset "is just yellow, though close up it is green"): the haze on the land.
+// Toward a low sun the fog is the bright warm sky by the sun (≈ 198/170/120) and turned a backlit forest khaki. On the
+// land it is greyed toward its own brightness (x) and thinner (y: the share taken off), so a far island stays a dark
+// green silhouette in the haze; the sea and the sky keep the full warm haze. Set globally (World/IslandMap); unset (0)
+// = the plain weather fog
+float4 _LandHaze;
+half3 LandFog(half3 color, float3 viewDirWS, float fogCoord)
+{
+    half3 fogC = WeatherFogColor(viewDirWS);
+    fogC = lerp(fogC, dot(fogC, half3(0.2126h, 0.7152h, 0.0722h)).xxx, (half)_LandHaze.x);
+    half k = ComputeFogIntensity(fogCoord);
+    return lerp(fogC, color, lerp(k, 1.0h, (half)_LandHaze.y));
+}
+
 // The sun's light on white particles (smoke, spray), its colour greyed toward its brightness: saturation 1 = as is.
 // The low sun's full orange on them, next to the blue sky light, read as pink
 half3 SunOnParticles(half3 sunColor, half saturation)

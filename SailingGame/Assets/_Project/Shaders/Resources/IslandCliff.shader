@@ -177,7 +177,7 @@ Shader "SailingGame/IslandCliff"
                 d.shadowMask = half4(1, 1, 1, 1);
 
                 half4 color = TerrainFragmentPBR(d, sd);
-                color.rgb = MixFogColor(color.rgb, WeatherFogColor(d.viewDirectionWS), d.fogCoord);
+                color.rgb = LandFog(color.rgb, d.viewDirectionWS, d.fogCoord);   // M19.18: the land's haze (WeatherFog.hlsl)
                 return half4(color.rgb, 1.0);
             }
             ENDHLSL

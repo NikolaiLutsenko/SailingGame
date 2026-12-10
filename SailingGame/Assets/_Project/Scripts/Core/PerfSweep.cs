@@ -67,7 +67,8 @@ namespace SailingGame.Core
             phaseEnd = Time.realtimeSinceStartup + settle;
         }
 
-        void Begin()
+        /// <summary>Starts the sweep (Ctrl+F3, or IslandViewCapture -capturePerf).</summary>
+        public void Begin()
         {
             steps = BuildSteps();
             SailingGame.Core.GameTime.Hold(this);
@@ -138,6 +139,20 @@ namespace SailingGame.Core
             AddRenderers(list, "fires", fires);
             if (GunSmoke.Instance != null)
                 AddRenderers(list, "gunSmoke", new List<Renderer>(GunSmoke.Instance.GetComponentsInChildren<Renderer>()));
+
+            // The islands (2026-12-10: the 4097 heightmap, M19.17, and the flora — their share was not measured)
+            var terrain = FindFirstObjectByType<Terrain>();
+            if (terrain != null)
+            {
+                list.Add(new Step { name = "terrain", off = () => terrain.drawHeightmap = false, on = () => terrain.drawHeightmap = true });
+                bool inst = terrain.drawInstanced;
+                if (inst) list.Add(new Step { name = "terrainClassic", off = () => terrain.drawInstanced = false, on = () => terrain.drawInstanced = true });
+                var sc = terrain.shadowCastingMode;
+                list.Add(new Step { name = "terrainShadows", off = () => terrain.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off, on = () => terrain.shadowCastingMode = sc });
+            }
+            list.Add(new Step { name = "flora", off = () => SailingGame.World.IslandFlora.SweepHidden = true, on = () => SailingGame.World.IslandFlora.SweepHidden = false });
+            list.Add(new Step { name = "floraImpostors", off = () => SailingGame.World.IslandFlora.SweepImpostorsHidden = true, on = () => SailingGame.World.IslandFlora.SweepImpostorsHidden = false });
+            list.Add(new Step { name = "floraShadows", off = () => SailingGame.World.IslandFlora.SweepNoShadows = true, on = () => SailingGame.World.IslandFlora.SweepNoShadows = false });
 
             // The ships themselves: every other renderer under a hull (hull, decks, rigging, props)
             var hulls = new List<Renderer>();
