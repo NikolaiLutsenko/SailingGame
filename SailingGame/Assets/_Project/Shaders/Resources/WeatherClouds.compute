@@ -348,6 +348,10 @@ RWTexture2D<float4> _RainViewOut;   // the overlay's picture of it (F11)
 Texture2D<float4> _RainMap;
 float4 _RainParams;                 // x: the weak rain's noise threshold; y, z: heavy from … to; w: how broken into columns
 
+float4 _RainWall;                   // xy: downwind (unit); z: a thunderstorm's wall, 0..1
+float4 _RainUneven;                 // x: how uneven a storm's rain is; y: its heavy side is up to ± this off the lee, rad;
+                                    // z: the weakest storm's strength
+
 // Over the near map's square, from the near map just built. No rain without a cloud
 [numthreads(8, 8, 1)]
 void Rain(uint3 id : SV_DispatchThreadID)
@@ -374,8 +378,34 @@ void Rain(uint3 id : SV_DispatchThreadID)
             float columns = Fbm(q / 1800.0 + 57.1);
             float c = smoothstep(0.0, 0.6, core - (columns - 0.4) * _RainParams.w * (1.2 - core)) * smoothstep(0.0, 0.2, core);
             float power = saturate((Fbm(q / 9000.0 + 83.7) - 0.3) / 0.25);
-            o.g = c * lerp(_RainParams.y, _RainParams.z, power);
-            o.b = lerp(0.3, 1.0, smoothstep(0.15, 0.7, c));
+            // One side of a storm pours, the other is a thin virga (2026-12-10, the user: the rain was even all over); and
+            // the storms differ. The heavy side is about the lee one, each storm's turned its own way
+            float3 sides = float3(0.5, 0.75, 1.0) * 1e-3;
+            [loop] for (int n = 0; n < _StormCount; n++)
+            {
+                float4 A = _StormA[n], B = _StormB[n];
+                float2 d = (q - A.xy) / A.z;
+                if (dot(d, d) > 5.0) continue;
+                float sn, co;
+                sincos((frac(B.y * 0.713) - 0.5) * 2.0 * _RainUneven.y, sn, co);
+                float2 lee = float2(_RainWall.x * co - _RainWall.y * sn, _RainWall.x * sn + _RainWall.y * co);
+                sides += float3(0.5 + 0.85 * dot(d, lee), lerp(_RainUneven.z, 1.0, frac(B.y * 0.419)), 1.0) * (B.x * exp(-1.5 * dot(d, d)));
+            }
+            sides.xy /= sides.z;
+            float side = smoothstep(0.0, 1.0, sides.x + (Fbm(q / 2600.0 + 19.3) - 0.5) * 0.9);
+            float amount = lerp(0.22, 1.25, side) * sides.y * lerp(0.6, 1.15, smoothstep(0.35, 0.6, columns));
+            amount = max(lerp(0.8, amount, _RainUneven.x), 0.08);
+            // A thunderstorm's wall: its lee front whole and sharp-edged, at its strongest; the rear as it was
+            [branch] if (_RainWall.z > 0.0)
+            {
+                int2 ahead = clamp(int2(id.xy) + int2(round(_RainWall.xy * 1200.0 / texel)), 0, int(_MapSize) - 1);
+                float front = saturate((m.w - _CloudMap.Load(int3(ahead, 0)).w) * 3.5) * _RainWall.z * smoothstep(0.4, 0.7, side);
+                c = lerp(c, smoothstep(0.25, 0.4, core - (columns - 0.5) * 0.3), front);
+                power = max(power, front);
+                amount = lerp(amount, 1.2, front);
+            }
+            o.g = c * lerp(_RainParams.y, _RainParams.z, power) * amount;
+            o.b = lerp(0.25, 1.0, smoothstep(0.12, 0.5, c * amount));
             weak = max(weak, smoothstep(0.0, 0.1, c));   // under virga it always rains weakly (the user)
         }
         o.r = weak;
@@ -404,6 +434,29 @@ float4 ShadowCloudsAt(float2 xz)
     float2 uv = (xz - _CloudMapRect.xy) * _CloudMapRect.z;
     [branch] if (all(uv >= 0.0) && all(uv <= 1.0)) return CloudMapAt(xz);
     return CloudMapFarAt(xz);
+}
+
+// The rain's shade (2026-12-10, the user: none, and a low sun's patches lay on the sea under a downpour). x: how much;
+// y: the fall's bend; z, w: downwind × its slant. And its extinction, 1/m: x weak, y heavy (0 — not drawn)
+float4 _RainShade, _RainShadeSigma;
+
+float RainShadeAt(float2 g, float2 slope, float ly)
+{
+    const int N = 8;
+    float base = max(_CloudLayer.x, 100.0), od = 0.0, above = 0.0;
+    float ds = base / ly / N, lod = clamp(log2(max(ds / 156.0 * 0.5, 1.0)), 0.0, 4.0);
+    [unroll] for (int n = 0; n < N; n++)
+    {
+        float f = n == 0 ? 0.0 : (n + 0.5) / N, down = 1.0 - f;
+        float2 from = g + slope * (f * base) + _RainShade.zw * (down * base * pow(max(down, 1e-4), _RainShade.y));
+        float2 uv = (from - _CloudMapRect.xy) * _CloudMapRect.z;
+        float4 m = all(abs(uv - 0.5) < 0.495) ? _RainMap.SampleLevel(cloud_linear_clamp_sampler, uv, n == 0 ? 1.0 : lod) : 0.0;
+        float floorAt = 1.0 - m.b - 0.35 * m.b * m.b;
+        float heavy = m.g * smoothstep(floorAt - 0.35, floorAt + 0.35, f) * _RainShadeSigma.y;
+        if (n == 0) above = smoothstep(0.02, 0.2, heavy > 0.0 ? m.g : 0.0);   // under a downpour: always
+        od += (heavy + m.r * _RainShadeSigma.x) * ds;
+    }
+    return max(above, 1.0 - exp(-1.5 * od)) * _RainShade.x;
 }
 
 [numthreads(8, 8, 1)]
@@ -435,5 +488,7 @@ void Shadow(uint3 id : SV_DispatchThreadID)
     }
     depth *= _CloudLayer.z / ly;
     depth += CloudAnvilOver(g, 0.0, _SunDir.xyz) * _CloudLayer.z;   // the anvils (step 2)
-    _ShadowOut[id.xy] = exp(-depth * _ShadowRect.w);
+    float light = exp(-depth * _ShadowRect.w);
+    [branch] if (_RainShade.x > 0.0) light = min(light, lerp(1.0, 0.04, RainShadeAt(g, slope, ly)));
+    _ShadowOut[id.xy] = light;
 }

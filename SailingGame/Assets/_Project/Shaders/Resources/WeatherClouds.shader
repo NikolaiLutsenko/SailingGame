@@ -281,7 +281,7 @@ Shader "Hidden/SailingGame/Clouds"
                     float shape = CloudShape(float4(m.x + CloudReachAt(m), m.yzw), h + low);
                     // ... or an anvil (its map read only up where anvils hang)
                     float4 an = 0.0;
-                    [branch] if (_CloudAnvilInfo.x > 0.0 && h > _CloudAnvilInfo.y) an = CloudAnvilAt(p.xz);
+                    [branch] if (_CloudAnvilInfo.x > 0.0 && h > _CloudAnvilInfo.y - _CloudAnvilVirga.x) an = CloudAnvilAt(p.xz);
                     bool anvilNear = CloudAnvilNear(an, h);
                     if (shape <= 0.0 && !anvilNear)
                     {
@@ -311,6 +311,12 @@ Shader "Hidden/SailingGame/Clouds"
                         anvilDens = CloudAnvilDensity(p, h, an, _CloudLayer.x + CloudTopShare(m.x) * CloudHeight(m) - 300.0);
                     bool anvilPt = anvilDens > dens;
                     dens = max(dens, anvilDens);
+                    // ... or the rain hanging under it: lit as its underside, the cloud going on downward
+                    float virgaDens = 0.0;
+                    [branch] if (anvilNear && _CloudAnvilVirga.x > 0.0) virgaDens = CloudAnvilVirga(p, h, an);
+                    bool virgaPt = virgaDens > dens;
+                    dens = max(dens, virgaDens);
+                    anvilPt = anvilPt && !virgaPt;
                     // Only an anvil here: it is smooth and big, so long steps in it (the first round: a 30 km slab
                     // crossed in fine steps cost most of a thunderstorm's 5–9 ms)
                     float stepIn = shape <= 0.0 ? max(small * 3.0, min(400.0 + t * 0.01, 1500.0)) : small;
@@ -323,7 +329,12 @@ Shader "Hidden/SailingGame/Clouds"
                     {
                         if (tFirst < 0.0) tFirst = t;
                         float sigma = dens * _CloudLayer.z;
-                        if (anvilPt)
+                        if (virgaPt)
+                        {
+                            od = 4.0;   // no sun under the anvil, and no dear steps toward it
+                            lightAge = 0; lightFresh = true;
+                        }
+                        else if (anvilPt)
                         {
                             // The anvil's light: through itself and the tower; measured afresh after it
                             od = (CloudAnvilSunDepth(p, h, L) + TowerOverAnvil(p, h, L, t)) * _CloudLayer.z;
@@ -336,7 +347,7 @@ Shader "Hidden/SailingGame/Clouds"
                             lightAge = lightFresh ? 1 + (int)(lightShift * _CloudLightEvery) : (int)_CloudLightEvery;
                             lightFresh = false;
                         }
-                        if (!anvilPt) lightAge--;
+                        if (!anvilPt && !virgaPt) lightAge--;
                         // Several scattering orders: each fainter, reaching deeper, less forward
                         // Looking toward the sun the deep orders fade faster and reach less deep: a thick cloud against
                         // the sun is a dark silhouette, only its thin edges glow (2026-12-09, the user)
@@ -350,9 +361,10 @@ Shader "Hidden/SailingGame/Clouds"
                         }
                         float hf = saturate((h - _CloudLayer.x) / CloudHeight(m));
                         float3 amb = lerp(ambLow, ambTop, hf) * exp(-CloudAbove(m, h) * _CloudLayer.z * 0.06);
-                        if (anvilPt)   // the anvil: its underside lit by the sky below, its top by the sky above
+                        if (anvilPt || virgaPt)   // the anvil: its underside lit by the sky below, its top by the sky above
                             amb = lerp(ambLow, ambTop, saturate((h - an.z) / max(an.y - an.z, 1.0)))
-                                * exp(-max(an.y - h, 0.0) * 0.7 * _CloudLayer.z * 0.06);
+                                * exp(-max(an.y - max(h, an.z), 0.0) * 0.7 * _CloudLayer.z * 0.06);
+                        if (virgaPt) amb *= 0.75;   // a little darker than the wing above: against it the streaks show
                         amb *= 1.0 - _CloudLod.w * crevice;   // the sky reaches into crevices less
                         float3 S = (sunCol * lit + amb) * sigma;
                         float Ts = exp(-sigma * (shape <= 0.0 ? stepIn : small));

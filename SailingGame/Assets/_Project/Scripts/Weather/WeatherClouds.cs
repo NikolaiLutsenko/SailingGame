@@ -135,6 +135,8 @@ namespace SailingGame.Weather
         [System.NonSerialized] public bool wantRainView;
         /// <summary>The near map's square now: xy — its corner, z — 1 / its side, m.</summary>
         public Vector4 NearRect { get; private set; }
+        static readonly int RainWallId = Shader.PropertyToID("_RainWall"), RainUnevenId = Shader.PropertyToID("_RainUneven"),
+            RainShadeId = Shader.PropertyToID("_RainShade"), RainShadeSigmaId = Shader.PropertyToID("_RainShadeSigma");
         static readonly int RainOutId = Shader.PropertyToID("_RainOut"), RainMapId = Shader.PropertyToID("_RainMap"),
             RainParamsId = Shader.PropertyToID("_RainParams"), RainViewOutId = Shader.PropertyToID("_RainViewOut");
 
@@ -443,6 +445,10 @@ namespace SailingGame.Weather
                 cs.SetVector(FarRectId, farRect);
                 cs.SetTexture(kShadow, AnvilMapId, anvilMap);
                 cs.SetTexture(kShadow, ShadowOutId, shadow);
+                bool rainShade = RainReady && RainMap != null && rain != null;
+                cs.SetTexture(kShadow, RainMapId, rainShade ? RainMap : Texture2D.blackTexture);
+                cs.SetVector(RainShadeId, rainShade ? rain.ShadeParams : Vector4.zero);
+                cs.SetVector(RainShadeSigmaId, rainShade ? rain.ShadeSigma : Vector4.zero);
                 int gs = ShadowSize / 8;
                 TimedDispatch(CloudGpuTimers.Shadow, kShadow, gs, gs);
                 shadow.GenerateMips();
@@ -500,6 +506,8 @@ namespace SailingGame.Weather
                 Shader.SetGlobalTexture(RainMapId, RainMap);
             }
             cs.SetVector(RainParamsId, rain.MapParams);
+            cs.SetVector(RainWallId, rain.WallParams);
+            cs.SetVector(RainUnevenId, rain.UnevenParams);
             cs.SetTexture(kRain, MapId, map);
             cs.SetTexture(kRain, RainOutId, RainMap);
             cs.Dispatch(kRain, gm, gm, 1);

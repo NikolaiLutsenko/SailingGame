@@ -161,6 +161,54 @@ Shader "SailingGame/Ocean"
                 return x / (x * (1.0 - k) + k);
             }
 
+            // Rain on the sea (Weather/RainEffect, MECHANICS.md M17.9)
+            Texture2D<float4> _RainMap;   // r: weak; g: heavy; b: how far down heavy reaches
+            float4 _RainSea;              // xy: downwind × the rain's slant; z, w: weak, heavy drawn (0 both — no rain)
+
+            float4 _RainSeaLook;          // x: how much less the sea mirrors in the heaviest rain, 0..1; y, z: the map's
+                                          // heavy and weak rain's extinction, 1/m
+
+            // How much rain hides what the sea mirrors along R, 0..1 (2026-12-10, the user: at sunset the sea below a
+            // shower mirrored the orange sky as if there were no rain in the way)
+            float RainInMirror(float3 pos, float3 R)
+            {
+                float base = max(_CloudLayer.x, 100.0), up = max(R.y, 0.12);   // (a rough sea mirrors no flatter)
+                float len = min(base / up, 12000.0), od = 0.0;
+                [unroll] for (int q = 0; q < 4; q++)
+                {
+                    float t = (q + 0.5) * 0.25 * len, f = saturate(up * t / base), down = 1.0 - f;
+                    float2 uv = (pos.xz + R.xz * t + _RainSea.xy * (base * down * down) - _CloudMapRect.xy) * _CloudMapRect.z;
+                    float4 m = all(abs(uv - 0.5) < 0.495) ? _RainMap.SampleLevel(cloud_linear_clamp_sampler, uv, 3.0) : 0.0;
+                    float floorAt = 1.0 - m.b - 0.35 * m.b * m.b;
+                    od += m.g * smoothstep(floorAt - 0.35, floorAt + 0.35, f) * _RainSeaLook.y + m.r * _RainSeaLook.z;
+                }
+                return 1.0 - exp(-1.5 * od * len * 0.25);
+            }
+
+            float3 RainHash(float3 p)
+            {
+                p = frac(p * float3(0.1031, 0.1030, 0.0973));
+                p += dot(p, p.yxz + 33.33);
+                return frac((p.xxy + p.yzz) * p.zyx);
+            }
+
+            // The slope of the rings the drops leave, two sizes of cells, a drop in each at its own time
+            float2 RainRings(float2 xz, float amount)
+            {
+                float2 slope = 0.0;
+                [unroll] for (int ring = 0; ring < 2; ring++)
+                {
+                    float2 g = xz * (ring == 0 ? 1.6 : 2.9) + ring * 17.3, cell = floor(g);
+                    cell -= 289.0 * floor(cell / 289.0);
+                    float clock = _OceanTime * 1.5 + RainHash(float3(cell, 3.0)).x * 7.0, life = frac(clock);
+                    float3 r3 = RainHash(float3(cell, fmod(floor(clock), 97.0) + 11.0));
+                    float2 d = frac(g) - (0.35 + 0.3 * r3.xy);
+                    float r = length(d), wave = (r - life * 0.32) / 0.06;
+                    slope += step(r3.z, amount) * d / max(r, 1e-3) * (wave * exp(-wave * wave) * (1.0 - life));
+                }
+                return slope;
+            }
+
             half4 frag(Varyings i) : SV_Target
             {
                 float3 posWS = i.positionWS;
@@ -170,6 +218,25 @@ Shader "SailingGame/Ocean"
 
                 float4 turb;
                 float3 N = OceanNormal(i.baseXZ, turb);
+
+                // Rain: rings by the camera; a rougher, duller mirror everywhere it falls
+                float rainHit = 0.0, rainMirror = 0.0;
+                [branch] if (_RainSea.z + _RainSea.w > 0.0)
+                {
+                    float2 ruv = (posWS.xz + _RainSea.xy * _CloudLayer.x - _CloudMapRect.xy) * _CloudMapRect.z;
+                    [branch] if (all(abs(ruv - 0.5) < 0.495))
+                    {
+                        float4 rm = _RainMap.SampleLevel(cloud_linear_clamp_sampler, ruv, 1.0);
+                        float down = smoothstep(0.3, 0.0, 1.0 - rm.b - 0.35 * rm.b * rm.b);   // virga ends above the sea
+                        rainHit = max(0.3 * rm.r * _RainSea.z, pow(saturate(rm.g), 0.7) * smoothstep(0.02, 0.1, rm.g) * _RainSea.w * down);
+                        rainHit = saturate(rainHit);   // by how strong the rain is (2026-12-10, the user)
+                    }
+                    [branch] if (rainHit > 0.02 && dist < 60.0)
+                    {
+                        float2 rings = RainRings(posWS.xz, rainHit) * (0.9 * saturate((60.0 - dist) / 45.0));
+                        N = normalize(N + float3(rings.x, 0.0, rings.y));
+                    }
+                }
 
                 Light mainLight = GetMainLight(TransformWorldToShadowCoord(posWS));
                 float3 L = mainLight.direction;
@@ -198,7 +265,7 @@ Shader "SailingGame/Ocean"
                 float fresnel = 0.02 + 0.98 * pow(abs(1.0 - NdotV), 5.0);
 
                 // --- Sky reflection
-                float roughness = saturate(_Roughness + dist * _RoughnessDistance);
+                float roughness = saturate(_Roughness + dist * _RoughnessDistance + 0.1 * rainHit);
                 float3 R = reflect(-V, Nv);
                 R.y = abs(R.y);
                 // The sky and the clouds in it (their undersides, from the cloud maps)
@@ -209,6 +276,14 @@ Shader "SailingGame/Ocean"
                 half glow = saturate(dot(R, L));
                 glow *= glow;
                 reflection *= lerp(1.0h, cloudShade, 0.35h + 0.3h * glow * glow);
+
+                reflection *= 1.0 - 0.45 * _RainSeaLook.x * rainHit;   // pitted by the drops
+
+                [branch] if (_RainSea.z + _RainSea.w > 0.0 && _CloudReflect.a > 0.0)
+                {
+                    rainMirror = RainInMirror(posWS, R);
+                    reflection = lerp(reflection, (half3)_CloudReflect.rgb * (0.9 * _ReflectionStrength), rainMirror);
+                }
 
                 // Islands in the mirror (2026-12-09, the user: a bright strip of sky under the island): the reflected
                 // ray walks the island map's top — the ground and the crowns of the woods on it (IslandMap.AddCanopy;
@@ -277,7 +352,7 @@ Shader "SailingGame/Ocean"
                 float slopeVar = 0.003 + 0.00512 * _OceanWindDir.z;
                 float farAlpha = sqrt(2.0 * slopeVar) * _GlitterWind;
                 float a = lerp(_Roughness, max(farAlpha, _Roughness), 1.0 - exp(-dist / max(_GlitterDistance, 1.0)));
-                a = clamp(a, 0.002, 1.0); // GGX alpha
+                a = clamp(lerp(a, max(a, 0.4), rainHit), 0.002, 1.0); // GGX alpha
                 float spec = Ocean_D_GGX(NdotH, a) * Ocean_G_SchlickGGX(NdotL, a) * Ocean_G_SchlickGGX(NdotV, a) / (4.0 * NdotV);
                 spec = min(spec, 200.0); // avoid fireflies
                 // The glint's Fresnel by the angle between the view and the half vector (the microfacet that mirrors
@@ -289,7 +364,7 @@ Shader "SailingGame/Ocean"
                 // No glint in a cloud's shade: the shadow is softened for the eye (shadowStrength), a fifth to two fifths of the
                 // sun is left in it, but through a thick cloud there is no sun to mirror (2026-12-10, the user)
                 half glintShade = min(castShade, cloudShade * smoothstep(0.1h, 0.7h, cloudShade));
-                half3 specular = lightColor * spec * fresnelSun * NdotL * glintShade * _SunSpecular;
+                half3 specular = lightColor * spec * fresnelSun * NdotL * glintShade * _SunSpecular * (1.0 - _RainSeaLook.x * rainHit);
 
                 // --- Transparency: what is under the surface, absorbed with depth (red first, then green)
                 float2 screenUV = GetNormalizedScreenSpaceUV(i.positionCS);
@@ -382,7 +457,11 @@ Shader "SailingGame/Ocean"
 
                 // Fog: the sea fades into its own horizon. The sun's glitter is far brighter than the haze it shines
                 // through: it is dimmed much less, so the glitter path reaches the horizon (it vanished in the fog)
-                color = MixFogColor(color, WeatherFogColor(V), i.fogCoord);
+                half3 fogColor = WeatherFogColor(V);
+                // Before a shower and in it the haze is not lit by the sun behind it: the colour all round, not the sun's side
+                [branch] if (max(rainMirror, rainHit) > 0.01)
+                    fogColor = lerp(fogColor, WeatherFogColor(float3(0.0, 1.0, 0.0)) * 0.85, 0.85 * max(rainMirror, rainHit));
+                color = MixFogColor(color, fogColor, i.fogCoord);
             #if defined(FOG_LINEAR) || defined(FOG_EXP) || defined(FOG_EXP2)
                 specular *= pow(abs(ComputeFogIntensity(i.fogCoord)), 0.3);
             #endif

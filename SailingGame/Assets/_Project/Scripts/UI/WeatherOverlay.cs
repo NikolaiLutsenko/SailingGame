@@ -142,11 +142,14 @@ namespace SailingGame.UI
             for (int i = 0; i < 4; i++)
                 if (Button(i, 4, (int)r.mode == i, ((RainMode)i).ToString())) r.mode = (RainMode)i;
             y += Lh + 4f;
-            if (Button(0, 5, r.weakOn, "Weak")) r.weakOn = !r.weakOn;
-            if (Button(1, 5, r.heavyOn, "Heavy")) r.heavyOn = !r.heavyOn;
-            if (Button(2, 5, r.weakVirgaOn, "W.virga")) r.weakVirgaOn = !r.weakVirgaOn;
-            if (Button(3, 5, r.streaksOn, "Streaks")) r.streaksOn = !r.streaksOn;
-            if (Button(4, 5, r.dropsOn, "Drops")) r.dropsOn = !r.dropsOn;
+            if (Button(0, 4, r.weakOn, "Weak")) r.weakOn = !r.weakOn;
+            if (Button(1, 4, r.heavyOn, "Heavy")) r.heavyOn = !r.heavyOn;
+            if (Button(2, 4, r.weakVirgaOn, "W.virga")) r.weakVirgaOn = !r.weakVirgaOn;
+            if (Button(3, 4, r.anvilsOn, "Anvils")) r.anvilsOn = !r.anvilsOn;
+            y += Lh + 4f;
+            if (Button(0, 3, r.streaksOn, "Streaks")) r.streaksOn = !r.streaksOn;
+            if (Button(1, 3, r.dropsOn, "Drops")) r.dropsOn = !r.dropsOn;
+            if (Button(2, 3, r.seaOn, "Sea")) r.seaOn = !r.seaOn;
             y += Lh + 4f;
             if (Button(0, 3, r.show, r.show ? "Rain drawn" : "Rain hidden") && !r.Measuring) r.show = !r.show;
             if (Button(1, 3, showRainMap, "Map")) showRainMap = !showRainMap;
@@ -188,6 +191,10 @@ namespace SailingGame.UI
             Tuned(x, ref y, width, "Streak width", ref r.streakWidth, 0.2f, 5f, v => $"×{v:F1}");
             Tuned(x, ref y, width, "Fall speed", ref r.fallSpeed, 0f, 100f, v => $"{v:F0} m/s");
             Tuned(x, ref y, width, "Drops", ref r.dropAmount, 0f, 3f, v => $"{v * 100f:F0}%");
+            Tuned(x, ref y, width, "Uneven", ref r.uneven, 0f, 1.5f, v => $"{v * 100f:F0}%");
+            Tuned(x, ref y, width, "Anvil virga", ref r.anvilVirga, 0f, 4f, v => $"{v * 100f:F0}%");
+            Tuned(x, ref y, width, "Rain shadow", ref r.shade, 0f, 1f, v => $"{v * 100f:F0}%");
+            Tuned(x, ref y, width, "Sea duller", ref r.seaDull, 0f, 1f, v => $"{v * 100f:F0}%");
             Tuned(x, ref y, width, "Slant", ref r.slant, 0f, 70f, v => $"{v:F0}°");
             Tuned(x, ref y, width, "Bend", ref r.bend, 0f, 3f, v => $"{v * 100f:F0}%");
 

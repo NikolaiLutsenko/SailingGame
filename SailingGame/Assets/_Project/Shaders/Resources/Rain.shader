@@ -33,7 +33,7 @@ Shader "Hidden/SailingGame/Rain"
     float4 _RainTintRect;     // the past one's square, moved with the air to now
     float4 _RainTintK;        // x: how much a frame's new sight of a base counts; y: how fast an unseen one is forgotten; z: the past one is good; w: pass 5's x
     float4 _RainSize;         // xy: the march's pixels; zw: 1 / pixels
-    float4 _RainSteps;        // x: the march's steps (a multiple of 4); y: skip four at a time where it is dry
+    float4 _RainSteps;        // x: the march's steps (a multiple of 4); y: skip four at a time where it is dry; z: a thunderstorm: denser by the sea
     TEXTURE2D(_RainTex);      // rgb: the rain's light; a: how much of what lies behind is seen
     TEXTURE2D(_RainEndTex);   // the ray's end, m (for the march: pass 5's pixel)
     SamplerState rain_trilinear_clamp_sampler;
@@ -155,6 +155,7 @@ Shader "Hidden/SailingGame/Rain"
                 // Each step is lit by itself and covered by the rain before it (2026-12-10, the user: from inside the rain
                 // other virgas were dark blobs — one colour and distance for the whole ray let a far one darken the near veil)
                 float3 haze = HazeColor(dir), light = 0.0;
+                float3 around = HazeColor(float3(0.0, -1.0, 0.0));   // the same of all sides
                 const float3 w = float3(0.2126, 0.7152, 0.0722);
                 float hazeLum = dot(haze, w);
                 float within = LOAD_TEXTURE2D(_RainEndTex, int2(0, 0)).r;   // is the camera itself in heavy rain, 0..1
@@ -210,7 +211,7 @@ Shader "Hidden/SailingGame/Rain"
                     float reach = m.b, floorAt = 1.0 - reach - 0.35 * reach * reach + (0.5 - n) * 0.8 * saturate((1.0 - reach) * 3.0);
                     float fall = smoothstep(floorAt - 0.35, floorAt + 0.35, f);   // whole at reach 1, with no step on the way to it
                     fall *= max(lerp(1.0, 0.35 + 0.65 * f, _RainLook.y * (1.0 - reach * reach)), 0.0);
-                    float heavy = m.g * _RainSigma.y * fall * streak;
+                    float heavy = m.g * _RainSigma.y * fall * streak * (1.0 + 0.8 * _RainSteps.z * (1.0 - f) * (1.0 - f));
                     // Weak: an even haze close by; from aside a faint virga too (the user)
                     float virga = aside * _RainKinds.z;
                     float weak = m.r * _RainSigma.x * lerp(1.0, lerp(1.0, streak, 0.7) * max(lerp(1.0, 0.45 + 1.1 * f, _RainLook.y), 0.0), virga);
@@ -232,7 +233,8 @@ Shader "Hidden/SailingGame/Rain"
                     cloud *= min(1.0, 0.95 * hazeLum / max(dot(cloud, w), 1e-4)) * (1.0 - _RainLook.x);
                     // Seen from outside, its hazy part stands in the cloud's shade too; inside it is bright all round
                     float shade = lerp(saturate(1.0 - _RainLook.x) * lerp(1.0, 0.7, part), 1.0, lit);
-                    light += a * lerp(haze * (0.9 * shade), cloud, own);
+                    // Heavy rain hides the sun: toward a low one it is not its orange haze, but that of all sides
+                    light += a * lerp(lerp(haze, min(haze, around), 0.8 * part) * (0.9 * shade), cloud, own);
                     T *= exp(-od);
                     if (T < 0.015) break;
                 }
