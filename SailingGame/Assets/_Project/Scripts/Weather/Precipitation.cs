@@ -3,8 +3,8 @@ using UnityEngine;
 namespace SailingGame.Weather
 {
     /// <summary>
-    /// What falls or hangs in the air, left to right on the weather ring. Chosen on the dials only so far: no rain or
-    /// fog is drawn by it yet (2026-12-10, the user). MECHANICS.md M17.4.
+    /// What falls or hangs in the air, left to right on the weather ring. Chosen on the dials: the battle's rain
+    /// (RainEffect); no fog is drawn by it yet (2026-12-10, the user). MECHANICS.md M17.4.
     /// </summary>
     public enum Precipitation { HeavyFog, LightFog, None, LightRain, HeavyRain, Thunderstorm }
 
@@ -19,6 +19,24 @@ namespace SailingGame.Weather
 
         public static bool IsFog(Precipitation p) => p <= Precipitation.LightFog;
         public static bool IsRain(Precipitation p) => p >= Precipitation.LightRain;
+        /// <summary>The rain it brings; fog, nothing and not chosen — a dry battle.</summary>
+        public static RainMode Rain(Precipitation? p) => p switch
+        {
+            Precipitation.LightRain => RainMode.Weak,
+            Precipitation.HeavyRain => RainMode.Heavy,
+            Precipitation.Thunderstorm => RainMode.Storm,
+            _ => RainMode.None,
+        };
+
+        /// <summary>What the ring shows for a rain.</summary>
+        public static Precipitation Of(RainMode r) => r switch
+        {
+            RainMode.Weak => Precipitation.LightRain,
+            RainMode.Heavy => Precipitation.HeavyRain,
+            RainMode.Storm => Precipitation.Thunderstorm,
+            _ => Precipitation.None,
+        };
+
         public static float Weight(Precipitation p) => Weights[(int)p];
 
         /// <summary>No fog at noon; heavy fog only by a low sun (a time of a fixed elevation: first light, dawn, sunset,

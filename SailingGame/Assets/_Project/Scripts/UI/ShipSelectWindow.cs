@@ -195,6 +195,7 @@ namespace SailingGame.UI
             battle.battleTime = dials.time;
             battle.battleState = dials.state;
             battle.battleClouds = dials.cloudsChoice;
+            battle.battlePrecipitation = dials.precipitation;
             if (shipCamera != null) { shipCamera.target = ship.transform; shipCamera.SnapToConfigured(); }
             if (streaks != null) streaks.focus = ship.transform;
             var islands = IslandMap.Instance;
@@ -204,7 +205,7 @@ namespace SailingGame.UI
             chosenOnce = true;
             Debug.Log($"[Ships] you: {me.title}, enemy: {foe.title}, {mode}, captain: {(captain != null ? captain.name : "random")}, " +
                       $"time: {(dials.time != null ? dials.time.displayName : "random")}, wind: {dials.state.displayName}, " +
-                      $"clouds: {dials.cloudsChoice.displayName}, " +
+                      $"clouds: {dials.cloudsChoice.displayName}, precipitation: {(dials.precipitation.HasValue ? dials.precipitation.Value.ToString() : "not chosen")}, " +
                       $"map seed: {(islands != null ? islands.NextSeed.ToString() : "none")}");
             battle.Begin(mode);
         }

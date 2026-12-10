@@ -32,6 +32,8 @@ namespace SailingGame.AI
         [System.NonSerialized] public SailingGame.Weather.TimeOfDay battleTime;
         [System.NonSerialized] public SailingGame.Weather.WeatherState battleState;
         [System.NonSerialized] public SailingGame.Weather.Cloudiness battleClouds;
+        /// <summary>The precipitation chosen in the menu: null = dry. MECHANICS.md M17.4, M17.9.</summary>
+        [System.NonSerialized] public SailingGame.Weather.Precipitation? battlePrecipitation;
 
         [Tooltip("The player's guns are held this long after a battle starts, s: the click that started it (or a stray one) fires nothing. MECHANICS.md M11.5")]
         public float startFireHold = 4f;
@@ -175,6 +177,12 @@ namespace SailingGame.AI
                     Debug.LogWarning("[Battle] no WeatherSystem in the scene (rebuild it: SailingGame → Create … Test Scene): the wind is left as it is");
                 else if (weather.BeginRandomBattle(battleTime, battleState, battleClouds))
                     what += $", weather {weather.Selection} (seed {weather.Seed})";
+                var rain = SailingGame.Weather.RainEffect.Instance;
+                if (rain != null)
+                {
+                    rain.mode = SailingGame.Weather.PrecipitationRules.Rain(battlePrecipitation);
+                    what += $", rain {rain.mode}";
+                }
             }
             if (wind != null)
             {

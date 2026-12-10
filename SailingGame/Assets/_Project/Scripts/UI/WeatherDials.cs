@@ -15,7 +15,7 @@ namespace SailingGame.UI
         public TimeOfDay time;
         public WeatherState state;
         public Cloudiness cloudsChoice;
-        /// <summary>The chosen fog or rain; null — not chosen. Only moves the other choices so far: the battle does not take it.</summary>
+        /// <summary>The chosen fog or rain; null — not chosen (a dry battle). The battle takes the rain (RainEffect.mode), not the fog yet.</summary>
         public Precipitation? precipitation;
         /// <summary>Set by a click on a dial; the owner clears it.</summary>
         public bool Changed;
@@ -522,7 +522,7 @@ namespace SailingGame.UI
         TimeOfDay[] ringTimes;
 
         /// <summary>What the player left unchosen, rolled now as the ring's dice would (the battle gets both). The time
-        /// too; the precipitation not, while nothing comes of it.</summary>
+        /// too; the precipitation not: not chosen, the battle is dry.</summary>
         public void RollUnchosen()
         {
             if (ringAllStates == null || ringAllClouds == null) return;

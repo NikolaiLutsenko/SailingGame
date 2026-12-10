@@ -258,7 +258,11 @@ namespace SailingGame.UI
             // weather again with this seed, the clouds blend over their transition)
             var sel = ws.Selection;
             dials.time = sel.time; dials.state = sel.state; dials.cloudsChoice = sel.cloudiness;
-            dials.FitPrecipitation();   // the weather may have changed outside the dials
+            // The ring shows the rain there is (a battle's or the RAIN panel's), or a fog chosen on it
+            var rain = RainEffect.Instance;
+            var fell = rain != null ? rain.mode : RainMode.None;
+            if (PrecipitationRules.Rain(dials.precipitation) != fell) dials.precipitation = PrecipitationRules.Of(fell);
+            if (fell == RainMode.None) dials.FitPrecipitation();   // the weather may have changed outside the dials
             float pw = (width - Pad) * 0.5f;
             var p1 = new Rect(x, y, pw, 300f);
             var p2 = new Rect(x + pw + Pad, y, pw, 300f);
@@ -268,6 +272,7 @@ namespace SailingGame.UI
             if (dials.Changed)
             {
                 dials.Changed = false;
+                if (rain != null) rain.mode = PrecipitationRules.Rain(dials.precipitation);
                 if (dials.time != sel.time && dials.time != null)
                 {
                     pendingHour = -1f;
