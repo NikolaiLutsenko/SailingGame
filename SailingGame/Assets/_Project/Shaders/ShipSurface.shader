@@ -238,6 +238,7 @@ Shader "SailingGame/ShipSurface"
                 half ao;
                 InitializeShipSurfaceData(i.uv, i.shipPos, i.shipNormal, viewDist, i.normalWS.y, s, ao);
                 float relief = ApplyShipDetail(s, i.shipPos, i.shipNormal);
+                ApplyShipWet(s, i.normalWS.y);
 
                 InputData d = (InputData)0;
                 d.positionWS = i.positionWS;

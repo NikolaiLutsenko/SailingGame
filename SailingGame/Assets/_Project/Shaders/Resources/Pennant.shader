@@ -89,6 +89,8 @@ Shader "SailingGame/Pennant"
                 return o;
             }
 
+            float4 _ShipWet;   // x: how wet, 0..1 (Weather/WetSurfaces)
+
             half4 frag(Varyings i) : SV_Target
             {
                 clip(PennantKeep(i.uv.xy));
@@ -104,6 +106,7 @@ Shader "SailingGame/Pennant"
                 // Bunting fades in the sun and the salt, more toward the tip that flogs in the wind
                 half lum = dot(albedo, half3(0.299, 0.587, 0.114));
                 albedo = lerp(albedo, lum * half3(1.02, 0.98, 0.9) * 1.1, _Fade * (0.5 + 0.5 * i.uv.x));
+                albedo *= 1.0 - 0.35 * _ShipWet.x;
 
                 Light light = GetMainLight(TransformWorldToShadowCoord(posWS));
                 half cloudShade = CloudShadow(posWS);

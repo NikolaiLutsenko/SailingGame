@@ -58,6 +58,8 @@ CBUFFER_START(UnityPerMaterial)
     half _Algae;                // green slime and weed at the waterline, barnacles below (hull planking only)
 CBUFFER_END
 
+float4 _ShipWet;                // x: how wet the weather has made her, 0..1; y: how hard it rains (Weather/WetSurfaces)
+
 static half gShipPuddle;        // this pixel's puddle (0..1): ApplyShipDetail flattens the relief under water
 static half gShipSeam;          // this pixel's seam (0..1): sunk into the relief (height map), so it catches shadow
 
@@ -224,7 +226,7 @@ void InitializeShipSurfaceData(float2 uv, float3 shipPos, float3 shipNormal, flo
     if (_Puddles > 0.001 && hasN && shipNormal.y > 0.8)
     {
         float pn = ShipNoise3(float3(shipPos.x * 0.9, 0.0, shipPos.z * 0.55) + 5.0) * 0.7 + ShipNoise3(shipPos * 3.3 + 1.0) * 0.3;
-        float t = 1.0 - _Puddles * 0.45;
+        float t = 1.0 - min(_Puddles + 0.4 * _ShipWet.y, 0.9) * 0.45;   // more of them in the rain
         half water = smoothstep(t, t + 0.02, pn);
         half damp = smoothstep(t - 0.09, t, pn) * (1.0 - water);
         s.albedo *= lerp(1.0, 0.55, max(water, damp * 0.6));
@@ -288,6 +290,19 @@ void InitializeShipSurfaceData(float2 uv, float3 shipPos, float3 shipNormal, flo
         }
     }
     s.smoothness = saturate(s.smoothness);
+}
+
+/// Wet by rain or fog (MECHANICS.md M14.7): all of it darker (metal less); metal and the decks glossier, the rest hardly,
+/// rope and cloth not at all (all of it glossy looked like plastic, 2026-12-10, the user). It must stay cheap: no noise.
+void ApplyShipWet(inout SurfaceData s, half upWS)
+{
+    [branch] if (_ShipWet.x > 0.001)
+    {
+        half deck = step(0.001, _Puddles) * saturate(upWS * 5.0 - 3.75);
+        half gloss = lerp(0.22 + 0.33 * deck, 0.6, saturate(_Metallic * 5.0 - 0.5)) * step(_DetailSlice, 4.5);   // 5, 6: cloth, rope
+        s.albedo *= 1.0 - _ShipWet.x * (0.48 - 0.36 * _Metallic);
+        s.smoothness += _ShipWet.x * max(gloss - s.smoothness, 0.0);
+    }
 }
 
 #endif

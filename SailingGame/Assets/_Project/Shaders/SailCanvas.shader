@@ -110,6 +110,8 @@ Shader "SailingGame/SailCanvas"
             return frac(p.x * p.y);
         }
 
+        float4 _ShipWet;    // x: how wet the weather has made her, 0..1; y: how hard it rains (Weather/WetSurfaces)
+
         float Noise(float2 p)
         {
             float2 i = floor(p), f = frac(p);
@@ -276,7 +278,7 @@ Shader "SailingGame/SailCanvas"
                 float edge = saturate(max(n01.y, abs(n01.x * 2.0 - 1.0)));
                 float ripple = sin(s * (6.2831853 / 1.1) - t * (6.2831853 * 1.6) + _SailState.z * 7.0)
                              * (0.55 + 0.45 * sin(c * (6.2831853 / 3.5) + t * 0.8 + _SailState.z));
-                h += _SailState.y * 0.035 * (0.4 + 0.6 * edge) * ripple;
+                h += _SailState.y * 0.035 * (0.4 + 0.6 * edge) * ripple * (1.0 - 0.4 * _ShipWet.x);   // wet canvas is heavy
 
                 // Seams stand a little proud of the panels
                 h += 0.003 * (1.0 - smoothstep(0.0, 0.025, SeamDistance(m.x)));
@@ -454,6 +456,9 @@ Shader "SailingGame/SailCanvas"
                                rim * (0.6 + 0.4 * Noise(m * 9.0)));
                 float soot = _SailDamage * (0.5 + 0.5 * Noise(m * 0.4 + _SailState.z * 2.0));
                 albedo *= lerp(half3(1, 1, 1), half3(0.62, 0.58, 0.52), saturate(soot * 0.7));
+
+                // Wet canvas: darker, greyer (MECHANICS.md M14.7)
+                albedo *= 1.0 - half3(0.36, 0.35, 0.34) * _ShipWet.x;
 
                 // --- Light
                 // Shadow: a few taps across the sheet soften the edge (shadows of sails high up have a wide penumbra),
