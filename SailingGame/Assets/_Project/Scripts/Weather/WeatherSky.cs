@@ -238,7 +238,9 @@ namespace SailingGame.Weather
             // Ambient light and fog from the same sky
             string ambient = ReadSky(out var px) ? ApplyAmbientAndFog(px, snap.sunAzimuth, look) : "";
 
-            post.Apply(snap.grade, boost);
+            grade = snap.grade;
+            exposureBoost = boost;
+            Regrade();
 
             Summary = System.FormattableString.Invariant(
                 $"sun {snap.sunElevation:F0}° at {snap.sunAzimuth:F0}° ({SunPosition.Compass(snap.sunAzimuth)}), {SunPosition.Clock(snap.solarHour)} solar, haze {snap.turbidity:F1}");
@@ -247,6 +249,12 @@ namespace SailingGame.Weather
             Debug.Log(System.FormattableString.Invariant(
                 $"[Weather] sky: {Summary}; light {li:F2} ({lc.r:F2}, {lc.g:F2}, {lc.b:F2}), exposure +{boost:F2}; post {post.Weather}; {ambient}; baked in {clock.Elapsed.TotalMilliseconds:F1} ms"));
         }
+
+        PostGrade grade;        // the weather's, and the dim sun's exposure, as baked last
+        float exposureBoost;
+
+        /// <summary>The colour grade again: the weather's and the fog's (FogEffect calls it when the fog changes).</summary>
+        public void Regrade() => post.Apply(FogEffect.Instance != null ? grade + FogEffect.Instance.Grade : grade, exposureBoost);
 
         /// <summary>The small sky map, read back now; rows top (up) first.</summary>
         bool ReadSky(out Color[] px)

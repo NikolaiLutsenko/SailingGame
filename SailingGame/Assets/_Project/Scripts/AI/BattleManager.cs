@@ -183,6 +183,12 @@ namespace SailingGame.AI
                     rain.mode = SailingGame.Weather.PrecipitationRules.Rain(battlePrecipitation);
                     what += $", rain {rain.mode}";
                 }
+                var fog = SailingGame.Weather.FogEffect.Instance;
+                if (fog != null)
+                {
+                    fog.level = SailingGame.Weather.PrecipitationRules.Fog(battlePrecipitation);
+                    what += $", fog {fog.level}";
+                }
             }
             if (wind != null)
             {
