@@ -156,9 +156,9 @@ namespace SailingGame.Weather
         float R(float lo, float hi) => Mathf.Lerp(lo, hi, R());
         float Wait() => -Mathf.Log(1f - 0.999f * R());
 
-        /// <summary>A flash now, in any weather (F11): a bolt into the sea, in the camera's view or anywhere round; or one
+        /// <summary>A flash now: a bolt into the sea, in the camera's view or anywhere round; or one
         /// crawling under the clouds, always in view (a sea bolt, if no clouds are in the picture).</summary>
-        public void StrikeNow(bool sea = true, bool seen = true)
+        void StrikeNow(bool sea, bool seen)
         {
             var cam = Camera.main;
             if (cam == null) return;
