@@ -97,6 +97,19 @@ namespace SailingGame.World
             while (AI.BattleManager.Loading) yield return null;
             float until = Time.realtimeSinceStartup + 4f;
             while (Time.realtimeSinceStartup < until) yield return null;
+            // -capturePerf (2026-12-10): the performance sweep (PerfSweep, Ctrl+F3) from the game's own camera, then quit —
+            // what each part of the scene costs, measured without the user
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-capturePerf") >= 0)
+            {
+                var sweep = FindFirstObjectByType<SailingGame.Core.PerfSweep>();
+                if (sweep != null)
+                {
+                    sweep.Begin();
+                    while (sweep.Running) yield return null;
+                }
+                Application.Quit();
+                yield break;
+            }
             yield return Run();
             Application.Quit();
         }
@@ -136,6 +149,9 @@ namespace SailingGame.World
                 sel.cloudiness = Find(weather.database.cloudiness, Arg("-captureClouds", "Few")) ?? sel.cloudiness;
                 sel.rain = Find(weather.database.rain, "None") ?? sel.rain;
                 weather.Apply(sel, wasSeed);
+                // the clouds at once, not over their 20 s blend from the saved weather (2026-12-10: a storm fading out
+                // through the views spoiled the frame-to-frame comparisons of -captureSpin)
+                weather.TuneClouds(weather.Snapshot.clouds);
                 changed = true;
             }
 
@@ -225,6 +241,54 @@ namespace SailingGame.World
                 File.WriteAllBytes(Path.Combine(dir, name + ".png"), tex.EncodeToPNG());
                 Destroy(tex);
                 n++;
+            }
+
+            // -captureSpin (2026-12-10, the user: "at sunset, looking at the sun over the open sea, a turn of 10° or more and
+            // everything flickers — as if the sun's rays went for a split second"): over the open sea toward the sun, the
+            // camera turns 12° at a time; after each turn frames 0–5 are saved and frame 30 (settled). Whatever differs
+            // between a turn's first frames and its settled one is what blinks
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureSpin") >= 0)
+            {
+                string sd = Path.Combine(dir, "spin");
+                Directory.CreateDirectory(sd);
+                // from the game camera's own place (behind the player's ship: its long shadow at a low sun is in view)
+                var eye = main.transform.position;
+                var look = Quaternion.LookRotation(SeaAhead(eye, sunward) + Vector3.up * 40f - eye, Vector3.up);
+                go.transform.SetPositionAndRotation(eye, look);
+                for (int f = 0; f < 60; f++) yield return null;
+                // then a steady turn, 1° a frame for 90 frames (a mouse drag), every frame saved
+                for (int f = 0; f < 90; f++)
+                {
+                    go.transform.rotation = Quaternion.AngleAxis(f - 45f, Vector3.up) * look;
+                    yield return new WaitForEndOfFrame();
+                    RenderTexture.active = rt;
+                    var tex = new Texture2D(Width, Height, TextureFormat.RGB24, false);
+                    tex.ReadPixels(new Rect(0, 0, Width, Height), 0, 0);
+                    tex.Apply();
+                    RenderTexture.active = null;
+                    File.WriteAllBytes(Path.Combine(sd, $"c{f:00}.png"), tex.EncodeToPNG());
+                    Destroy(tex);
+                    yield return null;
+                }
+                for (int turn = 0; turn < 4; turn++)
+                {
+                    go.transform.rotation = Quaternion.AngleAxis(turn % 2 == 0 ? 12f : 0f, Vector3.up) * look;
+                    for (int f = 0; f <= 30; f++)
+                    {
+                        yield return new WaitForEndOfFrame();
+                        if (f <= 5 || f == 30)
+                        {
+                            RenderTexture.active = rt;
+                            var tex = new Texture2D(Width, Height, TextureFormat.RGB24, false);
+                            tex.ReadPixels(new Rect(0, 0, Width, Height), 0, 0);
+                            tex.Apply();
+                            RenderTexture.active = null;
+                            File.WriteAllBytes(Path.Combine(sd, $"t{turn}_f{f:00}.png"), tex.EncodeToPNG());
+                            Destroy(tex);
+                        }
+                        yield return null;
+                    }
+                }
             }
 
             IslandFlora.ViewOverride = null;

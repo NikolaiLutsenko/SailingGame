@@ -19,6 +19,59 @@ namespace MapGenPreview
     /// </summary>
     static class Program
     {
+        /// <summary>--detail seed: the game's heightmap (TerrainDetail, the 4097² terrain's 2.7 m step) round the highest
+        /// peak, 1.6 km square, hill-shaded; ground flatter than ≈ 37° tinted green (where the terrain shader greens rock
+        /// ledges, M19.16), steeper grey. Saves Screenshots/MapGen/detail_seedN.png.</summary>
+        static int Detail(int seed, MapGenSettings settings)
+        {
+            var map = ArchipelagoGenerator.Generate(seed, settings);
+            int res = map.resolution;
+            // geology of the nearest island, as IslandFlora.RockKindMap does in the game
+            var kind = new byte[res * res];
+            var geo = new byte[map.islands.Count];
+            for (int q = 0; q < geo.Length; q++) geo[q] = RockRelief.Geology(map, q);
+            int top = 0;
+            for (int k = 0; k < res * res; k++)
+            {
+                if (map.height[k] > map.height[top]) top = k;
+                float x = map.WorldX(k % res), z = map.WorldZ(k / res), best = float.MaxValue;
+                for (int q = 0; q < geo.Length; q++)
+                {
+                    float dx = x - map.islands[q].x, dz = z - map.islands[q].z, d = (dx * dx + dz * dz) / Math.Max(1f, map.islands[q].radius * map.islands[q].radius);
+                    if (d < best) { best = d; kind[k] = geo[q]; }
+                }
+            }
+            var detail = new TerrainDetail(map, kind);
+            float step = map.size / 4096f, cx = map.WorldX(top % res), cz = map.WorldZ(top / res);
+            const int n = 600, px = 2;
+            var h = new float[n, n];
+            var t0 = DateTime.Now;
+            Parallel.For(0, n, j => { for (int i = 0; i < n; i++) h[j, i] = detail.Height(cx + (i - n / 2) * step, cz + (j - n / 2) * step); });
+            Console.WriteLine($"seed {seed}: peak {map.height[top]:F0} m, geology {kind[top]}, {n}² samples in {(DateTime.Now - t0).TotalMilliseconds:F0} ms");
+            var img = new Image(n * px, n * px);
+            for (int j = 1; j < n - 1; j++)
+                for (int i = 1; i < n - 1; i++)
+                {
+                    float gx = (h[j, i + 1] - h[j, i - 1]) / (2f * step), gz = (h[j + 1, i] - h[j - 1, i]) / (2f * step);
+                    float nx = -gx, ny = 1f, nz = -gz, l = (float)Math.Sqrt(nx * nx + ny * ny + nz * nz);
+                    float shade = Math.Max(0.15f, (nx * -0.5f + ny * 0.7f + nz * 0.5f) / l / 0.99f);
+                    float slope = (float)Math.Sqrt(gx * gx + gz * gz);
+                    float r, g, b;
+                    if (h[j, i] <= 0f) { r = 40; g = 90; b = 140; }
+                    else if (slope < 0.75f) { r = 110; g = 150; b = 80; }
+                    else { r = 165; g = 160; b = 150; }
+                    for (int yy = 0; yy < px; yy++)
+                        for (int xx = 0; xx < px; xx++)
+                            img.Set(i * px + xx, (n - 1 - j) * px + yy, r * shade, g * shade, b * shade);
+                }
+            string dir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../Screenshots/MapGen"));
+            Directory.CreateDirectory(dir);
+            string path = Path.Combine(dir, $"detail_seed{seed}{Environment.GetEnvironmentVariable("DETAIL_TAG")}.png");
+            img.Save(path);
+            Console.WriteLine("saved " + path);
+            return 0;
+        }
+
         static int Main(string[] args)
         {
             int start = 1, count = 16, tile = 440, cols = 4, big = -1;
@@ -38,6 +91,7 @@ namespace MapGenPreview
                     case "--out": outPath = Next(); break;
                     case "--dump": dumpPath = Next(); break;
                     case "--noerosion": settings.erosion = false; break;
+                    case "--detail": return Detail(int.Parse(Next()), settings);
                     default: Console.Error.WriteLine("unknown option " + args[a]); return 2;
                 }
             }
