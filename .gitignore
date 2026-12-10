@@ -111,3 +111,6 @@ __pycache__/
 
 # Claude: rules of one machine
 CLAUDE.local.md
+
+# Arena runs (bot against bot, MECHANICS.md M20): large, made again by a run
+/ArenaData/

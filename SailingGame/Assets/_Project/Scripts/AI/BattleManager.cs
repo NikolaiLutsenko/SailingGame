@@ -74,6 +74,23 @@ namespace SailingGame.AI
         [Tooltip("The ship choice window (Battle scene) starts the first battle, not Start")]
         public bool waitForShipChoice;
 
+        // ------------------------------------------------------------------ the arena: bot against bot (MECHANICS.md M20)
+
+        /// <summary>The arena runs this battle (ArenaRunner): <see cref="player"/> is a ship under AI command, nobody plays.</summary>
+        [System.NonSerialized] public bool arena;
+        /// <summary>The arena shown on screen (-arenaView): the loading screen and the camera as in a game.</summary>
+        [System.NonSerialized] public bool arenaView;
+        /// <summary>Arena: each side's level (null = <see cref="difficultyIndex"/>'s) and our side's captain (null = a random one).</summary>
+        [System.NonSerialized] public AIDifficulty ownDifficulty, enemyDifficulty;
+        [System.NonSerialized] public Captain ownCaptain;
+        /// <summary>The battle ends as "time out" after this long, s of game time (0 = never; the arena sets it).</summary>
+        [System.NonSerialized] public float timeLimit;
+        /// <summary>Where the duel's enemy starts: degrees off the player's bow, and her heading from the player's (the arena draws them).</summary>
+        [System.NonSerialized] public float startBearing = 45f, startTurn = 255f;
+        /// <summary>The bot in the player's place (arena), or null.</summary>
+        ShipAI OwnAI => arena && player != null ? player.GetComponent<ShipAI>() : null;
+        public float StartedAt => startedAt;
+
         void Start()
         {
             if (!waitForShipChoice) Begin(startMode);
@@ -82,17 +99,25 @@ namespace SailingGame.AI
         void Update()
         {
             var k = Keyboard.current;
-            if (k == null || SailingGame.UI.ShipSelectWindow.IsOpen) return;
-            if (k.f5Key.wasPressedThisFrame) Begin(BattleMode.TargetPractice);
-            if (k.f6Key.wasPressedThisFrame) Begin(BattleMode.Duel);
-            if (k.f7Key.wasPressedThisFrame) Begin(BattleMode.OneVsTwo);
-            if (k.f8Key.wasPressedThisFrame) Begin(BattleMode.TwoVsTwo);
-            if (k.f9Key.wasPressedThisFrame)
+            if (!arena)
             {
-                difficultyIndex = (difficultyIndex + 1) % Mathf.Max(1, difficulties.Length);
-                Begin(Mode);
+                if (k == null || SailingGame.UI.ShipSelectWindow.IsOpen) return;
+                if (k.f5Key.wasPressedThisFrame) Begin(BattleMode.TargetPractice);
+                if (k.f6Key.wasPressedThisFrame) Begin(BattleMode.Duel);
+                if (k.f7Key.wasPressedThisFrame) Begin(BattleMode.OneVsTwo);
+                if (k.f8Key.wasPressedThisFrame) Begin(BattleMode.TwoVsTwo);
+                if (k.f9Key.wasPressedThisFrame)
+                {
+                    difficultyIndex = (difficultyIndex + 1) % Mathf.Max(1, difficulties.Length);
+                    Begin(Mode);
+                }
             }
             WatchEscape();
+            if (timeLimit > 0f && escaped == 0 && !Loading && Outcome == 0 && Mode != BattleMode.TargetPractice && Time.time - startedAt > timeLimit)
+            {
+                escaped = 3;
+                Debug.Log($"[Battle] time out: {timeLimit:F0} s and nobody is beaten");
+            }
             if (!announced && Outcome != 0)
             {
                 announced = true;
@@ -119,7 +144,8 @@ namespace SailingGame.AI
             if (player == null) return;
             // A new battle after the first: the player's ship is repaired (where she is; brought back if she sank)
             var playerDamage = player.GetComponent<ShipDamage>();
-            if (begunOnce && playerDamage != null) playerDamage.Repair(!player.gameObject.activeSelf);
+            var ownAI = OwnAI;   // the arena's bot in the player's place: Place below repairs and starts her
+            if (begunOnce && playerDamage != null && ownAI == null) playerDamage.Repair(!player.gameObject.activeSelf);
             begunOnce = true;
 
             foreach (var e in enemies) if (e != null) e.gameObject.SetActive(false);
@@ -131,7 +157,7 @@ namespace SailingGame.AI
             Vector3 bow = helm != null ? helm.Bow : player.transform.forward;
             Vector3 right = Vector3.Cross(Vector3.up, bow);
             // Where everyone starts (relative to the player, who stays where he is)
-            Vector3 duelEnemy = p + Rotate(bow, 45f) * enemyDistance;
+            Vector3 duelEnemy = p + Rotate(bow, startBearing) * enemyDistance;
             Vector3 firstEnemy = p + Rotate(bow, 40f) * enemyDistance;
             Vector3 secondEnemy1v2 = p + Rotate(bow, 15f) * (enemyDistance + 120f);
             Vector3 secondEnemy2v2 = p + Rotate(bow, 10f) * (enemyDistance + 120f);
@@ -152,10 +178,11 @@ namespace SailingGame.AI
                 islands.PrepareBattle(p, spots);
             }
 
+            if (ownAI != null) Place(ownAI, p, 0f, bow, ShipTeam.PlayerTeam, ownDifficulty, ownCaptain);
             switch (mode)
             {
                 case BattleMode.Duel:
-                    Place(enemies[0], duelEnemy, 225f + 30f, bow, 1);
+                    Place(enemies[0], duelEnemy, startTurn, bow, 1, arena ? enemyDifficulty : null);
                     break;
                 case BattleMode.OneVsTwo:
                     Place(enemies[0], firstEnemy, 225f + 30f, bow, 1);
@@ -203,6 +230,7 @@ namespace SailingGame.AI
             {
                 foreach (var e in enemies) if (e != null && e.gameObject.activeInHierarchy) battleAIs.Add(e);
                 if (ally != null && ally.gameObject.activeInHierarchy) battleAIs.Add(ally);
+                if (ownAI != null) battleAIs.Add(ownAI);
             }
             Debug.Log($"[Battle] new battle: {what}");
             BattleRecorder.Instance?.BeginBattle(this, mode, Difficulty != null ? Difficulty.name : "?");
@@ -243,6 +271,8 @@ namespace SailingGame.AI
                 ? SailingGame.World.IslandMap.Instance.GetComponent<SailingGame.World.IslandFlora>() : null;
             bool ready = waited >= LoadMinSeconds && loadingFrames >= LoadMinFrames
                          && (flora == null || flora.Ready) && Time.unscaledDeltaTime < LoadSmoothFrame;
+            // The arena draws nothing: a few frames for the terrain and the waves' heights to arrive, no more
+            if (arena && !arenaView) ready = loadingFrames >= 8;
             if (!ready && waited < LoadMaxSeconds) return;
             Loading = false;
             SailingGame.Core.GameTime.Release(LoadingKey);
@@ -251,7 +281,7 @@ namespace SailingGame.AI
 
 
         /// <summary>Puts an AI ship at a point, heading <paramref name="turn"/> degrees from the player's heading, and starts its AI.</summary>
-        void Place(ShipAI ai, Vector3 position, float turn, Vector3 playerBow, int team)
+        void Place(ShipAI ai, Vector3 position, float turn, Vector3 playerBow, int team, AIDifficulty level = null, Captain who = null)
         {
             if (ai == null) return;
             var go = ai.gameObject;
@@ -273,8 +303,8 @@ namespace SailingGame.AI
             var t = go.GetComponent<ShipTeam>();
             if (t != null) t.team = team;
             ai.passive = false;
-            ai.requested = team == ShipTeam.PlayerTeam ? null : enemyCaptain;   // ResetBrain below takes him (or draws one)
-            ai.difficulty = Difficulty != null ? Difficulty : ai.difficulty;
+            ai.requested = who ?? (team == ShipTeam.PlayerTeam ? null : enemyCaptain);   // ResetBrain below takes him (or draws one)
+            ai.difficulty = level != null ? level : Difficulty != null ? Difficulty : ai.difficulty;
             ai.ResetBrain();
         }
 
@@ -322,6 +352,9 @@ namespace SailingGame.AI
             float herAway = eb != null ? Vector3.Dot(eb.linearVelocity, away) : 0f;
             float ourAway = pb != null ? Vector3.Dot(pb.linearVelocity, -away) : 0f;
             bool sheRan = near.CurrentMode == ShipAI.Mode.Retreat || herAway >= ourAway;
+            // Arena: our side is a bot too, and may be the one running
+            var own = OwnAI;
+            if (own != null && own.CurrentMode == ShipAI.Mode.Retreat && near.CurrentMode != ShipAI.Mode.Retreat) sheRan = false;
             escaped = sheRan ? 2 : -2;
             Debug.Log($"[Battle] {(sheRan ? near.name + " escaped" : "player escaped")} — {(far ? $"over {escapeDistance:F0} m for {escapeTime:F0} s" : $"no hits for {quietTime:F0} s at {dist:F0} m")} " +
                       $"(enemy {near.CurrentMode}, opening {herAway:F1} m/s; you {ourAway:F1} m/s)");
@@ -370,10 +403,11 @@ namespace SailingGame.AI
             -1 => "player lost",
             2 => "enemy escaped",
             -2 => "player escaped",
+            3 => "time out",
             _ => "",
         };
 
-        /// <summary>+1 won, -1 lost, +2 enemy escaped, -2 player escaped, 0 still fighting (or target practice).</summary>
+        /// <summary>+1 won, -1 lost, +2 enemy escaped, -2 player escaped, +3 time out (arena), 0 still fighting (or target practice).</summary>
         public int Outcome
         {
             get
@@ -420,7 +454,7 @@ namespace SailingGame.AI
             int outcome = Outcome;
             if (outcome == 0) return;
             bigStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 46, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-            string text = outcome == 1 ? "VICTORY" : outcome == -1 ? "DEFEAT" : outcome == 2 ? "ENEMY ESCAPED" : "YOU ESCAPED";
+            string text = outcome == 1 ? "VICTORY" : outcome == -1 ? "DEFEAT" : outcome == 2 ? "ENEMY ESCAPED" : outcome == 3 ? "TIME OUT" : "YOU ESCAPED";
             var r = new Rect(0f, Screen.height * 0.22f, Screen.width, 60f);
             bigStyle.normal.textColor = new Color(0f, 0f, 0f, 0.6f);
             GUI.Label(new Rect(r.x + 2f, r.y + 2f, r.width, r.height), text, bigStyle);

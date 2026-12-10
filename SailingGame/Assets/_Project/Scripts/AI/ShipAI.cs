@@ -326,6 +326,11 @@ namespace SailingGame.AI
 
         static string Cap1(string x) => string.IsNullOrEmpty(x) ? x : char.ToUpper(x[0]) + x.Substring(1);
 
+        /// <summary>Arena only: the chance that a decision with a pair of moves is made by a coin (0 = never). M20.3.</summary>
+        public static float ProbeChance;
+        /// <summary>A decision was made by the arena's coin: who, and the move taken.</summary>
+        public static event System.Action<ShipAI, string> Probed;
+
         bool Decide(string what, string ua, Why why, float worth, string move = null, string noMove = null,
                     Trick? trick = null, string whyUa = "", bool gate = true, bool show = true, float riskHP = 0f)
         {
@@ -369,7 +374,10 @@ namespace SailingGame.AI
                 }
                 return false;
             }
-            if (gate && net < difficulty.actThreshold)
+            // The arena's probe (MECHANICS.md M20.3): now and then a coin decides instead of him, so that actions he would
+            // all but never take are tried and scored too. Never in a game with a player (ProbeChance is 0 there)
+            bool probe = ProbeChance > 0f && move != null && noMove != null && Random.value < ProbeChance;
+            if (gate && net < difficulty.actThreshold && !probe)
             {
                 if (log && show) Debug.Log($"[AI] {name}: weighs {what} — worth {worth:F2}, sees {seen:F2}{riskEn} → {net:F2}: under his level's {difficulty.actThreshold:F2}, not even considered");
                 return false;
@@ -377,6 +385,12 @@ namespace SailingGame.AI
             float odds = c / Mathf.Max(1f - c, 1e-3f) * Mathf.Exp(decisionSharpness * (net - 0.5f));
             float p = Mathf.Clamp(odds / (1f + odds), 0.05f, 0.95f);
             bool go = Random.value < p;
+            if (probe)
+            {
+                go = Random.value < 0.5f;
+                Probed?.Invoke(this, go ? move : noMove);
+                if (log) Debug.Log($"[AI] {name}: PROBE — {what}: a coin instead of his {p:P0} → {(go ? "YES" : "no")}");
+            }
             if (move != null && noMove != null) BattleRecorder.Move(team, go ? move : noMove);
             if (!show) return go;
             string line = $"{ua}{(whyUa.Length > 0 ? " (" + whyUa + ")" : "")}: схильність {Pct(c)}, вигідність {worth:F2} (бачить {seen:F2}){riskUa} → шанс {Pct(p)} → {(go ? "ТАК" : "ні")}";

@@ -1,0 +1,587 @@
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using SailingGame.Combat;
+using SailingGame.Ship;
+using SailingGame.Wind;
+using UnityEngine;
+
+namespace SailingGame.AI
+{
+    /// <summary>
+    /// The arena (MECHANICS.md M20): the game run with -arena fights battle after battle, bot against bot, with nothing
+    /// drawn and as fast as the processor goes — every battle new random captains (CaptainLibrary.Random), ships, levels,
+    /// weather, map and starting places. Each battle is recorded in full (BattleRecorder, packed) and leaves one line
+    /// of totals in arena_index.jsonl; status.json says how far the run is. Killing the process at any moment loses only
+    /// the battle being fought: the next start with the same folder goes on from the battles already in the index.
+    ///
+    /// Command line:
+    ///   -arena                  on
+    ///   -arenaDir &lt;folder&gt;      the run's folder (default: Logs/arena/default next to the exe)
+    ///   -arenaWorker &lt;n&gt;        this process's number: its files go to &lt;folder&gt;/w&lt;n&gt; (default 0)
+    ///   -arenaBattles &lt;n&gt;       stop when this worker's index holds n battles (default 0 = never)
+    ///   -arenaStep &lt;n&gt;          physics steps a frame (default 1: the bot thinks every 0.02 s, as in a game at 50 fps)
+    ///   -arenaTimeLimit &lt;s&gt;     a battle ends as "time out" after this much game time (default 900)
+    ///   -arenaProbe &lt;0..1&gt;      chance that a bot's decision is made by a coin (default 0.08; M20.3)
+    ///   -arenaLevel &lt;name&gt;      both sides at this level (default: each side its own random level)
+    ///   -arenaMapEvery &lt;n&gt;      a new map every n battles, a new place on it each battle (default 4)
+    ///   -arenaOceanEvery &lt;n&gt;    the waves' heights are worked out every n-th frame (default 5 = every 0.1 s of game time)
+    ///   -arenaView [scale]      drawn on screen at this time scale (default 4), to watch a battle of bots
+    /// A file named "stop" in the run's folder ends every worker at once.
+    /// </summary>
+    public class ArenaRunner : MonoBehaviour
+    {
+        public static bool On { get; private set; }
+
+        static string[] args;
+        static string Arg(string name, string fallback)
+        {
+            int i = System.Array.IndexOf(args, name);
+            return i >= 0 && i + 1 < args.Length && !args[i + 1].StartsWith("-") ? args[i + 1] : fallback;
+        }
+        static float ArgF(string name, float fallback) =>
+            float.TryParse(Arg(name, ""), NumberStyles.Float, CultureInfo.InvariantCulture, out float v) ? v : fallback;
+        static bool Has(string name) => System.Array.IndexOf(args, name) >= 0;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        static void Create()
+        {
+            args = System.Environment.GetCommandLineArgs();
+            On = Has("-arena");
+            if (!On) return;
+            var go = new GameObject("Arena");
+            DontDestroyOnLoad(go);
+            go.AddComponent<ArenaRunner>();
+        }
+
+        // ------------------------------------------------------------------ the run
+
+        string runDir, workerDir, battlesDir, indexPath, statusPath, stopPath;
+        int worker, target, step, mapEvery, oceanEvery;
+        float timeLimit, viewScale;
+        bool view;
+        string fixedLevel;
+
+        UI.ShipSelectWindow window;
+        BattleManager battle;
+        int done, doneAtStart, errors;
+        double gameSeconds, sessionStart, battleRealStart;
+        string state = "starting", lastLine = "";
+        readonly Dictionary<string, int> outcomes = new Dictionary<string, int>();
+        double nextStatus;
+
+        void Start()
+        {
+            worker = (int)ArgF("-arenaWorker", 0f);
+            target = (int)ArgF("-arenaBattles", 0f);
+            step = Mathf.Clamp((int)ArgF("-arenaStep", 1f), 1, 10);
+            mapEvery = Mathf.Max(1, (int)ArgF("-arenaMapEvery", 4f));
+            oceanEvery = Mathf.Clamp((int)ArgF("-arenaOceanEvery", 5f), 1, 25);
+            timeLimit = ArgF("-arenaTimeLimit", 900f);
+            view = Has("-arenaView");
+            viewScale = Mathf.Clamp(ArgF("-arenaView", 4f), 0.25f, 20f);
+            fixedLevel = Arg("-arenaLevel", "");
+            ShipAI.ProbeChance = Mathf.Clamp01(ArgF("-arenaProbe", 0.08f));
+
+            runDir = Path.GetFullPath(Arg("-arenaDir", Path.Combine(Path.GetDirectoryName(Application.dataPath) ?? ".", "Logs", "arena", "default")));
+            workerDir = Path.Combine(runDir, "w" + worker);
+            battlesDir = Path.Combine(workerDir, "battles");
+            indexPath = Path.Combine(workerDir, "arena_index.jsonl");
+            statusPath = Path.Combine(workerDir, "status.json");
+            stopPath = Path.Combine(runDir, "stop");
+            Directory.CreateDirectory(battlesDir);
+            BattleRecorder.ArenaDir = battlesDir;
+
+            Resume();
+            sessionStart = Time.realtimeSinceStartupAsDouble;
+            Random.InitState(unchecked(System.DateTime.Now.Ticks.GetHashCode() * 31 + worker * 7919 + System.Diagnostics.Process.GetCurrentProcess().Id));
+            Application.logMessageReceived += CountErrors;
+            ShipCannons.VolleyFired += OnVolley;
+            ShipDamage.HitDone += OnHit;
+            ShipDamage.MagazineExploded += OnMagazine;
+            ShipCollisions.Collided += OnCollided;
+            ShipCollisions.HitShore += OnShore;
+            ShipCollisions.Shoal += OnShoal;
+            BattleRecorder.MoveScored += OnMove;
+            ManoeuvreWatch.Done += OnManoeuvre;
+            ShipAI.Probed += OnProbed;
+            StartCoroutine(Run());
+        }
+
+        /// <summary>
+        /// Going on after a stop: the battles in the index are done (a last line cut short by a kill is dropped); record
+        /// files of a battle that never reached the index are removed.
+        /// </summary>
+        void Resume()
+        {
+            var ids = new HashSet<string>();
+            if (File.Exists(indexPath))
+            {
+                var good = new List<string>();
+                bool cut = false;
+                foreach (var line in File.ReadAllLines(indexPath, Encoding.UTF8))
+                {
+                    string l = line.Trim();
+                    if (l.Length == 0) continue;
+                    int at = l.IndexOf("\"id\":\"", System.StringComparison.Ordinal);
+                    if (!l.StartsWith("{") || !l.EndsWith("}") || at < 0) { cut = true; continue; }
+                    int end = l.IndexOf('"', at + 6);
+                    ids.Add(l.Substring(at + 6, end - at - 6));
+                    good.Add(l);
+                    string o = Field(l, "outcome");
+                    outcomes[o] = outcomes.TryGetValue(o, out int n) ? n + 1 : 1;
+                }
+                if (cut) File.WriteAllLines(indexPath, good, new UTF8Encoding(false));
+                done = good.Count;
+            }
+            int removed = 0;
+            foreach (var path in Directory.GetFiles(battlesDir, "battle_*"))
+            {
+                string name = Path.GetFileName(path);
+                int dot = name.IndexOf('.');
+                string id = dot > 7 ? name.Substring(7, dot - 7) : "";
+                if (ids.Contains(id)) continue;
+                try { File.Delete(path); removed++; } catch (IOException) { }
+            }
+            doneAtStart = done;
+            Debug.Log($"[Arena] worker {worker}: {done} battles already in {indexPath}" +
+                      (removed > 0 ? $", {removed} files of an unfinished battle removed" : "") + (target > 0 ? $"; target {target}" : ""));
+        }
+
+        static string Field(string json, string key)
+        {
+            int at = json.IndexOf("\"" + key + "\":\"", System.StringComparison.Ordinal);
+            if (at < 0) return "";
+            at += key.Length + 4;
+            int end = json.IndexOf('"', at);
+            return end > at ? json.Substring(at, end - at) : "";
+        }
+
+        void CountErrors(string text, string stack, LogType type)
+        {
+            if (type == LogType.Error || type == LogType.Exception || type == LogType.Assert) errors++;
+        }
+
+        void OnDestroy()
+        {
+            Application.logMessageReceived -= CountErrors;
+            ShipCannons.VolleyFired -= OnVolley;
+            ShipDamage.HitDone -= OnHit;
+            ShipDamage.MagazineExploded -= OnMagazine;
+            ShipCollisions.Collided -= OnCollided;
+            ShipCollisions.HitShore -= OnShore;
+            ShipCollisions.Shoal -= OnShoal;
+            BattleRecorder.MoveScored -= OnMove;
+            ManoeuvreWatch.Done -= OnManoeuvre;
+            ShipAI.Probed -= OnProbed;
+        }
+
+        /// <summary>Keeps the bots' chatter out of Player.log (thousands of battles): it goes straight into the battle's record.</summary>
+        class QuietLog : ILogHandler
+        {
+            readonly ILogHandler inner;
+            public QuietLog(ILogHandler inner) { this.inner = inner; }
+            public void LogException(System.Exception exception, Object context) => inner.LogException(exception, context);
+            public void LogFormat(LogType type, Object context, string format, params object[] a)
+            {
+                if (type != LogType.Log) { inner.LogFormat(type, context, format, a); return; }
+                string text = a == null || a.Length == 0 ? format : format == "{0}" ? a[0]?.ToString() ?? "" : string.Format(format, a);
+                if (text.StartsWith("[Arena]")) inner.LogFormat(type, context, format, a);
+                else BattleRecorder.Instance?.LogLine(text, type);
+            }
+        }
+
+        void GoHeadless()
+        {
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+            Application.runInBackground = true;
+            Time.captureDeltaTime = step * Time.fixedDeltaTime;   // every frame is exactly this much game time, however long it took
+            Time.maximumDeltaTime = Mathf.Max(Time.maximumDeltaTime, step * Time.fixedDeltaTime * 2f);
+            AudioListener.volume = 0f;
+            Application.SetStackTraceLogType(LogType.Log, StackTraceLogType.None);
+            Application.SetStackTraceLogType(LogType.Warning, StackTraceLogType.None);
+            Debug.unityLogger.logHandler = new QuietLog(Debug.unityLogger.logHandler);
+            foreach (var cam in FindObjectsByType<Camera>(FindObjectsInactive.Include, FindObjectsSortMode.None)) cam.enabled = false;
+            // The waves' heights for the hulls: worked out on the graphics card every oceanEvery-th frame (0.1 s of game
+            // time), not every frame — a dozen copies of the game share one card, and it was what held them back
+            SailingGame.Ocean.OceanFFT.SimulateEvery = oceanEvery;
+            int off = QuietVisuals();
+            Debug.Log($"[Arena] headless: cameras, sound and {off} components that only draw are off; {step} physics step(s) a frame, the sea every {oceanEvery} frames");
+        }
+
+        /// <summary>What only draws (and costs the graphics card or the processor): nothing in a battle's outcome reads it.</summary>
+        static readonly HashSet<string> DrawOnly = new HashSet<string>
+        {
+            "ShipWake", "ShipSplashes", "ShipTrail", "ShipPennants", "ShipYardRopes", "OceanSurface", "WindStreaks",
+            "WeatherClouds", "WeatherSky", "SunShafts", "RainEffect", "FogEffect",
+        };
+
+        /// <summary>
+        /// Switches off the windows and the HUD, the camera rig, the sound and the <see cref="DrawOnly"/> components.
+        /// Before every battle: a ship woken for the first time adds some of its own (pennants).
+        /// </summary>
+        int QuietVisuals()
+        {
+            int off = 0;
+            foreach (var b in FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            {
+                if (!b.enabled || b == window) continue;
+                var type = b.GetType();
+                string ns = type.Namespace ?? "";
+                if (!(ns == "SailingGame.UI" || ns == "SailingGame.CameraControl" || ns == "SailingGame.Audio" || DrawOnly.Contains(type.Name))) continue;
+                b.enabled = false;
+                off++;
+            }
+            return off;
+        }
+
+        IEnumerator Run()
+        {
+            double give = Time.realtimeSinceStartupAsDouble + 120.0;
+            while (window == null && Time.realtimeSinceStartupAsDouble < give)
+            {
+                yield return null;
+                window = FindFirstObjectByType<UI.ShipSelectWindow>();
+            }
+            if (window == null || window.battle == null || window.ships.Length == 0)
+            {
+                Debug.LogError("[Arena] no ship choice window with ships in the scene: nothing to fight with");
+                Application.Quit(2);
+                yield break;
+            }
+            yield return null;   // its Start has run
+            battle = window.battle;
+            window.enabled = false;   // closes it: the game is no longer held by it
+            foreach (var e in window.ships) if (e.player != null) e.player.gameObject.SetActive(false);
+            if (view) Time.timeScale = viewScale; else GoHeadless();
+            battle.arena = true;
+            battle.arenaView = view;
+            battle.timeLimit = timeLimit;
+            battle.randomWind = true;
+            var islands = World.IslandMap.Instance;
+            if (islands != null) islands.newMapEachBattle = false;
+
+            int sinceMap = mapEvery;
+            while (target <= 0 || done < target)
+            {
+                if (File.Exists(stopPath)) { state = "stopped"; break; }
+                // ---------------- the map
+                Core.GameTime.Hold(this);
+                state = "map";
+                if (islands != null && ++sinceMap >= mapEvery)
+                {
+                    sinceMap = 0;
+                    islands.EnsureNext();
+                    while (islands.NextMap == null && !islands.NextFailed) yield return null;
+                    islands.UseNext();
+                }
+                if (!view) QuietVisuals();
+                // ---------------- who fights
+                var ships = window.ships;
+                foreach (var e in ships)
+                {
+                    if (e.enemy1 != null) e.enemy1.gameObject.SetActive(false);
+                    if (e.enemy2 != null) e.enemy2.gameObject.SetActive(false);
+                    if (e.ally != null) e.ally.gameObject.SetActive(false);
+                }
+                int ia = Random.Range(0, ships.Length), ib = Random.Range(0, ships.Length);
+                var own = ships[ia].ally;
+                var foe = ships[ib].enemy1;
+                if (own == null || foe == null)
+                {
+                    Debug.LogError($"[Arena] {ships[ia].title} has no ally copy or {ships[ib].title} no enemy copy in the scene");
+                    Application.Quit(2);
+                    yield break;
+                }
+                var hull = own.GetComponent<ShipHull>();
+                own.transform.SetPositionAndRotation(new Vector3(0f, hull != null ? -hull.waterlineY : own.transform.position.y, 0f),
+                                                     Quaternion.Euler(0f, Random.Range(0f, 360f), 0f));
+                battle.player = own.GetComponent<ShipTeam>();
+                battle.enemies = new[] { foe, null };
+                battle.ally = null;
+                battle.ownCaptain = battle.enemyCaptain = null;   // new random captains, both
+                battle.ownDifficulty = Level();
+                battle.enemyDifficulty = Level();
+                battle.battleTime = null; battle.battleState = null; battle.battleClouds = null; battle.battlePrecipitation = null;
+                battle.enemyDistance = Random.Range(300f, 800f);
+                battle.startBearing = Random.Range(-180f, 180f);
+                battle.startTurn = Random.Range(0f, 360f);
+                if (view && window.shipCamera != null) { window.shipCamera.target = own.transform; window.shipCamera.SnapToConfigured(); }
+                Core.GameTime.Release(this);
+
+                // ---------------- the battle
+                state = "battle";
+                battleRealStart = Time.realtimeSinceStartupAsDouble;
+                a = new Side { ai = own, cls = ships[ia].title };
+                b = new Side { ai = foe, cls = ships[ib].title };
+                volleyBy.Clear();
+                battle.Begin(BattleManager.BattleMode.Duel);
+                a.team = own.Team; b.team = foe.Team;
+                Header();
+                while (BattleManager.Loading) yield return null;
+                float began = Time.time;
+                nextSample = 0f;
+                bool aborted = false;
+                while (battle.Outcome == 0)
+                {
+                    yield return null;
+                    Sample();
+                    Status(false);
+                    if (Time.frameCount % 200 == 0 && File.Exists(stopPath)) { state = "stopped"; break; }
+                    if (Time.realtimeSinceStartupAsDouble - battleRealStart > 1800.0) { aborted = true; break; }   // something hung
+                }
+                if (state == "stopped") break;
+                int outcome = battle.Outcome;
+                float dur = Time.time - began;
+                // the balls still in the air land, their results are written
+                float until = Time.time + 8f;
+                while (Time.time < until && !aborted) yield return null;
+                ManoeuvreWatch.CloseAll();
+                WriteIndex(outcome, dur, aborted);
+                gameSeconds += Time.time - began;
+                done++;
+                Status(true);
+            }
+            // the record of a battle cut short is dropped by the next start (Resume); this one's file is closed by OnDisable
+            Status(true);
+            Debug.Log($"[Arena] worker {worker}: {state}, {done} battles in the index ({done - doneAtStart} this run)");
+            Application.Quit(0);
+        }
+
+        AIDifficulty Level()
+        {
+            var levels = battle.difficulties;
+            if (levels == null || levels.Length == 0) return null;
+            if (fixedLevel.Length > 0)
+                foreach (var l in levels) if (l != null && string.Equals(l.name, fixedLevel, System.StringComparison.OrdinalIgnoreCase)) return l;
+            return levels[Random.Range(0, levels.Length)];
+        }
+
+        // ------------------------------------------------------------------ what each side did
+
+        class Side
+        {
+            public ShipAI ai; public ShipTeam team; public string cls;
+            public readonly int[] volleys = new int[3], gunsFired = new int[3], hits = new int[3], crewKilled = new int[3];
+            public readonly float[] hpDealt = new float[3], volleyDist = new float[3];
+            public int gunsKnocked, mastsFelled, rams, rammed, collisions, shoreHits, shoals, probes, firesMax;
+            public int tacks, wears, turns, abouts, sailcuts, letPass;
+            public float collHpLost, collHpDealt, shoreHp, shoalHp, shoalSec, shoalSince = -1f;
+            public float sumSail, sumSpeed, maxSpeed, sumDist, minDist = float.MaxValue, windward, heelMax, bowBuriedMax, waveMin, waveMax, twaStart;
+            public int samples; public bool magazine;
+            public readonly Dictionary<string, float> modes = new Dictionary<string, float>();
+            public readonly Dictionary<string, Vector2> moves = new Dictionary<string, Vector2>();   // move → (times, sum of scores)
+        }
+
+        Side a, b;
+        readonly Dictionary<int, Side> volleyBy = new Dictionary<int, Side>();
+        float nextSample;
+
+        Side Of(ShipTeam t) => t == null ? null : a != null && a.team == t ? a : b != null && b.team == t ? b : null;
+        Side Of(Component c) => c == null ? null : Of(c.GetComponent<ShipTeam>());
+        Side Other(Side s) => s == a ? b : a;
+
+        void OnVolley(ShipCannons cannons, Broadside side, int volley, int guns, AmmoType ammo)
+        {
+            var s = Of(cannons);
+            if (s == null) return;
+            int k = ammo != null ? Mathf.Clamp((int)ammo.kind, 0, 2) : 0;
+            s.volleys[k]++; s.gunsFired[k] += guns;
+            var o = Other(s);
+            if (o != null && o.team != null) s.volleyDist[k] += Vector3.Distance(s.team.transform.position, o.team.transform.position);
+            if (volley != 0) volleyBy[volley] = s;
+        }
+
+        void OnHit(ShipDamage ship, CannonballSystem.ShipHit h, int crew, float hp, int guns, int masts)
+        {
+            if (!volleyBy.TryGetValue(h.volley, out var s) || Of(ship) == s) return;
+            int k = h.ammo != null ? Mathf.Clamp((int)h.ammo.kind, 0, 2) : 0;
+            s.hits[k]++; s.crewKilled[k] += crew; s.hpDealt[k] += hp; s.gunsKnocked += guns; s.mastsFelled += masts;
+        }
+
+        void OnMagazine(ShipDamage ship, Vector3 at) { var s = Of(ship); if (s != null) s.magazine = true; }
+
+        void OnCollided(ShipCollisions.Impact i)
+        {
+            Side s = Of(i.striker), t = Of(i.struck);
+            if (s != null) { s.collisions++; s.collHpLost += i.toStriker.hp; s.collHpDealt += i.toStruck.hp; if (i.kind == ShipCollisions.Kind.Ram) s.rams++; }
+            if (t != null) { t.collisions++; t.collHpLost += i.toStruck.hp; t.collHpDealt += i.toStriker.hp; if (i.kind == ShipCollisions.Kind.Ram) t.rammed++; }
+        }
+
+        void OnShore(ShipCollisions.ShoreImpact i) { var s = Of(i.ship); if (s != null) { s.shoreHits++; s.shoreHp += i.damage.hp; } }
+
+        void OnShoal(ShipCollisions.ShoalEvent e)
+        {
+            var s = Of(e.ship);
+            if (s == null) return;
+            if (e.on) { s.shoals++; s.shoalSince = Time.time; }
+            else if (s.shoalSince >= 0f) { s.shoalHp += e.hp; s.shoalSec += Time.time - s.shoalSince; s.shoalSince = -1f; }   // an "off" left over from the battle before is not ours
+        }
+
+        void OnMove(ShipTeam ship, bool player, string move, float dist, float score, string verdict)
+        {
+            var s = Of(ship);
+            if (s == null) return;
+            s.moves.TryGetValue(move, out var v);
+            s.moves[move] = v + new Vector2(1f, score);
+        }
+
+        void OnManoeuvre(ShipTeam ship, string kind, float deg, float dur)
+        {
+            var s = Of(ship);
+            if (s == null) return;
+            if (kind == "tack") s.tacks++; else if (kind == "wear") s.wears++; else if (kind == "turn") s.turns++; else if (kind == "sailcut") s.sailcuts++;
+            if (Mathf.Abs(deg) >= 150f) s.abouts++;
+        }
+
+        void OnProbed(ShipAI ai, string move) { var s = Of(ai); if (s != null) s.probes++; }
+
+        /// <summary>Once a second of game time: what cannot be counted from events (modes, sail, speed, distance, the sea).</summary>
+        void Sample()
+        {
+            if (Time.time < nextSample || a == null || b == null) return;
+            nextSample = Time.time + 1f;
+            var wind = WindSystem.Instance;
+            foreach (var s in new[] { a, b })
+            {
+                var t = s.team; var o = Other(s).team;
+                if (t == null || !t.isActiveAndEnabled || t.Helm == null) continue;
+                s.samples++;
+                string m = s.ai.CurrentMode.ToString();
+                s.modes[m] = s.modes.TryGetValue(m, out float sec) ? sec + 1f : 1f;
+                s.sumSail += t.Helm.SailSet; s.sumSpeed += t.Helm.Speed; s.maxSpeed = Mathf.Max(s.maxSpeed, t.Helm.Speed);
+                float sign = t.Hull != null ? t.Hull.bowSign : 1f;
+                s.heelMax = Mathf.Max(s.heelMax, Mathf.Abs(Mathf.Asin(Mathf.Clamp((t.transform.right * sign).y, -1f, 1f)) * Mathf.Rad2Deg));
+                var fl = t.GetComponent<ShipBuoyancy>();
+                if (fl != null)
+                {
+                    s.bowBuriedMax = Mathf.Max(s.bowBuriedMax, fl.BowBuried);
+                    s.waveMin = Mathf.Min(s.waveMin, fl.WaveAcceleration); s.waveMax = Mathf.Max(s.waveMax, fl.WaveAcceleration);
+                }
+                var fire = t.GetComponent<ShipFire>();
+                if (fire != null) s.firesMax = Mathf.Max(s.firesMax, fire.Count);
+                if (o != null)
+                {
+                    Vector3 to = o.transform.position - t.transform.position; to.y = 0f;
+                    float d = to.magnitude;
+                    s.sumDist += d; s.minDist = Mathf.Min(s.minDist, d);
+                    if (wind != null && Vector3.Dot(to, wind.DirectionVector) > 0f) s.windward += 1f;   // the wind blows from us to her
+                }
+            }
+        }
+
+        // ------------------------------------------------------------------ the files
+
+        readonly StringBuilder sb = new StringBuilder(4096);
+
+        static string Esc(string v) => (v ?? "").Replace("\\", "/").Replace("\"", "'").Replace('\n', ' ').Replace('\r', ' ');
+        static string F(float v) => float.IsFinite(v) ? v.ToString("0.###", CultureInfo.InvariantCulture) : "null";
+        static string Arr(int[] v) => $"[{v[0]},{v[1]},{v[2]}]";
+        static string Arr(float[] v) => $"[{F(v[0])},{F(v[1])},{F(v[2])}]";
+
+        /// <summary>The battle's first line of the arena's own: who fights whom, from where.</summary>
+        void Header()
+        {
+            var wind = WindSystem.Instance;
+            foreach (var s in new[] { a, b })
+                s.twaStart = wind != null && s.team != null && s.team.Helm != null ? Vector3.SignedAngle(s.team.Helm.Bow, -wind.DirectionVector, Vector3.up) : 0f;
+            BattleRecorder.Instance?.Raw("arena",
+                $"\"n\":{done},\"worker\":{worker},\"probe\":{F(ShipAI.ProbeChance)},\"step\":{step}," +
+                $"\"a\":\"{Esc(a.ai.name)}\",\"aClass\":\"{Esc(a.cls)}\",\"aLevel\":\"{Esc(a.ai.difficulty != null ? a.ai.difficulty.name : "?")}\",\"aTwa\":{F(a.twaStart)}," +
+                $"\"b\":\"{Esc(b.ai.name)}\",\"bClass\":\"{Esc(b.cls)}\",\"bLevel\":\"{Esc(b.ai.difficulty != null ? b.ai.difficulty.name : "?")}\",\"bTwa\":{F(b.twaStart)}," +
+                $"\"startDist\":{F(battle.enemyDistance)},\"startBearing\":{F(battle.startBearing)},\"startTurn\":{F(battle.startTurn)}");
+        }
+
+        void SideJson(string key, Side s, bool won)
+        {
+            var t = s.team; var d = t != null ? t.Damage : null;
+            string end = d == null ? "?" : d.Exploded ? "exploded" : d.Foundering || !t.gameObject.activeInHierarchy ? "sunk"
+                       : t.Struck ? "struck" : d.Unmanned ? "unmanned" : "fighting";
+            if (s.shoalSince >= 0f) { s.shoalSec += Time.time - s.shoalSince; s.shoalSince = -1f; }
+            float n = Mathf.Max(s.samples, 1);
+            sb.Append(",\"").Append(key).Append("\":{");
+            sb.Append($"\"ship\":\"{Esc(s.ai.name)}\",\"class\":\"{Esc(s.cls)}\",\"level\":\"{Esc(s.ai.difficulty != null ? s.ai.difficulty.name : "?")}\"");
+            sb.Append($",\"won\":{(won ? "true" : "false")},\"end\":\"{end}\"");
+            if (s.ai.Captain != null) sb.Append(",\"captain\":").Append(s.ai.Captain.RecordLine());
+            if (d != null)
+                sb.Append($",\"hp\":{F(d.HullHP / Mathf.Max(d.hullHPMax, 1f))},\"crew\":{F(d.Crew / Mathf.Max(d.crewMax, 1f))},\"rig\":{F(d.SailPower)}" +
+                          $",\"flood\":{F(d.Flooding)},\"holes\":{d.UnderwaterHoles},\"mastsDown\":{d.FallenMasts},\"hpMax\":{F(d.hullHPMax)},\"crewMax\":{F(d.crewMax)}");
+            sb.Append($",\"firesMax\":{s.firesMax},\"magazine\":{(s.magazine ? "true" : "false")}");
+            sb.Append($",\"volleys\":{Arr(s.volleys)},\"gunsFired\":{Arr(s.gunsFired)},\"hits\":{Arr(s.hits)},\"crewKilled\":{Arr(s.crewKilled)},\"hpDealt\":{Arr(s.hpDealt)}");
+            sb.Append($",\"volleyDist\":[{F(s.volleyDist[0] / Mathf.Max(s.volleys[0], 1))},{F(s.volleyDist[1] / Mathf.Max(s.volleys[1], 1))},{F(s.volleyDist[2] / Mathf.Max(s.volleys[2], 1))}]");
+            sb.Append($",\"gunsKnocked\":{s.gunsKnocked},\"mastsFelled\":{s.mastsFelled}");
+            sb.Append($",\"rams\":{s.rams},\"rammed\":{s.rammed},\"collisions\":{s.collisions},\"collHpLost\":{F(s.collHpLost)},\"collHpDealt\":{F(s.collHpDealt)}");
+            sb.Append($",\"shoreHits\":{s.shoreHits},\"shoreHp\":{F(s.shoreHp)},\"shoals\":{s.shoals},\"shoalSec\":{F(s.shoalSec)},\"shoalHp\":{F(s.shoalHp)}");
+            sb.Append($",\"tacks\":{s.tacks},\"wears\":{s.wears},\"turns\":{s.turns},\"abouts\":{s.abouts},\"sailcuts\":{s.sailcuts},\"probes\":{s.probes}");
+            sb.Append($",\"avgSail\":{F(s.sumSail / n)},\"avgSpeed\":{F(s.sumSpeed / n)},\"maxSpeed\":{F(s.maxSpeed)},\"avgDist\":{F(s.sumDist / n)}" +
+                      $",\"minDist\":{F(s.minDist == float.MaxValue ? 0f : s.minDist)},\"windward\":{F(s.windward / n)},\"twaStart\":{F(s.twaStart)}");
+            sb.Append($",\"heelMax\":{F(s.heelMax)},\"bowBuriedMax\":{F(s.bowBuriedMax)},\"waveAccelMin\":{F(s.waveMin)},\"waveAccelMax\":{F(s.waveMax)}");
+            sb.Append(",\"modes\":{");
+            bool first = true;
+            foreach (var kv in s.modes) { sb.Append(first ? "" : ",").Append($"\"{kv.Key}\":{F(kv.Value)}"); first = false; }
+            sb.Append("},\"moves\":{");
+            first = true;
+            foreach (var kv in s.moves) { sb.Append(first ? "" : ",").Append($"\"{Esc(kv.Key)}\":[{F(kv.Value.x)},{F(kv.Value.y)}]"); first = false; }
+            sb.Append("}}");
+        }
+
+        /// <summary>The battle's line of totals: appended and flushed at once, so a kill right after loses nothing.</summary>
+        void WriteIndex(int outcome, float dur, bool aborted)
+        {
+            var rec = BattleRecorder.Instance;
+            string id = rec != null ? rec.CurrentId : null;
+            if (string.IsNullOrEmpty(id)) id = $"norecord_{System.DateTime.Now:yyyyMMdd_HHmmss}_{done}";
+            string text = aborted ? "aborted" : outcome switch { 1 => "A won", -1 => "B won", 2 => "B escaped", -2 => "A escaped", 3 => "time out", _ => "?" };
+            string winner = aborted ? "" : outcome == 1 ? "A" : outcome == -1 ? "B" : "";
+            var wind = WindSystem.Instance;
+            var weather = SailingGame.Weather.WeatherSystem.Instance;
+            var isl = World.IslandMap.Instance;
+            sb.Clear();
+            sb.Append($"{{\"id\":\"{id}\",\"n\":{done},\"worker\":{worker},\"v\":{BotKnowledge.MechanicsVersion},\"wall\":\"{System.DateTime.Now:yyyy-MM-ddTHH:mm:ss}\"");
+            sb.Append($",\"realSec\":{F((float)(Time.realtimeSinceStartupAsDouble - battleRealStart))},\"dur\":{F(dur)},\"outcome\":\"{text}\",\"winner\":\"{winner}\"");
+            if (wind != null) sb.Append($",\"wind\":{F(wind.baseSpeed)},\"windFrom\":{F(Mathf.Repeat(wind.baseDirection + 180f, 360f))}");
+            if (weather != null && weather.Selection.state != null)
+                sb.Append($",\"weather\":\"{Esc(weather.Selection.state.name)}\",\"timeOfDay\":\"{Esc(weather.Selection.time != null ? weather.Selection.time.name : "")}\",\"weatherSeed\":{weather.Seed}");
+            if (isl != null && isl.Map != null) sb.Append($",\"mapSeed\":{isl.lastSeed},\"mapTheme\":\"{isl.Map.theme}\"");
+            sb.Append($",\"startDist\":{F(battle.enemyDistance)},\"startBearing\":{F(battle.startBearing)},\"startTurn\":{F(battle.startTurn)},\"probe\":{F(ShipAI.ProbeChance)}");
+            SideJson("a", a, winner == "A");
+            SideJson("b", b, winner == "B");
+            sb.Append('}');
+            lastLine = $"{a.cls} ({a.ai.difficulty?.name}) vs {b.cls} ({b.ai.difficulty?.name}): {text} in {dur:F0} s";
+            outcomes[text] = outcomes.TryGetValue(text, out int c) ? c + 1 : 1;
+            using (var w = new StreamWriter(indexPath, true, new UTF8Encoding(false))) w.WriteLine(sb.ToString());
+        }
+
+        /// <summary>status.json: how far this worker is (rewritten every few seconds and after each battle).</summary>
+        void Status(bool now)
+        {
+            double t = Time.realtimeSinceStartupAsDouble;
+            if (!now && t < nextStatus) return;
+            nextStatus = t + 5.0;
+            double real = t - sessionStart;
+            int here = done - doneAtStart;
+            double perBattle = here > 0 ? real / here : 0.0;
+            var s = new StringBuilder(512);
+            s.Append($"{{\"worker\":{worker},\"state\":\"{state}\",\"done\":{done},\"target\":{target},\"thisRun\":{here},\"errors\":{errors}");
+            s.Append($",\"updated\":\"{System.DateTime.Now:yyyy-MM-ddTHH:mm:ss}\",\"realSec\":{F((float)real)},\"gameSec\":{F((float)gameSeconds)}");
+            s.Append($",\"speed\":{F(real > 1.0 ? (float)(gameSeconds / real) : 0f)},\"secPerBattle\":{F((float)perBattle)}");
+            s.Append($",\"battlesPerHour\":{F(perBattle > 0.0 ? (float)(3600.0 / perBattle) : 0f)}");
+            s.Append($",\"etaSec\":{F(target > 0 && perBattle > 0.0 ? (float)((target - done) * perBattle) : -1f)}");
+            s.Append($",\"last\":\"{Esc(lastLine)}\",\"outcomes\":{{");
+            bool first = true;
+            foreach (var kv in outcomes) { s.Append(first ? "" : ",").Append($"\"{kv.Key}\":{kv.Value}"); first = false; }
+            s.Append("}}");
+            try
+            {
+                string tmp = statusPath + ".tmp";
+                File.WriteAllText(tmp, s.ToString(), new UTF8Encoding(false));
+                if (File.Exists(statusPath)) File.Delete(statusPath);
+                File.Move(tmp, statusPath);
+            }
+            catch (IOException) { }   // someone is reading it: the next one will do
+        }
+    }
+}
