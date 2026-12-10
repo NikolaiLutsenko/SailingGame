@@ -124,7 +124,7 @@ namespace SailingGame.Ship
         /// (MECHANICS.md -> M15.2): deck props and dressing, running rigging, mast caps, crosstrees, hoops, lanterns,
         /// companions. The hull, its details, deck fittings, masts, yards, shrouds and stays keep theirs.
         /// </summary>
-        static readonly string[] NoShadowParts =
+        public static readonly string[] NoShadowParts =
             { "DeckProps", "DeckDressing", "Running", "Cap_", "Crosstrees_", "Hoops_", "TopLantern", "Companions" };
 
         void Awake()
