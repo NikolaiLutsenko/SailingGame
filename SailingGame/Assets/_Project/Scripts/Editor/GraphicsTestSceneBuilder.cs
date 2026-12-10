@@ -914,7 +914,9 @@ namespace SailingGame.EditorTools
             // soft shadows High: Medium (−0.1 ms of GPU) streaked the tree shadows on the slopes (2026-12-10, the user;
             // MECHANICS.md -> M15.2)
             SetInt("m_SoftShadowQuality", 3);
-            SetInt("m_HDRColorBufferPrecision", 1);  // 64-bit
+            SetInt("m_HDRColorBufferPrecision", 1);  // 64-bit (32-bit: −0.1 ms of GPU, but colour banding in an overcast sky; M15.6)
+            // The GPU Resident Drawer stays off (M15.6, measured 2026-12-10: the main thread +0.25 ms, no fewer draws —
+            // the ships' parts are all different meshes and materials)
             SetInt("m_ColorGradingMode", 1);         // HDR
             SetInt("m_ColorGradingLutSize", 64);
             so.ApplyModifiedPropertiesWithoutUndo();

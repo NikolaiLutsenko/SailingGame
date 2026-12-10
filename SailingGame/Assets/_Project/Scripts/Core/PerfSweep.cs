@@ -237,6 +237,10 @@ namespace SailingGame.Core
                 int wasMsaa = urpA.msaaSampleCount;
                 if (wasMsaa > 2)
                     list.Add(new Step { name = "msaa2", off = () => urpA.msaaSampleCount = 2, on = () => urpA.msaaSampleCount = wasMsaa });
+                // the camera's HDR colour buffer the other way: 32 bits (R11G11B10) against 64 (RGBA16F)
+                var wasHdr = urpA.hdrColorBufferPrecision;
+                var otherHdr = wasHdr == HDRColorBufferPrecision._64Bits ? HDRColorBufferPrecision._32Bits : HDRColorBufferPrecision._64Bits;
+                list.Add(new Step { name = otherHdr == HDRColorBufferPrecision._32Bits ? "hdr32" : "hdr64", off = () => urpA.hdrColorBufferPrecision = otherHdr, on = () => urpA.hdrColorBufferPrecision = wasHdr });
             }
 
             // the sun's soft shadows at Medium instead of the pipeline's High (fewer taps in every lit pixel)

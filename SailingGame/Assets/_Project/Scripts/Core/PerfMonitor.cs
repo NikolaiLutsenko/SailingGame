@@ -92,6 +92,7 @@ namespace SailingGame.Core
                 Application.targetFrameRate = -1;
             }
             windowStart = Time.realtimeSinceStartup + warmupSeconds;
+            if (!Application.isEditor) MainThreadBreakdown.Install();
             OpenLog();
             if (!TryGetComponent(out sweep)) sweep = gameObject.AddComponent<PerfSweep>();
         }
@@ -193,6 +194,7 @@ namespace SailingGame.Core
             cpuMain = cpuRender = gpu = 0; timingFrames = 0;
             batchesSum = setPassSum = trisSum = gcSum = mainSum = 0; statFrames = 0;
             foreach (var s in PerfTimer.sections.Values) { s.ticks = 0; s.calls = 0; }
+            MainThreadBreakdown.Reset();
             foreach (var d in stateFrames.Values) d.Clear();
             windowStart = Mathf.Max(windowStart, Time.realtimeSinceStartup);
         }
@@ -245,6 +247,7 @@ namespace SailingGame.Core
                 }
                 sb.Append(" ms/frame");
             }
+            MainThreadBreakdown.Report(sb, n);
             if (PerfTimer.values.Count > 0)
             {
                 sb.Append(" |");

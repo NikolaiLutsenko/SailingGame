@@ -303,6 +303,13 @@ namespace SailingGame.World
                     views.Add(("15_forest_edge_above", floor + Vector3.up * 45f - outward * 70f, floor + outward * 40f));
                 }
             }
+            // -captureHdr 32|64: the camera's HDR colour buffer for an A/B (banding in the sky and the dark water)
+            if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset hdrAsset)
+            {
+                string hdrBits = Arg("-captureHdr", "");
+                if (hdrBits == "32") hdrAsset.hdrColorBufferPrecision = UnityEngine.Rendering.Universal.HDRColorBufferPrecision._32Bits;
+                else if (hdrBits == "64") hdrAsset.hdrColorBufferPrecision = UnityEngine.Rendering.Universal.HDRColorBufferPrecision._64Bits;
+            }
             // -captureSoftShadows Low|Medium|High: the sun's soft-shadow quality for an A/B (PLAN_Perf step 3)
             if (System.Enum.TryParse(Arg("-captureSoftShadows", ""), out UnityEngine.Rendering.Universal.SoftShadowQuality ssq) && sunLight != null)
             {
