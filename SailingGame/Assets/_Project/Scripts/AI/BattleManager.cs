@@ -141,6 +141,7 @@ namespace SailingGame.AI
             escaped = 0;
             farSince = -1f;
             lastHit = Time.time;
+            met = false;
             if (player == null) return;
             // A new battle after the first: the player's ship is repaired (where she is; brought back if she sank)
             var playerDamage = player.GetComponent<ShipDamage>();
@@ -316,10 +317,12 @@ namespace SailingGame.AI
             ShipDamage.HitDone -= OnAnyHit; ShipCollisions.Collided -= OnCollided; ShipCollisions.HitShore -= OnHitShore; ShipCollisions.Shoal -= OnShoal;
             if (Loading) { Loading = false; SailingGame.Core.GameTime.Release(LoadingKey); }
         }
-        void OnCollided(ShipCollisions.Impact i) => lastHit = Time.time;
+        void OnCollided(ShipCollisions.Impact i) { lastHit = Time.time; met = true; }
+        /// <summary>The sides have come to blows or within quietDistance of each other this battle (the arena's escape rule).</summary>
+        bool met;
         void OnHitShore(ShipCollisions.ShoreImpact i) => lastHit = Time.time;
         void OnShoal(ShipCollisions.ShoalEvent e) => lastHit = Time.time;
-        void OnAnyHit(ShipDamage s, CannonballSystem.ShipHit h, int crew, float hp, int guns, int masts) => lastHit = Time.time;
+        void OnAnyHit(ShipDamage s, CannonballSystem.ShipHit h, int crew, float hp, int guns, int masts) { lastHit = Time.time; met = true; }
 
         /// <summary>
         /// A side that keeps away gets away and the battle ends: further than escapeDistance from every ship of the other
@@ -338,6 +341,15 @@ namespace SailingGame.AI
                 if (d < dist) { dist = d; near = e; }
             }
             if (near == null) return;
+            if (dist <= quietDistance) met = true;
+            // Arena (M20.1, 2026-12-10): two bots start 300-800 m apart at any heading; until they have met nobody has
+            // "escaped" — 31 battles of 630 ended at 60 or 120 s without a shot. Unless one of them is running outright
+            if (arena && !met && near.CurrentMode != ShipAI.Mode.Retreat && (OwnAI == null || OwnAI.CurrentMode != ShipAI.Mode.Retreat))
+            {
+                farSince = -1f;
+                lastHit = Time.time;
+                return;
+            }
             if (dist > escapeDistance) { if (farSince < 0f) farSince = Time.time; }
             else farSince = -1f;
             bool far = farSince >= 0f && Time.time - farSince >= escapeTime;

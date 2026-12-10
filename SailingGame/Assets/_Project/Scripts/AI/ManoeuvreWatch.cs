@@ -37,6 +37,8 @@ namespace SailingGame.AI
 
         /// <summary>A manoeuvre was written: ship, kind ("tack", "wear", "turn", "sailcut"), degrees turned (0 for a sail cut), seconds.</summary>
         public static event System.Action<ShipTeam, string, float, float> Done;
+        /// <summary>A sail cut during which the enemy went from abaft the beam to before it (the record's "passed").</summary>
+        public static event System.Action<ShipTeam> LetPass;
 
         struct View { public float dist, bearing, aspect, myMen, myHp, herMen, herHp; public ShipTeam foe; }
 
@@ -236,6 +238,7 @@ namespace SailingGame.AI
             N("began", BattleRecorder.Instance.Elapsed - dur);
             N("speedIn", tr.cutSpeedIn); N("speedMin", tr.cutSpeedMin); N("speedOut", h.Speed); N("closingIn", tr.cutClosing);
             B("passed", wasAbaft && !isAbaft); B("dropped", !wasAbaft && isAbaft);
+            if (wasAbaft && !isAbaft) LetPass?.Invoke(ship);
             S("modeIn", tr.cutMode); S("modeOut", ModeOf(ship));
             Views(ship, tr.cutView, now);
             Write(ship, "sailcut", "sailcut", 0f, dur);

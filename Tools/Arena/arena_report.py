@@ -160,7 +160,7 @@ def analyse(battles, status, cfg):
         for s, o in sides(b):
             for k in range(3):
                 a = am[k]
-                a["volleys"] += s["volleys"][k]; a["guns"] += s["gunsFired"][k]; a["hits"] += s["hits"][k]
+                a["volleys"] += s["volleys"][k]; a["guns"] += s["gunsFired"][k]; a["hits"] += s.get("balls", s["hits"])[k]
                 a["crew"] += s["crewKilled"][k] / max(o.get("crewMax", 1), 1); a["hp"] += s["hpDealt"][k] / max(o.get("hpMax", 1), 1)
                 a["dist"] += s["volleyDist"][k] * s["volleys"][k]
                 if s["volleys"][k] > 0:
@@ -189,7 +189,10 @@ def analyse(battles, status, cfg):
         flag("Стріляв картеччю", lambda s, o, b: s["volleys"][2] > 0),
         flag("Поворот через вітер (≥ 1)", lambda s, o, b: s["tacks"] > 0),
         flag("Розворот на ≥ 150° (≥ 1)", lambda s, o, b: s["abouts"] > 0),
-        flag("Прибирав вітрила маневром (≥ 3 рази)", lambda s, o, b: s["sailcuts"] >= 3),
+        flag("Пропустив ворога вперед, прибравши вітрила (≥ 1 раз)", lambda s, o, b: s.get("letPass", 0) > 0),
+        flag("Поздовжні влучання в корму ворога (≥ 10 ядер)", lambda s, o, b: s.get("rakedStern", 0) >= 10),
+        flag("Поздовжні влучання в ніс ворога (≥ 10 ядер)", lambda s, o, b: s.get("rakedBow", 0) >= 10),
+        flag("Ухилявся (режим Evade > 5 с)", lambda s, o, b: s["modes"].get("Evade", 0) > 5),
         flag("Пожежа на борту", lambda s, o, b: s["firesMax"] > 0),
         flag("Ближній бій (найменша дистанція < 100 м)", lambda s, o, b: 0 < s["minDist"] < 100),
         flag("Тримав дистанцію (середня > 400 м)", lambda s, o, b: s["avgDist"] > 400),
@@ -197,6 +200,26 @@ def analyse(battles, status, cfg):
         flag("Вищий рівень, ніж у ворога", lambda s, o, b: LEVELS.index(s["level"]) > LEVELS.index(o["level"]) if s["level"] in LEVELS and o["level"] in LEVELS else False),
         flag("Більший корабель (корпус міцніший)", lambda s, o, b: s.get("hpMax", 0) > o.get("hpMax", 0)),
     ]
+    # ---- broadsides by the situation they were fired in
+    SIT = [("any", "Ядра: усі залпи"), ("beam", "Ядра: у борт (30…150° від носа цілі)"), ("sternRake", "Ядра: з корми цілі (поздовжній)"),
+           ("bowRake", "Ядра: з носа цілі (поздовжній)"), ("fromRakeMode", "Ядра: стрілець у режимі Rake (став буквою Т)"),
+           ("vsDismasted", "Ядра: ціль уже без щогли"), ("rakeDismasted", "Ядра: поздовжній по цілі без щогли"),
+           ("vsTurning", "Ядра: ціль повертає (> 3°/с) у мить залпу"), ("vsEvading", "Ядра: ціль ухиляється (режим Evade)"),
+           ("grapeAny", "Картеч: усі залпи"), ("grapeHullWhole", "Картеч: корпус цілі ≥ 70%"), ("grapeHullOpen", "Картеч: корпус цілі < 70% (борт уже розбитий)"),
+           ("chainRigWhole", "Книпелі: усі щогли цілі стоять"), ("chainDismasted", "Книпелі: ціль уже без щогли")]
+    R["situations"] = []
+    for key, name in SIT:
+        t = [0.0] * 5
+        hpm = crm = 0.0
+        for b in battles:
+            for s, o in sides(b):
+                v = s.get("sit", {}).get(key)
+                if v:
+                    for i in range(5): t[i] += v[i]
+                    hpm += v[0] * o.get("hpMax", 1); crm += v[0] * o.get("crewMax", 1)
+        if t[0] > 0:
+            R["situations"].append({"key": key, "name": name, "volleys": t[0], "ballsPerGun": t[2] / max(t[1], 1),
+                                    "hullPerVolley": 100 * t[3] / max(hpm, 1), "crewPerVolley": 100 * t[4] / max(crm, 1)})
     R["perBattle"] = {
         "rams": mean(b["a"]["rams"] + b["b"]["rams"] for b in fought),
         "collisions": mean(b["a"]["collisions"] for b in fought),
@@ -395,6 +418,11 @@ th{{color:var(--dim);font-weight:600;font-size:12px}} td:first-child,th:first-ch
         ["Снаряд", "Залпів", "Частка", "Сер. дистанція, м", "Влучань на гармату", "Екіпажу за залп", "Корпусу за залп", "До поразки за залп", "Хто ним стріляв — перемог"],
         [[a["name"], f'{a["volleys"]:.0f}', f'{a["share"]:.1f}%', f'{a["dist"]:.0f}', f'{a["hitsPerGun"]:.2f}', f'{a["crewPerVolley"]:.2f}%', f'{a["hullPerVolley"]:.2f}%',
           f'{a["toDefeat"]:.2f}%', winbar(a["userWin"], int(a["users"]))] for a in R["ammo"]]) + "</div>")
+
+    if R.get("situations"):
+        o.append("<h2>Залп за ситуацією</h2><p class='note'>У якому становищі зроблено залп і що він дав: влучило ядер (картечин) на гармату, частка корпусу й екіпажу цілі за залп.</p><div class='wrap'>" + table(
+            ["Ситуація", "Залпів", "Влучило на гармату", "Корпусу за залп", "Екіпажу за залп"],
+            [[x["name"], f'{x["volleys"]:.0f}', f'{x["ballsPerGun"]:.2f}', f'{x["hullPerVolley"]:.2f}%', f'{x["crewPerVolley"]:.2f}%'] for x in R["situations"]]) + "</div>")
 
     o.append("<h2>Що робив корабель — і як часто такий перемагав</h2><p class='note'>Серед вирішених боїв. «±» — похибка відсотка (95%); різниця менша за неї нічого не означає.</p><div class='wrap'>" + table(
         ["Ознака", "Кораблів з нею", "Перемог з нею", "±", "Перемог без неї", "Різниця"],

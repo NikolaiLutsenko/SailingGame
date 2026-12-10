@@ -123,6 +123,7 @@ namespace SailingGame.AI
             ShipCollisions.Shoal += OnShoal;
             BattleRecorder.MoveScored += OnMove;
             ManoeuvreWatch.Done += OnManoeuvre;
+            ManoeuvreWatch.LetPass += OnLetPass;
             ShipAI.Probed += OnProbed;
             StartCoroutine(Run());
         }
@@ -192,6 +193,7 @@ namespace SailingGame.AI
             ShipCollisions.Shoal -= OnShoal;
             BattleRecorder.MoveScored -= OnMove;
             ManoeuvreWatch.Done -= OnManoeuvre;
+            ManoeuvreWatch.LetPass -= OnLetPass;
             ShipAI.Probed -= OnProbed;
         }
 
@@ -344,7 +346,7 @@ namespace SailingGame.AI
                 battleRealStart = Time.realtimeSinceStartupAsDouble;
                 a = new Side { ai = own, cls = ships[ia].title };
                 b = new Side { ai = foe, cls = ships[ib].title };
-                volleyBy.Clear();
+                volleyBy.Clear(); volleyTags.Clear();
                 battle.Begin(BattleManager.BattleMode.Duel);
                 a.team = own.Team; b.team = foe.Team;
                 Header();
@@ -409,6 +411,10 @@ namespace SailingGame.AI
         {
             public ShipAI ai; public ShipTeam team; public string cls;
             public readonly int[] volleys = new int[3], gunsFired = new int[3], hits = new int[3], crewKilled = new int[3];
+            /// <summary>Balls (pellets of grape) that struck her at least once. hits counts every blow: a ball through a
+            /// sail and then the side, or in at one side and out at the other, is several.</summary>
+            public readonly int[] balls = new int[3];
+            public readonly HashSet<int> ballsSeen = new HashSet<int>();
             public readonly float[] hpDealt = new float[3], volleyDist = new float[3];
             public int gunsKnocked, mastsFelled, rams, rammed, collisions, shoreHits, shoals, probes, firesMax;
             public int tacks, wears, turns, abouts, sailcuts, letPass;
@@ -417,6 +423,10 @@ namespace SailingGame.AI
             public int samples; public bool magazine;
             public readonly Dictionary<string, float> modes = new Dictionary<string, float>();
             public readonly Dictionary<string, Vector2> moves = new Dictionary<string, Vector2>();   // move → (times, sum of scores)
+            /// <summary>Broadsides by the situation they were fired in (M20.5): volleys, guns, balls that struck, hull HP, men.</summary>
+            public readonly Dictionary<string, float[]> sit = new Dictionary<string, float[]>();
+            public int rakedHits, rakedStern, rakedBow;
+            public float[] Sit(string tag) { if (!sit.TryGetValue(tag, out var v)) sit[tag] = v = new float[5]; return v; }
         }
 
         Side a, b;
@@ -436,12 +446,50 @@ namespace SailingGame.AI
             var o = Other(s);
             if (o != null && o.team != null) s.volleyDist[k] += Vector3.Distance(s.team.transform.position, o.team.transform.position);
             if (volley != 0) volleyBy[volley] = s;
+            if (o == null || o.team == null || o.team.Damage == null) return;
+            // The situation of this broadside, for the tables: is a stern rake, a T across a dismasted ship, grape into
+            // an opened hull, a target turning away really worth more or less than a plain broadside?
+            var tags = new List<string>();
+            var od = o.team.Damage;
+            if (k == 0)
+            {
+                tags.Add("any");
+                Vector3 herBow = o.team.Helm != null ? o.team.Helm.Bow : o.team.transform.forward, toUs = s.team.transform.position - o.team.transform.position;
+                herBow.y = 0f; toUs.y = 0f;
+                float aspect = Vector3.Angle(herBow, toUs);
+                bool rake = aspect < 30f || aspect > 150f;
+                tags.Add(aspect < 30f ? "bowRake" : aspect > 150f ? "sternRake" : "beam");
+                if (od.FallenMasts > 0) { tags.Add("vsDismasted"); if (rake) tags.Add("rakeDismasted"); }
+                if (o.team.Body != null && Mathf.Abs(o.team.Body.angularVelocity.y) * Mathf.Rad2Deg > 3f) tags.Add("vsTurning");
+                if (o.ai != null && o.ai.CurrentMode == ShipAI.Mode.Evade) tags.Add("vsEvading");
+                if (s.ai != null && s.ai.CurrentMode == ShipAI.Mode.Rake) tags.Add("fromRakeMode");
+            }
+            else if (k == 2)
+            {
+                tags.Add("grapeAny");
+                tags.Add(od.HullHP < 0.7f * od.hullHPMax ? "grapeHullOpen" : "grapeHullWhole");
+            }
+            else tags.Add(od.FallenMasts > 0 ? "chainDismasted" : "chainRigWhole");
+            foreach (var t in tags) { var v = s.Sit(t); v[0]++; v[1] += guns; }
+            if (volley != 0) volleyTags[volley] = tags;
         }
+
+        readonly Dictionary<int, List<string>> volleyTags = new Dictionary<int, List<string>>();
 
         void OnHit(ShipDamage ship, CannonballSystem.ShipHit h, int crew, float hp, int guns, int masts)
         {
             if (!volleyBy.TryGetValue(h.volley, out var s) || Of(ship) == s) return;
             int k = h.ammo != null ? Mathf.Clamp((int)h.ammo.kind, 0, 2) : 0;
+            bool newBall = h.ball == 0 || s.ballsSeen.Add(h.ball);
+            if (newBall) s.balls[k]++;
+            if (volleyTags.TryGetValue(h.volley, out var tags))
+                foreach (var t in tags) { var v = s.Sit(t); if (newBall) v[2]++; v[3] += hp; v[4] += crew; }
+            var loc = ship.LastHit.loc;
+            if (loc.raked && newBall)
+            {
+                s.rakedHits++;
+                if (loc.section == HitLocation.Section.Stern) s.rakedStern++; else if (loc.section == HitLocation.Section.Bow) s.rakedBow++;
+            }
             s.hits[k]++; s.crewKilled[k] += crew; s.hpDealt[k] += hp; s.gunsKnocked += guns; s.mastsFelled += masts;
         }
 
@@ -471,6 +519,8 @@ namespace SailingGame.AI
             s.moves.TryGetValue(move, out var v);
             s.moves[move] = v + new Vector2(1f, score);
         }
+
+        void OnLetPass(ShipTeam ship) { var s = Of(ship); if (s != null) s.letPass++; }
 
         void OnManoeuvre(ShipTeam ship, string kind, float deg, float dur)
         {
@@ -553,12 +603,20 @@ namespace SailingGame.AI
                 sb.Append($",\"hp\":{F(d.HullHP / Mathf.Max(d.hullHPMax, 1f))},\"crew\":{F(d.Crew / Mathf.Max(d.crewMax, 1f))},\"rig\":{F(d.SailPower)}" +
                           $",\"flood\":{F(d.Flooding)},\"holes\":{d.UnderwaterHoles},\"mastsDown\":{d.FallenMasts},\"hpMax\":{F(d.hullHPMax)},\"crewMax\":{F(d.crewMax)}");
             sb.Append($",\"firesMax\":{s.firesMax},\"magazine\":{(s.magazine ? "true" : "false")}");
-            sb.Append($",\"volleys\":{Arr(s.volleys)},\"gunsFired\":{Arr(s.gunsFired)},\"hits\":{Arr(s.hits)},\"crewKilled\":{Arr(s.crewKilled)},\"hpDealt\":{Arr(s.hpDealt)}");
+            sb.Append($",\"volleys\":{Arr(s.volleys)},\"gunsFired\":{Arr(s.gunsFired)},\"hits\":{Arr(s.hits)},\"balls\":{Arr(s.balls)},\"crewKilled\":{Arr(s.crewKilled)},\"hpDealt\":{Arr(s.hpDealt)}");
             sb.Append($",\"volleyDist\":[{F(s.volleyDist[0] / Mathf.Max(s.volleys[0], 1))},{F(s.volleyDist[1] / Mathf.Max(s.volleys[1], 1))},{F(s.volleyDist[2] / Mathf.Max(s.volleys[2], 1))}]");
             sb.Append($",\"gunsKnocked\":{s.gunsKnocked},\"mastsFelled\":{s.mastsFelled}");
             sb.Append($",\"rams\":{s.rams},\"rammed\":{s.rammed},\"collisions\":{s.collisions},\"collHpLost\":{F(s.collHpLost)},\"collHpDealt\":{F(s.collHpDealt)}");
             sb.Append($",\"shoreHits\":{s.shoreHits},\"shoreHp\":{F(s.shoreHp)},\"shoals\":{s.shoals},\"shoalSec\":{F(s.shoalSec)},\"shoalHp\":{F(s.shoalHp)}");
-            sb.Append($",\"tacks\":{s.tacks},\"wears\":{s.wears},\"turns\":{s.turns},\"abouts\":{s.abouts},\"sailcuts\":{s.sailcuts},\"probes\":{s.probes}");
+            sb.Append($",\"tacks\":{s.tacks},\"wears\":{s.wears},\"turns\":{s.turns},\"abouts\":{s.abouts},\"sailcuts\":{s.sailcuts},\"letPass\":{s.letPass},\"probes\":{s.probes}");
+            sb.Append($",\"rakedHits\":{s.rakedHits},\"rakedStern\":{s.rakedStern},\"rakedBow\":{s.rakedBow},\"sit\":{{");
+            bool firstSit = true;
+            foreach (var kv in s.sit)
+            {
+                sb.Append($"{(firstSit ? "" : ",")}\"{kv.Key}\":[{F(kv.Value[0])},{F(kv.Value[1])},{F(kv.Value[2])},{F(kv.Value[3])},{F(kv.Value[4])}]");
+                firstSit = false;
+            }
+            sb.Append("}");
             sb.Append($",\"avgSail\":{F(s.sumSail / n)},\"avgSpeed\":{F(s.sumSpeed / n)},\"maxSpeed\":{F(s.maxSpeed)},\"avgDist\":{F(s.sumDist / n)}" +
                       $",\"minDist\":{F(s.minDist == float.MaxValue ? 0f : s.minDist)},\"windward\":{F(s.windward / n)},\"twaStart\":{F(s.twaStart)}");
             sb.Append($",\"heelMax\":{F(s.heelMax)},\"bowBuriedMax\":{F(s.bowBuriedMax)},\"waveAccelMin\":{F(s.waveMin)},\"waveAccelMax\":{F(s.waveMax)}");
