@@ -290,7 +290,7 @@ Shader "Hidden/SailingGame/Clouds"
                         // off any cumulonimbus only one can be up there (≥ 1.2 km wide), so the clear air there goes in
                         // steps of ≥ 1 km (2026-12-09: one cumulonimbus anywhere made every ray climb to 10 km in
                         // 40–800 m steps)
-                        lastBig = (h > layerTop && m.w <= 0.0 && m.z <= _CloudLayer.y * 1.01 && an.x <= 0.0) ? max(big, 1000.0) : big;
+                        lastBig = (h > layerTop && m.w <= 0.0 && m.z >= 0.99 && an.x <= 0.0) ? max(big, 1000.0) : big;
                         t += fine > 0 ? small : lastBig;
                         fine = max(fine - 1, 0);
                         continue;

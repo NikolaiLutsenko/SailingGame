@@ -13,8 +13,10 @@
 
 #include "LightningLight.hlsl"
 
-// r: coverage; g: the age (0..1 of its life) of the cloud there; b: how tall the clouds there may grow above the base, m
-// (the layer's thickness, a cumulonimbus's height where one stands); a: the cumulonimbus's share (0 off them)
+// r: coverage; g: the age (0..1 of its life) of the cloud there; b: how tall the clouds there may grow above the base, as
+// the layer's thickness / that height (1; a tenth where a cumulonimbus stands); a: the cumulonimbus's share (0 off them).
+// Not the height itself: between a texel of a small cloud (much coverage, 1 km) and one of a cumulonimbus's thin edge
+// (little coverage, 10 km) the filter made much coverage at 5 km — tall spikes round the big ones (2026-12-10)
 Texture2D<float4> _CloudMap;
 Texture2D<float4> _CloudMapFar;   // the same, coarser, to the far clouds near the horizon
 Texture3D<float> _CloudDetail;    // tiling Worley noise: 0 at the balls' centres, high between them
@@ -53,7 +55,7 @@ float4 _CloudBase;          // x: a big cloud's base sags this far below a small
 float4 CloudMapAt(float2 xz)
 {
     float2 uv = (xz - _CloudMapRect.xy) * _CloudMapRect.z;
-    if (any(uv < 0.0) || any(uv > 1.0)) return 0.0;
+    if (any(uv < 0.0) || any(uv > 1.0)) return float4(0.0, 0.0, 1.0, 0.0);
     return _CloudMap.SampleLevel(cloud_linear_clamp_sampler, uv, 0);
 }
 
@@ -62,7 +64,7 @@ float4 CloudMapAt(float2 xz)
 float4 CloudMapFarAt(float2 xz)
 {
     float2 uv = (xz - _CloudMapFarRect.xy) * _CloudMapFarRect.z;
-    if (any(uv < 0.0) || any(uv > 1.0)) return 0.0;
+    if (any(uv < 0.0) || any(uv > 1.0)) return float4(0.0, 0.0, 1.0, 0.0);
     return _CloudMapFar.SampleLevel(cloud_linear_clamp_sampler, uv, 0);
 }
 
@@ -106,7 +108,7 @@ float CloudBaseVary(float2 xz)   // 0..1, the same tiling noise read flat at a b
 }
 
 // How tall the clouds at a map point may grow above the base, m: the layer's thickness, a cumulonimbus's where one stands
-float CloudHeight(float4 m) { return max(m.z, 10.0); }
+float CloudHeight(float4 m) { return _CloudLayer.y / max(m.z, 1e-3); }
 
 // Density 0..1 from the map alone, with the bases' sag but not their variation (the shadow, far light)
 float CloudShapeK(float4 m, float h, float sharpness)
@@ -123,7 +125,7 @@ float CloudShape(float4 m, float h) { return CloudShapeK(m, h, _CloudLayer.w); }
 // A tall cloud (a cumulonimbus) keeps the 3D levels' push in metres, not in coverage (E2R round 2, 2026-12-09, the user:
 // on a cloud 10 km tall the towers and billows came out as sand, and pushed its surface ~3 km — the march crossed that
 // band in fine steps, +7 ms): their push × the layer's thickness / the cloud's height; 1 on the base clouds
-float CloudTallK(float4 m) { return saturate(_CloudLayer.y / CloudHeight(m)); }
+float CloudTallK(float4 m) { return clamp(m.z, 1e-3, 1.0); }
 
 // The lumps on a tall cloud: one more level, ~1.5 km balls (a 6 km tile), its push growing with the height
 float CloudLumpAmount(float k) { return 0.3 * (1.0 - k); }
