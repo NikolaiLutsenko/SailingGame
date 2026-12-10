@@ -48,6 +48,8 @@ namespace SailingGame.Ocean
         [Min(1f)] public float depth = 500f;
         [Tooltip("Tile size of each cascade, meters (large, medium, small)")]
         public Vector3 lengthScales = new Vector3(500f, 85f, 12f);
+        [Tooltip("Share of the smallest cascade (ripples) in the surface normal; 2026-12-10, the user: too much fine ripple (was 1)")]
+        [Range(0f, 1f)] public float rippleNormal = 0.7f;
         public int seed = 1;
 
         [Header("Foam")]
@@ -87,6 +89,19 @@ namespace SailingGame.Ocean
         static readonly int DisplacementId = Shader.PropertyToID("_OceanDisplacement");
         static readonly int DerivativesId = Shader.PropertyToID("_OceanDerivatives");
         static readonly int LengthScalesId = Shader.PropertyToID("_OceanLengthScales");
+        static readonly int RippleCutId = Shader.PropertyToID("_OceanRippleCut");
+        /// <summary>-oceanRipple &lt;0…1&gt; overrides rippleNormal (A/B captures).</summary>
+        float RippleNormal()
+        {
+            if (rippleArg == null)
+            {
+                var a = System.Environment.GetCommandLineArgs();
+                int i = System.Array.IndexOf(a, "-oceanRipple");
+                rippleArg = i >= 0 && i + 1 < a.Length && float.TryParse(a[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float v) ? Mathf.Clamp01(v) : -1f;
+            }
+            return rippleArg >= 0f ? rippleArg.Value : rippleNormal;
+        }
+        static float? rippleArg;
         static readonly int TimeId = Shader.PropertyToID("_OceanTime");
         static readonly int WindDirId = Shader.PropertyToID("_OceanWindDir");
 
@@ -282,6 +297,7 @@ namespace SailingGame.Ocean
             Shader.SetGlobalTexture(DerivativesId, derivatives);
             Shader.SetGlobalVector(LengthScalesId, new Vector4(lengthScales.x, lengthScales.y, lengthScales.z, 1f));
             Shader.SetGlobalFloat(TimeId, time);
+            Shader.SetGlobalFloat(RippleCutId, 1f - RippleNormal());
             float windRad = windDirection * Mathf.Deg2Rad;
             Shader.SetGlobalVector(WindDirId, new Vector4(Mathf.Sin(windRad), Mathf.Cos(windRad), 0f, 0f));
 

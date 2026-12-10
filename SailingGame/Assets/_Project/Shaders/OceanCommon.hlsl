@@ -5,6 +5,7 @@
 TEXTURE2D_ARRAY(_OceanDisplacement);  SAMPLER(sampler_OceanDisplacement);  // Dx, Dy, Dz, turbulence
 TEXTURE2D_ARRAY(_OceanDerivatives);   SAMPLER(sampler_OceanDerivatives);   // Dyx, Dyz, Dxx, Dzz
 float4 _OceanLengthScales;
+float _OceanRippleCut;       // 2026-12-10: share of the smallest cascade (12 m) taken out of the normal (OceanFFT.rippleNormal)
 float _OceanTime;
 float4 _OceanWindDir;       // xy = direction the waves travel toward (world x, z)
 
@@ -188,7 +189,7 @@ float3 OceanNormal(float2 xz, out float4 turbulence)
     float shoal = OceanIslandWaveScale(OceanIslandSample(xz).x);
     float4 der = (SAMPLE_TEXTURE2D_ARRAY(_OceanDerivatives, sampler_OceanDerivatives, uv0, 0)
                + SAMPLE_TEXTURE2D_ARRAY(_OceanDerivatives, sampler_OceanDerivatives, uv1, 1) * shelter) * shoal
-               + SAMPLE_TEXTURE2D_ARRAY(_OceanDerivatives, sampler_OceanDerivatives, uv2, 2) * rippleShelter * max(shoal, 0.6);
+               + SAMPLE_TEXTURE2D_ARRAY(_OceanDerivatives, sampler_OceanDerivatives, uv2, 2) * (rippleShelter * max(shoal, 0.6) * (1.0 - _OceanRippleCut));
 
     turbulence.x = lerp(1.0, SAMPLE_TEXTURE2D_ARRAY(_OceanDisplacement, sampler_OceanDisplacement, uv0, 0).w, shoal);
     turbulence.y = lerp(1.0, SAMPLE_TEXTURE2D_ARRAY(_OceanDisplacement, sampler_OceanDisplacement, uv1, 1).w, shelter * shoal);
