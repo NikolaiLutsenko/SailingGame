@@ -190,6 +190,51 @@ namespace SailingGame.Core
                 });
             }
 
+            // PLAN_Perf step 5: SSAO (a renderer feature: needs its own depth-normals pass of the whole scene) off, at half
+            // resolution, and MSAA 2× instead of 4× — read through reflection, a diagnostic only
+            if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urpA)
+            {
+                var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+                var dataList = urpA.GetType().GetField("m_RendererDataList", flags)?.GetValue(urpA) as ScriptableRendererData[];
+                ScriptableRendererFeature ssao = null;
+                if (dataList != null)
+                    foreach (var d in dataList)
+                        if (d != null) foreach (var f in d.rendererFeatures) if (f != null && f.GetType().Name.Contains("AmbientOcclusion")) ssao = f;
+                if (ssao != null && ssao.isActive)
+                {
+                    list.Add(new Step { name = "ssao", off = () => ssao.SetActive(false), on = () => ssao.SetActive(true) });
+                    var settings = ssao.GetType().GetField("m_Settings", flags)?.GetValue(ssao);
+                    var down = settings?.GetType().GetField("Downsample", flags);
+                    if (down != null)
+                    {
+                        bool wasDown = (bool)down.GetValue(settings);
+                        list.Add(new Step { name = "ssaoHalf", off = () => down.SetValue(settings, true), on = () => down.SetValue(settings, wasDown) });
+                    }
+                    // normals rebuilt from the depth instead of a depth-normals pass of the whole scene
+                    var src = settings?.GetType().GetField("Source", flags);
+                    if (src != null)
+                    {
+                        object wasSrc = src.GetValue(settings);
+                        object depthOnly = System.Enum.ToObject(src.FieldType, 0);
+                        list.Add(new Step { name = "ssaoFromDepth", off = () => { src.SetValue(settings, depthOnly); ssao.Create(); }, on = () => { src.SetValue(settings, wasSrc); ssao.Create(); } });
+                        var after = settings.GetType().GetField("AfterOpaque", flags);
+                        if (after != null)
+                        {
+                            bool wasAfter = (bool)after.GetValue(settings);
+                            list.Add(new Step
+                            {
+                                name = "ssaoAfterOpaque",
+                                off = () => { src.SetValue(settings, depthOnly); after.SetValue(settings, true); ssao.Create(); },
+                                on = () => { src.SetValue(settings, wasSrc); after.SetValue(settings, wasAfter); ssao.Create(); },
+                            });
+                        }
+                    }
+                }
+                int wasMsaa = urpA.msaaSampleCount;
+                if (wasMsaa > 2)
+                    list.Add(new Step { name = "msaa2", off = () => urpA.msaaSampleCount = 2, on = () => urpA.msaaSampleCount = wasMsaa });
+            }
+
             // the sun's soft shadows at Medium instead of the pipeline's High (fewer taps in every lit pixel)
             var sunData = new List<UniversalAdditionalLightData>();
             foreach (var x in lights)
