@@ -170,6 +170,44 @@ namespace SailingGame.Core
                     on = () => { foreach (var x in lights) x.l.shadows = x.s; },
                 });
 
+            // PLAN_Perf step 3: the sun's shadows in 2 cascades instead of 3 (the near one to 75 m), and at 2048
+            if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp)
+            {
+                int wasCount = urp.shadowCascadeCount;
+                float wasSplit2 = urp.cascade2Split;
+                int wasRes = urp.mainLightShadowmapResolution;
+                list.Add(new Step
+                {
+                    name = "cascades2",
+                    off = () => { urp.shadowCascadeCount = 2; urp.cascade2Split = 0.25f; },
+                    on = () => { urp.shadowCascadeCount = wasCount; urp.cascade2Split = wasSplit2; },
+                });
+                list.Add(new Step
+                {
+                    name = "shadowRes2048",
+                    off = () => urp.mainLightShadowmapResolution = 2048,
+                    on = () => urp.mainLightShadowmapResolution = wasRes,
+                });
+            }
+
+            // the sun's soft shadows at Medium instead of the pipeline's High (fewer taps in every lit pixel)
+            var sunData = new List<UniversalAdditionalLightData>();
+            foreach (var x in lights)
+            {
+                var ad = x.l.GetComponent<UniversalAdditionalLightData>();
+                if (ad != null) sunData.Add(ad);
+            }
+            if (sunData.Count > 0)
+            {
+                var wasQ = new SoftShadowQuality[sunData.Count];
+                list.Add(new Step
+                {
+                    name = "softMedium",
+                    off = () => { for (int i = 0; i < sunData.Count; i++) { wasQ[i] = sunData[i].softShadowQuality; sunData[i].softShadowQuality = SoftShadowQuality.Medium; } },
+                    on = () => { for (int i = 0; i < sunData.Count; i++) sunData[i].softShadowQuality = wasQ[i]; },
+                });
+            }
+
             // Sails: their own renderers (Sail_* under each ShipSails)
             var sails = new List<Renderer>();
             foreach (var s in FindObjectsByType<ShipSails>(FindObjectsSortMode.None))

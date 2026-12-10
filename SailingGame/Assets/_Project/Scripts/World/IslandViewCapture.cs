@@ -238,6 +238,12 @@ namespace SailingGame.World
                 ("8_open_sea_sunward", shore + outward * 1500f + Vector3.up * 25f, SeaAhead(shore + outward * 1500f, sunward)),
                 ("9_open_sea_downsun", shore + outward * 1500f + Vector3.up * 25f, SeaAhead(shore + outward * 1500f, -sunward)),
             };
+            // -captureSoftShadows Low|Medium|High: the sun's soft-shadow quality for an A/B (PLAN_Perf step 3)
+            if (System.Enum.TryParse(Arg("-captureSoftShadows", ""), out UnityEngine.Rendering.Universal.SoftShadowQuality ssq) && sunLight != null)
+            {
+                var ad = sunLight.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalLightData>();
+                if (ad != null) ad.softShadowQuality = ssq;
+            }
             // -captureShip (2026-12-10): the player's ship close up instead of the islands — her shadows on her own decks
             // and hull (shadow LODs, PLAN_Perf step 2), from the sun's side, against it and from above
             var player = FindFirstObjectByType<SailingGame.Ship.PlayerShipInput>();
