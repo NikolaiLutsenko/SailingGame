@@ -106,7 +106,9 @@ Shader "SailingGame/Pennant"
                 albedo = lerp(albedo, lum * half3(1.02, 0.98, 0.9) * 1.1, _Fade * (0.5 + 0.5 * i.uv.x));
 
                 Light light = GetMainLight(TransformWorldToShadowCoord(posWS));
-                half shadow = light.shadowAttenuation * CloudShadow(posWS);
+                half cloudShade = CloudShadow(posWS);
+                light.color *= CloudGapTint(cloudShade);
+                half shadow = light.shadowAttenuation * cloudShade;
                 half3 atten = lerp(_ShadowFloor, 1.0, shadow) * light.distanceAttenuation;
                 float NdotL = dot(N, light.direction);
                 float front = saturate((NdotL + _Wrap) / (1.0 + _Wrap));

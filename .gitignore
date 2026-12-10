@@ -108,3 +108,6 @@ __pycache__/
 !/Tools/MapGenPreview/MapGenPreview.csproj
 /Tools/MapGenPreview/bin/
 /Tools/MapGenPreview/obj/
+
+# Claude: rules of one machine
+CLAUDE.local.md

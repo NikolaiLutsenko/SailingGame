@@ -16,9 +16,6 @@ namespace SailingGame.UI
         /// <summary>Screen angle (clockwise from the top) of a solar hour on the day ring: midnight at the bottom, noon at the top, morning on the left.</summary>
         public static float HourAngle(float hour) => Mathf.Repeat(hour / 24f * 360f + 180f, 360f);
 
-        /// <summary>Solar hour under a screen angle of the day ring.</summary>
-        public static float AngleHour(float angle) => Mathf.Repeat(angle - 180f, 360f) / 360f * 24f;
-
         /// <summary>Unit direction of a screen angle, in GUI coordinates (y down).</summary>
         public static Vector2 Dir(float angle)
         {
@@ -65,47 +62,38 @@ namespace SailingGame.UI
         /// <summary>A soft white disc (tint it with GUI.color).</summary>
         public static Texture2D Disc(int n = 64) => Paint(n, (p, aa) => new Color(1f, 1f, 1f, Band(p.magnitude, -1f, 1f - aa, aa)));
 
-        /// <summary>
-        /// The day ring: night dark blue, twilight glowing around sunrise and sunset, day blue brightest at noon; hour ticks,
-        /// long ones at 0, 6, 12, 18. <paramref name="rise"/> and <paramref name="set"/> are solar hours of the battle's biome.
-        /// </summary>
-        public static Texture2D DayRing(float rise, float set, int n = 256)
+        /// <summary>Coverage of the ring's zone from one screen angle clockwise to another (a thin gap at both ends).</summary>
+        static float ZoneCov(Vector2 p, float aa, float from, float to, float r0, float r1)
         {
-            var night = new Color(0.07f, 0.09f, 0.20f);
-            var glow = new Color(0.93f, 0.52f, 0.30f);
-            var day = new Color(0.36f, 0.62f, 0.86f);
-            var noon = new Color(0.62f, 0.82f, 0.96f);
+            float r = p.magnitude, half = Mathf.Repeat(to - from, 360f) * 0.5f;
+            float off = Mathf.Abs(Mathf.DeltaAngle(from + half, AngleOf(p)));
+            return Band(r, r0, r1, aa) * Mathf.Clamp01(((half - off) * Mathf.Deg2Rad * r - 0.012f) / aa + 0.5f);
+        }
+
+        /// <summary>
+        /// The day ring, as thick as the weather's (2026-12-10): a zone per time of day, zone i from edges[i] clockwise to
+        /// edges[i + 1]; the rest of the circle is night.
+        /// </summary>
+        public static Texture2D DayZones(float[] edges, Color[] colours, int n = 256)
+        {
             var inner = new Color(0.10f, 0.11f, 0.14f, 1f);
+            var night = new Color(0.07f, 0.09f, 0.20f);
             return Paint(n, (p, aa) =>
             {
-                float r = p.magnitude;
-                float hour = AngleHour(AngleOf(p));
-                // light of the hour: -1 deep night … 0 at sunrise / sunset … 1 at noon
-                float light;
-                if (hour >= rise && hour <= set) light = Mathf.Sin(Mathf.PI * (hour - rise) / Mathf.Max(0.1f, set - rise));
-                else
-                {
-                    float fromEdge = hour > set ? Mathf.Min(hour - set, 24f - hour + rise) : Mathf.Min(rise - hour, hour + 24f - set);
-                    light = -Mathf.Clamp01(fromEdge / 2f);
-                }
-                Color c = light < 0f ? Color.Lerp(glow * 0.75f, night, Mathf.SmoothStep(0f, 1f, -light))
-                                     : light < 0.35f ? Color.Lerp(glow, day, light / 0.35f) : Color.Lerp(day, noon, (light - 0.35f) / 0.65f);
-                c.a = 1f;
-                var o = Over(new Color(0, 0, 0, 0), inner, Band(r, -1f, RingIn, aa));
-                o = Over(o, c, Band(r, RingIn, RingOut, aa));
-                // the line between day and night ring and the inner disc
-                o = Over(o, new Color(0f, 0f, 0f, 0.55f), Band(r, RingIn - 0.012f, RingIn + 0.012f, aa));
-                // hour ticks on the outer edge
-                float a = AngleOf(p), per = 360f / 24f;
-                float off = Mathf.Abs(Mathf.Repeat(a + per * 0.5f, per) - per * 0.5f) * Mathf.Deg2Rad * r;   // distance to the nearest tick line
-                int h = Mathf.RoundToInt(AngleHour(a)) % 24;
-                bool major = h % 6 == 0;
-                float len = major ? 0.11f : 0.05f, w = major ? 0.012f : 0.007f;
-                float tick = Mathf.Clamp01((w - off) / aa + 0.5f) * Band(r, RingOut - len, RingOut, aa);
-                o = Over(o, new Color(1f, 1f, 1f, major ? 0.8f : 0.45f), tick);
-                return o;
+                var o = Over(new Color(0, 0, 0, 0), inner, Band(p.magnitude, -1f, WeatherIn - 0.1f, aa));
+                for (int i = 0; i < colours.Length; i++)
+                    o = Over(o, colours[i], ZoneCov(p, aa, edges[i], edges[i + 1], WeatherIn, RingOut));
+                return Over(o, night, ZoneCov(p, aa, edges[colours.Length], edges[0], WeatherIn, RingOut));
             });
         }
+
+        /// <summary>One zone of the day ring in white (tint it).</summary>
+        public static Texture2D ZoneMask(float from, float to, int n = 256) =>
+            Paint(n, (p, aa) => new Color(1f, 1f, 1f, ZoneCov(p, aa, from, to, WeatherIn, RingOut)));
+
+        /// <summary>The chosen mark of a zone: a line just inside the ring, as the weather ring's.</summary>
+        public static Texture2D ZoneLine(float from, float to, float thick, int n = 256) =>
+            Paint(n, (p, aa) => new Color(1f, 1f, 1f, ZoneCov(p, aa, from, to, WeatherIn - 0.01f - thick, WeatherIn - 0.01f)));
 
         /// <summary>
         /// The wind scale: a 270° arc (open at the bottom) cut into <paramref name="colours"/>.Length equal segments, one
@@ -171,6 +159,28 @@ namespace SailingGame.UI
         /// <summary>The weather ring's inner radius (share of the half side): thicker than the day's, the icons sit inside.</summary>
         public const float WeatherIn = 0.56f;
 
+        /// <summary>The clouds' arc, outside the ring over its top half (2026-12-10): its pictures' half side against the
+        /// ring's, and its edges as shares of that half side.</summary>
+        public const float OuterScale = 1.5f, OuterIn = 0.683f, OuterOut = 0.944f;
+
+        /// <summary>The outer arc: its segments' colours, left to right, thin gaps between.</summary>
+        public static Texture2D OuterArc(Color[] colours, int n = 384) => Paint(n, (p, aa) =>
+        {
+            float cov = SegmentCov(p, aa, true, colours.Length, -1, out int i, OuterIn, OuterOut);
+            if (i < 0) return new Color(0f, 0f, 0f, 0f);
+            var c = colours[i];
+            c.a *= cov;
+            return c;
+        });
+
+        /// <summary>One segment of the outer arc in white (tint it).</summary>
+        public static Texture2D OuterMask(int i, int k, int n = 384) =>
+            Paint(n, (p, aa) => new Color(1f, 1f, 1f, SegmentCov(p, aa, true, k, i, out _, OuterIn, OuterOut)));
+
+        /// <summary>The chosen mark of an outer segment: a line just outside its outer edge.</summary>
+        public static Texture2D OuterLine(int i, int k, float thick, int n = 384) =>
+            Paint(n, (p, aa) => new Color(1f, 1f, 1f, SegmentCov(p, aa, true, k, i, out _, OuterOut + 0.01f, OuterOut + 0.01f + thick)));
+
         /// <summary>Coverage of segment <paramref name="only"/> (−1: any) of an arc at p; seg — the segment there.</summary>
         static float SegmentCov(Vector2 p, float aa, bool top, int k, int only, out int seg, float r0 = WeatherIn, float r1 = RingOut)
         {
@@ -189,7 +199,7 @@ namespace SailingGame.UI
         }
 
         /// <summary>
-        /// The weather ring: the clouds' colours on the top arc, the wind's on the bottom (each left to right), thin gaps
+        /// The weather ring: the precipitation's colours on the top arc, the wind's on the bottom (each left to right), thin gaps
         /// between segments; a thin inner arc on the wind's side marks <paramref name="limitFrom"/>…<paramref name="limitTo"/>
         /// (segment units: the random battle's band); the centre a dark disc.
         /// </summary>
@@ -234,6 +244,22 @@ namespace SailingGame.UI
         public static Texture2D CloudGlyph(int n = 64) =>
             Paint(n, (p, aa) => new Color(1f, 1f, 1f, Cov(SdCloud(p, new Vector2(-0.02f, 0.08f), 1.05f), aa)));
 
+        /// <summary>A plain sun (white: tint it) — the day ring's "random time".</summary>
+        public static Texture2D SunGlyph(int n = 64) => Paint(n, (p, aa) =>
+        {
+            float d = SdCircle(p, Vector2.zero, 0.42f);
+            for (int i = 0; i < 8; i++)
+            {
+                var dir = Dir(i * 45f);
+                d = Mathf.Min(d, SdSegment(p, dir * 0.64f, dir * 0.84f, 0.08f));
+            }
+            return new Color(1f, 1f, 1f, Cov(d, aa));
+        });
+
+        /// <summary>A plain drop (white: tint it) — the ring's "random precipitation".</summary>
+        public static Texture2D DropGlyph(int n = 64) =>
+            Paint(n, (p, aa) => new Color(1f, 1f, 1f, Cov(SdDrop(p, Vector2.zero, 1.1f), aa)));
+
         /// <summary>The forecasts' wind: three strokes, two curled at the end (white: tint it) — the ring's "random wind".</summary>
         public static Texture2D WindGlyph(int n = 64) => Paint(n, (p, aa) =>
         {
@@ -277,6 +303,11 @@ namespace SailingGame.UI
             d = Mathf.Min(d, SdSegment(p, c + new Vector2(-0.40f, 0.15f) * s, c + new Vector2(0.48f, 0.15f) * s, 0.18f * s));
             return d;
         }
+
+        /// <summary>A rain drop, its point up, about 1.5 s tall, at c; y down.</summary>
+        static float SdDrop(Vector2 p, Vector2 c, float s) => Mathf.Min(
+            SdCircle(p, c + new Vector2(0f, 0.25f) * s, 0.45f * s),
+            Triangle(p, c + new Vector2(0f, -0.80f) * s, c + new Vector2(0.407f, 0.057f) * s, c + new Vector2(-0.407f, 0.057f) * s));
 
         static readonly Color SunCol = new Color(1f, 0.80f, 0.25f), Cut = new Color(0.10f, 0.11f, 0.14f, 1f);
 
@@ -340,6 +371,105 @@ namespace SailingGame.UI
                     default:
                         o = Cloud(o, p, new Vector2(-0.22f, -0.18f), 0.60f, new Color(0.66f, 0.68f, 0.73f), new Color(0.48f, 0.50f, 0.56f), aa);
                         o = Cloud(o, p, new Vector2(0.12f, 0.20f), 0.78f, new Color(0.86f, 0.88f, 0.92f), new Color(0.62f, 0.65f, 0.71f), aa);
+                        break;
+                }
+                return o;
+            });
+        }
+
+        /// <summary>
+        /// The day ring's icons by how high the sun is (2026-12-10, the user): 0 — half of it over the sea's line;
+        /// 1 — whole, right over the line; 2 — smaller, high over the line; 3 — the noon's big sun, no line. Morning and evening alike. One
+        /// dark line (the light fog's icon has two white ones).
+        /// </summary>
+        public static Texture2D SunIcon(int height, int n = 96)
+        {
+            var sea = new Color(0.06f, 0.09f, 0.15f);
+            var (y, r, line) = height switch
+            {
+                0 => (0.30f, 0.46f, 0.34f),
+                1 => (-0.06f, 0.36f, 0.48f),
+                2 => (-0.38f, 0.27f, 0.80f),
+                _ => (0f, 0.42f, 9f),
+            };
+            return Paint(n, (p, aa) =>
+            {
+                var c = new Vector2(0f, y);
+                float d = SdCircle(p, c, r);
+                for (int i = 0; i < 8; i++)
+                {
+                    var dir = Dir(i * 45f + 22.5f);
+                    d = Mathf.Min(d, SdSegment(p, c + dir * r * 1.4f, c + dir * r * 1.85f, r * 0.13f));
+                }
+                var o = Over(new Color(0, 0, 0, 0), Cut, Cov(d - 0.05f, aa));
+                o = Over(o, SunCol, Cov(d, aa));
+                o.a *= Mathf.Clamp01((line - p.y) / aa + 0.5f);   // nothing of it under the horizon
+                return Over(o, sea, Cov(SdSegment(p, new Vector2(-0.80f, line), new Vector2(0.80f, line), 0.085f), aa));
+            });
+        }
+
+        /// <summary>
+        /// The precipitation's icons, by the enum's order (2026-12-10, the user: as on a forecast): heavy fog — a cloud over
+        /// three lines; light fog — half a sun over two; none — a drop struck out; light rain — a cloud, two drops; heavy
+        /// rain — a dark cloud, four streaks; a thunderstorm — a dark cloud, a bolt and streaks.
+        /// </summary>
+        public static Texture2D PrecipitationIcon(int kind, int n = 96)
+        {
+            var white = new Color(0.97f, 0.97f, 1f);
+            var whiteLow = new Color(0.80f, 0.83f, 0.88f);
+            var dark = new Color(0.62f, 0.64f, 0.72f);
+            var darkLow = new Color(0.26f, 0.27f, 0.34f);
+            var rain = new Color(0.62f, 0.84f, 1f);
+            return Paint(n, (p, aa) =>
+            {
+                var o = new Color(0, 0, 0, 0);
+                void Stroke(float x0, float x1, float y, Color c) =>
+                    o = Over(o, c, Cov(SdSegment(p, new Vector2(x0, y), new Vector2(x1, y), 0.08f), aa));
+                void Streak(float x) =>
+                    o = Over(o, rain, Cov(SdSegment(p, new Vector2(x + 0.09f, 0.36f), new Vector2(x - 0.09f, 0.82f), 0.075f), aa));
+                switch (kind)
+                {
+                    case 0:
+                        o = Cloud(o, p, new Vector2(-0.03f, -0.30f), 0.78f, white, whiteLow, aa);
+                        Stroke(-0.70f, 0.50f, 0.28f, white);
+                        Stroke(-0.50f, 0.72f, 0.55f, white);
+                        Stroke(-0.70f, 0.40f, 0.82f, white);
+                        break;
+                    case 1:
+                        o = Sun(o, p, new Vector2(0f, 0.15f), 0.38f, aa);
+                        o.a *= Mathf.Clamp01((0.15f - p.y) / aa + 0.5f);   // only what is above the fog
+                        Stroke(-0.72f, 0.72f, 0.36f, white);
+                        Stroke(-0.48f, 0.48f, 0.64f, white);
+                        break;
+                    case 2:
+                    {
+                        float d = SdDrop(p, new Vector2(0f, 0.04f), 1f);
+                        o = Over(o, Color.Lerp(white, whiteLow, Mathf.Clamp01((p.y + 0.7f) / 1.4f)), Cov(d, aa));
+                        float s = SdSegment(p, new Vector2(-0.66f, 0.62f), new Vector2(0.66f, -0.62f), 0.075f);
+                        o = Over(o, Cut, Cov(s - 0.09f, aa));
+                        o = Over(o, white, Cov(s, aa));
+                        break;
+                    }
+                    case 3:
+                        o = Cloud(o, p, new Vector2(-0.03f, -0.26f), 0.80f, white, whiteLow, aa);
+                        o = Over(o, rain, Cov(SdDrop(p, new Vector2(-0.28f, 0.56f), 0.38f), aa));
+                        o = Over(o, rain, Cov(SdDrop(p, new Vector2(0.26f, 0.56f), 0.38f), aa));
+                        break;
+                    case 4:
+                        for (int i = 0; i < 4; i++) Streak(-0.50f + i * 0.32f);
+                        o = Cloud(o, p, new Vector2(-0.03f, -0.26f), 0.86f, dark, darkLow, aa);
+                        break;
+                    default:
+                        Streak(-0.50f);
+                        Streak(0.54f);
+                        o = Cloud(o, p, new Vector2(-0.03f, -0.26f), 0.86f, dark, darkLow, aa);
+                        {
+                            float d = Mathf.Min(
+                                Triangle(p, new Vector2(0.14f, -0.12f), new Vector2(-0.24f, 0.42f), new Vector2(0.10f, 0.42f)),
+                                Triangle(p, new Vector2(-0.06f, 0.30f), new Vector2(0.28f, 0.30f), new Vector2(-0.12f, 0.94f)));
+                            o = Over(o, Cut, Cov(d - 0.06f, aa));
+                            o = Over(o, SunCol, Cov(d, aa));
+                        }
                         break;
                 }
                 return o;

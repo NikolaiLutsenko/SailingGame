@@ -152,6 +152,10 @@ namespace SailingGame.Core
                 list.Add(new Step { name = "clouds", off = () => clouds.show = false, on = () => clouds.show = was });
             }
 
+            var rain = RainEffect.Instance;
+            if (rain != null && rain.On)
+                list.Add(new Step { name = "rain", off = () => rain.show = false, on = () => rain.show = true });
+
             var camData = Camera.main != null ? Camera.main.GetUniversalAdditionalCameraData() : null;
             if (camData != null)
             {

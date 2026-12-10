@@ -20,6 +20,8 @@ namespace SailingGame.Ocean
         [Range(1, 128)] public int innerRings = 32;
         [Tooltip("Ocean extends to this distance, meters")]
         [Min(10f)] public float outerRadius = 6000f;
+        [Tooltip("Past the dense mesh a few flat rings carry the sea on to this distance, the horizon, meters")]
+        [Min(10f)] public float horizonRadius = 200000f;
 
         [Header("Follow")]
         [Tooltip("Camera to follow in play mode. Empty = Camera.main")]
@@ -81,6 +83,12 @@ namespace SailingGame.Ocean
                 radius = Mathf.Min(radius * growth, outerRadius);
                 radii.Add(radius);
             }
+            // To the horizon: a handful of rings. Past the far plane the shader pins their depth to it; the rings just
+            // past it keep that depth close to the true one, so far islands are not cut at the waterline
+            float reach = outerRadius;
+            foreach (float scale in new[] { 1.33f, 1.6f, 2f, 2.7f })
+                if (outerRadius * scale < horizonRadius) radii.Add(reach = outerRadius * scale);
+            if (horizonRadius > reach) radii.Add(reach = horizonRadius);
 
             var verts = new List<Vector3>(1 + radii.Count * segments) { Vector3.zero };
             foreach (float r in radii)
@@ -119,7 +127,7 @@ namespace SailingGame.Ocean
             for (int i = 0; i < normals.Length; i++) normals[i] = Vector3.up;
             mesh.normals = normals;
             // Waves displace vertices in the shader: make bounds generous so it is never culled.
-            mesh.bounds = new Bounds(Vector3.zero, new Vector3(outerRadius * 2f, 200f, outerRadius * 2f));
+            mesh.bounds = new Bounds(Vector3.zero, new Vector3(reach * 2f, 200f, reach * 2f));
 
             GetComponent<MeshFilter>().sharedMesh = mesh;
             // Lets the shader pick the displacement mip that the mesh can actually show

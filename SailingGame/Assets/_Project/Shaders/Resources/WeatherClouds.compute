@@ -6,6 +6,8 @@
 #pragma kernel Shadow
 #pragma kernel ClusterGrid
 #pragma kernel Anvils
+#pragma kernel Rain
+#pragma kernel RainView
 
 #include "../CloudsCommon.hlsl"
 
@@ -339,7 +341,70 @@ void ClusterGrid(uint3 id : SV_DispatchThreadID)
     _GridOut[id.xy] = small ? Cluster(c * (size * 0.45), clock * 1.3, cov) : Cluster(c * size, clock, cov);
 }
 
+// ------------------------------------------------------------------ the rain (Weather/RainEffect, M17.9)
+
+RWTexture2D<float4> _RainOut;       // r: weak rain; g: heavy; b: how far down heavy reaches (1 — the sea); a: cloud there
+RWTexture2D<float4> _RainViewOut;   // the overlay's picture of it (F11)
+Texture2D<float4> _RainMap;
+float4 _RainParams;                 // x: the weak rain's noise threshold; y, z: heavy from … to; w: how broken into columns
+
+// Over the near map's square, from the near map just built. No rain without a cloud
+[numthreads(8, 8, 1)]
+void Rain(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= _MapSize)) return;
+    float4 m = _CloudMap.Load(int3(id.xy, 0));
+    float4 o = 0.0;
+    [branch] if (m.x > 0.1 || m.w > 0.02)
+    {
+        float texel = 1.0 / (_CloudMapRect.z * _MapSize);
+        float2 q = _CloudMapRect.xy + (id.xy + 0.5) * texel - _MapDrift.xy;   // in the air, drifting with the clouds
+        float storm = smoothstep(0.02, 0.15, m.w);
+        float cloud = max(smoothstep(0.12, 0.3, m.x), storm);
+        // Weak: a black and white noise over the clouds (the user: on 70% of them); under a cumulonimbus always
+        // (well inside its edge: from the very rim the rain hung out past the drawn cloud — 2026-12-10, the user)
+        float weak = smoothstep(0.2, 0.36, m.x) * smoothstep(_RainParams.x - 0.04, _RainParams.x + 0.04, Fbm(q / 6000.0 + 31.3));
+        // Where in its cumulonimbus, 0 the middle … 1 the edge, from the share the Map kernel left: (1 − r²)^0.7
+        float r = sqrt(saturate(1.0 - pow(saturate(m.w), 1.0 / 0.7)));
+        float core = 1.0 - smoothstep(0.28, 0.66, r);   // the user: a core of 1/5–1/3 of the cloud, none past 2/3
+        weak = max(weak, smoothstep(0.0, 0.3, core));
+        [branch] if (_RainParams.z > 0.0 && m.w > 0.02)
+        {
+            // Heavy: whole in the core, broken into columns 1–3 km wide round it; here stronger, there weaker
+            float columns = Fbm(q / 1800.0 + 57.1);
+            float c = smoothstep(0.0, 0.6, core - (columns - 0.4) * _RainParams.w * (1.2 - core)) * smoothstep(0.0, 0.2, core);
+            float power = saturate((Fbm(q / 9000.0 + 83.7) - 0.3) / 0.25);
+            o.g = c * lerp(_RainParams.y, _RainParams.z, power);
+            o.b = lerp(0.3, 1.0, smoothstep(0.15, 0.7, c));
+            weak = max(weak, smoothstep(0.0, 0.1, c));   // under virga it always rains weakly (the user)
+        }
+        o.r = weak;
+        o.a = cloud;
+    }
+    _RainOut[id.xy] = o;
+}
+
+[numthreads(8, 8, 1)]
+void RainView(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= _MapSize / 2)) return;
+    int3 at = int3(id.xy * 2, 0);
+    float4 r = _RainMap.Load(at);
+    float3 c = lerp(float3(0.03, 0.06, 0.12), float3(0.45, 0.45, 0.45), saturate(_CloudMap.Load(at).x * 2.0));
+    c = lerp(c, float3(0.15, 0.5, 0.9), r.r * 0.75);
+    c = lerp(c, lerp(float3(1.0, 0.8, 0.1), float3(0.9, 0.05, 0.05), r.g), saturate(r.g * 3.0));
+    _RainViewOut[id.xy] = float4(c, 1.0);
+}
+
 // ------------------------------------------------------------------ the shadow on the sea
+
+// The near map, and past its edge the far one
+float4 ShadowCloudsAt(float2 xz)
+{
+    float2 uv = (xz - _CloudMapRect.xy) * _CloudMapRect.z;
+    [branch] if (all(uv >= 0.0) && all(uv <= 1.0)) return CloudMapAt(xz);
+    return CloudMapFarAt(xz);
+}
 
 [numthreads(8, 8, 1)]
 void Shadow(uint3 id : SV_DispatchThreadID)
@@ -353,7 +418,7 @@ void Shadow(uint3 id : SV_DispatchThreadID)
     [unroll] for (int k = 0; k < N; k++)
     {
         float h = _CloudLayer.x + _CloudLayer.y * (k + 0.5) / N;
-        sum += CloudShape(CloudMapAt(g + slope * h), h);
+        sum += CloudShape(ShadowCloudsAt(g + slope * h), h);
     }
     float depth = sum * (_CloudLayer.y / N);
     // ... and a cumulonimbus's part above the layer, in 4 more (the layer's 6 unchanged: its shadow stays as it was)
@@ -364,7 +429,7 @@ void Shadow(uint3 id : SV_DispatchThreadID)
         [unroll] for (int j = 0; j < 4; j++)
         {
             float h = _CloudLayer.x + _CloudLayer.y + over * (j + 0.5) / 4;
-            up += CloudShape(CloudMapAt(g + slope * h), h);
+            up += CloudShape(ShadowCloudsAt(g + slope * h), h);
         }
         depth += up * (over / 4);
     }

@@ -7,7 +7,7 @@ TEXTURE2D_ARRAY(_OceanDerivatives);   SAMPLER(sampler_OceanDerivatives);   // Dy
 float4 _OceanLengthScales;
 float _OceanRippleCut;       // 2026-12-10: share of the smallest cascade (12 m) taken out of the normal (OceanFFT.rippleNormal)
 float _OceanTime;
-float4 _OceanWindDir;       // xy = direction the waves travel toward (world x, z)
+float4 _OceanWindDir;       // xy = direction the waves travel toward (world x, z), z = wind speed, m/s
 
 // Battle map under the sea (set by World/IslandMap.cs, MECHANICS.md M19.5), one texel per map vertex:
 // x = ground height (m, + land, − depth), y = distance to the nearest land (m), z = sea-floor brightness (0…1),
@@ -173,6 +173,18 @@ float3 OceanDisplacedWorldPos(float3 positionOS, out float2 baseXZ, out float he
     float3 d = OceanSampleDisplacement(wp.xz, dist);
     height = d.y;
     return wp + d;
+}
+
+// The sea reaches the horizon, far past the camera's far plane: there its depth is pinned just in front of that plane
+// instead of being clipped away (OceanSurface.horizonRadius). Take the fog from the z before this
+float4 OceanPinToFarPlane(float4 positionCS)
+{
+#if UNITY_REVERSED_Z
+    positionCS.z = max(positionCS.z, 1e-7 * positionCS.w);
+#else
+    positionCS.z = min(positionCS.z, (1.0 - 1e-6) * positionCS.w);
+#endif
+    return positionCS;
 }
 
 // Per-pixel normal from the summed slope derivatives (hardware mips handle filtering)

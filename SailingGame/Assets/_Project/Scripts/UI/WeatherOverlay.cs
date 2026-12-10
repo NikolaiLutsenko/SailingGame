@@ -21,9 +21,9 @@ namespace SailingGame.UI
         public static bool Typing => IsOpen && GUIUtility.keyboardControl != 0;
 
         /// <summary>The window on the screen (GUI coordinates, after the scale).</summary>
-        static Rect window;
+        static Rect window, rainWindow;
 
-        readonly WeatherDials dials = new WeatherDials { timeDice = true };
+        readonly WeatherDials dials = new WeatherDials();
         float height = 700f;   // of the window (unscaled), from the last drawing
 
         // The sun and the clouds re-bake the sky: applied at most every Step s; the battle's record is marked once
@@ -54,7 +54,8 @@ namespace SailingGame.UI
 
         /// <summary>True when the mouse (Input System position: origin at the bottom left) is over the window.</summary>
         public static bool Blocks(Vector2 mouseScreen) =>
-            IsOpen && window.Contains(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y));
+            IsOpen && (window.Contains(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y)) ||
+                       rainWindow.Contains(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y)));
 
         void Update()
         {
@@ -65,6 +66,9 @@ namespace SailingGame.UI
                 IsOpen = !IsOpen;
                 GUIUtility.keyboardControl = 0;
             }
+            var rain = RainEffect.Instance;
+            if (IsOpen && rain != null) rain.PollInfo();
+            if (WeatherClouds.Instance != null) WeatherClouds.Instance.wantRainView = IsOpen && showRainMap;
             if (w == null) return;
             float now = Time.unscaledTime;
             if (now - lastApply >= Step)
@@ -104,8 +108,110 @@ namespace SailingGame.UI
             GUI.DrawTexture(new Rect(0f, 0f, W, height), HudIcons.White);
             GUI.color = Color.white;
             height = Draw(WeatherSystem.Instance, Pad, Pad, W - 2f * Pad) + Pad;
+            if (RainEffect.Instance != null)
+            {
+                // The rain: a panel of its own beside the window
+                float rx = W + 8f;
+                rainWindow = new Rect(x0 + rx * k, y0, RainW * k, rainHeight * k);
+                Fill(new Rect(rx, 0f, RainW, rainHeight), Back);
+                GUI.color = Color.white;
+                rainHeight = DrawRain(RainEffect.Instance, rx + Pad, Pad, RainW - 2f * Pad) + Pad;
+            }
             GUI.matrix = oldMatrix;
             GUI.color = keep;
+        }
+
+        bool showRainMap = true;
+        float rainHeight = 400f;
+        const float RainW = 400f;
+
+        /// <summary>The rain's panel: its mode, knobs, map and what it costs (only a look: the battle's record is not
+        /// marked). MECHANICS.md M17.9.</summary>
+        float DrawRain(RainEffect r, float x, float y, float width)
+        {
+            Label(new Rect(x, y, width, Lh * 1.2f), "RAIN", title, Color.white);
+            y += Lh * 1.4f;
+            bool Button(int i, int n, bool on, string name)
+            {
+                float bw = (width - 4f * (n - 1)) / n;
+                GUI.color = on ? Gold : Color.white;
+                bool hit = GUI.Button(new Rect(x + i * (bw + 4f), y, bw, Lh), name, button);
+                GUI.color = Color.white;
+                return hit;
+            }
+            for (int i = 0; i < 4; i++)
+                if (Button(i, 4, (int)r.mode == i, ((RainMode)i).ToString())) r.mode = (RainMode)i;
+            y += Lh + 4f;
+            if (Button(0, 5, r.weakOn, "Weak")) r.weakOn = !r.weakOn;
+            if (Button(1, 5, r.heavyOn, "Heavy")) r.heavyOn = !r.heavyOn;
+            if (Button(2, 5, r.weakVirgaOn, "W.virga")) r.weakVirgaOn = !r.weakVirgaOn;
+            if (Button(3, 5, r.streaksOn, "Streaks")) r.streaksOn = !r.streaksOn;
+            if (Button(4, 5, r.dropsOn, "Drops")) r.dropsOn = !r.dropsOn;
+            y += Lh + 4f;
+            if (Button(0, 3, r.show, r.show ? "Rain drawn" : "Rain hidden") && !r.Measuring) r.show = !r.show;
+            if (Button(1, 3, showRainMap, "Map")) showRainMap = !showRainMap;
+            if (Button(2, 3, r.Measuring, "Measure cost") && r.mode != RainMode.None) r.MeasureCost();
+            y += Lh + 4f;
+            if (Button(0, 4, r.quarter, "1/4 res")) r.quarter = !r.quarter;
+            if (Button(1, 4, r.skipDry, "Skip dry")) r.skipDry = !r.skipDry;
+            if (Button(2, 4, r.fewSteps, "24 steps")) r.fewSteps = !r.fewSteps;
+            if (Button(3, 4, r.Measuring, "Measure 3") && r.mode != RainMode.None) r.MeasureCheaper();
+            y += Lh + 4f;
+
+            void Line(string s, Color c) { Label(new Rect(x, y, width, Lh), s, text, c); y += Lh; }
+            var clouds = WeatherClouds.Instance;
+            if (r.mode == RainMode.None) Line("No rain", Dim);
+            else if (clouds == null || !clouds.RainReady) Line(r.show ? "No clouds to rain from" : "Hidden", new Color(1f, 0.6f, 0.5f));
+            else if (r.InfoReady)
+            {
+                Line(r.HereKm <= 0f ? "Here: dry" : System.FormattableString.Invariant($"Here: rain, one sees {Mathf.Min(r.HereKm, 100f):F1} km"), Color.white);
+                Line(r.Nearest < 0f ? "Heavy rain: none within 40 km" : System.FormattableString.Invariant(
+                         $"Heavy rain: nearest {r.Nearest:F1} km, {r.NearestBearing:F0}° {SunPosition.Compass(r.NearestBearing)}"), Color.white);
+                Line(System.FormattableString.Invariant($"Rain under {r.CloudsWithRain * 100f:F0}% of the clouds"), Dim);
+                Line(System.FormattableString.Invariant($"Of the sea ±40 km: rain {r.SeaWeak * 100f:F0}%, heavy {r.SeaHeavy * 100f:F1}%"), Dim);
+            }
+            else Line("…", Dim);
+            Line(System.FormattableString.Invariant($"GPU frame {gpuMs:F2} ms"), Dim);
+            foreach (string cost in r.Report) Line(cost, Gold);
+
+            string Km(float v) => v < 2f ? $"{v * 1000f:F0} m" : $"{v:F1} km";
+            Section(x, ref y, width, "SEEN THROUGH IT");
+            Tuned(x, ref y, width, "Weak", ref r.seeWeak, 2f, 100f, Km);
+            Tuned(x, ref y, width, "Medium", ref r.seeMedium, 0.8f, 20f, Km);
+            Tuned(x, ref y, width, "Strong", ref r.seeStrong, 0.4f, 12f, Km);
+            Tuned(x, ref y, width, "Wall", ref r.seeWall, 0.2f, 8f, Km);
+            Section(x, ref y, width, "LOOK");
+            Tuned(x, ref y, width, "Weak share", ref r.weakShare, 0f, 1f, v => $"{v * 100f:F0}% clouds");
+            Tuned(x, ref y, width, "Darkness", ref r.dark, -1f, 1f, v => $"{v * 100f:F0}%");
+            Tuned(x, ref y, width, "Virga", ref r.virga, -1f, 1f, v => $"{v * 100f:F0}%");
+            Tuned(x, ref y, width, "Streaks", ref r.streaks, 0f, 3f, v => $"{v * 100f:F0}%");
+            Tuned(x, ref y, width, "Streak width", ref r.streakWidth, 0.2f, 5f, v => $"×{v:F1}");
+            Tuned(x, ref y, width, "Fall speed", ref r.fallSpeed, 0f, 100f, v => $"{v:F0} m/s");
+            Tuned(x, ref y, width, "Drops", ref r.dropAmount, 0f, 3f, v => $"{v * 100f:F0}%");
+            Tuned(x, ref y, width, "Slant", ref r.slant, 0f, 70f, v => $"{v:F0}°");
+            Tuned(x, ref y, width, "Bend", ref r.bend, 0f, 3f, v => $"{v * 100f:F0}%");
+
+            if (showRainMap && clouds != null && clouds.RainReady && clouds.RainView != null)
+            {
+                y += 4f;
+                float side = Mathf.Min(width, 260f);
+                var box = new Rect(x, y, side, side);
+                GUI.color = Color.white;
+                GUI.DrawTexture(box, clouds.RainView, ScaleMode.StretchToFill, false);
+                // The camera, and where it looks
+                var cam = Camera.main;
+                if (cam != null)
+                {
+                    Vector4 at = clouds.NearRect;
+                    Vector3 p = cam.transform.position, fwd = cam.transform.forward;
+                    var mid = new Vector2(box.x + (p.x - at.x) * at.z * side, box.yMax - (p.z - at.y) * at.z * side);
+                    var dir = new Vector2(fwd.x, -fwd.z).normalized;
+                    for (int i = 0; i < 6; i++) Fill(new Rect(mid.x + dir.x * i * 4f - 1.5f, mid.y + dir.y * i * 4f - 1.5f, 3f, 3f), Color.white);
+                }
+                y += side;
+                Line("±40 km, north up: grey cloud · blue weak · yellow–red heavy", Dim);
+            }
+            return y;
         }
 
         /// <summary>Lays the window out from (x, y); returns the bottom.</summary>
@@ -142,6 +248,7 @@ namespace SailingGame.UI
             // weather again with this seed, the clouds blend over their transition)
             var sel = ws.Selection;
             dials.time = sel.time; dials.state = sel.state; dials.cloudsChoice = sel.cloudiness;
+            dials.FitPrecipitation();   // the weather may have changed outside the dials
             float pw = (width - Pad) * 0.5f;
             var p1 = new Rect(x, y, pw, 300f);
             var p2 = new Rect(x + pw + Pad, y, pw, 300f);
@@ -203,6 +310,8 @@ namespace SailingGame.UI
             lookMoved |= Tuned(x, ref y, width, "Anvils", ref look.anvils, 0f, 3f, v => $"{v:F1} / 80 km");
             lookMoved |= Tuned(x, ref y, width, "Sun kept", ref look.sunKeep, 0f, 1f, v => $"{v * 100f:F0}%");
             if (lookMoved) { pendingLook = look; cloudsPending = true; Edited("clouds"); }
+            var shafts = SunShafts.Instance;   // a look only: the battle's record is not marked
+            if (shafts != null) Tuned(x, ref y, width, "Sun shafts", ref shafts.amount, 0f, 3f, v => $"×{v:F2}");
             var c = WeatherClouds.Instance;
             if (c != null)
             {

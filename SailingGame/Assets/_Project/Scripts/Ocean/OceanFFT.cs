@@ -299,7 +299,7 @@ namespace SailingGame.Ocean
             Shader.SetGlobalFloat(TimeId, time);
             Shader.SetGlobalFloat(RippleCutId, 1f - RippleNormal());
             float windRad = windDirection * Mathf.Deg2Rad;
-            Shader.SetGlobalVector(WindDirId, new Vector4(Mathf.Sin(windRad), Mathf.Cos(windRad), 0f, 0f));
+            Shader.SetGlobalVector(WindDirId, new Vector4(Mathf.Sin(windRad), Mathf.Cos(windRad), windSpeed, 0f));
 
             RequestReadback();
         }
