@@ -3073,7 +3073,7 @@ namespace SailingGame.AI
                 GUI.Label(new Rect(x - 150f, y, 300f, 26f), "STRUCK HER COLOURS", struckStyle);
                 return;
             }
-            if (!showDebug || passive) return;
+            if (!showDebug || passive || (damage != null && !damage.InFocus)) return;
             style ??= new GUIStyle(GUI.skin.label) { fontSize = 13, alignment = TextAnchor.UpperCenter };
             style.normal.textColor = new Color(1f, 1f, 1f, 0.85f);
             string t = target != null ? $" → {target.name} {Flat(target.transform.position - transform.position).magnitude:F0} m" : "";

@@ -1073,6 +1073,18 @@ namespace SailingGame.Ship
             return true;
         }
 
+        /// <summary>Her HUD may show: not an enemy, or the enemy the player has picked (M10.6).</summary>
+        public bool InFocus
+        {
+            get
+            {
+                if (team == null && !TryGetComponent(out team)) return true;
+                if (team.team == ShipTeam.PlayerTeam) return true;
+                if (shipCamera == null && Camera.main != null) Camera.main.TryGetComponent(out shipCamera);
+                return shipCamera != null && shipCamera.PickedEnemy == transform;
+            }
+        }
+
         void OnGUI()
         {
             if (!showStatus || Event.current.type != EventType.Repaint) return;
@@ -1084,6 +1096,7 @@ namespace SailingGame.Ship
             shipCamera ??= cam.GetComponent<SailingGame.CameraControl.ShipCamera>();
             bool own = shipCamera != null && shipCamera.Target == transform;
             if (own && selector == null) selector = GetComponent<TargetSelector>();
+            if (!own && !InFocus) return;
             bool onScreen = ShipBottomOnScreen(cam, out float cx, out float shipBottom);
             bool docked = own && ((selector != null && selector.Current != null) || !onScreen || shipBottom > Screen.height - 40f ||
                                   cx < 0f || cx > Screen.width);
@@ -1192,6 +1205,7 @@ namespace SailingGame.Ship
         string crewText;
         int crewShown = -1;
         SailingGame.CameraControl.ShipCamera shipCamera;
+        ShipTeam team;
         TargetSelector selector;
 
         static void Shadowed(Rect r, string text, GUIStyle s, Color color)
