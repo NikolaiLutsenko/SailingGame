@@ -244,7 +244,11 @@ Shader "SailingGame/Ocean"
                     }
                 }
 
-                Light mainLight = GetMainLight(TransformWorldToShadowCoord(posWS));
+                // M8.5: past the shadows' reach URP answers "lit" only after all the soft shadow's taps: not taken there
+                float4 shadowCoord = TransformWorldToShadowCoord(posWS);
+                Light mainLight = GetMainLight();
+                [branch] if (_OceanNoSkip > 0.5 || !(BEYOND_SHADOW_FAR(shadowCoord)))
+                    mainLight.shadowAttenuation = MainLightRealtimeShadow(shadowCoord);
                 float3 L = mainLight.direction;
                 half cloudShade = CloudShadow(posWS);
                 // The ships' shadows on the sea 20% darker (2026-12-09, the user; the clouds' are darker by their own
@@ -445,35 +449,26 @@ Shader "SailingGame/Ocean"
                 // Only large and medium cascades: foam comes from breaking waves, not from ripples
                 float compression = (1.0 - turb.x) + 0.7 * (1.0 - turb.y);
                 float2 fp = i.baseXZ * _FoamNoiseScale;
-                float n = OceanFoamNoise(fp + _OceanTime * float2(0.03, 0.02));
                 float threshold = lerp(1.0, 0.1, _FoamCoverage);
-                float foam = saturate((compression - threshold) * _FoamScale);
-                foam = saturate(foam * (0.35 + 1.3 * n) - 0.15 * (1.0 - foam));
+                float foamBase = saturate((compression - threshold) * _FoamScale);
                 // Far away the foam texture averages into a white haze: fade it out instead
                 float foamFade = saturate(1.0 - dist / max(_FoamFadeDistance, 1.0));
                 // M19.18: ^3 (was ^2) — the crisp white crest streaks 300–800 m out were the far sea's harshest marks
-                foam *= foamFade * foamFade * foamFade;
+                foamFade *= foamFade * foamFade;
 
                 // Foam at a moving ship (2026-12-10, the user: no constant white line round the hull): the bow wave's broken
                 // crest and a torn strip along the sides, by the ship's speed; none at rest. Every ship
                 float3 hullWave = OceanHullWave(i.baseXZ);
                 float bowFoam = hullWave.y * saturate((800.0 - dist) / 500.0);
                 float sideFoam = OceanHullWave(posWS.xz).z * saturate((300.0 - dist) / 150.0);
-                foam = max(foam, saturate(bowFoam * (0.2 + 1.6 * n) - 0.25) * 0.9);
-                foam = max(foam, saturate(sideFoam * (0.1 + 1.8 * n) - 0.2) * 0.85);
                 // Waves breaking on the sides, at rest too (2026-12-10, the user)
+                float hitFoam = 0.0;
                 [branch] if (dist < 500.0)
-                {
-                    float hitFoam = OceanHullHit(posWS.xz, posWS, i.height) * saturate((500.0 - dist) / 300.0);
-                    foam = max(foam, saturate(hitFoam * (0.4 + 1.8 * n) - 0.12) * 0.95);
-                }
+                    hitFoam = OceanHullHit(posWS.xz, posWS, i.height) * saturate((500.0 - dist) / 300.0);
                 // Foam churned up by the ship's own waves (bow wave, wake)
                 float wakeFoam = OceanWakeSample(i.baseXZ).z;
-                foam = max(foam, saturate(wakeFoam * (0.2 + 1.6 * n) - 0.2) * 0.9);
                 // Foam left along the ship's path: broken up into patches, thinner as it spreads
                 float trailFoam = OceanTrailSample(i.baseXZ).y;
-                float trailNoise = OceanFoamNoise(i.baseXZ * 0.35 + 7.3);
-                foam = max(foam, saturate(trailFoam * (0.3 + 1.6 * trailNoise * n) - 0.12) * 0.85);
                 // Surf: lines of broken water rolling in toward the shore, a steady white band at the waterline;
                 // and foam where waves break over reef crests and banks just under the surface (M19.5)
                 // M19.13 (the user: every coast, a closed lagoon too, ringed by the same thick double band): the surf
@@ -482,15 +477,8 @@ Shader "SailingGame/Ocean"
                 // Foam ring where rocks by the shore cut through the surface: like the surf, by how open the sea is there
                 float contactThickness = max(0.0, sceneEyeFlat - waterEye) * dist / max(waterEye, 1e-3);
                 float contact = saturate(1.0 - contactThickness / max(_ContactFoamWidth, 0.01));
-                contact *= contact * saturate(n * 1.5 + 0.1) * _ContactFoamStrength * step(sceneEyeFlat, 5000.0) * (edgePixel ? 0.0 : 1.0);
-                contact *= exposure * smoothstep(25.0, 5.0, isle.y) * saturate((300.0 - dist) / 150.0);
-                foam = max(foam, contact);
-                float wander = 0.65 + 0.8 * saturate(OceanFoamNoise(i.baseXZ * 0.0067 + 3.1));
-                float surfW = max(_SurfWidth, 0.1) * lerp(0.6, 1.0, exposure) * wander;
-                float shore = saturate(1.0 - isle.y / surfW);
-                float phase = (isle.y + _OceanTime * _SurfSpeed) / max(_SurfSpacing, 0.5) * 6.2831853 + n * 2.5;
-                float surfLine = pow(saturate(sin(phase) * 0.5 + 0.5), 5.0);
-                float surf = shore * (shore * 0.55 + surfLine * 0.9 * lerp(0.4, 1.0, exposure)) * lerp(0.55, 1.0, exposure);
+                float contactGate = _ContactFoamStrength * step(sceneEyeFlat, 5000.0) * (edgePixel ? 0.0 : 1.0)
+                                  * exposure * smoothstep(25.0, 5.0, isle.y) * saturate((300.0 - dist) / 150.0);
                 float shoalFoam = step(0.05, floorDepth) * saturate(1.0 - floorDepth / max(_ShoalFoamDepth, 0.05)) * saturate(0.5 + i.height);
                 // M19.15 (the user's flat sand bank a metre under the sea, milky white with foam all over): waves break
                 // where the floor rises — the edge of a bank or a reef — and on the open side, not over the whole flat
@@ -501,7 +489,35 @@ Shader "SailingGame/Ocean"
                     shoalFoam *= saturate((floorSlope - 0.012) / 0.04) * lerp(0.25, 1.0, exposure);
                 }
                 float shoreFade = saturate(1.0 - dist / max(_FoamFadeDistance * 2.5, 1.0));
-                foam = max(foam, saturate(max(surf, shoalFoam) * (0.3 + 1.4 * n) - 0.1) * _SurfStrength * shoreFade);
+                float surfBase = max(_SurfWidth, 0.1) * lerp(0.6, 1.0, exposure);
+
+                // M8.5: the three foam noises only where some foam can be. Each kind below is exactly 0 without its
+                // source (the widest the surf gets is surfBase × 1.45, the most "wander" can be), so the rest of the sea
+                // — most of it — skips them and gets the same 0
+                float foam = 0.0;
+                [branch] if (_OceanNoSkip > 0.5 || foamBase * foamFade > 0.0 || bowFoam > 0.0 || sideFoam > 0.0 || hitFoam > 0.0
+                             || wakeFoam > 0.0 || trailFoam > 0.0 || contact * contactGate > 0.0
+                             || ((isle.y < surfBase * 1.45 || shoalFoam > 0.0) && shoreFade > 0.0))
+                {
+                    // --- Foam: turbulence (compression that recovers slowly) -> trailing foam streaks
+                    // Only large and medium cascades: foam comes from breaking waves, not from ripples
+                    float n = OceanFoamNoise(fp + _OceanTime * float2(0.03, 0.02));
+                    foam = saturate(foamBase * (0.35 + 1.3 * n) - 0.15 * (1.0 - foamBase)) * foamFade;
+                    foam = max(foam, saturate(bowFoam * (0.2 + 1.6 * n) - 0.25) * 0.9);
+                    foam = max(foam, saturate(sideFoam * (0.1 + 1.8 * n) - 0.2) * 0.85);
+                    foam = max(foam, saturate(hitFoam * (0.4 + 1.8 * n) - 0.12) * 0.95);
+                    foam = max(foam, saturate(wakeFoam * (0.2 + 1.6 * n) - 0.2) * 0.9);
+                    float trailNoise = OceanFoamNoise(i.baseXZ * 0.35 + 7.3);
+                    foam = max(foam, saturate(trailFoam * (0.3 + 1.6 * trailNoise * n) - 0.12) * 0.85);
+                    foam = max(foam, contact * contact * saturate(n * 1.5 + 0.1) * contactGate);
+                    float wander = 0.65 + 0.8 * saturate(OceanFoamNoise(i.baseXZ * 0.0067 + 3.1));
+                    float surfW = surfBase * wander;
+                    float shore = saturate(1.0 - isle.y / surfW);
+                    float phase = (isle.y + _OceanTime * _SurfSpeed) / max(_SurfSpacing, 0.5) * 6.2831853 + n * 2.5;
+                    float surfLine = pow(saturate(sin(phase) * 0.5 + 0.5), 5.0);
+                    float surf = shore * (shore * 0.55 + surfLine * 0.9 * lerp(0.4, 1.0, exposure)) * lerp(0.55, 1.0, exposure);
+                    foam = max(foam, saturate(max(surf, shoalFoam) * (0.3 + 1.4 * n) - 0.1) * _SurfStrength * shoreFade);
+                }
                 half3 foamLit = _FoamColor.rgb * (ambient + lightColor * (NdotL * 0.7 + 0.3) * lerp(0.5, 1.0, shadow));
                 color = lerp(color, foamLit, foam);
                 specular *= 1.0 - foam;

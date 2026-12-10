@@ -321,6 +321,8 @@ namespace SailingGame.Core
             foreach (var o in FindObjectsByType<OceanSurface>(FindObjectsSortMode.None))
                 ocean.AddRange(o.GetComponents<Renderer>()); // its pieces follow its renderer (OceanSurface.SyncPieces)
             AddRenderers(list, "ocean", ocean);
+            // M8.5: off = every pixel of the sea takes the foam noises, the wake's taps and the shadow's taps again
+            list.Add(new Step { name = "oceanSkips", off = () => Shader.SetGlobalFloat("_OceanNoSkip", 1f), on = () => Shader.SetGlobalFloat("_OceanNoSkip", 0f) });
             // The islands in the sea's mirror (Ocean.shader: up to 26 steps of a ray per pixel), PLAN_Perf step 4
             var mirrorMats = new List<Material>();
             foreach (var r in ocean)

@@ -131,13 +131,23 @@ float OceanWakeHeightForMesh(float2 xz, float cell)
     return sum / 6.0;
 }
 
+float _OceanNoSkip;   // M8.5 (PerfSweep "oceanSkips"): 1 = no pixel skips anything, to compare
 float2 OceanWakeSlope(float2 xz)
 {
     if (_ShipWakeParams.w < 0.5) return 0;
     float e = max(_ShipWakeTexel.x, 0.05);
-    float hx = OceanWakeSample(xz + float2(e, 0)).x - OceanWakeSample(xz - float2(e, 0)).x;
-    float hz = OceanWakeSample(xz + float2(0, e)).x - OceanWakeSample(xz - float2(0, e)).x;
-    return float2(hx, hz) / (2.0 * e);
+    // M8.5: off the wake's grid by more than the step all four taps are 0 (each fades to 0 at the grid's edge):
+    // most of the sea does not take them
+    float2 uv = (xz - _ShipWakeParams.xy) * _ShipWakeParams.z;
+    float2 edge = min(uv, 1.0 - uv);
+    float2 slope = 0.0;
+    [branch] if (_OceanNoSkip > 0.5 || min(edge.x, edge.y) > -e * _ShipWakeParams.z)
+    {
+        float hx = OceanWakeSample(xz + float2(e, 0)).x - OceanWakeSample(xz - float2(e, 0)).x;
+        float hz = OceanWakeSample(xz + float2(0, e)).x - OceanWakeSample(xz - float2(0, e)).x;
+        slope = float2(hx, hz) / (2.0 * e);
+    }
+    return slope;
 }
 
 // Hull masks (set by ShipHull.cs): hide the water surface inside every ship (up to OCEAN_MAX_HULLS)

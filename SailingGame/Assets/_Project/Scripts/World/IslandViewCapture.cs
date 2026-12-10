@@ -362,6 +362,19 @@ namespace SailingGame.World
                 tex.Apply();
                 RenderTexture.active = null;
                 File.WriteAllBytes(Path.Combine(dir, name + ".png"), tex.EncodeToPNG());
+                // -captureOceanAB (M8.5): the same frame again with nothing of the sea skipped, as <name>_noskip.png
+                if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureOceanAB") >= 0)
+                {
+                    Shader.SetGlobalFloat("_OceanNoSkip", 1f);
+                    for (int f = 0; f < 3; f++) yield return null;
+                    yield return new WaitForEndOfFrame();
+                    RenderTexture.active = rt;
+                    tex.ReadPixels(new Rect(0, 0, Width, Height), 0, 0);
+                    tex.Apply();
+                    RenderTexture.active = null;
+                    File.WriteAllBytes(Path.Combine(dir, name + "_noskip.png"), tex.EncodeToPNG());
+                    Shader.SetGlobalFloat("_OceanNoSkip", 0f);
+                }
                 // -captureSeabedAB (M19.26): the same frame again with the whole sea floor drawn, as <name>_nocut.png —
                 // the two must not differ (the game stands still; only the clouds' own noise does)
                 Vector4 seabedCut = Shader.GetGlobalVector("_SeabedCut");
