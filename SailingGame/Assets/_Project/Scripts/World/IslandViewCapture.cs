@@ -62,6 +62,7 @@ namespace SailingGame.World
                 foreach (var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
                     if (r.sharedMaterial != null && r.sharedMaterial.shader != null && r.sharedMaterial.shader.name.Contains("Ocean"))
                         r.enabled = false;
+            IslandMap.PushSeabedCut();   // M19.26: no sea, so the floor is drawn whole
             // -captureSeed <n>: the same map every run, to compare before and after a change
             if (int.TryParse(Arg("-captureSeed", ""), out int mapSeed))
             {
@@ -354,6 +355,21 @@ namespace SailingGame.World
                 tex.Apply();
                 RenderTexture.active = null;
                 File.WriteAllBytes(Path.Combine(dir, name + ".png"), tex.EncodeToPNG());
+                // -captureSeabedAB (M19.26): the same frame again with the whole sea floor drawn, as <name>_nocut.png —
+                // the two must not differ (the game stands still; only the clouds' own noise does)
+                Vector4 seabedCut = Shader.GetGlobalVector("_SeabedCut");
+                if (seabedCut.x > 0f && System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureSeabedAB") >= 0)
+                {
+                    Shader.SetGlobalVector("_SeabedCut", new Vector4(seabedCut.x, seabedCut.y, 0f, 0f));
+                    for (int f = 0; f < 3; f++) yield return null;
+                    yield return new WaitForEndOfFrame();
+                    RenderTexture.active = rt;
+                    tex.ReadPixels(new Rect(0, 0, Width, Height), 0, 0);
+                    tex.Apply();
+                    RenderTexture.active = null;
+                    File.WriteAllBytes(Path.Combine(dir, name + "_nocut.png"), tex.EncodeToPNG());
+                    Shader.SetGlobalVector("_SeabedCut", seabedCut);
+                }
                 Destroy(tex);
                 n++;
             }

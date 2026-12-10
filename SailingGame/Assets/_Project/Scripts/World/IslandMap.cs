@@ -1590,7 +1590,40 @@ namespace SailingGame.World
                 Shader.SetGlobalVector(WaterParamsId, new Vector4(Offset.x + Map.origin, Offset.z + Map.origin, (waterRes - 1) / Map.size, waterRes));
             }
             Shader.SetGlobalVector(WaterParams2Id, new Vector4(on ? 1f : 0f, Mathf.Max(waveCalmDepth, 0.01f), waveScaleAtShore, Mathf.Max(waveZeroDepth, 0.01f)));
+            PushSeabedCut();
         }
+
+        /// <summary>Share of the sea floor's light under which it counts as hidden by the water (M19.26).</summary>
+        public const float SeabedHiddenShare = 0.002f;
+
+        /// <summary>
+        /// M19.26 (2026-12-10, PLAN_Perf): the terrain does not draw the sea floor the sea hides (IslandTerrain.shader,
+        /// SeabedHidden). The length of water that hides it comes from the sea's own material: Ocean.shader fades what is
+        /// under it by exp(−path × absorption × 3 / clarity), the clearest channel decides. Off without a sea to hide it
+        /// (-captureNoSea), with -noSeabedCut (an A/B), and when the sea's material is not ours.
+        /// </summary>
+        public static void PushSeabedCut()
+        {
+            float path = 0f, seaY = 0f;
+            var args = System.Environment.GetCommandLineArgs();
+            var sea = FindFirstObjectByType<OceanSurface>();
+            var seaR = sea != null ? sea.GetComponent<Renderer>() : null;
+            var m = seaR != null ? seaR.sharedMaterial : null;
+            if (m != null && seaR.enabled && m.HasProperty("_Absorption") && m.HasProperty("_Clarity")
+                && System.Array.IndexOf(args, "-noSeabedCut") < 0 && System.Array.IndexOf(args, "-captureNoSea") < 0)
+            {
+                Color a = m.GetColor("_Absorption");
+                float perM = Mathf.Min(a.r, Mathf.Min(a.g, a.b)) * 3f / Mathf.Max(m.GetFloat("_Clarity"), 0.01f);
+                if (perM > 1e-4f) path = Mathf.Log(1f / SeabedHiddenShare) / perM;
+                seaY = sea.transform.position.y;
+            }
+            // z = 1: the terrain leaves the hidden floor out (PerfSweep and -captureSeabedAB switch only this off: the
+            // picture must stay the same; the sea's own fade, x, stays)
+            Shader.SetGlobalVector("_SeabedCut", new Vector4(path, seaY, path > 0f ? 1f : 0f, 0f));
+            if (path != lastSeabedCut) Debug.Log($"[Map] sea floor hidden by the sea is not drawn past {path:F0} m of water along the view (0 = off)");
+            lastSeabedCut = path;
+        }
+        static float lastSeabedCut = -1f;
 
         void DestroyTerrain()
         {
@@ -1608,6 +1641,7 @@ namespace SailingGame.World
             terrain = null; data = null; waterTex = null; hudMinimapTex = null;
             Map = null;
             Shader.SetGlobalVector(WaterParams2Id, Vector4.zero);
+            Shader.SetGlobalVector("_SeabedCut", Vector4.zero);
         }
 
         bool UsableAssets()

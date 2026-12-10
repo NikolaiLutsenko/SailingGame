@@ -82,6 +82,12 @@ Shader "SailingGame/IslandTerrain"
             UNITY_VERTEX_INPUT_INSTANCE_ID
         };
 
+        // M19.26 (2026-12-10, PLAN_Perf): the sea floor the sea hides is not drawn. Global, from IslandMap.PushSeabedCut:
+        // x = the length of water along the view (m) through which nothing of the floor shows (0 = off; the sea fades
+        // the floor out to nothing by there, Ocean.shader), y = sea level, z = 1: the terrain leaves the hidden floor out
+        float4 _SeabedCut;
+        static float3 gGrid;   // this vertex in the heightmap (x, y) and its patch's step (z), from TerrainVertex
+
         float3 LandNormalAt(float2 xzOS)
         {
             half2 nb = SAMPLE_TEXTURE2D_LOD(_LandNrm, sampler_LandNrm, xzOS * _ControlUV.xy, 0).rg * 2.0h - 1.0h;
@@ -94,11 +100,46 @@ Shader "SailingGame/IslandTerrain"
         #ifdef UNITY_INSTANCING_ENABLED
             float4 inst = UNITY_ACCESS_INSTANCED_PROP(Terrain, _TerrainPatchInstanceData);
             float2 sc = (v.positionOS.xy + inst.xy) * inst.z;
+            gGrid = float3(sc, inst.z);
             float h = UnpackHeightmap(_TerrainHeightmapTexture.Load(int3(sc, 0)));
             v.positionOS = float4(sc.x * _TerrainHeightmapScale.x, h * _TerrainHeightmapScale.y, sc.y * _TerrainHeightmapScale.z, 1.0);
         #endif
             if (_LandNrmOn > 0.5) v.normalOS = LandNormalAt(v.positionOS.xz);
         }
+
+        // M19.26: true where the sea hides this vertex of its floor and every vertex around it. The sea (Ocean.shader)
+        // fades what is under it by exp(-path * absorption), path >= depth / max(view.y, 0.25): past _SeabedCut.x m of
+        // water under 0.2 % of the floor is left. The camera's pass then throws the vertex away (a NaN position drops
+        // every triangle that holds it), and the sea reads "nothing under me" there — opaque water, as it was.
+        // The depth is the SHALLOWEST of the vertex and its neighbours one and two steps of its patch away, so a
+        // triangle goes only when all of it is hidden: no holes in a slope that runs from the shallows into the deep.
+        // 15 % on top for the view's slope changing across a triangle. Instanced terrain only (the heightmap texture).
+        bool SeabedHidden(float3 positionOS)
+        {
+            bool hidden = false;
+        #ifdef UNITY_INSTANCING_ENABLED
+            [branch] if (_SeabedCut.x > 0.0 && _SeabedCut.z > 0.5)
+            {
+                int2 c = int2(gGrid.xy);
+                int st = max(1, (int)gGrid.z);
+                int2 last = int2(round(1.0 / _TerrainHeightmapRecipSize.xy)) - 1;
+                float h = UnpackHeightmap(_TerrainHeightmapTexture.Load(int3(c, 0)));
+                [unroll] for (int r = 1; r <= 2; r++)
+                    [unroll] for (int k = 0; k < 8; k++)
+                    {
+                        int2 o = int2(k == 0 || k == 3 || k == 5 ? -1 : (k == 1 || k == 6 ? 0 : 1), k < 3 ? -1 : (k < 5 ? 0 : 1));
+                        h = max(h, UnpackHeightmap(_TerrainHeightmapTexture.Load(int3(clamp(c + o * (st * r), int2(0, 0), last), 0))));
+                    }
+                float3 pWS = TransformObjectToWorld(float3(positionOS.x, h * _TerrainHeightmapScale.y, positionOS.z));
+                float3 toCam = _WorldSpaceCameraPos - pWS;
+                float depth = _SeabedCut.y - pWS.y;
+                float up = toCam.y / max(length(toCam), 1e-3);
+                hidden = _WorldSpaceCameraPos.y > _SeabedCut.y && depth / max(up, 0.25) > _SeabedCut.x * 1.15;
+            }
+        #endif
+            return hidden;
+        }
+        #define SEABED_NAN asfloat(0x7FC00000u)
         ENDHLSL
 
         Pass
@@ -158,6 +199,7 @@ Shader "SailingGame/IslandTerrain"
                 o.positionOS = v.positionOS.xyz;
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
                 o.fogFactor = ComputeFogFactor(pos.positionCS.z);
+                if (SeabedHidden(v.positionOS.xyz)) o.positionCS = SEABED_NAN;
                 return o;
             }
 
@@ -677,7 +719,12 @@ Shader "SailingGame/IslandTerrain"
             #pragma instancing_options assumeuniformscaling nomatrices nolightprobe nolightmap
             #pragma fragment fragDepth
 
-            float4 vertDepth(TerrainAttr v) : SV_POSITION { TerrainVertex(v); return TransformObjectToHClip(v.positionOS.xyz); }
+            float4 vertDepth(TerrainAttr v) : SV_POSITION
+            {
+                TerrainVertex(v);
+                if (SeabedHidden(v.positionOS.xyz)) return SEABED_NAN;
+                return TransformObjectToHClip(v.positionOS.xyz);
+            }
             half fragDepth(float4 positionCS : SV_POSITION) : SV_Target { return positionCS.z; }
             ENDHLSL
         }
@@ -708,6 +755,7 @@ Shader "SailingGame/IslandTerrain"
                 TerrainVertex(v);
                 o.positionCS = TransformObjectToHClip(v.positionOS.xyz);
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
+                if (SeabedHidden(v.positionOS.xyz)) o.positionCS = SEABED_NAN;
                 return o;
             }
 

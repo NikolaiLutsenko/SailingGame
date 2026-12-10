@@ -100,6 +100,9 @@ Shader "SailingGame/Ocean"
             half4 _LandReflectColor;
             float _MirrorSteps;
         CBUFFER_END
+        // M19.26 (global, IslandMap.PushSeabedCut): x = the length of water (m) past which nothing of the sea floor
+        // shows (0 = as before); the terrain does not draw the floor a little past it
+        float4 _SeabedCut;
         ENDHLSL
 
         Pass
@@ -420,6 +423,9 @@ Shader "SailingGame/Ocean"
                 // The sea out to the horizon lies at the far plane, like the sky behind it: never see-through there
                 if (dist > 5000.0 || edgePixel) thickness = 1000.0;
                 float3 transmittance = exp(-thickness * _Absorption.rgb * (3.0 / max(_Clarity, 0.01)));
+                // M19.26: the last 1 % of the floor's light goes out smoothly over the last 30 % of that length — a
+                // sunlit floor is bright, and even 0.2 % of it showed on dark water as an edge where the terrain stops
+                transmittance *= _SeabedCut.x > 0.0 ? 1.0 - smoothstep(_SeabedCut.x * 0.7, _SeabedCut.x, thickness) : 1.0;
                 half3 underwater = SampleSceneColor(refractUV) * transmittance + scatter * (1.0 - transmittance);
 
                 half3 color = lerp(underwater, reflection, fresnel);

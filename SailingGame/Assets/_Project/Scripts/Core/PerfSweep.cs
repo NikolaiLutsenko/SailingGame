@@ -297,6 +297,10 @@ namespace SailingGame.Core
                 Prop("terrainForeignRock", "_Foreign", Vector4.zero);
                 Prop("terrainCanopyShade", "_CanopyShade", new Vector4(0f, 0f, 0f, 1e6f));
                 Prop("terrainFarCut", "_FarCut", Vector4.zero);   // off = all layers and projections at every distance
+                // M19.26: off = the sea floor drawn everywhere, also where the sea hides it
+                Vector4 cut = Shader.GetGlobalVector("_SeabedCut");
+                if (cut.x > 0f)
+                    list.Add(new Step { name = "terrainSeabedCut", off = () => Shader.SetGlobalVector("_SeabedCut", new Vector4(cut.x, cut.y, 0f, 0f)), on = () => Shader.SetGlobalVector("_SeabedCut", cut) });
             }
             list.Add(new Step { name = "flora", off = () => SailingGame.World.IslandFlora.SweepHidden = true, on = () => SailingGame.World.IslandFlora.SweepHidden = false });
             list.Add(new Step { name = "floraImpostors", off = () => SailingGame.World.IslandFlora.SweepImpostorsHidden = true, on = () => SailingGame.World.IslandFlora.SweepImpostorsHidden = false });
