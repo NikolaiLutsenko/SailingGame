@@ -514,6 +514,8 @@ namespace SailingGame.MapGen
             MapGenTimes.Mark("biomes");
             ScaleUp(map, s.worldScale, s.peakKnee, s.peakSoften);
             SmoothCoast(map.height, res);
+            // v14 (PLAN_TerrainAAA 9.2, MECHANICS.md M19.24): scree fans at the foot of the walls; NO_TALUS=1 leaves it out
+            if (Environment.GetEnvironmentVariable("NO_TALUS") != "1") Talus.Apply(map, MapHash.Hash(useed, MapStream.Relief, 7));
             map.FindStarts(s.startSeparation, s.startOpenRadius, s.startMinDepth, MapHash.Hash(useed, MapStream.Layout, 99));
 
             MapGenTimes.Mark("scale+coast+starts");

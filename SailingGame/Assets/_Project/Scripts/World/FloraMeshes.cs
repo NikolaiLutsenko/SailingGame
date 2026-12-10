@@ -376,6 +376,362 @@ namespace SailingGame.World
             return b.Build($"Dry frond {variant} LOD{lod}");
         }
 
+        // ------------------------------------------------------------------ more kinds of trees (M19.24, PLAN_TerrainAAA 10.2)
+
+        /// <summary>Nominal heights of the new kinds (the scatter scales from them; IslandMap.AddCanopy, chunk bounds).</summary>
+        public const float FanPalmHeight = 9f, PandanusHeight = 7f, UmbrellaHeight = 13f, CloudTreeHeight = 9f, CasuarinaHeight = 18f;
+
+        /// <summary>
+        /// A bent card: <paramref name="at"/> is the middle of its bottom edge (the texture's bottom centre, where a
+        /// leaf's stalk is), it runs <paramref name="h"/> along <paramref name="up"/> and ±w/2 along <paramref name="side"/>,
+        /// cupped along its width (the middle column pushed out along <paramref name="face"/> by <paramref name="cup"/> × w)
+        /// and drooping along its length (down by <paramref name="droop"/> × h × t²). Normals out of the crown.
+        /// </summary>
+        static void CardGrid(Builder b, int sub, Vector3 at, Vector3 up, Vector3 side, Vector3 face, float w, float h,
+                             int nu, int nv, float cup, float droop, Vector3 crownCentre)
+        {
+            int start = b.v.Count;
+            for (int j = 0; j <= nv; j++)
+            {
+                float t = j / (float)nv;
+                for (int i = 0; i <= nu; i++)
+                {
+                    float s = i / (float)nu;
+                    float c = 1f - (2f * s - 1f) * (2f * s - 1f);   // 1 in the middle column, 0 at the edges
+                    Vector3 p = at + up * (h * t) + side * (w * (s - 0.5f)) + face * (cup * w * c * Mathf.Min(1f, t * 3f))
+                              - Vector3.up * (droop * h * t * t);
+                    Vector3 nrm = ((p - crownCentre).normalized * 0.6f + face * 0.4f + Vector3.up * 0.2f).normalized;
+                    b.Vert(p, nrm, new Vector2(s, t * 0.98f + 0.01f));
+                }
+            }
+            for (int j = 0; j < nv; j++)
+                for (int i = 0; i < nu; i++)
+                {
+                    int a = start + j * (nu + 1) + i;
+                    b.Quad(sub, a, a + 1, a + nu + 2, a + nu + 1);
+                }
+        }
+
+        /// <summary>A fan palm (Livistona, Pritchardia): a slender straight trunk and a round head of 14–22 pleated fans
+        /// on long stalks, the fan leaf texture (FloraLeafFan) on cupped cards.</summary>
+        public static Mesh FanPalm(int variant, int lod)
+        {
+            var old = Seed(7000 + variant);
+            var b = new Builder();
+            float H = FanPalmHeight * Random.Range(0.8f, 1.15f);
+            Vector3 lean = new Vector3(Random.Range(-0.08f, 0.08f), 0f, Random.Range(-0.08f, 0.08f)) * H;
+            Vector3 Path(float t) => new Vector3(0f, H * t, 0f) + lean * (t * t);
+            int sides = lod == 0 ? 7 : lod == 1 ? 5 : 3;
+            Tube(b, 0, Path, t => Mathf.Lerp(0.2f, 0.15f, t) * (1f + 0.4f * Mathf.Pow(1f - t, 6f)), sides, lod == 0 ? 6 : 1, 1.4f, 1f);
+            Vector3 top = Path(1f);
+            int fans = lod == 0 ? Random.Range(14, 23) : lod == 1 ? 10 : 6;
+            for (int f = 0; f < fans; f++)
+            {
+                float az = Random.Range(0f, Mathf.PI * 2f), el = Random.Range(-0.45f, 0.95f);
+                Vector3 dir = new Vector3(Mathf.Cos(az) * Mathf.Cos(el), Mathf.Sin(el), Mathf.Sin(az) * Mathf.Cos(el));
+                float stalk = Random.Range(0.9f, 1.9f), R = Random.Range(1.2f, 1.7f) * (lod == 2 ? 1.2f : 1f);
+                Vector3 end = top + dir * stalk;
+                if (lod < 2) Tube(b, 0, t => Vector3.Lerp(top, end, t) + Vector3.up * Mathf.Sin(t * Mathf.PI) * 0.15f, t => 0.035f, 3, 1, 1f, 0.3f);
+                // the fan's plane: its length along the stalk's way out, turned up a little; its face toward the sky-side
+                Vector3 upv = (dir + Vector3.up * 0.25f).normalized;
+                Vector3 side = Vector3.Cross(upv, Vector3.up).sqrMagnitude > 1e-3f ? Vector3.Cross(upv, Vector3.up).normalized : Vector3.right;
+                side = Quaternion.AngleAxis(Random.Range(-25f, 25f), upv) * side;
+                Vector3 face = Vector3.Cross(side, upv).normalized;
+                if (face.y < 0f) face = -face;
+                CardGrid(b, 1, end, upv, side, face, 2f * R, 2f * R, lod == 0 ? 2 : 1, lod == 0 ? 2 : 1, lod == 2 ? 0f : 0.12f, 0.15f, top);
+            }
+            Random.state = old;
+            return b.Build($"FanPalm {variant} LOD{lod}");
+        }
+
+        /// <summary>A pandanus (screw pine): a short trunk on a cone of stilt roots, forking into 2–4 bare boughs, each with a
+        /// fountain tuft of long strap leaves (three crossed cards of the tuft texture, FloraLeafPandanus).</summary>
+        public static Mesh Pandanus(int variant, int lod)
+        {
+            var old = Seed(7100 + variant);
+            var b = new Builder();
+            float H = PandanusHeight * Random.Range(0.8f, 1.2f);
+            float rootTop = Random.Range(1.0f, 1.8f), trunkH = H * Random.Range(0.45f, 0.6f);
+            Vector3 lean = new Vector3(Random.Range(-0.6f, 0.6f), 0f, Random.Range(-0.6f, 0.6f));
+            Vector3 Trunk(float t) => new Vector3(0f, Mathf.Lerp(rootTop * 0.6f, trunkH, t), 0f) + lean * t;
+            int sides = lod == 0 ? 6 : lod == 1 ? 4 : 3;
+            Tube(b, 0, Trunk, t => Mathf.Lerp(0.2f, 0.14f, t), sides, lod == 0 ? 4 : 1, 1.2f, 1f);
+            if (lod < 2)
+            {
+                int roots = lod == 0 ? Random.Range(6, 10) : 4;
+                for (int q = 0; q < roots; q++)
+                {
+                    float az = q * Mathf.PI * 2f / roots + Random.Range(-0.3f, 0.3f);
+                    Vector3 d = new Vector3(Mathf.Cos(az), 0f, Mathf.Sin(az));
+                    float y0 = rootTop * Random.Range(0.6f, 1.1f), reach = Random.Range(0.7f, 1.5f);
+                    Vector3 from = new Vector3(0f, y0, 0f) + d * 0.12f, to = d * reach - Vector3.up * 0.3f;
+                    Tube(b, 0, t => Vector3.Lerp(from, to, t) + d * Mathf.Sin(t * Mathf.PI) * 0.15f, t => Mathf.Lerp(0.07f, 0.05f, t),
+                         lod == 0 ? 4 : 3, lod == 0 ? 3 : 1, 0.8f, 0.4f);
+                }
+            }
+            Vector3 fork = Trunk(1f);
+            int boughs = Random.Range(2, 5);
+            for (int k = 0; k < boughs; k++)
+            {
+                float az = (k + Random.Range(0f, 0.5f)) / boughs * Mathf.PI * 2f;
+                Vector3 d = new Vector3(Mathf.Cos(az), Random.Range(0.7f, 1.3f), Mathf.Sin(az)).normalized;
+                Vector3 end = fork + d * Random.Range(1.2f, 2.4f);
+                Tube(b, 0, t => Vector3.Lerp(fork, end, t), t => Mathf.Lerp(0.12f, 0.08f, t), lod == 0 ? 5 : 3, 1, 1.2f, 0.5f);
+                Tuft(b, 1, end - Vector3.up * 0.2f, Random.Range(2.3f, 3.2f), lod == 2 ? 2 : 3, fork + Vector3.up);
+            }
+            Random.state = old;
+            return b.Build($"Pandanus {variant} LOD{lod}");
+        }
+
+        /// <summary>A tuft: <paramref name="cards"/> crossed cards of a whole-tuft texture standing on <paramref name="at"/>,
+        /// leaning out a little.</summary>
+        static void Tuft(Builder b, int sub, Vector3 at, float size, int cards, Vector3 crownCentre)
+        {
+            float a0 = Random.Range(0f, 180f);
+            for (int c = 0; c < cards; c++)
+            {
+                float az = (a0 + c * 180f / cards) * Mathf.Deg2Rad;
+                Vector3 side = new Vector3(Mathf.Cos(az), 0f, Mathf.Sin(az));
+                Vector3 face = Vector3.Cross(side, Vector3.up);
+                Vector3 up = (Vector3.up + face * Random.Range(-0.2f, 0.2f)).normalized;
+                CardGrid(b, sub, at, up, side, face, size * 0.95f, size, 1, 1, 0f, 0f, crownCentre);
+            }
+        }
+
+        /// <summary>An umbrella tree (Terminalia, the open lowland and dry hillside kind): a trunk forking into 3–5 limbs
+        /// that spread wide, and a flat broad crown of leaf clumps turned to the sky (the broadleaf texture).</summary>
+        public static Mesh Umbrella(int variant, int lod)
+        {
+            var old = Seed(7200 + variant);
+            var b = new Builder();
+            float H = UmbrellaHeight * Random.Range(0.85f, 1.1f);
+            float trunkH = H * Random.Range(0.4f, 0.5f);
+            Vector3 lean = new Vector3(Random.Range(-0.5f, 0.5f), 0f, Random.Range(-0.5f, 0.5f));
+            Vector3 TrunkPath(float t) => new Vector3(0f, trunkH * t, 0f) + lean * t * t;
+            float r0 = Random.Range(0.32f, 0.45f);
+            int sides = lod == 0 ? 8 : lod == 1 ? 5 : 3;
+            Tube(b, 0, TrunkPath, t => r0 * Mathf.Lerp(1f, 0.75f, t) * (1f + 0.5f * Mathf.Pow(1f - t, 6f)), sides, lod == 0 ? 5 : 1, 2.5f, 1f);
+            Vector3 fork = TrunkPath(1f);
+            float crownR = H * Random.Range(0.5f, 0.62f), crownY = H * 0.85f;
+            int limbs = Random.Range(3, 6);
+            var centres = new List<Vector3>();
+            for (int k = 0; k < limbs; k++)
+            {
+                float az = (k + Random.Range(0f, 0.6f)) / limbs * Mathf.PI * 2f;
+                Vector3 end = new Vector3(Mathf.Cos(az) * crownR * Random.Range(0.55f, 0.8f), crownY - Random.Range(0.5f, 1.5f), Mathf.Sin(az) * crownR * Random.Range(0.55f, 0.8f));
+                if (lod < 2)
+                    Tube(b, 0, t => Vector3.Lerp(fork, end, t) + Vector3.up * Mathf.Sin(t * Mathf.PI) * 0.8f,
+                         t => Mathf.Lerp(r0 * 0.55f, r0 * 0.2f, t), lod == 0 ? 5 : 3, lod == 0 ? 3 : 1, 2.5f, 0.5f);
+                centres.Add(end + Vector3.up * 0.6f);
+            }
+            int extra = Random.Range(4, 7);
+            for (int k = 0; k < extra; k++)
+            {
+                float az = Random.Range(0f, Mathf.PI * 2f), rr = Mathf.Sqrt(Random.value) * crownR * 0.9f;
+                centres.Add(new Vector3(Mathf.Cos(az) * rr, crownY + Random.Range(-0.3f, 0.6f), Mathf.Sin(az) * rr));
+            }
+            Vector3 crownC = new Vector3(0f, crownY - 1.5f, 0f);
+            int cardsPer = lod == 0 ? 7 : lod == 1 ? 3 : 2;
+            float cardSize = lod == 0 ? 4.4f : lod == 1 ? 5.8f : 7.5f;
+            foreach (var cc in centres)
+                for (int k = 0; k < cardsPer; k++)
+                {
+                    Vector3 p = cc + Vector3.Scale(Random.insideUnitSphere, new Vector3(2.4f, 0.6f, 2.4f));
+                    FlatCard(b, 1, p, cardSize * Random.Range(0.8f, 1.15f), crownC);
+                }
+            Random.state = old;
+            return b.Build($"Umbrella {variant} LOD{lod}");
+        }
+
+        /// <summary>A leaf card turned mostly to the sky (a flat crown's layer).</summary>
+        static void FlatCard(Builder b, int sub, Vector3 p, float size, Vector3 crownCentre)
+        {
+            Vector3 face = (Random.onUnitSphere * 0.45f + Vector3.up).normalized;
+            Vector3 a = Vector3.Cross(face, Random.onUnitSphere).normalized;
+            if (a.sqrMagnitude < 1e-4f) a = Vector3.right;
+            Vector3 c = Vector3.Cross(face, a);
+            float h = size * 0.5f;
+            Vector3 Out(Vector3 q) => ((q - crownCentre).normalized * 0.5f + Vector3.up * 0.5f).normalized;
+            Vector3 p0 = p - a * h - c * h, p1 = p + a * h - c * h, p2 = p + a * h + c * h, p3 = p - a * h + c * h;
+            int i0 = b.Vert(p0, Out(p0), new Vector2(0f, 0f)), i1 = b.Vert(p1, Out(p1), new Vector2(1f, 0f));
+            int i2 = b.Vert(p2, Out(p2), new Vector2(1f, 1f)), i3 = b.Vert(p3, Out(p3), new Vector2(0f, 1f));
+            b.Quad(sub, i0, i1, i2, i3);
+        }
+
+        /// <summary>A cloud-forest tree (the island tops, PLAN_TerrainAAA 9.4): low, gnarled, a crooked trunk with thick
+        /// twisting limbs and a dense rounded crown of small leaves (the bush texture), darker and mossy (IslandFlora tints).</summary>
+        public static Mesh CloudTree(int variant, int lod)
+        {
+            var old = Seed(7300 + variant);
+            var b = new Builder();
+            float H = CloudTreeHeight * Random.Range(0.8f, 1.15f);
+            float trunkH = H * Random.Range(0.3f, 0.4f);
+            float ph1 = Random.Range(0f, 6.28f), ph2 = Random.Range(0f, 6.28f);
+            Vector3 TrunkPath(float t) => new Vector3(Mathf.Sin(t * 4f + ph1) * 0.35f * t, trunkH * t, Mathf.Sin(t * 3.3f + ph2) * 0.35f * t);
+            float r0 = Random.Range(0.3f, 0.42f);
+            int sides = lod == 0 ? 7 : lod == 1 ? 5 : 3;
+            Tube(b, 0, TrunkPath, t => r0 * Mathf.Lerp(1f, 0.7f, t) * (1f + 0.7f * Mathf.Pow(1f - t, 5f)), sides, lod == 0 ? 6 : 1, 2f, 1f);
+            Vector3 fork = TrunkPath(1f);
+            float crownR = H * Random.Range(0.38f, 0.48f);
+            Vector3 crownC = fork + Vector3.up * (H - trunkH) * 0.45f;
+            int clumps = Random.Range(6, 10);
+            var centres = new List<Vector3>();
+            for (int c = 0; c < clumps; c++)
+            {
+                float az = (c + Random.Range(0f, 0.7f)) / clumps * Mathf.PI * 2f, el = Random.Range(-0.3f, 0.7f);
+                Vector3 p = crownC + new Vector3(Mathf.Cos(az) * crownR * (1f - el * 0.4f), el * crownR * 0.7f, Mathf.Sin(az) * crownR * (1f - el * 0.4f));
+                centres.Add(p);
+                if (lod < 2)
+                {
+                    Vector3 from = fork, to = Vector3.Lerp(fork, p, 0.8f);
+                    float w = Random.Range(0.5f, 1.1f);
+                    Tube(b, 0, t => Vector3.Lerp(from, to, t) + new Vector3(Mathf.Sin(t * 5f + c) * 0.3f, Mathf.Sin(t * Mathf.PI) * w, Mathf.Cos(t * 4f + c) * 0.3f),
+                         t => Mathf.Lerp(r0 * 0.6f, r0 * 0.2f, t), lod == 0 ? 5 : 3, lod == 0 ? 4 : 1, 2f, 0.5f);
+                }
+            }
+            centres.Add(crownC + Vector3.up * crownR * 0.5f);
+            int cardsPer = lod == 0 ? 9 : lod == 1 ? 4 : 2;
+            float cardSize = lod == 0 ? 3.2f : lod == 1 ? 4.2f : 5.6f;
+            foreach (var cc in centres)
+            {
+                float clumpR = crownR * Random.Range(0.4f, 0.55f);
+                for (int k = 0; k < cardsPer; k++)
+                    Card(b, 1, cc + Random.insideUnitSphere * clumpR * 0.7f, cardSize * Random.Range(0.8f, 1.15f), crownC, cc);
+            }
+            Random.state = old;
+            return b.Build($"CloudTree {variant} LOD{lod}");
+        }
+
+        /// <summary>A casuarina (she-oak, ironwood: windswept ridges, dry slopes and sandy backshores): a tall straight
+        /// slender trunk and an airy, ragged conical crown of drooping wispy tufts (FloraLeafCasuarina).</summary>
+        public static Mesh Casuarina(int variant, int lod)
+        {
+            var old = Seed(7400 + variant);
+            var b = new Builder();
+            float H = CasuarinaHeight * Random.Range(0.85f, 1.15f);
+            Vector3 lean = new Vector3(Random.Range(-0.12f, 0.12f), 0f, Random.Range(-0.12f, 0.12f)) * H;
+            Vector3 Path(float t) => new Vector3(0f, H * 0.95f * t, 0f) + lean * (t * t);
+            int sides = lod == 0 ? 7 : lod == 1 ? 5 : 3;
+            Tube(b, 0, Path, t => Mathf.Lerp(0.3f, 0.06f, t) * (1f + 0.4f * Mathf.Pow(1f - t, 6f)), sides, lod == 0 ? 6 : 1, 2f, 1f);
+            Vector3 crownC = Path(0.65f);
+            int tiers = lod == 0 ? Random.Range(7, 10) : lod == 1 ? 5 : 3;
+            for (int k = 0; k < tiers; k++)
+            {
+                float t = Mathf.Lerp(0.3f, 0.97f, (k + Random.Range(0f, 0.5f)) / tiers);
+                Vector3 c = Path(t);
+                int per = lod == 0 ? Random.Range(3, 6) : 2;
+                float reach = (1f - t) * H * 0.3f + 1f;
+                for (int q = 0; q < per; q++)
+                {
+                    float az = Random.Range(0f, Mathf.PI * 2f);
+                    Vector3 d = new Vector3(Mathf.Cos(az), Random.Range(-0.05f, 0.25f), Mathf.Sin(az)).normalized;
+                    Vector3 end = c + d * reach * Random.Range(0.6f, 1.05f);
+                    if (lod == 0) Tube(b, 0, s => Vector3.Lerp(c, end, s), s => Mathf.Lerp(0.07f, 0.03f, s), 3, 1, 1f, 0.3f);
+                    // the tuft hangs from the branch's end: a card turned to face out, its top a little above the tip
+                    float size = Random.Range(2.6f, 3.6f) * (lod == 2 ? 1.3f : 1f);
+                    Vector3 side = Vector3.Cross(Vector3.up, d).normalized;
+                    Vector3 face = Vector3.Cross(side, Vector3.up);
+                    CardGrid(b, 1, end - Vector3.up * size * 0.6f, (Vector3.up + d * 0.25f).normalized, side, face, size, size,
+                             1, lod == 0 ? 2 : 1, 0f, -0.1f, crownC);
+                }
+            }
+            Random.state = old;
+            return b.Build($"Casuarina {variant} LOD{lod}");
+        }
+
+        /// <summary>A grass tuft for the ground near the camera (M19.24, PLAN_TerrainAAA 9.5): three crossed cards of the
+        /// tuft texture (FloraGrassTuft), ≈ 0.8 m high.</summary>
+        public static Mesh GrassTuft(int variant, int lod)
+        {
+            var old = Seed(7500 + variant);
+            var b = new Builder();
+            int cards = lod == 0 ? 3 : 2;
+            float a0 = Random.Range(0f, 180f);
+            for (int c = 0; c < cards; c++)
+            {
+                float az = (a0 + c * 180f / cards + Random.Range(-15f, 15f)) * Mathf.Deg2Rad;
+                Vector3 side = new Vector3(Mathf.Cos(az), 0f, Mathf.Sin(az));
+                Vector3 face = Vector3.Cross(side, Vector3.up);
+                Vector3 up = (Vector3.up + face * Random.Range(-0.25f, 0.25f)).normalized;
+                float hh = Random.Range(0.65f, 0.95f);
+                int s0 = b.v.Count;
+                CardGrid(b, 0, -Vector3.up * 0.05f, up, side, face, hh * 1.1f, hh, 1, lod == 0 ? 2 : 1, 0f, 0f, Vector3.up * -1.5f);
+                for (int q = s0; q < b.n.Count; q++) b.n[q] = Vector3.Lerp(b.n[q], Vector3.up, 0.6f).normalized;   // lit like the ground under it
+            }
+            Random.state = old;
+            return b.Build($"Grass {variant} LOD{lod}");
+        }
+
+        // ------------------------------------------------------------------ coral (M19.24, PLAN_TerrainAAA 10.5)
+
+        public const int ReefShapes = 5;
+
+        /// <summary>
+        /// Coral for the reefs: 0 a brain-coral head (a lumpy dome), 1 a table coral (a wide flat plate on a short stalk),
+        /// 2 a ridge of fused heads, 3 a cluster of knobs, 4 a flat broken platform (reef flat). Radius ≈ 1, the foot at
+        /// y ≈ −0.3 (buried). Textured by the terrain's reef layer (IslandCliff shader, triplanar: no UVs needed).
+        /// </summary>
+        public static Mesh Reef(int shape, int lod)
+        {
+            var old = Seed(7600 + shape);
+            int subdiv = lod == 0 ? 3 : lod == 1 ? 2 : 1;
+            var b = new Builder();
+            switch (shape)
+            {
+                case 0:
+                    CoralPiece(b, subdiv, 801, new Vector3(1f, 0.62f, 0.95f), Vector3.zero, 1f, 0.16f);
+                    break;
+                case 1:
+                    CoralPiece(b, Mathf.Max(1, subdiv - 1), 811, new Vector3(0.28f, 0.5f, 0.28f), Vector3.up * 0.1f, 1f, 0.05f);   // stalk
+                    CoralPiece(b, subdiv, 812, new Vector3(1.35f, 0.16f, 1.2f), Vector3.up * 0.48f, 1f, 0.05f);                  // plate
+                    break;
+                case 2:
+                    for (int p = 0; p < 4; p++)
+                        CoralPiece(b, Mathf.Max(1, subdiv - (p == 0 ? 0 : 1)), 821 + p, new Vector3(Random.Range(0.6f, 0.85f), Random.Range(0.45f, 0.65f), 0.6f),
+                                   new Vector3((p - 1.5f) * 0.7f, 0f, Random.Range(-0.15f, 0.15f)), 1f, 0.12f);
+                    break;
+                case 3:
+                    for (int p = 0; p < 6; p++)
+                    {
+                        float ang = p * 1.05f + Random.Range(-0.3f, 0.3f), rr = p == 0 ? 0f : Random.Range(0.45f, 0.8f);
+                        CoralPiece(b, Mathf.Max(1, subdiv - 1), 831 + p, Vector3.one * Random.Range(0.3f, 0.45f) + Vector3.up * Random.Range(0f, 0.25f),
+                                   new Vector3(Mathf.Cos(ang) * rr, Random.Range(-0.05f, 0.25f), Mathf.Sin(ang) * rr), 1f, 0.1f);
+                    }
+                    break;
+                default:
+                    CoralPiece(b, subdiv, 841, new Vector3(1.5f, 0.3f, 1.25f), Vector3.zero, 1f, 0.08f, true);
+                    break;
+            }
+            Random.state = old;
+            return b.Build($"Coral {shape} LOD{lod}");
+        }
+
+        /// <summary>One coral mass: a noisy icosphere with a fine bumpy surface (<paramref name="bumps"/>: polyps, brain
+        /// grooves), squashed, the foot flattened.</summary>
+        static void CoralPiece(Builder b, int subdiv, int seed, Vector3 squash, Vector3 offset, float scale, float bumps, bool flatTop = false)
+        {
+            Icosphere(subdiv, out var pos, out var tris);
+            for (int i = 0; i < pos.Count; i++)
+            {
+                Vector3 d = pos[i];
+                float r = 1f + 0.18f * Noise3(seed, d * 1.6f) + bumps * Noise3(seed + 1, d * 7f) + bumps * 0.5f * Mathf.Abs(Noise3(seed + 2, d * 15f));
+                Vector3 p = Vector3.Scale(d * r, squash);
+                if (flatTop && p.y > squash.y * 0.55f) p.y = squash.y * 0.55f + (p.y - squash.y * 0.55f) * 0.2f;
+                float foot = -0.3f * squash.y / 0.6f;
+                if (p.y < foot) p.y = foot + (p.y - foot) * 0.25f;
+                pos[i] = p * scale + offset;
+            }
+            var nrm = new Vector3[pos.Count];
+            for (int t = 0; t < tris.Count; t += 3)
+            {
+                Vector3 fn = Vector3.Cross(pos[tris[t + 1]] - pos[tris[t]], pos[tris[t + 2]] - pos[tris[t]]);
+                nrm[tris[t]] += fn; nrm[tris[t + 1]] += fn; nrm[tris[t + 2]] += fn;
+            }
+            int s0 = b.v.Count;
+            for (int i = 0; i < pos.Count; i++) b.Vert(pos[i], nrm[i], new Vector2(pos[i].x, pos[i].z));
+            for (int t = 0; t < tris.Count; t += 3) b.Tri(0, s0 + tris[t], s0 + tris[t + 1], s0 + tris[t + 2]);
+        }
+
         // ------------------------------------------------------------------ rock
 
         /// <param name="variant">0–3 a single broken stone; 4 a flat slab; 5 three stones grown into each other; 6 five

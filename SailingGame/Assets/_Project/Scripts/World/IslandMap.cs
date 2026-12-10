@@ -261,6 +261,24 @@ namespace SailingGame.World
             return true;
         }
 
+        /// <summary>
+        /// The terrain's own surface at a world point (M19.24, the grass near the camera): its height with the rock detail
+        /// (TerrainDetail, not the 16 m map), its normal and the map's biome there. False off the map or with no terrain.
+        /// </summary>
+        public bool SurfaceAt(Vector3 world, out float y, out Vector3 normal, out Biome biome)
+        {
+            y = 0f; normal = Vector3.up; biome = Biome.Water;
+            if (terrain == null || terrain.terrainData == null || Map == null) return false;
+            Vector3 tp = terrain.transform.position;
+            var td = terrain.terrainData;
+            float u = (world.x - tp.x) / td.size.x, v = (world.z - tp.z) / td.size.z;
+            if (u < 0f || v < 0f || u > 1f || v > 1f) return false;
+            y = terrain.SampleHeight(world) + tp.y;
+            normal = td.GetInterpolatedNormal(u, v);
+            biome = BiomeAt(world);
+            return true;
+        }
+
         /// <summary>Surface type at a world point (Biome.Water where there is no map).</summary>
         public Biome BiomeAt(Vector3 world)
         {
@@ -416,6 +434,7 @@ namespace SailingGame.World
             SandByDepth(b.alpha, coarse, b.minH, b.maxH - b.minH, map, rockKind, (ulong)seed);
             MapGenTimes.Mark("sandByDepth");
             GroundPatches(b.alpha, map.origin, size, (ulong)seed);
+            Glades(b.alpha, map);
             MapGenTimes.Mark("groundPatches");
             var scree = IslandFlora.ScreeMap(map);
             var channel = IslandFlora.ChannelMap(map);
@@ -439,7 +458,7 @@ namespace SailingGame.World
             b.hudMinimap = MapMinimap.Pixels(map, HudMinimapSize);
             MapGenTimes.Mark("minimaps");
             p.Step("Ліс і камені", 0.82f);
-            if (flora.HasValue) b.flora = IslandFlora.Scatter(map, flora.Value, rockKind, detail, scree, channel);
+            if (flora.HasValue) b.flora = IslandFlora.Scatter(map, flora.Value, rockKind, detail, scree, channel, VolcanoBare(map, (ulong)seed));
             MapGenTimes.Mark("flora");
             StampCliffs(b.alpha, map, b.flora);
             MapGenTimes.Mark("stampCliffs");
@@ -453,7 +472,7 @@ namespace SailingGame.World
             b.exposure = Exposure(map);
             MapGenTimes.Mark("exposure");
             p.Step("Тіні в западинах", 0.98f);
-            b.ao = AmbientOcclusion(coarse, b.minH, b.maxH - b.minH, map, rockKind, out b.aoRes);
+            b.ao = AmbientOcclusion(coarse, b.minH, b.maxH - b.minH, map, rockKind, b.flora, out b.aoRes);
             MapGenTimes.Mark("ao");
             b.nrm = Normals(heights, b.maxH - b.minH, map.size, out b.nrmRes);
             MapGenTimes.Mark("normals");
@@ -462,6 +481,36 @@ namespace SailingGame.World
             b.stages = p.Times;
             b.seconds = (float)t.Elapsed.TotalSeconds;
             return b;
+        }
+
+        /// <summary>M19.24 (2026-12-10, perf): the colour factor of the beds of another rock in each host layer — their
+        /// mean colour taken geometrically halfway to the host's, √(mHost·tFor / (mFor·tHost)) — from the layers' mean
+        /// colours (Resources/IslandSliceMeans.txt, IslandArtBuilder.EnsureSliceMeans). Was two reads of the arrays'
+        /// last mip in every pixel of those beds. Missing file: factor 1 (the beds keep their own colour).</summary>
+        static Vector4[] ForeignTints(Vector4[] tint)
+        {
+            var k = new Vector4[16];
+            for (int l = 0; l < 16; l++) k[l] = Vector4.one;
+            var file = Resources.Load<TextAsset>("IslandSliceMeans");
+            if (file == null) { Debug.LogWarning("[Islands] IslandSliceMeans missing: beds of another rock untinted"); return k; }
+            var means = new List<Vector3>();
+            var ci = System.Globalization.CultureInfo.InvariantCulture;
+            foreach (var line in file.text.Split('\n'))
+            {
+                var t = line.Trim();
+                if (t.Length == 0 || t[0] == '#') continue;
+                var f = t.Split(' ');
+                if (f.Length >= 3) means.Add(new Vector3(float.Parse(f[0], ci), float.Parse(f[1], ci), float.Parse(f[2], ci)));
+            }
+            for (int l = 0; l < 16 && l < means.Count; l++)
+            {
+                int fl = l == 3 ? 7 : (l == 6 || l == 7) ? 3 : -1;   // as RockForeignSlice (IslandLayerAlt.hlsl)
+                if (fl < 0 || fl >= means.Count) continue;
+                Vector3 mh = means[l], mf = means[fl];
+                for (int c = 0; c < 3; c++)
+                    k[l][c] = Mathf.Sqrt(Mathf.Max(mh[c], 0.02f) * tint[fl][c] / (Mathf.Max(mf[c], 0.02f) * Mathf.Max(tint[l][c], 1e-3f)));
+            }
+            return k;
         }
 
         /// <summary>M19.16 (the user: the rocks stand out of the green): the bare rock lighter and warmer than its texture.
@@ -765,9 +814,7 @@ namespace SailingGame.World
                 foreach (var it in flora.items)
                 {
                     if (it.proto >= IslandFlora.RockBase) continue;
-                    float hh = it.proto < IslandFlora.TreeBase ? FloraMeshes.PalmHeight
-                             : it.proto < IslandFlora.BushBase ? FloraMeshes.TreeHeight : FloraMeshes.BushHeight;
-                    hh *= it.scale;
+                    float hh = IslandFlora.ProtoHeight(it.proto) * it.scale;   // M19.24: every kind its own height
                     int i = Mathf.Clamp(Mathf.RoundToInt((it.x - map.origin) / map.cellSize), 0, res - 1);
                     int j = Mathf.Clamp(Mathf.RoundToInt((it.z - map.origin) / map.cellSize), 0, res - 1);
                     int k = j * res + i;
@@ -817,7 +864,7 @@ namespace SailingGame.World
             return o;
         }
 
-        static byte[] AmbientOcclusion(float[,] heights, float minH, float span, MapData map, byte[] rockKind, out int n)
+        static byte[] AmbientOcclusion(float[,] heights, float minH, float span, MapData map, byte[] rockKind, IslandFlora.Data flora, out int n)
         {
             int hr = heights.GetLength(0);
             n = (hr - 1) / 2 + 1;
@@ -838,17 +885,45 @@ namespace SailingGame.World
                 for (int k = 0; k < cnt; k++)
                     occ[k] += weight[r] * Mathf.Clamp01((blur[k] - h[k]) / scale[r]);
             }
-            var o = new byte[cnt * 2];
+            // M19.24 (PLAN_TerrainAAA 9.6 / 4.2; the plan: "the ground under the forest is lit like a glade"): how much
+            // of each texel the tree crowns cover — every tree a disc of its crown's radius × its scale, summed, ≤ 1,
+            // blurred ±1 texel. B channel; the terrain shader darkens the ambient light under it everywhere and the sun
+            // in dappled patches beyond the real shadows' reach
+            var cover = new float[cnt];
+            if (flora != null)
+            {
+                float texel = map.size / (n - 1);
+                foreach (var it in flora.items)
+                {
+                    if (it.proto >= IslandFlora.BushBase) continue;
+                    float r = IslandFlora.CrownRadius(it.proto) * it.scale;
+                    float cx = (it.x - map.origin) / texel, cz = (it.z - map.origin) / texel, rt = r / texel;
+                    int x0 = Mathf.Max(0, Mathf.FloorToInt(cx - rt)), x1 = Mathf.Min(n - 1, Mathf.CeilToInt(cx + rt));
+                    int z0 = Mathf.Max(0, Mathf.FloorToInt(cz - rt)), z1 = Mathf.Min(n - 1, Mathf.CeilToInt(cz + rt));
+                    // area-weighted: a crown smaller than a texel adds its share of the texel
+                    float share = Mathf.Min(1f, Mathf.PI * r * r / (texel * texel));
+                    float sum = 0f;
+                    for (int z = z0; z <= z1; z++) for (int x = x0; x <= x1; x++) sum += 1f;
+                    float add = share * Mathf.Max(1f, Mathf.PI * rt * rt) / Mathf.Max(1f, sum);
+                    for (int z = z0; z <= z1; z++)
+                        for (int x = x0; x <= x1; x++) cover[z * n + x] += add;
+                }
+                for (int k = 0; k < cnt; k++) cover[k] = Mathf.Min(1f, cover[k]);
+                BoxBlur(cover, tmp, n, 1, true); BoxBlur(tmp, cover, n, 1, false);
+            }
+            var o = new byte[cnt * 4];
             int res = map.resolution;
             for (int z = 0; z < n; z++)
                 for (int x = 0; x < n; x++)
                 {
                     int k = z * n + x;
-                    o[2 * k] = (byte)Mathf.Clamp(Mathf.RoundToInt(255f * (1f - 0.75f * Mathf.SmoothStep(0f, 1f, occ[k]))), 0, 255);
+                    o[4 * k] = (byte)Mathf.Clamp(Mathf.RoundToInt(255f * (1f - 0.75f * Mathf.SmoothStep(0f, 1f, occ[k]))), 0, 255);
                     int i = Mathf.Clamp(Mathf.RoundToInt(x * (float)(res - 1) / (n - 1)), 0, res - 1);
                     int j = Mathf.Clamp(Mathf.RoundToInt(z * (float)(res - 1) / (n - 1)), 0, res - 1);
                     byte kind = rockKind[j * res + i];
-                    o[2 * k + 1] = kind == RockRelief.Basalt ? (byte)128 : kind == RockRelief.Sandstone ? (byte)255 : (byte)0;
+                    o[4 * k + 1] = kind == RockRelief.Basalt ? (byte)128 : kind == RockRelief.Sandstone ? (byte)255 : (byte)0;
+                    o[4 * k + 2] = (byte)Mathf.Clamp(Mathf.RoundToInt(cover[k] * 255f), 0, 255);
+                    o[4 * k + 3] = 255;
                 }
             return o;
         }
@@ -1062,6 +1137,34 @@ namespace SailingGame.World
         }
 
         /// <summary>
+        /// Glades in the forest (M19.24, PLAN_TerrainAAA 10.3): where the forest's density mask
+        /// (<see cref="IslandFlora.ForestCover"/>, the same the trees take) is low, its floor turns to grass (60 %) and the
+        /// light floor (40 %) — so a glade reads from afar as a glade, not as forest floor without trees.
+        /// </summary>
+        static void Glades(float[,,] alpha, MapData map)
+        {
+            int ar = alpha.GetLength(0);
+            ulong fs = IslandFlora.FloraSeed(map);
+            float size = map.size;
+            System.Threading.Tasks.Parallel.For(0, ar, z =>
+            {
+                float wz = map.origin + (z + 0.5f) / ar * size;
+                for (int x = 0; x < ar; x++)
+                {
+                    float f = alpha[z, x, LForest];
+                    if (f <= 0.01f) continue;
+                    float wx = map.origin + (x + 0.5f) / ar * size;
+                    float open = 1f - Mathf.Clamp01(IslandFlora.ForestCover(fs, wx, wz) / 0.85f);
+                    if (open <= 0.01f) continue;
+                    float m = f * open;
+                    alpha[z, x, LForest] -= m;
+                    alpha[z, x, LGrass] += m * 0.6f;
+                    alpha[z, x, LLitter] += m * 0.4f;
+                }
+            });
+        }
+
+        /// <summary>
         /// The island's sand (black on basalt, golden on sandstone) down to 3 m under the water, white coral sand from
         /// 10 m down, a smooth blend between — by the fine heightmap, per texel (MECHANICS.md M19.6 "Beaches").
         /// 2026-12-09, the user's "staircase": the sand kind used to come per 16 m map cell with a hard cut at −6 m,
@@ -1091,6 +1194,60 @@ namespace SailingGame.World
                     alpha[z, x, LSandGolden] = kind == RockRelief.Sandstone || kind == RockRelief.Basalt ? sand * own : 0f;
                 }
             }
+        }
+
+        /// <summary>
+        /// 2026-12-10 (the user: "in a volcano's mouth there should be no trees, surely?"): how bare of plants each map
+        /// cell of a volcano is, 0…1 — the black ash ground of VolcanicGround (the same formula and noise: where it lies
+        /// fully, nothing grows) and the whole crater (Island.LandHeight: inside crater · 0.85 · radius of the cone's
+        /// centre; its floor can lie below where the ash starts), fading over a rim 15 % of the crater wide.
+        /// Null when the map has no volcano. IslandFlora.Scatter and the grass near the camera read it.
+        /// </summary>
+        public static float[] VolcanoBare(MapData map, ulong seed)
+        {
+            int ni = map.islands.Count;
+            bool any = false;
+            for (int q = 0; q < ni; q++) any |= map.islands[q].crater > 0f;
+            if (!any) return null;
+            int res = map.resolution;
+            var owner = new short[res * res];
+            var top = new float[ni];
+            for (int k = 0; k < res * res; k++)
+            {
+                if (map.height[k] <= 0f) { owner[k] = -1; continue; }
+                float x = map.WorldX(k % res), z = map.WorldZ(k / res), best = float.MaxValue;
+                short o = -1;
+                for (int q = 0; q < ni; q++)
+                {
+                    var isl = map.islands[q];
+                    float dx = x - isl.x, dz = z - isl.z, d = (dx * dx + dz * dz) / Mathf.Max(1f, isl.radius * isl.radius);
+                    if (d < best) { best = d; o = (short)q; }
+                }
+                owner[k] = o;
+                if (o >= 0 && map.height[k] > top[o]) top[o] = map.height[k];
+            }
+            ulong sBig = seed * 0x9E3779B97F4A7C15UL + 0x7A11UL, sFine = seed * 0xC2B2AE3D27D4EB4FUL + 0x7A12UL;
+            var bare = new float[res * res];
+            System.Threading.Tasks.Parallel.For(0, res, j =>
+            {
+                for (int i = 0; i < res; i++)
+                {
+                    int k = j * res + i, o = owner[k];
+                    if (o < 0) continue;
+                    var isl = map.islands[o];
+                    if (isl.crater <= 0f) continue;
+                    float wx = map.WorldX(i), wz = map.WorldZ(j), h = map.height[k], b = 0f;
+                    if (top[o] >= 60f && h >= 40f)
+                    {
+                        float n = 0.7f * Noise2D.Fbm(sBig, wx / 90f, wz / 90f, 2) + 0.3f * Noise2D.Fbm(sFine, wx / 25f, wz / 25f, 2);
+                        b = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((h / top[o] - 0.55f + 0.2f * n) / 0.17f));
+                    }
+                    float dr = Mathf.Sqrt((wx - isl.x) * (wx - isl.x) + (wz - isl.z) * (wz - isl.z)) / Mathf.Max(isl.radius * 0.85f, 1f);
+                    b = Mathf.Max(b, 1f - Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((dr - isl.crater) / (0.15f * isl.crater))));
+                    bare[k] = b;
+                }
+            });
+            return bare;
         }
 
         /// <summary>
@@ -1138,12 +1295,17 @@ namespace SailingGame.World
                     if (h < 40f) continue;
                     float rel = h / top[o];
                     float n = 0.7f * Noise2D.Fbm(sBig, wx / 90f, wz / 90f, 2) + 0.3f * Noise2D.Fbm(sFine, wx / 25f, wz / 25f, 2);
-                    float a = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((rel - 0.55f + 0.2f * n) / 0.17f)) * 0.95f;
+                    float a = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((rel - 0.55f + 0.2f * n) / 0.17f));
+                    // 2026-12-10: the whole crater too (its floor can lie below where the ash starts), as VolcanoBare
+                    var isl = map.islands[o];
+                    float dr = Mathf.Sqrt((wx - isl.x) * (wx - isl.x) + (wz - isl.z) * (wz - isl.z)) / Mathf.Max(isl.radius * 0.85f, 1f);
+                    a = Mathf.Max(a, 1f - Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((dr - isl.crater) / (0.15f * isl.crater)))) * 0.95f;
                     if (a <= 0f) continue;
                     float moved = 0f;
                     for (int l = 0; l < LayerCount; l++)
                     {
-                        float share = l == LBasalt || l == LGrass || l == LLitter ? a : l == LForest ? a * 0.5f : 0f;
+                        // (2026-12-10: the forest goes fully too — no trees grow in the ash any more, IslandFlora.Scatter)
+                        float share = l == LBasalt || l == LGrass || l == LLitter || l == LForest ? a : 0f;
                         float m = alpha[z, x, l] * share;
                         alpha[z, x, l] -= m; moved += m;
                     }
@@ -1268,7 +1430,8 @@ namespace SailingGame.World
             if (Flora != null) Flora.SetData(b.flora);
             Lap("flora");
             Debug.Log($"[Map] seed {lastSeed} made in {b.seconds:F2} s (worker), terrain set in {t.ElapsedMilliseconds} ms" +
-                      (b.flora != null ? $"; flora {b.flora.items.Length}: palms {b.flora.palms}, trees {b.flora.trees}, bushes {b.flora.bushes}, rocks {b.flora.rocks}, palm grounds {b.flora.palmGrounds}" : "") +
+                      (b.flora != null ? $"; flora {b.flora.items.Length}: palms {b.flora.palms}, trees {b.flora.trees}, bushes {b.flora.bushes}, rocks {b.flora.rocks}, palm grounds {b.flora.palmGrounds}, corals {b.flora.corals} ({b.flora.reefObstacles.Count} obstacles), spires {b.flora.spires}; " +
+                                         $"kinds coconut/broadleaf/fan/pandanus/umbrella/cloud/casuarina {string.Join("/", b.flora.kinds)}" : "") +
                       $"; stages: {b.stages}");
             if (!string.IsNullOrEmpty(b.subTimes)) Debug.Log($"[Map] passes, ms: {b.subTimes}");
             Debug.Log($"[Map] main thread, ms: {lap}");
@@ -1355,7 +1518,7 @@ namespace SailingGame.World
                 if (aoTex == null || aoTex.width != b.aoRes)
                 {
                     if (aoTex != null) DestroyImmediate(aoTex);
-                    aoTex = new Texture2D(b.aoRes, b.aoRes, TextureFormat.RG16, true, true)
+                    aoTex = new Texture2D(b.aoRes, b.aoRes, TextureFormat.RGBA32, true, true)   // M19.24: B = crowns' cover
                     {
                         name = "Islands Terrain AO", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear,
                         hideFlags = HideFlags.DontSave,
@@ -1395,6 +1558,9 @@ namespace SailingGame.World
             Shader.SetGlobalTexture("_IslandNormalArr", customInstance.GetTexture("_NormalArr"));
             Shader.SetGlobalVectorArray("_IslandLayerST", st);
             Shader.SetGlobalVectorArray("_IslandLayerTint", tint);
+            var foreign = ForeignTints(tint);
+            customInstance.SetVectorArray("_ForeignK", foreign);
+            Shader.SetGlobalVectorArray("_IslandForeignK", foreign);
             Shader.SetGlobalVector("_IslandMacroVar", customInstance.GetVector("_MacroVar"));
             Shader.SetGlobalVector("_LandHaze", LandHaze);   // M19.18: WeatherFog.hlsl LandFog
             Shader.SetGlobalTexture("_IslandAOTex", aoTex != null ? aoTex : (Texture)Texture2D.whiteTexture);

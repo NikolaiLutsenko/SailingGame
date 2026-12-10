@@ -285,6 +285,18 @@ namespace SailingGame.Core
                 if (inst) list.Add(new Step { name = "terrainClassic", off = () => terrain.drawInstanced = false, on = () => terrain.drawInstanced = true });
                 var sc = terrain.shadowCastingMode;
                 list.Add(new Step { name = "terrainShadows", off = () => terrain.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off, on = () => terrain.shadowCastingMode = sc });
+                // M19.24 (2026-12-10): the terrain shader's new parts, each behind a branch on its material value
+                var tm = terrain.materialTemplate;
+                void Prop(string step, string prop, Vector4 offValue)
+                {
+                    if (tm == null || !tm.HasProperty(prop)) return;
+                    Vector4 was = tm.GetVector(prop);
+                    list.Add(new Step { name = step, off = () => tm.SetVector(prop, offValue), on = () => tm.SetVector(prop, was) });
+                }
+                if (tm != null && tm.HasProperty("_Parallax")) { var pw = tm.GetVector("_Parallax"); Prop("terrainParallax", "_Parallax", new Vector4(0f, 0f, pw.z, pw.w)); }
+                Prop("terrainForeignRock", "_Foreign", Vector4.zero);
+                Prop("terrainCanopyShade", "_CanopyShade", new Vector4(0f, 0f, 0f, 1e6f));
+                Prop("terrainFarCut", "_FarCut", Vector4.zero);   // off = all layers and projections at every distance
             }
             list.Add(new Step { name = "flora", off = () => SailingGame.World.IslandFlora.SweepHidden = true, on = () => SailingGame.World.IslandFlora.SweepHidden = false });
             list.Add(new Step { name = "floraImpostors", off = () => SailingGame.World.IslandFlora.SweepImpostorsHidden = true, on = () => SailingGame.World.IslandFlora.SweepImpostorsHidden = false });
@@ -299,7 +311,7 @@ namespace SailingGame.Core
 
             var ocean = new List<Renderer>();
             foreach (var o in FindObjectsByType<OceanSurface>(FindObjectsSortMode.None))
-                ocean.AddRange(o.GetComponents<Renderer>());
+                ocean.AddRange(o.GetComponents<Renderer>()); // its pieces follow its renderer (OceanSurface.SyncPieces)
             AddRenderers(list, "ocean", ocean);
             // The islands in the sea's mirror (Ocean.shader: up to 26 steps of a ray per pixel), PLAN_Perf step 4
             var mirrorMats = new List<Material>();

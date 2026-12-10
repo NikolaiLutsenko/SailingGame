@@ -12,7 +12,7 @@ namespace SailingGame.World
     /// </summary>
     public sealed class FloraImpostors : System.IDisposable
     {
-        public const int Grid = 8, Frame = 96, MaxSlices = 24;
+        public const int Grid = 8, Frame = 96, MaxSlices = 40;   // M19.24: 33 plants (was 18)
         const float Cutout = 0.4f;
         const int DeepestMip = 3;   // 12 px a frame: deeper and the frames of the atlas run into one another
 

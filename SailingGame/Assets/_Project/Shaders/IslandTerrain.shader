@@ -20,6 +20,10 @@ Shader "SailingGame/IslandTerrain"
         _Ledge ("Green on rock ledges (x: amount, y: flatness from (normal.y), z: over, w: patchiness)", Vector) = (0.9, 0.8, 0.09, 0.9)
         _Streaks ("Rock walls: weather streaks down the face (x: amount)", Vector) = (0.28, 0, 0, 0)
         _ForestFloor ("Forest floor: drifts of dry leaves (x: amount)", Vector) = (0.7, 0, 0, 0)
+        _Parallax ("Rock parallax (x: depth, m; y: fade end, m)", Vector) = (0.35, 40, 0, 0)
+        _Foreign ("Beds of another rock in the rock (x: amount)", Vector) = (0.75, 0, 0, 0)
+        _FarCut ("Far away fewer layers (x: from, y: to, m)", Vector) = (600, 900, 0, 0)
+        _CanopyShade ("Under the crowns (x: ambient off, y: colour, z: sun off far away, w: from, m)", Vector) = (0.45, 0.12, 0.7, 230)
         [NoScaleOffset] _AOTex ("Baked AO (set from script)", 2D) = "white" {}
         [NoScaleOffset] _LandNrm ("Land normals RG (set from script)", 2D) = "bump" {}
         _LandNrmOn ("Land normals on (set from script)", Float) = 0
@@ -50,6 +54,11 @@ Shader "SailingGame/IslandTerrain"
         float4 _Ledge;                             // x: green on rock benches, y: normal.y where it starts, z: over how much, w: patchiness
         float4 _Streaks;                           // x: weather streaks on rock walls
         float4 _ForestFloor;                       // x: drifts of dry leaves over the forest floor
+        float4 _Parallax;                          // M19.24: x rock relief depth (m), y where it is gone (m)
+        float4 _Foreign;                           // M19.24: x share of the other rock's beds
+        float4 _ForeignK[16];                      // M19.24: colour factor of the beds in each host layer (IslandMap.ForeignTints)
+        float4 _CanopyShade;                       // M19.24: x ambient, y colour, z sun (far), w from (m)
+        float4 _FarCut;                            // PLAN_Perf 2026-12-10: x..y (m) the third layer fades, the wall projections sharpen
         float4 _LayerAlt[TERRAIN_MAX_LAYERS];      // M19.21/23: x the layer's first other texture slice (−1 none), y how many
         float4 _AltTint[16];                       // M19.23: tint of each other texture, by slice − 16
         TEXTURE2D(_LandNrm); SAMPLER(sampler_LandNrm);
@@ -169,6 +178,11 @@ Shader "SailingGame/IslandTerrain"
             #include "IslandLayerAlt.hlsl"
             // the pixel's map xz: the second texture's share comes from it in every projection (walls too)
             static float2 gAltXZ;
+            // M19.24: the pixel's map-local height (the foreign rock's beds), how much of a wall it is, and the parallax:
+            // the view's way across the current projection's uv per metre of relief (× the pom fade)
+            static float gAltY, gSide;
+            static float2 gParDir;
+            static float gPom;
 
             void SampleVariant(uint l, float2 uv, float2 dx, float2 dy, float2 off, uint r, out half4 albedo, out half2 nxy)
             {
@@ -189,6 +203,13 @@ Shader "SailingGame/IslandTerrain"
             {
                 float4 st = _LayerST[l];
                 float2 uv = xz * st.x, gx = dx * st.x, gy = dy * st.x;
+                // M19.24 (PLAN_TerrainAAA 9.1): rock and stony layers close up — offset mapping by the layer's real
+                // height (Depth Anything, height_comfy.py): the high parts of the relief shift toward the eye, cracks sink
+                [branch] if (gPom > 0.001 && st.w >= 0.8)
+                {
+                    half hh = SAMPLE_TEXTURE2D_ARRAY_GRAD(_AlbedoArr, sampler_AlbedoArr, uv, l, gx, gy).a;
+                    uv += gParDir * ((hh - 0.5) * _Parallax.x * gPom) * st.x;
+                }
                 float k = (ValueNoise(uv / 3.1 + l * 7.31) * 0.5 + 0.5) * 6.0;
                 float ia = floor(k), f = frac(k);
                 float2 ha = float2(Hash21(float2(ia, l)), Hash21(float2(ia + 19.0, l))) * 0.5 + 0.5;
@@ -261,6 +282,24 @@ Shader "SailingGame/IslandTerrain"
                     float2 ud = mul(float2x2(0.6, -0.8, 0.8, 0.6), uv) * 3.7 + 0.31;
                     half2 nd = SAMPLE_TEXTURE2D_ARRAY_GRAD(_NormalArr, sampler_NormalArr, ud, t < 0.5 ? sa : sb, gx * 3.7, gy * 3.7).rg * 2.0h - 1.0h;
                     n += mul(float2x2(0.6, 0.8, -0.8, 0.6), nd) * (half)(near * _DetailNormal.x);
+                }
+                // M19.24 (10.4): beds of another rock in this one, blended by height, tinted halfway to this rock's mean
+                uint fl = RockForeignSlice(l);
+                [branch] if (fl != 0xFFFFu && _Foreign.x > 0.0)
+                {
+                    float fsh = RockForeignShare(float3(gAltXZ.x, gAltY, gAltXZ.y)) * _Foreign.x * (0.45 + 0.55 * gSide);
+                    [branch] if (fsh > 0.01)
+                    {
+                        float2 uf = uv * 1.13 + 0.71;
+                        half4 fa = SAMPLE_TEXTURE2D_ARRAY_GRAD(_AlbedoArr, sampler_AlbedoArr, uf, fl, gx * 1.13, gy * 1.13);
+                        half2 fn = SAMPLE_TEXTURE2D_ARRAY_GRAD(_NormalArr, sampler_NormalArr, uf, fl, gx * 1.13, gy * 1.13).rg * 2.0h - 1.0h;
+                        // its final mean colour halfway (geometric) between the host's and its own: × √(mHost·tFor / (mFor·tHost)),
+                        // worked out once from the layers' mean colours (IslandMap.ForeignTints)
+                        fa.rgb *= (half3)_ForeignK[l].rgb;
+                        float tf = saturate(fsh + (fa.a - albedo.a) * 0.5 * saturate(fsh * (1.0 - fsh) * 4.0));
+                        albedo = lerp(albedo, fa, tf);
+                        n = lerp(n, fn, (half)tf);
+                    }
                 }
                 albedo.rgb *= _LayerTint[l].rgb;
                 half z = sqrt(saturate(1.0h - dot(n, n)));
@@ -415,11 +454,16 @@ Shader "SailingGame/IslandTerrain"
                     w0 = g0 ? v : w0;             i0 = g0 ? (uint)l : i0;
                 }
                 w1 = max(w1, 0.0); w2 = max(w2, 0.0);
+                float viewDist = distance(i.positionWS, GetCameraPositionWS());
+                // 2026-12-10 (PLAN_Perf, the user: "from 600 m"): far away the third layer fades out smoothly over
+                // 600–900 m (its share is small and its detail is under a pixel there), and the projections on the walls
+                // below sharpen: every pixel then reads 2 layers in 1–2 projections instead of up to 3 in 3
+                float farCut = _FarCut.y > _FarCut.x ? smoothstep(_FarCut.x, _FarCut.y, viewDist) : 0.0;
+                w2 *= 1.0 - farCut;
                 float sum = max(w0 + w1 + w2, 1e-4);
                 w0 /= sum; w1 /= sum; w2 /= sum;
 
                 float2 xz = i.positionOS.xz;
-                float viewDist = distance(i.positionWS, GetCameraPositionWS());
                 float far = smoothstep(40.0, 300.0, viewDist);
                 float near = 1.0 - smoothstep(_DetailNormal.y * 0.4, _DetailNormal.y, viewDist);
                 float3 N = Ng;
@@ -430,15 +474,26 @@ Shader "SailingGame/IslandTerrain"
                 float side = saturate((0.75 - N.y) / 0.2);
                 float2 wsXZ = pow(abs(N.xz), 4.0);
                 wsXZ /= max(wsXZ.x + wsXZ.y, 1e-5);
+                {
+                    float c = 0.12 * farCut;   // a weight under c goes to 0, the rest stretches: continuous, no pop
+                    side = saturate((side - c) / (1.0 - 2.0 * c));
+                    wsXZ = saturate((wsXZ - c) / (1.0 - 2.0 * c));
+                    wsXZ /= max(wsXZ.x + wsXZ.y, 1e-5);
+                }
                 float wTop = 1.0 - side, wX = side * wsXZ.x, wZ = side * wsXZ.y;
                 half3 albedo = 0, nWS = 0; half smooth = 0;
                 // derivatives outside the branches (undefined inside them)
                 float2 zy = i.positionOS.zy, xy = i.positionOS.xy;
                 gAltXZ = xz;
+                gAltY = i.positionOS.y;
+                gSide = side;
+                float3 V = normalize(GetCameraPositionWS() - i.positionWS);
+                gPom = 1.0 - smoothstep(_Parallax.y * 0.5, _Parallax.y, viewDist);
                 float2 dxT = ddx(xz), dyT = ddy(xz), dxX = ddx(zy), dyX = ddy(zy), dxZ = ddx(xy), dyZ = ddy(xy);
                 [branch] if (wTop > 0.02)
                 {
                     half3 a; half sm; half3 nt;
+                    gParDir = V.xz / max(dot(V, N), 0.25);
                     LayersAt(xz, dxT, dyT, i0, i1, i2, w0, w1, w2, far, near, a, sm, nt);
                     float3 T = normalize(cross(N, float3(0, 0, 1)));   // u along +x, v along +z
                     float3 B = cross(T, N);
@@ -447,6 +502,7 @@ Shader "SailingGame/IslandTerrain"
                 [branch] if (wX > 0.02)   // a wall facing ±x: u along z, v up
                 {
                     half3 a; half sm; half3 nt;
+                    gParDir = V.zy / max(abs(V.x), 0.25);
                     LayersAt(zy, dxX, dyX, i0, i1, i2, w0, w1, w2, far, near, a, sm, nt);
                     float3 T = normalize(float3(0, 0, 1) - N * N.z), B = normalize(float3(0, 1, 0) - N * N.y);
                     albedo += a * wX; smooth += sm * wX; nWS += (T * nt.x + B * nt.y + N * nt.z) * wX;
@@ -454,6 +510,7 @@ Shader "SailingGame/IslandTerrain"
                 [branch] if (wZ > 0.02)   // a wall facing ±z: u along x, v up
                 {
                     half3 a; half sm; half3 nt;
+                    gParDir = V.xy / max(abs(V.z), 0.25);
                     LayersAt(xy, dxZ, dyZ, i0, i1, i2, w0, w1, w2, far, near, a, sm, nt);
                     float3 T = normalize(float3(1, 0, 0) - N * N.x), B = normalize(float3(0, 1, 0) - N * N.y);
                     albedo += a * wZ; smooth += sm * wZ; nWS += (T * nt.x + B * nt.y + N * nt.z) * wZ;
@@ -522,10 +579,25 @@ Shader "SailingGame/IslandTerrain"
                 }
                 // Baked AO (IslandMap.AmbientOcclusion; PLAN_TerrainAAA 7.4, MECHANICS.md M19.11): valleys and the feet of
                 // walls darker, also in the colour, so they read under an overcast sky too
-                half ao = SAMPLE_TEXTURE2D(_AOTex, sampler_AOTex, xz * _ControlUV.xy).r;
+                half4 aoS = SAMPLE_TEXTURE2D(_AOTex, sampler_AOTex, xz * _ControlUV.xy);
+                half ao = aoS.r;
                 sd.albedo *= lerp(1.0h, ao, (half)_AOStrength.y);
                 sd.smoothness = smooth;
                 sd.occlusion = lerp(1.0h, ao, (half)_AOStrength.x);
+                // M19.24 (PLAN_TerrainAAA 9.6): under the crowns (AO texture B: their cover, IslandMap.AmbientOcclusion) the
+                // sky is hidden — less ambient, a little darker colour, everywhere; the sun in dappled patches (≈ 3 m) only
+                // beyond the real shadows' reach (trees cast their own nearer), not where the canopy texture is drawn
+                {
+                    half cover = aoS.b * (half)(1.0 - canopy);
+                    sd.occlusion *= 1.0h - cover * (half)_CanopyShade.x;
+                    sd.albedo *= 1.0h - cover * (half)_CanopyShade.y;
+                    float farSun = smoothstep(_CanopyShade.w, _CanopyShade.w + 70.0, viewDist);
+                    [branch] if (farSun > 0.001 && cover > 0.01)
+                    {
+                        float dapple = saturate(0.55 + 0.6 * ValueNoise(xz / 3.3 + 1.9) + 0.3 * ValueNoise(xz / 1.2 + 6.1));
+                        gSunShade = (half)(1.0 - cover * dapple * _CanopyShade.z * farSun);
+                    }
+                }
                 sd.alpha = 1.0h;
 
                 InputData d = (InputData)0;

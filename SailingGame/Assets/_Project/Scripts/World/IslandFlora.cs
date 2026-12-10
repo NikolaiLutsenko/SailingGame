@@ -63,7 +63,48 @@ namespace SailingGame.World
         /// <summary>The brown rock (sandstone material): every stone on the sand and in the surf takes it (CLAUDE.md, the
         /// user 2026-12-09: "stones in the sand — only objects, with that brown rock texture").</summary>
         public const int BeachRockKind = 2;
-        public const int PalmBase = 0, TreeBase = PalmBase + Variants, BushBase = TreeBase + Variants;
+        /// <summary>
+        /// Kinds of trees (M19.24, PLAN_TerrainAAA 10.2 / 9.4; the user: "more kinds of trees, groves of their own and
+        /// mixed"): 0 coconut palm, 1 broadleaf (6 shapes each, as before), then 3 shapes each of 2 fan palm, 3 pandanus,
+        /// 4 umbrella tree, 5 cloud-forest tree, 6 casuarina. Each grows in its own niche (<see cref="Niche"/>).
+        /// </summary>
+        public const int KindCount = 7, NewKinds = 5, KindVariants = 3;
+        public const int KCoconut = 0, KBroadleaf = 1, KFan = 2, KPandanus = 3, KUmbrella = 4, KCloud = 5, KCasuarina = 6;
+        public const int PalmBase = 0, TreeBase = PalmBase + Variants, SpeciesBase = TreeBase + Variants;
+        public const int BushBase = SpeciesBase + NewKinds * KindVariants;
+        public static int KindBase(int kind) => kind == KCoconut ? PalmBase : kind == KBroadleaf ? TreeBase : SpeciesBase + (kind - 2) * KindVariants;
+        public static int KindShapes(int kind) => kind < 2 ? Variants : KindVariants;
+        /// <summary>The kind of a tree prototype (proto &lt; BushBase).</summary>
+        public static int KindOf(int proto) => proto < TreeBase ? KCoconut : proto < SpeciesBase ? KBroadleaf : 2 + (proto - SpeciesBase) / KindVariants;
+        /// <summary>Nominal height of a plant prototype, m (× the instance's scale).</summary>
+        public static float ProtoHeight(int proto)
+        {
+            if (proto >= BushBase) return proto < RockBase ? FloraMeshes.BushHeight : 2f;
+            switch (KindOf(proto))
+            {
+                case KCoconut: return FloraMeshes.PalmHeight;
+                case KBroadleaf: return FloraMeshes.TreeHeight;
+                case KFan: return FloraMeshes.FanPalmHeight;
+                case KPandanus: return FloraMeshes.PandanusHeight;
+                case KUmbrella: return FloraMeshes.UmbrellaHeight;
+                case KCloud: return FloraMeshes.CloudTreeHeight;
+                default: return FloraMeshes.CasuarinaHeight;
+            }
+        }
+        /// <summary>Crown radius of a tree prototype, m (× scale): the canopy's shade on the ground (M19.24, 9.6).</summary>
+        public static float CrownRadius(int proto)
+        {
+            switch (KindOf(proto))
+            {
+                case KCoconut: return 4.5f;
+                case KBroadleaf: return 5f;
+                case KFan: return 3f;
+                case KPandanus: return 3f;
+                case KUmbrella: return 7.5f;
+                case KCloud: return 4f;
+                default: return 3.5f;
+            }
+        }
         /// <summary>Rocks: base + (shape · 2 + big) · RockKinds + kind.</summary>
         public const int RockBase = BushBase + Variants;
         /// <summary>Cliff masses (FloraMeshes.Cliff): base + shape · RockKinds + kind; each kind has its own meshes.</summary>
@@ -71,7 +112,9 @@ namespace SailingGame.World
         /// <summary>Ground under palms on the sand and dry fronds lying round them (M19.15).</summary>
         public const int GroundBase = CliffBase + FloraMeshes.CliffShapes * RockKinds;
         public const int FrondBase = GroundBase + FloraMeshes.GroundPatchVariants;
-        public const int ProtoCount = FrondBase + FloraMeshes.DryFrondVariants;
+        /// <summary>M19.24: coral heads, tables, ridges on the reefs (FloraMeshes.Reef).</summary>
+        public const int ReefBase = FrondBase + FloraMeshes.DryFrondVariants;
+        public const int ProtoCount = ReefBase + FloraMeshes.ReefShapes;
         public const float ChunkSize = 400f;
 
         public static int RockProto(int shape, bool big, int kind) => RockBase + (shape * 2 + (big ? 1 : 0)) * RockKinds + kind;
@@ -93,7 +136,28 @@ namespace SailingGame.World
             public int chunksX;
             public float origin;
             public float[] chunkMinY, chunkMaxY;
-            public int palms, trees, bushes, rocks, palmGrounds;
+            public int palms, trees, bushes, rocks, palmGrounds, corals, spires;
+            /// <summary>Trees of each kind (KCoconut …), for the log.</summary>
+            public int[] kinds = new int[KindCount];
+            /// <summary>
+            /// M19.24 (PLAN_TerrainAAA 10.5, the user: reefs "with collisions like the islands and shoals, later"): every
+            /// coral mass as a round obstacle — x, z (map), radius, top y (m; above 0 it stands out of the water). Ready for
+            /// grounding and the bot's map of obstacles; nothing collides with it yet (as with the islands, M19.3).
+            /// </summary>
+            public List<Vector4> reefObstacles = new List<Vector4>();
+            /// <summary>The plants' seed (FloraSeed): the grass near the camera takes the same density mask.</summary>
+            public ulong seed;
+            /// <summary>How bare of plants each map cell of a volcano is (IslandMap.VolcanoBare; null: no volcano).</summary>
+            public float[] bare;
+            public int bareRes;
+            public float bareOrigin, bareCell;
+            public float BareAt(float x, float z)
+            {
+                if (bare == null) return 0f;
+                int i = Mathf.Clamp(Mathf.RoundToInt((x - bareOrigin) / bareCell), 0, bareRes - 1);
+                int j = Mathf.Clamp(Mathf.RoundToInt((z - bareOrigin) / bareCell), 0, bareRes - 1);
+                return bare[j * bareRes + i];
+            }
         }
 
         // ------------------------------------------------------------------ scatter (worker thread: no Unity API)
@@ -226,11 +290,69 @@ namespace SailingGame.World
                         * Mathf.Clamp01((1.2f - slope[k]) / 0.3f) * Mathf.Clamp01((slope[k] - 0.2f) / 0.15f);
                 sc[k] = s;
             }
+            // M19.24 (9.2): the generator's scree fans (Talus, v14) are scree too
+            if (m.talus != null)
+                for (int k = 0; k < n; k++) if (m.talus[k] > sc[k] && h[k] > 0.5f) sc[k] = m.talus[k];
             return sc;
         }
 
+        /// <summary>The seed of a map's plants (the scatter and IslandMap's glades share it).</summary>
+        public static ulong FloraSeed(MapData m) => MapHash.Hash((ulong)(uint)m.seed, 0xF10A);
+
+        /// <summary>
+        /// The forest's density mask (M19.24, PLAN_TerrainAAA 10.3; the user: "the trees pour out evenly"): × on the
+        /// trees' chance, 0 … 1.45. Three octaves (≈ 320, 90 and 28 m) with a threshold: glades — about one tenth of the
+        /// forest bare, another tenth thinning to them — and thickets 1.45× where the noise is high. IslandMap turns the
+        /// forest floor of the glades to grass with the same mask, so a glade reads from afar too.
+        /// </summary>
+        public static float ForestCover(ulong floraSeed, float x, float z)
+        {
+            ulong s = MapHash.Hash(floraSeed, 4);
+            float n = 0.6f * Noise2D.Fbm(s, x / 320f, z / 320f, 2) + 0.3f * Noise2D.Fbm(s + 1, x / 90f, z / 90f, 2)
+                    + 0.1f * Noise2D.Fbm(s + 2, x / 28f, z / 28f, 1);
+            float open = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((n + 0.3f) / 0.12f));
+            return open * (1f + 0.45f * Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((n - 0.1f) / 0.2f)));
+        }
+
+        /// <summary>
+        /// How far from the water a palm may stand, m (M19.24, PLAN_TerrainAAA 10.1; the user: "no palms by the water"):
+        /// 30 m ± 8 m by a slow noise (≈ 70 m), so the line where the palms begin is ragged, not a contour. Nearer —
+        /// bushes, the ground under them and stones only.
+        /// </summary>
+        public static float PalmSetback(ulong floraSeed, float x, float z) =>
+            30f + 8f * Mathf.Clamp(Noise2D.Fbm(MapHash.Hash(floraSeed, 5), x / 70f, z / 70f, 2) / 0.3f, -1.5f, 1.5f);
+
+        /// <summary>
+        /// Where each kind of tree grows (M19.24, PLAN_TerrainAAA 10.2 + 9.4 "vegetation by height and moisture"), its
+        /// weight 0…≈1.5 at a spot: shore — m to the water; h — height, m; rel — height over the island's top
+        /// (0 shore … 1 summit); wet / dry — the ground's hollowness (valleys, river courses) or crest-ness, 0…1;
+        /// slope (rise per m); sand — the spot is beach. The scatter multiplies it by the kind's own grove noise.
+        /// </summary>
+        public static float Niche(int kind, float shore, float h, float rel, float wet, float dry, float slope, bool sand, float setback)
+        {
+            float S(float v, float a, float b) => Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((v - a) / (b - a)));
+            bool palmOk = shore >= setback;
+            switch (kind)
+            {
+                case KCoconut:   // the coast and the lowlands
+                    return palmOk ? (1f - S(shore, 160f, 320f) * 0.85f) * (1f - S(h, 25f, 60f) * 0.9f) * (sand ? 1.2f : 1f) : 0f;
+                case KFan:       // moist lowland and lower slopes, under and among the broadleaf
+                    return palmOk && !sand ? 0.55f * (1f - S(rel, 0.35f, 0.65f)) * (0.4f + wet) : 0f;
+                case KPandanus:  // the back of the beach and the coastal scrub
+                    return shore >= setback * 0.8f ? 0.75f * (1f - S(shore, 60f, 160f)) * (1f - S(h, 10f, 25f)) * (sand ? 1f : 0.6f) : 0f;
+                case KBroadleaf: // inland, wetter ground, up to the cloud forest
+                    return sand ? 0f : S(shore, 40f, 160f) * (0.55f + 0.8f * wet) * (1f - 0.7f * S(rel, 0.62f, 0.85f)) * (1f - 0.4f * dry);
+                case KUmbrella:  // open dry lowland and gentle dry slopes
+                    return sand ? 0f : 0.45f * S(shore, 40f, 120f) * (0.3f + dry) * (1f - S(rel, 0.4f, 0.65f)) * (1f - S(slope, 0.5f, 0.9f));
+                case KCloud:     // the summits: low dense mossy forest above ≈ 60 % of the island's height
+                    return sand ? 0f : 1.6f * S(rel, 0.52f, 0.72f) * S(h, 45f, 90f);
+                default:         // casuarina: windswept dry ridges and steep slopes, and the sandy backshore
+                    return (sand ? (palmOk ? 0.25f : 0f) : 0.6f * dry * S(slope, 0.25f, 0.7f) + 0.15f * S(rel, 0.3f, 0.6f)) * (1f - 0.8f * S(rel, 0.75f, 0.9f));
+            }
+        }
+
         /// <summary>Places the plants and rocks of a map (deterministic from its seed).</summary>
-        public static Data Scatter(MapData m, Settings s, byte[] rockKind, TerrainDetail detail = null, float[] scree = null, float[] channel = null)
+        public static Data Scatter(MapData m, Settings s, byte[] rockKind, TerrainDetail detail = null, float[] scree = null, float[] channel = null, float[] volcanoBare = null)
         {
             int res = m.resolution;
             float cell = m.cellSize;
@@ -250,13 +372,45 @@ namespace SailingGame.World
             var nearHigh = (float[])h.Clone();
             RockRelief.MaxFilter(nearHigh, res, 12);
 
-            var list = new List<Instance>(64 * 1024);
-            ulong seed = MapHash.Hash((ulong)(uint)m.seed, 0xF10A);
+            // M19.24 (9.4): the ground's hollowness — the mean of the heights round it (≈ ±50 m) minus its own: + in
+            // valleys and hollows (wet), − on crests and spurs (dry); and each island's top (the highest ground within
+            // ≈ 640 m) for the height over the island
+            var mean = new float[res * res];
+            {
+                var tmpB = new float[res * res];
+                for (int k = 0; k < mean.Length; k++) mean[k] = System.Math.Max(0f, h[k]);
+                for (int pass = 0; pass < 2; pass++) { Blur(mean, tmpB, res, 3, true); Blur(tmpB, mean, res, 3, false); }
+            }
+            // (on a 4× coarser grid: a 40-cell max filter at full size was ≈ 0.2 s)
+            int cr = (res + 3) / 4;
+            var topC = new float[cr * cr];
+            for (int k = 0; k < topC.Length; k++) topC[k] = float.MinValue;
+            for (int j = 0; j < res; j++)
+                for (int i = 0; i < res; i++)
+                {
+                    int q = (j / 4) * cr + i / 4;
+                    if (h[j * res + i] > topC[q]) topC[q] = h[j * res + i];
+                }
+            RockRelief.MaxFilter(topC, cr, 10);
+            float IslandTop(int i, int j) => topC[(j / 4) * cr + i / 4];
+
+            ulong seed = FloraSeed(m);
             ulong sClump = MapHash.Hash(seed, 1);
             ulong sGrove = MapHash.Hash(seed, 2);   // M19.18: palm groves on the beaches
-            var d = new Data();
-
-            for (int j = 1; j < res - 1; j++)
+            ulong sKinds = MapHash.Hash(seed, 3);   // M19.24: each kind's own grove noise
+            var d = new Data { seed = seed, bare = volcanoBare, bareRes = res, bareOrigin = m.origin, bareCell = cell };
+            // 2026-12-10 (PLAN_Perf, the user: "yes"): the rows on all cores. Every cell has its own random numbers
+            // (MapHash of the cell) and every row its own list and counts, joined in row order afterwards: the same
+            // plants, in the same order, as one thread made them (was ≈ 1.4 s on one core)
+            var rowItems = new List<Instance>[res];
+            var rowData = new Data[res];
+            System.Threading.Tasks.Parallel.For(1, res - 1, j =>
+            {
+                var rl = new List<Instance>(64);
+                var rd = new Data();
+                var kindW = new float[KindCount];
+                rowItems[j] = rl;
+                rowData[j] = rd;
                 for (int i = 1; i < res - 1; i++)
                 {
                     int k = j * res + i;
@@ -276,7 +430,7 @@ namespace SailingGame.World
                     {
                         float x = x0 + rng.Range(-0.5f, 0.5f) * cell, z = z0 + rng.Range(-0.5f, 0.5f) * cell;
                         float y = detail != null ? detail.Height(x, z) : m.Sample(x, z);
-                        list.Add(new Instance
+                        rl.Add(new Instance
                         {
                             proto = (ushort)proto, x = x, y = y - sink, z = z, yaw = rng.Range(0f, 360f),
                             tiltX = rng.Range(-tilt, tilt), tiltZ = rng.Range(-tilt, tilt), scale = scale,
@@ -305,13 +459,13 @@ namespace SailingGame.World
                         Vector3 nl = Quaternion.Euler(0f, -yaw, 0f) * nrm;
                         float tz = Mathf.Asin(Mathf.Clamp(-nl.x, -1f, 1f)) * Mathf.Rad2Deg;
                         float tx = Mathf.Atan2(nl.z, nl.y) * Mathf.Rad2Deg;
-                        list.Add(new Instance { proto = (ushort)proto, x = px, y = y + lift, z = pz, yaw = yaw, tiltX = tx, tiltZ = tz, scale = scale });
+                        rl.Add(new Instance { proto = (ushort)proto, x = px, y = y + lift, z = pz, yaw = yaw, tiltX = tx, tiltZ = tz, scale = scale });
                     }
                     // M19.15 (the user: a palm on the sand "is just on yellow — the eye catches on it; put some texture under
                     // it, not the same one"): a patch of litter, dark earth and roots under it, and 0–3 dry fronds round it
                     void PalmGround(Vector2 at, float palmScale)
                     {
-                        d.palmGrounds++;
+                        rd.palmGrounds++;
                         Lay(GroundBase + rng.Range(0, FloraMeshes.GroundPatchVariants), at.x, at.y,
                             rng.Range(2.2f, 4.2f) * Mathf.Sqrt(palmScale), 0.03f, rng.Range(0f, 360f));
                         int fronds = rng.Range(0, 4);
@@ -322,32 +476,82 @@ namespace SailingGame.World
                                 rng.Range(0.75f, 1.15f), 0.01f, rng.Range(0f, 360f));
                         }
                     }
-                    bool palmy = shore < 140f || hk < 14f;   // palms by the sea and on the lowlands
+                    // M19.24: the spot's niche — hollow (wet) or crest (dry), height over the island, the palms' setback,
+                    // the forest's density mask (10.3: glades and thickets, denser in valleys, thinner on crests)
+                    float hollow = mean[k] - System.Math.Max(0f, hk);
+                    float chanK = channel != null ? channel[k] : 0f;
+                    float wet = Mathf.Clamp01(hollow / 12f + chanK * 0.8f), dry = Mathf.Clamp01(-hollow / 12f);
+                    float top = IslandTop(i, j);
+                    float rel = top > 5f ? Mathf.Clamp01(hk / top) : 0f;
+                    // the tree may land up to half a cell nearer the water than the cell's centre: the setback counts that
+                    bool landHere = hk > 0f;
+                    float setback = landHere ? PalmSetback(seed, x0, z0) + 0.5f * cell : 0f;
+                    bool sandHere = b == Biome.Sand;
+                    float cover = landHere && (b == Biome.Forest || b == Biome.Grass) ? ForestCover(seed, x0, z0) * (1f + 0.35f * wet) * (1f - 0.35f * dry) : 1f;
+                    bool kindsReady = false;
+                    float kindSum = 0f;
+                    // M19.24 (10.2): which kind a tree here is — each kind's niche × its own grove noise (≈ 260 m: where one
+                    // kind's noise is high it rules a grove of its own, where several are close the forest is mixed) × tight
+                    // clumps (≈ 30 m: small groups of one kind inside a mixed wood); a weighted draw
+                    int PickKind()
+                    {
+                        if (!kindsReady)
+                        {
+                            kindsReady = true;
+                            for (int q = 0; q < KindCount; q++)
+                            {
+                                float w = Niche(q, shore, hk, rel, wet, dry, slope, sandHere, setback);
+                                if (w > 0f)
+                                {
+                                    ulong sq = MapHash.Hash(sKinds, (ulong)q);
+                                    float g = Mathf.Clamp01(0.5f + 1.4f * Noise2D.Fbm(sq, x0 / 260f, z0 / 260f, 2));
+                                    float c = 0.6f + 0.8f * Mathf.Clamp01(0.5f + 1.5f * Noise2D.Fbm(sq + 7, x0 / 30f, z0 / 30f, 1));
+                                    w *= (0.06f + 1.5f * g * g) * c;
+                                }
+                                kindW[q] = w; kindSum += w;
+                            }
+                        }
+                        if (kindSum <= 1e-5f) return -1;
+                        float r = rng.Range(0f, kindSum);
+                        int last = -1;
+                        for (int q = 0; q < KindCount; q++)
+                        {
+                            if (kindW[q] <= 0f) continue;
+                            last = q;
+                            r -= kindW[q];
+                            if (r <= 0f) return q;
+                        }
+                        return last;
+                    }
+                    // a volcano's ash and crater (IslandMap.VolcanoBare): no trees; a few shrubs only on the ash's ragged edge
+                    float alive = volcanoBare != null ? 1f - volcanoBare[k] : 1f;
                     void Tree(float chance)
                     {
-                        if (!rng.Chance(chance * s.tree) || slope > 1.45f) return;   // v11: 1.1 → 1.45 with the forest up the steeper mountains   // 2026-12-09 (late night): was 0.9 — forest up the ≈ 40° valley sides
-                        bool palm = rng.Chance(palmy ? 0.75f : 0.1f);
-                        if (palm)
-                        {
-                            float ps = Spread(ref rng, 0.6f, 1.5f);
-                            var at = Put(PalmBase + rng.Range(0, Variants), ps, 0.4f, 0f);
-                            d.palms++;
-                            if (SandShare(at.x, at.y) > 0.25f) PalmGround(at, ps);
-                        }
-                        else { Put(TreeBase + rng.Range(0, Variants), Spread(ref rng, 0.55f, 1.7f), 0.5f, 3f); d.trees++; }
+                        if (!rng.Chance(chance * s.tree * alive * alive) || slope > 1.45f) return;   // v11: 1.1 → 1.45 with the forest up the steeper mountains   // 2026-12-09 (late night): was 0.9 — forest up the ≈ 40° valley sides
+                        int kd = PickKind();
+                        if (kd < 0) return;
+                        int proto = KindBase(kd) + rng.Range(0, KindShapes(kd));
+                        float sc = kd == KCoconut ? Spread(ref rng, 0.6f, 1.5f) : kd == KBroadleaf ? Spread(ref rng, 0.55f, 1.7f)
+                                 : kd == KCloud ? Spread(ref rng, 0.6f, 1.3f) : Spread(ref rng, 0.65f, 1.35f);
+                        float sink = kd == KPandanus ? 0.3f : kd == KCoconut ? 0.4f : 0.5f;
+                        float tilt = kd == KCoconut || kd == KFan || kd == KCasuarina ? 1.5f : kd == KCloud ? 6f : 3f;
+                        var at = Put(proto, sc, sink, tilt);
+                        rd.kinds[kd]++;
+                        if (kd == KCoconut || kd == KFan) rd.palms++; else rd.trees++;
+                        if ((kd == KCoconut || kd == KPandanus) && SandShare(at.x, at.y) > 0.25f) PalmGround(at, sc);
                     }
                     void Bush(float chance)
                     {
-                        if (!rng.Chance(chance * s.bush) || slope > 1.5f) return;   // v11: was 1.2
+                        if (!rng.Chance(chance * s.bush * alive) || slope > 1.5f) return;   // v11: was 1.2
                         Put(BushBase + rng.Range(0, Variants), Spread(ref rng, 0.45f, 2f), 0.2f, 6f);
-                        d.bushes++;
+                        rd.bushes++;
                     }
                     void Rock(float chance, bool big, float minS, float maxS, float sinkShare)
                     {
                         if (!rng.Chance(chance * s.rock)) return;
                         float sc = rng.Range(minS, maxS);
                         Put(RockProto(rng.Range(0, RockShapes), big, kind), sc, sc * sinkShare, 25f);
-                        d.rocks++;
+                        rd.rocks++;
                     }
                     // A group of brown stones on the sand or in the surf (2026-12-09, replaces the shingle and beachrock
                     // textures, CLAUDE.md): 2–6 pieces round one spot, one bigger, slabs lying flat, the rest half buried
@@ -364,12 +568,12 @@ namespace SailingGame.World
                             int shape = rng.Chance(0.3f) ? 4 : rng.Chance(0.35f) ? rng.Range(5, 7) : rng.Range(0, 4);
                             float tilt = shape == 4 ? 6f : 18f;
                             float y = detail != null ? detail.Height(x, z) : m.Sample(x, z);
-                            list.Add(new Instance
+                            rl.Add(new Instance
                             {
                                 proto = (ushort)RockProto(shape, sc > 2.5f, BeachRockKind), x = x, y = y - sc * rng.Range(0.2f, 0.45f), z = z,
                                 yaw = rng.Range(0f, 360f), tiltX = rng.Range(-tilt, tilt), tiltZ = rng.Range(-tilt, tilt), scale = sc,
                             });
-                            d.rocks++;
+                            rd.rocks++;
                         }
                     }
                     float screeHere = scree != null ? scree[k] : 0f;
@@ -428,12 +632,12 @@ namespace SailingGame.World
                             if (Gh(x + sx * r, z + sz * r) < y - sc * 0.6f) return;             // the sides
                             if (Gh(x - sx * r, z - sz * r) < y - sc * 0.6f) return;
                         }
-                        list.Add(new Instance
+                        rl.Add(new Instance
                         {
                             proto = (ushort)CliffProto(shape, kind), x = x, y = y - sc * rng.Range(0.25f, 0.45f), z = z, yaw = yaw,
                             tiltX = -rng.Range(0f, 12f), tiltZ = rng.Range(-6f, 6f), scale = sc,
                         });
-                        d.rocks++;
+                        rd.rocks++;
                     }
                     // the shapes each rock breaks into: basalt columns and slabs, karst walls and spires, sandstone blocks
                     // M19.16 (the user: green on every ledge, as on the references): undergrowth where the detailed
@@ -449,12 +653,83 @@ namespace SailingGame.World
                             float y = G(x, z);
                             float sx = (G(x + e, z) - G(x - e, z)) / (2f * e), sz = (G(x, z + e) - G(x, z - e)) / (2f * e);
                             if (sx * sx + sz * sz > 0.7f * 0.7f || y < 3f) continue;   // ≈ 35°: the risers stay bare
-                            list.Add(new Instance
+                            rl.Add(new Instance
                             {
                                 proto = (ushort)(BushBase + rng.Range(0, Variants)), x = x, y = y - 0.2f, z = z, yaw = rng.Range(0f, 360f),
                                 tiltX = rng.Range(-6f, 6f), tiltZ = rng.Range(-6f, 6f), scale = Spread(ref rng, 0.45f, 1.6f),
                             });
-                            d.bushes++;
+                            rd.bushes++;
+                        }
+                    }
+
+                    // M19.24 (PLAN_TerrainAAA 9.3, the plan: "the heightmap holds no overhangs or needles; the mountains'
+                    // silhouette is seen from the whole map"): knife blades and spires of rock on the sharpest crests — a
+                    // cell that falls ≥ 9 m to both sides along one of four directions (x, z, the diagonals), on high ground.
+                    // A wall slab along the crest (its long side on the ridge) or a column; buried by ≈ half; the terrain's own
+                    // rock (IslandCliff shader), and StampCliffs turns the green round it to the same rock
+                    void Spire()
+                    {
+                        if (hk < 35f) return;
+                        int[] offs = { 1, res, res + 1, res - 1 };
+                        float best = 0f; int bo = -1;
+                        for (int o = 0; o < 4; o++)
+                        {
+                            int a = k - offs[o], c = k + offs[o];
+                            if (a < 0 || c >= h.Length) continue;
+                            float drop = System.Math.Min(hk - h[a], hk - h[c]) / (o >= 2 ? 1.414f : 1f);
+                            if (drop > best) { best = drop; bo = o; }
+                        }
+                        if (bo < 0 || best < 9f) return;
+                        float sharp = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((best - 9f) / 14f));
+                        if (!rng.Chance(0.22f * sharp * s.rock)) return;
+                        // the crest runs across the direction it falls away in
+                        Vector2 fall = bo == 0 ? new Vector2(1f, 0f) : bo == 1 ? new Vector2(0f, 1f) : bo == 2 ? new Vector2(0.707f, 0.707f) : new Vector2(-0.707f, 0.707f);
+                        Vector2 along = new Vector2(-fall.y, fall.x);
+                        int shape = kind == RockRelief.Basalt ? (rng.Chance(0.5f) ? 0 : 2) : kind == RockRelief.Sandstone ? (rng.Chance(0.6f) ? 0 : 1) : (rng.Chance(0.6f) ? 2 : 0);
+                        float sc = rng.Range(5f, 11f) * (0.7f + 0.3f * sharp);
+                        float x = x0 + rng.Range(-0.3f, 0.3f) * cell, z = z0 + rng.Range(-0.3f, 0.3f) * cell;
+                        float y = G(x, z);
+                        float yaw = Mathf.Atan2(-along.y, along.x) * Mathf.Rad2Deg + rng.Range(-12f, 12f);
+                        rl.Add(new Instance
+                        {
+                            proto = (ushort)CliffProto(shape, kind), x = x, y = y - sc * rng.Range(0.4f, 0.55f), z = z, yaw = yaw,
+                            tiltX = rng.Range(-5f, 5f), tiltZ = rng.Range(-5f, 5f), scale = sc,
+                        });
+                        rd.rocks++; rd.spires++;
+                    }
+                    // M19.24 (PLAN_TerrainAAA 10.5; the user: "reefs not only a texture but a volume model, a little above
+                    // the water and under it as you sail up"): coral masses on the reef cells — 1–4 round one spot, heads,
+                    // tables, ridges, knob clusters and flat platforms; about a third of the tops 0.3–0.9 m out of the water, the
+                    // rest 0.3–1.6 m under it; the foot in the sea floor. Each is a round obstacle (Data.reefObstacles)
+                    void Coral()
+                    {
+                        if (!rng.Chance(0.32f * s.rock)) return;
+                        float cx = x0 + rng.Range(-0.5f, 0.5f) * cell, cz = z0 + rng.Range(-0.5f, 0.5f) * cell;
+                        int pieces = rng.Range(1, 5);
+                        for (int p = 0; p < pieces; p++)
+                        {
+                            float ang = rng.Range(0f, 6.2832f), rr = p == 0 ? 0f : rng.Range(2f, 5f);
+                            float x = cx + Mathf.Cos(ang) * rr, z = cz + Mathf.Sin(ang) * rr;
+                            float g = G(x, z);
+                            if (g > -0.2f || g < -4.5f) continue;
+                            float pick = rng.Range(0f, 1f);
+                            int shape = pick < 0.3f ? 0 : pick < 0.5f ? 1 : pick < 0.65f ? 2 : pick < 0.85f ? 3 : 4;
+                            if (shape == 4 && g < -1.4f) shape = 0;   // the flat reef platform only in the shallowest
+                            float th = CoralTop[shape];
+                            // (first build: 0.1–0.5 m out of the water — the waves hid them from a deck)
+                            float top = rng.Chance(0.3f) ? rng.Range(0.3f, 0.9f) : -rng.Range(0.3f, 1.6f);
+                            top = System.Math.Max(top, g + 0.4f);
+                            float sc = shape == 4 ? rng.Range(2f, 5f) : (top - g) / (th + 0.2f);
+                            if (sc > 7f) continue;   // deeper than a mass reaches: the reef's own slope
+                            sc = System.Math.Max(sc, 0.7f);
+                            float y = shape == 4 ? g - 0.05f * sc : top - th * sc;
+                            rl.Add(new Instance
+                            {
+                                proto = (ushort)(ReefBase + shape), x = x, y = y, z = z, yaw = rng.Range(0f, 360f),
+                                tiltX = rng.Range(-5f, 5f), tiltZ = rng.Range(-5f, 5f), scale = sc,
+                            });
+                            rd.reefObstacles.Add(new Vector4(x, z, sc * CoralRadius[shape], y + th * sc));
+                            rd.corals++;
                         }
                     }
 
@@ -466,16 +741,19 @@ namespace SailingGame.World
                             // M19.13 (the user: "the forest is too sparse, few kinds of bushes"; green trees standing alone on
                             // the dark forest floor catch the eye): ≈ 2 trees a cell (was ≈ 1.2), more in the river courses,
                             // whose floor is the darkest; undergrowth ≈ 1.2 a cell (was 0.4), of six kinds (FloraMeshes.Bush)
-                            Tree(0.8f * (0.55f + 0.6f * clump)); Tree(0.45f * (0.55f + 0.6f * clump));
-                            Tree(0.55f * (0.4f + 0.6f * clump) + 0.6f * chan); Tree(0.5f * chan);
+                            // M19.24 (10.3): × the density mask — glades, thickets, denser in the valleys, thinner on crests;
+                            // shrubs come up in the glades
+                            Tree(0.8f * (0.55f + 0.6f * clump) * cover); Tree(0.45f * (0.55f + 0.6f * clump) * cover);
+                            Tree((0.55f * (0.4f + 0.6f * clump) + 0.6f * chan) * cover); Tree(0.5f * chan * cover);
                             Bush(0.45f); Bush(0.35f * clump + 0.4f * chan); Bush(0.3f); Bush(0.2f * clump);
+                            Bush(0.45f * Mathf.Clamp01(1f - cover));
                             if (slope > 0.5f) Rock(0.05f, false, 1.2f, 3.5f, 0.35f);
                             if (screeHere > 0.05f) { Rock(0.3f * screeHere, false, 0.8f, 3f, 0.3f); Rock(0.25f * screeHere, false, 0.5f, 1.6f, 0.3f); }
                             break;
                         case Biome.Grass:
-                            Tree(0.12f * clump + (shore < 80f ? 0.15f : 0f));
+                            Tree((0.12f * clump + (shore < 80f ? 0.15f : 0f)) * Mathf.Min(1f, 0.4f + 0.6f * cover));
                             Bush(0.25f + 0.35f * clump); Bush(0.15f * clump); Bush(0.2f + 0.3f * chan);
-                            Tree(0.4f * chan);
+                            Tree(0.4f * chan * Mathf.Min(1f, cover));
                             Rock(0.03f, false, 0.8f, 2.5f, 0.35f);
                             if (screeHere > 0.05f) { Rock(0.35f * screeHere, false, 0.8f, 3f, 0.3f); Rock(0.3f * screeHere, false, 0.5f, 1.6f, 0.3f); }
                             break;
@@ -484,11 +762,12 @@ namespace SailingGame.World
                             // M19.18 (the user: the palms on the sand "look the same everywhere — a density with noise"):
                             // groves ≈ 60–150 m (sharp threshold of a slow noise) with tight clumps ≈ 25 m inside, bare
                             // stretches between, the odd lone palm; thicker toward the back of the beach
-                            if (hk > 0.6f && shore > 12f)
+                            // M19.24 (10.1): not nearer the water than the palms' setback (≈ 30 m ± 8, was 12 m)
+                            if (hk > 0.6f && shore > setback * 0.8f)
                             {
                                 float grove = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((Noise2D.Fbm(sGrove, x0 / 110f, z0 / 110f, 2) + 0.05f) / 0.35f));
                                 float tight = 0.35f + 0.65f * Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((Noise2D.Fbm(sGrove + 1, x0 / 25f, z0 / 25f, 2) + 0.15f) / 0.4f));
-                                float back = Mathf.Clamp01((shore - 12f) / 30f);
+                                float back = Mathf.Clamp01((shore - setback) / 30f);
                                 Tree(0.03f + 0.75f * grove * grove * tight * (0.5f + 0.5f * back));
                             }
                             Bush(hk > 0.8f && shore > 18f ? 0.08f : 0f);
@@ -503,6 +782,7 @@ namespace SailingGame.World
                             // ledges, buttresses) is the rock
                             Bush(0.12f);   // M19.13: no trees on bare rock (a lone green tree on grey stone stood out)
                             LedgePlants(3, 0.35f);
+                            Spire();
                             break;
                         case Biome.Cliff:
                             // Not on the walls themselves (steeper than ≈ 56°): there the blocks stuck out of the karst
@@ -519,8 +799,10 @@ namespace SailingGame.World
                             // separate objects; the walls carry ledges and plates of their own, with green on the benches
                             LedgePlants(3, 0.3f);
                             if (slope < 1.2f) Rock(0.25f, false, 1.5f, 4.5f, 0.3f);   // talus at the foot
+                            Spire();
                             break;
                         default:
+                            if (b == Biome.Reef) Coral();
                             // brown stones in the surf off any shore, just under the water (2026-12-09)
                             if (hk > -1.8f && toLand[k] * cell < 45f) StoneGroup(0.025f, 1.8f);
                             // in the sea: stacks and boulders off rocky shores (the references: rocks in the surf)
@@ -533,6 +815,17 @@ namespace SailingGame.World
                             break;
                     }
                 }
+            });
+            var list = new List<Instance>(64 * 1024);
+            for (int j = 1; j < res - 1; j++)
+            {
+                var rd = rowData[j];
+                list.AddRange(rowItems[j]);
+                d.palms += rd.palms; d.trees += rd.trees; d.bushes += rd.bushes; d.rocks += rd.rocks;
+                d.palmGrounds += rd.palmGrounds; d.corals += rd.corals; d.spires += rd.spires;
+                for (int q = 0; q < KindCount; q++) d.kinds[q] += rd.kinds[q];
+                d.reefObstacles.AddRange(rd.reefObstacles);
+            }
 
             // sort into chunks
             d.chunksX = Mathf.Max(1, Mathf.CeilToInt(m.size / ChunkSize));
@@ -565,6 +858,25 @@ namespace SailingGame.World
             return d;
         }
 
+        /// <summary>Coral meshes (FloraMeshes.Reef, radius-1 units): the top's height over the origin and the radius.</summary>
+        static readonly float[] CoralTop = { 0.68f, 0.64f, 0.6f, 0.6f, 0.17f }, CoralRadius = { 1.05f, 1.35f, 1.6f, 1.2f, 1.5f };
+
+        static void Blur(float[] src, float[] dst, int n, int r, bool alongX)
+        {
+            float inv = 1f / (2 * r + 1);
+            for (int line = 0; line < n; line++)
+            {
+                float acc = 0f;
+                for (int k = -r; k <= r; k++) acc += src[Idx(line, Mathf.Clamp(k, 0, n - 1))];
+                for (int p = 0; p < n; p++)
+                {
+                    dst[Idx(line, p)] = acc * inv;
+                    acc += src[Idx(line, Mathf.Min(n - 1, p + r + 1))] - src[Idx(line, Mathf.Max(0, p - r))];
+                }
+            }
+            int Idx(int line, int p) => alongX ? line * n + p : p * n + line;
+        }
+
         /// <summary>A size between lo and hi, most near the middle, a few far out (two draws averaged, then a
         /// third of the time a plain draw): a grove of young and old trees, not one size (2026-12-09).</summary>
         static float Spread(ref MapRandom rng, float lo, float hi)
@@ -595,6 +907,24 @@ namespace SailingGame.World
             return t;
         }
 
+        /// <summary>A material asset from Resources (M19.24: IslandArtBuilder.EnsureFloraExtras), else the fallback.</summary>
+        static Material Extra(string name, Material fallback)
+        {
+            var m = Resources.Load<Material>(name);
+            if (m == null) Debug.LogWarning($"[Flora] material {name} missing (Resources): {(fallback != null ? fallback.name : "none")} instead");
+            return m != null ? m : fallback;
+        }
+
+        Material TintBy(Material m, Color k)
+        {
+            if (m == null) return null;
+            var t = new Material(m) { name = m.name + " tinted" };
+            Color c = m.GetColor("_BaseColor");
+            t.SetColor("_BaseColor", new Color(c.r * k.r, c.g * k.g, c.b * k.b, c.a));
+            tinted.Add(t);
+            return t;
+        }
+
         sealed class Proto
         {
             public Mesh[] lods = new Mesh[3];   // rock kinds share one array (same shapes, other material)
@@ -614,6 +944,9 @@ namespace SailingGame.World
 
         /// <summary>Instances now in the world (for the log).</summary>
         public int Count => data?.items.Length ?? 0;
+        /// <summary>The placed plants and rocks (map coordinates) and where the map lies (IslandViewCapture's views).</summary>
+        public Data Current => data;
+        public Vector3 MapOffset => offset;
 
         public void SetData(Data d)
         {
@@ -627,6 +960,7 @@ namespace SailingGame.World
         {
             offset = mapOffset;
             gatheredFor = null;   // the draw lists hold the old places
+            grassTiles.Clear(); grassAt.x = 1e9f;   // the tufts too (world places)
             if (data == null) return;
             var items = data.items;
             for (int n = 0; n < items.Length; n++)
@@ -677,6 +1011,36 @@ namespace SailingGame.World
                     protos[BushBase + v].lods[l] = FloraMeshes.Bush(v, l);
                 }
             }
+            // M19.24 (10.2): the new kinds — their own leaf textures (ComfyUI, material assets in Shaders/Resources made by
+            // IslandArtBuilder.EnsureFloraExtras; the palm's / tree's leaf if missing); the cloud forest's leaves darker
+            // and bluer, its bark mossy
+            Material leafFan = Extra("FloraLeafFan", leafPalm), leafPand = Extra("FloraLeafPandanus", leafPalm);
+            Material leafCas = Extra("FloraLeafCasuarina", leafTree);
+            Material barkCloud = TintBy(barkTree, new Color(0.62f, 0.72f, 0.55f));
+            for (int kd = 2; kd < KindCount; kd++)
+                for (int v = 0; v < KindVariants; v++)
+                {
+                    int tv = (v * 2 + kd) % Variants;
+                    Material[] mats = kd switch
+                    {
+                        KFan => new[] { barkPalm, Tint(leafFan, tv) },
+                        KPandanus => new[] { barkPalm, Tint(leafPand, tv) },
+                        KUmbrella => new[] { barkTree, Tint(leafTree, (tv + 3) % Variants) },
+                        KCloud => new[] { barkCloud, TintBy(leafBush, new Color(0.66f, 0.8f, 0.7f) * LeafTints[tv]) },
+                        _ => new[] { barkTree, Tint(leafCas, tv) },
+                    };
+                    var p = new Proto { mats = mats, lodDist = treeLod };
+                    for (int l = 0; l < 3; l++)
+                        p.lods[l] = kd switch
+                        {
+                            KFan => FloraMeshes.FanPalm(v, l),
+                            KPandanus => FloraMeshes.Pandanus(v, l),
+                            KUmbrella => FloraMeshes.Umbrella(v, l),
+                            KCloud => FloraMeshes.CloudTree(v, l),
+                            _ => FloraMeshes.Casuarina(v, l),
+                        };
+                    protos[KindBase(kd) + v] = p;
+                }
             for (int sh = 0; sh < RockShapes; sh++)
                 for (int big = 0; big < 2; big++)
                 {
@@ -748,6 +1112,24 @@ namespace SailingGame.World
                 for (int l = 0; l < 3; l++) p.lods[l] = FloraMeshes.DryFrond(v, l);
                 protos[FrondBase + v] = p;
             }
+            // M19.24 (10.5): coral — the terrain's reef texture (IslandCliff shader, layer 5), algae-grown rock (layer 9)
+            // on the tops of some
+            Material coralMat = rock != null && rock.Length > 0 ? rock[0] : null;
+            if (ownRock)
+            {
+                coralMat = new Material(cliffBase) { name = "Coral (runtime)", hideFlags = HideFlags.DontSave, enableInstancing = true };
+                coralMat.SetFloat("_RockLayer", 5);
+                coralMat.SetFloat("_MossLayer", 9);
+                coralMat.SetFloat("_MossCover", 0.6f);
+                coralMat.SetFloat("_Darken", 1.05f);
+                tinted.Add(coralMat);
+            }
+            for (int sh = 0; sh < FloraMeshes.ReefShapes; sh++)
+            {
+                var p = new Proto { mats = new[] { coralMat }, lodDist = new Vector3(150f, 600f, 2000f) };
+                for (int l = 0; l < 3; l++) p.lods[l] = FloraMeshes.Reef(sh, l);
+                protos[ReefBase + sh] = p;
+            }
 
             rp = new RenderParams[ProtoCount * 2 * 3];
             for (int p = 0; p < ProtoCount; p++)
@@ -810,6 +1192,144 @@ namespace SailingGame.World
                 Gather(cam, cp);
             }
             Draw();
+            if (nearGrass && !SweepHidden) Grass(cp);
+        }
+
+        // ------------------------------------------------------------------ grass near the camera (M19.24, 9.5)
+
+        [Header("Grass near the camera (M19.24)")]
+        [Tooltip("Tufts of grass on the grass and the forest floor round the camera (instanced; made per 12 m tile)")]
+        public bool nearGrass = true;
+        public float grassRadius = 90f;
+        [Tooltip("Mean distance between tufts on grass, m (forest floor: sparser, glades denser)")]
+        public float grassSpacing = 1.6f;
+
+        const float GrassTile = 12f;
+        const int GrassTints = 3;
+        struct Tuft { public Vector3 p; public float yaw, tx, tz, scale; public byte tint; }
+        readonly Dictionary<long, Tuft[]> grassTiles = new Dictionary<long, Tuft[]>();
+        Mesh[] grassMesh;
+        RenderParams[] grassRp;
+        Matrix4x4[][] grassBuf;
+        int[] grassCount;
+        Vector3 grassAt = new Vector3(1e9f, 0f, 0f);
+        Data grassFor;
+
+        void BuildGrass()
+        {
+            var baseMat = Resources.Load<Material>("FloraGrassTuft");
+            if (baseMat == null) { nearGrass = false; Debug.LogWarning("[Flora] FloraGrassTuft material missing: no grass near the camera"); return; }
+            grassMesh = new[] { FloraMeshes.GrassTuft(0, 0), FloraMeshes.GrassTuft(1, 1) };
+            // the tufts' colour toward the grass layer's: olive, yellower, darker
+            // (texture ≈ 116/123/60, yellow: the first tints 0.85–1.0 left straw-yellow tufts on green ground, 2026-12-10)
+            Color[] tints = { new Color(0.62f, 0.78f, 0.62f), new Color(0.74f, 0.8f, 0.55f), new Color(0.55f, 0.72f, 0.58f) };
+            grassRp = new RenderParams[GrassTints];
+            for (int t = 0; t < GrassTints; t++)
+            {
+                var m = TintBy(baseMat, tints[t]);
+                m.enableInstancing = true;
+                grassRp[t] = new RenderParams(m)
+                {
+                    shadowCastingMode = ShadowCastingMode.Off, receiveShadows = true, layer = gameObject.layer,
+                    worldBounds = new Bounds(Vector3.zero, Vector3.one * 1e6f),
+                };
+            }
+            grassBuf = new Matrix4x4[GrassTints * 2][];
+            grassCount = new int[GrassTints * 2];
+            for (int b = 0; b < grassBuf.Length; b++) grassBuf[b] = new Matrix4x4[1024];
+        }
+
+        /// <summary>The tufts of one 12 m tile: a jittered grid, kept where the terrain is grass (all) or forest floor
+        /// (a third, more in the glades), gentler than ≈ 35°, 1.5 m over the sea; patchy by a noise ≈ 14 m.</summary>
+        Tuft[] MakeTile(int tx, int tz)
+        {
+            var map = IslandMap.Instance;
+            var tufts = new List<Tuft>();
+            if (map == null || map.Map == null) return tufts.ToArray();
+            Vector3 off = offset;
+            float x0 = tx * GrassTile, z0 = tz * GrassTile;
+            // a quick test of the tile's middle: deep water or nothing — no tufts
+            if (!map.SurfaceAt(new Vector3(x0 + GrassTile * 0.5f, 0f, z0 + GrassTile * 0.5f), out float ym, out _, out _) || ym < -3f)
+                return tufts.ToArray();
+            var rng = new MapRandom(MapHash.Hash(data.seed ^ 0x6A55UL, (ulong)(uint)tx * 73856093UL ^ (ulong)(uint)tz * 19349663UL));
+            int n = Mathf.Max(1, Mathf.RoundToInt(GrassTile / Mathf.Max(0.5f, grassSpacing)));
+            float step = GrassTile / n;
+            for (int j = 0; j < n; j++)
+                for (int i = 0; i < n; i++)
+                {
+                    float x = x0 + (i + rng.Range(0.1f, 0.9f)) * step, z = z0 + (j + rng.Range(0.1f, 0.9f)) * step;
+                    var w = new Vector3(x, 0f, z);
+                    if (!map.SurfaceAt(w, out float y, out Vector3 nrm, out Biome b)) continue;
+                    if (y < 1.5f || nrm.y < 0.82f) continue;
+                    float mx = x - off.x, mz = z - off.z;   // map coordinates: the same tufts wherever the battle puts the map
+                    float keep = b == Biome.Grass ? 1f : b == Biome.Forest ? 0.25f + 0.6f * Mathf.Clamp01(1f - ForestCover(data.seed, mx, mz)) : 0f;
+                    keep *= Mathf.Clamp01(0.55f + 1.6f * Noise2D.Fbm(data.seed + 77, mx / 14f, mz / 14f, 2));
+                    keep *= 1f - data.BareAt(mx, mz);   // no grass in a volcano's ash and crater
+                    if (keep <= 0f || !rng.Chance(keep)) continue;
+                    tufts.Add(new Tuft
+                    {
+                        p = new Vector3(x, y, z), yaw = rng.Range(0f, 360f), tx = (nrm.z) * 40f, tz = -nrm.x * 40f,
+                        scale = rng.Range(0.7f, 1.35f), tint = (byte)rng.Range(0, GrassTints),
+                    });
+                }
+            return tufts.ToArray();
+        }
+
+        void Grass(Vector3 cp)
+        {
+            using var perf = PerfTimer.Measure("Grass");
+            if (grassMesh == null) { BuildGrass(); if (!nearGrass) return; }
+            if (grassFor != data) { grassTiles.Clear(); grassFor = data; grassAt.x = 1e9f; }
+            if ((cp - grassAt).sqrMagnitude > 4f * 4f)
+            {
+                grassAt = cp;
+                System.Array.Clear(grassCount, 0, grassCount.Length);
+                float R = grassRadius;
+                // the camera high up (over 60 m above the ground under it): no tufts — they could not be seen
+                var map = IslandMap.Instance;
+                bool low = map != null && map.SurfaceAt(cp, out float gy, out _, out _) ? cp.y - Mathf.Max(gy, 0f) < 60f : cp.y < 60f;
+                if (low)
+                {
+                    int t0x = Mathf.FloorToInt((cp.x - R) / GrassTile), t1x = Mathf.FloorToInt((cp.x + R) / GrassTile);
+                    int t0z = Mathf.FloorToInt((cp.z - R) / GrassTile), t1z = Mathf.FloorToInt((cp.z + R) / GrassTile);
+                    int made = 0;
+                    for (int tz = t0z; tz <= t1z; tz++)
+                        for (int tx = t0x; tx <= t1x; tx++)
+                        {
+                            float cxT = (tx + 0.5f) * GrassTile - cp.x, czT = (tz + 0.5f) * GrassTile - cp.z;
+                            if (cxT * cxT + czT * czT > (R + GrassTile) * (R + GrassTile)) continue;
+                            long key = ((long)tx << 32) ^ (uint)tz;
+                            if (!grassTiles.TryGetValue(key, out var tile))
+                            {
+                                if (made++ > 40) continue;   // at most 40 new tiles a gather: no hitch; the rest next time
+                                grassTiles[key] = tile = MakeTile(tx, tz);
+                            }
+                            foreach (var t in tile)
+                            {
+                                float dx = t.p.x - cp.x, dz = t.p.z - cp.z, dd = Mathf.Sqrt(dx * dx + dz * dz);
+                                if (dd > R) continue;
+                                // shrink into the ground over the last 30 %: no ring popping in
+                                float f = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((R - dd) / (R * 0.3f)));
+                                int b = (dd < 35f ? 0 : GrassTints) + t.tint;
+                                if (grassCount[b] >= grassBuf[b].Length) System.Array.Resize(ref grassBuf[b], grassBuf[b].Length * 2);
+                                float sc = t.scale * f;
+                                grassBuf[b][grassCount[b]++] = Matrix4x4.TRS(t.p, Quaternion.Euler(t.tx, t.yaw, t.tz), new Vector3(sc, sc, sc));
+                            }
+                        }
+                    if (made > 40) grassAt.x = 1e9f;   // finish the rest next frame
+                    // forget tiles far behind (memory)
+                    if (grassTiles.Count > 2000) grassTiles.Clear();
+                }
+            }
+            for (int b = 0; b < grassCount.Length; b++)
+            {
+                int n = grassCount[b];
+                if (n == 0) continue;
+                var mesh = grassMesh[b < GrassTints ? 0 : 1];
+                var r = grassRp[b % GrassTints];
+                for (int start = 0; start < n; start += 1023)
+                    Graphics.RenderMeshInstanced(r, mesh, 0, grassBuf[b], Mathf.Min(1023, n - start), start);
+            }
         }
 
         /// <summary>Gather for this camera instead of the main one (IslandViewCapture).</summary>
