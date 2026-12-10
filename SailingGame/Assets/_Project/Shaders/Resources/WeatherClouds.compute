@@ -471,10 +471,12 @@ float RainShadeAt(float2 g, float2 slope, float ly)
         float f = n == 0 ? 0.0 : (n + 0.5) / N, down = 1.0 - f;
         float2 from = g + slope * (f * base) + _RainShade.zw * (down * base * pow(max(down, 1e-4), _RainShade.y));
         float2 uv = (from - _CloudMapRect.xy) * _CloudMapRect.z;
-        float4 m = all(abs(uv - 0.5) < 0.495) ? _RainMap.SampleLevel(cloud_linear_clamp_sampler, uv, n == 0 ? 1.0 : lod) : 0.0;
+        float4 m = all(abs(uv - 0.5) < 0.495) ? _RainMap.SampleLevel(cloud_linear_clamp_sampler, uv, n == 0 ? 2.0 : lod) : 0.0;
         float floorAt = 1.0 - m.b - 0.35 * m.b * m.b;
         float heavy = m.g * smoothstep(floorAt - 0.35, floorAt + 0.35, f) * _RainShadeSigma.y;
-        if (n == 0) above = smoothstep(0.02, 0.2, heavy > 0.0 ? m.g : 0.0);   // under a downpour: always
+        // Under a downpour: always, by how hard it rains down at the sea (a share of a wall's 3 km of sight). It was all
+        // or nothing: a thin rain's full shade marched over the sunlit sea texel by texel (2026-12-10, the user)
+        if (n == 0) above = smoothstep(0.05, 0.45, heavy * 3000.0 / 2.9);
         od += (heavy + m.r * _RainShadeSigma.x) * ds;
     }
     return max(above, 1.0 - exp(-1.5 * od)) * _RainShade.x;
