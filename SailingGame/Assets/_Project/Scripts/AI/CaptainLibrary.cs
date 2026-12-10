@@ -124,20 +124,28 @@ namespace SailingGame.AI
         }
 
         /// <summary>
-        /// A new captain for one battle: 70% around one of the saved (his axes + noise 0.15), 30% every axis at random;
-        /// 2–4 tricks, each likelier the more his axes lean to it, mastery 0.3..1; 0–2 habits that don't clash; a made-up name.
+        /// A new captain for one battle. 2026-12-10: built from the sliders, not from the saved captains — 30% around one of
+        /// the saved (his axes + noise 0.2), 70% every axis at random with 3 of them pushed to the nearer end (a captain
+        /// with a face, not a grey middle); 2–4 tricks drilled (likelier the more his axes lean to them, mastery 0.5..1),
+        /// the rest barely (0..0.3); 0–2 habits that don't clash; a made-up name.
         /// </summary>
         public static Captain Random()
         {
             var c = new Captain { generated = true };
             var saved = All;
-            Captain around = saved.Count > 0 && UnityEngine.Random.value < 0.7f ? saved[UnityEngine.Random.Range(0, saved.Count)] : null;
+            Captain around = saved.Count > 0 && UnityEngine.Random.value < 0.3f ? saved[UnityEngine.Random.Range(0, saved.Count)] : null;
             for (int i = 0; i < Captain.AxisCount; i++)
-                c.axes[i] = around != null ? Mathf.Clamp01(around.axes[i] + 0.15f * Gauss()) : UnityEngine.Random.value;
+                c.axes[i] = around != null ? Mathf.Clamp01(around.axes[i] + 0.2f * Gauss()) : UnityEngine.Random.value;
+            if (around == null)
+                for (int n = 0; n < 3; n++)
+                {
+                    int i = UnityEngine.Random.Range(0, Captain.AxisCount);
+                    c.axes[i] = c.axes[i] >= 0.5f ? UnityEngine.Random.Range(0.82f, 1f) : UnityEngine.Random.Range(0f, 0.18f);
+                }
 
             int tricks = UnityEngine.Random.Range(2, 5);
             var pool = new List<int>();
-            for (int i = 0; i < Captain.TrickCount; i++) pool.Add(i);
+            for (int i = 0; i < Captain.TrickCount; i++) { pool.Add(i); c.tricks[i] = Mathf.Round(UnityEngine.Random.Range(0f, 0.3f) * 20f) / 20f; }
             for (int n = 0; n < tricks && pool.Count > 0; n++)
             {
                 float sum = 0f;
@@ -146,7 +154,7 @@ namespace SailingGame.AI
                 int pick = pool[pool.Count - 1];
                 foreach (int i in pool) { r -= c.Lean((Trick)i); if (r <= 0f) { pick = i; break; } }
                 pool.Remove(pick);
-                c.tricks[pick] = Mathf.Round(UnityEngine.Random.Range(0.3f, 1f) * 20f) / 20f;
+                c.tricks[pick] = Mathf.Round(UnityEngine.Random.Range(0.5f, 1f) * 20f) / 20f;
             }
 
             int habits = UnityEngine.Random.Range(0, 3);

@@ -33,8 +33,9 @@ namespace SailingGame.AI
         [Header("Judgement (MECHANICS.md M6.9.8): the head, over any captain's character")]
         [Tooltip("His mistake in judging how much an action is worth now (standard deviation, on a 0..1 worth): Easy 0.25, Normal 0.12, Hard 0.05")]
         [Range(0f, 0.5f)] public float judgeError = 0.12f;
-        [Tooltip("He only weighs an action whose worth, as he sees it, is at least this (0..1): Easy 0.1 (takes poor chances), Normal 0.25, Hard 0.4")]
-        [Range(0f, 0.8f)] public float actThreshold = 0.25f;
+        [Tooltip("He only weighs an action whose worth, as he sees it, is at least this (0..1): Easy 0.1 (takes poor chances), Normal 0.2, Hard 0.28. " +
+                 "2026-12-10: were 0.25 and 0.4 — the better captain hardly ever acted (a trick or two in a battle); also his guess of the enemy's reload is off by judgeError")]
+        [Range(0f, 0.8f)] public float actThreshold = 0.2f;
 
         public static AIDifficulty Create(string level)
         {
@@ -48,7 +49,7 @@ namespace SailingGame.AI
                     break;
                 case "Hard":
                     d.aimError = 0.25f; d.leadAccuracy = 1f; d.leadError = 0.07f; d.reactionTime = 0.25f; d.minCoverage = 0.45f;
-                    d.reassessInterval = 0.75f; d.judgeError = 0.05f; d.actThreshold = 0.4f;
+                    d.reassessInterval = 0.75f; d.judgeError = 0.05f; d.actThreshold = 0.28f;
                     break;
             }
             return d;

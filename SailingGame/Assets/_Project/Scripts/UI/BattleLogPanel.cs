@@ -261,6 +261,7 @@ namespace SailingGame.UI
                 case "fight the fire": return "гасити пожежу";
                 case "AI: fight on": return "бот: битися далі";
                 case "AI: run with few men": return "бот: тікати, коли мало людей";
+                case "AI: run": return "бот: відійти побитим";
                 case "AI: close in": return "бот: зближуватись";
                 case "AI: keep the range": return "бот: тримати дистанцію";
                 case "AI: turn away": return "бот: відвернути";

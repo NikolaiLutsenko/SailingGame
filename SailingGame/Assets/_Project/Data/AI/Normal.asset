@@ -19,4 +19,4 @@ MonoBehaviour:
   minCoverage: 0.3
   reassessInterval: 1.5
   judgeError: 0.12
-  actThreshold: 0.25
+  actThreshold: 0.2
