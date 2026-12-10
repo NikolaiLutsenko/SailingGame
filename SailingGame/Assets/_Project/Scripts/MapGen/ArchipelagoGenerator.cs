@@ -536,6 +536,7 @@ namespace SailingGame.MapGen
         /// </summary>
         const int CoastRounds = 2;
         const float CoastMaxDeepen = -25f, CoastMaxRaise = 6f;   // m
+        const float CoastFlatDeep = -0.3f;   // m: the deepest a waterline flat gets from the field (v15)
 
         static void SmoothCoast(float[] h, int res)
         {
@@ -553,9 +554,13 @@ namespace SailingGame.MapGen
             for (int pass = 0; pass < 2; pass++) BoxBlur(field, res, 1);
             // cells at the waterline itself (0, or the ±0.05 m floors of the erosion and the sea floor) put the crossing
             // exactly on the grid point: give them a height from the field (≈ 1 m a cell on land, 1.5 m at sea)
+            // v15 (2026-12-10, the user's photo: "dirty" water round a sandy islet): at sea no deeper than CoastFlatDeep.
+            // A flat bank the erosion left at ≈ 0 m went down 1.5 m a cell away from the shore (−4.5 m six cells out)
+            // and jumped back up to the bank (−0.1 m) where the bank was deeper than 0.1 m: a trench round the island
+            // with stepped walls along the 16 m grid
             for (int k = 0; k < n; k++)
                 if (Math.Abs(h[k]) < 0.1f)
-                    h[k] = field[k] > 0f ? Math.Max(0.06f, field[k]) : Math.Min(-0.06f, 1.5f * field[k]);
+                    h[k] = field[k] > 0f ? Math.Max(0.06f, field[k]) : Math.Min(-0.06f, Math.Max(CoastFlatDeep, 1.5f * field[k]));
             int[] off = { -1, 1, -res, res };
             var wantW = new float[n]; var cntW = new int[n];
             var wantL = new float[n]; var cntL = new int[n];

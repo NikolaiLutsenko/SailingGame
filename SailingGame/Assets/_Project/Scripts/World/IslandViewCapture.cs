@@ -62,6 +62,7 @@ namespace SailingGame.World
                 foreach (var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
                     if (r.sharedMaterial != null && r.sharedMaterial.shader != null && r.sharedMaterial.shader.name.Contains("Ocean"))
                         r.enabled = false;
+            IslandMap.PushSeabedCut();   // M19.26: no sea, so the floor is drawn whole
             // -captureSeed <n>: the same map every run, to compare before and after a change
             if (int.TryParse(Arg("-captureSeed", ""), out int mapSeed))
             {
@@ -188,6 +189,19 @@ namespace SailingGame.World
             string tag = Arg("-captureTag", "");   // a sub-folder per variant
             string dir = Path.GetFullPath(Path.Combine(root, seed, tag));
             Directory.CreateDirectory(dir);
+            // -captureProfile: the ground's height from the island's centre out to the open sea, 8 ways, every 8 m
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureProfile") >= 0)
+                for (int a = 0; a < 8; a++)
+                {
+                    var dirA = Quaternion.Euler(0f, a * 45f, 0f) * Vector3.forward;
+                    var sb = new System.Text.StringBuilder($"[Capture] profile {a * 45}°:");
+                    for (float r = 0f; r <= radius + 400f; r += 8f)
+                    {
+                        var p = centre + dirA * r;
+                        sb.Append(' ').Append((terrain.SampleHeight(p) + terrain.transform.position.y).ToString("F1"));
+                    }
+                    Debug.Log(sb.ToString());
+                }
 
             var go = new GameObject("~IslandCaptureCam") { hideFlags = HideFlags.DontSave };
             var cam = go.AddComponent<Camera>();
@@ -287,6 +301,13 @@ namespace SailingGame.World
                     views.Add(("15_forest_edge_above", floor + Vector3.up * 45f - outward * 70f, floor + outward * 40f));
                 }
             }
+            // -captureHdr 32|64: the camera's HDR colour buffer for an A/B (banding in the sky and the dark water)
+            if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset hdrAsset)
+            {
+                string hdrBits = Arg("-captureHdr", "");
+                if (hdrBits == "32") hdrAsset.hdrColorBufferPrecision = UnityEngine.Rendering.Universal.HDRColorBufferPrecision._32Bits;
+                else if (hdrBits == "64") hdrAsset.hdrColorBufferPrecision = UnityEngine.Rendering.Universal.HDRColorBufferPrecision._64Bits;
+            }
             // -captureSoftShadows Low|Medium|High: the sun's soft-shadow quality for an A/B (PLAN_Perf step 3)
             if (System.Enum.TryParse(Arg("-captureSoftShadows", ""), out UnityEngine.Rendering.Universal.SoftShadowQuality ssq) && sunLight != null)
             {
@@ -339,6 +360,34 @@ namespace SailingGame.World
                 tex.Apply();
                 RenderTexture.active = null;
                 File.WriteAllBytes(Path.Combine(dir, name + ".png"), tex.EncodeToPNG());
+                // -captureOceanAB (M8.5): the same frame again with nothing of the sea skipped, as <name>_noskip.png
+                if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureOceanAB") >= 0)
+                {
+                    Shader.SetGlobalFloat("_OceanNoSkip", 1f);
+                    for (int f = 0; f < 3; f++) yield return null;
+                    yield return new WaitForEndOfFrame();
+                    RenderTexture.active = rt;
+                    tex.ReadPixels(new Rect(0, 0, Width, Height), 0, 0);
+                    tex.Apply();
+                    RenderTexture.active = null;
+                    File.WriteAllBytes(Path.Combine(dir, name + "_noskip.png"), tex.EncodeToPNG());
+                    Shader.SetGlobalFloat("_OceanNoSkip", 0f);
+                }
+                // -captureSeabedAB (M19.26): the same frame again with the whole sea floor drawn, as <name>_nocut.png —
+                // the two must not differ (the game stands still; only the clouds' own noise does)
+                Vector4 seabedCut = Shader.GetGlobalVector("_SeabedCut");
+                if (seabedCut.x > 0f && System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureSeabedAB") >= 0)
+                {
+                    Shader.SetGlobalVector("_SeabedCut", new Vector4(seabedCut.x, seabedCut.y, 0f, 0f));
+                    for (int f = 0; f < 3; f++) yield return null;
+                    yield return new WaitForEndOfFrame();
+                    RenderTexture.active = rt;
+                    tex.ReadPixels(new Rect(0, 0, Width, Height), 0, 0);
+                    tex.Apply();
+                    RenderTexture.active = null;
+                    File.WriteAllBytes(Path.Combine(dir, name + "_nocut.png"), tex.EncodeToPNG());
+                    Shader.SetGlobalVector("_SeabedCut", seabedCut);
+                }
                 Destroy(tex);
                 n++;
             }
@@ -445,6 +494,7 @@ namespace SailingGame.World
             // largest connected piece
             var label = new int[N * N];
             int best = 0, bestSize = 0, next = 0;
+            var sizes = new List<int> { 0 };
             var stack = new Stack<int>();
             for (int k = 0; k < N * N; k++)
             {
@@ -463,7 +513,16 @@ namespace SailingGame.World
                         if (land[nk] && label[nk] == 0) { label[nk] = next; stack.Push(nk); }
                     }
                 }
+                sizes.Add(sz);
                 if (sz > bestSize) { bestSize = sz; best = next; }
+            }
+            // -captureIslandRank <n>: the n-th largest island instead (0 = the largest; 2026-12-10, a small sandy islet)
+            if (int.TryParse(Arg("-captureIslandRank", ""), out int rank) && rank > 0)
+            {
+                var order = new List<int>();
+                for (int l = 1; l <= next; l++) if (sizes[l] >= 4) order.Add(l);
+                order.Sort((a, b) => sizes[b].CompareTo(sizes[a]));
+                if (order.Count > 0) { best = order[Mathf.Min(rank, order.Count - 1)]; bestSize = sizes[best]; }
             }
             double sx = 0, sz2 = 0;
             for (int k = 0; k < N * N; k++)

@@ -169,7 +169,9 @@ namespace SailingGame.Ship
             }
             float start = Mathf.Clamp01(startLevel);
             Tier = Mathf.RoundToInt(start * TierCount);
-            for (int i = 0; i < n; i++) sailOut[i] = uvOut[i] = Tier >= sailTier[i] ? 1f : 0f;
+            // uvOut = -1: the UVs are not written yet. A sail that starts rolled up never changed its amount, so its mesh
+            // kept whatever was in memory for UVs and the roll drew black or plain (2026-12-10)
+            for (int i = 0; i < n; i++) { sailOut[i] = Tier >= sailTier[i] ? 1f : 0f; uvOut[i] = -1f; }
             UpdateDeployedShare();
         }
 
@@ -637,9 +639,10 @@ namespace SailingGame.Ship
                     default: jobFrames[i] = GaffFrame(s, d, time, i); break;
                 }
             }
-            // UVs only change with the amount of sail out
+            // UVs only change with the amount of sail out. A sail that is not drawn now gets them when it shows
+            // (FinishShapes skips it), so it stays "not written"
             for (int i = 0; i < sails.Length; i++)
-                if (sailOut[i] != uvOut[i]) { uvChanged = true; uvOut[i] = sailOut[i]; }
+                if (sailOut[i] != uvOut[i] && jobFrames[i].visible != 0) { uvChanged = true; uvOut[i] = sailOut[i]; }
             shapeJobWritesUV = uvChanged;
             shapeJob = new SailShapeJob
             {

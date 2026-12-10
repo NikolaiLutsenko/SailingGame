@@ -241,6 +241,10 @@ namespace SailingGame.Core
                 int wasMsaa = urpA.msaaSampleCount;
                 if (wasMsaa > 2)
                     list.Add(new Step { name = "msaa2", off = () => urpA.msaaSampleCount = 2, on = () => urpA.msaaSampleCount = wasMsaa });
+                // the camera's HDR colour buffer the other way: 32 bits (R11G11B10) against 64 (RGBA16F)
+                var wasHdr = urpA.hdrColorBufferPrecision;
+                var otherHdr = wasHdr == HDRColorBufferPrecision._64Bits ? HDRColorBufferPrecision._32Bits : HDRColorBufferPrecision._64Bits;
+                list.Add(new Step { name = otherHdr == HDRColorBufferPrecision._32Bits ? "hdr32" : "hdr64", off = () => urpA.hdrColorBufferPrecision = otherHdr, on = () => urpA.hdrColorBufferPrecision = wasHdr });
             }
 
             // the sun's soft shadows at Medium instead of the pipeline's High (fewer taps in every lit pixel)
@@ -301,6 +305,10 @@ namespace SailingGame.Core
                 Prop("terrainForeignRock", "_Foreign", Vector4.zero);
                 Prop("terrainCanopyShade", "_CanopyShade", new Vector4(0f, 0f, 0f, 1e6f));
                 Prop("terrainFarCut", "_FarCut", Vector4.zero);   // off = all layers and projections at every distance
+                // M19.26: off = the sea floor drawn everywhere, also where the sea hides it
+                Vector4 cut = Shader.GetGlobalVector("_SeabedCut");
+                if (cut.x > 0f)
+                    list.Add(new Step { name = "terrainSeabedCut", off = () => Shader.SetGlobalVector("_SeabedCut", new Vector4(cut.x, cut.y, 0f, 0f)), on = () => Shader.SetGlobalVector("_SeabedCut", cut) });
             }
             list.Add(new Step { name = "flora", off = () => SailingGame.World.IslandFlora.SweepHidden = true, on = () => SailingGame.World.IslandFlora.SweepHidden = false });
             list.Add(new Step { name = "floraImpostors", off = () => SailingGame.World.IslandFlora.SweepImpostorsHidden = true, on = () => SailingGame.World.IslandFlora.SweepImpostorsHidden = false });
@@ -317,6 +325,8 @@ namespace SailingGame.Core
             foreach (var o in FindObjectsByType<OceanSurface>(FindObjectsSortMode.None))
                 ocean.AddRange(o.GetComponents<Renderer>()); // its pieces follow its renderer (OceanSurface.SyncPieces)
             AddRenderers(list, "ocean", ocean);
+            // M8.5: off = every pixel of the sea takes the foam noises, the wake's taps and the shadow's taps again
+            list.Add(new Step { name = "oceanSkips", off = () => Shader.SetGlobalFloat("_OceanNoSkip", 1f), on = () => Shader.SetGlobalFloat("_OceanNoSkip", 0f) });
             // The islands in the sea's mirror (Ocean.shader: up to 26 steps of a ray per pixel), PLAN_Perf step 4
             var mirrorMats = new List<Material>();
             foreach (var r in ocean)
