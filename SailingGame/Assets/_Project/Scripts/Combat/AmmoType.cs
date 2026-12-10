@@ -139,6 +139,7 @@ namespace SailingGame.Combat
             {
                 case AmmoKind.Round:
                     displayName = "Round shot";
+                    hullHPScale = 0.75f;   // 2026-12-11 (v24): hulls went in a median of 4 broadsides (was 1)
                     reloadMultiplier = 1.1f;   // 2026-12-09: every shot +10% (was 1)
                     // 2026-12-09 (user): the converged circle much wider at middle distances, a little at the reach (M5.6)
                     spreadAtEffective = 0.86f; spreadCloseExponent = 1.5f;   // was 0.78, 2.77
@@ -146,11 +147,10 @@ namespace SailingGame.Combat
                     break;
                 case AmmoKind.Chain:
                     displayName = "Chain shot";
-                    muzzleSpeed = 125f;
-                    dragScale = 3f;
+                    muzzleSpeed = 145f; dragScale = 2.6f;   // 2026-12-11 (v24): reaches ~360 m (was 125, x3: ~300 m)
                     maxElevation = 14f;   // high enough to reach the rig at close range
                     spreadHeight = 7.5f;   // aimed at the rig, a tumbling shot: a wider circle (M5.6)
-                    spreadRange = 300f;
+                    spreadRange = 360f;   // 2026-12-11: with the reach (was 300)
                     spreadAtEffective = 0.86f; spreadCloseExponent = 1.5f;   // 2026-12-09, as round shot (was 0.78, 2.77)
                     reloadMultiplier = 1.65f;   // 2026-12-09: +10% (was 1.5)
                     hullPenetrationSpeed = 400f;

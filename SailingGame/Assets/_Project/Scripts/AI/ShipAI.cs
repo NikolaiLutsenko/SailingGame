@@ -41,7 +41,7 @@ namespace SailingGame.AI
         [Tooltip("Islands and shoals (M6.13): weight of the ground ahead in choosing a heading (other ships: 3)")]
         public float shoreWeight = 4f;
         [Tooltip("The wanted heading runs onto ground within this share of his sight: he bears away from it, whatever the tactic wants")]
-        [Range(0f, 1f)] public float shoreGuardShare = 0.5f;
+        [Range(0f, 1f)] public float shoreGuardShare = 0.7f;   // 2026-12-11: was 0.5
         [Tooltip("His lapses (Captain.ShoreLapse) × this at judgeError 0.12 (Normal), more for a worse level")]
         public float shoreLapseLevel = 1f;
         [Tooltip("A small ship running from a big one (M6.13): pull of headings over water she can't follow into (× Captain.ShoalCunning)")]
@@ -1120,6 +1120,24 @@ namespace SailingGame.AI
                 if (crippleOn) uRake = Mathf.Max(uRake, (1.5f * enemyHelpless + 0.3f) * (0.5f + 0.5f * cap.Mastery(Trick.Cripple)));
             }
             else if (enemyHelpless < 0.3f) { crippleOn = false; crippleRollAt = -1f; }
+            // 2026-12-11 (M6.4, the user: "a mast shot away is good only if it is then used"): her mast has just gone —
+            // he reckons the dead arc anew at once, draws his shot anew (the chain has done its work), and for a minute
+            // goes for her ends more readily. And always: the more of her rig is gone, the slower she swings — the more
+            // her bow and stern are worth (+0.6 × his rake drive × the share of her rig lost)
+            {
+                int fallenNow = target.Damage != null ? target.Damage.FallenMasts : 0;
+                if (fallenNow > herFallenSeen && inFight)
+                {
+                    mastDownUntil = Time.time + 60f;
+                    crippleRollAt = -1f;
+                    ammoRollNow = true;
+                    if (log) Debug.Log($"[AI] {name}: her mast is down ({fallenNow}) — goes for her bow or stern, where she can't bring her guns round");
+                    Think($"щогла ворога впала ({fallenNow}) — заходить з носа чи корми, куди він не доверне борт");
+                }
+                herFallenSeen = fallenNow;
+                float rigLost = target.Damage != null ? 1f - target.Damage.RigHealth : 0f;
+                if (inFight) uRake += rakeDrive * (0.6f * rigLost + (Time.time < mastDownUntil ? 0.25f : 0f));
+            }
             ReviewPlans(dist, rel);
             float uRam = RamDecision(dist, inFight, hurt);
             float uEvade = 0f;   // see ReloadWindows: turning away from her loaded side is a chance, not a rule
@@ -2238,6 +2256,31 @@ namespace SailingGame.AI
         /// hit chance at this distance and her angle; per hit from what that shot has done in this battle (both sides),
         /// less with the force lost on the way. Then a draw: the better, the likelier (softmax, ammoTemperature).
         /// </summary>
+        /// <summary>Arena: the chance that a draw of the shot is blind (0 in the game). See DrawAmmo.</summary>
+        public static float AmmoProbeChance;
+
+        /// <summary>
+        /// What her whole rig is worth to this captain, as a share of her defeat (M6.4): 0.10 for anyone (a ship that
+        /// can't move can't bring her guns round), +0.30 when she is the faster, +0.30 when she is opening the range or
+        /// he is chasing, +0.45 × how much he would use it — his leaning to go for her ends, or his mastery of the
+        /// cripple's dead arc; all × 0.3..1.5 by his Target axis. Nothing for a ship that is helpless already.
+        /// </summary>
+        float RigWorth(float speedEdge, float opening)
+        {
+            var cap = Cap;
+            float use = Mathf.Max(Mathf.Clamp01((cap.RakeDrive - 0.35f) / 0.9f), cap.Mastery(Trick.Cripple));
+            float w = 0.10f + (speedEdge > 0.5f ? 0.30f : 0f) + (opening > 1.5f || chaseUntil > Time.time ? 0.30f : 0f) + 0.45f * use;
+            // His character decides (the user, 2026-12-11: "not in every battle — by his traits"): × 0.3 for one who
+            // aims at hulls .. × 1.5 for a hunter of rigs (the Target axis), on top of his taste in shot (M6.9.4).
+            // The first version (0.25 + 0.35 + 0.35 + 0.5 × use for anyone) drew chain in 27% of all draws, and a
+            // captain with no liking for rigs fired it nearly as often as a rig hunter (22% of ships against 36%)
+            w *= Mathf.Lerp(0.3f, 1.5f, cap[Axis.RigTarget]);
+            return w * (1f - enemyHelpless);
+        }
+
+        int herFallenSeen;
+        float mastDownUntil = -99f;
+
         AmmoKind DrawAmmo(float dist, Vector3 to)
         {
             var d = target.Damage;
@@ -2261,10 +2304,17 @@ namespace SailingGame.AI
                 float force = Mathf.Lerp(0.3f, 1f, Mathf.Clamp01(speed * speed / (150f * 150f))) * a.KillFalloff(speed);
                 Vector3 e = PerHitAt(k, dist, force) * hits;
                 v[k] = e.x / menLeft + e.y / hpLeft + 0.5f * e.z / herGuns;
+                // 2026-12-11 (M6.4, v24): chain — her rig as a share of her defeat. It was a small sum on top (0.004 a hit),
+                // 7-15 times under round shot at any range: 21 chain broadsides in 630 arena battles. Now: the share of her
+                // rig these hits take (a hit ≈ 30 section HP at full force, through her rig's toughness, of all her
+                // masts' HP) × what her whole rig is worth to this captain (RigWorth)
+                if ((AmmoKind)k == AmmoKind.Chain)
+                {
+                    float rigHP = Mathf.Max(d.rigToughness, 0.1f) * Mathf.Max(d.sectionHP, 1f) * Mathf.Max(d.MastCount, 1);
+                    v[k] += Mathf.Min(hits * 30f * force / rigHP, d.RigHealth) * RigWorth(speedEdge, opening);
+                }
                 // Per minute, not per broadside: a shot that loads faster fires more often (grape 7 s, round 10, chain 15)
                 v[k] *= 60f / Mathf.Max(cannons.reloadTime * Mathf.Max(a.reloadMultiplier, 0.1f), 1f);
-                if ((AmmoKind)k == AmmoKind.Chain)
-                    v[k] += hits * 0.004f * d.SailPower * (speedEdge > 0.5f ? 1.5f : 0.6f);
                 // 2026-12-10 (M4.1): she is faster — grape among her sail handlers slows her sail work (worth +30% while
                 // she still has them)
                 if ((AmmoKind)k == AmmoKind.Grape && speedEdge > 0.5f)
@@ -2273,6 +2323,21 @@ namespace SailingGame.AI
             // His taste in shot (M6.9.4): the worth as he sees it; chasing — chain ×1.5
             var raw = (float[])v.Clone();
             for (int k = 0; k < 3; k++) lastWorth[k] = raw[k];
+            // Arena (M20.3): now and then the shot is drawn blind among those that reach her, so that chain and grape
+            // are fired often enough to measure what they really do
+            if (AmmoProbeChance > 0f && Random.value < AmmoProbeChance)
+            {
+                int reach = 0;
+                for (int k = 0; k < 3; k++) if (v[k] > 0f) reach++;
+                if (reach > 1)
+                {
+                    int nth = Random.Range(0, reach), blind = 0;
+                    for (int k = 0; k < 3; k++) if (v[k] > 0f && nth-- == 0) blind = k;
+                    if (log) Debug.Log($"[AI] {name}: PROBE — shot drawn blind at {dist:F0} m: {(AmmoKind)blind} (worth Round {raw[0] * 100f:F1}%, Chain {raw[1] * 100f:F1}%, Grape {raw[2] * 100f:F1}%)");
+                    Probed?.Invoke(this, "ammo " + (AmmoKind)blind);
+                    return (AmmoKind)blind;
+                }
+            }
             var cap = Cap;
             Vector3 bias = cap.AmmoTaste;
             if (chaseUntil > Time.time) bias.y *= 1.5f;
@@ -3354,6 +3419,16 @@ namespace SailingGame.AI
 
         /// <summary>He has missed the ground ahead for a while (a lapse, Captain.ShoreLapse): steers as if it weren't there.</summary>
         bool ShoreBlind => Time.time < shoreLapseUntil;
+        float shoreSlowNotedAt = -99f;
+        readonly float[] guardRisk = new float[72];
+
+        /// <summary>
+        /// How far ahead he watches for ground now, s of way (2026-12-11, M6.13): his own sight (Captain.ShoreSight,
+        /// 12..35 s), but no less than the time she needs to swing 45° clear as she turns now — in full for a seaman,
+        /// half of it for a landsman; 90 s at most. It was his sight alone: a ship of the line swings ~1°/s, and the first
+        /// warning came a median of 4 s before the ground (of 142 groundings in 540 arena battles, 128 were seen).
+        /// </summary>
+        float ShoreSightNow => Mathf.Max(Cap.ShoreSight, Mathf.Min(TurnTime(45f) * Mathf.Lerp(0.5f, 1f, Cap[Axis.Seamanship]), 90f));
 
         /// <summary>
         /// 0..1.3: how much of this heading, within his sight (Captain.ShoreSight, seconds of way), runs over water he
@@ -3369,7 +3444,7 @@ namespace SailingGame.AI
             var map = SailingGame.World.IslandMap.Instance;
             var col = ShipCollisions.Instance;
             if (map == null || map.Map == null || hull == null || col == null) return 0f;
-            float sight = Cap.ShoreSight, need = col.SafeDepth(hull) + Cap.ShoreMargin;
+            float sight = ShoreSightNow, need = col.SafeDepth(hull) + Cap.ShoreMargin;
             float half = hull.Length * 0.5f, beam = 0.12f * hull.Length + 4f;
             float v = Mathf.Max(speed, 2.5f), reach = v * sight;
             // Along the line no further apart than the sea chart's cells (≈ 10 m, each its shallowest ground): a narrow strip of
@@ -3390,7 +3465,9 @@ namespace SailingGame.AI
                 weights += w;
                 if (worst <= 0f) continue;
                 if (firstT < 0f) firstT = t;
-                sum += w * Mathf.Clamp01(worst / 2f);
+                // 2026-12-11: the shallower, the worse (was the same from 2 m short of water on: for a ship of the line
+                // already on a shoal a reef and the shoal's edge looked alike, and she drove on onto the reef)
+                sum += w * (Mathf.Clamp01(worst / 2f) + Mathf.Clamp01((worst - 2f) / 6f));
             }
             return firstT < 0f ? 0f : sum / Mathf.Max(weights, 1e-3f) + 0.3f;
         }
@@ -3523,17 +3600,48 @@ namespace SailingGame.AI
             }
             shoreAhead = ahead;
             if (ShoreBlind) return;
-            float sight = Cap.ShoreSight;
+            float sight = ShoreSightNow;
+            // 2026-12-11 (M6.13): the ground lies on the bow and she will not have swung onto her wanted heading before
+            // she is on it — sail comes in, the less time the more (she covers less water while she turns). In the arena
+            // bots were warned ~25 s ahead, bore away, and still ran onto the shoal at 10 m/s under full sail: a ship of
+            // the line swings ~1°/s. A landsman does it late (0.6 of the time the turn takes), a seaman early (1.1)
+            if (tNow > 0.5f)
+            {
+                float swing = Mathf.Abs(Mathf.DeltaAngle(Heading(helm.Bow), desiredHeading));
+                float need = TurnTime(Mathf.Min(swing, 60f)) * Mathf.Lerp(0.6f, 1.1f, Cap[Axis.Seamanship]);
+                if (swing > 8f && tNow < need)
+                {
+                    float keep = Mathf.Lerp(0.2f, 0.8f, tNow / need);
+                    if (sailOrder > keep)
+                    {
+                        sailOrder = keep;
+                        if (log && Time.time - shoreSlowNotedAt > 10f)
+                        {
+                            shoreSlowNotedAt = Time.time;
+                            Debug.Log($"[AI] {name}: ground on the bow in {tNow:F0} s, the turn of {swing:F0}° takes {need:F0} s — shortens sail to {keep * 100f:F0}%");
+                            Think($"ґрунт по носу за {tNow:F0} с, а поворот на {swing:F0}° займе {need:F0} с — прибирає вітрила до {keep * 100f:F0}%");
+                        }
+                    }
+                }
+            }
             if (tWant < 0f || tWant > shoreGuardShare * sight) return;
 
             float bestCost = float.PositiveInfinity, bestH = desiredHeading, bestR = riskWant;
+            for (int k = 0; k < 72; k++) guardRisk[k] = ShoreRisk(Dir(k * 5f), v, out _);
+            float bowNow = Heading(helm.Bow);
             for (int k = 0; k < 72; k++)
             {
                 float h = k * 5f;
                 Vector3 dir = Dir(h);
-                float r = ShoreRisk(dir, v, out _);
-                float cost = shoreWeight * r + 0.6f * Mathf.Abs(Mathf.DeltaAngle(desiredHeading, h)) / 180f
-                           + (wind.TrueWindAngle(dir) < 45f ? 0.8f : 0f);
+                float r = guardRisk[k];
+                // 2026-12-11 (M6.13): the swing itself — the worst ground her bow passes over on the way round to this
+                // heading (the shorter way) counts too, and so does how far round it is from where she heads NOW. It was
+                // only the heading's own line and its distance from the wanted one: he "bore away" 110° across the shoal
+                float swing = Mathf.DeltaAngle(bowNow, h), sweep = 0f;
+                for (float a = 15f; a < Mathf.Abs(swing); a += 15f)
+                    sweep = Mathf.Max(sweep, guardRisk[Mathf.RoundToInt(Mathf.Repeat(bowNow + Mathf.Sign(swing) * a, 360f) / 5f) % 72]);
+                float cost = shoreWeight * (r + 0.7f * sweep) + 0.3f * Mathf.Abs(Mathf.DeltaAngle(desiredHeading, h)) / 180f
+                           + 0.5f * Mathf.Abs(swing) / 180f + (wind.TrueWindAngle(dir) < 45f ? 0.8f : 0f);
                 if (cost < bestCost) { bestCost = cost; bestH = h; bestR = r; }
             }
             bool changed = Mathf.Abs(Mathf.DeltaAngle(bestH, desiredHeading)) > 1f;

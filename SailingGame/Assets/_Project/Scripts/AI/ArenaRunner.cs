@@ -100,6 +100,7 @@ namespace SailingGame.AI
             viewScale = Mathf.Clamp(ArgF("-arenaView", 4f), 0.25f, 20f);
             fixedLevel = Arg("-arenaLevel", "");
             ShipAI.VerifySweep = Has("-arenaVerify");
+            ShipAI.AmmoProbeChance = Mathf.Clamp01(ArgF("-arenaAmmoProbe", 0.12f));
             ShipAI.ProbeChance = Mathf.Clamp01(ArgF("-arenaProbe", 0.08f));
 
             runDir = Path.GetFullPath(Arg("-arenaDir", Path.Combine(Path.GetDirectoryName(Application.dataPath) ?? ".", "Logs", "arena", "default")));

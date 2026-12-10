@@ -14,13 +14,13 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Combat.AmmoType
   kind: 1
   displayName: Chain shot
-  muzzleSpeed: 125
+  muzzleSpeed: 145
   diameter: 0.117
   mass: 5.4
-  dragScale: 3
+  dragScale: 2.6
   maxElevation: 14
   spreadHeight: 7.5
-  spreadRange: 300
+  spreadRange: 360
   effectiveShare: 0.6
   spreadAtEffective: 0.86
   spreadCloseExponent: 1.5
