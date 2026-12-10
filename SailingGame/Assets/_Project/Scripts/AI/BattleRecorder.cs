@@ -29,6 +29,32 @@ namespace SailingGame.AI
         [Tooltip("Seconds between state lines")]
         public float stateInterval = 1f;
 
+        /// <summary>
+        /// The arena (MECHANICS.md M20): records go into this folder instead of Logs/battles, packed as they are written
+        /// (.jsonl.gz), and their summaries are marked "arena" — they stay apart from the battles with players.
+        /// </summary>
+        public static string ArenaDir;
+        /// <summary>This battle's id (the file's stamp), or null when none is being recorded.</summary>
+        public string CurrentId => summary != null ? summary.id : null;
+        /// <summary>Seconds since this battle began.</summary>
+        public float Elapsed => Now - started;
+        /// <summary>A record is open: lines can be added.</summary>
+        public bool Recording => file != null;
+        /// <summary>Is this ship the player's (a human at her helm)?</summary>
+        public static bool Human(ShipTeam ship) => ship != null && IsPlayer(ship);
+
+        /// <summary>
+        /// A line of another system's into the record (the arena's header, a manoeuvre): <paramref name="fields"/> is JSON
+        /// without the braces, e.g. "\"ship\":\"A\",\"deg\":92.5" (may be empty).
+        /// </summary>
+        public void Raw(string kind, string fields)
+        {
+            if (file == null) return;
+            Begin(kind);
+            if (!string.IsNullOrEmpty(fields)) sb.Append(',').Append(fields);
+            End();
+        }
+
         class Watch
         {
             public float helm = float.NaN, sail = float.NaN;
@@ -92,7 +118,7 @@ namespace SailingGame.AI
         }
 
         /// <summary>Damage dealt minus damage taken since, as shares of each one's crew and hull.</summary>
-        static float Exchange(ShipTeam ship, ShipTeam foe, float myMen, float myHp, float herMen, float herHp)
+        internal static float Exchange(ShipTeam ship, ShipTeam foe, float myMen, float myHp, float herMen, float herHp)
         {
             var me = ship.Damage;
             var her = foe.Damage;
@@ -229,6 +255,7 @@ namespace SailingGame.AI
         readonly Dictionary<ShipTeam, float> lastFired = new Dictionary<ShipTeam, float>();
 
         StreamWriter file;
+        bool packed;
         BattleManager battle;
         float started, nextState, nextFlush;
         bool ended;
@@ -295,10 +322,11 @@ namespace SailingGame.AI
             if (mode == BattleManager.BattleMode.TargetPractice) return;
             try
             {
-                string dir = Path.Combine(Path.GetDirectoryName(Application.dataPath) ?? ".", "Logs", "battles");
+                bool arena = !string.IsNullOrEmpty(ArenaDir);
+                string dir = arena ? ArenaDir : Path.Combine(Path.GetDirectoryName(Application.dataPath) ?? ".", "Logs", "battles");
                 Directory.CreateDirectory(dir);
                 string stamp = $"{System.DateTime.Now:yyyyMMdd_HHmmss}_{Random.Range(0, 0xFFFF):x4}";   // two players never clash
-                string path = Path.Combine(dir, $"battle_{stamp}.jsonl");
+                string path = Path.Combine(dir, $"battle_{stamp}.jsonl" + (arena ? ".gz" : ""));
                 summaryPath = Path.Combine(dir, $"battle_{stamp}.summary.json");
                 var w0 = WindSystem.Instance;
                 summary = new BotKnowledge.BattleSummary
@@ -308,9 +336,13 @@ namespace SailingGame.AI
                     captainDetails = manager != null ? manager.CaptainDetails() : new List<string>(),
                     windSpeed = w0 != null ? w0.baseSpeed : 0f, outcome = "unfinished",
                     windFrom = w0 != null ? WindFrom(w0) : 0f,
+                    arena = arena,
                 };
                 TakeWeather(summary);
-                file = new StreamWriter(path, false, new UTF8Encoding(false));
+                packed = arena;
+                file = arena
+                    ? new StreamWriter(new System.IO.Compression.GZipStream(File.Create(path), System.IO.Compression.CompressionLevel.Optimal), new UTF8Encoding(false))
+                    : new StreamWriter(path, false, new UTF8Encoding(false));
                 Debug.Log($"[Record] battle recorded to {path}");
             }
             catch (System.Exception e)
@@ -330,6 +362,9 @@ namespace SailingGame.AI
             if (wind != null) { Num("windFrom", Mathf.Repeat(wind.baseDirection + 180f, 360f)); Num("windSpeed", wind.baseSpeed); }
             WeatherFields(summary);
             SunFields();
+            var isl = SailingGame.World.IslandMap.Instance;
+            if (isl != null && isl.Map != null) { Int("mapSeed", isl.lastSeed); Str("mapTheme", isl.Map.theme.ToString()); }
+            Bool("arena", !string.IsNullOrEmpty(ArenaDir));
             End();
         }
 
@@ -444,7 +479,7 @@ namespace SailingGame.AI
                     End();
                 }
             }
-            if (Time.time >= nextFlush) { nextFlush = Time.time + 1f; file.Flush(); }
+            if (!packed && Time.time >= nextFlush) { nextFlush = Time.time + 1f; file.Flush(); }   // a packed record is flushed once, as it closes
         }
 
         /// <summary>
@@ -452,7 +487,10 @@ namespace SailingGame.AI
         /// falling, fires, crew jobs, broadside reports — what the player saw happen and reacted to. [State] lines are
         /// left out (the state lines here say more).
         /// </summary>
-        void OnLog(string text, string stack, LogType type)
+        void OnLog(string text, string stack, LogType type) => LogLine(text, type);
+
+        /// <summary>A log line into the record (the arena hands them over itself: it keeps them out of Player.log).</summary>
+        public void LogLine(string text, LogType type)
         {
             if (file == null || text == null || text.StartsWith("[State]") || text.StartsWith("[Record]") || text.StartsWith("[Perf")) return;
             Begin("log");
@@ -544,7 +582,7 @@ namespace SailingGame.AI
                 var foe = Foe(ship);
                 var row = new BotKnowledge.VolleyRow
                 {
-                    player = IsPlayer(ship), difficulty = summary.difficulty, ammo = ammo != null ? (int)ammo.kind : 0, gunsFired = guns,
+                    player = IsPlayer(ship), difficulty = LevelOf(ship, summary.difficulty), ammo = ammo != null ? (int)ammo.kind : 0, gunsFired = guns,
                     reload = cannons.reloadTime * (ammo != null ? ammo.reloadMultiplier : 1f) * Mathf.Max(cannons.ReloadScale, 0.1f),
                     speed = ship.Helm != null ? ship.Helm.Speed : 0f, loadedFor = cannons.LoadedFor(side), lay = cannons.FiringSpread(side),
                 };
@@ -740,6 +778,13 @@ namespace SailingGame.AI
         // ------------------------------------------------------------------ the picture
 
         static bool IsPlayer(ShipTeam ship) => ship.GetComponent<PlayerShipInput>() != null;
+
+        /// <summary>The level of the bot that commands her (in the arena each side has its own), else the battle's.</summary>
+        static string LevelOf(ShipTeam ship, string battleLevel)
+        {
+            var ai = ship.GetComponent<ShipAI>();
+            return ai != null && ai.enabled && ai.difficulty != null ? ai.difficulty.name : battleLevel;
+        }
 
         /// <summary>The ship's own state.</summary>
         void ShipFields(ShipTeam ship)

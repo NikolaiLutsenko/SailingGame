@@ -143,8 +143,16 @@ namespace SailingGame.Ocean
         void Update()
         {
             using var perf = SailingGame.Core.PerfTimer.Measure("Ocean");
-            if (Application.isPlaying) Simulate(Time.time, Time.deltaTime);
+            if (!Application.isPlaying) return;
+            // The arena (MECHANICS.md M20.2): the sea every n-th frame, with the time that passed since
+            if (SimulateEvery > 1 && Time.frameCount % SimulateEvery != 0) { skipped += Time.deltaTime; return; }
+            Simulate(Time.time, Time.deltaTime + skipped);
+            skipped = 0f;
         }
+
+        /// <summary>Work the sea out every n-th frame only (1 = every frame, the game). Set by the arena, which draws nothing.</summary>
+        public static int SimulateEvery = 1;
+        float skipped;
 
 #if UNITY_EDITOR
         void EditorTick()

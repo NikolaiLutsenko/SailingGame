@@ -157,6 +157,7 @@ namespace SailingGame.AI
             public string biome, timeOfDay, weather, cloudiness;    // the battle's seed and the asset names it chose
             public string rain;                                     // the rain layer (from 2026-12-09; empty before = none)
             public bool weatherEdited;  // the weather was changed by hand in the battle (overlay F11): not learnt from
+            public bool arena;          // bot against bot, nobody playing (MECHANICS.md M20): kept apart, in Logs/arena
             public int converter;   // made from a full record by this version of the converter (0: written by the game)
             public List<VolleyRow> volleys = new List<VolleyRow>();
             public List<MoveRow> moves = new List<MoveRow>();
