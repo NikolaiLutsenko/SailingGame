@@ -135,6 +135,53 @@ namespace SailingGame.Ship
                     }
             }
             if (off > 0) Debug.Log($"[Shadows] {name}: {off} small parts cast no shadow");
+            ShadowsFromLod();
+        }
+
+        /// <summary>Mesh LOD level the shadow of a ship without a LODGroup is drawn from (MECHANICS.md -> M15.4)</summary>
+        public const int ShadowMeshLod = 1;
+
+        /// <summary>
+        /// A ship without decimated copies of its own (no LODGroup: the frigates) has Unity mesh LODs (Editor/ShipMeshLods).
+        /// Its shadow is drawn from a coarser level by a shadow-only twin of each part: the player's own frigate is close
+        /// to the camera, so its view picks LOD0, and the shadow then drew all 414k triangles again in each of 3 cascades
+        /// (PerfSweep 2026-12-10). The twin is a child of the part, so it hides and falls with it.
+        /// </summary>
+        void ShadowsFromLod()
+        {
+            if (GetComponentInChildren<LODGroup>(true) != null) return;
+            // -noShadowLod: the old full-detail shadows, to compare (IslandViewCapture A/B)
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-noShadowLod") >= 0) return;
+            int twins = 0;
+            long tris = 0, saved = 0;
+            foreach (var r in GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (r.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.On) continue;
+                var mf = r.GetComponent<MeshFilter>();
+                var mesh = mf != null ? mf.sharedMesh : null;
+                if (mesh == null || mesh.lodCount <= ShadowMeshLod) continue;
+                var go = new GameObject("ShadowLod");
+                go.transform.SetParent(r.transform, false);
+                go.layer = r.gameObject.layer;
+                go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var sr = go.AddComponent<MeshRenderer>();
+                sr.sharedMaterials = r.sharedMaterials;
+                sr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly;
+                sr.receiveShadows = false;
+                sr.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
+                sr.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
+                sr.renderingLayerMask = r.renderingLayerMask;
+                sr.forceMeshLod = (short)ShadowMeshLod;
+                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                for (int s = 0; s < mesh.subMeshCount; s++)
+                {
+                    tris += mesh.GetLod(s, 0).indexCount / 3;
+                    saved += (mesh.GetLod(s, 0).indexCount - mesh.GetLod(s, ShadowMeshLod).indexCount) / 3;
+                }
+                twins++;
+            }
+            if (twins > 0)
+                Debug.Log($"[Shadows] {name}: {twins} parts cast their shadow from mesh LOD{ShadowMeshLod} ({tris / 1000}k -> {(tris - saved) / 1000}k triangles a cascade)");
         }
 
         void OnEnable()

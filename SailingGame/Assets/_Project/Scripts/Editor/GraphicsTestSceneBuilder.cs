@@ -572,6 +572,8 @@ namespace SailingGame.EditorTools
             Profile.buildRig(ship, hull);
             // Wood that looks used: baked AO, per-plank variation, wet waterline (after the rig has cut the model up)
             ShipSurfaceBuilder.Build(ship, hull, Profile.generatedFolder, Profile.materialFolder);
+            // A ship without decimated copies of its own (no LODGroup) gets Unity's mesh LODs (MECHANICS.md -> M15.4)
+            ShipMeshLods.Generate(ship);
             var shipCannons = ship.GetComponent<ShipCannons>();
             if (shipCannons != null)
             {
