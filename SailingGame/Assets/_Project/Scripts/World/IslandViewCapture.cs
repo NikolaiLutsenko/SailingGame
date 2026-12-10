@@ -210,6 +210,23 @@ namespace SailingGame.World
                 ("8_open_sea_sunward", shore + outward * 1500f + Vector3.up * 25f, SeaAhead(shore + outward * 1500f, sunward)),
                 ("9_open_sea_downsun", shore + outward * 1500f + Vector3.up * 25f, SeaAhead(shore + outward * 1500f, -sunward)),
             };
+            // -captureShip (2026-12-10): the player's ship close up instead of the islands — her shadows on her own decks
+            // and hull (shadow LODs, PLAN_Perf step 2), from the sun's side, against it and from above
+            var player = FindFirstObjectByType<SailingGame.Ship.PlayerShipInput>();
+            if (player != null && System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureShip") >= 0)
+            {
+                var st = player.transform;
+                Vector3 c = st.position + Vector3.up * 6f, fwd = Vector3.ProjectOnPlane(st.forward, Vector3.up).normalized;
+                Vector3 sun = sunward, across = Vector3.Cross(Vector3.up, sun);
+                views = new List<(string, Vector3, Vector3)>
+                {
+                    ("s1_sunside_near", c + sun * 35f + across * 15f + Vector3.up * 10f, c),
+                    ("s2_downsun_near", c - sun * 35f + across * 10f + Vector3.up * 12f, c),
+                    ("s3_deck_above", c + fwd * 12f + Vector3.up * 30f - sun * 8f, c - fwd * 6f),
+                    ("s4_quarter_mid", c - fwd * 60f + across * 40f + Vector3.up * 25f, c),
+                    ("s5_far", c + sun * 160f + across * 120f + Vector3.up * 40f, c),
+                };
+            }
             // -captureNoInstancing: the terrain drawn the classic way (diagnostics of its normals)
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureNoInstancing") >= 0) terrain.drawInstanced = false;
             // -captureNoLand: the terrain hidden (to tell what draws over the land)

@@ -75,8 +75,48 @@ namespace SailingGame.Core
             index = 0;
             measuring = false;
             phaseEnd = Time.realtimeSinceStartup + settle;
+            NoteShips();
             monitor.Note($"=== sweep start: {steps.Count} parts, {settle + measure:F0} s each with the full scene between, game paused ===");
             Debug.Log("[Perf] sweep started (Ctrl+F3 stops it); keep the camera still");
+        }
+
+        /// <summary>
+        /// What each ship draws (2026-12-10, PLAN_Perf step 2): renderers drawn in the camera view and their submeshes (a
+        /// draw each), by name group, with the shadow casters. Written to perf.log as "[ships]" lines before the sweep.
+        /// </summary>
+        void NoteShips()
+        {
+            foreach (var h in FindObjectsByType<ShipHull>(FindObjectsSortMode.None))
+            {
+                int drawn = 0, draws = 0, casters = 0, casterDraws = 0;
+                long tris = 0;
+                var groups = new SortedDictionary<string, int[]>();
+                var mats = new HashSet<Material>();
+                foreach (var r in h.GetComponentsInChildren<Renderer>())
+                {
+                    if (!r.enabled || r.forceRenderingOff || !r.isVisible || r is ParticleSystemRenderer) continue;
+                    int subs = r.sharedMaterials.Length;
+                    drawn++;
+                    draws += subs;
+                    foreach (var m in r.sharedMaterials) if (m != null) mats.Add(m);
+                    bool cast = r.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.Off;
+                    if (cast) { casters++; casterDraws += subs; }
+                    string g = r.name;
+                    int cut = g.IndexOfAny(new[] { '_', ' ', '(' });
+                    if (cut > 0) g = g.Substring(0, cut);
+                    int t = 0;
+                    var mf = r.GetComponent<MeshFilter>();
+                    var mesh = mf != null ? mf.sharedMesh : (r as SkinnedMeshRenderer)?.sharedMesh;
+                    if (mesh != null) for (int s = 0; s < mesh.subMeshCount; s++) t += (int)(mesh.GetIndexCount(s) / 3);
+                    tris += t;
+                    if (!groups.TryGetValue(g, out var c)) groups[g] = c = new int[4];
+                    c[0]++; c[1] += subs; c[2] += cast ? subs : 0; c[3] += t;
+                }
+                var sb = new System.Text.StringBuilder();
+                foreach (var kv in groups) sb.Append($" {kv.Key} {kv.Value[0]}/{kv.Value[1]}/{kv.Value[2]}/{kv.Value[3] / 1000}k");
+                monitor.Note($"[ships] {h.name}: {drawn} renderers visible, {draws} submesh draws, {tris / 1000}k triangles, {mats.Count} materials, LOD group {(h.GetComponentInChildren<LODGroup>() != null ? "yes" : "no")}; " +
+                             $"shadow casters {casters} ({casterDraws} draws) | name renderers/draws/shadow draws/triangles:{sb}");
+            }
         }
 
         void Stop(string why)
