@@ -188,6 +188,8 @@ namespace SailingGame.AI
         /// <summary>Hull this low (share of HP) and he counts himself hurt: 30% (careful) .. 10% (reckless). 2026-12-10: the hull did not count at all.</summary>
         public float RetreatHull => 0.30f - 0.20f * this[Axis.Risk];
         public float RepairFlood => 0.30f + 0.30f * this[Axis.RepairDelay];
+        /// <summary>More holes than the carpenters can plug (the water only gains): all hands at this much water, 8…25%.</summary>
+        public float OverwhelmedFlood => 0.08f + 0.17f * this[Axis.RepairDelay];
         /// <summary>Added to the mode he is in when he weighs the modes (don't flip-flop): +0.05..+0.25, Fidgety −0.05.</summary>
         public float Hysteresis => Mathf.Max(0.02f, 0.05f + 0.20f * this[Axis.Stubbornness] - (Has(Habit.Fidgety) ? 0.05f : 0f));
         /// <summary>× the weight of raking among the modes: 0.49 (stands broadside) .. 1.12 (always after her ends); broadside weighs 0.75.</summary>
@@ -439,7 +441,7 @@ namespace SailingGame.AI
             if (Has(Habit.StrikesEarly)) w.Add("здається рано — дотисни");
             if (Has(Habit.SlowThinker)) w.Add("думає повільно — швидка зміна курсу його спантеличує");
             if (this[Axis.Mind] <= 0.3f) w.Add("повільний розум: довго тримається плану, що вже не вдається — карай його за це");
-            if (Has(Habit.Hothead)) w.Add("після відчутного залпу кидається впритул — будь готовий з другим бортом");
+            if (Has(Habit.Hothead)) w.Add("гарячковий: від втрат лютує в півтора раза швидше — лізе ближче й стріляє поспіхом; будь готовий з другим бортом");
             if (w.Count == 0) w.Add("явних слабкостей немає — шукай їх у бою");
             return w;
         }
