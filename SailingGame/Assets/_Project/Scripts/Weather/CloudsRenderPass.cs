@@ -172,14 +172,17 @@ namespace SailingGame.Weather
                 data.material = material;
                 data.pass = 2;
                 data.a = next;
+                data.c = depthTex;   // where the clouds are, for the lightning's light on them
                 data.props = compositeProps;
                 builder.UseTexture(next);
+                builder.UseTexture(depthTex);
                 builder.SetRenderAttachment(resources.activeColorTexture, 0);
                 builder.SetRenderAttachmentDepth(resources.activeDepthTexture, AccessFlags.Read);
                 builder.AllowPassCulling(false);
                 builder.SetRenderFunc((PassData d, RasterGraphContext ctx) =>
                 {
                     d.props.SetTexture(HistoryTexId, d.a);
+                    d.props.SetTexture(MarchDepthId, d.c);
                     ctx.cmd.DrawProcedural(Matrix4x4.identity, d.material, d.pass, MeshTopology.Triangles, 3, 1, d.props);
                 });
             }

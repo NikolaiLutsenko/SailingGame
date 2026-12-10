@@ -504,7 +504,26 @@ Shader "Hidden/SailingGame/Clouds"
                 // IsCameraProjectionMatrixFlipped; otherwise they lay upside down under the sea)
                 float2 uv = i.positionCS.xy / _CloudScreen.xy;
                 if (_CloudScreen.z > 0.5) uv.y = 1.0 - uv.y;
-                return SAMPLE_TEXTURE2D_LOD(_CloudHistoryTex, sampler_cloud_linear_clamp, uv, 0);
+                float4 c = SAMPLE_TEXTURE2D_LOD(_CloudHistoryTex, sampler_cloud_linear_clamp, uv, 0);
+                // The lightning's light is laid on here, not marched: in the history a flash would smear over many frames,
+                // and between the flashes it costs nothing. The clouds' face is all it knows (the march's first hit)
+                [branch] if (_FlashInfo.x > 0.5 && c.a > 0.01)
+                {
+                    float3 V = PixelDir(uv);
+                    float4 near = _CloudMarchDepth.GatherRed(sampler_cloud_linear_clamp, uv) * 1000.0;
+                    float4 hit = near > 1.0;
+                    float hits = dot(hit, 1.0);
+                    float hc = _CloudCam.y;
+                    float t = hits > 0.5 ? dot(near, hit) / hits : ShellExit((EarthR + hc) * V.y, hc, _CloudLayer.x);
+                    float3 p = _CloudCam.xyz + V * t;
+                    p.y += t * t / (2.0 * EarthR);
+                    // The clouds' own light and shade stays on it: brighter bulges, darker crevices
+                    float lum = dot(c.rgb, float3(0.2126, 0.7152, 0.0722)) / c.a;
+                    float even = dot(_CloudAmbient.rgb, float3(0.2126, 0.7152, 0.0722)) * _CloudLight.w * _WeatherSkyLook * _CloudRay.z;
+                    float relief = clamp(lum / max(even, 1e-4), 0.4, 1.5);
+                    c.rgb += FlashLight(p) * (c.a * relief * exp(-t / _CloudRay.y));
+                }
+                return c;
             }
             ENDHLSL
         }

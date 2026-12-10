@@ -16,6 +16,7 @@ Shader "Hidden/SailingGame/Rain"
     #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
     #include "../WeatherFog.hlsl"
     #include "../SunShaftsLight.hlsl"
+    #include "../LightningLight.hlsl"
 
     TEXTURE2D(_RainMap);      // r: weak; g: heavy, × _RainSigma.y; b: how far down heavy reaches (1 — the sea); a: cloud
     float4 _CloudMapRect;     // the map's square: the clouds' near map's
@@ -165,6 +166,8 @@ Shader "Hidden/SailingGame/Rain"
         if (c.a > 0.998 && max(c.r, max(c.g, c.b)) < 0.002 && max(light.r, max(light.g, light.b)) < 0.0005) discard;
         if (any(isnan(c))) c = float4(0, 0, 0, 1);
         if (any(isnan(light))) light = 0.0;
+        // Lightning lights the rain up, the more the thicker it is
+        [branch] if (_FlashInfo.x > 0.5) light += FlashAlong(_WorldSpaceCameraPos, ViewDir(uv), farthest) * (0.5 * (1.0 - c.a));
         return float4(c.rgb + light, c.a);
     }
 

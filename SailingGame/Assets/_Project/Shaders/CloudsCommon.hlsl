@@ -11,6 +11,8 @@
 #ifndef SAILINGGAME_CLOUDS_COMMON
 #define SAILINGGAME_CLOUDS_COMMON
 
+#include "LightningLight.hlsl"
+
 // r: coverage; g: the age (0..1 of its life) of the cloud there; b: how tall the clouds there may grow above the base, m
 // (the layer's thickness, a cumulonimbus's height where one stands); a: the cumulonimbus's share (0 off them)
 Texture2D<float4> _CloudMap;
@@ -341,7 +343,14 @@ half3 CloudReflection(float3 pos, float3 R, half3 sky)
     float t = max(h - pos.y, 0.0) / R.y;
     float4 m = CloudMapAtDistance(pos.xz + R.xz * t, t);
     float a = saturate(CloudShapeK(m, h, 2.0) * 1.5) * exp(-t * _CloudReflect.a);
-    return lerp(sky, (half3)_CloudReflect.rgb, (half)a);
+    float3 under = _CloudReflect.rgb;
+    float3 streak = 0.0;
+    [branch] if (_FlashInfo.x > 0.5)   // lightning: on the cloud mirrored here, and the bolt itself
+    {
+        under += FlashLight(float3(pos.xz + R.xz * t, h).xzy);
+        streak = FlashStreak(pos, R);
+    }
+    return (half3)min(lerp(sky, under, a) + streak, 60.0);
 }
 
 // How much cloud there is straight above a point inside one, m (darkens the bases of tall clouds)

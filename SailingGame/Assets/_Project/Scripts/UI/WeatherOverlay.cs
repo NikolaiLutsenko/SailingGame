@@ -181,6 +181,26 @@ namespace SailingGame.UI
 
             // The rain: one knob for all of it (2026-12-10, the user); which rain — the ring above
             if (rain != null) Tuned(x, ref y, width, "Rain strength", ref rain.strength, 0f, 2f, v => $"{v * 100f:F0}%");
+            var bolts = Lightning.Instance;   // a look only: the battle's record is not marked
+            if (bolts != null)
+            {
+                Tuned(x, ref y, width, "Lightning", ref bolts.perMinute, 0f, 20f, v => $"{v:F1} / min");
+                Tuned(x, ref y, width, "Flash light", ref bolts.light, 0f, 3f, v => $"×{v:F2}");
+                float third = (width - 8f) / 3f;
+                GUI.color = Color.white;
+                if (GUI.Button(new Rect(x, y, third, Lh), "Strike", button)) bolts.StrikeNow();
+                // TEMPORARY, till the menu has it: without VSync a flash shows the picture torn, a line across the sky
+                // (PerfMonitor turns it off in a build)
+                bool sync = QualitySettings.vSyncCount > 0;
+                GUI.color = sync ? Gold : Color.white;
+                if (GUI.Button(new Rect(x, y + Lh + 4f, third, Lh), sync ? "VSync on" : "VSync off", button)) QualitySettings.vSyncCount = sync ? 0 : 1;
+                GUI.color = Color.white;
+                if (GUI.Button(new Rect(x + third + 4f, y, third, Lh), "Sky flash", button)) bolts.StrikeNow(false);
+                GUI.color = bolts.soft ? Gold : Color.white;
+                if (GUI.Button(new Rect(x + 2f * (third + 4f), y, third, Lh), bolts.soft ? "Flicker soft" : "Flicker real", button)) bolts.soft = !bolts.soft;
+                GUI.color = Color.white;
+                y += 2f * (Lh + 4f);
+            }
 
             // The sun, finely: a solar hour between this biome's sunrise and sunset (the sun keeps to its real path)
             Section(x, ref y, width, "SUN");

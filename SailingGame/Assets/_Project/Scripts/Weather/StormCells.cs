@@ -124,6 +124,15 @@ namespace SailingGame.Weather
             cs.SetInt(CountId, Sent);
         }
 
+        /// <summary>One of the <see cref="Sent"/>: where it stands in the drifted air, its radius, m, and how much of it
+        /// there is, 0..1 (fading in).</summary>
+        public void ReadCell(int i, out Vector2 air, out float radius, out float presence)
+        {
+            air = new Vector2(gpuA[i].x, gpuA[i].y);
+            radius = gpuA[i].z;
+            presence = gpuB[i].x;
+        }
+
         static Vector2 Wrap(Vector2 d) => new Vector2(d.x - Period * Mathf.Round(d.x / Period), d.y - Period * Mathf.Round(d.y / Period));
 
         static readonly int AId = Shader.PropertyToID("_StormA"), BId = Shader.PropertyToID("_StormB"),

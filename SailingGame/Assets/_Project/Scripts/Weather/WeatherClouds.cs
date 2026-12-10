@@ -129,6 +129,8 @@ namespace SailingGame.Weather
         public Matrix4x4 PictureVP => pass.PictureVP;
         /// <summary>How far the clouds' air has drifted, m.</summary>
         public Vector2 Drift => drift;
+        /// <summary>The cumulonimbus now (Lightning).</summary>
+        public StormCells Storms => storms;
         /// <summary>The near map's square now: xy — its corner, z — 1 / its side, m.</summary>
         public Vector4 NearRect { get; private set; }
         static readonly int RainWallId = Shader.PropertyToID("_RainWall"), RainUnevenId = Shader.PropertyToID("_RainUneven"),
