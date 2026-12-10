@@ -13,7 +13,7 @@
 RWTexture3D<float> _DetailOut;
 RWTexture3D<float2> _ErosionOut;
 RWTexture2D<float4> _MapOut;   // coverage, age, height above the base (m), the cumulonimbus share
-RWTexture2D<float> _ShadowOut;
+RWTexture2D<float2> _ShadowOut;   // r: the clouds' shadow and the rain's; g: the clouds' alone (the rainbow)
 RWTexture2D<float4> _AnvilOut;   // the anvils: how much, top, bottom (m above the sea)
 float4 _AnvilWind;               // xy: downwind (unit)
 // The clusters at the cells' corners, for the map (2026-12-09: Cells read the cluster noise for each of the 3×3 cells
@@ -497,7 +497,7 @@ void Shadow(uint3 id : SV_DispatchThreadID)
     }
     depth *= _CloudLayer.z / ly;
     depth += CloudAnvilOver(g, 0.0, _SunDir.xyz) * _CloudLayer.z;   // the anvils (step 2)
-    float light = exp(-depth * _ShadowRect.w);
+    float light = exp(-depth * _ShadowRect.w), clouds = light;
     [branch] if (_RainShade.x > 0.0) light = min(light, lerp(1.0, 0.04, RainShadeAt(g, slope, ly)));
-    _ShadowOut[id.xy] = light;
+    _ShadowOut[id.xy] = float2(light, clouds);
 }

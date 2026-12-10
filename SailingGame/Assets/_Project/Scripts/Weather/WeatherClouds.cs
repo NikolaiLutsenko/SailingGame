@@ -206,7 +206,7 @@ namespace SailingGame.Weather
             map = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Map");
             farMap = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Map Far");
             farBack = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Map Far (building)");
-            shadow = Map2D(ShadowSize, RenderTextureFormat.RHalf, TextureWrapMode.Clamp, "Cloud Shadow", true);   // its last mip: the mean, for past the map
+            shadow = Map2D(ShadowSize, RenderTextureFormat.RGHalf, TextureWrapMode.Clamp, "Cloud Shadow", true);   // its last mip: the mean, for past the map
             anvilMap = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Anvils");
             grid = Grid2D("Cloud Cluster Grid");
             farGrid = Grid2D("Cloud Cluster Grid Far");

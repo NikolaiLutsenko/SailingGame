@@ -66,6 +66,21 @@ namespace SailingGame.Weather
                  "(the wind weakens toward the sea, so the drops fall behind faster there)")]
         [Range(0f, 3f)] public float bend = 1f;
 
+        [Header("Rainbow (M17.12)")]
+        [Tooltip("How bright it is; 0 — none")]
+        [Range(0f, 3f)] public float rainbow = 1f;
+        const float RainbowLight = 0.1f;   // the bow's brightest colour in solid rain, × the sun's light
+
+        /// <summary>The rainbow now, 0..: none with the sun too high for it or under an overcast (its light, fading and
+        /// reddening as it sets, does the rest).</summary>
+        float RainbowNow(Vector3 toSun, WeatherClouds clouds)
+        {
+            float height = Mathf.Asin(Mathf.Clamp(toSun.y, -1f, 1f)) * Mathf.Rad2Deg;
+            if (rainbow <= 0f || height >= Rainbow.HighestSun) return 0f;
+            float gaps = 1f - CloudLook.Overcastness(clouds.look.Grey());
+            return rainbow * RainbowLight * gaps;
+        }
+
         /// <summary>Downwind, the wind's speed, and the mean slant of the fall (m aside per m down).</summary>
         void Fall(out Vector3 downwind, out float speed, out float tilt)
         {
@@ -175,7 +190,9 @@ namespace SailingGame.Weather
             WindId = Shader.PropertyToID("_RainWind"), StreakId = Shader.PropertyToID("_RainStreak"),
             KindsId = Shader.PropertyToID("_RainKinds"), DropMoveId = Shader.PropertyToID("_RainDropMove"), DropDirId = Shader.PropertyToID("_RainDropDir"),
             StepsId = Shader.PropertyToID("_RainSteps"), OverShaftsId = Shader.PropertyToID("_RainOverShafts"),
-            SeaId = Shader.PropertyToID("_RainSea"), SeaLookId = Shader.PropertyToID("_RainSeaLook");
+            SeaId = Shader.PropertyToID("_RainSea"), SeaLookId = Shader.PropertyToID("_RainSeaLook"),
+            SunDirId = Shader.PropertyToID("_WeatherSunDir"), BowId = Shader.PropertyToID("_Rainbow"),
+            BowTexId = Shader.PropertyToID("_RainbowTex");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Create()
@@ -239,6 +256,11 @@ namespace SailingGame.Weather
             // 24 steps at a quarter of the resolution (RainPass.divisor); no skipping of dry stretches: it only costs
             material.SetVector(StepsId, new Vector4(24f, 0f, mode == RainMode.Storm ? 1f : 0f, 0f));
             float weakSigma = Sigma(seeWeak) * strength, heavySigma = FullSigma * strength, amount = dropAmount * strength;
+            // The camera's own bow: round the point opposite the sun, so it goes with the camera
+            Vector3 toSun = Shader.GetGlobalVector(SunDirId);
+            float bow = RainbowNow(toSun, clouds);
+            material.SetVector(BowId, new Vector4(-toSun.x, -toSun.y, -toSun.z, bow));
+            if (bow > 0f) material.SetTexture(BowTexId, Rainbow.Colours);
             pass.dropAmount = amount;
             pass.drops = amount > 0f;
             Shader.SetGlobalVector(SeaLookId, new Vector4(seaDull, heavySigma, weakSigma, 0f));

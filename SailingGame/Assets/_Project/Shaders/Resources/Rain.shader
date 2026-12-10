@@ -2,7 +2,7 @@
 // MECHANICS.md M17.9.
 //   0 March — a quarter (or half) of the resolution: from the camera to what stands there (or the sea, or the clouds' base), reading the rain's
 //     map (WeatherClouds.compute → Rain): how much of what lies behind is seen, and the rain's own light;
-//   1 Blur — the 4×4 pattern of the steps' offsets smoothed away, not across edges;
+//   1 Blur — the 4×4 pattern of the steps' offsets smoothed away, not across edges; and the rainbow on the rain;
 //   2 Composite — picture × what is seen through + the rain's light, at full resolution, not across edges;
 //   3 Drops — the falling drops round the camera;
 //   4 Tint — the colour of the clouds' bases over the map, remembered from the clouds' picture: the rain takes it;
@@ -42,6 +42,8 @@ Shader "Hidden/SailingGame/Rain"
     TEXTURE2D(_ShaftTex);     // the sun shafts, half resolution (SunShafts.shader): r: glow; g: their ray's end, m
     float4 _ShaftSize;        // xy: its pixels
     float4 _ShaftParams;      // the shafts' look
+    TEXTURE2D(_RainbowTex);   // the rainbow's colours by the cosine from the point opposite the sun: 0.5 … 1 (Weather/Rainbow)
+    float4 _Rainbow;          // xyz: away from the sun (unit); w: how bright it is, 0 — none
     SamplerState rain_trilinear_clamp_sampler;
     SamplerState rain_linear_clamp_sampler;
     SamplerState rain_linear_repeat_sampler;
@@ -334,6 +336,33 @@ Shader "Hidden/SailingGame/Rain"
             #pragma vertex Vert
             #pragma fragment frag
 
+            float Gap(float shade)
+            {
+                return smoothstep(_WeatherSunGapFrom.x, max(_WeatherSunGapFrom.y, _WeatherSunGapFrom.x + 0.01), shade);
+            }
+
+            // How much of the rain along a view the sun reaches past the clouds, 0..1: only lit rain has a rainbow (M17.12).
+            // Four places on the way, the nearer the more the thicker the rain; a shower's own shade does not count (its
+            // sunlit front is what one sees), but the sea under it is dark
+            float SunlitRain(float3 dir, float end, float seen)
+            {
+                [branch] if (_CloudShadowRect.w < 0.5) return 1.0;
+                float2 slope = _WeatherSunDir.xz / max(_WeatherSunDir.y, 0.06);
+                float reach = min(end, 16000.0), sum = 0.0, w = 0.0;
+                float fade = pow(max(seen, 0.02), reach / max(end, 1.0) / 4.0), k = 1.0;
+                [unroll] for (int n = 0; n < 4; n++)
+                {
+                    float3 p = _WorldSpaceCameraPos + dir * (reach * (n + 0.5) / 4.0);
+                    float2 uv = (p.xz - slope * max(p.y, 0.0) - _CloudShadowRect.xy) * _CloudShadowRect.z;
+                    sum += k * Gap(SAMPLE_TEXTURE2D_LOD(_CloudShadowMap, sampler_CloudShadowMap, uv, 1).g);
+                    w += k;
+                    k *= fade;
+                }
+                float2 sea = (_WorldSpaceCameraPos.xz + dir.xz * reach - _CloudShadowRect.xy) * _CloudShadowRect.z;
+                float shade = Gap(SAMPLE_TEXTURE2D_LOD(_CloudShadowMap, sampler_CloudShadowMap, sea, 1).r);
+                return sum / w * lerp(1.0, shade, saturate(-dir.y * 15.0));
+            }
+
             float4 frag(Varyings i) : SV_Target
             {
                 int2 at = int2(i.positionCS.xy), last = int2(_RainSize.xy) - 1;
@@ -349,7 +378,24 @@ Shader "Hidden/SailingGame/Rain"
                         sum += LOAD_TEXTURE2D(_RainTex, a) * k;
                         w += k;
                     }
-                return sum / w;
+                float4 c = sum / w;
+                // The rainbow: the sun's light by the angle from the point opposite it, as much as there is rain in the way
+                // (M17.12). Here, at a quarter of the resolution, it is all but free
+                [branch] if (_Rainbow.w > 0.0)
+                {
+                    float3 dir = ViewDir(i.uv);
+                    float x = dot(dir, _Rainbow.xyz) * 2.0 - 1.0;
+                    float3 bow = x > 0.0 ? SAMPLE_TEXTURE2D_LOD(_RainbowTex, rain_linear_clamp_sampler, float2(x, 0.5), 0).rgb : 0.0;
+                    [branch] if (max(bow.r, max(bow.g, bow.b)) > 0.004)
+                    {
+                        float rain = 1.0 - c.a;
+                        float3 sun = _MainLightColor.rgb * lerp(float3(1, 1, 1), _WeatherSunGap.rgb, _WeatherSunGap.w);
+                        // (not on what stands close by: the little rain before a ship's shaded side may itself be lit)
+                        rain *= smoothstep(100.0, 1000.0, here) * SunlitRain(dir, here, 1.0 - rain);
+                        c.rgb += bow * sun * (_Rainbow.w * rain);
+                    }
+                }
+                return c;
             }
             ENDHLSL
         }
