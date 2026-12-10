@@ -167,13 +167,21 @@ namespace SailingGame.Ship
         /// </summary>
         public float TurnRateNow => TurnRateAt(Speed, SailSet);
 
+        float shoalSpeed = 1f, shoalTurn = 1f, shoalAt = -1f;
+        /// <summary>A big ship on a shoal (ShipCollisions, MECHANICS.md M16.6): speed and turn multipliers, set every physics step she is on it.</summary>
+        public void SetShoal(float speed, float turn) { shoalSpeed = speed; shoalTurn = turn; shoalAt = Time.fixedTime; }
+        /// <summary>Is she on a shoal now (set within the last physics steps)?</summary>
+        public bool OnShoal => Time.fixedTime - shoalAt <= 0.1f;
+        public float ShoalSpeedFactor => OnShoal ? shoalSpeed : 1f;
+        public float ShoalTurnFactor => OnShoal ? shoalTurn : 1f;
+
         /// <summary>The same at another speed through the water and sail set (0..1 of the canvas): for planning a turn.</summary>
         public float TurnRateAt(float speed, float sailSet)
         {
             float steerSpeed = Mathf.Max(Mathf.Abs(speed), minSteerSpeed);
             Vector2 sailTurn = Vector2.Lerp(noSailTurn, fullSailTurn, sailSet);
             float rate = Mathf.Min(steerSpeed / Mathf.Max(turnRadius * sailTurn.x, 1f), maxTurnRate * sailTurn.y * Mathf.Deg2Rad) *
-                         (crew != null ? crew.TurnFactor : 1f) * DamageTurnFactor;
+                         (crew != null ? crew.TurnFactor : 1f) * DamageTurnFactor * ShoalTurnFactor;
             return rate * Mathf.Rad2Deg;
         }
 
@@ -243,7 +251,7 @@ namespace SailingGame.Ship
             float speed = Vector3.Dot(rb.linearVelocity, bow);
             targetSpeed = wind != null ? PolarSpeed(wind.TrueWindAngle(bow), wind.Speed) * SailSet * (damage != null ? damage.SailPower : 1f) *
                           Mathf.Lerp(speedWithRaggedSails, 1f, Canvas) *
-                          (crew != null ? crew.SpeedFactor : 1f) : 0f;
+                          (crew != null ? crew.SpeedFactor : 1f) * ShoalSpeedFactor : 0f;
 
             // --- Keel: kills sideways drift, so after a turn the ship goes where the bow points
             Vector3 side = Vector3.Cross(Vector3.up, bow);
@@ -258,7 +266,7 @@ namespace SailingGame.Ship
             float steerSpeed = Mathf.Max(Mathf.Abs(speed), minSteerSpeed);
             Vector2 sailTurn = Vector2.Lerp(noSailTurn, fullSailTurn, SailSet);
             float turnRate = Mathf.Min(steerSpeed / Mathf.Max(turnRadius * sailTurn.x, 1f), maxTurnRate * sailTurn.y * Mathf.Deg2Rad) *
-                             (crew != null ? crew.TurnFactor : 1f) * DamageTurnFactor;
+                             (crew != null ? crew.TurnFactor : 1f) * DamageTurnFactor * ShoalTurnFactor;
             // Only a ship clearly going astern steers reversed (stopped head to wind it still answers the helm, slowly)
             float desiredYawRate = rudder * turnRate * (speed < -0.5f ? -1f : 1f);
             float yawRate = rb.angularVelocity.y;

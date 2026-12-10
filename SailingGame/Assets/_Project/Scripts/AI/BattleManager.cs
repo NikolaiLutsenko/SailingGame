@@ -280,10 +280,10 @@ namespace SailingGame.AI
 
         static Vector3 Rotate(Vector3 dir, float degrees) => Quaternion.AngleAxis(degrees, Vector3.up) * dir;
 
-        void OnEnable() { fireHeldUntil = 0f; ShipDamage.HitDone += OnAnyHit; ShipCollisions.Collided += OnCollided; }
+        void OnEnable() { fireHeldUntil = 0f; ShipDamage.HitDone += OnAnyHit; ShipCollisions.Collided += OnCollided; ShipCollisions.HitShore += OnHitShore; ShipCollisions.Shoal += OnShoal; }
         void OnDisable()
         {
-            ShipDamage.HitDone -= OnAnyHit; ShipCollisions.Collided -= OnCollided;
+            ShipDamage.HitDone -= OnAnyHit; ShipCollisions.Collided -= OnCollided; ShipCollisions.HitShore -= OnHitShore; ShipCollisions.Shoal -= OnShoal;
             if (Loading) { Loading = false; SailingGame.Core.GameTime.Release(LoadingKey); }
         }
         void OnCollided(ShipCollisions.Impact i) => lastHit = Time.time;
@@ -317,6 +317,8 @@ namespace SailingGame.AI
             away.Normalize();
             var pb = player.GetComponent<Rigidbody>();
             var eb = near.GetComponent<Rigidbody>();
+        void OnHitShore(ShipCollisions.ShoreImpact i) => lastHit = Time.time;
+        void OnShoal(ShipCollisions.ShoalEvent e) => lastHit = Time.time;
             float herAway = eb != null ? Vector3.Dot(eb.linearVelocity, away) : 0f;
             float ourAway = pb != null ? Vector3.Dot(pb.linearVelocity, -away) : 0f;
             bool sheRan = near.CurrentMode == ShipAI.Mode.Retreat || herAway >= ourAway;

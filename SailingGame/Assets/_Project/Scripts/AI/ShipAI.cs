@@ -38,6 +38,16 @@ namespace SailingGame.AI
         public float lookAhead = 8f;
         [Tooltip("Keep at least this many hull lengths from other ships")]
         public float clearance = 1.3f;
+        [Tooltip("Islands and shoals (M6.13): weight of the ground ahead in choosing a heading (other ships: 3)")]
+        public float shoreWeight = 4f;
+        [Tooltip("The wanted heading runs onto ground within this share of his sight: he bears away from it, whatever the tactic wants")]
+        [Range(0f, 1f)] public float shoreGuardShare = 0.5f;
+        [Tooltip("His lapses (Captain.ShoreLapse) × this at judgeError 0.12 (Normal), more for a worse level")]
+        public float shoreLapseLevel = 1f;
+        [Tooltip("A small ship running from a big one (M6.13): pull of headings over water she can't follow into (× Captain.ShoalCunning)")]
+        public float refugeWeight = 1.5f;
+        [Tooltip("How far he looks for such water, m (× Captain.ShoalCunning)")]
+        public float refugeSearch = 1500f;
         [Tooltip("Helm: how far ahead the turn is judged, seconds (eases off before the heading, no swinging past it)")]
         public float helmLead = 2.5f;
         [Tooltip("Helm: degrees off the heading for hard over")]
@@ -2743,6 +2753,7 @@ namespace SailingGame.AI
                 // Nothing to fight: keep the heading, easy sail
                 sailOrder = Mathf.Max(idleSail, 0.5f);
                 if (!hasHeading) { desiredHeading = Heading(helm.Bow); hasHeading = true; }
+                ShoreGuard(wind);
                 return;
             }
             Vector3 tp = target.transform.position;
@@ -2845,6 +2856,8 @@ namespace SailingGame.AI
                     if ((guardOblique || dist < range[(int)AmmoKind.Round]) && away.sqrMagnitude > 1e-4f)
                         away = Quaternion.AngleAxis(Vector3.SignedAngle(away, helm.Bow, Vector3.up) >= 0f ? 30f : -30f, Vector3.up) * away;
                     goal = pos + (away.sqrMagnitude > 1e-4f ? away.normalized : helm.Bow) * 1000f;
+                    // A small ship from a big one (M6.13): for the shoal she can't follow into, if there is one near
+                    if (mode == Mode.Retreat && ShoalEscape && !RefugeWater(pos) && FindRefuge(out Vector3 refuge)) goal = refuge;
                     hasGoal = true;
                     break;
                 }
@@ -2860,7 +2873,10 @@ namespace SailingGame.AI
                                                                 : $"dead arc: lying off the enemy's bow or stern, broadside to it ({dist:F0} m)",
                 Mode.Rake => hasGoal ? "rake: across the enemy's bow or stern" : $"rake: lying broadside there ({dist:F0} m)",
                 Mode.Evade => "evade: bow toward the enemy's loaded guns, at an angle",
-                Mode.Retreat => tacRepairUntil > Time.time || tacRepairing ? "tactical repair: stern to the enemy" : "retreat: away, off the wind",
+                Mode.Retreat => tacRepairUntil > Time.time || tacRepairing ? "tactical repair: stern to the enemy"
+                              : ShoalEscape && RefugeWater(pos) ? "retreat: on the shoal, where the enemy can't follow"
+                              : ShoalEscape && refugeFound ? $"retreat: for the shoal the enemy can't follow into, {Flat(refugeAt - pos).magnitude:F0} m"
+                              : "retreat: away, off the wind",
                 Mode.Lure => "feint: running, to draw the enemy in bow on",
                 Mode.Ram => $"ram: stem into the enemy's side, {Flat(goal - pos).magnitude:F0} m to go",
                 _ => mode.ToString(),
@@ -2910,6 +2926,7 @@ namespace SailingGame.AI
             }
             else { fireTurnSide = -1; committed = false; }
             if (mode == Mode.Broadside || (mode == Mode.Rake && !hasGoal)) sailOrder = KeepAbeamSail(wind, to, dist);
+            ShoreGuard(wind);   // last: no tactic or volley takes her onto the ground (unless he doesn't see it, M6.13)
             // Which way round the helm goes (reckoning with the wind: the quicker way, M6.7), and does the way go through the wind
             bool throughWind = false;
             float turnLeft = Mathf.Abs(Mathf.DeltaAngle(Heading(helm.Bow), desiredHeading));
@@ -3145,6 +3162,8 @@ namespace SailingGame.AI
             }
             float best = float.NegativeInfinity, bestH = cur, bestPos = 0f, bestN = 0f;
             int bestCell = -1;
+            // Running from a big ship: headings over the shoal she can't follow into are better (M6.13)
+            float refugePull = mode == Mode.Retreat && ShoalEscape ? refugeWeight * Cap.ShoalCunning : 0f;
             for (int k = 0; k < 72; k++)
             {
                 float h = k * 5f;
@@ -3175,6 +3194,8 @@ namespace SailingGame.AI
                 }
                 if (hasHeading) score += 0.03f * Mathf.Cos(Mathf.DeltaAngle(desiredHeading, h) * Mathf.Deg2Rad);
                 score -= 3f * CollisionRisk(dir, Mathf.Max(vNow, 0.5f * (vNow + v)));
+                if (!ShoreBlind) score -= shoreWeight * ShoreRisk(dir, Mathf.Max(vNow, 0.5f * (vNow + v)), out _);
+                if (refugePull > 0f) score += refugePull * RefugeShare(dir, Mathf.Max(vNow, 0.5f * (vNow + v)));
                 float pv = PositionWorth(dir, v, out int pc, out float pn);
                 score += pv;
                 if (score > best) { best = score; bestH = h; bestPos = pv; bestCell = pc; bestN = pn; }
@@ -3251,6 +3272,215 @@ namespace SailingGame.AI
                 }
             }
             return risk;
+        }
+
+        // ------------------------------------------------------------------ islands and shoals (M6.13)
+
+        float shoreLapseUntil = -99f, shoreRollAt = -99f, shoreNotedAt = -99f;
+        bool shoreAhead;
+
+        /// <summary>He has missed the ground ahead for a while (a lapse, Captain.ShoreLapse): steers as if it weren't there.</summary>
+        bool ShoreBlind => Time.time < shoreLapseUntil;
+
+        /// <summary>
+        /// 0..1.3: how much of this heading, within his sight (Captain.ShoreSight, seconds of way), runs over water he
+        /// mustn't take her into: a big ship — a shoal (ShipCollisions.SafeDepth: shoalDepth), a small one — only the land's
+        /// edge (landDepth); + his margin (Captain.ShoreMargin). The island map's ground along three lines (the keel's and
+        /// either side, a little wider than the hull), from where the bow would be: the nearer, the more it counts (an
+        /// average, so on a shoal already the heading out of it soonest is the best). firstT: the time to the first such
+        /// water, -1 if none.
+        /// </summary>
+        float ShoreRisk(Vector3 dir, float speed, out float firstT)
+        {
+            firstT = -1f;
+            var map = SailingGame.World.IslandMap.Instance;
+            var col = ShipCollisions.Instance;
+            if (map == null || map.Map == null || hull == null || col == null) return 0f;
+            float sight = Cap.ShoreSight, need = col.SafeDepth(hull) + Cap.ShoreMargin;
+            float half = hull.Length * 0.5f, beam = 0.12f * hull.Length + 4f;
+            float v = Mathf.Max(speed, 2.5f), reach = v * sight;
+            // Along the line no further apart than the sea chart's cells (≈ 10 m, each its shallowest ground): a narrow strip of
+            // shoal is not stepped over (2026-12-10: was 11 points on the 16 m map — 25+ m apart at speed)
+            float cell = map.NavCell;
+            int count = Mathf.Clamp(Mathf.CeilToInt(reach / Mathf.Max(cell > 0f ? 0.8f * cell : reach / 10f, 1f)), 10, 80);
+            Vector3 pos = transform.position;
+            Vector3 side = Vector3.Cross(Vector3.up, dir) * beam;
+            float sum = 0f, weights = 0f;
+            for (int i = 0; i <= count; i++)
+            {
+                float t = sight * i / count;
+                Vector3 c = pos + dir * (half + v * t);
+                float worst = float.NegativeInfinity;
+                for (int k = -1; k <= 1; k++)
+                    if (map.NavGroundAt(c + side * k, out float g)) worst = Mathf.Max(worst, need + g);   // g < 0 under water
+                float w = 1f - t / (sight + 1f);
+                weights += w;
+                if (worst <= 0f) continue;
+                if (firstT < 0f) firstT = t;
+                sum += w * Mathf.Clamp01(worst / 2f);
+            }
+            return firstT < 0f ? 0f : sum / Mathf.Max(weights, 1e-3f) + 0.3f;
+        }
+
+        /// <summary>We draw little and she much (a frigate and a ship of the line): there is water we can go and she can't (M6.13).</summary>
+        bool ShoalEscape
+        {
+            get
+            {
+                var col = ShipCollisions.Instance;
+                return col != null && target != null && hull != null && target.Hull != null && col.DeepDraft(target.Hull) && !col.DeepDraft(hull)
+                       && SailingGame.World.IslandMap.Instance != null && SailingGame.World.IslandMap.Instance.Map != null;
+            }
+        }
+
+        /// <summary>Water safe for us (our SafeDepth + his margin) and a shoal for a big ship: she can't follow us there.</summary>
+        bool RefugeWater(Vector3 p)
+        {
+            var map = SailingGame.World.IslandMap.Instance;
+            var col = ShipCollisions.Instance;
+            if (map == null || col == null || hull == null || !map.NavGroundAt(p, out float g)) return false;
+            return -g >= col.SafeDepth(hull) + Cap.ShoreMargin && -g < col.shoalDepth - 0.5f;
+        }
+
+        /// <summary>0..1: how much of this heading, within his sight, runs over such water (the nearer, the more it counts).</summary>
+        float RefugeShare(Vector3 dir, float speed)
+        {
+            if (hull == null) return 0f;
+            float sight = Cap.ShoreSight, v = Mathf.Max(speed, 2.5f), half = hull.Length * 0.5f;
+            const int count = 16;
+            float sum = 0f, weights = 0f;
+            Vector3 pos = transform.position;
+            for (int i = 0; i <= count; i++)
+            {
+                float t = sight * i / count, w = 1f - t / (sight + 1f);
+                weights += w;
+                if (RefugeWater(pos + dir * (half + v * t))) sum += w;
+            }
+            return sum / weights;
+        }
+
+        Vector3 refugeAt;
+        bool refugeFound;
+        float refugeSearchedAt = -99f, refugeLoggedAt = -99f;
+
+        /// <summary>
+        /// The nearest shoal she can't follow us into (M6.13): rings of 60 m out to refugeSearch × Captain.ShoalCunning, 32
+        /// bearings; such water there and 25 m round it (not a speck she reaches over), nearer to us than to her (0.7×), and
+        /// no land or our own shoal on the way. Looked for every 3 s.
+        /// </summary>
+        bool FindRefuge(out Vector3 refuge)
+        {
+            refuge = refugeAt;
+            if (Time.time - refugeSearchedAt < 3f) return refugeFound;
+            refugeSearchedAt = Time.time;
+            refugeFound = false;
+            var map = SailingGame.World.IslandMap.Instance;
+            var col = ShipCollisions.Instance;
+            Vector3 pos = transform.position, her = target.transform.position;
+            float reach = refugeSearch * Cap.ShoalCunning, bestCost = float.PositiveInfinity;
+            for (float r = 120f; r <= reach; r += 60f)
+            {
+                if (r - 0.5f * (r + Flat(her - pos).magnitude) > bestCost) break;   // no further ring can be better
+                for (int b = 0; b < 32; b++)
+                {
+                    Vector3 c = pos + Dir(b * 360f / 32f) * r;
+                    float fromHer = Flat(c - her).magnitude;
+                    if (fromHer < 0.7f * r) continue;
+                    float cost = r - 0.5f * fromHer;
+                    if (cost >= bestCost || !RefugeWater(c)) continue;
+                    bool wide = true;
+                    for (int q = 0; q < 4 && wide; q++)
+                        wide = map.NavGroundAt(c + Dir(q * 90f) * 25f, out float g) && -g < col.shoalDepth;
+                    if (!wide || !ClearWay(pos, c)) continue;
+                    bestCost = cost; refugeAt = c; refugeFound = true;
+                }
+            }
+            refuge = refugeAt;
+            if (refugeFound && log && Time.time - refugeLoggedAt > 15f)
+            {
+                refugeLoggedAt = Time.time;
+                float d = Flat(refugeAt - pos).magnitude;
+                Debug.Log($"[AI] {name}: runs for the shoal {d:F0} m off — {target.name} draws {target.Hull.Draft:F1} m and can't follow " +
+                          $"(we draw {hull.Draft:F1} m; shoal cunning {Cap.ShoalCunning * 100f:F0}%)");
+                Think($"тікає на мілину за {d:F0} м — {target.name} з осадкою {target.Hull.Draft:F1} м туди не пройде (у нас {hull.Draft:F1} м)");
+            }
+            return refugeFound;
+        }
+
+        /// <summary>No water too shallow for us (SafeDepth + margin) on the straight way, every sea-chart cell.</summary>
+        bool ClearWay(Vector3 from, Vector3 to)
+        {
+            var map = SailingGame.World.IslandMap.Instance;
+            var col = ShipCollisions.Instance;
+            float need = col.SafeDepth(hull) + Cap.ShoreMargin, len = Flat(to - from).magnitude;
+            float step = Mathf.Max(map.NavCell > 0f ? 0.8f * map.NavCell : 10f, 4f);
+            for (float d = 0f; d <= len; d += step)
+                if (map.NavGroundAt(Vector3.Lerp(from, to, d / Mathf.Max(len, 1f)), out float g) && -g < need) return false;
+            return true;
+        }
+
+        /// <summary>
+        /// The watch for the ground (M6.13), after the tactic and the volley have chosen the heading. Ground coming in sight
+        /// (on the course or the wanted heading; at most once in 20 s): a captain poor at seamanship may miss it for a few
+        /// seconds (Captain.ShoreLapse × his level) — then he goes on as if it weren't there and may run onto it. Otherwise,
+        /// when the wanted heading meets the ground within shoreGuardShare of his sight: the nearest heading clear of it (not
+        /// into the wind); none clear and the ground close ahead: sails in, to strike it as softly as he can.
+        /// </summary>
+        void ShoreGuard(WindSystem wind)
+        {
+            var map = SailingGame.World.IslandMap.Instance;
+            if (map == null || map.Map == null || hull == null || !hasHeading) { shoreAhead = false; return; }
+            float v = Mathf.Max(helm.Speed, 0f);
+            float riskNow = ShoreRisk(helm.Bow, v, out float tNow);
+            float riskWant = ShoreRisk(Dir(desiredHeading), v, out float tWant);
+            bool ahead = riskNow > 0f || riskWant > 0f;
+            if (ahead && !shoreAhead && Time.time - shoreRollAt > 20f)
+            {
+                shoreRollAt = Time.time;
+                float level = shoreLapseLevel * Mathf.Clamp(0.4f + 5f * (difficulty != null ? difficulty.judgeError : 0.12f), 0.5f, 1.7f);
+                float p = Mathf.Clamp01(Cap.ShoreLapse * level);
+                if (Random.value < p)
+                {
+                    shoreLapseUntil = Time.time + Cap.ShoreLapseTime * Random.Range(0.7f, 1.3f);
+                    if (log) Debug.Log($"[AI] {name}: misses the ground ahead ({tNow:F0} s on this course) for {shoreLapseUntil - Time.time:F0} s " +
+                                       $"(seamanship {Cap[Axis.Seamanship] * 100f:F0}%, chance {p * 100f:F0}%)");
+                    Think($"не помітив мілину / берег попереду (за {Mathf.Max(tNow, tWant):F0} с ходу) — {shoreLapseUntil - Time.time:F0} с іде, як ішов " +
+                          $"(морська вправність {Cap[Axis.Seamanship] * 100f:F0}%, шанс {p * 100f:F0}%)");
+                }
+            }
+            shoreAhead = ahead;
+            if (ShoreBlind) return;
+            float sight = Cap.ShoreSight;
+            if (tWant < 0f || tWant > shoreGuardShare * sight) return;
+
+            float bestCost = float.PositiveInfinity, bestH = desiredHeading, bestR = riskWant;
+            for (int k = 0; k < 72; k++)
+            {
+                float h = k * 5f;
+                Vector3 dir = Dir(h);
+                float r = ShoreRisk(dir, v, out _);
+                float cost = shoreWeight * r + 0.6f * Mathf.Abs(Mathf.DeltaAngle(desiredHeading, h)) / 180f
+                           + (wind.TrueWindAngle(dir) < 45f ? 0.8f : 0f);
+                if (cost < bestCost) { bestCost = cost; bestH = h; bestR = r; }
+            }
+            bool changed = Mathf.Abs(Mathf.DeltaAngle(bestH, desiredHeading)) > 1f;
+            if (changed)
+            {
+                desiredHeading = bestH;
+                committed = false;
+                headingWhy += $"; ground ahead in {tWant:F0} s: bears away to {bestH:F0}°";
+            }
+            // No clear way and the ground close ahead (not on it already: off a shoal she needs her way): sails in
+            bool strike = bestR > 0.8f && tNow > 0f && tNow < 0.25f * sight;
+            if (strike) sailOrder = 0f;
+            if (log && (changed || strike) && Time.time - shoreNotedAt > 8f)
+            {
+                shoreNotedAt = Time.time;
+                Debug.Log($"[AI] {name}: ground ahead in {tWant:F0} s (risk {riskWant:F2}) — {(changed ? $"bears away to {bestH:F0}° (risk {bestR:F2})" : "keeps the heading")}" +
+                          (strike ? ", no way clear: sails in" : ""));
+                Think($"мілина / берег попереду за {tWant:F0} с — {(changed ? $"відвертає на {bestH:F0}°" : "курс лишає")}" +
+                      (strike ? ", чистого шляху нема: прибирає вітрила" : ""));
+            }
         }
 
         /// <summary>Helm toward the wanted heading, easing off before it (the rudder and the ship's swing lag behind).</summary>

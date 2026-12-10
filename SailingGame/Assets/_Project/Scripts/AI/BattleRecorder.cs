@@ -198,6 +198,31 @@ namespace SailingGame.AI
                     Str("ship", m.ship.name); Bool("player", m.player); Str("move", m.move); Num("at", m.t - started);
                     Num("dist", m.dist); Num("score", score); Str("verdict", verdict);
                     End();
+        /// <summary>A ship struck the ground (M16.5): a line in the record.</summary>
+        void OnHitShore(ShipCollisions.ShoreImpact i)
+        {
+            if (file == null) return;
+            Begin("shore");
+            Str("ship", i.ship != null ? i.ship.name : "?");
+            Str("bottom", i.bottom.ToString());
+            Bool("rock", i.rock);
+            Num("speed", i.speed); Num("energy", i.energy); Num("share", i.share);
+            Num("hp", i.damage.hp); Int("holes", i.damage.holes); Num("holeArea", i.damage.holeArea); Int("crew", i.damage.crew);
+            End();
+        }
+
+        /// <summary>A big ship on a shoal (M16.6): on, and off with what it cost her.</summary>
+        void OnShoal(ShipCollisions.ShoalEvent e)
+        {
+            if (file == null) return;
+            Begin(e.on ? "shoal_on" : "shoal_off");
+            Str("ship", e.ship != null ? e.ship.name : "?");
+            Num("speed", e.speed);
+            if (e.on) Num("share", e.share);
+            else { Num("hp", e.hp); Int("holes", e.holes); }
+            End();
+        }
+
                 }
             }
         }
@@ -256,6 +281,8 @@ namespace SailingGame.AI
             tallies.Clear();
             lastFired.Clear();
             rows.Clear();
+            ShipCollisions.HitShore += OnHitShore;
+            ShipCollisions.Shoal += OnShoal;
             ScoreMoves(true);
             moves.Clear();
             positions.Clear();
@@ -267,6 +294,8 @@ namespace SailingGame.AI
             try
             {
                 string dir = Path.Combine(Path.GetDirectoryName(Application.dataPath) ?? ".", "Logs", "battles");
+            ShipCollisions.HitShore -= OnHitShore;
+            ShipCollisions.Shoal -= OnShoal;
                 Directory.CreateDirectory(dir);
                 string stamp = $"{System.DateTime.Now:yyyyMMdd_HHmmss}_{Random.Range(0, 0xFFFF):x4}";   // two players never clash
                 string path = Path.Combine(dir, $"battle_{stamp}.jsonl");

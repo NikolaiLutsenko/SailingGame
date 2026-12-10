@@ -1233,10 +1233,13 @@ namespace SailingGame.Ship
         /// broken in pieces of <paramref name="holeEach"/> m^2 spread along the side, just below the water.
         /// <paramref name="rig"/>: section damage (as from shot) to the mast nearest the bow — the bowsprit and the
         /// foremast stays go when the stem strikes.
+        /// <paramref name="tough"/> false: hp and holeArea are already this hull's own (the shore, M16.5: a share of hullHPMax).
         /// </summary>
         public CollisionDamage TakeCollision(Vector3 point, Vector3 outward, Vector3 push, float hp, float holeArea, float holeEach,
-                                             int maxHoles, float crewKilled, float gunDamage, float gunRadius, float rig, string why)
+                                             int maxHoles, float crewKilled, float gunDamage, float gunRadius, float rig, string why,
+                                             bool tough = true)
         {
+            float toughness = tough ? Mathf.Max(hullToughness, 0.1f) : 1f;
             var r = new CollisionDamage();
             if (Foundering || hull == null) return r;
             int crew0 = Crew, guns0 = DestroyedGuns();
@@ -1246,7 +1249,7 @@ namespace SailingGame.Ship
             if (side == 0f) side = 1f;
 
             // Planking stove in just below the water, in pieces along the side (one hole would be one job for the carpenters)
-            float area = holeArea / Mathf.Max(hullToughness, 0.1f);
+            float area = holeArea / toughness;
             int n = area > 1e-4f ? Mathf.Clamp(Mathf.CeilToInt(area / Mathf.Max(holeEach, 0.005f)), 1, Mathf.Max(maxHoles, 1)) : 0;
             float seaLevel = OceanFFT.Instance != null ? OceanFFT.Instance.SeaLevel : 0f;
             for (int i = 0; i < n; i++)
@@ -1293,7 +1296,7 @@ namespace SailingGame.Ship
                 }
             }
 
-            DamageHull(hp / Mathf.Max(hullToughness, 0.1f), why, false);
+            DamageHull(hp / toughness, why, false);
             r.hp = hp0 - HullHP;
             r.crew = crew0 - Crew;
             r.guns = DestroyedGuns() - guns0;

@@ -372,6 +372,20 @@ MonoBehaviour:
     maxDistance: 150
     maxVoices: 4
     minInterval: 0.02
+  - id: hull_ground_loop
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: 9fa709a11e55369439c545eac4370ff7, type: 3}
+    - {fileID: 8300000, guid: 36e46a95ec02526409aa242983d46aba, type: 3}
+    - {fileID: 8300000, guid: c1eb26413be7b7e4ea088dba554ac026, type: 3}
+    - {fileID: 8300000, guid: b03928e8ef6d8ad4ebf6ad524ed15e5c, type: 3}
+    volume: 0.9
+    pitch: {x: 0.95, y: 1.05}
+    spatialBlend: 1
+    minDistance: 15
+    maxDistance: 450
+    maxVoices: 3
+    minInterval: 0.02
   - id: hull_water_loop
     bus: 1
     clips:
@@ -510,6 +524,20 @@ MonoBehaviour:
     maxDistance: 10
     maxVoices: 2
     minInterval: 0.02
+  - id: ship_aground
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: 91432bf2a4bb6ca428c7137dbaa1bc3b, type: 3}
+    - {fileID: 8300000, guid: 9ec2ddaca1cbfc74fb10689205703c5d, type: 3}
+    - {fileID: 8300000, guid: 02ea1310d49e1e44ab8a9893ca3aa881, type: 3}
+    - {fileID: 8300000, guid: 0e24a93a806557a4ab4f57a7d9b5cf59, type: 3}
+    volume: 1
+    pitch: {x: 0.92, y: 1.05}
+    spatialBlend: 1
+    minDistance: 40
+    maxDistance: 1800
+    maxVoices: 3
+    minInterval: 0.3
   - id: ship_sinking
     bus: 0
     clips:

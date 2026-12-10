@@ -80,6 +80,8 @@ namespace SailingGame.CameraControl
             Bind();
             CannonballSystem.HitShip += OnHit;
             SailingGame.Ship.ShipCollisions.Collided += OnCollided;
+            SailingGame.Ship.ShipCollisions.HitShore += OnHitShore;
+            SailingGame.Ship.ShipCollisions.Shoal += OnShoal;
             SailingGame.Ship.ShipDamage.MagazineExploded += OnBlast;
         }
 
@@ -87,6 +89,8 @@ namespace SailingGame.CameraControl
         {
             CannonballSystem.HitShip -= OnHit;
             SailingGame.Ship.ShipCollisions.Collided -= OnCollided;
+            SailingGame.Ship.ShipCollisions.HitShore -= OnHitShore;
+            SailingGame.Ship.ShipCollisions.Shoal -= OnShoal;
             SailingGame.Ship.ShipDamage.MagazineExploded -= OnBlast;
             if (cannons != null) cannons.Fired -= OnFired;
             cannons = null;
@@ -135,6 +139,20 @@ namespace SailingGame.CameraControl
         /// <summary>A magazine blew up: the nearer the camera, the harder the jolt (M3.11).</summary>
         void OnBlast(SailingGame.Ship.ShipDamage ship, Vector3 at) =>
             shake.OnBlast(Mathf.Lerp(0.75f, 0.15f, Mathf.InverseLerp(30f, 400f, Vector3.Distance(transform.position, at))));
+
+        /// <summary>Your ship struck the ground (M16.5): the same jolt, by the blow's energy.</summary>
+        void OnHitShore(SailingGame.Ship.ShipCollisions.ShoreImpact i)
+        {
+            if (target != null && i.ship != null && i.ship.gameObject == target.gameObject) shake.OnCollision(i.energy);
+        }
+
+        /// <summary>Your big ship ran onto a shoal (M16.6): a jolt by her speed.</summary>
+        void OnShoal(SailingGame.Ship.ShipCollisions.ShoalEvent e)
+        {
+            var c = SailingGame.Ship.ShipCollisions.Instance;
+            if (e.on && c != null && e.speed >= c.shoalThudSpeed && target != null && e.ship != null && e.ship.gameObject == target.gameObject)
+                shake.OnCollision(0.1f * e.speed * e.speed);
+        }
 
         void LateUpdate()
         {

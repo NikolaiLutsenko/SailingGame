@@ -97,6 +97,8 @@ namespace SailingGame.UI
             BattleRecorder.MoveScored += OnMove;
             ShipAI.Thought += OnThought;
             ShipCollisions.Collided += OnCollided;
+            ShipCollisions.HitShore += OnHitShore;
+            ShipCollisions.Shoal += OnShoal;
             battleStart = Time.time;
         }
 
@@ -109,6 +111,8 @@ namespace SailingGame.UI
             BattleRecorder.MoveScored -= OnMove;
             ShipAI.Thought -= OnThought;
             ShipCollisions.Collided -= OnCollided;
+            ShipCollisions.HitShore -= OnHitShore;
+            ShipCollisions.Shoal -= OnShoal;
             panel = default;
         }
 
@@ -239,6 +243,35 @@ namespace SailingGame.UI
                 text = $"{what}: швидкість зближення {i.speed:F1} м/с, удар {i.energy:F1} МДж. " +
                        $"{(i.struck != null ? i.struck.name : "?")}: {Lost(i.toStruck)}. {(i.striker != null ? i.striker.name : "?")}: {Lost(i.toStriker)}.",
             });
+        }
+
+        /// <summary>A ship struck the ground (M16.5): in both tabs.</summary>
+        void OnHitShore(ShipCollisions.ShoreImpact i)
+        {
+            bool mine = i.ship != null && i.ship.GetComponent<PlayerShipInput>() != null;
+            string who = mine ? "Ти" : i.ship != null ? i.ship.name : "?";
+            string what = i.rock ? "врізався в скелі" : "сів на мілину";
+            var d = i.damage;
+            string lost = $"−{d.hp:F0} HP ({i.share * 100f:F1}% корпусу)" + (d.holes > 0 ? $", {d.holes} пробоїн під водою" : "") +
+                          (d.crew > 0 ? $", −{d.crew} людей" : "");
+            Add(new Entry
+            {
+                t = Time.time - battleStart,
+                color = mine ? Red : Blue,
+                brief = $"{who} {what} ({i.speed:F1} м/с): {lost}",
+                text = $"{who} {what}: швидкість у берег {i.speed:F1} м/с, удар {i.energy:F1} МДж, дно — {i.bottom}. {lost}.",
+            });
+        }
+
+        /// <summary>A big ship on a shoal (M16.6): in both tabs, going on and coming off (with what it cost).</summary>
+        void OnShoal(ShipCollisions.ShoalEvent e)
+        {
+            bool mine = e.ship != null && e.ship.GetComponent<PlayerShipInput>() != null;
+            string who = mine ? "Ти" : e.ship != null ? e.ship.name : "?";
+            string line = e.on
+                ? $"{who} на мілині ({e.speed:F1} м/с): хід і поворот повільніші, кіль треться об дно"
+                : $"{who} зійшов з мілини: −{e.hp:F0} HP" + (e.holes > 0 ? $", {e.holes} пробоїн під водою" : "");
+            Add(new Entry { t = Time.time - battleStart, color = mine ? Red : Blue, brief = line, text = line + "." });
         }
 
         // ------------------------------------------------------------------ the AI's mind and the moves

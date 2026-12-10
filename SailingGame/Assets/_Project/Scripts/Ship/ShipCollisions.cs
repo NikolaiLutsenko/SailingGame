@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using SailingGame.Combat;
 using SailingGame.Core;
+using SailingGame.MapGen;
 using UnityEngine;
+using Random = UnityEngine.Random;
 
 namespace SailingGame.Ship
 {
@@ -73,6 +75,62 @@ namespace SailingGame.Ship
         [Tooltip("The same pair is not damaged again sooner than this, s (one blow, not a blow each step)")]
         public float damageCooldown = 0.6f;
 
+        [Header("Sea floor: land, shoal, deep water (M16.5, M16.6)")]
+        [Tooltip("Ground shallower than this below the sea is land: every ship strikes it (M16.5), m")]
+        public float landDepth = 1f;
+        [Tooltip("Water shallower than this (and deeper than landDepth) is a shoal: big ships ground on it (M16.6), m")]
+        public float shoalDepth = 8.5f;
+        [Tooltip("A ship drawing this much or more is big: deep water only (Victory 6.6 m, Trinidad 7.8 m; the frigate 3.1 m goes on shoals), m")]
+        public float deepDraft = 5f;
+
+        [Header("Shore: islands (M16.5)")]
+        [Tooltip("Points along the keel tested against the ground")]
+        [Range(4, 32)] public int keelPoints = 12;
+        [Tooltip("Points along each bilge (85% of the half-width, a little above the keel)")]
+        [Range(4, 32)] public int bilgePoints = 10;
+        [Tooltip("The bilge points' height above the keel, share of the draft")]
+        [Range(0f, 1f)] public float bilgeRise = 0.4f;
+        [Tooltip("Rebound off the ground")]
+        [Range(0f, 1f)] public float shoreRestitution = 0.1f;
+        [Tooltip("Friction along the ground while she touches it (sand and rock drag)")]
+        [Range(0f, 1f)] public float shoreFriction = 0.5f;
+        [Tooltip("Share of the overlap (along the ground's slope) pushed out each physics step")]
+        [Range(0f, 1f)] public float shorePushOut = 0.3f;
+        [Tooltip("Never push off the ground more than this per step, m")]
+        public float maxShorePush = 0.1f;
+        [Tooltip("Below this speed into the ground she only touches: no damage, m/s")]
+        public float minShoreSpeed = 1f;
+        [Tooltip("Hull lost, share of hullHPMax per (m/s)² of the speed into the ground (on rock; × softBottom on sand or mud)")]
+        public float shoreHullShare = 0.004f;
+        [Tooltip("At most this share of hullHPMax from one blow")]
+        [Range(0f, 1f)] public float maxShoreHullShare = 0.4f;
+        [Tooltip("Sand, mud, beach, grass: this share of the rock's damage, and no holes")]
+        [Range(0f, 1f)] public float softBottom = 0.5f;
+        [Tooltip("Planking stove in below the water on rock or reef, m² per whole hullHPMax lost (25% → 0.2 m²)")]
+        public float shoreHoleArea = 0.8f;
+        [Tooltip("From this speed into the ground men die (thrown down, spars from above), m/s")]
+        public float shoreCrewSpeed = 4f;
+        [Tooltip("Men killed, share of crewMax per m/s above shoreCrewSpeed")]
+        public float shoreCrewShare = 0.006f;
+        [Tooltip("The same ship is not damaged by the ground again sooner than this, s")]
+        public float shoreCooldown = 1f;
+
+        [Header("A big ship on a shoal (M16.6), × the share of her keel over it")]
+        [Tooltip("Speed lost (the sails' speed × 1 − this)")]
+        [Range(0f, 1f)] public float shoalSpeedLoss = 0.55f;
+        [Tooltip("Turn rate lost")]
+        [Range(0f, 1f)] public float shoalTurnLoss = 0.5f;
+        [Tooltip("Hull lost, share of hullHPMax per second at shoalFullSpeed (a quarter of it stopped, up to 1.5x faster)")]
+        public float shoalHullPerSec = 0.003f;
+        [Tooltip("The speed of the full rates, m/s")]
+        public float shoalFullSpeed = 4f;
+        [Tooltip("Holes below the waterline per second at shoalFullSpeed (as a shot's: shoalHoleArea each)")]
+        public float shoalHolesPerSec = 0.1f;
+        [Tooltip("Each such hole, m² (a ball's below the water is ~0.035)")]
+        public float shoalHoleArea = 0.035f;
+        [Tooltip("Going onto a shoal faster than this: a thud (sound, a jolt of the camera), m/s")]
+        public float shoalThudSpeed = 2f;
+
         [Header("Look")]
         [Tooltip("Splinters per MJ (at most 3x splintersPerHit)")]
         public float splintersPerMJ = 25f;
@@ -94,8 +152,40 @@ namespace SailingGame.Ship
         /// <summary>A blow that did damage (closing at minDamageSpeed or more).</summary>
         public static event Action<Impact> Collided;
 
-        /// <summary>Two ships touching now (for the grinding sound): a point between them and how fast they slide.</summary>
-        public struct Touch { public ShipTeam a, b; public Vector3 point; public float slide; }
+        /// <summary>A ship running into an island or onto a shoal (M16.5).</summary>
+        public struct ShoreImpact
+        {
+            public ShipTeam ship;
+            public Vector3 point, normal;     // point: at the waterline over the contact; normal: level, out to deep water
+            public float speed;               // speed into the ground, m/s
+            public float energy;              // MJ
+            public float share;               // share of hullHPMax lost (before the hull ran out)
+            public bool rock;                 // rock, reef or cliff (else sand, mud, beach)
+            public SailingGame.MapGen.Biome bottom;
+            public ShipDamage.CollisionDamage damage;
+        }
+
+        /// <summary>A ship struck the ground at minShoreSpeed or more.</summary>
+        public static event Action<ShoreImpact> HitShore;
+
+        /// <summary>A big ship on a shoal (M16.6): on — she went onto it (speed: how fast); off — she is off it (hp, holes: what it cost her).</summary>
+        public struct ShoalEvent
+        {
+            public ShipTeam ship;
+            public bool on;
+            public Vector3 point;
+            public float speed, share, hp;
+            public int holes;
+        }
+        public static event Action<ShoalEvent> Shoal;
+
+        /// <summary>Is this ship big — deep water only (M16.6)?</summary>
+        public bool DeepDraft(ShipHull h) => h != null && h.Draft >= deepDraft;
+        /// <summary>Least water this ship wants under her (the land's edge for small ships, the shoal's for big ones), m.</summary>
+        public float SafeDepth(ShipHull h) => DeepDraft(h) ? shoalDepth : landDepth;
+
+        /// <summary>Two ships touching now (for the grinding sound): a point between them and how fast they slide; b null — the ground.</summary>
+        public struct Touch { public ShipTeam a, b; public Vector3 point; public float slide; public bool keel; }   // keel: dragging over a shoal
         public readonly List<Touch> Touching = new List<Touch>();
 
         class Outline
@@ -143,6 +233,10 @@ namespace SailingGame.Ship
             for (int i = 0; i < outlines.Count; i++)
                 for (int j = i + 1; j < outlines.Count; j++)
                     Pair(outlines[i], outlines[j]);
+            var map = SailingGame.World.IslandMap.Instance;
+            if (map != null && map.Map != null)
+                using (PerfTimer.Measure("ShoreContact"))
+                    for (int i = 0; i < outlines.Count; i++) Shore(outlines[i], map);
         }
 
         void BuildOutlines()
@@ -394,6 +488,215 @@ namespace SailingGame.Ship
                           i.kind == Kind.HeadOn ? $"{i.striker.name} and {i.struck.name} collide head on" :
                           $"{i.striker.name} and {i.struck.name} collide";
             return $"{what} at {i.speed:F1} m/s ({i.energy:F1} MJ): {Part(i.struck, i.toStruck)}; {Part(i.striker, i.toStriker)}";
+        }
+
+        // ------------------------------------------------------------------ the shore (M16.5)
+
+        readonly Dictionary<int, float> lastShore = new Dictionary<int, float>();
+
+        class ShoalState { public bool on; public float since, hp, acc; public int holes; public Vector3 point; }
+        readonly Dictionary<int, ShoalState> shoals = new Dictionary<int, ShoalState>();
+
+        /// <summary>
+        /// The ship's bottom against the islands' ground (M16.5, M16.6): points along the keel and both bilges, moving with
+        /// her heel and pitch, over the terrain. Three kinds of sea floor: land (shallower than landDepth), shoal (to
+        /// shoalDepth), deep water. Land every ship strikes: the deepest point over it is the contact (her bottom counts no
+        /// deeper than landDepth — the hull is struck at the land's edge, a frigate goes over any shoal); its normal is the
+        /// ground's slope, level (downhill, out to deep water). The ground doesn't move: an impulse stops her way into it (a
+        /// little below the waterline, so she pitches and heels with the blow), friction drags along it, and she is pushed
+        /// back off along the slope; a blow at minShoreSpeed or more does damage (<see cref="ShoreBlow"/>). A big ship's keel
+        /// over a shoal: <see cref="OnShoal"/>.
+        /// </summary>
+        void Shore(Outline o, SailingGame.World.IslandMap map)
+        {
+            var h = o.hull;
+            var t = h.transform;
+            int nk = Mathf.Max(keelPoints, 2), nb = Mathf.Max(bilgePoints, 2);
+            float bilgeY = h.keelY + bilgeRise * (h.waterlineY - h.keelY);
+            float floorY = -Mathf.Max(landDepth, 0f);
+            float best = 0f;
+            int shoalN = 0;
+            Vector3 at = default, gn = Vector3.up, shoalAt = default;
+            for (int i = 0; i < nk + 2 * nb; i++)
+            {
+                Vector3 local;
+                if (i < nk) local = new Vector3(h.centerX, h.keelY, Mathf.Lerp(h.zMin, h.zMax, i / (float)(nk - 1)));
+                else
+                {
+                    int b = i - nk;
+                    float side = b < nb ? 1f : -1f;
+                    float z = Mathf.Lerp(h.zMin, h.zMax, (b % nb) / (float)(nb - 1));
+                    local = new Vector3(h.centerX + side * 0.85f * h.HalfWidthAt(z), bilgeY, z);
+                }
+                Vector3 w = t.TransformPoint(local);
+                if (!map.SurfaceAt(w, out float gy, out Vector3 nrm, out _)) continue;
+                if (i < nk && -gy < shoalDepth) { shoalN++; shoalAt = w; }
+                float d = gy - Mathf.Max(w.y, floorY);
+                if (d <= best) continue;
+                best = d; at = w; gn = nrm;
+            }
+            OnShoal(o, DeepDraft(h) ? shoalN / (float)nk : 0f, shoalAt);
+            if (best <= 0f) return;
+
+            // The blow lands a quarter of the draft below the waterline (at the keel itself it would roll her over)
+            Vector3 p = new Vector3(at.x, Mathf.Lerp(Mathf.Max(at.y, floorY), o.waterY, 0.75f), at.z);
+            Vector3 v = o.rb.GetPointVelocity(p);
+            v.y = 0f;
+            Vector3 n = new Vector3(gn.x, 0f, gn.z);
+            float slope = n.magnitude / Mathf.Max(gn.y, 0.05f);   // tan of the ground's slope
+            if (n.sqrMagnitude < 0.0025f)
+            {
+                // Flat ground under her: it stops her way, whichever way that is
+                if (v.sqrMagnitude < 0.01f) return;
+                n = -v.normalized;
+                slope = 0f;
+            }
+            else n.Normalize();
+
+            float vn = Vector3.Dot(v, n);   // < 0: into the ground
+            float k = InvMass(o.rb, p, n);
+            Vector3 tang = v - n * vn;
+            if (v.sqrMagnitude > 0.04f) Touching.Add(new Touch { a = o.ship, b = null, point = p, slide = tang.magnitude });
+
+            float energy = 0f, closing = 0f;
+            if (vn < 0f && k > 0f)
+            {
+                closing = -vn;
+                float j = -(1f + shoreRestitution) * vn / k;
+                Vector3 imp = n * j;
+                float ts = tang.magnitude;
+                if (ts > 0.01f)
+                {
+                    Vector3 td = tang / ts;
+                    float kt = InvMass(o.rb, p, td);
+                    imp -= td * Mathf.Min(shoreFriction * j, kt > 0f ? ts / kt : 0f);
+                }
+                o.rb.AddForceAtPosition(imp, p, ForceMode.Impulse);
+                energy = 0.5f * vn * vn * (1f - shoreRestitution * shoreRestitution) / k * 1e-6f;   // MJ
+            }
+
+            // Back off the ground along its slope: the level distance to where it is as deep as her bottom there
+            float across = best / Mathf.Max(slope, 0.2f);
+            o.rb.position += n * Mathf.Min(across * shorePushOut, maxShorePush);
+
+            if (closing < minShoreSpeed) return;
+            int id = o.ship.GetInstanceID();
+            if (lastShore.TryGetValue(id, out float last) && Time.time - last < shoreCooldown) return;
+            lastShore[id] = Time.time;
+            ShoreBlow(o, map, at, n, closing, energy);
+        }
+
+        /// <summary>
+        /// A big ship with <paramref name="share"/> of her keel over a shoal (M16.6): slower and slower to turn
+        /// (ShipHelmControl.SetShoal), the hull worn away bit by bit (a share of hullHPMax a second, by her speed), now and
+        /// then a hole below the waterline as from a shot, the keel heard dragging. Going on and coming off are events
+        /// (<see cref="Shoal"/>: the log, the record, a thud).
+        /// </summary>
+        void OnShoal(Outline o, float share, Vector3 point)
+        {
+            int id = o.ship.GetInstanceID();
+            if (!shoals.TryGetValue(id, out var st)) shoals[id] = st = new ShoalState();
+            Vector3 vel = o.rb.linearVelocity;
+            vel.y = 0f;
+            float speed = vel.magnitude;
+            if (share <= 0f)
+            {
+                if (st.on)
+                {
+                    st.on = false;
+                    Debug.Log($"[Shoal] {o.ship.name} is off the shoal after {Time.time - st.since:F0} s: −{st.hp:F0} HP, {st.holes} holes below water");
+                    Shoal?.Invoke(new ShoalEvent { ship = o.ship, on = false, point = st.point, speed = speed, hp = st.hp, holes = st.holes });
+                }
+                return;
+            }
+            st.point = point;
+            if (!st.on)
+            {
+                st.on = true; st.since = Time.time; st.hp = 0f; st.acc = 0f; st.holes = 0;
+                Debug.Log($"[Shoal] {o.ship.name} runs onto a shoal at {speed:F1} m/s ({share * 100f:F0}% of the keel over it, draft {o.hull.Draft:F1} m)");
+                Shoal?.Invoke(new ShoalEvent { ship = o.ship, on = true, point = point, speed = speed, share = share });
+            }
+            o.ship.Helm?.SetShoal(1f - shoalSpeedLoss * share, 1f - shoalTurnLoss * share);
+            if (speed > 0.2f) Touching.Add(new Touch { a = o.ship, b = null, point = point, slide = speed, keel = true });
+            if (o.damage == null) return;
+
+            float pace = share * (0.25f + 0.75f * Mathf.Min(speed / Mathf.Max(shoalFullSpeed, 0.1f), 1.5f));
+            float dt = Time.fixedDeltaTime;
+            st.acc += shoalHullPerSec * pace * dt * o.damage.hullHPMax;
+            bool hole = Random.value < shoalHolesPerSec * pace * dt;
+            if (st.acc < 5f && !hole) return;   // the hull a few HP at a time (not every step), a hole when it comes
+            // A hole: low in one side, somewhere along the part of the keel over the shoal
+            var h = o.hull;
+            float z = h.transform.InverseTransformPoint(point).z + Random.Range(-0.15f, 0.15f) * h.Length;
+            z = Mathf.Clamp(z, h.zMin + 1f, h.zMax - 1f);
+            float side = Random.value < 0.5f ? 1f : -1f;
+            Vector3 at = h.transform.TransformPoint(new Vector3(h.centerX + side * h.HalfWidthAt(z), h.waterlineY, z));
+            Vector3 outward = h.transform.TransformDirection(new Vector3(side, 0f, 0f));
+            var d = o.damage.TakeCollision(at, outward, -outward, st.acc, hole ? shoalHoleArea : 0f, shoalHoleArea, 1, 0f, 0f, gunRadius, 0f,
+                                           "aground on a shoal", tough: false);
+            st.hp += d.hp;
+            st.holes += d.holes;
+            st.acc = 0f;
+            if (d.holes > 0) Debug.Log($"[Shoal] {o.ship.name}: the shoal opens a hole below the water ({shoalHoleArea:F3} m²); −{st.hp:F0} HP on it so far");
+        }
+
+        /// <summary>
+        /// The ground struck at <paramref name="speed"/> m/s (M16.5): hull lost = shoreHullShare × speed² of her hullHPMax
+        /// (at most maxShoreHullShare; × softBottom on sand, mud or beach), planking stove in below the water on rock or
+        /// reef, men killed above shoreCrewSpeed. Splinters, water thrown up, the side or stem stove in (as a ram's).
+        /// </summary>
+        void ShoreBlow(Outline o, SailingGame.World.IslandMap map, Vector3 contact, Vector3 n, float speed, float energy)
+        {
+            var bottom = map.BiomeAt(contact);
+            bool rock = bottom == Biome.Rock || bottom == Biome.Cliff || bottom == Biome.Reef || bottom == Biome.SeabedRock;
+            float share = Mathf.Min(shoreHullShare * speed * speed, maxShoreHullShare) * (rock ? 1f : softBottom);
+            var imp = new ShoreImpact
+            {
+                ship = o.ship, point = new Vector3(contact.x, o.waterY, contact.z), normal = n,
+                speed = speed, energy = energy, share = share, rock = rock, bottom = bottom,
+            };
+            if (o.damage != null)
+            {
+                float crew = speed > shoreCrewSpeed ? shoreCrewShare * (speed - shoreCrewSpeed) * o.damage.crewMax : 0f;
+                imp.damage = o.damage.TakeCollision(imp.point, -n, -n, share * o.damage.hullHPMax, rock ? shoreHoleArea * share : 0f,
+                    holeEach, maxHoles, crew, 0f, gunRadius, 0f, rock ? "struck the rocks" : "ran aground", tough: false);
+            }
+
+            var fx = HitEffects.Instance;
+            float pct = share * 100f;
+            if (fx != null && pct >= 0.5f)
+            {
+                fx.Splinters(imp.point + Vector3.up * 1.2f, -n + Vector3.up * 0.6f, Vector3.zero,
+                             Mathf.Clamp(Mathf.RoundToInt(splintersPerMJ * energy * (rock ? 1f : 0.4f)), 8, fx.splintersPerHit * 3));
+                if (o.zones != null && o.zones.HullCollider != null)
+                {
+                    // Rock stoves her in like a ram; sand and mud only scrape her low along the side
+                    float length = rock ? Mathf.Clamp(2f + 0.2f * pct, 2f, 7f) : Mathf.Clamp(3f + 0.15f * pct, 3f, 6f);
+                    float height = rock ? Mathf.Clamp(0.9f + 0.05f * pct, 0.9f, 2f) : 0.6f;
+                    Vector3 from = imp.point - n * 8f + Vector3.up * (rock ? 0.8f : 0.3f);
+                    if (o.zones.HullCollider.Raycast(new Ray(from, n), out var hit, 16f))
+                        fx.CrushMark(o.zones, hit.point, hit.normal, length, height);
+                }
+            }
+            var balls = CannonballSystem.Instance;
+            if (balls != null)
+            {
+                float power = Mathf.Clamp(speed / 8f, 0.3f, 1.2f) * (rock ? 1f : 0.7f);
+                Vector3 side = Vector3.Cross(Vector3.up, n);
+                balls.Splash(imp.point - n * 1.5f + side * 2f, -n * speed, power);
+                balls.Splash(imp.point - n * 1.5f - side * 2f, -n * speed, power * 0.8f);
+            }
+
+            Debug.Log($"[Collision] {Describe(imp)}");
+            HitShore?.Invoke(imp);
+        }
+
+        public static string Describe(in ShoreImpact i)
+        {
+            var d = i.damage;
+            return $"{(i.ship != null ? i.ship.name : "?")} {(i.rock ? "strikes the rocks" : "runs aground")} ({i.bottom}) at {i.speed:F1} m/s " +
+                   $"({i.energy:F1} MJ): −{d.hp:F0} HP ({i.share * 100f:F1}% of max)" +
+                   (d.holes > 0 ? $", {d.holes} holes below water ({d.holeArea:F2} m²)" : "") + (d.crew > 0 ? $", {d.crew} killed" : "");
         }
 
         // ------------------------------------------------------------------ for the AI

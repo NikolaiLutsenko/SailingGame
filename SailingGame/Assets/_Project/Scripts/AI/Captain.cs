@@ -215,6 +215,18 @@ namespace SailingGame.AI
         /// <summary>Spread of his mistake (drawn once a battle) about how long a turn through the wind takes: 0 (lives by the wind) .. ±50%.</summary>
         public float WindMisjudge => 0.5f * Inv(Axis.Seamanship);
 
+        // ---- islands and shoals (MECHANICS.md M6.13, 2026-12-10)
+        /// <summary>How far ahead he watches for ground, s of way: 12 (landsman) .. 35 (lives by the wind).</summary>
+        public float ShoreSight => 12f + 23f * this[Axis.Seamanship];
+        /// <summary>Water he wants under the keel, m: 0.5 .. 3.</summary>
+        public float ShoreMargin => 0.5f + 2.5f * this[Axis.Seamanship];
+        /// <summary>Chance he misses the shore ahead when it first comes in sight (busy with the fight): 40% .. 0, × his level.</summary>
+        public float ShoreLapse => 0.4f * Inv(Axis.Seamanship) * Inv(Axis.Seamanship);
+        /// <summary>How long such a lapse lasts, s: 10 .. 3.</summary>
+        public float ShoreLapseTime => 3f + 7f * Inv(Axis.Seamanship);
+        /// <summary>How well a small ship uses the shoals against a big one (runs where she can't follow): 0.3 .. 1 (seamanship, cunning).</summary>
+        public float ShoalCunning => 0.3f + 0.7f * (0.5f * this[Axis.Seamanship] + 0.5f * this[Axis.Cunning]);
+
         // ---- the short memory of a battle (MECHANICS.md M6.11)
         /// <summary>How much of his leaning one burnt move takes off, 0.15 (repeats his mistakes) .. 0.9; a move that paid gives a third back.</summary>
         public float MemoryGain => 0.15f + 0.75f * this[Axis.Learning];

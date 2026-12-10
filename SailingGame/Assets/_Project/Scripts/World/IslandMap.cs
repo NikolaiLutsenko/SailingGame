@@ -117,6 +117,10 @@ namespace SailingGame.World
         {
             public MapData map;
             public float[,] heights;
+            /// <summary>M6.13: the bots' sea chart — the shallowest ground (m) in each navRes² cell of navCell m, from the full heightmap.</summary>
+            public float[] nav;
+            public int navRes;
+            public float navCell;
             public float[,,] alpha;
             public float minH, maxH;
             public float seconds;
@@ -248,6 +252,54 @@ namespace SailingGame.World
                       $"start spot {(found ? "found" : "NOT found")} in {t.ElapsedMilliseconds} ms");
             Changed?.Invoke(this);
             if (newMapEachBattle) StartNext();
+        }
+
+        float[] nav;
+        int navRes;
+        float navCell;
+
+        /// <summary>
+        /// The bots' sea chart (MECHANICS.md M6.13): the heightmap (≈ 2.5 m) in cells of ≈ 10 m (navTarget), each holding the
+        /// shallowest ground in it, its edges included — a strip of shoal a few metres wide is not lost, as it is between
+        /// the 16 m map's points. Built on the worker thread with the map.
+        /// </summary>
+        static void NavChart(Built b, float[,] heights, float minH, float span, float size)
+        {
+            const float navTarget = 10f;
+            int hr = heights.GetLength(0);
+            float spacing = size / (hr - 1);
+            int step = System.Math.Max(1, (int)System.Math.Round(navTarget / spacing));
+            int n = (hr - 1) / step;
+            var nav = new float[n * n];
+            System.Threading.Tasks.Parallel.For(0, n, j =>
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    float top = 0f;
+                    for (int z = j * step; z <= System.Math.Min(hr - 1, (j + 1) * step); z++)
+                        for (int x = i * step; x <= System.Math.Min(hr - 1, (i + 1) * step); x++)
+                            if (heights[z, x] > top) top = heights[z, x];
+                    nav[j * n + i] = top * span + minH;
+                }
+            });
+            b.nav = nav; b.navRes = n; b.navCell = step * spacing;
+        }
+
+        /// <summary>Cell size of the bots' sea chart, m (0 when there is none: then NavGroundAt reads the 16 m map).</summary>
+        public float NavCell => nav != null ? navCell : 0f;
+
+        /// <summary>
+        /// The shallowest ground in the sea-chart cell under a world point, m (negative under water; M6.13). Falls back to
+        /// <see cref="GroundAt"/> without a chart; false off the map.
+        /// </summary>
+        public bool NavGroundAt(Vector3 world, out float ground)
+        {
+            if (nav == null || Map == null) return GroundAt(world, out ground);
+            ground = 0f;
+            float fx = (world.x - Offset.x - Map.origin) / navCell, fz = (world.z - Offset.z - Map.origin) / navCell;
+            if (fx < 0f || fz < 0f || fx >= navRes || fz >= navRes) return false;
+            ground = nav[(int)fz * navRes + (int)fx];
+            return true;
         }
 
         /// <summary>Ground height at a world point, m (negative under water); false where there is no map.</summary>
@@ -404,6 +456,8 @@ namespace SailingGame.World
                     heights[z, x] = System.Math.Max(0f, System.Math.Min(1f, (detail.Height(map.origin + x * size / (hr - 1), wz) - minH) / span));
             });
             MapGenTimes.Mark("heights");
+            NavChart(b, heights, minH, span, size);
+            MapGenTimes.Mark("nav");
             // M19.17: the terrain is 4097² (2.7 m) for the rock's sake; the weights, the sea's water map and the AO keep
             // reading a 2049² copy (every second sample) — as fine as before, a quarter of the memory and time
             var coarse = hr > 2049 ? Decimate(heights, (hr - 1) / 2048) : heights;
@@ -1329,6 +1383,7 @@ namespace SailingGame.World
             void Lap(string n) { lap.Append($"{n} {t.ElapsedMilliseconds - lapAt}; "); lapAt = t.ElapsedMilliseconds; }
             Map = b.map;
             lastSeed = b.map.seed;
+            nav = b.nav; navRes = b.navRes; navCell = b.navCell;   // M6.13: the bots' sea chart (null: they read the 16 m map)
             if (layers == null) layers = UsableAssets() ? layerAssets : MakeLayers();
             if (data == null)
             {
