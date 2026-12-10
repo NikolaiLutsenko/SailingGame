@@ -23,7 +23,7 @@ namespace SailingGame.UI
         /// <summary>The window on the screen (GUI coordinates, after the scale).</summary>
         static Rect window;
 
-        readonly WeatherDials dials = new WeatherDials { timeDice = true };
+        readonly WeatherDials dials = new WeatherDials();
         float height = 700f;   // of the window (unscaled), from the last drawing
 
         // The sun and the clouds re-bake the sky: applied at most every Step s; the battle's record is marked once
@@ -142,6 +142,7 @@ namespace SailingGame.UI
             // weather again with this seed, the clouds blend over their transition)
             var sel = ws.Selection;
             dials.time = sel.time; dials.state = sel.state; dials.cloudsChoice = sel.cloudiness;
+            dials.FitPrecipitation();   // the weather may have changed outside the dials
             float pw = (width - Pad) * 0.5f;
             var p1 = new Rect(x, y, pw, 300f);
             var p2 = new Rect(x + pw + Pad, y, pw, 300f);

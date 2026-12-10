@@ -191,8 +191,8 @@ namespace SailingGame.UI
             battle.enemies = new[] { foe.enemy1, foe.enemy2 };
             battle.ally = me.ally;
             battle.enemyCaptain = captain;
-            battle.battleTime = dials.time;
             dials.RollUnchosen();
+            battle.battleTime = dials.time;
             battle.battleState = dials.state;
             battle.battleClouds = dials.cloudsChoice;
             if (shipCamera != null) { shipCamera.target = ship.transform; shipCamera.SnapToConfigured(); }
