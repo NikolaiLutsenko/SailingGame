@@ -156,7 +156,9 @@ namespace SailingGame.Ocean
                 autoGenerateMips = false,
                 wrapMode = TextureWrapMode.Repeat,
                 filterMode = mips ? FilterMode.Trilinear : FilterMode.Point,
-                anisoLevel = mips ? 8 : 0,
+                // M19.18: 8 → 2 — at a grazing view aniso 8 kept the finest ripples crisp to the horizon (a shimmering grain);
+                // the far sea is their average
+                anisoLevel = mips ? 2 : 0,
                 hideFlags = HideFlags.DontSave,
             };
             rt.Create();

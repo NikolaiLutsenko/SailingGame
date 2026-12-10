@@ -170,7 +170,14 @@ Shader "SailingGame/Ocean"
                 half shadow = min(castShade, cloudShade);
                 half3 lightColor = mainLight.color;
 
-                float NdotV = max(dot(N, V), 1e-4);
+                // M19.18 (the user: the sea "too sharp, the farther from the ship the worse and less real"): far away
+                // one pixel covers many ripples, and the real sea there is their average — a smooth, brighter mirror of
+                // the sky by the horizon. Per pixel the bumpy normal flipped the Fresnel between the dark deep water and
+                // the bright sky: a hard salt-and-pepper speckle. For the Fresnel and the sky's reflection the normal is
+                // calmed toward up with distance (from 120 m, 55 % by 1.5 km); the sun's glitter keeps the full normal
+                float farCalm = saturate((dist - 120.0) / 1400.0) * 0.55;
+                float3 Nv = normalize(lerp(N, float3(0.0, 1.0, 0.0), farCalm));
+                float NdotV = max(dot(Nv, V), 1e-4);
                 float NdotL = saturate(dot(N, L));
                 float3 H = normalize(L + V);
                 float NdotH = saturate(dot(N, H));
@@ -179,7 +186,7 @@ Shader "SailingGame/Ocean"
 
                 // --- Sky reflection
                 float roughness = saturate(_Roughness + dist * _RoughnessDistance);
-                float3 R = reflect(-V, N);
+                float3 R = reflect(-V, Nv);
                 R.y = abs(R.y);
                 // The sky and the clouds in it (their undersides, from the cloud maps)
                 half3 reflection = CloudReflection(posWS, R, GlossyEnvironmentReflection(R, sqrt(roughness), 1.0)) * _ReflectionStrength;
@@ -294,7 +301,8 @@ Shader "SailingGame/Ocean"
                 foam = saturate(foam * (0.35 + 1.3 * n) - 0.15 * (1.0 - foam));
                 // Far away the foam texture averages into a white haze: fade it out instead
                 float foamFade = saturate(1.0 - dist / max(_FoamFadeDistance, 1.0));
-                foam *= foamFade * foamFade;
+                // M19.18: ^3 (was ^2) — the crisp white crest streaks 300–800 m out were the far sea's harshest marks
+                foam *= foamFade * foamFade * foamFade;
 
                 // Foam ring where objects (the hull) cut through the surface
                 float contactThickness = max(0.0, sceneEyeFlat - waterEye) * dist / max(waterEye, 1e-3);
