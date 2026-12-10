@@ -211,6 +211,9 @@ namespace SailingGame.Weather
             if (material != null) Destroy(material);
         }
 
+        /// <summary>-rainAlways: the pass also without any rain on the map, as before 2026-12-10 (A/B).</summary>
+        static readonly bool KeepEmptyPass = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-rainAlways") >= 0;
+
         /// <summary>The rain's pass is in the main camera's frame now: it lays the sun shafts over too.</summary>
         public bool Drawn { get; private set; }
 
@@ -222,6 +225,8 @@ namespace SailingGame.Weather
             Shader.SetGlobalVector(OverShaftsId, Vector4.zero);   // no rain drawn: the sun shafts are as they were
             var clouds = WeatherClouds.Instance;
             if (!On || clouds == null || !clouds.RainReady) return;
+            // Dry weather and not one far shower on the map: nothing to draw (MECHANICS.md -> M17.9)
+            if (FarOnly && !clouds.RainAny && !KeepEmptyPass) return;
             var data = cam.GetUniversalAdditionalCameraData();
             if (data == null || data.scriptableRenderer == null) return;
 

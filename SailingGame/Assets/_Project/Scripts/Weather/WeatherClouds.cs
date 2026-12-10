@@ -251,6 +251,7 @@ namespace SailingGame.Weather
             Shader.SetGlobalVector(ShadowRectId, Vector4.zero);
             Shader.SetGlobalVector(ReflectId, Vector4.zero);
             void Kill(Object o) { if (o != null) Destroy(o); }
+            if (rainProbePending) AsyncGPUReadback.WaitAllRequests();   // none may outlive the map it reads
             Kill(material); Kill(detail); Kill(erosionTex); Kill(map); Kill(farMap); Kill(farBack); Kill(shadow); Kill(anvilMap); Kill(RainMap); Kill(grid); Kill(farGrid);
         }
 
@@ -511,6 +512,34 @@ namespace SailingGame.Weather
             cs.Dispatch(kRain, gm, gm, 1);
             RainMap.GenerateMips();
             RainReady = true;
+            // Is there any rain on the map at all? Read back a 32 px level of it (a few frames late; a new shower comes in
+            // at the map's far edge). Without rain RainEffect skips its pass: in dry weather it marched 24 steps over
+            // the screen every frame for far showers that were not there (PerfSweep 2026-12-10: 0.25 ms of GPU)
+            if (!rainProbePending && SystemInfo.supportsAsyncGPUReadback)
+            {
+                rainProbePending = true;
+                rainProbeDone ??= OnRainProbe;
+                AsyncGPUReadback.Request(RainMap, Mathf.Max(0, RainMap.mipmapCount - 6), TextureFormat.RGBAFloat, rainProbeDone);
+            }
+        }
+
+        /// <summary>The rain map has rain somewhere (true until its first read-back: draw rather than miss).</summary>
+        public bool RainAny { get; private set; } = true;
+        bool rainProbePending, rainProbeLogged;
+        System.Action<AsyncGPUReadbackRequest> rainProbeDone;
+
+        void OnRainProbe(AsyncGPUReadbackRequest req)
+        {
+            rainProbePending = false;
+            if (req.hasError) { RainAny = true; return; }
+            var px = req.GetData<Vector4>();
+            float most = 0f;
+            for (int i = 0; i < px.Length; i++) most = Mathf.Max(most, Mathf.Max(px[i].x, px[i].y));   // r weak, g heavy
+            bool any = most > 1e-5f;
+            if (any != RainAny || !rainProbeLogged)
+                Debug.Log(any ? "[Rain] rain on the map: the rain pass draws" : "[Rain] no rain anywhere on the map: the rain pass is skipped while it is dry");
+            rainProbeLogged = true;
+            RainAny = any;
         }
 
         /// <summary>A map's corner round the camera, on whole texels of the air as it has drifted now.</summary>
