@@ -6,7 +6,7 @@ TEXTURE2D_ARRAY(_OceanDisplacement);  SAMPLER(sampler_OceanDisplacement);  // Dx
 TEXTURE2D_ARRAY(_OceanDerivatives);   SAMPLER(sampler_OceanDerivatives);   // Dyx, Dyz, Dxx, Dzz
 float4 _OceanLengthScales;
 float _OceanTime;
-float4 _OceanWindDir;       // xy = direction the waves travel toward (world x, z)
+float4 _OceanWindDir;       // xy = direction the waves travel toward (world x, z), z = wind speed, m/s
 
 // Battle map under the sea (set by World/IslandMap.cs, MECHANICS.md M19.5), one texel per map vertex:
 // x = ground height (m, + land, − depth), y = distance to the nearest land (m), z = sea-floor brightness (0…1),

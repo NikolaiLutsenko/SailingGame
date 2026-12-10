@@ -22,6 +22,13 @@ Shader "SailingGame/Ocean"
         _Roughness ("Roughness (near)", Range(0.01, 0.5)) = 0.06
         _RoughnessDistance ("Roughness Growth With Distance", Range(0, 0.002)) = 0.0004
         _SunSpecular ("Sun Specular", Range(0, 5)) = 1.5
+        _GlitterWind ("Glitter Width By The Wind (1 = real sea)", Range(0.3, 2)) = 1
+        _GlitterDistance ("Glitter Widens Over (m)", Range(50, 3000)) = 600
+
+        [Header(Sunlit water)]
+        _SunWaterColor ("Sunlight Coming Back Out Of The Water", Color) = (0.01, 0.036, 0.042, 1)
+        _SunWater ("Sunlit Water Strength", Range(0, 4)) = 1
+        _SkyWater ("... And Of The Sky's Light (shade too)", Range(0, 4)) = 1
 
         [Header(Foam)]
         _FoamColor ("Foam Color", Color) = (0.9, 0.95, 0.95, 1)
@@ -69,6 +76,11 @@ Shader "SailingGame/Ocean"
             half _Roughness;
             float _RoughnessDistance;
             half _SunSpecular;
+            half _GlitterWind;
+            float _GlitterDistance;
+            half4 _SunWaterColor;
+            half _SunWater;
+            half _SkyWater;
             half4 _FoamColor;
             half _FoamCoverage;
             half _FoamScale;
@@ -185,7 +197,10 @@ Shader "SailingGame/Ocean"
                 half3 reflection = CloudReflection(posWS, R, GlossyEnvironmentReflection(R, sqrt(roughness), 1.0)) * _ReflectionStrength;
                 // Under a cloud's shadow the sea's mirror dims a little too: far away the sea is almost all reflection,
                 // and the clouds' shadows vanished there (2026-12-09; 0.6 before the clouds were mirrored)
-                reflection *= lerp(1.0h, cloudShade, 0.35h);
+                // (toward the sun more: the glow round it, mirrored at full in the shade, read as sunshine; 2026-12-10, the user)
+                half glow = saturate(dot(R, L));
+                glow *= glow;
+                reflection *= lerp(1.0h, cloudShade, 0.35h + 0.3h * glow * glow);
 
                 // Islands in the mirror (2026-12-09, the user: a bright strip of sky under the island): the reflected
                 // ray walks the island map's top — the ground and the crowns of the woods on it (IslandMap.AddCanopy;
@@ -248,7 +263,13 @@ Shader "SailingGame/Ocean"
                 scatter += _ShallowColor.rgb * (ambient + lightColor * saturate(L.y) * lerp(0.35h, 1.0h, shadow)) * shallow;
 
                 // --- Sun specular (GGX): sparkles near the camera, broad glitter far away
-                float a = max(roughness, 0.002); // roughness is GGX alpha
+                // The path's width is the wind's (2026-12-10): the waves too small or too far to be seen one by one spread
+                // the sun's mirror by their slopes, whose variance grows with the wind (Cox–Munk). A calm's path is narrow
+                // and bright, a fresh wind's wide. (It only widened with the distance, up to no path at all from ~2 km)
+                float slopeVar = 0.003 + 0.00512 * _OceanWindDir.z;
+                float farAlpha = sqrt(2.0 * slopeVar) * _GlitterWind;
+                float a = lerp(_Roughness, max(farAlpha, _Roughness), 1.0 - exp(-dist / max(_GlitterDistance, 1.0)));
+                a = clamp(a, 0.002, 1.0); // GGX alpha
                 float spec = Ocean_D_GGX(NdotH, a) * Ocean_G_SchlickGGX(NdotL, a) * Ocean_G_SchlickGGX(NdotV, a) / (4.0 * NdotV);
                 spec = min(spec, 200.0); // avoid fireflies
                 // The glint's Fresnel by the angle between the view and the half vector (the microfacet that mirrors
@@ -257,7 +278,10 @@ Shader "SailingGame/Ocean"
                 // against the right 0.05). Toward a low sun V·H is small too: the glitter path keeps its full shine
                 float VdotH = saturate(dot(V, H));
                 float fresnelSun = 0.02 + 0.98 * pow(1.0 - VdotH, 5.0);
-                half3 specular = lightColor * spec * fresnelSun * NdotL * shadow * _SunSpecular;
+                // No glint in a cloud's shade: the shadow is softened for the eye (shadowStrength), a fifth to two fifths of the
+                // sun is left in it, but through a thick cloud there is no sun to mirror (2026-12-10, the user)
+                half glintShade = min(castShade, cloudShade * smoothstep(0.1h, 0.7h, cloudShade));
+                half3 specular = lightColor * spec * fresnelSun * NdotL * glintShade * _SunSpecular;
 
                 // --- Transparency: what is under the surface, absorbed with depth (red first, then green)
                 float2 screenUV = GetNormalizedScreenSpaceUV(i.positionCS);
@@ -283,6 +307,17 @@ Shader "SailingGame/Ocean"
                 half3 underwater = SampleSceneColor(refractUV) * transmittance + scatter * (1.0 - transmittance);
 
                 half3 color = lerp(underwater, reflection, fresnel);
+
+                // --- Sunlit water (2026-12-10, the user: not darker shadows but lighter water in the sun): sunlight that
+                // comes back out of the depth, none under a cloud's or a ship's shadow; a little of the sky's everywhere.
+                // Added on top of the mirror, so the sea is nowhere darker than before. Seen at grazing angles too: a rough
+                // sea's facets lean toward the eye and mirror less than a flat one (mean Fresnel, Bruneton 2010)
+                float slopeDev = sqrt(slopeVar);
+                float seaMirror = 0.02 + 0.98 * pow(1.0 - saturate(dot(N, V)), 5.0 * exp(-2.69 * slopeDev)) / (1.0 + 22.7 * pow(slopeDev, 1.5));
+                float sunIn = sqrt(saturate(lerp(L.y, NdotL, 0.6)));   // sqrt: a lower sun still lights it, the noon not twice as much
+                half3 sunWater = _SunWaterColor.rgb * (lightColor * (sunIn * shadow * _SunWater) + ambient * _SkyWater);
+                // Not over the shallows: their own glow is there already
+                color += sunWater * (1.0 - seaMirror) * (1.0 - transmittance) * saturate(1.0 - shallow);
 
                 // --- Foam: turbulence (compression that recovers slowly) -> trailing foam streaks
                 // Only large and medium cascades: foam comes from breaking waves, not from ripples
