@@ -201,17 +201,26 @@ Shader "SailingGame/Ocean"
                 // the bare ground alone left the sky under every wood) — in steps growing ×1.25 from 10 m, to ~2.6 km,
                 // then halves the last step four times for a clean edge; where it goes under, the mirror shows the
                 // island — a dark green, fogged by the way there — instead of the sky
+                // PLAN_Perf step 4 (2026-12-10; the mirror cost 0.28 ms of GPU at 3440×1440): the water map also holds the
+                // distance to the shore (.y, m). Where it is far, the ray jumps that far at once (less a 15 m margin for
+                // the blur and the crowns over the shore), so it cannot pass over land, and over the open sea it is done
+                // in 2–3 steps instead of 26. The ×1.25 schedule and the reach (~2.6 km) are the old ones
                 if (_IslandMapParams2.x > 0.5 && R.y < 0.3 && _MirrorSteps > 0.5)
                 {
                     float t = 10.0, tPrev = 0.0;
                     float hitT = -1.0;
                     int steps = (int)_MirrorSteps;
+                    float invXZ = 1.0 / max(length(R.xz), 0.5);
                     [loop] for (int st = 0; st < steps; st++)
                     {
                         float3 q = posWS + R * t;
-                        if (OceanIslandTop(q.xz) > q.y) { hitT = t; break; }
+                        float2 uvM = ((q.xz - _IslandMapParams.xy) * _IslandMapParams.z + 0.5) / _IslandMapParams.w;
+                        if (any(uvM < 0.0) || any(uvM > 1.0)) break;   // off the map: open sea from here on
+                        float4 m = SAMPLE_TEXTURE2D_LOD(_IslandMapTex, sampler_IslandMapTex, uvM, 0);
+                        if (m.w > q.y) { hitT = t; break; }
                         tPrev = t;
-                        t *= 1.25;
+                        t = max(t * 1.25, t + (m.y - 15.0) * invXZ);
+                        if (t > 2650.0) break;
                     }
                     if (hitT > 0.0)
                     {
