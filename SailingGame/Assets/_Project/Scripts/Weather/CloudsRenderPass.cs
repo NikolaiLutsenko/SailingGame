@@ -33,6 +33,11 @@ namespace SailingGame.Weather
         public Vector3 airStep;
         Vector3 lastCamera;
 
+        /// <summary>The clouds as drawn last (premultiplied, half resolution, row 0 at the top), and what takes a
+        /// direction from the camera to its place there — for the rain, to take its cloud's colour.</summary>
+        public Texture Picture => (flip ? historyB : historyA)?.rt;
+        public Matrix4x4 PictureVP => prevVP;
+
         static readonly int InvVPId = Shader.PropertyToID("_CloudInvVP"), PrevVPId = Shader.PropertyToID("_CloudPrevVP"),
             HistorySizeId = Shader.PropertyToID("_CloudHistorySize"), MarchSizeId = Shader.PropertyToID("_CloudMarchSize"),
             FrameId = Shader.PropertyToID("_CloudFrame"), CamId = Shader.PropertyToID("_CloudCam"),

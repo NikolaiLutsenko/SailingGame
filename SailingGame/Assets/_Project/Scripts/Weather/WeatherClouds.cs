@@ -116,10 +116,27 @@ namespace SailingGame.Weather
         static readonly Vector3[] Up = { Vector3.up };
         readonly Color[] probe = new Color[1];
         Light sunLight;
-        int kDetail, kErosion, kMap, kShadow, kGrid, kAnvils;
+        int kDetail, kErosion, kMap, kShadow, kGrid, kAnvils, kRain, kRainView;
         float clock;
         Vector2 drift;
         Vector3 billowShift;
+
+        /// <summary>Where it rains (RainEffect), over <see cref="NearRect"/>; only while <see cref="RainReady"/>.</summary>
+        public RenderTexture RainMap { get; private set; }
+        public bool RainReady { get; private set; }
+        /// <summary>The clouds as drawn last, and the direction → its place there (CloudsRenderPass).</summary>
+        public Texture Picture => pass?.Picture;
+        public Matrix4x4 PictureVP => pass.PictureVP;
+        /// <summary>How far the clouds' air has drifted, m.</summary>
+        public Vector2 Drift => drift;
+        /// <summary>The overlay's picture of it, north up; null until asked for.</summary>
+        public RenderTexture RainView { get; private set; }
+        /// <summary>Set while the overlay shows that picture.</summary>
+        [System.NonSerialized] public bool wantRainView;
+        /// <summary>The near map's square now: xy — its corner, z — 1 / its side, m.</summary>
+        public Vector4 NearRect { get; private set; }
+        static readonly int RainOutId = Shader.PropertyToID("_RainOut"), RainMapId = Shader.PropertyToID("_RainMap"),
+            RainParamsId = Shader.PropertyToID("_RainParams"), RainViewOutId = Shader.PropertyToID("_RainViewOut");
 
         static readonly int MapId = Shader.PropertyToID("_CloudMap"), DetailId = Shader.PropertyToID("_CloudDetail"),
             MapRow0Id = Shader.PropertyToID("_MapRow0"), GridOutId = Shader.PropertyToID("_GridOut"), GridId = Shader.PropertyToID("_Grid"), GridOriginId = Shader.PropertyToID("_GridOrigin"),
@@ -171,6 +188,8 @@ namespace SailingGame.Weather
             kShadow = cs.FindKernel("Shadow");
             kGrid = cs.FindKernel("ClusterGrid");
             kAnvils = cs.FindKernel("Anvils");
+            kRain = cs.FindKernel("Rain");
+            kRainView = cs.FindKernel("RainView");
 
             detail = new RenderTexture(DetailSize, DetailSize, 0, RenderTextureFormat.R8, RenderTextureReadWrite.Linear)
             {
@@ -234,7 +253,7 @@ namespace SailingGame.Weather
             Shader.SetGlobalVector(ShadowRectId, Vector4.zero);
             Shader.SetGlobalVector(ReflectId, Vector4.zero);
             void Kill(Object o) { if (o != null) Destroy(o); }
-            Kill(material); Kill(detail); Kill(erosionTex); Kill(map); Kill(farMap); Kill(farBack); Kill(shadow); Kill(anvilMap); Kill(grid); Kill(farGrid);
+            Kill(material); Kill(detail); Kill(erosionTex); Kill(map); Kill(farMap); Kill(farBack); Kill(shadow); Kill(anvilMap); Kill(RainMap); Kill(RainView); Kill(grid); Kill(farGrid);
         }
 
         void OnScene(Scene s, LoadSceneMode m) { skyChecked = false; blend = 1f; nearBuilt = farFront = anvilBuilt = default; farSlice = 0; }
@@ -290,7 +309,7 @@ namespace SailingGame.Weather
             }
             var cam = Camera.main;
             on = show && haveSky && cam != null;
-            if (!on) { Shader.SetGlobalVector(ShadowRectId, Vector4.zero); Shader.SetGlobalVector(ReflectId, Vector4.zero); return; }
+            if (!on) { RainReady = false; Shader.SetGlobalVector(ShadowRectId, Vector4.zero); Shader.SetGlobalVector(ReflectId, Vector4.zero); return; }
 
             float dt = probeFreeze ? 0f : Time.deltaTime;
             if (blend < 1f)
@@ -314,7 +333,7 @@ namespace SailingGame.Weather
             // come back
             if (look.coverage <= 0.001f && look.storms <= 0f && look.anvils <= 0f)
             {
-                on = false;
+                on = RainReady = false;
                 nearBuilt = farFront = anvilBuilt = default;
                 farSlice = 0;
                 Shader.SetGlobalVector(ShadowRectId, Vector4.zero);
@@ -356,6 +375,10 @@ namespace SailingGame.Weather
             // slice (1/8) a frame into a second texture, shown once whole. A map shown between its builds drifts with
             // the air: its corner moves by the air's drift since it was built (under half a texel a frame)
             int gm = MapSize / 8;
+            var rain = RainEffect.Instance;
+            bool raining = rain != null && rain.On;
+            if (raining && !RainReady) nearBuilt = default;   // just begun: its map at once
+            if (!raining) RainReady = false;
             if (((Time.frameCount & 3) == 0 || !nearBuilt.valid))
             {
                 cs.SetVector(MapParamsId, mapParams);
@@ -366,8 +389,9 @@ namespace SailingGame.Weather
                 BuildGrid(grid, mapCorner, mapParams, drift);
                 TimedDispatch(CloudGpuTimers.Map, kMap, gm, gm);
                 nearBuilt = new BuiltMap(mapRect, drift);
+                if (raining) BuildRain(rain, gm);
             }
-            mapRect = nearBuilt.Now(drift);
+            mapRect = NearRect = nearBuilt.Now(drift);
             cs.SetVector(MapRectId, mapRect);
 
             // The far map: the same clouds over a wider square, for the clouds past the near one
@@ -465,6 +489,28 @@ namespace SailingGame.Weather
             if (sunLight != null) under += sunLight.color.linear * sunLight.intensity * (0.25f * Mathf.Exp(-depth * 0.06f));
             under *= Shader.GetGlobalFloat(SkyLookId) * brightness;
             Shader.SetGlobalVector(ReflectId, new Vector4(under.r, under.g, under.b, 1f / Mathf.Max(look.hazeDistance, 1f)));
+        }
+
+        /// <summary>The rain's map from the near map just built (its square and drift are set on the compute).</summary>
+        void BuildRain(RainEffect rain, int gm)
+        {
+            if (RainMap == null)
+            {
+                RainMap = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Rain Map", true);
+                Shader.SetGlobalTexture(RainMapId, RainMap);
+            }
+            cs.SetVector(RainParamsId, rain.MapParams);
+            cs.SetTexture(kRain, MapId, map);
+            cs.SetTexture(kRain, RainOutId, RainMap);
+            cs.Dispatch(kRain, gm, gm, 1);
+            RainMap.GenerateMips();
+            RainReady = true;
+            if (!wantRainView) return;
+            if (RainView == null) RainView = Map2D(MapSize / 2, RenderTextureFormat.ARGB32, TextureWrapMode.Clamp, "Rain View");
+            cs.SetTexture(kRainView, MapId, map);
+            cs.SetTexture(kRainView, RainMapId, RainMap);
+            cs.SetTexture(kRainView, RainViewOutId, RainView);
+            cs.Dispatch(kRainView, gm / 2, gm / 2, 1);
         }
 
         /// <summary>A map's corner round the camera, on whole texels of the air as it has drifted now.</summary>

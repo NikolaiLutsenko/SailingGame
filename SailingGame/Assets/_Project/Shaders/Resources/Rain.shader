@@ -1,0 +1,460 @@
+// The rain in the air (Weather/RainEffect, drawn by Weather/RainPass after the sea and the smoke, before the sun shafts).
+// MECHANICS.md M17.9.
+//   0 March — a quarter (or half) of the resolution: from the camera to what stands there (or the sea, or the clouds' base), reading the rain's
+//     map (WeatherClouds.compute → Rain): how much of what lies behind is seen, and the rain's own light;
+//   1 Blur — the 4×4 pattern of the steps' offsets smoothed away, not across edges;
+//   2 Composite — picture × what is seen through + the rain's light, at full resolution, not across edges;
+//   3 Drops — the falling drops round the camera;
+//   4 Tint — the colour of the clouds' bases over the map, remembered from the clouds' picture: the rain takes it;
+//   5 Within — one pixel: is the camera in heavy rain, followed slowly.
+Shader "Hidden/SailingGame/Rain"
+{
+    HLSLINCLUDE
+    #pragma target 4.5
+    #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+    #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+    #include "../WeatherFog.hlsl"
+
+    TEXTURE2D(_RainMap);      // r: weak; g: heavy, × _RainSigma.y; b: how far down heavy reaches (1 — the sea); a: cloud
+    float4 _CloudMapRect;     // the map's square: the clouds' near map's
+    float4 _CloudLayer;       // x: the clouds' base, m
+    Texture3D<float2> _CloudErosion;   // the clouds' tiling noise: r — Perlin fBm, 4 cells across its tile
+    float4 _RainLook;         // x: dark; y: virga; z: fine streaks; w: the clouds' haze distance, m
+    float4 _RainSigma;        // x: weak rain's extinction, 1/m; y: the map's full heavy one; z: the drops' amount
+    float4 _RainWind;         // xy: downwind × the mean slant of the fall (m aside per m down); z: straight 0, an arc 1, a sharper one 2
+    float4 _RainStreak;       // xy: how far the clouds' air has drifted, m; z: × a streak's width; w: how far rain fell, m
+    float4 _RainKinds;        // drawn or not (F11): x weak, y heavy, z weak rain's virga, w the fine streaks
+    float4 _RainDropMove;     // xyz: how far the drops have moved, m (within 420); w: 1 / their speed
+    float4 _RainDropDir;      // xyz: the way they fall (unit)
+    float4x4 _RainCloudVP;    // direction → the clouds' picture (the camera's turn only)
+    TEXTURE2D(_RainCloudPicture);   // the clouds as drawn this frame, premultiplied, row 0 at the top
+    TEXTURE2D(_RainTint);     // the clouds' bases' colour over the map; a: how well it is known
+    TEXTURE2D(_RainTintPast);
+    float4 _RainTintRect;     // the past one's square, moved with the air to now
+    float4 _RainTintK;        // x: how much a frame's new sight of a base counts; y: how fast an unseen one is forgotten; z: the past one is good; w: pass 5's x
+    float4 _RainSize;         // xy: the march's pixels; zw: 1 / pixels
+    float4 _RainSteps;        // x: the march's steps (a multiple of 4); y: skip four at a time where it is dry
+    TEXTURE2D(_RainTex);      // rgb: the rain's light; a: how much of what lies behind is seen
+    TEXTURE2D(_RainEndTex);   // the ray's end, m (for the march: pass 5's pixel)
+    SamplerState rain_trilinear_clamp_sampler;
+    SamplerState rain_linear_clamp_sampler;
+    SamplerState rain_linear_repeat_sampler;
+
+    static const float MaxDistance = 40000.0;   // the map reaches ±40 km
+    static const float MapTexel = 156.0;
+    static const float IntoCloud = 200.0;       // the rain goes on this far up into its cloud: its base melts into it, m
+
+    struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; };
+
+    Varyings Vert(uint id : SV_VertexID)
+    {
+        Varyings o;
+        o.positionCS = GetFullScreenTriangleVertexPosition(id);
+        o.uv = GetFullScreenTriangleTexCoord(id);
+        return o;
+    }
+
+    float3 ViewDir(float2 uv)
+    {
+        return normalize(ComputeWorldSpacePosition(uv, 0.001, UNITY_MATRIX_I_VP) - _WorldSpaceCameraPos);
+    }
+
+    // Where the ray through a pixel ends: what stands there, the sea, the clouds' base, the map's reach
+    float RayEnd(float2 uv, float3 dir)
+    {
+        float t = MaxDistance;
+        float raw = SampleSceneDepth(uv);
+    #if UNITY_REVERSED_Z
+        bool something = raw > 1e-7;
+    #else
+        bool something = raw < 1.0 - 1e-7;
+    #endif
+        if (something)
+            t = min(t, LinearEyeDepth(raw, _ZBufferParams) / max(dot(dir, -UNITY_MATRIX_V[2].xyz), 0.05));
+        // The sea is not in the depth texture: the mean sea level stands for it
+        if (dir.y < -1e-4) t = min(t, max(_WorldSpaceCameraPos.y, 0.0) / -dir.y);
+        if (dir.y > 1e-4) t = min(t, max(_CloudLayer.x + IntoCloud - _WorldSpaceCameraPos.y, 0.0) / dir.y);
+        return t;
+    }
+
+    // Where in its cloud the rain at height h fell from: so far downwind, m. An arc (2026-12-10, the user: virga bends
+    // with the wind's gradient): a drop leaves the cloud moving with it, and the lower, the weaker the wind, so it falls
+    // behind faster and faster — upright under the cloud, bent more and more toward the sea
+    float2 FellFrom(float h, float base)
+    {
+        float down = max(base - h, 0.0);
+        return _RainWind.xy * (down * pow(max(down / base, 1e-4), _RainWind.z));
+    }
+
+    float2 MapUV(float2 xz) { return (xz - _CloudMapRect.xy) * _CloudMapRect.z; }
+
+    // The haze's colour along a view, a little greyed
+    float3 HazeColor(float3 dir)
+    {
+        float3 c = WeatherFogColor(-dir);
+        return lerp(dot(c, float3(0.2126, 0.7152, 0.0722)).xxx, c, 0.7);
+    }
+    ENDHLSL
+
+    SubShader
+    {
+        Tags { "RenderPipeline" = "UniversalPipeline" }
+        ZTest Always ZWrite Off Cull Off
+
+        Pass
+        {
+            Name "March"
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment frag
+
+            static const float Bayer[16] = { 0, 8, 2, 10,  12, 4, 14, 6,  3, 11, 1, 9,  15, 7, 13, 5 };
+
+            // The streaks' noise at a point of the rain, 0..1 (0.5 on average), in the air of its cloud: it goes with
+            // the cloud and falls with the time, and the camera's move changes nothing in it (2026-12-10, the user: read
+            // on a circle round the camera it moved with the camera). Long and thin along the fall. Its size goes with
+            // the distance in doublings, ~1.1° of the view at any of them
+            float StreakNoise(float2 from, float h, float t)
+            {
+                float level = log2(clamp(t * 0.02, 40.0, 800.0) / 40.0), i = floor(level);
+                float n[2];
+                [unroll] for (int k = 0; k < 2; k++)
+                {
+                    float tile = 160.0 * exp2(i + k) * _RainStreak.z;   // 4 cells of noise
+                    float3 u = float3(from.x, (h + _RainStreak.w) / 12.0, from.y) / tile + (i + k) * 0.37;
+                    n[k] = _CloudErosion.SampleLevel(rain_linear_repeat_sampler, u, 0).r;
+                }
+                // Half of each is less uneven than either: stretched back, or the rain thinned and thickened with the
+                // distance all the way in
+                float mix = level - i;
+                return 0.5 + (lerp(n[0], n[1], mix) - 0.5) / sqrt(mix * mix + (1.0 - mix) * (1.0 - mix));
+            }
+
+            // Over which place of the map a point of the ray lies, so far along it
+            float2 MapPlace(float3 dir, float t, float base)
+            {
+                float3 p = _WorldSpaceCameraPos + dir * t;
+                return p.xz + FellFrom(max(p.y + t * t / 12742000.0, 0.0), base);
+            }
+
+            struct Out { float4 rain : SV_Target0; float end : SV_Target1; };
+
+            Out frag(Varyings i)
+            {
+                Out o;
+                float3 dir = ViewDir(i.uv);
+                float tEnd = RayEnd(i.uv, dir);
+                o.end = tEnd;
+
+                uint2 px = uint2(i.positionCS.xy) & 3u;
+                float offset = (Bayer[px.y * 4 + px.x] + 0.5) / 16.0;
+                float base = max(_CloudLayer.x, 100.0);
+                float sharp = 7.0 * _RainLook.z * _RainKinds.w;
+                float even = exp(-0.5 * sharp * sharp * 0.017);   // the streaks' mean back to 1
+                float T = 1.0, prev = 0.0;
+                // Each step is lit by itself and covered by the rain before it (2026-12-10, the user: from inside the rain
+                // other virgas were dark blobs — one colour and distance for the whole ray let a far one darken the near veil)
+                float3 haze = HazeColor(dir), light = 0.0;
+                const float3 w = float3(0.2126, 0.7152, 0.0722);
+                float hazeLum = dot(haze, w);
+                float within = LOAD_TEXTURE2D(_RainEndTex, int2(0, 0)).r;   // is the camera itself in heavy rain, 0..1
+                int steps = (int)_RainSteps.x;
+                [loop] for (int s = 0; s < steps; s += 4)
+                {
+                // Four steps at a time left out where the map is dry all round them: one read of a coarse level of it,
+                // whose texel is no smaller than the place they span. The picture stays the same
+                [branch] if (_RainSteps.y > 0.5)
+                {
+                    float e0 = s / (float)steps, e1 = (s + 4.0) / steps;
+                    e0 = tEnd * e0 * sqrt(e0);
+                    e1 = tEnd * e1 * sqrt(e1);
+                    float2 mid = MapPlace(dir, (e0 + e1) * 0.5, base);
+                    float span = max(distance(mid, MapPlace(dir, e0, base)), distance(mid, MapPlace(dir, e1, base))) + (e1 - e0) * 0.2;
+                    float lod = ceil(log2(max(2.0 * span / MapTexel, 1.0)));
+                    float2 wet = SAMPLE_TEXTURE2D_LOD(_RainMap, rain_trilinear_clamp_sampler, MapUV(mid), min(lod, 9.0)).rg * _RainKinds.xy;
+                    if (wet.x + wet.y < 1e-4) { prev = e1; continue; }
+                }
+                [loop] for (int k = s; k < s + 4; k++)
+                {
+                    // Closer steps near the camera
+                    float edge = (k + 1.0) / steps;
+                    edge = tEnd * edge * sqrt(edge);
+                    float dt = edge - prev;
+                    float t = prev + dt * offset;
+                    prev = edge;
+                    float3 p = _WorldSpaceCameraPos + dir * t;
+                    float h = max(p.y + t * t / 12742000.0, 0.0);   // the clouds sink behind the earth's curve
+                    float f = saturate(h / base);
+                    float2 from = p.xz + FellFrom(h, base);
+                    float2 uv = MapUV(from);
+                    float2 out2 = abs(uv - 0.5) * 2.0;
+                    float inside = saturate((0.99 - max(out2.x, out2.y)) * 8.0);
+                    if (inside <= 0.0) continue;
+                    // The map blurred to the step's length (the steps' offsets and the blur after make it 4× finer)
+                    float4 m = SAMPLE_TEXTURE2D_LOD(_RainMap, rain_trilinear_clamp_sampler, uv, clamp(log2(max(dt / MapTexel * 0.25, 1.0)), 0.0, 4.0));
+                    m.rg *= _RainKinds.xy;
+                    if (m.r + m.g < 0.004) continue;
+
+                    // The streaks only from aside: close by they are broad smudges, so inside the rain it is an even veil
+                    // (and seen from inside, through it, they blur the more rain there is between)
+                    float aside = smoothstep(400.0, 2500.0, t) * lerp(1.0, T, within);
+                    float n = 0.5, streak = 1.0;
+                    [branch] if (aside * sharp > 0.01)
+                    {
+                        n = StreakNoise(from - _RainStreak.xy, h, t);
+                        streak = lerp(1.0, exp((n - 0.5) * sharp) * even, aside);
+                    }
+
+                    // Heavy. Virga: at a shower's edges it does not reach the sea — each streak ends at its own height —
+                    // and thins out on the way
+                    float reach = m.b, floorAt = 1.0 - reach - 0.35 * reach * reach + (0.5 - n) * 0.8 * saturate((1.0 - reach) * 3.0);
+                    float fall = smoothstep(floorAt - 0.35, floorAt + 0.35, f);   // whole at reach 1, with no step on the way to it
+                    fall *= max(lerp(1.0, 0.35 + 0.65 * f, _RainLook.y * (1.0 - reach * reach)), 0.0);
+                    float heavy = m.g * _RainSigma.y * fall * streak;
+                    // Weak: an even haze close by; from aside a faint virga too (the user)
+                    float virga = aside * _RainKinds.z;
+                    float weak = m.r * _RainSigma.x * lerp(1.0, lerp(1.0, streak, 0.7) * max(lerp(1.0, 0.45 + 1.1 * f, _RainLook.y), 0.0), virga);
+
+                    float part = heavy / max(heavy + weak, 1e-7);
+                    // (weak rain only up to the base: over it, between small clouds, it lay as a flat bright sheet)
+                    float top = saturate((base + IntoCloud * part - h) / 300.0);
+                    float od = max(heavy, weak) * top * inside * dt * exp(-t / _RainLook.w);   // far rain is lost in the haze
+                    float a = T * (1.0 - exp(-od));
+                    // Up by the cloud of the cloud's colour, down by the sea more of the haze's
+                    float own = lerp(lerp(0.15, 0.75, f) * _RainKinds.z, lerp(0.6, 1.0, f), part);
+                    // ... and inside the rain: round the camera, and the more the more rain is already on the way
+                    float lit = within * max(1.0 - smoothstep(0.0, 5000.0, t), 1.0 - T * T);
+                    own *= 1.0 - 0.5 * lit;
+                    float4 tint = SAMPLE_TEXTURE2D_LOD(_RainTint, rain_linear_clamp_sampler, uv, 0);
+                    float3 cloud = lerp(haze * 0.65, tint.rgb, tint.a);
+                    // Rain in a cloud's shade is never brighter than the haze behind it (2026-12-10, the user's
+                    // screenshot: bright bands on far weak rain — a cloud's sunlit side taken for its base)
+                    cloud *= min(1.0, 0.95 * hazeLum / max(dot(cloud, w), 1e-4)) * (1.0 - _RainLook.x);
+                    // Seen from outside, its hazy part stands in the cloud's shade too; inside it is bright all round
+                    float shade = lerp(saturate(1.0 - _RainLook.x) * lerp(1.0, 0.7, part), 1.0, lit);
+                    light += a * lerp(haze * (0.9 * shade), cloud, own);
+                    T *= exp(-od);
+                    if (T < 0.015) break;
+                }
+                if (T < 0.015) break;
+                }
+
+                o.rain = float4(light, T);
+                return o;
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "Blur"
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment frag
+
+            float4 frag(Varyings i) : SV_Target
+            {
+                int2 at = int2(i.positionCS.xy), last = int2(_RainSize.xy) - 1;
+                float here = LOAD_TEXTURE2D(_RainEndTex, at).r;
+                float4 sum = 0.0;
+                float w = 0.0;
+                // 4×4: every offset of the pattern once
+                [unroll] for (int y = -1; y <= 2; y++)
+                    [unroll] for (int x = -1; x <= 2; x++)
+                    {
+                        int2 a = clamp(at + int2(x, y), 0, last);
+                        float k = 1.0 / (0.05 + abs(LOAD_TEXTURE2D(_RainEndTex, a).r - here) / max(here, 1.0));
+                        sum += LOAD_TEXTURE2D(_RainTex, a) * k;
+                        w += k;
+                    }
+                return sum / w;
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "Composite"
+            Blend One SrcAlpha
+            ColorMask RGB
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment frag
+
+            float4 frag(Varyings i) : SV_Target
+            {
+                float end = RayEnd(i.uv, ViewDir(i.uv));
+                float2 f = i.uv * _RainSize.xy - 0.5;
+                int2 at = int2(floor(f)), last = int2(_RainSize.xy) - 1;
+                f -= floor(f);
+                float4 sum = 0.0;
+                float w = 0.0;
+                [unroll] for (int k = 0; k < 4; k++)
+                {
+                    int2 o = int2(k & 1, k >> 1);
+                    int2 a = clamp(at + o, 0, last);
+                    float2 b = lerp(1.0 - f, f, float2(o));
+                    float kw = (b.x * b.y + 0.001) / (0.02 + abs(LOAD_TEXTURE2D(_RainEndTex, a).r - end) / max(end, 1.0));
+                    sum += LOAD_TEXTURE2D(_RainTex, a) * kw;
+                    w += kw;
+                }
+                float4 c = sum / w;
+                return any(isnan(c)) ? float4(0, 0, 0, 1) : c;
+            }
+            ENDHLSL
+        }
+
+        // The drops round the camera: thin streaks standing in the world (a cube of them wraps round the camera as it
+        // moves), falling with the wind; hidden by what stands in front. How many — by the rain's map at the camera
+        Pass
+        {
+            Name "Drops"
+            ZTest LEqual
+            Blend SrcAlpha OneMinusSrcAlpha
+            ColorMask RGB
+            HLSLPROGRAM
+            #pragma vertex VertDrop
+            #pragma fragment frag
+
+            struct Drop { float4 positionCS : SV_POSITION; float4 color : COLOR; float2 at : TEXCOORD0; };
+
+            float3 Hash(float n)
+            {
+                float3 p = frac(n * float3(0.1031, 0.1030, 0.0973));
+                p += dot(p, p.yzx + 33.33);
+                return frac((p.xxy + p.yzz) * p.zyx);
+            }
+
+            Drop VertDrop(uint id : SV_VertexID)
+            {
+                Drop o;
+                o.positionCS = float4(0, 0, -10, 1);
+                o.color = 0.0;
+                o.at = 0.0;
+                uint drop = id / 6u, corner = id % 6u;
+                float3 cam = _WorldSpaceCameraPos;
+                float4 m = SAMPLE_TEXTURE2D_LOD(_RainMap, rain_trilinear_clamp_sampler, MapUV(cam.xz + FellFrom(cam.y, max(_CloudLayer.x, 100.0))), 2.0);
+                m.rg *= _RainKinds.xy;
+                // Weak rain: finer drops, and more of them than its share of a downpour (2026-12-10, the user: they were
+                // too big); heavy: full size
+                float big = lerp(0.55, 1.0, smoothstep(0.02, 0.3, m.g));
+                float power = max(m.r * 0.32, saturate(0.35 + m.g * 0.65) * smoothstep(0.02, 0.35, m.g)) * _RainSigma.z;
+                float3 r = Hash(drop + 1.0), r2 = Hash(drop + 7919.0);
+                if (r2.x >= power / 3.0 ||   // (the knob goes to × 3)
+                     cam.y > _CloudLayer.x) return o;
+
+                // A third each within ±6, ±15 and ±35 m: near ones big, far ones many
+                float side = drop % 3u == 0u ? 12.0 : drop % 3u == 1u ? 30.0 : 70.0;
+                float3 p = cam + (frac(r + (_RainDropMove.xyz - cam) / side) - 0.5) * side;
+                if (p.y < 0.0) return o;
+                float3 to = p - cam;
+                float dist = length(to), reach = side * 0.5;
+                float3 along = _RainDropDir.xyz;
+                float3 across = cross(along, to);
+                across /= max(length(across), 1e-4);
+                // Never thinner than about a pixel: thinner it would flicker, so it fades instead
+                float thin = 0.0012 * big, wide = max(thin, dist * 0.0007 * big);
+                float len = lerp(0.35, 0.7, r2.y) * big;
+                float2 c = float2(corner == 1u || corner == 2u || corner == 4u ? 1.0 : -1.0, corner >= 2u && corner != 3u ? 1.0 : -1.0);
+                p += across * (c.x * wide) + along * (c.y * len * 0.5);
+                o.positionCS = TransformWorldToHClip(p);
+                float fade = saturate((reach - dist) / (reach * 0.4)) * saturate((dist - 0.5 / big) / 1.5);   // (right at the eye even a fine one is a long line)
+                o.color = float4(HazeColor(to / max(dist, 1e-3)) * 1.1, fade * lerp(0.2, 0.4, r2.z));
+                o.at = c;
+                return o;
+            }
+
+            float4 frag(Drop i) : SV_Target
+            {
+                float2 k = 1.0 - i.at * i.at;   // soft to its sides and ends
+                return float4(i.color.rgb, i.color.a * k.x * k.y);
+            }
+            ENDHLSL
+        }
+
+        // The colour of the clouds' bases, remembered over the map (2026-12-10, the user: near a virga its colour jumped —
+        // looked up on the screen, it was lost once the cloud above left the screen; here it stays, and changes slowly)
+        Pass
+        {
+            Name "Tint"
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment frag
+
+            static const float Side = 64.0;
+
+            float4 frag(Varyings i) : SV_Target
+            {
+                float2 xz = _CloudMapRect.xy + i.positionCS.xy / Side / _CloudMapRect.z;
+                float2 pastUV = (xz - _RainTintRect.xy) * _RainTintRect.z;
+                float4 past = 0.0, near = 0.0;
+                [branch] if (_RainTintK.z > 0.5 && all(pastUV > 0.0) && all(pastUV < 1.0))
+                {
+                    past = SAMPLE_TEXTURE2D_LOD(_RainTintPast, rain_linear_clamp_sampler, pastUV, 0);
+                    [unroll] for (int k = 0; k < 4; k++)
+                    {
+                        float2 o = k == 0 ? float2(1, 0) : k == 1 ? float2(-1, 0) : k == 2 ? float2(0, 1) : float2(0, -1);
+                        float4 s = SAMPLE_TEXTURE2D_LOD(_RainTintPast, rain_linear_clamp_sampler, pastUV + o * 1.5 / Side, 0);
+                        near += float4(s.rgb * s.a, s.a);
+                    }
+                    near = near.a > 1e-3 ? float4(near.rgb / near.a, near.a * 0.25) : 0.0;
+                }
+
+                // The base here as the clouds' picture shows it: the darkest of a few heights (its sunlit sides are brighter)
+                float3 seen = 0.0;
+                float best = 1e9;
+                float2 d = xz - _WorldSpaceCameraPos.xz;
+                [unroll] for (int y = -1; y <= 2; y++)
+                {
+                    float3 to = float3(d.x, _CloudLayer.x + y * 100.0 - dot(d, d) / 12742000.0 - _WorldSpaceCameraPos.y, d.y);
+                    float4 c = mul(_RainCloudVP, float4(to, 0.0));
+                    if (c.w <= 0.0) continue;
+                    float2 uv = c.xy / c.w * 0.5 + 0.5;
+                #if UNITY_UV_STARTS_AT_TOP
+                    uv.y = 1.0 - uv.y;
+                #endif
+                    if (any(abs(uv - 0.5) > 0.49)) continue;
+                    float4 s = SAMPLE_TEXTURE2D_LOD(_RainCloudPicture, rain_linear_clamp_sampler, uv, 0);
+                    if (s.a < 0.6) continue;
+                    s.rgb /= s.a;
+                    float lum = dot(s.rgb, float3(0.2126, 0.7152, 0.0722));
+                    if (lum < best) { best = lum; seen = s.rgb; }
+                }
+
+                float4 o = past;
+                // Unseen or little known: its neighbours'
+                o.rgb = past.a > 1e-3 ? lerp(past.rgb, near.rgb, near.a > 1e-3 ? 0.1 : 0.0) : near.rgb;
+                o.a = max(past.a, near.a * 0.97) * _RainTintK.y;
+                if (best < 1e8)
+                {
+                    float k = o.a < 0.05 ? 1.0 : _RainTintK.x;
+                    o.rgb = lerp(o.rgb, seen, k);
+                    o.a = lerp(o.a, 1.0, _RainTintK.x);   // a base just come into sight counts gradually
+                }
+                return any(isnan(o)) ? float4(0, 0, 0, 0) : o;
+            }
+            ENDHLSL
+        }
+
+        // Is the camera in heavy rain, 0..1: over a kilometre or so and a couple of seconds (2026-12-10, the user: jumps on
+        // the way into a virga — a fast camera crossed the old few hundred metres in a blink)
+        Pass
+        {
+            Name "Within"
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment frag
+
+            float4 frag(Varyings i) : SV_Target
+            {
+                float3 cam = _WorldSpaceCameraPos;
+                float2 uv = MapUV(cam.xz + FellFrom(max(cam.y, 0.0), max(_CloudLayer.x, 100.0)));
+                float now = smoothstep(0.02, 0.35, _RainKinds.y * SAMPLE_TEXTURE2D_LOD(_RainMap, rain_trilinear_clamp_sampler, uv, 3.0).g);
+                float past = LOAD_TEXTURE2D(_RainTintPast, int2(0, 0)).r;
+                return _RainTintK.z > 0.5 && past >= 0.0 && past <= 1.0 ? lerp(past, now, _RainTintK.w) : now;
+            }
+            ENDHLSL
+        }
+    }
+    Fallback Off
+}

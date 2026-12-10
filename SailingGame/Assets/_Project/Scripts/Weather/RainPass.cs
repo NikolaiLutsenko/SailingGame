@@ -1,0 +1,140 @@
+using UnityEngine;
+using UnityEngine.Experimental.Rendering;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.RenderGraphModule;
+using UnityEngine.Rendering.Universal;
+
+namespace SailingGame.Weather
+{
+    /// <summary>
+    /// The rain's render pass (Hidden/SailingGame/Rain): the march at a quarter (or half) of the resolution, its smoothing, then laid over the
+    /// picture, and the drops round the camera — after the transparents (sea, smoke), before the sun shafts and the
+    /// post-processing. Enqueued by RainEffect.
+    /// </summary>
+    public class RainPass : ScriptableRenderPass
+    {
+        readonly Material material;
+        readonly MaterialPropertyBlock[] props = { new MaterialPropertyBlock(), new MaterialPropertyBlock(), new MaterialPropertyBlock(), new MaterialPropertyBlock(), new MaterialPropertyBlock(), new MaterialPropertyBlock() };
+
+        static readonly int TexId = Shader.PropertyToID("_RainTex"), EndId = Shader.PropertyToID("_RainEndTex"),
+            SizeId = Shader.PropertyToID("_RainSize"), PictureId = Shader.PropertyToID("_RainCloudPicture"),
+            PictureVPId = Shader.PropertyToID("_RainCloudVP");
+        static readonly int TintId = Shader.PropertyToID("_RainTint"), TintPastId = Shader.PropertyToID("_RainTintPast"),
+            TintRectId = Shader.PropertyToID("_RainTintRect"), TintKId = Shader.PropertyToID("_RainTintK");
+        const int DropCount = 24000, TintSide = 64;
+
+        // The clouds' bases' colour over the rain's map, remembered from frame to frame
+        RTHandle tintA, tintB;
+        RTHandle withinA, withinB;   // one pixel: is the camera in heavy rain, followed slowly
+        bool tintFlip;
+        Vector4 tintRect;     // its square as made
+        Vector2 tintDrift;    // ... and the air's drift then
+        int tintFrame = -100;
+
+        /// <summary>Set by RainEffect each frame.</summary>
+        public bool drops;
+        public int divisor = 4;   // the march's resolution: the screen's / this
+
+        class PassData
+        {
+            public Material material;
+            public int pass, vertices;
+            public TextureHandle tex, end;
+            public int texId;
+            public MaterialPropertyBlock props;
+        }
+
+        public RainPass(Material material)
+        {
+            this.material = material;
+            renderPassEvent = RenderPassEvent.BeforeRenderingPostProcessing - 1;
+        }
+
+        public void Dispose()
+        {
+            tintA?.Release();
+            tintB?.Release();
+            withinA?.Release();
+            withinB?.Release();
+            tintA = tintB = withinA = withinB = null;
+        }
+
+        public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)
+        {
+            var resources = frameData.Get<UniversalResourceData>();
+            var desc = frameData.Get<UniversalCameraData>().cameraTargetDescriptor;
+            TextureHandle depth = resources.cameraDepthTexture;
+            if (!depth.IsValid()) return;
+            int w = Mathf.Max(1, desc.width / divisor), h = Mathf.Max(1, desc.height / divisor);
+            material.SetVector(SizeId, new Vector4(w, h, 1f / w, 1f / h));
+
+            // The clouds' picture of this very frame: their pass is recorded before this one
+            var clouds = WeatherClouds.Instance;
+            var picture = clouds != null ? clouds.Picture : null;
+            material.SetTexture(PictureId, picture != null ? picture : Texture2D.blackTexture);
+            material.SetMatrix(PictureVPId, picture != null ? clouds.PictureVP : Matrix4x4.zero);
+
+            TextureHandle march = Make(renderGraph, w, h, GraphicsFormat.R16G16B16A16_SFloat, "Rain March");
+            TextureHandle end = Make(renderGraph, w, h, GraphicsFormat.R16_SFloat, "Rain Ray End");
+            TextureHandle blur = Make(renderGraph, w, h, GraphicsFormat.R16G16B16A16_SFloat, "Rain Blur");
+            TextureHandle none = TextureHandle.nullHandle;
+
+            tintA ??= RTHandles.Alloc(TintSide, TintSide, colorFormat: GraphicsFormat.R16G16B16A16_SFloat, filterMode: FilterMode.Bilinear, wrapMode: TextureWrapMode.Clamp, name: "Rain Tint A");
+            tintB ??= RTHandles.Alloc(TintSide, TintSide, colorFormat: GraphicsFormat.R16G16B16A16_SFloat, filterMode: FilterMode.Bilinear, wrapMode: TextureWrapMode.Clamp, name: "Rain Tint B");
+            withinA ??= RTHandles.Alloc(1, 1, colorFormat: GraphicsFormat.R16_SFloat, filterMode: FilterMode.Point, name: "Rain Within A");
+            withinB ??= RTHandles.Alloc(1, 1, colorFormat: GraphicsFormat.R16_SFloat, filterMode: FilterMode.Point, name: "Rain Within B");
+            Vector4 rect = clouds != null ? clouds.NearRect : default;
+            Vector2 air = clouds != null ? clouds.Drift : default;
+            bool good = Time.frameCount - tintFrame < 30 && tintRect.z > 0f;
+            Vector2 moved = air - tintDrift;
+            material.SetVector(TintRectId, new Vector4(tintRect.x + moved.x, tintRect.y + moved.y, tintRect.z, 0f));
+            float dt = Time.unscaledDeltaTime;
+            material.SetVector(TintKId, new Vector4(1f - Mathf.Exp(-dt / 1.5f), Mathf.Exp(-dt / 60f), good ? 1f : 0f, 1f - Mathf.Exp(-dt / 1.5f)));
+            tintRect = rect; tintDrift = air; tintFrame = Time.frameCount;
+            TextureHandle past = renderGraph.ImportTexture(tintFlip ? tintB : tintA);
+            TextureHandle tint = renderGraph.ImportTexture(tintFlip ? tintA : tintB);
+            TextureHandle withinPast = renderGraph.ImportTexture(tintFlip ? withinB : withinA);
+            TextureHandle within = renderGraph.ImportTexture(tintFlip ? withinA : withinB);
+            tintFlip = !tintFlip;
+            Draw(renderGraph, "Rain Within", 5, within, none, withinPast, none, none);
+            Draw(renderGraph, "Rain Tint", 4, tint, none, past, none, none);
+
+            Draw(renderGraph, "Rain March", 0, march, end, tint, within, depth);
+            Draw(renderGraph, "Rain Blur", 1, blur, none, march, end, none);
+            Draw(renderGraph, "Rain Composite", 2, resources.activeColorTexture, none, blur, end, depth);
+            if (drops) Draw(renderGraph, "Rain Drops", 3, resources.activeColorTexture, none, none, none, none, resources.activeDepthTexture);
+        }
+
+        static TextureHandle Make(RenderGraph graph, int w, int h, GraphicsFormat format, string name) =>
+            graph.CreateTexture(new TextureDesc(w, h)
+            {
+                format = format, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, name = name,
+            });
+
+        /// <summary>One full-screen pass of the shader; target2 — its second output; tex, end — what it reads of ours,
+        /// depth — the scene's.</summary>
+        void Draw(RenderGraph graph, string name, int pass, TextureHandle target, TextureHandle target2, TextureHandle tex, TextureHandle end, TextureHandle depth, TextureHandle test = default)
+        {
+            using var builder = graph.AddRasterRenderPass<PassData>(name, out var data);
+            data.material = material;
+            data.pass = pass;
+            data.tex = tex;
+            data.end = end;
+            data.texId = pass == 0 ? TintId : pass >= 4 ? TintPastId : TexId;
+            data.props = props[pass];
+            data.vertices = pass == 3 ? DropCount * 6 : 3;
+            if (tex.IsValid()) builder.UseTexture(tex);
+            if (end.IsValid()) builder.UseTexture(end);
+            if (depth.IsValid()) builder.UseTexture(depth);
+            builder.SetRenderAttachment(target, 0, pass == 2 || pass == 3 ? AccessFlags.ReadWrite : AccessFlags.WriteAll);
+            if (target2.IsValid()) builder.SetRenderAttachment(target2, 1, AccessFlags.WriteAll);
+            if (test.IsValid()) builder.SetRenderAttachmentDepth(test, AccessFlags.Read);
+            builder.SetRenderFunc((PassData d, RasterGraphContext ctx) =>
+            {
+                if (d.tex.IsValid()) d.props.SetTexture(d.texId, d.tex);
+                if (d.end.IsValid()) d.props.SetTexture(EndId, d.end);
+                ctx.cmd.DrawProcedural(Matrix4x4.identity, d.material, d.pass, MeshTopology.Triangles, d.vertices, 1, d.props);
+            });
+        }
+    }
+}
