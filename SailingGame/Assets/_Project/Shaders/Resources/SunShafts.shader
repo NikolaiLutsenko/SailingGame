@@ -19,6 +19,9 @@ Shader "Hidden/SailingGame/SunShafts"
     float4 _ShaftParams;      // x: strength (with the sun's height); y: side glow; z: edge sharpness; w: cap
     float _ShaftInside;       // how much of the lit air the camera itself stands in glows
     float _ShaftDepth;        // the most lit haze that counts along a view, m
+    TEXTURE2D(_RainMap);      // the rain (Weather/RainEffect): g — heavy, b — how far down it reaches
+    float4 _CloudMapRect;     // its square
+    float4 _RainOverShafts;   // xy: downwind × the rain's slant; z: its bend; w: heavy rain is drawn
     float4 _ShaftSize;        // xy: half-resolution pixels; zw: 1 / pixels
     TEXTURE2D(_ShaftMeanTex);
     TEXTURE2D(_ShaftTex);     // r: glow; g: distance to the ray's end, m
@@ -45,6 +48,19 @@ Shader "Hidden/SailingGame/SunShafts"
     {
         float shade = SAMPLE_TEXTURE2D_LOD(_CloudShadowMap, sampler_CloudShadowMap, uv, 0).r;
         return smoothstep(_WeatherSunGapFrom.x, max(_WeatherSunGapFrom.y, _WeatherSunGapFrom.x + 0.01), shade);
+    }
+
+    // How heavy the rain is at a point of the air, 0..1; weak rain counts for none (its place: Rain.shader's FellFrom)
+    float HeavyRainAt(float3 p)
+    {
+        float base = max(_CloudLayer.x, 100.0), down = max(base - max(p.y, 0.0), 0.0);
+        float2 from = p.xz + _RainOverShafts.xy * (down * pow(max(down / base, 1e-4), _RainOverShafts.z));
+        float2 uv = (from - _CloudMapRect.xy) * _CloudMapRect.z;
+        if (any(abs(uv - 0.5) > 0.495)) return 0.0;
+        float4 m = SAMPLE_TEXTURE2D_LOD(_RainMap, shaft_linear_clamp_sampler, uv, 1.0);
+        float floorAt = 1.0 - m.b - 0.35 * m.b * m.b;
+        float fall = smoothstep(floorAt - 0.35, floorAt + 0.35, 1.0 - down / base);   // virga ends above the sea
+        return smoothstep(0.02, 0.3, m.g) * fall;
     }
 
     float Sharpen(float gap) { return saturate((gap - 0.5) * _ShaftParams.z + 0.5); }
@@ -126,7 +142,7 @@ Shader "Hidden/SailingGame/SunShafts"
                 // veiled half the view): light counts only beyond some shade on the way to it. In the shade there is
                 // some at once — a shaft right beside the camera is at full strength
                 float seen0 = 1.0 - smoothstep(0.3, 0.9, SoftGapAt(ShadowUV(_WorldSpaceCameraPos)));
-                float sum = 0.0, prev = 0.0, shadePath = 0.0;
+                float sum = 0.0, prev = 0.0, shadePath = 0.0, clear = 1.0;
                 [loop] for (int k = 0; k < STEPS; k++)
                 {
                     // Closer steps near the camera
@@ -136,6 +152,12 @@ Shader "Hidden/SailingGame/SunShafts"
                     float t = prev + dt * offset;
                     prev = edge;
                     float3 p = _WorldSpaceCameraPos + dir * t;
+                    // No shafts in heavy rain or behind it (2026-12-10, the user: they shone right through a shower)
+                    [branch] if (_RainOverShafts.w > 0.5)
+                    {
+                        clear *= exp(-HeavyRainAt(p) * dt / 300.0);
+                        if (clear < 0.01) break;
+                    }
                     float2 uv = ShadowUV(p);
                     float2 out2 = abs(uv - 0.5) * 2.0;   // off the map there is nothing to know: no glow
                     float inside = saturate((0.98 - max(out2.x, out2.y)) * 8.0);
@@ -144,7 +166,7 @@ Shader "Hidden/SailingGame/SunShafts"
                     float gap = SoftGapAt(uv);
                     shadePath += (1.0 - gap) * dt;
                     float seen = max(seen0, 1.0 - exp(-shadePath / 400.0));   // gradually, over some hundreds of metres
-                    sum += Sharpen(gap) * lerp(_ShaftInside, 1.0, seen) * (1.0 - mean) * inside * exp(-max(p.y, 0.0) / HazeHeight - t / HazeFade) * dt;
+                    sum += Sharpen(gap) * lerp(_ShaftInside, 1.0, seen) * (1.0 - mean) * inside * exp(-max(p.y, 0.0) / HazeHeight - t / HazeFade) * clear * dt;
                 }
 
                 // A wide lit stretch seen through kilometres of it whited out the sky: past some depth more lit haze adds
