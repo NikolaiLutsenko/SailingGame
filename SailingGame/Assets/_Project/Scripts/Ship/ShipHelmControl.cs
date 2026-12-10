@@ -59,8 +59,14 @@ namespace SailingGame.Ship
         /// <summary>0..1: how much of her canvas still holds the wind (shot holes; the sails of fallen masts count in the rig).</summary>
         float Canvas => sails != null ? sails.CanvasHealth : 1f;
         float Rig => damage != null ? damage.RigHealth : 1f;
-        /// <summary>Turn rate x: fewer masts and torn sails, slower turns.</summary>
-        public float DamageTurnFactor => Mathf.Lerp(turnWithNoRig, 1f, Rig) * Mathf.Lerp(turnWithRaggedSails, 1f, Canvas);
+        [Tooltip("With the rudder shot away she turns this many times slower (with her sails alone); in between by its health (MECHANICS.md M3.12)")]
+        [Range(0f, 1f)] public float turnWithNoRudder = 0.45f;
+        /// <summary>Turn rate x from the rudder's health.</summary>
+        public float RudderFactor => damage != null ? Mathf.Lerp(turnWithNoRudder, 1f, damage.RudderHealth) : 1f;
+        /// <summary>The helm does nothing now: the rudder jammed, or the wheel hit (M3.12).</summary>
+        public bool HelmGone => damage != null && (damage.RudderJammed || damage.WheelDown);
+        /// <summary>Turn rate x: fewer masts and torn sails, slower turns; a damaged rudder.</summary>
+        public float DamageTurnFactor => Mathf.Lerp(turnWithNoRig, 1f, Rig) * Mathf.Lerp(turnWithRaggedSails, 1f, Canvas) * RudderFactor;
         /// <summary>Acceleration x: fewer masts and torn sails, slower to gain way.</summary>
         public float DamageAccelerationFactor => Mathf.Lerp(accelerationWithNoRig, 1f, Rig) * Mathf.Lerp(accelerationWithRaggedSails, 1f, Canvas);
 
@@ -161,13 +167,21 @@ namespace SailingGame.Ship
         /// </summary>
         public float TurnRateNow => TurnRateAt(Speed, SailSet);
 
+        float shoalSpeed = 1f, shoalTurn = 1f, shoalAt = -1f;
+        /// <summary>A big ship on a shoal (ShipCollisions, MECHANICS.md M16.6): speed and turn multipliers, set every physics step she is on it.</summary>
+        public void SetShoal(float speed, float turn) { shoalSpeed = speed; shoalTurn = turn; shoalAt = Time.fixedTime; }
+        /// <summary>Is she on a shoal now (set within the last physics steps)?</summary>
+        public bool OnShoal => Time.fixedTime - shoalAt <= 0.1f;
+        public float ShoalSpeedFactor => OnShoal ? shoalSpeed : 1f;
+        public float ShoalTurnFactor => OnShoal ? shoalTurn : 1f;
+
         /// <summary>The same at another speed through the water and sail set (0..1 of the canvas): for planning a turn.</summary>
         public float TurnRateAt(float speed, float sailSet)
         {
             float steerSpeed = Mathf.Max(Mathf.Abs(speed), minSteerSpeed);
             Vector2 sailTurn = Vector2.Lerp(noSailTurn, fullSailTurn, sailSet);
             float rate = Mathf.Min(steerSpeed / Mathf.Max(turnRadius * sailTurn.x, 1f), maxTurnRate * sailTurn.y * Mathf.Deg2Rad) *
-                         (crew != null ? crew.TurnFactor : 1f) * DamageTurnFactor;
+                         (crew != null ? crew.TurnFactor : 1f) * DamageTurnFactor * ShoalTurnFactor;
             return rate * Mathf.Rad2Deg;
         }
 
@@ -199,14 +213,45 @@ namespace SailingGame.Ship
             }
         }
 
+        [Header("Heel from the wind (MECHANICS.md M7.5)")]
+        [Tooltip("Heel under full sail, the wind 10 m/s on the beam, degrees: a frigate (≤ 42 m) .. a ship of the line (≥ 57 m)")]
+        public Vector2 windHeelAtBeam = new Vector2(5.5f, 3.5f);
+        [Tooltip("Never more heel from the wind than this, degrees")]
+        public float windHeelMax = 8f;
+
+        /// <summary>The heel the wind gives now, degrees (+ = to starboard).</summary>
+        public float WindHeel { get; private set; }
+        ShipMasts mastsForHeel;
+
+        /// <summary>
+        /// The wind on the sails heels her to leeward (M7.5): a torque about the keel equal to the hull's righting
+        /// stiffness times the heel asked, so she settles about there (waves and water in the hold on top).
+        /// </summary>
+        void ApplyWindHeel(WindSystem wind, Vector3 bow)
+        {
+            WindHeel = 0f;
+            if (wind == null || hull == null) return;
+            if (mastsForHeel == null) mastsForHeel = GetComponent<ShipMasts>();
+            if (mastsForHeel == null || mastsForHeel.RollStiffness <= 0f) return;
+            float signed = wind.SignedTrueWindAngle(bow);
+            float cls = Mathf.Lerp(windHeelAtBeam.x, windHeelAtBeam.y, Mathf.InverseLerp(42f, 57f, hull.Length));
+            float w = wind.Speed / 10f;
+            float heel = cls * SailSet * (damage != null ? damage.SailPower : 1f) * Mathf.Sin(Mathf.Abs(signed) * Mathf.Deg2Rad) * w * w;
+            heel = Mathf.Min(heel, windHeelMax);
+            WindHeel = signed > 0f ? -heel : heel;   // wind from starboard: she heels to port
+            // + about the bow lifts the starboard side
+            rb.AddTorque(bow * (mastsForHeel.RollStiffness * Mathf.Sign(signed) * heel * Mathf.Deg2Rad), ForceMode.Force);
+        }
+
         void FixedUpdate()
         {
             var wind = WindSystem.Instance;
             Vector3 bow = Bow;
+            ApplyWindHeel(wind, bow);
             float speed = Vector3.Dot(rb.linearVelocity, bow);
             targetSpeed = wind != null ? PolarSpeed(wind.TrueWindAngle(bow), wind.Speed) * SailSet * (damage != null ? damage.SailPower : 1f) *
                           Mathf.Lerp(speedWithRaggedSails, 1f, Canvas) *
-                          (crew != null ? crew.SpeedFactor : 1f) : 0f;
+                          (crew != null ? crew.SpeedFactor : 1f) * ShoalSpeedFactor : 0f;
 
             // --- Keel: kills sideways drift, so after a turn the ship goes where the bow points
             Vector3 side = Vector3.Cross(Vector3.up, bow);
@@ -215,12 +260,13 @@ namespace SailingGame.Ship
 
             // --- Rudder: moves gradually; the turn rate grows with the speed through the water
             float rudderStep = Time.fixedDeltaTime / Mathf.Max(rudderTime, 0.05f);
-            rudder = Mathf.MoveTowards(rudder, helmOrder, rudderStep);
+            // The rudder jammed or the wheel shot away: it stays where it was (M3.12)
+            if (!HelmGone) rudder = Mathf.MoveTowards(rudder, helmOrder, rudderStep);
             // Constant turning radius: turn rate = speed / radius (faster ship turns faster, same circle)
             float steerSpeed = Mathf.Max(Mathf.Abs(speed), minSteerSpeed);
             Vector2 sailTurn = Vector2.Lerp(noSailTurn, fullSailTurn, SailSet);
             float turnRate = Mathf.Min(steerSpeed / Mathf.Max(turnRadius * sailTurn.x, 1f), maxTurnRate * sailTurn.y * Mathf.Deg2Rad) *
-                             (crew != null ? crew.TurnFactor : 1f) * DamageTurnFactor;
+                             (crew != null ? crew.TurnFactor : 1f) * DamageTurnFactor * ShoalTurnFactor;
             // Only a ship clearly going astern steers reversed (stopped head to wind it still answers the helm, slowly)
             float desiredYawRate = rudder * turnRate * (speed < -0.5f ? -1f : 1f);
             float yawRate = rb.angularVelocity.y;

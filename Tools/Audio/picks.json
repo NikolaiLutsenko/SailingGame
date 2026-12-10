@@ -156,6 +156,12 @@
     "hull_creak_loop_s1325659860_02.wav",
     "hull_creak_loop_s1325659860_03.wav"
   ],
+  "hull_ground_loop": [
+    "hull_ground_loop_s800967305_02.wav",
+    "hull_ground_loop_s800967305_03.wav",
+    "hull_ground_loop_s800967305_04.wav",
+    "hull_ground_loop_s800967305_05.wav"
+  ],
   "hull_water_loop": [
     "hull_water_loop_s1563337630_01.wav",
     "hull_water_loop_s1563337630_02.wav",
@@ -213,6 +219,12 @@
   "sea_loop": [
     "sea_loop_s1620843253_01.wav",
     "sea_loop_s1620843253_02.wav"
+  ],
+  "ship_aground": [
+    "ship_aground_s157423365_01.wav",
+    "ship_aground_s157423365_02.wav",
+    "ship_aground_s157423365_03.wav",
+    "ship_aground_s157423365_06.wav"
   ],
   "ship_sinking": [
     "ship_sinking_s1148054152_01.wav",

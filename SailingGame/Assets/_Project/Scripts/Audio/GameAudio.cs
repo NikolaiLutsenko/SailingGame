@@ -177,6 +177,8 @@ namespace SailingGame.Audio
             BattleManager.Began += OnBattleBegan;
             ShipCannons.BroadsideOrdered += OnBroadsideOrdered;
             ShipCollisions.Collided += OnCollided;
+            ShipCollisions.HitShore += OnHitShore;
+            ShipCollisions.Shoal += OnShoal;
         }
 
         void OnDisable()
@@ -190,6 +192,8 @@ namespace SailingGame.Audio
             BattleManager.Began -= OnBattleBegan;
             ShipCannons.BroadsideOrdered -= OnBroadsideOrdered;
             ShipCollisions.Collided -= OnCollided;
+            ShipCollisions.HitShore -= OnHitShore;
+            ShipCollisions.Shoal -= OnShoal;
         }
 
         void OnDestroy()
@@ -522,15 +526,50 @@ namespace SailingGame.Audio
             if (i.toStruck.crew + i.toStriker.crew > 0) PlayLater(0.9f, "crew_wounded", null, p, 0.8f);
         }
 
+        /// <summary>
+        /// A ship struck the ground (M16.5): on rock a crunch of timbers like a ram's, on sand or mud a dull thud; the water
+        /// thrown up, and the men crying out if any fell.
+        /// </summary>
+        void OnHitShore(ShipCollisions.ShoreImpact i)
+        {
+            float v = Mathf.Clamp(0.4f + 0.08f * i.speed, 0.4f, 1.2f);
+            float pitch = Mathf.Lerp(0.95f, 0.7f, Mathf.InverseLerp(1f, 8f, i.speed));
+            Vector3 p = i.point + Vector3.up * 2f;
+            if (i.rock && HasClips("ship_collision")) Play("ship_collision", p, v, pitch);
+            else if (i.rock)
+            {
+                Play("mast_crack", p, v, pitch * 0.85f);
+                Play("hit_hull", p, v, pitch * 0.7f, 0.05f);
+            }
+            else if (HasClips("ship_aground")) Play("ship_aground", p, v, pitch);
+            else Play("hit_hull", p, v, pitch * 0.6f);
+            if (i.speed > 3f) PlayLater(0.4f, "splash_debris", null, i.point, Mathf.Min(1f, 0.3f + 0.08f * i.speed));
+            if (i.damage.crew > 0) PlayLater(0.9f, "crew_wounded", null, p, 0.8f);
+        }
+
+        /// <summary>A big ship runs onto a shoal (M16.6): the keel's thud on the bottom, louder the faster she went.</summary>
+        void OnShoal(ShipCollisions.ShoalEvent e)
+        {
+            var c = ShipCollisions.Instance;
+            if (!e.on || c == null || e.speed < c.shoalThudSpeed) return;
+            float v = Mathf.Clamp(0.4f + 0.1f * e.speed, 0.4f, 1.1f);
+            Vector3 p = e.point + Vector3.up * 2f;
+            if (HasClips("ship_aground")) Play("ship_aground", p, v, Mathf.Lerp(1f, 0.8f, Mathf.InverseLerp(2f, 8f, e.speed)));
+            else Play("hit_hull", p, v, 0.55f);
+        }
+
         /// <summary>Hulls grinding along each other while they touch (hull_scrape_loop; until it has takes, the creak, harder).</summary>
         void Grinding()
         {
             var c = ShipCollisions.Instance;
             if (c == null) return;
             string id = HasClips("hull_scrape_loop") ? "hull_scrape_loop" : "hull_creak_loop";
+            // The keel dragging over a shoal (M16.6): its own grinding (hull_ground_loop), louder with her speed
+            string keel = HasClips("hull_ground_loop") ? "hull_ground_loop" : id;
             foreach (var t in c.Touching)
             {
                 if (t.a == null) continue;
+                if (t.keel) { SetLoop(t.a, keel + "#keel", t.point, Mathf.Clamp01(0.3f + 0.15f * t.slide), keel); continue; }
                 float vol = Mathf.Clamp01(0.35f + 0.25f * t.slide);
                 SetLoop(t.a, id + "#touch", t.point + Vector3.up * 2f, vol, id);
             }

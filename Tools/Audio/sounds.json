@@ -539,6 +539,21 @@
       "count": 4,
       "loop": true,
       "prompt": "Two wooden ship hulls grinding and scraping against each other at sea, heavy rough timber rubbing, low groaning creaks and squeals of wood under strain, water sloshing between them, constant, no music."
+    },
+    {
+      "id": "hull_ground_loop",
+      "group": "Ship",
+      "seconds": 12,
+      "count": 6,
+      "loop": true,
+      "prompt": "Heavy wooden sailing warship keel dragging and grinding over a shallow sandy and gravel sea bottom, deep low rumbling scrape of oak timber on sand and stones, muffled underwater grinding, hull groaning under strain, water swirling, constant, no music."
+    },
+    {
+      "id": "ship_aground",
+      "group": "Destruction",
+      "seconds": 4,
+      "count": 6,
+      "prompt": "Large wooden sailing ship running aground on a sandbank, heavy deep muffled thud of the keel hitting the sea bottom, long low grinding scrape of timber on sand and gravel, hull groaning and creaking, water surging, outdoor at sea."
     }
   ]
 }

@@ -178,20 +178,15 @@ namespace SailingGame.UI
             float inner = 30f + Captain.TrickCount * 32f + 40f + Captain.HabitCount * 24f;
             scrollMid = GUI.BeginScrollView(r, scrollMid, new Rect(0, 0, r.width - 18f, Mathf.Max(inner, r.height - 2f)));
             float wd = r.width - 18f, y = 0f;
-            GUI.Label(new Rect(0, y, wd, 24), "Вміння (трюки) і майстерність", head);
+            GUI.Label(new Rect(0, y, wd, 24), new GUIContent("Трюки: майстерність (0 — не вчився)",
+                      "Кожен капітан може спробувати будь-який трюк. Майстерність — як часто він за нього береться і як добре вгадує момент."), head);
             y += 28f;
             for (int i = 0; i < Captain.TrickCount; i++)
             {
-                bool has = work.tricks[i] > 0f;
-                bool now = GUI.Toggle(new Rect(0, y, wd * 0.62f, 22), has, new GUIContent(Captain.TrickTitle[i], Captain.TrickNote[i]), toggle);
-                if (now && !has) work.tricks[i] = 0.7f;
-                if (!now && has) work.tricks[i] = 0f;
-                if (now)
-                {
-                    float m = GUI.HorizontalSlider(new Rect(wd * 0.63f, y + 5, wd * 0.25f, 14), work.tricks[i], 0.05f, 1f);
-                    work.tricks[i] = Mathf.Round(m * 20f) / 20f;
-                    GUI.Label(new Rect(wd * 0.89f, y + 1, wd * 0.11f, 20), $"{work.tricks[i] * 100f:F0}%", small);
-                }
+                GUI.Label(new Rect(0, y, wd * 0.6f, 22), new GUIContent(Captain.TrickTitle[i], Captain.TrickNote[i]), text);
+                float m = GUI.HorizontalSlider(new Rect(wd * 0.63f, y + 5, wd * 0.25f, 14), work.tricks[i], 0f, 1f);
+                work.tricks[i] = Mathf.Round(m * 20f) / 20f;
+                GUI.Label(new Rect(wd * 0.89f, y + 1, wd * 0.11f, 20), $"{work.tricks[i] * 100f:F0}%", small);
                 y += 32f;
             }
             y += 8f;
@@ -240,20 +235,21 @@ namespace SailingGame.UI
                 sb.Append($"смак: ядра ×{t.x:F2}, книпелі ×{t.y:F2}, картеч ×{t.z:F2} · свобода вибору {c.AmmoTemperature:F2}\n");
                 sb.Append($"поворот під залп до {50f * c.FireTurnScale:F0}° · страх ризику ×{c.RiskDread:F2}\n");
                 sb.Append($"думає ×{c.ThinkScale:F2} інтервалу рівня · кидає план при чистій вигідності < {c.PlanHold:F2} через {c.AbortDelay:F1} с, «іде не так» — через {0.3f * c.AbortDelay:F1} с\n");
-                sb.Append($"упертість режиму +{c.Hysteresis:F2} · командність {c.TeamSpread:F0} м · навчання ±{c.LearnShift * 100f:F0} п.\n");
+                sb.Append($"упертість режиму +{c.Hysteresis:F2} · вага поздовжнього ×{c.RakeDrive:F2} (бій бортом 0.75) · вважає себе побитим при корпусі < {c.RetreatHull * 100f:F0}%\n");
+                sb.Append($"пам'ять бою: невдалий хід знімає {60f * c.MemoryGain:F0}% схильності, забувається наполовину за {c.MemoryHalfLife:F0} с · " +
+                          $"{(c.CounterNeeds == 0 ? "на манеру ворога не відповідає" : $"відповідає на манеру ворога з {c.CounterNeeds}-го разу")}\n");
+                sb.Append($"запал: залп на 5% втрат злить на {Mathf.Min(0.5f * c.TemperGain, 1f) * 100f:F0}%, холоне за {c.TemperCool:F0} с · настрій: режими ±{c.ModeMood:F2}, дистанція ±{c.RangeMood * 100f:F0}%\n");
+                sb.Append($"вітрил у бою ≥ {c.MinFightSail * 100f:F0}% · помилка в повороті через вітер до ±{c.WindMisjudge * 100f:F0}% · з минулих боїв ±{c.LearnShift * 100f:F0} п.\n");
                 sb.Append($"\n<b>Схильності</b> (при середній вигідності — це і є шанс)\n");
                 for (int i = 0; i < Captain.ActTitle.Length; i++)
                 {
                     float l = c.Lean((Act)i);
-                    sb.Append(i == (int)Act.Rake ? $"{Captain.ActTitle[i]}: вага ×{0.5f * (0.4f + 1.2f * l):F2}\n" : $"{Captain.ActTitle[i]}: {l * 100f:F0}%\n");
+                    if (i == (int)Act.KeepsWay || i == (int)Act.ReadsWind) continue;   // a measure now, shown above
+                    sb.Append(i == (int)Act.Rake ? $"{Captain.ActTitle[i]}: вага ×{c.RakeDrive:F2}\n" : $"{Captain.ActTitle[i]}: {l * 100f:F0}%\n");
                 }
-                bool any = false;
+                sb.Append("\n<b>Трюки</b> (береться за нього · майстерність; пробує кожен капітан)\n");
                 for (int i = 0; i < Captain.TrickCount; i++)
-                {
-                    if (c.tricks[i] <= 0f) continue;
-                    if (!any) { sb.Append("\n<b>Трюки</b> (схильність · майстерність)\n"); any = true; }
-                    sb.Append($"{Captain.TrickTitle[i]}: {c.Lean((Trick)i) * 100f:F0}% · {c.tricks[i] * 100f:F0}%\n");
-                }
+                    sb.Append($"{Captain.TrickTitle[i]}: {c.Lean((Trick)i) * c.TrickUse((Trick)i) * 100f:F0}% · {c.tricks[i] * 100f:F0}%\n");
             }
             else
             {

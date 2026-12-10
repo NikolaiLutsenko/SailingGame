@@ -47,10 +47,24 @@ namespace SailingGame.Ship
         public float lightRange = 28f;
         public Color lightColor = new Color(1f, 0.55f, 0.22f);
         [Header("Test")]
-        [Tooltip("A test fire burns this long, s, then dies down")]
+        [Tooltip("A test fire burns this long, s, then dies down (only while it is smaller than 1: a bigger one burns on)")]
         public float testBurnTime = 90f;
 
-        class Fire { public Vector3 local; public float strength, size, start, burnTime, nextFlame, nextBed; public Mark mark; }
+        [Header("Growth and spread (MECHANICS.md M3.3)")]
+        [Tooltip("A fire left alone grows this much a second (from 0.8 to 1.5 in ~35 s)")]
+        public float fireGrowth = 0.02f;
+        public float fireMaxSize = 3f;
+        [Tooltip("Hands at it (Suppression 1) shrink a fire this much a second; at 0.2 it is out")]
+        public float fireFightRate = 0.12f;
+        [Tooltip("A fire this big sets another going nearby every fireSpreadEvery seconds")]
+        public float fireSpreadSize = 1.5f;
+        public float fireSpreadEvery = 20f;
+        [Tooltip("...within this distance, m")]
+        public float fireSpreadRadius = 4f;
+        [Tooltip("...as long as fewer than this many burn")]
+        public int maxFires = 6;
+
+        class Fire { public Vector3 local; public float strength, size, start, burnTime, nextFlame, nextBed, nextSpread; public Mark mark; }
 
         // ------------------------------------------------------------------ burn marks
         // Each fire chars a box around it (deck, bulwark, the side by the hole, guns): the mark grows while it burns,
@@ -152,6 +166,16 @@ namespace SailingGame.Ship
             strength = fires[i].strength * fires[i].size;
         }
 
+        /// <summary>Fire i: where it burns (ship space) and its size (1 = an ordinary fire, up to fireMaxSize).</summary>
+        public void GetFireLocal(int i, out Vector3 local, out float size)
+        {
+            local = fires[i].local;
+            size = fires[i].size;
+        }
+
+        /// <summary>The biggest fire burning (0 = none).</summary>
+        public float BiggestFire { get { float s = 0f; foreach (var f in fires) s = Mathf.Max(s, f.size); return s; } }
+
         ShipHull hull;
         Rigidbody rb;
         ParticleSystem flames, smoke, embers, bed;
@@ -181,6 +205,7 @@ namespace SailingGame.Ship
                 start = Time.time,
                 burnTime = burnTime > 0f ? burnTime : testBurnTime,
                 mark = MarkAt(transform.InverseTransformPoint(worldPoint), size),
+                nextSpread = Time.time + fireSpreadEvery,
             });
             Debug.Log($"[Fire] {name}: fire at {transform.InverseTransformPoint(worldPoint)} ({fires.Count} burning)");
         }
@@ -411,13 +436,24 @@ namespace SailingGame.Ship
             float total = 0f;
             Vector3 lightAt = Vector3.zero;
             var ep = new ParticleSystem.EmitParams();
+            int count0 = fires.Count;
             for (int i = fires.Count - 1; i >= 0; i--)
             {
                 var f = fires[i];
                 float age = now - f.start;
-                // Catches over a few seconds, burns, dies down over the last 10 s
-                f.strength = Mathf.Clamp01(age / 4f) * Mathf.Clamp01((f.burnTime - age) / 10f) * (1f - Suppression);
-                if (age > f.burnTime) { FireOut(f); fires.RemoveAt(i); continue; }
+                // Left alone it grows; the hands at it beat it down, and at 0.2 it is out (M3.3)
+                f.size = Mathf.Clamp(f.size + (fireGrowth * (1f - Suppression) - fireFightRate * Suppression) * dt, 0f, fireMaxSize);
+                if (f.size <= 0.2f && Suppression > 0f) { FireOut(f); fires.RemoveAt(i); continue; }
+                // Catches over a few seconds, burns; a small one dies down over the last 10 s of its time, a big one burns on
+                bool small = f.size < 1f;
+                f.strength = Mathf.Clamp01(age / 4f) * (small ? Mathf.Clamp01((f.burnTime - age) / 10f) : 1f) * (1f - Suppression);
+                if (small && age > f.burnTime) { FireOut(f); fires.RemoveAt(i); continue; }
+                // A big fire spreads: a new one a few metres off
+                if (f.size >= fireSpreadSize && now >= f.nextSpread)
+                {
+                    f.nextSpread = now + fireSpreadEvery;
+                    if (count0 < maxFires) { SpreadFrom(f.local); count0++; }
+                }
                 float s = f.strength * f.size;
                 if (f.mark != null)
                 {
@@ -533,5 +569,17 @@ namespace SailingGame.Ship
         }
 
         void OnDisable() => ExtinguishAll();
+
+        /// <summary>A new small fire within fireSpreadRadius of a big one, on the ship (M3.3).</summary>
+        void SpreadFrom(Vector3 local)
+        {
+            Vector2 d = Random.insideUnitCircle.normalized * Random.Range(fireSpreadRadius * 0.5f, fireSpreadRadius);
+            float z = Mathf.Clamp(local.z + d.y, hull.zMin + 1f, hull.zMax - 1f);
+            float half = Mathf.Max(hull.HalfWidthAt(z) - 0.8f, 0.3f);
+            float x = Mathf.Clamp(local.x + d.x, hull.centerX - half, hull.centerX + half);
+            var at = new Vector3(x, local.y, z);
+            Debug.Log($"[Fire] {name}: the fire spreads");
+            Ignite(transform.TransformPoint(at), 0.6f);
+        }
     }
 }

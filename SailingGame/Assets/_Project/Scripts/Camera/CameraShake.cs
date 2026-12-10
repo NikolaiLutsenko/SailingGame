@@ -37,6 +37,9 @@ namespace SailingGame.CameraControl
         public void OnCollision(float energyMJ) =>
             trauma = Mathf.Max(trauma, Mathf.Min(maxCollision, trauma + 0.2f + perCollisionMJ * energyMJ));
 
+        /// <summary>A blast (a magazine blowing up): 0..1 by how near it was.</summary>
+        public void OnBlast(float strength) => trauma = Mathf.Max(trauma, Mathf.Min(max, strength));
+
         public void OnShipHit() => trauma = Mathf.Max(trauma, Mathf.Min(maxHit, trauma + perHit));
 
         /// <summary>This frame's extra turn (scaled, e.g. stronger on deck) and the fade.</summary>

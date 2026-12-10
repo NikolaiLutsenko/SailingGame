@@ -114,7 +114,7 @@ namespace SailingGame.AI
             { "hard over", "кермо на борт" }, { "sail in", "прибрати вітрила" }, { "full sail", "усі вітрила" },
             { "repairs", "ремонт" }, { "fight the fire", "гасити пожежу" },
             { "AI: close in", "бот: зближується" }, { "AI: keep the range", "бот: тримає дистанцію" },
-            { "AI: fight on", "бот: б'ється далі" }, { "AI: run with few men", "бот: тікає, бо мало людей" },
+            { "AI: fight on", "бот: б'ється далі" }, { "AI: run with few men", "бот: тікає, бо мало людей" }, { "AI: run", "бот: відходить, бо побитий" },
             { "AI: turn away", "бот: відвертає ніс чи корму" }, { "AI: hold on", "бот: тримає курс" },
             { "AI: put off repairs", "бот: відкладає ремонт" }, { "AI: repair under fire", "бот: ремонт під вогнем" },
             { "AI: rake the cripple", "бот: заходить у мертвий сектор скаліченого" },

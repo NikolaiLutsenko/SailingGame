@@ -41,6 +41,8 @@ namespace SailingGame.UI
             public int guns;
             public bool landed;
             public int hits, crew, gunsLost, masts, hull, below, sails, spars, deck;
+            public int glances, ins, pens, rakes, rakeCrew, rakeGuns;   // MECHANICS.md M3.9, M3.10
+            public float suppress;   // seconds added to her reload (M5.7)
             public readonly Dictionary<string, int> where = new Dictionary<string, int>();
             public float hp;
         }
@@ -95,6 +97,8 @@ namespace SailingGame.UI
             BattleRecorder.MoveScored += OnMove;
             ShipAI.Thought += OnThought;
             ShipCollisions.Collided += OnCollided;
+            ShipCollisions.HitShore += OnHitShore;
+            ShipCollisions.Shoal += OnShoal;
             battleStart = Time.time;
         }
 
@@ -107,6 +111,8 @@ namespace SailingGame.UI
             BattleRecorder.MoveScored -= OnMove;
             ShipAI.Thought -= OnThought;
             ShipCollisions.Collided -= OnCollided;
+            ShipCollisions.HitShore -= OnHitShore;
+            ShipCollisions.Shoal -= OnShoal;
             panel = default;
         }
 
@@ -165,7 +171,15 @@ namespace SailingGame.UI
             v.gunsLost += guns;
             v.masts += masts;
             v.ver++;
-            var loc = HitLocation.Of(h, ship);
+            var info = ship.LastHit;
+            var loc = info.loc;
+            if (h.part == HitPart.Hull && !h.exit)
+            {
+                if (h.glance) v.glances++; else v.ins++;
+                if (info.pen) v.pens++;
+                if (info.pen && h.end != 0) { v.rakes++; v.rakeCrew += crew; v.rakeGuns += guns; }
+            }
+            v.suppress += info.suppress;
             string key = loc.Key(HitLocation.GunDecks(ship.GetComponent<ShipCannons>()).Length, HitLocation.MastCount(ship));
             v.where[key] = v.where.TryGetValue(key, out int n) ? n + 1 : 1;
             switch (h.part)
@@ -231,6 +245,35 @@ namespace SailingGame.UI
             });
         }
 
+        /// <summary>A ship struck the ground (M16.5): in both tabs.</summary>
+        void OnHitShore(ShipCollisions.ShoreImpact i)
+        {
+            bool mine = i.ship != null && i.ship.GetComponent<PlayerShipInput>() != null;
+            string who = mine ? "Ти" : i.ship != null ? i.ship.name : "?";
+            string what = i.rock ? "врізався в скелі" : "сів на мілину";
+            var d = i.damage;
+            string lost = $"−{d.hp:F0} HP ({i.share * 100f:F1}% корпусу)" + (d.holes > 0 ? $", {d.holes} пробоїн під водою" : "") +
+                          (d.crew > 0 ? $", −{d.crew} людей" : "");
+            Add(new Entry
+            {
+                t = Time.time - battleStart,
+                color = mine ? Red : Blue,
+                brief = $"{who} {what} ({i.speed:F1} м/с): {lost}",
+                text = $"{who} {what}: швидкість у берег {i.speed:F1} м/с, удар {i.energy:F1} МДж, дно — {i.bottom}. {lost}.",
+            });
+        }
+
+        /// <summary>A big ship on a shoal (M16.6): in both tabs, going on and coming off (with what it cost).</summary>
+        void OnShoal(ShipCollisions.ShoalEvent e)
+        {
+            bool mine = e.ship != null && e.ship.GetComponent<PlayerShipInput>() != null;
+            string who = mine ? "Ти" : e.ship != null ? e.ship.name : "?";
+            string line = e.on
+                ? $"{who} на мілині ({e.speed:F1} м/с): хід і поворот повільніші, кіль треться об дно"
+                : $"{who} зійшов з мілини: −{e.hp:F0} HP" + (e.holes > 0 ? $", {e.holes} пробоїн під водою" : "");
+            Add(new Entry { t = Time.time - battleStart, color = mine ? Red : Blue, brief = line, text = line + "." });
+        }
+
         // ------------------------------------------------------------------ the AI's mind and the moves
 
         void OnMove(ShipTeam ship, bool player, string move, float dist, float score, string verdict)
@@ -261,6 +304,7 @@ namespace SailingGame.UI
                 case "fight the fire": return "гасити пожежу";
                 case "AI: fight on": return "бот: битися далі";
                 case "AI: run with few men": return "бот: тікати, коли мало людей";
+                case "AI: run": return "бот: відійти побитим";
                 case "AI: close in": return "бот: зближуватись";
                 case "AI: keep the range": return "бот: тримати дистанцію";
                 case "AI: turn away": return "бот: відвернути";
@@ -417,6 +461,10 @@ namespace SailingGame.UI
                 sb.Append($" · {v.hits} hits");
                 if (v.hits > 0) sb.Append(": ").Append(BattleRecorder.WhereText(v.where));
             }
+            if (v.glances > 0) sb.Append($" · рикошетів {v.glances}");
+            if (v.ins > 0) sb.Append($" · пробито борт {v.pens} з {v.ins}");
+            if (v.rakes > 0) sb.Append($" · поздовжній ({v.rakes}): {v.rakeCrew} людей, {v.rakeGuns} гармат");
+            if (v.suppress >= 0.1f) sb.Append($" · перезарядку збито на {v.suppress:F1} с");
             if (v.expected >= 0f) sb.Append($" · AI expected {v.expected:F1}");
             return sb.ToString();
         }
