@@ -479,7 +479,9 @@ Shader "SailingGame/SailCanvas"
                     shadow /= 10.0;
                 }
                 #endif
-                shadow = min(shadow, CloudShadow(posWS));   // the same sun: the darker wins, not both (2026-12-09)
+                half cloudShade = CloudShadow(posWS);
+                light.color *= CloudGapTint(cloudShade);
+                shadow = min(shadow, cloudShade);   // the same sun: the darker wins, not both (2026-12-09)
                 half3 atten = lerp(_ShadowFloor * _TransColor.rgb, half3(1, 1, 1), shadow) * light.distanceAttenuation;
                 // Everything below is continuous in the angle to the sun: a bellied sail turns from facing the sun to
                 // facing away across its surface, and any switch there shows as a hard wavy line

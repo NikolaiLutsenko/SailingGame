@@ -22,6 +22,16 @@ half CloudShadow(float3 positionWS)
     return lerp(s, 1.0h, saturate((max(out2.x, out2.y) - 0.9) * 10.0));
 }
 
+float4 _WeatherSunGap;    // rgb: × the sun's light, its own colour instead of the one greyed by the clouds; w: how much
+float4 _WeatherSunGapFrom; // xy: the clouds' shadow from which a gap begins and is whole
+
+// × the sun's light by the clouds' shadow at the point (CloudShadow): the sun's own colour in the gaps between broken
+// clouds, the greyed one in their shade (Weather/WeatherSky)
+half3 CloudGapTint(half cloudShade)
+{
+    return lerp(half3(1, 1, 1), (half3)_WeatherSunGap.rgb, (half)_WeatherSunGap.w * smoothstep((half)_WeatherSunGapFrom.x, (half)max(_WeatherSunGapFrom.y, _WeatherSunGapFrom.x + 0.01), cloudShade));
+}
+
 // viewDirWS: from the surface toward the camera (GetWorldSpaceNormalizeViewDir)
 half3 WeatherFogColor(float3 viewDirWS)
 {

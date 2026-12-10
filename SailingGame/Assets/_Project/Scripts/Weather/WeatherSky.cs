@@ -46,8 +46,17 @@ namespace SailingGame.Weather
         [Range(0f, 1f)] public float cloudGreyFrom = 0.25f, cloudGreyTo = 0.85f;
         [Tooltip("How far toward grey the sun's colour goes under thick clouds")]
         [Range(0f, 1f)] public float cloudGrey = 1f;
-        [Tooltip("× the sun's intensity under thick clouds")]
+        [Tooltip("× the sun's intensity under an overcast. Broken clouds (Heavy) do not dim it: each one's own shadow does, and the " +
+                 "sun in the gaps stays bright (2026-12-10, the user)")]
         [Range(0f, 1f)] public float cloudDim = 0.55f;
+        [Tooltip("How much of the clear sky's sun colour comes back in the gaps between broken clouds (the light in the shade " +
+                 "stays grey; under an overcast it is OvercastGap instead)")]
+        [Range(0f, 1f)] public float gapColor = 1f;
+        [Tooltip("× the sun's intensity in an overcast's rare gaps (cloudDim elsewhere): a warm patch on a dull day")]
+        [Range(0f, 1.5f)] public float overcastGapSun = 0.85f;
+        // The light in an overcast's gaps: warm yellow whatever the hour (the low sun's own red read pink on the grey sea,
+        // the noon's white would be no patch at all)
+        static readonly Color OvercastGap = new Color(1f, 0.82f, 0.52f);
         // What the low sun's colour goes toward under clouds: under broken clouds a warm yellow (greying the red alone
         // left pink — 2026-12-09, the user: heavy yellower), under an overcast a grey a touch cool, no pink
         static readonly Color BrokenTint = new Color(1f, 0.88f, 0.66f), OvercastTint = new Color(0.94f, 0.96f, 1f);
@@ -83,7 +92,7 @@ namespace SailingGame.Weather
                             MieCapId = Shader.PropertyToID("_SkyMieCap");
         static readonly int SunDirId = Shader.PropertyToID("_SkySunDir"), MieId = Shader.PropertyToID("_SkyMie"),
                             ExposureId = Shader.PropertyToID("_SkyExposure"), FaceId = Shader.PropertyToID("_SkyFace"),
-                            CubeId = Shader.PropertyToID("_WeatherSkyCube"), WSunDirId = Shader.PropertyToID("_WeatherSunDir"),
+                            CubeId = Shader.PropertyToID("_WeatherSkyCube"), GapId = Shader.PropertyToID("_WeatherSunGap"), GapFromId = Shader.PropertyToID("_WeatherSunGapFrom"), WSunDirId = Shader.PropertyToID("_WeatherSunDir"),
                             DiscId = Shader.PropertyToID("_WeatherSunDisc");
 
         /// <summary>What the last bake did, for the overlay and the log.</summary>
@@ -100,6 +109,7 @@ namespace SailingGame.Weather
             WeatherSystem.Changed -= OnChanged;
             Release();
             Shader.SetGlobalVector(FogId, Vector4.zero);   // the sea back on Unity's fog
+            Shader.SetGlobalVector(GapId, Vector4.zero);
         }
 
 #if UNITY_EDITOR
@@ -153,7 +163,21 @@ namespace SailingGame.Weather
                 float m = Mathf.Max(t.x, Mathf.Max(t.y, t.z), 1e-4f);
                 var clear = new Color(t.x / m, t.y / m, t.z / m);
                 sun.color = Color.Lerp(clear, tint, cloudy * cloudGrey);
-                sun.intensity = sunIntensity * rel * Mathf.Lerp(1f, cloudDim, cloudy);
+                sun.intensity = sunIntensity * rel * Mathf.Lerp(1f, cloudDim, CloudLook.Overcastness(cloudy));
+
+                // In the gaps the sun keeps its own colour (2026-12-10, the user): what turns the greyed light into it, for
+                // the shaders to multiply where no cloud stands before the sun (WeatherFog.hlsl → CloudGapTint). A deep
+                // colour is darker than the grey one: half of that (in stops) is given back, the gaps are to be bright
+                float over = CloudLook.Overcastness(cloudy);
+                Color own = Color.Lerp(clear.linear, OvercastGap.linear, over), now = sun.color.linear;
+                float lumOwn = Lum(new Vector3(own.r, own.g, own.b)), lumNow = Lum(new Vector3(now.r, now.g, now.b));
+                float same = lumNow / Mathf.Max(lumOwn, 1e-4f);   // as bright as the greyed light
+                float lift = Mathf.Lerp(Mathf.Sqrt(same), same * overcastGapSun / Mathf.Max(cloudDim, 0.05f), over);
+                Shader.SetGlobalVector(GapId, new Vector4(
+                    own.r * lift / Mathf.Max(now.r, 1e-3f), own.g * lift / Mathf.Max(now.g, 1e-3f), own.b * lift / Mathf.Max(now.b, 1e-3f),
+                    gapColor));
+                // From which shadow on it is a gap: under an overcast the thin places count too, clean holes are few
+                Shader.SetGlobalVector(GapFromId, new Vector4(Mathf.Lerp(0.35f, 0.2f, over), Mathf.Lerp(0.95f, 0.65f, over)));
             }
 
             // The exposure (a dim sun lifts the scene) and how bright the sky looks under it

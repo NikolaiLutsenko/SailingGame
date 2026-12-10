@@ -180,7 +180,7 @@ Shader "SailingGame/Ocean"
                 // ship's is gone (there is no sun left to cast it; 2026-12-09, the user); under a thin one it shows
                 // only as far as it is darker
                 half shadow = min(castShade, cloudShade);
-                half3 lightColor = mainLight.color;
+                half3 lightColor = mainLight.color * CloudGapTint(cloudShade);
 
                 float NdotV = max(dot(N, V), 1e-4);
                 float NdotL = saturate(dot(N, L));

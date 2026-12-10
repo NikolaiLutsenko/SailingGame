@@ -145,7 +145,9 @@ Shader "SailingGame/ShipSurface"
                 Light mainLight = GetMainLight(d, shadowMask, aoFactor);
                 // The ship's own shadows and the cloud's shut out the same sun: the darker wins (multiplied, a ship
                 // in a cloud's full shadow showed its own shadows twice dark; 2026-12-09, the user)
-                mainLight.shadowAttenuation = min(mainLight.shadowAttenuation, CloudShadow(d.positionWS));
+                half cloudShade = CloudShadow(d.positionWS);
+                mainLight.shadowAttenuation = min(mainLight.shadowAttenuation, cloudShade);
+                mainLight.color *= CloudGapTint(cloudShade);
                 MixRealtimeAndBakedGI(mainLight, d.normalWS, d.bakedGI);
                 LightingData ld = CreateLightingData(d, s);
 

@@ -13,7 +13,9 @@ half4 TerrainFragmentPBR(InputData d, SurfaceData s)
     AmbientOcclusionFactor aoFactor = CreateAmbientOcclusionFactor(d, s);
     uint meshRenderingLayers = GetMeshRenderingLayer();
     Light mainLight = GetMainLight(d, shadowMask, aoFactor);
-    mainLight.shadowAttenuation = min(mainLight.shadowAttenuation, CloudShadow(d.positionWS));
+    half cloudShade = CloudShadow(d.positionWS);
+    mainLight.shadowAttenuation = min(mainLight.shadowAttenuation, cloudShade);
+    mainLight.color *= CloudGapTint(cloudShade);
     MixRealtimeAndBakedGI(mainLight, d.normalWS, d.bakedGI);
     LightingData ld = CreateLightingData(d, s);
     BRDFData noClearCoat = (BRDFData)0;
