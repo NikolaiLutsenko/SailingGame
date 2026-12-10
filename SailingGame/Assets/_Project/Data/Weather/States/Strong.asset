@@ -23,6 +23,7 @@ MonoBehaviour:
   puffStrength: 0.35
   puffCoverage: 0.35
   allowedCloudiness:
+  - {fileID: 11400000, guid: 0eb5390687ac2044a90ce318eda2fb84, type: 2}
   - {fileID: 11400000, guid: 9f8a0f6bff7678147b2d08790c2c2961, type: 2}
   - {fileID: 11400000, guid: 729c457acad54669805ff0e140d819f0, type: 2}
   - {fileID: 11400000, guid: d84f024685d74ee18d0e9a8879c63fe2, type: 2}

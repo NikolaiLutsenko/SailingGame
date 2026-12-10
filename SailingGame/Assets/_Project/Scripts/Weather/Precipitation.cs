@@ -17,10 +17,6 @@ namespace SailingGame.Weather
         /// <summary>Fog only up to this wind, Beaufort: the two weakest (Calm, Light).</summary>
         const int FogWind = 3;
 
-        /// <summary>The dice's weights, by the enum's order.</summary>
-        static readonly float[] Weights = { 8f, 12f, 50f, 15f, 10f, 5f };
-        public static float Weight(Precipitation p) => Weights[(int)p];
-
         public static bool IsFog(Precipitation p) => p <= Precipitation.LightFog;
         public static bool IsRain(Precipitation p) => p >= Precipitation.LightRain;
         /// <summary>The rain it brings; fog, nothing and not chosen — a dry battle.</summary>

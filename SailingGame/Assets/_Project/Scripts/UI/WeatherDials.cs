@@ -15,7 +15,7 @@ namespace SailingGame.UI
         public TimeOfDay time;
         public WeatherState state;
         public Cloudiness cloudsChoice;
-        /// <summary>The chosen fog or rain; null — not chosen (a dry battle). The battle takes the rain (RainEffect.mode), not the fog yet.</summary>
+        /// <summary>The chosen fog or rain; null — not chosen (the menu rolls it too). The battle takes it: RainEffect.mode, FogEffect.level.</summary>
         public Precipitation? precipitation;
         /// <summary>Set by a click on a dial; the owner clears it.</summary>
         public bool Changed;
@@ -84,7 +84,8 @@ namespace SailingGame.UI
             if (rolledState) state = null;
             if (rolledClouds) cloudsChoice = null;
             if (rolledTime) time = null;
-            rolledState = rolledClouds = rolledTime = false;
+            if (rolledPrecipitation) precipitation = null;
+            rolledState = rolledPrecipitation = rolledClouds = rolledTime = false;
         }
 
         // ------------------------------------------------------------------ the time of day: a 24-hour dial
@@ -174,7 +175,7 @@ namespace SailingGame.UI
                 if (hover >= 0) { time = db.times[zoneTime[hover]]; FitPrecipitation(); Changed = true; ev.Use(); }
                 else if (centre)
                 {
-                    time = Roll(System.Array.FindAll(db.times, t => t != null), PrecipitationAllows, time);
+                    time = Roll(System.Array.FindAll(db.times, t => t != null), PrecipitationAllows, t => 1f, time);
                     Changed = true;
                     ev.Use();
                 }
@@ -336,7 +337,7 @@ namespace SailingGame.UI
         /// forecast icons in them; the centre cut in three: dice for the clouds, the precipitation and the wind — a click picks one at once, in the menu, among what the other choice allows (2026-12-10, the user). Nothing
         /// is chosen when the window opens (so nothing is dimmed); what is still not chosen is rolled the same way at "В бій!".
         /// A choice the other one does not allow is dim; clicked, it moves the other to the nearest allowed (strong wind
-        /// not without clouds, heavy clouds not without wind: the states' allowed cloudiness). MECHANICS.md M17.4.
+        /// not without clouds: the states' allowed cloudiness). MECHANICS.md M17.4.
         /// </summary>
         public void WeatherDial(Rect panel, WeatherDatabase db)
         {
@@ -381,9 +382,9 @@ namespace SailingGame.UI
                 if (hoverCloud >= 0) { PickClouds(clouds[hoverCloud], states); FitPrecipitation(); Changed = true; ev.Use(); }
                 else if (hoverPrecip >= 0) { PickPrecipitation((Precipitation)hoverPrecip, db, clouds, states); Changed = true; ev.Use(); }
                 else if (hoverWind >= 0) { PickWind(states[hoverWind], clouds); FitPrecipitation(); Changed = true; ev.Use(); }
-                else if (centerCloud) { cloudsChoice = Roll(clouds, CloudsAllowed, cloudsChoice); Changed = true; ev.Use(); }
+                else if (centerCloud) { cloudsChoice = Roll(clouds, CloudsAllowed, c1 => WeatherDice.Weight(c1, precipitation), cloudsChoice); Changed = true; ev.Use(); }
                 else if (centerPrecip) { precipitation = RollPrecipitation(); Changed = true; ev.Use(); }
-                else if (centerWind) { state = Roll(states, WindAllowed, state); Changed = true; ev.Use(); }
+                else if (centerWind) { state = Roll(states, WindAllowed, WeatherDice.Weight, state); Changed = true; ev.Use(); }
             }
 
             // the segments: under the mouse lighter, not allowed by the other choice dark; the chosen underlined
@@ -428,7 +429,7 @@ namespace SailingGame.UI
             var shownClouds = hoverCloud >= 0 ? clouds[hoverCloud] : cloudsChoice;
             string cloudsText = shownClouds != null ? CloudName(shownClouds) : "хмари навмання";
             int shownPrecip = hoverPrecip >= 0 ? hoverPrecip : precipitation.HasValue ? (int)precipitation.Value : -1;
-            string precipText = shownPrecip >= 0 ? PrecipNames[shownPrecip] : "опади не обрано";
+            string precipText = shownPrecip >= 0 ? PrecipNames[shownPrecip] : "опади навмання";
             var shown = hoverWind >= 0 ? states[hoverWind] : state;
             string windText = shown != null ? WindName(shown) : "вітер навмання";
             string hint = centerCloud || centerPrecip || centerWind ? "Тицни — вибрати навмання з дозволених."
@@ -445,22 +446,25 @@ namespace SailingGame.UI
         bool CloudsAllowed(Cloudiness c) =>
             (state == null || state.Allows(c)) && (precipitation == null || PrecipitationRules.Allows(precipitation.Value, c));
 
-        /// <summary>The chosen clouds allow this wind; with none chosen, some clouds go with it and the precipitation.</summary>
+        /// <summary>The chosen precipitation and clouds allow this wind; with no clouds chosen, some go with both.</summary>
         bool WindAllowed(WeatherState s) =>
-            cloudsChoice != null ? s.Allows(cloudsChoice) : precipitation == null || SomeClouds(s, precipitation.Value);
+            (precipitation == null || PrecipitationRules.Allows(precipitation.Value, s)) &&
+            (cloudsChoice != null ? s.Allows(cloudsChoice) : precipitation == null || SomeClouds(s, precipitation.Value));
 
         static bool SomeClouds(WeatherState s, Precipitation p) =>
             System.Array.Exists(s.allowedCloudiness, c => c != null && PrecipitationRules.Allows(p, c));
 
         /// <summary>This precipitation goes with everything else chosen.</summary>
-        bool Fits(Precipitation p) => PrecipitationRules.Allows(p, time) && (cloudsChoice != null
+        bool Fits(Precipitation p) => PrecipitationRules.Allows(p, time) && PrecipitationRules.Allows(p, state) && (cloudsChoice != null
             ? PrecipitationRules.Allows(p, cloudsChoice) : state == null || SomeClouds(state, p));
 
-        /// <summary>The precipitation after another choice: one it does not allow gives way (heavy fog to light, else none).</summary>
+        /// <summary>The precipitation after another choice: one it does not allow gives way (heavy fog to light, a thunderstorm to heavy rain, else none).</summary>
         public void FitPrecipitation()
         {
             if (precipitation == null || Fits(precipitation.Value)) return;
-            precipitation = precipitation == Precipitation.HeavyFog && Fits(Precipitation.LightFog) ? Precipitation.LightFog : Precipitation.None;
+            var less = precipitation == Precipitation.HeavyFog ? Precipitation.LightFog
+                : precipitation == Precipitation.Thunderstorm ? Precipitation.HeavyRain : Precipitation.None;
+            precipitation = Fits(less) ? less : Precipitation.None;
         }
 
         /// <summary>This precipitation; the time, the clouds or the wind that do not allow it move to the nearest that do.</summary>
@@ -481,6 +485,14 @@ namespace SailingGame.UI
                 }
                 if (best != null) time = best;
             }
+            if (!PrecipitationRules.Allows(p, state))
+            {
+                WeatherState best = null;
+                foreach (var s in states)
+                    if (PrecipitationRules.Allows(p, s) && (cloudsChoice == null || s.Allows(cloudsChoice)) &&
+                        (best == null || Mathf.Abs(s.beaufort - state.beaufort) < Mathf.Abs(best.beaufort - state.beaufort))) best = s;
+                if (best != null) state = best;
+            }
             if (cloudsChoice != null && !PrecipitationRules.Allows(p, cloudsChoice))
             {
                 Cloudiness best = null;
@@ -497,21 +509,20 @@ namespace SailingGame.UI
             }
         }
 
-        /// <summary>One of those that fit, by their weights; another than now.</summary>
+        static readonly Precipitation[] AllPrecipitation = (Precipitation[])System.Enum.GetValues(typeof(Precipitation));
+
+        /// <summary>One of those that fit, by the chances in this wind (none chosen — over all that go); another than now.</summary>
         Precipitation? RollPrecipitation()
         {
-            float total = 0f;
-            bool Ok(int i) => (Precipitation)i != precipitation && Fits((Precipitation)i);
-            for (int i = 0; i < PrecipitationRules.Count; i++) if (Ok(i)) total += PrecipitationRules.Weight((Precipitation)i);
-            float pick = (float)dice.NextDouble() * total;
-            var got = precipitation;
-            for (int i = 0; i < PrecipitationRules.Count; i++)
+            var got = WeatherDice.Pick(System.Array.ConvertAll(AllPrecipitation, p => (Precipitation?)p), p => p != precipitation && Fits(p.Value), p =>
             {
-                if (!Ok(i)) continue;
-                got = (Precipitation)i;
-                if ((pick -= PrecipitationRules.Weight(got.Value)) < 0f) break;
-            }
-            return got;
+                if (state != null) return WeatherDice.Weight(p.Value, state);
+                float sum = 0f;
+                foreach (var s in ringAllStates)
+                    if (cloudsChoice == null || s.Allows(cloudsChoice)) sum += WeatherDice.Weight(s) * WeatherDice.Weight(p.Value, s);
+                return sum;
+            }, dice);
+            return got ?? precipitation;
         }
 
         /// <summary>The AI has fought only up to this wind, m/s (its knowledge, M12): above it the menu warns.</summary>
@@ -521,28 +532,32 @@ namespace SailingGame.UI
         Cloudiness[] ringAllClouds;
         TimeOfDay[] ringTimes;
 
-        /// <summary>What the player left unchosen, rolled now as the ring's dice would (the battle gets both). The time
-        /// too; the precipitation not: not chosen, the battle is dry.</summary>
+        /// <summary>What the player left unchosen, rolled now (the battle gets it all): the wind, then the precipitation,
+        /// the clouds, the time — each from those that go with what is chosen and rolled before it. MECHANICS.md M17.4.</summary>
         public void RollUnchosen()
         {
             if (ringAllStates == null || ringAllClouds == null) return;
             rolledState = state == null;
+            if (rolledState) state = Roll(ringAllStates, WindAllowed, s => WeatherDice.Weight(s) * WeatherDice.Waited(s), null);
+            rolledPrecipitation = precipitation == null;
+            if (rolledPrecipitation)
+            {
+                var fit = System.Array.FindAll(AllPrecipitation, p => Fits(p));
+                precipitation = fit.Length == 0 ? Precipitation.None
+                    : WeatherDice.Pick(fit, p => true, p => WeatherDice.Weight(p, state) * WeatherDice.Waited(p), dice);
+            }
             rolledClouds = cloudsChoice == null;
-            if (rolledState) state = Roll(ringAllStates, WindAllowed, null);
-            if (rolledClouds) cloudsChoice = Roll(ringAllClouds, CloudsAllowed, null);
+            if (rolledClouds) cloudsChoice = Roll(ringAllClouds, CloudsAllowed, c => WeatherDice.Weight(c, precipitation), null);
             rolledTime = time == null;
-            if (rolledTime) time = Roll(System.Array.FindAll(ringTimes, t => t != null), PrecipitationAllows, null);
+            if (rolledTime) time = Roll(System.Array.FindAll(ringTimes, t => t != null), PrecipitationAllows, t => 1f, null);
+            WeatherDice.Seen(ringAllStates, state, precipitation.Value);
         }
         /// <summary>Rolled at "В бій!", not chosen by the player: unchosen again when the window opens.</summary>
-        bool rolledState, rolledClouds, rolledTime;
+        bool rolledState, rolledPrecipitation, rolledClouds, rolledTime;
 
-        /// <summary>One of the items that pass, not <paramref name="not"/> if there is another; none pass — the first.</summary>
-        T Roll<T>(T[] items, System.Predicate<T> ok, T not) where T : class
-        {
-            var fit = System.Array.FindAll(items, x => ok(x) && x != not);
-            if (fit.Length == 0) fit = System.Array.FindAll(items, ok);
-            return fit.Length > 0 ? fit[dice.Next(fit.Length)] : items[0];
-        }
+        /// <summary>One of the items that pass, by their weights, not <paramref name="not"/> if there is another; none pass — the first.</summary>
+        T Roll<T>(T[] items, System.Predicate<T> ok, System.Func<T, float> weight, T not) where T : class =>
+            WeatherDice.Pick(items, x => ok(x) && x != not, weight, dice) ?? WeatherDice.Pick(items, ok, weight, dice) ?? items[0];
 
         static void Icon(Vector2 at, Texture2D tex, Color tint, bool allowed)
         {

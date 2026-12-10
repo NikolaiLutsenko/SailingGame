@@ -17,14 +17,14 @@ namespace SailingGame.EditorTools
         const string DatabasePath = Root + "/WeatherDatabase.asset";
 
         // Wind of every state starts as WindSystem's current values (drift ±8° / 240 s, gusts 20% / 12 s / 4°, puffs 35%)
-        // The clouds each allows (2026-12-09, the user: strong wind not without clouds, heavy clouds not without wind)
+        // The clouds each allows (2026-12-10, the user: a storm needs squall clouds, a hurricane heavy ones; the rest — any)
         static readonly (string id, string name, int beaufort, float lo, float hi, string[] clouds)[] States =
         {
             // Bands from 2026-12-10 (the user: the strong ones were unplayable): Beaufort 2–7, was 1–11 (12–33 m/s at the top)
-            ("Calm",      "Near calm", 2,  1.5f, 3f,   new[] { "Clear", "Few", "Scattered" }),   // never quite still: ships must move (2026-12-08)
-            ("Light",     "Light",     3,  3f,   5.5f, new[] { "Clear", "Few", "Scattered", "Squally", "Broken" }),
+            ("Calm",      "Near calm", 2,  1.5f, 3f,   null),   // never quite still: ships must move (2026-12-08)
+            ("Light",     "Light",     3,  3f,   5.5f, null),
             ("Fresh",     "Fresh",     4,  5.5f, 8f,   null),
-            ("Strong",    "Strong",    5,  8f,   11f,  new[] { "Few", "Scattered", "Squally", "Broken", "Overcast" }),
+            ("Strong",    "Strong",    5,  8f,   11f,  null),
             ("Storm",     "Storm",     6,  11f,  14f,  new[] { "Squally", "Broken", "Overcast" }),
             ("Hurricane", "Hurricane", 7,  14f,  17f,  new[] { "Broken", "Overcast" }),
         };
