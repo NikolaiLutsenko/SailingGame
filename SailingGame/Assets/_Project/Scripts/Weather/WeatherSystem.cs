@@ -48,7 +48,6 @@ namespace SailingGame.Weather
             int s = fixedSeed != 0 ? fixedSeed : seeds.Next(1, 1 << 24);   // < 2^24: exact as a float in the battle record
             var rng = new System.Random(s);
             var sel = WeatherResolver.RandomBattle(database, rng, database.battleWindLimit);
-            sel.rain = WeatherResolver.PickRain(database, s);
             Vector2 limit = database.battleWindLimit;
             if (state != null)
             {

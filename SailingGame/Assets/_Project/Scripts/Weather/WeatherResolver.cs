@@ -80,7 +80,6 @@ namespace SailingGame.Weather
             var asked = sel;
             if (sel.biome == null) sel.biome = db.battleBiome != null ? db.battleBiome : First(db.biomes);
             if (sel.time == null) sel.time = First(db.times);
-            if (sel.rain == null) sel.rain = First(db.rain);   // none
             if (sel.biome != null && !sel.biome.Allows(sel.state))
                 sel.state = Nearest(sel.biome.allowedStates, s => s.beaufort, sel.state != null ? sel.state.beaufort : 4);
             if (sel.state != null && !sel.state.Allows(sel.cloudiness))
@@ -115,29 +114,7 @@ namespace SailingGame.Weather
             SetSun(ref snap, sel, SunPosition.BaseHour(sel.biome, sel.time));
             SetGrade(ref snap, sel);
             SetClouds(ref snap, sel);
-            snap.rain = sel.rain != null ? sel.rain.cells : default;
             return snap;
-        }
-
-        /// <summary>
-        /// A random battle's rain, by the levels' weights (None 60% / Showers 30% / Thunderstorms 10%, 2026-12-09). From
-        /// its own random source: the battle's other draws, so the old seeds' weather, stay as they were.
-        /// </summary>
-        public static Rain PickRain(WeatherDatabase db, int seed)
-        {
-            if (db.rain == null || db.rain.Length == 0) return null;
-            var rng = new System.Random(seed * 7919 + 104729);
-            float total = 0f;
-            foreach (var r in db.rain) if (r != null) total += r.battleWeight;
-            float pick = (float)rng.NextDouble() * total;
-            Rain last = null;
-            foreach (var r in db.rain)
-            {
-                if (r == null || r.battleWeight <= 0f) continue;
-                last = r;
-                if ((pick -= r.battleWeight) < 0f) break;
-            }
-            return last;
         }
 
         /// <summary>The sun at a solar hour in the choice's biome (its latitude and season); the air of its time of day.</summary>

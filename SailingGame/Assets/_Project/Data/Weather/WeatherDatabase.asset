@@ -37,9 +37,5 @@ MonoBehaviour:
   - {fileID: 11400000, guid: d84f024685d74ee18d0e9a8879c63fe2, type: 2}
   - {fileID: 11400000, guid: 8f19e71123b68194f97676dcb8f242aa, type: 2}
   - {fileID: 11400000, guid: 647317dd1e2a7f14a9b55b23558bc486, type: 2}
-  rain:
-  - {fileID: 11400000, guid: eb01ec157dc0615438d77952d2fdd3f1, type: 2}
-  - {fileID: 11400000, guid: bb5d4c49c28717e4e9e742946caef84a, type: 2}
-  - {fileID: 11400000, guid: 98f9a7ef00417d94ca97b08fc23a0d3f, type: 2}
   battleBiome: {fileID: 11400000, guid: 4559929a6748c0f4dac4b683ac6be1ce, type: 2}
   battleWindLimit: {x: 0, y: 100}

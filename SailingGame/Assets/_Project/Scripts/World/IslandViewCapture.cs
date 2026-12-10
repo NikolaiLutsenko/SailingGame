@@ -124,7 +124,6 @@ namespace SailingGame.World
                     sel.time = Find(w.database.times, Arg("-captureTime", "Day")) ?? sel.time;
                     sel.state = Find(w.database.states, Arg("-captureState", "Light")) ?? sel.state;
                     sel.cloudiness = Find(w.database.cloudiness, Arg("-captureClouds", "Few")) ?? sel.cloudiness;
-                    sel.rain = Find(w.database.rain, "None") ?? sel.rain;
                     w.Apply(sel, 12345);
                     w.TuneClouds(w.Snapshot.clouds);
                     float settle = Time.realtimeSinceStartup + 3f;
@@ -175,7 +174,6 @@ namespace SailingGame.World
                 sel.time = Find(weather.database.times, Arg("-captureTime", "Day")) ?? sel.time;
                 sel.state = Find(weather.database.states, Arg("-captureState", "Light")) ?? sel.state;
                 sel.cloudiness = Find(weather.database.cloudiness, Arg("-captureClouds", "Few")) ?? sel.cloudiness;
-                sel.rain = Find(weather.database.rain, "None") ?? sel.rain;
                 // -captureWeatherSeed: the same sun hour, waves and clouds in every run, for A/B pairs (2026-12-10)
                 weather.Apply(sel, int.TryParse(Arg("-captureWeatherSeed", ""), out int ws) ? ws : wasSeed);
                 // the clouds at once, not over their 20 s blend from the saved weather (2026-12-10: a storm fading out

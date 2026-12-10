@@ -340,7 +340,7 @@ namespace SailingGame.AI
             into.timeOfDay = sel.time != null ? sel.time.name : null;
             into.weather = sel.state.name;
             into.cloudiness = sel.cloudiness != null ? sel.cloudiness.name : null;
-            into.rain = sel.rain != null ? sel.rain.name : null;
+            into.rain = SailingGame.Weather.RainEffect.Instance != null ? SailingGame.Weather.RainEffect.Instance.mode.ToString() : null;
         }
 
         void WeatherFields(BotKnowledge.BattleSummary from)

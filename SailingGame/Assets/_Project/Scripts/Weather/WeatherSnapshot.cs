@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace SailingGame.Weather
 {
-    /// <summary>What weather is chosen: five layers that the resolver turns into a <see cref="WeatherSnapshot"/>.</summary>
+    /// <summary>What weather is chosen: four layers that the resolver turns into a <see cref="WeatherSnapshot"/>.</summary>
     [System.Serializable]
     public struct WeatherSelection
     {
@@ -10,10 +10,9 @@ namespace SailingGame.Weather
         public TimeOfDay time;
         public WeatherState state;
         public Cloudiness cloudiness;
-        public Rain rain;
 
         public override string ToString() =>
-            $"{Name(biome)} / {Name(time)} / {Name(state)} / {Name(cloudiness)} / {Name(rain)}";
+            $"{Name(biome)} / {Name(time)} / {Name(state)} / {Name(cloudiness)}";
 
         static string Name(ScriptableObject o) => o switch
         {
@@ -22,7 +21,6 @@ namespace SailingGame.Weather
             TimeOfDay t => t.displayName,
             WeatherState s => s.displayName,
             Cloudiness c => c.displayName,
-            Rain r => r.displayName,
             _ => o.name,
         };
     }
@@ -56,8 +54,6 @@ namespace SailingGame.Weather
         [Header("Clouds")]
         [Tooltip("The clouds' look: from the cloudiness level (WeatherClouds draws it)")]
         public CloudLook clouds;
-        [Tooltip("The rain cells: from the rain layer (task E2R)")]
-        public RainLook rain;
 
         [Header("Colour grade")]
         [Tooltip("The weather's colour grade: the layers' Post grade summed (WeatherPost adds it to the neutral one)")]
@@ -83,7 +79,6 @@ namespace SailingGame.Weather
             turbidity = Mathf.Lerp(a.turbidity, b.turbidity, t),
             grade = PostGrade.Lerp(a.grade, b.grade, t),
             clouds = CloudLook.Lerp(a.clouds, b.clouds, t),
-            rain = RainLook.Lerp(a.rain, b.rain, t),
         };
     }
 }
