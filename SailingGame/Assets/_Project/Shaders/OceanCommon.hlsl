@@ -254,9 +254,18 @@ float2 OceanHullWaveSlope(float2 xz)
 // Mesh cell size grows roughly linearly with distance (~0.02 * distance for 384 segments).
 float _OceanVertexCellFactor; // set by OceanSurface.cs (= 2*pi / segments)
 
+float4 _OceanRadialStretch; // OceanSurface.cs: x from (m), y to (m), z the ring step's factor there (2026-12-10)
+
+// The mesh cell's longer side at this distance: past x the rings step out up to z times farther apart
+float OceanMeshCell(float distance)
+{
+    float st = _OceanRadialStretch.z > 1.0 ? 1.0 + (_OceanRadialStretch.z - 1.0) * smoothstep(_OceanRadialStretch.x, _OceanRadialStretch.y, distance) : 1.0;
+    return max(distance * max(_OceanVertexCellFactor, 0.001) * st, 0.05);
+}
+
 float OceanVertexLod(float distance, float lengthScale)
 {
-    float cell = max(distance * max(_OceanVertexCellFactor, 0.001), 0.05);
+    float cell = OceanMeshCell(distance);
     float texel = lengthScale / 256.0;
     return max(0.0, log2(cell / texel));
 }
@@ -271,7 +280,7 @@ float3 OceanSampleDisplacement(float2 xz, float distance)
     d += shortWaves * shelter;
     // The waves shrink over the shallows (the CPU heights do the same: OceanFFT.WaveScaleAt)
     d *= OceanIslandWaveScale(OceanIslandSample(xz).x);
-    float cell = max(distance * _OceanVertexCellFactor, 0.05);
+    float cell = OceanMeshCell(distance);   // the rings step out farther away (OceanSurface, 2026-12-10)
     d.y += OceanWakeHeightForMesh(xz, cell) + OceanHullWaveHeightForMesh(xz, cell);
     return d;
 }

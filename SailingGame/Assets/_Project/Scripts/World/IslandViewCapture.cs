@@ -239,6 +239,56 @@ namespace SailingGame.World
                 ("8_open_sea_sunward", shore + outward * 1500f + Vector3.up * 25f, SeaAhead(shore + outward * 1500f, sunward)),
                 ("9_open_sea_downsun", shore + outward * 1500f + Vector3.up * 25f, SeaAhead(shore + outward * 1500f, -sunward)),
             };
+            // M19.24 (PLAN_TerrainAAA 10.5, 9.3, 10.2, 9.5): a coral standing out of the water seen from a boat, a spire on
+            // a crest, and the forest floor from a man's height (the new trees, glades, grass tufts, the crowns' shade)
+            var flora = FindFirstObjectByType<IslandFlora>();
+            if (flora != null && flora.Current != null)
+            {
+                var fd = flora.Current;
+                Vector3 off = flora.MapOffset;
+                Vector4 best = Vector4.zero; float bestD = float.MaxValue;
+                foreach (var o in fd.reefObstacles)
+                {
+                    if (o.w < 0.05f) continue;
+                    float dd = (new Vector3(o.x + off.x, 0f, o.y + off.z) - centre).sqrMagnitude;
+                    if (dd < bestD) { bestD = dd; best = o; }
+                }
+                if (bestD < float.MaxValue)
+                {
+                    Vector3 c = new Vector3(best.x + off.x, 0f, best.y + off.z);
+                    Vector3 away = Vector3.ProjectOnPlane(c - centre, Vector3.up).normalized;
+                    if (away.sqrMagnitude < 0.5f) away = outward;
+                    views.Add(("11_reef_from_boat", c + away * 35f + Vector3.Cross(Vector3.up, away) * 12f + Vector3.up * 3f, c + Vector3.up * 0.3f));
+                    views.Add(("12_reef_above", c + away * 25f + Vector3.up * 22f, c));
+                }
+                Vector3 spire = Vector3.zero; float spireH = 0f;
+                foreach (var it in fd.items)
+                    if (it.proto >= IslandFlora.CliffBase && it.proto < IslandFlora.GroundBase && it.y > 35f && it.scale > spireH
+                        && (new Vector3(it.x + off.x, 0f, it.z + off.z) - centre).sqrMagnitude < radius * radius * 1.5f)
+                    { spireH = it.scale; spire = new Vector3(it.x + off.x, it.y, it.z + off.z); }
+                if (spireH > 0f)
+                {
+                    Vector3 to = Vector3.ProjectOnPlane(spire - centre, Vector3.up).normalized;
+                    if (to.sqrMagnitude < 0.5f) to = outward;
+                    views.Add(("13_ridge_spire", spire + to * 120f + Vector3.up * 40f, spire + Vector3.up * spireH * 0.4f));
+                }
+                Vector3 floor = Vector3.zero; bool found = false;
+                for (float f = 0.15f; f < 0.8f && !found; f += 0.05f)
+                    for (int a = 0; a < 8 && !found; a++)
+                    {
+                        float ang = a * Mathf.PI / 4f;
+                        Vector3 p = centre + new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang)) * radius * f;
+                        var map = IslandMap.Instance;
+                        if (map != null && map.SurfaceAt(p, out float gy, out Vector3 gn, out var gb) && gy > 5f && gn.y > 0.9f
+                            && (gb == SailingGame.MapGen.Biome.Forest || gb == SailingGame.MapGen.Biome.Grass))
+                        { floor = new Vector3(p.x, gy, p.z); found = true; }
+                    }
+                if (found)
+                {
+                    views.Add(("14_forest_floor", floor + Vector3.up * 2.2f, floor + outward * 60f + Vector3.up * 3f));
+                    views.Add(("15_forest_edge_above", floor + Vector3.up * 45f - outward * 70f, floor + outward * 40f));
+                }
+            }
             // -captureSoftShadows Low|Medium|High: the sun's soft-shadow quality for an A/B (PLAN_Perf step 3)
             if (System.Enum.TryParse(Arg("-captureSoftShadows", ""), out UnityEngine.Rendering.Universal.SoftShadowQuality ssq) && sunLight != null)
             {

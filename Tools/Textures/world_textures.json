@@ -255,6 +255,38 @@
       "seed": 1331,
       "prompt": "macro photograph of dense tropical grass and small herbs seen from directly above, short grass blades lying in random directions, small round leaves of low plants among them, varied fresh and olive greens, even uniform cover, no swirl, no flowers, no stones, no soil, no paths",
       "_comment": "2026-12-10 (later), the user: 'maybe add more options for rocks and grass' — a third rock look / grass looks mixed in patches (IslandMap.LayerAlts, MECHANICS.md M19.23)"
+    },
+    "Leaf_FanPalm": {
+      "cutout": true,
+      "size": 2048,
+      "normal": 1.0,
+      "suffix": "flatbed scanner image on a pure white background, crisp sharp edges, even flat lighting, no shadow, the whole object in frame, highly detailed botanical scan",
+      "seed": 301,
+      "prompt": "one fresh green fan palm leaf (Livistona / Pritchardia) laid flat on white paper, a big round pleated fan of many stiff narrow segments radiating from one point at the bottom center, segment tips split, a short stalk at the bottom"
+    },
+    "Leaf_Pandanus": {
+      "cutout": true,
+      "size": 2048,
+      "normal": 1.0,
+      "suffix": "flatbed scanner image on a pure white background, crisp sharp edges, even flat lighting, no shadow, the whole object in frame, highly detailed botanical scan",
+      "seed": 302,
+      "prompt": "a spiral tuft of long narrow strap-shaped pandanus (screw pine) leaves laid flat on white paper, vertical, the leaves spreading upward like a fountain from the bottom center, glossy green with yellowish edges, slightly arching"
+    },
+    "Leaf_Casuarina": {
+      "cutout": true,
+      "size": 2048,
+      "normal": 1.0,
+      "suffix": "flatbed scanner image on a pure white background, crisp sharp edges, even flat lighting, no shadow, the whole object in frame, highly detailed botanical scan",
+      "seed": 313,
+      "prompt": "a big dense bushy branch of a casuarina (she-oak, ironwood) tree laid flat on white paper, hundreds of fine drooping thread-like dark grey-green needle twigs hanging in thick soft wispy masses, the foliage fills almost the whole frame in a big roughly round dense shape, almost no bare twigs visible"
+    },
+    "Leaf_GrassTuft": {
+      "cutout": true,
+      "size": 2048,
+      "normal": 1.0,
+      "suffix": "flatbed scanner image on a pure white background, crisp sharp edges, even flat lighting, no shadow, the whole object in frame, highly detailed botanical scan",
+      "seed": 314,
+      "prompt": "one big dense clump of wild tropical grass laid flat on white paper, vertical, hundreds of long thin pointed grass blades rising from the bottom center and fanning out wide in a full fan shape, many blades bent and arching to the sides, fresh green and olive with some dry yellow blades, the clump fills most of the frame"
     }
   }
 }

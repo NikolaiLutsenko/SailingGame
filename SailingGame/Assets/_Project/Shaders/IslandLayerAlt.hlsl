@@ -23,5 +23,20 @@ uint RockAltSlice(uint l, float4 alt, float cell, float share)
     return (uint)alt.x + k;
 }
 
+// M19.24 (PLAN_TerrainAAA 10.4; the user: "a rock can be very big and it catches the eye that they all have one
+// texture"): beds and lenses of another, less similar rock inside each rock — limestone with ochre sandstone beds,
+// basalt and sandstone with grey limestone ones (tinted halfway to the host rock's mean colour by the caller). The beds
+// run along the height (4–9 m thick), tilted and wobbling by slow noises, broken into lenses ≈ 70 m; ≈ a quarter of
+// the rock. p: map-local position (terrain object space / cliff p).
+uint RockForeignSlice(uint l) { return l == 3u ? 7u : (l == 6u || l == 7u) ? 3u : 0xFFFFu; }
+
+float RockForeignShare(float3 p)
+{
+    float tilt = ValueNoise(p.xz / 300.0 + 2.1) * 0.35;
+    float bed = p.y / 6.5 + dot(p.xz, float2(0.021, -0.013)) * tilt + 0.9 * ValueNoise(p.xz / 45.0 + 4.4);
+    float band = ValueNoise(float2(bed, 3.7));
+    float lens = ValueNoise(p.xz / 70.0 + p.y / 50.0 + 8.2);
+    return smoothstep(0.25, 0.5, band) * smoothstep(-0.25, 0.2, lens);
+}
 
 #endif

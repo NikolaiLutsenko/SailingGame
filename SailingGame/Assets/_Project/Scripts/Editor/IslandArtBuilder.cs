@@ -1,3 +1,4 @@
+using System.IO;
 using SailingGame.World;
 using UnityEditor;
 using UnityEngine;
@@ -181,6 +182,52 @@ namespace SailingGame.EditorTools
         /// missing or older than a source PNG, unless <paramref name="force"/>. Returns the material (null if failed).
         /// Also called before every build (PerfBuild), since the arrays are not in git.
         /// </summary>
+        const string SliceMeansPath = "Assets/_Project/Shaders/Resources/IslandSliceMeans.txt";
+
+        /// <summary>2026-12-10 (PLAN_Perf, M19.24): the mean colour (linear) of each of the 16 layers' textures, for the
+        /// beds of another rock: their tint was worked out per pixel from two reads of the arrays' last mip; now the
+        /// game reads these numbers once (IslandMap.ForeignTints). Remade when a texture is newer than the file.</summary>
+        public static void EnsureSliceMeans()
+        {
+            string full = Path.GetFullPath(SliceMeansPath);
+            var stamp = File.Exists(full) ? File.GetLastWriteTimeUtc(full) : System.DateTime.MinValue;
+            bool stale = !File.Exists(full);
+            for (int s = 0; s < Layers.Length && !stale; s++)
+            {
+                string png = Path.GetFullPath(Tex + SliceTexture(s) + "_baseColor.png");
+                if (File.Exists(png) && File.GetLastWriteTimeUtc(png) > stamp) stale = true;
+            }
+            if (!stale) return;
+            var sb = new System.Text.StringBuilder("# mean linear colour of each terrain layer's texture (IslandArtBuilder.EnsureSliceMeans)\n");
+            var ci = System.Globalization.CultureInfo.InvariantCulture;
+            for (int s = 0; s < Layers.Length; s++)
+            {
+                string png = Path.GetFullPath(Tex + SliceTexture(s) + "_baseColor.png");
+                Vector3 mean = new Vector3(0.3f, 0.3f, 0.3f);
+                if (File.Exists(png))
+                {
+                    var t = new Texture2D(2, 2, TextureFormat.RGBA32, false, false);
+                    t.LoadImage(File.ReadAllBytes(png));
+                    var px = t.GetPixels32();
+                    double r = 0, g = 0, bl = 0;
+                    for (int i = 0; i < px.Length; i += 7)   // every 7th pixel: plenty for a mean
+                    {
+                        r += Mathf.GammaToLinearSpace(px[i].r / 255f);
+                        g += Mathf.GammaToLinearSpace(px[i].g / 255f);
+                        bl += Mathf.GammaToLinearSpace(px[i].b / 255f);
+                    }
+                    int n = (px.Length + 6) / 7;
+                    mean = new Vector3((float)(r / n), (float)(g / n), (float)(bl / n));
+                    Object.DestroyImmediate(t);
+                }
+                sb.AppendLine(string.Format(ci, "{0:F4} {1:F4} {2:F4}", mean.x, mean.y, mean.z));
+            }
+            Directory.CreateDirectory(Path.GetDirectoryName(full));
+            File.WriteAllText(full, sb.ToString());
+            AssetDatabase.ImportAsset(SliceMeansPath);
+            Debug.Log("[Islands] layer mean colours written: " + SliceMeansPath);
+        }
+
         public static Material EnsureTerrainArrays(bool force)
         {
             var shader = Shader.Find("SailingGame/IslandTerrain");
@@ -195,7 +242,8 @@ namespace SailingGame.EditorTools
                 {
                     string t = SliceTexture(s);
                     if (System.IO.File.GetLastWriteTimeUtc(Tex + t + "_baseColor.png") > made ||
-                        System.IO.File.GetLastWriteTimeUtc(Tex + t + "_normal.png") > made) { stale = true; break; }
+                        System.IO.File.GetLastWriteTimeUtc(Tex + t + "_normal.png") > made ||
+                        (System.IO.File.Exists(Tex + t + "_height.png") && System.IO.File.GetLastWriteTimeUtc(Tex + t + "_height.png") > made)) { stale = true; break; }
                 }
             }
             if (stale)
@@ -248,7 +296,7 @@ namespace SailingGame.EditorTools
                 var px = Resized(src, ArraySize, normals);
                 Object.DestroyImmediate(src);
                 if (normals) for (int k = 0; k < px.Length; k++) { px[k].b = 0; px[k].a = 255; }   // BC5 keeps R, G
-                else AddHeight(px, ArraySize);
+                else if (!LoadHeight(Tex + SliceTexture(s) + "_height.png", px, ArraySize)) AddHeight(px, ArraySize);
                 var tex = new Texture2D(ArraySize, ArraySize, TextureFormat.RGBA32, true, normals);
                 tex.SetPixels32(px);
                 tex.Apply(true, false);
@@ -295,6 +343,47 @@ namespace SailingGame.EditorTools
             float sd = Mathf.Max(1f, (float)System.Math.Sqrt(s2 / lum.Length));
             for (int k = 0; k < lum.Length; k++)
                 px[k].a = (byte)Mathf.Clamp(Mathf.RoundToInt(127.5f + lum[k] / (2.5f * sd) * 127.5f), 0, 255);
+        }
+
+        /// <summary>
+        /// M19.24 (PLAN_TerrainAAA 9.1): the layer's real height (Tools/Textures/height_comfy.py: Depth Anything V2 on
+        /// the texture, high-passed, tileable) into A, if the PNG is there. False: none — the brightness is used.
+        /// </summary>
+        static bool LoadHeight(string path, Color32[] px, int n)
+        {
+            if (!System.IO.File.Exists(path)) return false;
+            var src = new Texture2D(2, 2, TextureFormat.R16, false, true);
+            if (!src.LoadImage(System.IO.File.ReadAllBytes(path))) { Object.DestroyImmediate(src); return false; }
+            var h = Resized(src, n, true);
+            Object.DestroyImmediate(src);
+            for (int k = 0; k < px.Length; k++) px[k].a = h[k].r;
+            return true;
+        }
+
+        /// <summary>
+        /// M19.24 (PLAN_TerrainAAA 10.2, 9.5): leaf materials of the new trees and the grass tufts, as material assets
+        /// in Shaders/Resources (IslandFlora loads them by name; a Resources asset keeps its instanced variants in the
+        /// build). Made again if missing or older than the texture. Called before every build (PerfBuild).
+        /// </summary>
+        public static void EnsureFloraExtras()
+        {
+            const string dir = "Assets/_Project/Shaders/Resources/";
+            (string mat, string tex, float bright)[] list =
+            {
+                ("FloraLeafFan", "Leaf_FanPalm", 0.85f), ("FloraLeafPandanus", "Leaf_Pandanus", 0.85f),
+                ("FloraLeafCasuarina", "Leaf_Casuarina", 0.9f), ("FloraGrassTuft", "Leaf_GrassTuft", 0.8f),
+            };
+            foreach (var (name, tex, bright) in list)
+            {
+                string png = Tex + tex + "_baseColor.png", path = dir + name + ".mat";
+                if (!System.IO.File.Exists(png)) { Debug.LogWarning("[Islands] missing " + png); continue; }
+                if (System.IO.File.Exists(path) && System.IO.File.GetLastWriteTimeUtc(path) > System.IO.File.GetLastWriteTimeUtc(png)) continue;
+                var m = Lit(name, tex, true, 0f, bright);
+                string from = AssetDatabase.GetAssetPath(m);
+                AssetDatabase.DeleteAsset(path);
+                AssetDatabase.MoveAsset(from, path);
+            }
+            AssetDatabase.SaveAssets();
         }
 
         static void WrapBlur(float[] src, float[] dst, int n, int r, bool alongX)

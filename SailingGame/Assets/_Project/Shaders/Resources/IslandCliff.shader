@@ -23,6 +23,7 @@ Shader "SailingGame/IslandCliff"
         TEXTURE2D_ARRAY(_IslandAlbedoArr); SAMPLER(sampler_IslandAlbedoArr);
         TEXTURE2D_ARRAY(_IslandNormalArr); SAMPLER(sampler_IslandNormalArr);
         float4 _IslandLayerST[16];      // as the terrain's _LayerST: x 1/tile, y normal strength, z smoothness
+        float4 _IslandForeignK[16];     // M19.24: colour factor of the beds of another rock (IslandMap.ForeignTints)
         float4 _IslandLayerTint[16];    // as the terrain's _LayerTint
         float4 _IslandLayerAlt[16];     // M19.21/23: as the terrain's _LayerAlt (x: first other slice, −1 none; y: how many)
         float4 _IslandAltTint[16];      // M19.23: tint of each other texture, by slice − 16
@@ -135,7 +136,8 @@ Shader "SailingGame/IslandCliff"
                 if (alt.x >= 0.0)
                 {
                     float share = RockAltShare(p.xz);
-                    float k = (ValueNoise(p.xz * _IslandLayerST[rl].x / 3.1 + rl * 7.31) * 0.5 + 0.5) * 6.0;
+                    // M19.24 (10.4): the cells also change up the face (p.y), so a tall mass or spire carries several looks
+                    float k = (ValueNoise((p.xz + float2(p.y, -p.y) * 0.8) * _IslandLayerST[rl].x / 3.1 + rl * 7.31) * 0.5 + 0.5) * 6.0;
                     float ia = floor(k);
                     tc = smoothstep(0.25, 0.75, frac(k));
                     sa = RockAltSlice(rl, alt, ia, share); sb = RockAltSlice(rl, alt, ia + 1.0, share);
@@ -153,6 +155,21 @@ Shader "SailingGame/IslandCliff"
                     tb = saturate(tb + (rb.a - rock.a) * 0.6 * saturate(tb * (1.0 - tb) * 4.0));
                     rock = lerp(rock, rb, tb);
                     rockN = normalize(lerp(rockN, nb, tb));
+                }
+                // M19.24 (PLAN_TerrainAAA 10.4): beds and lenses of a less similar rock (IslandLayerAlt.hlsl), as on the
+                // terrain's walls, its mean colour halfway to this rock's
+                {
+                    uint fl = RockForeignSlice(rl);
+                    float fsh = fl != 0xFFFFu ? RockForeignShare(p) * 0.75 : 0.0;
+                    [branch] if (fsh > 0.01)
+                    {
+                        half4 fa; half3 fnW;
+                        Triplanar(fl, fl, p * 1.13 + 0.71, n, w, fa, fnW);
+                        fa.rgb *= (half3)_IslandForeignK[rl].rgb;   // IslandMap.ForeignTints
+                        float tf = saturate(fsh + (fa.a - rock.a) * 0.5 * saturate(fsh * (1.0 - fsh) * 4.0));
+                        rock = lerp(rock, fa, tf);
+                        rockN = normalize(lerp(rockN, fnW, tf));
+                    }
                 }
                 rock.rgb *= (half3)_IslandLayerTint[rl].rgb * _Darken;
 

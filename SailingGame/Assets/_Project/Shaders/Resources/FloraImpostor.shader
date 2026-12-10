@@ -16,7 +16,7 @@ Shader "Hidden/SailingGame/FloraImpostor"
         #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
 
         StructuredBuffer<float4> _ImpInst;          // per plant two: (base position, scale), (yaw rad, slice, 0, 0)
-        float4 _ImpBounds[24];                      // per slice: the mesh's bounding sphere, centre xyz and radius
+        float4 _ImpBounds[40];                      // per slice: the mesh's bounding sphere, centre xyz and radius
         float4 _ImpParams;
         float _ImpDebug;                            // 1: colour unlit, 2: normal (world), 3: N·L (FloraImpostors: -impostorDebug)                          // x: grid (frames a side), y: frame size, px, z: cut-out, w: deepest mip
         TEXTURE2D_ARRAY(_ImpAlbedo); SAMPLER(sampler_ImpAlbedo);

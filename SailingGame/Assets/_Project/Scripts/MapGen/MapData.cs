@@ -13,7 +13,7 @@ namespace SailingGame.MapGen
         /// Generator version. Raise it whenever the algorithm changes so that a seed shared as "v1 #1234" still means
         /// the map it meant (old versions are not kept, but the mismatch is visible).
         /// </summary>
-        public const int GeneratorVersion = 13;
+        public const int GeneratorVersion = 14;   // v14 (2026-12-10): scree fans (Talus)
 
         public int seed;
         public int version = GeneratorVersion;
@@ -25,6 +25,8 @@ namespace SailingGame.MapGen
         public float origin;            // world x and z of vertex (0, 0)
         public float[] height;          // resolution², row-major (index = j · resolution + i)
         public byte[] biome;            // resolution², see Biome
+        /// <summary>v14: how deep the scree fill is at each cell, 0…1 over 6 m (Talus); null before v14.</summary>
+        public float[] talus;
         public List<Island> islands = new List<Island>();
         public float generationSeconds;
 
