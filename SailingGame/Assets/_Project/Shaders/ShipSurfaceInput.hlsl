@@ -180,9 +180,13 @@ void InitializeShipSurfaceData(float2 uv, float3 shipPos, float3 shipNormal, flo
     }
     // Fine grain along the planks, only up close
     half grainFade = saturate(1.0 - viewDist / 25.0);
-    float grain = ShipNoise3(shipPos * float3(38.0, 38.0, 1.2));
-    s.albedo *= 1.0 + _GrainStrength * grainFade * (grain - 0.5);
-    s.smoothness += _GrainStrength * 0.5 * grainFade * (grain - 0.5);
+    // Noise is dear (~80 operations): here and below it is counted only where it shows; the picture is the same
+    [branch] if (grainFade > 0.0)
+    {
+        float grain = ShipNoise3(shipPos * float3(38.0, 38.0, 1.2));
+        s.albedo *= 1.0 + _GrainStrength * grainFade * (grain - 0.5);
+        s.smoothness += _GrainStrength * 0.5 * grainFade * (grain - 0.5);
+    }
 
     // Baked occlusion: dims the sky light; crevices also hold dirt
     half ao = SampleShipAO(shipPos);
@@ -195,16 +199,25 @@ void InitializeShipSurfaceData(float2 uv, float3 shipPos, float3 shipNormal, flo
     // the crevices' edges), light worn paths on the decks, dark grime running down the sides
     if (_Wear > 0.001)
     {
-        float wn = ShipNoise3(shipPos * float3(2.6, 6.5, 1.3) + 31.0) * 0.62 + ShipNoise3(shipPos * 19.0 + 4.0) * 0.38;
-        half chip = smoothstep(1.0 - _Wear * 0.3, 1.025 - _Wear * 0.3, wn) * (1.0 - isDeck);
-        half3 bare = half3(0.42, 0.31, 0.2) * (0.75 + 0.5 * ShipNoise3(shipPos * float3(30.0, 30.0, 1.5)));
-        bare = lerp(bare, s.albedo * 0.45, _Metallic);                                   // on metal: dark worn spots
-        s.albedo = lerp(s.albedo, bare, chip);
-        s.smoothness = lerp(s.smoothness, 0.06, chip);
-        float path = ShipNoise3(float3(shipPos.x * 0.7, 0.0, shipPos.z * 0.45) + 11.0);
-        s.albedo *= 1.0 + isDeck * _Wear * 0.22 * smoothstep(0.5, 0.8, path);           // scrubbed, sun-bleached
-        float drip = ShipNoise3(shipPos * float3(4.5, 0.22, 4.5) + 2.0) * 0.8 + ShipNoise3(shipPos * 11.0) * 0.2;
-        s.albedo *= 1.0 - (1.0 - isDeck) * _Wear * 0.3 * smoothstep(0.58, 0.88, drip);   // grime streaks
+        [branch] if (isDeck < 0.5)
+        {
+            float wn = ShipNoise3(shipPos * float3(2.6, 6.5, 1.3) + 31.0) * 0.62 + ShipNoise3(shipPos * 19.0 + 4.0) * 0.38;
+            half chip = smoothstep(1.0 - _Wear * 0.3, 1.025 - _Wear * 0.3, wn);
+            [branch] if (chip > 0.0)
+            {
+                half3 bare = half3(0.42, 0.31, 0.2) * (0.75 + 0.5 * ShipNoise3(shipPos * float3(30.0, 30.0, 1.5)));
+                bare = lerp(bare, s.albedo * 0.45, _Metallic);                           // on metal: dark worn spots
+                s.albedo = lerp(s.albedo, bare, chip);
+                s.smoothness = lerp(s.smoothness, 0.06, chip);
+            }
+            float drip = ShipNoise3(shipPos * float3(4.5, 0.22, 4.5) + 2.0) * 0.8 + ShipNoise3(shipPos * 11.0) * 0.2;
+            s.albedo *= 1.0 - _Wear * 0.3 * smoothstep(0.58, 0.88, drip);   // grime streaks
+        }
+        [branch] if (isDeck > 0.5)
+        {
+            float path = ShipNoise3(float3(shipPos.x * 0.7, 0.0, shipPos.z * 0.45) + 11.0);
+            s.albedo *= 1.0 + _Wear * 0.22 * smoothstep(0.5, 0.8, path);       // scrubbed, sun-bleached
+        }
         s.albedo *= 1.0 - _Wear * 0.25 * (1.0 - ao);                                      // dirt in the corners
     }
     // Puddles on the decks: dark wet wood, mirror-like water, a damp rim
@@ -243,9 +256,10 @@ void InitializeShipSurfaceData(float2 uv, float3 shipPos, float3 shipNormal, flo
     }
 
     // Hull planking near the waterline
-    if (_HullWet > 0.5)
+    float h = shipPos.y - _WaterlineY;
+    // Above the salt's top nothing of it shows (the slime ends at 0.75 m)
+    [branch] if (_HullWet > 0.5 && h < max(_WetHeight * 3.5, 0.75))
     {
-        float h = shipPos.y - _WaterlineY;
         float edge = ShipNoise3(shipPos * float3(0.6, 0.6, 0.45)) * 0.7 + ShipNoise3(shipPos * float3(3, 3, 1.5)) * 0.25;
         // Wet: darker, glossier wood, a ragged upper edge (spray reaches higher in places)
         half wet = (1.0 - smoothstep(_WetHeight * 0.35, _WetHeight * (0.8 + edge), h)) * saturate((0.75 - upWS) * 4.0);
@@ -260,7 +274,7 @@ void InitializeShipSurfaceData(float2 uv, float3 shipPos, float3 shipNormal, flo
         s.albedo = lerp(s.albedo, s.albedo * 1.35 + 0.015, salt);   // a slight pale bloom on the wood, never white
         s.smoothness = lerp(s.smoothness, _WetSmoothness, max(wet, weed * 0.8));
         // Green slime and weed in a ragged band at the waterline, strands hanging down, barnacles lower down
-        if (_Algae > 0.001)
+        [branch] if (_Algae > 0.001 && h < 0.75)
         {
             float strands = ShipNoise3(shipPos * float3(7.0, 0.5, 7.0) + 13.0);
             half band = smoothstep(0.3, -0.05, h + (strands - 0.5) * 0.6 + (edge - 0.5) * 0.3) * smoothstep(-1.6, -0.4, h);
