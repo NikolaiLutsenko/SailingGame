@@ -119861,7 +119861,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Ocean.OceanFFT
   compute: {fileID: 7200000, guid: 3170faab6612f3b489284eff28c49b49, type: 3}
-  windDirection: 28.496305
+  windDirection: 28.92791
   windSpeed: 7
   fetch: 150000
   fullyDevelopedFetch: 22000
