@@ -100,19 +100,20 @@ namespace SailingGame.MapGen
             ulong sTower = MapHash.Hash(seed, 0xB0C4), sStack = MapHash.Hash(seed, 0xB0C5), sWall = MapHash.Hash(seed, 0xB0C6);
             ulong sPlunge = MapHash.Hash(seed, 0xB0C7);
 
-            for (int j = 0; j < res; j++)
+            // rows in parallel: each writes only its own cells of outH, reads h0 / h (untouched until the end)
+            System.Threading.Tasks.Parallel.For(0, res, j =>
             {
                 float z = map.WorldZ(j);
                 for (int i = 0; i < res; i++)
                 {
                     int k = j * res + i;
                     int o = owner[k];
-                    if (o < 0 || !rocky[o]) continue;
                     float x = map.WorldX(i);
                     float v = h0[k];
-                    byte g = geo[o];
+                    bool rockHere = o >= 0 && rocky[o];
+                    byte g = rockHere ? geo[o] : (byte)255;
 
-                    if (v > 0f)
+                    if (rockHere && v > 0f)
                     {
                         float inl = inland[k];
                         // headland cliffs: a wall at the sea, the land behind it sloping back gently over 6…14 cells
@@ -158,19 +159,22 @@ namespace SailingGame.MapGen
                         v = Math.Max(0.05f, v);
                     }
 
-                    // karst towers (land and shallows) and sea stacks (limestone and basalt, shallows only)
-                    if (g == Limestone && v > -5f)
-                        v = Math.Max(v, Towers(map, h0, nearHigh, inland, x, z, TowerGrid, sTower, sWall, false));
-                    if (g != Sandstone && v < 0f && v > -5f)
-                        v = Math.Max(v, Towers(map, h0, nearHigh, inland, x, z, StackGrid, sStack, sWall, true));
+                    // karst towers (land and shallows) and sea stacks (limestone and basalt, shallows only).
+                    // v12 (2026-12-10, the user: a sea stack "perfectly flat on one side"): whether a tower may stand is
+                    // decided by its centre's island (Towers); it is drawn on every cell it covers — it was only drawn
+                    // where this cell was ≤ 5 u deep and owned by a rocky limestone island, so its foot was cut by a
+                    // vertical plane along the isobath or the line between two islands
+                    v = Math.Max(v, Towers(map, h0, nearHigh, inland, x, z, TowerGrid, sTower, sWall, false, owner, geo, rocky));
+                    v = Math.Max(v, Towers(map, h0, nearHigh, inland, x, z, StackGrid, sStack, sWall, true, owner, geo, rocky));
                     outH[k] = v;
                 }
-            }
+            });
             Array.Copy(outH, h, n);
         }
 
         /// <summary>The highest tower over (x, z) from the jittered grid around it; float.MinValue if none.</summary>
-        static float Towers(MapData map, float[] h0, float[] nearHigh, float[] inland, float x, float z, float grid, ulong seed, ulong sWall, bool stacks)
+        static float Towers(MapData map, float[] h0, float[] nearHigh, float[] inland, float x, float z, float grid, ulong seed, ulong sWall, bool stacks,
+                            int[] owner, byte[] geo, bool[] rocky)
         {
             float best = float.MinValue;
             int gx0 = (int)Math.Floor(x / grid), gz0 = (int)Math.Floor(z / grid);
@@ -190,6 +194,9 @@ namespace SailingGame.MapGen
                     int ck = cj * map.resolution + ci;
                     // where a tower may stand: karst — in water down to 5 u and on the low land by the sea;
                     // stacks — only in the shallows 0.5…5 u deep, near the coast
+                    // v12: the tower's own island decides (karst: limestone; stacks: limestone or basalt)
+                    int co = owner[ck];
+                    if (co < 0 || !rocky[co] || (stacks ? geo[co] == Sandstone : geo[co] != Limestone)) continue;
                     float p;
                     if (stacks) p = baseH < -0.5f && baseH > -5f ? 0.14f : 0f;   // 2026-12-09 (§8): was 0.3 — a ring of spikes round every basalt island
                     else if (baseH < 0f) p = baseH > -5f ? 0.55f : 0f;
@@ -210,8 +217,12 @@ namespace SailingGame.MapGen
                     float stretch = form == 3 ? 1.8f + 0.6f * q1 : 1f + 0.8f * q1;
                     float ang = q2 * 6.2831853f, ca = (float)Math.Cos(ang), sa = (float)Math.Sin(ang);
                     // a tower must be several heightmap samples (≈ 4 u) across, or it reads as a cone (first try: 6–15 u)
-                    float rad = stacks ? 6f + 6f * r3 : 14f + 18f * r3;
-                    float tall = stacks ? 8f + 12f * r2 / Math.Max(p, 0.01f) : 14f + 26f * r2 / Math.Max(p, 0.01f);
+                    // v12 (2026-12-10, the user: the tower in the sea "somehow too big"): karst in the water 14–32 → 10–20 u
+                    // across, 14–40 → 12–30 u tall (≈ 32–81 m); on the land as before
+                    bool inSea = !stacks && baseH < 0f;
+                    float rad = stacks ? 6f + 6f * r3 : inSea ? 10f + 10f * r3 : 14f + 18f * r3;
+                    float tall = stacks ? 8f + 12f * r2 / Math.Max(p, 0.01f)
+                               : inSea ? 12f + 18f * r2 / Math.Max(p, 0.01f) : 14f + 26f * r2 / Math.Max(p, 0.01f);
                     if (form == 2) tall *= 1.2f;
                     float top = Math.Max(baseH, 0f) + tall;
                     float ex = x - cx, ez = z - cz;

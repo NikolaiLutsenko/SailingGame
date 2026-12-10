@@ -72,7 +72,20 @@ namespace SailingGame.World
             UI.ShipSelectWindow window = null;
             while (Time.realtimeSinceStartup < give)
             {
-                if (window == null) window = FindFirstObjectByType<UI.ShipSelectWindow>();
+                if (window == null)
+                {
+                    window = FindFirstObjectByType<UI.ShipSelectWindow>();
+                    // -capturePlayer / -captureEnemy <part of the ship's title, e.g. Victory, Trinidad>: who sails (2026-12-10:
+                    // the shadow and LOD work measured with each ship as the player's)
+                    if (window != null)
+                        for (int i = 0; i < window.ships.Length; i++)
+                        {
+                            string t = window.ships[i].title ?? "";
+                            string pl = Arg("-capturePlayer", ""), en = Arg("-captureEnemy", "");
+                            if (pl.Length > 0 && t.IndexOf(pl, System.StringComparison.OrdinalIgnoreCase) >= 0) window.playerIndex = i;
+                            if (en.Length > 0 && t.IndexOf(en, System.StringComparison.OrdinalIgnoreCase) >= 0) window.enemyIndex = i;
+                        }
+                }
                 if (window != null && window.StartNow()) break;
                 yield return null;
             }
@@ -102,6 +115,21 @@ namespace SailingGame.World
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-capturePerf") >= 0)
             {
                 var sweep = FindFirstObjectByType<SailingGame.Core.PerfSweep>();
+                // the same weather every run (2026-12-10: a storm in one run and light clouds in the next made the GPU
+                // numbers of two sweeps incomparable): -captureTime / -captureState / -captureClouds, default a clear day
+                var w = WeatherSystem.Instance;
+                if (w != null && w.database != null && w.Selection.state != null)
+                {
+                    var sel = w.Selection;
+                    sel.time = Find(w.database.times, Arg("-captureTime", "Day")) ?? sel.time;
+                    sel.state = Find(w.database.states, Arg("-captureState", "Light")) ?? sel.state;
+                    sel.cloudiness = Find(w.database.cloudiness, Arg("-captureClouds", "Few")) ?? sel.cloudiness;
+                    sel.rain = Find(w.database.rain, "None") ?? sel.rain;
+                    w.Apply(sel, 12345);
+                    w.TuneClouds(w.Snapshot.clouds);
+                    float settle = Time.realtimeSinceStartup + 3f;
+                    while (Time.realtimeSinceStartup < settle) yield return null;
+                }
                 if (sweep != null)
                 {
                     sweep.Begin();
@@ -148,7 +176,8 @@ namespace SailingGame.World
                 sel.state = Find(weather.database.states, Arg("-captureState", "Light")) ?? sel.state;
                 sel.cloudiness = Find(weather.database.cloudiness, Arg("-captureClouds", "Few")) ?? sel.cloudiness;
                 sel.rain = Find(weather.database.rain, "None") ?? sel.rain;
-                weather.Apply(sel, wasSeed);
+                // -captureWeatherSeed: the same sun hour, waves and clouds in every run, for A/B pairs (2026-12-10)
+                weather.Apply(sel, int.TryParse(Arg("-captureWeatherSeed", ""), out int ws) ? ws : wasSeed);
                 // the clouds at once, not over their 20 s blend from the saved weather (2026-12-10: a storm fading out
                 // through the views spoiled the frame-to-frame comparisons of -captureSpin)
                 weather.TuneClouds(weather.Snapshot.clouds);
@@ -210,6 +239,29 @@ namespace SailingGame.World
                 ("8_open_sea_sunward", shore + outward * 1500f + Vector3.up * 25f, SeaAhead(shore + outward * 1500f, sunward)),
                 ("9_open_sea_downsun", shore + outward * 1500f + Vector3.up * 25f, SeaAhead(shore + outward * 1500f, -sunward)),
             };
+            // -captureSoftShadows Low|Medium|High: the sun's soft-shadow quality for an A/B (PLAN_Perf step 3)
+            if (System.Enum.TryParse(Arg("-captureSoftShadows", ""), out UnityEngine.Rendering.Universal.SoftShadowQuality ssq) && sunLight != null)
+            {
+                var ad = sunLight.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalLightData>();
+                if (ad != null) ad.softShadowQuality = ssq;
+            }
+            // -captureShip (2026-12-10): the player's ship close up instead of the islands — her shadows on her own decks
+            // and hull (shadow LODs, PLAN_Perf step 2), from the sun's side, against it and from above
+            var player = FindFirstObjectByType<SailingGame.Ship.PlayerShipInput>();
+            if (player != null && System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureShip") >= 0)
+            {
+                var st = player.transform;
+                Vector3 c = st.position + Vector3.up * 6f, fwd = Vector3.ProjectOnPlane(st.forward, Vector3.up).normalized;
+                Vector3 sun = sunward, across = Vector3.Cross(Vector3.up, sun);
+                views = new List<(string, Vector3, Vector3)>
+                {
+                    ("s1_sunside_near", c + sun * 35f + across * 15f + Vector3.up * 10f, c),
+                    ("s2_downsun_near", c - sun * 35f + across * 10f + Vector3.up * 12f, c),
+                    ("s3_deck_above", c + fwd * 12f + Vector3.up * 30f - sun * 8f, c - fwd * 6f),
+                    ("s4_quarter_mid", c - fwd * 60f + across * 40f + Vector3.up * 25f, c),
+                    ("s5_far", c + sun * 160f + across * 120f + Vector3.up * 40f, c),
+                };
+            }
             // -captureNoInstancing: the terrain drawn the classic way (diagnostics of its normals)
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureNoInstancing") >= 0) terrain.drawInstanced = false;
             // -captureNoLand: the terrain hidden (to tell what draws over the land)

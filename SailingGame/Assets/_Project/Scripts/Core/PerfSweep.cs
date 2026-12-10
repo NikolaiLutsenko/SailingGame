@@ -71,12 +71,61 @@ namespace SailingGame.Core
         public void Begin()
         {
             steps = BuildSteps();
+            // -sweepOnly a,b (command line): only the parts whose names start so, for a short A/B run ("none" = the full
+            // scene measured once)
+            var args = Environment.GetCommandLineArgs();
+            int k = Array.IndexOf(args, "-sweepOnly");
+            if (k >= 0 && k + 1 < args.Length)
+            {
+                var only = args[k + 1].Split(',');
+                steps.RemoveAll(st => Array.FindIndex(only, o => st.name.StartsWith(o, StringComparison.OrdinalIgnoreCase)) < 0);
+            }
             SailingGame.Core.GameTime.Hold(this);
             index = 0;
             measuring = false;
             phaseEnd = Time.realtimeSinceStartup + settle;
+            NoteShips();
             monitor.Note($"=== sweep start: {steps.Count} parts, {settle + measure:F0} s each with the full scene between, game paused ===");
             Debug.Log("[Perf] sweep started (Ctrl+F3 stops it); keep the camera still");
+        }
+
+        /// <summary>
+        /// What each ship draws (2026-12-10, PLAN_Perf step 2): renderers drawn in the camera view and their submeshes (a
+        /// draw each), by name group, with the shadow casters. Written to perf.log as "[ships]" lines before the sweep.
+        /// </summary>
+        void NoteShips()
+        {
+            foreach (var h in FindObjectsByType<ShipHull>(FindObjectsSortMode.None))
+            {
+                int drawn = 0, draws = 0, casters = 0, casterDraws = 0;
+                long tris = 0;
+                var groups = new SortedDictionary<string, int[]>();
+                var mats = new HashSet<Material>();
+                foreach (var r in h.GetComponentsInChildren<Renderer>())
+                {
+                    if (!r.enabled || r.forceRenderingOff || !r.isVisible || r is ParticleSystemRenderer) continue;
+                    int subs = r.sharedMaterials.Length;
+                    drawn++;
+                    draws += subs;
+                    foreach (var m in r.sharedMaterials) if (m != null) mats.Add(m);
+                    bool cast = r.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.Off;
+                    if (cast) { casters++; casterDraws += subs; }
+                    string g = r.name;
+                    int cut = g.IndexOfAny(new[] { '_', ' ', '(' });
+                    if (cut > 0) g = g.Substring(0, cut);
+                    int t = 0;
+                    var mf = r.GetComponent<MeshFilter>();
+                    var mesh = mf != null ? mf.sharedMesh : (r as SkinnedMeshRenderer)?.sharedMesh;
+                    if (mesh != null) for (int s = 0; s < mesh.subMeshCount; s++) t += (int)(mesh.GetIndexCount(s) / 3);
+                    tris += t;
+                    if (!groups.TryGetValue(g, out var c)) groups[g] = c = new int[4];
+                    c[0]++; c[1] += subs; c[2] += cast ? subs : 0; c[3] += t;
+                }
+                var sb = new System.Text.StringBuilder();
+                foreach (var kv in groups) sb.Append($" {kv.Key} {kv.Value[0]}/{kv.Value[1]}/{kv.Value[2]}/{kv.Value[3] / 1000}k");
+                monitor.Note($"[ships] {h.name}: {drawn} renderers visible, {draws} submesh draws, {tris / 1000}k triangles, {mats.Count} materials, LOD group {(h.GetComponentInChildren<LODGroup>() != null ? "yes" : "no")}; " +
+                             $"shadow casters {casters} ({casterDraws} draws) | name renderers/draws/shadow draws/triangles:{sb}");
+            }
         }
 
         void Stop(string why)
@@ -125,6 +174,89 @@ namespace SailingGame.Core
                     on = () => { foreach (var x in lights) x.l.shadows = x.s; },
                 });
 
+            // PLAN_Perf step 3: the sun's shadows in 2 cascades instead of 3 (the near one to 75 m), and at 2048
+            if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp)
+            {
+                int wasCount = urp.shadowCascadeCount;
+                float wasSplit2 = urp.cascade2Split;
+                int wasRes = urp.mainLightShadowmapResolution;
+                list.Add(new Step
+                {
+                    name = "cascades2",
+                    off = () => { urp.shadowCascadeCount = 2; urp.cascade2Split = 0.25f; },
+                    on = () => { urp.shadowCascadeCount = wasCount; urp.cascade2Split = wasSplit2; },
+                });
+                list.Add(new Step
+                {
+                    name = "shadowRes2048",
+                    off = () => urp.mainLightShadowmapResolution = 2048,
+                    on = () => urp.mainLightShadowmapResolution = wasRes,
+                });
+            }
+
+            // PLAN_Perf step 5: SSAO (a renderer feature: needs its own depth-normals pass of the whole scene) off, at half
+            // resolution, and MSAA 2× instead of 4× — read through reflection, a diagnostic only
+            if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urpA)
+            {
+                var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+                var dataList = urpA.GetType().GetField("m_RendererDataList", flags)?.GetValue(urpA) as ScriptableRendererData[];
+                ScriptableRendererFeature ssao = null;
+                if (dataList != null)
+                    foreach (var d in dataList)
+                        if (d != null) foreach (var f in d.rendererFeatures) if (f != null && f.GetType().Name.Contains("AmbientOcclusion")) ssao = f;
+                if (ssao != null && ssao.isActive)
+                {
+                    list.Add(new Step { name = "ssao", off = () => ssao.SetActive(false), on = () => ssao.SetActive(true) });
+                    var settings = ssao.GetType().GetField("m_Settings", flags)?.GetValue(ssao);
+                    var down = settings?.GetType().GetField("Downsample", flags);
+                    if (down != null)
+                    {
+                        bool wasDown = (bool)down.GetValue(settings);
+                        list.Add(new Step { name = "ssaoHalf", off = () => down.SetValue(settings, true), on = () => down.SetValue(settings, wasDown) });
+                    }
+                    // normals rebuilt from the depth instead of a depth-normals pass of the whole scene
+                    var src = settings?.GetType().GetField("Source", flags);
+                    if (src != null)
+                    {
+                        object wasSrc = src.GetValue(settings);
+                        object depthOnly = System.Enum.ToObject(src.FieldType, 0);
+                        list.Add(new Step { name = "ssaoFromDepth", off = () => { src.SetValue(settings, depthOnly); ssao.Create(); }, on = () => { src.SetValue(settings, wasSrc); ssao.Create(); } });
+                        var after = settings.GetType().GetField("AfterOpaque", flags);
+                        if (after != null)
+                        {
+                            bool wasAfter = (bool)after.GetValue(settings);
+                            list.Add(new Step
+                            {
+                                name = "ssaoAfterOpaque",
+                                off = () => { src.SetValue(settings, depthOnly); after.SetValue(settings, true); ssao.Create(); },
+                                on = () => { src.SetValue(settings, wasSrc); after.SetValue(settings, wasAfter); ssao.Create(); },
+                            });
+                        }
+                    }
+                }
+                int wasMsaa = urpA.msaaSampleCount;
+                if (wasMsaa > 2)
+                    list.Add(new Step { name = "msaa2", off = () => urpA.msaaSampleCount = 2, on = () => urpA.msaaSampleCount = wasMsaa });
+            }
+
+            // the sun's soft shadows at Medium instead of the pipeline's High (fewer taps in every lit pixel)
+            var sunData = new List<UniversalAdditionalLightData>();
+            foreach (var x in lights)
+            {
+                var ad = x.l.GetComponent<UniversalAdditionalLightData>();
+                if (ad != null) sunData.Add(ad);
+            }
+            if (sunData.Count > 0)
+            {
+                var wasQ = new SoftShadowQuality[sunData.Count];
+                list.Add(new Step
+                {
+                    name = "softMedium",
+                    off = () => { for (int i = 0; i < sunData.Count; i++) { wasQ[i] = sunData[i].softShadowQuality; sunData[i].softShadowQuality = SoftShadowQuality.Medium; } },
+                    on = () => { for (int i = 0; i < sunData.Count; i++) sunData[i].softShadowQuality = wasQ[i]; },
+                });
+            }
+
             // Sails: their own renderers (Sail_* under each ShipSails)
             var sails = new List<Renderer>();
             foreach (var s in FindObjectsByType<ShipSails>(FindObjectsSortMode.None))
@@ -169,6 +301,21 @@ namespace SailingGame.Core
             foreach (var o in FindObjectsByType<OceanSurface>(FindObjectsSortMode.None))
                 ocean.AddRange(o.GetComponents<Renderer>());
             AddRenderers(list, "ocean", ocean);
+            // The islands in the sea's mirror (Ocean.shader: up to 26 steps of a ray per pixel), PLAN_Perf step 4
+            var mirrorMats = new List<Material>();
+            foreach (var r in ocean)
+                foreach (var m in r.sharedMaterials)
+                    if (m != null && m.HasProperty("_MirrorSteps")) mirrorMats.Add(m);
+            if (mirrorMats.Count > 0)
+            {
+                var was = new float[mirrorMats.Count];
+                list.Add(new Step
+                {
+                    name = "oceanMirror",
+                    off = () => { for (int i = 0; i < mirrorMats.Count; i++) { was[i] = mirrorMats[i].GetFloat("_MirrorSteps"); mirrorMats[i].SetFloat("_MirrorSteps", 0f); } },
+                    on = () => { for (int i = 0; i < mirrorMats.Count; i++) mirrorMats[i].SetFloat("_MirrorSteps", was[i]); },
+                });
+            }
 
             var particles = new List<Renderer>();
             foreach (var r in FindObjectsByType<ParticleSystemRenderer>(FindObjectsSortMode.None))

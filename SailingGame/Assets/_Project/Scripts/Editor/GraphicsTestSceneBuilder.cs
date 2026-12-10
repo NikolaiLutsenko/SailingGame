@@ -572,6 +572,8 @@ namespace SailingGame.EditorTools
             Profile.buildRig(ship, hull);
             // Wood that looks used: baked AO, per-plank variation, wet waterline (after the rig has cut the model up)
             ShipSurfaceBuilder.Build(ship, hull, Profile.generatedFolder, Profile.materialFolder);
+            // A ship without decimated copies of its own (no LODGroup) gets Unity's mesh LODs (MECHANICS.md -> M15.4)
+            ShipMeshLods.Generate(ship);
             var shipCannons = ship.GetComponent<ShipCannons>();
             if (shipCannons != null)
             {
@@ -909,13 +911,16 @@ namespace SailingGame.EditorTools
             var split3 = so.FindProperty("m_Cascade3Split");
             if (split3 != null) split3.vector2Value = new Vector2(0.167f, 0.4f);
             SetInt("m_MainLightShadowmapResolution", 4096);
+            // soft shadows High: Medium (−0.1 ms of GPU) streaked the tree shadows on the slopes (2026-12-10, the user;
+            // MECHANICS.md -> M15.2)
+            SetInt("m_SoftShadowQuality", 3);
             SetInt("m_HDRColorBufferPrecision", 1);  // 64-bit
             SetInt("m_ColorGradingMode", 1);         // HDR
             SetInt("m_ColorGradingLutSize", 64);
             so.ApplyModifiedPropertiesWithoutUndo();
             EditorUtility.SetDirty(urp);
             AssetDatabase.SaveAssetIfDirty(urp);
-            Debug.Log($"URP asset '{urp.name}' configured: shadows 3 cascades 300 m @ 4096, HDR 64-bit, HDR grading.");
+            Debug.Log($"URP asset '{urp.name}' configured: shadows 3 cascades 300 m @ 4096, soft High, HDR 64-bit, HDR grading.");
         }
 
         // ------------------------------------------------------------------ sky

@@ -121,6 +121,7 @@ namespace SailingGame.World
             public float minH, maxH;
             public float seconds;
             public string stages = "";   // each stage's time (BuildProgress), for the log
+            public string subTimes = "";  // finer: each pass of the generator and of Build, ms (MapGenTimes)
             public Color32[] minimap;
             public Color32[] hudMinimap;
             /// <summary>Water map for the sea shader, RGBA half per map vertex: ground height (m), distance to land (m),
@@ -162,6 +163,25 @@ namespace SailingGame.World
                   LPebbles = 8, LSeaRock = 9, LSandBlack = 10, LSandGolden = 11, LShingle = 12, LSandWet = 13,
                   LBeachrock = 14, LLitter = 15, LayerCount = 16;
         static readonly int[] RockLayer = { LRock, LBasalt, LSandstone };
+
+        /// <summary>M19.21 (2026-12-10, the user: "more textures for the mountains and rocks, not all the same"): a
+        /// second look of each rock, mixed in patches with the first (IslandLayerAlt.hlsl: a slow noise ≈ 230 m decides
+        /// how much of it a place takes, the anti-tiling cells pick base or second texture). Slices after the 16
+        /// layers in the texture arrays (Editor/IslandArtBuilder); tint — the colour multiplier in place of the base's
+        /// (85 % toward the base's mean colour in linear light, the second texture keeps a little of its own).</summary>
+        /// M19.23 (later the same day, the user: "more options for the rocks and the grass"): a layer may have several
+        /// (consecutive entries); the first is taken more often (60 % of two) — the limestone the user liked most.
+        public static readonly (int layer, string tex, Vector3 tint)[] LayerAlts =
+        {
+            (LRock, "Rock_Limestone2", new Vector3(2.396f, 1.973f, 1.704f)),
+            (LRock, "Rock_Limestone3", new Vector3(1.164f, 1.061f, 0.976f)),
+            (LBasalt, "Rock_Basalt2", new Vector3(1.615f, 1.386f, 1.245f)),
+            (LBasalt, "Rock_Basalt3", new Vector3(2.056f, 1.698f, 1.493f)),
+            (LSandstone, "Ground_Slope2", new Vector3(0.937f, 0.896f, 0.78f)),
+            (LGrass, "Ground_Grass2", new Vector3(1.14f, 0.987f, 0.321f)),
+            (LGrass, "Ground_Grass3", new Vector3(1.23f, 1.074f, 0.387f)),
+        };
+        public const int BaseLayerCount = LayerCount;
         static readonly int[] BiomeLayer =
         {
             LMud,    // Water (fallback)
@@ -342,12 +362,15 @@ namespace SailingGame.World
             p ??= new BuildProgress();
             var map = ArchipelagoGenerator.Generate(seed, s);
             var b = new Built { map = map };
+            MapGenTimes.Mark("generator");
             p.Step("Скелі й деталь рельєфу", 0.43f);
             var rockKind = IslandFlora.RockKindMap(map);
             // finer than the 6-unit grid: cubic spline + rock detail per geology (MECHANICS.md M19.7, PLAN_TerrainAAA §8)
             BareStackTops(map, (ulong)seed);
+            MapGenTimes.Mark("rockKind+stacks");
             var detail = new TerrainDetail(map, rockKind);
 
+            MapGenTimes.Mark("detail");
             float minH = float.MaxValue, maxH = float.MinValue;
             foreach (var h in map.height) { if (h < minH) minH = h; if (h > maxH) maxH = h; }
             minH -= 1f; maxH += 20f;   // room for the rock detail over the highest grid point (M19.17: sharp crests and tiers reach ≈ +15 m; at +8 they were clipped flat)
@@ -362,9 +385,11 @@ namespace SailingGame.World
                 for (int x = 0; x < hr; x++)
                     heights[z, x] = System.Math.Max(0f, System.Math.Min(1f, (detail.Height(map.origin + x * size / (hr - 1), wz) - minH) / span));
             });
+            MapGenTimes.Mark("heights");
             // M19.17: the terrain is 4097² (2.7 m) for the rock's sake; the weights, the sea's water map and the AO keep
             // reading a 2049² copy (every second sample) — as fine as before, a quarter of the memory and time
             var coarse = hr > 2049 ? Decimate(heights, (hr - 1) / 2048) : heights;
+            MapGenTimes.Mark("coarse");
             p.Step("Ґрунт і пляжі", 0.45f);
 
             // layer weights: bilinear over the four nearest cells, each cell giving its weight to its biome's layer
@@ -387,33 +412,52 @@ namespace SailingGame.World
                     b.alpha[z, x, Layer(map.biome[k + res + 1], rockKind[k + res + 1])] += tx * tz;
                 }
             }
+            MapGenTimes.Mark("alpha");
             SandByDepth(b.alpha, coarse, b.minH, b.maxH - b.minH, map, rockKind, (ulong)seed);
+            MapGenTimes.Mark("sandByDepth");
             GroundPatches(b.alpha, map.origin, size, (ulong)seed);
+            MapGenTimes.Mark("groundPatches");
             var scree = IslandFlora.ScreeMap(map);
             var channel = IslandFlora.ChannelMap(map);
+            MapGenTimes.Mark("scree+channel");
             ErosionLayers(b.alpha, map, rockKind, scree, channel);
+            MapGenTimes.Mark("erosionLayers");
             VolcanicGround(b.alpha, coarse, b.minH, b.maxH - b.minH, map, (ulong)seed);
+            MapGenTimes.Mark("volcanic");
             SoftenSeabed(b.alpha, coarse, b.minH, b.maxH - b.minH, seabedBlur);
+            MapGenTimes.Mark("softenSeabed");
             SeabedPatches(b.alpha, coarse, b.minH, b.maxH - b.minH, map.origin, size, (ulong)seed);
             // 2026-12-09 (the user, in capitals: "NEVER put a stone texture in the sand"; CLAUDE.md): no shingle, no
             // beachrock slabs on the beaches any more (BeachKinds is gone); stones on the sand are IslandFlora objects.
             // The wet band at the waterline is drawn by the shader from the pixel's own height (IslandTerrain.shader):
             // from the 13.7 m weight texels it came out as a "chocolate bar" of squares
+            MapGenTimes.Mark("seabedPatches");
             p.Step("Мінімапа", 0.77f);
             var grid = WaterMap(map);
+            MapGenTimes.Mark("waterMap");
             b.minimap = MapMinimap.Pixels(map, MinimapSize);
             b.hudMinimap = MapMinimap.Pixels(map, HudMinimapSize);
+            MapGenTimes.Mark("minimaps");
             p.Step("Ліс і камені", 0.82f);
             if (flora.HasValue) b.flora = IslandFlora.Scatter(map, flora.Value, rockKind, detail, scree, channel);
+            MapGenTimes.Mark("flora");
             StampCliffs(b.alpha, map, b.flora);
+            MapGenTimes.Mark("stampCliffs");
             b.control = PackControl(b.alpha);
+            MapGenTimes.Mark("packControl");
             AddCanopy(grid, map, b.flora);
+            MapGenTimes.Mark("canopy");
             p.Step("Вода біля берегів", 0.91f);
             b.water = FineWater(grid, map, coarse, b.minH, b.maxH - b.minH, out b.waterRes);
+            MapGenTimes.Mark("fineWater");
             b.exposure = Exposure(map);
+            MapGenTimes.Mark("exposure");
             p.Step("Тіні в западинах", 0.98f);
             b.ao = AmbientOcclusion(coarse, b.minH, b.maxH - b.minH, map, rockKind, out b.aoRes);
+            MapGenTimes.Mark("ao");
             b.nrm = Normals(heights, b.maxH - b.minH, map.size, out b.nrmRes);
+            MapGenTimes.Mark("normals");
+            b.subTimes = MapGenTimes.Report();
             p.Step("Готово", 1f);
             b.stages = p.Times;
             b.seconds = (float)t.Elapsed.TotalSeconds;
@@ -481,7 +525,9 @@ namespace SailingGame.World
                 BlurAxis(a, tmp, radius, true);
                 BlurAxis(tmp, a, radius, false);
             }
-            for (int z = 0; z < ar; z++)
+            // rows in parallel (PLAN_Perf step 6: 1.3 s on one thread in the game's Mono); the same result
+            Parallel.For(0, ar, z =>
+            {
                 for (int x = 0; x < ar; x++)
                 {
                     float h = heights[z * (hr - 1) / ar, x * (hr - 1) / ar] * span + minH;
@@ -491,6 +537,7 @@ namespace SailingGame.World
                     for (int l = 0; l < layers; l++) { alpha[z, x, l] = Mathf.Lerp(alpha[z, x, l], a[z, x, l], t); sum += alpha[z, x, l]; }
                     if (sum > 0f) for (int l = 0; l < layers; l++) alpha[z, x, l] /= sum;
                 }
+            });
         }
 
         /// <summary>
@@ -504,7 +551,8 @@ namespace SailingGame.World
             int ar = alpha.GetLength(0), layers = alpha.GetLength(2), hr = heights.GetLength(0);
             ulong sWarp = seed * 0x9E3779B97F4A7C15UL + 0x5EA1UL, sPatch = seed * 0xBF58476D1CE4E5B9UL + 0x5EA2UL,
                   sFine = seed * 0x94D049BB133111EBUL + 0x5EA3UL;
-            for (int z = 0; z < ar; z++)
+            // rows in parallel (PLAN_Perf step 6: 1.0 s on one thread in the game's Mono); the same result
+            Parallel.For(0, ar, z =>
             {
                 float wz = origin + (z + 0.5f) / ar * size;
                 for (int x = 0; x < ar; x++)
@@ -523,12 +571,12 @@ namespace SailingGame.World
                     for (int l = 0; l < layers; l++) alpha[z, x, l] *= 1f - amount;
                     alpha[z, x, LMud] += amount;
                 }
-            }
+            });
             // Pebbles and cobbles in the shallows, 0.3–9 m (thickest at 1–4 m), and outcrops of algae-grown rock in
             // the sand, 2–20 m: smaller clumps (≈ 20–90 m) of their own noise, so the sand, the seagrass, the pebbles
             // and the rock make a patchwork (2026-12-09, the user: "more variety under the water: pebbles, rocks")
             ulong sPeb = seed * 0xD6E8FEB86659FD93UL + 0x5EA4UL, sOut = seed * 0xA0761D6478BD642FUL + 0x5EA5UL;
-            for (int z = 0; z < ar; z++)
+            Parallel.For(0, ar, z =>
             {
                 float wz = origin + (z + 0.5f) / ar * size;
                 for (int x = 0; x < ar; x++)
@@ -555,7 +603,7 @@ namespace SailingGame.World
                         alpha[z, x, LSeaRock] += outc;
                     }
                 }
-            }
+            });
         }
 
         /// <summary>Box blur of every layer along one axis (z = rows when <paramref name="alongX"/> is false).</summary>
@@ -563,7 +611,9 @@ namespace SailingGame.World
         {
             int n = src.GetLength(0), layers = src.GetLength(2);
             float inv = 1f / (2 * r + 1);
-            for (int line = 0; line < n; line++)
+            // lines in parallel: each writes only its own row (or column) of dst
+            Parallel.For(0, n, line =>
+            {
                 for (int l = 0; l < layers; l++)
                 {
                     float acc = 0f;
@@ -575,6 +625,7 @@ namespace SailingGame.World
                         acc += (alongX ? src[line, add, l] : src[add, line, l]) - (alongX ? src[line, sub, l] : src[sub, line, l]);
                     }
                 }
+            });
         }
 
         /// <summary>Sea-floor brightness by biome: how much light the bottom sends back up through shallow water.</summary>
@@ -643,8 +694,10 @@ namespace SailingGame.World
                 var toLand = new float[n];
                 var toSea = new float[n];
                 var near = new int[n];
-                DistanceField.Compute(land, fr, toLand, near);
-                DistanceField.Compute(sea, fr, toSea, near);
+                // both fields at once (PLAN_Perf step 6), each with its own nearest-cell array
+                var near2 = new int[n];
+                int side = fr;
+                Parallel.Invoke(() => DistanceField.Compute(land, side, toLand, near), () => DistanceField.Compute(sea, side, toSea, near2));
                 for (int z = 0; z < fr; z++)
                     for (int x = 0; x < fr; x++)
                     {
@@ -1109,6 +1162,9 @@ namespace SailingGame.World
         {
             if (b == null) return;
             var t = Stopwatch.StartNew();
+            var lap = new System.Text.StringBuilder();
+            long lapAt = 0;
+            void Lap(string n) { lap.Append($"{n} {t.ElapsedMilliseconds - lapAt}; "); lapAt = t.ElapsedMilliseconds; }
             Map = b.map;
             lastSeed = b.map.seed;
             if (layers == null) layers = UsableAssets() ? layerAssets : MakeLayers();
@@ -1117,9 +1173,12 @@ namespace SailingGame.World
                 data = new TerrainData { name = "Islands" };
                 if (!Application.isPlaying) data.hideFlags = HideFlags.DontSave;
             }
-            data.heightmapResolution = heightmapResolution;
+            // the same resolution as the last map: not set again (it reallocates the 4097² heightmap; ~0.1 s of the start)
+            if (data.heightmapResolution != heightmapResolution) data.heightmapResolution = heightmapResolution;
             data.size = new Vector3(Map.size, b.maxH - b.minH, Map.size);
+            Lap("layers+size");
             data.SetHeights(0, 0, b.heights);
+            Lap("SetHeights");
             bool custom = UseCustomShader();
             if (custom)
             {
@@ -1146,9 +1205,12 @@ namespace SailingGame.World
                 go.transform.SetParent(transform, false);
                 terrain = go.AddComponent<Terrain>();
             }
+            Lap("alphamaps");
             terrain.terrainData = data;
+            Lap("terrainData");
             if (custom) terrain.materialTemplate = CustomMaterial(b);
             else if (terrainMaterial != null) terrain.materialTemplate = terrainMaterial;
+            Lap("material");
             terrain.heightmapPixelError = pixelError;
             // Never the far 'basemap' shader: in the build the land beyond its distance (was 2500 m) was not drawn and the
             // trees on it hung in the air (user's screenshot 2026-12-09). The full shader everywhere, the LOD stays.
@@ -1190,6 +1252,7 @@ namespace SailingGame.World
                 exposureTex.Apply(false, false);
             }
 
+            Lap("water+exposure");
             if (b.hudMinimap != null)
             {
                 if (hudMinimapTex == null)
@@ -1201,10 +1264,14 @@ namespace SailingGame.World
                 hudMinimapTex.SetPixels32(b.hudMinimap);
                 hudMinimapTex.Apply(true, false);
             }
+            Lap("minimaps");
             if (Flora != null) Flora.SetData(b.flora);
+            Lap("flora");
             Debug.Log($"[Map] seed {lastSeed} made in {b.seconds:F2} s (worker), terrain set in {t.ElapsedMilliseconds} ms" +
                       (b.flora != null ? $"; flora {b.flora.items.Length}: palms {b.flora.palms}, trees {b.flora.trees}, bushes {b.flora.bushes}, rocks {b.flora.rocks}, palm grounds {b.flora.palmGrounds}" : "") +
                       $"; stages: {b.stages}");
+            if (!string.IsNullOrEmpty(b.subTimes)) Debug.Log($"[Map] passes, ms: {b.subTimes}");
+            Debug.Log($"[Map] main thread, ms: {lap}");
         }
 
         float terrainBaseY;
@@ -1266,6 +1333,23 @@ namespace SailingGame.World
                 if (l == 2) tint[l] = Vector4.Scale(tint[l], ForestFloorTone);
                 tint[l].w = l < Flatten.Length ? Flatten[l] : 0f;
             }
+            // M19.21/M19.23: the layers' other textures, if the arrays have them (_LayerAlt x: first slice, −1 none;
+            // y: how many); _AltTint: each such slice's tint, by slice − 16
+            var alt = new Vector4[16];
+            var altTint = new Vector4[16];
+            for (int l = 0; l < 16; l++) alt[l] = new Vector4(-1f, 0f, 0f, 0f);
+            if (customInstance.GetTexture(AlbedoArrId) is Texture2DArray arr && arr.depth >= LayerCount + LayerAlts.Length
+                && System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-noRockAlt") < 0)
+                for (int i = 0; i < LayerAlts.Length && i < 16; i++)
+                {
+                    int l = LayerAlts[i].layer;
+                    if (alt[l].x < 0f) alt[l] = new Vector4(LayerCount + i, 1f, 0f, 0f); else alt[l].y += 1f;
+                    altTint[i] = new Vector4(LayerAlts[i].tint.x, LayerAlts[i].tint.y, LayerAlts[i].tint.z, 1f);
+                }
+            customInstance.SetVectorArray("_LayerAlt", alt);
+            customInstance.SetVectorArray("_AltTint", altTint);
+            Shader.SetGlobalVectorArray("_IslandLayerAlt", alt);
+            Shader.SetGlobalVectorArray("_IslandAltTint", altTint);
             if (b.ao != null)
             {
                 if (aoTex == null || aoTex.width != b.aoRes)

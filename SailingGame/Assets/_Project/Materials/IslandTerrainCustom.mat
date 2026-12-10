@@ -23,8 +23,16 @@ Material:
   m_SavedProperties:
     serializedVersion: 3
     m_TexEnvs:
+    - _AOTex:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     - _AlbedoArr:
         m_Texture: {fileID: 18700000, guid: 1cdbbf0f8bc0ba74992af45760daba75, type: 2}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _LandNrm:
+        m_Texture: {fileID: 0}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _NormalArr:
@@ -34,9 +42,16 @@ Material:
     m_Ints: []
     m_Floats:
     - _BlendDepth: 0.2
+    - _LandNrmOn: 0
     m_Colors:
+    - _AOStrength: {r: 1, g: 0.45, b: 0, a: 0}
     - _BorderWarp: {r: 16, g: 5, b: 0, a: 0}
     - _Canopy: {r: 0.85, g: 0, b: 0, a: 0}
+    - _DetailNormal: {r: 0.6, g: 45, b: 0, a: 0}
+    - _ForestFloor: {r: 0.7, g: 0, b: 0, a: 0}
+    - _Ledge: {r: 0.9, g: 0.8, b: 0.09, a: 0.9}
     - _MacroVar: {r: 0.2, g: 1, b: 0, a: 0}
+    - _Streaks: {r: 0.28, g: 0, b: 0, a: 0}
+    - _Wet: {r: 1.2, g: 0.7, b: 0.85, a: 14}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

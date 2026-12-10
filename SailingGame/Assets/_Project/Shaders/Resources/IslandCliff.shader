@@ -24,6 +24,8 @@ Shader "SailingGame/IslandCliff"
         TEXTURE2D_ARRAY(_IslandNormalArr); SAMPLER(sampler_IslandNormalArr);
         float4 _IslandLayerST[16];      // as the terrain's _LayerST: x 1/tile, y normal strength, z smoothness
         float4 _IslandLayerTint[16];    // as the terrain's _LayerTint
+        float4 _IslandLayerAlt[16];     // M19.21/23: as the terrain's _LayerAlt (x: first other slice, −1 none; y: how many)
+        float4 _IslandAltTint[16];      // M19.23: tint of each other texture, by slice − 16
         float4 _IslandMapOrigin;        // xyz: the terrain's world position (its object-space origin)
         float4 _IslandMacroVar;         // as the terrain's _MacroVar
         TEXTURE2D(_IslandAOTex); SAMPLER(sampler_IslandAOTex);   // the terrain's baked AO (IslandMap.AmbientOcclusion)
@@ -97,18 +99,20 @@ Shader "SailingGame/IslandCliff"
                 return lerp(lerp(Hash21(c), Hash21(c + float2(1, 0)), f.x), lerp(Hash21(c + float2(0, 1)), Hash21(c + float2(1, 1)), f.x), f.y);
             }
 
-            // one layer, three projections; the normal by the whiteout blend, in world space
-            void Triplanar(uint l, float3 p, float3 n, float3 w, out half4 albedo, out half3 nWS)
+            #include "../IslandLayerAlt.hlsl"
+
+            // one layer (its texture from slice sl), three projections; the normal by the whiteout blend, in world space
+            void Triplanar(uint l, uint sl, float3 p, float3 n, float3 w, out half4 albedo, out half3 nWS)
             {
                 float s = _IslandLayerST[l].x;
-                half4 ax = SAMPLE_TEXTURE2D_ARRAY(_IslandAlbedoArr, sampler_IslandAlbedoArr, p.zy * s, l);
-                half4 ay = SAMPLE_TEXTURE2D_ARRAY(_IslandAlbedoArr, sampler_IslandAlbedoArr, p.xz * s, l);
-                half4 az = SAMPLE_TEXTURE2D_ARRAY(_IslandAlbedoArr, sampler_IslandAlbedoArr, p.xy * s, l);
+                half4 ax = SAMPLE_TEXTURE2D_ARRAY(_IslandAlbedoArr, sampler_IslandAlbedoArr, p.zy * s, sl);
+                half4 ay = SAMPLE_TEXTURE2D_ARRAY(_IslandAlbedoArr, sampler_IslandAlbedoArr, p.xz * s, sl);
+                half4 az = SAMPLE_TEXTURE2D_ARRAY(_IslandAlbedoArr, sampler_IslandAlbedoArr, p.xy * s, sl);
                 albedo = ax * w.x + ay * w.y + az * w.z;
                 half k = (half)_IslandLayerST[l].y;
-                half2 tx = (SAMPLE_TEXTURE2D_ARRAY(_IslandNormalArr, sampler_IslandNormalArr, p.zy * s, l).rg * 2.0h - 1.0h) * k;
-                half2 ty = (SAMPLE_TEXTURE2D_ARRAY(_IslandNormalArr, sampler_IslandNormalArr, p.xz * s, l).rg * 2.0h - 1.0h) * k;
-                half2 tz = (SAMPLE_TEXTURE2D_ARRAY(_IslandNormalArr, sampler_IslandNormalArr, p.xy * s, l).rg * 2.0h - 1.0h) * k;
+                half2 tx = (SAMPLE_TEXTURE2D_ARRAY(_IslandNormalArr, sampler_IslandNormalArr, p.zy * s, sl).rg * 2.0h - 1.0h) * k;
+                half2 ty = (SAMPLE_TEXTURE2D_ARRAY(_IslandNormalArr, sampler_IslandNormalArr, p.xz * s, sl).rg * 2.0h - 1.0h) * k;
+                half2 tz = (SAMPLE_TEXTURE2D_ARRAY(_IslandNormalArr, sampler_IslandNormalArr, p.xy * s, sl).rg * 2.0h - 1.0h) * k;
                 // whiteout: tangent normals added to the surface normal in each plane, swizzled back to world axes
                 half3 nx = half3(tx.xy + n.zy, abs(n.x)) ;
                 half3 ny = half3(ty.xy + n.xz, abs(n.y));
@@ -125,7 +129,31 @@ Shader "SailingGame/IslandCliff"
 
                 uint rl = (uint)_RockLayer, ml = (uint)_MossLayer;
                 half4 rock; half3 rockN;
-                Triplanar(rl, p, n, w, rock, rockN);
+                // M19.21: the same base / second texture as the terrain's anti-tiling cell at this spot
+                float4 alt = _IslandLayerAlt[rl];
+                uint sa = rl, sb = rl; float tc = 0.0;
+                if (alt.x >= 0.0)
+                {
+                    float share = RockAltShare(p.xz);
+                    float k = (ValueNoise(p.xz * _IslandLayerST[rl].x / 3.1 + rl * 7.31) * 0.5 + 0.5) * 6.0;
+                    float ia = floor(k);
+                    tc = smoothstep(0.25, 0.75, frac(k));
+                    sa = RockAltSlice(rl, alt, ia, share); sb = RockAltSlice(rl, alt, ia + 1.0, share);
+                    if (tc <= 0.3) sb = sa; else if (tc >= 0.7) sa = sb;   // both only across the cell's seam
+                }
+                Triplanar(rl, sa, p, n, w, rock, rockN);
+                float3 lt = max(_IslandLayerTint[rl].rgb, 1e-3);
+                if (sa != rl) rock.rgb *= (half3)(_IslandAltTint[(sa - 16u) & 15u].rgb / lt);
+                [branch] if (sb != sa)
+                {
+                    half4 rb; half3 nb;
+                    Triplanar(rl, sb, p, n, w, rb, nb);
+                    if (sb != rl) rb.rgb *= (half3)(_IslandAltTint[(sb - 16u) & 15u].rgb / lt);
+                    float tb = saturate((tc - 0.3) / 0.4);
+                    tb = saturate(tb + (rb.a - rock.a) * 0.6 * saturate(tb * (1.0 - tb) * 4.0));
+                    rock = lerp(rock, rb, tb);
+                    rockN = normalize(lerp(rockN, nb, tb));
+                }
                 rock.rgb *= (half3)_IslandLayerTint[rl].rgb * _Darken;
 
                 // vegetation on the tops: faces turned up past ≈ 40°, first in the rock's hollows (its height in A),

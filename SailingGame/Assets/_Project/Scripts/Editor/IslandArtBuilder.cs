@@ -54,6 +54,10 @@ namespace SailingGame.EditorTools
         /// the rock meshes keep it — the user likes those brown rocks.</summary>
         static string TextureOf(string layer) => layer == "Rock_Sandstone" ? "Ground_Slope" : layer;
 
+        /// <summary>The arrays: the 16 layers, then the rocks' second textures (IslandMap.LayerAlts, M19.21).</summary>
+        static int SliceCount => Layers.Length + IslandMap.LayerAlts.Length;
+        static string SliceTexture(int s) => s < Layers.Length ? TextureOf(Layers[s].tex) : IslandMap.LayerAlts[s - Layers.Length].tex;
+
         /// <summary>
         /// Menu / batch: the islands' textures, layers and materials made again in the game scene, without rebuilding
         /// the whole scene (Unity.exe -batchmode -quit -executeMethod SailingGame.EditorTools.IslandArtBuilder.RefreshGameScene).
@@ -144,6 +148,21 @@ namespace SailingGame.EditorTools
                 Lit("Rock_Basalt", "Rock_Basalt", false, 0.12f),
                 Lit("Rock_Sandstone", "Rock_Sandstone", false, 0.08f, 0.8f),   // 2026-12-09: bright orange blots on the slopes
             };
+            // M19.21 (2026-12-10, the user: "the rocks should not all be the same"): every other rock shape takes the
+            // rock's second texture; brightness close to the first
+            flora.rockAlt = new[]
+            {
+                Lit("Rock_Limestone2", "Rock_Limestone2", false, 0.1f, 1f),
+                Lit("Rock_Basalt2", "Rock_Basalt2", false, 0.12f, 0.92f),
+                Lit("Rock_Sandstone2", "Ground_Slope2", false, 0.08f, 0.76f),
+            };
+            // M19.23: a third look (no third sandstone: its tries came out as cobbled walls)
+            flora.rockAlt2 = new[]
+            {
+                Lit("Rock_Limestone3", "Rock_Limestone3", false, 0.1f, 0.7f),
+                Lit("Rock_Basalt3", "Rock_Basalt3", false, 0.12f, 1f),
+                null,
+            };
             AssetDatabase.SaveAssets();
         }
 
@@ -168,13 +187,13 @@ namespace SailingGame.EditorTools
             if (shader == null) { Debug.LogError("[Islands] shader SailingGame/IslandTerrain not found"); return null; }
             var albedo = AssetDatabase.LoadAssetAtPath<Texture2DArray>(AlbedoArrayPath);
             var normal = AssetDatabase.LoadAssetAtPath<Texture2DArray>(NormalArrayPath);
-            bool stale = force || albedo == null || normal == null || albedo.depth != Layers.Length;
+            bool stale = force || albedo == null || normal == null || albedo.depth != SliceCount;
             if (!stale)
             {
                 var made = System.IO.File.GetLastWriteTimeUtc(AlbedoArrayPath);
-                foreach (var l in Layers)
+                for (int s = 0; s < SliceCount; s++)
                 {
-                    string t = TextureOf(l.tex);
+                    string t = SliceTexture(s);
                     if (System.IO.File.GetLastWriteTimeUtc(Tex + t + "_baseColor.png") > made ||
                         System.IO.File.GetLastWriteTimeUtc(Tex + t + "_normal.png") > made) { stale = true; break; }
                 }
@@ -190,7 +209,7 @@ namespace SailingGame.EditorTools
                 AssetDatabase.DeleteAsset(NormalArrayPath);
                 AssetDatabase.CreateAsset(albedo, AlbedoArrayPath);
                 AssetDatabase.CreateAsset(normal, NormalArrayPath);
-                Debug.Log($"[Islands] terrain texture arrays made: {Layers.Length} layers in {sw.Elapsed.TotalSeconds:F1} s");
+                Debug.Log($"[Islands] terrain texture arrays made: {Layers.Length} layers + {IslandMap.LayerAlts.Length} rock variants in {sw.Elapsed.TotalSeconds:F1} s");
             }
             var mat = AssetDatabase.LoadAssetAtPath<Material>(CustomTerrainMaterialPath);
             if (mat == null)
@@ -215,14 +234,14 @@ namespace SailingGame.EditorTools
         static Texture2DArray BuildArray(bool normals)
         {
             var fmt = normals ? TextureFormat.BC5 : TextureFormat.BC7;
-            var arr = new Texture2DArray(ArraySize, ArraySize, Layers.Length, fmt, true, normals)
+            var arr = new Texture2DArray(ArraySize, ArraySize, SliceCount, fmt, true, normals)
             {
                 name = normals ? "TerrainNormal" : "TerrainAlbedo",
                 wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = 8,
             };
-            for (int s = 0; s < Layers.Length; s++)
+            for (int s = 0; s < SliceCount; s++)
             {
-                string path = Tex + TextureOf(Layers[s].tex) + (normals ? "_normal.png" : "_baseColor.png");
+                string path = Tex + SliceTexture(s) + (normals ? "_normal.png" : "_baseColor.png");
                 if (!System.IO.File.Exists(path)) { Debug.LogError("[Islands] missing " + path); return null; }
                 var src = new Texture2D(2, 2, TextureFormat.RGBA32, false, normals);
                 src.LoadImage(System.IO.File.ReadAllBytes(path));
