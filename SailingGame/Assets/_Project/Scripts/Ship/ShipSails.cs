@@ -530,12 +530,32 @@ namespace SailingGame.Ship
             HandlingOut = goingOut >= goingIn;
             UpdateDeployedShare();
             UpdateWind(false);
-            AdvanceRipples(Time.deltaTime);
-            UpdateBellySprings(Time.deltaTime, Time.time);
+            if (!Still)
+            {
+                AdvanceRipples(Time.deltaTime);
+                UpdateBellySprings(Time.deltaTime, Time.time);
+            }
             foreach (var y in yards)
                 if (y != null && !frozenYards.Contains(y)) y.localRotation = Quaternion.AngleAxis(brace, Vector3.up);
+            // The arena (MECHANICS.md M20.2): the canvas is shaped every n-th frame only. Balls are still tested against
+            // it (RaycastSails reads these meshes), so it is not skipped — its shape is at most n frames old.
+            // Still (no ripples, no breathing): only while sail is being set or taken in, and once a second besides
+            // (a mast gone, the yards braced round)
+            if (ShapeEvery > 1)
+            {
+                int every = Still && !Handling ? ShapeEvery * 10 : ShapeEvery;
+                if ((Time.frameCount + GetInstanceID()) % every != 0 && shapedOnce) return;
+            }
+            shapedOnce = true;
             UpdateVisuals(Time.time);
         }
+
+        bool shapedOnce;
+        /// <summary>No ripples and no breathing of the canvas (looks only). Set by the arena, which draws nothing.</summary>
+        public static bool Still;
+
+        /// <summary>Shape the canvas every n-th frame only (1 = every frame, the game). Set by the arena, which draws nothing.</summary>
+        public static int ShapeEvery = 1;
 
         void LateUpdate()
         {

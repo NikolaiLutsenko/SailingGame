@@ -1,6 +1,6 @@
 # Arena: mass battles bot against bot, nothing drawn (MECHANICS.md M20).
 #
-#   .\arena.ps1 start  [-Run main] [-Workers 12] [-Battles 5000]   start, or go on after a stop (the same -Run)
+#   .\arena.ps1 start  [-Run main] [-Workers 18] [-Battles 5000]   start, or go on after a stop (the same -Run)
 #   .\arena.ps1 stop   [-Run main]                                  stop every copy at once; nothing breaks
 #   .\arena.ps1 status [-Run main]                                  how far it is, in the console
 #   .\arena.ps1 report [-Run main]                                  write report.html and open it
@@ -12,11 +12,12 @@
 param(
     [Parameter(Position = 0)][ValidateSet('start', 'stop', 'status', 'report', 'watch')][string]$Command = 'status',
     [string]$Run = 'main',
-    [int]$Workers = 0,          # 0 = as the run was started (12 for a new run)
+    [int]$Workers = 0,          # 0 = as the run was started (18 for a new run: more than the processor can carry gives fewer battles, M20.2)
     [int]$Battles = 0,          # all copies together; 0 = as the run was started (5000 for a new run)
     [int]$Step = 0,             # physics steps a frame: 1 = as the game (default), 2 = faster, bots think at 25 Hz
     [double]$Probe = -1,        # chance a bot's decision is a coin (default 0.08)
     [string]$Level = '',        # Easy / Normal / Hard for both sides (default: random each)
+    [string]$Extra = '',        # more command-line keys for every copy, e.g. '-arenaOceanEvery 10' (this start only)
     [int]$Jobs = 2,             # Unity job threads a copy (a copy with all 31 fights the other copies for the cores)
     [string]$Exe = ''
 )
@@ -47,7 +48,7 @@ switch ($Command) {
         $alive = Get-ArenaProcs
         if ($alive.Count -gt 0) { Write-Host "Run '$Run' is already going: $($alive.Count) copies. Stop it first (arena.ps1 stop -Run $Run)."; break }
         New-Item -ItemType Directory -Force $runDir | Out-Null
-        $cfg = if (Test-Path $cfgPath) { Get-Content $cfgPath -Raw | ConvertFrom-Json } else { [pscustomobject]@{ workers = 12; battles = 5000; step = 1; probe = 0.08; level = '' } }
+        $cfg = if (Test-Path $cfgPath) { Get-Content $cfgPath -Raw | ConvertFrom-Json } else { [pscustomobject]@{ workers = 18; battles = 5000; step = 1; probe = 0.08; level = '' } }
         if ($Workers -gt 0) { $cfg.workers = $Workers }
         if ($Battles -gt 0) { $cfg.battles = $Battles }
         if ($Step -gt 0) { $cfg.step = $Step }
@@ -64,6 +65,7 @@ switch ($Command) {
             $a = @('-batchmode', '-arena', '-arenaDir', "`"$runDir`"", '-arenaWorker', $w, '-arenaBattles', $per, '-arenaStep', $cfg.step,
                    '-arenaProbe', ([string]$cfg.probe).Replace(',', '.'), '-job-worker-count', $Jobs, '-logFile', "`"$(Join-Path $wd 'player.log')`"")
             if ($cfg.level) { $a += @('-arenaLevel', $cfg.level) }
+            if ($Extra) { $a += $Extra.Split(' ', [StringSplitOptions]::RemoveEmptyEntries) }
             $p = Start-Process -FilePath $Exe -ArgumentList $a -WindowStyle Hidden -PassThru
             try { $p.PriorityClass = 'BelowNormal' } catch { }   # the PC stays usable while it runs
             $ids += $p.Id

@@ -193,6 +193,7 @@ namespace SailingGame.Combat
         /// </summary>
         public void Dust(Vector3 at, Vector3 dir, Vector3 carrier, float size, int count, float powder = 0f)
         {
+            if (SailingGame.Core.Looks.Off) return;   // the arena: looks only (M20.2)
             float now = Time.time;
             for (int i = 0; i < count; i++)
             {
@@ -219,6 +220,7 @@ namespace SailingGame.Combat
         /// </summary>
         public void Impact(Vector3 at, Vector3 outward, Vector3 carrier, float scale, int sparkCount)
         {
+            if (SailingGame.Core.Looks.Off) return;   // the arena: looks only (M20.2)
             var ep = new ParticleSystem.EmitParams { rotation = 0f };
             if (flash != null)
             {
@@ -246,6 +248,7 @@ namespace SailingGame.Combat
         /// <summary>A gun fired: muzzle position, bore direction, the ship's velocity at the muzzle, muzzle radius.</summary>
         public void Shot(Vector3 muzzle, Vector3 dir, Vector3 shipVelocity, float muzzleRadius)
         {
+            if (SailingGame.Core.Looks.Off) return;   // the arena: looks only (M20.2)
             using var _ = PerfTimer.Measure("GunSmoke");
             var ep = new ParticleSystem.EmitParams();
             float bore = Mathf.Clamp(muzzleRadius / 0.15f, 0.5f, 2f);   // bigger guns, bigger blast
@@ -341,6 +344,7 @@ namespace SailingGame.Combat
 
         void Update()
         {
+            if (SailingGame.Core.Looks.Off) return;   // the arena: looks only (M20.2)
             if (smoke != null && pendingPuffs.Count > 0)
             {
                 float now = Time.time;
