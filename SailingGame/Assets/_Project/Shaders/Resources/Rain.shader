@@ -190,7 +190,7 @@ Shader "Hidden/SailingGame/Rain"
             // the distance in doublings, ~1.1° of the view at any of them
             float StreakNoise(float2 from, float h, float t)
             {
-                float level = log2(clamp(t * 0.02, 40.0, 800.0) / 40.0), i = floor(level);
+                float level = log2(clamp(t * 0.02, 40.0, 2400.0) / 40.0), i = floor(level);
                 float n[2];
                 [unroll] for (int k = 0; k < 2; k++)
                 {
@@ -224,7 +224,6 @@ Shader "Hidden/SailingGame/Rain"
                 float offset = (Bayer[px.y * 4 + px.x] + 0.5) / 16.0;
                 float base = max(_CloudLayer.x, 100.0);
                 float sharp = 7.0 * _RainLook.z * _RainKinds.w;
-                float even = exp(-0.5 * sharp * sharp * 0.017);   // the streaks' mean back to 1
                 float T = 1.0, prev = 0.0;
                 // Each step is lit by itself and covered by the rain before it (2026-12-10, the user: from inside the rain
                 // other virgas were dark blobs — one colour and distance for the whole ray let a far one darken the near veil)
@@ -273,11 +272,15 @@ Shader "Hidden/SailingGame/Rain"
                     // The streaks only from aside: close by they are broad smudges, so inside the rain it is an even veil
                     // (and seen from inside, through it, they blur the more rain there is between)
                     float aside = smoothstep(400.0, 2500.0, t) * lerp(1.0, T, within);
+                    // A big mass of rain is no row of contrasty streaks (2026-12-10, the user): where it is heavy for
+                    // ~2.5 km round, only a big faint unevenness is left; the fine streaks are a thin virga's
                     float n = 0.5, streak = 1.0;
                     [branch] if (aside * sharp > 0.01)
                     {
-                        n = StreakNoise(from - _RainStreak.xy, h, t);
-                        streak = lerp(1.0, exp((n - 0.5) * sharp) * even, aside);
+                        float big = smoothstep(0.06, 0.3, _RainKinds.y * SAMPLE_TEXTURE2D_LOD(_RainMap, rain_trilinear_clamp_sampler, uv, 4.0).g);
+                        n = StreakNoise(from - _RainStreak.xy, h, min(t, 40000.0) * lerp(1.0, 3.0, big));
+                        n = lerp(n, 0.5, 0.8 * big);
+                        streak = lerp(1.0, exp((n - 0.5) * sharp) * exp(-0.5 * sharp * sharp * 0.017 * pow(1.0 - 0.8 * big, 2.0)), aside);   // (the mean back to 1)
                     }
 
                     // Heavy. Virga: at a shower's edges it does not reach the sea — each streak ends at its own height —
