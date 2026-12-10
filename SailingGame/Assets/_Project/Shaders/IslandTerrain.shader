@@ -50,7 +50,8 @@ Shader "SailingGame/IslandTerrain"
         float4 _Ledge;                             // x: green on rock benches, y: normal.y where it starts, z: over how much, w: patchiness
         float4 _Streaks;                           // x: weather streaks on rock walls
         float4 _ForestFloor;                       // x: drifts of dry leaves over the forest floor
-        float4 _LayerAlt[TERRAIN_MAX_LAYERS];      // M19.21: x the rock's second texture slice (−1 none), yzw its tint
+        float4 _LayerAlt[TERRAIN_MAX_LAYERS];      // M19.21/23: x the layer's first other texture slice (−1 none), y how many
+        float4 _AltTint[16];                       // M19.23: tint of each other texture, by slice − 16
         TEXTURE2D(_LandNrm); SAMPLER(sampler_LandNrm);
 
         // M19.19 (perf sweep 2026-12-10: the terrain drawn the classic way was 880 of ~2860 draw calls, ≈ 0.6 ms a
@@ -197,13 +198,16 @@ Shader "SailingGame/IslandTerrain"
                 float4 alt = _LayerAlt[l];
                 float share = alt.x >= 0.0 ? RockAltShare(gAltXZ) : 0.0;
                 uint sa = RockAltSlice(l, alt, ia, share), sb = RockAltSlice(l, alt, ia + 1.0, share);
-                half3 altK = alt.x >= 0.0 ? (half3)(alt.yzw / max(_LayerTint[l].rgb, 1e-3)) : half3(1, 1, 1);
+                float3 lt = max(_LayerTint[l].rgb, 1e-3);
+                half3 ka = sa != l ? (half3)(_AltTint[(sa - 16u) & 15u].rgb / lt) : half3(1, 1, 1);
+                half3 kb = sb != l ? (half3)(_AltTint[(sb - 16u) & 15u].rgb / lt) : half3(1, 1, 1);
+                half3 kf = alt.x >= 0.0 ? (half3)(_AltTint[((uint)alt.x - 16u) & 15u].rgb / lt) : half3(1, 1, 1);
                 half4 aa = 0, ab = 0; half2 na = 0, nb = 0;
                 float t = smoothstep(0.25, 0.75, f);
                 [branch] if (t < 0.999) SampleVariant(sa, uv, gx, gy, ha * 37.0, ra, aa, na);
                 [branch] if (t > 0.001) SampleVariant(sb, uv, gx, gy, hb * 37.0, rb, ab, nb);
-                if (sa != l) aa.rgb *= altK;
-                if (sb != l) ab.rgb *= altK;
+                aa.rgb *= ka;
+                ab.rgb *= kb;
                 // height-aware: the higher of the two shows through first
                 t = saturate(t + (ab.a - aa.a) * 0.6 * saturate(t * (1.0 - t) * 4.0));
                 albedo = lerp(aa, ab, t);
@@ -221,7 +225,6 @@ Shader "SailingGame/IslandTerrain"
                     half3 lb = SAMPLE_TEXTURE2D_ARRAY_LOD(_AlbedoArr, sampler_AlbedoArr, mul(Rb, uv) + hb * 37.0, sb, 8).rgb;
                     half3 ma = SAMPLE_TEXTURE2D_ARRAY_LOD(_AlbedoArr, sampler_AlbedoArr, float2(0.5, 0.5), sa, 11).rgb;
                     half3 mb = SAMPLE_TEXTURE2D_ARRAY_LOD(_AlbedoArr, sampler_AlbedoArr, float2(0.5, 0.5), sb, 11).rgb;
-                    half3 ka = sa != l ? altK : half3(1, 1, 1), kb = sb != l ? altK : half3(1, 1, 1);
                     albedo.rgb = max(0.0h, albedo.rgb + (lerp(ma * ka, mb * kb, t) - lerp(la * ka, lb * kb, t)) * flat);
                 }
                 [branch] if (far > 0.001)
@@ -231,7 +234,7 @@ Shader "SailingGame/IslandTerrain"
                     [branch] if (share < 0.999) af = SAMPLE_TEXTURE2D_ARRAY_GRAD(_AlbedoArr, sampler_AlbedoArr, uf, l, gx * 0.2317, gy * 0.2317).rgb;
                     // M19.21: the far copy takes the second texture by the place's share (rock layers are not flattened)
                     [branch] if (share > 0.001)
-                        af = lerp(af, SAMPLE_TEXTURE2D_ARRAY_GRAD(_AlbedoArr, sampler_AlbedoArr, uf, (uint)alt.x, gx * 0.2317, gy * 0.2317).rgb * altK, share);
+                        af = lerp(af, SAMPLE_TEXTURE2D_ARRAY_GRAD(_AlbedoArr, sampler_AlbedoArr, uf, (uint)alt.x, gx * 0.2317, gy * 0.2317).rgb * kf, share);
                     // a flattened layer takes the far copy flattened too (its patches would come back 4.3× larger)
                     [branch] if (flat > 0.001)
                     {

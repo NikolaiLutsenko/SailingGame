@@ -27,6 +27,8 @@ namespace SailingGame.World
         public Material[] rock = new Material[3];
         /// <summary>M19.21: the rocks' second textures (limestone, basalt, sandstone); odd rock shapes take them.</summary>
         public Material[] rockAlt = new Material[3];
+        /// <summary>M19.23: a third look (limestone, basalt; none for sandstone): rock shapes 2, 5 take it.</summary>
+        public Material[] rockAlt2 = new Material[3];
 
         [Header("Distances (levels of detail), m")]
         public Vector3 treeLod = new Vector3(300f, 1200f, 4500f);
@@ -649,6 +651,15 @@ namespace SailingGame.World
             protos = null;
         }
 
+        /// <summary>M19.21/23: the rock shapes take the kind's looks in turn — first, second, third (or second again).</summary>
+        Material RockMat(int shape, int kind)
+        {
+            Material At(Material[] a) => a != null && kind < a.Length && a[kind] != null ? a[kind] : null;   // (no ??: Unity's fake null)
+            Material m = shape % 3 == 2 ? At(rockAlt2) : null;
+            if (m == null && shape % 3 != 0) m = At(rockAlt);
+            return m != null ? m : At(rock);
+        }
+
         void Build()
         {
             protos = new Proto[ProtoCount];
@@ -677,8 +688,7 @@ namespace SailingGame.World
                         protos[RockProto(sh, big == 1, k)] = new Proto
                         {
                             lods = lods,
-                            mats = new[] { sh % 2 == 1 && rockAlt != null && k < rockAlt.Length && rockAlt[k] != null ? rockAlt[k]
-                                           : rock != null && k < rock.Length ? rock[k] : null },
+                            mats = new[] { RockMat(sh, k) },
                             lodDist = big == 1 ? bigRockLod : smallRockLod,
                         };
                 }

@@ -3,7 +3,7 @@
 // the terrain's anti-tiling cells (≈ 3 tiles) each take the base or the second texture by that share, and the seams
 // between cells are blended by height — whole cliffs lean to one look, with patches of the other.
 // Include after Hash21 / ValueNoise. alt = _LayerAlt[l] (terrain) or _IslandLayerAlt[l] (cliff masses):
-// x = slice (−1: none), yzw = its colour multiplier in place of the layer's tint.
+// x = first slice (−1: none), y = how many (M19.23); each slice's tint in _AltTint / _IslandAltTint [slice − 16].
 #ifndef ISLAND_LAYER_ALT_INCLUDED
 #define ISLAND_LAYER_ALT_INCLUDED
 
@@ -14,10 +14,14 @@ float RockAltShare(float2 xz)
     return saturate(n * 1.8 + 0.5);
 }
 
-// the slice one anti-tiling cell takes
+// the slice one anti-tiling cell takes. M19.23: alt.y other textures in a row from alt.x; with two, the first 60 %
 uint RockAltSlice(uint l, float4 alt, float cell, float share)
 {
-    return (alt.x >= 0.0 && Hash21(float2(cell + 53.0, l + 11.0)) * 0.5 + 0.5 < share) ? (uint)alt.x : l;
+    if (alt.x < 0.0 || Hash21(float2(cell + 53.0, l + 11.0)) * 0.5 + 0.5 >= share) return l;
+    float pick = Hash21(float2(cell + 71.0, l + 29.0)) * 0.5 + 0.5;
+    uint k = alt.y > 1.5 ? (pick < 0.6 ? 0u : 1u + (uint)min(alt.y - 2.0, floor((pick - 0.6) / 0.4 * (alt.y - 1.0)))) : 0u;
+    return (uint)alt.x + k;
 }
+
 
 #endif

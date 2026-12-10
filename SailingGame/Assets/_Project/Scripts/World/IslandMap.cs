@@ -169,11 +169,17 @@ namespace SailingGame.World
         /// how much of it a place takes, the anti-tiling cells pick base or second texture). Slices after the 16
         /// layers in the texture arrays (Editor/IslandArtBuilder); tint — the colour multiplier in place of the base's
         /// (85 % toward the base's mean colour in linear light, the second texture keeps a little of its own).</summary>
+        /// M19.23 (later the same day, the user: "more options for the rocks and the grass"): a layer may have several
+        /// (consecutive entries); the first is taken more often (60 % of two) — the limestone the user liked most.
         public static readonly (int layer, string tex, Vector3 tint)[] LayerAlts =
         {
             (LRock, "Rock_Limestone2", new Vector3(2.396f, 1.973f, 1.704f)),
+            (LRock, "Rock_Limestone3", new Vector3(1.164f, 1.061f, 0.976f)),
             (LBasalt, "Rock_Basalt2", new Vector3(1.615f, 1.386f, 1.245f)),
+            (LBasalt, "Rock_Basalt3", new Vector3(2.056f, 1.698f, 1.493f)),
             (LSandstone, "Ground_Slope2", new Vector3(0.937f, 0.896f, 0.78f)),
+            (LGrass, "Ground_Grass2", new Vector3(1.14f, 0.987f, 0.321f)),
+            (LGrass, "Ground_Grass3", new Vector3(1.23f, 1.074f, 0.387f)),
         };
         public const int BaseLayerCount = LayerCount;
         static readonly int[] BiomeLayer =
@@ -1327,15 +1333,23 @@ namespace SailingGame.World
                 if (l == 2) tint[l] = Vector4.Scale(tint[l], ForestFloorTone);
                 tint[l].w = l < Flatten.Length ? Flatten[l] : 0f;
             }
-            // M19.21: the rocks' second textures, if the arrays have them (x: slice, −1 none; yzw: its tint)
+            // M19.21/M19.23: the layers' other textures, if the arrays have them (_LayerAlt x: first slice, −1 none;
+            // y: how many); _AltTint: each such slice's tint, by slice − 16
             var alt = new Vector4[16];
+            var altTint = new Vector4[16];
             for (int l = 0; l < 16; l++) alt[l] = new Vector4(-1f, 0f, 0f, 0f);
             if (customInstance.GetTexture(AlbedoArrId) is Texture2DArray arr && arr.depth >= LayerCount + LayerAlts.Length
                 && System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-noRockAlt") < 0)
-                for (int i = 0; i < LayerAlts.Length; i++)
-                    alt[LayerAlts[i].layer] = new Vector4(LayerCount + i, LayerAlts[i].tint.x, LayerAlts[i].tint.y, LayerAlts[i].tint.z);
+                for (int i = 0; i < LayerAlts.Length && i < 16; i++)
+                {
+                    int l = LayerAlts[i].layer;
+                    if (alt[l].x < 0f) alt[l] = new Vector4(LayerCount + i, 1f, 0f, 0f); else alt[l].y += 1f;
+                    altTint[i] = new Vector4(LayerAlts[i].tint.x, LayerAlts[i].tint.y, LayerAlts[i].tint.z, 1f);
+                }
             customInstance.SetVectorArray("_LayerAlt", alt);
+            customInstance.SetVectorArray("_AltTint", altTint);
             Shader.SetGlobalVectorArray("_IslandLayerAlt", alt);
+            Shader.SetGlobalVectorArray("_IslandAltTint", altTint);
             if (b.ao != null)
             {
                 if (aoTex == null || aoTex.width != b.aoRes)

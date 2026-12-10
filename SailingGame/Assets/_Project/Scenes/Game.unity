@@ -110986,6 +110986,10 @@ MonoBehaviour:
   - {fileID: 2100000, guid: 2d600f3343820ac459949ce6341da2d4, type: 2}
   - {fileID: 2100000, guid: ac58fba2ba03bb247b275e6e62f0b3f1, type: 2}
   - {fileID: 2100000, guid: 6cf570cfe96dea24886435bcdcdd9aae, type: 2}
+  rockAlt2:
+  - {fileID: 2100000, guid: 9b2d09ee74955404597aeb28e5c7afed, type: 2}
+  - {fileID: 2100000, guid: 658799f7d678d7f4ea113bd8f77b43ab, type: 2}
+  - {fileID: 0}
   treeLod: {x: 300, y: 1200, z: 4500}
   bushLod: {x: 150, y: 400, z: 800}
   smallRockLod: {x: 150, y: 500, z: 1200}

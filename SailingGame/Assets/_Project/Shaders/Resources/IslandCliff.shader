@@ -24,7 +24,8 @@ Shader "SailingGame/IslandCliff"
         TEXTURE2D_ARRAY(_IslandNormalArr); SAMPLER(sampler_IslandNormalArr);
         float4 _IslandLayerST[16];      // as the terrain's _LayerST: x 1/tile, y normal strength, z smoothness
         float4 _IslandLayerTint[16];    // as the terrain's _LayerTint
-        float4 _IslandLayerAlt[16];     // M19.21: as the terrain's _LayerAlt (x: second texture slice, −1 none; yzw: its tint)
+        float4 _IslandLayerAlt[16];     // M19.21/23: as the terrain's _LayerAlt (x: first other slice, −1 none; y: how many)
+        float4 _IslandAltTint[16];      // M19.23: tint of each other texture, by slice − 16
         float4 _IslandMapOrigin;        // xyz: the terrain's world position (its object-space origin)
         float4 _IslandMacroVar;         // as the terrain's _MacroVar
         TEXTURE2D(_IslandAOTex); SAMPLER(sampler_IslandAOTex);   // the terrain's baked AO (IslandMap.AmbientOcclusion)
@@ -141,13 +142,13 @@ Shader "SailingGame/IslandCliff"
                     if (tc <= 0.3) sb = sa; else if (tc >= 0.7) sa = sb;   // both only across the cell's seam
                 }
                 Triplanar(rl, sa, p, n, w, rock, rockN);
-                half3 altK = alt.x >= 0.0 ? (half3)(alt.yzw / max(_IslandLayerTint[rl].rgb, 1e-3)) : half3(1, 1, 1);
-                if (sa != rl) rock.rgb *= altK;
+                float3 lt = max(_IslandLayerTint[rl].rgb, 1e-3);
+                if (sa != rl) rock.rgb *= (half3)(_IslandAltTint[(sa - 16u) & 15u].rgb / lt);
                 [branch] if (sb != sa)
                 {
                     half4 rb; half3 nb;
                     Triplanar(rl, sb, p, n, w, rb, nb);
-                    if (sb != rl) rb.rgb *= altK;
+                    if (sb != rl) rb.rgb *= (half3)(_IslandAltTint[(sb - 16u) & 15u].rgb / lt);
                     float tb = saturate((tc - 0.3) / 0.4);
                     tb = saturate(tb + (rb.a - rock.a) * 0.6 * saturate(tb * (1.0 - tb) * 4.0));
                     rock = lerp(rock, rb, tb);

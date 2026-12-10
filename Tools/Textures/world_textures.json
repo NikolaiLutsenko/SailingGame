@@ -218,6 +218,43 @@
         0.86
       ],
       "_comment": "2026-12-10, the user: 'more textures for mountains and rocks, they should not all be the same' — a second look of the same rock, mixed in patches with the first (IslandTerrain/IslandCliff _LayerAlt, MECHANICS.md M19.21)"
+    },
+    "Rock_Limestone3": {
+      "seam": "both",
+      "size": 2048,
+      "normal": 2.4,
+      "seed": 1307,
+      "prompt": "rough jagged weathered pale grey karst limestone rock face, sharp angular facets and small pinnacles, deep dark irregular crevices, dark grey water stains, patches of pale lichen and small green moss tufts in the cracks, strong contrast, no straight lines",
+      "tint": [
+        0.78,
+        0.77,
+        0.73
+      ],
+      "_comment": "2026-12-10 (later), the user: 'maybe add more options for rocks and grass' — a third rock look / grass looks mixed in patches (IslandMap.LayerAlts, MECHANICS.md M19.23)"
+    },
+    "Rock_Basalt3": {
+      "seam": "both",
+      "size": 2048,
+      "normal": 2.4,
+      "seed": 1311,
+      "prompt": "rough weathered dark grey basalt cliff rock face, irregular cracked facets and crusty lava folds, deep dark cracks, rusty brown oxidised streaks, sparse pale lichen, strong contrast, no pebbles, no straight lines",
+      "_comment": "2026-12-10 (later), the user: 'maybe add more options for rocks and grass' — a third rock look / grass looks mixed in patches (IslandMap.LayerAlts, MECHANICS.md M19.23)"
+    },
+    "Ground_Grass2": {
+      "seam": "both",
+      "size": 2048,
+      "normal": 1.2,
+      "seed": 1237,
+      "prompt": "macro photograph of short tropical grass seen from directly above, mix of green grass blades with small clover leaves and tiny low plants, a few dry yellowish blades, soft natural variation in tone, dense even cover, no flowers, no stones, no soil patches, no paths",
+      "_comment": "2026-12-10 (later), the user: 'maybe add more options for rocks and grass' — a third rock look / grass looks mixed in patches (IslandMap.LayerAlts, MECHANICS.md M19.23)"
+    },
+    "Ground_Grass3": {
+      "seam": "both",
+      "size": 2048,
+      "normal": 1.2,
+      "seed": 1331,
+      "prompt": "macro photograph of dense tropical grass and small herbs seen from directly above, short grass blades lying in random directions, small round leaves of low plants among them, varied fresh and olive greens, even uniform cover, no swirl, no flowers, no stones, no soil, no paths",
+      "_comment": "2026-12-10 (later), the user: 'maybe add more options for rocks and grass' — a third rock look / grass looks mixed in patches (IslandMap.LayerAlts, MECHANICS.md M19.23)"
     }
   }
 }

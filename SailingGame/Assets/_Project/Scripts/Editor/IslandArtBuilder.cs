@@ -156,6 +156,13 @@ namespace SailingGame.EditorTools
                 Lit("Rock_Basalt2", "Rock_Basalt2", false, 0.12f, 0.92f),
                 Lit("Rock_Sandstone2", "Ground_Slope2", false, 0.08f, 0.76f),
             };
+            // M19.23: a third look (no third sandstone: its tries came out as cobbled walls)
+            flora.rockAlt2 = new[]
+            {
+                Lit("Rock_Limestone3", "Rock_Limestone3", false, 0.1f, 0.7f),
+                Lit("Rock_Basalt3", "Rock_Basalt3", false, 0.12f, 1f),
+                null,
+            };
             AssetDatabase.SaveAssets();
         }
 
