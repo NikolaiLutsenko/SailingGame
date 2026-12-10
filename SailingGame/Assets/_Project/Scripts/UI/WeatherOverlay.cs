@@ -203,6 +203,8 @@ namespace SailingGame.UI
             lookMoved |= Tuned(x, ref y, width, "Anvils", ref look.anvils, 0f, 3f, v => $"{v:F1} / 80 km");
             lookMoved |= Tuned(x, ref y, width, "Sun kept", ref look.sunKeep, 0f, 1f, v => $"{v * 100f:F0}%");
             if (lookMoved) { pendingLook = look; cloudsPending = true; Edited("clouds"); }
+            var shafts = SunShafts.Instance;   // a look only: the battle's record is not marked
+            if (shafts != null) Tuned(x, ref y, width, "Sun shafts", ref shafts.amount, 0f, 3f, v => $"×{v:F2}");
             var c = WeatherClouds.Instance;
             if (c != null)
             {
