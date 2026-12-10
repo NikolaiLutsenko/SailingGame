@@ -68,6 +68,13 @@ namespace SailingGame.Combat
             }
 
             var byKey = new Dictionary<(Mesh, int, Material, ShadowCastingMode, int), Batch>();
+            var twins = new GunTwins();
+            foreach (var r in renderers)
+            {
+                var f = r.GetComponent<MeshFilter>();
+                if (!r.name.Contains("_LOD") && f != null && f.sharedMesh != null) twins.Add(f.sharedMesh, r.sharedMaterials);
+            }
+            twins.Resolve();
             foreach (var r in renderers)
             {
                 if (r.name.Contains("_LOD")) continue;   // a lower LOD of its own: left to the LOD group
@@ -78,17 +85,21 @@ namespace SailingGame.Combat
                 bool all = true;
                 for (int s = 0; s < subs; s++) if (Instanced(mats[s]) == null) all = false;
                 if (!all || subs == 0) continue;   // a shader without instancing: draw it the normal way
+                // A gun cut out of a one-mesh model (the frigates, SailRigBuilder) has a mesh of its own, though it is the
+                // same gun as the rest: drawn with its kind's fullest mesh, 34 guns are 5 batches, not 170 (MECHANICS.md -> M15.3)
+                var (drawMesh, subOf) = twins.Find(mf.sharedMesh, mats, subs);
                 for (int s = 0; s < subs; s++)
                 {
                     // The lite gun stands on a closed deck, inside the hull: the sun never reaches it, its shadow is
                     // only a draw per cascade (MECHANICS.md -> M15.2)
                     var shadows = mf.sharedMesh.name.Contains("Lite") ? ShadowCastingMode.Off : r.shadowCastingMode;
-                    var key = (mf.sharedMesh, s, mats[s], shadows, r.gameObject.layer);
+                    int ds = subOf[s];
+                    var key = (drawMesh, ds, mats[s], shadows, r.gameObject.layer);
                     if (!byKey.TryGetValue(key, out var b))
                     {
                         b = new Batch
                         {
-                            mesh = mf.sharedMesh, subMesh = s, material = Instanced(mats[s]), shadows = shadows,
+                            mesh = drawMesh, subMesh = ds, material = Instanced(mats[s]), shadows = shadows,
                             receiveShadows = r.receiveShadows, layer = r.gameObject.layer, renderingLayers = r.renderingLayerMask,
                             // the lite gun (closed decks, build_ship.py): all but the barrel and its bore is the carriage
                             closeOnly = mf.sharedMesh.name.Contains("Lite") && mats[s] != null &&
@@ -116,7 +127,81 @@ namespace SailingGame.Combat
             gunMatrices = new Matrix4x4[guns.Count];
             if (batches.Count == 0) enabled = false;
             Debug.Log($"[Guns] {name}: {hidden.Count} gun renderers drawn instanced in {batches.Count} batches" +
+                      (twins.merged > 0 ? $" ({twins.merged} guns drawn with the mesh of another of their kind, {twins.Count} kinds)" : "") +
                       (lodGroup != null ? $", hidden below {cullBelow:F3} of the screen" : ""));
+        }
+
+        /// <summary>
+        /// Groups guns of one kind. A gun cut out of a one-mesh model (the frigates, SailRigBuilder) has a mesh of its own, and
+        /// the cut takes a few more or fewer bolts each time (AleksandrFrigate: 3655-3704 vertices, the same size to 1-2 cm),
+        /// so no two are exactly equal and each was a batch of its own. One kind = the same materials, bounds within
+        /// <see cref="Tolerance"/> and vertex counts within <see cref="VertexSpread"/>; the whole kind is drawn with its
+        /// fullest mesh (most vertices: none of its pieces missing). Each gun keeps its own mesh on its renderer (bounds,
+        /// hit tests). The ship-space position ShipSurface needs comes from world space for instanced guns
+        /// (_ShipSpaceFromWorld), not from the mesh. MECHANICS.md -> M15.3
+        /// </summary>
+        class GunTwins
+        {
+            const float Tolerance = 0.05f;      // m, bounds centre and size
+            const float VertexSpread = 0.03f;   // of the vertex count
+            class Kind { public Mesh best; public Material[] bestMats; public readonly List<Mesh> members = new List<Mesh>(); }
+            readonly List<Kind> kinds = new List<Kind>();
+            readonly Dictionary<Mesh, (Mesh mesh, Material[] mats)> seen = new Dictionary<Mesh, (Mesh, Material[])>();
+            readonly Dictionary<Mesh, Kind> kindOf = new Dictionary<Mesh, Kind>();
+            public int merged;
+            public int Count => kinds.Count;
+
+            public void Add(Mesh mesh, Material[] mats)
+            {
+                if (seen.ContainsKey(mesh)) return;
+                int subs = Mathf.Min(mats.Length, mesh.subMeshCount);
+                var own = new Material[subs];
+                System.Array.Copy(mats, own, subs);
+                seen[mesh] = (mesh, own);
+                foreach (var k in kinds)
+                {
+                    if (!Alike(k.members[0], seen[k.members[0]].mats, mesh, own)) continue;
+                    k.members.Add(mesh);
+                    kindOf[mesh] = k;
+                    return;
+                }
+                var nk = new Kind();
+                nk.members.Add(mesh);
+                kinds.Add(nk);
+                kindOf[mesh] = nk;
+            }
+
+            public void Resolve()
+            {
+                foreach (var k in kinds)
+                {
+                    foreach (var m in k.members) if (k.best == null || m.vertexCount > k.best.vertexCount) k.best = m;
+                    k.bestMats = seen[k.best].mats;
+                    merged += k.members.Count - 1;
+                }
+            }
+
+            /// <summary>The mesh to draw for this gun and, per submesh of its own, the drawn mesh's submesh with that material.</summary>
+            public (Mesh, int[]) Find(Mesh mesh, Material[] mats, int subs)
+            {
+                var map = new int[subs];
+                for (int s = 0; s < subs; s++) map[s] = s;
+                if (!kindOf.TryGetValue(mesh, out var k) || k.best == mesh) return (mesh, map);
+                for (int s = 0; s < subs; s++) map[s] = System.Array.IndexOf(k.bestMats, mats[s]);
+                return (k.best, map);
+            }
+
+            static bool Alike(Mesh a, Material[] am, Mesh b, Material[] bm)
+            {
+                if (am.Length != bm.Length) return false;
+                foreach (var m in bm) if (m == null || System.Array.IndexOf(am, m) < 0) return false;
+                foreach (var m in am) if (System.Array.IndexOf(bm, m) < 0) return false;
+                // a material twice in one mesh: which submesh is which cannot be told
+                for (int i = 0; i < am.Length; i++) for (int j = i + 1; j < am.Length; j++) if (am[i] == am[j]) return false;
+                if (Mathf.Abs(a.vertexCount - b.vertexCount) > VertexSpread * Mathf.Max(a.vertexCount, b.vertexCount)) return false;
+                Bounds x = a.bounds, y = b.bounds;
+                return (x.center - y.center).sqrMagnitude <= Tolerance * Tolerance && (x.size - y.size).sqrMagnitude <= Tolerance * Tolerance;
+            }
         }
 
         /// <summary>The material itself if it already instances, else a shared copy that does (null = its shader cannot).</summary>
