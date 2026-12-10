@@ -41,6 +41,8 @@ namespace SailingGame.UI
             public int guns;
             public bool landed;
             public int hits, crew, gunsLost, masts, hull, below, sails, spars, deck;
+            public int glances, ins, pens, rakes, rakeCrew, rakeGuns;   // MECHANICS.md M3.9, M3.10
+            public float suppress;   // seconds added to her reload (M5.7)
             public readonly Dictionary<string, int> where = new Dictionary<string, int>();
             public float hp;
         }
@@ -165,7 +167,15 @@ namespace SailingGame.UI
             v.gunsLost += guns;
             v.masts += masts;
             v.ver++;
-            var loc = HitLocation.Of(h, ship);
+            var info = ship.LastHit;
+            var loc = info.loc;
+            if (h.part == HitPart.Hull && !h.exit)
+            {
+                if (h.glance) v.glances++; else v.ins++;
+                if (info.pen) v.pens++;
+                if (info.pen && h.end != 0) { v.rakes++; v.rakeCrew += crew; v.rakeGuns += guns; }
+            }
+            v.suppress += info.suppress;
             string key = loc.Key(HitLocation.GunDecks(ship.GetComponent<ShipCannons>()).Length, HitLocation.MastCount(ship));
             v.where[key] = v.where.TryGetValue(key, out int n) ? n + 1 : 1;
             switch (h.part)
@@ -418,6 +428,10 @@ namespace SailingGame.UI
                 sb.Append($" · {v.hits} hits");
                 if (v.hits > 0) sb.Append(": ").Append(BattleRecorder.WhereText(v.where));
             }
+            if (v.glances > 0) sb.Append($" · рикошетів {v.glances}");
+            if (v.ins > 0) sb.Append($" · пробито борт {v.pens} з {v.ins}");
+            if (v.rakes > 0) sb.Append($" · поздовжній ({v.rakes}): {v.rakeCrew} людей, {v.rakeGuns} гармат");
+            if (v.suppress >= 0.1f) sb.Append($" · перезарядку збито на {v.suppress:F1} с");
             if (v.expected >= 0f) sb.Append($" · AI expected {v.expected:F1}");
             return sb.ToString();
         }

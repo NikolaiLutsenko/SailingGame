@@ -54,13 +54,18 @@ namespace SailingGame.Combat
 
         [Header("Ships")]
         [Tooltip("Speed a ball loses going through one hull side, m/s (v' = sqrt(v² − this²)); slower balls stick in the side")]
-        public float hullPenetrationSpeed = 95f;
+        public float hullPenetrationSpeed = 86f;
         [Tooltip("The same for a yard")]
         public float yardPenetrationSpeed = 60f;
         [Tooltip("Part of its speed a ball keeps after tearing through a sail")]
         [Range(0.5f, 1f)] public float sailSpeedKept = 0.97f;
         [Tooltip("Random turn of a ball coming out of the far side, degrees (it met beams, guns, the deck inside)")]
         public float exitDeflection = 4f;
+        [Tooltip("A ball meeting a ship's side (not her stern or bow) flatter than this (cos of the angle to the side's normal; " +
+                 "0.375 = 68°) glances off it (MECHANICS.md M3.9)")]
+        [Range(0f, 1f)] public float hullRicochetCos = 0.375f;
+        [Tooltip("Part of its speed a ball keeps glancing off a ship's side")]
+        [Range(0f, 1f)] public float hullRicochetSpeedKept = 0.5f;
 
         [Header("Look")]
         public Material ballMaterial;
@@ -97,6 +102,7 @@ namespace SailingGame.Combat
             // Water touches are reported (Impact) only when the ball is done, and not at all if it hit a ship:
             // a ball that skipped off the water and then hit a ship is a hit, not a miss
             public bool hitShip;
+            public ShipHitZones glancedOff;  // the ship it already glanced off (it does not glance off her again)
             public int skips;
             public Vector3 skip0, skip1, skip2;
         }
@@ -121,6 +127,14 @@ namespace SailingGame.Combat
             public int volley;
             /// <summary>The ball's own id: one ball raking along a deck reports several hits, all with the same id.</summary>
             public int ball;
+            /// <summary>Hull, going in: cos of the angle between the ball's flight and the side's normal (1 = square on).</summary>
+            public float cosI;
+            /// <summary>Hull, going in: the ball glanced off the side (ricochet) and flew on (MECHANICS.md M3.9).</summary>
+            public bool glance;
+            /// <summary>Hull, going in: 0 = through her side, 1 = through her bow, -1 = through her stern (transom).</summary>
+            public sbyte end;
+            /// <summary>Hull, going in: the ball's speed once through the planking (0 = stuck in it), m/s.</summary>
+            public float speedAfter;
         }
 
         // ------------------------------------------------------------------ broadsides
@@ -300,6 +314,17 @@ namespace SailingGame.Combat
             float loss = b.ammo != null ? b.ammo.hullPenetrationSpeed : hullPenetrationSpeed;
             return ship != null && ship.TryGetComponent<SailingGame.Ship.ShipDamage>(out var d) ? loss * Mathf.Max(d.hullToughness, 0.1f) : loss;
         }
+
+        /// <summary>
+        /// Going in (MECHANICS.md M3.9): her toughness times how thick she is there (stern and bow thinner, a side shot
+        /// to pieces weaker), divided by the cos of the angle it meets her at (a slanting shot goes through more wood).
+        /// </summary>
+        float HullLossIn(in Ball b, ShipHitZones ship, Vector3 point, sbyte end, float cosI)
+        {
+            float loss = b.ammo != null ? b.ammo.hullPenetrationSpeed : hullPenetrationSpeed;
+            float k = ship != null && ship.TryGetComponent<SailingGame.Ship.ShipDamage>(out var d) ? d.PenetrationFactor(point, end) : 1f;
+            return loss * k / Mathf.Max(cosI, 0.5f);
+        }
         float YardLoss(in Ball b) => b.ammo != null ? b.ammo.yardPenetrationSpeed : yardPenetrationSpeed;
         float SailKept(in Ball b) => b.ammo != null ? b.ammo.sailSpeedKept : sailSpeedKept;
 
@@ -434,14 +459,18 @@ namespace SailingGame.Combat
         }
 
         void Raise(ref Ball b, ShipHitZones ship, HitPart part, int index, Vector3 point, Vector3 normal, Vector3 vel, bool exit, bool stopped, Vector2 uv = default)
+            => Raise(ref b, new ShipHit
+            {
+                ship = ship, part = part, index = index, point = point, normal = normal,
+                velocity = vel, uv = uv, exit = exit, stopped = stopped, cosI = 1f,
+            });
+
+        void Raise(ref Ball b, ShipHit hit)
         {
             b.hitShip = true;
             using var _ = PerfTimer.Measure("BallHitEvents");   // (inside "Cannonballs": damage, effects, sound, records)
-            HitShip?.Invoke(new ShipHit
-            {
-                owner = b.owner, ship = ship, part = part, index = index, point = point, normal = normal,
-                velocity = vel, uv = uv, exit = exit, stopped = stopped, ammo = b.ammo, volley = b.volley, ball = b.id,
-            });
+            hit.owner = b.owner; hit.ammo = b.ammo; hit.volley = b.volley; hit.ball = b.id;
+            HitShip?.Invoke(hit);
         }
 
         /// <summary>A ball flying low across a ship's open deck (above the rail) sweeps the crew there: reported once per ship.</summary>
@@ -543,9 +572,31 @@ namespace SailingGame.Combat
                         bool through = hit.collider.Raycast(new Ray(point + dir * 40f, -dir), out var back, 40f) &&
                                        back.distance < 40f - 0.05f;
                         Vector3 vin = b.vel;
-                        b.vel = Penetrate(b.vel, HullLoss(b, ship));
+                        // How it meets her (MECHANICS.md M3.9): the angle to the side, and whether it is her side or an end
+                        float cosI = Mathf.Abs(Vector3.Dot(-vin.normalized, hit.normal));
+                        Vector3 nLocal = ship.ZoneRoot.InverseTransformDirection(hit.normal);
+                        float bowSign = ship.Hull != null ? ship.Hull.bowSign : 1f;
+                        sbyte endHit = Mathf.Abs(nLocal.z) > 0.7f ? (sbyte)(nLocal.z * bowSign > 0f ? 1 : -1) : (sbyte)0;
+                        // Too flat against her side: it glances off and flies on, slower
+                        if (endHit == 0 && cosI < hullRicochetCos && !b.underwater && b.glancedOff != ship)
+                        {
+                            b.glancedOff = ship;
+                            b.vel = Vector3.Reflect(vin, hit.normal) * hullRicochetSpeedKept;
+                            Raise(ref b, new ShipHit
+                            {
+                                ship = ship, part = part, index = index, point = point, normal = hit.normal, velocity = vin,
+                                cosI = cosI, glance = true, end = 0, speedAfter = b.vel.magnitude,
+                            });
+                            point += hit.normal * 0.1f;
+                            break;
+                        }
+                        b.vel = Penetrate(b.vel, HullLossIn(b, ship, point, endHit, cosI));
                         bool stuck = b.vel == Vector3.zero || !through;
-                        Raise(ref b, ship, part, index, point, hit.normal, vin, false, stuck);
+                        Raise(ref b, new ShipHit
+                        {
+                            ship = ship, part = part, index = index, point = point, normal = hit.normal, velocity = vin,
+                            stopped = stuck, cosI = cosI, end = endHit, speedAfter = stuck ? 0f : b.vel.magnitude,
+                        });
                         if (stuck) return false;
                         b.insideShip = ship;
                         b.insideHull = hit.collider;

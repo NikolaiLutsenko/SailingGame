@@ -18,6 +18,7 @@ namespace SailingGame.Ship
     /// up out of the water with its yards and sails, then the shrouds and stays are set up again);
     /// <see cref="Restore"/> puts everything back at once (a new battle).
     /// </summary>
+    [DefaultExecutionOrder(-50)]   // before ShipHull.Awake: the masts are cut into parts before the shadow twins are made
     public class ShipMasts : MonoBehaviour
     {
         [Serializable]
@@ -64,6 +65,13 @@ namespace SailingGame.Ship
         [Tooltip("Seconds for the drag and the heel to build up once it is in the water")]
         public float wreckSettle = 2.5f;
 
+        [Header("Mast in parts (MECHANICS.md M2.2)")]
+        [Tooltip("A topmast or topgallant mast shot away hangs off its cap at this angle from upright, degrees min..max " +
+                 "(held by its rigging)")]
+        public Vector2 partHang = new Vector2(100f, 125f);
+        [Tooltip("Seconds to send a part shot away back up (repairs)")]
+        public float partRaiseTime = 4f;
+
         public int Count => masts.Length;
         public bool IsDown(int i) => state != null && i >= 0 && i < state.Length && state[i].down;
         /// <summary>Mast i is being hauled back up (it still counts as down until it stands).</summary>
@@ -89,6 +97,8 @@ namespace SailingGame.Ship
         ShipHull hull;
         Rigidbody rb;
         float rollStiffness;   // N·m per radian of heel
+        /// <summary>The hull's resistance to heeling, N·m per radian (from the waterline's widths).</summary>
+        public float RollStiffness => rollStiffness;
 
         const float WaterDensity = 1025f;
 
@@ -106,6 +116,7 @@ namespace SailingGame.Ship
                 state[i] = new State();
                 if (masts[i].pivot != null) { state[i].homePos = masts[i].pivot.localPosition; state[i].homeRot = masts[i].pivot.localRotation; }
             }
+            BuildParts();
         }
 
         void Start()
@@ -249,7 +260,7 @@ namespace SailingGame.Ship
             if (zones != null) zones.SetMastActive(i, false);
             if (sails != null)
             {
-                foreach (Transform c in m.pivot) if (c.name.Contains("_Yard")) sails.FreezeYard(c);
+                foreach (var y in sails.yards) if (y != null && y.IsChildOf(m.pivot)) sails.FreezeYard(y);
                 if (sailMast != null)
                     for (int s = 0; s < sailMast.Length; s++)
                         if (sailMast[s] == i || sailFoot[s] == i)
@@ -291,9 +302,10 @@ namespace SailingGame.Ship
             m.pivot.localRotation = st.homeRot;
             foreach (var go in m.rigging) if (go != null) go.SetActive(true);
             if (zones != null) zones.SetMastActive(i, true);
+            ResetParts(i);
             if (sails != null)
             {
-                foreach (Transform c in m.pivot) if (c.name.Contains("_Yard")) sails.ThawYard(c);
+                foreach (var y in sails.yards) if (y != null && y.IsChildOf(m.pivot)) sails.ThawYard(y);
                 // Its sails work again; a staysail also needs the mast its stay runs down to
                 if (sailMast != null)
                     for (int s = 0; s < sailMast.Length; s++)
@@ -322,6 +334,7 @@ namespace SailingGame.Ship
                 foreach (var go in m.rigging) if (go != null) go.SetActive(true);
                 if (zones != null) zones.SetMastActive(i, true);
             }
+            for (int i = 0; i < masts.Length; i++) ResetParts(i);
             if (sails != null) sails.Unfreeze();
         }
 
@@ -382,6 +395,7 @@ namespace SailingGame.Ship
             if (state == null) return;
             using var perf = PerfTimer.Measure("Masts");
             float dt = Time.deltaTime;
+            UpdateParts(dt);
             for (int i = 0; i < masts.Length; i++)
             {
                 var st = state[i];
@@ -439,6 +453,378 @@ namespace SailingGame.Ship
                               $"speed {(rb != null ? rb.linearVelocity.magnitude : 0f):F1} m/s", this);
                 }
             }
+        }
+
+        // ------------------------------------------------------------------ the mast in parts (MECHANICS.md M2.2)
+        // Cut at load time for every ship (no model or scene work): above the lower mast, the topmast (the topsail's
+        // tier and up) and the topgallant mast (the tier above) get their own hinges on the caps. A part shot away
+        // drops off its cap with its yards and sails and hangs there by its rigging; the whole mast going over takes
+        // the parts with it as they are.
+
+        public const int PartTopmast = 0, PartTopgallant = 1;
+
+        class Part
+        {
+            public Transform pivot;
+            public Vector3 homePos;
+            public Quaternion homeRot;
+            public float cutY;                 // along the mast, the mast pivot's space
+            public bool down, landed, raising;
+            public float angle, speed, rest, raiseStart, raiseFrom;
+            public Vector3 axis;
+            public readonly List<Transform> yards = new List<Transform>();
+            public readonly List<GameObject> hidden = new List<GameObject>();
+        }
+
+        Part[,] parts;
+
+        /// <summary>Mast i has this part (PartTopmast / PartTopgallant).</summary>
+        public bool HasPart(int i, int part) => parts != null && i >= 0 && i < masts.Length && part >= 0 && part < 2 && parts[i, part] != null;
+        /// <summary>The part of mast i is shot away.</summary>
+        public bool IsPartDown(int i, int part) => HasPart(i, part) && parts[i, part].down;
+
+        void BuildParts()
+        {
+            parts = new Part[masts.Length, 2];
+            sails ??= GetComponent<ShipSails>();
+            if (sails == null || sails.yards == null) return;
+            int cutMeshes = 0, made = 0;
+            for (int i = 0; i < masts.Length; i++)
+            {
+                var pv = masts[i].pivot;
+                if (pv == null) continue;
+                // The yards on this mast and their tiers (3 course, 2 topsail, 1 above), heights along the mast
+                var yardTier = new Dictionary<Transform, int>();
+                float max3 = float.MinValue, min2 = float.MaxValue, max2 = float.MinValue, min1 = float.MaxValue;
+                foreach (var y in sails.yards)
+                {
+                    if (y == null || !y.IsChildOf(pv)) continue;
+                    int tier = 2;
+                    for (int s2 = 0; s2 < sails.sails.Length; s2++)
+                        if (sails.sails[s2].frame == y) { tier = sails.SailTier(s2); break; }
+                    yardTier[y] = tier;
+                    float h = pv.InverseTransformPoint(y.position).y;
+                    if (tier == 3) max3 = Mathf.Max(max3, h);
+                    else if (tier == 2) { min2 = Mathf.Min(min2, h); max2 = Mathf.Max(max2, h); }
+                    else min1 = Mathf.Min(min1, h);
+                }
+                if (min2 == float.MaxValue) continue;   // no topsail: one piece
+                float cutMid = max3 > float.MinValue ? Mathf.Lerp(max3, min2, 0.55f) : min2 - 2f;
+                float cutTop = min1 < float.MaxValue && max2 > float.MinValue ? Mathf.Lerp(max2, min1, 0.55f) : float.NaN;
+
+                var p0 = NewPart(pv, $"{masts[i].name}_Topmast", cutMid);
+                parts[i, PartTopmast] = p0;
+                if (!float.IsNaN(cutTop)) parts[i, PartTopgallant] = NewPart(p0.pivot, $"{masts[i].name}_Topgallant", cutTop, pv);
+                made++;
+
+                Transform PivotOf(int section) => section <= -1 ? pv : section == 0 || parts[i, PartTopgallant] == null ? p0.pivot : parts[i, PartTopgallant].pivot;
+                int SectionAt(float h) => h > cutTop ? 1 : h > cutMid ? 0 : -1;
+
+                // Every piece on the mast goes to the part it stands in (a yard by its tier); one long mesh (the lower
+                // mast with its tops, cut out of the model) is cut at the caps
+                var stack = new List<(Transform t, int parentSection)>();
+                foreach (Transform c in pv) if (c != p0.pivot) stack.Add((c, -1));
+                for (int k = 0; k < stack.Count; k++)
+                {
+                    var (t, parentSection) = stack[k];
+                    int section;
+                    if (yardTier.TryGetValue(t, out int tier))
+                    {
+                        section = tier == 3 ? -1 : tier == 2 ? 0 : 1;
+                        if (section >= 0) parts[i, section == 1 && parts[i, PartTopgallant] != null ? PartTopgallant : PartTopmast].yards.Add(t);
+                        if (section != parentSection) t.SetParent(PivotOf(section), true);
+                        continue;   // a yard keeps its sail, furled canvas and ropes under it
+                    }
+                    var mf = t.GetComponent<MeshFilter>();
+                    var r = t.GetComponent<MeshRenderer>();
+                    if (mf != null && r != null && mf.sharedMesh != null)
+                    {
+                        section = SplitAcross(t, mf, r, pv, cutMid, cutTop, PivotOf, ref cutMeshes);
+                    }
+                    else section = SectionAt(pv.InverseTransformPoint(t.position).y);
+                    if (section != parentSection) t.SetParent(PivotOf(section), true);
+                    // Its pieces too (but not its own simplified copies: they go where it goes)
+                    foreach (Transform c in t)
+                        if (!c.name.Contains("_LOD") && !c.name.StartsWith("ShadowLod")) stack.Add((c, section));
+                }
+            }
+            if (made > 0) Debug.Log($"[Masts] {name}: {made} masts in parts (topmast, topgallant), {cutMeshes} meshes cut at the caps");
+        }
+
+        Part NewPart(Transform parent, string partName, float cutY, Transform mastPivot = null)
+        {
+            var mp = mastPivot != null ? mastPivot : parent;
+            var go = new GameObject(partName);
+            go.transform.SetParent(parent, false);
+            go.transform.position = mp.TransformPoint(new Vector3(0f, cutY, 0f));
+            go.transform.rotation = mp.rotation;
+            return new Part { pivot = go.transform, homePos = go.transform.localPosition, homeRot = go.transform.localRotation, cutY = cutY };
+        }
+
+        /// <summary>
+        /// A mesh that runs through a cap is cut there (its triangles by their middle): the lowest share stays on the
+        /// object, the rest go to new objects under the parts above. Returns the section the object itself belongs to.
+        /// Not readable (or nothing above a cut): the whole object goes by its middle.
+        /// </summary>
+        int SplitAcross(Transform t, MeshFilter mf, MeshRenderer r, Transform pv, float cutMid, float cutTop,
+                        Func<int, Transform> pivotOf, ref int cutMeshes)
+        {
+            var mesh = mf.sharedMesh;
+            Matrix4x4 toMast = pv.worldToLocalMatrix * t.localToWorldMatrix;
+            int ByHeight(float h) => h > cutTop ? 1 : h > cutMid ? 0 : -1;
+            Vector3 centre = pv.InverseTransformPoint(r.bounds.center);
+            bool hasLod = t.Find(t.name + "_LOD1") != null;
+            if (hasLod) return ByHeight(centre.y);
+            if (!mesh.isReadable)
+            {
+                Debug.LogWarning($"[Masts] {name}: {t.name} is not readable, goes whole with its middle", this);
+                return ByHeight(centre.y);
+            }
+            // Each mesh LOD level is cut the same way, so the parts keep their LODs (and their LOD shadows, M15.4)
+            var v = mesh.vertices;
+            int levels = Mathf.Max(1, mesh.lodCount), subs = mesh.subMeshCount;
+            var lists = new List<int>[3, subs, levels];
+            var count = new int[3];
+            for (int sub = 0; sub < subs; sub++)
+                for (int lod = 0; lod < levels; lod++)
+                {
+                    var tris = levels > 1 ? mesh.GetIndices(sub, lod, true) : mesh.GetTriangles(sub);
+                    for (int a = 0; a < 3; a++) lists[a, sub, lod] = new List<int>();
+                    for (int k = 0; k + 2 < tris.Length; k += 3)
+                    {
+                        float h = (toMast.MultiplyPoint3x4(v[tris[k]]).y + toMast.MultiplyPoint3x4(v[tris[k + 1]]).y +
+                                   toMast.MultiplyPoint3x4(v[tris[k + 2]]).y) / 3f;
+                        int sec = ByHeight(h) + 1;
+                        var l = lists[sec, sub, lod];
+                        l.Add(tris[k]); l.Add(tris[k + 1]); l.Add(tris[k + 2]);
+                        if (lod == 0) count[sec]++;
+                    }
+                }
+            int used = (count[0] > 0 ? 1 : 0) + (count[1] > 0 ? 1 : 0) + (count[2] > 0 ? 1 : 0);
+            if (used <= 1) return ByHeight(centre.y);
+            int own = count[0] > 0 ? 0 : count[1] > 0 ? 1 : 2;
+            var group = GetComponentInChildren<LODGroup>(true);
+            for (int sec = 0; sec < 3; sec++)
+            {
+                if (count[sec] == 0) continue;
+                var m = new Mesh { name = mesh.name + "_part" + sec, indexFormat = mesh.indexFormat };
+                m.vertices = v;
+                var nrm = mesh.normals; if (nrm.Length == v.Length) m.normals = nrm;
+                var tan = mesh.tangents; if (tan.Length == v.Length) m.tangents = tan;
+                var uv = mesh.uv; if (uv.Length == v.Length) m.uv = uv;
+                var uv2 = mesh.uv2; if (uv2.Length == v.Length) m.uv2 = uv2;
+                var col = mesh.colors32; if (col.Length == v.Length) m.colors32 = col;
+                m.subMeshCount = subs;
+                var ranges = new MeshLodRange[subs, levels];
+                for (int sub = 0; sub < subs; sub++)
+                {
+                    var all = new List<int>();
+                    for (int lod = 0; lod < levels; lod++)
+                    {
+                        ranges[sub, lod] = new MeshLodRange((uint)all.Count, (uint)lists[sec, sub, lod].Count);
+                        all.AddRange(lists[sec, sub, lod]);
+                    }
+                    m.SetIndices(all, MeshTopology.Triangles, sub);
+                }
+                if (levels > 1)
+                {
+                    m.lodCount = levels;
+                    m.lodSelectionCurve = mesh.lodSelectionCurve;
+                    var row = new MeshLodRange[levels];
+                    for (int sub = 0; sub < subs; sub++)
+                    {
+                        for (int lod = 0; lod < levels; lod++) row[lod] = ranges[sub, lod];
+                        m.SetLods(row, sub);
+                    }
+                }
+                m.RecalculateBounds();
+                if (sec == own) { mf.sharedMesh = m; continue; }
+                var go = new GameObject($"{t.name}_Part{sec}");
+                go.layer = t.gameObject.layer;
+                go.transform.SetParent(pivotOf(sec - 1), false);
+                go.transform.SetPositionAndRotation(t.position, t.rotation);
+                Vector3 ps = go.transform.parent.lossyScale;
+                go.transform.localScale = Vector3.Scale(t.lossyScale, new Vector3(1f / ps.x, 1f / ps.y, 1f / ps.z));
+                go.AddComponent<MeshFilter>().sharedMesh = m;
+                var nr = go.AddComponent<MeshRenderer>();
+                nr.sharedMaterials = r.sharedMaterials;
+                nr.shadowCastingMode = r.shadowCastingMode;
+                nr.receiveShadows = r.receiveShadows;
+                nr.renderingLayerMask = r.renderingLayerMask;
+                nr.lightProbeUsage = r.lightProbeUsage;
+                nr.reflectionProbeUsage = r.reflectionProbeUsage;
+                if (group != null) AddToLods(group, r, nr);
+            }
+            cutMeshes++;
+            return own - 1;
+        }
+
+        /// <summary>A new renderer drawn at the same LOD levels as the one it was cut from.</summary>
+        static void AddToLods(LODGroup group, Renderer like, Renderer add)
+        {
+            var lods = group.GetLODs();
+            bool changed = false;
+            for (int l = 0; l < lods.Length; l++)
+            {
+                if (Array.IndexOf(lods[l].renderers, like) < 0) continue;
+                var list = new List<Renderer>(lods[l].renderers) { add };
+                lods[l].renderers = list.ToArray();
+                changed = true;
+            }
+            if (changed) group.SetLODs(lods);
+        }
+
+        /// <summary>
+        /// A part of mast i is shot away (MECHANICS.md M2.2): it breaks at its cap and drops away from the shot, hanging
+        /// by its rigging; its yards and sails go with it (the sails count as lost), the stays and braces led to it go.
+        /// </summary>
+        public void BreakPart(int i, int part, Vector3 shotVelocity)
+        {
+            if (!HasPart(i, part) || IsDown(i)) return;
+            var p = parts[i, part];
+            if (p.down) return;
+            // The topgallant goes with the topmast
+            if (part == PartTopmast && HasPart(i, PartTopgallant)) HideRigOf(i, parts[i, PartTopgallant]);
+            var parent = p.pivot.parent;
+            Vector3 d = parent.InverseTransformDirection(shotVelocity);
+            d.y = 0f;
+            if (d.sqrMagnitude < 1e-4f) d = new Vector3(UnityEngine.Random.value < 0.5f ? -1f : 1f, 0f, 0f);
+            d.Normalize();
+            if (Mathf.Abs(d.x) < 0.6f) d = new Vector3((d.x >= 0f ? 1f : -1f) * 0.6f, 0f, (d.z >= 0f ? 1f : -1f) * 0.8f);
+            p.axis = Vector3.Cross(Vector3.up, d.normalized).normalized;
+            p.down = true;
+            p.landed = p.raising = false;
+            p.angle = 0f;
+            p.speed = 0.1f + 0.15f * UnityEngine.Random.value;
+            p.rest = Mathf.Lerp(partHang.x, partHang.y, UnityEngine.Random.value);
+            HideRigOf(i, p);
+            // A pennant at the masthead goes with the topmost part
+            foreach (Transform c in masts[i].pivot)
+                if (c.name == "Pennant" && masts[i].pivot.InverseTransformPoint(c.position).y > p.cutY) c.SetParent(p.pivot, true);
+            Vector3 carrier = rb != null ? rb.GetPointVelocity(p.pivot.position) : Vector3.zero;
+            HitEffects.Instance?.Splinters(p.pivot.position, parent.TransformDirection(d), carrier, splinters / 2);
+            MastFell?.Invoke(this, p.pivot.position);
+            Debug.Log($"[Masts] {name}: {masts[i].name} {(part == PartTopmast ? "topmast" : "topgallant mast")} shot away", this);
+        }
+
+        /// <summary>The yards, sails, stays and braces of a part: frozen with it, the ones that can't hang on it gone.</summary>
+        void HideRigOf(int i, Part p)
+        {
+            if (sails != null)
+            {
+                foreach (var y in p.yards)
+                {
+                    sails.FreezeYard(y);
+                    if (zones != null) zones.SetYardActive(y, false);
+                }
+                for (int s = 0; s < sails.sails.Length; s++)
+                {
+                    var sl = sails.sails[s];
+                    if (sl.frame != null)
+                    {
+                        if (sl.frame.IsChildOf(p.pivot)) sails.FreezeSail(s, p.pivot, false);
+                        continue;
+                    }
+                    // A staysail whose head is on the part: its stay is gone
+                    if (sailMast == null || sailMast[s] != i) continue;
+                    float head = masts[i].pivot.InverseTransformPoint(transform.TransformPoint(sl.p1)).y;
+                    if (head > p.cutY) sails.FreezeSail(s, p.pivot, true);
+                }
+            }
+            var ropes = GetComponent<ShipYardRopes>();
+            if (ropes != null)
+                foreach (var r in ropes.ropes)
+                {
+                    if (r?.filter == null) continue;
+                    bool onPart = (r.yardA != null && r.yardA.IsChildOf(p.pivot)) || (r.yardB != null && r.yardB.IsChildOf(p.pivot));
+                    if (!onPart || !r.filter.gameObject.activeSelf) continue;
+                    r.filter.gameObject.SetActive(false);
+                    p.hidden.Add(r.filter.gameObject);
+                }
+            if (zones != null) zones.SetMastTop(i, Mathf.Min(zones.MastTopNow(i), transform.InverseTransformPoint(p.pivot.position).y));
+        }
+
+        /// <summary>A part of mast i is sent back up (repairs; MECHANICS.md M2.2).</summary>
+        public void RaisePart(int i, int part)
+        {
+            if (!HasPart(i, part)) return;
+            var p = parts[i, part];
+            if (!p.down || p.raising) return;
+            p.raising = true;
+            p.raiseStart = Time.time;
+            p.raiseFrom = p.angle;
+            Debug.Log($"[Masts] {name}: {masts[i].name} {(part == PartTopmast ? "topmast" : "topgallant mast")} sent back up", this);
+        }
+
+        void FinishPart(int i, int part)
+        {
+            var p = parts[i, part];
+            p.down = p.landed = p.raising = false;
+            p.angle = 0f;
+            p.pivot.localPosition = p.homePos;
+            p.pivot.localRotation = p.homeRot;
+            foreach (var go in p.hidden) if (go != null) go.SetActive(true);
+            p.hidden.Clear();
+            if (zones != null)
+            {
+                foreach (var y in p.yards) zones.SetYardActive(y, true);
+                // The mast as high as its highest part still up
+                zones.SetMastTop(i, float.NaN);
+                for (int k = 0; k < 2; k++)
+                    if (HasPart(i, k) && parts[i, k].down && k != part)
+                        zones.SetMastTop(i, Mathf.Min(zones.MastTopNow(i), transform.InverseTransformPoint(parts[i, k].pivot.position).y));
+            }
+            if (sails != null && !IsDown(i))
+            {
+                foreach (var y in p.yards) sails.ThawYard(y);
+                for (int s = 0; s < sails.sails.Length; s++)
+                {
+                    var sl = sails.sails[s];
+                    bool mine = sl.frame != null ? sl.frame.IsChildOf(p.pivot)
+                              : sailMast != null && sailMast[s] == i && masts[i].pivot.InverseTransformPoint(transform.TransformPoint(sl.p1)).y > p.cutY;
+                    if (!mine) continue;
+                    // Still on a part that is down (the topgallant while the topmast is not up): stays frozen
+                    bool stillDown = false;
+                    for (int k = 0; k < 2; k++)
+                        if (k != part && IsPartDown(i, k) && sl.frame != null && sl.frame.IsChildOf(parts[i, k].pivot)) stillDown = true;
+                    if (!stillDown) sails.UnfreezeSail(s);
+                }
+            }
+        }
+
+        /// <summary>Every part of mast i back in place at once (the mast stands again, a new battle).</summary>
+        void ResetParts(int i)
+        {
+            if (parts == null) return;
+            for (int k = 0; k < 2; k++)
+                if (HasPart(i, k) && (parts[i, k].down || parts[i, k].raising)) FinishPart(i, k);
+            if (zones != null) zones.SetMastTop(i, float.NaN);
+        }
+
+        void UpdateParts(float dt)
+        {
+            if (parts == null) return;
+            for (int i = 0; i < masts.Length; i++)
+                for (int k = 0; k < 2; k++)
+                {
+                    var p = parts[i, k];
+                    if (p == null || !p.down) continue;
+                    if (p.raising)
+                    {
+                        float t = Mathf.Clamp01((Time.time - p.raiseStart) / Mathf.Max(partRaiseTime, 0.2f));
+                        p.angle = p.raiseFrom * (1f - Mathf.SmoothStep(0f, 1f, t));
+                        p.pivot.localRotation = Quaternion.AngleAxis(p.angle, p.axis) * p.homeRot;
+                        if (t >= 1f) FinishPart(i, k);
+                        continue;
+                    }
+                    if (p.landed) continue;
+                    // A rod toppling off its cap, stopped by its rigging (a small rebound)
+                    float L = 8f;
+                    p.speed += 1.5f * Physics.gravity.magnitude / L * Mathf.Sin(Mathf.Max(p.angle * Mathf.Deg2Rad, 0.05f)) * dt;
+                    p.angle += p.speed * Mathf.Rad2Deg * dt;
+                    if (p.angle >= p.rest) { p.angle = p.rest; p.landed = true; }
+                    p.pivot.localRotation = Quaternion.AngleAxis(p.angle, p.axis) * p.homeRot;
+                }
         }
 
         void SplashAlong(Mast m, State st)

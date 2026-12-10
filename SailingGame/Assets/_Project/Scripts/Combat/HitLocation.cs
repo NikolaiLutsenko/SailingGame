@@ -112,9 +112,11 @@ namespace SailingGame.Combat
             var loc = new HitLocation { part = h.part, exit = h.exit, mast = -1, module = "" };
             Vector3 p = ship.InverseTransformPoint(h.point);
             loc.local = p;
-            loc.port = p.x < 0f;
+            float bowSign = hull != null && hull.bowSign < 0f ? -1f : 1f;
+            loc.port = (p.x - (hull != null ? hull.centerX : 0f)) * bowSign < 0f;
             float zMin = hull != null ? hull.zMin : -20f, zMax = hull != null ? hull.zMax : 20f, len = Mathf.Max(zMax - zMin, 1f);
             float u = (p.z - zMin) / len;   // 0 stern .. 1 bow
+            if (bowSign < 0f) u = 1f - u;
             loc.section = u > 0.75f ? Section.Bow : u < 0.25f ? Section.Stern : Section.Waist;
 
             Vector3 v = ship.InverseTransformDirection(h.velocity);

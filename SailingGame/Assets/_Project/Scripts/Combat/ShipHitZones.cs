@@ -61,6 +61,28 @@ namespace SailingGame.Combat
                 if (YardMast(i) == mast && yardColliders[i] != null) yardColliders[i].enabled = on;
         }
 
+        /// <summary>The yard (its pivot, as in ShipSails.yards) can be hit or not (its part of the mast was shot away).</summary>
+        public void SetYardActive(Transform yard, bool on)
+        {
+            for (int i = 0; i < yardZones.Count; i++)
+                if (yardZones[i].source == yard && i < yardColliders.Count && yardColliders[i] != null)
+                    yardColliders[i].enabled = on && (YardMast(i) < 0 || YardMast(i) >= mastColliders.Count || mastColliders[YardMast(i)] == null || mastColliders[YardMast(i)].enabled);
+        }
+
+        /// <summary>The top of mast i's zone, ship space (NaN = back to its full height): a part shot away is not there to hit.</summary>
+        public void SetMastTop(int mast, float top)
+        {
+            if (mast < 0 || mast >= mastColliders.Count || !(mastColliders[mast] is CapsuleCollider cap)) return;
+            float bottom = Hull.deckY, full = mastList[mast].top;
+            float t = float.IsNaN(top) ? full : Mathf.Clamp(top, bottom + 1f, full);
+            cap.height = t - bottom;
+            cap.transform.localPosition = new Vector3(cap.transform.localPosition.x, (bottom + t) * 0.5f, cap.transform.localPosition.z);
+        }
+
+        /// <summary>The top of mast i's zone now, ship space.</summary>
+        public float MastTopNow(int mast) =>
+            mast >= 0 && mast < mastColliders.Count && mastColliders[mast] is CapsuleCollider cap ? Hull.deckY + cap.height : float.NaN;
+
         public int YardMast(int yardIndex) => yardIndex >= 0 && yardIndex < yardMast.Count ? yardMast[yardIndex] : -1;
         /// <summary>The mast nearest to a point along the ship (ship-space Z), or -1 if there are none.</summary>
         public int NearestMast(float z)

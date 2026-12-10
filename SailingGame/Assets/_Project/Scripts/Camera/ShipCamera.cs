@@ -80,12 +80,14 @@ namespace SailingGame.CameraControl
             Bind();
             CannonballSystem.HitShip += OnHit;
             SailingGame.Ship.ShipCollisions.Collided += OnCollided;
+            SailingGame.Ship.ShipDamage.MagazineExploded += OnBlast;
         }
 
         void OnDisable()
         {
             CannonballSystem.HitShip -= OnHit;
             SailingGame.Ship.ShipCollisions.Collided -= OnCollided;
+            SailingGame.Ship.ShipDamage.MagazineExploded -= OnBlast;
             if (cannons != null) cannons.Fired -= OnFired;
             cannons = null;
             boundShip = null;
@@ -129,6 +131,10 @@ namespace SailingGame.CameraControl
             if ((i.striker != null && i.striker.gameObject == go) || (i.struck != null && i.struck.gameObject == go))
                 shake.OnCollision(i.energy);
         }
+
+        /// <summary>A magazine blew up: the nearer the camera, the harder the jolt (M3.11).</summary>
+        void OnBlast(SailingGame.Ship.ShipDamage ship, Vector3 at) =>
+            shake.OnBlast(Mathf.Lerp(0.75f, 0.15f, Mathf.InverseLerp(30f, 400f, Vector3.Distance(transform.position, at))));
 
         void LateUpdate()
         {

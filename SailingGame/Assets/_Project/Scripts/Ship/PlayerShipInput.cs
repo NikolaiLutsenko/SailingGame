@@ -203,7 +203,9 @@ namespace SailingGame.Ship
                 {
                     float holesLeft = crew.HolesTime - crew.JobElapsed;
                     if (crew.Pumping) text += $"   (pumping the hold dry: {damage.Flooding * 100f:F0}% water)";
-                    else if (holesLeft > 0f) text += $"   (holes plugged in {Mathf.CeilToInt(holesLeft)} s, then the masts, then the pumps)";
+                    else if (holesLeft > 0f) text += $"   (holes plugged in {Mathf.CeilToInt(holesLeft)} s, then the sides, the masts, the pumps)";
+                    else if (holesLeft + crew.RudderTime > 0f) text += $"   (mending the rudder: {Mathf.CeilToInt(holesLeft + crew.RudderTime)} s, then the sides, the masts, the pumps)";
+                    else if (holesLeft + crew.RudderTime + crew.ZonesTime > 0f) text += $"   (shoring up the sides: {Mathf.CeilToInt(holesLeft + crew.RudderTime + crew.ZonesTime)} s, then the masts, the pumps)";
                     else if (damage.RaisingMast || damage.FallenMasts > 0)
                         text += $"   (hauling up the masts: {damage.FallenMasts + (damage.RaisingMast ? 1 : 0)} to go, then the pumps)";
                     else text += "   (fishing the masts, then the pumps)";

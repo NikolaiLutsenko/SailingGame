@@ -133,6 +133,64 @@ namespace SailingGame.Combat
         }
         float reloadScale = 1f;
 
+        [Header("Reload knocked back by hits (MECHANICS.md M5.7)")]
+        [Tooltip("A hit this close along the side (m) to a gun of the side reloading...")]
+        public float suppressRadius = 4f;
+        [Tooltip("...and this close in height (the same deck), m, puts its crew off their work")]
+        public float suppressDeck = 1.2f;
+        [Tooltip("Share of the reload added if every firable gun of the side were hit so")]
+        public float suppressK = 1f;
+        [Tooltip("At most this share of one reload added by hits")]
+        public float suppressCap = 0.4f;
+        readonly float[] suppressed = new float[2];
+        readonly float[] suppressedAt = { -10f, -10f };
+
+        [Header("First broadside (MECHANICS.md M5.8)")]
+        [Tooltip("A side's first broadside of the battle (loaded with care, not in haste) spreads this much")]
+        public float firstBroadsideSpread = 0.85f;
+        readonly bool[] firstBroadside = { true, true };
+        /// <summary>A side has not fired since the battle began (or the last full repair).</summary>
+        public bool FirstBroadside(Broadside side) => side != Broadside.Other && firstBroadside[(int)side];
+
+        /// <summary>Any ship's reload was knocked back by a hit: the ship, the side, seconds added, guns hit, guns of the side.</summary>
+        public static event Action<ShipCannons, Broadside, float, int, int> Suppressed;
+        /// <summary>Seconds since a side's reload was last knocked back (the HUD flashes it).</summary>
+        public float SinceSuppressed(Broadside side) => side == Broadside.Other ? 99f : Time.time - suppressedAt[(int)side];
+        /// <summary>Seconds hits added to the reload under way.</summary>
+        public float SuppressedSeconds(Broadside side) => side == Broadside.Other ? 0f : suppressed[(int)side];
+
+        /// <summary>
+        /// A hit near the guns of a side while it reloads (MECHANICS.md M5.7): the crews duck, drag the wounded clear,
+        /// clear the wreckage — the side is ready later. <paramref name="localPoint"/> in ship space, strength 0..1.
+        /// Returns the seconds added.
+        /// </summary>
+        public float Suppress(Broadside side, Vector3 localPoint, float strength)
+        {
+            if (side == Broadside.Other || destroyed == null || ReloadRemaining(side) <= 0f) return 0f;
+            int s = (int)side;
+            int N = FirableCount(side);
+            if (N <= 0) return 0f;
+            int n = 0;
+            for (int i = 0; i < cannons.Length; i++)
+            {
+                var c = cannons[i];
+                if (c.side != side || c.pivot == null || destroyed[i] || !IsManned(i)) continue;
+                Vector3 g = transform.InverseTransformPoint(c.pivot.position);
+                if (Mathf.Abs(g.z - localPoint.z) <= suppressRadius && Mathf.Abs(g.y - localPoint.y) <= suppressDeck) n++;
+            }
+            if (n == 0) return 0f;
+            float delay = reloadTime * suppressK * Mathf.Clamp01(strength) * n / N;
+            float cap = suppressCap * ReloadSeconds(LoadedAmmo(side));
+            delay = Mathf.Min(delay, Mathf.Max(0f, cap - suppressed[s]));
+            if (delay <= 0.01f) return 0f;
+            readyAt[s] += delay;
+            suppressed[s] += delay;
+            suppressedAt[s] = Time.time;
+            Debug.Log($"[Guns] {name}: suppressed {side} +{delay:F1} s ({n} of {N} guns)");
+            Suppressed?.Invoke(this, side, delay, n, N);
+            return delay;
+        }
+
         [Header("Gun crews")]
         [Tooltip("Share of the full crew (ShipDamage.crewMax) that still mans every gun of a side (the two sides share their " +
                  "crews; the rest sail the ship). Below it guns fall silent in proportion, the light upper-deck ones first")]
@@ -649,6 +707,8 @@ namespace SailingGame.Combat
         /// <summary>Every gun back on its carriage.</summary>
         public void RepairGuns()
         {
+            firstBroadside[0] = firstBroadside[1] = true;
+            suppressed[0] = suppressed[1] = 0f;
             if (destroyed == null) return;
             alive[0] = alive[1] = 0;
             for (int i = 0; i < cannons.Length; i++)
@@ -690,6 +750,8 @@ namespace SailingGame.Combat
         readonly int[] loggedDrowned = new int[2], drownedNow = new int[2];
 
         /// <summary>The gun's port is under the sea (for about a second): it cannot fire.</summary>
+        /// <summary>Guns of a side whose ports are under water now (M5.3, M7.5).</summary>
+        public int DrownedCount(Broadside side) => side == Broadside.Other ? 0 : loggedDrowned[(int)side];
         public bool IsDrowned(int gun) => drowned != null && gun >= 0 && gun < drowned.Length && drowned[gun];
         /// <summary>Guns on a side that can fire now: whole, manned, ports above the sea.</summary>
         public int FirableCount(Broadside side) => side == Broadside.Other ? 0 : manned == null ? alive[(int)side] : firableCount[(int)side];
@@ -895,7 +957,9 @@ namespace SailingGame.Combat
             firingAimTarget[(int)side] = sideAimTarget[(int)side];
             firingPending[(int)side] = 0;
             // The spread is the one it was ordered at; the guns, run out again, have to be laid afresh (M5.6)
-            firingSpread[(int)side] = SpreadScale(side);
+            firingSpread[(int)side] = SpreadScale(side) * (firstBroadside[(int)side] ? firstBroadsideSpread : 1f);
+            firstBroadside[(int)side] = false;
+            suppressed[(int)side] = 0f;
             bloom[(int)side] = 1f;
             // Bow to stern (the array is in that order), each gun a little after the previous one
             float now = Time.time;

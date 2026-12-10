@@ -54,7 +54,7 @@ namespace SailingGame.Combat
 
         [Header("Against a ship")]
         [Tooltip("Speed lost through one hull side, m/s (v' = sqrt(v² − this²)); higher than the speed = it never goes through")]
-        public float hullPenetrationSpeed = 95f;
+        public float hullPenetrationSpeed = 86f;   // 2026-12-10: 95 -> 86 with the angle / stern / fatigue model (MECHANICS.md M3.9)
         [Tooltip("The same for a yard")]
         public float yardPenetrationSpeed = 60f;
         [Tooltip("Part of its speed kept after tearing through a sail")]

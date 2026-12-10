@@ -264,6 +264,31 @@ namespace SailingGame.AI
         public float StrikeFlood => Has(Habit.NeverStrikes) ? 0.92f : Has(Habit.StrikesEarly) ? 0.70f : 0.85f;
         /// <summary>Strikes with fewer men than this share (0 = only the game's limit).</summary>
         public float StrikeCrew => Has(Habit.StrikesEarly) ? 0.2f : 0f;
+
+        // ---- damage model 2.0 (2026-12-10, MECHANICS.md M6.14): each use of the new damage by his axes
+        /// <summary>Evading: his bow this far off the line to her, degrees: a fine ship-handler 25, a clumsy one 45.</summary>
+        public float EvadeAngle => 45f - 20f * this[Axis.Manoeuvre];
+        /// <summary>
+        /// How much fresher one of his sides (or more battered one of her sections) must be before he sees it (hull fatigue,
+        /// 0..1, M3.8): a sharp mind 0.1, a dull one 0.35.
+        /// </summary>
+        public float NoticeWear => 0.35f - 0.25f * this[Axis.Mind];
+        /// <summary>Her section he aims at by its wear: a sharp mind always, a dull one a third of the time.</summary>
+        public float AimWearChance => 0.33f + 0.67f * this[Axis.Mind];
+        /// <summary>A side's first broadside (tighter, M5.8): the chance he wants ×0.95..1.25 — disciplined waits, hot-tempered fires.</summary>
+        public float FirstBroadsideWait => Mathf.Clamp(1f + 0.25f * this[Axis.FireDiscipline] - 0.1f * this[Axis.Temper], 0.95f, 1.25f);
+        /// <summary>Grape at her sail handlers when she is faster: +0..+45% worth by his taste for men (Crew target).</summary>
+        public float GrapeAtHandlers => 0.45f * this[Axis.CrewTarget];
+        /// <summary>Seconds before all hands to a fire by a magazine (M3.11): 0 (careful, or fears fire) .. 5 (bold and cool).</summary>
+        public float MagazineFireDelay => Has(Habit.FearsFire) ? 0f : 5f * this[Axis.Risk] * this[Axis.Nerve];
+        /// <summary>Within this of her magazine about to blow he runs, m (the blast reaches 80): careful 130, bold 70.</summary>
+        public float BlastFleeRange => 130f - 60f * this[Axis.Risk];
+        /// <summary>Weight of keeping his holed side to windward (M7.5): a poor seaman 0.1, a fine one 0.4.</summary>
+        public float WindwardHoles => 0.1f + 0.3f * this[Axis.Seamanship];
+        /// <summary>Share of his fighting side's ports under water before he takes in sail (M7.5): a fine seaman 15%, a poor one 35%.</summary>
+        public float DrownedPortsLimit => 0.35f - 0.2f * this[Axis.Seamanship];
+        /// <summary>His rudder this weak with her in reach: mend it first (M3.12): 0.4 (mends at once) .. 0.2 (mends later).</summary>
+        public float RudderRepairAt => 0.4f - 0.2f * this[Axis.RepairDelay];
         /// <summary>How far the battles on the project may move a leaning (when they tell clearly, ShipAI.Learned): ±0.05..±0.15.</summary>
         public float LearnShift => 0.05f + 0.10f * this[Axis.Learning];
 
