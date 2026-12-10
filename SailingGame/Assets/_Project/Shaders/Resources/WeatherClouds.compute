@@ -7,7 +7,6 @@
 #pragma kernel ClusterGrid
 #pragma kernel Anvils
 #pragma kernel Rain
-#pragma kernel RainView
 
 #include "../CloudsCommon.hlsl"
 
@@ -344,7 +343,6 @@ void ClusterGrid(uint3 id : SV_DispatchThreadID)
 // ------------------------------------------------------------------ the rain (Weather/RainEffect, M17.9)
 
 RWTexture2D<float4> _RainOut;       // r: weak rain; g: heavy; b: how far down heavy reaches (1 — the sea); a: cloud there
-RWTexture2D<float4> _RainViewOut;   // the overlay's picture of it (F11)
 Texture2D<float4> _RainMap;
 float4 _RainParams;                 // x: the weak rain's noise threshold; y, z: heavy from … to; w: how broken into columns
 
@@ -433,18 +431,6 @@ void Rain(uint3 id : SV_DispatchThreadID)
         o.a = cloud;
     }
     _RainOut[id.xy] = o;
-}
-
-[numthreads(8, 8, 1)]
-void RainView(uint3 id : SV_DispatchThreadID)
-{
-    if (any(id.xy >= _MapSize / 2)) return;
-    int3 at = int3(id.xy * 2, 0);
-    float4 r = _RainMap.Load(at);
-    float3 c = lerp(float3(0.03, 0.06, 0.12), float3(0.45, 0.45, 0.45), saturate(_CloudMap.Load(at).x * 2.0));
-    c = lerp(c, float3(0.15, 0.5, 0.9), r.r * 0.75);
-    c = lerp(c, lerp(float3(1.0, 0.8, 0.1), float3(0.9, 0.05, 0.05), r.g), saturate(r.g * 3.0));
-    _RainViewOut[id.xy] = float4(c, 1.0);
 }
 
 // ------------------------------------------------------------------ the shadow on the sea
