@@ -32,6 +32,7 @@ namespace SailingGame.MapGen
         public static MapData Generate(int seed, MapGenSettings s)
         {
             var timer = Stopwatch.StartNew();
+            MapGenTimes.Begin();
             ulong useed = (ulong)(uint)seed;
             var rng = new MapRandom(MapHash.Hash(useed, MapStream.Layout));
 
@@ -234,6 +235,7 @@ namespace SailingGame.MapGen
                 }
             }
 
+            MapGenTimes.Mark("layout");
             // ---- height grid
             int res = (int)Math.Round(s.mapSize / s.cellSize) + 1;
             map.resolution = res;
@@ -246,7 +248,9 @@ namespace SailingGame.MapGen
             int n = res * res;
             ulong sb = MapHash.Hash(useed, MapStream.Seabed, 0), sb2 = MapHash.Hash(useed, MapStream.Seabed, 1);
             var seabed = new float[n];
-            for (int j = 0; j < res; j++)
+            // PLAN_Perf step 6: the per-cell loops run by rows in parallel (each row writes only its own cells; the
+            // result is the same to the bit). In the game's Mono they were 1.2–1.7 s each on the worker thread
+            System.Threading.Tasks.Parallel.For(0, res, j =>
             {
                 float z = map.WorldZ(j);
                 for (int i = 0; i < res; i++)
@@ -255,8 +259,9 @@ namespace SailingGame.MapGen
                     float depth = s.seabedDepth + s.seabedVariation * Noise2D.Fbm(sb, x / 1800f, z / 1800f, 4);
                     seabed[j * res + i] = -depth + 1.2f * Noise2D.Fbm(sb2, x / 140f, z / 140f, 2);
                 }
-            }
+            });
 
+            MapGenTimes.Mark("seabed");
             // 1. land: every island stamps its land; the highest one owns the cell
             var owner = new int[n];
             var cliff = new float[n];
@@ -268,21 +273,24 @@ namespace SailingGame.MapGen
                 if (!isl.HasLand) continue;
                 float reach = isl.BoundRadius + 3f * s.cellSize;
                 Box(map, isl, reach, out int i0, out int i1, out int j0, out int j1);
-                for (int j = j0; j <= j1; j++)
+                int own = idx;
+                System.Threading.Tasks.Parallel.For(j0, j1 + 1, j =>
                 {
                     float z = map.WorldZ(j);
                     for (int i = i0; i <= i1; i++)
                     {
                         int k = j * res + i;
                         float v = isl.LandMask(map.WorldX(i), z, out float cf);
-                        if (v > h[k]) { h[k] = v; owner[k] = idx; cliff[k] = cf; }
+                        if (v > h[k]) { h[k] = v; owner[k] = own; cliff[k] = cf; }
                     }
-                }
+                });
             }
 
+            MapGenTimes.Mark("land stamp");
             // 1a. no specks: a piece of land smaller than minIslandArea becomes sea (atoll islets, skerry stacks, lobe tips)
             RemoveSmallLand(h, res, s.cellSize, s.minIslandArea);
 
+            MapGenTimes.Mark("small land");
             // 1b. land height from the real distance inland (to the nearest water)
             {
                 var water = new bool[n];
@@ -308,6 +316,7 @@ namespace SailingGame.MapGen
                 }
             }
 
+            MapGenTimes.Mark("land height");
             // 2. coast = land cells touching water; distance from every cell to the nearest coast cell
             var coast = new bool[n];
             bool anyCoast = false;
@@ -325,6 +334,7 @@ namespace SailingGame.MapGen
             var nearest = new int[n];
             if (anyCoast) DistanceField.Compute(coast, res, dist, nearest);
 
+            MapGenTimes.Mark("coast field");
             // 3. sea floor off the nearest coast. The shelf parameters come from the nearest coast cell (its island,
             //    its beach/cliff type) and are then blurred: off a convex coast the "nearest point" regions are
             //    wedges, so unblurred parameters would draw rays out to sea. The distance gets a little noise so
@@ -352,6 +362,7 @@ namespace SailingGame.MapGen
                 BoxBlur(shW, res, blurR); BoxBlur(shD, res, blurR); BoxBlur(shDrop, res, blurR); BoxBlur(shCurve, res, blurR);
                 BoxBlur(reefP, res, blurR); BoxBlur(reefD, res, blurR); BoxBlur(reefW, res, blurR); BoxBlur(reefC, res, blurR);
             }
+            MapGenTimes.Mark("shelf blur");
             var reef = new bool[n];
             var seaRock = new float[n];
             var seaSand = new bool[n];
@@ -392,16 +403,18 @@ namespace SailingGame.MapGen
                 }
             }
 
+            MapGenTimes.Mark("sea floor");
             int rockBlur = Math.Max(2, (int)(45f / s.cellSize));
             BoxBlur(seaRock, res, rockBlur); BoxBlur(seaRock, res, rockBlur);
 
+            MapGenTimes.Mark("rock blur");
             // 3b. channels cut through islands (v6): dredged to their depth along the whole cut and out across the shelf
             var noCoral = new bool[n];
             foreach (var isl in map.islands)
             {
                 if (!isl.HasChannel) continue;
                 Box(map, isl, isl.BoundRadius + 300f, out int i0, out int i1, out int j0, out int j1);
-                for (int j = j0; j <= j1; j++)
+                System.Threading.Tasks.Parallel.For(j0, j1 + 1, j =>
                 {
                     float z = map.WorldZ(j);
                     for (int i = i0; i <= i1; i++)
@@ -413,7 +426,7 @@ namespace SailingGame.MapGen
                         noCoral[k] = true;
                         if (bed < h[k]) { h[k] = bed; reef[k] = false; }
                     }
-                }
+                });
             }
 
             // 4. underwater features: sandbanks, hidden rocks, atoll rims and lagoons
@@ -423,7 +436,7 @@ namespace SailingGame.MapGen
                 if (!isl.HasSubmerged) continue;
                 bool atoll = isl.type == IslandArchetype.Atoll;
                 Box(map, isl, isl.SubmergedReach(deepest), out int i0, out int i1, out int j0, out int j1);
-                for (int j = j0; j <= j1; j++)
+                System.Threading.Tasks.Parallel.For(j0, j1 + 1, j =>
                 {
                     float z = map.WorldZ(j);
                     for (int i = i0; i <= i1; i++)
@@ -439,9 +452,10 @@ namespace SailingGame.MapGen
                         if ((isl.type == IslandArchetype.Sandbank || atoll) && v > isl.peak - 10f) seaSand[k] = true;
                         if (isl.type == IslandArchetype.Skerries && v > isl.peak - 8f) seaRock[k] = 1f;   // hidden rock
                     }
-                }
+                });
             }
 
+            MapGenTimes.Mark("channels+features");
             // 5. corals on shallow ground (lagoons, banks, shelves), in clustered fields; every ship grounds on them.
             //    Two kinds, by area: scattered heads (spots) and curved walls (the zero line of a slow noise, broken
             //    into segments) — user 2026-12-09: "too many round corals, make some like a curved wall".
@@ -477,21 +491,27 @@ namespace SailingGame.MapGen
                 }
             }
 
+            MapGenTimes.Mark("corals");
             if (s.erosion)
                 HydraulicErosion.Run(h, res, s.cellSize, s.erosionDroplets, MapHash.Hash(useed, MapStream.Erosion), s.erosionParams);
 
+            MapGenTimes.Mark("erosion");
             // river valleys from the summits to the sea (v9, MECHANICS.md M19.8); NO_STREAM=1 leaves it out
             if (Environment.GetEnvironmentVariable("NO_STREAM") != "1") StreamErosion.Run(h, res, s.cellSize);
 
+            MapGenTimes.Mark("streams");
             // sharp rock by geology: karst towers, basalt knife ridges, sandstone terraces, headland cliffs, stacks (v8)
             // NO_RELIEF=1 (environment) leaves it out: before/after slope measurements of a seed
             if (Environment.GetEnvironmentVariable("NO_RELIEF") != "1") RockRelief.Apply(map, h, owner, MapHash.Hash(useed, MapStream.Relief));
 
+            MapGenTimes.Mark("relief");
             map.biome = MapBiomes.Classify(map, owner, anyCoast ? dist : null, reef, seaRock, seaSand, MapHash.Hash(useed, MapStream.Biome));
+            MapGenTimes.Mark("biomes");
             ScaleUp(map, s.worldScale, s.peakKnee, s.peakSoften);
             SmoothCoast(map.height, res);
             map.FindStarts(s.startSeparation, s.startOpenRadius, s.startMinDepth, MapHash.Hash(useed, MapStream.Layout, 99));
 
+            MapGenTimes.Mark("scale+coast+starts");
             map.generationSeconds = (float)timer.Elapsed.TotalSeconds;
             return map;
         }

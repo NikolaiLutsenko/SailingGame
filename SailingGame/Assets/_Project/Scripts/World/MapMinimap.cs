@@ -24,7 +24,8 @@ namespace SailingGame.World
         {
             var result = new Color32[px * px];
             float step = m.size / px, e = m.cellSize;
-            for (int y = 0; y < px; y++)
+            // rows in parallel (PLAN_Perf step 6: the two minimaps took 0.4 s on one thread); each row its own pixels
+            System.Threading.Tasks.Parallel.For(0, px, y =>
             {
                 float z = m.origin + (y + 0.5f) * step;
                 for (int x = 0; x < px; x++)
@@ -87,7 +88,7 @@ namespace SailingGame.World
                     }
                     result[y * px + x] = new Color32(B(r), B(g), B(b), 255);
                 }
-            }
+            });
             return result;
         }
 

@@ -92,6 +92,18 @@ namespace MapGenPreview
                     case "--dump": dumpPath = Next(); break;
                     case "--noerosion": settings.erosion = false; break;
                     case "--detail": return Detail(int.Parse(Next()), settings);
+                    case "--time":
+                    {
+                        // where the generator spends its time (PLAN_Perf step 6): the same seed 3 times, marks of the last
+                        int ts = int.Parse(Next());
+                        for (int r = 0; r < 3; r++)
+                        {
+                            var sw = System.Diagnostics.Stopwatch.StartNew();
+                            ArchipelagoGenerator.Generate(ts, settings);
+                            Console.WriteLine($"seed {ts}: {sw.Elapsed.TotalMilliseconds:F0} ms | {MapGenTimes.Report()}");
+                        }
+                        return 0;
+                    }
                     default: Console.Error.WriteLine("unknown option " + args[a]); return 2;
                 }
             }
