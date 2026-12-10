@@ -7,7 +7,8 @@ namespace SailingGame.CameraControl
     /// <summary>
     /// Your own sails don't hide the enemy: where they stand between the camera and an enemy ship (with
     /// <see cref="includeSpars"/> also the masts, yards, furled canvas and ropes) they thin out (a fine dither, see RigFade.hlsl) over a soft box round her, and fill in again when she is
-    /// clear. Up to four enemies at once — the locked one first, then the nearest. Shadows stay whole.
+    /// clear. Only the picked enemy (2026-12-10, the user; <see cref="onlyLocked"/> off: up to four, the locked one first,
+    /// then the nearest). Shadows stay whole.
     /// On the gameplay camera; <see cref="ShipCamera"/> adds it if it is missing.
     /// </summary>
     [DefaultExecutionOrder(1000)]   // after the camera has moved this frame
@@ -24,7 +25,7 @@ namespace SailingGame.CameraControl
         [Tooltip("Enemies farther than this are left alone, m")]
         public float maxDistance = 2000f;
         [Tooltip("Only the enemy the camera is locked on")]
-        public bool onlyLocked;
+        public bool onlyLocked = true;
         [Tooltip("Thin out the masts, yards, furled canvas and ropes too (off: only the set sails)")]
         public bool includeSpars;
 
