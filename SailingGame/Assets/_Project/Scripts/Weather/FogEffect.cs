@@ -10,7 +10,7 @@ namespace SailingGame.Weather
     public enum FogLevel { None, Light, Heavy }
 
     /// <summary>
-    /// The sea fog (task I): its level (the precipitation ring), one knob (F11 → Fog density), the map of where it is thick
+    /// The sea fog (task I): its level (the precipitation ring), the map of where it is thick
     /// and high, and the pass that draws it (FogPass). Only a look: the AI and the aim see through it. Made by itself at
     /// start. MECHANICS.md M17.10.
     /// </summary>
@@ -21,11 +21,6 @@ namespace SailingGame.Weather
         public FogLevel level = FogLevel.None;
         [Tooltip("Off: not drawn (to compare the frame's time)")]
         public bool show = true;
-        [Tooltip("× its thickness (F11); 0 — none")]
-        [Range(0f, 2f)] public float strength = 1f;
-
-        /// <summary>Off only while FogBench measures what the ships' edges cost.</summary>
-        [System.NonSerialized] public bool edges = true;
 
         [System.Serializable]
         public struct Look
@@ -64,7 +59,7 @@ namespace SailingGame.Weather
         const int MapSize = 256;
         const float FadeTime = 2f;
 
-        public bool On => show && level != FogLevel.None && strength > 0f;
+        public bool On => show && level != FogLevel.None;
         /// <summary>The fog's part of the colour grade (WeatherSky adds it to the weather's).</summary>
         public PostGrade Grade => level switch { FogLevel.Light => thin.grade, FogLevel.Heavy => heavy.grade, _ => default };
 
@@ -78,7 +73,7 @@ namespace SailingGame.Weather
         FogLevel graded;   // the level the colour grade is made for
 
         static readonly int MapId = Shader.PropertyToID("_FogMap"), MapAtId = Shader.PropertyToID("_FogMapAt"), LookId = Shader.PropertyToID("_FogLook"),
-            ShapeId = Shader.PropertyToID("_FogShape"), ThinId = Shader.PropertyToID("_FogThin"), ShipId = Shader.PropertyToID("_FogShip"), EdgesId = Shader.PropertyToID("_FogEdges");
+            ShapeId = Shader.PropertyToID("_FogShape"), ThinId = Shader.PropertyToID("_FogThin"), ShipId = Shader.PropertyToID("_FogShip");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Create()
@@ -142,12 +137,11 @@ namespace SailingGame.Weather
             // Each battle's own place of the map
             int seed = WeatherSystem.Instance != null ? WeatherSystem.Instance.Seed : 0;
             var start = new Vector2((float)(seed * 0.6180339887 % 1.0), (float)(seed * 0.7548776662 % 1.0)) * Tile;
-            float sigma = 2.9f / Mathf.Max(look.sees, 10f) * strength * Mathf.SmoothStep(0f, 1f, amount);
+            float sigma = 2.9f / Mathf.Max(look.sees, 10f) * Mathf.SmoothStep(0f, 1f, amount);
             material.SetVector(MapAtId, new Vector4(start.x - moved.x, start.y - moved.y, 1f / Tile, Tile / MapSize));
             material.SetVector(LookId, new Vector4(Mathf.Max(sigma, 1e-5f), look.top.x, look.top.y, clearRound));
             material.SetVector(ShapeId, look.shares);
             material.SetFloat(ThinId, look.thin);
-            material.SetFloat(EdgesId, edges ? 1f : 0f);
             if ((player == null || !player.gameObject.activeInHierarchy) && Time.unscaledTime > nextSearch)
             {
                 nextSearch = Time.unscaledTime + 0.5f;

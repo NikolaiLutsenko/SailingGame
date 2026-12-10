@@ -21,7 +21,7 @@ namespace SailingGame.UI
         public static bool Typing => IsOpen && GUIUtility.keyboardControl != 0;
 
         /// <summary>The window on the screen (GUI coordinates, after the scale).</summary>
-        static Rect window, fogWindow;
+        static Rect window;
 
         readonly WeatherDials dials = new WeatherDials();
         float height = 700f;   // of the window (unscaled), from the last drawing
@@ -54,8 +54,7 @@ namespace SailingGame.UI
 
         /// <summary>True when the mouse (Input System position: origin at the bottom left) is over the window.</summary>
         public static bool Blocks(Vector2 mouseScreen) =>
-            IsOpen && (window.Contains(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y)) ||
-                       fogWindow.Contains(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y)));
+            IsOpen && window.Contains(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y));
 
         void Update()
         {
@@ -64,7 +63,6 @@ namespace SailingGame.UI
             if (kb != null && kb.f11Key.wasPressedThisFrame)
             {
                 IsOpen = !IsOpen;
-                FogBench.Stop();
                 GUIUtility.keyboardControl = 0;
             }
             if (w == null) return;
@@ -106,53 +104,8 @@ namespace SailingGame.UI
             GUI.DrawTexture(new Rect(0f, 0f, W, height), HudIcons.White);
             GUI.color = Color.white;
             height = Draw(WeatherSystem.Instance, Pad, Pad, W - 2f * Pad) + Pad;
-            if (FogEffect.Instance != null)
-            {
-                // The fog: a panel of its own beside the window
-                float fx = W + 8f;
-                fogWindow = new Rect(x0 + fx * k, y0, FogW * k, fogHeight * k);
-                GUI.color = Back;
-                GUI.DrawTexture(new Rect(fx, 0f, FogW, fogHeight), HudIcons.White);
-                GUI.color = Color.white;
-                fogHeight = DrawFog(FogEffect.Instance, fx + Pad, Pad, FogW - 2f * Pad) + Pad;
-            }
             GUI.matrix = oldMatrix;
             GUI.color = keep;
-        }
-
-        float fogHeight = 100f;
-        const float FogW = 460f;
-
-        /// <summary>The fog's panel: its knobs (only a look: the battle's record is not marked). MECHANICS.md M17.10.</summary>
-        float DrawFog(FogEffect f, float x, float y, float width)
-        {
-            Label(new Rect(x, y, width, Lh * 1.2f), $"FOG  ·  {f.level}", title, Color.white);
-            y += Lh * 1.4f;
-            Tuned(x, ref y, width, "Fog density", ref f.strength, 0f, 2f, v => $"{v * 100f:F0}%");
-            y += 4f;
-            GUI.color = Color.white;
-            if (GUI.Button(new Rect(x, y, width, Lh), FogBench.Running ? "Stop measuring" : "Measure the cost (~3.5 min)", button))
-            {
-                if (FogBench.Running) FogBench.Stop();
-                else { FogBench.Begin(); IsOpen = !FogBench.Running; GUIUtility.keyboardControl = 0; }
-            }
-            y += Lh + 4f;
-            if (FogBench.Note != "") { Label(new Rect(x, y, width, Lh), FogBench.Note, text, Dim); y += Lh; }
-            if (FogBench.Rows.Count > 0)
-            {
-                const float Cw = 52f, Rh = 18f;
-                void Line(string name, string a, string b, string c, string d, Color color)
-                {
-                    Label(new Rect(x, y, width - 4f * Cw, Rh), name, text, color);
-                    var cells = new[] { a, b, c, d };
-                    for (int i = 0; i < 4; i++) Label(new Rect(x + width - (4 - i) * Cw + 6f, y, Cw, Rh), cells[i], text, color);
-                    y += Rh;
-                }
-                string Ms(float v) => v.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
-                Line("GPU, ms", "no fog", "fog", "edges", "spread", Gold);
-                foreach (var r in FogBench.Rows) Line(r.name, Ms(r.without), Ms(r.fog), Ms(r.edges), "±" + Ms(r.spread), Color.white);
-            }
-            return y;
         }
 
         /// <summary>Lays the window out from (x, y); returns the bottom.</summary>

@@ -20,7 +20,6 @@ Shader "Hidden/SailingGame/SeaFog"
     float4 _FogShape;         // of the map's r: thin fog from x, whole at y; thick from z, whole at w
     float _FogThin;           // thin fog's share of the thickest
     float4 _FogShip;          // xy: the player's ship, m; z: 1 — there is one; w: this much fog before a thing hides it, m
-    float _FogEdges;          // 0 — the composite's edges not worked out (to measure them: FogBench)
     float4 _FogSize;          // xy: the march's pixels; zw: 1 / pixels
     TEXTURE2D(_FogTex);       // rgb: the fog's light; a: how much of what lies behind is seen
     TEXTURE2D(_FogEndTex);    // the ray's end, m
@@ -290,10 +289,8 @@ Shader "Hidden/SailingGame/SeaFog"
                 float3 dir = ViewDir(i.uv);
                 float end = RayEnd(i.uv, dir);
                 float4 c;
-                float nearEnd = end, farEnd = end, nearShare = 0.0;
-                bool edge = false;
-                [branch] if (_FogEdges > 0.5) edge = Edge(i.uv, end, dir, nearEnd, farEnd, nearShare);
-                [branch] if (edge)
+                float nearEnd, farEnd, nearShare;
+                [branch] if (Edge(i.uv, end, dir, nearEnd, farEnd, nearShare))
                 {
                     c = EdgeFog(i.uv, dir, end, nearEnd, farEnd, nearShare);
                 }
