@@ -42,6 +42,7 @@ Shader "SailingGame/Ocean"
         _SurfStrength ("Surf Strength", Range(0, 1)) = 0.85
         _ShoalFoamDepth ("Foam Over Reefs Shallower Than (m)", Range(0, 4)) = 1.3
         _LandReflectColor ("Islands In The Mirror (lit colour)", Color) = (0.07, 0.11, 0.06, 1)
+        _MirrorSteps ("Islands In The Mirror: march steps (0 = off; PerfSweep oceanMirror)", Float) = 26
     }
 
     SubShader
@@ -85,6 +86,7 @@ Shader "SailingGame/Ocean"
             half _SurfStrength;
             float _ShoalFoamDepth;
             half4 _LandReflectColor;
+            float _MirrorSteps;
         CBUFFER_END
         ENDHLSL
 
@@ -199,11 +201,12 @@ Shader "SailingGame/Ocean"
                 // the bare ground alone left the sky under every wood) — in steps growing ×1.25 from 10 m, to ~2.6 km,
                 // then halves the last step four times for a clean edge; where it goes under, the mirror shows the
                 // island — a dark green, fogged by the way there — instead of the sky
-                if (_IslandMapParams2.x > 0.5 && R.y < 0.3)
+                if (_IslandMapParams2.x > 0.5 && R.y < 0.3 && _MirrorSteps > 0.5)
                 {
                     float t = 10.0, tPrev = 0.0;
                     float hitT = -1.0;
-                    [loop] for (int st = 0; st < 26; st++)
+                    int steps = (int)_MirrorSteps;
+                    [loop] for (int st = 0; st < steps; st++)
                     {
                         float3 q = posWS + R * t;
                         if (OceanIslandTop(q.xz) > q.y) { hitT = t; break; }

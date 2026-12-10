@@ -71,6 +71,15 @@ namespace SailingGame.Core
         public void Begin()
         {
             steps = BuildSteps();
+            // -sweepOnly a,b (command line): only the parts whose names start so, for a short A/B run ("none" = the full
+            // scene measured once)
+            var args = Environment.GetCommandLineArgs();
+            int k = Array.IndexOf(args, "-sweepOnly");
+            if (k >= 0 && k + 1 < args.Length)
+            {
+                var only = args[k + 1].Split(',');
+                steps.RemoveAll(st => Array.FindIndex(only, o => st.name.StartsWith(o, StringComparison.OrdinalIgnoreCase)) < 0);
+            }
             SailingGame.Core.GameTime.Hold(this);
             index = 0;
             measuring = false;
@@ -205,6 +214,21 @@ namespace SailingGame.Core
             foreach (var o in FindObjectsByType<OceanSurface>(FindObjectsSortMode.None))
                 ocean.AddRange(o.GetComponents<Renderer>());
             AddRenderers(list, "ocean", ocean);
+            // The islands in the sea's mirror (Ocean.shader: up to 26 steps of a ray per pixel), PLAN_Perf step 4
+            var mirrorMats = new List<Material>();
+            foreach (var r in ocean)
+                foreach (var m in r.sharedMaterials)
+                    if (m != null && m.HasProperty("_MirrorSteps")) mirrorMats.Add(m);
+            if (mirrorMats.Count > 0)
+            {
+                var was = new float[mirrorMats.Count];
+                list.Add(new Step
+                {
+                    name = "oceanMirror",
+                    off = () => { for (int i = 0; i < mirrorMats.Count; i++) { was[i] = mirrorMats[i].GetFloat("_MirrorSteps"); mirrorMats[i].SetFloat("_MirrorSteps", 0f); } },
+                    on = () => { for (int i = 0; i < mirrorMats.Count; i++) mirrorMats[i].SetFloat("_MirrorSteps", was[i]); },
+                });
+            }
 
             var particles = new List<Renderer>();
             foreach (var r in FindObjectsByType<ParticleSystemRenderer>(FindObjectsSortMode.None))

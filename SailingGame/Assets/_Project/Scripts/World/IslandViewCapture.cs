@@ -72,7 +72,20 @@ namespace SailingGame.World
             UI.ShipSelectWindow window = null;
             while (Time.realtimeSinceStartup < give)
             {
-                if (window == null) window = FindFirstObjectByType<UI.ShipSelectWindow>();
+                if (window == null)
+                {
+                    window = FindFirstObjectByType<UI.ShipSelectWindow>();
+                    // -capturePlayer / -captureEnemy <part of the ship's title, e.g. Victory, Trinidad>: who sails (2026-12-10:
+                    // the shadow and LOD work measured with each ship as the player's)
+                    if (window != null)
+                        for (int i = 0; i < window.ships.Length; i++)
+                        {
+                            string t = window.ships[i].title ?? "";
+                            string pl = Arg("-capturePlayer", ""), en = Arg("-captureEnemy", "");
+                            if (pl.Length > 0 && t.IndexOf(pl, System.StringComparison.OrdinalIgnoreCase) >= 0) window.playerIndex = i;
+                            if (en.Length > 0 && t.IndexOf(en, System.StringComparison.OrdinalIgnoreCase) >= 0) window.enemyIndex = i;
+                        }
+                }
                 if (window != null && window.StartNow()) break;
                 yield return null;
             }
@@ -102,6 +115,21 @@ namespace SailingGame.World
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-capturePerf") >= 0)
             {
                 var sweep = FindFirstObjectByType<SailingGame.Core.PerfSweep>();
+                // the same weather every run (2026-12-10: a storm in one run and light clouds in the next made the GPU
+                // numbers of two sweeps incomparable): -captureTime / -captureState / -captureClouds, default a clear day
+                var w = WeatherSystem.Instance;
+                if (w != null && w.database != null && w.Selection.state != null)
+                {
+                    var sel = w.Selection;
+                    sel.time = Find(w.database.times, Arg("-captureTime", "Day")) ?? sel.time;
+                    sel.state = Find(w.database.states, Arg("-captureState", "Light")) ?? sel.state;
+                    sel.cloudiness = Find(w.database.cloudiness, Arg("-captureClouds", "Few")) ?? sel.cloudiness;
+                    sel.rain = Find(w.database.rain, "None") ?? sel.rain;
+                    w.Apply(sel, 12345);
+                    w.TuneClouds(w.Snapshot.clouds);
+                    float settle = Time.realtimeSinceStartup + 3f;
+                    while (Time.realtimeSinceStartup < settle) yield return null;
+                }
                 if (sweep != null)
                 {
                     sweep.Begin();
