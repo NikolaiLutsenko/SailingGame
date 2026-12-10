@@ -26,6 +26,7 @@ Shader "Hidden/SailingGame/Clouds"
     float4 _CloudMarchSize;   // xy: pixels; zw: 1 / pixels
     float4 _CloudFrame;       // xy: the 2×2 pixel marched this frame; z: checkerboard on; w: this frame's step offset 0..1
     float4 _CloudCam;         // xyz: camera position; w: history valid
+    float _CloudTurn;         // M19.18: the camera's turn since last frame, degrees
     float4 _CloudSunDir, _CloudSunColor, _CloudAmbient;
     float4 _CloudRay;         // x: farthest cloud, m; y: haze distance, m; z: brightness; w: big step, share of the distance
     float4 _CloudLight;       // x: forward scattering g; y: back g; z: share of back; w: ambient
@@ -455,6 +456,17 @@ Shader "Hidden/SailingGame/Clouds"
                     // on the cumulonimbus; of the suspects only more history took it away); on edges (the opacity round
                     // it differs) up to 0.35: there the history lags the most
                     float share = lerp(0.1, 0.35, saturate((aHi - aLo - 0.1) * 2.0));
+                    // M19.18: while the camera turns the history lags behind the view: up to 0.6 of the new frame as the
+                    // turn nears 0.5° a frame (past it the history starts afresh, CloudsRenderPass), the pixels not marched
+                    // this frame leaning toward its smooth samples
+                    float turnK = saturate(_CloudTurn / 0.5);
+                    share = max(share, 0.6 * turnK);
+                    if (!fresh && turnK > 0.01)
+                    {
+                        float2 mf = checker ? (hp - _CloudFrame.xy) * 0.5 : hp;
+                        float4 smooth = SAMPLE_TEXTURE2D_LOD(_CloudMarchTex, sampler_cloud_linear_clamp, (mf + 0.5) * _CloudMarchSize.zw, 0);
+                        return lerp(past, smooth, 0.45 * turnK);
+                    }
                     return fresh ? lerp(past, now, share) : past;
                 }
                 if (fresh) return now;
