@@ -16,6 +16,7 @@ namespace SailingGame.Combat
 
         public static void Spawn(ShipDamage ship, Vector3 at)
         {
+            if (SailingGame.Core.Looks.Off) return;   // the arena: looks only (M20.2)
             var go = new GameObject("Magazine Blast");
             go.transform.position = at + Vector3.up * 4f;
             var fx = go.AddComponent<MagazineBlastFx>();

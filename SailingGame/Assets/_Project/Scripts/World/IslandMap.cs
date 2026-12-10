@@ -403,7 +403,7 @@ namespace SailingGame.World
             var st = settings;
             int blur = seabedBlur;
             var fl = Flora;
-            IslandFlora.Settings? fs = fl != null ? fl.Capture() : (IslandFlora.Settings?)null;
+            IslandFlora.Settings? fs = fl != null && !NoFlora ? fl.Capture() : (IslandFlora.Settings?)null;
             var p = pendingProgress = new BuildProgress();
             pending = Task.Run(() => Build(s, st, hr, ar, blur, fs, p));
         }
@@ -426,6 +426,10 @@ namespace SailingGame.World
         }
 
         /// <summary>Worker thread: the map, then the Terrain's height and layer arrays.</summary>
+        /// <summary>Maps without trees, bushes, grass and stones (looks only: ships and shot meet the ground itself).
+        /// Set by the arena, which draws nothing (MECHANICS.md M20.2).</summary>
+        public static bool NoFlora;
+
         static Built Build(int seed, MapGenSettings s, int hr, int ar, int seabedBlur, IslandFlora.Settings? flora, BuildProgress p = null)
         {
             var t = Stopwatch.StartNew();

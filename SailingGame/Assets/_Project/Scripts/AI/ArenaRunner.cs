@@ -26,7 +26,10 @@ namespace SailingGame.AI
     ///   -arenaTimeLimit &lt;s&gt;     a battle ends as "time out" after this much game time (default 900)
     ///   -arenaProbe &lt;0..1&gt;      chance that a bot's decision is made by a coin (default 0.08; M20.3)
     ///   -arenaLevel &lt;name&gt;      both sides at this level (default: each side its own random level)
-    ///   -arenaMapEvery &lt;n&gt;      a new map every n battles, a new place on it each battle (default 4)
+    ///   -arenaMapEvery &lt;n&gt;      a new map every n battles (default 0: one map for the whole run of this copy, the
+    ///                           ships at a new place on it each battle — the user's idea, 2026-12-10: making a map keeps
+    ///                           every core busy for seconds; with a map every 4 battles it was 0.4 of a core a copy)
+    ///   -arenaOpenRadius &lt;m&gt;    deep water needed around each ship at the start (default 120; the game's 220): nearer the shores
     ///   -arenaOceanEvery &lt;n&gt;    the waves' heights are worked out every n-th frame (default 5 = every 0.1 s of game time)
     ///   -arenaView [scale]      drawn on screen at this time scale (default 4), to watch a battle of bots
     /// A file named "stop" in the run's folder ends every worker at once.
@@ -51,6 +54,19 @@ namespace SailingGame.AI
             args = System.Environment.GetCommandLineArgs();
             On = Has("-arena");
             if (!On) return;
+            if (!Has("-arenaView"))
+            {
+                // Before the scene loads. No sound from the first frame (2026-12-10, the user: copies started with sound —
+                // it was switched off only once the scene was up). And nothing is drawn, so textures are loaded at their
+                // smallest: a copy held 3.2 GB of video memory, 12 copies more than the card's 32 GB — the rest spilled
+                // into RAM (58 GB) and every copy slowed down
+                AudioListener.volume = 0f;
+                AudioListener.pause = true;
+                QualitySettings.globalTextureMipmapLimit = 8;
+                SailingGame.World.IslandMap.NoFlora = true;   // no trees, bushes, grass, stones: looks only
+                QualitySettings.shadows = ShadowQuality.Disable;
+                QualitySettings.antiAliasing = 0;
+            }
             var go = new GameObject("Arena");
             DontDestroyOnLoad(go);
             go.AddComponent<ArenaRunner>();
@@ -77,12 +93,13 @@ namespace SailingGame.AI
             worker = (int)ArgF("-arenaWorker", 0f);
             target = (int)ArgF("-arenaBattles", 0f);
             step = Mathf.Clamp((int)ArgF("-arenaStep", 1f), 1, 10);
-            mapEvery = Mathf.Max(1, (int)ArgF("-arenaMapEvery", 4f));
+            mapEvery = Mathf.Max(0, (int)ArgF("-arenaMapEvery", 0f));
             oceanEvery = Mathf.Clamp((int)ArgF("-arenaOceanEvery", 5f), 1, 25);
             timeLimit = ArgF("-arenaTimeLimit", 900f);
             view = Has("-arenaView");
             viewScale = Mathf.Clamp(ArgF("-arenaView", 4f), 0.25f, 20f);
             fixedLevel = Arg("-arenaLevel", "");
+            ShipAI.VerifySweep = Has("-arenaVerify");
             ShipAI.ProbeChance = Mathf.Clamp01(ArgF("-arenaProbe", 0.08f));
 
             runDir = Path.GetFullPath(Arg("-arenaDir", Path.Combine(Path.GetDirectoryName(Application.dataPath) ?? ".", "Logs", "arena", "default")));
@@ -208,6 +225,11 @@ namespace SailingGame.AI
             // The waves' heights for the hulls: worked out on the graphics card every oceanEvery-th frame (0.1 s of game
             // time), not every frame — a dozen copies of the game share one card, and it was what held them back
             SailingGame.Ocean.OceanFFT.SimulateEvery = oceanEvery;
+            ShipSails.ShapeEvery = oceanEvery;   // the canvas too: its jobs and uploads were half a core a copy
+            SailingGame.Core.Looks.Off = true;   // smoke, splinters, shot holes, spouts, blasts: not worked out
+            ShipSails.Still = true;              // and no ripples or breathing in it (the user, 2026-12-10: looks only)
+            // Nothing is drawn: the render thread need not turn over an empty frame for every step of the battle
+            UnityEngine.Rendering.OnDemandRendering.renderFrameInterval = Mathf.Max(1, (int)ArgF("-arenaRenderEvery", oceanEvery));
             int off = QuietVisuals();
             Debug.Log($"[Arena] headless: cameras, sound and {off} components that only draw are off; {step} physics step(s) a frame, the sea every {oceanEvery} frames");
         }
@@ -216,7 +238,8 @@ namespace SailingGame.AI
         static readonly HashSet<string> DrawOnly = new HashSet<string>
         {
             "ShipWake", "ShipSplashes", "ShipTrail", "ShipPennants", "ShipYardRopes", "OceanSurface", "WindStreaks",
-            "WeatherClouds", "WeatherSky", "SunShafts", "RainEffect", "FogEffect",
+            "WeatherClouds", "WeatherSky", "SunShafts", "RainEffect", "FogEffect", "PerfMonitor", "CannonInstancer", "IslandFlora", "Lightning", "WetSurfaces",
+            "ShipAiming", "TargetSelector", "GunSmoke", "HitEffects", "ShipPumpWater", "FxWarmup",
         };
 
         /// <summary>
@@ -264,16 +287,20 @@ namespace SailingGame.AI
             var islands = World.IslandMap.Instance;
             if (islands != null) islands.newMapEachBattle = false;
 
-            int sinceMap = mapEvery;
+            int sinceMap = 0;
+            bool firstMap = true;
+            if (islands != null) islands.openRadius = ArgF("-arenaOpenRadius", 120f);
+            foreach (var sec in Core.PerfTimer.sections.Values) { sec.ticks = 0; sec.calls = 0; }
+            perfFrame0 = Time.frameCount; perfReal0 = Time.realtimeSinceStartupAsDouble;
             while (target <= 0 || done < target)
             {
                 if (File.Exists(stopPath)) { state = "stopped"; break; }
                 // ---------------- the map
                 Core.GameTime.Hold(this);
                 state = "map";
-                if (islands != null && ++sinceMap >= mapEvery)
+                if (islands != null && (firstMap || mapEvery > 0 && ++sinceMap >= mapEvery))
                 {
-                    sinceMap = 0;
+                    sinceMap = 0; firstMap = false;
                     islands.EnsureNext();
                     while (islands.NextMap == null && !islands.NextFailed) yield return null;
                     islands.UseNext();
@@ -345,10 +372,26 @@ namespace SailingGame.AI
                 done++;
                 Status(true);
             }
+            if (Has("-arenaPerf")) PerfLine();
             // the record of a battle cut short is dropped by the next start (Resume); this one's file is closed by OnDisable
             Status(true);
             Debug.Log($"[Arena] worker {worker}: {state}, {done} battles in the index ({done - doneAtStart} this run)");
             Application.Quit(0);
+        }
+
+        int perfFrame0; double perfReal0;
+
+        /// <summary>-arenaPerf: where a frame's time went, by the game's own timers (PerfTimer), ms a frame — to find what to cut.</summary>
+        void PerfLine()
+        {
+            int frames = Mathf.Max(Time.frameCount - perfFrame0, 1);
+            double real = (Time.realtimeSinceStartupAsDouble - perfReal0) * 1000.0;
+            var list = new List<KeyValuePair<string, Core.PerfTimer.Section>>(Core.PerfTimer.sections);
+            list.Sort((x, y) => y.Value.ticks.CompareTo(x.Value.ticks));
+            var s = new StringBuilder($"[Arena] perf: {frames} frames, {real / frames:F3} ms a frame in all;");
+            foreach (var kv in list)
+                s.Append($" {kv.Key} {kv.Value.ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / frames:F3}");
+            Debug.Log(s.ToString());
         }
 
         AIDifficulty Level()
