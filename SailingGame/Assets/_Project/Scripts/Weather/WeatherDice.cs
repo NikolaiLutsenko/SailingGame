@@ -13,8 +13,8 @@ namespace SailingGame.Weather
         /// <summary>By the wind, then in Precipitation's order: heavy fog, light fog, none, light rain, heavy rain, thunderstorm.</summary>
         static readonly float[][] Falls =
         {
-            new[] { 20f, 20f, 35f, 10f, 8f, 7f },
-            new[] { 15f, 18f, 42f, 12f, 8f, 5f },
+            new[] { 20f, 20f, 35f, 10f, 0f, 0f },
+            new[] { 15f, 18f, 42f, 12f, 8f, 0f },
             new[] { 0f, 0f, 65f, 18f, 12f, 5f },
             new[] { 0f, 0f, 60f, 20f, 13f, 7f },
             new[] { 0f, 0f, 40f, 20f, 25f, 15f },

@@ -16,6 +16,8 @@ namespace SailingGame.Weather
         const int RainClouds = 3, ThunderClouds = 4;
         /// <summary>Fog only up to this wind, Beaufort: the two weakest (Calm, Light).</summary>
         const int FogWind = 3;
+        /// <summary>From this wind, Beaufort: heavy rain from the second (Light), a thunderstorm from the third (Fresh).</summary>
+        const int HeavyRainWind = 3, ThunderWind = 4;
 
         public static bool IsFog(Precipitation p) => p <= Precipitation.LightFog;
         public static bool IsRain(Precipitation p) => p >= Precipitation.LightRain;
@@ -57,7 +59,12 @@ namespace SailingGame.Weather
         public static bool Allows(Precipitation p, Cloudiness c) =>
             c == null || !IsRain(p) || c.level >= (p == Precipitation.Thunderstorm ? ThunderClouds : RainClouds);
 
-        /// <summary>No fog in a wind.</summary>
-        public static bool Allows(Precipitation p, WeatherState s) => s == null || !IsFog(p) || s.beaufort <= FogWind;
+        /// <summary>No fog in a wind, no heavy rain or thunderstorm in a weak one.</summary>
+        public static bool Allows(Precipitation p, WeatherState s) => s == null || p switch
+        {
+            Precipitation.HeavyRain => s.beaufort >= HeavyRainWind,
+            Precipitation.Thunderstorm => s.beaufort >= ThunderWind,
+            _ => !IsFog(p) || s.beaufort <= FogWind,
+        };
     }
 }

@@ -458,13 +458,17 @@ namespace SailingGame.UI
         bool Fits(Precipitation p) => PrecipitationRules.Allows(p, time) && PrecipitationRules.Allows(p, state) && (cloudsChoice != null
             ? PrecipitationRules.Allows(p, cloudsChoice) : state == null || SomeClouds(state, p));
 
-        /// <summary>The precipitation after another choice: one it does not allow gives way (heavy fog to light, a thunderstorm to heavy rain, else none).</summary>
+        /// <summary>The precipitation after another choice: one it does not allow gives way (heavy fog to light, a thunderstorm to heavy rain, heavy rain to light, else none).</summary>
         public void FitPrecipitation()
         {
-            if (precipitation == null || Fits(precipitation.Value)) return;
-            var less = precipitation == Precipitation.HeavyFog ? Precipitation.LightFog
-                : precipitation == Precipitation.Thunderstorm ? Precipitation.HeavyRain : Precipitation.None;
-            precipitation = Fits(less) ? less : Precipitation.None;
+            while (precipitation != null && precipitation != Precipitation.None && !Fits(precipitation.Value))
+                precipitation = precipitation switch
+                {
+                    Precipitation.HeavyFog => Precipitation.LightFog,
+                    Precipitation.Thunderstorm => Precipitation.HeavyRain,
+                    Precipitation.HeavyRain => Precipitation.LightRain,
+                    _ => Precipitation.None,
+                };
         }
 
         /// <summary>This precipitation; the time, the clouds or the wind that do not allow it move to the nearest that do.</summary>
