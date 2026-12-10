@@ -6,7 +6,8 @@
 //   2 Composite — picture × what is seen through + the rain's light, at full resolution, not across edges;
 //   3 Drops — the falling drops round the camera;
 //   4 Tint — the colour of the clouds' bases over the map, remembered from the clouds' picture: the rain takes it;
-//   5 Within — one pixel: is the camera in heavy rain, followed slowly.
+//   5 Within — one pixel: a — is the camera in heavy rain, followed slowly; rgb — the haze's colour of all sides;
+//   6 Composite with the sun shafts — 2 and the shafts' own composite in one (2026-12-10: cheaper, the same picture).
 Shader "Hidden/SailingGame/Rain"
 {
     HLSLINCLUDE
@@ -14,13 +15,14 @@ Shader "Hidden/SailingGame/Rain"
     #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
     #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
     #include "../WeatherFog.hlsl"
+    #include "../SunShaftsLight.hlsl"
 
     TEXTURE2D(_RainMap);      // r: weak; g: heavy, × _RainSigma.y; b: how far down heavy reaches (1 — the sea); a: cloud
     float4 _CloudMapRect;     // the map's square: the clouds' near map's
     float4 _CloudLayer;       // x: the clouds' base, m
     Texture3D<float2> _CloudErosion;   // the clouds' tiling noise: r — Perlin fBm, 4 cells across its tile
     float4 _RainLook;         // x: dark; y: virga; z: fine streaks; w: the clouds' haze distance, m
-    float4 _RainSigma;        // x: weak rain's extinction, 1/m; y: the map's full heavy one; z: the drops' amount
+    float4 _RainSigma;        // x: weak rain's extinction, 1/m; y: the map's full heavy one; z: —
     float4 _RainWind;         // xy: downwind × the mean slant of the fall (m aside per m down); z: straight 0, an arc 1, a sharper one 2
     float4 _RainStreak;       // xy: how far the clouds' air has drifted, m; z: × a streak's width; w: how far rain fell, m
     float4 _RainKinds;        // drawn or not (F11): x weak, y heavy, z weak rain's virga, w the fine streaks
@@ -36,6 +38,9 @@ Shader "Hidden/SailingGame/Rain"
     float4 _RainSteps;        // x: the march's steps (a multiple of 4); y: skip four at a time where it is dry; z: a thunderstorm: denser by the sea
     TEXTURE2D(_RainTex);      // rgb: the rain's light; a: how much of what lies behind is seen
     TEXTURE2D(_RainEndTex);   // the ray's end, m (for the march: pass 5's pixel)
+    TEXTURE2D(_ShaftTex);     // the sun shafts, half resolution (SunShafts.shader): r: glow; g: their ray's end, m
+    float4 _ShaftSize;        // xy: its pixels
+    float4 _ShaftParams;      // the shafts' look
     SamplerState rain_trilinear_clamp_sampler;
     SamplerState rain_linear_clamp_sampler;
     SamplerState rain_linear_repeat_sampler;
@@ -94,6 +99,75 @@ Shader "Hidden/SailingGame/Rain"
         float3 c = WeatherFogColor(-dir);
         return lerp(dot(c, float3(0.2126, 0.7152, 0.0722)).xxx, c, 0.7);
     }
+
+    // The rain over the picture (rgb — added, a — how much of the picture stays), with the sun shafts or without
+    float4 Composite(float2 uv, const bool shafts)
+    {
+        // Off the edges the four pixels are one thing: one filtered read, and the ray's end is not needed at all
+        float4 ends = _RainEndTex.GatherRed(rain_linear_clamp_sampler, uv);
+        float nearest = min(min(ends.x, ends.y), min(ends.z, ends.w)), farthest = max(max(ends.x, ends.y), max(ends.z, ends.w));
+        bool flat = farthest - nearest < 0.03 * nearest, shaftFlat = true;
+        if (shafts)
+        {
+            float4 e = _ShaftTex.GatherGreen(rain_linear_clamp_sampler, uv);
+            float n = min(min(e.x, e.y), min(e.z, e.w)), m = max(max(e.x, e.y), max(e.z, e.w));
+            shaftFlat = m - n < 0.03 * n;
+        }
+        float4 c = 0.0;
+        float glow = 0.0;
+        [branch] if (flat) c = SAMPLE_TEXTURE2D_LOD(_RainTex, rain_linear_clamp_sampler, uv, 0);
+        if (shafts) glow = SAMPLE_TEXTURE2D_LOD(_ShaftTex, rain_linear_clamp_sampler, uv, 0).r;
+        [branch] if (!flat || !shaftFlat)
+        {
+            float3 dir = ViewDir(uv);
+            float end = RayEnd(uv, dir);
+            [branch] if (!flat)
+            {
+                float2 f = uv * _RainSize.xy - 0.5;
+                int2 at = int2(floor(f)), last = int2(_RainSize.xy) - 1;
+                f -= floor(f);
+                float4 sum = 0.0;
+                float w = 0.0;
+                [unroll] for (int k = 0; k < 4; k++)
+                {
+                    int2 o = int2(k & 1, k >> 1);
+                    int2 a = clamp(at + o, 0, last);
+                    float2 b = lerp(1.0 - f, f, float2(o));
+                    float kw = (b.x * b.y + 0.001) / (0.02 + abs(LOAD_TEXTURE2D(_RainEndTex, a).r - end) / max(end, 1.0));
+                    sum += LOAD_TEXTURE2D(_RainTex, a) * kw;
+                    w += kw;
+                }
+                c = sum / w;
+            }
+            [branch] if (shafts && !shaftFlat)
+            {
+                // The shafts' rays end sooner: at the clouds' very base, and 20 km at most (SunShafts.shader)
+                float shaftEnd = min(end, 20000.0);
+                if (dir.y > 1e-4) shaftEnd = min(shaftEnd, max(_CloudLayer.x - _WorldSpaceCameraPos.y, 0.0) / dir.y);
+                float2 sf = uv * _ShaftSize.xy - 0.5;
+                int2 sat = int2(floor(sf)), slast = int2(_ShaftSize.xy) - 1;
+                sf -= floor(sf);
+                float ssum = 0.0, sw = 0.0;
+                [unroll] for (int n2 = 0; n2 < 4; n2++)
+                {
+                    int2 so = int2(n2 & 1, n2 >> 1);
+                    float2 v = LOAD_TEXTURE2D(_ShaftTex, clamp(sat + so, 0, slast)).rg;
+                    float2 sb = lerp(1.0 - sf, sf, float2(so));
+                    float skw = (sb.x * sb.y + 0.001) / (0.02 + abs(v.g - shaftEnd) / max(shaftEnd, 1.0));
+                    ssum += v.r * skw;
+                    sw += skw;
+                }
+                glow = ssum / sw;
+            }
+        }
+        float3 light = shafts ? SunShaftsLight(glow, _ShaftParams) : 0.0;
+        // Nothing here: nothing to blend
+        if (c.a > 0.998 && max(c.r, max(c.g, c.b)) < 0.002 && max(light.r, max(light.g, light.b)) < 0.0005) discard;
+        if (any(isnan(c))) c = float4(0, 0, 0, 1);
+        if (any(isnan(light))) light = 0.0;
+        return float4(c.rgb + light, c.a);
+    }
+
     ENDHLSL
 
     SubShader
@@ -155,10 +229,10 @@ Shader "Hidden/SailingGame/Rain"
                 // Each step is lit by itself and covered by the rain before it (2026-12-10, the user: from inside the rain
                 // other virgas were dark blobs — one colour and distance for the whole ray let a far one darken the near veil)
                 float3 haze = HazeColor(dir), light = 0.0;
-                float3 around = HazeColor(float3(0.0, -1.0, 0.0));   // the same of all sides
+                float3 around = LOAD_TEXTURE2D(_RainEndTex, int2(0, 0)).rgb;   // the same of all sides
                 const float3 w = float3(0.2126, 0.7152, 0.0722);
                 float hazeLum = dot(haze, w);
-                float within = LOAD_TEXTURE2D(_RainEndTex, int2(0, 0)).r;   // is the camera itself in heavy rain, 0..1
+                float within = LOAD_TEXTURE2D(_RainEndTex, int2(0, 0)).a;   // is the camera itself in heavy rain, 0..1
                 int steps = (int)_RainSteps.x;
                 [loop] for (int s = 0; s < steps; s += 4)
                 {
@@ -236,9 +310,9 @@ Shader "Hidden/SailingGame/Rain"
                     // Heavy rain hides the sun: toward a low one it is not its orange haze, but that of all sides
                     light += a * lerp(lerp(haze, min(haze, around), 0.8 * part) * (0.9 * shade), cloud, own);
                     T *= exp(-od);
-                    if (T < 0.015) break;
+                    if (T < 0.03) break;
                 }
-                if (T < 0.015) break;
+                if (T < 0.03) break;
                 }
 
                 o.rain = float4(light, T);
@@ -283,26 +357,7 @@ Shader "Hidden/SailingGame/Rain"
             #pragma vertex Vert
             #pragma fragment frag
 
-            float4 frag(Varyings i) : SV_Target
-            {
-                float end = RayEnd(i.uv, ViewDir(i.uv));
-                float2 f = i.uv * _RainSize.xy - 0.5;
-                int2 at = int2(floor(f)), last = int2(_RainSize.xy) - 1;
-                f -= floor(f);
-                float4 sum = 0.0;
-                float w = 0.0;
-                [unroll] for (int k = 0; k < 4; k++)
-                {
-                    int2 o = int2(k & 1, k >> 1);
-                    int2 a = clamp(at + o, 0, last);
-                    float2 b = lerp(1.0 - f, f, float2(o));
-                    float kw = (b.x * b.y + 0.001) / (0.02 + abs(LOAD_TEXTURE2D(_RainEndTex, a).r - end) / max(end, 1.0));
-                    sum += LOAD_TEXTURE2D(_RainTex, a) * kw;
-                    w += kw;
-                }
-                float4 c = sum / w;
-                return any(isnan(c)) ? float4(0, 0, 0, 1) : c;
-            }
+            float4 frag(Varyings i) : SV_Target { return Composite(i.uv, false); }
             ENDHLSL
         }
 
@@ -340,10 +395,9 @@ Shader "Hidden/SailingGame/Rain"
                 // Weak rain: finer drops, and more of them than its share of a downpour (2026-12-10, the user: they were
                 // too big); heavy: full size
                 float big = lerp(0.55, 1.0, smoothstep(0.02, 0.3, m.g));
-                float power = max(m.r * 0.32, saturate(0.35 + m.g * 0.65) * smoothstep(0.02, 0.35, m.g)) * _RainSigma.z;
+                float power = max(m.r * 0.32, saturate(0.35 + m.g * 0.65) * smoothstep(0.02, 0.35, m.g));
                 float3 r = Hash(drop + 1.0), r2 = Hash(drop + 7919.0);
-                if (r2.x >= power / 3.0 ||   // (the knob goes to × 3)
-                     cam.y > _CloudLayer.x) return o;
+                if (r2.x >= power || cam.y > _CloudLayer.x) return o;
 
                 // A third each within ±6, ±15 and ±35 m: near ones big, far ones many
                 float side = drop % 3u == 0u ? 12.0 : drop % 3u == 1u ? 30.0 : 70.0;
@@ -452,9 +506,22 @@ Shader "Hidden/SailingGame/Rain"
                 float3 cam = _WorldSpaceCameraPos;
                 float2 uv = MapUV(cam.xz + FellFrom(max(cam.y, 0.0), max(_CloudLayer.x, 100.0)));
                 float now = smoothstep(0.02, 0.35, _RainKinds.y * SAMPLE_TEXTURE2D_LOD(_RainMap, rain_trilinear_clamp_sampler, uv, 3.0).g);
-                float past = LOAD_TEXTURE2D(_RainTintPast, int2(0, 0)).r;
-                return _RainTintK.z > 0.5 && past >= 0.0 && past <= 1.0 ? lerp(past, now, _RainTintK.w) : now;
+                float past = LOAD_TEXTURE2D(_RainTintPast, int2(0, 0)).a;
+                return float4(HazeColor(float3(0.0, -1.0, 0.0)), _RainTintK.z > 0.5 && past >= 0.0 && past <= 1.0 ? lerp(past, now, _RainTintK.w) : now);
             }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "Composite with the sun shafts"
+            Blend One SrcAlpha
+            ColorMask RGB
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment frag
+
+            float4 frag(Varyings i) : SV_Target { return Composite(i.uv, true); }
             ENDHLSL
         }
     }

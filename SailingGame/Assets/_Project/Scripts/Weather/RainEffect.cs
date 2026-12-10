@@ -1,4 +1,5 @@
 using System.Collections;
+using SailingGame.Ship;
 using SailingGame.Wind;
 using Unity.Collections;
 using UnityEngine;
@@ -29,15 +30,25 @@ namespace SailingGame.Weather
 
         [Header("What of it is drawn (F11, to judge one without the others)")]
         public bool weakOn = true;
-        public bool heavyOn = true, weakVirgaOn = true, streaksOn = true, dropsOn = true, seaOn = true, anvilsOn = true;
+        public bool heavyOn = true, weakVirgaOn = true, streaksOn = true, dropsOn = true, seaOn = true;
+
+        [Header("Showers")]
+        [Tooltip("In dry weather: the cumulonimbus far off rain, for the view only; nearing the player they fade away")]
+        public bool far = true;
+        [Tooltip("... none nearer than x, whole from y, km")]
+        public Vector2 farKm = new Vector2(5f, 8f);
+        // By the mode (2026-12-10, the user): None, Weak, Heavy, Storm. Besides what falls from the cumulonimbus: dry
+        // weather — strong, far off only; weak and heavy rain — strong; a thunderstorm — walls
+        [Tooltip("The share of the map under strong showers of any clouds, by the mode")]
+        public float[] showers = { 0f, 0f, 0.10f, 0.25f };
 
         [Header("Cheaper (F11, to compare): the march at a quarter of the resolution, dry stretches left out, 24 steps of 40")]
         public bool quarter = true;
         public bool skipDry = false, fewSteps = true;   // (under many clouds next to nothing is dry: it only costs)
 
         [Header("Look")]
-        [Tooltip("The share of the clouds' area with weak rain under it (a black and white noise over the clouds)")]
-        [Range(0f, 1f)] public float weakShare = 0.4f;
+        [Tooltip("The share of the map under weak rain, by the mode (a black and white noise over the clouds: no more than there are)")]
+        public float[] weakShare = { 0f, 0.4f, 0.4f, 0.6f };
         [Tooltip("How much darker the rain is than the cloud it falls from: 0 — of its colour, 1 — black, −1 — twice as bright")]
         [Range(-1f, 1f)] public float dark = 0.2f;
         [Tooltip("Virga: how much the streaks thin out from the cloud down, where they do not reach the sea in full; below 0 — they thicken")]
@@ -52,8 +63,6 @@ namespace SailingGame.Weather
         [Range(0f, 3f)] public float dropAmount = 1f;
         [Tooltip("How uneven a storm's rain is: 0 — the same all over, 1 — one side pours, the other is a thin virga")]
         [Range(0f, 1.5f)] public float uneven = 1f;
-        [Tooltip("How thick the virga under an anvil's wing is")]
-        [Range(0f, 4f)] public float anvilVirga = 1f;
         [Tooltip("How dark the rain's shade on the sea and the ships is: under a downpour always, and along a low sun's way through the rain")]
         [Range(0f, 1f)] public float shade = 1f;
         [Tooltip("How much less the sea mirrors the sun in the heaviest rain (the sky — 0.45 of it); less in a lighter one")]
@@ -107,7 +116,9 @@ namespace SailingGame.Weather
         Vector3 dropsMoved;    // how far the drops have, m (within 420: a whole number of each of their cubes)
 
         /// <summary>Rain wanted now: the map is built and the pass drawn (with clouds in the sky).</summary>
-        public bool On => show && mode != RainMode.None && probe != 0;
+        public bool On => show && (mode != RainMode.None || far) && probe != 0;
+        /// <summary>Only the far showers: no heavy rain by the player.</summary>
+        public bool FarOnly => far && mode == RainMode.None;
 
         static float Sigma(float seeKm) => 2.9f / (1000f * Mathf.Max(seeKm, 0.05f));
         /// <summary>The map keeps heavy rain as a share of this extinction, 1/m.</summary>
@@ -118,30 +129,60 @@ namespace SailingGame.Weather
 
         /// <summary>For the map: x — the noise's threshold; y, z — heavy rain from … to (shares of FullSigma); w — how
         /// broken into columns the mass is (0.9 — with gaps, 0.35 — a wall).</summary>
-        public Vector4 MapParams
+        public Vector4 MapParams(float coverage)
+        {
+            float th = mode == RainMode.None ? 1.1f : Threshold(OfClouds(weakShare[(int)mode], coverage)), full = FullSigma;
+            float strong = Sigma(seeStrong) / full, wall = Sigma(seeWall) / full;
+            return mode == RainMode.Storm ? new Vector4(th, wall, wall, 0.35f) : new Vector4(th, 0.8f * strong, strong, 0.9f);
+        }
+
+        /// <summary>A share of the map as one of the clouds' area (they cover about this much at a coverage; their thin
+        /// edges have no rain).</summary>
+        static float OfClouds(float share, float coverage) =>
+            Mathf.Min(1.2f * share / Mathf.Clamp(1.2f * coverage - 0.1f, 0.1f, 0.95f), 1f);
+
+        static float Threshold(float share)
+        {
+            float f = Mathf.Clamp01(share) * 10f;
+            int i = Mathf.Min((int)f, 9);
+            return Mathf.Lerp(ShareThreshold[i], ShareThreshold[i + 1], f - i);
+        }
+
+        /// <summary>For the map: the showers' noise threshold and strength; z — dry weather.</summary>
+        public Vector4 ShowersParams(float coverage)
+        {
+            float share = showers[(int)mode], dry = mode == RainMode.None ? 1f : 0f;
+            return share <= 0f ? new Vector4(1.1f, 0f, dry, 0f)
+                : new Vector4(Threshold(Mathf.Min(OfClouds(share, coverage), 0.9f)), Sigma(seeStrong) / FullSigma, dry, 0f);
+        }
+
+        /// <summary>For the map: where there is no heavy rain (round the player's ship; without one — the camera).</summary>
+        public Vector4 NearParams
         {
             get
             {
-                float f = Mathf.Clamp01(weakShare) * 10f;
-                int i = Mathf.Min((int)f, 9);
-                float th = Mathf.Lerp(ShareThreshold[i], ShareThreshold[i + 1], f - i), full = FullSigma;
-                float medium = Sigma(seeMedium) / full, strong = Sigma(seeStrong) / full, wall = Sigma(seeWall) / full;
-                return mode switch
+                if (!FarOnly) return Vector4.zero;
+                if (player == null && Time.unscaledTime > nextSearch)
                 {
-                    RainMode.Heavy => new Vector4(th, medium, strong, 0.9f),
-                    RainMode.Storm => new Vector4(th, strong, wall, 0.35f),
-                    _ => new Vector4(th, 0f, 0f, 1f),
-                };
+                    nextSearch = Time.unscaledTime + 1f;
+                    var input = FindFirstObjectByType<PlayerShipInput>();
+                    player = input != null ? input.transform : null;
+                }
+                var cam = Camera.main;
+                var at = player != null ? player : cam != null ? cam.transform : null;
+                if (at == null) return Vector4.zero;
+                float from = farKm.x * 1000f;
+                return new Vector4(at.position.x, at.position.z, from, Mathf.Max(farKm.y * 1000f, from + 100f));
             }
         }
+        Transform player;
+        float nextSearch;
 
         static readonly int LookId = Shader.PropertyToID("_RainLook"), SigmaId = Shader.PropertyToID("_RainSigma"),
             WindId = Shader.PropertyToID("_RainWind"), StreakId = Shader.PropertyToID("_RainStreak"),
             KindsId = Shader.PropertyToID("_RainKinds"), DropMoveId = Shader.PropertyToID("_RainDropMove"), DropDirId = Shader.PropertyToID("_RainDropDir"),
             StepsId = Shader.PropertyToID("_RainSteps"), OverShaftsId = Shader.PropertyToID("_RainOverShafts"),
-            SeaId = Shader.PropertyToID("_RainSea"), SeaLookId = Shader.PropertyToID("_RainSeaLook"), AnvilVirgaId = Shader.PropertyToID("_CloudAnvilVirga"),
-            AnvilVirgaThickId = Shader.PropertyToID("_CloudAnvilVirgaThick");
-        const float AnvilVirgaDepth = 3500f;   // how far the rain hangs under an anvil's wing, m
+            SeaId = Shader.PropertyToID("_RainSea"), SeaLookId = Shader.PropertyToID("_RainSeaLook");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Create()
@@ -177,11 +218,14 @@ namespace SailingGame.Weather
             if (material != null) Destroy(material);
         }
 
+        /// <summary>The rain's pass is in the main camera's frame now: it lays the sun shafts over too.</summary>
+        public bool Drawn { get; private set; }
+
         void OnCamera(ScriptableRenderContext context, Camera cam)
         {
             if (cam != Camera.main) return;
+            Drawn = false;
             Shader.SetGlobalVector(SeaId, Vector4.zero);
-            Shader.SetGlobalVector(AnvilVirgaId, Vector4.zero);
             Shader.SetGlobalVector(OverShaftsId, Vector4.zero);   // no rain drawn: the sun shafts are as they were
             var clouds = WeatherClouds.Instance;
             if (!On || probe == 1 || clouds == null || !clouds.RainReady) return;
@@ -197,21 +241,21 @@ namespace SailingGame.Weather
             pass.divisor = (Cheaper & 1) != 0 ? 4 : 2;
             material.SetVector(StepsId, new Vector4((Cheaper & 4) != 0 ? 24f : 40f, (Cheaper & 2) != 0 ? 1f : 0f, mode == RainMode.Storm ? 1f : 0f, 0f));
             bool streaksNow = streaksOn && probe != 2;
+            pass.dropAmount = dropAmount;
             pass.drops = dropsOn && dropAmount > 0f && (probe < 0 || probe == 4);
             Shader.SetGlobalVector(SeaLookId, new Vector4(seaDull, heavyOn ? FullSigma : 0f, weakOn ? Sigma(seeWeak) : 0f, 0f));
             material.SetVector(LookId, new Vector4(dark, virga, streaks, Mathf.Max(clouds.look.hazeDistance, 1f)));
             material.SetVector(SigmaId, new Vector4(Sigma(seeWeak), FullSigma, dropAmount, 0f));
             material.SetVector(WindId, new Vector4(downwind.x * tilt, downwind.z * tilt, Mathf.Max(bend, 0f), 0f));
-            bool heavyNow = heavyOn && mode >= RainMode.Heavy, allNow = probe < 0 || probe == 4;
+            bool heavyNow = heavyOn, allNow = probe < 0 || probe == 4;
             Shader.SetGlobalVector(OverShaftsId, new Vector4(downwind.x * tilt, downwind.z * tilt, Mathf.Max(bend, 0f), heavyNow ? 1f : 0f));
             if (seaOn && allNow) Shader.SetGlobalVector(SeaId, new Vector4(downwind.x * tilt, downwind.z * tilt, weakOn ? 1f : 0f, heavyNow ? 1f : 0f));
-            Shader.SetGlobalFloat(AnvilVirgaThickId, anvilVirga);
-            if (anvilsOn && anvilVirga > 0f && heavyNow && allNow) Shader.SetGlobalVector(AnvilVirgaId, new Vector4(AnvilVirgaDepth, fallen, downwind.x * tilt, downwind.z * tilt));
             material.SetVector(StreakId, new Vector4(clouds.Drift.x, clouds.Drift.y, Mathf.Max(streakWidth, 0.1f), fallen));
             material.SetVector(KindsId, new Vector4(weakOn ? 1f : 0f, heavyOn ? 1f : 0f, weakVirgaOn ? 1f : 0f, streaksNow ? 1f : 0f));
             material.SetVector(DropMoveId, dropsMoved);
             material.SetVector(DropDirId, drop.normalized);
             data.scriptableRenderer.EnqueuePass(pass);
+            Drawn = true;
         }
 
         // The perf log's lines say what rain there was
@@ -289,7 +333,7 @@ namespace SailingGame.Weather
         // What is drawn while measuring: −1 — as it should be; 0 — no rain; 1 — its map only; 2 — the air without the
         // fine streaks; 3 — with them; 4 — with the drops too: all
         int probe = -1;
-        static readonly string[] ProbeNames = { "no rain", "map only", "+ air", "+ streaks", "+ drops, sea, anvils" };
+        static readonly string[] ProbeNames = { "no rain", "map only", "+ air", "+ streaks", "+ drops, sea" };
 
         // The other measurement: what each way to make it cheaper saves. Bits: 1 — quarter, 2 — skipDry, 4 — fewSteps
         static readonly string[] CheapNames = { "no rain", "as it was", "1/4 res", "skip dry", "24 steps", "all three" };

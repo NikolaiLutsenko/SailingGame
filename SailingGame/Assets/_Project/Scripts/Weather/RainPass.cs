@@ -8,20 +8,22 @@ namespace SailingGame.Weather
 {
     /// <summary>
     /// The rain's render pass (Hidden/SailingGame/Rain): the march at a quarter (or half) of the resolution, its smoothing, then laid over the
-    /// picture, and the drops round the camera — after the transparents (sea, smoke), before the sun shafts and the
+    /// picture, and the drops round the camera — after the transparents (sea, smoke), before the
     /// post-processing. Enqueued by RainEffect.
     /// </summary>
     public class RainPass : ScriptableRenderPass
     {
         readonly Material material;
-        readonly MaterialPropertyBlock[] props = { new MaterialPropertyBlock(), new MaterialPropertyBlock(), new MaterialPropertyBlock(), new MaterialPropertyBlock(), new MaterialPropertyBlock(), new MaterialPropertyBlock() };
+        readonly MaterialPropertyBlock[] props = { new MaterialPropertyBlock(), new MaterialPropertyBlock(), new MaterialPropertyBlock(), new MaterialPropertyBlock(), new MaterialPropertyBlock(), new MaterialPropertyBlock(), new MaterialPropertyBlock() };
 
         static readonly int TexId = Shader.PropertyToID("_RainTex"), EndId = Shader.PropertyToID("_RainEndTex"),
             SizeId = Shader.PropertyToID("_RainSize"), PictureId = Shader.PropertyToID("_RainCloudPicture"),
             PictureVPId = Shader.PropertyToID("_RainCloudVP");
         static readonly int TintId = Shader.PropertyToID("_RainTint"), TintPastId = Shader.PropertyToID("_RainTintPast"),
-            TintRectId = Shader.PropertyToID("_RainTintRect"), TintKId = Shader.PropertyToID("_RainTintK");
-        const int DropCount = 24000, TintSide = 64;
+            TintRectId = Shader.PropertyToID("_RainTintRect"), TintKId = Shader.PropertyToID("_RainTintK"), AroundId = Shader.PropertyToID("_RainAround");
+        static readonly int ShaftTexId = Shader.PropertyToID("_ShaftTex"), ShaftSizeId = Shader.PropertyToID("_ShaftSize"),
+            ShaftParamsId = Shader.PropertyToID("_ShaftParams");
+        const int DropCount = 8000, TintSide = 64;
 
         // The clouds' bases' colour over the rain's map, remembered from frame to frame
         RTHandle tintA, tintB;
@@ -33,13 +35,14 @@ namespace SailingGame.Weather
 
         /// <summary>Set by RainEffect each frame.</summary>
         public bool drops;
+        public float dropAmount = 1f;   // × DropCount of them
         public int divisor = 4;   // the march's resolution: the screen's / this
 
         class PassData
         {
             public Material material;
             public int pass, vertices;
-            public TextureHandle tex, end;
+            public TextureHandle tex, end, shafts;
             public int texId;
             public MaterialPropertyBlock props;
         }
@@ -81,8 +84,8 @@ namespace SailingGame.Weather
 
             tintA ??= RTHandles.Alloc(TintSide, TintSide, colorFormat: GraphicsFormat.R16G16B16A16_SFloat, filterMode: FilterMode.Bilinear, wrapMode: TextureWrapMode.Clamp, name: "Rain Tint A");
             tintB ??= RTHandles.Alloc(TintSide, TintSide, colorFormat: GraphicsFormat.R16G16B16A16_SFloat, filterMode: FilterMode.Bilinear, wrapMode: TextureWrapMode.Clamp, name: "Rain Tint B");
-            withinA ??= RTHandles.Alloc(1, 1, colorFormat: GraphicsFormat.R16_SFloat, filterMode: FilterMode.Point, name: "Rain Within A");
-            withinB ??= RTHandles.Alloc(1, 1, colorFormat: GraphicsFormat.R16_SFloat, filterMode: FilterMode.Point, name: "Rain Within B");
+            withinA ??= RTHandles.Alloc(1, 1, colorFormat: GraphicsFormat.R16G16B16A16_SFloat, filterMode: FilterMode.Point, name: "Rain Within A");
+            withinB ??= RTHandles.Alloc(1, 1, colorFormat: GraphicsFormat.R16G16B16A16_SFloat, filterMode: FilterMode.Point, name: "Rain Within B");
             Vector4 rect = clouds != null ? clouds.NearRect : default;
             Vector2 air = clouds != null ? clouds.Drift : default;
             bool good = Time.frameCount - tintFrame < 30 && tintRect.z > 0f;
@@ -95,13 +98,22 @@ namespace SailingGame.Weather
             TextureHandle tint = renderGraph.ImportTexture(tintFlip ? tintA : tintB);
             TextureHandle withinPast = renderGraph.ImportTexture(tintFlip ? withinB : withinA);
             TextureHandle within = renderGraph.ImportTexture(tintFlip ? withinA : withinB);
+            Shader.SetGlobalTexture(AroundId, tintFlip ? withinA : withinB);   // the sea, drawn before, reads the last one made
             tintFlip = !tintFlip;
             Draw(renderGraph, "Rain Within", 5, within, none, withinPast, none, none);
             Draw(renderGraph, "Rain Tint", 4, tint, none, past, none, none);
 
             Draw(renderGraph, "Rain March", 0, march, end, tint, within, depth);
             Draw(renderGraph, "Rain Blur", 1, blur, none, march, end, none);
-            Draw(renderGraph, "Rain Composite", 2, resources.activeColorTexture, none, blur, end, depth);
+            // With the sun shafts, if their pass has left them (SunShaftsPass): one full-screen blend instead of two
+            var left = frameData.GetOrCreate<SunShaftsPass.ForRain>();
+            if (left.tex.IsValid())
+            {
+                props[6].SetVector(ShaftSizeId, left.size);
+                props[6].SetVector(ShaftParamsId, left.look);
+                Draw(renderGraph, "Rain and Sun Shafts Composite", 6, resources.activeColorTexture, none, blur, end, depth, default, left.tex);
+            }
+            else Draw(renderGraph, "Rain Composite", 2, resources.activeColorTexture, none, blur, end, depth);
             if (drops) Draw(renderGraph, "Rain Drops", 3, resources.activeColorTexture, none, none, none, none, resources.activeDepthTexture);
         }
 
@@ -113,26 +125,29 @@ namespace SailingGame.Weather
 
         /// <summary>One full-screen pass of the shader; target2 — its second output; tex, end — what it reads of ours,
         /// depth — the scene's.</summary>
-        void Draw(RenderGraph graph, string name, int pass, TextureHandle target, TextureHandle target2, TextureHandle tex, TextureHandle end, TextureHandle depth, TextureHandle test = default)
+        void Draw(RenderGraph graph, string name, int pass, TextureHandle target, TextureHandle target2, TextureHandle tex, TextureHandle end, TextureHandle depth, TextureHandle test = default, TextureHandle shafts = default)
         {
             using var builder = graph.AddRasterRenderPass<PassData>(name, out var data);
             data.material = material;
             data.pass = pass;
             data.tex = tex;
             data.end = end;
-            data.texId = pass == 0 ? TintId : pass >= 4 ? TintPastId : TexId;
+            data.shafts = shafts;
+            data.texId = pass == 0 ? TintId : pass == 4 || pass == 5 ? TintPastId : TexId;
             data.props = props[pass];
-            data.vertices = pass == 3 ? DropCount * 6 : 3;
+            data.vertices = pass == 3 ? (int)(DropCount * dropAmount) * 6 : 3;
             if (tex.IsValid()) builder.UseTexture(tex);
             if (end.IsValid()) builder.UseTexture(end);
+            if (shafts.IsValid()) builder.UseTexture(shafts);
             if (depth.IsValid()) builder.UseTexture(depth);
-            builder.SetRenderAttachment(target, 0, pass == 2 || pass == 3 ? AccessFlags.ReadWrite : AccessFlags.WriteAll);
+            builder.SetRenderAttachment(target, 0, pass == 2 || pass == 3 || pass == 6 ? AccessFlags.ReadWrite : AccessFlags.WriteAll);
             if (target2.IsValid()) builder.SetRenderAttachment(target2, 1, AccessFlags.WriteAll);
             if (test.IsValid()) builder.SetRenderAttachmentDepth(test, AccessFlags.Read);
             builder.SetRenderFunc((PassData d, RasterGraphContext ctx) =>
             {
                 if (d.tex.IsValid()) d.props.SetTexture(d.texId, d.tex);
                 if (d.end.IsValid()) d.props.SetTexture(EndId, d.end);
+                if (d.shafts.IsValid()) d.props.SetTexture(ShaftTexId, d.shafts);
                 ctx.cmd.DrawProcedural(Matrix4x4.identity, d.material, d.pass, MeshTopology.Triangles, d.vertices, 1, d.props);
             });
         }

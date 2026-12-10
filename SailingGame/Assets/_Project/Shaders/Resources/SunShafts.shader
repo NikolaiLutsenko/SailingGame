@@ -5,7 +5,8 @@
 //     is carried along the sun down to the sea and reads the clouds' shadow there: lit air glows. A gap counts by how
 //     much shade stands round it (1 − mean): a hole in the clouds shines, an open sky makes no milky haze;
 //   2 Blur — the 4×4 pattern of the steps' offsets smoothed away, not across edges;
-//   3 Composite — added to the picture at full resolution, not across edges, softly capped.
+//   3 Composite — added to the picture at full resolution, not across edges, softly capped. In rain it is not drawn: the
+//     rain's composite lays both over at once (Rain.shader, pass 6).
 // A shaft lands on the very patch of sunlit sea it belongs to: both read the same map.
 Shader "Hidden/SailingGame/SunShafts"
 {
@@ -14,6 +15,7 @@ Shader "Hidden/SailingGame/SunShafts"
     #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
     #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
     #include "../WeatherFog.hlsl"
+    #include "../SunShaftsLight.hlsl"
 
     float4 _CloudLayer;       // x: the clouds' base, m (Weather/WeatherClouds)
     float4 _ShaftParams;      // x: strength (with the sun's height); y: side glow; z: edge sharpness; w: cap
@@ -237,12 +239,7 @@ Shader "Hidden/SailingGame/SunShafts"
                 }
                 float glow = sum / w;
 
-                // The light of the gaps: the sun's own colour, or an overcast's warm one
-                float3 sun = _MainLightColor.rgb * lerp(float3(1, 1, 1), _WeatherSunGap.rgb, _WeatherSunGap.w);
-                float3 c = sun * (glow * _ShaftParams.x);
-                // Softly capped by its brightest channel, the hue kept: never a white-out
-                float m = max(c.r, max(c.g, c.b)), cap = max(_ShaftParams.w, 1e-3);
-                c *= m > 1e-5 ? cap * (1.0 - exp(-m / cap)) / m : 0.0;
+                float3 c = SunShaftsLight(glow, _ShaftParams);
                 return half4(any(isnan(c)) ? float3(0, 0, 0) : c, 0);
             }
             ENDHLSL

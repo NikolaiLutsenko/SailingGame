@@ -8,7 +8,8 @@ namespace SailingGame.Weather
 {
     /// <summary>
     /// The sun shafts' render pass (Hidden/SailingGame/SunShafts): the gaps' mean, the march at half resolution, its
-    /// smoothing, then added to the picture — after the transparents (sea, smoke), before the post-processing (bloom).
+    /// smoothing, then added to the picture (in rain: by RainPass) — after the transparents (sea, smoke), before the
+    /// post-processing (bloom).
     /// Enqueued by SunShafts.
     /// </summary>
     public class SunShaftsPass : ScriptableRenderPass
@@ -19,7 +20,16 @@ namespace SailingGame.Weather
         readonly MaterialPropertyBlock[] props = { new MaterialPropertyBlock(), new MaterialPropertyBlock(), new MaterialPropertyBlock(), new MaterialPropertyBlock() };
 
         static readonly int MeanTexId = Shader.PropertyToID("_ShaftMeanTex"), TexId = Shader.PropertyToID("_ShaftTex"),
-            SizeId = Shader.PropertyToID("_ShaftSize");
+            SizeId = Shader.PropertyToID("_ShaftSize"), ParamsId = Shader.PropertyToID("_ShaftParams");
+
+        /// <summary>The shafts left for the rain's pass to lay over together with the rain (RainPass).</summary>
+        public class ForRain : ContextItem
+        {
+            public TextureHandle tex;
+            public Vector4 size;
+            public Vector4 look;   // _ShaftParams
+            public override void Reset() => tex = TextureHandle.nullHandle;
+        }
 
         class PassData
         {
@@ -32,7 +42,7 @@ namespace SailingGame.Weather
         public SunShaftsPass(Material material)
         {
             this.material = material;
-            renderPassEvent = RenderPassEvent.BeforeRenderingPostProcessing;
+            renderPassEvent = RenderPassEvent.BeforeRenderingPostProcessing - 2;   // before the rain (RainPass)
         }
 
         public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)
@@ -51,6 +61,15 @@ namespace SailingGame.Weather
             Draw(renderGraph, "Sun Shafts Mean", 0, mean, TextureHandle.nullHandle, 0, TextureHandle.nullHandle);
             Draw(renderGraph, "Sun Shafts March", 1, march, mean, MeanTexId, depth);
             Draw(renderGraph, "Sun Shafts Blur", 2, blur, march, TexId, TextureHandle.nullHandle);
+            var rain = RainEffect.Instance;
+            if (rain != null && rain.Drawn)
+            {
+                var left = frameData.GetOrCreate<ForRain>();
+                left.tex = blur;
+                left.size = material.GetVector(SizeId);
+                left.look = material.GetVector(ParamsId);
+                return;
+            }
             Draw(renderGraph, "Sun Shafts Composite", 3, resources.activeColorTexture, blur, TexId, depth);
         }
 

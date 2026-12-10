@@ -349,6 +349,10 @@ Texture2D<float4> _RainMap;
 float4 _RainParams;                 // x: the weak rain's noise threshold; y, z: heavy from … to; w: how broken into columns
 
 float4 _RainWall;                   // xy: downwind (unit); z: a thunderstorm's wall, 0..1
+float4 _RainShowers;                // strong showers under any clouds: x: their noise's threshold; y: strength (0 — none);
+                                    // z: 1 — dry weather: weak rain only by the far showers
+float4 _RainNear;                   // heavy rain only far from the player: xy: the ship, m; z: none to here; w: whole from
+                                    // here (0 — everywhere)
 float4 _RainUneven;                 // x: how uneven a storm's rain is; y: its heavy side is up to ± this off the lee, rad;
                                     // z: the weakest storm's strength
 
@@ -395,6 +399,10 @@ void Rain(uint3 id : SV_DispatchThreadID)
             float side = smoothstep(0.0, 1.0, sides.x + (Fbm(q / 2600.0 + 19.3) - 0.5) * 0.9);
             float amount = lerp(0.22, 1.25, side) * sides.y * lerp(0.6, 1.15, smoothstep(0.35, 0.6, columns));
             amount = max(lerp(0.8, amount, _RainUneven.x), 0.08);
+            // The rear thins out slowly, in torn columns (2026-12-10, the user: as sharp as the front)
+            float body = 1.0 - smoothstep(0.05, 0.66, r);
+            float torn = body * smoothstep(0.3, 0.62, columns + (body - 0.5) * 0.25);
+            c = lerp(c, min(c, torn), (1.0 - side) * lerp(0.6, 1.0, _RainWall.z) * min(_RainUneven.x, 1.0));
             // A thunderstorm's wall: its lee front whole and sharp-edged, at its strongest; the rear as it was
             [branch] if (_RainWall.z > 0.0)
             {
@@ -407,6 +415,19 @@ void Rain(uint3 id : SV_DispatchThreadID)
             o.g = c * lerp(_RainParams.y, _RainParams.z, power) * amount;
             o.b = lerp(0.25, 1.0, smoothstep(0.12, 0.5, c * amount));
             weak = max(weak, smoothstep(0.0, 0.1, c));   // under virga it always rains weakly (the user)
+        }
+        [branch] if (_RainShowers.y > 0.0 && m.x > 0.2)
+        {
+            float sc = smoothstep(_RainShowers.x - 0.03, _RainShowers.x + 0.07, Fbm(q / 3200.0 + 143.7)) * smoothstep(0.25, 0.45, m.x);
+            o.g = max(o.g, sc * _RainShowers.y * lerp(0.5, 1.1, smoothstep(0.3, 0.7, Fbm(q / 1300.0 + 11.3))));
+            o.b = max(o.b, lerp(0.3, 1.0, smoothstep(0.2, 0.7, sc)));
+            weak = max(weak, smoothstep(0.0, 0.15, sc));
+        }
+        [branch] if (_RainNear.w > 0.0)
+        {
+            float far = smoothstep(_RainNear.z, _RainNear.w, distance(q + _MapDrift.xy, _RainNear.xy));
+            o.g *= far;
+            weak *= lerp(1.0, far, _RainShowers.z);
         }
         o.r = weak;
         o.a = cloud;

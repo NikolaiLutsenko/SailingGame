@@ -165,6 +165,7 @@ Shader "SailingGame/Ocean"
             Texture2D<float4> _RainMap;   // r: weak; g: heavy; b: how far down heavy reaches
             float4 _RainSea;              // xy: downwind × the rain's slant; z, w: weak, heavy drawn (0 both — no rain)
 
+            Texture2D<float4> _RainAround;   // one pixel, rgb: the haze's colour of all sides (Weather/RainPass)
             float4 _RainSeaLook;          // x: how much less the sea mirrors in the heaviest rain, 0..1; y, z: the map's
                                           // heavy and weak rain's extinction, 1/m
 
@@ -174,15 +175,15 @@ Shader "SailingGame/Ocean"
             {
                 float base = max(_CloudLayer.x, 100.0), up = max(R.y, 0.12);   // (a rough sea mirrors no flatter)
                 float len = min(base / up, 12000.0), od = 0.0;
-                [unroll] for (int q = 0; q < 4; q++)
+                [unroll] for (int q = 0; q < 2; q++)
                 {
-                    float t = (q + 0.5) * 0.25 * len, f = saturate(up * t / base), down = 1.0 - f;
+                    float t = (q + 0.5) * 0.5 * len, f = saturate(up * t / base), down = 1.0 - f;
                     float2 uv = (pos.xz + R.xz * t + _RainSea.xy * (base * down * down) - _CloudMapRect.xy) * _CloudMapRect.z;
-                    float4 m = all(abs(uv - 0.5) < 0.495) ? _RainMap.SampleLevel(cloud_linear_clamp_sampler, uv, 3.0) : 0.0;
+                    float4 m = all(abs(uv - 0.5) < 0.495) ? _RainMap.SampleLevel(cloud_linear_clamp_sampler, uv, 4.0) : 0.0;
                     float floorAt = 1.0 - m.b - 0.35 * m.b * m.b;
                     od += m.g * smoothstep(floorAt - 0.35, floorAt + 0.35, f) * _RainSeaLook.y + m.r * _RainSeaLook.z;
                 }
-                return 1.0 - exp(-1.5 * od * len * 0.25);
+                return 1.0 - exp(-1.5 * od * len * 0.5);
             }
 
             float3 RainHash(float3 p)
@@ -279,7 +280,7 @@ Shader "SailingGame/Ocean"
 
                 reflection *= 1.0 - 0.45 * _RainSeaLook.x * rainHit;   // pitted by the drops
 
-                [branch] if (_RainSea.z + _RainSea.w > 0.0 && _CloudReflect.a > 0.0)
+                [branch] if (_RainSea.z + _RainSea.w > 0.0 && _CloudReflect.a > 0.0 && fresnel > 0.05)
                 {
                     rainMirror = RainInMirror(posWS, R);
                     reflection = lerp(reflection, (half3)_CloudReflect.rgb * (0.9 * _ReflectionStrength), rainMirror);
@@ -492,7 +493,7 @@ Shader "SailingGame/Ocean"
                 half3 fogColor = WeatherFogColor(V);
                 // Before a shower and in it the haze is not lit by the sun behind it: the colour all round, not the sun's side
                 [branch] if (max(rainMirror, rainHit) > 0.01)
-                    fogColor = lerp(fogColor, WeatherFogColor(float3(0.0, 1.0, 0.0)) * 0.85, 0.85 * max(rainMirror, rainHit));
+                    fogColor = lerp(fogColor, (half3)_RainAround.Load(int3(0, 0, 0)).rgb * 0.85, 0.85 * max(rainMirror, rainHit));
                 color = MixFogColor(color, fogColor, i.fogCoord);
             #if defined(FOG_LINEAR) || defined(FOG_EXP) || defined(FOG_EXP2)
                 specular *= pow(abs(ComputeFogIntensity(i.fogCoord)), 0.3);

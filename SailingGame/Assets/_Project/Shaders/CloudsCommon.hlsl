@@ -41,9 +41,6 @@ Texture2D<float4> _CloudAnvil;
 float4 _CloudAnvilRect;     // xy: world xz of its corner; z: 1 / its side, m
 float4 _CloudAnvilInfo;     // x: 1 when there is any anvil; y: the lowest an anvil's slab (with its lumps) reaches, m;
                             // z: the highest an anvil's top reaches; w: a first guess of a slab's middle, m
-float4 _CloudAnvilVirga;    // rain under the anvils (Weather/RainEffect): x: how far it hangs, m (0 — none); y: how far it
-                            // has fallen, m; zw: downwind × its slant
-float _CloudAnvilVirgaThick; // × its density
 float4 _CloudStorm;         // x: the tallest top above the base, m (the layer's or a cumulonimbus's): the march's ceiling;
                             // y: 0; z: 1 — the
                             // cumulonimbus coarse (TEMPORARY probe, F11 "Storm coarse / fine")
@@ -275,19 +272,7 @@ float4 CloudAnvilAt(float2 xz)
 }
 
 // Could an anvil be here (the cheap test before its density; its lumps reach this far)?
-bool CloudAnvilNear(float4 a, float h) { return a.x > 0.001 && h > a.z - 1500.0 - _CloudAnvilVirga.x && h < a.y + 150.0; }
-
-// The virga under an anvil's wing: streaks from its underside down, none reaching the sea; each ends at its own height.
-// (0..~0.2 of a cloud's density; at 0.012 for the mean the user did not see it at all.) Not round the tower's root: there the rain goes all the way (Rain.shader)
-float CloudAnvilVirga(float3 p, float h, float4 a)
-{
-    float down = (a.z + 400.0 - h) / max(_CloudAnvilVirga.x, 1.0);
-    if (down <= 0.0 || down >= 1.2) return 0.0;
-    float2 q = p.xz + _CloudNoiseOffset.xz + _CloudAnvilVirga.zw * (a.z - h);
-    float n = _CloudErosion.SampleLevel(cloud_linear_repeat_sampler, float3(q.x / 9000.0, (h + _CloudAnvilVirga.y) / 60000.0, q.y / 9000.0), 0).r;
-    float left = saturate(1.0 - down / lerp(0.4, 1.2, saturate((n - 0.25) * 2.0)));
-    return 0.05 * _CloudAnvilVirgaThick * exp((n - 0.5) * 8.0) * left * saturate(down * 5.0) * saturate(a.x * 3.0 - 0.15) * saturate(1.0 - a.w / 1000.0);
-}
+bool CloudAnvilNear(float4 a, float h) { return a.x > 0.001 && h > a.z - 1500.0 && h < a.y + 150.0; }
 
 // The anvil's slab, soft, without its noise (density 0..1): for the light through it
 float CloudAnvilSoft(float4 a, float h)
