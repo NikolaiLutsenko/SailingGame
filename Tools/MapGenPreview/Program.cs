@@ -22,7 +22,7 @@ namespace MapGenPreview
         /// <summary>--detail seed: the game's heightmap (TerrainDetail, the 4097² terrain's 2.7 m step) round the highest
         /// peak, 1.6 km square, hill-shaded; ground flatter than ≈ 37° tinted green (where the terrain shader greens rock
         /// ledges, M19.16), steeper grey. Saves Screenshots/MapGen/detail_seedN.png.</summary>
-        static int Detail(int seed, MapGenSettings settings)
+        static int Detail(int seed, MapGenSettings settings, bool volcano = false)
         {
             var map = ArchipelagoGenerator.Generate(seed, settings);
             int res = map.resolution;
@@ -39,6 +39,18 @@ namespace MapGenPreview
                 {
                     float dx = x - map.islands[q].x, dz = z - map.islands[q].z, d = (dx * dx + dz * dz) / Math.Max(1f, map.islands[q].radius * map.islands[q].radius);
                     if (d < best) { best = d; kind[k] = geo[q]; }
+                }
+            }
+            if (volcano)
+            {
+                // centre on the first volcano's highest cell instead of the map's highest point
+                var vi = map.islands.FindIndex(q => q.crater > 0f);
+                if (vi < 0) { Console.WriteLine($"seed {seed}: no volcano"); return 1; }
+                float vx = map.islands[vi].x, vz = map.islands[vi].z, br = float.MaxValue;
+                for (int k = 0; k < res * res; k++)
+                {
+                    float dx = map.WorldX(k % res) - vx, dz = map.WorldZ(k / res) - vz, d = dx * dx + dz * dz;
+                    if (d < br) { br = d; top = k; }
                 }
             }
             var detail = new TerrainDetail(map, kind);
@@ -92,6 +104,23 @@ namespace MapGenPreview
                     case "--dump": dumpPath = Next(); break;
                     case "--noerosion": settings.erosion = false; break;
                     case "--detail": return Detail(int.Parse(Next()), settings);
+                    case "--volcano": return Detail(int.Parse(Next()), settings, true);
+                    case "--volcanoes":
+                    {
+                        // 2026-12-10 (the user: "I have never seen a volcano"): how many maps have one, and how high
+                        int vs = int.Parse(Next()), vc = int.Parse(Next()), withV = 0;
+                        for (int sd = vs; sd < vs + vc; sd++)
+                        {
+                            var m = ArchipelagoGenerator.Generate(sd, settings);
+                            var v = m.islands.Where(q => q.crater > 0f).ToList();
+                            int mountains = m.islands.Count(q => q.type == IslandArchetype.Mountain);
+                            if (v.Count > 0) withV++;
+                            Console.WriteLine($"seed {sd}: theme {m.theme}, {m.islands.Count} islands, {mountains} mountains, volcanoes: " +
+                                string.Join(", ", v.Select(q => $"r {q.radius:F0} m peak {q.peak:F0} crater {q.crater:F2}/{q.craterDepth:F2}")));
+                        }
+                        Console.WriteLine($"{withV} of {vc} maps have a volcano");
+                        return 0;
+                    }
                     case "--time":
                     {
                         // where the generator spends its time (PLAN_Perf step 6): the same seed 3 times, marks of the last

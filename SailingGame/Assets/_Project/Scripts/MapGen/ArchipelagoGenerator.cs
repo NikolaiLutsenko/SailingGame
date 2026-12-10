@@ -83,7 +83,12 @@ namespace SailingGame.MapGen
 
             // Largest first: they are the hardest to fit. Stable order for equal sizes.
             var order = new List<Unit>(units);
-            order.Sort((a, b) => a.Bound != b.Bound ? b.Bound.CompareTo(a.Bound) : a.index.CompareTo(b.index));
+            // v12 (2026-12-10, the user: "if something does not fit, take one island fewer"): the main island first, then
+            // the mountains (the volcanoes among them) — on most maps they found no room left and were dropped
+            bool mainFirst = map.style == MapStyle.MainIsland || bigOne;
+            int Rank(Unit q) => mainFirst && q.index == 0 ? 0 : q.type == IslandArchetype.Mountain ? 1 : 2;
+            order.Sort((a, b) => Rank(a) != Rank(b) ? Rank(a).CompareTo(Rank(b))
+                               : a.Bound != b.Bound ? b.Bound.CompareTo(a.Bound) : a.index.CompareTo(b.index));
 
             // ---- where
             var placed = new List<Unit>();

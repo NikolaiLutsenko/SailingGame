@@ -20,8 +20,8 @@ namespace SailingGame.MapGen
         public float worldScale = 2.7f;
         /// <summary>Side of the square map, generator units (× worldScale = meters in the game). Origin is the map center.
         /// v6: 5200 (was 6000): the islands stand closer, the same number on a smaller sea. v7: 4160 (−20%, user
-        /// 2026-12-09: "the maps can be cut by another 20%") — 11.2 km in the game.</summary>
-        public float mapSize = 4160f;
+        /// 2026-12-09: "the maps can be cut by another 20%") — 11.2 km in the game. v12: 3744 (−10%, the user 2026-12-10) — 10.1 km.</summary>
+        public float mapSize = 3744f;
         /// <summary>Grid step of the height field, meters.</summary>
         public float cellSize = 6f;
         /// <summary>No island bound circle reaches closer than this to the map edge, meters.</summary>
@@ -55,7 +55,7 @@ namespace SailingGame.MapGen
         public float mainIslandScale = 1.25f;
         /// <summary>v11: the largest bound radius an island may have, generator units (× 2.7 m); a bigger one is rolled
         /// again smaller. 1450 ≈ 3.9 km.</summary>
-        public float maxIslandBound = 1450f;
+        public float maxIslandBound = 1305f;   // v12: −10% with the map (1450 ≈ 3.9 km → ≈ 3.5 km)
         /// <summary>Minimum gap between two islands' bound circles, meters (a frigate must be able to turn in it).</summary>
         /// v6: 130 (× 2.7 ≈ 350 m; was 200 → 600 m at ×3).
         public float minChannel = 130f;

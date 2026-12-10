@@ -394,6 +394,13 @@ namespace SailingGame.MapGen
 
             float rise = Math.Max(0f, peak * heightMul - MapMath.Lerp(beachTop, cliffTop, cf));
             float t = MapMath.Saturate(inland / Math.Max(inlandMax, 1f));
+            // v12: a volcano's cone is round about the island's centre (the inland distance follows the ragged coast, so
+            // the crater was a crooked strip along the island's spine); near the coast it still starts from the shore
+            if (crater > 0f)
+            {
+                float dr = (float)Math.Sqrt((px - x) * (px - x) + (pz - z) * (pz - z)) / Math.Max(radius * 0.85f, 1f);
+                t = Math.Min(MapMath.Saturate(inland / Math.Max(inlandMax * 0.55f, 1f)), MapMath.Saturate(1f - dr));
+            }
             float dome;
             if (crater > 0f && t > 1f - crater)
             {
@@ -547,15 +554,20 @@ namespace SailingGame.MapGen
                         // every other mountain stays as it was
                         var rv = new MapRandom(MapHash.Hash(MapHash.Hash(mapSeed, MapStream.Shape, (ulong)id), 0x7017CA));
                         bool mountainMap = theme != null && theme.heightScale > 1.05f;
-                        if (rv.Chance(mountainMap ? 0.55f : 0.4f))
+                        // v12: 40 / 55 % → 60 / 70 % (the user had never seen one)
+                        if (rv.Chance(mountainMap ? 0.7f : 0.6f))
                         {
                             isl.aspect = rv.Range(0.72f, 0.95f);          // round-ish cones
                             isl.exponent = rv.Range(1.35f, 1.8f);          // concave: gentle skirts, steep top
                             isl.peak *= rv.Range(1.1f, 1.3f);
-                            isl.ridgeAmount *= 0.45f;                      // the stream erosion cuts its radial gullies
-                            isl.massif *= 0.4f;
-                            isl.crater = rv.Range(0.1f, 0.2f);
-                            isl.craterDepth = rv.Range(0.18f, 0.4f);
+                            // v12 (2026-12-10, the user: "I have never seen a volcano"): a clean cone — the ridges and
+                            // the lopsided massif broke its silhouette into an ordinary mountain (0.45 / 0.4 → 0.15 / 0.1);
+                            // the stream erosion still cuts its radial gullies
+                            isl.ridgeAmount *= 0.15f;
+                            isl.massif *= 0.1f;
+                            // v12: the crater 10–20 % → 18–28 % of the cone's radius, 18–40 % → 25–45 % deep
+                            isl.crater = rv.Range(0.18f, 0.28f);
+                            isl.craterDepth = rv.Range(0.25f, 0.45f);
                             lobes = Math.Min(lobes, 1);
                         }
                     }

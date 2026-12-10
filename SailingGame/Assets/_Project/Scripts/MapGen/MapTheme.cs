@@ -57,7 +57,8 @@ namespace SailingGame.MapGen
             new ThemeProfile
             {
                 name = "Forest and mountains",
-                archetypeWeights = W(1f, 0.8f, 0.6f, 0f, 0.5f, 0f, 0.35f),
+                // v12 (2026-12-10, the user: "I have never seen a volcano"): mountains 1 → 1.8 — 30 maps had 7 mountains
+                archetypeWeights = W(1.8f, 0.8f, 0.6f, 0f, 0.5f, 0f, 0.35f),
                 mainArchetypes = new[] { IslandArchetype.Mountain, IslandArchetype.Ridge, IslandArchetype.Crescent },
                 islandMin = 8, islandMax = 12, sandbankMin = 1, sandbankMax = 3,
                 heightScale = 1.25f, cliffBias = 0.2f, reefChance = 0.05f, coral = 0.1f,
@@ -65,7 +66,7 @@ namespace SailingGame.MapGen
             new ThemeProfile
             {
                 name = "Mixed",
-                archetypeWeights = W(0.7f, 0.6f, 0.6f, 1.1f, 0.5f, 0.2f, 0.9f),
+                archetypeWeights = W(1.2f, 0.6f, 0.6f, 1.1f, 0.5f, 0.2f, 0.9f),   // v12: mountains 0.7 → 1.2
                 // v11: the mountain twice (the user: "I no longer see real mountains")
                 mainArchetypes = new[] { IslandArchetype.Mountain, IslandArchetype.Mountain, IslandArchetype.Ridge,
                                          IslandArchetype.Crescent, IslandArchetype.Hills },

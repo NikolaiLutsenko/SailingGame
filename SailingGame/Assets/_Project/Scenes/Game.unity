@@ -111017,7 +111017,7 @@ MonoBehaviour:
   lastSeed: 0
   settings:
     worldScale: 2.7
-    mapSize: 4160
+    mapSize: 3744
     cellSize: 6
     edgeMargin: 150
     clearZoneRadius: 0
@@ -111031,7 +111031,7 @@ MonoBehaviour:
     islandCountMax: 4
     islandSizeScale: 2
     mainIslandScale: 1.25
-    maxIslandBound: 1450
+    maxIslandBound: 1305
     minChannel: 130
     peakKnee: 420
     peakSoften: 0.5
@@ -111085,7 +111085,7 @@ MonoBehaviour:
       passBankMax: 3
     - name: Forest and mountains
       archetypeWeights:
-      - 1
+      - 1.8
       - 0.8
       - 0.6
       - 0
@@ -111106,7 +111106,7 @@ MonoBehaviour:
       passBankMax: 3
     - name: Mixed
       archetypeWeights:
-      - 0.7
+      - 1.2
       - 0.6
       - 0.6
       - 1.1
