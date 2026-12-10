@@ -139,6 +139,116 @@ float2 OceanWakeSlope(float2 xz)
     return float2(hx, hz) / (2.0 * e);
 }
 
+// Hull masks (set by ShipHull.cs): hide the water surface inside every ship (up to OCEAN_MAX_HULLS)
+#define OCEAN_MAX_HULLS 4
+float4x4 _OceanHullsWorldToLocal[OCEAN_MAX_HULLS];
+float4 _OceanHullsParams[OCEAN_MAX_HULLS];   // zMin, zMax, bottomY, topY (ship local space)
+float4 _OceanHullsParams2[OCEAN_MAX_HULLS];  // x = enabled, y = centerX, z = waterlineY, w = deckY
+float _OceanHullsWidths[OCEAN_MAX_HULLS * 64]; // per hull 64: [slice * 4 + level], levels: keel, half draft, waterline, deck
+float _OceanHullCount;
+
+// --- Bow wave and the foam along the sides of a moving ship (every ship; MECHANICS.md M8.3)
+float4 _OceanHullsBow[OCEAN_MAX_HULLS];   // xy = stem at the waterline (world x, z), zw = forward (world x, z)
+float4 _OceanHullsWave[OCEAN_MAX_HULLS];  // x = crest height (m), y = speed (0..1 of the full bow wave), z = stem (local z), w = hull length (m)
+
+// Where a point of the sea is by a hull: m aft of the stem (< 0: ahead of it), m off the side (0 inside),
+// and the way the side faces (world x, z). False: far from this hull
+bool OceanHullSide(int h, float2 xz, out float aft, out float off, out float2 outward)
+{
+    float4 bow = _OceanHullsBow[h];
+    float4 wave = _OceanHullsWave[h];
+    float2 right = float2(bow.w, -bow.z);
+    float2 rel = xz - bow.xy;
+    float lat = dot(rel, right);
+    aft = -dot(rel, bow.zw);
+    off = 0.0;
+    outward = right;
+    if (aft < -8.0 || aft > wave.w + 8.0 || abs(lat) > 35.0) return false;
+
+    // The hull's width at the waterline (the slices run along the ship's local z; the bow may face either way)
+    float4 prm = _OceanHullsParams[h];
+    float stemToAft = wave.z > 0.5 * (prm.x + prm.y) ? -1.0 : 1.0;
+    float len = max(prm.y - prm.x, 0.01);
+    float f = saturate((wave.z + stemToAft * max(aft, 0.0) - prm.x) / len) * 15.0;
+    int i = min((int)f, 14);
+    float w0 = _OceanHullsWidths[h * 64 + i * 4 + 2];
+    float w1 = _OceanHullsWidths[h * 64 + (i + 1) * 4 + 2];
+    float hw = lerp(w0, w1, f - i) * saturate(aft / 1.5);         // the stem itself is sharp
+    off = max(abs(lat) - hw, 0.0);
+    float widening = stemToAft * (w1 - w0) * 15.0 / len;          // per metre aft: the bow's sides face forward
+    outward = normalize((lat < 0.0 ? -right : right) + bow.zw * widening);
+    return true;
+}
+
+// Sea waves breaking on the ships' sides, 0..1: where the water climbs the side above its waterline, most on the side
+// that faces the waves. A swell the ship rides climbs nothing; the sea's own height is asked too, so a ship sunk deeper
+// by its leaks has no constant ring in a calm. height — the surface above the mean sea, m
+float OceanHullHit(float2 xz, float3 posWS, float height)
+{
+    float hit = 0.0;
+    int n = min((int)_OceanHullCount, OCEAN_MAX_HULLS);
+    for (int h = 0; h < n; h++)
+    {
+        float aft, off;
+        float2 outward;
+        if (!OceanHullSide(h, xz, aft, off, outward)) continue;
+        float up = mul(_OceanHullsWorldToLocal[h], float4(posWS, 1.0)).y - _OceanHullsParams2[h].z;
+        float climb = smoothstep(0.1, 1.0, min(up, height * 1.5));
+        float facing = lerp(0.3, 1.0, saturate(0.5 - dot(outward, _OceanWindDir.xy)));
+        float ends = saturate((aft + 2.0) / 2.0) * saturate((_OceanHullsWave[h].w + 3.0 - aft) / 3.0);
+        // The higher it climbs, the farther off the side the broken water spreads
+        hit = max(hit, climb * facing * ends * exp(-off / (0.7 + 2.0 * climb)));
+    }
+    return hit;
+}
+
+// x = height (m), y = foam of the bow wave, z = foam along the sides
+float3 OceanHullWave(float2 xz)
+{
+    float3 sum = 0.0;
+    int n = min((int)_OceanHullCount, OCEAN_MAX_HULLS);
+    for (int h = 0; h < n; h++)
+    {
+        float4 wave = _OceanHullsWave[h];
+        float speed = wave.y;
+        if (speed < 0.02) continue;
+        float aft, off;
+        float2 outward;
+        if (!OceanHullSide(h, xz, aft, off, outward)) continue;
+
+        // The crest: piled up round the stem, then peeling off the sides in a V, wider and lower
+        float back = max(aft, 0.0);
+        float ahead = max(-aft, 0.0) / 2.2;
+        float width = 1.3 + 0.1 * back;
+        float across = (off - 0.2 * back) / width;
+        float crest = exp(-across * across - ahead * ahead) * exp(-back / (0.28 * wave.w));
+        sum.x += wave.x * crest;
+        sum.y += speed * saturate(crest * 1.3);
+
+        // The sides: a narrow strip of churned water, thickest by the bow, a little more under the stern
+        float along = saturate(aft / 2.0) * saturate((wave.w + 2.0 - aft) / 4.0);
+        float t = back / wave.w;
+        sum.z += speed * along * exp(-off / 0.8) * (0.2 + 0.6 * exp(-t * 4.0) + 0.2 * t * t);
+    }
+    return sum;
+}
+
+// For the mesh: gone where its cells are too coarse to show the crest (it would jitter as the ship moves)
+float OceanHullWaveHeightForMesh(float2 xz, float cell)
+{
+    float fade = saturate((3.0 - cell) / 2.0);
+    return fade > 0.0 ? OceanHullWave(xz).x * fade : 0.0;
+}
+
+float2 OceanHullWaveSlope(float2 xz)
+{
+    float fade = saturate((500.0 - distance(_WorldSpaceCameraPos.xz, xz)) / 250.0);
+    if (fade <= 0.0) return 0;
+    const float e = 0.3;
+    float h0 = OceanHullWave(xz).x;
+    return float2(OceanHullWave(xz + float2(e, 0)).x - h0, OceanHullWave(xz + float2(0, e)).x - h0) / e * fade;
+}
+
 // Mip level so the vertex never samples detail finer than the mesh can show.
 // Mesh cell size grows roughly linearly with distance (~0.02 * distance for 384 segments).
 float _OceanVertexCellFactor; // set by OceanSurface.cs (= 2*pi / segments)
@@ -160,7 +270,8 @@ float3 OceanSampleDisplacement(float2 xz, float distance)
     d += shortWaves * shelter;
     // The waves shrink over the shallows (the CPU heights do the same: OceanFFT.WaveScaleAt)
     d *= OceanIslandWaveScale(OceanIslandSample(xz).x);
-    d.y += OceanWakeHeightForMesh(xz, max(distance * _OceanVertexCellFactor, 0.05));
+    float cell = max(distance * _OceanVertexCellFactor, 0.05);
+    d.y += OceanWakeHeightForMesh(xz, cell) + OceanHullWaveHeightForMesh(xz, cell);
     return d;
 }
 
@@ -207,17 +318,11 @@ float3 OceanNormal(float2 xz, out float4 turbulence)
     turbulence.z = lerp(1.0, SAMPLE_TEXTURE2D_ARRAY(_OceanDisplacement, sampler_OceanDisplacement, uv2, 2).w, shelter);
     turbulence.w = shelter;
 
-    float2 slope = float2(der.x / (1.0 + der.z), der.y / (1.0 + der.w)) + OceanWakeSlope(xz);
+    float2 slope = float2(der.x / (1.0 + der.z), der.y / (1.0 + der.w)) + OceanWakeSlope(xz) + OceanHullWaveSlope(xz);
     return normalize(float3(-slope.x, 1.0, -slope.y));
 }
 
-// Hull masks (set by ShipHull.cs): hide the water surface inside every ship (up to OCEAN_MAX_HULLS)
-#define OCEAN_MAX_HULLS 4
-float4x4 _OceanHullsWorldToLocal[OCEAN_MAX_HULLS];
-float4 _OceanHullsParams[OCEAN_MAX_HULLS];   // zMin, zMax, bottomY, topY (ship local space)
-float4 _OceanHullsParams2[OCEAN_MAX_HULLS];  // x = enabled, y = centerX, z = waterlineY, w = deckY
-float _OceanHullsWidths[OCEAN_MAX_HULLS * 64]; // per hull 64: [slice * 4 + level], levels: keel, half draft, waterline, deck
-float _OceanHullCount;
+// Hull masks: hide the water surface inside every ship (arrays above)
 
 // Hull footprint at deck level, conservative: the narrower of the waterline and deck widths,
 // so parts sticking out above the waterline (head rails, channels, galleries) are not included.

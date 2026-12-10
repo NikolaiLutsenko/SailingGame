@@ -36,8 +36,8 @@ Shader "SailingGame/Ocean"
         _FoamScale ("Foam Contrast", Range(0.5, 10)) = 4.8
         _FoamFadeDistance ("Foam Fade Distance (m)", Float) = 900
         _FoamNoiseScale ("Foam Noise Scale", Float) = 0.6
-        _ContactFoamWidth ("Hull Contact Foam Width (m)", Range(0, 4)) = 1.2
-        _ContactFoamStrength ("Hull Contact Foam Strength", Range(0, 1)) = 0.85
+        _ContactFoamWidth ("Rock Contact Foam Width (m)", Range(0, 4)) = 1.2
+        _ContactFoamStrength ("Rock Contact Foam Strength", Range(0, 1)) = 0.85
 
         [Header(Shallows and Shore (map from World IslandMap))]
         _ShallowColor ("Shallow Water Color (light from a sandy floor)", Color) = (0.14, 0.70, 0.64, 1)
@@ -435,11 +435,19 @@ Shader "SailingGame/Ocean"
                 // M19.18: ^3 (was ^2) — the crisp white crest streaks 300–800 m out were the far sea's harshest marks
                 foam *= foamFade * foamFade * foamFade;
 
-                // Foam ring where objects (the hull) cut through the surface
-                float contactThickness = max(0.0, sceneEyeFlat - waterEye) * dist / max(waterEye, 1e-3);
-                float contact = saturate(1.0 - contactThickness / max(_ContactFoamWidth, 0.01));
-                contact *= contact * saturate(n * 1.5 + 0.1) * _ContactFoamStrength * step(sceneEyeFlat, 5000.0);
-                foam = max(foam, contact);
+                // Foam at a moving ship (2026-12-10, the user: no constant white line round the hull): the bow wave's broken
+                // crest and a torn strip along the sides, by the ship's speed; none at rest. Every ship
+                float3 hullWave = OceanHullWave(i.baseXZ);
+                float bowFoam = hullWave.y * saturate((800.0 - dist) / 500.0);
+                float sideFoam = OceanHullWave(posWS.xz).z * saturate((300.0 - dist) / 150.0);
+                foam = max(foam, saturate(bowFoam * (0.2 + 1.6 * n) - 0.25) * 0.9);
+                foam = max(foam, saturate(sideFoam * (0.1 + 1.8 * n) - 0.2) * 0.85);
+                // Waves breaking on the sides, at rest too (2026-12-10, the user)
+                [branch] if (dist < 500.0)
+                {
+                    float hitFoam = OceanHullHit(posWS.xz, posWS, i.height) * saturate((500.0 - dist) / 300.0);
+                    foam = max(foam, saturate(hitFoam * (0.4 + 1.8 * n) - 0.12) * 0.95);
+                }
                 // Foam churned up by the ship's own waves (bow wave, wake)
                 float wakeFoam = OceanWakeSample(i.baseXZ).z;
                 foam = max(foam, saturate(wakeFoam * (0.2 + 1.6 * n) - 0.2) * 0.9);
@@ -452,6 +460,12 @@ Shader "SailingGame/Ocean"
                 // M19.13 (the user: every coast, a closed lagoon too, ringed by the same thick double band): the surf
                 // scales with how open the spot is to the sea, and its width wanders along the shore (≈ 150 m noise)
                 float exposure = OceanIslandExposure(i.baseXZ);
+                // Foam ring where rocks by the shore cut through the surface: like the surf, by how open the sea is there
+                float contactThickness = max(0.0, sceneEyeFlat - waterEye) * dist / max(waterEye, 1e-3);
+                float contact = saturate(1.0 - contactThickness / max(_ContactFoamWidth, 0.01));
+                contact *= contact * saturate(n * 1.5 + 0.1) * _ContactFoamStrength * step(sceneEyeFlat, 5000.0) * (edgePixel ? 0.0 : 1.0);
+                contact *= exposure * smoothstep(25.0, 5.0, isle.y) * saturate((300.0 - dist) / 150.0);
+                foam = max(foam, contact);
                 float wander = 0.65 + 0.8 * saturate(OceanFoamNoise(i.baseXZ * 0.0067 + 3.1));
                 float surfW = max(_SurfWidth, 0.1) * lerp(0.6, 1.0, exposure) * wander;
                 float shore = saturate(1.0 - isle.y / surfW);

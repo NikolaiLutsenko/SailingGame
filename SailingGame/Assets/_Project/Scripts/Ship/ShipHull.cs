@@ -40,6 +40,11 @@ namespace SailingGame.Ship
         public float maskTopY = 6f;
         [Tooltip("Hull half-width per slice (maskZMin..maskZMax) and level (keel, half draft, waterline, deck): index = slice * Levels + level")]
         public float[] maskHalfWidths = new float[Slices * Levels];
+        [Header("Bow wave (MECHANICS.md M8.3)")]
+        [Tooltip("Height of the wave the bow pushes at full speed, meters")]
+        [Min(0f)] public float bowWaveHeight = 0.8f;
+        [Tooltip("Ship speed (m/s) at which the bow wave and the foam along the sides are full")]
+        [Min(0.1f)] public float bowWaveFullSpeed = 16f;
         [Header("Wave shelter")]
         [Tooltip("How much short waves are damped inside and downwind of the hull (0 = not at all)")]
         [Range(0f, 1f)] public float shelterStrength = 0.75f;
@@ -64,6 +69,8 @@ namespace SailingGame.Ship
         static readonly int ParamsId = Shader.PropertyToID("_OceanHullsParams");
         static readonly int Params2Id = Shader.PropertyToID("_OceanHullsParams2");
         static readonly int WidthsId = Shader.PropertyToID("_OceanHullsWidths");
+        static readonly int BowId = Shader.PropertyToID("_OceanHullsBow");
+        static readonly int WaveId = Shader.PropertyToID("_OceanHullsWave");
         static readonly int CountId = Shader.PropertyToID("_OceanHullCount");
         static readonly int ShipCenterId = Shader.PropertyToID("_OceanShipCenter");
         static readonly int ShipAxisId = Shader.PropertyToID("_OceanShipAxis");
@@ -71,6 +78,7 @@ namespace SailingGame.Ship
         static readonly float[] widthBuffer = new float[MaxMaskedHulls * Slices * Levels];
         static readonly Matrix4x4[] matrixBuffer = new Matrix4x4[MaxMaskedHulls];
         static readonly Vector4[] paramsBuffer = new Vector4[MaxMaskedHulls], params2Buffer = new Vector4[MaxMaskedHulls];
+        static readonly Vector4[] bowBuffer = new Vector4[MaxMaskedHulls], waveBuffer = new Vector4[MaxMaskedHulls];
         static readonly System.Collections.Generic.List<ShipHull> active = new System.Collections.Generic.List<ShipHull>();
         static int pushedFrame = -1;
 
@@ -155,6 +163,21 @@ namespace SailingGame.Ship
             Shader.SetGlobalVector(ShipCenterId, Vector4.zero);
         }
 
+        /// <summary>Where the bow is and how big a wave it pushes now (OceanHullWave in OceanCommon.hlsl).</summary>
+        void BowWave(out Vector4 bow, out Vector4 wave)
+        {
+            float stemZ = bowSign > 0f ? zMax : zMin;
+            Vector3 stem = transform.TransformPoint(new Vector3(centerX, waterlineY, stemZ));
+            Vector3 f = transform.forward * bowSign;
+            f.y = 0f;
+            f = f.sqrMagnitude > 1e-6f ? f.normalized : Vector3.forward;
+            if (body == null) body = GetComponent<Rigidbody>();
+            float speed = body != null ? Mathf.Max(0f, Vector3.Dot(body.linearVelocity, f)) : 0f;   // none going astern
+            float k = Mathf.Clamp01(speed / Mathf.Max(bowWaveFullSpeed, 0.1f));
+            bow = new Vector4(stem.x, stem.z, f.x, f.z);
+            wave = new Vector4(bowWaveHeight * k * k, k, stemZ, Length);   // a real bow wave rises as the speed squared
+        }
+
         /// <summary>Every enabled hull's water mask, sent once per frame (whichever hull updates first).</summary>
         static void PushMasks()
         {
@@ -170,12 +193,15 @@ namespace SailingGame.Ship
                 matrixBuffer[n] = h.transform.worldToLocalMatrix;
                 paramsBuffer[n] = new Vector4(h.maskZMin, h.maskZMax, h.keelY - 1f, h.maskTopY);
                 params2Buffer[n] = new Vector4(1f, h.centerX, h.waterlineY, h.deckY);
+                h.BowWave(out bowBuffer[n], out waveBuffer[n]);
                 n++;
             }
             for (int k = n; k < MaxMaskedHulls; k++) params2Buffer[k] = Vector4.zero;
             Shader.SetGlobalMatrixArray(MatrixId, matrixBuffer);
             Shader.SetGlobalVectorArray(ParamsId, paramsBuffer);
             Shader.SetGlobalVectorArray(Params2Id, params2Buffer);
+            Shader.SetGlobalVectorArray(BowId, bowBuffer);
+            Shader.SetGlobalVectorArray(WaveId, waveBuffer);
             Shader.SetGlobalFloatArray(WidthsId, widthBuffer);
             Shader.SetGlobalFloat(CountId, n);
         }
