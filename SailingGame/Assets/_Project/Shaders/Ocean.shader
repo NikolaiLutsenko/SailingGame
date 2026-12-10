@@ -144,6 +144,7 @@ Shader "SailingGame/Ocean"
                 o.positionWS = OceanDisplacedWorldPos(v.positionOS.xyz, o.baseXZ, o.height);
                 o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.fogCoord = ComputeFogFactor(o.positionCS.z);
+                o.positionCS = OceanPinToFarPlane(o.positionCS);
                 return o;
             }
 
@@ -214,7 +215,7 @@ Shader "SailingGame/Ocean"
                 // the bare ground alone left the sky under every wood) — in steps growing ×1.25 from 10 m, to ~2.6 km,
                 // then halves the last step four times for a clean edge; where it goes under, the mirror shows the
                 // island — a dark green, fogged by the way there — instead of the sky
-                if (_IslandMapParams2.x > 0.5 && R.y < 0.3)
+                [branch] if (_IslandMapParams2.x > 0.5 && R.y < 0.3 && dist < 6000.0)
                 {
                     float t = 10.0, tPrev = 0.0;
                     float hitT = -1.0;
@@ -310,6 +311,8 @@ Shader "SailingGame/Ocean"
                 float3 underWS = ComputeWorldSpacePosition(refractUV, sceneRaw, UNITY_MATRIX_I_VP);
                 float meanDepth = max(0.0, (posWS.y - i.height) - underWS.y);
                 thickness = max(thickness, meanDepth / max(V.y, 0.25));
+                // The sea out to the horizon lies at the far plane, like the sky behind it: never see-through there
+                if (dist > 5000.0) thickness = 1000.0;
                 float3 transmittance = exp(-thickness * _Absorption.rgb * (3.0 / max(_Clarity, 0.01)));
                 half3 underwater = SampleSceneColor(refractUV) * transmittance + scatter * (1.0 - transmittance);
 
@@ -405,7 +408,7 @@ Shader "SailingGame/Ocean"
             float4 vertDepth(float4 positionOS : POSITION) : SV_POSITION
             {
                 float2 baseXZ; float height;
-                return TransformWorldToHClip(OceanDisplacedWorldPos(positionOS.xyz, baseXZ, height));
+                return OceanPinToFarPlane(TransformWorldToHClip(OceanDisplacedWorldPos(positionOS.xyz, baseXZ, height)));
             }
 
             half fragDepth(float4 positionCS : SV_POSITION) : SV_Target
@@ -438,7 +441,7 @@ Shader "SailingGame/Ocean"
             {
                 VaryingsDN o;
                 float height;
-                o.positionCS = TransformWorldToHClip(OceanDisplacedWorldPos(positionOS.xyz, o.baseXZ, height));
+                o.positionCS = OceanPinToFarPlane(TransformWorldToHClip(OceanDisplacedWorldPos(positionOS.xyz, o.baseXZ, height)));
                 return o;
             }
 

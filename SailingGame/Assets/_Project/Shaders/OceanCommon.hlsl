@@ -174,6 +174,18 @@ float3 OceanDisplacedWorldPos(float3 positionOS, out float2 baseXZ, out float he
     return wp + d;
 }
 
+// The sea reaches the horizon, far past the camera's far plane: there its depth is pinned just in front of that plane
+// instead of being clipped away (OceanSurface.horizonRadius). Take the fog from the z before this
+float4 OceanPinToFarPlane(float4 positionCS)
+{
+#if UNITY_REVERSED_Z
+    positionCS.z = max(positionCS.z, 1e-7 * positionCS.w);
+#else
+    positionCS.z = min(positionCS.z, (1.0 - 1e-6) * positionCS.w);
+#endif
+    return positionCS;
+}
+
 // Per-pixel normal from the summed slope derivatives (hardware mips handle filtering)
 float3 OceanNormal(float2 xz, out float4 turbulence)
 {
