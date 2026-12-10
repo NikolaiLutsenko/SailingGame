@@ -370,6 +370,24 @@ Shader "SailingGame/Ocean"
                 float2 screenUV = GetNormalizedScreenSpaceUV(i.positionCS);
                 float waterEye = LinearEyeDepth(i.positionCS.z, _ZBufferParams);
                 float sceneEyeFlat = LinearEyeDepth(SampleSceneDepth(screenUV), _ZBufferParams);
+                // The edge of something standing before the sea (a rope, a palm, the hull): with MSAA the water fills only a
+                // part of the pixel, and the depth texture holds the thing's depth, in front of the water. The water read as
+                // 0 m thick, all contact foam: a whitish outline 1 px wide (2026-12-10, the user). What is under the water is
+                // taken from the neighbour pixel that sees farthest
+                bool edgePixel = sceneEyeFlat < waterEye;
+                [branch] if (edgePixel)
+                {
+                    float2 px = _ScaledScreenParams.zw - 1.0;
+                    float2 edgeUV = screenUV;
+                    [unroll] for (int ey = -1; ey <= 1; ey++)
+                    [unroll] for (int ex = -1; ex <= 1; ex++)
+                    {
+                        float2 uvN = edgeUV + float2(ex, ey) * px;
+                        float eyeN = LinearEyeDepth(LoadSceneDepth(uint2(uvN * _ScaledScreenParams.xy)), _ZBufferParams);
+                        if (eyeN > sceneEyeFlat) { sceneEyeFlat = eyeN; screenUV = uvN; }
+                    }
+                    edgePixel = sceneEyeFlat < waterEye;   // still nothing behind the water: taken as deep below
+                }
                 float2 refractUV = screenUV + N.xz * _RefractionStrength * saturate((sceneEyeFlat - waterEye) * 0.5) / (1.0 + dist * 0.01);
                 float sceneRaw = SampleSceneDepth(refractUV);
                 float sceneEye = LinearEyeDepth(sceneRaw, _ZBufferParams);
@@ -387,7 +405,7 @@ Shader "SailingGame/Ocean"
                 float meanDepth = max(0.0, (posWS.y - i.height) - underWS.y);
                 thickness = max(thickness, meanDepth / max(V.y, 0.25));
                 // The sea out to the horizon lies at the far plane, like the sky behind it: never see-through there
-                if (dist > 5000.0) thickness = 1000.0;
+                if (dist > 5000.0 || edgePixel) thickness = 1000.0;
                 float3 transmittance = exp(-thickness * _Absorption.rgb * (3.0 / max(_Clarity, 0.01)));
                 half3 underwater = SampleSceneColor(refractUV) * transmittance + scatter * (1.0 - transmittance);
 
