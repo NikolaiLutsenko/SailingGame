@@ -110982,11 +110982,18 @@ MonoBehaviour:
   - {fileID: 2100000, guid: 980ccc20eb5db8141bb2919160180956, type: 2}
   - {fileID: 2100000, guid: a599cf585102e09499c7685b9b242141, type: 2}
   - {fileID: 2100000, guid: f620d7d685b84ab43ae333048ab71a37, type: 2}
+  rockAlt:
+  - {fileID: 2100000, guid: 2d600f3343820ac459949ce6341da2d4, type: 2}
+  - {fileID: 2100000, guid: ac58fba2ba03bb247b275e6e62f0b3f1, type: 2}
+  - {fileID: 2100000, guid: 6cf570cfe96dea24886435bcdcdd9aae, type: 2}
   treeLod: {x: 300, y: 1200, z: 4500}
   bushLod: {x: 150, y: 400, z: 800}
   smallRockLod: {x: 150, y: 500, z: 1200}
   bigRockLod: {x: 400, y: 1600, z: 6000}
   cliffLod: {x: 260, y: 1000, z: 6000}
+  treeImpostorFrom: 700
+  bushImpostorFrom: 350
+  impostors: 1
   shadowLods: 1
   regatherMove: 20
   regatherTurn: 8
@@ -119850,7 +119857,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Ocean.OceanFFT
   compute: {fileID: 7200000, guid: 3170faab6612f3b489284eff28c49b49, type: 3}
-  windDirection: 27.259129
+  windDirection: 28.496305
   windSpeed: 7
   fetch: 150000
   fullyDevelopedFetch: 22000
@@ -119862,6 +119869,7 @@ MonoBehaviour:
   peakEnhancement: 3.3
   depth: 500
   lengthScales: {x: 500, y: 85, z: 12}
+  rippleNormal: 0.7
   seed: 1
   foamDecay: 0.5
   animateInEditMode: 1
@@ -160179,6 +160187,10 @@ MonoBehaviour:
       billows: 0
       extinction: 0
       hazeDistance: 0
+      storms: 0
+      stormSize: 0
+      anvils: 0
+      sunKeep: 0
     rain:
       count: 0
       radius: {x: 0, y: 0}

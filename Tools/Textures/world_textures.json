@@ -184,6 +184,40 @@
       "seed": 59,
       "prompt": "flat grey beachrock slabs on a tropical shore seen from directly above, cemented sandstone plates broken by irregular cracks, small shallow puddles, patches of green and brown algae, pale sand filling the cracks, evenly spread over the whole frame",
       "_comment": "2026-12-09: cemented slabs along the waterline of limestone and sandstone beaches"
+    },
+    "Rock_Limestone2": {
+      "seam": "both",
+      "size": 2048,
+      "normal": 2.4,
+      "seed": 911,
+      "prompt": "rough jagged weathered grey karst limestone rock face, sharp angular facets and small pinnacles, deep dark irregular crevices and branching cracks, black and dark grey water stains running down, rusty orange patches, pale and dark lichen spots, strong contrast, no straight lines",
+      "tint": [
+        0.78,
+        0.77,
+        0.73
+      ],
+      "_comment": "2026-12-10, the user: 'more textures for mountains and rocks, they should not all be the same' — a second look of the same rock, mixed in patches with the first (IslandTerrain/IslandCliff _LayerAlt, MECHANICS.md M19.21)"
+    },
+    "Rock_Basalt2": {
+      "seam": "both",
+      "size": 2048,
+      "normal": 2.4,
+      "seed": 823,
+      "prompt": "dark grey weathered volcanic basalt rock face, irregular angular fractured blocks and facets, pitted vesicular surface with small holes, reddish brown oxidised patches, sparse pale grey lichen, no straight lines",
+      "_comment": "2026-12-10, the user: 'more textures for mountains and rocks, they should not all be the same' — a second look of the same rock, mixed in patches with the first (IslandTerrain/IslandCliff _LayerAlt, MECHANICS.md M19.21)"
+    },
+    "Ground_Slope2": {
+      "seam": "both",
+      "size": 2048,
+      "normal": 2.0,
+      "seed": 863,
+      "prompt": "macro photograph of rough weathered sandstone rock surface seen from directly above, granular crumbly texture, small irregular flakes and shallow pits, fine sandy grit, mottled rust brown, ochre and pale tan tones, soft natural colour variation, uniform detail, no holes, no bubbles, no cracks pattern, no rows, no stripes, no straight lines, no pebbles, no plants",
+      "tint": [
+        0.9,
+        0.88,
+        0.86
+      ],
+      "_comment": "2026-12-10, the user: 'more textures for mountains and rocks, they should not all be the same' — a second look of the same rock, mixed in patches with the first (IslandTerrain/IslandCliff _LayerAlt, MECHANICS.md M19.21)"
     }
   }
 }

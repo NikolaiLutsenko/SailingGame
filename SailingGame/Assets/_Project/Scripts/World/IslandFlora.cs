@@ -25,6 +25,8 @@ namespace SailingGame.World
         public Material leafBush;
         [Tooltip("Rock by kind: 0 grey karst limestone, 1 dark volcanic basalt, 2 ochre sandstone")]
         public Material[] rock = new Material[3];
+        /// <summary>M19.21: the rocks' second textures (limestone, basalt, sandstone); odd rock shapes take them.</summary>
+        public Material[] rockAlt = new Material[3];
 
         [Header("Distances (levels of detail), m")]
         public Vector3 treeLod = new Vector3(300f, 1200f, 4500f);
@@ -675,7 +677,8 @@ namespace SailingGame.World
                         protos[RockProto(sh, big == 1, k)] = new Proto
                         {
                             lods = lods,
-                            mats = new[] { rock != null && k < rock.Length ? rock[k] : null },
+                            mats = new[] { sh % 2 == 1 && rockAlt != null && k < rockAlt.Length && rockAlt[k] != null ? rockAlt[k]
+                                           : rock != null && k < rock.Length ? rock[k] : null },
                             lodDist = big == 1 ? bigRockLod : smallRockLod,
                         };
                 }

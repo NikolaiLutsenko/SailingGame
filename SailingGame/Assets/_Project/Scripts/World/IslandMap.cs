@@ -163,6 +163,19 @@ namespace SailingGame.World
                   LPebbles = 8, LSeaRock = 9, LSandBlack = 10, LSandGolden = 11, LShingle = 12, LSandWet = 13,
                   LBeachrock = 14, LLitter = 15, LayerCount = 16;
         static readonly int[] RockLayer = { LRock, LBasalt, LSandstone };
+
+        /// <summary>M19.21 (2026-12-10, the user: "more textures for the mountains and rocks, not all the same"): a
+        /// second look of each rock, mixed in patches with the first (IslandLayerAlt.hlsl: a slow noise ≈ 230 m decides
+        /// how much of it a place takes, the anti-tiling cells pick base or second texture). Slices after the 16
+        /// layers in the texture arrays (Editor/IslandArtBuilder); tint — the colour multiplier in place of the base's
+        /// (85 % toward the base's mean colour in linear light, the second texture keeps a little of its own).</summary>
+        public static readonly (int layer, string tex, Vector3 tint)[] LayerAlts =
+        {
+            (LRock, "Rock_Limestone2", new Vector3(2.396f, 1.973f, 1.704f)),
+            (LBasalt, "Rock_Basalt2", new Vector3(1.615f, 1.386f, 1.245f)),
+            (LSandstone, "Ground_Slope2", new Vector3(0.937f, 0.896f, 0.78f)),
+        };
+        public const int BaseLayerCount = LayerCount;
         static readonly int[] BiomeLayer =
         {
             LMud,    // Water (fallback)
@@ -1314,6 +1327,15 @@ namespace SailingGame.World
                 if (l == 2) tint[l] = Vector4.Scale(tint[l], ForestFloorTone);
                 tint[l].w = l < Flatten.Length ? Flatten[l] : 0f;
             }
+            // M19.21: the rocks' second textures, if the arrays have them (x: slice, −1 none; yzw: its tint)
+            var alt = new Vector4[16];
+            for (int l = 0; l < 16; l++) alt[l] = new Vector4(-1f, 0f, 0f, 0f);
+            if (customInstance.GetTexture(AlbedoArrId) is Texture2DArray arr && arr.depth >= LayerCount + LayerAlts.Length
+                && System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-noRockAlt") < 0)
+                for (int i = 0; i < LayerAlts.Length; i++)
+                    alt[LayerAlts[i].layer] = new Vector4(LayerCount + i, LayerAlts[i].tint.x, LayerAlts[i].tint.y, LayerAlts[i].tint.z);
+            customInstance.SetVectorArray("_LayerAlt", alt);
+            Shader.SetGlobalVectorArray("_IslandLayerAlt", alt);
             if (b.ao != null)
             {
                 if (aoTex == null || aoTex.width != b.aoRes)
