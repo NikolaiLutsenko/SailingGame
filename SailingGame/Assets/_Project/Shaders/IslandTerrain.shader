@@ -17,7 +17,12 @@ Shader "SailingGame/IslandTerrain"
         _Wet ("Wet sand band (x: top above the sea, m; y: fade, m; z: amount; w: inland reach, m)", Vector) = (1.2, 0.7, 0.85, 14)
         _AOStrength ("Baked AO (x: lighting, y: colour)", Vector) = (1, 0.45, 0, 0)
         _DetailNormal ("Close-up detail normal (x: strength, y: fade end, m)", Vector) = (0.6, 45, 0, 0)
+        _Ledge ("Green on rock ledges (x: amount, y: flatness from (normal.y), z: over, w: patchiness)", Vector) = (0.9, 0.8, 0.09, 0.9)
+        _Streaks ("Rock walls: weather streaks down the face (x: amount)", Vector) = (0.28, 0, 0, 0)
+        _ForestFloor ("Forest floor: drifts of dry leaves (x: amount)", Vector) = (0.7, 0, 0, 0)
         [NoScaleOffset] _AOTex ("Baked AO (set from script)", 2D) = "white" {}
+        [NoScaleOffset] _LandNrm ("Land normals RG (set from script)", 2D) = "bump" {}
+        _LandNrmOn ("Land normals on (set from script)", Float) = 0
     }
 
     SubShader
@@ -39,8 +44,50 @@ Shader "SailingGame/IslandTerrain"
         float4 _Canopy;                            // x: how much the forest far away turns into crowns (0…1)
         float4 _LayerFar[TERRAIN_MAX_LAYERS];      // x: how much the layer is smoothed far away (albedo → its mean, normal flat)
         float4 _Wet;                               // x: top of the wet band above the sea (m), y: its fade (m), z: amount, w: how far inland (m)
+        float _LandNrmOn;                          // M19.18: 1 = light by _LandNrm (the full heightmap's normals)
         float4 _AOStrength;                        // x: baked AO on the light, y: on the colour
         float4 _DetailNormal;                      // x: close-up detail normal strength, y: where it is gone (m)
+        float4 _Ledge;                             // x: green on rock benches, y: normal.y where it starts, z: over how much, w: patchiness
+        float4 _Streaks;                           // x: weather streaks on rock walls
+        float4 _ForestFloor;                       // x: drifts of dry leaves over the forest floor
+        TEXTURE2D(_LandNrm); SAMPLER(sampler_LandNrm);
+
+        // M19.19 (perf sweep 2026-12-10: the terrain drawn the classic way was 880 of ~2860 draw calls, ≈ 0.6 ms a
+        // frame): instanced, as URP's TerrainLit — the patch's vertices from the heightmap texture; the normal is
+        // always ours (IslandMap.Normals: Unity's own normal map for the instanced terrain came out flat in the build)
+        #ifdef UNITY_INSTANCING_ENABLED
+        TEXTURE2D(_TerrainHeightmapTexture);
+        float4 _TerrainHeightmapRecipSize;
+        float4 _TerrainHeightmapScale;
+        #endif
+        UNITY_INSTANCING_BUFFER_START(Terrain)
+            UNITY_DEFINE_INSTANCED_PROP(float4, _TerrainPatchInstanceData)   // xBase, yBase, skipScale
+        UNITY_INSTANCING_BUFFER_END(Terrain)
+
+        struct TerrainAttr
+        {
+            float4 positionOS : POSITION;
+            float3 normalOS   : NORMAL;
+            UNITY_VERTEX_INPUT_INSTANCE_ID
+        };
+
+        float3 LandNormalAt(float2 xzOS)
+        {
+            half2 nb = SAMPLE_TEXTURE2D_LOD(_LandNrm, sampler_LandNrm, xzOS * _ControlUV.xy, 0).rg * 2.0h - 1.0h;
+            return normalize(float3(nb.x, sqrt(saturate(1.0 - dot(nb, nb))), nb.y));
+        }
+
+        void TerrainVertex(inout TerrainAttr v)
+        {
+            UNITY_SETUP_INSTANCE_ID(v);
+        #ifdef UNITY_INSTANCING_ENABLED
+            float4 inst = UNITY_ACCESS_INSTANCED_PROP(Terrain, _TerrainPatchInstanceData);
+            float2 sc = (v.positionOS.xy + inst.xy) * inst.z;
+            float h = UnpackHeightmap(_TerrainHeightmapTexture.Load(int3(sc, 0)));
+            v.positionOS = float4(sc.x * _TerrainHeightmapScale.x, h * _TerrainHeightmapScale.y, sc.y * _TerrainHeightmapScale.z, 1.0);
+        #endif
+            if (_LandNrmOn > 0.5) v.normalOS = LandNormalAt(v.positionOS.xz);
+        }
         ENDHLSL
 
         Pass
@@ -51,6 +98,8 @@ Shader "SailingGame/IslandTerrain"
             HLSLPROGRAM
             #pragma target 4.5
             #pragma vertex vert
+            #pragma multi_compile_instancing
+            #pragma instancing_options assumeuniformscaling nomatrices nolightprobe nolightmap
             #pragma fragment frag
 
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
@@ -77,11 +126,7 @@ Shader "SailingGame/IslandTerrain"
             TEXTURE2D(_IslandMapTex); SAMPLER(sampler_IslandMapTex);
             float4 _IslandMapParams;   // xy = world xz of texel (0, 0), z = texels per m, w = texels per side
 
-            struct Attributes
-            {
-                float4 positionOS : POSITION;
-                float3 normalOS   : NORMAL;
-            };
+            #define Attributes TerrainAttr
 
             struct Varyings
             {
@@ -95,6 +140,7 @@ Shader "SailingGame/IslandTerrain"
             Varyings vert(Attributes v)
             {
                 Varyings o = (Varyings)0;
+                TerrainVertex(v);
                 VertexPositionInputs pos = GetVertexPositionInputs(v.positionOS.xyz);
                 o.positionCS = pos.positionCS;
                 o.positionWS = pos.positionWS;
@@ -269,7 +315,14 @@ Shader "SailingGame/IslandTerrain"
                 // the wet layer from _Wet.x m above the sea down to 0.4 m under it; black sand is dark already.
                 // M19.12 (the user: "the wet sand only by the water"): and only within _Wet.w m of the shore — low flats
                 // inland, under 1.2 m but far from the sea, were wet all over
+                // M19.18 (the user: the land flickered while the camera turned, worst at a low sun): the normal from
+                // the full heightmap (IslandMap.Normals), not the LOD mesh's vertex normal that jumped with the LOD
                 float3 Ng = normalize(i.normalWS);
+                [branch] if (_LandNrmOn > 0.5)
+                {
+                    half2 nb = SAMPLE_TEXTURE2D(_LandNrm, sampler_LandNrm, i.positionOS.xz * _ControlUV.xy).rg * 2.0h - 1.0h;
+                    Ng = normalize(float3(nb.x, sqrt(saturate(1.0 - dot(nb, nb))), nb.y));
+                }
                 float y = i.positionWS.y;
                 {
                     float2 wuv = ((i.positionWS.xz - _IslandMapParams.xy) * _IslandMapParams.z + 0.5) / max(_IslandMapParams.w, 1.0);
@@ -310,6 +363,23 @@ Shader "SailingGame/IslandTerrain"
                             moved += m; w[q] -= m;
                         }
                         [unroll] for (int r = 0; r < TERRAIN_MAX_LAYERS; r++) w[r] += (uint)r == rockL ? moved : 0.0;
+                    }
+                }
+                // M19.16 (the user: the walls read as smooth slopes with stone objects stuck in; the references: green on
+                // every ledge, bare rock only on the steep faces): where the rock's own relief (TerrainDetail ledges and
+                // plates) is a bench, flatter than ≈ 37°, the rock gives way to grass and light undergrowth — per pixel,
+                // from the terrain's normal; the 13.7 m weight texels cannot hold a 5 m bench. Not every bench (a slow
+                // noise) and not at the beach
+                {
+                    float rockW = w[3] + w[6] + w[7];
+                    [branch] if (rockW > 0.02 && y > 3.0)
+                    {
+                        float flat = saturate((Ng.y - _Ledge.y) / max(_Ledge.z, 1e-3));
+                        float patchy = saturate(0.5 + _Ledge.w * ValueNoise(pxz / 23.0 + 7.7) + 0.35 * ValueNoise(pxz / 7.0 + 2.3));
+                        float k = flat * patchy * _Ledge.x;
+                        float g = rockW * k;
+                        w[3] *= 1.0 - k; w[6] *= 1.0 - k; w[7] *= 1.0 - k;
+                        w[1] += g * 0.55; w[15] += g * 0.45;
                     }
                 }
                 uint i0 = 0, i1 = 0, i2 = 0;
@@ -368,6 +438,32 @@ Shader "SailingGame/IslandTerrain"
                 }
                 float wAll = max(wTop * (wTop > 0.02) + wX * (wX > 0.02) + wZ * (wZ > 0.02), 1e-4);
                 albedo /= wAll; smooth /= wAll;
+                // M19.17 (the user: the forest floor "very saturated and too patterned from above"): drifts of dry leaves and
+                // bare earth over it, ≈ 6–15 m patches of a brown version of the same texture (its grain stays), so the
+                // ferns' tile no longer repeats over whole slopes
+                {
+                    float fs = (i0 == 2u ? w0 : 0.0) + (i1 == 2u ? w1 : 0.0) + (i2 == 2u ? w2 : 0.0);
+                    [branch] if (fs > 0.02 && _ForestFloor.x > 0.0)
+                    {
+                        float n = 0.6 * ValueNoise(xz / 13.0 + 31.7) + 0.4 * ValueNoise(xz / 4.7 + 8.9);
+                        half lum = dot(albedo, half3(0.3h, 0.59h, 0.11h));
+                        half3 dry = lum * half3(1.55h, 1.05h, 0.6h);
+                        albedo = lerp(albedo, dry, (half)(fs * saturate(n * 1.6 + 0.1) * _ForestFloor.x));
+                    }
+                }
+                // M19.16 (the user: the rock stands out of the green — one flat dark tone): weather streaks down rock walls,
+                // lighter and darker bands ≈ 2–6 m wide running down the face ≈ 30 m, as rain stains real cliffs
+                {
+                    float rockShare = ((i0 == 3u || i0 == 6u || i0 == 7u) ? w0 : 0.0) + ((i1 == 3u || i1 == 6u || i1 == 7u) ? w1 : 0.0)
+                                    + ((i2 == 3u || i2 == 6u || i2 == 7u) ? w2 : 0.0);
+                    float sk = side * rockShare * _Streaks.x;
+                    [branch] if (sk > 0.002)
+                    {
+                        float along = wsXZ.x * i.positionOS.z + wsXZ.y * i.positionOS.x;
+                        float st = 0.65 * ValueNoise(float2(along / 4.5, y / 32.0 + 3.1)) + 0.35 * ValueNoise(float2(along / 1.7 + 9.2, y / 11.0));
+                        albedo *= (half)(1.0 + sk * st);
+                    }
+                }
 
                 SurfaceData sd = (SurfaceData)0;
                 sd.albedo = albedo;
@@ -430,7 +526,7 @@ Shader "SailingGame/IslandTerrain"
                 d.shadowMask = half4(1, 1, 1, 1);
 
                 half4 color = TerrainFragmentPBR(d, sd);
-                color.rgb = MixFogColor(color.rgb, WeatherFogColor(d.viewDirectionWS), d.fogCoord);
+                color.rgb = LandFog(color.rgb, d.viewDirectionWS, d.fogCoord);   // M19.18: greyer, thinner haze on the land (WeatherFog.hlsl)
                 return half4(color.rgb, 1.0);
             }
             ENDHLSL
@@ -447,6 +543,8 @@ Shader "SailingGame/IslandTerrain"
             HLSLPROGRAM
             #pragma target 4.5
             #pragma vertex vertShadow
+            #pragma multi_compile_instancing
+            #pragma instancing_options assumeuniformscaling nomatrices nolightprobe nolightmap
             #pragma fragment fragNothing
             #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
@@ -454,10 +552,11 @@ Shader "SailingGame/IslandTerrain"
             float3 _LightDirection;
             float3 _LightPosition;
 
-            float4 vertShadow(float4 positionOS : POSITION, float3 normalOS : NORMAL) : SV_POSITION
+            float4 vertShadow(TerrainAttr v) : SV_POSITION
             {
-                float3 positionWS = TransformObjectToWorld(positionOS.xyz);
-                float3 normalWS = TransformObjectToWorldNormal(normalOS);
+                TerrainVertex(v);
+                float3 positionWS = TransformObjectToWorld(v.positionOS.xyz);
+                float3 normalWS = TransformObjectToWorldNormal(v.normalOS);
             #if _CASTING_PUNCTUAL_LIGHT_SHADOW
                 float3 lightDirectionWS = normalize(_LightPosition - positionWS);
             #else
@@ -480,9 +579,11 @@ Shader "SailingGame/IslandTerrain"
             HLSLPROGRAM
             #pragma target 4.5
             #pragma vertex vertDepth
+            #pragma multi_compile_instancing
+            #pragma instancing_options assumeuniformscaling nomatrices nolightprobe nolightmap
             #pragma fragment fragDepth
 
-            float4 vertDepth(float4 positionOS : POSITION) : SV_POSITION { return TransformObjectToHClip(positionOS.xyz); }
+            float4 vertDepth(TerrainAttr v) : SV_POSITION { TerrainVertex(v); return TransformObjectToHClip(v.positionOS.xyz); }
             half fragDepth(float4 positionCS : SV_POSITION) : SV_Target { return positionCS.z; }
             ENDHLSL
         }
@@ -496,6 +597,8 @@ Shader "SailingGame/IslandTerrain"
             HLSLPROGRAM
             #pragma target 4.5
             #pragma vertex vertDN
+            #pragma multi_compile_instancing
+            #pragma instancing_options assumeuniformscaling nomatrices nolightprobe nolightmap
             #pragma fragment fragDN
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RenderingLayers.hlsl"
 
@@ -505,11 +608,12 @@ Shader "SailingGame/IslandTerrain"
                 half3 normalWS    : TEXCOORD0;
             };
 
-            DNVaryings vertDN(float4 positionOS : POSITION, float3 normalOS : NORMAL)
+            DNVaryings vertDN(TerrainAttr v)
             {
                 DNVaryings o;
-                o.positionCS = TransformObjectToHClip(positionOS.xyz);
-                o.normalWS = TransformObjectToWorldNormal(normalOS);
+                TerrainVertex(v);
+                o.positionCS = TransformObjectToHClip(v.positionOS.xyz);
+                o.normalWS = TransformObjectToWorldNormal(v.normalOS);
                 return o;
             }
 

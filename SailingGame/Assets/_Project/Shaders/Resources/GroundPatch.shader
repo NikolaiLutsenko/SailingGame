@@ -109,8 +109,9 @@ Shader "SailingGame/GroundPatch"
                 // brown, not the layers' own green: the forest floor's green read as the palm's shadow and the patch was lost;
                 // the layers give the grain, the colour is dry leaves and earth
                 half lumL = dot(litter.rgb, half3(0.3h, 0.59h, 0.11h)), lumD = dot(dark.rgb, half3(0.3h, 0.59h, 0.11h));
-                half3 dryLeaves = lumL * half3(1.45h, 1.05h, 0.6h);
-                dark.rgb = lumD * half3(1.1h, 0.78h, 0.5h);
+                // M19.18 (the user: the roots patch "a little less saturated"): (1.45, 1.05, 0.6) / (1.1, 0.78, 0.5) → greyer browns
+                half3 dryLeaves = lumL * half3(1.27h, 1.04h, 0.78h);
+                dark.rgb = lumD * half3(1.02h, 0.85h, 0.68h);
                 float r = length(i.os);
                 float mixD = saturate(0.3 + 0.6 * i.rnd.x * (1.0 - r) + 0.6 * (ValueNoise(p.xz / 1.3 + i.rnd.y * 40.0) - 0.5));
                 half3 albedo = lerp(dryLeaves, dark.rgb, (half)mixD);
@@ -123,7 +124,7 @@ Shader "SailingGame/GroundPatch"
                 float width = lerp(0.045, 0.012, saturate(r / 0.8));
                 half root = (half)(saturate(1.0 - lane / width) * smoothstep(0.85, 0.35, r) * smoothstep(0.06, 0.12, r)
                                    * step(0.25, ValueNoise(float2(ang * n * 3.0, r * 2.0) + i.rnd.x * 13.0)));
-                albedo = lerp(albedo, half3(0.11h, 0.075h, 0.05h), root);
+                albedo = lerp(albedo, half3(0.1h, 0.08h, 0.065h), root);
 
                 // coverage: the soft edge, broken into tufts and bare spots by a noise; the roots stay solid
                 half cover = i.edge * (half)saturate(0.7 + 1.0 * (ValueNoise(p.xz / 0.7 + i.rnd.w * 23.0) - 0.4));
@@ -151,7 +152,7 @@ Shader "SailingGame/GroundPatch"
                 d.shadowMask = half4(1, 1, 1, 1);
 
                 half4 color = TerrainFragmentPBR(d, sd);
-                color.rgb = MixFogColor(color.rgb, WeatherFogColor(d.viewDirectionWS), d.fogCoord);
+                color.rgb = LandFog(color.rgb, d.viewDirectionWS, d.fogCoord);   // M19.18: the land's haze (WeatherFog.hlsl)
                 if (_GroundPatchDebug > 2.5) return half4(color.rgb, 1.0h);
                 if (_GroundPatchDebug > 1.5) return half4(albedo, 1.0h);
                 if (_GroundPatchDebug > 0.5) return half4(1, 0, 1, alpha);

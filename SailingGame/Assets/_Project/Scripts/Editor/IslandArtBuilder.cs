@@ -199,6 +199,9 @@ namespace SailingGame.EditorTools
                 AssetDatabase.CreateAsset(mat, CustomTerrainMaterialPath);
             }
             if (mat.shader != shader) mat.shader = shader;
+            // M19.19: the terrain is drawn instanced; without this the build strips the shader's instancing variants
+            // and the land is not drawn at all
+            if (!mat.enableInstancing) { mat.enableInstancing = true; EditorUtility.SetDirty(mat); }
             if (mat.GetTexture("_AlbedoArr") != albedo || mat.GetTexture("_NormalArr") != normal)
             {
                 mat.SetTexture("_AlbedoArr", albedo);

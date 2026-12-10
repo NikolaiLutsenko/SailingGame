@@ -98,28 +98,64 @@ namespace SailingGame.MapGen
             float r = Bilerp(rock, i, j, tx, tz, res);
             if (r < 0.02f) return baseH;
             int k = j * res + i;
-            byte g = kind != null ? kind[k + (tx > 0.5f ? 1 : 0) + (tz > 0.5f ? res : 0)] : RockRelief.Limestone;
             float fade = Smooth(0.8f, 3f, lin);
             int nq = near[k];
-            float tilt = g == RockRelief.Sandstone && nq < stTan.Length && stTan[nq] > 0f
+            float Tilt(byte g) => g == RockRelief.Sandstone && nq < stTan.Length && stTan[nq] > 0f
                 ? stTan[nq] * ((x - m.islands[nq].x) * stDx[nq] + (z - m.islands[nq].z) * stDz[nq]) : 0f;
-            return baseH + fade * r * Detail(x, z, g, baseH, tilt, Smooth(0.75f, 1f, r));
+            if (kind == null) return baseH + fade * r * Detail(x, z, RockRelief.Limestone, baseH, 0f, r);
+            // M19.17: the geology of the four corners, blended bilinearly where they differ — taking the nearest corner's
+            // made the detail jump along the grid lines between two islands' rocks (straight steps 16 m apart)
+            byte g00 = kind[k], g10 = kind[k + 1], g01 = kind[k + res], g11 = kind[k + res + 1];
+            if (g00 == g10 && g00 == g01 && g00 == g11) return baseH + fade * r * Detail(x, z, g00, baseH, Tilt(g00), r);
+            float sum = 0f;
+            for (byte g = 0; g <= 2; g++)
+            {
+                float w = (g00 == g ? (1f - tx) * (1f - tz) : 0f) + (g10 == g ? tx * (1f - tz) : 0f)
+                        + (g01 == g ? (1f - tx) * tz : 0f) + (g11 == g ? tx * tz : 0f);
+                if (w > 0.001f) sum += w * Detail(x, z, g, baseH, Tilt(g), r);
+            }
+            return baseH + fade * r * sum;
         }
 
-        float Detail(float x, float z, byte g, float h, float tilt, float wallShare)   // wallShare: rock 0.75 → 1, how much of a wall
+        float Detail(float x, float z, byte g, float h, float tilt, float r)   // r: how rocky, 0 soft ground … 1 cliff
         {
             // domain warp: no straight noise rows
             float wx = x + 10f * Noise2D.Simplex(seed + 11, x / 50f, z / 50f);
             float wz = z + 10f * Noise2D.Simplex(seed + 12, x / 50f, z / 50f);
 
-            // fractured blocks: an irregular grid of slabs, each lifted or dropped, with steep steps between
-            float blocks = Blocks(wx / 12f, wz / 12f) * 3f + Blocks(wx / 5f + 31f, wz / 5f) * 1f;   // m (the map is in metres here)
+            // M19.16 (the user: walls read as "low-poly slopes with stone objects stuck in"; the square slabs of the old
+            // Blocks grid cut dark square pits into the walls): fractured plates are irregular polygons (Voronoi), lifted
+            // or dropped a little, with soft cracks between — no square steps
+            // M19.17 (the user: rocks of "different heights, different angles, sharp and gentle, with a different amount of
+            // sharpness and stones on them"; heightmap 4097, 2.7 m a sample): every stretch of rock gets its own character
+            // from three slow noises, so no two walls are cut the same way:
+            //   sharp  (≈ 350 m): smooth weathered faces … jagged crests and deep gullies;
+            //   tiers  (≈ 300 m): small steps (14 m) … big tiers (28 m);
+            //   rubble (≈ 200 m): clean faces … faces broken into small plates (6 m) and chips
+            float sharp = Smooth(-0.45f, 0.45f, Noise2D.Simplex(seed + 31, x / 350f, z / 350f));
+            float tiers = Smooth(-0.4f, 0.4f, Noise2D.Simplex(seed + 32, x / 300f, z / 300f));
+            float rubble = Smooth(-0.4f, 0.5f, Noise2D.Simplex(seed + 33, x / 200f, z / 200f));
+            // fractured plates (Voronoi polygons, never squares), the fine ones only where the stretch is broken
+            float blocks = Plates(wx / 14f, wz / 14f, 1) * 1.8f
+                         + rubble * (Plates(wx / 6f + 31f, wz / 6f, 2) * 1.1f + Plates(wx / 3.5f - 17f, wz / 3.5f, 4) * 0.35f);
+            // M19.16: walls break into ledges along the contours (beds and joints, as on the references), not into squares:
+            // flat benches, where the shader grows green, and steeper risers of bare rock. Only on walls and steep rock
+            float wallShare = Smooth(0.75f, 1f, r);
+            // tiers in stretches, not on every wall: a slow noise (≈ 250 m) between 0.25 and 1
+            float ledgeK = Smooth(0.5f, 0.9f, r) * (0.25f + 0.75f * Smooth(-0.35f, 0.35f, Noise2D.Simplex(seed + 23, x / 250f, z / 250f)));
+            // M19.17: the beds dip — up to ≈ ±10° in a direction of their own per stretch — instead of following the contours
+            float dip = 55f * Noise2D.Simplex(seed + 34, x / 420f, z / 420f);
+            float Tiered(float hh) => (1f - tiers) * Ledges(hh, 14f) + tiers * Ledges(hh, 28f);
+            // sharp stretches: ridged noise raised to a power (thin crests, wide gullies) and stronger
+            float Crest(float p) => (float)Math.Pow(p, 1f + 1.6f * sharp);
+            float crestAmp = 0.55f + 1.1f * sharp;
             float d;
             switch (g)
             {
                 case RockRelief.Basalt:
-                    // knife ridges and gullies ≈ 50 m apart, jointed blocks on them
-                    d = 6f * (Noise2D.Ridged(seed + 1, wx / 30f, wz / 30f, 3) - 0.45f) + blocks;
+                    // knife ridges and gullies ≈ 50 m apart, jointed plates on them, lava-flow tiers
+                    d = 6f * crestAmp * (Crest(Noise2D.Ridged(seed + 1, wx / 30f, wz / 30f, 4)) - 0.4f) + blocks
+                      + ledgeK * 0.9f * Tiered(h + dip + 8f * Noise2D.Fbm(seed + 21, wx / 70f, wz / 70f, 2));
                     break;
                 case RockRelief.Sandstone:
                 {
@@ -135,37 +171,49 @@ namespace SailingGame.MapGen
                 default:
                 {
                     // karst: pinnacles and fluted crests ≈ 25 m apart, sharp dissolution pits between
-                    float p = Noise2D.Ridged(seed + 3, wx / 18f, wz / 18f, 3);
-                    d = 6.5f * (p * p - 0.3f) + blocks * 0.8f;
+                    float p = Noise2D.Ridged(seed + 3, wx / 18f, wz / 18f, 4);
+                    d = 6.5f * crestAmp * (Crest(p * p) - 0.25f) + blocks * 0.8f
+                      + ledgeK * 0.8f * Tiered(h + dip + 9f * Noise2D.Fbm(seed + 22, wx / 70f, wz / 70f, 2));
                     break;
                 }
             }
             // M19.15 (the user: rather than blocks set on a wall, "generate the terrain in that shape at once"): walls
-            // get buttresses and gullies ≈ 35 m apart and broken ledges ≈ 12 m — on a steep face a height step is a step
-            // out of the face, so the wall itself is broken rock, not a smooth slope with masses stuck on
-            float wallRelief = 7f * (Noise2D.Ridged(seed + 5, wx / 35f, wz / 35f, 3) - 0.45f)
-                             + 2.5f * Blocks(wx / 9f + 57f, wz / 9f - 13f);
+            // get buttresses and gullies ≈ 35 m apart — on a steep face a height step is a step out of the face, so the
+            // wall itself is broken rock. M19.16: the broken pieces ≈ 12 m are polygons now (were 9 m square slabs).
+            // M19.17: sharper and deeper on the sharp stretches
+            float wallRelief = 7f * crestAmp * (Crest(Noise2D.Ridged(seed + 5, wx / 35f, wz / 35f, 4)) - 0.4f)
+                             + 2f * Plates(wx / 12f + 57f, wz / 12f - 13f, 3);
             return d + wallRelief * wallShare;
         }
 
-        /// <summary>Jittered cells, each a flat slab at its own height, with steep but not vertical edges between: −1…1.</summary>
-        float Blocks(float x, float z)
+        /// <summary>Benches and risers along the contours: the height offset that turns a slope into ledges `step` m high
+        /// (flat for 55 % of each step, a steep riser over the rest), centred so the slope keeps its mean height.</summary>
+        static float Ledges(float hh, float step)
+        {
+            float q = (float)Math.Floor(hh / step) * step, f = (hh - q) / step;
+            return step * (Smooth(0.55f, 0.9f, f) - f + 0.225f);
+        }
+
+        /// <summary>Fractured plates: Voronoi cells round jittered points, each a plate at its own height (−1…1), drawn
+        /// in to 0 along the cracks between them. Irregular polygons — never squares in rows.</summary>
+        float Plates(float x, float z, ulong salt)
         {
             int ix = (int)Math.Floor(x), iz = (int)Math.Floor(z);
-            float tx = x - ix, tz = z - iz;
-            // sharpened interpolation: plateaus with steps
-            tx = Sharp(tx); tz = Sharp(tz);
-            float a = H(ix, iz), b = H(ix + 1, iz), c = H(ix, iz + 1), d = H(ix + 1, iz + 1);
-            return (a + (b - a) * tx) * (1f - tz) + (c + (d - c) * tx) * tz;
+            float best = float.MaxValue, second = float.MaxValue, v = 0f;
+            for (int dj = -1; dj <= 1; dj++)
+                for (int di = -1; di <= 1; di++)
+                {
+                    int cx = ix + di, cz = iz + dj;
+                    ulong hsh = MapHash.Hash(seed + 99 + salt, (ulong)(uint)cx * 73856093UL ^ (ulong)(uint)cz * 19349663UL);
+                    float px = cx + 0.1f + 0.8f * ((hsh & 0xFFFF) / 65535f) - x;
+                    float pz = cz + 0.1f + 0.8f * (((hsh >> 16) & 0xFFFF) / 65535f) - z;
+                    float d2 = px * px + pz * pz;
+                    if (d2 < best) { second = best; best = d2; v = ((hsh >> 32) & 0xFFFF) / 32767.5f - 1f; }
+                    else if (d2 < second) second = d2;
+                }
+            float edge = (float)(Math.Sqrt(second) - Math.Sqrt(best));   // 0 on the crack
+            return v * Smooth(0f, 0.2f, edge);
         }
-
-        static float Sharp(float t)
-        {
-            t = Math.Max(0f, Math.Min(1f, (t - 0.35f) / 0.3f));
-            return t * t * (3f - 2f * t);
-        }
-
-        float H(int x, int z) => (MapHash.Hash(seed + 99, (ulong)(uint)x * 73856093UL ^ (ulong)(uint)z * 19349663UL) & 0xFFFF) / 32767.5f - 1f;
 
         float Cubic(int i, int j, float tx, float tz)
         {

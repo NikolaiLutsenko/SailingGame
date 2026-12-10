@@ -150,6 +150,7 @@ Shader "Hidden/SailingGame/FloraImpostor"
             #pragma fragment frag
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Fog.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "../WeatherFog.hlsl"
 
             half4 frag(Varyings i) : SV_Target
             {
@@ -166,7 +167,7 @@ Shader "Hidden/SailingGame/FloraImpostor"
                 // it read 0 and the impostors were lit by the sky alone, ≈ 3 × darker than the meshes)
                 half3 col = diffuse * (sun.color * saturate(dot(n, sun.direction)) + SampleSH(n));
                 if (_ImpDebug > 0.5) return half4(_ImpDebug < 1.5 ? albedo : _ImpDebug < 2.5 ? n * 0.5h + 0.5h : saturate(dot(n, sun.direction)).xxx, 1.0h);
-                col = MixFog(col, InitializeInputDataFog(float4(i.positionWS, 1.0), i.fogFactor));
+                col = LandFog(col, GetWorldSpaceNormalizeViewDir(i.positionWS), InitializeInputDataFog(float4(i.positionWS, 1.0), i.fogFactor));   // M19.18: the land's haze, as the terrain under it
                 return half4(col, 1.0h);
             }
             ENDHLSL
