@@ -48,6 +48,19 @@ namespace SailingGame.EditorTools
             ("Evening", "Evening", TimeOfDay.Side.Evening, 0f, 0.4f, 2.7f),
             ("Sunset",  "Sunset",  TimeOfDay.Side.Evening, 6f, 0f,   2.8f),
             ("Dusk",    "Dusk",    TimeOfDay.Side.Evening, 1f, 0f,   2.8f),
+            // The north's nights (M17.14): the sun at midnight, the light by NightOf
+            ("NightDusk",         "Nightfall",     TimeOfDay.Side.Evening, 0f, 0f, 2.2f),
+            ("NightDawn",         "Before dawn",   TimeOfDay.Side.Morning, 0f, 0f, 2.2f),
+            ("NightMoon",         "Moonlit night", TimeOfDay.Side.Evening, 0f, 0f, 2.2f),
+            ("NightFaintAurora",  "Faint aurora",  TimeOfDay.Side.Evening, 0f, 0f, 2.2f),
+            ("NightBrightAurora", "Bright aurora", TimeOfDay.Side.Evening, 0f, 0f, 2.2f),
+        };
+
+        static NightLight NightOf(string id) => id switch
+        {
+            "NightMoon" => NightLight.Moon, "NightFaintAurora" => NightLight.FaintAurora, "NightBrightAurora" => NightLight.BrightAurora,
+            "NightDusk" => NightLight.DuskMoon, "NightDawn" => NightLight.DawnMoon,
+            _ => NightLight.None,
         };
         // Real seas of the 1780s, mid-May (the sun's declination +15°)
         static readonly (string id, string name, string place, float latitude)[] Biomes =
@@ -124,10 +137,10 @@ namespace SailingGame.EditorTools
             })).ToArray();
             var times = Times.Select(t =>
             {
-                var a = LoadOrCreate<TimeOfDay>("Times", t.id, x => { x.displayName = t.name; x.post = GradeOf(t.id); });
+                var a = LoadOrCreate<TimeOfDay>("Times", t.id, x => { x.displayName = t.name; x.post = GradeOf(t.id); x.night = NightOf(t.id); x.side = t.side; x.turbidity = t.turbidity; });
                 // The sun came later (task C): fill it in assets made before, once. Unfilled = no elevation, no share and
                 // not noon (a filled one always has one of these)
-                if (a.elevation == 0f && a.noonShare == 0f && a.side != TimeOfDay.Side.Noon)
+                if (a.elevation == 0f && a.noonShare == 0f && a.side != TimeOfDay.Side.Noon && !a.IsNight)
                 {
                     a.side = t.side; a.elevation = t.elevation; a.noonShare = t.noonShare; a.turbidity = t.turbidity;
                     EditorUtility.SetDirty(a);
@@ -137,7 +150,7 @@ namespace SailingGame.EditorTools
             WeatherBiome Biome(int i, WeatherState[] allowed)
             {
                 var b = Biomes[i];
-                var a = LoadOrCreate<WeatherBiome>("Biomes", b.id, x => { x.displayName = b.name; x.allowedStates = allowed; x.post = GradeOf(b.id); x.snow = b.id == "Northern"; });
+                var a = LoadOrCreate<WeatherBiome>("Biomes", b.id, x => { x.displayName = b.name; x.allowedStates = allowed; x.post = GradeOf(b.id); x.snow = x.nights = b.id == "Northern"; });
                 if (string.IsNullOrEmpty(a.place))   // the place and the sun came later (task C)
                 {
                     a.place = b.place; a.latitude = b.latitude; a.solarDeclination = MidMay;

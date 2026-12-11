@@ -42,6 +42,9 @@ namespace SailingGame.Weather
         /// <summary>The base solar hour of a time of day in a biome (TimeOfDay: its side of the day and elevation).</summary>
         public static float BaseHour(WeatherBiome biome, TimeOfDay time)
         {
+            if (time != null && time.IsMidnight) return 0f;
+            if (biome != null && time != null && time.IsNight)
+                return HourAt(biome.latitude, biome.solarDeclination, TimeOfDay.TwilightSun, time.night == NightLight.DuskMoon);
             if (biome == null || time == null || time.side == TimeOfDay.Side.Noon) return 12f;
             float noon = NoonElevation(biome.latitude, biome.solarDeclination);
             float elevation = time.elevation > 0f ? time.elevation : noon * time.noonShare;

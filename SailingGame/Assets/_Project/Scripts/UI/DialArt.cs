@@ -239,6 +239,11 @@ namespace SailingGame.UI
         public static Texture2D OuterLine(int i, int k, float thick, int n = 384) =>
             Paint(Key(nameof(OuterLine), i, k, thick), n, (p, aa) => new Color(1f, 1f, 1f, SegmentCov(p, aa, true, k, i, out _, OuterOut + 0.01f, OuterOut + 0.01f + thick)));
 
+        /// <summary>A piece of an arc outside the ring in white (tint it): from one screen angle clockwise to another, its edges
+        /// shares of the outer pictures' half side (the nights under the day ring, M17.14).</summary>
+        public static Texture2D OuterZone(float from, float to, float r0, float r1, int n = 384) =>
+            Paint(Key(nameof(OuterZone), from, to, r0 * 100f, r1 * 100f), n, (p, aa) => new Color(1f, 1f, 1f, ZoneCov(p, aa, from, to, r0, r1)));
+
         /// <summary>Coverage of segment <paramref name="only"/> (−1: any) of an arc at p; seg — the segment there.</summary>
         static float SegmentCov(Vector2 p, float aa, bool top, int k, int only, out int seg, float r0 = WeatherIn, float r1 = RingOut)
         {
@@ -465,6 +470,39 @@ namespace SailingGame.UI
                 return Over(o, sea, Cov(SdSegment(p, new Vector2(-0.80f, line), new Vector2(0.80f, line), 0.085f), aa));
             });
         }
+
+        /// <summary>A night's icon: the moon's crescent, or the northern lights (one faint curtain; two bright).</summary>
+        public static Texture2D NightIcon(SailingGame.Weather.NightLight night, int n = 96) => Paint(Key(nameof(NightIcon), (int)night), n, (p, aa) =>
+        {
+            var o = new Color(0, 0, 0, 0);
+            void Star(float x, float y, float r) => o = Over(o, new Color(0.95f, 0.97f, 1f), Cov(SdCircle(p, new Vector2(x, y), r), aa));
+            if (night == SailingGame.Weather.NightLight.Moon)
+            {
+                float d = Mathf.Max(SdCircle(p, new Vector2(-0.08f, 0.05f), 0.62f), -SdCircle(p, new Vector2(0.24f, -0.14f), 0.52f));
+                o = Over(o, new Color(0.95f, 0.93f, 0.82f), Cov(d, aa));
+                Star(0.52f, -0.50f, 0.08f); Star(0.34f, 0.00f, 0.06f);
+                return o;
+            }
+            if (SailingGame.Weather.TimeOfDay.IsTwilight(night))   // a low yellow crescent over the sea's line
+            {
+                float side = night == SailingGame.Weather.NightLight.DuskMoon ? 1f : -1f;
+                float d = Mathf.Max(SdCircle(p, new Vector2(0f, -0.08f), 0.46f), -SdCircle(p, new Vector2(0.24f * side, -0.20f), 0.40f));
+                o = Over(o, new Color(1f, 0.82f, 0.48f), Cov(d, aa));
+                return Over(o, new Color(0.04f, 0.06f, 0.11f), Cov(SdSegment(p, new Vector2(-0.80f, 0.56f), new Vector2(0.80f, 0.56f), 0.085f), aa));
+            }
+            bool bright = night == SailingGame.Weather.NightLight.BrightAurora;
+            Star(-0.60f, -0.68f, 0.06f); Star(0.62f, -0.50f, 0.06f);
+            for (int i = bright ? 0 : 1; i < 2; i++)
+            {
+                // a curtain: a wavy lower edge, fading upward, in rays
+                float edge = (i == 0 ? 0.12f : 0.58f) + 0.14f * Mathf.Sin(p.x * 4.2f + i * 2f), up = (edge - p.y) / (bright ? 1.0f : 0.8f);
+                float rays = 0.7f + 0.3f * Mathf.Sin(p.x * 21f + i);
+                float a = Mathf.Clamp01((edge - p.y) / aa + 0.5f) * Mathf.Pow(Mathf.Clamp01(1f - up), 1.4f) * rays
+                        * Mathf.Clamp01((0.88f - Mathf.Abs(p.x)) * 5f) * (bright ? 1f : 0.65f);
+                o = Over(o, Color.Lerp(new Color(0.40f, 1f, 0.62f), new Color(0.66f, 0.45f, 1f), up), a);
+            }
+            return o;
+        });
 
         /// <summary>
         /// The precipitation's icons, by the enum's order (2026-12-10, the user: as on a forecast): heavy fog — a cloud over

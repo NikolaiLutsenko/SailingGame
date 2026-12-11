@@ -128,6 +128,7 @@ Shader "SailingGame/Ocean"
             #include "WeatherFog.hlsl"
             #include "SunShadow.hlsl"
             #include "CloudsCommon.hlsl"
+            #include "NightSky.hlsl"
 
             struct Attributes
             {
@@ -281,7 +282,10 @@ Shader "SailingGame/Ocean"
                 float3 R = reflect(-V, Nv);
                 R.y = abs(R.y);
                 // The sky and the clouds in it (their undersides, from the cloud maps)
-                half3 reflection = CloudReflection(posWS, R, GlossyEnvironmentReflection(R, sqrt(roughness), 1.0)) * _ReflectionStrength;
+                half3 skyMirror = GlossyEnvironmentReflection(R, sqrt(roughness), 1.0);
+                [branch] if (_NightSky.x > 0.0)   // the northern lights (M17.14)
+                    skyMirror += AuroraLight(R, 1.0 + 4.0 * saturate(roughness * 3.0));
+                half3 reflection = CloudReflection(posWS, R, skyMirror) * _ReflectionStrength;
                 // Under a cloud's shadow the sea's mirror dims a little too: far away the sea is almost all reflection,
                 // and the clouds' shadows vanished there (2026-12-09; 0.6 before the clouds were mirrored)
                 // (toward the sun more: the glow round it, mirrored at full in the shade, read as sunshine; 2026-12-10, the user)
@@ -387,6 +391,8 @@ Shader "SailingGame/Ocean"
                 // sun is left in it, but through a thick cloud there is no sun to mirror (2026-12-10, the user)
                 half glintShade = min(castShade, cloudShade * smoothstep(0.1h, 0.7h, cloudShade));
                 half3 specular = lightColor * spec * fresnelSun * NdotL * glintShade * _SunSpecular * (1.0 - _RainSeaLook.x * rainHit);
+
+                specular *= _NightSky.y > 0.0 ? _NightSky.z : 1.0;   // a low moon's path brighter; none by the northern lights
 
                 // --- Transparency: what is under the surface, absorbed with depth (red first, then green)
                 float2 screenUV = GetNormalizedScreenSpaceUV(i.positionCS);

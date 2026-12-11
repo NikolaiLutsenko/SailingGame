@@ -24,6 +24,7 @@ namespace SailingGame.UI
         static Rect window;
 
         readonly WeatherDials dials = new WeatherDials();
+        WeatherSky sky;
         float height = 700f;   // of the window (unscaled), from the last drawing
 
         // The sun and the clouds re-bake the sky: applied at most every Step s; the battle's record is marked once
@@ -141,7 +142,10 @@ namespace SailingGame.UI
             // The menu's dials: a click applies at once (time — the sun to its base place; clouds and wind — the
             // weather again with this seed, the wind from where it blows, the clouds blend over their transition)
             var sel = ws.Selection;
-            dials.time = sel.time; dials.state = sel.state; dials.cloudsChoice = sel.cloudiness;
+            dials.time = sel.time;
+            // the battle's own light of the night is shown as chosen
+            dials.kind = sel.time == null || !sel.time.IsNight ? (NightLight?)null : sel.time.IsMidnight ? sel.time.night : NightLight.Moon;
+            dials.state = sel.state; dials.cloudsChoice = sel.cloudiness;
             // The ring shows the rain or the fog there is
             var rain = RainEffect.Instance;
             var fell = rain != null ? rain.mode : RainMode.None;
@@ -170,6 +174,7 @@ namespace SailingGame.UI
                 if (dials.state != sel.state || dials.cloudsChoice != sel.cloudiness)
                 {
                     var next = sel;
+                    next.time = dials.time != null ? dials.time : sel.time;
                     next.state = dials.state;
                     next.cloudiness = dials.cloudsChoice;
                     ws.Apply(next, ws.Seed, keepSun: true, keepWind: true);
@@ -184,12 +189,22 @@ namespace SailingGame.UI
 
             // The sun, finely: a solar hour between this biome's sunrise and sunset (the sun keeps to its real path)
             Section(x, ref y, width, "SUN");
-            if (sel.biome != null)
+            if (sel.biome != null && s.night == NightLight.None)
             {
                 SunPosition.Daylight(sel.biome.latitude, sel.biome.solarDeclination, out float rise, out float set);
                 float shown = pendingHour >= 0f ? pendingHour : s.solarHour;
                 float v = Slider(x, ref y, width, "Solar hour", shown, rise + 0.02f, set - 0.02f, SunPosition.Clock(shown));
                 if (Mathf.Abs(v - shown) > 1e-4f) { pendingHour = v; Edited("sun"); }
+            }
+
+            if (s.night != NightLight.None)   // the night's light: a look only, not recorded
+            {
+                if (sky == null) sky = FindAnyObjectByType<WeatherSky>();
+                if (sky != null)
+                {
+                    if (Tuned(x, ref y, width, "Night light", ref sky.nightLight, 0.25f, 4f, v => $"×{v:F2}")) sky.Refresh();
+                    Tuned(x, ref y, width, "Aurora", ref sky.auroraBrightness, 0f, 0.6f, v => $"{v:F2}");
+                }
             }
 
             // The wind: its mean and how restless it is (the state's numbers until the next weather)

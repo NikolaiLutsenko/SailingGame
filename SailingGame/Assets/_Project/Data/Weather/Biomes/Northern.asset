@@ -22,6 +22,7 @@ MonoBehaviour:
   - {fileID: 11400000, guid: ab833f642caf08042bf1aab4e388e760, type: 2}
   latitude: 62
   solarDeclination: 15
+  nights: 1
   snow: 1
   post:
     temperature: -4

@@ -51,6 +51,9 @@ namespace SailingGame.Weather
         [Tooltip("Haze of the air (turbidity): 2 clear … 3.5 hazy")]
         public float turbidity;
 
+        [Tooltip("What lights the night; None — the sun")]
+        public NightLight night;
+
         [Header("Clouds")]
         [Tooltip("The clouds' look: from the cloudiness level (WeatherClouds draws it)")]
         public CloudLook clouds;
@@ -61,6 +64,19 @@ namespace SailingGame.Weather
 
         /// <summary>World direction toward the sun.</summary>
         public Vector3 SunDirection => SunPosition.Direction(sunElevation, sunAzimuth);
+
+        /// <summary>
+        /// World direction toward what lights the scene: the sun; at midnight the high moon in the south, or the northern
+        /// lights in the north (faint ones — a young moon in the east); in the twilights the low moon, opposite the sun. M17.14.
+        /// </summary>
+        public Vector3 LightDirection => night switch
+        {
+            NightLight.None => SunDirection,
+            NightLight.Moon => SunPosition.Direction(48f, 165f),
+            NightLight.DuskMoon or NightLight.DawnMoon => SunPosition.Direction(8.5f, sunAzimuth + 180f),
+            NightLight.FaintAurora => SunPosition.Direction(12.5f, 90f),   // the young moon in the east
+            _ => SunPosition.Direction(28f, 3f),
+        };
 
         public static WeatherSnapshot Lerp(in WeatherSnapshot a, in WeatherSnapshot b, float t) => new WeatherSnapshot
         {
@@ -77,6 +93,7 @@ namespace SailingGame.Weather
             sunAzimuth = Mathf.Repeat(Mathf.LerpAngle(a.sunAzimuth, b.sunAzimuth, t), 360f),
             solarHour = Mathf.Lerp(a.solarHour, b.solarHour, t),
             turbidity = Mathf.Lerp(a.turbidity, b.turbidity, t),
+            night = t < 0.5f ? a.night : b.night,
             grade = PostGrade.Lerp(a.grade, b.grade, t),
             clouds = CloudLook.Lerp(a.clouds, b.clouds, t),
         };

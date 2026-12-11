@@ -74,7 +74,43 @@ namespace SailingGame.Weather
         [Tooltip("... at most this many stops")]
         public float maxExposureBoost = 0.6f;
 
+        [Header("Night (M17.14): dark by the light, not by the exposure, so gunfire and fires stay bright")]
+        [ColorUsage(false)] public Color moonColor = new Color(0.88f, 0.93f, 1f);
+        public float moonIntensity = 0.13f;
+        [Tooltip("The low moon of the twilights: yellower")]
+        [ColorUsage(false)] public Color lowMoonColor = new Color(1f, 0.84f, 0.60f);
+        public float lowMoonIntensity = 0.095f;
+        [Tooltip("× the low moon's glitter path on the sea")]
+        [Range(0.5f, 12f)] public float lowMoonPath = 5f;
+        [Range(0.5f, 12f)] public float highMoonPath = 2f;
+        [Tooltip("The northern lights' light on the scene (bright ones; the faint ones' a little less)")]
+        [ColorUsage(false)] public Color auroraColor = new Color(0.80f, 1f, 0.89f);
+        public float auroraIntensity = 0.11f;
+        [Range(0f, 1f)] public float faintAurora = 0.45f;
+        [Tooltip("The lights in the sky: how bright the bright ones are")]
+        public float auroraBrightness = 0.16f;
+        [Tooltip("× all the night's light but the moon's disc, the stars and the northern lights themselves (F11)")]
+        [Range(0.25f, 4f)] public float nightLight = 1f;
+        [Tooltip("The sky behind the northern lights is darker: × this")]
+        [Range(0.1f, 1f)] public float auroraSky = 0.75f;
+        [Tooltip("The night sky's light, linear: overhead, at the horizon, the midnight twilight's in the north, round the moon, the northern lights' glow")]
+        public Vector3 nightZenith = new Vector3(0.0072f, 0.0100f, 0.0158f), nightHorizon = new Vector3(0.0185f, 0.0245f, 0.0335f),
+            nightTwilight = new Vector3(0.0075f, 0.011f, 0.014f), moonGlow = new Vector3(0.030f, 0.033f, 0.039f), auroraGlow = new Vector3(0.006f, 0.0125f, 0.009f);
+        [Tooltip("The twilight nights, linear: overhead, at the horizon, the light sky over the sun, its low warm band; round the low moon")]
+        public Vector3 duskZenith = new Vector3(0.0065f, 0.011f, 0.0225f), duskHorizon = new Vector3(0.015f, 0.021f, 0.033f),
+            duskTwilight = new Vector3(0.038f, 0.050f, 0.060f), duskWarm = new Vector3(0.075f, 0.033f, 0.013f), lowMoonGlow = new Vector3(0.040f, 0.030f, 0.018f);
+        [Tooltip("How bright the night sky looks against the light it gives (skyLook by day)")]
+        [Range(0.1f, 1.5f)] public float nightLook = 0.7f;
+        [Tooltip("The exposure by night, stops on top of the neutral one")]
+        public float nightExposure = 0.1f;
+        public float starBrightness = 0.8f;
+        [Tooltip("The moon's disc: radiance, and its radius in degrees (the real one: 0.26)")]
+        public float moonDisc = 1.1f;
+        [Range(0.1f, 2f)] public float moonRadius = 0.55f;
+
         [Header("Quality")]
+        [Tooltip("The northern lights' map of the northern sky, pixels")]
+        public Vector2Int auroraMapSize = new Vector2Int(1536, 384);
         [Tooltip("Sky cubemap face, pixels. The sky is smooth (the disc is drawn on top), 256 is plenty")]
         public int cubeSize = 256;
 
@@ -95,6 +131,19 @@ namespace SailingGame.Weather
                             CubeId = Shader.PropertyToID("_WeatherSkyCube"), GapId = Shader.PropertyToID("_WeatherSunGap"), GapFromId = Shader.PropertyToID("_WeatherSunGapFrom"), WSunDirId = Shader.PropertyToID("_WeatherSunDir"),
                             DiscId = Shader.PropertyToID("_WeatherSunDisc");
 
+        static readonly int NightId = Shader.PropertyToID("_NightSky"), SkyNightId = Shader.PropertyToID("_SkyNight"),
+                            ZenithId = Shader.PropertyToID("_NightZenith"), HorizonId = Shader.PropertyToID("_NightHorizon"),
+                            TwilightId = Shader.PropertyToID("_NightTwilight"), GlowId = Shader.PropertyToID("_NightGlow"),
+                            WarmId = Shader.PropertyToID("_NightWarm"), NightSunId = Shader.PropertyToID("_NightSunDir"),
+                            AuroraGlowId = Shader.PropertyToID("_NightAurora"), AuroraMapId = Shader.PropertyToID("_AuroraMap"),
+                            AuroraParamsId = Shader.PropertyToID("_AuroraParams");
+        static readonly int AuroraFootId = Shader.PropertyToID("_AuroraFoot");
+        const int FootRows = 192;   // Aurora.shader → ROWS
+        RenderTexture auroraMap, auroraFoot;
+        Material auroraMat;
+        CommandBuffer auroraCmd;
+        float auroraNow;   // the northern lights tonight: 0 none, faintAurora, 1 bright
+
         /// <summary>What the last bake did, for the overlay and the log.</summary>
         public string Summary { get; private set; } = "";
 
@@ -110,6 +159,7 @@ namespace SailingGame.Weather
             Release();
             Shader.SetGlobalVector(FogId, Vector4.zero);   // the sea back on Unity's fog
             Shader.SetGlobalVector(GapId, Vector4.zero);
+            Shader.SetGlobalVector(NightId, Vector4.zero);
         }
 
 #if UNITY_EDITOR
@@ -139,6 +189,49 @@ namespace SailingGame.Weather
             Bake(snap);
         }
 
+        // ------------------------------------------------------------------ the northern lights
+
+        /// <summary>The only thing here that runs per frame, and only under the northern lights: their map, every other frame.</summary>
+        void Update()
+        {
+            if (auroraNow > 0f && Application.isPlaying && (Time.frameCount & 1) == 0) DrawAurora();
+        }
+
+        void DrawAurora()
+        {
+            if (SailingGame.Core.Looks.Off) return;
+            if (auroraMat == null)
+            {
+                var sh = Resources.Load<Shader>("Aurora");
+                if (sh == null) { Debug.LogWarning("[Weather] no Aurora shader"); auroraNow = 0f; Shader.SetGlobalVector(NightId, Vector4.zero); return; }
+                auroraMat = new Material(sh) { hideFlags = HideFlags.HideAndDontSave };
+            }
+            if (auroraMap == null)
+            {
+                var format = SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.RGB111110Float) ? RenderTextureFormat.RGB111110Float : RenderTextureFormat.ARGBHalf;
+                auroraFoot = new RenderTexture(auroraMapSize.x, FootRows, 0, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear)
+                    { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave, name = "Aurora Footprint" };
+                auroraFoot.Create();
+                auroraMat.SetTexture(AuroraFootId, auroraFoot);
+                auroraMap = new RenderTexture(auroraMapSize.x, auroraMapSize.y, 0, format, RenderTextureReadWrite.Linear)
+                {
+                    useMipMap = true, autoGenerateMips = false, filterMode = FilterMode.Trilinear, wrapMode = TextureWrapMode.Clamp,
+                    hideFlags = HideFlags.HideAndDontSave, name = "Aurora",
+                };
+                auroraMap.Create();
+                Shader.SetGlobalTexture(AuroraMapId, auroraMap);
+            }
+            if (auroraCmd == null) auroraCmd = new CommandBuffer { name = "Aurora" };
+            auroraMat.SetVector(AuroraParamsId, new Vector4(Time.timeSinceLevelLoad, auroraBrightness * auroraNow, auroraNow, 0f));
+            auroraCmd.Clear();
+            auroraCmd.SetRenderTarget(auroraFoot);
+            auroraCmd.DrawProcedural(Matrix4x4.identity, auroraMat, 0, MeshTopology.Triangles, 3);
+            auroraCmd.SetRenderTarget(auroraMap);
+            auroraCmd.DrawProcedural(Matrix4x4.identity, auroraMat, 1, MeshTopology.Triangles, 3);
+            auroraCmd.GenerateMips(auroraMap);
+            Graphics.ExecuteCommandBuffer(auroraCmd);
+        }
+
         // ------------------------------------------------------------------ the bake
 
         void Bake(in WeatherSnapshot snap)
@@ -146,7 +239,9 @@ namespace SailingGame.Weather
             if (bakeShader == null) { Debug.LogWarning("[Weather] WeatherSky has no bake shader (rebuild the scene)"); return; }
             var clock = System.Diagnostics.Stopwatch.StartNew();
             Ensure();
-            Vector3 toSun = snap.SunDirection;
+            Vector3 toSun = snap.LightDirection;   // by night the moon, or the northern lights
+            bool night = snap.night != NightLight.None, low = TimeOfDay.IsTwilight(snap.night), young = snap.night == NightLight.FaintAurora, moon = low || young || snap.night == NightLight.Moon;
+            auroraNow = snap.night == NightLight.BrightAurora ? 1f : snap.night == NightLight.FaintAurora ? faintAurora : 0f;
             float mie = Mie(snap.turbidity);
 
             // The sun light: the colour that gets through the air, dimmer the more air it crosses
@@ -157,7 +252,15 @@ namespace SailingGame.Weather
             // keep it). Heavy (0.6) ~83% grey, overcast (0.88) all grey. The simple form for E2; under each cloud — E3
             float cloudy = snap.clouds.Grey(cloudGreyFrom, cloudGreyTo);   // (less where the level keeps the sun: squall clouds)
             Color tint = Color.Lerp(BrokenTint, OvercastTint, CloudLook.Overcastness(cloudy));
-            if (sun != null)
+            if (sun != null && night)
+            {
+                sun.transform.rotation = Quaternion.LookRotation(-toSun);
+                sun.color = low ? lowMoonColor : young ? Color.Lerp(moonColor, auroraColor, 0.4f) : moon ? moonColor : auroraColor;
+                sun.intensity = low ? lowMoonIntensity : moon && !young ? moonIntensity : auroraIntensity * Mathf.Lerp(0.6f, 1f, auroraNow);
+                sun.intensity *= nightLight;
+                Shader.SetGlobalVector(GapId, new Vector4(1f, 1f, 1f, 0f));
+            }
+            else if (sun != null)
             {
                 sun.transform.rotation = Quaternion.LookRotation(-toSun);
                 float m = Mathf.Max(t.x, Mathf.Max(t.y, t.z), 1e-4f);
@@ -183,6 +286,18 @@ namespace SailingGame.Weather
             // The exposure (a dim sun lifts the scene) and how bright the sky looks under it
             float boost = Mathf.Clamp(-exposureResponse * Mathf.Log(Mathf.Max(rel, 1e-3f), 2f), 0f, maxExposureBoost);
             float look = skyLook * Mathf.Pow(2f, -boost);
+            if (night) { boost = nightExposure; look = nightLook; }
+            Shader.SetGlobalVector(NightId, night ? new Vector4(auroraNow, starBrightness * (low ? 0.4f : moon ? 0.6f : 1f), low ? lowMoonPath : moon ? highMoonPath : 0f, young ? 2f : moon ? 1f : 0f) : Vector4.zero);
+            bakeMat.SetVector(SkyNightId, new Vector4(night ? 1f : 0f, 0f));
+            float dark = nightLight * (auroraNow > 0f ? auroraSky : 1f);
+            bakeMat.SetVector(ZenithId, (low ? duskZenith : nightZenith) * dark);
+            bakeMat.SetVector(HorizonId, (low ? duskHorizon : nightHorizon) * dark);
+            bakeMat.SetVector(TwilightId, (low ? duskTwilight : nightTwilight) * dark);
+            bakeMat.SetVector(WarmId, low ? duskWarm * dark : Vector3.zero);
+            bakeMat.SetVector(NightSunId, SunPosition.Direction(0f, snap.sunAzimuth));   // where the twilight is
+            bakeMat.SetVector(GlowId, (low ? lowMoonGlow : young ? moonGlow * 0.35f : moon ? moonGlow : Vector3.zero) * nightLight);
+            bakeMat.SetVector(AuroraGlowId, auroraGlow * (auroraNow * nightLight));
+            if (auroraNow > 0f && Application.isPlaying) DrawAurora();
             for (int f = 0; f < 6; f++) faces[f].SetFloat(ScaleId, look);
             Shader.SetGlobalFloat(LookId, look);   // the clouds look as bright as the sky behind them (WeatherClouds)
 
@@ -231,19 +346,21 @@ namespace SailingGame.Weather
             Vector3 disc = Vector3.Lerp(t, new Vector3(tint.r, tint.g, tint.b) * Lum(t), cloudy * cloudGrey);
             Shader.SetGlobalVector(DiscId, new Vector4(disc.x * discBrightness, disc.y * discBrightness, disc.z * discBrightness,
                                                        Mathf.Sin(discRadius * Mathf.Deg2Rad)));
+            if (night)
+                Shader.SetGlobalVector(DiscId, low ? new Vector4(moonDisc, 0.78f * moonDisc, 0.42f * moonDisc, Mathf.Sin(1.3f * moonRadius * Mathf.Deg2Rad)) : moon ? new Vector4(0.92f * moonDisc, 0.96f * moonDisc, moonDisc, Mathf.Sin(moonRadius * Mathf.Deg2Rad)) : Vector4.zero);
             // The sea's reflections: the sky without the disc (the sun's glint is the water shader's own)
             RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
             RenderSettings.customReflectionTexture = cube;
 
             // Ambient light and fog from the same sky
-            string ambient = ReadSky(out var px) ? ApplyAmbientAndFog(px, snap.sunAzimuth, look) : "";
+            string ambient = ReadSky(out var px) ? ApplyAmbientAndFog(px, Mathf.Atan2(toSun.x, toSun.z) * Mathf.Rad2Deg, look) : "";
 
             grade = snap.grade;
             exposureBoost = boost;
             Regrade();
 
             Summary = System.FormattableString.Invariant(
-                $"sun {snap.sunElevation:F0}° at {snap.sunAzimuth:F0}° ({SunPosition.Compass(snap.sunAzimuth)}), {SunPosition.Clock(snap.solarHour)} solar, haze {snap.turbidity:F1}");
+                $"sun {snap.sunElevation:F0}° at {snap.sunAzimuth:F0}° ({SunPosition.Compass(snap.sunAzimuth)}), {SunPosition.Clock(snap.solarHour)} solar, haze {snap.turbidity:F1}{(night ? $", night: {snap.night}" : "")}");
             Color lc = sun != null ? sun.color : Color.black;
             float li = sun != null ? sun.intensity : 0f;
             Debug.Log(System.FormattableString.Invariant(
@@ -402,7 +519,14 @@ namespace SailingGame.Weather
             void Kill(Object o) { if (o != null) DestroyImmediate(o); }
             if (cube != null) cube.Release();
             if (latLong != null) latLong.Release();
-            Kill(cube); Kill(latLong); Kill(bakeMat);
+            if (auroraMap != null) auroraMap.Release();
+            if (auroraFoot != null) auroraFoot.Release();
+            Kill(auroraFoot);
+            Kill(cube); Kill(latLong); Kill(bakeMat); Kill(auroraMap); Kill(auroraMat);
+            auroraMap = auroraFoot = null;
+            auroraMat = null;
+            auroraCmd?.Release();
+            auroraCmd = null;
             post.Release();
             cube = latLong = null;
             bakeMat = null;

@@ -22,6 +22,9 @@ namespace SailingGame.Weather
         [Tooltip("The season: the sun's declination, degrees (+15 — mid-May)")]
         [Range(-23.44f, 23.44f)] public float solarDeclination = 15f;
 
+        [Tooltip("Nights can be here, with the northern lights (M17.14)")]
+        public bool nights;
+
         [Header("Precipitation")]
         [Tooltip("Snow instead of heavy rain, a blizzard instead of a thunderstorm (M17.13)")]
         public bool snow;
@@ -29,6 +32,8 @@ namespace SailingGame.Weather
         [Header("Colour grade")]
         [Tooltip("Added to the colour grade: the north a little colder")]
         public PostGrade post;
+
+        public bool Allows(TimeOfDay t) => t != null && (nights || !t.IsNight);
 
         public bool Allows(WeatherState s) => s != null && System.Array.IndexOf(allowedStates, s) >= 0;
     }

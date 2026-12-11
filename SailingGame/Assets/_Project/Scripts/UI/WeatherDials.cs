@@ -13,6 +13,8 @@ namespace SailingGame.UI
     {
         /// <summary>The chosen time of day, wind (state) and clouds; null — not chosen (the menu rolls them at "В бій!").</summary>
         public TimeOfDay time;
+        /// <summary>The chosen light of the night: Moon, FaintAurora, BrightAurora; null — not chosen (a chosen midnight is then moonlit).</summary>
+        public NightLight? kind;
         public WeatherState state;
         public Cloudiness cloudsChoice;
         /// <summary>The chosen fog or rain; null — not chosen (the menu rolls it too). The battle takes it: RainEffect.mode, FogEffect.level.</summary>
@@ -106,7 +108,7 @@ namespace SailingGame.UI
             ringDay = (TimeOfDay[])db.times.Clone();
             var angles = TimeAngles(db, biome);
             var order = new List<int>();
-            for (int i = 0; i < ringDay.Length; i++) if (ringDay[i] != null) order.Add(i);
+            for (int i = 0; i < ringDay.Length; i++) if (ringDay[i] != null && !ringDay[i].IsNight) order.Add(i);
             order.Sort((a, b) => Mathf.Repeat(angles[a] - 180f, 360f).CompareTo(Mathf.Repeat(angles[b] - 180f, 360f)));
             int n = order.Count;
             zoneTime = order.ToArray();
@@ -138,8 +140,55 @@ namespace SailingGame.UI
                 zoneLines[k] = DialArt.ZoneLine(zoneEdges[k], zoneEdges[k + 1], Thick);
             }
             dayRing = DialArt.DayZones(zoneEdges, colours);
+
+            // the night: the rest of the ring in three — after sunset, midnight, before sunrise — and the kinds of midnight on
+            // an arc under its middle (M17.14)
+            var nights = new List<int>();
+            for (int i = 0; i < ringDay.Length; i++) if (ringDay[i] != null && ringDay[i].IsMidnight) nights.Add(i);
+            nightTime = nights.ToArray();
+            duskTime = System.Array.FindIndex(ringDay, t => t != null && t.night == NightLight.DuskMoon);
+            dawnTime = System.Array.FindIndex(ringDay, t => t != null && t.night == NightLight.DawnMoon);
+            float third = Mathf.Repeat(zoneEdges[0] - zoneEdges[n], 360f) / 3f;
+            for (int z = 0; z < 3; z++)
+            {
+                nightEdges[z] = zoneEdges[n] + z * third;
+                nightEdges[z + 1] = nightEdges[z] + third;
+                nightZones[z] = DialArt.ZoneMask(nightEdges[z], nightEdges[z + 1]);
+                nightZoneLines[z] = DialArt.ZoneLine(nightEdges[z], nightEdges[z + 1], Thick);
+                moonIcons[z] = DialArt.NightIcon(z == 0 ? NightLight.DuskMoon : z == 1 ? NightLight.Moon : NightLight.DawnMoon);
+            }
+            int k2 = nightTime.Length;
+            nightMasks = new Texture2D[k2]; nightLines = new Texture2D[k2]; nightIcons = new Texture2D[k2];
+            for (int k = 0; k < k2; k++)
+            {
+                NightSegment(k, k2, out float from, out float to);
+                nightMasks[k] = DialArt.OuterZone(from, to, NightIn, NightOut);
+                nightLines[k] = DialArt.OuterZone(from, to, NightOut + 0.01f, NightOut + 0.01f + Thick / DialArt.OuterScale);
+                nightIcons[k] = DialArt.NightIcon(ringDay[nightTime[k]].night);
+            }
             if (sunGlyph == null) sunGlyph = DialArt.SunGlyph();
         }
+
+        readonly Texture2D[] nightZones = new Texture2D[3], nightZoneLines = new Texture2D[3], moonIcons = new Texture2D[3];
+        readonly float[] nightEdges = new float[4];
+        Texture2D[] nightMasks, nightLines, nightIcons;
+        int duskTime = -1, dawnTime = -1;   // the twilight nights (indices in the base)
+        int[] nightTime = new int[0];       // the midnights, left to right on their arc
+        const float NightSweep = 24f, NightIn = DialArt.OuterIn, NightOut = 0.897f;   // a segment's degrees; its edges, shares of the outer half side
+
+        /// <summary>A night's segment under the ring, screen degrees clockwise; the first on the left.</summary>
+        static void NightSegment(int k, int count, out float from, out float to)
+        {
+            to = 180f + (count * 0.5f - k) * NightSweep;
+            from = to - NightSweep;
+        }
+
+        static Color NightColour(NightLight n) => n switch
+        {
+            NightLight.Moon => new Color(0.20f, 0.25f, 0.38f),
+            NightLight.FaintAurora => new Color(0.12f, 0.24f, 0.27f),
+            _ => new Color(0.12f, 0.34f, 0.30f),
+        };
 
         /// <summary>The icon of a time: 0 — the sun at the very horizon … 3 — noon.</summary>
         static int SunHeight(TimeOfDay t) =>
@@ -156,7 +205,7 @@ namespace SailingGame.UI
             GUI.Label(new Rect(panel.x + 14, panel.y + 6, panel.width, 28), "Час доби", head);
             if (db == null) { GUI.Label(new Rect(panel.x + 14, panel.y + 40, panel.width - 28, 40), "Немає бази погоди.", note); return; }
             var biome = db.Biome;
-            ringTimes = db.times;
+            ringTimes = db.times; ringBiome = biome;
             TimeArt(db, biome);
 
             var c = new Vector2(panel.center.x, panel.y + 40 + 26 + DialR);
@@ -170,12 +219,51 @@ namespace SailingGame.UI
                 for (int k = 0; k < zoneTime.Length && hover < 0; k++)
                     if (Mathf.Repeat(ma - zoneEdges[k], 360f) < Mathf.Repeat(zoneEdges[k + 1] - zoneEdges[k], 360f)) hover = k;
             bool centre = mr < CentreR;
+            // the night: its three zones of the ring (midnight's takes the moon, if no kind is chosen), and the kinds on the arc under it
+            const float OR = DialR * DialArt.OuterScale;
+            var outerRect = new Rect(c.x - OR, c.y - OR, 2 * OR, 2 * OR);
+            bool nights = nightTime.Length > 0 && (biome == null || biome.nights);
+            int hoverNight = -1;
+            if (nights && hover < 0 && mr > DialR * DialArt.WeatherIn - 6f && mr < DialR + 8f)
+                for (int z = 0; z < 3; z++)
+                    if (Mathf.Repeat(ma - nightEdges[z], 360f) < nightEdges[z + 1] - nightEdges[z]) hoverNight = z;
+            TimeOfDay NightOf(int z)
+            {
+                int i = z == 0 ? duskTime : z == 2 ? dawnTime : -1;
+                if (i >= 0) return db.times[i];
+                if (z != 1) return null;
+                return Midnight(kind ?? NightLight.Moon);
+            }
+            int hoverKind = -1;
+            if (nights && mr >= DialR && mr < OR * NightOut + 6f)
+                for (int k = 0; k < nightTime.Length; k++)
+                {
+                    NightSegment(k, nightTime.Length, out float from, out _);
+                    if (Mathf.Repeat(ma - from, 360f) < NightSweep) { hoverKind = k; hover = hoverNight = -1; }
+                }
+            TimeOfDay hoverTime = hover >= 0 ? db.times[zoneTime[hover]] : hoverKind >= 0 ? db.times[nightTime[hoverKind]]
+                : hoverNight >= 0 ? NightOf(hoverNight) : null;
             if (ev.type == EventType.MouseDown && ev.button == 0 && zoneTime.Length > 0)
             {
-                if (hover >= 0) { time = db.times[zoneTime[hover]]; FitPrecipitation(); Changed = true; ev.Use(); }
+                if (hoverTime != null)
+                {
+                    if (hoverKind >= 0) PickKind(hoverTime.night);
+                    else
+                    {
+                        time = hoverTime;
+                        // the chosen light of the night gives way: none by day, the moon in the twilights
+                        if (!time.IsNight) kind = null;
+                        else if (!time.IsMidnight && kind != null) kind = NightLight.Moon;
+                    }
+                    FitNight();
+                    FitPrecipitation();
+                    Changed = true;
+                    ev.Use();
+                }
                 else if (centre)
                 {
-                    time = Roll(System.Array.FindAll(db.times, t => t != null), PrecipitationAllows, t => 1f, time);
+                    time = Roll(System.Array.FindAll(db.times, t => t != null), TimeAllowed, TimeWeight, time);
+                    if (time != null && time.IsMidnight && time.night != NightLight.Moon) kind = time.night;
                     Changed = true;
                     ev.Use();
                 }
@@ -186,7 +274,7 @@ namespace SailingGame.UI
             for (int k = 0; k < zoneTime.Length; k++)
             {
                 var t = db.times[zoneTime[k]];
-                bool on = t == time, allowed = PrecipitationAllows(t);
+                bool on = t == time, allowed = TimeAllowed(t);
                 Shade(ringRect, zoneMasks[k], hover == k, allowed);
                 if (on)
                 {
@@ -200,17 +288,52 @@ namespace SailingGame.UI
                 GUI.color = back;
             }
 
+            // the night and its kinds
+            if (nightTime.Length > 0)
+            {
+                for (int z = 0; z < 3; z++)
+                {
+                    var t = NightOf(z);
+                    if (t == null) continue;
+                    bool on = z == 1 ? time != null && time.IsMidnight : t == time;
+                    bool can = z == 1 ? System.Array.Exists(nightTime, i => TimeAllowed(db.times[i])) : TimeAllowed(t);
+                    GUI.color = z == 1 ? new Color(0.10f, 0.13f, 0.28f) : new Color(0.17f, 0.18f, 0.34f);
+                    GUI.DrawTexture(ringRect, nightZones[z]);
+                    GUI.color = back;
+                    Shade(ringRect, nightZones[z], hoverNight == z, can);
+                    if (on) { GUI.color = Gold; GUI.DrawTexture(ringRect, nightZoneLines[z]); GUI.color = back; }
+                    Icon(c + DialArt.Dir((nightEdges[z] + nightEdges[z + 1]) * 0.5f) * DialR * (DialArt.WeatherIn + DialArt.RingOut) * 0.5f, moonIcons[z], Color.white, can);
+                }
+                for (int k = 0; k < nightTime.Length; k++)
+                {
+                    var t = db.times[nightTime[k]];
+                    GUI.color = NightColour(t.night);
+                    GUI.DrawTexture(outerRect, nightMasks[k]);
+                    GUI.color = back;
+                    bool allowed = Goes(t) && (time == null || time.IsMidnight || (time.IsNight && t.night == NightLight.Moon));
+                    Shade(outerRect, nightMasks[k], hoverKind == k, allowed);
+                    if (t.night == kind) { GUI.color = Gold; GUI.DrawTexture(outerRect, nightLines[k]); GUI.color = back; }
+                    NightSegment(k, nightTime.Length, out float from, out float to);
+                    Icon(c + DialArt.Dir((from + to) * 0.5f) * OR * (NightIn + NightOut) * 0.5f, nightIcons[k], Color.white, allowed);
+                }
+            }
+
             // the centre: dice
             GUI.color = CentreColour(centre);
             GUI.DrawTexture(new Rect(c.x - CentreR, c.y - CentreR, 2 * CentreR, 2 * CentreR), disc);
             GUI.color = back;
             Die(c.x + 3f, c.y, 24f, sunGlyph, centre);
 
-            var shown = hover >= 0 ? db.times[zoneTime[hover]] : time;
-            string s = shown == null ? "Час доби навмання." : $"{shown.displayName}: сонце о {SunPosition.Clock(SunPosition.BaseHour(biome, shown))} (сонячний час).";
-            GUI.Label(new Rect(panel.x + 14, panel.yMax - 46, panel.width - 28, 40),
-                      s + "\n" + (centre ? "Тицни — вибрати навмання з дозволених." : "Тицни на кільце або центр."), note);
+            var shown = hoverTime != null ? hoverTime : time;
+            string s = shown == null ? "Час доби навмання." : shown.IsNight ? NightName(shown.night) : $"{shown.displayName}: сонце о {SunPosition.Clock(SunPosition.BaseHour(biome, shown))} (сонячний час).";
+            GUI.Label(new Rect(panel.x + 14, panel.yMax - 27, panel.width - 28, 24), centre ? "Тицни — вибрати навмання з дозволених." : s, note);
         }
+
+        static string NightName(NightLight n) => n switch
+        {
+            NightLight.DuskMoon => "Після заходу: місяць низько.", NightLight.DawnMoon => "Перед світанком: місяць низько.",
+            NightLight.Moon => "Місячна ніч.", NightLight.FaintAurora => "Ніч: слабке північне сяйво.", _ => "Ніч: яскраве північне сяйво.",
+        };
 
         const float MinGap = 26f;   // degrees, between neighbouring times
 
@@ -224,7 +347,7 @@ namespace SailingGame.UI
             var order = new List<int>();
             var x = new float[n];
             for (int i = 0; i < n; i++)
-                if (db.times[i] != null) { x[i] = SunPosition.BaseHour(biome, db.times[i]) * 15f; order.Add(i); }
+                if (db.times[i] != null && !db.times[i].IsNight) { x[i] = SunPosition.BaseHour(biome, db.times[i]) * 15f; order.Add(i); }
             order.Sort((a, b) => x[a].CompareTo(x[b]));
             for (int pass = 0; pass < 30; pass++)
                 for (int k = 0; k + 1 < order.Count; k++)
@@ -466,20 +589,92 @@ namespace SailingGame.UI
 
         // ------------------------------------------------------------------ what goes with what
 
+        /// <summary>The time goes with everything chosen (a night — only in the north, under thin clouds and dry: M17.14).</summary>
+        bool TimeAllowed(TimeOfDay t) => Goes(t) && (kind == null || (t.IsNight && (kind == NightLight.Moon ? !t.IsMidnight || t.night == NightLight.Moon : t.night == kind)));
+
+        /// <summary>... with everything but the chosen light of the night.</summary>
+        bool Goes(TimeOfDay t) => PrecipitationAllows(t) && t.Allows(state) && t.Allows(cloudsChoice) && (ringBiome == null || ringBiome.Allows(t));
+
+        /// <summary>The kinds of midnight together as likely as one other time.</summary>
+        float TimeWeight(TimeOfDay t) => t.IsMidnight ? 1f / Mathf.Max(1, nightTime.Length) : 1f;
+
+        WeatherBiome ringBiome;
+
+        TimeOfDay Midnight(NightLight n) => ringTimes == null ? null : System.Array.Find(ringTimes, t => t != null && t.IsMidnight && t.night == n);
+
+        /// <summary>The time the rest must go with: the chosen one, or the night of the chosen light.</summary>
+        TimeOfDay When => time != null ? time : kind.HasValue ? Midnight(kind.Value) : null;
+
+        /// <summary>This light of the night, as a wind or clouds are taken: it chooses no time by itself, a chosen one that has
+        /// no such light moves to the nearest that has — the moon's is any night, the northern lights' only midnight.</summary>
+        void PickKind(NightLight n)
+        {
+            kind = n;
+            if (time == null) return;
+            if (n == NightLight.Moon && !time.IsNight)
+            {
+                bool evening = SunPosition.BaseHour(ringBiome, time) >= 12f;
+                time = System.Array.Find(ringTimes, t => t != null && t.night == (evening ? NightLight.DuskMoon : NightLight.DawnMoon)) ?? Midnight(n);
+            }
+            else if (n != NightLight.Moon || time.IsMidnight) time = Midnight(n);
+        }
+
+        /// <summary>A night was taken: a wind and clouds it does not allow move to the nearest it does.</summary>
+        void FitNight()
+        {
+            var when = When;
+            if (when == null || !when.IsNight) return;
+            if (!when.Allows(state) && ringAllStates != null)
+            {
+                WeatherState best = null;
+                foreach (var s in ringAllStates)
+                    if (when.Allows(s) && (best == null || Mathf.Abs(s.beaufort - state.beaufort) < Mathf.Abs(best.beaufort - state.beaufort))) best = s;
+                state = best;
+            }
+            if (!when.Allows(cloudsChoice) && ringAllClouds != null)
+            {
+                Cloudiness best = null;
+                foreach (var c in ringAllClouds)
+                    if (when.Allows(c) && (state == null || state.Allows(c)) &&
+                        (best == null || Mathf.Abs(c.level - cloudsChoice.level) < Mathf.Abs(best.level - cloudsChoice.level))) best = c;
+                cloudsChoice = best;
+            }
+        }
+
+        /// <summary>The weather was chosen against a night: it gives way to the nearest light time.</summary>
+        void FitTime()
+        {
+            if (When == null || !When.IsNight || Goes(When)) return;
+            kind = null;
+            if (time == null) return;
+            TimeOfDay best = null;
+            float bestGap = float.MaxValue;
+            foreach (var t in ringTimes)
+            {
+                if (t == null || t.IsNight || !PrecipitationAllows(t)) continue;
+                float gap = Mathf.Abs(Mathf.DeltaAngle(SunPosition.BaseHour(ringBiome, t) * 15f, SunPosition.BaseHour(ringBiome, time) * 15f));
+                if (gap < bestGap - 0.5f) { best = t; bestGap = gap; }
+            }
+            time = best;
+        }
+
         bool PrecipitationAllows(TimeOfDay t) => precipitation == null || PrecipitationRules.Allows(precipitation.Value, t);
 
         /// <summary>The biome changed: a wind it does not have is chosen no more.</summary>
         public void FitBiome(WeatherBiome biome)
         {
             if (state != null && biome != null && !biome.Allows(state)) { state = null; FitPrecipitation(); }
+            if (time != null && biome != null && !biome.Allows(time)) time = null;
+            if (biome != null && !biome.nights) kind = null;
         }
 
         /// <summary>The chosen wind and precipitation allow these clouds.</summary>
         bool CloudsAllowed(Cloudiness c) =>
-            (state == null || state.Allows(c)) && (precipitation == null || PrecipitationRules.Allows(precipitation.Value, c));
+            (When == null || When.Allows(c)) && (state == null || state.Allows(c)) && (precipitation == null || PrecipitationRules.Allows(precipitation.Value, c));
 
         /// <summary>The chosen precipitation and clouds allow this wind; with no clouds chosen, some go with both.</summary>
         bool WindAllowed(WeatherState s) =>
+            (When == null || When.Allows(s)) &&
             (precipitation == null || PrecipitationRules.Allows(precipitation.Value, s)) &&
             (cloudsChoice != null ? s.Allows(cloudsChoice) : precipitation == null || SomeClouds(s, precipitation.Value));
 
@@ -487,7 +682,7 @@ namespace SailingGame.UI
             System.Array.Exists(s.allowedCloudiness, c => c != null && PrecipitationRules.Allows(p, c));
 
         /// <summary>This precipitation goes with everything else chosen.</summary>
-        bool Fits(Precipitation p) => PrecipitationRules.Allows(p, time) && PrecipitationRules.Allows(p, state) && (cloudsChoice != null
+        bool Fits(Precipitation p) => PrecipitationRules.Allows(p, When) && PrecipitationRules.Allows(p, state) && (cloudsChoice != null
             ? PrecipitationRules.Allows(p, cloudsChoice) : state == null || SomeClouds(state, p));
 
         /// <summary>The precipitation after another choice: one it does not allow gives way (heavy fog to light, a thunderstorm to heavy rain, heavy rain to light, else none).</summary>
@@ -507,6 +702,7 @@ namespace SailingGame.UI
         void PickPrecipitation(Precipitation p, WeatherDatabase db, Cloudiness[] clouds, WeatherState[] states)
         {
             precipitation = p;
+            FitTime();
             if (!PrecipitationRules.Allows(p, time))
             {
                 float from = SunPosition.BaseHour(db.Biome, time), bestGap = float.MaxValue, bestHour = 0f;
@@ -585,7 +781,7 @@ namespace SailingGame.UI
             rolledClouds = cloudsChoice == null;
             if (rolledClouds) cloudsChoice = Roll(ringAllClouds, CloudsAllowed, c => WeatherDice.Weight(c, precipitation), null);
             rolledTime = time == null;
-            if (rolledTime) time = Roll(System.Array.FindAll(ringTimes, t => t != null), PrecipitationAllows, t => 1f, null);
+            if (rolledTime) time = Roll(System.Array.FindAll(ringTimes, t => t != null), TimeAllowed, TimeWeight, null);
             WeatherDice.Seen(ringAllStates, state, precipitation.Value);
         }
         /// <summary>Rolled at "В бій!", not chosen by the player: unchosen again when the window opens.</summary>
@@ -609,6 +805,7 @@ namespace SailingGame.UI
         void PickClouds(Cloudiness c, WeatherState[] states)
         {
             cloudsChoice = c;
+            FitTime();
             if (state == null || state.Allows(c)) return;
             WeatherState best = null;
             foreach (var s in states)
@@ -620,6 +817,7 @@ namespace SailingGame.UI
         void PickWind(WeatherState s, Cloudiness[] clouds)
         {
             state = s;
+            FitTime();
             if (cloudsChoice == null || s.Allows(cloudsChoice)) return;
             Cloudiness best = null;
             foreach (var c in clouds)
