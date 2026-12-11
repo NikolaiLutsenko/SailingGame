@@ -1,0 +1,121 @@
+using SailingGame.Core;
+using UnityEngine;
+
+namespace SailingGame.UI
+{
+    /// <summary>
+    /// The settings (GameSettings), opened from the ship choice window or the game menu, over it: whichever opened it
+    /// keeps the game paused, stays hidden meanwhile and passes Esc here. Every change is seen at once.
+    /// Made by itself. MECHANICS.md → M11.7.
+    /// </summary>
+    public class SettingsWindow : MonoBehaviour
+    {
+        public static bool IsOpen => instance != null && instance.open;
+
+        static SettingsWindow instance;
+        static readonly string[] OnOff = { "Вимк", "Увімк" };
+        static readonly string[] AntiAliasingNames = { "Вимк", "2×", "4×" };
+        static readonly string[] TextureNames = { "1K", "2K", "4K" };
+        static readonly Color Back = new Color(0.06f, 0.07f, 0.09f, 0.97f);
+        static readonly Color Gold = new Color(1f, 0.82f, 0.38f);
+
+        bool open;
+        GUIStyle title, label, value, button, chosen, done;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void Make()
+        {
+            if (instance != null) return;
+            var go = new GameObject("Settings Window");
+            DontDestroyOnLoad(go);
+            instance = go.AddComponent<SettingsWindow>();
+        }
+
+        public static void Open()
+        {
+            Make();
+            instance.open = true;
+        }
+
+        public static void Close()
+        {
+            if (!IsOpen) return;
+            instance.open = false;
+            GameSettings.Save();
+        }
+
+        void Styles()
+        {
+            if (title != null) return;
+            title = new GUIStyle(GUI.skin.label) { fontSize = 24, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+            title.normal.textColor = new Color(0.95f, 0.9f, 0.78f);
+            label = new GUIStyle(GUI.skin.label) { fontSize = 17, alignment = TextAnchor.MiddleLeft };
+            label.normal.textColor = new Color(0.88f, 0.88f, 0.88f);
+            value = new GUIStyle(label) { alignment = TextAnchor.MiddleRight };
+            button = new GUIStyle(GUI.skin.button) { fontSize = 16 };
+            chosen = new GUIStyle(button) { fontStyle = FontStyle.Bold };
+            chosen.normal.textColor = chosen.hover.textColor = Gold;
+            done = new GUIStyle(GUI.skin.button) { fontSize = 18 };
+        }
+
+        void OnGUI()
+        {
+            if (!open || StatsWindow.IsOpen) return;
+            Styles();
+            GUI.depth = -200;
+
+            const float w = 560f, h = 340f, pad = 30f, rowH = 36f, step = 50f;
+            var box = new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
+            var color = GUI.color; GUI.color = Back;
+            GUI.DrawTexture(box, Texture2D.whiteTexture);
+            GUI.color = color;
+            GUI.Label(new Rect(box.x, box.y + 14f, w, 34f), "Налаштування", title);
+
+            var row = new Rect(box.x + pad, box.y + 64f, w - 2f * pad, rowH);
+            var right = Right(row, "Гучність");
+            float volume = GUI.HorizontalSlider(new Rect(right.x, right.y + 12f, right.width - 64f, 16f), GameSettings.Volume, 0f, 1f);
+            if (volume != GameSettings.Volume) GameSettings.Volume = volume;
+            GUI.Label(new Rect(right.xMax - 60f, right.y, 60f, rowH), $"{GameSettings.Volume * 100f:F0}%", value);
+
+            row.y += step;
+            int at = GameSettings.VSync ? 1 : 0;
+            int pick = Choice(row, "Вертикальна синхронізація", OnOff, at);
+            if (pick != at) GameSettings.VSync = pick == 1;
+
+            row.y += step;
+            at = System.Array.IndexOf(GameSettings.AntiAliasingLevels, GameSettings.AntiAliasing);
+            pick = Choice(row, "Згладжування", AntiAliasingNames, at);
+            if (pick != at) GameSettings.AntiAliasing = GameSettings.AntiAliasingLevels[pick];
+
+            row.y += step;
+            at = System.Array.IndexOf(GameSettings.TextureSizes, GameSettings.TextureSize);
+            pick = Choice(row, "Розмір текстур", TextureNames, at);
+            if (pick != at) GameSettings.TextureSize = GameSettings.TextureSizes[pick];
+
+            if (GUI.Button(new Rect(box.x + pad, box.yMax - 62f, w - 2f * pad, 44f), "Назад  (Esc)", done)) Close();
+
+            // nothing beneath the window takes its clicks
+            var ev = Event.current;
+            if (ev.type == EventType.MouseDown && box.Contains(ev.mousePosition)) ev.Use();
+        }
+
+        /// <summary>The row's name on the left; returns the place for its control.</summary>
+        Rect Right(Rect row, string name)
+        {
+            const float nameW = 240f;
+            GUI.Label(new Rect(row.x, row.y, nameW, row.height), name, label);
+            return new Rect(row.x + nameW, row.y, row.width - nameW, row.height);
+        }
+
+        /// <summary>A row of buttons, one of them chosen; returns the index chosen now.</summary>
+        int Choice(Rect row, string name, string[] options, int current)
+        {
+            const float gap = 6f;
+            var r = Right(row, name);
+            float bw = (r.width - gap * (options.Length - 1)) / options.Length;
+            for (int i = 0; i < options.Length; i++)
+                if (GUI.Button(new Rect(r.x + i * (bw + gap), r.y, bw, r.height), options[i], i == current ? chosen : button)) current = i;
+            return current;
+        }
+    }
+}
