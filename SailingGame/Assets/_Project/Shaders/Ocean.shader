@@ -128,6 +128,8 @@ Shader "SailingGame/Ocean"
             #include "WeatherFog.hlsl"
             #include "SunShadow.hlsl"
             #include "CloudsCommon.hlsl"
+            #include "NightSky.hlsl"
+            #include "NightGlow.hlsl"
 
             struct Attributes
             {
@@ -281,7 +283,10 @@ Shader "SailingGame/Ocean"
                 float3 R = reflect(-V, Nv);
                 R.y = abs(R.y);
                 // The sky and the clouds in it (their undersides, from the cloud maps)
-                half3 reflection = CloudReflection(posWS, R, GlossyEnvironmentReflection(R, sqrt(roughness), 1.0)) * _ReflectionStrength;
+                half3 skyMirror = GlossyEnvironmentReflection(R, sqrt(roughness), 1.0);
+                [branch] if (_NightSky.x > 0.0)   // the northern lights (M17.14)
+                    skyMirror += AuroraLight(R, 1.0 + 4.0 * saturate(roughness * 3.0));
+                half3 reflection = CloudReflection(posWS, R, skyMirror) * _ReflectionStrength;
                 // Under a cloud's shadow the sea's mirror dims a little too: far away the sea is almost all reflection,
                 // and the clouds' shadows vanished there (2026-12-09; 0.6 before the clouds were mirrored)
                 // (toward the sun more: the glow round it, mirrored at full in the shade, read as sunshine; 2026-12-10, the user)
@@ -387,6 +392,8 @@ Shader "SailingGame/Ocean"
                 // sun is left in it, but through a thick cloud there is no sun to mirror (2026-12-10, the user)
                 half glintShade = min(castShade, cloudShade * smoothstep(0.1h, 0.7h, cloudShade));
                 half3 specular = lightColor * spec * fresnelSun * NdotL * glintShade * _SunSpecular * (1.0 - _RainSeaLook.x * rainHit);
+
+                specular *= _NightSky.y > 0.0 ? _NightSky.z : 1.0;   // a low moon's path brighter; none by the northern lights
 
                 // --- Transparency: what is under the surface, absorbed with depth (red first, then green)
                 float2 screenUV = GetNormalizedScreenSpaceUV(i.positionCS);
@@ -523,6 +530,32 @@ Shader "SailingGame/Ocean"
                 half3 foamLit = _FoamColor.rgb * (ambient + lightColor * (NdotL * 0.7 + 0.3) * lerp(0.5, 1.0, shadow));
                 color = lerp(color, foamLit, foam);
                 specular *= 1.0 - foam;
+
+                // Lanterns, gun flashes and fires at night (M17.16): their paths on the waves, and a little light on the
+                // foam and in the water. The mirror as the sun's (GGX), never too sharp: a lantern is no point
+                [branch] if (_GlowCount > 0.5)
+                {
+                    float ag = max(a, 0.14);
+                    half3 glowPath = 0.0h, glowLit = 0.0h;
+                    [loop] for (int gk = 0; gk < (int)_GlowCount; gk++)
+                    {
+                        float3 gd = _GlowAt[gk].xyz - posWS;
+                        float d2 = dot(gd, gd);
+                        float3 lit = _GlowLight[gk].rgb * (_GlowLight[gk].w * GlowSeaSide(gk, posWS) / (d2 + 9.0));
+                        [branch] if (lit.r > 1e-5)
+                        {
+                            float3 gl = gd * rsqrt(max(d2, 1e-4));
+                            float3 gh = normalize(gl + V);
+                            float gn = saturate(dot(N, gl));
+                            float gs = Ocean_D_GGX(saturate(dot(N, gh)), ag) * Ocean_G_SchlickGGX(gn, ag) * Ocean_G_SchlickGGX(NdotV, ag) / (4.0 * NdotV);
+                            float gf = 0.02 + 0.98 * pow(1.0 - saturate(dot(V, gh)), 5.0);
+                            glowPath += (half3)(lit * (min(gs, 60.0) * gf * gn));
+                            glowLit += (half3)(lit * gn);
+                        }
+                    }
+                    specular += min(glowPath, 8.0h) * (1.0 - foam);
+                    color += glowLit * (_FoamColor.rgb * foam + _ScatterColor.rgb * 0.15h);
+                }
 
                 // Fog: the sea fades into its own horizon. The sun's glitter is far brighter than the haze it shines
                 // through: it is dimmed much less, so the glitter path reaches the horizon (it vanished in the fog)

@@ -60,6 +60,9 @@ Shader "SailingGame/ShipSurface"
         _Puddles ("Puddles On Decks", Range(0, 1)) = 0
         _Algae ("Slime And Weed At The Waterline", Range(0, 1)) = 0
 
+        [Header(Lit From Inside At Night  set by ShipLanterns)]
+        _Glow ("Glow (rgb linear, w uneven)", Vector) = (0, 0, 0, 0)
+
         [HideInInspector] _Cull ("Cull", Float) = 2
     }
 
@@ -132,6 +135,11 @@ Shader "SailingGame/ShipSurface"
 
             #include "SunShadow.hlsl"
 
+            // How open to the air this pixel is (the baked AO), 1 = open: lanterns, flashes and fires cast no shadows, so their
+            // light went through the deck into the holds and cabins under it. MECHANICS.md -> M17.15
+            static half gShipOpen = 1.0h;
+            float _Shadowless;   // 1: night, no shadows (WeatherSky)
+
             // URP's UniversalFragmentPBR (17.3), minus debug display and clear coat, with one change: the sky reflection
             // toward the sun (the baked cubemap holds the Mie glow around it, though not the disc) is shadowed by the
             // main light's shadow. URP leaves reflections unshadowed, so shaded iron glinted with the light behind it.
@@ -148,6 +156,7 @@ Shader "SailingGame/ShipSurface"
                 // in a cloud's full shadow showed its own shadows twice dark; 2026-12-09, the user)
                 half cloudShade = CloudShadow(d.positionWS);
                 mainLight.shadowAttenuation = min(mainLight.shadowAttenuation, cloudShade);
+                mainLight.shadowAttenuation *= lerp(1.0h, gShipOpen, (half)_Shadowless);   // no moon between the decks
                 mainLight.color *= CloudGapTint(cloudShade);
                 MixRealtimeAndBakedGI(mainLight, d.normalWS, d.bakedGI);
                 LightingData ld = CreateLightingData(d, s);
@@ -197,6 +206,7 @@ Shader "SailingGame/ShipSurface"
             #if defined(_ADDITIONAL_LIGHTS_VERTEX)
                 ld.vertexLightingColor += d.vertexLighting * brdf.diffuse;
             #endif
+                ld.additionalLightsColor *= gShipOpen;
             #if REAL_IS_HALF
                 return min(CalculateFinalColor(ld, s.alpha), HALF_MAX);
             #else
@@ -238,8 +248,14 @@ Shader "SailingGame/ShipSurface"
                 SurfaceData s;
                 half ao;
                 InitializeShipSurfaceData(i.uv, i.shipPos, i.shipNormal, viewDist, i.normalWS.y, s, ao);
+                gShipOpen = smoothstep(0.08h, 0.4h, ao);
                 float relief = ApplyShipDetail(s, i.shipPos, i.shipNormal);
                 ApplyShipWet(s, i.normalWS.y);
+                [branch] if (_Glow.r > 0.0)
+                {
+                    half uneven = 0.02 + 0.98 * smoothstep(0.48, 0.6, ShipNoise3(i.shipPos * 0.55 + 17.0));
+                    s.emission = _Glow.rgb * lerp(1.0h, uneven, _Glow.w);
+                }
 
                 InputData d = (InputData)0;
                 d.positionWS = i.positionWS;

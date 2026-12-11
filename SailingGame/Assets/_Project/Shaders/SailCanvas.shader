@@ -102,6 +102,7 @@ Shader "SailingGame/SailCanvas"
         float4 _SailHoles[16];   // xy = centre (UV metres), z = radius (m), w = stretch (a long rip: chain shot)
         float _SailHoleCount;
         float _SailDamage;
+        float _SailLamps;   // her ship's place among the lanterns (NightGlow.hlsl) + 1; 0 = none
 
         float Hash21(float2 p)
         {
@@ -237,6 +238,7 @@ Shader "SailingGame/SailCanvas"
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "WeatherFog.hlsl"
+            #include "NightGlow.hlsl"
 
             struct Attributes
             {
@@ -560,6 +562,27 @@ Shader "SailingGame/SailCanvas"
                 half shade = lerp(_ShadeSide, 1.0, smoothstep(-0.3, 0.3, sideL));
                 half3 ambient = (SampleSH(N) * albedo * shade + SampleSH(-N) * albedo * _TransColor.rgb * (trans * 0.3)) * _SkyLight;
                 color += ambient;
+
+                // Gun flashes and fires at night, and her own ship's lanterns: on this side, and through the cloth from the other
+                float3 glowSum = 0.0;
+                #define SAIL_GLOW(LIT, L) { float gn = dot(N, L); glowSum += (LIT) * (saturate((gn + _Wrap) / (1.0 + _Wrap)) + _TransColor.rgb * (saturate(-gn) * trans)); }
+                [loop] for (int gk = 0; gk < (int)_GlowCount; gk++)
+                {
+                    float3 gl;
+                    float3 lit = GlowAt(gk, posWS, 2.0, gl) * _GlowMore[gk].z;
+                    [branch] if (lit.r > 1e-4) SAIL_GLOW(lit, gl)
+                }
+                [branch] if (_ShipLampsOn > 0.5 && _SailLamps > 0.5)
+                {
+                    int first = ((int)(_SailLamps + 0.5) - 1) * SHIP_LAMPS;
+                    [loop] for (int lk = 0; lk < SHIP_LAMPS; lk++)
+                    {
+                        float3 gl;
+                        float3 lit = GlowOf(_ShipLampAt[first + lk], _ShipLampLight[first + lk].rgb, posWS, 2.0, gl);
+                        [branch] if (lit.r > 1e-4) SAIL_GLOW(lit, gl)
+                    }
+                }
+                color += (half3)(glowSum * albedo);
 
                 color = MixFogColor(color, WeatherFogColor(V), i.fogCoord);
                 // Never let a bad value reach the bloom (it turns one pixel into a big flash)

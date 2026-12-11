@@ -35,14 +35,22 @@ namespace SailingGame.Weather
                 if (state == null)
                     Debug.LogWarning($"[Weather] no state of {biome.name} has wind inside {windLimit.x}–{windLimit.y} m/s");
             }
-            var sel = new WeatherSelection
-            {
-                biome = biome,
-                time = Pick(db.times, rng),
-                state = state,
-                cloudiness = state != null ? Pick(state.allowedCloudiness, rng) : null,
-            };
+            var sel = new WeatherSelection { biome = biome, time = PickTime(db, biome, state, rng), state = state };
+            if (state != null)
+                sel.cloudiness = Pick(System.Array.FindAll(state.allowedCloudiness, c => sel.time == null || sel.time.Allows(c)), rng);
             return Validate(db, sel);
+        }
+
+        /// <summary>Any time of day; the kinds of midnight together are as likely as one other time.</summary>
+        static TimeOfDay PickTime(WeatherDatabase db, WeatherBiome biome, WeatherState state, System.Random rng)
+        {
+            bool Can(TimeOfDay t) => t != null && (!t.IsNight || (biome != null && biome.Allows(t) && t.Allows(state)));
+            var times = System.Array.FindAll(db.times, t => Can(t) && !t.IsMidnight);
+            var midnights = System.Array.FindAll(db.times, t => Can(t) && t.IsMidnight);
+            int n = times.Length + (midnights.Length > 0 ? 1 : 0);
+            if (n == 0) return null;
+            int i = rng.Next(n);
+            return i < times.Length ? times[i] : Pick(midnights, rng);
         }
 
         /// <summary>
@@ -79,11 +87,12 @@ namespace SailingGame.Weather
         {
             var asked = sel;
             if (sel.biome == null) sel.biome = db.Biome != null ? db.Biome : First(db.biomes);
-            if (sel.time == null) sel.time = First(db.times);
+            if (sel.time == null || (sel.biome != null && !sel.biome.Allows(sel.time))) sel.time = First(db.times);   // a night where there are none
             if (sel.biome != null && !sel.biome.Allows(sel.state))
                 sel.state = Nearest(sel.biome.allowedStates, s => s.beaufort, sel.state != null ? sel.state.beaufort : 4);
-            if (sel.state != null && !sel.state.Allows(sel.cloudiness))
-                sel.cloudiness = Nearest(sel.state.allowedCloudiness, c => c.level, sel.cloudiness != null ? sel.cloudiness.level : 0);
+            if (sel.time != null && !sel.time.Allows(sel.state)) sel.time = First(db.times);   // a storm's clouds: no night
+            if (sel.state != null && (!sel.state.Allows(sel.cloudiness) || (sel.time != null && !sel.time.Allows(sel.cloudiness))))
+                sel.cloudiness = Nearest(System.Array.FindAll(sel.state.allowedCloudiness, c => sel.time == null || sel.time.Allows(c)), c => c.level, sel.cloudiness != null ? sel.cloudiness.level : 0);
             if (log && !asked.Equals(sel) && asked.biome != null && asked.state != null && asked.cloudiness != null && asked.time != null)
                 Debug.LogWarning($"[Weather] not allowed: {asked} → {sel}");
             return sel;
@@ -123,6 +132,7 @@ namespace SailingGame.Weather
             float lat = sel.biome != null ? sel.biome.latitude : 45f, dec = sel.biome != null ? sel.biome.solarDeclination : 15f;
             SunPosition.FromHour(lat, dec, hour, out snap.sunElevation, out snap.sunAzimuth);
             snap.solarHour = hour;
+            snap.night = sel.time != null ? sel.time.night : NightLight.None;
             snap.turbidity = sel.time != null ? sel.time.turbidity : 2.5f;
         }
 
@@ -149,6 +159,7 @@ namespace SailingGame.Weather
         public static void SetClouds(ref WeatherSnapshot snap, WeatherSelection sel)
         {
             snap.clouds = sel.cloudiness != null && sel.cloudiness.clouds.IsSet ? sel.cloudiness.clouds : CloudLook.Default;
+            if (sel.time != null && sel.time.IsNight) { snap.clouds.storms = 0f; snap.clouds.anvils = 0f; }   // a dry night: no far showers either
         }
 
         static Vector2 Clip(WeatherState s, Vector2 limit) =>

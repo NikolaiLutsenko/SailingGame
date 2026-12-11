@@ -23,6 +23,11 @@ MonoBehaviour:
   - {fileID: 11400000, guid: 190cf663cdb011e4bb93e75c338e5f68, type: 2}
   - {fileID: 11400000, guid: c463ad5f0c85baa4087dc9e7109daaa9, type: 2}
   - {fileID: 11400000, guid: c172c47d38e146f1815dba80f66b9c42, type: 2}
+  - {fileID: 11400000, guid: 6c6fd7d887724398841e1b5a08b12532, type: 2}
+  - {fileID: 11400000, guid: 38406177e71d45ebbac672be43c0e331, type: 2}
+  - {fileID: 11400000, guid: c77b929b64e7423a8af7646764fd6f8d, type: 2}
+  - {fileID: 11400000, guid: 5c9f0ee053644b12a04df45a039f22c0, type: 2}
+  - {fileID: 11400000, guid: 2ef8f190f3af42dd918244b52dddf751, type: 2}
   states:
   - {fileID: 11400000, guid: 796fab4e24e6bb6438e482f9f7fbc8cf, type: 2}
   - {fileID: 11400000, guid: fef9b5f80c73da8478dba04494c23a1d, type: 2}

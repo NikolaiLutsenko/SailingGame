@@ -2,6 +2,20 @@ using System;
 
 namespace SailingGame.MapGen
 {
+    /// <summary>
+    /// v17 (MECHANICS.md M19.28): the build of a high island, on top of its archetype — what its skyline looks like
+    /// from the sea. Never renumber.
+    /// </summary>
+    public enum IslandForm
+    {
+        Plain = 0,         // as the archetype makes it
+        Tableland = 1,     // a flat top behind sea cliffs all round
+        Cuesta = 2,        // a tilted slab: a long gentle slope from one coast up to an escarpment over the other
+        Twin = 3,          // two massifs and a low saddle between them
+        Amphitheatre = 4,  // a flank that slid into the sea: a wide bowl open to the coast under a headwall
+        Terraced = 5,      // broad steps up from the coast (raised old shores)
+    }
+
     /// <summary>General island character. Noise gives each one its own face on top of this. Never renumber.</summary>
     public enum IslandArchetype
     {
@@ -13,6 +27,7 @@ namespace SailingGame.MapGen
         Sandbank = 5,   // underwater bank, top 1…6 m deep
         Atoll = 6,      // reef ring around a lagoon, sandy islets on the ring
         Hills = 7,      // low rolling island with beaches (forest)
+        Mainland = 8,   // v16: a long coast with a mountain range whose far shore is the map's edge (Coast / Strait maps)
     }
 
     static class MapMath
@@ -91,13 +106,37 @@ namespace SailingGame.MapGen
         // v6: a lake inside the island (at sea level: the sea surface is one plane): center offset from the island's
         // center (world m), radius (m), aspect, rotation; 0 = no lake.
         public float lakeX, lakeZ, lakeR, lakeA = 1f, lakeRot;
+        // v16 (MECHANICS.md M19.27). The prevailing swell of the map: the direction it comes FROM (world angle, rad)
+        // and how much it shapes this island (0 = not at all). The side that faces it is cliffs over a narrow shelf,
+        // the lee side beaches over a wide shallow one with the reef.
+        public float windAng, exposure;
+        /// <summary>v16: how far the hard rock stands out of the coast and the soft ground falls back into bays, in
+        /// radii: the same slow noise that says "cliff or beach" (<see cref="CliffFactor"/>) now also moves the
+        /// shoreline, so the headlands are rock and the bays are beaches. 0 = the coast does not follow the rock.</summary>
+        public float hardCoast;
+        /// <summary>v16: width of the coastal plain between the beach and the foot of the mountain, units (varies along
+        /// the coast, none under sea cliffs). 0 = the mountain rises from the shore.</summary>
+        public float plainWidth;
+        /// <summary>v16: a volcano whose crater the sea has flooded — a round bay (radius, units) with one breach to the
+        /// sea (direction rad, half-width units). 0 = an ordinary crater.</summary>
+        public float calderaR, breachAng, breachHalfW;
+        /// <summary>v17: the island's build (<see cref="IslandForm"/>) and its numbers. formAng: where the escarpment
+        /// (Cuesta) or the bowl (Amphitheatre) faces, world rad. formK: Tableland — share of the way inland over which
+        /// the ground climbs to the top; Twin — where the saddle is along the island, radii; Amphitheatre — half-width of
+        /// the bowl, rad; Terraced — height of one step, units. formH: Twin — the lower massif's height, share.</summary>
+        public IslandForm form;
+        public float formAng, formK, formH;
+        /// <summary>v17: a drowned coast — the sea has run up more of this island's valleys, and further.</summary>
+        public bool drowned;
+        /// <summary>v16, Mainland: how far the land reaches from the map's edge into the map, units.</summary>
+        public float mainDepth, mainHalfLen;
 
         // cached
         float cos, sin, rEff;
         ulong sWarpU, sWarpV, sCoast, sCliff, sRidge, sDetail, sMassif, sIslet, sCut;
         // the channel's center line in the island's channel frame (a along channelAng, b across), and its segments
         // binned by a (ChannelBin wide) for the distance query
-        float[] chA, chB;
+        float[] chA, chB, chCurv;
         int[][] chBins;
         float chA0;
         const float ChannelBin = 40f;
@@ -168,7 +207,7 @@ namespace SailingGame.MapGen
         /// </summary>
         void BuildChannel()
         {
-            chA = chB = null; chBins = null;
+            chA = chB = chCurv = null; chBins = null;
             if (!HasChannel) return;
             float omega = 0.55f + 0.75f * MapMath.Saturate((channelAmp - 12f) / 33f);
             float wl = 6.2831853f / Math.Max(1e-4f, channelFreq);
@@ -200,6 +239,20 @@ namespace SailingGame.MapGen
             ba.RemoveAt(ba.Count - 1); bb.RemoveAt(bb.Count - 1);   // the start point is in both halves
             ba.AddRange(fa); bb.AddRange(fb);
             chA = ba.ToArray(); chB = bb.ToArray();
+            // v16: signed bend of the line at every vertex, −1…1 (+ = turning left; 1 = a bend of radius 4 half-widths
+            // or tighter): the inside of a bend silts up (a point bar), the outside stays deep
+            chCurv = new float[chA.Length];
+            const int span = 3;
+            for (int q = span; q + span < chA.Length; q++)
+            {
+                float h0 = (float)Math.Atan2(chB[q] - chB[q - span], chA[q] - chA[q - span]);
+                float h1 = (float)Math.Atan2(chB[q + span] - chB[q], chA[q + span] - chA[q]);
+                float dth = h1 - h0;
+                while (dth > 3.14159265f) dth -= 6.2831853f;
+                while (dth < -3.14159265f) dth += 6.2831853f;
+                float kappa = dth / (span * ds);
+                chCurv[q] = Math.Max(-1f, Math.Min(1f, kappa * channelHalfW * 4f));
+            }
             float amin = float.MaxValue, amax = float.MinValue;
             foreach (float a in chA) { amin = Math.Min(amin, a); amax = Math.Max(amax, a); }
             chA0 = amin;
@@ -226,6 +279,26 @@ namespace SailingGame.MapGen
             px = dx; pz = dz;
             float lx = dx * cos - dz * sin;
             float lz = dx * sin + dz * cos;
+            if (type == IslandArchetype.Mainland)
+            {
+                // lx = how far from the map's edge into the map, lz = along the edge. The land is as deep as mainDepth,
+                // deeper and shallower in long waves (big bays and capes), and runs out before the edge's two ends
+                heightMul = 1f;
+                float along = Math.Abs(lz) / Math.Max(mainHalfLen, 1f);
+                float taper = 1f - MapMath.Smoothstep(0.55f, 1f, along);
+                float wave = 1f + 0.42f * Noise2D.Fbm(sWarpU, lz / (mainDepth * 1.5f), 0.37f, 3);
+                float dep = mainDepth * taper * wave;
+                float wlm = mainDepth * 0.9f;
+                float dm = lx / Math.Max(dep, 1f) + warp * Noise2D.Fbm(sWarpV, px / wlm, pz / wlm, 2);
+                if (taper <= 0.001f) dm = 9f;
+                if (coast > 0f)
+                {
+                    float clm = mainDepth * 0.3f;
+                    dm += coast * Noise2D.Fbm(sCoast, px / clm, pz / clm, 4, 2f, 0.45f);
+                }
+                if (hardCoast > 0f) dm -= hardCoast * Hardness(px, pz);
+                return 1f - dm;
+            }
             float u = lx / radius;
             float v = lz / (radius * aspect);
             if (bend != 0f) v -= bend * u * u / aspect;   // arc: tips curve toward −v
@@ -272,7 +345,29 @@ namespace SailingGame.MapGen
                 float cl = Math.Max(radius * 0.45f, 35f);
                 d += coast * Noise2D.Fbm(sCoast, px / cl, pz / cl, 4, 2f, 0.45f);
             }
+            // v16: hard rock stands out as headlands, soft ground falls back into bays
+            if (hardCoast > 0f) d -= hardCoast * Hardness(px, pz);
             return 1f - d;
+        }
+
+        /// <summary>How hard the rock of the coast is here, ≈ −0.7…0.7 (slow noise; relative coordinates): above 0 the
+        /// coast is a cliff and stands out, below 0 it is a beach in a bay.</summary>
+        float Hardness(float rx, float rz)
+        {
+            float cw = (type == IslandArchetype.Mainland ? mainDepth : radius) * 0.45f + 60f;
+            return Noise2D.Fbm(sCliff, rx / cw, rz / cw, 2);
+        }
+
+        /// <summary>−1 on the island's lee side … +1 on the side that faces the swell (by the direction from its centre;
+        /// a mainland faces the sea with its whole front, so by its inward normal).</summary>
+        public float Windward(float px, float pz)
+        {
+            if (exposure <= 0f) return 0f;
+            if (type == IslandArchetype.Mainland) return (float)Math.Cos(angle - windAng);
+            float dx = px - x, dz = pz - z;
+            float len = (float)Math.Sqrt(dx * dx + dz * dz);
+            if (len < 1e-3f) return 0f;
+            return (dx * (float)Math.Cos(windAng) + dz * (float)Math.Sin(windAng)) / len;
         }
 
         /// <summary>
@@ -281,6 +376,7 @@ namespace SailingGame.MapGen
         /// </summary>
         public void MeasureExtent()
         {
+            if (type == IslandArchetype.Mainland) { extent = (mainHalfLen + mainDepth) * 1.6f; return; }   // the stamp covers the whole edge
             extent = 0f;
             float guess = BoundRadius, step = Math.Max(radius * 0.02f, 4f);
             float max = 0f;
@@ -300,8 +396,15 @@ namespace SailingGame.MapGen
         /// <summary>How much of a cliff the coast near this point is, 0 (beach) … 1 (cliff): slow noise along the shore.</summary>
         public float CliffFactor(float px, float pz)
         {
-            float cw = radius * 0.45f + 60f;
-            float cfRaw = 0.5f + 0.5f * cliffiness + 0.9f * Noise2D.Fbm(sCliff, px / cw, pz / cw, 2);
+            // v16: the same noise as the coast's hardness (in the island's own coordinates), and the swell: cliffs on
+            // the side that faces it, beaches in its lee
+            float cfRaw = 0.5f + 0.5f * cliffiness + 0.9f * Hardness(px - x, pz - z) + 0.55f * exposure * Windward(px, pz);
+            if (form == IslandForm.Cuesta)
+            {
+                // cliffs under the escarpment, beaches at the foot of the long slope
+                float dx = px - x, dz = pz - z, len = (float)Math.Sqrt(dx * dx + dz * dz);
+                if (len > 1e-3f) cfRaw += 0.5f * (dx * (float)Math.Cos(formAng) + dz * (float)Math.Sin(formAng)) / len;
+            }
             return MapMath.Smoothstep(0.38f, 0.62f, cfRaw);
         }
 
@@ -315,20 +418,56 @@ namespace SailingGame.MapGen
             cf = type == IslandArchetype.Atoll ? 0f : CliffFactor(px, pz);
             if (type == IslandArchetype.Atoll) return AtollIslet(s, px, pz);
             float m = s * rEff;
-            if (HasChannel) m = Math.Min(m, ChannelDist(px, pz) - channelHalfW);
+            if (HasChannel) m = Math.Min(m, ChannelDist(px, pz, s, out _) - channelHalfW);
             if (lakeR > 0f) m = Math.Min(m, LakeDist(px, pz));
+            if (calderaR > 0f)
+            {
+                float cd = CalderaDist(px, pz);
+                if (cd < m) m = cd;
+                cf = Math.Max(cf, 1f - MapMath.Smoothstep(25f, 70f, cd));   // the bay's walls are rock
+            }
             return m;
         }
 
-        /// <summary>Distance from the channel's center line, m, scaled by a slow width wobble (v6).</summary>
-        public float ChannelDist(float px, float pz)
+        /// <summary>v16: signed distance to the shore of a flooded crater and its breach, units (negative in the water).
+        /// The bay is a ragged disc about the island's centre; the breach a corridor from it out to the sea, widening.</summary>
+        public float CalderaDist(float px, float pz)
         {
+            if (calderaR <= 0f) return float.MaxValue;
+            float dx = px - x, dz = pz - z;
+            float len = (float)Math.Sqrt(dx * dx + dz * dz);
+            float rag = 1f + 0.14f * Noise2D.Fbm(sCut + 5, dx / (calderaR * 0.7f), dz / (calderaR * 0.7f), 2);
+            float disc = len - calderaR * rag;
+            float c = (float)Math.Cos(breachAng), sn = (float)Math.Sin(breachAng);
+            float a = dx * c + dz * sn, b = -dx * sn + dz * c;
+            if (a <= 0f) return disc;
+            // the breach is a ravine the sea came in by, not a canal: it swings from side to side on its way out
+            b += breachHalfW * 2.2f * Noise2D.Fbm(sCut + 7, a / (calderaR * 0.9f), 0.19f, 2) * MapMath.Saturate(a / calderaR);
+            float w = breachHalfW * (1f + 0.25f * Noise2D.Fbm(sCut + 6, a / 120f, 0.53f, 2)) * (1f + 0.5f * MapMath.Saturate(a / (radius * 0.9f) - 0.3f));
+            return Math.Min(disc, Math.Abs(b) - w);
+        }
+
+        /// <summary>v16: true where the water is this island's channel, caldera bay or breach (with a margin, units):
+        /// the wave-built bars keep off them.</summary>
+        public bool CutWater(float px, float pz, float margin)
+        {
+            if (calderaR > 0f && CalderaDist(px, pz) < margin) return true;
+            return HasChannel && ChannelDist(px, pz, Shape(px, pz), out _) - channelHalfW < margin;
+        }
+
+        /// <summary>Distance from the channel's center line, m, scaled by a slow width wobble (v6).</summary>
+        /// <param name="s">the island's shape field here (1 centre … 0 coast): v16, the channel widens toward its
+        /// mouths like an estuary (× 1 inland … × 2.2 at the coast and beyond)</param>
+        /// <param name="inner">v16: + on the inside of a bend, − on its outside, 0 on a straight reach or the centre line</param>
+        public float ChannelDist(float px, float pz, float s, out float inner)
+        {
+            inner = 0f;
             if (chBins == null) return float.MaxValue;
             float dx = px - x, dz = pz - z;
             float c = (float)Math.Cos(channelAng), sn = (float)Math.Sin(channelAng);
             float a = dx * c + dz * sn, b = -dx * sn + dz * c;
             // nothing beyond 1.5 half-widths (× wobble) matters to LandMask or ChannelBed: search that far, then give up
-            float reachQ = channelHalfW * 2.5f;
+            float reachQ = channelHalfW * 5f;
             int b0 = (int)Math.Floor((a - reachQ - chA0) / ChannelBin), b1 = (int)Math.Floor((a + reachQ - chA0) / ChannelBin);
             float best = float.MaxValue;
             if (b1 >= 0 && b0 < chBins.Length)
@@ -339,7 +478,13 @@ namespace SailingGame.MapGen
                     float u = MapMath.Saturate(((a - ax) * ex + (b - bx) * ez) / Math.Max(1e-6f, ex * ex + ez * ez));
                     float qx = a - ax - u * ex, qz = b - bx - u * ez;
                     float d2 = qx * qx + qz * qz;
-                    if (d2 < best) best = d2;
+                    if (d2 < best)
+                    {
+                        best = d2;
+                        // which side of the line, against which way it bends; nothing on the centre line itself
+                        float side = ex * qz - ez * qx >= 0f ? 1f : -1f;
+                        inner = side * MapMath.Lerp(chCurv[q], chCurv[q + 1], u) * MapMath.Saturate((float)Math.Sqrt(d2) / (channelHalfW * 0.5f));
+                    }
                 }
             if (best > reachQ * reachQ)
                 // far from the line: the distance still matters (LandMask takes the smaller of it and the coast's),
@@ -350,6 +495,7 @@ namespace SailingGame.MapGen
                     best = Math.Min(best, qx * qx + qz * qz);
                 }
             float wobble = 1f + 0.3f * Noise2D.Fbm(sCut, a / 90f, 0.37f, 2);
+            wobble *= 1f + 1.2f * MapMath.Smoothstep(0.3f, -0.05f, s);
             return (float)Math.Sqrt(best) / Math.Max(0.5f, wobble);
         }
 
@@ -360,10 +506,13 @@ namespace SailingGame.MapGen
         public float ChannelBed(float px, float pz)
         {
             if (!HasChannel) return 0f;
-            float d = ChannelDist(px, pz);
+            float sh = Shape(px, pz);
+            float d = ChannelDist(px, pz, sh, out float inner);
             if (d > channelHalfW * 1.5f) return 0f;
-            float reach = MapMath.Smoothstep(-0.75f, -0.45f, Shape(px, pz));
-            return -channelDepth * MapMath.Smoothstep(channelHalfW * 1.5f, channelHalfW * 0.45f, d) * reach;
+            float reach = MapMath.Smoothstep(-0.75f, -0.45f, sh);
+            // v16: a point bar on the inside of every bend (to 45 % of the depth), the outside a little deeper
+            float bend = 1f - 0.55f * Math.Max(0f, inner) + 0.15f * Math.Max(0f, -inner);
+            return -channelDepth * bend * MapMath.Smoothstep(channelHalfW * 1.5f, channelHalfW * 0.45f, d) * reach;
         }
 
         /// <summary>Signed distance to the lake shore, m (negative in the lake), with a noisy shore (v6).</summary>
@@ -392,14 +541,57 @@ namespace SailingGame.MapGen
             float cliff = cliffTop * MapMath.Smoothstep(0f, 22f, inland);
             float coastH = MapMath.Lerp(beach, cliff, cf);
 
+            // v16: a coastal plain between the beach and the mountain's foot — wide in places, none in others (slow
+            // noise), none under a sea cliff, wider in the lee; it rises 3° and the mountain starts behind it
+            float plain = 0f;
+            if (plainWidth > 0f)
+            {
+                float pn = Noise2D.Fbm(sMassif + 11, (px - x) / (radius * 0.5f), (pz - z) / (radius * 0.5f), 2);
+                plain = plainWidth * MapMath.Saturate(0.55f + 1.1f * pn) * (1f - cf) * (1f - 0.35f * exposure * Windward(px, pz));
+                plain = Math.Min(plain, inlandMax * 0.3f);
+                coastH += 0.05f * Math.Min(inland, plain) * (1f - cf);
+            }
+            // v17: the island's build
+            float fdx = px - x, fdz = pz - z;
+            float formMul = 1f, tilt = 0f;
+            if (form == IslandForm.Cuesta)
+            {
+                // across the island along formAng: −1 the low coast … +1 the coast under the escarpment
+                float across = (fdx * (float)Math.Cos(formAng) + fdz * (float)Math.Sin(formAng)) / Math.Max(radius * Math.Min(1f, aspect) * 0.85f, 1f);
+                across += 0.18f * Noise2D.Fbm(sMassif + 23, fdx / (radius * 0.6f), fdz / (radius * 0.6f), 2);
+                formMul = MapMath.Lerp(0.22f, 1.2f, MapMath.Smoothstep(-0.9f, 0.55f, across));
+                tilt = MapMath.Smoothstep(0.1f, 0.7f, across);
+                plain *= 1f - tilt;
+            }
+            else if (form == IslandForm.Twin)
+            {
+                float lu = (fdx * cos - fdz * sin) / radius;
+                lu += 0.1f * Noise2D.Fbm(sMassif + 23, fdx / (radius * 0.5f), fdz / (radius * 0.5f), 2);
+                float q = (lu - formK) / 0.2f;
+                formMul = (1f - 0.9f * (float)Math.Exp(-q * q)) * MapMath.Lerp(formH, 1f, MapMath.Smoothstep(-0.15f, 0.15f, lu - formK));
+            }
+            else if (form == IslandForm.Amphitheatre)
+            {
+                float fr = (float)Math.Sqrt(fdx * fdx + fdz * fdz) / Math.Max(radius, 1f);
+                float fa = MapMath.AngleDiff((float)Math.Atan2(fdz, fdx), formAng)
+                         + 0.22f * Noise2D.Fbm(sMassif + 23, fdx / (radius * 0.45f), fdz / (radius * 0.45f), 2);
+                // the bowl is narrow under the headwall and wide at the sea
+                float halfW = formK * (0.45f + 0.75f * MapMath.Saturate(fr));
+                float sect = 1f - MapMath.Smoothstep(halfW * 0.55f, halfW, Math.Abs(fa));
+                float head = crater > 0f ? 0.3f : 0.14f;   // a volcano keeps its crater and the rim above the scar
+                formMul = 1f - 0.82f * sect * MapMath.Smoothstep(head, head + 0.16f, fr);
+            }
+            float inl = Math.Max(0f, inland - plain);
             float rise = Math.Max(0f, peak * heightMul - MapMath.Lerp(beachTop, cliffTop, cf));
-            float t = MapMath.Saturate(inland / Math.Max(inlandMax, 1f));
+            float t = MapMath.Saturate(inl / Math.Max(inlandMax - plain, 1f));
+            // a cuesta's high side climbs from its coast at once: the escarpment
+            if (tilt > 0f) t = MapMath.Lerp(t, MapMath.Saturate(t * 3.4f), tilt);
             // v12: a volcano's cone is round about the island's centre (the inland distance follows the ragged coast, so
             // the crater was a crooked strip along the island's spine); near the coast it still starts from the shore
             if (crater > 0f)
             {
                 float dr = (float)Math.Sqrt((px - x) * (px - x) + (pz - z) * (pz - z)) / Math.Max(radius * 0.85f, 1f);
-                t = Math.Min(MapMath.Saturate(inland / Math.Max(inlandMax * 0.55f, 1f)), MapMath.Saturate(1f - dr));
+                t = Math.Min(MapMath.Saturate(inl / Math.Max(inlandMax * 0.55f, 1f)), MapMath.Saturate(1f - dr));
             }
             float dome;
             if (crater > 0f && t > 1f - crater)
@@ -408,10 +600,12 @@ namespace SailingGame.MapGen
                 float u = (t - (1f - crater)) / crater;
                 dome = 1f - craterDepth * MapMath.Smoothstep(0f, 0.45f, u);
             }
+            else if (form == IslandForm.Tableland) dome = MapMath.Smoothstep(0f, formK, t);   // up the wall, then flat
             else dome = (float)Math.Pow(crater > 0f ? t / (1f - crater) : t, exponent);
             // one side of the island higher than the other
             float ml = radius * 1.1f;
             float side = 1f + massif * Noise2D.Fbm(sMassif, (px - x) / ml, (pz - z) / ml, 2) * 1.4f;
+            side *= formMul;
             // ridges and valleys; they fade toward the coast so the shore stays a clean beach or cliff
             float relief = 1f;
             if (ridgeAmount > 0f)
@@ -420,9 +614,20 @@ namespace SailingGame.MapGen
                 float rg = Noise2D.Ridged(sRidge, (px - x) / rl, (pz - z) / rl, 4);
                 relief = MapMath.Lerp(1f, 0.3f + 1.4f * rg, ridgeAmount * MapMath.Saturate(t * 2.5f));
             }
-            float interior = rise * dome * Math.Max(0.25f, side) * relief;
+            if (plain > 0f) dome *= MapMath.Smoothstep(0f, 0.07f, t);   // the foot of the mountain is a curve, not a corner
+            float interior = rise * dome * Math.Max(form == IslandForm.Plain || form == IslandForm.Tableland || form == IslandForm.Terraced ? 0.25f : 0.06f, side) * relief;
             float detail = 1.6f * Noise2D.Fbm(sDetail, px / 70f, pz / 70f, 3) * MapMath.Saturate(inland / 40f);
-            return Math.Max(0.05f, coastH + interior + detail);
+            float total = coastH + interior;
+            if (form == IslandForm.Terraced && formK > 0f)
+            {
+                // the lowest three steps: a wide tread that barely rises, then a short steep riser. The steps wander
+                // in height along the coast (slow noise), or they would be contour lines
+                float st = formK * (1f + 0.25f * Noise2D.Fbm(sMassif + 23, fdx / (radius * 0.7f), fdz / (radius * 0.7f), 2));
+                float nSt = total / st, fl = (float)Math.Floor(nSt), fr = nSt - fl;
+                float stepped = (fl + 0.14f * fr + 0.86f * MapMath.Smoothstep(0.6f, 0.97f, fr)) * st;
+                total = MapMath.Lerp(total, stepped, 0.85f * (1f - MapMath.Smoothstep(2.6f * st, 3.6f * st, total)));
+            }
+            return Math.Max(0.05f, total + detail);
         }
 
         /// <summary>Atoll: sandy islets only where the rim is, in noisy patches; water elsewhere.</summary>
@@ -746,6 +951,22 @@ namespace SailingGame.MapGen
 
             if (theme != null) isl.cliffiness = Math.Max(-1f, Math.Min(1f, isl.cliffiness + theme.cliffBias));
 
+            // v16: the coast follows the rock, and a coastal plain lies before the mountains (their own random stream:
+            // the rest of the island is rolled as before)
+            {
+                var rc = new MapRandom(MapHash.Hash(isl.noiseSeed, 0xC0A57UL));
+                float hard = rc.Range(0.1f, 0.2f), pl = rc.Range(0f, 1f);
+                switch (type)
+                {
+                    case IslandArchetype.Mountain: isl.hardCoast = hard; isl.plainWidth = 35f + 55f * pl; break;
+                    case IslandArchetype.Ridge: isl.hardCoast = hard * 0.5f; isl.plainWidth = 12f + 25f * pl; break;   // in radii of a long island
+                    case IslandArchetype.Crescent: isl.hardCoast = hard * 0.8f; isl.plainWidth = 18f + 30f * pl; break;
+                    case IslandArchetype.Hills: isl.hardCoast = hard * 0.8f; break;
+                }
+                isl.exposure = type == IslandArchetype.Atoll || type == IslandArchetype.Sandbank || type == IslandArchetype.Skerries
+                    ? 0f : rc.Range(0.55f, 1f);
+            }
+
             // fringing reef off the beaches: the shallow strip between it and the shore is a lagoon
             // low islands get reefs more often than high ones
             float reefMul = type == IslandArchetype.Cay ? 1.4f : type == IslandArchetype.Hills ? 1f
@@ -839,6 +1060,63 @@ namespace SailingGame.MapGen
                 isl.channelPhase = r.Range(0f, 6.2831853f);
                 isl.channelHalfW = r.Range(15f, 30f);   // ×3 in the game: 90–180 m wide at the waterline
                 isl.channelDepth = r.Chance(0.6f) ? r.Range(8.5f, 13f) : r.Range(4.5f, 6f);   // all ships / frigates only
+                // v16: no channel through a volcano (seed 16: it cut the cone beside the crater and left half a crater)
+                if (isl.crater > 0f) isl.channelHalfW = 0f;
+            }
+
+            // v17: the island's build, from its own random stream (an island that rolls Plain is as it was in v16)
+            {
+                var rf = new MapRandom(MapHash.Hash(isl.noiseSeed, 0xF02A5UL));
+                float fr = rf.Range(0f, 1f), fa = rf.Range(0f, 6.2831853f), fk = rf.Range(0f, 1f), fh = rf.Range(0f, 1f);
+                bool volcano = isl.crater > 0f;
+                var f = IslandForm.Plain;
+                if (volcano) { if (fr < 0.3f) f = IslandForm.Amphitheatre; }
+                else switch (type)
+                {
+                    case IslandArchetype.Mountain:
+                        f = fr < 0.14f ? IslandForm.Cuesta : fr < 0.28f ? IslandForm.Twin : fr < 0.38f ? IslandForm.Amphitheatre
+                          : fr < 0.5f ? IslandForm.Terraced : fr < 0.6f ? IslandForm.Tableland : IslandForm.Plain; break;
+                    case IslandArchetype.Hills:
+                        f = fr < 0.22f ? IslandForm.Tableland : fr < 0.4f ? IslandForm.Terraced : fr < 0.52f ? IslandForm.Cuesta : IslandForm.Plain; break;
+                    case IslandArchetype.Ridge:
+                        f = fr < 0.24f ? IslandForm.Cuesta : fr < 0.44f ? IslandForm.Twin : IslandForm.Plain; break;
+                    case IslandArchetype.Crescent:
+                        f = fr < 0.14f ? IslandForm.Tableland : fr < 0.3f ? IslandForm.Cuesta : IslandForm.Plain; break;
+                }
+                isl.form = f;
+                isl.formAng = fa;
+                switch (f)
+                {
+                    case IslandForm.Tableland:
+                        // lower than a mountain, walled: the cliff is most of its height, and it has no coastal plain
+                        if (type == IslandArchetype.Mountain) { isl.peak *= 0.5f; isl.rockLine *= 0.5f; }
+                        isl.peak = Math.Max(isl.peak, 16f);
+                        isl.formK = 0.14f + 0.14f * fk;
+                        isl.cliffiness = Math.Min(1f, isl.cliffiness + 0.75f);
+                        isl.cliffHeight = Math.Max(isl.cliffHeight, isl.peak * (0.55f + 0.25f * fh));
+                        isl.plainWidth = 0f;
+                        isl.ridgeAmount *= 0.3f; isl.massif *= 0.45f;
+                        if (isl.rockLine > 0f) isl.rockLine = Math.Max(isl.rockLine, isl.peak * 1.3f);   // the top is green
+                        break;
+                    case IslandForm.Cuesta:
+                        // a ridge tilts across its length
+                        if (type == IslandArchetype.Ridge) isl.formAng = isl.angle + (fk < 0.5f ? 1.5707963f : -1.5707963f);
+                        isl.ridgeAmount *= 0.55f;
+                        break;
+                    case IslandForm.Twin:
+                        isl.formK = -0.22f + 0.44f * fk;
+                        isl.formH = 0.5f + 0.5f * fh;
+                        break;
+                    case IslandForm.Amphitheatre:
+                        isl.formK = 0.55f + 0.4f * fk;
+                        break;
+                    case IslandForm.Terraced:
+                        isl.formK = Math.Max(6f, Math.Min(22f, isl.peak * (0.1f + 0.06f * fk)));
+                        break;
+                }
+                // a drowned coast: a mountain, ridge or hills, one in six
+                isl.drowned = !volcano && (type == IslandArchetype.Mountain || type == IslandArchetype.Ridge || type == IslandArchetype.Hills)
+                              && rf.Range(0f, 1f) < 0.17f;
             }
             if (big && (type == IslandArchetype.Mountain || type == IslandArchetype.Hills || type == IslandArchetype.Crescent
                         || (type == IslandArchetype.Cay && isl.variant == 0)) && r.Chance(0.25f))
@@ -851,9 +1129,80 @@ namespace SailingGame.MapGen
                 isl.lakeRot = r.Range(0f, 3.14159f);
             }
 
+            // v16: 22 % of the volcanoes are calderas the sea has flooded (Santorini, Deception Island): a round deep
+            // bay inside the cone with one breach in the wall — a harbour. No lake in such a one.
+            if (isl.crater > 0f)
+            {
+                var rk = new MapRandom(MapHash.Hash(isl.noiseSeed, 0xCA1DE7AUL));
+                if (rk.Chance(0.22f))
+                {
+                    float share = rk.Range(0.3f, 0.4f);
+                    isl.form = IslandForm.Plain;   // v17: a caldera is already a build of its own
+                    isl.calderaR = 0.85f * isl.radius * (float)Math.Sqrt(isl.aspect) * share;
+                    isl.breachAng = rk.Range(0f, 6.2831853f);
+                    isl.breachHalfW = rk.Range(28f, 42f);
+                    isl.crater = share * 0.8f;   // the cone's profile ends at the bay's rim; the crater branch is not reached
+                    isl.lakeR = 0f;
+                }
+            }
+
             isl.Prepare();
             isl.MeasureExtent();
             return isl;
         }
+
+        /// <summary>
+        /// v16: the land of a Coast or Strait map — a mountain range along one edge of the map (edge 0…3: −x, +x, −z,
+        /// +z), with big bays and capes. Its far shore is the map's edge itself (the generator makes the edge water, so
+        /// the ground slopes down to it and nothing is cut off); it ends before the edge's corners.
+        /// </summary>
+        public static Island RollMainland(int id, ulong mapSeed, ThemeProfile theme, int edge, float mapSize, float depthShare)
+        {
+            var r = new MapRandom(MapHash.Hash(mapSeed, MapStream.Shape, (ulong)id));
+            float half = mapSize * 0.5f;
+            var isl = new Island
+            {
+                id = id,
+                type = IslandArchetype.Mainland,
+                noiseSeed = MapHash.Hash(mapSeed, MapStream.Noise, (ulong)id),
+                shelfWidthBeach = r.Range(90f, 180f), shelfDepthBeach = r.Range(5f, 8f), dropBeach = r.Range(0.10f, 0.16f),
+                shelfWidthCliff = r.Range(18f, 40f), shelfDepthCliff = r.Range(9f, 14f), dropCliff = r.Range(0.35f, 0.55f),
+                warp = r.Range(0.18f, 0.3f),
+                coast = r.Range(0.14f, 0.22f),
+                aspect = 1f,
+                radius = 900f,   // the scale of its ridges, massif and plains (not its size)
+                mainDepth = mapSize * depthShare,
+                mainHalfLen = half * r.Range(0.8f, 0.95f),
+                x = edge == 0 ? -half : edge == 1 ? half : r.Range(-0.12f, 0.12f) * mapSize,
+                z = edge == 2 ? -half : edge == 3 ? half : r.Range(-0.12f, 0.12f) * mapSize,
+                angle = edge == 0 ? 0f : edge == 1 ? 3.14159265f : edge == 2 ? 1.5707963f : -1.5707963f,
+            };
+            float hs = theme != null ? theme.heightScale : 1f;
+            isl.peak = r.Range(110f, 200f) * hs;
+            isl.exponent = r.Range(0.75f, 1.0f);
+            isl.ridgeAmount = r.Range(0.45f, 0.65f);
+            isl.ridgeScale = r.Range(0.35f, 0.55f);
+            isl.massif = r.Range(0.3f, 0.5f);
+            isl.cliffiness = r.Range(-0.15f, 0.3f);
+            isl.cliffHeight = r.Range(12f, 30f);
+            isl.sandLine = r.Range(1.8f, 2.6f); isl.forest = r.Range(0.75f, 0.95f); isl.rockLine = isl.peak * r.Range(0.85f, 0.97f);
+            isl.hardCoast = r.Range(0.12f, 0.2f);
+            isl.plainWidth = r.Range(35f, 80f);
+            isl.exposure = r.Range(0.55f, 1f);
+            if (theme != null) isl.cliffiness = Math.Max(-1f, Math.Min(1f, isl.cliffiness + theme.cliffBias));
+            if (theme != null && r.Chance(Math.Min(1f, theme.reefChance * 0.6f)))
+            {
+                isl.reefDist = isl.shelfWidthBeach * r.Range(0.45f, 0.85f);
+                isl.reefWidth = r.Range(14f, 32f);
+                isl.reefCrest = r.Range(0.4f, 1.6f);
+                isl.reefAng = isl.angle; isl.reefSpan = 4f;   // along the whole front, where the coast is beach
+            }
+            isl.Prepare();
+            isl.MeasureExtent();
+            return isl;
+        }
+
+        /// <summary>v16, Mainland: how far a point is from the map's edge the land lies along, toward the map's middle, units.</summary>
+        public float MainlandInward(float px, float pz) => (px - x) * (float)Math.Cos(angle) + (pz - z) * (float)Math.Sin(angle);
     }
 }

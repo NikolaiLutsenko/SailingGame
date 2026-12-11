@@ -328,6 +328,7 @@ namespace SailingGame.Core
                 if (tm != null && tm.HasProperty("_Parallax")) { var pw = tm.GetVector("_Parallax"); Prop("terrainParallax", "_Parallax", new Vector4(0f, 0f, pw.z, pw.w)); }
                 Prop("terrainForeignRock", "_Foreign", Vector4.zero);
                 Prop("terrainCanopyShade", "_CanopyShade", new Vector4(0f, 0f, 0f, 1e6f));
+                Prop("terrainEco", "_Eco", Vector4.zero);   // M19.29: off = no dry / wet tint of the ground
                 Prop("terrainFarCut", "_FarCut", Vector4.zero);   // off = all layers and projections at every distance
                 // M19.26: off = the sea floor drawn everywhere, also where the sea hides it
                 Vector4 cut = Shader.GetGlobalVector("_SeabedCut");

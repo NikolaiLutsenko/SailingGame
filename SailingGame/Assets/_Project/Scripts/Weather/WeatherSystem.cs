@@ -93,7 +93,9 @@ namespace SailingGame.Weather
         public void SetTime(TimeOfDay time)
         {
             if (selection.state == null || time == null) return;
+            bool other = time.IsNight != (selection.time != null && selection.time.IsNight);
             selection.time = time;
+            if (other) WeatherResolver.SetClouds(ref snapshot, selection);   // a night has no storm clouds
             WeatherResolver.SetGrade(ref snapshot, selection);
             SetSolarHour(SunPosition.BaseHour(selection.biome, time));
         }

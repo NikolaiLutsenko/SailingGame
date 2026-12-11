@@ -19,9 +19,58 @@ namespace SailingGame.World
             (20f, 62f, 150f, 184f),     // navigable for all
         };
 
-        /// <summary>RGBA pixels, row 0 = the south edge (as Texture2D rows go).</summary>
-        public static Color32[] Pixels(MapData m, int px)
+        /// <summary>Water shallower than this grounds a big ship (ShipCollisions.shoalDepth, MECHANICS.md M16.6), m.</summary>
+        public const float ShoalDepth = 8.5f;
+
+        /// <summary>
+        /// The colour of the land at a point (0…255 each, before shading). v16: blended between the four map cells
+        /// round the point, so the borders of forest, grass and sand are smooth lines instead of 16 m squares.
+        /// False if none of the four cells is land.
+        /// </summary>
+        public static bool LandColor(MapData m, float wx, float wz, out float r, out float g, out float b)
         {
+            float fx = Math.Clamp((wx - m.origin) / m.cellSize, 0f, m.resolution - 1.001f);
+            float fz = Math.Clamp((wz - m.origin) / m.cellSize, 0f, m.resolution - 1.001f);
+            int i = (int)fx, j = (int)fz;
+            float tx = fx - i, tz = fz - j;
+            // smoother than bilinear: the border keeps to the middle between the cells
+            tx = tx * tx * (3f - 2f * tx); tz = tz * tz * (3f - 2f * tz);
+            r = g = b = 0f;
+            float sum = 0f;
+            var moist = m.Moisture;
+            for (int q = 0; q < 4; q++)
+            {
+                int k = (j + (q >> 1)) * m.resolution + i + (q & 1);
+                float w = ((q & 1) == 0 ? 1f - tx : tx) * ((q >> 1) == 0 ? 1f - tz : tz);
+                float cr, cg, cb;
+                // M19.29: dry land is straw grass and open olive woods, wet land is dark forest
+                float mo = moist != null ? moist[k] : 0.5f;
+                float dry = Math.Clamp((0.5f - mo) * 2.2f, 0f, 1f), wet = Math.Clamp((mo - 0.5f) * 2.2f, 0f, 1f);
+                switch ((Biome)m.biome[k])
+                {
+                    case Biome.Sand: cr = 226; cg = 208; cb = 156; break;
+                    case Biome.Grass:
+                        cr = 140 + 50 * dry - 22 * wet; cg = 158 + 6 * dry - 8 * wet; cb = 84 + 14 * dry - 14 * wet; break;
+                    case Biome.Forest:
+                        cr = 54 + 84 * dry - 14 * wet; cg = 94 + 42 * dry - 12 * wet; cb = 46 + 30 * dry - 6 * wet; break;
+                    case Biome.Rock: cr = 138; cg = 126; cb = 112; break;
+                    case Biome.Cliff: cr = 104; cg = 92; cb = 82; break;
+                    default: continue;   // a sea cell
+                }
+                r += cr * w; g += cg * w; b += cb * w; sum += w;
+            }
+            if (sum <= 1e-4f) return false;
+            r /= sum; g /= sum; b /= sum;
+            return true;
+        }
+
+        /// <summary>RGBA pixels, row 0 = the south edge (as Texture2D rows go).</summary>
+        /// <param name="danger">v16: water shallower than this is hatched and outlined in red — where the player's ship
+        /// grounds (<see cref="ShoalDepth"/> for a big ship); 0 = no marking (a frigate sails over the shoals)</param>
+        public static Color32[] Pixels(MapData m, int px, float danger = 0f)
+        {
+            int hatch = Math.Max(4, px / 90);
+            _ = m.Moisture;   // made here, before the rows run in parallel
             var result = new Color32[px * px];
             float step = m.size / px, e = m.cellSize;
             // rows in parallel (PLAN_Perf step 6: the two minimaps took 0.4 s on one thread); each row its own pixels
@@ -47,14 +96,7 @@ namespace SailingGame.World
                     float r, g, b;
                     if (h >= 0f)
                     {
-                        switch (biome)
-                        {
-                            case Biome.Sand: r = 226; g = 208; b = 156; break;
-                            case Biome.Grass: r = 140; g = 158; b = 84; break;
-                            case Biome.Forest: r = 54; g = 94; b = 46; break;
-                            case Biome.Rock: r = 138; g = 126; b = 112; break;
-                            default: r = 104; g = 92; b = 82; break;   // cliff
-                        }
+                        if (!LandColor(m, wx, z, out r, out g, out b)) { r = 226; g = 208; b = 156; }
                         float t = MathF.Min(1f, h / 220f);
                         r = (r + 40 * t) * shade; g = (g + 18 * t) * shade; b = (b + 10 * t) * shade;
                         if (h < 0.4f) { r = 70; g = 62; b = 50; }   // waterline
@@ -85,6 +127,14 @@ namespace SailingGame.World
                         }
                         float ws = 0.88f + 0.12f * MathF.Min(1.2f, shade);
                         r *= ws; g *= ws; b *= ws;
+                        if (danger > 0f && d < danger)
+                        {
+                            // where this ship grounds: red hatching, and a red line along the edge of the safe water
+                            bool edge = -m.Sample(wx + step, z) >= danger || -m.Sample(wx - step, z) >= danger
+                                     || -m.Sample(wx, z + step) >= danger || -m.Sample(wx, z - step) >= danger;
+                            float a = edge ? 0.85f : (x + y) % hatch == 0 ? 0.45f : 0.08f;
+                            r += (196f - r) * a; g += (52f - g) * a; b += (44f - b) * a;
+                        }
                     }
                     result[y * px + x] = new Color32(B(r), B(g), B(b), 255);
                 }

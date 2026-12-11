@@ -31,6 +31,9 @@ Shader "Hidden/SailingGame/SkyBake"
             float _SkyGrey;         // under thick clouds the sky's colours turn grey (WeatherSky, 0 clear … 1 overcast)
             float3 _SkyGreyTint;    // ... toward this: warm yellow under broken clouds, a cool grey under an overcast
 
+            float4 _SkyNight;       // x: night (M17.14)
+            float3 _NightZenith, _NightHorizon, _NightTwilight, _NightGlow, _NightAurora, _NightWarm, _NightSunDir;
+
             static const float R = 6360e3, RA = 6420e3, HR = 8000.0, HM = 1200.0, CAM = 10.0;
             static const float3 BR = float3(5.802e-6, 13.558e-6, 33.1e-6);
             static const float BM = 21e-6, MIE_EXT = 1.11, G = 0.76;
@@ -133,6 +136,25 @@ Shader "Hidden/SailingGame/SkyBake"
                 return Scatter(h, sun) * (0.4 + 0.6 * saturate(1.0 + d.y * 4.0));
             }
 
+            // The night sky's own light, without the stars and the lights themselves (SkyAtmosphere.shader draws them)
+            float3 NightSky(float3 d, float3 moon)
+            {
+                float down = d.y < 0.0 ? 0.4 + 0.6 * saturate(1.0 + d.y * 4.0) : 1.0;
+                d = normalize(float3(d.x, max(d.y, 0.001), d.z));
+                float north = d.z / max(length(d.xz), 1e-3) * 0.5 + 0.5;   // 1 to the north
+                float mu = saturate(dot(d, moon));
+                float3 c = lerp(_NightHorizon, _NightZenith, pow(abs(d.y), 0.45));
+                // The sun is not far under the horizon: a faint light in the north at midnight, a light sky with a warm band
+                // low in it after sunset and before sunrise
+                float side = saturate(dot(d.xz, _NightSunDir.xz) / max(length(d.xz), 1e-3) * 0.5 + 0.5);
+                bool dusk = _NightWarm.x > 0.0;
+                c += _NightTwilight * (exp(-d.y * (dusk ? 3.5 : 8.0)) * pow(abs(side), dusk ? 2.5 : 4.0));
+                c += _NightWarm * (exp(-d.y * 13.0) * pow(abs(side), 7.0));
+                c += _NightGlow * (0.22 * pow(mu, 8.0) + 0.6 * pow(mu, 160.0));
+                c += _NightAurora * (smoothstep(0.0, 0.3, d.y) * (1.0 - 0.7 * smoothstep(0.7, 1.0, d.y)) * lerp(0.15, 1.0, north));
+                return c * down;
+            }
+
             float3 FaceDir(int face, float2 uv)
             {
                 float s = uv.x * 2.0 - 1.0, t = uv.y * 2.0 - 1.0;
@@ -157,7 +179,9 @@ Shader "Hidden/SailingGame/SkyBake"
                     float az = i.uv.x * 2.0 * PI, el = (0.5 - i.uv.y) * PI;
                     d = float3(cos(el) * sin(az), sin(el), cos(el) * cos(az));
                 }
-                float3 c = Sky(d, sun);
+                float3 c;
+                [branch] if (_SkyNight.x > 0.5) c = NightSky(d, sun);
+                else c = Sky(d, sun);
                 // Under thick clouds: a grey glow, no red or yellow (2026-12-09, the user); the brightness kept
                 float3 tint = _SkyGreyTint / max(dot(_SkyGreyTint, float3(0.2126, 0.7152, 0.0722)), 1e-3);   // same brightness
                 c = lerp(c, dot(c, float3(0.2126, 0.7152, 0.0722)) * tint, _SkyGrey);

@@ -56,6 +56,8 @@ CBUFFER_START(UnityPerMaterial)
     half _Wear;
     half _Puddles;              // standing water on the decks: dark, glossy patches
     half _Algae;                // green slime and weed at the waterline, barnacles below (hull planking only)
+    // Lit from inside at night (glass, gun ports; Ship/ShipLanterns): rgb, linear; w: how uneven it is (some panes dark)
+    half4 _Glow;
 CBUFFER_END
 
 float4 _ShipWet;                // x: how wet the weather has made her, 0..1; y: how hard it rains (Weather/WetSurfaces)

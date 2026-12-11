@@ -13,7 +13,7 @@ namespace SailingGame.MapGen
         /// Generator version. Raise it whenever the algorithm changes so that a seed shared as "v1 #1234" still means
         /// the map it meant (old versions are not kept, but the mismatch is visible).
         /// </summary>
-        public const int GeneratorVersion = 15;   // v15 (2026-12-10): no trench round islands on flat banks (SmoothCoast)
+        public const int GeneratorVersion = 17;   // v16 (2026-12-11): whole catchments, rias, wave-built bars, coast by rock and swell, calderas, Coast / Strait maps
 
         public int seed;
         public int version = GeneratorVersion;
@@ -31,6 +31,34 @@ namespace SailingGame.MapGen
         public float generationSeconds;
         /// <summary>The northern map (M21): ice instead of islands; null on an island map.</summary>
         public IceMap ice;
+        /// <summary>v16: the direction the map's prevailing swell comes from, rad (world angle): the islands' cliffs face
+        /// it, their beaches, wide shallows and reefs lie in its lee.</summary>
+        public float windAng;
+        /// <summary>v16: extra open water wanted round a battle start on this map, m (see <see cref="StartScore"/>).</summary>
+        public float startNear = StartNearIslands;
+        /// <summary>v16, for the logs: drowned river valleys, sand necks to islets, bars across bays on this map.</summary>
+        public int rias, necks, bars;
+        /// <summary>v16: per cell, the index in <see cref="islands"/> of the island whose land it is; −1 for the sea
+        /// floor that no island stamped. Null on the ice.</summary>
+        public int[] owner;
+
+        float[] moisture;
+        bool moistureMade;
+        readonly object moistureLock = new object();
+        /// <summary>How wet the land is per cell, 0 dry … 0.5 … 1 wet (<see cref="MapMoisture"/>, M19.29); null on the
+        /// ice. Looks only; made on first use.</summary>
+        public float[] Moisture
+        {
+            get
+            {
+                if (moistureMade) return moisture;
+                lock (moistureLock)
+                {
+                    if (!moistureMade) { moisture = MapMoisture.Compute(this); moistureMade = true; }
+                }
+                return moisture;
+            }
+        }
 
         /// <summary>Battle start: player and enemy positions, m (world x, z), in open deep water; see <see cref="FindStarts"/>.</summary>
         public float playerX, playerZ, enemyX, enemyZ;
@@ -163,7 +191,7 @@ namespace SailingGame.MapGen
         /// 0.5–1 km away rather than the emptiest water on the map; a slight pull toward the center keeps it off the edges.
         /// </summary>
         float StartScore(float openCells, float need, float x, float z)
-            => Math.Abs(openCells * cellSize - (need + StartNearIslands)) + 0.05f * (float)Math.Sqrt(x * x + z * z);
+            => Math.Abs(openCells * cellSize - (need + startNear)) + 0.05f * (float)Math.Sqrt(x * x + z * z);
 
         bool Inside(float x, float z, float margin)
         {

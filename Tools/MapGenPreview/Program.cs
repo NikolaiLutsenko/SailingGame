@@ -121,6 +121,44 @@ namespace MapGenPreview
                         Console.WriteLine($"{withV} of {vc} maps have a volcano");
                         return 0;
                     }
+                    case "--minimaps":
+                    {
+                        // the game's own minimaps (World/MapMinimap, as the "New battle" window and the HUD show them):
+                        // --minimaps <first seed> <count> <folder> — one PNG per seed (HUD size) and a sheet of them all
+                        int ms = int.Parse(Next()), mc = int.Parse(Next());
+                        string mdir = Next();
+                        Directory.CreateDirectory(mdir);
+                        const int small = 384, hud = 1024;
+                        var mtiles = new Image[mc];
+                        var dtiles = new Image[mc];   // v16: the same with the shoals marked, as a big ship sees it
+                        float shoal = SailingGame.World.MapMinimap.ShoalDepth;
+                        Parallel.For(0, mc, q =>
+                        {
+                            var m = ArchipelagoGenerator.Generate(ms + q, settings);
+                            mtiles[q] = Minimap(m, small);
+                            dtiles[q] = Minimap(m, small, shoal);
+                            Minimap(m, hud).Save(Path.Combine(mdir, $"minimap_seed{ms + q}.png"));
+                            Minimap(m, hud, shoal).Save(Path.Combine(mdir, $"minimap_bigship_seed{ms + q}.png"));
+                        });
+                        int mcols = Math.Min(cols, mc), mrows = (mc + mcols - 1) / mcols, mgap = 6;
+                        var msheet = new Image(mcols * small + (mcols + 1) * mgap, mrows * small + (mrows + 1) * mgap, 24, 26, 30);
+                        for (int q = 0; q < mc; q++)
+                        {
+                            mtiles[q].Text(6, 6, "#" + (ms + q), 2, 255, 255, 255);
+                            msheet.Paste(mtiles[q], mgap + (q % mcols) * (small + mgap), mgap + (q / mcols) * (small + mgap));
+                        }
+                        string mpath = Path.Combine(mdir, $"minimaps_{ms}-{ms + mc - 1}.png");
+                        msheet.Save(mpath);
+                        var dsheet = new Image(mcols * small + (mcols + 1) * mgap, mrows * small + (mrows + 1) * mgap, 24, 26, 30);
+                        for (int q = 0; q < mc; q++)
+                        {
+                            dtiles[q].Text(6, 6, "#" + (ms + q), 2, 255, 255, 255);
+                            dsheet.Paste(dtiles[q], mgap + (q % mcols) * (small + mgap), mgap + (q / mcols) * (small + mgap));
+                        }
+                        dsheet.Save(Path.Combine(mdir, $"minimaps_bigship_{ms}-{ms + mc - 1}.png"));
+                        Console.WriteLine("saved " + mpath);
+                        return 0;
+                    }
                     case "--time":
                     {
                         // where the generator spends its time (PLAN_Perf step 6): the same seed 3 times, marks of the last
@@ -180,6 +218,20 @@ namespace MapGenPreview
             return 0;
         }
 
+        /// <summary>The game's minimap of a map (World/MapMinimap.Pixels), north up.</summary>
+        static Image Minimap(MapData m, int px, float danger = 0f)
+        {
+            var pix = SailingGame.World.MapMinimap.Pixels(m, px, danger);
+            var img = new Image(px, px);
+            for (int y = 0; y < px; y++)
+                for (int x = 0; x < px; x++)
+                {
+                    var c = pix[(px - 1 - y) * px + x];   // row 0 = south
+                    img.Set(x, y, c.r, c.g, c.b);
+                }
+            return img;
+        }
+
         static void PrintStats(MapData m)
         {
             int land = 0, g = 0, l = 0, nav = 0;
@@ -191,7 +243,7 @@ namespace MapGenPreview
                 else if (h > -20f) nav++;
             }
             float n = m.height.Length / 100f;
-            var types = m.islands.GroupBy(i => i.crater > 0f ? "Volcano" : i.type.ToString()).OrderBy(x => x.Key)
+            var types = m.islands.GroupBy(i => (i.calderaR > 0f ? "Caldera" : i.crater > 0f ? "Volcano" : i.type.ToString()) + (i.form != IslandForm.Plain ? "/" + i.form : "") + (i.drowned ? "/Drowned" : "")).OrderBy(x => x.Key)
                                  .Select(x => $"{x.Key}×{x.Count()}");
             Console.WriteLine($"seed {m.seed,5}  {m.theme,-15} {m.style,-10} land {land / n,4:F1}%  <3.5m {g / n,4:F1}%  3.5–8.5m {l / n,4:F1}%  " +
                               $"8.5–20m {nav / n,4:F1}%  {m.generationSeconds,4:F1}s{(m.startsFound ? "" : "  NO START")}  [{string.Join(", ", types)}]");
@@ -203,7 +255,7 @@ namespace MapGenPreview
                         float dx = m.WorldX(i) - m.playerX, dz = m.WorldZ(j) - m.playerZ;
                         near = MathF.Min(near, dx * dx + dz * dz);
                     }
-            Console.WriteLine($"           map {m.size / 1000f:F1} km, highest {m.height.Max():F0} m, start → nearest land {MathF.Sqrt(near):F0} m");
+            Console.WriteLine($"           map {m.size / 1000f:F1} km, highest {m.height.Max():F0} m, start → nearest land {MathF.Sqrt(near):F0} m, rias {m.rias} necks {m.necks} bars {m.bars} channels {m.islands.Count(i => i.HasChannel)}");
             var pieces = LandPieces(m);
             Console.WriteLine($"           land pieces (ha, ≈ size m): {string.Join(", ", pieces.Select(a => $"{a / 1e4:F0} ({MathF.Sqrt(a):F0})"))}");
         }
@@ -276,14 +328,7 @@ namespace MapGenPreview
                     float r, g, b;
                     if (h >= 0f)
                     {
-                        switch (biome)
-                        {
-                            case Biome.Sand: r = 226; g = 208; b = 156; break;
-                            case Biome.Grass: r = 140; g = 158; b = 84; break;
-                            case Biome.Forest: r = 54; g = 94; b = 46; break;
-                            case Biome.Rock: r = 138; g = 126; b = 112; break;
-                            default: r = 104; g = 92; b = 82; break;   // cliff
-                        }
+                        if (!SailingGame.World.MapMinimap.LandColor(m, wx, z, out r, out g, out b)) { r = 226; g = 208; b = 156; }
                         // higher ground a little lighter and browner (reads as altitude)
                         float t = MathF.Min(1f, h / 220f);
                         r += 40 * t; g += 18 * t; b += 10 * t;
@@ -363,6 +408,9 @@ namespace MapGenPreview
             // label: seed and style initial
             int scale = Math.Max(2, px / 170);
             img.Text(8, 8, "#" + m.seed, scale, 255, 255, 255);
+            // what kind of map it is and how high it stands (v16: the sheet said only the seed)
+            int small = Math.Max(2, scale / 2 + 1);
+            img.Text(8, 8 + 8 * scale, $"{m.theme} {m.style} {m.height.Max():F0}M".ToUpperInvariant(), small, 255, 255, 255);
             return img;
         }
 

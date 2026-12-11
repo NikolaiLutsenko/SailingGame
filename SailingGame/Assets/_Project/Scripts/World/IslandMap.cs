@@ -130,6 +130,9 @@ namespace SailingGame.World
             public string subTimes = "";  // finer: each pass of the generator and of Build, ms (MapGenTimes)
             public Color32[] minimap;
             public Color32[] hudMinimap;
+            // v16: the same two with the shoals a big ship grounds on marked (MapMinimap.ShoalDepth); null on the ice
+            public Color32[] minimapDeep;
+            public Color32[] hudMinimapDeep;
             /// <summary>Water map for the sea shader, RGBA half per map vertex: ground height (m), distance to land (m),
             /// sea-floor brightness (0…1, blurred), 1.</summary>
             public ushort[] water;
@@ -207,7 +210,7 @@ namespace SailingGame.World
             Instance = this;
             OceanFFT.WaveScaleAt = WaveScale;
             PushWater();
-            if (Application.isPlaying) StartNext();
+            if (Application.isPlaying && !HoldFirstMap) StartNext();
         }
 
         void OnDisable()
@@ -295,6 +298,9 @@ namespace SailingGame.World
         /// Terrain, no textures, no minimaps — nothing of that is in a ship's, a ball's or a bot's reckoning.
         /// </summary>
         public static bool LogicOnly;
+        /// <summary>-noEco: no sub-biomes at all (M19.29) — no moisture, so the ground, the trees and the minimap are as
+        /// before it; to compare looks and frame time.</summary>
+        static readonly bool noEco = MapMoisture.Off = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-noEco") >= 0;
 
         /// <summary>
         /// The same chart as <see cref="NavChart"/> (the same numbers: the same heights, clamped and scaled the same way),
@@ -582,6 +588,9 @@ namespace SailingGame.World
         public MapData NextMap => pending != null && pending.Status == TaskStatus.RanToCompletion ? pending.Result.map : null;
         /// <summary>The next map's minimap (<see cref="MinimapSize"/>², row 0 = south); null while it is being made.</summary>
         public Color32[] NextMinimap => pending != null && pending.Status == TaskStatus.RanToCompletion ? pending.Result.minimap : null;
+        /// <summary>v16: the next map's minimap with the shoals a big ship grounds on marked; null while it is being made
+        /// and on the ice (then <see cref="NextMinimap"/> serves).</summary>
+        public Color32[] NextMinimapDeep => pending != null && pending.Status == TaskStatus.RanToCompletion ? pending.Result.minimapDeep : null;
         /// <summary>Making the next map failed (the exception is logged when the battle takes it).</summary>
         public bool NextFailed => pending != null && pending.IsFaulted;
         /// <summary>How far the next map is (0…1) and what is being made now — for the pre-battle window's progress bar.</summary>
@@ -620,6 +629,71 @@ namespace SailingGame.World
         {
             EnsureNext();
             takeNext = true;
+        }
+
+        // ------------------------------------------------------------------ the main menu's map (MECHANICS.md M11.8)
+
+        /// <summary>
+        /// Set before the scene loads when the game starts in the main menu: the first battle's map is not begun with the
+        /// scene — the menu's small map is made first (all cores on it), the battle's after it (EnsureNext).
+        /// </summary>
+        public static bool HoldFirstMap;
+        Task<Built> showcase;
+
+        /// <summary>The main menu's map is made (or making it failed): <see cref="PlaceShowcase"/> may take it.</summary>
+        public bool ShowcaseReady => showcase != null && showcase.IsCompleted;
+
+        /// <summary>
+        /// Starts making the main menu's background map on a worker thread: a random seed, the side × <paramref name="side"/>
+        /// of a battle map (0.5 = a quarter of its area) with as many samples a metre; ice for the north. Its own slot: the
+        /// next battle's map (<see cref="NextMap"/>) is not touched.
+        /// </summary>
+        public void StartShowcase(bool ice, float side)
+        {
+            if (!Application.isPlaying) return;
+            int s = Random.Range(1, int.MaxValue);
+            var st = settings.Scaled(side);
+            var p = new BuildProgress();
+            if (ice)
+            {
+                float size = st.mapSize * st.worldScale;
+                showcase = Task.Run(() => BuildIce(s, size, p));
+                return;
+            }
+            int hr = Mathf.Max(513, Mathf.NextPowerOfTwo(Mathf.RoundToInt((heightmapResolution - 1) * side)) + 1);
+            int ar = Mathf.Max(256, Mathf.NextPowerOfTwo(Mathf.RoundToInt(alphamapResolution * side)));
+            int blur = seabedBlur;
+            var fl = Flora;
+            IslandFlora.Settings? fs = fl != null && !NoFlora ? fl.Capture() : (IslandFlora.Settings?)null;
+            showcase = Task.Run(() => Build(s, st, hr, ar, blur, fs, p));
+        }
+
+        /// <summary>
+        /// The main menu's map goes in, placed so that <paramref name="ship"/> is in open deep water. The next battle
+        /// replaces it (<see cref="PrepareBattle"/> takes the next map). False if it failed or found no open water.
+        /// </summary>
+        public bool PlaceShowcase(Vector3 ship)
+        {
+            if (showcase == null) return false;
+            Built b;
+            try { b = showcase.Result; }
+            catch (System.Exception e)
+            {
+                Debug.LogException(e);
+                showcase = null;
+                return false;
+            }
+            showcase = null;
+            Apply(b);
+            if (Map == null) return false;
+            bool found = Spots.FindSpot(null, openRadius, minDepth, (ulong)(uint)lastSeed * 31UL + 7UL, out float sx, out float sz);
+            Offset = found ? new Vector3(ship.x - sx, 0f, ship.z - sz) : new Vector3(ship.x + Map.size * 2f, 0f, ship.z);
+            PlaceTerrain();
+            Debug.Log($"[Map] main menu: seed {lastSeed}, {Map.size / 1000f:F1} km, " +
+                      $"{(Map.ice != null ? $"ice, {Map.ice.bergs.Count} icebergs" : $"{Map.theme}, {Map.islands.Count} islands")}, made in {b.seconds:F2} s; " +
+                      $"start spot {(found ? "found" : "NOT found")}");
+            Changed?.Invoke(this);
+            return found;
         }
 
         // ------------------------------------------------------------------ making maps
@@ -710,9 +784,26 @@ namespace SailingGame.World
             Debug.Log($"[Map] seed {lastSeed}: ice made in {b.seconds:F2} s (worker); stages: {b.stages}");
         }
 
+        // v16: the battle minimap's two pictures (plain / shoals marked for a big ship) and which one is shown
+        Color32[] hudPlain, hudDeep;
+        bool hudShowsDeep;
+
+        /// <summary>v16: the battle minimap marks the shoals for a ship that grounds on them (a draft of
+        /// ShipCollisions.deepDraft or more) and not for one that sails over them. Cheap to call every frame.</summary>
+        public void ShowShoals(bool deepDraft)
+        {
+            if (deepDraft == hudShowsDeep || hudMinimapTex == null) return;
+            var px = deepDraft ? hudDeep : hudPlain;
+            if (px == null) return;
+            hudShowsDeep = deepDraft;
+            hudMinimapTex.SetPixels32(px);
+            hudMinimapTex.Apply(true, false);
+        }
+
         void SetHudMinimap(Built b)
         {
             if (b.hudMinimap == null) return;
+            hudPlain = b.hudMinimap; hudDeep = b.hudMinimapDeep; hudShowsDeep = false;
             if (hudMinimapTex == null)
                 hudMinimapTex = new Texture2D(HudMinimapSize, HudMinimapSize, TextureFormat.RGBA32, true)
                 {
@@ -833,6 +924,8 @@ namespace SailingGame.World
             {
                 b.minimap = MapMinimap.Pixels(map, MinimapSize);
                 b.hudMinimap = MapMinimap.Pixels(map, HudMinimapSize);
+                b.minimapDeep = MapMinimap.Pixels(map, MinimapSize, MapMinimap.ShoalDepth);
+                b.hudMinimapDeep = MapMinimap.Pixels(map, HudMinimapSize, MapMinimap.ShoalDepth);
             }
             MapGenTimes.Mark("minimaps");
             p.Step("Ліс і камені", 0.82f);
@@ -850,7 +943,7 @@ namespace SailingGame.World
             b.exposure = Exposure(map);
             MapGenTimes.Mark("exposure");
             p.Step("Тіні в западинах", 0.98f);
-            b.ao = AmbientOcclusion(coarse, b.minH, b.maxH - b.minH, map, rockKind, b.flora, out b.aoRes);
+            b.ao = AmbientOcclusion(coarse, b.minH, b.maxH - b.minH, map, rockKind, b.flora, channel, out b.aoRes);
             MapGenTimes.Mark("ao");
             b.nrm = Normals(heights, b.maxH - b.minH, map.size, out b.nrmRes);
             MapGenTimes.Mark("normals");
@@ -1242,7 +1335,7 @@ namespace SailingGame.World
             return o;
         }
 
-        static byte[] AmbientOcclusion(float[,] heights, float minH, float span, MapData map, byte[] rockKind, IslandFlora.Data flora, out int n)
+        static byte[] AmbientOcclusion(float[,] heights, float minH, float span, MapData map, byte[] rockKind, IslandFlora.Data flora, float[] channel, out int n)
         {
             int hr = heights.GetLength(0);
             n = (hr - 1) / 2 + 1;
@@ -1291,6 +1384,18 @@ namespace SailingGame.World
             }
             var o = new byte[cnt * 4];
             int res = map.resolution;
+            // M19.29: channel A — how wet the ground is (128 = as before): the shader tints the green ground by it.
+            // The map's moisture, wetter along the river courses; blended between the map's cells
+            var moist = map.Moisture;
+            float Wet(float fx, float fz)
+            {
+                if (moist == null) return 0.5f;
+                int i0 = Mathf.Clamp((int)fx, 0, res - 2), j0 = Mathf.Clamp((int)fz, 0, res - 2);
+                float tx = Mathf.Clamp01(fx - i0), tz = Mathf.Clamp01(fz - j0);
+                float V(int q) => moist[q] + (channel != null ? 0.22f * channel[q] : 0f);
+                int q0 = j0 * res + i0;
+                return Mathf.Clamp01(Mathf.Lerp(Mathf.Lerp(V(q0), V(q0 + 1), tx), Mathf.Lerp(V(q0 + res), V(q0 + res + 1), tx), tz));
+            }
             for (int z = 0; z < n; z++)
                 for (int x = 0; x < n; x++)
                 {
@@ -1301,7 +1406,7 @@ namespace SailingGame.World
                     byte kind = rockKind[j * res + i];
                     o[4 * k + 1] = kind == RockRelief.Basalt ? (byte)128 : kind == RockRelief.Sandstone ? (byte)255 : (byte)0;
                     o[4 * k + 2] = (byte)Mathf.Clamp(Mathf.RoundToInt(cover[k] * 255f), 0, 255);
-                    o[4 * k + 3] = 255;
+                    o[4 * k + 3] = (byte)Mathf.RoundToInt(255f * Wet(x * (float)(res - 1) / (n - 1), z * (float)(res - 1) / (n - 1)));
                 }
             return o;
         }
@@ -1524,6 +1629,7 @@ namespace SailingGame.World
             int ar = alpha.GetLength(0);
             ulong fs = IslandFlora.FloraSeed(map);
             float size = map.size;
+            var moist = map.Moisture;
             System.Threading.Tasks.Parallel.For(0, ar, z =>
             {
                 float wz = map.origin + (z + 0.5f) / ar * size;
@@ -1532,12 +1638,17 @@ namespace SailingGame.World
                     float f = alpha[z, x, LForest];
                     if (f <= 0.01f) continue;
                     float wx = map.origin + (x + 0.5f) / ar * size;
-                    float open = 1f - Mathf.Clamp01(IslandFlora.ForestCover(fs, wx, wz) / 0.85f);
+                    // M19.29: the forest is thinner where the land is dry (the same factor thins the trees), and what
+                    // opens there is grass, hardly any forest litter
+                    float mo = moist != null ? moist[Mathf.Clamp((int)((wz - map.origin) / map.cellSize), 0, map.resolution - 1) * map.resolution
+                                                     + Mathf.Clamp((int)((wx - map.origin) / map.cellSize), 0, map.resolution - 1)] : 0.5f;
+                    float open = 1f - Mathf.Clamp01(IslandFlora.ForestCover(fs, wx, wz) * MapMoisture.Cover(mo) / 0.85f);
                     if (open <= 0.01f) continue;
                     float m = f * open;
+                    float toGrass = Mathf.Lerp(0.9f, 0.6f, Mathf.Clamp01(mo * 2f));
                     alpha[z, x, LForest] -= m;
-                    alpha[z, x, LGrass] += m * 0.6f;
-                    alpha[z, x, LLitter] += m * 0.4f;
+                    alpha[z, x, LGrass] += m * toGrass;
+                    alpha[z, x, LLitter] += m * (1f - toGrass);
                 }
             });
         }
@@ -1722,8 +1833,10 @@ namespace SailingGame.World
                 data = new TerrainData { name = "Islands" };
                 if (!Application.isPlaying) data.hideFlags = HideFlags.DontSave;
             }
-            // the same resolution as the last map: not set again (it reallocates the 4097² heightmap; ~0.1 s of the start)
-            if (data.heightmapResolution != heightmapResolution) data.heightmapResolution = heightmapResolution;
+            // the same resolution as the last map: not set again (it reallocates the 4097² heightmap; ~0.1 s of the start).
+            // The map's own: the main menu's small map has fewer samples (M11.8)
+            int hr = b.heights.GetLength(0);
+            if (data.heightmapResolution != hr) data.heightmapResolution = hr;
             data.size = new Vector3(Map.size, b.maxH - b.minH, Map.size);
             Lap("layers+size");
             data.SetHeights(0, 0, b.heights);
@@ -1741,7 +1854,7 @@ namespace SailingGame.World
             else
             {
                 data.terrainLayers = layers;
-                data.alphamapResolution = alphamapResolution;
+                data.alphamapResolution = b.alpha.GetLength(0);
                 data.SetAlphamaps(0, 0, b.alpha);
             }
             data.baseMapResolution = 1024;
@@ -1849,7 +1962,7 @@ namespace SailingGame.World
         {
             if (customInstance == null)
                 customInstance = new Material(customTerrainMaterial) { name = "Islands Terrain (runtime)", hideFlags = HideFlags.DontSave, enableInstancing = true };
-            int ar = alphamapResolution;
+            int ar = b.alpha != null ? b.alpha.GetLength(0) : alphamapResolution;   // the map's own (the menu's is smaller)
             if (controlTex == null || controlTex.width != ar)
             {
                 if (controlTex != null) DestroyImmediate(controlTex);
@@ -1905,6 +2018,8 @@ namespace SailingGame.World
                 aoTex.SetPixelData(b.ao, 0);
                 aoTex.Apply(true, false);
                 customInstance.SetTexture("_AOTex", aoTex);
+                // M19.29: the texture's alpha is the ground's moisture — switch the tint on (0 without the texture)
+                customInstance.SetVector("_Eco", new Vector4(noEco ? 0f : 1f, noEco ? 0f : 1f, 0f, 0f));
             }
             if (b.nrm != null)
             {

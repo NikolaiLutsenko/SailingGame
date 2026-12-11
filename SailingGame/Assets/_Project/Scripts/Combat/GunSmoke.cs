@@ -70,7 +70,7 @@ namespace SailingGame.Combat
         readonly List<Puff> pendingPuffs = new List<Puff>(256);
         ParticleSystem.ForceOverLifetimeModule smokeWind;
 
-        class Blink { public Light light; public float start; }
+        class Blink { public Light light; public float start; public Vector3 toward; }
         readonly List<Blink> lights = new List<Blink>();
         int nextLight;
 
@@ -338,6 +338,7 @@ namespace SailingGame.Combat
                 nextLight = (nextLight + 1) % lights.Count;
                 b.light.transform.position = muzzle + dir * 1.5f;
                 b.start = Time.time;
+                b.toward = dir;
                 b.light.enabled = true;
             }
         }
@@ -380,6 +381,7 @@ namespace SailingGame.Combat
                 float u = (Time.time - b.start) / Mathf.Max(lightTime, 0.01f);
                 if (u >= 1f) { b.light.enabled = false; continue; }
                 b.light.intensity = lightIntensity * (1f - u) * (1f - u) * Random.Range(0.8f, 1f);
+                SailingGame.Weather.NightGlow.Add(b.light, 1.5f, 50f, 1f, b.toward);   // sails, sea and smoke at night (M17.16)
             }
         }
 

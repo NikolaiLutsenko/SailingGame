@@ -140,7 +140,6 @@ namespace SailingGame.EditorTools
         const string DropletMaterialPath = "Assets/_Project/Materials/SprayDroplets.mat";
         const string MistMaterialPath = "Assets/_Project/Materials/SprayMist.mat";
         const string SailPolarPath = "Assets/_Project/Data/SailPolar_Frigate.asset";
-        const string WindStreaksMaterialPath = "Assets/_Project/Materials/WindStreaks.mat";
         const string CannonballMaterialPath = "Assets/_Project/Materials/Cannonball.mat";
         const string BallTrailMaterialPath = "Assets/_Project/Materials/CannonballTrail.mat";
         const string GunSmokeMaterialPath = "Assets/_Project/Materials/GunSmoke.mat";
@@ -386,14 +385,7 @@ namespace SailingGame.EditorTools
             weatherSky.bakeShader = Shader.Find("Hidden/SailingGame/SkyBake");
             if (weatherSky.bakeShader == null) Debug.LogError("Shader Hidden/SailingGame/SkyBake not found");
             skyGo.SetActive(true);
-            // Visible wind: streaks flying over the water
-            AssetDatabase.DeleteAsset(WindStreaksMaterialPath);
-            var streaksMat = new Material(Shader.Find("SailingGame/WindStreaks"));
-            AssetDatabase.CreateAsset(streaksMat, WindStreaksMaterialPath);
-            var streaks = windGo.AddComponent<WindStreaks>();
-            streaks.material = streaksMat;
-            streaks.focus = GameObject.Find(Profile.name)?.transform;
-            if (propulsionPolar != null) streaks.speedScale = propulsionPolar.gameSpeedMultiplier;
+            // (the white wind streaks over the water were removed from the game 2026-12-11, the user)
 
             // --- Gunnery effects (one system for all ships): cannonballs in flight, muzzle flash and powder smoke
             AssetDatabase.DeleteAsset(CannonballMaterialPath);
@@ -511,7 +503,7 @@ namespace SailingGame.EditorTools
             shipCamera.target = GameObject.Find(Profile.name)?.transform;
             shipCamera.SnapToConfigured();
             if (ship != null && battle != null)
-                BuildShipChoice(ship, battle, bowDir, shipCamera, streaks);
+                BuildShipChoice(ship, battle, bowDir, shipCamera);
 
             EditorSceneManager.SaveScene(scene, ScenePath);
             // the only scene of the game: File → Build uses it too
@@ -690,7 +682,7 @@ namespace SailingGame.EditorTools
         /// window that picks the player's ship and the enemy's at the start.
         /// </summary>
         static void BuildShipChoice(GameObject firstShip, SailingGame.AI.BattleManager battle, Vector3 bowDir,
-                                    ShipCamera cam, WindStreaks streaks)
+                                    ShipCamera cam)
         {
             var first = Profile;
             var entries = new List<SailingGame.UI.ShipSelectWindow.Entry>
@@ -729,7 +721,6 @@ namespace SailingGame.EditorTools
             window.ships = entries.ToArray();
             window.battle = battle;
             window.shipCamera = cam;
-            window.streaks = streaks;
             window.enemyIndex = entries.Count > 1 ? 1 : 0;
         }
 

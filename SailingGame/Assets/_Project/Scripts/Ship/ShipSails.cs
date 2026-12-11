@@ -227,6 +227,8 @@ namespace SailingGame.Ship
         static readonly int SailStateId = Shader.PropertyToID("_SailState");
         static readonly int SailFlowId = Shader.PropertyToID("_SailFlow");
         static readonly int SailSizeId = Shader.PropertyToID("_SailSize");
+        static readonly int SailLampsId = Shader.PropertyToID("_SailLamps");
+        ShipLanterns lanterns;
         static readonly int SailHolesId = Shader.PropertyToID("_SailHoles");
         static readonly int SailHoleCountId = Shader.PropertyToID("_SailHoleCount");
         static readonly int SailDamageId = Shader.PropertyToID("_SailDamage");
@@ -877,6 +879,8 @@ namespace SailingGame.Ship
             flow = flow.sqrMagnitude > 1e-6f ? flow.normalized : Vector2.right;
             block.SetVector(SailFlowId, new Vector4(flow.x, flow.y, rags[i], Mathf.Max(pierced[i], Wear(i))));
             block.SetVector(SailSizeId, new Vector4(width, height, (float)sails[i].kind, deployed));
+            if (lanterns == null) lanterns = GetComponent<ShipLanterns>();
+            block.SetFloat(SailLampsId, lanterns != null ? lanterns.LampSlot + 1 : 0f);   // what lights her at night (M17.16)
             renderers[i].SetPropertyBlock(block);
         }
 

@@ -157,7 +157,7 @@ def balance(B, S):
     head('1 balance')
     say(f'battles {len(B)}, sides {len(S)}, mechanics version {sorted({b.get("v") for b in B})}')
     say('outcomes', dict(collections.Counter(b['outcome'] for b in B)))
-    say('loser end', dict(collections.Counter(s['end'] for s in S if not s['won'] and s['opp']['won'])))
+    say('loser end', dict(collections.Counter(s['end'] + (f' ({s["strikeWhy"]})' if s.get('strikeWhy') else '') for s in S if not s['won'] and s['opp']['won'])))
     say('win % (row vs column), class:')
     for a in CLASSES:
         say('  ' + a + ' ' + '  '.join(f'{c}:{m([s["won"] for s in S if cls(s) == a and cls(s["opp"]) == c]) * 100:5.1f}' for c in CLASSES))
@@ -175,7 +175,7 @@ def balance(B, S):
     for k, v in sorted(oc.items()):
         n = sum(v.values())
         esc = sum(x for t, x in v.items() if t.startswith('esc'))
-        say(f'  {k}: n {n}, escapes {esc / n * 100:.0f}%  {dict(v)}')
+        say(f'  {k}: n {n}, escapes {esc / n * 100:.0f}%, broke off {v.get("broke off", 0) / n * 100:.0f}%  {dict(v)}')
     esc = [s for s in S if s['escaped']]
     if esc:
         say(f'escapers: hull left p10/p50/p90 {np.percentile([s["hp"] for s in esc], [10, 50, 90]).round(2)}, crew {m([s["crew"] for s in esc]):.2f}, '
@@ -258,7 +258,10 @@ def habit_section(S):
     lost = [s for s in S if not s['won'] and s['opp']['won']]
     for h in ('neverStrikes', 'strikesEarly', None):
         ss = [s for s in lost if (h in habits(s) if h else not ({'neverStrikes', 'strikesEarly'} & set(habits(s))))]
-        say(f'  struck colours among losers, {h or "others"}: {m([s["end"] == "struck" for s in ss]) * 100:.1f}% (n{len(ss)})')
+        # 2026-12-11: by his own limits (water, men) apart from forced (no men to work her, sinking with no rig) —
+        # "never strikes" struck in 13% of his defeats, all of them forced
+        own = m([s['end'] == 'struck' and s.get('strikeWhy') in ('water', 'men') for s in ss]) * 100
+        say(f'  struck colours among losers, {h or "others"}: {m([s["end"] == "struck" for s in ss]) * 100:.1f}% (n{len(ss)}), by his own limits {own:.1f}%')
 
 
 def world(B, S):
@@ -309,12 +312,15 @@ def volleys(run, n, seed):
     random.seed(seed)
     files = random.sample(files, min(n, len(files)))
     rows = []
+    after = collections.defaultdict(list)   # ammo -> (her rig lost by the volley, her speed change in 30 s, her turn rate change)
     for f in files:
-        fires = {}
+        fires, states, done = {}, collections.defaultdict(list), []
         try:
             for line in gzip.open(f, 'rt', encoding='utf-8'):
                 d = json.loads(line)
-                if d['e'] == 'fire':
+                if d['e'] == 'state':
+                    states[d['ship']].append((d['t'], d.get('rig', 1.0), d.get('speed', 0.0), d.get('turnRate', 0.0)))
+                elif d['e'] == 'fire':
                     fires[(d['ship'], d['volley'])] = d
                 elif d['e'] == 'result':
                     fr = fires.get((d['ship'], d['volley']))
@@ -322,9 +328,32 @@ def volleys(run, n, seed):
                     if fr and g > 0:
                         rows.append((d['ammo'], fr['dist'], abs(fr['aspect']), d['hits'] / g, d['hpLost'] / g, d['crewKilled'] / g,
                                      d.get('rakingHits', 0), d.get('pens', 0) / g))
+                        if d.get('hits', 0) > 0 and d.get('targets') and ',' not in d['targets']:
+                            done.append((d['ammo'], d['targets'], fr['t'], d['t']))
         except (OSError, ValueError, EOFError):
             pass   # a record cut by a stop
+        # 2026-12-11 (the user: chain is good only if it slows her): what a volley that hit did to her rig, speed, turning
+        for ammo, ship, t0, t1 in done:
+            st = states.get(ship)
+            if not st:
+                continue
+            def at(t):
+                best = None
+                for x in st:
+                    if x[0] <= t:
+                        best = x
+                    else:
+                        break
+                return best
+            a, b, c = at(t0), at(t1 + 3), at(t1 + 30)
+            if a and b and c and c[0] > t1 + 20:
+                after[ammo].append((a[1] - b[1], c[2] - a[2], c[3] - a[3]))
     say(f'volleys {len(rows)}')
+    say('what a volley that hit did to her: rig (SailPower) lost, her speed and turn rate 30 s later vs at the shot')
+    for ammo in ('Round', 'Chain', 'Grape'):
+        r = after.get(ammo, [])
+        if len(r) >= 15:
+            say(f'  {ammo:5s} n{len(r):5d} rig -{m([x[0] for x in r]) * 100:.2f}%  speed {m([x[1] for x in r]):+.2f} m/s  turn rate {m([x[2] for x in r]):+.2f} deg/s')
     for ammo, step, top in (('Round', 50, 600), ('Chain', 50, 450), ('Grape', 50, 300)):
         say(f'{ammo} by distance: hits, hull HP, crew, penetrations (a gun)')
         for lo in range(0, top, step):
@@ -451,8 +480,9 @@ def behaviour(run, S, n, seed):
                 if d['e'] != 'log':
                     continue
                 t = d['text']
-                if t.startswith('[Battle]') and 'escaped' in t:
-                    ends['no hits for 120 s' if 'no hits' in t else 'over 700 m for 60 s' if 'over ' in t else 'other'] += 1
+                if t.startswith('[Battle]') and ('escaped' in t or 'broke off' in t):
+                    ends['broke off (quiet, nobody running)' if 'broke off' in t else 'no hits, one running' if 'no hits' in t
+                         else 'over 700 m for 60 s' if 'over ' in t else 'other'] += 1
                 elif 'approach gets nowhere' in t:
                     stalls += 1
                 elif 'round the ground — ' in t:
@@ -464,6 +494,86 @@ def behaviour(run, S, n, seed):
             pass
     say(f'in {len(ids)} sampled battles: escapes ended by {dict(ends)}; "approach gets nowhere" {stalls}; '
         f'ground escapes {escapes}, lasting p50/p90 {np.percentile(escape_len, [50, 90]).round().tolist() if escape_len else "-"} s')
+
+
+def rig_hunters(run, n, seed):
+    """Rig hunters (rigTarget > 0.67) against the rest (< 0.33): what they shot, and what they did once her rig was
+    under half — modes, distance, time in her dead arc (we within 35° of her bow or stern), chain still in the guns,
+    and how fast each hull went before and after. Added 2026-12-11 (the user: why do rig hunters lose?)."""
+    ids = []
+    for f in glob.glob(os.path.join(run, 'w*', 'arena_index.jsonl')):
+        for line in open(f, encoding='utf-8'):
+            try:
+                ids.append((os.path.dirname(f), json.loads(line)))
+            except ValueError:
+                pass
+    random.seed(seed)
+    ids = random.sample(ids, min(n, len(ids)))
+    agg = collections.defaultdict(lambda: collections.defaultdict(list))
+    for wdir, b in ids:
+        p = glob.glob(os.path.join(wdir, 'battles', f'*{b["id"]}*.jsonl.gz'))
+        if not p:
+            continue
+        sides = {b['a']['ship']: b['a'], b['b']['ship']: b['b']}
+        states, fires, results = collections.defaultdict(list), [], {}
+        try:
+            for line in gzip.open(p[0], 'rt', encoding='utf-8'):
+                d = json.loads(line)
+                if d['e'] == 'state' and d.get('dist') is not None:
+                    states[d['ship']].append(d)
+                elif d['e'] == 'fire':
+                    fires.append(d)
+                elif d['e'] == 'result':
+                    results[(d['ship'], d['volley'])] = d
+        except (OSError, EOFError, ValueError):
+            continue
+        for ship, sd in sides.items():
+            r = sd['captain']['axes'].get('rigTarget', 0.5)
+            g = 'hunters' if r > 0.67 else 'others' if r < 0.33 else None
+            if not g or not states.get(ship):
+                continue
+            a, st = agg[g], states[ship]
+            a['won'].append(sd['won'])
+            for f in fires:
+                res = results.get((ship, f['volley'])) if f['ship'] == ship else None
+                if not res or not res.get('guns'):
+                    continue
+                a['ammo'].append(f['ammo'])
+                if f['ammo'] == 'Chain':
+                    a['chainRig'].append(f.get('foeRig', 1))
+            t0 = next((x['t'] for x in st if x.get('foeRig', 1) < 0.5), None)
+            a['broke'].append(t0 is not None)
+            if t0 is None:
+                continue
+            ph, pre = [x for x in st if x['t'] >= t0], [x for x in st if x['t'] < t0]
+            a['wonAfter'].append(sd['won'])
+            a['dist'].append(float(np.median([x['dist'] for x in ph])))
+            a['deadArc'].append(np.mean([abs(x.get('aspect', 90)) < 35 or abs(x.get('aspect', 90)) > 145 for x in ph]))
+            a['chainIn'].append(np.mean([(x.get('portAmmo') == 'Chain') + (x.get('stbdAmmo') == 'Chain') for x in ph]) / 2)
+            md = collections.Counter(x['aiMode'] for x in ph)
+            for m in ('Approach', 'Broadside', 'Rake', 'Retreat', 'Ram'):
+                a['m' + m].append(md.get(m, 0) / len(ph))
+
+            def rate(lst, key):
+                return (lst[0][key] - lst[-1][key]) / max(lst[-1]['t'] - lst[0]['t'], 1) * 60 if len(lst) >= 10 else None
+            for k, key, lst in (('ourBefore', 'hull', pre), ('ourAfter', 'hull', ph), ('herBefore', 'foeHull', pre), ('herAfter', 'foeHull', ph)):
+                v = rate(lst, key)
+                if v is not None:
+                    a[k].append(v)
+    say('\n== Rig hunters (rigTarget > 0.67) vs the rest (< 0.33) ==')
+    for g in ('others', 'hunters'):
+        a = agg[g]
+        if not a['won']:
+            continue
+        m = lambda k: np.mean(a[k]) if a[k] else float('nan')
+        ammo = collections.Counter(a['ammo'])
+        tot = max(sum(ammo.values()), 1)
+        say(f'{g}: sides {len(a["won"])}, won {m("won") * 100:.0f}%; volleys {", ".join(f"{k} {v / tot * 100:.0f}%" for k, v in ammo.most_common())}; '
+            f'chain fired at a rig already under half {np.mean([x < 0.5 for x in a["chainRig"]]) * 100 if a["chainRig"] else 0:.0f}%')
+        say(f'  her rig broke (< 50%) in {m("broke") * 100:.0f}% of battles; after that: won {m("wonAfter") * 100:.0f}%, distance med {m("dist"):.0f} m, '
+            f'in her dead arc {m("deadArc") * 100:.0f}% of the time, chain in the guns {m("chainIn") * 100:.0f}%')
+        say(f'  modes after: ' + ', '.join(f'{x} {m("m" + x) * 100:.0f}%' for x in ('Approach', 'Broadside', 'Rake', 'Retreat', 'Ram')))
+        say(f'  hull lost %/min: ours {m("ourBefore") * 100:.1f} -> {m("ourAfter") * 100:.1f}, hers {m("herBefore") * 100:.1f} -> {m("herAfter") * 100:.1f}')
 
 
 def main():
@@ -488,6 +598,7 @@ def main():
     if n > 0:
         volleys(run, n, seed)
         shore(run, min(n, 500), seed)
+        rig_hunters(run, n, seed)
         behaviour(run, S, min(n, 500), seed)
     with open(os.path.join(run, 'analysis.txt'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(out_lines) + '\n')

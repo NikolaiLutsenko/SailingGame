@@ -261,7 +261,7 @@ namespace SailingGame.AI
         /// <summary>What only draws (and costs the graphics card or the processor): nothing in a battle's outcome reads it.</summary>
         static readonly HashSet<string> DrawOnly = new HashSet<string>
         {
-            "ShipWake", "ShipSplashes", "ShipTrail", "ShipPennants", "ShipYardRopes", "ShipSailRopes", "OceanSurface", "WindStreaks",
+            "ShipWake", "ShipSplashes", "ShipTrail", "ShipPennants", "ShipLanterns", "ShipYardRopes", "ShipSailRopes", "OceanSurface",
             "WeatherClouds", "WeatherSky", "SunShafts", "RainEffect", "FogEffect", "PerfMonitor", "CannonInstancer", "IslandFlora", "Lightning", "WetSurfaces",
             "ShipAiming", "TargetSelector", "GunSmoke", "HitEffects", "ShipPumpWater", "FxWarmup", "IceRenderer",
         };
@@ -404,6 +404,7 @@ namespace SailingGame.AI
             }
             if (perf) { PerfLine(); Debug.Log(ArenaProbe.LoopLine()); Debug.Log(ArenaProbe.MemoryLine("end")); }
             // the record of a battle cut short is dropped by the next start (Resume); this one's file is closed by OnDisable
+            if (state != "stopped") state = "done";   // 2026-12-11: was left "battle" after the last one
             Status(true);
             Debug.Log($"[Arena] worker {worker}: {state}, {done} battles in the index ({done - doneAtStart} this run)");
             Application.Quit(0);
@@ -671,6 +672,7 @@ namespace SailingGame.AI
             sb.Append(",\"").Append(key).Append("\":{");
             sb.Append($"\"ship\":\"{Esc(s.ai.name)}\",\"class\":\"{Esc(s.cls)}\",\"level\":\"{Esc(s.ai.difficulty != null ? s.ai.difficulty.name : "?")}\"");
             sb.Append($",\"won\":{(won ? "true" : "false")},\"end\":\"{end}\"");
+            if (t != null && t.Struck && !string.IsNullOrEmpty(s.ai.StrikeReason)) sb.Append($",\"strikeWhy\":\"{s.ai.StrikeReason}\"");
             if (s.ai.Captain != null) sb.Append(",\"captain\":").Append(s.ai.Captain.RecordLine());
             if (d != null)
                 sb.Append($",\"hp\":{F(d.HullHP / Mathf.Max(d.hullHPMax, 1f))},\"crew\":{F(d.Crew / Mathf.Max(d.crewMax, 1f))},\"rig\":{F(d.SailPower)}" +
@@ -708,7 +710,7 @@ namespace SailingGame.AI
             var rec = BattleRecorder.Instance;
             string id = rec != null ? rec.CurrentId : null;
             if (string.IsNullOrEmpty(id)) id = $"norecord_{System.DateTime.Now:yyyyMMdd_HHmmss}_{done}";
-            string text = aborted ? "aborted" : outcome switch { 1 => "A won", -1 => "B won", 2 => "B escaped", -2 => "A escaped", 3 => "time out", _ => "?" };
+            string text = aborted ? "aborted" : outcome switch { 1 => "A won", -1 => "B won", 2 => "B escaped", -2 => "A escaped", 3 => "time out", 4 => "broke off", _ => "?" };
             string winner = aborted ? "" : outcome == 1 ? "A" : outcome == -1 ? "B" : "";
             var wind = WindSystem.Instance;
             var weather = SailingGame.Weather.WeatherSystem.Instance;

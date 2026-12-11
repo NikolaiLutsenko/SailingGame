@@ -66,6 +66,7 @@ namespace SailingGame.Combat
         {
             float t = Time.time - start;
             if (flash != null) flash.intensity = 60f * Mathf.Clamp01(1f - t / FlashTime) * (0.8f + 0.2f * Mathf.PerlinNoise(t * 20f, 0.5f));
+            if (flash != null && flash.intensity > 0.01f) SailingGame.Weather.NightGlow.Add(flash, 12f, 200f);   // M17.16
             if (t > Life) Destroy(gameObject);
         }
     }
