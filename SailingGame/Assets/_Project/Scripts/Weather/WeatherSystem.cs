@@ -71,7 +71,8 @@ namespace SailingGame.Weather
         /// <summary>An explicit choice (debug overlay, pre-battle screen): fixed by the rules, its whole wind band.</summary>
         /// <param name="keepSun">The overlay's Apply: a sun moved by hand stays where it is if the biome and the time of
         /// day stay (else the time of day's base place)</param>
-        public void Apply(WeatherSelection choice, int withSeed, bool keepSun = false)
+        /// <param name="keepWind">F11: the wind goes on from where it blows now; its speed stays in the same state, else the middle of the new one's band</param>
+        public void Apply(WeatherSelection choice, int withSeed, bool keepSun = false, bool keepWind = false)
         {
             if (database == null) return;
             var rng = new System.Random(withSeed);
@@ -79,6 +80,11 @@ namespace SailingGame.Weather
             var snap = WeatherResolver.Resolve(sel, rng, WeatherResolver.NoLimit);
             if (keepSun && selection.state != null && sel.biome == selection.biome && sel.time == selection.time)
                 WeatherResolver.SetSun(ref snap, sel, snapshot.solarHour);
+            if (keepWind && selection.state != null)
+            {
+                snap.windDirection = WindSystem.Instance != null ? WindSystem.Instance.baseDirection : snapshot.windDirection;
+                snap.windSpeed = sel.state == selection.state ? snapshot.windSpeed : (sel.state.windSpeed.x + sel.state.windSpeed.y) * 0.5f;
+            }
             BattleStart = false;
             Set(withSeed, sel, snap);
         }

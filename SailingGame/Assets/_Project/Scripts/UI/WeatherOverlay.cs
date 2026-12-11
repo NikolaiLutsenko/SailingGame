@@ -139,7 +139,7 @@ namespace SailingGame.UI
             y += Lh * 1.3f;
 
             // The menu's dials: a click applies at once (time — the sun to its base place; clouds and wind — the
-            // weather again with this seed, the clouds blend over their transition)
+            // weather again with this seed, the wind from where it blows, the clouds blend over their transition)
             var sel = ws.Selection;
             dials.time = sel.time; dials.state = sel.state; dials.cloudsChoice = sel.cloudiness;
             // The ring shows the rain or the fog there is
@@ -172,7 +172,7 @@ namespace SailingGame.UI
                     var next = sel;
                     next.state = dials.state;
                     next.cloudiness = dials.cloudsChoice;
-                    ws.Apply(next, ws.Seed, keepSun: true);
+                    ws.Apply(next, ws.Seed, keepSun: true, keepWind: true);
                     cloudsPending = false;
                     Record(ws, "weather");
                 }
