@@ -1,10 +1,14 @@
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
 using UnityEngine;
 
 namespace SailingGame.UI
 {
     /// <summary>
     /// Procedural pictures for the pre-battle window's dials (no art assets): the 24-hour day ring, the wind scale, a
-    /// soft disc for markers. Made once, kept for the game. Angles are screen angles: clockwise from the top.
+    /// soft disc for markers. Painting them pixel by pixel took 2–4 s (perf.log 2026-12-11), so a build carries them ready
+    /// (DialArtBaked, made by DialArtBaker before every build); the editor paints. Made once, kept for the game. Angles are screen angles: clockwise from the top.
     /// </summary>
     public static class DialArt
     {
@@ -28,6 +32,60 @@ namespace SailingGame.UI
 
         static Texture2D New(int n) => new Texture2D(n, n, TextureFormat.RGBA32, false)
         { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, hideFlags = HideFlags.HideAndDontSave };
+
+        /// <summary>Every picture there is, by what it was asked for with: the menu's dials and F11's share them.</summary>
+        static readonly Dictionary<string, Texture2D> made = new Dictionary<string, Texture2D>();
+        /// <summary>Not null: nothing is painted, only what was asked for is noted (DialArtBaker).</summary>
+        static HashSet<string> asked;
+        static bool bakedLoaded;
+
+        /// <summary>The names of the pictures <paramref name="ask"/> asks for, none painted (DialArtBaker).</summary>
+        public static HashSet<string> Asked(System.Action ask)
+        {
+            asked = new HashSet<string>();
+            try { ask(); return asked; }
+            finally { asked = null; }
+        }
+
+        /// <summary>The pictures <paramref name="ask"/> asks for, freshly painted (DialArtBaker: they become its).</summary>
+        public static Dictionary<string, Texture2D> Painted(System.Action ask)
+        {
+            made.Clear();
+            ask();
+            var all = new Dictionary<string, Texture2D>(made);
+            made.Clear();
+            return all;
+        }
+
+        /// <summary>A picture's name: what it is and the numbers it is made of.</summary>
+        static string Key(string what, params object[] of)
+        {
+            var sb = new StringBuilder(what);
+            void Add(object o)
+            {
+                if (o is System.Array many) { foreach (var x in many) Add(x); sb.Append(" /"); }
+                else if (o is Color c) { Add(c.r); Add(c.g); Add(c.b); Add(c.a); }
+                else if (o is float f) sb.Append(' ').Append(f.ToString("0.##", CultureInfo.InvariantCulture));
+                else sb.Append(' ').Append(o);
+            }
+            foreach (var o in of) Add(o);
+            return sb.ToString();
+        }
+
+        static Texture2D Paint(string key, int n, System.Func<Vector2, float, Color> f)
+        {
+            key += " @" + n;
+            if (asked != null) { asked.Add(key); return null; }
+            if (!Application.isEditor && !bakedLoaded)
+            {
+                bakedLoaded = true;
+                var baked = Resources.Load<DialArtBaked>(DialArtBaked.ResourceName);
+                for (int i = 0; baked != null && i < baked.keys.Length; i++) made[baked.keys[i]] = baked.pictures[i];
+            }
+            if (made.TryGetValue(key, out var t) && t != null) return t;
+            if (!Application.isEditor) Debug.LogWarning("[DialArt] not in the build, painted now: " + key);
+            return made[key] = Paint(n, f);
+        }
 
         /// <summary>Pixel loop: f(gui offset from the centre in half-sides, y down) → colour.</summary>
         static Texture2D Paint(int n, System.Func<Vector2, float, Color> f)
@@ -60,7 +118,7 @@ namespace SailingGame.UI
         }
 
         /// <summary>A soft white disc (tint it with GUI.color).</summary>
-        public static Texture2D Disc(int n = 64) => Paint(n, (p, aa) => new Color(1f, 1f, 1f, Band(p.magnitude, -1f, 1f - aa, aa)));
+        public static Texture2D Disc(int n = 64) => Paint(Key(nameof(Disc)), n, (p, aa) => new Color(1f, 1f, 1f, Band(p.magnitude, -1f, 1f - aa, aa)));
 
         /// <summary>Coverage of the ring's zone from one screen angle clockwise to another (a thin gap at both ends).</summary>
         static float ZoneCov(Vector2 p, float aa, float from, float to, float r0, float r1)
@@ -78,7 +136,7 @@ namespace SailingGame.UI
         {
             var inner = new Color(0.10f, 0.11f, 0.14f, 1f);
             var night = new Color(0.07f, 0.09f, 0.20f);
-            return Paint(n, (p, aa) =>
+            return Paint(Key(nameof(DayZones), edges, colours), n, (p, aa) =>
             {
                 var o = Over(new Color(0, 0, 0, 0), inner, Band(p.magnitude, -1f, WeatherIn - 0.1f, aa));
                 for (int i = 0; i < colours.Length; i++)
@@ -89,11 +147,11 @@ namespace SailingGame.UI
 
         /// <summary>One zone of the day ring in white (tint it).</summary>
         public static Texture2D ZoneMask(float from, float to, int n = 256) =>
-            Paint(n, (p, aa) => new Color(1f, 1f, 1f, ZoneCov(p, aa, from, to, WeatherIn, RingOut)));
+            Paint(Key(nameof(ZoneMask), from, to), n, (p, aa) => new Color(1f, 1f, 1f, ZoneCov(p, aa, from, to, WeatherIn, RingOut)));
 
         /// <summary>The chosen mark of a zone: a line just inside the ring, as the weather ring's.</summary>
         public static Texture2D ZoneLine(float from, float to, float thick, int n = 256) =>
-            Paint(n, (p, aa) => new Color(1f, 1f, 1f, ZoneCov(p, aa, from, to, WeatherIn - 0.01f - thick, WeatherIn - 0.01f)));
+            Paint(Key(nameof(ZoneLine), from, to, thick), n, (p, aa) => new Color(1f, 1f, 1f, ZoneCov(p, aa, from, to, WeatherIn - 0.01f - thick, WeatherIn - 0.01f)));
 
         /// <summary>
         /// The wind scale: a 270° arc (open at the bottom) cut into <paramref name="colours"/>.Length equal segments, one
@@ -104,7 +162,7 @@ namespace SailingGame.UI
         {
             var inner = new Color(0.10f, 0.11f, 0.14f, 1f);
             int k = colours.Length;
-            return Paint(n, (p, aa) =>
+            return Paint(Key(nameof(WindScale), colours, limitFrom, limitTo), n, (p, aa) =>
             {
                 float r = p.magnitude;
                 float a = AngleOf(p);
@@ -164,7 +222,7 @@ namespace SailingGame.UI
         public const float OuterScale = 1.5f, OuterIn = 0.683f, OuterOut = 0.944f;
 
         /// <summary>The outer arc: its segments' colours, left to right, thin gaps between.</summary>
-        public static Texture2D OuterArc(Color[] colours, int n = 384) => Paint(n, (p, aa) =>
+        public static Texture2D OuterArc(Color[] colours, int n = 384) => Paint(Key(nameof(OuterArc), colours), n, (p, aa) =>
         {
             float cov = SegmentCov(p, aa, true, colours.Length, -1, out int i, OuterIn, OuterOut);
             if (i < 0) return new Color(0f, 0f, 0f, 0f);
@@ -175,11 +233,11 @@ namespace SailingGame.UI
 
         /// <summary>One segment of the outer arc in white (tint it).</summary>
         public static Texture2D OuterMask(int i, int k, int n = 384) =>
-            Paint(n, (p, aa) => new Color(1f, 1f, 1f, SegmentCov(p, aa, true, k, i, out _, OuterIn, OuterOut)));
+            Paint(Key(nameof(OuterMask), i, k), n, (p, aa) => new Color(1f, 1f, 1f, SegmentCov(p, aa, true, k, i, out _, OuterIn, OuterOut)));
 
         /// <summary>The chosen mark of an outer segment: a line just outside its outer edge.</summary>
         public static Texture2D OuterLine(int i, int k, float thick, int n = 384) =>
-            Paint(n, (p, aa) => new Color(1f, 1f, 1f, SegmentCov(p, aa, true, k, i, out _, OuterOut + 0.01f, OuterOut + 0.01f + thick)));
+            Paint(Key(nameof(OuterLine), i, k, thick), n, (p, aa) => new Color(1f, 1f, 1f, SegmentCov(p, aa, true, k, i, out _, OuterOut + 0.01f, OuterOut + 0.01f + thick)));
 
         /// <summary>Coverage of segment <paramref name="only"/> (−1: any) of an arc at p; seg — the segment there.</summary>
         static float SegmentCov(Vector2 p, float aa, bool top, int k, int only, out int seg, float r0 = WeatherIn, float r1 = RingOut)
@@ -206,7 +264,7 @@ namespace SailingGame.UI
         public static Texture2D WeatherRing(Color[] clouds, Color[] winds, float limitFrom, float limitTo, int n = 256)
         {
             var inner = new Color(0.10f, 0.11f, 0.14f, 1f);
-            return Paint(n, (p, aa) =>
+            return Paint(Key(nameof(WeatherRing), clouds, winds, limitFrom, limitTo), n, (p, aa) =>
             {
                 float r = p.magnitude;
                 var o = Over(new Color(0, 0, 0, 0), inner, Band(r, -1f, WeatherIn - 0.1f, aa));
@@ -231,21 +289,21 @@ namespace SailingGame.UI
 
         /// <summary>One segment of the weather ring in white (tint it: dim, hover, chosen).</summary>
         public static Texture2D SegmentMask(bool top, int i, int k, int n = 256) =>
-            Paint(n, (p, aa) => new Color(1f, 1f, 1f, SegmentCov(p, aa, top, k, i, out _)));
+            Paint(Key(nameof(SegmentMask), top, i, k), n, (p, aa) => new Color(1f, 1f, 1f, SegmentCov(p, aa, top, k, i, out _)));
 
         /// <summary>
         /// The chosen mark of one segment: a line along the ring's inner edge, just inside it, the segment's whole width,
         /// <paramref name="thick"/> of the half side (2026-12-10, the user: instead of the hands).
         /// </summary>
         public static Texture2D SegmentUnderline(bool top, int i, int k, float thick, int n = 256) =>
-            Paint(n, (p, aa) => new Color(1f, 1f, 1f, SegmentCov(p, aa, top, k, i, out _, WeatherIn - 0.01f - thick, WeatherIn - 0.01f)));
+            Paint(Key(nameof(SegmentUnderline), top, i, k, thick), n, (p, aa) => new Color(1f, 1f, 1f, SegmentCov(p, aa, top, k, i, out _, WeatherIn - 0.01f - thick, WeatherIn - 0.01f)));
 
         /// <summary>A plain cloud (white: tint it) — the ring's "random clouds".</summary>
         public static Texture2D CloudGlyph(int n = 64) =>
-            Paint(n, (p, aa) => new Color(1f, 1f, 1f, Cov(SdCloud(p, new Vector2(-0.02f, 0.08f), 1.05f), aa)));
+            Paint(Key(nameof(CloudGlyph)), n, (p, aa) => new Color(1f, 1f, 1f, Cov(SdCloud(p, new Vector2(-0.02f, 0.08f), 1.05f), aa)));
 
         /// <summary>A plain sun (white: tint it) — the day ring's "random time".</summary>
-        public static Texture2D SunGlyph(int n = 64) => Paint(n, (p, aa) =>
+        public static Texture2D SunGlyph(int n = 64) => Paint(Key(nameof(SunGlyph)), n, (p, aa) =>
         {
             float d = SdCircle(p, Vector2.zero, 0.42f);
             for (int i = 0; i < 8; i++)
@@ -258,10 +316,10 @@ namespace SailingGame.UI
 
         /// <summary>A plain drop (white: tint it) — the ring's "random precipitation".</summary>
         public static Texture2D DropGlyph(int n = 64) =>
-            Paint(n, (p, aa) => new Color(1f, 1f, 1f, Cov(SdDrop(p, Vector2.zero, 1.1f), aa)));
+            Paint(Key(nameof(DropGlyph)), n, (p, aa) => new Color(1f, 1f, 1f, Cov(SdDrop(p, Vector2.zero, 1.1f), aa)));
 
         /// <summary>The forecasts' wind: three strokes, two curled at the end (white: tint it) — the ring's "random wind".</summary>
-        public static Texture2D WindGlyph(int n = 64) => Paint(n, (p, aa) =>
+        public static Texture2D WindGlyph(int n = 64) => Paint(Key(nameof(WindGlyph)), n, (p, aa) =>
         {
             const float w = 0.09f;
             float d = SdSegment(p, new Vector2(-0.85f, -0.35f), new Vector2(0.35f, -0.35f), w);
@@ -280,7 +338,7 @@ namespace SailingGame.UI
         });
 
         /// <summary>A soft white half disc, the top one or the bottom one (tint it with GUI.color).</summary>
-        public static Texture2D HalfDisc(bool top, int n = 128) => Paint(n, (p, aa) =>
+        public static Texture2D HalfDisc(bool top, int n = 128) => Paint(Key(nameof(HalfDisc), top), n, (p, aa) =>
             new Color(1f, 1f, 1f, Band(p.magnitude, -1f, 1f - aa, aa) * Mathf.Clamp01(((top ? -p.y : p.y) - 0.02f) / aa + 0.5f)));
 
         // ------------------------------------------------------------------ weather icons (as on a forecast)
@@ -339,7 +397,7 @@ namespace SailingGame.UI
         {
             var white = new Color(0.97f, 0.97f, 1f);
             var whiteLow = new Color(0.80f, 0.83f, 0.88f);
-            return Paint(n, (p, aa) =>
+            return Paint(Key(nameof(CloudIcon), level), n, (p, aa) =>
             {
                 var o = new Color(0, 0, 0, 0);
                 switch (level)
@@ -392,7 +450,7 @@ namespace SailingGame.UI
                 2 => (-0.38f, 0.27f, 0.80f),
                 _ => (0f, 0.42f, 9f),
             };
-            return Paint(n, (p, aa) =>
+            return Paint(Key(nameof(SunIcon), height), n, (p, aa) =>
             {
                 var c = new Vector2(0f, y);
                 float d = SdCircle(p, c, r);
@@ -420,7 +478,7 @@ namespace SailingGame.UI
             var dark = new Color(0.62f, 0.64f, 0.72f);
             var darkLow = new Color(0.26f, 0.27f, 0.34f);
             var rain = new Color(0.62f, 0.84f, 1f);
-            return Paint(n, (p, aa) =>
+            return Paint(Key(nameof(PrecipitationIcon), kind), n, (p, aa) =>
             {
                 var o = new Color(0, 0, 0, 0);
                 void Stroke(float x0, float x1, float y, Color c) =>
@@ -485,7 +543,7 @@ namespace SailingGame.UI
         public static Texture2D WindIcon(int i, int k, int n = 96)
         {
             var ink = new Color(0.08f, 0.08f, 0.10f);
-            return Paint(n, (p, aa) =>
+            return Paint(Key(nameof(WindIcon), i, k), n, (p, aa) =>
             {
                 var o = new Color(0, 0, 0, 0);
                 const float w = 0.075f;

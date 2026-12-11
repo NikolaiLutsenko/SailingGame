@@ -290,6 +290,27 @@ namespace SailingGame.UI
         WeatherState[] ringStates;
         Texture2D[] cloudIcons, windIcons, precipIcons, cloudSegs, windSegs, precipSegs, cloudLines, windLines, precipLines;
 
+        /// <summary>The clouds and the winds a biome's ring shows, in its order.</summary>
+        static void RingOf(WeatherDatabase db, WeatherBiome biome, out Cloudiness[] clouds, out WeatherState[] states)
+        {
+            var sl = new List<WeatherState>();
+            foreach (var st in db.states) if (st != null && (biome == null || biome.Allows(st))) sl.Add(st);
+            var cl = new List<Cloudiness>();
+            foreach (var c0 in db.cloudiness) if (c0 != null) cl.Add(c0);
+            cl.Sort((x, y) => x.level.CompareTo(y.level));
+            states = sl.ToArray();
+            clouds = cl.ToArray();
+        }
+
+        /// <summary>Asks for every picture the dials draw in this biome (DialArtBaker, before a build).</summary>
+        public void Prepare(WeatherDatabase db, WeatherBiome biome)
+        {
+            DialArt.Disc();
+            TimeArt(db, biome);
+            RingOf(db, biome, out var clouds, out var states);
+            if (states.Length > 0 && clouds.Length > 0) WeatherArt(clouds, states);
+        }
+
         /// <summary>The ring's pictures for these clouds and states (made again only when they change).</summary>
         void WeatherArt(Cloudiness[] clouds, WeatherState[] states)
         {
@@ -345,14 +366,8 @@ namespace SailingGame.UI
             GUI.Label(new Rect(panel.x + 14, panel.y + 6, panel.width, 28), "Погода", head);
             if (db == null) return;
             var biome = db.Biome;
-            var sl = new List<WeatherState>();
-            foreach (var st in db.states) if (st != null && (biome == null || biome.Allows(st))) sl.Add(st);
-            var cl = new List<Cloudiness>();
-            foreach (var c0 in db.cloudiness) if (c0 != null) cl.Add(c0);
-            cl.Sort((x, y) => x.level.CompareTo(y.level));
-            if (sl.Count == 0 || cl.Count == 0) return;
-            var states = sl.ToArray();
-            var clouds = cl.ToArray();
+            RingOf(db, biome, out var clouds, out var states);
+            if (states.Length == 0 || clouds.Length == 0) return;
             WeatherArt(clouds, states);
             ringAllStates = states; ringAllClouds = clouds;
 

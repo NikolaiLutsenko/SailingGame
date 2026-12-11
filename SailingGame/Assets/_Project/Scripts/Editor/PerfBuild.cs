@@ -49,6 +49,8 @@ namespace SailingGame.EditorTools
             IslandArtBuilder.EnsureSliceMeans();    // the beds of another rock: mean colours read once   // M19.24: new trees' leaves, grass tufts
             if (IslandArtBuilder.EnsureTerrainArrays(false) == null) Debug.LogWarning("Build Game: no terrain texture arrays — the islands fall back to URP Terrain/Lit");
 
+            DialArtBaker.Ensure();   // the weather dials' pictures
+
             string projectRoot = Path.GetDirectoryName(Application.dataPath);
             string outDir = Path.Combine(projectRoot, outputDir);
             Directory.CreateDirectory(outDir);
