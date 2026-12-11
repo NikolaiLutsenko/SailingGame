@@ -73,7 +73,7 @@ namespace SailingGame.AI
         [Tooltip("A ram is only looked for within this distance, m")]
         public float ramRange = 350f;
         [Tooltip("...and when we can strike her within this many seconds")]
-        public float ramTime = 45f;
+        public float ramTime = 35f;   // v40 (2026-12-12, the user's number): was 45 — run v39c_check: a ram reckoned 10-20 s hit 38%, 30+ s 14% (M16.4)
         [Tooltip("Our speed on the way in at least this, m/s")]
         public float minRamSpeed = 3f;
         [Tooltip("After a ram (or one let go) not another for this long, s")]
@@ -2198,9 +2198,10 @@ namespace SailingGame.AI
             // v39 (2026-12-11, second look): she must be near his bow already. Run v39b_check (with the swing in the time):
             // 414 rams, the stem struck in 20% with her within 45° of his bow, 4% at 45-90°, 0% beyond — and 85% were
             // still decided beyond 45° (the aim point ahead of her looked near his bow). Full worth within ramBowFull°, none
-            // past ramBowNone° (a ship that can't turn still can be rammed from anywhere)
+            // past ramBowNone°. v40 (2026-12-12): for a helpless enemy too — run v39c_check: 43 of 104 rams were decided
+            // beyond 70° through that bypass, and not one of them struck (M16.4)
             float off = Vector3.Angle(Flat(helm.Bow), Flat(tp - pos));
-            float bowGate = Mathf.Lerp(Mathf.InverseLerp(ramBowNone, ramBowFull, off), 1f, enemyHelpless);
+            float bowGate = Mathf.InverseLerp(ramBowNone, ramBowFull, off);
             return Mathf.Clamp01(worth) * Mathf.InverseLerp(0.5f, 0.85f, square) * RamMakesIt(t) * bowGate;
         }
 

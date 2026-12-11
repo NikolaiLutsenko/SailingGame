@@ -9282,7 +9282,7 @@ MonoBehaviour:
   fireNoGo: 40
   decisionSharpness: 6
   ramRange: 350
-  ramTime: 45
+  ramTime: 35
   minRamSpeed: 3
   ramCooldown: 30
   planCommit: 2
@@ -30334,7 +30334,7 @@ MonoBehaviour:
   fireNoGo: 40
   decisionSharpness: 6
   ramRange: 350
-  ramTime: 45
+  ramTime: 35
   minRamSpeed: 3
   ramCooldown: 30
   planCommit: 2
@@ -38464,7 +38464,7 @@ MonoBehaviour:
   fireNoGo: 40
   decisionSharpness: 6
   ramRange: 350
-  ramTime: 45
+  ramTime: 35
   minRamSpeed: 3
   ramCooldown: 30
   planCommit: 2
@@ -63034,7 +63034,7 @@ MonoBehaviour:
   fireNoGo: 40
   decisionSharpness: 6
   ramRange: 350
-  ramTime: 45
+  ramTime: 35
   minRamSpeed: 3
   ramCooldown: 30
   planCommit: 2
@@ -89774,7 +89774,7 @@ MonoBehaviour:
   fireNoGo: 40
   decisionSharpness: 6
   ramRange: 350
-  ramTime: 45
+  ramTime: 35
   minRamSpeed: 3
   ramCooldown: 30
   planCommit: 2
@@ -180346,7 +180346,7 @@ MonoBehaviour:
   fireNoGo: 40
   decisionSharpness: 6
   ramRange: 350
-  ramTime: 45
+  ramTime: 35
   minRamSpeed: 3
   ramCooldown: 30
   planCommit: 2
@@ -201951,7 +201951,7 @@ MonoBehaviour:
   fireNoGo: 40
   decisionSharpness: 6
   ramRange: 350
-  ramTime: 45
+  ramTime: 35
   minRamSpeed: 3
   ramCooldown: 30
   planCommit: 2
@@ -212524,7 +212524,7 @@ MonoBehaviour:
   fireNoGo: 40
   decisionSharpness: 6
   ramRange: 350
-  ramTime: 45
+  ramTime: 35
   minRamSpeed: 3
   ramCooldown: 30
   planCommit: 2
@@ -216178,7 +216178,7 @@ MonoBehaviour:
   fireNoGo: 40
   decisionSharpness: 6
   ramRange: 350
-  ramTime: 45
+  ramTime: 35
   minRamSpeed: 3
   ramCooldown: 30
   planCommit: 2
@@ -226761,7 +226761,7 @@ MonoBehaviour:
   fireNoGo: 40
   decisionSharpness: 6
   ramRange: 350
-  ramTime: 45
+  ramTime: 35
   minRamSpeed: 3
   ramCooldown: 30
   planCommit: 2
