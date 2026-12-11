@@ -54,9 +54,7 @@ namespace SailingGame.UI
 
         /// <summary>True when the mouse (Input System position: origin at the bottom left) is over the window.</summary>
         public static bool Blocks(Vector2 mouseScreen) =>
-            IsOpen && (window.Contains(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y))
-                       || SnowTuneWindow.Blocks(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y)));
-        public static Rect Window => window;   // for SnowTuneWindow (temporary)
+            IsOpen && window.Contains(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y));
 
         void Update()
         {
