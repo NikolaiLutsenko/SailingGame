@@ -708,12 +708,13 @@ namespace SailingGame.Ship
         {
             recognitionTeam = team.team;
             var pivot = recognition.parent;
-            // The pennant flies from the truck: the masthead found already
-            var pennant = pivot.Find("Pennant");
+            // The pennant flies from the truck: the masthead found already (in the mast's space, whatever part it hangs on)
+            var pennants = GetComponent<ShipPennants>();
+            if (pennants == null || !pennants.Truck(recognition.mast, out Vector3 truck))
+                truck = Vector3.up * masts.masts[recognition.mast].length;
             float side = hull != null && hull.bowSign < 0f ? -1f : 1f;
             Vector3 aft = pivot.InverseTransformDirection(transform.forward) * (-aftOfMast * side);
-            Vector3 at = (pennant != null ? pennant.localPosition : Vector3.up * masts.masts[recognition.mast].length)
-                       + Vector3.down * belowTruck + aft;
+            Vector3 at = truck + Vector3.down * belowTruck + aft;
             // Two codes, both a column of the same height: ours four lights, the enemy's two, at its ends
             float[] code = recognitionTeam == ShipTeam.PlayerTeam ? Ours : Theirs;
             recognition.lamps.Clear();

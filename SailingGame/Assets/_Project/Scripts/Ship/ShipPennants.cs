@@ -12,7 +12,9 @@ namespace SailingGame.Ship
     ///  - each point follows its target with a lag that grows toward the tip, so the tail trails behind when the ship
     ///    rolls or turns (not from her way: the points are carried with the truck), then the segment lengths are put
     ///    back (the cloth doesn't stretch).
-    /// It is a child of the mast, so it goes down with a shot-away mast (hidden while the mast lies in the water).
+    /// It hangs on the topmost piece of the mast (<see cref="ShipMasts.PivotAt"/>: the topgallant or topmast part, else the
+    /// mast), so it goes down with a shot-away part or mast and comes back up with it (MECHANICS.md M2.10); it is hidden
+    /// only while the mast lies over the side (the truck is in the water).
     /// The design is drawn at random for every pennant from her nation's textures (<see cref="ShipTeam.nation"/>:
     /// Resources/Pennants/&lt;Nation&gt;; no nation or none drawn yet: Resources/Pennants/Other).
     /// </summary>
@@ -60,7 +62,8 @@ namespace SailingGame.Ship
 
         class Pennant
         {
-            public Transform root;        // on the truck (child of the mast pivot)
+            public Transform root;        // on the truck (child of the topmost part of the mast)
+            public Vector3 truck;         // the truck in the mast pivot's space
             public ShipMasts.Mast mast;
             public int mastIndex;
             public Mesh mesh;
@@ -121,12 +124,14 @@ namespace SailingGame.Ship
         Pennant Make(ShipMasts.Mast m, int index, float length, float width)
         {
             var go = new GameObject("Pennant");
-            go.transform.SetParent(m.pivot, false);
-            go.transform.localPosition = TruckOf(m);
-            go.transform.localRotation = Quaternion.identity;
+            // On the piece of the mast the truck is on (the topgallant part, if cut): it falls and rises with that piece
+            Vector3 truck = TruckOf(m);
+            Transform carrier = masts.PivotAt(index, truck.y);
+            go.transform.SetParent(carrier != null ? carrier : m.pivot, false);
+            go.transform.SetPositionAndRotation(m.pivot.TransformPoint(truck), m.pivot.rotation);
             var p = new Pennant
             {
-                root = go.transform, mast = m, mastIndex = index, length = length, width = width,
+                root = go.transform, truck = truck, mast = m, mastIndex = index, length = length, width = width,
                 seed = (StableHash(name) & 1023) * 0.37f + index * 2.1f,
                 pos = new Vector3[segments + 1], prev = new Vector3[segments + 1],
             };
@@ -236,7 +241,8 @@ namespace SailingGame.Ship
             {
                 var p = pennants[k];
                 if (p.root == null) continue;
-                bool down = masts.IsDown(p.mastIndex) && !masts.IsRaising(p.mastIndex);
+                // Falls with the mast; hidden once it lies over the side, shown again as it is hauled up
+                bool down = masts.IsLying(p.mastIndex);
                 if (p.renderer.enabled == down) { p.renderer.enabled = !down; p.started = false; }
                 if (down) continue;
                 if (p.started && !p.renderer.isVisible) continue;
@@ -338,6 +344,15 @@ namespace SailingGame.Ship
             }
             p.mesh.vertices = verts;
             p.mesh.normals = normals;
+        }
+
+        /// <summary>The truck of mast i in the mast pivot's space (where its pennant flies from, all parts standing).</summary>
+        public bool Truck(int mast, out Vector3 local)
+        {
+            foreach (var p in pennants)
+                if (p.mastIndex == mast) { local = p.truck; return true; }
+            local = default;
+            return false;
         }
 
         static Texture2D[] Designs(string folder)

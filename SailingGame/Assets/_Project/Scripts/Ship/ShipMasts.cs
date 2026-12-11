@@ -498,6 +498,21 @@ namespace SailingGame.Ship
         public bool HasPart(int i, int part) => parts != null && i >= 0 && i < masts.Length && part >= 0 && part < 2 && parts[i, part] != null;
         /// <summary>The part of mast i is shot away.</summary>
         public bool IsPartDown(int i, int part) => HasPart(i, part) && parts[i, part].down;
+        /// <summary>
+        /// What carries the point of mast i at height <paramref name="y"/> along it (the mast pivot's space): the topgallant
+        /// or topmast part above its cap, else the mast itself. Hang a thing there and it goes with that piece when it is
+        /// shot away and comes back up with it (the masthead pennant, MECHANICS.md M2.10, M18).
+        /// </summary>
+        public Transform PivotAt(int i, float y)
+        {
+            if (i < 0 || i >= masts.Length) return null;
+            if (HasPart(i, PartTopgallant) && y > parts[i, PartTopgallant].cutY) return parts[i, PartTopgallant].pivot;
+            if (HasPart(i, PartTopmast) && y > parts[i, PartTopmast].cutY) return parts[i, PartTopmast].pivot;
+            return masts[i].pivot;
+        }
+
+        /// <summary>Mast i lies over the side (it has come down and is not being hauled up).</summary>
+        public bool IsLying(int i) => IsDown(i) && state[i].landed && !state[i].raising;
 
         void BuildParts()
         {
@@ -715,9 +730,7 @@ namespace SailingGame.Ship
             p.rest = Mathf.Lerp(partHang.x, partHang.y, UnityEngine.Random.value);
             HideRigOf(i, p);
             UpdateRopes();
-            // A pennant at the masthead goes with the topmost part
-            foreach (Transform c in masts[i].pivot)
-                if (c.name == "Pennant" && masts[i].pivot.InverseTransformPoint(c.position).y > p.cutY) c.SetParent(p.pivot, true);
+            // (the masthead pennant hangs on the topmost part from the start, PivotAt: it goes with it)
             Vector3 carrier = rb != null ? rb.GetPointVelocity(p.pivot.position) : Vector3.zero;
             HitEffects.Instance?.Splinters(p.pivot.position, parent.TransformDirection(d), carrier, splinters / 2);
             MastFell?.Invoke(this, p.pivot.position);
