@@ -38,8 +38,10 @@ namespace SailingGame.Ship
         public float repairBaseTime = 5f;
         [Tooltip("Seconds per hole below the waterline")]
         public float repairPerHole = 2f;
-        [Tooltip("Seconds per mast fished from wrecked up to the repair limit (scaled by how much there is to do)")]
-        public float repairPerMast = 19f;
+        [Tooltip("Seconds per mast fished from wrecked up to the repair limit (scaled by how much there is to do). A big crew " +
+                 "does not make it faster (only so many men aloft), a small one slower. 2026-12-11: 19 s divided by the whole " +
+                 "crew (a three-decker fished a mast in ~3 s) → 40 s, crew capped at the reference one (MECHANICS.md M4.2)")]
+        public float repairPerMast = 40f;
         [Tooltip("Damaged masts are fished up to this health, and masts shot away are hauled back up with it (a repair at sea)")]
         [Range(0f, 1f)] public float mastRepairTo = 0.7f;
         [Tooltip("Seconds to haul up each mast shot away (one after another, with the animation). A big crew does not make " +
@@ -163,9 +165,11 @@ namespace SailingGame.Ship
                 plannedHoles = (repairBaseTime + repairPerHole * holes) / speed;
                 plannedRudder = rudderNeed >= 0.02f ? rudderRepairTime * rudderNeed / Mathf.Max(rudderRepairTo, 0.1f) / speed : 0f;
                 plannedZones = zones >= 0.02f ? zones / Mathf.Max(ZoneRate, 1e-4f) : 0f;
-                plannedFish = masts >= 0.01f ? repairPerMast * masts / Mathf.Max(mastRepairTo, 0.1f) / speed : 0f;
+                plannedFish = masts >= 0.01f ? repairPerMast * masts / Mathf.Max(mastRepairTo, 0.1f) / FishSpeed : 0f;
                 plannedFallen = fallen;
-                plannedRaise = fallen * RaiseTime;
+                // Masts shot away, one after another; the parts shot away (topmasts, topgallants) go up as their masts are fished
+                damage.PartsDown(out float partsTime);
+                plannedRaise = fallen * RaiseTime + partsTime;
                 // The water now, pumped by all hands (boosted: by then no hole is left), never longer than maxPumpTime
                 return plannedHoles + plannedRudder + plannedZones + plannedFish + plannedRaise + PumpTime(WaterToPump, true);
             }
@@ -231,6 +235,9 @@ namespace SailingGame.Ship
 
         /// <summary>Zone damage shored up a second (all hands, every zone at once).</summary>
         float ZoneRate => zoneRepairRate * Workforce * Mathf.Max(repairSpeed, 0.1f);
+
+        /// <summary>Fishing the masts: only so many men aloft — not faster with a big crew, slower with a small one.</summary>
+        float FishSpeed => Mathf.Min(Workforce, 1f) * Mathf.Max(jobSpeed, 0.1f) * Mathf.Max(repairSpeed, 0.1f);
 
         /// <summary>Seconds to haul up one mast: not faster with a big crew, slower with a small one.</summary>
         float RaiseTime => repairPerFallenMast / Mathf.Min(Workforce, 1f) / Mathf.Max(repairSpeed, 0.1f);
@@ -329,6 +336,7 @@ namespace SailingGame.Ship
                     damage.RepairMasts(mastRepairTo, t >= mastsEnd ? 1f : dt / Mathf.Max(left, dt));
                 }
                 if (t >= shoreEnd && !damage.RaisingMast && damage.FallenMasts > 0) damage.RaiseNextMast(RaiseTime, mastRepairTo);
+                if (t >= shoreEnd) damage.RaiseDueParts();   // a topgallant waits for its topmast to stand
                 // The sails mended all through the job (the big holes down to small ones)
                 if (sails != null)
                 {
@@ -336,7 +344,7 @@ namespace SailingGame.Ship
                     sails.Mend(sailMendSpeed * rate * dt, rate * dt / Mathf.Max(sailMendTime, 1f));
                 }
                 // 5. Pump her dry
-                bool mastsDone = t >= mastsEnd && !damage.RaisingMast && damage.FallenMasts == 0;
+                bool mastsDone = t >= mastsEnd && !damage.RaisingMast && damage.FallenMasts == 0 && !damage.RaisingPart;
                 if (!pumpPhase && mastsDone)
                 {
                     pumpPhase = true;

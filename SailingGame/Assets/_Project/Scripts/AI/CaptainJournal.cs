@@ -6,8 +6,9 @@ namespace SailingGame.AI
 {
     /// <summary>
     /// This battle's decisions of every AI captain, for the battle summary window: what he weighed (leaning,
-    /// worth as he saw it, chance), what he did, and once its 20 s are up how it went — the same score the journal of
-    /// moves gives (her losses minus ours, BattleRecorder.MoveScored, MECHANICS.md M12). Cleared when a battle begins.
+    /// worth as he saw it, chance), what he did, and once its time is up how it went — the same score the journal of
+    /// moves gives (her losses minus ours, BattleRecorder.MoveScored, MECHANICS.md M12) and its verdict against how
+    /// the battle was going anyway. Cleared when a battle begins.
     /// </summary>
     public static class CaptainJournal
     {
@@ -20,6 +21,7 @@ namespace SailingGame.AI
             public bool go;
             public bool scored;
             public float score;          // + good for him
+            public float usual;          // what the same time of this battle was costing him anyway
             public string verdict = "";  // "good" / "bad" / "even"
         }
 
@@ -45,7 +47,7 @@ namespace SailingGame.AI
         }
 
         /// <summary>A move scored: the oldest decision of that ship with that move still waiting gets it.</summary>
-        static void OnScored(ShipTeam ship, bool player, string move, float dist, float score, string verdict)
+        static void OnScored(ShipTeam ship, bool player, string move, float dist, float score, float usual, string verdict)
         {
             if (player || ship == null) return;
             foreach (var e in Entries)
@@ -53,6 +55,7 @@ namespace SailingGame.AI
                 if (e.scored || e.move != move || e.ai == null || e.ai.Team != ship) continue;
                 e.scored = true;
                 e.score = score;
+                e.usual = usual;
                 e.verdict = verdict;
                 return;
             }

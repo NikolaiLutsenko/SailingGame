@@ -256,6 +256,7 @@ namespace SailingGame.Ship
             float speed = Vector3.Dot(rb.linearVelocity, bow);
             targetSpeed = wind != null ? PolarSpeed(wind.TrueWindAngle(bow), wind.Speed) * SailSet * (damage != null ? damage.SailPower : 1f) *
                           Mathf.Lerp(speedWithRaggedSails, 1f, Canvas) *
+                          (sails != null ? sails.TrimFactor : 1f) *   // yards braced where the wind wants them (M7.6)
                           (crew != null ? crew.SpeedFactor : 1f) * ShoalSpeedFactor * IceSpeedFactor : 0f;
 
             // --- Keel: kills sideways drift, so after a turn the ship goes where the bow points

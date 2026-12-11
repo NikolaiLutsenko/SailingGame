@@ -22,6 +22,10 @@ namespace SailingGame.AI
     ///   -arenaDir &lt;folder&gt;      the run's folder (default: Logs/arena/default next to the exe)
     ///   -arenaWorker &lt;n&gt;        this process's number: its files go to &lt;folder&gt;/w&lt;n&gt; (default 0)
     ///   -arenaBattles &lt;n&gt;       stop when this worker's index holds n battles (default 0 = never)
+    ///   -arenaTotal &lt;n&gt;         the run's battles shared by all copies (default 0 = off): before each battle a copy
+    ///                           counts the battles done by all (their status.json) and those being fought, and stops
+    ///                           when they reach n. Fast copies take more, so all copies end together (2026-12-11: with
+    ///                           a fixed share each, copies ended one by one over the last ~10 minutes of a 56-minute run)
     ///   -arenaStep &lt;n&gt;          physics steps a frame (default 1: the bot thinks every 0.02 s, as in a game at 50 fps)
     ///   -arenaTimeLimit &lt;s&gt;     a battle ends as "time out" after this much game time (default 900)
     ///   -arenaProbe &lt;0..1&gt;      chance that a bot's decision is made by a coin (default 0.08; M20.3)
@@ -92,7 +96,7 @@ namespace SailingGame.AI
         // ------------------------------------------------------------------ the run
 
         string runDir, workerDir, battlesDir, indexPath, statusPath, stopPath;
-        int worker, target, step, mapEvery, oceanEvery;
+        int worker, target, total, step, mapEvery, oceanEvery;
         float timeLimit, viewScale;
         bool view;
         string fixedLevel, pairs;
@@ -109,6 +113,7 @@ namespace SailingGame.AI
         {
             worker = (int)ArgF("-arenaWorker", 0f);
             target = (int)ArgF("-arenaBattles", 0f);
+            total = (int)ArgF("-arenaTotal", 0f);
             step = Mathf.Clamp((int)ArgF("-arenaStep", 1f), 1, 10);
             mapEvery = Mathf.Max(0, (int)ArgF("-arenaMapEvery", 0f));
             oceanEvery = Mathf.Clamp((int)ArgF("-arenaOceanEvery", 5f), 1, 25);
@@ -321,9 +326,13 @@ namespace SailingGame.AI
             while (target <= 0 || done < target)
             {
                 if (File.Exists(stopPath)) { state = "stopped"; break; }
+                if (total > 0 && PoolTaken() >= total) break;
                 // ---------------- the map
                 Core.GameTime.Hold(this);
                 state = "map";
+                // the others count this battle as taken from now on; not before the first battle: arena.ps1 starts
+                // the next wave of copies when status.json appears, i.e. when this copy has loaded and made its map
+                if (total > 0 && File.Exists(statusPath)) Status(true);
                 if (islands != null && (firstMap || mapEvery > 0 && ++sinceMap >= mapEvery))
                 {
                     sinceMap = 0; firstMap = false;
@@ -400,6 +409,7 @@ namespace SailingGame.AI
                 WriteIndex(outcome, dur, aborted);
                 gameSeconds += Time.time - began;
                 done++;
+                state = "next";   // not "battle": the pool (PoolTaken) must not count a fight this copy may not start
                 Status(true);
             }
             if (perf) { PerfLine(); Debug.Log(ArenaProbe.LoopLine()); Debug.Log(ArenaProbe.MemoryLine("end")); }
@@ -586,7 +596,7 @@ namespace SailingGame.AI
             else if (s.shoalSince >= 0f) { s.shoalHp += e.hp; s.shoalSec += Time.time - s.shoalSince; s.shoalSince = -1f; }   // an "off" left over from the battle before is not ours
         }
 
-        void OnMove(ShipTeam ship, bool player, string move, float dist, float score, string verdict)
+        void OnMove(ShipTeam ship, bool player, string move, float dist, float score, float usual, string verdict)
         {
             var s = Of(ship);
             if (s == null) return;
@@ -732,6 +742,37 @@ namespace SailingGame.AI
         }
 
         /// <summary>status.json: how far this worker is (rewritten every few seconds and after each battle).</summary>
+        static readonly System.Text.RegularExpressions.Regex DoneRx = new System.Text.RegularExpressions.Regex("\"done\":(\\d+)");
+        static readonly System.Text.RegularExpressions.Regex StateRx = new System.Text.RegularExpressions.Regex("\"state\":\"(\\w+)\"");
+
+        /// <summary>
+        /// -arenaTotal: battles of the whole run done or being fought — this copy's own count, plus each other copy's
+        /// "done" and, if its status was written in the last 60 s and it is at a map or in a battle, the one it fights
+        /// (a status left "battle" by a copy killed earlier is old and does not count). Two copies deciding at the same
+        /// moment can both start the last battle: a run can end a battle or two over its number, never under.
+        /// </summary>
+        int PoolTaken()
+        {
+            int n = done;
+            var fresh = System.DateTime.Now.AddSeconds(-60);
+            foreach (var dir in Directory.GetDirectories(runDir, "w*"))
+            {
+                if (Path.GetFullPath(dir).TrimEnd('\\', '/') == Path.GetFullPath(workerDir).TrimEnd('\\', '/')) continue;
+                string path = Path.Combine(dir, "status.json");
+                try
+                {
+                    if (!File.Exists(path)) continue;
+                    string txt = File.ReadAllText(path);
+                    var d = DoneRx.Match(txt);
+                    if (d.Success) n += int.Parse(d.Groups[1].Value, CultureInfo.InvariantCulture);
+                    var st = StateRx.Match(txt);
+                    if (st.Success && (st.Groups[1].Value == "battle" || st.Groups[1].Value == "map") && File.GetLastWriteTime(path) > fresh) n++;
+                }
+                catch (IOException) { }   // being rewritten: counted as nothing, at worst one battle over
+            }
+            return n;
+        }
+
         void Status(bool now)
         {
             double t = Time.realtimeSinceStartupAsDouble;
@@ -741,7 +782,7 @@ namespace SailingGame.AI
             int here = done - doneAtStart;
             double perBattle = here > 0 ? real / here : 0.0;
             var s = new StringBuilder(512);
-            s.Append($"{{\"worker\":{worker},\"state\":\"{state}\",\"done\":{done},\"target\":{target},\"thisRun\":{here},\"errors\":{errors}");
+            s.Append($"{{\"worker\":{worker},\"state\":\"{state}\",\"done\":{done},\"target\":{target},\"total\":{total},\"thisRun\":{here},\"errors\":{errors}");
             s.Append($",\"updated\":\"{System.DateTime.Now:yyyy-MM-ddTHH:mm:ss}\",\"realSec\":{F((float)real)},\"gameSec\":{F((float)gameSeconds)}");
             s.Append($",\"speed\":{F(real > 1.0 ? (float)(gameSeconds / real) : 0f)},\"secPerBattle\":{F((float)perBattle)}");
             s.Append($",\"battlesPerHour\":{F(perBattle > 0.0 ? (float)(3600.0 / perBattle) : 0f)}");

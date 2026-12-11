@@ -47,7 +47,7 @@ namespace SailingGame.AI
             public float heading; public bool has;
             // the turn
             public bool turning; public int sign; public float t0, total, stillSince, lastMoveAt, totalAtMove;
-            public float speedIn, speedMin, sailIn, sailMin, twaIn, minAbsTwa, helmMax;
+            public float speedIn, speedMin, sailIn, sailMin, twaIn, minAbsTwa, helmMax, plan;
             public bool throughWind, throughStern; public float lastTwa; public string modeIn; public View viewIn;
             // the sail cut
             public float sailRef; public bool cutting; public float cutT0, cutFrom, cutLow, cutSpeedIn, cutSpeedMin; public string cutMode; public View cutView;
@@ -157,6 +157,8 @@ namespace SailingGame.AI
                     tr.speedIn = tr.speedMin = h.Speed; tr.sailIn = tr.sailMin = h.SailSet; tr.twaIn = tr.lastTwa;
                     tr.minAbsTwa = Mathf.Min(Mathf.Abs(tr.lastTwa), Mathf.Abs(twa)); tr.helmMax = Mathf.Abs(h.HelmOrder);
                     tr.throughWind = tr.throughStern = false; tr.modeIn = ModeOf(ship); tr.viewIn = See(ship);
+                    var ai = ship.GetComponent<ShipAI>();
+                    tr.plan = ai != null ? ai.LastTurnPlan : -1f;   // what the bot's turn model reckoned it would take
                 }
             }
             else
@@ -217,6 +219,7 @@ namespace SailingGame.AI
             N("speedIn", tr.speedIn); N("speedMin", tr.speedMin); N("speedOut", h.Speed);
             N("sailIn", tr.sailIn); N("sailMin", tr.sailMin); N("sailOut", h.SailSet);
             N("twaIn", tr.twaIn); N("twaOut", tr.lastTwa); N("twaMin", tr.minAbsTwa); N("helmMax", tr.helmMax);
+            if (tr.plan > 0f) N("plan", tr.plan);
             S("modeIn", tr.modeIn); S("modeOut", ModeOf(ship));
             Views(ship, tr.viewIn, now);
             Write(ship, "turn", kind, deg, dur);

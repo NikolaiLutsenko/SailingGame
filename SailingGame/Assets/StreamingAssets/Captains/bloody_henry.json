@@ -23,7 +23,6 @@
     "tricks": {
         "cripple": 0.0,
         "feint": 0.0,
-        "ambush": 0.0,
         "tacticalRepair": 0.0,
         "crossBow": 0.6,
         "mastHunt": 0.0,
@@ -32,7 +31,6 @@
         "chase": 0.0
     },
     "habits": [
-        "neverStrikes",
-        "hothead"
+        "neverStrikes"
     ]
 }

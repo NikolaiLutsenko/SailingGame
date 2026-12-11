@@ -63,6 +63,16 @@ namespace SailingGame.Ship
             new Keyframe(0f, 0f), new Keyframe(90f, 30f), new Keyframe(125f, 55f), new Keyframe(180f, 58f));
         [Tooltip("How fast the crew braces the yards round, degrees per second")]
         public float braceSpeed = 8f;
+        [Tooltip("Speed lost to yards not braced where the wind wants them (MECHANICS.md M7.6): speed × cos(error)^this. " +
+                 "10° off — 2%, 20° — 9%, 30° — 19%")]
+        public float trimLossPower = 1.5f;
+
+        /// <summary>× braceSpeed: how quick this crew is at the braces (the bot sets it from his Manoeuvre axis; 1 = a player's crew).</summary>
+        [NonSerialized] public float BraceSpeedScale = 1f;
+        /// <summary>Degrees the yards are left short of where the wind wants them (a sloppy crew; the bot sets it, M7.6).</summary>
+        [NonSerialized] public float TrimSlack;
+        /// <summary>Share of the speed the yards give as they are braced now: 1 = where the wind wants them (M7.6).</summary>
+        public float TrimFactor { get; private set; } = 1f;
 
         [Header("Look")]
         [Tooltip("Depth of a square sail's belly in a good wind, fraction of the canvas that is out (grows as the sail unrolls)")]
@@ -752,8 +762,15 @@ namespace SailingGame.Ship
             gust = Mathf.Lerp(gust, targetGust, k);
             leeward = Mathf.Lerp(leeward, targetLee, instant ? 1f : 1f - Mathf.Exp(-Time.deltaTime * 1.2f));
             if (wind != null) windWorld = instant ? wind.DirectionVector : Vector3.Slerp(windWorld, wind.DirectionVector, k);
+            // A sloppy crew leaves the yards short of where the wind wants them (toward square, or off square running)
+            float ideal = targetBrace;
+            if (TrimSlack > 0f)
+                targetBrace = Mathf.Abs(ideal) > TrimSlack ? ideal - Mathf.Sign(ideal) * TrimSlack : ideal + (ideal >= 0f ? TrimSlack : -TrimSlack);
             braceTarget = targetBrace;
-            brace = instant ? targetBrace : Mathf.MoveTowardsAngle(brace, targetBrace, braceSpeed * Time.deltaTime);
+            brace = instant ? targetBrace : Mathf.MoveTowardsAngle(brace, targetBrace, braceSpeed * Mathf.Max(BraceSpeedScale, 0.1f) * Time.deltaTime);
+            float err = Mathf.Min(Mathf.Abs(Mathf.DeltaAngle(brace, ideal)), 80f);
+            // at most 30% lost: the yards swung across the deck after a tack still drive her somewhat (head to wind they don't anyway)
+            TrimFactor = wind != null ? Mathf.Max(Mathf.Pow(Mathf.Cos(err * Mathf.Deg2Rad), Mathf.Max(trimLossPower, 0f)), 0.7f) : 1f;
         }
 
         void UpdateVisuals(float time)

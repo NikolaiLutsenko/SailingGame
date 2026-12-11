@@ -296,7 +296,7 @@ namespace SailingGame.UI
 
         // ------------------------------------------------------------------ the AI's mind and the moves
 
-        void OnMove(ShipTeam ship, bool player, string move, float dist, float score, string verdict)
+        void OnMove(ShipTeam ship, bool player, string move, float dist, float score, float usual, string verdict)
         {
             string who = player ? "Ти" : ship != null ? ship.name : "?";
             Color c = verdict == "good" ? Good : verdict == "bad" ? Bad : Dim;
@@ -304,7 +304,8 @@ namespace SailingGame.UI
             Add(new Entry
             {
                 t = Time.time - battleStart, color = c,
-                text = $"{who}: {MoveUa(move)} ({dist:F0} м) → {score * 100f:+0.0;-0.0}% {v}",
+                text = $"{who}: {MoveUa(move)} ({dist:F0} м) → {score * 100f:+0.0;-0.0}% {v}" +
+                       (Mathf.Abs(usual) >= 0.005f ? $" (бій і так ішов {usual * 100f:+0.0;-0.0}%)" : ""),
             });
         }
 

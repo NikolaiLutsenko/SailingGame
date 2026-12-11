@@ -87,9 +87,38 @@ namespace SailingGame.AI
         string summaryPath;
         BotKnowledge.VolleyRow lastRow;
 
-        // Moves waiting for their outcome: who, what, and both ships' men and hull at that moment
-        class PendingMove { public ShipTeam ship, foe; public string move; public bool player; public float t, dist, myMen, myHp, herMen, herHp; }
+        /// <summary>
+        /// How a ship stands at a moment, for a move's score (MECHANICS.md M12, 2026-12-11): her men and hull, and — left
+        /// out before — the water in her hold and her rig. A move was judged by men and hull alone, so repairs under
+        /// fire, a repair put off, a mast shot away or a ram that only holed her all scored as if nothing had happened.
+        /// </summary>
+        public struct Stand
+        {
+            public float men, hp, flood, rig;
+            public static Stand Of(ShipDamage d) => new Stand { men = d.Crew, hp = d.HullHP, flood = d.Flooding, rig = d.RigHealth };
+            /// <summary>What she has lost since, as a share of her way to defeat: men over her crew + HP over her hull +
+            /// the water taken in (pumped out: gained back) + her rig × BotKnowledge.MoveRig.</summary>
+            public float LostBy(ShipDamage d) =>
+                (men - d.Crew) / Mathf.Max(d.crewMax, 1f) + (hp - d.HullHP) / Mathf.Max(d.hullHPMax, 1f) +
+                BotKnowledge.MoveFlood * (Mathf.Clamp01(d.Flooding) - Mathf.Clamp01(flood)) + BotKnowledge.MoveRig * (rig - d.RigHealth);
+        }
+
+        // Moves waiting for their outcome: who, what, how both ships stood at that moment, over how long it is judged,
+        // and what a second of this battle was costing him anyway (usual; NaN — too early to tell)
+        class PendingMove
+        {
+            public ShipTeam ship, foe; public string move; public bool player; public float t, dist, window, usual; public Stand mine, hers;
+            // v39 (2026-12-11): men and hull HP taken by balls of broadsides fired BEFORE the move, landing after it — not
+            // the move's doing. Arena run v39_check: 75% of the hull a bot lost in the 20 s after "close in" came from her
+            // broadside fired a median of 0.6 s before he decided (he decides when he sees her side has fired)
+            public float mineEarlyMen, mineEarlyHp, hersEarlyMen, hersEarlyHp;
+        }
+        readonly Dictionary<int, float> volleyFiredAt = new Dictionary<int, float>();
         readonly List<PendingMove> moves = new List<PendingMove>();
+        // How each ship stood when the battle began and when the first blood was drawn: the battle's own run, against
+        // which a move's verdict is given
+        readonly Dictionary<ShipTeam, Stand> stoodAtStart = new Dictionary<ShipTeam, Stand>();
+        float firstBlood = -1f;
 
         // Positions held, every BotKnowledge.PositionInterval seconds for every ship, scored after the same 20 s
         class PendingPos { public ShipTeam ship, foe; public int cell; public float t, myMen, myHp, herMen, herHp; }
@@ -149,29 +178,73 @@ namespace SailingGame.AI
         /// A move made (by the player's orders or the AI's choices): scored after BotKnowledge.MoveWindow seconds by the
         /// exchange of damage since — her losses minus ours (men over the crew, HP over the hull). Anyone can call it.
         /// </summary>
-        public static void Move(ShipTeam ship, string move) => Instance?.AddMove(ship, move);
+        public static void Move(ShipTeam ship, string move, float window = 0f) => Instance?.AddMove(ship, move, null, default, default, window);
 
-        /// <summary>A move has been scored: ship, player?, move, distance, score (+ good for whoever made it), verdict.</summary>
-        public static event System.Action<ShipTeam, bool, string, float, float, string> MoveScored;
+        /// <summary>
+        /// A move has been scored: ship, player?, move, distance, score (+ good for whoever made it), what the same time
+        /// of this battle was costing him anyway (the battle's run before the move; 0 — too early to tell), verdict.
+        /// </summary>
+        public static event System.Action<ShipTeam, bool, string, float, float, float, string> MoveScored;
+
+        /// <summary>
+        /// A decision of an AI captain, as a line of the record with the whole picture at that moment (2026-12-11, for
+        /// learning from the arena: the log line alone had to be parsed, and a decision under his level's threshold left
+        /// no trace at all). how: "roll", "probe" (the arena's coin), "veto", "gate" (under the threshold: not rolled).
+        /// </summary>
+        public static void Decision(ShipTeam ship, string move, string noMove, string how, bool go, float lean, float worth, float seen,
+                                    float riskHP, float risk, float seenRisk, float dread, float net, float chance, float window, float mastery)
+        {
+            var r = Instance;
+            if (r == null || r.file == null || ship == null) return;
+            r.Begin("decision");
+            r.Str("move", move ?? ""); r.Str("noMove", noMove ?? ""); r.Str("how", how); r.Bool("go", go);
+            r.Num("lean", lean); r.Num("worth", worth); r.Num("seen", seen);
+            r.Num("riskHP", riskHP); r.Num("risk", risk); r.Num("seenRisk", seenRisk); r.Num("dread", dread);
+            r.Num("net", net); r.Num("chance", chance); r.Num("window", window > 0f ? window : BotKnowledge.MoveWindow);
+            if (mastery >= 0f) r.Num("mastery", mastery);
+            r.ShipFields(ship);
+            r.Picture(ship);
+            r.End();
+        }
 
         void AddMove(ShipTeam ship, string move) => AddMove(ship, move, null, default, default);
+
+        /// <summary>The battle's run up to now for a ship, per second: what she did to her enemy less what it cost her, since the first blood (NaN before 40 s of it).</summary>
+        float UsualPerSecond(ShipTeam ship, ShipTeam foe)
+        {
+            float run = firstBlood >= 0f ? Time.time - firstBlood : 0f;
+            if (run < 40f || !stoodAtStart.TryGetValue(ship, out var mine) || !stoodAtStart.TryGetValue(foe, out var hers)) return float.NaN;
+            return (hers.LostBy(foe.Damage) - mine.LostBy(ship.Damage)) / run;
+        }
+
+        /// <summary>Every ship's stand at the start (the first time it is seen), and the moment the first blood was drawn.</summary>
+        void WatchRun()
+        {
+            foreach (var ship in ShipTeam.All)
+            {
+                if (ship == null || !ship.isActiveAndEnabled || ship.Damage == null) continue;
+                if (!stoodAtStart.TryGetValue(ship, out var st)) stoodAtStart[ship] = st = Stand.Of(ship.Damage);
+                if (firstBlood < 0f && Mathf.Abs(st.LostBy(ship.Damage)) > 1e-4f) firstBlood = Time.time;
+            }
+        }
 
         /// <summary>
         /// A move, scored from before a collision that already happened: what the blow took from each ship is added
         /// back (the move is judged with the blow itself in it).
         /// </summary>
-        void AddMove(ShipTeam ship, string move, ShipTeam other, ShipDamage.CollisionDamage mine, ShipDamage.CollisionDamage hers)
+        void AddMove(ShipTeam ship, string move, ShipTeam other, ShipDamage.CollisionDamage mine, ShipDamage.CollisionDamage hers, float window = 0f)
         {
             if (summary == null || ship == null || ship.Damage == null) return;
             var foe = Foe(ship);
             if (foe == null || foe.Damage == null) return;
             bool back = other != null && foe == other;
+            Stand my = Stand.Of(ship.Damage), her = Stand.Of(foe.Damage);
+            if (back) { my.men += mine.crew; my.hp += mine.hp; her.men += hers.crew; her.hp += hers.hp; }
             moves.Add(new PendingMove
             {
                 ship = ship, foe = foe, move = move, player = IsPlayer(ship), t = Time.time,
                 dist = (foe.transform.position - ship.transform.position).magnitude,
-                myMen = ship.Damage.Crew + (back ? mine.crew : 0), myHp = ship.Damage.HullHP + (back ? mine.hp : 0f),
-                herMen = foe.Damage.Crew + (back ? hers.crew : 0), herHp = foe.Damage.HullHP + (back ? hers.hp : 0f),
+                window = window > 0f ? window : BotKnowledge.MoveWindow, usual = UsualPerSecond(ship, foe), mine = my, hers = her,
             });
         }
 
@@ -223,31 +296,43 @@ namespace SailingGame.AI
             End();
         }
 
-        /// <summary>Moves whose 20 s are up (or every one with at least 5 s, when the battle ends): scored, logged, kept.</summary>
+        /// <summary>
+        /// Moves whose time is up (20 s, or the move's own window; every one with at least 5 s when the battle ends):
+        /// scored, logged, kept. The score is the exchange over that time (Stand.LostBy: men, hull, water, rig). The
+        /// verdict (2026-12-11) is the score against what the same time of this battle was costing him anyway
+        /// (BotKnowledge.VerdictEdge) as well as against zero (GoodScore): in a battle he is losing every move scored
+        /// "bad" and in one he is winning every move "good", whatever it did. Too early to tell the battle's run (40 s
+        /// from the first blood) — against zero alone.
+        /// </summary>
         void ScoreMoves(bool all)
         {
             for (int i = moves.Count - 1; i >= 0; i--)
             {
                 var m = moves[i];
                 float age = Time.time - m.t;
-                if (age < BotKnowledge.MoveWindow && !(all && age >= 5f)) { if (all) moves.RemoveAt(i); continue; }
+                if (age < m.window && !(all && age >= 5f)) { if (all) moves.RemoveAt(i); continue; }
                 moves.RemoveAt(i);
                 if (m.ship == null || m.foe == null || m.ship.Damage == null || m.foe.Damage == null) continue;
-                var me = m.ship.Damage;
-                var her = m.foe.Damage;
-                float dealt = (m.herMen - her.Crew) / Mathf.Max(her.crewMax, 1f) + (m.herHp - her.HullHP) / Mathf.Max(her.hullHPMax, 1f);
-                float taken = (m.myMen - me.Crew) / Mathf.Max(me.crewMax, 1f) + (m.myHp - me.HullHP) / Mathf.Max(me.hullHPMax, 1f);
-                float score = (dealt - taken) * Mathf.Min(1f, BotKnowledge.MoveWindow / Mathf.Max(age, 1f));
-                string verdict = score > BotKnowledge.GoodScore ? "good" : score < -BotKnowledge.GoodScore ? "bad" : "even";
-                Debug.Log($"[Moves] {m.ship.name}{(m.player ? " (player)" : "")}: {m.move} at {m.dist:F0} m → {score * 100f:+0.0;-0.0}% ({verdict}; " +
-                          $"dealt {dealt * 100f:F1}%, took {taken * 100f:F1}%)");
-                MoveScored?.Invoke(m.ship, m.player, m.move, m.dist, score, verdict);
-                summary?.moves.Add(new BotKnowledge.MoveRow { player = m.player, move = m.move, dist = m.dist, score = score });
+                float dealt = m.hers.LostBy(m.foe.Damage), taken = m.mine.LostBy(m.ship.Damage);
+                // v39: less what broadsides fired before the move did after it (the water from their holes still counts)
+                dealt -= m.hersEarlyMen / Mathf.Max(m.foe.Damage.crewMax, 1f) + m.hersEarlyHp / Mathf.Max(m.foe.Damage.hullHPMax, 1f);
+                taken -= m.mineEarlyMen / Mathf.Max(m.ship.Damage.crewMax, 1f) + m.mineEarlyHp / Mathf.Max(m.ship.Damage.hullHPMax, 1f);
+                float score = (dealt - taken) * Mathf.Min(1f, m.window / Mathf.Max(age, 1f));
+                float usual = float.IsNaN(m.usual) ? 0f : m.usual * Mathf.Min(age, m.window);
+                float edge = score - usual;
+                // Both: good in itself and better than the battle's run (a move in whose time nothing happened is "even",
+                // however the battle goes — arena run "v34_check2": by the run alone, 81% of the moves were good or bad)
+                string verdict = score > BotKnowledge.GoodScore && edge > BotKnowledge.VerdictEdge ? "good"
+                               : score < -BotKnowledge.GoodScore && edge < -BotKnowledge.VerdictEdge ? "bad" : "even";
+                Debug.Log($"[Moves] {m.ship.name}{(m.player ? " (player)" : "")}: {m.move} at {m.dist:F0} m → {score * 100f:+0.0;-0.0}% over {m.window:F0} s " +
+                          $"({verdict}; dealt {dealt * 100f:F1}%, took {taken * 100f:F1}%; the battle's run {usual * 100f:+0.0;-0.0}%)");
+                MoveScored?.Invoke(m.ship, m.player, m.move, m.dist, score, usual, verdict);
+                summary?.moves.Add(new BotKnowledge.MoveRow { player = m.player, move = m.move, dist = m.dist, score = score, window = m.window, usual = usual });
                 if (file != null)
                 {
                     Begin("move");
                     Str("ship", m.ship.name); Bool("player", m.player); Str("move", m.move); Num("at", m.t - started);
-                    Num("dist", m.dist); Num("score", score); Str("verdict", verdict);
+                    Num("dist", m.dist); Num("score", score); Num("window", m.window); Num("usual", usual); Str("verdict", verdict);
                     End();
                 }
             }
@@ -314,6 +399,8 @@ namespace SailingGame.AI
             rows.Clear();
             ScoreMoves(true);
             moves.Clear();
+            stoodAtStart.Clear();
+            firstBlood = -1f;
             positions.Clear();
             posRows.Clear();
             nextPos = 0f;
@@ -462,6 +549,7 @@ namespace SailingGame.AI
             }
             if (!ended)
             {
+                WatchRun();
                 ScoreMoves(false);
                 ScorePositions(false);
                 if (Time.time >= nextPos) { nextPos = Time.time + BotKnowledge.PositionInterval; TakePositions(); }
@@ -558,6 +646,7 @@ namespace SailingGame.AI
 
         void OnVolleyFired(ShipCannons cannons, Broadside side, int volley, int guns, AmmoType ammo)
         {
+            if (volley != 0) { volleyFiredAt[volley] = Time.time; if (volleyFiredAt.Count > 2000) volleyFiredAt.Clear(); }
             if (file == null) return;
             var ship = cannons.GetComponent<ShipTeam>();
             if (ship == null) return;
@@ -630,6 +719,14 @@ namespace SailingGame.AI
 
         void OnHitDone(ShipDamage ship, CannonballSystem.ShipHit h, int crew, float hp, int guns, int masts)
         {
+            // v39: a ball of a broadside fired before a move is not that move's doing (PendingMove.mineEarly / hersEarly)
+            if (h.volley != 0 && ship != null && volleyFiredAt.TryGetValue(h.volley, out float firedAt))
+                foreach (var m in moves)
+                {
+                    if (firedAt >= m.t) continue;
+                    if (m.ship != null && m.ship.Damage == ship) { m.mineEarlyMen += crew; m.mineEarlyHp += hp; }
+                    else if (m.foe != null && m.foe.Damage == ship) { m.hersEarlyMen += crew; m.hersEarlyHp += hp; }
+                }
             if (file == null || h.volley == 0) return;
             if (!tallies.TryGetValue(h.volley, out var map)) tallies[h.volley] = map = new Dictionary<ShipDamage, Tally>();
             if (!map.TryGetValue(ship, out var tl)) map[ship] = tl = new Tally();

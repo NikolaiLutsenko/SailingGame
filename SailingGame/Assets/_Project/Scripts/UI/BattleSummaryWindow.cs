@@ -186,7 +186,7 @@ namespace SailingGame.UI
             }
             GUI.Label(new Rect(r.x, r.y, r.width, 22), "Рішення капітана", head);
             GUI.Label(new Rect(r.x, r.y + 22, r.width, 18),
-                $"рішень {n} (так — {yes}); оцінені за 20 с: вдалих {g}, невдалих {b}, нейтральних {ev}. Оцінка — обмін шкодою: його втрати мінус наші (люди + корпус).", small);
+                $"рішень {n} (так — {yes}); оцінені: вдалих {g}, невдалих {b}, нейтральних {ev}. Оцінка — обмін шкодою за час дії: його втрати мінус наші (люди, корпус, вода, рангоут); «вдало» — у плюс і краще, ніж бій ішов і так; «невдало» — у мінус і гірше.", small);
             float timeW = 52f, verdictW = 96f, textW = r.width - timeW - verdictW - 30f;
             float total = 0f;
             var heights = new float[list.Count];
@@ -207,8 +207,10 @@ namespace SailingGame.UI
                 {
                     st = e.verdict == "good" ? good : e.verdict == "bad" ? bad : even;
                     v = $"{(e.verdict == "good" ? "вдало" : e.verdict == "bad" ? "невдало" : "нейтрально")} {e.score * 100f:+0.0;-0.0}%";
+                    // Against how the battle was going anyway: that is what the verdict is given by
+                    if (Mathf.Abs(e.usual) >= 0.005f) v += $"\nбій і так: {e.usual * 100f:+0.0;-0.0}%";
                 }
-                GUI.Label(new Rect(timeW + textW + 6, y, verdictW + 10, 20), v, st);
+                GUI.Label(new Rect(timeW + textW + 6, y, verdictW + 10, 36), v, st);
                 y += heights[i];
             }
             GUI.EndScrollView();

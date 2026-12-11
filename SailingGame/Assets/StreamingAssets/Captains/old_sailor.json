@@ -23,7 +23,6 @@
     "tricks": {
         "cripple": 0.7,
         "feint": 0.0,
-        "ambush": 0.6,
         "tacticalRepair": 0.9,
         "crossBow": 0.0,
         "mastHunt": 0.0,

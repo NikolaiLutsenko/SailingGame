@@ -69,8 +69,11 @@ namespace SailingGame.Ship
         [Tooltip("A topmast or topgallant mast shot away hangs off its cap at this angle from upright, degrees min..max " +
                  "(held by its rigging)")]
         public Vector2 partHang = new Vector2(100f, 125f);
-        [Tooltip("Seconds to send a part shot away back up (repairs)")]
-        public float partRaiseTime = 4f;
+        [Tooltip("Seconds to send a topmast shot away back up (repairs; MECHANICS.md M2.10). 2026-12-11: was 4 s for any part — " +
+                 "the player's chain brought a topmast down and it stood again before his guns were reloaded")]
+        public float topmastRaiseTime = 30f;
+        [Tooltip("...and a topgallant mast (only once its topmast stands)")]
+        public float topgallantRaiseTime = 20f;
 
         public int Count => masts.Length;
         public bool IsDown(int i) => state != null && i >= 0 && i < state.Length && state[i].down;
@@ -486,7 +489,7 @@ namespace SailingGame.Ship
             public Quaternion homeRot;
             public float cutY;                 // along the mast, the mast pivot's space
             public bool down, landed, raising;
-            public float angle, speed, rest, raiseStart, raiseFrom;
+            public float angle, speed, rest, raiseStart, raiseFrom, raiseTime;
             public Vector3 axis;
             public readonly List<Transform> yards = new List<Transform>();
             public readonly List<GameObject> hidden = new List<GameObject>();
@@ -498,6 +501,40 @@ namespace SailingGame.Ship
         public bool HasPart(int i, int part) => parts != null && i >= 0 && i < masts.Length && part >= 0 && part < 2 && parts[i, part] != null;
         /// <summary>The part of mast i is shot away.</summary>
         public bool IsPartDown(int i, int part) => HasPart(i, part) && parts[i, part].down;
+        /// <summary>The part of mast i is on its way back up (it still counts as down until it stands).</summary>
+        public bool IsPartRaising(int i, int part) => HasPart(i, part) && parts[i, part].raising;
+
+        /// <summary>Parts of the standing masts shot away (raising or not), and the seconds left to send them all up.</summary>
+        public int PartsDown(out float secondsLeft)
+        {
+            int n = 0;
+            secondsLeft = 0f;
+            if (parts == null) return 0;
+            for (int i = 0; i < masts.Length; i++)
+                for (int k = 0; k < 2; k++)
+                {
+                    if (IsDown(i) || !IsPartDown(i, k)) continue;
+                    n++;
+                    var p = parts[i, k];
+                    secondsLeft += p.raising ? Mathf.Max(0f, p.raiseTime - (Time.time - p.raiseStart)) : PartRaiseTime(k);
+                }
+            return n;
+        }
+
+        /// <summary>Some part of a standing mast is on its way back up.</summary>
+        public bool AnyPartRaising
+        {
+            get
+            {
+                if (parts == null) return false;
+                for (int i = 0; i < masts.Length; i++)
+                    for (int k = 0; k < 2; k++) if (IsPartRaising(i, k)) return true;
+                return false;
+            }
+        }
+
+        float PartRaiseTime(int part) => part == PartTopmast ? topmastRaiseTime : topgallantRaiseTime;
+
         /// <summary>
         /// What carries the point of mast i at height <paramref name="y"/> along it (the mast pivot's space): the topgallant
         /// or topmast part above its cap, else the mast itself. Hang a thing there and it goes with that piece when it is
@@ -783,8 +820,9 @@ namespace SailingGame.Ship
             if (!p.down || p.raising) return;
             p.raising = true;
             p.raiseStart = Time.time;
+            p.raiseTime = Mathf.Max(PartRaiseTime(part), 0.2f);
             p.raiseFrom = p.angle;
-            Debug.Log($"[Masts] {name}: {masts[i].name} {(part == PartTopmast ? "topmast" : "topgallant mast")} sent back up", this);
+            Debug.Log($"[Masts] {name}: {masts[i].name} {(part == PartTopmast ? "topmast" : "topgallant mast")} sent back up ({p.raiseTime:F0} s)", this);
         }
 
         void FinishPart(int i, int part)
@@ -843,7 +881,7 @@ namespace SailingGame.Ship
                     if (p == null || !p.down) continue;
                     if (p.raising)
                     {
-                        float t = Mathf.Clamp01((Time.time - p.raiseStart) / Mathf.Max(partRaiseTime, 0.2f));
+                        float t = Mathf.Clamp01((Time.time - p.raiseStart) / Mathf.Max(p.raiseTime, 0.2f));
                         p.angle = p.raiseFrom * (1f - Mathf.SmoothStep(0f, 1f, t));
                         p.pivot.localRotation = Quaternion.AngleAxis(p.angle, p.axis) * p.homeRot;
                         if (t >= 1f) FinishPart(i, k);

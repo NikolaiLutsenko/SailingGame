@@ -160,7 +160,7 @@ namespace SailingGame.Combat
                     sailSpeedKept = 0.9f;
                     holeScale = 0.3f;
                     splinterScale = 0.5f;
-                    hullDamage = 0.2f; mastDamage = 3.3f; yardDamage = 4.4f; sailDamage = 11f;   // 2026-12-11 (v26): +10% (was 3 / 4 / 10)
+                    hullDamage = 0.2f; mastDamage = 3.8f; yardDamage = 5.05f; sailDamage = 12.65f;   // 2026-12-11 (v39, the user: a little more): +15% (was 3.3 / 4.4 / 11); (v26): +10% (was 3 / 4 / 10)
                     rigDamageSailsSet = 1.2f; rigDamageSailsFurled = 0.4f;
                     gunDamage = 0.3f;
                     crewKillsHull = new Vector2Int(0, 2);
@@ -189,7 +189,7 @@ namespace SailingGame.Combat
                     sailHoleRadius = 0.14f;
                     hullHPScale = 0.0446f;   // 2026-12-07: +20%; 2026-12-08: -7%
                     crewKillScale = 0.744f;  // 2026-12-07: -20%; 2026-12-08: -7%
-                    crewKillFalloff = new Vector3(107f, 93f, 0.91f);
+                    crewKillFalloff = new Vector3(101f, 93f, 0.91f);   // v39 (2026-12-11, the user): full ×2.8 out to ~175 m (101 m/s; was 107 m/s ≈ 120 m), down to ×0.91 by ~250 m
                     crewKillNear = 2.8f;   // 2026-12-11 (v30): x4 the men a round shot kills within ~100 m (was x1.43), down to x0.91 at its reach   // 2026-12-08: -9% from ~120 m (107 m/s) to ~250 m (93 m/s)   // x2 the area of a musket-ball hole: grape is the anti-canvas shot
                     hullDamage = 0f; mastDamage = 0.0465f; yardDamage = 0.093f; sailDamage = 0.279f;   // 2026-12-08: -7%; 2026-12-07: /2 (9 pellets: ~3x a round shot, ~1/3.7 of chain)
                     rigDamageSailsSet = 1.2f; rigDamageSailsFurled = 0.4f;

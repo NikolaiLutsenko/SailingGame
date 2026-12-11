@@ -23,7 +23,6 @@
     "tricks": {
         "cripple": 0.0,
         "feint": 0.0,
-        "ambush": 0.7,
         "tacticalRepair": 0.0,
         "crossBow": 0.0,
         "mastHunt": 0.0,
@@ -31,8 +30,5 @@
         "hitRepairer": 0.0,
         "chase": 0.0
     },
-    "habits": [
-        "opensFar",
-        "slowThinker"
-    ]
+    "habits": []
 }

@@ -1149,6 +1149,22 @@ namespace SailingGame.Ship
             return breakPlace[mast];
         }
 
+        /// <summary>Every standing mast: a part whose section is back under its limit is sent up (the topgallant once the topmast stands).</summary>
+        public void RaiseDueParts()
+        {
+            for (int i = 0; i < sectionDamage.Length; i++) RaiseParts(i);
+        }
+
+        /// <summary>A topmast or topgallant on its way back up.</summary>
+        public bool RaisingPart => masts != null && masts.AnyPartRaising;
+
+        /// <summary>Parts shot away off standing masts, still down or on their way up, and the seconds to send them all up.</summary>
+        public int PartsDown(out float secondsLeft)
+        {
+            secondsLeft = 0f;
+            return masts != null ? masts.PartsDown(out secondsLeft) : 0;
+        }
+
         /// <summary>Repairs brought a section back under a part's limit: the part goes back up (M2.2).</summary>
         void RaiseParts(int mast)
         {
