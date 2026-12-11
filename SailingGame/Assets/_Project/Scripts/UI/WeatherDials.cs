@@ -174,13 +174,15 @@ namespace SailingGame.UI
         Texture2D[] nightMasks, nightLines, nightIcons;
         int duskTime = -1, dawnTime = -1;   // the twilight nights (indices in the base)
         int[] nightTime = new int[0];       // the midnights, left to right on their arc
-        const float NightSweep = 24f, NightIn = DialArt.OuterIn, NightOut = 0.897f;   // a segment's degrees; its edges, shares of the outer half side
+        const float NightIn = DialArt.OuterIn, NightOut = 0.897f;   // a segment's degrees; its edges, shares of the outer half side
 
-        /// <summary>A night's segment under the ring, screen degrees clockwise; the first on the left.</summary>
-        static void NightSegment(int k, int count, out float from, out float to)
+        /// <summary>A night's segment under the ring, screen degrees clockwise; the first on the left. Together they span the
+        /// night's zones of the ring, edge to edge, as the clouds span the precipitation (2026-12-11, the user).</summary>
+        void NightSegment(int k, int count, out float from, out float to)
         {
-            to = 180f + (count * 0.5f - k) * NightSweep;
-            from = to - NightSweep;
+            float sweep = (nightEdges[3] - nightEdges[0]) / Mathf.Max(count, 1);
+            to = nightEdges[3] - k * sweep;
+            from = to - sweep;
         }
 
         static Color NightColour(NightLight n) => n switch
@@ -238,8 +240,8 @@ namespace SailingGame.UI
             if (nights && mr >= DialR && mr < OR * NightOut + 6f)
                 for (int k = 0; k < nightTime.Length; k++)
                 {
-                    NightSegment(k, nightTime.Length, out float from, out _);
-                    if (Mathf.Repeat(ma - from, 360f) < NightSweep) { hoverKind = k; hover = hoverNight = -1; }
+                    NightSegment(k, nightTime.Length, out float from, out float to);
+                    if (Mathf.Repeat(ma - from, 360f) < to - from) { hoverKind = k; hover = hoverNight = -1; }
                 }
             TimeOfDay hoverTime = hover >= 0 ? db.times[zoneTime[hover]] : hoverKind >= 0 ? db.times[nightTime[hoverKind]]
                 : hoverNight >= 0 ? NightOf(hoverNight) : null;
