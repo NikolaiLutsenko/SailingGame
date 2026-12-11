@@ -1,0 +1,56 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace SailingGame.Ship
+{
+    /// <summary>
+    /// Where the ropes of every ship lead (MECHANICS.md -> M7.4): found on her model in the editor (Editor/SailRopeLeadsBuilder),
+    /// so that a rope's end lies on the rail or on a mast; read here at run time. Ship space.
+    /// </summary>
+    public static class SailRopeLeads
+    {
+        public const string ResourceName = "SailRopeLeads";
+
+        public enum Kind { Course, Lee, Deck, Yard }
+
+        /// <summary>A rope from a sail's free corner (<see cref="ShipSailRopes"/>).</summary>
+        [Serializable]
+        public class Corner
+        {
+            public int sail, side;
+            public Kind kind;
+            public float radius;
+            [Tooltip("Course: the sheet's lead (aft). Lee: on the side of local x +. Yard: on the yard below, in the frame of the sail's own yard")]
+            public Vector3 end;
+            [Tooltip("Course: the tack's lead (forward). Lee: the same as end on the other side")]
+            public Vector3 other;
+        }
+
+        /// <summary>A brace that leads elsewhere than in the model (<see cref="ShipYardRopes"/>): the rope object, which rope of it.</summary>
+        [Serializable] public class Brace { public string rope; public int index; public Vector3 to; }
+
+        [Serializable] public class ShipLeads { public string key; public Corner[] corners; public Brace[] braces; }
+
+        [Serializable] public class File { public List<ShipLeads> ships = new List<ShipLeads>(); }
+
+        static File file;
+
+        /// <summary>The same for every ship of one model (the objects are named Ally, Enemy1 … in the scenes).</summary>
+        public static string KeyOf(ShipHull hull, ShipSails sails) =>
+            FormattableString.Invariant($"{sails.sails.Length} sails, hull {hull.zMin:F1}..{hull.zMax:F1}");
+
+        /// <summary>This ship's leads; null = not found yet for her model (menu SailingGame → Find Sail Rope Leads).</summary>
+        public static ShipLeads Of(ShipHull hull, ShipSails sails)
+        {
+            if (hull == null || sails == null) return null;
+            if (file == null)
+            {
+                var text = Resources.Load<TextAsset>(ResourceName);
+                file = text != null ? JsonUtility.FromJson<File>(text.text) : new File();
+            }
+            string key = KeyOf(hull, sails);
+            return file.ships.Find(s => s.key == key);
+        }
+    }
+}

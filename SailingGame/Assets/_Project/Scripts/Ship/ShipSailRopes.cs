@@ -1,0 +1,213 @@
+using System.Collections.Generic;
+using Unity.Burst;
+using Unity.Collections;
+using Unity.Jobs;
+using Unity.Mathematics;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace SailingGame.Ship
+{
+    /// <summary>
+    /// The ropes that hold the sails' free lower corners (MECHANICS.md -> M7.4), one a corner: a course's to the ship's side
+    /// (its sheet, led aft; the clew braced round forward: its tack, led forward), a jib's or staysail's sheet to the lee
+    /// side, the spanker's to the deck, an upper square sail's sheet to the yard below. They follow the canvas (<see cref="ShipSails.Clew"/>). One mesh and one draw call
+    /// per ship, any ship: the leads are found on her model (<see cref="SailRopeLeads"/>). Looks only. Added by ShipSails.
+    /// </summary>
+    [DefaultExecutionOrder(50)] // after ShipSails has its shapes
+    public class ShipSailRopes : MonoBehaviour
+    {
+        const int Rings = 6, Sides = 3;
+        const float ShiftTime = 1.5f;               // s, the crew takes the rope from one lead to the other
+        const float Taut = 1.004f, Loose = 1.012f;  // length of a rope, share of the distance it spans
+
+        class Rope
+        {
+            public SailRopeLeads.Corner lead;
+            public float length;
+            public bool toOther;    // leads to lead.other
+            public float blend;     // 0 = at lead.end, 1 = at lead.other
+        }
+
+        struct Span { public float3 a, b; public float sag, radius; }
+
+        struct Vertex { public float3 position, normal; public float4 tangent; }
+
+        [BurstCompile(FloatMode = FloatMode.Fast)]
+        struct TubeJob : IJob
+        {
+            [ReadOnly] public NativeArray<Span> spans;
+            public NativeArray<Vertex> vertices;
+            public NativeArray<float3> box;
+
+            public void Execute()
+            {
+                float3 mn = float.MaxValue, mx = float.MinValue;
+                for (int s = 0; s < spans.Length; s++)
+                {
+                    var sp = spans[s];
+                    for (int r = 0; r < Rings; r++)
+                    {
+                        float t = (float)r / (Rings - 1);
+                        float3 p = math.lerp(sp.a, sp.b, t) - new float3(0f, sp.sag * 4f * t * (1f - t), 0f);
+                        float3 dir = math.normalizesafe(sp.b - sp.a - new float3(0f, sp.sag * 4f * (1f - 2f * t), 0f), new float3(0f, 0f, 1f));
+                        float3 right = math.normalizesafe(math.cross(dir, math.abs(dir.y) < 0.95f ? new float3(0f, 1f, 0f) : new float3(1f, 0f, 0f)));
+                        float3 up = math.cross(right, dir);
+                        for (int k = 0; k < Sides; k++)
+                        {
+                            math.sincos(2f * math.PI * k / Sides, out float sn, out float cs);
+                            float3 n = right * cs + up * sn;
+                            vertices[(s * Rings + r) * Sides + k] = new Vertex { position = p + n * sp.radius, normal = n, tangent = new float4(dir, 1f) };
+                        }
+                        if (sp.radius > 0f) { mn = math.min(mn, p); mx = math.max(mx, p); }
+                    }
+                }
+                box[0] = mn;
+                box[1] = mx;
+            }
+        }
+
+        readonly List<Rope> ropes = new List<Rope>();
+        ShipSails sails;
+        ShipHull hull;
+        Mesh mesh;
+        MeshRenderer view;
+        NativeArray<Span> spans;
+        NativeArray<Vertex> verts;
+        NativeArray<float3> box;
+
+        const MeshUpdateFlags NoChecks = MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontRecalculateBounds |
+                                         MeshUpdateFlags.DontResetBoneBounds;
+
+        void Awake()
+        {
+            sails = GetComponent<ShipSails>();
+            hull = GetComponent<ShipHull>();
+            var material = RopeMaterial();
+            if (sails == null || hull == null || material == null) { enabled = false; return; }
+            var leads = SailRopeLeads.Of(hull, sails);
+            if (leads == null) Debug.LogWarning($"[SailRopes] {name}: no leads for this model ({SailRopeLeads.KeyOf(hull, sails)}), no ropes: run SailingGame → Find Sail Rope Leads");
+            else foreach (var c in leads.corners) ropes.Add(new Rope { lead = c });
+            if (ropes.Count == 0) { enabled = false; return; }
+            BuildMesh(material);
+        }
+
+        /// <summary>The ropes of this ship already there (braces, lifts); none: any rope of hers.</summary>
+        Material RopeMaterial()
+        {
+            var yard = GetComponent<ShipYardRopes>();
+            if (yard != null)
+                foreach (var r in yard.ropes)
+                    if (r?.filter != null && r.filter.TryGetComponent<MeshRenderer>(out var mr) && mr.sharedMaterial != null) return mr.sharedMaterial;
+            foreach (var mr in GetComponentsInChildren<MeshRenderer>(true))
+                foreach (var m in mr.sharedMaterials)
+                    if (m != null && m.name.Contains("Rope")) return m;
+            return null;
+        }
+
+        void BuildMesh(Material material)
+        {
+            int n = ropes.Count * Rings * Sides;
+            spans = new NativeArray<Span>(ropes.Count, Allocator.Persistent);
+            verts = new NativeArray<Vertex>(n, Allocator.Persistent);
+            box = new NativeArray<float3>(2, Allocator.Persistent);
+            mesh = new Mesh { name = "SailRopes" };
+            mesh.MarkDynamic();
+            // The ship's surface shader wants her ship-space position in UV2 (dirt, shade); no UV3 normal = no planks
+            mesh.SetVertexBufferParams(n,
+                new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3, 0),
+                new VertexAttributeDescriptor(VertexAttribute.Normal, VertexAttributeFormat.Float32, 3, 0),
+                new VertexAttributeDescriptor(VertexAttribute.Tangent, VertexAttributeFormat.Float32, 4, 0),
+                new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 2, 1),
+                new VertexAttributeDescriptor(VertexAttribute.TexCoord2, VertexAttributeFormat.Float32, 3, 1),
+                new VertexAttributeDescriptor(VertexAttribute.TexCoord3, VertexAttributeFormat.Float32, 3, 1));
+            var fixedData = new float[n * 8];
+            var tris = new ushort[ropes.Count * (Rings - 1) * Sides * 6];
+            int t = 0;
+            for (int s = 0; s < ropes.Count; s++)
+            for (int r = 0; r < Rings; r++)
+            for (int k = 0; k < Sides; k++)
+            {
+                int v = (s * Rings + r) * Sides + k, next = (s * Rings + r) * Sides + (k + 1) % Sides;
+                var lead = ropes[s].lead;
+                Vector3 e = lead.end;
+                if (lead.kind == SailRopeLeads.Kind.Yard) e = transform.InverseTransformPoint(sails.sails[lead.sail].frame.TransformPoint(e));
+                fixedData[v * 8] = (float)k / Sides;
+                fixedData[v * 8 + 1] = r * 6f;
+                fixedData[v * 8 + 2] = e.x; fixedData[v * 8 + 3] = e.y + 4f; fixedData[v * 8 + 4] = e.z;
+                if (r == Rings - 1) continue;
+                int b = v + Sides, bNext = next + Sides;
+                tris[t++] = (ushort)v; tris[t++] = (ushort)b; tris[t++] = (ushort)next;
+                tris[t++] = (ushort)next; tris[t++] = (ushort)b; tris[t++] = (ushort)bNext;
+            }
+            mesh.SetVertexBufferData(fixedData, 0, 0, fixedData.Length, 1, NoChecks);
+            mesh.SetIndexBufferParams(tris.Length, IndexFormat.UInt16);
+            mesh.SetIndexBufferData(tris, 0, 0, tris.Length, NoChecks);
+            mesh.SetSubMesh(0, new SubMeshDescriptor(0, tris.Length), NoChecks);
+
+            // Under "Rig", so the see-through rig by the camera takes the ropes too (RigSeeThrough)
+            var go = new GameObject("SailRopes");
+            go.layer = gameObject.layer;
+            go.transform.SetParent(transform.Find("Rig") != null ? transform.Find("Rig") : transform, false);
+            go.transform.SetPositionAndRotation(transform.position, transform.rotation);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            view = go.AddComponent<MeshRenderer>();
+            view.sharedMaterial = material;
+            view.shadowCastingMode = ShadowCastingMode.Off;
+            UpdateRopes(0f);
+        }
+
+        void LateUpdate()
+        {
+            if (view == null || !view.isVisible) return;
+            using var perf = SailingGame.Core.PerfTimer.Measure("SailRopes");
+            UpdateRopes(Time.deltaTime);
+        }
+
+        void UpdateRopes(float dt)
+        {
+            float lee = sails.Leeward;
+            for (int i = 0; i < ropes.Count; i++)
+            {
+                var r = ropes[i];
+                if (!sails.Clew(r.lead.sail, r.lead.side, out var clew)) { spans[i] = default; r.length = 0f; continue; }
+                float slack = Taut;
+                if (r.lead.kind == SailRopeLeads.Kind.Course)
+                {
+                    // Before the wind both clews are held aft; braced up, the clew that goes forward is held by its tack
+                    // (one or the other, never left between them in the air)
+                    float forward = -r.lead.side * hull.bowSign * Mathf.Sin(sails.Brace * Mathf.Deg2Rad);
+                    r.toOther = forward > (r.toOther ? 0.3f : 0.4f);
+                    slack = 0.5f * (Taut + Loose);
+                }
+                else if (r.lead.kind == SailRopeLeads.Kind.Lee)
+                {
+                    r.toOther = lee < (r.toOther ? 0.1f : -0.1f);
+                    slack = Mathf.Lerp(Loose, Taut, sails.Fill);
+                }
+                r.blend = r.length <= 0f ? (r.toOther ? 1f : 0f) : Mathf.MoveTowards(r.blend, r.toOther ? 1f : 0f, dt / ShiftTime);
+                Vector3 end = Vector3.Lerp(r.lead.end, r.lead.other, Mathf.SmoothStep(0f, 1f, r.blend));
+                if (r.lead.kind == SailRopeLeads.Kind.Yard)
+                    end = transform.InverseTransformPoint(sails.sails[r.lead.sail].frame.TransformPoint(end));
+                // The crew keeps it at that length; a quick swing of the canvas pulls it taut or lets it sag
+                float d = Vector3.Distance(clew, end);
+                r.length = r.length <= 0f ? d * slack : Mathf.Lerp(r.length, d * slack, 1f - Mathf.Exp(-1.2f * dt));
+                float sag = Mathf.Min(Mathf.Sqrt(0.375f * d * Mathf.Max(r.length - d, 0f)), 0.12f * d);
+                spans[i] = new Span { a = clew, b = end, sag = sag, radius = r.lead.radius };
+            }
+            new TubeJob { spans = spans, vertices = verts, box = box }.Run();
+            mesh.SetVertexBufferData(verts, 0, 0, verts.Length, 0, NoChecks);
+            Vector3 mn = box[0], mx = box[1];
+            mesh.bounds = mn.x <= mx.x ? new Bounds((mn + mx) * 0.5f, mx - mn)
+                                       : new Bounds(new Vector3(hull.centerX, hull.deckY + 10f, 0f), Vector3.one * 20f);
+        }
+
+        void OnDestroy()
+        {
+            if (spans.IsCreated) spans.Dispose();
+            if (verts.IsCreated) verts.Dispose();
+            if (box.IsCreated) box.Dispose();
+            if (mesh != null) Destroy(mesh);
+        }
+    }
+}

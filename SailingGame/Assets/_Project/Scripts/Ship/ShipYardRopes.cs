@@ -36,6 +36,7 @@ namespace SailingGame.Ship
         void Awake()
         {
             states = new State[ropes.Length];
+            var leads = SailRopeLeads.Of(GetComponent<ShipHull>(), GetComponent<ShipSails>());
             for (int i = 0; i < ropes.Length; i++)
             {
                 var r = ropes[i];
@@ -47,21 +48,29 @@ namespace SailingGame.Ship
                 mesh.MarkDynamic();
                 r.filter.sharedMesh = mesh;
                 var st = new State { mesh = mesh, rest = mesh.vertices };
-                st.verts = (Vector3[])st.rest.Clone();
                 st.t = new float[st.rest.Length];
+                var shift = new Vector3[r.endsA.Length];
+                // Braces led elsewhere than in the model: those cut through sails (SailRopeLeads)
+                if (leads?.braces != null)
+                    foreach (var lead in leads.braces)
+                        if (lead.rope == r.filter.name && lead.index < shift.Length)
+                            shift[lead.index] = r.filter.transform.InverseTransformPoint(transform.TransformPoint(lead.to)) - r.endsB[lead.index];
                 // Each vertex: how far along the nearest of the ropes it is
                 for (int v = 0; v < st.rest.Length; v++)
                 {
                     Vector3 p = st.rest[v];
                     float bestD = float.MaxValue;
+                    int rope = -1;
                     for (int k = 0; k < r.endsA.Length; k++)
                     {
                         Vector3 ab = r.endsB[k] - r.endsA[k];
                         float t = Mathf.Clamp01(Vector3.Dot(p - r.endsA[k], ab) / Mathf.Max(ab.sqrMagnitude, 1e-4f));
                         float d = (r.endsA[k] + ab * t - p).sqrMagnitude;
-                        if (d < bestD) { bestD = d; st.t[v] = t; }
+                        if (d < bestD) { bestD = d; st.t[v] = t; rope = k; }
                     }
+                    if (rope >= 0) st.rest[v] = p + shift[rope] * st.t[v];
                 }
+                st.verts = (Vector3[])st.rest.Clone();
                 st.invA = r.restA.inverse;
                 st.invB = r.restB.inverse;
                 states[i] = st;

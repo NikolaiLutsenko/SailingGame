@@ -33,6 +33,11 @@ namespace SailingGame.Ship
         public float depth;         // belly depth scale, m
         public float amount;        // belly with inertia (spring), ~1 = full
         public float footBelly;     // square: how free the foot is
+        public float bend;          // square: how far the cloth turns from head to foot in the middle, radians (its belly)
+        public float cut;           // square: length of the cloth at the side edges, share of the height it hangs
+        public float sheetPlay;     // square: how far a clew can stray from where its sheet holds it, m
+        public float burstA, burstB, burstFoot;   // height of the edges' flutter now, m (the job works them out)
+        public float flutter;       // phase of the free edges' flutter, radians (0 .. 2 pi)
         public float skew;          // square: deepest point moves toward leeward
         public float windAcross;    // square: wind across the yard (local x)
         public float flowSign;      // square: which way the wind crosses the canvas
@@ -79,8 +84,45 @@ namespace SailingGame.Ship
         [NativeDisableParallelForRestriction] public NativeArray<float3> boundsMin, boundsMax;
 
         const float Pi = math.PI;
-        // Square sails: the side edges (leeches) bow out this part of the belly at the middle (cloth, not a rigid frame)
-        const float LeechBelly = 0.44f;
+        // Square sails: the side edges (leeches) bend this much of what the middle does (cloth, not a rigid frame)
+        const float LeechBend = 0.55f;
+        // How much the side edges flutter (2026-12-11, the user: 40% less)
+        const float SideFlutter = 0.6f;
+        // How far a course's clews swing, share of its height
+        const float CourseSway = 0.025f;
+        // The foot is cut in an arc (roach): the cloth is this much shorter in the middle, share of the height. A course's
+        // clews hang lower still (Steel 1794: the foot gored to drop the clews)
+        const float Roach = 0.05f, CourseRoach = 0.10f;
+        // Nothing holds a course's clews out: tack and sheet lead in to the ship's side. They come in by this share of
+        // the half-width, the cloth to spare goes into the belly of the foot
+        const float CourseDraw = 0.15f;
+        /// <summary>The bend of a full sail in a good wind, radians (<see cref="SailFrame.bend"/> at belly 1).</summary>
+        public const float FullBend = 1.6f;
+
+        /// <summary>Column c across the sail, 0..1: closer together at the edges, where the cloth flutters.</summary>
+        float Across01(int c)
+        {
+            float x = (float)c / columns;
+            return math.lerp(x, 0.5f - 0.5f * math.cos(Pi * x), 0.35f);
+        }
+
+        /// <summary>
+        /// Flutter of a free edge, m: waves running along it, at least <paramref name="shortest"/> m long (the grid cannot
+        /// carry shorter ones). <paramref name="along"/> = metres along the edge, <paramref name="burst"/>: Burst().
+        /// </summary>
+        static float EdgeFlutter(in SailFrame f, float along, float shortest, float seed, float burst)
+        {
+            float k = 2f * Pi / math.max(2.4f, shortest);
+            return burst * (math.sin(k * along - f.flutter + f.phase + seed)
+                          + 0.35f * math.sin(1.7f * k * along - 2f * f.flutter + seed * 2.3f));
+        }
+
+        /// <summary>How high an edge flutters now, m: it comes and goes (once per edge, not per vertex).</summary>
+        static float Burst(in SailFrame f, float seed)
+        {
+            float b = 0.55f + 0.45f * math.sin(0.83f * f.time + f.phase * 2.1f + seed) * math.sin(0.31f * f.time + f.phase + seed * 1.7f);
+            return (0.10f + 0.06f * f.hit + 0.35f * f.slack) * b * f.deployed;
+        }
 
         public void Execute(int i)
         {
@@ -90,20 +132,26 @@ namespace SailingGame.Ship
             int n = cols1 * (rows + 1);
             int b = i * n;
 
-            for (int r = 0; r <= rows; r++)
+            f.burstA = Burst(f, 0.7f);
+            f.burstB = Burst(f, 3.9f);
+            f.burstFoot = Burst(f, 5.3f);
             for (int c = 0; c <= columns; c++)
             {
-                float3 p;
-                float2 m, u01;
-                switch (f.kind)
+                var col = f.kind == 0 ? ColumnOf(f, c) : default;
+                for (int r = 0; r <= rows; r++)
                 {
-                    case 0: Square(f, r, c, out p, out m, out u01); break;
-                    case 1: Staysail(f, r, c, out p, out m, out u01); break;
-                    default: Gaff(f, r, c, out p, out m, out u01); break;
+                    float3 p;
+                    float2 m, u01;
+                    switch (f.kind)
+                    {
+                        case 0: Square(f, col, r, out p, out m, out u01); break;
+                        case 1: Staysail(f, r, c, out p, out m, out u01); break;
+                        default: Gaff(f, r, c, out p, out m, out u01); break;
+                    }
+                    int idx = b + r * cols1 + c;
+                    vertices[idx] = new SailVertex { position = p };
+                    if (writeUV) uvs[idx] = new SailUV { metres = m, unit = u01 };
                 }
-                int idx = b + r * cols1 + c;
-                vertices[idx] = new SailVertex { position = p };
-                if (writeUV) uvs[idx] = new SailUV { metres = m, unit = u01 };
             }
 
             // Normals from the grid (central differences); bounds
@@ -142,55 +190,115 @@ namespace SailingGame.Ship
 
         /// <summary>
         /// A square sail, row r = a fixed line of its cloth (0 = head at the yard, 1 = foot). Three stages blend:
-        ///  - set: hangs its full height, bellied by the wind (the belly comes as the clews are sheeted home);
+        ///  - set: cloth of constant length bent by the wind, its foot rising as it bends, the clews held by the sheets
+        ///    (MECHANICS.md -> M7.4; the bend comes as the clews are sheeted home);
         ///  - gathered (clewlines, buntlines): the clews and foot hauled up toward the yard, the corners first and inward, so
         ///    the canvas hangs in a short bunch, the middle lowest, the slack cloth in folds (4 rows a fold) fore and aft;
         ///  - rolled: that bunch taken up over the yard and rolled into a spiral on top of it, the foot first (the core).
         /// </summary>
-        void Square(in SailFrame f, int r, int c, out float3 p, out float2 m, out float2 u01)
+        void Square(in SailFrame f, in Column col, int r, out float3 p, out float2 m, out float2 u01)
         {
-            float height = math.max(f.p0.y - f.p1.y, 0.1f);
+            float height = col.height;
             float a = (float)r / rows;                  // where in the cloth: 0 head .. 1 foot
-            float u = (float)c / columns * 2f - 1f;
-            float across = 1f - u * u;
-            float g = f.gather;
+            float arch = 4f * a * (1f - a);             // 0 at the head and the foot, 1 half way
+            float u = col.u, across = col.across, gu = col.gu, g = f.gather;
+            float set = 1f - g;
 
             // --- hanging (set .. gathered)
-            // The corners come up sooner and go in toward the middle of the yard; the middle of the foot hangs lowest
-            float gu = math.saturate(g * (1f + 0.35f * math.abs(u)));
             float bunch = math.min(height, 1.6f) * (0.55f + 0.45f * across);       // depth of the clewed-up bunch, m
-            float drop = a * math.lerp(height, bunch, gu);
             float halfWidth = math.lerp(f.w0, f.w1, a);
             float halfHere = math.lerp(halfWidth, f.w0 * math.lerp(1f, 0.72f, a), gu);
-            float set = 1f - g;
-            float profile = (math.sin(Pi * a) + f.footBelly * a * a) / (1f + 0.25f * f.footBelly);
-            float acrossBelly = LeechBelly + (1f - LeechBelly) * across;
-            float shape = acrossBelly * (1f + f.skew * u) / (1f + math.abs(f.skew) * 0.25f);
-            float belly = f.depth * f.amount * shape * profile;
+            // The arc of the column (ColumnOf), down from the yard and out from it
+            math.sincos(col.from - col.turn * a, out float sn, out float cs);
+            float pinned = a * col.corner;
+            float down = col.perTurn * (col.sinFrom - sn) + col.pull.x * a;
+            float arc = col.perTurn * (cs - col.cosFrom);
+            float lean = math.abs(arc) * f.windAcross * f.sideShift * (1f - pinned);
+            float belly = arc + col.pull.y * a;
+            // A course's clews swing on their ropes, the lower part of the sail with them
+            down += col.sway.x * a * a;
+            belly += col.sway.y * a * a;
+            // The side edges are drawn in a little by the belly
+            halfHere *= 1f - (0.05f * math.saturate(math.abs(f.bend) / FullBend) * arch + (f.sheetPlay > 1f ? CourseDraw * a : 0f)) * set;
             float edge = math.max(a, math.abs(u));
             float alongFlow = u * (f.w0 + f.w1) * 0.5f * f.flowSign + a * height * 0.35f;
             float wave = Wave(f, alongFlow) * Mod(f, a * height);
-            float wobble = f.depth * wave * Amp(f, edge) * (0.3f + 0.7f * across) * a + 0.04f * g * wave * a;   // gathered: a little flap
-            float lean = math.abs(belly) * f.windAcross * f.sideShift;
-            // Slack cloth between the gathered lines: folds, as deep as the cloth has to spare (a zigzag of 4 rows)
-            float ratio = a > 1e-3f ? drop / (a * height) : 1f;
-            float fold = 4f * height / rows;
-            float pleat = 0.25f * fold * math.sqrt(math.max(1f - ratio * ratio, 0f))
-                        * math.sin(Pi * 0.5f * r + 0.9f * math.sin(u * 2.7f + f.phase)) * (0.6f + 0.4f * across);
-            float sag = 0.25f * gu * math.sin(Pi * a) * across;                     // the bunch bellies out a little
-            float3 hang = new float3(f.p0.x + u * halfHere + lean, f.p0.y - drop, f.p0.z)
-                        + new float3(0f, 0f, f.bowSign) * (belly + wobble + pleat + sag);
+            float wobble = f.depth * wave * Amp(f, edge) * (0.5f + 0.5f * across) * a * (1f - pinned) + 0.04f * g * wave * a;   // gathered: a little flap
+            // The free edges flutter: the side edges (the lee one, where the wind leaves the sail, more), and the foot
+            float side = SideFlutter * set * col.side * arch;
+            if (side > 0.01f) wobble += side * EdgeFlutter(f, a * height, 5f * height / rows, u > 0f ? 0.7f : 3.9f, u > 0f ? f.burstA : f.burstB);
+            float foot = 0.8f * set * math.smoothstep(0.75f, 1f, a) * math.saturate(across * 3f);
+            if (foot > 0.01f) wobble += foot * EdgeFlutter(f, u * halfWidth * f.flowSign, 9f * halfWidth / columns, 5.3f, f.burstFoot);
+            if (gu > 0f)
+            {
+                // Slack cloth between the gathered lines: folds, as deep as the cloth has to spare (a zigzag of 4 rows)
+                float ratio = math.lerp(height, bunch, gu) / height;
+                float fold = 4f * height / rows;
+                wobble += a > 1e-3f ? 0.25f * fold * math.sqrt(math.max(1f - ratio * ratio, 0f))
+                        * math.sin(Pi * 0.5f * r + 0.9f * math.sin(u * 2.7f + f.phase)) * (0.6f + 0.4f * across) : 0f;
+                wobble += 0.25f * gu * arch * across;                               // the bunch bellies out a little
+            }
+            p = new float3(math.lerp(f.p0.x, f.p1.x, a * set) + u * halfHere + lean,
+                           f.p0.y - math.lerp(down, a * bunch, gu),
+                           math.lerp(f.p0.z, f.p1.z, a * set) + f.bowSign * (belly + wobble));
 
-            // --- rolled up on top of the yard: a spiral of 1.15 turns, the foot at the core, the head out at the yard
-            float3 rolled = RollPoint(f, 1f - a, u, r);
-            // Rolling up takes the foot first; the head (already at the yard) last
-            float w = math.saturate(f.roll * 1.5f - (1f - a) * 0.5f);
-            w = w * w * (3f - 2f * w);
-            // On its way the cloth goes over the fore side of the yard, not through it
-            float3 over = new float3(0f, 0.15f, f.bowSign * (f.rollRadius + 0.35f)) * math.sin(Pi * w) * math.saturate(a * 4f);
-            p = math.lerp(hang, rolled, w) + over;
+            if (f.roll > 0f)
+            {
+                // --- rolled up on top of the yard: a spiral of 1.15 turns, the foot at the core, the head out at the yard
+                float3 rolled = RollPoint(f, 1f - a, u, r);
+                // Rolling up takes the foot first; the head (already at the yard) last
+                float w = math.saturate(f.roll * 1.5f - (1f - a) * 0.5f);
+                w = w * w * (3f - 2f * w);
+                // On its way the cloth goes over the fore side of the yard, not through it
+                float3 over = new float3(0f, 0.15f, f.bowSign * (f.rollRadius + 0.35f)) * math.sin(Pi * w) * math.saturate(a * 4f);
+                p = math.lerp(p, rolled, w) + over;
+            }
             m = new float2(u * halfWidth, a * height);
             u01 = new float2((u + 1f) * 0.5f, a);
+        }
+
+        /// <summary>What one column of a square sail's cloth has in common from head to foot.</summary>
+        struct Column
+        {
+            public float height, u, across, gu, corner, side;
+            public float from, turn, sinFrom, cosFrom, perTurn;     // the arc: slope at the yard, how far it turns, metres per radian
+            public float2 pull, sway;                               // at the foot, m (down, out)
+        }
+
+        Column ColumnOf(in SailFrame f, int c)
+        {
+            Column k;
+            k.height = math.max(f.p0.y - f.p1.y, 0.1f);
+            float u = k.u = Across01(c) * 2f - 1f;
+            float across = k.across = 1f - u * u;
+            k.corner = u * u * u * u;
+            k.side = math.smoothstep(0.7f, 1f, math.abs(u)) * (0.75f + 0.25f * math.sign(u * f.flowSign));
+            // The corners come up sooner and go in toward the middle of the yard; the middle of the foot hangs lowest
+            k.gu = math.saturate(f.gather * (1f + 0.35f * math.abs(u)));
+            // The cloth does not stretch: going down a column it only turns, evenly (an arc of constant length), so the more
+            // it bends the higher its foot comes up. The side edges bend less than the middle
+            float turn = f.bend * (LeechBend + (1f - LeechBend) * across) * (1f + f.skew * u) / (1f + math.abs(f.skew) * 0.25f);
+            k.turn = turn = math.abs(turn) < 0.01f ? 0.01f : turn;
+            bool loose = f.sheetPlay > 1f;                          // a course: its clews hang on ropes
+            float tilt = f.footBelly * (f.bend / FullBend) * (loose ? math.lerp(0.06f, 0.5f, across) : 0.25f * across);
+            k.from = turn * 0.5f + tilt;
+            k.perTurn = k.height * (f.cut - (loose ? CourseRoach : Roach) * across) / turn;
+            math.sincos(k.from, out k.sinFrom, out k.cosFrom);
+            math.sincos(k.from - turn, out float sinEnd, out float cosEnd);
+            // The clews: no farther than sheetPlay from the yardarm below (a course: from where its tack and sheet lead)
+            float2 off = new float2(k.height - k.perTurn * (k.sinFrom - sinEnd), -k.perTurn * (cosEnd - k.cosFrom));
+            float offLen = math.length(off);
+            k.pull = off * (math.max(offLen - f.sheetPlay, 0f) / math.max(offLen, 1e-4f)) * k.corner;
+            k.sway = 0f;
+            if (loose)
+            {
+                // Each clew on its own: up and forward together (it rides the arc its ropes allow), more in a gust
+                float own = math.lerp(math.sin(1.15f * f.time + f.phase) + 0.5f * math.sin(2.7f * f.time + 1.3f * f.phase),
+                                      math.sin(1.3f * f.time + f.phase + 2.2f) + 0.5f * math.sin(2.4f * f.time + f.phase), (u + 1f) * 0.5f);
+                float far = k.height * CourseSway * (1f + f.hit) * (0.35f + 0.65f * math.abs(u)) * (1f - f.gather);
+                k.sway = new float2(-0.5f, 1f) * (own * far);
+            }
+            return k;
         }
 
         /// <summary>A point of the roll on the yard: t = 0 core .. 1 the outer turn (meets the yard), u across the sail.</summary>
@@ -215,14 +323,16 @@ namespace SailingGame.Ship
             float luff = math.distance(f.p0, f.p1);
             float foot = math.distance(f.p0, f.p2);
             float t = (float)r / rows;                  // 0 on the stay, 1 at the clew
-            float sL = (float)c / columns;              // 0 at the tack, 1 at the head
+            float sL = Across01(c);                     // 0 at the tack, 1 at the head
             p = math.lerp(math.lerp(f.p0, f.p1, sL), f.p2, t);
-            float profile = math.sin(Pi * math.lerp(sL, 0.5f, t)) * math.sin(Pi * math.min(t * 0.8f + 0.1f, 1f)) * (1f - t * 0.6f);
+            float profile = math.sin(Pi * math.lerp(sL, 0.5f, t)) * math.sin(Pi * math.min(t * 0.8f + 0.1f, 1f)) * (1f - t * 0.6f) * math.min(t * 5f, 1f);     // (the luff is hanked to the stay)
             float belly = f.depth * f.amount * profile;
             // The grid closes in on the clew (t = 1), held by the sheet: the waves fade out before it instead of piling
             // into the corner; they are strongest along the free foot and leech in between
             float clew = math.saturate((1f - t) * 2.5f);
             float wobble = f.depth * Wave(f, t * foot) * Mod(f, sL * luff) * Amp(f, t * clew) * math.min(t * 4f, 1f) * clew;
+            float free = math.smoothstep(0.75f, 1f, math.abs(sL * 2f - 1f)) * math.sin(Pi * t);      // the foot and the leech
+            if (free > 0.01f) wobble += SideFlutter * free * EdgeFlutter(f, t * foot, 5f * foot / rows, sL > 0.5f ? 1.1f : 4.2f, sL > 0.5f ? f.burstA : f.burstB);
             p += new float3(f.leeward, 0f, 0f) * (belly + wobble);
             p = f.p0 + (p - f.p0) * f.deployed;
             m = new float2(sL * luff, t * foot);
@@ -235,11 +345,13 @@ namespace SailingGame.Ship
             float luff = math.distance(f.p0, f.p1);
             float head = math.distance(f.p1, f.p2);
             float v = (float)r / rows;                  // 0 at the gaff, 1 at the boom
-            float u = (float)c / columns * f.deployed;  // 0 at the mast, 1 at the leech
+            float u = Across01(c) * f.deployed;         // 0 at the mast, 1 at the leech
             p = math.lerp(math.lerp(f.p1, f.p2, u), math.lerp(f.p0, f.p3, u), v);
             float profile = (math.sin(Pi * u) * 0.75f + u * 0.25f) * math.sin(Pi * math.lerp(0.08f, 0.92f, v));
             float belly = f.depth * f.amount * profile;
             float wobble = f.depth * Wave(f, u * head) * Mod(f, v * luff) * Amp(f, u) * math.min(u * 4f, 1f);
+            float leech = SideFlutter * math.smoothstep(0.7f, 1f, u) * math.sin(Pi * v);
+            if (leech > 0.01f) wobble += leech * EdgeFlutter(f, v * luff, 5f * luff / rows, 2.6f, f.burstA);
             p += new float3(f.leeward, 0f, 0f) * (belly + wobble);
             m = new float2(u * head, v * luff);
             u01 = new float2(u, v);

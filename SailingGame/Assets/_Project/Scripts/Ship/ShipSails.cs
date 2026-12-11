@@ -69,8 +69,12 @@ namespace SailingGame.Ship
         public float squareBelly = 0.34f;
         [Tooltip("Depth of a fore-and-aft sail's belly, fraction of the luff length")]
         public float foreAftBelly = 0.125f;
+        [Tooltip("Jibs and staysails: how far the wind swings the clew out to leeward, share of its distance from the stay")]
+        [Range(0f, 0.6f)] public float clewSwing = 0.3f;
         [Tooltip("Extra belly running dead downwind (the whole wind presses straight into the canvas), fraction")]
         [Range(0f, 1f)] public float runningBelly = 0.3f;
+        [Tooltip("Square sails: how much more they belly in the hardest wind (from 14 m/s; none at 7 m/s), fraction")]
+        [Range(0f, 1f)] public float stormBelly = 0.3f;
         [Tooltip("Head to wind the wind presses on the front of the canvas: belly backwards, fraction of a full belly")]
         [Range(0f, 0.5f)] public float backwindBelly = 0.12f;
         [Tooltip("Square sails: how far the deepest point moves across toward leeward when the wind hits the sail at an angle")]
@@ -505,6 +509,26 @@ namespace SailingGame.Ship
             for (int i = 0; i < sails.Length; i++) dyn[i] = BellyTarget(i, 0f);
             UpdateVisuals(0f);
             FinishShapes();
+            if (GetComponent<ShipSailRopes>() == null) gameObject.AddComponent<ShipSailRopes>();
+        }
+
+        /// <summary>The side the wind blows to, -1..1 (ship's local x).</summary>
+        public float Leeward => leeward;
+
+        /// <summary>
+        /// Where the canvas of sail i has its lower corner now, in the ship's space (square: side -1 / +1; the others have
+        /// one). False: no canvas out, or it went over the side with its mast.
+        /// </summary>
+        public bool Clew(int i, int side, out Vector3 point)
+        {
+            point = Vector3.zero;
+            if (!jobVerts.IsCreated || IsFrozen(i)) return false;
+            FinishShapes();
+            if (jobFrames[i].visible == 0) return false;
+            int last = i * vertsPerSail + GridRows * (columns + 1);     // the foot's first column
+            int col = sails[i].kind == SailKind.Square ? (side < 0 ? 0 : columns) : columns;
+            point = transform.InverseTransformPoint(renderers[i].transform.TransformPoint(jobVerts[last + col].position));
+            return true;
         }
 
         const MeshUpdateFlags NoChecks = MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontRecalculateBounds |
@@ -708,7 +732,7 @@ namespace SailingGame.Ship
         // full sail (stronger at the free edges and when a puff hits), wild flogging on a slack one (see SailShapeJob).
         // Two waves: the main one and a shorter, slower one at half its height (one sine looked machine-made).
         float RippleK => 2f * Mathf.PI / Mathf.Max(rippleWavelength, 0.5f);
-        float ripplePhase, ripplePhase2;
+        float ripplePhase, ripplePhase2, flutterPhase;
 
         /// <summary>
         /// The waves run along the canvas at about a third of the wind (no faster than rippleWindCap allows). The phase is
@@ -719,6 +743,9 @@ namespace SailingGame.Ship
             float speed = 1.5f + 0.35f * Mathf.Min(windSpeed, rippleWindCap) + 1.5f * Slack;   // a slack sail flogs faster
             ripplePhase = Mathf.Repeat(ripplePhase + RippleK * speed * dt, 2f * Mathf.PI);
             ripplePhase2 = Mathf.Repeat(ripplePhase2 + RippleK * SailFrame.SecondK * SailFrame.SecondSpeed * speed * dt, 2f * Mathf.PI);
+            // The free edges: about once a second in a fresh wind, faster on a slack sail
+            float hz = 0.4f + 0.08f * Mathf.Min(windSpeed, rippleWindCap) + 0.6f * Slack;
+            flutterPhase = Mathf.Repeat(flutterPhase + 2f * Mathf.PI * hz * dt, 2f * Mathf.PI);
         }
 
         /// <summary>How hard the belly is moving right now (a gust hitting it), 0..1.</summary>
@@ -749,7 +776,7 @@ namespace SailingGame.Ship
                 p0 = s.p0, p1 = s.p1, p2 = s.p2, p3 = s.p3, w0 = s.w0, w1 = s.w1,
                 deployed = deployed, depth = depth * (1f - 0.45f * Wear(index)), amount = dyn[index],
                 bowSign = hull.bowSign, leeward = leeward, sideShift = bellySideShift, flowSign = 1f,
-                k = RippleK, travelled = ripplePhase, travelled2 = ripplePhase2, phase = phase, time = time,
+                k = RippleK, travelled = ripplePhase, travelled2 = ripplePhase2, phase = phase, time = time, flutter = flutterPhase,
                 rippleAmount = rippleAmount, flogAmount = flogHeight, slack = Mathf.Max(Slack, Wear(index) * 0.6f), hit = GustHit(index),
             };
         }
@@ -762,6 +789,14 @@ namespace SailingGame.Ship
             float roll = SailShapeJob.RollOf(deployed), gather = SailShapeJob.GatherOf(deployed);
             float sheeted = 1f - gather;
             var f = BaseFrame(s, deployed, time, index, squareBelly * height * sheeted * Mathf.Sqrt(sheeted), index * 1.7f);
+            // The belly: the cloth bends, it does not stretch. Torn cloth holds less wind
+            // (the gust factor in dyn stops growing at ~10 m/s: up to 30% more on top of it by a storm, the user 2026-12-11)
+            float storm = 1f + stormBelly * Mathf.InverseLerp(7f, 14f, WindSystem.Instance != null ? WindSystem.Instance.baseSpeed : 0f);
+            f.bend = Mathf.Clamp(SailShapeJob.FullBend * dyn[index] * (1f - 0.45f * Wear(index)), -0.5f, 2.1f) * storm * sheeted * Mathf.Sqrt(sheeted);
+            // A course (free foot, no yard below) hangs by its clews on long ropes; the others are sheeted to the yardarms below
+            bool course = s.footBelly > 0.5f;
+            f.cut = course ? 1f : 1.03f;
+            f.sheetPlay = course ? Mathf.Max(1.01f, 0.12f * height) : 0.3f;
             f.roll = roll;
             f.gather = gather;
             // While the sail comes down its foot hangs free; once fully set the sheets pull it to the yard below
@@ -784,7 +819,14 @@ namespace SailingGame.Ship
             float luff = Vector3.Distance(s.p0, s.p1);
             float foot = Vector3.Distance(s.p0, s.p2);
             PushShaderState(index, new Vector2(0.25f, 1f), luff, foot, deployed);
-            return BaseFrame(s, deployed, time, index, foreAftBelly * luff, index * 2.3f);
+            var f = BaseFrame(s, deployed, time, index, foreAftBelly * luff, index * 2.3f);
+            // The wind swings the clew out to leeward as far as the sheet lets it; with no wind in it the clew comes
+            // back over the middle and wags
+            float reach = Vector3.Cross(s.p2 - s.p0, (s.p1 - s.p0) / Mathf.Max(luff, 0.1f)).magnitude;   // clew to the stay
+            float draws = Mathf.Clamp01(dyn[index]);
+            float wag = Mathf.Sin(1.9f * time + index) + 0.5f * Mathf.Sin(3.1f * time + index * 2.3f);
+            f.p2.x += reach * (clewSwing * leeward * draws + (0.015f + 0.05f * Slack) * wag);
+            return f;
         }
 
         SailFrame GaffFrame(Sail s, float deployed, float time, int index)
