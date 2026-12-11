@@ -205,7 +205,7 @@ namespace SailingGame.AI
             Begin("shore");
             Str("ship", i.ship != null ? i.ship.name : "?");
             Str("bottom", i.bottom.ToString());
-            Bool("rock", i.rock);
+            Bool("rock", i.rock); Bool("ice", i.ice);
             Num("speed", i.speed); Num("energy", i.energy); Num("share", i.share);
             Num("hp", i.damage.hp); Int("holes", i.damage.holes); Num("holeArea", i.damage.holeArea); Int("crew", i.damage.crew);
             End();

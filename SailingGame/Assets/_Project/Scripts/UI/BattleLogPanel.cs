@@ -250,7 +250,7 @@ namespace SailingGame.UI
         {
             bool mine = i.ship != null && i.ship.GetComponent<PlayerShipInput>() != null;
             string who = mine ? "Ти" : i.ship != null ? i.ship.name : "?";
-            string what = i.rock ? "врізався в скелі" : "сів на мілину";
+            string what = i.ice ? "врізався в айсберг" : i.rock ? "врізався в скелі" : "сів на мілину";
             var d = i.damage;
             string lost = $"−{d.hp:F0} HP ({i.share * 100f:F1}% корпусу)" + (d.holes > 0 ? $", {d.holes} пробоїн під водою" : "") +
                           (d.crew > 0 ? $", −{d.crew} людей" : "");
@@ -259,7 +259,7 @@ namespace SailingGame.UI
                 t = Time.time - battleStart,
                 color = mine ? Red : Blue,
                 brief = $"{who} {what} ({i.speed:F1} м/с): {lost}",
-                text = $"{who} {what}: швидкість у берег {i.speed:F1} м/с, удар {i.energy:F1} МДж, дно — {i.bottom}. {lost}.",
+                text = $"{who} {what}: швидкість у {(i.ice ? "лід" : "берег")} {i.speed:F1} м/с, удар {i.energy:F1} МДж{(i.ice ? "" : $", дно — {i.bottom}")}. {lost}.",
             });
         }
 

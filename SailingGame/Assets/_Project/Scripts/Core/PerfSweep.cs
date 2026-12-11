@@ -152,6 +152,13 @@ namespace SailingGame.Core
                 list.Add(new Step { name = "clouds", off = () => clouds.show = false, on = () => clouds.show = was });
             }
 
+            var ice = FindFirstObjectByType<SailingGame.World.IceRenderer>();
+            if (ice != null && SailingGame.World.IceField.Instance != null && SailingGame.World.IceField.Instance.On)
+            {
+                list.Add(new Step { name = "ice", off = () => ice.Sweep(false, false), on = () => ice.Sweep(true, true) });
+                list.Add(new Step { name = "iceSlush", off = () => ice.Sweep(true, false), on = () => ice.Sweep(true, true) });
+            }
+
             var rain = RainEffect.Instance;
             if (rain != null && rain.On)
                 list.Add(new Step { name = "rain", off = () => rain.show = false, on = () => rain.show = true });

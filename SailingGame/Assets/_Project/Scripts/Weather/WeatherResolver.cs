@@ -18,7 +18,7 @@ namespace SailingGame.Weather
         /// </summary>
         public static WeatherSelection RandomBattle(WeatherDatabase db, System.Random rng, Vector2 windLimit)
         {
-            var biome = db.battleBiome != null ? db.battleBiome : First(db.biomes);
+            var biome = db.Biome != null ? db.Biome : First(db.biomes);
             WeatherState state = null;
             if (biome != null)
             {
@@ -78,7 +78,7 @@ namespace SailingGame.Weather
         public static WeatherSelection Validate(WeatherDatabase db, WeatherSelection sel, bool log = true)
         {
             var asked = sel;
-            if (sel.biome == null) sel.biome = db.battleBiome != null ? db.battleBiome : First(db.biomes);
+            if (sel.biome == null) sel.biome = db.Biome != null ? db.Biome : First(db.biomes);
             if (sel.time == null) sel.time = First(db.times);
             if (sel.biome != null && !sel.biome.Allows(sel.state))
                 sel.state = Nearest(sel.biome.allowedStates, s => s.beaufort, sel.state != null ? sel.state.beaufort : 4);

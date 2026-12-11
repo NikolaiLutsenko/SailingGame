@@ -346,6 +346,7 @@ namespace SailingGame.Combat
 
             ExpireVolleys();
             var islands = SailingGame.World.IslandMap.Instance;
+            var ice = SailingGame.World.IceField.Instance;
             for (int i = balls.Count - 1; i >= 0; i--)
             {
                 var b = balls[i];
@@ -376,6 +377,15 @@ namespace SailingGame.Combat
                 // Land (the battle's islands, MECHANICS.md M19.2): the ball buries itself in the ground and is gone
                 if (b.insideHull == null && islands != null && islands.GroundAt(b.pos, out float ground) && ground > 0f && b.pos.y <= ground)
                 {
+                    ReportWater(b, null);
+                    BallGone(b);
+                    balls.RemoveAt(i);
+                    continue;
+                }
+                // An iceberg stops it too, in a burst of ice (M21.4)
+                if (b.insideHull == null && ice != null && ice.On && ice.Hit(prev, b.pos, out Vector3 iceAt))
+                {
+                    Splash(iceAt, b.vel, 0.35f * splashScale);
                     ReportWater(b, null);
                     BallGone(b);
                     balls.RemoveAt(i);

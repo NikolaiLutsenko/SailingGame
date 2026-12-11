@@ -1,0 +1,176 @@
+// How the ships push the ice floes aside (World/IceRenderer, MECHANICS.md M21.5), three kernels:
+// Push — every floe round the ship (a texel is a floe, by its cell): xy — where it is now, m off its own place in world
+//   x and z; z — 1 if there is a floe; w — its radius. A floe is moved by the hull's own way: the nearer it is to the
+//   side, the more of the speed at which that side comes at it, so floes gather before the bow, slide off round it and
+//   along the sides, and drift back once she is past.
+// Relax — the floes push each other: none goes through another.
+// Lane — x: where a hull has just been (no slush there), the more the nearer to her keel: it dies away, so the lane
+// narrows from its sides as soon as she is past; y: ice pressed white along her sides.
+#pragma kernel Push
+#pragma kernel Relax
+#pragma kernel Lane
+
+#define MAX_SHIPS 4
+
+struct FloeKind { float4 place; float4 look; float4 corner[4]; };   // as IceFloes.shader
+StructuredBuffer<FloeKind> _Floes;
+#include "../IceThick.hlsl"
+
+Texture2D<float4> _Prev;
+RWTexture2D<float4> _Out;
+Texture2D<float2> _PrevLane;
+RWTexture2D<float2> _OutLane;
+
+int _Res, _LaneRes;
+int2 _Shift, _LaneShift;        // the grids moved by this many cells since the last step
+float4 _Grid, _LaneGrid;        // xy: the first cell; z: a cell, m; w: the step's time, s
+float4 _Back;                   // x: m the floes come back this step; y: how much the lane closes; z: m a floe may be shoved by others in a step; w: how much the white fades
+int _Ships;
+float4 _Hulls[MAX_SHIPS];       // zMin, zMax, centerX, the greatest half-width
+float4 _Places[MAX_SHIPS];      // xy: world x, z
+float4 _Rights[MAX_SHIPS];      // xy: the hull's +x in world x, z
+float4 _Moves[MAX_SHIPS];       // xy: velocity; z: yaw rate, rad/s
+float4 _Widths[MAX_SHIPS * 4];  // 16 half-widths along each hull, zMin -> zMax
+
+float HalfWidth(int ship, float t)
+{
+    t = saturate(t) * 15.0;
+    int i = min((int)t, 14), j = i + 1;
+    float a = _Widths[ship * 4 + (i >> 2)][i & 3];
+    float b = _Widths[ship * 4 + (j >> 2)][j & 3];
+    return lerp(a, b, t - i);
+}
+
+// How far a place (from the ship, world x and z) is from the hull, m (< 0 inside); off: straight away from it;
+// side: which side of the keel it is on; fore: 1 off her ends, 0 off her sides
+float FromHull(int s, float2 r, out float2 off, out float side, out float fore)
+{
+    float2 right = _Rights[s].xy, ahead = float2(-right.y, right.x);
+    float2 p = float2(dot(r, right) - _Hulls[s].z, dot(r, ahead)), n;
+    float len = max(_Hulls[s].y - _Hulls[s].x, 0.01);
+    float zc = clamp(p.y, _Hulls[s].x, _Hulls[s].y), t = (zc - _Hulls[s].x) / len;
+    float hw = HalfWidth(s, t), across = abs(p.x) - hw, gap;
+    side = p.x < 0.0 ? -1.0 : 1.0;
+    if (abs(p.y - zc) > 1e-3)
+    {
+        float2 v = float2(max(across, 0.0), p.y - zc);
+        gap = max(length(v), 1e-3);
+        n = v / gap;
+    }
+    else
+    {
+        float slope = (HalfWidth(s, t + 0.04) - HalfWidth(s, t - 0.04)) / (0.08 * len);
+        n = normalize(float2(1.0, -slope));
+        gap = across * n.x;
+    }
+    off = right * (n.x * side) + ahead * n.y;
+    fore = abs(n.y);
+    return gap;
+}
+
+// 1 off the end of a ship under way that she leaves behind
+float Astern(int s, float2 off)
+{
+    float speed = length(_Moves[s].xy);
+    return speed < 0.3 ? 0.0 : smoothstep(0.3, 0.8, -dot(off, _Moves[s].xy) / speed);
+}
+
+// Where a floe lies when nothing pushes it
+float2 Rest(int2 cell)
+{
+    return ((float2)cell + 0.5 + _Floes[(uint)(cell.y & 31) * 32 + (uint)(cell.x & 31)].place.xy) * _Grid.z;
+}
+
+[numthreads(8, 8, 1)]
+void Push(uint3 id : SV_DispatchThreadID)
+{
+    int2 p = int2(id.xy), q = p + _Shift, cell = (int2)_Grid.xy + p;
+    FloeKind f = _Floes[(uint)(cell.y & 31) * 32 + (uint)(cell.x & 31)];
+    float2 rest = Rest(cell);
+    if (f.place.z >= IceThick(rest) * 1.08) { _Out[p] = 0.0; return; }
+
+    float2 c = 0.0;
+    if (all(q >= 0) && all(q < _Res)) c = _Prev[q].xy;
+    float dt = _Grid.w, radius = f.look.y, held = 0.0;
+    for (int s = 0; s < _Ships; s++)
+    {
+        float2 r = rest + c - _Places[s].xy;
+        float reach = _Hulls[s].w * 0.6 + 4.0;
+        if (length(r) > _Hulls[s].y - _Hulls[s].x + reach) continue;
+        float2 off;
+        float side, fore;
+        float gap = FromHull(s, r, off, side, fore) - radius;
+        if (gap >= reach) continue;
+        float2 v = _Moves[s].xy + _Moves[s].z * float2(r.y, -r.x);
+        float close = smoothstep(0.0, 1.0, 1.0 - gap / reach), comes = max(dot(v, off), 0.0);
+        float2 way = off * (comes * close);
+        way += _Rights[s].xy * (side * 0.4 * comes * close * fore);                          // before the bow: to the side as well
+        if (gap < 0.0) way += off * min(-gap / max(dt, 1e-3), length(v) + 2.0);    // pressed against her: out
+        c += way * dt;
+        held = max(held, close * (1.0 - Astern(s, off)));
+    }
+
+    // home again, but not while a hull is by it
+    float far = length(c);
+    if (far > 1e-3)
+    {
+        float left = max(far - _Back.x * (1.0 - held) * min(1.0, 0.2 + 0.4 * far), 0.0);
+        c *= min(left, 18.0) / far;
+    }
+    _Out[p] = float4(c, 1.0, radius);
+}
+
+[numthreads(8, 8, 1)]
+void Relax(uint3 id : SV_DispatchThreadID)
+{
+    int2 p = int2(id.xy), cell = (int2)_Grid.xy + p;
+    float4 me = _Prev[p];
+    _Out[p] = me;
+    if (me.z < 0.5) return;
+    float2 at = Rest(cell) + me.xy;
+    bool near = false;
+    for (int s = 0; s < _Ships; s++)
+        near = near || distance(at, _Places[s].xy) < _Hulls[s].y - _Hulls[s].x + 50.0;
+    if (!near) return;
+
+    float2 sum = 0.0;
+    float n = 0.0;
+    for (int y = -4; y <= 4; y++)
+        for (int x = -4; x <= 4; x++)
+        {
+            int2 o = int2(x, y), k = p + o;
+            if ((x == 0 && y == 0) || any(k < 0) || any(k >= _Res)) continue;
+            float4 other = _Prev[k];
+            if (other.z < 0.5) continue;
+            float2 d = at - (Rest(cell + o) + other.xy);
+            float dist = length(d), room = me.w + other.w;
+            if (dist >= room) continue;
+            sum += (dist > 0.01 ? d / dist : -normalize((float2)o)) * (room - dist) * 0.5;
+            n += 1.0;
+        }
+    if (n < 0.5) return;
+    float2 move = sum * (1.2 / (1.0 + 0.4 * n));
+    float len = length(move);
+    if (len > _Back.z) move *= _Back.z / len;
+    _Out[p] = float4(me.xy + move, me.zw);
+}
+
+[numthreads(8, 8, 1)]
+void Lane(uint3 id : SV_DispatchThreadID)
+{
+    int2 p = int2(id.xy), q = p + _LaneShift;
+    float2 lane = 0.0;
+    if (all(q >= 0) && all(q < _LaneRes)) lane = max(_PrevLane[q] - _Back.yw, 0.0);
+    float2 at = (_LaneGrid.xy + float2(p) + 0.5) * _LaneGrid.z;
+    for (int s = 0; s < _Ships; s++)
+    {
+        float2 off;
+        float side, fore;
+        float gap = FromHull(s, at - _Places[s].xy, off, side, fore);
+        float open = saturate(0.3 - 0.7 * gap / max(_Hulls[s].w * 0.8, 1.0)) * (1.0 - smoothstep(-0.5, 0.5, gap));
+        float white = smoothstep(-2.0, -0.5, gap) * (1.0 - smoothstep(1.0, 4.5, gap)) * (1.0 - Astern(s, off)) *
+                      smoothstep(0.3, 2.0, length(_Moves[s].xy));
+        lane = max(lane, float2(open, white));
+    }
+    _OutLane[p] = lane;
+}

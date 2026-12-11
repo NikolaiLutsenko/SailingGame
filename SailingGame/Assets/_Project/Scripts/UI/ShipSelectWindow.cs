@@ -492,6 +492,27 @@ namespace SailingGame.UI
                 return;
             }
 
+            // the biome (M21.1): islands, or the north's ice; its weather with it
+            var wdb = WeatherSystem.Instance != null ? WeatherSystem.Instance.database : null;
+            if (wdb != null && wdb.biomes.Length > 1)
+            {
+                const float bw = 92f;
+                float bx = r.xMax - wdb.biomes.Length * (bw + 4f) + 4f;
+                foreach (var b in wdb.biomes)
+                {
+                    if (b == null) continue;
+                    if (GUI.Button(new Rect(bx, r.y, bw, 28f), BiomeName(b), b == wdb.Biome ? smallChosen : small) && b != wdb.Biome)
+                    {
+                        GUI.FocusControl(null);
+                        wdb.chosenBiome = b;
+                        dials.FitBiome(b);
+                        CommitSeed();
+                        islands.SetNextIce(IsNorth(b));
+                    }
+                    bx += bw + 4f;
+                }
+            }
+
             // the picture: made on the map's worker thread, here only copied into a texture
             var px = islands.NextMinimap;
             if (px != null && px != shownPixels && Event.current.type == EventType.Layout)
@@ -567,10 +588,16 @@ namespace SailingGame.UI
                 GUIUtility.systemCopyBuffer = islands.NextSeed.ToString();
             y += 38;
             var map = islands.NextMap;
-            string info = map != null ? $"Тема: {ThemeName(map.theme)} · островів: {map.islands.Count} · генератор v{map.version}" : " ";
+            string info = map != null && map.ice != null
+                ? $"Льодові поля: {map.ice.iceShare * 100f:F0}% мапи · айсбергів: {map.ice.bergs.Count} · проходів: {map.ice.passages}"
+                : map != null ? $"Тема: {ThemeName(map.theme)} · островів: {map.islands.Count} · генератор v{map.version}" : " ";
             GUI.Label(new Rect(r.x, y, r.width, 20), info, noteLine);
             GUI.Label(new Rect(r.x, y + 20, r.width, 20), "Свій seed — встав у поле; «Копія» — щоб поділитись.", noteLine);
         }
+
+        /// <summary>The biome whose maps are ice (the asset's id: its file name).</summary>
+        static bool IsNorth(WeatherBiome b) => b.name == "Northern";
+        static string BiomeName(WeatherBiome b) => IsNorth(b) ? "Північ" : b.name == "Temperate" ? "Помірний" : b.displayName;
 
         static string ThemeName(SailingGame.MapGen.MapTheme t) => t switch
         {

@@ -19,6 +19,10 @@ namespace SailingGame.Weather
         [Header("Random battles")]
         [Tooltip("Biome of a random battle")]
         public WeatherBiome battleBiome;
+        /// <summary>The biome chosen in the pre-battle window (not saved in the asset); null — <see cref="battleBiome"/>.</summary>
+        [System.NonSerialized] public WeatherBiome chosenBiome;
+        /// <summary>The next battle's biome.</summary>
+        public WeatherBiome Biome => chosenBiome != null ? chosenBiome : battleBiome;
         [Tooltip("Mean wind of a random battle stays inside this, m/s (0–100: no limit, the user 2026-12-10; was 4–11, " +
                  "where the AI has fought, M12)")]
         public Vector2 battleWindLimit = new Vector2(0f, 100f);

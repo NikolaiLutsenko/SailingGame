@@ -7,7 +7,7 @@ namespace SailingGame.World
     /// <summary>
     /// A small picture of a map for the pre-battle window: land by biome with relief shading, water by depth (the same
     /// depth bands as Tools/MapGenPreview), the sea floor showing through the shallows. North is up. Uses no Unity API
-    /// but <see cref="Color32"/>, so it runs on the map's worker thread.
+    /// but <see cref="Color32"/> and <see cref="Vector2"/>, so it runs on the map's worker thread.
     /// </summary>
     public static class MapMinimap
     {
@@ -90,6 +90,65 @@ namespace SailingGame.World
                 }
             });
             return result;
+        }
+
+        /// <summary>The northern map (M21): the sea, the floes by how thick they lie, the icebergs white with a dark rim — the giants in their true outlines, the rest as dots.</summary>
+        public static Color32[] Ice(MapData m, int px)
+        {
+            var ice = m.ice;
+            var result = new Color32[px * px];
+            for (int y = 0; y < px; y++)
+                for (int x = 0; x < px; x++)
+                {
+                    float d = ice.density[y * ice.res / px * ice.res + x * ice.res / px] / 255f;
+                    result[y * px + x] = new Color32(B(14 + 136 * d), B(62 + 110 * d), B(104 + 82 * d), 255);
+                }
+            float k = px / ice.size;
+            // at least a pixel and a bit, so that the small ones are seen; the rims first, the ice over all of them
+            for (int pass = 0; pass < 2; pass++)
+                foreach (var b in ice.bergs)
+                {
+                    float rim = pass == 0 ? 0.9f : 0f, r = MathF.Max(b.Radius * k, 0.7f) + rim;
+                    float cx = (b.x - m.origin) * k - 0.5f, cy = (b.z - m.origin) * k - 0.5f;
+                    var c = pass == 0 ? new Color32(16, 46, 78, 255) : new Color32(250, 253, 255, 255);
+                    var outline = b.shape >= IceMap.OrdinaryShapes ? Outline(b, k) : null;
+                    for (int y = Math.Max(0, (int)(cy - r)); y <= Math.Min(px - 1, (int)(cy + r) + 1); y++)
+                        for (int x = Math.Max(0, (int)(cx - r)); x <= Math.Min(px - 1, (int)(cx + r) + 1); x++)
+                            if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r && (outline == null || Within(outline, x - cx, y - cy, rim)))
+                                result[y * px + x] = c;
+                }
+            return result;
+        }
+
+        /// <summary>A berg's waterline on the map, pixels from its centre (turned as World/IceField turns it).</summary>
+        static Vector2[] Outline(IceMap.Berg b, float k)
+        {
+            var line = BergForge.All[b.shape].waterline;
+            var result = new Vector2[line.Count];
+            float yaw = b.yaw * (MathF.PI / 180f), cos = MathF.Cos(yaw), sin = MathF.Sin(yaw);
+            for (int i = 0; i < result.Length; i++)
+            {
+                float x = line[i].X * b.rx * k, z = line[i].Z * b.rz * k;
+                result[i] = new Vector2(x * cos + z * sin, z * cos - x * sin);
+            }
+            return result;
+        }
+
+        /// <summary>Is the point inside the outline or no farther from it than the rim.</summary>
+        static bool Within(Vector2[] line, float x, float y, float rim)
+        {
+            bool inside = false;
+            for (int i = 0, j = line.Length - 1; i < line.Length; j = i++)
+            {
+                float ax = line[j].x - x, ay = line[j].y - y, bx = line[i].x - x, by = line[i].y - y;
+                if (ay > 0f != by > 0f && ax + (bx - ax) * ay / (ay - by) > 0f) inside = !inside;
+                if (rim <= 0f) continue;
+                float ex = bx - ax, ey = by - ay;
+                float t = Math.Clamp(-(ax * ex + ay * ey) / MathF.Max(ex * ex + ey * ey, 1e-9f), 0f, 1f);
+                float qx = ax + ex * t, qy = ay + ey * t;
+                if (qx * qx + qy * qy <= rim * rim) return true;
+            }
+            return inside;
         }
 
         static byte B(float v) => (byte)Math.Clamp((int)(v + 0.5f), 0, 255);

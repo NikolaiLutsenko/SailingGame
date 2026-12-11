@@ -155,7 +155,7 @@ namespace SailingGame.UI
             Styles();
             GUI.Label(new Rect(panel.x + 14, panel.y + 6, panel.width, 28), "Час доби", head);
             if (db == null) { GUI.Label(new Rect(panel.x + 14, panel.y + 40, panel.width - 28, 40), "Немає бази погоди.", note); return; }
-            var biome = db.battleBiome;
+            var biome = db.Biome;
             ringTimes = db.times;
             TimeArt(db, biome);
 
@@ -344,7 +344,7 @@ namespace SailingGame.UI
             Styles();
             GUI.Label(new Rect(panel.x + 14, panel.y + 6, panel.width, 28), "Погода", head);
             if (db == null) return;
-            var biome = db.battleBiome;
+            var biome = db.Biome;
             var sl = new List<WeatherState>();
             foreach (var st in db.states) if (st != null && (biome == null || biome.Allows(st))) sl.Add(st);
             var cl = new List<Cloudiness>();
@@ -442,6 +442,12 @@ namespace SailingGame.UI
 
         bool PrecipitationAllows(TimeOfDay t) => precipitation == null || PrecipitationRules.Allows(precipitation.Value, t);
 
+        /// <summary>The biome changed: a wind it does not have is chosen no more.</summary>
+        public void FitBiome(WeatherBiome biome)
+        {
+            if (state != null && biome != null && !biome.Allows(state)) { state = null; FitPrecipitation(); }
+        }
+
         /// <summary>The chosen wind and precipitation allow these clouds.</summary>
         bool CloudsAllowed(Cloudiness c) =>
             (state == null || state.Allows(c)) && (precipitation == null || PrecipitationRules.Allows(precipitation.Value, c));
@@ -477,12 +483,12 @@ namespace SailingGame.UI
             precipitation = p;
             if (!PrecipitationRules.Allows(p, time))
             {
-                float from = SunPosition.BaseHour(db.battleBiome, time), bestGap = float.MaxValue, bestHour = 0f;
+                float from = SunPosition.BaseHour(db.Biome, time), bestGap = float.MaxValue, bestHour = 0f;
                 TimeOfDay best = null;
                 foreach (var t in db.times)
                 {
                     if (t == null || !PrecipitationRules.Allows(p, t)) continue;
-                    float hour = SunPosition.BaseHour(db.battleBiome, t), gap = Mathf.Abs(hour - from);
+                    float hour = SunPosition.BaseHour(db.Biome, t), gap = Mathf.Abs(hour - from);
                     // as near on both sides of noon: the earlier
                     if (best != null && (gap > bestGap + 0.05f || (gap > bestGap - 0.05f && hour > bestHour))) continue;
                     best = t; bestGap = gap; bestHour = hour;

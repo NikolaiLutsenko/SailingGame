@@ -217,6 +217,7 @@ namespace SailingGame.AI
         {
             "ShipWake", "ShipSplashes", "ShipTrail", "ShipPennants", "ShipYardRopes", "OceanSurface", "WindStreaks",
             "WeatherClouds", "WeatherSky", "SunShafts", "RainEffect", "FogEffect",
+            "IceRenderer",
         };
 
         /// <summary>

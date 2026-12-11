@@ -130,7 +130,7 @@ namespace SailingGame.Weather
             var sel = new WeatherSelection();
             if (db != null)
             {
-                sel.biome = db.battleBiome != null ? db.battleBiome : (db.biomes.Length > 0 ? db.biomes[0] : null);
+                sel.biome = db.Biome != null ? db.Biome : (db.biomes.Length > 0 ? db.biomes[0] : null);
                 foreach (var t in db.times) if (t != null && t.side == TimeOfDay.Side.Noon) sel.time = t;
             }
             var snap = new WeatherSnapshot();

@@ -6,7 +6,7 @@ namespace SailingGame.MapGen
     /// What kind of islands a map has. User decisions 2026-12-09: sandy only; sandy + forest; forest + mountains —
     /// and then "everything can be on one map": Mixed, the most common.
     /// </summary>
-    public enum MapTheme { SandyCays = 0, SandForest = 1, ForestMountains = 2, Mixed = 3 }
+    public enum MapTheme { SandyCays = 0, SandForest = 1, ForestMountains = 2, Mixed = 3, Ice = 4 }
 
     /// <summary>
     /// Everything a theme changes: which archetypes, how high, how many reefs and corals. Sand, forest and rock lines

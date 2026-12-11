@@ -115,6 +115,12 @@ namespace SailingGame.Ship
         [Tooltip("The same ship is not damaged by the ground again sooner than this, s")]
         public float shoreCooldown = 1f;
 
+        [Header("Ice (M21)")]
+        [Tooltip("Friction along an iceberg (ice is slippery)")]
+        [Range(0f, 1f)] public float bergFriction = 0.15f;
+        [Tooltip("Speed lost among the thickest floes (the sails' speed × 1 − this × how thick they lie)")]
+        [Range(0f, 1f)] public float floeSpeedLoss = 0.35f;
+
         [Header("A big ship on a shoal (M16.6), × the share of her keel over it")]
         [Tooltip("Speed lost (the sails' speed × 1 − this)")]
         [Range(0f, 1f)] public float shoalSpeedLoss = 0.55f;
@@ -160,6 +166,7 @@ namespace SailingGame.Ship
             public float speed;               // speed into the ground, m/s
             public float energy;              // MJ
             public float share;               // share of hullHPMax lost (before the hull ran out)
+            public bool ice;                  // an iceberg (M21.3): rock is set too
             public bool rock;                 // rock, reef or cliff (else sand, mud, beach)
             public SailingGame.MapGen.Biome bottom;
             public ShipDamage.CollisionDamage damage;
@@ -237,6 +244,10 @@ namespace SailingGame.Ship
             if (map != null && map.Map != null)
                 using (PerfTimer.Measure("ShoreContact"))
                     for (int i = 0; i < outlines.Count; i++) Shore(outlines[i], map);
+            var ice = SailingGame.World.IceField.Instance;
+            if (ice != null && ice.On)
+                using (PerfTimer.Measure("IceContact"))
+                    for (int i = 0; i < outlines.Count; i++) Ice(outlines[i], ice);
         }
 
         void BuildOutlines()
@@ -278,6 +289,64 @@ namespace SailingGame.Ship
             foreach (var p in o.pts) r = Mathf.Max(r, (p - o.centre).sqrMagnitude);
             o.radius = Mathf.Sqrt(r);
             o.waterY = t.TransformPoint(new Vector3(h.centerX, h.waterlineY, (h.zMin + h.zMax) * 0.5f)).y;
+        }
+
+        // ------------------------------------------------------------------ ice (M21)
+
+        readonly Outline berg = new Outline();
+
+        /// <summary>The floes slow her (M21.5); an iceberg stands like a rock and she strikes it (M21.3).</summary>
+        void Ice(Outline o, SailingGame.World.IceField ice)
+        {
+            float thick = 0f;
+            var h = o.hull;
+            for (int i = 0; i < 3; i++)
+                thick += ice.FloesAt(h.transform.TransformPoint(new Vector3(h.centerX, h.waterlineY, Mathf.Lerp(h.zMin, h.zMax, 0.15f + 0.35f * i)))) / 3f;
+            if (thick > 0.01f) o.ship.Helm?.SetIce(1f - floeSpeedLoss * thick);
+
+            foreach (int id in ice.Near(o.centre, o.radius))
+            {
+                var g = ice.Bergs[id];
+                float reach = o.radius + g.radius;
+                if ((o.centre - g.centre).sqrMagnitude > reach * reach) continue;
+                berg.pts = g.outline; berg.centre = g.centre; berg.radius = g.radius;
+                float depth = 0f;
+                Vector2 at = default, n2 = default;
+                Deepest(o, berg, ref depth, ref at, ref n2, false);
+                Deepest(berg, o, ref depth, ref at, ref n2, true);
+                if (depth <= 0f) continue;
+
+                Vector3 n = new Vector3(n2.x, 0f, n2.y), p = new Vector3(at.x, o.waterY, at.y);
+                Vector3 v = o.rb.GetPointVelocity(p);
+                v.y = 0f;
+                float vn = Vector3.Dot(v, n), k = InvMass(o.rb, p, n);
+                Vector3 tang = v - n * vn;
+                if (v.sqrMagnitude > 0.04f) Touching.Add(new Touch { a = o.ship, b = null, point = p, slide = tang.magnitude });
+                if (vn < 0f && k > 0f)
+                {
+                    float j = -(1f + shoreRestitution) * vn / k;
+                    Vector3 imp = n * j;
+                    float ts = tang.magnitude;
+                    if (ts > 0.01f)
+                    {
+                        Vector3 td = tang / ts;
+                        float kt = InvMass(o.rb, p, td);
+                        imp -= td * Mathf.Min(bergFriction * j, kt > 0f ? ts / kt : 0f);
+                    }
+                    o.rb.AddForceAtPosition(imp, p, ForceMode.Impulse);
+                }
+                o.rb.position += n * Mathf.Min(depth * pushOut, maxPushOut);
+
+                if (-vn < minShoreSpeed) continue;
+                int ship = o.ship.GetInstanceID();
+                if (lastShore.TryGetValue(ship, out float last) && Time.time - last < shoreCooldown) continue;
+                lastShore[ship] = Time.time;
+                // a bit of ice gives way where a mountain of it does not: the berg's part of the two masses
+                float weight = g.mass / (g.mass + o.rb.mass);
+                float energy = 0.5f * vn * vn * (1f - shoreRestitution * shoreRestitution) / k * 1e-6f * weight;
+                float share = Mathf.Min(shoreHullShare * vn * vn, maxShoreHullShare) * weight;
+                GroundBlow(o, Biome.Water, true, true, p, n, -vn, energy, share);
+            }
         }
 
         // ------------------------------------------------------------------ one pair
@@ -352,10 +421,15 @@ namespace SailingGame.Ship
         static void Deepest(Outline from, Outline into, ref float depth, ref Vector2 at, ref Vector2 n, bool swap)
         {
             var poly = into.pts;
-            float r2 = into.radius * into.radius;
+            float r2 = into.radius * into.radius, turn = 0f;   // turn: which way the outline goes round (it may bend in, as an iceberg's)
             foreach (var q in from.pts)
             {
                 if ((q - into.centre).sqrMagnitude > r2 || !Inside(poly, q)) continue;
+                if (turn == 0f)
+                {
+                    for (int i = 0, j = poly.Length - 1; i < poly.Length; j = i++) turn += poly[j].x * poly[i].y - poly[i].x * poly[j].y;
+                    turn = turn < 0f ? -1f : 1f;
+                }
                 float best = float.MaxValue;
                 Vector2 bn = default;
                 for (int i = 0, j = poly.Length - 1; i < poly.Length; j = i++)
@@ -367,9 +441,7 @@ namespace SailingGame.Ship
                     float d = (q - (e0 + e * s)).magnitude;
                     if (d >= best) continue;
                     best = d;
-                    Vector2 en = new Vector2(e.y, -e.x).normalized;
-                    if (Vector2.Dot(en, (e0 + e1) * 0.5f - into.centre) < 0f) en = -en;   // out of the hull
-                    bn = en;
+                    bn = new Vector2(e.y, -e.x).normalized * turn;   // out of the outline
                 }
                 if (best == float.MaxValue || best <= depth) continue;
                 depth = best;
@@ -649,17 +721,22 @@ namespace SailingGame.Ship
         {
             var bottom = map.BiomeAt(contact);
             bool rock = bottom == Biome.Rock || bottom == Biome.Cliff || bottom == Biome.Reef || bottom == Biome.SeabedRock;
-            float share = Mathf.Min(shoreHullShare * speed * speed, maxShoreHullShare) * (rock ? 1f : softBottom);
+            GroundBlow(o, bottom, rock, false, contact, n, speed, energy, Mathf.Min(shoreHullShare * speed * speed, maxShoreHullShare) * (rock ? 1f : softBottom));
+        }
+
+        /// <summary>The blow of something that does not move: the ground, or an iceberg (M21.3).</summary>
+        void GroundBlow(Outline o, Biome bottom, bool rock, bool ice, Vector3 contact, Vector3 n, float speed, float energy, float share)
+        {
             var imp = new ShoreImpact
             {
                 ship = o.ship, point = new Vector3(contact.x, o.waterY, contact.z), normal = n,
-                speed = speed, energy = energy, share = share, rock = rock, bottom = bottom,
+                speed = speed, energy = energy, share = share, rock = rock, ice = ice, bottom = bottom,
             };
             if (o.damage != null)
             {
                 float crew = speed > shoreCrewSpeed ? shoreCrewShare * (speed - shoreCrewSpeed) * o.damage.crewMax : 0f;
                 imp.damage = o.damage.TakeCollision(imp.point, -n, -n, share * o.damage.hullHPMax, rock ? shoreHoleArea * share : 0f,
-                    holeEach, maxHoles, crew, 0f, gunRadius, 0f, rock ? "struck the rocks" : "ran aground", tough: false);
+                    holeEach, maxHoles, crew, 0f, gunRadius, 0f, ice ? "struck an iceberg" : rock ? "struck the rocks" : "ran aground", tough: false);
             }
 
             var fx = HitEffects.Instance;
@@ -694,7 +771,7 @@ namespace SailingGame.Ship
         public static string Describe(in ShoreImpact i)
         {
             var d = i.damage;
-            return $"{(i.ship != null ? i.ship.name : "?")} {(i.rock ? "strikes the rocks" : "runs aground")} ({i.bottom}) at {i.speed:F1} m/s " +
+            return $"{(i.ship != null ? i.ship.name : "?")} {(i.ice ? "strikes an iceberg" : i.rock ? $"strikes the rocks ({i.bottom})" : $"runs aground ({i.bottom})")} at {i.speed:F1} m/s " +
                    $"({i.energy:F1} MJ): −{d.hp:F0} HP ({i.share * 100f:F1}% of max)" +
                    (d.holes > 0 ? $", {d.holes} holes below water ({d.holeArea:F2} m²)" : "") + (d.crew > 0 ? $", {d.crew} killed" : "");
         }
