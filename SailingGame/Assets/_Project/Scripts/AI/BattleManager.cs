@@ -42,8 +42,14 @@ namespace SailingGame.AI
         public static bool PlayerFireHeld => Time.time < fireHeldUntil;
 
         [Header("Placement")]
-        [Tooltip("Distance to the enemy at the start, m")]
+        [Tooltip("Distance to the enemy at the start, m: the middle of the start's spread (M11.4)")]
         public float enemyDistance = 550f;
+        [Tooltip("Each battle the start distance is drawn within ± this of enemyDistance, m; and the enemies' bearing and heading at random (M11.4)")]
+        public float startSpread = 100f;
+        [Tooltip("Off: the enemy at startBearing / startTurn and enemyDistance, as before 2026-12-11")]
+        public bool randomStart = true;
+        /// <summary>This battle's start distance to the (first) enemy, m.</summary>
+        [System.NonSerialized] public float startDistance = 550f;
         [Tooltip("The ally starts this far to the player's side, m")]
         public float allyDistance = 160f;
 
@@ -157,11 +163,25 @@ namespace SailingGame.AI
             var helm = player.GetComponent<ShipHelmControl>();
             Vector3 bow = helm != null ? helm.Bow : player.transform.forward;
             Vector3 right = Vector3.Cross(Vector3.up, bow);
+            // Each battle a new start (2026-12-11, the user, M11.4): the distance within ±startSpread of enemyDistance,
+            // the enemy anywhere round the player and on any heading; with two enemies the pair turns round the player
+            // as a whole and each heading is drawn ±40° about the old one
+            float spin = 0f, turnA = 225f + 30f, turnB = 225f + 20f;
+            startDistance = enemyDistance;
+            if (randomStart && mode != BattleMode.TargetPractice)
+            {
+                startDistance = enemyDistance + Random.Range(-startSpread, startSpread);
+                startBearing = Random.Range(-180f, 180f);
+                startTurn = Random.Range(0f, 360f);
+                spin = Random.Range(-180f, 180f);
+                turnA += spin + Random.Range(-40f, 40f);
+                turnB += spin + Random.Range(-40f, 40f);
+            }
             // Where everyone starts (relative to the player, who stays where he is)
-            Vector3 duelEnemy = p + Rotate(bow, startBearing) * enemyDistance;
-            Vector3 firstEnemy = p + Rotate(bow, 40f) * enemyDistance;
-            Vector3 secondEnemy1v2 = p + Rotate(bow, 15f) * (enemyDistance + 120f);
-            Vector3 secondEnemy2v2 = p + Rotate(bow, 10f) * (enemyDistance + 120f);
+            Vector3 duelEnemy = p + Rotate(bow, startBearing) * startDistance;
+            Vector3 firstEnemy = p + Rotate(bow, 40f + spin) * startDistance;
+            Vector3 secondEnemy1v2 = p + Rotate(bow, 15f + spin) * (startDistance + 120f);
+            Vector3 secondEnemy2v2 = p + Rotate(bow, 10f + spin) * (startDistance + 120f);
             Vector3 allyAt = p - right * allyDistance - bow * 40f;
 
             // The battle's islands: a new map placed so that all these points are in open deep water (PLAN_MapGen.md)
@@ -186,13 +206,13 @@ namespace SailingGame.AI
                     Place(enemies[0], duelEnemy, startTurn, bow, 1, arena ? enemyDifficulty : null);
                     break;
                 case BattleMode.OneVsTwo:
-                    Place(enemies[0], firstEnemy, 225f + 30f, bow, 1);
-                    Place(enemies[1], secondEnemy1v2, 225f + 20f, bow, 1);
+                    Place(enemies[0], firstEnemy, turnA, bow, 1);
+                    Place(enemies[1], secondEnemy1v2, turnB, bow, 1);
                     break;
                 case BattleMode.TwoVsTwo:
                     Place(ally, allyAt, 0f, bow, ShipTeam.PlayerTeam);
-                    Place(enemies[0], firstEnemy, 225f + 30f, bow, 1);
-                    Place(enemies[1], secondEnemy2v2, 225f + 20f, bow, 1);
+                    Place(enemies[0], firstEnemy, turnA, bow, 1);
+                    Place(enemies[1], secondEnemy2v2, turnB, bow, 1);
                     break;
             }
             SailSet.DrawForBattle();   // the canvas of each side (MECHANICS.md -> M2.4)

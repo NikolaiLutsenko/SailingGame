@@ -88,7 +88,7 @@ namespace SailingGame.EditorTools
             // Sides ~60 cm of oak at the lower gun deck, masts ~1 m thick at the deck: far tougher than a frigate
             hullToughness = 1.6f, rigToughness = 1.5f,
             // A first-rate: three gun decks of heavy frames, ~3x a frigate
-            hullHP = 3000f,
+            hullHP = 3400f,   // 2026-12-11 (v30): 3000 -> 3400, Trinidad won 41:18 (the user: ~35:25, by the hull)
             buildRig = (ship, hull) => VictoryRigBuilder.Build(ship, hull, VictoryFolder + "/HMSVictory.rig.json",
                                                                VictoryFolder + "/HMSVictory_LOD.gltf", VictoryFolder + "/Generated"),
             hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "HullBlack", "HullOchre", "Copper" }, maxAboveDeck = 3f },

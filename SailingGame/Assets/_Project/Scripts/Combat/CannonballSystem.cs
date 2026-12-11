@@ -64,6 +64,10 @@ namespace SailingGame.Combat
         [Tooltip("A ball meeting a ship's side (not her stern or bow) flatter than this (cos of the angle to the side's normal; " +
                  "0.375 = 68°) glances off it (MECHANICS.md M3.9)")]
         [Range(0f, 1f)] public float hullRicochetCos = 0.375f;
+        [Tooltip("Raking (M3.10): a ball flying within this many degrees of her keel into her last quarter runs along her decks")]
+        public float rakeAxisDeg = 30f;
+        [Tooltip("Raking: the planking of her rounded end counts as met at least this square (no glance, no doubled wood)")]
+        [Range(0f, 1f)] public float rakeCosMin = 0.8f;
         [Tooltip("Part of its speed a ball keeps glancing off a ship's side")]
         [Range(0f, 1f)] public float hullRicochetSpeedKept = 0.5f;
 
@@ -271,7 +275,7 @@ namespace SailingGame.Combat
         /// <summary>Draws one ball at <paramref name="at"/> (FxWarmup: the GPU builds its pipeline state before the first shot).</summary>
         public void WarmUp(Vector3 at)
         {
-            if (sphere == null) return;
+            if (sphere == null || Looks.Off) return;
             warmMatrix.Clear();
             warmMatrix.Add(Matrix4x4.TRS(at, Quaternion.identity, Vector3.one * 0.2f));
             Graphics.RenderMeshInstanced(renderParams, sphere, 0, warmMatrix);
@@ -448,7 +452,7 @@ namespace SailingGame.Combat
                 }
             }
 
-            if (matrices.Count > 0) Graphics.RenderMeshInstanced(renderParams, sphere, 0, matrices);
+            if (matrices.Count > 0 && !Looks.Off) Graphics.RenderMeshInstanced(renderParams, sphere, 0, matrices);   // the arena draws nothing (M20.8)
             PerfTimer.SetValue("balls", balls.Count);
         }
 
@@ -587,6 +591,21 @@ namespace SailingGame.Combat
                         Vector3 nLocal = ship.ZoneRoot.InverseTransformDirection(hit.normal);
                         float bowSign = ship.Hull != null ? ship.Hull.bowSign : 1f;
                         sbyte endHit = Mathf.Abs(nLocal.z) > 0.7f ? (sbyte)(nLocal.z * bowSign > 0f ? 1 : -1) : (sbyte)0;
+                        // 2026-12-11 (M3.10, v30): flying along her keel (within rakeAxisDeg) into her last quarter it runs
+                        // along her decks, whichever way the planking it meets faces. It counted only a surface facing
+                        // fore and aft: her ends are rounded, and most balls from right astern met her quarters, glanced off
+                        // or went in as a side hit — a volley from astern did less than one into her side (arena run main)
+                        if (endHit == 0 && ship.Hull != null)
+                        {
+                            var ht = ship.Hull.transform;
+                            Vector3 dLocal = ht.InverseTransformDirection(vin.normalized);
+                            float along = (ht.InverseTransformPoint(point).z - 0.5f * (ship.Hull.zMin + ship.Hull.zMax)) * bowSign;
+                            if (Mathf.Abs(dLocal.z) > Mathf.Cos(rakeAxisDeg * Mathf.Deg2Rad) && Mathf.Abs(along) > 0.25f * ship.Hull.Length)
+                            {
+                                sbyte fromEnd = (sbyte)(dLocal.z * bowSign > 0f ? -1 : 1);   // flying forward: in at the stern
+                                if (fromEnd == (along > 0f ? 1 : -1)) { endHit = fromEnd; cosI = Mathf.Max(cosI, rakeCosMin); }
+                            }
+                        }
                         // Too flat against her side: it glances off and flies on, slower
                         if (endHit == 0 && cosI < hullRicochetCos && !b.underwater && b.glancedOff != ship)
                         {

@@ -32,7 +32,7 @@ namespace SailingGame.AI
     ///   -arenaMapEvery &lt;n&gt;      a new map every n battles (default 0: one map for the whole run of this copy, the
     ///                           ships at a new place on it each battle — the user's idea, 2026-12-10: making a map keeps
     ///                           every core busy for seconds; with a map every 4 battles it was 0.4 of a core a copy)
-    ///   -arenaOpenRadius &lt;m&gt;    deep water needed around each ship at the start (default 120; the game's 220): nearer the shores
+    ///   -arenaOpenRadius &lt;m&gt;    deep water needed around each ship at the start (default 220, was 120 until 2026-12-11; the game's 320): nearer the shores
     ///   -arenaOceanEvery &lt;n&gt;    the waves' heights are worked out every n-th frame (default 5 = every 0.1 s of game time)
     ///   -arenaView [scale]      drawn on screen at this time scale (default 4), to watch a battle of bots
     /// A file named "stop" in the run's folder ends every worker at once.
@@ -69,6 +69,17 @@ namespace SailingGame.AI
                 SailingGame.World.IslandMap.NoFlora = true;   // no trees, bushes, grass, stones: looks only
                 QualitySettings.shadows = ShadowQuality.Disable;
                 QualitySettings.antiAliasing = 0;
+                // M20.8 (2026-12-11, the user: "only the rules, none of the pretty models and landscapes"): what only
+                // draws is not even started, the map is the 16 m grid and the sea chart with no Terrain, and the waves
+                // are worked out on the processor — so the copy needs no graphics card (-nographics).
+                // -arenaFull: as before (Terrain and the card's sea); -arenaSeaCheck: the card's sea, checked against the processor's
+                SailingGame.Core.Looks.Off = true;
+                // -arenaMapCheck: the Terrain as in the game, and the arena's grid of heights compared with it
+                bool full = Has("-arenaFull") || Has("-arenaSeaCheck") || Has("-arenaMapCheck");
+                SailingGame.World.IslandMap.KeepFine = Has("-arenaMapCheck");
+                SailingGame.World.IslandMap.LogicOnly = !full;
+                SailingGame.Ocean.OceanFFT.CpuSim = !full;
+                SailingGame.Ocean.OceanFFT.CpuCheck = Has("-arenaSeaCheck");
             }
             var go = new GameObject("Arena");
             DontDestroyOnLoad(go);
@@ -104,6 +115,8 @@ namespace SailingGame.AI
             fixedLevel = Arg("-arenaLevel", "");
             pairs = Arg("-arenaPairs", "");
             ShipAI.VerifySweep = Has("-arenaVerify");
+            ShipAI.SlowShore = Has("-arenaSlowShore");
+            ShipAI.SlowLay = Has("-arenaSlowLay");
             ShipAI.AmmoProbeChance = Mathf.Clamp01(ArgF("-arenaAmmoProbe", 0.12f));
             ShipAI.ProbeChance = Mathf.Clamp01(ArgF("-arenaProbe", 0.08f));
 
@@ -232,6 +245,8 @@ namespace SailingGame.AI
             // The waves' heights for the hulls: worked out on the graphics card every oceanEvery-th frame (0.1 s of game
             // time), not every frame — a dozen copies of the game share one card, and it was what held them back
             SailingGame.Ocean.OceanFFT.SimulateEvery = oceanEvery;
+            SailingGame.Ocean.OceanFFT.HeightsOnly = !Has("-arenaSeaMips");
+            SailingGame.Ocean.OceanFFT.FlushAfter = Has("-arenaFlush");
             ShipSails.ShapeEvery = oceanEvery;   // the canvas too: its jobs and uploads were half a core a copy
             SailingGame.Core.Looks.Off = true;   // smoke, splinters, shot holes, spouts, blasts: not worked out
             ShipSails.Still = true;              // and no ripples or breathing in it (the user, 2026-12-10: looks only)
@@ -296,9 +311,11 @@ namespace SailingGame.AI
 
             int sinceMap = 0;
             bool firstMap = true;
-            if (islands != null) islands.openRadius = ArgF("-arenaOpenRadius", 120f);
+            if (islands != null) islands.openRadius = ArgF("-arenaOpenRadius", 220f);
             foreach (var sec in Core.PerfTimer.sections.Values) { sec.ticks = 0; sec.calls = 0; }
             perfFrame0 = Time.frameCount; perfReal0 = Time.realtimeSinceStartupAsDouble;
+            bool perf = Has("-arenaPerf");
+            if (perf) { Debug.Log(ArenaProbe.MemoryLine("scene loaded")); ArenaProbe.InstallLoopTimers(); }
             while (target <= 0 || done < target)
             {
                 if (File.Exists(stopPath)) { state = "stopped"; break; }
@@ -311,6 +328,7 @@ namespace SailingGame.AI
                     islands.EnsureNext();
                     while (islands.NextMap == null && !islands.NextFailed) yield return null;
                     islands.UseNext();
+                    if (perf) Debug.Log(ArenaProbe.MemoryLine("map set"));
                 }
                 if (!view) QuietVisuals();
                 // ---------------- who fights
@@ -341,9 +359,7 @@ namespace SailingGame.AI
                 battle.ownDifficulty = Level();
                 battle.enemyDifficulty = Level();
                 battle.battleTime = null; battle.battleState = null; battle.battleClouds = null; battle.battlePrecipitation = null;
-                battle.enemyDistance = Random.Range(300f, 800f);
-                battle.startBearing = Random.Range(-180f, 180f);
-                battle.startTurn = Random.Range(0f, 360f);
+                // The start (distance, bearing, heading) is drawn by BattleManager.Begin, as in the game (M11.4, 2026-12-11; was 300-800 m here)
                 if (view && window.shipCamera != null) { window.shipCamera.target = own.transform; window.shipCamera.SnapToConfigured(); }
                 Core.GameTime.Release(this);
 
@@ -357,6 +373,10 @@ namespace SailingGame.AI
                 a.team = own.Team; b.team = foe.Team;
                 Header();
                 while (BattleManager.Loading) yield return null;
+                if (!view && !World.IslandMap.LogicOnly) { }   // the card's mode: the ships stay as they are
+                else if (!view) { HideShip(own); HideShip(foe); }
+                if (World.IslandMap.KeepFine && islands != null && done == doneAtStart) Debug.Log("[Arena] map check: " + islands.CheckFine(20000));
+                if (perf && done == doneAtStart) { Debug.Log(ArenaProbe.MemoryLine("first battle begins")); ArenaProbe.Reset(); }
                 float began = Time.time;
                 nextSample = 0f;
                 bool aborted = false;
@@ -380,11 +400,25 @@ namespace SailingGame.AI
                 done++;
                 Status(true);
             }
-            if (Has("-arenaPerf")) PerfLine();
+            if (perf) { PerfLine(); Debug.Log(ArenaProbe.LoopLine()); Debug.Log(ArenaProbe.MemoryLine("end")); }
             // the record of a battle cut short is dropped by the next start (Resume); this one's file is closed by OnDisable
             Status(true);
             Debug.Log($"[Arena] worker {worker}: {state}, {done} battles in the index ({done - doneAtStart} this run)");
             Application.Quit(0);
+        }
+
+        /// <summary>
+        /// M20.8: nobody looks at the ship, so its renderers are switched off (the engine no longer follows hundreds of
+        /// moving parts for a picture that is not drawn) — after the ship has woken and built itself, and except the
+        /// sails' own: a ball's flight is tested against their world boxes (ShipSails.RaycastSails). Hits, collisions and
+        /// buoyancy read colliders, hit zones and the hull's numbers, not renderers.
+        /// </summary>
+        static void HideShip(ShipAI ship)
+        {
+            if (ship == null) return;
+            var sails = ship.GetComponentInChildren<ShipSails>(true);
+            foreach (var r in ship.GetComponentsInChildren<Renderer>(true))
+                if (r.enabled && (sails == null || !sails.IsSailRenderer(r))) r.enabled = false;
         }
 
         int perfFrame0; double perfReal0;
@@ -396,6 +430,9 @@ namespace SailingGame.AI
             double real = (Time.realtimeSinceStartupAsDouble - perfReal0) * 1000.0;
             var list = new List<KeyValuePair<string, Core.PerfTimer.Section>>(Core.PerfTimer.sections);
             list.Sort((x, y) => y.Value.ticks.CompareTo(x.Value.ticks));
+            Debug.Log($"[Arena] sea: worked out {SailingGame.Ocean.OceanFFT.Sims} times, its heights reached the hulls {SailingGame.Ocean.OceanFFT.Readbacks} times in {frames} frames " +
+                      $"(every {(float)frames / Mathf.Max(SailingGame.Ocean.OceanFFT.Readbacks, 1):F1} frames)");
+            if (ShipAI.VerifySweep) Debug.Log($"[Arena] shore check: {ShipAI.ShoreChecks} answers by blocks compared with cell by cell, {ShipAI.ShoreMismatches} differ");
             var s = new StringBuilder($"[Arena] perf: {frames} frames, {real / frames:F3} ms a frame in all;");
             foreach (var kv in list)
                 s.Append($" {kv.Key} {kv.Value.ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / frames:F3}");
@@ -619,7 +656,7 @@ namespace SailingGame.AI
                 $"\"n\":{done},\"worker\":{worker},\"probe\":{F(ShipAI.ProbeChance)},\"step\":{step}," +
                 $"\"a\":\"{Esc(a.ai.name)}\",\"aClass\":\"{Esc(a.cls)}\",\"aLevel\":\"{Esc(a.ai.difficulty != null ? a.ai.difficulty.name : "?")}\",\"aTwa\":{F(a.twaStart)}," +
                 $"\"b\":\"{Esc(b.ai.name)}\",\"bClass\":\"{Esc(b.cls)}\",\"bLevel\":\"{Esc(b.ai.difficulty != null ? b.ai.difficulty.name : "?")}\",\"bTwa\":{F(b.twaStart)}," +
-                $"\"startDist\":{F(battle.enemyDistance)},\"startBearing\":{F(battle.startBearing)},\"startTurn\":{F(battle.startTurn)}");
+                $"\"startDist\":{F(battle.startDistance)},\"startBearing\":{F(battle.startBearing)},\"startTurn\":{F(battle.startTurn)}");
         }
 
         void SideJson(string key, Side s, bool won)
@@ -681,7 +718,7 @@ namespace SailingGame.AI
             if (weather != null && weather.Selection.state != null)
                 sb.Append($",\"weather\":\"{Esc(weather.Selection.state.name)}\",\"timeOfDay\":\"{Esc(weather.Selection.time != null ? weather.Selection.time.name : "")}\",\"weatherSeed\":{weather.Seed}");
             if (isl != null && isl.Map != null) sb.Append($",\"mapSeed\":{isl.lastSeed},\"mapTheme\":\"{isl.Map.theme}\"");
-            sb.Append($",\"startDist\":{F(battle.enemyDistance)},\"startBearing\":{F(battle.startBearing)},\"startTurn\":{F(battle.startTurn)},\"probe\":{F(ShipAI.ProbeChance)}");
+            sb.Append($",\"startDist\":{F(battle.startDistance)},\"startBearing\":{F(battle.startBearing)},\"startTurn\":{F(battle.startTurn)},\"probe\":{F(ShipAI.ProbeChance)}");
             SideJson("a", a, winner == "A");
             SideJson("b", b, winner == "B");
             sb.Append('}');

@@ -201,6 +201,10 @@ namespace SailingGame.Ship
         ShipHull hull;
         Mesh[] meshes;
         Renderer[] renderers;
+
+        /// <summary>One of the canvases' renderers: a ball's flight is tested against their world boxes (RaycastSails), so
+        /// the arena, which switches the ships' renderers off (M20.8), leaves these on.</summary>
+        public bool IsSailRenderer(Renderer r) => renderers != null && System.Array.IndexOf(renderers, r) >= 0;
         // Shapes are built by a Burst job (SailShapeJob), scheduled in Update and finished in LateUpdate
         NativeArray<SailVertex> jobVerts;
         NativeArray<SailUV> jobUVs;

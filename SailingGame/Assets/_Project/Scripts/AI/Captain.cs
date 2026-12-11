@@ -24,7 +24,7 @@ namespace SailingGame.AI
     public enum Habit { HatesChain, FearsFire, NeverThroughWind, Vengeful, Hothead, NeverStrikes, StrikesEarly, SparesMen, OpensFar, SlowThinker, Fidgety }
 
     /// <summary>The actions every captain has, each with a leaning from his axes (MECHANICS.md M6.9.4).</summary>
-    public enum Act { Bold, Shy, Ram, Patience, FightsOn, KeepsWay, ReadsWind, ReadsPositions, CopyPlayers, Rake }
+    public enum Act { Bold, Shy, Ram, Patience, Retreats, KeepsWay, ReadsWind, ReadsPositions, CopyPlayers, Rake }
 
     /// <summary>
     /// A captain: a name, 17 axes, tricks with their mastery, habits. Everything the AI does differently follows from
@@ -86,12 +86,15 @@ namespace SailingGame.AI
             Act.Shy => new[] { N(Axis.Risk, 0.4f), T(Axis.Manoeuvre, 0.3f), N(Axis.Aggression, 0.3f) },
             Act.Ram => new[] { T(Axis.Aggression, 0.55f), T(Axis.Risk, 0.25f), N(Axis.Range, 0.2f) },
             Act.Patience => new[] { T(Axis.RepairDelay, 0.6f), T(Axis.Aggression, 0.2f), T(Axis.Risk, 0.2f) },
-            Act.FightsOn => new[] { T(Axis.Predation, 0.3f), T(Axis.Aggression, 0.25f), T(Axis.Risk, 0.25f), T(Axis.Nerve, 0.2f) },
+            // Shown in his journal's tags; the leaning itself is RetreatLean (the more of fear or of a quick head, not a blend)
+            Act.Retreats => new[] { N(Axis.Risk, 0.3f), N(Axis.Nerve, 0.2f), T(Axis.Mind, 0.3f), T(Axis.Cunning, 0.2f) },
             Act.KeepsWay => new[] { T(Axis.Seamanship, 0.6f), T(Axis.Manoeuvre, 0.4f) },
             Act.ReadsWind => new[] { T(Axis.Seamanship, 1f) },
             Act.ReadsPositions => new[] { T(Axis.Cunning, 0.6f), T(Axis.Learning, 0.4f) },
             Act.CopyPlayers => new[] { T(Axis.Learning, 1f) },
-            _ => new[] { T(Axis.Manoeuvre, 0.6f), T(Axis.Aggression, 0.2f), T(Axis.Cunning, 0.2f) },   // Rake
+            // Rake. 2026-12-11 (v30, the user: tie the rake to manoeuvre and mind, so not every bot circles for it): was
+            // 0.6 manoeuvre + 0.2 aggression + 0.2 cunning
+            _ => new[] { T(Axis.Manoeuvre, 0.6f), T(Axis.Mind, 0.4f) },
         };
 
         /// <summary>What a leaning toward a trick is made of (weights sum to 1). MECHANICS.md M6.9.6.</summary>
@@ -116,7 +119,22 @@ namespace SailingGame.AI
         }
 
         /// <summary>His leaning toward an action every captain has: 15..85%.</summary>
-        public float Lean(Act a) => Lean(Mix(a));
+        public float Lean(Act a) => a == Act.Retreats ? RetreatLean : Lean(Mix(a));
+
+        /// <summary>0..1: his fear — the same that weighs every risk (RiskDread): 0.6 × (1 − risk) + 0.4 × (1 − nerve).</summary>
+        public float Fear => 0.6f * Inv(Axis.Risk) + 0.4f * Inv(Axis.Nerve);
+        /// <summary>0..1: how quick a head he has for seeing a fight is lost: 0.6 × mind + 0.4 × cunning.</summary>
+        public float BattleSense => 0.6f * this[Axis.Mind] + 0.4f * this[Axis.Cunning];
+        /// <summary>
+        /// His leaning to run from a fight he sees he is losing (2026-12-11, M6.11.2): only a coward or a quick head —
+        /// the more of fear or battle sense, and only what is above 0.7 counts (0.7 → nothing, 0.9 → all):
+        /// a brave dullard 15% (and he weighs it only when it is hopeless), a coward or a clever one up to 85%.
+        /// </summary>
+        public float RetreatLean => Lean(RetreatMind);
+        /// <summary>0..1: how much of a coward or a quick head he is — only above 0.7 counts (arena run "check2": from the middle, ¾ of captains qualified and half the ships ran). 0 = he does not think of running unless it is hopeless.</summary>
+        public float RetreatMind => Mathf.Clamp01((Mathf.Max(Fear, BattleSense) - 0.7f) / 0.2f);
+        /// <summary>How often he weighs running while he is losing, s: 20 (slow) … 8 (quick: he sees it sooner). M6.11.2.</summary>
+        public float RetreatEvery => 20f * (1f - 0.6f * this[Axis.Mind]);
 
         /// <summary>His leaning toward a trick (if he has it): 15..85%.</summary>
         public float Lean(Trick t) => Lean(Mix(t));
@@ -168,7 +186,7 @@ namespace SailingGame.AI
             "стати носом чи кормою до його зарядженого борту, поки наш перезаряджається: його залп — у вузьку ціль",
             "врізатись форштевнем у його борт",
             "не знімати людей з гармат на ремонт, поки він поруч (гармати заряджаються втричі повільніше)",
-            "лишитись у бою побитим, поки ворогу гірше, а не тікати",
+            "вийти з бою, який програє, поки ще може піти",
             "тримати більше вітрил у бою, щоб не втрачати хід",
             "повертати так, щоб не втрачати хід на вітрі",
             "обирати курс до позицій, що окупались у минулих боях",
@@ -398,7 +416,7 @@ namespace SailingGame.AI
             (a == Habit.NeverStrikes && b == Habit.StrikesEarly) || (a == Habit.StrikesEarly && b == Habit.NeverStrikes) ||
             (a == Habit.SlowThinker && b == Habit.Fidgety) || (a == Habit.Fidgety && b == Habit.SlowThinker);
 
-        public static readonly string[] ActTitle = { "Зблизитись, поки твій борт порожній", "Відвернути від твого зарядженого борту", "Таран", "Відкласти ремонт під вогнем", "Битись далі побитим", "Тримати хід (вітрила в бою)", "Чуття вітру", "Читати позиції", "Копіювати гравців", "Поздовжній залп" };
+        public static readonly string[] ActTitle = { "Зблизитись, поки твій борт порожній", "Відвернути від твого зарядженого борту", "Таран", "Відкласти ремонт під вогнем", "Відступити, коли програє", "Тримати хід (вітрила в бою)", "Чуття вітру", "Читати позиції", "Копіювати гравців", "Поздовжній залп" };
 
         /// <summary>A word for how far an axis leans: "дуже агресивний", "обачний", "" (middle).</summary>
         public string AxisWord(Axis a)

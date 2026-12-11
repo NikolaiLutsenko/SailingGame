@@ -78,11 +78,13 @@ namespace SailingGame.Combat
         [Tooltip("Men killed fall off further out: at speed x (m/s) still x1, at speed y and slower x z (between, in proportion). " +
                  "The speed stands for the distance flown. z = 1: no falloff")]
         public Vector3 crewKillFalloff = new Vector3(0f, 0f, 1f);
+        [Tooltip("Men killed × this at crewKillFalloff.x speed and faster (close in), falling to crewKillFalloff.z at .y (M1.1; grape 2.8 from 2026-12-11)")]
+        public float crewKillNear = 1f;
 
-        /// <summary>The crew-kill multiplier for a ball or pellet striking at this speed (see crewKillFalloff).</summary>
+        /// <summary>The crew-kill multiplier for a ball or pellet striking at this speed: crewKillNear at crewKillFalloff.x and faster, falling to .z at .y.</summary>
         public float KillFalloff(float speed) =>
-            crewKillFalloff.z >= 1f || crewKillFalloff.x <= crewKillFalloff.y ? 1f
-                : Mathf.Lerp(1f, crewKillFalloff.z, Mathf.InverseLerp(crewKillFalloff.x, crewKillFalloff.y, speed));
+            crewKillFalloff.x <= crewKillFalloff.y || (crewKillFalloff.z >= 1f && crewKillNear <= 1f) ? 1f
+                : Mathf.Lerp(crewKillNear, crewKillFalloff.z, Mathf.InverseLerp(crewKillFalloff.x, crewKillFalloff.y, speed));
         [Tooltip("Damage to a gun the shot passes close to, times a round shot's (a round shot close by wrecks it at once)")]
         public float gunDamage = 1f;
         [Tooltip("Crew killed by a hit through the side at gun-deck height (splinters), min..max")]
@@ -187,7 +189,8 @@ namespace SailingGame.Combat
                     sailHoleRadius = 0.14f;
                     hullHPScale = 0.0446f;   // 2026-12-07: +20%; 2026-12-08: -7%
                     crewKillScale = 0.744f;  // 2026-12-07: -20%; 2026-12-08: -7%
-                    crewKillFalloff = new Vector3(107f, 93f, 0.91f);   // 2026-12-08: -9% from ~120 m (107 m/s) to ~250 m (93 m/s)   // x2 the area of a musket-ball hole: grape is the anti-canvas shot
+                    crewKillFalloff = new Vector3(107f, 93f, 0.91f);
+                    crewKillNear = 2.8f;   // 2026-12-11 (v30): x4 the men a round shot kills within ~100 m (was x1.43), down to x0.91 at its reach   // 2026-12-08: -9% from ~120 m (107 m/s) to ~250 m (93 m/s)   // x2 the area of a musket-ball hole: grape is the anti-canvas shot
                     hullDamage = 0f; mastDamage = 0.0465f; yardDamage = 0.093f; sailDamage = 0.279f;   // 2026-12-08: -7%; 2026-12-07: /2 (9 pellets: ~3x a round shot, ~1/3.7 of chain)
                     rigDamageSailsSet = 1.2f; rigDamageSailsFurled = 0.4f;
                     gunDamage = 0.14f;   // 2026-12-08: -7%

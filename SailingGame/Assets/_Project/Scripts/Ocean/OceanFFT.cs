@@ -124,6 +124,8 @@ namespace SailingGame.Ocean
             if (Instance == this) Instance = null;
             ReleaseResources();
             cpuValid = false;
+            cpu?.Dispose();
+            cpu = null;
         }
 
         void OnValidate() => spectrumDirty = true;
@@ -155,6 +157,7 @@ namespace SailingGame.Ocean
             if (!Application.isPlaying) return;
             // The arena (MECHANICS.md M20.2): the sea every n-th frame, with the time that passed since
             if (SimulateEvery > 1 && Time.frameCount % SimulateEvery != 0) { skipped += Time.deltaTime; return; }
+            if (CpuSim) { SimulateCpu(); return; }
             Simulate(Time.time, Time.deltaTime + skipped);
             skipped = 0f;
         }
@@ -162,6 +165,73 @@ namespace SailingGame.Ocean
         /// <summary>Work the sea out every n-th frame only (1 = every frame, the game). Set by the arena, which draws nothing.</summary>
         public static int SimulateEvery = 1;
         float skipped;
+
+        // ------------------------------------------------------------------ the sea on the processor (the arena, M20.8)
+
+        /// <summary>The arena without a graphics card: the waves the hulls feel come from <see cref="OceanCpu"/>.</summary>
+        public static bool CpuSim;
+        /// <summary>-arenaSeaCheck: the card's sea stays, and every field read back from it is compared with the processor's.</summary>
+        public static bool CpuCheck;
+        OceanCpu cpu;
+
+        OceanCpu.Spectrum CpuSpectrum()
+        {
+            SpectrumNumbers(out float alpha, out float peakOmega, out float windAngle, out float b1, out float b2);
+            return new OceanCpu.Spectrum
+            {
+                lengthScales = lengthScales, cut1 = b1, cut2 = b2, seed = (uint)seed, scale = heightScale, windAngle = windAngle,
+                spreadBlend = spreadBlend, swell = swell, alpha = alpha, peakOmega = peakOmega, gamma = peakEnhancement,
+                shortWavesFade = shortWavesFade, depth = depth,
+            };
+        }
+
+        /// <summary>
+        /// Every step the field worked out for this very time is taken (it was started a step ago on a worker thread),
+        /// and the one for the next step is started. After a change of wind the first field is worked out on the spot.
+        /// </summary>
+        void SimulateCpu()
+        {
+            float now = Time.time;
+            cpu ??= new OceanCpu();
+            if (spectrumDirty)
+            {
+                spectrumDirty = false;
+                cpu.Init(CpuSpectrum());
+                cpu.Begin(now, choppiness);
+            }
+            if (cpu.Take()) Readbacks++;
+            cpu.Begin(now + SimulateEvery * Time.deltaTime, choppiness);
+            OceanTime = now;
+            lastSimTime = now;
+            cpuValid = true;
+            Sims++;
+        }
+
+        float checkTime = -1f, checkWorst, checkHigh;
+        int checks;
+
+        /// <summary>The card's field of <see cref="checkTime"/> against the processor's at the same time, where both have a point.</summary>
+        void CheckAgainstCpu()
+        {
+            cpu ??= new OceanCpu();
+            cpu.Init(CpuSpectrum());
+            cpu.Begin(checkTime, choppiness);
+            cpu.Take();
+            float worst = 0f, high = 0f;
+            for (int c = 0; c < OceanCpu.Cascades; c++)
+                for (int qy = 0; qy < OceanCpu.N; qy++)
+                    for (int qx = 0; qx < OceanCpu.N; qx++)
+                    {
+                        int i = (qy * 2 * Size + qx * 2) * 4;
+                        var g = new Vector3(Mathf.HalfToFloat(cpuDisp[c][i]), Mathf.HalfToFloat(cpuDisp[c][i + 1]), Mathf.HalfToFloat(cpuDisp[c][i + 2]));
+                        worst = Mathf.Max(worst, (g - cpu.At(c, qx, qy)).magnitude);
+                        high = Mathf.Max(high, Mathf.Abs(g.y));
+                    }
+            checkWorst = Mathf.Max(checkWorst, worst); checkHigh = Mathf.Max(checkHigh, high);
+            if (++checks % 50 == 1)
+                Debug.Log($"[Arena] sea check: {checks} fields compared, the processor's is at most {checkWorst * 100f:F2} cm from the card's (this one {worst * 100f:F2} cm; " +
+                          $"waves up to {checkHigh:F2} m; {cpu.Waves} waves, wind {windSpeed:F1} m/s)");
+        }
 
 #if UNITY_EDITOR
         void EditorTick()
@@ -232,20 +302,26 @@ namespace SailingGame.Ocean
 
         // ------------------------------------------------------------------ simulation
 
-        void InitSpectrum()
+        /// <summary>The spectrum's numbers from the wind — for the card's shader and for the processor's copy of it alike.</summary>
+        void SpectrumNumbers(out float alpha, out float peakOmega, out float windAngle, out float b1, out float b2)
         {
-            spectrumDirty = false;
             float ws = Mathf.Max(windSpeed, 0.1f);
             // A weak wind's sea is fully developed long before the fetch runs out: it grows no further (smaller, shorter waves)
             float f = Mathf.Min(fetch, fullyDevelopedFetch * ws * ws / Gravity) * fetchShare;
-            float alpha = 0.076f * Mathf.Pow(Gravity * f / ws / ws, -0.22f);
-            float peakOmega = 22f * Mathf.Pow(ws * f / Gravity / Gravity, -0.33f);
+            alpha = 0.076f * Mathf.Pow(Gravity * f / ws / ws, -0.22f);
+            peakOmega = 22f * Mathf.Pow(ws * f / Gravity / Gravity, -0.33f);
 
             // UI angle: 0 = +Z, 90 = +X. Spectrum angle: atan2(kz, kx).
-            float windAngle = (90f - windDirection) * Mathf.Deg2Rad;
+            windAngle = (90f - windDirection) * Mathf.Deg2Rad;
 
-            float b1 = 2f * Mathf.PI / lengthScales.y * 6f;
-            float b2 = 2f * Mathf.PI / lengthScales.z * 6f;
+            b1 = 2f * Mathf.PI / lengthScales.y * 6f;
+            b2 = 2f * Mathf.PI / lengthScales.z * 6f;
+        }
+
+        void InitSpectrum()
+        {
+            spectrumDirty = false;
+            SpectrumNumbers(out float alpha, out float peakOmega, out float windAngle, out float b1, out float b2);
 
             compute.SetVector("_LengthScales", new Vector4(lengthScales.x, lengthScales.y, lengthScales.z, 1f));
             compute.SetVector("_CutoffsLow", new Vector4(0.0001f, b1, b2, 0f));
@@ -307,8 +383,13 @@ namespace SailingGame.Ocean
             compute.SetTexture(kAssemble, "_Derivatives", derivatives);
             compute.Dispatch(kAssemble, Size / 8, Size / 8, Cascades);
 
-            displacement.GenerateMips();
-            derivatives.GenerateMips();
+            Sims++;
+            // The smaller copies are for drawing the far sea only; the hulls read the full-size heights (M20.2)
+            if (!HeightsOnly)
+            {
+                displacement.GenerateMips();
+                derivatives.GenerateMips();
+            }
 
             Shader.SetGlobalTexture(DisplacementId, displacement);
             Shader.SetGlobalTexture(DerivativesId, derivatives);
@@ -327,12 +408,22 @@ namespace SailingGame.Ocean
         {
             if (readbackPending || !SystemInfo.supportsAsyncGPUReadback) return;
             readbackPending = true;
+            requestTime = lastSimTime;
             AsyncGPUReadback.Request(displacement, 0, 0, Size, 0, Size, 0, Cascades, TextureFormat.RGBAHalf, OnReadback);
+            if (FlushAfter) GL.Flush();
         }
+
+        /// <summary>The arena (M20.2): nothing is drawn, so the textures' smaller copies (mips) are not made.</summary>
+        public static bool HeightsOnly;
+        /// <summary>Arena test key -arenaFlush: the card is told to start on the sea at once, not at the next drawn frame.</summary>
+        public static bool FlushAfter;
+        /// <summary>How many times the sea was worked out and how many times its heights reached the hulls (-arenaPerf).</summary>
+        public static int Sims, Readbacks;
 
         void OnReadback(AsyncGPUReadbackRequest req)
         {
             readbackPending = false;
+            Readbacks++;
             if (req.hasError || this == null) return;
             for (int c = 0; c < Cascades; c++)
             {
@@ -341,10 +432,13 @@ namespace SailingGame.Ocean
                 data.CopyTo(cpuDisp[c]);
             }
             cpuValid = true;
+            if (CpuCheck) { checkTime = requestTime; CheckAgainstCpu(); }
         }
+        float requestTime;
 
         Vector3 SampleCascade(int c, float u, float v)
         {
+            if (CpuSim) return c < OceanCpu.Cascades ? cpu.Sample(c, u, v) : Vector3.zero;   // no ripples there (M20.8)
             ushort[] d = cpuDisp[c];
             float fx = u * Size - 0.5f, fy = v * Size - 0.5f;
             int x0 = Mathf.FloorToInt(fx), y0 = Mathf.FloorToInt(fy);

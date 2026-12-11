@@ -262,6 +262,7 @@ namespace SailingGame.Weather
         bool ReadSky(out Color[] px)
         {
             px = null;
+            if (SailingGame.Core.Looks.Off) return false;   // the arena draws nothing and may run without a graphics card (M20.8)
             var req = AsyncGPUReadback.Request(latLong, 0, TextureFormat.RGBAFloat);
             req.WaitForCompletion();
             if (req.hasError)

@@ -20104,7 +20104,7 @@ MonoBehaviour:
   goneDepth: 35
   hullToughness: 1.6
   rigToughness: 1.5
-  hullHPMax: 3000
+  hullHPMax: 3400
   hullHitHP: 16
   fireHPPerSecond: 3
   fireChancePerHit: 0.025
@@ -40425,7 +40425,7 @@ MonoBehaviour:
   goneDepth: 35
   hullToughness: 1.6
   rigToughness: 1.5
-  hullHPMax: 3000
+  hullHPMax: 3400
   hullHitHP: 16
   fireHPPerSecond: 3
   fireChancePerHit: 0.025
@@ -111149,7 +111149,7 @@ MonoBehaviour:
       radius: 3
       heightScalePerCell: 30
       seaStop: 0.2
-  openRadius: 220
+  openRadius: 320
   minDepth: 12
   terrainMaterial: {fileID: 2100000, guid: efdfdca8ab4fd5c47b6303aab8421bd4, type: 2}
   layerAssets:
@@ -203382,7 +203382,7 @@ MonoBehaviour:
   goneDepth: 35
   hullToughness: 1.6
   rigToughness: 1.5
-  hullHPMax: 3000
+  hullHPMax: 3400
   hullHitHP: 16
   fireHPPerSecond: 3
   fireChancePerHit: 0.025
@@ -227913,7 +227913,7 @@ MonoBehaviour:
   goneDepth: 35
   hullToughness: 1.6
   rigToughness: 1.5
-  hullHPMax: 3000
+  hullHPMax: 3400
   hullHitHP: 16
   fireHPPerSecond: 3
   fireChancePerHit: 0.025

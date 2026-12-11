@@ -520,7 +520,7 @@ namespace SailingGame.Weather
             // Is there any rain on the map at all? Read back a 32 px level of it (a few frames late; a new shower comes in
             // at the map's far edge). Without rain RainEffect skips its pass: in dry weather it marched 24 steps over
             // the screen every frame for far showers that were not there (PerfSweep 2026-12-10: 0.25 ms of GPU)
-            if (!rainProbePending && SystemInfo.supportsAsyncGPUReadback)
+            if (!rainProbePending && SystemInfo.supportsAsyncGPUReadback && !SailingGame.Core.Looks.Off)
             {
                 rainProbePending = true;
                 rainProbeDone ??= OnRainProbe;
