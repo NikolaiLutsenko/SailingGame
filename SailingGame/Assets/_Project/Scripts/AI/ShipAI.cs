@@ -2672,6 +2672,14 @@ namespace SailingGame.AI
                     ammoRollNow = false;
                     rolledAmmo = DrawAmmo(dist, to);
                 }
+                // v40 (M6.4): on the way in, the grape roll's "yes" loads grape now — by grapeNear it is in the guns
+                if (rolledAmmo != AmmoKind.Grape && dist > grapeNear && GrapeNearRoll(dist))
+                {
+                    rolledAmmo = AmmoKind.Grape;
+                    ammoRollAt = Time.time + Cap.RollHold(30f);
+                    if (log) Debug.Log($"[AI] {name}: loads grape on the way in ({dist:F0} m, at {grapeNear:F0} m within a reload)");
+                    Think($"заряджає картеч на підході: {dist:F0} м, до {grapeNear:F0} м — менше за перезарядку");
+                }
                 want = rolledAmmo;
             }
             if (want == AmmoKind.Chain) MastHuntDecision();
@@ -2851,7 +2859,7 @@ namespace SailingGame.AI
                 }
             }
             var cap = Cap;
-            if (GrapeNearRoll(dist, v[(int)AmmoKind.Grape] > 0f)) return AmmoKind.Grape;
+            if (GrapeNearRoll(dist)) return AmmoKind.Grape;
             Vector3 bias = cap.AmmoTaste;
             // 2026-12-11 (v32, the user: chain the runner if it reaches, to slow her): she runs — chain ×2.5 (was ×1.5, chasing only)
             if (HerRunning(dist) || StallChain) bias.y *= chasePress ? 3.5f : 2.5f;   // ...and when he can't catch her (M6.12.11); v39: pressing the chase ×3.5
@@ -2892,11 +2900,16 @@ namespace SailingGame.AI
         /// 5-7% of volleys although within 150 m it killed 4× the men of round shot (142-171 against 36-40 a volley). The
         /// first roll comes as soon as the chance is there; out of it the roll is forgotten (CLAUDE.md, a chance not a rule).
         /// </summary>
-        bool GrapeNearRoll(float dist, bool grapeReaches)
+        /// <remarks>v40 (2026-12-12, M6.4): also on the way in — the range closing and grapeNear less than a grape reload
+        /// away ((range − grapeNear) / closing): loading takes a reload, so the roll's "yes" loads it now. The same roll,
+        /// held the same way; reaching is the grape's worth-firing range (was the draw's "worth > 0", which is that range).</remarks>
+        bool GrapeNearRoll(float dist)
         {
             var d = target != null ? target.Damage : null;
             var theirs = target != null && target.Helm != null ? target.Helm.Cannons : null;
-            bool chance = grapeReaches && dist <= grapeNear && d != null && !Cap.Has(Habit.SparesMen) && HerSideOpen(d, theirs) >= 0.25f;
+            bool near = dist <= grapeNear && dist <= worthRange[(int)AmmoKind.Grape];
+            bool soon = dist > grapeNear && GrapeSoon(dist);
+            bool chance = (near || soon) && d != null && !Cap.Has(Habit.SparesMen) && HerSideOpen(d, theirs) >= 0.25f;
             if (!chance) { grapeNearRollAt = -1f; grapeNearOn = false; return false; }
             if (Time.time >= grapeNearRollAt)
             {
@@ -2911,6 +2924,36 @@ namespace SailingGame.AI
         }
         float grapeNearRollAt = -1f;
         bool grapeNearOn;
+
+        /// <summary>Seconds a side takes to load grape now (its reload × the grape's multiplier × the crew's pace).</summary>
+        float GrapeReload()
+        {
+            if (cannons == null) return 10f;
+            var a = cannons.Ammo((int)AmmoKind.Grape);
+            return cannons.reloadTime * (a != null ? Mathf.Max(a.reloadMultiplier, 0.1f) : 1f) * Mathf.Max(cannons.ReloadScale, 0.1f);
+        }
+
+        /// <summary>v40 (M6.4): closing on her, and at this pace he is at grapeNear sooner than a grape reload takes.</summary>
+        bool GrapeSoon(float dist)
+        {
+            if (target == null || worthRange[(int)AmmoKind.Grape] < grapeNear) return false;
+            Vector3 to = Flat(target.transform.position - transform.position);
+            float closing = ClosingSpeed(to, dist);
+            return closing > 0.3f && (dist - grapeNear) / closing < GrapeReload();
+        }
+
+        /// <summary>
+        /// v40 (2026-12-12, M6.4): grape in the guns is kept while she is within grapeNear × grapeKeep (~236 m; or the grape's
+        /// own reach × 1.1 if further), or while the range closes and grapeNear is less than a reload away. Run v39b_check:
+        /// 515 grape broadsides against 372 grape loads drawn unfired (each one a lost reload); within 175 m he drew grape
+        /// in 48% of the draws, but only 28% of the broadsides at 100-175 m were grape.
+        /// </summary>
+        bool GrapeKeep(float dist) =>
+            dist < Mathf.Max(grapeNear * grapeKeep, range[(int)AmmoKind.Grape] * 1.1f) || GrapeSoon(dist);
+        [Tooltip("Grape in the guns is kept within grapeNear × this (v40, MECHANICS.md M6.4)")]
+        [SerializeField] float grapeKeep = 1.35f;
+        [Tooltip("Grape is drawn unfired only after she has been beyond that for this long and the range is not closing, s (v40)")]
+        [SerializeField] float grapeDrawAfter = 10f;
         [Tooltip("Within this many metres a roll may load grape (v39, MECHANICS.md M6.4)")]
         [SerializeField] float grapeNear = 175f;
         [Tooltip("× the risk he reckons for a tactical repair (v39: 1.8 — run v39_check real / reckoned 2.66; v40: 1.4 — run v40_check real / reckoned 0.71 at 1.8, the user wants ~0.9; MECHANICS.md M6.9.6)")]
@@ -5061,10 +5104,12 @@ namespace SailingGame.AI
         {
             float dist = Flat(target.transform.position - transform.position).magnitude;
             bool farOut = dist > range[(int)loaded] * 1.1f && dist <= range[(int)ammo] * 0.95f;
+            // v40 (M6.4): grape only when she is beyond GrapeKeep for grapeDrawAfter s and he is not closing on her
+            if (loaded == AmmoKind.Grape) farOut = dist <= range[(int)ammo] * 0.95f && !GrapeKeep(dist);
             if (!farOut) outOfReachSince = -1f;
             else if (outOfReachSince < 0f) outOfReachSince = Time.time;
             bool finish = ammo == AmmoKind.Round && target.Damage != null && target.Damage.HullHealth < 0.15f;
-            return finish || (farOut && Time.time - outOfReachSince > 4f);
+            return finish || (farOut && Time.time - outOfReachSince > (loaded == AmmoKind.Grape ? grapeDrawAfter : 4f));
         }
 
         float outOfReachSince = -1f;
