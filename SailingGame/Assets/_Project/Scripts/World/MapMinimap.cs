@@ -170,6 +170,27 @@ namespace SailingGame.World
             return result;
         }
 
+        /// <summary>
+        /// The floes past the northern map's edge as one colour (issue #25, M21.5): there they lie everywhere, thickness
+        /// 0.55 + 0.4 × the mirrored edge (World/IceField.FloesAt), so — the mean over the outer 500 m, coloured as <see cref="Ice"/>.
+        /// </summary>
+        public static Color32 IceBeyond(MapData m)
+        {
+            var ice = m.ice;
+            int band = Math.Clamp((int)MathF.Ceiling(500f / MathF.Max(ice.cell, 1f)), 1, ice.res / 2);
+            double sum = 0;
+            int n = 0;
+            for (int y = 0; y < ice.res; y++)
+                for (int x = 0; x < ice.res; x++)
+                {
+                    if (x >= band && x < ice.res - band && y >= band && y < ice.res - band) continue;
+                    sum += ice.density[y * ice.res + x];
+                    n++;
+                }
+            float d = 0.55f + 0.4f * (n > 0 ? (float)(sum / n) / 255f : 0.5f);
+            return new Color32(B(14 + 136 * d), B(62 + 110 * d), B(104 + 82 * d), 255);
+        }
+
         /// <summary>A berg's waterline on the map, pixels from its centre (turned as World/IceField turns it).</summary>
         static Vector2[] Outline(IceMap.Berg b, float k)
         {

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using SailingGame.CameraControl;
 using SailingGame.Ship;
 using SailingGame.World;
@@ -99,11 +100,31 @@ namespace SailingGame.UI
                 float sv = mouse.scroll.ReadValue().y;
                 if (Mathf.Abs(sv) > 0.01f) radiusGoal = Mathf.Clamp(radiusGoal * Mathf.Exp(-Mathf.Sign(sv) * 0.2f), radiusRange.x, radiusRange.y);
             }
+            // zoomed out no further than the whole map in the window (2026-12-11, the user)
+            var im = IslandMap.Instance;
+            if (im != null && im.Map != null) radiusGoal = Mathf.Min(radiusGoal, Mathf.Max(radiusRange.x, im.Map.size * 0.5f));
             radius = Mathf.Lerp(radius, radiusGoal, 1f - Mathf.Exp(-Time.unscaledDeltaTime * 12f));
         }
 
         Transform shoalsFor;
         bool shoalsDeep;
+        SailingGame.MapGen.MapData beyondFor;
+        Color beyondIce;
+
+        /// <summary>The sea past an island map's edge: the median colour of the map texture's edge pixels (mostly deep
+        /// water; a shoal or an island near the edge does not shift it), <see cref="DeepSea"/> if it cannot be read.</summary>
+        static Color EdgeSea(Texture2D t)
+        {
+            if (t == null || !t.isReadable) return DeepSea;
+            int w = t.width, hh = t.height, step = Mathf.Max(1, w / 256);
+            var rs = new List<float>(); var gs = new List<float>(); var bs = new List<float>();
+            void Add(Color c) { rs.Add(c.r); gs.Add(c.g); bs.Add(c.b); }
+            for (int x = 0; x < w; x += step) { Add(t.GetPixel(x, 0)); Add(t.GetPixel(x, hh - 1)); }
+            for (int y = 0; y < hh; y += step) { Add(t.GetPixel(0, y)); Add(t.GetPixel(w - 1, y)); }
+            rs.Sort(); gs.Sort(); bs.Sort();
+            int m = rs.Count / 2;
+            return new Color(rs[m], gs[m], bs[m], 1f);
+        }
 
         void OnGUI()
         {
@@ -137,9 +158,31 @@ namespace SailingGame.UI
                 float mapSize = map.Map.size;
                 float cu = (center.x - map.Offset.x - map.Map.origin) / mapSize;
                 float cv = (center.z - map.Offset.z - map.Map.origin) / mapSize;
+                // Never past the map's edge (2026-12-11, the user): at most the whole map in the window, and the view
+                // slides to keep inside it (the ship is then off the window's middle near the edge)
+                half = Mathf.Min(half, mapSize * 0.5f);
                 float h = half / mapSize;
-                // Clamp wrap smears the map's edge (deep sea) outward: right for the open sea beyond it
-                GUI.DrawTextureWithTexCoords(r, map.HudMinimap, new Rect(cu - h, cv - h, 2f * h, 2f * h), false);
+                cu = Mathf.Clamp(cu, h, 1f - h);
+                cv = Mathf.Clamp(cv, h, 1f - h);
+                center.x = cu * mapSize + map.Offset.x + map.Map.origin;
+                center.z = cv * mapSize + map.Offset.z + map.Map.origin;
+                // Past the map's edge (#25; on island maps too, 2026-12-11, the user's screenshot): one colour under all,
+                // the map only within its own square — Clamp stretched the edge's pixels into streaks when zoomed out.
+                // The north: the floes' colour (M21.5); the islands: the deep sea of the map's own edge
+                if (beyondFor != map.Map)
+                {
+                    beyondFor = map.Map;
+                    beyondIce = map.Map.ice != null ? (Color)MapMinimap.IceBeyond(map.Map) : EdgeSea(map.HudMinimap);
+                }
+                Fill(r, beyondIce);
+                float u0 = Mathf.Max(cu - h, 0f), u1 = Mathf.Min(cu + h, 1f);
+                float v0 = Mathf.Max(cv - h, 0f), v1 = Mathf.Min(cv + h, 1f);
+                if (u1 > u0 && v1 > v0)
+                {
+                    float pu = r.width / (2f * h), pv = r.height / (2f * h);   // px per uv
+                    var inside = new Rect(r.x + (u0 - (cu - h)) * pu, r.y + ((cv + h) - v1) * pv, (u1 - u0) * pu, (v1 - v0) * pv);
+                    GUI.DrawTextureWithTexCoords(inside, map.HudMinimap, new Rect(u0, v0, u1 - u0, v1 - v0), false);
+                }
             }
 
             float k = r.width / (2f * half);   // px per m
