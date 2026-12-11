@@ -181,7 +181,7 @@ namespace SailingGame.AI
         // Tricks (M6.9.6): feint, tactical repair, crossing her bow, chase, weather gauge, hitting her while she repairs, mast hunt
         float lureUntil = -1f, lureStart, feintRollAt = -1f, springUntil = -1f;
         float tacRollAt = -1f, tacRepairUntil = -1f, tacStart;
-        bool tacRepairing;
+        bool tacRepairing, tacInArc;
         float crossUntil = -1f, crossRollAt = -1f;
         Vector3 crossPoint;
         float chaseUntil = -1f, chaseRollAt = -1f;
@@ -1351,8 +1351,13 @@ namespace SailingGame.AI
             // Hothead (habit): his anger rises 1.5× faster (Captain.TemperGain) and anger presses him in (Press). 2026-12-10:
             // the 20 s "close in" after every broadside is gone — it never closed (the volley clock held the heading) and
             // wrote a move "AI: close in" at the worst moment, which taught him and the knowledge that closing in is bad
-            if (!cantRun && (tacRepairUntil > Time.time || (tacRepairing && crewOrders != null && crewOrders.Busy))) uRetreat = Mathf.Max(uRetreat, 1.3f);
-            else tacRepairing = false;
+            if (!cantRun && (tacRepairUntil > Time.time || (tacRepairing && crewOrders != null && crewOrders.Busy)))
+            {
+                // v40 (M6.9.6): the "she can't turn" window — the dead arc (Rake holding station off her bow or stern), not stern to her
+                if (tacInArc && inFight) { holdDeadArc = true; uRake = Mathf.Max(uRake, 1.3f); }
+                else uRetreat = Mathf.Max(uRetreat, 1.3f);
+            }
+            else { tacRepairing = false; tacInArc = false; }
 
             // 2026-12-10 (M3.11): her magazine is about to go and he is within the blast — away from her while it counts
             // down, and 5 s more
@@ -1678,26 +1683,34 @@ namespace SailingGame.AI
         /// off (0.6 → 0.9 of our reach), unable to turn (EnemyHelplessness; less the nearer she is to going down — then
         /// finishing her is worth more), or past us: the time she needs to bring a side to bear on us (4 → 15 s).
         /// </summary>
-        float TacRepairWindow(out string what, out string whatUa)
+        float TacRepairWindow(out string what, out string whatUa, out bool helpless)
         {
             string w = "", wUa = "";
             var theirs = target.Helm != null ? target.Helm.Cannons : null;
             float dist = Flat(target.transform.position - transform.position).magnitude;
             float best = 0f;
+            helpless = false;
+            // v40 (2026-12-12, M6.9.6): abeam of her (50-130° off her bow) within her reach — no window at all: runs
+            // v39b_check + v39c_check, the move scored −2…−10 there whatever he chose (+4…+10 off her bow or stern)
+            Vector3 hb = target.Helm != null ? target.Helm.Bow : target.transform.forward;
+            float relHer = Vector3.Angle(Flat(hb), Flat(transform.position - target.transform.position));
+            if (relHer > 50f && relHer < 130f && InHerReach()) { what = "abeam of her"; whatUa = "навпроти його борту"; return 0f; }
             void Take(float v, string en, string ua) { if (v > best) { best = v; w = en; wUa = ua; } }
             if (theirs != null)
             {
                 var facing = SideFacing(theirs, transform.position);
-                float herWait = SeenWait(theirs, facing);
-                Take(Mathf.InverseLerp(4f, 12f, herWait), $"her side reloading, {herWait:F0} s", $"його борт перезаряджається ще {herWait:F0} с");
+                // v40: "her side reloading" is gone — 1-8 s left of a ~12 s reload against a ~40 s repair: −16…−25 in
+                // both runs, yes or no (M6.9.6)
                 float slow = SeenSilence(theirs, facing, dist);
                 Take(Mathf.InverseLerp(1.5f, 3f, slow), $"her guns silent {slow:F1}× her reload", $"його борт мовчить {slow:F1}× довше звичайного");
             }
             Take(Mathf.InverseLerp(0.6f, 0.9f, dist / Mathf.Max(range[(int)AmmoKind.Round], 1f)), $"she is far, {dist:F0} m", $"він далеко, {dist:F0} м");
             float herHull = target.Damage != null ? target.Damage.HullHealth : 1f;
-            Take(enemyHelpless * Mathf.Lerp(0.3f, 1f, herHull), "she can't turn", "він не може повернути");
+            float cantTurn = enemyHelpless * Mathf.Lerp(0.3f, 1f, herHull);
+            Take(cantTurn, "she can't turn", "він не може повернути");
             float swing = HerSwingToBear(out float rate);
             Take(Mathf.InverseLerp(4f, 15f, swing), $"she needs {swing:F0} s to bring a side round", $"йому {swing:F0} с, щоб повернути борт до нас");
+            helpless = best > 0f && best == cantTurn;
             what = w; whatUa = wUa;
             return best;
         }
@@ -1834,7 +1847,7 @@ namespace SailingGame.AI
             // +1.9, real loss 1.66× what he reckoned (M6.9.6)
             if (repair && !urgentWater && target != null && InHerReach() && Time.time > tacRollAt)
             {
-                float window = TacRepairWindow(out string what, out string whatUa);
+                float window = TacRepairWindow(out string what, out string whatUa, out bool helplessWindow);
                 if (window >= 0.2f)
                 {
                     tacRollAt = Time.time + Cap.RollHold(20f);
@@ -1847,6 +1860,9 @@ namespace SailingGame.AI
                     {
                         tacRepairing = true;
                         tacStart = Time.time;
+                        // v40 (M6.9.6): she can't turn — he repairs in her dead arc, not stern to her (that window's "yes"
+                        // scored −5…−18 in runs v39b_check, v39c_check)
+                        tacInArc = helplessWindow;
                         BeginPlan(Plan.TacRepair);
                         if (log) Debug.Log($"[AI] {name}: decision — ALL HANDS TO REPAIRS, tactical ({what})");
                         Think($"рішення — ВСІ НА РЕМОНТ, тактичний ({whatUa})");
@@ -2897,8 +2913,8 @@ namespace SailingGame.AI
         bool grapeNearOn;
         [Tooltip("Within this many metres a roll may load grape (v39, MECHANICS.md M6.4)")]
         [SerializeField] float grapeNear = 175f;
-        [Tooltip("× the risk he reckons for a tactical repair (v39, the user: try 1.8 — run v39_check: real / reckoned 2.66, MECHANICS.md M6.9.6)")]
-        [SerializeField] float tacRepairRiskScale = 1.8f;
+        [Tooltip("× the risk he reckons for a tactical repair (v39: 1.8 — run v39_check real / reckoned 2.66; v40: 1.4 — run v40_check real / reckoned 0.71 at 1.8, the user wants ~0.9; MECHANICS.md M6.9.6)")]
+        [SerializeField] float tacRepairRiskScale = 1.4f;
         [Tooltip("× her men against her hull in the worth of a shot (v39, MECHANICS.md M6.4: a lead in men wins about twice as often as the same lead in hull)")]
         [SerializeField] float crewWorthScale = 2f;
         [Tooltip("Putting off repairs (v39, M6.9.6): weighed only when our loaded side bears on her within this many s")]
