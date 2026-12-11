@@ -115,3 +115,6 @@ CLAUDE.local.md
 
 # Arena runs (bot against bot, MECHANICS.md M20): large, made again by a run
 /ArenaData/
+
+# The weather dials' pictures: painted before every build (DialArtBaker)
+/SailingGame/Assets/_Project/Shaders/Resources/DialArtBaked.asset*

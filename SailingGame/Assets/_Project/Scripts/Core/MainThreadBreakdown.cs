@@ -19,8 +19,8 @@ namespace SailingGame.Core
     public static class MainThreadBreakdown
     {
         static readonly List<string> names = new List<string>();
-        static long[] ticks = new long[0];
-        static long last, srpStart, srpTicks;
+        static long[] ticks = new long[0], frameTicks = new long[0];   // the window's, this frame's
+        static long last, srpStart, srpTicks, srpFrameTicks;
         static bool installed;
 
         public static void Install()
@@ -31,12 +31,14 @@ namespace SailingGame.Core
             var phases = loop.subSystemList;
             if (phases == null) return;
             names.Add("(between frames)");
+            bool first = true;
             for (int p = 0; p < phases.Length; p++)
             {
                 var subs = phases[p].subSystemList;
                 if (subs == null || subs.Length == 0) continue;
                 string phase = phases[p].type != null ? phases[p].type.Name : "?";
-                var list = new List<PlayerLoopSystem>(subs.Length * 2 + 1) { Stamp(0) };   // what ran since the last step of the phase before
+                var list = new List<PlayerLoopSystem>(subs.Length * 2 + 1) { Stamp(0, first) };   // what ran since the last step of the phase before
+                first = false;
                 foreach (var s in subs)
                 {
                     list.Add(s);
@@ -46,21 +48,34 @@ namespace SailingGame.Core
                 phases[p].subSystemList = list.ToArray();
             }
             ticks = new long[names.Count];
+            frameTicks = new long[names.Count];
             loop.subSystemList = phases;
             PlayerLoop.SetPlayerLoop(loop);
             last = Stopwatch.GetTimestamp();
+            HitchLog.Install(last);
             RenderPipelineManager.beginContextRendering += (c, cams) => srpStart = Stopwatch.GetTimestamp();
-            RenderPipelineManager.endContextRendering += (c, cams) => srpTicks += Stopwatch.GetTimestamp() - srpStart;
+            RenderPipelineManager.endContextRendering += (c, cams) =>
+            {
+                long spent = Stopwatch.GetTimestamp() - srpStart;
+                srpTicks += spent;
+                srpFrameTicks += spent;
+            };
         }
 
-        static PlayerLoopSystem Stamp(int slot) => new PlayerLoopSystem
+        /// <param name="frameEnds">The first stamp of the loop: the frame before ends here</param>
+        static PlayerLoopSystem Stamp(int slot, bool frameEnds = false) => new PlayerLoopSystem
         {
             type = typeof(MainThreadBreakdown),
             updateDelegate = () =>
             {
                 long now = Stopwatch.GetTimestamp();
                 ticks[slot] += now - last;
+                frameTicks[slot] += now - last;
                 last = now;
+                if (!frameEnds) return;
+                HitchLog.FrameEnded(now);
+                System.Array.Clear(frameTicks, 0, frameTicks.Length);
+                srpFrameTicks = 0;
             },
         };
 
@@ -68,6 +83,23 @@ namespace SailingGame.Core
         {
             System.Array.Clear(ticks, 0, ticks.Length);
             srpTicks = 0;
+        }
+
+        /// <summary>Appends " | main: step ms …" — this frame's steps of 3 ms and more, the longest first (HitchLog).</summary>
+        public static void ReportFrame(StringBuilder sb)
+        {
+            double toMs = 1000.0 / Stopwatch.Frequency;
+            var order = new List<int>();
+            for (int i = 0; i < frameTicks.Length; i++) if (frameTicks[i] * toMs >= 3) order.Add(i);
+            order.Sort((a, b) => frameTicks[b].CompareTo(frameTicks[a]));
+            var ci = CultureInfo.InvariantCulture;
+            sb.Append(" | main:");
+            foreach (int i in order)
+            {
+                sb.AppendFormat(ci, " {0} {1:F0}", names[i], frameTicks[i] * toMs);
+                if (names[i].EndsWith(".FinishFrameRendering", System.StringComparison.Ordinal))
+                    sb.AppendFormat(ci, " (render pipeline {0:F0})", srpFrameTicks * toMs);
+            }
         }
 
         /// <summary>Appends " | main: step ms …" — the <paramref name="top"/> largest steps, ms a frame.</summary>

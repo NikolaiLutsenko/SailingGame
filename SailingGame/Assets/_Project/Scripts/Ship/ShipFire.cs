@@ -198,6 +198,7 @@ namespace SailingGame.Ship
         public void Ignite(Vector3 worldPoint, float size = 1f, float burnTime = -1f)
         {
             Build();
+            HitchLog.Event("fire");
             fires.Add(new Fire
             {
                 local = transform.InverseTransformPoint(worldPoint),
