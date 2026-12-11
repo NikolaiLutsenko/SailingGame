@@ -705,6 +705,7 @@ namespace SailingGame.Combat
         /// <summary>Water thrown up by a ball. power 1 = a ball plunging in, less for a skip.</summary>
         public void Splash(Vector3 at, Vector3 ballVel, float power)
         {
+            if (SailingGame.Core.Looks.Off) return;   // the arena: looks only (M20.2)
             using var _ = PerfTimer.Measure("BallSplash");
             Vector3 flat = new Vector3(ballVel.x, 0f, ballVel.z);
             Vector3 fwd = flat.sqrMagnitude > 1e-4f ? flat.normalized : Vector3.forward;

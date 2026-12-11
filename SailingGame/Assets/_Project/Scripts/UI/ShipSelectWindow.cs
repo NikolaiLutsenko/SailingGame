@@ -100,7 +100,8 @@ namespace SailingGame.UI
             var kb = Keyboard.current;
             if (kb == null) return;
             bool enter = kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame;
-            if (!IsOpen && kb.f4Key.wasPressedThisFrame && !StatsWindow.IsOpen) Open();
+            if (!IsOpen && kb.f4Key.wasPressedThisFrame && !StatsWindow.IsOpen && !SettingsWindow.IsOpen) Open();
+            else if (IsOpen && SettingsWindow.IsOpen) { if (kb.escapeKey.wasPressedThisFrame) SettingsWindow.Close(); }
             else if (IsOpen && CaptainBuilderWindow.IsOpen) { if (kb.escapeKey.wasPressedThisFrame) CaptainBuilderWindow.Close(); }
             else if (IsOpen && drop != Drop.None) { if (kb.escapeKey.wasPressedThisFrame) drop = Drop.None; }
             else if (IsOpen && enter) { if (seedFocused) commitSeedNow = true; else Apply(); }
@@ -636,7 +637,7 @@ namespace SailingGame.UI
 
         void OnGUI()
         {
-            if (!IsOpen || CaptainBuilderWindow.IsOpen) return;
+            if (!IsOpen || CaptainBuilderWindow.IsOpen || SettingsWindow.IsOpen) return;
             using var perf = SailingGame.Core.PerfTimer.Measure("ShipSelect.OnGUI");
             Styles();
             GUI.depth = -100;
@@ -665,6 +666,12 @@ namespace SailingGame.UI
             var box = new Rect(0, 0, W, H);
             Fill(box, Back);
             GUI.Label(new Rect(0, 14, W, 36), "Новий бій", title);
+            if (GUI.Button(new Rect(W - Pad - 140f, 14f, 140f, 34f), "Налаштування", small))
+            {
+                drop = Drop.None;
+                GUI.FocusControl(null);
+                SettingsWindow.Open();
+            }
 
             // Left: the ships and the enemy captain
             float x = Pad, y = 62f;

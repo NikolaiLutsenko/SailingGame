@@ -98,7 +98,8 @@ namespace SailingGame.Core
             show = showOnStart;
             if (!Application.isEditor)
             {
-                // Benchmark build: uncapped, so the log shows what the game really costs (not the monitor's refresh rate)
+                // Benchmark build: uncapped, so the log shows what the game really costs (not the monitor's refresh rate).
+                // The player's own choice comes after the scene (GameSettings), not in the arena and the capture runs
                 QualitySettings.vSyncCount = 0;
                 Application.targetFrameRate = -1;
             }

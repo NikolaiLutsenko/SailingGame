@@ -2,6 +2,7 @@
 // cliff masses on it (IslandCliff.shader), so both darken under the same cloud. Include after Lighting.hlsl and WeatherFog.hlsl.
 #ifndef SAILINGGAME_ISLAND_PBR
 #define SAILINGGAME_ISLAND_PBR
+#include "SunShadow.hlsl"
 
 // M19.24 (PLAN_TerrainAAA 9.6): extra shade on the sun (1 = none) — the terrain sets it under the forest's crowns
 // beyond the real shadows' reach; the cliffs leave it at 1
@@ -16,7 +17,7 @@ half4 TerrainFragmentPBR(InputData d, SurfaceData s)
     half4 shadowMask = CalculateShadowMask(d);
     AmbientOcclusionFactor aoFactor = CreateAmbientOcclusionFactor(d, s);
     uint meshRenderingLayers = GetMeshRenderingLayer();
-    Light mainLight = GetMainLight(d, shadowMask, aoFactor);
+    Light mainLight = SunLight(d, aoFactor);
     half cloudShade = CloudShadow(d.positionWS);
     mainLight.shadowAttenuation = min(mainLight.shadowAttenuation, cloudShade) * gSunShade;
     mainLight.color *= CloudGapTint(cloudShade);

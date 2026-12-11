@@ -46,7 +46,7 @@ namespace SailingGame.Weather
         class PassData
         {
             public Material material;
-            public int pass, vertices;
+            public int pass, pass2, vertices;
             public TextureHandle tex, end, shafts;
             public int texId;
             public MaterialPropertyBlock props;
@@ -116,9 +116,9 @@ namespace SailingGame.Weather
             {
                 props[6].SetVector(ShaftSizeId, left.size);
                 props[6].SetVector(ShaftParamsId, left.look);
-                Draw(renderGraph, "Rain and Sun Shafts Composite", 6, resources.activeColorTexture, none, blur, end, depth, default, left.tex);
+                Draw(renderGraph, "Rain and Sun Shafts Composite", 6, resources.activeColorTexture, none, blur, end, depth, resources.activeDepthTexture, left.tex);
             }
-            else Draw(renderGraph, "Rain Composite", 2, resources.activeColorTexture, none, blur, end, depth);
+            else Draw(renderGraph, "Rain Composite", 2, resources.activeColorTexture, none, blur, end, depth, resources.activeDepthTexture);
             if (drops && (snow || blizzard))
             {
                 if (calmFlakes + (blizzard ? blizzardFlakes : 0) > 0) Draw(renderGraph, "Snowflakes", 7, resources.activeColorTexture, none, none, none, none, resources.activeDepthTexture);
@@ -139,6 +139,7 @@ namespace SailingGame.Weather
             using var builder = graph.AddRasterRenderPass<PassData>(name, out var data);
             data.material = material;
             data.pass = pass;
+            data.pass2 = pass == 2 ? 8 : pass == 6 ? 9 : -1;   // over the sky, then over what stands before it
             data.tex = tex;
             data.end = end;
             data.shafts = shafts;
@@ -159,6 +160,7 @@ namespace SailingGame.Weather
                 if (d.end.IsValid()) d.props.SetTexture(EndId, d.end);
                 if (d.shafts.IsValid()) d.props.SetTexture(ShaftTexId, d.shafts);
                 ctx.cmd.DrawProcedural(Matrix4x4.identity, d.material, d.pass, MeshTopology.Triangles, d.vertices, 1, d.props);
+                if (d.pass2 >= 0) ctx.cmd.DrawProcedural(Matrix4x4.identity, d.material, d.pass2, MeshTopology.Triangles, d.vertices, 1, d.props);
             });
         }
     }

@@ -182,14 +182,6 @@ namespace SailingGame.UI
             // The rain: one knob for all of it (2026-12-10, the user); which rain — the ring above
             if (rain != null) Tuned(x, ref y, width, "Rain strength", ref rain.strength, 0f, 2f, v => $"{v * 100f:F0}%");
 
-            // Till the settings menu has it: without VSync a flash of lightning shows the picture torn, a line across the
-            // sky (PerfMonitor turns it off in a build)
-            bool sync = QualitySettings.vSyncCount > 0;
-            GUI.color = sync ? Gold : Color.white;
-            if (GUI.Button(new Rect(x, y, (width - 8f) / 3f, Lh), sync ? "VSync on" : "VSync off", button)) QualitySettings.vSyncCount = sync ? 0 : 1;
-            GUI.color = Color.white;
-            y += Lh + 4f;
-
             // The sun, finely: a solar hour between this biome's sunrise and sunset (the sun keeps to its real path)
             Section(x, ref y, width, "SUN");
             if (sel.biome != null)

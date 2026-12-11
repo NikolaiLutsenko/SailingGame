@@ -87,7 +87,6 @@ Shader "SailingGame/ShipSurface"
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_BLENDING
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_BOX_PROJECTION
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_ATLAS
-            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
             #pragma multi_compile_fragment _ _LIGHT_COOKIES
             #pragma multi_compile _ _LIGHT_LAYERS
@@ -131,6 +130,8 @@ Shader "SailingGame/ShipSurface"
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
+            #include "SunShadow.hlsl"
+
             // URP's UniversalFragmentPBR (17.3), minus debug display and clear coat, with one change: the sky reflection
             // toward the sun (the baked cubemap holds the Mie glow around it, though not the disc) is shadowed by the
             // main light's shadow. URP leaves reflections unshadowed, so shaded iron glinted with the light behind it.
@@ -142,7 +143,7 @@ Shader "SailingGame/ShipSurface"
                 half4 shadowMask = CalculateShadowMask(d);
                 AmbientOcclusionFactor aoFactor = CreateAmbientOcclusionFactor(d, s);
                 uint meshRenderingLayers = GetMeshRenderingLayer();
-                Light mainLight = GetMainLight(d, shadowMask, aoFactor);
+                Light mainLight = SunLight(d, aoFactor);
                 // The ship's own shadows and the cloud's shut out the same sun: the darker wins (multiplied, a ship
                 // in a cloud's full shadow showed its own shadows twice dark; 2026-12-09, the user)
                 half cloudShade = CloudShadow(d.positionWS);

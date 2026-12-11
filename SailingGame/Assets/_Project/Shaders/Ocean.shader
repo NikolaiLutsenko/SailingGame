@@ -119,7 +119,6 @@ Shader "SailingGame/Ocean"
             #pragma fragment frag
 
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
-            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile_fog
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
@@ -127,6 +126,7 @@ Shader "SailingGame/Ocean"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
 
             #include "WeatherFog.hlsl"
+            #include "SunShadow.hlsl"
             #include "CloudsCommon.hlsl"
 
             struct Attributes
@@ -250,7 +250,7 @@ Shader "SailingGame/Ocean"
                 float4 shadowCoord = TransformWorldToShadowCoord(posWS);
                 Light mainLight = GetMainLight();
                 [branch] if (_OceanNoSkip > 0.5 || !(BEYOND_SHADOW_FAR(shadowCoord)))
-                    mainLight.shadowAttenuation = MainLightRealtimeShadow(shadowCoord);
+                    mainLight.shadowAttenuation = SunShadowSoft(shadowCoord);
                 float3 L = mainLight.direction;
                 half cloudShade = CloudShadow(posWS);
                 // The ships' shadows on the sea 20% darker (2026-12-09, the user; the clouds' are darker by their own

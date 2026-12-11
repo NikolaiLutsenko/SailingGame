@@ -741,7 +741,7 @@ namespace SailingGame.Ship
 
             var fx = HitEffects.Instance;
             float pct = share * 100f;
-            if (fx != null && pct >= 0.5f)
+            if (fx != null && pct >= 0.5f && !SailingGame.Core.Looks.Off)
             {
                 fx.Splinters(imp.point + Vector3.up * 1.2f, -n + Vector3.up * 0.6f, Vector3.zero,
                              Mathf.Clamp(Mathf.RoundToInt(splintersPerMJ * energy * (rock ? 1f : 0.4f)), 8, fx.splintersPerHit * 3));

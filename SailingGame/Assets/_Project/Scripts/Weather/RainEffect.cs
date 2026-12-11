@@ -366,6 +366,7 @@ namespace SailingGame.Weather
         void LateUpdate()
         {
             Core.PerfTimer.SetState("rain", show ? mode.ToString() : "hidden");
+            SunShadows();
             var now = show && strength > 0f ? mode : RainMode.None;
             if (graded == now) return;
             graded = now;
@@ -373,6 +374,29 @@ namespace SailingGame.Weather
             if (sky != null) sky.Regrade();
         }
         RainMode graded;   // what the colour grade is made for
+
+        /// <summary>No sun shadows in a blizzard: hardly any sun gets through to cast them, and they took ~7 ms of the
+        /// frame (2026-12-11, the user). By the mode alone, not "show": the perf sweep's rain step measures the snow only.
+        /// (In light snow simpler soft edges were tried: 1.3–1.8 ms less, but jagged and flickering — the user.)</summary>
+        void SunShadows()
+        {
+            if (mode == RainMode.Blizzard)
+            {
+                if (unshadowed != null) return;
+                var sky = FindFirstObjectByType<WeatherSky>();
+                if (sky == null || sky.sun == null) return;
+                unshadowed = sky.sun;
+                hadShadows = unshadowed.shadows;
+                unshadowed.shadows = LightShadows.None;
+            }
+            else if (unshadowed != null)
+            {
+                unshadowed.shadows = hadShadows;
+                unshadowed = null;
+            }
+        }
+        Light unshadowed;          // the sun whose shadows the blizzard turned off
+        LightShadows hadShadows;
 
         /// <summary>The snow's part of the colour grade (WeatherSky adds it): colder and greyer, the more the lower the sun,
         /// whose yellow the snow would take (2026-12-11, the user). M17.13.</summary>

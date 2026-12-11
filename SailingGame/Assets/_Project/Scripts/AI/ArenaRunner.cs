@@ -67,6 +67,9 @@ namespace SailingGame.AI
                 AudioListener.pause = true;
                 QualitySettings.globalTextureMipmapLimit = 8;
                 SailingGame.World.IslandMap.NoFlora = true;   // no trees, bushes, grass, stones: looks only
+                // Here, not in GoHeadless: the first map and the icebergs' shapes (kept for good) are made before that
+                SailingGame.Core.Looks.Off = true;   // smoke, splinters, shot holes, spouts, blasts, splashes, berg meshes, minimaps: not worked out
+                SailingGame.MapGen.BergForge.FinestOnly = true;
                 QualitySettings.shadows = ShadowQuality.Disable;
                 QualitySettings.antiAliasing = 0;
                 // M20.8 (2026-12-11, the user: "only the rules, none of the pretty models and landscapes"): what only
@@ -248,7 +251,6 @@ namespace SailingGame.AI
             SailingGame.Ocean.OceanFFT.HeightsOnly = !Has("-arenaSeaMips");
             SailingGame.Ocean.OceanFFT.FlushAfter = Has("-arenaFlush");
             ShipSails.ShapeEvery = oceanEvery;   // the canvas too: its jobs and uploads were half a core a copy
-            SailingGame.Core.Looks.Off = true;   // smoke, splinters, shot holes, spouts, blasts: not worked out
             ShipSails.Still = true;              // and no ripples or breathing in it (the user, 2026-12-10: looks only)
             // Nothing is drawn: the render thread need not turn over an empty frame for every step of the battle
             UnityEngine.Rendering.OnDemandRendering.renderFrameInterval = Mathf.Max(1, (int)ArgF("-arenaRenderEvery", oceanEvery));

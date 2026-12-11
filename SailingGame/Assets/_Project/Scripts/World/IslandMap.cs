@@ -687,8 +687,11 @@ namespace SailingGame.World
             }
             b.nav = chart; b.navRes = n; b.navCell = size / n;
             p.Step("Мапа", 0.7f);
-            b.minimap = MapMinimap.Ice(map, MinimapSize);
-            b.hudMinimap = MapMinimap.Ice(map, HudMinimapSize);
+            if (!SailingGame.Core.Looks.Off)   // the arena shows no minimaps (M20.2)
+            {
+                b.minimap = MapMinimap.Ice(map, MinimapSize);
+                b.hudMinimap = MapMinimap.Ice(map, HudMinimapSize);
+            }
             p.Step("", 1f);
             b.seconds = t.ElapsedMilliseconds / 1000f;
             b.stages = p.Times;
@@ -826,8 +829,11 @@ namespace SailingGame.World
             p.Step("Мінімапа", 0.77f);
             var grid = WaterMap(map);
             MapGenTimes.Mark("waterMap");
-            b.minimap = MapMinimap.Pixels(map, MinimapSize);
-            b.hudMinimap = MapMinimap.Pixels(map, HudMinimapSize);
+            if (!SailingGame.Core.Looks.Off)   // the arena shows no minimaps (M20.2)
+            {
+                b.minimap = MapMinimap.Pixels(map, MinimapSize);
+                b.hudMinimap = MapMinimap.Pixels(map, HudMinimapSize);
+            }
             MapGenTimes.Mark("minimaps");
             p.Step("Ліс і камені", 0.82f);
             if (flora.HasValue) b.flora = IslandFlora.Scatter(map, flora.Value, rockKind, detail, scree, channel, VolcanoBare(map, (ulong)seed));

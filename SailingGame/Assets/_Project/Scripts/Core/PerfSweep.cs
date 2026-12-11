@@ -14,7 +14,7 @@ namespace SailingGame.Core
     /// Performance sweep (Ctrl+F3): turns the heavy parts of the scene off one at a time, each for a few seconds, with
     /// the whole scene measured between them, and writes one perf.log line per step tagged "sweep &lt;step&gt;". The
     /// difference between a step and the full scene next to it is what that part costs. Added by PerfMonitor.
-    /// Keep the camera still while it runs (~1.5 min); any key in the menu does not stop it, Ctrl+F3 again does.
+    /// Keep the camera still while it runs (~4.5 min; the time left is on the screen); any key in the menu does not stop it, Ctrl+F3 again does.
     /// </summary>
     public class PerfSweep : MonoBehaviour
     {
@@ -30,6 +30,7 @@ namespace SailingGame.Core
         int index = -1;      // position in the run: even = the full scene, odd = steps[index / 2] off
         float phaseEnd;
         bool measuring;
+        int wasSync;         // the player's VSync: off for the sweep, or every step would measure the monitor
         readonly List<Renderer> turnedOff = new List<Renderer>();
         // The game is paused for the sweep: a battle going on changed the picture between steps (smoke, fires, hits,
         // SetPass 360 -> 547 in one sweep, 2026-12-09), so neighbouring steps were not comparable. Paused, every step
@@ -67,6 +68,14 @@ namespace SailingGame.Core
             phaseEnd = Time.realtimeSinceStartup + settle;
         }
 
+        // How long is left: the game stands paused for minutes, and it looked broken (2026-12-11, the user)
+        void OnGUI()
+        {
+            if (!Running) return;
+            float left = (steps.Count * 2 - index) * (settle + measure) + Mathf.Max(0f, phaseEnd - Time.realtimeSinceStartup) + (measuring ? 0f : measure);
+            GUI.Box(new Rect(Screen.width * 0.5f - 150f, 8f, 300f, 26f), $"Замір, гра на паузі: ще {(int)left / 60}:{(int)left % 60:00}");
+        }
+
         /// <summary>Starts the sweep (Ctrl+F3, or IslandViewCapture -capturePerf).</summary>
         public void Begin()
         {
@@ -80,7 +89,14 @@ namespace SailingGame.Core
                 var only = args[k + 1].Split(',');
                 steps.RemoveAll(st => Array.FindIndex(only, o => st.name.StartsWith(o, StringComparison.OrdinalIgnoreCase)) < 0);
             }
+            Run();
+        }
+
+        void Run()
+        {
             SailingGame.Core.GameTime.Hold(this);
+            wasSync = QualitySettings.vSyncCount;
+            QualitySettings.vSyncCount = 0;
             index = 0;
             measuring = false;
             phaseEnd = Time.realtimeSinceStartup + settle;
@@ -132,6 +148,7 @@ namespace SailingGame.Core
         {
             if (index >= 0 && (index & 1) == 1 && index / 2 < steps.Count) steps[index / 2].on();
             index = -1;
+            QualitySettings.vSyncCount = wasSync;
             SailingGame.Core.GameTime.Release(this);
             monitor.Note($"=== sweep {why} ===");
             Debug.Log("[Perf] sweep " + why);

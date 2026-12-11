@@ -8,13 +8,15 @@
 //   4 Tint — the colour of the clouds' bases over the map, remembered from the clouds' picture: the rain takes it;
 //   5 Within — one pixel: a — is the camera in heavy rain, followed slowly; rgb — the haze's colour of all sides;
 //   6 Composite with the sun shafts — 2 and the shafts' own composite in one (2026-12-10: cheaper, the same picture);
-//   7 Snowflakes — instead of the drops (M17.13).
+//   7 Snowflakes — instead of the drops (M17.13);
+//   8, 9 — 2 and 6 over what stands before the sky (2 and 6 themselves lie on the sky alone).
 Shader "Hidden/SailingGame/Rain"
 {
     HLSLINCLUDE
     #pragma target 4.5
     #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
     #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+    #include "../DepthEdge.hlsl"
     #include "../WeatherFog.hlsl"
     #include "../SunShaftsLight.hlsl"
     #include "../LightningLight.hlsl"
@@ -72,6 +74,13 @@ Shader "Hidden/SailingGame/Rain"
         return o;
     }
 
+    Varyings VertFar(uint id : SV_VertexID)
+    {
+        Varyings o = Vert(id);
+        o.positionCS = GetFullScreenTriangleVertexPosition(id, UNITY_RAW_FAR_CLIP_VALUE);
+        return o;
+    }
+
     float3 ViewDir(float2 uv)
     {
         return normalize(ComputeWorldSpacePosition(uv, 0.001, UNITY_MATRIX_I_VP) - _WorldSpaceCameraPos);
@@ -95,6 +104,46 @@ Shader "Hidden/SailingGame/Rain"
         return t;
     }
 
+    // The ray's end where nothing stands
+    float RayBack(float3 dir)
+    {
+        float t = MaxDistance;
+        if (dir.y < -1e-4) t = min(t, max(_WorldSpaceCameraPos.y, 0.0) / -dir.y);
+        if (dir.y > 1e-4) t = min(t, max(_CloudLayer.x + IntoCloud - _WorldSpaceCameraPos.y, 0.0) / dir.y);
+        return t;
+    }
+
+    // The rain before something so far off: of the four quarter-size pixels round, those that stand as far
+    float4 RainBefore(float2 uv, float end)
+    {
+        float2 f = uv * _RainSize.xy - 0.5;
+        int2 at = int2(floor(f)), last = int2(_RainSize.xy) - 1;
+        f -= floor(f);
+        float4 sum = 0.0;
+        float w = 0.0, far = 0.0, off = 1e9;
+        [unroll] for (int k = 0; k < 4; k++)
+        {
+            int2 o = int2(k & 1, k >> 1);
+            int2 a = clamp(at + o, 0, last);
+            float2 b = lerp(1.0 - f, f, float2(o));
+            float e = LOAD_TEXTURE2D(_RainEndTex, a).r, d = abs(e - end) / max(end, 1.0);
+            float kw = (b.x * b.y + 0.001) / (0.02 + d);
+            sum += LOAD_TEXTURE2D(_RainTex, a) * kw;
+            far += min(e, _RainSteps.w) * kw;
+            w += kw;
+            off = min(off, d);
+        }
+        float4 c = sum / w;
+        // None stands there (a rope between them): by the way's length, as if the rain were even along it. The whole sky's
+        // rain lay on such a rope, off and on as the pixels happened to meet it: it blinked (2026-12-11, the user)
+        [branch] if (off > 0.2)
+        {
+            float T = pow(clamp(c.a, 0.001, 1.0), clamp(min(end, _RainSteps.w) / max(far / w, 1.0), 0.0, 4.0));
+            c = float4(c.rgb * ((1.0 - T) / max(1.0 - c.a, 0.001)), T);
+        }
+        return c;
+    }
+
     // Where in its cloud the rain at height h fell from: so far downwind, m. An arc (2026-12-10, the user: virga bends
     // with the wind's gradient): a drop leaves the cloud moving with it, and the lower, the weaker the wind, so it falls
     // behind faster and faster — upright under the cloud, bent more and more toward the sea
@@ -113,8 +162,33 @@ Shader "Hidden/SailingGame/Rain"
         return lerp(dot(c, float3(0.2126, 0.7152, 0.0722)).xxx, c, lerp(0.7, 0.3, _SnowAir.x));
     }
 
-    // The rain over the picture (rgb — added, a — how much of the picture stays), with the sun shafts or without
-    float4 Composite(float2 uv, const bool shafts)
+    // The rain before the sky: where the quarter-size pixels show no sky (a gap in the rig), the nearest of those further
+    // out that do
+    float4 RainBeforeSky(float2 uv, float end, float farthest)
+    {
+        [branch] if (farthest < 0.8 * end)
+        {
+            int2 at = int2(floor(uv * _RainSize.xy)), last = int2(_RainSize.xy) - 1;
+            float4 best = 0.0;
+            float w = 0.0;
+            [unroll] for (int y = -2; y <= 2; y++)
+                [unroll] for (int x = -2; x <= 2; x++)
+                {
+                    int2 a = clamp(at + int2(x, y), 0, last);
+                    float k = LOAD_TEXTURE2D(_RainEndTex, a).r > 0.8 * end ? 1.0 / (1.0 + x * x + y * y) : 0.0;
+                    best += LOAD_TEXTURE2D(_RainTex, a) * k;
+                    w += k;
+                }
+            if (w > 0.0) return best / w;
+        }
+        return RainBefore(uv, end);
+    }
+
+    // The rain over the picture (rgb — added, a — how much of the picture stays), with the sun shafts or without. Drawn
+    // twice, the hardware's depth test (each of the MSAA's samples its own) telling the sky from what stands before it: a
+    // pixel on a rope's edge is part rope, part sky, and one veil for all of it left the bright sky there unveiled — the
+    // rig against the sky shimmered with white dots (2026-12-11, the user)
+    float4 Composite(float2 uv, const bool shafts, const bool sky)
     {
         // Off the edges the four pixels are one thing: one filtered read, and the ray's end is not needed at all
         float4 ends = _RainEndTex.GatherRed(rain_linear_clamp_sampler, uv);
@@ -126,31 +200,36 @@ Shader "Hidden/SailingGame/Rain"
             float n = min(min(e.x, e.y), min(e.z, e.w)), m = max(max(e.x, e.y), max(e.z, e.w));
             shaftFlat = m - n < 0.03 * n;
         }
-        float4 c = 0.0;
+        float4 c = SAMPLE_TEXTURE2D_LOD(_RainTex, rain_linear_clamp_sampler, uv, 0);
         float glow = 0.0;
-        [branch] if (flat) c = SAMPLE_TEXTURE2D_LOD(_RainTex, rain_linear_clamp_sampler, uv, 0);
         if (shafts) glow = SAMPLE_TEXTURE2D_LOD(_ShaftTex, rain_linear_clamp_sampler, uv, 0).r;
-        [branch] if (!flat || !shaftFlat)
+        // A thin rope is in no quarter-size pixel: where the rain is seen at all, the full depth is asked too
+        bool seen = !flat || c.a < 0.97;
+        [branch] if (!flat || !shaftFlat || seen)
         {
             float3 dir = ViewDir(uv);
-            float end = RayEnd(uv, dir);
-            [branch] if (!flat)
+            float back = RayBack(dir), end = sky ? back : RayEnd(uv, dir);
+            if (sky)
             {
-                float2 f = uv * _RainSize.xy - 0.5;
-                int2 at = int2(floor(f)), last = int2(_RainSize.xy) - 1;
-                f -= floor(f);
-                float4 sum = 0.0;
-                float w = 0.0;
-                [unroll] for (int k = 0; k < 4; k++)
+                [branch] if (!flat || farthest < 0.8 * back) c = RainBeforeSky(uv, back, farthest);
+            }
+            else
+            {
+                float nearEnd = end, farEnd = end, nearShare = 1.0;
+                bool edge = false;
+                [branch] if (seen) edge = DepthEdge(uv, end, dir, back, nearEnd, farEnd, nearShare);
+                // Its depth is the sky's beside it: what is drawn here is the rope
+                bool onSky = edge && dir.y > 0.0 && end > 0.95 * back;
+                [branch] if (edge && !onSky)
                 {
-                    int2 o = int2(k & 1, k >> 1);
-                    int2 a = clamp(at + o, 0, last);
-                    float2 b = lerp(1.0 - f, f, float2(o));
-                    float kw = (b.x * b.y + 0.001) / (0.02 + abs(LOAD_TEXTURE2D(_RainEndTex, a).r - end) / max(end, 1.0));
-                    sum += LOAD_TEXTURE2D(_RainTex, a) * kw;
-                    w += kw;
+                    // Both sides' rain, by how much of each there is. The depth's own pixel counts the most, but not for
+                    // all: which side it meets changes from frame to frame. (One of them the sky: it has its own draw)
+                    float k = dir.y > 0.0 && farEnd > 0.95 * back ? 1.0
+                            : end < nearEnd * 1.12 ? 0.5 + 0.5 * saturate((nearShare - 0.3) * 2.5) : 0.3 * saturate((nearShare - 0.05) * 4.0);
+                    c = RainBefore(uv, nearEnd);
+                    [branch] if (k < 1.0) c = lerp(RainBefore(uv, farEnd), c, k);
                 }
-                c = sum / w;
+                else if (onSky || !flat || (seen && end < nearest * 0.8)) c = RainBefore(uv, onSky ? nearEnd : end);
             }
             [branch] if (shafts && !shaftFlat)
             {
@@ -433,13 +512,14 @@ Shader "Hidden/SailingGame/Rain"
         Pass
         {
             Name "Composite"
+            ZTest LEqual
             Blend One SrcAlpha
             ColorMask RGB
             HLSLPROGRAM
-            #pragma vertex Vert
+            #pragma vertex VertFar
             #pragma fragment frag
 
-            float4 frag(Varyings i) : SV_Target { return Composite(i.uv, false); }
+            float4 frag(Varyings i) : SV_Target { return Composite(i.uv, false, true); }
             ENDHLSL
         }
 
@@ -597,13 +677,14 @@ Shader "Hidden/SailingGame/Rain"
         Pass
         {
             Name "Composite with the sun shafts"
+            ZTest LEqual
             Blend One SrcAlpha
             ColorMask RGB
             HLSLPROGRAM
-            #pragma vertex Vert
+            #pragma vertex VertFar
             #pragma fragment frag
 
-            float4 frag(Varyings i) : SV_Target { return Composite(i.uv, true); }
+            float4 frag(Varyings i) : SV_Target { return Composite(i.uv, true, true); }
             ENDHLSL
         }
 
@@ -708,6 +789,34 @@ Shader "Hidden/SailingGame/Rain"
             {
                 return half4(i.color.rgb, i.color.a * SAMPLE_TEXTURE2D(_FlakeTex, rain_trilinear_clamp_sampler, i.at).a);
             }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "Composite, what stands before the sky"
+            ZTest Greater
+            Blend One SrcAlpha
+            ColorMask RGB
+            HLSLPROGRAM
+            #pragma vertex VertFar
+            #pragma fragment frag
+
+            float4 frag(Varyings i) : SV_Target { return Composite(i.uv, false, false); }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "Composite with the sun shafts, what stands before the sky"
+            ZTest Greater
+            Blend One SrcAlpha
+            ColorMask RGB
+            HLSLPROGRAM
+            #pragma vertex VertFar
+            #pragma fragment frag
+
+            float4 frag(Varyings i) : SV_Target { return Composite(i.uv, true, false); }
             ENDHLSL
         }
     }
