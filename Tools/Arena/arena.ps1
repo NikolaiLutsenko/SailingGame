@@ -70,8 +70,12 @@ switch ($Command) {
         if ($Probe -ge 0) { $cfg.probe = $Probe }
         if ($Level) { $cfg.level = $Level }
         if ($Pairs) { $cfg | Add-Member -NotePropertyName pairs -NotePropertyValue $Pairs -Force }
-        $per = [int][math]::Ceiling($cfg.battles / $cfg.workers)
+        # One pool for all copies (-arenaTotal, M20.6): a copy takes the next battle while the run has fewer than -Battles,
+        # so fast copies play more and all end together. Until 2026-12-11 each copy had a fixed share (battlesPerWorker):
+        # the fast ones quit early and the last ~10 minutes of a run went on 2-3 copies out of 24
+        $per = [int][math]::Ceiling($cfg.battles / $cfg.workers)   # only for the line below and old reports
         $cfg | Add-Member -NotePropertyName battlesPerWorker -NotePropertyValue $per -Force
+        $cfg | Add-Member -NotePropertyName pool -NotePropertyValue $true -Force
         $cfg | ConvertTo-Json | Set-Content $cfgPath -Encoding utf8
         Remove-Item $stopPath -ErrorAction SilentlyContinue
         $ids = @()
@@ -79,7 +83,7 @@ switch ($Command) {
             $wd = Join-Path $runDir "w$w"
             New-Item -ItemType Directory -Force $wd | Out-Null
             Remove-Item (Join-Path $wd 'status.json') -ErrorAction SilentlyContinue   # of the last start: the wave waits for a new one
-            $a = @('-batchmode', '-arena', '-arenaDir', "`"$runDir`"", '-arenaWorker', $w, '-arenaBattles', $per, '-arenaStep', $cfg.step,
+            $a = @('-batchmode', '-arena', '-arenaDir', "`"$runDir`"", '-arenaWorker', $w, '-arenaTotal', $cfg.battles, '-arenaStep', $cfg.step,
                    '-arenaProbe', ([string]$cfg.probe).Replace(',', '.'), '-job-worker-count', $Jobs, '-logFile', "`"$(Join-Path $wd 'player.log')`"")
             if ($cfg.level) { $a += @('-arenaLevel', $cfg.level) }
             if ($cfg.pairs) { $a += @('-arenaPairs', "`"$($cfg.pairs)`"") }
@@ -104,7 +108,7 @@ switch ($Command) {
             }
         }
         ConvertTo-Json $ids | Set-Content $pidPath -Encoding utf8
-        Write-Host "Arena '$Run': $($cfg.workers) copies, $per battles each ($($cfg.battles) in all), step $($cfg.step), probe $($cfg.probe). Folder: $runDir"
+        Write-Host "Arena '$Run': $($cfg.workers) copies, $($cfg.battles) battles shared by all (~$per each), step $($cfg.step), probe $($cfg.probe). Folder: $runDir"
         Write-Host "Progress: arena.ps1 report -Run $Run   |   stop: arena.ps1 stop -Run $Run"
     }
     'stop' {

@@ -25,6 +25,13 @@ Sections:
                 whether "bears away" finds a safe heading
   10 behaviour  retreat by the captain's fear and battle sense (M6.11.2); how "escapes" ended (no hits for 120 s vs
                 over 700 m for 60 s), approaches that got nowhere, ground escapes, from the sampled records
+  12 decisions  (2026-12-11) the bot's own judgement against what happened, from the sampled records: the risk he
+                reckoned (her fire meanwhile, HP) against the hull he really lost in that time, for "yes" and for "no";
+                the 20 s verdict of a move against how the battle was going anyway, against 40 / 60 s, and what it
+                leaves out (rig, water); the arena's coin (probe): "yes" against "no" in like situations
+                (--only decisions: this section alone, written to analysis_decisions.txt)
+  13 close in   (v39) every close-in decision with the state when it was taken: move score yes / no by distance,
+                her other side loaded, her reload left, abeam or not, hull lead, closing speed, class
 Change it when a question needs it; keep the sections and their order so runs compare.
 """
 import collections
@@ -42,14 +49,14 @@ SHORT = {'HMS Victory (1765)': 'V', 'Santísima Trinidad (1769)': 'T'}   # anyth
 CLASSES = 'VTF'
 TRICK_MOVES = {
     'cripple': ('AI: rake the cripple', 'AI: leave the cripple'), 'feint': ('AI: feint', 'AI: no feint'),
-    'ambush': ('AI: ambush', 'AI: no ambush'), 'tacticalRepair': ('AI: tactical repair', 'AI: plain repair'),
+    'tacticalRepair': ('AI: tactical repair', 'AI: plain repair'),
     'crossBow': ('AI: cross her bow', 'AI: no crossing'), 'mastHunt': ('AI: hunt a mast', 'AI: chain anywhere'),
     'weatherGauge': ('AI: weather gauge', 'AI: no weather gauge'),
     'hitRepairer': ('AI: hit the repairer', 'AI: leave the repairer'), 'chase': ('AI: chase', 'AI: let her go')}
 # habit -> the behaviour metric it should move
-HABIT_CHECK = {'hatesChain': 'chainShare', 'neverThroughWind': 'tacks', 'hothead': 'volleyDist', 'sparesMen': 'grapeShare',
-               'opensFar': 'volleyDist', 'vengeful': 'chainShare', 'fearsFire': 'fightFire', 'slowThinker': 'modeSwitches',
-               'fidgety': 'modeSwitches'}
+# (hothead, opensFar, slowThinker, fidgety removed in v37: the axes do it; older runs still list them)
+HABIT_CHECK = {'hatesChain': 'chainShare', 'neverThroughWind': 'tacks', 'sparesMen': 'grapeShare',
+               'vengeful': 'chainShare', 'fearsFire': 'fightFire'}
 
 out_lines = []
 
@@ -222,6 +229,17 @@ def range_axis(B, S):
                 f'sides firing grape {m([s["volleys"][2] > 0 for b in bb for s in (b["a"], b["b"])]) * 100:.0f}%')
     vd = [METRICS['volleyDist'](s) for s in S if s['volleys'][0]]
     say('round volley distance p10/25/50/75/90', np.percentile(vd, [10, 25, 50, 75, 90]).round())
+    # 2026-12-11: own Range third (rows) against hers (columns) — a far captain against a close one is a tug of war
+    tier = lambda x: 0 if x < .33 else 2 if x > .67 else 1
+    for c in CLASSES:
+        say(f'{c}: median round volley distance, own Range (rows close/mid/far) x hers (columns):')
+        for r in range(3):
+            row = []
+            for q in range(3):
+                v = [s['volleyDist'][0] for s in S if cls(s) == c and s['volleys'][0] and tier(s['captain']['axes']['range']) == r
+                     and tier(s['opp']['captain']['axes']['range']) == q]
+                row.append(f'{np.median(v):5.0f} (n{len(v):4d})' if v else '      -     ')
+            say('   ', ['close', 'mid  ', 'far  '][r], '  '.join(row))
 
 
 def tricks(S):
@@ -381,12 +399,12 @@ def shore(run, n, seed):
             except ValueError:
                 continue
             if d['a']['shoreHits'] + d['b']['shoreHits'] > 0:
-                ids.append((os.path.dirname(f), d['id']))
+                ids.append((os.path.dirname(f), d['id'], d.get('mapTheme', '?')))
     random.seed(seed)
     ids = random.sample(ids, min(n, len(ids)))
     wrap = lambda a: (a + 180) % 360 - 180
     hits, base_twa, base_mode, avoid = [], [], collections.Counter(), []
-    for wdir, bid in ids:
+    for wdir, bid, theme in ids:
         p = glob.glob(os.path.join(wdir, 'battles', f'*{bid}*.jsonl.gz'))
         if not p:
             continue
@@ -417,7 +435,7 @@ def shore(run, n, seed):
                 elif e == 'shore' and d['speed'] > 2 and d['ship'] in state:
                     s, st = d['ship'], state[d['ship']]
                     dc = dec.get(s)
-                    hits.append(dict(twa=abs(st['twa']), mode=st.get('aiMode'), sail=st['sail'], speed=d['speed'], hp=d['share'],
+                    hits.append(dict(theme=theme, twa=abs(st['twa']), mode=st.get('aiMode'), sail=st['sail'], speed=d['speed'], hp=d['share'],
                                      dec=dc[1] if dc and d['t'] - dc[0] < 15 else '-',
                                      warned=d['t'] - warn[s] if s in warn and d['t'] - last_warn[s] < 30 else None))
         except (OSError, EOFError, ValueError):
@@ -437,6 +455,12 @@ def shore(run, n, seed):
     w = [h['warned'] for h in hits if h['warned'] is not None]
     say(f'warned of ground in the last 30 s: {len(w) / len(hits) * 100:.0f}%, the warnings began {np.median(w) if w else float("nan"):.0f} s before (p50); '
         f'at impact: speed p50 {np.median([h["speed"] for h in hits]):.1f} m/s, sail p50 {np.median([h["sail"] for h in hits]):.2f}')
+    # v37 (the user: why do mountain maps take 2x the groundings?): by map theme — how early the ground was seen
+    for th in sorted({h['theme'] for h in hits}):
+        r = [h for h in hits if h['theme'] == th]
+        ww = [h['warned'] for h in r if h['warned'] is not None]
+        say(f'  theme {th}: impacts {len(r)}, warned {len(ww) / len(r) * 100:.0f}%, warning p50 {np.median(ww) if ww else float("nan"):.0f} s before, '
+            f'speed p50 {np.median([h["speed"] for h in r]):.1f} m/s, hull lost {sum(h["hp"] for h in r):.1f}')
     if avoid:
         a = np.array(avoid)
         say(f'"bears away" turns {len(a)}: angle to the wind {a[:, 0].mean():.0f} -> {a[:, 1].mean():.0f}, more downwind in {np.mean(a[:, 1] > a[:, 0]) * 100:.0f}%; '
@@ -494,6 +518,70 @@ def behaviour(run, S, n, seed):
             pass
     say(f'in {len(ids)} sampled battles: escapes ended by {dict(ends)}; "approach gets nowhere" {stalls}; '
         f'ground escapes {escapes}, lasting p50/p90 {np.percentile(escape_len, [50, 90]).round().tolist() if escape_len else "-"} s')
+    pursuit(ids)
+    turns(ids)
+
+
+def pursuit(ids):
+    """While one side retreats: what the other does — his mode, his bow off the line to her, the range opening (2026-12-11)."""
+    modes_, off, closing, stall_plans = collections.Counter(), [], [], collections.Counter()
+    for wdir, bid in ids:
+        p = glob.glob(os.path.join(wdir, 'battles', f'*{bid}*.jsonl.gz'))
+        if not p:
+            continue
+        try:
+            last = {}
+            for line in gzip.open(p[0], 'rt', encoding='utf-8'):
+                if '"state"' not in line and 'approach gets nowhere' not in line:
+                    continue
+                d = json.loads(line)
+                if d['e'] == 'log':
+                    g = re.search(r'approach gets nowhere \(\d+x, \d+ m\) — (.+?) \(', d['text'])
+                    if g:
+                        stall_plans[g.group(1)] += 1
+                    continue
+                if d['e'] != 'state':
+                    continue
+                last[d['ship']] = d
+                o = last.get(d.get('foe'))
+                if o is None or o.get('aiMode') != 'Retreat' or d.get('aiMode') == 'Retreat' or abs(o['t'] - d['t']) > 1.5:
+                    continue
+                modes_[d.get('aiMode')] += 1
+                off.append(abs(d['bearing']))
+                closing.append(d['closing'])
+        except (OSError, EOFError, ValueError):
+            pass
+    tot = sum(modes_.values()) or 1
+    say('while she retreats, the other: modes ' + ', '.join(f'{k} {v * 100 // tot}%' for k, v in modes_.most_common()) +
+        (f'; his bow off the line to her p25/50/75 {np.percentile(off, [25, 50, 75]).round().tolist()}°, '
+         f'closing p25/50/75 {np.percentile(closing, [25, 50, 75]).round(1).tolist()} m/s' if off else ''))
+    if stall_plans:
+        say(f'approach got nowhere twice, then (M6.12.11): {dict(stall_plans)}')
+
+
+def turns(ids):
+    """Turns of 60°+ by kind: how long they took, the speed kept, the exchange, and the bot's own reckoning (plan) of it."""
+    T = collections.defaultdict(list)
+    for wdir, bid in ids:
+        p = glob.glob(os.path.join(wdir, 'battles', f'*{bid}*.jsonl.gz'))
+        if not p:
+            continue
+        try:
+            for line in gzip.open(p[0], 'rt', encoding='utf-8'):
+                if '"turn"' not in line:
+                    continue
+                d = json.loads(line)
+                if d['e'] == 'turn' and abs(d['deg']) >= 60:
+                    T[d['kind']].append(d)
+        except (OSError, EOFError, ValueError):
+            pass
+    say('turns of 60°+ (kind: n, median turn, time, speed in/least/out, exchange mean, bot\'s plan / real time p50):')
+    for k, v in sorted(T.items()):
+        med = lambda f: np.median([f(x) for x in v])
+        pl = [x['dur'] / x['plan'] for x in v if x.get('plan', 0) > 1]
+        say(f'  {k:5s} n {len(v):5d}  {med(lambda x: abs(x["deg"])):.0f}°  {med(lambda x: x["dur"]):.0f} s  '
+            f'speed {med(lambda x: x["speedIn"]):.1f} / {med(lambda x: x["speedMin"]):.1f} / {med(lambda x: x["speedOut"]):.1f}  '
+            f'exchange {np.mean([x["exchange"] for x in v]):+.3f}' + (f'  real/plan p50 {np.median(pl):.2f} (n {len(pl)})' if pl else ''))
 
 
 def rig_hunters(run, n, seed):
@@ -576,6 +664,347 @@ def rig_hunters(run, n, seed):
         say(f'  hull lost %/min: ours {m("ourBefore") * 100:.1f} -> {m("ourAfter") * 100:.1f}, hers {m("herBefore") * 100:.1f} -> {m("herAfter") * 100:.1f}')
 
 
+DECISION_KINDS = (('a ram', 'ram', None), ('closing in for grape', 'close in', None), ('turning bow or stern', 'turn away', 12),
+                  ('a feint', 'feint', 10), ('crossing her bow', 'cross bow', None), ('a chase', 'chase', 20),
+                  ('the weather gauge', 'gauge', 10), ('pressing her while', 'hit repairer', 15),
+                  ('a tactical repair', 'tac repair', 25), ('putting off the repairs', 'defer', 12), ('the dead arc', 'cripple', None),
+                  ('runs from a fight', 'retreat', 20), ('hunting her weakest', 'mast hunt', 20))
+DECISION_RE = re.compile(r'\[AI\] (\S+): decision — (.+): leaning (\d+)\s*%, worth ([\d.]+) \(sees ([\d.]+)\)'
+                         r'(?:, risk (\d+) HP \(([\d.]+), sees ([\d.]+) × dread ([\d.]+)\))? → chance (\d+)\s*% → (YES|no)')
+WINDOW_RE = {'ram': (re.compile(r'in (\d+) s at'), 0), 'close in': (re.compile(r'(\d+) s to get there'), 3),
+             'cross bow': (re.compile(r'\((\d+) s for us'), 0), 'cripple': (re.compile(r'(\d+) s to get round'), 20)}
+
+
+class Track:
+    """One ship's states of a record, a second apart: values at any time."""
+    KEYS = ('hp', 'hull', 'crew', 'rig', 'flood', 'dist', 'aspect', 'foeSideReload')
+
+    def __init__(self):
+        self.t = []
+        self.v = {k: [] for k in self.KEYS}
+
+    def add(self, d):
+        self.t.append(d['t'])
+        for k in self.KEYS:
+            self.v[k].append(d.get(k) or 0.0)
+
+    def at(self, k, t):
+        return float(np.interp(t, self.t, self.v[k]))
+
+    def lost(self, t0, t1):
+        """Shares of the hull and of the crew lost between two moments (the move score's two halves, M12)."""
+        crew0 = max(self.v['crew'][0], 1)
+        return self.at('hull', t0) - self.at('hull', t1), (self.at('crew', t0) - self.at('crew', t1)) / crew0
+
+
+def decisions(run, n, seed):
+    """The bot's own judgement against what happened (2026-12-11, the user: the net would learn wrong if the risk and
+    the "it worked / it did not" verdict are wrong). Nothing here changes the game: it reads the records."""
+    head('12 decisions: the risk he reckoned and the 20 s verdict against what happened')
+    ids = []
+    for f in glob.glob(os.path.join(run, 'w*', 'arena_index.jsonl')):
+        for line in open(f, encoding='utf-8'):
+            try:
+                ids.append((os.path.dirname(f), json.loads(line)))
+            except ValueError:
+                pass
+    random.seed(seed)
+    ids = random.sample(ids, min(n, len(ids)))
+    corr = lambda xs, ys: float(np.corrcoef(xs, ys)[0, 1]) if len(xs) > 2 and np.std(xs) > 0 and np.std(ys) > 0 else float('nan')
+    risk = collections.defaultdict(list)      # kind -> (go, probed, reckoned HP, real HP, hull share, crew share, real HP had he waited the same time before)
+    moves = []                                # (move, score, exchange 20 s before, 40 s, 60 s, won, rig exchange, flood exchange, nothing happened, probed)
+    rams = collections.Counter()
+    read = 0
+    for wdir, b in ids:
+        p = glob.glob(os.path.join(wdir, 'battles', f'*{b["id"]}*.jsonl.gz'))
+        if not p:
+            continue
+        won = {b['a']['ship']: b['a']['won'], b['b']['ship']: b['b']['won']}
+        tr, logs, mvs, blows, end = collections.defaultdict(Track), [], [], [], 0.0
+        try:
+            for line in gzip.open(p[0], 'rt', encoding='utf-8'):
+                if '"state"' in line[:16]:
+                    d = json.loads(line)
+                    tr[d['ship']].add(d)
+                    end = max(end, d['t'])
+                elif '"move"' in line[:16]:
+                    d = json.loads(line)
+                    if d['move'].startswith('AI: '):
+                        mvs.append(d)
+                elif '"collision"' in line[:20]:
+                    blows.append(json.loads(line))
+                elif 'decision — ' in line or 'PROBE' in line:
+                    logs.append(json.loads(line))
+        except (OSError, EOFError, ValueError):
+            continue
+        if len(tr) != 2 or any(len(x.t) < 30 for x in tr.values()):
+            continue
+        read += 1
+        foe = dict(zip(tr, reversed(list(tr))))
+
+        def exchange(ship, t0, t1, keys=None):
+            me, her = tr[ship], tr[foe[ship]]
+            if keys:
+                return sum((her.at(k, t0) - her.at(k, t1)) - (me.at(k, t0) - me.at(k, t1)) for k in keys)
+            return sum(her.lost(t0, t1)) - sum(me.lost(t0, t1))
+
+        probed = set()
+        for d in logs:
+            t, text = d['t'], d['text']
+            g = re.match(r'\[AI\] (\S+): PROBE — ', text)
+            if g:
+                probed.add((g.group(1), round(t, 1)))
+                continue
+            g = DECISION_RE.match(text)
+            if not g or g.group(1) not in tr:
+                continue
+            ship, what = g.group(1), g.group(2)
+            kind, win = next(((k, w) for key, k, w in DECISION_KINDS if what.startswith(key)), (None, None))
+            if kind is None:
+                continue
+            if win is None:
+                rx, extra = WINDOW_RE[kind]
+                w = rx.search(what)
+                win = min(float(w.group(1)), 60) + extra if w else 20
+            go = g.group(11) == 'YES'
+            if kind == 'ram' and go:
+                hit = [c for c in blows if c.get('striker') == ship and c.get('kind') == 'Ram' and 0 <= c['t'] - t <= win + 10]
+                rams['yes'] += 1
+                rams['struck'] += bool(hit)
+                rams['struck after 20 s'] += bool(hit) and hit[0]['t'] - t > 20
+            if g.group(6) is None or t + win > end:
+                continue
+            me = tr[ship]
+            hp0 = me.v['hp'][0] / max(me.v['hull'][0], 1e-3)
+            hull, crew = me.lost(t, t + win)
+            before = me.lost(max(t - win, 0), t)[0] * hp0 if t >= win else None
+            risk[kind].append((go, (ship, round(t, 1)) in probed, float(g.group(6)), hull * hp0, hull, crew, before,
+                               abs(abs(me.at('aspect', t)) - 90), me.at('dist', t), me.at('foeSideReload', t)))
+        for d in mvs:
+            ship, t, w = d['ship'], d['at'], d.get('window', 20)   # its own window since v34 (M12)
+            if ship not in tr or t + w > end:
+                continue
+            me, her = tr[ship], tr[foe[ship]]
+            quiet = abs(sum(me.lost(t, t + w))) + abs(sum(her.lost(t, t + w))) < 1e-4
+            moves.append((d['move'], d['score'], exchange(ship, t - 20, t) if t >= 20 else None,
+                          exchange(ship, t, t + 40) if t + 40 <= end else None, exchange(ship, t, t + 60) if t + 60 <= end else None,
+                          bool(won.get(ship)), exchange(ship, t, t + w, ('rig',)), -exchange(ship, t, t + w, ('flood',)), quiet,
+                          (ship, round(t, 1)) in probed, d.get('verdict', 'even')))
+    say(f'{read} sampled battles read')
+
+    say('\n-- the risk: HP he reckoned her fire would take in the time of the action against the hull really lost in that time --')
+    say('   (real / reckoned 1 = right; "had it anyway" = hull lost in the same time just BEFORE the decision: her fire he pays')
+    say('    whatever he decides; men% of loss = the share of what he lost (men + hull, as shares) that was men — the risk counts hull only)')
+    say(f'   {"decision":13s} {"":4s} {"n":>5s} {"reckoned":>9s} {"real":>7s} {"real/reck":>9s} {"r":>6s} {"anyway":>7s} {"men% of loss":>12s}')
+    for kind in [k for _, k, _ in DECISION_KINDS if k in risk]:
+        for go in (True, False):
+            v = [x for x in risk[kind] if x[0] == go]
+            if len(v) < 5:
+                continue
+            reck, real = np.array([x[2] for x in v]), np.array([x[3] for x in v])
+            anyway = [x[6] for x in v if x[6] is not None]
+            hull, crew = sum(max(x[4], 0) for x in v), sum(max(x[5], 0) for x in v)
+            say(f'   {kind:13s} {"yes" if go else "no":4s} {len(v):5d} {reck.mean():9.0f} {real.mean():7.0f} {real.sum() / max(reck.sum(), 1):9.2f} '
+                f'{corr(reck, real):+6.2f} {m(anyway):7.0f} {crew / max(hull + crew, 1e-6) * 100:11.0f}%')
+    allv = [x for v in risk.values() for x in v]
+    if allv:
+        reck, real = np.array([x[2] for x in allv]), np.array([x[3] for x in allv])
+        say(f'   all: n {len(allv)}, reckoned {reck.mean():.0f} HP, real {real.mean():.0f} HP, real / reckoned {real.sum() / max(reck.sum(), 1):.2f}, r {corr(reck, real):+.2f}; '
+            f'reckoned > 0 and nothing lost: {np.mean(real < 1) * 100:.0f}%')
+        for lo, hi in ((1, 50), (50, 150), (150, 400), (400, 1e9)):
+            sel = (reck >= lo) & (reck < hi)
+            if sel.sum() >= 5:
+                say(f'     reckoned {lo:.0f}-{hi if hi < 1e8 else 0:.0f} HP: n {sel.sum():5d}  real mean {real[sel].mean():6.0f}  median {np.median(real[sel]):6.0f}')
+        say('   by where he was from her beam when he decided (0° = square on her broadside, 90° = her bow or stern) and by the distance:')
+        off, dist = np.array([x[7] for x in allv]), np.array([x[8] for x in allv])
+        for lo, hi in ((0, 25), (25, 50), (50, 91)):
+            sel = (off >= lo) & (off < hi)
+            if sel.sum() >= 5:
+                say(f'     {lo:2d}-{hi:2d}° off her beam: n {sel.sum():5d}  reckoned {reck[sel].mean():5.0f}  real {real[sel].mean():5.0f}  '
+                    f'real / reckoned {real[sel].sum() / max(reck[sel].sum(), 1):.2f}  nothing lost {np.mean(real[sel] < 1) * 100:.0f}%')
+        for lo, hi in ((0, 100), (100, 200), (200, 350), (350, 9999)):
+            sel = (dist >= lo) & (dist < hi)
+            if sel.sum() >= 5:
+                say(f'     {lo:3d}-{hi:4d} m: n {sel.sum():5d}  reckoned {reck[sel].mean():5.0f}  real {real[sel].mean():5.0f}  '
+                    f'real / reckoned {real[sel].sum() / max(reck[sel].sum(), 1):.2f}  nothing lost {np.mean(real[sel] < 1) * 100:.0f}%')
+        busy = np.array([x[9] for x in allv]) > 0.5
+        for name, sel in (('her side reloading (it fired lately)', busy), ('her side loaded and silent', ~busy)):
+            if sel.sum() >= 5:
+                say(f'     {name:37s}: n {sel.sum():5d}  reckoned {reck[sel].mean():5.0f}  real {real[sel].mean():5.0f}  '
+                    f'real / reckoned {real[sel].sum() / max(reck[sel].sum(), 1):.2f}  nothing lost {np.mean(real[sel] < 1) * 100:.0f}%')
+                near = sel & (off < 25)
+                say(f'     {"  … and he within 25° of her beam":37s}: n {near.sum():5d}  real / reckoned {real[near].sum() / max(reck[near].sum(), 1):.2f}')
+    if rams['yes']:
+        say(f'   rams decided: {rams["yes"]}; the stem struck in {rams["struck"] / rams["yes"] * 100:.0f}%; of those, later than the 20 s the move '
+            f'is scored over: {rams["struck after 20 s"] / max(rams["struck"], 1) * 100:.0f}%')
+
+    say('\n-- the verdict: a move\'s score (exchange over 20 s) against how the battle was going anyway --')
+    if moves:
+        sc = np.array([x[1] for x in moves])
+        pre = [(x[1], x[2]) for x in moves if x[2] is not None]
+        say(f'   moves scored: {len(moves)}; nothing at all happened in their 20 s: {np.mean([x[8] for x in moves]) * 100:.0f}%; '
+            f'verdicts good {np.mean([x[10] == "good" for x in moves]) * 100:.0f}% / even {np.mean([x[10] == "even" for x in moves]) * 100:.0f}% '
+            f'/ bad {np.mean([x[10] == "bad" for x in moves]) * 100:.0f}%')
+        say(f'   score against the exchange of the 20 s BEFORE the move: r {corr([a for a, _ in pre], [b for _, b in pre]):+.2f} '
+            f'(what the verdict owes to the battle\'s run, not the move)')
+        for name, w in (('winners', True), ('losers', False)):
+            v = np.array([x[1] for x in moves if x[5] == w])
+            vd = [x[10] for x in moves if x[5] == w]
+            if len(v):
+                say(f'   {name:8s} n {len(v):6d}  mean score {v.mean() * 100:+.2f}%  verdict good {np.mean([x == "good" for x in vd]) * 100:.0f}%  '
+                    f'bad {np.mean([x == "bad" for x in vd]) * 100:.0f}%')
+        for k, name in ((3, '40 s'), (4, '60 s')):
+            v = [(x[1], x[k]) for x in moves if x[k] is not None and not x[8]]
+            if len(v) > 20:
+                a, bb = np.array([x for x, _ in v]), np.array([y for _, y in v])
+                flip = np.mean(((a > 0.02) & (bb < -0.02)) | ((a < -0.02) & (bb > 0.02)))
+                say(f'   20 s score against the exchange over {name}: r {corr(a, bb):+.2f}; verdict turned over (good <-> bad) {flip * 100:.0f}% (n {len(v)})')
+        rig = np.array([x[6] for x in moves])
+        fl = np.array([x[7] for x in moves])
+        even = np.array([x[10] == 'even' for x in moves])
+        say(f'   (before v34 the score left these out; since then they are in it) the rig moved by 5%+ of its pull (one side more than the other) in {np.mean(abs(rig) >= 0.05) * 100:.0f}% of the moves, '
+            f'the water by 3%+ in {np.mean(abs(fl) >= 0.03) * 100:.0f}%; of the "even" verdicts {np.mean((abs(rig[even]) >= 0.05) | (abs(fl[even]) >= 0.03)) * 100 if even.any() else 0:.0f}% had one of the two')
+
+        say('\n-- yes against no, per decision: all rolls, and the arena\'s coin alone (like situations) — mean score, %, ± its error --')
+        pairs = [('AI: ram', 'AI: no ram'), ('AI: close in', 'AI: keep the range'), ('AI: turn away', 'AI: hold on'),
+                 ('AI: put off repairs', 'AI: repair under fire'), ('AI: run', 'AI: fight on'), ('AI: rake the cripple', 'AI: leave the cripple')] + \
+                [v for v in TRICK_MOVES.values() if v[0] != 'AI: rake the cripple']
+        by = collections.defaultdict(list)
+        for x in moves:
+            by[(x[0], x[9])].append((x[1], x[2] if x[2] is not None else 0.0, x[4]))
+
+        def cell(v, k=0):
+            v = [x[k] for x in v if x[k] is not None]
+            return f'{np.mean(v) * 100:+5.1f} ±{np.std(v) / max(np.sqrt(len(v)), 1) * 100:3.1f} (n {len(v):4d})' if len(v) >= 3 else f'{"-":>19s}'
+        say(f'   {"decision":22s} {"yes, his own":>19s} {"no, his own":>19s} | {"yes, coin":>19s} {"no, coin":>19s} | coin, before: yes / no | coin, 60 s: yes / no')
+        for yes, no in pairs:
+            if not by.get((yes, False)) and not by.get((yes, True)):
+                continue
+            say(f'   {yes[4:]:22s} {cell(by[(yes, False)])} {cell(by[(no, False)])} | {cell(by[(yes, True)])} {cell(by[(no, True)])} | '
+                f'{cell(by[(yes, True)], 1)[:11]} / {cell(by[(no, True)], 1)[:11]} | {cell(by[(yes, True)], 2)[:11]} / {cell(by[(no, True)], 2)[:11]}')
+
+
+def delta(tr, ship, foe, t0, w=20.0):
+    """What each side lost over the window, as the move score counts it (shares): hull, crew, water, rig — ours and hers."""
+    out = {}
+    for who, key in ((ship, 'my'), (foe, 'her')):
+        x = tr.get(who)
+        if x is None or len(x.t) < 2:
+            continue
+        crew0 = max(x.v['crew'][0], 1)
+        out[key + 'Hull'] = x.at('hull', t0) - x.at('hull', t0 + w)
+        out[key + 'Crew'] = (x.at('crew', t0) - x.at('crew', t0 + w)) / crew0
+        out[key + 'Flood'] = x.at('flood', t0 + w) - x.at('flood', t0)
+        out[key + 'Rig'] = x.at('rig', t0) - x.at('rig', t0 + w)
+    return out
+
+
+def close_in(run, n, seed, yes_move='AI: close in', no_move='AI: keep the range', title='close in'):
+    """v39 (2026-12-11, the user: "find out why he thinks of closing in where it never pays, and write rules that pay"):
+    every close-in decision with the state at that moment (the record's 'decision' event) and its move score — yes against
+    no, by the situation. Where yes beats no, closing in pays; where both are bad, the moment itself is wrong."""
+    head(f'13 {title}: where it pays — move score yes / no by the situation at the decision (all rolls and coins)')
+    ids = []
+    for f in glob.glob(os.path.join(run, 'w*', 'arena_index.jsonl')):
+        for line in open(f, encoding='utf-8'):
+            try:
+                ids.append((os.path.dirname(f), json.loads(line)['id']))
+            except ValueError:
+                pass
+    random.seed(seed)
+    ids = random.sample(ids, min(n, len(ids)))
+    rows = []
+    for wdir, bid in ids:
+        p = glob.glob(os.path.join(wdir, 'battles', f'*{bid}*.jsonl.gz'))
+        if not p:
+            continue
+        dec, score, klass, shots = [], {}, {}, []
+        tr = collections.defaultdict(Track)
+        try:
+            for line in gzip.open(p[0], 'rt', encoding='utf-8'):
+                if '"state"' in line[:16]:
+                    d = json.loads(line)
+                    tr[d['ship']].add(d)
+                elif '"result"' in line[:16]:
+                    d = json.loads(line)
+                    shots.append((d['ship'], d['fired'], d.get('hpLost') or 0.0, d.get('crewKilled') or 0))
+                elif '"arena"' in line[:16]:
+                    d = json.loads(line)
+                    klass[d['a']] = SHORT.get(d['aClass'], 'F')
+                    klass[d['b']] = SHORT.get(d['bClass'], 'F')
+                elif '"decision"' in line[:20] and yes_move in line:
+                    d = json.loads(line)
+                    if d.get('move') == yes_move and d.get('how') != 'gate':
+                        dec.append(d)
+                elif '"move"' in line[:16] and (yes_move in line or no_move in line):
+                    d = json.loads(line)
+                    if d['move'] in (yes_move, no_move):
+                        score[(d['ship'], round(d['at'], 1))] = d['score']
+        except (OSError, EOFError, ValueError):
+            continue
+        for d in dec:
+            sc = score.get((d['ship'], round(d['t'], 1)))
+            if sc is None:
+                continue
+            ours = min(d.get('portReload') or 0, d.get('stbdReload') or 0)
+            t0, foe = d['t'], d.get('foe')
+            win = [x for x in shots if t0 < x[1] <= t0 + 20]
+            mine = [x for x in win if x[0] == d['ship']]
+            hers = [x for x in win if x[0] == foe]
+            rows.append(dict(go=d['go'], sc=sc, dist=d['dist'], other=d.get('foeOtherSideReload') or 0, side=d.get('foeSideReload') or 0,
+                             abeam=abs(abs(d.get('aspect') or 0) - 90) < 35, lead=(d.get('hull') or 0) - (d.get('foeHull') or 0),
+                             closing=d.get('closing') or 0, cls=klass.get(d['ship'], '?'), hull=d.get('hull') or 0, ours=ours,
+                             flood=d.get('flood') or 0, holes=d.get('holes') or 0, worth=d.get('worth') or 0,
+                             since=d.get('sinceFoeFired', -1), probe=d.get('how') == 'probe',
+                             myV=len(mine), herV=len(hers), myHP=sum(x[2] for x in mine), herHP=sum(x[2] for x in hers),
+                             myFirst=min([x[1] - t0 for x in mine], default=99), herFirst=min([x[1] - t0 for x in hers], default=99),
+                             **delta(tr, d['ship'], foe, t0)))
+    if not rows:
+        say(f'no {title} decisions')
+        return
+    say(f'decisions {len(rows)} (yes {sum(r["go"] for r in rows)}, coin {sum(r["probe"] for r in rows)})')
+    say('  the 20 s after: broadsides fired, hull HP they took, the first one after (s) — his / hers:')
+    for go in (True, False):
+        r = [x for x in rows if x['go'] == go]
+        if r:
+            say(f'    {"yes" if go else "no ":3s} volleys {m([x["myV"] for x in r]):.2f} / {m([x["herV"] for x in r]):.2f}   HP {m([x["myHP"] for x in r]):5.0f} / {m([x["herHP"] for x in r]):5.0f}   '
+                f'first {np.median([x["myFirst"] for x in r]):4.1f} / {np.median([x["herFirst"] for x in r]):4.1f} s')
+    say('  the 20 s after, lost as shares (what the move score is made of) — his / hers:')
+    for go in (True, False):
+        r = [x for x in rows if x['go'] == go and 'myHull' in x and 'herHull' in x]
+        if r:
+            say(f'    {"yes" if go else "no ":3s} hull {m([x["myHull"] for x in r]) * 100:5.1f} / {m([x["herHull"] for x in r]) * 100:5.1f}%   '
+                f'crew {m([x["myCrew"] for x in r]) * 100:5.1f} / {m([x["herCrew"] for x in r]) * 100:5.1f}%   '
+                f'water {m([x["myFlood"] for x in r]) * 100:+5.1f} / {m([x["herFlood"] for x in r]) * 100:+5.1f}%   '
+                f'rig {m([x["myRig"] for x in r]) * 100:5.1f} / {m([x["herRig"] for x in r]) * 100:5.1f}%')
+
+    def cell(v):
+        v = [r['sc'] for r in v]
+        return f'{np.mean(v) * 100:+6.1f} ±{np.std(v) / max(np.sqrt(len(v)), 1) * 100:4.1f} (n {len(v):4d})' if len(v) >= 5 else f'{"-":>21s}'
+
+    def table(title, key, buckets):
+        say(f'  {title}:')
+        for name, test in buckets:
+            r = [x for x in rows if test(x[key])]
+            say(f'    {name:24s} yes {cell([x for x in r if x["go"]])}   no {cell([x for x in r if not x["go"]])}')
+    table('distance', 'dist', [('< 200 m', lambda v: v < 200), ('200-275 m', lambda v: 200 <= v < 275), ('275-350 m', lambda v: 275 <= v < 350), ('350+ m', lambda v: v >= 350)])
+    table('her OTHER side', 'other', [('loaded (<= 1 s)', lambda v: v <= 1), ('reloading', lambda v: v > 1)])
+    table('her side to us, reload left', 'side', [('< 8 s', lambda v: v < 8), ('8-12 s', lambda v: 8 <= v < 12), ('12+ s', lambda v: v >= 12)])
+    table('he is', 'abeam', [('abeam of her (in her arc)', lambda v: v), ('off her bow or stern', lambda v: not v)])
+    table('hull, ours - hers', 'lead', [('behind (< -0.1)', lambda v: v < -0.1), ('even', lambda v: -0.1 <= v <= 0.1), ('ahead (> 0.1)', lambda v: v > 0.1)])
+    table('closing speed', 'closing', [('opening (< 0)', lambda v: v < 0), ('closing 0-3 m/s', lambda v: 0 <= v < 3), ('closing 3+ m/s', lambda v: v >= 3)])
+    table('our hull', 'hull', [('< 0.5', lambda v: v < 0.5), ('0.5-0.8', lambda v: 0.5 <= v < 0.8), ('0.8+', lambda v: v >= 0.8)])
+    table('class', 'cls', [(c, (lambda c: lambda v: v == c)(c)) for c in 'VTF'])
+    table('our water', 'flood', [('< 10%', lambda v: v < 0.1), ('10-20%', lambda v: 0.1 <= v < 0.2), ('20-35%', lambda v: 0.2 <= v < 0.35), ('35%+', lambda v: v >= 0.35)])
+    table('our side: reload left (the sooner one)', 'ours', [('loaded (< 1 s)', lambda v: v < 1), ('1-5 s', lambda v: 1 <= v < 5), ('5+ s', lambda v: v >= 5)])
+    table('worth he saw', 'worth', [('< 0.3', lambda v: v < 0.3), ('0.3-0.6', lambda v: 0.3 <= v < 0.6), ('0.6+', lambda v: v >= 0.6)])
+    say('  her other side loaded AND distance:')
+    for name, lo, hi in (('< 200 m', 0, 200), ('200-300 m', 200, 300), ('300+ m', 300, 9e9)):
+        for ld in (True, False):
+            r = [x for x in rows if lo <= x['dist'] < hi and (x['other'] <= 1) == ld]
+            say(f'    {name:10s} other side {"loaded   " if ld else "reloading"} yes {cell([x for x in r if x["go"]])}   no {cell([x for x in r if not x["go"]])}')
+
+
 def main():
     args = sys.argv[1:]
     if not args:
@@ -587,6 +1016,11 @@ def main():
     B, S = load(run)
     if not B:
         print('No battles in', run)
+        return
+    if '--only' in args and args[args.index('--only') + 1] == 'decisions':
+        decisions(run, min(n, 500), seed)
+        with open(os.path.join(run, 'analysis_decisions.txt'), 'w', encoding='utf-8') as f:
+            f.write('\n'.join(out_lines) + '\n')
         return
     balance(B, S)
     axes(S)
@@ -600,6 +1034,9 @@ def main():
         shore(run, min(n, 500), seed)
         rig_hunters(run, n, seed)
         behaviour(run, S, min(n, 500), seed)
+        decisions(run, min(n, 500), seed)
+        close_in(run, min(n, 500), seed)
+        close_in(run, min(n, 500), seed, 'AI: put off repairs', 'AI: repair under fire', 'put off repairs')
     with open(os.path.join(run, 'analysis.txt'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(out_lines) + '\n')
     print('\n->', os.path.join(run, 'analysis.txt'))

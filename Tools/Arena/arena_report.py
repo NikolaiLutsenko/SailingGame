@@ -12,7 +12,7 @@ AXES = [("aggression", "Агресивність"), ("risk", "Ризик"), ("ra
         ("seamanship", "Морська вправність"), ("cunning", "Хитрість"), ("nerve", "Витримка"), ("repairDelay", "Ремонт потім"),
         ("predation", "Хижість"), ("stubbornness", "Упертість"), ("unpredictability", "Непередбачуваність"),
         ("learning", "Пам'ять"), ("temper", "Запальність"), ("mind", "Розум")]
-TRICKS = [("cripple", "Добити каліку"), ("feint", "Фальшивий відступ"), ("ambush", "Засідка"),
+TRICKS = [("cripple", "Добити каліку"), ("feint", "Фальшивий відступ"),
           ("tacticalRepair", "Тактичний ремонт"), ("crossBow", "Перетнути курс"), ("mastHunt", "Полювання на щоглу"),
           ("weatherGauge", "Навітряна позиція"), ("hitRepairer", "Бити того, хто ремонтується"), ("chase", "Переслідування")]
 AMMO = ["Ядра", "Книпелі", "Картеч"]
@@ -99,7 +99,8 @@ def analyse(battles, status, cfg):
     decided = [b for b in fought if b["winner"] in ("A", "B")]
 
     # ---- progress
-    target = sum(s.get("target", 0) for s in status) or cfg.get("battlesPerWorker", 0) * cfg.get("workers", 0)
+    # a run with one pool for all copies (cfg "pool", M20.6): the copies have no share of their own
+    target = cfg.get("battles", 0) if cfg.get("pool") else (sum(s.get("target", 0) for s in status) or cfg.get("battlesPerWorker", 0) * cfg.get("workers", 0))
     live = [s for s in status if s["age"] < 30 and s.get("state") not in ("stopped",)]
     R["progress"] = {
         "done": len(battles), "target": target,
@@ -387,7 +388,7 @@ th{{color:var(--dim);font-weight:600;font-size:12px}} td:first-child,th:first-ch
 
     o.append("<h2>Копії гри</h2><div class='wrap'>" + table(
         ["Копія", "Стан", "Боїв", "×", "Боїв/год", "Лишилось", "Помилок", "Останній бій", "Оновлено"],
-        [[w["worker"], e(w["state"]) + ("" if w["age"] < 30 else " <span class='dim'>(не працює)</span>"), f'{w["done"]} / {w["target"]}', f1(w["speed"] or 0),
+        [[w["worker"], e(w["state"]) + ("" if w["age"] < 30 else " <span class='dim'>(не працює)</span>"), (f'{w["done"]} / {w["target"]}' if w["target"] else str(w["done"])), f1(w["speed"] or 0),
           f'{w["battlesPerHour"] or 0:.0f}', hms(w["etaSec"]), w["errors"], f'<span class="l">{e(w["last"])}</span>', e(w["updated"])] for w in R["workers"]]) + "</div>")
 
     O = R["outcomes"]

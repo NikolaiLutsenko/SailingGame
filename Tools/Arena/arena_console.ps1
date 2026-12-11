@@ -83,7 +83,7 @@ while ($true) {
     $st = @(Get-ChildItem $runDir -Filter status.json -Recurse -ErrorAction SilentlyContinue |
             ForEach-Object { try { Get-Content $_.FullName -Raw | ConvertFrom-Json } catch { } })
     $done = [int](($st | Measure-Object done -Sum).Sum)
-    $target = [int]$cfg.battlesPerWorker * [int]$cfg.workers
+    $target = if ($cfg.pool) { [int]$cfg.battles } else { [int]$cfg.battlesPerWorker * [int]$cfg.workers }   # pool: M20.6
     $errors = [int](($st | Measure-Object errors -Sum).Sum)
     $fighting = @($st | Where-Object state -eq 'battle').Count
     if ($doneAtOpen -lt 0 -and $st.Count -gt 0) { $doneAtOpen = $done; $since = Get-Date }
