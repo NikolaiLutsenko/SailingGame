@@ -96,6 +96,17 @@ namespace SailingGame.MapGen
             MaxFilter(ahead, res, 4);
             var smooth = (float[])h0.Clone();
             Blur(smooth, res, 4); Blur(smooth, res, 4);
+            // v18 (#76): the 3×3 mean, for the basalt crests (one cell standing alone is not a crest)
+            var fine = new float[n];
+            for (int j = 0; j < res; j++)
+                for (int i = 0; i < res; i++)
+                {
+                    float acc = 0f;
+                    for (int dj = -1; dj <= 1; dj++)
+                        for (int di = -1; di <= 1; di++)
+                            acc += h0[Math.Max(0, Math.Min(res - 1, j + dj)) * res + Math.Max(0, Math.Min(res - 1, i + di))];
+                    fine[j * res + i] = acc / 9f;
+                }
 
             ulong sFlute = MapHash.Hash(seed, 0xB0C1), sTer = MapHash.Hash(seed, 0xB0C2), sCliff = MapHash.Hash(seed, 0xB0C3);
             ulong sTower = MapHash.Hash(seed, 0xB0C4), sStack = MapHash.Hash(seed, 0xB0C5), sWall = MapHash.Hash(seed, 0xB0C6);
@@ -139,7 +150,10 @@ namespace SailingGame.MapGen
                         float m = MapMath.Smoothstep(3f, 15f, h0[k]);   // the shore keeps its shape
                         if (g == Basalt && m > 0f)
                         {
-                            v += 1.0f * (h0[k] - smooth[k]) * m;   // crests up, valleys down
+                            // crests up, valleys down. v18 (#76): the crest is read from the 3×3 mean, not the cell itself —
+                            // h0 − smooth doubled every single-cell bump of the land shape into a needle (up to 26 u ≈ 70 m
+                            // over all eight neighbours on seeds 3 and 4); a crest several cells wide is sharpened as before
+                            v += 1.0f * (fine[k] - smooth[k]) * m;
                             int il = Math.Max(0, i - 1), ir = Math.Min(res - 1, i + 1), jd = Math.Max(0, j - 1), ju = Math.Min(res - 1, j + 1);
                             float gx = (h0[j * res + ir] - h0[j * res + il]) / ((ir - il) * cell);
                             float gz = (h0[ju * res + i] - h0[jd * res + i]) / ((ju - jd) * cell);

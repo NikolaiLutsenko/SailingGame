@@ -416,9 +416,12 @@ namespace SailingGame.World
                     // clumps: woods and glades, not an even carpet
                     float clump = 0.5f + 0.5f * Noise2D.Fbm(sClump, x0 / 140f, z0 / 140f, 2);
 
-                    Vector2 Put(int proto, float scale, float sink, float tilt)
+                    // v18 (GitHub #76, M19.30): nothing on a needle or a pointed top of the rock detail — over the ground
+                    // ≈ r round it by more than 0.6 r (≈ 31° down on every side); a stone stood on the tip of one
+                    Vector2? Put(int proto, float scale, float sink, float tilt, float peakR = 2.5f)
                     {
                         float x = x0 + rng.Range(-0.5f, 0.5f) * cell, z = z0 + rng.Range(-0.5f, 0.5f) * cell;
+                        if (detail != null && detail.Peak(x, z, peakR) > 0.6f * peakR) return null;
                         float y = detail != null ? detail.Height(x, z) : m.Sample(x, z);
                         rl.Add(new Instance
                         {
@@ -530,7 +533,9 @@ namespace SailingGame.World
                                  : kd == KCloud ? Spread(ref rng, 0.6f, 1.3f) : Spread(ref rng, 0.65f, 1.35f);
                         float sink = kd == KPandanus ? 0.3f : kd == KCoconut ? 0.4f : 0.5f;
                         float tilt = kd == KCoconut || kd == KFan || kd == KCasuarina ? 1.5f : kd == KCloud ? 6f : 3f;
-                        var at = Put(proto, sc, sink, tilt);
+                        var put = Put(proto, sc, sink, tilt);
+                        if (put == null) return;
+                        var at = put.Value;
                         rd.kinds[kd]++;
                         if (kd == KCoconut || kd == KFan) rd.palms++; else rd.trees++;
                         if ((kd == KCoconut || kd == KPandanus) && SandShare(at.x, at.y) > 0.25f) PalmGround(at, sc);
@@ -538,15 +543,14 @@ namespace SailingGame.World
                     void Bush(float chance)
                     {
                         if (!rng.Chance(chance * s.bush * alive) || slope > 1.5f) return;   // v11: was 1.2
-                        Put(BushBase + rng.Range(0, Variants), Spread(ref rng, 0.45f, 2f), 0.2f, 6f);
-                        rd.bushes++;
+                        if (Put(BushBase + rng.Range(0, Variants), Spread(ref rng, 0.45f, 2f), 0.2f, 6f) != null) rd.bushes++;
                     }
                     void Rock(float chance, bool big, float minS, float maxS, float sinkShare)
                     {
                         if (!rng.Chance(chance * s.rock)) return;
                         float sc = rng.Range(minS, maxS);
-                        Put(RockProto(rng.Range(0, RockShapes), big, kind), sc, sc * sinkShare, 25f);
-                        rd.rocks++;
+                        // a stone is checked over its own size: a 4 m boulder on a top 4 m across sat on a point
+                        if (Put(RockProto(rng.Range(0, RockShapes), big, kind), sc, sc * sinkShare, 25f, Mathf.Max(2.5f, sc)) != null) rd.rocks++;
                     }
                     // A group of brown stones on the sand or in the surf (2026-12-09, replaces the shingle and beachrock
                     // textures, CLAUDE.md): 2–6 pieces round one spot, one bigger, slabs lying flat, the rest half buried
@@ -675,6 +679,12 @@ namespace SailingGame.World
                             if (drop > best) { best = drop; bo = o; }
                         }
                         if (bo < 0 || best < 9f) return;
+                        // v18 (GitHub #76): a crest, not a top — along the crest (across the fall) the ground must not drop
+                        // nearly as much; a cell falling away on every side was a needle with a slab stood on its tip
+                        {
+                            int po = offs[bo ^ 1], a = k - po, c = k + po;
+                            if (a >= 0 && c < h.Length && System.Math.Min(hk - h[a], hk - h[c]) / (bo >= 2 ? 1.414f : 1f) > 0.5f * best) return;
+                        }
                         float sharp = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((best - 9f) / 14f));
                         if (!rng.Chance(0.22f * sharp * s.rock)) return;
                         // the crest runs across the direction it falls away in

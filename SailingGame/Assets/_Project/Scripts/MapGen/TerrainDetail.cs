@@ -117,6 +117,59 @@ namespace SailingGame.MapGen
             return baseH + fade * r * sum;
         }
 
+        /// <summary>
+        /// How far (x, z) stands over the highest of eight points <paramref name="r"/> m round it (v18, GitHub #76): a
+        /// pointed top or a needle of the rock detail when large, ≤ 0 on a slope, a ridge or a flat. Plants and stones
+        /// are not put where it is over ≈ 0.6 r: a stone on a needle's tip stood on a point (IslandFlora). Only the rocky
+        /// ground has needles (the grid's own are cut, ArchipelagoGenerator.Despike): elsewhere 0 at once, no samples.
+        /// </summary>
+        public float Peak(float x, float z, float r)
+        {
+            float fx = (x - m.origin) / m.cellSize, fz = (z - m.origin) / m.cellSize;
+            int res = m.resolution;
+            fx = Math.Max(1f, Math.Min(res - 2.001f, fx));
+            fz = Math.Max(1f, Math.Min(res - 2.001f, fz));
+            int i = (int)fx, j = (int)fz;
+            if (Bilerp(rock, i, j, fx - i, fz - j, res) < 0.02f) return 0f;
+            float y = Height(x, z), top = float.MinValue;
+            for (int a = 0; a < 8; a++)
+            {
+                double ang = a * Math.PI / 4.0;
+                top = Math.Max(top, Height(x + r * (float)Math.Cos(ang), z + r * (float)Math.Sin(ang)));
+            }
+            return y - top;
+        }
+
+        /// <summary>
+        /// v18 (GitHub #76): needles of the rock detail on the terrain's own samples cut down — a sample more than
+        /// <paramref name="rise"/> (in the array's units) over all eight neighbours is set to the highest of them +
+        /// rise. Only above <paramref name="floor"/> (the shore and what a hull can touch stay as TerrainDetail gives them,
+        /// the same as the arena's grid). Only lowers. Rows in order, with the previous and the current row's values
+        /// kept as they were, so one cut does not move another.
+        /// </summary>
+        public static int Despike(float[,] a, float rise, float floor)
+        {
+            int nz = a.GetLength(0), nx = a.GetLength(1), cut = 0;
+            if (nz < 3 || nx < 3) return 0;
+            var prev = new float[nx];
+            var cur = new float[nx];
+            for (int x = 0; x < nx; x++) { prev[x] = a[0, x]; cur[x] = a[1, x]; }
+            for (int z = 1; z < nz - 1; z++)
+            {
+                for (int x = 1; x < nx - 1; x++)
+                {
+                    float v = cur[x];
+                    if (v <= floor) continue;
+                    float mx = Math.Max(Math.Max(Math.Max(prev[x - 1], prev[x]), Math.Max(prev[x + 1], cur[x - 1])),
+                                        Math.Max(Math.Max(cur[x + 1], a[z + 1, x - 1]), Math.Max(a[z + 1, x], a[z + 1, x + 1])));
+                    if (v - mx > rise) { a[z, x] = mx + rise; cut++; }
+                }
+                var t = prev; prev = cur; cur = t;
+                for (int x = 0; x < nx; x++) cur[x] = a[z + 1, x];
+            }
+            return cut;
+        }
+
         float Detail(float x, float z, byte g, float h, float tilt, float r)   // r: how rocky, 0 soft ground … 1 cliff
         {
             // domain warp: no straight noise rows

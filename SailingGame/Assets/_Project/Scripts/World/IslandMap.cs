@@ -128,6 +128,7 @@ namespace SailingGame.World
             public float seconds;
             public string stages = "";   // each stage's time (BuildProgress), for the log
             public string subTimes = "";  // finer: each pass of the generator and of Build, ms (MapGenTimes)
+            public int needles;   // v18 (#76): samples of the rock detail cut down (TerrainDetail.Despike)
             public Color32[] minimap;
             public Color32[] hudMinimap;
             // v16: the same two with the shoals a big ship grounds on marked (MapMinimap.ShoalDepth); null on the ice
@@ -861,6 +862,13 @@ namespace SailingGame.World
                 for (int x = 0; x < hr; x++)
                     heights[z, x] = System.Math.Max(0f, System.Math.Min(1f, (detail.Height(map.origin + x * size / (hr - 1), wz) - minH) / span));
             });
+            // v18 (GitHub #76, MECHANICS.md M19.30): needles of the rock detail — a sample more than one step (≈ 2.5 m,
+            // 45° on every side) over all eight neighbours is cut to that. Only above +10 m: the shore and what a hull
+            // touches stay the same as the arena's grid (NavChartOnly, CheckFine)
+            {
+                float stepM = size / (hr - 1);
+                b.needles = TerrainDetail.Despike(heights, stepM / span, (10f - minH) / span);
+            }
             MapGenTimes.Mark("heights");
             if (KeepFine)
             {
@@ -1921,7 +1929,7 @@ namespace SailingGame.World
             if (Flora != null) Flora.SetData(b.flora);
             Lap("flora");
             Debug.Log($"[Map] seed {lastSeed} made in {b.seconds:F2} s (worker), terrain set in {t.ElapsedMilliseconds} ms" +
-                      (b.flora != null ? $"; flora {b.flora.items.Length}: palms {b.flora.palms}, trees {b.flora.trees}, bushes {b.flora.bushes}, rocks {b.flora.rocks}, palm grounds {b.flora.palmGrounds}, corals {b.flora.corals} ({b.flora.reefObstacles.Count} obstacles), spires {b.flora.spires}; " +
+                      (b.flora != null ? $"; flora {b.flora.items.Length}: palms {b.flora.palms}, trees {b.flora.trees}, bushes {b.flora.bushes}, rocks {b.flora.rocks}, palm grounds {b.flora.palmGrounds}, corals {b.flora.corals} ({b.flora.reefObstacles.Count} obstacles), spires {b.flora.spires}, needles cut {b.needles}; " +
                                          $"kinds coconut/broadleaf/fan/pandanus/umbrella/cloud/casuarina {string.Join("/", b.flora.kinds)}" : "") +
                       $"; stages: {b.stages}");
             if (!string.IsNullOrEmpty(b.subTimes)) Debug.Log($"[Map] passes, ms: {b.subTimes}");

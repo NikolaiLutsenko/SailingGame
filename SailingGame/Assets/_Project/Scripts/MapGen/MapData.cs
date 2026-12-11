@@ -13,7 +13,7 @@ namespace SailingGame.MapGen
         /// Generator version. Raise it whenever the algorithm changes so that a seed shared as "v1 #1234" still means
         /// the map it meant (old versions are not kept, but the mismatch is visible).
         /// </summary>
-        public const int GeneratorVersion = 17;   // v16 (2026-12-11): whole catchments, rias, wave-built bars, coast by rock and swell, calderas, Coast / Strait maps
+        public const int GeneratorVersion = 18;   // v18 (2026-12-11, #76): no needles — the grid's single-cell spikes cut (ArchipelagoGenerator.Despike), basalt crests from the 3×3 mean; v16 (2026-12-11): whole catchments, rias, wave-built bars, coast by rock and swell, calderas, Coast / Strait maps
 
         public int seed;
         public int version = GeneratorVersion;

@@ -630,6 +630,10 @@ namespace SailingGame.MapGen
             SmoothCoast(map.height, res);
             // v14 (PLAN_TerrainAAA 9.2, MECHANICS.md M19.24): scree fans at the foot of the walls; NO_TALUS=1 leaves it out
             if (Environment.GetEnvironmentVariable("NO_TALUS") != "1") Talus.Apply(map, MapHash.Hash(useed, MapStream.Relief, 7));
+            // v18 (GitHub #76, MECHANICS.md M19.30): no needles — a single cell standing over all eight neighbours by more
+            // than half a cell (the shape functions sampled on the 16 m grid, a distance field's isolated maxima on thin
+            // land) is cut down to that; ridges and wide tops keep their height. NO_DESPIKE=1 leaves it out
+            if (Environment.GetEnvironmentVariable("NO_DESPIKE") != "1") Despike(map.height, res, map.cellSize);
             // v16: how near the islands the battle starts differs from map to map: close under the land (≈ 350 m of
             // open water), as before (≈ 560 m) or out at sea (≈ 800 m)
             {
@@ -922,6 +926,34 @@ namespace SailingGame.MapGen
         /// (to −25 m at most), or where it is already deeper than that needs, the land cell rises (by 6 m at most); two rounds.
         /// </summary>
         const int CoastRounds = 2;
+        /// <summary>Highest a land cell may stand over the highest of its eight neighbours, × the cell (v18, #76): 0.5 =
+        /// ≈ 8 m on the 16.2 m grid, a summit ≈ 27° on every side. A needle above that is cut to it.</summary>
+        public const float SpikeRise = 0.5f;
+
+        /// <summary>
+        /// v18 (GitHub #76, the user: "sharp peaks on the terrain, with rocks standing on them"): single-cell needles
+        /// cut down. A land cell more than <see cref="SpikeRise"/> × cell above all eight neighbours is set to the highest
+        /// neighbour + that. Only lowers, never below a neighbour, so a ridge (a neighbour along it as high), a wide top
+        /// or a wall keeps its shape and the coast stays where it is. Reads a copy: one cell's cut does not move another's.
+        /// </summary>
+        public static int Despike(float[] h, int res, float cell)
+        {
+            float rise = SpikeRise * cell;
+            var src = (float[])h.Clone();
+            int cut = 0;
+            for (int j = 1; j < res - 1; j++)
+                for (int i = 1; i < res - 1; i++)
+                {
+                    int k = j * res + i;
+                    float v = src[k];
+                    if (v <= 1f) continue;
+                    float mx = Math.Max(Math.Max(Math.Max(src[k - 1], src[k + 1]), Math.Max(src[k - res], src[k + res])),
+                                        Math.Max(Math.Max(src[k - res - 1], src[k - res + 1]), Math.Max(src[k + res - 1], src[k + res + 1])));
+                    if (v - mx > rise) { h[k] = mx + rise; cut++; }
+                }
+            return cut;
+        }
+
         const float CoastMaxDeepen = -25f, CoastMaxRaise = 6f;   // m
         const float CoastFlatDeep = -0.3f;   // m: the deepest a waterline flat gets from the field (v15)
 
