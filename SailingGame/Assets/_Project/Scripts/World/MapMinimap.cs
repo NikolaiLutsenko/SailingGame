@@ -37,16 +37,22 @@ namespace SailingGame.World
             tx = tx * tx * (3f - 2f * tx); tz = tz * tz * (3f - 2f * tz);
             r = g = b = 0f;
             float sum = 0f;
+            var moist = m.Moisture;
             for (int q = 0; q < 4; q++)
             {
                 int k = (j + (q >> 1)) * m.resolution + i + (q & 1);
                 float w = ((q & 1) == 0 ? 1f - tx : tx) * ((q >> 1) == 0 ? 1f - tz : tz);
                 float cr, cg, cb;
+                // M19.29: dry land is straw grass and open olive woods, wet land is dark forest
+                float mo = moist != null ? moist[k] : 0.5f;
+                float dry = Math.Clamp((0.5f - mo) * 2.2f, 0f, 1f), wet = Math.Clamp((mo - 0.5f) * 2.2f, 0f, 1f);
                 switch ((Biome)m.biome[k])
                 {
                     case Biome.Sand: cr = 226; cg = 208; cb = 156; break;
-                    case Biome.Grass: cr = 140; cg = 158; cb = 84; break;
-                    case Biome.Forest: cr = 54; cg = 94; cb = 46; break;
+                    case Biome.Grass:
+                        cr = 140 + 50 * dry - 22 * wet; cg = 158 + 6 * dry - 8 * wet; cb = 84 + 14 * dry - 14 * wet; break;
+                    case Biome.Forest:
+                        cr = 54 + 84 * dry - 14 * wet; cg = 94 + 42 * dry - 12 * wet; cb = 46 + 30 * dry - 6 * wet; break;
                     case Biome.Rock: cr = 138; cg = 126; cb = 112; break;
                     case Biome.Cliff: cr = 104; cg = 92; cb = 82; break;
                     default: continue;   // a sea cell
@@ -64,6 +70,7 @@ namespace SailingGame.World
         public static Color32[] Pixels(MapData m, int px, float danger = 0f)
         {
             int hatch = Math.Max(4, px / 90);
+            _ = m.Moisture;   // made here, before the rows run in parallel
             var result = new Color32[px * px];
             float step = m.size / px, e = m.cellSize;
             // rows in parallel (PLAN_Perf step 6: the two minimaps took 0.4 s on one thread); each row its own pixels

@@ -42,6 +42,24 @@ namespace SailingGame.MapGen
         /// floor that no island stamped. Null on the ice.</summary>
         public int[] owner;
 
+        float[] moisture;
+        bool moistureMade;
+        readonly object moistureLock = new object();
+        /// <summary>How wet the land is per cell, 0 dry … 0.5 … 1 wet (<see cref="MapMoisture"/>, M19.29); null on the
+        /// ice. Looks only; made on first use.</summary>
+        public float[] Moisture
+        {
+            get
+            {
+                if (moistureMade) return moisture;
+                lock (moistureLock)
+                {
+                    if (!moistureMade) { moisture = MapMoisture.Compute(this); moistureMade = true; }
+                }
+                return moisture;
+            }
+        }
+
         /// <summary>Battle start: player and enemy positions, m (world x, z), in open deep water; see <see cref="FindStarts"/>.</summary>
         public float playerX, playerZ, enemyX, enemyZ;
         /// <summary>False if no pair met the requirements even after relaxing them (then the starts are a fallback).</summary>

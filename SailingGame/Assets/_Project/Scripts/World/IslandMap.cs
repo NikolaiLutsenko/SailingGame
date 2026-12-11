@@ -298,6 +298,9 @@ namespace SailingGame.World
         /// Terrain, no textures, no minimaps — nothing of that is in a ship's, a ball's or a bot's reckoning.
         /// </summary>
         public static bool LogicOnly;
+        /// <summary>-noEco: no sub-biomes at all (M19.29) — no moisture, so the ground, the trees and the minimap are as
+        /// before it; to compare looks and frame time.</summary>
+        static readonly bool noEco = MapMoisture.Off = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-noEco") >= 0;
 
         /// <summary>
         /// The same chart as <see cref="NavChart"/> (the same numbers: the same heights, clamped and scaled the same way),
@@ -875,7 +878,7 @@ namespace SailingGame.World
             b.exposure = Exposure(map);
             MapGenTimes.Mark("exposure");
             p.Step("Тіні в западинах", 0.98f);
-            b.ao = AmbientOcclusion(coarse, b.minH, b.maxH - b.minH, map, rockKind, b.flora, out b.aoRes);
+            b.ao = AmbientOcclusion(coarse, b.minH, b.maxH - b.minH, map, rockKind, b.flora, channel, out b.aoRes);
             MapGenTimes.Mark("ao");
             b.nrm = Normals(heights, b.maxH - b.minH, map.size, out b.nrmRes);
             MapGenTimes.Mark("normals");
@@ -1267,7 +1270,7 @@ namespace SailingGame.World
             return o;
         }
 
-        static byte[] AmbientOcclusion(float[,] heights, float minH, float span, MapData map, byte[] rockKind, IslandFlora.Data flora, out int n)
+        static byte[] AmbientOcclusion(float[,] heights, float minH, float span, MapData map, byte[] rockKind, IslandFlora.Data flora, float[] channel, out int n)
         {
             int hr = heights.GetLength(0);
             n = (hr - 1) / 2 + 1;
@@ -1316,6 +1319,18 @@ namespace SailingGame.World
             }
             var o = new byte[cnt * 4];
             int res = map.resolution;
+            // M19.29: channel A — how wet the ground is (128 = as before): the shader tints the green ground by it.
+            // The map's moisture, wetter along the river courses; blended between the map's cells
+            var moist = map.Moisture;
+            float Wet(float fx, float fz)
+            {
+                if (moist == null) return 0.5f;
+                int i0 = Mathf.Clamp((int)fx, 0, res - 2), j0 = Mathf.Clamp((int)fz, 0, res - 2);
+                float tx = Mathf.Clamp01(fx - i0), tz = Mathf.Clamp01(fz - j0);
+                float V(int q) => moist[q] + (channel != null ? 0.22f * channel[q] : 0f);
+                int q0 = j0 * res + i0;
+                return Mathf.Clamp01(Mathf.Lerp(Mathf.Lerp(V(q0), V(q0 + 1), tx), Mathf.Lerp(V(q0 + res), V(q0 + res + 1), tx), tz));
+            }
             for (int z = 0; z < n; z++)
                 for (int x = 0; x < n; x++)
                 {
@@ -1326,7 +1341,7 @@ namespace SailingGame.World
                     byte kind = rockKind[j * res + i];
                     o[4 * k + 1] = kind == RockRelief.Basalt ? (byte)128 : kind == RockRelief.Sandstone ? (byte)255 : (byte)0;
                     o[4 * k + 2] = (byte)Mathf.Clamp(Mathf.RoundToInt(cover[k] * 255f), 0, 255);
-                    o[4 * k + 3] = 255;
+                    o[4 * k + 3] = (byte)Mathf.RoundToInt(255f * Wet(x * (float)(res - 1) / (n - 1), z * (float)(res - 1) / (n - 1)));
                 }
             return o;
         }
@@ -1549,6 +1564,7 @@ namespace SailingGame.World
             int ar = alpha.GetLength(0);
             ulong fs = IslandFlora.FloraSeed(map);
             float size = map.size;
+            var moist = map.Moisture;
             System.Threading.Tasks.Parallel.For(0, ar, z =>
             {
                 float wz = map.origin + (z + 0.5f) / ar * size;
@@ -1557,12 +1573,17 @@ namespace SailingGame.World
                     float f = alpha[z, x, LForest];
                     if (f <= 0.01f) continue;
                     float wx = map.origin + (x + 0.5f) / ar * size;
-                    float open = 1f - Mathf.Clamp01(IslandFlora.ForestCover(fs, wx, wz) / 0.85f);
+                    // M19.29: the forest is thinner where the land is dry (the same factor thins the trees), and what
+                    // opens there is grass, hardly any forest litter
+                    float mo = moist != null ? moist[Mathf.Clamp((int)((wz - map.origin) / map.cellSize), 0, map.resolution - 1) * map.resolution
+                                                     + Mathf.Clamp((int)((wx - map.origin) / map.cellSize), 0, map.resolution - 1)] : 0.5f;
+                    float open = 1f - Mathf.Clamp01(IslandFlora.ForestCover(fs, wx, wz) * MapMoisture.Cover(mo) / 0.85f);
                     if (open <= 0.01f) continue;
                     float m = f * open;
+                    float toGrass = Mathf.Lerp(0.9f, 0.6f, Mathf.Clamp01(mo * 2f));
                     alpha[z, x, LForest] -= m;
-                    alpha[z, x, LGrass] += m * 0.6f;
-                    alpha[z, x, LLitter] += m * 0.4f;
+                    alpha[z, x, LGrass] += m * toGrass;
+                    alpha[z, x, LLitter] += m * (1f - toGrass);
                 }
             });
         }
@@ -1930,6 +1951,8 @@ namespace SailingGame.World
                 aoTex.SetPixelData(b.ao, 0);
                 aoTex.Apply(true, false);
                 customInstance.SetTexture("_AOTex", aoTex);
+                // M19.29: the texture's alpha is the ground's moisture — switch the tint on (0 without the texture)
+                customInstance.SetVector("_Eco", new Vector4(noEco ? 0f : 1f, noEco ? 0f : 1f, 0f, 0f));
             }
             if (b.nrm != null)
             {

@@ -345,6 +345,7 @@ namespace SailingGame.World
         {
             int res = m.resolution;
             float cell = m.cellSize;
+            var moist = m.Moisture;
             var h = m.height;
             // distance from each land cell to the water, m (palms keep to the shore, forests thin on the tops)
             var water = new bool[res * res];
@@ -470,13 +471,18 @@ namespace SailingGame.World
                     float hollow = mean[k] - System.Math.Max(0f, hk);
                     float chanK = channel != null ? channel[k] : 0f;
                     float wet = Mathf.Clamp01(hollow / 12f + chanK * 0.8f), dry = Mathf.Clamp01(-hollow / 12f);
+                    // M19.29: the island's moisture (windward / lee side, its own climate, cloud on the tops) moves every
+                    // kind's niche — the dry side grows umbrella trees and casuarinas, the wet one broadleaf and fan palms
+                    float mo = moist != null ? moist[k] : 0.5f;
+                    wet = Mathf.Clamp01(wet + (mo - 0.5f) * 1.3f);
+                    dry = Mathf.Clamp01(dry + (0.5f - mo) * 1.5f);
                     float top = IslandTop(i, j);
                     float rel = top > 5f ? Mathf.Clamp01(hk / top) : 0f;
                     // the tree may land up to half a cell nearer the water than the cell's centre: the setback counts that
                     bool landHere = hk > 0f;
                     float setback = landHere ? PalmSetback(seed, x0, z0) + 0.5f * cell : 0f;
                     bool sandHere = b == Biome.Sand;
-                    float cover = landHere && (b == Biome.Forest || b == Biome.Grass) ? ForestCover(seed, x0, z0) * (1f + 0.35f * wet) * (1f - 0.35f * dry) : 1f;
+                    float cover = landHere && (b == Biome.Forest || b == Biome.Grass) ? ForestCover(seed, x0, z0) * (1f + 0.35f * wet) * (1f - 0.35f * dry) * MapMoisture.Cover(mo) : 1f;
                     bool kindsReady = false;
                     float kindSum = 0f;
                     // M19.24 (10.2): which kind a tree here is — each kind's niche × its own grove noise (≈ 260 m: where one
