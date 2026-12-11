@@ -18,6 +18,7 @@ param(
     [int]$Step = 0,             # physics steps a frame: 1 = as the game (default), 2 = faster, bots think at 25 Hz
     [double]$Probe = -1,        # chance a bot's decision is a coin (default 0.08)
     [string]$Level = '',        # Easy / Normal / Hard for both sides (default: random each)
+    [string]$Pairs = '',        # which ships meet: 'mirror' (the same ship on both sides), or 'Victory-Trinidad,Frigate-Victory' (default: any two)
     [string]$Extra = '',        # more command-line keys for every copy, e.g. '-arenaOceanEvery 10' (this start only)
     [int]$Jobs = 2,             # Unity job threads a copy (a copy with all 31 fights the other copies for the cores)
     [string]$Exe = ''
@@ -55,6 +56,7 @@ switch ($Command) {
         if ($Step -gt 0) { $cfg.step = $Step }
         if ($Probe -ge 0) { $cfg.probe = $Probe }
         if ($Level) { $cfg.level = $Level }
+        if ($Pairs) { $cfg | Add-Member -NotePropertyName pairs -NotePropertyValue $Pairs -Force }
         $per = [int][math]::Ceiling($cfg.battles / $cfg.workers)
         $cfg | Add-Member -NotePropertyName battlesPerWorker -NotePropertyValue $per -Force
         $cfg | ConvertTo-Json | Set-Content $cfgPath -Encoding utf8
@@ -66,6 +68,7 @@ switch ($Command) {
             $a = @('-batchmode', '-arena', '-arenaDir', "`"$runDir`"", '-arenaWorker', $w, '-arenaBattles', $per, '-arenaStep', $cfg.step,
                    '-arenaProbe', ([string]$cfg.probe).Replace(',', '.'), '-job-worker-count', $Jobs, '-logFile', "`"$(Join-Path $wd 'player.log')`"")
             if ($cfg.level) { $a += @('-arenaLevel', $cfg.level) }
+            if ($cfg.pairs) { $a += @('-arenaPairs', "`"$($cfg.pairs)`"") }
             if ($Extra) { $a += $Extra.Split(' ', [StringSplitOptions]::RemoveEmptyEntries) }
             $p = Start-Process -FilePath $Exe -ArgumentList $a -WindowStyle Hidden -PassThru
             try { $p.PriorityClass = 'BelowNormal' } catch { }   # the PC stays usable while it runs

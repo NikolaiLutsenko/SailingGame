@@ -26,6 +26,9 @@ namespace SailingGame.AI
     ///   -arenaTimeLimit &lt;s&gt;     a battle ends as "time out" after this much game time (default 900)
     ///   -arenaProbe &lt;0..1&gt;      chance that a bot's decision is made by a coin (default 0.08; M20.3)
     ///   -arenaLevel &lt;name&gt;      both sides at this level (default: each side its own random level)
+    ///   -arenaPairs &lt;spec&gt;      which ships meet (M20.1; default: any two at random): "mirror" — the same ship on
+    ///                           both sides; or pairs "Victory-Trinidad,Frigate-Victory" (a word of the ship's name,
+    ///                           "Frigate" for the frigate), one of them at random each battle, sides at random
     ///   -arenaMapEvery &lt;n&gt;      a new map every n battles (default 0: one map for the whole run of this copy, the
     ///                           ships at a new place on it each battle — the user's idea, 2026-12-10: making a map keeps
     ///                           every core busy for seconds; with a map every 4 battles it was 0.4 of a core a copy)
@@ -78,7 +81,7 @@ namespace SailingGame.AI
         int worker, target, step, mapEvery, oceanEvery;
         float timeLimit, viewScale;
         bool view;
-        string fixedLevel;
+        string fixedLevel, pairs;
 
         UI.ShipSelectWindow window;
         BattleManager battle;
@@ -99,6 +102,7 @@ namespace SailingGame.AI
             view = Has("-arenaView");
             viewScale = Mathf.Clamp(ArgF("-arenaView", 4f), 0.25f, 20f);
             fixedLevel = Arg("-arenaLevel", "");
+            pairs = Arg("-arenaPairs", "");
             ShipAI.VerifySweep = Has("-arenaVerify");
             ShipAI.AmmoProbeChance = Mathf.Clamp01(ArgF("-arenaAmmoProbe", 0.12f));
             ShipAI.ProbeChance = Mathf.Clamp01(ArgF("-arenaProbe", 0.08f));
@@ -318,6 +322,7 @@ namespace SailingGame.AI
                     if (e.ally != null) e.ally.gameObject.SetActive(false);
                 }
                 int ia = Random.Range(0, ships.Length), ib = Random.Range(0, ships.Length);
+                PickPair(ships, ref ia, ref ib);
                 var own = ships[ia].ally;
                 var foe = ships[ib].enemy1;
                 if (own == null || foe == null)
@@ -395,6 +400,34 @@ namespace SailingGame.AI
             foreach (var kv in list)
                 s.Append($" {kv.Key} {kv.Value.ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / frames:F3}");
             Debug.Log(s.ToString());
+        }
+
+
+        /// <summary>
+        /// -arenaPairs (2026-12-11, the user: while balance and behaviour are being fixed, test ships against their own
+        /// kind — three ships of very different strength drown the captains' effect): "mirror", or "A-B,C-D" pairs.
+        /// </summary>
+        void PickPair(UI.ShipSelectWindow.Entry[] ships, ref int ia, ref int ib)
+        {
+            if (string.IsNullOrEmpty(pairs)) return;
+            if (pairs.Equals("mirror", System.StringComparison.OrdinalIgnoreCase)) { ib = ia; return; }
+            var list = pairs.Split(',');
+            var pair = list[Random.Range(0, list.Length)].Split('-');
+            if (pair.Length != 2) { Debug.LogWarning($"[Arena] -arenaPairs: \"{pairs}\" — a pair is two names with '-'"); return; }
+            int a = FindShip(ships, pair[0].Trim()), b = FindShip(ships, pair[1].Trim());
+            if (a < 0 || b < 0) { Debug.LogWarning($"[Arena] -arenaPairs: no ship called \"{(a < 0 ? pair[0] : pair[1])}\""); return; }
+            if (Random.value < 0.5f) { ia = a; ib = b; } else { ia = b; ib = a; }
+        }
+
+        static int FindShip(UI.ShipSelectWindow.Entry[] ships, string word)
+        {
+            for (int i = 0; i < ships.Length; i++)
+            {
+                string t = ships[i].title ?? "";
+                bool frigate = t.IndexOf("Фрегат", System.StringComparison.OrdinalIgnoreCase) >= 0;
+                if (word.Equals("Frigate", System.StringComparison.OrdinalIgnoreCase) ? frigate : t.IndexOf(word, System.StringComparison.OrdinalIgnoreCase) >= 0) return i;
+            }
+            return -1;
         }
 
         AIDifficulty Level()
