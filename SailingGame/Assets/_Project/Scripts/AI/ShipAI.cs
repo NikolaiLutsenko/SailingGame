@@ -548,6 +548,33 @@ namespace SailingGame.AI
             return fwd * (run * Mathf.Sin(turn) / turn) + right * (run * (1f - Mathf.Cos(turn)) / turn);
         }
 
+        /// <summary>
+        /// v40 (2026-12-12, M6.11.2): 0..1, his speed edge for running from her — the best way he makes within 45° of
+        /// straight away from her (polar × his rig × the water in him), over hers on that heading, seen the same way as
+        /// HerBestSpeed (her rig, the water in her): 0 at 0.95 … 1 at 1.20. A ship that can't chase (helpless): 1.
+        /// </summary>
+        float RunEdge(out float ours, out float hers)
+        {
+            ours = hers = 0f;
+            var wind = WindSystem.Instance;
+            var h = target != null ? target.Helm : null;
+            if (wind == null || h == null) return 1f;
+            Vector3 away = Flat(transform.position - target.transform.position);
+            away = away.sqrMagnitude > 1f ? away.normalized : helm.Bow;
+            float power = damage != null ? Mathf.Max(damage.SailPower, 0.05f) : 1f;
+            float water = damage != null ? 1f - 0.45f * damage.Flooding : 1f;
+            float herPower = target.Damage != null ? Mathf.Max(target.Damage.SailPower, 0.05f) : 1f;
+            float herWater = target.Damage != null ? 1f - 0.45f * target.Damage.Flooding : 1f;
+            for (float a = -45f; a <= 45f; a += 15f)
+            {
+                Vector3 d = Quaternion.AngleAxis(a, Vector3.up) * away;
+                float v = helm.PolarSpeed(wind.TrueWindAngle(d), wind.Speed) * power * water;
+                if (v > ours) { ours = v; hers = h.PolarSpeed(wind.TrueWindAngle(d), wind.Speed) * herPower * herWater; }
+            }
+            if (enemyHelpless > 0.5f) return 1f;
+            return Mathf.InverseLerp(0.95f, 1.2f, ours / Mathf.Max(hers, 0.1f));
+        }
+
         /// <summary>The way she could make on her heading with the rig she has left (what is seen: wind, masts, sails, water in her).</summary>
         float HerBestSpeed()
         {
@@ -1310,14 +1337,37 @@ namespace SailingGame.AI
                     fightOnRollAt = Time.time + cap.RetreatEvery;
                     float e = Mathf.Clamp01(1.6f * (ourDown - herDown) + 0.8f * (0.45f - (tradeNow >= 0f ? tradeNow : 0.5f))
                                             + (flood > cap.StrikeFlood * 0.75f ? 0.2f : 0f) + (sparesMen ? 0.2f : 0f) - (retreatStuck ? 0.3f : 0f) - 0.15f * Anger);
+                    // v40 (2026-12-12, M6.11.2): only with the legs to get away — × the speed edge (RunEdge, 0 at 0.95 of her
+                    // way … 1 at 1.20). Run v39c_check: after "run" 74% still lost; with a better rig (8.4-11.7 against
+                    // 6.7-8.6 m/s) 17-32% got away, with the same 72-76% lost, with a worse one 83%
+                    float runEdge = RunEdge(out float vOurs, out float vHers);
+                    e *= runEdge;
+                    if (runEdge <= 0f)
+                    {
+                        // Not weighed at all: a gate, as for any decision under the threshold (the arena's analysis, section 18)
+                        BattleRecorder.Decision(team, "AI: run", "AI: fight on", "gate", false, For(Act.Retreats).lean, 0f, 0f, 0f, 0f, 0f, cap.RiskDread, 0f, 0f, 40f, -1f);
+                        if (log) Debug.Log($"[AI] {name}: losing ({ourDown * 100f:F0}% down, she {herDown * 100f:F0}%) — no speed edge to run (ours {vOurs:F1} m/s, his {vHers:F1} m/s): fights on");
+                        Think($"програє, але втекти нема чим: наш хід {vOurs:F1} м/с, його {vHers:F1} м/с — б'ється далі");
+                    }
                     // Neither a coward nor a quick head: he does not even think of running, unless it is hopeless
-                    if (cap.RetreatMind <= 0f && e < 0.85f) { }
+                    else if (cap.RetreatMind <= 0f && e < 0.85f) { }
                     else
                     runsNow = Decide($"runs from a fight he is losing (we are {ourDown * 100f:F0}% of the way down, she {herDown * 100f:F0}%, trade {tradeNow:F2})",
                                      "вийти з бою, який програє", For(Act.Retreats), e, "AI: run", "AI: fight on", null,
                                      $"ми побиті на {ourDown * 100f:F0}%, він — на {herDown * 100f:F0}%{(retreatStuck ? "; втекти не виходить" : "")}", window: 40f);
                 }
                 if (runsNow && retreatStuck && Time.time > fightOnRollAt) runsNow = false;   // gets nowhere: weighs it anew next time
+                else if (runsNow && Time.time > fightOnRollAt)
+                {
+                    // v40 (M6.11.2): running — at each of his rolls, is the edge still there? Gone: back into the fight
+                    fightOnRollAt = Time.time + cap.RetreatEvery;
+                    if (RunEdge(out float vOurs, out float vHers) <= 0f)
+                    {
+                        runsNow = false;
+                        if (log) Debug.Log($"[AI] {name}: running, but no speed edge any more (ours {vOurs:F1} m/s, his {vHers:F1} m/s) — back into the fight");
+                        Think($"тікав, але переваги в ході вже нема (наш {vOurs:F1} м/с, його {vHers:F1} м/с) — повертається в бій");
+                    }
+                }
                 if (runsNow) uRetreat = 1.2f;
             }
             fightsOn = !runsNow;
