@@ -54,7 +54,7 @@ namespace SailingGame.Ship
         [Range(0f, 1f)] public float zoneRepairTo = 0.3f;
         [Tooltip("...this much zone damage a second, for the reference crew (every zone at once)")]
         public float zoneRepairRate = 0.02f;
-        [Tooltip("Repairs: shot holes in the sails close by this many metres of radius a second (a long rip slower)")]
+        [Tooltip("Repairs: the big shot holes in the sails close by this many metres of radius a second, down to small ones")]
         public float sailMendSpeed = 0.03f;
         [Tooltip("Repairs: seconds for the sails' battering from shot holes to be mended away (full crew)")]
         public float sailMendTime = 30f;
@@ -329,7 +329,7 @@ namespace SailingGame.Ship
                     damage.RepairMasts(mastRepairTo, t >= mastsEnd ? 1f : dt / Mathf.Max(left, dt));
                 }
                 if (t >= shoreEnd && !damage.RaisingMast && damage.FallenMasts > 0) damage.RaiseNextMast(RaiseTime, mastRepairTo);
-                // The sailmakers sew the shot holes all through the job
+                // The sails mended all through the job (the big holes down to small ones)
                 if (sails != null)
                 {
                     float rate = Mathf.Min(Workforce, 1f) * Mathf.Max(repairSpeed, 0.1f);

@@ -34,7 +34,7 @@ namespace SailingGame.Ship
             {
                 renderers[i].sharedMaterial = OldLook && oldMaterial != null ? oldMaterial : canvasMaterial;
                 uvOut[i] = -1f;
-                if (OldLook) freeLeft[i] = freeRight[i] = rags[i] = limp[i] = 0f;
+                if (OldLook) headLeft[i] = headRight[i] = freeLeft[i] = freeRight[i] = rags[i] = limp[i] = 0f;
             }
         }
 
@@ -97,7 +97,7 @@ namespace SailingGame.Ship
 
         class Kept
         {
-            public float[] sailOut, wear, hitWear;
+            public float[] sailOut, wear, hitWear, pierced;
             public Vector4[][] holes;
             public int[] holeCount, holeNext, forced;
         }
@@ -110,7 +110,7 @@ namespace SailingGame.Ship
             EnsureDamageArrays();
             kept = new Kept
             {
-                sailOut = (float[])sailOut.Clone(), wear = (float[])wear.Clone(), hitWear = (float[])hitWear.Clone(),
+                sailOut = (float[])sailOut.Clone(), wear = (float[])wear.Clone(), hitWear = (float[])hitWear.Clone(), pierced = (float[])pierced.Clone(),
                 holes = Array.ConvertAll(holes, h => (Vector4[])h.Clone()), holeCount = (int[])holeCount.Clone(),
                 holeNext = (int[])holeNext.Clone(), forced = (int[])hurtForced.Clone(),
             };
@@ -120,7 +120,7 @@ namespace SailingGame.Ship
         public void TestEnd()
         {
             if (kept == null) return;
-            sailOut = kept.sailOut; wear = kept.wear; hitWear = kept.hitWear; holes = kept.holes;
+            sailOut = kept.sailOut; wear = kept.wear; hitWear = kept.hitWear; pierced = kept.pierced; holes = kept.holes;
             holeCount = kept.holeCount; holeNext = kept.holeNext; hurtForced = kept.forced;
             kept = null;
         }
@@ -130,12 +130,13 @@ namespace SailingGame.Ship
         {
             for (int i = 0; i < sails.Length; i++)
             {
-                wear[i] = hitWear[i] = new[] { 0f, 0.3f, 0.6f, 1f }[level];
+                pierced[i] = wear[i] = hitWear[i] = new[] { 0f, 0.3f, 0.6f, 1f }[level];
                 holeCount[i] = holeNext[i] = 0;
                 var hurt = level switch
                 {
                     1 => i % 3 == 0 ? (i % 2 == 0 ? SailHurt.LeftClew : SailHurt.RightClew) : SailHurt.None,
-                    2 => (SailHurt)(i % 4),
+                    2 => sails[i].kind == SailKind.Square ? new[] { SailHurt.LeftClew, SailHurt.RightHead, SailHurt.BothClews, SailHurt.LeftHead }[i % 4]
+                       : new[] { SailHurt.RightClew, SailHurt.Tack, SailHurt.Halyard }[i % 3],
                     3 => i % 2 == 0 ? SailHurt.Rags : SailHurt.BothClews,
                     _ => SailHurt.None,
                 };

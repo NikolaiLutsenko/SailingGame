@@ -189,7 +189,7 @@ namespace SailingGame.Ship
                 r.blend = r.length <= 0f ? (r.toOther ? 1f : 0f) : Mathf.MoveTowards(r.blend, r.toOther ? 1f : 0f, dt / ShiftTime);
                 Vector3 end = r.lead.kind == SailRopeLeads.Kind.Lee ? sails.SheetLead(r.lead) : Vector3.Lerp(r.lead.end, r.lead.other, Mathf.SmoothStep(0f, 1f, r.blend));
                 if (r.lead.kind == SailRopeLeads.Kind.Yard)
-                    end = transform.InverseTransformPoint(sails.sails[r.lead.sail].frame.TransformPoint(end));
+                    end = transform.InverseTransformPoint(sails.sails[r.lead.sail].frame.TransformPoint(end + sails.ClewShift(r.lead.sail, r.lead.side)));
                 // The crew keeps it at that length; a quick swing of the canvas pulls it taut or lets it sag
                 float d = Vector3.Distance(clew, end);
                 r.length = r.length <= 0f ? d * slack : Mathf.Lerp(r.length, d * slack, 1f - Mathf.Exp(-1.2f * dt));

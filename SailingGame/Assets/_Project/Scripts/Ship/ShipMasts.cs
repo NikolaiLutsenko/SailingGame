@@ -277,14 +277,14 @@ namespace SailingGame.Ship
         /// <summary>
         /// Haul fallen mast i back up over <paramref name="seconds"/>: it stops dragging in the water at once and swings up
         /// (slowly at first and at the end) with its yards and sails; when it stands, its rigging is set up again and its
-        /// sails work. False if it is not down or already on its way up.
+        /// sails work. A mast still standing (broken higher up) is rigged anew in that time. False if already on its way.
         /// </summary>
         public bool Raise(int i, float seconds)
         {
             if (state == null || i < 0 || i >= masts.Length || masts[i].pivot == null) return false;
             var st = state[i];
-            if (!st.down || st.raising) return false;
-            st.raising = true;
+            if (st.raising) return false;
+            st.raising = true;      // (not over the side, broken higher up: the same time to rig it anew, where it stands)
             st.landed = false;   // no more drag or heel from the wreck
             st.raiseStart = Time.time;
             st.raiseTime = Mathf.Max(seconds, 0.5f);
@@ -329,6 +329,7 @@ namespace SailingGame.Ship
             {
                 var st = state[i];
                 var m = masts[i];
+                st.raising = false;
                 if (!st.down) continue;
                 st.down = st.landed = st.raising = false;
                 st.angle = 0f;
@@ -404,7 +405,16 @@ namespace SailingGame.Ship
             {
                 var st = state[i];
                 var m = masts[i];
-                if (!st.down || m.pivot == null) continue;
+                if (m.pivot == null) continue;
+                if (!st.down)
+                {
+                    if (st.raising && Time.time - st.raiseStart >= st.raiseTime)
+                    {
+                        st.raising = false;
+                        Raised?.Invoke(i);
+                    }
+                    continue;
+                }
                 if (st.raising)
                 {
                     float t = Mathf.Clamp01((Time.time - st.raiseStart) / st.raiseTime);

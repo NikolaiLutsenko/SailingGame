@@ -237,6 +237,7 @@ namespace SailingGame.Ship
         Vector4[][] holes;     // per sail: centre (UV metres), radius, stretch
         int[] holeCount, holeNext;
         float[] wear;          // per sail 0..1
+        float[] pierced;       // per sail, the worst it has been: its shot holes are not patched at sea, whatever repairs the mast gets
 
         void EnsureDamageArrays()
         {
@@ -246,6 +247,7 @@ namespace SailingGame.Ship
             holeCount = new int[sails.Length];
             holeNext = new int[sails.Length];
             wear = new float[sails.Length];
+            pierced = new float[sails.Length];
             hitWear = new float[sails.Length];
             canvasArea = new float[sails.Length];
         }
@@ -283,6 +285,7 @@ namespace SailingGame.Ship
             }
             float area = canvasArea[sail] > 1f ? canvasArea[sail] : 60f;
             hitWear[sail] = Mathf.Clamp01(hitWear[sail] + hitWearPerArea * Mathf.PI * radius * radius * Mathf.Max(1f, stretch) / area);
+            pierced[sail] = Mathf.Max(pierced[sail], hitWear[sail]);
         }
 
         /// <summary>How battered a sail looks, 0..1: holes, rips, frayed edges, soot; it also holds the wind less well.</summary>
@@ -291,12 +294,14 @@ namespace SailingGame.Ship
             if (sail < 0 || sail >= sails.Length) return;
             EnsureDamageArrays();
             wear[sail] = Mathf.Clamp01(amount);
+            pierced[sail] = Mathf.Max(pierced[sail], wear[sail]);
+            hurtDirty = true;
         }
 
         /// <summary>
-        /// The sailmakers at work (repairs): every shot hole closes by <paramref name="metres"/> of its radius (gone when
-        /// closed) and each sail's battering from shot holes eases by <paramref name="wearShare"/> (0..1). Both the look and
-        /// the wind it holds come back.
+        /// The crew at work on the sails (repairs): the big holes are drawn together by <paramref name="metres"/> of radius
+        /// down to small ones, which stay (nobody sews a sail as new in battle); each sail's battering from shot holes
+        /// eases by <paramref name="wearShare"/> (0..1), the wind it holds comes back.
         /// </summary>
         public void Mend(float metres, float wearShare)
         {
@@ -304,21 +309,16 @@ namespace SailingGame.Ship
             for (int i = 0; i < sails.Length; i++)
             {
                 hitWear[i] = Mathf.Max(0f, hitWear[i] - wearShare);
-                int n = Mathf.Min(holeCount[i], MaxHolesPerSail);
-                if (n == 0) continue;
-                var list = holes[i];
-                int kept = 0;
-                for (int k = 0; k < n; k++)
+                for (int k = 0; k < Mathf.Min(holeCount[i], MaxHolesPerSail); k++)
                 {
-                    var h = list[k];
-                    h.z -= metres * Mathf.Max(1f, h.w * 0.5f);   // a long rip takes longer to sew
-                    if (h.z > 0.04f) list[kept++] = h;
+                    var h = holes[i][k];
+                    if (h.z > SmallHole) h.z = Mathf.Max(SmallHole, h.z - metres * Mathf.Max(1f, h.w * 0.5f));
+                    holes[i][k] = h;
                 }
-                for (int k = kept; k < MaxHolesPerSail; k++) list[k] = Vector4.zero;
-                holeCount[i] = kept;
-                holeNext[i] = kept % MaxHolesPerSail;
             }
         }
+
+        const float SmallHole = 0.16f;      // m, radius
 
         /// <summary>
         /// How much of the canvas still holds the wind, 0..1: each sail still aloft (not on a fallen mast — that counts in
@@ -356,14 +356,17 @@ namespace SailingGame.Ship
         public void ClearDamage()
         {
             EnsureDamageArrays();
-            for (int i = 0; i < sails.Length; i++) { holeCount[i] = holeNext[i] = 0; wear[i] = hitWear[i] = 0f; }
+            for (int i = 0; i < sails.Length; i++) { holeCount[i] = holeNext[i] = 0; wear[i] = hitWear[i] = pierced[i] = 0f; }
+            hurtDirty = true;
         }
 
         // ------------------------------------------------------------------ torn loose (looks only; MECHANICS.md -> M2.11)
 
-        /// <summary>What a sail has lost: a clew (its sheet or the cloth in the corner), both, or it is in rags on its yard (stay).</summary>
-        public enum SailHurt { None, LeftClew, RightClew, BothClews, Rags }
+        /// <summary>What a sail has lost: a clew (its sheet or the cloth in the corner), both, or it is in rags on its yard (stay);
+        /// square: an upper corner; staysail: the tack (its fore lower corner), the halyard (slid down its stay).</summary>
+        public enum SailHurt { None, LeftClew, RightClew, BothClews, Rags, LeftHead, RightHead, Tack, Halyard }
 
+        float[] headLeft, headRight;            // square: the upper corners; staysail: the tack, the halyard (0..1)
         float[] freeLeft, freeRight, rags;      // per sail, how far it has come loose 0..1
         Vector4[] hurtLuck;                     // per sail: at what damage it goes, and which way (x < 0 = not drawn yet)
         int[] hurtForced;                       // -1 = by the mast's damage (the F11 panel sets others)
@@ -374,17 +377,11 @@ namespace SailingGame.Ship
         {
             if (hurtForced == null || i < 0 || i >= hurtForced.Length || SailingGame.Core.Looks.Off) return SailHurt.None;
             if (hurtForced[i] >= 0) return (SailHurt)hurtForced[i];
-            float w = wear != null ? wear[i] : 0f;
-            if (w < 0.05f) { hurtLuck[i].x = -1f; return SailHurt.None; }     // mended: next time it goes another way
-            if (hurtLuck[i].x < 0f) hurtLuck[i] = new Vector4((float)Luck.NextDouble(), (float)Luck.NextDouble(), (float)Luck.NextDouble(), (float)Luck.NextDouble());
-            Vector4 luck = hurtLuck[i];
-            float first = 0.15f + 0.4f * luck.x;
-            if (w >= 0.62f + 0.35f * luck.z) return SailHurt.Rags;
-            if (w < first) return SailHurt.None;
-            if (sails[i].kind != SailKind.Square) return SailHurt.RightClew;
-            if (luck.y > 0.4f && w >= first + 0.3f * luck.y) return SailHurt.BothClews;
-            // The sails of a mast one over the other: mostly on opposite sides
-            return (i % 2 == 0) == (luck.w < 0.75f) ? SailHurt.LeftClew : SailHurt.RightClew;
+            if (hurtLevel == null || wear == null) return SailHurt.None;
+            if (hurtLevel[i] == 3) return SailHurt.Rags;
+            // (the last sails of a mast hold on by at least one lower corner nearly to the end)
+            if (hurtLevel[i] == 0 || Last(i) && (tornLeft[i] > 0.3f || tornRight[i] > 0.3f)) return SailHurt.None;
+            return hurtLevel[i] == 2 ? SailHurt.BothClews : hurtCorner[i];
         }
 
         /// <summary>Debug: sail i has lost this, whatever its mast's damage (null = by the damage again).</summary>
@@ -401,7 +398,8 @@ namespace SailingGame.Ship
         public bool ClewLoose(int i, int side)
         {
             if (rags == null) return false;
-            return (sails[i].kind == SailKind.Square && side < 0 ? freeLeft[i] : freeRight[i]) > 0.3f;
+            bool left = sails[i].kind == SailKind.Square && side < 0;
+            return (left ? freeLeft[i] : freeRight[i]) > 0.3f || sails[i].kind == SailKind.Square && (left ? tornLeft[i] : tornRight[i]) > 0.3f;
         }
 
         /// <summary>Where the wind blows, in the ship's space; its length 0..1 = how hard.</summary>
@@ -422,12 +420,18 @@ namespace SailingGame.Ship
 
         void UpdateHurt(float dt)
         {
+            DealHurts();
             for (int i = 0; i < sails.Length; i++)
             {
                 var h = Hurt(i);
                 bool square = sails[i].kind == SailKind.Square;
-                float left = square && h != SailHurt.None && h != SailHurt.RightClew ? 1f : 0f;
-                float right = h != SailHurt.None && (h != SailHurt.LeftClew || !square) ? 1f : 0f;
+                bool both = h == SailHurt.BothClews || h == SailHurt.Rags;
+                float left = square && (both || h == SailHurt.LeftClew) ? 1f : 0f;
+                float right = both || h == SailHurt.RightClew || !square && h == SailHurt.LeftClew ? 1f : 0f;
+                float headL = (square ? h == SailHurt.LeftHead : h == SailHurt.Tack && sails[i].kind == SailKind.Staysail) ? 1f : 0f;
+                float headR = (square ? h == SailHurt.RightHead : h == SailHurt.Halyard && sails[i].kind == SailKind.Staysail) ? 1f : 0f;
+                headLeft[i] = Mathf.MoveTowards(headLeft[i], headL, dt / (headL > 0f ? 0.8f : 1.5f));
+                headRight[i] = Mathf.MoveTowards(headRight[i], headR, dt / (headR > 0f ? 0.8f : 1.5f));
                 limp[i] = Mathf.MoveTowards(limp[i], wrecked[i] ? 1f : 0f, dt / 1.2f);
                 freeLeft[i] = Mathf.MoveTowards(freeLeft[i], left, dt / (left > 0f ? 0.5f : 1.5f));
                 freeRight[i] = Mathf.MoveTowards(freeRight[i], right, dt / (right > 0f ? 0.5f : 1.5f));
@@ -483,6 +487,7 @@ namespace SailingGame.Ship
         {
             if (frozen == null || i < 0 || i >= sails.Length || !frozen[i]) return;
             frozen[i] = wrecked[i] = false;
+            hurtDirty = true;
             var t = renderers[i].transform;
             t.SetParent(sails[i].frame != null ? sails[i].frame : transform, false);
             t.localPosition = Vector3.zero;
@@ -587,6 +592,8 @@ namespace SailingGame.Ship
             freeLeft = new float[sails.Length];
             freeRight = new float[sails.Length];
             rags = new float[sails.Length];
+            headLeft = new float[sails.Length];
+            headRight = new float[sails.Length];
             limp = new float[sails.Length];
             wrecked = new bool[sails.Length];
             hurtLuck = new Vector4[sails.Length];
@@ -604,6 +611,8 @@ namespace SailingGame.Ship
             mastBehind = new SailRopeLeads.Mast[sails.Length];
             if (leads?.masts != null)
                 foreach (var m in leads.masts) mastBehind[m.sail] = m;
+            StartHits();
+            FindYards();
             UpdateWind(true);
             for (int i = 0; i < sails.Length; i++) dyn[i] = BellyTarget(i, 0f);
             UpdateVisuals(0f);
@@ -666,8 +675,7 @@ namespace SailingGame.Ship
                 AdvanceRipples(SailingGame.Core.WindClock.DeltaTime);
                 UpdateBellySprings(SailingGame.Core.WindClock.DeltaTime, SailingGame.Core.WindClock.Now);
             }
-            foreach (var y in yards)
-                if (y != null && !frozenYards.Contains(y)) y.localRotation = Quaternion.AngleAxis(brace, Vector3.up);
+            TurnYards(SailingGame.Core.WindClock.DeltaTime);
             // The arena (MECHANICS.md M20.2): the canvas is shaped every n-th frame only. Balls are still tested against
             // it (RaycastSails reads these meshes), so it is not skipped — its shape is at most n frames old.
             // Still (no ripples, no breathing): only while sail is being set or taken in, and once a second besides
@@ -766,7 +774,7 @@ namespace SailingGame.Ship
             EnsureTiers();
             bool uvChanged = false;
             if (OldLook) oldFrames++;
-            else UpdateHurt(SailingGame.Core.WindClock.DeltaTime);
+            else if (!SailingGame.Core.Looks.Off) UpdateHurt(SailingGame.Core.WindClock.DeltaTime);
             for (int i = 0; i < sails.Length; i++)
             {
                 var s = sails[i];
@@ -886,7 +894,7 @@ namespace SailingGame.Ship
             block.SetFloat(SailDamageId, Wear(i));
             canvasArea[i] = width * height;
             flow = flow.sqrMagnitude > 1e-6f ? flow.normalized : Vector2.right;
-            block.SetVector(SailFlowId, new Vector4(flow.x, flow.y, rags[i], 0f));
+            block.SetVector(SailFlowId, new Vector4(flow.x, flow.y, rags[i], Mathf.Max(pierced[i], Wear(i))));
             block.SetVector(SailSizeId, new Vector4(width, height, (float)sails[i].kind, deployed));
             renderers[i].SetPropertyBlock(block);
         }
@@ -901,7 +909,8 @@ namespace SailingGame.Ship
                 bowSign = hull.bowSign, leeward = leeward, sideShift = bellySideShift, flowSign = 1f,
                 k = RippleK, travelled = ripplePhase, travelled2 = ripplePhase2, phase = phase, time = time, flutter = flutterPhase,
                 rippleAmount = rippleAmount, flogAmount = flogHeight, slack = Mathf.Max(Slack, Mathf.Max(Wear(index) * 0.6f, 0.7f * Mathf.Max(freeLeft[index], freeRight[index]))), hit = GustHit(index),
-                freeA = freeLeft[index], freeB = freeRight[index], rags = rags[index],
+                freeA = freeLeft[index], freeB = freeRight[index], rags = rags[index], headA = headLeft[index], headB = headRight[index],
+                headShare = 0.5f + 0.4f * Mathf.Repeat(index * 0.618f + 0.2f, 1f),
                 blow = (s.frame != null ? s.frame : transform).InverseTransformDirection(windWorld) * Mathf.Clamp01(windSpeed / 12f),
             };
         }
@@ -947,6 +956,7 @@ namespace SailingGame.Ship
             f.rollRadius = rollRadius[index];
             f.rollCentre = rollCentre[index];
             f.rollHalf = rollHalf[index];
+            ShiftClews(index, ref f);
             PushShaderState(index, new Vector2(f.flowSign, 0.35f), 2f * Mathf.Max(s.w0, s.w1), height, deployed);
             return f;
         }
@@ -996,6 +1006,14 @@ namespace SailingGame.Ship
             f.p2 = hub + reach * (sn * Vector3.right + cs * down);
             f.p3 = cs * Vector3.right - sn * down;
             f.w0 = belly * reach;
+            if (f.headB > 0.01f)
+            {
+                // The halyard gone: the head slides down the stay, the cloth bunches under it
+                float down01 = Mathf.SmoothStep(0f, 1f, f.headB);
+                f.p1 = Vector3.Lerp(s.p1, s.p0, down01 * Mathf.Lerp(0.5f, 0.7f, f.headShare));
+                f.p2 = (Vector3)f.p2 + Vector3.down * (0.15f * reach * down01);
+                f.slack = Mathf.Max(f.slack, 0.8f * down01);
+            }
             return f;
         }
 

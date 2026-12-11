@@ -164,9 +164,30 @@ Shader "SailingGame/SailCanvas"
                 float over = max(abs(q.y) - r * 0.2 * (1.0 - x1 / lenX), x1 - lenX);
                 keep = min(keep, min(core, min(up, over)) * 4.0);
             }
-            float D = _SailDamage;
+            float D = _SailDamage, pierced = _SailFlow.w;
+            if (pierced > 0.01)
+            {
+                // Shot holes, the more the worse she was ever hit (not patched at sea): small ragged ones, the cloth round
+                // them whole
+                float2 hc = m / 1.9;
+                hc.x += 0.5 * Hash21(float2(floor(hc.y), seed * 3.0));
+                float2 hid = floor(hc);
+                float h0 = Hash21(hid + seed * 29.0);
+                if (h0 < pierced * 0.85)
+                {
+                    float2 at = (frac(hc) - 0.5 - 0.5 * float2(frac(h0 * 37.7) - 0.5, frac(h0 * 83.3) - 0.5)) * 1.9;
+                    float far = length(at);
+                    if (far < 0.6)
+                    {
+                        float hr = 0.09 + 0.17 * frac(h0 * 151.1);
+                        keep = min(keep, (far - hr * (0.7 + 0.6 * Noise(at * 9.0 + h0 * 40.0))) * 4.0);
+                    }
+                }
+            }
             if (D > 0.01)
             {
+                // Torn up only when badly hurt
+                D = saturate((D - 0.35) / 0.65);
                 // Wear: rips between the threads here and there, more and wider with the damage
                 float2 c = float2(m.x / 1.3, m.y / 3.4);
                 c.y += Hash21(float2(floor(c.x), seed * 5.0));

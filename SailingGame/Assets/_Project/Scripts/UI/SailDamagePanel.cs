@@ -22,6 +22,13 @@ namespace SailingGame.UI
         {
             ("By damage", null), ("Whole", ShipSails.SailHurt.None), ("Left clew", ShipSails.SailHurt.LeftClew),
             ("Right clew", ShipSails.SailHurt.RightClew), ("Both clews", ShipSails.SailHurt.BothClews), ("Rags", ShipSails.SailHurt.Rags),
+            ("Left head", ShipSails.SailHurt.LeftHead), ("Right head", ShipSails.SailHurt.RightHead),
+            ("Tack (jib)", ShipSails.SailHurt.Tack), ("Halyard (jib)", ShipSails.SailHurt.Halyard),
+        };
+        static readonly (string name, ShipSails.YardHurt? hurt)[] YardChoices =
+        {
+            ("Yard by damage", null), ("Yard whole", ShipSails.YardHurt.None), ("Yard tilts left", ShipSails.YardHurt.TiltLeft),
+            ("Yard tilts right", ShipSails.YardHurt.TiltRight), ("Yard turned left", ShipSails.YardHurt.TurnLeft), ("Yard turned right", ShipSails.YardHurt.TurnRight),
         };
 
         /// <summary>Lays the panel out from (x, y); returns the bottom.</summary>
@@ -86,6 +93,13 @@ namespace SailingGame.UI
                     BattleRecorder.Instance?.WeatherEdited();
                 }
             if (Button("Mend all sails", 4, Color.white)) ship.ClearDamage();
+            if (Button("Hear: sail torn", 4, Color.white)) SailingGame.Audio.GameAudio.Instance?.Play2D("crew_sail_torn");
+            EndRows(4);
+
+            Head(x, ref y, width, "3. The yard it hangs from");
+            foreach (var (name, hurt) in YardChoices)
+                if (Button(name, 4, sail >= 0 && hurt != null && hurt != ShipSails.YardHurt.None && ship.YardHurtOf(sail) == hurt ? Gold : Color.white))
+                    for (int i = 0; i < ship.sails.Length; i++) if (sail < 0 || sail == i) ship.ForceYard(i, hurt);
             EndRows(4);
 
             var masts = ship.GetComponent<ShipMasts>();
