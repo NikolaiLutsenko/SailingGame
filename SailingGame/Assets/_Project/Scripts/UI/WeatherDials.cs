@@ -290,14 +290,15 @@ namespace SailingGame.UI
         WeatherState[] ringStates;
         Texture2D[] cloudIcons, windIcons, precipIcons, cloudSegs, windSegs, precipSegs, cloudLines, windLines, precipLines;
 
-        /// <summary>The clouds and the winds a biome's ring shows, in its order.</summary>
-        static void RingOf(WeatherDatabase db, WeatherBiome biome, out Cloudiness[] clouds, out WeatherState[] states)
+        /// <summary>The clouds and the winds the ring shows, in its order (the same in every biome), and those of the winds this biome has.</summary>
+        static void RingOf(WeatherDatabase db, WeatherBiome biome, out Cloudiness[] clouds, out WeatherState[] winds, out WeatherState[] states)
         {
             var sl = new List<WeatherState>();
             foreach (var st in db.states) if (st != null && (biome == null || biome.Allows(st))) sl.Add(st);
             var cl = new List<Cloudiness>();
             foreach (var c0 in db.cloudiness) if (c0 != null) cl.Add(c0);
             cl.Sort((x, y) => x.level.CompareTo(y.level));
+            winds = System.Array.FindAll(db.states, w => w != null);
             states = sl.ToArray();
             clouds = cl.ToArray();
         }
@@ -307,8 +308,8 @@ namespace SailingGame.UI
         {
             DialArt.Disc();
             TimeArt(db, biome);
-            RingOf(db, biome, out var clouds, out var states);
-            if (states.Length > 0 && clouds.Length > 0) WeatherArt(clouds, states);
+            RingOf(db, biome, out var clouds, out var winds, out _);
+            if (winds.Length > 0 && clouds.Length > 0) WeatherArt(clouds, winds);
         }
 
         /// <summary>The ring's pictures for these clouds and states (made again only when they change).</summary>
@@ -366,9 +367,10 @@ namespace SailingGame.UI
             GUI.Label(new Rect(panel.x + 14, panel.y + 6, panel.width, 28), "Погода", head);
             if (db == null) return;
             var biome = db.Biome;
-            RingOf(db, biome, out var clouds, out var states);
+            RingOf(db, biome, out var clouds, out var winds, out var states);
+            bool InBiome(WeatherState w) => System.Array.IndexOf(states, w) >= 0;   // the others are shown but cannot be taken (2026-12-11, the user)
             if (states.Length == 0 || clouds.Length == 0) return;
-            WeatherArt(clouds, states);
+            WeatherArt(clouds, winds);
             ringAllStates = states; ringAllClouds = clouds;
 
             // the size and place of the day's dial beside it; the icons inside the segments
@@ -388,7 +390,7 @@ namespace SailingGame.UI
             int hoverCloud = -1, hoverWind = -1, hoverPrecip = -1;
             if (mr >= R && mr < OR + 2f) hoverCloud = DialArt.WeatherSegment(ma, true, clouds.Length);
             else if (mr > R * DialArt.WeatherIn - 6f && mr < R) hoverPrecip = DialArt.WeatherSegment(ma, true, PrecipCount);
-            if (mr > R * DialArt.WeatherIn - 6f && mr < R + 8f) hoverWind = DialArt.WeatherSegment(ma, false, states.Length);
+            if (mr > R * DialArt.WeatherIn - 6f && mr < R + 8f) hoverWind = DialArt.WeatherSegment(ma, false, winds.Length);
             const float cr = CentreR;
             bool centerCloud = mr < cr && m.y < 0f && m.x < 0f, centerPrecip = mr < cr && m.y < 0f && m.x >= 0f,
                  centerWind = mr < cr && m.y >= 0f;
@@ -396,7 +398,8 @@ namespace SailingGame.UI
             {
                 if (hoverCloud >= 0) { PickClouds(clouds[hoverCloud], states); FitPrecipitation(); Changed = true; ev.Use(); }
                 else if (hoverPrecip >= 0) { PickPrecipitation((Precipitation)hoverPrecip, db, clouds, states); Changed = true; ev.Use(); }
-                else if (hoverWind >= 0) { PickWind(states[hoverWind], clouds); FitPrecipitation(); Changed = true; ev.Use(); }
+                else if (hoverWind >= 0 && !InBiome(winds[hoverWind])) ev.Use();
+                else if (hoverWind >= 0) { PickWind(winds[hoverWind], clouds); FitPrecipitation(); Changed = true; ev.Use(); }
                 else if (centerCloud) { cloudsChoice = Roll(clouds, CloudsAllowed, c1 => WeatherDice.Weight(c1, precipitation), cloudsChoice); Changed = true; ev.Use(); }
                 else if (centerPrecip) { precipitation = RollPrecipitation(); Changed = true; ev.Use(); }
                 else if (centerWind) { state = Roll(states, WindAllowed, WeatherDice.Weight, state); Changed = true; ev.Use(); }
@@ -408,11 +411,11 @@ namespace SailingGame.UI
                 Shade(outerRect, cloudSegs[i], hoverCloud == i, CloudsAllowed(clouds[i]));
             for (int i = 0; i < PrecipCount; i++)
                 Shade(ringRect, precipSegs[i], hoverPrecip == i, Fits((Precipitation)i));
-            for (int i = 0; i < states.Length; i++)
-                Shade(ringRect, windSegs[i], hoverWind == i, WindAllowed(states[i]));
+            for (int i = 0; i < winds.Length; i++)
+                Shade(ringRect, windSegs[i], hoverWind == i, InBiome(winds[i]) && WindAllowed(winds[i]));
             GUI.color = back;
 
-            int ci = System.Array.IndexOf(clouds, cloudsChoice), wi = System.Array.IndexOf(states, state);
+            int ci = System.Array.IndexOf(clouds, cloudsChoice), wi = System.Array.IndexOf(winds, state);
             GUI.color = Gold;
             if (ci >= 0) GUI.DrawTexture(outerRect, cloudLines[ci]);
             if (precipitation.HasValue) GUI.DrawTexture(ringRect, precipLines[(int)precipitation.Value]);
@@ -437,17 +440,18 @@ namespace SailingGame.UI
                 Icon(c + DialArt.Dir(DialArt.WeatherAngle(true, i, clouds.Length)) * outerIconR, cloudIcons[i], Color.white, CloudsAllowed(clouds[i]));
             for (int i = 0; i < PrecipCount; i++)
                 Icon(c + DialArt.Dir(DialArt.WeatherAngle(true, i, PrecipCount)) * iconR, precipIcons[i], Color.white, Fits((Precipitation)i));
-            for (int i = 0; i < states.Length; i++)
-                Icon(c + DialArt.Dir(DialArt.WeatherAngle(false, i, states.Length)) * iconR, windIcons[i], Color.white, WindAllowed(states[i]));
+            for (int i = 0; i < winds.Length; i++)
+                Icon(c + DialArt.Dir(DialArt.WeatherAngle(false, i, winds.Length)) * iconR, windIcons[i], Color.white, InBiome(winds[i]) && WindAllowed(winds[i]));
 
             // three lines: what is chosen (or under the mouse), and the wind's note
             var shownClouds = hoverCloud >= 0 ? clouds[hoverCloud] : cloudsChoice;
             string cloudsText = shownClouds != null ? CloudName(shownClouds) : "хмари навмання";
             int shownPrecip = hoverPrecip >= 0 ? hoverPrecip : precipitation.HasValue ? (int)precipitation.Value : -1;
             string precipText = shownPrecip >= 0 ? PrecipNames[shownPrecip] : "опади навмання";
-            var shown = hoverWind >= 0 ? states[hoverWind] : state;
+            var shown = hoverWind >= 0 ? winds[hoverWind] : state;
             string windText = shown != null ? WindName(shown) : "вітер навмання";
             string hint = centerCloud || centerPrecip || centerWind ? "Тицни — вибрати навмання з дозволених."
+                : shown != null && !InBiome(shown) ? "У цьому біомі такого вітру не буває."
                 : shown != null && shown.windSpeed.y > BotWind + 0.01f ? "Бот майже не воював при такому вітрі."
                 : "Напрям вітру випадковий.";
             GUI.Label(new Rect(panel.x + 14, panel.yMax - 62, panel.width - 28, 58), $"{cloudsText} · {precipText}\n{windText}\n{hint}", note);
