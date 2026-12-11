@@ -1113,14 +1113,16 @@ for mname in ("Fore", "Main", "Mizzen"):
     RIG["masts"].append({"name": mname, "node": lower_.name, "base": v3(base_), "break_z": round(deck_z + 2.4, 3),
                          "top": v3(wpos(masts[mname][2], (0, 0, masts[mname][9])))})
 RIG["deck_z"] = round(zb(deck_top(M["Main"]["x_px"])), 3)
-def stay_sail(name, idx, head_t=0.88, tack_t=0.04, mast=None):
+def stay_sail(name, idx, head_t=0.88, tack_t=0.04, mast=None, drop=0.0):
     mn, a, b = stays[idx]                      # a = up the mast (head end), b = the lower end (tack)
     tack = b.lerp(a, tack_t); head = b.lerp(a, head_t)
     fwd = Vector((0, -1, 0))                   # bow = -Y
     tf, hf = tack.dot(fwd), head.dot(fwd)
     clew = Vector((0, -(tf + (hf - tf) * 0.7), tack.z + 0.15 * (head.z - tack.z) + 0.5))
+    if drop:                                   # a flat stay: the clew this far under it, or the sail is a sliver
+        clew.z = tack.z + 0.7 * (head.z - tack.z) - drop
     RIG["sails"].append({"name": name, "kind": "Staysail", "mast": mast or mn, "p": v3(tack) + v3(head) + v3(clew)})
-stay_sail("ForeStaysail", 0, mast="Fore")
+stay_sail("ForeStaysail", 0, mast="Fore", drop=6.3)
 stay_sail("Jib", 3, mast="Fore")
 stay_sail("FlyingJib", 6, mast="Fore")
 stay_sail("MainTopmastStaysail", 4, mast="Main")

@@ -111,7 +111,7 @@ namespace SailingGame.EditorTools
                     if (Rail(s.name, z, 1, out var right) && Rail(s.name, z, -1, out var left))
                     {
                         list.Add(new SailRopeLeads.Corner { sail = i, kind = SailRopeLeads.Kind.Lee, radius = 0.035f, end = right, other = left });
-                        Vector3 swing = Vector3.right * (sails.clewSwing * Vector3.Cross(s.p2 - s.p0, (s.p1 - s.p0).normalized).magnitude);
+                        Vector3 swing = Vector3.right * (0.5f * Vector3.Cross(s.p2 - s.p0, (s.p1 - s.p0).normalized).magnitude);
                         CheckPath(s.name + " x+", s.p2 + swing, right);
                         CheckPath(s.name + " x-", s.p2 - swing, left);
                     }

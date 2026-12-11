@@ -69,8 +69,8 @@ namespace SailingGame.Ship
         public float squareBelly = 0.34f;
         [Tooltip("Depth of a fore-and-aft sail's belly, fraction of the luff length")]
         public float foreAftBelly = 0.125f;
-        [Tooltip("Jibs and staysails: how far the wind swings the clew out to leeward, share of its distance from the stay")]
-        [Range(0f, 0.6f)] public float clewSwing = 0.3f;
+        [Tooltip("Jibs and staysails: depth of the belly in a good wind, share of the clew's distance from the stay")]
+        [Range(0f, 0.2f)] public float jibBelly = 0.1f;
         [Tooltip("Extra belly running dead downwind (the whole wind presses straight into the canvas), fraction")]
         [Range(0f, 1f)] public float runningBelly = 0.3f;
         [Tooltip("Square sails: how much more they belly in the hardest wind (from 14 m/s; none at 7 m/s), fraction")]
@@ -505,12 +505,23 @@ namespace SailingGame.Ship
             for (int i = 0; i < sails.Length; i++)
                 if (sails[i].furled != null) furledHome[i] = (sails[i].furled.parent, sails[i].furled.localPosition, sails[i].furled.localRotation);
             if (CurrentSet != null) ApplySet(CurrentSet);
+            sheetLeads = new SailRopeLeads.Corner[sails.Length];
+            var leads = SailRopeLeads.Of(hull, this);
+            if (leads != null)
+                foreach (var c in leads.corners)
+                    if (c.kind == SailRopeLeads.Kind.Lee) sheetLeads[c.sail] = c;
             UpdateWind(true);
             for (int i = 0; i < sails.Length; i++) dyn[i] = BellyTarget(i, 0f);
             UpdateVisuals(0f);
             FinishShapes();
             if (GetComponent<ShipSailRopes>() == null) gameObject.AddComponent<ShipSailRopes>();
         }
+
+        SailRopeLeads.Corner[] sheetLeads;      // jibs and staysails: where the sheet leads (null = not known)
+
+        /// <summary>Where a jib's or staysail's sheet leads now: the lee side, over the ship as the sail goes over.</summary>
+        public Vector3 SheetLead(SailRopeLeads.Corner c) =>
+            Vector3.Lerp(c.other, c.end, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-0.6f, 0.6f, leeward)));
 
         /// <summary>The side the wind blows to, -1..1 (ship's local x).</summary>
         public float Leeward => leeward;
@@ -819,13 +830,38 @@ namespace SailingGame.Ship
             float luff = Vector3.Distance(s.p0, s.p1);
             float foot = Vector3.Distance(s.p0, s.p2);
             PushShaderState(index, new Vector2(0.25f, 1f), luff, foot, deployed);
-            var f = BaseFrame(s, deployed, time, index, foreAftBelly * luff, index * 2.3f);
-            // The wind swings the clew out to leeward as far as the sheet lets it; with no wind in it the clew comes
-            // back over the middle and wags
-            float reach = Vector3.Cross(s.p2 - s.p0, (s.p1 - s.p0) / Mathf.Max(luff, 0.1f)).magnitude;   // clew to the stay
-            float draws = Mathf.Clamp01(dyn[index]);
+            // Seen along the stay: the clew hangs at "reach" from it, straight under it at rest (down), and swings round it
+            Vector3 stay = (s.p1 - s.p0) / Mathf.Max(luff, 0.1f);
+            Vector3 hub = s.p0 + stay * Vector3.Dot(s.p2 - s.p0, stay);
+            float reach = Mathf.Max((s.p2 - hub).magnitude, 0.1f);
+            Vector3 down = (s.p2 - hub) / reach;
+            var f = BaseFrame(s, deployed, time, index, 0.25f * reach, index * 2.3f);
+            // The belly, and the slope at which the cloth comes into the clew because of it
+            float belly = jibBelly * Mathf.Clamp(dyn[index], -1f, 1.8f) * (1f - 0.45f * Wear(index)) * leeward;
+            float slope = Mathf.Atan(4f * belly);
+            // Cloth and sheet pull in one line: the sail swings until the sheet carries on where the cloth leaves off. The
+            // more it bellies, the farther out; no wind in it, the sail, the clew and the sheet are in one plane
+            float angle = slope;
+            var lead = sheetLeads[index];
+            if (lead != null)
+            {
+                Vector3 to = SheetLead(lead) - hub;
+                float toSide = to.x, toDown = Vector3.Dot(to, down);
+                float sheet = 0f;
+                for (int k = 0; k < 5; k++)
+                {
+                    sheet = Mathf.Atan2(toSide - reach * Mathf.Sin(angle), Mathf.Max(toDown - reach * Mathf.Cos(angle), 0.15f * reach));
+                    angle = Mathf.Clamp(0.5f * (angle + sheet + slope), -0.75f, 0.75f);
+                }
+                // As far out as it goes, the sheet short: it holds the sail flatter
+                if (Mathf.Abs(angle) > 0.74f) belly = 0.25f * Mathf.Tan(Mathf.Clamp(angle - sheet, -0.65f, 0.65f));
+            }
             float wag = Mathf.Sin(1.9f * time + index) + 0.5f * Mathf.Sin(3.1f * time + index * 2.3f);
-            f.p2.x += reach * (clewSwing * leeward * draws + (0.015f + 0.05f * Slack) * wag);
+            angle += (0.015f + 0.05f * Slack) * wag;
+            float sn = Mathf.Sin(angle), cs = Mathf.Cos(angle);
+            f.p2 = hub + reach * (sn * Vector3.right + cs * down);
+            f.p3 = cs * Vector3.right - sn * down;
+            f.w0 = belly * reach;
             return f;
         }
 

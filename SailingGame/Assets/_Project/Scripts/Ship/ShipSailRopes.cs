@@ -166,7 +166,6 @@ namespace SailingGame.Ship
 
         void UpdateRopes(float dt)
         {
-            float lee = sails.Leeward;
             for (int i = 0; i < ropes.Count; i++)
             {
                 var r = ropes[i];
@@ -182,11 +181,10 @@ namespace SailingGame.Ship
                 }
                 else if (r.lead.kind == SailRopeLeads.Kind.Lee)
                 {
-                    r.toOther = lee < (r.toOther ? 0.1f : -0.1f);
                     slack = Mathf.Lerp(Loose, Taut, sails.Fill);
                 }
                 r.blend = r.length <= 0f ? (r.toOther ? 1f : 0f) : Mathf.MoveTowards(r.blend, r.toOther ? 1f : 0f, dt / ShiftTime);
-                Vector3 end = Vector3.Lerp(r.lead.end, r.lead.other, Mathf.SmoothStep(0f, 1f, r.blend));
+                Vector3 end = r.lead.kind == SailRopeLeads.Kind.Lee ? sails.SheetLead(r.lead) : Vector3.Lerp(r.lead.end, r.lead.other, Mathf.SmoothStep(0f, 1f, r.blend));
                 if (r.lead.kind == SailRopeLeads.Kind.Yard)
                     end = transform.InverseTransformPoint(sails.sails[r.lead.sail].frame.TransformPoint(end));
                 // The crew keeps it at that length; a quick swing of the canvas pulls it taut or lets it sag

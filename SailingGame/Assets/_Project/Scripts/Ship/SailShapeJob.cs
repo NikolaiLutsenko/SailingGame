@@ -28,7 +28,7 @@ namespace SailingGame.Ship
         public int kind;            // ShipSails.SailKind
         public int visible;
         public float3 p0, p1, p2, p3;
-        public float w0, w1;
+        public float w0, w1;        // square: half-widths; staysail: w0 = depth of the belly now, m, along p3
         public float deployed;
         public float depth;         // belly depth scale, m
         public float amount;        // belly with inertia (spring), ~1 = full
@@ -325,15 +325,16 @@ namespace SailingGame.Ship
             float t = (float)r / rows;                  // 0 on the stay, 1 at the clew
             float sL = Across01(c);                     // 0 at the tack, 1 at the head
             p = math.lerp(math.lerp(f.p0, f.p1, sL), f.p2, t);
-            float profile = math.sin(Pi * math.lerp(sL, 0.5f, t)) * math.sin(Pi * math.min(t * 0.8f + 0.1f, 1f)) * (1f - t * 0.6f) * math.min(t * 5f, 1f);     // (the luff is hanked to the stay)
-            float belly = f.depth * f.amount * profile;
+            // From the stay to the clew every thread is the same arc; the edges start flatter. They all come into the clew
+            // at one slope, the one the sheet carries on from there (ShipSails.StaysailFrame)
+            float belly = f.w0 * 4f * t * (1f - t) * math.lerp(math.lerp(0.25f, 1f, math.sin(Pi * sL)), 1f, t);
             // The grid closes in on the clew (t = 1), held by the sheet: the waves fade out before it instead of piling
             // into the corner; they are strongest along the free foot and leech in between
             float clew = math.saturate((1f - t) * 2.5f);
             float wobble = f.depth * Wave(f, t * foot) * Mod(f, sL * luff) * Amp(f, t * clew) * math.min(t * 4f, 1f) * clew;
             float free = math.smoothstep(0.75f, 1f, math.abs(sL * 2f - 1f)) * math.sin(Pi * t);      // the foot and the leech
             if (free > 0.01f) wobble += SideFlutter * free * EdgeFlutter(f, t * foot, 5f * foot / rows, sL > 0.5f ? 1.1f : 4.2f, sL > 0.5f ? f.burstA : f.burstB);
-            p += new float3(f.leeward, 0f, 0f) * (belly + wobble);
+            p += f.p3 * (belly + f.leeward * wobble);
             p = f.p0 + (p - f.p0) * f.deployed;
             m = new float2(sL * luff, t * foot);
             u01 = new float2(sL, t);
