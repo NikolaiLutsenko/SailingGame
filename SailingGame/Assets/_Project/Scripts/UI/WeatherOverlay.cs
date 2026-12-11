@@ -16,6 +16,7 @@ namespace SailingGame.UI
     public class WeatherOverlay : MonoBehaviour
     {
         public static bool IsOpen { get; private set; }
+        public static void Close() => IsOpen = false;
 
         /// <summary>A text field of the window has the keyboard: the ship's keys must not hear the typing.</summary>
         public static bool Typing => IsOpen && GUIUtility.keyboardControl != 0;

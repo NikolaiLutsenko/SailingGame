@@ -186,7 +186,7 @@ namespace SailingGame.Ship
             if (state == null || i < 0 || i >= masts.Length || state[i].down) return;
             var m = masts[i];
             if (m.pivot == null) return;
-            MastFell?.Invoke(this, m.pivot.position);
+            if (!quiet) MastFell?.Invoke(this, m.pivot.position);
             var st = state[i];
             var parent = m.pivot.parent != null ? m.pivot.parent : transform;
             var rnd = new System.Random(unchecked(i * 7919 + Environment.TickCount));
@@ -269,7 +269,7 @@ namespace SailingGame.Ship
 
             UpdateRopes();
             Vector3 carrier = rb != null ? rb.GetPointVelocity(m.pivot.position) : Vector3.zero;
-            HitEffects.Instance?.Splinters(m.pivot.position + m.pivot.up * 0.3f, parent.TransformDirection(st.dir), carrier, splinters);
+            if (!quiet) HitEffects.Instance?.Splinters(m.pivot.position + m.pivot.up * 0.3f, parent.TransformDirection(st.dir), carrier, splinters);
             Debug.Log($"[Masts] {name}: {m.name} goes over the side (fall {st.gravityK:F2}x, twist {st.twist:F0}°, " +
                       $"lies at {st.rest:F0}°, {m.length:F0} m)", this);
         }
@@ -707,8 +707,8 @@ namespace SailingGame.Ship
             foreach (Transform c in masts[i].pivot)
                 if (c.name == "Pennant" && masts[i].pivot.InverseTransformPoint(c.position).y > p.cutY) c.SetParent(p.pivot, true);
             Vector3 carrier = rb != null ? rb.GetPointVelocity(p.pivot.position) : Vector3.zero;
-            HitEffects.Instance?.Splinters(p.pivot.position, parent.TransformDirection(d), carrier, splinters / 2);
-            MastFell?.Invoke(this, p.pivot.position);
+            if (!quiet) HitEffects.Instance?.Splinters(p.pivot.position, parent.TransformDirection(d), carrier, splinters / 2);
+            if (!quiet) MastFell?.Invoke(this, p.pivot.position);
             Debug.Log($"[Masts] {name}: {masts[i].name} {(part == PartTopmast ? "topmast" : "topgallant mast")} shot away", this);
         }
 

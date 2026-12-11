@@ -23,7 +23,7 @@ namespace SailingGame.Ship
     /// Positions are in the sail's frame: the yard pivot for square sails, the ship's local space otherwise.
     /// </summary>
     [RequireComponent(typeof(ShipHull))]
-    public class ShipSails : MonoBehaviour
+    public partial class ShipSails : MonoBehaviour
     {
         public enum SailKind { Square, Staysail, Gaff }
 
@@ -663,8 +663,8 @@ namespace SailingGame.Ship
             UpdateWind(false);
             if (!Still)
             {
-                AdvanceRipples(Time.deltaTime);
-                UpdateBellySprings(Time.deltaTime, Time.time);
+                AdvanceRipples(SailingGame.Core.WindClock.DeltaTime);
+                UpdateBellySprings(SailingGame.Core.WindClock.DeltaTime, SailingGame.Core.WindClock.Now);
             }
             foreach (var y in yards)
                 if (y != null && !frozenYards.Contains(y)) y.localRotation = Quaternion.AngleAxis(brace, Vector3.up);
@@ -678,7 +678,7 @@ namespace SailingGame.Ship
                 if ((Time.frameCount + GetInstanceID()) % every != 0 && shapedOnce) return;
             }
             shapedOnce = true;
-            UpdateVisuals(Time.time);
+            UpdateVisuals(SailingGame.Core.WindClock.Now);
         }
 
         bool shapedOnce;
@@ -727,14 +727,14 @@ namespace SailingGame.Ship
                 // Head to wind the sails can't fill: they go slack and flog
                 targetFill = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(36f, 56f, twa));
                 float targetAback = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(40f, 18f, twa));
-                aback = instant ? targetAback : Mathf.Lerp(aback, targetAback, 1f - Mathf.Exp(-Time.deltaTime * 2f));
+                aback = instant ? targetAback : Mathf.Lerp(aback, targetAback, 1f - Mathf.Exp(-SailingGame.Core.WindClock.DeltaTime * 2f));
                 targetGust = Mathf.Clamp(wind.Speed / Mathf.Max(wind.baseSpeed, 0.1f), 0.7f, 1.4f) *
                              Mathf.Clamp(wind.baseSpeed / 8f, 0.5f, 1.2f);
                 targetGustRaw = targetGust;
                 windSpeed = wind.Speed;
                 // Running dead downwind the wind presses straight into the canvas: a deeper belly
                 float targetRun = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(110f, 180f, twa));
-                run = instant ? targetRun : Mathf.Lerp(run, targetRun, 1f - Mathf.Exp(-Time.deltaTime * 1.5f));
+                run = instant ? targetRun : Mathf.Lerp(run, targetRun, 1f - Mathf.Exp(-SailingGame.Core.WindClock.DeltaTime * 1.5f));
 
                 // Where the wind blows TO, in the ship's frame
                 Vector3 windTo = transform.InverseTransformDirection(wind.DirectionVector);
@@ -750,13 +750,13 @@ namespace SailingGame.Ship
                     if (Mathf.Abs(windTo.x) > 0.3f) targetLee = Mathf.Sign(windTo.x);
                 }
             }
-            float k = instant ? 1f : 1f - Mathf.Exp(-Time.deltaTime * 2f);
+            float k = instant ? 1f : 1f - Mathf.Exp(-SailingGame.Core.WindClock.DeltaTime * 2f);
             fill = Mathf.Lerp(fill, targetFill, k);
             gust = Mathf.Lerp(gust, targetGust, k);
-            leeward = Mathf.Lerp(leeward, targetLee, instant ? 1f : 1f - Mathf.Exp(-Time.deltaTime * 1.2f));
+            leeward = Mathf.Lerp(leeward, targetLee, instant ? 1f : 1f - Mathf.Exp(-SailingGame.Core.WindClock.DeltaTime * 1.2f));
             if (wind != null) windWorld = instant ? wind.DirectionVector : Vector3.Slerp(windWorld, wind.DirectionVector, k);
             braceTarget = targetBrace;
-            brace = instant ? targetBrace : Mathf.MoveTowardsAngle(brace, targetBrace, braceSpeed * Time.deltaTime);
+            brace = instant ? targetBrace : Mathf.MoveTowardsAngle(brace, targetBrace, braceSpeed * SailingGame.Core.WindClock.DeltaTime);
         }
 
         void UpdateVisuals(float time)
@@ -765,12 +765,13 @@ namespace SailingGame.Ship
             FinishShapes();
             EnsureTiers();
             bool uvChanged = false;
-            UpdateHurt(Time.deltaTime);
+            if (OldLook) oldFrames++;
+            else UpdateHurt(SailingGame.Core.WindClock.DeltaTime);
             for (int i = 0; i < sails.Length; i++)
             {
                 var s = sails[i];
                 float d = sailOut[i];
-                if (frozen[i] && (!wrecked[i] || SailingGame.Core.Looks.Off)) { jobFrames[i] = new SailFrame(); continue; }
+                if (frozen[i] && (!wrecked[i] || SailingGame.Core.Looks.Off || OldLook && oldFrames > 3)) { jobFrames[i] = new SailFrame(); continue; }
                 bool square = s.kind == SailKind.Square;
                 if (s.furled != null)
                 {
@@ -786,7 +787,8 @@ namespace SailingGame.Ship
                 bool visible = square || d > 0.005f;
                 renderers[i].enabled = visible;
                 if (!visible) { jobFrames[i] = new SailFrame(); continue; }
-                switch (s.kind)
+                if (OldLook) jobFrames[i] = OldFrame(s, d, time, i);
+                else switch (s.kind)
                 {
                     case SailKind.Square: jobFrames[i] = SquareFrame(s, d, time, i); break;
                     case SailKind.Staysail: jobFrames[i] = StaysailFrame(s, d, time, i); break;
@@ -804,7 +806,11 @@ namespace SailingGame.Ship
             for (int i = 0; i < sails.Length; i++)
                 if (sailOut[i] != uvOut[i] && jobFrames[i].visible != 0) { uvChanged = true; uvOut[i] = sailOut[i]; }
             shapeJobWritesUV = uvChanged;
-            shapeJob = new SailShapeJob
+            shapeJob = OldLook ? new OldSailShapeJob
+            {
+                frames = jobFrames, columns = columns, rows = GridRows, writeUV = shapeJobWritesUV,
+                vertices = jobVerts, uvs = jobUVs, boundsMin = jobMin, boundsMax = jobMax,
+            }.Schedule(sails.Length, 1) : new SailShapeJob
             {
                 frames = jobFrames, columns = columns, rows = GridRows, writeUV = shapeJobWritesUV,
                 vertices = jobVerts, uvs = jobUVs, boundsMin = jobMin, boundsMax = jobMax,

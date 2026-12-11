@@ -60,6 +60,8 @@ namespace SailingGame.UI
             foreach (var s in ships)
                 if (s != null && Button(s.name, 3, s == ship ? Gold : Color.white)) { ship = s; sail = -1; }
             EndRows(3);
+            if (Button("Performance test of the sails (~3 min)", 1, Color.white)) { WeatherOverlay.Close(); SailingGame.Core.SailPerfTest.Begin(); }
+            EndRows(1);
 
             Head(x, ref y, width, "1. Sail");
             if (sail >= ship.sails.Length) sail = -1;
