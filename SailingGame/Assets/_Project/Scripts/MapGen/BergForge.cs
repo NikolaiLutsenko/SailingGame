@@ -22,6 +22,8 @@ namespace SailingGame.MapGen
         };
         /// <summary>Levels of detail.</summary>
         public const int Lods = 3;
+        /// <summary>Only the finest level is made: the battle needs no more (balls, outline, mass). Set by the arena before the first shape (M20.2).</summary>
+        public static bool FinestOnly;
         static readonly float[] OrdinarySteps = { 0.1f, 0.18f, 0.29f }, GiantSteps = { 0.05f, 0.072f, 0.17f };
 
         /// <summary>The triangles' corners (three a triangle, Unity's winding) and a normal for each triangle: a list for each level of detail.</summary>
@@ -69,8 +71,9 @@ namespace SailingGame.MapGen
             var b = new BergForge { seed = MapHash.Hash(0x61A27BE2UL, (ulong)index) };
             var rng = new MapRandom(b.seed);
             b.Design(Kinds[index % Count], ref rng);
-            var fields = new Field[Lods];
-            for (int i = 0; i < Lods; i++) fields[i] = b.Sample((index < Ordinary ? OrdinarySteps : GiantSteps)[i]);
+            int levels = FinestOnly ? 1 : Lods;
+            var fields = new Field[levels];
+            for (int i = 0; i < levels; i++) fields[i] = b.Sample((index < Ordinary ? OrdinarySteps : GiantSteps)[i]);
             var fine = fields[0];
             b.solid = fine;
             b.waterline = Outline(fine);
@@ -92,7 +95,7 @@ namespace SailingGame.MapGen
                         if (fine.d[fine.At(i, j, k)] < 0f) inside++;
             float cell = fine.step * b.scale;
             b.volumeAbove = inside * cell * cell * cell;
-            for (int i = 0; i < Lods; i++) Skin(fields[i], b.scale, b.middle, b.corners[i] = new List<V3>(), b.normals[i] = new List<V3>());
+            for (int i = 0; i < levels; i++) Skin(fields[i], b.scale, b.middle, b.corners[i] = new List<V3>(), b.normals[i] = new List<V3>());
             foreach (var p in b.corners[0]) b.top = Math.Max(b.top, p.Y);
             return b;
         }
