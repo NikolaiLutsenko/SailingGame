@@ -95,6 +95,7 @@ namespace SailingGame.Combat
 
         void OnHit(CannonballSystem.ShipHit h)
         {
+            if (SailingGame.Core.Looks.Off) return;   // the arena: looks only (M20.2)
             using var _ = PerfTimer.Measure("HitFX");
             Vector3 carrier = h.ship != null && h.ship.Body != null ? h.ship.Body.GetPointVelocity(h.point) : Vector3.zero;
             Vector3 ballDir = h.velocity.sqrMagnitude > 1e-4f ? h.velocity.normalized : -h.normal;
@@ -155,6 +156,7 @@ namespace SailingGame.Combat
         /// <summary>A burst of splinters (a mast snapping): count pieces flying out around dir, carried along with carrier.</summary>
         public void Splinters(Vector3 pos, Vector3 dir, Vector3 carrier, int count, float spread = 0.9f)
         {
+            if (SailingGame.Core.Looks.Off) return;   // the arena: looks only (M20.2)
             for (int i = 0; i < count; i++)
             {
                 Vector3 d = (dir + Random.insideUnitSphere * spread + Vector3.up * 0.3f).normalized;
@@ -225,6 +227,7 @@ namespace SailingGame.Combat
         /// </summary>
         public void CrushMark(ShipHitZones ship, Vector3 point, Vector3 normal, float length, float height)
         {
+            if (SailingGame.Core.Looks.Off) return;   // the arena: looks only (M20.2)
             if (ship == null || holeMaterial == null) return;
             MakeDecalMaterials();
             var h = new CannonballSystem.ShipHit { ship = ship, point = point, normal = normal, velocity = -normal };
@@ -303,6 +306,7 @@ namespace SailingGame.Combat
         /// </summary>
         public void ScatterDamage(ShipHitZones ship, Vector3 point, Vector3 normal)
         {
+            if (SailingGame.Core.Looks.Off) return;   // the arena: looks only (M20.2)
             if (ship == null || holeMaterial == null) return;
             MakeDecalMaterials();
             var h = new CannonballSystem.ShipHit { ship = ship, point = point, normal = normal, velocity = -normal };
@@ -359,6 +363,7 @@ namespace SailingGame.Combat
 
         void LateUpdate()
         {
+            if (SailingGame.Core.Looks.Off) return;   // the arena: looks only (M20.2)
             using var _ = PerfTimer.Measure("HullMarks");
             deadQueues.Clear();
             foreach (var kv in decalBatches)
@@ -448,6 +453,7 @@ namespace SailingGame.Combat
 
         void Update()
         {
+            if (SailingGame.Core.Looks.Off) return;   // the arena: looks only (M20.2)
             var smoke = GunSmoke.Instance;
             if (smoke == null || holes.Count == 0) return;
             smokerKeys.Clear();

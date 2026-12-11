@@ -147,6 +147,7 @@ namespace SailingGame.Ship
 
         void Update()
         {
+            if (SailingGame.Core.Looks.Off) return;   // the arena: looks only (M20.2)
             if (stream == null) return;
             EmitSplashes();
             float flow = damage.PumpFlow;

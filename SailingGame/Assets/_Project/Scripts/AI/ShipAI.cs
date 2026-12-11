@@ -692,8 +692,9 @@ namespace SailingGame.AI
 
         void Update()
         {
+            using var perf = SailingGame.Core.PerfTimer.Measure("AI");
             lastUpdateTime = Time.time;
-            WatchEnemy(Time.deltaTime);
+            using (var p0 = SailingGame.Core.PerfTimer.Measure("AI.Watch")) WatchEnemy(Time.deltaTime);
             var wind = WindSystem.Instance;
             if (passive || wind == null)
             {
@@ -729,19 +730,19 @@ namespace SailingGame.AI
             if (Time.time >= nextThink)
             {
                 nextThink = Time.time + difficulty.reassessInterval * Cap.ThinkScale * Random.Range(0.85f, 1.15f);
-                Think();
+                using (var p1 = SailingGame.Core.PerfTimer.Measure("AI.Think")) Think();
                 if (mode == Mode.Struck) return;
             }
             if (Time.time >= nextNav)
             {
                 nextNav = Time.time + 0.25f;
-                Navigate(wind);
+                using (var p2 = SailingGame.Core.PerfTimer.Measure("AI.Navigate")) Navigate(wind);
             }
-            Steer();
+            using (var p3 = SailingGame.Core.PerfTimer.Measure("AI.Steer")) Steer();
             helm.SailOrder = sailOrder;
-            Gunnery();
-            LogStates();
-            if (showDebug) DrawDebug();
+            using (var p4 = SailingGame.Core.PerfTimer.Measure("AI.Gunnery")) Gunnery();
+            using (var p5 = SailingGame.Core.PerfTimer.Measure("AI.Log")) LogStates();
+            if (showDebug) using (var p6 = SailingGame.Core.PerfTimer.Measure("AI.Debug")) DrawDebug();
         }
 
         bool Repaired => damage == null || (damage.Crew >= damage.crewMax && damage.Flooding < 0.02f && damage.SailPower > 0.99f);
@@ -1665,17 +1666,74 @@ namespace SailingGame.AI
             float drag = rb != null ? rb.linearDamping : 0.4f;
             float t = 0f, h = from;
             for (float done = 0f; done < total; done += 5f)
-            {
-                float d = Mathf.Min(5f, total - done);
-                float dt = d / Mathf.Max(helm.TurnRateAt(v, sail) * 0.85f, 0.2f);
-                float twa = wind.TrueWindAngle(Dir(h + sign * d * 0.5f));
-                if (twa < 30f) eye = true;
-                float target = helm.PolarSpeed(twa, wind.Speed) * sail * power;
-                v = target > v ? Mathf.Min(target, v + helm.maxAcceleration * 0.7f * dt) : Mathf.Max(target, v * Mathf.Exp(-drag * dt));
-                t += dt;
-                h += sign * d;
-            }
+                TurnStep(wind, sign, Mathf.Min(5f, total - done), sail, power, drag, ref v, ref t, ref h, ref eye);
             return t + helm.rudderTime * 0.7f + 0.8f;
+        }
+
+        /// <summary>One step of <see cref="TurnPath"/>: <paramref name="d"/> degrees further round, with what it does to her speed.</summary>
+        void TurnStep(WindSystem wind, int sign, float d, float sail, float power, float drag, ref float v, ref float t, ref float h, ref bool eye)
+        {
+            float dt = d / Mathf.Max(helm.TurnRateAt(v, sail) * 0.85f, 0.2f);
+            float twa = wind.TrueWindAngle(Dir(h + sign * d * 0.5f));
+            if (twa < 30f) eye = true;
+            float target = helm.PolarSpeed(twa, wind.Speed) * sail * power;
+            v = target > v ? Mathf.Min(target, v + helm.maxAcceleration * 0.7f * dt) : Mathf.Max(target, v * Mathf.Exp(-drag * dt));
+            t += dt;
+            h += sign * d;
+        }
+
+        // The whole circle walked once each way from the present heading, in TurnPath's own 5° steps: the time, speed and
+        // heading after each. ChooseHeading weighs 72 headings, each by TurnPath both ways — 72 × 72 steps, most of what
+        // Navigate cost (2.4 ms a call, 2026-12-10). The same numbers are read off this instead: a heading's way is the
+        // whole steps before it and one last part step (MECHANICS.md M20.2).
+        const int SweepSteps = 72;
+        readonly float[] sweepT = new float[2 * (SweepSteps + 1)], sweepV = new float[2 * (SweepSteps + 1)], sweepH = new float[2 * (SweepSteps + 1)];
+        readonly bool[] sweepEye = new bool[2 * (SweepSteps + 1)];
+        float sweepSail, sweepPower, sweepDrag, sweepFrom;
+        /// <summary>Arena's check (-arenaVerify): every time read off the sweep is compared with TurnPath walked in full.</summary>
+        public static bool VerifySweep;
+
+        void BuildSweep(WindSystem wind, float from)
+        {
+            sweepFrom = from;
+            sweepSail = helm.SailSet;
+            sweepPower = damage != null ? Mathf.Max(damage.SailPower, 0.05f) : 1f;
+            sweepDrag = rb != null ? rb.linearDamping : 0.4f;
+            for (int way = 0; way < 2; way++)
+            {
+                int sign = way == 0 ? 1 : -1, o = way * (SweepSteps + 1);
+                float v = Mathf.Max(helm.Speed, 0f), t = 0f, h = from;
+                bool eye = false;
+                sweepT[o] = t; sweepV[o] = v; sweepH[o] = h; sweepEye[o] = eye;
+                for (int n = 1; n <= SweepSteps; n++)
+                {
+                    TurnStep(wind, sign, 5f, sweepSail, sweepPower, sweepDrag, ref v, ref t, ref h, ref eye);
+                    sweepT[o + n] = t; sweepV[o + n] = v; sweepH[o + n] = h; sweepEye[o + n] = eye;
+                }
+            }
+        }
+
+        /// <summary><see cref="TurnPath"/> from the heading of the last <see cref="BuildSweep"/>, read off it.</summary>
+        float SweepPath(WindSystem wind, float to, int sign, out bool eye)
+        {
+            eye = false;
+            float total = sign > 0 ? Mathf.Repeat(to - sweepFrom, 360f) : Mathf.Repeat(sweepFrom - to, 360f);
+            if (total < 1f) return 0f;
+            int whole = 0;
+            float done = 0f;
+            while (done + 5f < total && whole < SweepSteps) { done += 5f; whole++; }   // the steps TurnPath takes in full
+            int o = (sign > 0 ? 0 : SweepSteps + 1) + whole;
+            float v = sweepV[o], t = sweepT[o], h = sweepH[o];
+            eye = sweepEye[o];
+            TurnStep(wind, sign, Mathf.Min(5f, total - done), sweepSail, sweepPower, sweepDrag, ref v, ref t, ref h, ref eye);
+            float result = t + helm.rudderTime * 0.7f + 0.8f;
+            if (VerifySweep)
+            {
+                float full = TurnPath(wind, sweepFrom, to, sign, out bool eyeFull);
+                if (Mathf.Abs(full - result) > 1e-4f * Mathf.Max(1f, full) || eyeFull != eye)
+                    Debug.LogError($"[AI] sweep mismatch: to {to}, sign {sign}: read {result} (eye {eye}), walked {full} (eye {eyeFull})");
+            }
+            return result;
         }
 
         /// <summary>
@@ -3178,6 +3236,7 @@ namespace SailingGame.AI
             int bestCell = -1;
             // Running from a big ship: headings over the shoal she can't follow into are better (M6.13)
             float refugePull = mode == Mode.Retreat && ShoalEscape ? refugeWeight * Cap.ShoalCunning : 0f;
+            if (readsWind) BuildSweep(wind, cur);
             for (int k = 0; k < 72; k++)
             {
                 float h = k * 5f;
@@ -3203,7 +3262,7 @@ namespace SailingGame.AI
                 if (readsWind && Mathf.Abs(Mathf.DeltaAngle(cur, h)) > 10f)
                 {
                     int sh = Mathf.DeltaAngle(cur, h) >= 0f ? 1 : -1;
-                    float tt = Mathf.Min(TurnPath(wind, cur, h, sh, out _), TurnPath(wind, cur, h, -sh, out _));
+                    float tt = Mathf.Min(SweepPath(wind, h, sh, out _), SweepPath(wind, h, -sh, out _));
                     score -= 0.3f * Mathf.Clamp(tt / 25f, 0f, 2f);
                 }
                 if (hasHeading) score += 0.03f * Mathf.Cos(Mathf.DeltaAngle(desiredHeading, h) * Mathf.Deg2Rad);

@@ -440,6 +440,7 @@ namespace SailingGame.AI
 
         void Update()
         {
+            using var perf = SailingGame.Core.PerfTimer.Measure("Record");
             lastSeen = Time.time;
             if (file == null) return;
             float t = Now - started;
@@ -492,6 +493,7 @@ namespace SailingGame.AI
         /// <summary>A log line into the record (the arena hands them over itself: it keeps them out of Player.log).</summary>
         public void LogLine(string text, LogType type)
         {
+            using var perf = SailingGame.Core.PerfTimer.Measure("RecordLog");
             if (file == null || text == null || text.StartsWith("[State]") || text.StartsWith("[Record]") || text.StartsWith("[Perf")) return;
             Begin("log");
             Str("text", text);
