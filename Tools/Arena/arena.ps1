@@ -5,12 +5,13 @@
 #   .\arena.ps1 status [-Run main]                                  how far it is, in the console
 #   .\arena.ps1 report [-Run main]                                  write report.html and open it
 #   .\arena.ps1 watch  [-Run main]                                  the report, rewritten every 20 s until Ctrl+C
+#   .\arena.ps1 analyse [-Run main]                                 traits vs data, balance -> ArenaData\<Run>\analysis.txt (M20.7)
 #
 # A run lives in ArenaData\<Run>. Stopping (this script, closing the PC, a crash) loses only the battles being fought
 # at that moment; "start" with the same -Run goes on until -Battles are in the index. -Battles larger than before
 # simply adds battles to the run.
 param(
-    [Parameter(Position = 0)][ValidateSet('start', 'stop', 'status', 'report', 'watch')][string]$Command = 'status',
+    [Parameter(Position = 0)][ValidateSet('start', 'stop', 'status', 'report', 'watch', 'analyse')][string]$Command = 'status',
     [string]$Run = 'main',
     [int]$Workers = 0,          # 0 = as the run was started (18 for a new run: more than the processor can carry gives fewer battles, M20.2)
     [int]$Battles = 0,          # all copies together; 0 = as the run was started (5000 for a new run)
@@ -95,6 +96,7 @@ switch ($Command) {
         Write-Report -NoRefresh:($alive.Count -eq 0)
     }
     'report' { Write-Report -Open -NoRefresh:((Get-ArenaProcs).Count -eq 0) }
+    'analyse' { & python (Join-Path $PSScriptRoot 'arena_analysis.py') $runDir }
     'watch' {
         Write-Report -Open
         while ($true) { Start-Sleep -Seconds 20; Write-Report }
