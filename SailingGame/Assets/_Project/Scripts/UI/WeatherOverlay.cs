@@ -21,7 +21,9 @@ namespace SailingGame.UI
         public static bool Typing => IsOpen && GUIUtility.keyboardControl != 0;
 
         /// <summary>The window on the screen (GUI coordinates, after the scale).</summary>
-        static Rect window;
+        static Rect window, sailWindow;     // sailWindow: TEMPORARY, the sail damage panel (issue #41)
+        float sailHeight = 400f;
+        const float SailW = 520f;
 
         readonly WeatherDials dials = new WeatherDials();
         float height = 700f;   // of the window (unscaled), from the last drawing
@@ -54,7 +56,8 @@ namespace SailingGame.UI
 
         /// <summary>True when the mouse (Input System position: origin at the bottom left) is over the window.</summary>
         public static bool Blocks(Vector2 mouseScreen) =>
-            IsOpen && window.Contains(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y));
+            IsOpen && (window.Contains(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y)) ||
+                       sailWindow.Contains(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y)));
 
         void Update()
         {
@@ -104,6 +107,14 @@ namespace SailingGame.UI
             GUI.DrawTexture(new Rect(0f, 0f, W, height), HudIcons.White);
             GUI.color = Color.white;
             height = Draw(WeatherSystem.Instance, Pad, Pad, W - 2f * Pad) + Pad;
+            // TEMPORARY (issue #41): the sail damage panel beside it
+            float sx = W + 8f, sk = Mathf.Min(1f, height / sailHeight);
+            sailWindow = new Rect(x0 + sx * k, y0, SailW * k * sk, sailHeight * k * sk);
+            GUI.matrix = Matrix4x4.TRS(new Vector3(sailWindow.x, y0, 0f), Quaternion.identity, new Vector3(k * sk, k * sk, 1f));
+            GUI.color = Back;
+            GUI.DrawTexture(new Rect(0f, 0f, SailW, sailHeight), HudIcons.White);
+            GUI.color = Color.white;
+            sailHeight = SailDamagePanel.Draw(Pad, Pad, SailW - 2f * Pad) + Pad;
             GUI.matrix = oldMatrix;
             GUI.color = keep;
         }

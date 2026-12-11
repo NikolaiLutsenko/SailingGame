@@ -26,6 +26,7 @@ namespace SailingGame.Ship
         {
             public Mesh mesh;
             public Vector3[] rest, verts;
+            public bool[] gone;                     // ropes taken out: made fast to a mast that fell (ShipMasts.UpdateRopes)
             public float[] t;                       // 0 at end A .. 1 at end B
             public Matrix4x4 invA, invB, lastA, lastB;
             public bool dirty = true;
@@ -83,6 +84,18 @@ namespace SailingGame.Ship
             foreach (var st in states) if (st != null && st.mesh != null) Destroy(st.mesh);
         }
 
+        /// <summary>The vertices of rope mesh i as built (yards square); null = it has none.</summary>
+        public Vector3[] RestOf(int i) => states != null && states[i] != null ? states[i].rest : null;
+
+        /// <summary>Of rope mesh i only those ropes are drawn that are made fast to nothing in <paramref name="down"/>.</summary>
+        public void SetGone(int i, int[] parts, int down)
+        {
+            var st = states[i];
+            st.gone ??= new bool[st.rest.Length];
+            for (int v = 0; v < st.gone.Length; v++) st.gone[v] = (parts[v] & down) != 0;
+            st.dirty = true;
+        }
+
         static bool Same(in Matrix4x4 a, in Matrix4x4 b)
         {
             for (int k = 0; k < 16; k++) if (Mathf.Abs(a[k] - b[k]) > 1e-4f) return false;
@@ -109,6 +122,7 @@ namespace SailingGame.Ship
                     Vector3 p = st.rest[v];
                     float t = st.t[v];
                     Vector3 moved = p;
+                    if (st.gone != null && st.gone[v]) { st.verts[v] = st.rest[0]; continue; }
                     if (r.yardA != null) moved += (1f - t) * (a.MultiplyPoint3x4(p) - p);
                     if (r.yardB != null) moved += t * (b.MultiplyPoint3x4(p) - p);
                     st.verts[v] = moved;

@@ -146,38 +146,52 @@ Shader "SailingGame/SailCanvas"
                 if (k >= count) break;
                 float4 h = _SailHoles[k];
                 float2 d = m - h.xy;
-                float hk = Hash21(float2(k * 1.7, seed));
-                float ang = hk * 6.2831853;
-                float2 dir = float2(cos(ang), sin(ang));
-                float2 q = float2(dot(d, dir) / max(h.w, 1.0), dot(d, float2(-dir.y, dir.x)));
                 float r = max(h.z, 0.01);
-                // A ragged hole: its outline wanders (big lobes and fine teeth), the more so the bigger it is
-                float rag = 0.55 + 0.9 * Fbm(q / r * 1.4 + float2(k * 7.1, seed * 3.0), 3);
-                keep = min(keep, (length(q) / (r * rag) - 1.0) * r * 4.0);
-                // Many holes split on along the cloths (the weave gives up or down the panel): a tapering rip
-                float ripLen = r * (1.5 + 3.0 * frac(hk * 13.7)) * step(0.35, frac(hk * 5.3));
-                float along = d.y * (frac(hk * 29.1) > 0.5 ? 1.0 : -1.0);
-                if (ripLen > 0.0 && along > 0.0)
-                {
-                    float t = saturate(along / ripLen);
-                    float halfW = r * 0.3 * (1.0 - t) * (0.5 + Noise(float2(along * 6.0, k * 3.3 + seed)));
-                    float wander = (Noise(float2(along * 1.5, k * 5.1 + seed)) - 0.5) * r * 0.8;
-                    keep = min(keep, max((abs(d.x - wander) - halfW) * 6.0, (along - ripLen) * 3.0));
-                }
+                float lenUp = min(r * max(h.w, 1.0) * 1.5, 4.0);
+                if (dot(d, d) > 3.0 * (lenUp + r) * (lenUp + r)) continue;   // most of the canvas is far from any hole
+                float hk = Hash21(float2(k * 1.7, seed));
+                // Canvas gives along its threads: a small ragged hole and tears running from it up and down the cloth, shorter
+                // ones across; a chain shot rips one long gash any way
+                float ang = h.w > 1.5 ? hk * 6.2831853 : (hk - 0.5) * 0.7;
+                float2 dir = float2(sin(ang), cos(ang));
+                float2 q = float2(dot(d, float2(dir.y, -dir.x)), dot(d, dir));
+                float rag = Noise(q / r * 2.6 + float2(k * 7.1, seed * 3.0));
+                float core = length(q) - r * (0.25 + 0.4 * rag);
+                q.x += (rag - 0.5) * r * 0.35;
+                float y1 = abs(q.y - lenUp * 0.5 * (frac(hk * 13.7) - 0.5)), x1 = abs(q.x - r * (frac(hk * 29.1) - 0.5));
+                float lenX = r * (0.4 + 0.9 * frac(hk * 5.3));
+                float up = max(abs(q.x) - r * 0.3 * (1.0 - y1 / lenUp), y1 - lenUp);
+                float over = max(abs(q.y) - r * 0.2 * (1.0 - x1 / lenX), x1 - lenX);
+                keep = min(keep, min(core, min(up, over)) * 4.0);
             }
             float D = _SailDamage;
             if (D > 0.01)
             {
-                // Wear: big ragged gaps with frayed edges and loose flecks around them, more and wider with the damage,
-                // a little longer up and down the panels (the seams hold across, the cloth gives along)
-                float2 p = float2(m.x * 0.55, m.y * 0.4) + seed * 11.0;
-                float field = Fbm(p);
-                float t = 0.74 - 0.3 * pow(abs(D), 0.9);
-                keep = min(keep, (t - field) * 7.0);
+                // Wear: rips between the threads here and there, more and wider with the damage
+                float2 c = float2(m.x / 1.3, m.y / 3.4);
+                c.y += Hash21(float2(floor(c.x), seed * 5.0));
+                float2 id = floor(c), in01 = frac(c) - 0.5;
+                float h1 = Hash21(id + seed * 17.0);
+                if (h1 < D * 0.4)
+                {
+                    float h2 = frac(h1 * 57.31);
+                    float len = 0.4 + 1.1 * h2, y = abs(in01.y * 3.4);
+                    float wander = (Noise(float2(m.y * 2.2, id.x)) - 0.5) * 0.35;
+                    float halfW = (0.03 + 0.17 * D * frac(h1 * 91.7)) * (1.0 - y / len);
+                    keep = min(keep, max(abs(in01.x * 1.3 - wander) - halfW, y - len) * 4.0);
+                }
                 // The free edges fray and tear away (not the edge it hangs from)
                 float edgeD = min(min(n01.x, 1.0 - n01.x) * size.x, (1.0 - n01.y) * size.y);
-                float fray = D * D * 3.0 * Fbm(m * 1.3 + seed * 3.0, 3);
+                float fray = D * D * 2.0 * Noise(m * 1.7 + seed * 3.0);
                 keep = min(keep, edgeD + 0.15 * (1.0 - saturate(D * 3.0)) - fray);   // light wear: edges whole, no dark rim
+            }
+            // In rags (MECHANICS.md M2.11): strips of it left on the yard (the stay), long and short, some gone altogether
+            float rags = _SailFlow.z;
+            if (rags > 0.01)
+            {
+                float sx = m.x + (Noise(float2(m.y * 0.9, seed * 9.0 + m.x * 0.15)) - 0.5) * 0.9;
+                float left = 1.1 * pow(abs(Noise(float2(sx * 0.55, seed * 13.0))), 1.6) + 0.3 * Noise(float2(sx * 2.6, seed * 7.0)) - 0.02;
+                keep = min(keep, (lerp(1.3, left, rags) - n01.y) * size.y);
             }
             return keep;
         }
@@ -451,7 +465,7 @@ Shader "SailingGame/SailCanvas"
                 // Some edges scorched black by the hot shot and powder, others just frayed and grubby
                 float scorch = Noise(m * 1.1 + _SailState.z * 4.0);
                 float rim = 1.0 - smoothstep(0.0, 0.05 + 0.2 * scorch, keep);
-                albedo *= lerp(half3(1, 1, 1), lerp(half3(0.55, 0.5, 0.43), half3(0.12, 0.1, 0.08), scorch),
+                albedo *= lerp(half3(1, 1, 1), lerp(half3(0.55, 0.5, 0.43), half3(0.26, 0.22, 0.18), scorch),
                                rim * (0.6 + 0.4 * Noise(m * 9.0)));
                 float soot = _SailDamage * (0.5 + 0.5 * Noise(m * 0.4 + _SailState.z * 2.0));
                 albedo *= lerp(half3(1, 1, 1), half3(0.62, 0.58, 0.52), saturate(soot * 0.7));

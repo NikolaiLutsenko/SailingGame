@@ -170,6 +170,7 @@ namespace SailingGame.Ship
             {
                 var r = ropes[i];
                 if (!sails.Clew(r.lead.sail, r.lead.side, out var clew)) { spans[i] = default; r.length = 0f; continue; }
+                if (sails.ClewLoose(r.lead.sail, r.lead.side)) { spans[i] = default; r.length = 0f; continue; }   // torn loose
                 float slack = Taut;
                 if (r.lead.kind == SailRopeLeads.Kind.Course)
                 {

@@ -61,6 +61,12 @@ namespace SailingGame.Ship
         // square: the mast behind it (yard frame: x, z of its axis at the head and the foot of the sail); 0 = not known
         public int mast;
         public float2 mastHead, mastFoot;
+        // shot away (MECHANICS.md -> M2.11): the clews torn loose, 0..1 (square: A = at -x, B = at +x; the others: B), torn
+        // to rags, and where the wind blows (the mesh's space; its length 0..1 = how hard)
+        public float freeA, freeB, rags;
+        public float3 blow;
+        public float limp;          // 0..1: on a mast that fell, hanging by its weight
+        public float3 down;         // the way down then (the mesh's space)
     }
 
     /// <summary>
@@ -248,6 +254,20 @@ namespace SailingGame.Ship
                            f.p0.y - math.lerp(down, a * bunch, gu),
                            math.lerp(f.p0.z, f.p1.z, a * set) + f.bowSign * (belly + wobble));
 
+            if (f.freeA + f.freeB > 0.01f && set > 0.01f)
+            {
+                // Clews torn loose: one — its half of the sail folds about the line from its yardarm to the clew still
+                // held; both — the whole sail streams from the yard
+                float both = f.freeA * f.freeB, v = (u + 1f) * 0.5f;
+                float3 headA = f.p0 - new float3(f.w0, 0f, 0f), headB = f.p0 + new float3(f.w0, 0f, 0f);
+                float3 clewA = f.p1 - new float3(f.w1, 0f, 0f), clewB = f.p1 + new float3(f.w1, 0f, 0f);
+                p = Flap(f, p, headB, clewA, clewB, math.saturate(v + a - 1f), (f.freeB - both) * set, 1.3f);
+                p = Flap(f, p, headA, clewB, clewA, math.saturate(a - v), (f.freeA - both) * set, 4.4f);
+                p = Flap(f, p, headA, headB, f.p1, a, both * set, u * (1.2f + 4f * f.rags));
+            }
+
+            if (f.limp > 0f) p = math.lerp(p, Hang(f, f.p0 + new float3(u * f.w0, 0f, 0f), new float3(1f, 0f, 0f), a, height, u), f.limp * set);
+
             if (f.mast != 0)
             {
                 // Laid back against the mast by a wind from ahead: the cloth stops at its fore side and drapes from there
@@ -273,6 +293,40 @@ namespace SailingGame.Ship
             u01 = new float2((u + 1f) * 0.5f, a);
         }
 
+        /// <summary>
+        /// The part of a sail that has lost its corner flaps about the line a–b that still holds: turned downwind about it,
+        /// waves running out to the loose corner. <paramref name="corner"/> = where that corner was; q = 0 at the line .. 1 at it.
+        /// </summary>
+        static float3 Flap(in SailFrame f, float3 p, float3 a, float3 b, float3 corner, float q, float amount, float seed)
+        {
+            if (amount < 0.01f || q <= 0f) return p;
+            float3 n = math.normalizesafe(b - a), r = p - a;
+            float3 lift = math.normalizesafe(math.cross(n, corner - a));
+            float downwind = math.dot(lift, f.blow);
+            float hard = math.length(f.blow);
+            float wave = math.sin(f.flutter - 3f * q + f.phase + seed) + 0.4f * math.sin(2f * f.flutter - 6f * q + seed * 2f);
+            float angle = amount * math.smoothstep(0f, 0.6f, q) * (1.25f * downwind + (0.1f + (0.28f + 0.1f * f.rags) * hard) * wave);
+            math.sincos(angle, out float sn, out float cs);
+            return a + r * cs + math.cross(n, r) * sn + n * (math.dot(n, r) * (1f - cs));
+        }
+
+        /// <summary>
+        /// Canvas hanging free from its yard on a mast that fell: down from the point of the yard it is bent to, whichever
+        /// way the yard lies (on end: along it, held off a little), blown downwind and flapping. t = 0 at the yard .. 1 at the foot.
+        /// </summary>
+        static float3 Hang(in SailFrame f, float3 from, float3 yard, float t, float height, float u)
+        {
+            float onEnd = math.dot(f.down, yard);
+            float hard = math.length(f.blow);
+            // The wind lifts the foot most, and lets it fall and lifts it again
+            float gust = 0.75f + 0.25f * math.sin(1.1f * f.time + f.phase) + 0.15f * math.sin(2.7f * f.time + 2f * f.phase);
+            float3 dir = math.normalizesafe(f.down + new float3(0f, -0.35f * onEnd * onEnd, 0f) + f.blow * ((0.35f + 0.75f * t) * gust));
+            float3 off = math.normalizesafe(math.cross(yard, dir));
+            float flap = math.sin(f.flutter - 5f * t + 1.5f * u + f.phase) + 0.45f * math.sin(2f * f.flutter - 9f * t - 3f * u);
+            float wave = t * (math.min(0.07f * height, 0.5f) * math.sin(6.5f * u + f.phase) + math.min(0.14f * height, 1.2f) * (0.1f + hard) * flap);
+            return from + dir * (t * height) + off * wave;
+        }
+
         /// <summary>What one column of a square sail's cloth has in common from head to foot.</summary>
         struct Column
         {
@@ -287,7 +341,7 @@ namespace SailingGame.Ship
             k.height = math.max(f.p0.y - f.p1.y, 0.1f);
             float u = k.u = Across01(c) * 2f - 1f;
             float across = k.across = 1f - u * u;
-            k.corner = u * u * u * u;
+            k.corner = u * u * u * u * (1f - (u < 0f ? f.freeA : f.freeB));   // a clew torn loose is held by nothing
             k.side = math.smoothstep(0.7f, 1f, math.abs(u)) * (0.75f + 0.25f * math.sign(u * f.flowSign));
             // The corners come up sooner and go in toward the middle of the yard; the middle of the foot hangs lowest
             k.gu = math.saturate(f.gather * (1f + 0.35f * math.abs(u)));
@@ -346,10 +400,14 @@ namespace SailingGame.Ship
             float belly = f.w0 * 4f * t * (1f - t) * math.lerp(math.lerp(0.25f, 1f, math.sin(Pi * sL)), 1f, t);
             // The grid closes in on the clew (t = 1), held by the sheet: the waves fade out before it instead of piling
             // into the corner; they are strongest along the free foot and leech in between
-            float clew = math.saturate((1f - t) * 2.5f);
+            float clew = math.lerp(math.saturate((1f - t) * 2.5f), 1f, f.freeB);   // (torn loose it is free to wave)
             float wobble = f.depth * Wave(f, t * foot) * Mod(f, sL * luff) * Amp(f, t * clew) * math.min(t * 4f, 1f) * clew;
             float free = math.smoothstep(0.75f, 1f, math.abs(sL * 2f - 1f)) * math.sin(Pi * t);      // the foot and the leech
             if (free > 0.01f) wobble += SideFlutter * free * EdgeFlutter(f, t * foot, 5f * foot / rows, sL > 0.5f ? 1.1f : 4.2f, sL > 0.5f ? f.burstA : f.burstB);
+            // Streaming from the stay like a flag
+            if (f.freeB > 0.01f)
+                belly += f.freeB * foot * t * (0.03f + 0.09f * math.length(f.blow))
+                       * (math.sin(f.flutter - 5f * t + 1.5f * sL + f.phase) + 0.4f * math.sin(2f * f.flutter - 9f * t + (3f + 5f * f.rags) * sL));
             p += f.p3 * (belly + f.leeward * wobble);
             p = f.p0 + (p - f.p0) * f.deployed;
             m = new float2(sL * luff, t * foot);
@@ -370,6 +428,9 @@ namespace SailingGame.Ship
             float leech = SideFlutter * math.smoothstep(0.7f, 1f, u) * math.sin(Pi * v);
             if (leech > 0.01f) wobble += leech * EdgeFlutter(f, v * luff, 5f * luff / rows, 2.6f, f.burstA);
             p += new float3(f.leeward, 0f, 0f) * (belly + wobble);
+            // The clew torn off the boom: the sail folds about the line from the peak to the tack
+            p = Flap(f, p, f.p2, f.p0, f.p3, math.saturate(u + v - 1f), f.freeB, 2.2f);
+            if (f.limp > 0f) p = math.lerp(p, Hang(f, math.lerp(f.p1, f.p2, u), math.normalizesafe(f.p2 - f.p1), v, luff, u), f.limp);
             m = new float2(u * head, v * luff);
             u01 = new float2(u, v);
         }

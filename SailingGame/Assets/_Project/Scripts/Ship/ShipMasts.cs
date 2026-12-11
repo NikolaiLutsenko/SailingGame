@@ -19,7 +19,7 @@ namespace SailingGame.Ship
     /// <see cref="Restore"/> puts everything back at once (a new battle).
     /// </summary>
     [DefaultExecutionOrder(-50)]   // before ShipHull.Awake: the masts are cut into parts before the shadow twins are made
-    public class ShipMasts : MonoBehaviour
+    public partial class ShipMasts : MonoBehaviour
     {
         [Serializable]
         public class Mast
@@ -267,6 +267,7 @@ namespace SailingGame.Ship
                             sails.FreezeSail(s, m.pivot, sails.sails[s].kind == ShipSails.SailKind.Staysail);
             }
 
+            UpdateRopes();
             Vector3 carrier = rb != null ? rb.GetPointVelocity(m.pivot.position) : Vector3.zero;
             HitEffects.Instance?.Splinters(m.pivot.position + m.pivot.up * 0.3f, parent.TransformDirection(st.dir), carrier, splinters);
             Debug.Log($"[Masts] {name}: {m.name} goes over the side (fall {st.gravityK:F2}x, twist {st.twist:F0}°, " +
@@ -300,9 +301,10 @@ namespace SailingGame.Ship
             st.angle = 0f;
             m.pivot.localPosition = st.homePos;
             m.pivot.localRotation = st.homeRot;
-            foreach (var go in m.rigging) if (go != null) go.SetActive(true);
+            foreach (var go in m.rigging) if (go != null) go.SetActive(RiggingStands(go));
             if (zones != null) zones.SetMastActive(i, true);
             ResetParts(i);
+            UpdateRopes();
             if (sails != null)
             {
                 foreach (var y in sails.yards) if (y != null && y.IsChildOf(m.pivot)) sails.ThawYard(y);
@@ -311,7 +313,7 @@ namespace SailingGame.Ship
                     for (int s = 0; s < sailMast.Length; s++)
                     {
                         if (sailMast[s] != i && sailFoot[s] != i) continue;
-                        if (IsDown(sailMast[s]) || IsDown(sailFoot[s])) continue;
+                        if (IsDown(sailMast[s]) || IsDown(sailFoot[s]) || StayGone(s)) continue;
                         sails.UnfreezeSail(s);
                     }
             }
@@ -335,6 +337,7 @@ namespace SailingGame.Ship
                 if (zones != null) zones.SetMastActive(i, true);
             }
             for (int i = 0; i < masts.Length; i++) ResetParts(i);
+            UpdateRopes();
             if (sails != null) sails.Unfreeze();
         }
 
@@ -393,6 +396,7 @@ namespace SailingGame.Ship
         void Update()
         {
             if (state == null) return;
+            if (ropeMeshes == null) FindRopes();
             using var perf = PerfTimer.Measure("Masts");
             float dt = Time.deltaTime;
             UpdateParts(dt);
@@ -689,7 +693,7 @@ namespace SailingGame.Ship
             Vector3 d = parent.InverseTransformDirection(shotVelocity);
             d.y = 0f;
             if (d.sqrMagnitude < 1e-4f) d = new Vector3(UnityEngine.Random.value < 0.5f ? -1f : 1f, 0f, 0f);
-            d.Normalize();
+            d = Quaternion.AngleAxis(UnityEngine.Random.Range(-directionJitter, directionJitter), Vector3.up) * d.normalized;
             if (Mathf.Abs(d.x) < 0.6f) d = new Vector3((d.x >= 0f ? 1f : -1f) * 0.6f, 0f, (d.z >= 0f ? 1f : -1f) * 0.8f);
             p.axis = Vector3.Cross(Vector3.up, d.normalized).normalized;
             p.down = true;
@@ -698,6 +702,7 @@ namespace SailingGame.Ship
             p.speed = 0.1f + 0.15f * UnityEngine.Random.value;
             p.rest = Mathf.Lerp(partHang.x, partHang.y, UnityEngine.Random.value);
             HideRigOf(i, p);
+            UpdateRopes();
             // A pennant at the masthead goes with the topmost part
             foreach (Transform c in masts[i].pivot)
                 if (c.name == "Pennant" && masts[i].pivot.InverseTransformPoint(c.position).y > p.cutY) c.SetParent(p.pivot, true);
@@ -725,7 +730,8 @@ namespace SailingGame.Ship
                         if (sl.frame.IsChildOf(p.pivot)) sails.FreezeSail(s, p.pivot, false);
                         continue;
                     }
-                    // A staysail whose head is on the part: its stay is gone
+                    // A staysail whose stay runs down to the part of this mast, or whose head is on it: its stay is gone
+                    if (sailFoot != null && sailFoot[s] == i && OnPart(i, p, sl.p0)) { sails.FreezeSail(s, p.pivot, true); continue; }
                     if (sailMast == null || sailMast[s] != i) continue;
                     float head = masts[i].pivot.InverseTransformPoint(transform.TransformPoint(sl.p1)).y;
                     if (head > p.cutY) sails.FreezeSail(s, p.pivot, true);
@@ -765,6 +771,7 @@ namespace SailingGame.Ship
             p.pivot.localRotation = p.homeRot;
             foreach (var go in p.hidden) if (go != null) go.SetActive(true);
             p.hidden.Clear();
+            UpdateRopes();
             if (zones != null)
             {
                 foreach (var y in p.yards) zones.SetYardActive(y, true);
@@ -781,8 +788,8 @@ namespace SailingGame.Ship
                 {
                     var sl = sails.sails[s];
                     bool mine = sl.frame != null ? sl.frame.IsChildOf(p.pivot)
-                              : sailMast != null && sailMast[s] == i && masts[i].pivot.InverseTransformPoint(transform.TransformPoint(sl.p1)).y > p.cutY;
-                    if (!mine) continue;
+                              : sailMast != null && (sailMast[s] == i && OnPart(i, p, sl.p1) || sailFoot[s] == i && OnPart(i, p, sl.p0));
+                    if (!mine || StayGone(s)) continue;
                     // Still on a part that is down (the topgallant while the topmast is not up): stays frozen
                     bool stillDown = false;
                     for (int k = 0; k < 2; k++)
