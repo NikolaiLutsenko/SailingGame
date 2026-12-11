@@ -189,6 +189,9 @@ namespace SailingGame.World
                 for (int i = 0; i < res; i++)
                 {
                     int k = j * res + i;
+                    // v16: the land has the rock of the island it belongs to (a mainland lies along a whole edge of
+                    // the map: "the nearest centre" gave its far ends to other islands)
+                    if (m.owner != null && m.owner[k] >= 0 && m.height[k] > 0f) { kind[k] = isKind[m.owner[k]]; continue; }
                     // every cell, deep water too (was: none below −6 m, which left those cells "limestone" — white sand
                     // under a golden or black beach, and the line between them followed the 16 m grid)
                     float x = m.WorldX(i), z = m.WorldZ(j), best = float.MaxValue;
@@ -206,8 +209,8 @@ namespace SailingGame.World
         }
 
         /// <summary>
-        /// River courses (MECHANICS.md M19.11 / M19.13), 0…1 per map cell: the area draining through a cell (D8, lowest
-        /// neighbour), from 25 cells, fully from 200, blurred ±1 cell. IslandMap darkens the forest floor there, the
+        /// River courses (MECHANICS.md M19.11 / M19.13), 0…1 per map cell: the area draining through a cell (v16: over
+        /// the pit-free surface of MapGen/Drainage), from 25 cells, fully from 200, blurred ±1 cell. IslandMap darkens the forest floor there, the
         /// scatter grows the forest denser over it (a dark floor under sparse trees looked like trees on bare earth).
         /// </summary>
         public static float[] ChannelMap(MapData map)
@@ -220,24 +223,10 @@ namespace SailingGame.World
                 int i = k % res, j = k / res;
                 if (h[k] > 0f && i > 0 && j > 0 && i < res - 1 && j < res - 1) order.Add(k);
             }
-            var area = new float[n];
-            if (order.Count > 0)
-            {
-                order.Sort((p, q) => h[q].CompareTo(h[p]));   // highest first
-                int[] off = { -1, 1, -res, res, -res - 1, -res + 1, res - 1, res + 1 };
-                float[] offD = { 1f, 1f, 1f, 1f, 1.414f, 1.414f, 1.414f, 1.414f };
-                foreach (int k in order) area[k] += 1f;
-                foreach (int k in order)
-                {
-                    int best = -1; float bestS = 0f;
-                    for (int o = 0; o < 8; o++)
-                    {
-                        float sl = (h[k] - h[k + off[o]]) / offD[o];
-                        if (sl > bestS) { bestS = sl; best = k + off[o]; }
-                    }
-                    if (best >= 0 && h[best] > 0f) area[best] += area[k];
-                }
-            }
+            // v16 (M19.27): over a pit-free surface (MapGen/Drainage), so a course runs on to the sea. With the plain
+            // lowest-neighbour rule every pit ended it: on seed 16 a fifth of the land drained to the sea and the
+            // largest course gathered 3 ha — the dark floors and the denser forest were scraps
+            var area = order.Count > 0 ? Drainage.Compute(h, res, 0.01f).area : new float[n];
             var channel = new float[n];
             for (int k = 0; k < n; k++) channel[k] = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((area[k] - 25f) / 175f));
             var tmp = new float[n];

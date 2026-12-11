@@ -130,6 +130,9 @@ namespace SailingGame.World
             public string subTimes = "";  // finer: each pass of the generator and of Build, ms (MapGenTimes)
             public Color32[] minimap;
             public Color32[] hudMinimap;
+            // v16: the same two with the shoals a big ship grounds on marked (MapMinimap.ShoalDepth); null on the ice
+            public Color32[] minimapDeep;
+            public Color32[] hudMinimapDeep;
             /// <summary>Water map for the sea shader, RGBA half per map vertex: ground height (m), distance to land (m),
             /// sea-floor brightness (0…1, blurred), 1.</summary>
             public ushort[] water;
@@ -582,6 +585,9 @@ namespace SailingGame.World
         public MapData NextMap => pending != null && pending.Status == TaskStatus.RanToCompletion ? pending.Result.map : null;
         /// <summary>The next map's minimap (<see cref="MinimapSize"/>², row 0 = south); null while it is being made.</summary>
         public Color32[] NextMinimap => pending != null && pending.Status == TaskStatus.RanToCompletion ? pending.Result.minimap : null;
+        /// <summary>v16: the next map's minimap with the shoals a big ship grounds on marked; null while it is being made
+        /// and on the ice (then <see cref="NextMinimap"/> serves).</summary>
+        public Color32[] NextMinimapDeep => pending != null && pending.Status == TaskStatus.RanToCompletion ? pending.Result.minimapDeep : null;
         /// <summary>Making the next map failed (the exception is logged when the battle takes it).</summary>
         public bool NextFailed => pending != null && pending.IsFaulted;
         /// <summary>How far the next map is (0…1) and what is being made now — for the pre-battle window's progress bar.</summary>
@@ -710,9 +716,26 @@ namespace SailingGame.World
             Debug.Log($"[Map] seed {lastSeed}: ice made in {b.seconds:F2} s (worker); stages: {b.stages}");
         }
 
+        // v16: the battle minimap's two pictures (plain / shoals marked for a big ship) and which one is shown
+        Color32[] hudPlain, hudDeep;
+        bool hudShowsDeep;
+
+        /// <summary>v16: the battle minimap marks the shoals for a ship that grounds on them (a draft of
+        /// ShipCollisions.deepDraft or more) and not for one that sails over them. Cheap to call every frame.</summary>
+        public void ShowShoals(bool deepDraft)
+        {
+            if (deepDraft == hudShowsDeep || hudMinimapTex == null) return;
+            var px = deepDraft ? hudDeep : hudPlain;
+            if (px == null) return;
+            hudShowsDeep = deepDraft;
+            hudMinimapTex.SetPixels32(px);
+            hudMinimapTex.Apply(true, false);
+        }
+
         void SetHudMinimap(Built b)
         {
             if (b.hudMinimap == null) return;
+            hudPlain = b.hudMinimap; hudDeep = b.hudMinimapDeep; hudShowsDeep = false;
             if (hudMinimapTex == null)
                 hudMinimapTex = new Texture2D(HudMinimapSize, HudMinimapSize, TextureFormat.RGBA32, true)
                 {
@@ -833,6 +856,8 @@ namespace SailingGame.World
             {
                 b.minimap = MapMinimap.Pixels(map, MinimapSize);
                 b.hudMinimap = MapMinimap.Pixels(map, HudMinimapSize);
+                b.minimapDeep = MapMinimap.Pixels(map, MinimapSize, MapMinimap.ShoalDepth);
+                b.hudMinimapDeep = MapMinimap.Pixels(map, HudMinimapSize, MapMinimap.ShoalDepth);
             }
             MapGenTimes.Mark("minimaps");
             p.Step("Ліс і камені", 0.82f);

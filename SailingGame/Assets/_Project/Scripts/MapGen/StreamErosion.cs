@@ -16,12 +16,23 @@ namespace SailingGame.MapGen
         public const int Iterations = 28;
         public const float K = 0.035f;       // per iteration, × √(area, units²); 0.0045 barely showed, 0.04 shaved the land 14 %;
                                              // v10: 0.025 → 0.035 to keep the valleys as deep with the channel threshold and blur below
-        public const float Talus = 0.9f;     // steepest a valley side stays (rise / run, ≈ 42°)
+        public const float Talus = 0.75f;    // steepest a valley side stays (rise / run, 37 deg; 0.9 = 42 deg before v16)
         // 2026-12-09 (v10, the user's "staircase" on the beaches): a channel only where enough water gathers. Without it
         // every coast cell with a few cells of slope above it cut itself toward the sea (× 0.22 over 28 steps) along its
         // D8 line: a comb of one-cell grooves along every coast that the sand filled in rectangles
-        public const float ChannelCells = 8f;    // a cell cuts from 4 cells of area draining through it, fully from 32 (24 left the slopes smooth)
+        public const float ChannelCells = 20f;   // a cell cuts from 10 cells of area draining through it, fully from 80.
+        // v16: was 8 (from 4, fully from 32). With whole catchments the water gathers as it should, and 8 cut a gully
+        // every 80 m or so: the whole flank was gully walls (seed 3: 36 % of the land steeper than 45 deg)
         public const int SmoothRadius = 1;       // the cut is blurred over ±1 cell: no one-cell slots, V valleys stay
+
+        // v16 (2026-12-11, MECHANICS.md M19.27): the water is routed over a pit-free surface (Drainage), so the
+        // catchments are whole and the trunk valleys reach the sea. Before, every pit ended a stream: half the land
+        // never drained to the sea and the largest catchment was 1.4 % of its island
+        public const float FillEps = 0.004f;     // rise per cell of a filled pit, units
+        // valley floors (v16): a stream that gathers FloorCells of land gets a flat floor, FloorMaxCells wide on each
+        // side from FloorFullCells — the alluvium a real river lays down; the incision alone leaves V slots to the sea
+        public const float FloorCells = 350f, FloorFullCells = 4000f, FloorMaxCells = 2.6f;
+        public const float FloorSlope = 0.03f;   // rise per unit of distance across the floor
 
         public static void Run(float[] h, int res, float cell)
         {
@@ -33,60 +44,30 @@ namespace SailingGame.MapGen
                 if (h[k] > 0f && i > 0 && j > 0 && i < res - 1 && j < res - 1) land.Add(k);
             }
             if (land.Count == 0) return;
-            int[] order = land.ToArray();
-            float[] keys = new float[order.Length];
-            var rcv = new int[n];
-            var dist = new float[n];
-            var area = new float[n];
-            int[] off = { -1, 1, -res, res, -res - 1, -res + 1, res - 1, res + 1 };
-            float diag = cell * 1.41421356f;
-            float[] offD = { cell, cell, cell, cell, diag, diag, diag, diag };
             float cellA = cell * cell;
             var h0 = (float[])h.Clone();
 
             for (int it = 0; it < Iterations; it++)
             {
-                // lowest first
-                for (int q = 0; q < order.Length; q++) keys[q] = h[order[q]];
-                Array.Sort(keys, order);
-                // receivers: the steepest way down
-                foreach (int k in order)
+                var dr = Drainage.Compute(h, res, FillEps);
+                // implicit incision, lowest first (each cell's receiver is already done). A cell in a pit lies below
+                // the way out: the same formula lifts it toward its receiver — the pit silts up
+                foreach (int k in dr.order)
                 {
-                    int best = k;
-                    float bestS = 0f, bd = cell;
-                    for (int o = 0; o < 8; o++)
-                    {
-                        int nb = k + off[o];
-                        float s = (h[k] - h[nb]) / offD[o];
-                        if (s > bestS) { bestS = s; best = nb; bd = offD[o]; }
-                    }
-                    rcv[k] = best;
-                    dist[k] = bd;
-                    area[k] = cellA;
-                }
-                // drainage area, highest first
-                for (int q = order.Length - 1; q >= 0; q--)
-                {
-                    int k = order[q], r = rcv[k];
-                    if (r != k && h[r] > 0f) area[r] += area[k];
-                }
-                // implicit incision, lowest first (each cell's receiver is already done)
-                foreach (int k in order)
-                {
-                    int r = rcv[k];
-                    if (r == k) continue;
-                    float ch = MapMath.Smoothstep(ChannelCells * 0.5f, ChannelCells * 4f, area[k] / cellA);
-                    float f = K * (float)Math.Sqrt(area[k]) / dist[k] * ch;
+                    int r = dr.rcv[k];
+                    float areaU = dr.area[k] * cellA;
+                    float ch = MapMath.Smoothstep(ChannelCells * 0.5f, ChannelCells * 4f, dr.area[k]);
+                    float f = K * (float)Math.Sqrt(areaU) / (dr.dist[k] * cell) * ch;
                     float hr = Math.Max(0f, h[r]);
                     float nh = (h[k] + f * hr) / (1f + f);
                     h[k] = Math.Max(nh, 0.05f);   // land stays land: the coast is set before
                 }
                 // talus: a side steeper than Talus gives material down to its lowest neighbour
-                foreach (int k in order)
+                foreach (int k in dr.order)
                 {
-                    int r = rcv[k];
-                    if (r == k || h[r] <= 0f) continue;
-                    float lim = Talus * dist[k];
+                    int r = dr.rcv[k];
+                    if (h[r] <= 0f) continue;
+                    float lim = Talus * dr.dist[k] * cell;
                     float d = h[k] - h[r] - lim;
                     if (d > 0f) { h[k] -= d * 0.5f; h[r] += d * 0.5f; }
                 }
@@ -107,6 +88,33 @@ namespace SailingGame.MapGen
                         (pass == 0 ? tmp : cut)[k] = acc / (2 * SmoothRadius + 1);
                     }
             foreach (int k in land) h[k] = Math.Max(0.05f, h0[k] - cut[k]);
+
+            // the pits the talus and the blur left are filled: every stream runs on to the sea
+            var fin = Drainage.Compute(h, res, FillEps);
+            foreach (int k in fin.order) h[k] = Math.Max(h[k], fin.filled[k]);
+
+            // valley floors: the ground beside a large stream comes down to the stream's level
+            var trunk = new bool[n];
+            bool any = false;
+            foreach (int k in fin.order)
+                if (fin.area[k] >= FloorCells) { trunk[k] = true; any = true; }
+            if (any)
+            {
+                var toTrunk = new float[n];
+                var nearTrunk = new int[n];
+                DistanceField.Compute(trunk, res, toTrunk, nearTrunk);
+                foreach (int k in fin.order)
+                {
+                    float d = toTrunk[k];
+                    if (d <= 0f || d > FloorMaxCells + 2.5f) continue;
+                    int t = nearTrunk[k];
+                    float w = FloorMaxCells * MapMath.Smoothstep(FloorCells, FloorFullCells, fin.area[t]);
+                    if (w <= 0f) continue;
+                    // flat (a slight rise) across the floor, then back up to the old slope over two cells
+                    float floor = h[t] + FloorSlope * d * cell + Math.Max(0f, d - w) * cell * 0.45f;
+                    if (floor < h[k]) h[k] = MapMath.Lerp(h[k], floor, MapMath.Smoothstep(w + 2.5f, w, d));
+                }
+            }
         }
     }
 }

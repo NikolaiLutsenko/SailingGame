@@ -12,5 +12,7 @@
   <ItemGroup>
     <Compile Include="*.cs" />
     <Compile Include="../../SailingGame/Assets/_Project/Scripts/MapGen/**/*.cs" />
+    <!-- the game's minimap painter (the minimaps mode): the pictures are the ones the player sees -->
+    <Compile Include="../../SailingGame/Assets/_Project/Scripts/World/MapMinimap.cs" />
   </ItemGroup>
 </Project>

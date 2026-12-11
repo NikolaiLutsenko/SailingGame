@@ -30,6 +30,16 @@ namespace SailingGame.UI
         }
 
         public Entry[] ships = new Entry[0];
+
+        /// <summary>The chosen ship grounds on the shoals (its draft is ShipCollisions.deepDraft or more).</summary>
+        bool PlayerDrawsDeep()
+        {
+            if (ships.Length == 0) return false;
+            var me = ships[Mathf.Clamp(playerIndex, 0, ships.Length - 1)];
+            var hull = me != null && me.player != null ? me.player.GetComponent<ShipHull>() : null;
+            float deep = ShipCollisions.Instance != null ? ShipCollisions.Instance.deepDraft : 5f;
+            return hull != null && hull.Draft >= deep;
+        }
         public BattleManager battle;
         public ShipCamera shipCamera;
         public WindStreaks streaks;
@@ -517,6 +527,8 @@ namespace SailingGame.UI
 
             // the picture: made on the map's worker thread, here only copied into a texture
             var px = islands.NextMinimap;
+            // v16: a ship that grounds on the shoals (M16.6) sees them marked on the map
+            if (PlayerDrawsDeep() && islands.NextMinimapDeep != null) px = islands.NextMinimapDeep;
             if (px != null && px != shownPixels && Event.current.type == EventType.Layout)
             {
                 if (minimap == null)

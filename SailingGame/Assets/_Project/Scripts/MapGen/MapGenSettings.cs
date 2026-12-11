@@ -71,6 +71,10 @@ namespace SailingGame.MapGen
         public ThemeProfile[] themes = ThemeProfile.Defaults();
         /// <summary>Relative chance of each map style, in <see cref="MapStyle"/> order (Scattered, Chain, MainIsland).</summary>
         public float[] styleWeights = { 1f, 1f, 1f };
+        /// <summary>v16: share of the maps (not the sandy ones) that are a Coast — a mountain range along one edge of the
+        /// map and islands off it — or a Strait: two such coasts on opposite edges. Drawn apart from styleWeights, so
+        /// the other maps keep the style they had.</summary>
+        public float coastChance = 0.13f, straitChance = 0.08f;
 
         // ---- Sea floor ----
         /// <summary>Mean depth of the open sea, meters.</summary>
@@ -85,5 +89,5 @@ namespace SailingGame.MapGen
         public HydraulicErosion.Params erosionParams = new HydraulicErosion.Params();
     }
 
-    public enum MapStyle { Scattered = 0, Chain = 1, MainIsland = 2 }
+    public enum MapStyle { Scattered = 0, Chain = 1, MainIsland = 2, Coast = 3, Strait = 4 }
 }

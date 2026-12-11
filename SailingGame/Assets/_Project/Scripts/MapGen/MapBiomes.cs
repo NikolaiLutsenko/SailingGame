@@ -19,8 +19,9 @@ namespace SailingGame.MapGen
     {
         /// <param name="seaRock">0…1 per cell: rocky sea floor hint (off cliffs, around skerries, hidden rocks)</param>
         /// <param name="seaSand">sandy sea floor hint (off low sandy islands, sandbanks, atoll lagoons)</param>
+        /// <param name="seaMud">v16: muddy sea floor whatever the depth (the rias)</param>
         public static byte[] Classify(MapData m, int[] owner, float[] coastDistCells, bool[] reef, float[] seaRock,
-                                      bool[] seaSand, ulong seed)
+                                      bool[] seaSand, bool[] seaMud, ulong seed)
         {
             int res = m.resolution;
             float cell = m.cellSize;
@@ -37,6 +38,7 @@ namespace SailingGame.MapGen
                     float hk = h[k];
                     if (hk < 0f)
                     {
+                        if (seaMud != null && seaMud[k]) { biome[k] = (byte)Biome.SeabedMud; continue; }
                         biome[k] = (byte)SeaFloor(m, k, i, j, z, hk, reef, seaRock, seaSand, sBed, sBed2);
                         continue;
                     }
@@ -67,7 +69,12 @@ namespace SailingGame.MapGen
                     {
                         float v = 0.5f + 0.5f * Noise2D.Fbm(sVeg, x / 260f, z / 260f, 3) + 0.12f * Noise2D.Fbm(sVeg2, x / 55f, z / 55f, 2);
                         // forest thins out toward the rock line and on steep ground
-                        float chance = forest - Math.Max(0f, hk - (rockLine - 50f)) / 60f - 0.8f * Math.Max(0f, slope - 1f);   // v11: thins from slope 1 (was 0.75)
+                        // v16: the thinning toward the rock line is a share of that line (the top 22 %, over 30 % of it),
+                        // at most the old 50 and 60 units. Those fixed numbers began at the shore of a low island
+                        // (seed 9, peak 64 u: grass over its whole middle)
+                        float fadeFrom = Math.Max(rockLine - 50f, rockLine * 0.78f);
+                        float fadeLen = Math.Min(60f, Math.Max(8f, rockLine * 0.3f));
+                        float chance = forest - Math.Max(0f, hk - fadeFrom) / fadeLen - 0.8f * Math.Max(0f, slope - 1f);   // v11: thins from slope 1 (was 0.75)
                         b = v < chance ? Biome.Forest : Biome.Grass;
                     }
                     biome[k] = (byte)b;
