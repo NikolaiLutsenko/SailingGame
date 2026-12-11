@@ -87,6 +87,20 @@ namespace SailingGame.MapGen
         /// <summary>Droplets per land cell.</summary>
         public float erosionDroplets = 0.6f;
         public HydraulicErosion.Params erosionParams = new HydraulicErosion.Params();
+
+        /// <summary>
+        /// A copy for a smaller map: the side × <paramref name="side"/> (0.5 = a quarter of the area), the islands' cap
+        /// with it and 2–3 islands (the main menu's background, MECHANICS.md M11.8). The arrays are shared, read only.
+        /// </summary>
+        public MapGenSettings Scaled(float side)
+        {
+            var c = (MapGenSettings)MemberwiseClone();
+            c.mapSize = mapSize * side;
+            c.maxIslandBound = maxIslandBound * side;
+            c.islandCountMin = 2;
+            c.islandCountMax = 3;
+            return c;
+        }
     }
 
     public enum MapStyle { Scattered = 0, Chain = 1, MainIsland = 2, Coast = 3, Strait = 4 }

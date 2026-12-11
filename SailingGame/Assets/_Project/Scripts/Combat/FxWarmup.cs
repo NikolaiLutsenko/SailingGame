@@ -27,9 +27,10 @@ namespace SailingGame.Combat
 
         IEnumerator Start()
         {
-            // Wait for the ship choice window (it opens at the start of the game); without it, no warm-up (it would show)
-            for (int i = 0; i < 10 && !ShipSelectWindow.IsOpen; i++) yield return null;
-            if (!ShipSelectWindow.IsOpen || done || SailingGame.Core.Looks.Off) { Destroy(gameObject); yield break; }   // the arena draws nothing (M20.8)
+            // Wait for the ship choice window, or the main menu's black curtain while its world is made (M11.8); without
+            // either, no warm-up (it would show)
+            for (int i = 0; i < 10 && !Hidden; i++) yield return null;
+            if (!Hidden || done || SailingGame.Core.Looks.Off) { Destroy(gameObject); yield break; }   // the arena draws nothing (M20.8)
             done = true;
             yield return null;   // the window drawn at least once
 
@@ -58,8 +59,10 @@ namespace SailingGame.Combat
                 yield return new WaitForEndOfFrame();
             }
             foreach (var ps in fed) if (ps != null) ps.Clear(false);
-            Debug.Log($"[Warmup] drew {fed.Count} effect particle systems, the ball and the hull marks once behind the ship choice window");
+            Debug.Log($"[Warmup] drew {fed.Count} effect particle systems, the ball and the hull marks once behind the ship choice window or the menu's curtain");
             Destroy(gameObject);
         }
+
+        static bool Hidden => ShipSelectWindow.IsOpen || MainMenu.Covered;
     }
 }

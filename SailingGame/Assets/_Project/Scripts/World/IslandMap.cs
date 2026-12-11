@@ -210,7 +210,7 @@ namespace SailingGame.World
             Instance = this;
             OceanFFT.WaveScaleAt = WaveScale;
             PushWater();
-            if (Application.isPlaying) StartNext();
+            if (Application.isPlaying && !HoldFirstMap) StartNext();
         }
 
         void OnDisable()
@@ -629,6 +629,71 @@ namespace SailingGame.World
         {
             EnsureNext();
             takeNext = true;
+        }
+
+        // ------------------------------------------------------------------ the main menu's map (MECHANICS.md M11.8)
+
+        /// <summary>
+        /// Set before the scene loads when the game starts in the main menu: the first battle's map is not begun with the
+        /// scene — the menu's small map is made first (all cores on it), the battle's after it (EnsureNext).
+        /// </summary>
+        public static bool HoldFirstMap;
+        Task<Built> showcase;
+
+        /// <summary>The main menu's map is made (or making it failed): <see cref="PlaceShowcase"/> may take it.</summary>
+        public bool ShowcaseReady => showcase != null && showcase.IsCompleted;
+
+        /// <summary>
+        /// Starts making the main menu's background map on a worker thread: a random seed, the side × <paramref name="side"/>
+        /// of a battle map (0.5 = a quarter of its area) with as many samples a metre; ice for the north. Its own slot: the
+        /// next battle's map (<see cref="NextMap"/>) is not touched.
+        /// </summary>
+        public void StartShowcase(bool ice, float side)
+        {
+            if (!Application.isPlaying) return;
+            int s = Random.Range(1, int.MaxValue);
+            var st = settings.Scaled(side);
+            var p = new BuildProgress();
+            if (ice)
+            {
+                float size = st.mapSize * st.worldScale;
+                showcase = Task.Run(() => BuildIce(s, size, p));
+                return;
+            }
+            int hr = Mathf.Max(513, Mathf.NextPowerOfTwo(Mathf.RoundToInt((heightmapResolution - 1) * side)) + 1);
+            int ar = Mathf.Max(256, Mathf.NextPowerOfTwo(Mathf.RoundToInt(alphamapResolution * side)));
+            int blur = seabedBlur;
+            var fl = Flora;
+            IslandFlora.Settings? fs = fl != null && !NoFlora ? fl.Capture() : (IslandFlora.Settings?)null;
+            showcase = Task.Run(() => Build(s, st, hr, ar, blur, fs, p));
+        }
+
+        /// <summary>
+        /// The main menu's map goes in, placed so that <paramref name="ship"/> is in open deep water. The next battle
+        /// replaces it (<see cref="PrepareBattle"/> takes the next map). False if it failed or found no open water.
+        /// </summary>
+        public bool PlaceShowcase(Vector3 ship)
+        {
+            if (showcase == null) return false;
+            Built b;
+            try { b = showcase.Result; }
+            catch (System.Exception e)
+            {
+                Debug.LogException(e);
+                showcase = null;
+                return false;
+            }
+            showcase = null;
+            Apply(b);
+            if (Map == null) return false;
+            bool found = Spots.FindSpot(null, openRadius, minDepth, (ulong)(uint)lastSeed * 31UL + 7UL, out float sx, out float sz);
+            Offset = found ? new Vector3(ship.x - sx, 0f, ship.z - sz) : new Vector3(ship.x + Map.size * 2f, 0f, ship.z);
+            PlaceTerrain();
+            Debug.Log($"[Map] main menu: seed {lastSeed}, {Map.size / 1000f:F1} km, " +
+                      $"{(Map.ice != null ? $"ice, {Map.ice.bergs.Count} icebergs" : $"{Map.theme}, {Map.islands.Count} islands")}, made in {b.seconds:F2} s; " +
+                      $"start spot {(found ? "found" : "NOT found")}");
+            Changed?.Invoke(this);
+            return found;
         }
 
         // ------------------------------------------------------------------ making maps
@@ -1768,8 +1833,10 @@ namespace SailingGame.World
                 data = new TerrainData { name = "Islands" };
                 if (!Application.isPlaying) data.hideFlags = HideFlags.DontSave;
             }
-            // the same resolution as the last map: not set again (it reallocates the 4097² heightmap; ~0.1 s of the start)
-            if (data.heightmapResolution != heightmapResolution) data.heightmapResolution = heightmapResolution;
+            // the same resolution as the last map: not set again (it reallocates the 4097² heightmap; ~0.1 s of the start).
+            // The map's own: the main menu's small map has fewer samples (M11.8)
+            int hr = b.heights.GetLength(0);
+            if (data.heightmapResolution != hr) data.heightmapResolution = hr;
             data.size = new Vector3(Map.size, b.maxH - b.minH, Map.size);
             Lap("layers+size");
             data.SetHeights(0, 0, b.heights);
@@ -1787,7 +1854,7 @@ namespace SailingGame.World
             else
             {
                 data.terrainLayers = layers;
-                data.alphamapResolution = alphamapResolution;
+                data.alphamapResolution = b.alpha.GetLength(0);
                 data.SetAlphamaps(0, 0, b.alpha);
             }
             data.baseMapResolution = 1024;
@@ -1895,7 +1962,7 @@ namespace SailingGame.World
         {
             if (customInstance == null)
                 customInstance = new Material(customTerrainMaterial) { name = "Islands Terrain (runtime)", hideFlags = HideFlags.DontSave, enableInstancing = true };
-            int ar = alphamapResolution;
+            int ar = b.alpha != null ? b.alpha.GetLength(0) : alphamapResolution;   // the map's own (the menu's is smaller)
             if (controlTex == null || controlTex.width != ar)
             {
                 if (controlTex != null) DestroyImmediate(controlTex);
