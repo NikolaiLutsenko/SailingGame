@@ -189,6 +189,9 @@ namespace SailingGame.World
                 for (int i = 0; i < res; i++)
                 {
                     int k = j * res + i;
+                    // v16: the land has the rock of the island it belongs to (a mainland lies along a whole edge of
+                    // the map: "the nearest centre" gave its far ends to other islands)
+                    if (m.owner != null && m.owner[k] >= 0 && m.height[k] > 0f) { kind[k] = isKind[m.owner[k]]; continue; }
                     // every cell, deep water too (was: none below −6 m, which left those cells "limestone" — white sand
                     // under a golden or black beach, and the line between them followed the 16 m grid)
                     float x = m.WorldX(i), z = m.WorldZ(j), best = float.MaxValue;
@@ -206,8 +209,8 @@ namespace SailingGame.World
         }
 
         /// <summary>
-        /// River courses (MECHANICS.md M19.11 / M19.13), 0…1 per map cell: the area draining through a cell (D8, lowest
-        /// neighbour), from 25 cells, fully from 200, blurred ±1 cell. IslandMap darkens the forest floor there, the
+        /// River courses (MECHANICS.md M19.11 / M19.13), 0…1 per map cell: the area draining through a cell (v16: over
+        /// the pit-free surface of MapGen/Drainage), from 25 cells, fully from 200, blurred ±1 cell. IslandMap darkens the forest floor there, the
         /// scatter grows the forest denser over it (a dark floor under sparse trees looked like trees on bare earth).
         /// </summary>
         public static float[] ChannelMap(MapData map)
@@ -220,24 +223,10 @@ namespace SailingGame.World
                 int i = k % res, j = k / res;
                 if (h[k] > 0f && i > 0 && j > 0 && i < res - 1 && j < res - 1) order.Add(k);
             }
-            var area = new float[n];
-            if (order.Count > 0)
-            {
-                order.Sort((p, q) => h[q].CompareTo(h[p]));   // highest first
-                int[] off = { -1, 1, -res, res, -res - 1, -res + 1, res - 1, res + 1 };
-                float[] offD = { 1f, 1f, 1f, 1f, 1.414f, 1.414f, 1.414f, 1.414f };
-                foreach (int k in order) area[k] += 1f;
-                foreach (int k in order)
-                {
-                    int best = -1; float bestS = 0f;
-                    for (int o = 0; o < 8; o++)
-                    {
-                        float sl = (h[k] - h[k + off[o]]) / offD[o];
-                        if (sl > bestS) { bestS = sl; best = k + off[o]; }
-                    }
-                    if (best >= 0 && h[best] > 0f) area[best] += area[k];
-                }
-            }
+            // v16 (M19.27): over a pit-free surface (MapGen/Drainage), so a course runs on to the sea. With the plain
+            // lowest-neighbour rule every pit ended it: on seed 16 a fifth of the land drained to the sea and the
+            // largest course gathered 3 ha — the dark floors and the denser forest were scraps
+            var area = order.Count > 0 ? Drainage.Compute(h, res, 0.01f).area : new float[n];
             var channel = new float[n];
             for (int k = 0; k < n; k++) channel[k] = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((area[k] - 25f) / 175f));
             var tmp = new float[n];
@@ -356,6 +345,7 @@ namespace SailingGame.World
         {
             int res = m.resolution;
             float cell = m.cellSize;
+            var moist = m.Moisture;
             var h = m.height;
             // distance from each land cell to the water, m (palms keep to the shore, forests thin on the tops)
             var water = new bool[res * res];
@@ -481,13 +471,18 @@ namespace SailingGame.World
                     float hollow = mean[k] - System.Math.Max(0f, hk);
                     float chanK = channel != null ? channel[k] : 0f;
                     float wet = Mathf.Clamp01(hollow / 12f + chanK * 0.8f), dry = Mathf.Clamp01(-hollow / 12f);
+                    // M19.29: the island's moisture (windward / lee side, its own climate, cloud on the tops) moves every
+                    // kind's niche — the dry side grows umbrella trees and casuarinas, the wet one broadleaf and fan palms
+                    float mo = moist != null ? moist[k] : 0.5f;
+                    wet = Mathf.Clamp01(wet + (mo - 0.5f) * 1.3f);
+                    dry = Mathf.Clamp01(dry + (0.5f - mo) * 1.5f);
                     float top = IslandTop(i, j);
                     float rel = top > 5f ? Mathf.Clamp01(hk / top) : 0f;
                     // the tree may land up to half a cell nearer the water than the cell's centre: the setback counts that
                     bool landHere = hk > 0f;
                     float setback = landHere ? PalmSetback(seed, x0, z0) + 0.5f * cell : 0f;
                     bool sandHere = b == Biome.Sand;
-                    float cover = landHere && (b == Biome.Forest || b == Biome.Grass) ? ForestCover(seed, x0, z0) * (1f + 0.35f * wet) * (1f - 0.35f * dry) : 1f;
+                    float cover = landHere && (b == Biome.Forest || b == Biome.Grass) ? ForestCover(seed, x0, z0) * (1f + 0.35f * wet) * (1f - 0.35f * dry) * MapMoisture.Cover(mo) : 1f;
                     bool kindsReady = false;
                     float kindSum = 0f;
                     // M19.24 (10.2): which kind a tree here is — each kind's niche × its own grove noise (≈ 260 m: where one

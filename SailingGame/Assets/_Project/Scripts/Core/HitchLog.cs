@@ -117,7 +117,7 @@ namespace SailingGame.Core
         {
             var ci = CultureInfo.InvariantCulture;
             var h = new Hitch { frame = frame, focus = focusFrame >= frame - 1 || !Application.isFocused };
-            string state = UI.ShipSelectWindow.IsOpen ? "ship choice" : AI.BattleManager.Loading ? "loading"
+            string state = UI.ShipSelectWindow.IsOpen ? "ship choice" : UI.MainMenu.IsOpen ? "main menu" : AI.BattleManager.Loading ? "loading"
                 : Time.timeScale == 0f ? "paused" : "battle";
             h.head = string.Format(ci, "{0:HH:mm:ss.fff} [hitch] {1:F0} ms, frame {2}, {3}", DateTime.Now, ms, frame, state);
 

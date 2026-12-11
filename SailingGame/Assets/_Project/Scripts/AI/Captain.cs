@@ -69,6 +69,18 @@ namespace SailingGame.AI
 
         float Inv(Axis a) => 1f - this[a];
         static float Lean(float mix) => 0.15f + 0.70f * Mathf.Clamp01(mix);
+        /// <summary>How often he makes the call one axis stands for: 15% (axis 0) … 85% (axis 1). A chance, not a rule (CLAUDE.md).</summary>
+        public float LeanOf(Axis a) => Lean(this[a]);
+        /// <summary>The same for a call two axes stand for together (their mean).</summary>
+        public float LeanOf(Axis a, Axis b) => Lean(0.5f * (this[a] + this[b]));
+        /// <summary>The same for a mix of axes (weights summing to 1) the caller makes.</summary>
+        public static float LeanOfMix(float mix) => Lean(mix);
+        /// <summary>
+        /// How long a call he has rolled holds before he rolls it again: base seconds × ThinkScale — a quick mind
+        /// (0.625) looks again sooner, a slow one (1.6, Slow thinker ×1.5) holds on longer. Every rolled plan (2026-12-11,
+        /// the user: "all such things are tied to clever/dull").
+        /// </summary>
+        public float RollHold(float seconds) => seconds * ThinkScale;
 
         /// <summary>One axis in a leaning: its weight, and whether it counts the other way round (1 − axis).</summary>
         public readonly struct Term
@@ -284,6 +296,8 @@ namespace SailingGame.AI
         /// round shot's toward grape's — 0 from the middle of the axis up, 0.7 at its close end.
         /// </summary>
         public float GrapeRange => 0.7f * Mathf.Clamp01((0.5f - this[Axis.Range]) / 0.5f);
+        /// <summary>0..1: how far toward the edge of his guns' reach a far fighter wants to be (the Range axis above its middle; M6.9.5, v32).</summary>
+        public float FarRange => Mathf.Clamp01((this[Axis.Range] - 0.5f) / 0.5f);
 
         /// <summary>
         /// 2026-12-11 (the user): makes use of an enemy hard aground — only a seaman who manoeuvres and thinks
@@ -338,6 +352,14 @@ namespace SailingGame.AI
         /// How far from converged (ShipCannons.Bloom, 0 = fully) he lets his guns be when he fires (MECHANICS.md M5.6, M6.9.5):
         /// iron nerve 0.05 (waits ~5 s of the 7), none 0.4 (~2.6 s); under fire a jumpy one fires sooner still, up to 0.8.
         /// </summary>
+        /// <summary>
+        /// The share of the hits a converged side would give that he lets go wide to fire now (2026-12-11, the user: "Nerve
+        /// 1 means he fires when fewer balls fly past her, not that he always waits for 100%"; MECHANICS.md M6.9.5):
+        /// iron nerve 5%, none 40%; under fire a jumpy one up to 80%. Close in, where the spread still lands on her, he
+        /// fires at once whatever his nerve.
+        /// </summary>
+        public float LossWant(bool underFire) =>
+            Mathf.Clamp01(0.05f + 0.35f * Inv(Axis.Nerve) + (underFire ? 0.4f * Inv(Axis.Nerve) : 0f));
         public float ConvergeWant(bool underFire) =>
             Mathf.Clamp01(0.05f + 0.35f * Inv(Axis.Nerve) + (underFire ? 0.4f * Inv(Axis.Nerve) : 0f));
 

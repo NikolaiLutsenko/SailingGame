@@ -52,14 +52,15 @@ namespace SailingGame.MapGen
         /// <summary>Islands with rock of their own (towers, ridges, cliffs, beaches by geology); cays, atolls and banks are coral.</summary>
         public static bool Rocky(IslandArchetype t) =>
             t == IslandArchetype.Mountain || t == IslandArchetype.Ridge || t == IslandArchetype.Crescent ||
-            t == IslandArchetype.Hills || t == IslandArchetype.Skerries;
+            t == IslandArchetype.Hills || t == IslandArchetype.Skerries || t == IslandArchetype.Mainland;
 
         // generator units
         const float TowerGrid = 85f;       // karst: one tower candidate per 85 u (≈ 230 m)
         const float StackGrid = 40f;       // sea stacks (≈ 110 m)
         const float TerraceStep = 7f;      // sandstone: ≈ 19 m a step
 
-        public static void Apply(MapData map, float[] h, int[] owner, ulong seed)
+        /// <param name="soft">v16: cells of wave-built sand (bars, necks): no rock on them; null = none</param>
+        public static void Apply(MapData map, float[] h, int[] owner, ulong seed, bool[] soft = null)
         {
             int res = map.resolution, n = res * res;
             float cell = map.cellSize;
@@ -110,7 +111,7 @@ namespace SailingGame.MapGen
                     int o = owner[k];
                     float x = map.WorldX(i);
                     float v = h0[k];
-                    bool rockHere = o >= 0 && rocky[o];
+                    bool rockHere = o >= 0 && rocky[o] && (soft == null || !soft[k]);
                     byte g = rockHere ? geo[o] : (byte)255;
 
                     if (rockHere && v > 0f)

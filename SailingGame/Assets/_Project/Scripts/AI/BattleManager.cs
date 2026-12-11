@@ -63,8 +63,8 @@ namespace SailingGame.AI
         [Tooltip("... for this long, s")]
         public float escapeTime = 60f;
         [Tooltip("Or when nobody has hit anybody for this long and they are further apart than quietDistance, s: the one " +
-                 "opening the distance (a retreating AI first) got away")]
-        public float quietTime = 120f;
+                 "opening the distance (a retreating AI first) got away. Arena: unless one of them runs, the battle broke off")]
+        public float quietTime = 150f;   // 2026-12-11: was 120 (the user: they may be repairing; M20.1)
         public float quietDistance = 400f;
 
         public BattleMode Mode { get; private set; }
@@ -388,6 +388,16 @@ namespace SailingGame.AI
             var own = OwnAI;
             if (own != null && own.CurrentMode == ShipAI.Mode.Retreat && near.CurrentMode != ShipAI.Mode.Retreat) sheRan = false;
             escaped = sheRan ? 2 : -2;
+            // Arena (2026-12-11, M20.1): quiet, nobody running — not an escape: they drifted apart and stopped hitting each
+            // other (mirror run: 160 of 223 "escapes" in a sample, the "escaper" with 59% of his hull). Its own outcome
+            bool running = near.CurrentMode == ShipAI.Mode.Retreat || (own != null && own.CurrentMode == ShipAI.Mode.Retreat);
+            if (arena && !far && !running)
+            {
+                escaped = 4;
+                Debug.Log($"[Battle] broke off — no hits for {quietTime:F0} s at {dist:F0} m, nobody running (enemy {near.CurrentMode}, opening {herAway:F1} m/s; " +
+                          $"you {(own != null ? own.CurrentMode.ToString() : "-")}, {ourAway:F1} m/s)");
+                return;
+            }
             Debug.Log($"[Battle] {(sheRan ? near.name + " escaped" : "player escaped")} — {(far ? $"over {escapeDistance:F0} m for {escapeTime:F0} s" : $"no hits for {quietTime:F0} s at {dist:F0} m")} " +
                       $"(enemy {near.CurrentMode}, opening {herAway:F1} m/s; you {ourAway:F1} m/s)");
         }
@@ -436,10 +446,11 @@ namespace SailingGame.AI
             2 => "enemy escaped",
             -2 => "player escaped",
             3 => "time out",
+            4 => "broke off",
             _ => "",
         };
 
-        /// <summary>+1 won, -1 lost, +2 enemy escaped, -2 player escaped, +3 time out (arena), 0 still fighting (or target practice).</summary>
+        /// <summary>+1 won, -1 lost, +2 enemy escaped, -2 player escaped, +3 time out (arena), +4 broke off (arena: quiet, nobody running), 0 still fighting (or target practice).</summary>
         public int Outcome
         {
             get
@@ -486,7 +497,7 @@ namespace SailingGame.AI
             int outcome = Outcome;
             if (outcome == 0) return;
             bigStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 46, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-            string text = outcome == 1 ? "VICTORY" : outcome == -1 ? "DEFEAT" : outcome == 2 ? "ENEMY ESCAPED" : outcome == 3 ? "TIME OUT" : "YOU ESCAPED";
+            string text = outcome == 1 ? "VICTORY" : outcome == -1 ? "DEFEAT" : outcome == 2 ? "ENEMY ESCAPED" : outcome == 3 ? "TIME OUT" : outcome == 4 ? "BROKE OFF" : "YOU ESCAPED";
             var r = new Rect(0f, Screen.height * 0.22f, Screen.width, 60f);
             bigStyle.normal.textColor = new Color(0f, 0f, 0f, 0.6f);
             GUI.Label(new Rect(r.x + 2f, r.y + 2f, r.width, r.height), text, bigStyle);

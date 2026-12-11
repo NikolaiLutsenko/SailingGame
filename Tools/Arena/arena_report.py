@@ -17,7 +17,7 @@ TRICKS = [("cripple", "Добити каліку"), ("feint", "Фальшиви�
           ("weatherGauge", "Навітряна позиція"), ("hitRepairer", "Бити того, хто ремонтується"), ("chase", "Переслідування")]
 AMMO = ["Ядра", "Книпелі", "Картеч"]
 OUTCOME_UA = {"A won": "перемога A", "B won": "перемога B", "A escaped": "A втік", "B escaped": "B втік",
-              "time out": "час вийшов", "aborted": "перервано"}
+              "time out": "час вийшов", "broke off": "розійшлись (тиша, ніхто не тікав)", "aborted": "перервано"}
 END_UA = {"sunk": "потонув", "struck": "здався", "unmanned": "без команди", "exploded": "вибух погреба",
           "fighting": "у строю", "?": "?"}
 LEVELS = ["Easy", "Normal", "Hard"]
@@ -129,13 +129,18 @@ def analyse(battles, status, cfg):
 
     # ---- ship against ship, level against level
     def matrix(key):
-        m = defaultdict(lambda: [0, 0, 0.0])     # (row, col) -> battles, row's wins, sum of durations
+        # (row, col) -> sides, row's wins, row's losses, sum of durations. A battle with the same row and column (Hard
+        # against Hard) is here twice, once from each side: the battle count below halves it. Neither won (escape, time
+        # out) is its own share: the row's wins and losses alone do not add up to 100% (2026-12-11, the user asked where
+        # the other 72% of Hard against Hard went)
+        m = defaultdict(lambda: [0, 0, 0, 0.0])
         for b in fought:
             for s, o in sides(b):
                 c = m[(s[key], o[key])]
-                c[0] += 1; c[1] += 1 if s["won"] else 0; c[2] += b["dur"]
+                c[0] += 1; c[1] += 1 if s["won"] else 0; c[2] += 1 if o["won"] else 0; c[3] += b["dur"]
         names = sorted({k[0] for k in m})
-        return {"names": names, "cells": {f"{r}|{c}": {"n": v[0], "win": pct(v[1], v[0]), "dur": v[2] / max(v[0], 1)} for (r, c), v in m.items()}}
+        return {"names": names, "cells": {f"{r}|{c}": {"n": v[0] if r != c else v[0] // 2, "win": pct(v[1], v[0]), "loss": pct(v[2], v[0]),
+                                                      "draw": pct(v[0] - v[1] - v[2], v[0]), "dur": v[3] / max(v[0], 1)} for (r, c), v in m.items()}}
     R["ships"] = matrix("class")
     R["levels"] = matrix("level")
     R["levels"]["names"] = [l for l in LEVELS if l in R["levels"]["names"]] + [l for l in R["levels"]["names"] if l not in LEVELS]
@@ -395,7 +400,7 @@ th{{color:var(--dim);font-weight:600;font-size:12px}} td:first-child,th:first-ch
     o.append(f"<p class='note'>Тривалість бою (ігровий час): медіана {d['median']:.0f} с, 10% коротші за {d['p10']:.0f} с, 10% довші за {d['p90']:.0f} с, найдовший {d['max']:.0f} с. "
              f"Сторона A виграє {O['sideAWin']:.1f}% вирішених боїв (має бути близько 50%: сторони рівноправні).</p>")
 
-    for title, M, note in (("Корабель проти корабля", R["ships"], "Рядок — чий відсоток перемог, стовпчик — проти кого. Під відсотком — кількість боїв і середня тривалість."),
+    for title, M, note in (("Корабель проти корабля", R["ships"], "Рядок — чий відсоток перемог, стовпчик — проти кого. Під смугою: перемог / поразок / без переможця (хтось утік або вийшов час), далі кількість боїв і середня тривалість. На діагоналі (однакові з обох боків) перемог і поразок порівну."),
                            ("Рівень проти рівня", R["levels"], "Те саме для рівня бота (руки й голова, M6.5).")):
         names = M["names"]
         rows = []
@@ -403,7 +408,8 @@ th{{color:var(--dim);font-weight:600;font-size:12px}} td:first-child,th:first-ch
             row = [e(r)]
             for c in names:
                 cell = M["cells"].get(f"{r}|{c}")
-                row.append("—" if not cell else f'{winbar(cell["win"], cell["n"])}<br><span class="dim">{cell["n"]} · {cell["dur"]:.0f} с</span>')
+                row.append("—" if not cell else f'{winbar(cell["win"], cell["n"])}<br>{cell["win"]:.0f} / {cell.get("loss", 0):.0f} / {cell.get("draw", 0):.0f}%'
+                                                 f'<br><span class="dim">{cell["n"]} боїв · {cell["dur"]:.0f} с</span>')
             rows.append(row)
         o.append(f"<h2>{title}</h2><p class='note'>{note}</p><div class='wrap'>" + table([""] + names, rows) + "</div>")
 

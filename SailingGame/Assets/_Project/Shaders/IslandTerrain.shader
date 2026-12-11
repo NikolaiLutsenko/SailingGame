@@ -25,6 +25,7 @@ Shader "SailingGame/IslandTerrain"
         _FarCut ("Far away fewer layers (x: from, y: to, m)", Vector) = (600, 900, 0, 0)
         _CanopyShade ("Under the crowns (x: ambient off, y: colour, z: sun off far away, w: from, m)", Vector) = (0.45, 0.12, 0.7, 230)
         [NoScaleOffset] _AOTex ("Baked AO (set from script)", 2D) = "white" {}
+        _Eco ("Sub-biomes (set from script): dry/wet tint of green ground, far canopy by moisture", Vector) = (0, 0, 0, 0)
         [NoScaleOffset] _LandNrm ("Land normals RG (set from script)", 2D) = "bump" {}
         _LandNrmOn ("Land normals on (set from script)", Float) = 0
     }
@@ -46,6 +47,7 @@ Shader "SailingGame/IslandTerrain"
         float4 _BorderWarp;                        // x: big warp (m), y: fine warp (m)
         float4 _MacroVar;                          // x: brightness swing (±), y: dry / lush tint amount
         float4 _Canopy;                            // x: how much the forest far away turns into crowns (0…1)
+        float4 _Eco;                               // M19.29: x dry/wet tint of green ground, y far canopy by moisture
         float4 _LayerFar[TERRAIN_MAX_LAYERS];      // x: how much the layer is smoothed far away (albedo → its mean, normal flat)
         float4 _Wet;                               // x: top of the wet band above the sea (m), y: its fade (m), z: amount, w: how far inland (m)
         float _LandNrmOn;                          // M19.18: 1 = light by _LandNrm (the full heightmap's normals)
@@ -595,21 +597,36 @@ Shader "SailingGame/IslandTerrain"
                     sd.albedo *= lerp(half3(1, 1, 1), half3(1.07, 1.0, 0.86), saturate(m3) * _MacroVar.y);
                     sd.albedo *= lerp(half3(1, 1, 1), half3(0.92, 1.02, 0.95), saturate(-m3) * _MacroVar.y);
                 }
+                float wSum = 0;
+                [unroll] for (int q = 0; q < TERRAIN_MAX_LAYERS; q++) wSum += w[q];
+                // Sub-biomes (MECHANICS.md M19.29): the AO texture's alpha is how wet the ground is (IslandMap: the
+                // windward side and the cloudy tops wet, the lee dry, each island its own climate, wetter along the
+                // river courses). Green ground (grass, forest floor, litter) turns to straw where it is dry and to a
+                // dark lush green where it is wet; the border is broken by a 60 m noise so it is not a smooth gradient
+                half4 aoS = SAMPLE_TEXTURE2D(_AOTex, sampler_AOTex, xz * _ControlUV.xy);
+                float ecoM = aoS.a + 0.16 * (ValueNoise(xz / 60.0 + 41.3) - 0.5) * _Eco.x;
+                float ecoDry = saturate((0.5 - ecoM) * 2.4) * _Eco.x, ecoWet = saturate((ecoM - 0.5) * 2.4) * _Eco.x;
+                {
+                    float greenW = saturate((w[1] + w[2] + w[15]) / max(wSum, 1e-4));
+                    sd.albedo *= lerp(half3(1, 1, 1), half3(1.42, 1.12, 0.6), (half)(ecoDry * greenW));
+                    sd.albedo *= lerp(half3(1, 1, 1), half3(0.74, 0.9, 0.78), (half)(ecoWet * greenW));
+                }
                 // Forest from afar (v11, PLAN_MapGen next step 3, PLAN_TerrainAAA 7.1; MECHANICS.md M19.9): from 250 m out
                 // to 900 m the forest floor gives way to a canopy seen from above — dark olive crowns (the references,
                 // sRGB ≈ 71/94/55, darker in the gaps), lumpy at ≈ 9 and 3.5 m, lit by their own bumps. The tree models
                 // stand there too (up to 4.5 km); this fills the gaps between them, so a wooded hill reads as one
                 // mass of crowns instead of trees on a lawn.
-                float wSum = 0;
-                [unroll] for (int q = 0; q < TERRAIN_MAX_LAYERS; q++) wSum += w[q];
                 float forestW = saturate((w[2] + w[15]) / max(wSum, 1e-4) * 1.25);
-                float canopy = smoothstep(250.0, 900.0, viewDist) * forestW * (1.0 - side) * _Canopy.x;
+                // M19.29: dry woods are open — no closed canopy over them from afar, and what there is is olive
+                float canopy = smoothstep(250.0, 900.0, viewDist) * forestW * (1.0 - side) * _Canopy.x * (1.0 - 0.7 * ecoDry * _Eco.y);
                 [branch] if (canopy > 0.001)
                 {
                     float2 cp = xz + 13.7;
                     float l1 = ValueNoise(cp / 9.0), l2 = ValueNoise(cp / 3.5 + 5.3);
                     float lump = 0.6 * l1 + 0.4 * l2;
                     half3 crown = half3(0.063, 0.112, 0.038) * (half)(0.75 + 0.45 * lump);
+                    crown *= lerp(half3(1, 1, 1), half3(1.5, 1.22, 0.8), (half)(ecoDry * _Eco.y));
+                    crown *= lerp(half3(1, 1, 1), half3(0.8, 0.92, 0.88), (half)(ecoWet * _Eco.y));
                     sd.albedo = lerp(sd.albedo, crown, canopy);
                     smooth = lerp(smooth, 0.04, canopy);
                     // the crowns' bumps: gradient of the same noise
@@ -620,7 +637,6 @@ Shader "SailingGame/IslandTerrain"
                 }
                 // Baked AO (IslandMap.AmbientOcclusion; PLAN_TerrainAAA 7.4, MECHANICS.md M19.11): valleys and the feet of
                 // walls darker, also in the colour, so they read under an overcast sky too
-                half4 aoS = SAMPLE_TEXTURE2D(_AOTex, sampler_AOTex, xz * _ControlUV.xy);
                 half ao = aoS.r;
                 sd.albedo *= lerp(1.0h, ao, (half)_AOStrength.y);
                 sd.smoothness = smooth;

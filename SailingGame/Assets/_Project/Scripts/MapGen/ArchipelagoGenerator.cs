@@ -40,25 +40,52 @@ namespace SailingGame.MapGen
             map.style = (MapStyle)rng.PickWeighted(s.styleWeights);
             map.theme = (MapTheme)rng.PickWeighted(s.themeWeights);
             var theme = s.themes[(int)map.theme];
+            // v16 (MECHANICS.md M19.27): the two new styles and the swell come from their own hash, so the seeds that
+            // keep their old style keep their old layout too. "layout" is the style the islands are placed by.
+            var layout = map.style;
+            ulong hv = MapHash.Hash(useed, MapStream.Layout, 777);
+            float styleRoll = (hv & 0xFFFFFF) / 16777216f;
+            map.windAng = ((hv >> 24) & 0xFFFFFF) / 16777216f * 6.2831853f;
+            if (map.theme != MapTheme.SandyCays)
+            {
+                if (styleRoll < s.coastChance) map.style = MapStyle.Coast;
+                else if (styleRoll < s.coastChance + s.straitChance) map.style = MapStyle.Strait;
+            }
+            var mains = new List<Island>();
+            if (map.style == MapStyle.Coast || map.style == MapStyle.Strait)
+            {
+                var rm = new MapRandom(MapHash.Hash(useed, MapStream.Layout, 778));
+                int edge = rm.Range(0, 4);
+                if (map.style == MapStyle.Coast)
+                    mains.Add(Island.RollMainland(4000, useed, theme, edge, s.mapSize, rm.Range(0.15f, 0.21f)));
+                else
+                {
+                    edge &= 2;   // a pair of opposite edges: 0 and 1, or 2 and 3
+                    mains.Add(Island.RollMainland(4000, useed, theme, edge, s.mapSize, rm.Range(0.12f, 0.16f)));
+                    mains.Add(Island.RollMainland(4001, useed, theme, edge + 1, s.mapSize, rm.Range(0.12f, 0.16f)));
+                }
+                layout = MapStyle.Scattered;
+            }
 
             // ---- what to place
             var units = new List<Unit>();
             int count = rng.Range(theme.islandMin, theme.islandMax + 1);
             if (s.islandCountMin > 0) count = rng.Range(s.islandCountMin, Math.Max(s.islandCountMin, s.islandCountMax) + 1);   // v7: fewer, bigger
+            count = Math.Max(2, count - mains.Count);   // v16: the mainland takes an island's place
             // every repeat of an archetype makes it less likely (user 2026-12-09: "all islands elongated" on one map);
             // atolls get rare after the first
             var weights = (float[])theme.archetypeWeights.Clone();
             // v7: with only 3–4 islands a slot is not spent on a skerry group (they come small)
             if (s.islandCountMin > 0) weights[(int)IslandArchetype.Skerries] = 0f;
-            bool bigOne = map.style != MapStyle.MainIsland && rng.Chance(s.bigIslandChance);
+            bool bigOne = layout != MapStyle.MainIsland && rng.Chance(s.bigIslandChance);
             for (int k = 0; k < count; k++)
             {
                 var u = new Unit { index = k };
                 float sizeScale = s.islandSizeScale;
-                if (k == 0 && (map.style == MapStyle.MainIsland || bigOne))
+                if (k == 0 && (layout == MapStyle.MainIsland || bigOne))
                 {
                     u.type = theme.mainArchetypes[rng.Range(0, theme.mainArchetypes.Length)];
-                    sizeScale = (map.style == MapStyle.MainIsland ? s.mainIslandScale : s.bigIslandScale) * s.islandSizeScale;
+                    sizeScale = (layout == MapStyle.MainIsland ? s.mainIslandScale : s.bigIslandScale) * s.islandSizeScale;
                 }
                 else
                 {
@@ -85,7 +112,7 @@ namespace SailingGame.MapGen
             var order = new List<Unit>(units);
             // v12 (2026-12-10, the user: "if something does not fit, take one island fewer"): the main island first, then
             // the mountains (the volcanoes among them) — on most maps they found no room left and were dropped
-            bool mainFirst = map.style == MapStyle.MainIsland || bigOne;
+            bool mainFirst = layout == MapStyle.MainIsland || bigOne;
             int Rank(Unit q) => mainFirst && q.index == 0 ? 0 : q.type == IslandArchetype.Mountain ? 1 : 2;
             order.Sort((a, b) => Rank(a) != Rank(b) ? Rank(a).CompareTo(Rank(b))
                                : a.Bound != b.Bound ? b.Bound.CompareTo(a.Bound) : a.index.CompareTo(b.index));
@@ -115,17 +142,18 @@ namespace SailingGame.MapGen
                     }
                     for (int attempt = 0; attempt < (shrink < 4 ? 400 : 250) && !ok; attempt++)   // v6: 400 (was 120), the sea is smaller
                     {
-                        SampleCandidate(map.style, u, main, s, ref rng, chainAngle, chainOffset, chainBend, out float cx, out float cz);
-                        if (!Fits(u, cx, cz, placed, s, s.minChannel)) continue;
+                        SampleCandidate(layout, u, main, s, ref rng, chainAngle, chainOffset, chainBend, out float cx, out float cz);
+                        if (!Fits(u, cx, cz, placed, s, s.minChannel, mains)) continue;
                         u.x = cx; u.z = cz; ok = true;
                     }
                 }
                 if (!ok) continue;   // map is full: drop it
                 placed.Add(u);
-                if (main == null && map.style == MapStyle.MainIsland && u.index == 0) main = u;
+                if (main == null && layout == MapStyle.MainIsland && u.index == 0) main = u;
             }
 
             // ---- islands from units
+            map.islands.AddRange(mains);
             foreach (var u in placed)
             {
                 if (u.island != null)
@@ -170,7 +198,7 @@ namespace SailingGame.MapGen
                 for (int attempt = 0; attempt < 60; attempt++)
                 {
                     SampleCandidate(MapStyle.Scattered, u, null, s, ref rng, 0f, 0f, 0f, out float cx, out float cz);
-                    if (!Fits(u, cx, cz, placed, s, 120f)) continue;
+                    if (!Fits(u, cx, cz, placed, s, 120f, mains)) continue;
                     u.x = cx; u.z = cz;
                     u.island.x = cx; u.island.z = cz;
                     placed.Add(u);
@@ -182,7 +210,7 @@ namespace SailingGame.MapGen
             // ---- frigate passes: flat banks 4.3–5.8 m deep (a frigate, draft 3.1 m, sails over; a ship of the line,
             //      6.6 m, does not), some as shallow necks between two close islands, the rest free-standing
             int passes = rng.Range(theme.passBankMin, theme.passBankMax + 1);
-            var lands = map.islands.FindAll(i => i.HasLand && i.type != IslandArchetype.Skerries);
+            var lands = map.islands.FindAll(i => i.HasLand && i.type != IslandArchetype.Skerries && i.type != IslandArchetype.Mainland);
             int pid = 3000;
             for (int tries = 0; tries < 40 && passes > 0 && lands.Count > 1; tries++)
             {
@@ -232,12 +260,23 @@ namespace SailingGame.MapGen
                 for (int attempt = 0; attempt < 60; attempt++)
                 {
                     SampleCandidate(MapStyle.Scattered, u, null, s, ref rng, 0f, 0f, 0f, out float cx, out float cz);
-                    if (!Fits(u, cx, cz, placed, s, 120f)) continue;
+                    if (!Fits(u, cx, cz, placed, s, 120f, mains)) continue;
                     u.x = cx; u.z = cz; bank.x = cx; bank.z = cz;
                     placed.Add(u);
                     map.islands.Add(bank);
                     break;
                 }
+            }
+
+            // v16: one swell for the whole map; a fringing reef that is an arc lies in the island's lee
+            foreach (var isl in map.islands)
+            {
+                isl.windAng = map.windAng;
+                if (isl.reefCrest <= 0f || isl.type == IslandArchetype.Atoll || isl.type == IslandArchetype.Mainland || isl.reefSpan >= 3.14f) continue;
+                var rr = new MapRandom(MapHash.Hash(isl.noiseSeed, 0x1EEUL));
+                float second = isl.reefAng2 - isl.reefAng;
+                isl.reefAng = map.windAng + 3.14159265f + rr.Range(-0.7f, 0.7f);
+                isl.reefAng2 = isl.reefAng + second * 0.55f;
             }
 
             MapGenTimes.Mark("layout");
@@ -292,11 +331,22 @@ namespace SailingGame.MapGen
             }
 
             MapGenTimes.Mark("land stamp");
+            // v16: a mainland's far shore is the map's edge: the edge is water, the ground slopes down to it
+            if (mains.Count > 0)
+                for (int j = 0; j < res; j++)
+                    for (int i = 0; i < res; i++)
+                        if ((i < 2 || j < 2 || i >= res - 2 || j >= res - 2) && h[j * res + i] >= 0f) h[j * res + i] = -1f;
+            // v16: what the waves build — sand necks to the islets close by, bars across the mouths of the bays
+            var soft = new bool[n];
+            if (Environment.GetEnvironmentVariable("NO_BARS") != "1") WaveBars(map, h, owner, cliff, soft, useed);
+
+            MapGenTimes.Mark("wave bars");
             // 1a. no specks: a piece of land smaller than minIslandArea becomes sea (atoll islets, skerry stacks, lobe tips)
             RemoveSmallLand(h, res, s.cellSize, s.minIslandArea);
 
             MapGenTimes.Mark("small land");
             // 1b. land height from the real distance inland (to the nearest water)
+            void LandHeights()
             {
                 var water = new bool[n];
                 bool anyWater = false;
@@ -307,7 +357,7 @@ namespace SailingGame.MapGen
                 var inlandMax = new float[map.islands.Count];
                 for (int k = 0; k < n; k++)
                     if (h[k] >= 0f && owner[k] >= 0) inlandMax[owner[k]] = Math.Max(inlandMax[owner[k]], inland[k] * s.cellSize);
-                for (int j = 0; j < res; j++)
+                System.Threading.Tasks.Parallel.For(0, res, j =>
                 {
                     float z = map.WorldZ(j);
                     for (int i = 0; i < res; i++)
@@ -316,10 +366,22 @@ namespace SailingGame.MapGen
                         if (h[k] < 0f || owner[k] < 0) continue;
                         // distance to the water's edge, not to the center of the first water cell
                         float d = Math.Max(0f, (inland[k] - 0.5f) * s.cellSize);
-                        h[k] = map.islands[owner[k]].LandHeight(map.WorldX(i), z, d, inlandMax[owner[k]], cliff[k]);
+                        // a wave-built bar is a low bank of sand whatever island it joins
+                        if (soft[k]) h[k] = 0.35f + Math.Min(1.1f, d * 0.07f);
+                        else h[k] = map.islands[owner[k]].LandHeight(map.WorldX(i), z, d, inlandMax[owner[k]], cliff[k]);
                     }
-                }
+                });
             }
+            LandHeights();
+
+            // 1c. v16: the largest streams reach the sea in a drowned valley (a ria); the land is shaped again round it
+            var ria = new bool[n];
+            var riaS = new float[n];
+            var riaW = new float[n];
+            var mouths = Environment.GetEnvironmentVariable("NO_RIAS") == "1" ? new List<Mouth>()
+                       : CarveRias(map, h, owner, cliff, soft, ria, riaS, riaW, useed);
+            if (mouths.Count > 0) LandHeights();
+            map.rias = mouths.Count;
 
             MapGenTimes.Mark("land height");
             // 2. coast = land cells touching water; distance from every cell to the nearest coast cell
@@ -400,6 +462,14 @@ namespace SailingGame.MapGen
                         {
                             float x = map.WorldX(i);
                             float gap = MapMath.Smoothstep(0.12f, 0.32f, Noise2D.Fbm(sGap, x / 160f, z / 160f, 2));   // passes
+                            // v16: a pass in the reef off every river mouth (fresh water and silt kill the coral)
+                            foreach (var mo in mouths)
+                            {
+                                float ax = x - mo.x, az = z - mo.z, along = ax * mo.dx + az * mo.dz;
+                                if (along < -30f || along > 700f) continue;
+                                float lat = Math.Abs(-ax * mo.dz + az * mo.dx);
+                                gap = Math.Max(gap, 1f - MapMath.Smoothstep(mo.pass * 0.7f, mo.pass * 1.4f, lat));
+                            }
                             float rh = -rc - t * t * 3f - gap * 12f;
                             if (rh > f) { f = rh; if (t < 1f && rh > -3f) reef[k] = true; }
                         }
@@ -432,6 +502,44 @@ namespace SailingGame.MapGen
                         if (bed < h[k]) { h[k] = bed; reef[k] = false; }
                     }
                 });
+            }
+
+            // 3c. v16: the rias' floor — mud, deepest in the middle of the mouth (≈ 7 m: a frigate's water, not a ship
+            //     of the line's), shoaling to the head; off each mouth a fan of sand with the stream's groove through it
+            var seaMud = new bool[n];
+            if (mouths.Count > 0)
+            {
+                for (int k = 0; k < n; k++)
+                {
+                    if (!ria[k] || h[k] >= 0f) continue;
+                    float across = MapMath.Saturate((dist[k] - 0.5f) / Math.Max(1f, 0.6f * riaW[k]));
+                    float bed = -(1f + (1.2f + 5f * (1f - riaS[k])) * across);
+                    if (bed < h[k]) h[k] = bed;
+                    reef[k] = false; noCoral[k] = true; seaMud[k] = true; seaRock[k] = 0f;
+                }
+                foreach (var mo in mouths)
+                {
+                    float rf = mo.pass * 3.2f;
+                    int i0 = Math.Max(0, (int)((mo.x - rf - map.origin) / s.cellSize)), i1 = Math.Min(res - 1, (int)((mo.x + rf - map.origin) / s.cellSize) + 1);
+                    int j0 = Math.Max(0, (int)((mo.z - rf - map.origin) / s.cellSize)), j1 = Math.Min(res - 1, (int)((mo.z + rf - map.origin) / s.cellSize) + 1);
+                    for (int j = j0; j <= j1; j++)
+                        for (int i = i0; i <= i1; i++)
+                        {
+                            int k = j * res + i;
+                            if (h[k] >= 0f || ria[k]) continue;
+                            float ax = map.WorldX(i) - mo.x, az = map.WorldZ(j) - mo.z;
+                            float d = (float)Math.Sqrt(ax * ax + az * az);
+                            if (d > rf) continue;
+                            float along = ax * mo.dx + az * mo.dz, lat = Math.Abs(-ax * mo.dz + az * mo.dx);
+                            float fan = -(1.3f + 6f * (float)Math.Pow(d / rf, 1.3f));
+                            // the groove: the stream's bed runs on across the fan
+                            float groove = along > 0f ? 1f - MapMath.Smoothstep(mo.pass * 0.25f, mo.pass * 0.6f, lat) : 0f;
+                            fan = MapMath.Lerp(fan, Math.Min(fan, -6.5f), groove);
+                            if (fan > h[k]) { h[k] = fan; seaSand[k] = true; reef[k] = false; }
+                            else if (groove > 0.5f && h[k] > -6.5f) { h[k] = MapMath.Lerp(h[k], -6.5f, groove); reef[k] = false; }
+                            if (groove > 0.3f) noCoral[k] = true;
+                        }
+                }
             }
 
             // 4. underwater features: sandbanks, hidden rocks, atoll rims and lagoons
@@ -507,15 +615,27 @@ namespace SailingGame.MapGen
             MapGenTimes.Mark("streams");
             // sharp rock by geology: karst towers, basalt knife ridges, sandstone terraces, headland cliffs, stacks (v8)
             // NO_RELIEF=1 (environment) leaves it out: before/after slope measurements of a seed
-            if (Environment.GetEnvironmentVariable("NO_RELIEF") != "1") RockRelief.Apply(map, h, owner, MapHash.Hash(useed, MapStream.Relief));
+            if (Environment.GetEnvironmentVariable("NO_RELIEF") != "1") RockRelief.Apply(map, h, owner, MapHash.Hash(useed, MapStream.Relief), soft);
+            // v16: the gullies and terraces of the rock relief leave pits again: filled, so the streams run on
+            {
+                var fill = Drainage.Compute(h, res, StreamErosion.FillEps);
+                foreach (int k in fill.order) if (fill.filled[k] > h[k]) h[k] = fill.filled[k];
+            }
 
             MapGenTimes.Mark("relief");
-            map.biome = MapBiomes.Classify(map, owner, anyCoast ? dist : null, reef, seaRock, seaSand, MapHash.Hash(useed, MapStream.Biome));
+            map.owner = owner;
+            map.biome = MapBiomes.Classify(map, owner, anyCoast ? dist : null, reef, seaRock, seaSand, seaMud, MapHash.Hash(useed, MapStream.Biome));
             MapGenTimes.Mark("biomes");
             ScaleUp(map, s.worldScale, s.peakKnee, s.peakSoften);
             SmoothCoast(map.height, res);
             // v14 (PLAN_TerrainAAA 9.2, MECHANICS.md M19.24): scree fans at the foot of the walls; NO_TALUS=1 leaves it out
             if (Environment.GetEnvironmentVariable("NO_TALUS") != "1") Talus.Apply(map, MapHash.Hash(useed, MapStream.Relief, 7));
+            // v16: how near the islands the battle starts differs from map to map: close under the land (≈ 350 m of
+            // open water), as before (≈ 560 m) or out at sea (≈ 800 m)
+            {
+                float sr = ((hv >> 48) & 0xFFFF) / 65535f;
+                map.startNear = sr < 0.3f ? 90f : sr < 0.75f ? MapData.StartNearIslands : 540f;
+            }
             map.FindStarts(s.startSeparation, s.startOpenRadius, s.startMinDepth, MapHash.Hash(useed, MapStream.Layout, 99));
 
             MapGenTimes.Mark("scale+coast+starts");
@@ -524,6 +644,273 @@ namespace SailingGame.MapGen
         }
 
         static float Sq(float x) => x * x;
+
+        /// <summary>A river mouth (v16): where a ria opens to the sea, which way it faces, and half the width of the pass it
+        /// keeps open in a reef and of the groove across its fan. Generator units.</summary>
+        struct Mouth { public float x, z, dx, dz, pass; }
+
+        /// <summary>
+        /// v16 (MECHANICS.md M19.27): what the waves build of sand. The "closing" of the land (grow it by r cells, shrink
+        /// it back) is the water the swell cannot reach freely: the gaps to close islets and the insides of bays.
+        /// Round 1 (r = 5 cells): such water between a large piece of land and an islet (20 cells or more, at most 40 %
+        /// of the large piece) becomes a sand neck (a tombolo), 45 % of the time.
+        /// Round 2 (r = 10): a bay at least 5 cells deep gets a bar across its mouth, more often in the lee — with an
+        /// inlet at its down-swell end (70 %) or closed into a lagoon. Channels and caldera breaches stay open. The new
+        /// cells are land of the nearest island, marked soft: a low bank of sand, no cliffs on it.
+        /// </summary>
+        static void WaveBars(MapData map, float[] h, int[] owner, float[] cliff, bool[] soft, ulong useed)
+        {
+            int res = map.resolution, n = res * res;
+            float cell = map.cellSize;
+            var cut = new bool[n];
+            foreach (var isl in map.islands)
+            {
+                if (!isl.HasChannel && isl.calderaR <= 0f) continue;
+                Box(map, isl, isl.BoundRadius + 60f, out int i0, out int i1, out int j0, out int j1);
+                System.Threading.Tasks.Parallel.For(j0, j1 + 1, j =>
+                {
+                    for (int i = i0; i <= i1; i++)
+                        if (h[j * res + i] < 0f && isl.CutWater(map.WorldX(i), map.WorldZ(j), 5f * cell)) cut[j * res + i] = true;
+                });
+            }
+            float wx = (float)Math.Cos(map.windAng), wz = (float)Math.Sin(map.windAng);
+            var land = new bool[n]; var grown = new bool[n]; var open = new bool[n];
+            var dLand = new float[n]; var nearL = new int[n]; var dOut = new float[n]; var dOpen = new float[n];
+            var scratch = new int[n];
+            var label = new int[n];
+            var comp = new int[n];
+            var stack = new Stack<int>();
+            var cells = new List<int>();
+            for (int round = 0; round < 2; round++)
+            {
+                float r = round == 0 ? 5f : 10f;
+                bool anyLand = false;
+                for (int k = 0; k < n; k++) { land[k] = h[k] >= 0f; anyLand |= land[k]; label[k] = 0; comp[k] = 0; }
+                if (!anyLand) return;
+                // pieces of land, by size
+                var pieceSize = new List<int> { 0 };
+                for (int start = 0; start < n; start++)
+                {
+                    if (!land[start] || label[start] != 0) continue;
+                    int id = pieceSize.Count, cnt = 0;
+                    stack.Push(start); label[start] = id;
+                    while (stack.Count > 0)
+                    {
+                        int k = stack.Pop(); cnt++;
+                        int i = k % res, j = k / res;
+                        if (i > 0 && land[k - 1] && label[k - 1] == 0) { label[k - 1] = id; stack.Push(k - 1); }
+                        if (i < res - 1 && land[k + 1] && label[k + 1] == 0) { label[k + 1] = id; stack.Push(k + 1); }
+                        if (j > 0 && land[k - res] && label[k - res] == 0) { label[k - res] = id; stack.Push(k - res); }
+                        if (j < res - 1 && land[k + res] && label[k + res] == 0) { label[k + res] = id; stack.Push(k + res); }
+                    }
+                    pieceSize.Add(cnt);
+                }
+                DistanceField.Compute(land, res, dLand, nearL);
+                bool anyOut = false;
+                for (int k = 0; k < n; k++) { grown[k] = dLand[k] > r; anyOut |= grown[k]; }   // "grown" = outside the grown land
+                if (!anyOut) return;
+                DistanceField.Compute(grown, res, dOut, scratch);
+                bool anyOpen = false;
+                for (int k = 0; k < n; k++) { open[k] = !land[k] && (dOut[k] <= r || cut[k]); anyOpen |= open[k]; }
+                if (!anyOpen) return;
+                DistanceField.Compute(open, res, dOpen, scratch);
+
+                for (int start = 0; start < n; start++)
+                {
+                    if (land[start] || open[start] || comp[start] != 0) continue;
+                    // one piece of sheltered water
+                    cells.Clear();
+                    stack.Push(start); comp[start] = 1;
+                    float maxD = 0f, sx = 0f, sz = 0f, mx = 0f, mz = 0f;
+                    int mouthCells = 0, pieceA = 0, pieceB = 0;
+                    while (stack.Count > 0)
+                    {
+                        int k = stack.Pop();
+                        cells.Add(k);
+                        int i = k % res, j = k / res;
+                        maxD = Math.Max(maxD, dOpen[k]);
+                        sx += i; sz += j;
+                        if (dOpen[k] <= 1.5f) { mx += i; mz += j; mouthCells++; }
+                        for (int o = 0; o < 4; o++)
+                        {
+                            if ((o == 0 && i == 0) || (o == 1 && i == res - 1) || (o == 2 && j == 0) || (o == 3 && j == res - 1)) continue;
+                            int q = o == 0 ? k - 1 : o == 1 ? k + 1 : o == 2 ? k - res : k + res;
+                            if (land[q])
+                            {
+                                int id = label[q];
+                                if (pieceA == 0 || id == pieceA) pieceA = id;
+                                else if (pieceB == 0 || id == pieceB) pieceB = id;
+                            }
+                            else if (!open[q] && comp[q] == 0) { comp[q] = 1; stack.Push(q); }
+                        }
+                    }
+                    if (mouthCells == 0 || pieceA == 0) continue;   // a lake
+                    ulong hsh = MapHash.Hash(useed, 0xBA25UL + (ulong)round, (ulong)start);
+                    float roll = (hsh & 0xFFFF) / 65535f, roll2 = ((hsh >> 16) & 0xFFFF) / 65535f;
+                    if (round == 0)
+                    {
+                        // a neck to an islet: two pieces, the smaller a real islet and much the smaller
+                        if (pieceB == 0) continue;
+                        int small = Math.Min(pieceSize[pieceA], pieceSize[pieceB]), big = Math.Max(pieceSize[pieceA], pieceSize[pieceB]);
+                        if (small < 20 || small > big * 0.4f || roll > 0.45f) continue;
+                        foreach (int k in cells) Sand(k);
+                        map.necks++;
+                        continue;
+                    }
+                    if (pieceB != 0 || cells.Count < 150 || maxD < 5f) continue;
+                    // which way the bay opens, against the swell: + in the lee
+                    float cx = sx / cells.Count, cz = sz / cells.Count;
+                    float ox = mx / mouthCells - cx, oz = mz / mouthCells - cz, ol = (float)Math.Sqrt(ox * ox + oz * oz);
+                    float lee = ol > 0.5f ? -(ox * wx + oz * wz) / ol : 0f;
+                    if (roll > 0.32f + 0.22f * lee) continue;
+                    // the inlet: at the bar's down-swell end
+                    int gap = -1; float gapBest = float.MinValue;
+                    foreach (int k in cells)
+                    {
+                        if (dOpen[k] > 3.2f) continue;
+                        float proj = -((k % res) * wx + (k / res) * wz);
+                        if (proj > gapBest) { gapBest = proj; gap = k; }
+                    }
+                    map.bars++;
+                    bool inlet = roll2 < 0.7f;
+                    float gapR = 4f + 3f * roll2;
+                    foreach (int k in cells)
+                    {
+                        if (dOpen[k] > 3.2f) continue;
+                        if (inlet && Sq(k % res - gap % res) + Sq(k / res - gap / res) < gapR * gapR) continue;
+                        Sand(k);
+                    }
+                }
+            }
+
+            void Sand(int k)
+            {
+                int near = nearL[k];
+                if (near < 0 || owner[near] < 0) return;
+                int i = k % res, j = k / res;
+                if (i < 2 || j < 2 || i >= res - 2 || j >= res - 2) return;
+                h[k] = 0.5f; owner[k] = owner[near]; cliff[k] = 0f; soft[k] = true;
+            }
+        }
+
+        /// <summary>
+        /// v16 (MECHANICS.md M19.27): drowned river valleys. The water of the land is routed to the sea (Drainage); the
+        /// largest outlets of each rocky island — a catchment of at least 260 cells and 1.5 % of the island, up to three
+        /// on a large island, 45 cells apart, 65 % of them — become rias: the sea runs up the trunk valley for
+        /// 0.8·√cells (12…42 cells), 0.1·√cells wide at the mouth (2.2…5 cells each side), narrowing to the head. Its
+        /// banks are beaches. Returns the mouths (for the reef passes and the fans).
+        /// </summary>
+        static List<Mouth> CarveRias(MapData map, float[] h, int[] owner, float[] cliff, bool[] soft, bool[] ria, float[] riaS,
+                                     float[] riaW, ulong useed)
+        {
+            int res = map.resolution, n = res * res;
+            float cell = map.cellSize;
+            var mouths = new List<Mouth>();
+            var dr = Drainage.Compute(h, res, StreamErosion.FillEps);
+            if (dr.order.Length == 0) return mouths;
+            // the open sea: water joined to the map's edge (not a lake)
+            var sea = new bool[n];
+            var stack = new Stack<int>();
+            for (int q = 0; q < res; q++)
+                foreach (int k in new[] { q, (res - 1) * res + q, q * res, q * res + res - 1 })
+                    if (h[k] < 0f && !sea[k]) { sea[k] = true; stack.Push(k); }
+            while (stack.Count > 0)
+            {
+                int k = stack.Pop();
+                int i = k % res, j = k / res;
+                if (i > 0 && h[k - 1] < 0f && !sea[k - 1]) { sea[k - 1] = true; stack.Push(k - 1); }
+                if (i < res - 1 && h[k + 1] < 0f && !sea[k + 1]) { sea[k + 1] = true; stack.Push(k + 1); }
+                if (j > 0 && h[k - res] < 0f && !sea[k - res]) { sea[k - res] = true; stack.Push(k - res); }
+                if (j < res - 1 && h[k + res] < 0f && !sea[k + res]) { sea[k + res] = true; stack.Push(k + res); }
+            }
+            var landOf = new int[map.islands.Count];
+            var riasOf = new int[map.islands.Count];
+            foreach (int k in dr.order) if (owner[k] >= 0) landOf[owner[k]]++;
+            var cand = new List<int>();
+            foreach (int k in dr.order)
+            {
+                int r = dr.rcv[k];
+                if (r < 0 || h[r] >= 0f || !sea[r] || soft[k] || owner[k] < 0 || dr.area[k] < 260f) continue;
+                var t = map.islands[owner[k]].type;
+                if (t != IslandArchetype.Mountain && t != IslandArchetype.Ridge && t != IslandArchetype.Crescent
+                    && t != IslandArchetype.Hills && t != IslandArchetype.Mainland) continue;
+                cand.Add(k);
+            }
+            cand.Sort((p, q) => dr.area[q] != dr.area[p] ? dr.area[q].CompareTo(dr.area[p]) : p.CompareTo(q));
+            int[] off = { -1, 1, -res, res, -res - 1, -res + 1, res - 1, res + 1 };
+            var taken = new List<int>();
+            var path = new List<int>();
+            for (int k = 0; k < n; k++) riaS[k] = 1f;
+            foreach (int k0 in cand)
+            {
+                int o = owner[k0];
+                var isl = map.islands[o];
+                float a0 = dr.area[k0];
+                int most = 1 + (landOf[o] > 12000 ? 1 : 0) + (landOf[o] > 30000 ? 1 : 0) + (isl.type == IslandArchetype.Mainland ? 1 : 0);
+                // v17: a drowned coast has three more, closer together, from smaller valleys, and they run further in
+                float dro = isl.drowned ? 1f : 0f;
+                most += isl.drowned ? 3 : 0;
+                if (riasOf[o] >= most || a0 < (0.015f - 0.009f * dro) * landOf[o]) continue;
+                int r0 = dr.rcv[k0];
+                if (isl.CutWater(map.WorldX(r0 % res), map.WorldZ(r0 / res), 40f)) continue;
+                bool close = false;
+                foreach (int tk in taken)
+                    if (Sq(tk % res - k0 % res) + Sq(tk / res - k0 / res) < (45f - 19f * dro) * (45f - 19f * dro)) { close = true; break; }
+                if (close) continue;
+                if ((MapHash.Hash(useed, 0x21A5UL, (ulong)k0) & 0xFFFF) / 65535f > 0.65f + 0.3f * dro) continue;
+                // up the trunk: the donor with the most water, while it still carries a quarter of the mouth's
+                float len = Math.Max(12f, Math.Min(42f + 18f * dro, (0.8f + 0.5f * dro) * (float)Math.Sqrt(a0)));
+                path.Clear();
+                int cur = k0;
+                while (path.Count < len)
+                {
+                    path.Add(cur);
+                    int best = -1; float bestA = 0.25f * a0;
+                    for (int q = 0; q < 8; q++)
+                    {
+                        int nb = cur + off[q];
+                        if (nb < 0 || nb >= n || dr.rcv[nb] != cur) continue;
+                        if (dr.area[nb] > bestA) { bestA = dr.area[nb]; best = nb; }
+                    }
+                    if (best < 0) break;
+                    cur = best;
+                }
+                if (path.Count < 8) continue;
+                float w0 = Math.Max(2.2f, Math.Min(5f, 0.1f * (float)Math.Sqrt(a0)));
+                ulong sW = MapHash.Hash(useed, 0x21A6UL, (ulong)k0);
+                for (int q = 0; q < path.Count; q++)
+                {
+                    float sfr = q / (float)path.Count;
+                    float w = w0 * (float)Math.Pow(1f - sfr, 0.75f) * (1f + 0.3f * Noise2D.Fbm(sW, q * 0.22f, 0.4f, 2));
+                    w = Math.Max(w, 0.8f);
+                    int ci = path[q] % res, cj = path[q] / res, rad = (int)Math.Ceiling(w);
+                    for (int dj = -rad; dj <= rad; dj++)
+                        for (int di = -rad; di <= rad; di++)
+                        {
+                            int i = ci + di, j = cj + dj;
+                            if (i < 2 || j < 2 || i >= res - 2 || j >= res - 2 || di * di + dj * dj > w * w) continue;
+                            int k = j * res + i;
+                            if (h[k] >= 0f) h[k] = -1f;
+                            ria[k] = true;
+                            if (sfr < riaS[k]) { riaS[k] = sfr; riaW[k] = w; }
+                        }
+                }
+                // the mouth: where the stream met the sea, facing down the valley
+                int up = path[Math.Min(6, path.Count - 1)];
+                float ddx = (k0 % res) - (up % res), ddz = (k0 / res) - (up / res), dl = (float)Math.Sqrt(ddx * ddx + ddz * ddz);
+                if (dl < 0.5f) { ddx = (r0 % res) - (k0 % res); ddz = (r0 / res) - (k0 / res); dl = (float)Math.Sqrt(ddx * ddx + ddz * ddz); }
+                mouths.Add(new Mouth { x = map.WorldX(r0 % res), z = map.WorldZ(r0 / res), dx = ddx / dl, dz = ddz / dl, pass = Math.Max(30f, w0 * cell * 1.6f) });
+                taken.Add(k0);
+                riasOf[o]++;
+            }
+            if (mouths.Count == 0) return mouths;
+            // the banks of a ria are beaches and mud, not cliffs
+            var toRia = new float[n];
+            DistanceField.Compute(ria, res, toRia, new int[n]);
+            for (int k = 0; k < n; k++)
+                if (h[k] >= 0f && toRia[k] < 6f) cliff[k] *= MapMath.Smoothstep(1.5f, 6f, toRia[k]);
+            return mouths;
+        }
 
         /// <summary>
         /// v11 (2026-12-09, the user: "still a staircase, smaller"): the waterline is where the bilinear heights cross
@@ -617,7 +1004,11 @@ namespace SailingGame.MapGen
                 float v = h[i] * k;
                 h[i] = v > knee ? knee + (v - knee) * soften : v;   // high peaks rise slower: no Alps
             }
-            foreach (var isl in map.islands) { isl.x *= k; isl.z *= k; isl.radius *= k; isl.extent *= k; }
+            foreach (var isl in map.islands)
+            {
+                isl.x *= k; isl.z *= k; isl.radius *= k; isl.extent *= k;
+                isl.calderaR *= k; isl.breachHalfW *= k; isl.mainDepth *= k; isl.mainHalfLen *= k; isl.plainWidth *= k;
+            }
         }
 
         static void Box(MapData map, Island isl, float reach, out int i0, out int i1, out int j0, out int j1)
@@ -724,10 +1115,13 @@ namespace SailingGame.MapGen
             z = rng.Range(-half, half);
         }
 
-        static bool Fits(Unit u, float x, float z, List<Unit> placed, MapGenSettings s, float channel)
+        static bool Fits(Unit u, float x, float z, List<Unit> placed, MapGenSettings s, float channel, List<Island> mains)
         {
             float edge = s.mapSize * 0.5f - s.edgeMargin - u.Bound;
             if (Math.Abs(x) > edge || Math.Abs(z) > edge) return false;
+            // v16: clear of the mainland's deepest capes (its depth swings ± 45 %) by a channel
+            foreach (var m in mains)
+                if (m.MainlandInward(x, z) < m.mainDepth * 1.5f + u.Bound + channel) return false;
             if (s.clearZoneRadius > 0f)
             {
                 float clear = s.clearZoneRadius + u.Bound + u.ShallowSkirt;

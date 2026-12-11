@@ -16,7 +16,7 @@ namespace SailingGame.UI
     /// The new battle window at the start of the game (Game scene: every ship of the game is built into it, inactive):
     /// your ship and the enemy's (drop-downs), the enemy captain, the map (its minimap and seed), the time of day (a
     /// 24-hour dial), the weather (a ring: clouds above, wind below) and the kind of battle. The game waits while it is open; F4
-    /// opens it again (a new battle). Swaps the player's ship for the camera, the battle, the wind streaks;
+    /// opens it again (a new battle). Swaps the player's ship for the camera and the battle;
     /// enemies and the ally come from the chosen type's AI copies. See MECHANICS.md → M11.3, M17.4, M19.4.
     /// </summary>
     public class ShipSelectWindow : MonoBehaviour
@@ -30,9 +30,18 @@ namespace SailingGame.UI
         }
 
         public Entry[] ships = new Entry[0];
+
+        /// <summary>The chosen ship grounds on the shoals (its draft is ShipCollisions.deepDraft or more).</summary>
+        bool PlayerDrawsDeep()
+        {
+            if (ships.Length == 0) return false;
+            var me = ships[Mathf.Clamp(playerIndex, 0, ships.Length - 1)];
+            var hull = me != null && me.player != null ? me.player.GetComponent<ShipHull>() : null;
+            float deep = ShipCollisions.Instance != null ? ShipCollisions.Instance.deepDraft : 5f;
+            return hull != null && hull.Draft >= deep;
+        }
         public BattleManager battle;
         public ShipCamera shipCamera;
-        public WindStreaks streaks;
         public int playerIndex, enemyIndex;
         /// <summary>The enemy captain for the next battle: null = a new random one for each enemy (the default), else this one (saved or generated).</summary>
         Captain captain;
@@ -92,7 +101,7 @@ namespace SailingGame.UI
             if (battle != null) mode = battle.startMode;
             // only the chosen player's ship lives; the others wait switched off
             for (int i = 0; i < ships.Length; i++) SetPlayerActive(i, i == playerIndex);
-            Open();
+            if (!MainMenu.Wanted) Open();   // the game starts in the main menu: its «В бій» opens this (M11.8)
         }
 
         void Update()
@@ -106,6 +115,14 @@ namespace SailingGame.UI
             else if (IsOpen && drop != Drop.None) { if (kb.escapeKey.wasPressedThisFrame) drop = Drop.None; }
             else if (IsOpen && enter) { if (seedFocused) commitSeedNow = true; else Apply(); }
             else if (IsOpen && chosenOnce && kb.escapeKey.wasPressedThisFrame) Close();
+            else if (IsOpen && MainMenu.CanReturn && kb.escapeKey.wasPressedThisFrame) BackToMenu();
+        }
+
+        /// <summary>Before the first battle: back to the main menu (M11.8).</summary>
+        void BackToMenu()
+        {
+            Close();
+            MainMenu.Return();
         }
 
         void OnDisable()
@@ -122,7 +139,8 @@ namespace SailingGame.UI
         void Open()
         {
             IsOpen = true;
-            SailingGame.Core.GameTime.Hold(this);
+            // opened from the main menu before the first battle: its sea goes on behind the window (M11.8)
+            if (!MainMenu.CanReturn) SailingGame.Core.GameTime.Hold(this);
             drop = Drop.None;
             seedDirty = false;
             dials.ForgetRolled();
@@ -199,7 +217,6 @@ namespace SailingGame.UI
             battle.battleClouds = dials.cloudsChoice;
             battle.battlePrecipitation = dials.precipitation;
             if (shipCamera != null) { shipCamera.target = ship.transform; shipCamera.SnapToConfigured(); }
-            if (streaks != null) streaks.focus = ship.transform;
             var islands = IslandMap.Instance;
             if (islands != null) islands.UseNext();   // the battle is fought on the map shown here
 
@@ -517,6 +534,8 @@ namespace SailingGame.UI
 
             // the picture: made on the map's worker thread, here only copied into a texture
             var px = islands.NextMinimap;
+            // v16: a ship that grounds on the shoals (M16.6) sees them marked on the map
+            if (PlayerDrawsDeep() && islands.NextMinimapDeep != null) px = islands.NextMinimapDeep;
             if (px != null && px != shownPixels && Event.current.type == EventType.Layout)
             {
                 if (minimap == null)
@@ -630,7 +649,8 @@ namespace SailingGame.UI
             if (GUI.Button(new Rect(panel.x + 14, panel.yMax - 106, panel.width - 28, 56), ready ? "В бій!" : "Мапа малюється…", go)) Apply();
             GUI.enabled = was;
             GUI.Label(new Rect(panel.x + 14, panel.yMax - 44, panel.width - 28, 40),
-                chosenOnce ? "F4 — знову це вікно\nEsc — назад до бою" : "F4 — знову це вікно під час гри", note);
+                chosenOnce ? "F4 — знову це вікно\nEsc — назад до бою"
+                : MainMenu.CanReturn ? "F4 — знову це вікно під час гри\nEsc — головне меню" : "F4 — знову це вікно під час гри", note);
         }
 
         // ------------------------------------------------------------------ the window
@@ -666,6 +686,14 @@ namespace SailingGame.UI
             var box = new Rect(0, 0, W, H);
             Fill(box, Back);
             GUI.Label(new Rect(0, 14, W, 36), "Новий бій", title);
+            if (!chosenOnce && MainMenu.CanReturn && GUI.Button(new Rect(Pad, 14f, 170f, 34f), "← Головне меню", small))
+            {
+                drop = Drop.None;
+                GUI.FocusControl(null);
+                BackToMenu();
+                GUI.matrix = oldMatrix;
+                return;
+            }
             if (GUI.Button(new Rect(W - Pad - 140f, 14f, 140f, 34f), "Налаштування", small))
             {
                 drop = Drop.None;

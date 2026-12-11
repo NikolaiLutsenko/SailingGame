@@ -102,6 +102,9 @@ namespace SailingGame.UI
             radius = Mathf.Lerp(radius, radiusGoal, 1f - Mathf.Exp(-Time.unscaledDeltaTime * 12f));
         }
 
+        Transform shoalsFor;
+        bool shoalsDeep;
+
         void OnGUI()
         {
             if (Event.current.type != EventType.Repaint) return;
@@ -122,6 +125,15 @@ namespace SailingGame.UI
             var map = IslandMap.Instance;
             if (map != null && map.Map != null && map.HudMinimap != null)
             {
+                // v16: the shoals are marked for a player's ship that grounds on them (M16.6)
+                if (player != shoalsFor)
+                {
+                    shoalsFor = player;
+                    var hull = player != null ? player.GetComponentInParent<ShipHull>() : null;
+                    float deep = ShipCollisions.Instance != null ? ShipCollisions.Instance.deepDraft : 5f;
+                    shoalsDeep = hull != null && hull.Draft >= deep;
+                }
+                map.ShowShoals(shoalsDeep);
                 float mapSize = map.Map.size;
                 float cu = (center.x - map.Offset.x - map.Map.origin) / mapSize;
                 float cv = (center.z - map.Offset.z - map.Map.origin) / mapSize;

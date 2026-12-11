@@ -52,6 +52,12 @@ namespace SailingGame.CameraControl
 
         /// <summary>The ship the camera follows.</summary>
         public Transform Target => target;
+        /// <summary>
+        /// Someone else directs the camera (the main menu's shots, M11.8): given the real seconds since the last frame,
+        /// returns the pose; the player's input is not read meanwhile. The camera still keeps above the waves and the land.
+        /// </summary>
+        public System.Func<float, CameraPose> Director;
+        float directorLift;
         /// <summary>The picked enemy (null = none).</summary>
         public Transform PickedEnemy => ctx.Target != null ? ctx.Target.transform : null;
         public CameraMode Mode { get; private set; } = CameraMode.Free;
@@ -160,6 +166,21 @@ namespace SailingGame.CameraControl
             using var perf = PerfTimer.Measure("Camera");
             if (target != boundShip) Bind();
             float dt = Time.unscaledDeltaTime;
+
+            if (Director != null)
+            {
+                CameraPose dp = Director(dt);
+                // above the waves, but calmly: a crest lifts it at once, it settles back over seconds (no bob, M11.8)
+                float y0 = dp.position.y;
+                KeepAboveWater(ref dp);
+                KeepAboveLand(ref dp);
+                directorLift = Mathf.Max(dp.position.y - y0, directorLift * Mathf.Exp(-dt / 3f));
+                dp.position.y = y0 + directorLift;
+                lastPose = dp;
+                transform.SetPositionAndRotation(dp.position, dp.rotation);
+                cam.fieldOfView = dp.fov;
+                return;
+            }
 
             if (input.FlyToggle())
             {
