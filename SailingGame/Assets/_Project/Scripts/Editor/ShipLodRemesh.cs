@@ -43,6 +43,56 @@ namespace SailingGame.EditorTools
             EditorApplication.Exit(0);
         }
 
+        /// <summary>
+        /// Batch check of the copies (2026-12-12): per submesh, triangles and surface area against the LOD0 part. A copy
+        /// that lost whole panels (bulwarks, the upper hull) keeps its triangles elsewhere but loses area: "[LodCheck]" lines.
+        /// </summary>
+        public static void Report()
+        {
+            EditorSceneManager.OpenScene(GraphicsTestSceneBuilder.GameScenePath);
+            foreach (var hull in Object.FindObjectsByType<ShipHull>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            {
+                foreach (var g in hull.GetComponentsInChildren<LODGroup>(true))
+                {
+                    var lods = g.GetLODs();
+                    var sb = new System.Text.StringBuilder($"[LodCheck] {hull.name} / {g.name}: heights");
+                    foreach (var l in lods) sb.Append($" {l.screenRelativeTransitionHeight:F3}");
+                    Debug.Log(sb.ToString());
+                }
+                foreach (var mf in hull.GetComponentsInChildren<MeshFilter>(true))
+                {
+                    string n = mf.name;
+                    int k = n.LastIndexOf("_LOD", System.StringComparison.Ordinal);
+                    if (k < 0 || k + 5 != n.Length || mf.transform.parent == null) continue;
+                    var orig = mf.transform.parent.GetComponent<MeshFilter>();
+                    if (orig == null || orig.sharedMesh == null || mf.sharedMesh == null) continue;
+                    var a = Areas(orig.sharedMesh); var b = Areas(mf.sharedMesh);
+                    var sb = new System.Text.StringBuilder($"[LodCheck] {hull.name} {n}: tris {Triangles(mf.sharedMesh)}/{Triangles(orig.sharedMesh)}; area by submesh");
+                    for (int s = 0; s < Mathf.Max(a.Length, b.Length); s++)
+                    {
+                        float ra = s < a.Length ? a[s] : 0f, rb = s < b.Length ? b[s] : 0f;
+                        sb.Append($" {s}:{(ra > 0f ? rb / ra : 0f):F2}({ra:F0}m2)");
+                    }
+                    Debug.Log(sb.ToString());
+                }
+            }
+            EditorApplication.Exit(0);
+        }
+
+        static float[] Areas(Mesh m)
+        {
+            var v = m.vertices;
+            var r = new float[m.subMeshCount];
+            for (int s = 0; s < m.subMeshCount; s++)
+            {
+                var idx = m.GetIndices(s);
+                double t = 0;
+                for (int i = 0; i + 2 < idx.Length; i += 3) t += Vector3.Cross(v[idx[i + 1]] - v[idx[i]], v[idx[i + 2]] - v[idx[i]]).magnitude * 0.5;
+                r[s] = (float)t;
+            }
+            return r;
+        }
+
         /// <summary>The ship's generated folder: next to her model's meshes ("…/Generated").</summary>
         static string FolderOf(GameObject ship)
         {
@@ -63,7 +113,7 @@ namespace SailingGame.EditorTools
             var made = new List<Mesh>();
             var filters = new List<MeshFilter>();
             long before = 0, after = 0;
-            var chains = new Dictionary<Mesh, Mesh>();   // LOD0 mesh -> its copy with the generated levels
+            var cache = new Dictionary<(Mesh, int), Mesh>();   // (LOD0 mesh, level share in ‰) -> the copy
             foreach (var mf in ship.GetComponentsInChildren<MeshFilter>(true))
             {
                 string n = mf.name;
@@ -73,14 +123,11 @@ namespace SailingGame.EditorTools
                 var old = mf.sharedMesh;
                 if (orig == null || orig.sharedMesh == null || old == null || mf.transform.parent.name != n.Substring(0, k)) continue;
                 var src = orig.sharedMesh;
-                if (!chains.TryGetValue(src, out var chain))
-                {
-                    chain = Object.Instantiate(src);
-                    MeshLodUtility.GenerateMeshLods(chain, Levels);
-                    chains[src] = chain;
-                }
-                float share = Triangles(old) / (float)Mathf.Max(1, Triangles(src));
-                var mesh = Level(chain, share, n);
+                // the copy's share of triangles: from its level (LOD1 ~30%, LOD2 ~8%), not from the mesh it has now
+                // (a second run would read its own copies)
+                float share = n.EndsWith("_LOD1") ? Lod1Share : Lod2Share;
+                if (!cache.TryGetValue((src, (int)(share * 1000f)), out var mesh))
+                    cache[(src, (int)(share * 1000f))] = mesh = Simplified(src, share, n);
                 if (mesh == null) continue;
                 before += Triangles(old);
                 after += Triangles(mesh);
@@ -95,39 +142,42 @@ namespace SailingGame.EditorTools
                 made.Add(mesh);
                 filters.Add(mf);
             }
-            foreach (var c in chains.Values) Object.DestroyImmediate(c);
             if (made.Count == 0) return 0;
-            for (int i = 0; i < made.Count; i++) filters[i].sharedMesh = made[i];
-            GeneratedAssets.SaveMeshes(made, generatedFolder + "/Lods");
-            for (int i = 0; i < made.Count; i++) filters[i].sharedMesh = made[i];
+            // one mesh may serve several copies (two ships of a kind): saved once each
+            var unique = new List<Mesh>();
+            foreach (var m in made) if (!unique.Contains(m)) unique.Add(m);
+            var savedList = new List<Mesh>(unique);
+            GeneratedAssets.SaveMeshes(savedList, generatedFolder + "/Lods");
+            for (int i = 0; i < made.Count; i++) filters[i].sharedMesh = savedList[unique.IndexOf(made[i])];
             foreach (var g in ship.GetComponentsInChildren<LODGroup>(true)) g.RecalculateBounds();
             Debug.Log($"[LodRemesh] {ship.name}: {made.Count} copies, {before / 1000}k -> {after / 1000}k triangles (UV-safe)");
             return made.Count;
         }
 
-        /// <summary>A mesh of the chain's level whose share of triangles is nearest <paramref name="share"/>, unused vertices dropped.</summary>
-        static Mesh Level(Mesh chain, float share, string name)
-        {
-            int lods = chain.lodCount, best = -1;
-            float full = Triangles(chain), err = float.MaxValue;
-            for (int l = 1; l < lods; l++)
-            {
-                float t = 0f;
-                for (int s = 0; s < chain.subMeshCount; s++) t += chain.GetLod(s, l).indexCount / 3f;
-                float e = Mathf.Abs(Mathf.Log(Mathf.Max(t, 1f) / Mathf.Max(full * share, 1f)));
-                if (e < err) { err = e; best = l; }
-            }
-            if (best < 0) return null;
+        const float Lod1Share = 0.3f, Lod2Share = 0.08f;
+        const int MinTriangles = 12;   // a submesh this small is kept whole
 
-            var pos = chain.vertices; var nrm = chain.normals; var tan = chain.tangents; var col = chain.colors32;
+        /// <summary>
+        /// The part simplified submesh by submesh (2026-12-12): each submesh on its own (its own vertices, base vertex 0)
+        /// through Unity's simplifier, to about <paramref name="share"/> of its triangles. Taking all submeshes' indices
+        /// from one simplified chain (2026-12-11) went wrong: whole submeshes came out empty and others as triangles
+        /// stretched across the ship (a grey sheet over the deck, the upper hull gone, from 130 m). Each submesh must keep
+        /// its surface: if the chosen level's area is off by more than ×0.6…1.5, a finer level is taken, at worst the whole
+        /// submesh.
+        /// </summary>
+        static Mesh Simplified(Mesh src, float share, string name)
+        {
+            var pos = src.vertices; var nrm = src.normals; var tan = src.tangents; var col = src.colors32;
             var uvs = new List<Vector4>[4];
-            for (int u = 0; u < 4; u++) { uvs[u] = new List<Vector4>(); chain.GetUVs(u, uvs[u]); }
+            for (int u = 0; u < 4; u++) { uvs[u] = new List<Vector4>(); src.GetUVs(u, uvs[u]); }
             var remap = new Dictionary<int, int>();
             var order = new List<int>();
             var subs = new List<int[]>();
-            for (int s = 0; s < chain.subMeshCount; s++)
+            for (int s = 0; s < src.subMeshCount; s++)
             {
-                var idx = chain.GetIndices(s, best, true);
+                int[] full = src.GetIndices(s);   // absolute vertex indices
+                int[] idx = SimplifySubmesh(src, full, share, $"{name} #{s}");
+                // back to the part's vertices, then into the copy's own (only those used)
                 for (int i = 0; i < idx.Length; i++)
                 {
                     if (!remap.TryGetValue(idx[i], out int j)) { j = order.Count; remap[idx[i]] = j; order.Add(idx[i]); }
@@ -145,6 +195,74 @@ namespace SailingGame.EditorTools
             for (int s = 0; s < subs.Count; s++) m.SetIndices(subs[s], MeshTopology.Triangles, s);
             m.RecalculateBounds();
             return m;
+        }
+
+        /// <summary>One submesh's triangles simplified (indices into the part's vertices); the submesh whole if that fails.</summary>
+        static int[] SimplifySubmesh(Mesh src, int[] full, float share, string label)
+        {
+            if (full.Length / 3 <= MinTriangles) return full;
+            var pos = src.vertices; var nrm = src.normals; var tan = src.tangents; var col = src.colors32;
+            var uvs = new List<Vector4>[4];
+            for (int u = 0; u < 4; u++) { uvs[u] = new List<Vector4>(); src.GetUVs(u, uvs[u]); }
+            // the submesh as a mesh of its own: only its vertices, one submesh, base vertex 0
+            var local = new Dictionary<int, int>();
+            var back = new List<int>();
+            var tri = new int[full.Length];
+            for (int i = 0; i < full.Length; i++)
+            {
+                if (!local.TryGetValue(full[i], out int j)) { j = back.Count; local[full[i]] = j; back.Add(full[i]); }
+                tri[i] = j;
+            }
+            var one = new Mesh { indexFormat = back.Count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
+            one.SetVertices(Pick(pos, back));
+            if (nrm.Length == pos.Length) one.SetNormals(Pick(nrm, back));
+            if (tan.Length == pos.Length) one.SetTangents(Pick(tan, back));
+            if (col.Length == pos.Length) one.SetColors(Pick(col, back));
+            for (int u = 0; u < 4; u++) if (uvs[u].Count == pos.Length) one.SetUVs(u, Pick(uvs[u].ToArray(), back));
+            one.SetIndices(tri, MeshTopology.Triangles, 0);
+            float area = Area(one.vertices, tri);
+            int[] result = full;
+            try
+            {
+                MeshLodUtility.GenerateMeshLods(one, Levels);
+                var v = one.vertices;
+                int target = Mathf.Max(MinTriangles, Mathf.RoundToInt(full.Length / 3 * share));
+                // the level nearest the target; finer ones while its surface doesn't hold. Stretched (area × > 1.5: a
+                // triangle across the ship) never; lost surface (small things gone from afar: rope coils, barrels) — a
+                // level that keeps ≥ 0.6 of it, else the coarsest that keeps ≥ 0.3, else the submesh whole
+                int start = 0; float best = float.MaxValue;
+                for (int l = 1; l < one.lodCount; l++)
+                {
+                    float e = Mathf.Abs(Mathf.Log(Mathf.Max(1f, one.GetLod(0, l).indexCount / 3f) / target));
+                    if (e < best) { best = e; start = l; }
+                }
+                int[] fallback = null;
+                for (int l = start; l >= 1; l--)
+                {
+                    var idx = one.GetIndices(0, l, false);
+                    if (idx.Length == 0) continue;
+                    float ratio = area > 1e-6f ? Area(v, idx) / area : 1f;
+                    if (ratio > 1.5f) continue;
+                    if (ratio < 0.6f) { if (ratio >= 0.3f && fallback == null) fallback = idx; continue; }
+                    fallback = idx;
+                    break;
+                }
+                if (fallback != null)
+                {
+                    result = new int[fallback.Length];
+                    for (int i = 0; i < fallback.Length; i++) result[i] = back[fallback[i]];
+                }
+                else if (start > 0) Debug.Log($"[LodRemesh] {label}: no level keeps its surface, kept whole ({full.Length / 3} triangles)");
+            }
+            finally { Object.DestroyImmediate(one); }
+            return result;
+        }
+
+        static float Area(Vector3[] v, int[] idx)
+        {
+            double t = 0;
+            for (int i = 0; i + 2 < idx.Length; i += 3) t += Vector3.Cross(v[idx[i + 1]] - v[idx[i]], v[idx[i + 2]] - v[idx[i]]).magnitude * 0.5;
+            return (float)t;
         }
 
         static List<T> Pick<T>(T[] a, List<int> order)

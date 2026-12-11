@@ -9311,10 +9311,13 @@ MonoBehaviour:
   riskMen: 0.5
   ramDodgeReact: 2
   ramDodgeAngle: 35
+  ramBowFull: 40
+  ramBowNone: 70
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
   tacRepairRiskScale: 1.8
+  crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
   deferFar: 280
@@ -18053,6 +18056,9 @@ MonoBehaviour:
   hitMarkTime: 2.5
   hitMarkRadius: {x: 1.5, y: 7}
   hitMarkColor: {r: 1, g: 1, b: 1, a: 0.9}
+  hitMarkStrength: 0.13
+  hitMarkWidth: 1.6
+  skipMarkWidth: 1
   hitMarkLift: 0.3
   takeAbove: 0.3
   holdBelow: 0.8
@@ -30358,10 +30364,13 @@ MonoBehaviour:
   riskMen: 0.5
   ramDodgeReact: 2
   ramDodgeAngle: 35
+  ramBowFull: 40
+  ramBowNone: 70
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
   tacRepairRiskScale: 1.8
+  crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
   deferFar: 280
@@ -38486,10 +38495,13 @@ MonoBehaviour:
   riskMen: 0.5
   ramDodgeReact: 2
   ramDodgeAngle: 35
+  ramBowFull: 40
+  ramBowNone: 70
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
   tacRepairRiskScale: 1.8
+  crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
   deferFar: 280
@@ -63054,10 +63066,13 @@ MonoBehaviour:
   riskMen: 0.5
   ramDodgeReact: 2
   ramDodgeAngle: 35
+  ramBowFull: 40
+  ramBowNone: 70
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
   tacRepairRiskScale: 1.8
+  crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
   deferFar: 280
@@ -89792,10 +89807,13 @@ MonoBehaviour:
   riskMen: 0.5
   ramDodgeReact: 2
   ramDodgeAngle: 35
+  ramBowFull: 40
+  ramBowNone: 70
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
   tacRepairRiskScale: 1.8
+  crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
   deferFar: 280
@@ -120429,7 +120447,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Ocean.OceanFFT
   compute: {fileID: 7200000, guid: 3170faab6612f3b489284eff28c49b49, type: 3}
-  windDirection: 29.001904
+  windDirection: 30.373646
   windSpeed: 7
   fetch: 150000
   fullyDevelopedFetch: 22000
@@ -132187,6 +132205,9 @@ MonoBehaviour:
   hitMarkTime: 2.5
   hitMarkRadius: {x: 1.5, y: 7}
   hitMarkColor: {r: 1, g: 1, b: 1, a: 0.9}
+  hitMarkStrength: 0.13
+  hitMarkWidth: 1.6
+  skipMarkWidth: 1
   hitMarkLift: 0.3
   takeAbove: 0.3
   holdBelow: 0.8
@@ -175701,6 +175722,9 @@ MonoBehaviour:
   hitMarkTime: 2.5
   hitMarkRadius: {x: 1.5, y: 7}
   hitMarkColor: {r: 1, g: 1, b: 1, a: 0.9}
+  hitMarkStrength: 0.13
+  hitMarkWidth: 1.6
+  skipMarkWidth: 1
   hitMarkLift: 0.3
   takeAbove: 0.3
   holdBelow: 0.8
@@ -180356,10 +180380,13 @@ MonoBehaviour:
   riskMen: 0.5
   ramDodgeReact: 2
   ramDodgeAngle: 35
+  ramBowFull: 40
+  ramBowNone: 70
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
   tacRepairRiskScale: 1.8
+  crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
   deferFar: 280
@@ -201959,10 +201986,13 @@ MonoBehaviour:
   riskMen: 0.5
   ramDodgeReact: 2
   ramDodgeAngle: 35
+  ramBowFull: 40
+  ramBowNone: 70
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
   tacRepairRiskScale: 1.8
+  crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
   deferFar: 280
@@ -212530,10 +212560,13 @@ MonoBehaviour:
   riskMen: 0.5
   ramDodgeReact: 2
   ramDodgeAngle: 35
+  ramBowFull: 40
+  ramBowNone: 70
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
   tacRepairRiskScale: 1.8
+  crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
   deferFar: 280
@@ -216182,10 +216215,13 @@ MonoBehaviour:
   riskMen: 0.5
   ramDodgeReact: 2
   ramDodgeAngle: 35
+  ramBowFull: 40
+  ramBowNone: 70
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
   tacRepairRiskScale: 1.8
+  crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
   deferFar: 280
@@ -226763,10 +226799,13 @@ MonoBehaviour:
   riskMen: 0.5
   ramDodgeReact: 2
   ramDodgeAngle: 35
+  ramBowFull: 40
+  ramBowNone: 70
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
   tacRepairRiskScale: 1.8
+  crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
   deferFar: 280
