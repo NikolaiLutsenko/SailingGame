@@ -103460,8 +103460,8 @@ MonoBehaviour:
   randomStart: 1
   allyDistance: 160
   randomWind: 1
-  escapeDistance: 700
-  escapeTime: 60
+  escapeDistance: 1050
+  escapeTime: 90
   quietTime: 150
   quietDistance: 400
   waitForShipChoice: 1

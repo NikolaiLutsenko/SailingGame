@@ -59,9 +59,9 @@ namespace SailingGame.AI
 
         [Header("Getting away")]
         [Tooltip("A side gets away when it keeps more than this from every ship of the other side, m ...")]
-        public float escapeDistance = 700f;
+        public float escapeDistance = 1050f;   // v40 (2026-12-12, the user: ×1.5): was 700 (M20.1)
         [Tooltip("... for this long, s")]
-        public float escapeTime = 60f;
+        public float escapeTime = 90f;   // v40: was 60
         [Tooltip("Or when nobody has hit anybody for this long and they are further apart than quietDistance, s: the one " +
                  "opening the distance (a retreating AI first) got away. Arena: unless one of them runs, the battle broke off")]
         public float quietTime = 150f;   // 2026-12-11: was 120 (the user: they may be repairing; M20.1)

@@ -24,7 +24,7 @@ Sections:
                 time, the decision before, the ground warning (the first of an unbroken run of warnings), and
                 whether "bears away" finds a safe heading
   10 behaviour  retreat by the captain's fear and battle sense (M6.11.2); how "escapes" ended (no hits for 120 s vs
-                over 700 m for 60 s), approaches that got nowhere, ground escapes, from the sampled records
+                over N m for T s, as the record says), approaches that got nowhere, ground escapes, from the sampled records
   12 decisions  (2026-12-11) the bot's own judgement against what happened, from the sampled records: the risk he
                 reckoned (her fire meanwhile, HP) against the hull he really lost in that time, for "yes" and for "no";
                 the 20 s verdict of a move against how the battle was going anyway, against 40 / 60 s, and what it
@@ -68,6 +68,12 @@ HABIT_CHECK = {'hatesChain': 'chainShare', 'neverThroughWind': 'tacks', 'sparesM
                'vengeful': 'chainShare', 'fearsFire': 'fightFire'}
 
 out_lines = []
+
+
+def escape_rule(text):
+    """'over 1050 m for 90 s' as the battle's own log line words it (BattleManager.escapeDistance / escapeTime, M20.1)."""
+    g = re.search(r'over (\d+) m for (\d+) s', text)
+    return f'over {g.group(1)} m for {g.group(2)} s' if g else 'over the escape distance'
 
 
 def say(*a):
@@ -535,7 +541,7 @@ def behaviour(run, S, n, seed):
                 t = d['text']
                 if t.startswith('[Battle]') and ('escaped' in t or 'broke off' in t):
                     ends['broke off (quiet, nobody running)' if 'broke off' in t else 'no hits, one running' if 'no hits' in t
-                         else 'over 700 m for 60 s' if 'over ' in t else 'other'] += 1
+                         else escape_rule(t) if 'over ' in t else 'other'] += 1
                 elif 'approach gets nowhere' in t:
                     stalls += 1
                 elif 'round the ground — ' in t:
@@ -1137,7 +1143,7 @@ def research(run, B, n, seed):
             a, cc = list(st.values())
             ea, ec = a[-1], cc[-1]
             how = 'time out' if outcome == 'time out' else 'broke off (quiet, nobody running)' if 'broke off' in endlog \
-                else 'over 700 m for 60 s' if 'over ' in endlog else 'no hits, one running'
+                else escape_rule(endlog) if 'over ' in endlog else 'no hits, one running'
             ends[how].append(dict(modes=tuple(sorted((ea['aiMode'], ec['aiMode']))), dist=ea['dist'], closing=m([d['closing'] for d in a[-10:]]),
                                   since_hit=dur - last_hit, cls=c))
         for ship, L in st.items():
