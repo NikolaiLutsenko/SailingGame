@@ -1122,11 +1122,12 @@ def stay_sail(name, idx, head_t=0.88, tack_t=0.04, mast=None, drop=0.0):
     if drop:                                   # a flat stay: the clew this far under it, or the sail is a sliver
         clew.z = tack.z + 0.7 * (head.z - tack.z) - drop
     RIG["sails"].append({"name": name, "kind": "Staysail", "mast": mast or mn, "p": v3(tack) + v3(head) + v3(clew)})
-stay_sail("ForeStaysail", 0, mast="Fore", drop=6.3)
+# (short of the stay's head: the square sails of the mast behind belly out to there)
+stay_sail("ForeStaysail", 0, head_t=0.754, mast="Fore", drop=5.4)
 stay_sail("Jib", 3, mast="Fore")
 stay_sail("FlyingJib", 6, mast="Fore")
-stay_sail("MainTopmastStaysail", 4, mast="Main")
-stay_sail("MizzenStaysail", 2, mast="Mizzen")
+stay_sail("MainTopmastStaysail", 4, head_t=0.82, mast="Main")
+stay_sail("MizzenStaysail", 2, head_t=0.544, mast="Mizzen")
 RIG["sails"].append({"name": "Spanker", "kind": "Gaff", "mast": "Mizzen", "furled": "Sail_Mizzen_Spanker",
                      "p": v3(wpos(boom, (0.4, 0, 0.35))) + v3(wpos(gaff, (0.3, 0, -0.25))) +
                           v3(wpos(gaff, (glen * 0.95, 0, -0.2))) + v3(wpos(boom, (blen * 0.93, 0, 0.3)))})

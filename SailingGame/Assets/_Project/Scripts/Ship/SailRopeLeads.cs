@@ -30,7 +30,10 @@ namespace SailingGame.Ship
         /// <summary>A brace that leads elsewhere than in the model (<see cref="ShipYardRopes"/>): the rope object, which rope of it.</summary>
         [Serializable] public class Brace { public string rope; public int index; public Vector3 to; }
 
-        [Serializable] public class ShipLeads { public string key; public Corner[] corners; public Brace[] braces; }
+        /// <summary>The mast behind a square sail: how far before the yard's pivot its fore side is (negative = behind), at the sail's head and foot, m.</summary>
+        [Serializable] public class Mast { public int sail; public float head, foot; }
+
+        [Serializable] public class ShipLeads { public string key; public Corner[] corners; public Brace[] braces; public Mast[] masts; }
 
         [Serializable] public class File { public List<ShipLeads> ships = new List<ShipLeads>(); }
 

@@ -58,6 +58,9 @@ namespace SailingGame.Ship
         public float rollRadius, rollHalf;
         // square: 1 = rolled up on the yard .. 0 = hanging; 1 = clews and foot hauled up to the yard .. 0 = sheeted home
         public float roll, gather;
+        // square: the mast behind it (yard frame: x, z of its axis at the head and the foot of the sail); 0 = not known
+        public int mast;
+        public float2 mastHead, mastFoot;
     }
 
     /// <summary>
@@ -70,6 +73,9 @@ namespace SailingGame.Ship
         [ReadOnly] public NativeArray<SailFrame> frames;
         public int columns, rows;
         public bool writeUV;
+
+        /// <summary>The radius masts are taken to have, m (a little over the real one: the cloth's own thickness of room).</summary>
+        public const float MastRadius = 0.35f;
 
         /// <summary>Share of a square sail's setting (0..1) spent unrolling it on the yard; the rest lowers the clews.</summary>
         public const float UnrollShare = 0.3f;
@@ -241,6 +247,16 @@ namespace SailingGame.Ship
             p = new float3(math.lerp(f.p0.x, f.p1.x, a * set) + u * halfHere + lean,
                            f.p0.y - math.lerp(down, a * bunch, gu),
                            math.lerp(f.p0.z, f.p1.z, a * set) + f.bowSign * (belly + wobble));
+
+            if (f.mast != 0)
+            {
+                // Laid back against the mast by a wind from ahead: the cloth stops at its fore side and drapes from there
+                // to both sides (flat for a column's width, so that no edge of the grid cuts through)
+                float2 axis = math.lerp(f.mastHead, f.mastFoot, a);
+                float beside = math.max(math.abs(p.x - axis.x) - 0.7f * (f.w0 + f.w1) / columns, 0f);
+                float front = f.bowSign * axis.y + MastRadius - 0.6f * beside;
+                if (f.bowSign * p.z < front) p.z = f.bowSign * front;
+            }
 
             if (f.roll > 0f)
             {
