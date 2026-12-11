@@ -198,7 +198,6 @@ Shader "SailingGame/SailCanvas"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
-            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile_fog
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
@@ -473,15 +472,30 @@ Shader "SailingGame/SailCanvas"
                     float3 lifted = posWS + towardSun * 0.5;
                     float3 ta = normalize(cross(towardSun, abs(towardSun.y) < 0.9 ? float3(0, 1, 0) : float3(1, 0, 0)));
                     float3 tb = cross(towardSun, ta);
-                    float r = _ShadowSoftness;
-                    shadow = MainLightRealtimeShadow(TransformWorldToShadowCoord(lifted)) * 2.0;
-                    [unroll] for (int k = 0; k < 8; k++)
+                    // Plain reads of the map, spread evenly over a disk (2026-12-11): it was nine of URP's soft ones, 16 reads
+                    // each — 2.5 ms of a GTX 1050 Ti's frame. One cascade for all of them, that holds the whole disk
+                    float r = _ShadowSoftness * 1.1;
+                    float4 cascades = float4(ComputeCascadeIndex(lifted + ta * r), ComputeCascadeIndex(lifted - ta * r),
+                                             ComputeCascadeIndex(lifted + tb * r), ComputeCascadeIndex(lifted - tb * r));
+                    int cascade = (int)max(max(cascades.x, cascades.y), max(cascades.z, cascades.w));
+                    [branch] if (cascade < 4)
                     {
-                        float ang = k * (PI / 4.0);
-                        float3 o = (ta * cos(ang) + tb * sin(ang)) * r;
-                        shadow += MainLightRealtimeShadow(TransformWorldToShadowCoord(lifted + o));
+                        float4x4 m = _MainLightWorldToShadow[cascade];
+                        float3 at = mul(m, float4(lifted, 1.0)).xyz;
+                        float3 sa = mul((float3x3)m, ta) * r, sb = mul((float3x3)m, tb) * r;
+                        [branch] if (at.z > 0.0 && at.z < 1.0)
+                        {
+                            float sum = 0.0;
+                            [unroll] for (int k = 0; k < 32; k++)
+                            {
+                                float sn, cs;
+                                sincos(k * 2.39996323, sn, cs);
+                                float out1 = sqrt((k + 0.5) / 32.0);
+                                sum += SAMPLE_TEXTURE2D_SHADOW(_MainLightShadowmapTexture, sampler_LinearClampCompare, at + (sa * cs + sb * sn) * out1);
+                            }
+                            shadow = lerp(1.0, sum / 32.0, _MainLightShadowParams.x);
+                        }
                     }
-                    shadow /= 10.0;
                 }
                 #endif
                 half cloudShade = CloudShadow(posWS);

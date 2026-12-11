@@ -19,6 +19,27 @@ gh project item-edit --id <id картки> --project-id PVT_kwHOAcic7M4BvZr4 --
 
 Id статусів: Backlog `390a888a` · Todo `f75ad846` · In Progress `47fc9ee4` · Testing `002ad893` · Done `98236657`
 
+## Ідеї
+
+```sh
+# додати чернетку  → id картки
+gh project item-create 2 --owner NikolaiLutsenko --title "..." --format json --jq .id
+
+# позначити
+gh project item-edit --id <id картки> --project-id PVT_kwHOAcic7M4BvZr4 --field-id PVTSSF_lAHOAcic7M4BvZr4zhtdWUA --single-select-option-id <id позначки>
+
+# уся купа: позначка, id картки, ідея
+gh project item-list 2 --owner NikolaiLutsenko --limit 500 --format json --jq '.items[] | select(.content.type=="DraftIssue") | [.idea, .id, .title] | @tsv'
+
+# перетворити на issue, далі поставити статус (сам стає Todo)
+gh api graphql -f query='mutation($i:ID!,$r:ID!){convertProjectV2DraftIssueItemToIssue(input:{itemId:$i,repositoryId:$r}){item{id content{... on Issue{number url}}}}}' -f i=<id картки> -f r=R_kgDOWIU4Qw
+
+# видалити
+gh project item-delete 2 --owner NikolaiLutsenko --id <id картки>
+```
+
+Id позначок: ❗ Важлива `43289d7f` · 💭 Подумати `1d1f3025`
+
 ## Ченджлог
 
 ```sh
