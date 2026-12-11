@@ -21,7 +21,10 @@ Sections:
   7 modes       Rake mode by class pair; damage per volley by situation
   8 volleys     per gun by distance (round, grape) and by aspect (raking), from the records
   9 shore       real groundings (> 2 m/s) from the records: angle to the wind and mode at impact against all sailing
-                time, the decision before, the ground warning, and whether "bears away" finds a safe heading
+                time, the decision before, the ground warning (the first of an unbroken run of warnings), and
+                whether "bears away" finds a safe heading
+  10 behaviour  retreat by the captain's fear and battle sense (M6.11.2); how "escapes" ended (no hits for 120 s vs
+                over 700 m for 60 s), approaches that got nowhere, ground escapes, from the sampled records
 Change it when a question needs it; keep the sections and their order so runs compare.
 """
 import collections
@@ -358,7 +361,7 @@ def shore(run, n, seed):
         p = glob.glob(os.path.join(wdir, 'battles', f'*{bid}*.jsonl.gz'))
         if not p:
             continue
-        state, dec, warn, wind_from = {}, {}, {}, {}
+        state, dec, warn, wind_from, last_warn = {}, {}, {}, {}, {}
         try:
             for line in gzip.open(p[0], 'rt', encoding='utf-8'):
                 d = json.loads(line)
@@ -375,7 +378,10 @@ def shore(run, n, seed):
                     g = AVOID_RE.search(d['text'])
                     if g:
                         s, st = g.group(1), state.get(g.group(1))
-                        warn[s] = d['t']
+                        # the first warning of an unbroken run (gaps under 10 s): how long he really had
+                        if s not in warn or d['t'] - last_warn.get(s, -99) > 10:
+                            warn[s] = d['t']
+                        last_warn[s] = d['t']
                         if st and s in wind_from:
                             wf = wind_from[s]
                             avoid.append((abs(wrap(st['heading'] - wf)), abs(wrap(float(g.group(4)) - wf)), float(g.group(3)), float(g.group(5))))
@@ -384,7 +390,7 @@ def shore(run, n, seed):
                     dc = dec.get(s)
                     hits.append(dict(twa=abs(st['twa']), mode=st.get('aiMode'), sail=st['sail'], speed=d['speed'], hp=d['share'],
                                      dec=dc[1] if dc and d['t'] - dc[0] < 15 else '-',
-                                     warned=d['t'] - warn[s] if s in warn and d['t'] - warn[s] < 30 else None))
+                                     warned=d['t'] - warn[s] if s in warn and d['t'] - last_warn[s] < 30 else None))
         except (OSError, EOFError, ValueError):
             pass
     if not hits:
@@ -400,12 +406,64 @@ def shore(run, n, seed):
     say('mode at impact %: ' + ', '.join(f'{k} {v / len(hits) * 100:.0f} (all time {base_mode[k] / tot * 100:.0f})' for k, v in collections.Counter(h['mode'] for h in hits).most_common()))
     say('last decision (< 15 s) before impact: ' + str(collections.Counter(h['dec'] for h in hits).most_common(10)))
     w = [h['warned'] for h in hits if h['warned'] is not None]
-    say(f'warned of ground in the last 30 s: {len(w) / len(hits) * 100:.0f}%, warned {np.median(w) if w else float("nan"):.0f} s before (p50); '
+    say(f'warned of ground in the last 30 s: {len(w) / len(hits) * 100:.0f}%, the warnings began {np.median(w) if w else float("nan"):.0f} s before (p50); '
         f'at impact: speed p50 {np.median([h["speed"] for h in hits]):.1f} m/s, sail p50 {np.median([h["sail"] for h in hits]):.2f}')
     if avoid:
         a = np.array(avoid)
         say(f'"bears away" turns {len(a)}: angle to the wind {a[:, 0].mean():.0f} -> {a[:, 1].mean():.0f}, more downwind in {np.mean(a[:, 1] > a[:, 0]) * 100:.0f}%; '
             f'risk {a[:, 2].mean():.2f} -> {a[:, 3].mean():.2f}, a safe heading (risk 0) found in {np.mean(a[:, 3] == 0) * 100:.0f}%')
+
+
+def fear_sense(s):
+    """Captain.Fear, Captain.BattleSense and RetreatMind (M6.11.2) from the axes."""
+    ax = s['captain']['axes']
+    fear = 0.6 * (1 - ax['risk']) + 0.4 * (1 - ax['nerve'])
+    sense = 0.6 * ax['mind'] + 0.4 * ax['cunning']
+    return fear, sense, min(1.0, max(0.0, (max(fear, sense) - 0.7) / 0.2))
+
+
+def behaviour(run, S, n, seed):
+    head('10 behaviour: retreat by character, how escapes end, approaches and ground escapes')
+    say('retreat by RetreatMind (max of fear, battle sense; 0 = neither coward nor quick head) — sides, '
+        '"AI: run" share, tactical repair, escaped:')
+    for lo, hi, name in ((0, 1e-9, 'none (0)'), (1e-9, 0.5, 'some (0-0.5)'), (0.5, 1.01, 'strong (0.5-1)')):
+        g = [s for s in S if lo <= fear_sense(s)[2] < hi]
+        if g:
+            say(f'  {name:15s} n {len(g):4d}  run {m([mv(s, "AI: run") > 0 for s in g]):.2f}  '
+                f'tactical repair {m([mv(s, "AI: tactical repair") > 0 for s in g]):.2f}  escaped {m([s["escaped"] for s in g]):.2f}')
+    ids = []
+    for f in glob.glob(os.path.join(run, 'w*', 'arena_index.jsonl')):
+        for line in open(f, encoding='utf-8'):
+            try:
+                ids.append((os.path.dirname(f), json.loads(line)['id']))
+            except ValueError:
+                pass
+    random.seed(seed)
+    ids = random.sample(ids, min(n, len(ids)))
+    ends, stalls, escapes, escape_len = collections.Counter(), 0, 0, []
+    for wdir, bid in ids:
+        p = glob.glob(os.path.join(wdir, 'battles', f'*{bid}*.jsonl.gz'))
+        if not p:
+            continue
+        try:
+            for line in gzip.open(p[0], 'rt', encoding='utf-8'):
+                d = json.loads(line)
+                if d['e'] != 'log':
+                    continue
+                t = d['text']
+                if t.startswith('[Battle]') and 'escaped' in t:
+                    ends['no hits for 120 s' if 'no hits' in t else 'over 700 m for 60 s' if 'over ' in t else 'other'] += 1
+                elif 'approach gets nowhere' in t:
+                    stalls += 1
+                elif 'round the ground — ' in t:
+                    g = re.search(r'\((\d+) s\)$', t)
+                    if g:
+                        escapes += 1
+                        escape_len.append(int(g.group(1)))
+        except (OSError, EOFError, ValueError):
+            pass
+    say(f'in {len(ids)} sampled battles: escapes ended by {dict(ends)}; "approach gets nowhere" {stalls}; '
+        f'ground escapes {escapes}, lasting p50/p90 {np.percentile(escape_len, [50, 90]).round().tolist() if escape_len else "-"} s')
 
 
 def main():
@@ -430,6 +488,7 @@ def main():
     if n > 0:
         volleys(run, n, seed)
         shore(run, min(n, 500), seed)
+        behaviour(run, S, min(n, 500), seed)
     with open(os.path.join(run, 'analysis.txt'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(out_lines) + '\n')
     print('\n->', os.path.join(run, 'analysis.txt'))

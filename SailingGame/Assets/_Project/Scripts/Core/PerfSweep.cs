@@ -30,6 +30,7 @@ namespace SailingGame.Core
         int index = -1;      // position in the run: even = the full scene, odd = steps[index / 2] off
         float phaseEnd;
         bool measuring;
+        int wasSync;         // the player's VSync: off for the sweep, or every step would measure the monitor
         readonly List<Renderer> turnedOff = new List<Renderer>();
         // The game is paused for the sweep: a battle going on changed the picture between steps (smoke, fires, hits,
         // SetPass 360 -> 547 in one sweep, 2026-12-09), so neighbouring steps were not comparable. Paused, every step
@@ -94,6 +95,8 @@ namespace SailingGame.Core
         void Run()
         {
             SailingGame.Core.GameTime.Hold(this);
+            wasSync = QualitySettings.vSyncCount;
+            QualitySettings.vSyncCount = 0;
             index = 0;
             measuring = false;
             phaseEnd = Time.realtimeSinceStartup + settle;
@@ -145,6 +148,7 @@ namespace SailingGame.Core
         {
             if (index >= 0 && (index & 1) == 1 && index / 2 < steps.Count) steps[index / 2].on();
             index = -1;
+            QualitySettings.vSyncCount = wasSync;
             SailingGame.Core.GameTime.Release(this);
             monitor.Note($"=== sweep {why} ===");
             Debug.Log("[Perf] sweep " + why);

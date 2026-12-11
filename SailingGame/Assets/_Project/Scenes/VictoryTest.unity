@@ -8773,7 +8773,7 @@ MonoBehaviour:
   goneDepth: 35
   hullToughness: 1.6
   rigToughness: 1.5
-  hullHPMax: 3000
+  hullHPMax: 3400
   hullHitHP: 16
   fireHPPerSecond: 3
   fireChancePerHit: 0.025
@@ -20513,7 +20513,7 @@ MonoBehaviour:
   goneDepth: 35
   hullToughness: 1.6
   rigToughness: 1.5
-  hullHPMax: 3000
+  hullHPMax: 3400
   hullHitHP: 16
   fireHPPerSecond: 3
   fireChancePerHit: 0.025
@@ -25923,7 +25923,7 @@ MonoBehaviour:
   goneDepth: 35
   hullToughness: 1.6
   rigToughness: 1.5
-  hullHPMax: 3000
+  hullHPMax: 3400
   hullHitHP: 16
   fireHPPerSecond: 3
   fireChancePerHit: 0.025
@@ -71976,7 +71976,7 @@ MonoBehaviour:
   goneDepth: 35
   hullToughness: 1.6
   rigToughness: 1.5
-  hullHPMax: 3000
+  hullHPMax: 3400
   hullHitHP: 16
   fireHPPerSecond: 3
   fireChancePerHit: 0.025
@@ -88309,7 +88309,7 @@ MonoBehaviour:
   goneDepth: 35
   hullToughness: 1.6
   rigToughness: 1.5
-  hullHPMax: 3000
+  hullHPMax: 3400
   hullHitHP: 16
   fireHPPerSecond: 3
   fireChancePerHit: 0.025

@@ -174,9 +174,9 @@ namespace SailingGame.Ship
         /// <summary>A ball that runs her whole length takes this much more hull HP (M3.10): ×(1 + RakeHull × run / length).</summary>
         public const float RakeHull = 2.5f;   // 2026-12-11: 1.5 -> 2.5 the same day (the user: a rake should clearly beat a broadside)
         [Tooltip("Men killed x (1 + this x run / length)...")]
-        public float rakeCrew = 2f;
+        public float rakeCrew = 3f;      // 2026-12-11 (v30): 2 -> 3 (the user: a rake x3 the men of a broadside)
         [Tooltip("...at most this many times")]
-        public float rakeCrewMax = 3f;
+        public float rakeCrewMax = 4f;   // 2026-12-11 (v30): 3 -> 4
         [Tooltip("At most this many guns hit by one raking ball (each next one 25% less)")]
         public int rakeGunsMax = 3;
 

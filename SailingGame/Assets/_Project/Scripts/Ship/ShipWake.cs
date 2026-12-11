@@ -103,6 +103,7 @@ namespace SailingGame.Ship
         void OnEnable()
         {
             hull = GetComponent<ShipHull>();
+            if (SailingGame.Core.Looks.Off) { enabled = false; return; }   // the arena draws nothing and may run without a graphics card (M20.8)
             if (compute == null)
             {
                 Debug.LogWarning($"{name}: ShipWake has no compute shader assigned.", this);

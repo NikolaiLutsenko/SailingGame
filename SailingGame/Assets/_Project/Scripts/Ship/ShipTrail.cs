@@ -54,6 +54,7 @@ namespace SailingGame.Ship
         {
             hull = GetComponent<ShipHull>();
             body = GetComponent<Rigidbody>();
+            if (SailingGame.Core.Looks.Off) { enabled = false; return; }   // the arena draws nothing and may run without a graphics card (M20.8)
             if (compute == null)
             {
                 Debug.LogWarning($"{name}: ShipTrail has no compute shader assigned.", this);

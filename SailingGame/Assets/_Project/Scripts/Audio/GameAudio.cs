@@ -596,7 +596,7 @@ namespace SailingGame.Audio
             Outcome();
             Grinding();
             UpdateLoops();
-            AudioListener.volume = master;
+            AudioListener.volume = master * SailingGame.Core.GameSettings.Loudness;
         }
 
         void PlaceEar()

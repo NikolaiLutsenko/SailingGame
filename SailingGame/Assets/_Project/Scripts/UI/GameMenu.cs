@@ -5,7 +5,7 @@ namespace SailingGame.UI
 {
     /// <summary>
     /// The game menu: a "Меню" button in the top right corner (or Esc) opens it, the game waits while it is open.
-    /// New battle (back to the ship choice: your ship and the enemy's), statistics, quit. Created on its own in every
+    /// New battle (back to the ship choice: your ship and the enemy's), statistics, settings, quit. Created on its own in every
     /// scene, like the statistics window. MECHANICS.md → M11.4.
     /// </summary>
     public class GameMenu : MonoBehaviour
@@ -39,7 +39,8 @@ namespace SailingGame.UI
             var kb = Keyboard.current;
             if (kb != null && kb.escapeKey.wasPressedThisFrame && !otherWasOpen && !OtherOpen)
             {
-                if (IsOpen) Close();
+                if (IsOpen && SettingsWindow.IsOpen) SettingsWindow.Close();
+                else if (IsOpen) Close();
                 else Open();
             }
         }
@@ -74,7 +75,7 @@ namespace SailingGame.UI
 
         void OnGUI()
         {
-            if (ShipSelectWindow.IsOpen || StatsWindow.IsOpen) return;   // their own windows over everything
+            if (ShipSelectWindow.IsOpen || StatsWindow.IsOpen || SettingsWindow.IsOpen) return;   // their own windows over everything
             Styles();
             GUI.depth = -90;
             if (!IsOpen)
@@ -83,7 +84,7 @@ namespace SailingGame.UI
                 return;
             }
 
-            float w = 360f, h = 300f;
+            float w = 360f, h = 352f;
             var box = new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
             var back = GUI.color; GUI.color = Back;
             GUI.DrawTexture(box, Texture2D.whiteTexture);
@@ -106,6 +107,8 @@ namespace SailingGame.UI
                 var stats = FindAnyObjectByType<StatsWindow>();
                 if (stats != null) stats.Toggle();
             }
+            y += 52f;
+            if (GUI.Button(new Rect(bx, y, bw, 44), "Налаштування", item)) SettingsWindow.Open();
             y += 52f;
             if (GUI.Button(new Rect(bx, y, bw, 44), "Вийти з гри", item))
             {

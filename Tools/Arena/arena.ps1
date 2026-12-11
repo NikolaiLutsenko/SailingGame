@@ -1,6 +1,6 @@
 # Arena: mass battles bot against bot, nothing drawn (MECHANICS.md M20).
 #
-#   .\arena.ps1 start  [-Run main] [-Workers 18] [-Battles 5000]   start, or go on after a stop (the same -Run)
+#   .\arena.ps1 start  [-Run main] [-Workers 24] [-Battles 5000]   start, or go on after a stop (the same -Run)
 #   .\arena.ps1 stop   [-Run main]                                  stop every copy at once; nothing breaks
 #   .\arena.ps1 status [-Run main]                                  how far it is, in the console
 #   .\arena.ps1 report [-Run main]                                  write report.html and open it
@@ -13,13 +13,18 @@
 param(
     [Parameter(Position = 0)][ValidateSet('start', 'stop', 'status', 'report', 'watch', 'analyse')][string]$Command = 'status',
     [string]$Run = 'main',
-    [int]$Workers = 0,          # 0 = as the run was started (18 for a new run: more than the processor can carry gives fewer battles, M20.2)
+    [int]$Workers = 0,          # 0 = as the run was started (24 for a new run, M20.8)
     [int]$Battles = 0,          # all copies together; 0 = as the run was started (5000 for a new run)
     [int]$Step = 0,             # physics steps a frame: 1 = as the game (default), 2 = faster, bots think at 25 Hz
     [double]$Probe = -1,        # chance a bot's decision is a coin (default 0.08)
     [string]$Level = '',        # Easy / Normal / Hard for both sides (default: random each)
+    [string]$Pairs = '',        # which ships meet: 'mirror' (the same ship on both sides), or 'Victory-Trinidad,Frigate-Victory' (default: any two)
     [string]$Extra = '',        # more command-line keys for every copy, e.g. '-arenaOceanEvery 10' (this start only)
     [int]$Jobs = 2,             # Unity job threads a copy (a copy with all 31 fights the other copies for the cores)
+    [int]$MaxWorkers = 32,      # the most copies a start gives (one for each processor thread; M20.8: 24 is the best here)
+    [int]$Wave = 6,             # copies started at a time; the next ones wait until these are in their first battle (memory, see below)
+    [switch]$Graphics,          # the copies open the graphics card as before (needed for -Extra '-arenaFull' or '-arenaSeaCheck'); default: none (M20.8)
+    [switch]$Force,           # start although other copies of the game are running, or with more than -MaxWorkers
     [string]$Exe = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -48,13 +53,23 @@ switch ($Command) {
         if (-not (Test-Path $Exe)) { throw "No game build at $Exe (build it first: SailingGame -> Build Game)" }
         $alive = Get-ArenaProcs
         if ($alive.Count -gt 0) { Write-Host "Run '$Run' is already going: $($alive.Count) copies. Stop it first (arena.ps1 stop -Run $Run)."; break }
+        # One run at a time, whatever its name (2026-12-11: 'perf_base' and 'mirror3' were started 18 s apart, 36 copies
+        # were opening a Direct3D device on one card at once, and Windows fell with the blue screen 0x10E, video memory)
+        $others = @(Get-Process SailingGame -ErrorAction SilentlyContinue)
+        if ($others.Count -gt 0 -and -not $Force) {
+            Write-Host "$($others.Count) copies of the game are running already (another arena run, or the game itself). Two runs at once brought Windows down on 2026-12-11."
+            Write-Host "Stop that run first (arena.ps1 stop -Run <its name>) or close the game; -Force starts anyway."
+            break
+        }
         New-Item -ItemType Directory -Force $runDir | Out-Null
-        $cfg = if (Test-Path $cfgPath) { Get-Content $cfgPath -Raw | ConvertFrom-Json } else { [pscustomobject]@{ workers = 18; battles = 5000; step = 1; probe = 0.08; level = '' } }
+        $cfg = if (Test-Path $cfgPath) { Get-Content $cfgPath -Raw | ConvertFrom-Json } else { [pscustomobject]@{ workers = 24; battles = 5000; step = 1; probe = 0.08; level = '' } }
         if ($Workers -gt 0) { $cfg.workers = $Workers }
+        if ($cfg.workers -gt $MaxWorkers -and -not $Force) { Write-Host "-Workers $($cfg.workers) is more than ${MaxWorkers}: more copies than processor threads give fewer battles (M20.8). Now $MaxWorkers (-Force keeps your number)."; $cfg.workers = $MaxWorkers }
         if ($Battles -gt 0) { $cfg.battles = $Battles }
         if ($Step -gt 0) { $cfg.step = $Step }
         if ($Probe -ge 0) { $cfg.probe = $Probe }
         if ($Level) { $cfg.level = $Level }
+        if ($Pairs) { $cfg | Add-Member -NotePropertyName pairs -NotePropertyValue $Pairs -Force }
         $per = [int][math]::Ceiling($cfg.battles / $cfg.workers)
         $cfg | Add-Member -NotePropertyName battlesPerWorker -NotePropertyValue $per -Force
         $cfg | ConvertTo-Json | Set-Content $cfgPath -Encoding utf8
@@ -63,13 +78,30 @@ switch ($Command) {
         for ($w = 0; $w -lt $cfg.workers; $w++) {
             $wd = Join-Path $runDir "w$w"
             New-Item -ItemType Directory -Force $wd | Out-Null
+            Remove-Item (Join-Path $wd 'status.json') -ErrorAction SilentlyContinue   # of the last start: the wave waits for a new one
             $a = @('-batchmode', '-arena', '-arenaDir', "`"$runDir`"", '-arenaWorker', $w, '-arenaBattles', $per, '-arenaStep', $cfg.step,
                    '-arenaProbe', ([string]$cfg.probe).Replace(',', '.'), '-job-worker-count', $Jobs, '-logFile', "`"$(Join-Path $wd 'player.log')`"")
             if ($cfg.level) { $a += @('-arenaLevel', $cfg.level) }
+            if ($cfg.pairs) { $a += @('-arenaPairs', "`"$($cfg.pairs)`"") }
+            if (-not $Graphics) { $a += '-nographics' }   # M20.8: rules only, the copy opens no graphics device
             if ($Extra) { $a += $Extra.Split(' ', [StringSplitOptions]::RemoveEmptyEntries) }
             $p = Start-Process -FilePath $Exe -ArgumentList $a -WindowStyle Hidden -PassThru
             try { $p.PriorityClass = 'BelowNormal' } catch { }   # the PC stays usable while it runs
             $ids += $p.Id
+            ConvertTo-Json $ids | Set-Content $pidPath -Encoding utf8   # at once: 'stop' finds the copies even if this start is cut short
+            # In waves (2026-12-11, measured): while it loads the scene and makes its map a copy holds 3.5 GB of memory and
+            # 1.7 GB of video memory, in the battle 2 GB and 0.5 GB. 18 copies loading at once took 62 GB of the PC's 62
+            # and 30 GB of the card's 32. The next wave starts when this one is fighting (its status.json is written)
+            if (($w + 1) % $Wave -eq 0 -and $w + 1 -lt $cfg.workers) {
+                $from = $w + 1 - $Wave
+                $deadline = (Get-Date).AddSeconds(120)
+                Write-Host "  copies $from-$w are loading..."
+                while ((Get-Date) -lt $deadline) {
+                    $ready = @($from..$w | Where-Object { Test-Path (Join-Path $runDir "w$_\status.json") }).Count
+                    if ($ready -ge $Wave) { break }
+                    Start-Sleep -Milliseconds 500
+                }
+            }
         }
         ConvertTo-Json $ids | Set-Content $pidPath -Encoding utf8
         Write-Host "Arena '$Run': $($cfg.workers) copies, $per battles each ($($cfg.battles) in all), step $($cfg.step), probe $($cfg.probe). Folder: $runDir"

@@ -29,7 +29,7 @@ namespace SailingGame.Combat
         {
             // Wait for the ship choice window (it opens at the start of the game); without it, no warm-up (it would show)
             for (int i = 0; i < 10 && !ShipSelectWindow.IsOpen; i++) yield return null;
-            if (!ShipSelectWindow.IsOpen || done) { Destroy(gameObject); yield break; }
+            if (!ShipSelectWindow.IsOpen || done || SailingGame.Core.Looks.Off) { Destroy(gameObject); yield break; }   // the arena draws nothing (M20.8)
             done = true;
             yield return null;   // the window drawn at least once
 

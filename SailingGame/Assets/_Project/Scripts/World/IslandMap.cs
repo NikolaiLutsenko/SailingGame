@@ -33,7 +33,7 @@ namespace SailingGame.World
 
         [Header("Battle start")]
         [Tooltip("Open water deeper than minDepth around each ship at the start, m")]
-        public float openRadius = 220f;
+        public float openRadius = 320f;   // 2026-12-11: 220 -> 320, the user: start ~100 m further from shore and shoal
         public float minDepth = 12f;
 
         [Header("Terrain")]
@@ -119,6 +119,8 @@ namespace SailingGame.World
             public float[,] heights;
             /// <summary>M6.13: the bots' sea chart — the shallowest ground (m) in each navRes² cell of navCell m, from the full heightmap.</summary>
             public float[] nav;
+            public ushort[] fine;   // the arena (M20.8): the Terrain's heights as it keeps them, 0…32766, with no Terrain
+            public int fineRes;
             public int navRes;
             public float navCell;
             public float[,,] alpha;
@@ -288,6 +290,141 @@ namespace SailingGame.World
             b.nav = nav; b.navRes = n; b.navCell = step * spacing;
         }
 
+        /// <summary>
+        /// Only what the battle's rules read (the arena, MECHANICS.md M20.8): the 16 m map and the bots' sea chart. No
+        /// Terrain, no textures, no minimaps — nothing of that is in a ship's, a ball's or a bot's reckoning.
+        /// </summary>
+        public static bool LogicOnly;
+
+        /// <summary>
+        /// The same chart as <see cref="NavChart"/> (the same numbers: the same heights, clamped and scaled the same way),
+        /// without keeping the 4097² heightmap: each band of cells works out its own few rows of heights and drops them.
+        /// </summary>
+        static void NavChartOnly(Built b, TerrainDetail detail, MapData map, int hr, float minH, float span)
+        {
+            const float navTarget = 10f;
+            float size = map.size;
+            float spacing = size / (hr - 1);
+            int step = System.Math.Max(1, (int)System.Math.Round(navTarget / spacing));
+            int n = (hr - 1) / step;
+            var nav = new float[n * n];
+            var fine = b.fine = new ushort[hr * hr];
+            b.fineRes = hr;
+            System.Threading.Tasks.Parallel.For(0, n, () => new float[(step + 1) * hr], (j, loop, rows) =>
+            {
+                int z0 = j * step, z1 = System.Math.Min(hr - 1, (j + 1) * step);
+                for (int z = z0; z <= z1; z++)
+                {
+                    float wz = map.origin + z * size / (hr - 1);
+                    int o = (z - z0) * hr;
+                    for (int x = 0; x < hr; x++)
+                    {
+                        float v = rows[o + x] = System.Math.Max(0f, System.Math.Min(1f, (detail.Height(map.origin + x * size / (hr - 1), wz) - minH) / span));
+                        fine[z * hr + x] = Pack(v);   // a band's last row is the next one's first: the same number written twice
+                    }
+                }
+                for (int i = 0; i < n; i++)
+                {
+                    float top = 0f;
+                    int x1 = System.Math.Min(hr - 1, (i + 1) * step);
+                    for (int z = z0; z <= z1; z++)
+                    {
+                        int o = (z - z0) * hr;
+                        for (int x = i * step; x <= x1; x++)
+                            if (rows[o + x] > top) top = rows[o + x];
+                    }
+                    nav[j * n + i] = top * span + minH;
+                }
+                return rows;
+            }, rows => { });
+            // rows past the last whole band of chart cells (none with 4097 and 10 m cells)
+            for (int z = n * step + 1; z < hr; z++)
+            {
+                float wz = map.origin + z * size / (hr - 1);
+                for (int x = 0; x < hr; x++)
+                    fine[z * hr + x] = Pack(System.Math.Max(0f, System.Math.Min(1f, (detail.Height(map.origin + x * size / (hr - 1), wz) - minH) / span)));
+            }
+            b.nav = nav; b.navRes = n; b.navCell = step * spacing;
+        }
+
+        // ------------------------------------------------------------------ the ground without a Terrain (the arena, M20.8)
+
+        /// <summary>Unity's Terrain keeps a height as 0…32766; the arena's grid keeps the same number, so both give the same ground.</summary>
+        const float FineMax = 32766f;
+        static ushort Pack(float height01) => (ushort)(int)(height01 * FineMax + 0.5f);
+
+        ushort[] fine;
+        int fineRes;
+        float fineBase, fineSpan;
+
+        /// <summary>-arenaMapCheck: the Terrain is made as in the game and the grid is kept beside it, to compare the two.</summary>
+        public static bool KeepFine;
+
+        float FineAt(int x, int z)
+        {
+            int r = fineRes - 1;
+            return fine[(z < 0 ? 0 : z > r ? r : z) * fineRes + (x < 0 ? 0 : x > r ? r : x)] * (fineSpan / FineMax);
+        }
+
+        /// <summary>The ground's normal at a grid point: the Sobel filter over its eight neighbours, as Unity's Terrain works its own out.</summary>
+        Vector3 FineNormal(int x, int z, float cell)
+        {
+            float dz = -FineAt(x - 1, z - 1) - 2f * FineAt(x, z - 1) - FineAt(x + 1, z - 1) + FineAt(x - 1, z + 1) + 2f * FineAt(x, z + 1) + FineAt(x + 1, z + 1);
+            float dx = -FineAt(x - 1, z - 1) - 2f * FineAt(x - 1, z) - FineAt(x - 1, z + 1) + FineAt(x + 1, z - 1) + 2f * FineAt(x + 1, z) + FineAt(x + 1, z + 1);
+            return new Vector3(-dx / cell, 8f, -dz / cell).normalized;
+        }
+
+        /// <summary>
+        /// What Terrain.SampleHeight and TerrainData.GetInterpolatedNormal give, from the grid of heights alone: the
+        /// height over the cell's two triangles (split along its x = z diagonal), the normal blended from its four corners.
+        /// </summary>
+        bool FineSurface(Vector3 world, out float y, out Vector3 normal)
+        {
+            y = 0f; normal = Vector3.up;
+            float size = Map.size;
+            float u = (world.x - Offset.x - Map.origin) / size, v = (world.z - Offset.z - Map.origin) / size;
+            if (u < 0f || v < 0f || u > 1f || v > 1f) return false;
+            int r = fineRes - 1;
+            float fx = u * r, fz = v * r;
+            int x = Mathf.Min((int)fx, r - 1), z = Mathf.Min((int)fz, r - 1);
+            float tx = fx - x, tz = fz - z;
+            float h00 = FineAt(x, z), h11 = FineAt(x + 1, z + 1);
+            float h;
+            if (tx > tz) { float h10 = FineAt(x + 1, z); h = h00 + (h10 - h00) * tx + (h11 - h10) * tz; }
+            else { float h01 = FineAt(x, z + 1); h = h00 + (h11 - h01) * tx + (h01 - h00) * tz; }
+            y = h + fineBase;
+            float cell = size / r;
+            Vector3 n0 = Vector3.Lerp(FineNormal(x, z, cell), FineNormal(x + 1, z, cell), tx);
+            Vector3 n1 = Vector3.Lerp(FineNormal(x, z + 1, cell), FineNormal(x + 1, z + 1, cell), tx);
+            normal = Vector3.Lerp(n0, n1, tz).normalized;
+            return true;
+        }
+
+        /// <summary>-arenaMapCheck: the grid's ground against the Terrain's own at random points near the shores (both made from one map).</summary>
+        public string CheckFine(int points)
+        {
+            if (fine == null || terrain == null || terrain.terrainData == null || Map == null) return "no grid or no Terrain to compare";
+            var rnd = new System.Random(lastSeed);
+            var td = terrain.terrainData;
+            Vector3 tp = terrain.transform.position;
+            float worstH = 0f, worstN = 0f, sumH = 0f, sumN = 0f;
+            int done = 0, shore = 0;
+            for (int i = 0; i < points * 40 && done < points; i++)
+            {
+                var w = new Vector3(tp.x + (float)rnd.NextDouble() * td.size.x, 0f, tp.z + (float)rnd.NextDouble() * td.size.z);
+                float ty = terrain.SampleHeight(w) + tp.y;
+                if (ty < -12f || ty > 6f) continue;   // where a hull can touch: from the deepest keel to a low shore
+                Vector3 tn = td.GetInterpolatedNormal((w.x - tp.x) / td.size.x, (w.z - tp.z) / td.size.z);
+                if (!FineSurface(w, out float gy, out Vector3 gn)) continue;
+                float dh = Mathf.Abs(gy - ty), dn = Vector3.Angle(gn, tn);
+                worstH = Mathf.Max(worstH, dh); worstN = Mathf.Max(worstN, dn); sumH += dh; sumN += dn;
+                done++;
+                if (Mathf.Abs(ty) < 1f) shore++;
+            }
+            return $"{done} points between 12 m under water and 6 m above ({shore} at the waterline): height differs by {sumH / Mathf.Max(done, 1) * 100f:F3} cm on average, " +
+                   $"{worstH * 100f:F3} cm at most; the normal by {sumN / Mathf.Max(done, 1):F4}° on average, {worstN:F4}° at most";
+        }
+
         /// <summary>Cell size of the bots' sea chart, m (0 when there is none: then NavGroundAt reads the 16 m map).</summary>
         public float NavCell => nav != null ? navCell : 0f;
 
@@ -303,6 +440,77 @@ namespace SailingGame.World
             if (fx < 0f || fz < 0f || fx >= navRes || fz >= navRes) return false;
             ground = nav[(int)fz * navRes + (int)fx];
             return true;
+        }
+
+        // ---- the chart in blocks (2026-12-11, M6.13.2): "is there any ground near here at all?" in one read.
+        // The bot weighs 72 headings four times a second, each along up to 80 points × 3 chart cells — most of them over
+        // deep open water. A block is 16 × 16 chart cells (≈ 160 m); navNear holds the shallowest ground in the block and
+        // the eight round it, navFar in the 5 × 5 blocks round it.
+        const int NavBlock = 16;
+        float[] navNear, navFar;
+        float[] navBlocksOf;   // the chart these were made from
+        int navBlocks;
+
+        void BuildNavBlocks()
+        {
+            navBlocksOf = nav;
+            int nb = navBlocks = (navRes + NavBlock - 1) / NavBlock;
+            var top = new float[nb * nb];
+            for (int k = 0; k < top.Length; k++) top[k] = float.NegativeInfinity;
+            for (int j = 0; j < navRes; j++)
+                for (int i = 0; i < navRes; i++)
+                {
+                    int b = (j / NavBlock) * nb + i / NavBlock;
+                    float g = nav[j * navRes + i];
+                    if (g > top[b]) top[b] = g;
+                }
+            float[] Spread(int pad)
+            {
+                var o = new float[nb * nb];
+                for (int j = 0; j < nb; j++)
+                    for (int i = 0; i < nb; i++)
+                    {
+                        float m = float.NegativeInfinity;
+                        for (int y = System.Math.Max(0, j - pad); y <= System.Math.Min(nb - 1, j + pad); y++)
+                            for (int x = System.Math.Max(0, i - pad); x <= System.Math.Min(nb - 1, i + pad); x++)
+                                if (top[y * nb + x] > m) m = top[y * nb + x];
+                        o[j * nb + i] = m;
+                    }
+                return o;
+            }
+            navNear = Spread(1);
+            navFar = Spread(2);
+        }
+
+        /// <summary>
+        /// True: every chart cell within 2 cells of this point holds water deeper than <paramref name="depth"/> — so
+        /// <see cref="NavGroundAt"/> there would give ground below -depth, whatever the cell. False: there may be shallower
+        /// ground (or the point is off the chart): look cell by cell.
+        /// </summary>
+        public bool NavDeepNear(Vector3 world, float depth)
+        {
+            if (nav == null || Map == null) return false;
+            if (navBlocksOf != nav) BuildNavBlocks();
+            float fx = (world.x - Offset.x - Map.origin) / navCell, fz = (world.z - Offset.z - Map.origin) / navCell;
+            if (fx < 0f || fz < 0f || fx >= navRes || fz >= navRes) return false;
+            return depth + navNear[((int)fz / NavBlock) * navBlocks + (int)fx / NavBlock] <= 0f;
+        }
+
+        /// <summary>
+        /// True: every chart cell within 18 cells of this point (on the chart or beside it) holds water deeper than
+        /// <paramref name="depth"/>. For a line checked at points no more than 16 cells apart, with 2 cells to either side.
+        /// </summary>
+        public bool NavDeepFar(Vector3 world, float depth)
+        {
+            if (nav == null || Map == null) return false;
+            if (navBlocksOf != nav) BuildNavBlocks();
+            float fx = (world.x - Offset.x - Map.origin) / navCell, fz = (world.z - Offset.z - Map.origin) / navCell;
+            float pad = 2f * NavBlock;
+            if (fx < -pad || fz < -pad || fx >= navRes + pad || fz >= navRes + pad) return true;   // nothing of the chart within reach
+            int i = Mathf.Clamp((int)fx / NavBlock, 0, navBlocks - 1), j = Mathf.Clamp((int)fz / NavBlock, 0, navBlocks - 1);
+            if (fx < 0f) i = 0;
+            if (fz < 0f) j = 0;
+            return depth + navFar[j * navBlocks + i] <= 0f;
         }
 
         /// <summary>Ground height at a world point, m (negative under water); false where there is no map.</summary>
@@ -323,6 +531,13 @@ namespace SailingGame.World
         public bool SurfaceAt(Vector3 world, out float y, out Vector3 normal, out Biome biome)
         {
             y = 0f; normal = Vector3.up; biome = Biome.Water;
+            if (LogicOnly)
+            {
+                // the arena (M20.8): the same heights in a plain grid, read the way the Terrain reads its own
+                if (fine == null || Map == null || Map.ice != null || !FineSurface(world, out y, out normal)) return false;
+                biome = BiomeAt(world);
+                return true;
+            }
             if (terrain == null || terrain.terrainData == null || Map == null || Map.ice != null) return false;
             Vector3 tp = terrain.transform.position;
             var td = terrain.terrainData;
@@ -534,6 +749,19 @@ namespace SailingGame.World
             b.minH = minH; b.maxH = maxH;
             float span = maxH - minH, size = map.size;
 
+            if (LogicOnly)
+            {
+                // The arena (M20.8): ships, shot and bots read the 16 m map and the sea chart only. The chart is made
+                // from the same heights, band by band, and nothing the eye needs is made at all
+                NavChartOnly(b, detail, map, hr, minH, span);
+                MapGenTimes.Mark("nav only");
+                b.subTimes = MapGenTimes.Report();
+                p.Step("Готово", 1f);
+                b.stages = p.Times;
+                b.seconds = (float)t.Elapsed.TotalSeconds;
+                return b;
+            }
+
             // M19.16: rows in parallel (TerrainDetail only reads) — the heaviest loop of the map
             var heights = b.heights = new float[hr, hr];
             System.Threading.Tasks.Parallel.For(0, hr, z =>
@@ -543,6 +771,12 @@ namespace SailingGame.World
                     heights[z, x] = System.Math.Max(0f, System.Math.Min(1f, (detail.Height(map.origin + x * size / (hr - 1), wz) - minH) / span));
             });
             MapGenTimes.Mark("heights");
+            if (KeepFine)
+            {
+                var packed = b.fine = new ushort[hr * hr];
+                b.fineRes = hr;
+                for (int z = 0; z < hr; z++) for (int x = 0; x < hr; x++) packed[z * hr + x] = Pack(heights[z, x]);
+            }
             NavChart(b, heights, minH, span, size);
             MapGenTimes.Mark("nav");
             // M19.17: the terrain is 4097² (2.7 m) for the rock's sake; the weights, the sea's water map and the AO keep
@@ -1475,6 +1709,13 @@ namespace SailingGame.World
             Map = b.map;
             lastSeed = b.map.seed;
             nav = b.nav; navRes = b.navRes; navCell = b.navCell;   // M6.13: the bots' sea chart (null: they read the 16 m map)
+            fine = b.fine; fineRes = b.fineRes; fineBase = b.minH; fineSpan = b.maxH - b.minH;
+            if (LogicOnly)
+            {
+                if (terrain != null) terrain.gameObject.SetActive(false);
+                Debug.Log($"[Map] seed {lastSeed} made in {b.seconds:F2} s (worker), rules only: the 16 m map and the sea chart {navRes}² of {navCell:F1} m; stages: {b.stages}");
+                return;
+            }
             if (layers == null) layers = UsableAssets() ? layerAssets : MakeLayers();
             if (data == null)
             {

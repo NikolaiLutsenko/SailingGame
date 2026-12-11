@@ -33,24 +33,31 @@ namespace SailingGame.Wind
         [Min(0f)] public float minDriveWind = 1.5f;
 
         /// <summary>Fraction of the best speed at a true wind angle: the curve, but never below the game's upwind floor.</summary>
-        float Fraction(float trueWindAngle)
+        float Floor(float a) => a < 60f ? Mathf.Lerp(upwindMin, closeHauledMin, Mathf.SmoothStep(0f, 1f, a / 60f)) : 0f;
+
+        /// <summary>Speed the sails give at this share of the wind's pull, m/s: grows with the wind, then levels off near hull speed.</summary>
+        float Saturated(float fraction, float windSpeed)
         {
-            float a = Mathf.Abs(trueWindAngle);
-            float floor = a < 60f ? Mathf.Lerp(upwindMin, closeHauledMin, Mathf.SmoothStep(0f, 1f, a / 60f)) : 0f;
-            return Mathf.Max(Mathf.Clamp01(speedByAngle.Evaluate(a)), floor);
+            float raw = fraction * speedToWindRatio * Mathf.Max(windSpeed, minDriveWind);
+            return maxSpeed * (float)System.Math.Tanh(raw / maxSpeed) * gameSpeedMultiplier;
         }
 
         /// <summary>Target speed through the water, m/s, for a true wind angle (degrees, 0..180) and wind speed (m/s).</summary>
         public float TargetSpeed(float trueWindAngle, float windSpeed)
         {
-            float fraction = Fraction(trueWindAngle);
-            // Smooth saturation instead of a hard clamp: speed grows with the wind, then levels off near hull speed
-            float raw = fraction * speedToWindRatio * Mathf.Max(windSpeed, minDriveWind);
-            return maxSpeed * (float)System.Math.Tanh(raw / maxSpeed) * gameSpeedMultiplier;
+            float a = Mathf.Abs(trueWindAngle);
+            // 2026-12-11 (M7.2, the user's decision): the upwind floor is a share of the best speed in THIS wind (after the
+            // hull-speed limit). It was a share of the wind's pull before the limit: in 11.5 m/s the limit flattened the
+            // top, and "30%" head to wind came out as 7.3 m/s of 16.7 (44%), 9 m/s at 33° — the wind hardly seemed to matter
+            return Mathf.Max(Saturated(Mathf.Clamp01(speedByAngle.Evaluate(a)), windSpeed), Floor(a) * Saturated(1f, windSpeed));
         }
 
-        /// <summary>Fraction of the best speed for a true wind angle, 0..1.</summary>
-        public float Efficiency(float trueWindAngle) => Fraction(trueWindAngle);
+        /// <summary>Fraction of the best speed for a true wind angle, 0..1 (in a light wind; a strong one flattens the top).</summary>
+        public float Efficiency(float trueWindAngle)
+        {
+            float a = Mathf.Abs(trueWindAngle);
+            return Mathf.Max(Mathf.Clamp01(speedByAngle.Evaluate(a)), Floor(a));
+        }
 
         public static AnimationCurve DefaultCurve()
         {

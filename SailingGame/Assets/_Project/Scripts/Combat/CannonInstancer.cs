@@ -233,6 +233,7 @@ namespace SailingGame.Combat
 
         void LateUpdate()
         {
+            if (Looks.Off) return;   // the arena draws nothing (M20.2); a ship woken after the arena's switch-off still got here: 0.05 ms a frame
             using var _ = PerfTimer.Measure("GunDraw");
             if (SweepHidden) return;
             float h = lodGroup != null ? ScreenHeight() : 1f;
