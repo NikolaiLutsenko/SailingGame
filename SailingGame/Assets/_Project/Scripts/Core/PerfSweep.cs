@@ -14,7 +14,7 @@ namespace SailingGame.Core
     /// Performance sweep (Ctrl+F3): turns the heavy parts of the scene off one at a time, each for a few seconds, with
     /// the whole scene measured between them, and writes one perf.log line per step tagged "sweep &lt;step&gt;". The
     /// difference between a step and the full scene next to it is what that part costs. Added by PerfMonitor.
-    /// Keep the camera still while it runs (~1.5 min); any key in the menu does not stop it, Ctrl+F3 again does.
+    /// Keep the camera still while it runs (~4.5 min; the time left is on the screen); any key in the menu does not stop it, Ctrl+F3 again does.
     /// </summary>
     public class PerfSweep : MonoBehaviour
     {
@@ -45,6 +45,7 @@ namespace SailingGame.Core
             if (kb != null && kb.f3Key.wasPressedThisFrame && (kb.leftCtrlKey.isPressed || kb.rightCtrlKey.isPressed))
             {
                 if (Running) Stop("stopped");
+                else if (kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed) BeginSnow();
                 else Begin();
             }
             if (!Running || Time.realtimeSinceStartup < phaseEnd) return;
@@ -67,6 +68,51 @@ namespace SailingGame.Core
             phaseEnd = Time.realtimeSinceStartup + settle;
         }
 
+        /// <summary>TEMPORARY (2026-12-11, the winter's optimization): Ctrl+Shift+F3 in the snow. Its savings taken back one at
+        /// a time ("snow clouds" — what each saves is how much slower the step is than the full scene beside
+        /// it), and where the sun's shadows' cost lies. All of it three times: the frame's time drifts in a long pause.</summary>
+        void BeginSnow()
+        {
+            var rain = RainEffect.Instance;
+            if (rain == null || !rain.Snows) { Debug.Log("[Perf] snow sweep: no snow now"); return; }
+            var list = new List<Step>
+            {
+                new Step { name = "snowClouds", off = () => WeatherClouds.SweepFullMaps = WeatherClouds.SweepFullMarch = true,
+                           on = () => WeatherClouds.SweepFullMaps = WeatherClouds.SweepFullMarch = false },
+                new Step { name = "snowCloudMaps", off = () => WeatherClouds.SweepFullMaps = true, on = () => WeatherClouds.SweepFullMaps = false },
+                new Step { name = "snowCloudMarch", off = () => WeatherClouds.SweepFullMarch = true, on = () => WeatherClouds.SweepFullMarch = false },
+            };
+            var sky = FindFirstObjectByType<WeatherSky>();
+            var sun = sky != null ? sky.sun : null;
+            if (rain.mode == RainMode.Snow && sun != null)
+            {
+                // Nothing cast into the shadow map, but it is read as before: the rest of sunShadows is the reading
+                var data = sun.GetUniversalAdditionalLightData();
+                bool custom = data.customShadowLayers;
+                var layers = data.shadowRenderingLayers;
+                list.Add(new Step { name = "shadowCasters", off = () => { data.customShadowLayers = true; data.shadowRenderingLayers = 0u; },
+                                    on = () => { data.shadowRenderingLayers = layers; data.customShadowLayers = custom; } });
+                var urp = UniversalRenderPipeline.asset;
+                float reach = urp.shadowDistance;
+                list.Add(new Step { name = "shadowDistance150", off = () => urp.shadowDistance = 150f, on = () => urp.shadowDistance = reach });
+                var had = sun.shadows;
+                list.Add(new Step { name = "sunShadows", off = () => sun.shadows = LightShadows.None, on = () => sun.shadows = had });
+            }
+            var clouds = WeatherClouds.Instance;
+            if (clouds != null) list.Add(new Step { name = "clouds", off = () => clouds.show = false, on = () => clouds.show = true });
+            steps = new List<Step>();
+            for (int i = 0; i < 3; i++) steps.AddRange(list);
+            Run();
+        }
+
+        // How long is left: the game stands paused for minutes, and it looked broken (2026-12-11, the user)
+        void OnGUI()
+        {
+            if (!Running) return;
+            float left = (steps.Count * 2 - index) * (settle + measure) + Mathf.Max(0f, phaseEnd - Time.realtimeSinceStartup) + (measuring ? 0f : measure);
+            GUI.Box(new Rect(Screen.width * 0.5f - 150f, 8f, 300f, 26f), $"Замір, гра на паузі: ще {(int)left / 60}:{(int)left % 60:00}");
+        }
+
         /// <summary>Starts the sweep (Ctrl+F3, or IslandViewCapture -capturePerf).</summary>
         public void Begin()
         {
@@ -80,6 +126,11 @@ namespace SailingGame.Core
                 var only = args[k + 1].Split(',');
                 steps.RemoveAll(st => Array.FindIndex(only, o => st.name.StartsWith(o, StringComparison.OrdinalIgnoreCase)) < 0);
             }
+            Run();
+        }
+
+        void Run()
+        {
             SailingGame.Core.GameTime.Hold(this);
             index = 0;
             measuring = false;

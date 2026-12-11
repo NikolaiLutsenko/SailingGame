@@ -27,6 +27,7 @@ namespace SailingGame.Weather
         public float blizzardShare = 0.7f;                 // of a blizzard that is the blizzard itself, the rest light snow
         public float region = 650f;                        // the size of its patches, m
         public float slant = 50f;                          // how far the snow falls behind its cloud in a strong wind, degrees
+        public float cloudsSnow = 20f, cloudsBlizzard = 10f;   // no clouds drawn past this, km: the snow hides them
         public float gusts = 0.6f;                         // × the veils blown past the camera
         public float gustSpeed = 0.2f;                     // × their speed: the wind's, as seen 2 and 4 m away
     }

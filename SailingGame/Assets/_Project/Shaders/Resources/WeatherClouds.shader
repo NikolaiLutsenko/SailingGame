@@ -31,6 +31,7 @@ Shader "Hidden/SailingGame/Clouds"
     float4 _CloudRay;         // x: farthest cloud, m; y: haze distance, m; z: brightness; w: big step, share of the distance
     float4 _CloudLight;       // x: forward scattering g; y: back g; z: share of back; w: ambient
     float _CloudLightEvery;   // the light toward the sun is measured on every n-th step inside a cloud, reused between
+    float _CloudLightSimple;  // 1: the lighter light toward the sun everywhere (in the snow, under a grey dim sun)
     float4 _CloudLod;         // x: near light detail to, m; y: map-only light from, m; z: step inside a cloud, share of
                               // the distance; w: how much darker the crevices are in the sky's light
     float4 _CloudDetailLight; // x: × the optical depth of the near detailed steps toward the sun (the balls' shade);
@@ -236,7 +237,7 @@ Shader "Hidden/SailingGame/Clouds"
                 float3 L = _CloudSunDir.xyz;
                 float3 sunCol = _CloudSunColor.rgb;
                 float cosT = dot(V, L);
-                bool lightAgainst = cosT > 0.75;   // within ~41° of the sun: the lighter light
+                bool lightAgainst = cosT > 0.75 || _CloudLightSimple > 0.5;   // within ~41° of the sun: the lighter light
                 float3 ambTop = _CloudAmbient.rgb * _CloudLight.w;
                 float3 ambLow = ambTop * 0.6;   // the base: lit by the sea and the sky round it, not a dark plate
 
