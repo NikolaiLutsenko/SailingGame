@@ -261,7 +261,7 @@ namespace SailingGame.AI
         /// <summary>What only draws (and costs the graphics card or the processor): nothing in a battle's outcome reads it.</summary>
         static readonly HashSet<string> DrawOnly = new HashSet<string>
         {
-            "ShipWake", "ShipSplashes", "ShipTrail", "ShipPennants", "ShipYardRopes", "ShipSailRopes", "OceanSurface", "WindStreaks",
+            "ShipWake", "ShipSplashes", "ShipTrail", "ShipPennants", "ShipYardRopes", "ShipSailRopes", "OceanSurface",
             "WeatherClouds", "WeatherSky", "SunShafts", "RainEffect", "FogEffect", "PerfMonitor", "CannonInstancer", "IslandFlora", "Lightning", "WetSurfaces",
             "ShipAiming", "TargetSelector", "GunSmoke", "HitEffects", "ShipPumpWater", "FxWarmup", "IceRenderer",
         };

@@ -16,7 +16,7 @@ namespace SailingGame.UI
     /// The new battle window at the start of the game (Game scene: every ship of the game is built into it, inactive):
     /// your ship and the enemy's (drop-downs), the enemy captain, the map (its minimap and seed), the time of day (a
     /// 24-hour dial), the weather (a ring: clouds above, wind below) and the kind of battle. The game waits while it is open; F4
-    /// opens it again (a new battle). Swaps the player's ship for the camera, the battle, the wind streaks;
+    /// opens it again (a new battle). Swaps the player's ship for the camera and the battle;
     /// enemies and the ally come from the chosen type's AI copies. See MECHANICS.md → M11.3, M17.4, M19.4.
     /// </summary>
     public class ShipSelectWindow : MonoBehaviour
@@ -42,7 +42,6 @@ namespace SailingGame.UI
         }
         public BattleManager battle;
         public ShipCamera shipCamera;
-        public WindStreaks streaks;
         public int playerIndex, enemyIndex;
         /// <summary>The enemy captain for the next battle: null = a new random one for each enemy (the default), else this one (saved or generated).</summary>
         Captain captain;
@@ -209,7 +208,6 @@ namespace SailingGame.UI
             battle.battleClouds = dials.cloudsChoice;
             battle.battlePrecipitation = dials.precipitation;
             if (shipCamera != null) { shipCamera.target = ship.transform; shipCamera.SnapToConfigured(); }
-            if (streaks != null) streaks.focus = ship.transform;
             var islands = IslandMap.Instance;
             if (islands != null) islands.UseNext();   // the battle is fought on the map shown here
 
