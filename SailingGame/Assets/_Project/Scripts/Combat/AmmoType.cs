@@ -139,7 +139,7 @@ namespace SailingGame.Combat
             {
                 case AmmoKind.Round:
                     displayName = "Round shot";
-                    hullHPScale = 0.9f;   // 2026-12-11: 1 -> 0.75 (v24) -> 0.9 (v26: the 4-broadside median was ships of the line sinking frigates)
+                    hullHPScale = 0.9f;   // 2026-12-11: 1 -> 0.75 (v25) -> 0.9 (v27: the 4-broadside median was ships of the line sinking frigates)
                     reloadMultiplier = 1.1f;   // 2026-12-09: every shot +10% (was 1)
                     // 2026-12-09 (user): the converged circle much wider at middle distances, a little at the reach (M5.6)
                     spreadAtEffective = 0.86f; spreadCloseExponent = 1.5f;   // was 0.78, 2.77
@@ -147,7 +147,7 @@ namespace SailingGame.Combat
                     break;
                 case AmmoKind.Chain:
                     displayName = "Chain shot";
-                    muzzleSpeed = 145f; dragScale = 2.6f;   // 2026-12-11 (v24): reaches ~360 m (was 125, x3: ~300 m)
+                    muzzleSpeed = 145f; dragScale = 2.6f;   // 2026-12-11 (v25): reaches ~360 m (was 125, x3: ~300 m)
                     maxElevation = 14f;   // high enough to reach the rig at close range
                     spreadHeight = 7.5f;   // aimed at the rig, a tumbling shot: a wider circle (M5.6)
                     spreadRange = 360f;   // 2026-12-11: with the reach (was 300)
@@ -158,7 +158,7 @@ namespace SailingGame.Combat
                     sailSpeedKept = 0.9f;
                     holeScale = 0.3f;
                     splinterScale = 0.5f;
-                    hullDamage = 0.2f; mastDamage = 3.3f; yardDamage = 4.4f; sailDamage = 11f;   // 2026-12-11 (v25): +10% (was 3 / 4 / 10)
+                    hullDamage = 0.2f; mastDamage = 3.3f; yardDamage = 4.4f; sailDamage = 11f;   // 2026-12-11 (v26): +10% (was 3 / 4 / 10)
                     rigDamageSailsSet = 1.2f; rigDamageSailsFurled = 0.4f;
                     gunDamage = 0.3f;
                     crewKillsHull = new Vector2Int(0, 2);

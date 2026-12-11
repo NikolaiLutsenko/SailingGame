@@ -1049,7 +1049,7 @@ namespace SailingGame.Ship
                 // Raking (M3.10): in through her stern or bow, it runs along her decks
                 if (info.pen && h.end != 0)
                 {
-                    // 2026-12-11 (v26): the run by the speed it kept, in full from RakeFullSpeed 90 m/s (was by its energy
+                    // 2026-12-11 (v27): the run by the speed it kept, in full from RakeFullSpeed 90 m/s (was by its energy
                     // against a muzzle speed of 150: a ball through Victory's stern kept ~65 m/s, ran 8 m of her 69 and
                     // killed ×1.25 — the user raked her from a frigate and "the shot did next to nothing")
                     float after = Mathf.Clamp01(h.speedAfter / RakeFullSpeed);
