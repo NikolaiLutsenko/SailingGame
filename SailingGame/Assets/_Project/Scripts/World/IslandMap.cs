@@ -238,7 +238,7 @@ namespace SailingGame.World
                 offsets[2 * i + 1] = others[i].z - player.z;
             }
             var t = Stopwatch.StartNew();
-            bool found = Map.FindSpot(offsets, openRadius, minDepth, (ulong)(uint)lastSeed * 31UL + (ulong)Time.frameCount,
+            bool found = Spots.FindSpot(offsets, openRadius, minDepth, (ulong)(uint)lastSeed * 31UL + (ulong)Time.frameCount,
                                       out float sx, out float sz);
             if (found) Offset = new Vector3(player.x - sx, 0f, player.z - sz);
             else
@@ -248,11 +248,14 @@ namespace SailingGame.World
                 Debug.LogWarning($"[Map] seed {lastSeed}: no open water for this battle's ships; islands moved away");
             }
             PlaceTerrain();
-            Debug.Log($"[Map] seed {lastSeed}: {Map.theme}, {Map.style}, {Map.islands.Count} islands; " +
+            Debug.Log($"[Map] seed {lastSeed}: {Map.theme}, {(Map.ice != null ? $"{Map.ice.iceShare:P0} ice, {Map.ice.bergs.Count} icebergs, {Map.ice.passages} passages ({Map.ice.blocked} choked)" : $"{Map.style}, {Map.islands.Count} islands")}; " +
                       $"start spot {(found ? "found" : "NOT found")} in {t.ElapsedMilliseconds} ms");
             Changed?.Invoke(this);
             if (newMapEachBattle) StartNext();
         }
+
+        /// <summary>Where a battle may start: the map, or on the northern one its icebergs and thick floes (M21.1).</summary>
+        MapData Spots => Map.ice != null ? Map.ice.starts : Map;
 
         float[] nav;
         int navRes;
@@ -320,7 +323,7 @@ namespace SailingGame.World
         public bool SurfaceAt(Vector3 world, out float y, out Vector3 normal, out Biome biome)
         {
             y = 0f; normal = Vector3.up; biome = Biome.Water;
-            if (terrain == null || terrain.terrainData == null || Map == null) return false;
+            if (terrain == null || terrain.terrainData == null || Map == null || Map.ice != null) return false;
             Vector3 tp = terrain.transform.position;
             var td = terrain.terrainData;
             float u = (world.x - tp.x) / td.size.x, v = (world.z - tp.z) / td.size.z;
@@ -385,6 +388,18 @@ namespace SailingGame.World
             takeNext = true;
         }
 
+        /// <summary>The northern biome was chosen in the menu: the next maps are ice, not islands (M21.1).</summary>
+        public bool NextIce => nextIce;
+        bool nextIce;
+
+        /// <summary>Islands or ice on the next maps; a change makes the next map anew from the same seed.</summary>
+        public void SetNextIce(bool on)
+        {
+            if (nextIce == on || !Application.isPlaying) return;
+            nextIce = on;
+            SetNextSeed(pendingSeed);
+        }
+
         /// <summary>The next battle takes the map shown in the pre-battle window (even if newMapEachBattle is off).</summary>
         public void UseNext()
         {
@@ -401,6 +416,13 @@ namespace SailingGame.World
             seed = 0;   // a seed typed in the inspector is used once
             int s = pendingSeed, hr = heightmapResolution, ar = alphamapResolution;
             var st = settings;
+            if (nextIce)
+            {
+                var ip = pendingProgress = new BuildProgress();
+                float size = st.mapSize * st.worldScale;
+                pending = Task.Run(() => BuildIce(s, size, ip));
+                return;
+            }
             int blur = seabedBlur;
             var fl = Flora;
             IslandFlora.Settings? fs = fl != null && !NoFlora ? fl.Capture() : (IslandFlora.Settings?)null;
@@ -423,6 +445,64 @@ namespace SailingGame.World
             pending = null;
             if (t.ElapsedMilliseconds > 50) Debug.Log($"[Map] waited {t.ElapsedMilliseconds} ms for the map");
             return b;
+        }
+
+        /// <summary>Worker thread: the northern map (M21.1) — ice, the bots' chart with the icebergs on it, the minimaps. No terrain.</summary>
+        static Built BuildIce(int seed, float size, BuildProgress p)
+        {
+            var t = Stopwatch.StartNew();
+            p.stage = "Лід і айсберги";
+            var map = IceGenerator.Generate(seed, size);
+            var b = new Built { map = map };
+            const float cell = 10f;
+            int n = (int)(size / cell);
+            var chart = new float[n * n];
+            for (int k = 0; k < chart.Length; k++) chart[k] = map.height[0];
+            foreach (var g in map.ice.bergs)
+            {
+                float r = g.Radius + cell * 0.7f;
+                int i0 = System.Math.Max(0, (int)((g.x - r - map.origin) / cell)), i1 = System.Math.Min(n - 1, (int)((g.x + r - map.origin) / cell));
+                int j0 = System.Math.Max(0, (int)((g.z - r - map.origin) / cell)), j1 = System.Math.Min(n - 1, (int)((g.z + r - map.origin) / cell));
+                for (int j = j0; j <= j1; j++)
+                    for (int i = i0; i <= i1; i++)
+                    {
+                        float dx = map.origin + (i + 0.5f) * cell - g.x, dz = map.origin + (j + 0.5f) * cell - g.z;
+                        if (dx * dx + dz * dz < r * r) chart[j * n + i] = 2f;   // as land: the bots keep off it
+                    }
+            }
+            b.nav = chart; b.navRes = n; b.navCell = size / n;
+            p.Step("Мапа", 0.7f);
+            b.minimap = MapMinimap.Ice(map, MinimapSize);
+            b.hudMinimap = MapMinimap.Ice(map, HudMinimapSize);
+            p.Step("", 1f);
+            b.seconds = t.ElapsedMilliseconds / 1000f;
+            b.stages = p.Times;
+            return b;
+        }
+
+        /// <summary>The northern map instead of the islands: their terrain and plants are put away until an island map.</summary>
+        void ApplyIce(Built b)
+        {
+            Map = b.map;
+            lastSeed = b.map.seed;
+            nav = b.nav; navRes = b.navRes; navCell = b.navCell;
+            if (terrain != null) terrain.gameObject.SetActive(false);
+            if (Flora != null) Flora.SetData(null);
+            SetHudMinimap(b);
+            Debug.Log($"[Map] seed {lastSeed}: ice made in {b.seconds:F2} s (worker); stages: {b.stages}");
+        }
+
+        void SetHudMinimap(Built b)
+        {
+            if (b.hudMinimap == null) return;
+            if (hudMinimapTex == null)
+                hudMinimapTex = new Texture2D(HudMinimapSize, HudMinimapSize, TextureFormat.RGBA32, true)
+                {
+                    name = "Battle Minimap", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear,
+                    anisoLevel = 4, hideFlags = HideFlags.DontSave,
+                };
+            hudMinimapTex.SetPixels32(b.hudMinimap);
+            hudMinimapTex.Apply(true, false);
         }
 
         /// <summary>Worker thread: the map, then the Terrain's height and layer arrays.</summary>
@@ -1381,6 +1461,7 @@ namespace SailingGame.World
         void Apply(Built b)
         {
             if (b == null) return;
+            if (b.map.ice != null) { ApplyIce(b); return; }
             var t = Stopwatch.StartNew();
             var lap = new System.Text.StringBuilder();
             long lapAt = 0;
@@ -1427,6 +1508,7 @@ namespace SailingGame.World
                 terrain = go.AddComponent<Terrain>();
             }
             Lap("alphamaps");
+            terrain.gameObject.SetActive(true);   // put away in a battle in the ice
             terrain.terrainData = data;
             Lap("terrainData");
             if (custom) terrain.materialTemplate = CustomMaterial(b);
@@ -1474,17 +1556,7 @@ namespace SailingGame.World
             }
 
             Lap("water+exposure");
-            if (b.hudMinimap != null)
-            {
-                if (hudMinimapTex == null)
-                    hudMinimapTex = new Texture2D(HudMinimapSize, HudMinimapSize, TextureFormat.RGBA32, true)
-                    {
-                        name = "Battle Minimap", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear,
-                        anisoLevel = 4, hideFlags = HideFlags.DontSave,
-                    };
-                hudMinimapTex.SetPixels32(b.hudMinimap);
-                hudMinimapTex.Apply(true, false);
-            }
+            SetHudMinimap(b);
             Lap("minimaps");
             if (Flora != null) Flora.SetData(b.flora);
             Lap("flora");
@@ -1630,6 +1702,7 @@ namespace SailingGame.World
 
         void PlaceTerrain()
         {
+            if (Map != null && Map.ice != null) { PushWater(); return; }
             if (terrain == null || Map == null) return;
             // Unity Terrain can't rotate: the map keeps its axes, only its position follows the battle
             terrain.transform.position = new Vector3(Offset.x + Map.origin, terrainBaseY, Offset.z + Map.origin);
@@ -1641,7 +1714,7 @@ namespace SailingGame.World
         /// <summary>The water map and where it lies, for the sea shader (OceanCommon.hlsl, OceanIsland*).</summary>
         void PushWater()
         {
-            bool on = Map != null && waterTex != null;
+            bool on = Map != null && Map.ice == null && waterTex != null;
             if (on)
             {
                 Shader.SetGlobalTexture(WaterTexId, waterTex);
@@ -1783,7 +1856,7 @@ namespace SailingGame.World
             {
                 if (pending == null || seed != 0) StartNext();
                 Apply(TakeNext());
-                if (Map != null && Map.FindSpot(null, openRadius, minDepth, 1UL, out float sx, out float sz))
+                if (Map != null && Spots.FindSpot(null, openRadius, minDepth, 1UL, out float sx, out float sz))
                     Offset = new Vector3(around.x - sx, 0f, around.z - sz);
                 PlaceTerrain();
                 Changed?.Invoke(this);

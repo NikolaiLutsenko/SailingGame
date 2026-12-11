@@ -175,6 +175,11 @@ namespace SailingGame.Ship
         public float ShoalSpeedFactor => OnShoal ? shoalSpeed : 1f;
         public float ShoalTurnFactor => OnShoal ? shoalTurn : 1f;
 
+        float iceSpeed = 1f, iceAt = -1f;
+        /// <summary>Among ice floes (ShipCollisions, MECHANICS.md M21.5): the speed multiplier, set every physics step.</summary>
+        public void SetIce(float speed) { iceSpeed = speed; iceAt = Time.fixedTime; }
+        public float IceSpeedFactor => Time.fixedTime - iceAt <= 0.1f ? iceSpeed : 1f;
+
         /// <summary>The same at another speed through the water and sail set (0..1 of the canvas): for planning a turn.</summary>
         public float TurnRateAt(float speed, float sailSet)
         {
@@ -251,7 +256,7 @@ namespace SailingGame.Ship
             float speed = Vector3.Dot(rb.linearVelocity, bow);
             targetSpeed = wind != null ? PolarSpeed(wind.TrueWindAngle(bow), wind.Speed) * SailSet * (damage != null ? damage.SailPower : 1f) *
                           Mathf.Lerp(speedWithRaggedSails, 1f, Canvas) *
-                          (crew != null ? crew.SpeedFactor : 1f) * ShoalSpeedFactor : 0f;
+                          (crew != null ? crew.SpeedFactor : 1f) * ShoalSpeedFactor * IceSpeedFactor : 0f;
 
             // --- Keel: kills sideways drift, so after a turn the ship goes where the bow points
             Vector3 side = Vector3.Cross(Vector3.up, bow);

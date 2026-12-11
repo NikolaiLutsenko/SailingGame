@@ -293,9 +293,10 @@ namespace SailingGame.Ship
             }
             bool allHands = Busy;
             float deckLoss = damage != null ? damage.DeckLoss : 0f, gunLoss = damage != null ? damage.GunLoss : 0f;
-            if (sails != null) sails.CrewTimeScale = (allHands ? allHandsSailSlowdown : 1f) * (1f + sailLossSlow * deckLoss);
+            float shock = damage != null ? damage.Shock : 0f;   // M4.4: men just lost
+            if (sails != null) sails.CrewTimeScale = (allHands ? allHandsSailSlowdown : 1f) * (1f + sailLossSlow * deckLoss) * (1f + shock);
             if (cannons != null) cannons.ReloadScale = (allHands ? allHandsReloadSlowdown : 1f) * (1f + floodedReloadPenalty * Flooding) *
-                                                       (1f + gunLossSlow * gunLoss);
+                                                       (1f + gunLossSlow * gunLoss) * (1f + shock);
         }
 
         /// <summary>

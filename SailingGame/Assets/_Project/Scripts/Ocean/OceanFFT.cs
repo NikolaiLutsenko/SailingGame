@@ -140,6 +140,15 @@ namespace SailingGame.Ocean
             spectrumDirty = true;
         }
 
+        float fetchShare = 1f;
+        /// <summary>The wind has only this share of its open sea to raise waves over (the ice, MECHANICS.md M21.7): the waves are √ of it as high.</summary>
+        public void SetFetchShare(float share)
+        {
+            if (Mathf.Approximately(share, fetchShare)) return;
+            fetchShare = share;
+            spectrumDirty = true;
+        }
+
         void Update()
         {
             using var perf = SailingGame.Core.PerfTimer.Measure("Ocean");
@@ -228,7 +237,7 @@ namespace SailingGame.Ocean
             spectrumDirty = false;
             float ws = Mathf.Max(windSpeed, 0.1f);
             // A weak wind's sea is fully developed long before the fetch runs out: it grows no further (smaller, shorter waves)
-            float f = Mathf.Min(fetch, fullyDevelopedFetch * ws * ws / Gravity);
+            float f = Mathf.Min(fetch, fullyDevelopedFetch * ws * ws / Gravity) * fetchShare;
             float alpha = 0.076f * Mathf.Pow(Gravity * f / ws / ws, -0.22f);
             float peakOmega = 22f * Mathf.Pow(ws * f / Gravity / Gravity, -0.33f);
 

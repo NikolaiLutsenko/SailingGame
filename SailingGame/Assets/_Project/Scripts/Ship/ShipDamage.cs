@@ -169,6 +169,10 @@ namespace SailingGame.Ship
         [Header("Raking fire (MECHANICS.md M3.10)")]
         [Tooltip("A full-speed ball in through her stern or bow runs this far along her decks, m (x its energy left)")]
         public float rakeRunFull = 45f;
+        /// <summary>A raking ball runs its full way along the decks from this speed after the planking, m/s (M3.10).</summary>
+        public const float RakeFullSpeed = 90f;
+        /// <summary>A ball that runs her whole length takes this much more hull HP (M3.10): ×(1 + RakeHull × run / length).</summary>
+        public const float RakeHull = 2.5f;   // 2026-12-11: 1.5 -> 2.5 the same day (the user: a rake should clearly beat a broadside)
         [Tooltip("Men killed x (1 + this x run / length)...")]
         public float rakeCrew = 2f;
         [Tooltip("...at most this many times")]
@@ -1045,9 +1049,16 @@ namespace SailingGame.Ship
                 // Raking (M3.10): in through her stern or bow, it runs along her decks
                 if (info.pen && h.end != 0)
                 {
-                    float after = Mathf.Clamp01(h.speedAfter * h.speedAfter / (150f * 150f));
+                    // 2026-12-11 (v27): the run by the speed it kept, in full from RakeFullSpeed 90 m/s (was by its energy
+                    // against a muzzle speed of 150: a ball through Victory's stern kept ~65 m/s, ran 8 m of her 69 and
+                    // killed ×1.25 — the user raked her from a frigate and "the shot did next to nothing")
+                    float after = Mathf.Clamp01(h.speedAfter / RakeFullSpeed);
                     info.run = Mathf.Min(hull.Length, rakeRunFull * after);
                     crew *= Mathf.Min(1f + rakeCrew * info.run / Mathf.Max(hull.Length, 1f), rakeCrewMax);
+                    // ...and it wrecks what it meets on the way: knees, beams, bulkheads — hull HP up to ×(1 + RakeHull)
+                    float lostRake = HullHP;
+                    DamageHull(hp * RakeHull * info.run / Mathf.Max(hull.Length, 1f), "raked from end to end");
+                    GrowZone(info.zone, lostRake - HullHP);
                 }
                 // Grape (M3.8): a whole side stops most of it, a shattered one lets it among the men
                 if (ammo.kind == AmmoKind.Grape) crew *= Mathf.Lerp(grapeIntact, grapeWrecked, fatigue);
@@ -1146,7 +1157,29 @@ namespace SailingGame.Ship
             if (n <= 0) return;
             Crew -= n;
             if (onDeck) DeckKilled += n; else GunKilled += n;
+            recentLosses.Enqueue((Time.time, n));
+            recentLost += n;
         }
+
+        // ------------------------------------------------------------------ shock (MECHANICS.md M4.4)
+        /// <summary>Men lost in the last ShockWindow seconds slow the reload and the sail work: +ShockPerShare × their share of the full crew, ShockMax at most.</summary>
+        public const float ShockWindow = 30f, ShockPerShare = 2.5f, ShockMax = 0.6f;
+        readonly Queue<(float t, int n)> recentLosses = new Queue<(float, int)>();
+        int recentLost;
+
+        /// <summary>0..ShockMax: how much longer her guns take to load and her sails to handle right now (M4.4).</summary>
+        public float Shock
+        {
+            get
+            {
+                while (recentLosses.Count > 0 && Time.time - recentLosses.Peek().t > ShockWindow) recentLost -= recentLosses.Dequeue().n;
+                // a ship set right again (a new battle) has her men back: nothing to be shaken by
+                int lost = Mathf.Min(recentLost, Mathf.RoundToInt(crewMax) - Crew);
+                return lost <= 0 ? 0f : ShockFor(lost);
+            }
+        }
+        /// <summary>The shock this many men lost at once would be (for the bot's reckoning).</summary>
+        public float ShockFor(float men) => Mathf.Min(ShockPerShare * men / Mathf.Max(crewMax, 1f), ShockMax);
 
         /// <summary>Guns near the shot's path through the side are knocked off their carriages.</summary>
         /// <summary>A ball hit a gun of any ship: the ship and the gun (world).</summary>

@@ -29,6 +29,8 @@ namespace SailingGame.MapGen
         public float[] talus;
         public List<Island> islands = new List<Island>();
         public float generationSeconds;
+        /// <summary>The northern map (M21): ice instead of islands; null on an island map.</summary>
+        public IceMap ice;
 
         /// <summary>Battle start: player and enemy positions, m (world x, z), in open deep water; see <see cref="FindStarts"/>.</summary>
         public float playerX, playerZ, enemyX, enemyZ;
