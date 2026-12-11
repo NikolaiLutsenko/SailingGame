@@ -54,7 +54,9 @@ namespace SailingGame.UI
 
         /// <summary>True when the mouse (Input System position: origin at the bottom left) is over the window.</summary>
         public static bool Blocks(Vector2 mouseScreen) =>
-            IsOpen && window.Contains(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y));
+            IsOpen && (window.Contains(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y))
+                       || SnowTuneWindow.Blocks(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y)));
+        public static Rect Window => window;   // for SnowTuneWindow (temporary)
 
         void Update()
         {
@@ -147,7 +149,7 @@ namespace SailingGame.UI
             var fell = rain != null ? rain.mode : RainMode.None;
             var fog = FogEffect.Instance;
             var lies = fog != null ? fog.level : FogLevel.None;
-            if (PrecipitationRules.Rain(dials.precipitation) != fell || PrecipitationRules.Fog(dials.precipitation) != lies)
+            if (PrecipitationRules.Rain(dials.precipitation, sel.biome) != fell || PrecipitationRules.Fog(dials.precipitation) != lies)
                 dials.precipitation = PrecipitationRules.Of(fell, lies);
             if (fell == RainMode.None && lies == FogLevel.None) dials.FitPrecipitation();   // the weather may have changed outside the dials
             float pw = (width - Pad) * 0.5f;
@@ -159,7 +161,7 @@ namespace SailingGame.UI
             if (dials.Changed)
             {
                 dials.Changed = false;
-                if (rain != null) rain.mode = PrecipitationRules.Rain(dials.precipitation);
+                if (rain != null) rain.mode = PrecipitationRules.Rain(dials.precipitation, sel.biome);
                 if (fog != null) fog.level = PrecipitationRules.Fog(dials.precipitation);
                 if (dials.time != sel.time && dials.time != null)
                 {

@@ -411,7 +411,8 @@ namespace SailingGame.UI
         /// <summary>
         /// The precipitation's icons, by the enum's order (2026-12-10, the user: as on a forecast): heavy fog — a cloud over
         /// three lines; light fog — half a sun over two; none — a drop struck out; light rain — a cloud, two drops; heavy
-        /// rain — a dark cloud, four streaks; a thunderstorm — a dark cloud, a bolt and streaks.
+        /// rain — a dark cloud, four streaks; a thunderstorm — a dark cloud, a bolt and streaks;
+        /// after the enum's, the north's: 6 — light snow: a cloud, two snowflakes; 7 — a blizzard: a dark cloud, gusts and a snowflake.
         /// </summary>
         public static Texture2D PrecipitationIcon(int kind, int n = 96)
         {
@@ -425,6 +426,16 @@ namespace SailingGame.UI
                 var o = new Color(0, 0, 0, 0);
                 void Stroke(float x0, float x1, float y, Color c) =>
                     o = Over(o, c, Cov(SdSegment(p, new Vector2(x0, y), new Vector2(x1, y), 0.08f), aa));
+                void Flake(float x, float y, float r)
+                {
+                    float d = 1e9f;
+                    for (int k = 0; k < 3; k++)
+                    {
+                        var arm = new Vector2(Mathf.Sin(k * Mathf.PI / 3f), Mathf.Cos(k * Mathf.PI / 3f)) * r;
+                        d = Mathf.Min(d, SdSegment(p, new Vector2(x, y) - arm, new Vector2(x, y) + arm, 0.055f));
+                    }
+                    o = Over(o, white, Cov(d, aa));
+                }
                 void Streak(float x) =>
                     o = Over(o, rain, Cov(SdSegment(p, new Vector2(x + 0.09f, 0.36f), new Vector2(x - 0.09f, 0.82f), 0.075f), aa));
                 switch (kind)
@@ -458,6 +469,18 @@ namespace SailingGame.UI
                     case 4:
                         for (int i = 0; i < 4; i++) Streak(-0.50f + i * 0.32f);
                         o = Cloud(o, p, new Vector2(-0.03f, -0.26f), 0.86f, dark, darkLow, aa);
+                        break;
+                    case 6:
+                        o = Cloud(o, p, new Vector2(-0.03f, -0.26f), 0.80f, white, whiteLow, aa);
+                        Flake(-0.30f, 0.60f, 0.24f);
+                        Flake(0.28f, 0.60f, 0.24f);
+                        break;
+                    case 7:
+                        o = Cloud(o, p, new Vector2(-0.03f, -0.30f), 0.82f, dark, darkLow, aa);
+                        Stroke(-0.78f, 0.06f, 0.40f, white);
+                        Stroke(-0.50f, 0.20f, 0.64f, white);
+                        Stroke(-0.78f, 0.00f, 0.88f, white);
+                        Flake(0.52f, 0.62f, 0.27f);
                         break;
                     default:
                         Streak(-0.50f);

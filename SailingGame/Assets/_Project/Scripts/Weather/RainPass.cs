@@ -14,7 +14,7 @@ namespace SailingGame.Weather
     public class RainPass : ScriptableRenderPass
     {
         readonly Material material;
-        readonly MaterialPropertyBlock[] props = { new MaterialPropertyBlock(), new MaterialPropertyBlock(), new MaterialPropertyBlock(), new MaterialPropertyBlock(), new MaterialPropertyBlock(), new MaterialPropertyBlock(), new MaterialPropertyBlock() };
+        readonly MaterialPropertyBlock[] props = { new MaterialPropertyBlock(), new MaterialPropertyBlock(), new MaterialPropertyBlock(), new MaterialPropertyBlock(), new MaterialPropertyBlock(), new MaterialPropertyBlock(), new MaterialPropertyBlock(), new MaterialPropertyBlock() };
 
         static readonly int TexId = Shader.PropertyToID("_RainTex"), EndId = Shader.PropertyToID("_RainEndTex"),
             SizeId = Shader.PropertyToID("_RainSize"), PictureId = Shader.PropertyToID("_RainCloudPicture"),
@@ -24,6 +24,9 @@ namespace SailingGame.Weather
         static readonly int ShaftTexId = Shader.PropertyToID("_ShaftTex"), ShaftSizeId = Shader.PropertyToID("_ShaftSize"),
             ShaftParamsId = Shader.PropertyToID("_ShaftParams");
         const int DropCount = 8000, TintSide = 64;
+        /// <summary>The flakes: light snow's first, then a blizzard's. The shader knows the first by their number.</summary>
+        public const int CalmFlakes = 7000;
+        public const int BlizzardFlakes = 9000;
 
         // The clouds' bases' colour over the rain's map, remembered from frame to frame
         RTHandle tintA, tintB;
@@ -35,6 +38,8 @@ namespace SailingGame.Weather
 
         /// <summary>Set by RainEffect each frame.</summary>
         public bool drops;
+        public bool snow, blizzard;   // flakes instead of drops
+        public int calmFlakes, blizzardFlakes;   // how many
         public float dropAmount = 1f;   // × DropCount of them
         public int divisor = 4;   // the march's resolution: the screen's / this
 
@@ -114,7 +119,11 @@ namespace SailingGame.Weather
                 Draw(renderGraph, "Rain and Sun Shafts Composite", 6, resources.activeColorTexture, none, blur, end, depth, default, left.tex);
             }
             else Draw(renderGraph, "Rain Composite", 2, resources.activeColorTexture, none, blur, end, depth);
-            if (drops) Draw(renderGraph, "Rain Drops", 3, resources.activeColorTexture, none, none, none, none, resources.activeDepthTexture);
+            if (drops && (snow || blizzard))
+            {
+                if (calmFlakes + (blizzard ? blizzardFlakes : 0) > 0) Draw(renderGraph, "Snowflakes", 7, resources.activeColorTexture, none, none, none, none, resources.activeDepthTexture);
+            }
+            else if (drops) Draw(renderGraph, "Rain Drops", 3, resources.activeColorTexture, none, none, none, none, resources.activeDepthTexture);
         }
 
         static TextureHandle Make(RenderGraph graph, int w, int h, GraphicsFormat format, string name) =>
@@ -135,12 +144,13 @@ namespace SailingGame.Weather
             data.shafts = shafts;
             data.texId = pass == 0 ? TintId : pass == 4 || pass == 5 ? TintPastId : TexId;
             data.props = props[pass];
-            data.vertices = pass == 3 ? (int)(DropCount * dropAmount) * 6 : 3;
+            data.vertices = pass == 3 ? (int)(DropCount * dropAmount) * 6
+                : pass == 7 ? (calmFlakes + (blizzard ? blizzardFlakes : 0)) * 6 : 3;
             if (tex.IsValid()) builder.UseTexture(tex);
             if (end.IsValid()) builder.UseTexture(end);
             if (shafts.IsValid()) builder.UseTexture(shafts);
             if (depth.IsValid()) builder.UseTexture(depth);
-            builder.SetRenderAttachment(target, 0, pass == 2 || pass == 3 || pass == 6 ? AccessFlags.ReadWrite : AccessFlags.WriteAll);
+            builder.SetRenderAttachment(target, 0, pass == 2 || pass == 3 || pass == 6 || pass == 7 ? AccessFlags.ReadWrite : AccessFlags.WriteAll);
             if (target2.IsValid()) builder.SetRenderAttachment(target2, 1, AccessFlags.WriteAll);
             if (test.IsValid()) builder.SetRenderAttachmentDepth(test, AccessFlags.Read);
             builder.SetRenderFunc((PassData d, RasterGraphContext ctx) =>

@@ -19,14 +19,15 @@ namespace SailingGame.Weather
         /// <summary>From this wind, Beaufort: heavy rain from the second (Light), a thunderstorm from the third (Fresh).</summary>
         const int HeavyRainWind = 3, ThunderWind = 4;
 
+        public static bool Snows(WeatherBiome biome) => biome != null && biome.snow;
         public static bool IsFog(Precipitation p) => p <= Precipitation.LightFog;
         public static bool IsRain(Precipitation p) => p >= Precipitation.LightRain;
-        /// <summary>The rain it brings; fog, nothing and not chosen — a dry battle.</summary>
-        public static RainMode Rain(Precipitation? p) => p switch
+        /// <summary>The rain it brings, in the north the snow (M17.13); fog, nothing and not chosen — a dry battle.</summary>
+        public static RainMode Rain(Precipitation? p, WeatherBiome biome) => p switch
         {
             Precipitation.LightRain => RainMode.Weak,
-            Precipitation.HeavyRain => RainMode.Heavy,
-            Precipitation.Thunderstorm => RainMode.Storm,
+            Precipitation.HeavyRain => Snows(biome) ? RainMode.Snow : RainMode.Heavy,
+            Precipitation.Thunderstorm => Snows(biome) ? RainMode.Blizzard : RainMode.Storm,
             _ => RainMode.None,
         };
 
@@ -42,8 +43,8 @@ namespace SailingGame.Weather
         public static Precipitation Of(RainMode r, FogLevel f) => r switch
         {
             RainMode.Weak => Precipitation.LightRain,
-            RainMode.Heavy => Precipitation.HeavyRain,
-            RainMode.Storm => Precipitation.Thunderstorm,
+            RainMode.Heavy or RainMode.Snow => Precipitation.HeavyRain,
+            RainMode.Storm or RainMode.Blizzard => Precipitation.Thunderstorm,
             _ => f switch { FogLevel.Heavy => Precipitation.HeavyFog, FogLevel.Light => Precipitation.LightFog, _ => Precipitation.None },
         };
 

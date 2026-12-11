@@ -279,6 +279,12 @@ namespace SailingGame.UI
 
         static readonly string[] PrecipNames = { "Сильний туман", "Легкий туман", "Без опадів", "Легкий дощ", "Сильний дощ", "Гроза" };
 
+        /// <summary>The name, and the icon (DialArt.PrecipitationIcon): in the north snow for heavy rain, a blizzard for a thunderstorm.</summary>
+        static string PrecipName(int p, bool snow) =>
+            snow && p == (int)Precipitation.HeavyRain ? "Легкий сніг" : snow && p == (int)Precipitation.Thunderstorm ? "Буран" : PrecipNames[p];
+
+        static int PrecipIcon(int p, bool snow) => snow && p >= (int)Precipitation.HeavyRain ? p + 2 : p;
+
         static string WindName(WeatherState s) => s == null ? "" : (s.name switch
         {
             "Calm" => "Майже штиль", "Light" => "Слабкий вітер", "Fresh" => "Свіжий вітер", "Strong" => "Міцний вітер",
@@ -307,13 +313,13 @@ namespace SailingGame.UI
                 cloudGlyph = DialArt.CloudGlyph(); windGlyph = DialArt.WindGlyph();
                 dropGlyph = DialArt.DropGlyph();
                 const int P = PrecipitationRules.Count;
-                precipSegs = new Texture2D[P]; precipLines = new Texture2D[P]; precipIcons = new Texture2D[P];
+                precipSegs = new Texture2D[P]; precipLines = new Texture2D[P]; precipIcons = new Texture2D[P + 2];
                 for (int i = 0; i < P; i++)
                 {
                     precipSegs[i] = DialArt.SegmentMask(true, i, P);
                     precipLines[i] = DialArt.SegmentUnderline(true, i, P, Thick);
-                    precipIcons[i] = DialArt.PrecipitationIcon(i);
                 }
+                for (int i = 0; i < P + 2; i++) precipIcons[i] = DialArt.PrecipitationIcon(i);
             }
             cloudSegs = new Texture2D[clouds.Length];
             for (int i = 0; i < clouds.Length; i++) cloudSegs[i] = DialArt.OuterMask(i, clouds.Length);
@@ -346,6 +352,7 @@ namespace SailingGame.UI
             if (db == null) return;
             var biome = db.Biome;
             var sl = new List<WeatherState>();
+            bool snows = PrecipitationRules.Snows(biome);
             foreach (var st in db.states) if (st != null && (biome == null || biome.Allows(st))) sl.Add(st);
             var cl = new List<Cloudiness>();
             foreach (var c0 in db.cloudiness) if (c0 != null) cl.Add(c0);
@@ -421,7 +428,7 @@ namespace SailingGame.UI
             for (int i = 0; i < clouds.Length; i++)
                 Icon(c + DialArt.Dir(DialArt.WeatherAngle(true, i, clouds.Length)) * outerIconR, cloudIcons[i], Color.white, CloudsAllowed(clouds[i]));
             for (int i = 0; i < PrecipCount; i++)
-                Icon(c + DialArt.Dir(DialArt.WeatherAngle(true, i, PrecipCount)) * iconR, precipIcons[i], Color.white, Fits((Precipitation)i));
+                Icon(c + DialArt.Dir(DialArt.WeatherAngle(true, i, PrecipCount)) * iconR, precipIcons[PrecipIcon(i, snows)], Color.white, Fits((Precipitation)i));
             for (int i = 0; i < states.Length; i++)
                 Icon(c + DialArt.Dir(DialArt.WeatherAngle(false, i, states.Length)) * iconR, windIcons[i], Color.white, WindAllowed(states[i]));
 
@@ -429,7 +436,7 @@ namespace SailingGame.UI
             var shownClouds = hoverCloud >= 0 ? clouds[hoverCloud] : cloudsChoice;
             string cloudsText = shownClouds != null ? CloudName(shownClouds) : "хмари навмання";
             int shownPrecip = hoverPrecip >= 0 ? hoverPrecip : precipitation.HasValue ? (int)precipitation.Value : -1;
-            string precipText = shownPrecip >= 0 ? PrecipNames[shownPrecip] : "опади навмання";
+            string precipText = shownPrecip >= 0 ? PrecipName(shownPrecip, snows) : "опади навмання";
             var shown = hoverWind >= 0 ? states[hoverWind] : state;
             string windText = shown != null ? WindName(shown) : "вітер навмання";
             string hint = centerCloud || centerPrecip || centerWind ? "Тицни — вибрати навмання з дозволених."

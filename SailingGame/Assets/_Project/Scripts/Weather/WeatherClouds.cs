@@ -136,6 +136,7 @@ namespace SailingGame.Weather
         static readonly int RainWallId = Shader.PropertyToID("_RainWall"), RainUnevenId = Shader.PropertyToID("_RainUneven"),
             RainShowersId = Shader.PropertyToID("_RainShowers"), RainNearId = Shader.PropertyToID("_RainNear"),
             RainShadeId = Shader.PropertyToID("_RainShade"), RainShadeSigmaId = Shader.PropertyToID("_RainShadeSigma");
+        static readonly int SnowParamsId = Shader.PropertyToID("_SnowParams"), SnowRegionId = Shader.PropertyToID("_SnowRegion");
         static readonly int RainOutId = Shader.PropertyToID("_RainOut"), RainMapId = Shader.PropertyToID("_RainMap"),
             RainParamsId = Shader.PropertyToID("_RainParams");
 
@@ -509,6 +510,8 @@ namespace SailingGame.Weather
             cs.SetVector(RainUnevenId, rain.UnevenParams);
             cs.SetVector(RainShowersId, rain.ShowersParams(look.coverage));
             cs.SetVector(RainNearId, rain.NearParams);
+            cs.SetFloat(SnowRegionId, Mathf.Max(rain.snow.region, 100f));
+            cs.SetVector(SnowParamsId, rain.SnowParams(look.coverage));
             cs.SetTexture(kRain, MapId, map);
             cs.SetTexture(kRain, RainOutId, RainMap);
             cs.Dispatch(kRain, gm, gm, 1);

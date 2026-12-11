@@ -4,7 +4,7 @@ namespace SailingGame.Weather
 {
     /// <summary>
     /// Where the battle is (temperate, northern): a real sea, its latitude and season (the sun), and which weather
-    /// states can happen there. Data/Weather/Biomes; later tasks add ice, snow.
+    /// states can happen there. Data/Weather/Biomes; and whether it snows.
     /// </summary>
     [CreateAssetMenu(menuName = "SailingGame/Weather/Biome", fileName = "WeatherBiome")]
     public class WeatherBiome : ScriptableObject
@@ -21,6 +21,10 @@ namespace SailingGame.Weather
         [Range(0f, 80f)] public float latitude = 45f;
         [Tooltip("The season: the sun's declination, degrees (+15 — mid-May)")]
         [Range(-23.44f, 23.44f)] public float solarDeclination = 15f;
+
+        [Header("Precipitation")]
+        [Tooltip("Snow instead of heavy rain, a blizzard instead of a thunderstorm (M17.13)")]
+        public bool snow;
 
         [Header("Colour grade")]
         [Tooltip("Added to the colour grade: the north a little colder")]

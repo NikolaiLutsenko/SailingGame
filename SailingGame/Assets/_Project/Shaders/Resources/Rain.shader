@@ -7,7 +7,8 @@
 //   3 Drops — the falling drops round the camera;
 //   4 Tint — the colour of the clouds' bases over the map, remembered from the clouds' picture: the rain takes it;
 //   5 Within — one pixel: a — is the camera in heavy rain, followed slowly; rgb — the haze's colour of all sides;
-//   6 Composite with the sun shafts — 2 and the shafts' own composite in one (2026-12-10: cheaper, the same picture).
+//   6 Composite with the sun shafts — 2 and the shafts' own composite in one (2026-12-10: cheaper, the same picture);
+//   7 Snowflakes — instead of the drops (M17.13).
 Shader "Hidden/SailingGame/Rain"
 {
     HLSLINCLUDE
@@ -36,7 +37,7 @@ Shader "Hidden/SailingGame/Rain"
     float4 _RainTintRect;     // the past one's square, moved with the air to now
     float4 _RainTintK;        // x: how much a frame's new sight of a base counts; y: how fast an unseen one is forgotten; z: the past one is good; w: pass 5's x
     float4 _RainSize;         // xy: the march's pixels; zw: 1 / pixels
-    float4 _RainSteps;        // x: the march's steps (a multiple of 4); y: skip four at a time where it is dry; z: a thunderstorm: denser by the sea
+    float4 _RainSteps;        // x: the march's steps (a multiple of 4); y: skip four at a time where it is dry; z: a thunderstorm: denser by the sea; w: none of it further than this, m
     TEXTURE2D(_RainTex);      // rgb: the rain's light; a: how much of what lies behind is seen
     TEXTURE2D(_RainEndTex);   // the ray's end, m (for the march: pass 5's pixel)
     TEXTURE2D(_ShaftTex);     // the sun shafts, half resolution (SunShafts.shader): r: glow; g: their ray's end, m
@@ -44,6 +45,15 @@ Shader "Hidden/SailingGame/Rain"
     float4 _ShaftParams;      // the shafts' look
     TEXTURE2D(_RainbowTex);   // the rainbow's colours by the cosine from the point opposite the sun: 0.5 … 1 (Weather/Rainbow)
     float4 _Rainbow;          // xyz: away from the sun (unit); w: how bright it is, 0 — none
+    float4 _SnowAir;          // x: it snows; y: a blizzard; z: its gusts' strength; w: how many flakes are light snow's
+    float4 _FlakeMove[6];     // xyz: how far each stream of flakes has moved, m (within 420): 0–2 light snow's, 3–5 a blizzard's
+    float4 _FlakeLook;        // x: × their size; y: × the greatest by the camera; z: × the cubes they fill; w: × their turning
+    float4 _FlakeLight;       // x: × opacity; y: × brightness; z: none nearer than this, m
+    float4 _FlakeSwirl;       // x: × light snow's sway; y: × a blizzard's eddies; z: their upright part; w: how much of their way in a frame a blizzard's are smeared along
+    float4 _FlakeStep[3];     // xyz: that way, m, by the stream
+    TEXTURE2D(_FlakeTex);     // four flakes' sprites, 2 × 2; a: opacity (Weather/SnowflakeArt)
+    float4 _GustMove;         // xyz: how far the nearer gusts' veils have blown, m (within 110); w: the time, s
+    float4 _GustFar;          // xyz: the farther ones (within 330)
     SamplerState rain_trilinear_clamp_sampler;
     SamplerState rain_linear_clamp_sampler;
     SamplerState rain_linear_repeat_sampler;
@@ -96,11 +106,11 @@ Shader "Hidden/SailingGame/Rain"
 
     float2 MapUV(float2 xz) { return (xz - _CloudMapRect.xy) * _CloudMapRect.z; }
 
-    // The haze's colour along a view, a little greyed
+    // The haze's colour along a view, a little greyed; before snow more: it took a low sun's yellow (2026-12-11, the user)
     float3 HazeColor(float3 dir)
     {
         float3 c = WeatherFogColor(-dir);
-        return lerp(dot(c, float3(0.2126, 0.7152, 0.0722)).xxx, c, 0.7);
+        return lerp(dot(c, float3(0.2126, 0.7152, 0.0722)).xxx, c, lerp(0.7, 0.3, _SnowAir.x));
     }
 
     // The rain over the picture (rgb — added, a — how much of the picture stays), with the sun shafts or without
@@ -224,6 +234,7 @@ Shader "Hidden/SailingGame/Rain"
                 float3 dir = ViewDir(i.uv);
                 float tEnd = RayEnd(i.uv, dir);
                 o.end = tEnd;
+                tEnd = min(tEnd, _RainSteps.w);
 
                 uint2 px = uint2(i.positionCS.xy) & 3u;
                 float offset = (Bayer[px.y * 4 + px.x] + 0.5) / 16.0;
@@ -314,7 +325,7 @@ Shader "Hidden/SailingGame/Rain"
                     // screenshot: bright bands on far weak rain — a cloud's sunlit side taken for its base)
                     cloud *= min(1.0, 0.95 * hazeLum / max(dot(cloud, w), 1e-4)) * (1.0 - _RainLook.x);
                     // Seen from outside, its hazy part stands in the cloud's shade too; inside it is bright all round
-                    float shade = lerp(saturate(1.0 - _RainLook.x) * lerp(1.0, 0.7, part), 1.0, lit);
+                    float shade = lerp(saturate(1.0 - _RainLook.x) * lerp(1.0, 0.7 + 0.2 * _SnowAir.x, part), 1.0, lit);
                     // Heavy rain hides the sun: toward a low one it is not its orange haze, but that of all sides
                     light += a * lerp(lerp(haze, min(haze, around), 0.8 * part) * (0.9 * shade), cloud, own);
                     T *= exp(-od);
@@ -394,6 +405,25 @@ Shader "Hidden/SailingGame/Rain"
                         rain *= smoothstep(100.0, 1000.0, here) * SunlitRain(dir, here, 1.0 - rain);
                         c.rgb += bow * sun * (_Rainbow.w * rain);
                     }
+                }
+                // A blizzard's gusts (M17.13): veils of snow blown past the camera, at two distances, before what stands
+                // further; only where the blizzard itself is
+                [branch] if (_SnowAir.y * _SnowAir.z > 0.0)
+                {
+                    float3 cam = _WorldSpaceCameraPos, dir = ViewDir(i.uv);
+                    float g = SAMPLE_TEXTURE2D_LOD(_RainMap, rain_trilinear_clamp_sampler, MapUV(cam.xz + FellFrom(max(cam.y, 0.0), max(_CloudLayer.x, 100.0))), 1.0).g;
+                    float blow = smoothstep(0.4, 0.9, g) * _SnowAir.z * saturate((_CloudLayer.x - cam.y) / 200.0);
+                    float od = 0.0;
+                    [unroll] for (int k = 0; k < 2; k++)
+                    {
+                        float d = k == 0 ? 35.0 : 130.0, tile = k == 0 ? 110.0 : 330.0;
+                        float3 u = (cam + dir * d - (k == 0 ? _GustMove.xyz : _GustFar.xyz)) / tile;
+                        u.y *= 2.0;
+                        float n = _CloudErosion.SampleLevel(rain_linear_repeat_sampler, u, 0).r;
+                        od += smoothstep(0.45, 0.8, n) * smoothstep(0.4 * d, 1.2 * d, here) * (k == 0 ? 0.35 : 0.55);
+                    }
+                    float T = exp(-od * blow);
+                    c = float4(HazeColor(dir) * 0.95 * (1.0 - T) + c.rgb * T, c.a * T);
                 }
                 return c;
             }
@@ -574,6 +604,110 @@ Shader "Hidden/SailingGame/Rain"
             #pragma fragment frag
 
             float4 frag(Varyings i) : SV_Target { return Composite(i.uv, true); }
+            ENDHLSL
+        }
+
+        // The snowflakes round the camera (M17.13): ragged sprites, as the drops in cubes that wrap round it. Light snow's
+        // sway slowly down; a blizzard's, where it is one, are blown in three streams and swirled
+        Pass
+        {
+            Name "Snowflakes"
+            ZTest LEqual
+            Blend SrcAlpha OneMinusSrcAlpha
+            ColorMask RGB
+            HLSLPROGRAM
+            #pragma vertex VertFlake
+            #pragma fragment frag
+
+            struct Flake { float4 positionCS : SV_POSITION; half4 color : COLOR; float2 at : TEXCOORD0; };
+
+            float3 Hash(float n)
+            {
+                float3 p = frac(n * float3(0.1031, 0.1030, 0.0973));
+                p += dot(p, p.yzx + 33.33);
+                return frac((p.xxy + p.yzz) * p.zyx);
+            }
+
+            // The air's eddies, m: neighbours go together, so whirls are seen and not a shiver. p goes with the stream, or a fast
+            // one shivered through them; whole waves in the 420 m it wraps at
+            float3 Swirl(float3 p, float time)
+            {
+                // (mostly sideways: up and down it looked heavy)
+                return float3(1.0, _FlakeSwirl.z, 1.0) * _FlakeSwirl.y * (1.1 * sin(p.yzx * 0.44880 + time * float3(1.9, 1.5, 2.2))
+                     + 0.5 * sin(p.zxy * 1.10704 - time * float3(3.1, 3.7, 2.7) + 1.7));
+            }
+
+            Flake VertFlake(uint id : SV_VertexID)
+            {
+                Flake o;
+                o.positionCS = float4(0, 0, -10, 1);
+                o.color = 0.0;
+                o.at = 0.0;
+                uint flake = id / 6u, corner = id % 6u;
+                bool storm = flake >= (uint)_SnowAir.w;
+                float3 cam = _WorldSpaceCameraPos;
+                float base = max(_CloudLayer.x, 100.0);
+                float g = SAMPLE_TEXTURE2D_LOD(_RainMap, rain_trilinear_clamp_sampler, MapUV(cam.xz + FellFrom(max(cam.y, 0.0), base)), 1.0).g;
+                float power = storm ? smoothstep(0.4, 0.9, g) : smoothstep(0.02, 0.3, g);
+                float3 r = Hash(flake + 1.0), r2 = Hash(flake + 7919.0);
+                if (r2.x >= power || cam.y > _CloudLayer.x) return o;
+
+                // A third each within ±6, ±15 and ±35 m; the streams apart from that
+                uint stream = (flake / 3u) % 3u + (storm ? 3u : 0u);
+                float side = flake % 3u == 0u ? 12.0 : flake % 3u == 1u ? 30.0 : 70.0;
+                side *= _FlakeLook.z;
+                float3 p = cam + (frac(r + (_FlakeMove[stream].xyz - cam) / side) - 0.5) * side;
+                if (p.y < 0.0) return o;
+                float reach = side * 0.5, fade = saturate((reach - distance(p, cam)) / (reach * 0.4));   // (before the sway: no popping at the cube's side)
+                float time = _GustMove.w;
+                if (storm) p += Swirl((p - _FlakeMove[stream].xyz) / _FlakeLook.z, time);
+                else
+                {
+                    float2 ph = time * (0.4 + 0.6 * r2.yz) + r.xz * 6.2832;
+                    p.xz += sin(ph) * ((0.12 + 0.3 * r2.z) * _FlakeSwirl.x);
+                }
+                float3 to = p - cam;
+                float dist = max(length(to), 1e-3);
+                // Near the eye no bigger than so much of the view, never thinner than a pixel: fainter instead
+                float size = min(lerp(0.006, 0.012, r.y * r2.y) * _FlakeLook.x, dist * 0.007 * _FlakeLook.y), wide = max(size, dist * 0.0007);
+                // Flat to the picture, turning: turned to the eye they were stretched toward the picture's edges
+                // (2026-12-11, the user)
+                float2 c = float2(corner == 1u || corner == 2u || corner == 4u ? 1.0 : -1.0, corner >= 2u && corner != 3u ? 1.0 : -1.0);
+                float sn, co;
+                sincos(r.z * 6.2832 + time * (r2.y - 0.5) * (storm ? 6.0 : 1.5) * _FlakeLook.w, sn, co);
+                float2 at = float2(c.x * co - c.y * sn, c.x * sn + c.y * co) * wide;
+                float alpha = fade * saturate((dist - _FlakeLight.z) / (1.0 + _FlakeLight.z)) * sqrt(size / wide);
+                alpha *= saturate((power - r2.x) * 12.0 + 0.1);   // (the map's shimmer does not blink the last ones)
+                [branch] if (storm)
+                {
+                    // Its way across the picture since the last frame, m at its distance: smeared along it, and one that
+                    // jumps too far each frame to be followed fades (2026-12-11, the user: some blinked for a frame or two)
+                    float3 v = mul((float3x3)UNITY_MATRIX_V, to), d = mul((float3x3)UNITY_MATRIX_V, _FlakeStep[stream - 3u].xyz);
+                    float z = max(-v.z, 0.05);
+                    float2 way = d.xy + v.xy / z * d.z;
+                    float far = length(way);
+                    alpha *= 1.0 - smoothstep(0.12, 0.35, far / z);
+                    float smear = min(0.5 * _FlakeSwirl.w * far, 0.06 * dist);
+                    [branch] if (smear > 0.5 * wide)
+                    {
+                        float2 along = way / far;
+                        at = along * (c.y * (wide + smear)) + float2(along.y, -along.x) * (c.x * wide);
+                        alpha *= pow(saturate(wide / (wide + smear)), 0.4);
+                    }
+                }
+                p += UNITY_MATRIX_V[0].xyz * at.x + UNITY_MATRIX_V[1].xyz * at.y;
+                o.positionCS = TransformWorldToHClip(p);
+                // White: brighter than the haze of all sides, hardly of its colour (2026-12-11, the user: too grey)
+                float3 haze = HazeColor(float3(0.0, -1.0, 0.0));
+                o.color = half4(lerp(dot(haze, float3(0.2126, 0.7152, 0.0722)).xxx, haze, 0.5) * (1.9 * _FlakeLight.y), saturate(alpha * lerp(0.75, 1.0, r2.z) * _FlakeLight.x));
+                o.at = (c * 0.5 + 0.5 + float2(flake % 2u, (flake / 2u) % 2u)) * 0.5;   // one of the four sprites
+                return o;
+            }
+
+            half4 frag(Flake i) : SV_Target
+            {
+                return half4(i.color.rgb, i.color.a * SAMPLE_TEXTURE2D(_FlakeTex, rain_trilinear_clamp_sampler, i.at).a);
+            }
             ENDHLSL
         }
     }

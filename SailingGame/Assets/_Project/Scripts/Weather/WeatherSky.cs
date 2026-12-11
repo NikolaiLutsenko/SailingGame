@@ -253,8 +253,10 @@ namespace SailingGame.Weather
         PostGrade grade;        // the weather's, and the dim sun's exposure, as baked last
         float exposureBoost;
 
-        /// <summary>The colour grade again: the weather's and the fog's (FogEffect calls it when the fog changes).</summary>
-        public void Regrade() => post.Apply(FogEffect.Instance != null ? grade + FogEffect.Instance.Grade : grade, exposureBoost);
+        /// <summary>The colour grade again: the weather's, the fog's and the snow's (FogEffect and RainEffect call it when theirs change).</summary>
+        public void Regrade() => post.Apply(grade
+            + (FogEffect.Instance != null ? FogEffect.Instance.Grade : default)
+            + (RainEffect.Instance != null ? RainEffect.Instance.Grade : default), exposureBoost);
 
         /// <summary>The small sky map, read back now; rows top (up) first.</summary>
         bool ReadSky(out Color[] px)

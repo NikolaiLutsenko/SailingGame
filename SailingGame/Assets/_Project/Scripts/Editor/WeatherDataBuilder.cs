@@ -137,7 +137,7 @@ namespace SailingGame.EditorTools
             WeatherBiome Biome(int i, WeatherState[] allowed)
             {
                 var b = Biomes[i];
-                var a = LoadOrCreate<WeatherBiome>("Biomes", b.id, x => { x.displayName = b.name; x.allowedStates = allowed; x.post = GradeOf(b.id); });
+                var a = LoadOrCreate<WeatherBiome>("Biomes", b.id, x => { x.displayName = b.name; x.allowedStates = allowed; x.post = GradeOf(b.id); x.snow = b.id == "Northern"; });
                 if (string.IsNullOrEmpty(a.place))   // the place and the sun came later (task C)
                 {
                     a.place = b.place; a.latitude = b.latitude; a.solarDeclination = MidMay;

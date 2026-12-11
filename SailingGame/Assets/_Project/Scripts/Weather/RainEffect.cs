@@ -6,8 +6,9 @@ using UnityEngine.Rendering.Universal;
 
 namespace SailingGame.Weather
 {
-    /// <summary>What rain falls where there are clouds enough for it (it makes no clouds of its own).</summary>
-    public enum RainMode { None, Weak, Heavy, Storm }
+    /// <summary>What rain falls where there are clouds enough for it (it makes no clouds of its own); in the north also
+    /// light snow, and a blizzard over all the map (WeatherBiome.snow, M17.13).</summary>
+    public enum RainMode { None, Weak, Heavy, Storm, Snow, Blizzard }
 
     /// <summary>
     /// The rain (task F): its mode (the precipitation ring) and one knob (F11 → Rain strength), and the pass that draws it (RainPass). Where it rains is one
@@ -37,11 +38,11 @@ namespace SailingGame.Weather
         // By the mode (2026-12-10, the user): None, Weak, Heavy, Storm. Besides what falls from the cumulonimbus: dry
         // weather — strong, far off only; weak and heavy rain — strong; a thunderstorm — walls
         [Tooltip("The share of the map under strong showers of any clouds, by the mode")]
-        public float[] showers = { 0f, 0f, 0.10f, 0.25f };
+        public float[] showers = { 0f, 0f, 0.10f, 0.25f, 0f, 0f };
 
         [Header("Look")]
         [Tooltip("The share of the map under weak rain, by the mode (a black and white noise over the clouds: no more than there are)")]
-        public float[] weakShare = { 0f, 0.4f, 0.4f, 0.6f };
+        public float[] weakShare = { 0f, 0.4f, 0.4f, 0.6f, 0f, 0f };
         [Tooltip("How much darker the rain is than the cloud it falls from: 0 — of its colour, 1 — black, −1 — twice as bright")]
         [Range(-1f, 1f)] public float dark = 0.2f;
         [Tooltip("Virga: how much the streaks thin out from the cloud down, where they do not reach the sea in full; below 0 — they thicken")]
@@ -66,6 +67,12 @@ namespace SailingGame.Weather
                  "(the wind weakens toward the sea, so the drops fall behind faster there)")]
         [Range(0f, 3f)] public float bend = 1f;
 
+        [Header("Snow (M17.13)")]
+        public SnowLook snow = new SnowLook();
+
+        /// <summary>It snows: no rainbow, no rings on the sea, flakes instead of drops.</summary>
+        public bool Snows => mode == RainMode.Snow || mode == RainMode.Blizzard;
+
         [Header("Rainbow (M17.12)")]
         [Tooltip("How bright it is; 0 — none")]
         [Range(0f, 3f)] public float rainbow = 1f;
@@ -76,7 +83,7 @@ namespace SailingGame.Weather
         float RainbowNow(Vector3 toSun, WeatherClouds clouds)
         {
             float height = Mathf.Asin(Mathf.Clamp(toSun.y, -1f, 1f)) * Mathf.Rad2Deg;
-            if (rainbow <= 0f || height >= Rainbow.HighestSun) return 0f;
+            if (Snows || rainbow <= 0f || height >= Rainbow.HighestSun) return 0f;
             float gaps = 1f - CloudLook.Overcastness(clouds.look.Grey());
             return rainbow * RainbowLight * gaps;
         }
@@ -89,7 +96,7 @@ namespace SailingGame.Weather
             var wind = WindSystem.Instance;
             if (wind != null) { downwind = WindSystem.DirToVector(wind.MeanDirection); speed = wind.baseSpeed; }
             // A third of the slant even in a light wind: the air higher up always moves faster than at the sea
-            tilt = Mathf.Tan(Mathf.Deg2Rad * Mathf.Min(slant, 80f) * Mathf.Lerp(0.35f, 1f, speed / 12f));
+            tilt = Mathf.Tan(Mathf.Deg2Rad * Mathf.Min(Snows ? snow.slant : slant, 80f) * Mathf.Lerp(0.35f, 1f, speed / 12f));
         }
 
         /// <summary>For the map: xy — downwind, z — 1 in a thunderstorm: its lee front is a wall.</summary>
@@ -130,7 +137,17 @@ namespace SailingGame.Weather
 
         static float Sigma(float seeKm) => 2.9f / (1000f * Mathf.Max(seeKm, 0.05f));
         /// <summary>The map keeps heavy rain as a share of this extinction, 1/m (at strength 1).</summary>
-        float FullSigma => Sigma(Mathf.Min(seeWall, Mathf.Min(seeStrong, seeMedium)));
+        float FullSigma => mode switch
+        {
+            RainMode.Snow => Sigma(snow.seeSnow),
+            RainMode.Blizzard => Sigma(snow.seeBlizzard),
+            _ => Sigma(Mathf.Min(seeWall, Mathf.Min(seeStrong, seeMedium))),
+        };
+
+        /// <summary>For the map: x — light snow's noise threshold; y — its strength; z — the blizzard's noise threshold;
+        /// w — 0 rain, 1 light snow, 2 a blizzard.</summary>
+        public Vector4 SnowParams(float coverage) => !Snows ? Vector4.zero : new Vector4(
+            Threshold(OfClouds(snow.snowShare, coverage)), Mathf.Min(Sigma(snow.seeSnow) / FullSigma, 1f), Threshold(snow.blizzardShare), mode == RainMode.Blizzard ? 2f : 1f);
 
         // The noise's threshold that leaves this share of the area (quantiles of the compute's Fbm, share 0, 0.1 … 1)
         static readonly float[] ShareThreshold = { 1.1f, 0.682f, 0.623f, 0.577f, 0.538f, 0.5f, 0.462f, 0.422f, 0.377f, 0.318f, -0.1f };
@@ -191,6 +208,9 @@ namespace SailingGame.Weather
             KindsId = Shader.PropertyToID("_RainKinds"), DropMoveId = Shader.PropertyToID("_RainDropMove"), DropDirId = Shader.PropertyToID("_RainDropDir"),
             StepsId = Shader.PropertyToID("_RainSteps"), OverShaftsId = Shader.PropertyToID("_RainOverShafts"),
             SeaId = Shader.PropertyToID("_RainSea"), SeaLookId = Shader.PropertyToID("_RainSeaLook"),
+            SnowId = Shader.PropertyToID("_SnowAir"), FlakeMoveId = Shader.PropertyToID("_FlakeMove"), FlakeTexId = Shader.PropertyToID("_FlakeTex"), FlakeStepId = Shader.PropertyToID("_FlakeStep"),
+            FlakeLookId = Shader.PropertyToID("_FlakeLook"), FlakeLightId = Shader.PropertyToID("_FlakeLight"), FlakeSwirlId = Shader.PropertyToID("_FlakeSwirl"),
+            GustMoveId = Shader.PropertyToID("_GustMove"), GustFarId = Shader.PropertyToID("_GustFar"),
             SunDirId = Shader.PropertyToID("_WeatherSunDir"), BowId = Shader.PropertyToID("_Rainbow"),
             BowTexId = Shader.PropertyToID("_RainbowTex");
 
@@ -254,7 +274,8 @@ namespace SailingGame.Weather
             dropsMoved += drop * dt;
             for (int k = 0; k < 3; k++) dropsMoved[k] = Mathf.Repeat(dropsMoved[k], 420f);
             // 24 steps at a quarter of the resolution (RainPass.divisor); no skipping of dry stretches: it only costs
-            material.SetVector(StepsId, new Vector4(24f, 0f, mode == RainMode.Storm ? 1f : 0f, 0f));
+            // (snow: smooth, so fewer; and a blizzard hides all past 8 km)
+            material.SetVector(StepsId, new Vector4(Snows ? 16f : 24f, 0f, mode == RainMode.Storm ? 1f : 0f, mode == RainMode.Blizzard ? 8000f : 40000f));
             float weakSigma = Sigma(seeWeak) * strength, heavySigma = FullSigma * strength, amount = dropAmount * strength;
             // The camera's own bow: round the point opposite the sun, so it goes with the camera
             Vector3 toSun = Shader.GetGlobalVector(SunDirId);
@@ -263,8 +284,15 @@ namespace SailingGame.Weather
             if (bow > 0f) material.SetTexture(BowTexId, Rainbow.Colours);
             pass.dropAmount = amount;
             pass.drops = amount > 0f;
-            Shader.SetGlobalVector(SeaLookId, new Vector4(seaDull, heavySigma, weakSigma, 0f));
-            material.SetVector(LookId, new Vector4(dark, virga, streaks, Mathf.Max(clouds.look.hazeDistance, 1f)));
+            pass.snow = mode == RainMode.Snow;
+            pass.blizzard = mode == RainMode.Blizzard;
+            pass.calmFlakes = (int)(RainPass.CalmFlakes * amount * snow.calmCount);
+            pass.blizzardFlakes = (int)(RainPass.BlizzardFlakes * amount * snow.stormCount);
+            if (Snows) Flakes(cam, downwind, speed);
+            else camKnown = false;
+            material.SetVector(SnowId, new Vector4(Snows ? 1f : 0f, mode == RainMode.Blizzard ? 1f : 0f, snow.gusts * strength, pass.calmFlakes));
+            Shader.SetGlobalVector(SeaLookId, new Vector4(seaDull, heavySigma, weakSigma, Snows ? 1f : 0f));
+            material.SetVector(LookId, new Vector4(Snows ? 0f : dark, virga, Snows ? 0f : streaks, Mathf.Max(clouds.look.hazeDistance, 1f)));
             material.SetVector(SigmaId, new Vector4(weakSigma, heavySigma, amount, 0f));
             material.SetVector(WindId, new Vector4(downwind.x * tilt, downwind.z * tilt, Mathf.Max(bend, 0f), 0f));
             Shader.SetGlobalVector(OverShaftsId, new Vector4(downwind.x * tilt, downwind.z * tilt, Mathf.Max(bend, 0f), 1f));
@@ -277,7 +305,88 @@ namespace SailingGame.Weather
             Drawn = true;
         }
 
+        // The flakes round the camera: two kinds — light snow's, and a blizzard's in its patches — in three streams each, every
+        // stream with its own way (m, within 420: a whole number of each of their cubes)
+        readonly Vector4[] flakeMove = new Vector4[6], flakeStep = new Vector4[3];   // (a blizzard's way in this frame, as the camera sees it)
+        static readonly float[] CalmFall = { 0.12f, 0.18f, 0.25f }, CalmDrift = { 0.05f, 0.07f, 0.1f };
+        Vector3 gustNear, gustFar, camAt;
+        float flakeClock;
+        bool camKnown;
+
+        void Flakes(Camera cam, Vector3 downwind, float speed)
+        {
+            float dt = Time.deltaTime;
+            flakeClock = Mathf.Repeat(flakeClock + dt, 3600f);
+            Vector3 at = cam.transform.position, went = camKnown ? at - camAt : Vector3.zero;
+            if (went.sqrMagnitude > 900f) went = Vector3.zero;   // the camera jumped
+            camAt = at;
+            camKnown = true;
+            float gust = 1f + snow.stormGust * Mathf.Sin(flakeClock * 0.9f) * Mathf.Sin(flakeClock * 0.37f + 1f), wind = Mathf.Max(speed * 1.15f, 10f), blow = wind * snow.stormBlow;
+            for (int i = 0; i < 6; i++)
+            {
+                int k = i % 3;
+                Vector3 v;
+                if (i < 3) v = Turn(downwind, (k - 1) * 12f) * (speed * CalmDrift[k] * snow.calmBlow) + Vector3.down * (CalmFall[k] * snow.calmFall);
+                else
+                {
+                    // The main blow, two slanting across it; one of them is thrown up now and then
+                    float turn = k == 0 ? 0f : k == 1 ? 24f : -19f;
+                    turn += 13f * Mathf.Sin(flakeClock * (0.5f + 0.23f * k) + k * 2.1f);
+                    float fall = k == 0 ? -0.9f : k == 1 ? -0.3f + 0.8f * Mathf.Sin(flakeClock * 0.8f) : -1.4f;
+                    v = Turn(downwind, turn) * (blow * gust * (k == 0 ? 1.1f : k == 1 ? 0.85f : 1.35f)) + Vector3.up * (fall * snow.stormFall);
+                }
+                float carried = i < 3 ? snow.calmCarried : snow.stormCarried;
+                Vector3 m = (Vector3)flakeMove[i] + v * dt + went * carried;
+                for (int a = 0; a < 3; a++) m[a] = Mathf.Repeat(m[a], 420f * snow.spread);
+                flakeMove[i] = m;
+                if (i >= 3) flakeStep[k] = v * dt - went * (1f - carried);
+            }
+            // The veils are drawn 35 and 130 m off, but go by as fast as the wind does 2 and 4 m from the eye (2026-12-11, the user)
+            Vector3 veil = (downwind * (wind * gust) + Vector3.down * 0.8f) * (snow.gustSpeed * dt);
+            gustNear += veil * (35f / 2f);
+            gustFar += veil * (130f / 4f);
+            for (int a = 0; a < 3; a++)
+            {
+                gustNear[a] = Mathf.Repeat(gustNear[a], 110f);   // the noise's own size (Rain.shader)
+                gustFar[a] = Mathf.Repeat(gustFar[a], 330f);
+            }
+            material.SetVectorArray(FlakeMoveId, flakeMove);
+            material.SetVectorArray(FlakeStepId, flakeStep);
+            material.SetVector(GustMoveId, new Vector4(gustNear.x, gustNear.y, gustNear.z, flakeClock));
+            material.SetVector(GustFarId, gustFar);
+            material.SetTexture(FlakeTexId, SnowflakeArt.Flakes);
+            material.SetVector(FlakeLookId, new Vector4(snow.size, snow.nearSize, Mathf.Max(snow.spread, 0.1f), snow.spin));
+            material.SetVector(FlakeLightId, new Vector4(snow.opacity, snow.bright, snow.nearest, 0f));
+            material.SetVector(FlakeSwirlId, new Vector4(snow.calmSwirl, snow.stormSwirl, snow.stormSwirlUp, snow.stormSmear));
+        }
+
+        static Vector3 Turn(Vector3 v, float degrees) => Quaternion.AngleAxis(degrees, Vector3.up) * v;
+
         // The perf log's lines say what rain there was
-        void LateUpdate() => Core.PerfTimer.SetState("rain", show ? mode.ToString() : "hidden");
+        void LateUpdate()
+        {
+            Core.PerfTimer.SetState("rain", show ? mode.ToString() : "hidden");
+            var now = show && strength > 0f ? mode : RainMode.None;
+            if (graded == now) return;
+            graded = now;
+            var sky = FindFirstObjectByType<WeatherSky>();
+            if (sky != null) sky.Regrade();
+        }
+        RainMode graded;   // what the colour grade is made for
+
+        /// <summary>The snow's part of the colour grade (WeatherSky adds it): colder and greyer, the more the lower the sun,
+        /// whose yellow the snow would take (2026-12-11, the user). M17.13.</summary>
+        public PostGrade Grade
+        {
+            get
+            {
+                if (!Snows || !show || strength <= 0f) return default;
+                var w = WeatherSystem.Instance;
+                float low = w != null ? 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(8f, 30f, w.Snapshot.sunElevation)) : 0f;
+                return mode == RainMode.Blizzard
+                    ? new PostGrade { temperature = -5f - 12f * low, saturation = -12f - 12f * low, contrast = -4f }
+                    : new PostGrade { temperature = -3f - 11f * low, saturation = -6f - 10f * low };
+            }
+        }
     }
 }

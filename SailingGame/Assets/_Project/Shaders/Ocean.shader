@@ -172,7 +172,7 @@ Shader "SailingGame/Ocean"
 
             Texture2D<float4> _RainAround;   // one pixel, rgb: the haze's colour of all sides (Weather/RainPass)
             float4 _RainSeaLook;          // x: how much less the sea mirrors in the heaviest rain, 0..1; y, z: the map's
-                                          // heavy and weak rain's extinction, 1/m
+                                          // heavy and weak rain's extinction, 1/m; w: 1 — it is snow
 
             // How much rain hides what the sea mirrors along R, 0..1 (2026-12-10, the user: at sunset the sea below a
             // shower mirrored the orange sky as if there were no rain in the way)
@@ -226,7 +226,8 @@ Shader "SailingGame/Ocean"
                 float3 N = OceanNormal(i.baseXZ, turb);
 
                 // Rain: rings by the camera; a rougher, duller mirror everywhere it falls
-                float rainHit = 0.0, rainMirror = 0.0;
+                // (snow leaves no mark on the sea, M17.13: it only hides the sun and the sky it mirrors)
+                float rainHit = 0.0, rainMirror = 0.0, pitted = 0.0;
                 [branch] if (_RainSea.z + _RainSea.w > 0.0)
                 {
                     float2 ruv = (posWS.xz + _RainSea.xy * _CloudLayer.x - _CloudMapRect.xy) * _CloudMapRect.z;
@@ -236,10 +237,11 @@ Shader "SailingGame/Ocean"
                         float down = smoothstep(0.3, 0.0, 1.0 - rm.b - 0.35 * rm.b * rm.b);   // virga ends above the sea
                         rainHit = max(0.3 * rm.r * _RainSea.z, pow(saturate(rm.g), 0.7) * smoothstep(0.02, 0.1, rm.g) * _RainSea.w * down);
                         rainHit = saturate(rainHit);   // by how strong the rain is (2026-12-10, the user)
+                        pitted = rainHit * (1.0 - _RainSeaLook.w);
                     }
-                    [branch] if (rainHit > 0.02 && dist < 60.0)
+                    [branch] if (pitted > 0.02 && dist < 60.0)
                     {
-                        float2 rings = RainRings(posWS.xz, rainHit) * (0.9 * saturate((60.0 - dist) / 45.0));
+                        float2 rings = RainRings(posWS.xz, pitted) * (0.9 * saturate((60.0 - dist) / 45.0));
                         N = normalize(N + float3(rings.x, 0.0, rings.y));
                     }
                 }
@@ -275,7 +277,7 @@ Shader "SailingGame/Ocean"
                 float fresnel = 0.02 + 0.98 * pow(abs(1.0 - NdotV), 5.0);
 
                 // --- Sky reflection
-                float roughness = saturate(_Roughness + dist * _RoughnessDistance + 0.1 * rainHit);
+                float roughness = saturate(_Roughness + dist * _RoughnessDistance + 0.1 * pitted);
                 float3 R = reflect(-V, Nv);
                 R.y = abs(R.y);
                 // The sky and the clouds in it (their undersides, from the cloud maps)
@@ -287,7 +289,7 @@ Shader "SailingGame/Ocean"
                 glow *= glow;
                 reflection *= lerp(1.0h, cloudShade, 0.35h + 0.3h * glow * glow);
 
-                reflection *= 1.0 - 0.45 * _RainSeaLook.x * rainHit;   // pitted by the drops
+                reflection *= 1.0 - 0.45 * _RainSeaLook.x * pitted;   // pitted by the drops
 
                 [branch] if (_RainSea.z + _RainSea.w > 0.0 && _CloudReflect.a > 0.0 && fresnel > 0.05)
                 {
@@ -372,7 +374,7 @@ Shader "SailingGame/Ocean"
                 float slopeVar = 0.003 + 0.00512 * _OceanWindDir.z;
                 float farAlpha = sqrt(2.0 * slopeVar) * _GlitterWind;
                 float a = lerp(_Roughness, max(farAlpha, _Roughness), 1.0 - exp(-dist / max(_GlitterDistance, 1.0)));
-                a = clamp(lerp(a, max(a, 0.4), rainHit), 0.002, 1.0); // GGX alpha
+                a = clamp(lerp(a, max(a, 0.4), pitted), 0.002, 1.0); // GGX alpha
                 float spec = Ocean_D_GGX(NdotH, a) * Ocean_G_SchlickGGX(NdotL, a) * Ocean_G_SchlickGGX(NdotV, a) / (4.0 * NdotV);
                 spec = min(spec, 200.0); // avoid fireflies
                 // The glint's Fresnel by the angle between the view and the half vector (the microfacet that mirrors

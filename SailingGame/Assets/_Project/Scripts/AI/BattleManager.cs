@@ -208,7 +208,7 @@ namespace SailingGame.AI
                 var rain = SailingGame.Weather.RainEffect.Instance;
                 if (rain != null)
                 {
-                    rain.mode = SailingGame.Weather.PrecipitationRules.Rain(battlePrecipitation);
+                    rain.mode = SailingGame.Weather.PrecipitationRules.Rain(battlePrecipitation, weather != null ? weather.Selection.biome : null);
                     what += $", rain {rain.mode}";
                 }
                 var fog = SailingGame.Weather.FogEffect.Instance;

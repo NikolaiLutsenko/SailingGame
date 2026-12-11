@@ -355,6 +355,10 @@ float4 _RainNear;                   // heavy rain only far from the player: xy: 
 float4 _RainUneven;                 // x: how uneven a storm's rain is; y: its heavy side is up to ± this off the lee, rad;
                                     // z: the weakest storm's strength
 
+float4 _SnowParams;                 // x: light snow's noise threshold; y: its strength; z: the blizzard's noise threshold;
+                                    // w: 0 rain, 1 light snow, 2 a blizzard (M17.13)
+float _SnowRegion;                  // the size of a blizzard's patches, m
+
 // Over the near map's square, from the near map just built. No rain without a cloud
 [numthreads(8, 8, 1)]
 void Rain(uint3 id : SV_DispatchThreadID)
@@ -362,7 +366,25 @@ void Rain(uint3 id : SV_DispatchThreadID)
     if (any(id.xy >= _MapSize)) return;
     float4 m = _CloudMap.Load(int3(id.xy, 0));
     float4 o = 0.0;
-    [branch] if (m.x > 0.1 || m.w > 0.02)
+    [branch] if (_SnowParams.w > 0.5)
+    {
+        // Snow: smooth patches under the clouds; a blizzard everywhere, half of it only light snow, 400–1000 m each
+        float2 q = _CloudMapRect.xy + (id.xy + 0.5) / (_CloudMapRect.z * _MapSize) - _MapDrift.xy;
+        [branch] if (_SnowParams.w > 1.5)
+        {
+            o.g = lerp(_SnowParams.y, 1.0, smoothstep(_SnowParams.z - 0.06, _SnowParams.z + 0.06, Fbm(q / _SnowRegion + 71.9)));
+            o.ba = 1.0;
+        }
+        else
+        {
+            float cover = smoothstep(0.2, 0.4, m.x) * smoothstep(_SnowParams.x - 0.06, _SnowParams.x + 0.06, Fbm(q / 4500.0 + 31.3));
+            cover = max(cover, smoothstep(0.05, 0.5, m.w));
+            o.g = cover * _SnowParams.y;
+            o.b = lerp(0.3, 1.0, smoothstep(0.1, 0.6, cover));
+            o.a = max(smoothstep(0.12, 0.3, m.x), smoothstep(0.02, 0.15, m.w));
+        }
+    }
+    else [branch] if (m.x > 0.1 || m.w > 0.02)
     {
         float texel = 1.0 / (_CloudMapRect.z * _MapSize);
         float2 q = _CloudMapRect.xy + (id.xy + 0.5) * texel - _MapDrift.xy;   // in the air, drifting with the clouds
