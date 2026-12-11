@@ -234,6 +234,9 @@ namespace SailingGame.Weather
 
         // ------------------------------------------------------------------ the bake
 
+        static readonly int ShadowlessId = Shader.PropertyToID("_Shadowless");
+        LightShadows? dayShadows;   // as the scene has them
+
         void Bake(in WeatherSnapshot snap)
         {
             if (bakeShader == null) { Debug.LogWarning("[Weather] WeatherSky has no bake shader (rebuild the scene)"); return; }
@@ -252,6 +255,13 @@ namespace SailingGame.Weather
             // keep it). Heavy (0.6) ~83% grey, overcast (0.88) all grey. The simple form for E2; under each cloud — E3
             float cloudy = snap.clouds.Grey(cloudGreyFrom, cloudGreyTo);   // (less where the level keeps the sun: squall clouds)
             Color tint = Color.Lerp(BrokenTint, OvercastTint, CloudLook.Overcastness(cloudy));
+            // No shadows by night (2026-12-11, the user): the dearest part of the frame after the sea. M17.14
+            if (sun != null)
+            {
+                dayShadows ??= sun.shadows;
+                sun.shadows = night ? LightShadows.None : dayShadows.Value;
+                Shader.SetGlobalFloat(ShadowlessId, night ? 1f : 0f);
+            }
             if (sun != null && night)
             {
                 sun.transform.rotation = Quaternion.LookRotation(-toSun);
