@@ -141,6 +141,8 @@ namespace SailingGame.EditorTools
                 case "order_shorten_sail":
                 case "order_repairs":
                 case "order_firefight": Set(0.9f, 20f, 300f, 1, 1.5f); e.pitch = new Vector2(0.96f, 1.04f); break;
+                // The player's men when her mast comes down (2026-12-11): near, not loud, once for masts falling together
+                case "crew_sail_torn": Set(0.63f, 1f, 10f, 1, 8f); e.spatialBlend = 0.2f; e.pitch = Vector2.one; break;
                 case "crew_orders":
                 case "crew_wounded": Set(0.6f, 10f, 200f, 2, 1f); break;
                 case "beat_to_quarters": Set(0.8f, 1f, 10f, 1, 2f); e.spatialBlend = 0f; e.pitch = Vector2.one; break;

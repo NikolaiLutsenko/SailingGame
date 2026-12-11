@@ -185,6 +185,17 @@ MonoBehaviour:
     maxDistance: 200
     maxVoices: 2
     minInterval: 1
+  - id: crew_sail_torn
+    bus: 0
+    clips:
+    - {fileID: 8300000, guid: 3f3376855b922aa44b4aeb2c561fc5a4, type: 3}
+    volume: 0.63
+    pitch: {x: 1, y: 1}
+    spatialBlend: 0.2
+    minDistance: 1
+    maxDistance: 10
+    maxVoices: 1
+    minInterval: 8
   - id: crew_wounded
     bus: 0
     clips:
