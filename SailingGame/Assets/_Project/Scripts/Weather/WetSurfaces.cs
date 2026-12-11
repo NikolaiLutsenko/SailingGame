@@ -35,6 +35,13 @@ namespace SailingGame.Weather
 
         void OnWeather(WeatherSystem w) { if (w.BattleStart) atOnce = true; }
 
+        /// <summary>As wet as the weather makes them now, at once (captures).</summary>
+        public static void SoakNow()
+        {
+            var w = FindAnyObjectByType<WetSurfaces>();
+            if (w != null) w.atOnce = true;
+        }
+
         static Vector2 Target()
         {
             var rain = RainEffect.Instance;

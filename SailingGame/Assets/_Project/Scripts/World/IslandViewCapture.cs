@@ -201,6 +201,14 @@ namespace SailingGame.World
                 weather.TuneClouds(weather.Snapshot.clouds);
                 changed = true;
             }
+            // -captureRain Weak|Heavy|Storm (2026-12-11): rain for the views (it needs clouds: -captureClouds Overcast),
+            // the ships soaked at once (M14.7, M17.9)
+            if (System.Enum.TryParse(Arg("-captureRain", ""), true, out SailingGame.Weather.RainMode rainMode) && SailingGame.Weather.RainEffect.Instance != null)
+            {
+                SailingGame.Weather.RainEffect.Instance.mode = rainMode;
+                SailingGame.Weather.WetSurfaces.SoakNow();
+                Debug.Log("[Capture] rain " + rainMode);
+            }
 
             string seed = IslandMap.Instance != null && IslandMap.Instance.Map != null ? IslandMap.Instance.Map.seed.ToString() : "map";
             string root = Application.isEditor ? Path.Combine(Application.dataPath, "..", "..", "Screenshots", "islands")
