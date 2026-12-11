@@ -56,6 +56,7 @@ Shader "SailingGame/GunSmoke"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
             #include "FireCommon.hlsl"
             #include "WeatherFog.hlsl"
+            #include "NightGlow.hlsl"
 
             TEXTURE2D(_MapA); SAMPLER(sampler_MapA);
             TEXTURE2D(_MapB); SAMPLER(sampler_MapB);
@@ -99,6 +100,8 @@ Shader "SailingGame/GunSmoke"
                 float4 extra      : TEXCOORD1;
                 float3 positionWS : TEXCOORD2;
                 float fogCoord    : TEXCOORD3;
+                half3 glow        : TEXCOORD4;   // lanterns, flashes and fires at night
+                float3 glowDir    : TEXCOORD5;   // where most of it comes from, × its brightness
             };
 
             Varyings vert(Attributes v)
@@ -110,6 +113,17 @@ Shader "SailingGame/GunSmoke"
                 o.uv = v.uv;
                 o.extra = v.extra;
                 o.fogCoord = ComputeFogFactor(o.positionCS.z);
+                // Per vertex: a broadside's smoke is many layers deep, per pixel it would cost too much
+                float3 glow = 0.0, dir = 0.0;
+                [loop] for (int k = 0; k < (int)_GlowCount; k++)
+                {
+                    float3 toLight;
+                    float3 lit = GlowAt(k, o.positionWS, 12.0, toLight);
+                    glow += lit;
+                    dir += toLight * dot(lit, float3(0.3, 0.6, 0.1));
+                }
+                o.glow = (half3)min(glow, 12.0);
+                o.glowDir = dir;
                 return o;
             }
 
@@ -201,6 +215,14 @@ Shader "SailingGame/GunSmoke"
                 // A fire under the smoke lights its underside orange (the bottom-lit map), fading as the puff rises
                 half under = i.color.r * _UnderGlow * (1.0 - smoothstep(0.0, _UnderGlowTime, age));
                 color += BlackbodyColor(1500.0) * litDown * under;
+                // Lit by flashes, fires and lanterns at night; half of it whatever the side (they burn inside the smoke too)
+                [branch] if (i.glow.r > 1e-3)
+                {
+                    float dl = dot(i.glowDir, i.glowDir);
+                    float3 gd = dl > 1e-10 ? i.glowDir * rsqrt(dl) : toCam;
+                    half gl = SIX_WAY(gd);
+                    color += tint * i.glow * (0.5h * gl + 0.5h * average);
+                }
                 color = MixFogColor(color, WeatherFogColor(toCam), i.fogCoord);
                 return half4(color, alpha);
             }

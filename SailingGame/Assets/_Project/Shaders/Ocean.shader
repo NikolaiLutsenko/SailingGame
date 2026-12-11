@@ -129,6 +129,7 @@ Shader "SailingGame/Ocean"
             #include "SunShadow.hlsl"
             #include "CloudsCommon.hlsl"
             #include "NightSky.hlsl"
+            #include "NightGlow.hlsl"
 
             struct Attributes
             {
@@ -529,6 +530,32 @@ Shader "SailingGame/Ocean"
                 half3 foamLit = _FoamColor.rgb * (ambient + lightColor * (NdotL * 0.7 + 0.3) * lerp(0.5, 1.0, shadow));
                 color = lerp(color, foamLit, foam);
                 specular *= 1.0 - foam;
+
+                // Lanterns, gun flashes and fires at night (M17.16): their paths on the waves, and a little light on the
+                // foam and in the water. The mirror as the sun's (GGX), never too sharp: a lantern is no point
+                [branch] if (_GlowCount > 0.5)
+                {
+                    float ag = max(a, 0.14);
+                    half3 glowPath = 0.0h, glowLit = 0.0h;
+                    [loop] for (int gk = 0; gk < (int)_GlowCount; gk++)
+                    {
+                        float3 gd = _GlowAt[gk].xyz - posWS;
+                        float d2 = dot(gd, gd);
+                        float3 lit = _GlowLight[gk].rgb * (_GlowLight[gk].w * GlowSeaSide(gk, posWS) / (d2 + 9.0));
+                        [branch] if (lit.r > 1e-5)
+                        {
+                            float3 gl = gd * rsqrt(max(d2, 1e-4));
+                            float3 gh = normalize(gl + V);
+                            float gn = saturate(dot(N, gl));
+                            float gs = Ocean_D_GGX(saturate(dot(N, gh)), ag) * Ocean_G_SchlickGGX(gn, ag) * Ocean_G_SchlickGGX(NdotV, ag) / (4.0 * NdotV);
+                            float gf = 0.02 + 0.98 * pow(1.0 - saturate(dot(V, gh)), 5.0);
+                            glowPath += (half3)(lit * (min(gs, 60.0) * gf * gn));
+                            glowLit += (half3)(lit * gn);
+                        }
+                    }
+                    specular += min(glowPath, 8.0h) * (1.0 - foam);
+                    color += glowLit * (_FoamColor.rgb * foam + _ScatterColor.rgb * 0.15h);
+                }
 
                 // Fog: the sea fades into its own horizon. The sun's glitter is far brighter than the haze it shines
                 // through: it is dimmed much less, so the glitter path reaches the horizon (it vanished in the fog)

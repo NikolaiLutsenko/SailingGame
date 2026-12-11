@@ -43,6 +43,17 @@ namespace SailingGame.Ship
         public float sternRange = 13f;
         public float deckLight = 2.5f;
         public float deckRange = 10f;
+        [Header("On the sea and the sails (NightGlow, MECHANICS.md M17.16)")]
+        [Tooltip("The path of a bow or stern lantern on the sea; more lanterns, brighter")]
+        public float seaLight = 7f;
+        [Tooltip("The mast lanterns over the deck, on the sails")]
+        public float sailLight = 5f;
+        [Tooltip("The lanterns of the tops, on the sails")]
+        public float topSailLight = 4f;
+        [Tooltip("A recognition lantern, on the sails")]
+        public float recognitionSailLight = 1.5f;
+        public float sailRange = 22f;
+
         [Tooltip("On nearer than this from the camera, m (fading in over the last quarter)")]
         public float lightDistance = 300f;
 
@@ -82,6 +93,13 @@ namespace SailingGame.Ship
         Group recognition;
         int recognitionTeam;
         Light stern;
+        Vector3 bowAt;
+        int sternLamps, bowLamps;
+        struct SailLamp { public Transform parent; public Vector3 at; public int mast; public float strength; }
+        readonly List<SailLamp> sailLamps = new List<SailLamp>();   // of the tops
+
+        /// <summary>Her place among the lanterns that light sails (NightGlow); -1 = none.</summary>
+        public int LampSlot { get; private set; } = -1;
         readonly List<MastLight> deckLights = new List<MastLight>();
         readonly List<Hung> models = new List<Hung>(), column = new List<Hung>();   // column: the recognition lanterns, up at night
         LanternInstancer.Kind kind;
@@ -99,6 +117,7 @@ namespace SailingGame.Ship
             hull = GetComponent<ShipHull>();
             damage = GetComponent<ShipDamage>();
             team = GetComponent<ShipTeam>();
+            if (!Looks.Off) LampSlot = NightGlow.TakeSlot();
             seed = (GetInstanceID() & 1023) * 0.1f;   // not Random: a look must not shift the battle's dice
         }
 
@@ -120,6 +139,8 @@ namespace SailingGame.Ship
         void OnDestroy()
         {
             foreach (var o in own) if (o != null) Destroy(o);
+            NightGlow.FreeSlot(LampSlot);
+            LampSlot = -1;
         }
 
         void LateUpdate()
@@ -158,6 +179,8 @@ namespace SailingGame.Ship
                         }, flame * haloGlow);
                 }
 
+            LightSails();
+
             float near = Mathf.Clamp01((lightDistance - away) / (lightDistance * 0.25f));
             SetLight(stern, sternLight * near, 0f);
             for (int i = 0; i < deckLights.Count; i++)
@@ -166,6 +189,63 @@ namespace SailingGame.Ship
                 SetLight(deckLights[i].light, masts.IsDown(mast) && !masts.IsRaising(mast) ? 0f : deckLight * near, 37f + 11f * i);
             }
         }
+
+        /// <summary>Her lanterns on her own sails, at any distance; the bow and stern ones also on the sea and the smoke.</summary>
+        void LightSails()
+        {
+            int k = 0;
+            if (power > 0f && NightGlow.On)
+            {
+                if (stern != null) Hull(stern.transform.position, Flame(seaLight * sternLamps, 0f));
+                if (bowLamps > 0) Hull(transform.TransformPoint(bowAt), Flame(seaLight * bowLamps, 53f));
+                for (int i = 0; i < deckLights.Count; i++)
+                    if (Stands(deckLights[i].mast, deckLights[i].light.transform.parent))
+                        NightGlow.SetLamp(LampSlot, k++, deckLights[i].light.transform.position, Flame(sailLight, 37f + 11f * i), sailRange);
+                for (int i = 0; i < sailLamps.Count; i++)
+                    if (Stands(sailLamps[i].mast, sailLamps[i].parent))
+                        NightGlow.SetLamp(LampSlot, k++, sailLamps[i].parent.TransformPoint(sailLamps[i].at), Flame(sailLamps[i].strength, 71f + 13f * i), sailRange);
+                // The column: its upper and its lower half
+                if (ColumnUp && Stands(recognition.mast, recognition.parent))
+                    for (int half = -1; half <= 1; half += 2)
+                    {
+                        Vector3 sum = Vector3.zero;
+                        int n = 0;
+                        foreach (var l in recognition.lamps) if (l.step * half > 0f) { sum += l.at; n++; }
+                        if (n > 0) NightGlow.SetLamp(LampSlot, k++, recognition.parent.TransformPoint(sum / n), Flame(recognitionSailLight * n, 113f + half), sailRange);
+                    }
+            }
+            NightGlow.EndLamps(LampSlot, k);
+
+            void Hull(Vector3 at, Vector3 light)
+            {
+                NightGlow.Add(at, light, sailRange, 1f, 0f);
+                NightGlow.SetLamp(LampSlot, k++, at, light, sailRange);
+            }
+        }
+
+        bool Stands(int mast, Transform part) => part != null && part.gameObject.activeInHierarchy && (!masts.IsDown(mast) || masts.IsRaising(mast));
+
+        /// <summary>The tops' lanterns: those on the masts well above the deck, near ones as one.</summary>
+        void FindTopLamps()
+        {
+            foreach (var g in groups)
+            {
+                if (g.mast < 0 || g == recognition || g.parent == null) continue;
+                foreach (var l in g.lamps)
+                {
+                    Vector3 at = g.parent.TransformPoint(l.at);
+                    bool known = false;
+                    foreach (var d in deckLights) known |= d.mast == g.mast && Vector3.Distance(d.light.transform.position, at) < 4f;
+                    foreach (var s in sailLamps) known |= s.mast == g.mast && Vector3.Distance(s.parent.TransformPoint(s.at), at) < 3f;
+                    if (!known) sailLamps.Add(new SailLamp { parent = g.parent, at = l.at, mast = g.mast, strength = topSailLight });
+                }
+            }
+        }
+
+        /// <summary>A flame's light, flickering.</summary>
+        Vector3 Flame(float strength, float phase) => flame * (strength * power * Flicker(phase));
+
+        float Flicker(float phase) => 0.85f + 0.2f * Mathf.PerlinNoise(Time.time * 3f, seed + phase) + 0.1f * Mathf.PerlinNoise(Time.time * 11f, seed + phase + 5f);
 
         void DrawModel(in Hung m, bool lit)
         {
@@ -181,9 +261,7 @@ namespace SailingGame.Ship
         void SetLight(Light l, float strength, float phase)
         {
             if (l == null) return;
-            float t = Time.time;
-            float flicker = 0.85f + 0.2f * Mathf.PerlinNoise(t * 3f, seed + phase) + 0.1f * Mathf.PerlinNoise(t * 11f, seed + phase + 5f);
-            l.intensity = strength * power * flicker;
+            l.intensity = strength * power * Flicker(phase);
             l.enabled = l.intensity > 0.01f;
         }
 
@@ -238,6 +316,7 @@ namespace SailingGame.Ship
             BuildSternLight();
             BuildAdded();
             BuildRecognition();
+            FindTopLamps();
 
             int lamps = 0;
             foreach (var g in groups) if (g != recognition) lamps += g.lamps.Count;
@@ -245,7 +324,7 @@ namespace SailingGame.Ship
             foreach (var g in groups)
                 for (int i = 0; i < g.lamps.Count; i++) { var l = g.lamps[i]; l.seed = i * 2.7f; g.lamps[i] = l; }
             Debug.Log($"[Lanterns] {name}: {lamps} lanterns, {glows.Count} glowing materials, " +
-                      $"recognition lights: {(recognition != null ? recognition.lamps.Count : 0)}");
+                      $"recognition lights: {(recognition != null ? recognition.lamps.Count : 0)}, on the sails from the tops: {sailLamps.Count}");
         }
 
         /// <summary>Her stern end along ship Z.</summary>
@@ -346,6 +425,12 @@ namespace SailingGame.Ship
                 if ((l.at.z - Aft) * side < 4f) { sum += l.at; n++; }
             foreach (var a in added)
                 if (a.mast < 0 && (a.at.z - Aft) * side < 4f) { sum += a.at; n++; }
+            sternLamps = n;
+            // The bow's: the rest of those on the hull
+            Vector3 fore = Vector3.zero;
+            foreach (var a in added)
+                if (a.mast < 0 && (a.at.z - Aft) * side >= 4f) { fore += a.at; bowLamps++; }
+            if (bowLamps > 0) bowAt = fore / bowLamps;
             if (n > 0) stern = MakeLight(transform, "Stern Light", sum / n + new Vector3(0f, 0.4f, -0.4f * side), sternRange);
         }
 

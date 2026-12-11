@@ -565,6 +565,7 @@ namespace SailingGame.Ship
                     glow.transform.localPosition = lightAt / total + Vector3.up * 2f;
                     glow.intensity = lightIntensity * Mathf.Sqrt(total) * flicker;
                     glow.range = lightRange * Mathf.Lerp(0.7f, 1.3f, Mathf.Clamp01(total / 3f));
+                    SailingGame.Weather.NightGlow.Add(glow, 4f, 45f);   // sails, sea and smoke at night (M17.16)
                 }
             }
         }
