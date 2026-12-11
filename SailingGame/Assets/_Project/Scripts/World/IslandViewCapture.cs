@@ -111,6 +111,25 @@ namespace SailingGame.World
             while (AI.BattleManager.Loading) yield return null;
             float until = Time.realtimeSinceStartup + 4f;
             while (Time.realtimeSinceStartup < until) yield return null;
+            // -captureVolley (2026-12-11, #72): broadsides fired under the perf monitor, then quit
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureVolley") >= 0)
+            {
+                var vw = WeatherSystem.Instance;
+                if (vw != null && vw.database != null && vw.Selection.state != null)
+                {
+                    var sel = vw.Selection;
+                    sel.time = Find(vw.database.times, Arg("-captureTime", "Day")) ?? sel.time;
+                    sel.state = Find(vw.database.states, Arg("-captureState", "Light")) ?? sel.state;
+                    sel.cloudiness = Find(vw.database.cloudiness, Arg("-captureClouds", "Few")) ?? sel.cloudiness;
+                    vw.Apply(sel, 12345);
+                    vw.TuneClouds(vw.Snapshot.clouds);
+                    float settle = Time.realtimeSinceStartup + 3f;
+                    while (Time.realtimeSinceStartup < settle) yield return null;
+                }
+                yield return VolleyPerfCapture.Run();
+                Application.Quit();
+                yield break;
+            }
             // -capturePerf (2026-12-10): the performance sweep (PerfSweep, Ctrl+F3) from the game's own camera, then quit —
             // what each part of the scene costs, measured without the user
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-capturePerf") >= 0)
@@ -329,6 +348,11 @@ namespace SailingGame.World
                     ("s3_deck_above", c + fwd * 12f + Vector3.up * 30f - sun * 8f, c - fwd * 6f),
                     ("s4_quarter_mid", c - fwd * 60f + across * 40f + Vector3.up * 25f, c),
                     ("s5_far", c + sun * 160f + across * 120f + Vector3.up * 40f, c),
+                    // (2026-12-11, #73, #78) her side from 150 / 300 / 600 m (LOD1, LOD1, LOD2) and her keel at the waterline
+                    ("s6_side_150", c + across * 150f + Vector3.up * 8f, c),
+                    ("s7_side_300", c + across * 300f + Vector3.up * 12f, c),
+                    ("s8_side_600", c - across * 600f + Vector3.up * 20f, c),
+                    ("s9_keel_low", c + across * 28f - fwd * 10f - Vector3.up * 3f, c - Vector3.up * 5f),
                 };
             }
             // -captureNoInstancing: the terrain drawn the classic way (diagnostics of its normals)
@@ -387,6 +411,20 @@ namespace SailingGame.World
                     RenderTexture.active = null;
                     File.WriteAllBytes(Path.Combine(dir, name + "_nocut.png"), tex.EncodeToPNG());
                     Shader.SetGlobalVector("_SeabedCut", seabedCut);
+                }
+                // -captureLodAB (2026-12-11, #73): the same frame again with every ship drawn at LOD0, as <name>_lod0.png
+                if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureLodAB") >= 0)
+                {
+                    var groups = FindObjectsByType<LODGroup>(FindObjectsSortMode.None);
+                    foreach (var g in groups) g.ForceLOD(0);
+                    for (int f = 0; f < 3; f++) yield return null;
+                    yield return new WaitForEndOfFrame();
+                    RenderTexture.active = rt;
+                    tex.ReadPixels(new Rect(0, 0, Width, Height), 0, 0);
+                    tex.Apply();
+                    RenderTexture.active = null;
+                    File.WriteAllBytes(Path.Combine(dir, name + "_lod0.png"), tex.EncodeToPNG());
+                    foreach (var g in groups) g.ForceLOD(-1);
                 }
                 Destroy(tex);
                 n++;
