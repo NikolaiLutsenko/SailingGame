@@ -39,6 +39,7 @@ namespace SailingGame.World
             volumeAbove = forge.volumeAbove;
             waterline = new Vector2[forge.waterline.Count];
             for (int i = 0; i < waterline.Length; i++) waterline[i] = new Vector2(forge.waterline[i].X, forge.waterline[i].Z);
+            if (SailingGame.Core.Looks.Off) return;   // the arena: the meshes are looks only (M20.2)
             for (int i = 0; i < lods.Length; i++) lods[i] = Skin($"Iceberg {index} LOD{i}", forge.corners[i], forge.normals[i]);
         }
 
