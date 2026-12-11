@@ -156,6 +156,7 @@ namespace SailingGame.UI
         /// <summary>The chosen ships into the battle; a new battle starts.</summary>
         void Apply()
         {
+            using var perf = SailingGame.Core.PerfTimer.Measure("ShipSelect.Apply");
             if (ships.Length == 0 || battle == null) { Close(); return; }
             CommitSeed();
             if (!MapReady) return;   // the battle starts only on a finished map (the button waits too)
@@ -636,6 +637,7 @@ namespace SailingGame.UI
         void OnGUI()
         {
             if (!IsOpen || CaptainBuilderWindow.IsOpen) return;
+            using var perf = SailingGame.Core.PerfTimer.Measure("ShipSelect.OnGUI");
             Styles();
             GUI.depth = -100;
 

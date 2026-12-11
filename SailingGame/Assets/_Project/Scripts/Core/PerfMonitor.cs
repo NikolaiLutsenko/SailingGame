@@ -17,7 +17,7 @@ namespace SailingGame.Core
     /// </summary>
     public static class PerfTimer
     {
-        internal class Section { public long ticks; public int calls; }
+        internal class Section { public long ticks, frameTicks; public int calls; }   // frameTicks: this frame's (HitchLog)
 
         internal static readonly Dictionary<string, Section> sections = new Dictionary<string, Section>();
         internal static readonly Dictionary<string, float> values = new Dictionary<string, float>();
@@ -31,21 +31,32 @@ namespace SailingGame.Core
             public void Dispose()
             {
                 if (section == null) return;
-                section.ticks += Stopwatch.GetTimestamp() - start;
+                long spent = Stopwatch.GetTimestamp() - start;
+                section.ticks += spent;
+                section.frameTicks += spent;
                 section.calls++;
             }
         }
 
         public static Scope Measure(string name)
         {
-            if (!sections.TryGetValue(name, out var s)) sections[name] = s = new Section();
+            if (!sections.TryGetValue(name, out var s))
+            {
+                sections[name] = s = new Section();
+                HitchLog.Event("first " + name);
+            }
             return new Scope(s);
         }
 
         public static void SetValue(string name, float value) => values[name] = value;
 
         /// <summary>The state <paramref name="name"/> is now <paramref name="value"/> (set on a change, not per frame).</summary>
-        public static void SetState(string name, string value) => states[name] = value;
+        public static void SetState(string name, string value)
+        {
+            if (states.TryGetValue(name, out var was) && was == value) return;
+            states[name] = value;
+            HitchLog.Event(name + " " + was + " -> " + value);
+        }
     }
 
     /// <summary>
@@ -92,15 +103,18 @@ namespace SailingGame.Core
                 Application.targetFrameRate = -1;
             }
             windowStart = Time.realtimeSinceStartup + warmupSeconds;
-            if (!Application.isEditor) MainThreadBreakdown.Install();
             OpenLog();
+            HitchLog.Write = Append;
+            if (!Application.isEditor) MainThreadBreakdown.Install();
             if (!TryGetComponent(out sweep)) sweep = gameObject.AddComponent<PerfSweep>();
         }
 
         void OnDisable()
         {
             batches.Dispose(); setPass.Dispose(); triangles.Dispose(); gcAlloc.Dispose(); mainThread.Dispose();
+            HitchLog.Flush();
             Append("=== stop ===");
+            WritePending();   // the game may be closing: not left to the background
         }
 
         void OpenLog()
@@ -125,8 +139,28 @@ namespace SailingGame.Core
         void Append(string line)
         {
             if (logPath == null) return;
-            try { File.AppendAllText(logPath, line + "\n"); }
-            catch (Exception) { /* a locked file must never break the game */ }
+            lock (pending) pending.Append(line).Append('\n');
+            System.Threading.ThreadPool.QueueUserWorkItem(_ => WritePending());
+        }
+
+        // Written in the background: a slow disk must not be a hitch of its own
+        readonly StringBuilder pending = new StringBuilder();
+        readonly object writing = new object();
+
+        void WritePending()
+        {
+            lock (writing)
+            {
+                string text;
+                lock (pending)
+                {
+                    if (pending.Length == 0) return;
+                    text = pending.ToString();
+                    pending.Clear();
+                }
+                try { File.AppendAllText(logPath, text); }
+                catch (Exception) { /* a locked file must never break the game */ }
+            }
         }
 
         void Update()
@@ -234,6 +268,8 @@ namespace SailingGame.Core
             if (statFrames > 0)
                 sb.AppendFormat(ci, " | batches {0:F0} setpass {1:F0} tris {2:F0}k gc {3:F1} KB/frame",
                     batchesSum / statFrames, setPassSum / statFrames, trisSum / statFrames / 1000.0, gcSum / statFrames / 1024.0);
+
+            if (VideoMemory.Read(out int vramUsed, out int vramBudget)) sb.AppendFormat(ci, " | vram {0} of {1} MB", vramUsed, vramBudget);
 
             sectionMs.Clear();
             if (PerfTimer.sections.Count > 0)
