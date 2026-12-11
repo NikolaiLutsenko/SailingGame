@@ -235,6 +235,14 @@ namespace SailingGame.EditorTools
             var albedo = AssetDatabase.LoadAssetAtPath<Texture2DArray>(AlbedoArrayPath);
             var normal = AssetDatabase.LoadAssetAtPath<Texture2DArray>(NormalArrayPath);
             bool stale = force || albedo == null || normal == null || albedo.depth != SliceCount;
+            // #29: arrays made before their ids were fixed (CreateAsset gave each machine its own GUID, so the committed
+            // material changed on every machine's build): made once again with the id from the path
+            if (!stale && (AssetDatabase.AssetPathToGUID(AlbedoArrayPath) != GeneratedAssets.GuidFor(AlbedoArrayPath) ||
+                           AssetDatabase.AssetPathToGUID(NormalArrayPath) != GeneratedAssets.GuidFor(NormalArrayPath)))
+            {
+                Debug.Log("[Islands] terrain texture arrays have a machine's own GUID: made again with the shared one");
+                stale = true;
+            }
             if (!stale)
             {
                 var made = System.IO.File.GetLastWriteTimeUtc(AlbedoArrayPath);
@@ -255,8 +263,10 @@ namespace SailingGame.EditorTools
                 if (albedo == null || normal == null) return null;
                 AssetDatabase.DeleteAsset(AlbedoArrayPath);
                 AssetDatabase.DeleteAsset(NormalArrayPath);
-                AssetDatabase.CreateAsset(albedo, AlbedoArrayPath);
-                AssetDatabase.CreateAsset(normal, NormalArrayPath);
+                // the same GUID on every machine (from the path): IslandTerrainCustom.mat, in git, points at them (#29)
+                var saved = GeneratedAssets.SaveEach(new[] { albedo, normal }, new[] { AlbedoArrayPath, NormalArrayPath });
+                albedo = saved[0];
+                normal = saved[1];
                 Debug.Log($"[Islands] terrain texture arrays made: {Layers.Length} layers + {IslandMap.LayerAlts.Length} rock variants in {sw.Elapsed.TotalSeconds:F1} s");
             }
             var mat = AssetDatabase.LoadAssetAtPath<Material>(CustomTerrainMaterialPath);
@@ -378,10 +388,18 @@ namespace SailingGame.EditorTools
                 string png = Tex + tex + "_baseColor.png", path = dir + name + ".mat";
                 if (!System.IO.File.Exists(png)) { Debug.LogWarning("[Islands] missing " + png); continue; }
                 if (System.IO.File.Exists(path) && System.IO.File.GetLastWriteTimeUtc(path) > System.IO.File.GetLastWriteTimeUtc(png)) continue;
-                var m = Lit(name, tex, true, 0f, bright);
-                string from = AssetDatabase.GetAssetPath(m);
-                AssetDatabase.DeleteAsset(path);
-                AssetDatabase.MoveAsset(from, path);
+                // #29: the material in git is set again in place, never deleted and made anew (a new GUID in its .meta
+                // and a changed file on every machine: after a clone the files' dates can't tell which is newer, so
+                // this runs then whether the texture changed or not). Same settings — the same file, nothing in git
+                // Only what SetupLit sets is set: the rest (what the editor's URP inspector added — _MainTex, _Color,
+                // _AlphaToMask, the motion-vector pass) stays as saved
+                var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+                if (mat == null) { AssetDatabase.CreateAsset(NewLit(name, tex, true, 0f, bright), path); continue; }
+                var lit = Shader.Find("Universal Render Pipeline/Lit");
+                if (mat.shader != lit) mat.shader = lit;
+                if (!mat.enableInstancing) mat.enableInstancing = true;
+                SetupLit(mat, name, tex, true, 0f, bright);
+                EditorUtility.SetDirty(mat);
             }
             AssetDatabase.SaveAssets();
         }
@@ -405,11 +423,26 @@ namespace SailingGame.EditorTools
         /// <summary>A URP Lit material for instanced drawing; leaves: alpha clip, both faces.</summary>
         static Material Lit(string name, string tex, bool leaves, float smoothness, float brightness = 1f)
         {
-            var baseColor = leaves ? Leaf(tex) : Colour(tex);
-            if (baseColor == null) Debug.LogWarning($"[Islands] texture {tex} missing: {name} is plain");
+            var mat = NewLit(name, tex, leaves, smoothness, brightness);
             string path = Out + name + ".mat";
             AssetDatabase.DeleteAsset(path);   // always fresh: picks up the shader's current defaults
+            AssetDatabase.CreateAsset(mat, path);
+            return mat;
+        }
+
+        /// <summary>The same material, in memory only (not saved).</summary>
+        static Material NewLit(string name, string tex, bool leaves, float smoothness, float brightness = 1f)
+        {
             var mat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = name, enableInstancing = true };
+            SetupLit(mat, name, tex, leaves, smoothness, brightness);
+            return mat;
+        }
+
+        /// <summary>The settings of a URP Lit material made by NewLit, set on a material (the same values: no change).</summary>
+        static void SetupLit(Material mat, string name, string tex, bool leaves, float smoothness, float brightness)
+        {
+            var baseColor = leaves ? Leaf(tex) : Colour(tex);
+            if (baseColor == null) Debug.LogWarning($"[Islands] texture {tex} missing: {name} is plain");
             // leaves darker: from afar the light leaf cards read as pale dots over the dark canopy texture (2026-12-09)
             mat.SetColor("_BaseColor", new Color(brightness, brightness, brightness, 1f));
             if (baseColor != null) mat.SetTexture("_BaseMap", baseColor);
@@ -439,8 +472,6 @@ namespace SailingGame.EditorTools
                 mat.SetFloat("_SpecularHighlights", 0f);
                 mat.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
             }
-            AssetDatabase.CreateAsset(mat, path);
-            return mat;
         }
 
         static Texture2D Colour(string name) => Import(Tex + name + "_baseColor.png", false, false);

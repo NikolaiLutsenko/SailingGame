@@ -28,7 +28,7 @@ Material:
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _AlbedoArr:
-        m_Texture: {fileID: 18700000, guid: 1cdbbf0f8bc0ba74992af45760daba75, type: 2}
+        m_Texture: {fileID: 18700000, guid: 20de0d8603ad4f2515974ebf1b0eb5c3, type: 2}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _LandNrm:
@@ -36,7 +36,7 @@ Material:
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _NormalArr:
-        m_Texture: {fileID: 18700000, guid: b9adbb849427cee4080260d374983b29, type: 2}
+        m_Texture: {fileID: 18700000, guid: 3e4b64d035c06aa8b7d9f7a37b4443dd, type: 2}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     m_Ints: []
@@ -47,10 +47,15 @@ Material:
     - _AOStrength: {r: 1, g: 0.45, b: 0, a: 0}
     - _BorderWarp: {r: 16, g: 5, b: 0, a: 0}
     - _Canopy: {r: 0.85, g: 0, b: 0, a: 0}
+    - _CanopyShade: {r: 0.45, g: 0.12, b: 0.7, a: 230}
     - _DetailNormal: {r: 0.6, g: 45, b: 0, a: 0}
+    - _Eco: {r: 0, g: 0, b: 0, a: 0}
+    - _FarCut: {r: 600, g: 900, b: 0, a: 0}
+    - _Foreign: {r: 0.75, g: 0, b: 0, a: 0}
     - _ForestFloor: {r: 0.7, g: 0, b: 0, a: 0}
     - _Ledge: {r: 0.9, g: 0.8, b: 0.09, a: 0.9}
     - _MacroVar: {r: 0.2, g: 1, b: 0, a: 0}
+    - _Parallax: {r: 0.35, g: 40, b: 0, a: 0}
     - _Streaks: {r: 0.28, g: 0, b: 0, a: 0}
     - _Wet: {r: 1.2, g: 0.7, b: 0.85, a: 14}
   m_BuildTextureStacks: []
