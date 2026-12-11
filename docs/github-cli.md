@@ -18,3 +18,21 @@ gh project item-edit --id <id картки> --project-id PVT_kwHOAcic7M4BvZr4 --
 ```
 
 Id статусів: Backlog `390a888a` · Todo `f75ad846` · In Progress `47fc9ee4` · Testing `002ad893` · Done `98236657`
+
+## Ченджлог
+
+```sh
+# Impact
+gh project item-edit --id <id картки> --project-id PVT_kwHOAcic7M4BvZr4 --field-id PVTSSF_lAHOAcic7M4BvZr4zhtcjKc --single-select-option-id <id рівня>
+
+# рядок Changelog
+gh project item-edit --id <id картки> --project-id PVT_kwHOAcic7M4BvZr4 --field-id PVTF_lAHOAcic7M4BvZr4zhtcjKk --text "..."
+
+# усі записи: рівень, номер, автор, рядок
+gh project item-list 2 --owner NikolaiLutsenko --limit 500 --format json --jq '.items[] | select(.status=="Done" and .impact) | [.impact, "#\(.content.number)", (.assignees // [] | join(",")), .changelog] | @tsv'
+
+# які задачі закрито з дати
+gh issue list --repo NikolaiLutsenko/SailingGame --state closed --search "closed:>=2026-12-11" --json number,closedAt
+```
+
+Id рівнів: 🔴 High `e12f6844` · 🟡 Medium `b3be1403` · ⚪ Low `d37ff3be`
