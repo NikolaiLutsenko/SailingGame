@@ -77,6 +77,8 @@ namespace SailingGame.Ship
         [Range(0f, 1f)] public float stormBelly = 0.3f;
         [Tooltip("Head to wind the wind presses on the front of the canvas: belly backwards, fraction of a full belly")]
         [Range(0f, 0.5f)] public float backwindBelly = 0.12f;
+        [Tooltip("Square sails with the wind from ahead (aback): how far they are pressed back onto the masts, the same measure")]
+        [Range(0f, 1f)] public float abackBelly = 0.55f;
         [Tooltip("Square sails: how far the deepest point moves across toward leeward when the wind hits the sail at an angle")]
         [Range(0f, 1f)] public float bellySkew = 0.6f;
         [Tooltip("Square sails: how much the belly is also blown sideways (downwind) when the wind hits the sail at an angle")]
@@ -514,6 +516,9 @@ namespace SailingGame.Ship
             if (leads != null)
                 foreach (var c in leads.corners)
                     if (c.kind == SailRopeLeads.Kind.Lee) sheetLeads[c.sail] = c;
+            mastBehind = new SailRopeLeads.Mast[sails.Length];
+            if (leads?.masts != null)
+                foreach (var m in leads.masts) mastBehind[m.sail] = m;
             UpdateWind(true);
             for (int i = 0; i < sails.Length; i++) dyn[i] = BellyTarget(i, 0f);
             UpdateVisuals(0f);
@@ -521,6 +526,8 @@ namespace SailingGame.Ship
             if (GetComponent<ShipSailRopes>() == null) gameObject.AddComponent<ShipSailRopes>();
         }
 
+        SailRopeLeads.Mast[] mastBehind;        // square sails: the mast behind (null = not known)
+        float aback;                            // 0..1: the wind presses the square sails back onto the masts
         SailRopeLeads.Corner[] sheetLeads;      // jibs and staysails: where the sheet leads (null = not known)
 
         /// <summary>Where a jib's or staysail's sheet leads now: the lee side, over the ship as the sail goes over.</summary>
@@ -634,6 +641,8 @@ namespace SailingGame.Ship
                 float twa = wind.TrueWindAngle(bow);
                 // Head to wind the sails can't fill: they go slack and flog
                 targetFill = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(36f, 56f, twa));
+                float targetAback = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(40f, 18f, twa));
+                aback = instant ? targetAback : Mathf.Lerp(aback, targetAback, 1f - Mathf.Exp(-Time.deltaTime * 2f));
                 targetGust = Mathf.Clamp(wind.Speed / Mathf.Max(wind.baseSpeed, 0.1f), 0.7f, 1.4f) *
                              Mathf.Clamp(wind.baseSpeed / 8f, 0.5f, 1.2f);
                 targetGustRaw = targetGust;
@@ -719,7 +728,8 @@ namespace SailingGame.Ship
         {
             float own = (Mathf.PerlinNoise(time * 0.45f, i * 3.7f) - 0.5f) * 2f;
             float local = puff != null && i < puff.Length ? puff[i] : 1f;
-            return BellyAmount * targetGustRaw * local * (1f + runningBelly * run) * (1f + bellyFlicker * own);
+            float amount = sails[i].kind == SailKind.Square ? Mathf.Lerp(BellyAmount, -abackBelly, aback) : BellyAmount;
+            return amount * targetGustRaw * local * (1f + runningBelly * run) * (1f + bellyFlicker * own);
         }
 
         /// <summary>The canvas has mass: the belly follows the wind as a damped spring, so a gust fills it with a small snap.</summary>
@@ -807,13 +817,24 @@ namespace SailingGame.Ship
             // The belly: the cloth bends, it does not stretch. Torn cloth holds less wind
             // (the gust factor in dyn stops growing at ~10 m/s: up to 30% more on top of it by a storm, the user 2026-12-11)
             float storm = 1f + stormBelly * Mathf.InverseLerp(7f, 14f, WindSystem.Instance != null ? WindSystem.Instance.baseSpeed : 0f);
-            f.bend = Mathf.Clamp(SailShapeJob.FullBend * dyn[index] * (1f - 0.45f * Wear(index)), -0.5f, 2.1f) * storm * sheeted * Mathf.Sqrt(sheeted);
+            f.bend = Mathf.Clamp(SailShapeJob.FullBend * dyn[index] * (1f - 0.45f * Wear(index)), -0.9f, 2.1f) * storm * sheeted * Mathf.Sqrt(sheeted);
             // A course (free foot, no yard below) hangs by its clews on long ropes; the others are sheeted to the yardarms below
             bool course = s.footBelly > 0.5f;
             f.cut = course ? 1f : 1.03f;
             f.sheetPlay = course ? Mathf.Max(1.01f, 0.12f * height) : 0.3f;
             f.roll = roll;
             f.gather = gather;
+            f.slack *= 1f - 0.7f * aback;       // pressed onto the mast it does not flog
+            var mast = mastBehind[index];
+            if (mast != null && s.frame != null)
+            {
+                f.mast = 1;
+                // Which way the ship's length lies in the yard's frame (the yard braced round, the mast stays)
+                Vector3 ahead = Quaternion.Inverse(s.frame.localRotation) * new Vector3(0f, 0f, hull.bowSign);
+                var dir = new Unity.Mathematics.float2(ahead.x, ahead.z);
+                f.mastHead = dir * (mast.head - SailShapeJob.MastRadius);
+                f.mastFoot = dir * (mast.foot - SailShapeJob.MastRadius);
+            }
             // While the sail comes down its foot hangs free; once fully set the sheets pull it to the yard below
             f.footBelly = Mathf.Lerp(0.8f, s.footBelly, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.85f, 1f, deployed)));
             // Wind across the sail (in the yard's frame): the deepest point moves toward leeward and the canvas leans downwind

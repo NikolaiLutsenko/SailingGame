@@ -91,7 +91,7 @@ namespace SailingGame.EditorTools
                 var feet = ShroudFeet();
                 var corners = new List<SailRopeLeads.Corner>();
                 for (int i = 0; i < sails.sails.Length; i++) AddCorners(i, feet, corners);
-                return new SailRopeLeads.ShipLeads { key = key, corners = corners.ToArray(), braces = Braces() };
+                return new SailRopeLeads.ShipLeads { key = key, corners = corners.ToArray(), braces = Braces(), masts = Masts() };
             }
 
             void AddCorners(int i, List<float> feet, List<SailRopeLeads.Corner> list)
@@ -367,6 +367,40 @@ namespace SailingGame.EditorTools
                         }
                         list.Add(new SailRopeLeads.Brace { rope = r.filter.name, index = k, to = to });
                     }
+                }
+                return list.ToArray();
+            }
+
+            /// <summary>The fore side of the mast behind every square sail, for the canvas laid back against it.</summary>
+            SailRopeLeads.Mast[] Masts()
+            {
+                var list = new List<SailRopeLeads.Mast>();
+                for (int i = 0; i < sails.sails.Length; i++)
+                {
+                    var s = sails.sails[i];
+                    if (s.kind != ShipSails.SailKind.Square || s.frame == null) continue;
+                    Vector3 pivot = hull.transform.InverseTransformPoint(s.frame.position);
+                    float top = pivot.y + s.p0.y, bottom = pivot.y + s.p1.y;
+                    var m = new SailRopeLeads.Mast { sail = i, head = float.MinValue, foot = float.MinValue };
+                    for (int k = 0; k <= 12; k++)
+                    {
+                        float y = Mathf.Lerp(top, bottom, k / 12f), front = float.MinValue;
+                        foreach (var t in masts)
+                        {
+                            float d = (t.b.y - t.c.y) * (t.a.x - t.c.x) + (t.c.x - t.b.x) * (t.a.y - t.c.y);
+                            if (Mathf.Abs(d) < 1e-8f) continue;
+                            float u = ((t.b.y - t.c.y) * (hull.centerX - t.c.x) + (t.c.x - t.b.x) * (y - t.c.y)) / d;
+                            float v = ((t.c.y - t.a.y) * (hull.centerX - t.c.x) + (t.a.x - t.c.x) * (y - t.c.y)) / d;
+                            if (u < 0f || v < 0f || u + v > 1f) continue;
+                            float ahead = (u * t.a.z + v * t.b.z + (1f - u - v) * t.c.z - pivot.z) * bow;
+                            if (ahead > -3f && ahead < 0.4f) front = Mathf.Max(front, ahead);
+                        }
+                        if (k <= 6) m.head = Mathf.Max(m.head, front);
+                        if (k >= 6) m.foot = Mathf.Max(m.foot, front);
+                    }
+                    if (m.head < -3f || m.foot < -3f) { Debug.LogWarning($"[RopeLeads]   {s.name}: no mast found behind it"); continue; }
+                    Debug.Log($"[RopeLeads]   {s.name}: the mast {m.head:F2} .. {m.foot:F2} m before its yard");
+                    list.Add(m);
                 }
                 return list.ToArray();
             }
