@@ -304,7 +304,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 3244827}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -318,7 +318,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 3244827}
-  m_Mesh: {fileID: 4300000, guid: 45152f3e1900d2ce3f8076be9f53276e, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 9d8144e6e22bec897549b4075be73733, type: 2}
 --- !u!23 &3244830
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -3367,7 +3367,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 27716994}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -3381,7 +3381,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 27716994}
-  m_Mesh: {fileID: 4300000, guid: 6195d8e75aa2fb83246be188eb9a5e4e, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 77e401f6a436911847e2639bfd8145ad, type: 2}
 --- !u!23 &27716997
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -3906,7 +3906,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 32685222}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -3920,7 +3920,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 32685222}
-  m_Mesh: {fileID: 4300000, guid: f4effdc454445dd50a4e693bed43474d, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 6d5cba4b75079ffebd17549cd5194bd9, type: 2}
 --- !u!23 &32685225
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -4762,7 +4762,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 38994061}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -4776,7 +4776,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 38994061}
-  m_Mesh: {fileID: 4300000, guid: 164db4f3b5f1a2d06fbfe306086ec73b, type: 2}
+  m_Mesh: {fileID: 4300000, guid: ea88e6e58f71ad359ca5069e19390912, type: 2}
 --- !u!23 &38994064
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -8115,8 +8115,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 67394796}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.008726535, y: -0, z: -0, w: 0.9999619}
-  m_LocalPosition: {x: 0, y: -6.671356, z: -24.782711}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -8129,7 +8129,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 67394796}
-  m_Mesh: {fileID: 4300000, guid: 5a356bbdd5e79ee2aade40f813145785, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 3b0a242f2fa659076f2ba5d2651caf7e, type: 2}
 --- !u!23 &67394799
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -9269,14 +9269,19 @@ MonoBehaviour:
   idleSail: 0
   lookAhead: 8
   clearance: 1.3
+  shoreWeight: 4
+  shoreGuardShare: 0.7
+  escapeReplan: 0.6
+  shoreLapseLevel: 1
+  refugeWeight: 1.5
+  refugeSearch: 1500
   helmLead: 2.5
-  helmFullAt: 20
+  helmHardWithin: 10
   maxFireTurn: 50
   volleyMargin: 1
   fireHelmFullAt: 8
   fireNoGo: 40
   decisionSharpness: 6
-  windRollEvery: 15
   ramRange: 350
   ramTime: 45
   minRamSpeed: 3
@@ -9284,9 +9289,11 @@ MonoBehaviour:
   planCommit: 2
   planHurt: 0.12
   planHurtOver: 2.5
+  closeInRiskScale: 1.5
   blunderVeto: 0.8
   feintMaxRange: 300
   cantRunRig: 0.2
+  smallShipShoreMargin: 2
   convergePatienceAfter: 8
   convergePatienceDecay: 0.03
   convergePatienceFloor: 0.25
@@ -9297,6 +9304,23 @@ MonoBehaviour:
   showDebug: 1
   log: 1
   stateLogInterval: 2
+  riskHullShare: 0.45
+  herFireComes: 0.55
+  herFireComesQuiet: 0.22
+  herGunArc: 25
+  riskMen: 0.5
+  ramDodgeReact: 2
+  ramDodgeAngle: 35
+  roundRangeBase: 220
+  farReach: 450
+  grapeNear: 175
+  tacRepairRiskScale: 1.8
+  deferBearWithin: 6
+  deferNear: 180
+  deferFar: 280
+  deferFloodMax: 0.6
+  longSwingShare: 0.72
+  turnPlanScale: 1.23
 --- !u!114 &79501447
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -9388,8 +9412,8 @@ LODGroup:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 79501445}
   serializedVersion: 2
-  m_LocalReferencePoint: {x: 0, y: 27.392227, z: 14.828867}
-  m_Size: 103.30589
+  m_LocalReferencePoint: {x: 0, y: 27.39223, z: 14.832451}
+  m_Size: 103.29878
   m_FadeMode: 0
   m_AnimateCrossFading: 0
   m_LastLODIsBillboard: 0
@@ -9995,8 +10019,8 @@ MonoBehaviour:
     kind: 1
     frame: {fileID: 0}
     p0: {x: -0.000026226044, y: 15.905574, z: 42.672318}
-    p1: {x: -0.000026226044, y: 19.948684, z: 27.458678}
-    p2: {x: -0.000026226044, y: 13.435836, z: 32.022838}
+    p1: {x: -0.000026226044, y: 19.948685, z: 27.458677}
+    p2: {x: -0.000026226044, y: 13.435836, z: 32.02284}
     p3: {x: 0, y: 0, z: 0}
     w0: 0
     w1: 0
@@ -10028,8 +10052,8 @@ MonoBehaviour:
     kind: 1
     frame: {fileID: 0}
     p0: {x: -0.000026226044, y: 26.119774, z: 21.108019}
-    p1: {x: -0.000026226044, y: 40.233268, z: 0.831694}
-    p2: {x: -0.000026226044, y: 28.701731, z: 6.914545}
+    p1: {x: -0.000026226044, y: 40.23327, z: 0.831694}
+    p2: {x: -0.000026226044, y: 28.70173, z: 6.914545}
     p3: {x: 0, y: 0, z: 0}
     w0: 0
     w1: 0
@@ -10116,10 +10140,14 @@ MonoBehaviour:
     m_PostInfinity: 2
     m_RotationOrder: 4
   braceSpeed: 8
+  trimLossPower: 1.5
   squareBelly: 0.34
   foreAftBelly: 0.125
+  jibBelly: 0.1
   runningBelly: 0.3
+  stormBelly: 0.3
   backwindBelly: 0.12
+  abackBelly: 0.55
   bellySkew: 0.6
   bellySideShift: 0.25
   columns: 16
@@ -10857,6 +10885,11 @@ MonoBehaviour:
   blastWaveHeight: 0.5
   blastWavelength: 5.2
   blastWaveBias: 0.75
+  suppressRadius: 4
+  suppressDeck: 1.2
+  suppressK: 1
+  suppressCap: 0.4
+  firstBroadsideSpread: 0.85
   crewToManAllGuns: 0.75
   freeSwitchWindow: 3
   convergeTime: 7
@@ -10952,6 +10985,9 @@ MonoBehaviour:
   wreckHeel: {x: 3, y: 4}
   maxWreckHeel: 5
   wreckSettle: 2.5
+  partHang: {x: 100, y: 125}
+  topmastRaiseTime: 30
+  topgallantRaiseTime: 20
 --- !u!114 &79501456
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -11523,6 +11559,13 @@ MonoBehaviour:
   lightRange: 28
   lightColor: {r: 1, g: 0.55, b: 0.22, a: 1}
   testBurnTime: 90
+  fireGrowth: 0.02
+  fireMaxSize: 3
+  fireFightRate: 0.12
+  fireSpreadSize: 1.5
+  fireSpreadEvery: 20
+  fireSpreadRadius: 4
+  maxFires: 6
   markSize: {x: 2.6, y: 3.8}
   markBurnTime: 18
   maxMarks: 24
@@ -11572,6 +11615,10 @@ MonoBehaviour:
   repairPerMast: 19
   mastRepairTo: 0.7
   repairPerFallenMast: 18
+  rudderRepairTo: 0.7
+  rudderRepairTime: 25
+  zoneRepairTo: 0.3
+  zoneRepairRate: 0.02
   sailMendSpeed: 0.03
   sailMendTime: 30
   dryPumpBoost: 6
@@ -11590,6 +11637,9 @@ MonoBehaviour:
   floodedSpeedLoss: 0.45
   floodedTurnLoss: 0.35
   floodedReloadPenalty: 0.6
+  sailLossSlow: 1
+  turnLossSlow: 0.15
+  gunLossSlow: 0.5
 --- !u!114 &79501460
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -11642,6 +11692,10 @@ MonoBehaviour:
   yardHitDamage: 10
   sailHitDamage: 2.8
   sectionHP: 220
+  topgallantAt: 45
+  topmastAt: 75
+  breakTopChance: 0.35
+  breakMiddleChance: 0.35
   speedWithNoRig: 0
   crewMax: 1050
   killedBelowDeck: {x: 0, y: 1}
@@ -11650,6 +11704,38 @@ MonoBehaviour:
   gunHitNear: 0.5
   gunHitFar: 1.2
   gunHitDamage: 130
+  zoneShare: 0.25
+  fatigueDamage: 0.5
+  fatiguePenetration: 0.4
+  sternToughness: 0.4
+  bowToughness: 0.7
+  glanceDamage: 0.25
+  stuckCrew: 0.25
+  rakeRunFull: 45
+  rakeCrew: 3
+  rakeCrewMax: 4
+  rakeGunsMax: 3
+  grapeIntact: 0.6
+  grapeWrecked: 1.3
+  magazineRadius: 8
+  magazineWarn: 20
+  magazineFuse: 20
+  blastRadius: 80
+  blastHP: 600
+  blastCrew: 0.15
+  rudderHitDamage: 35
+  tillerChance: 0.3
+  rudderJamTime: 12
+  wheelDownTime: 10
+  moduleRadius: 1.5
+  pumpsHitRate: 0.5
+  galleyFireChance: 0.35
+  wheelGrapeChance: 0.25
+  chargeBlastChance: 0.15
+  chargeBlastKills: {x: 3, y: 8}
+  chargeBlastRadius: 3
+  chargeBlastGunDamage: 60
+  deckCrewShare: 0.3
   showStatus: 1
   barWidth: 170
   barHeight: 9
@@ -11975,6 +12061,7 @@ MonoBehaviour:
   speedWithRaggedSails: 0.7
   turnWithRaggedSails: 0.75
   accelerationWithRaggedSails: 0.6
+  turnWithNoRudder: 0.45
   turnRadius: 60
   maxTurnRate: 12
   turnRadiusInLengths: 1.5
@@ -11984,6 +12071,8 @@ MonoBehaviour:
   noSailTurn: {x: 0.6, y: 1.25}
   fullSailTurn: {x: 1.3, y: 0.8}
   lateralDrag: 1.5
+  windHeelAtBeam: {x: 5.5, y: 3.5}
+  windHeelMax: 8
 --- !u!114 &79501463
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -12143,6 +12232,8 @@ MonoBehaviour:
   - 0
   - 0
   - 1.2915958
+  bowWaveHeight: 0.8
+  bowWaveFullSpeed: 16
   shelterStrength: 0.75
   shelterLength: 70
   shelterFadeSpeed: {x: 1, y: 4}
@@ -13594,7 +13685,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 96710749}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -13608,7 +13699,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 96710749}
-  m_Mesh: {fileID: 4300000, guid: f640dd358611c5712c796f24c08f7aab, type: 2}
+  m_Mesh: {fileID: 4300000, guid: de32a6e350dd6273c11d3e637ae48b83, type: 2}
 --- !u!23 &96710752
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -16088,7 +16179,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 121750397}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -16102,7 +16193,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 121750397}
-  m_Mesh: {fileID: 4300000, guid: 164db4f3b5f1a2d06fbfe306086ec73b, type: 2}
+  m_Mesh: {fileID: 4300000, guid: ea88e6e58f71ad359ca5069e19390912, type: 2}
 --- !u!23 &121750400
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -17993,7 +18084,7 @@ LODGroup:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 135063291}
   serializedVersion: 2
-  m_LocalReferencePoint: {x: 0, y: 28.59153, z: 16.146803}
+  m_LocalReferencePoint: {x: 0, y: 28.592003, z: 16.146803}
   m_Size: 102.73131
   m_FadeMode: 0
   m_AnimateCrossFading: 0
@@ -18568,8 +18659,8 @@ MonoBehaviour:
     kind: 1
     frame: {fileID: 0}
     p0: {x: 0.000015735626, y: 16.7251, z: 43.748806}
-    p1: {x: 0.000015735626, y: 21.051175, z: 29.352953}
-    p2: {x: 0.000015735626, y: 14.408765, z: 33.671718}
+    p1: {x: 0.000015735626, y: 21.051174, z: 29.352953}
+    p2: {x: 0.000015735626, y: 14.408765, z: 33.67172}
     p3: {x: 0, y: 0, z: 0}
     w0: 0
     w1: 0
@@ -18689,10 +18780,14 @@ MonoBehaviour:
     m_PostInfinity: 2
     m_RotationOrder: 4
   braceSpeed: 8
+  trimLossPower: 1.5
   squareBelly: 0.34
   foreAftBelly: 0.125
+  jibBelly: 0.1
   runningBelly: 0.3
+  stormBelly: 0.3
   backwindBelly: 0.12
+  abackBelly: 0.55
   bellySkew: 0.6
   bellySideShift: 0.25
   columns: 16
@@ -19334,6 +19429,11 @@ MonoBehaviour:
   blastWaveHeight: 0.5
   blastWavelength: 5.2
   blastWaveBias: 0.75
+  suppressRadius: 4
+  suppressDeck: 1.2
+  suppressK: 1
+  suppressCap: 0.4
+  firstBroadsideSpread: 0.85
   crewToManAllGuns: 0.75
   freeSwitchWindow: 3
   convergeTime: 7
@@ -19429,6 +19529,9 @@ MonoBehaviour:
   wreckHeel: {x: 3, y: 4}
   maxWreckHeel: 5
   wreckSettle: 2.5
+  partHang: {x: 100, y: 125}
+  topmastRaiseTime: 30
+  topgallantRaiseTime: 20
 --- !u!114 &135063303
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -20000,6 +20103,13 @@ MonoBehaviour:
   lightRange: 28
   lightColor: {r: 1, g: 0.55, b: 0.22, a: 1}
   testBurnTime: 90
+  fireGrowth: 0.02
+  fireMaxSize: 3
+  fireFightRate: 0.12
+  fireSpreadSize: 1.5
+  fireSpreadEvery: 20
+  fireSpreadRadius: 4
+  maxFires: 6
   markSize: {x: 2.6, y: 3.8}
   markBurnTime: 18
   maxMarks: 24
@@ -20049,6 +20159,10 @@ MonoBehaviour:
   repairPerMast: 19
   mastRepairTo: 0.7
   repairPerFallenMast: 18
+  rudderRepairTo: 0.7
+  rudderRepairTime: 25
+  zoneRepairTo: 0.3
+  zoneRepairRate: 0.02
   sailMendSpeed: 0.03
   sailMendTime: 30
   dryPumpBoost: 6
@@ -20067,6 +20181,9 @@ MonoBehaviour:
   floodedSpeedLoss: 0.45
   floodedTurnLoss: 0.35
   floodedReloadPenalty: 0.6
+  sailLossSlow: 1
+  turnLossSlow: 0.15
+  gunLossSlow: 0.5
 --- !u!114 &135063307
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -20119,6 +20236,10 @@ MonoBehaviour:
   yardHitDamage: 10
   sailHitDamage: 2.8
   sectionHP: 220
+  topgallantAt: 45
+  topmastAt: 75
+  breakTopChance: 0.35
+  breakMiddleChance: 0.35
   speedWithNoRig: 0
   crewMax: 850
   killedBelowDeck: {x: 0, y: 1}
@@ -20127,6 +20248,38 @@ MonoBehaviour:
   gunHitNear: 0.5
   gunHitFar: 1.2
   gunHitDamage: 130
+  zoneShare: 0.25
+  fatigueDamage: 0.5
+  fatiguePenetration: 0.4
+  sternToughness: 0.4
+  bowToughness: 0.7
+  glanceDamage: 0.25
+  stuckCrew: 0.25
+  rakeRunFull: 45
+  rakeCrew: 3
+  rakeCrewMax: 4
+  rakeGunsMax: 3
+  grapeIntact: 0.6
+  grapeWrecked: 1.3
+  magazineRadius: 8
+  magazineWarn: 20
+  magazineFuse: 20
+  blastRadius: 80
+  blastHP: 600
+  blastCrew: 0.15
+  rudderHitDamage: 35
+  tillerChance: 0.3
+  rudderJamTime: 12
+  wheelDownTime: 10
+  moduleRadius: 1.5
+  pumpsHitRate: 0.5
+  galleyFireChance: 0.35
+  wheelGrapeChance: 0.25
+  chargeBlastChance: 0.15
+  chargeBlastKills: {x: 3, y: 8}
+  chargeBlastRadius: 3
+  chargeBlastGunDamage: 60
+  deckCrewShare: 0.3
   showStatus: 1
   barWidth: 170
   barHeight: 9
@@ -20468,6 +20621,7 @@ MonoBehaviour:
   speedWithRaggedSails: 0.7
   turnWithRaggedSails: 0.75
   accelerationWithRaggedSails: 0.6
+  turnWithNoRudder: 0.45
   turnRadius: 60
   maxTurnRate: 12
   turnRadiusInLengths: 1.5
@@ -20477,6 +20631,8 @@ MonoBehaviour:
   noSailTurn: {x: 0.6, y: 1.25}
   fullSailTurn: {x: 1.3, y: 0.8}
   lateralDrag: 1.5
+  windHeelAtBeam: {x: 5.5, y: 3.5}
+  windHeelMax: 8
 --- !u!114 &135063311
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -20685,6 +20841,8 @@ MonoBehaviour:
   - 0
   - 0
   - 1.5141842
+  bowWaveHeight: 0.8
+  bowWaveFullSpeed: 16
   shelterStrength: 0.75
   shelterLength: 70
   shelterFadeSpeed: {x: 1, y: 4}
@@ -28989,7 +29147,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 218437008}
-  m_Mesh: {fileID: 4300000, guid: 113e3a722224c71afab5ea8077f57588, type: 2}
+  m_Mesh: {fileID: 4300000, guid: ac29808c4c1c45f42c2382755e9965b0, type: 2}
 --- !u!4 &218437011
 Transform:
   m_ObjectHideFlags: 0
@@ -28998,8 +29156,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 218437008}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.026176948, y: -0, z: -0, w: 0.99965733}
-  m_LocalPosition: {x: 0, y: -8.44599, z: 15.478977}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -30158,14 +30316,19 @@ MonoBehaviour:
   idleSail: 0
   lookAhead: 8
   clearance: 1.3
+  shoreWeight: 4
+  shoreGuardShare: 0.7
+  escapeReplan: 0.6
+  shoreLapseLevel: 1
+  refugeWeight: 1.5
+  refugeSearch: 1500
   helmLead: 2.5
-  helmFullAt: 20
+  helmHardWithin: 10
   maxFireTurn: 50
   volleyMargin: 1
   fireHelmFullAt: 8
   fireNoGo: 40
   decisionSharpness: 6
-  windRollEvery: 15
   ramRange: 350
   ramTime: 45
   minRamSpeed: 3
@@ -30173,9 +30336,11 @@ MonoBehaviour:
   planCommit: 2
   planHurt: 0.12
   planHurtOver: 2.5
+  closeInRiskScale: 1.5
   blunderVeto: 0.8
   feintMaxRange: 300
   cantRunRig: 0.2
+  smallShipShoreMargin: 2
   convergePatienceAfter: 8
   convergePatienceDecay: 0.03
   convergePatienceFloor: 0.25
@@ -30186,6 +30351,23 @@ MonoBehaviour:
   showDebug: 1
   log: 1
   stateLogInterval: 2
+  riskHullShare: 0.45
+  herFireComes: 0.55
+  herFireComesQuiet: 0.22
+  herGunArc: 25
+  riskMen: 0.5
+  ramDodgeReact: 2
+  ramDodgeAngle: 35
+  roundRangeBase: 220
+  farReach: 450
+  grapeNear: 175
+  tacRepairRiskScale: 1.8
+  deferBearWithin: 6
+  deferNear: 180
+  deferFar: 280
+  deferFloodMax: 0.6
+  longSwingShare: 0.72
+  turnPlanScale: 1.23
 --- !u!114 &226471379
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -30515,10 +30697,14 @@ MonoBehaviour:
     m_PostInfinity: 2
     m_RotationOrder: 4
   braceSpeed: 8
+  trimLossPower: 1.5
   squareBelly: 0.34
   foreAftBelly: 0.125
+  jibBelly: 0.1
   runningBelly: 0.3
+  stormBelly: 0.3
   backwindBelly: 0.12
+  abackBelly: 0.55
   bellySkew: 0.6
   bellySideShift: 0.25
   columns: 16
@@ -30599,6 +30785,9 @@ MonoBehaviour:
   wreckHeel: {x: 3, y: 4}
   maxWreckHeel: 5
   wreckSettle: 2.5
+  partHang: {x: 100, y: 125}
+  topmastRaiseTime: 30
+  topgallantRaiseTime: 20
 --- !u!114 &226471385
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -31249,6 +31438,11 @@ MonoBehaviour:
   blastWaveHeight: 0.5
   blastWavelength: 5.2
   blastWaveBias: 0.75
+  suppressRadius: 4
+  suppressDeck: 1.2
+  suppressK: 1
+  suppressCap: 0.4
+  firstBroadsideSpread: 0.85
   crewToManAllGuns: 0.75
   freeSwitchWindow: 3
   convergeTime: 7
@@ -31309,6 +31503,13 @@ MonoBehaviour:
   lightRange: 28
   lightColor: {r: 1, g: 0.55, b: 0.22, a: 1}
   testBurnTime: 90
+  fireGrowth: 0.02
+  fireMaxSize: 3
+  fireFightRate: 0.12
+  fireSpreadSize: 1.5
+  fireSpreadEvery: 20
+  fireSpreadRadius: 4
+  maxFires: 6
   markSize: {x: 2.6, y: 3.8}
   markBurnTime: 18
   maxMarks: 24
@@ -31358,6 +31559,10 @@ MonoBehaviour:
   repairPerMast: 19
   mastRepairTo: 0.7
   repairPerFallenMast: 18
+  rudderRepairTo: 0.7
+  rudderRepairTime: 25
+  zoneRepairTo: 0.3
+  zoneRepairRate: 0.02
   sailMendSpeed: 0.03
   sailMendTime: 30
   dryPumpBoost: 6
@@ -31376,6 +31581,9 @@ MonoBehaviour:
   floodedSpeedLoss: 0.45
   floodedTurnLoss: 0.35
   floodedReloadPenalty: 0.6
+  sailLossSlow: 1
+  turnLossSlow: 0.15
+  gunLossSlow: 0.5
 --- !u!114 &226471391
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -31428,6 +31636,10 @@ MonoBehaviour:
   yardHitDamage: 10
   sailHitDamage: 2.8
   sectionHP: 220
+  topgallantAt: 45
+  topmastAt: 75
+  breakTopChance: 0.35
+  breakMiddleChance: 0.35
   speedWithNoRig: 0
   crewMax: 250
   killedBelowDeck: {x: 0, y: 1}
@@ -31436,6 +31648,38 @@ MonoBehaviour:
   gunHitNear: 0.5
   gunHitFar: 1.2
   gunHitDamage: 130
+  zoneShare: 0.25
+  fatigueDamage: 0.5
+  fatiguePenetration: 0.4
+  sternToughness: 0.4
+  bowToughness: 0.7
+  glanceDamage: 0.25
+  stuckCrew: 0.25
+  rakeRunFull: 45
+  rakeCrew: 3
+  rakeCrewMax: 4
+  rakeGunsMax: 3
+  grapeIntact: 0.6
+  grapeWrecked: 1.3
+  magazineRadius: 8
+  magazineWarn: 20
+  magazineFuse: 20
+  blastRadius: 80
+  blastHP: 600
+  blastCrew: 0.15
+  rudderHitDamage: 35
+  tillerChance: 0.3
+  rudderJamTime: 12
+  wheelDownTime: 10
+  moduleRadius: 1.5
+  pumpsHitRate: 0.5
+  galleyFireChance: 0.35
+  wheelGrapeChance: 0.25
+  chargeBlastChance: 0.15
+  chargeBlastKills: {x: 3, y: 8}
+  chargeBlastRadius: 3
+  chargeBlastGunDamage: 60
+  deckCrewShare: 0.3
   showStatus: 1
   barWidth: 170
   barHeight: 9
@@ -31761,6 +32005,7 @@ MonoBehaviour:
   speedWithRaggedSails: 0.7
   turnWithRaggedSails: 0.75
   accelerationWithRaggedSails: 0.6
+  turnWithNoRudder: 0.45
   turnRadius: 60
   maxTurnRate: 12
   turnRadiusInLengths: 1.5
@@ -31770,6 +32015,8 @@ MonoBehaviour:
   noSailTurn: {x: 0.6, y: 1.25}
   fullSailTurn: {x: 1.3, y: 0.8}
   lateralDrag: 1.5
+  windHeelAtBeam: {x: 5.5, y: 3.5}
+  windHeelMax: 8
 --- !u!114 &226471394
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -31929,6 +32176,8 @@ MonoBehaviour:
   - 0
   - 0
   - 0.5246601
+  bowWaveHeight: 0.8
+  bowWaveFullSpeed: 16
   shelterStrength: 0.75
   shelterLength: 70
   shelterFadeSpeed: {x: 1, y: 4}
@@ -33852,7 +34101,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 240692789}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -33866,7 +34115,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 240692789}
-  m_Mesh: {fileID: 4300000, guid: 46b4919f1bf1a6032142aa9f504876fc, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 56ef79f0f1c895512b3508b667cc9e99, type: 2}
 --- !u!23 &240692792
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -37441,7 +37690,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 282113221}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -37455,7 +37704,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 282113221}
-  m_Mesh: {fileID: 4300000, guid: 6195d8e75aa2fb83246be188eb9a5e4e, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 77e401f6a436911847e2639bfd8145ad, type: 2}
 --- !u!23 &282113224
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -38195,14 +38444,19 @@ MonoBehaviour:
   idleSail: 0
   lookAhead: 8
   clearance: 1.3
+  shoreWeight: 4
+  shoreGuardShare: 0.7
+  escapeReplan: 0.6
+  shoreLapseLevel: 1
+  refugeWeight: 1.5
+  refugeSearch: 1500
   helmLead: 2.5
-  helmFullAt: 20
+  helmHardWithin: 10
   maxFireTurn: 50
   volleyMargin: 1
   fireHelmFullAt: 8
   fireNoGo: 40
   decisionSharpness: 6
-  windRollEvery: 15
   ramRange: 350
   ramTime: 45
   minRamSpeed: 3
@@ -38210,9 +38464,11 @@ MonoBehaviour:
   planCommit: 2
   planHurt: 0.12
   planHurtOver: 2.5
+  closeInRiskScale: 1.5
   blunderVeto: 0.8
   feintMaxRange: 300
   cantRunRig: 0.2
+  smallShipShoreMargin: 2
   convergePatienceAfter: 8
   convergePatienceDecay: 0.03
   convergePatienceFloor: 0.25
@@ -38223,6 +38479,23 @@ MonoBehaviour:
   showDebug: 1
   log: 1
   stateLogInterval: 2
+  riskHullShare: 0.45
+  herFireComes: 0.55
+  herFireComesQuiet: 0.22
+  herGunArc: 25
+  riskMen: 0.5
+  ramDodgeReact: 2
+  ramDodgeAngle: 35
+  roundRangeBase: 220
+  farReach: 450
+  grapeNear: 175
+  tacRepairRiskScale: 1.8
+  deferBearWithin: 6
+  deferNear: 180
+  deferFar: 280
+  deferFloodMax: 0.6
+  longSwingShare: 0.72
+  turnPlanScale: 1.23
 --- !u!114 &288882396
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -38314,8 +38587,8 @@ LODGroup:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 288882394}
   serializedVersion: 2
-  m_LocalReferencePoint: {x: 0, y: 28.59153, z: 16.146803}
-  m_Size: 102.73131
+  m_LocalReferencePoint: {x: 0, y: 28.592014, z: 16.146826}
+  m_Size: 102.73135
   m_FadeMode: 0
   m_AnimateCrossFading: 0
   m_LastLODIsBillboard: 0
@@ -38889,8 +39162,8 @@ MonoBehaviour:
     kind: 1
     frame: {fileID: 0}
     p0: {x: 0.000015735626, y: 16.7251, z: 43.748806}
-    p1: {x: 0.000015735626, y: 21.051175, z: 29.352953}
-    p2: {x: 0.000015735626, y: 14.408765, z: 33.671718}
+    p1: {x: 0.000015735626, y: 21.051174, z: 29.352953}
+    p2: {x: 0.000015735626, y: 14.408765, z: 33.67172}
     p3: {x: 0, y: 0, z: 0}
     w0: 0
     w1: 0
@@ -39010,10 +39283,14 @@ MonoBehaviour:
     m_PostInfinity: 2
     m_RotationOrder: 4
   braceSpeed: 8
+  trimLossPower: 1.5
   squareBelly: 0.34
   foreAftBelly: 0.125
+  jibBelly: 0.1
   runningBelly: 0.3
+  stormBelly: 0.3
   backwindBelly: 0.12
+  abackBelly: 0.55
   bellySkew: 0.6
   bellySideShift: 0.25
   columns: 16
@@ -39655,6 +39932,11 @@ MonoBehaviour:
   blastWaveHeight: 0.5
   blastWavelength: 5.2
   blastWaveBias: 0.75
+  suppressRadius: 4
+  suppressDeck: 1.2
+  suppressK: 1
+  suppressCap: 0.4
+  firstBroadsideSpread: 0.85
   crewToManAllGuns: 0.75
   freeSwitchWindow: 3
   convergeTime: 7
@@ -39750,6 +40032,9 @@ MonoBehaviour:
   wreckHeel: {x: 3, y: 4}
   maxWreckHeel: 5
   wreckSettle: 2.5
+  partHang: {x: 100, y: 125}
+  topmastRaiseTime: 30
+  topgallantRaiseTime: 20
 --- !u!114 &288882405
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -40321,6 +40606,13 @@ MonoBehaviour:
   lightRange: 28
   lightColor: {r: 1, g: 0.55, b: 0.22, a: 1}
   testBurnTime: 90
+  fireGrowth: 0.02
+  fireMaxSize: 3
+  fireFightRate: 0.12
+  fireSpreadSize: 1.5
+  fireSpreadEvery: 20
+  fireSpreadRadius: 4
+  maxFires: 6
   markSize: {x: 2.6, y: 3.8}
   markBurnTime: 18
   maxMarks: 24
@@ -40370,6 +40662,10 @@ MonoBehaviour:
   repairPerMast: 19
   mastRepairTo: 0.7
   repairPerFallenMast: 18
+  rudderRepairTo: 0.7
+  rudderRepairTime: 25
+  zoneRepairTo: 0.3
+  zoneRepairRate: 0.02
   sailMendSpeed: 0.03
   sailMendTime: 30
   dryPumpBoost: 6
@@ -40388,6 +40684,9 @@ MonoBehaviour:
   floodedSpeedLoss: 0.45
   floodedTurnLoss: 0.35
   floodedReloadPenalty: 0.6
+  sailLossSlow: 1
+  turnLossSlow: 0.15
+  gunLossSlow: 0.5
 --- !u!114 &288882409
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -40440,6 +40739,10 @@ MonoBehaviour:
   yardHitDamage: 10
   sailHitDamage: 2.8
   sectionHP: 220
+  topgallantAt: 45
+  topmastAt: 75
+  breakTopChance: 0.35
+  breakMiddleChance: 0.35
   speedWithNoRig: 0
   crewMax: 850
   killedBelowDeck: {x: 0, y: 1}
@@ -40448,6 +40751,38 @@ MonoBehaviour:
   gunHitNear: 0.5
   gunHitFar: 1.2
   gunHitDamage: 130
+  zoneShare: 0.25
+  fatigueDamage: 0.5
+  fatiguePenetration: 0.4
+  sternToughness: 0.4
+  bowToughness: 0.7
+  glanceDamage: 0.25
+  stuckCrew: 0.25
+  rakeRunFull: 45
+  rakeCrew: 3
+  rakeCrewMax: 4
+  rakeGunsMax: 3
+  grapeIntact: 0.6
+  grapeWrecked: 1.3
+  magazineRadius: 8
+  magazineWarn: 20
+  magazineFuse: 20
+  blastRadius: 80
+  blastHP: 600
+  blastCrew: 0.15
+  rudderHitDamage: 35
+  tillerChance: 0.3
+  rudderJamTime: 12
+  wheelDownTime: 10
+  moduleRadius: 1.5
+  pumpsHitRate: 0.5
+  galleyFireChance: 0.35
+  wheelGrapeChance: 0.25
+  chargeBlastChance: 0.15
+  chargeBlastKills: {x: 3, y: 8}
+  chargeBlastRadius: 3
+  chargeBlastGunDamage: 60
+  deckCrewShare: 0.3
   showStatus: 1
   barWidth: 170
   barHeight: 9
@@ -40773,6 +41108,7 @@ MonoBehaviour:
   speedWithRaggedSails: 0.7
   turnWithRaggedSails: 0.75
   accelerationWithRaggedSails: 0.6
+  turnWithNoRudder: 0.45
   turnRadius: 60
   maxTurnRate: 12
   turnRadiusInLengths: 1.5
@@ -40782,6 +41118,8 @@ MonoBehaviour:
   noSailTurn: {x: 0.6, y: 1.25}
   fullSailTurn: {x: 1.3, y: 0.8}
   lateralDrag: 1.5
+  windHeelAtBeam: {x: 5.5, y: 3.5}
+  windHeelMax: 8
 --- !u!114 &288882412
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -40941,6 +41279,8 @@ MonoBehaviour:
   - 0
   - 0
   - 1.5141842
+  bowWaveHeight: 0.8
+  bowWaveFullSpeed: 16
   shelterStrength: 0.75
   shelterLength: 70
   shelterFadeSpeed: {x: 1, y: 4}
@@ -44998,8 +45338,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 332970034}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.008726535, y: -0, z: -0, w: 0.9999619}
-  m_LocalPosition: {x: 0, y: -6.671356, z: -24.782711}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -45012,7 +45352,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 332970034}
-  m_Mesh: {fileID: 4300000, guid: 5a356bbdd5e79ee2aade40f813145785, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 3b0a242f2fa659076f2ba5d2651caf7e, type: 2}
 --- !u!23 &332970037
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -46900,7 +47240,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 346275054}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -46914,7 +47254,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 346275054}
-  m_Mesh: {fileID: 4300000, guid: d2c6a8e7ff7cdb510f077a49ec6e89d8, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 985356aafc85f76008a1060f97ca59ec, type: 2}
 --- !u!23 &346275057
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -47805,8 +48145,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 358431591}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.008726535, y: -0, z: -0, w: 0.9999619}
-  m_LocalPosition: {x: 0, y: -5.9505796, z: -22.586111}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -47819,7 +48159,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 358431591}
-  m_Mesh: {fileID: 4300000, guid: 9ee89e8ebab85d3824dde8088ddfb2ff, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 76ac7687ea0083b61464fcab3802fcfa, type: 2}
 --- !u!23 &358431594
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -50426,8 +50766,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 388596315}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.008726535, y: -0, z: -0, w: 0.9999619}
-  m_LocalPosition: {x: 0, y: -6.671356, z: -24.782711}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -50440,7 +50780,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 388596315}
-  m_Mesh: {fileID: 4300000, guid: 5a356bbdd5e79ee2aade40f813145785, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 3b0a242f2fa659076f2ba5d2651caf7e, type: 2}
 --- !u!23 &388596318
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -50862,7 +51202,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 393551999}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -50876,7 +51216,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 393551999}
-  m_Mesh: {fileID: 4300000, guid: 52e3e89664b0313377a4ad938c4ca67b, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 3a111ed7312f9ab8694756397b8b05f1, type: 2}
 --- !u!23 &393552002
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -54757,7 +55097,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 433559608}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -54771,7 +55111,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 433559608}
-  m_Mesh: {fileID: 4300000, guid: 652be1fb8ae6bffa85030101dc211f07, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 2901f851482233c5ee0bb83126403c24, type: 2}
 --- !u!23 &433559611
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -55421,8 +55761,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 439086563}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.017452406, y: -0, z: -0, w: 0.9998477}
-  m_LocalPosition: {x: 0, y: -6.6708145, z: -0.31104454}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -55435,7 +55775,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 439086563}
-  m_Mesh: {fileID: 4300000, guid: 9ca755faac13132229554a6f41e47ce5, type: 2}
+  m_Mesh: {fileID: 4300000, guid: ae60d88bda3218af4b5327767c12b5ef, type: 2}
 --- !u!23 &439086566
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -55602,8 +55942,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 439916599}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.017452406, y: -0, z: -0, w: 0.9998477}
-  m_LocalPosition: {x: 0, y: -6.3184934, z: 3.04002}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -55616,7 +55956,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 439916599}
-  m_Mesh: {fileID: 4300000, guid: ae5f45d1b4b11593ffd7d29a017a6277, type: 2}
+  m_Mesh: {fileID: 4300000, guid: bb454624d0e6eb0dd001a43899356395, type: 2}
 --- !u!23 &439916602
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -59325,7 +59665,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 470336208}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -59339,7 +59679,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 470336208}
-  m_Mesh: {fileID: 4300000, guid: 46b4919f1bf1a6032142aa9f504876fc, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 56ef79f0f1c895512b3508b667cc9e99, type: 2}
 --- !u!23 &470336211
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -61550,7 +61890,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 493417191}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -61564,7 +61904,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 493417191}
-  m_Mesh: {fileID: 4300000, guid: 45152f3e1900d2ce3f8076be9f53276e, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 9d8144e6e22bec897549b4075be73733, type: 2}
 --- !u!23 &493417194
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -62672,14 +63012,19 @@ MonoBehaviour:
   idleSail: 0
   lookAhead: 8
   clearance: 1.3
+  shoreWeight: 4
+  shoreGuardShare: 0.7
+  escapeReplan: 0.6
+  shoreLapseLevel: 1
+  refugeWeight: 1.5
+  refugeSearch: 1500
   helmLead: 2.5
-  helmFullAt: 20
+  helmHardWithin: 10
   maxFireTurn: 50
   volleyMargin: 1
   fireHelmFullAt: 8
   fireNoGo: 40
   decisionSharpness: 6
-  windRollEvery: 15
   ramRange: 350
   ramTime: 45
   minRamSpeed: 3
@@ -62687,9 +63032,11 @@ MonoBehaviour:
   planCommit: 2
   planHurt: 0.12
   planHurtOver: 2.5
+  closeInRiskScale: 1.5
   blunderVeto: 0.8
   feintMaxRange: 300
   cantRunRig: 0.2
+  smallShipShoreMargin: 2
   convergePatienceAfter: 8
   convergePatienceDecay: 0.03
   convergePatienceFloor: 0.25
@@ -62700,6 +63047,23 @@ MonoBehaviour:
   showDebug: 1
   log: 1
   stateLogInterval: 2
+  riskHullShare: 0.45
+  herFireComes: 0.55
+  herFireComesQuiet: 0.22
+  herGunArc: 25
+  riskMen: 0.5
+  ramDodgeReact: 2
+  ramDodgeAngle: 35
+  roundRangeBase: 220
+  farReach: 450
+  grapeNear: 175
+  tacRepairRiskScale: 1.8
+  deferBearWithin: 6
+  deferNear: 180
+  deferFar: 280
+  deferFloodMax: 0.6
+  longSwingShare: 0.72
+  turnPlanScale: 1.23
 --- !u!114 &504304020
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -62791,8 +63155,8 @@ LODGroup:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 504304018}
   serializedVersion: 2
-  m_LocalReferencePoint: {x: 0, y: 27.392227, z: 14.828867}
-  m_Size: 103.30589
+  m_LocalReferencePoint: {x: 0, y: 27.39223, z: 14.832451}
+  m_Size: 103.29878
   m_FadeMode: 0
   m_AnimateCrossFading: 0
   m_LastLODIsBillboard: 0
@@ -63398,8 +63762,8 @@ MonoBehaviour:
     kind: 1
     frame: {fileID: 0}
     p0: {x: -0.000026226044, y: 15.905574, z: 42.672318}
-    p1: {x: -0.000026226044, y: 19.948684, z: 27.458678}
-    p2: {x: -0.000026226044, y: 13.435836, z: 32.022838}
+    p1: {x: -0.000026226044, y: 19.948685, z: 27.458677}
+    p2: {x: -0.000026226044, y: 13.435836, z: 32.02284}
     p3: {x: 0, y: 0, z: 0}
     w0: 0
     w1: 0
@@ -63431,8 +63795,8 @@ MonoBehaviour:
     kind: 1
     frame: {fileID: 0}
     p0: {x: -0.000026226044, y: 26.119774, z: 21.108019}
-    p1: {x: -0.000026226044, y: 40.233268, z: 0.831694}
-    p2: {x: -0.000026226044, y: 28.701731, z: 6.914545}
+    p1: {x: -0.000026226044, y: 40.23327, z: 0.831694}
+    p2: {x: -0.000026226044, y: 28.70173, z: 6.914545}
     p3: {x: 0, y: 0, z: 0}
     w0: 0
     w1: 0
@@ -63519,10 +63883,14 @@ MonoBehaviour:
     m_PostInfinity: 2
     m_RotationOrder: 4
   braceSpeed: 8
+  trimLossPower: 1.5
   squareBelly: 0.34
   foreAftBelly: 0.125
+  jibBelly: 0.1
   runningBelly: 0.3
+  stormBelly: 0.3
   backwindBelly: 0.12
+  abackBelly: 0.55
   bellySkew: 0.6
   bellySideShift: 0.25
   columns: 16
@@ -64260,6 +64628,11 @@ MonoBehaviour:
   blastWaveHeight: 0.5
   blastWavelength: 5.2
   blastWaveBias: 0.75
+  suppressRadius: 4
+  suppressDeck: 1.2
+  suppressK: 1
+  suppressCap: 0.4
+  firstBroadsideSpread: 0.85
   crewToManAllGuns: 0.75
   freeSwitchWindow: 3
   convergeTime: 7
@@ -64355,6 +64728,9 @@ MonoBehaviour:
   wreckHeel: {x: 3, y: 4}
   maxWreckHeel: 5
   wreckSettle: 2.5
+  partHang: {x: 100, y: 125}
+  topmastRaiseTime: 30
+  topgallantRaiseTime: 20
 --- !u!114 &504304029
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -64926,6 +65302,13 @@ MonoBehaviour:
   lightRange: 28
   lightColor: {r: 1, g: 0.55, b: 0.22, a: 1}
   testBurnTime: 90
+  fireGrowth: 0.02
+  fireMaxSize: 3
+  fireFightRate: 0.12
+  fireSpreadSize: 1.5
+  fireSpreadEvery: 20
+  fireSpreadRadius: 4
+  maxFires: 6
   markSize: {x: 2.6, y: 3.8}
   markBurnTime: 18
   maxMarks: 24
@@ -64975,6 +65358,10 @@ MonoBehaviour:
   repairPerMast: 19
   mastRepairTo: 0.7
   repairPerFallenMast: 18
+  rudderRepairTo: 0.7
+  rudderRepairTime: 25
+  zoneRepairTo: 0.3
+  zoneRepairRate: 0.02
   sailMendSpeed: 0.03
   sailMendTime: 30
   dryPumpBoost: 6
@@ -64993,6 +65380,9 @@ MonoBehaviour:
   floodedSpeedLoss: 0.45
   floodedTurnLoss: 0.35
   floodedReloadPenalty: 0.6
+  sailLossSlow: 1
+  turnLossSlow: 0.15
+  gunLossSlow: 0.5
 --- !u!114 &504304033
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -65045,6 +65435,10 @@ MonoBehaviour:
   yardHitDamage: 10
   sailHitDamage: 2.8
   sectionHP: 220
+  topgallantAt: 45
+  topmastAt: 75
+  breakTopChance: 0.35
+  breakMiddleChance: 0.35
   speedWithNoRig: 0
   crewMax: 1050
   killedBelowDeck: {x: 0, y: 1}
@@ -65053,6 +65447,38 @@ MonoBehaviour:
   gunHitNear: 0.5
   gunHitFar: 1.2
   gunHitDamage: 130
+  zoneShare: 0.25
+  fatigueDamage: 0.5
+  fatiguePenetration: 0.4
+  sternToughness: 0.4
+  bowToughness: 0.7
+  glanceDamage: 0.25
+  stuckCrew: 0.25
+  rakeRunFull: 45
+  rakeCrew: 3
+  rakeCrewMax: 4
+  rakeGunsMax: 3
+  grapeIntact: 0.6
+  grapeWrecked: 1.3
+  magazineRadius: 8
+  magazineWarn: 20
+  magazineFuse: 20
+  blastRadius: 80
+  blastHP: 600
+  blastCrew: 0.15
+  rudderHitDamage: 35
+  tillerChance: 0.3
+  rudderJamTime: 12
+  wheelDownTime: 10
+  moduleRadius: 1.5
+  pumpsHitRate: 0.5
+  galleyFireChance: 0.35
+  wheelGrapeChance: 0.25
+  chargeBlastChance: 0.15
+  chargeBlastKills: {x: 3, y: 8}
+  chargeBlastRadius: 3
+  chargeBlastGunDamage: 60
+  deckCrewShare: 0.3
   showStatus: 1
   barWidth: 170
   barHeight: 9
@@ -65378,6 +65804,7 @@ MonoBehaviour:
   speedWithRaggedSails: 0.7
   turnWithRaggedSails: 0.75
   accelerationWithRaggedSails: 0.6
+  turnWithNoRudder: 0.45
   turnRadius: 60
   maxTurnRate: 12
   turnRadiusInLengths: 1.5
@@ -65387,6 +65814,8 @@ MonoBehaviour:
   noSailTurn: {x: 0.6, y: 1.25}
   fullSailTurn: {x: 1.3, y: 0.8}
   lateralDrag: 1.5
+  windHeelAtBeam: {x: 5.5, y: 3.5}
+  windHeelMax: 8
 --- !u!114 &504304036
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -65546,6 +65975,8 @@ MonoBehaviour:
   - 0
   - 0
   - 1.2915958
+  bowWaveHeight: 0.8
+  bowWaveFullSpeed: 16
   shelterStrength: 0.75
   shelterLength: 70
   shelterFadeSpeed: {x: 1, y: 4}
@@ -69949,8 +70380,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 550605710}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.017452406, y: -0, z: -0, w: 0.9998477}
-  m_LocalPosition: {x: 0, y: -6.3184934, z: 3.04002}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -69963,7 +70394,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 550605710}
-  m_Mesh: {fileID: 4300000, guid: ae5f45d1b4b11593ffd7d29a017a6277, type: 2}
+  m_Mesh: {fileID: 4300000, guid: bb454624d0e6eb0dd001a43899356395, type: 2}
 --- !u!23 &550605713
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -75815,8 +76246,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 611815246}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.008726535, y: -0, z: -0, w: 0.9999619}
-  m_LocalPosition: {x: 0, y: -6.671356, z: -24.782711}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -75829,7 +76260,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 611815246}
-  m_Mesh: {fileID: 4300000, guid: 2915109f3ff60797a394e20b7660b390, type: 2}
+  m_Mesh: {fileID: 4300000, guid: f4a6280a1cfa60111c0332495741f0af, type: 2}
 --- !u!23 &611815249
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -79037,8 +79468,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 640503339}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.017452406, y: -0, z: -0, w: 0.9998477}
-  m_LocalPosition: {x: 0, y: -6.3184934, z: 3.04002}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -79051,7 +79482,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 640503339}
-  m_Mesh: {fileID: 4300000, guid: 87342489e0b38843edf0459590f2644c, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 967fccd67f1ae3a1f78dee0d49a76e91, type: 2}
 --- !u!23 &640503342
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -81420,7 +81851,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 662928869}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -81434,7 +81865,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 662928869}
-  m_Mesh: {fileID: 4300000, guid: 35ef34c141b8f4d19063ef8d7c6a4d56, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 640eaed2b5d767515a504fcbc43a48cf, type: 2}
 --- !u!23 &662928872
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -81545,7 +81976,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 664003023}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -81559,7 +81990,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 664003023}
-  m_Mesh: {fileID: 4300000, guid: 3c8ac5089ebd32d44421ad9611a611a1, type: 2}
+  m_Mesh: {fileID: 4300000, guid: ff6ab9ce887ced1b69dd6ff37dabb6e7, type: 2}
 --- !u!23 &664003026
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -83883,6 +84314,8 @@ MonoBehaviour:
   cloudGreyTo: 0.85
   cloudGrey: 1
   cloudDim: 0.55
+  gapColor: 1
+  overcastGapSun: 0.85
   discBrightness: 10
   discRadius: 0.4
   post:
@@ -83893,6 +84326,34 @@ MonoBehaviour:
     tint: 0
   exposureResponse: 0.35
   maxExposureBoost: 0.6
+  moonColor: {r: 0.88, g: 0.93, b: 1, a: 1}
+  moonIntensity: 0.13
+  lowMoonColor: {r: 1, g: 0.84, b: 0.6, a: 1}
+  lowMoonIntensity: 0.095
+  lowMoonPath: 5
+  highMoonPath: 2
+  auroraColor: {r: 0.8, g: 1, b: 0.89, a: 1}
+  auroraIntensity: 0.11
+  faintAurora: 0.45
+  auroraBrightness: 0.16
+  nightLight: 1
+  auroraSky: 0.75
+  nightZenith: {x: 0.0072, y: 0.01, z: 0.0158}
+  nightHorizon: {x: 0.0185, y: 0.0245, z: 0.0335}
+  nightTwilight: {x: 0.0075, y: 0.011, z: 0.014}
+  moonGlow: {x: 0.03, y: 0.033, z: 0.039}
+  auroraGlow: {x: 0.006, y: 0.0125, z: 0.009}
+  duskZenith: {x: 0.0065, y: 0.011, z: 0.0225}
+  duskHorizon: {x: 0.015, y: 0.021, z: 0.033}
+  duskTwilight: {x: 0.038, y: 0.05, z: 0.06}
+  duskWarm: {x: 0.075, y: 0.033, z: 0.013}
+  lowMoonGlow: {x: 0.04, y: 0.03, z: 0.018}
+  nightLook: 0.7
+  nightExposure: 0.1
+  starBrightness: 0.8
+  moonDisc: 1.1
+  moonRadius: 0.55
+  auroraMapSize: {x: 1536, y: 384}
   cubeSize: 256
 --- !u!4 &688148013
 Transform:
@@ -85895,7 +86356,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 705028721}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -85909,7 +86370,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 705028721}
-  m_Mesh: {fileID: 4300000, guid: 46b4919f1bf1a6032142aa9f504876fc, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 56ef79f0f1c895512b3508b667cc9e99, type: 2}
 --- !u!23 &705028724
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -86391,7 +86852,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 710784044}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -86405,7 +86866,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 710784044}
-  m_Mesh: {fileID: 4300000, guid: 35ef34c141b8f4d19063ef8d7c6a4d56, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 640eaed2b5d767515a504fcbc43a48cf, type: 2}
 --- !u!23 &710784047
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -87612,7 +88073,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 722711729}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -87626,7 +88087,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 722711729}
-  m_Mesh: {fileID: 4300000, guid: 4fd38a4a4f23586aced6e134a93ffbb0, type: 2}
+  m_Mesh: {fileID: 4300000, guid: c931a46dc509120099a57fbae3a4f684, type: 2}
 --- !u!23 &722711732
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -89289,14 +89750,19 @@ MonoBehaviour:
   idleSail: 0
   lookAhead: 8
   clearance: 1.3
+  shoreWeight: 4
+  shoreGuardShare: 0.7
+  escapeReplan: 0.6
+  shoreLapseLevel: 1
+  refugeWeight: 1.5
+  refugeSearch: 1500
   helmLead: 2.5
-  helmFullAt: 20
+  helmHardWithin: 10
   maxFireTurn: 50
   volleyMargin: 1
   fireHelmFullAt: 8
   fireNoGo: 40
   decisionSharpness: 6
-  windRollEvery: 15
   ramRange: 350
   ramTime: 45
   minRamSpeed: 3
@@ -89304,9 +89770,11 @@ MonoBehaviour:
   planCommit: 2
   planHurt: 0.12
   planHurtOver: 2.5
+  closeInRiskScale: 1.5
   blunderVeto: 0.8
   feintMaxRange: 300
   cantRunRig: 0.2
+  smallShipShoreMargin: 2
   convergePatienceAfter: 8
   convergePatienceDecay: 0.03
   convergePatienceFloor: 0.25
@@ -89317,6 +89785,23 @@ MonoBehaviour:
   showDebug: 1
   log: 1
   stateLogInterval: 2
+  riskHullShare: 0.45
+  herFireComes: 0.55
+  herFireComesQuiet: 0.22
+  herGunArc: 25
+  riskMen: 0.5
+  ramDodgeReact: 2
+  ramDodgeAngle: 35
+  roundRangeBase: 220
+  farReach: 450
+  grapeNear: 175
+  tacRepairRiskScale: 1.8
+  deferBearWithin: 6
+  deferNear: 180
+  deferFar: 280
+  deferFloodMax: 0.6
+  longSwingShare: 0.72
+  turnPlanScale: 1.23
 --- !u!114 &740719768
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -89646,10 +90131,14 @@ MonoBehaviour:
     m_PostInfinity: 2
     m_RotationOrder: 4
   braceSpeed: 8
+  trimLossPower: 1.5
   squareBelly: 0.34
   foreAftBelly: 0.125
+  jibBelly: 0.1
   runningBelly: 0.3
+  stormBelly: 0.3
   backwindBelly: 0.12
+  abackBelly: 0.55
   bellySkew: 0.6
   bellySideShift: 0.25
   columns: 16
@@ -89730,6 +90219,9 @@ MonoBehaviour:
   wreckHeel: {x: 3, y: 4}
   maxWreckHeel: 5
   wreckSettle: 2.5
+  partHang: {x: 100, y: 125}
+  topmastRaiseTime: 30
+  topgallantRaiseTime: 20
 --- !u!114 &740719774
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -90380,6 +90872,11 @@ MonoBehaviour:
   blastWaveHeight: 0.5
   blastWavelength: 5.2
   blastWaveBias: 0.75
+  suppressRadius: 4
+  suppressDeck: 1.2
+  suppressK: 1
+  suppressCap: 0.4
+  firstBroadsideSpread: 0.85
   crewToManAllGuns: 0.75
   freeSwitchWindow: 3
   convergeTime: 7
@@ -90440,6 +90937,13 @@ MonoBehaviour:
   lightRange: 28
   lightColor: {r: 1, g: 0.55, b: 0.22, a: 1}
   testBurnTime: 90
+  fireGrowth: 0.02
+  fireMaxSize: 3
+  fireFightRate: 0.12
+  fireSpreadSize: 1.5
+  fireSpreadEvery: 20
+  fireSpreadRadius: 4
+  maxFires: 6
   markSize: {x: 2.6, y: 3.8}
   markBurnTime: 18
   maxMarks: 24
@@ -90489,6 +90993,10 @@ MonoBehaviour:
   repairPerMast: 19
   mastRepairTo: 0.7
   repairPerFallenMast: 18
+  rudderRepairTo: 0.7
+  rudderRepairTime: 25
+  zoneRepairTo: 0.3
+  zoneRepairRate: 0.02
   sailMendSpeed: 0.03
   sailMendTime: 30
   dryPumpBoost: 6
@@ -90507,6 +91015,9 @@ MonoBehaviour:
   floodedSpeedLoss: 0.45
   floodedTurnLoss: 0.35
   floodedReloadPenalty: 0.6
+  sailLossSlow: 1
+  turnLossSlow: 0.15
+  gunLossSlow: 0.5
 --- !u!114 &740719780
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -90559,6 +91070,10 @@ MonoBehaviour:
   yardHitDamage: 10
   sailHitDamage: 2.8
   sectionHP: 220
+  topgallantAt: 45
+  topmastAt: 75
+  breakTopChance: 0.35
+  breakMiddleChance: 0.35
   speedWithNoRig: 0
   crewMax: 250
   killedBelowDeck: {x: 0, y: 1}
@@ -90567,6 +91082,38 @@ MonoBehaviour:
   gunHitNear: 0.5
   gunHitFar: 1.2
   gunHitDamage: 130
+  zoneShare: 0.25
+  fatigueDamage: 0.5
+  fatiguePenetration: 0.4
+  sternToughness: 0.4
+  bowToughness: 0.7
+  glanceDamage: 0.25
+  stuckCrew: 0.25
+  rakeRunFull: 45
+  rakeCrew: 3
+  rakeCrewMax: 4
+  rakeGunsMax: 3
+  grapeIntact: 0.6
+  grapeWrecked: 1.3
+  magazineRadius: 8
+  magazineWarn: 20
+  magazineFuse: 20
+  blastRadius: 80
+  blastHP: 600
+  blastCrew: 0.15
+  rudderHitDamage: 35
+  tillerChance: 0.3
+  rudderJamTime: 12
+  wheelDownTime: 10
+  moduleRadius: 1.5
+  pumpsHitRate: 0.5
+  galleyFireChance: 0.35
+  wheelGrapeChance: 0.25
+  chargeBlastChance: 0.15
+  chargeBlastKills: {x: 3, y: 8}
+  chargeBlastRadius: 3
+  chargeBlastGunDamage: 60
+  deckCrewShare: 0.3
   showStatus: 1
   barWidth: 170
   barHeight: 9
@@ -90892,6 +91439,7 @@ MonoBehaviour:
   speedWithRaggedSails: 0.7
   turnWithRaggedSails: 0.75
   accelerationWithRaggedSails: 0.6
+  turnWithNoRudder: 0.45
   turnRadius: 60
   maxTurnRate: 12
   turnRadiusInLengths: 1.5
@@ -90901,6 +91449,8 @@ MonoBehaviour:
   noSailTurn: {x: 0.6, y: 1.25}
   fullSailTurn: {x: 1.3, y: 0.8}
   lateralDrag: 1.5
+  windHeelAtBeam: {x: 5.5, y: 3.5}
+  windHeelMax: 8
 --- !u!114 &740719783
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -91060,6 +91610,8 @@ MonoBehaviour:
   - 0
   - 0
   - 0.5246601
+  bowWaveHeight: 0.8
+  bowWaveFullSpeed: 16
   shelterStrength: 0.75
   shelterLength: 70
   shelterFadeSpeed: {x: 1, y: 4}
@@ -95074,7 +95626,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 786307910}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -95088,7 +95640,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 786307910}
-  m_Mesh: {fileID: 4300000, guid: 164db4f3b5f1a2d06fbfe306086ec73b, type: 2}
+  m_Mesh: {fileID: 4300000, guid: ea88e6e58f71ad359ca5069e19390912, type: 2}
 --- !u!23 &786307913
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -96330,7 +96882,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 801517729}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -96344,7 +96896,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 801517729}
-  m_Mesh: {fileID: 4300000, guid: c606035cb79329977f72e19a1d17a381, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 5575333bfb3cce3a35bbcb4c0617dee7, type: 2}
 --- !u!23 &801517732
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -99442,7 +99994,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 833628365}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -99456,7 +100008,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 833628365}
-  m_Mesh: {fileID: 4300000, guid: f640dd358611c5712c796f24c08f7aab, type: 2}
+  m_Mesh: {fileID: 4300000, guid: de32a6e350dd6273c11d3e637ae48b83, type: 2}
 --- !u!23 &833628368
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -101163,7 +101715,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 853528325}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -101177,7 +101729,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 853528325}
-  m_Mesh: {fileID: 4300000, guid: 1e0c6bd2cf18085ae62182ab0d0b674e, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 17eefcafd9a1edc91ed34b60877ebe92, type: 2}
 --- !u!23 &853528328
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -101636,8 +102188,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 863021544}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.026176948, y: -0, z: -0, w: 0.99965733}
-  m_LocalPosition: {x: 0, y: -9.313765, z: 18.321205}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -101650,7 +102202,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 863021544}
-  m_Mesh: {fileID: 4300000, guid: 26efa67565a3d6f4af962ef90f012fff, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 30007a7ee210a4cdb02e3ab88482ab2a, type: 2}
 --- !u!23 &863021547
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -102581,7 +103133,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 870567167}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -102595,7 +103147,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 870567167}
-  m_Mesh: {fileID: 4300000, guid: 4fd38a4a4f23586aced6e134a93ffbb0, type: 2}
+  m_Mesh: {fileID: 4300000, guid: c931a46dc509120099a57fbae3a4f684, type: 2}
 --- !u!23 &870567170
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -102891,6 +103443,8 @@ MonoBehaviour:
   startMode: 1
   startFireHold: 4
   enemyDistance: 550
+  startSpread: 100
+  randomStart: 1
   allyDistance: 160
   randomWind: 1
   escapeDistance: 700
@@ -104231,7 +104785,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 888155182}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -104245,7 +104799,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 888155182}
-  m_Mesh: {fileID: 4300000, guid: 2f90b80abf20394745821b08222b7e95, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 5fca6f1264bcd4f190355d653e54adcc, type: 2}
 --- !u!23 &888155185
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -104670,8 +105224,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 891292084}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.026176948, y: -0, z: -0, w: 0.99965733}
-  m_LocalPosition: {x: 0, y: -9.313765, z: 18.321205}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -104684,7 +105238,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 891292084}
-  m_Mesh: {fileID: 4300000, guid: 26efa67565a3d6f4af962ef90f012fff, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 30007a7ee210a4cdb02e3ab88482ab2a, type: 2}
 --- !u!23 &891292087
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -105626,8 +106180,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 908908888}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.017452406, y: -0, z: -0, w: 0.9998477}
-  m_LocalPosition: {x: 0, y: -6.6708145, z: -0.31104454}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -105640,7 +106194,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 908908888}
-  m_Mesh: {fileID: 4300000, guid: 9ca755faac13132229554a6f41e47ce5, type: 2}
+  m_Mesh: {fileID: 4300000, guid: ae60d88bda3218af4b5327767c12b5ef, type: 2}
 --- !u!23 &908908891
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -105717,8 +106271,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 909614572}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.017452406, y: -0, z: -0, w: 0.9998477}
-  m_LocalPosition: {x: 0, y: -6.6708145, z: -0.31104454}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -105731,7 +106285,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 909614572}
-  m_Mesh: {fileID: 4300000, guid: 01c7a2ef43466edcb4be1a1a488cce9a, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 52940c8ae8dd4656cad85cd91023729f, type: 2}
 --- !u!23 &909614575
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -109676,8 +110230,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 941010857}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.017452406, y: -0, z: -0, w: 0.9998477}
-  m_LocalPosition: {x: 0, y: -6.6708145, z: -0.31104454}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -109690,7 +110244,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 941010857}
-  m_Mesh: {fileID: 4300000, guid: 9ca755faac13132229554a6f41e47ce5, type: 2}
+  m_Mesh: {fileID: 4300000, guid: ae60d88bda3218af4b5327767c12b5ef, type: 2}
 --- !u!23 &941010860
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -110396,8 +110950,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 949113946}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.017452406, y: -0, z: -0, w: 0.9998477}
-  m_LocalPosition: {x: 0, y: -6.3184934, z: 3.04002}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -110410,7 +110964,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 949113946}
-  m_Mesh: {fileID: 4300000, guid: ae5f45d1b4b11593ffd7d29a017a6277, type: 2}
+  m_Mesh: {fileID: 4300000, guid: bb454624d0e6eb0dd001a43899356395, type: 2}
 --- !u!23 &949113949
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -111003,6 +111557,9 @@ MonoBehaviour:
   treeDensity: 1
   bushDensity: 1
   rockDensity: 1
+  nearGrass: 1
+  grassRadius: 90
+  grassSpacing: 1.6
 --- !u!114 &955775724
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -111132,6 +111689,8 @@ MonoBehaviour:
     - 1
     - 1
     - 1
+    coastChance: 0.13
+    straitChance: 0.08
     seabedDepth: 48
     seabedVariation: 14
     erosion: 1
@@ -111314,7 +111873,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 956597500}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -111328,7 +111887,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 956597500}
-  m_Mesh: {fileID: 4300000, guid: de5c69af63e7022f32ffe4247f48f488, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 5935c89d4978aad212bf586634ffc773, type: 2}
 --- !u!23 &956597503
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -112074,7 +112633,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 968552938}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -112088,7 +112647,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 968552938}
-  m_Mesh: {fileID: 4300000, guid: 164db4f3b5f1a2d06fbfe306086ec73b, type: 2}
+  m_Mesh: {fileID: 4300000, guid: ea88e6e58f71ad359ca5069e19390912, type: 2}
 --- !u!23 &968552941
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -112541,7 +113100,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 973075526}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -112555,7 +113114,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 973075526}
-  m_Mesh: {fileID: 4300000, guid: c606035cb79329977f72e19a1d17a381, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 5575333bfb3cce3a35bbcb4c0617dee7, type: 2}
 --- !u!23 &973075529
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -115419,7 +115978,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1000868435}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -115433,7 +115992,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1000868435}
-  m_Mesh: {fileID: 4300000, guid: 4fd38a4a4f23586aced6e134a93ffbb0, type: 2}
+  m_Mesh: {fileID: 4300000, guid: c931a46dc509120099a57fbae3a4f684, type: 2}
 --- !u!23 &1000868438
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -116702,7 +117261,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1011149325}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -116716,7 +117275,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1011149325}
-  m_Mesh: {fileID: 4300000, guid: 4fd38a4a4f23586aced6e134a93ffbb0, type: 2}
+  m_Mesh: {fileID: 4300000, guid: c931a46dc509120099a57fbae3a4f684, type: 2}
 --- !u!23 &1011149328
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -117510,7 +118069,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1019190509}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -117524,7 +118083,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1019190509}
-  m_Mesh: {fileID: 4300000, guid: 1e0c6bd2cf18085ae62182ab0d0b674e, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 17eefcafd9a1edc91ed34b60877ebe92, type: 2}
 --- !u!23 &1019190512
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -119788,8 +120347,18 @@ MonoBehaviour:
   innerRadius: 8
   innerRings: 32
   outerRadius: 6000
+  horizonRadius: 200000
   targetCamera: {fileID: 0}
   snapStep: 2
+  sectors: 24
+  bandStarts:
+  - 24
+  - 140
+  - 900
+  boundsMargin: 30
+  stretchFrom: 400
+  stretchTo: 3000
+  radialStretch: 2.5
 --- !u!23 &1051277297
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -119860,7 +120429,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Ocean.OceanFFT
   compute: {fileID: 7200000, guid: 3170faab6612f3b489284eff28c49b49, type: 3}
-  windDirection: 28.92791
+  windDirection: 29.001904
   windSpeed: 7
   fetch: 150000
   fullyDevelopedFetch: 22000
@@ -121024,7 +121593,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1062956197}
-  m_Mesh: {fileID: 4300000, guid: 3511f0bd3ff40068e6ccc284ac2156f0, type: 2}
+  m_Mesh: {fileID: 4300000, guid: a1c0bebc9c1003cee80c9c0f59035a92, type: 2}
 --- !u!4 &1062956200
 Transform:
   m_ObjectHideFlags: 0
@@ -121033,8 +121602,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1062956197}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.026176948, y: -0, z: -0, w: 0.99965733}
-  m_LocalPosition: {x: 0, y: -9.313765, z: 18.321205}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -121622,8 +122191,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1067479627}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.008726535, y: -0, z: -0, w: 0.9999619}
-  m_LocalPosition: {x: 0, y: -6.671356, z: -24.782711}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -121636,7 +122205,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1067479627}
-  m_Mesh: {fileID: 4300000, guid: 5a356bbdd5e79ee2aade40f813145785, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 3b0a242f2fa659076f2ba5d2651caf7e, type: 2}
 --- !u!23 &1067479630
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -122426,8 +122995,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1072933151}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.017452406, y: -0, z: -0, w: 0.9998477}
-  m_LocalPosition: {x: 0, y: -6.3184934, z: 3.04002}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -122440,7 +123009,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1072933151}
-  m_Mesh: {fileID: 4300000, guid: 87342489e0b38843edf0459590f2644c, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 967fccd67f1ae3a1f78dee0d49a76e91, type: 2}
 --- !u!23 &1072933154
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -126574,8 +127143,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1106558926}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.017452406, y: -0, z: -0, w: 0.9998477}
-  m_LocalPosition: {x: 0, y: -6.3184934, z: 3.04002}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -126588,7 +127157,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1106558926}
-  m_Mesh: {fileID: 4300000, guid: 87342489e0b38843edf0459590f2644c, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 967fccd67f1ae3a1f78dee0d49a76e91, type: 2}
 --- !u!23 &1106558929
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -128787,7 +129356,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1121257035}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -128801,7 +129370,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1121257035}
-  m_Mesh: {fileID: 4300000, guid: 6195d8e75aa2fb83246be188eb9a5e4e, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 77e401f6a436911847e2639bfd8145ad, type: 2}
 --- !u!23 &1121257038
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -129652,7 +130221,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1128326684}
-  m_Mesh: {fileID: 4300000, guid: 113e3a722224c71afab5ea8077f57588, type: 2}
+  m_Mesh: {fileID: 4300000, guid: ac29808c4c1c45f42c2382755e9965b0, type: 2}
 --- !u!4 &1128326687
 Transform:
   m_ObjectHideFlags: 0
@@ -129661,8 +130230,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1128326684}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.026176948, y: -0, z: -0, w: 0.99965733}
-  m_LocalPosition: {x: 0, y: -8.44599, z: 15.478977}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -130291,7 +130860,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1131874690}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -130305,7 +130874,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1131874690}
-  m_Mesh: {fileID: 4300000, guid: f4effdc454445dd50a4e693bed43474d, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 6d5cba4b75079ffebd17549cd5194bd9, type: 2}
 --- !u!23 &1131874693
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -130671,8 +131240,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1137602945}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.026176948, y: -0, z: -0, w: 0.99965733}
-  m_LocalPosition: {x: 0, y: -8.44599, z: 15.478977}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -130685,7 +131254,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1137602945}
-  m_Mesh: {fileID: 4300000, guid: 1748c18b1e2c1ac5d52999b4ae39970c, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 837dd914708c5450e55e75183b0ccdf6, type: 2}
 --- !u!23 &1137602948
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -131649,8 +132218,8 @@ LODGroup:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1147386926}
   serializedVersion: 2
-  m_LocalReferencePoint: {x: 0, y: 27.392227, z: 14.828867}
-  m_Size: 103.30589
+  m_LocalReferencePoint: {x: 0, y: 27.39223, z: 14.832436}
+  m_Size: 103.29875
   m_FadeMode: 0
   m_AnimateCrossFading: 0
   m_LastLODIsBillboard: 0
@@ -132256,8 +132825,8 @@ MonoBehaviour:
     kind: 1
     frame: {fileID: 0}
     p0: {x: -0.000026226044, y: 15.905574, z: 42.672318}
-    p1: {x: -0.000026226044, y: 19.948684, z: 27.458678}
-    p2: {x: -0.000026226044, y: 13.435836, z: 32.022838}
+    p1: {x: -0.000026226044, y: 19.948685, z: 27.458677}
+    p2: {x: -0.000026226044, y: 13.435836, z: 32.02284}
     p3: {x: 0, y: 0, z: 0}
     w0: 0
     w1: 0
@@ -132289,8 +132858,8 @@ MonoBehaviour:
     kind: 1
     frame: {fileID: 0}
     p0: {x: -0.000026226044, y: 26.119774, z: 21.108019}
-    p1: {x: -0.000026226044, y: 40.233268, z: 0.831694}
-    p2: {x: -0.000026226044, y: 28.701731, z: 6.914545}
+    p1: {x: -0.000026226044, y: 40.23327, z: 0.831694}
+    p2: {x: -0.000026226044, y: 28.70173, z: 6.914545}
     p3: {x: 0, y: 0, z: 0}
     w0: 0
     w1: 0
@@ -132377,10 +132946,14 @@ MonoBehaviour:
     m_PostInfinity: 2
     m_RotationOrder: 4
   braceSpeed: 8
+  trimLossPower: 1.5
   squareBelly: 0.34
   foreAftBelly: 0.125
+  jibBelly: 0.1
   runningBelly: 0.3
+  stormBelly: 0.3
   backwindBelly: 0.12
+  abackBelly: 0.55
   bellySkew: 0.6
   bellySideShift: 0.25
   columns: 16
@@ -133118,6 +133691,11 @@ MonoBehaviour:
   blastWaveHeight: 0.5
   blastWavelength: 5.2
   blastWaveBias: 0.75
+  suppressRadius: 4
+  suppressDeck: 1.2
+  suppressK: 1
+  suppressCap: 0.4
+  firstBroadsideSpread: 0.85
   crewToManAllGuns: 0.75
   freeSwitchWindow: 3
   convergeTime: 7
@@ -133213,6 +133791,9 @@ MonoBehaviour:
   wreckHeel: {x: 3, y: 4}
   maxWreckHeel: 5
   wreckSettle: 2.5
+  partHang: {x: 100, y: 125}
+  topmastRaiseTime: 30
+  topgallantRaiseTime: 20
 --- !u!114 &1147386938
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -133784,6 +134365,13 @@ MonoBehaviour:
   lightRange: 28
   lightColor: {r: 1, g: 0.55, b: 0.22, a: 1}
   testBurnTime: 90
+  fireGrowth: 0.02
+  fireMaxSize: 3
+  fireFightRate: 0.12
+  fireSpreadSize: 1.5
+  fireSpreadEvery: 20
+  fireSpreadRadius: 4
+  maxFires: 6
   markSize: {x: 2.6, y: 3.8}
   markBurnTime: 18
   maxMarks: 24
@@ -133833,6 +134421,10 @@ MonoBehaviour:
   repairPerMast: 19
   mastRepairTo: 0.7
   repairPerFallenMast: 18
+  rudderRepairTo: 0.7
+  rudderRepairTime: 25
+  zoneRepairTo: 0.3
+  zoneRepairRate: 0.02
   sailMendSpeed: 0.03
   sailMendTime: 30
   dryPumpBoost: 6
@@ -133851,6 +134443,9 @@ MonoBehaviour:
   floodedSpeedLoss: 0.45
   floodedTurnLoss: 0.35
   floodedReloadPenalty: 0.6
+  sailLossSlow: 1
+  turnLossSlow: 0.15
+  gunLossSlow: 0.5
 --- !u!114 &1147386942
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -133903,6 +134498,10 @@ MonoBehaviour:
   yardHitDamage: 10
   sailHitDamage: 2.8
   sectionHP: 220
+  topgallantAt: 45
+  topmastAt: 75
+  breakTopChance: 0.35
+  breakMiddleChance: 0.35
   speedWithNoRig: 0
   crewMax: 1050
   killedBelowDeck: {x: 0, y: 1}
@@ -133911,6 +134510,38 @@ MonoBehaviour:
   gunHitNear: 0.5
   gunHitFar: 1.2
   gunHitDamage: 130
+  zoneShare: 0.25
+  fatigueDamage: 0.5
+  fatiguePenetration: 0.4
+  sternToughness: 0.4
+  bowToughness: 0.7
+  glanceDamage: 0.25
+  stuckCrew: 0.25
+  rakeRunFull: 45
+  rakeCrew: 3
+  rakeCrewMax: 4
+  rakeGunsMax: 3
+  grapeIntact: 0.6
+  grapeWrecked: 1.3
+  magazineRadius: 8
+  magazineWarn: 20
+  magazineFuse: 20
+  blastRadius: 80
+  blastHP: 600
+  blastCrew: 0.15
+  rudderHitDamage: 35
+  tillerChance: 0.3
+  rudderJamTime: 12
+  wheelDownTime: 10
+  moduleRadius: 1.5
+  pumpsHitRate: 0.5
+  galleyFireChance: 0.35
+  wheelGrapeChance: 0.25
+  chargeBlastChance: 0.15
+  chargeBlastKills: {x: 3, y: 8}
+  chargeBlastRadius: 3
+  chargeBlastGunDamage: 60
+  deckCrewShare: 0.3
   showStatus: 1
   barWidth: 170
   barHeight: 9
@@ -134252,6 +134883,7 @@ MonoBehaviour:
   speedWithRaggedSails: 0.7
   turnWithRaggedSails: 0.75
   accelerationWithRaggedSails: 0.6
+  turnWithNoRudder: 0.45
   turnRadius: 60
   maxTurnRate: 12
   turnRadiusInLengths: 1.5
@@ -134261,6 +134893,8 @@ MonoBehaviour:
   noSailTurn: {x: 0.6, y: 1.25}
   fullSailTurn: {x: 1.3, y: 0.8}
   lateralDrag: 1.5
+  windHeelAtBeam: {x: 5.5, y: 3.5}
+  windHeelMax: 8
 --- !u!114 &1147386946
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -134469,6 +135103,8 @@ MonoBehaviour:
   - 0
   - 0
   - 1.2915958
+  bowWaveHeight: 0.8
+  bowWaveFullSpeed: 16
   shelterStrength: 0.75
   shelterLength: 70
   shelterFadeSpeed: {x: 1, y: 4}
@@ -135467,7 +136103,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1157154707}
-  m_Mesh: {fileID: 4300000, guid: 3511f0bd3ff40068e6ccc284ac2156f0, type: 2}
+  m_Mesh: {fileID: 4300000, guid: a1c0bebc9c1003cee80c9c0f59035a92, type: 2}
 --- !u!4 &1157154710
 Transform:
   m_ObjectHideFlags: 0
@@ -135476,8 +136112,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1157154707}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.026176948, y: -0, z: -0, w: 0.99965733}
-  m_LocalPosition: {x: 0, y: -9.313765, z: 18.321205}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -136318,7 +136954,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1167437078}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -136332,7 +136968,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1167437078}
-  m_Mesh: {fileID: 4300000, guid: 46b4919f1bf1a6032142aa9f504876fc, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 56ef79f0f1c895512b3508b667cc9e99, type: 2}
 --- !u!23 &1167437081
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -137043,7 +137679,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1174276391}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -137057,7 +137693,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1174276391}
-  m_Mesh: {fileID: 4300000, guid: 652be1fb8ae6bffa85030101dc211f07, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 2901f851482233c5ee0bb83126403c24, type: 2}
 --- !u!23 &1174276394
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -138085,7 +138721,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1183353655}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -138099,7 +138735,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1183353655}
-  m_Mesh: {fileID: 4300000, guid: 1e0c6bd2cf18085ae62182ab0d0b674e, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 17eefcafd9a1edc91ed34b60877ebe92, type: 2}
 --- !u!23 &1183353658
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -138217,8 +138853,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1185735011}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.008726535, y: -0, z: -0, w: 0.9999619}
-  m_LocalPosition: {x: 0, y: -5.9505796, z: -22.586111}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -138231,7 +138867,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1185735011}
-  m_Mesh: {fileID: 4300000, guid: 1a49e738e932c1811e3a23ad6a62df38, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 5d0c6865afaba8f4e51e8304a61fca9e, type: 2}
 --- !u!23 &1185735014
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -138402,8 +139038,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1186755407}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.017452406, y: -0, z: -0, w: 0.9998477}
-  m_LocalPosition: {x: 0, y: -6.3184934, z: 3.04002}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -138416,7 +139052,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1186755407}
-  m_Mesh: {fileID: 4300000, guid: ae5f45d1b4b11593ffd7d29a017a6277, type: 2}
+  m_Mesh: {fileID: 4300000, guid: bb454624d0e6eb0dd001a43899356395, type: 2}
 --- !u!23 &1186755410
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -139694,6 +140330,10 @@ MonoBehaviour:
   yardPenetrationSpeed: 60
   sailSpeedKept: 0.97
   exitDeflection: 4
+  hullRicochetCos: 0.375
+  rakeAxisDeg: 30
+  rakeCosMin: 0.8
+  hullRicochetSpeedKept: 0.5
   ballMaterial: {fileID: 2100000, guid: acd37d3c4f251a1499a612759a2006b6, type: 2}
   trailMaterial: {fileID: 2100000, guid: 8988bd817286ca241b4b3514e2bde82a, type: 2}
   splashDropletMaterial: {fileID: 2100000, guid: 517fa8015933b5045892b21387980150, type: 2}
@@ -142221,8 +142861,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1222729833}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.017452406, y: -0, z: -0, w: 0.9998477}
-  m_LocalPosition: {x: 0, y: -6.6708145, z: -0.31104454}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -142235,7 +142875,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1222729833}
-  m_Mesh: {fileID: 4300000, guid: 01c7a2ef43466edcb4be1a1a488cce9a, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 52940c8ae8dd4656cad85cd91023729f, type: 2}
 --- !u!23 &1222729836
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -143327,8 +143967,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1234201460}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.017452406, y: -0, z: -0, w: 0.9998477}
-  m_LocalPosition: {x: 0, y: -6.3184934, z: 3.04002}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -143341,7 +143981,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1234201460}
-  m_Mesh: {fileID: 4300000, guid: 87342489e0b38843edf0459590f2644c, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 967fccd67f1ae3a1f78dee0d49a76e91, type: 2}
 --- !u!23 &1234201463
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -145923,7 +146563,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1265640262}
-  m_Mesh: {fileID: 4300000, guid: 113e3a722224c71afab5ea8077f57588, type: 2}
+  m_Mesh: {fileID: 4300000, guid: ac29808c4c1c45f42c2382755e9965b0, type: 2}
 --- !u!4 &1265640265
 Transform:
   m_ObjectHideFlags: 0
@@ -145932,8 +146572,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1265640262}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.026176948, y: -0, z: -0, w: 0.99965733}
-  m_LocalPosition: {x: 0, y: -8.44599, z: 15.478977}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -146328,7 +146968,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1269549661}
-  m_Mesh: {fileID: 4300000, guid: 113e3a722224c71afab5ea8077f57588, type: 2}
+  m_Mesh: {fileID: 4300000, guid: ac29808c4c1c45f42c2382755e9965b0, type: 2}
 --- !u!4 &1269549664
 Transform:
   m_ObjectHideFlags: 0
@@ -146337,8 +146977,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1269549661}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.026176948, y: -0, z: -0, w: 0.99965733}
-  m_LocalPosition: {x: 0, y: -8.44599, z: 15.478977}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -146492,7 +147132,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1272923903}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -146506,7 +147146,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1272923903}
-  m_Mesh: {fileID: 4300000, guid: 45152f3e1900d2ce3f8076be9f53276e, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 9d8144e6e22bec897549b4075be73733, type: 2}
 --- !u!23 &1272923906
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -148225,7 +148865,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1284143631}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -148239,7 +148879,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1284143631}
-  m_Mesh: {fileID: 4300000, guid: 52e3e89664b0313377a4ad938c4ca67b, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 3a111ed7312f9ab8694756397b8b05f1, type: 2}
 --- !u!23 &1284143634
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -148758,7 +149398,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1293516564}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -148772,7 +149412,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1293516564}
-  m_Mesh: {fileID: 4300000, guid: 2f90b80abf20394745821b08222b7e95, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 5fca6f1264bcd4f190355d653e54adcc, type: 2}
 --- !u!23 &1293516567
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -150505,7 +151145,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1309266402}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -150519,7 +151159,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1309266402}
-  m_Mesh: {fileID: 4300000, guid: 652be1fb8ae6bffa85030101dc211f07, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 2901f851482233c5ee0bb83126403c24, type: 2}
 --- !u!23 &1309266405
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -150672,7 +151312,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1310591326}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -150686,7 +151326,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1310591326}
-  m_Mesh: {fileID: 4300000, guid: 2f90b80abf20394745821b08222b7e95, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 5fca6f1264bcd4f190355d653e54adcc, type: 2}
 --- !u!23 &1310591329
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -156725,8 +157365,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1371426550}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.008726535, y: -0, z: -0, w: 0.9999619}
-  m_LocalPosition: {x: 0, y: -6.671356, z: -24.782711}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -156739,7 +157379,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1371426550}
-  m_Mesh: {fileID: 4300000, guid: 2915109f3ff60797a394e20b7660b390, type: 2}
+  m_Mesh: {fileID: 4300000, guid: f4a6280a1cfa60111c0332495741f0af, type: 2}
 --- !u!23 &1371426553
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -159129,8 +159769,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1407590475}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.026176948, y: -0, z: -0, w: 0.99965733}
-  m_LocalPosition: {x: 0, y: -8.44599, z: 15.478977}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -159143,7 +159783,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1407590475}
-  m_Mesh: {fileID: 4300000, guid: 1748c18b1e2c1ac5d52999b4ae39970c, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 837dd914708c5450e55e75183b0ccdf6, type: 2}
 --- !u!23 &1407590478
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -160137,7 +160777,6 @@ MonoBehaviour:
     time: {fileID: 0}
     state: {fileID: 0}
     cloudiness: {fileID: 0}
-    rain: {fileID: 0}
   snapshot:
     windDirection: 0
     windSpeed: 0
@@ -160152,6 +160791,7 @@ MonoBehaviour:
     sunAzimuth: 0
     solarHour: 0
     turbidity: 0
+    night: 0
     clouds:
       coverage: 0
       baseHeight: 0
@@ -160166,10 +160806,6 @@ MonoBehaviour:
       stormSize: 0
       anvils: 0
       sunKeep: 0
-    rain:
-      count: 0
-      radius: {x: 0, y: 0}
-      top: 0
     grade:
       temperature: 0
       tint: 0
@@ -160333,8 +160969,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1417587487}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.017452406, y: -0, z: -0, w: 0.9998477}
-  m_LocalPosition: {x: 0, y: -6.6708145, z: -0.31104454}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -160347,7 +160983,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1417587487}
-  m_Mesh: {fileID: 4300000, guid: 01c7a2ef43466edcb4be1a1a488cce9a, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 52940c8ae8dd4656cad85cd91023729f, type: 2}
 --- !u!23 &1417587490
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -160424,7 +161060,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1421745309}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -160438,7 +161074,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1421745309}
-  m_Mesh: {fileID: 4300000, guid: 6195d8e75aa2fb83246be188eb9a5e4e, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 77e401f6a436911847e2639bfd8145ad, type: 2}
 --- !u!23 &1421745312
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -161756,7 +162392,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1436542340}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -161770,7 +162406,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1436542340}
-  m_Mesh: {fileID: 4300000, guid: c606035cb79329977f72e19a1d17a381, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 5575333bfb3cce3a35bbcb4c0617dee7, type: 2}
 --- !u!23 &1436542343
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -162197,7 +162833,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1444807469}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -162211,7 +162847,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1444807469}
-  m_Mesh: {fileID: 4300000, guid: de5c69af63e7022f32ffe4247f48f488, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 5935c89d4978aad212bf586634ffc773, type: 2}
 --- !u!23 &1444807472
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -168450,8 +169086,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1509476952}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.008726535, y: -0, z: -0, w: 0.9999619}
-  m_LocalPosition: {x: 0, y: -6.671356, z: -24.782711}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -168464,7 +169100,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1509476952}
-  m_Mesh: {fileID: 4300000, guid: 2915109f3ff60797a394e20b7660b390, type: 2}
+  m_Mesh: {fileID: 4300000, guid: f4a6280a1cfa60111c0332495741f0af, type: 2}
 --- !u!23 &1509476955
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -175334,10 +175970,14 @@ MonoBehaviour:
     m_PostInfinity: 2
     m_RotationOrder: 4
   braceSpeed: 8
+  trimLossPower: 1.5
   squareBelly: 0.34
   foreAftBelly: 0.125
+  jibBelly: 0.1
   runningBelly: 0.3
+  stormBelly: 0.3
   backwindBelly: 0.12
+  abackBelly: 0.55
   bellySkew: 0.6
   bellySideShift: 0.25
   columns: 16
@@ -175418,6 +176058,9 @@ MonoBehaviour:
   wreckHeel: {x: 3, y: 4}
   maxWreckHeel: 5
   wreckSettle: 2.5
+  partHang: {x: 100, y: 125}
+  topmastRaiseTime: 30
+  topgallantRaiseTime: 20
 --- !u!114 &1571648138
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -176068,6 +176711,11 @@ MonoBehaviour:
   blastWaveHeight: 0.5
   blastWavelength: 5.2
   blastWaveBias: 0.75
+  suppressRadius: 4
+  suppressDeck: 1.2
+  suppressK: 1
+  suppressCap: 0.4
+  firstBroadsideSpread: 0.85
   crewToManAllGuns: 0.75
   freeSwitchWindow: 3
   convergeTime: 7
@@ -176128,6 +176776,13 @@ MonoBehaviour:
   lightRange: 28
   lightColor: {r: 1, g: 0.55, b: 0.22, a: 1}
   testBurnTime: 90
+  fireGrowth: 0.02
+  fireMaxSize: 3
+  fireFightRate: 0.12
+  fireSpreadSize: 1.5
+  fireSpreadEvery: 20
+  fireSpreadRadius: 4
+  maxFires: 6
   markSize: {x: 2.6, y: 3.8}
   markBurnTime: 18
   maxMarks: 24
@@ -176177,6 +176832,10 @@ MonoBehaviour:
   repairPerMast: 19
   mastRepairTo: 0.7
   repairPerFallenMast: 18
+  rudderRepairTo: 0.7
+  rudderRepairTime: 25
+  zoneRepairTo: 0.3
+  zoneRepairRate: 0.02
   sailMendSpeed: 0.03
   sailMendTime: 30
   dryPumpBoost: 6
@@ -176195,6 +176854,9 @@ MonoBehaviour:
   floodedSpeedLoss: 0.45
   floodedTurnLoss: 0.35
   floodedReloadPenalty: 0.6
+  sailLossSlow: 1
+  turnLossSlow: 0.15
+  gunLossSlow: 0.5
 --- !u!114 &1571648144
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -176247,6 +176909,10 @@ MonoBehaviour:
   yardHitDamage: 10
   sailHitDamage: 2.8
   sectionHP: 220
+  topgallantAt: 45
+  topmastAt: 75
+  breakTopChance: 0.35
+  breakMiddleChance: 0.35
   speedWithNoRig: 0
   crewMax: 250
   killedBelowDeck: {x: 0, y: 1}
@@ -176255,6 +176921,38 @@ MonoBehaviour:
   gunHitNear: 0.5
   gunHitFar: 1.2
   gunHitDamage: 130
+  zoneShare: 0.25
+  fatigueDamage: 0.5
+  fatiguePenetration: 0.4
+  sternToughness: 0.4
+  bowToughness: 0.7
+  glanceDamage: 0.25
+  stuckCrew: 0.25
+  rakeRunFull: 45
+  rakeCrew: 3
+  rakeCrewMax: 4
+  rakeGunsMax: 3
+  grapeIntact: 0.6
+  grapeWrecked: 1.3
+  magazineRadius: 8
+  magazineWarn: 20
+  magazineFuse: 20
+  blastRadius: 80
+  blastHP: 600
+  blastCrew: 0.15
+  rudderHitDamage: 35
+  tillerChance: 0.3
+  rudderJamTime: 12
+  wheelDownTime: 10
+  moduleRadius: 1.5
+  pumpsHitRate: 0.5
+  galleyFireChance: 0.35
+  wheelGrapeChance: 0.25
+  chargeBlastChance: 0.15
+  chargeBlastKills: {x: 3, y: 8}
+  chargeBlastRadius: 3
+  chargeBlastGunDamage: 60
+  deckCrewShare: 0.3
   showStatus: 1
   barWidth: 170
   barHeight: 9
@@ -176596,6 +177294,7 @@ MonoBehaviour:
   speedWithRaggedSails: 0.7
   turnWithRaggedSails: 0.75
   accelerationWithRaggedSails: 0.6
+  turnWithNoRudder: 0.45
   turnRadius: 60
   maxTurnRate: 12
   turnRadiusInLengths: 1.5
@@ -176605,6 +177304,8 @@ MonoBehaviour:
   noSailTurn: {x: 0.6, y: 1.25}
   fullSailTurn: {x: 1.3, y: 0.8}
   lateralDrag: 1.5
+  windHeelAtBeam: {x: 5.5, y: 3.5}
+  windHeelMax: 8
 --- !u!114 &1571648148
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -176813,6 +177514,8 @@ MonoBehaviour:
   - 0
   - 0
   - 0.5246601
+  bowWaveHeight: 0.8
+  bowWaveFullSpeed: 16
   shelterStrength: 0.75
   shelterLength: 70
   shelterFadeSpeed: {x: 1, y: 4}
@@ -177719,8 +178422,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1580896892}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.008726535, y: -0, z: -0, w: 0.9999619}
-  m_LocalPosition: {x: 0, y: -5.9505796, z: -22.586111}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -177733,7 +178436,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1580896892}
-  m_Mesh: {fileID: 4300000, guid: 1a49e738e932c1811e3a23ad6a62df38, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 5d0c6865afaba8f4e51e8304a61fca9e, type: 2}
 --- !u!23 &1580896895
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -179611,14 +180314,19 @@ MonoBehaviour:
   idleSail: 0
   lookAhead: 8
   clearance: 1.3
+  shoreWeight: 4
+  shoreGuardShare: 0.7
+  escapeReplan: 0.6
+  shoreLapseLevel: 1
+  refugeWeight: 1.5
+  refugeSearch: 1500
   helmLead: 2.5
-  helmFullAt: 20
+  helmHardWithin: 10
   maxFireTurn: 50
   volleyMargin: 1
   fireHelmFullAt: 8
   fireNoGo: 40
   decisionSharpness: 6
-  windRollEvery: 15
   ramRange: 350
   ramTime: 45
   minRamSpeed: 3
@@ -179626,9 +180334,11 @@ MonoBehaviour:
   planCommit: 2
   planHurt: 0.12
   planHurtOver: 2.5
+  closeInRiskScale: 1.5
   blunderVeto: 0.8
   feintMaxRange: 300
   cantRunRig: 0.2
+  smallShipShoreMargin: 2
   convergePatienceAfter: 8
   convergePatienceDecay: 0.03
   convergePatienceFloor: 0.25
@@ -179639,6 +180349,23 @@ MonoBehaviour:
   showDebug: 1
   log: 1
   stateLogInterval: 2
+  riskHullShare: 0.45
+  herFireComes: 0.55
+  herFireComesQuiet: 0.22
+  herGunArc: 25
+  riskMen: 0.5
+  ramDodgeReact: 2
+  ramDodgeAngle: 35
+  roundRangeBase: 220
+  farReach: 450
+  grapeNear: 175
+  tacRepairRiskScale: 1.8
+  deferBearWithin: 6
+  deferNear: 180
+  deferFar: 280
+  deferFloodMax: 0.6
+  longSwingShare: 0.72
+  turnPlanScale: 1.23
 --- !u!114 &1604153188
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -179730,8 +180457,8 @@ LODGroup:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1604153186}
   serializedVersion: 2
-  m_LocalReferencePoint: {x: 0, y: 27.392227, z: 14.828867}
-  m_Size: 103.30589
+  m_LocalReferencePoint: {x: 0, y: 27.39223, z: 14.832451}
+  m_Size: 103.29878
   m_FadeMode: 0
   m_AnimateCrossFading: 0
   m_LastLODIsBillboard: 0
@@ -180337,8 +181064,8 @@ MonoBehaviour:
     kind: 1
     frame: {fileID: 0}
     p0: {x: -0.000026226044, y: 15.905574, z: 42.672318}
-    p1: {x: -0.000026226044, y: 19.948684, z: 27.458678}
-    p2: {x: -0.000026226044, y: 13.435836, z: 32.022838}
+    p1: {x: -0.000026226044, y: 19.948685, z: 27.458677}
+    p2: {x: -0.000026226044, y: 13.435836, z: 32.02284}
     p3: {x: 0, y: 0, z: 0}
     w0: 0
     w1: 0
@@ -180370,8 +181097,8 @@ MonoBehaviour:
     kind: 1
     frame: {fileID: 0}
     p0: {x: -0.000026226044, y: 26.119774, z: 21.108019}
-    p1: {x: -0.000026226044, y: 40.233268, z: 0.831694}
-    p2: {x: -0.000026226044, y: 28.701731, z: 6.914545}
+    p1: {x: -0.000026226044, y: 40.23327, z: 0.831694}
+    p2: {x: -0.000026226044, y: 28.70173, z: 6.914545}
     p3: {x: 0, y: 0, z: 0}
     w0: 0
     w1: 0
@@ -180458,10 +181185,14 @@ MonoBehaviour:
     m_PostInfinity: 2
     m_RotationOrder: 4
   braceSpeed: 8
+  trimLossPower: 1.5
   squareBelly: 0.34
   foreAftBelly: 0.125
+  jibBelly: 0.1
   runningBelly: 0.3
+  stormBelly: 0.3
   backwindBelly: 0.12
+  abackBelly: 0.55
   bellySkew: 0.6
   bellySideShift: 0.25
   columns: 16
@@ -181199,6 +181930,11 @@ MonoBehaviour:
   blastWaveHeight: 0.5
   blastWavelength: 5.2
   blastWaveBias: 0.75
+  suppressRadius: 4
+  suppressDeck: 1.2
+  suppressK: 1
+  suppressCap: 0.4
+  firstBroadsideSpread: 0.85
   crewToManAllGuns: 0.75
   freeSwitchWindow: 3
   convergeTime: 7
@@ -181294,6 +182030,9 @@ MonoBehaviour:
   wreckHeel: {x: 3, y: 4}
   maxWreckHeel: 5
   wreckSettle: 2.5
+  partHang: {x: 100, y: 125}
+  topmastRaiseTime: 30
+  topgallantRaiseTime: 20
 --- !u!114 &1604153197
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -181865,6 +182604,13 @@ MonoBehaviour:
   lightRange: 28
   lightColor: {r: 1, g: 0.55, b: 0.22, a: 1}
   testBurnTime: 90
+  fireGrowth: 0.02
+  fireMaxSize: 3
+  fireFightRate: 0.12
+  fireSpreadSize: 1.5
+  fireSpreadEvery: 20
+  fireSpreadRadius: 4
+  maxFires: 6
   markSize: {x: 2.6, y: 3.8}
   markBurnTime: 18
   maxMarks: 24
@@ -181914,6 +182660,10 @@ MonoBehaviour:
   repairPerMast: 19
   mastRepairTo: 0.7
   repairPerFallenMast: 18
+  rudderRepairTo: 0.7
+  rudderRepairTime: 25
+  zoneRepairTo: 0.3
+  zoneRepairRate: 0.02
   sailMendSpeed: 0.03
   sailMendTime: 30
   dryPumpBoost: 6
@@ -181932,6 +182682,9 @@ MonoBehaviour:
   floodedSpeedLoss: 0.45
   floodedTurnLoss: 0.35
   floodedReloadPenalty: 0.6
+  sailLossSlow: 1
+  turnLossSlow: 0.15
+  gunLossSlow: 0.5
 --- !u!114 &1604153201
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -181984,6 +182737,10 @@ MonoBehaviour:
   yardHitDamage: 10
   sailHitDamage: 2.8
   sectionHP: 220
+  topgallantAt: 45
+  topmastAt: 75
+  breakTopChance: 0.35
+  breakMiddleChance: 0.35
   speedWithNoRig: 0
   crewMax: 1050
   killedBelowDeck: {x: 0, y: 1}
@@ -181992,6 +182749,38 @@ MonoBehaviour:
   gunHitNear: 0.5
   gunHitFar: 1.2
   gunHitDamage: 130
+  zoneShare: 0.25
+  fatigueDamage: 0.5
+  fatiguePenetration: 0.4
+  sternToughness: 0.4
+  bowToughness: 0.7
+  glanceDamage: 0.25
+  stuckCrew: 0.25
+  rakeRunFull: 45
+  rakeCrew: 3
+  rakeCrewMax: 4
+  rakeGunsMax: 3
+  grapeIntact: 0.6
+  grapeWrecked: 1.3
+  magazineRadius: 8
+  magazineWarn: 20
+  magazineFuse: 20
+  blastRadius: 80
+  blastHP: 600
+  blastCrew: 0.15
+  rudderHitDamage: 35
+  tillerChance: 0.3
+  rudderJamTime: 12
+  wheelDownTime: 10
+  moduleRadius: 1.5
+  pumpsHitRate: 0.5
+  galleyFireChance: 0.35
+  wheelGrapeChance: 0.25
+  chargeBlastChance: 0.15
+  chargeBlastKills: {x: 3, y: 8}
+  chargeBlastRadius: 3
+  chargeBlastGunDamage: 60
+  deckCrewShare: 0.3
   showStatus: 1
   barWidth: 170
   barHeight: 9
@@ -182317,6 +183106,7 @@ MonoBehaviour:
   speedWithRaggedSails: 0.7
   turnWithRaggedSails: 0.75
   accelerationWithRaggedSails: 0.6
+  turnWithNoRudder: 0.45
   turnRadius: 60
   maxTurnRate: 12
   turnRadiusInLengths: 1.5
@@ -182326,6 +183116,8 @@ MonoBehaviour:
   noSailTurn: {x: 0.6, y: 1.25}
   fullSailTurn: {x: 1.3, y: 0.8}
   lateralDrag: 1.5
+  windHeelAtBeam: {x: 5.5, y: 3.5}
+  windHeelMax: 8
 --- !u!114 &1604153204
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -182485,6 +183277,8 @@ MonoBehaviour:
   - 0
   - 0
   - 1.2915958
+  bowWaveHeight: 0.8
+  bowWaveFullSpeed: 16
   shelterStrength: 0.75
   shelterLength: 70
   shelterFadeSpeed: {x: 1, y: 4}
@@ -183590,7 +184384,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1620916159}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -183604,7 +184398,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1620916159}
-  m_Mesh: {fileID: 4300000, guid: f4effdc454445dd50a4e693bed43474d, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 6d5cba4b75079ffebd17549cd5194bd9, type: 2}
 --- !u!23 &1620916162
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -184057,7 +184851,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1624475185}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -184071,7 +184865,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1624475185}
-  m_Mesh: {fileID: 4300000, guid: d2c6a8e7ff7cdb510f077a49ec6e89d8, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 985356aafc85f76008a1060f97ca59ec, type: 2}
 --- !u!23 &1624475188
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -187555,8 +188349,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1659401170}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.008726535, y: -0, z: -0, w: 0.9999619}
-  m_LocalPosition: {x: 0, y: -5.9505796, z: -22.586111}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -187569,7 +188363,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1659401170}
-  m_Mesh: {fileID: 4300000, guid: 9ee89e8ebab85d3824dde8088ddfb2ff, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 76ac7687ea0083b61464fcab3802fcfa, type: 2}
 --- !u!23 &1659401173
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -187646,7 +188440,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1659450911}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -187660,7 +188454,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1659450911}
-  m_Mesh: {fileID: 4300000, guid: 45152f3e1900d2ce3f8076be9f53276e, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 9d8144e6e22bec897549b4075be73733, type: 2}
 --- !u!23 &1659450914
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -188183,7 +188977,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1663002042}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -188197,7 +188991,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1663002042}
-  m_Mesh: {fileID: 4300000, guid: 35ef34c141b8f4d19063ef8d7c6a4d56, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 640eaed2b5d767515a504fcbc43a48cf, type: 2}
 --- !u!23 &1663002045
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -188430,8 +189224,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1664081958}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.008726535, y: -0, z: -0, w: 0.9999619}
-  m_LocalPosition: {x: 0, y: -6.671356, z: -24.782711}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -188444,7 +189238,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1664081958}
-  m_Mesh: {fileID: 4300000, guid: 2915109f3ff60797a394e20b7660b390, type: 2}
+  m_Mesh: {fileID: 4300000, guid: f4a6280a1cfa60111c0332495741f0af, type: 2}
 --- !u!23 &1664081961
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -189425,7 +190219,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1676826279}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -189439,7 +190233,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1676826279}
-  m_Mesh: {fileID: 4300000, guid: 3c8ac5089ebd32d44421ad9611a611a1, type: 2}
+  m_Mesh: {fileID: 4300000, guid: ff6ab9ce887ced1b69dd6ff37dabb6e7, type: 2}
 --- !u!23 &1676826282
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -192274,8 +193068,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1704544890}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.008726535, y: -0, z: -0, w: 0.9999619}
-  m_LocalPosition: {x: 0, y: -5.9505796, z: -22.586111}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -192288,7 +193082,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1704544890}
-  m_Mesh: {fileID: 4300000, guid: 1a49e738e932c1811e3a23ad6a62df38, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 5d0c6865afaba8f4e51e8304a61fca9e, type: 2}
 --- !u!23 &1704544893
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -192897,7 +193691,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1708507605}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -192911,7 +193705,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1708507605}
-  m_Mesh: {fileID: 4300000, guid: 52e3e89664b0313377a4ad938c4ca67b, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 3a111ed7312f9ab8694756397b8b05f1, type: 2}
 --- !u!23 &1708507608
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -194344,8 +195138,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1722343427}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.008726535, y: -0, z: -0, w: 0.9999619}
-  m_LocalPosition: {x: 0, y: -5.9505796, z: -22.586111}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -194358,7 +195152,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1722343427}
-  m_Mesh: {fileID: 4300000, guid: 1a49e738e932c1811e3a23ad6a62df38, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 5d0c6865afaba8f4e51e8304a61fca9e, type: 2}
 --- !u!23 &1722343430
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -194499,7 +195293,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1724140346}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -194513,7 +195307,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1724140346}
-  m_Mesh: {fileID: 4300000, guid: 2f90b80abf20394745821b08222b7e95, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 5fca6f1264bcd4f190355d653e54adcc, type: 2}
 --- !u!23 &1724140349
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -196013,7 +196807,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1735975217}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -196027,7 +196821,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1735975217}
-  m_Mesh: {fileID: 4300000, guid: d2c6a8e7ff7cdb510f077a49ec6e89d8, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 985356aafc85f76008a1060f97ca59ec, type: 2}
 --- !u!23 &1735975220
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -196329,8 +197123,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1738756758}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.026176948, y: -0, z: -0, w: 0.99965733}
-  m_LocalPosition: {x: 0, y: -9.313765, z: 18.321205}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -196343,7 +197137,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1738756758}
-  m_Mesh: {fileID: 4300000, guid: 26efa67565a3d6f4af962ef90f012fff, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 30007a7ee210a4cdb02e3ab88482ab2a, type: 2}
 --- !u!23 &1738756761
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -201123,14 +201917,19 @@ MonoBehaviour:
   idleSail: 0
   lookAhead: 8
   clearance: 1.3
+  shoreWeight: 4
+  shoreGuardShare: 0.7
+  escapeReplan: 0.6
+  shoreLapseLevel: 1
+  refugeWeight: 1.5
+  refugeSearch: 1500
   helmLead: 2.5
-  helmFullAt: 20
+  helmHardWithin: 10
   maxFireTurn: 50
   volleyMargin: 1
   fireHelmFullAt: 8
   fireNoGo: 40
   decisionSharpness: 6
-  windRollEvery: 15
   ramRange: 350
   ramTime: 45
   minRamSpeed: 3
@@ -201138,9 +201937,11 @@ MonoBehaviour:
   planCommit: 2
   planHurt: 0.12
   planHurtOver: 2.5
+  closeInRiskScale: 1.5
   blunderVeto: 0.8
   feintMaxRange: 300
   cantRunRig: 0.2
+  smallShipShoreMargin: 2
   convergePatienceAfter: 8
   convergePatienceDecay: 0.03
   convergePatienceFloor: 0.25
@@ -201151,6 +201952,23 @@ MonoBehaviour:
   showDebug: 1
   log: 1
   stateLogInterval: 2
+  riskHullShare: 0.45
+  herFireComes: 0.55
+  herFireComesQuiet: 0.22
+  herGunArc: 25
+  riskMen: 0.5
+  ramDodgeReact: 2
+  ramDodgeAngle: 35
+  roundRangeBase: 220
+  farReach: 450
+  grapeNear: 175
+  tacRepairRiskScale: 1.8
+  deferBearWithin: 6
+  deferNear: 180
+  deferFar: 280
+  deferFloodMax: 0.6
+  longSwingShare: 0.72
+  turnPlanScale: 1.23
 --- !u!114 &1792314680
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -201242,8 +202060,8 @@ LODGroup:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1792314678}
   serializedVersion: 2
-  m_LocalReferencePoint: {x: 0, y: 28.59153, z: 16.146803}
-  m_Size: 102.73131
+  m_LocalReferencePoint: {x: 0, y: 28.592014, z: 16.146826}
+  m_Size: 102.73135
   m_FadeMode: 0
   m_AnimateCrossFading: 0
   m_LastLODIsBillboard: 0
@@ -201817,8 +202635,8 @@ MonoBehaviour:
     kind: 1
     frame: {fileID: 0}
     p0: {x: 0.000015735626, y: 16.7251, z: 43.748806}
-    p1: {x: 0.000015735626, y: 21.051175, z: 29.352953}
-    p2: {x: 0.000015735626, y: 14.408765, z: 33.671718}
+    p1: {x: 0.000015735626, y: 21.051174, z: 29.352953}
+    p2: {x: 0.000015735626, y: 14.408765, z: 33.67172}
     p3: {x: 0, y: 0, z: 0}
     w0: 0
     w1: 0
@@ -201938,10 +202756,14 @@ MonoBehaviour:
     m_PostInfinity: 2
     m_RotationOrder: 4
   braceSpeed: 8
+  trimLossPower: 1.5
   squareBelly: 0.34
   foreAftBelly: 0.125
+  jibBelly: 0.1
   runningBelly: 0.3
+  stormBelly: 0.3
   backwindBelly: 0.12
+  abackBelly: 0.55
   bellySkew: 0.6
   bellySideShift: 0.25
   columns: 16
@@ -202583,6 +203405,11 @@ MonoBehaviour:
   blastWaveHeight: 0.5
   blastWavelength: 5.2
   blastWaveBias: 0.75
+  suppressRadius: 4
+  suppressDeck: 1.2
+  suppressK: 1
+  suppressCap: 0.4
+  firstBroadsideSpread: 0.85
   crewToManAllGuns: 0.75
   freeSwitchWindow: 3
   convergeTime: 7
@@ -202678,6 +203505,9 @@ MonoBehaviour:
   wreckHeel: {x: 3, y: 4}
   maxWreckHeel: 5
   wreckSettle: 2.5
+  partHang: {x: 100, y: 125}
+  topmastRaiseTime: 30
+  topgallantRaiseTime: 20
 --- !u!114 &1792314689
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -203249,6 +204079,13 @@ MonoBehaviour:
   lightRange: 28
   lightColor: {r: 1, g: 0.55, b: 0.22, a: 1}
   testBurnTime: 90
+  fireGrowth: 0.02
+  fireMaxSize: 3
+  fireFightRate: 0.12
+  fireSpreadSize: 1.5
+  fireSpreadEvery: 20
+  fireSpreadRadius: 4
+  maxFires: 6
   markSize: {x: 2.6, y: 3.8}
   markBurnTime: 18
   maxMarks: 24
@@ -203298,6 +204135,10 @@ MonoBehaviour:
   repairPerMast: 19
   mastRepairTo: 0.7
   repairPerFallenMast: 18
+  rudderRepairTo: 0.7
+  rudderRepairTime: 25
+  zoneRepairTo: 0.3
+  zoneRepairRate: 0.02
   sailMendSpeed: 0.03
   sailMendTime: 30
   dryPumpBoost: 6
@@ -203316,6 +204157,9 @@ MonoBehaviour:
   floodedSpeedLoss: 0.45
   floodedTurnLoss: 0.35
   floodedReloadPenalty: 0.6
+  sailLossSlow: 1
+  turnLossSlow: 0.15
+  gunLossSlow: 0.5
 --- !u!114 &1792314693
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -203368,6 +204212,10 @@ MonoBehaviour:
   yardHitDamage: 10
   sailHitDamage: 2.8
   sectionHP: 220
+  topgallantAt: 45
+  topmastAt: 75
+  breakTopChance: 0.35
+  breakMiddleChance: 0.35
   speedWithNoRig: 0
   crewMax: 850
   killedBelowDeck: {x: 0, y: 1}
@@ -203376,6 +204224,38 @@ MonoBehaviour:
   gunHitNear: 0.5
   gunHitFar: 1.2
   gunHitDamage: 130
+  zoneShare: 0.25
+  fatigueDamage: 0.5
+  fatiguePenetration: 0.4
+  sternToughness: 0.4
+  bowToughness: 0.7
+  glanceDamage: 0.25
+  stuckCrew: 0.25
+  rakeRunFull: 45
+  rakeCrew: 3
+  rakeCrewMax: 4
+  rakeGunsMax: 3
+  grapeIntact: 0.6
+  grapeWrecked: 1.3
+  magazineRadius: 8
+  magazineWarn: 20
+  magazineFuse: 20
+  blastRadius: 80
+  blastHP: 600
+  blastCrew: 0.15
+  rudderHitDamage: 35
+  tillerChance: 0.3
+  rudderJamTime: 12
+  wheelDownTime: 10
+  moduleRadius: 1.5
+  pumpsHitRate: 0.5
+  galleyFireChance: 0.35
+  wheelGrapeChance: 0.25
+  chargeBlastChance: 0.15
+  chargeBlastKills: {x: 3, y: 8}
+  chargeBlastRadius: 3
+  chargeBlastGunDamage: 60
+  deckCrewShare: 0.3
   showStatus: 1
   barWidth: 170
   barHeight: 9
@@ -203701,6 +204581,7 @@ MonoBehaviour:
   speedWithRaggedSails: 0.7
   turnWithRaggedSails: 0.75
   accelerationWithRaggedSails: 0.6
+  turnWithNoRudder: 0.45
   turnRadius: 60
   maxTurnRate: 12
   turnRadiusInLengths: 1.5
@@ -203710,6 +204591,8 @@ MonoBehaviour:
   noSailTurn: {x: 0.6, y: 1.25}
   fullSailTurn: {x: 1.3, y: 0.8}
   lateralDrag: 1.5
+  windHeelAtBeam: {x: 5.5, y: 3.5}
+  windHeelMax: 8
 --- !u!114 &1792314696
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -203869,6 +204752,8 @@ MonoBehaviour:
   - 0
   - 0
   - 1.5141842
+  bowWaveHeight: 0.8
+  bowWaveFullSpeed: 16
   shelterStrength: 0.75
   shelterLength: 70
   shelterFadeSpeed: {x: 1, y: 4}
@@ -204320,7 +205205,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1797730364}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -204334,7 +205219,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1797730364}
-  m_Mesh: {fileID: 4300000, guid: 3c8ac5089ebd32d44421ad9611a611a1, type: 2}
+  m_Mesh: {fileID: 4300000, guid: ff6ab9ce887ced1b69dd6ff37dabb6e7, type: 2}
 --- !u!23 &1797730367
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -206006,7 +206891,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1812996717}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -206020,7 +206905,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1812996717}
-  m_Mesh: {fileID: 4300000, guid: de5c69af63e7022f32ffe4247f48f488, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 5935c89d4978aad212bf586634ffc773, type: 2}
 --- !u!23 &1812996720
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -206419,7 +207304,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1816701228}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -206433,7 +207318,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1816701228}
-  m_Mesh: {fileID: 4300000, guid: 3c8ac5089ebd32d44421ad9611a611a1, type: 2}
+  m_Mesh: {fileID: 4300000, guid: ff6ab9ce887ced1b69dd6ff37dabb6e7, type: 2}
 --- !u!23 &1816701231
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -206551,7 +207436,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1816959738}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -206565,7 +207450,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1816959738}
-  m_Mesh: {fileID: 4300000, guid: d2c6a8e7ff7cdb510f077a49ec6e89d8, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 985356aafc85f76008a1060f97ca59ec, type: 2}
 --- !u!23 &1816959741
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -206682,7 +207567,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1817113478}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -206696,7 +207581,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1817113478}
-  m_Mesh: {fileID: 4300000, guid: f4effdc454445dd50a4e693bed43474d, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 6d5cba4b75079ffebd17549cd5194bd9, type: 2}
 --- !u!23 &1817113481
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -207055,7 +207940,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1819826872}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -207069,7 +207954,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1819826872}
-  m_Mesh: {fileID: 4300000, guid: 652be1fb8ae6bffa85030101dc211f07, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 2901f851482233c5ee0bb83126403c24, type: 2}
 --- !u!23 &1819826875
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -208982,7 +209867,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1838847132}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -208996,7 +209881,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1838847132}
-  m_Mesh: {fileID: 4300000, guid: 1e0c6bd2cf18085ae62182ab0d0b674e, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 17eefcafd9a1edc91ed34b60877ebe92, type: 2}
 --- !u!23 &1838847135
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -211603,14 +212488,19 @@ MonoBehaviour:
   idleSail: 0
   lookAhead: 8
   clearance: 1.3
+  shoreWeight: 4
+  shoreGuardShare: 0.7
+  escapeReplan: 0.6
+  shoreLapseLevel: 1
+  refugeWeight: 1.5
+  refugeSearch: 1500
   helmLead: 2.5
-  helmFullAt: 20
+  helmHardWithin: 10
   maxFireTurn: 50
   volleyMargin: 1
   fireHelmFullAt: 8
   fireNoGo: 40
   decisionSharpness: 6
-  windRollEvery: 15
   ramRange: 350
   ramTime: 45
   minRamSpeed: 3
@@ -211618,9 +212508,11 @@ MonoBehaviour:
   planCommit: 2
   planHurt: 0.12
   planHurtOver: 2.5
+  closeInRiskScale: 1.5
   blunderVeto: 0.8
   feintMaxRange: 300
   cantRunRig: 0.2
+  smallShipShoreMargin: 2
   convergePatienceAfter: 8
   convergePatienceDecay: 0.03
   convergePatienceFloor: 0.25
@@ -211631,6 +212523,23 @@ MonoBehaviour:
   showDebug: 1
   log: 1
   stateLogInterval: 2
+  riskHullShare: 0.45
+  herFireComes: 0.55
+  herFireComesQuiet: 0.22
+  herGunArc: 25
+  riskMen: 0.5
+  ramDodgeReact: 2
+  ramDodgeAngle: 35
+  roundRangeBase: 220
+  farReach: 450
+  grapeNear: 175
+  tacRepairRiskScale: 1.8
+  deferBearWithin: 6
+  deferNear: 180
+  deferFar: 280
+  deferFloodMax: 0.6
+  longSwingShare: 0.72
+  turnPlanScale: 1.23
 --- !u!114 &1868682225
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -211960,10 +212869,14 @@ MonoBehaviour:
     m_PostInfinity: 2
     m_RotationOrder: 4
   braceSpeed: 8
+  trimLossPower: 1.5
   squareBelly: 0.34
   foreAftBelly: 0.125
+  jibBelly: 0.1
   runningBelly: 0.3
+  stormBelly: 0.3
   backwindBelly: 0.12
+  abackBelly: 0.55
   bellySkew: 0.6
   bellySideShift: 0.25
   columns: 16
@@ -212044,6 +212957,9 @@ MonoBehaviour:
   wreckHeel: {x: 3, y: 4}
   maxWreckHeel: 5
   wreckSettle: 2.5
+  partHang: {x: 100, y: 125}
+  topmastRaiseTime: 30
+  topgallantRaiseTime: 20
 --- !u!114 &1868682231
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -212694,6 +213610,11 @@ MonoBehaviour:
   blastWaveHeight: 0.5
   blastWavelength: 5.2
   blastWaveBias: 0.75
+  suppressRadius: 4
+  suppressDeck: 1.2
+  suppressK: 1
+  suppressCap: 0.4
+  firstBroadsideSpread: 0.85
   crewToManAllGuns: 0.75
   freeSwitchWindow: 3
   convergeTime: 7
@@ -212754,6 +213675,13 @@ MonoBehaviour:
   lightRange: 28
   lightColor: {r: 1, g: 0.55, b: 0.22, a: 1}
   testBurnTime: 90
+  fireGrowth: 0.02
+  fireMaxSize: 3
+  fireFightRate: 0.12
+  fireSpreadSize: 1.5
+  fireSpreadEvery: 20
+  fireSpreadRadius: 4
+  maxFires: 6
   markSize: {x: 2.6, y: 3.8}
   markBurnTime: 18
   maxMarks: 24
@@ -212803,6 +213731,10 @@ MonoBehaviour:
   repairPerMast: 19
   mastRepairTo: 0.7
   repairPerFallenMast: 18
+  rudderRepairTo: 0.7
+  rudderRepairTime: 25
+  zoneRepairTo: 0.3
+  zoneRepairRate: 0.02
   sailMendSpeed: 0.03
   sailMendTime: 30
   dryPumpBoost: 6
@@ -212821,6 +213753,9 @@ MonoBehaviour:
   floodedSpeedLoss: 0.45
   floodedTurnLoss: 0.35
   floodedReloadPenalty: 0.6
+  sailLossSlow: 1
+  turnLossSlow: 0.15
+  gunLossSlow: 0.5
 --- !u!114 &1868682237
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -212873,6 +213808,10 @@ MonoBehaviour:
   yardHitDamage: 10
   sailHitDamage: 2.8
   sectionHP: 220
+  topgallantAt: 45
+  topmastAt: 75
+  breakTopChance: 0.35
+  breakMiddleChance: 0.35
   speedWithNoRig: 0
   crewMax: 250
   killedBelowDeck: {x: 0, y: 1}
@@ -212881,6 +213820,38 @@ MonoBehaviour:
   gunHitNear: 0.5
   gunHitFar: 1.2
   gunHitDamage: 130
+  zoneShare: 0.25
+  fatigueDamage: 0.5
+  fatiguePenetration: 0.4
+  sternToughness: 0.4
+  bowToughness: 0.7
+  glanceDamage: 0.25
+  stuckCrew: 0.25
+  rakeRunFull: 45
+  rakeCrew: 3
+  rakeCrewMax: 4
+  rakeGunsMax: 3
+  grapeIntact: 0.6
+  grapeWrecked: 1.3
+  magazineRadius: 8
+  magazineWarn: 20
+  magazineFuse: 20
+  blastRadius: 80
+  blastHP: 600
+  blastCrew: 0.15
+  rudderHitDamage: 35
+  tillerChance: 0.3
+  rudderJamTime: 12
+  wheelDownTime: 10
+  moduleRadius: 1.5
+  pumpsHitRate: 0.5
+  galleyFireChance: 0.35
+  wheelGrapeChance: 0.25
+  chargeBlastChance: 0.15
+  chargeBlastKills: {x: 3, y: 8}
+  chargeBlastRadius: 3
+  chargeBlastGunDamage: 60
+  deckCrewShare: 0.3
   showStatus: 1
   barWidth: 170
   barHeight: 9
@@ -213206,6 +214177,7 @@ MonoBehaviour:
   speedWithRaggedSails: 0.7
   turnWithRaggedSails: 0.75
   accelerationWithRaggedSails: 0.6
+  turnWithNoRudder: 0.45
   turnRadius: 60
   maxTurnRate: 12
   turnRadiusInLengths: 1.5
@@ -213215,6 +214187,8 @@ MonoBehaviour:
   noSailTurn: {x: 0.6, y: 1.25}
   fullSailTurn: {x: 1.3, y: 0.8}
   lateralDrag: 1.5
+  windHeelAtBeam: {x: 5.5, y: 3.5}
+  windHeelMax: 8
 --- !u!114 &1868682240
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -213374,6 +214348,8 @@ MonoBehaviour:
   - 0
   - 0
   - 0.5246601
+  bowWaveHeight: 0.8
+  bowWaveFullSpeed: 16
   shelterStrength: 0.75
   shelterLength: 70
   shelterFadeSpeed: {x: 1, y: 4}
@@ -214925,8 +215901,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1882264477}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.017452406, y: -0, z: -0, w: 0.9998477}
-  m_LocalPosition: {x: 0, y: -6.6708145, z: -0.31104454}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -214939,7 +215915,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1882264477}
-  m_Mesh: {fileID: 4300000, guid: 9ca755faac13132229554a6f41e47ce5, type: 2}
+  m_Mesh: {fileID: 4300000, guid: ae60d88bda3218af4b5327767c12b5ef, type: 2}
 --- !u!23 &1882264480
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -215164,14 +216140,19 @@ MonoBehaviour:
   idleSail: 0
   lookAhead: 8
   clearance: 1.3
+  shoreWeight: 4
+  shoreGuardShare: 0.7
+  escapeReplan: 0.6
+  shoreLapseLevel: 1
+  refugeWeight: 1.5
+  refugeSearch: 1500
   helmLead: 2.5
-  helmFullAt: 20
+  helmHardWithin: 10
   maxFireTurn: 50
   volleyMargin: 1
   fireHelmFullAt: 8
   fireNoGo: 40
   decisionSharpness: 6
-  windRollEvery: 15
   ramRange: 350
   ramTime: 45
   minRamSpeed: 3
@@ -215179,9 +216160,11 @@ MonoBehaviour:
   planCommit: 2
   planHurt: 0.12
   planHurtOver: 2.5
+  closeInRiskScale: 1.5
   blunderVeto: 0.8
   feintMaxRange: 300
   cantRunRig: 0.2
+  smallShipShoreMargin: 2
   convergePatienceAfter: 8
   convergePatienceDecay: 0.03
   convergePatienceFloor: 0.25
@@ -215192,6 +216175,23 @@ MonoBehaviour:
   showDebug: 1
   log: 1
   stateLogInterval: 2
+  riskHullShare: 0.45
+  herFireComes: 0.55
+  herFireComesQuiet: 0.22
+  herGunArc: 25
+  riskMen: 0.5
+  ramDodgeReact: 2
+  ramDodgeAngle: 35
+  roundRangeBase: 220
+  farReach: 450
+  grapeNear: 175
+  tacRepairRiskScale: 1.8
+  deferBearWithin: 6
+  deferNear: 180
+  deferFar: 280
+  deferFloodMax: 0.6
+  longSwingShare: 0.72
+  turnPlanScale: 1.23
 --- !u!114 &1884611414
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -215521,10 +216521,14 @@ MonoBehaviour:
     m_PostInfinity: 2
     m_RotationOrder: 4
   braceSpeed: 8
+  trimLossPower: 1.5
   squareBelly: 0.34
   foreAftBelly: 0.125
+  jibBelly: 0.1
   runningBelly: 0.3
+  stormBelly: 0.3
   backwindBelly: 0.12
+  abackBelly: 0.55
   bellySkew: 0.6
   bellySideShift: 0.25
   columns: 16
@@ -215605,6 +216609,9 @@ MonoBehaviour:
   wreckHeel: {x: 3, y: 4}
   maxWreckHeel: 5
   wreckSettle: 2.5
+  partHang: {x: 100, y: 125}
+  topmastRaiseTime: 30
+  topgallantRaiseTime: 20
 --- !u!114 &1884611420
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -216255,6 +217262,11 @@ MonoBehaviour:
   blastWaveHeight: 0.5
   blastWavelength: 5.2
   blastWaveBias: 0.75
+  suppressRadius: 4
+  suppressDeck: 1.2
+  suppressK: 1
+  suppressCap: 0.4
+  firstBroadsideSpread: 0.85
   crewToManAllGuns: 0.75
   freeSwitchWindow: 3
   convergeTime: 7
@@ -216315,6 +217327,13 @@ MonoBehaviour:
   lightRange: 28
   lightColor: {r: 1, g: 0.55, b: 0.22, a: 1}
   testBurnTime: 90
+  fireGrowth: 0.02
+  fireMaxSize: 3
+  fireFightRate: 0.12
+  fireSpreadSize: 1.5
+  fireSpreadEvery: 20
+  fireSpreadRadius: 4
+  maxFires: 6
   markSize: {x: 2.6, y: 3.8}
   markBurnTime: 18
   maxMarks: 24
@@ -216364,6 +217383,10 @@ MonoBehaviour:
   repairPerMast: 19
   mastRepairTo: 0.7
   repairPerFallenMast: 18
+  rudderRepairTo: 0.7
+  rudderRepairTime: 25
+  zoneRepairTo: 0.3
+  zoneRepairRate: 0.02
   sailMendSpeed: 0.03
   sailMendTime: 30
   dryPumpBoost: 6
@@ -216382,6 +217405,9 @@ MonoBehaviour:
   floodedSpeedLoss: 0.45
   floodedTurnLoss: 0.35
   floodedReloadPenalty: 0.6
+  sailLossSlow: 1
+  turnLossSlow: 0.15
+  gunLossSlow: 0.5
 --- !u!114 &1884611426
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -216434,6 +217460,10 @@ MonoBehaviour:
   yardHitDamage: 10
   sailHitDamage: 2.8
   sectionHP: 220
+  topgallantAt: 45
+  topmastAt: 75
+  breakTopChance: 0.35
+  breakMiddleChance: 0.35
   speedWithNoRig: 0
   crewMax: 250
   killedBelowDeck: {x: 0, y: 1}
@@ -216442,6 +217472,38 @@ MonoBehaviour:
   gunHitNear: 0.5
   gunHitFar: 1.2
   gunHitDamage: 130
+  zoneShare: 0.25
+  fatigueDamage: 0.5
+  fatiguePenetration: 0.4
+  sternToughness: 0.4
+  bowToughness: 0.7
+  glanceDamage: 0.25
+  stuckCrew: 0.25
+  rakeRunFull: 45
+  rakeCrew: 3
+  rakeCrewMax: 4
+  rakeGunsMax: 3
+  grapeIntact: 0.6
+  grapeWrecked: 1.3
+  magazineRadius: 8
+  magazineWarn: 20
+  magazineFuse: 20
+  blastRadius: 80
+  blastHP: 600
+  blastCrew: 0.15
+  rudderHitDamage: 35
+  tillerChance: 0.3
+  rudderJamTime: 12
+  wheelDownTime: 10
+  moduleRadius: 1.5
+  pumpsHitRate: 0.5
+  galleyFireChance: 0.35
+  wheelGrapeChance: 0.25
+  chargeBlastChance: 0.15
+  chargeBlastKills: {x: 3, y: 8}
+  chargeBlastRadius: 3
+  chargeBlastGunDamage: 60
+  deckCrewShare: 0.3
   showStatus: 1
   barWidth: 170
   barHeight: 9
@@ -216767,6 +217829,7 @@ MonoBehaviour:
   speedWithRaggedSails: 0.7
   turnWithRaggedSails: 0.75
   accelerationWithRaggedSails: 0.6
+  turnWithNoRudder: 0.45
   turnRadius: 60
   maxTurnRate: 12
   turnRadiusInLengths: 1.5
@@ -216776,6 +217839,8 @@ MonoBehaviour:
   noSailTurn: {x: 0.6, y: 1.25}
   fullSailTurn: {x: 1.3, y: 0.8}
   lateralDrag: 1.5
+  windHeelAtBeam: {x: 5.5, y: 3.5}
+  windHeelMax: 8
 --- !u!114 &1884611429
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -216935,6 +218000,8 @@ MonoBehaviour:
   - 0
   - 0
   - 0.5246601
+  bowWaveHeight: 0.8
+  bowWaveFullSpeed: 16
   shelterStrength: 0.75
   shelterLength: 70
   shelterFadeSpeed: {x: 1, y: 4}
@@ -217852,7 +218919,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1898154676}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -217866,7 +218933,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1898154676}
-  m_Mesh: {fileID: 4300000, guid: 52e3e89664b0313377a4ad938c4ca67b, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 3a111ed7312f9ab8694756397b8b05f1, type: 2}
 --- !u!23 &1898154679
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -217951,8 +219018,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1898721160}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.008726535, y: -0, z: -0, w: 0.9999619}
-  m_LocalPosition: {x: 0, y: -5.9505796, z: -22.586111}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -217965,7 +219032,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1898721160}
-  m_Mesh: {fileID: 4300000, guid: 9ee89e8ebab85d3824dde8088ddfb2ff, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 76ac7687ea0083b61464fcab3802fcfa, type: 2}
 --- !u!23 &1898721163
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -218609,8 +219676,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1905621413}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.017452406, y: -0, z: -0, w: 0.9998477}
-  m_LocalPosition: {x: 0, y: -6.6708145, z: -0.31104454}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -218623,7 +219690,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1905621413}
-  m_Mesh: {fileID: 4300000, guid: 01c7a2ef43466edcb4be1a1a488cce9a, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 52940c8ae8dd4656cad85cd91023729f, type: 2}
 --- !u!23 &1905621416
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -220671,8 +221738,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1923486230}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.026176948, y: -0, z: -0, w: 0.99965733}
-  m_LocalPosition: {x: 0, y: -8.44599, z: 15.478977}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -220685,7 +221752,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1923486230}
-  m_Mesh: {fileID: 4300000, guid: 1748c18b1e2c1ac5d52999b4ae39970c, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 837dd914708c5450e55e75183b0ccdf6, type: 2}
 --- !u!23 &1923486233
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -221291,8 +222358,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1933022769}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.008726535, y: -0, z: -0, w: 0.9999619}
-  m_LocalPosition: {x: 0, y: -5.9505796, z: -22.586111}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -221305,7 +222372,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1933022769}
-  m_Mesh: {fileID: 4300000, guid: 9ee89e8ebab85d3824dde8088ddfb2ff, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 76ac7687ea0083b61464fcab3802fcfa, type: 2}
 --- !u!23 &1933022772
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -225489,7 +226556,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1969107791}
-  m_Mesh: {fileID: 4300000, guid: 3511f0bd3ff40068e6ccc284ac2156f0, type: 2}
+  m_Mesh: {fileID: 4300000, guid: a1c0bebc9c1003cee80c9c0f59035a92, type: 2}
 --- !u!4 &1969107794
 Transform:
   m_ObjectHideFlags: 0
@@ -225498,8 +226565,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1969107791}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.026176948, y: -0, z: -0, w: 0.99965733}
-  m_LocalPosition: {x: 0, y: -9.313765, z: 18.321205}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -225654,14 +226721,19 @@ MonoBehaviour:
   idleSail: 0
   lookAhead: 8
   clearance: 1.3
+  shoreWeight: 4
+  shoreGuardShare: 0.7
+  escapeReplan: 0.6
+  shoreLapseLevel: 1
+  refugeWeight: 1.5
+  refugeSearch: 1500
   helmLead: 2.5
-  helmFullAt: 20
+  helmHardWithin: 10
   maxFireTurn: 50
   volleyMargin: 1
   fireHelmFullAt: 8
   fireNoGo: 40
   decisionSharpness: 6
-  windRollEvery: 15
   ramRange: 350
   ramTime: 45
   minRamSpeed: 3
@@ -225669,9 +226741,11 @@ MonoBehaviour:
   planCommit: 2
   planHurt: 0.12
   planHurtOver: 2.5
+  closeInRiskScale: 1.5
   blunderVeto: 0.8
   feintMaxRange: 300
   cantRunRig: 0.2
+  smallShipShoreMargin: 2
   convergePatienceAfter: 8
   convergePatienceDecay: 0.03
   convergePatienceFloor: 0.25
@@ -225682,6 +226756,23 @@ MonoBehaviour:
   showDebug: 1
   log: 1
   stateLogInterval: 2
+  riskHullShare: 0.45
+  herFireComes: 0.55
+  herFireComesQuiet: 0.22
+  herGunArc: 25
+  riskMen: 0.5
+  ramDodgeReact: 2
+  ramDodgeAngle: 35
+  roundRangeBase: 220
+  farReach: 450
+  grapeNear: 175
+  tacRepairRiskScale: 1.8
+  deferBearWithin: 6
+  deferNear: 180
+  deferFar: 280
+  deferFloodMax: 0.6
+  longSwingShare: 0.72
+  turnPlanScale: 1.23
 --- !u!114 &1972475629
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -225773,8 +226864,8 @@ LODGroup:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1972475627}
   serializedVersion: 2
-  m_LocalReferencePoint: {x: 0, y: 28.59153, z: 16.146803}
-  m_Size: 102.73131
+  m_LocalReferencePoint: {x: 0, y: 28.592014, z: 16.146826}
+  m_Size: 102.73135
   m_FadeMode: 0
   m_AnimateCrossFading: 0
   m_LastLODIsBillboard: 0
@@ -226348,8 +227439,8 @@ MonoBehaviour:
     kind: 1
     frame: {fileID: 0}
     p0: {x: 0.000015735626, y: 16.7251, z: 43.748806}
-    p1: {x: 0.000015735626, y: 21.051175, z: 29.352953}
-    p2: {x: 0.000015735626, y: 14.408765, z: 33.671718}
+    p1: {x: 0.000015735626, y: 21.051174, z: 29.352953}
+    p2: {x: 0.000015735626, y: 14.408765, z: 33.67172}
     p3: {x: 0, y: 0, z: 0}
     w0: 0
     w1: 0
@@ -226469,10 +227560,14 @@ MonoBehaviour:
     m_PostInfinity: 2
     m_RotationOrder: 4
   braceSpeed: 8
+  trimLossPower: 1.5
   squareBelly: 0.34
   foreAftBelly: 0.125
+  jibBelly: 0.1
   runningBelly: 0.3
+  stormBelly: 0.3
   backwindBelly: 0.12
+  abackBelly: 0.55
   bellySkew: 0.6
   bellySideShift: 0.25
   columns: 16
@@ -227114,6 +228209,11 @@ MonoBehaviour:
   blastWaveHeight: 0.5
   blastWavelength: 5.2
   blastWaveBias: 0.75
+  suppressRadius: 4
+  suppressDeck: 1.2
+  suppressK: 1
+  suppressCap: 0.4
+  firstBroadsideSpread: 0.85
   crewToManAllGuns: 0.75
   freeSwitchWindow: 3
   convergeTime: 7
@@ -227209,6 +228309,9 @@ MonoBehaviour:
   wreckHeel: {x: 3, y: 4}
   maxWreckHeel: 5
   wreckSettle: 2.5
+  partHang: {x: 100, y: 125}
+  topmastRaiseTime: 30
+  topgallantRaiseTime: 20
 --- !u!114 &1972475638
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -227780,6 +228883,13 @@ MonoBehaviour:
   lightRange: 28
   lightColor: {r: 1, g: 0.55, b: 0.22, a: 1}
   testBurnTime: 90
+  fireGrowth: 0.02
+  fireMaxSize: 3
+  fireFightRate: 0.12
+  fireSpreadSize: 1.5
+  fireSpreadEvery: 20
+  fireSpreadRadius: 4
+  maxFires: 6
   markSize: {x: 2.6, y: 3.8}
   markBurnTime: 18
   maxMarks: 24
@@ -227829,6 +228939,10 @@ MonoBehaviour:
   repairPerMast: 19
   mastRepairTo: 0.7
   repairPerFallenMast: 18
+  rudderRepairTo: 0.7
+  rudderRepairTime: 25
+  zoneRepairTo: 0.3
+  zoneRepairRate: 0.02
   sailMendSpeed: 0.03
   sailMendTime: 30
   dryPumpBoost: 6
@@ -227847,6 +228961,9 @@ MonoBehaviour:
   floodedSpeedLoss: 0.45
   floodedTurnLoss: 0.35
   floodedReloadPenalty: 0.6
+  sailLossSlow: 1
+  turnLossSlow: 0.15
+  gunLossSlow: 0.5
 --- !u!114 &1972475642
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -227899,6 +229016,10 @@ MonoBehaviour:
   yardHitDamage: 10
   sailHitDamage: 2.8
   sectionHP: 220
+  topgallantAt: 45
+  topmastAt: 75
+  breakTopChance: 0.35
+  breakMiddleChance: 0.35
   speedWithNoRig: 0
   crewMax: 850
   killedBelowDeck: {x: 0, y: 1}
@@ -227907,6 +229028,38 @@ MonoBehaviour:
   gunHitNear: 0.5
   gunHitFar: 1.2
   gunHitDamage: 130
+  zoneShare: 0.25
+  fatigueDamage: 0.5
+  fatiguePenetration: 0.4
+  sternToughness: 0.4
+  bowToughness: 0.7
+  glanceDamage: 0.25
+  stuckCrew: 0.25
+  rakeRunFull: 45
+  rakeCrew: 3
+  rakeCrewMax: 4
+  rakeGunsMax: 3
+  grapeIntact: 0.6
+  grapeWrecked: 1.3
+  magazineRadius: 8
+  magazineWarn: 20
+  magazineFuse: 20
+  blastRadius: 80
+  blastHP: 600
+  blastCrew: 0.15
+  rudderHitDamage: 35
+  tillerChance: 0.3
+  rudderJamTime: 12
+  wheelDownTime: 10
+  moduleRadius: 1.5
+  pumpsHitRate: 0.5
+  galleyFireChance: 0.35
+  wheelGrapeChance: 0.25
+  chargeBlastChance: 0.15
+  chargeBlastKills: {x: 3, y: 8}
+  chargeBlastRadius: 3
+  chargeBlastGunDamage: 60
+  deckCrewShare: 0.3
   showStatus: 1
   barWidth: 170
   barHeight: 9
@@ -228232,6 +229385,7 @@ MonoBehaviour:
   speedWithRaggedSails: 0.7
   turnWithRaggedSails: 0.75
   accelerationWithRaggedSails: 0.6
+  turnWithNoRudder: 0.45
   turnRadius: 60
   maxTurnRate: 12
   turnRadiusInLengths: 1.5
@@ -228241,6 +229395,8 @@ MonoBehaviour:
   noSailTurn: {x: 0.6, y: 1.25}
   fullSailTurn: {x: 1.3, y: 0.8}
   lateralDrag: 1.5
+  windHeelAtBeam: {x: 5.5, y: 3.5}
+  windHeelMax: 8
 --- !u!114 &1972475645
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -228400,6 +229556,8 @@ MonoBehaviour:
   - 0
   - 0
   - 1.5141842
+  bowWaveHeight: 0.8
+  bowWaveFullSpeed: 16
   shelterStrength: 0.75
   shelterLength: 70
   shelterFadeSpeed: {x: 1, y: 4}
@@ -232190,7 +233348,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2010573518}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -232204,7 +233362,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2010573518}
-  m_Mesh: {fileID: 4300000, guid: c606035cb79329977f72e19a1d17a381, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 5575333bfb3cce3a35bbcb4c0617dee7, type: 2}
 --- !u!23 &2010573521
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -237499,7 +238657,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2066790700}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -237513,7 +238671,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2066790700}
-  m_Mesh: {fileID: 4300000, guid: f640dd358611c5712c796f24c08f7aab, type: 2}
+  m_Mesh: {fileID: 4300000, guid: de32a6e350dd6273c11d3e637ae48b83, type: 2}
 --- !u!23 &2066790703
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -239021,7 +240179,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2084075728}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -239035,7 +240193,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2084075728}
-  m_Mesh: {fileID: 4300000, guid: de5c69af63e7022f32ffe4247f48f488, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 5935c89d4978aad212bf586634ffc773, type: 2}
 --- !u!23 &2084075731
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -241424,7 +242582,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2111605264}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -241438,7 +242596,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2111605264}
-  m_Mesh: {fileID: 4300000, guid: f640dd358611c5712c796f24c08f7aab, type: 2}
+  m_Mesh: {fileID: 4300000, guid: de32a6e350dd6273c11d3e637ae48b83, type: 2}
 --- !u!23 &2111605267
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -242383,7 +243541,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2119720830}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -242397,7 +243555,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2119720830}
-  m_Mesh: {fileID: 4300000, guid: 35ef34c141b8f4d19063ef8d7c6a4d56, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 640eaed2b5d767515a504fcbc43a48cf, type: 2}
 --- !u!23 &2119720833
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -242802,8 +243960,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2125073412}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.026176948, y: -0, z: -0, w: 0.99965733}
-  m_LocalPosition: {x: 0, y: -8.44599, z: 15.478977}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -242816,7 +243974,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2125073412}
-  m_Mesh: {fileID: 4300000, guid: 1748c18b1e2c1ac5d52999b4ae39970c, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 837dd914708c5450e55e75183b0ccdf6, type: 2}
 --- !u!23 &2125073415
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -244526,8 +245684,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2137030748}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.026176948, y: -0, z: -0, w: 0.99965733}
-  m_LocalPosition: {x: 0, y: -9.313765, z: 18.321205}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -244540,7 +245698,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2137030748}
-  m_Mesh: {fileID: 4300000, guid: 26efa67565a3d6f4af962ef90f012fff, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 30007a7ee210a4cdb02e3ab88482ab2a, type: 2}
 --- !u!23 &2137030751
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -244761,7 +245919,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2138505937}
-  m_Mesh: {fileID: 4300000, guid: 3511f0bd3ff40068e6ccc284ac2156f0, type: 2}
+  m_Mesh: {fileID: 4300000, guid: a1c0bebc9c1003cee80c9c0f59035a92, type: 2}
 --- !u!4 &2138505940
 Transform:
   m_ObjectHideFlags: 0
@@ -244770,8 +245928,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2138505937}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.026176948, y: -0, z: -0, w: 0.99965733}
-  m_LocalPosition: {x: 0, y: -9.313765, z: 18.321205}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []

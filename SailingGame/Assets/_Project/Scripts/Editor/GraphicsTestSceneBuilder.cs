@@ -566,6 +566,8 @@ namespace SailingGame.EditorTools
             ShipSurfaceBuilder.Build(ship, hull, Profile.generatedFolder, Profile.materialFolder);
             // A ship without decimated copies of its own (no LODGroup) gets Unity's mesh LODs (MECHANICS.md -> M15.4)
             ShipMeshLods.Generate(ship);
+            // A ship with decimated copies of her own: the copies made again from LOD0, UV-safe (#73, MECHANICS.md -> M15)
+            ShipLodRemesh.Apply(ship, Profile.generatedFolder);
             var shipCannons = ship.GetComponent<ShipCannons>();
             if (shipCannons != null)
             {
