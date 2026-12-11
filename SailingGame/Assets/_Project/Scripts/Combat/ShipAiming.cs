@@ -74,6 +74,9 @@ namespace SailingGame.Combat
         public float hitMarkTime = 2.5f;
         public Vector2 hitMarkRadius = new Vector2(1.5f, 7f);
         public Color hitMarkColor = new Color(1f, 1f, 1f, 0.9f);
+        [Tooltip("The rings' strength (alpha × this) and line width, px, of a hit and of a skip (2026-12-11, the user: after a broadside the rings were a bright white tangle)")]
+        [Range(0f, 1f)] public float hitMarkStrength = 0.13f;
+        public float hitMarkWidth = 1.6f, skipMarkWidth = 1f;
         [Tooltip("The hit rings ride this much higher over the waves (on top of heightAboveWater), m")]
         public float hitMarkLift = 0.3f;
 
@@ -825,9 +828,34 @@ namespace SailingGame.Combat
             if (line.Count > 1) AddRibbon(line, false, arcPixels, WithAlpha(baseColor, arcAlpha * fade));
         }
 
+        readonly Vector3[] skyUp = { Vector3.up };
+        readonly Color[] skyUpLight = new Color[1];
+
+        /// <summary>
+        /// How lit the sea surface is, 0..1: the foam's light in Ocean.shader (ambient from above + the main light ×
+        /// (N·L × 0.7 + 0.3), normal up). By day it is well over 1 (sun 2.6) and clamps to 1; under the moon it is a
+        /// small share, so the white hit rings darken with the foam instead of glowing on the night sea (#77, M10).
+        /// </summary>
+        float SeaLight()
+        {
+            RenderSettings.ambientProbe.Evaluate(skyUp, skyUpLight);
+            Color light = skyUpLight[0];
+            var sun = RenderSettings.sun;
+            if (sun != null && sun.isActiveAndEnabled)
+            {
+                float nDotL = Mathf.Clamp01(-sun.transform.forward.y);
+                light += sun.color.linear * (sun.intensity * (nDotL * 0.7f + 0.3f));
+            }
+            return Mathf.Clamp01(0.2126f * light.r + 0.7152f * light.g + 0.0722f * light.b);
+        }
+
         void AddHitMarks(OceanFFT ocean)
         {
+            if (hits.Count == 0) return;
             float now = Time.time;
+            // The rings are unlit overlay: lit here like the foam, so they darken at night (#77); by day unchanged
+            float lit = SeaLight();
+            Color ringColor = new Color(hitMarkColor.r * lit, hitMarkColor.g * lit, hitMarkColor.b * lit, hitMarkColor.a * hitMarkStrength);
             for (int i = hits.Count - 1; i >= 0; i--)
             {
                 float age = (now - hits[i].time) / hitMarkTime;
@@ -835,15 +863,20 @@ namespace SailingGame.Combat
                 float k = 1f - (1f - age) * (1f - age);   // fast out, then slow
                 float radius = Mathf.Lerp(hitMarkRadius.x, hitMarkRadius.y, k) * (hits[i].skip ? 0.6f : 1f);
                 line.Clear();
+                // The sea under the ring from 5 samples (its middle and 4 sides), a tilted plane between them: a full
+                // broadside leaves ~50 rings, and 20 wave samples each cost ~1 ms a frame (#72, 2026-12-11)
+                Vector3 c = hits[i].pos;
+                float hc = OnWater(c, ocean).y;
+                float dx = 0.5f * (OnWater(c + Vector3.right * radius, ocean).y - OnWater(c - Vector3.right * radius, ocean).y);
+                float dz = 0.5f * (OnWater(c + Vector3.forward * radius, ocean).y - OnWater(c - Vector3.forward * radius, ocean).y);
                 for (int j = 0; j < 20; j++)
                 {
-                    float a = j / 20f * Mathf.PI * 2f;
-                    Vector3 p = hits[i].pos + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * radius;
-                    p = OnWater(p, ocean);
-                    p.y += hitMarkLift;
+                    float a = j / 20f * Mathf.PI * 2f, ca = Mathf.Cos(a), sa = Mathf.Sin(a);
+                    Vector3 p = c + new Vector3(ca, 0f, sa) * radius;
+                    p.y = hc + ca * dx + sa * dz + hitMarkLift;
                     line.Add(p);
                 }
-                AddRibbon(line, true, hits[i].skip ? 1.5f : 2.5f, WithAlpha(hitMarkColor, hitMarkColor.a * (1f - age)));
+                AddRibbon(line, true, hits[i].skip ? skipMarkWidth : hitMarkWidth, WithAlpha(ringColor, ringColor.a * (1f - age)));
             }
         }
 
