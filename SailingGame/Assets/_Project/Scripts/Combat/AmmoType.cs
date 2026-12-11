@@ -158,7 +158,7 @@ namespace SailingGame.Combat
                     sailSpeedKept = 0.9f;
                     holeScale = 0.3f;
                     splinterScale = 0.5f;
-                    hullDamage = 0.2f; mastDamage = 3f; yardDamage = 4f; sailDamage = 10f;
+                    hullDamage = 0.2f; mastDamage = 3.3f; yardDamage = 4.4f; sailDamage = 11f;   // 2026-12-11 (v25): +10% (was 3 / 4 / 10)
                     rigDamageSailsSet = 1.2f; rigDamageSailsFurled = 0.4f;
                     gunDamage = 0.3f;
                     crewKillsHull = new Vector2Int(0, 2);

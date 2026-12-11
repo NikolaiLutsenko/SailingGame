@@ -557,7 +557,38 @@ namespace SailingGame.AI
             float cant = Mathf.InverseLerp(6f, 3f, HerBestSpeed());
             // 2026-12-10 (M3.12): her rudder shot away is seen — she circles, or answers the helm slowly
             float rudderGone = target.Damage != null ? 1f - target.Damage.RudderHealth : 0f;
-            return Mathf.Clamp01(slow * (0.55f + 0.45f * sluggish) * cant + (fallen > 0 ? 0.2f : 0f) + 0.5f * rudderGone);
+            return Mathf.Clamp01(slow * (0.55f + 0.45f * sluggish) * cant + (fallen > 0 ? 0.2f : 0f) + 0.5f * rudderGone + HerAground());
+        }
+
+        static readonly HashSet<ShipTeam> aground = new HashSet<ShipTeam>();
+        static ShipAI() { ShipCollisions.Shoal += e => { if (e.ship == null) return; if (e.on) aground.Add(e.ship); else aground.Remove(e.ship); }; }
+        bool herAgroundSeen;
+
+        /// <summary>
+        /// 2026-12-11 (the user, M6.13): she sits on a shoal and hardly moves (under 3 m/s) — to a captain with the wit
+        /// for it (Captain.AgroundWit: seamanship, manoeuvre, mind) she is helpless, 0.45..0.9: he takes station off her
+        /// bow or stern, where his guns bear and hers don't (the cripple's dead arc). Others fight on as before.
+        /// </summary>
+        bool WaterFor(Vector3 point)
+        {
+            var map = SailingGame.World.IslandMap.Instance;
+            var col = ShipCollisions.Instance;
+            if (map == null || map.Map == null || col == null || hull == null) return true;
+            return !map.NavGroundAt(point, out float g) || col.SafeDepth(hull) + Cap.ShoreMargin + g <= 0f;
+        }
+
+        float HerAground()
+        {
+            bool on = target != null && aground.Contains(target) && Mathf.Abs(target.Helm != null ? target.Helm.Speed : 0f) < 3f;
+            float wit = Cap.AgroundWit;
+            if (on && !herAgroundSeen && wit > 0f)
+            {
+                crippleRollAt = -1f;   // reckon the dead arc now
+                if (log) Debug.Log($"[AI] {name}: {target.name} is aground — goes for the end where her guns don't bear (wit {wit * 100f:F0}%)");
+                Think($"ворог сів на мілину — заходить з носа чи корми, куди його гармати не дістають");
+            }
+            herAgroundSeen = on;
+            return on && wit > 0f ? Mathf.Lerp(0.45f, 0.9f, wit) : 0f;
         }
 
         /// <summary>
@@ -2412,6 +2443,9 @@ namespace SailingGame.AI
             // ...× his mood of the moment (unpredictability), his answer to her habits (memory), and his anger (closer)
             float top = Mathf.Max(worthRange[(int)k], 50f);
             float own = Mathf.Clamp(bestRange[(int)k] * Cap.RangeScale * moodRange * memRange * (dodgeGuard ? 0.85f : 1f) * (1f - 0.3f * Anger), 50f, top);
+            // A close fighter (the Range axis under its middle) wants round shot's range part of the way to grape's (M6.4)
+            if (k == AmmoKind.Round && Cap.GrapeRange > 0f && cannons != null && cannons.ammoTypes.Length > (int)AmmoKind.Grape)
+                own = Mathf.Lerp(own, Mathf.Clamp(bestRange[(int)AmmoKind.Grape] * Cap.RangeScale * 1.4f, 50f, own), Cap.GrapeRange);
             if (memRangeFloor > 0f && k != AmmoKind.Grape) own = Mathf.Max(own, Mathf.Min(memRangeFloor, top));
             if (!copiesPlayers || !PlayersBestRange((int)k, out float theirs, out float n)) return own;
             return Mathf.Lerp(own, Mathf.Min(theirs, worthRange[(int)k]), Mathf.Min(n / 20f, 0.6f) * copyBlend);
@@ -2959,6 +2993,12 @@ namespace SailingGame.AI
                     Vector3 stern = ahead - tBow * ideal * 0.8f;
                     Vector3 bow = ahead + tBow * ideal;
                     goal = Flat(stern - pos).magnitude * 0.8f < Flat(bow - pos).magnitude ? stern : bow;
+                    // She is aground: the end that lies in water we can float in ourselves (2026-12-11)
+                    if (herAgroundSeen)
+                    {
+                        bool sternOk = WaterFor(stern), bowOk = WaterFor(bow);
+                        if (sternOk != bowOk) goal = sternOk ? stern : bow;
+                    }
                     hasGoal = true;
                     break;
                 }

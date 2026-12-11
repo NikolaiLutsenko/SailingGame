@@ -257,9 +257,21 @@ namespace SailingGame.AI
         /// <summary>His taste in shot, × the worth of round / chain / grape (2026-12-08: wider, 0.4..1.6 — a captain who
         /// hardly cares for the rig took chain as often as anyone and brought a mast down twice).</summary>
         public Vector3 AmmoTaste => new Vector3(
-            0.7f + 0.8f * Inv(Axis.RigTarget) * Inv(Axis.CrewTarget),
+            (0.7f + 0.8f * Inv(Axis.RigTarget) * Inv(Axis.CrewTarget)) * Mathf.Lerp(0.8f, 1.2f, this[Axis.Range]),
             Has(Habit.HatesChain) ? 0f : 0.4f + 1.2f * this[Axis.RigTarget],
-            (0.4f + 1.2f * this[Axis.CrewTarget]) * (Has(Habit.SparesMen) ? 0.6f : 1f));
+            (0.4f + 1.2f * this[Axis.CrewTarget]) * (Has(Habit.SparesMen) ? 0.6f : 1f) * Mathf.Lerp(1.5f, 0.6f, this[Axis.Range]));
+
+        /// <summary>
+        /// 2026-12-11 (the user: tie grape to the Range axis): how far a close fighter moves the range he wants from
+        /// round shot's toward grape's — 0 from the middle of the axis up, 0.7 at its close end.
+        /// </summary>
+        public float GrapeRange => 0.7f * Mathf.Clamp01((0.5f - this[Axis.Range]) / 0.5f);
+
+        /// <summary>
+        /// 2026-12-11 (the user): makes use of an enemy hard aground — only a seaman who manoeuvres and thinks
+        /// (0.4 seamanship + 0.3 manoeuvre + 0.3 mind): nothing under 0.55, in full from 0.85.
+        /// </summary>
+        public float AgroundWit => Mathf.InverseLerp(0.55f, 0.85f, 0.4f * this[Axis.Seamanship] + 0.3f * this[Axis.Manoeuvre] + 0.3f * this[Axis.Mind]);
         /// <summary>× ShipAI.maxFireTurn: how far he will swing to bring a loaded side to bear: 0.5..1.5 (25..75° at 50).</summary>
         public float FireTurnScale => 0.5f + 1.0f * this[Axis.Manoeuvre];
         /// <summary>
