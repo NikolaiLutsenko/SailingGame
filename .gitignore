@@ -33,6 +33,7 @@
 .vs/
 .vscode/
 *.DotSettings.user
+/SailingGame/.vsconfig
 
 # Unity crash / build artifacts
 sysinfo.txt
