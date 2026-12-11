@@ -192,6 +192,21 @@ namespace SailingGame.Ship
         }
 
 
+        /// <summary>
+        /// The share of the full canvas area (what <see cref="Deployed"/> will be) a sail order gives once set: the tier it
+        /// rounds to, every sail of that tier and above. Thrust is this share × the polar (ShipHelmControl), so the bot
+        /// reckons the speed a tier gives with it (MECHANICS.md M6.7.2).
+        /// </summary>
+        public float AreaAtLevel(float level)
+        {
+            if (sails == null || sails.Length == 0) return Mathf.Clamp01(level);
+            EnsureTiers();
+            int tier = Mathf.Clamp(level > 0.02f ? Mathf.Max(1, Mathf.RoundToInt(Mathf.Clamp01(level) * TierCount)) : 0, 0, TierCount);
+            float total = 0f, set = 0f;
+            for (int i = 0; i < sails.Length; i++) { total += sailArea[i]; if (tier >= sailTier[i]) set += sailArea[i]; }
+            return total > 0f ? set / total : 0f;
+        }
+
         void UpdateDeployedShare()
         {
             float total = 0f, set = 0f;

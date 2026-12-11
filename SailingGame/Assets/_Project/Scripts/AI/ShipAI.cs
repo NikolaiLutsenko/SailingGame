@@ -3518,7 +3518,7 @@ namespace SailingGame.AI
 
         void Navigate(WindSystem wind)
         {
-            hasGoal = false; farFromHer = false;
+            hasGoal = false; farFromHer = false; stationKeep = false;
             preferredWeight = 0f;
             sailOrder = 1f;
             shoreSailCap = 1f;
@@ -3604,6 +3604,7 @@ namespace SailingGame.AI
                     bool deadArc = rel > 145f || rel < 35f;
                     Vector3 end = rel >= 70f ? -tBow : tBow;
                     Vector3 herAhead = tp + Flat(target.Velocity) * 6f;
+                    stationKeep = true;   // v40 (M6.12.8): sail by the way he needs to hold the station, below
                     if (deadArc && dist < station + 90f && dist > station * 0.45f)
                     {
                         bool ready = cannons == null || Wait(SideFacing(cannons, tp)) < 2.5f;
@@ -3790,7 +3791,14 @@ namespace SailingGame.AI
                 }
             }
             else { fireTurnSide = -1; committed = false; }
-            if (mode == Mode.Broadside || (mode == Mode.Rake && !hasGoal)) sailOrder = KeepAbeamSail(wind, to, dist);
+            // v40 (M6.12.8, M6.12.9): holding a station — the dead arc, or a grape fighter within grapeNear + 50 m — he may
+            // take in sail down to one tier (his character's least sail in a fight is for the plain broadside); going for
+            // the point in her dead arc, sail for her way plus the distance to go (StationSail), not all sail
+            bool closeStation = mode == Mode.Broadside && ideal <= grapeNear && dist < grapeNear + 50f;
+            if (stationKeep && hasGoal) sailOrder = StationSail(wind, goal);
+            else if (mode == Mode.Broadside || (mode == Mode.Rake && !hasGoal))
+                sailOrder = KeepAbeamSail(wind, to, dist, stationKeep || closeStation ? 1f / 3f : -1f);
+            if (mode == Mode.Approach) sailOrder = ApproachSail(sailOrder, to, dist, ideal);   // v40: not past her at 25 m/s (M6.12.4)
             ShoreGuard(wind);   // last: no tactic or volley takes her onto the ground (unless he doesn't see it, M6.13)
             // Which way round the helm goes (reckoning with the wind: the quicker way, M6.7), and does the way go through the wind
             bool throughWind = false;
@@ -3807,12 +3815,12 @@ namespace SailingGame.AI
             // Round the ground (M6.13.1): the way he chose, whatever the wind would rather (the sweep over the ground was reckoned that way)
             if (escaping && escapeSign != 0) turnSign = escapeSign;
             // Sails are set in tiers (3, like the player's W / S: ShipSails.SetLevel): he thinks in tiers too (M6.7).
+            // v40 (2026-12-12, M6.7.2, the user: "he weighs what matters now: way, or a tighter turn"): the tier that turns
+            // her soonest, counting the time to make way again after it by how much he needs way now (TurnSail). It was:
+            // a big turn in the fight (> 70°), one tier in
+            sailOrder = TurnSail(wind, turnLeft, sailOrder, throughWind, to, dist, ideal, bearing);
             // Turning to fire, slow: way on her — at least two tiers
             if (committed && helm.Speed < 4.5f) sailOrder = Mathf.Max(sailOrder, 2f / 3f);
-            // A big turn in the fight: one tier in (never fewer than two of three) — only with way on her (a ship
-            // without it swings slower, not faster), and not when the turn goes through the wind (she needs her way there)
-            if (mode != Mode.Retreat && !chasePress && dist < range[(int)AmmoKind.Round] * 1.1f && turnLeft > 70f && helm.Speed >= 4f && !throughWind)
-                sailOrder = Mathf.Min(sailOrder, 2f / 3f);
             if (chasePress && mode != Mode.Retreat) sailOrder = 1f;   // v39: pressing the chase, all sail (the ground watch still caps it)
             sailOrder = Mathf.Round(Mathf.Clamp01(sailOrder) * 3f) / 3f;
             sailOrder = CapSail(sailOrder);   // last: the ground watch (M6.13.1)
@@ -3835,11 +3843,133 @@ namespace SailingGame.AI
             }
         }
 
+        bool stationKeep;          // v40: Rake holds a station in her dead arc this tick (Navigate)
+        bool approachEased;        // v40: a tier in, closing too fast (ApproachSail)
+        float turnSailPick = -1f, turnSailUntil = -1f;   // v40: the tier TurnSail chose, held till then
+
+        /// <summary>Speed at which the range closes, m/s (+ = closing): our way and hers along the line between us.</summary>
+        float ClosingSpeed(Vector3 to, float dist) =>
+            dist > 1f && target != null ? Vector3.Dot(Flat(rb.linearVelocity) - Flat(target.Velocity), to / dist) : 0f;
+
+        /// <summary>The share of the canvas (ShipSails.AreaAtLevel) a sail order gives; the order itself without sails.</summary>
+        float AreaAt(float level) => helm.Sails != null ? helm.Sails.AreaAtLevel(level) : Mathf.Clamp01(level);
+
+        /// <summary>The fewest tiers whose canvas gives at least this share of the full-sail speed (thrust = canvas × polar).</summary>
+        float TierForShare(float share)
+        {
+            for (int t = 1; t < 3; t++) if (AreaAt(t / 3f) >= share - 0.02f) return t / 3f;
+            return 1f;
+        }
+
+        /// <summary>
+        /// v40 (2026-12-12, M6.12.4): closing in, within 2.5 × his range — no faster than the room he has to lose:
+        /// allowed = max(3 m/s, (range now − his range) / 15 s). Closing faster: a tier less (one at least), back when the
+        /// closing falls under 0.7 × allowed. Not when he presses a chase, she runs or draws away, or he makes under 4 m/s.
+        /// Why: in Approach the sails were always full; two Trinidads in a gale at 10-16 m/s passed 72 m apart closing at
+        /// ~25 m/s without a broadside and were 700 m apart a minute later. Liners: no winner in 11-18% at a 0-3 m/s wind,
+        /// 64-66% at 12+ (run v39b_check).
+        /// </summary>
+        float ApproachSail(float order, Vector3 to, float dist, float ideal)
+        {
+            float closing = ClosingSpeed(to, dist);
+            float herAway = dist > 1f ? Vector3.Dot(Flat(target.Velocity), to / dist) : 0f;   // + = she draws away
+            bool applies = dist < ideal * 2.5f && !chasePress && !HerRunning(dist) && herAway < 1f && helm.Speed >= 4f;
+            if (!applies) { approachEased = false; return order; }
+            float allowed = Mathf.Max(3f, (dist - ideal) / 15f);
+            bool was = approachEased;
+            if (closing > allowed) approachEased = true;
+            else if (closing < 0.7f * allowed) approachEased = false;
+            if (approachEased != was)
+            {
+                if (log) Debug.Log($"[AI] {name}: closing at {closing:F1} m/s, {dist:F0} m (wants {ideal:F0}, allowed {allowed:F1}) — " +
+                                   (approachEased ? "a tier less sail, not to shoot past her" : "sail again"));
+                Think(approachEased ? $"зближується надто швидко ({closing:F1} м/с на {dist:F0} м, хоче {ideal:F0}) — ярус менше вітрил, щоб не проскочити"
+                                    : "зближення сповільнилось — вітрила знову");
+            }
+            if (!approachEased) return order;
+            float tier = Mathf.Round(Mathf.Clamp01(order) * 3f) / 3f;
+            return Mathf.Max(tier - 1f / 3f, 1f / 3f);
+        }
+
+        /// <summary>
+        /// v40 (2026-12-12, M6.12.8): going for his station in her dead arc — the way he needs: her way along his heading +
+        /// the distance to the point / 20 s (0…6 m/s), as the fewest tiers that give it (one tier at least). Run v39c_check:
+        /// the holder made 6.0 m/s against her 2.5 under all sail (0.88), circling a 100-200 m station on a 123 m radius,
+        /// in the arc 34% of the time, a stay 11 s.
+        /// </summary>
+        float StationSail(WindSystem wind, Vector3 point)
+        {
+            Vector3 dir = Dir(desiredHeading);
+            float theirAlong = Vector3.Dot(Flat(target.Velocity), dir);
+            float want = theirAlong + Mathf.Clamp(Flat(point - transform.position).magnitude / 20f, 0f, 6f);
+            float power = damage != null ? Mathf.Max(damage.SailPower, 0.05f) : 1f;
+            float full = helm.PolarSpeed(wind.TrueWindAngle(dir), wind.Speed) * power;
+            if (full < 0.5f) return 1f;
+            return Mathf.Clamp(TierForShare(want / full), 1f / 3f, 1f);
+        }
+
+        /// <summary>
+        /// v40 (2026-12-12, M6.7.2, the user: "the bot weighs what matters more now: way — running, chasing, a manoeuvre,
+        /// the blind spot — or taking sail in to turn tighter at the cost of way"). For each tier up to the order: the way
+        /// it gives on the new heading (polar × canvas share × rig), the mean way over the turn ((now + that) / 2), the
+        /// time to swing turnLeft at it (ShipHelmControl.TurnRateAt: the radius shrinks with the sail and the speed, M7.3),
+        /// and the time to make way again after (the speed lost / her acceleration) × how much he needs way now (speedNeed:
+        /// 1 closing on her from beyond his range as she draws away; 0.5 in Approach within 1.1 × his reach and by default;
+        /// 0.75 in Approach further out; 0.25 turning back to her (> 90°), going for her dead arc, onto a firing heading).
+        /// The cheapest tier, held 6 s or till 20° are left. Way first, no sail taken in: running, a feint, a ram, pressing
+        /// a chase, a turn through the wind, under 4 m/s, or her far off (> 1.5 × his reach) with < 60° to turn.
+        /// </summary>
+        float TurnSail(WindSystem wind, float turnLeft, float order, bool throughWind, Vector3 to, float dist, float ideal, float bearing)
+        {
+            float tier = Mathf.Round(Mathf.Clamp01(order) * 3f) / 3f;
+            if (wind == null || target == null || mode == Mode.Retreat || mode == Mode.Lure || mode == Mode.Ram || chasePress || throughWind
+                || turnLeft < 20f || tier < 0.5f)
+            { turnSailPick = -1f; return order; }
+            if (turnSailPick > 0f && Time.time < turnSailUntil) return Mathf.Min(order, turnSailPick);
+            float roundReach = range[(int)AmmoKind.Round];
+            if (helm.Speed < 4f || (dist > roundReach * 1.5f && turnLeft < 60f)) { turnSailPick = -1f; return order; }
+            float closing = ClosingSpeed(to, dist);
+            bool turnBack = turnLeft > 90f && Mathf.Abs(Mathf.DeltaAngle(desiredHeading, bearing)) < 60f;
+            float need = committed || (mode == Mode.Rake && hasGoal) || turnBack ? 0.25f
+                       : mode == Mode.Approach && dist > ideal && closing < 0f ? 1f
+                       : mode == Mode.Approach && dist > roundReach * 1.1f ? 0.75f
+                       : 0.5f;
+            Vector3 dir = Dir(desiredHeading);
+            float power = damage != null ? Mathf.Max(damage.SailPower, 0.05f) : 1f;
+            float vFull = helm.PolarSpeed(wind.TrueWindAngle(dir), wind.Speed) * power;
+            float vOrder = vFull * AreaAt(tier);
+            float accel = Mathf.Max(helm.maxAcceleration * helm.DamageAccelerationFactor, 0.1f);
+            float best = tier, bestCost = float.PositiveInfinity, tBest = 0f, tOrder = 0f;
+            for (int t = Mathf.RoundToInt(tier * 3f); t >= 1; t--)   // from the most sail: a tie keeps the way
+            {
+                float s = t / 3f, a = AreaAt(s);
+                float vS = vFull * a;
+                float vMid = (Mathf.Max(helm.Speed, 0f) + vS) * 0.5f;
+                float tTurn = turnLeft / Mathf.Max(helm.TurnRateAt(vMid, a), 0.3f);
+                float tBack = Mathf.Max(vOrder - vS, 0f) / accel;
+                float cost = tTurn + need * tBack;
+                if (t == Mathf.RoundToInt(tier * 3f)) tOrder = tTurn;
+                if (cost < bestCost - 0.01f) { bestCost = cost; best = s; tBest = tTurn; }
+            }
+            turnSailUntil = Time.time + 6f;
+            if (best < tier - 0.01f && Mathf.Abs(best - turnSailPick) > 0.01f)
+            {
+                if (log) Debug.Log($"[AI] {name}: takes in sail to turn tighter ({turnLeft:F0}° left: {tBest:F0} s at {Mathf.RoundToInt(best * 3f)}/3, " +
+                                   $"{tOrder:F0} s under {Mathf.RoundToInt(tier * 3f)}/3; way needed {need:F2})");
+                Think($"прибирає вітрила, щоб повернути крутіше (лишилось {turnLeft:F0}°: {tBest:F0} с на {Mathf.RoundToInt(best * 3f)}/3 ярусах, " +
+                      $"{tOrder:F0} с на {Mathf.RoundToInt(tier * 3f)}/3; потреба в ході {need:F2})");
+            }
+            turnSailPick = best;
+            return Mathf.Min(order, best);
+        }
+
         /// <summary>
         /// Lying broadside to her: sail to keep her abeam — she falls behind the beam: take in sail; she draws ahead:
         /// set more. Matches her speed along our course plus a correction, as a share of what full sail would give here.
         /// </summary>
-        float KeepAbeamSail(WindSystem wind, Vector3 to, float dist)
+        /// <param name="floor">The least sail, 0..1; below 0 — his character's least sail in a fight (minFightSail). v40:
+        /// one tier when he holds a station (the dead arc, a grape fighter close in): 0.85 rounds to all sail.</param>
+        float KeepAbeamSail(WindSystem wind, Vector3 to, float dist, float floor = -1f)
         {
             if (dist < 1f) return 1f;
             Vector3 bow = helm.Bow;
@@ -3850,7 +3980,7 @@ namespace SailingGame.AI
             float full = helm.PolarSpeed(wind.TrueWindAngle(bow), wind.Speed) * power;
             if (full < 0.5f) return 1f;
             // Never below his minimum (85% or 60%, his character): a ship barely moving barely turns
-            float sail = Mathf.Clamp(Mathf.Round(want / full / 0.05f) * 0.05f, minFightSail, 1f);
+            float sail = Mathf.Clamp(Mathf.Round(want / full / 0.05f) * 0.05f, floor >= 0f ? floor : minFightSail, 1f);
             // 2026-12-10 (M7.5): the heel puts the ports of his fighting side under: a tier less sail to stand up
             var fs = BestSide();
             if (cannons != null && fs != Broadside.Other && cannons.DrownedCount(fs) > Cap.DrownedPortsLimit * Mathf.Max(cannons.GunCount(fs), 1))
