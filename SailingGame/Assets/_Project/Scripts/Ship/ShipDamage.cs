@@ -169,6 +169,10 @@ namespace SailingGame.Ship
         [Header("Raking fire (MECHANICS.md M3.10)")]
         [Tooltip("A full-speed ball in through her stern or bow runs this far along her decks, m (x its energy left)")]
         public float rakeRunFull = 45f;
+        /// <summary>A raking ball runs its full way along the decks from this speed after the planking, m/s (M3.10).</summary>
+        public const float RakeFullSpeed = 90f;
+        /// <summary>A ball that runs her whole length takes this much more hull HP (M3.10): ×(1 + RakeHull × run / length).</summary>
+        public const float RakeHull = 1.5f;
         [Tooltip("Men killed x (1 + this x run / length)...")]
         public float rakeCrew = 2f;
         [Tooltip("...at most this many times")]
@@ -1045,9 +1049,16 @@ namespace SailingGame.Ship
                 // Raking (M3.10): in through her stern or bow, it runs along her decks
                 if (info.pen && h.end != 0)
                 {
-                    float after = Mathf.Clamp01(h.speedAfter * h.speedAfter / (150f * 150f));
+                    // 2026-12-11 (v26): the run by the speed it kept, in full from RakeFullSpeed 90 m/s (was by its energy
+                    // against a muzzle speed of 150: a ball through Victory's stern kept ~65 m/s, ran 8 m of her 69 and
+                    // killed ×1.25 — the user raked her from a frigate and "the shot did next to nothing")
+                    float after = Mathf.Clamp01(h.speedAfter / RakeFullSpeed);
                     info.run = Mathf.Min(hull.Length, rakeRunFull * after);
                     crew *= Mathf.Min(1f + rakeCrew * info.run / Mathf.Max(hull.Length, 1f), rakeCrewMax);
+                    // ...and it wrecks what it meets on the way: knees, beams, bulkheads — hull HP up to ×(1 + RakeHull)
+                    float lostRake = HullHP;
+                    DamageHull(hp * RakeHull * info.run / Mathf.Max(hull.Length, 1f), "raked from end to end");
+                    GrowZone(info.zone, lostRake - HullHP);
                 }
                 // Grape (M3.8): a whole side stops most of it, a shattered one lets it among the men
                 if (ammo.kind == AmmoKind.Grape) crew *= Mathf.Lerp(grapeIntact, grapeWrecked, fatigue);

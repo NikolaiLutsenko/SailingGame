@@ -139,7 +139,7 @@ namespace SailingGame.Combat
             {
                 case AmmoKind.Round:
                     displayName = "Round shot";
-                    hullHPScale = 0.75f;   // 2026-12-11 (v24): hulls went in a median of 4 broadsides (was 1)
+                    hullHPScale = 0.9f;   // 2026-12-11: 1 -> 0.75 (v24) -> 0.9 (v26: the 4-broadside median was ships of the line sinking frigates)
                     reloadMultiplier = 1.1f;   // 2026-12-09: every shot +10% (was 1)
                     // 2026-12-09 (user): the converged circle much wider at middle distances, a little at the reach (M5.6)
                     spreadAtEffective = 0.86f; spreadCloseExponent = 1.5f;   // was 0.78, 2.77
