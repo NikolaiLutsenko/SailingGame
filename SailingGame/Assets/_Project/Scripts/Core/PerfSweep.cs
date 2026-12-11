@@ -45,7 +45,6 @@ namespace SailingGame.Core
             if (kb != null && kb.f3Key.wasPressedThisFrame && (kb.leftCtrlKey.isPressed || kb.rightCtrlKey.isPressed))
             {
                 if (Running) Stop("stopped");
-                else if (kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed) BeginSnow();
                 else Begin();
             }
             if (!Running || Time.realtimeSinceStartup < phaseEnd) return;
@@ -66,43 +65,6 @@ namespace SailingGame.Core
             if ((index & 1) == 1) steps[index / 2].off();
             measuring = false;
             phaseEnd = Time.realtimeSinceStartup + settle;
-        }
-
-        /// <summary>TEMPORARY (2026-12-11, the winter's optimization): Ctrl+Shift+F3 in the snow. Its savings taken back one at
-        /// a time ("snow clouds" — what each saves is how much slower the step is than the full scene beside
-        /// it), and where the sun's shadows' cost lies. All of it three times: the frame's time drifts in a long pause.</summary>
-        void BeginSnow()
-        {
-            var rain = RainEffect.Instance;
-            if (rain == null || !rain.Snows) { Debug.Log("[Perf] snow sweep: no snow now"); return; }
-            var list = new List<Step>
-            {
-                new Step { name = "snowClouds", off = () => WeatherClouds.SweepFullMaps = WeatherClouds.SweepFullMarch = true,
-                           on = () => WeatherClouds.SweepFullMaps = WeatherClouds.SweepFullMarch = false },
-                new Step { name = "snowCloudMaps", off = () => WeatherClouds.SweepFullMaps = true, on = () => WeatherClouds.SweepFullMaps = false },
-                new Step { name = "snowCloudMarch", off = () => WeatherClouds.SweepFullMarch = true, on = () => WeatherClouds.SweepFullMarch = false },
-            };
-            var sky = FindFirstObjectByType<WeatherSky>();
-            var sun = sky != null ? sky.sun : null;
-            if (rain.mode == RainMode.Snow && sun != null)
-            {
-                // Nothing cast into the shadow map, but it is read as before: the rest of sunShadows is the reading
-                var data = sun.GetUniversalAdditionalLightData();
-                bool custom = data.customShadowLayers;
-                var layers = data.shadowRenderingLayers;
-                list.Add(new Step { name = "shadowCasters", off = () => { data.customShadowLayers = true; data.shadowRenderingLayers = 0u; },
-                                    on = () => { data.shadowRenderingLayers = layers; data.customShadowLayers = custom; } });
-                var urp = UniversalRenderPipeline.asset;
-                float reach = urp.shadowDistance;
-                list.Add(new Step { name = "shadowDistance150", off = () => urp.shadowDistance = 150f, on = () => urp.shadowDistance = reach });
-                var had = sun.shadows;
-                list.Add(new Step { name = "sunShadows", off = () => sun.shadows = LightShadows.None, on = () => sun.shadows = had });
-            }
-            var clouds = WeatherClouds.Instance;
-            if (clouds != null) list.Add(new Step { name = "clouds", off = () => clouds.show = false, on = () => clouds.show = true });
-            steps = new List<Step>();
-            for (int i = 0; i < 3; i++) steps.AddRange(list);
-            Run();
         }
 
         // How long is left: the game stands paused for minutes, and it looked broken (2026-12-11, the user)

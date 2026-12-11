@@ -107,9 +107,6 @@ namespace SailingGame.Weather
 
         const int DetailSize = 64, MapSize = 512, ShadowSize = 384;
 
-        /// <summary>PerfSweep: the clouds in the snow as dear as without it — their maps; their march.</summary>
-        public static bool SweepFullMaps, SweepFullMarch;
-
         ComputeShader cs;
         Material material;
         Vector4 shadowRect;   // the shadow map's place as last built
@@ -384,10 +381,10 @@ namespace SailingGame.Weather
             bool raining = rain != null && rain.On;
             // In the snow the clouds are hardly seen (2026-12-11, the user): the maps built half as often, the far one not
             // at all once it is there (nothing is marched that far), the march shorter and coarser, its light simpler
-            bool snows = rain != null && rain.Snows, thriftMaps = snows && !SweepFullMaps, thriftMarch = snows && !SweepFullMarch;
+            bool thrift = rain != null && rain.Snows;
             if (raining && !RainReady) nearBuilt = default;   // just begun: its map at once
             if (!raining) RainReady = false;
-            if ((Time.frameCount & (thriftMaps ? 7 : 3)) == 0 || !nearBuilt.valid)
+            if ((Time.frameCount & (thrift ? 7 : 3)) == 0 || !nearBuilt.valid)
             {
                 cs.SetVector(MapParamsId, mapParams);
                 cs.SetVector(MapDriftId, drift);
@@ -412,7 +409,7 @@ namespace SailingGame.Weather
                 bool whole = !farFront.valid || (new Vector2(c.x, c.z) - farFront.Centre).sqrMagnitude > FarJump * FarJump;
                 if (whole) farSlice = 0;
                 // (while the look changes or a cycle is begun it goes on: an old weather's map is not to stay)
-                if (whole || !thriftMaps || blend < 1f || farSlice != 0)
+                if (whole || !thrift || blend < 1f || farSlice != 0)
                     do FarSlice(farRect, mapParams, gm); while (whole && farSlice != 0);
             }
             farRect = farFront.Now(drift);
@@ -442,7 +439,7 @@ namespace SailingGame.Weather
             // The shadow on the sea: the clouds', and the anvils' (after their map)
             cs.SetVector(MapRectId, mapRect);
             // Every 2nd frame (2026-12-10): pays for the wider map, the clouds drift under a metre a frame
-            if ((Time.frameCount & (thriftMaps ? 3 : 1)) == (thriftMaps ? 2 : 0) || shadowRect.w < 0.5f)   // (not the near map's frame)
+            if ((Time.frameCount & (thrift ? 3 : 1)) == (thrift ? 2 : 0) || shadowRect.w < 0.5f)   // (not the near map's frame)
             {
                 cs.SetVector(CsShadowRectId, new Vector4(shadowCorner.x, shadowCorner.y, sTexel, shadowStrength));
                 cs.SetVector(SunDirId, toSun);
@@ -467,7 +464,7 @@ namespace SailingGame.Weather
             Shader.SetGlobalTexture(FarMapId, farMap);
             Shader.SetGlobalVector(FarRectId, farRect);
             Shader.SetGlobalVector(FarId, new Vector4(range * 0.8f, range * 0.98f,
-                thriftMarch ? Mathf.Min(fRange, 1000f * (rain.mode == RainMode.Blizzard ? rain.snow.cloudsBlizzard : rain.snow.cloudsSnow)) : fRange, 0f));
+                thrift ? Mathf.Min(fRange, 1000f * (rain.mode == RainMode.Blizzard ? rain.snow.cloudsBlizzard : rain.snow.cloudsSnow)) : fRange, 0f));
             Shader.SetGlobalTexture(DetailId, detail);
             Shader.SetGlobalTexture(ErosionId, erosionTex);
             Shader.SetGlobalVector(WispId, new Vector4(Mathf.Max(wispReach, 0.001f), wispDensity, 0f, 0f));
@@ -481,12 +478,12 @@ namespace SailingGame.Weather
             Shader.SetGlobalVector(NoiseOffsetId, billowShift);
             Shader.SetGlobalTexture(ShadowMapId, shadow);
             Shader.SetGlobalVector(ShadowRectId, shadowRect);
-            material.SetVector(RayId, new Vector4(maxDistance, Mathf.Max(look.hazeDistance, 1f), brightness, Mathf.Clamp(stepShare * (thriftMarch ? 1.5f : 1f), 0.005f, 0.2f)));
+            material.SetVector(RayId, new Vector4(maxDistance, Mathf.Max(look.hazeDistance, 1f), brightness, Mathf.Clamp(stepShare * (thrift ? 1.5f : 1f), 0.005f, 0.2f)));
             material.SetVector(LightId, new Vector4(forwardG, backG, backShare, ambient));
             material.SetVector(DetailLightId, new Vector4(Mathf.Max(detailShadow, 0f), multiScatter, 0f, 0f));
-            material.SetFloat(LightEveryId, thriftMarch ? 4f : Mathf.Max(lightEvery, 1));
-            material.SetFloat(LightSimpleId, thriftMarch ? 1f : 0f);
-            material.SetVector(LodId, new Vector4(Mathf.Max(nearLight, 1f), Mathf.Max(farLight, nearLight), Mathf.Clamp(fineStepShare * (thriftMarch ? 1.6f : 1f), 0.001f, 0.05f), creviceDark));
+            material.SetFloat(LightEveryId, thrift ? 4f : Mathf.Max(lightEvery, 1));
+            material.SetFloat(LightSimpleId, thrift ? 1f : 0f);
+            material.SetVector(LodId, new Vector4(Mathf.Max(nearLight, 1f), Mathf.Max(farLight, nearLight), Mathf.Clamp(fineStepShare * (thrift ? 1.6f : 1f), 0.001f, 0.05f), creviceDark));
 
             // The light, given straight (a full-screen draw has no per-object probe or light setup of its own)
             if (sunLight != null)
