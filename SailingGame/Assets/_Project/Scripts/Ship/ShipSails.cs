@@ -1020,6 +1020,22 @@ namespace SailingGame.Ship
         /// <summary>Sail order in tiers, 0..3 (W adds one, S takes one away).</summary>
         public void SetTier(int tier) => Tier = Mathf.Clamp(tier, 0, TierCount);
 
+        /// <summary>The tier the ship starts a battle with (<see cref="startLevel"/>).</summary>
+        public int StartTier => Mathf.RoundToInt(Mathf.Clamp01(startLevel) * TierCount);
+
+        /// <summary>
+        /// A new battle (BattleManager.Begin, #75): the order back to <see cref="StartTier"/> and the canvas already as
+        /// it is at the game's start (no crew work carried over from the last battle).
+        /// </summary>
+        public void ResetToStart()
+        {
+            EnsureTiers();
+            Tier = StartTier;
+            for (int i = 0; i < sails.Length; i++) { sailOut[i] = Tier >= sailTier[i] ? 1f : 0f; uvOut[i] = -1f; }
+            UpdateDeployedShare();
+            Handling = false;
+        }
+
         int[] sailTris;
         // Ball tests against the canvas (CannonballSystem, every ball every frame): the sails' vertices and UVs are read
         // from their meshes once a frame, not once per ball (a grape broadside is ~400 pellets: copying every sail's

@@ -439,6 +439,16 @@ namespace SailingGame.Combat
             }
         }
 
+        /// <summary>
+        /// A new battle (BattleManager.Begin, #75): round shot selected and in both sides' guns again, whatever the last
+        /// battle ended with (selecting alone leaves a loaded side's old shot in until its next broadside).
+        /// </summary>
+        public void ResetAmmo()
+        {
+            selectedAmmo = 0;   // AmmoKind.Round
+            loadedAmmo[0] = loadedAmmo[1] = 0;
+        }
+
         /// <summary>What a side's guns hold (while reloading: what they are being loaded with).</summary>
         public int LoadedAmmoIndex(Broadside side) => side == Broadside.Other ? selectedAmmo : loadedAmmo[(int)side];
 

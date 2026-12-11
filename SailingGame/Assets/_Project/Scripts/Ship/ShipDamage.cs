@@ -1578,7 +1578,7 @@ namespace SailingGame.Ship
             waterCg = new Vector3(hull.centerX, hull.keelY, (hull.zMin + hull.zMax) * 0.5f);
             hull.maskOcean = startMask;
             if (zones != null) HitEffects.Instance?.ClearHoles(zones);
-            if (fire != null) { fire.ExtinguishAll(); fire.ClearMarks(); }
+            if (fire != null) { fire.ExtinguishAll(); fire.ClearMarks(); fire.ClearSmoke(); }
             bool wasGone = !gameObject.activeSelf;
             if (resetPose || wasGone)
             {

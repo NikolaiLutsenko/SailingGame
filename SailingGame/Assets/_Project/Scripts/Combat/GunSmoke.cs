@@ -176,6 +176,17 @@ namespace SailingGame.Combat
             if (Instance == this) Instance = null;
         }
 
+        /// <summary>A new battle (#75): the last battle's powder smoke, flashes and blinks are gone at once.</summary>
+        public void ClearAll()
+        {
+            pendingPuffs.Clear();
+            if (smoke != null) smoke.Clear();
+            if (flash != null) flash.Clear();
+            if (flame != null) flame.Clear();
+            if (sparks != null) sparks.Clear();
+            foreach (var b in lights) { b.start = -1f; if (b.light != null) { b.light.intensity = 0f; b.light.enabled = false; } }
+        }
+
         static void FadeOut(ParticleSystem ps)
         {
             var color = ps.colorOverLifetime;

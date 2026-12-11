@@ -40,7 +40,6 @@ namespace SailingGame.UI
         ShipCamera shipCamera;
         ShowcaseCamera director;
         ShowcaseHelm autoHelm;
-        int startTier = -1;
         ShipDamage shipStatus;   // her status HUD, switched off in the menu (null: it was off anyway)
         readonly List<Behaviour> hidden = new List<Behaviour>();
         float curtain = 1f, nextHide;
@@ -180,8 +179,6 @@ namespace SailingGame.UI
             var body = ship.GetComponent<Rigidbody>();
             if (body != null && !body.isKinematic) { body.linearVelocity = Vector3.zero; body.angularVelocity = Vector3.zero; }
 
-            var sails = ship.GetComponent<ShipSails>();
-            startTier = sails != null ? sails.Tier : -1;
             autoHelm = ship.gameObject.AddComponent<ShowcaseHelm>();
             Hide();   // her keys, her aiming and her crew's buttons (made as she wakes)
 
@@ -235,11 +232,7 @@ namespace SailingGame.UI
             IsOpen = false;
             if (shipCamera != null) shipCamera.Director = null;
             if (autoHelm != null) Destroy(autoHelm);
-            if (ship != null)
-            {
-                var sails = ship.GetComponent<ShipSails>();
-                if (sails != null && startTier >= 0) sails.SetTier(startTier);
-            }
+            // (her sails and shot go back to the battle's start in BattleManager.Begin, as for every new battle: #75)
             if (ship != null && ship.gameObject.activeInHierarchy)
             {
                 var damage = ship.GetComponent<ShipDamage>();

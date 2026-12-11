@@ -295,6 +295,22 @@ namespace SailingGame.Combat
 
         int lastBallId;
 
+        /// <summary>
+        /// A new battle (BattleManager.Begin, #75): every ball still flying from the last one is gone, its trail and
+        /// splashes with it. Broadsides still open are closed (as an expired one is), so whoever waits on them is told.
+        /// </summary>
+        public void ClearAll()
+        {
+            balls.Clear();
+            volleyDone.Clear();
+            foreach (var kv in volleys) volleyDone.Add(kv.Key);
+            foreach (int id in volleyDone) { volleys.Remove(id); VolleyLanded?.Invoke(id); }
+            volleyDone.Clear();
+            if (trail != null) trail.Clear();
+            if (splashDrops != null) splashDrops.Clear();
+            if (splashMist != null) splashMist.Clear();
+        }
+
         /// <summary>Ball i in flight (0..<see cref="Count"/>-1): for systems that follow the balls, such as sound.</summary>
         public void GetBall(int i, out int id, out Vector3 position, out Vector3 velocity, out AmmoType ammo, out UnityEngine.Object owner)
         {

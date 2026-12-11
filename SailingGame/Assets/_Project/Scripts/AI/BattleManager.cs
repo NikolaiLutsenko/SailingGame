@@ -140,6 +140,10 @@ namespace SailingGame.AI
         public void Begin(BattleMode mode)
         {
             Mode = mode;
+            // Nothing of the last battle flies on into this one (#75): its balls (their broadsides closed while the
+            // last battle's record is still open) and its powder smoke
+            CannonballSystem.Instance?.ClearAll();
+            GunSmoke.Instance?.ClearAll();
             Began?.Invoke(mode);
             startedAt = Time.time;
             fireHeldUntil = Time.time + startFireHold;
@@ -154,6 +158,7 @@ namespace SailingGame.AI
             var ownAI = OwnAI;   // the arena's bot in the player's place: Place below repairs and starts her
             if (begunOnce && playerDamage != null && ownAI == null) playerDamage.Repair(!player.gameObject.activeSelf);
             begunOnce = true;
+            ResetForBattle(player.gameObject);
 
             foreach (var e in enemies) if (e != null) e.gameObject.SetActive(false);
             if (ally != null) ally.gameObject.SetActive(false);
@@ -321,12 +326,24 @@ namespace SailingGame.AI
                 if (wokeBefore) d.Repair(true);
                 BattleState.MarkWoke(d);
             }
+            ResetForBattle(go);
             var t = go.GetComponent<ShipTeam>();
             if (t != null) t.team = team;
             ai.passive = false;
             ai.requested = who ?? (team == ShipTeam.PlayerTeam ? null : enemyCaptain);   // ResetBrain below takes him (or draws one)
             ai.difficulty = level != null ? level : Difficulty != null ? Difficulty : ai.difficulty;
             ai.ResetBrain();
+        }
+
+        /// <summary>
+        /// What a repair does not put back but a new battle must (#75): the sails ordered and set as at the start
+        /// (ShipSails.startLevel), round shot selected and loaded on both sides.
+        /// </summary>
+        static void ResetForBattle(GameObject ship)
+        {
+            if (ship == null) return;
+            if (ship.TryGetComponent<ShipSails>(out var sails)) sails.ResetToStart();
+            if (ship.TryGetComponent<ShipCannons>(out var cannons)) cannons.ResetAmmo();
         }
 
         static Vector3 Rotate(Vector3 dir, float degrees) => Quaternion.AngleAxis(degrees, Vector3.up) * dir;

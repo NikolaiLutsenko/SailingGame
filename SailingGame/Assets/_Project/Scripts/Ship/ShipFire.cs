@@ -237,6 +237,19 @@ namespace SailingGame.Ship
             if (glow != null) glow.enabled = false;
         }
 
+        /// <summary>
+        /// The ship repaired for a new battle (#75): the smoke, flames and embers already in the air are gone at once
+        /// (<see cref="ExtinguishAll"/> alone lets the column drift off for its 16–24 s, right for fires beaten out in battle).
+        /// </summary>
+        public void ClearSmoke()
+        {
+            if (flames != null) flames.Clear();
+            if (smoke != null) smoke.Clear();
+            if (embers != null) embers.Clear();
+            if (bed != null) bed.Clear();
+            smokeCarry = emberCarry = 0f;
+        }
+
         void Build()
         {
             if (built) return;
