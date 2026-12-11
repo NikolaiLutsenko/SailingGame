@@ -197,7 +197,7 @@ namespace SailingGame.Core
             CountStates();
 
             // During a sweep PerfSweep decides when a line is written
-            if (now - windowStart >= logInterval && (sweep == null || !sweep.Running) && !SailPerfTest.Running) Flush(now, null);
+            if (now - windowStart >= logInterval && (sweep == null || !sweep.Running)) Flush(now, null);
         }
 
         /// <summary>Starts a fresh measuring window now (PerfSweep).</summary>

@@ -18,7 +18,6 @@ namespace SailingGame.Ship
             public int group;                       // the yards of one mast
             public float tilt, turn;                // now, degrees
             public Vector2 luck;                    // how far (0..1), tilt / turn
-            public int forced = -1;                 // the F11 panel's (-1 = by the damage)
         }
 
         class MastLuck { public float z, at = -1f; public int yard = -1; public YardHurt how; }
@@ -87,7 +86,6 @@ namespace SailingGame.Ship
         {
             var st = yardState[k];
             if (SailingGame.Core.Looks.Off) return YardHurt.None;
-            if (st.forced >= 0) return (YardHurt)st.forced;
             if (st.sail < 0 || wear == null) return YardHurt.None;
             float w = wear[st.sail];
             var m = mastLuck[st.group];
@@ -97,19 +95,6 @@ namespace SailingGame.Ship
             if (w < m.at) { m.yard = -1; return YardHurt.None; }
             if (m.yard < 0) DrawYard(m, st.group);
             return k == m.yard ? m.how : YardHurt.None;
-        }
-
-        public YardHurt YardHurtOf(int sail)
-        {
-            for (int k = 0; yardState != null && k < yardState.Length; k++) if (yardState[k].sail == sail) return HurtOfYard(k);
-            return YardHurt.None;
-        }
-
-        /// <summary>Debug: the yard of sail i is so, whatever its mast's damage (null = by the damage again).</summary>
-        public void ForceYard(int sail, YardHurt? what)
-        {
-            if (yardState == null) return;
-            foreach (var st in yardState) if (st.sail == sail && sail >= 0) st.forced = what.HasValue ? (int)what.Value : -1;
         }
 
         /// <summary>The yards braced round, each with what is wrong with it.</summary>

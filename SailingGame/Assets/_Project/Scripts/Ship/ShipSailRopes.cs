@@ -159,9 +159,7 @@ namespace SailingGame.Ship
 
         void LateUpdate()
         {
-            if (view == null) return;
-            view.enabled = !ShipSails.OldLook;   // TEMPORARY (SailPerfTest)
-            if (!view.enabled || !view.isVisible) return;
+            if (view == null || !view.isVisible) return;
             using var perf = SailingGame.Core.PerfTimer.Measure("SailRopes");
             UpdateRopes(Time.deltaTime);
         }

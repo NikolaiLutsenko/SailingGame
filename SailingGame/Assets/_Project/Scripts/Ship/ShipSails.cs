@@ -369,30 +369,18 @@ namespace SailingGame.Ship
         float[] headLeft, headRight;            // square: the upper corners; staysail: the tack, the halyard (0..1)
         float[] freeLeft, freeRight, rags;      // per sail, how far it has come loose 0..1
         Vector4[] hurtLuck;                     // per sail: at what damage it goes, and which way (x < 0 = not drawn yet)
-        int[] hurtForced;                       // -1 = by the mast's damage (the F11 panel sets others)
         static readonly System.Random Luck = new System.Random();
 
         /// <summary>What sail i has lost now.</summary>
         public SailHurt Hurt(int i)
         {
-            if (hurtForced == null || i < 0 || i >= hurtForced.Length || SailingGame.Core.Looks.Off) return SailHurt.None;
-            if (hurtForced[i] >= 0) return (SailHurt)hurtForced[i];
-            if (hurtLevel == null || wear == null) return SailHurt.None;
+            if (hurtLevel == null || i < 0 || i >= hurtLevel.Length || SailingGame.Core.Looks.Off) return SailHurt.None;
+            if (wear == null) return SailHurt.None;
             if (hurtLevel[i] == 3) return SailHurt.Rags;
             // (the last sails of a mast hold on by at least one lower corner nearly to the end)
             if (hurtLevel[i] == 0 || Last(i) && (tornLeft[i] > 0.3f || tornRight[i] > 0.3f)) return SailHurt.None;
             return hurtLevel[i] == 2 ? SailHurt.BothClews : hurtCorner[i];
         }
-
-        /// <summary>Debug: sail i has lost this, whatever its mast's damage (null = by the damage again).</summary>
-        public void ForceHurt(int i, SailHurt? what)
-        {
-            if (hurtForced != null && i >= 0 && i < hurtForced.Length) hurtForced[i] = what.HasValue ? (int)what.Value : -1;
-        }
-
-        /// <summary>What <see cref="ForceHurt"/> set on sail i (null = nothing).</summary>
-        public SailHurt? ForcedHurt(int i) =>
-            hurtForced != null && i >= 0 && i < hurtForced.Length && hurtForced[i] >= 0 ? (SailHurt?)hurtForced[i] : null;
 
         /// <summary>The clew of sail i has come loose: no rope to it any more.</summary>
         public bool ClewLoose(int i, int side)
@@ -597,8 +585,7 @@ namespace SailingGame.Ship
             limp = new float[sails.Length];
             wrecked = new bool[sails.Length];
             hurtLuck = new Vector4[sails.Length];
-            hurtForced = new int[sails.Length];
-            for (int i = 0; i < sails.Length; i++) { hurtLuck[i].x = -1f; hurtForced[i] = -1; }
+            for (int i = 0; i < sails.Length; i++) hurtLuck[i].x = -1f;
             furledHome = new (Transform, Vector3, Quaternion)[sails.Length];
             for (int i = 0; i < sails.Length; i++)
                 if (sails[i].furled != null) furledHome[i] = (sails[i].furled.parent, sails[i].furled.localPosition, sails[i].furled.localRotation);
@@ -672,10 +659,10 @@ namespace SailingGame.Ship
             UpdateWind(false);
             if (!Still)
             {
-                AdvanceRipples(SailingGame.Core.WindClock.DeltaTime);
-                UpdateBellySprings(SailingGame.Core.WindClock.DeltaTime, SailingGame.Core.WindClock.Now);
+                AdvanceRipples(Time.deltaTime);
+                UpdateBellySprings(Time.deltaTime, Time.time);
             }
-            TurnYards(SailingGame.Core.WindClock.DeltaTime);
+            TurnYards(Time.deltaTime);
             // The arena (MECHANICS.md M20.2): the canvas is shaped every n-th frame only. Balls are still tested against
             // it (RaycastSails reads these meshes), so it is not skipped — its shape is at most n frames old.
             // Still (no ripples, no breathing): only while sail is being set or taken in, and once a second besides
@@ -686,7 +673,7 @@ namespace SailingGame.Ship
                 if ((Time.frameCount + GetInstanceID()) % every != 0 && shapedOnce) return;
             }
             shapedOnce = true;
-            UpdateVisuals(SailingGame.Core.WindClock.Now);
+            UpdateVisuals(Time.time);
         }
 
         bool shapedOnce;
@@ -735,14 +722,14 @@ namespace SailingGame.Ship
                 // Head to wind the sails can't fill: they go slack and flog
                 targetFill = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(36f, 56f, twa));
                 float targetAback = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(40f, 18f, twa));
-                aback = instant ? targetAback : Mathf.Lerp(aback, targetAback, 1f - Mathf.Exp(-SailingGame.Core.WindClock.DeltaTime * 2f));
+                aback = instant ? targetAback : Mathf.Lerp(aback, targetAback, 1f - Mathf.Exp(-Time.deltaTime * 2f));
                 targetGust = Mathf.Clamp(wind.Speed / Mathf.Max(wind.baseSpeed, 0.1f), 0.7f, 1.4f) *
                              Mathf.Clamp(wind.baseSpeed / 8f, 0.5f, 1.2f);
                 targetGustRaw = targetGust;
                 windSpeed = wind.Speed;
                 // Running dead downwind the wind presses straight into the canvas: a deeper belly
                 float targetRun = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(110f, 180f, twa));
-                run = instant ? targetRun : Mathf.Lerp(run, targetRun, 1f - Mathf.Exp(-SailingGame.Core.WindClock.DeltaTime * 1.5f));
+                run = instant ? targetRun : Mathf.Lerp(run, targetRun, 1f - Mathf.Exp(-Time.deltaTime * 1.5f));
 
                 // Where the wind blows TO, in the ship's frame
                 Vector3 windTo = transform.InverseTransformDirection(wind.DirectionVector);
@@ -758,13 +745,13 @@ namespace SailingGame.Ship
                     if (Mathf.Abs(windTo.x) > 0.3f) targetLee = Mathf.Sign(windTo.x);
                 }
             }
-            float k = instant ? 1f : 1f - Mathf.Exp(-SailingGame.Core.WindClock.DeltaTime * 2f);
+            float k = instant ? 1f : 1f - Mathf.Exp(-Time.deltaTime * 2f);
             fill = Mathf.Lerp(fill, targetFill, k);
             gust = Mathf.Lerp(gust, targetGust, k);
-            leeward = Mathf.Lerp(leeward, targetLee, instant ? 1f : 1f - Mathf.Exp(-SailingGame.Core.WindClock.DeltaTime * 1.2f));
+            leeward = Mathf.Lerp(leeward, targetLee, instant ? 1f : 1f - Mathf.Exp(-Time.deltaTime * 1.2f));
             if (wind != null) windWorld = instant ? wind.DirectionVector : Vector3.Slerp(windWorld, wind.DirectionVector, k);
             braceTarget = targetBrace;
-            brace = instant ? targetBrace : Mathf.MoveTowardsAngle(brace, targetBrace, braceSpeed * SailingGame.Core.WindClock.DeltaTime);
+            brace = instant ? targetBrace : Mathf.MoveTowardsAngle(brace, targetBrace, braceSpeed * Time.deltaTime);
         }
 
         void UpdateVisuals(float time)
@@ -773,13 +760,12 @@ namespace SailingGame.Ship
             FinishShapes();
             EnsureTiers();
             bool uvChanged = false;
-            if (OldLook) oldFrames++;
-            else if (!SailingGame.Core.Looks.Off) UpdateHurt(SailingGame.Core.WindClock.DeltaTime);
+            if (!SailingGame.Core.Looks.Off) UpdateHurt(Time.deltaTime);
             for (int i = 0; i < sails.Length; i++)
             {
                 var s = sails[i];
                 float d = sailOut[i];
-                if (frozen[i] && (!wrecked[i] || SailingGame.Core.Looks.Off || OldLook && oldFrames > 3)) { jobFrames[i] = new SailFrame(); continue; }
+                if (frozen[i] && (!wrecked[i] || SailingGame.Core.Looks.Off)) { jobFrames[i] = new SailFrame(); continue; }
                 bool square = s.kind == SailKind.Square;
                 if (s.furled != null)
                 {
@@ -795,8 +781,7 @@ namespace SailingGame.Ship
                 bool visible = square || d > 0.005f;
                 renderers[i].enabled = visible;
                 if (!visible) { jobFrames[i] = new SailFrame(); continue; }
-                if (OldLook) jobFrames[i] = OldFrame(s, d, time, i);
-                else switch (s.kind)
+                switch (s.kind)
                 {
                     case SailKind.Square: jobFrames[i] = SquareFrame(s, d, time, i); break;
                     case SailKind.Staysail: jobFrames[i] = StaysailFrame(s, d, time, i); break;
@@ -814,11 +799,7 @@ namespace SailingGame.Ship
             for (int i = 0; i < sails.Length; i++)
                 if (sailOut[i] != uvOut[i] && jobFrames[i].visible != 0) { uvChanged = true; uvOut[i] = sailOut[i]; }
             shapeJobWritesUV = uvChanged;
-            shapeJob = OldLook ? new OldSailShapeJob
-            {
-                frames = jobFrames, columns = columns, rows = GridRows, writeUV = shapeJobWritesUV,
-                vertices = jobVerts, uvs = jobUVs, boundsMin = jobMin, boundsMax = jobMax,
-            }.Schedule(sails.Length, 1) : new SailShapeJob
+            shapeJob = new SailShapeJob
             {
                 frames = jobFrames, columns = columns, rows = GridRows, writeUV = shapeJobWritesUV,
                 vertices = jobVerts, uvs = jobUVs, boundsMin = jobMin, boundsMax = jobMax,

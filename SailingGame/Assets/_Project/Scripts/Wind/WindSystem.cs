@@ -90,7 +90,7 @@ namespace SailingGame.Wind
         void Update()
         {
             using var perf = SailingGame.Core.PerfTimer.Measure("Wind");
-            Evaluate(Application.isPlaying ? SailingGame.Core.WindClock.Now : 0f);
+            Evaluate(Application.isPlaying ? Time.time : 0f);
             PushToOcean(force: false);
         }
 
@@ -110,7 +110,7 @@ namespace SailingGame.Wind
         {
             baseDirection = Mathf.Repeat(direction, 360f);
             baseSpeed = Mathf.Max(0f, speed);
-            Evaluate(Application.isPlaying ? SailingGame.Core.WindClock.Now : 0f);
+            Evaluate(Application.isPlaying ? Time.time : 0f);
             PushToOcean(force: true);
         }
 
@@ -151,7 +151,7 @@ namespace SailingGame.Wind
         public float GustAt(Vector3 position)
         {
             if (puffStrength <= 0f) return 1f;
-            float t = Application.isPlaying ? SailingGame.Core.WindClock.Now : 0f;
+            float t = Application.isPlaying ? Time.time : 0f;
             Vector3 dir = DirectionVector;
             float along = Vector3.Dot(position, dir) - baseSpeed * t;
             float across = position.x * -dir.z + position.z * dir.x;
