@@ -9270,7 +9270,6 @@ MonoBehaviour:
   lookAhead: 8
   clearance: 1.3
   shoreWeight: 4
-  shoreGuardShare: 0.7
   escapeReplan: 0.6
   shoreLapseLevel: 1
   refugeWeight: 1.5
@@ -30323,7 +30322,6 @@ MonoBehaviour:
   lookAhead: 8
   clearance: 1.3
   shoreWeight: 4
-  shoreGuardShare: 0.7
   escapeReplan: 0.6
   shoreLapseLevel: 1
   refugeWeight: 1.5
@@ -38454,7 +38452,6 @@ MonoBehaviour:
   lookAhead: 8
   clearance: 1.3
   shoreWeight: 4
-  shoreGuardShare: 0.7
   escapeReplan: 0.6
   shoreLapseLevel: 1
   refugeWeight: 1.5
@@ -63025,7 +63022,6 @@ MonoBehaviour:
   lookAhead: 8
   clearance: 1.3
   shoreWeight: 4
-  shoreGuardShare: 0.7
   escapeReplan: 0.6
   shoreLapseLevel: 1
   refugeWeight: 1.5
@@ -89766,7 +89762,6 @@ MonoBehaviour:
   lookAhead: 8
   clearance: 1.3
   shoreWeight: 4
-  shoreGuardShare: 0.7
   escapeReplan: 0.6
   shoreLapseLevel: 1
   refugeWeight: 1.5
@@ -180339,7 +180334,6 @@ MonoBehaviour:
   lookAhead: 8
   clearance: 1.3
   shoreWeight: 4
-  shoreGuardShare: 0.7
   escapeReplan: 0.6
   shoreLapseLevel: 1
   refugeWeight: 1.5
@@ -201945,7 +201939,6 @@ MonoBehaviour:
   lookAhead: 8
   clearance: 1.3
   shoreWeight: 4
-  shoreGuardShare: 0.7
   escapeReplan: 0.6
   shoreLapseLevel: 1
   refugeWeight: 1.5
@@ -212519,7 +212512,6 @@ MonoBehaviour:
   lookAhead: 8
   clearance: 1.3
   shoreWeight: 4
-  shoreGuardShare: 0.7
   escapeReplan: 0.6
   shoreLapseLevel: 1
   refugeWeight: 1.5
@@ -216174,7 +216166,6 @@ MonoBehaviour:
   lookAhead: 8
   clearance: 1.3
   shoreWeight: 4
-  shoreGuardShare: 0.7
   escapeReplan: 0.6
   shoreLapseLevel: 1
   refugeWeight: 1.5
@@ -226758,7 +226749,6 @@ MonoBehaviour:
   lookAhead: 8
   clearance: 1.3
   shoreWeight: 4
-  shoreGuardShare: 0.7
   escapeReplan: 0.6
   shoreLapseLevel: 1
   refugeWeight: 1.5

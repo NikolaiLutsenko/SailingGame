@@ -40,8 +40,6 @@ namespace SailingGame.AI
         public float clearance = 1.3f;
         [Tooltip("Islands and shoals (M6.13): weight of the ground ahead in choosing a heading (other ships: 3)")]
         public float shoreWeight = 4f;
-        [Tooltip("The wanted heading runs onto ground within this share of his sight: he bears away from it, whatever the tactic wants")]
-        [Range(0f, 1f)] public float shoreGuardShare = 0.7f;   // 2026-12-11: was 0.5
         [Tooltip("Steering round the ground (M6.13.1): he leaves the way he holds only for one this much cheaper (cost: shore weight × risk + turn)")]
         public float escapeReplan = 0.6f;
         [Tooltip("His lapses (Captain.ShoreLapse) × this at judgeError 0.12 (Normal), more for a worse level")]
@@ -4215,6 +4213,24 @@ namespace SailingGame.AI
         float ShoreSightNow => Mathf.Max(Cap.ShoreSight, Mathf.Min(TurnTime(45f) * Mathf.Lerp(0.5f, 1f, Cap[Axis.Seamanship]), 90f)) * (mode == Mode.Retreat || mode == Mode.Approach ? 1.25f : 1f);   // v33: closing in too (M6.13.4)
 
         /// <summary>
+        /// v40 (2026-12-12, M6.13.4): the room he needs to bear away from the ground, m — one and a half turning circles at
+        /// this speed and sail (ShipHelmControl.TurnRadiusAt), the way she makes while the rudder goes over and he makes up
+        /// his mind (rudderTime + 2 s), half her length; × 0.7 (a landsman sees it late) … 1.3 (a seaman early) by his
+        /// Seamanship. The watch (ShoreGuard) and the sail it takes in work by it. It was seconds of way × his sight (up to
+        /// ~770 m at 12 m/s, 60-140 m at 3 m/s) while the circle she turns was ~125 m at any speed: run v39b_check — round
+        /// the ground 18% of the fighting time in battles without a winner, 8% in the won ones.
+        /// </summary>
+        float ShoreRoom()
+        {
+            float v = Mathf.Abs(helm.Speed);
+            float room = helm.TurnRadiusAt(v, helm.SailSet) * 1.5f + v * (helm.rudderTime + 2f) + (hull != null ? hull.Length * 0.5f : 20f);
+            return room * Mathf.Lerp(0.7f, 1.3f, Cap[Axis.Seamanship]);
+        }
+
+        /// <summary>The same room in seconds of way at this speed (2.5 m/s at least), what the watch compares the time to the ground with.</summary>
+        float ShoreGuardTime => ShoreRoom() / Mathf.Max(helm.Speed, 2.5f);
+
+        /// <summary>
         /// 0..1.3: how much of this heading, within his sight (Captain.ShoreSight, seconds of way), runs over water he
         /// mustn't take her into: a big ship — a shoal (ShipCollisions.SafeDepth: shoalDepth), a small one — only the land's
         /// edge (landDepth); + his margin (Captain.ShoreMargin). The island map's ground along three lines (the keel's and
@@ -4260,6 +4276,8 @@ namespace SailingGame.AI
             // arena_121126_2: the frigate (avg 9.8 m/s) struck 0.26 times a ship, the ships of the line (7 m/s) 0.02-0.03;
             // the warning came a median of 8 s before the ground
             sight *= Mathf.Lerp(1f, 1.35f, Mathf.InverseLerp(6f, 12f, v));
+            // v40: never shorter than the room the watch needs at her speed (slow, a wide circle is many seconds of way)
+            sight = Mathf.Max(sight, ShoreGuardTime * 1.15f);
             float reach = v * sight;
             // Along the line no further apart than the sea chart's cells (≈ 10 m, each its shallowest ground): a narrow strip of
             // shoal is not stepped over (2026-12-10: was 11 points on the 16 m map — 25+ m apart at speed)
@@ -4406,7 +4424,7 @@ namespace SailingGame.AI
         /// The watch for the ground (M6.13), after the tactic and the volley have chosen the heading. Ground coming in sight
         /// (on the course or the wanted heading; at most once in 20 s): a captain poor at seamanship may miss it for a few
         /// seconds (Captain.ShoreLapse × his level) — then he goes on as if it weren't there and may run onto it. Otherwise,
-        /// when the wanted heading meets the ground within shoreGuardShare of his sight: the nearest heading clear of it (not
+        /// when the wanted heading meets the ground within the room he needs to bear away (ShoreRoom, v40): the nearest heading clear of it (not
         /// into the wind); none clear and the ground close ahead: sails in, to strike it as softly as he can.
         /// </summary>
         void ShoreGuard(WindSystem wind)
@@ -4434,11 +4452,13 @@ namespace SailingGame.AI
             }
             shoreAhead = ahead;
             if (ShoreBlind) { EndEscape(null); return; }
-            float sight = ShoreSightNow;
-            bool wantClear = tWant < 0f || tWant > shoreGuardShare * sight;
+            // v40 (M6.13.4): the room to bear away in metres (ShoreRoom), as seconds of way — was 0.7 of his sight in
+            // seconds, × 1.25 closing in or running, × up to 1.35 by speed
+            float guardT = ShoreGuardTime;
+            bool wantClear = tWant < 0f || tWant > guardT;
             // The bow itself runs onto it soon too, not only the tactic's heading (arena run "shore1": the tactic's heading
             // was clear, she ran on at 18 m/s while the tactic swung between two clear headings she never reached)
-            bool bowClear = tNow < 0f || tNow > shoreGuardShare * sight;
+            bool bowClear = tNow < 0f || tNow > guardT;
 
             // The way round the ground he is on (M6.13.1): over once the bow and the tactic's heading are both clear for
             // 2 s (or after 60 s — then he looks anew)
@@ -4530,11 +4550,11 @@ namespace SailingGame.AI
             if (escaping)
             {
                 // Ground on the bow while he steers round it: sail by the time left to it, whether he is turning or not —
-                // 80% at 70% of his sight … one tier at none (shore1: he held "the least bad" heading, straight on, at full
+                // 80% at the room he needs (v40; was 70% of his sight) … one tier at none (shore1: he held "the least bad" heading, straight on, at full
                 // sail, because the sail came in only for a turn of more than 8°)
                 if (tNow >= 0f)
                 {
-                    cap = Mathf.Min(cap, Mathf.Lerp(0.34f, 0.8f, tNow / Mathf.Max(shoreGuardShare * sight, 1f)));
+                    cap = Mathf.Min(cap, Mathf.Lerp(0.34f, 0.8f, tNow / Mathf.Max(guardT, 1f)));
                     escapeSail = Mathf.Min(escapeSail, cap);
                     cap = escapeSail;
                 }
@@ -4552,7 +4572,7 @@ namespace SailingGame.AI
             }
             // No clear way and the ground close ahead (not on it already: off a shoal she needs her way): sails in
             int ki = Mathf.RoundToInt(Mathf.Repeat(desiredHeading, 360f) / 5f) % 72;
-            bool strike = escaping && guardRisk[ki] > 0.8f && tNow > 0f && tNow < 0.25f * sight;
+            bool strike = escaping && guardRisk[ki] > 0.8f && tNow > 0f && tNow < 0.35f * guardT;   // v40: was a quarter of his sight (0.35 of the room ≈ the same share of the old 70%)
             if (strike)
             {
                 cap = 0f;
