@@ -102896,7 +102896,7 @@ MonoBehaviour:
   randomWind: 1
   escapeDistance: 700
   escapeTime: 60
-  quietTime: 120
+  quietTime: 150
   quietDistance: 400
   waitForShipChoice: 1
 --- !u!4 &872888428

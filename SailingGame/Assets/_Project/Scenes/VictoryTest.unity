@@ -74296,7 +74296,7 @@ MonoBehaviour:
   windSpeedRange: {x: 4, y: 11}
   escapeDistance: 700
   escapeTime: 60
-  quietTime: 120
+  quietTime: 150
   quietDistance: 400
   waitForShipChoice: 0
 --- !u!4 &1415033626
