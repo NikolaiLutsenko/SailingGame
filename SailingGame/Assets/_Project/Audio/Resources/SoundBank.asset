@@ -453,6 +453,32 @@ MonoBehaviour:
     maxDistance: 150
     maxVoices: 4
     minInterval: 0.02
+  - id: rain_heavy_loop
+    bus: 1
+    clips:
+    - {fileID: 8300000, guid: 659dc48acab949848b00cdc6a6ee0469, type: 3}
+    - {fileID: 8300000, guid: d1ebf3c9f8ecb0e498efcacb0254668b, type: 3}
+    - {fileID: 8300000, guid: c4ff50c2fbe221a49aa744cfab71299a, type: 3}
+    volume: 0.8
+    pitch: {x: 1, y: 1}
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 10
+    maxVoices: 2
+    minInterval: 0.02
+  - id: rain_light_loop
+    bus: 1
+    clips:
+    - {fileID: 8300000, guid: b9b01bd0ba8aede4d851197eeb49280b, type: 3}
+    - {fileID: 8300000, guid: 659a6289c52ccc44494c41c950884506, type: 3}
+    - {fileID: 8300000, guid: 08fbd6ae1058018418dbd3065dee5426, type: 3}
+    volume: 0.6
+    pitch: {x: 1, y: 1}
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 10
+    maxVoices: 2
+    minInterval: 0.02
   - id: repair_hammer_loop
     bus: 1
     clips:
@@ -535,6 +561,30 @@ MonoBehaviour:
     maxDistance: 10
     maxVoices: 2
     minInterval: 0.02
+  - id: sea_rough_loop
+    bus: 1
+    clips:
+    - {fileID: 8300000, guid: c9a5bab0534593c409e9d5ed1d97bfee, type: 3}
+    - {fileID: 8300000, guid: 07b266201490c3c4e9a974439f3b5904, type: 3}
+    volume: 0.6
+    pitch: {x: 1, y: 1}
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 10
+    maxVoices: 2
+    minInterval: 0.02
+  - id: sea_storm_loop
+    bus: 1
+    clips:
+    - {fileID: 8300000, guid: 1af1c873f7722874d85b05b012d423eb, type: 3}
+    - {fileID: 8300000, guid: e23c1d94ffb02b143b2ed705d77fe001, type: 3}
+    volume: 0.6
+    pitch: {x: 1, y: 1}
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 10
+    maxVoices: 2
+    minInterval: 0.02
   - id: ship_aground
     bus: 0
     clips:
@@ -590,6 +640,34 @@ MonoBehaviour:
     maxDistance: 400
     maxVoices: 4
     minInterval: 0.1
+  - id: thunder_close
+    bus: 1
+    clips:
+    - {fileID: 8300000, guid: e9c180608a775a44ea99f1d0986377c0, type: 3}
+    - {fileID: 8300000, guid: 8dcdac2764a0c784c81f2b93685a7aec, type: 3}
+    - {fileID: 8300000, guid: 1b3afbafb345ac24a90591aea7cf863f, type: 3}
+    - {fileID: 8300000, guid: fe04a40d92636814789e410e4ee60b31, type: 3}
+    volume: 1
+    pitch: {x: 0.92, y: 1.06}
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 10
+    maxVoices: 3
+    minInterval: 0.3
+  - id: thunder_far
+    bus: 1
+    clips:
+    - {fileID: 8300000, guid: a77fa4b15a90add4bb3b263726615d90, type: 3}
+    - {fileID: 8300000, guid: 90ab2714b31ceae47830cb6334ef9102, type: 3}
+    - {fileID: 8300000, guid: b9a7e41296993e14887642a4baea8614, type: 3}
+    - {fileID: 8300000, guid: da2336e857348ff4eae9dc73567adf19, type: 3}
+    volume: 1
+    pitch: {x: 0.92, y: 1.06}
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 10
+    maxVoices: 3
+    minInterval: 0.3
   - id: ui_click
     bus: 3
     clips:
@@ -609,6 +687,19 @@ MonoBehaviour:
     - {fileID: 8300000, guid: b9fbe0ff1b099b1418fd6fa85478ce1c, type: 3}
     - {fileID: 8300000, guid: 905fa36104726d04ca5f13cb7b8b0177, type: 3}
     - {fileID: 8300000, guid: 1d7c552f848442b42b998088a393b9c3, type: 3}
+    volume: 0.6
+    pitch: {x: 1, y: 1}
+    spatialBlend: 0
+    minDistance: 1
+    maxDistance: 10
+    maxVoices: 2
+    minInterval: 0.02
+  - id: wind_storm_loop
+    bus: 1
+    clips:
+    - {fileID: 8300000, guid: 327ccb0978178704ba8e345d42cce8eb, type: 3}
+    - {fileID: 8300000, guid: 17da6fb12e1cee547911ce5cd6f2ed06, type: 3}
+    - {fileID: 8300000, guid: bef80021d5027194287cb84873712ba6, type: 3}
     volume: 0.6
     pitch: {x: 1, y: 1}
     spatialBlend: 0

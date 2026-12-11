@@ -129,9 +129,17 @@ namespace SailingGame.EditorTools
                 case "repair_saw_loop":
                     Set(0.7f, 10f, 150f, 4); e.bus = SoundBus.Ambience; e.spatialBlend = 1f; e.pitch = new Vector2(0.97f, 1.03f); break;
                 case "sea_loop":
+                case "sea_rough_loop":      // M17.17: the sea and the wind by the wind's strength
+                case "sea_storm_loop":
                 case "wind_light_loop":
                 case "wind_strong_loop":
+                case "wind_storm_loop":
+                case "rain_light_loop":     // M17.17: rain round the ear
                     Set(0.6f, 1f, 10f, 2); e.bus = SoundBus.Ambience; e.spatialBlend = 0f; e.pitch = Vector2.one; break;
+                case "rain_heavy_loop": Set(0.8f, 1f, 10f, 2); e.bus = SoundBus.Ambience; e.spatialBlend = 0f; e.pitch = Vector2.one; break;
+                case "thunder_close":       // M17.17: after a flash, as late as the sound takes (Lightning.Struck)
+                case "thunder_far":
+                    Set(1f, 1f, 10f, 3, 0.3f); e.bus = SoundBus.Ambience; e.spatialBlend = 0f; e.pitch = new Vector2(0.92f, 1.06f); break;
                 case "gulls": Set(0.4f, 1f, 10f, 1, 4f); e.bus = SoundBus.Ambience; e.spatialBlend = 0f; break;
                 case "captain_fire": Set(1f, 20f, 400f, 2, 0.5f); e.pitch = new Vector2(0.95f, 1.05f); break;
                 case "captain_ready": Set(0.8f, 20f, 300f, 1, 1f); e.pitch = new Vector2(0.95f, 1.05f); break;

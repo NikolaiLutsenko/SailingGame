@@ -186,6 +186,16 @@
     "pump_loop_s598185896_01.wav",
     "pump_loop_s598185896_02.wav"
   ],
+  "rain_heavy_loop": [
+    "rain_heavy_loop_s128695013_01.wav",
+    "rain_heavy_loop_s128695013_02.wav",
+    "rain_heavy_loop_s128695013_03.wav"
+  ],
+  "rain_light_loop": [
+    "rain_light_loop_s1964531658_01.wav",
+    "rain_light_loop_s1964531658_02.wav",
+    "rain_light_loop_s1964531658_04.wav"
+  ],
   "repair_hammer_loop": [
     "repair_hammer_loop_s1158452219_02.wav",
     "repair_hammer_loop_s305308684_03.wav"
@@ -220,6 +230,14 @@
     "sea_loop_s1620843253_01.wav",
     "sea_loop_s1620843253_02.wav"
   ],
+  "sea_rough_loop": [
+    "sea_rough_loop_s1845441137_02.wav",
+    "sea_rough_loop_s1845441137_03.wav"
+  ],
+  "sea_storm_loop": [
+    "sea_storm_loop_s2032043359_01.wav",
+    "sea_storm_loop_s2032043359_03.wav"
+  ],
   "ship_aground": [
     "ship_aground_s157423365_01.wav",
     "ship_aground_s157423365_02.wav",
@@ -243,6 +261,18 @@
     "splash_debris_s234148439_05.wav",
     "splash_debris_s234148439_06.wav"
   ],
+  "thunder_close": [
+    "thunder_close_s1858791438_02.wav",
+    "thunder_close_s1858791438_04.wav",
+    "thunder_close_s1858791438_05.wav",
+    "thunder_close_s1858791438_08.wav"
+  ],
+  "thunder_far": [
+    "thunder_far_s258926455_01.wav",
+    "thunder_far_s258926455_02.wav",
+    "thunder_far_s258926455_03.wav",
+    "thunder_far_s258926455_05.wav"
+  ],
   "ui_click": [
     "ui_click_s1752463566_05.wav"
   ],
@@ -252,6 +282,11 @@
     "wind_light_loop_s1222013588_03.wav",
     "wind_light_loop_s1626328295_01.wav",
     "wind_light_loop_s1626328295_02.wav"
+  ],
+  "wind_storm_loop": [
+    "wind_storm_loop_s1061537710_01.wav",
+    "wind_storm_loop_s1061537710_02.wav",
+    "wind_storm_loop_s1061537710_04.wav"
   ],
   "wind_strong_loop": [
     "wind_strong_loop_s225870300_01.wav",

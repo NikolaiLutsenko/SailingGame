@@ -554,6 +554,67 @@
       "seconds": 4,
       "count": 6,
       "prompt": "Large wooden sailing ship running aground on a sandbank, heavy deep muffled thud of the keel hitting the sea bottom, long low grinding scrape of timber on sand and gravel, hull groaning and creaking, water surging, outdoor at sea."
+    },
+    {
+      "id": "sea_rough_loop",
+      "group": "Ambience",
+      "seconds": 20,
+      "count": 4,
+      "loop": true,
+      "mono": false,
+      "prompt": "Rough open ocean seen from the deck of a wooden sailing ship, big waves rolling and breaking with white foam crests, heavy surging swells slapping and washing, constant, no birds, no music, no voices."
+    },
+    {
+      "id": "sea_storm_loop",
+      "group": "Ambience",
+      "seconds": 20,
+      "count": 4,
+      "loop": true,
+      "mono": false,
+      "prompt": "Violent storm sea in mid ocean, huge waves crashing and collapsing in thundering roaring breakers, deep booming surges and torrents of spray, constant and powerful, no birds, no music, no voices."
+    },
+    {
+      "id": "wind_storm_loop",
+      "group": "Ambience",
+      "seconds": 20,
+      "count": 4,
+      "loop": true,
+      "mono": false,
+      "prompt": "Hurricane force wind at sea, screaming and shrieking through taut ship rigging and shrouds, deep roaring blasts, ropes humming at high pitch, canvas sails drumming, constant intensity, no music, no voices."
+    },
+    {
+      "id": "rain_light_loop",
+      "group": "Weather",
+      "seconds": 20,
+      "count": 4,
+      "loop": true,
+      "mono": false,
+      "prompt": "Light steady rain falling on the open sea and on a wooden ship deck, soft fine pattering hiss on water, gentle drops tapping on planks and canvas, calm, constant, no thunder, no music, no voices."
+    },
+    {
+      "id": "rain_heavy_loop",
+      "group": "Weather",
+      "seconds": 20,
+      "count": 4,
+      "loop": true,
+      "mono": false,
+      "prompt": "Torrential downpour at sea, heavy rain pounding the ocean surface in a dense roaring hiss, drumming hard on a wooden ship deck and wet canvas sails, water pouring and streaming, constant intensity, no thunder, no music, no voices."
+    },
+    {
+      "id": "thunder_close",
+      "group": "Weather",
+      "seconds": 8,
+      "count": 8,
+      "mono": false,
+      "prompt": "Very close lightning strike over the sea, a sudden deafening sharp crack and ripping tearing snap, immediately followed by a massive deep boom and a long rolling rumble fading away, outdoor, no rain, no music."
+    },
+    {
+      "id": "thunder_far",
+      "group": "Weather",
+      "seconds": 10,
+      "count": 8,
+      "mono": false,
+      "prompt": "Distant thunder far away over the ocean, a soft muffled deep low rumbling roll that swells and slowly fades out, no sharp crack, no high frequencies, outdoor, no rain, no music."
     }
   ]
 }

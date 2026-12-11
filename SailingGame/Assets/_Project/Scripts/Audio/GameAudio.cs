@@ -5,6 +5,7 @@ using SailingGame.Combat;
 using SailingGame.Ocean;
 using SailingGame.Ship;
 using SailingGame.Wind;
+using SailingGame.Weather;
 using UnityEngine;
 
 namespace SailingGame.Audio
@@ -74,6 +75,24 @@ namespace SailingGame.Audio
         [Tooltip("Camera height above the sea (m) where the sea is full, and where it is down to seaHighVolume")]
         public Vector2 seaByHeight = new Vector2(15f, 250f);
         [Range(0f, 1f)] public float seaHighVolume = 0.25f;
+
+        [Header("Weather (MECHANICS.md M17.17)")]
+        [Tooltip("Wind (m/s, with its puffs) where the rough sea starts to come in, and where it is full")]
+        public Vector2 roughSea = new Vector2(7f, 11f);
+        [Tooltip("Wind (m/s) where the storm sea starts to come in, and where it is full")]
+        public Vector2 stormSea = new Vector2(11.5f, 15.5f);
+        [Tooltip("Wind (m/s) where the gale shrieking in the rigging starts to come in, and where it is full")]
+        public Vector2 stormWind = new Vector2(13f, 17f);
+        [Tooltip("Heavy rain (share of the rain map round the ear, 0..1) at which the downpour is full")]
+        public float fullDownpour = 0.6f;
+        [Tooltip("Lightning closer than this (m) cracks; farther it only rumbles")]
+        public float thunderCrack = 3000f;
+        [Tooltip("Thunder volume at the nearest and the farthest lightning (Lightning.distance)")]
+        public Vector2 thunderVolume = new Vector2(1f, 0.35f);
+        [Tooltip("Thunder comes this share of the true sound delay after its flash (1 = real: up to 29 s at 10 km, too late to belong to it)")]
+        [Range(0f, 1f)] public float thunderDelayShare = 0.15f;
+        [Tooltip("And no later than this, s")]
+        public float thunderMaxDelay = 4f;
         [Tooltip("How fast loops fade in and out, volume per second")]
         public float loopFade = 1.5f;
 
@@ -135,6 +154,8 @@ namespace SailingGame.Audio
         int lastOutcome;
         float nextScan, nextGulls, lastGunTime = -99f;
         float rolloffBuiltFor = -1f;
+        float nextRainLog;
+        Vector2 loggedRain;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Bootstrap()
@@ -179,6 +200,7 @@ namespace SailingGame.Audio
             ShipCollisions.Collided += OnCollided;
             ShipCollisions.HitShore += OnHitShore;
             ShipCollisions.Shoal += OnShoal;
+            Lightning.Struck += OnThunder;
         }
 
         void OnDisable()
@@ -194,6 +216,7 @@ namespace SailingGame.Audio
             ShipCollisions.Collided -= OnCollided;
             ShipCollisions.HitShore -= OnHitShore;
             ShipCollisions.Shoal -= OnShoal;
+            Lightning.Struck -= OnThunder;
         }
 
         void OnDestroy()
@@ -671,17 +694,53 @@ namespace SailingGame.Audio
         {
             float sea = OceanFFT.Instance != null ? OceanFFT.Instance.SeaLevel : 0f;
             float camHeight = lastCamera != null ? lastCamera.transform.position.y - sea : 0f;
-            SetLoop(this, "sea_loop", EarPosition, Mathf.Lerp(1f, seaHighVolume, Mathf.InverseLerp(seaByHeight.x, seaByHeight.y, camHeight)));
-            float wind = WindSystem.Instance != null ? WindSystem.Instance.Speed : 6f;
-            float strong = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(strongWind.x, strongWind.y, wind));
+            float seaVol = Mathf.Lerp(1f, seaHighVolume, Mathf.InverseLerp(seaByHeight.x, seaByHeight.y, camHeight));
+            var windSys = WindSystem.Instance;
+            float mean = windSys != null ? windSys.Speed : 6f;
+            // the wind as heard: with the puffs passing the ear, so it swells and eases; the sea by the mean wind (its waves)
+            float wind = windSys != null ? mean * windSys.GustAt(EarPosition) : mean;
+            var rain = RainEffect.Instance;
+            bool snows = rain != null && rain.Snows;
+
+            // The sea in three layers by the wind (M17.17): lapping waves, breaking whitecaps, a storm's crashing breakers
+            float rough = Band(roughSea, mean), storm = Band(stormSea, mean);
+            SetLoop(this, "sea_loop", EarPosition, seaVol * (1f - 0.7f * rough));
+            SetLoop(this, "sea_rough_loop", EarPosition, seaVol * rough * (1f - 0.6f * storm));
+            SetLoop(this, "sea_storm_loop", EarPosition, seaVol * storm);
+
+            // The wind in three: a breeze, a gale, a shrieking storm in the rigging (a blizzard shrieks at any wind)
+            float strong = Band(strongWind, wind);
+            float gale = Band(stormWind, wind);
+            if (rain != null && rain.mode == RainMode.Blizzard) gale = Mathf.Max(gale, 0.5f);
             float light = Mathf.Clamp01(wind / Mathf.Max(1f, strongWind.x)) * (1f - strong);
             SetLoop(this, "wind_light_loop", EarPosition, light);
-            SetLoop(this, "wind_strong_loop", EarPosition, strong);
+            SetLoop(this, "wind_strong_loop", EarPosition, strong * (1f - 0.5f * gale));
+            SetLoop(this, "wind_storm_loop", EarPosition, gale);
+
+            // Rain as much as falls round the ear (the rain map, M17.9): its weak share patters, its heavy share pours.
+            // Snow is silent
+            Vector2 wet = !snows && rain != null && rain.show && rain.strength > 0f && WeatherClouds.Instance != null
+                ? WeatherClouds.Instance.RainAt(EarPosition) : Vector2.zero;
+            // F11's rain strength (0–200%) thickens the rain in the air and its drops: the sound with it. Above 100% the weak
+            // rain pours too (2026-12-12, the user: switching it in F11 hardly changed the sound)
+            float power = rain != null ? rain.strength : 0f;
+            float pour = Mathf.SmoothStep(0f, 1f, wet.y * power / Mathf.Max(0.05f, fullDownpour));
+            pour = Mathf.Max(pour, Mathf.Clamp01(wet.x) * 0.7f * Mathf.Clamp01(power - 1f));
+            float patter = Mathf.Clamp01(wet.x) * Mathf.Min(power, 1f) * (1f - 0.6f * pour);
+            SetLoop(this, "rain_light_loop", EarPosition, patter);
+            SetLoop(this, "rain_heavy_loop", EarPosition, pour);
+            if (Time.unscaledTime > nextRainLog && (Mathf.Abs(patter - loggedRain.x) > 0.1f || Mathf.Abs(pour - loggedRain.y) > 0.1f))
+            {
+                nextRainLog = Time.unscaledTime + 3f;
+                loggedRain = new Vector2(patter, pour);
+                Debug.Log($"[Audio] rain at the ear: map weak {wet.x:F2} heavy {wet.y:F2}, {rain?.mode} ×{power:F2} -> patter {patter:F2}, downpour {pour:F2}");
+            }
 
             if (Time.time > nextGulls)
             {
                 nextGulls = Time.time + Random.Range(gullsEvery.x, gullsEvery.y);
-                if (Time.time - lastGunTime > 20f) Play2D("gulls", Random.Range(0.5f, 1f));
+                // no gulls about in a gale, a downpour or the snow
+                if (Time.time - lastGunTime > 20f && strong < 0.5f && pour < 0.3f && !snows) Play2D("gulls", Random.Range(0.5f, 1f));
             }
 
             if (player == null) return;
@@ -691,6 +750,25 @@ namespace SailingGame.Audio
             SetLoop(player, "hull_water_loop", at, run);
             // (No creaking bed under the player any more: always on, it grated (the user, 2026-12-09). The hull creaks
             // while the crew is at repairs, with their hammers and saws: Ships())
+        }
+
+        static float Band(Vector2 band, float x) => Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(band.x, band.y, x));
+
+        /// <summary>
+        /// Thunder after a flash, as late as sound takes over its distance (Lightning gives both): close, a crack and a boom;
+        /// far, a low roll, quieter and lower the farther. M17.17.
+        /// </summary>
+        void OnThunder(Lightning.Strike s)
+        {
+            var bolts = Lightning.Instance;
+            Vector2 range = bolts != null ? bolts.distance : new Vector2(1500f, 10000f);
+            float far = Mathf.InverseLerp(range.x, range.y, s.distance);
+            string id = s.distance < thunderCrack ? "thunder_close" : "thunder_far";
+            // the true delay is too long to tie the sound to its flash (2026-12-12, the user: the thunder seemed apart from
+            // the lightning): a share of it, so a near bolt cracks at once and a far one rolls in a few seconds later
+            float delay = Mathf.Min(thunderMaxDelay, s.thunderDelay * thunderDelayShare);
+            PlayLater(delay, id, null, s.position, Mathf.Lerp(thunderVolume.x, thunderVolume.y, far), Mathf.Lerp(1f, 0.85f, far));
+            Debug.Log($"[Audio] thunder: bolt {s.distance:F0} m away, {id} in {delay:F1} s (true {s.thunderDelay:F1} s)");
         }
 
         void Fires()

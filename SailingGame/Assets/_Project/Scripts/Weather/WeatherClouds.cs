@@ -530,6 +530,7 @@ namespace SailingGame.Weather
             if (!rainProbePending && SystemInfo.supportsAsyncGPUReadback && !SailingGame.Core.Looks.Off)
             {
                 rainProbePending = true;
+                rainProbeAsked = nearBuilt;
                 rainProbeDone ??= OnRainProbe;
                 AsyncGPUReadback.Request(RainMap, Mathf.Max(0, RainMap.mipmapCount - 6), TextureFormat.RGBAFloat, rainProbeDone);
             }
@@ -539,14 +540,40 @@ namespace SailingGame.Weather
         public bool RainAny { get; private set; } = true;
         bool rainProbePending, rainProbeLogged;
         System.Action<AsyncGPUReadbackRequest> rainProbeDone;
+        // The probe's coarse copy of the rain map (r weak, g heavy; its square as built) for RainAt: the sound of the rain
+        Vector2[] rainProbe;
+        int rainProbeSize;
+        BuiltMap rainProbeAsked, rainProbeMap;
+
+        /// <summary>
+        /// How hard it rains round a world point (x weak, y heavy, 0..1): the share of rain over ~2.5 km about it, from the
+        /// probe's coarse copy of the rain map (a few frames late). Zero without rain or off the map. GameAudio's rain.
+        /// </summary>
+        public Vector2 RainAt(Vector3 world)
+        {
+            if (!RainReady || rainProbe == null || !rainProbeMap.valid) return Vector2.zero;
+            Vector4 r = rainProbeMap.Now(drift);
+            float u = (world.x - r.x) * r.z * rainProbeSize - 0.5f, v = (world.z - r.y) * r.z * rainProbeSize - 0.5f;
+            int x0 = Mathf.FloorToInt(u), y0 = Mathf.FloorToInt(v);
+            float fx = u - x0, fy = v - y0;
+            Vector2 Px(int x, int y) => x < 0 || y < 0 || x >= rainProbeSize || y >= rainProbeSize ? Vector2.zero : rainProbe[y * rainProbeSize + x];
+            return Vector2.Lerp(Vector2.Lerp(Px(x0, y0), Px(x0 + 1, y0), fx), Vector2.Lerp(Px(x0, y0 + 1), Px(x0 + 1, y0 + 1), fx), fy);
+        }
 
         void OnRainProbe(AsyncGPUReadbackRequest req)
         {
             rainProbePending = false;
             if (req.hasError) { RainAny = true; return; }
             var px = req.GetData<Vector4>();
+            if (rainProbe == null || rainProbe.Length != px.Length) rainProbe = new Vector2[px.Length];
+            rainProbeSize = req.width;
+            rainProbeMap = rainProbeAsked;
             float most = 0f;
-            for (int i = 0; i < px.Length; i++) most = Mathf.Max(most, Mathf.Max(px[i].x, px[i].y));   // r weak, g heavy
+            for (int i = 0; i < px.Length; i++)
+            {
+                most = Mathf.Max(most, Mathf.Max(px[i].x, px[i].y));   // r weak, g heavy
+                rainProbe[i] = new Vector2(Mathf.Clamp01(px[i].x), Mathf.Clamp01(px[i].y));
+            }
             bool any = most > 1e-5f;
             if (any != RainAny || !rainProbeLogged)
                 Debug.Log(any ? "[Rain] rain on the map: the rain pass draws" : "[Rain] no rain anywhere on the map: the rain pass is skipped while it is dry");
