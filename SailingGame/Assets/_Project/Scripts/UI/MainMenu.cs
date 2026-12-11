@@ -331,9 +331,10 @@ namespace SailingGame.UI
                 if (!live) GUI.Label(new Rect(0, 0, w - 48f * u, h - 40f * u), loadingText, faint);
                 GUI.color = c;
             }
+            float panel = Mathf.Max(520f * u, w * 0.34f);
+            if (director != null) director.LeftCover = Mathf.Clamp01(panel / Mathf.Max(w, 1f));   // she stays out from under it
             if (!IsOpen || ShipSelectWindow.IsOpen || SettingsWindow.IsOpen) return;
 
-            float panel = Mathf.Max(520f * u, w * 0.34f);
             GUI.DrawTexture(new Rect(0, 0, panel, h), shade, ScaleMode.StretchToFill, true);
             float x = 72f * u, bw = panel - x;
             if (GUI.Button(new Rect(x, h * 0.2f, bw, 70f * u), "В бій", big)) Fight();

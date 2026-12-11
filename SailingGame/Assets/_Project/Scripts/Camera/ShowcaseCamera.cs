@@ -46,6 +46,13 @@ namespace SailingGame.CameraControl
         Vector3 vLook;
         Kind last = Kind.Tele;
         bool started;
+        // her box in her own space (from what is drawn), for keeping her out from under the menu
+        Bounds hull;
+        float aside, vAside, widen, vWiden;
+
+        /// <summary>The share of the screen's width the menu covers on the left (0..1), set by the menu each frame:
+        /// she is kept in the rest of the screen (MECHANICS.md M11.8).</summary>
+        public float LeftCover;
 
         /// <summary>The lowest the camera goes above the mean sea, m: 10, higher in a strong wind (its waves are higher):
         /// +0.6 m for each m/s over 10 (a hurricane of 30 m/s: 22 m).</summary>
@@ -73,6 +80,7 @@ namespace SailingGame.CameraControl
                 if (!any) { b = r.bounds; any = true; }
                 else b.Encapsulate(r.bounds);
             }
+            hull = LocalBox(ship);
             length = Mathf.Clamp(any ? Mathf.Max(b.size.x, b.size.z) : 55f, 30f, 90f);
             height = Mathf.Clamp(any ? b.size.y : 50f, 25f, 75f);
             centreY = any ? Mathf.Clamp(b.center.y - ship.position.y, 0f, height * 0.6f) : height * 0.3f;
@@ -101,7 +109,7 @@ namespace SailingGame.CameraControl
             now.age += dt;
             if (now.age >= now.length) now = Next(cur.bearing);
             Follow(Pose(ref now, dt), dt);
-            return Build(cur);
+            return Build(cur, dt);
         }
 
         /// <summary>The camera goes towards the shot's place, eased, never faster than the caps.</summary>
@@ -218,7 +226,7 @@ namespace SailingGame.CameraControl
             };
         }
 
-        CameraPose Build(in Polar p)
+        CameraPose Build(in Polar p, float dt)
         {
             float r = Mathf.Max(p.radius, Clearance);
             Vector3 flat = Around(p.bearing) * r;
@@ -226,7 +234,71 @@ namespace SailingGame.CameraControl
             at.y = Mathf.Max(anchor.y + p.height, MinHeight);   // heights from her rest; the floor from the mean sea
             Vector3 d = anchor + p.look - at;
             if (d.sqrMagnitude < 1f) d = bowFlat;
-            return new CameraPose(at, Quaternion.LookRotation(d, Vector3.up), p.fov);
+            var rot = Quaternion.LookRotation(d, Vector3.up);
+            float fov = p.fov;
+            if (LeftCover > 0.01f) Clear(at, ref rot, ref fov, dt);
+            return new CameraPose(at, rot, fov);
+        }
+
+        /// <summary>Keeps her out from under the menu: the camera turns left (round the world's up, the horizon stays
+        /// level) so what it looks at stands in the middle of the free part of the screen, then a little more or less so
+        /// her whole box is inside it (a 3% margin from the menu's edge, 4% from the right); if she is wider than the
+        /// free part, the lens opens (up to +25°). Both eased over ~0.6 s, so the shot never jerks.</summary>
+        void Clear(Vector3 at, ref Quaternion rot, ref float fov, float dt)
+        {
+            float aspect = Screen.height > 0 ? (float)Screen.width / Screen.height : 16f / 9f;
+            float tanH = Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad) * aspect;
+            float left = Mathf.Clamp(2f * (LeftCover + 0.03f) - 1f, -1f, 0.6f), right = 0.92f;
+            float aL = Mathf.Atan(left * tanH) * Mathf.Rad2Deg, aR = Mathf.Atan(right * tanH) * Mathf.Rad2Deg;
+            // the look point to the middle of the free part
+            float target = Mathf.Atan((left + right) * 0.5f * tanH) * Mathf.Rad2Deg;
+            // her box seen from the camera turned so: its leftmost and rightmost angles
+            var turned = Quaternion.AngleAxis(-target, Vector3.up) * rot;
+            var inv = Quaternion.Inverse(turned);
+            float lo = float.MaxValue, hi = float.MinValue;
+            Vector3 c = hull.center, e = hull.extents;
+            for (int i = 0; i < 8; i++)
+            {
+                var corner = c + new Vector3((i & 1) == 0 ? -e.x : e.x, (i & 2) == 0 ? -e.y : e.y, (i & 4) == 0 ? -e.z : e.z);
+                var v = inv * (ship.TransformPoint(corner) - at);
+                if (v.z < 1f) continue;   // behind the lens (the chase stands over her stern)
+                float a = Mathf.Atan2(v.x, v.z) * Mathf.Rad2Deg;
+                lo = Mathf.Min(lo, a); hi = Mathf.Max(hi, a);
+            }
+            float open = 0f;
+            if (lo <= hi)
+            {
+                float span = hi - lo, room = aR - aL;
+                // turning further left moves her right on the screen
+                if (span > room) { target += (aL + aR) * 0.5f - (lo + hi) * 0.5f; open = Mathf.Min(25f, (span - room) * 1.1f); }
+                else if (lo < aL) target += aL - lo;
+                else if (hi > aR) target -= hi - aR;
+            }
+            aside = Mathf.SmoothDampAngle(aside, target, ref vAside, 0.6f, Mathf.Infinity, dt);
+            widen = Mathf.SmoothDamp(widen, open, ref vWiden, 0.6f, Mathf.Infinity, dt);
+            rot = Quaternion.AngleAxis(-aside, Vector3.up) * rot;
+            fov += widen;
+        }
+
+        /// <summary>Her box in her own space from her drawn parts (no effects).</summary>
+        static Bounds LocalBox(Transform ship)
+        {
+            var b = new Bounds(Vector3.zero, Vector3.zero);
+            bool any = false;
+            foreach (var r in ship.GetComponentsInChildren<Renderer>())
+            {
+                if (r is ParticleSystemRenderer || r is TrailRenderer || r is LineRenderer || !r.enabled) continue;
+                var lb = r.localBounds;
+                var m = ship.worldToLocalMatrix * r.localToWorldMatrix;
+                for (int i = 0; i < 8; i++)
+                {
+                    var p = m.MultiplyPoint3x4(lb.center + Vector3.Scale(lb.extents, new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1)));
+                    if (!any) { b = new Bounds(p, Vector3.zero); any = true; }
+                    else b.Encapsulate(p);
+                }
+            }
+            if (!any) b = new Bounds(Vector3.up * 15f, new Vector3(12f, 50f, 55f));
+            return b;
         }
 
         /// <summary>A flat direction this many degrees round from her bow (clockwise seen from above).</summary>
