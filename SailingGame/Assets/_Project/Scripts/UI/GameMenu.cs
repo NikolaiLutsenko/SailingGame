@@ -4,7 +4,7 @@ using UnityEngine.InputSystem;
 namespace SailingGame.UI
 {
     /// <summary>
-    /// The game menu: a "Меню" button in the top right corner (or Esc) opens it, the game waits while it is open.
+    /// The game menu: a "Меню" button in the top left corner (or Esc) opens it, the game waits while it is open.
     /// New battle (back to the ship choice: your ship and the enemy's), statistics, settings, quit. Created on its own in every
     /// scene, like the statistics window. MECHANICS.md → M11.4.
     /// </summary>
@@ -30,7 +30,7 @@ namespace SailingGame.UI
             IsOpen || new Rect(ButtonX, Screen.height - 46f, 100f, 36f).Contains(mouseScreen);   // (GUI y down, mouse y up)
 
         /// <summary>The corner button's left edge: left of the battle minimap when it shows (M10.5).</summary>
-        static float ButtonX => Screen.width - 112f - Mathf.Max(0f, BattleMinimap.ReservedWidth - 12f);
+        static float ButtonX => 12f;   // the top left corner (2026-12-11, the user; was the top right, left of the minimap)
 
         static bool OtherOpen => ShipSelectWindow.IsOpen || StatsWindow.IsOpen || BattleSummaryWindow.IsOpen;
 

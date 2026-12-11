@@ -260,35 +260,12 @@ namespace SailingGame.Ship
 
         void OnGUI()
         {
-            style ??= new GUIStyle(GUI.skin.label) { fontSize = 18, normal = { textColor = Color.white } };
-            float knots = helm.Speed * 1.944f;
-            float set = helm.SailSet;
-            GUI.Label(new Rect(16, 12, 900, 30),
-                $"W / S — sails: {TierName(sails != null ? sails.Tier : 3)} ({set * 100f:F0}% canvas)   " +
-                $"speed {knots:F1} kn (target {helm.TargetSpeed * 1.944f:F1})", style);
-            var wind = WindSystem.Instance;
-            if (wind == null)
-            {
-                GUI.Label(new Rect(16, 38, 900, 30), "No WindSystem in the scene", style);
-                return;
-            }
-            float rudder = helm.Rudder;
-            string rudderText = Mathf.Abs(rudder) < 0.02f ? "centre" :
-                $"{Mathf.Abs(rudder) * 100f:F0}% {(rudder > 0f ? "right" : "left")}";
-            GUI.Label(new Rect(16, 64, 900, 30), $"A / D — rudder: {rudderText}", style);
+            // (2026-12-11, the user: «з лівого верхнього кута прибрати всі написи білим — вони все псують») the white
+            // help lines (sails, speed, wind, rudder, keys) are gone; the helm, the sail gauge and the duty stay
+            if (WindSystem.Instance == null) return;
             DrawHelm();
             DrawSailGauge();
             DrawDuty();
-            if (cannons != null)
-                GUI.Label(new Rect(16, 90, 900, 30),
-                    $"mouse — aim, left click — fire there;  Q / E — fire:   port {BroadsideText(Broadside.Port)}   starboard {BroadsideText(Broadside.Starboard)}", style);
-
-            Vector3 bow = helm.Bow;
-            float signed = wind.SignedTrueWindAngle(bow);
-            float twa = Mathf.Abs(signed);
-            GUI.Label(new Rect(16, 38, 900, 30),
-                $", / . — turn wind   wind {wind.Speed:F1} m/s from {(signed >= 0f ? "starboard" : "port")} {twa:F0}°   " +
-                $"{PointOfSail(twa)}   efficiency {helm.polar.Efficiency(twa) * 100f:F0}%", style);
         }
     }
 }

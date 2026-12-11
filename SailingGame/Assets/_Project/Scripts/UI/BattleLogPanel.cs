@@ -60,7 +60,12 @@ namespace SailingGame.UI
             public int hVer;
         }
 
-        static Rect panel;
+        static Rect panel, buttons;
+        // (2026-12-11, the user) closed by default: two buttons in the corner, the log slides up from the bottom of the
+        // screen on a click and back down on the next; closed, it is neither laid out nor drawn
+        bool open;
+        float slide;   // 0 hidden .. 1 in place
+        const float SlideTime = 0.25f;
         readonly List<Entry> entries = new List<Entry>();
         readonly Dictionary<int, Volley> byVolley = new Dictionary<int, Volley>();
         float battleStart;
@@ -85,7 +90,7 @@ namespace SailingGame.UI
         public static bool Blocks(Vector2 mouseScreen)
         {
             var gui = new Vector2(mouseScreen.x, Screen.height - mouseScreen.y);
-            return panel.width > 0f && panel.Contains(gui);
+            return (panel.width > 0f && panel.Contains(gui)) || (buttons.width > 0f && buttons.Contains(gui));
         }
 
         void OnEnable()
@@ -113,7 +118,22 @@ namespace SailingGame.UI
             ShipCollisions.Collided -= OnCollided;
             ShipCollisions.HitShore -= OnHitShore;
             ShipCollisions.Shoal -= OnShoal;
-            panel = default;
+            panel = buttons = default;
+        }
+
+        void Update()
+        {
+            float to = open ? 1f : 0f;
+            if (slide != to) slide = Mathf.MoveTowards(slide, to, Time.unscaledDeltaTime / SlideTime);
+        }
+
+        /// <summary>A tab's button: opens the log on that tab, closes it if that tab is already up, else switches.</summary>
+        void Toggle(bool wantFull)
+        {
+            if (open && full == wantFull) { open = false; return; }
+            if (full != wantFull) scroll = Vector2.zero;
+            full = wantFull;
+            open = true;
         }
 
         void OnBegan(BattleManager.BattleMode mode)
@@ -126,7 +146,7 @@ namespace SailingGame.UI
 
         void Add(Entry e)
         {
-            entries.Insert(0, e);
+            entries.Insert(0, e);   // the newest on top
             while (entries.Count > Mathf.Max(maxEntries, 10))
             {
                 var old = entries[entries.Count - 1];
@@ -335,32 +355,40 @@ namespace SailingGame.UI
             float k = Screen.height / 1080f;
             float lh = Mathf.Round(20f * Mathf.Max(k, 0.75f));
             text ??= new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleLeft, wordWrap = false, clipping = TextClipping.Clip, padding = new RectOffset(0, 0, 0, 0) };
-            title ??= new GUIStyle(text) { fontStyle = FontStyle.Bold };
+            title ??= new GUIStyle(text);   // one font and one size for the whole log (2026-12-11, the user)
             small ??= new GUIStyle(text);
             wrap ??= new GUIStyle(text) { wordWrap = true, alignment = TextAnchor.UpperLeft };
             tab ??= new GUIStyle(GUI.skin.button) { padding = new RectOffset(4, 4, 1, 1) };
-            text.fontSize = title.fontSize = tab.fontSize = Mathf.RoundToInt(lh * 0.62f);
-            small.fontSize = wrap.fontSize = Mathf.RoundToInt(lh * 0.56f);
+            text.fontSize = title.fontSize = tab.fontSize = small.fontSize = wrap.fontSize = Mathf.RoundToInt(lh * 0.58f);
 
             float w = size.x * k, h = size.y * k, margin = 12f * k;
-            panel = new Rect(Screen.width - w - margin, Screen.height - h - margin, w, h);
+            Color keep = GUI.color;
+
+            // The two buttons in the bottom right corner
+            float bh = Mathf.Round(lh * 1.3f), bw1 = 64f * Mathf.Max(k, 0.75f), bw2 = 110f * Mathf.Max(k, 0.75f);
+            var rFull = new Rect(Screen.width - margin - bw2, Screen.height - margin - bh, bw2, bh);
+            var rShort = new Rect(rFull.x - 6f - bw1, rFull.y, bw1, bh);
+            buttons = Rect.MinMaxRect(rShort.xMin, rShort.yMin, rFull.xMax, rFull.yMax);
+            GUI.color = new Color(1f, 1f, 1f, open && !full ? 1f : 0.75f);
+            if (GUI.Button(rShort, "Лог", tab)) Toggle(false);
+            GUI.color = new Color(1f, 1f, 1f, open && full ? 1f : 0.75f);
+            if (GUI.Button(rFull, "Повний лог", tab)) Toggle(true);
+            GUI.color = keep;
+            if (slide <= 0f) { panel = default; return; }   // closed: nothing laid out or drawn
+
+            // The panel above the buttons, sliding up from below the screen's edge
+            float restY = buttons.yMin - 6f - h;
+            float e01 = 1f - (1f - slide) * (1f - slide) * (1f - slide);   // ease out
+            panel = new Rect(Screen.width - w - margin, Mathf.Lerp(Screen.height + 4f, restY, e01), w, h);
             bool hover = panel.Contains(Event.current.mousePosition);
             float a = hover ? 1f : idleOpacity;
-            Color keep = GUI.color;
 
             GUI.color = new Color(0.05f, 0.06f, 0.08f, 0.8f * a);
             GUI.DrawTexture(panel, HudIcons.White);
 
-            // Header: title and the two tabs
+            // Header: the title of the tab shown
             GUI.color = new Color(1f, 1f, 1f, a);
-            GUI.Label(new Rect(panel.x + 8f, panel.y + 4f, w * 0.4f, lh), "BATTLE LOG", title);
-            float tw = 64f * Mathf.Max(k, 0.75f);
-            var rFull = new Rect(panel.xMax - 8f - tw, panel.y + 4f, tw, lh);
-            var rShort = new Rect(rFull.x - 4f - tw, rFull.y, tw, lh);
-            GUI.color = new Color(1f, 1f, 1f, (full ? 0.6f : 1f) * a);
-            if (GUI.Button(rShort, full ? "Short" : "[Short]", tab)) { full = false; scroll = Vector2.zero; }
-            GUI.color = new Color(1f, 1f, 1f, (full ? 1f : 0.6f) * a);
-            if (GUI.Button(rFull, full ? "[Full]" : "Full", tab)) { full = true; scroll = Vector2.zero; }
+            GUI.Label(new Rect(panel.x + 8f, panel.y + 4f, w - 16f, lh), full ? "ПОВНИЙ ЛОГ БОЮ" : "ЛОГ БОЮ", title);
 
             // The rows: heights first (the scroll view needs the whole height)
             var view = new Rect(panel.x + 4f, panel.y + 8f + lh, w - 8f, h - 12f - lh);
