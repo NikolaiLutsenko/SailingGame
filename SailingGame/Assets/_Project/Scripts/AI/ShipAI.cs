@@ -2335,6 +2335,9 @@ namespace SailingGame.AI
                 float force = Mathf.Lerp(0.3f, 1f, Mathf.Clamp01(speed * speed / (150f * 150f))) * a.KillFalloff(speed);
                 Vector3 e = PerHitAt(k, dist, force) * hits;
                 v[k] = e.x / menLeft + e.y / hpLeft + 0.5f * e.z / herGuns;
+                // 2026-12-11 (M4.4, v27): the shock of these losses slows her reload and sail work for half a minute —
+                // her fire kept off him is worth up to 0.15 of her defeat at the full shock
+                v[k] += 0.15f * d.ShockFor(e.x) / ShipDamage.ShockMax;
                 // 2026-12-11 (M6.4, v24): chain — her rig as a share of her defeat. It was a small sum on top (0.004 a hit),
                 // 7-15 times under round shot at any range: 21 chain broadsides in 630 arena battles. Now: the share of her
                 // rig these hits take (a hit ≈ 30 section HP at full force, through her rig's toughness, of all her

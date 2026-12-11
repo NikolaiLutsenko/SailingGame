@@ -29,8 +29,8 @@ namespace SailingGame.EditorTools
             /// <summary>The country she sails for (pennants, MECHANICS.md -> M18).</summary>
             public Nation nation = Nation.None;
             public float draft, freeboardToDeck;
-            public float centerOfMassBelowWaterline = 1.8f;
-            public bool buoyancyFollowsHeel;
+            public float centerOfMassBelowWaterline = 2.6f;   // 2026-12-11: the frigate capsized in storms at 1.8 (M8.6)
+            public bool buoyancyFollowsHeel = true;
             public int crewMax = 200;
             public float hullToughness = 1f, rigToughness = 1f;
             public float hullHP = 1000f;

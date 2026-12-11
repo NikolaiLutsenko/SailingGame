@@ -31790,8 +31790,8 @@ MonoBehaviour:
   angularDrag: 0.5
   cascadesFelt: 1
   waveRollResponse: 0.4
-  centerOfMassBelowWaterline: 1.8
-  buoyancyFollowsHeel: 0
+  centerOfMassBelowWaterline: 2.6
+  buoyancyFollowsHeel: 1
   waveSlopePush: 1
   bowBuryDrag: 0.05
   maxWaveAcceleration: 2.5
@@ -90921,8 +90921,8 @@ MonoBehaviour:
   angularDrag: 0.5
   cascadesFelt: 1
   waveRollResponse: 0.4
-  centerOfMassBelowWaterline: 1.8
-  buoyancyFollowsHeel: 0
+  centerOfMassBelowWaterline: 2.6
+  buoyancyFollowsHeel: 1
   waveSlopePush: 1
   bowBuryDrag: 0.05
   maxWaveAcceleration: 2.5
@@ -176703,8 +176703,8 @@ MonoBehaviour:
   angularDrag: 0.5
   cascadesFelt: 1
   waveRollResponse: 0.4
-  centerOfMassBelowWaterline: 1.8
-  buoyancyFollowsHeel: 0
+  centerOfMassBelowWaterline: 2.6
+  buoyancyFollowsHeel: 1
   waveSlopePush: 1
   bowBuryDrag: 0.05
   maxWaveAcceleration: 2.5
@@ -213264,8 +213264,8 @@ MonoBehaviour:
   angularDrag: 0.5
   cascadesFelt: 1
   waveRollResponse: 0.4
-  centerOfMassBelowWaterline: 1.8
-  buoyancyFollowsHeel: 0
+  centerOfMassBelowWaterline: 2.6
+  buoyancyFollowsHeel: 1
   waveSlopePush: 1
   bowBuryDrag: 0.05
   maxWaveAcceleration: 2.5
@@ -216825,8 +216825,8 @@ MonoBehaviour:
   angularDrag: 0.5
   cascadesFelt: 1
   waveRollResponse: 0.4
-  centerOfMassBelowWaterline: 1.8
-  buoyancyFollowsHeel: 0
+  centerOfMassBelowWaterline: 2.6
+  buoyancyFollowsHeel: 1
   waveSlopePush: 1
   bowBuryDrag: 0.05
   maxWaveAcceleration: 2.5
