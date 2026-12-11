@@ -20,6 +20,8 @@ Sections:
   6 world       shore and shoals, speeds, fires, striking colours
   7 modes       Rake mode by class pair; damage per volley by situation
   8 volleys     per gun by distance (round, grape) and by aspect (raking), from the records
+  9 shore       real groundings (> 2 m/s) from the records: angle to the wind and mode at impact against all sailing
+                time, the decision before, the ground warning, and whether "bears away" finds a safe heading
 Change it when a question needs it; keep the sections and their order so runs compare.
 """
 import collections
@@ -28,6 +30,7 @@ import gzip
 import json
 import os
 import random
+import re
 import sys
 
 import numpy as np
@@ -332,6 +335,79 @@ def volleys(run, n, seed):
             say(f'  {lo:3d}-{lo + 15:3d} deg n{len(r):5d} hits {m([x[3] for x in r]):.2f} hull {m([x[4] for x in r]):.2f} crew {m([x[5] for x in r]):.2f} raking {m([x[6] for x in r]):.1f}')
 
 
+DEC_RE = re.compile(r'\[AI\] (\S+): decision — heading (\d+)° \(now (\d+)°, wind from (\d+)°\): ([^;:]+)')
+AVOID_RE = re.compile(r'\[AI\] (\S+): ground ahead in (\d+) s \(risk ([\d.]+)\) — bears away to (\d+)° \(risk ([\d.]+)\)')
+
+
+def shore(run, n, seed):
+    head(f'9 shore: real groundings (> 2 m/s) in {n} sampled battles that had any')
+    ids = []
+    for f in glob.glob(os.path.join(run, 'w*', 'arena_index.jsonl')):
+        for line in open(f, encoding='utf-8'):
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if d['a']['shoreHits'] + d['b']['shoreHits'] > 0:
+                ids.append((os.path.dirname(f), d['id']))
+    random.seed(seed)
+    ids = random.sample(ids, min(n, len(ids)))
+    wrap = lambda a: (a + 180) % 360 - 180
+    hits, base_twa, base_mode, avoid = [], [], collections.Counter(), []
+    for wdir, bid in ids:
+        p = glob.glob(os.path.join(wdir, 'battles', f'*{bid}*.jsonl.gz'))
+        if not p:
+            continue
+        state, dec, warn, wind_from = {}, {}, {}, {}
+        try:
+            for line in gzip.open(p[0], 'rt', encoding='utf-8'):
+                d = json.loads(line)
+                e = d['e']
+                if e == 'state':
+                    state[d['ship']] = d
+                    base_twa.append(abs(d['twa']))
+                    base_mode[d.get('aiMode')] += 1
+                elif e == 'log':
+                    g = DEC_RE.search(d['text'])
+                    if g:
+                        dec[g.group(1)] = (d['t'], g.group(5).strip().split(' ')[0])
+                        wind_from[g.group(1)] = float(g.group(4))
+                    g = AVOID_RE.search(d['text'])
+                    if g:
+                        s, st = g.group(1), state.get(g.group(1))
+                        warn[s] = d['t']
+                        if st and s in wind_from:
+                            wf = wind_from[s]
+                            avoid.append((abs(wrap(st['heading'] - wf)), abs(wrap(float(g.group(4)) - wf)), float(g.group(3)), float(g.group(5))))
+                elif e == 'shore' and d['speed'] > 2 and d['ship'] in state:
+                    s, st = d['ship'], state[d['ship']]
+                    dc = dec.get(s)
+                    hits.append(dict(twa=abs(st['twa']), mode=st.get('aiMode'), sail=st['sail'], speed=d['speed'], hp=d['share'],
+                                     dec=dc[1] if dc and d['t'] - dc[0] < 15 else '-',
+                                     warned=d['t'] - warn[s] if s in warn and d['t'] - warn[s] < 30 else None))
+        except (OSError, EOFError, ValueError):
+            pass
+    if not hits:
+        say('no groundings')
+        return
+    edges = [0, 45, 90, 135, 180]
+    pct = lambda xs: (np.histogram(xs, bins=edges)[0] / max(1, len(xs)) * 100).round()
+    say(f'impacts {len(hits)}; angle to the wind 0-45 (close-hauled) / 45-90 / 90-135 / 135-180 (running), %:')
+    say(f'  at impact      {pct([h["twa"] for h in hits])}')
+    say(f'  all sailing    {pct(base_twa)}')
+    say(f'  hull lost (share of max, summed) {[round(sum(h["hp"] for h in hits if lo <= h["twa"] < lo + 45), 1) for lo in edges[:-1]]}')
+    tot = sum(base_mode.values())
+    say('mode at impact %: ' + ', '.join(f'{k} {v / len(hits) * 100:.0f} (all time {base_mode[k] / tot * 100:.0f})' for k, v in collections.Counter(h['mode'] for h in hits).most_common()))
+    say('last decision (< 15 s) before impact: ' + str(collections.Counter(h['dec'] for h in hits).most_common(10)))
+    w = [h['warned'] for h in hits if h['warned'] is not None]
+    say(f'warned of ground in the last 30 s: {len(w) / len(hits) * 100:.0f}%, warned {np.median(w) if w else float("nan"):.0f} s before (p50); '
+        f'at impact: speed p50 {np.median([h["speed"] for h in hits]):.1f} m/s, sail p50 {np.median([h["sail"] for h in hits]):.2f}')
+    if avoid:
+        a = np.array(avoid)
+        say(f'"bears away" turns {len(a)}: angle to the wind {a[:, 0].mean():.0f} -> {a[:, 1].mean():.0f}, more downwind in {np.mean(a[:, 1] > a[:, 0]) * 100:.0f}%; '
+            f'risk {a[:, 2].mean():.2f} -> {a[:, 3].mean():.2f}, a safe heading (risk 0) found in {np.mean(a[:, 3] == 0) * 100:.0f}%')
+
+
 def main():
     args = sys.argv[1:]
     if not args:
@@ -353,6 +429,7 @@ def main():
     modes(B, S)
     if n > 0:
         volleys(run, n, seed)
+        shore(run, min(n, 500), seed)
     with open(os.path.join(run, 'analysis.txt'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(out_lines) + '\n')
     print('\n->', os.path.join(run, 'analysis.txt'))
