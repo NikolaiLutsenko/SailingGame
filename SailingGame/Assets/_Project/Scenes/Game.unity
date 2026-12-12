@@ -9315,7 +9315,7 @@ MonoBehaviour:
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
-  tacRepairRiskScale: 1.8
+  tacRepairRiskScale: 1.4
   crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
@@ -30367,7 +30367,7 @@ MonoBehaviour:
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
-  tacRepairRiskScale: 1.8
+  tacRepairRiskScale: 1.4
   crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
@@ -38497,7 +38497,7 @@ MonoBehaviour:
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
-  tacRepairRiskScale: 1.8
+  tacRepairRiskScale: 1.4
   crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
@@ -63067,7 +63067,7 @@ MonoBehaviour:
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
-  tacRepairRiskScale: 1.8
+  tacRepairRiskScale: 1.4
   crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
@@ -89807,7 +89807,7 @@ MonoBehaviour:
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
-  tacRepairRiskScale: 1.8
+  tacRepairRiskScale: 1.4
   crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
@@ -180379,7 +180379,7 @@ MonoBehaviour:
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
-  tacRepairRiskScale: 1.8
+  tacRepairRiskScale: 1.4
   crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
@@ -201984,7 +201984,7 @@ MonoBehaviour:
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
-  tacRepairRiskScale: 1.8
+  tacRepairRiskScale: 1.4
   crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
@@ -212557,7 +212557,7 @@ MonoBehaviour:
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
-  tacRepairRiskScale: 1.8
+  tacRepairRiskScale: 1.4
   crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
@@ -216211,7 +216211,7 @@ MonoBehaviour:
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
-  tacRepairRiskScale: 1.8
+  tacRepairRiskScale: 1.4
   crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
@@ -226794,7 +226794,7 @@ MonoBehaviour:
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
-  tacRepairRiskScale: 1.8
+  tacRepairRiskScale: 1.4
   crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
