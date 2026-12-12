@@ -1,0 +1,23 @@
+#!/bin/sh
+# MECHANICS.md stays in step with the game's logic (CLAUDE.md -> "MECHANICS.md"). On once per copy:
+#   git config core.hooksPath Tools/githooks
+# A commit that changes game logic must also change MECHANICS.md (or docs/mechanics/), or say why not
+# with a line in the message:  Mechanics: none (visual only)
+
+msg="$1"
+[ -f "$(git rev-parse --git-dir)/MERGE_HEAD" ] && exit 0
+grep -qiE '^Mechanics:' "$msg" && exit 0
+
+files=$(git diff --cached --name-only)
+echo "$files" | grep -qE '^(MECHANICS\.md|docs/mechanics/)' && exit 0
+
+logic=$(echo "$files" | grep -E '^SailingGame/Assets/_Project/(Scripts/(AI|Combat|Crew|Ship|Wind|Weather|MapGen)/|Data/)' | grep -v '\.meta$')
+[ -z "$logic" ] && exit 0
+
+{
+    echo "commit-msg: the commit changes game logic but not MECHANICS.md:"
+    echo "$logic" | head -10 | sed 's/^/  /'
+    echo "Update the mechanic's item in MECHANICS.md, or add a line to the commit message:"
+    echo "  Mechanics: none (visual only / tools / refactor)"
+} >&2
+exit 1
