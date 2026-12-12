@@ -312,9 +312,11 @@ namespace SailingGame.EditorTools
             var mastFs = new List<float>();
             foreach (var mast in masts) mastFs.Add(mast[0].z * bow);
             int jibs = 0, stays = 0;
+            var bundleOf = new Dictionary<ShipSails.Sail, List<Vector3>>();   // a staysail's furled bundle in the model
             foreach (var c in clusters)
             {
                 var pts = new List<Vector2>(); // (forward, height)
+                var pts3 = new List<Vector3>();
                 float xMin = float.MaxValue, xMax = float.MinValue;
                 foreach (var isl in c.islands)
                 {
@@ -323,6 +325,7 @@ namespace SailingGame.EditorTools
                     {
                         Vector3 p = isl.src.local[v];
                         pts.Add(new Vector2(p.z * bow, p.y));
+                        pts3.Add(p);
                         xMin = Mathf.Min(xMin, p.x); xMax = Mathf.Max(xMax, p.x);
                     }
                 }
@@ -400,13 +403,22 @@ namespace SailingGame.EditorTools
                     Vector2 clew = new Vector2(Mathf.Lerp(a.x, head.x, 0.9f), a.y + 0.18f * (head.y - a.y));
                     var furled = MakePart(rigRoot, $"Furled_Staysail{stays + 1}", c.islands, bundleBounds.center,
                         Quaternion.LookRotation(ToLocal(head) - ToLocal(a), Vector3.right), generated);
-                    sails.Add(new ShipSails.Sail
+                    var staysail = new ShipSails.Sail
                     {
                         name = $"Staysail{++stays}", kind = ShipSails.SailKind.Staysail, furled = furled,
                         p0 = ToLocal(a), p1 = ToLocal(head), p2 = ToLocal(clew),
-                    });
+                    };
+                    sails.Add(staysail);
+                    bundleOf[staysail] = pts3;
                 }
             }
+
+            // ---------- the fore-and-aft sails on the model's own rigging (2026-12-12, the user: tied to the right ropes, each
+            // looked at; set from the bundles alone they stood off their stays, centred where the rope runs to one side).
+            // In 3D: the ropes are the long edges of the rope meshes (a stay joined with other ropes into one piece is still
+            // found), merged into straight lines; the spars are the long thin wood pieces. MECHANICS.md M7.4
+            SetForeAftOnRigging(islands, sails, bundleOf, mastFs, cx, bow);
+
 
             // ---------- rudder: cut out by triangles (the blade touches the sternpost along the hinge)
             if (rudderSpec != null && sources.Count > 0) BuildRudder(ship, hull, sources, rudderSpec, generated);
@@ -416,6 +428,28 @@ namespace SailingGame.EditorTools
 
             // ---------- masts: cut above the deck, so they can be shot away (the yards move under them)
             BuildMasts(ship, hull, islands, masts, pivots, rigRoot, generated, yardRopes);
+
+            // ---------- the spanker's mast: its heap lies against the mast's axis (as VictoryRigBuilder), MECHANICS.md M7.4
+            var shipMasts = ship.GetComponent<ShipMasts>();
+            foreach (var sl in sails)
+            {
+                if (sl.kind != ShipSails.SailKind.Gaff) continue;
+                float best = 3f;
+                if (shipMasts != null)
+                    foreach (var m in shipMasts.masts)
+                    {
+                        if (m == null || m.pivot == null) continue;
+                        Vector3 o = ship.transform.InverseTransformPoint(m.pivot.position);
+                        Vector3 up = ship.transform.InverseTransformDirection(m.pivot.up).normalized;
+                        Vector3 foot = o + up * Vector3.Dot(sl.p0 - o, up), head = o + up * Vector3.Dot(sl.p1 - o, up);
+                        float d = Mathf.Max(Vector3.Distance(foot, sl.p0), Vector3.Distance(head, sl.p1));
+                        if (d >= best) continue;
+                        best = d;
+                        sl.onMast = true; sl.mastFoot = foot; sl.mastHead = head;
+                    }
+                if (sl.onMast) Debug.Log($"Rig: {sl.name} on its mast, luff {best:0.00} m off the axis");
+                else Debug.LogError($"Rig: {sl.name}: no mast within 3 m of its luff; its furled heap will hang off the luff");
+            }
 
             // ---------- the model without the cut-out pieces
             foreach (var s in sources)
@@ -606,6 +640,178 @@ namespace SailingGame.EditorTools
                     result.Add(cl);
                 }
             return result;
+        }
+
+        struct Line3 { public Vector3 a, b; public Vector3 Dir => (b - a).normalized; public float Len => Vector3.Distance(a, b); }
+
+        static Vector3 OnLine(Line3 l, Vector3 p) => l.a + l.Dir * Vector3.Dot(p - l.a, l.Dir);
+        static float OffLine(Line3 l, Vector3 p) => Vector3.Distance(p, OnLine(l, p));
+
+        /// <summary>The main direction of a cloud of points (power iteration on its spread).</summary>
+        static Vector3 Axis3(List<Vector3> pts, out Vector3 mean)
+        {
+            mean = Vector3.zero;
+            foreach (var q in pts) mean += q;
+            mean /= Mathf.Max(pts.Count, 1);
+            float xx = 0, xy = 0, xz = 0, yy = 0, yz = 0, zz = 0;
+            foreach (var q in pts)
+            {
+                Vector3 d = q - mean;
+                xx += d.x * d.x; xy += d.x * d.y; xz += d.x * d.z; yy += d.y * d.y; yz += d.y * d.z; zz += d.z * d.z;
+            }
+            Vector3 v = new Vector3(0.3f, 0.6f, 0.75f);
+            for (int k = 0; k < 40; k++)
+            {
+                v = new Vector3(xx * v.x + xy * v.y + xz * v.z, xy * v.x + yy * v.y + yz * v.z, xz * v.x + yz * v.y + zz * v.z);
+                float m = v.magnitude;
+                if (m < 1e-9f) return Vector3.up;
+                v /= m;
+            }
+            return v;
+        }
+
+        static void SetForeAftOnRigging(List<Island> islands, List<ShipSails.Sail> sails, Dictionary<ShipSails.Sail, List<Vector3>> bundleOf,
+                                        List<float> mastFs, float cx, float bow)
+        {
+            // Ropes: long edges merged into lines
+            var ropes = new List<Line3>();
+            foreach (var isl in islands)
+            {
+                if (!isl.src.matName.Contains("Rope")) continue;
+                var tr = isl.src.tris;
+                foreach (int t0 in isl.triStarts)
+                    for (int e = 0; e < 3; e++)
+                    {
+                        Vector3 qa = isl.src.local[tr[t0 + e]], qb = isl.src.local[tr[t0 + (e + 1) % 3]];
+                        if ((qa - qb).sqrMagnitude < 1f) continue;
+                        if (Mathf.Abs((qa.x + qb.x) * 0.5f - cx) > 3f) continue;
+                        Vector3 d = (qb - qa).normalized;
+                        bool merged = false;
+                        for (int k = 0; k < ropes.Count && !merged; k++)
+                        {
+                            var l = ropes[k];
+                            if (Mathf.Abs(Vector3.Dot(l.Dir, d)) < 0.9994f) continue;            // ~2 degrees
+                            if (OffLine(l, qa) > 0.12f || OffLine(l, qb) > 0.12f) continue;
+                            float ta = Vector3.Dot(qa - l.a, l.Dir), tb = Vector3.Dot(qb - l.a, l.Dir), len = l.Len;
+                            if (Mathf.Max(ta, tb) < -0.5f || Mathf.Min(ta, tb) > len + 0.5f) continue;   // a separate piece of it
+                            float lo = Mathf.Min(0f, Mathf.Min(ta, tb)), hi = Mathf.Max(len, Mathf.Max(ta, tb));
+                            Vector3 dir = l.Dir;
+                            ropes[k] = new Line3 { a = l.a + dir * lo, b = l.a + dir * hi };
+                            merged = true;
+                        }
+                        if (!merged) ropes.Add(new Line3 { a = qa, b = qb });
+                    }
+            }
+            ropes.RemoveAll(l => l.Len < 4f);
+            // Spars: long thin wood pieces
+            var spars = new List<Line3>();
+            foreach (var isl in islands)
+            {
+                if (!isl.src.matName.Contains("Wood")) continue;
+                var sp = new List<Vector3>();
+                foreach (int v in IslandVertices(isl)) sp.Add(isl.src.local[v]);
+                if (sp.Count < 8) continue;
+                Vector3 ax = Axis3(sp, out Vector3 mn);
+                float t0 = float.MaxValue, t1 = float.MinValue, wid = 0f;
+                foreach (var q in sp)
+                {
+                    float t = Vector3.Dot(q - mn, ax);
+                    t0 = Mathf.Min(t0, t); t1 = Mathf.Max(t1, t);
+                    wid = Mathf.Max(wid, Vector3.Distance(q, mn + ax * t));
+                }
+                if (t1 - t0 < 4f || wid > 0.3f) continue;
+                spars.Add(new Line3 { a = mn + ax * t0, b = mn + ax * t1 });
+            }
+            float F(Vector3 p) => p.z * bow;
+            float foreF = mastFs[0];
+            Line3? flyingStay = null;
+            // the flying jib first: it takes the highest stay to the bowsprit, the jib another
+            var order = new List<ShipSails.Sail>(sails);
+            order.Sort((x, y) => (x.name == "FlyingJib" ? 0 : 1).CompareTo(y.name == "FlyingJib" ? 0 : 1));
+
+            foreach (var sl in order)
+            {
+                if (sl.kind == ShipSails.SailKind.Gaff)
+                {
+                    // Gaff and boom: the spars off the mast toward the peak and the clew; the corners at their ends
+                    Line3? gaff = null, boom = null;
+                    float bestG = 2f, bestB = 2.5f;
+                    foreach (var s in spars)
+                    {
+                        if (Mathf.Abs(s.Dir.y) > 0.8f) continue;                                // a mast, not a spar
+                        Vector3 near = Mathf.Abs(F(s.a) - F(sl.p1)) < Mathf.Abs(F(s.b) - F(sl.p1)) ? s.a : s.b;
+                        Vector3 far = near == s.a ? s.b : s.a;
+                        if (F(far) > F(near) - 3f) continue;                                    // runs aft from the mast
+                        float g = Vector3.Distance(near, sl.p1) + Vector3.Distance(far, sl.p2) * 0.5f;
+                        if (g < bestG + 2f && Vector3.Distance(near, sl.p1) < bestG) { bestG = Vector3.Distance(near, sl.p1); gaff = new Line3 { a = near, b = far }; }
+                        if (Vector3.Distance(near, sl.p0) < bestB && Mathf.Abs(near.y - sl.p0.y) < 2f) { bestB = Vector3.Distance(near, sl.p0); boom = new Line3 { a = near, b = far }; }
+                    }
+                    if (gaff.HasValue) { sl.p1 = gaff.Value.a; sl.p2 = gaff.Value.b; }
+                    if (boom.HasValue) { sl.p0 = boom.Value.a; sl.p3 = boom.Value.b; }
+                    if (gaff.HasValue && boom.HasValue) Debug.Log($"Rig: {sl.name} on its gaff ({gaff.Value.Len:0.0} m) and boom ({boom.Value.Len:0.0} m)");
+                    else Debug.LogError($"Rig: {sl.name}: gaff {(gaff.HasValue ? "found" : "not found")}, boom {(boom.HasValue ? "found" : "not found")}");
+                    continue;
+                }
+                if (sl.kind != ShipSails.SailKind.Staysail) continue;
+                Vector3 luff = (sl.p1 - sl.p0).normalized;
+                Line3? stay = null;
+                float best = float.MaxValue;
+                if (bundleOf.TryGetValue(sl, out var bundle))
+                {
+                    // A staysail: the rope its bundle lies along (just above it), the same way
+                    Vector3 bAx = Axis3(bundle, out Vector3 bMean);
+                    foreach (var l in ropes)
+                    {
+                        if (Mathf.Abs(Vector3.Dot(l.Dir, bAx)) < 0.97f) continue;
+                        float tm = Vector3.Dot(bMean - l.a, l.Dir);
+                        if (tm < 0f || tm > l.Len) continue;
+                        float off = OffLine(l, bMean);
+                        if (off < best) { best = off; stay = l; }
+                    }
+                    if (best > 2f) stay = null;
+                }
+                else
+                {
+                    // A jib: a rope from the foremast down to the bowsprit, the same slope, its foot nearest the tack
+                    foreach (var l in ropes)
+                    {
+                        Vector3 lo = l.a.y < l.b.y ? l.a : l.b, hi = lo == l.a ? l.b : l.a;
+                        if (F(lo) < foreF + 4f || Mathf.Abs(F(hi) - foreF) > 2f || hi.y - lo.y < 6f) continue;
+                        if (Mathf.Abs(Vector3.Dot(l.Dir, luff)) < 0.94f) continue;
+                        if (flyingStay.HasValue && OffLine(flyingStay.Value, lo) < 0.3f && OffLine(flyingStay.Value, hi) < 0.3f) continue;
+                        // the flying jib: the highest; the jib: its foot nearest the tack
+                        float off = sl.name == "FlyingJib" ? 100f - hi.y : Vector3.Distance(lo, sl.p0);
+                        if (off < best) { best = off; stay = new Line3 { a = lo, b = hi }; }
+                    }
+                    if (sl.name != "FlyingJib" && best > 4f) stay = null;
+                }
+                if (!stay.HasValue) { Debug.LogError($"Rig: {sl.name}: no stay found in the model, left as found"); continue; }
+                var st = stay.Value;
+                if (!bundleOf.ContainsKey(sl) && sl.name == "FlyingJib") flyingStay = st;
+                // the luff onto it (a jib's tack at the stay's foot), the clew moved with it
+                Vector3 np0 = bundleOf.ContainsKey(sl) ? OnLine(st, sl.p0) : (st.a.y < st.b.y ? st.a : st.b);
+                Vector3 sLo = st.a.y < st.b.y ? st.a : st.b, sDir = ((st.a.y < st.b.y ? st.b : st.a) - sLo).normalized;
+                Vector3 np1 = sLo + sDir * Mathf.Clamp(Vector3.Dot(sl.p1 - sLo, sDir), 2f, st.Len * 0.92f);   // the head below the stay's top
+                Vector3 shift = (np0 - sl.p0 + np1 - sl.p1) * 0.5f;
+                Vector3 moved0 = sl.p0;
+                sl.p0 = np0; sl.p1 = np1; sl.p2 += shift;
+                sl.p2.x = (np0.x + np1.x) * 0.5f;
+                string foot = "";
+                // a spar under its foot (a staysail boom): the clew on it
+                foreach (var s in spars)
+                {
+                    if (Mathf.Abs(s.Dir.y) > 0.3f) continue;
+                    float tc = Vector3.Dot(sl.p2 - s.a, s.Dir);
+                    if (tc < -0.5f || tc > s.Len + 0.5f) continue;
+                    Vector3 onS = s.a + s.Dir * Mathf.Clamp(tc, 0f, s.Len);
+                    if (sl.p2.y - onS.y < -0.3f || sl.p2.y - onS.y > 2.5f || Mathf.Abs(onS.x - sl.p2.x) > 1f) continue;
+                    if (OffLine(s, sl.p0) > 1f) continue;                                      // the boom starts at the tack
+                    sl.p2 = onS + Vector3.up * 0.1f;
+                    foot = $", clew on the spar under it ({s.Len:0.0} m)";
+                    break;
+                }
+                Debug.Log($"Rig: {sl.name} on its stay ({st.Len:0.0} m, {Mathf.Abs(st.a.x - cx):0.00}/{Mathf.Abs(st.b.x - cx):0.00} m off the centreline), tack moved {Vector3.Distance(moved0, np0):0.00} m{foot}");
+            }
         }
 
         static Vector2 PrincipalAxis(List<Vector2> pts, Vector2 mean)

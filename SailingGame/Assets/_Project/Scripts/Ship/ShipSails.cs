@@ -432,10 +432,8 @@ namespace SailingGame.Ship
         bool[] furledShaped;    // furled right in and already shaped: nothing to redo
 
         /// <summary>
-        /// Her fore-and-aft sails are furled in their own canvas (MECHANICS.md -> M7.4): unless the model has sculpted
-        /// bundles for them (the frigate, SailRigBuilder: "Furled_Jibs", "Furled_Staysail1"…; one of them may serve two
-        /// sails, so a sail of hers without one has no heap either). Victory's and Trinidad's spanker bundle (build_ship.py,
-        /// a plain roll along the gaff) is not one: hidden, the spanker heaps at the mast.
+        /// Her fore-and-aft sails are furled in their own canvas (MECHANICS.md -> M7.4), every ship's: bundles cut out of
+        /// the model for them (the frigate's "Furled_Jibs"…, Victory's spanker roll) are hidden. Kept as a switch
         /// </summary>
         bool ownFurlShip;
         float[] limp;           // per sail 0..1
@@ -591,9 +589,9 @@ namespace SailingGame.Ship
 
             // One sheet, drawn from both sides by the canvas shader
             int n = vertsPerSail = (columns + 1) * (GridRows + 1);
+            // Every ship (2026-12-12: the frigate too, the user: all alike; her sculpted bundles of the fore-and-aft sails
+            // are hidden like Victory's)
             ownFurlShip = true;
-            foreach (var s in sails)
-                if (s.kind != SailKind.Square && s.furled != null && s.furled.name.StartsWith("Furled_")) ownFurlShip = false;
             MeasureRolls();
             jobVerts = new NativeArray<SailVertex>(n * sails.Length, Allocator.Persistent);
             jobUVs = new NativeArray<SailUV>(n * sails.Length, Allocator.Persistent);
