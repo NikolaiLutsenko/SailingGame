@@ -28,10 +28,46 @@ namespace SailingGame.Weather
 
         /// <summary>Set by WeatherClouds each frame before the camera renders.</summary>
         public bool checkerboard = true;
+        /// <summary>The march and its history at 1/divisor of the screen (2: half; a quarter was turned down, #58).</summary>
+        public int divisor = 2;
         public Vector3 cameraPosition;
         /// <summary>How far the clouds' air moved since last frame, m (WeatherClouds).</summary>
         public Vector3 airStep;
+        /// <summary>How far the clouds' air has drifted in all, m (WeatherClouds.Drift): the panorama's reprojection.</summary>
+        public Vector2 airDrift;
+        Vector2 lastAirDrift;
         Vector3 lastCamera;
+        bool havePrevCamera;
+
+        // The far clouds' panorama (issue #58): past panoDistance the clouds are marched into a 360° texture round the
+        // camera, a slice of it a frame (the whole in PanoSlices frames), and the screen's march takes them from there
+        /// <summary>Set by WeatherClouds each frame: the panorama on, its distance, m, and its top, radians up.</summary>
+        public bool pano;
+        public float panoDistance = 15000f, panoTop = 0.6f;
+        public int panoSlices = 64;
+        /// <summary>Set by WeatherClouds: the clouds or their light changed — drawn whole next frame.</summary>
+        public bool panoRedraw;
+        /// <summary>Why, for the log (WeatherClouds.PanoRedraw).</summary>
+        public string panoWhy;
+        const int PanoW = 2048, PanoH = 256;
+        // (the shader's _CloudPanoShift[256]; WeatherClouds.panoSlices is [Range(8, 256)])
+        const int PanoMaxSlices = 256;
+        // A move in one frame past which the panorama is drawn whole: a teleport, where it has nothing of the new view.
+        // Smaller ones the reprojection takes (2026-12-12: was 300 m — the 20 ms redraw, the user: worse than the
+        // distortion); the slices marched from afar are marched again within a turn
+        const float PanoJump = 5000f;
+        RTHandle panoA, panoDepth;
+        int panoSlice, panoDone, panoSlicesWas;
+        bool panoWas;
+        // Each slice's origin when marched (issue #58, the reprojection, 2026-12-12): the camera, and the air's drift then
+        readonly Vector3[] panoCam = new Vector3[PanoMaxSlices];
+        readonly Vector2[] panoDrift = new Vector2[PanoMaxSlices];
+        readonly Vector4[] panoShift = new Vector4[PanoMaxSlices];
+        static readonly int PanoId = Shader.PropertyToID("_CloudPano"), PanoSizeId = Shader.PropertyToID("_CloudPanoSize"),
+            PanoTexId = Shader.PropertyToID("_CloudPanoTex"), PanoDepthId = Shader.PropertyToID("_CloudPanoDepth"),
+            PanoSlicesId = Shader.PropertyToID("_CloudPanoSlices"), PanoShiftId = Shader.PropertyToID("_CloudPanoShift");
+        readonly MaterialPropertyBlock marchProps = new MaterialPropertyBlock();
+        class PanoData { public Material material; public int pass; public Rect view; }
 
         /// <summary>The clouds as drawn last (premultiplied, half resolution, row 0 at the top), and what takes a
         /// direction from the camera to its place there — for the rain, to take its cloud's colour.</summary>
@@ -69,7 +105,9 @@ namespace SailingGame.Weather
             marchDepth?.Release();
             historyA?.Release();
             historyB?.Release();
-            march = marchDepth = historyA = historyB = null;
+            panoA?.Release();
+            panoDepth?.Release();
+            march = marchDepth = historyA = historyB = panoA = panoDepth = null;
         }
 
         static bool Ensure(ref RTHandle h, int w, int hgt, string name, GraphicsFormat format = GraphicsFormat.R16G16B16A16_SFloat)
@@ -86,7 +124,7 @@ namespace SailingGame.Weather
             var resources = frameData.Get<UniversalResourceData>();
             var cameraData = frameData.Get<UniversalCameraData>();
             var desc = cameraData.cameraTargetDescriptor;
-            int hw = Mathf.Max(1, desc.width / 2), hh = Mathf.Max(1, desc.height / 2);
+            int hw = Mathf.Max(1, desc.width / divisor), hh = Mathf.Max(1, desc.height / divisor);
             int mw = checkerboard ? (hw + 1) / 2 : hw, mh = checkerboard ? (hh + 1) / 2 : hh;
             bool reset = Ensure(ref historyA, hw, hh, "Clouds History A") | Ensure(ref historyB, hw, hh, "Clouds History B");
             Ensure(ref march, mw, mh, "Clouds March");
@@ -120,13 +158,90 @@ namespace SailingGame.Weather
             material.SetVector(MarchSizeId, new Vector4(mw, mh, 1f / mw, 1f / mh));
             material.SetVector(CamId, new Vector4(cameraPosition.x, cameraPosition.y, cameraPosition.z, reset ? 0f : 1f));
             Vector3 motion = reset ? Vector3.zero : airStep - (cameraPosition - lastCamera);
+            // (2026-12-12: it was taken after lastCamera was set below — never true, the panorama not redrawn on a jump)
+            // ... or the air's (a reseed sets it anew)
+            bool camJump = havePrevCamera && ((cameraPosition - lastCamera).sqrMagnitude > PanoJump * PanoJump
+                                              || (airDrift - lastAirDrift).sqrMagnitude > PanoJump * PanoJump);
             lastCamera = cameraPosition;
+            lastAirDrift = airDrift;
+            havePrevCamera = true;
             material.SetVector(MotionId, motion);
             // Found in the game (D3D12, intermediate texture): our history goes onto the camera's target turned the other
             // way from what IsCameraProjectionMatrixFlipped says. Logged once so a different set-up can be told apart
             bool projFlipped = cameraData.IsCameraProjectionMatrixFlipped();
             if (projFlipped != loggedFlip) { loggedFlip = projFlipped; Debug.Log($"[Weather] clouds pass: camera projection flipped {projFlipped}, history turned {!projFlipped}"); }
             material.SetVector(ScreenId, new Vector4(desc.width, desc.height, projFlipped ? 0f : 1f, 0f));
+
+            // The panorama: a slice marched a frame (all of it after a reset: made, turned on, the camera teleported, the
+            // clouds or their light changed); the screen's march finds its clouds again from where the camera is now
+            TextureHandle panoTex = TextureHandle.nullHandle, panoDepthTex = TextureHandle.nullHandle;
+            if (pano)
+            {
+                bool fresh = Ensure(ref panoA, PanoW, PanoH, "Clouds Panorama")
+                           | Ensure(ref panoDepth, PanoW, PanoH, "Clouds Panorama Depth", GraphicsFormat.R16_SFloat);
+                int slices = Mathf.Clamp(panoSlices, 1, PanoMaxSlices);
+                // (another count of slices: the columns' slices are not those their origins were kept for)
+                bool jump = camJump || slices != panoSlicesWas;
+                panoSlicesWas = slices;
+                // (the user, 2026-12-12: still ~4 s round at the start — drawn whole on frame 1, before the battle's weather;
+                // the new clouds then mixed in by halves took four turns to show)
+                if (fresh || !panoWas || jump || panoRedraw)
+                {
+                    panoDone = 0;
+                    Debug.Log($"[Weather] clouds panorama drawn whole: {(fresh ? "made" : !panoWas ? "turned on" : jump ? (camJump ? "camera teleported" : "slices changed") : panoWhy ?? "clouds built anew")} (frame {Time.frameCount})");
+                }
+                panoRedraw = false; panoWhy = null;
+                int w = PanoW / slices;
+                // After a reset all of it in this frame (one dear frame, ~20 ms on a 1050 Ti), in use at once: gone round a
+                // slice a frame, the far clouds were missing for a second after each of the camera's jumps at the start
+                // (the user, 2026-12-12: four turns, ~4 s); then a slice a frame, half of each new march mixed in
+                bool all = panoDone == 0;
+                // (the last slice takes the columns left over when the slices do not divide the width: they were only
+                // ever drawn whole before)
+                var slab = all ? new Rect(0, 0, PanoW, PanoH)
+                         : new Rect(panoSlice * w, 0, panoSlice == slices - 1 ? PanoW - panoSlice * w : w, PanoH);
+                // Where this march starts from: the camera now, in the air as it lies now
+                for (int i = all ? 0 : panoSlice, end = all ? slices : panoSlice + 1; i < end; i++)
+                {
+                    panoCam[i] = cameraPosition;
+                    panoDrift[i] = airDrift;
+                }
+                if (!all) panoSlice = (panoSlice + 1) % slices;
+                // Each slice's origin moved on with the air since, less the camera now (small numbers for the GPU)
+                for (int i = 0; i < slices; i++)
+                {
+                    Vector3 o = panoCam[i] - cameraPosition;
+                    Vector2 dd = airDrift - panoDrift[i];
+                    panoShift[i] = new Vector4(o.x + dd.x, o.y, o.z + dd.y, 0f);
+                }
+                material.SetVectorArray(PanoShiftId, panoShift);
+                material.SetVector(PanoSlicesId, new Vector4(w, slices, 0f, 0f));
+                material.SetVector(PanoSizeId, new Vector4(PanoW, PanoH, 1f / PanoW, 1f / PanoH));
+                material.SetVector(PanoId, new Vector4(panoDistance, panoTop, 1f, 1f));
+                panoDone = 1;
+                TextureHandle a = renderGraph.ImportTexture(panoA);
+                TextureHandle ad = renderGraph.ImportTexture(panoDepth);
+                using (var builder = renderGraph.AddRasterRenderPass<PanoData>("Clouds Pano", out var data, CloudGpuTimers.Pano))
+                {
+                    data.material = material; data.pass = 3; data.view = slab;
+                    builder.SetRenderAttachment(a, 0, AccessFlags.Write);
+                    builder.SetRenderAttachment(ad, 1, AccessFlags.Write);
+                    builder.AllowPassCulling(false);
+                    builder.SetRenderFunc((PanoData d, RasterGraphContext ctx) =>
+                    {
+                        ctx.cmd.SetViewport(d.view);
+                        ctx.cmd.DrawProcedural(Matrix4x4.identity, d.material, d.pass, MeshTopology.Triangles, 3);
+                    });
+                }
+                panoTex = a;
+                panoDepthTex = ad;
+            }
+            else
+            {
+                panoDone = 0;
+                material.SetVector(PanoId, Vector4.zero);
+            }
+            panoWas = pano;
 
             TextureHandle marchTex = renderGraph.ImportTexture(march);
             TextureHandle depthTex = renderGraph.ImportTexture(marchDepth);
@@ -138,11 +253,20 @@ namespace SailingGame.Weather
             {
                 data.material = material;
                 data.pass = 0;
+                data.a = panoTex;
+                data.b = panoDepthTex;
+                data.props = marchProps;
+                if (panoTex.IsValid()) builder.UseTexture(panoTex);
+                if (panoDepthTex.IsValid()) builder.UseTexture(panoDepthTex);
                 builder.SetRenderAttachment(marchTex, 0, AccessFlags.WriteAll);
                 builder.SetRenderAttachment(depthTex, 1, AccessFlags.WriteAll);
                 builder.AllowPassCulling(false);
                 builder.SetRenderFunc((PassData d, RasterGraphContext ctx) =>
-                    ctx.cmd.DrawProcedural(Matrix4x4.identity, d.material, d.pass, MeshTopology.Triangles, 3));
+                {
+                    if (d.a.IsValid()) d.props.SetTexture(PanoTexId, d.a); else d.props.SetTexture(PanoTexId, Texture2D.blackTexture);
+                    if (d.b.IsValid()) d.props.SetTexture(PanoDepthId, d.b); else d.props.SetTexture(PanoDepthId, Texture2D.blackTexture);
+                    ctx.cmd.DrawProcedural(Matrix4x4.identity, d.material, d.pass, MeshTopology.Triangles, 3, 1, d.props);
+                });
             }
 
             using (var builder = renderGraph.AddRasterRenderPass<PassData>("Clouds Resolve", out var data, CloudGpuTimers.Resolve))

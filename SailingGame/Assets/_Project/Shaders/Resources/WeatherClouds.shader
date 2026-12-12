@@ -32,10 +32,12 @@ Shader "Hidden/SailingGame/Clouds"
     float4 _CloudLight;       // x: forward scattering g; y: back g; z: share of back; w: ambient
     float _CloudLightEvery;   // the light toward the sun is measured on every n-th step inside a cloud, reused between
     float _CloudLightSimple;  // 1: the lighter light toward the sun everywhere (in the snow, under a grey dim sun)
+    float _CloudThinStep;     // issue #58: × the step inside a cloud where it is thin (density 0 → this, 0.3 and up → 1)
     float4 _CloudLod;         // x: near light detail to, m; y: map-only light from, m; z: step inside a cloud, share of
                               // the distance; w: how much darker the crevices are in the sky's light
     float4 _CloudDetailLight; // x: × the optical depth of the near detailed steps toward the sun (the balls' shade);
-                              // y: × the second and third scattering orders (they fill the shade in)
+                              // y: × the second and third scattering orders (they fill the shade in);
+                              // w: × the middle light's optical depth toward the sun (midShadow)
     float4 _CloudScreen;      // xy: the camera target's pixels; z: turn our history upside down onto it
     float4 _CloudMotion;      // xyz: how far the air moved since last frame minus how far the camera did, m
 
@@ -43,6 +45,31 @@ Shader "Hidden/SailingGame/Clouds"
     TEXTURE2D(_CloudMarchDepth);   // the march's first hit, km (0: no cloud)
     TEXTURE2D(_CloudHistoryTex);
     SamplerState sampler_cloud_linear_clamp;
+    // The panorama of the far clouds (issue #58): what lies past _CloudPano.x along each way from the camera, round the
+    // whole horizon (u: the bearing, from −180°) up to _CloudPano.y radians (v), premultiplied, as the march gives it
+    float4 _CloudPano;        // x: its distance, m; y: its top, radians up; w: 1 in use
+    float4 _CloudPanoSize;    // xy: texels; zw: 1 / texels
+    TEXTURE2D(_CloudPanoTex);
+    // ... and how far its clouds are, km (weighted by what they hide; the clear sky: the layer's lower third), for the
+    // reprojection (2026-12-12): each slice was marched from where the camera was then, in the air as it lay then
+    TEXTURE2D(_CloudPanoDepth);
+    float4 _CloudPanoSlices;  // x: texel columns a slice; y: slices
+    // per slice: where its march started, moved on with the air since, less where the camera is now, m
+    float4 _CloudPanoShift[256];
+    SamplerState sampler_cloud_linear_repeat;
+
+    // A way from a slice's origin → its place in the panorama (u wraps round; v kept off the top row's wrap)
+    float2 PanoUV(float3 dir)
+    {
+        float v = asin(clamp(dir.y, -1.0, 1.0)) / _CloudPano.y;
+        return float2(atan2(dir.x, dir.z) / 6.2831853 + 0.5, clamp(v, 0.5 * _CloudPanoSize.w, 1.0 - 0.5 * _CloudPanoSize.w));
+    }
+
+    float3 PanoShift(float u)
+    {
+        float col = floor(frac(u) * _CloudPanoSize.x);
+        return _CloudPanoShift[(int)min(floor(col / _CloudPanoSlices.x), _CloudPanoSlices.y - 1.0)].xyz;
+    }
 
     struct Varyings { float4 positionCS : SV_POSITION; };
 
@@ -106,283 +133,53 @@ Shader "Hidden/SailingGame/Clouds"
             HLSLPROGRAM
             #pragma vertex VertFull
             #pragma fragment Frag
-
-            // Henyey-Greenstein, × 4π (isotropic = 1)
-            float HG(float cosT, float g)
-            {
-                float g2 = g * g;
-                return (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * g * cosT, 1e-4), 1.5);
-            }
-
-            float Phase(float cosT, float k)
-            {
-                return lerp(HG(cosT, _CloudLight.x * k), HG(cosT, _CloudLight.y * k), _CloudLight.z);
-            }
-
-            float SunFull(float3 p, float h, float3 L, float k, float distance, float detailDistance)
-            {
-                float c;
-                float3 q = p + L * k;
-                return CloudDensity(q, h + L.y * k, CloudMapAtDistance(q.xz, distance), detailDistance, c);
-            }
-
-            float SunMap(float3 p, float h, float3 L, float k, float distance)
-            {
-                return CloudShape(CloudMapAtDistance(p.xz + L.xz * k, distance), h + L.y * k);
-            }
-
-            // The far light samples see a neighbouring cloud softly (sharpness 1.5, not the edge's 4) and in four steps,
-            // not two: a cloud crossing a sample switched the light in a step (2026-12-09; moving the samples every
-            // frame made grain per pixel, a whole cloud's light shake per frame)
-            float SunTail(float3 p, float h, float3 L, float distance)
-            {
-                float od = 0.0;
-                // ... and on to 2.6 km: a low sun crosses a whole cloud sideways, 1 km of it let the light through
-                // the backs of big clouds (2026-12-09, the user: clouds against a low sun glowed, not dark)
-                const float k[6] = { 330.0, 520.0, 760.0, 1050.0, 1500.0, 2150.0 };
-                const float w[6] = { 200.0, 220.0, 260.0, 320.0, 450.0, 650.0 };
-                [unroll] for (int i = 0; i < 6; i++)
-                    od += CloudShapeK(CloudMapAtDistance(p.xz + L.xz * k[i], distance), h + L.y * k[i], 1.5) * w[i];
-                return od;
-            }
-
-            // Optical depth toward the sun from a point, by the distance (E1 step 2–3, 2026-12-09):
-            //   near — three short steps with every detail (20 / 60 / 130 m): neighbouring towers and billows shade
-            //     one another, the crevices between them go dark; then the map;
-            //   middle — one full step, one of the towers only, then the map (as E0);
-            //   far — the map alone (a pixel there is wider than a tower).
-            // Between them the two are blended, so no seam shows.
-            // Against the sun (within ~41° of it) a cloud is a dark silhouette with glowing edges: its balls' own shade
-            // hardly shows there — near, one detailed step (130 m) instead of three (2026-12-09: dawn against the sun
-            // through 40% cover, the dearest view, ~0.5 ms less; the user saw no difference)
-            float SunDepthLite(float3 p, float h, float3 L, float distance)
-            {
-                float wNear = 1.0 - smoothstep(_CloudLod.x * 0.65, _CloudLod.x, distance);
-                float n1 = 0.0, rest = 0.0;
-                [branch] if (wNear > 0.0)
-                    n1 = SunFull(p, h, L, 130.0, distance, distance) * 180.0 * _CloudDetailLight.x + SunMap(p, h, L, 240.0, distance) * 140.0;
-                [branch] if (wNear < 1.0)
-                    rest = SunMap(p, h, L, 40.0, distance) * 80.0 + SunMap(p, h, L, 160.0, distance) * 160.0;
-                return (wNear * n1 + (1.0 - wNear) * rest + SunTail(p, h, L, distance)) * _CloudLayer.z;
-            }
-
-            float SunDepth(float3 p, float h, float3 L, float distance)
-            {
-                float wNear = 1.0 - smoothstep(_CloudLod.x * 0.65, _CloudLod.x, distance);
-                float wFar = smoothstep(_CloudLod.y, _CloudLod.y * 1.3, distance);
-                float d = distance;
-                float tail = SunTail(p, h, L, d);
-                float od = 0.0;
-                [branch] if (wNear > 0.0)
-                {
-                    // The detailed steps count a little heavier: the balls' own shade (2026-12-09: × 3 made the
-                    // clouds grey and dirty; with a softer surface a milder one shapes them instead)
-                    float n = (SunFull(p, h, L, 20.0, d, d) * 40.0 + SunFull(p, h, L, 60.0, d, d) * 40.0
-                            + SunFull(p, h, L, 130.0, d, d) * 100.0) * _CloudDetailLight.x
-                            + SunMap(p, h, L, 240.0, d) * 140.0;
-                    od += wNear * n;
-                }
-                [branch] if (wNear < 1.0 && wFar < 1.0)
-                {
-                    float m = SunFull(p, h, L, 40.0, d, d) * 80.0
-                            + SunFull(p, h, L, 160.0, d, d * 4.0) * 160.0;   // towers only
-                    od += (1.0 - wNear) * (1.0 - wFar) * m;
-                }
-                [branch] if (wFar > 0.0)
-                    od += (1.0 - wNear) * wFar * (SunMap(p, h, L, 40.0, d) * 80.0 + SunMap(p, h, L, 160.0, d) * 160.0);
-                return (od + tail) * _CloudLayer.z;
-            }
-
-            // A tower's shade on its anvil (step 2, 2026-12-09, the user: dawns matter): the map's clouds (only a
-            // cumulonimbus reaches up there) along the way to the sun, out to 9 km — a low sun crosses the tower
-            // sideways; a high one is above it after the first sample
-            float TowerOverAnvil(float3 p, float h, float3 L, float distance)
-            {
-                const float k[5] = { 600.0, 1500.0, 3000.0, 5500.0, 9000.0 };
-                const float w[5] = { 700.0, 1200.0, 2000.0, 3000.0, 4000.0 };
-                float od = 0.0;
-                [branch] if (h + L.y * k[0] < _CloudLayer.x + _CloudStorm.x)
-                {
-                    [unroll] for (int i = 0; i < 5; i++)
-                        od += CloudShapeK(CloudMapAtDistance(p.xz + L.xz * k[i], distance), h + L.y * k[i], 1.5) * w[i];
-                }
-                return od;
-            }
-
-            float4 MarchPixel(Varyings i, out float depth)
-            {
-                depth = 0.0;
-                // The history pixel this march pixel stands for (with the checkerboard: one of its 2×2)
-                float2 mp = floor(i.positionCS.xy);
-                float2 hp = _CloudFrame.z > 0.5 ? mp * 2.0 + _CloudFrame.xy : mp;
-                float3 V = PixelDir((hp + 0.5) * _CloudHistorySize.zw);
-                if (V.y < -0.01) return 0.0;                // below the horizon the layer is never reached
-
-                float3 cam = _CloudCam.xyz;
-                float hc = cam.y;
-                float b = (EarthR + hc) * V.y;
-                float tIn = ShellExit(b, hc, _CloudLayer.x - _CloudBase.x - _CloudBase.y);   // the lowest a base hangs
-                float tOut = ShellExit(b, hc, _CloudLayer.x + _CloudStorm.x);   // the tallest top (a cumulonimbus's)
-                float tMax = _CloudFar.z;   // past the near map (_CloudRay.x) the far one goes on to the horizon
-                if (tIn > tMax) return 0.0;
-                tOut = min(tOut, tMax);
-
-                // The steps' offset: a hash per pixel, moved on every frame (the history averages it)
-                uint2 px = uint2(hp);
-                uint hsh = px.x * 1973u + px.y * 9277u + 89173u;
-                hsh = (hsh ^ (hsh >> 13)) * 1274126177u;
-                hsh ^= hsh >> 16;
-                float jitter = frac((hsh & 0xFFFFu) / 65536.0 + _CloudFrame.w);
-
-                float3 L = _CloudSunDir.xyz;
-                float3 sunCol = _CloudSunColor.rgb;
-                float cosT = dot(V, L);
-                bool lightAgainst = cosT > 0.75 || _CloudLightSimple > 0.5;   // within ~41° of the sun: the lighter light
-                float3 ambTop = _CloudAmbient.rgb * _CloudLight.w;
-                float3 ambLow = ambTop * 0.6;   // the base: lit by the sea and the sky round it, not a dark plate
-
-                float T = 1.0, tFirst = -1.0;
-                float3 col = 0.0;
-                // The sky behind, for the haze: each step sinks into it by its own distance (2026-12-09, the user: by the
-                // first hit's alone, a far anvil seen through a near cloud's thin edge kept its own darker colour — a
-                // dark rim round near clouds wherever an anvil stood behind them)
-                float3 sky = SAMPLE_TEXTURECUBE_LOD(_WeatherSkyCube, sampler_WeatherSkyCube, V, 2).rgb;
-                float skyScale = 1.0 / max(_WeatherSkyLook * _CloudRay.z, 1e-6);   // col is scaled by this at the end
-                // Steps grow with the distance (a far pixel covers more): fine near, coarse at the horizon
-                // Inside a cloud the step follows the distance too, finer than before near (12 m at 2 km, was 20):
-                // the billows of the near clouds show
-                float big = clamp(tIn * _CloudRay.w, 40.0, 800.0), small = clamp(tIn * _CloudLod.z, 12.0, 200.0);
-                float t = tIn + big * jitter;
-                int fine = 0;
-                // The light toward the sun (the dearest part: up to 3 detailed and 7 map samples) changes slowly along
-                // the ray: measured on every n-th step in a cloud and reused between (2026-12-09: 4–5 ms on thick cloud);
-                // out of a cloud it is measured afresh
-                float od = 0.0;
-                int lightAge = 0;
-                bool lightFresh = true;   // the first light in a cloud: the reuse run starts at a random point
-                // (per pixel, moved every frame): with the same alignment everywhere the reuse showed as a faint grain
-                float lightShift = frac(jitter * 7.31 + 0.37);
-                float layerTop = _CloudLayer.x + _CloudLayer.y, lastBig = big;
-                [loop] for (int s = 0; s < 256; s++)
-                {
-                    if (t > tOut || T < 0.03) break;
-                    // ... or once what is left to see is sunk in the haze: the clouds further on are the sky's colour
-                    // already (2026-12-09, with the light above ~0.3–0.5 ms less at dawn against the sun)
-                    if (T * exp(-t / _CloudRay.y) < 0.03) break;
-                    // Past the near map the steps grow faster: the very far clouds are a few pixels tall
-                    float farK = saturate((t - _CloudRay.x) / _CloudRay.x);
-                    big = clamp(t * _CloudRay.w, 40.0, lerp(800.0, 2000.0, farK));
-                    small = clamp(t * _CloudLod.z, 12.0, 200.0) * (1.0 + 2.0 * farK);
-                    float3 p = cam + V * t;
-                    float h = hc + V.y * t + t * t / (2.0 * EarthR);
-                    float4 m = CloudMapAtDistance(p.xz, t);
-                    // cheap: could the 3D levels (and a base hanging lower than the average — a tall cloud's up to
-                    // ~270 m lower in its lumps) reach here?
-                    float low = _CloudBase.y * 0.5 + 300.0 * (1.0 - CloudTallK(m));
-                    float shape = CloudShape(float4(m.x + CloudReachAt(m), m.yzw), h + low);
-                    // ... or an anvil (its map read only up where anvils hang)
-                    float4 an = 0.0;
-                    [branch] if (_CloudAnvilInfo.x > 0.0 && h > _CloudAnvilInfo.y) an = CloudAnvilAt(p.xz);
-                    bool anvilNear = CloudAnvilNear(an, h);
-                    if (shape <= 0.0 && !anvilNear)
-                    {
-                        lightAge = 0; lightFresh = true;
-                        // The march's ceiling is the tallest cumulonimbus's top, for every ray: above the base layer and
-                        // off any cumulonimbus only one can be up there (≥ 1.2 km wide), so the clear air there goes in
-                        // steps of ≥ 1 km (2026-12-09: one cumulonimbus anywhere made every ray climb to 10 km in
-                        // 40–800 m steps)
-                        lastBig = (h > layerTop && m.w <= 0.0 && m.z >= 0.99 && an.x <= 0.0) ? max(big, 1000.0) : big;
-                        t += fine > 0 ? small : lastBig;
-                        fine = max(fine - 1, 0);
-                        continue;
-                    }
-                    if (fine == 0)
-                    {
-                        // Hit with a big step: back up and cross the cloud in small ones
-                        t = max(tIn, t - lastBig) + small * jitter;
-                        fine = 8;
-                        continue;
-                    }
-                    fine = 8;
-                    float crevice = 0.0;
-                    float dens = shape > 0.0 ? CloudDensity(p, h, m, t, crevice) : 0.0;
-                    // The anvil: where it is denser than the tower it is the anvil's point — its own light and steps
-                    float anvilDens = 0.0;
-                    [branch] if (anvilNear)   // its root only down to the tower's top here (300 m into it)
-                        anvilDens = CloudAnvilDensity(p, h, an, _CloudLayer.x + CloudTopShare(m.x) * CloudHeight(m) - 300.0);
-                    bool anvilPt = anvilDens > dens;
-                    dens = max(dens, anvilDens);
-                    // Only an anvil here: it is smooth and big, so long steps in it (the first round: a 30 km slab
-                    // crossed in fine steps cost most of a thunderstorm's 5–9 ms)
-                    float stepIn = shape <= 0.0 ? max(small * 3.0, min(400.0 + t * 0.01, 1500.0)) : small;
-                    // ... each step its own length (× 0.5–1.5, moved every frame; the history averages it): steps of one
-                    // length set the anvil's lumpy underside at the same heights in every pixel — copies of one outline
-                    // stacked up (2026-12-09, the user's screenshot); and half as long on its surface
-                    if (shape <= 0.0)
-                        stepIn *= (0.5 + frac(jitter + s * 0.618034)) * (anvilDens > 0.3 ? 1.0 : 0.5);
-                    if (dens > 0.001)
-                    {
-                        if (tFirst < 0.0) tFirst = t;
-                        float sigma = dens * _CloudLayer.z;
-                        if (anvilPt)
-                        {
-                            // The anvil's light: through itself and the tower; measured afresh after it
-                            od = (CloudAnvilSunDepth(p, h, L) + TowerOverAnvil(p, h, L, t)) * _CloudLayer.z;
-                            lightAge = 0; lightFresh = true;
-                        }
-                        else if (lightAge <= 0)
-                        {
-                            [branch] if (lightAgainst) od = SunDepthLite(p, h, L, t); else od = SunDepth(p, h, L, t);   // (HLSL's ?: runs both)
-                            od += CloudAnvilOver(p.xz, h, L) * _CloudLayer.z;   // an anvil above
-                            lightAge = lightFresh ? 1 + (int)(lightShift * _CloudLightEvery) : (int)_CloudLightEvery;
-                            lightFresh = false;
-                        }
-                        if (!anvilPt) lightAge--;
-                        // Several scattering orders: each fainter, reaching deeper, less forward
-                        // Looking toward the sun the deep orders fade faster and reach less deep: a thick cloud against
-                        // the sun is a dark silhouette, only its thin edges glow (2026-12-09, the user)
-                        float back = smoothstep(0.2, 0.95, cosT);
-                        float kdStep = lerp(0.35, 0.6, back), aStep = lerp(0.5, 0.3, back);
-                        float lit = 0.0, a = 1.0, kd = 1.0, kg = 1.0;
-                        [unroll] for (int o = 0; o < 3; o++)
-                        {
-                            lit += a * exp(-od * kd) * Phase(cosT, kg);
-                            a *= aStep * (o == 0 ? _CloudDetailLight.y : 1.0); kd *= kdStep; kg *= 0.5;
-                        }
-                        float hf = saturate((h - _CloudLayer.x) / CloudHeight(m));
-                        float3 amb = lerp(ambLow, ambTop, hf) * exp(-CloudAbove(m, h) * _CloudLayer.z * 0.06);
-                        if (anvilPt)   // the anvil: its underside lit by the sky below, its top by the sky above
-                            amb = lerp(ambLow, ambTop, saturate((h - an.z) / max(an.y - an.z, 1.0)))
-                                * exp(-max(an.y - h, 0.0) * 0.7 * _CloudLayer.z * 0.06);
-                        amb *= 1.0 - _CloudLod.w * crevice;   // the sky reaches into crevices less
-                        float3 S = (sunCol * lit + amb) * sigma;
-                        float Ts = exp(-sigma * (shape <= 0.0 ? stepIn : small));
-                        float haze = exp(-t / _CloudRay.y);
-                        col += T * lerp(sky * skyScale * (1.0 - Ts), (S - S * Ts) / max(sigma, 1e-6), haze);
-                        T *= Ts;
-                    }
-                    else { lightAge = 0; lightFresh = true; }
-                    // A tall cloud's finest detail is its lumps, not billows: longer steps in it (× up to 2.5), only deep
-                    // inside, where the density is full (2026-12-09: on its surface they cut it into terraces, twice —
-                    // with a softer edge too, as horizontal lines)
-                    t += shape <= 0.0 ? stepIn : small * (1.0 + 1.8 * (1.0 - CloudTallK(m)) * saturate((dens - 0.6) * 2.5));
-                }
-                if (tFirst < 0.0) return 0.0;
-
-                col *= _WeatherSkyLook * _CloudRay.z;
-                // Far clouds sink into the sky behind them (step by step, above), and fade out before the end of the march
-                float alpha = 1.0 - T;
-                float edge = saturate((tMax - tFirst) / (0.25 * tMax));
-                depth = tFirst * 0.001;
-                return float4(col * edge, alpha * edge);   // premultiplied
-            }
+            #include "../CloudsMarch.hlsl"
 
             struct MarchOut { float4 col : SV_Target0; float depth : SV_Target1; };
 
             MarchOut Frag(Varyings i)
             {
                 MarchOut o;
-                o.col = MarchPixel(i, o.depth);
+                // The history pixel this march pixel stands for (with the checkerboard: one of its 2×2)
+                float2 mp = floor(i.positionCS.xy);
+                float2 hp = _CloudFrame.z > 0.5 ? mp * 2.0 + _CloudFrame.xy : mp;
+                float3 V = PixelDir((hp + 0.5) * _CloudHistorySize.zw);
+                bool pano = _CloudPano.w > 0.5;
+                float Tl, wDepth;
+                // The far clouds from the panorama (issue #58): this march goes to its distance, the rest is laid on behind
+                o.col = MarchRay(V, hp, 0.0, pano ? _CloudPano.x : 1e9, _CloudFrame.w, o.depth, Tl, wDepth);
+                [branch] if (pano && Tl > 0.003 && V.y > 0.0)
+                {
+                    // Above the horizon only: a ray below it meets no cloud this side of 100 km (the Earth curves), but
+                    // the panorama's bottom row laid clouds into the gap between the sea's far edge and the horizon
+                    // (2026-12-12, the user: a strip along the horizon, not in the old build)
+                    // Reprojected (2026-12-12, the user: far clouds a little out of place, and the 20 ms redraw on a camera
+                    // jump worse than that): a slice is up to a turn old — marched from where the camera was then, the air
+                    // drifted on since. Its texel at dirP holds a cloud at S + dirP·d from the camera now (S: the slice's
+                    // origin drifted, less the camera); the point along V at that distance from the origin, t = V·S +
+                    // √((V·S)² − |S|² + d²), gives the way to look from the origin, normalize(V·t − S). Twice: the
+                    // texel found takes its own distance and slice
+                    float3 dirP = V;
+                    float t = _CloudPano.x;
+                    [unroll] for (int k = 0; k < 2; k++)
+                    {
+                        float2 uvk = PanoUV(dirP);
+                        float d = SAMPLE_TEXTURE2D_LOD(_CloudPanoDepth, sampler_cloud_linear_repeat, uvk, 0).r * 1000.0;
+                        float3 S = PanoShift(uvk.x);
+                        float vs = dot(V, S);
+                        t = vs + sqrt(max(vs * vs - dot(S, S) + d * d, 0.0));
+                        dirP = normalize(V * t - S);
+                    }
+                    // the panorama's rows end at its top (no cloud reaches above it); below its horizon the bottom row
+                    if (asin(clamp(dirP.y, -1.0, 1.0)) < _CloudPano.y)
+                    {
+                        float4 p = SAMPLE_TEXTURE2D_LOD(_CloudPanoTex, sampler_cloud_linear_repeat, PanoUV(dirP), 0);
+                        o.col.rgb += Tl * p.rgb;
+                        o.col.a = 1.0 - Tl * (1.0 - p.a);
+                        // its own distance along this ray (was the panorama's): the history finds far clouds by it
+                        if (o.depth <= 0.0 && p.a > 0.01) o.depth = max(t, _CloudPano.x) * 0.001;
+                    }
+                }
                 return o;
             }
             ENDHLSL
@@ -529,5 +326,41 @@ Shader "Hidden/SailingGame/Clouds"
             ENDHLSL
         }
 
+        // ------------------------------------------------------------------ 3: the far clouds' panorama, a slice of it
+        // (issue #58): the march from the panorama's distance on
+        Pass
+        {
+            Name "Panorama"
+            ZTest Always
+            Blend Off
+
+            HLSLPROGRAM
+            #pragma vertex VertFull
+            #pragma fragment Frag
+            #include "../CloudsMarch.hlsl"
+
+            struct PanoOut { float4 col : SV_Target0; float depth : SV_Target1; };
+
+            PanoOut Frag(Varyings i)
+            {
+                PanoOut o;
+                float2 px = floor(i.positionCS.xy);
+                float az = ((px.x + 0.5) * _CloudPanoSize.z - 0.5) * 6.2831853;
+                float el = (px.y + 0.5) * _CloudPanoSize.w * _CloudPano.y;
+                float3 V = float3(sin(az) * cos(el), sin(el), cos(az) * cos(el));
+                float depth, Tl, wDepth;
+                // Each texel marched afresh with a grain that stands still: right in one march (2026-12-12, the user: mixed
+                // in by halves, a change of the clouds — the anvils come a few frames later — showed in four turns)
+                o.col = MarchRay(V, px, _CloudPano.x, 1e9, 0.0, depth, Tl, wDepth);
+                // The distance for the reprojection (2026-12-12): the cloud's, weighted by what it hides; the clear sky
+                // and the thin edges lean to the layer's lower third (as the history takes it, Resolve), so the clear
+                // texels round a cloud move with it and leave no halo
+                float hc = _CloudCam.y;
+                float fall = clamp(ShellExit((EarthR + hc) * V.y, hc, _CloudLayer.x + _CloudLayer.y * 0.3), _CloudPano.x, max(_CloudFar.z, _CloudPano.x));
+                o.depth = lerp(fall, max(wDepth * 1000.0, _CloudPano.x), saturate(o.col.a * 4.0)) * 0.001;
+                return o;
+            }
+            ENDHLSL
+        }
     }
 }

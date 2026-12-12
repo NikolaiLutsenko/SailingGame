@@ -223,8 +223,12 @@ namespace SailingGame.Core
             }
         }
 
+        /// <summary>A measuring window begins (a sweep step, a log line): averages kept elsewhere start afresh (CloudGpuTimers).</summary>
+        public static event Action WindowReset;
+
         void ResetWindow()
         {
+            WindowReset?.Invoke();
             frameMs.Clear();
             cpuMain = cpuRender = gpu = 0; timingFrames = 0;
             batchesSum = setPassSum = trisSum = gcSum = mainSum = 0; statFrames = 0;

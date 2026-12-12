@@ -229,7 +229,15 @@ float CloudDensity(float3 p, float h, float4 m, float distance, out float crevic
     // small billows higher up. Only near (finer than a pixel further away)
     float fineE = saturate(1.0 - distance / _CloudErode.z) * (1.0 - coarse);
     float erode = 0.0, detail = 0.5;
-    [branch] if (fineE > 0.0)
+    // A crisp surface near: at the layer's sharpness the edge was a fog ~150 m deep, and the 40–150 m balls drowned
+    // in it (E1 step 4, 2026-12-09). Far, the soft edge stays (a crisp one there would only flicker)
+    float sharp = lerp(_CloudNoiseFade.z, _CloudLayer.w, saturate(distance / _CloudNoiseFade.w));
+    float threshold = CloudThreshold(hf);
+    // Deep inside the noise changes nothing (issue #58, step 3): it moves the excess by ≤ 0.025 and thins only the
+    // outer band (excess < 1/3), and the density there is full (excess × sharp ≥ 1) — not read
+    float excess0 = (cov - threshold) / k - 0.025;
+    bool deep = excess0 >= max(1.0 / 3.0, 1.0 / max(sharp, 1e-3));   // the edges' noise not read deep inside (issue #58)
+    [branch] if (fineE > 0.0 && !deep)
     {
         float3 warp = (float3(b4, b3, b4) - 0.55) * _CloudErode.w;
         float2 n = _CloudErosion.SampleLevel(cloud_linear_repeat_sampler, mul(CloudRot3, q) * _CloudErode.x + warp, 0);
@@ -244,11 +252,8 @@ float CloudDensity(float3 p, float h, float4 m, float distance, out float crevic
     // Not on the base: from below the towers' crevice pattern printed itself on a wide flat base as dark blotches
     // (2026-12-09, overcast)
     crevice *= lerp(0.15, 1.0, saturate(hb * 3.0));
-    // A crisp surface near: at the layer's sharpness the edge was a fog ~150 m deep, and the 40–150 m balls drowned
-    // in it (E1 step 4, 2026-12-09). Far, the soft edge stays (a crisp one there would only flicker)
-    float sharp = lerp(_CloudNoiseFade.z, _CloudLayer.w, saturate(distance / _CloudNoiseFade.w));
     // In the base clouds' units (÷ k): the edge's sharpness, its band and the wisps' reach the same in metres
-    float excess = (cov - CloudThreshold(hf)) / k;
+    float excess = (cov - threshold) / k;
     float d = saturate(excess * sharp);
     float band = 1.0 - saturate(excess * 3.0);   // the outer band (as wide as the old soft edge); 0 deep inside
     d *= saturate(1.0 - erode * band * 2.0);
