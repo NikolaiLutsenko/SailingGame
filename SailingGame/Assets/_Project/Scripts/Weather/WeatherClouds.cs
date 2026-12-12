@@ -88,6 +88,26 @@ namespace SailingGame.Weather
         [Range(1, 4)] public int lightEvery = 2;
         // Debug (F11 → Frozen): every cloud motion (life, drift, rising billows) stopped, for A/B in one view
         [System.NonSerialized] public bool probeFreeze;
+        // The perf sweep's cloud steps (PerfSweep "clouds…", issue #58): one part off at a time, the rest as it is.
+        // sweepNoDraw — no march / resolve / composite (the maps and the shadow stay); sweepNoShadow — no shadow map
+        // and nothing reads it (sea, ships, islands, rain, shafts); sweepNoReflect — the sea mirrors no clouds;
+        // sweepLightSimple — the light toward the sun from the map alone (as in the snow)
+        [System.NonSerialized] public bool sweepNoDraw, sweepNoShadow, sweepNoReflect, sweepLightSimple;
+        // The march and its history at 1/n of the screen (2 = half). A quarter was tried (#58, 2026-12-12: 2.5–3.9 ms
+        // cheaper on a GTX 1050 Ti) and turned down by the user: too blurred, and a disaster when the camera moves.
+        // Kept for the sweep's "cloudsQuarter" step only
+        [System.NonSerialized] public int marchDivisor = 2;
+        /// <summary>The march's heat map instead of the clouds (F11 → CLOUDS → Heat, -cloudHeat n; issue #58): 1 steps
+        /// a ray took (of 256), 2 density samples (of 128), 3 light toward the sun measured (of 48), 4 why the ray ended
+        /// (red opaque, green sunk in haze, blue went through, white out of steps).</summary>
+        [System.NonSerialized] public int heat = HeatArg();
+        public static readonly string[] HeatNames = { "off", "steps", "density", "light", "ray end" };
+        static int HeatArg()
+        {
+            var a = System.Environment.GetCommandLineArgs();
+            int i = System.Array.IndexOf(a, "-cloudHeat");
+            return i >= 0 && i + 1 < a.Length && int.TryParse(a[i + 1], out int n) ? Mathf.Clamp(n, 0, HeatNames.Length - 1) : 0;
+        }
         [Tooltip("Up to here the light toward the sun takes three short steps with every detail: towers shade each other, m")]
         public float nearLight = 9000f;
         [Tooltip("From here the light toward the sun reads the map alone, m")]
@@ -145,6 +165,7 @@ namespace SailingGame.Weather
             MapRectId = Shader.PropertyToID("_CloudMapRect"), LayerId = Shader.PropertyToID("_CloudLayer"),
             SunColorId = Shader.PropertyToID("_CloudSunColor"), CloudSunDirId = Shader.PropertyToID("_CloudSunDir"),
             AmbientId = Shader.PropertyToID("_CloudAmbient"),
+            HeatId = Shader.PropertyToID("_CloudHeat"),
             ShadowMapId = Shader.PropertyToID("_CloudShadowMap"), ShadowRectId = Shader.PropertyToID("_CloudShadowRect"),
             RayId = Shader.PropertyToID("_CloudRay"), LodId = Shader.PropertyToID("_CloudLod"),
             LightEveryId = Shader.PropertyToID("_CloudLightEvery"), LightSimpleId = Shader.PropertyToID("_CloudLightSimple"), BaseId = Shader.PropertyToID("_CloudBase"),
@@ -263,6 +284,10 @@ namespace SailingGame.Weather
         CloudLook from, target;
         float blend = 1f;
 
+        /// <summary>The clouds as the weather wants them now, without the blend over <see cref="transition"/> (a
+        /// capture: the same weather already set leaves its blend running, and a sweep measured the change).</summary>
+        public void Settle() { look = from = target; blend = 1f; }
+
         /// <summary>New weather: a battle's (the first in a while) comes at once, a change in the overlay blends.</summary>
         void OnWeather(WeatherSystem w)
         {
@@ -284,24 +309,47 @@ namespace SailingGame.Weather
             if (data == null || data.scriptableRenderer == null) return;
             pass.checkerboard = checkerboard;
             pass.cameraPosition = cam.transform.position;
-            data.scriptableRenderer.EnqueuePass(pass);
+            pass.divisor = Mathf.Max(marchDivisor, 1);
+            if (!sweepNoDraw) data.scriptableRenderer.EnqueuePass(pass);
         }
 
-        // TEMPORARY (CloudGpuTimers): the dispatches in a named sample so the profiler times them
+        // The dispatches in a named sample so the GPU time of each is known (CloudGpuTimers); mips — its texture's mip
+        // chain made inside the same sample. Run at once: the compute's parameters are set on it just before
         CommandBuffer timedCmd;
-        void TimedDispatch(ProfilingSampler sampler, int kernel, int gx, int gy)
+        void TimedDispatch(ProfilingSampler sampler, int kernel, int gx, int gy, RenderTexture mips = null)
         {
             timedCmd ??= new CommandBuffer { name = "Clouds Compute" };
             timedCmd.Clear();
             using (new ProfilingScope(timedCmd, sampler))
+            {
                 timedCmd.DispatchCompute(cs, kernel, gx, gy, 1);
+                if (mips != null) timedCmd.GenerateMips(mips);
+            }
             Graphics.ExecuteCommandBuffer(timedCmd);
+        }
+
+        /// <summary>
+        /// The clouds from a seed (-captureCloudSeed, issue #58): their clock and the point of the air over the camera,
+        /// so a perf scene meets the same clouds in every run, whatever the map; another seed, other clouds. The maps are
+        /// built afresh on the next frame.
+        /// </summary>
+        public void Reseed(int seed, Vector3 camera)
+        {
+            var rng = new System.Random(seed * 7919 + 13);
+            clock = (float)rng.NextDouble() * life * 8f;
+            // the cumulonimbus' pattern repeats every 320 km (StormCells): any point of one tile
+            var air = new Vector2((float)rng.NextDouble(), (float)rng.NextDouble()) * 320000f;
+            drift = new Vector2(camera.x, camera.z) - air;
+            billowShift = new Vector3(-drift.x, -rise * clock, -drift.y);
+            nearBuilt = farFront = anvilBuilt = default;
+            farSlice = 0;
+            Debug.Log($"[Weather] clouds seed {seed}: clock {clock:F0} s, air over the camera {air.x:F0}, {air.y:F0} m");
         }
 
         void LateUpdate()
         {
             using var perf = SailingGame.Core.PerfTimer.Measure("Clouds");
-            CloudGpuTimers.Tick(this);   // TEMPORARY
+            CloudGpuTimers.Tick(this);
             if (!skyChecked)
             {
                 var sky = FindAnyObjectByType<WeatherSky>();
@@ -392,7 +440,7 @@ namespace SailingGame.Weather
                 cs.SetInt(MapRow0Id, 0);
                 cs.SetTexture(kMap, MapOutId, map);
                 BuildGrid(grid, mapCorner, mapParams, drift);
-                TimedDispatch(CloudGpuTimers.Map, kMap, gm, gm);
+                TimedDispatch(CloudGpuTimers.MapNear, kMap, gm, gm);
                 nearBuilt = new BuiltMap(mapRect, drift);
                 if (raining) BuildRain(rain, gm);
             }
@@ -425,7 +473,7 @@ namespace SailingGame.Weather
                 cs.SetVector(MapDriftId, drift);
                 cs.SetVector(MapRectId, new Vector4(farCorner.x, farCorner.y, 1f / (2f * fRange), 0f));
                 cs.SetTexture(kAnvils, AnvilOutId, anvilMap);
-                cs.Dispatch(kAnvils, gm, gm, 1);
+                TimedDispatch(CloudGpuTimers.Anvils, kAnvils, gm, gm);
                 anvilBuilt = new BuiltMap(new Vector4(farCorner.x, farCorner.y, 1f / (2f * fRange), 0f), drift);
             }
             if (!anyAnvil) anvilBuilt = default;
@@ -439,7 +487,7 @@ namespace SailingGame.Weather
             // The shadow on the sea: the clouds', and the anvils' (after their map)
             cs.SetVector(MapRectId, mapRect);
             // Every 2nd frame (2026-12-10): pays for the wider map, the clouds drift under a metre a frame
-            if ((Time.frameCount & (thrift ? 3 : 1)) == (thrift ? 2 : 0) || shadowRect.w < 0.5f)   // (not the near map's frame)
+            if (!sweepNoShadow && ((Time.frameCount & (thrift ? 3 : 1)) == (thrift ? 2 : 0) || shadowRect.w < 0.5f))   // (not the near map's frame)
             {
                 cs.SetVector(CsShadowRectId, new Vector4(shadowCorner.x, shadowCorner.y, sTexel, shadowStrength));
                 cs.SetVector(SunDirId, toSun);
@@ -455,8 +503,7 @@ namespace SailingGame.Weather
                 cs.SetVector(RainShadeId, rainShade ? rain.ShadeParams : Vector4.zero);
                 cs.SetVector(RainShadeSigmaId, rainShade ? rain.ShadeSigma : Vector4.zero);
                 int gs = ShadowSize / 8;
-                TimedDispatch(CloudGpuTimers.Shadow, kShadow, gs, gs);
-                shadow.GenerateMips();
+                TimedDispatch(CloudGpuTimers.Shadow, kShadow, gs, gs, shadow);
                 shadowRect = new Vector4(shadowCorner.x, shadowCorner.y, 1f / (2f * shadowRange), 1f);
             }
 
@@ -477,12 +524,14 @@ namespace SailingGame.Weather
             Shader.SetGlobalVector(NoiseFadeId, new Vector4(Mathf.Max(smallTowerFade, 1f), Mathf.Max(billowFade, 1f), Mathf.Max(nearSharpness, edgeSharpness), Mathf.Max(sharpnessFade, 1f)));
             Shader.SetGlobalVector(NoiseOffsetId, billowShift);
             Shader.SetGlobalTexture(ShadowMapId, shadow);
-            Shader.SetGlobalVector(ShadowRectId, shadowRect);
+            Shader.SetGlobalVector(ShadowRectId, sweepNoShadow ? Vector4.zero : shadowRect);
             material.SetVector(RayId, new Vector4(maxDistance, Mathf.Max(look.hazeDistance, 1f), brightness, Mathf.Clamp(stepShare * (thrift ? 1.5f : 1f), 0.005f, 0.2f)));
             material.SetVector(LightId, new Vector4(forwardG, backG, backShare, ambient));
             material.SetVector(DetailLightId, new Vector4(Mathf.Max(detailShadow, 0f), multiScatter, 0f, 0f));
             material.SetFloat(LightEveryId, thrift ? 4f : Mathf.Max(lightEvery, 1));
-            material.SetFloat(LightSimpleId, thrift ? 1f : 0f);
+            material.SetFloat(LightSimpleId, thrift || sweepLightSimple ? 1f : 0f);
+            if (heat > 0) material.EnableKeyword("CLOUD_HEAT"); else material.DisableKeyword("CLOUD_HEAT");
+            material.SetFloat(HeatId, heat);
             material.SetVector(LodId, new Vector4(Mathf.Max(nearLight, 1f), Mathf.Max(farLight, nearLight), Mathf.Clamp(fineStepShare * (thrift ? 1.6f : 1f), 0.001f, 0.05f), creviceDark));
 
             // The light, given straight (a full-screen draw has no per-object probe or light setup of its own)
@@ -501,7 +550,7 @@ namespace SailingGame.Weather
             Color under = probe[0] * (0.6f * ambient * Mathf.Exp(-depth * 0.06f));
             if (sunLight != null) under += sunLight.color.linear * sunLight.intensity * (0.25f * Mathf.Exp(-depth * 0.06f));
             under *= Shader.GetGlobalFloat(SkyLookId) * brightness;
-            Shader.SetGlobalVector(ReflectId, new Vector4(under.r, under.g, under.b, 1f / Mathf.Max(look.hazeDistance, 1f)));
+            Shader.SetGlobalVector(ReflectId, sweepNoReflect ? Vector4.zero : new Vector4(under.r, under.g, under.b, 1f / Mathf.Max(look.hazeDistance, 1f)));
         }
 
         /// <summary>The rain's map from the near map just built (its square and drift are set on the compute).</summary>
@@ -521,8 +570,7 @@ namespace SailingGame.Weather
             cs.SetVector(SnowParamsId, rain.SnowParams(look.coverage));
             cs.SetTexture(kRain, MapId, map);
             cs.SetTexture(kRain, RainOutId, RainMap);
-            cs.Dispatch(kRain, gm, gm, 1);
-            RainMap.GenerateMips();
+            TimedDispatch(CloudGpuTimers.RainMap, kRain, gm, gm, RainMap);
             RainReady = true;
             // Is there any rain on the map at all? Read back a 32 px level of it (a few frames late; a new shower comes in
             // at the map's far edge). Without rain RainEffect skips its pass: in dry weather it marched 24 steps over
@@ -625,7 +673,7 @@ namespace SailingGame.Weather
             int rows = MapSize / FarSlices;
             cs.SetInt(MapRow0Id, farSlice * rows);
             cs.SetTexture(kMap, MapOutId, farBack);
-            TimedDispatch(CloudGpuTimers.Map, kMap, gm, rows / 8);
+            TimedDispatch(CloudGpuTimers.MapFar, kMap, gm, rows / 8);
             if (++farSlice < FarSlices) return;
             farSlice = 0;
             (farMap, farBack) = (farBack, farMap);
@@ -651,7 +699,7 @@ namespace SailingGame.Weather
             cs.SetTexture(kGrid, GridOutId, target);
             cs.SetTexture(kMap, GridId, target);
             // Cells past the grid's side (very small cells) are worked out in the map itself, as before
-            TimedDispatch(CloudGpuTimers.Map, kGrid, GridSide * 2 / 8, GridSide / 8);
+            TimedDispatch(CloudGpuTimers.Grid, kGrid, GridSide * 2 / 8, GridSide / 8);
             return origin;
         }
 

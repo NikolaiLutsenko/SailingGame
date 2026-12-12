@@ -167,6 +167,27 @@ namespace SailingGame.Core
             {
                 bool was = clouds.show;
                 list.Add(new Step { name = "clouds", off = () => clouds.show = false, on = () => clouds.show = was });
+                // Issue #58: the clouds part by part ("clouds off" also takes the rain, the shadows and the reflection away)
+                void Cloud(string step, Action off, Action on) => list.Add(new Step { name = "clouds" + step, off = off, on = on });
+                Cloud("Draw", () => clouds.sweepNoDraw = true, () => clouds.sweepNoDraw = false);
+                Cloud("Shadow", () => clouds.sweepNoShadow = true, () => clouds.sweepNoShadow = false);
+                Cloud("Reflect", () => clouds.sweepNoReflect = true, () => clouds.sweepNoReflect = false);
+                Cloud("LightSimple", () => clouds.sweepLightSimple = true, () => clouds.sweepLightSimple = false);
+                int le = clouds.lightEvery;
+                Cloud("Light4", () => clouds.lightEvery = 4, () => clouds.lightEvery = le);
+                float nl = clouds.nearLight, fl = clouds.farLight;
+                Cloud("NearLight", () => { clouds.nearLight = 1f; clouds.farLight = 1f; }, () => { clouds.nearLight = nl; clouds.farLight = fl; });
+                float stf = clouds.smallTowerFade, bf = clouds.billowFade;
+                Cloud("Small", () => { clouds.smallTowerFade = 1f; clouds.billowFade = 1f; }, () => { clouds.smallTowerFade = stf; clouds.billowFade = bf; });
+                float ef = clouds.erosionFade;
+                Cloud("Erosion", () => clouds.erosionFade = 1f, () => clouds.erosionFade = ef);
+                float fd = clouds.farDistance;
+                Cloud("Far", () => clouds.farDistance = clouds.maxDistance, () => clouds.farDistance = fd);
+                float st = 0f, an = 0f;
+                Cloud("Storms", () => { st = clouds.look.storms; an = clouds.look.anvils; clouds.look.storms = 0f; clouds.look.anvils = 0f; },
+                                () => { clouds.look.storms = st; clouds.look.anvils = an; });
+                Cloud("Anvils", () => { an = clouds.look.anvils; clouds.look.anvils = 0f; }, () => clouds.look.anvils = an);
+                Cloud("Quarter", () => clouds.marchDivisor = 4, () => clouds.marchDivisor = 2);
             }
 
             var ice = FindFirstObjectByType<SailingGame.World.IceRenderer>();

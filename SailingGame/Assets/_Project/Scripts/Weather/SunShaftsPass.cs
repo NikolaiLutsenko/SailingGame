@@ -82,7 +82,7 @@ namespace SailingGame.Weather
         /// <summary>One full-screen pass of the shader into a texture; tex — what it reads of ours, depth — the scene's.</summary>
         void Draw(RenderGraph graph, string name, int pass, TextureHandle target, TextureHandle tex, int texId, TextureHandle depth)
         {
-            using var builder = graph.AddRasterRenderPass<PassData>(name, out var data);
+            using var builder = graph.AddRasterRenderPass<PassData>(name, out var data, CloudGpuTimers.Get(name));   // its GPU time (issue #58)
             data.material = material;
             data.pass = pass;
             data.tex = tex;

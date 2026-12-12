@@ -147,10 +147,41 @@ namespace SailingGame.World
                     sel.biome = Find(w.database.biomes, Arg("-captureBiome", "")) ?? sel.biome;   // e.g. Northern (frost, M14.8)
                     w.Apply(sel, 12345);
                     w.TuneClouds(w.Snapshot.clouds);
+                    if (WeatherClouds.Instance != null) WeatherClouds.Instance.Settle();   // not over its 20 s blend
                     // -captureFall None|Weak|Heavy|Storm|Snow|Blizzard: what falls, as the dials would set it
                     if (System.Enum.TryParse(Arg("-captureFall", ""), out RainMode fall) && RainEffect.Instance != null)
                         RainEffect.Instance.mode = fall;
                     WetSurfaces.SoakNow();   // wet and frosted at once, not over the next half minute
+                    // Issue #58 (Tools/cloudbench.ps1): -captureView <degrees from the sun's bearing> [-capturePitch <up>]
+                    // holds the camera still at its place, looking so (0 — into the sun); -captureCloudSeed <n> — the
+                    // same clouds over it in every run, whatever the map
+                    var main = Camera.main;
+                    if (main != null && float.TryParse(Arg("-captureView", ""), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float view))
+                    {
+                        var shipCam = main.GetComponent<SailingGame.CameraControl.ShipCamera>();
+                        if (shipCam != null) shipCam.enabled = false;
+                        Vector3 toSun = sky != null && sky.sun != null ? -sky.sun.transform.forward : Vector3.forward;
+                        float bearing = Mathf.Atan2(toSun.x, toSun.z) * Mathf.Rad2Deg;
+                        float.TryParse(Arg("-capturePitch", "4"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float pitch);
+                        var eye = main.transform.position;
+                        eye.y = Mathf.Max(eye.y, 12f);
+                        main.transform.SetPositionAndRotation(eye, Quaternion.Euler(-pitch, bearing + view, 0f));
+                        Debug.Log($"[Capture] view {view:F0}° from the sun's bearing, pitch {pitch:F0}°, at {eye:F0}");
+                    }
+                    // -captureNoIslands (issue #58): no land and no flora drawn, so they add no noise to a sky measurement
+                    if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureNoIslands") >= 0)
+                    {
+                        foreach (var t in Terrain.activeTerrains)
+                        {
+                            t.drawHeightmap = false;
+                            t.drawTreesAndFoliage = false;
+                            t.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                        }
+                        IslandFlora.SweepHidden = true;
+                        Debug.Log("[Capture] islands hidden: no terrain, no flora");
+                    }
+                    if (main != null && WeatherClouds.Instance != null && int.TryParse(Arg("-captureCloudSeed", ""), out int cloudSeed))
+                        WeatherClouds.Instance.Reseed(cloudSeed, main.transform.position);
                     float settle = Time.realtimeSinceStartup + 3f;
                     while (Time.realtimeSinceStartup < settle) yield return null;
                 }

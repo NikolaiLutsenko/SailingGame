@@ -28,6 +28,8 @@ namespace SailingGame.Weather
 
         /// <summary>Set by WeatherClouds each frame before the camera renders.</summary>
         public bool checkerboard = true;
+        /// <summary>The march and its history at 1/divisor of the screen (WeatherClouds.marchDivisor).</summary>
+        public int divisor = 2;
         public Vector3 cameraPosition;
         /// <summary>How far the clouds' air moved since last frame, m (WeatherClouds).</summary>
         public Vector3 airStep;
@@ -86,7 +88,7 @@ namespace SailingGame.Weather
             var resources = frameData.Get<UniversalResourceData>();
             var cameraData = frameData.Get<UniversalCameraData>();
             var desc = cameraData.cameraTargetDescriptor;
-            int hw = Mathf.Max(1, desc.width / 2), hh = Mathf.Max(1, desc.height / 2);
+            int hw = Mathf.Max(1, desc.width / divisor), hh = Mathf.Max(1, desc.height / divisor);
             int mw = checkerboard ? (hw + 1) / 2 : hw, mh = checkerboard ? (hh + 1) / 2 : hh;
             bool reset = Ensure(ref historyA, hw, hh, "Clouds History A") | Ensure(ref historyB, hw, hh, "Clouds History B");
             Ensure(ref march, mw, mh, "Clouds March");

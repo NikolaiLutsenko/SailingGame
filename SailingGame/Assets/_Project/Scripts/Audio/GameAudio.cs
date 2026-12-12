@@ -622,8 +622,11 @@ namespace SailingGame.Audio
             Outcome();
             Grinding();
             UpdateLoops();
-            AudioListener.volume = master * SailingGame.Core.GameSettings.Loudness;
+            AudioListener.volume = Muted ? 0f : master * SailingGame.Core.GameSettings.Loudness;
         }
+
+        // -mute (the cloud bench, issue #58): a measuring run plays no sound
+        static readonly bool Muted = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-mute") >= 0;
 
         void PlaceEar()
         {

@@ -32,6 +32,7 @@ Shader "Hidden/SailingGame/Clouds"
     float4 _CloudLight;       // x: forward scattering g; y: back g; z: share of back; w: ambient
     float _CloudLightEvery;   // the light toward the sun is measured on every n-th step inside a cloud, reused between
     float _CloudLightSimple;  // 1: the lighter light toward the sun everywhere (in the snow, under a grey dim sun)
+    float _CloudHeat;         // CLOUD_HEAT: 1 steps, 2 density samples, 3 light measured, 4 why the ray ended (issue #58)
     float4 _CloudLod;         // x: near light detail to, m; y: map-only light from, m; z: step inside a cloud, share of
                               // the distance; w: how much darker the crevices are in the sky's light
     float4 _CloudDetailLight; // x: × the optical depth of the near detailed steps toward the sun (the balls' shade);
@@ -106,6 +107,19 @@ Shader "Hidden/SailingGame/Clouds"
             HLSLPROGRAM
             #pragma vertex VertFull
             #pragma fragment Frag
+            // The heat map (WeatherClouds.heat, issue #58): counters only in this variant, the game's march unchanged
+            #pragma multi_compile_local _ CLOUD_HEAT
+            #if defined(CLOUD_HEAT)
+                #define HEAT(x) x
+            #else
+                #define HEAT(x)
+            #endif
+
+            float3 HeatRamp(float x)   // blue, cyan, green, yellow, red
+            {
+                x = saturate(x);
+                return saturate(float3(1.5 - abs(4.0 * x - 3.0), 1.5 - abs(4.0 * x - 2.0), 1.5 - abs(4.0 * x - 1.0)));
+            }
 
             // Henyey-Greenstein, × 4π (isotropic = 1)
             float HG(float cosT, float g)
@@ -263,12 +277,14 @@ Shader "Hidden/SailingGame/Clouds"
                 // (per pixel, moved every frame): with the same alignment everywhere the reuse showed as a faint grain
                 float lightShift = frac(jitter * 7.31 + 0.37);
                 float layerTop = _CloudLayer.x + _CloudLayer.y, lastBig = big;
+                HEAT(int nSteps = 0; int nDens = 0; int nLight = 0; int why = 3;)   // why: 0 through, 1 opaque, 2 haze, 3 out of steps
                 [loop] for (int s = 0; s < 256; s++)
                 {
-                    if (t > tOut || T < 0.03) break;
+                    if (t > tOut || T < 0.03) { HEAT(why = T < 0.03 ? 1 : 0;) break; }
                     // ... or once what is left to see is sunk in the haze: the clouds further on are the sky's colour
                     // already (2026-12-09, with the light above ~0.3–0.5 ms less at dawn against the sun)
-                    if (T * exp(-t / _CloudRay.y) < 0.03) break;
+                    if (T * exp(-t / _CloudRay.y) < 0.03) { HEAT(why = 2;) break; }
+                    HEAT(nSteps++;)
                     // Past the near map the steps grow faster: the very far clouds are a few pixels tall
                     float farK = saturate((t - _CloudRay.x) / _CloudRay.x);
                     big = clamp(t * _CloudRay.w, 40.0, lerp(800.0, 2000.0, farK));
@@ -306,6 +322,7 @@ Shader "Hidden/SailingGame/Clouds"
                     fine = 8;
                     float crevice = 0.0;
                     float dens = shape > 0.0 ? CloudDensity(p, h, m, t, crevice) : 0.0;
+                    HEAT(if (shape > 0.0) nDens++;)
                     // The anvil: where it is denser than the tower it is the anvil's point — its own light and steps
                     float anvilDens = 0.0;
                     [branch] if (anvilNear)   // its root only down to the tower's top here (300 m into it)
@@ -328,12 +345,14 @@ Shader "Hidden/SailingGame/Clouds"
                         {
                             // The anvil's light: through itself and the tower; measured afresh after it
                             od = (CloudAnvilSunDepth(p, h, L) + TowerOverAnvil(p, h, L, t)) * _CloudLayer.z;
+                            HEAT(nLight++;)
                             lightAge = 0; lightFresh = true;
                         }
                         else if (lightAge <= 0)
                         {
                             [branch] if (lightAgainst) od = SunDepthLite(p, h, L, t); else od = SunDepth(p, h, L, t);   // (HLSL's ?: runs both)
                             od += CloudAnvilOver(p.xz, h, L) * _CloudLayer.z;   // an anvil above
+                            HEAT(nLight++;)
                             lightAge = lightFresh ? 1 + (int)(lightShift * _CloudLightEvery) : (int)_CloudLightEvery;
                             lightFresh = false;
                         }
@@ -367,6 +386,17 @@ Shader "Hidden/SailingGame/Clouds"
                     // with a softer edge too, as horizontal lines)
                     t += shape <= 0.0 ? stepIn : small * (1.0 + 1.8 * (1.0 - CloudTallK(m)) * saturate((dens - 0.6) * 2.5));
                 }
+            #if defined(CLOUD_HEAT)
+                {
+                    float3 c = _CloudHeat < 1.5 ? HeatRamp(nSteps / 256.0)
+                             : _CloudHeat < 2.5 ? HeatRamp(nDens / 128.0)
+                             : _CloudHeat < 3.5 ? HeatRamp(nLight / 48.0)
+                             : why == 1 ? float3(1, 0.1, 0.1) : why == 2 ? float3(0.1, 1, 0.1) : why == 0 ? float3(0.1, 0.2, 1) : float3(1, 1, 1);
+                    depth = max(tFirst, 0.0) * 0.001;
+                    // as bright as the sky here, so it reads at any time of day
+                    return float4(c * max(dot(sky, float3(0.3, 0.5, 0.2)), 0.05) * 1.5 * _WeatherSkyLook * _CloudRay.z, 1.0);
+                }
+            #endif
                 if (tFirst < 0.0) return 0.0;
 
                 col *= _WeatherSkyLook * _CloudRay.z;

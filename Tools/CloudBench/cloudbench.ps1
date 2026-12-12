@@ -1,0 +1,75 @@
+# Cloud bench (issue #58): what the clouds, the rain and the sun shafts cost, part by part, in fixed scenes.
+#
+#   .\cloudbench.ps1 [-Run name] [-Scene storm,dawn] [-Seeds 1,2] [-Only clouds,rain] [-Release]
+#   .\cloudbench.ps1 -Report -Run name          the table again from a run's logs
+#
+# Every scene x seed is one launch of the game: -captureIslands -capturePerf with the scene's weather, the camera held
+# still at -captureView degrees from the sun's bearing, the same map (-captureSeed) and the same clouds over the camera
+# (-captureCloudSeed), no islands drawn (-captureNoIslands: only the sea, the ships and the sky). The perf sweep (PerfSweep, -sweepOnly) measures each part off between full-scene windows.
+# The dev build (Builds\GameDev) gives the GPU time of every pass; -Release runs Builds\Game (frame times only).
+# Results: SailingGame\Logs\CloudBench\<Run>\ — a perf log and a Player log per launch, report.txt.
+# Windowed (PLAN_Perf: full screen looks like a broken game); the player's settings in the registry are saved before
+# and put back after (a capture run must not leave its screen or choices to the player).
+param(
+    [string]$Run = (Get-Date -Format 'yyyyMMdd_HHmm'),
+    [string[]]$Scene = @(),
+    [int[]]$Seeds = @(1, 2),
+    [string]$Only = 'clouds,rain',
+    [int]$MapSeed = 4242,
+    [switch]$Release,
+    [switch]$Report
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+$game = Join-Path $root 'SailingGame'
+$build = if ($Release) { Join-Path $game 'Builds\Game' } else { Join-Path $game 'Builds\GameDev' }
+$exe = Join-Path $build 'SailingGame.exe'
+$out = Join-Path $game "Logs\CloudBench\$Run"
+
+# name: time, state, cloudiness, what falls, biome, view (0 = into the sun)
+$scenes = [ordered]@{
+    storm    = @('Day',  'Storm',  'Broken',   'Storm', '',         90)
+    broken   = @('Day',  'Strong', 'Broken',   'None',  '',         90)
+    overcast = @('Day',  'Fresh',  'Overcast', 'None',  '',         90)
+    dawn     = @('Dawn', 'Fresh',  'Squally',  'None',  '',         0)
+    snow     = @('Day',  'Strong', 'Overcast', 'Snow',  'Northern', 90)
+}
+
+if (-not $Report) {
+    if (-not (Test-Path $exe)) { throw "No build at $exe" }
+    if (Get-Process SailingGame -ErrorAction SilentlyContinue) { throw 'SailingGame.exe is running: close it first' }
+    New-Item -ItemType Directory -Force $out | Out-Null
+    $key = 'HKCU\Software\DefaultCompany\SailingGame'
+    $saved = Join-Path $out 'player_prefs.reg'
+    & reg export $key $saved /y | Out-Null
+    try {
+    $names = if ($Scene.Count) { $Scene } else { @($scenes.Keys) }
+    foreach ($n in $names) {
+        $s = $scenes[$n]
+        if (-not $s) { throw "Unknown scene $n (known: $($scenes.Keys -join ', '))" }
+        foreach ($seed in $Seeds) {
+            $tag = "${n}_s$seed"
+            $a = @('-captureIslands', '-capturePerf', '-captureSeed', $MapSeed,
+                   '-captureTime', $s[0], '-captureState', $s[1], '-captureClouds', $s[2], '-captureFall', $s[3],
+                   '-captureView', $s[5], '-captureCloudSeed', $seed, '-sweepOnly', $Only, '-captureNoIslands', '-mute',
+                   '-screen-fullscreen', '0', '-screen-width', '1920', '-screen-height', '1080',
+                   '-logFile', (Join-Path $out "$tag.player.log"))
+            if ($s[4]) { $a += @('-captureBiome', $s[4]) }
+            Write-Output ("[bench] {0} {1}  ({2})" -f (Get-Date -Format 'HH:mm:ss'), $tag, ($s[0..3] -join ' '))
+            # the build's perf.log goes on from launch to launch: only what this one added is its own
+            $perf = Join-Path $build 'Logs\perf.log'
+            $from = if (Test-Path $perf) { (Get-Item $perf).Length } else { 0 }
+            $p = Start-Process $exe -ArgumentList $a -PassThru
+            if (-not $p.WaitForExit(15 * 60 * 1000)) { $p.Kill(); Write-Output "[bench] $tag timed out, stopped" }
+            $bytes = [System.IO.File]::ReadAllBytes($perf)
+            if ($bytes.Length -lt $from) { $from = 0 }   # begun anew
+            [System.IO.File]::WriteAllBytes((Join-Path $out "$tag.perf.log"), $bytes[$from..($bytes.Length - 1)])
+        }
+    }
+    }
+    finally {
+        # (reg writes its "completed" to stderr: run apart, or PowerShell takes it for an error)
+        if (Test-Path $saved) { Start-Process reg -ArgumentList 'import', "`"$saved`"" -Wait -NoNewWindow; Write-Output "[bench] player settings put back from $saved" }
+    }
+}
+& python (Join-Path $PSScriptRoot 'cloudbench.py') $out

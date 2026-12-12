@@ -266,6 +266,12 @@ namespace SailingGame.UI
             }
             if (Toggle(0, c.show, "Clouds on", "Clouds off")) c.show = !c.show;
             if (Toggle(1, c.probeFreeze, "Clouds frozen", "Clouds moving")) c.probeFreeze = !c.probeFreeze;
+            // The march's heat map (issue #58): what each sky pixel cost, instead of the clouds
+            y += Lh + 2f;
+            GUI.color = c.heat > 0 ? Gold : Color.white;
+            if (GUI.Button(new Rect(x, y, width, Lh), "Heat: " + WeatherClouds.HeatNames[c.heat], button))
+                c.heat = (c.heat + 1) % WeatherClouds.HeatNames.Length;
+            GUI.color = Color.white;
             return y + Lh + 4f;
         }
 
