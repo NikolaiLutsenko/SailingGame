@@ -679,8 +679,15 @@ namespace SailingGame.Ship
                 m.vertices = v;
                 var nrm = mesh.normals; if (nrm.Length == v.Length) m.normals = nrm;
                 var tan = mesh.tangents; if (tan.Length == v.Length) m.tangents = tan;
-                var uv = mesh.uv; if (uv.Length == v.Length) m.uv = uv;
-                var uv2 = mesh.uv2; if (uv2.Length == v.Length) m.uv2 = uv2;
+                // Every UV channel: 2 and 3 hold the ship-space position and normal (ShipSurfaceBuilder) the surface's noise
+                // reads; without them frost, wear and damage fell in stripes and wedges, one value per triangle
+                var uvs = new List<Vector4>();
+                for (int ch = 0; ch < 8; ch++)
+                {
+                    if (!mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord0 + ch)) continue;
+                    mesh.GetUVs(ch, uvs);
+                    if (uvs.Count == v.Length) m.SetUVs(ch, uvs);
+                }
                 var col = mesh.colors32; if (col.Length == v.Length) m.colors32 = col;
                 m.subMeshCount = subs;
                 var ranges = new MeshLodRange[subs, levels];
