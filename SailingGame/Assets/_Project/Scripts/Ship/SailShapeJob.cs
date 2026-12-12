@@ -599,10 +599,13 @@ namespace SailingGame.Ship
             float head = math.distance(f.p1, f.p2);
             float v = (float)r / rows;                  // 0 at the gaff, 1 at the boom
             float q = Across01(c);                      // the cloth: 0 at the mast, 1 at the leech
-            // Furled in its own canvas (M7.4): brailed in, the cloth out to the share set is spread, the rest (the leech
-            // side) still in the heap at the mast. Otherwise the whole sail squeezes in to the mast
-            float heapNow = f.ownFurl != 0 ? InHeap(q, f.deployed) : 0f;
-            float u = f.ownFurl != 0 ? math.min(q, f.deployed) : q * f.deployed;   // where it is: 0 at the mast, 1 at the leech
+            // Furled in its own canvas (M7.4): the luff side of the cloth stays in the heap at the mast, the rest comes out
+            // of it leech first and is spread (2026-12-12: the leech side was kept in the heap, so the cloth went from the
+            // sail's far edge back to the mast in one grid step, its texture drawn out across the whole sail). Otherwise
+            // the whole sail squeezes in to the mast
+            float left = 1f - f.deployed;
+            float heapNow = f.ownFurl != 0 ? InHeap(1f - q, f.deployed) : 0f;
+            float u = f.ownFurl != 0 ? math.max(q - left, 0f) : q * f.deployed;   // where it is: 0 at the mast, 1 at the leech
             p = math.lerp(math.lerp(f.p1, f.p2, u), math.lerp(f.p0, f.p3, u), v);
             float profile = (math.sin(Pi * u) * 0.75f + u * 0.25f) * math.sin(Pi * math.lerp(0.08f, 0.92f, v));
             float belly = f.depth * f.amount * profile;
@@ -616,11 +619,10 @@ namespace SailingGame.Ship
             if (heapNow > 0f)
             {
                 // Brailed in: a heap down the mast's after side, from the gaff to the boom
-                float left = 1f - f.deployed;
                 float3 dir = (f.p0 - f.p1) / math.max(luff, 0.1f);
                 float3 aft = f.p2 - f.p1;
                 float3 side = math.normalizesafe(aft - dir * math.dot(aft, dir), new float3(0f, 0f, -1f));
-                float round = math.saturate((q - f.deployed) / math.max(left, 1e-3f));
+                float round = math.saturate(q / math.max(left, 1e-3f));      // the next out on the outside
                 p = math.lerp(p, FurlPoint(f, f.p1, dir, side, MastRadius, v * luff, v * 2f - 1f, round, left), heapNow);
             }
             float mu = f.ownFurl != 0 ? q : u;          // furled in its own canvas the cloth keeps its place in the texture

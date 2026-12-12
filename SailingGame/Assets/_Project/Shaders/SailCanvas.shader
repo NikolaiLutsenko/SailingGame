@@ -160,8 +160,7 @@ Shader "SailingGame/SailCanvas"
             float d = _SailSize.w, z = _SailSize.z;
             if (z < 0.5) return cos(1.5707963 * saturate(d / 0.45));       // SailShapeJob.UnrollShare
             if (z < 3.5) return 0.0;
-            float q = z > 5.5 ? n01.x : 1.0 - n01.x;
-            return smoothstep(d - 0.04, d + 0.04, 0.04 + 0.92 * q);
+            return smoothstep(d - 0.04, d + 0.04, 0.04 + 0.92 * (1.0 - n01.x));
         }
 
         /// Damage on furled cloth (MECHANICS.md M7.4): no holes through it, a few dark torn and scorched patches on it
@@ -421,8 +420,8 @@ Shader "SailingGame/SailCanvas"
                 // the spanker, whose heap runs down its luff, UV y)
                 bool ownFurl = _SailSize.z > 3.5;
                 bool alongY = ownFurl && _SailSize.z > 5.5;
-                // SailShapeJob.InHeap: the cloth still in the heap (a staysail's head comes out first, a spanker's luff)
-                float heapAmt = ownFurl ? smoothstep(_SailSize.w - 0.04, _SailSize.w + 0.04, 0.04 + 0.92 * (alongY ? n01.x : 1.0 - n01.x)) : 0.0;
+                // SailShapeJob.InHeap: the cloth still in the heap (a staysail's head comes out first, a spanker's leech)
+                float heapAmt = ownFurl ? smoothstep(_SailSize.w - 0.04, _SailSize.w + 0.04, 0.04 + 0.92 * (1.0 - n01.x)) : 0.0;
                 float furlAmt = max(rollAmt, heapAmt) * _SailFurlOn;
                 float heapSail = max(rollAmt, ownFurl ? saturate((1.0 - _SailSize.w) * 20.0) : 0.0) * _SailFurlOn;   // the same for the whole sail
                 float furl = furlAmt * _FurlWrinkles * saturate(1.0 - dist / (2.0 * _DetailFade)) * plain;
