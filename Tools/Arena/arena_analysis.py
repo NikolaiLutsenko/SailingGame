@@ -2,6 +2,7 @@
 
     python arena_analysis.py <run dir> [--volleys N] [--seed S]
     python arena_analysis.py <run A> --pair <run B>     runs with the same seeds, battle n against n (M20.10)
+    python arena_analysis.py <run A> --diverge <run B>  the same two runs: when and why the twins part, the noise of every number
     .\\arena.ps1 analyse -Run main
 
 Reads <run>/w*/arena_index.jsonl (one line per battle) and a sample of the full records
@@ -49,6 +50,15 @@ Sections:
                 dead-arc hold and whether he has the way to keep up with her swing, the moment of "approach gets nowhere",
                 rams (hull lost before / after the blow), the Range axis by distance band, grape drawn unfired by reason,
                 what follows "run", the last 300 s by outcome
+  21 character  (2026-12-12, issue 96; every record; --only character -> analysis_character.txt) is the leaning felt,
+                per decision rather than per battle: every `decision` event — how decided (roll / probe / gate / veto),
+                go share, go - chance; for the rolls the go share by leaning band and its slope (meant 1.00 = the leaning
+                alone decides, formula = the event's chance against the leaning, measured, clustered error) with a
+                verdict; rolls a battle and seconds between re-rolls (RollHold); the text-only rolls (back into the
+                fight, grape near), the yards (time share) and the rolls seen but not parsed
+--pair also prints (issue 96) checkpoints for a sequential check — B - A of no winner / A won / length on the first 100,
+200, 400, 800, 1200… battles, Pocock |z| >= 2.41, futility inside ±--effect pp (3) / ±--effect-len min (0.5) — the
+paired battles needed for 2 / 3 / 5 pp, and, with records in both runs, every decision's go share A against B.
 One battle by hand: --list <outcome text>, --trace <battle id> [--from T] [--to T] [--step N] (see trace()).
 Change it when a question needs it; keep the sections and their order so runs compare.
 """
@@ -2036,9 +2046,11 @@ def fixes_section(B, S):
         say(f'   {f:16s} {v:15s} no winner 0 -> 2 ships: {d * 100:+.1f} ± {e * 100:.1f} pp; with it won {pw * 100:.0f}% of one-against-one')
 
 
-def pair(run_a, run_b):
+def pair(run_a, run_b, effect=3.0, effect_len=0.5):
     """M20.10: two runs with the same seeds, battle n against battle n. Checks that what the seeds fix matched, then the
-    paired differences B - A: McNemar for shares (won / no winner), paired t for numbers."""
+    paired differences B - A: McNemar for shares (won / no winner), paired t for numbers. Then (issue 96) the
+    checkpoints for a sequential check and the battles needed (checkpoints()), and, when both runs have records, the
+    go share of every decision's rolls A against B (character_pair())."""
     def index(run):
         got, twice = {}, []
         for f in glob.glob(os.path.join(run, 'w*', 'arena_index.jsonl')):
@@ -2139,6 +2151,590 @@ def pair(run_a, run_b):
     number('length, min', lambda b: b['dur'] / 60)
     number('broadsides a minute', lambda b: (sum(b['a']['volleys']) + sum(b['b']['volleys'])) / max(b['dur'] / 60, 0.5))
     number('hull lost (both)', lambda b: (1 - b['a'].get('hp', 1)) + (1 - b['b'].get('hp', 1)))
+    scenarios_pair(A, Bx, both)
+    checkpoints(A, Bx, both, effect, effect_len)
+    character_pair(run_a, run_b, both)
+
+
+# Issue 96, step 4 (2026-12-12): a captain's character per DECISION, not per battle outcome — ~100 rolls a battle
+CHAR_BUCKETS = ((0.0, 0.15), (0.15, 0.30), (0.30, 0.45), (0.45, 0.55), (0.55, 0.70), (0.70, 0.85), (0.85, 1.01))
+# 15…85% rolls the bot logs as text only, EVERY roll logged: (regex: ship, outcome, lean %), name, axis, the "go" word.
+# The % in the line is the leaning itself (Captain.LeanOf). Dashes and arrows matched loosely ('.{1,3}').
+CHAR_TEXT = (
+    (re.compile(r'\[AI\] (\S+): quiet for \d+ s and ahead .{1,3} (back into the fight|stays off) \(Aggression .{1,3} (\d+)%'),
+     'back into the fight', 'Aggression', 'back into the fight'),
+    (re.compile(r'\[AI\] (\S+): grape near .{1,3} (YES|no) at \d+ m \(.*Crew target .{1,3} (\d+)%'),
+     'grape near', 'Crew target', 'YES'))
+# Logged on a change only, but never reset and rolled from the first second: the time share "left short" is the roll's p
+CHAR_YARDS = re.compile(r'\[AI\] (\S+): the yards .{1,3} (left short of the wind|braced right round) \(Manoeuvre (\d+)%\)')
+# Seen in the records, not parsed: logged on a change only (the share of "yes" among the lines says nothing), some reset
+# silently, some without the %
+CHAR_UNPARSED = (('grape plan', 'grape plan: round shot first (Mind; on a change only, reset silently)'),
+                 ('(Predation', 'chase pressed: all sail and chain (Predation; on a change only, reset when she stops running)'),
+                 ('her rig is worse off', 'use her slowness (Rig target, Mind, Manoeuvre; on a change only, no % in the line)'),
+                 ('holds his fire till he is in', 'hold fire till in (Fire discipline; on a change only, no %)'),
+                 ('fires on the way in', 'fire on the way in (the same roll, the other way)'))
+CHAR_KEYS = ('and ahead', 'grape near', 'the yards') + tuple(k for k, _ in CHAR_UNPARSED)
+_char_cache = {}
+
+
+def char_read(run):
+    """Every record of the run, one pass a file, only what character() and the paired table need: `decision` events,
+    the text rolls above, the battle number (the `arena` event) and the length (the `end` event). Cached per run."""
+    if run in _char_cache:
+        return _char_cache[run]
+    idx = {}
+    for f in glob.glob(os.path.join(run, 'w*', 'arena_index.jsonl')):
+        for line in open(f, encoding='utf-8'):
+            try:
+                b = json.loads(line)
+                idx[b['id']] = b
+            except (ValueError, KeyError):
+                pass
+    out = []
+    for p in sorted(glob.glob(os.path.join(run, 'w*', 'battles', '*.jsonl.gz'))):
+        bid = os.path.basename(p)[:-len('.jsonl.gz')]
+        bid = bid[len('battle_'):] if bid.startswith('battle_') else bid
+        r = {'id': bid, 'n': None, 'dur': None, 'dec': [], 'txt': [], 'yards': [], 'seen': collections.Counter()}
+        try:
+            with gzip.open(p, 'rt', encoding='utf-8') as fh:
+                for line in fh:
+                    k = line[:24]
+                    if '"decision"' in k:
+                        e = json.loads(line)
+                        r['dec'].append((e['ship'], e['move'], e.get('noMove', ''), e.get('how', ''), bool(e.get('go')),
+                                         e.get('lean'), e.get('chance'), e['t']))
+                    elif '"log"' in k:
+                        if '[AI]' not in line or not any(c in line for c in CHAR_KEYS):
+                            continue
+                        e = json.loads(line)
+                        x, t = e['text'], e['t']
+                        hit = False
+                        for rx, name, _, yes in CHAR_TEXT:
+                            g = rx.search(x)
+                            if g:
+                                r['txt'].append((g.group(1), name, g.group(2) == yes, int(g.group(3)) / 100, t))
+                                hit = True
+                        g = CHAR_YARDS.search(x)
+                        if g:
+                            r['yards'].append((g.group(1), t, g.group(2).startswith('left')))
+                            hit = True
+                        if not hit:
+                            for c, name in CHAR_UNPARSED:
+                                if c in x:
+                                    r['seen'][name] += 1
+                    elif '"arena"' in k:
+                        r['n'] = json.loads(line).get('n')
+                    elif '"end"' in k:
+                        r['dur'] = json.loads(line)['t']
+        except (OSError, EOFError, ValueError):
+            pass   # a record cut by a stop: what was read counts
+        b = idx.get(bid)
+        r['index'] = b
+        if b:
+            r['n'] = b.get('n', r['n'])
+            r['dur'] = r['dur'] or b.get('dur')
+        out.append(r)
+    _char_cache[run] = out
+    return out
+
+
+def char_fit(x, y, g):
+    """Least-squares slope of y on x and its standard error, clustered by g (a ship in a battle: his rolls are not
+    independent — the same captain, the same battle). nan when there is no spread in x."""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    if len(x) < 10 or x.std() < 1e-4:
+        return float('nan'), float('nan')
+    X = np.column_stack([np.ones(len(x)), x])
+    xtx = np.linalg.inv(X.T @ X)
+    beta = xtx @ (X.T @ y)
+    e = y - X @ beta
+    _, inv = np.unique(np.asarray(g), return_inverse=True)
+    G = int(inv.max()) + 1
+    S = np.zeros((G, 2))
+    np.add.at(S, inv, X * e[:, None])
+    V = xtx @ (S.T @ S) @ xtx * (G / max(G - 1, 1))
+    return float(beta[1]), float(math.sqrt(max(V[1, 1], 0.0)))
+
+
+def char_verdict(n, b, se, meant=1.0):
+    if n < 100 or not math.isfinite(se) or se >= 0.3:
+        return 'too few rolls to tell'
+    if b + 2 * se < meant / 3:
+        return 'HARDLY MOVED by the leaning'
+    if b + 2 * se < meant:
+        return 'moved, less than meant'
+    if b - 2 * se > meant:
+        return 'moved MORE than meant'
+    return 'follows the leaning'
+
+
+def char_buckets(rows):
+    """rows: (lean, go, chance or None) -> 'lean band: go share ± 1 error (n, mean chance)' for bands with >= 20 rolls."""
+    parts = []
+    for lo, hi in CHAR_BUCKETS:
+        r = [x for x in rows if lo <= x[0] < hi]
+        if len(r) < 20:
+            continue
+        p = m([x[1] for x in r])
+        se = math.sqrt(p * (1 - p) / len(r))
+        ch = [x[2] for x in r if x[2] is not None]
+        parts.append(f'{lo:.2f}-{min(hi, 1):.2f} {p * 100:3.0f}±{se * 100:.0f}% (n{len(r)}' + (f', ch {m(ch) * 100:.0f}%)' if ch else ')'))
+    return '  '.join(parts) or '-'
+
+
+def character(run):
+    """Section 21 (issue 96, step 4): is a captain's character felt — per decision, not per battle. Every `decision`
+    event (M20.5) of every record: how it was decided (roll / probe / veto / gate), and for the rolls the share of "go"
+    against the leaning written in the event (`lean`: the axes' mix 15…85% after the trick's mastery, lessons, anger
+    and learning). "Meant" = the slope if the leaning alone decided (go share = lean, slope 1). "Formula" = the slope of
+    the event's own `chance` on the leaning (M6.9.3: the worth he sees bends the chance, so less than 1 even when all is
+    right). "Measured" = the slope of go (0/1) on lean, error clustered by ship-in-battle. go − chance checks that the
+    roll keeps to its chance. Then how often each is rolled and how long a roll holds (RollHold), the text-only rolls
+    (every roll logged), the yards (time share, logged on a change) and what was seen but not parsed."""
+    head('21 character by decisions: is the leaning felt, roll by roll (issue 96)')
+    R = char_read(run)
+    if not R:
+        say('   no records')
+        return
+    nb = len(R)
+    say(f'{nb} records, {sum(len(r["dec"]) for r in R)} decision events. Slopes: go share per 1.0 of leaning; meant 1.00 = '
+        f'the leaning alone decides; formula = the event\'s own chance against the leaning; measured ± 1 error (clustered '
+        f'by ship in a battle). Verdict: hardly moved = measured + 2 errors under a third of meant.')
+    per = collections.defaultdict(list)
+    for r in R:
+        for ship, mv_, nomv, how, go, lean, ch, t in r['dec']:
+            per[(mv_, nomv)].append((r['id'] + '/' + ship, how, go, lean, ch, t))
+    order = sorted(per, key=lambda k: -len(per[k]))
+    short = lambda k: k[0].replace('AI: ', '') + ' / ' + k[1].replace('AI: ', '')
+    say('\n-- how decided (share of all evaluations); go share; go - chance over the rolls (should be ~0) --')
+    say(f'   {"decision":40s} {"evals":>6s} {"/bat":>5s} {"roll":>5s} {"probe":>5s} {"gate":>5s} {"veto":>5s} {"go all":>6s} '
+        f'{"go roll":>7s} {"chance":>6s} {"go-chance":>12s} {"probe go":>8s}')
+    for k in order:
+        E = per[k]
+        hw = collections.Counter(e[1] for e in E)
+        rolls = [e for e in E if e[1] == 'roll' and e[3] is not None]
+        probes = [e for e in E if e[1] == 'probe']
+        go_r = m([e[2] for e in rolls])
+        chs = [e[4] for e in rolls if e[4] is not None]
+        dz = ''
+        if chs:
+            d = go_r - m(chs)
+            se = math.sqrt(sum(c * (1 - c) for c in chs)) / len(chs)
+            dz = f'{d * 100:+5.1f}±{se * 100:3.1f}' + ('!!' if se > 0 and abs(d) > 3 * se else '  ')
+        say(f'   {short(k)[:40]:40s} {len(E):6d} {len(E) / nb:5.1f} ' + ' '.join(f'{hw[h] / len(E) * 100:4.0f}%' for h in ('roll', 'probe', 'gate', 'veto')) +
+            f' {m([e[2] for e in E]) * 100:5.0f}% {go_r * 100:6.0f}% {m(chs) * 100:5.0f}% {dz:>12s} ' +
+            (f'{m([e[2] for e in probes]) * 100:6.0f}%' if probes else '     -'))
+    say('\n-- the leaning, rolls only: meant vs measured; below, go share by leaning band (n, mean chance) --')
+    say(f'   {"decision":40s} {"rolls":>6s} {"lean p10-p90":>12s} {"meant":>6s} {"formula":>8s} {"measured":>14s}  verdict')
+    for k in order:
+        rolls = [e for e in per[k] if e[1] == 'roll' and e[3] is not None]
+        if not rolls:
+            continue
+        x = [e[3] for e in rolls]
+        b, se = char_fit(x, [float(e[2]) for e in rolls], [e[0] for e in rolls])
+        cr = [e for e in rolls if e[4] is not None]
+        bf, _ = char_fit([e[3] for e in cr], [e[4] for e in cr], [e[0] for e in cr])
+        q = np.percentile(x, [10, 90])
+        say(f'   {short(k)[:40]:40s} {len(rolls):6d} {q[0]:5.2f}-{q[1]:4.2f}  {1.0:6.2f} {bf:8.2f} {b:+6.2f} ± {se:4.2f}  {char_verdict(len(rolls), b, se)}')
+        say(f'      {char_buckets([(e[3], e[2], e[4]) for e in rolls])}')
+    say('\n-- how often, and does a roll hold: rolls a battle; median seconds between rolls of the same decision by the same ship')
+    say('   (RollHold ~ base × ThinkScale 0.6…1.6); between any two evaluations (gate included); share of re-rolls under 2 s --')
+    for k in order:
+        gaps, gaps_any = [], []
+        by = collections.defaultdict(list)
+        for e in per[k]:
+            by[e[0]].append((e[5], e[1]))
+        for v in by.values():
+            v.sort()
+            ts = [t for t, h in v if h == 'roll']
+            gaps += [b - a for a, b in zip(ts, ts[1:])]
+            ta = [t for t, _ in v]
+            gaps_any += [b - a for a, b in zip(ta, ta[1:])]
+        nr = sum(1 for e in per[k] if e[1] == 'roll')
+        say(f'   {short(k)[:40]:40s} rolls/battle {nr / nb:5.2f}  roll gap ' + (f'{np.median(gaps):6.1f} s (n{len(gaps)}, <2 s {m([g < 2 for g in gaps]) * 100:3.0f}%)' if gaps else '     -          ') +
+            '  any gap ' + (f'{np.median(gaps_any):6.1f} s' if gaps_any else '-'))
+    # Text-only rolls, every roll logged
+    say('\n-- rolls logged as text only (every roll logged; lean = the % in the line) --')
+    tx = collections.defaultdict(list)
+    for r in R:
+        for ship, name, go, lean, t in r['txt']:
+            tx[name].append((r['id'] + '/' + ship, go, lean, t))
+    for _, name, axis, yes in CHAR_TEXT:
+        E = tx.get(name, [])
+        if not E:
+            say(f'   {name} ({axis}): none in the records')
+            continue
+        b, se = char_fit([e[2] for e in E], [float(e[1]) for e in E], [e[0] for e in E])
+        gaps = []
+        by = collections.defaultdict(list)
+        for e in E:
+            by[e[0]].append(e[3])
+        for v in by.values():
+            v.sort()
+            gaps += [y - x for x, y in zip(v, v[1:])]
+        say(f'   {name + " (" + axis + ", go = " + yes + ")":58s} rolls {len(E):5d} ({len(E) / nb:.2f}/battle), go {m([e[1] for e in E]) * 100:3.0f}% vs mean lean '
+            f'{m([e[2] for e in E]) * 100:3.0f}%; slope meant 1.00, measured {b:+.2f} ± {se:.2f}  {char_verdict(len(E), b, se)}; roll gap '
+            + (f'{np.median(gaps):.0f} s' if gaps else '-'))
+        say(f'      {char_buckets([(e[2], e[1], None) for e in E])}')
+    # The yards: rolled from the first second every RollHold(30 s), logged on a change, never reset — the time share
+    # "left short of the wind" (from 0 s: braced) is the roll's p = LeanOfMix(1 − Manoeuvre)
+    ys = []
+    for r in R:
+        b = r['index']
+        if not b or not r['dur']:
+            continue
+        for side in ('a', 'b'):
+            s = b.get(side) or {}
+            ax = ((s.get('captain') or {}).get('axes') or {}).get('manoeuvre')
+            if ax is None:
+                continue
+            ch = sorted((t, v) for sh, t, v in r['yards'] if sh == s.get('ship'))
+            state, last, short_t = False, 0.0, 0.0
+            for t, v in ch:
+                if state:
+                    short_t += t - last
+                state, last = v, t
+            if state:
+                short_t += r['dur'] - last
+            ys.append((r['id'] + '/' + side, 0.15 + 0.70 * (1 - ax), short_t / r['dur'], len(ch)))
+    if ys:
+        b, se = char_fit([y[1] for y in ys], [y[2] for y in ys], [y[0] for y in ys])
+        say(f'   {"the yards left short (1 - Manoeuvre; time share)":58s} ship-battles {len(ys)}, time short {m([y[2] for y in ys]) * 100:.0f}% vs mean lean '
+            f'{m([y[1] for y in ys]) * 100:.0f}%; slope meant 1.00, measured {b:+.2f} ± {se:.2f}  {char_verdict(len(ys), b, se)}; changes a battle {m([y[3] for y in ys]):.1f}')
+        parts = []
+        for lo, hi in CHAR_BUCKETS:
+            v = [y[2] for y in ys if lo <= y[1] < hi]
+            if len(v) >= 20:
+                parts.append(f'{lo:.2f}-{min(hi, 1):.2f} {m(v) * 100:3.0f}±{float(np.std(v)) / math.sqrt(len(v)) * 100:.0f}% (n{len(v)})')
+        say('      ' + ('  '.join(parts) or '-'))
+    seen = collections.Counter()
+    for r in R:
+        seen.update(r['seen'])
+    if seen:
+        say('   seen, not parsed (lines):')
+        for name, v in seen.most_common():
+            say(f'      {v:6d}  {name}')
+
+
+def character_pair(run_a, run_b, both):
+    """In pair(): go share of every decision's ROLLS in A and in B, battle n against n. Two-proportion B − A treats every
+    roll as independent, which it is not (the same captain, the same battle, a roll held for a while): the per-battle
+    paired version — mean over battles of (go share B − go share A), paired t, over battles with rolls in both — is the
+    honest one. This is how a change in a character weight is checked with few battles."""
+    RA = {r['n']: r for r in char_read(run_a) if r['n'] is not None}
+    RB = {r['n']: r for r in char_read(run_b) if r['n'] is not None}
+    ns = [n for n in both if n in RA and n in RB]
+    say('\n-- character by decisions, rolls only (A against B; per battle = paired over battles with rolls in both) --')
+    if not ns:
+        say('   no records in both runs')
+        return
+    def rolls(r):
+        d = collections.defaultdict(list)
+        for ship, mv_, _, how, go, lean, _, _ in r['dec']:
+            if how == 'roll':
+                d[mv_.replace('AI: ', '')].append((go, lean if lean is not None else float('nan')))
+        return d
+    ra, rb = {n: rolls(RA[n]) for n in ns}, {n: rolls(RB[n]) for n in ns}
+    names = collections.Counter()
+    for n in ns:
+        for k, v in list(ra[n].items()) + list(rb[n].items()):
+            names[k] += len(v)
+    say(f'   {len(ns)} battles with records in both')
+    for k, _ in names.most_common():
+        xa = [x for n in ns for x in ra[n].get(k, [])]
+        xb = [x for n in ns for x in rb[n].get(k, [])]
+        if len(xa) < 5 or len(xb) < 5:
+            say(f'   {k:22s} too few rolls (A {len(xa)}, B {len(xb)})')
+            continue
+        pa, pb = m([g for g, _ in xa]), m([g for g, _ in xb])
+        se = math.sqrt(pa * (1 - pa) / len(xa) + pb * (1 - pb) / len(xb))
+        d = pb - pa
+        diffs = [m([g for g, _ in rb[n][k]]) - m([g for g, _ in ra[n][k]]) for n in ns if ra[n].get(k) and rb[n].get(k)]
+        if len(diffs) >= 3:
+            md = sum(diffs) / len(diffs)
+            sd = math.sqrt(sum((x - md) ** 2 for x in diffs) / (len(diffs) - 1))
+            mse = sd / math.sqrt(len(diffs))
+            pbat = f'{md * 100:+5.1f} ± {mse * 100:4.1f} pp t {md / mse if mse > 0 else 0:+5.2f} ({len(diffs)})'
+        else:
+            pbat = f'- ({len(diffs)} battles)'
+        la, lb = float(np.nanmean([l for _, l in xa])), float(np.nanmean([l for _, l in xb]))
+        say(f'   {k:22s} A {pa * 100:5.1f}% (n{len(xa):5d})  B {pb * 100:5.1f}% (n{len(xb):5d})  B-A {d * 100:+5.1f} ± {se * 100:4.1f} pp z {d / se if se > 0 else 0:+5.2f} | '
+            f'per battle {pbat} | lean {la:.2f} -> {lb:.2f} | rolls/battle {len(xa) / len(ns):.1f} -> {len(xb) / len(ns):.1f}')
+
+
+# Pocock's constant two-sided boundary for alpha 0.05 by the number of looks (5 looks: 2.413)
+POCOCK = {1: 1.960, 2: 2.178, 3: 2.289, 4: 2.361, 5: 2.413, 6: 2.453, 7: 2.485, 8: 2.512, 9: 2.535, 10: 2.555}
+
+
+def checkpoints(A, Bx, both, effect=3.0, effect_len=0.5):
+    """Issue 96, step 6: sequential checking of a paired run. The paired B − A of 'no winner', 'A side won' and 'length'
+    on the first 100, 200, 400, 800, 1200, 1600, 2000… battles by battle number n (only the looks the runs reached),
+    each with its z (mean of the per-battle differences / its standard error).
+    Rule: looking at the same growing run several times and stopping at the first |z| >= 1.96 would raise false alarms
+    from 5% to ~14% at 5 looks. A constant (Pocock) boundary keeps the whole at 5%: |z| >= 2.41 for up to 5 looks
+    (100…1200), a larger one after (2.45 at 6, 2.51 at 8, 2.56 at 10) -> "difference shown, can stop". Futility (non-
+    binding): the 95% interval at this look lies wholly inside ±effect (default 3 pp for shares, --effect; 0.5 min for
+    length, --effect-len) -> "no difference of that size, can stop". Otherwise "go on". Looks here are not evenly spaced
+    (they double), which makes Pocock's boundary slightly conservative, never lax."""
+    say('\n-- checkpoints (sequential check; Pocock boundary |z| >= 2.41 up to 5 looks: "difference shown"; 95% interval '
+        f'inside ±{effect:g} pp (length ±{effect_len:g} min): "no difference of that size"; else "go on") --')
+    top = max(both) + 1 if both else 0
+    looks = [N for N in [100, 200, 400, 800] + list(range(1200, 100001, 400)) if N <= top] or [top]
+    fs = (('no winner', lambda b: float(b['winner'] == ''), True), ('A side won', lambda b: float(b['winner'] == 'A'), True),
+          ('length, min', lambda b: b['dur'] / 60, False))
+    verdict = {}
+    for i, N in enumerate(looks):
+        sub = [n for n in both if n < N]
+        bound = POCOCK.get(max(5, i + 1), 2.6)
+        parts = []
+        for name, f, is_share in fs:
+            d = [f(Bx[n]) - f(A[n]) for n in sub]
+            if len(d) < 3:
+                continue
+            mean = sum(d) / len(d)
+            se = math.sqrt(sum((x - mean) ** 2 for x in d) / (len(d) - 1)) / math.sqrt(len(d))
+            k = 100.0 if is_share else 1.0
+            eff = effect / 100 if is_share else effect_len
+            z = mean / se if se > 0 else 0.0
+            if abs(z) >= bound:
+                v = 'shown, stop'
+            elif abs(mean) + 1.96 * se < eff:
+                v = 'none that size, stop'
+            else:
+                v = 'go on'
+            verdict[name] = (N, len(d), v)
+            parts.append(f'{name} {mean * k:+5.1f} ± {se * k:4.1f}{" pp" if is_share else " min"} z {z:+5.2f} {v}')
+        say(f'   first {N:5d} ({len(sub):4d}, |z| >= {bound:.2f}): ' + ' | '.join(parts))
+    say('   verdict at the last look: ' + '; '.join(f'{k} — {v} ({c} battles)' for k, (_, c, v) in verdict.items()))
+    # How many paired battles to see an effect in 'no winner', from the spread of the paired differences measured here
+    d = [float(Bx[n]['winner'] == '') - float(A[n]['winner'] == '') for n in both]
+    if len(d) >= 30:
+        mean = sum(d) / len(d)
+        sd = math.sqrt(sum((x - mean) ** 2 for x in d) / (len(d) - 1))
+        say(f'   power, no winner: sd of a paired difference {sd:.3f} (pairs that differ {m([x != 0 for x in d]) * 100:.0f}%). Paired battles needed '
+            '(two errors / 80% power at |z| 1.96 / 80% power at the Pocock 2.41):')
+        say('      ' + '   '.join(f'{e} pp: {(2 * sd / (e / 100)) ** 2:5.0f} / {((1.96 + 0.84) * sd / (e / 100)) ** 2:5.0f} / {((2.41 + 0.84) * sd / (e / 100)) ** 2:5.0f}'
+                                  for e in (2, 3, 5)))
+
+
+def scenarios(B):
+    """M20.13: arena scenarios (-arenaScenario, ArenaScenarios.cs) — short staged situations with a known right answer,
+    ship A judged. Per scenario: played, judged (an unstaged instance — e.g. no ground near the map's spot — is left
+    out), the success share ± its 95% error, the median seconds to the verdict, the commonest failure reasons (and the
+    bot's mode / the guns' own reasons in the note), and the share by class pair, by wind band and by lean bucket of the
+    axis the scenario names (the share should follow it as a chance, not jump as a rule)."""
+    rows = [b for b in B if b.get('scenario')]
+    head('scenarios (M20.13)')
+    if not rows:
+        say('   no scenario battles in this run (arena.ps1 start -Scenario all)')
+        return
+
+    def share(xs):
+        n = len(xs)
+        if not n:
+            return '      -'
+        p = sum(xs) / n
+        return f'{p * 100:5.1f}% ± {1.96 * math.sqrt(p * (1 - p) / n) * 100:4.1f} (n {n})'
+
+    def band(b):
+        w = b.get('scenarioWind') or b.get('wind') or 0
+        return '0-6' if w < 6 else '6-12' if w < 12 else '12+'
+
+    def bucket(v):
+        return None if v is None else '0-0.33' if v < 1 / 3 else '0.33-0.67' if v < 2 / 3 else '0.67-1'
+
+    by = collections.defaultdict(list)
+    for b in rows:
+        by[b['scenario']].append(b)
+    say(f'   {len(rows)} scenario battles: ' + ', '.join(f'{k} {len(v)}' for k, v in sorted(by.items())))
+    for name in sorted(by):
+        bs = by[name]
+        judged = [b for b in bs if b.get('scenarioOk') is not None]
+        ok = [1 if b['scenarioOk'] else 0 for b in judged]
+        say(f'\n-- {name}: played {len(bs)}, judged {len(judged)}, limit {bs[0].get("scenarioLimit", "?")} s, axis {bs[0].get("scenarioAxis", "-")} --')
+        uns = collections.Counter(b.get('scenarioWhy', '?') for b in bs if b.get('scenarioOk') is None)
+        for k, v in uns.most_common(3):
+            say(f'   unstaged {v:4d}  {k}')
+        if not judged:
+            continue
+        say(f'   success      {share(ok)}')
+        t_ok = [b['scenarioSec'] for b in judged if b['scenarioOk'] and b.get('scenarioSec') is not None]
+        t_all = [b['scenarioSec'] for b in judged if b.get('scenarioSec') is not None]
+        say(f'   verdict at   median {np.median(t_all):.1f} s (successes {np.median(t_ok) if t_ok else float("nan"):.1f} s)')
+        fails = [b for b in judged if not b['scenarioOk']]
+        if fails:
+            say('   failures by reason:')
+            for k, v in collections.Counter(b.get('scenarioWhy', '?') for b in fails).most_common(5):
+                say(f'      {v:4d}  {k}')
+            notes = collections.Counter(re.sub(r'\d+(\.\d+)?', '#', (b.get('scenarioNote') or '-'))[:90] for b in fails)
+            say('   failures by note (mode; the guns\' own reason):')
+            for k, v in notes.most_common(5):
+                say(f'      {v:4d}  {k}')
+        bfire = [b for b in judged if b.get('scenarioBFire') is not None]
+        if bfire:
+            say(f'   B fired before the verdict in {len(bfire)} of {len(judged)} (median {np.median([b["scenarioBFire"] for b in bfire]):.1f} s)')
+        for title, key in (('class A-B', lambda b: cls(b['a']) + '-' + cls(b['b'])), ('wind m/s', band),
+                           (f'{bs[0].get("scenarioAxis", "axis")} of A', lambda b: bucket(b.get('scenarioAxisValue')))):
+            groups = collections.defaultdict(list)
+            for b in judged:
+                k = key(b)
+                if k is not None:
+                    groups[k].append(1 if b['scenarioOk'] else 0)
+            if len(groups) > 0:
+                order = {'0-6': 0, '6-12': 1, '12+': 2}
+                say(f'   by {title}: ' + ';  '.join(f'{k} {share(v)}' for k, v in sorted(groups.items(), key=lambda kv: (order.get(kv[0], 9), kv[0]))))
+        xs = [b['scenarioAxisValue'] for b in judged if b.get('scenarioAxisValue') is not None]
+        ys = [1 if b['scenarioOk'] else 0 for b in judged if b.get('scenarioAxisValue') is not None]
+        if len(xs) >= 10 and np.std(xs) > 0 and np.std(ys) > 0:
+            say(f'   axis against success: r {float(np.corrcoef(xs, ys)[0, 1]):+.2f} (lean 15-85%: a chance follows the axis as a slope, not a step)')
+
+
+def scenarios_pair(A, Bx, both):
+    """M20.13, inside pair(): each scenario's success as one more paired share (the same n and the same scenario in both
+    runs, both judged), McNemar as for the other shares."""
+    names = sorted({A[n]['scenario'] for n in both if A[n].get('scenario') and A[n].get('scenario') == Bx[n].get('scenario')})
+    if not names:
+        return
+    say('\n-- scenarios (M20.13): success B - A, instance by instance --')
+    for name in names:
+        ns = [n for n in both if A[n].get('scenario') == name and Bx[n].get('scenario') == name
+              and A[n].get('scenarioOk') is not None and Bx[n].get('scenarioOk') is not None]
+        if not ns:
+            continue
+        xa = [bool(A[n]['scenarioOk']) for n in ns]
+        xb = [bool(Bx[n]['scenarioOk']) for n in ns]
+        b01 = sum(1 for x, y in zip(xa, xb) if not x and y)
+        b10 = sum(1 for x, y in zip(xa, xb) if x and not y)
+        chi = (abs(b01 - b10) - 1) ** 2 / (b01 + b10) if b01 + b10 else 0.0
+        p = math.erfc(math.sqrt(chi / 2)) if b01 + b10 else 1.0
+        d = (sum(xb) - sum(xa)) / len(ns) * 100
+        say(f'   {name:22s} A {sum(xa) / len(ns) * 100:5.1f}%  B {sum(xb) / len(ns) * 100:5.1f}%  B-A {d:+5.1f} pp  '
+            f'(n {len(ns)}; only A {b10}, only B {b01}; McNemar p {p:.3f})')
+
+
+def diverge(run_a, run_b):
+    """Issue 96, M20.10: two runs with the same seeds — when and why battle n of A stops being battle n of B, from the
+    records' `state` lines second by second, and how much of every index number the conditions decide (the
+    correlation between the twins; the rest is the throws inside the battle)."""
+    def index(run):
+        got = {}
+        for f in glob.glob(os.path.join(run, 'w*', 'arena_index.jsonl')):
+            for line in open(f, encoding='utf-8'):
+                try:
+                    b = json.loads(line)
+                except ValueError:
+                    continue
+                if 'botSeed' in b and b['outcome'] != 'aborted' and not b.get('mapFailed'):
+                    got[b['n']] = (b, os.path.dirname(f))
+        return got
+
+    def record(at):
+        b, d = at
+        p = glob.glob(os.path.join(d, 'battles', f'*{b["id"]}*.jsonl.gz'))
+        ev = []
+        for line in gzip.open(p[0], 'rt', encoding='utf-8') if p else ():
+            try:
+                ev.append(json.loads(line))
+            except ValueError:
+                pass
+        return ev
+
+    num = re.compile(r'[-+]?\d+(?:\.\d+)?')
+    kind = lambda x: num.sub('#', re.sub(r'\[AI\] \S+:', '[AI]', x))[:64]
+    A, Bx = index(run_a), index(run_b)
+    both = sorted(set(A) & set(Bx))
+    name_a, name_b = (os.path.basename(os.path.normpath(r)) for r in (run_a, run_b))
+    say(f'== diverge: {name_a} against {name_b}, {len(both)} battles in both ==')
+    if not both:
+        return
+    marks = ('any', 'ship 1 m', 'ship 10 m', 'ship 50 m', 'ship 100 m', 'heading 10°', 'heading 45°', 'range 50 m', 'mode')
+    rows, t0_kinds, why, carried = [], collections.Counter(), collections.Counter(), 0
+    for n in both:
+        ra, rb = record(A[n]), record(Bx[n])
+        sa = {(e['ship'], round(e['t'])): e for e in ra if e['e'] == 'state'}
+        sb = {(e['ship'], round(e['t'])): e for e in rb if e['e'] == 'state'}
+        ships = sorted({k[0] for k in sa})
+        at = dict.fromkeys(marks)
+        for t in range(int(min(A[n][0]['dur'], Bx[n][0]['dur'])) + 1):
+            dp = dh = dg = 0.0
+            anyd = md = False
+            for ship in ships:
+                a, b = sa.get((ship, t)), sb.get((ship, t))
+                if not a or not b:
+                    continue
+                p = math.hypot(a['x'] - b['x'], a['z'] - b['z'])
+                h = abs((a['heading'] - b['heading'] + 180) % 360 - 180)
+                dp, dh, dg = max(dp, p), max(dh, h), max(dg, abs(a.get('dist', 0) - b.get('dist', 0)))
+                anyd |= p > 0.002 or h > 0.002 or abs(a['heel'] - b['heel']) > 0.002 or abs(a['speed'] - b['speed']) > 0.002
+                md |= a.get('aiMode') != b.get('aiMode')
+            for k, v in zip(marks, (anyd, dp > 1, dp > 10, dp > 50, dp > 100, dh > 10, dh > 45, dg > 50, md)):
+                if v and at[k] is None:
+                    at[k] = t
+        t = at['any']
+        if t is not None:   # what differs in the orders at the first second the ships differ
+            w = set()
+            for ship in ships:
+                for tt in (t - 1, t):
+                    a, b = sa.get((ship, tt)), sb.get((ship, tt))
+                    if a and b:
+                        w |= {k for k in ('helm', 'sail', 'wind') if abs(a[k] - b[k]) > 0.005}
+            why[', '.join(sorted(w)) or 'same helm, sail and wind (waves, physics)'] += 1
+        # State left over from the battle before on this copy: a side still reloading at second 0
+        if any(e['portReload'] > 0 or e['stbdReload'] > 0 for r in (sa, sb) for (s, tt), e in r.items() if tt == 0):
+            carried += 1
+        la = collections.Counter(e['text'] for e in ra if e['e'] == 'log' and e['t'] < 0.011 and '[AI]' in e['text'])
+        lb = collections.Counter(e['text'] for e in rb if e['e'] == 'log' and e['t'] < 0.011 and '[AI]' in e['text'])
+        for k in {kind(x) for x in (la - lb) + (lb - la)}:
+            t0_kinds[k] += 1
+        fire = min([e['t'] for r in (ra, rb) for e in r if e['e'] == 'fire'] or [1e9])
+        rows.append((at, fire, A[n][0]['winner'] == Bx[n][0]['winner']))
+    say('\n-- second at which the twins differ by … (median; 10% / 90% of battles; never) --')
+    for k in marks:
+        v = [r[0][k] if r[0][k] is not None else 1e9 for r in rows]
+        q = lambda p: (lambda x: f'{x:5.0f}' if x < 1e8 else '    -')(float(np.percentile(v, p)))
+        say(f'   {k:12s} {q(50)} s   {q(10)} / {q(90)}   never {sum(1 for x in v if x > 1e8)}')
+    say('   (any: position, heading, heel or way differ at all)')
+    say('\n-- at the first second they differ, the orders differ in --')
+    for k, v in why.most_common():
+        say(f'   {v:4d}  {k}')
+    say(f'\n-- a side still reloading at second 0 (left over from the battle before): {carried} of {len(rows)} pairs --')
+    say('\n-- lines the bot logged at second 0 that the twin did not (pairs) --')
+    for k, v in t0_kinds.most_common(12):
+        say(f'   {v:4d}  {k}')
+    fires = [r[1] for r in rows]
+    say(f'\n-- first broadside (the earlier twin): median {np.median(fires):.0f} s; before it the twins were over 10 m apart in '
+        f'{sum(1 for r in rows if r[0]["ship 10 m"] is not None and r[0]["ship 10 m"] < r[1])} pairs, over 50 m in '
+        f'{sum(1 for r in rows if r[0]["ship 50 m"] is not None and r[0]["ship 50 m"] < r[1])} of {len(rows)} --')
+    for cut in (60, 120):
+        early = [r[2] for r in rows if r[0]['range 50 m'] is not None and r[0]['range 50 m'] < cut]
+        late = [r[2] for r in rows if not (r[0]['range 50 m'] is not None and r[0]['range 50 m'] < cut)]
+        say(f'   same winner when the range parts by 50 m before {cut} s: {m(early) * 100:.0f}% of {len(early)}; later or never: {m(late) * 100:.0f}% of {len(late)}')
+
+    def numbers(b):
+        a, e = b['a'], b['b']
+        la, lb, mins = 1 - a.get('hp', 1), 1 - e.get('hp', 1), max(b['dur'] / 60, 0.5)
+        vol = sum(a['volleys']) + sum(e['volleys'])
+        return {'no winner': float(b['winner'] == ''), 'A won': float(b['winner'] == 'A'), 'broke off': float(b['outcome'] == 'broke off'),
+                'length, min': b['dur'] / 60, 'hull lost (both)': la + lb, 'hull lost (the worse)': max(la, lb),
+                'hull lost a minute': (la + lb) / mins, 'exchange A - B': lb - la, 'broadsides a minute': vol / mins,
+                'crew lost (both)': 2 - a.get('crew', 1) - e.get('crew', 1), 'rig lost (both)': 2 - a.get('rig', 1) - e.get('rig', 1),
+                'distance': (a.get('avgDist', 0) + e.get('avgDist', 0)) / 2}
+    na, nb = [numbers(A[n][0]) for n in both], [numbers(Bx[n][0]) for n in both]
+    nw = np.array([x['no winner'] for x in na + nb])
+    say('\n-- how much the conditions decide: the twins\' correlation r; 1 - r is the throws inside the battle --')
+    say('   "3 pp": a change that turned 3 pp of no-winner battles into decided ones would move this number by so many of')
+    say('   its errors on 400 paired battles (from how decided and no-winner battles differ in it)')
+    say(f'   {"":22s} {"mean":>8s} {"sd":>8s} {"r":>6s} {"inside":>7s} {"1 error of B-A / 400":>21s} {"3 pp":>6s}')
+    for k in na[0]:
+        xa, xb = np.array([x[k] for x in na]), np.array([x[k] for x in nb])
+        allx = np.concatenate([xa, xb])
+        if allx.std() == 0:
+            continue
+        r = float(np.corrcoef(xa, xb)[0, 1])
+        se = float((xb - xa).std(ddof=1)) / math.sqrt(400)
+        shift = 0.03 * abs(allx[nw == 0].mean() - allx[nw == 1].mean()) if 0 < nw.mean() < 1 else 0.0
+        say(f'   {k:22s} {allx.mean():8.3f} {allx.std(ddof=1):8.3f} {r:+6.2f} {(1 - r) * 100:6.0f}% {se:21.4f} {(shift / se if se > 0 else 0.0):6.2f}')
 
 
 def main():
@@ -2152,10 +2748,16 @@ def main():
         list_battles(run, opt('--list', ''))
         return
     if '--pair' in args:
-        pair(run, opt('--pair', ''))
+        pair(run, opt('--pair', ''), float(opt('--effect', 3)), float(opt('--effect-len', 0.5)))
         with open(os.path.join(run, 'analysis_pair.txt'), 'w', encoding='utf-8') as f:
             f.write('\n'.join(out_lines) + '\n')
         print('\n->', os.path.join(run, 'analysis_pair.txt'))
+        return
+    if '--diverge' in args:
+        diverge(run, opt('--diverge', ''))
+        with open(os.path.join(run, 'analysis_diverge.txt'), 'w', encoding='utf-8') as f:
+            f.write('\n'.join(out_lines) + '\n')
+        print('\n->', os.path.join(run, 'analysis_diverge.txt'))
         return
     if '--trace' in args:
         trace(run, opt('--trace', ''), float(opt('--from', 0)), float(opt('--to', 0)), float(opt('--step', 5)))
@@ -2181,11 +2783,24 @@ def main():
         with open(os.path.join(run, 'analysis_fixes.txt'), 'w', encoding='utf-8') as f:
             f.write('\n'.join(out_lines) + '\n')
         return
+    if '--only' in args and args[args.index('--only') + 1] == 'character':   # section 21 alone -> analysis_character.txt
+        character(run)
+        with open(os.path.join(run, 'analysis_character.txt'), 'w', encoding='utf-8') as f:
+            f.write('\n'.join(out_lines) + '\n')
+        return
     if '--only' in args and args[args.index('--only') + 1] == 'decisions':
         decisions(run, min(n, 500), seed)
         with open(os.path.join(run, 'analysis_decisions.txt'), 'w', encoding='utf-8') as f:
             f.write('\n'.join(out_lines) + '\n')
         return
+    if '--only' in args and args[args.index('--only') + 1] == 'scenarios':   # M20.13 alone -> analysis_scenarios.txt
+        scenarios(B)
+        with open(os.path.join(run, 'analysis_scenarios.txt'), 'w', encoding='utf-8') as f:
+            f.write('\n'.join(out_lines) + '\n')
+        print('\n->', os.path.join(run, 'analysis_scenarios.txt'))
+        return
+    if any(b.get('scenario') for b in B):   # a scenario run (M20.13): its own section first
+        scenarios(B)
     balance(B, S)
     axes(S)
     range_axis(B, S)
@@ -2203,6 +2818,7 @@ def main():
         close_in(run, min(n, 500), seed, 'AI: put off repairs', 'AI: repair under fire', 'put off repairs')
         research(run, B, min(n, 500), seed)
         v40_research(run, B)
+        character(run)
     fixes_section(B, S)
     with open(os.path.join(run, 'analysis.txt'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(out_lines) + '\n')
