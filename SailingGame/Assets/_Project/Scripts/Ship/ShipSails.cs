@@ -82,7 +82,8 @@ namespace SailingGame.Ship
         [Tooltip("Depth of a square sail's belly in a good wind, fraction of the canvas that is out (grows as the sail unrolls)")]
         public float squareBelly = 0.34f;
         /// <summary>How far the wind bellies a clewed-up square sail out at full wind, share of how far it hangs (M7.4).</summary>
-        // 2026-12-12: 0.14 -> 0.28, the user: clewed up it is held by nothing, the wind should press it hard
+        // 2026-12-12: 0.14 -> 0.28, the user: clewed up it is held by nothing, the wind should press it hard (0.42 tried: still
+        // it only looked stuck; it breathes instead, SailShapeJob)
         const float FoldBag = 0.28f;
         [Tooltip("Depth of a fore-and-aft sail's belly, fraction of the luff length")]
         public float foreAftBelly = 0.125f;

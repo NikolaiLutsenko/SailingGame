@@ -292,7 +292,30 @@ namespace SailingGame.Ship
                 // The wind stays in it: both layers belly out downwind together (so one never goes through the other), the
                 // most at the bend, where the doubled cloth is a bag; and flap a little
                 float hang = math.max(leg + rho, 0.1f);
-                float bag = (f.foldBag * hang * (0.75f + 0.25f * across) + 0.25f * gu * across) * math.sin(0.5f * Pi * math.saturate(vy / hang));
+                // and it breathes (the user: a still bag looked stuck): gusts fill and empty it, and a slow wave runs
+                // along it downwind, ~10 m long, ~2 m/s, so one end swells while the other slackens
+                float gustIn = 0.85f + 0.2f * math.sin(1.1f * f.time + f.phase) + 0.1f * math.sin(2.7f * f.time + 2f * f.phase);
+                float runs = math.sin(0.63f * u * halfWidth * f.flowSign - 1.3f * f.time + 1.7f * f.phase);
+                float breathe = gustIn * (1f + 0.35f * runs);
+                float bag = (f.foldBag * hang * (0.75f + 0.25f * across) * breathe + 0.25f * gu * across) * math.sin(0.5f * Pi * math.saturate(vy / hang));
+                // While the lines haul it up (or it is let down) the cloth is slack and flogs (the user): the most halfway,
+                // the most at the bend, with the wind; folded up to the yard it is held again
+                float slackNow = 4f * gu * (1f - gu);
+                if (slackNow > 0.01f)
+                {
+                    // each sail its own: a beat of its own rate (0.55..1.15 Hz, a steady rate, so it never jumps) over the
+                    // ship's flutter, and a slow swell of its own (8..16 s) that has one sail flog while its neighbour
+                    // only stirs (the user: all the sails of a mast flogging alike looked strange)
+                    float own = math.frac(math.sin(f.phase * 12.9898f + 4.1f) * 43758.547f);
+                    float beat = 2f * Pi * (0.55f + 0.6f * own) * f.time;
+                    float flap = 0.45f * math.sin(f.flutter - 4f * vy / hang + 1.3f * u + f.phase)
+                               + 0.75f * math.sin(beat - 3.3f * vy / hang + (1f + own) * u + 5f * own)
+                               + 0.3f * math.sin(1.7f * beat - 7f * vy / hang - 2.6f * u);
+                    float swell = 0.6f + 0.4f * math.sin(2f * Pi * f.time / (8f + 8f * own) + 6.3f * own)
+                                       * math.sin(2f * Pi * f.time / (5f + 4f * own) + f.phase);
+                    float windIn = 0.15f + math.saturate(math.abs(f.foldBag) * 3.6f);
+                    wobble += slackNow * windIn * swell * math.min(0.08f * hang, 0.45f) * flap * math.saturate(vy / hang + 0.3f);
+                }
                 float3 folded = new float3(x, f.p0.y - vy, f.p0.z + f.bowSign * (vz + bag + wobble));
                 // The sheeted shape gives way to the fold in the first third of the clewing up
                 float w = math.saturate(gu * 3f);
