@@ -418,6 +418,52 @@ REF_LIST[:] = [f"reference photo: LOW rail {min(z for _, z in RAIL):.2f}-{RAIL[0
                "reference photo: forecastle/quarterdeck 9-pdrs over the low bulwark", "reference photo: head lower, raked stem along the kit's stem outline (3D model)",
                f"reference photo: stern heights over 8.45 x {KS:.3f}", "reference photo: gilt figurehead (plan: bronze)",
                "reference photo: paint black + one white strake along the 12-pdr ports"]
+# ---- SHARP BOW (user 2026-12-12 night: "the bow should be sharper, ours is almost blunt"; refs: the 3D hull of BHR
+# photo_2026-12-12_21-15-35 - fine entry, raked stem - and the finished model 21-16-58 - pointed bow from above).
+# Before: a 2 m flat face at the top of the bow (stem.beakhead_flat 0.2 x B02 = 0.98 m half-width from the head up to
+# the rail: the beakhead bulkhead of a two-decker, BHR has none) and a full entry - the kit's first bulkhead B02
+# (3.5 m from the stem at the WL) at 0.71 of the half-beam (HMS Ajax, the benchmark, 0.55 there). Now:
+# - the stem closes to a point at every height (beakhead_flat 0): the deck and rail outline converge to the stem;
+#   the head rails start on the bow's side (rails_from_px, as on a round bow) instead of the bulkhead's corners;
+# - the fore body's two bulkheads narrowed in the ship's own outline file (outlines_bow.json, written here from
+#   outlines_raw.json): B02 x 0.72 at the WL and below -> x 0.90 at the rail (WL + 3.6), B03 x 0.93 -> x 0.975, smooth
+#   in z (the bow flares a little more over the water); B04 and aft untouched. WL half-breadth / half-beam at 2.5 /
+#   5 / 7.5 / 10 / 15 % of L from the stem: 0.29 0.54 0.70 0.78 0.85 -> ~0.18 0.36 0.52 0.64 0.80 (Ajax 0.15 0.40
+#   0.55 0.66 0.82 - a ratio guide only, not its curves). Ports, guns, catheads, bowsprit heel unchanged.
+BOW = {"B02": (0.70, 0.80), "B03": (0.92, 0.95)}
+BOW_Z = (WLZ, WLZ + 3.6)
+def _ss(a, b, x):
+    t = min(1.0, max(0.0, (x - a) / (b - a))); return t * t * (3 - 2 * t)
+_raw = json.load(open(os.path.join(HERE, Q["outlines"]), encoding="utf-8"))
+_SB = Q["scale_bulkhead"]
+for _n, (_k0, _k1) in BOW.items():
+    _rows = _raw[_n]["rows"]; _bot = max(int(k) for k in _rows)
+    for _y, (_l, _r) in list(_rows.items()):
+        _k = _k0 + (_k1 - _k0) * _ss(BOW_Z[0], BOW_Z[1], (_bot - int(_y)) * _SB)
+        _c = (_l + _r) / 2
+        _rows[_y] = [round(_c - (_c - _l) * _k, 2), round(_c + (_r - _c) * _k, 2)]
+json.dump(_raw, open(os.path.join(HERE, "outlines_bow.json"), "w", encoding="utf-8"))
+Q["outlines"] = "outlines_bow.json"
+Q["stem"]["beakhead_flat"] = 0.0
+HD["head"].update({"rails_from_px": 216, "rails_rise": 0.15, "platform_width": 3.0})   # grating 1.2 m wide at the stem
+REF_LIST.append("reference photo: sharp bow - no beakhead face, B02 x 0.72-0.90, B03 x 0.93-0.975 (outlines_bow.json)")
+# ---- not a loaf (user 2026-12-12, .claude/rules/ships.md "Кожен корабель" item 7): the kit's bulkheads are a full
+# Indiaman body whose widest point is ~1 m UNDER the raised waterline (6.72; the kit's own 5.44), and the x 0.72 squash
+# of the underwater body made those sections boxier still - from astern the pale bottom bulged out past the side at the
+# guns, one breadth from the guns down to the water. No body plan of Duc de Duras exists; the sections under the water
+# now close in toward the keel (shape.section_taper, build_ship.py): nothing under the waterline wider than the side AT
+# it (cap), a round bilge amidships (p 1.9) and rising floors / a V toward the ends (p 1.3-1.5), the after third tucked
+# in under the counter from 0.6 m over the water. Ratio guide: HMS Ajax's kit sections (mid-depth / WL half-breadth
+# 0.36 0.60 0.78 0.43 0.23 at 10/25/50/75/90 %), a little fuller here (ex-Indiaman). The depth stays x 0.72.
+Q["shape"]["section_taper"] = {
+    "a":    [[0.0, 0.90], [0.10, 0.90], [0.25, 0.50], [0.50, 0.40], [0.70, 0.48], [0.85, 0.64], [1.0, 0.68]],
+    "p":    [[0.0, 1.2], [0.10, 1.2], [0.30, 1.7], [0.50, 1.9], [0.70, 1.6], [0.88, 1.35], [1.0, 1.3]],
+    "b":    [[0.0, 0.0], [0.50, 0.0], [0.70, 0.08], [0.85, 0.17], [1.0, 0.19]],
+    "s1":   [[0.0, 0.25], [0.7, 0.25], [1.0, 0.30]],
+    "from": [[0.0, 0.0], [0.50, 0.0], [0.75, 1.0], [0.90, 1.7], [1.0, 1.7]],
+    "cap": True}
+REF_LIST.append("reference photo: sections close in under the water (section_taper: cap at the WL, round bilge "
+                "amidships, rising floors at the ends, after third tucked from WL + 0.6)")
 Q["shape"]["_reference_photo"] = REF_LIST
 Q["shape"]["_formula"] = formula + REF_LIST + ["deck camber (section A-A draws the deck flat: none)", "gun deck / lower deck (not drawn)"]
 json.dump(Q, open(os.path.join(HERE, "build_params.json"), "w", encoding="utf-8"), indent=1, ensure_ascii=False)
