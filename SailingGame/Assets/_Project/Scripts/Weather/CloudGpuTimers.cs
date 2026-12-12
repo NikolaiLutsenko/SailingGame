@@ -15,7 +15,7 @@ namespace SailingGame.Weather
     public static class CloudGpuTimers
     {
         // (before the samplers below: static fields are made in this order)
-        class Timer { public ProfilingSampler sampler; public int group; public double sum; }
+        class Timer { public ProfilingSampler sampler; public int group; public double sum; public float ms; }
         static readonly List<Timer> timers = new List<Timer>();
         static readonly Dictionary<string, ProfilingSampler> byName = new Dictionary<string, ProfilingSampler>();
 
@@ -25,7 +25,8 @@ namespace SailingGame.Weather
         static readonly string[] Groups = { "clouds", "rain", "shafts" };
         static readonly double[] groupMax = new double[3];
         static readonly float[] groupNow = new float[3];
-        static int frames, lastFrame = -1;
+        static int frames, lastFrame = -1, spikeLines;
+        static float cloudsMean = -1f;   // a slow mean of the clouds' frame time, for the spike log
         static bool hooked, logged;
 
         public static string Line { get; private set; } = "";
@@ -48,6 +49,26 @@ namespace SailingGame.Weather
             frames = 0;
         }
 
+        /// <summary>
+        /// Issue #58, the peaks: a frame whose clouds cost well over their mean is written to perf.log with every pass's
+        /// time and what the maps built (the GPU's times come a few frames late: the built mask is of this frame)
+        /// </summary>
+        static void Spike(WeatherClouds c)
+        {
+            float now = groupNow[0];
+            if (now <= 0f) return;
+            if (cloudsMean < 0f) { cloudsMean = now; return; }
+            bool spike = now > Mathf.Max(cloudsMean * 1.3f, cloudsMean + 1.2f);
+            cloudsMean = Mathf.Lerp(cloudsMean, now, spike ? 0.005f : 0.05f);   // (a spike moves it little)
+            if (!spike || spikeLines >= 400 || HitchLog.Write == null) return;
+            spikeLines++;
+            var sb = new System.Text.StringBuilder();
+            sb.Append(System.FormattableString.Invariant($"[cloud spike] frame {Time.frameCount} clouds {now:F2} ms (mean {cloudsMean:F2}) built {c.BuiltNow}:"));
+            foreach (var t in timers)
+                if (t.group == 0 && t.ms >= 0.2f) sb.Append(System.FormattableString.Invariant($" {t.sampler.name.Replace("Clouds ", "")} {t.ms:F2}"));
+            HitchLog.Write(sb.ToString());
+        }
+
         /// <summary>Once a frame (WeatherClouds.LateUpdate).</summary>
         public static void Tick(WeatherClouds c)
         {
@@ -58,7 +79,7 @@ namespace SailingGame.Weather
             for (int g = 0; g < groupNow.Length; g++) groupNow[g] = 0f;
             foreach (var t in timers)
             {
-                float ms = t.sampler.gpuElapsedTime;
+                float ms = t.ms = t.sampler.gpuElapsedTime;
                 t.sum += ms;
                 groupNow[t.group] += ms;
                 PerfTimer.SetValue("gpu " + t.sampler.name, (float)(t.sum / frames));
@@ -74,6 +95,7 @@ namespace SailingGame.Weather
                 sb.Append(System.FormattableString.Invariant($"{Groups[g]} {avg:F2} (max {groupMax[g]:F2})  "));
             }
             Line = sb.ToString() + "ms";
+            Spike(c);
 
             PerfTimer.SetValue("cloud cover", c.look.coverage);
             PerfTimer.SetValue("storms", c.look.storms);

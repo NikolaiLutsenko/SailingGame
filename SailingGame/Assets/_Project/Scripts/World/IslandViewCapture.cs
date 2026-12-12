@@ -192,10 +192,24 @@ namespace SailingGame.World
                 {
                     Directory.CreateDirectory(shots);
                     wc.probeFreeze = true;
-                    var variants = new (string name, bool deep)[] { ("a_2a", false), ("b_step3", true) };
+                    // the variants: before / after of the change under test, or (-captureHeatShots) the clouds and every
+                    // heat map of the march (where it spends its time)
+                    bool heatShots = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureHeatShots") >= 0;
+                    var variants = new System.Collections.Generic.List<(string name, System.Action<WeatherClouds> set)>();
+                    if (heatShots)
+                        for (int hm = 0; hm < WeatherClouds.HeatNames.Length; hm++)
+                        {
+                            int mode = hm;
+                            variants.Add(($"{hm}_{WeatherClouds.HeatNames[hm].Replace(' ', '_')}", x => x.heat = mode));
+                        }
+                    else
+                    {
+                        variants.Add(("a_before", x => x.erosionDeepSkip = false));
+                        variants.Add(("b_after", x => x.erosionDeepSkip = true));
+                    }
                     foreach (var v in variants)
                     {
-                        wc.erosionDeepSkip = v.deep;
+                        v.set(wc);
                         float t1 = Time.realtimeSinceStartup + 2f;   // the history settles on the variant
                         while (Time.realtimeSinceStartup < t1) yield return null;
                         yield return new WaitForEndOfFrame();

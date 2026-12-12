@@ -89,6 +89,10 @@ namespace SailingGame.Core
                 var only = args[k + 1].Split(',');
                 steps.RemoveAll(st => Array.FindIndex(only, o => st.name.StartsWith(o, StringComparison.OrdinalIgnoreCase)) < 0);
             }
+            // -sweepMeasure <s>: seconds measured per window (issue #58: a long steady run for the clouds' peaks)
+            int km = Array.IndexOf(args, "-sweepMeasure");
+            if (km >= 0 && km + 1 < args.Length && float.TryParse(args[km + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float sm))
+                measure = Mathf.Max(sm, 1f);
             Run();
         }
 
