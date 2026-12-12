@@ -782,6 +782,8 @@ namespace SailingGame.Ship
 
         static readonly int BattleDamageId = Shader.PropertyToID("_BattleDamage");
         readonly List<Material> ownMaterials = new List<Material>();
+        /// <summary>This ship's own copies of her surface materials (GunThaw).</summary>
+        public IReadOnlyList<Material> OwnedMaterials => ownMaterials;
         float nextScatter = 1f, shownDamage = -1f;
 
         /// <summary>

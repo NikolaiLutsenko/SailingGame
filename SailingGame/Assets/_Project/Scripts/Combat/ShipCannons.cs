@@ -865,6 +865,7 @@ namespace SailingGame.Combat
         void Awake()
         {
             if (instancedGuns && GetComponent<CannonInstancer>() == null) gameObject.AddComponent<CannonInstancer>();
+            if (!Looks.Off && GetComponent<GunThaw>() == null) gameObject.AddComponent<GunThaw>();   // M14.8
             body = GetComponentInParent<Rigidbody>();
             wake = GetComponentInParent<ShipWake>();
             int n = cannons.Length;
