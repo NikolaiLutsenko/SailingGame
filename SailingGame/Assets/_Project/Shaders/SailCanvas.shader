@@ -49,6 +49,7 @@ Shader "SailingGame/SailCanvas"
         _WeaveScale ("Weave Metres Per Tile", Float) = 0.035
         _WeaveStrength ("Weave Strength", Range(0, 1)) = 0.35
         _Yarn ("Uneven Hand-Spun Yarn (streaks along the threads)", Range(0, 0.15)) = 0.05
+        _FurlWrinkles ("Furled Sail Wrinkles (baked from the frigate model)", Range(0, 2)) = 1
 
         [HideInInspector] _SailState ("State", Vector) = (0, 0.25, 0, 1)  // slack, ripple, seed, fill
         [HideInInspector] _SailFlow ("Flow", Vector) = (1, 0, 0, 0)       // wind direction across the canvas (UV metres)
@@ -89,6 +90,7 @@ Shader "SailingGame/SailCanvas"
             float _WeaveScale;
             half _WeaveStrength;
             half _Yarn;
+            half _FurlWrinkles;
             float4 _SailState;
             float4 _SailFlow;
             float4 _SailSize;
@@ -97,6 +99,15 @@ Shader "SailingGame/SailCanvas"
         TEXTURE2D_ARRAY(_ClothArray); SAMPLER(sampler_ClothArray);
         TEXTURE2D(_WeatherTex); SAMPLER(sampler_WeatherTex);
         TEXTURE2D(_WeaveTex); SAMPLER(sampler_WeaveTex);
+        // Global (ShipSails.SetFurlWrinkles): the wrinkles of a furled sail, baked by Editor/SailWrinkleBaker. R = slope
+        // along the yard, G = slope round the roll (per turn), B = height; FurlTile metres of yard a tile, one turn round
+        TEXTURE2D(_SailFurlTex); SAMPLER(sampler_SailFurlTex);
+        float _SailFurlOn;
+        #define FURL_TILE 6.0           // SailWrinkleBaker.TileMetres
+        #define FURL_SLOPE_ALONG 1.0    // SailWrinkleBaker.SlopeAlong
+        #define FURL_SLOPE_ROUND 12.0   // SailWrinkleBaker.SlopeRound
+        #define FURL_HEIGHT 0.1         // SailWrinkleBaker.HeightRange
+        #define ROLL_TURNS 1.15         // SailShapeJob.RollTurns: turns of the roll from the foot to the head
 
         // Per sail (property block), outside the material buffer: shot holes and wear
         float4 _SailHoles[16];   // xy = centre (UV metres), z = radius (m), w = stretch (a long rip: chain shot)
@@ -138,6 +149,37 @@ Shader "SailingGame/SailCanvas"
 
         // How far a point of the canvas is from being torn away: < 0 = a hole (cut it), small = the torn edge.
         // m = UV metres, n01 = UV 0..1, size = canvas size (m), seed = per sail
+        /// The sail's kind: 0 square, 1 staysail, 2 spanker (_SailSize.z, less the 4 of one furled in its own canvas)
+        float SailKindOf() { float z = _SailSize.z; return z > 3.5 ? z - 4.0 : z; }
+
+        /// How much of the cloth here is furled, 0..1: a square sail rolled on its yard (SailShapeJob.RollOf), a fore-and-aft
+        /// sail's cloth still in its heap (_SailSize.z + 4, SailShapeJob.InHeap). Over 0.5 = the roll is no target either
+        /// (a square sail is hit from 0.3 set, SailShapeJob.HitShare: the same point)
+        float FurlCover(float2 n01)
+        {
+            float d = _SailSize.w, z = _SailSize.z;
+            if (z < 0.5) return cos(1.5707963 * saturate(d / 0.45));       // SailShapeJob.UnrollShare
+            if (z < 3.5) return 0.0;
+            float q = z > 5.5 ? n01.x : 1.0 - n01.x;
+            return smoothstep(d - 0.04, d + 0.04, 0.04 + 0.92 * q);
+        }
+
+        /// Damage on furled cloth (MECHANICS.md M7.4): no holes through it, a few dark torn and scorched patches on it
+        /// instead, more the worse the sail is hurt; where they lie is not where the shot went (it need not be)
+        float FurlScars(float2 m, float2 n01, bool alongY, float seed)
+        {
+            float lvl = saturate(max(_SailDamage, _SailHoleCount / 10.0));
+            if (lvl < 0.01) return 0.0;
+            float2 c = alongY ? float2(m.y, n01.x) : float2(m.x, n01.y);       // along the roll (m), round it (share of the sail)
+            float2 g = float2(c.x / 1.4, c.y * ROLL_TURNS * 4.0);             // cells: 1.4 m along, a quarter of a turn round
+            float2 cell = floor(g), f = frac(g);
+            if (Hash21(cell + seed * 5.1) > lvl * 0.55) return 0.0;
+            float2 ctr = 0.3 + 0.4 * float2(Hash21(cell + 2.3 + seed), Hash21(cell + 7.9 + seed));
+            float r = 0.15 + 0.17 * Hash21(cell + 4.4);                       // m
+            float dd = length((f - ctr) * float2(1.4, 0.8)) / r + (Noise(m * 6.0 + seed) - 0.5) * 0.6;
+            return 1.0 - smoothstep(0.75, 1.0, dd);
+        }
+
         float CanvasKeep(float2 m, float2 n01, float2 size, float seed)
         {
             float keep = 4.0;
@@ -207,6 +249,8 @@ Shader "SailingGame/SailCanvas"
                 float fray = D * D * 2.0 * Noise(m * 1.7 + seed * 3.0);
                 keep = min(keep, edgeD + 0.15 * (1.0 - saturate(D * 3.0)) - fray);   // light wear: edges whole, no dark rim
             }
+            // Furled, the cloth is many layers deep: no shot hole or rip goes through (FurlScars marks it instead)
+            if (FurlCover(n01) > 0.5) keep = max(keep, 1.0);
             // In rags (MECHANICS.md M2.11): strips of it left on the yard (the stay), long and short, some gone altogether
             float rags = _SailFlow.z;
             if (rags > 0.01)
@@ -297,8 +341,13 @@ Shader "SailingGame/SailCanvas"
                 float2 size = _SailSize.xy;
                 float h = 0;
 
-                // Scallops between the robands (the cloth is tied to the yard / stay every ~0.45 m)
-                h += 0.025 * (abs(sin(PI * m.x / 0.45)) - 0.64) * exp(-m.y / 0.3);
+                // Held at points, not all along (MECHANICS.md M7.4): the cloth sags between them. A square sail and the
+                // spanker's head: robands every 0.45 m along the yard (gaff); a staysail: hanks every 1 m along its stay,
+                // sagging deeper; the spanker's luff: hoops every 0.65 m round the mast
+                float kind = SailKindOf();
+                if (kind < 0.5 || kind > 1.5) h += 0.04 * (abs(sin(PI * m.x / 0.45)) - 0.64) * exp(-m.y / 0.45);
+                else                          h += 0.06 * (abs(sin(PI * m.x / 1.0)) - 0.64) * exp(-m.y / 0.7);
+                if (kind > 1.5)               h += 0.04 * (abs(sin(PI * m.y / 0.65)) - 0.64) * exp(-m.x / 0.4);
 
                 // Tension creases from the free corners: crisp when the sail is full
                 float tension = lerp(0.3, 1.0, fill) * (1.0 - slack * 0.7);
@@ -345,19 +394,54 @@ Shader "SailingGame/SailCanvas"
                 // A square sail's stage (as SailShapeJob.RollOf / GatherOf from the share set, _SailSize.w): rolled up on
                 // the yard, then hanging gathered in its gear, then sheeted home
                 bool squareSail = _SailSize.z < 0.5;
-                float rollAmt = squareSail ? 1.0 - smoothstep(0.0, 0.3, _SailSize.w) : 0.0;
-                float gatherAmt = squareSail ? 1.0 - smoothstep(0.3, 1.0, _SailSize.w) : 0.0;
+                const float unrollShare = 0.45;                                     // SailShapeJob.UnrollShare
+                float rollAmt = squareSail ? cos(1.5707963 * saturate(_SailSize.w / unrollShare)) : 0.0;
+                float gatherAmt = squareSail ? 1.0 - sin(1.5707963 * saturate((_SailSize.w - unrollShare) / (1.0 - unrollShare))) : 0.0;
                 float rolled = smoothstep(0.9, 1.0, rollAmt);                       // tied up: gaskets on
+
+                // Cloth the grid draws out over more room than it has (a staysail's cloth running out of its heap into
+                // the sail while it is set or taken in): its pattern would streak into lines, so there it fades to plain
+                // canvas. drawn = UV metres per metre of the surface, the least of the two screen directions (1 = true)
+                float3 dpx = ddx(posWS), dpy = ddy(posWS);
+                float drawn = min(length(ddx(m)) * rsqrt(max(dot(dpx, dpx), 1e-12)), length(ddy(m)) * rsqrt(max(dot(dpy, dpy), 1e-12)));
+                float plain = smoothstep(0.25, 0.6, drawn);
 
                 // --- Fine shape -> normal (surface gradient, no tangents needed)
                 // no wind waves on a roll, fewer on a sail hanging in its gear
-                float detail = _Detail * saturate(1.0 - dist / _DetailFade) * (1.0 - 0.75 * max(rollAmt, 0.6 * gatherAmt));
-                if (detail > 0.001)
+                float detail = _Detail * saturate(1.0 - dist / _DetailFade) * (1.0 - 0.75 * max(rollAmt, 0.6 * gatherAmt)) * plain;
+                // Rolled up on the yard: the folds of real furled canvas (baked); along the yard by metres, round the roll by
+                // where the row lies in it (the head outermost), each sail at its own place in the tile
+                // A fore-and-aft sail furled in its own canvas (_SailSize.z + 4): its heap, along its stay (along the mast:
+                // the spanker, whose heap runs down its luff, UV y)
+                bool ownFurl = _SailSize.z > 3.5;
+                bool alongY = ownFurl && _SailSize.z > 5.5;
+                // SailShapeJob.InHeap: the cloth still in the heap (a staysail's head comes out first, a spanker's luff)
+                float heapAmt = ownFurl ? smoothstep(_SailSize.w - 0.04, _SailSize.w + 0.04, 0.04 + 0.92 * (alongY ? n01.x : 1.0 - n01.x)) : 0.0;
+                float furlAmt = max(rollAmt, heapAmt) * _SailFurlOn;
+                float heapSail = max(rollAmt, ownFurl ? saturate((1.0 - _SailSize.w) * 20.0) : 0.0) * _SailFurlOn;   // the same for the whole sail
+                float furl = furlAmt * _FurlWrinkles * saturate(1.0 - dist / (2.0 * _DetailFade)) * plain;
+                half4 fw = half4(0.5, 0.5, 0.5, 1);
+                if (heapSail > 0.001)    // the same for the whole sail: no mip trouble at the branch's edge
                 {
-                    const float e = 0.03;
-                    float h0 = Height(m, n01, t);
-                    float dhdu = (Height(m + float2(e, 0), n01, t) - h0) / e * detail;
-                    float dhdv = (Height(m + float2(0, e), n01, t) - h0) / e * detail;
+                    float seedU = Hash21(float2(_SailState.z + _SetSeed, 2.9));
+                    float2 fuv = alongY ? float2(m.y / FURL_TILE + seedU, n01.x * ROLL_TURNS) : float2(m.x / FURL_TILE + seedU, n01.y * ROLL_TURNS);
+                    fw = SAMPLE_TEXTURE2D(_SailFurlTex, sampler_SailFurlTex, fuv);
+                }
+                if (detail > 0.001 || furl > 0.001)
+                {
+                    float dhdu = 0, dhdv = 0;
+                    if (detail > 0.001)
+                    {
+                        const float e = 0.03;
+                        float h0 = Height(m, n01, t);
+                        dhdu = (Height(m + float2(e, 0), n01, t) - h0) / e * detail;
+                        dhdv = (Height(m + float2(0, e), n01, t) - h0) / e * detail;
+                    }
+                    // A turn of the roll is 1 / ROLL_TURNS of the sail's height in UV metres
+                    float slopeAlong = (fw.r * 2.0 - 1.0) * FURL_SLOPE_ALONG * furl;
+                    float slopeRound = (fw.g * 2.0 - 1.0) * FURL_SLOPE_ROUND * ROLL_TURNS * furl;
+                    if (alongY) { dhdv += slopeAlong; dhdu += slopeRound / max(_SailSize.x, 0.5); }
+                    else        { dhdu += slopeAlong; dhdv += slopeRound / max(_SailSize.y, 0.5); }
                     float3 dp1 = ddx(posWS), dp2 = ddy(posWS);
                     float2 duv1 = ddx(m), duv2 = ddy(m);
                     float3 r1 = cross(dp2, N), r2 = cross(N, dp1);
@@ -380,13 +464,13 @@ Shader "SailingGame/SailCanvas"
                 float2 size = _SailSize.xy;
                 bool square = _SailSize.z < 0.5;
                 float seamD = SeamDistance(m.x);
-                float seam = 1.0 - smoothstep(0.004, 0.018, seamD);
-                float stitch = 1.0 - smoothstep(0.0015, 0.004, abs(seamD - 0.03));
+                float seam = (1.0 - smoothstep(0.004, 0.018, seamD)) * plain;
+                float stitch = (1.0 - smoothstep(0.0015, 0.004, abs(seamD - 0.03))) * plain;
                 float panel = floor(m.x / _PanelWidth + 0.5);
                 float sailSeed = _SailState.z + _SetSeed;
-                float panelTone = 1.0 + (Hash21(float2(panel, 3.1 + _SetSeed)) - 0.5) * _PanelVar * 2.0;
+                float panelTone = 1.0 + (Hash21(float2(panel, 3.1 + _SetSeed)) - 0.5) * _PanelVar * 2.0 * plain;
                 // Cloths the sailmaker replaced: newer canvas, lighter and cooler, hardly stained yet
-                float newCloth = step(Hash21(float2(panel * 1.3, sailSeed * 7.7 + 0.5)), _NewCloths);
+                float newCloth = step(Hash21(float2(panel * 1.3, sailSeed * 7.7 + 0.5)), _NewCloths) * plain;
                 // Sewn-on patches: in cells a cloth wide and ~1.1 m high, a patch of random height, a little
                 // narrower than the cloth (sewn inside its seams), its own canvas tone; double cloth
                 float patch2 = 0.0, patchEdge = 0.0, patchTone = 1.0;
@@ -407,13 +491,15 @@ Shader "SailingGame/SailCanvas"
                         patchEdge = patch2 * (1.0 - smoothstep(0.006, 0.014, abs(inside - 0.012)));   // stitching
                         patchTone = 1.0 + (Hash21(cell * 4.9 + 1.0) - 0.5) * 0.1;
                     }
+                    patch2 *= plain;
+                    patchEdge *= plain;
                 }
 
                 // Tabling along the edges, patches at the free corners (double cloth)
                 float2 e01 = min(n01, 1.0 - n01);
                 float edgeD = min(e01.x * size.x, e01.y * size.y);
-                float tabling = 1.0 - smoothstep(0.10, 0.13, edgeD);
-                float patch = 1.0 - smoothstep(0.55, 0.65, min(length((n01 - float2(0, 1)) * size), length((n01 - float2(1, 1)) * size)));
+                float tabling = (1.0 - smoothstep(0.10, 0.13, edgeD)) * plain;
+                float patch = (1.0 - smoothstep(0.55, 0.65, min(length((n01 - float2(0, 1)) * size), length((n01 - float2(1, 1)) * size)))) * plain;
                 // Reef bands across square sails
                 float reef = 0;
                 if (square)
@@ -421,13 +507,13 @@ Shader "SailingGame/SailCanvas"
                     float y = m.y;
                     reef = (1.0 - smoothstep(0.05, 0.07, abs(y - size.y * 0.16))) + (1.0 - smoothstep(0.05, 0.07, abs(y - size.y * 0.32)));
                 }
-                float doubled = saturate(seam + tabling + patch * 0.8 + reef + patch2 * 0.9 + rollAmt + 0.5 * gatherAmt);
+                float doubled = saturate(seam + tabling + patch * 0.8 + reef + patch2 * 0.9 + max(rollAmt, heapAmt) + 0.5 * gatherAmt);
 
                 // Weather: soft stains, rain streaks, more toward the foot; fine weave close up
                 float stains = Noise(m * 0.35 + _SailState.z * 13.0) * 0.6 + Noise(m * 1.3) * 0.4;
                 float streaks = Noise(float2(m.x * 2.5, m.y * 0.15 + _SailState.z * 5.0));
-                float dirt = _Dirt * (0.35 + 0.65 * n01.y) * (stains * 0.16 + streaks * 0.07);
-                float weave = (Hash21(floor(m * 60.0)) - 0.5) * 0.05 * saturate(1.0 - dist / 25.0);
+                float dirt = _Dirt * (0.35 + 0.65 * n01.y) * (stains * 0.16 + streaks * 0.07) * plain;
+                float weave = (Hash21(floor(m * 60.0)) - 0.5) * 0.05 * saturate(1.0 - dist / 25.0) * plain;
 
                 half3 albedo = _Color.rgb * panelTone * (1.0 - _SeamDarken * seam - 0.4 * _SeamDarken * stitch) * (1.0 + weave);
                 albedo *= lerp(half3(1, 1, 1), half3(1.05, 1.05, 1.065), newCloth);
@@ -441,7 +527,7 @@ Shader "SailingGame/SailCanvas"
                     half3 w = (SAMPLE_TEXTURE2D(_WeatherTex, sampler_WeatherTex, wuv).rgb
                              + SAMPLE_TEXTURE2D(_WeatherTex, sampler_WeatherTex, wuv2).rgb) * 0.7 - 0.7;
                     w = max(w, -0.3);   // no stain darker than ~1/3 of the strength: grime, not ink
-                    half k = _WeatherStrength * (1.0 - 0.7 * newCloth) * (1.0 - 0.5 * patch2) * (0.8 + 0.4 * n01.y);   // more toward the foot
+                    half k = _WeatherStrength * (1.0 - 0.7 * newCloth) * (1.0 - 0.5 * patch2) * (0.8 + 0.4 * n01.y) * plain;   // more toward the foot
                     // Not everywhere: areas of a few metres are nearly clean, others stained (where water stood, where
                     // the sail lay furled wet), with a soft edge between
                     float areas = Fbm(m * 0.13 + float2(sailSeed * 5.1, sailSeed * 2.3), 3);
@@ -452,14 +538,14 @@ Shader "SailingGame/SailCanvas"
                 if (_ClothSlice > -0.5)
                 {
                     half4 cloth = SAMPLE_TEXTURE2D_ARRAY(_ClothArray, sampler_ClothArray, m / max(_ClothScale, 0.05), _ClothSlice);
-                    half k = _ClothStrength * saturate(1.0 - dist / _DetailFade);
+                    half k = _ClothStrength * saturate(1.0 - dist / _DetailFade) * plain;
                     albedo *= lerp(1.0, cloth.r * 2.0 * lerp(1.0, cloth.b, 0.5), k);
                 }
                 // Sailcloth: hand-woven flax/hemp, plain weave, ~9 threads per cm (Flux on a drawn weave, Resources/SailSets)
                 if (_WeaveStrength > 0.001)
                 {
                     half wv = SAMPLE_TEXTURE2D(_WeaveTex, sampler_WeaveTex, m / max(_WeaveScale, 0.005)).r - 0.5;
-                    albedo *= 1.0 + wv * 2.0 * _WeaveStrength * saturate(1.0 - dist / 30.0);
+                    albedo *= 1.0 + wv * 2.0 * _WeaveStrength * saturate(1.0 - dist / 30.0) * plain;
                 }
                 // Hand-spun yarn is uneven: bands of slightly lighter and darker threads run down the cloth (warp) and
                 // across it (weft). Faded out where a band gets smaller than ~2 pixels (no shimmer in the distance)
@@ -471,17 +557,30 @@ Shader "SailingGame/SailCanvas"
                     float weft = (Hash21(float2(floor(m.y / 0.008), 3.3 + panel)) - 0.5) * 0.6
                                + (Hash21(float2(floor(m.y / 0.035), 9.2 + panel)) - 0.5);
                     float yarn = warp * saturate(1.0 - fw.x / 0.012) + weft * saturate(1.0 - fw.y / 0.014);
-                    albedo *= 1.0 + yarn * _Yarn;
+                    albedo *= 1.0 + yarn * _Yarn * plain;
                 }
                 albedo *= 1.0 - 0.04 * doubled;
                 // The roll: folds shade each other a little; gaskets (small ropes) tie it to the yard every ~1.1 m
-                albedo *= 1.0 - 0.12 * rollAmt * (1.0 - Noise(m * float2(3.0, 9.0) + sailSeed));
+                albedo *= 1.0 - 0.12 * (1.0 - 0.7 * _SailFurlOn) * max(rollAmt, heapAmt) * (1.0 - Noise(m * float2(3.0, 9.0) + sailSeed));
+                // ...and the baked folds: deep in a crease is darker
+                albedo *= 1.0 - 0.35 * furl * saturate(-(fw.b * 2.0 - 1.0) * FURL_HEIGHT / 0.08);
                 if (rolled > 0.01)
                 {
                     float gx = abs(frac(m.x / 1.1 + 0.5 + Hash21(float2(sailSeed, 4.4)) * 0.3) - 0.5) * 1.1;
                     float gasket = 1.0 - smoothstep(0.022, 0.034, gx);
                     half twist = 0.8 + 0.25 * sin((m.y * 40.0 + m.x * 30.0));
                     albedo = lerp(albedo, half3(0.36, 0.29, 0.21) * twist, gasket * rolled);
+                }
+                // The heaps of the fore-and-aft sails tied the same way (2026-12-12, the user): gaskets round the heap
+                // along its stay (mast), every 1.1 m of the cloth in it
+                float heaped = smoothstep(0.9, 1.0, heapAmt);
+                if (heaped > 0.01)
+                {
+                    float al = alongY ? m.y : m.x;
+                    float gx = abs(frac(al / 1.1 + 0.5 + Hash21(float2(sailSeed, 4.4)) * 0.3) - 0.5) * 1.1;
+                    float gasket = 1.0 - smoothstep(0.022, 0.034, gx);
+                    half twist = 0.8 + 0.25 * sin(((alongY ? m.x : m.y) * 40.0 + al * 30.0));
+                    albedo = lerp(albedo, half3(0.36, 0.29, 0.21) * twist, gasket * heaped);
                 }
                 albedo *= lerp(half3(1, 1, 1), half3(0.82, 0.76, 0.66), saturate(dirt * 3.0)) * (1.0 - dirt * 0.5);
                 // Torn edges are scorched and frayed; a battered sail is grimy with powder smoke
@@ -492,6 +591,38 @@ Shader "SailingGame/SailCanvas"
                                rim * (0.6 + 0.4 * Noise(m * 9.0)));
                 float soot = _SailDamage * (0.5 + 0.5 * Noise(m * 0.4 + _SailState.z * 2.0));
                 albedo *= lerp(half3(1, 1, 1), half3(0.62, 0.58, 0.52), saturate(soot * 0.7));
+                // Furled cloth that was hit: torn, scorched patches instead of holes (FurlScars)
+                float furledHere = max(rollAmt, heapAmt);
+                if (furledHere > 0.01)
+                {
+                    float scar = FurlScars(m, n01, alongY, sailSeed) * furledHere;
+                    albedo = lerp(albedo, lerp(half3(0.42, 0.36, 0.29), half3(0.11, 0.09, 0.07), smoothstep(0.5, 1.0, scar)), scar * 0.9);
+                }
+                // Where it is tied on: robands at the yard (and the spanker's gaff), hanks on the stay, hoops round the mast
+                // (the same points as the sag in Height); thin, so faded out before they would shimmer
+                float tieFade = saturate(1.0 - dist / 120.0) * (1.0 - furledHere);
+                if (tieFade > 0.01)
+                {
+                    float kindT = SailKindOf();
+                    float2 aa = max(fwidth(m), 1e-4);
+                    float tie = 0.0;
+                    if (kindT < 0.5 || kindT > 1.5)       // robands: short ropes over the head, every 0.45 m
+                    {
+                        float dx = abs(frac(m.x / 0.45 + 0.5) - 0.5) * 0.45;
+                        tie = max(tie, (1.0 - smoothstep(0.012, 0.012 + aa.x, dx)) * (1.0 - smoothstep(0.09, 0.09 + aa.y, m.y)));
+                    }
+                    if (kindT > 0.5 && kindT < 1.5)       // hanks: rings on the stay, every 1 m
+                    {
+                        float dx = abs(frac(m.x / 1.0 + 0.5) - 0.5) * 1.0;
+                        tie = max(tie, (1.0 - smoothstep(0.035, 0.035 + aa.x, dx)) * (1.0 - smoothstep(0.07, 0.07 + aa.y, m.y)));
+                    }
+                    if (kindT > 1.5)                      // hoops round the mast, every 0.65 m
+                    {
+                        float dy = abs(frac(m.y / 0.65 + 0.5) - 0.5) * 0.65;
+                        tie = max(tie, (1.0 - smoothstep(0.03, 0.03 + aa.y, dy)) * (1.0 - smoothstep(0.06, 0.06 + aa.x, m.x)));
+                    }
+                    albedo = lerp(albedo, half3(0.34, 0.27, 0.19), tie * tieFade);
+                }
 
                 // Wet canvas: darker, greyer (MECHANICS.md M14.7)
                 albedo *= 1.0 - half3(0.36, 0.35, 0.34) * _ShipWet.x;

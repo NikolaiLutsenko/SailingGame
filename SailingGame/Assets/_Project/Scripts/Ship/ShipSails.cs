@@ -13,9 +13,9 @@ namespace SailingGame.Ship
     /// topsails with the fore-and-aft sails, then the courses. Setting sail is quicker than taking it in.
     /// Square sails unroll down from their yards; jibs and staysails are hoisted up their stays; the spanker opens
     /// out from the mast along the gaff. A square sail is set and furled as at sea (MECHANICS.md -> M7.4): the roll on top
-    /// of the yard opens and the canvas drops, hanging in folds in its gear; then the sheets bring the clews down and it
-    /// fills. Taking it in, the clews and the foot are hauled up to the yard (the cloth gathers in festoons) and the bunch
-    /// is rolled up on the yard. One mesh and material all the way, the cloth keeps its place in the texture; the model's
+    /// of the yard opens and the canvas drops, folded in two in its gear; then the sheets bring the clews down and it
+    /// fills. Taking it in, the clews and the foot are hauled up to the yard (the sail folds in two, its bend in festoons) and
+    /// it is rolled up on the yard. One mesh and material all the way, the cloth keeps its place in the texture; the model's
     /// furled bundles of square sails are only measured for where the roll lies and hidden. Fore-and-aft bundles (model)
     /// shrink as the canvas comes off them.
     /// Yards are braced round to the wind; every sail bellies out with the wind and flogs when it can't fill.
@@ -77,6 +77,8 @@ namespace SailingGame.Ship
         [Header("Look")]
         [Tooltip("Depth of a square sail's belly in a good wind, fraction of the canvas that is out (grows as the sail unrolls)")]
         public float squareBelly = 0.34f;
+        /// <summary>How far the wind bellies a clewed-up square sail out at full wind, share of how far it hangs (M7.4).</summary>
+        const float FoldBag = 0.14f;
         [Tooltip("Depth of a fore-and-aft sail's belly, fraction of the luff length")]
         public float foreAftBelly = 0.125f;
         [Tooltip("Jibs and staysails: depth of the belly in a good wind, share of the clew's distance from the stay")]
@@ -95,8 +97,8 @@ namespace SailingGame.Ship
         [Range(0f, 1f)] public float bellySideShift = 0.25f;
         public int columns = 16, rows = 14;
         /// <summary>
-        /// Rows of every sail mesh, at least this many: a square sail's cloth hangs in folds while it is clewed up (a fold
-        /// is 4 rows), and the same rows make its roll on the yard.
+        /// Rows of every sail mesh, at least this many: a square sail's cloth folds in two while it is clewed up (the bend
+        /// needs rows to be round), and the same rows make its roll on the yard.
         /// </summary>
         public const int MinRows = 24;
         int GridRows => Mathf.Max(rows, MinRows);
@@ -407,6 +409,15 @@ namespace SailingGame.Ship
 
         // Sails that went down with their mast (or its part) and are still seen: they lose the wind and hang by their weight
         bool[] wrecked;
+        bool[] furledShaped;    // furled right in and already shaped: nothing to redo
+
+        /// <summary>
+        /// Her fore-and-aft sails are furled in their own canvas (MECHANICS.md -> M7.4): unless the model has sculpted
+        /// bundles for them (the frigate, SailRigBuilder: "Furled_Jibs", "Furled_Staysail1"…; one of them may serve two
+        /// sails, so a sail of hers without one has no heap either). Victory's and Trinidad's spanker bundle (build_ship.py,
+        /// a plain roll along the gaff) is not one: hidden, the spanker heaps at the mast.
+        /// </summary>
+        bool ownFurlShip;
         float[] limp;           // per sail 0..1
         void Limp(int i, ref SailFrame f)
         {
@@ -531,9 +542,26 @@ namespace SailingGame.Ship
         /// <summary>+1 = full belly forward (wind from behind the canvas), down to -backwindBelly head to wind.</summary>
         float BellyAmount => Mathf.Lerp(-backwindBelly, 1f, fill);
 
+        static bool furlWrinklesSet;
+
+        /// <summary>
+        /// The wrinkles of a furled sail, baked once from the frigate model's bundles (Editor/SailWrinkleBaker), for every
+        /// sail of every ship: the shader lays them on the canvas rolled up on its yard (MECHANICS.md -> M7.4).
+        /// </summary>
+        static void SetFurlWrinkles()
+        {
+            if (furlWrinklesSet || SailingGame.Core.Looks.Off) return;
+            furlWrinklesSet = true;
+            var tex = Resources.Load<Texture2D>("SailSets/Sailcloth_Furled");
+            Shader.SetGlobalFloat("_SailFurlOn", tex != null ? 1f : 0f);
+            if (tex != null) Shader.SetGlobalTexture("_SailFurlTex", tex);
+            else Debug.LogWarning("[Sails] no Resources/SailSets/Sailcloth_Furled: furled sails without wrinkles (SailingGame → Bake Furled Sail Wrinkles)");
+        }
+
         void Awake()
         {
             hull = GetComponent<ShipHull>();
+            SetFurlWrinkles();
             if (canvasMaterial == null)
             {
                 var canvas = Shader.Find("SailingGame/SailCanvas");
@@ -543,6 +571,9 @@ namespace SailingGame.Ship
 
             // One sheet, drawn from both sides by the canvas shader
             int n = vertsPerSail = (columns + 1) * (GridRows + 1);
+            ownFurlShip = true;
+            foreach (var s in sails)
+                if (s.kind != SailKind.Square && s.furled != null && s.furled.name.StartsWith("Furled_")) ownFurlShip = false;
             MeasureRolls();
             jobVerts = new NativeArray<SailVertex>(n * sails.Length, Allocator.Persistent);
             jobUVs = new NativeArray<SailUV>(n * sails.Length, Allocator.Persistent);
@@ -596,6 +627,7 @@ namespace SailingGame.Ship
             headRight = new float[sails.Length];
             limp = new float[sails.Length];
             wrecked = new bool[sails.Length];
+            furledShaped = new bool[sails.Length];
             hurtLuck = new Vector4[sails.Length];
             for (int i = 0; i < sails.Length; i++) hurtLuck[i].x = -1f;
             furledHome = new (Transform, Vector3, Quaternion)[sails.Length];
@@ -788,7 +820,7 @@ namespace SailingGame.Ship
                 bool square = s.kind == SailKind.Square;
                 if (s.furled != null)
                 {
-                    if (square) s.furled.gameObject.SetActive(false);   // the canvas rolls up itself
+                    if (square || ownFurlShip) s.furled.gameObject.SetActive(false);   // the canvas rolls up itself
                     else
                     {
                         // The bundle gets thinner as canvas comes off it; gone when the sail is fully set
@@ -797,7 +829,9 @@ namespace SailingGame.Ship
                         s.furled.gameObject.SetActive(d < 0.97f);
                     }
                 }
-                bool visible = square || d > 0.005f;
+                // A fore-and-aft sail with no bundle in the model is furled in its own canvas: shown furled too (not on the arena)
+                bool ownFurl = !square && ownFurlShip;
+                bool visible = square || d > 0.005f || (ownFurl && !SailingGame.Core.Looks.Off);
                 renderers[i].enabled = visible;
                 if (!visible) { jobFrames[i] = new SailFrame(); continue; }
                 switch (s.kind)
@@ -806,12 +840,34 @@ namespace SailingGame.Ship
                     case SailKind.Staysail: jobFrames[i] = StaysailFrame(s, d, time, i); break;
                     default: jobFrames[i] = GaffFrame(s, d, time, i); break;
                 }
+                if (ownFurl)
+                {
+                    var f = jobFrames[i];
+                    f.ownFurl = 1;
+                    // The cloth over the heap's length: a staysail's (a triangle, half its box) along its stay's foot, the
+                    // spanker's (~3/4 of its box) down the whole mast from the gaff to the boom
+                    float luff = Vector3.Distance(s.p0, s.p1);
+                    f.furlRadius = s.kind == SailKind.Staysail
+                        ? FurlRadius(0.5f * canvasArea[i] / SailShapeJob.HeapLength(luff))
+                        : FurlRadius(0.75f * canvasArea[i] / Mathf.Max(luff, 1f));
+                    jobFrames[i] = f;
+                }
                 if (limp[i] > 0f)
                 {
                     var f = jobFrames[i];
                     Limp(i, ref f);
                     jobFrames[i] = f;
                 }
+                // Furled right in, on a mast still standing: its shape does not change (the mesh moves with its yard or
+                // stay). Shaped once, it is neither reshaped nor sent to the GPU again until it moves (M7.4)
+                bool still = d <= 0f && limp[i] <= 0f && !wrecked[i];
+                if (still && furledShaped[i] && uvOut[i] == sailOut[i])
+                {
+                    var f = jobFrames[i];
+                    f.visible = 0;
+                    jobFrames[i] = f;
+                }
+                furledShaped[i] = still;
             }
             // UVs only change with the amount of sail out. A sail that is not drawn now gets them when it shows
             // (FinishShapes skips it), so it stays "not written"
@@ -895,7 +951,9 @@ namespace SailingGame.Ship
             canvasArea[i] = width * height;
             flow = flow.sqrMagnitude > 1e-6f ? flow.normalized : Vector2.right;
             block.SetVector(SailFlowId, new Vector4(flow.x, flow.y, rags[i], Mathf.Max(pierced[i], Wear(i))));
-            block.SetVector(SailSizeId, new Vector4(width, height, (float)sails[i].kind, deployed));
+            // kind; + 4: a fore-and-aft sail furled in its own canvas (the shader lays the furled wrinkles on its heap)
+            float kind = (float)sails[i].kind + (sails[i].kind != SailKind.Square && ownFurlShip ? 4f : 0f);
+            block.SetVector(SailSizeId, new Vector4(width, height, kind, deployed));
             if (lanterns == null) lanterns = GetComponent<ShipLanterns>();
             block.SetFloat(SailLampsId, lanterns != null ? lanterns.LampSlot + 1 : 0f);   // what lights her at night (M17.16)
             renderers[i].SetPropertyBlock(block);
@@ -936,6 +994,8 @@ namespace SailingGame.Ship
             f.sheetPlay = course ? Mathf.Max(1.01f, 0.12f * height) : 0.3f;
             f.roll = roll;
             f.gather = gather;
+            // Clewed up it still holds the wind, if less than sheeted home (the user 2026-12-12: the wind does not go away)
+            f.foldBag = FoldBag * Mathf.Clamp(dyn[index], -0.6f, 1.4f) * storm * (1f - 0.45f * Wear(index)) * (1f - 0.35f * Mathf.Max(f.freeA, f.freeB));
             f.slack *= 1f - 0.7f * aback;       // pressed onto the mast it does not flog
             var mast = mastBehind[index];
             if (mast != null && s.frame != null)
@@ -1070,7 +1130,7 @@ namespace SailingGame.Ship
         /// just unrolling is not a target; fore-and-aft: any canvas out).
         /// </summary>
         bool SailHittable(int i) => renderers[i] != null && renderers[i].enabled && !frozen[i] &&
-                                    (sailOut == null || sailOut[i] > (sails[i].kind == SailKind.Square ? SailShapeJob.UnrollShare : 0.005f));
+                                    (sailOut == null || sailOut[i] > (sails[i].kind == SailKind.Square ? SailShapeJob.HitShare : 0.005f));
 
         /// <summary>World box round every set sail of this ship, once a frame.</summary>
         bool SailsBox(out Bounds box)
@@ -1196,6 +1256,14 @@ namespace SailingGame.Ship
         /// Where each square sail's roll lies: the model's furled bundle (cut out by SailRigBuilder) measured in the yard's
         /// frame: its middle, half its thickness, its length. No bundle: just above the yard, 0.3 m thick.
         /// </summary>
+        /// <summary>
+        /// How thick a furled sail is (half of it, m), by the cloth per metre of its roll or heap (m²/m): the cloth heaped
+        /// takes FurlThickness of room for every m² (MECHANICS.md -> M7.4). A course 12 m deep: 0.62 m.
+        /// </summary>
+        static float FurlRadius(float clothPerMetre) => Mathf.Clamp(Mathf.Sqrt(Mathf.Max(clothPerMetre, 0f) * FurlThickness / Mathf.PI), 0.12f, 0.9f);
+        /// <summary>Room one m² of furled canvas takes across the roll, m (loosely heaped, air between the folds).</summary>
+        const float FurlThickness = 0.1f;
+
         void MeasureRolls()
         {
             int n = sails.Length;
@@ -1206,8 +1274,12 @@ namespace SailingGame.Ship
             {
                 var s = sails[i];
                 if (s.kind != SailKind.Square) continue;
-                rollCentre[i] = s.p0 + new Vector3(0f, 0.32f, 0f);
-                rollRadius[i] = 0.3f;
+                // As thick as its cloth makes it (its depth: the cloth per metre of yard), under the yard, every ship
+                // (2026-12-12, the user: too thin; under the yard, up close to it). Tied to it every ~0.5 m, it hugs the
+                // yard, wrapped round its underside and fore side
+                float r0 = FurlRadius(Mathf.Max(s.p0.y - s.p1.y, 0.1f));
+                rollCentre[i] = s.p0 + new Vector3(0f, -0.4f * r0, 0.3f * r0 * hull.bowSign);
+                rollRadius[i] = r0;
                 rollHalf[i] = s.w0 * 0.85f;
                 if (s.furled == null) continue;
                 Transform frame = s.frame != null ? s.frame : transform;
@@ -1227,9 +1299,7 @@ namespace SailingGame.Ship
                     }
                 }
                 if (!any) continue;
-                // The bundle with its gaskets; the roll is a little thinner than its box
-                rollCentre[i] = new Vector3(s.p0.x, b.center.y, b.center.z);
-                rollRadius[i] = Mathf.Clamp((b.extents.y + b.extents.z) * 0.5f * 0.85f, 0.08f, 1.2f);
+                // The model's bundle gives only how long the roll is
                 rollHalf[i] = Mathf.Clamp(b.extents.x * 0.95f, 0.5f, Mathf.Max(s.w0, s.w1) * 1.05f);
             }
         }

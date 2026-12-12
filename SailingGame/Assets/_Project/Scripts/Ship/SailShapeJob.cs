@@ -58,6 +58,11 @@ namespace SailingGame.Ship
         public float rollRadius, rollHalf;
         // square: 1 = rolled up on the yard .. 0 = hanging; 1 = clews and foot hauled up to the yard .. 0 = sheeted home
         public float roll, gather;
+        // square, clewed up: how far the wind bellies the folded sail out, share of how far it hangs below the yard
+        public float foldBag;
+        // fore-and-aft with no bundle of its own in the model: furled into a heap of its own canvas (1), how thick, m
+        public int ownFurl;
+        public float furlRadius;
         // square: the mast behind it (yard frame: x, z of its axis at the head and the foot of the sail); 0 = not known
         public int mast;
         public float2 mastHead, mastFoot;
@@ -88,13 +93,32 @@ namespace SailingGame.Ship
         /// <summary>The radius masts are taken to have, m (a little over the real one: the cloth's own thickness of room).</summary>
         public const float MastRadius = 0.35f;
 
-        /// <summary>Share of a square sail's setting (0..1) spent unrolling it on the yard; the rest lowers the clews.</summary>
-        public const float UnrollShare = 0.3f;
-        /// <summary>How much of a square sail is still rolled up, by the share set (1 = furled).</summary>
-        public static float RollOf(float deployed) => 1f - SmoothStep(math.saturate(deployed / UnrollShare));
-        /// <summary>How far its clews and foot are hauled up to the yard, by the share set (1 = up at the yard).</summary>
-        public static float GatherOf(float deployed) => 1f - SmoothStep(math.saturate((deployed - UnrollShare) / (1f - UnrollShare)));
-        static float SmoothStep(float x) => x * x * (3f - 2f * x);
+        /// <summary>
+        /// Share of a square sail's setting (0..1) spent unrolling it on the yard; the rest lowers the clews. Taking it in
+        /// (9 s) that is 4 s of rolling it up on top (0.3 until 2026-12-12: 2.7 s, the user: too quick after a long fold).
+        /// </summary>
+        public const float UnrollShare = 0.45f;
+        /// <summary>
+        /// A square sail is a target for shot once this much is set (ShipSails.SailHittable): kept where it was when the
+        /// roll took 0.3 of the setting (MECHANICS.md -> M7.4), so the longer roll changes only the look.
+        /// </summary>
+        public const float HitShare = 0.3f;
+        /// <summary>
+        /// How much of a square sail is still rolled up, by the share set (1 = furled). Eased only at the furled end: the
+        /// roll starts at speed where the fold leaves off, no pause between them.
+        /// </summary>
+        public static float RollOf(float deployed) => math.cos(0.5f * Pi * math.saturate(deployed / UnrollShare));
+        /// <summary>How far its clews and foot are hauled up to the yard, by the share set (1 = up at the yard); eased only at the set end.</summary>
+        /// <summary>A staysail furled in its own canvas lies along this share of its stay from the tack (2 m at least).</summary>
+        public const float HeapShareOfStay = 0.4f;
+        /// <summary>The length of a staysail's heap along its stay, m.</summary>
+        public static float HeapLength(float luff) => math.min(math.max(HeapShareOfStay * luff, 2f), luff);
+        /// <summary>
+        /// A fore-and-aft sail furled in its own canvas, how much of the cloth at q (0..1, the order it comes out in) is
+        /// still in the heap when <paramref name="deployed"/> of it is out (SailCanvas.shader: the same).
+        /// </summary>
+        public static float InHeap(float q, float deployed) => math.smoothstep(deployed - 0.04f, deployed + 0.04f, 0.04f + 0.92f * q);
+        public static float GatherOf(float deployed) => 1f - math.sin(0.5f * Pi * math.saturate((deployed - UnrollShare) / (1f - UnrollShare)));
 
         [NativeDisableParallelForRestriction] public NativeArray<SailVertex> vertices;
         [NativeDisableParallelForRestriction] public NativeArray<SailUV> uvs;
@@ -209,9 +233,9 @@ namespace SailingGame.Ship
         /// A square sail, row r = a fixed line of its cloth (0 = head at the yard, 1 = foot). Three stages blend:
         ///  - set: cloth of constant length bent by the wind, its foot rising as it bends, the clews held by the sheets
         ///    (MECHANICS.md -> M7.4; the bend comes as the clews are sheeted home);
-        ///  - gathered (clewlines, buntlines): the clews and foot hauled up toward the yard, the corners first and inward, so
-        ///    the canvas hangs in a short bunch, the middle lowest, the slack cloth in folds (4 rows a fold) fore and aft;
-        ///  - rolled: that bunch taken up over the yard and rolled into a spiral on top of it, the foot first (the core).
+        ///  - gathered (clewlines, buntlines): the clews and foot hauled up to the yard on its fore side, the corners first
+        ///    and inward, so the sail folds in two and the bend hangs in festoons between the lines (Festoon);
+        ///  - rolled: the folded sail taken up over the yard and rolled into a spiral on top of it, the foot first (the core).
         /// </summary>
         void Square(in SailFrame f, in Column col, int r, out float3 p, out float2 m, out float2 u01)
         {
@@ -222,7 +246,6 @@ namespace SailingGame.Ship
             float set = 1f - g;
 
             // --- hanging (set .. gathered)
-            float bunch = math.min(height, 1.6f) * (0.55f + 0.45f * across);       // depth of the clewed-up bunch, m
             float halfWidth = math.lerp(f.w0, f.w1, a);
             float halfHere = math.lerp(halfWidth, f.w0 * math.lerp(1f, 0.72f, a), gu);
             // The arc of the column (ColumnOf), down from the yard and out from it
@@ -246,18 +269,34 @@ namespace SailingGame.Ship
             if (side > 0.01f) wobble += side * EdgeFlutter(f, a * height, 5f * height / rows, u > 0f ? 0.7f : 3.9f, u > 0f ? f.burstA : f.burstB);
             float foot = 0.8f * set * math.smoothstep(0.75f, 1f, a) * math.saturate(across * 3f);
             if (foot > 0.01f) wobble += foot * EdgeFlutter(f, u * halfWidth * f.flowSign, 9f * halfWidth / columns, 5.3f, f.burstFoot);
+            float x = math.lerp(f.p0.x, f.p1.x, a * set) + u * halfHere + lean;
+            p = new float3(x, f.p0.y - down, math.lerp(f.p0.z, f.p1.z, a * set) + f.bowSign * (belly + wobble));
             if (gu > 0f)
             {
-                // Slack cloth between the gathered lines: folds, as deep as the cloth has to spare (a zigzag of 4 rows)
-                float ratio = math.lerp(height, bunch, gu) / height;
-                float fold = 4f * height / rows;
-                wobble += a > 1e-3f ? 0.25f * fold * math.sqrt(math.max(1f - ratio * ratio, 0f))
-                        * math.sin(Pi * 0.5f * r + 0.9f * math.sin(u * 2.7f + f.phase)) * (0.6f + 0.4f * across) : 0f;
-                wobble += 0.25f * gu * arch * across;                               // the bunch bellies out a little
+                // Clewed up (MECHANICS.md -> M7.4): the lines on its fore side haul the foot up to the yard, so the sail
+                // folds in two. Down from the yard, round a soft bend, up again in front to the foot; the cloth keeps its
+                // length, so where the foot sags between the lines (festoons) the bend hangs lower too
+                float hf = math.lerp(height, Festoon(f, u, height), gu);           // the foot, m below the yard
+                float rho = gu * math.clamp(0.06f * height, 0.25f, 0.6f);         // the bend: half the gap between the layers
+                float leg = 0.5f * (height + hf + (2f - Pi) * rho) - rho;         // straight down to the bend
+                float s = a * height, vy, vz;
+                if (s <= leg || rho < 1e-4f) { vy = s; vz = 0f; }
+                else if (s <= leg + Pi * rho)
+                {
+                    math.sincos((s - leg) / rho, out float sb, out float cb);
+                    vy = leg + rho * sb;
+                    vz = rho * (1f - cb);
+                }
+                else { vy = 2f * leg + Pi * rho - s; vz = 2f * rho; }
+                // The wind stays in it: both layers belly out downwind together (so one never goes through the other), the
+                // most at the bend, where the doubled cloth is a bag; and flap a little
+                float hang = math.max(leg + rho, 0.1f);
+                float bag = (f.foldBag * hang * (0.75f + 0.25f * across) + 0.25f * gu * across) * math.sin(0.5f * Pi * math.saturate(vy / hang));
+                float3 folded = new float3(x, f.p0.y - vy, f.p0.z + f.bowSign * (vz + bag + wobble));
+                // The sheeted shape gives way to the fold in the first third of the clewing up
+                float w = math.saturate(gu * 3f);
+                p = math.lerp(p, folded, w * w * (3f - 2f * w));
             }
-            p = new float3(math.lerp(f.p0.x, f.p1.x, a * set) + u * halfHere + lean,
-                           f.p0.y - math.lerp(down, a * bunch, gu),
-                           math.lerp(f.p0.z, f.p1.z, a * set) + f.bowSign * (belly + wobble));
 
             p += math.lerp(f.shiftA, f.shiftB, (u + 1f) * 0.5f) * (a * set);
             p.z += f.bowSign * math.lerp(f.bagA, f.bagB, (u + 1f) * 0.5f) * arch * set;
@@ -298,12 +337,12 @@ namespace SailingGame.Ship
             if (f.roll > 0f)
             {
                 // --- rolled up on top of the yard: a spiral of 1.15 turns, the foot at the core, the head out at the yard
-                float3 rolled = RollPoint(f, 1f - a, u, r);
+                float3 rolled = RollPoint(f, 1f - a, u, r, col.heap);
                 // Rolling up takes the foot first; the head (already at the yard) last
                 float w = math.saturate(f.roll * 1.5f - (1f - a) * 0.5f);
                 w = w * w * (3f - 2f * w);
-                // On its way the cloth goes over the fore side of the yard, not through it
-                float3 over = new float3(0f, 0.15f, f.bowSign * (f.rollRadius + 0.35f)) * math.sin(Pi * w) * math.saturate(a * 4f);
+                // On its way the cloth goes round in front of the yard, not through it
+                float3 over = new float3(0f, 0f, f.bowSign * 0.5f * f.rollRadius) * math.sin(Pi * w) * math.saturate(a * 4f);
                 p = math.lerp(p, rolled, w) + over;
             }
             m = new float2(u * halfWidth, a * height);
@@ -367,6 +406,7 @@ namespace SailingGame.Ship
         struct Column
         {
             public float height, u, across, gu, corner, side;
+            public float heap;                                      // furled: how big this column's lump of cloth is
             public float from, turn, sinFrom, cosFrom, perTurn;     // the arc: slope at the yard, how far it turns, metres per radian
             public float2 pull, sway;                               // at the foot, m (down, out)
         }
@@ -379,6 +419,7 @@ namespace SailingGame.Ship
             float across = k.across = 1f - u * u;
             k.corner = u * u * u * u * (1f - (u < 0f ? f.freeA : f.freeB));   // a clew torn loose is held by nothing
             k.side = math.smoothstep(0.7f, 1f, math.abs(u)) * (0.75f + 0.25f * math.sign(u * f.flowSign));
+            k.heap = HeapAt((u + 1f) * f.w0, f.phase);
             // The corners come up sooner and go in toward the middle of the yard; the middle of the foot hangs lowest
             k.gu = math.saturate(f.gather * (1f + 0.35f * math.abs(u)));
             // The cloth does not stretch: going down a column it only turns, evenly (an arc of constant length), so the more
@@ -407,20 +448,88 @@ namespace SailingGame.Ship
             return k;
         }
 
+        /// <summary>
+        /// Where the foot of a clewed-up square sail hangs, m below the yard, at u across it: up at the clews and at
+        /// 2..4 lines between them (one per ~6 m of yard), sagging between them, the middle a little deeper.
+        /// </summary>
+        static float Festoon(in SailFrame f, float u, float height)
+        {
+            float lines = math.clamp(math.round(2f * f.w0 / 6f), 2f, 4f);
+            float gap = 2f / (lines + 1f);                      // u between two points that hold the foot
+            float t = math.frac((u + 1f) / gap);
+            float mid = 1f - math.abs(2f * t - 1f);             // 0 where a line holds it .. 1 half way to the next
+            float sag = math.min(0.3f * gap * f.w0, 0.45f * height) * (0.8f + 0.4f * (1f - u * u));
+            return FootUnderYard + sag * (1f - (1f - mid) * (1f - mid));
+        }
+
+        /// <summary>How far under the yard a clewed-up sail's foot comes where a line holds it, m.</summary>
+        const float FootUnderYard = 0.35f;
+
         /// <summary>A point of the roll on the yard: t = 0 core .. 1 the outer turn (meets the yard), u across the sail.</summary>
-        static float3 RollPoint(in SailFrame f, float t, float u, int r)
+        static float3 RollPoint(in SailFrame f, float t, float u, int r, float heap)
         {
             float bunt = 0.5f + 0.5f * math.sqrt(math.max(1f - u * u, 0f));     // fatter in the middle (the bunt)
-            float lump = 1f + 0.09f * math.sin(u * 23f + r * 1.7f) * math.sin(u * 9f - r * 0.6f + 1.3f);
-            float rho = f.rollRadius * bunt * lump * (0.3f + 0.7f * t);
             // e1 points from the roll's middle to the yard, e2 across it
             float2 toYard = new float2(f.p0.y - f.rollCentre.y, f.p0.z - f.rollCentre.z);
             float l = math.length(toYard);
             float2 e1 = l > 1e-4f ? toYard / l : new float2(-1f, 0f);
             float2 e2 = new float2(-e1.y, e1.x);
-            float th = -(1f - t) * 2f * Pi * 1.15f;
-            float2 q = (e1 * math.cos(th) + e2 * math.sin(th)) * rho;
-            return new float3(f.p0.x + u * f.rollHalf, f.rollCentre.y + q.x, f.rollCentre.z + q.y);
+            float th = -(1f - t) * 2f * Pi * RollTurns;
+            math.sincos(th, out float sn, out float cs);
+            float2 d = e1 * cs + e2 * sn;                                         // (y, z)
+            float lump = Lump(u, th, f.phase);
+            // A heap, not a pipe (2026-12-12, the user): the outer cloth sags down over the fore side under its weight,
+            // the side on the yard lies flatter, and it bulges between the gaskets (every other column)
+            float2 sag = math.normalize(new float2(-0.75f, 0.66f * f.bowSign));
+            float hang = math.max(math.dot(d, sag), 0f);
+            float shape = (1f + 0.45f * hang * math.sqrt(hang)) * (1f - 0.15f * math.max(math.dot(d, e1), 0f));
+            float rho = f.rollRadius * bunt * lump * math.lerp(1f, heap, t) * shape * (0.3f + 0.7f * t);
+            return new float3(f.p0.x + u * f.rollHalf, f.rollCentre.y + d.x * rho, f.rollCentre.z + d.y * rho);
+        }
+
+        /// <summary>Turns of a furled roll from its core to the outside (SailCanvas.shader: ROLL_TURNS).</summary>
+        public const float RollTurns = 1.15f;
+
+        /// <summary>
+        /// How big the lump of furled cloth is <paramref name="metres"/> along the roll or heap: pinched by a gasket every
+        /// 2.4 m, bulging between, each lump a little its own; smooth between (2026-12-12: from one grid line to the next
+        /// it made a saw on the spanker's heap, its rows 0.5 m apart).
+        /// </summary>
+        static float HeapAt(float metres, float phase)
+        {
+            float s = metres / 1.2f, i = math.floor(s), k = s - i;
+            return math.lerp(HeapStep(i, phase), HeapStep(i + 1f, phase), k * k * (3f - 2f * k));
+        }
+
+        static float HeapStep(float i, float phase)
+        {
+            float h = math.frac(math.sin(i * 12.9898f + phase * 78.233f) * 43758.547f);
+            return (math.frac(i * 0.5f) < 0.25f ? 0.84f : 1.12f) * (0.88f + 0.24f * h);
+        }
+
+        /// <summary>Uneven furled cloth: x along the bundle (-1..1), ang the angle round it (radians, smooth from row to row).</summary>
+        static float Lump(float x, float ang, float phase) =>
+            1f + 0.14f * math.sin(x * 11f + ang + phase) * math.sin(x * 5.3f - 0.5f * ang + 1.3f)
+               + 0.06f * math.sin(x * 23f + 2f * ang) * math.sin(x * 9f - ang + 1.3f);
+
+        /// <summary>
+        /// A fore-and-aft sail furled in its own canvas: a heap round the line from <paramref name="o"/> along
+        /// <paramref name="dir"/> (its stay, its mast), hanging off it toward <paramref name="side"/> (down, aft) by
+        /// <paramref name="off"/>. along = m from o, x = -1..1 along the heap, t = 0 core .. 1 outside.
+        /// </summary>
+        static float3 FurlPoint(in SailFrame f, float3 o, float3 dir, float3 side, float off, float along, float x, float t, float left)
+        {
+            float3 up = math.normalizesafe(math.cross(dir, side));
+            float th = -(1f - t) * 2f * Pi * RollTurns;
+            math.sincos(th, out float sn, out float cs);
+            float heap = HeapAt(along, f.phase);
+            float3 d = side * cs + up * sn;
+            float taper = 0.45f + 0.55f * math.sqrt(math.max(1f - x * x, 0f));
+            float hang = math.max(cs, 0f);
+            // As thick as the cloth still in it: radius² as <paramref name="left"/> (its share of the full heap's cross-section)
+            float radius = f.furlRadius * math.sqrt(math.max(left, 0f));
+            float rho = radius * taper * Lump(x, th, f.phase) * math.lerp(1f, heap, t) * (1f + 0.25f * hang * math.sqrt(hang)) * (0.3f + 0.7f * t);
+            return o + dir * along + side * (off + 0.8f * radius) + d * rho;
         }
 
         void Staysail(in SailFrame f, int r, int c, out float3 p, out float2 m, out float2 u01)
@@ -429,28 +538,56 @@ namespace SailingGame.Ship
             float luff = math.distance(f.p0, f.p1);
             float foot = math.distance(f.p0, f.p2);
             float t = (float)r / rows;                  // 0 on the stay, 1 at the clew
-            float sL = Across01(c);                     // 0 at the tack, 1 at the head
-            p = math.lerp(math.lerp(f.p0, f.p1, sL), f.p2, t);
+            float sL = Across01(c);                     // 0 at the tack, 1 at the head (the cloth)
+            // Furled in its own canvas (MECHANICS.md -> M7.4): hoisting, the head comes up out of the heap first; the
+            // cloth out of it makes the triangle (sS: where in it), the rest is still in the heap
+            float heapNow = 0f, sS = sL;
+            if (f.ownFurl != 0)
+            {
+                heapNow = InHeap(1f - sL, f.deployed);
+                sS = math.saturate((sL - (1f - f.deployed)) / math.max(f.deployed, 1e-3f));
+            }
+            p = math.lerp(math.lerp(f.p0, f.p1, sS), f.p2, t);
             // From the stay to the clew every thread is the same arc; the edges start flatter. They all come into the clew
             // at one slope, the one the sheet carries on from there (ShipSails.StaysailFrame)
-            float belly = f.w0 * 4f * t * (1f - t) * math.lerp(math.lerp(0.25f, 1f, math.sin(Pi * sL)), 1f, t);
+            float belly = f.w0 * 4f * t * (1f - t) * math.lerp(math.lerp(0.25f, 1f, math.sin(Pi * sS)), 1f, t);
             // The grid closes in on the clew (t = 1), held by the sheet: the waves fade out before it instead of piling
             // into the corner; they are strongest along the free foot and leech in between
             float clew = math.lerp(math.saturate((1f - t) * 2.5f), 1f, f.freeB);   // (torn loose it is free to wave)
-            float wobble = f.depth * Wave(f, t * foot) * Mod(f, sL * luff) * Amp(f, t * clew) * math.min(t * 4f, 1f) * clew;
-            float free = math.smoothstep(0.75f, 1f, math.abs(sL * 2f - 1f)) * math.sin(Pi * t);      // the foot and the leech
-            if (free > 0.01f) wobble += SideFlutter * free * EdgeFlutter(f, t * foot, 5f * foot / rows, sL > 0.5f ? 1.1f : 4.2f, sL > 0.5f ? f.burstA : f.burstB);
+            float wobble = f.depth * Wave(f, t * foot) * Mod(f, sS * luff) * Amp(f, t * clew) * math.min(t * 4f, 1f) * clew;
+            float free = math.smoothstep(0.75f, 1f, math.abs(sS * 2f - 1f)) * math.sin(Pi * t);      // the foot and the leech
+            if (free > 0.01f) wobble += SideFlutter * free * EdgeFlutter(f, t * foot, 5f * foot / rows, sS > 0.5f ? 1.1f : 4.2f, sS > 0.5f ? f.burstA : f.burstB);
             // Streaming from the stay like a flag
             if (f.freeB > 0.01f)
                 belly += f.freeB * foot * t * (0.03f + 0.09f * math.length(f.blow))
-                       * (math.sin(f.flutter - 5f * t + 1.5f * sL + f.phase) + 0.4f * math.sin(2f * f.flutter - 9f * t + (3f + 5f * f.rags) * sL));
+                       * (math.sin(f.flutter - 5f * t + 1.5f * sS + f.phase) + 0.4f * math.sin(2f * f.flutter - 9f * t + (3f + 5f * f.rags) * sS));
             if (f.headB > 0.01f)
                 // Slid down the stay: the cloth to spare hangs in folds across it
-                wobble += f.headB * math.sin(Pi * t) * 0.05f * foot * (math.sin(17f * sL + f.phase) + 0.6f * math.sin(f.flutter - 4f * t + 5f * sL));
+                wobble += f.headB * math.sin(Pi * t) * 0.05f * foot * (math.sin(17f * sS + f.phase) + 0.6f * math.sin(f.flutter - 4f * t + 5f * sS));
             p += f.p3 * (belly + f.leeward * wobble);
             // The tack torn off: the sail holds by the head and the sheet, the corner flaps
-            p = Flap(f, p, f.p1, f.p2, f.p0, (1f - sL) * (1f - t), f.headA, 0.6f);
-            p = f.p0 + (p - f.p0) * f.deployed;
+            p = Flap(f, p, f.p1, f.p2, f.p0, (1f - sS) * (1f - t), f.headA, 0.6f);
+            if (f.ownFurl != 0)
+            {
+                // The cloth out of the heap hangs from the stay above it, from the heap's top up (2026-12-12: grown from
+                // the tack it came back down through the heap and through itself); the heap below, under the stay, the
+                // cloth in it in the order it comes out
+                float heapLen = HeapLength(luff);
+                float left = 1f - f.deployed;
+                float3 dir = (f.p1 - f.p0) / math.max(luff, 0.1f);
+                // The heap shortens and thins as its cloth comes out (length and radius² both as the root of what is left)
+                float nowLen = heapLen * math.sqrt(math.max(left, 0f));
+                float3 top = f.p0 + dir * nowLen;
+                p = top + (p - f.p0) * f.deployed;
+                if (heapNow > 0f)
+                {
+                    float k = math.saturate(sL / math.max(left, 1e-3f));
+                    float3 side = math.normalizesafe(new float3(0f, -1f, 0f) - dir * -dir.y, f.p3);
+                    float3 heap = FurlPoint(f, f.p0, dir, side, 0f, k * nowLen, k * 2f - 1f, t, math.sqrt(math.max(left, 0f)));
+                    p = math.lerp(p, heap, heapNow);
+                }
+            }
+            else p = f.p0 + (p - f.p0) * f.deployed;
             m = new float2(sL * luff, t * foot);
             u01 = new float2(sL, t);
         }
@@ -461,7 +598,11 @@ namespace SailingGame.Ship
             float luff = math.distance(f.p0, f.p1);
             float head = math.distance(f.p1, f.p2);
             float v = (float)r / rows;                  // 0 at the gaff, 1 at the boom
-            float u = Across01(c) * f.deployed;         // 0 at the mast, 1 at the leech
+            float q = Across01(c);                      // the cloth: 0 at the mast, 1 at the leech
+            // Furled in its own canvas (M7.4): brailed in, the cloth out to the share set is spread, the rest (the leech
+            // side) still in the heap at the mast. Otherwise the whole sail squeezes in to the mast
+            float heapNow = f.ownFurl != 0 ? InHeap(q, f.deployed) : 0f;
+            float u = f.ownFurl != 0 ? math.min(q, f.deployed) : q * f.deployed;   // where it is: 0 at the mast, 1 at the leech
             p = math.lerp(math.lerp(f.p1, f.p2, u), math.lerp(f.p0, f.p3, u), v);
             float profile = (math.sin(Pi * u) * 0.75f + u * 0.25f) * math.sin(Pi * math.lerp(0.08f, 0.92f, v));
             float belly = f.depth * f.amount * profile;
@@ -472,8 +613,19 @@ namespace SailingGame.Ship
             // The clew torn off the boom: the sail folds about the line from the peak to the tack
             p = Flap(f, p, f.p2, f.p0, f.p3, math.saturate(u + v - 1f), f.freeB, 2.2f);
             if (f.limp > 0f) p = math.lerp(p, Hang(f, math.lerp(f.p1, f.p2, u), math.normalizesafe(f.p2 - f.p1), v, luff, u), f.limp);
-            m = new float2(u * head, v * luff);
-            u01 = new float2(u, v);
+            if (heapNow > 0f)
+            {
+                // Brailed in: a heap down the mast's after side, from the gaff to the boom
+                float left = 1f - f.deployed;
+                float3 dir = (f.p0 - f.p1) / math.max(luff, 0.1f);
+                float3 aft = f.p2 - f.p1;
+                float3 side = math.normalizesafe(aft - dir * math.dot(aft, dir), new float3(0f, 0f, -1f));
+                float round = math.saturate((q - f.deployed) / math.max(left, 1e-3f));
+                p = math.lerp(p, FurlPoint(f, f.p1, dir, side, MastRadius, v * luff, v * 2f - 1f, round, left), heapNow);
+            }
+            float mu = f.ownFurl != 0 ? q : u;          // furled in its own canvas the cloth keeps its place in the texture
+            m = new float2(mu * head, v * luff);
+            u01 = new float2(mu, v);
         }
     }
 }
