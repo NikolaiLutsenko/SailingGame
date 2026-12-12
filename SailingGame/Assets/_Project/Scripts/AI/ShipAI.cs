@@ -340,6 +340,79 @@ namespace SailingGame.AI
 
         static string Cap1(string x) => string.IsNullOrEmpty(x) ? x : char.ToUpper(x[0]) + x.Substring(1);
 
+        // ------------------------------------------------------------------ fixes on trial (M20.11)
+
+        /// <summary>
+        /// Bot fixes on trial at the arena (PLAN_BotNN.md, section 9): each is switched on per ship, a run hands the ships
+        /// random sets and the analysis (section 20) counts what each did. An accepted fix becomes plain code, a rejected one is
+        /// deleted with its code: only what is on trial now lives here. New values go at the END (the arena draws one number
+        /// per value in this order: a value in the middle shifts every set of the same seed). At most 5–6 at a time.
+        /// </summary>
+        [System.Flags] public enum Fix { None = 0 }
+
+        /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
+        /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
+        public static readonly Fix Implemented = Fix.None;
+        /// <summary>Fixes that change the battle, not one ship (BattleManager): on when both ships have them.</summary>
+        public static readonly Fix BattleLevel = Fix.None;
+
+        /// <summary>This ship's fixes on trial (the arena sets them before each battle; in the game <see cref="DefaultFixes"/>).
+        /// Not serialized on purpose: a scene's value beats the code's (so the tactical repair's risk ×1.4 got lost in v40).</summary>
+        [System.NonSerialized] public Fix fixes;
+        /// <summary>The game's fixes: none, unless the exe is started with -botFix A,B (a battle against a bot with a fix).</summary>
+        public static Fix DefaultFixes;
+        bool Has(Fix f) => (fixes & f) != 0;
+
+        /// <summary>The single values of <see cref="Fix"/> in order (the arena draws one number for each).</summary>
+        public static Fix[] FixValues()
+        {
+            var list = new System.Collections.Generic.List<Fix>();
+            foreach (Fix f in System.Enum.GetValues(typeof(Fix))) if (f != Fix.None && ((int)f & ((int)f - 1)) == 0) list.Add(f);
+            list.Sort((a, b) => ((int)a).CompareTo((int)b));
+            return list.ToArray();
+        }
+
+        /// <summary>"A,B" → fixes; an unknown name, or one with no code (unless <paramref name="idle"/>) → error, null.</summary>
+        public static Fix? ParseFixes(string text, bool idle, out string error)
+        {
+            error = null;
+            var f = Fix.None;
+            if (string.IsNullOrWhiteSpace(text)) return f;
+            foreach (var raw in text.Split(','))
+            {
+                string name = raw.Trim();
+                if (name.Length == 0) continue;
+                if (!System.Enum.TryParse(name, true, out Fix one) || one == Fix.None || !System.Enum.IsDefined(typeof(Fix), one))
+                { error = $"no fix called \"{name}\" (on trial: {FixNames(~Fix.None & AllFixes)})"; return null; }
+                if (!idle && (Implemented & one) == 0) { error = $"the fix \"{name}\" has no code in the bot yet"; return null; }
+                f |= one;
+            }
+            return f;
+        }
+
+        static Fix AllFixes { get { var a = Fix.None; foreach (var f in FixValues()) a |= f; return a; } }
+
+        /// <summary>"FightingSail, TurnLead" or "none".</summary>
+        public static string FixNames(Fix f)
+        {
+            var parts = new System.Collections.Generic.List<string>();
+            foreach (var v in FixValues()) if ((f & v) != 0) parts.Add(v.ToString());
+            return parts.Count > 0 ? string.Join(", ", parts) : "none";
+        }
+
+        /// <summary>The game's -botFix key, read once.</summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        static void ReadBotFix()
+        {
+            var args = System.Environment.GetCommandLineArgs();
+            int i = System.Array.IndexOf(args, "-botFix");
+            if (i < 0 || i + 1 >= args.Length) return;
+            var f = ParseFixes(args[i + 1], false, out string error);
+            if (f == null) { Debug.LogError("[AI] -botFix: " + error); return; }
+            DefaultFixes = f.Value;
+            Debug.Log($"[AI] -botFix: the game's bots have the fixes on trial {FixNames(DefaultFixes)}");
+        }
+
         /// <summary>Arena only: the chance that a decision with a pair of moves is made by a coin (0 = never). M20.3.</summary>
         public static float ProbeChance;
         /// <summary>A decision was made by the arena's coin: who, and the move taken.</summary>
@@ -758,6 +831,8 @@ namespace SailingGame.AI
             rangeTime = float.NegativeInfinity;
             mastTops.Clear();
             LogSummary("new battle");
+            if (!ArenaRunner.On) fixes = DefaultFixes;   // the arena sets each ship's before the battle
+            if (fixes != Fix.None) Debug.Log($"[AI] {name}: fixes on trial — {FixNames(fixes)}");
             ChooseCaptain();
             fireTurnSide = -1;
             committed = false;

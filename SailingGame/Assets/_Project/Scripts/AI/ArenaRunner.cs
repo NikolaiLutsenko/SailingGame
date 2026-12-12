@@ -43,6 +43,11 @@ namespace SailingGame.AI
     ///   -arenaWeatherSeed &lt;n&gt;  M20.10: its weather and wind from (n, k); 0 = random
     ///   -arenaMapSeed &lt;n&gt;      M20.10: its map and the ships' place on it from (n, k), a new map every battle; 0 = random
     ///                           With any of them each battle takes its number k once from &lt;folder&gt;/claims (k.claim)
+    ///   -arenaFix A,B           M20.11: these fixes on trial in both ships of every battle
+    ///   -arenaFixMix A,B,C      each ship each of these with a chance of 50%, independently
+    ///   -arenaFixSides A,B      side A with them and B without; the next battle (by number) the other way round
+    ///   -arenaFixIdle           allow fixes with no code yet (to test the arena's machinery only)
+    ///                           An unknown name ends the run at once (exit 2).
     /// A file named "stop" in the run's folder ends every worker at once.
     /// </summary>
     public class ArenaRunner : MonoBehaviour
@@ -106,6 +111,8 @@ namespace SailingGame.AI
         bool view;
         string fixedLevel, pairs;
         int botSeed, weatherSeed, mapSeed;
+        ShipAI.Fix fixAll, fixMix, fixSides;
+        string fixKey = "";
         bool Seeded => botSeed != 0 || weatherSeed != 0 || mapSeed != 0;
         /// <summary>The battle's number in the run: the claimed k with seeds, else this worker's count.</summary>
         int k;
@@ -146,6 +153,22 @@ namespace SailingGame.AI
             botSeed = ArgI("-arenaBotSeed");
             weatherSeed = ArgI("-arenaWeatherSeed");
             mapSeed = ArgI("-arenaMapSeed");
+            bool idle = Has("-arenaFixIdle");
+            foreach (var key in new[] { "-arenaFix", "-arenaFixMix", "-arenaFixSides" })
+            {
+                if (!Has(key)) continue;
+                var f = ShipAI.ParseFixes(Arg(key, ""), idle, out string error);
+                if (f == null)
+                {
+                    Debug.LogError($"[Arena] {key}: {error}. The run is not started");
+                    Application.Quit(2);
+                    enabled = false;
+                    return;
+                }
+                if (key == "-arenaFix") fixAll = f.Value; else if (key == "-arenaFixMix") fixMix = f.Value; else fixSides = f.Value;
+                fixKey += (fixKey.Length > 0 ? " " : "") + key + " " + ShipAI.FixNames(f.Value).Replace(" ", "");
+            }
+            if (fixKey.Length > 0) Debug.Log($"[Arena] fixes on trial: {fixKey}");
 
             runDir = Path.GetFullPath(Arg("-arenaDir", Path.Combine(Path.GetDirectoryName(Application.dataPath) ?? ".", "Logs", "arena", "default")));
             workerDir = Path.Combine(runDir, "w" + worker);
@@ -390,7 +413,8 @@ namespace SailingGame.AI
                 // M20.10: with the bot seed every draw of the battle's sides comes from (botSeed, k), each part from its
                 // own generator and always the same number of draws, so one part never shifts another
                 System.Random root = botSeed != 0 ? new System.Random(Mix(botSeed, k, 1)) : null;
-                System.Random rShips = Sub(root), rLevels = Sub(root), rOwnCaptain = Sub(root), rFoeCaptain = Sub(root), rStart = Sub(root);
+                // rFixes the sixth and last: a new part at the end never changes the parts before (runs before the fixes stay comparable)
+                System.Random rShips = Sub(root), rLevels = Sub(root), rOwnCaptain = Sub(root), rFoeCaptain = Sub(root), rStart = Sub(root), rFixes = Sub(root);
                 int ia = Draw(rShips, ships.Length), ib = Draw(rShips, ships.Length);
                 float pairAt = Draw01(rShips), sideAt = Draw01(rShips), heading = Draw01(rShips) * 360f;
                 PickPair(ships, ref ia, ref ib, pairAt, sideAt);
@@ -414,6 +438,8 @@ namespace SailingGame.AI
                 battle.weatherSeed = weatherSeed != 0 ? Mix(weatherSeed, k, 5) & 0xFFFFFF | 1 : 0;   // < 2^24, as WeatherSystem's own
                 battle.ownDifficulty = Level(rLevels);
                 battle.enemyDifficulty = Level(rLevels);
+                DrawFixes(rFixes, out own.fixes, out foe.fixes);
+                battle.battleFixes = own.fixes & foe.fixes & ShipAI.BattleLevel;
                 battle.battleTime = null; battle.battleState = null; battle.battleClouds = null; battle.battlePrecipitation = null;
                 // The start (distance, bearing, heading) is drawn by BattleManager.Begin, as in the game (M11.4, 2026-12-11; was 300-800 m here)
                 if (view && window.shipCamera != null) { window.shipCamera.target = own.transform; window.shipCamera.SnapToConfigured(); }
@@ -534,6 +560,26 @@ namespace SailingGame.AI
             if (fixedLevel.Length > 0)
                 foreach (var l in levels) if (l != null && string.Equals(l.name, fixedLevel, System.StringComparison.OrdinalIgnoreCase)) return l;
             return levels[drawn];
+        }
+
+        /// <summary>
+        /// M20.11: each side's fixes on trial. One draw for every value of ShipAI.Fix, side A's then side B's, in every battle
+        /// whatever the keys ask: adding a fix to the mix never changes the sets of the others.
+        /// </summary>
+        void DrawFixes(System.Random r, out ShipAI.Fix fa, out ShipAI.Fix fb)
+        {
+            var values = ShipAI.FixValues();
+            fa = fb = fixAll;
+            foreach (var v in values) if (Draw01(r) < 0.5f && (fixMix & v) != 0) fa |= v;
+            foreach (var v in values) if (Draw01(r) < 0.5f && (fixMix & v) != 0) fb |= v;
+            if (fixSides != ShipAI.Fix.None) { if (k % 2 == 0) fa |= fixSides; else fb |= fixSides; }
+        }
+
+        static string FixJson(ShipAI.Fix f)
+        {
+            var s = new StringBuilder("[");
+            foreach (var v in ShipAI.FixValues()) if ((f & v) != 0) s.Append(s.Length > 1 ? "," : "").Append('"').Append(v).Append('"');
+            return s.Append(']').ToString();
         }
 
         // ------------------------------------------------------------------ seeds (M20.10)
@@ -831,7 +877,8 @@ namespace SailingGame.AI
                 $"\"n\":{k},\"worker\":{worker},\"probe\":{F(ShipAI.ProbeChance)},\"step\":{step},{SeedsJson()}," +
                 $"\"a\":\"{Esc(a.ai.name)}\",\"aClass\":\"{Esc(a.cls)}\",\"aLevel\":\"{Esc(a.ai.difficulty != null ? a.ai.difficulty.name : "?")}\",\"aTwa\":{F(a.twaStart)}," +
                 $"\"b\":\"{Esc(b.ai.name)}\",\"bClass\":\"{Esc(b.cls)}\",\"bLevel\":\"{Esc(b.ai.difficulty != null ? b.ai.difficulty.name : "?")}\",\"bTwa\":{F(b.twaStart)}," +
-                $"\"startDist\":{F(battle.startDistance)},\"startBearing\":{F(battle.startBearing)},\"startTurn\":{F(battle.startTurn)}");
+                $"\"startDist\":{F(battle.startDistance)},\"startBearing\":{F(battle.startBearing)},\"startTurn\":{F(battle.startTurn)}," +
+                $"\"aFixes\":{FixJson(a.ai.fixes)},\"bFixes\":{FixJson(b.ai.fixes)},\"battleFixes\":{FixJson(battle.battleFixes)},\"fixKey\":\"{Esc(fixKey)}\"");
         }
 
         void SideJson(string key, Side s, bool won)
@@ -843,7 +890,7 @@ namespace SailingGame.AI
             float n = Mathf.Max(s.samples, 1);
             sb.Append(",\"").Append(key).Append("\":{");
             sb.Append($"\"ship\":\"{Esc(s.ai.name)}\",\"class\":\"{Esc(s.cls)}\",\"level\":\"{Esc(s.ai.difficulty != null ? s.ai.difficulty.name : "?")}\"");
-            sb.Append($",\"won\":{(won ? "true" : "false")},\"end\":\"{end}\"");
+            sb.Append($",\"won\":{(won ? "true" : "false")},\"end\":\"{end}\",\"fixes\":{FixJson(s.ai.fixes)}");
             if (t != null && t.Struck && !string.IsNullOrEmpty(s.ai.StrikeReason)) sb.Append($",\"strikeWhy\":\"{s.ai.StrikeReason}\"");
             if (s.ai.Captain != null) sb.Append(",\"captain\":").Append(s.ai.Captain.RecordLine());
             if (d != null)
@@ -896,6 +943,7 @@ namespace SailingGame.AI
             if (isl != null && isl.Map != null) sb.Append($",\"mapSeed\":{isl.lastSeed},\"mapTheme\":\"{isl.Map.theme}\",\"spotFound\":{(isl.LastSpotFound ? "true" : "false")}");
             if (mapFailed) sb.Append(",\"mapFailed\":true");
             sb.Append($",\"startDist\":{F(battle.startDistance)},\"startBearing\":{F(battle.startBearing)},\"startTurn\":{F(battle.startTurn)},\"probe\":{F(ShipAI.ProbeChance)}");
+            sb.Append($",\"battleFixes\":{FixJson(battle.battleFixes)},\"fixKey\":\"{Esc(fixKey)}\"");
             SideJson("a", a, winner == "A");
             SideJson("b", b, winner == "B");
             sb.Append('}');

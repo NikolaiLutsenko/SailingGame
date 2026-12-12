@@ -97,6 +97,8 @@ namespace SailingGame.AI
         [System.NonSerialized] public System.Random startRng;
         /// <summary>The arena's weather seed (M20.10): this battle's weather from this seed; 0 = a new one</summary>
         [System.NonSerialized] public int weatherSeed;
+        /// <summary>Fixes on trial that change the battle, not one ship (ShipAI.BattleLevel, M20.11): the arena sets them</summary>
+        [System.NonSerialized] public ShipAI.Fix battleFixes;
         /// <summary>The bot in the player's place (arena), or null.</summary>
         ShipAI OwnAI => arena && player != null ? player.GetComponent<ShipAI>() : null;
         public float StartedAt => startedAt;

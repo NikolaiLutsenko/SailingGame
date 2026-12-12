@@ -23,6 +23,9 @@ param(
     [int]$BotSeed = -1,         # M20.10: the same ships, levels, captains and start in battle n of every run with this seed; 0 = random (default)
     [int]$WeatherSeed = -1,     # M20.10: the same weather and wind in battle n; 0 = random
     [int]$MapSeed = -1,         # M20.10: the same map and place on it in battle n (a new map every battle); 0 = random
+    [string]$Fix = '',          # M20.11: fixes on trial in both ships of every battle, 'A,B'; 'none' clears the run's
+    [string]$FixMix = '',       # each ship each of these with a chance of 50%
+    [string]$FixSides = '',     # side A with them, B without; the next battle the other way round
     [string]$Extra = '',        # more command-line keys for every copy, e.g. '-arenaOceanEvery 10' (this start only)
     [int]$Jobs = 2,             # Unity job threads a copy (a copy with all 31 fights the other copies for the cores)
     [int]$MaxWorkers = 32,      # the most copies a start gives (one for each processor thread; M20.8: 24 is the best here)
@@ -75,6 +78,11 @@ switch ($Command) {
         if ($Probe -ge 0) { $cfg.probe = $Probe }
         if ($Level) { $cfg.level = $Level }
         if ($Pairs) { $cfg | Add-Member -NotePropertyName pairs -NotePropertyValue $Pairs -Force }
+        # Fixes on trial (M20.11): the run's, kept in run.json like the seeds
+        foreach ($s in @(@('fix', $Fix), @('fixMix', $FixMix), @('fixSides', $FixSides))) {
+            if ($s[1]) { $cfg | Add-Member -NotePropertyName $s[0] -NotePropertyValue $(if ($s[1] -eq 'none') { '' } else { $s[1] }) -Force }
+            elseif (-not ($cfg.PSObject.Properties.Name -contains $s[0])) { $cfg | Add-Member -NotePropertyName $s[0] -NotePropertyValue '' -Force }
+        }
         # The seeds are the run's: kept in run.json, a restart goes on with them (M20.10)
         foreach ($s in @(@('botSeed', $BotSeed), @('weatherSeed', $WeatherSeed), @('mapSeed', $MapSeed))) {
             if ($s[1] -ge 0) { $cfg | Add-Member -NotePropertyName $s[0] -NotePropertyValue $s[1] -Force }
@@ -100,6 +108,9 @@ switch ($Command) {
             if ($cfg.botSeed) { $a += @('-arenaBotSeed', $cfg.botSeed) }
             if ($cfg.weatherSeed) { $a += @('-arenaWeatherSeed', $cfg.weatherSeed) }
             if ($cfg.mapSeed) { $a += @('-arenaMapSeed', $cfg.mapSeed) }
+            if ($cfg.fix) { $a += @('-arenaFix', $cfg.fix) }
+            if ($cfg.fixMix) { $a += @('-arenaFixMix', $cfg.fixMix) }
+            if ($cfg.fixSides) { $a += @('-arenaFixSides', $cfg.fixSides) }
             if (-not $Graphics) { $a += '-nographics' }   # M20.8: rules only, the copy opens no graphics device
             if ($Extra) { $a += $Extra.Split(' ', [StringSplitOptions]::RemoveEmptyEntries) }
             $p = Start-Process -FilePath $Exe -ArgumentList $a -WindowStyle Hidden -PassThru
@@ -121,7 +132,7 @@ switch ($Command) {
             }
         }
         ConvertTo-Json $ids | Set-Content $pidPath -Encoding utf8
-        Write-Host "Arena '$Run': $($cfg.workers) copies, $($cfg.battles) battles shared by all (~$per each), step $($cfg.step), probe $($cfg.probe), seeds bot $($cfg.botSeed) weather $($cfg.weatherSeed) map $($cfg.mapSeed). Folder: $runDir"
+        Write-Host "Arena '$Run': $($cfg.workers) copies, $($cfg.battles) battles shared by all (~$per each), step $($cfg.step), probe $($cfg.probe), seeds bot $($cfg.botSeed) weather $($cfg.weatherSeed) map $($cfg.mapSeed)$(if ($cfg.fix -or $cfg.fixMix -or $cfg.fixSides) { ", fixes: all '$($cfg.fix)' mix '$($cfg.fixMix)' sides '$($cfg.fixSides)'" }). Folder: $runDir"
         Write-Host "Progress: arena.ps1 report -Run $Run   |   stop: arena.ps1 stop -Run $Run"
     }
     'stop' {

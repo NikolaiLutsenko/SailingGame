@@ -1928,6 +1928,114 @@ def v40_research(run, B):
                 + ', '.join(f'{a}+{c2} {n2}' for (a, c2), n2 in collections.Counter(x['modes'] for x in v).most_common(3)))
 
 
+def fixes_section(B, S):
+    """Section 20 (M20.11): the bot fixes on trial — what each did, from the run's random sets."""
+    names = sorted({f for b in B for s in ('a', 'b') for f in b[s].get('fixes', [])})
+    if not names:
+        return
+    V = [b for b in B if b['outcome'] != 'aborted']
+    say('\n' + '=' * 100)
+    say(f'20. FIXES ON TRIAL (M20.11): {", ".join(names)}; {len(V)} battles; key "{V[0].get("fixKey", "") if V else ""}"')
+    say('=' * 100)
+
+    def has(s, f):
+        return f in s.get('fixes', [])
+
+    def count(b, f):
+        return has(b['a'], f) + has(b['b'], f)
+
+    def share(v, pred):
+        n = len(v)
+        if not n:
+            return float('nan'), float('nan')
+        p = sum(1 for b in v if pred(b)) / n
+        return p, math.sqrt(max(p * (1 - p), 1e-9) / n)
+
+    def wind_band(b):
+        w = b.get('wind', 0)
+        return '0-6' if w < 6 else '6-12' if w < 12 else '12+'
+
+    def no_win(b):
+        return b['winner'] == ''
+
+    verdicts = []
+    for f in names:
+        say(f'\n-- {f} --')
+        say('   ships with it   battles  no winner        broke off  time out  escaped')
+        cells = {}
+        for c in (0, 1, 2):
+            v = [b for b in V if count(b, f) == c]
+            cells[c] = v
+            if not v:
+                continue
+            p, se = share(v, no_win)
+            say(f'   {c}               {len(v):6d}   {p * 100:5.1f}% ± {se * 100:4.1f}   {share(v, lambda b: b["outcome"] == "broke off")[0] * 100:5.1f}%   '
+                f'{share(v, lambda b: b["outcome"] == "time out")[0] * 100:5.1f}%   {share(v, lambda b: "escaped" in b["outcome"])[0] * 100:5.1f}%')
+        p0, s0 = share(cells[0], no_win)
+        p2, s2 = share(cells[2], no_win)
+        diff, dse = p2 - p0, math.sqrt(s0 ** 2 + s2 ** 2) if cells[0] and cells[2] else float('nan')
+        worse_band = []
+        say('   no winner by wind, 0 ships with it -> 2:')
+        for band in ('0-6', '6-12', '12+'):
+            a0, e0 = share([b for b in cells[0] if wind_band(b) == band], no_win)
+            a2, e2 = share([b for b in cells[2] if wind_band(b) == band], no_win)
+            if math.isfinite(a0) and math.isfinite(a2):
+                say(f'      {band:5s} m/s  {a0 * 100:5.1f}% -> {a2 * 100:5.1f}%  ({(a2 - a0) * 100:+.1f} ± {math.sqrt(e0 ** 2 + e2 ** 2) * 100:.1f} pp)')
+                if a2 - a0 > 2 * math.sqrt(e0 ** 2 + e2 ** 2):
+                    worse_band.append(band)
+        say('   no winner by class, 0 -> 2:')
+        for c in sorted({cls(b['a']) for b in V}):
+            a0, _ = share([b for b in cells[0] if cls(b['a']) == c], no_win)
+            a2, _ = share([b for b in cells[2] if cls(b['a']) == c], no_win)
+            if math.isfinite(a0) and math.isfinite(a2):
+                say(f'      {c:12s}  {a0 * 100:5.1f}% -> {a2 * 100:5.1f}%')
+        # one with it, one without: who wins
+        one = [b for b in cells[1] if b['winner']]
+        won = sum(1 for b in one if has(b['a' if b['winner'] == 'A' else 'b'], f))
+        pw = won / len(one) if one else float('nan')
+        sew = math.sqrt(max(pw * (1 - pw), 1e-9) / len(one)) if one else float('nan')
+        say(f'   one ship with it, a winner: {len(one)} battles, the ship with it won {pw * 100:.1f}% ± {sew * 100:.1f}')
+        wi = [s['res'] for s in S if has(s, f)]
+        wo = [s['res'] for s in S if not has(s, f)]
+        if wi and wo:
+            say(f'   win residual (class x class x level x level taken out): with it {m(wi):+.3f}, without {m(wo):+.3f} (ships {len(wi)} / {len(wo)})')
+        say('   behaviour, ships with it / without:')
+        for k, fn in METRICS.items():
+            xi = [x for x in (fn(s) for s in S if has(s, f)) if x is not None]
+            xo = [x for x in (fn(s) for s in S if not has(s, f)) if x is not None]
+            if len(xi) >= 10 and len(xo) >= 10:
+                say(f'      {k:16s} {m(xi):8.3f} / {m(xo):8.3f}')
+        for k in ('shoreHits', 'avgSpeed', 'avgSail', 'minDist', 'avgDist', 'letPass'):
+            xi = [s.get(k, 0) for s in S if has(s, f)]
+            xo = [s.get(k, 0) for s in S if not has(s, f)]
+            if xi and xo:
+                say(f'      {k:16s} {m(xi):8.3f} / {m(xo):8.3f}')
+        if not (cells[0] and cells[2]):
+            v = 'too few battles'
+        elif diff <= -0.03 and -diff > 2 * dse and not worse_band and (not one or pw >= 0.5 - sew):
+            v = 'BETTER'
+        elif diff > 2 * dse or worse_band or (one and pw < 0.5 - 2 * sew):
+            v = 'WORSE'
+        else:
+            v = 'no change seen'
+        verdicts.append((f, v, diff, dse, pw))
+    if len(names) > 1:
+        say('\n-- pairs of fixes: no winner when both / only the first / only the second / neither (ships with it in the battle) --')
+        for i, f in enumerate(names):
+            for g in names[i + 1:]:
+                cell = collections.defaultdict(list)
+                for b in V:
+                    cell[(count(b, f) > 0, count(b, g) > 0)].append(b)
+                if min(len(x) for x in cell.values()) < 150 or len(cell) < 4:
+                    say(f'   {f} x {g}: fewer than 150 battles in a cell, not shown')
+                    continue
+                say(f'   {f} x {g}: ' + '  '.join(f'{lab} {share(cell[key], no_win)[0] * 100:.1f}% ({len(cell[key])})'
+                                                for lab, key in (('both', (True, True)), ('first', (True, False)), ('second', (False, True)), ('neither', (False, False)))))
+    say('\n-- verdicts (M20.11 "when a fix is accepted"; a find in a mix is confirmed by a paired run) --')
+    for f, v, d, e, pw in verdicts:
+        say(f'   {f:16s} {v:15s} no winner 0 -> 2 ships: {d * 100:+.1f} ± {e * 100:.1f} pp; with it won {pw * 100:.0f}% of one-against-one')
+
+
 def pair(run_a, run_b):
     """M20.10: two runs with the same seeds, battle n against battle n. Checks that what the seeds fix matched, then the
     paired differences B - A: McNemar for shares (won / no winner), paired t for numbers."""
@@ -1963,6 +2071,8 @@ def pair(run_a, run_b):
     only_a, only_b = sorted(set(A) - set(Bx)), sorted(set(Bx) - set(A))
     if only_a or only_b:
         say(f'   only in {name_a}: {len(only_a)} {only_a[:10]};  only in {name_b}: {len(only_b)} {only_b[:10]}')
+    same_fix_key = ka.get('fixKey', '') == kb.get('fixKey', '')
+    say(f'   fix keys: ' + (f'the same ("{ka.get("fixKey", "")}"), sets compared' if same_fix_key else f'"{ka.get("fixKey", "")}" / "{kb.get("fixKey", "")}", sets not compared'))
     both = sorted(set(A) & set(Bx))
     # Cut short (hung 30 min) or with a map that failed to build: not a comparison of the same battle
     dropped = [n for n in both if 'aborted' in (A[n]['outcome'], Bx[n]['outcome']) or A[n].get('mapFailed') or Bx[n].get('mapFailed')]
@@ -1978,6 +2088,8 @@ def pair(run_a, run_b):
                 cap = b[s].get('captain') or {}
                 c[s] = (b[s]['class'], b[s]['level'], tuple(sorted((cap.get('axes') or {}).items())), tuple(sorted((cap.get('tricks') or {}).items())))
             c['start'] = (round(b['startDist'], 1), round(b['startBearing'], 1), round(b['startTurn'], 1))
+            if same_fix_key:   # the same fix keys: the same sets (M20.11); "with a fix against without" — not compared
+                c['fixes'] = (tuple(b['a'].get('fixes', [])), tuple(b['b'].get('fixes', [])), tuple(b.get('battleFixes', [])))
         if fixed_weather:
             c['weather'] = (b.get('weatherSeed'), b.get('weather'), b.get('timeOfDay'), round(b.get('wind', 0), 2), round(b.get('windFrom', 0), 1))
         if fixed_map:
@@ -2064,6 +2176,11 @@ def main():
         with open(os.path.join(run, 'analysis_v40.txt'), 'w', encoding='utf-8') as f:
             f.write('\n'.join(out_lines) + '\n')
         return
+    if '--only' in args and args[args.index('--only') + 1] == 'fixes':   # section 20 alone -> analysis_fixes.txt
+        fixes_section(B, S)
+        with open(os.path.join(run, 'analysis_fixes.txt'), 'w', encoding='utf-8') as f:
+            f.write('\n'.join(out_lines) + '\n')
+        return
     if '--only' in args and args[args.index('--only') + 1] == 'decisions':
         decisions(run, min(n, 500), seed)
         with open(os.path.join(run, 'analysis_decisions.txt'), 'w', encoding='utf-8') as f:
@@ -2086,6 +2203,7 @@ def main():
         close_in(run, min(n, 500), seed, 'AI: put off repairs', 'AI: repair under fire', 'put off repairs')
         research(run, B, min(n, 500), seed)
         v40_research(run, B)
+    fixes_section(B, S)
     with open(os.path.join(run, 'analysis.txt'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(out_lines) + '\n')
     print('\n->', os.path.join(run, 'analysis.txt'))
