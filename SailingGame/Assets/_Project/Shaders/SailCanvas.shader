@@ -401,10 +401,16 @@ Shader "SailingGame/SailCanvas"
 
                 // Cloth the grid draws out over more room than it has (a staysail's cloth running out of its heap into
                 // the sail while it is set or taken in): its pattern would streak into lines, so there it fades to plain
-                // canvas. drawn = UV metres per metre of the surface, the least of the two screen directions (1 = true)
+                // canvas. stretch = metres of the surface per UV metre along each of the cloth's two directions, the larger
+                // (2026-12-12: measured over both together, a sail drawn out one way only, the spanker at its mast, was
+                // missed and its hoops streaked out); 1 = true
                 float3 dpx = ddx(posWS), dpy = ddy(posWS);
-                float drawn = min(length(ddx(m)) * rsqrt(max(dot(dpx, dpx), 1e-12)), length(ddy(m)) * rsqrt(max(dot(dpy, dpy), 1e-12)));
-                float plain = smoothstep(0.25, 0.6, drawn);
+                float2 dmx = ddx(m), dmy = ddy(m);
+                float det = dmx.x * dmy.y - dmy.x * dmx.y;
+                float3 alongU = dpx * dmy.y - dpy * dmx.y;      // * 1/det: surface per UV metre along m.x
+                float3 alongV = dpy * dmx.x - dpx * dmy.x;      // along m.y
+                float stretch = sqrt(max(dot(alongU, alongU), dot(alongV, alongV))) / max(abs(det), 1e-12);
+                float plain = 1.0 - smoothstep(1.7, 4.0, stretch);
 
                 // --- Fine shape -> normal (surface gradient, no tangents needed)
                 // no wind waves on a roll, fewer on a sail hanging in its gear
@@ -621,7 +627,7 @@ Shader "SailingGame/SailCanvas"
                         float dy = abs(frac(m.y / 0.65 + 0.5) - 0.5) * 0.65;
                         tie = max(tie, (1.0 - smoothstep(0.03, 0.03 + aa.y, dy)) * (1.0 - smoothstep(0.06, 0.06 + aa.x, m.x)));
                     }
-                    albedo = lerp(albedo, half3(0.34, 0.27, 0.19), tie * tieFade);
+                    albedo = lerp(albedo, half3(0.34, 0.27, 0.19), tie * tieFade * plain);
                 }
 
                 // Wet canvas: darker, greyer (MECHANICS.md M14.7)
