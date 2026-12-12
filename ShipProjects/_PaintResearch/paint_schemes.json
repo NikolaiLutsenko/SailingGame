@@ -1,0 +1,53 @@
+{
+  "_comment": "Issue #105 paint research, 2026-12-12. Colours = albedo sRGB for oil paint (not photo values). Zones: 'main_wale' = the wale(s) under the lowest port row; 'port_band_N' = strake carrying gun-deck N ports (1 = lowest), from just under the port sills to just over the lintels; 'between_N' = strake between port band N and N+1; 'upper' = from the top port band to the rail; 'frieze' = band just under the rail/at quarterdeck-forecastle bulwark; 'bottom' = below waterline (boot-top = how far it shows above WL). recommended=true marks the pick.",
+  "palette": {
+    "black_blacking": "#1E1D1B", "graphite_1805": "#3C4048", "ochre_yellow_RN": "#C8A04A", "ochre_salmon_1805": "#E2C3A2",
+    "ochre_pale_RU": "#D2B562", "red_ochre_almagre": "#9E3A26", "red_inside_vermilion": "#B03222", "red_lead_bulwark": "#8E2A1E",
+    "white_lead_offwhite": "#DCD4BF", "white_stuff_bottom": "#D8D0B8", "copper_new": "#B4703E", "copper_weathered": "#6E8A72",
+    "varnish_bright_oak": "#B07A45", "natural_tarred_oak": "#5A3E28", "prussian_blue_frieze": "#2F4C7A", "green_verdigris_RU": "#3F6B4E",
+    "gilt": "#B8913A", "deck_holystoned": "#BDB29A", "spar_natural_oiled": "#B08A58", "masthead_black": "#1E1D1B"
+  },
+  "HMSVictory": [
+    {"id": "A", "name": "1765-1778 as launched (bright sides)", "sources": ["NMM SLR0512 https://www.rmg.co.uk/collections/objects/rmgc-object-66473"],
+     "zones": {"main_wale": "black_blacking", "between_all": "varnish_bright_oak", "port_bands": "varnish_bright_oak", "frieze": "prussian_blue_frieze + gilt scroll", "upper": "varnish_bright_oak", "bulwark_inside": "red_lead_bulwark", "port_lids_out": "varnish_bright_oak", "port_lids_in": "red_inside_vermilion", "bottom": "white_stuff_bottom (boot-top 0.2 m)", "stern": "natural carving + blue panels + gilt"},
+     "note": "conflicts with Ajax (same RN 1765 rule) - do not use both"},
+    {"id": "B", "name": "1791-1793 all-ochre (Dodd / Swaine)", "sources": ["NMM BHC3694 https://rmg.co.uk/collections/objects/rmgc-object-15167", "NMM BHC3696 https://rmg.co.uk/collections/objects/rmgc-object-15169"],
+     "zones": {"main_wale": "black_blacking", "channel_wale": "black_blacking", "port_bands_and_between": "ochre_yellow_RN (one colour, no black between rows)", "upper": "ochre_yellow_RN", "frieze": "red_ochre_almagre thin", "bulwark_inside": "red_lead_bulwark", "port_lids_out": "ochre_yellow_RN", "port_lids_in": "red_inside_vermilion", "bottom": "copper_new (coppered March 1780, 3923 sheets)", "stern": "ochre + gilt, blue-green windows panels"}},
+    {"id": "C", "recommended": true, "name": "1805 Trafalgar per 2015 paint analysis (graphite + salmon chequer)", "sources": ["https://historicdockyard.co.uk/news-and-stories/hms-victory-to-be-re-painted-in-battle-of-trafalgar-colours-after-210-years/", "Mariner's Mirror 2013 doi:10.1080/00253359.2013.815993"],
+     "zones": {"main_wale": "graphite_1805", "port_band_1..3": "ochre_salmon_1805", "between_1..3": "graphite_1805", "upper": "graphite_1805", "frieze": "none (plain)", "bulwark_inside": "ochre_yellow_RN (1805 inside pale ochre) or red_lead_bulwark", "port_lids_out": "graphite_1805 (chequer)", "port_lids_in": "red_inside_vermilion", "bottom": "copper_weathered/copper_new", "masts": "spar_natural_oiled, mastheads/tops/caps black, yards black", "stern": "salmon ochre + black, small gilt"},
+     "material": "matte oil paint, graphite slightly satin; salmon chalky"}
+  ],
+  "SantisimaTrinidad": [
+    {"id": "A", "recommended": true, "name": "1805 Trafalgar: BLACK hull, red strakes only along port rows, thin white fillets", "sources": ["Museo Naval Madrid model (Commons 27_Museo_Naval_Madrid_Ni.JPG)", "NMM SLR2745 https://www.rmg.co.uk/collections/objects/rmgc-object-539227"],
+     "zones": {"default_sides": "black_blacking", "port_band_1..4": "red_ochre_almagre (strake height = port height + ~0.15 m)", "fillets": "white_lead_offwhite 0.05 m above and below every red band", "between": "black_blacking", "bulwark_inside": "red_inside_vermilion", "port_lids_out": "black_blacking", "port_lids_in": "red_inside_vermilion", "bottom": "copper_new (Spanish navy coppered by 1790s) or BottomWood", "stern": "red/black + heavy gilt, blue-green window panels"},
+     "material": "red = dull iron-oxide, matte; black = tar blacking satin"},
+    {"id": "B", "name": "1781 ordinance / 1797 St Vincent: black with ochre-yellow ('amarillo rojizo') battery strakes", "sources": ["Berenguer drawing, Museo Naval (Commons Santisima_Trinidad_Berlingueromuseonavalmadrid.jpg)", "shipsofscale 'Was Santa Ana painted or not?' (1781 Real Orden quote)"],
+     "zones": {"default_sides": "black_blacking", "port_band_1..4": "#C9953F (reddish yellow ochre)", "bulwark_inside": "red_inside_vermilion", "bottom": "white_stuff_bottom"},
+     "note": "close to Victory B - avoid"},
+    {"id": "C", "name": "1769 as built: bright varnished sides, black wales, gilt-moulded black upper strake (arsenal-model style)", "sources": ["Museo Naval Madrid 68-gun model 1782 (Commons)"],
+     "zones": {"default_sides": "varnish_bright_oak", "wales": "black_blacking", "upper": "black_blacking + gilt mouldings", "port_lids_in": "red_inside_vermilion", "bottom": "white_stuff_bottom"},
+     "note": "close to Ajax - avoid"}
+  ],
+  "BonHommeRichard": [
+    {"id": "A", "name": "Duc de Duras as East-Indiaman (Lorient 1765): black with off-white port strakes", "sources": ["NMM SLR0478 La Paix 1764 https://www.rmg.co.uk/collections/objects/rmgc-object-66472"],
+     "zones": {"default_sides": "black_blacking", "port_band_12pdr": "white_lead_offwhite", "port_band_upper_qd": "white_lead_offwhite", "wales": "black_blacking", "bulwark_inside": "red_lead_bulwark", "port_lids_out": "black_blacking", "bottom": "white_stuff_bottom aged #B9A877 (boot-top 0.3 m)", "stern": "black + red + blue, gilt arms"}},
+    {"id": "B", "recommended": true, "name": "1779 Continental Navy 'solid black sides' + red (Boudriot colour sheet; Elliott, NavSource)", "sources": ["https://navsource.org/archives/09/86/86292.htm", "Boudriot, Bonhomme Richard 1779 (ANCRE) review https://www.shipsofscale.com/sosforums/goto/post?id=289067", "W. Elliott painting (Commons)"],
+     "zones": {"default_sides": "black_blacking (all strakes incl. port bands)", "wales": "black_blacking (texture differs: thicker, glossier tar)", "frieze_under_rail": "red_ochre_almagre 0.35-0.4 m", "rail_cap": "black_blacking", "bulwark_inside": "red_lead_bulwark", "port_lids_out": "black_blacking", "port_lids_in": "red_inside_vermilion", "bottom": "white_stuff_bottom (NOT copper; boot-top 0.3 m)", "masts": "spar_natural_oiled, tops/caps black", "stern": "black + red, little gilt"},
+     "material": "tarry black, satin, salt-streaked; red matte"}
+  ],
+  "HMSAjax": [
+    {"id": "A", "recommended": true, "name": "1765 bright sides + blue friezes (current, keep & refine)", "sources": ["NMM Bellona SLR0338 https://www.rmg.co.uk/collections/objects/rmgc-object-66299", "NMM Richmond-class c.1757 https://www.rmg.co.uk/collections/objects/rmgc-object-66458", "NMM Winchelsea c.1764 https://www.rmg.co.uk/collections/objects/rmgc-object-66277"],
+     "zones": {"default_sides": "varnish_bright_oak (honey, satin varnish)", "main_wales": "black_blacking", "channel_wale": "black_blacking", "frieze_qd_fc": "prussian_blue_frieze, white/gilt scroll", "rail_cap": "black_blacking", "bulwark_inside": "red_lead_bulwark", "port_lids_out": "varnish_bright_oak", "port_lids_in": "red_inside_vermilion", "bottom": "white_stuff_bottom (no copper before 1779-80)"},
+     "material": "only varnished ship in the game - keep warm honey, not ochre paint"},
+    {"id": "B", "name": "1777-1780 Navy Board order: Stockholm tar + red ochre sides, black wales", "sources": ["Vale, Mariner's Mirror 2020 (RN colour schemes 1775-1815) https://eld.bl.uk/catalog/100099637189_0x000001"],
+     "zones": {"default_sides": "#7A3A26 (tar + red ochre, dull brown-red)", "wales": "black_blacking", "frieze": "black_blacking", "bulwark_inside": "red_lead_bulwark", "bottom": "white_stuff_bottom"}}
+  ],
+  "AleksandrFrigate": [
+    {"id": "A", "recommended": true, "name": "1790 museum reconstruction (Finnish Heritage Agency): pale yellow sides, black wales and lower hull", "sources": ["https://sketchfab.com/3d-models/russian-archipelago-frigate-svjatoi-nikolai-3e89828a09fa4a7e840a4ab3ce5482e2", "1780 Admiralty order yellow/black (tsushima.su forum, Posyet ref)"],
+     "zones": {"default_sides": "ochre_pale_RU (lighter, more lemon than RN)", "wales_and_hull_below_ports": "black_blacking", "upper_strake": "green_verdigris_RU (instead of red; B accent)", "bulwark_inside": "red_lead_bulwark", "port_lids_out": "black_blacking", "port_lids_in": "red_inside_vermilion", "bottom": "white_stuff_bottom", "masts": "mastheads, tops, caps, yard ends black"}},
+    {"id": "B", "name": "Petrine-tradition yellow + green upper works (Shtandart)", "sources": ["Shtandart 1703 replica (Commons)", "flot.com 'Архитектура и убранство корабля': sides yellow, green, light blue or blue, no strict rule"],
+     "zones": {"default_sides": "#D6B23C", "wales": "black_blacking", "upper/bulwark_out": "green_verdigris_RU", "frieze": "red_ochre_almagre thin", "bottom": "white_stuff_bottom"}},
+    {"id": "C", "name": "Wartime tarred (built in haste 1788-90): natural oiled/tarred oak, black wales, red upper strake", "sources": ["Hackert, Chesma series 1771-72 for Catherine II (Commons)"],
+     "zones": {"default_sides": "natural_tarred_oak", "wales": "black_blacking", "upper": "red_ochre_almagre", "bottom": "white_stuff_bottom"}}
+  ]
+}
