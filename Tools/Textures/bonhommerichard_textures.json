@@ -1,0 +1,101 @@
+{
+ "_comment": "Bon Homme Richard's own texture set (generate_comfy.py). replaces = the shared texture it stands in for on this ship (build_params texture_overrides). Kit painting notes: dark walnut sides, dark-brown wales, ivory-white bottom to the waterline, red inside the bulwarks; the model photo on sheet 1: a light band along the gun ports. size: 4096 hull/deck, 2048 secondary wood/canvas, 1024 small fittings.",
+ "out_dir": "SailingGame/Assets/_Project/Art/Ships/BonHommeRichard/textures",
+ "seed": 1779,
+ "suffix": "seamless tileable texture, the planks fill the entire frame edge to edge, tight joints, flat orthographic view, even diffuse overcast lighting, no shadows, no vignette, no borders, photorealistic, highly detailed",
+ "textures": {
+  "BHR_Walnut": {
+   "replaces": "Plank_02",
+   "normal": 1.6,
+   "size": 4096,
+   "prompt": "ship hull planks running vertically, 8 long narrow oak planks stained dark walnut brown and varnished, satin sheen worn dull by salt, visible wood grain, a few treenail plugs, faint pale salt streaks and darker tar seams",
+   "_tint_note": "2026-12-12: 0.72/0.66/0.6 -> x1.2 (the side read too dark in game, MECHANICS.md M13.8)",
+   "tint": [
+    0.88,
+    0.79,
+    0.71
+   ]
+  },
+  "BHR_Black": {
+   "replaces": "Plank_02",
+   "normal": 1.6,
+   "size": 4096,
+   "seed": 1781,
+   "_note": "2026-12-12 issue #105: scheme B '1779 solid black + red' (user) - black sides instead of BHR_Walnut",
+   "prompt": "ship hull planks running vertically, 8 long narrow oak planks painted flat matte black with lamp-black and tar paint, old period paint worn dull by sea and sun, faint pale grey salt streaks and runs, slightly lighter worn plank edges, fine cracks in the paint, a few treenail plugs, not glossy",
+   "tint": [
+    0.9,
+    0.88,
+    0.86
+   ]
+  },
+  "BHR_Ochre": {
+   "replaces": "Plank_04",
+   "normal": 1.4,
+   "size": 4096,
+   "seed": 8,
+   "prompt": "ship hull planks running vertically, 8 narrow planks painted with dull pale yellow ochre lead paint, weathered and slightly dirty, fine cracks in the paint, a little brown wood showing at the edges",
+   "tint": [
+    0.9,
+    0.8,
+    0.62
+   ]
+  },
+  "BHR_Ivory": {
+   "replaces": "Plank_05",
+   "normal": 1.6,
+   "size": 4096,
+   "seed": 23,
+   "prompt": "ship bottom planks running vertically, 8 long narrow planks coated with ivory off-white tallow and white lead paying stuff, uneven greasy brushed coat, slightly yellowed, faint grey water stains, plain surface without fittings"
+  },
+  "BHR_Deck": {
+   "replaces": "deck",
+   "normal": 2.0,
+   "size": 4096,
+   "rotate": 90,
+   "seed": 7,
+   "tint": [
+    0.86,
+    0.82,
+    0.76
+   ],
+   "prompt": "ship deck planks running vertically, 8 long narrow pine planks with staggered butt joints, dark pitch-caulked seams, pale grey-brown sun-bleached weathered wood, scrubbed, faint rope marks and water stains"
+  },
+  "BHR_Wale": {
+   "replaces": "Plank_01",
+   "normal": 1.6,
+   "size": 2048,
+   "seed": 3,
+   "prompt": "ship wale planks running vertically, 8 narrow thick oak planks painted very dark brown almost black, worn satin paint, scuffed edges, fine cracks"
+  },
+  "BHR_Red": {
+   "replaces": "Plank_03",
+   "normal": 1.4,
+   "size": 2048,
+   "seed": 9,
+   "prompt": "ship planks running vertically, 8 narrow planks painted flat matte red ochre, faded and dusty, small chips showing brown wood, faint grime"
+  },
+  "BHR_Wood": {
+   "replaces": "WoodPlain_01",
+   "normal": 1.4,
+   "size": 2048,
+   "seed": 2,
+   "prompt": "close-up of one planed pine timber surface, pale warm honey colour, fine straight grain running vertically, two small knots, lightly worn, no gaps"
+  },
+  "BHR_Fittings": {
+   "replaces": "WoodBrown",
+   "normal": 1.6,
+   "size": 1024,
+   "seed": 4,
+   "prompt": "close-up of old dark brown oak timber, coarse straight grain running vertically, worn and oiled, a few nail holes, no gaps"
+  },
+  "BHR_Canvas": {
+   "replaces": "Sail.002",
+   "normal": 1.0,
+   "size": 2048,
+   "seed": 6,
+   "prompt": "macro photo of heavy hemp sailcloth fabric, coarse plain weave, warm light beige colour, faint stains",
+   "suffix": "seamless tileable texture, the fabric fills the entire frame, flat orthographic view, even diffuse lighting, no shadows, no folds, no seams, no borders, photorealistic, highly detailed"
+  }
+ }
+}

@@ -1,0 +1,862 @@
+{
+ "_comment": "Bon Homme Richard (1779; ex-East Indiaman Duc de Duras). Italian kit plans, sheets 1-4 (Plans/). Keel px = Plans/Previews/sheer_keel.png: sheet 1 side view cropped at (1110, 1000) full px and scaled 0.0225 -> 0.04118 m/px, bow left. Heights in m above the keel bottom. Stations: bulkheads of sheet 3 (0.0225 m/px), at the dotted bulkhead lines of sheet 1 (keel-piece slots of sheet 3 match their spacing). See ../NOTES.md.",
+ "name": "BonHommeRichard",
+ "outlines": "outlines_raw.json",
+ "scale_bulkhead": 0.0225,
+ "scale_keel": 0.04118,
+ "keel_bottom_px": 899,
+ "planking": 0.15,
+ "stations": {
+  "B02": 283,
+  "B03": 352,
+  "B04": 427,
+  "B05": 545,
+  "B06": 641,
+  "B07": 762,
+  "B08": 860,
+  "B09": 982,
+  "B10": 1083,
+  "B11": 1151
+ },
+ "interpolate": {
+  "B09": [
+   "B08",
+   "B10"
+  ]
+ },
+ "stem": {
+  "forefoot_until_px_y": 742,
+  "head_px": [
+   224,
+   672
+  ],
+  "beakhead_flat": 0.2,
+  "above_head_rake": 0.05
+ },
+ "stern": {
+  "post_px_x": 1238,
+  "counter": [
+   [
+    0.0,
+    1238
+   ],
+   [
+    5.45,
+    1283
+   ],
+   [
+    8.0,
+    1322
+   ],
+   [
+    9.34,
+    1352
+   ],
+   [
+    10.8,
+    1366
+   ],
+   [
+    12.711,
+    1372
+   ]
+  ],
+  "transom_from_z": [
+   6.5,
+   9.3
+  ],
+  "transom_width": 0.82
+ },
+ "top": {
+  "bow_z": 12.776984126984127,
+  "taffrail_z": 12.842857142857143,
+  "quarterdeck_step_px": 975,
+  "_comment": "rail = top of the planked side from sheet 1, deck = forecastle, gangways and quarterdeck, both lowered by zmap.py (deck 11.5 -> 10.8, waist rail 13.7 -> 12.25 m); well = the open waist over the 12-pdr gun deck (8.85 m, as drawn)",
+  "rail": [
+   [
+    224,
+    12.354
+   ],
+   [
+    400,
+    12.517
+   ],
+   [
+    555,
+    12.6
+   ],
+   [
+    575,
+    12.218
+   ],
+   [
+    700,
+    12.241
+   ],
+   [
+    900,
+    12.225
+   ],
+   [
+    975,
+    12.218
+   ],
+   [
+    1150,
+    12.155
+   ],
+   [
+    1300,
+    12.135
+   ],
+   [
+    1360,
+    12.192
+   ]
+  ],
+  "deck": [
+   [
+    150,
+    10.8
+   ],
+   [
+    1400,
+    10.8
+   ]
+  ],
+  "well": {
+   "from_px": 568,
+   "to_px": 975,
+   "half_width": 3.0,
+   "gangway": 1.5,
+   "lift": 1.95,
+   "gun_row": "Upper"
+  }
+ },
+ "deck_below_rail": 1.45,
+ "waterline_z": 5.8,
+ "sheer": 0.35,
+ "kit_scale": 0.0808,
+ "guns": {
+  "Lower": [
+   2.8,
+   0.27,
+   0.18
+  ],
+  "Upper": [
+   2.6,
+   0.24,
+   0.16
+  ],
+  "Quarter": [
+   2.3,
+   0.21,
+   0.14
+  ],
+  "Forecastle": [
+   2.3,
+   0.21,
+   0.14
+  ]
+ },
+ "ports": [
+  {
+   "row": "Lower",
+   "z": 7.83,
+   "count": 3,
+   "from_px": 1064,
+   "to_px": 1206,
+   "size": [
+    0.78,
+    0.74
+   ]
+  },
+  {
+   "row": "Upper",
+   "z": 9.86,
+   "count": 14,
+   "from_px": 309,
+   "to_px": 1240,
+   "size": [
+    0.78,
+    0.7
+   ]
+  },
+  {
+   "row": "Forecastle",
+   "z": 11.327,
+   "count": 2,
+   "from_px": 371,
+   "to_px": 474,
+   "size": [
+    0.68,
+    0.6
+   ],
+   "above_deck": 0.9
+  },
+  {
+   "row": "Quarter",
+   "z": 11.327,
+   "count": 2,
+   "from_px": 1061,
+   "to_px": 1241,
+   "size": [
+    0.68,
+    0.6
+   ],
+   "above_deck": 0.8
+  }
+ ],
+ "port_lid_rows": [
+  "Lower",
+  "Upper"
+ ],
+ "masts": {
+  "_comment": "Sheet 3 'schema alberatura' (kit mm, kit_scale 0.0808 m/mm = the hull's scan scale). Positions: sheet 1 (keel px). Mizzen: one topmast 222 mm split into top + pole; its lateen 'antenna' (300 mm) is modelled as the game's gaff. Kit masts are stepped ~3.8 m below the forecastle/quarterdeck (sheet 1: lower mast heads at ~31 m), heel_z 7.6.",
+  "Fore": {
+   "x_px": 340,
+   "heel_z": 7.6,
+   "rake": 1.0,
+   "lower": [
+    297,
+    10,
+    8
+   ],
+   "top": [
+    200,
+    8,
+    5.5
+   ],
+   "tgallant": [
+    130,
+    5,
+    3
+   ],
+   "yards": [
+    [
+     277,
+     6,
+     3.5,
+     "Course"
+    ],
+    [
+     200,
+     5,
+     3,
+     "Topsail"
+    ],
+    [
+     137,
+     4,
+     2.2,
+     "Topgallant"
+    ]
+   ]
+  },
+  "Main": {
+   "x_px": 797,
+   "heel_z": 7.6,
+   "rake": 2.0,
+   "lower": [
+    319,
+    10,
+    8
+   ],
+   "top": [
+    222,
+    8,
+    5.5
+   ],
+   "tgallant": [
+    130,
+    5,
+    3
+   ],
+   "yards": [
+    [
+     285,
+     6,
+     3.5,
+     "Course"
+    ],
+    [
+     206,
+     5,
+     3,
+     "Topsail"
+    ],
+    [
+     140,
+     4,
+     2.2,
+     "Topgallant"
+    ]
+   ]
+  },
+  "Mizzen": {
+   "x_px": 1114,
+   "heel_z": 7.6,
+   "rake": 3.0,
+   "lower": [
+    273,
+    8,
+    6.5
+   ],
+   "top": [
+    160,
+    6,
+    4.5
+   ],
+   "tgallant": [
+    110,
+    4.5,
+    2.5
+   ],
+   "yards": [
+    [
+     182,
+     5,
+     3,
+     "Crossjack"
+    ],
+    [
+     142,
+     5,
+     3,
+     "Topsail"
+    ],
+    [
+     96,
+     4,
+     2,
+     "Topgallant"
+    ]
+   ],
+   "boom": [
+    230,
+    6,
+    3.5
+   ],
+   "gaff": [
+    180,
+    5,
+    3
+   ]
+  },
+  "Bowsprit": {
+   "length": [
+    168,
+    10,
+    8
+   ],
+   "jib": [
+    175,
+    8,
+    4
+   ],
+   "flying": [
+    120,
+    4,
+    2
+   ],
+   "steeve": 22
+  }
+ },
+ "ratlines": {
+  "start": 0.9,
+  "stop": 1.4,
+  "step": 0.5,
+  "r": 0.022
+ },
+ "bulwark_red": true,
+ "profile_top_trim": 0.0,
+ "smooth_angle": 50,
+ "cull_interior": true,
+ "bevel": {
+  "objects": [
+   "DeckFittings",
+   "HullDetails",
+   "Rudder",
+   "Top_",
+   "Cap_",
+   "Crosstrees_"
+  ],
+  "width": 0.035,
+  "segments": 1,
+  "angle": 50
+ },
+ "trim_material": "TrimIvory",
+ "trim_tint": [
+  1.0,
+  0.96,
+  0.86
+ ],
+ "paint": {
+  "_comment": "Dark walnut sides (HullBlack, BHR_Walnut) with black-painted wales (PortBlack): main wale under the 18-pdr ports, a middle wale under the 12-pdr band, the channel wale under the frieze; a pale ochre band along the 12-pdr ports (kit photo); a narrow red frieze under the rail (Boudriot: black and red); ivory bottom showing 0.3 m above the water as a boot-top. Heights in m above the keel bottom at midships.",
+  "default": "HullBlack",
+  "bottom": "HullWhite",
+  "bottom_above_wl": 0.3,
+  "bands": [
+   [
+    6.45,
+    7.2,
+    "PortBlack"
+   ],
+   [
+    8.3,
+    8.62,
+    "PortBlack"
+   ],
+   [
+    9.32,
+    10.4,
+    "HullOchre"
+   ],
+   [
+    10.4,
+    10.52,
+    "BottomWood"
+   ],
+   [
+    11.2,
+    11.45,
+    "PortBlack"
+   ],
+   [
+    11.55,
+    11.95,
+    "PortLidRed"
+   ]
+  ],
+  "upper_bands": [
+   [
+    11.95,
+    12.3,
+    "PortLidRed"
+   ],
+   [
+    12.3,
+    13.5,
+    "BottomWood"
+   ]
+  ]
+ },
+ "deck_items": {
+  "_comment": "Sheet 2 top view (Plans/Previews/2_full.png, full px: x along the ship = disp y here, y across = disp x). Mapped by the masts (fore 1539, main 2349, mizzen 2919).",
+  "map_masts_disp": [
+   [
+    1539,
+    340
+   ],
+   [
+    2349,
+    797
+   ],
+   [
+    2919,
+    1114
+   ]
+  ],
+  "m_per_disp": 0.0232,
+  "centre_x_disp": 1406,
+  "gratings": [
+   [
+    1669,
+    1779,
+    1356,
+    1456
+   ],
+   [
+    1969,
+    2269,
+    1326,
+    1486
+   ],
+   [
+    2999,
+    3109,
+    1356,
+    1456
+   ]
+  ],
+  "bitts": [
+   [
+    1495,
+    1356,
+    1456
+   ],
+   [
+    2300,
+    1366,
+    1446
+   ]
+  ],
+  "capstan": [
+   2529
+  ],
+  "wheel": [
+   3170
+  ],
+  "chimney": [
+   [
+    1625,
+    1406
+   ]
+  ],
+  "carronades": [],
+  "skids": {
+   "y": [
+    1990,
+    2100,
+    2200,
+    2290
+   ],
+   "x": [
+    1340,
+    1470
+   ],
+   "height": 1.6
+  },
+  "boats": [
+   [
+    1985,
+    2285,
+    1406,
+    2.5,
+    1.05
+   ]
+  ],
+  "hammocks": {
+   "from_px": 235,
+   "to_px": 1368,
+   "width": 0.42,
+   "height": 0.12,
+   "sink": 0.05,
+   "overhang": 0.06,
+   "material": "HullBlack"
+  },
+  "hammock_cranes": {
+   "from_px": 985,
+   "to_px": 1365,
+   "step_m": 1.1,
+   "height": 1.2,
+   "rails": [
+    0.6,
+    1.18
+   ]
+  },
+  "casks": [
+   [
+    420,
+    2.2,
+    2
+   ],
+   [
+    1180,
+    -2.6,
+    2
+   ]
+  ],
+  "companions": [
+   [
+    2700,
+    2760,
+    1380,
+    1432
+   ]
+  ],
+  "boat_style": {
+   "outside": "BoatWhite",
+   "inside": "MastWood",
+   "band": "HullBlack",
+   "sheer": 0.2,
+   "stern_full": 0.3
+  },
+  "wheel_object": true,
+  "wheel_radius": 0.78
+ },
+ "hull_details": {
+  "head": {
+   "platform_z": 10.0,
+   "figure_up": 0.6,
+   "rails_dz": [
+    0.4,
+    1.1,
+    1.8
+   ],
+   "figure": "woman",
+   "figure_material": "Bronze",
+   "figure_height": 2.6,
+   "figure_lean": 28,
+   "platform_width": 1.0
+  },
+  "cathead": {
+   "aft_px": 28,
+   "below_rail": 0.35,
+   "angle": 35,
+   "length": 2.4
+  },
+  "anchor": {
+   "shank": 4.2,
+   "droop": 38,
+   "stock": 3.6,
+   "arm": 1.6
+  },
+  "entry_steps": {
+   "px": 762,
+   "replaces_row": "none"
+  },
+  "stern": {
+   "quarter": {
+    "from_z": 9.9,
+    "to_z": 11.459,
+    "length": 4.3,
+    "out": 0.75,
+    "finial": 1.3,
+    "dome": 0.7,
+    "wrap": 0.3,
+    "tiers": [
+     [
+      9.95,
+      11.426
+     ]
+    ],
+    "window_pitch": 1.9
+   },
+   "lanterns_x": [
+    -2.2,
+    2.2
+   ],
+   "transom": {
+    "from_z": 8.45,
+    "bulge": 0.45,
+    "crest": 0.35,
+    "walk": 0.3,
+    "tiers": [
+     [
+      10.05,
+      11.36,
+      false,
+      [
+       [
+        -0.95,
+        -0.58
+       ],
+       [
+        0.58,
+        0.95
+       ]
+      ]
+     ]
+    ],
+    "window_pitch": 1.4,
+    "name_plaque": [
+     0.42,
+     0.32
+    ],
+    "cartouche": {
+     "z": [
+      10.2,
+      11.261
+     ],
+     "u": 0.52,
+     "field": "RoyalBlue"
+    },
+    "open_rail": 0.4
+   },
+   "pier_material": "HullBlack",
+   "trim_material": "TrimIvory",
+   "fine": {
+    "_comment": "one light 3x3 each side (x 3.1-4.3 m) between turned colonnettes (75), the gilt cartouche of C-scrolls on a blue field between them, a scroll-ended name board (134) under the sill, the walnut counter with the rudder chains; balustraded taffrail, two lanterns on posts (28); quarter galleries: two lights 3x3 each, rounded bottom as drawn (no drop).",
+    "frame_material": "TrimIvory",
+    "bar_material": "HullBlack",
+    "carving_material": "Gilt",
+    "lights": {
+     "z": [
+      10.316,
+      11.13
+     ],
+     "spans_x": [
+      [
+       -2.9,
+       -2.17
+      ],
+      [
+       2.17,
+       2.9
+      ]
+     ],
+     "piers_x": [
+      -3.0,
+      -2.06,
+      2.06,
+      3.0
+     ],
+     "pier": 0.2,
+     "panes": [
+      3,
+      3
+     ],
+     "pier_kind": "column"
+    },
+    "counter": {
+     "z": [
+      8.45,
+      9.12
+     ],
+     "mat": "HullBlack",
+     "seam": 0.22
+    },
+    "frieze": {
+     "z": [
+      9.12,
+      9.95
+     ],
+     "field": "HullBlack",
+     "scrolls": false
+    },
+    "cartouche": {
+     "x": [
+      1.38,
+      1.94
+     ],
+     "z": [
+      10.272,
+      11.097
+     ],
+     "field": "RoyalBlue"
+    },
+    "name_board": {
+     "z": 9.5,
+     "w": 3.6,
+     "h": 0.42,
+     "text": "Bon Homme Richard",
+     "field": "PortBlack"
+    },
+    "taffrail": {
+     "kind": "balusters",
+     "pitch": 0.3,
+     "cap": [
+      0.18,
+      0.14
+     ],
+     "mat": "TrimIvory"
+    },
+    "carving": "bhr1779",
+    "lanterns": [
+     {
+      "x": -1.75,
+      "post": 0.6,
+      "r": 0.3,
+      "h": 0.85
+     },
+     {
+      "x": 1.75,
+      "post": 0.6,
+      "r": 0.3,
+      "h": 0.85
+     }
+    ],
+    "quarter": {
+     "lights": [
+      [
+       0.14,
+       0.53
+      ],
+      [
+       0.6,
+       0.97
+      ]
+     ],
+     "panes": [
+      3,
+      3
+     ]
+    },
+    "chains": {
+     "from_z": 8.7,
+     "to_z": 6.1,
+     "sag": 0.5,
+     "aft": 0.6
+    },
+    "gudgeons": [
+     5.2,
+     3.6,
+     1.9
+    ]
+   }
+  },
+  "ladders_x": [
+   -1.8,
+   1.8
+  ],
+  "well_ladders_x": [
+   -2.0,
+   2.0
+  ],
+  "extras": {
+   "pin_rails": [
+    "Fore",
+    "Main",
+    "Mizzen"
+   ],
+   "belfry_px": 560,
+   "binnacle_px": 1190,
+   "skylight": [
+    1160,
+    35,
+    1.5
+   ],
+   "fife_rails": {
+    "Fore": [
+     1.6,
+     1.4
+    ],
+    "Main": [
+     1.8,
+     1.6
+    ],
+    "Mizzen": [
+     1.3,
+     1.1
+    ]
+   },
+   "forecastle_ladders": true
+  },
+  "breastwork": {
+   "turned": true,
+   "material": "TrimIvory",
+   "buckets": true
+  }
+ },
+ "props": {
+  "seed": 1779,
+  "groups": 60
+ },
+ "texture_dir": "BonHommeRichard/textures",
+ "texture_overrides": {
+  "Plank_02": "BHR_Walnut",
+  "Plank_04": "BHR_Ochre",
+  "Plank_05": "BHR_Ivory",
+  "deck": "BHR_Deck",
+  "Plank_01": "BHR_Wale",
+  "Plank_03": "BHR_Red",
+  "WoodPlain_01": "BHR_Wood",
+  "WoodBrown": "BHR_Fittings",
+  "WoodDark": "BHR_Fittings",
+  "Sail.002": "BHR_Canvas"
+ },
+ "mast_tint": [
+  1.0,
+  0.86,
+  0.62
+ ],
+ "rudder": {
+  "straps": [
+   3.6,
+   5.2,
+   6.9
+  ],
+  "strap_len": 0.9
+ }
+}

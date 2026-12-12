@@ -121,9 +121,44 @@ namespace SailingGame.EditorTools
             hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "HullBlack", "HullRed", "HullWhite", "BottomWood" }, maxAboveDeck = 3f },
         };
 
+        // Bon Homme Richard (Tools/Blender/ShipBuilder, ShipProjects/Bon_Homme_Richard): John Paul Jones's frigate, 1779, a
+        // converted French East Indiaman; origin at the waterline. Since 2026-12-12 night a LOW frigate silhouette after the
+        // user's references (MECHANICS.md M13.8): low solid bulwark + open rail, open waist, keel 4.84 m under the WL (the
+        // underwater body x 0.72). 36 guns: 28 12-pdrs (the waist ones open), eight 9-pdrs on the forecastle and
+        // quarterdeck; the six 18-pdrs low aft are gone (no lower ports in any reference)
+        const string RichardFolder = "Assets/_Project/Art/Ships/BonHommeRichard";
+        static readonly ShipProfile Richard = new ShipProfile
+        {
+            name = "BonHommeRichard",
+            title = "Bon Homme Richard (1779)",
+            nation = Nation.USA,
+            note = "Американський фрегат Джона Пола Джонса: колишній індіамен, 42 гармати, 380 людей.",
+            modelPath = RichardFolder + "/BonHommeRichard.gltf",
+            generatedFolder = RichardFolder + "/Generated",
+            materialFolder = "Assets/_Project/Materials/Ships/BonHommeRichard",
+            texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",   // shared textures
+            // draft = the lowest point under the waterline ([underwater] in the Blender log): 6.40 -> 4.84 m (2026-12-12
+            // night: WL 6.72 m over the old keel, the underwater body scaled x 0.72); deck = the top deck (forecastle,
+            // gangways, quarterdeck) 9.8-10.9 m over the old keel, 3.1 m over the WL amidships
+            draft = 4.84f, freeboardToDeck = 3.1f,
+            // the same share of the draft as before (3.96 / 6.40 = 0.62): 3.96 -> 3.0 m (proposal)
+            centerOfMassBelowWaterline = 3.0f,
+            buoyancyFollowsHeel = true,
+            // Complement at Flamborough Head (1779): ~380 (Wikipedia)
+            crewMax = 380,
+            // An old merchant hull of ~1000 t (Victory ~3500 t): stouter than the light rowing frigate, far below a
+            // first-rate; her timbers were old and weak (she sank after the battle), so the hull is not much tougher than
+            // the frigate's per hit
+            hullToughness = 1.2f, rigToughness = 1.2f,
+            hullHP = 1800f,
+            buildRig = (ship, hull) => VictoryRigBuilder.Build(ship, hull, RichardFolder + "/BonHommeRichard.rig.json",
+                                                               RichardFolder + "/BonHommeRichard_LOD.gltf", RichardFolder + "/Generated"),
+            hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "HullBlack", "HullOchre", "BottomWood", "HullWhite" }, maxAboveDeck = 3f },   // HullOchre = the white strake (2026-12-12)
+        };
+
         static ShipProfile Profile = Frigate;
         /// <summary>Every ship of the game, in the order of the choice window; the first one is the default.</summary>
-        static ShipProfile[] AllShips => new[] { Frigate, Victory, Trinidad };
+        static ShipProfile[] AllShips => new[] { Frigate, Victory, Trinidad, Richard };
         public const string GameScenePath = "Assets/_Project/Scenes/Game.unity";
         /// <summary>Aim overlay and spray materials: made once per scene build (every ship refers to the same ones).</summary>
         static bool sharedMaterialsMade;

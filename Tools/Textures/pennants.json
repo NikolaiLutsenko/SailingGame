@@ -128,6 +128,26 @@
       "prompt": "seven thin horizontal stripes running the full length alternating blue and white",
       "nation": "Other",
       "seed_abs": 52986
+    },
+    "USA_1": {
+      "name": "Continental pennant: thirteen red and white stripes",
+      "prompt": "thirteen thin horizontal stripes of equal width running the full length, alternating red and white, red at the top and at the bottom",
+      "nation": "USA"
+    },
+    "USA_2": {
+      "name": "Stars at the hoist, red and white stripes",
+      "prompt": "at the left end a dark navy blue square with a few small white five-pointed stars, the rest of the strip thirteen thin horizontal stripes alternating red and white",
+      "nation": "USA"
+    },
+    "USA_3": {
+      "name": "Red and white stripes, blue at the hoist",
+      "prompt": "at the left end a plain dark navy blue vertical band, the rest of the strip seven horizontal stripes alternating red and white running the full length",
+      "nation": "USA"
+    },
+    "USA_4": {
+      "name": "Red white blue with stars",
+      "prompt": "three horizontal stripes running the full length: red at the top, white in the middle, dark navy blue at the bottom, a row of small white five-pointed stars on the blue",
+      "nation": "USA"
     }
   }
 }
