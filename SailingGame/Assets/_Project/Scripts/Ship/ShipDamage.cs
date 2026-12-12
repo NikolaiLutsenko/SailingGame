@@ -123,6 +123,10 @@ namespace SailingGame.Ship
         public float mastHitDamage = 25f;
         public float yardHitDamage = 10f;
         public float sailHitDamage = 2.8f;   // 2026-12-07: -30% (chain and grape are multiples of it)
+        // Looks only (#42): how hard a sail's ripples jerk (as a gust's hit, 1 = the hardest) and how far the canvas
+        // is dragged along the shot (m) when a chain shot / round shot tears through it. Consts, not fields: an incremental build keeps a
+        // field's first default in the scene's cached data, so a changed default never reached the game
+        public const float ChainSailKick = 1.5f, RoundSailKick = 1f, ChainSailRipple = 3f, RoundSailRipple = 1.5f;
         [Tooltip("HP of each mast's section (spar, yards, sails) against the hits above (2026-12-07: x1.5 = 150; 2026-12-08: +33% = 200, MECHANICS.md M2.1)")]
         public float sectionHP = 220f;   // 2026-12-09: +10% (was 200), MECHANICS.md M2.1
         [Tooltip("A section this hurt (of 100) loses its topgallant mast, with its yards and sails (MECHANICS.md M2.2)")]
@@ -1034,7 +1038,14 @@ namespace SailingGame.Ship
                 HitPart.Sail => h.index >= 0 && h.index < sailMast.Length ? sailMast[h.index] : -1,
                 _ => -1,
             };
-            if (h.part == HitPart.Sail && sails != null) sails.Strike(h.index, h.uv, ammo.sailDamage);
+            if (h.part == HitPart.Sail && sails != null)
+            {
+                sails.Strike(h.index, h.uv, ammo.sailDamage);
+                // The canvas jerks as the shot tears through (#42, looks only): chain hard, round a little, grape not
+                bool chain = ammo.kind == AmmoKind.Chain, round = ammo.kind == AmmoKind.Round;
+                if (chain || round)
+                    sails.Kick(h.index, chain ? ChainSailKick : RoundSailKick, chain ? ChainSailRipple : RoundSailRipple, h.uv, h.velocity);
+            }
             if (mast >= 0 && mast < sectionDamage.Length)
             {
                 sectionDamage[mast] = Mathf.Min(sectionDamage[mast] + dmg * 100f / Mathf.Max(sectionHP, 1f), 100f);
