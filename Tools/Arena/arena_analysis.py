@@ -2073,10 +2073,12 @@ def pair(run_a, run_b, effect=3.0, effect_len=0.5):
     ka = next(iter(A.values()))
     kb = next(iter(Bx.values()))
     seeds = [(k, ka[k], kb[k]) for k in ('botSeed', 'weatherSeedRun', 'mapSeedRun')]
+    if ka['mapSeedRun'] or kb['mapSeedRun']:   # issue 96: a pool of N maps; two runs with different pools are not twins
+        seeds.append(('mapPool', ka.get('mapPool', 0), kb.get('mapPool', 0)))
     say('   seeds ' + ', '.join(f'{k} {x}' + ('' if x == y else f' / {y} (DIFFERENT)') for k, x, y in seeds))
     fixed_bot = ka['botSeed'] != 0 and ka['botSeed'] == kb['botSeed']
     fixed_weather = ka['weatherSeedRun'] != 0 and ka['weatherSeedRun'] == kb['weatherSeedRun']
-    fixed_map = ka['mapSeedRun'] != 0 and ka['mapSeedRun'] == kb['mapSeedRun']
+    fixed_map = ka['mapSeedRun'] != 0 and ka['mapSeedRun'] == kb['mapSeedRun']   # with different pools the battles' maps differ: reported below
     for name, tw in ((name_a, twice_a), (name_b, twice_b)):
         if tw:
             say(f'   !! {name}: {len(tw)} battle numbers in the index TWICE (a fault of the claims): {tw[:10]}')

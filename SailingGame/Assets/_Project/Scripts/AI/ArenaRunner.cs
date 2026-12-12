@@ -42,6 +42,9 @@ namespace SailingGame.AI
     ///   -arenaBotSeed &lt;n&gt;      M20.10: battle № k gets its ships, levels, both captains and start from (n, k); 0 = random
     ///   -arenaWeatherSeed &lt;n&gt;  M20.10: its weather and wind from (n, k); 0 = random
     ///   -arenaMapSeed &lt;n&gt;      M20.10: its map and the ships' place on it from (n, k), a new map every battle; 0 = random
+    ///   -arenaMapPool &lt;N&gt;      M20.10 (issue 96): with the map seed, battle k plays map № k mod N of a fixed pool (default 32),
+    ///                           its place on it still from (n, k); the maps are cached in ArenaData/_maps
+    ///                           (IslandMap.Cache.cs) and read by every later copy and run. 0 = a new map every battle
     ///   -arenaRollSeed &lt;n&gt;     M20.12 (issue 96): every throw inside battle № k from (n, k) — common random numbers
     ///                           (Core.BattleRng) and the battle's own clock for the sea and the sails; 0 = off, as before
     ///   -arenaPerturb &lt;s&gt;       M20.12: with the roll seed, ship 0's first decision roll at or after this battle second is
@@ -103,6 +106,7 @@ namespace SailingGame.AI
                 SailingGame.Ocean.OceanFFT.CpuSim = !full;
                 SailingGame.Ocean.OceanFFT.CpuCheck = Has("-arenaSeaCheck");
             }
+            SailingGame.World.IslandMap.SeededOnly = ArgI("-arenaMapSeed") != 0;   // M20.10: only the maps the battles ask for
             var go = new GameObject("Arena");
             DontDestroyOnLoad(go);
             go.AddComponent<ArenaRunner>();
@@ -116,6 +120,8 @@ namespace SailingGame.AI
         bool view;
         string fixedLevel, pairs;
         int botSeed, weatherSeed, mapSeed, rollSeed;
+        /// <summary>-arenaMapPool: maps in the run's pool (with the map seed); 0 = a new map every battle.</summary>
+        int mapPool;
         /// <summary>-arenaPerturb: the battle second of the trial's turned-over roll (negative = none; only with the roll seed).</summary>
         float perturb = -1f;
         ShipAI.Fix fixAll, fixMix, fixSides;
@@ -160,6 +166,7 @@ namespace SailingGame.AI
             botSeed = ArgI("-arenaBotSeed");
             weatherSeed = ArgI("-arenaWeatherSeed");
             mapSeed = ArgI("-arenaMapSeed");
+            mapPool = mapSeed == 0 ? 0 : Has("-arenaMapPool") ? Mathf.Max(0, ArgI("-arenaMapPool")) : 32;
             rollSeed = ArgI("-arenaRollSeed");
             perturb = rollSeed != 0 && Has("-arenaPerturb") ? ArgF("-arenaPerturb", -1f) : -1f;
             if (perturb < 0f) perturb = -1f;
@@ -197,6 +204,10 @@ namespace SailingGame.AI
             statusPath = Path.Combine(workerDir, "status.json");
             stopPath = Path.Combine(runDir, "stop");
             claimsDir = Path.Combine(runDir, "claims");
+            // M20.10 (issue 96): the pool's maps on disk, shared by all copies and runs (rules-only maps; the game never uses it)
+            if (mapPool > 0 && !Has("-arenaNoMapCache"))
+                World.IslandMap.CacheDir = Path.Combine(Path.GetDirectoryName(runDir) ?? runDir, "_maps");
+            if (mapPool > 0) Debug.Log($"[Arena] map pool: {mapPool} maps from seed {mapSeed}" + (World.IslandMap.CacheDir != null ? $", cached in {World.IslandMap.CacheDir}" : ", not cached"));
             Directory.CreateDirectory(battlesDir);
             BattleRecorder.ArenaDir = battlesDir;
 
@@ -310,6 +321,11 @@ namespace SailingGame.AI
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = -1;
             Application.runInBackground = true;
+            // -arenaJobWorkers n: Unity's job threads in this copy (0 = Unity's own count, one per core). 24 copies with a
+            // thread per core each fight for the same cores, and idle job threads spin while they look for work
+            int jobWorkers = ArgI("-arenaJobWorkers");
+            if (jobWorkers > 0) Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount = jobWorkers;
+            Debug.Log($"[Arena] job threads: {Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount} of {Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerMaximumCount}");
             Time.captureDeltaTime = step * Time.fixedDeltaTime;   // every frame is exactly this much game time, however long it took
             Time.maximumDeltaTime = Mathf.Max(Time.maximumDeltaTime, step * Time.fixedDeltaTime * 2f);
             AudioListener.volume = 0f;
@@ -459,8 +475,10 @@ namespace SailingGame.AI
                 if (total > 0 && File.Exists(statusPath)) Status(true);
                 if (islands != null && mapSeed != 0)
                 {
-                    // M20.10: battle k's own map, and its own place on it; a new map every battle (-arenaMapEvery is not used)
-                    int want = Mix(mapSeed, k, 2) & 0x7FFFFFFF | 1;
+                    // M20.10: battle k's own place on its map; the map № k mod mapPool of the run's pool (issue 96: making a
+                    // map cost ≈ 22 processor seconds a battle, the battle itself ≈ 13), or a new one every battle with
+                    // no pool (-arenaMapEvery is not used). Map № j is the map battle j had before the pool
+                    int want = Mix(mapSeed, mapPool > 0 ? k % mapPool : k, 2) & 0x7FFFFFFF | 1;
                     islands.SetNextSeed(want);
                     islands.spotSeed = (ulong)(uint)Mix(mapSeed, k, 3) << 32 | (uint)Mix(mapSeed, k, 4) | 1UL;
                     while (islands.NextMap == null && !islands.NextFailed) yield return null;
@@ -995,7 +1013,7 @@ namespace SailingGame.AI
         static string Arr(float[] v) => $"[{F(v[0])},{F(v[1])},{F(v[2])}]";
 
         /// <summary>The run's seeds (0 = random), M20.10: battles with the same n and the same seed had the same conditions.</summary>
-        string SeedsJson() => $"\"botSeed\":{botSeed},\"weatherSeedRun\":{weatherSeed},\"mapSeedRun\":{mapSeed},\"rollSeed\":{rollSeed},\"perturb\":{F(perturb)}";
+        string SeedsJson() => $"\"botSeed\":{botSeed},\"weatherSeedRun\":{weatherSeed},\"mapSeedRun\":{mapSeed},\"mapPool\":{mapPool},\"rollSeed\":{rollSeed},\"perturb\":{F(perturb)}";
 
         /// <summary>The battle's first line of the arena's own: who fights whom, from where.</summary>
         void Header()

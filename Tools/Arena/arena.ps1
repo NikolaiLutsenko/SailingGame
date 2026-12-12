@@ -24,6 +24,7 @@ param(
     [int]$BotSeed = -1,         # M20.10: the same ships, levels, captains and start in battle n of every run with this seed; 0 = random (default)
     [int]$WeatherSeed = -1,     # M20.10: the same weather and wind in battle n; 0 = random
     [int]$MapSeed = -1,         # M20.10: the same map and place on it in battle n (a new map every battle); 0 = random
+    [int]$MapPool = -1,         # M20.10 (issue 96): with -MapSeed, battle n plays map n mod N of a fixed pool, cached in ArenaData\_maps (default 32 for a new run; 0 = a new map every battle)
     [int]$RollSeed = -1,        # M20.12 (issue 96): every throw inside battle n from (seed, n): common random numbers; 0 = off (default)
     [double]$Perturb = [double]::NaN,   # M20.12: turn over ship 0's first decision roll at or after this battle second (needs -RollSeed); negative = none (clears the run's)
     [string]$Fix = '',          # M20.11: fixes on trial in both ships of every battle, 'A,B'; 'none' clears the run's
@@ -42,6 +43,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+# ArenaData\_maps (and any _name) is the arena's own cache, not a run
+if ($Run.StartsWith('_') -or ($With -and $With.StartsWith('_'))) { Write-Host "'$Run$(if ($With) { "' / '$With" })': a name starting with '_' is the arena's cache folder (ArenaData\_maps), not a run."; exit 1 }
 $runDir = Join-Path $root "ArenaData\$Run"
 $cfgPath = Join-Path $runDir 'run.json'
 $pidPath = Join-Path $runDir 'pids.json'
@@ -74,6 +77,7 @@ switch ($Command) {
             Write-Host "Stop that run first (arena.ps1 stop -Run <its name>) or close the game; -Force starts anyway."
             break
         }
+        $isNew = -not (Test-Path $cfgPath)
         New-Item -ItemType Directory -Force $runDir | Out-Null
         $cfg = if (Test-Path $cfgPath) { Get-Content $cfgPath -Raw | ConvertFrom-Json } else { [pscustomobject]@{ workers = 24; battles = 5000; step = 1; probe = 0.08; level = '' } }
         if ($Workers -gt 0) { $cfg.workers = $Workers }
@@ -96,6 +100,9 @@ switch ($Command) {
             if ($s[1] -ge 0) { $cfg | Add-Member -NotePropertyName $s[0] -NotePropertyValue $s[1] -Force }
             elseif (-not ($cfg.PSObject.Properties.Name -contains $s[0])) { $cfg | Add-Member -NotePropertyName $s[0] -NotePropertyValue 0 -Force }
         }
+        # The map pool (issue 96) is the run's too: 32 for a new run, 0 for a run started before the pool (its maps stay as they were)
+        if ($MapPool -ge 0) { $cfg | Add-Member -NotePropertyName mapPool -NotePropertyValue $MapPool -Force }
+        elseif (-not ($cfg.PSObject.Properties.Name -contains 'mapPool')) { $cfg | Add-Member -NotePropertyName mapPool -NotePropertyValue $(if ($isNew) { 32 } else { 0 }) -Force }
         # The perturbation trial (M20.12) is the run's too; negative = none
         if (-not [double]::IsNaN($Perturb)) { $cfg | Add-Member -NotePropertyName perturb -NotePropertyValue $(if ($Perturb -lt 0) { -1 } else { $Perturb }) -Force }
         elseif (-not ($cfg.PSObject.Properties.Name -contains 'perturb')) { $cfg | Add-Member -NotePropertyName perturb -NotePropertyValue -1 -Force }
@@ -123,7 +130,7 @@ switch ($Command) {
             if ($cfg.pairs) { $a += @('-arenaPairs', "`"$($cfg.pairs)`"") }
             if ($cfg.botSeed) { $a += @('-arenaBotSeed', $cfg.botSeed) }
             if ($cfg.weatherSeed) { $a += @('-arenaWeatherSeed', $cfg.weatherSeed) }
-            if ($cfg.mapSeed) { $a += @('-arenaMapSeed', $cfg.mapSeed) }
+            if ($cfg.mapSeed) { $a += @('-arenaMapSeed', $cfg.mapSeed, '-arenaMapPool', $cfg.mapPool) }
             if ($cfg.rollSeed) { $a += @('-arenaRollSeed', $cfg.rollSeed) }
             if ($cfg.rollSeed -and $cfg.perturb -ge 0) { $a += @('-arenaPerturb', ([string]$cfg.perturb).Replace(',', '.')) }
             if ($cfg.fix) { $a += @('-arenaFix', $cfg.fix) }
@@ -151,7 +158,7 @@ switch ($Command) {
             }
         }
         ConvertTo-Json $ids | Set-Content $pidPath -Encoding utf8
-        Write-Host "Arena '$Run': $($cfg.workers) copies, $($cfg.battles) battles shared by all (~$per each), step $($cfg.step), probe $($cfg.probe), seeds bot $($cfg.botSeed) weather $($cfg.weatherSeed) map $($cfg.mapSeed) roll $($cfg.rollSeed)$(if ($cfg.rollSeed -and $cfg.perturb -ge 0) { ", perturb at $($cfg.perturb) s" })$(if ($cfg.fix -or $cfg.fixMix -or $cfg.fixSides) { ", fixes: all '$($cfg.fix)' mix '$($cfg.fixMix)' sides '$($cfg.fixSides)'" }). Folder: $runDir"
+        Write-Host "Arena '$Run': $($cfg.workers) copies, $($cfg.battles) battles shared by all (~$per each), step $($cfg.step), probe $($cfg.probe), seeds bot $($cfg.botSeed) weather $($cfg.weatherSeed) map $($cfg.mapSeed)$(if ($cfg.mapSeed) { " (pool $($cfg.mapPool))" }) roll $($cfg.rollSeed)$(if ($cfg.rollSeed -and $cfg.perturb -ge 0) { ", perturb at $($cfg.perturb) s" })$(if ($cfg.fix -or $cfg.fixMix -or $cfg.fixSides) { ", fixes: all '$($cfg.fix)' mix '$($cfg.fixMix)' sides '$($cfg.fixSides)'" }). Folder: $runDir"
         Write-Host "Progress: arena.ps1 report -Run $Run   |   stop: arena.ps1 stop -Run $Run"
     }
     'stop' {
