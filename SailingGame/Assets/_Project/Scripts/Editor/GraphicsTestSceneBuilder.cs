@@ -156,9 +156,41 @@ namespace SailingGame.EditorTools
             hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "HullBlack", "HullOchre", "BottomWood", "HullWhite" }, maxAboveDeck = 3f },   // HullOchre = the white strake (2026-12-12)
         };
 
+        // HMS Ajax (Tools/Blender/ShipBuilder, ShipProjects/HMS_Ajax): the Euromodel kit's "Fregata inglese AIAX", 1765
+        // version - a frigate of one covered battery (the historical Ajax of 1767 was a 74, see the project NOTES.md);
+        // origin at the waterline amidships; the model is turned by the drawn drag (0.64 deg, stern down, MECHANICS.md
+        // M13.9): keel 4.81 m under the water aft, 4.37 m forward, the upper deck ~7.9 m above the keel. 38 guns: 26 12-pdrs on
+        // the battery deck, eight 4-pdrs on the quarterdeck and four on the forecastle
+        const string AjaxFolder = "Assets/_Project/Art/Ships/HMSAjax";
+        static readonly ShipProfile Ajax = new ShipProfile
+        {
+            name = "HMSAjax",
+            title = "HMS Ajax (1765)",
+            nation = Nation.England,
+            note = "Британський фрегат: одна батарейна палуба 12-фунтових гармат, 38 гармат, 260 людей.",
+            modelPath = AjaxFolder + "/HMSAjax.gltf",
+            generatedFolder = AjaxFolder + "/Generated",
+            materialFolder = "Assets/_Project/Materials/Ships/HMSAjax",
+            texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",   // shared textures
+            // draft = the deepest point (the keel at the stern post, "[trim] lowest point" of build_ship.py): the
+            // waterline is measured from there, so the drawn waterline lies level at the origin
+            draft = 4.81f, freeboardToDeck = 3.2f,
+            // one battery of 12-pdrs and the ballast: Victory's 3.6 m scaled by the draft (4.66 / 6.6)
+            centerOfMassBelowWaterline = 2.55f,
+            buoyancyFollowsHeel = true,
+            // Complement of a 32-36 gun 12-pdr frigate of the 1760s: 220-260 (proposal: 260 for 38 guns)
+            crewMax = 260,
+            // A ~700 t frigate (Victory ~3500 t, Bon Homme Richard ~1000 t): a little stouter than the light Aleksandr
+            hullToughness = 1.15f, rigToughness = 1.15f,
+            hullHP = 1400f,
+            buildRig = (ship, hull) => VictoryRigBuilder.Build(ship, hull, AjaxFolder + "/HMSAjax.rig.json",
+                                                               AjaxFolder + "/HMSAjax_LOD.gltf", AjaxFolder + "/Generated"),
+            hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "HullBlack", "HullOchre", "BottomWood", "HullWhite" }, maxAboveDeck = 3f },
+        };
+
         static ShipProfile Profile = Frigate;
         /// <summary>Every ship of the game, in the order of the choice window; the first one is the default.</summary>
-        static ShipProfile[] AllShips => new[] { Frigate, Victory, Trinidad, Richard };
+        static ShipProfile[] AllShips => new[] { Frigate, Victory, Trinidad, Richard, Ajax };
         public const string GameScenePath = "Assets/_Project/Scenes/Game.unity";
         /// <summary>Aim overlay and spray materials: made once per scene build (every ship refers to the same ones).</summary>
         static bool sharedMaterialsMade;

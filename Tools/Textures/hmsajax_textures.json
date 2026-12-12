@@ -1,0 +1,74 @@
+{
+ "_comment": "HMS Ajax's own texture set (generate_comfy.py), the 1765 paint of the Euromodel plans (sheet 2 legend): bright varnished sides, black wales, pale-blue bulwark friezes, red insides, white stuff below the waterline. replaces = the shared texture it stands in for on this ship (build_params texture_overrides). Sizes in tiers: 4K hull/deck, 2K paint/spars/sails, 1K small fittings. MECHANICS.md -> M14.",
+ "out_dir": "SailingGame/Assets/_Project/Art/Ships/HMSAjax/textures",
+ "seed": 1765,
+ "suffix": "seamless tileable texture, the planks fill the entire frame edge to edge, tight joints, flat orthographic view, even diffuse overcast lighting, no shadows, no vignette, no borders, photorealistic, highly detailed",
+ "textures": {
+  "Ajax_HullBright": {
+   "replaces": "Plank_04",
+   "normal": 1.5,
+   "size": 4096,
+   "seed": 12,
+   "prompt": "ship hull planks running vertically, 8 long narrow oak planks finished bright with clear varnish and linseed oil, warm golden honey brown, visible straight wood grain, a few staggered butt joints, thin dark seams, small treenails, slightly weathered gloss, faint salt streaks"
+  },
+  "Ajax_PaintBlack": {
+   "replaces": "Plank_02",
+   "normal": 1.5,
+   "size": 4096,
+   "seed": 31,
+   "prompt": "ship hull wale planks running vertically, 6 thick narrow planks coated with black blacking of tar and soot in oil, matte to satin, weathered, faint brown wood showing at the worn edges, light grey salt bloom and scuffs"
+  },
+  "Ajax_Bottom": {
+   "replaces": "Plank_01",
+   "normal": 1.8,
+   "size": 4096,
+   "seed": 17,
+   "prompt": "ship bottom planks running vertically, 8 narrow planks payed with white stuff, a dirty off-white mix of tallow, sulphur and white lead, creamy grey white, streaky brush marks, green-brown weed stains and dark water marks, fine cracks"
+  },
+  "Ajax_Deck": {
+   "replaces": "deck",
+   "normal": 2.0,
+   "size": 4096,
+   "seed": 5,
+   "rotate": 90,
+   "tint": [0.9, 0.86, 0.8],
+   "prompt": "light scrubbed pine ship deck planks running vertically, 8 long narrow planks with staggered butt joints, black tar-caulked seams, pale straw-grey holystoned wood, clean, faint water stains"
+  },
+  "Ajax_FriezeBlue": {
+   "replaces": "Plank_05",
+   "normal": 1.2,
+   "size": 2048,
+   "seed": 44,
+   "prompt": "ship bulwark planks running vertically, 8 narrow planks painted pale sky blue, soft chalky eighteenth century distemper paint, slightly faded and dirty, fine cracks, small chips showing wood"
+  },
+  "Ajax_PaintRed": {
+   "replaces": "Plank_03",
+   "normal": 1.4,
+   "size": 2048,
+   "seed": 52,
+   "prompt": "ship bulwark planks running vertically, 8 narrow planks painted with bright red ochre paint, worn and scuffed, small flakes missing showing brown wood, faint dark grime"
+  },
+  "Ajax_Wood": {
+   "replaces": "WoodPlain_01",
+   "normal": 1.4,
+   "size": 2048,
+   "seed": 6,
+   "prompt": "close-up of one planed pine spar surface finished bright with oil, pale golden yellow, fine straight grain running vertically, a few small knots, slightly worn, no gaps"
+  },
+  "Ajax_Fittings": {
+   "replaces": "WoodBrown",
+   "normal": 1.6,
+   "size": 1024,
+   "seed": 8,
+   "prompt": "close-up of one dark oiled elm timber surface, deep brown, straight grain running vertically, worn smooth by hands, small dents, no gaps"
+  },
+  "Ajax_Canvas": {
+   "replaces": "Sail.002",
+   "normal": 1.0,
+   "size": 2048,
+   "seed": 9,
+   "prompt": "macro photo of heavy hemp sailcloth canvas, coarse plain weave, warm light cream colour, faint brownish weather stains",
+   "suffix": "seamless tileable texture, the fabric fills the entire frame, flat orthographic view, even diffuse lighting, no shadows, no folds, no seams, no borders, photorealistic, highly detailed"
+  }
+ }
+}

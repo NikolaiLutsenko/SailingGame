@@ -1,0 +1,2643 @@
+{
+ "_comment": "HMS Ajax (Euromodel kit 'Fregata inglese AIAX', 1765 version; T. Sella 1974-77, model 1:72, sheets 400 dpi). Written by make_params.py - edit that, not this. Keel px 0.04118 m, bow left; heights in m above the keel bottom. See ../NOTES.md and MECHANICS.md M13.",
+ "name": "HMSAjax",
+ "outlines": "outlines_raw.json",
+ "scale_bulkhead": 0.004572,
+ "scale_keel": 0.04118,
+ "keel_bottom_px": 500,
+ "planking": 0.15,
+ "stations": {
+  "B02": 1160.3,
+  "B03": 1138.8,
+  "B04": 1095.8,
+  "B05": 1027.0,
+  "B06": 895.1,
+  "B07": 764.2,
+  "B08": 633.0,
+  "B09": 500.8,
+  "B10": 370.0,
+  "B11": 277.7,
+  "B12": 233.7,
+  "B13": 211.8
+ },
+ "stem": {
+  "_comment": "profile: the planked stem (inside the knee of the head), s3 backbone",
+  "profile": [
+   [
+    0.0,
+    265.3
+   ],
+   [
+    0.32,
+    243.1
+   ],
+   [
+    0.78,
+    226.5
+   ],
+   [
+    1.42,
+    212.1
+   ],
+   [
+    2.19,
+    201.0
+   ],
+   [
+    2.97,
+    193.2
+   ],
+   [
+    3.79,
+    187.6
+   ],
+   [
+    4.71,
+    184.9
+   ],
+   [
+    5.62,
+    183.2
+   ],
+   [
+    6.54,
+    182.1
+   ],
+   [
+    7.45,
+    181.5
+   ],
+   [
+    8.14,
+    181.0
+   ]
+  ],
+  "forefoot_until_px_y": 470,
+  "head_px": [
+   181.0,
+   302.3
+  ],
+  "beakhead_flat": 0.0,
+  "above_head_rake": 0.02
+ },
+ "stern": {
+  "post_px_x": 1156.9,
+  "counter": [
+   [
+    0.0,
+    1156.9
+   ],
+   [
+    6.13,
+    1181.9
+   ],
+   [
+    6.82,
+    1198.1
+   ],
+   [
+    7.27,
+    1207.7
+   ],
+   [
+    7.73,
+    1209.5
+   ],
+   [
+    8.19,
+    1213.7
+   ],
+   [
+    8.64,
+    1219.8
+   ],
+   [
+    9.1,
+    1224.4
+   ],
+   [
+    9.56,
+    1230.2
+   ],
+   [
+    10.02,
+    1231.3
+   ]
+  ],
+  "transom_from_z": [
+   5.6,
+   6.6
+  ],
+  "transom_width": 1.04
+ },
+ "top": {
+  "bow_z": 9.2,
+  "taffrail_z": 10.02,
+  "quarterdeck_step_px": 718,
+  "_comment": "rail = bulwark caps / waist planksheer, deck = upper deck on the centre line, both measured (shape_measured.json, keel frame; no parabola added). Well = waist opening, floor = battery deck.",
+  "rail": [
+   [
+    223.7,
+    9.08
+   ],
+   [
+    243.7,
+    9.007
+   ],
+   [
+    259.2,
+    8.982
+   ],
+   [
+    277.0,
+    8.94
+   ],
+   [
+    294.8,
+    8.928
+   ],
+   [
+    310.3,
+    8.878
+   ],
+   [
+    328.1,
+    8.84
+   ],
+   [
+    343.6,
+    8.806
+   ],
+   [
+    361.4,
+    8.791
+   ],
+   [
+    379.1,
+    8.769
+   ],
+   [
+    394.7,
+    8.738
+   ],
+   [
+    412.5,
+    8.715
+   ],
+   [
+    430.2,
+    8.701
+   ],
+   [
+    445.8,
+    8.693
+   ],
+   [
+    463.5,
+    8.679
+   ],
+   [
+    470.2,
+    8.679
+   ],
+   [
+    474.6,
+    8.194
+   ],
+   [
+    481.3,
+    8.182
+   ],
+   [
+    499.1,
+    8.183
+   ],
+   [
+    514.6,
+    8.181
+   ],
+   [
+    532.4,
+    8.193
+   ],
+   [
+    547.9,
+    8.198
+   ],
+   [
+    565.7,
+    8.181
+   ],
+   [
+    581.2,
+    8.179
+   ],
+   [
+    596.8,
+    8.165
+   ],
+   [
+    614.5,
+    8.179
+   ],
+   [
+    630.1,
+    8.179
+   ],
+   [
+    647.8,
+    8.187
+   ],
+   [
+    663.4,
+    8.194
+   ],
+   [
+    681.1,
+    8.207
+   ],
+   [
+    695.6,
+    8.237
+   ],
+   [
+    701.1,
+    8.71
+   ],
+   [
+    736.6,
+    8.731
+   ],
+   [
+    774.4,
+    8.771
+   ],
+   [
+    812.1,
+    8.811
+   ],
+   [
+    849.9,
+    8.861
+   ],
+   [
+    887.6,
+    8.906
+   ],
+   [
+    925.4,
+    8.954
+   ],
+   [
+    963.1,
+    9.028
+   ],
+   [
+    998.7,
+    9.112
+   ],
+   [
+    1036.4,
+    9.198
+   ],
+   [
+    1074.2,
+    9.284
+   ],
+   [
+    1111.9,
+    9.379
+   ],
+   [
+    1149.7,
+    9.488
+   ],
+   [
+    1187.4,
+    9.62
+   ],
+   [
+    1225.2,
+    9.779
+   ]
+  ],
+  "deck": [
+   [
+    190.5,
+    8.174
+   ],
+   [
+    212.7,
+    8.119
+   ],
+   [
+    241.6,
+    8.081
+   ],
+   [
+    263.8,
+    8.044
+   ],
+   [
+    286.0,
+    8.013
+   ],
+   [
+    328.2,
+    7.962
+   ],
+   [
+    394.8,
+    7.907
+   ],
+   [
+    428.1,
+    7.885
+   ],
+   [
+    445.9,
+    7.714
+   ],
+   [
+    468.1,
+    7.673
+   ],
+   [
+    490.3,
+    7.664
+   ],
+   [
+    512.5,
+    7.655
+   ],
+   [
+    534.7,
+    7.659
+   ],
+   [
+    559.1,
+    7.656
+   ],
+   [
+    581.3,
+    7.661
+   ],
+   [
+    603.5,
+    7.67
+   ],
+   [
+    628.0,
+    7.63
+   ],
+   [
+    650.2,
+    7.635
+   ],
+   [
+    672.4,
+    7.648
+   ],
+   [
+    694.6,
+    7.662
+   ],
+   [
+    716.8,
+    7.685
+   ],
+   [
+    766.7,
+    7.734
+   ],
+   [
+    783.4,
+    7.924
+   ],
+   [
+    816.7,
+    7.96
+   ],
+   [
+    850.0,
+    8.006
+   ],
+   [
+    883.3,
+    8.066
+   ],
+   [
+    916.6,
+    8.116
+   ],
+   [
+    949.9,
+    8.176
+   ],
+   [
+    999.9,
+    8.27
+   ],
+   [
+    1023.2,
+    8.271
+   ],
+   [
+    1045.4,
+    8.321
+   ],
+   [
+    1067.6,
+    8.372
+   ],
+   [
+    1089.8,
+    8.436
+   ],
+   [
+    1112.0,
+    8.486
+   ],
+   [
+    1134.2,
+    8.555
+   ],
+   [
+    1156.4,
+    8.619
+   ],
+   [
+    1178.6,
+    8.692
+   ],
+   [
+    1200.8,
+    8.766
+   ],
+   [
+    1223.0,
+    8.839
+   ]
+  ],
+  "well": {
+   "from_px": 450,
+   "to_px": 718,
+   "half_width": 1.8,
+   "gangway": 1.4,
+   "lift": 2.3,
+   "gun_row": "Lower"
+  }
+ },
+ "deck_below_rail": 0.85,
+ "channels_below_rail": 1.62,
+ "waterline_z": 4.66,
+ "sheer": 0.35,
+ "band_material": "HullOchre",
+ "ports": [
+  {
+   "row": "Lower",
+   "_comment": "12-pounders of the battery deck (ponte di batteria), 13 a side; at = lid centres on the profile",
+   "z": 6.5,
+   "count": 13,
+   "from_px": 304.2,
+   "to_px": 1116.9,
+   "size": [
+    0.79,
+    0.77
+   ],
+   "at": [
+    [
+     306.9,
+     6.75
+    ],
+    [
+     388.1,
+     6.652
+    ],
+    [
+     452.8,
+     6.635
+    ],
+    [
+     516.6,
+     6.599
+    ],
+    [
+     582.6,
+     6.575
+    ],
+    [
+     647.1,
+     6.578
+    ],
+    [
+     712.7,
+     6.591
+    ],
+    [
+     781.9,
+     6.683
+    ],
+    [
+     848.8,
+     6.746
+    ],
+    [
+     913.2,
+     6.841
+    ],
+    [
+     979.3,
+     6.967
+    ],
+    [
+     1044.1,
+     7.114
+    ],
+    [
+     1115.5,
+     7.315
+    ]
+   ]
+  },
+  {
+   "row": "Quarter",
+   "_comment": "4-pounders on the quarterdeck, ports cut in the painted bulwark",
+   "z": 8.74,
+   "count": 4,
+   "from_px": 788.8,
+   "to_px": 1001.4,
+   "size": [
+    0.53,
+    0.54
+   ],
+   "at": [
+    [
+     782.0,
+     8.356
+    ],
+    [
+     839.5,
+     8.402
+    ],
+    [
+     927.9,
+     8.515
+    ],
+    [
+     996.2,
+     8.681
+    ]
+   ],
+   "top_margin": 0.05
+  },
+  {
+   "row": "Upper",
+   "_comment": "4-pounders on the forecastle",
+   "z": 8.42,
+   "count": 2,
+   "from_px": 301.4,
+   "to_px": 382.5,
+   "size": [
+    0.56,
+    0.52
+   ],
+   "at": [
+    [
+     308.1,
+     8.395
+    ],
+    [
+     379.5,
+     8.315
+    ]
+   ],
+   "top_margin": 0.05
+  }
+ ],
+ "port_lid_rows": [
+  "Lower"
+ ],
+ "guns": {
+  "Lower": [
+   2.6,
+   0.25,
+   0.17
+  ],
+  "Quarter": [
+   1.6,
+   0.16,
+   0.11
+  ],
+  "Upper": [
+   1.6,
+   0.16,
+   0.11
+  ]
+ },
+ "kit_scale": 0.078,
+ "masts": {
+  "_comment": "Positions/rake: sheet 2 profile. Heights of caps, tops, crosstrees, trucks and the set yards: the rigged profile on sheet 1 (see SPARS_S1 in make_params.py); yard lengths between the yard-arm irons on sheet 1. No royals and no mizzen topgallant yard on the 1765 plan. Spars written in metres in make_params.py and stored as kit mm at 1:78 (kit_scale 0.078); yard_z stays in metres above the keel bottom.",
+  "Fore": {
+   "x_px": 304.4,
+   "heel_z": 1.79,
+   "rake": 0.56,
+   "lower": [
+    299.2,
+    8.1,
+    6.0
+   ],
+   "top": [
+    177.1,
+    5.3,
+    3.6
+   ],
+   "tgallant": [
+    158.2,
+    2.8,
+    1.2
+   ],
+   "yards": [
+    [
+     266.7,
+     5.9,
+     2.8,
+     "Course"
+    ],
+    [
+     176.9,
+     3.8,
+     1.8,
+     "Topsail"
+    ],
+    [
+     114.1,
+     2.3,
+     1.2,
+     "Topgallant"
+    ]
+   ],
+   "yard_z": [
+    20.258,
+    32.862,
+    40.278
+   ],
+   "doubling": [
+    3.01,
+    2.16
+   ],
+   "cap": [
+    1.62,
+    null,
+    0.39
+   ],
+   "topmast_cap": [
+    1.16,
+    null,
+    0.3
+   ],
+   "top_platform": [
+    null,
+    3.6
+   ],
+   "crosstrees": [
+    null,
+    2.23
+   ],
+   "shrouds": [
+    6,
+    4,
+    3
+   ],
+   "channel": [
+    327.0,
+    445.2,
+    7.508,
+    null
+   ]
+  },
+  "Main": {
+   "x_px": 745.8,
+   "heel_z": 1.618,
+   "rake": 2.36,
+   "lower": [
+    336.0,
+    8.7,
+    6.5
+   ],
+   "top": [
+    194.2,
+    5.8,
+    3.8
+   ],
+   "tgallant": [
+    173.2,
+    3.1,
+    1.2
+   ],
+   "yards": [
+    [
+     303.8,
+     6.4,
+     3.1,
+     "Course"
+    ],
+    [
+     207.7,
+     4.4,
+     2.1,
+     "Topsail"
+    ],
+    [
+     133.3,
+     2.6,
+     1.3,
+     "Topgallant"
+    ]
+   ],
+   "yard_z": [
+    22.061,
+    null,
+    null
+   ],
+   "doubling": [
+    3.5,
+    2.12
+   ],
+   "cap": [
+    1.46,
+    null,
+    0.23
+   ],
+   "topmast_cap": [
+    1.41,
+    null,
+    0.27
+   ],
+   "top_platform": [
+    null,
+    4.06
+   ],
+   "crosstrees": [
+    null,
+    1.78
+   ],
+   "shrouds": [
+    8,
+    5,
+    3
+   ],
+   "channel": [
+    743.3,
+    942.6,
+    7.6,
+    null
+   ]
+  },
+  "Mizzen": {
+   "x_px": 1009.8,
+   "heel_z": 4.562,
+   "rake": 3.16,
+   "lower": [
+    255.5,
+    6.2,
+    4.4
+   ],
+   "top": [
+    157.2,
+    3.8,
+    2.3
+   ],
+   "tgallant": [
+    25.9,
+    1.5,
+    0.9
+   ],
+   "yards": [
+    [
+     226.9,
+     4.4,
+     2.1,
+     "Crossjack"
+    ],
+    [
+     146.2,
+     2.8,
+     1.3,
+     "Topsail"
+    ]
+   ],
+   "yard_z": [
+    20.446,
+    27.443
+   ],
+   "doubling": [
+    2.28,
+    null
+   ],
+   "cap": [
+    1.09,
+    null,
+    0.3
+   ],
+   "top_platform": [
+    null,
+    2.32
+   ],
+   "shrouds": [
+    5,
+    3,
+    0
+   ],
+   "channel": [
+    1025.3,
+    1121.4,
+    7.876,
+    null
+   ],
+   "lateen": {
+    "fwd": [
+     846.5,
+     11.181
+    ],
+    "aft": [
+     1216.2,
+     26.261
+    ],
+    "dia": 0.36
+   }
+  },
+  "Bowsprit": {
+   "heel": [
+    291.6,
+    6.25
+   ],
+   "steeve": 30.8,
+   "length": [
+    200.1,
+    6.9,
+    5.1
+   ],
+   "jib": [
+    141.4,
+    3.8,
+    2.3
+   ],
+   "flying": null,
+   "sprit_yard": [
+    13.49,
+    13.69
+   ]
+  }
+ },
+ "ratlines": {
+  "start": 0.9,
+  "stop": 1.3,
+  "step": 0.5,
+  "r": 0.022
+ },
+ "bulwark_red": true,
+ "profile_top_trim": 0.0,
+ "smooth_angle": 50,
+ "cull_interior": true,
+ "bevel": {
+  "objects": [
+   "DeckFittings",
+   "HullDetails",
+   "Rudder",
+   "Top_",
+   "Cap_",
+   "Crosstrees_"
+  ],
+  "width": 0.03,
+  "segments": 1,
+  "angle": 50
+ },
+ "deck_items": {
+  "_comment": "Sheet 2 'Vista in pianta' (1765 = the starboard half). Plan px of HMS AJAX 02.tif.",
+  "map_masts_disp": [
+   [
+    2960,
+    1009.8
+   ],
+   [
+    5610,
+    745.8
+   ],
+   [
+    9140,
+    304.4
+   ]
+  ],
+  "m_per_disp": 0.004572,
+  "centre_x_disp": 7130,
+  "gratings": [
+   [
+    3220,
+    3440,
+    6975,
+    7180
+   ],
+   [
+    8820,
+    9100,
+    6990,
+    7260
+   ],
+   [
+    7790,
+    7960,
+    7320,
+    7560
+   ],
+   [
+    6900,
+    7150,
+    6990,
+    7270
+   ]
+  ],
+  "companions": [
+   [
+    8360,
+    8450,
+    7060,
+    7150
+   ]
+  ],
+  "bitts": [
+   [
+    5520,
+    6880,
+    7380
+   ],
+   [
+    9590,
+    6880,
+    7380
+   ]
+  ],
+  "capstan": [
+   4320
+  ],
+  "wheel": [
+   2770
+  ],
+  "wheel_object": true,
+  "wheel_radius": 0.72,
+  "chimney": [
+   [
+    8600,
+    6950
+   ]
+  ],
+  "carronades": [],
+  "skids": {
+   "y": [
+    6250,
+    7600
+   ],
+   "x": [
+    7000,
+    7260
+   ],
+   "height": 1.4
+  },
+  "boats": [
+   [
+    6150,
+    7700,
+    7130,
+    2.25,
+    0.95
+   ]
+  ],
+  "hammocks": {
+   "from_px": 215,
+   "to_px": 1215,
+   "width": 0.36,
+   "height": 0.12,
+   "sink": 0.04,
+   "overhang": 0.05,
+   "material": "HullBlack"
+  },
+  "boat_style": {
+   "outside": "BoatWhite",
+   "inside": "TrimOchre",
+   "band": "HullBlack",
+   "sheer": 0.3,
+   "stern_full": 0.15
+  },
+  "casks": [
+   [
+    690,
+    1.2,
+    2
+   ],
+   [
+    470,
+    -1.1,
+    2
+   ]
+  ]
+ },
+ "rudder": {
+  "profile": [
+   [
+    1191.9,
+    6.554
+   ],
+   [
+    1191.6,
+    6.097
+   ],
+   [
+    1191.3,
+    5.754
+   ],
+   [
+    1191.0,
+    5.296
+   ],
+   [
+    1191.9,
+    4.839
+   ],
+   [
+    1193.5,
+    4.571
+   ],
+   [
+    1193.8,
+    2.742
+   ],
+   [
+    1192.3,
+    1.37
+   ],
+   [
+    1191.6,
+    0.044
+   ],
+   [
+    1159.2,
+    0.032
+   ],
+   [
+    1162.5,
+    0.902
+   ],
+   [
+    1165.9,
+    1.818
+   ],
+   [
+    1169.2,
+    2.734
+   ],
+   [
+    1172.5,
+    3.649
+   ],
+   [
+    1175.6,
+    4.793
+   ],
+   [
+    1180.7,
+    4.832
+   ],
+   [
+    1178.2,
+    5.287
+   ],
+   [
+    1179.6,
+    5.745
+   ],
+   [
+    1180.1,
+    6.203
+   ],
+   [
+    1182.3,
+    6.547
+   ]
+  ],
+  "pivot_z": 6.554,
+  "straps": [
+   0.494,
+   2.766,
+   4.275,
+   5.692
+  ],
+  "strap_len": 0.9
+ },
+ "hull_details": {
+  "_comment": "Frigate head (no beakhead bulkhead), one tier of stern windows (sheet 2 'Vista della poppa 1765'), quarter galleries with a roof and a drop, one stern lantern (part 21).",
+  "head": {
+   "platform_z": 6.974,
+   "figure_up": -0.6,
+   "rails_dz": [
+    0.3,
+    0.75,
+    1.2
+   ],
+   "figure": "warrior",
+   "figure_height": 2.5,
+   "figure_lean": 22,
+   "rails_from_px": 228,
+   "rails_rise": 0.2,
+   "rails_end_z": [
+    7.3,
+    7.7,
+    8.1
+   ],
+   "rails_sag": 0.45,
+   "rails_curves": [
+    [
+     [
+      213.7,
+      8.463
+     ],
+     [
+      204.8,
+      8.182
+     ],
+     [
+      193.7,
+      7.967
+     ],
+     [
+      182.6,
+      7.868
+     ],
+     [
+      171.5,
+      7.84
+     ],
+     [
+      160.4,
+      7.883
+     ],
+     [
+      149.3,
+      8.015
+     ],
+     [
+      140.4,
+      8.237
+     ],
+     [
+      133.8,
+      8.6
+     ]
+    ],
+    [
+     [
+      221.5,
+      8.375
+     ],
+     [
+      214.8,
+      8.006
+     ],
+     [
+      204.8,
+      7.748
+     ],
+     [
+      193.7,
+      7.647
+     ],
+     [
+      177.1,
+      7.591
+     ],
+     [
+      160.4,
+      7.631
+     ],
+     [
+      149.3,
+      7.741
+     ],
+     [
+      138.2,
+      7.962
+     ],
+     [
+      130.5,
+      8.37
+     ]
+    ],
+    [
+     [
+      227.0,
+      8.286
+     ],
+     [
+      223.7,
+      7.827
+     ],
+     [
+      212.6,
+      7.434
+     ],
+     [
+      199.3,
+      7.286
+     ],
+     [
+      177.1,
+      7.225
+     ],
+     [
+      160.4,
+      7.288
+     ],
+     [
+      149.3,
+      7.398
+     ],
+     [
+      138.2,
+      7.642
+     ],
+     [
+      128.2,
+      8.049
+     ]
+    ]
+   ]
+  },
+  "cathead": {
+   "aft_px": 20,
+   "below_rail": 0.25,
+   "angle": 30,
+   "length": 2.0,
+   "tip": [
+    221.5,
+    8.649
+   ]
+  },
+  "anchor": {
+   "shank": 3.9,
+   "droop": 38,
+   "stock": 3.4,
+   "arm": 1.55
+  },
+  "entry_steps": {
+   "px": 686.1,
+   "replaces_row": "Middle"
+  },
+  "stern": {
+   "quarter": {
+    "from_z": 6.82,
+    "to_z": 8.69,
+    "length": 2.3,
+    "out": 0.75,
+    "finial": 0.15,
+    "dome": 0.5,
+    "wrap": 0.3,
+    "tiers": [
+     [
+      7.27,
+      8.69
+     ]
+    ],
+    "window_pitch": 0.75
+   },
+   "lanterns_x": [
+    0
+   ],
+   "transom": {
+    "from_z": 5.98,
+    "bulge": 0.4,
+    "crest": 0.45,
+    "walk": 0.25,
+    "open_rail": 0.3,
+    "tiers": [
+     [
+      7.5,
+      8.64,
+      false
+     ]
+    ],
+    "window_pitch": 1.62,
+    "arch_scrolls": 5,
+    "name_plaque": [
+     0.3,
+     0.4
+    ],
+    "upper_counter": {
+     "z": [
+      8.74,
+      9.92
+     ],
+     "wreaths_u": [
+      -0.4,
+      0.4
+     ]
+    }
+   },
+   "pier_material": "HullBlack",
+   "trim_material": "Gilt",
+   "fine": {
+    "_comment": "five lights 3x3 between fluted pilasters (y 1212-1445), sill and cornice; the name frieze (y 1490-1580: black, gilt scrolls, oval 'AIAX' plaque); the red counter (to y 1600 and down to the rail at 5.98 m) with the rudder chains; above the cornice a red field under an arch (top y 1045, ends +-3.2 m at y 1190), the carved panel (blue field, our choice for relief contrast: blank on the plan), an open taffrail on stanchions (cap rail y 800, gap ~0.3 m); ensign staff (part 20), one lantern on a crane (part 21: glass y 600-690, ~1.4 m aft).",
+    "lights": {
+     "z": [
+      7.52,
+      8.59
+     ],
+     "x": [
+      -3.55,
+      3.55
+     ],
+     "n": 5,
+     "pier": 0.3,
+     "panes": [
+      3,
+      3
+     ],
+     "pier_kind": "fluted"
+    },
+    "counter": {
+     "z": [
+      5.98,
+      6.82
+     ],
+     "mat": "RoyalRed",
+     "seam": 0.17
+    },
+    "frieze": {
+     "z": [
+      6.91,
+      7.32
+     ],
+     "field": "HullBlack",
+     "plaque": {
+      "text": "AIAX",
+      "w": 0.95,
+      "h": 0.34
+     }
+    },
+    "panel": {
+     "arch": [
+      9.35,
+      3.2,
+      8.69
+     ],
+     "under": "RoyalRed",
+     "field": "RoyalBlue"
+    },
+    "taffrail": {
+     "cap": [
+      0.18,
+      0.16
+     ],
+     "posts_x": [
+      -2.75,
+      -1.4,
+      1.4,
+      2.75
+     ]
+    },
+    "carving": "ajax1765",
+    "terms_x": 3.72,
+    "staff": {
+     "h": 2.5,
+     "r": 0.075,
+     "rake": 6
+    },
+    "lanterns": [
+     {
+      "x": 0,
+      "aft": 1.4,
+      "z": 11.18,
+      "r": 0.27,
+      "h": 0.6
+     }
+    ],
+    "quarter": {
+     "lights": [
+      [
+       0.14,
+       0.53
+      ],
+      [
+       0.6,
+       0.97
+      ]
+     ],
+     "panes": [
+      3,
+      3
+     ],
+     "roof": "scales",
+     "drop": "acanthus",
+     "drop_h": 0.55
+    },
+    "chains": {
+     "from_z": 6.4,
+     "to_z": 4.9,
+     "sag": 0.5,
+     "aft": 0.6
+    },
+    "gudgeons": [
+     6.06,
+     3.788,
+     2.279,
+     0.862
+    ]
+   }
+  },
+  "ladders_x": [
+   -1.2,
+   1.2
+  ],
+  "well_ladders_x": [
+   -1.2,
+   1.2
+  ],
+  "extras": {
+   "pin_rails": [
+    "Fore",
+    "Main",
+    "Mizzen"
+   ],
+   "belfry_px": 445,
+   "binnacle_px": 990,
+   "skylight": [
+    1060,
+    26,
+    1.3
+   ],
+   "fife_rails": {
+    "Fore": [
+     1.3,
+     1.1
+    ],
+    "Main": [
+     1.5,
+     1.3
+    ],
+    "Mizzen": [
+     1.1,
+     0.9
+    ]
+   },
+   "forecastle_ladders": true
+  },
+  "breastwork": {
+   "turned": true,
+   "material": "TrimOchre",
+   "buckets": true
+  }
+ },
+ "trim_material": "TrimOchre",
+ "trim_tint": [
+  1.0,
+  0.86,
+  0.66
+ ],
+ "mast_tint": [
+  1.0,
+  0.86,
+  0.62
+ ],
+ "paint": {
+  "_comment": "1765 version (sheet 2 legend and notes): bright (varnished) sides, black wales (main wales and the channel wale), pale-blue painted bulwark friezes on the quarterdeck and forecastle (white scrollwork, gilt crowns), black cap rail; white stuff below the waterline. Heights at midships, the bands follow the sheer.",
+  "default": "HullOchre",
+  "bottom": "BottomWood",
+  "bottom_above_wl": 0.0,
+  "bands": [
+   [
+    4.97,
+    5.87,
+    "HullBlack"
+   ],
+   [
+    7.24,
+    7.45,
+    "HullBlack"
+   ]
+  ],
+  "upper_bands": [
+   [
+    8.25,
+    9.02,
+    "HullWhite"
+   ],
+   [
+    9.02,
+    9.6,
+    "HullBlack"
+   ]
+  ]
+ },
+ "props": {
+  "seed": 1767,
+  "groups": 45,
+  "zones": {
+   "well": {
+    "casks": 2,
+    "crates": 1,
+    "coils": 2,
+    "canvas": 1
+   }
+  }
+ },
+ "texture_dir": "HMSAjax/textures",
+ "texture_overrides": {
+  "deck": "Ajax_Deck",
+  "Plank_04": "Ajax_HullBright",
+  "Plank_02": "Ajax_PaintBlack",
+  "Plank_05": "Ajax_FriezeBlue",
+  "Plank_03": "Ajax_PaintRed",
+  "Plank_01": "Ajax_Bottom",
+  "WoodPlain_01": "Ajax_Wood",
+  "WoodBrown": "Ajax_Fittings",
+  "Sail.002": "Ajax_Canvas"
+ },
+ "deck_spacing": 1.877,
+ "gun_height_scale": {
+  "Lower": 0.93
+ },
+ "shape": {
+  "_comment": "measured shapes (shape_measured.json, issue #105): absolute lines (no parabola), drawn waterline with drag (the model is turned by it), deck camber, paint lines. MECHANICS.md M13 / M13.9.",
+  "absolute_lines": true,
+  "waterline": {
+   "fwd": [
+    167.1,
+    4.359
+   ],
+   "aft": [
+    1156.9,
+    4.814
+   ]
+  },
+  "camber": 0.196,
+  "well_floor": [
+   [
+    1200.8,
+    6.905
+   ],
+   [
+    1145.3,
+    6.749
+   ],
+   [
+    1094.3,
+    6.586
+   ],
+   [
+    1041.0,
+    6.431
+   ],
+   [
+    974.4,
+    6.271
+   ],
+   [
+    921.1,
+    6.152
+   ],
+   [
+    847.8,
+    6.062
+   ],
+   [
+    770.1,
+    5.97
+   ],
+   [
+    699.0,
+    5.927
+   ],
+   [
+    645.7,
+    5.9
+   ],
+   [
+    594.6,
+    5.897
+   ],
+   [
+    541.4,
+    5.934
+   ],
+   [
+    485.8,
+    5.92
+   ],
+   [
+    432.6,
+    5.943
+   ],
+   [
+    359.3,
+    5.986
+   ],
+   [
+    299.3,
+    6.039
+   ],
+   [
+    248.3,
+    6.122
+   ],
+   [
+    195.0,
+    6.214
+   ]
+  ],
+  "bands": [
+   {
+    "top": [
+     [
+      1140.2,
+      6.651
+     ],
+     [
+      1073.6,
+      6.404
+     ],
+     [
+      1007.0,
+      6.222
+     ],
+     [
+      937.6,
+      6.051
+     ],
+     [
+      871.0,
+      5.931
+     ],
+     [
+      804.4,
+      5.857
+     ],
+     [
+      737.8,
+      5.787
+     ],
+     [
+      665.6,
+      5.759
+     ],
+     [
+      596.2,
+      5.746
+     ],
+     [
+      526.8,
+      5.777
+     ],
+     [
+      460.2,
+      5.803
+     ],
+     [
+      393.6,
+      5.862
+     ],
+     [
+      324.2,
+      5.963
+     ],
+     [
+      257.6,
+      6.142
+     ],
+     [
+      179.9,
+      6.385
+     ]
+    ],
+    "bottom": [
+     [
+      1140.2,
+      5.742
+     ],
+     [
+      1076.4,
+      5.504
+     ],
+     [
+      1012.5,
+      5.319
+     ],
+     [
+      948.7,
+      5.176
+     ],
+     [
+      887.6,
+      5.079
+     ],
+     [
+      823.8,
+      4.998
+     ],
+     [
+      760.0,
+      4.924
+     ],
+     [
+      696.1,
+      4.876
+     ],
+     [
+      629.5,
+      4.85
+     ],
+     [
+      562.9,
+      4.864
+     ],
+     [
+      493.5,
+      4.881
+     ],
+     [
+      429.7,
+      4.924
+     ],
+     [
+      365.8,
+      5.008
+     ],
+     [
+      302.0,
+      5.125
+     ],
+     [
+      224.3,
+      5.354
+     ]
+    ],
+    "mat": "HullBlack"
+   },
+   {
+    "top": [
+     [
+      1143.0,
+      8.127
+     ],
+     [
+      735.0,
+      7.368
+     ],
+     [
+      715.6,
+      7.361
+     ],
+     [
+      696.1,
+      7.354
+     ],
+     [
+      676.7,
+      7.341
+     ],
+     [
+      654.5,
+      7.34
+     ],
+     [
+      635.1,
+      7.331
+     ],
+     [
+      612.9,
+      7.333
+     ],
+     [
+      587.9,
+      7.337
+     ],
+     [
+      565.7,
+      7.345
+     ],
+     [
+      543.5,
+      7.357
+     ],
+     [
+      526.8,
+      7.354
+     ],
+     [
+      504.6,
+      7.358
+     ],
+     [
+      482.4,
+      7.357
+     ],
+     [
+      232.6,
+      7.795
+     ]
+    ],
+    "bottom": [
+     [
+      1143.0,
+      7.935
+     ],
+     [
+      735.0,
+      7.162
+     ],
+     [
+      715.6,
+      7.155
+     ],
+     [
+      696.1,
+      7.158
+     ],
+     [
+      676.7,
+      7.154
+     ],
+     [
+      654.5,
+      7.148
+     ],
+     [
+      635.1,
+      7.143
+     ],
+     [
+      612.9,
+      7.137
+     ],
+     [
+      587.9,
+      7.131
+     ],
+     [
+      565.7,
+      7.139
+     ],
+     [
+      543.5,
+      7.152
+     ],
+     [
+      526.8,
+      7.153
+     ],
+     [
+      504.6,
+      7.157
+     ],
+     [
+      482.4,
+      7.165
+     ],
+     [
+      232.6,
+      7.635
+     ]
+    ],
+    "mat": "HullBlack"
+   },
+   {
+    "top": [
+     [
+      1225.2,
+      9.71
+     ],
+     [
+      1187.4,
+      9.547
+     ],
+     [
+      1149.7,
+      9.42
+     ],
+     [
+      1111.9,
+      9.311
+     ],
+     [
+      1074.2,
+      9.216
+     ],
+     [
+      1036.4,
+      9.134
+     ],
+     [
+      998.7,
+      9.044
+     ],
+     [
+      963.1,
+      8.964
+     ],
+     [
+      925.4,
+      8.876
+     ],
+     [
+      887.6,
+      8.837
+     ],
+     [
+      849.9,
+      8.783
+     ],
+     [
+      812.1,
+      8.747
+     ],
+     [
+      774.4,
+      8.707
+     ],
+     [
+      736.6,
+      8.662
+     ],
+     [
+      698.9,
+      8.636
+     ],
+     [
+      463.5,
+      8.609
+     ],
+     [
+      445.8,
+      8.623
+     ],
+     [
+      430.2,
+      8.631
+     ],
+     [
+      412.5,
+      8.645
+     ],
+     [
+      394.7,
+      8.668
+     ],
+     [
+      379.1,
+      8.699
+     ],
+     [
+      361.4,
+      8.721
+     ],
+     [
+      343.6,
+      8.736
+     ],
+     [
+      328.1,
+      8.77
+     ],
+     [
+      310.3,
+      8.808
+     ],
+     [
+      294.8,
+      8.858
+     ],
+     [
+      277.0,
+      8.87
+     ],
+     [
+      259.2,
+      8.912
+     ],
+     [
+      243.7,
+      8.937
+     ],
+     [
+      223.7,
+      9.01
+     ]
+    ],
+    "bottom": [
+     [
+      1222.9,
+      9.097
+     ],
+     [
+      1191.9,
+      8.968
+     ],
+     [
+      1167.4,
+      8.893
+     ],
+     [
+      1140.8,
+      8.846
+     ],
+     [
+      1116.4,
+      8.769
+     ],
+     [
+      1091.9,
+      8.698
+     ],
+     [
+      1067.5,
+      8.623
+     ],
+     [
+      1045.3,
+      8.575
+     ],
+     [
+      1020.9,
+      8.519
+     ],
+     [
+      985.3,
+      8.467
+     ],
+     [
+      960.9,
+      8.415
+     ],
+     [
+      936.5,
+      8.352
+     ],
+     [
+      896.5,
+      8.306
+     ],
+     [
+      872.1,
+      8.272
+     ],
+     [
+      847.7,
+      8.252
+     ],
+     [
+      463.5,
+      8.079
+     ],
+     [
+      445.8,
+      8.093
+     ],
+     [
+      430.2,
+      8.101
+     ],
+     [
+      412.5,
+      8.115
+     ],
+     [
+      394.7,
+      8.138
+     ],
+     [
+      379.1,
+      8.169
+     ],
+     [
+      361.4,
+      8.191
+     ],
+     [
+      343.6,
+      8.206
+     ],
+     [
+      328.1,
+      8.24
+     ],
+     [
+      310.3,
+      8.278
+     ],
+     [
+      294.8,
+      8.328
+     ],
+     [
+      277.0,
+      8.34
+     ],
+     [
+      259.2,
+      8.382
+     ],
+     [
+      243.7,
+      8.407
+     ],
+     [
+      223.7,
+      8.48
+     ]
+    ],
+    "mat": "HullWhite",
+    "upper": true
+   },
+   {
+    "top": [
+     [
+      1225.2,
+      10.079
+     ],
+     [
+      1187.4,
+      9.92
+     ],
+     [
+      1149.7,
+      9.788
+     ],
+     [
+      1111.9,
+      9.679
+     ],
+     [
+      1074.2,
+      9.584
+     ],
+     [
+      1036.4,
+      9.498
+     ],
+     [
+      998.7,
+      9.412
+     ],
+     [
+      963.1,
+      9.328
+     ],
+     [
+      925.4,
+      9.254
+     ],
+     [
+      887.6,
+      9.206
+     ],
+     [
+      849.9,
+      9.161
+     ],
+     [
+      812.1,
+      9.111
+     ],
+     [
+      774.4,
+      9.071
+     ],
+     [
+      736.6,
+      9.031
+     ],
+     [
+      698.9,
+      9.009
+     ],
+     [
+      463.5,
+      8.979
+     ],
+     [
+      445.8,
+      8.993
+     ],
+     [
+      430.2,
+      9.001
+     ],
+     [
+      412.5,
+      9.015
+     ],
+     [
+      394.7,
+      9.038
+     ],
+     [
+      379.1,
+      9.069
+     ],
+     [
+      361.4,
+      9.091
+     ],
+     [
+      343.6,
+      9.106
+     ],
+     [
+      328.1,
+      9.14
+     ],
+     [
+      310.3,
+      9.178
+     ],
+     [
+      294.8,
+      9.228
+     ],
+     [
+      277.0,
+      9.24
+     ],
+     [
+      259.2,
+      9.282
+     ],
+     [
+      243.7,
+      9.307
+     ],
+     [
+      223.7,
+      9.38
+     ]
+    ],
+    "bottom": [
+     [
+      1225.2,
+      9.71
+     ],
+     [
+      1187.4,
+      9.547
+     ],
+     [
+      1149.7,
+      9.42
+     ],
+     [
+      1111.9,
+      9.311
+     ],
+     [
+      1074.2,
+      9.216
+     ],
+     [
+      1036.4,
+      9.134
+     ],
+     [
+      998.7,
+      9.044
+     ],
+     [
+      963.1,
+      8.964
+     ],
+     [
+      925.4,
+      8.876
+     ],
+     [
+      887.6,
+      8.837
+     ],
+     [
+      849.9,
+      8.783
+     ],
+     [
+      812.1,
+      8.747
+     ],
+     [
+      774.4,
+      8.707
+     ],
+     [
+      736.6,
+      8.662
+     ],
+     [
+      698.9,
+      8.636
+     ],
+     [
+      463.5,
+      8.609
+     ],
+     [
+      445.8,
+      8.623
+     ],
+     [
+      430.2,
+      8.631
+     ],
+     [
+      412.5,
+      8.645
+     ],
+     [
+      394.7,
+      8.668
+     ],
+     [
+      379.1,
+      8.699
+     ],
+     [
+      361.4,
+      8.721
+     ],
+     [
+      343.6,
+      8.736
+     ],
+     [
+      328.1,
+      8.77
+     ],
+     [
+      310.3,
+      8.808
+     ],
+     [
+      294.8,
+      8.858
+     ],
+     [
+      277.0,
+      8.87
+     ],
+     [
+      259.2,
+      8.912
+     ],
+     [
+      243.7,
+      8.937
+     ],
+     [
+      223.7,
+      9.01
+     ]
+    ],
+    "mat": "HullBlack",
+    "upper": true
+   }
+  ],
+  "open_rails": [
+   [
+    [
+     1225.2,
+     10.122
+    ],
+    [
+     1187.4,
+     9.967
+    ],
+    [
+     1149.7,
+     9.836
+    ],
+    [
+     1111.9,
+     9.736
+    ],
+    [
+     1076.4,
+     9.633
+    ],
+    [
+     1038.6,
+     9.542
+    ],
+    [
+     1000.9,
+     9.461
+    ],
+    [
+     963.1,
+     9.385
+    ],
+    [
+     925.4,
+     9.306
+    ],
+    [
+     887.6,
+     9.262
+    ],
+    [
+     849.9,
+     9.217
+    ],
+    [
+     814.4,
+     9.183
+    ],
+    [
+     776.6,
+     9.143
+    ],
+    [
+     738.9,
+     9.107
+    ],
+    [
+     701.1,
+     9.07
+    ]
+   ],
+   [
+    [
+     476.9,
+     9.018
+    ],
+    [
+     452.4,
+     9.048
+    ],
+    [
+     434.7,
+     9.058
+    ],
+    [
+     416.9,
+     9.076
+    ],
+    [
+     399.1,
+     9.088
+    ],
+    [
+     381.4,
+     9.123
+    ],
+    [
+     363.6,
+     9.149
+    ],
+    [
+     345.8,
+     9.159
+    ],
+    [
+     325.9,
+     9.191
+    ],
+    [
+     308.1,
+     9.232
+    ],
+    [
+     290.3,
+     9.276
+    ],
+    [
+     272.6,
+     9.316
+    ],
+    [
+     254.8,
+     9.35
+    ],
+    [
+     237.0,
+     9.394
+    ],
+    [
+     219.3,
+     9.444
+    ]
+   ],
+   [
+    [
+     670.0,
+     9.052
+    ],
+    [
+     650.1,
+     9.034
+    ],
+    [
+     636.7,
+     9.032
+    ],
+    [
+     623.4,
+     9.031
+    ],
+    [
+     607.9,
+     9.024
+    ],
+    [
+     594.5,
+     9.024
+    ],
+    [
+     581.2,
+     9.025
+    ],
+    [
+     567.9,
+     9.027
+    ],
+    [
+     554.6,
+     9.045
+    ],
+    [
+     541.2,
+     9.039
+    ],
+    [
+     527.9,
+     9.043
+    ],
+    [
+     510.2,
+     9.034
+    ],
+    [
+     494.6,
+     9.025
+    ],
+    [
+     481.3,
+     9.032
+    ],
+    [
+     468.0,
+     9.037
+    ]
+   ]
+  ],
+  "_measured": [
+   "rail (QD/FC bulwark caps, waist planksheer)",
+   "upper deck line",
+   "battery deck line (well floor)",
+   "main wale",
+   "channel wale",
+   "QD frieze and cap rail",
+   "ports: lower 13 (lids), quarterdeck 4, forecastle 2 - places and sizes",
+   "Fore: heel, rake, lower/top/topgallant, doublings, caps, top, crosstrees, yards, shrouds [6, 4, 3], channel",
+   "Main: heel, rake, lower/top/topgallant, doublings, caps, top, crosstrees, yards, shrouds [8, 5, 3], channel",
+   "Mizzen: heel, rake, lower/top/topgallant, doublings, caps, top, crosstrees, yards, shrouds [5, 3, 0], channel",
+   "mizzen lateen yard 21.43 m at 44.7 deg (no boom, no gaff)",
+   "bowsprit heel, steeve, length, jibboom, spritsail yard; no flying jibboom",
+   "rudder outline, head, pintles",
+   "head platform, 3 head rails, cathead end",
+   "waterline fwd/aft (drag)",
+   "deck camber",
+   "deck spacing gun-upper",
+   "open rails (QD, FC, waist)"
+  ],
+  "_formula": [
+   "forecastle frieze lower edge = cap - 0.6 m (not drawn apart)",
+   "lower port opening 0.79 x 0.77 m (lid less rim; the lids are drawn closed)",
+   "Fore top_platform width",
+   "Fore cap athwart",
+   "Fore lower dia",
+   "Fore channel out",
+   "Fore backstays",
+   "Main top_platform width",
+   "Main cap athwart",
+   "Main lower dia",
+   "Main channel out",
+   "Main backstays",
+   "Main Topsail yard height (drawn lowered)",
+   "Main Topgallant yard height (drawn lowered)",
+   "Mizzen top_platform width",
+   "Mizzen cap athwart",
+   "Mizzen lower dia",
+   "Mizzen channel out",
+   "Mizzen backstays",
+   "Mizzen topmast doubling",
+   "lateen yard diameter 0.36 m",
+   "upper rudder strap 6.06 m (not on the profile)",
+   "cathead angle 30 deg / length 2.0 m (plan view not read)",
+   "anchor droop (not drawn hanging)",
+   "battery carriages 7 % lower (shared gun model vs the drawn port height)"
+  ]
+ }
+}
