@@ -39,7 +39,8 @@ param(
     [switch]$Force,           # start although other copies of the game are running, or with more than -MaxWorkers
     [string]$With = '',         # pair: the other run
     [switch]$Big,             # a run of 500+ battles: only the user starts it (Arena.bat passes it; CLAUDE.md -> Arena)
-    [string]$Exe = ''
+    [string]$Game = '',         # the build the copies run: a folder with SailingGame.exe (e.g. the frozen tree E:\SailingGame_arena\SailingGame\Builds\Game) or the .exe; kept in run.json; 'default' = this tree's Builds\Game. The data stays in this tree's ArenaData
+    [string]$Exe = ''           # this start only (not kept); -Game is the run's
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -49,7 +50,11 @@ $runDir = Join-Path $root "ArenaData\$Run"
 $cfgPath = Join-Path $runDir 'run.json'
 $pidPath = Join-Path $runDir 'pids.json'
 $stopPath = Join-Path $runDir 'stop'
-if (-not $Exe) { $Exe = Join-Path $root 'SailingGame\Builds\Game\SailingGame.exe' }
+$defaultExe = Join-Path $root 'SailingGame\Builds\Game\SailingGame.exe'
+# A folder or an .exe -> the .exe's full path
+function Resolve-GameExe([string]$g) { if ($g -like '*.exe') { [IO.Path]::GetFullPath($g) } else { [IO.Path]::GetFullPath((Join-Path $g 'SailingGame.exe')) } }
+# Copies of the game started as arena copies (-arena on the command line): the user's own game does not count
+function Get-ArenaCopies { @(Get-CimInstance Win32_Process -Filter "Name='SailingGame.exe'" | Where-Object { $_.CommandLine -match '\s-arena(\s|$)' }) }
 
 function Get-ArenaProcs {
     if (-not (Test-Path $pidPath)) { return @() }
@@ -66,20 +71,25 @@ function Write-Report([switch]$Open, [switch]$NoRefresh) {
 
 switch ($Command) {
     'start' {
-        if (-not (Test-Path $Exe)) { throw "No game build at $Exe (build it first: SailingGame -> Build Game)" }
         $alive = Get-ArenaProcs
         if ($alive.Count -gt 0) { Write-Host "Run '$Run' is already going: $($alive.Count) copies. Stop it first (arena.ps1 stop -Run $Run)."; break }
         # One run at a time, whatever its name (2026-12-11: 'perf_base' and 'mirror3' were started 18 s apart, 36 copies
-        # were opening a Direct3D device on one card at once, and Windows fell with the blue screen 0x10E, video memory)
-        $others = @(Get-Process SailingGame -ErrorAction SilentlyContinue)
+        # were opening a Direct3D device on one card at once, and Windows fell with the blue screen 0x10E, video memory).
+        # Only arena copies count: the user may play the game (another build) while a run goes (M20.8: copies open no device)
+        $others = Get-ArenaCopies
         if ($others.Count -gt 0 -and -not $Force) {
-            Write-Host "$($others.Count) copies of the game are running already (another arena run, or the game itself). Two runs at once brought Windows down on 2026-12-11."
-            Write-Host "Stop that run first (arena.ps1 stop -Run <its name>) or close the game; -Force starts anyway."
+            Write-Host "$($others.Count) arena copies of the game are running already (another run). Two runs at once brought Windows down on 2026-12-11."
+            Write-Host "Stop that run first (arena.ps1 stop -Run <its name>); -Force starts anyway."
             break
         }
         $isNew = -not (Test-Path $cfgPath)
-        New-Item -ItemType Directory -Force $runDir | Out-Null
         $cfg = if (Test-Path $cfgPath) { Get-Content $cfgPath -Raw | ConvertFrom-Json } else { [pscustomobject]@{ workers = 24; battles = 5000; step = 1; probe = 0.08; level = '' } }
+        # The build is the run's (kept in run.json, a restart runs the same build); none kept = this tree's Builds\Game
+        if ($Game) { $cfg | Add-Member -NotePropertyName game -NotePropertyValue $(if ($Game -eq 'default') { '' } else { Resolve-GameExe $Game }) -Force }
+        elseif (-not ($cfg.PSObject.Properties.Name -contains 'game')) { $cfg | Add-Member -NotePropertyName game -NotePropertyValue '' -Force }
+        if (-not $Exe) { $Exe = if ($cfg.game) { $cfg.game } else { $defaultExe } }
+        if (-not (Test-Path $Exe)) { throw "No game build at $Exe (build it first: SailingGame -> Build Game)" }
+        New-Item -ItemType Directory -Force $runDir | Out-Null
         if ($Workers -gt 0) { $cfg.workers = $Workers }
         if ($cfg.workers -gt $MaxWorkers -and -not $Force) { Write-Host "-Workers $($cfg.workers) is more than ${MaxWorkers}: more copies than processor threads give fewer battles (M20.8). Now $MaxWorkers (-Force keeps your number)."; $cfg.workers = $MaxWorkers }
         if ($Battles -gt 0) { $cfg.battles = $Battles }
@@ -158,6 +168,7 @@ switch ($Command) {
             }
         }
         ConvertTo-Json $ids | Set-Content $pidPath -Encoding utf8
+        Write-Host "Build: $Exe"
         Write-Host "Arena '$Run': $($cfg.workers) copies, $($cfg.battles) battles shared by all (~$per each), step $($cfg.step), probe $($cfg.probe), seeds bot $($cfg.botSeed) weather $($cfg.weatherSeed) map $($cfg.mapSeed)$(if ($cfg.mapSeed) { " (pool $($cfg.mapPool))" }) roll $($cfg.rollSeed)$(if ($cfg.rollSeed -and $cfg.perturb -ge 0) { ", perturb at $($cfg.perturb) s" })$(if ($cfg.fix -or $cfg.fixMix -or $cfg.fixSides) { ", fixes: all '$($cfg.fix)' mix '$($cfg.fixMix)' sides '$($cfg.fixSides)'" }). Folder: $runDir"
         Write-Host "Progress: arena.ps1 report -Run $Run   |   stop: arena.ps1 stop -Run $Run"
     }

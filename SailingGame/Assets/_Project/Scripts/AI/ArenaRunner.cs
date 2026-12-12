@@ -1013,7 +1013,7 @@ namespace SailingGame.AI
         static string Arr(float[] v) => $"[{F(v[0])},{F(v[1])},{F(v[2])}]";
 
         /// <summary>The run's seeds (0 = random), M20.10: battles with the same n and the same seed had the same conditions.</summary>
-        string SeedsJson() => $"\"botSeed\":{botSeed},\"weatherSeedRun\":{weatherSeed},\"mapSeedRun\":{mapSeed},\"mapPool\":{mapPool},\"rollSeed\":{rollSeed},\"perturb\":{F(perturb)}";
+        string SeedsJson() => $"\"botSeed\":{botSeed},\"weatherSeedRun\":{weatherSeed},\"mapSeedRun\":{mapSeed},\"mapPool\":{mapPool},\"rollSeed\":{rollSeed},\"perturb\":{F(perturb)},\"knowledge\":\"{BotKnowledge.LoadedHash}\"";   // knowledge: the bot's loaded knowledge file (hash), twins need the same
 
         /// <summary>The battle's first line of the arena's own: who fights whom, from where.</summary>
         void Header()

@@ -2075,7 +2075,10 @@ def pair(run_a, run_b, effect=3.0, effect_len=0.5):
     seeds = [(k, ka[k], kb[k]) for k in ('botSeed', 'weatherSeedRun', 'mapSeedRun')]
     if ka['mapSeedRun'] or kb['mapSeedRun']:   # issue 96: a pool of N maps; two runs with different pools are not twins
         seeds.append(('mapPool', ka.get('mapPool', 0), kb.get('mapPool', 0)))
+    seeds.append(('knowledge', ka.get('knowledge', '?'), kb.get('knowledge', '?')))   # 2026-12-12: the bot's knowledge file (hash)
     say('   seeds ' + ', '.join(f'{k} {x}' + ('' if x == y else f' / {y} (DIFFERENT)') for k, x, y in seeds))
+    if ka.get('knowledge', '?') != kb.get('knowledge', '?'):
+        say('   WARNING: the bots loaded different knowledge files (hash): the runs are not twins, a difference may be the knowledge, not the fix')
     fixed_bot = ka['botSeed'] != 0 and ka['botSeed'] == kb['botSeed']
     fixed_weather = ka['weatherSeedRun'] != 0 and ka['weatherSeedRun'] == kb['weatherSeedRun']
     fixed_map = ka['mapSeedRun'] != 0 and ka['mapSeedRun'] == kb['mapSeedRun']   # with different pools the battles' maps differ: reported below
@@ -2650,6 +2653,10 @@ def diverge(run_a, run_b):
     say(f'== diverge: {name_a} against {name_b}, {len(both)} battles in both ==')
     if not both:
         return
+    ka, kb = A[both[0]][0].get('knowledge', '?'), Bx[both[0]][0].get('knowledge', '?')   # 2026-12-12: the bot's knowledge file (hash)
+    say(f'   seeds bot {A[both[0]][0]["botSeed"]}, roll {A[both[0]][0].get("rollSeed")}, knowledge {ka}' + ('' if ka == kb else f' / {kb} (DIFFERENT)'))
+    if ka != kb:
+        say('   WARNING: the bots loaded different knowledge files (hash): the twins can part for that alone')
     marks = ('any', 'ship 1 m', 'ship 10 m', 'ship 50 m', 'ship 100 m', 'heading 10°', 'heading 45°', 'range 50 m', 'mode')
     rows, t0_kinds, why, carried = [], collections.Counter(), collections.Counter(), 0
     for n in both:

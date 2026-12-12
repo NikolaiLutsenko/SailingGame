@@ -279,6 +279,14 @@ namespace SailingGame.AI
         }
 
         static Data loaded;
+
+        /// <summary>
+        /// FNV-1a of the knowledge file as read ("none" if there is none). Two runs "with the same seeds" repeat only if the
+        /// bots learnt from the same file: 2026-12-12, runs base3h and base3b parted in 18 of 400 battles because the two
+        /// builds carried 73 and 74 battles of it (a game the user played between the builds). Logged at load; the arena can
+        /// put it into its seeds line.
+        /// </summary>
+        public static string LoadedHash = "none";
         static bool tried;
 
         /// <summary>The matrix (null if there is none yet).</summary>
@@ -311,8 +319,10 @@ namespace SailingGame.AI
             {
                 string path = KnowledgePath;
                 if (!File.Exists(path)) { Debug.Log($"[Knowledge] none yet ({path})"); return null; }
-                var d = JsonUtility.FromJson<Data>(File.ReadAllText(path));
-                if (d != null) Debug.Log($"[Knowledge] loaded: {d.battles} battles, {d.volleys} broadsides (mechanics v{d.version})");
+                string text = File.ReadAllText(path);
+                LoadedHash = ((uint)SailingGame.Core.BattleRng.Key(text)).ToString("x8");
+                var d = JsonUtility.FromJson<Data>(text);
+                if (d != null) Debug.Log($"[Knowledge] loaded: {d.battles} battles, {d.volleys} broadsides (mechanics v{d.version}), hash {LoadedHash}");
                 return d;
             }
             catch (Exception e)
