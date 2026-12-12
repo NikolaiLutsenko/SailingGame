@@ -298,6 +298,35 @@ else:
     def wl_at(px): return WL
     DRAG = 0.0
 X_BOW, X_STERN = stem_px(WL), stern_px(WL)
+# ---- sections that close in under the water (optional "shape.section_taper", user 2026-12-12: "not a loaf" - one
+# breadth from the guns down to the water). Below a taper line z0 = waterline + "from" the half-breadth is
+# hb * (1 - a * s^p - b * smoothstep(0, s1, s)), s = (z0 - z) / z0 (0 at the line, 1 at the keel bottom): p ~2 keeps
+# a round bilge, p ~1.3 gives rising floors / a V; b narrows the side quickly just under the line and keeps that
+# factor further down (the tuck under a counter: the side at the water well inside the side at the guns); with "cap"
+# no part under the line stands out wider than the side at the line (a full bilge no longer bulges past the
+# waterline). a, p, b, s1, from: [[u, value], ...] along the waterline (smooth PCHIP), u 0 = stem, 1 = post. Applied to
+# every user of hull_hb (shell, decks, ports, details) before the trim and before shape.underwater_scale. Without it
+# the hull is as before.
+_STP = SH.get("section_taper")
+if _STP:
+    _hull_hb_raw = hull_hb
+    def _stp_curve(k, dflt):
+        pts = _STP.get(k)
+        if pts is None: return lambda u: dflt
+        return Curve(pts)
+    _st_a, _st_p, _st_from = _stp_curve("a", 0.0), _stp_curve("p", 2.0), _stp_curve("from", 0.0)
+    _st_b, _st_s1 = _stp_curve("b", 0.0), _stp_curve("s1", 0.25)
+    _st_cap = _STP.get("cap", False)
+    def hull_hb(px, z):
+        h = _hull_hb_raw(px, z)
+        u = min(1.0, max(0.0, (px - X_BOW) / (X_STERN - X_BOW)))
+        a = max(0.0, _st_a(u)); b = max(0.0, _st_b(u)); z0 = wl_at(px) + _st_from(u)
+        if (a <= 0.0 and b <= 0.0) or z >= z0 or z0 <= 0.1: return h
+        if _st_cap: h = min(h, _hull_hb_raw(px, z0))
+        s = min(1.0, (z0 - z) / z0)
+        return max(0.05, h * (1.0 - a * s ** _st_p(u) - b * smoothstep(0.0, max(0.02, _st_s1(u)), s)))
+    print(f"[shape] section taper: a {_STP.get('a')}, p {_STP.get('p')}, b {_STP.get('b')}, s1 {_STP.get('s1')}, "
+          f"from {_STP.get('from')}, cap {_st_cap}")
 def yb(px):   # keel pixel -> blender Y (bow -Y)
     return (px - X_MID_PX) * SK
 def zb(z):    # keel height -> blender Z
