@@ -256,7 +256,7 @@ Shader "SailingGame/ShipSurface"
                 gShipOpen = smoothstep(0.08h, 0.4h, ao);
                 float relief = ApplyShipDetail(s, i.shipPos, i.shipNormal);
                 ApplyShipWet(s, i.normalWS.y);
-                ApplyShipFrost(s, i.normalWS.y, i.shipPos);
+                ApplyShipFrost(s, i.normalWS.y, i.shipPos, viewDist);
                 [branch] if (_Glow.r > 0.0)
                 {
                     half uneven = 0.02 + 0.98 * smoothstep(0.48, 0.6, ShipNoise3(i.shipPos * 0.55 + 17.0));
