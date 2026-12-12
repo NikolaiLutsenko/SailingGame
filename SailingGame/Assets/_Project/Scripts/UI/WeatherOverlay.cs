@@ -1,5 +1,4 @@
 using SailingGame.AI;
-using SailingGame.Ship;
 using SailingGame.Weather;
 using SailingGame.Wind;
 using UnityEngine;
@@ -240,19 +239,7 @@ namespace SailingGame.UI
                 Tuned(x, ref y, width, "Life ×", ref c.lifeSpeed, 0f, 40f, v => $"×{v:F0}");
                 y = CloudsDebug(c, x, y, width);
             }
-            return SailsDebug(x, y, width);
-        }
-
-        /// <summary>Test (#42): the canvas's ripple from a shot through each set sail of the player's ship, at random places. Looks only, no damage.</summary>
-        float SailsDebug(float x, float y, float width)
-        {
-            var player = FindAnyObjectByType<PlayerShipInput>();
-            if (player == null || !player.TryGetComponent<ShipSails>(out var sails)) return y;
-            Section(x, ref y, width, "MY SAILS  ·  test hit (looks only)");
-            float bw = (width - 4f) / 2f;
-            if (GUI.Button(new Rect(x, y, bw, Lh), "Round shot", button)) sails.TestKickAll(ShipDamage.RoundSailKick, ShipDamage.RoundSailRipple);
-            if (GUI.Button(new Rect(x + bw + 4f, y, bw, Lh), "Chain shot", button)) sails.TestKickAll(ShipDamage.ChainSailKick, ShipDamage.ChainSailRipple);
-            return y + Lh + 4f;
+            return y;
         }
 
         /// <summary>

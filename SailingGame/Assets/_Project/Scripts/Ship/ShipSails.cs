@@ -1019,30 +1019,6 @@ namespace SailingGame.Ship
             rippleDirs[slot] = (s.frame != null ? s.frame : transform).InverseTransformDirection(velocity.normalized);   // as blow below
         }
 
-        /// <summary>Test (F11, #42): every set sail jerked by a shot at a random place on it, fore and aft or across. Looks only, no damage.</summary>
-        public void TestKickAll(float strength, float height)
-        {
-            if (renderers == null) return;
-            int hit = 0, set = 0;
-            for (int i = 0; i < sails.Length; i++)
-            {
-                if (renderers[i] == null || sailOut[i] < 0.3f) continue;
-                set++;
-                var b = renderers[i].bounds;
-                for (int t = 0; t < 12; t++)
-                {
-                    Vector3 p = b.center + Vector3.Scale(b.extents, new Vector3(UnityEngine.Random.Range(-0.8f, 0.8f), UnityEngine.Random.Range(-0.8f, 0.8f), UnityEngine.Random.Range(-0.8f, 0.8f)));
-                    Vector3 dir = (t % 2 == 0 ? transform.forward : transform.right) * (UnityEngine.Random.value < 0.5f ? 1f : -1f);
-                    float reach = b.extents.magnitude + 5f;
-                    if (!RaycastSails(p - dir * reach, p + dir * reach, -1, out int si, out _, out _, out var uv) || si != i) continue;
-                    Kick(i, strength, height, uv, dir * 150f);
-                    hit++;
-                    break;
-                }
-            }
-            Debug.Log(System.FormattableString.Invariant($"[Sails] test hit {name}: {hit} of {set} set sails, ripple {height:F1} m, looks {(SailingGame.Core.Looks.Off ? "off" : "on")}"));
-        }
-
         Vector4 RippleOf(int slot, out Vector3 dir)
         {
             var r = ripples != null ? ripples[slot] : Vector4.zero;
