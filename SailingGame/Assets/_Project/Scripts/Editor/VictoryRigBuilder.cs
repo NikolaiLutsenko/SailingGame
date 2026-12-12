@@ -160,6 +160,7 @@ namespace SailingGame.EditorTools
 
             // ---------------- masts: cut at the break, everything above turns about the cut when shot away
             var mastList = new List<ShipMasts.Mast>();
+            var mastAxes = new List<(Vector3 at, Vector3 up)>();   // ship space, as the sails' corners
             for (int mi = 0; mi < data.masts.Length; mi++)
             {
                 var md = data.masts[mi];
@@ -197,6 +198,7 @@ namespace SailingGame.EditorTools
                     if ((rd.mast == md.name || rd.mast_b == md.name) && Node(rd.@object) != null) rigging.Add(Node(rd.@object).gameObject);
                 Vector3 top = MapAt(md.top, 0);
                 mastList.Add(new ShipMasts.Mast { name = pivot.name, pivot = pivot, length = top.y - cut.y, rigging = rigging });
+                mastAxes.Add((cut, up.normalized));
             }
             if (mastList.Count > 0) ship.AddComponent<ShipMasts>().masts = mastList.ToArray();
 
@@ -233,6 +235,24 @@ namespace SailingGame.EditorTools
                 var comp = ship.GetComponent<ShipCannons>();
                 if (comp == null) comp = ship.AddComponent<ShipCannons>();
                 comp.cannons = guns.ToArray();
+            }
+
+            // ---------------- the spanker's mast: its heap lies against the mast's axis, not the luff (aft of the mast in
+            // the model). MECHANICS.md M7.4
+            foreach (var s in sails)
+            {
+                if (s.kind != ShipSails.SailKind.Gaff) continue;
+                float best = 3f;
+                foreach (var (at, up) in mastAxes)
+                {
+                    Vector3 foot = at + up * Vector3.Dot(s.p0 - at, up), head = at + up * Vector3.Dot(s.p1 - at, up);
+                    float d = Mathf.Max(Vector3.Distance(foot, s.p0), Vector3.Distance(head, s.p1));
+                    if (d >= best) continue;
+                    best = d;
+                    s.onMast = true; s.mastFoot = foot; s.mastHead = head;
+                }
+                if (s.onMast) Debug.Log($"[VictoryRig] {s.name}: on its mast, luff {best:0.00} m off the axis");
+                else Debug.LogError($"[VictoryRig] {s.name}: no mast within 3 m of its luff; its furled heap will hang off the luff");
             }
 
             // ---------------- sails component

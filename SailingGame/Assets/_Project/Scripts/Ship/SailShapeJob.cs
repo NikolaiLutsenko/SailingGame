@@ -63,6 +63,7 @@ namespace SailingGame.Ship
         // fore-and-aft with no bundle of its own in the model: furled into a heap of its own canvas (1), how thick, m
         public int ownFurl;
         public float furlRadius;
+        public float3 mastShift0, mastShift1;   // spanker: from its luff's foot / head to the mast's axis (ShipSails.Sail.mastFoot/mastHead; none: 0)
         // square: the mast behind it (yard frame: x, z of its axis at the head and the foot of the sail); 0 = not known
         public int mast;
         public float2 mastHead, mastFoot;
@@ -529,7 +530,10 @@ namespace SailingGame.Ship
             // As thick as the cloth still in it: radius² as <paramref name="left"/> (its share of the full heap's cross-section)
             float radius = f.furlRadius * math.sqrt(math.max(left, 0f));
             float rho = radius * taper * Lump(x, th, f.phase) * math.lerp(1f, heap, t) * (1f + 0.25f * hang * math.sqrt(hang)) * (0.3f + 0.7f * t);
-            return o + dir * along + side * (off + 0.8f * radius) + d * rho;
+            // Lies on its stay (against its mast): the line runs through the heap's top wherever it is thin or thick
+            // (2026-12-12, the user: a gap between the heap and the rope; it was 0.8 of the full radius, the thinner ends
+            // and pinches hung off it)
+            return o + dir * along + side * (off + 0.75f * radius * taper) + d * rho;
         }
 
         void Staysail(in SailFrame f, int r, int c, out float3 p, out float2 m, out float2 u01)
@@ -619,11 +623,14 @@ namespace SailingGame.Ship
             if (heapNow > 0f)
             {
                 // Brailed in: a heap down the mast's after side, from the gaff to the boom
-                float3 dir = (f.p0 - f.p1) / math.max(luff, 0.1f);
+                // Down the mast's axis (the luff in the model is aft of it), MastRadius off it
+                float3 top = f.p1 + f.mastShift1, bottom = f.p0 + f.mastShift0;
+                float mastLen = math.max(math.distance(top, bottom), 0.1f);
+                float3 dir = (bottom - top) / mastLen;
                 float3 aft = f.p2 - f.p1;
                 float3 side = math.normalizesafe(aft - dir * math.dot(aft, dir), new float3(0f, 0f, -1f));
                 float round = math.saturate(q / math.max(left, 1e-3f));      // the next out on the outside
-                p = math.lerp(p, FurlPoint(f, f.p1, dir, side, MastRadius, v * luff, v * 2f - 1f, round, left), heapNow);
+                p = math.lerp(p, FurlPoint(f, top, dir, side, MastRadius, v * mastLen, v * 2f - 1f, round, left), heapNow);
             }
             float mu = f.ownFurl != 0 ? q : u;          // furled in its own canvas the cloth keeps its place in the texture
             // UV in metres both ways (2026-12-12): across, as wide as the gaff at the head, the boom at the foot (by the gaff

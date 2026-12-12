@@ -43,6 +43,10 @@ namespace SailingGame.Ship
             public float footBelly;
             [Tooltip("The furled canvas (cut out of the model); its local Z runs along the bundle")]
             public Transform furled;
+            [Tooltip("Gaff: its mast's axis abreast the tack (mastFoot) and the throat (mastHead), the sail's space; set by " +
+                     "the rig builder (VictoryRigBuilder). The heap of a spanker furled in its own canvas lies against it")]
+            public bool onMast;
+            public Vector3 mastFoot, mastHead;
         }
 
         public Sail[] sails = Array.Empty<Sail>();
@@ -850,6 +854,7 @@ namespace SailingGame.Ship
                     f.furlRadius = s.kind == SailKind.Staysail
                         ? FurlRadius(0.5f * canvasArea[i] / SailShapeJob.HeapLength(luff))
                         : FurlRadius(0.75f * canvasArea[i] / Mathf.Max(luff, 1f));
+                    if (s.onMast) { f.mastShift0 = s.mastFoot - s.p0; f.mastShift1 = s.mastHead - s.p1; }
                     jobFrames[i] = f;
                 }
                 if (limp[i] > 0f)
