@@ -401,7 +401,12 @@ namespace SailingGame.AI
             /// poor captain took poor chances more often by rule. Now the gate and the chance come from the true net worth, and
             /// the chance is p' = (1 − w)·p + w·[z &lt; p], z = Φ(his perception draw), w = min(1, 2σ): E[p'] = p exactly.</summary>
             FairJudge = 1 << 9,
+            /// <summary>M6.9.6 (#104): "hit the repairer" weighed from 2× her reload (worth 0.33), not 1.5× (worth 0). ref1: the
+            /// slope of "yes" on the leaning +0.17 / −0.04 / −0.14 (Easy / Normal / Hard), gated 29–41%: the first roll came
+            /// at worth ≈ 0 and was held RollHold(30 s).</summary>
+            RepairerWorth = 1 << 10,
         }
+        const float repairerFrom = 2f;   // Fix RepairerWorth: her side's silence, × her reload, before he weighs it
         /// <summary>Fix FairJudge: the chance as he misjudges it — the same mean for every level. z = Φ(draw) is uniform, so
         /// E[(1 − w)·p + w·[z &lt; p]] = (1 − w)·p + w·p = p; the level (σ) sets only how far a single chance strays.</summary>
         static float FairChance(float p, float draw, float sigma)
@@ -419,7 +424,8 @@ namespace SailingGame.AI
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
         public static readonly Fix Implemented = Fix.VolleyLatch | Fix.GrapeAhead | Fix.RigFollowUp | Fix.RunByCharacter
                                                  | Fix.OffTheGround | Fix.SkirtGround | Fix.BothBroadsides | Fix.TurnModel
-                                                 | Fix.LevelGate | Fix.FairJudge;
+                                                 | Fix.LevelGate | Fix.FairJudge
+                                                 | Fix.RepairerWorth;
         /// <summary>Fixes that change the battle, not one ship (BattleManager): on when both ships have them.</summary>
         public static readonly Fix BattleLevel = Fix.None;
 
@@ -2000,6 +2006,9 @@ namespace SailingGame.AI
             // against her usual reload for the shot she last fired
             float slow = SeenSilence(theirs, facing, dist);
             if (slow < 1.5f) return;
+            // Fix RepairerWorth (M6.9.6, #104): weighed once her silence is worth something (2× her reload, worth 0.33),
+            // not the moment it passes 1.5× (worth 0: every first roll was "not even considered" and then held 30 s)
+            if (Has(Fix.RepairerWorth) && slow < repairerFrom) return;
             hitRepRollAt = Time.time + Cap.RollHold(30f);
             if (Decide($"pressing her while her guns are slow ({slow:F1}× her reload)", "тиснути, поки ворог ремонтується", For(Trick.HitRepairer),
                        Mathf.InverseLerp(1.5f, 3f, slow), "AI: hit the repairer", "AI: leave the repairer", Trick.HitRepairer,
