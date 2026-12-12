@@ -396,6 +396,19 @@ namespace SailingGame.AI
             /// 10 000): at the same leaning a Hard captain hunted a mast in 9% of the evaluations, an Easy one in 23% (gate 79% vs
             /// 46%); crossing her bow 15% vs 27%, putting off repairs 3% vs 15%.</summary>
             LevelGate = 1 << 8,
+            /// <summary>M6.9.8 (#104): his level's misjudging spreads the chance, never moves its mean. Before: clamp01(worth +
+            /// N(0, σ)) is lifted near 0 (worth 0.05 seen 0.13 on average at Easy σ 0.25) and the chance is convex in it, so a
+            /// poor captain took poor chances more often by rule. Now the gate and the chance come from the true net worth, and
+            /// the chance is p' = (1 − w)·p + w·[z &lt; p], z = Φ(his perception draw), w = min(1, 2σ): E[p'] = p exactly.</summary>
+            FairJudge = 1 << 9,
+        }
+        /// <summary>Fix FairJudge: the chance as he misjudges it — the same mean for every level. z = Φ(draw) is uniform, so
+        /// E[(1 − w)·p + w·[z &lt; p]] = (1 − w)·p + w·p = p; the level (σ) sets only how far a single chance strays.</summary>
+        static float FairChance(float p, float draw, float sigma)
+        {
+            float w = Mathf.Min(1f, 2f * sigma);
+            float z = Phi(draw);
+            return (1f - w) * p + w * (z < p ? 1f : 0f);
         }
         /// <summary>Fix LevelGate: the one bar under which an action is not even considered, on every level.</summary>
         const float levelFreeGate = 0.2f;
@@ -406,7 +419,7 @@ namespace SailingGame.AI
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
         public static readonly Fix Implemented = Fix.VolleyLatch | Fix.GrapeAhead | Fix.RigFollowUp | Fix.RunByCharacter
                                                  | Fix.OffTheGround | Fix.SkirtGround | Fix.BothBroadsides | Fix.TurnModel
-                                                 | Fix.LevelGate;
+                                                 | Fix.LevelGate | Fix.FairJudge;
         /// <summary>Fixes that change the battle, not one ship (BattleManager): on when both ships have them.</summary>
         public static readonly Fix BattleLevel = Fix.None;
 
@@ -493,13 +506,22 @@ namespace SailingGame.AI
             if (trick.HasValue) sigma *= cap.TrickError(trick.Value);
             // The decision's own streams (M20.12): keyed by the move (stable across runs; `what` carries numbers)
             int site = BattleRng.On ? BattleRng.Key(move ?? ua) : 0;
-            float misjudged = Mathf.Clamp01(worth + Gauss(BattleRng.Src.Perception, site) * sigma);
+            float judgeDraw = Gauss(BattleRng.Src.Perception, site);
+            float misjudged = Mathf.Clamp01(worth + judgeDraw * sigma);
             float seen = misjudged;
             // The risk (M6.10): what she may do to us meanwhile, as a share of what we are (RiskOf), more when we are
             // already hurt; misjudged like the worth (Easy ±50%, Hard ±10%), dreaded by his character, taken off the worth
             float risk = RiskOf(riskHP);
             float seenRisk = Mathf.Max(0f, risk * (1f + Gauss(BattleRng.Src.Perception, site) * 2f * sigma));
             float net = Mathf.Clamp01(seen - cap.RiskDread * seenRisk);
+            // Fix FairJudge (M6.9.8, #104): the gate and the chance from the true net worth; his level's misjudging only
+            // spreads the chance around it, never moves its mean (FairChance) — the same draws, in the same order
+            bool fair = Has(Fix.FairJudge);
+            if (fair)
+            {
+                net = Mathf.Clamp01(worth - cap.RiskDread * risk);
+                seenRisk = risk;
+            }
             lastNet = net; lastRiskHP = riskHP;
             float mastery = trick.HasValue ? cap.Mastery(trick.Value) : -1f;
             string riskEn = riskHP > 0f ? $", risk {riskHP:F0} HP ({risk:F2}, sees {seenRisk:F2} × dread {cap.RiskDread:F2})" : "";
@@ -532,6 +554,14 @@ namespace SailingGame.AI
             }
             float odds = c / Mathf.Max(1f - c, 1e-3f) * Mathf.Exp(decisionSharpness * (net - 0.5f));
             float p = Mathf.Clamp(odds / (1f + odds), 0.05f, 0.95f);
+            if (fair)
+            {
+                p = FairChance(p, judgeDraw, sigma);
+                // what he "saw": the net worth that would give this chance (journal, record, section 22)
+                float lc = Mathf.Log(Mathf.Clamp(c, 1e-3f, 0.999f) / Mathf.Max(1f - c, 1e-3f));
+                seen = Mathf.Clamp01(0.5f + (Mathf.Log(Mathf.Clamp(p, 1e-3f, 0.999f) / Mathf.Max(1f - p, 1e-3f)) - lc) / decisionSharpness);
+                misjudged = seen;
+            }
             bool go = RollDecision(site) < p;
             if (probe)
             {
