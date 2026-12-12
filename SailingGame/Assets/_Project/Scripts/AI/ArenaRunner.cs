@@ -312,7 +312,7 @@ namespace SailingGame.AI
                 if (type != LogType.Log) { inner.LogFormat(type, context, format, a); return; }
                 string text = a == null || a.Length == 0 ? format : format == "{0}" ? a[0]?.ToString() ?? "" : string.Format(format, a);
                 if (text.StartsWith("[Arena]")) inner.LogFormat(type, context, format, a);
-                else BattleRecorder.Instance?.LogLine(text, type);
+                else { BattleRecorder.Instance?.LogLine(text, type); ArenaScenarios.Current?.Log(text); }   // M20.13: the scenario reads A's lines
             }
         }
 
@@ -530,6 +530,7 @@ namespace SailingGame.AI
                 battle.ally = null;
                 battle.ownCaptain = battle.enemyCaptain = null;   // new random captains, both (drawn by the ships)
                 if (root != null) { battle.ownCaptain = CaptainLibrary.Random(rOwnCaptain, true); battle.enemyCaptain = CaptainLibrary.Random(rFoeCaptain, true); }
+                ArenaScenarios.Current?.Captains(battle);   // M20.13: a scenario that wants one axis of A's captain sets it (on a copy)
                 battle.startRng = rStart;
                 battle.weatherSeed = weatherSeed != 0 ? Mix(weatherSeed, k, 5) & 0xFFFFFF | 1 : 0;   // < 2^24, as WeatherSystem's own
                 battle.ownDifficulty = Level(rLevels);

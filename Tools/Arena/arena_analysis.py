@@ -2553,6 +2553,34 @@ def scenarios(B):
     for b in rows:
         by[b['scenario']].append(b)
     say(f'   {len(rows)} scenario battles: ' + ', '.join(f'{k} {len(v)}' for k, v in sorted(by.items())))
+    # 2026-12-12 (#104): one line a scenario — n, staged, success, its key numbers (scenarioM: mean over the staged ones)
+    say('\n-- one line a scenario (2026-12-12): n, staged, success, mean of what it measured --')
+    for name in sorted(by):
+        bs = by[name]
+        st = [b for b in bs if b.get('scenarioOk') is not None]
+        okn = sum(1 for b in st if b['scenarioOk'])
+        say(f'   {name:11s} n {len(bs):3d}  staged {len(st) / max(len(bs), 1) * 100:4.0f}%  success {okn / max(len(st), 1) * 100:4.0f}%  ' + scen_means(st))
+        vars_ = collections.defaultdict(list)
+        for b in st:
+            if b.get('scenarioVar'):
+                vars_[b['scenarioVar']].append(b)
+        if len(vars_) > 1:
+            for v, vb in sorted(vars_.items()):
+                say(f'      {v:16s} n {len(vb):3d}  success {sum(1 for b in vb if b["scenarioOk"]) / len(vb) * 100:4.0f}%  ' + scen_means(vb))
+        # losing: "ran" against his leaning to run (the fix's roll): a slope 15-85%, not a step
+        if name == 'losing':
+            for v, vb in sorted(vars_.items()) or [('all', st)]:
+                pts = [(b['scenarioM'].get('runLean'), b['scenarioM'].get('ran')) for b in vb
+                       if b.get('scenarioM') and b['scenarioM'].get('runLean') is not None and b['scenarioM'].get('ran') is not None]
+                if not pts:
+                    continue
+                cells = []
+                for lo, hi in ((0.0, 0.2), (0.2, 0.45), (0.45, 0.7), (0.7, 1.0)):
+                    xs = [r_ for l_, r_ in pts if lo <= l_ < hi]
+                    cells.append(f'lean {lo:.2f}-{hi:.2f}: ran {np.mean(xs) * 100:3.0f}% (n {len(xs)})' if xs else f'lean {lo:.2f}-{hi:.2f}: -')
+                P = np.array(pts, dtype=float)
+                r_ = float(np.corrcoef(P[:, 0], P[:, 1])[0, 1]) if len(P) > 2 and P[:, 0].std() > 0 and P[:, 1].std() > 0 else float('nan')
+                say(f'      ran by leaning, {v}: ' + ';  '.join(cells) + f';  r {r_:+.2f}')
     for name in sorted(by):
         bs = by[name]
         judged = [b for b in bs if b.get('scenarioOk') is not None]
@@ -2595,6 +2623,36 @@ def scenarios(B):
             say(f'   axis against success: r {float(np.corrcoef(xs, ys)[0, 1]):+.2f} (lean 15-85%: a chance follows the axis as a slope, not a step)')
 
 
+SCEN_KEYS = {   # 2026-12-12 (#104): the key numbers printed first, the rest after
+    'grape': ['grapeShare', 'nearVolleys', 'firstGrape', 'herMenLost', 'ourMenLost', 'rangeAxis'],
+    'volleyturn': ['fired', 'firstFire', 'drops', 'commits', 'turnDeg', 'twaFire'],
+    'cripple': ['chainVolleys', 'volleys', 'rakeVolleys', 'herHullLost', 'deadArcSec', 'herSail0', 'herSailEnd'],
+    'losing': ['ran', 'runAt', 'runRolls', 'runLean', 'ourSail', 'herSail'],
+    'ground': ['struck', 'strikeAt', 'roundGroundSec', 'distEnd', 'volleys', 'groundAhead', 'tries'],
+    'turn': ['ratio', 'real', 'plan', 'speedAtOrder', 'longWay', 'turnDeg'],
+    'rake': ['deadArcSec', 'volleys', 'aspect0', 'dist0'],
+}
+
+
+def scen_means(bs):
+    """Means of each scenarioM key over these battles (a key absent in a battle: not counted; 'n' when not in all)."""
+    if not bs:
+        return ''
+    keys = []
+    name = bs[0].get('scenario', '')
+    for b in bs:
+        for k in (b.get('scenarioM') or {}):
+            if k not in keys:
+                keys.append(k)
+    first = [k for k in SCEN_KEYS.get(name, []) if k in keys]
+    parts = []
+    for k in first + [k for k in keys if k not in first and k not in ('dist0', 'staleplan', 'way', 'twa0')]:
+        xs = [b['scenarioM'][k] for b in bs if (b.get('scenarioM') or {}).get(k) is not None]
+        if xs:
+            parts.append(f'{k} {np.mean(xs):.2f}' + ('' if len(xs) == len(bs) else f' (n {len(xs)})'))
+    return ', '.join(parts)
+
+
 def scenarios_pair(A, Bx, both):
     """M20.13, inside pair(): each scenario's success as one more paired share (the same n and the same scenario in both
     runs, both judged), McNemar as for the other shares."""
@@ -2616,6 +2674,15 @@ def scenarios_pair(A, Bx, both):
         d = (sum(xb) - sum(xa)) / len(ns) * 100
         say(f'   {name:22s} A {sum(xa) / len(ns) * 100:5.1f}%  B {sum(xb) / len(ns) * 100:5.1f}%  B-A {d:+5.1f} pp  '
             f'(n {len(ns)}; only A {b10}, only B {b01}; McNemar p {p:.3f})')
+        # 2026-12-12 (#104): the key numbers, instance by instance (both have the key)
+        for k in SCEN_KEYS.get(name, []):
+            pr = [(A[n_]['scenarioM'][k], Bx[n_]['scenarioM'][k]) for n_ in ns
+                  if (A[n_].get('scenarioM') or {}).get(k) is not None and (Bx[n_].get('scenarioM') or {}).get(k) is not None]
+            if pr:
+                P = np.array(pr, dtype=float)
+                dd = P[:, 1] - P[:, 0]
+                se = dd.std(ddof=1) / math.sqrt(len(dd)) if len(dd) > 1 else float('nan')
+                say(f'      {k:16s} A {P[:, 0].mean():7.2f}  B {P[:, 1].mean():7.2f}  B-A {dd.mean():+7.2f} ± {1.96 * se:.2f} (n {len(dd)})')
 
 
 def diverge(run_a, run_b):

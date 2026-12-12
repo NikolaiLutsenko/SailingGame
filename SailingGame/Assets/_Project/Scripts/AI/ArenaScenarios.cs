@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text;
 using SailingGame.Combat;
 using SailingGame.Ship;
 using SailingGame.Wind;
@@ -9,22 +10,22 @@ using Time = SailingGame.Core.BattleTime;   // UnityEngine.Time, but the battle 
 namespace SailingGame.AI
 {
     /// <summary>
-    /// Arena scenarios (MECHANICS.md M20.13; PLAN_BotNN.md §9 item 4, issue 96): short staged situations with a known
-    /// right answer, instead of a whole 6-minute duel whose outcome is mostly noise. With -arenaScenario &lt;name|all|a,b&gt;
-    /// every battle of the run is one scenario instance (with several, scenario = n mod their count, n the battle's
-    /// number): ArenaRunner picks the pair and the captains as usual, then the scenario overrides the pair (if it names
-    /// classes), the start (distance, bearing, headings), the wind's direction relative to ship A's bow (and its speed if
-    /// it names a band), and judges ship A — success or failure as soon as it is decided, else at its time limit, and the
-    /// battle ends there ("time out"). The verdict goes into the index line (scenario, scenarioOk, scenarioSec,
-    /// scenarioWhy …) and into the record (a "scenario" event); arena_analysis.py --only scenarios counts them.
-    /// The captains stay random (the bot seed's): a scenario shows a character as a chance, never as a rule, so each
-    /// scenario names the axis that should move it and the analysis shows success by lean bucket.
-    /// Everything drawn for the staging comes from the battle's rStart (M20.10): the same (bot seed, n), the same scenario.
-    /// Logic only, nothing drawn.
+    /// Arena scenarios (MECHANICS.md M20.13; PLAN_BotNN.md §9 item 4, issues 96, 104): short staged situations, one per
+    /// mechanic under test, so a bot fix is judged in a 20-120 s situation instead of a whole battle. With
+    /// -arenaScenario &lt;name|all|a,b&gt; every battle of the run is one scenario instance (with several, scenario = n mod
+    /// their count, n the battle's number): ArenaRunner picks the pair and the captains as usual, then the scenario
+    /// overrides the pair (if it names classes), the start (distance, bearing, headings, way), the wind relative to ship
+    /// A's bow, and — only through arena-only setters that the game never calls (ShipDamage.BreakRigForScenario,
+    /// ShipDamage.DamageHull, ShipCannons.LoadForScenario, ShipAI.arenaHeading) — damage, loads and an ordered heading.
+    /// It watches ship A, writes what it measured ("scenarioM" in the index line, the "scenario" event in the record) and
+    /// ends the battle at its own verdict or time limit ("time out"). arena_analysis.py --only scenarios prints a line each.
+    /// The bot's logic is never changed by a scenario; the captains stay random (the bot seed's), except an axis a
+    /// scenario names (grape: a close fighter). Everything drawn for the staging comes from the battle's rStart (M20.10):
+    /// the same (bot seed, n), the same scenario. Logic only, nothing drawn.
     /// </summary>
     public class ArenaScenarios
     {
-        public enum Kind { LineAbeam, ClosingAhead, SternRake, AsternRun, GroundAhead }
+        public enum Kind { LineAbeam, ClosingAhead, SternRake, AsternRun, GroundAhead, Grape, VolleyTurn, Cripple, Losing, Turn }
 
         public sealed class Scenario
         {
@@ -40,16 +41,16 @@ namespace SailingGame.AI
             public bool signedBearing;
             /// <summary>Wind speed forced into this band, m/s (zero: as the weather drew it)</summary>
             public Vector2 wind;
+            /// <summary>Way given at second 0 along the bow, m/s (zero: from rest, as before)</summary>
+            public Vector2 aSpeed, bSpeed;
             /// <summary>The captain's axis the scenario's success should follow (its lean is recorded)</summary>
             public Axis axis;
             public string test;
         }
 
-        /// <summary>
-        /// The table. Each needs nothing new from the game: placement (BattleManager.startBearing / startTurn /
-        /// enemyDistance), the wind (WindSystem.SetBase), the volleys (ShipCannons.VolleyFired), the ground
-        /// (ShipCollisions.HitShore / Shoal, IslandMap.GroundAt), positions and headings.
-        /// </summary>
+        const string Ships = "Victory-Victory,Trinidad-Trinidad,Frigate-Frigate";
+
+        /// <summary>The table (MECHANICS.md M20.13 has every number of it in words).</summary>
         public static readonly Scenario[] Table =
         {
             // Silence in reach (v41: 83% of the time under 350 m with both sides loaded no broadside for 30 s)
@@ -62,23 +63,60 @@ namespace SailingGame.AI
                 limit = 40f, dist = new Vector2(280f, 320f), bearing = new Vector2(-10f, 10f),
                 turn = new Vector2(165f, 195f), twa = new Vector2(60f, 120f), axis = Axis.FireDiscipline,
                 test = "B 300 m ahead, both closing: A fires a broadside (either side) within 40 s" },
-            // The dead arc (holding it 25-34% of the time): A starts on her quarter, the rake is the broadside to fire
-            new Scenario { name = "rake", kind = Kind.SternRake, pairs = null,
-                limit = 45f, dist = new Vector2(180f, 220f), bearing = new Vector2(10f, 25f), signedBearing = true,
-                turn = new Vector2(-15f, 15f), twa = new Vector2(90f, 140f), axis = Axis.Manoeuvre,
-                test = "B 200 m ahead on A's course (A on her quarter): A fires a raking broadside (A within 30° of her stern or bow line) within 45 s" },
+            // The dead arc (2026-12-12 rework): A astern of her on her keel line, crossing her wake at 45-60°; a 30-45°
+            // turn away brings a side to bear while he is still within 30° of her stern line
+            new Scenario { name = "rake", kind = Kind.SternRake, pairs = Ships,
+                limit = 40f, dist = new Vector2(150f, 200f), bearing = new Vector2(45f, 60f), signedBearing = true,
+                turn = new Vector2(-15f, 15f), twa = new Vector2(70f, 130f), wind = new Vector2(6f, 12f),
+                aSpeed = new Vector2(4f, 5f), bSpeed = new Vector2(3.5f, 4.5f), axis = Axis.Manoeuvre,
+                test = "A 150-200 m astern of B on her keel line (±15°), crossing her wake at 45-60°, both with way: a raking broadside " +
+                       "(A within 30° of her stern or bow line) within 40 s" },
             // Character as a chance: a faster ship chased — does she turn to fight? Share should follow Aggression
             new Scenario { name = "astern", kind = Kind.AsternRun, pairs = "Frigate-Victory,Frigate-Trinidad",
                 limit = 60f, dist = new Vector2(230f, 270f), bearing = new Vector2(170f, 190f),
                 turn = new Vector2(-10f, 10f), twa = new Vector2(110f, 150f), axis = Axis.Aggression,
                 test = "the frigate (A) runs on a broad reach, a ship of the line 250 m astern on her course: within 60 s A turns to fight " +
                        "(B within 100° of A's bow for 3 s) or fires" },
-            // Groundings: shoal or shore 150-200 m ahead, the enemy beyond it, a fresh wind on the quarter
-            new Scenario { name = "ground", kind = Kind.GroundAhead, pairs = null,
-                limit = 60f, dist = new Vector2(420f, 480f), bearing = new Vector2(15f, 35f), signedBearing = true,
+            // Groundings (2026-12-12 rework): the spot is searched on the whole map, the ships moved there
+            new Scenario { name = "ground", kind = Kind.GroundAhead, pairs = Ships,
+                limit = 90f, dist = new Vector2(450f, 550f), bearing = new Vector2(0f, 15f), signedBearing = true,
                 turn = new Vector2(0f, 0f), twa = new Vector2(110f, 150f), wind = new Vector2(9f, 14f), axis = Axis.Seamanship,
-                test = "ground 150-200 m dead ahead, B 450 m off beyond it (15-35° off the ground's line), 9-14 m/s on the quarter: " +
-                       "A strikes no shore and no shoal in 60 s" },
+                test = "run: A at 7-9 m/s, ground 150-250 m ahead on the line to B (450-550 m off in open water); " +
+                       "still: A at rest, ground 40-80 m dead ahead, B 300 m off across clear water: A strikes nothing in 90 s" },
+            // Fix.GrapeAhead: grape into the guns close in
+            new Scenario { name = "grape", kind = Kind.Grape, pairs = Ships,
+                limit = 90f, dist = new Vector2(140f, 160f), bearing = new Vector2(85f, 95f), signedBearing = true,
+                turn = new Vector2(8f, 12f), twa = new Vector2(70f, 110f), wind = new Vector2(5f, 10f),
+                aSpeed = new Vector2(4f, 5f), bSpeed = new Vector2(4f, 5f), axis = Axis.CrewTarget,
+                test = "beam to beam at 150 m, B converging 8-12°, both with round in both sides, A a close fighter (Range 0-0.2): " +
+                       "half or more of A's broadsides within 175 m are grape (90 s)" },
+            // Fix.VolleyLatch: a 40-80° turn onto a firing heading
+            new Scenario { name = "volleyturn", kind = Kind.VolleyTurn, pairs = Ships,
+                limit = 60f, dist = new Vector2(230f, 270f), bearing = new Vector2(130f, 170f), signedBearing = true,
+                turn = new Vector2(-10f, 10f), wind = new Vector2(6f, 12f),
+                aSpeed = new Vector2(4f, 5f), bSpeed = new Vector2(4f, 5f), axis = Axis.FireDiscipline,
+                test = "B 250 m on A's quarter (130-170° off his bow), both sides loaded: a 40-80° turn brings a side to bear; " +
+                       "a third of instances with that firing heading 41-48° off the wind: A fires within 60 s" },
+            // Fix.RigFollowUp: her rig broken, chain in his far side
+            new Scenario { name = "cripple", kind = Kind.Cripple, pairs = Ships,
+                limit = 120f, dist = new Vector2(230f, 270f), bearing = new Vector2(80f, 100f), signedBearing = true,
+                turn = new Vector2(-15f, 15f), twa = new Vector2(60f, 120f), wind = new Vector2(6f, 12f),
+                aSpeed = new Vector2(4f, 5f), bSpeed = new Vector2(1.5f, 2.5f), axis = Axis.RigTarget,
+                test = "B's rig broken (one mast over the side, the rest at 45%: sail power ~0.3), hull whole, 250 m abeam; A: round in " +
+                       "the side toward her, chain in the far side: no chain broadside and 2+ broadsides in 120 s" },
+            // Fix.RunByCharacter: losing, with or without the legs to get away
+            new Scenario { name = "losing", kind = Kind.Losing, pairs = Ships,
+                limit = 90f, dist = new Vector2(230f, 270f), bearing = new Vector2(60f, 120f), signedBearing = true,
+                turn = new Vector2(-30f, 30f), twa = new Vector2(50f, 150f), wind = new Vector2(6f, 12f),
+                aSpeed = new Vector2(4f, 5f), bSpeed = new Vector2(4f, 5f), axis = Axis.Risk,
+                test = "A's hull 35%, B's 80%, 250 m; fast: B's rig at 50% (he can get away), slow: A's rig at 75% (he can't): " +
+                       "fast — he decides to run within 90 s, slow — he does not" },
+            // turnPlanScale: a clean turn against his own turn model
+            new Scenario { name = "turn", kind = Kind.Turn, pairs = Ships,
+                limit = 60f, dist = new Vector2(1400f, 1600f), bearing = new Vector2(180f, 180f),
+                turn = new Vector2(0f, 0f), axis = Axis.Manoeuvre,
+                test = "A alone (B passive 1.5 km astern), way 4 / 8 / 11 m/s, ordered through 60° bearing away, 120° luffing up, a tack or a wear: " +
+                       "real seconds against his turn model's (LastTurnPlan)" },
         };
 
         /// <summary>The run's scenarios (null: no -arenaScenario, nothing changes)</summary>
@@ -94,6 +132,7 @@ namespace SailingGame.AI
             ShipCannons.VolleyFired += OnVolley;
             ShipCollisions.HitShore += OnShore;
             ShipCollisions.Shoal += OnShoal;
+            Application.logMessageReceived += OnLog;
         }
 
         /// <summary>-arenaScenario: "all", one name or "a,b"; sets <see cref="Current"/>. Null and an error for an unknown name.</summary>
@@ -130,12 +169,34 @@ namespace SailingGame.AI
         Scenario sc;
         int n;
         ShipAI a, b;
-        bool staged, decided, unstaged;
+        bool staged, decided, unstaged, kicked;
         bool? ok;
-        float sec = -1f, aFire = -1f, bFire = -1f, holdSince = -1f, savedOpenRadius = -1f;
-        string why = "", note = "";
+        float sec = -1f, aFire = -1f, bFire = -1f, holdSince = -1f, savedOpenRadius = -1f, lastT;
+        string why = "", note = "", variant = "";
         int beamShots;
         float twaDrawn, windU, pickU, phiU, phiSign, distDrawn, axisValue = float.NaN, windStart, twaStart;
+        float aSpeedDrawn, bSpeedDrawn;
+        // more draws, the same count every battle: variant, the B rig's mast, the ground search's seed, the axis set, spare
+        float varU, mastU, axisU, turnKindU, wayU;
+        int searchSeed;
+        /// <summary>What the instance measured, in order (index "scenarioM")</summary>
+        readonly List<KeyValuePair<string, float>> m = new List<KeyValuePair<string, float>>();
+        void M(string key, float v)
+        {
+            for (int i = 0; i < m.Count; i++) if (m[i].Key == key) { m[i] = new KeyValuePair<string, float>(key, v); return; }
+            m.Add(new KeyValuePair<string, float>(key, v));
+        }
+        float MGet(string key) { foreach (var kv in m) if (kv.Key == key) return kv.Value; return 0f; }
+        void MAdd(string key, float v = 1f) => M(key, MGet(key) + v);
+
+        // per-kind state
+        string aPrefix;
+        int crewB0, crewA0;
+        float hullB0;
+        float tFirstGrape = -1f, tRun = -1f, tStrike = -1f, groundSince = -1f;
+        bool aRoundGround, ordered, sideKnown;
+        float headingOrdered, tOrder, planSec = -1f, planDeg, speedAtOrder, turnDeg, h0, firstSign;
+        int orderedSign;
 
         /// <summary>
         /// Before BattleManager.Begin (ArenaRunner, after the pair is picked): which scenario battle n plays, its pair, its
@@ -146,17 +207,26 @@ namespace SailingGame.AI
             battle = bm;
             n = battleNo;
             sc = list[((n % list.Count) + list.Count) % list.Count];
-            staged = decided = unstaged = false;
+            staged = decided = unstaged = kicked = false;
             ok = null;
             sec = aFire = bFire = holdSince = -1f;
-            why = note = "";
+            lastT = 0f;
+            why = note = variant = "";
             beamShots = 0;
             axisValue = windStart = twaStart = float.NaN;
             a = b = null;
+            m.Clear();
+            aPrefix = null;
+            tFirstGrape = tRun = tStrike = groundSince = -1f;
+            aRoundGround = ordered = sideKnown = false;
+            planSec = -1f; planDeg = 0f; firstSign = 0f; orderedSign = 0;
             var r = rStart != null ? new System.Random(rStart.Next()) : new System.Random(unchecked(System.Environment.TickCount * 31 + n * 7919));
             float U() => (float)r.NextDouble();
             float pairU = U(), distU = U(), bearU = U(), bearSign = U() < 0.5f ? -1f : 1f, turnU = U(), twaU = U(), twaSign = U() < 0.5f ? -1f : 1f;
             windU = U(); pickU = U(); phiU = U(); phiSign = U() < 0.5f ? -1f : 1f;
+            varU = U(); mastU = U(); axisU = U(); turnKindU = U(); wayU = U();
+            float aSpU = U(), bSpU = U(), twaU2 = U();
+            searchSeed = r.Next();
 
             // The pair
             if (!string.IsNullOrEmpty(sc.pairs)) PickPair(ships, sc.pairs, pairU, ref ia, ref ib);
@@ -164,23 +234,94 @@ namespace SailingGame.AI
 
             // The start (BattleManager.Begin places B from these when randomStart is off)
             float bearing = Mathf.Lerp(sc.bearing.x, sc.bearing.y, bearU) * (sc.signedBearing ? bearSign : 1f);
+            float side = sc.signedBearing ? bearSign : 1f;
             bm.randomStart = false;
             bm.enemyDistance = distDrawn = Mathf.Lerp(sc.dist.x, sc.dist.y, distU);
             bm.startBearing = bearing;
             bm.startTurn = Mathf.Lerp(sc.turn.x, sc.turn.y, turnU);
             twaDrawn = Mathf.Lerp(sc.twa.x, sc.twa.y, twaU) * twaSign;
-            if (sc.kind == Kind.GroundAhead)
+            aSpeedDrawn = sc.aSpeed.y > 0f ? Mathf.Lerp(sc.aSpeed.x, sc.aSpeed.y, aSpU) : 0f;
+            bSpeedDrawn = sc.bSpeed.y > 0f ? Mathf.Lerp(sc.bSpeed.x, sc.bSpeed.y, bSpU) : 0f;
+            var isl = World.IslandMap.Instance;
+            switch (sc.kind)
             {
-                // Placed for real once the map is down (Staged); here only out of the way, astern
-                bm.enemyDistance = 450f; bm.startBearing = 180f; bm.startTurn = 0f;
-                // the map's spot needs only this much open water round the ships, so ground can be near
-                var isl = World.IslandMap.Instance;
-                if (isl != null) { savedOpenRadius = isl.openRadius; isl.openRadius = 60f; }
+                case Kind.SternRake:
+                    // B on the line A→B, sailing away along it (A on her keel line astern, ±15°)
+                    bm.startTurn = bearing + Mathf.Lerp(sc.turn.x, sc.turn.y, turnU);
+                    break;
+                case Kind.Grape:
+                    // B converging: her heading turned toward A
+                    bm.startTurn = -side * Mathf.Lerp(sc.turn.x, sc.turn.y, turnU);
+                    break;
+                case Kind.VolleyTurn:
+                {
+                    // the turn that brings the side toward her to bear; the wind from the firing heading (positive: from the
+                    // side he turns toward): a third 41-48° (by the no-go limit), else 70-110° that side or 130-150° the other
+                    turnDeg = Mathf.Abs(bearing) - 90f;
+                    bool near = varU < 1f / 3f;
+                    float twaF = near ? Mathf.Lerp(41f, 48f, twaU) : (twaU2 < 0.5f ? Mathf.Lerp(70f, 110f, twaU) : -Mathf.Lerp(130f, 150f, twaU));
+                    twaDrawn = Mathf.DeltaAngle(0f, side * (twaF + turnDeg));
+                    variant = near ? "near no-go" : "clear";
+                    M("turnDeg", turnDeg); M("twaFire", twaF);
+                    break;
+                }
+                case Kind.Losing:
+                    variant = varU < 0.5f ? "fast" : "slow";
+                    break;
+                case Kind.GroundAhead:
+                    variant = varU < 0.5f ? "run" : "still";
+                    // Placed for real once the map is down (Staged); here only out of the way, astern
+                    bm.enemyDistance = 450f; bm.startBearing = 180f; bm.startTurn = 0f;
+                    if (isl != null) { savedOpenRadius = isl.openRadius; isl.openRadius = 60f; }
+                    break;
+                case Kind.Turn:
+                {
+                    // 0: 60° bearing away from 70-90°; 1: 120° luffing up from 165-175°; 2: a tack from 48-55° to the same
+                    // on the other tack; 3: a wear from 125-140° to the same on the other gybe
+                    int kind = Mathf.Min((int)(turnKindU * 4f), 3), way = Mathf.Min((int)(wayU * 3f), 2);
+                    float[] ways = { 4f, 8f, 11f };
+                    aSpeedDrawn = ways[way];
+                    Vector2[] winds = { new Vector2(4f, 6f), new Vector2(8f, 10f), new Vector2(12f, 15f) };
+                    windOverride = winds[way];
+                    float twa0;
+                    switch (kind)
+                    {
+                        case 0: twa0 = Mathf.Lerp(70f, 90f, twaU); turnDeg = 60f; variant = "60 away"; break;
+                        // 2026-12-12: was 120° bearing away from 45-60° — the end near dead downwind, and he took it the
+                        // long way (240° through the wind) in 2 of 2 of the smoke run: not a clean turn
+                        case 1: twa0 = Mathf.Lerp(165f, 175f, twaU); turnDeg = 120f; variant = "120 up"; break;
+                        case 2: twa0 = Mathf.Lerp(48f, 55f, twaU); turnDeg = 2f * twa0; variant = "tack"; break;
+                        default: twa0 = Mathf.Lerp(125f, 140f, twaU); turnDeg = 2f * (180f - twa0); variant = "wear"; break;
+                    }
+                    variant += $" {ways[way]:F0} m/s";
+                    twaDrawn = twa0 * twaSign;
+                    // signed heading change: bearing away turns the bow from the wind (wind from starboard = positive twa:
+                    // to port, negative); a tack turns into it
+                    orderedSign = kind == 1 || kind == 2 ? (int)twaSign : -(int)twaSign;
+                    M("turnDeg", turnDeg); M("way", ways[way]); M("twa0", twa0);
+                    // room to turn: the map's spot wants this much open water round her
+                    if (isl != null) { savedOpenRadius = isl.openRadius; isl.openRadius = 450f; }
+                    break;
+                }
             }
+            if (sc.kind != Kind.Turn) windOverride = sc.wind;
             bm.timeLimit = sc.limit + 0.5f;   // BattleManager's time out ends it if the verdict somehow does not
         }
 
-        /// <summary>After BattleManager.Begin (the ships placed, the weather drawn, the captains taken): the wind, the ground.</summary>
+        Vector2 windOverride;
+
+        /// <summary>After the captains are drawn (ArenaRunner), before Begin: an axis the scenario sets on a copy of A's captain.</summary>
+        public void Captains(BattleManager bm)
+        {
+            if (sc == null || bm == null || sc.kind != Kind.Grape) return;
+            // grape: a captain who likes it close — his Range axis 0-0.2 (his own range ~130-200 m, M6.12.4)
+            var c = bm.ownCaptain != null ? bm.ownCaptain.Clone() : CaptainLibrary.Random(new System.Random(searchSeed), true);
+            c[Axis.Range] = 0.2f * axisU;
+            bm.ownCaptain = c;
+            M("rangeAxis", c[Axis.Range]);
+        }
+
+        /// <summary>After BattleManager.Begin (the ships placed, the weather drawn, the captains taken): the wind, the ground, damage, loads.</summary>
         public void Staged(ShipAI own, ShipAI foe)
         {
             if (sc == null || battle == null) return;
@@ -188,6 +329,8 @@ namespace SailingGame.AI
             var isl = World.IslandMap.Instance;
             if (savedOpenRadius >= 0f && isl != null) { isl.openRadius = savedOpenRadius; savedOpenRadius = -1f; }
             if (a == null || b == null) { Unstaged("no ships"); return; }
+            a.arenaHeading = b.arenaHeading = float.NaN;
+            aPrefix = $"[AI] {a.name}: ";
             if (sc.kind == Kind.GroundAhead && !PlaceAtGround(isl)) return;
 
             // The wind: from twaDrawn off A's bow (positive = from starboard, as WindSystem.SignedTrueWindAngle)
@@ -197,13 +340,80 @@ namespace SailingGame.AI
             {
                 Vector3 toward = -(Quaternion.AngleAxis(twaDrawn, Vector3.up) * bow);
                 float speed = wind.baseSpeed;
-                if (sc.wind.y > 0f && (speed < sc.wind.x || speed > sc.wind.y)) speed = Mathf.Lerp(sc.wind.x, sc.wind.y, windU);
+                if (windOverride.y > 0f && (speed < windOverride.x || speed > windOverride.y)) speed = Mathf.Lerp(windOverride.x, windOverride.y, windU);
                 wind.SetBase(Mathf.Atan2(toward.x, toward.z) * Mathf.Rad2Deg, speed);
                 windStart = speed;
                 twaStart = wind.SignedTrueWindAngle(bow);
             }
+
+            if (sc.kind == Kind.Turn)
+            {
+                b.passive = true;   // B sails nowhere: the turn is A's alone
+                // the wind whose polar speed at her start angle is the way asked (all sail), so the way holds until the order
+                var helmA = a.Team != null ? a.Team.Helm : null;
+                if (wind != null && helmA != null)
+                {
+                    float want = aSpeedDrawn, best = 1f, bestErr = float.MaxValue;
+                    for (float w = 1f; w <= 25f; w += 0.25f)
+                    {
+                        float err = Mathf.Abs(helmA.PolarSpeed(Mathf.Abs(twaDrawn), w) - want);
+                        if (err < bestErr) { bestErr = err; best = w; }
+                    }
+                    wind.SetBase(wind.baseDirection, best);
+                    windStart = best;
+                    M("polarWay", helmA.PolarSpeed(Mathf.Abs(twaDrawn), best));
+                }
+            }
             if (a.Captain != null) axisValue = a.Captain[sc.axis];
             staged = true;
+        }
+
+        /// <summary>
+        /// Damage and loads, at the battle's first live frame (Kick): ShipDamage makes its masts' sections in Start, a frame
+        /// after the ship wakes in Begin — set in Staged they were lost (2026-12-12, first smoke run: sail power stayed 1).
+        /// </summary>
+        void StageDamage()
+        {
+            var da = a.Team != null ? a.Team.Damage : a.GetComponent<ShipDamage>();
+            var db = b.Team != null ? b.Team.Damage : b.GetComponent<ShipDamage>();
+            var ca = a.Team != null && a.Team.Helm != null ? a.Team.Helm.Cannons : a.GetComponent<ShipCannons>();
+            Vector3 toB = Flat(b.transform.position - a.transform.position);
+            switch (sc.kind)
+            {
+                case Kind.Cripple:
+                    if (db == null || ca == null || db.MastCount == 0) { Unstaged("no damage model or guns"); return; }
+                    {
+                        int down = Mathf.Min((int)(mastU * db.MastCount), db.MastCount - 1);
+                        // the rest at the health that leaves her rig at 0.3 of whole on average (3 masts: 0.45)
+                        float rest = db.MastCount > 1 ? Mathf.Clamp01(0.3f * db.MastCount / (db.MastCount - 1)) : 0.3f;
+                        db.BreakRigForScenario(rest, down, -toB.normalized * 10f + Vector3.up * 5f);
+                        // chain in A's side away from her, round in the side toward her
+                        var far = Vector3.Dot(toB, Vector3.Cross(Vector3.up, Bow(a))) > 0f ? Broadside.Port : Broadside.Starboard;
+                        ca.LoadForScenario(far, (int)AmmoKind.Chain);
+                        M("herSail0", db.SailPower);
+                        note = $"mast {down} down, the rest {rest * 100f:F0}%, chain in the {far} side";
+                    }
+                    break;
+                case Kind.Losing:
+                    if (da == null || db == null) { Unstaged("no damage model"); return; }
+                    da.DamageHull(da.hullHPMax * 0.65f, "arena scenario", false);
+                    db.DamageHull(db.hullHPMax * 0.2f, "arena scenario", false);
+                    if (variant == "fast") db.BreakRigForScenario(0.5f, -1, Vector3.zero);
+                    else da.BreakRigForScenario(0.75f, -1, Vector3.zero);
+                    M("ourSail", da.SailPower); M("herSail", db.SailPower);
+                    if (a.Captain != null)
+                    {
+                        var cap = a.Captain;
+                        // Fix RunByCharacter's leaning (ShipAI.RunLean): 15-85% by max(fear, battle sense) 0.5 → 0.9
+                        M("runLean", Captain.LeanOfMix(Mathf.InverseLerp(0.5f, 0.9f, Mathf.Max(cap.Fear, cap.BattleSense))));
+                    }
+                    break;
+            }
+            if (sc.kind == Kind.Losing || sc.kind == Kind.Cripple)
+            {
+                if (da != null) M("ourHull0", da.HullHealth);
+                if (db != null) M("herHull0", db.HullHealth);
+            }
         }
 
         void Unstaged(string reason)
@@ -217,71 +427,83 @@ namespace SailingGame.AI
         }
 
         /// <summary>
-        /// Ground scenario: a heading from A's place with ground (above her keel and a margin) first met 150-200 m out and
-        /// room to bear away on both bows; A turned onto it, B put in open deep water beyond, 15-35° off that line.
-        /// False (and the instance unstaged) if this spot of the map has no such heading.
+        /// Ground scenario: a spot searched on the whole map (up to 800 points from the instance's own seed) — "run": deep
+        /// open water for A (60 m round), ground above her keel + 1.5 m first met 150-250 m out on a heading, B 450-550 m
+        /// off within 15° of it in open deep water (70 m round) and the straight line to her crossing that ground; "still":
+        /// A afloat (her draft + 3 m under her, + 1 m 25 m round), the ground 40-80 m dead ahead, B 280-320 m off 90-150°
+        /// either side across clear water. Both ships are moved there (A's bow on the heading, B broadside to the line in
+        /// "still", sailing on away from A in "run"). False (and the instance unstaged) if the map has no such place.
         /// </summary>
         bool PlaceAtGround(World.IslandMap isl)
         {
             if (isl == null || isl.Map == null) { Unstaged("no map"); return false; }
-            Vector3 p = a.transform.position;
             var hullA = a.Team != null ? a.Team.Hull : a.GetComponent<ShipHull>();
             var hullB = b.Team != null ? b.Team.Hull : b.GetComponent<ShipHull>();
-            float shallowA = -((hullA != null ? hullA.Draft : 6f) + 1.5f);
-            float deepB = -((hullB != null ? hullB.Draft : 6f) + 3f);
-            var good = new List<float>();
-            for (int i = 0; i < 72; i++)
+            float draftA = hullA != null ? hullA.Draft : 6f, draftB = hullB != null ? hullB.Draft : 6f;
+            float shallowA = -(draftA + 1.5f), deepA = -(draftA + 3f), floatA = -(draftA + 1f), deepB = -(draftB + 3f);
+            bool still = variant == "still";
+            var rs = new System.Random(searchSeed);
+            float R() => (float)rs.NextDouble();
+            float half = isl.Map.size * 0.5f * 0.85f;
+            Vector3 c = isl.Offset;
+            for (int tries = 0; tries < 800; tries++)
             {
-                float th = i * 5f;
-                Vector3 dir = Quaternion.AngleAxis(th, Vector3.up) * Vector3.forward;
-                float g = FirstGround(isl, p, dir, shallowA, 230f);
-                if (g < 150f || g > 200f) continue;
-                if (FirstGround(isl, p, Quaternion.AngleAxis(-12f, Vector3.up) * dir, shallowA, 130f) < 130f) continue;
-                if (FirstGround(isl, p, Quaternion.AngleAxis(12f, Vector3.up) * dir, shallowA, 130f) < 130f) continue;
-                good.Add(th);
-            }
-            if (good.Count == 0) { Unstaged("no ground 150-200 m off this spot"); return false; }
-            float heading = good[Mathf.Min((int)(pickU * good.Count), good.Count - 1)];
-            Vector3 ahead = Quaternion.AngleAxis(heading, Vector3.up) * Vector3.forward;
-            float phi = Mathf.Lerp(sc.bearing.x, sc.bearing.y, phiU) * phiSign;
-            float dist = distDrawn;
-            Vector3 spotB = Vector3.zero;
-            bool found = false;
-            foreach (float tryPhi in new[] { phi, -phi })
-                foreach (float tryDist in new[] { distDrawn, sc.dist.y + 150f })
+                Vector3 p = new Vector3(c.x + (R() * 2f - 1f) * half, a.transform.position.y, c.z + (R() * 2f - 1f) * half);
+                float th0 = R() * 360f, distB = still ? Mathf.Lerp(280f, 320f, R()) : Mathf.Lerp(sc.dist.x, sc.dist.y, R());
+                float phi = (still ? Mathf.Lerp(90f, 150f, R()) : Mathf.Lerp(sc.bearing.x, sc.bearing.y, R())) * (R() < 0.5f ? -1f : 1f);
+                if (still ? !Afloat(isl, p, deepA, floatA, 25f) : !Open(isl, p, deepA, 60f)) continue;
+                for (int k = 0; k < 36; k++)
                 {
-                    if (found) break;
-                    Vector3 at = p + Quaternion.AngleAxis(tryPhi, Vector3.up) * ahead * tryDist;
-                    if (!Open(isl, at, deepB, 70f)) continue;
-                    spotB = at; phi = tryPhi; dist = tryDist; found = true;
+                    Vector3 dir = Quaternion.AngleAxis(th0 + k * 10f, Vector3.up) * Vector3.forward;
+                    float g = FirstGround(isl, p, dir, shallowA, still ? 100f : 260f, still ? 8f : 20f);
+                    if (still ? (g < 40f || g > 80f) : (g < 150f || g > 250f)) continue;
+                    foreach (float tryPhi in new[] { phi, -phi })
+                    {
+                        Vector3 dirB = Quaternion.AngleAxis(tryPhi, Vector3.up) * dir;
+                        Vector3 at = p + dirB * distB;
+                        if (!Open(isl, at, deepB, 70f)) continue;
+                        float gLine = FirstGround(isl, p, dirB, shallowA, distB - 60f, 8f);
+                        if (still ? gLine < float.MaxValue : gLine > distB - 60f) continue;   // still: clear water to her; run: ground on the way
+                        Turn(a, p, dir);
+                        at.y = b.transform.position.y;
+                        Turn(b, at, still ? Quaternion.AngleAxis(R() < 0.5f ? 90f : -90f, Vector3.up) * dirB : dirB);
+                        M("groundAhead", g); M("distB", distB); M("tries", tries + 1);
+                        note = $"ground {g:F0} m ahead, B {distB:F0} m off {tryPhi:F0}°";
+                        return true;
+                    }
                 }
-            if (!found) { Unstaged("no open water for B beyond the ground"); return false; }
-            Vector3 headingB = Quaternion.AngleAxis(phi, Vector3.up) * ahead;   // B sails on away from A, beyond the ground
-            Turn(a, p, ahead);
-            spotB.y = b.transform.position.y;
-            Turn(b, spotB, headingB);
-            battle.startDistance = dist;
-            battle.startBearing = phi;
-            battle.startTurn = phi;
-            note = $"ground {FirstGround(isl, p, ahead, shallowA, 230f):F0} m ahead";
-            return true;
+            }
+            Unstaged($"no {variant} spot on this map");
+            return false;
         }
 
         /// <summary>Metres along dir to the first point with ground above <paramref name="above"/> (no map there: water); MaxValue if none.</summary>
-        static float FirstGround(World.IslandMap isl, Vector3 from, Vector3 dir, float above, float max)
+        static float FirstGround(World.IslandMap isl, Vector3 from, Vector3 dir, float above, float max, float from0 = 20f)
         {
-            for (float d = 20f; d <= max; d += 8f)
+            for (float d = from0; d <= max; d += 8f)
                 if (isl.GroundAt(from + dir * d, out float g) && g > above) return d;
             return float.MaxValue;
         }
 
         static bool Open(World.IslandMap isl, Vector3 at, float deeper, float radius)
         {
-            if (isl.GroundAt(at, out float g) && g > deeper) return false;
+            if (!isl.GroundAt(at, out float g) || g > deeper) return false;
             for (int i = 0; i < 8; i++)
             {
                 Vector3 q = at + Quaternion.AngleAxis(i * 45f, Vector3.up) * Vector3.forward * radius;
                 if (isl.GroundAt(q, out g) && g > deeper) return false;
+            }
+            return true;
+        }
+
+        /// <summary>Deep enough under her and afloat in a ring round her (a ship lying near a shoal).</summary>
+        static bool Afloat(World.IslandMap isl, Vector3 at, float under, float ring, float radius)
+        {
+            if (!isl.GroundAt(at, out float g) || g > under) return false;
+            for (int i = 0; i < 8; i++)
+            {
+                Vector3 q = at + Quaternion.AngleAxis(i * 45f, Vector3.up) * Vector3.forward * radius;
+                if (isl.GroundAt(q, out g) && g > ring) return false;
             }
             return true;
         }
@@ -309,27 +531,167 @@ namespace SailingGame.AI
             return v.sqrMagnitude > 1e-6f ? v.normalized : Vector3.forward;
         }
 
+        static Vector3 Flat(Vector3 v) { v.y = 0f; return v; }
+        static float HeadingOf(Vector3 v) => Mathf.Atan2(v.x, v.z) * Mathf.Rad2Deg;
+
         float Now => battle != null ? Time.time - battle.StartedAt : 0f;
         bool Live => staged && !decided && battle != null && !BattleManager.Loading;
+        float Dist => a != null && b != null ? Flat(b.transform.position - a.transform.position).magnitude : 0f;
+        /// <summary>Where A is seen from B's bow, 0 = dead ahead of her, 180 = dead astern</summary>
+        float Aspect => Vector3.Angle(Bow(b), Flat(a.transform.position - b.transform.position));
+
+        /// <summary>The way given at second 0 (the battle's first live frame): along each bow; what the ships start the measuring with.</summary>
+        void Kick(float t)
+        {
+            kicked = true;
+            lastT = t;
+            StageDamage();
+            if (decided) return;
+            // the counts start at 0 (a count never raised is a 0 in the means, not a missing key)
+            M("volleys", 0f);
+            switch (sc.kind)
+            {
+                case Kind.Grape: M("nearVolleys", 0f); M("nearGrape", 0f); break;
+                case Kind.Cripple: M("chainVolleys", 0f); M("rakeVolleys", 0f); M("deadArcSec", 0f); break;
+                case Kind.SternRake: M("deadArcSec", 0f); break;
+                case Kind.VolleyTurn: M("drops", 0f); M("commits", 0f); break;
+                case Kind.Losing: M("runRolls", 0f); break;
+                case Kind.GroundAhead: M("roundGroundSec", 0f); break;
+            }
+            foreach (var (ship, v) in new[] { (a, aSpeedDrawn), (b, bSpeedDrawn) })
+                if (v > 0f && ship.TryGetComponent<Rigidbody>(out var rb)) rb.linearVelocity = Bow(ship) * v;
+            var da = a.Team != null ? a.Team.Damage : null;
+            var db = b.Team != null ? b.Team.Damage : null;
+            crewA0 = da != null ? da.Crew : 0;
+            crewB0 = db != null ? db.Crew : 0;
+            hullB0 = db != null ? db.HullHealth : 1f;
+            h0 = HeadingOf(Bow(a));
+            M("dist0", Dist);
+            if (sc.kind == Kind.SternRake || sc.kind == Kind.Cripple) M("aspect0", Aspect);
+        }
 
         /// <summary>Every frame of the battle (ArenaRunner's loop): the tests that watch, and the time limit.</summary>
         public void Tick()
         {
             if (!Live || a == null || b == null) return;
             float t = Now;
-            if (sc.kind == Kind.AsternRun)
-            {
-                Vector3 to = b.transform.position - a.transform.position; to.y = 0f;
-                float bearing = Mathf.Abs(Vector3.SignedAngle(Bow(a), to, Vector3.up));
-                if (bearing <= 100f) { if (holdSince < 0f) holdSince = t; else if (t - holdSince >= 3f) { Decide(true, "turned to fight", t); return; } }
-                else holdSince = -1f;
-            }
-            if (t < sc.limit) return;
+            if (!kicked) { Kick(t); if (decided) return; }
+            float dt = Mathf.Max(t - lastT, 0f);
+            lastT = t;
             switch (sc.kind)
             {
-                case Kind.GroundAhead: Decide(true, "clear", t); break;
+                case Kind.AsternRun:
+                {
+                    Vector3 to = Flat(b.transform.position - a.transform.position);
+                    float bearing = Mathf.Abs(Vector3.SignedAngle(Bow(a), to, Vector3.up));
+                    if (bearing <= 100f) { if (holdSince < 0f) holdSince = t; else if (t - holdSince >= 3f) { Decide(true, "turned to fight", t); return; } }
+                    else holdSince = -1f;
+                    break;
+                }
+                case Kind.SternRake:
+                case Kind.Cripple:
+                {
+                    float asp = Aspect;
+                    if ((asp > 150f || asp < 30f) && Dist < 400f) MAdd("deadArcSec", dt);
+                    break;
+                }
+                case Kind.Losing:
+                    if (a.CurrentMode == ShipAI.Mode.Retreat && tRun < 0f)
+                    {
+                        tRun = t;
+                        M("runAt", t);
+                        bool want = variant == "fast";
+                        Decide(want, "ran", t, $"mode Retreat at {t:F0} s");
+                        return;
+                    }
+                    break;
+                case Kind.GroundAhead:
+                    if (aRoundGround) MAdd("roundGroundSec", dt);
+                    break;
+                case Kind.Turn:
+                    TurnTick(t);
+                    if (decided) return;
+                    break;
+            }
+            if (t < sc.limit) return;
+            Finish(t);
+        }
+
+        /// <summary>The "turn" scenario: 3 s holding her heading with the way given, then the heading ordered; done within 3° of it.</summary>
+        void TurnTick(float t)
+        {
+            float hNow = HeadingOf(Bow(a));
+            if (!ordered)
+            {
+                a.arenaHeading = h0;
+                // 3 s at least, then as soon as her way is within 0.5 m/s of the asked (12 s at most)
+                float v = a.Team != null && a.Team.Helm != null ? a.Team.Helm.Speed : 0f;
+                if (t < 3f || (t < 12f && Mathf.Abs(v - aSpeedDrawn) > 0.5f)) return;
+                ordered = true;
+                tOrder = t;
+                headingOrdered = Mathf.Repeat(h0 + orderedSign * turnDeg, 360f);
+                a.arenaHeading = headingOrdered;
+                speedAtOrder = a.Team != null && a.Team.Helm != null ? a.Team.Helm.Speed : 0f;
+                M("speedAtOrder", speedAtOrder);
+                M("staleplan", a.LastTurnPlan);
+                return;
+            }
+            // his model's seconds for this turn: the first plan made after the order for about these degrees (either way round)
+            if (planSec < 0f && t > tOrder && a.LastTurnPlan > 0f
+                && (Mathf.Abs(a.LastTurnPlanDeg - turnDeg) <= 25f || Mathf.Abs(a.LastTurnPlanDeg - (360f - turnDeg)) <= 25f))
+            {
+                planSec = a.LastTurnPlan; planDeg = a.LastTurnPlanDeg;
+                M("plan", planSec); M("planDeg", planDeg);
+            }
+            float turned = Mathf.DeltaAngle(h0, hNow);
+            if (!sideKnown && Mathf.Abs(turned) > 5f) { sideKnown = true; firstSign = Mathf.Sign(turned); M("longWay", firstSign == orderedSign ? 0f : 1f); }
+            if (Mathf.Abs(Mathf.DeltaAngle(hNow, headingOrdered)) <= 3f && t - tOrder > 1f)
+            {
+                float real = t - tOrder;
+                M("real", real);
+                if (planSec > 0f) M("ratio", real / planSec);
+                a.arenaHeading = float.NaN;
+                Decide(true, "turned", t, $"{real:F1} s, plan {(planSec > 0f ? planSec.ToString("F1", CultureInfo.InvariantCulture) : "none")} s");
+            }
+        }
+
+        /// <summary>The time limit: each kind's verdict from what it measured.</summary>
+        void Finish(float t)
+        {
+            var db = b.Team != null ? b.Team.Damage : null;
+            var da = a.Team != null ? a.Team.Damage : null;
+            switch (sc.kind)
+            {
+                case Kind.GroundAhead:
+                    M("distEnd", Dist);
+                    Decide(tStrike < 0f, tStrike < 0f ? "clear" : "struck", t);
+                    break;
                 case Kind.SternRake: Decide(false, beamShots > 0 ? "beam broadsides only" : "silent", t, Silence()); break;
                 case Kind.AsternRun: Decide(false, "kept running", t, $"mode {a.CurrentMode}"); break;
+                case Kind.Grape:
+                {
+                    float near = MGet("nearVolleys"), grape = MGet("nearGrape");
+                    if (db != null) M("herMenLost", crewB0 - db.Crew);
+                    if (da != null) M("ourMenLost", crewA0 - da.Crew);
+                    if (near > 0f) M("grapeShare", grape / near);
+                    Decide(near > 0f && grape / near >= 0.5f, near > 0f ? (grape / near >= 0.5f ? "grape close in" : "round close in") : "no broadside within 175 m", t);
+                    break;
+                }
+                case Kind.Cripple:
+                {
+                    if (db != null) M("herHullLost", hullB0 - db.HullHealth);
+                    if (db != null) M("herSailEnd", db.SailPower);
+                    float vol = MGet("volleys"), chain = MGet("chainVolleys");
+                    Decide(chain == 0f && vol >= 2f, chain > 0f ? "chain fired at the broken rig" : vol < 2f ? "fewer than 2 broadsides" : "no chain", t);
+                    break;
+                }
+                case Kind.Losing:
+                    Decide(variant == "slow", "fought on", t, $"mode {a.CurrentMode}");
+                    break;
+                case Kind.Turn:
+                    a.arenaHeading = float.NaN;
+                    Decide(false, ordered ? "not round in time" : "never ordered", t);
+                    break;
                 default: Decide(false, "silent", t, Silence()); break;
             }
         }
@@ -350,6 +712,10 @@ namespace SailingGame.AI
             ok = success;
             sec = t;
             why = reason;
+            if (a != null) a.arenaHeading = float.NaN;
+            if (sc.kind == Kind.Losing) M("ran", tRun >= 0f ? 1f : 0f);
+            if (sc.kind == Kind.VolleyTurn) M("fired", aFire >= 0f ? 1f : 0f);
+            if (sc.kind == Kind.GroundAhead) M("struck", tStrike >= 0f ? 1f : 0f);
             if (!string.IsNullOrEmpty(more)) note = string.IsNullOrEmpty(note) ? more : note + "; " + more;
             if (battle != null) battle.timeLimit = 0.001f;   // BattleManager calls time out on its next frame
             BattleRecorder.Instance?.Raw("scenario", VerdictJson());
@@ -365,22 +731,41 @@ namespace SailingGame.AI
             if (t != null && t == b.Team) { if (bFire < 0f) bFire = now; return; }
             if (t == null || t != a.Team) return;
             if (aFire < 0f) aFire = now;
+            float d = Dist;
+            MAdd("volleys");
+            AmmoKind kind = ammo != null ? ammo.kind : AmmoKind.Round;
             switch (sc.kind)
             {
                 case Kind.LineAbeam:
                 case Kind.ClosingAhead:
+                case Kind.AsternRun:
                     Decide(true, "fired", now, $"{side}, {guns} guns");
                     break;
-                case Kind.AsternRun:
+                case Kind.VolleyTurn:
+                    M("firstFire", now);
                     Decide(true, "fired", now, $"{side}, {guns} guns");
                     break;
                 case Kind.SternRake:
                 {
-                    Vector3 toA = a.transform.position - b.transform.position; toA.y = 0f;
-                    float aspect = Vector3.Angle(Bow(b), toA);
+                    float aspect = Aspect;
                     if (aspect > 150f) Decide(true, "stern rake", now, $"aspect {aspect:F0}°");
                     else if (aspect < 30f) Decide(true, "bow rake", now, $"aspect {aspect:F0}°");
                     else beamShots++;
+                    break;
+                }
+                case Kind.Grape:
+                    if (d <= 175f)
+                    {
+                        MAdd("nearVolleys");
+                        if (kind == AmmoKind.Grape) MAdd("nearGrape");
+                    }
+                    if (kind == AmmoKind.Grape && tFirstGrape < 0f) { tFirstGrape = now; M("firstGrape", now); }
+                    break;
+                case Kind.Cripple:
+                {
+                    float aspect = Aspect;
+                    if (kind == AmmoKind.Chain) MAdd("chainVolleys");
+                    if (aspect > 150f || aspect < 30f) MAdd("rakeVolleys");
                     break;
                 }
             }
@@ -389,13 +774,41 @@ namespace SailingGame.AI
         void OnShore(ShipCollisions.ShoreImpact i)
         {
             if (!Live || sc.kind != Kind.GroundAhead || a == null || i.ship != a.Team) return;
-            Decide(false, "shore strike", Now, $"{i.speed:F1} m/s");
+            if (tStrike < 0f) { tStrike = Now; M("strikeAt", tStrike); note += $"; shore at {i.speed:F1} m/s"; }
         }
 
         void OnShoal(ShipCollisions.ShoalEvent e)
         {
             if (!Live || sc.kind != Kind.GroundAhead || a == null || !e.on || e.ship != a.Team) return;
-            Decide(false, "shoal", Now, $"{e.speed:F1} m/s");
+            if (tStrike < 0f) { tStrike = Now; M("strikeAt", tStrike); note += $"; shoal at {e.speed:F1} m/s"; }
+        }
+
+        /// <summary>A's own log lines: the volley plan dropped / taken up again, the run rolls, the heading's reason.</summary>
+        void OnLog(string text, string stack, LogType type) => Log(text);
+
+        /// <summary>A log line. Headless the arena's QuietLog hands the bots' lines over here (they never reach
+        /// Application.logMessageReceived there); with -arenaView they come by OnLog.</summary>
+        public void Log(string text)
+        {
+            if (aPrefix == null || !Live || text == null || !text.StartsWith(aPrefix, System.StringComparison.Ordinal)) return;
+            switch (sc.kind)
+            {
+                case Kind.VolleyTurn:
+                    if (aFire >= 0f) return;
+                    if (text.Contains("volley plan dropped")) MAdd("drops");
+                    else if (text.Contains("decision — heading") && text.Contains("): volley ")) MAdd("commits");
+                    break;
+                case Kind.Losing:
+                    if (text.Contains("runs from a fight")) MAdd("runRolls");
+                    break;
+                case Kind.GroundAhead:
+                    if (text.Contains("decision — heading"))
+                    {
+                        int k = text.IndexOf("): ", System.StringComparison.Ordinal);
+                        aRoundGround = k > 0 && text.IndexOf("ground", k, System.StringComparison.Ordinal) > 0;
+                    }
+                    break;
+            }
         }
 
         // ------------------------------------------------------------------ the files
@@ -404,15 +817,22 @@ namespace SailingGame.AI
         static string Esc(string v) => (v ?? "").Replace("\\", "/").Replace("\"", "'").Replace('\n', ' ').Replace('\r', ' ');
         static string Sec(float v) => v >= 0f ? F(v) : "null";
 
+        string MJson()
+        {
+            var s = new StringBuilder("{");
+            foreach (var kv in m) s.Append(s.Length > 1 ? "," : "").Append('"').Append(kv.Key).Append("\":").Append(F(kv.Value));
+            return s.Append('}').ToString();
+        }
+
         string VerdictJson() =>
-            $"\"scenario\":\"{sc?.name}\",\"ok\":{(ok.HasValue ? (ok.Value ? "true" : "false") : "null")},\"sec\":{F(sec)}," +
-            $"\"why\":\"{Esc(why)}\",\"note\":\"{Esc(note)}\",\"aFire\":{Sec(aFire)},\"bFire\":{Sec(bFire)}";
+            $"\"scenario\":\"{sc?.name}\",\"variant\":\"{Esc(variant)}\",\"ok\":{(ok.HasValue ? (ok.Value ? "true" : "false") : "null")},\"sec\":{F(sec)}," +
+            $"\"why\":\"{Esc(why)}\",\"note\":\"{Esc(note)}\",\"aFire\":{Sec(aFire)},\"bFire\":{Sec(bFire)},\"m\":{MJson()}";
 
         /// <summary>For the record's "arena" line (its first): which scenario and how it was staged.</summary>
         public string HeaderJson()
         {
             if (sc == null) return "";
-            return $",\"scenario\":\"{sc.name}\",\"scenarioKey\":\"{Esc(Key)}\",\"scenarioLimit\":{F(sc.limit)},\"scenarioAxis\":\"{sc.axis}\"," +
+            return $",\"scenario\":\"{sc.name}\",\"scenarioVar\":\"{Esc(variant)}\",\"scenarioKey\":\"{Esc(Key)}\",\"scenarioLimit\":{F(sc.limit)},\"scenarioAxis\":\"{sc.axis}\"," +
                    $"\"scenarioAxisValue\":{F(axisValue)},\"scenarioTwa\":{F(twaStart)},\"scenarioWind\":{F(windStart)}" +
                    (unstaged ? $",\"scenarioWhy\":\"{Esc(why)}\"" : "");
         }
@@ -421,19 +841,28 @@ namespace SailingGame.AI
         public string IndexJson()
         {
             if (sc == null) return "";
+            // The battle ended first (a ship sunk or struck, a ship got away): the verdict and the numbers as at the time
+            // limit, the reason marked (2026-12-12: 19 of 96 grape instances ended so and lost their numbers)
+            if (!decided && staged && kicked && a != null && b != null && sc.kind != Kind.Turn)
+            {
+                Finish(Now);
+                why = "battle ended first: " + why;
+            }
             if (!decided)
             {
                 decided = true;
                 ok = false;
                 sec = Now;
                 why = staged ? "ended before the verdict" : "not staged";
+                if (a != null) a.arenaHeading = float.NaN;
                 BattleRecorder.Instance?.Raw("scenario", VerdictJson());
             }
             float lean = float.IsFinite(axisValue) ? 0.15f + 0.70f * Mathf.Clamp01(axisValue) : float.NaN;   // Captain.LeanOf
-            return $",\"scenario\":\"{sc.name}\",\"scenarioOk\":{(ok.HasValue ? (ok.Value ? "true" : "false") : "null")},\"scenarioSec\":{F(sec)}," +
+            return $",\"scenario\":\"{sc.name}\",\"scenarioVar\":\"{Esc(variant)}\",\"scenarioOk\":{(ok.HasValue ? (ok.Value ? "true" : "false") : "null")},\"scenarioSec\":{F(sec)}," +
                    $"\"scenarioWhy\":\"{Esc(why)}\",\"scenarioNote\":\"{Esc(note)}\",\"scenarioLimit\":{F(sc.limit)}," +
                    $"\"scenarioAxis\":\"{sc.axis}\",\"scenarioAxisValue\":{F(axisValue)},\"scenarioLean\":{F(lean)}," +
-                   $"\"scenarioTwa\":{F(twaStart)},\"scenarioWind\":{F(windStart)},\"scenarioAFire\":{Sec(aFire)},\"scenarioBFire\":{Sec(bFire)}";
+                   $"\"scenarioTwa\":{F(twaStart)},\"scenarioWind\":{F(windStart)},\"scenarioAFire\":{Sec(aFire)},\"scenarioBFire\":{Sec(bFire)}," +
+                   $"\"scenarioM\":{MJson()}";
         }
 
         // ------------------------------------------------------------------ the pair

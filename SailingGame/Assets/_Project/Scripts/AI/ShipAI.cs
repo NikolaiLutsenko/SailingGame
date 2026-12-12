@@ -32,6 +32,12 @@ namespace SailingGame.AI
         public AIDifficulty difficulty;
         [Tooltip("Does nothing: helm amidships, idle sail (a target dummy at anchor)")]
         public bool passive;
+        /// <summary>
+        /// The arena's "turn" scenario only (ArenaScenarios, MECHANICS.md M20.13): a heading ordered from outside, put in
+        /// place of his tactics' heading just before his ground watch — the helm, the way round, the sail for the turn and
+        /// his turn model (LastTurnPlan) stay his. NaN (always in the game) = none.
+        /// </summary>
+        [System.NonSerialized] public float arenaHeading = float.NaN;
         [Tooltip("Sail kept set while passive or with no enemy, 0..1")]
         [Range(0f, 1f)] public float idleSail = 0f;
 
@@ -3774,6 +3780,7 @@ namespace SailingGame.AI
                 // Nothing to fight: keep the heading, easy sail
                 sailOrder = Mathf.Max(idleSail, 0.5f);
                 if (!hasHeading) { desiredHeading = Heading(helm.Bow); hasHeading = true; }
+                if (!float.IsNaN(arenaHeading)) desiredHeading = arenaHeading;   // M20.13 "turn" only (no turn model here: LastTurnPlan stays)
                 ShoreGuard(wind);
                 sailOrder = CapSail(sailOrder);
                 return;
@@ -4099,6 +4106,7 @@ namespace SailingGame.AI
             else if (mode == Mode.Broadside || (mode == Mode.Rake && !hasGoal))
                 sailOrder = KeepAbeamSail(wind, to, dist, stationKeep || closeStation ? 1f / 3f : -1f);
             if (mode == Mode.Approach) sailOrder = ApproachSail(sailOrder, to, dist, ideal);   // v40: not past her at 25 m/s (M6.12.4)
+            if (!float.IsNaN(arenaHeading)) { desiredHeading = arenaHeading; headingWhy = "arena: ordered heading"; }   // M20.13 "turn" only
             ShoreGuard(wind);   // last: no tactic or volley takes her onto the ground (unless he doesn't see it, M6.13)
             // Which way round the helm goes (reckoning with the wind: the quicker way, M6.7), and does the way go through the wind
             bool throughWind = false;

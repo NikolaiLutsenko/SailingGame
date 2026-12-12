@@ -679,6 +679,22 @@ namespace SailingGame.Ship
             RaiseParts(i);
         }
 
+        /// <summary>
+        /// Arena scenarios only (AI/ArenaScenarios, MECHANICS.md M20.13; nothing in the game calls it): her rig as if shot —
+        /// every mast's section at <paramref name="health"/>, mast <paramref name="down"/> (−1: none) over the side as when a
+        /// shot takes it at the foot (section 100, ShipMasts.Fall, as the magazine blast does it). Sails wear by it as by
+        /// hits; topmasts and topgallants are not broken apart (no BreakPart): SailPower and RigHealth are what it sets.
+        /// </summary>
+        public void BreakRigForScenario(float health, int down, Vector3 fallDir)
+        {
+            for (int i = 0; i < sectionDamage.Length; i++)
+            {
+                sectionDamage[i] = i == down ? 100f : Mathf.Clamp(1f - health, 0f, 0.99f) * 100f;
+                UpdateWear(i);
+                if (i == down && masts != null) masts.Fall(i, fallDir);
+            }
+        }
+
         /// <summary>Fishes the standing masts: takes away this share of what each lacks up to <paramref name="toHealth"/>.</summary>
         public void RepairMasts(float toHealth, float share)
         {
