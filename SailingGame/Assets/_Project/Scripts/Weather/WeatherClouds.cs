@@ -100,7 +100,8 @@ namespace SailingGame.Weather
         [Range(8, 256)] public int panoSlices = 64;
         [System.NonSerialized] public float sweepMaxT;   // PerfSweep (issue #58): the march stops this far, m (0 off) — what the clouds past it cost
         const float NearMove = 2000f, FarMove = 6000f;    // static: the map moved this far off the camera — build it again, m
-        const float NearRefresh = 5f, FarRefresh = 10f;   // ... and at least this often (cumulonimbus tiles, rain), s
+        const float RainRefresh = 1f;   // static: raining, the rain map alone built again from the shown near map this often, s (its strength changes)
+        float rainBuiltAt;
         [Tooltip("Inside a cloud the light toward the sun is measured on every n-th step, reused between (1 = every step)")]
         [Range(1, 4)] public int lightEvery = 2;
         // Debug (F11 → Frozen): every cloud motion (life, drift, rising billows) stopped, for A/B in one view
@@ -507,9 +508,16 @@ namespace SailingGame.Weather
                 do NearSlice(mapRect, mapParams, gm, raining ? rain : null); while (nearSlice != 0);
             }
             else if (cloudsLive ? !thrift || (Time.frameCount & 1) == 0   // the snow: every 2nd frame, a build in 8
-                     : nearSlice != 0 || blend < 1f || mapParams != nearCycleParams || Time.time - nearBuiltAt > NearRefresh
+                     : nearSlice != 0 || blend < 1f || mapParams != nearCycleParams
                        || (new Vector2(c.x, c.z) - nearBuilt.CentreNow(drift)).sqrMagnitude > NearMove * NearMove)
                 NearSlice(mapRect, mapParams, gm, raining ? rain : null);
+            else if (!cloudsLive && raining && Time.time - rainBuiltAt > RainRefresh)
+            {   // the rain map alone, from the shown near map (its cycle's square and drift: no cycle is under way)
+                cs.SetVector(MapParamsId, nearCycleParams);
+                cs.SetVector(MapDriftId, nearCycleDrift);
+                cs.SetVector(MapRectId, nearCycleRect);
+                BuildRain(rain, gm);
+            }
             mapRect = NearRect = nearBuilt.Now(drift);
             // static, the map off the camera by up to NearMove: the near band ends that much sooner (inside the map)
             float nearOff = (new Vector2(c.x, c.z) - nearBuilt.CentreNow(drift)).magnitude;
@@ -525,7 +533,7 @@ namespace SailingGame.Weather
                 bool whole = !farFront.valid || (new Vector2(c.x, c.z) - farFront.Centre).sqrMagnitude > FarJump * FarJump;
                 if (whole) { farSlice = 0; PanoRedraw("far map built whole"); }
                 // (while the look changes or a cycle is begun it goes on: an old weather's map is not to stay)
-                bool farDue = cloudsLive ? !thrift : mapParams != farCycleParams || Time.time - farBuiltAt > FarRefresh
+                bool farDue = cloudsLive ? !thrift : mapParams != farCycleParams
                               || (new Vector2(c.x, c.z) - farFront.CentreNow(drift)).sqrMagnitude > FarMove * FarMove;
                 if (whole || farDue || blend < 1f || farSlice != 0)
                     do FarSlice(farRect, mapParams, gm); while (whole && farSlice != 0);
@@ -669,6 +677,7 @@ namespace SailingGame.Weather
             cs.SetTexture(kRain, RainOutId, RainMap);
             TimedDispatch(CloudGpuTimers.RainMap, kRain, gm, gm, RainMap);
             RainReady = true;
+            rainBuiltAt = Time.time;
             // Is there any rain on the map at all? Read back a 32 px level of it (a few frames late; a new shower comes in
             // at the map's far edge). Without rain RainEffect skips its pass: in dry weather it marched 24 steps over
             // the screen every frame for far showers that were not there (PerfSweep 2026-12-10: 0.25 ms of GPU)
