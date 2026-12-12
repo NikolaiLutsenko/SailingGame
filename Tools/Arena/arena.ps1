@@ -7,12 +7,13 @@
 #   .\arena.ps1 watch  [-Run main]                                  the report, rewritten every 20 s until Ctrl+C
 #   .\arena.ps1 analyse [-Run main]                                 traits vs data, balance -> ArenaData\<Run>\analysis.txt (M20.7)
 #   .\arena.ps1 pair -Run A -With B                                 battle by battle, A against B (runs with the same seeds, M20.10)
+#   .\arena.ps1 diverge -Run A -With B                              the same two runs: when and why battle n parts from its twin (issue 96)
 #
 # A run lives in ArenaData\<Run>. Stopping (this script, closing the PC, a crash) loses only the battles being fought
 # at that moment; "start" with the same -Run goes on until -Battles are in the index. -Battles larger than before
 # simply adds battles to the run.
 param(
-    [Parameter(Position = 0)][ValidateSet('start', 'stop', 'status', 'report', 'watch', 'analyse', 'pair')][string]$Command = 'status',
+    [Parameter(Position = 0)][ValidateSet('start', 'stop', 'status', 'report', 'watch', 'analyse', 'pair', 'diverge')][string]$Command = 'status',
     [string]$Run = 'main',
     [int]$Workers = 0,          # 0 = as the run was started (24 for a new run, M20.8)
     [int]$Battles = 0,          # all copies together; 0 = as the run was started (5000 for a new run)
@@ -23,9 +24,12 @@ param(
     [int]$BotSeed = -1,         # M20.10: the same ships, levels, captains and start in battle n of every run with this seed; 0 = random (default)
     [int]$WeatherSeed = -1,     # M20.10: the same weather and wind in battle n; 0 = random
     [int]$MapSeed = -1,         # M20.10: the same map and place on it in battle n (a new map every battle); 0 = random
+    [int]$RollSeed = -1,        # M20.12 (issue 96): every throw inside battle n from (seed, n): common random numbers; 0 = off (default)
+    [double]$Perturb = [double]::NaN,   # M20.12: turn over ship 0's first decision roll at or after this battle second (needs -RollSeed); negative = none (clears the run's)
     [string]$Fix = '',          # M20.11: fixes on trial in both ships of every battle, 'A,B'; 'none' clears the run's
     [string]$FixMix = '',       # each ship each of these with a chance of 50%
     [string]$FixSides = '',     # side A with them, B without; the next battle the other way round
+    [string]$Scenario = '',     # M20.13: every battle a short staged scenario: 'all', a name or 'a,b'; 'none' clears the run's
     [string]$Extra = '',        # more command-line keys for every copy, e.g. '-arenaOceanEvery 10' (this start only)
     [int]$Jobs = 2,             # Unity job threads a copy (a copy with all 31 fights the other copies for the cores)
     [int]$MaxWorkers = 32,      # the most copies a start gives (one for each processor thread; M20.8: 24 is the best here)
@@ -84,11 +88,18 @@ switch ($Command) {
             if ($s[1]) { $cfg | Add-Member -NotePropertyName $s[0] -NotePropertyValue $(if ($s[1] -eq 'none') { '' } else { $s[1] }) -Force }
             elseif (-not ($cfg.PSObject.Properties.Name -contains $s[0])) { $cfg | Add-Member -NotePropertyName $s[0] -NotePropertyValue '' -Force }
         }
+        # Scenarios (M20.13): the run's, kept in run.json
+        if ($Scenario) { $cfg | Add-Member -NotePropertyName scenario -NotePropertyValue $(if ($Scenario -eq 'none') { '' } else { $Scenario }) -Force }
+        elseif (-not ($cfg.PSObject.Properties.Name -contains 'scenario')) { $cfg | Add-Member -NotePropertyName scenario -NotePropertyValue '' -Force }
         # The seeds are the run's: kept in run.json, a restart goes on with them (M20.10)
-        foreach ($s in @(@('botSeed', $BotSeed), @('weatherSeed', $WeatherSeed), @('mapSeed', $MapSeed))) {
+        foreach ($s in @(@('botSeed', $BotSeed), @('weatherSeed', $WeatherSeed), @('mapSeed', $MapSeed), @('rollSeed', $RollSeed))) {
             if ($s[1] -ge 0) { $cfg | Add-Member -NotePropertyName $s[0] -NotePropertyValue $s[1] -Force }
             elseif (-not ($cfg.PSObject.Properties.Name -contains $s[0])) { $cfg | Add-Member -NotePropertyName $s[0] -NotePropertyValue 0 -Force }
         }
+        # The perturbation trial (M20.12) is the run's too; negative = none
+        if (-not [double]::IsNaN($Perturb)) { $cfg | Add-Member -NotePropertyName perturb -NotePropertyValue $(if ($Perturb -lt 0) { -1 } else { $Perturb }) -Force }
+        elseif (-not ($cfg.PSObject.Properties.Name -contains 'perturb')) { $cfg | Add-Member -NotePropertyName perturb -NotePropertyValue -1 -Force }
+        if ($cfg.perturb -ge 0 -and -not $cfg.rollSeed) { Write-Host "-Perturb works only with -RollSeed (the run has none): the trial is off." }
         # One pool for all copies (-arenaTotal, M20.6): a copy takes the next battle while the run has fewer than -Battles,
         # so fast copies play more and all end together. Until 2026-12-11 each copy had a fixed share (battlesPerWorker):
         # the fast ones quit early and the last ~10 minutes of a run went on 2-3 copies out of 24
@@ -113,9 +124,12 @@ switch ($Command) {
             if ($cfg.botSeed) { $a += @('-arenaBotSeed', $cfg.botSeed) }
             if ($cfg.weatherSeed) { $a += @('-arenaWeatherSeed', $cfg.weatherSeed) }
             if ($cfg.mapSeed) { $a += @('-arenaMapSeed', $cfg.mapSeed) }
+            if ($cfg.rollSeed) { $a += @('-arenaRollSeed', $cfg.rollSeed) }
+            if ($cfg.rollSeed -and $cfg.perturb -ge 0) { $a += @('-arenaPerturb', ([string]$cfg.perturb).Replace(',', '.')) }
             if ($cfg.fix) { $a += @('-arenaFix', $cfg.fix) }
             if ($cfg.fixMix) { $a += @('-arenaFixMix', $cfg.fixMix) }
             if ($cfg.fixSides) { $a += @('-arenaFixSides', $cfg.fixSides) }
+            if ($cfg.scenario) { $a += @('-arenaScenario', $cfg.scenario) }
             if (-not $Graphics) { $a += '-nographics' }   # M20.8: rules only, the copy opens no graphics device
             if ($Extra) { $a += $Extra.Split(' ', [StringSplitOptions]::RemoveEmptyEntries) }
             $p = Start-Process -FilePath $Exe -ArgumentList $a -WindowStyle Hidden -PassThru
@@ -137,7 +151,7 @@ switch ($Command) {
             }
         }
         ConvertTo-Json $ids | Set-Content $pidPath -Encoding utf8
-        Write-Host "Arena '$Run': $($cfg.workers) copies, $($cfg.battles) battles shared by all (~$per each), step $($cfg.step), probe $($cfg.probe), seeds bot $($cfg.botSeed) weather $($cfg.weatherSeed) map $($cfg.mapSeed)$(if ($cfg.fix -or $cfg.fixMix -or $cfg.fixSides) { ", fixes: all '$($cfg.fix)' mix '$($cfg.fixMix)' sides '$($cfg.fixSides)'" }). Folder: $runDir"
+        Write-Host "Arena '$Run': $($cfg.workers) copies, $($cfg.battles) battles shared by all (~$per each), step $($cfg.step), probe $($cfg.probe), seeds bot $($cfg.botSeed) weather $($cfg.weatherSeed) map $($cfg.mapSeed) roll $($cfg.rollSeed)$(if ($cfg.rollSeed -and $cfg.perturb -ge 0) { ", perturb at $($cfg.perturb) s" })$(if ($cfg.fix -or $cfg.fixMix -or $cfg.fixSides) { ", fixes: all '$($cfg.fix)' mix '$($cfg.fixMix)' sides '$($cfg.fixSides)'" }). Folder: $runDir"
         Write-Host "Progress: arena.ps1 report -Run $Run   |   stop: arena.ps1 stop -Run $Run"
     }
     'stop' {
@@ -163,6 +177,7 @@ switch ($Command) {
     'report' { Write-Report -Open -NoRefresh:((Get-ArenaProcs).Count -eq 0) }
     'analyse' { & python (Join-Path $PSScriptRoot 'arena_analysis.py') $runDir }
     'pair' { & python (Join-Path $PSScriptRoot 'arena_analysis.py') $runDir --pair (Join-Path $root "ArenaData\$With") }
+    'diverge' { & python (Join-Path $PSScriptRoot 'arena_analysis.py') $runDir --diverge (Join-Path $root "ArenaData\$With") }
     'watch' {
         Write-Report -Open
         while ($true) { Start-Sleep -Seconds 20; Write-Report }

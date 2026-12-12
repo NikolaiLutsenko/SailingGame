@@ -4,6 +4,7 @@ using SailingGame.Core;
 using SailingGame.Wind;
 using UnityEngine;
 using UnityEngine.Rendering;
+using Time = SailingGame.Core.BattleTime;   // UnityEngine.Time, but the battle clock with the arena's roll seed (M20.12)
 
 namespace SailingGame.Ship
 {
@@ -87,7 +88,7 @@ namespace SailingGame.Ship
             foreach (var m in marks)
                 if (m.t != null && (m.t.localPosition - local).sqrMagnitude < 1.5f * 1.5f) return m;
             var fx = FireFx.Instance;
-            if (fx == null) return null;
+            if (fx == null || Looks.Off) return null;   // the arena: no burn marks (looks only, M20.2)
             if (fx.scorchMaterial == null)
             {
                 // A scene built before burn marks existed: make the material here (the scene builder saves one)
@@ -211,17 +212,24 @@ namespace SailingGame.Ship
             Debug.Log($"[Fire] {name}: fire at {transform.InverseTransformPoint(worldPoint)} ({fires.Count} burning)");
         }
 
-        /// <summary>Lights a test fire somewhere on the upper deck.</summary>
+        // Her throws (issue 96, MECHANICS.md M20.12): where a fire starts and spreads to, from her own streams (BattleRng)
+        static readonly int RngDeckZ = BattleRng.Key("deck z"), RngDeckX = BattleRng.Key("deck x"), RngDeckSize = BattleRng.Key("deck size"),
+                            RngSpreadDir = BattleRng.Key("spread dir"), RngSpreadFar = BattleRng.Key("spread far");
+        ShipTeam team;
+        /// <summary>Her side for BattleRng (ShipTeam.team; 0 without one).</summary>
+        int RngShip => team != null || TryGetComponent(out team) ? team.team : 0;
+
+        /// <summary>Lights a test fire somewhere on the upper deck (also the fires a magazine blast nearby starts, M3.11).</summary>
         public void IgniteRandomOnDeck()
         {
-            float z = Mathf.Lerp(hull.zMin, hull.zMax, Random.Range(0.2f, 0.8f));
-            float x = hull.centerX + hull.HalfWidthAt(z) * Random.Range(-0.5f, 0.5f);
+            float z = Mathf.Lerp(hull.zMin, hull.zMax, BattleRng.Range(RngShip, BattleRng.Src.Fire, 0.2f, 0.8f, RngDeckZ));
+            float x = hull.centerX + hull.HalfWidthAt(z) * BattleRng.Range(RngShip, BattleRng.Src.Fire, -0.5f, 0.5f, RngDeckX);
             Vector3 top = transform.TransformPoint(new Vector3(x, hull.deckY + 6f, z));
             Vector3 point = transform.TransformPoint(new Vector3(x, hull.deckY, z));
             // The deck is not flat (sheer, raised quarterdeck): find it under the point
             foreach (var hit in Physics.RaycastAll(top, -transform.up, 12f, ~0, QueryTriggerInteraction.Ignore))
                 if (hit.rigidbody == rb && hit.point.y > point.y - 3f) { point = hit.point; break; }
-            Ignite(point, Random.Range(0.8f, 1.1f));
+            Ignite(point, BattleRng.Range(RngShip, BattleRng.Src.Fire, 0.8f, 1.1f, RngDeckSize));
         }
 
         /// <summary>Hands at it: every fire burns out this many seconds sooner.</summary>
@@ -254,7 +262,7 @@ namespace SailingGame.Ship
         {
             if (built) return;
             var fx = FireFx.Instance;
-            if (fx == null) return;
+            if (fx == null || Looks.Off) return;   // the arena: flames, smoke, embers and light are looks only (M20.2)
             built = true;
             block = new MaterialPropertyBlock();
 
@@ -588,7 +596,8 @@ namespace SailingGame.Ship
         /// <summary>A new small fire within fireSpreadRadius of a big one, on the ship (M3.3).</summary>
         void SpreadFrom(Vector3 local)
         {
-            Vector2 d = Random.insideUnitCircle.normalized * Random.Range(fireSpreadRadius * 0.5f, fireSpreadRadius);
+            Vector2 d = BattleRng.InsideUnitCircle(RngShip, BattleRng.Src.FireSpread, RngSpreadDir).normalized
+                        * BattleRng.Range(RngShip, BattleRng.Src.FireSpread, fireSpreadRadius * 0.5f, fireSpreadRadius, RngSpreadFar);
             float z = Mathf.Clamp(local.z + d.y, hull.zMin + 1f, hull.zMax - 1f);
             float half = Mathf.Max(hull.HalfWidthAt(z) - 0.8f, 0.3f);
             float x = Mathf.Clamp(local.x + d.x, hull.centerX - half, hull.centerX + half);

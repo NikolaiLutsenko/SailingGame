@@ -6,6 +6,7 @@ using SailingGame.Combat;
 using SailingGame.Ship;
 using SailingGame.Wind;
 using UnityEngine;
+using Time = SailingGame.Core.BattleTime;   // UnityEngine.Time, but the battle clock with the arena's roll seed (M20.12)
 
 namespace SailingGame.AI
 {
@@ -389,13 +390,14 @@ namespace SailingGame.AI
         {
             Close("new battle");
             battle = manager;
-            started = Time.time;
+            started = lastSeen = Time.time;   // lastSeen too: the battle clock (M20.12) starts again from 0
             nextState = 0f;
             ended = false;
             watches.Clear();
             shots.Clear();
             tallies.Clear();
             lastFired.Clear();
+            volleyFiredAt.Clear();   // the battle before's broadsides (their ids start from 1 again in the arena's seeded battles, M20.12)
             rows.Clear();
             ScoreMoves(true);
             moves.Clear();

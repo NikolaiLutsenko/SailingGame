@@ -5,6 +5,7 @@ using SailingGame.Core;
 using SailingGame.Ship;
 using UnityEngine;
 using Random = UnityEngine.Random;
+using Time = SailingGame.Core.BattleTime;   // UnityEngine.Time, but the battle clock with the arena's roll seed (M20.12)
 
 namespace SailingGame.Combat
 {
@@ -407,11 +408,51 @@ namespace SailingGame.Combat
         /// <summary>How fast a side's aim swings now, degrees a second (smoothed).</summary>
         public float SwingRate(Broadside side) => side == Broadside.Other ? 0f : swingRate[(int)side];
 
-        static Vector2 Gauss2(float clamp)
+        /// <summary>A normal scatter of gun <paramref name="gun"/> in this ship's broadside <paramref name="broadside"/>
+        /// (RngBroadside): with the arena's roll seed the same numbers for the same shot in every run (M20.12).</summary>
+        static Vector2 Gauss2(float clamp, int ship, int broadside, int gun)
         {
-            float u = Mathf.Max(Random.value, 1e-6f), v = Random.value;
+            float u = Mathf.Max(BattleRng.ValueAt(ship, BattleRng.Src.Spread, broadside, gun, 0), 1e-6f);
+            float v = BattleRng.ValueAt(ship, BattleRng.Src.Spread, broadside, gun, 1);
             float m = Mathf.Min(Mathf.Sqrt(-2f * Mathf.Log(u)), clamp);
             return new Vector2(Mathf.Cos(2f * Mathf.PI * v), Mathf.Sin(2f * Mathf.PI * v)) * m;
+        }
+
+        /// <summary>Where pellet <paramref name="pellet"/> of gun <paramref name="gun"/> goes in its cone: a point in the
+        /// unit circle (Random.insideUnitCircle; with the roll seed keyed by the shot, M20.12).</summary>
+        static Vector2 PelletCone(int ship, int broadside, int gun, int pellet)
+        {
+            if (!BattleRng.On) return Random.insideUnitCircle;
+            float r = Mathf.Sqrt(BattleRng.At(ship, BattleRng.Src.Pellet, broadside, gun, pellet * 2));
+            float a = 2f * Mathf.PI * BattleRng.At(ship, BattleRng.Src.Pellet, broadside, gun, pellet * 2 + 1);
+            return new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * r;
+        }
+
+        // ------------------------------------------------------------------ the battle's numbers (M20.12)
+        // With the arena's roll seed (BattleRng.On) a gun's throws are keyed by this ship's own broadside: her n-th broadside
+        // of the battle on a side, never the shared volley id (that one counts the other ship's broadsides too)
+
+        ShipTeam rngTeam;
+        readonly int[] rngBroadsides = new int[2];   // broadsides fired per side in this battle
+        float rngEpoch = float.NaN;                   // the BattleRng battle they are counted for
+        int[] shotKey;                                // per gun: the broadside key it is firing in (RngBroadside)
+
+        /// <summary>The ship's number for BattleRng: her team (0 = side A, 1 = side B on the arena).</summary>
+        int RngShip
+        {
+            get
+            {
+                if (rngTeam == null) rngTeam = GetComponentInParent<ShipTeam>();
+                return rngTeam != null ? rngTeam.team : 0;
+            }
+        }
+
+        /// <summary>The key of the broadside a side is ordering now: (its count in this battle) x 2 + side.</summary>
+        int RngBroadside(Broadside side)
+        {
+            if (rngEpoch != BattleRng.Epoch) { rngEpoch = BattleRng.Epoch; rngBroadsides[0] = rngBroadsides[1] = 0; }
+            int s = side == Broadside.Starboard ? 1 : 0;
+            return rngBroadsides[s]++ * 2 + s;
         }
 
         // ------------------------------------------------------------------ ammo
@@ -913,6 +954,7 @@ namespace SailingGame.Combat
             for (int i = 0; i < n; i++) gunHealth[i] = 100f;
             shotAmmo = new int[n];
             shotVolley = new int[n];
+            shotKey = new int[n];
             manned = new bool[n];
             crewSource = GetComponentInParent<ShipDamage>();
             var shipT = body != null ? body.transform : transform;
@@ -1002,7 +1044,8 @@ namespace SailingGame.Combat
             // Bow to stern (the array is in that order), each gun a little after the previous one
             float now = Time.time;
             int loaded = LoadedAmmoIndex(side);   // what is in the guns now; the reload takes the selected kind
-            float t = Random.Range(0f, 0.05f), last = 0f;
+            int ship = RngShip, key = RngBroadside(side);   // this ship's own broadside: the key of its throws (M20.12)
+            float t = BattleRng.RangeAt(ship, BattleRng.Src.Ripple, 0f, 0.05f, key, -1), last = 0f;
             int guns = 0;
             for (int i = 0; i < cannons.Length; i++)
                 if (cannons[i].side == side && cannons[i].pivot != null && !destroyed[i] && manned[i] && !IsDrowned(i)) guns++;
@@ -1013,13 +1056,15 @@ namespace SailingGame.Combat
                 if (cannons[i].side != side || cannons[i].pivot == null || destroyed[i] || !manned[i] || IsDrowned(i)) continue;
                 shotAmmo[i] = loaded;
                 shotVolley[i] = volley;
+                shotKey[i] = key;
                 float delay = t;
-                if (Random.value < hangFireChance) delay += Random.Range(hangFireDelay.x, hangFireDelay.y);
+                if (BattleRng.ValueAt(ship, BattleRng.Src.HangFire, key, i, 0) < hangFireChance)
+                    delay += BattleRng.RangeAt(ship, BattleRng.Src.HangFire, hangFireDelay.x, hangFireDelay.y, key, i, 1);
                 fireAt[i] = now + delay;
                 pending++;
                 firingPending[(int)side]++;
                 last = Mathf.Max(last, delay);
-                t += Mathf.Max(0.02f, rippleInterval + Random.Range(-rippleJitter, rippleJitter));
+                t += Mathf.Max(0.02f, rippleInterval + BattleRng.RangeAt(ship, BattleRng.Src.Ripple, -rippleJitter, rippleJitter, key, i));
             }
             reloadStart[(int)side] = now + last;
             readyAt[(int)side] = now + last + ReloadSeconds(SelectedAmmo);
@@ -1121,13 +1166,15 @@ namespace SailingGame.Combat
                 ? new Vector2(aim.x - muzzle.x, aim.z - muzzle.z).magnitude
                 : RangeAt(c, ammo, elev, 0f, yaw);
             float sigma = ammo.SpreadSigmaDeg(dist) * FiringSpread(c.side);
-            Vector2 spread = Gauss2(2.5f) * sigma;
+            int ship = RngShip, key = shotKey[i];
+            Vector2 spread = Gauss2(2.5f, ship, key, i) * sigma;
             float pitch = spread.y, turn = yaw + spread.x;
             // Grapeshot: the bag bursts at the muzzle, the pellets spread in a cone
             for (int p = 0; p < ammo.pellets; p++)
             {
-                Vector2 cone = p == 0 && ammo.pellets == 1 ? Vector2.zero : Random.insideUnitCircle * ammo.pelletSpread;
-                CannonballSystem.Instance?.Launch(muzzle, ShotVelocity(c, ammo, elev, pitch + cone.y, turn + cone.x), this, ammo, p == 0, shotVolley[i]);
+                Vector2 cone = p == 0 && ammo.pellets == 1 ? Vector2.zero : PelletCone(ship, key, i, p) * ammo.pelletSpread;
+                CannonballSystem.Instance?.Launch(muzzle, ShotVelocity(c, ammo, elev, pitch + cone.y, turn + cone.x), this, ammo, p == 0, shotVolley[i],
+                                                  ship, key, i * 1024 + p);
             }
             CannonballSystem.Instance?.GunFired(shotVolley[i]);
             shotVolley[i] = 0;

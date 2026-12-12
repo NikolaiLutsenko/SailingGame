@@ -3,6 +3,7 @@ using SailingGame.Combat;
 using SailingGame.Core;
 using SailingGame.Ocean;
 using UnityEngine;
+using Time = SailingGame.Core.BattleTime;   // UnityEngine.Time, but the battle clock with the arena's roll seed (M20.12)
 
 namespace SailingGame.Ship
 {
@@ -345,6 +346,20 @@ namespace SailingGame.Ship
         }
         public HitInfo LastHit { get; private set; }
 
+        // ------------------------------------------------------------------ her throws (issue 96, MECHANICS.md M20.12)
+        // Every throw that changes the battle comes from her own stream per kind of event (BattleRng): plain
+        // UnityEngine.Random off; on the arena with a roll seed the same event of two runs gets the same number.
+        static readonly int RngChance = BattleRng.Key("chance"), RngSize = BattleRng.Key("size"),
+                            RngKillCount = BattleRng.Key("kill count"), RngKillRound = BattleRng.Key("kill round"),
+                            RngBurn = BattleRng.Key("burnt"), RngBurnDeck = BattleRng.Key("burnt deck"),
+                            RngBlastDeck = BattleRng.Key("blast deck"), RngBlastFall = BattleRng.Key("blast fall"),
+                            RngWheel = BattleRng.Key("wheel grape"), RngTiller = BattleRng.Key("tiller"),
+                            RngBreak = BattleRng.Key("break place"), RngRadius = BattleRng.Key("hole radius"),
+                            RngHoleZ = BattleRng.Key("hole z"), RngHoleY = BattleRng.Key("hole y"),
+                            RngStoveIn = BattleRng.Key("stove in");
+        /// <summary>Her side for BattleRng (ShipTeam.team; 0 without one).</summary>
+        int RngShip => team != null || TryGetComponent(out team) ? team.team : 0;
+
         // ------------------------------------------------------------------ rudder, wheel, modules (MECHANICS.md M3.12, M3.13)
 
         float rudderHP = 100f, jamUntil = -1f, wheelDownUntil = -1f;
@@ -412,9 +427,9 @@ namespace SailingGame.Ship
             }
             if (SegmentDistance(a, b, ModuleAt(0.76f, topGuns), ModuleAt(0.76f, topGuns)) < moduleRadius)
             {
-                if (fire != null && !Foundering && Random.value < galleyFireChance)
+                if (fire != null && !Foundering && BattleRng.Value(RngShip, BattleRng.Src.Galley, RngChance) < galleyFireChance)
                 {
-                    fire.Ignite(transform.TransformPoint(ModuleAt(0.76f, topGuns)), Random.Range(0.7f, 1f));
+                    fire.Ignite(transform.TransformPoint(ModuleAt(0.76f, topGuns)), BattleRng.Range(RngShip, BattleRng.Src.Galley, 0.7f, 1f, RngSize));
                     Debug.Log($"[Damage] {name}: the galley is hit — its fire spills");
                 }
                 return "galley";
@@ -425,7 +440,7 @@ namespace SailingGame.Ship
         /// <summary>A gun's cartridges going off by it (M3.13): men, the guns beside it, a fire. Once per enemy broadside.</summary>
         void ChargeBlast(int gun, int volley)
         {
-            if (cannons == null || (volley != 0 && volley == chargeBlastVolley) || Random.value >= chargeBlastChance) return;
+            if (cannons == null || (volley != 0 && volley == chargeBlastVolley) || BattleRng.Value(RngShip, BattleRng.Src.Blast) >= chargeBlastChance) return;
             chargeBlastVolley = volley;
             var c = cannons.cannons[gun];
             if (c.pivot == null) return;
@@ -507,7 +522,7 @@ namespace SailingGame.Ship
             magazineHeat[0] = magazineHeat[1] = 0f;
             Debug.Log($"[Fire] {name}: MAGAZINE EXPLOSION");
             int keep = Mathf.RoundToInt(Crew * 0.1f);
-            Take(Crew - keep, Random.value < 0.5f);
+            Take(Crew - keep, BattleRng.Value(RngShip, BattleRng.Src.Crew, RngBlastDeck) < 0.5f);
             HullHP = 0f;
             UpdateBattleLook();
             if (masts != null)
@@ -515,7 +530,7 @@ namespace SailingGame.Ship
                 {
                     sectionDamage[i] = 100f;
                     UpdateWear(i);
-                    masts.Fall(i, Random.onUnitSphere * 30f + Vector3.up * 10f);
+                    masts.Fall(i, BattleRng.OnUnitSphere(RngShip, BattleRng.Src.Mast, RngBlastFall + i) * 30f + Vector3.up * 10f);
                 }
             if (!Foundering) Founder();
             // The blast: every other ship near
@@ -771,11 +786,11 @@ namespace SailingGame.Ship
             if (fire == null || Foundering || fire.Count >= maxFiresFromHits) return;
             Vector3 local = transform.InverseTransformPoint(h.point);
             if (local.y < hull.waterlineY + 0.3f) return;
-            if (Random.value > fireChancePerHit * ammo.hullDamage * Mathf.Lerp(0.5f, 1f, energy)) return;
+            if (BattleRng.Value(RngShip, BattleRng.Src.Fire, RngChance) > fireChancePerHit * ammo.hullDamage * Mathf.Lerp(0.5f, 1f, energy)) return;
             // A little inboard of the hole, on the deck it went through
             Vector3 inward = h.velocity.sqrMagnitude > 1e-4f ? h.velocity.normalized : -h.normal;
             if (h.exit) inward = -inward;
-            fire.Ignite(h.point + inward * 1.2f, Random.Range(0.6f, 1f));
+            fire.Ignite(h.point + inward * 1.2f, BattleRng.Range(RngShip, BattleRng.Src.Fire, 0.6f, 1f, RngSize));
         }
 
         // ------------------------------------------------------------------ battered look
@@ -826,7 +841,7 @@ namespace SailingGame.Ship
         void ScatterWreckage()
         {
             var fx = HitEffects.Instance;
-            if (fx == null || zones == null) return;
+            if (fx == null || zones == null || Looks.Off) return;   // looks only: the arena skips its rays (M20.2)
             for (int attempt = 0; attempt < 4; attempt++)
             {
                 float z = Mathf.Lerp(hull.zMin, hull.zMax, Random.Range(0.08f, 0.92f));
@@ -890,7 +905,8 @@ namespace SailingGame.Ship
                     fire.GetFire(f, out Vector3 at, out float strength);
                     strength *= held;
                     if (strength <= 0.01f) continue;
-                    if (Random.value < fireCrewKillsPerSecond * strength * dt) Take(1, Random.value < 0.5f);
+                    if (BattleRng.Value(RngShip, BattleRng.Src.Crew, RngBurn) < fireCrewKillsPerSecond * strength * dt)
+                        Take(1, BattleRng.Value(RngShip, BattleRng.Src.Crew, RngBurnDeck) < 0.5f);
                     if (cannons == null) continue;
                     for (int i = 0; i < cannons.cannons.Length; i++)
                     {
@@ -975,7 +991,7 @@ namespace SailingGame.Ship
                     if (u >= 0.10f && u <= 0.20f)
                     {
                         wheelGrapeVolley = h.volley;
-                        if (Random.value < wheelGrapeChance)
+                        if (BattleRng.Value(RngShip, BattleRng.Src.Module, RngWheel) < wheelGrapeChance)
                         {
                             wheelDownUntil = Time.time + wheelDownTime;
                             loc.module = "wheel";
@@ -1074,7 +1090,7 @@ namespace SailingGame.Ship
                 {
                     float rd = rudderHitDamage * ammo.hullHPScale * Mathf.Lerp(0.3f, 1f, energy);
                     if (loc.rudder) { DamageRudder(rd, "a ball at the stern post"); loc.module = "rudder"; }
-                    else if (info.pen && h.end < 0 && Random.value < tillerChance) { DamageRudder(rd, "the tiller"); loc.module = "tiller"; }
+                    else if (info.pen && h.end < 0 && BattleRng.Value(RngShip, BattleRng.Src.Module, RngTiller) < tillerChance) { DamageRudder(rd, "the tiller"); loc.module = "tiller"; }
                 }
                 // Modules (M3.13): only a ball that went through
                 if (info.pen && string.IsNullOrEmpty(loc.module))
@@ -1141,7 +1157,7 @@ namespace SailingGame.Ship
             }
             if (breakPlace[mast] < 0)
             {
-                float x = Random.value;
+                float x = BattleRng.Value(RngShip, BattleRng.Src.Module, RngBreak + mast);
                 int place = x < breakTopChance ? ShipMasts.PartTopgallant : x < breakTopChance + breakMiddleChance ? ShipMasts.PartTopmast : WholeMast;
                 // (a mast without that part breaks at the next one down)
                 if (place == ShipMasts.PartTopgallant && !masts.HasPart(mast, place)) place = ShipMasts.PartTopmast;
@@ -1188,14 +1204,14 @@ namespace SailingGame.Ship
         }
 
         /// <summary>Men killed at the guns (gun crews).</summary>
-        void Kill(Vector2Int range) => Take(Random.Range(range.x, range.y + 1), false);
+        void Kill(Vector2Int range) => Take(BattleRng.Range(RngShip, BattleRng.Src.Crew, range.x, range.y + 1, RngKillCount), false);
 
         /// <summary>Kills from a shot, times the shot's crewKillScale (a fraction rounds up or down at random); on deck or at the guns.</summary>
         void Kill(Vector2Int range, float scale, bool onDeck = false)
         {
-            float n = Random.Range(range.x, range.y + 1) * scale;
+            float n = BattleRng.Range(RngShip, BattleRng.Src.Crew, range.x, range.y + 1, RngKillCount) * scale;
             int whole = Mathf.FloorToInt(n);
-            if (Random.value < n - whole) whole++;
+            if (BattleRng.Value(RngShip, BattleRng.Src.Crew, RngKillRound) < n - whole) whole++;
             Take(whole, onDeck);
         }
 
@@ -1255,13 +1271,13 @@ namespace SailingGame.Ship
                 float near = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(gunHitNear, gunHitFar, d));
                 if (near <= 0f) continue;
                 if (raking) { rakeGuns.Add((Vector3.Dot(c.pivot.position - a, dir), i, near)); continue; }
-                DamageOneGun(i, gunHitDamage * ammo.gunDamage * near * Random.Range(0.8f, 1.2f), h.volley);
+                DamageOneGun(i, gunHitDamage * ammo.gunDamage * near * BattleRng.Range(RngShip, BattleRng.Src.GunHit, 0.8f, 1.2f), h.volley);
             }
             if (!raking) return;
             rakeGuns.Sort((x, y) => x.along.CompareTo(y.along));
             float k = 1f;
             for (int j = 0; j < rakeGuns.Count && j < Mathf.Max(rakeGunsMax, 0); j++, k *= 0.75f)
-                DamageOneGun(rakeGuns[j].gun, gunHitDamage * ammo.gunDamage * rakeGuns[j].near * k * Random.Range(0.8f, 1.2f), h.volley);
+                DamageOneGun(rakeGuns[j].gun, gunHitDamage * ammo.gunDamage * rakeGuns[j].near * k * BattleRng.Range(RngShip, BattleRng.Src.GunHit, 0.8f, 1.2f), h.volley);
         }
 
         void DamageOneGun(int i, float damage, int volley)
@@ -1336,9 +1352,9 @@ namespace SailingGame.Ship
             float seaLevel = OceanFFT.Instance != null ? OceanFFT.Instance.SeaLevel : 0f;
             for (int i = 0; i < n; i++)
             {
-                float z = Mathf.Clamp(local.z + (n > 1 ? Mathf.Lerp(-1f, 1f, i / (float)(n - 1)) * Mathf.Min(0.6f * n, 3f) : 0f) + Random.Range(-0.3f, 0.3f),
+                float z = Mathf.Clamp(local.z + (n > 1 ? Mathf.Lerp(-1f, 1f, i / (float)(n - 1)) * Mathf.Min(0.6f * n, 3f) : 0f) + BattleRng.Range(RngShip, BattleRng.Src.Hole, -0.3f, 0.3f, RngHoleZ),
                                       hull.zMin + 0.5f, hull.zMax - 0.5f);
-                float y = hull.waterlineY - Random.Range(0.2f, 1.4f);
+                float y = hull.waterlineY - BattleRng.Range(RngShip, BattleRng.Src.Hole, 0.2f, 1.4f, RngHoleY);
                 var at = new Vector3(hull.centerX + side * hull.HalfWidthAt(z), y, z);
                 holes.Add(new Hole { local = at, area = area / n, outsideY = seaLevel });   // apart by > mergeDistance: separate holes
                 r.holes++;
@@ -1358,7 +1374,7 @@ namespace SailingGame.Ship
                     g.y *= 0.5f;   // decks above the waterline still feel it
                     float d = g.magnitude;
                     if (d > gunRadius) continue;
-                    cannons.DamageGun(i, gunDamage * (1f - d / gunRadius) * Random.Range(0.8f, 1.2f));
+                    cannons.DamageGun(i, gunDamage * (1f - d / gunRadius) * BattleRng.Range(RngShip, BattleRng.Src.GunHit, 0.8f, 1.2f, RngStoveIn));
                     GunHit?.Invoke(this, c.pivot.position);
                     if (cannons.IsDestroyed(i)) Kill(killedWithGun);
                 }
@@ -1388,7 +1404,7 @@ namespace SailingGame.Ship
         void AddHole(in CannonballSystem.ShipHit h, float scale)
         {
             Vector2 range = h.exit ? exitHoleRadius : entryHoleRadius;
-            float r = Random.Range(range.x, range.y) * scale;
+            float r = BattleRng.Range(RngShip, BattleRng.Src.Hole, range.x, range.y, RngRadius) * scale;
             Vector3 local = transform.InverseTransformPoint(h.point);
             bool below = hull != null && local.y < hull.waterlineY;
             float area = Mathf.PI * r * r * (below ? underwaterHoleScale : h.stopped && !h.exit ? stuckHoleOpen : 1f) / Mathf.Max(hullToughness, 0.1f);
@@ -1578,6 +1594,11 @@ namespace SailingGame.Ship
             Crew = crewMax;
             DeckKilled = GunKilled = 0;
             rudderHP = 100f; jamUntil = wheelDownUntil = -1f; PumpsHit = false;
+            // Nothing of the last battle carries into the next (issue 96): its broadside ids, the men it cost her lately (Shock)
+            wheelGrapeVolley = chargeBlastVolley = 0;
+            recentLosses.Clear();
+            recentLost = 0;
+            if (team != null || TryGetComponent(out team)) ShipCollisions.Instance?.Forget(team);   // her blows' cooldowns, her shoal
             Exploded = false;
             magazineHeat[0] = magazineHeat[1] = 0f;
             HullHP = hullHPMax;

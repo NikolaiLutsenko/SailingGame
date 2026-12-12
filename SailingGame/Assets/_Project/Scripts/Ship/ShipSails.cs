@@ -5,6 +5,7 @@ using Unity.Collections;
 using Unity.Jobs;
 using UnityEngine;
 using UnityEngine.Rendering;
+using Time = SailingGame.Core.BattleTime;   // UnityEngine.Time, but the battle clock with the arena's roll seed (M20.12)
 
 namespace SailingGame.Ship
 {
@@ -734,7 +735,8 @@ namespace SailingGame.Ship
             Handling = goingOut + goingIn > 0f;
             HandlingOut = goingOut >= goingIn;
             UpdateDeployedShare();
-            UpdateWind(false);
+            UpdateWind(windFromScratch);
+            windFromScratch = false;
             if (!Still)
             {
                 AdvanceRipples(Time.deltaTime);
@@ -748,7 +750,12 @@ namespace SailingGame.Ship
             if (ShapeEvery > 1)
             {
                 int every = Still && !Handling ? ShapeEvery * 10 : ShapeEvery;
-                if ((Time.frameCount + GetInstanceID()) % every != 0 && shapedOnce) return;
+                // The arena's roll seed (M20.12): the battle's frames and the ship's side, not the instance id — the same
+                // frames in battle n of every run
+                int phase = SailingGame.Core.BattleRng.On
+                    ? SailingGame.Core.BattleRng.Frame + (TryGetComponent<ShipTeam>(out var side) ? side.team : 0)
+                    : Time.frameCount + GetInstanceID();
+                if (phase % every != 0 && shapedOnce) return;
             }
             else
             {
@@ -759,7 +766,7 @@ namespace SailingGame.Ship
                 if (every > 1 && (Time.frameCount + GetInstanceID()) % every != 0 && shapedOnce) return;
             }
             shapedOnce = true;
-            UpdateVisuals(Time.time);
+            UpdateVisuals(SailingGame.Core.BattleRng.Time);   // the battle's clock on the arena with the roll seed (M20.12), else Time.time
         }
 
         bool shapedOnce;
@@ -1158,7 +1165,12 @@ namespace SailingGame.Ship
             for (int i = 0; i < sails.Length; i++) { sailOut[i] = Tier >= sailTier[i] ? 1f : 0f; uvOut[i] = -1f; }
             UpdateDeployedShare();
             Handling = false;
+            // Nothing of the last battle (issue 96): the canvas is shaped anew, the smoothed wind (fill, brace — up to
+            // -30% of the drive) starts from this battle's heading and wind, not from where the last one ended
+            shapedOnce = false;
+            windFromScratch = true;
         }
+        bool windFromScratch;
 
         int[] sailTris;
         // Ball tests against the canvas (CannonballSystem, every ball every frame): the sails' vertices and UVs are read

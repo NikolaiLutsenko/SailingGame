@@ -1,5 +1,6 @@
 using SailingGame.Ocean;
 using UnityEngine;
+using Time = SailingGame.Core.BattleTime;   // UnityEngine.Time, but the battle clock with the arena's roll seed (M20.12)
 
 namespace SailingGame.Wind
 {
@@ -111,9 +112,15 @@ namespace SailingGame.Wind
         /// The drift and the gusts start their course from now (M20.10, the arena's weather seed): without it they run on the
         /// game's clock, and the same battle in two copies of the game got another wind course (start 0–8° apart).
         /// </summary>
-        public void RestartClock()
+        /// <remarks>
+        /// Also the course's own offset in the noise: from <paramref name="seed"/> (the weather's), else from the object's
+        /// name — not the instance id, which Unity gives anew in every run of the player (issue 96: the same battle in two
+        /// copies must get the same course, M20.12). Called only with the arena's weather seed; the game keeps the id's.
+        /// </remarks>
+        public void RestartClock(int seed = 0)
         {
             clockZero = Application.isPlaying ? Time.time : 0f;
+            seedOffset = ((seed != 0 ? seed : SailingGame.Core.BattleRng.Key(name)) & 0xFFFF) * 0.137f;
             Evaluate(0f);
         }
 
@@ -163,7 +170,8 @@ namespace SailingGame.Wind
         public float GustAt(Vector3 position)
         {
             if (puffStrength <= 0f) return 1f;
-            float t = Application.isPlaying ? Time.time : 0f;
+            // On the wind's own clock (0 in the game, where it is never restarted; the battle's with the arena's weather seed)
+            float t = Application.isPlaying ? Time.time - clockZero : 0f;
             Vector3 dir = DirectionVector;
             float along = Vector3.Dot(position, dir) - baseSpeed * t;
             float across = position.x * -dir.z + position.z * dir.x;

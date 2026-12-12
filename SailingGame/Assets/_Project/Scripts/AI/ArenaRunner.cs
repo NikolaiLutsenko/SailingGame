@@ -42,12 +42,17 @@ namespace SailingGame.AI
     ///   -arenaBotSeed &lt;n&gt;      M20.10: battle № k gets its ships, levels, both captains and start from (n, k); 0 = random
     ///   -arenaWeatherSeed &lt;n&gt;  M20.10: its weather and wind from (n, k); 0 = random
     ///   -arenaMapSeed &lt;n&gt;      M20.10: its map and the ships' place on it from (n, k), a new map every battle; 0 = random
-    ///                           With any of them each battle takes its number k once from &lt;folder&gt;/claims (k.claim)
+    ///   -arenaRollSeed &lt;n&gt;     M20.12 (issue 96): every throw inside battle № k from (n, k) — common random numbers
+    ///                           (Core.BattleRng) and the battle's own clock for the sea and the sails; 0 = off, as before
+    ///   -arenaPerturb &lt;s&gt;       M20.12: with the roll seed, ship 0's first decision roll at or after this battle second is
+    ///                           turned over (BattleRng.PerturbAt) — how far one changed decision carries; absent = none
+    ///                           With any seed each battle takes its number k once from &lt;folder&gt;/claims (k.claim)
     ///   -arenaFix A,B           M20.11: these fixes on trial in both ships of every battle
     ///   -arenaFixMix A,B,C      each ship each of these with a chance of 50%, independently
     ///   -arenaFixSides A,B      side A with them and B without; the next battle (by number) the other way round
     ///   -arenaFixIdle           allow fixes with no code yet (to test the arena's machinery only)
     ///                           An unknown name ends the run at once (exit 2).
+    ///   -arenaScenario &lt;s&gt;     M20.13: every battle a short staged scenario (ArenaScenarios): "all", a name or "a,b"
     /// A file named "stop" in the run's folder ends every worker at once.
     /// </summary>
     public class ArenaRunner : MonoBehaviour
@@ -110,10 +115,12 @@ namespace SailingGame.AI
         float timeLimit, viewScale;
         bool view;
         string fixedLevel, pairs;
-        int botSeed, weatherSeed, mapSeed;
+        int botSeed, weatherSeed, mapSeed, rollSeed;
+        /// <summary>-arenaPerturb: the battle second of the trial's turned-over roll (negative = none; only with the roll seed).</summary>
+        float perturb = -1f;
         ShipAI.Fix fixAll, fixMix, fixSides;
         string fixKey = "";
-        bool Seeded => botSeed != 0 || weatherSeed != 0 || mapSeed != 0;
+        bool Seeded => botSeed != 0 || weatherSeed != 0 || mapSeed != 0 || rollSeed != 0;
         /// <summary>The battle's number in the run: the claimed k with seeds, else this worker's count.</summary>
         int k;
         string claimsDir;
@@ -153,6 +160,12 @@ namespace SailingGame.AI
             botSeed = ArgI("-arenaBotSeed");
             weatherSeed = ArgI("-arenaWeatherSeed");
             mapSeed = ArgI("-arenaMapSeed");
+            rollSeed = ArgI("-arenaRollSeed");
+            perturb = rollSeed != 0 && Has("-arenaPerturb") ? ArgF("-arenaPerturb", -1f) : -1f;
+            if (perturb < 0f) perturb = -1f;
+            Core.BattleRng.PerturbAt = perturb;
+            if (rollSeed != 0) Debug.Log($"[Arena] roll seed {rollSeed}: the battles' throws from (seed, n)" + (perturb >= 0f ? $", ship 0's first decision roll from {perturb:F1} s turned over" : ""));
+            else if (Has("-arenaPerturb")) Debug.LogWarning("[Arena] -arenaPerturb needs -arenaRollSeed: no trial");
             bool idle = Has("-arenaFixIdle");
             foreach (var key in new[] { "-arenaFix", "-arenaFixMix", "-arenaFixSides" })
             {
@@ -169,6 +182,13 @@ namespace SailingGame.AI
                 fixKey += (fixKey.Length > 0 ? " " : "") + key + " " + ShipAI.FixNames(f.Value).Replace(" ", "");
             }
             if (fixKey.Length > 0) Debug.Log($"[Arena] fixes on trial: {fixKey}");
+            if (Has("-arenaScenario") && ArenaScenarios.Parse(Arg("-arenaScenario", "all"), out string scenarioError) == null)
+            {
+                Debug.LogError($"[Arena] -arenaScenario: {scenarioError}. The run is not started");
+                Application.Quit(2);
+                enabled = false;
+                return;
+            }
 
             runDir = Path.GetFullPath(Arg("-arenaDir", Path.Combine(Path.GetDirectoryName(Application.dataPath) ?? ".", "Logs", "arena", "default")));
             workerDir = Path.Combine(runDir, "w" + worker);
@@ -365,6 +385,8 @@ namespace SailingGame.AI
 
             int sinceMap = 0;
             bool firstMap = true;
+            bool freshScene = rollSeed != 0 && !Has("-arenaKeepScene");   // M20.12
+            int playedHere = 0;
             if (islands != null) islands.openRadius = ArgF("-arenaOpenRadius", 220f);
             foreach (var sec in Core.PerfTimer.sections.Values) { sec.ticks = 0; sec.calls = 0; }
             perfFrame0 = Time.frameCount; perfReal0 = Time.realtimeSinceStartupAsDouble;
@@ -375,6 +397,53 @@ namespace SailingGame.AI
                 if (File.Exists(stopPath)) { state = "stopped"; break; }
                 if (Seeded) { k = Claim(); if (k < 0) break; }
                 else { if (total > 0 && PoolTaken() >= total) break; k = done; }
+                // M20.12: with the roll seed every battle after the copy's first starts from the scene loaded anew — ships,
+                // guns, the bot, the wind and the sea as in a copy just started, so battle k is the same battle whatever
+                // this copy played before (measured 2026-12-12: about 400 fields differed between a ship fresh and a ship
+                // after a battle; 22 of 22 first battles repeated exactly, 2 of 26 later ones)
+                double tTurn = Time.realtimeSinceStartupAsDouble, tScene = tTurn;   // -arenaPerf: where the time between battles goes
+                if (freshScene && playedHere > 0)
+                {
+                    state = "scene";
+                    // The game's clock stands still from here to the battle, and the battle clock starts at 0: the scene
+                    // wakes at second 0 of the battle clock, as a copy just started wakes at Time.time 0
+                    Core.GameTime.Hold(this);
+                    Core.BattleRng.Rebase();
+                    // what lives in statics past the scene: broadside ids and tables
+                    CannonballSystem.ForgetVolleyIds();
+                    ShipAI.ForgetSession();
+                    // the new scene's islands do not begin a random map of their own: this battle's is begun below
+                    World.IslandMap.HoldFirstMap = true;
+                    var load = UnityEngine.SceneManagement.SceneManager.LoadSceneAsync(UnityEngine.SceneManagement.SceneManager.GetActiveScene().buildIndex);
+                    while (load != null && !load.isDone) yield return null;
+                    World.IslandMap.HoldFirstMap = false;
+                    window = null;
+                    double wait = Time.realtimeSinceStartupAsDouble + 120.0;
+                    while (window == null && Time.realtimeSinceStartupAsDouble < wait)
+                    {
+                        yield return null;
+                        window = FindFirstObjectByType<UI.ShipSelectWindow>();
+                    }
+                    if (window == null || window.battle == null) { Debug.LogError("[Arena] the scene loaded anew has no ship choice window"); Application.Quit(2); yield break; }
+                    yield return null;   // its Start has run
+                    battle = window.battle;
+                    window.enabled = false;
+                    foreach (var e in window.ships) if (e.player != null) e.player.gameObject.SetActive(false);
+                    if (!view)
+                    {
+                        foreach (var cam in FindObjectsByType<Camera>(FindObjectsInactive.Include, FindObjectsSortMode.None)) cam.enabled = false;
+                        QuietVisuals();
+                    }
+                    battle.arena = true;
+                    battle.arenaView = view;
+                    battle.timeLimit = timeLimit;
+                    battle.randomWind = true;
+                    islands = World.IslandMap.Instance;
+                    if (islands != null) { islands.newMapEachBattle = false; islands.openRadius = ArgF("-arenaOpenRadius", 220f); }
+                    firstMap = true;
+                    tScene = Time.realtimeSinceStartupAsDouble;
+                }
+                playedHere++;
                 // ---------------- the map
                 Core.GameTime.Hold(this);
                 state = "map";
@@ -402,6 +471,7 @@ namespace SailingGame.AI
                     if (perf) Debug.Log(ArenaProbe.MemoryLine("map set"));
                 }
                 if (!view) QuietVisuals();
+                double tMap = Time.realtimeSinceStartupAsDouble;
                 // ---------------- who fights
                 var ships = window.ships;
                 foreach (var e in ships)
@@ -418,6 +488,7 @@ namespace SailingGame.AI
                 int ia = Draw(rShips, ships.Length), ib = Draw(rShips, ships.Length);
                 float pairAt = Draw01(rShips), sideAt = Draw01(rShips), heading = Draw01(rShips) * 360f;
                 PickPair(ships, ref ia, ref ib, pairAt, sideAt);
+                ArenaScenarios.Current?.Stage(battle, ships, ref ia, ref ib, rStart, k, !string.IsNullOrEmpty(pairs));   // M20.13
                 var own = ships[ia].ally;
                 var foe = ships[ib].enemy1;
                 if (own == null || foe == null)
@@ -451,38 +522,58 @@ namespace SailingGame.AI
                 a = new Side { ai = own, cls = ships[ia].title };
                 b = new Side { ai = foe, cls = ships[ib].title };
                 volleyBy.Clear(); volleyTags.Clear();
+                BeginRolls();
+                // M20.12: the wind the ships wake in (before the battle's weather sets its own) — its noise offset from the
+                // wind object's name, not its instance id, which differs in a scene loaded anew
+                if (rollSeed != 0 && WindSystem.Instance != null) WindSystem.Instance.RestartClock();
                 battle.Begin(BattleManager.BattleMode.Duel);
                 a.team = own.Team; b.team = foe.Team;
+                ArenaScenarios.Current?.Staged(own, foe);   // M20.13: the wind, the ground
+                if (Has("-arenaStateDump")) ArenaStateDump.Write(Path.Combine(workerDir, "dumps", $"dump_{k}.txt"), own.gameObject, foe.gameObject);   // M20.12: what the battle before left behind
                 Header();
                 while (BattleManager.Loading) yield return null;
+                double tLoaded = Time.realtimeSinceStartupAsDouble;
                 if (!view && !World.IslandMap.LogicOnly) { }   // the card's mode: the ships stay as they are
                 else if (!view) { HideShip(own); HideShip(foe); }
                 if (World.IslandMap.KeepFine && islands != null && done == doneAtStart) Debug.Log("[Arena] map check: " + islands.CheckFine(20000));
                 if (perf && done == doneAtStart) { Debug.Log(ArenaProbe.MemoryLine("first battle begins")); ArenaProbe.Reset(); }
-                float began = Time.time;
+                float began = Core.BattleRng.Time;   // the battle clock with the roll seed (M20.12), else Time.time
                 nextSample = 0f;
                 bool aborted = false;
+                int dbgFrame = 0;   // -arenaStateDump: the state after loading and at battle frames 1-3, 10, 50 too (where the twins part)
+                if (Has("-arenaStateDump")) ArenaStateDump.Write(Path.Combine(workerDir, "dumps", $"dump_{k}_f0.txt"), own.gameObject, foe.gameObject);
                 while (battle.Outcome == 0)
                 {
                     yield return null;
+                    dbgFrame++;
+                    if (Has("-arenaStateDump") && (dbgFrame <= 3 || dbgFrame == 10 || dbgFrame == 50))
+                        ArenaStateDump.Write(Path.Combine(workerDir, "dumps", $"dump_{k}_f{dbgFrame}.txt"), own.gameObject, foe.gameObject);
                     Sample();
+                    ArenaScenarios.Current?.Tick();
                     Status(false);
                     if (Time.frameCount % 200 == 0 && File.Exists(stopPath)) { state = "stopped"; break; }
                     if (Time.realtimeSinceStartupAsDouble - battleRealStart > 1800.0) { aborted = true; break; }   // something hung
                 }
-                if (state == "stopped") break;
+                if (state == "stopped") { EndRolls(); break; }
                 int outcome = battle.Outcome;
-                float dur = Time.time - began;
+                float dur = Core.BattleRng.Time - began;
                 // the balls still in the air land, their results are written
-                float until = Time.time + 8f;
-                while (Time.time < until && !aborted) yield return null;
+                float until = Core.BattleRng.Time + 8f;
+                while (Core.BattleRng.Time < until && !aborted) yield return null;
                 ManoeuvreWatch.CloseAll();
                 WriteIndex(outcome, dur, aborted);
+                EndRolls();   // after the index line: it reads BattleRng.PerturbedAt
                 if (Seeded) MarkDone(new[] { k });
-                gameSeconds += Time.time - began;
+                gameSeconds += Core.BattleRng.Time - began;
                 done++;
                 state = "next";   // not "battle": the pool (PoolTaken) must not count a fight this copy may not start
                 Status(true);
+                if (perf)
+                {
+                    double tEnd = Time.realtimeSinceStartupAsDouble;
+                    Debug.Log($"[Arena] perf: battle {k} turn-round — scene {tScene - tTurn:F2} s, map {tMap - tScene:F2} s, sides {battleRealStart - tMap:F2} s, " +
+                              $"begin and loading {tLoaded - battleRealStart:F2} s, battle {tEnd - tLoaded:F2} s ({gameSeconds:F0} game s in all)");
+                }
             }
             if (perf) { PerfLine(); Debug.Log(ArenaProbe.LoopLine()); Debug.Log(ArenaProbe.MemoryLine("end")); }
             // the record of a battle cut short is dropped by the next start (Resume); this one's file is closed by OnDisable
@@ -592,6 +683,30 @@ namespace SailingGame.AI
             x = (x ^ (x >> 27)) * 0x94D049BB133111EBUL;
             x ^= x >> 31;
             return (int)(uint)x;
+        }
+
+        /// <summary>
+        /// M20.12 (issue 96): with the roll seed, battle k's throws come from (rollSeed, k) — parts 7 and 8 make the 64-bit
+        /// seed of Core.BattleRng, which also starts the battle's own clock (BattleRng.Time / Frame: the sea, the sails).
+        /// Called in the same frame as BattleManager.Begin, before it wakes the ships and draws the weather. Nothing
+        /// without the roll seed.
+        /// </summary>
+        void BeginRolls()
+        {
+            if (rollSeed == 0) return;
+            Core.BattleRng.Begin((ulong)(uint)Mix(rollSeed, k, 7) << 32 | (uint)Mix(rollSeed, k, 8));
+            // A safety net, arena-only and only with the roll seed (the game never seeds UnityEngine.Random): a throw not
+            // yet moved to BattleRng still starts from the same state in battle k of every run, whatever this copy played
+            // before. It is not common random numbers (one extra draw shifts every later one) — only fewer differences
+            Random.InitState(Mix(rollSeed, k, 9));
+        }
+
+        /// <summary>The battle's throws end (after its index line); UnityEngine.Random back to a fresh state, as Start set it.</summary>
+        void EndRolls()
+        {
+            if (rollSeed == 0) return;
+            Core.BattleRng.End();
+            Random.InitState(unchecked(System.DateTime.Now.Ticks.GetHashCode() * 31 + worker * 7919 + Me));
         }
 
         /// <summary>A part's own generator from the battle's (null without the bot seed: UnityEngine.Random as before).</summary>
@@ -797,8 +912,8 @@ namespace SailingGame.AI
         {
             var s = Of(e.ship);
             if (s == null) return;
-            if (e.on) { s.shoals++; s.shoalSince = Time.time; }
-            else if (s.shoalSince >= 0f) { s.shoalHp += e.hp; s.shoalSec += Time.time - s.shoalSince; s.shoalSince = -1f; }   // an "off" left over from the battle before is not ours
+            if (e.on) { s.shoals++; s.shoalSince = Core.BattleRng.Time; }
+            else if (s.shoalSince >= 0f) { s.shoalHp += e.hp; s.shoalSec += Core.BattleRng.Time - s.shoalSince; s.shoalSince = -1f; }   // an "off" left over from the battle before is not ours
         }
 
         void OnMove(ShipTeam ship, bool player, string move, float dist, float score, float usual, string verdict)
@@ -824,8 +939,8 @@ namespace SailingGame.AI
         /// <summary>Once a second of game time: what cannot be counted from events (modes, sail, speed, distance, the sea).</summary>
         void Sample()
         {
-            if (Time.time < nextSample || a == null || b == null) return;
-            nextSample = Time.time + 1f;
+            if (Core.BattleRng.Time < nextSample || a == null || b == null) return;
+            nextSample = Core.BattleRng.Time + 1f;
             var wind = WindSystem.Instance;
             foreach (var s in new[] { a, b })
             {
@@ -865,7 +980,7 @@ namespace SailingGame.AI
         static string Arr(float[] v) => $"[{F(v[0])},{F(v[1])},{F(v[2])}]";
 
         /// <summary>The run's seeds (0 = random), M20.10: battles with the same n and the same seed had the same conditions.</summary>
-        string SeedsJson() => $"\"botSeed\":{botSeed},\"weatherSeedRun\":{weatherSeed},\"mapSeedRun\":{mapSeed}";
+        string SeedsJson() => $"\"botSeed\":{botSeed},\"weatherSeedRun\":{weatherSeed},\"mapSeedRun\":{mapSeed},\"rollSeed\":{rollSeed},\"perturb\":{F(perturb)}";
 
         /// <summary>The battle's first line of the arena's own: who fights whom, from where.</summary>
         void Header()
@@ -878,7 +993,8 @@ namespace SailingGame.AI
                 $"\"a\":\"{Esc(a.ai.name)}\",\"aClass\":\"{Esc(a.cls)}\",\"aLevel\":\"{Esc(a.ai.difficulty != null ? a.ai.difficulty.name : "?")}\",\"aTwa\":{F(a.twaStart)}," +
                 $"\"b\":\"{Esc(b.ai.name)}\",\"bClass\":\"{Esc(b.cls)}\",\"bLevel\":\"{Esc(b.ai.difficulty != null ? b.ai.difficulty.name : "?")}\",\"bTwa\":{F(b.twaStart)}," +
                 $"\"startDist\":{F(battle.startDistance)},\"startBearing\":{F(battle.startBearing)},\"startTurn\":{F(battle.startTurn)}," +
-                $"\"aFixes\":{FixJson(a.ai.fixes)},\"bFixes\":{FixJson(b.ai.fixes)},\"battleFixes\":{FixJson(battle.battleFixes)},\"fixKey\":\"{Esc(fixKey)}\"");
+                $"\"aFixes\":{FixJson(a.ai.fixes)},\"bFixes\":{FixJson(b.ai.fixes)},\"battleFixes\":{FixJson(battle.battleFixes)},\"fixKey\":\"{Esc(fixKey)}\"" +
+                (ArenaScenarios.Current?.HeaderJson() ?? ""));
         }
 
         void SideJson(string key, Side s, bool won)
@@ -886,7 +1002,7 @@ namespace SailingGame.AI
             var t = s.team; var d = t != null ? t.Damage : null;
             string end = d == null ? "?" : d.Exploded ? "exploded" : d.Foundering || !t.gameObject.activeInHierarchy ? "sunk"
                        : t.Struck ? "struck" : d.Unmanned ? "unmanned" : "fighting";
-            if (s.shoalSince >= 0f) { s.shoalSec += Time.time - s.shoalSince; s.shoalSince = -1f; }
+            if (s.shoalSince >= 0f) { s.shoalSec += Core.BattleRng.Time - s.shoalSince; s.shoalSince = -1f; }
             float n = Mathf.Max(s.samples, 1);
             sb.Append(",\"").Append(key).Append("\":{");
             sb.Append($"\"ship\":\"{Esc(s.ai.name)}\",\"class\":\"{Esc(s.cls)}\",\"level\":\"{Esc(s.ai.difficulty != null ? s.ai.difficulty.name : "?")}\"");
@@ -944,6 +1060,14 @@ namespace SailingGame.AI
             if (mapFailed) sb.Append(",\"mapFailed\":true");
             sb.Append($",\"startDist\":{F(battle.startDistance)},\"startBearing\":{F(battle.startBearing)},\"startTurn\":{F(battle.startTurn)},\"probe\":{F(ShipAI.ProbeChance)}");
             sb.Append($",\"battleFixes\":{FixJson(battle.battleFixes)},\"fixKey\":\"{Esc(fixKey)}\"");
+            if (ArenaScenarios.Current != null) sb.Append(ArenaScenarios.Current.IndexJson());   // M20.13
+            if (rollSeed != 0)
+            {
+                // M20.12: the battle second ship 0's decision roll was turned over at (−1 = no trial, or no decision after it)
+                float at = Core.BattleRng.On ? Core.BattleRng.PerturbedAt : -1f;
+                sb.Append($",\"perturbedAt\":{F(at)}");
+                if (at >= 0f) rec?.Raw("perturbed", $"\"at\":{F(at)}");
+            }
             SideJson("a", a, winner == "A");
             SideJson("b", b, winner == "B");
             sb.Append('}');

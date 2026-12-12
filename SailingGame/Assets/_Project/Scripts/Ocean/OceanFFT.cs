@@ -155,12 +155,21 @@ namespace SailingGame.Ocean
         {
             using var perf = SailingGame.Core.PerfTimer.Measure("Ocean");
             if (!Application.isPlaying) return;
+            // The arena's roll seed (M20.12, issue 96): the sea runs on the battle's own clock (BattleRng.Time / Frame), so
+            // battle n has the same waves at the same moment whatever the copy played before; when that clock begins or
+            // ends, the sea is worked out at once for the new clock. Off (the game): Time.time and Time.frameCount, as before
+            bool newClock = ClockId != simClock;
             // The arena (MECHANICS.md M20.2): the sea every n-th frame, with the time that passed since
-            if (SimulateEvery > 1 && Time.frameCount % SimulateEvery != 0) { skipped += Time.deltaTime; return; }
-            if (CpuSim) { SimulateCpu(); return; }
-            Simulate(Time.time, Time.deltaTime + skipped);
+            if (!newClock && SimulateEvery > 1 && SailingGame.Core.BattleRng.Frame % SimulateEvery != 0) { skipped += Time.deltaTime; return; }
+            simClock = ClockId;
+            if (CpuSim) { SimulateCpu(newClock); return; }
+            Simulate(SailingGame.Core.BattleRng.Time, Time.deltaTime + skipped);
             skipped = 0f;
         }
+
+        /// <summary>Which clock the sea runs on: 0 = the game's (always, outside the arena's roll seed), else the frame the battle's began at.</summary>
+        static int ClockId => Time.frameCount - SailingGame.Core.BattleRng.Frame;
+        int simClock;
 
         /// <summary>Work the sea out every n-th frame only (1 = every frame, the game). Set by the arena, which draws nothing.</summary>
         public static int SimulateEvery = 1;
@@ -189,14 +198,14 @@ namespace SailingGame.Ocean
         /// Every step the field worked out for this very time is taken (it was started a step ago on a worker thread),
         /// and the one for the next step is started. After a change of wind the first field is worked out on the spot.
         /// </summary>
-        void SimulateCpu()
+        void SimulateCpu(bool newClock = false)
         {
-            float now = Time.time;
+            float now = SailingGame.Core.BattleRng.Time;   // Time.time outside the arena's roll seed
             cpu ??= new OceanCpu();
-            if (spectrumDirty)
+            if (spectrumDirty || newClock)
             {
-                spectrumDirty = false;
-                cpu.Init(CpuSpectrum());
+                if (spectrumDirty) { spectrumDirty = false; cpu.Init(CpuSpectrum()); }
+                // A new clock (M20.12): the field begun a step ago was for the other clock's time — dropped, this one's now
                 cpu.Begin(now, choppiness);
             }
             if (cpu.Take()) Readbacks++;

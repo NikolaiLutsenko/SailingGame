@@ -65,7 +65,7 @@ namespace SailingGame.Weather
             if (time != null) sel.time = time;
             if (state != null || time != null || clouds != null) sel = WeatherResolver.Validate(database, sel);
             BattleStart = true;
-            if (withSeed != 0 && WindSystem.Instance != null) WindSystem.Instance.RestartClock();   // the same wind course too (M20.10)
+            if (withSeed != 0 && WindSystem.Instance != null) WindSystem.Instance.RestartClock(s);   // the same wind course too, its own per battle (M20.10)
             Set(s, sel, WeatherResolver.Resolve(sel, rng, limit));
             return true;
         }
