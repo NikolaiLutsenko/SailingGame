@@ -121,7 +121,8 @@ namespace SailingGame.EditorTools
                 if (k < 0 || k + 5 != n.Length || mf.transform.parent == null) continue;
                 var orig = mf.transform.parent.GetComponent<MeshFilter>();
                 var old = mf.sharedMesh;
-                if (orig == null || orig.sharedMesh == null || old == null || mf.transform.parent.name != n.Substring(0, k)) continue;
+                // a copy whose mesh is missing (git-ignored Generated/Lods after a pull) is the one to remake, not to skip
+                if (orig == null || orig.sharedMesh == null || mf.transform.parent.name != n.Substring(0, k)) continue;
                 var src = orig.sharedMesh;
                 // the copy's share of triangles: from its level (LOD1 ~30%, LOD2 ~8%), not from the mesh it has now
                 // (a second run would read its own copies)
@@ -129,7 +130,7 @@ namespace SailingGame.EditorTools
                 if (!cache.TryGetValue((src, (int)(share * 1000f)), out var mesh))
                     cache[(src, (int)(share * 1000f))] = mesh = Simplified(src, share, n);
                 if (mesh == null) continue;
-                before += Triangles(old);
+                if (old != null) before += Triangles(old);
                 after += Triangles(mesh);
                 // the copy's materials are its part's (the same submeshes now)
                 var cr = mf.GetComponent<MeshRenderer>();
