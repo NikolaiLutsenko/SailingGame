@@ -2469,6 +2469,107 @@ def character(run):
             say(f'      {v:6d}  {name}')
 
 
+LEVELS = ('Easy', 'Normal', 'Hard')
+LEVEL_BANDS = ((0.0, 0.35), (0.35, 0.6), (0.6, 1.01))
+
+
+def level_read(run, stride=1):
+    """Every `decision` event of the run with the level of the ship that made it (from the index: side -> ship, level).
+    stride > 1 reads every stride-th record only (a 10 000-battle run in a minute). Rows: (ship-in-battle, move, noMove,
+    how, go, lean, worth, seen, net, level)."""
+    lv = {}
+    for f in glob.glob(os.path.join(run, 'w*', 'arena_index.jsonl')):
+        for line in open(f, encoding='utf-8'):
+            try:
+                b = json.loads(line)
+            except ValueError:
+                continue
+            for side in ('a', 'b'):
+                s = b.get(side) or {}
+                if s.get('ship'):
+                    lv[(b.get('id'), s['ship'])] = s.get('level', '?')
+    rows = []
+    for i, p in enumerate(sorted(glob.glob(os.path.join(run, 'w*', 'battles', '*.jsonl.gz')))):
+        if i % stride:
+            continue
+        bid = os.path.basename(p)[:-len('.jsonl.gz')]
+        bid = bid[len('battle_'):] if bid.startswith('battle_') else bid
+        try:
+            with gzip.open(p, 'rt', encoding='utf-8') as fh:
+                for line in fh:
+                    if '"decision"' not in line[:24]:
+                        continue
+                    e = json.loads(line)
+                    if e.get('lean') is None:
+                        continue
+                    rows.append((bid + '/' + e['ship'], e['move'], e.get('noMove', ''), e.get('how', ''), bool(e.get('go')),
+                                 e['lean'], e.get('worth', 0.0), e.get('seen', 0.0), e.get('net', 0.0), lv.get((bid, e['ship']), '?')))
+        except (OSError, EOFError, ValueError):
+            pass
+    return rows
+
+
+def level_character(run, stride=1):
+    """Section 22 (issue 104): LEVEL vs CHARACTER. The user: a captain's character must be felt; the level may change
+    only HOW WELL he does it, not WHAT he decides. For every decision with a pair of moves: the go share over ALL his
+    evaluations (a gate or veto counts as "no") by level x leaning band — at the same leaning the levels should agree; the
+    share settled by a gate before any roll, by level; the slope of go on leaning per level (meant 1.0); and how far his
+    misjudging moved the worth (mean |seen - worth|) and how often it crossed 0.5 (a flip: he saw it good when it was poor,
+    or the other way). Verdict per decision: the largest go-share gap between levels inside one leaning band, in errors."""
+    head('22 level vs character: does the level change WHAT is decided? (issue 104)')
+    R = level_read(run, stride)
+    if not R:
+        say('   no decision events')
+        return
+    say(f'{len(R)} decision events{" (every " + str(stride) + "th record)" if stride > 1 else ""}. go = share of "yes" over all evaluations '
+        f'(gate/veto = no); bands of leaning {", ".join(f"{a:.2f}-{min(b, 1):.2f}" for a, b in LEVEL_BANDS)}; E/N/H = Easy/Normal/Hard.')
+    per = collections.defaultdict(list)
+    for r in R:
+        per[(r[1], r[2])].append(r)
+    short = lambda k: (k[0].replace('AI: ', '') + ' / ' + k[1].replace('AI: ', ''))[:34]
+    say(f'\n   {"decision":34s} {"lvl":3s} {"evals":>6s} {"gate":>5s} {"go":>4s}  ' +
+        '  '.join(f'{"go@" + format(a, ".2f") + "-" + format(min(b, 1), ".2f"):>15s}' for a, b in LEVEL_BANDS) +
+        f'  {"slope":>11s} {"|err|":>5s} {"flip":>5s}')
+    verdicts = []
+    for k in sorted(per, key=lambda k: -len(per[k])):
+        E = per[k]
+        if len(E) < 60:
+            continue
+        cells = {}
+        for lvl in LEVELS:
+            L = [e for e in E if e[9] == lvl]
+            if not L:
+                continue
+            gate = m([e[3] in ('gate', 'veto') for e in L])
+            band = []
+            for a, b in LEVEL_BANDS:
+                x = [e[4] for e in L if a <= e[5] < b]
+                if len(x) >= 20:
+                    p = m(x)
+                    band.append(f'{p * 100:3.0f}±{math.sqrt(p * (1 - p) / len(x)) * 100:2.0f}% n{len(x):<5d}')
+                    cells.setdefault((a, b), []).append((lvl, p, len(x)))
+                else:
+                    band.append(f'{"-":>15s}')
+            b_, se = char_fit([e[5] for e in L], [float(e[4]) for e in L], [e[0] for e in L])
+            err = m([abs(e[7] - e[6]) for e in L])
+            flip = m([(e[7] >= 0.5) != (e[6] >= 0.5) for e in L])
+            say(f'   {short(k):34s} {lvl[0]:3s} {len(L):6d} {gate * 100:4.0f}% {m([e[4] for e in L]) * 100:3.0f}%  ' + '  '.join(band) +
+                f'  {b_:+5.2f}±{se:4.2f} {err:5.2f} {flip * 100:4.0f}%')
+        worst, wtxt = 0.0, 'same at every leaning'
+        for (a, b), c in cells.items():
+            for i in range(len(c)):
+                for j in range(i + 1, len(c)):
+                    (l1, p1, n1), (l2, p2, n2) = c[i], c[j]
+                    se = math.sqrt(max(p1 * (1 - p1) / n1 + p2 * (1 - p2) / n2, 1e-9))
+                    z = abs(p1 - p2) / se
+                    if z > worst and abs(p1 - p2) >= 0.05:
+                        worst, wtxt = z, f'{l1[0]} {p1 * 100:.0f}% vs {l2[0]} {p2 * 100:.0f}% at lean {a:.2f}-{min(b, 1):.2f} ({z:.1f} errors)'
+        verdicts.append((short(k), 'LEVEL CHANGES WHAT' if worst >= 3 else 'level hardly matters', wtxt))
+    say('\n-- verdict: the largest gap between levels at the same leaning (>= 5 pp and 3 errors = the level decides) --')
+    for name, v, t in verdicts:
+        say(f'   {name:34s} {v:20s} {t}')
+
+
 def character_pair(run_a, run_b, both):
     """In pair(): go share of every decision's ROLLS in A and in B, battle n against n. Two-proportion B − A treats every
     roll as independent, which it is not (the same captain, the same battle, a roll held for a while): the per-battle
@@ -2911,6 +3012,12 @@ def main():
         with open(os.path.join(run, 'analysis_character.txt'), 'w', encoding='utf-8') as f:
             f.write('\n'.join(out_lines) + '\n')
         return
+    if '--only' in args and args[args.index('--only') + 1] == 'level':   # section 22 alone -> analysis_level.txt
+        level_character(run, int(opt('--stride', 1)))
+        with open(os.path.join(run, 'analysis_level.txt'), 'w', encoding='utf-8') as f:
+            f.write('\n'.join(out_lines) + '\n')
+        print('\n->', os.path.join(run, 'analysis_level.txt'))
+        return
     if '--only' in args and args[args.index('--only') + 1] == 'decisions':
         decisions(run, min(n, 500), seed)
         with open(os.path.join(run, 'analysis_decisions.txt'), 'w', encoding='utf-8') as f:
@@ -2942,6 +3049,7 @@ def main():
         research(run, B, min(n, 500), seed)
         v40_research(run, B)
         character(run)
+        level_character(run)
     fixes_section(B, S)
     with open(os.path.join(run, 'analysis.txt'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(out_lines) + '\n')
