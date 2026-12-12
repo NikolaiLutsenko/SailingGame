@@ -449,6 +449,33 @@ namespace SailingGame.Combat
             loadedAmmo[0] = loadedAmmo[1] = 0;
         }
 
+        /// <summary>
+        /// A new battle (#102; M11 "a new battle starts clean"): round shot in both sides, both loaded and ready now, nothing
+        /// left of the last battle's firing — its reload (in ≈ 20% of arena battles a side was still reloading at second 0,
+        /// 12 s on average, up to 50), the knock-back by hits, an order queued, guns of a broadside not gone off yet; the next
+        /// broadside is again the battle's first (M5.8); "loaded and waiting" (LoadedFor, the bot's patience) counts from now.
+        /// </summary>
+        public void ResetForBattle()
+        {
+            ResetAmmo();
+            float now = Time.time;
+            for (int s = 0; s < 2; s++)
+            {
+                readyAt[s] = now;
+                reloadStart[s] = float.NegativeInfinity;   // no free switch of shot: nothing was fired
+                suppressed[s] = 0f;
+                suppressedAt[s] = -10f;
+                queuedUntil[s] = -1f;
+                firingPending[s] = 0;
+                firstBroadside[s] = true;
+                bloom[s] = 1f;
+            }
+            if (fireAt != null)
+                for (int i = 0; i < fireAt.Length; i++)
+                    if (!float.IsNaN(fireAt[i])) { fireAt[i] = float.NaN; pending--; }
+            if (pending < 0) pending = 0;
+        }
+
         /// <summary>What a side's guns hold (while reloading: what they are being loaded with).</summary>
         public int LoadedAmmoIndex(Broadside side) => side == Broadside.Other ? selectedAmmo : loadedAmmo[(int)side];
 
