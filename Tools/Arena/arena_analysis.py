@@ -614,6 +614,17 @@ def pursuit(ids):
         say(f'approach got nowhere twice, then (M6.12.11): {dict(stall_plans)}')
 
 
+def clean_turn(d):
+    """A turn record that went where it was planned (2026-12-12, #104): the record's turn is one swing and may carry several
+    of the bot's orders, while its plan is the first one's — real / plan over such swings read 2.45 for fast tacks. From v42
+    the record has "wantJumps" (the wanted heading jumped > 30° during the turn: 0 = one order); before, the turn made within
+    ±20% of the degrees planned."""
+    if 'wantJumps' in d:
+        return d['wantJumps'] == 0
+    pd = d.get('planDeg', 0)
+    return pd >= 20 and abs(abs(d['deg']) - pd) <= 0.2 * pd
+
+
 def turns(ids):
     """Turns of 60°+ by kind: how long they took, the speed kept, the exchange, and the bot's own reckoning (plan) of it."""
     T = collections.defaultdict(list)
@@ -633,10 +644,10 @@ def turns(ids):
     say('turns of 60°+ (kind: n, median turn, time, speed in/least/out, exchange mean, bot\'s plan / real time p50):')
     for k, v in sorted(T.items()):
         med = lambda f: np.median([f(x) for x in v])
-        pl = [x['dur'] / x['plan'] for x in v if x.get('plan', 0) > 1]
+        pl = [x['dur'] / x['plan'] for x in v if x.get('plan', 0) > 1 and clean_turn(x)]   # #104: clean turns only
         say(f'  {k:5s} n {len(v):5d}  {med(lambda x: abs(x["deg"])):.0f}°  {med(lambda x: x["dur"]):.0f} s  '
             f'speed {med(lambda x: x["speedIn"]):.1f} / {med(lambda x: x["speedMin"]):.1f} / {med(lambda x: x["speedOut"]):.1f}  '
-            f'exchange {np.mean([x["exchange"] for x in v]):+.3f}' + (f'  real/plan p50 {np.median(pl):.2f} (n {len(pl)})' if pl else ''))
+            f'exchange {np.mean([x["exchange"] for x in v]):+.3f}' + (f'  real/plan p50 {np.median(pl):.2f} (clean turns n {len(pl)})' if pl else ''))
 
 
 def rig_hunters(run, n, seed):
@@ -1482,6 +1493,7 @@ def v40_research(run, B):
     rng_in = collections.defaultdict(list)
     redraw = collections.Counter()
     gave, gave_why, dropped, dropped_n, gave_off, gave_rate = collections.Counter(), collections.Counter(), collections.Counter(), [0], [], []
+    dropped_planned = collections.Counter()       # 2026-12-12: the reason of the side that was planned (its last volley heading call)
     run_rows = []
     quiet_end = []
     feint_n = collections.Counter()
@@ -1534,6 +1546,7 @@ def v40_research(run, B):
             ship_min += 2 * dur / 60
             # ---- the bot's lines, by ship
             want, esc, novol, tl = (collections.defaultdict(list) for _ in range(4))
+            vside = {}                                # ship -> the side of his last heading call if it was "volley …", else None
             open_esc, stalls_b = {}, []
             for d in logs:
                 x, t = d['text'], d['t']
@@ -1544,6 +1557,8 @@ def v40_research(run, B):
                     if W and t - W[-1][0] <= 4 and abs(wrap(h - W[-1][1])) > 90:
                         flips += 1
                     W.append((t, h, g.group(5)))
+                    mv_ = re.match(r'volley (Port|Starboard)', g.group(5))
+                    vside[g.group(1)] = mv_.group(1) if mv_ else None
                     continue
                 if SAIL_RE.match(x):
                     sail_orders += 1
@@ -1579,6 +1594,10 @@ def v40_research(run, B):
                     for part in x.split('volley plan dropped — ')[1].split('; Starboard: '):
                         dropped[re.sub(r'-?[\d.]+', '#', part.replace('Port: ', ''))[:70]] += 1
                     dropped_n[0] += 1
+                    gd = re.match(r'\[AI\] (\S+): volley plan dropped — Port: (.*); Starboard: (.*)$', x)
+                    had = vside.get(gd.group(1)) if gd else None
+                    dropped_planned[re.sub(r'-?[\d.]+', '#', gd.group(2 if had == 'Port' else 3))[:70] if had else
+                                    'the planned side not known (no volley heading call before it)'] += 1
                     continue
                 g = STALL_RE.match(x)
                 if g:
@@ -1680,7 +1699,7 @@ def v40_research(run, B):
                     t_a, t_b = W[k][0], (W[j + 1][0] if j + 1 < len(W) else L[-1]['t'])
                     nxt = W[j + 1][2] if j + 1 < len(W) else 'the end'
                     near = min(L, key=lambda q: abs(q['t'] - t_a))
-                    fire_turns.append(dict(dur=t_b - t_a, fired=any(t_a <= x <= t_b + 3 for x in FT), dist=near['dist'], v=near['speed'],
+                    fire_turns.append(dict(key=(b['id'], ship), ta=t_a, tb=t_b, dur=t_b - t_a, fired=any(t_a <= x <= t_b + 3 for x in FT), dist=near['dist'], v=near['speed'],
                                            swing=abs(wrap(W[k][1] - near['heading'])), ground=any('ground ahead' in W[q][2] for q in range(k, j + 1)),
                                            tight=any(t_a - 1 <= x <= t_b for x in tl[ship]),
                                            then='round the ground' if 'ground ahead' in nxt else nxt.split(':')[0][:28]))
@@ -1701,7 +1720,7 @@ def v40_research(run, B):
                 if abs(d['deg']) >= 60 and d.get('plan', 0) > 1:
                     began = d['t'] - d['dur']
                     took = any(began - 2 <= x <= d['t'] for x in tl[d['ship']])
-                    turns_.append((d['kind'], abs(d['deg']), d['dur'], d['plan'], d['speedIn'], d['speedMin'], d.get('sailIn', 1), d.get('sailMin', 1), took, grp, d.get('planDeg', 0)))
+                    turns_.append((d['kind'], abs(d['deg']), d['dur'], d['plan'], d['speedIn'], d['speedMin'], d.get('sailIn', 1), d.get('sailMin', 1), took, grp, d.get('planDeg', 0), clean_turn(d)))
             # ---- stalls: the state at the stall
             for r in stalls_b:
                 L = st.get(r[0], [])
@@ -1797,6 +1816,29 @@ def v40_research(run, B):
         row('neither', [x for x in FTn if not x['tight'] and not x['ground']])
         nf = [x for x in FTn if not x['fired']]
         say('   without a broadside, then: ' + ', '.join(f'{k} {v * 100 // max(len(nf), 1)}%' for k, v in collections.Counter(x['then'] for x in nf).most_common(7)))
+        # 2026-12-12: a run without a broadside that comes back within 10 s is a fragment of one turn (the press uncommitting
+        # him, a plan dropped and made again): chained into episodes
+        by_ship = collections.defaultdict(list)
+        for x in FTn:
+            by_ship[x['key']].append(x)
+        eps = []
+        for L in by_ship.values():
+            L.sort(key=lambda x: x['ta'])
+            i = 0
+            while i < len(L):
+                j = i
+                while j + 1 < len(L) and not L[j]['fired'] and L[j + 1]['ta'] - L[j]['tb'] < 10:
+                    j += 1
+                eps.append((j - i + 1, L[j]['fired'], L[j]['tb'] - L[i]['ta']))
+                i = j + 1
+        if eps:
+            E = np.array(eps, dtype=float)
+            say(f'   episodes (runs re-entered within 10 s, no broadside between, chained): n {len(E)}, a broadside came of {E[:, 1].mean() * 100:3.0f}%; '
+                f'runs without a broadside re-entered so {(len(FTn) - len(E)) / max(len(nf), 1) * 100:3.0f}%')
+            for lo, hi, name in ((1, 1, '1 run'), (2, 2, '2 runs'), (3, 4, '3-4 runs'), (5, 999, '5+ runs')):
+                m_ = (E[:, 0] >= lo) & (E[:, 0] <= hi)
+                if m_.sum():
+                    say(f'     {name:8s} {m_.mean() * 100:4.1f}% of episodes, a broadside came of {E[m_, 1].mean() * 100:3.0f}%, lasting p50 {np.median(E[m_, 2]):4.1f} s')
     # ------------------------------------------------------------ ground
     say('\n-- the ground watch: where a way round the ground starts, how long it lasts, how often it is re-planned --')
     if g_start:
@@ -1831,7 +1873,7 @@ def v40_research(run, B):
             if len(v) >= 15:
                 say(f'   {name:14s} way in {lo}-{hi:2d} m/s: n {len(v):4d}  {np.median([x[1] for x in v]):3.0f}°  {np.median([x[2] for x in v]):3.0f} s  '
                     f'{np.median([x[2] / x[1] * 90 for x in v]):4.1f} s per 90°  least way {np.median([x[5] for x in v]):.1f}  least sail {np.median([x[7] for x in v]):.2f}  '
-                    f'real/plan p50 {np.median([x[2] / x[3] for x in v]):.2f}')
+                    f'real/plan p50 (clean) {np.median([x[2] / x[3] for x in v if x[11]] or [np.nan]):.2f}')
     # 2026-12-12: the plan is made for the heading wanted when the turn begins, and that heading moves on as she swings
     # (the turn made is often longer than the one planned): seconds a degree made against seconds a degree planned
     for k in ('turn', 'wear', 'tack'):
@@ -1845,7 +1887,8 @@ def v40_research(run, B):
         for lo, hi in ((0, 3), (3, 5), (5, 8), (8, 99)):
             v = [x for x in T if x[0] == k and lo <= x[4] < hi]
             if len(v) >= 15:
-                say(f'   {k:5s} way in {lo}-{hi:2d} m/s: n {len(v):4d}  real/plan p25/50/75 {np.percentile([x[2] / x[3] for x in v], [25, 50, 75]).round(2).tolist()}  {np.median([x[2] / x[1] * 90 for x in v]):4.1f} s per 90°')
+                cl = [x[2] / x[3] for x in v if x[11]] or [np.nan]
+                say(f'   {k:5s} way in {lo}-{hi:2d} m/s: n {len(v):4d}  real/plan (clean turns, n {len([x for x in v if x[11]])}) p25/50/75 {np.percentile(cl, [25, 50, 75]).round(2).tolist()}  {np.median([x[2] / x[1] * 90 for x in v]):4.1f} s per 90°')
     if tight:
         X = np.array(tight)
         say(f'   "takes in sail to turn tighter" {len(X)} ({len(X) / max(n_b, 1):.1f} a battle): {np.median(X[:, 0]):.0f}° left (p50); he reckons {np.median(X[:, 1]):.0f} s against {np.median(X[:, 3]):.0f} s under the sail he had '
@@ -1914,6 +1957,10 @@ def v40_research(run, B):
     tot = sum(dropped.values())
     say(f'   plans dropped {dropped_n[0]} ({dropped_n[0] / max(len(B), 1):.1f} a battle); the sides\' reasons:')
     for k, v in dropped.most_common(10):
+        say(f'   {v:5d} ({v / max(tot, 1) * 100:3.0f}%)  {k}')
+    tot = sum(dropped_planned.values())
+    say(f'   the same drops, the reason of the planned side only (2026-12-12; the side of his last "volley …" heading call):')
+    for k, v in dropped_planned.most_common(10):
         say(f'   {v:5d} ({v / max(tot, 1) * 100:3.0f}%)  {k}')
     say('\n-- grape drawn out of the guns unfired: why --')
     tot = sum(redraw.values())
