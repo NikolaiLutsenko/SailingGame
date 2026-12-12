@@ -107,6 +107,7 @@ Shader "SailingGame/SailCanvas"
         #define FURL_SLOPE_ALONG 1.0    // SailWrinkleBaker.SlopeAlong
         #define FURL_SLOPE_ROUND 12.0   // SailWrinkleBaker.SlopeRound
         #define FURL_HEIGHT 0.1         // SailWrinkleBaker.HeightRange
+        #define RELIEF_NEAR 40.0        // m: nearer, the cloth's relief by three looks (frag)
         #define ROLL_TURNS 1.15         // SailShapeJob.RollTurns: turns of the roll from the foot to the head
 
         // Per sail (property block), outside the material buffer: shot holes and wear
@@ -439,6 +440,13 @@ Shader "SailingGame/SailCanvas"
                 float furlAmt = max(rollAmt, heapAmt) * _SailFurlOn;
                 float heapSail = max(rollAmt, ownFurl ? saturate((1.0 - _SailSize.w) * 20.0) : 0.0) * _SailFurlOn;   // the same for the whole sail
                 float furl = furlAmt * _FurlWrinkles * saturate(1.0 - dist / (2.0 * _DetailFade)) * plain;
+                // The cloth's relief (Height) by three looks a little apart near the camera; farther (where a pixel is
+                // several cm of cloth anyway) by one look and the screen's derivatives (2026-12-12: optimisation, Height is
+                // ~10 waves; the three looks were the sail's dearest part). Both from RELIEF_NEAR - 2 m, so the pixel
+                // quads at the seam between them have the far one on all four pixels
+                float hFar = (detail > 0.001 && dist > RELIEF_NEAR - 2.0) ? Height(m, n01, t) * detail : 0.0;
+                float hFarX = ddx(hFar), hFarY = ddy(hFar);
+                bool reliefNear = dist < RELIEF_NEAR;
                 half4 fw = half4(0.5, 0.5, 0.5, 1);
                 if (heapSail > 0.001)    // the same for the whole sail: no mip trouble at the branch's edge
                 {
@@ -449,7 +457,7 @@ Shader "SailingGame/SailCanvas"
                 if (detail > 0.001 || furl > 0.001)
                 {
                     float dhdu = 0, dhdv = 0;
-                    if (detail > 0.001)
+                    if (detail > 0.001 && reliefNear)
                     {
                         const float e = 0.03;
                         float h0 = Height(m, n01, t);
@@ -468,8 +476,8 @@ Shader "SailingGame/SailCanvas"
                     // Where the sheet is pinched (UV changes but the surface doesn't) the gradient is meaningless: skip it
                     if (abs(det) > 1e-14)
                     {
-                        float dHx = dhdu * duv1.x + dhdv * duv1.y;
-                        float dHy = dhdu * duv2.x + dhdv * duv2.y;
+                        float dHx = dhdu * duv1.x + dhdv * duv1.y + (reliefNear ? 0.0 : hFarX);
+                        float dHy = dhdu * duv2.x + dhdv * duv2.y + (reliefNear ? 0.0 : hFarY);
                         float3 grad = (dHx * r1 + dHy * r2) / det;
                         float g2 = dot(grad, grad);
                         grad *= g2 > 1.0 ? rsqrt(g2) : 1.0;     // never tilt more than 45 degrees
@@ -554,14 +562,14 @@ Shader "SailingGame/SailCanvas"
                     albedo *= saturate(1.0 + w * k);
                 }
                 // Real cloth: the weave and slubs of a CC0 linen scan, at its real size along the canvas
-                if (_ClothSlice > -0.5)
+                if (_ClothSlice > -0.5 && dist < _DetailFade)      // faded out past it: not sampled at all
                 {
                     half4 cloth = SAMPLE_TEXTURE2D_ARRAY(_ClothArray, sampler_ClothArray, m / max(_ClothScale, 0.05), _ClothSlice);
                     half k = _ClothStrength * saturate(1.0 - dist / _DetailFade) * plain;
                     albedo *= lerp(1.0, cloth.r * 2.0 * lerp(1.0, cloth.b, 0.5), k);
                 }
                 // Sailcloth: hand-woven flax/hemp, plain weave, ~9 threads per cm (Flux on a drawn weave, Resources/SailSets)
-                if (_WeaveStrength > 0.001)
+                if (_WeaveStrength > 0.001 && dist < 30.0)         // faded out by 30 m
                 {
                     half wv = SAMPLE_TEXTURE2D(_WeaveTex, sampler_WeaveTex, m / max(_WeaveScale, 0.005)).r - 0.5;
                     albedo *= 1.0 + wv * 2.0 * _WeaveStrength * saturate(1.0 - dist / 30.0) * plain;
