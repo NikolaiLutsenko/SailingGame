@@ -188,6 +188,7 @@ namespace SailingGame.Core
                 // the thin-cloud step turned off: the Δ is what it saves, negative
                 float ts = clouds.thinStep;
                 Cloud("Thin", () => clouds.thinStep = 1f, () => clouds.thinStep = ts);
+                Cloud("Live", () => clouds.cloudsLive = true, () => clouds.cloudsLive = false);   // alive, maps rebuilt all the time: what static saves
                 bool te = clouds.thinEmptyOnly;
                 Cloud("ThinAll", () => clouds.thinEmptyOnly = false, () => clouds.thinEmptyOnly = te);   // in all thin cloud: more saved
                 Cloud("DeepSkip", () => clouds.erosionDeepSkip = false, () => clouds.erosionDeepSkip = true);

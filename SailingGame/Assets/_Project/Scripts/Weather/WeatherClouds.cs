@@ -90,6 +90,10 @@ namespace SailingGame.Weather
         [Range(1f, 4f)] public float thinStep = 2f;
         [Tooltip("Issue #58: the longer step only where the density is 0 (no light error there), not in all thin cloud")]
         public bool thinEmptyOnly = true;
+        [Tooltip("Issue #58: false — the clouds are not born and do not dissolve, they only drift with the air: the maps are built again only when needed (the camera or the air moved on, the weather changed, every few seconds), in 16 / 32 slices. true — as before: alive, rebuilt all the time in 4 / 8")]
+        public bool cloudsLive = false;
+        const float NearMove = 2000f, FarMove = 6000f;    // static: the map moved this far off the camera — build it again, m
+        const float NearRefresh = 5f, FarRefresh = 10f;   // ... and at least this often (cumulonimbus tiles, rain), s
         [Tooltip("Inside a cloud the light toward the sun is measured on every n-th step, reused between (1 = every step)")]
         [Range(1, 4)] public int lightEvery = 2;
         // Debug (F11 → Frozen): every cloud motion (life, drift, rising billows) stopped, for A/B in one view
@@ -382,7 +386,7 @@ namespace SailingGame.Weather
                 blend = Mathf.Min(1f, blend + Time.unscaledDeltaTime / Mathf.Max(transition, 0.01f));
                 look = CloudLook.Lerp(from, target, Mathf.SmoothStep(0f, 1f, blend));
             }
-            clock += dt * lifeSpeed;
+            if (cloudsLive) clock += dt * lifeSpeed;   // static clouds: their clock stands, the air still drifts
             var wind = WindSystem.Instance;
             if (wind != null)
             {
@@ -446,6 +450,7 @@ namespace SailingGame.Weather
             // at all once it is there (nothing is marched that far), the march shorter and coarser, its light simpler
             bool thrift = rain != null && rain.Snows;
             if (raining && !RainReady) nearBuilt = default;   // just begun: its map at once
+            if (builtLive != cloudsLive) { builtLive = cloudsLive; nearBuilt = farFront = default; }
             if (!raining) RainReady = false;
             // ... in slices too (issue #58, 2026-12-12: built whole every 4th frame it was +1.4–1.7 ms in that frame, up
             // to 3–5 in the snow — the frame time shook): a quarter a frame into nearBack, shown once whole — the same
@@ -455,9 +460,13 @@ namespace SailingGame.Weather
                 nearSlice = 0;
                 do NearSlice(mapRect, mapParams, gm, raining ? rain : null); while (nearSlice != 0);
             }
-            else if (!thrift || (Time.frameCount & 1) == 0)   // the snow: every 2nd frame, a build in 8
+            else if (cloudsLive ? !thrift || (Time.frameCount & 1) == 0   // the snow: every 2nd frame, a build in 8
+                     : nearSlice != 0 || blend < 1f || mapParams != nearCycleParams || Time.time - nearBuiltAt > NearRefresh
+                       || (new Vector2(c.x, c.z) - nearBuilt.CentreNow(drift)).sqrMagnitude > NearMove * NearMove)
                 NearSlice(mapRect, mapParams, gm, raining ? rain : null);
             mapRect = NearRect = nearBuilt.Now(drift);
+            // static, the map off the camera by up to NearMove: the near band ends that much sooner (inside the map)
+            float nearOff = (new Vector2(c.x, c.z) - nearBuilt.CentreNow(drift)).magnitude;
             cs.SetVector(MapRectId, mapRect);
 
             // The far map: the same clouds over a wider square, for the clouds past the near one
@@ -470,7 +479,9 @@ namespace SailingGame.Weather
                 bool whole = !farFront.valid || (new Vector2(c.x, c.z) - farFront.Centre).sqrMagnitude > FarJump * FarJump;
                 if (whole) farSlice = 0;
                 // (while the look changes or a cycle is begun it goes on: an old weather's map is not to stay)
-                if (whole || !thrift || blend < 1f || farSlice != 0)
+                bool farDue = cloudsLive ? !thrift : mapParams != farCycleParams || Time.time - farBuiltAt > FarRefresh
+                              || (new Vector2(c.x, c.z) - farFront.CentreNow(drift)).sqrMagnitude > FarMove * FarMove;
+                if (whole || farDue || blend < 1f || farSlice != 0)
                     do FarSlice(farRect, mapParams, gm); while (whole && farSlice != 0);
             }
             farRect = farFront.Now(drift);
@@ -523,7 +534,7 @@ namespace SailingGame.Weather
             Shader.SetGlobalTexture(MapId, map);
             Shader.SetGlobalTexture(FarMapId, farMap);
             Shader.SetGlobalVector(FarRectId, farRect);
-            Shader.SetGlobalVector(FarId, new Vector4(range * 0.8f, range * 0.98f,
+            Shader.SetGlobalVector(FarId, new Vector4(range * 0.8f - nearOff, range * 0.98f - nearOff,
                 thrift ? Mathf.Min(fRange, 1000f * (rain.mode == RainMode.Blizzard ? rain.snow.cloudsBlizzard : rain.snow.cloudsSnow)) : fRange, 0f));
             Shader.SetGlobalTexture(DetailId, detail);
             Shader.SetGlobalTexture(ErosionId, erosionTex);
@@ -661,6 +672,7 @@ namespace SailingGame.Weather
             public BuiltMap(Vector4 rect, Vector2 drift) { this.rect = rect; this.drift = drift; valid = true; }
             /// <summary>The centre of its square as built, world xz.</summary>
             public Vector2 Centre => new Vector2(rect.x, rect.y) + Vector2.one * (0.5f / rect.z);
+            public Vector2 CentreNow(Vector2 driftNow) => Centre + driftNow - drift;   // drifted with the air since
             /// <summary>Its square now: moved with the air since it was built.</summary>
             public Vector4 Now(Vector2 driftNow) => new Vector4(rect.x + driftNow.x - drift.x, rect.y + driftNow.y - drift.y, rect.z, rect.w);
         }
@@ -668,14 +680,16 @@ namespace SailingGame.Weather
 
         // The far map in slices: a cycle of FarSlices frames builds it into farBack from one snapshot (its square, the
         // air's drift, the clock, the look, taken at the cycle's start, so the slices fit), then it is shown
-        const int FarSlices = 8;
+        int FarSlices => cloudsLive ? 8 : 32;
+        float farBuiltAt, nearBuiltAt;
+        bool builtLive;   // the mode the maps were built in: flipped (F11, a dev knob) — both built whole at once
         const float FarJump = 20000f;   // the camera moved this far from the shown far map: build it whole, m
-        int farSlice;
+        int farSlice, farCycleSlices;
         Vector4 farCycleRect, farCycleParams, farCycleGrid;
         Vector2 farCycleDrift;
 
-        const int NearSlices = 4;
-        int nearSlice;
+        int NearSlices => cloudsLive ? 4 : 16;
+        int nearSlice, nearCycleSlices;   // the cycle's slice count, kept to its end (the toggle flipped mid-cycle)
         Vector4 nearCycleRect, nearCycleParams, nearCycleGrid;
         Vector2 nearCycleDrift;
 
@@ -683,7 +697,7 @@ namespace SailingGame.Weather
         {
             if (nearSlice == 0)
             {
-                nearCycleRect = rect; nearCycleParams = mapParams; nearCycleDrift = drift;
+                nearCycleRect = rect; nearCycleParams = mapParams; nearCycleDrift = drift; nearCycleSlices = NearSlices;
                 nearCycleGrid = BuildGrid(grid, new Vector2(rect.x, rect.y), mapParams, drift);
             }
             cs.SetVector(MapParamsId, nearCycleParams);
@@ -691,14 +705,15 @@ namespace SailingGame.Weather
             cs.SetVector(MapRectId, nearCycleRect);
             cs.SetVector(GridOriginId, nearCycleGrid);
             cs.SetTexture(kMap, GridId, grid);
-            int rows = MapSize / NearSlices;
+            int rows = MapSize / nearCycleSlices;
             cs.SetInt(MapRow0Id, nearSlice * rows);
             cs.SetTexture(kMap, MapOutId, nearBack);
             TimedDispatch(CloudGpuTimers.MapNear, kMap, gm, rows / 8);
-            if (++nearSlice < NearSlices) return;
+            if (++nearSlice < nearCycleSlices) return;
             nearSlice = 0;
             (map, nearBack) = (nearBack, map);
             nearBuilt = new BuiltMap(nearCycleRect, nearCycleDrift);
+            nearBuiltAt = Time.time;
             if (rain != null) BuildRain(rain, gm);   // from the new map, with its square and drift (set above)
         }
 
@@ -706,7 +721,7 @@ namespace SailingGame.Weather
         {
             if (farSlice == 0)
             {
-                farCycleRect = rect; farCycleParams = mapParams; farCycleDrift = drift;
+                farCycleRect = rect; farCycleParams = mapParams; farCycleDrift = drift; farCycleSlices = FarSlices;
                 farCycleGrid = BuildGrid(farGrid, new Vector2(rect.x, rect.y), mapParams, drift);
             }
             cs.SetVector(MapParamsId, farCycleParams);
@@ -714,14 +729,15 @@ namespace SailingGame.Weather
             cs.SetVector(MapRectId, farCycleRect);
             cs.SetVector(GridOriginId, farCycleGrid);
             cs.SetTexture(kMap, GridId, farGrid);
-            int rows = MapSize / FarSlices;
+            int rows = MapSize / farCycleSlices;
             cs.SetInt(MapRow0Id, farSlice * rows);
             cs.SetTexture(kMap, MapOutId, farBack);
             TimedDispatch(CloudGpuTimers.MapFar, kMap, gm, rows / 8);
-            if (++farSlice < FarSlices) return;
+            if (++farSlice < farCycleSlices) return;
             farSlice = 0;
             (farMap, farBack) = (farBack, farMap);
             farFront = new BuiltMap(farCycleRect, farCycleDrift);
+            farBuiltAt = Time.time;
         }
 
         // The clusters at the cells' corners for a map's square (the compute's ClusterGrid): the cells its texels can

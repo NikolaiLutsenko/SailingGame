@@ -274,6 +274,7 @@ namespace SailingGame.UI
             // Issue #58: the thin-cloud step, to compare
             y += Lh + 2f;
             if (Toggle(0, c.thinEmptyOnly, "Thin: empty only", "Thin: all thin")) c.thinEmptyOnly = !c.thinEmptyOnly;
+            if (Toggle(1, !c.cloudsLive, "Clouds static", "Clouds alive")) c.cloudsLive = !c.cloudsLive;
             y += Lh + 2f;
             Tuned(x, ref y, width, "Thin step ×", ref c.thinStep, 1f, 4f, v => $"×{v:F1}");
             y -= Lh + 2f;
