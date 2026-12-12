@@ -240,6 +240,10 @@ namespace SailingGame.Weather
         void Bake(in WeatherSnapshot snap)
         {
             if (bakeShader == null) { Debug.LogWarning("[Weather] WeatherSky has no bake shader (rebuild the scene)"); return; }
+            // The arena draws nothing and runs without a graphics card (M20.8): the bake only drew there and logged
+            // "SkyBake: invalid pass index" once a battle (10 000 errors in ref1). Everything it sets is looks (the sun light,
+            // the sky, reflections, ambient, fog, grade); its read-back was already skipped there (ReadSky)
+            if (SailingGame.Core.Looks.Off) return;
             var clock = System.Diagnostics.Stopwatch.StartNew();
             Ensure();
             Vector3 toSun = snap.LightDirection;   // by night the moon, or the northern lights

@@ -161,7 +161,12 @@ float2 OceanWakeSlope(float2 xz)
 float4x4 _OceanHullsWorldToLocal[OCEAN_MAX_HULLS];
 float4 _OceanHullsParams[OCEAN_MAX_HULLS];   // zMin, zMax, bottomY, topY (ship local space)
 float4 _OceanHullsParams2[OCEAN_MAX_HULLS];  // x = enabled, y = centerX, z = waterlineY, w = deckY
-float _OceanHullsWidths[OCEAN_MAX_HULLS * 64]; // per hull 64: [slice * 4 + level], levels: keel, half draft, waterline, deck
+float4 _OceanHullsParams3[OCEAN_MAX_HULLS];  // xy = the hull shell's z range: the over-deck mask stops there
+// per hull 16 slices x 8 levels: [slice * 8 + level], levels: keel, half draft, waterline, deck, then the hull shell
+// above the deck at deck + 0, 1, 2, 3 m (ShipHull.Levels; MECHANICS.md M8.7)
+#define OCEAN_HULL_LEVELS 8
+#define OCEAN_HULL_STRIDE (16 * OCEAN_HULL_LEVELS)
+float _OceanHullsWidths[OCEAN_MAX_HULLS * OCEAN_HULL_STRIDE];
 float _OceanHullCount;
 
 // --- Bow wave and the foam along the sides of a moving ship (every ship; MECHANICS.md M8.3)
@@ -188,8 +193,8 @@ bool OceanHullSide(int h, float2 xz, out float aft, out float off, out float2 ou
     float len = max(prm.y - prm.x, 0.01);
     float f = saturate((wave.z + stemToAft * max(aft, 0.0) - prm.x) / len) * 15.0;
     int i = min((int)f, 14);
-    float w0 = _OceanHullsWidths[h * 64 + i * 4 + 2];
-    float w1 = _OceanHullsWidths[h * 64 + (i + 1) * 4 + 2];
+    float w0 = _OceanHullsWidths[h * OCEAN_HULL_STRIDE + i * OCEAN_HULL_LEVELS + 2];
+    float w1 = _OceanHullsWidths[h * OCEAN_HULL_STRIDE + (i + 1) * OCEAN_HULL_LEVELS + 2];
     float hw = lerp(w0, w1, f - i) * saturate(aft / 1.5);         // the stem itself is sharp
     off = max(abs(lat) - hw, 0.0);
     float widening = stemToAft * (w1 - w0) * 15.0 / len;          // per metre aft: the bow's sides face forward
@@ -354,9 +359,19 @@ float3 OceanNormal(float2 xz, out float4 turbulence)
 // so parts sticking out above the waterline (head rails, channels, galleries) are not included.
 float OceanHullWidthAtSlice(int h, int s)
 {
-    float w2 = _OceanHullsWidths[h * 64 + s * 4 + 2];
-    float w3 = _OceanHullsWidths[h * 64 + s * 4 + 3];
+    float w2 = _OceanHullsWidths[h * OCEAN_HULL_STRIDE + s * OCEAN_HULL_LEVELS + 2];
+    float w3 = _OceanHullsWidths[h * OCEAN_HULL_STRIDE + s * OCEAN_HULL_LEVELS + 3];
     return min(w2, w3);
+}
+
+// Over the deck (up = metres above deckY): the hull shell's width at that height, the narrower of the level there
+// and the one above it, so a stern or bow that is wide above a narrow waterline is covered (the deck there stays dry) and the
+// mask still never pokes out of a side that leans in (tumblehome)
+float OceanHullWidthAboveDeck(int h, int s, float up)
+{
+    int k = min((int)(up + 0.5), 2);   // level k is the band deck + k +-0.5 m
+    int b = h * OCEAN_HULL_STRIDE + s * OCEAN_HULL_LEVELS + 4 + k;
+    return min(_OceanHullsWidths[b], _OceanHullsWidths[b + 1]);
 }
 
 // Water is hidden from the waterline up. Below the waterline the hull itself occludes the water inside.
@@ -374,7 +389,14 @@ bool OceanInsideOneHull(int h, float3 positionWS)
     float f = t * 15.0;
     int i = min((int)f, 14);
     float halfWidth = min(OceanHullWidthAtSlice(h, i), OceanHullWidthAtSlice(h, i + 1)); // no overshoot at the bow/stern
-    if (p.y < prm2.w - 0.2) halfWidth -= OCEAN_GUNDECK_INSET;
+    if (p.y >= prm2.w)
+    {
+        float4 prm3 = _OceanHullsParams3[h];
+        if (p.z < prm3.x || p.z > prm3.y) return false;
+        float up = p.y - prm2.w;
+        halfWidth = min(OceanHullWidthAboveDeck(h, i, up), OceanHullWidthAboveDeck(h, i + 1, up));
+    }
+    else if (p.y < prm2.w - 0.2) halfWidth -= OCEAN_GUNDECK_INSET;
     return abs(p.x - prm2.y) < halfWidth;
 }
 

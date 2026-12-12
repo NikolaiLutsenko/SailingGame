@@ -78,6 +78,10 @@ namespace SailingGame.Ship
         public float headA, headB, headShare;
         public float limp;          // 0..1: on a mast that fell, hanging by its weight
         public float3 down;         // the way down then (the mesh's space)
+        // a shot through the canvas (#42, looks only): ring waves out from where it went in, like a drop into water.
+        // x, y = the point (UV metres), z = seconds since, w = height, m (0 = none); dir = the way the shot flew (mesh space)
+        public float4 rip0, rip1;
+        public float3 ripDir0, ripDir1;
     }
 
     /// <summary>
@@ -126,6 +130,39 @@ namespace SailingGame.Ship
         [NativeDisableParallelForRestriction] public NativeArray<float3> boundsMin, boundsMax;
 
         const float Pi = math.PI;
+
+        // A shot through the canvas drags it (#42, the user 2026-12-12: pulled, not ring waves): the cloth round the hole
+        // goes along the shot in PullTime, lets go and swings back half as far, on a quarter as far, then is still (each
+        // swing SwingHalf long). PullRadius: how wide the patch dragged (m, the cloth there moves e^-1 as far as the hole);
+        // RippleMax: the most the canvas is moved by two shots together (m)
+        public const float PullTime = 0.1f, SwingHalf = 0.3f, PullRadius = 2.5f, RippleMax = 4f;
+        /// <summary>A pull is over this long after its shot (s).</summary>
+        public const float RippleLife = PullTime + 2.5f * SwingHalf;
+
+        static float3 Ripple(in SailFrame f, float2 m, float2 u01)
+        {
+            float3 d = Drop(f.rip0, f.ripDir0, m) + Drop(f.rip1, f.ripDir1, m);
+            float l = math.length(d);
+            if (l > RippleMax) d *= RippleMax / l;
+            // Held still at the edges: the yard, the sheets, the stay
+            float edge = math.min(math.min(u01.x, 1f - u01.x), math.min(u01.y, 1f - u01.y));
+            return d * math.saturate(edge / 0.12f);
+        }
+
+        static float3 Drop(float4 r, float3 dir, float2 m)
+        {
+            if (r.w <= 0f || r.z >= RippleLife) return float3.zero;
+            float d2 = math.distancesq(m, r.xy) / (PullRadius * PullRadius);
+            if (d2 > 9f) return float3.zero;
+            float swing;
+            if (r.z < PullTime) { float k = r.z / PullTime; swing = k * k * (3f - 2f * k); }   // dragged along
+            else
+            {
+                float halves = (r.z - PullTime) / SwingHalf;            // 0: let go at full stretch
+                swing = math.cos(Pi * halves) * math.exp2(-halves);     // 1, -1/2, 1/4, then 0 at 2.5
+            }
+            return dir * (r.w * swing * math.exp(-d2));
+        }
         // Square sails: the side edges (leeches) bend this much of what the middle does (cloth, not a rigid frame)
         const float LeechBend = 0.55f;
         // How much the side edges flutter (2026-12-11, the user: 40% less)
@@ -190,6 +227,7 @@ namespace SailingGame.Ship
                         case 1: Staysail(f, r, c, out p, out m, out u01); break;
                         default: Gaff(f, r, c, out p, out m, out u01); break;
                     }
+                    if (f.rip0.w > 0f || f.rip1.w > 0f) p += Ripple(f, m, u01);
                     int idx = b + r * cols1 + c;
                     vertices[idx] = new SailVertex { position = p };
                     if (writeUV) uvs[idx] = new SailUV { metres = m, unit = u01 };

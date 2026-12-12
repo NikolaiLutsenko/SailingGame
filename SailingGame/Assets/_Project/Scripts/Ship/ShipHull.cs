@@ -12,9 +12,15 @@ namespace SailingGame.Ship
     public class ShipHull : MonoBehaviour
     {
         public const int Slices = 16;
-        /// <summary>Mask width levels: keel, half draft, waterline, deck.</summary>
-        public const int Levels = 4;
+        /// <summary>Mask width levels: keel, half draft, waterline, deck, then the hull shell above the deck at deck + 0,
+        /// 1, 2, 3 m (<see cref="AboveDeckLevel"/>): water over the deck is hidden by these, so a wide stern or bow
+        /// above a narrow waterline is covered too (MECHANICS.md -> M8.7).</summary>
+        public const int Levels = 8;
+        public const int AboveDeckLevel = 4, AboveDeckCount = 4;
+        const int OldLevels = 4;   // scenes built before 2026-12-12: keel, half draft, waterline, deck
 
+        [Tooltip("Which ship this is: the scene builder's profile name (HMSVictory, SantisimaTrinidad...); empty = unknown")]
+        public string shipClass = "";
         [Tooltip("Hull centerline offset along X (local)")]
         public float centerX;
         [Tooltip("Underwater hull extent along local Z")]
@@ -39,8 +45,10 @@ namespace SailingGame.Ship
         public float maskZMin = -22f, maskZMax = 22f;
         [Tooltip("Water is hidden inside the hull up to this height (local Y), above the bulwarks")]
         public float maskTopY = 6f;
-        [Tooltip("Hull half-width per slice (maskZMin..maskZMax) and level (keel, half draft, waterline, deck): index = slice * Levels + level")]
+        [Tooltip("Hull half-width per slice (maskZMin..maskZMax) and level (keel, half draft, waterline, deck, above deck +0/+1/+2/+3 m): index = slice * Levels + level")]
         public float[] maskHalfWidths = new float[Slices * Levels];
+        [Tooltip("Along Z the over-deck levels reach only as far as the hull shell does (a stern balcony or carvings past the transom are not hull); max <= min: maskZMin..maskZMax")]
+        public float maskShellZMin, maskShellZMax;
         [Header("Bow wave (MECHANICS.md M8.3)")]
         [Tooltip("Height of the wave the bow pushes at full speed, meters")]
         [Min(0f)] public float bowWaveHeight = 0.8f;
@@ -69,6 +77,7 @@ namespace SailingGame.Ship
         static readonly int MatrixId = Shader.PropertyToID("_OceanHullsWorldToLocal");
         static readonly int ParamsId = Shader.PropertyToID("_OceanHullsParams");
         static readonly int Params2Id = Shader.PropertyToID("_OceanHullsParams2");
+        static readonly int Params3Id = Shader.PropertyToID("_OceanHullsParams3");
         static readonly int WidthsId = Shader.PropertyToID("_OceanHullsWidths");
         static readonly int BowId = Shader.PropertyToID("_OceanHullsBow");
         static readonly int WaveId = Shader.PropertyToID("_OceanHullsWave");
@@ -78,7 +87,8 @@ namespace SailingGame.Ship
         static readonly int ShipSizeId = Shader.PropertyToID("_OceanShipSize");
         static readonly float[] widthBuffer = new float[MaxMaskedHulls * Slices * Levels];
         static readonly Matrix4x4[] matrixBuffer = new Matrix4x4[MaxMaskedHulls];
-        static readonly Vector4[] paramsBuffer = new Vector4[MaxMaskedHulls], params2Buffer = new Vector4[MaxMaskedHulls];
+        static readonly Vector4[] paramsBuffer = new Vector4[MaxMaskedHulls], params2Buffer = new Vector4[MaxMaskedHulls],
+            params3Buffer = new Vector4[MaxMaskedHulls];
         static readonly Vector4[] bowBuffer = new Vector4[MaxMaskedHulls], waveBuffer = new Vector4[MaxMaskedHulls];
         static readonly System.Collections.Generic.List<ShipHull> active = new System.Collections.Generic.List<ShipHull>();
         static int pushedFrame = -1;
@@ -287,12 +297,31 @@ namespace SailingGame.Ship
             foreach (var h in active)
             {
                 if (n >= MaxMaskedHulls) break;
-                if (h == null || !h.maskOcean || h.maskHalfWidths == null || h.maskHalfWidths.Length != Slices * Levels) continue;
-                for (int i = 0; i < Slices * Levels; i++)
-                    widthBuffer[n * Slices * Levels + i] = Mathf.Max(0f, h.maskHalfWidths[i] - h.maskInset);
+                if (h == null || !h.maskOcean || h.maskHalfWidths == null) continue;
+                var mw = h.maskHalfWidths;
+                if (mw.Length == Slices * Levels)
+                {
+                    for (int i = 0; i < Slices * Levels; i++)
+                        widthBuffer[n * Slices * Levels + i] = Mathf.Max(0f, mw[i] - h.maskInset);
+                }
+                else if (mw.Length == Slices * OldLevels)
+                {
+                    // A scene from before the above-deck levels: over the deck as before, min(waterline, deck)
+                    for (int s = 0; s < Slices; s++)
+                    {
+                        float above = Mathf.Min(mw[s * OldLevels + 2], mw[s * OldLevels + 3]);
+                        for (int l = 0; l < Levels; l++)
+                            widthBuffer[n * Slices * Levels + s * Levels + l] =
+                                Mathf.Max(0f, (l < OldLevels ? mw[s * OldLevels + l] : above) - h.maskInset);
+                    }
+                }
+                else continue;
                 matrixBuffer[n] = h.transform.worldToLocalMatrix;
                 paramsBuffer[n] = new Vector4(h.maskZMin, h.maskZMax, h.keelY - 1f, h.maskTopY);
                 params2Buffer[n] = new Vector4(1f, h.centerX, h.waterlineY, h.deckY);
+                bool shellRange = h.maskShellZMax > h.maskShellZMin && mw.Length == Slices * Levels;
+                params3Buffer[n] = shellRange ? new Vector4(h.maskShellZMin, h.maskShellZMax, 0f, 0f)
+                                              : new Vector4(h.maskZMin, h.maskZMax, 0f, 0f);
                 h.BowWave(out bowBuffer[n], out waveBuffer[n]);
                 n++;
             }
@@ -300,6 +329,7 @@ namespace SailingGame.Ship
             Shader.SetGlobalMatrixArray(MatrixId, matrixBuffer);
             Shader.SetGlobalVectorArray(ParamsId, paramsBuffer);
             Shader.SetGlobalVectorArray(Params2Id, params2Buffer);
+            Shader.SetGlobalVectorArray(Params3Id, params3Buffer);
             Shader.SetGlobalVectorArray(BowId, bowBuffer);
             Shader.SetGlobalVectorArray(WaveId, waveBuffer);
             Shader.SetGlobalFloatArray(WidthsId, widthBuffer);

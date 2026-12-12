@@ -201,7 +201,8 @@ if PR:
     VS, PS = [], []
     for o in list(bpy.data.objects):
         if o.type != "MESH" or not any(o.name.startswith(p_) for p_ in
-                ("Hull", "DeckFittings", "DeckDressing", "Companions", "Cannon_", "Mast_", "PortLining", "Rudder", "Boom")):
+                ("Hull", "DeckFittings", "DeckDressing", "Companions", "Cannon_", "Mast_", "PortLining", "Rudder", "Boom",
+                 "HelmWheel")):
             continue
         me = o.evaluated_get(dg).to_mesh(); mw = o.matrix_world; base = len(VS)
         VS.extend(mw @ v.co for v in me.vertices)

@@ -439,10 +439,12 @@ namespace SailingGame.Ship
         /// <summary>A lantern hung where the model has none: its glass in ship space, and what it goes with (and its place there).</summary>
         struct Added { public Vector3 at, local; public float glass; public Transform parent; public int mast; public bool light; }
 
-        /// <summary>Where a class of ship stands extra lanterns: ship space, the foot of the lantern; found by her hull.</summary>
+        /// <summary>Where a class of ship stands extra lanterns: ship space, the foot of the lantern; found by
+        /// ShipHull.shipClass, or (a ship without one) by the nearest hull zMin.</summary>
         class Spots
         {
-            public float zMin;          // ShipHull.zMin of the class
+            public string ship;         // ShipHull.shipClass of the class (the scene builder's profile name)
+            public float zMin;          // ShipHull.zMin of the class: the fallback for a hull with no shipClass
             public float scale, topScale;
             public LanternInstancer.Kind kind;   // her class's lantern, cut out of the first ship of the class met
             public float mastSide;      // this far before and behind a mast, m
@@ -462,18 +464,34 @@ namespace SailingGame.Ship
         static readonly Spots[] AllSpots =
         {
             // Aleksandr: the knightheads, the taffrail and the round post in its middle; her deck lantern is small (0.5 m), so twice the size
-            new Spots { zMin = -22.9f, scale = 1.6f, topScale = 1.1f, mastSide = 0.52f,
+            new Spots { ship = "AleksandrFrigate", zMin = -22.9f, scale = 1.6f, topScale = 1.1f, mastSide = 0.52f,
                 masts = new[] { new OnMast(true, false, 1.71f), new OnMast(false, true, 1.71f), new OnMast(true, true, 1.8f) },
                 hull = new[] { new Vector3(0.7f, 3.84f, 17.08f), new Vector3(-0.99f, 3.84f, 17.08f), new Vector3(-2.8f, 4.3f, -23.6f), new Vector3(2.5f, 4.3f, -23.6f), new Vector3(-0.14f, 5.24f, -23.67f) },
                 tops = new[] { new Vector3(-0.1f, 13.64f, 11.5f), new Vector3(-0.1f, 14.11f, -4.85f), new Vector3(-0.1f, 12.45f, -17.6f) } },
-            // Victory, Santisima Trinidad: the cornice of the beakhead bulkhead, each side of the bowsprit
-            new Spots { zMin = -30f, scale = 0.8f, topScale = 0.55f, mastSide = 0.68f,
+            // Victory: the cornice of the beakhead bulkhead, each side of the bowsprit
+            new Spots { ship = "HMSVictory", zMin = -30f, scale = 0.8f, topScale = 0.55f, mastSide = 0.68f,
                 masts = new[] { new OnMast(true, true, 0f, 0.1f), new OnMast(true, true, 0f, 0.1f), new OnMast(true, true, 0f, 0.15f) },
-                hull = new[] { new Vector3(1.6f, 8.28f, 29f), new Vector3(-1.6f, 8.28f, 29f) } },
-            new Spots { zMin = -31.2f, scale = 0.8f, topScale = 0.55f, mastSide = 0.68f,
+                hull = new[] { new Vector3(1.6f, 8.92f, 29f), new Vector3(-1.6f, 8.92f, 29f) } },   // Victory: 8.28 -> 9.37 (plan WL 0.65 m down, forecastle 0.43 m up) -> 8.92 (historical WL 0.745 m up, bow 0.29 m up by the trim; 2026-12-12)
+            // Santisima Trinidad: a round bow since the 1795 rebuild (no beakhead bulkhead, issue #105) - on the forecastle's
+            // cap rail just aft of the catheads; zMin = the rudder's aft edge under the drawn WL (was -31.2 with Victory's rudder)
+            new Spots { ship = "SantisimaTrinidad", zMin = -30.15f, scale = 0.8f, topScale = 0.55f, mastSide = 0.68f,
                 masts = new[] { new OnMast(true, true, 0f, 0.1f), new OnMast(true, true, 0f, 0.1f), new OnMast(true, true, 0f, 0.15f) },
-                hull = new[] { new Vector3(1.6f, 8.31f, 27.36f), new Vector3(-1.6f, 8.31f, 27.36f) } },
+                hull = new[] { new Vector3(4.5f, 9.1f, 26.7f), new Vector3(-4.5f, 9.1f, 26.7f) } },
+            // Bon Homme Richard: the rail cap of the beakhead bulkhead, each side of the bowsprit. Issue #105 (2026-12-12):
+            // heights as drawn, WL 5.44 m - the cap 14.23 m above the keel (y 7.09 -> 8.85), the measured rudder reaches
+            // 21.41 m aft under the WL (zMin -21.2 -> -21.41; HMS Ajax -21.33 is near: found by shipClass)
+            // 2026-12-12 night (low silhouette, raked stem, shallower underwater body): the bow bulwark's front 23.96 m forward,
+            // its cap 4.18 m over the WL; the rudder's aft edge 22.57 m aft (zMin -21.41 -> -22.57)
+            new Spots { ship = "BonHommeRichard", zMin = -22.57f, scale = 0.8f, topScale = 0.55f, mastSide = 0.6f,
+                masts = new[] { new OnMast(true, true, 0f, 0.15f), new OnMast(true, true, 0f, 0.1f), new OnMast(true, true, 0f, 0.2f) },
+                // 2026-12-12 reference pictures: WL 5.44 -> 6.40, the beakhead cap 14.23 -> 12.785 m (y 8.85 -> 6.44)
+                hull = new[] { new Vector3(1.3f, 4.18f, 23.7f), new Vector3(-1.3f, 4.18f, 23.7f) } },
+            // HMS Ajax: a round bow, no beakhead bulkhead - on the forecastle's cap rail by the catheads
+            new Spots { ship = "HMSAjax", zMin = AjaxZMin, scale = 0.8f, topScale = 0.55f, mastSide = 0.55f,
+                masts = new[] { new OnMast(true, true, 0f, 0.15f), new OnMast(true, true, 0f, 0.1f), new OnMast(true, true, 0f, 0.2f) },
+                hull = new[] { new Vector3(2.6f, 4.72f, 19.2f), new Vector3(-2.6f, 4.72f, 19.2f) } },
         };
+        const float AjaxZMin = -21.33f;   // ShipHull.zMin of HMS Ajax: the rudder's heel, 21.33 m aft (the Blender model)
 
         struct Place { public Vector3 foot; public float scale; public bool light; }
 
@@ -494,7 +512,14 @@ namespace SailingGame.Ship
             hung = true;
             Spots spots = null;
             if (hull != null && masts != null)
-                foreach (var s in AllSpots) if (Mathf.Abs(s.zMin - hull.zMin) < 0.4f) spots = s;
+            {
+                if (!string.IsNullOrEmpty(hull.shipClass))   // by the ship's identity (zMin of Victory/Trinidad, BHR/Ajax: 0.1-0.15 m apart)
+                    foreach (var s in AllSpots)
+                        if (s.ship == hull.shipClass) { spots = s; break; }
+                if (spots == null)   // an unknown ship: the nearest class within 0.4 m of her hull's zMin
+                    foreach (var s in AllSpots)
+                        if (Mathf.Abs(s.zMin - hull.zMin) < 0.4f && (spots == null || Mathf.Abs(s.zMin - hull.zMin) < Mathf.Abs(spots.zMin - hull.zMin))) spots = s;
+            }
             if (spots != null) kind = spots.kind ??= MakeKind(CutLantern());
             if (kind == null) { if (hull != null) Debug.LogWarning($"[Lanterns] {name}: no lantern model or no places for this hull"); return; }
 

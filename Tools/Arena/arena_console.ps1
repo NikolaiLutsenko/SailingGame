@@ -2,6 +2,8 @@
 # the seeds (default 1 = all four seeds, so battle n replays in a later run: M20.10, M20.12; an old run keeps its own),
 # starts arena.ps1, then shows a progress bar and the time left until the run ends or Q stops it the right way
 # (arena.ps1 stop). MECHANICS.md M20.
+# -Game <folder with SailingGame.exe>: a new run plays that build (e.g. the frozen tree E:\SailingGame_arena); an old run keeps its own
+param([string]$Game = '')
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 [Console]::InputEncoding = [Text.Encoding]::UTF8
@@ -49,9 +51,9 @@ if ($going.Count -gt 0) {
     $run = $going[0].Name
     Write-Host "Прогін '$run' уже йде (копій гри: $((Get-RunProcs $going[0].FullName).Count)). Показую його." -ForegroundColor Yellow
     Start-Sleep -Seconds 2
-} elseif (@(Get-Process SailingGame -ErrorAction SilentlyContinue).Count -gt 0) {
-    Write-Host 'Гра вже запущена (або копії арени без прогону). Закрий її і запусти арену знову:' -ForegroundColor Yellow
-    Write-Host 'дві арени чи арена з грою одночасно 2026-12-11 поклали Windows.'
+} elseif (@(Get-CimInstance Win32_Process -Filter "Name='SailingGame.exe'" | Where-Object { $_.CommandLine -match '\s-arena(\s|$)' }).Count -gt 0) {
+    Write-Host 'Копії арени вже працюють без прогону. Зупини їх і запусти арену знову:' -ForegroundColor Yellow
+    Write-Host 'дві арени одночасно 2026-12-11 поклали Windows. (Сама гра арені не заважає.)'
     Wait-Key; exit 1
 } else {
     $default = 'arena_' + (Get-Date).ToString('MMdd_HHmm')
@@ -75,6 +77,7 @@ if ($going.Count -gt 0) {
     Write-Host ''
     $a = @{ Run = $run; Battles = $battles; Workers = $workers; Big = $true }
     if ($pairs) { $a.Pairs = $pairs }
+    if ($Game -and -not $cfgOld) { $a.Game = $Game; Write-Host "Білд: $Game" }
     if ($seed -gt 0) { $a.BotSeed = $seed; $a.WeatherSeed = $seed; $a.MapSeed = $seed; $a.RollSeed = $seed }   # MapPool: arena.ps1 gives a new run 32
     if (-not $cfgOld) { Write-Host $(if ($seed -gt 0) { "Сиди: $seed (бот, погода, мапа — пул 32 мап, кидки)." } else { 'Сиди: без сидів (усе випадкове).' }) }
     & $arena start @a

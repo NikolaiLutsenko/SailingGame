@@ -624,6 +624,9 @@ namespace SailingGame.Ship
             };
             dyn = new float[sails.Length];
             dynVel = new float[sails.Length];
+            kick = new float[sails.Length];
+            ripples = new Vector4[sails.Length * 2];
+            rippleDirs = new Vector3[sails.Length * 2];
             puff = new float[sails.Length];
             flowSigns = new float[sails.Length];
             for (int i = 0; i < flowSigns.Length; i++) flowSigns[i] = 1f;
@@ -743,6 +746,7 @@ namespace SailingGame.Ship
                 UpdateBellySprings(Time.deltaTime, Time.time);
             }
             TurnYards(Time.deltaTime);
+            FadeKicks(Time.deltaTime);
             // The arena (MECHANICS.md M20.2): the canvas is shaped every n-th frame only. Balls are still tested against
             // it (RaycastSails reads these meshes), so it is not skipped — its shape is at most n frames old.
             // Still (no ripples, no breathing): only while sail is being set or taken in, and once a second besides
@@ -988,8 +992,47 @@ namespace SailingGame.Ship
             flutterPhase = Mathf.Repeat(flutterPhase + 2f * Mathf.PI * hz * dt, 2f * Mathf.PI);
         }
 
-        /// <summary>How hard the belly is moving right now (a gust hitting it), 0..1.</summary>
-        float GustHit(int i) => Mathf.Min(Mathf.Abs(dynVel[i]) * 3f, 1f);
+        /// <summary>How hard the belly is moving right now (a gust hitting it, 0..1) or a shot has just jerked it (Kick, up to its strength).</summary>
+        float GustHit(int i) => Mathf.Max(Mathf.Min(Mathf.Abs(dynVel[i]) * 3f, 1f), kick != null ? kick[i] : 0f);
+
+        float[] kick;   // per sail: the jerk of a shot through it, fading (looks only)
+        const float KickFade = 0.8f;   // s: how long the jerk of a shot through a sail takes to die away (a const: see ShipDamage.ChainSailKick)
+        Vector4[] ripples;      // two a sail: the point (UV metres), the time of the shot, its height (m)
+        Vector3[] rippleDirs;   // the way the shot flew, the sail mesh's space
+
+        /// <summary>
+        /// A shot has torn through sail i at <paramref name="uv"/> (UV metres, as RaycastSails gives), flying <paramref name="velocity"/>:
+        /// the canvas ripples harder for KickFade (strength as the hit of a gust, 1 = the hardest) and is dragged along the shot
+        /// from the hole, <paramref name="height"/> m at first (#42). Furled: nothing. Looks only.
+        /// </summary>
+        public void Kick(int i, float strength, float height, Vector2 uv, Vector3 velocity)
+        {
+            if (kick == null || i < 0 || i >= kick.Length || SailingGame.Core.Looks.Off) return;
+            if (frozen != null && frozen[i]) return;
+            float set = sailOut[i];
+            kick[i] = Mathf.Max(kick[i], strength * set);
+            if (height * set <= 0f) return;
+            // The older of its two goes
+            int a = 2 * i, slot = ripples[a].z <= ripples[a + 1].z ? a : a + 1;
+            ripples[slot] = new Vector4(uv.x, uv.y, Time.time, height * set);
+            var s = sails[i];
+            rippleDirs[slot] = (s.frame != null ? s.frame : transform).InverseTransformDirection(velocity.normalized);   // as blow below
+        }
+
+        Vector4 RippleOf(int slot, out Vector3 dir)
+        {
+            var r = ripples != null ? ripples[slot] : Vector4.zero;
+            float age = Time.time - r.z;
+            dir = rippleDirs != null ? rippleDirs[slot] : Vector3.zero;
+            return r.w > 0f && age < SailShapeJob.RippleLife ? new Vector4(r.x, r.y, age, r.w) : Vector4.zero;
+        }
+
+        void FadeKicks(float dt)
+        {
+            if (kick == null) return;
+            float k = Mathf.Exp(-3f * dt / KickFade);   // ~5% left after kickFade
+            for (int i = 0; i < kick.Length; i++) kick[i] = kick[i] < 0.01f ? 0f : kick[i] * k;
+        }
 
         /// <summary>Per-sail values for the canvas shader: slack, ripple strength, flow direction (in UV metres), size, kind.</summary>
         void PushShaderState(int i, Vector2 flow, float width, float height, float deployed)
@@ -1026,6 +1069,7 @@ namespace SailingGame.Ship
                 freeA = freeLeft[index], freeB = freeRight[index], rags = rags[index], headA = headLeft[index], headB = headRight[index],
                 headShare = 0.5f + 0.4f * Mathf.Repeat(index * 0.618f + 0.2f, 1f),
                 blow = (s.frame != null ? s.frame : transform).InverseTransformDirection(windWorld) * Mathf.Clamp01(windSpeed / 12f),
+                rip0 = RippleOf(2 * index, out var d0), ripDir0 = d0, rip1 = RippleOf(2 * index + 1, out var d1), ripDir1 = d1,
             };
         }
 

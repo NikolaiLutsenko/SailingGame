@@ -123,6 +123,10 @@ namespace SailingGame.Ship
         public float mastHitDamage = 25f;
         public float yardHitDamage = 10f;
         public float sailHitDamage = 2.8f;   // 2026-12-07: -30% (chain and grape are multiples of it)
+        // Looks only (#42): how hard a sail's ripples jerk (as a gust's hit, 1 = the hardest) and how far the canvas
+        // is dragged along the shot (m) when a chain shot / round shot tears through it. Consts, not fields: an incremental build keeps a
+        // field's first default in the scene's cached data, so a changed default never reached the game
+        public const float ChainSailKick = 1.5f, RoundSailKick = 1f, ChainSailRipple = 3f, RoundSailRipple = 1.5f;
         [Tooltip("HP of each mast's section (spar, yards, sails) against the hits above (2026-12-07: x1.5 = 150; 2026-12-08: +33% = 200, MECHANICS.md M2.1)")]
         public float sectionHP = 220f;   // 2026-12-09: +10% (was 200), MECHANICS.md M2.1
         [Tooltip("A section this hurt (of 100) loses its topgallant mast, with its yards and sails (MECHANICS.md M2.2)")]
@@ -675,6 +679,22 @@ namespace SailingGame.Ship
             RaiseParts(i);
         }
 
+        /// <summary>
+        /// Arena scenarios only (AI/ArenaScenarios, MECHANICS.md M20.13; nothing in the game calls it): her rig as if shot —
+        /// every mast's section at <paramref name="health"/>, mast <paramref name="down"/> (−1: none) over the side as when a
+        /// shot takes it at the foot (section 100, ShipMasts.Fall, as the magazine blast does it). Sails wear by it as by
+        /// hits; topmasts and topgallants are not broken apart (no BreakPart): SailPower and RigHealth are what it sets.
+        /// </summary>
+        public void BreakRigForScenario(float health, int down, Vector3 fallDir)
+        {
+            for (int i = 0; i < sectionDamage.Length; i++)
+            {
+                sectionDamage[i] = i == down ? 100f : Mathf.Clamp(1f - health, 0f, 0.99f) * 100f;
+                UpdateWear(i);
+                if (i == down && masts != null) masts.Fall(i, fallDir);
+            }
+        }
+
         /// <summary>Fishes the standing masts: takes away this share of what each lacks up to <paramref name="toHealth"/>.</summary>
         public void RepairMasts(float toHealth, float share)
         {
@@ -718,6 +738,10 @@ namespace SailingGame.Ship
         float length, beam, holdArea, capacity, reserveVolume;
         Vector3 waterCg;    // ship space
         float sampleTimer, deckUnderTime, founderStart, nextDeckWarning;
+        float deckRiseAvg, deckRiseSeconds;   // the "sits low" diagnostic (log only): 10 s mean sinkage, m (M3.5)
+        ShipBuoyancy floats;
+        /// <summary>Metres deeper than she should float for her flooding, 10 s mean (the "sits low" diagnostic; the record's "sink").</summary>
+        public float Sinkage => deckRiseAvg;
         Vector3 startPos;
         Quaternion startRot;
         bool startMask;
@@ -1034,7 +1058,14 @@ namespace SailingGame.Ship
                 HitPart.Sail => h.index >= 0 && h.index < sailMast.Length ? sailMast[h.index] : -1,
                 _ => -1,
             };
-            if (h.part == HitPart.Sail && sails != null) sails.Strike(h.index, h.uv, ammo.sailDamage);
+            if (h.part == HitPart.Sail && sails != null)
+            {
+                sails.Strike(h.index, h.uv, ammo.sailDamage);
+                // The canvas jerks as the shot tears through (#42, looks only): chain hard, round a little, grape not
+                bool chain = ammo.kind == AmmoKind.Chain, round = ammo.kind == AmmoKind.Round;
+                if (chain || round)
+                    sails.Kick(h.index, chain ? ChainSailKick : RoundSailKick, chain ? ChainSailRipple : RoundSailRipple, h.uv, h.velocity);
+            }
             if (mast >= 0 && mast < sectionDamage.Length)
             {
                 sectionDamage[mast] = Mathf.Min(sectionDamage[mast] + dmg * 100f / Mathf.Max(sectionHP, 1f), 100f);
@@ -1516,12 +1547,27 @@ namespace SailingGame.Ship
                 bool deckUnder = waterAtDeck - deckMid.y > founderDeckDepth;
                 // Only a flooded ship founders: a wave over a dry ship's deck runs off again
                 deckUnderTime = deckUnder && Flooding > founderMinFlooding ? deckUnderTime + dt : 0f;
-                if (deckUnder && Flooding <= founderMinFlooding && Time.time > nextDeckWarning)
+                // Diagnostic only (the log; nothing reads it). A crest over the deck of a dry ship is the case above, not a
+                // fault: it fired 70 672 times in ref1 (7 a battle; 64% the frigate «Aleksandr», 1.3 m of freeboard, 27% Ajax,
+                // 3.2 m; 94% in Strong to Hurricane). A fault would be a dry ship sitting low. 2026-12-12 (#104, M3.5): measured
+                // against the water the hull floats on (ShipBuoyancy.MeanSubmergence: the keel points' mean depth, waves and
+                // all), not the still sea — on long waves the deck over the still sea fell with the trough and the line fired on
+                // ships floating exactly at their design waterline. Sinkage = that depth − (draft + flooding × freeboard:
+                // Flooding is the water over the reserve buoyancy), its 10 s mean; over 0.5 m — the line
+                float freeboard = Mathf.Max(hull.deckY - hull.waterlineY, 0.2f);
+                floats ??= GetComponent<ShipBuoyancy>();
+                if (floats != null)
                 {
-                    nextDeckWarning = Time.time + 5f;
-                    Debug.LogWarning($"[Damage] {name}: deck amidships {waterAtDeck - deckMid.y:F2} m under water with a dry-ish hold " +
-                                     $"(flooding {Flooding * 100f:F0}%): deck y {deckMid.y:F2}, water {waterAtDeck:F2}, sea {seaLevel:F2}, " +
-                                     $"ship y {transform.position.y:F2}, heel {Heel:F1}°, pitch {transform.eulerAngles.x:F1}°", this);
+                    float sink = floats.MeanSubmergence - (hull.Draft + Mathf.Clamp01(Flooding) * freeboard);
+                    deckRiseAvg = deckRiseSeconds <= 0f ? sink : Mathf.Lerp(deckRiseAvg, sink, 1f - Mathf.Exp(-dt / 10f));
+                    deckRiseSeconds += dt;
+                    if (deckRiseSeconds > 20f && Flooding <= founderMinFlooding && deckRiseAvg > 0.5f && Time.time > nextDeckWarning)
+                    {
+                        nextDeckWarning = Time.time + 30f;
+                        Debug.LogWarning($"[Damage] {name}: sits low with a dry-ish hold — {deckRiseAvg:F2} m deeper than she should float " +
+                                         $"(10 s mean of the water over her keel points, {floats.MeanSubmergence:F2} m now; draft {hull.Draft:F2} m + " +
+                                         $"flooding {Flooding * 100f:F0}% × freeboard {freeboard:F2} m); heel {Heel:F1}°, pitch {transform.eulerAngles.x:F1}°", this);
+                    }
                 }
                 if (deckUnderTime > 1.5f || (Mathf.Abs(Heel) > founderHeel && Flooding > 0.3f)) Founder();
             }
@@ -1613,6 +1659,7 @@ namespace SailingGame.Ship
             if (crewOrders != null) crewOrders.ResetDuty();
             LeakingHoles = 0;
             Foundering = false;
+            deckRiseSeconds = 0f; nextDeckWarning = 0f;   // the "sits low" diagnostic starts again (log only)
             deckUnderTime = 0f;
             waterCg = new Vector3(hull.centerX, hull.keelY, (hull.zMin + hull.zMax) * 0.5f);
             hull.maskOcean = startMask;

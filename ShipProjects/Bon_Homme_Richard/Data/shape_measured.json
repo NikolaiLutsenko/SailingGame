@@ -1,0 +1,2519 @@
+{
+ "ship": "BonHommeRichard",
+ "date": "2026-12-12",
+ "issue": 105,
+ "scale": {
+  "m_per_px_side": 0.04118,
+  "m_per_px_full_tif": 0.0225,
+  "kit_m_per_mm": 0.0808,
+  "x_px": "keel px = (X_full - 1110) * 0.54638 (build_params x_px / masts.x_px / ports.from_px)",
+  "z": "m above the drawn keel bottom at the same X (scan turned 0.16 deg corrected), as drawn - no zmap",
+  "x_m": "m forward of the stern post at the keel (full X 3375)",
+  "sheets": {
+   "1": "1.tif: side view with rig + top plans of the tops (upper left) - primary source",
+   "2": "2.tif: longitudinal section (top), sections A-A / B-B, bow/stern views, deck plan",
+   "3": "3.tif: bulkheads B01-B12, keel pieces, 'schema alberatura' (spar lengths in kit cm)",
+   "4": "4.tif: assembly (perspective, not measurable)",
+   "sheet_a..d.png": "stitched from the BMP tiles a_*.bmp..: NOT used for numbers, see stitching"
+  }
+ },
+ "stitching": {
+  "v": null,
+  "src": "measure_tiles.py / measure_tile_local.py / measure_stitch_compare.py / measure_circles.py",
+  "conf": "high",
+  "notes": [
+   "1.tif = the BMP tiles a_01..a_18 placed rigidly (inside a tile the offset is constant within 2 px); seams: vertical at X 740, 1480, 2230, 2976, 3720, horizontal at Y 1036-1047 (white gap) and ~2080 (row 3 starts at Y 2079-2083); horizontal lines run on across the vertical seams within 1 px.",
+   "Drawn circles (gun muzzles, callout rings) are round (h/w 0.98-1.02): no vertical stretch in 1.tif.",
+   "sheet_a.png differs from 1.tif by tile: up to 10 preview px (= ~21 TIF px, 0.47 m) vertically between tile rows (rig above Y 1037 i.e. z > 36 m; and rows 2/3 on the bow side), and the tile columns of its top row sit at different heights (dy +2..+11 preview px) - sheet_a is the less consistent stitch, heights here are from 1.tif. NOTES.md 'keel->rail 14.2 m on both' still holds (hull rows).",
+   "Kit spar schema (sheet 3) vs sheet 1: yards agree (main topsail 740 px both), but the topmasts on sheet 1 are 1.1-1.6 m and the topgallants 0.6-1.0 m longer than the schema sticks (also those not crossing a seam) - the kit drawing itself, not the scan."
+  ]
+ },
+ "waterline": {
+  "z_fwd": {
+   "v": 5.473,
+   "src": "sheet 1 (1.tif) side view: straight drawn line (fits 97% along 1450 px), label 72 'Linea di galleggiamento'",
+   "conf": "high"
+  },
+  "z_aft": {
+   "v": 5.45,
+   "src": "sheet 1 (1.tif) side view: same line",
+   "conf": "high"
+  },
+  "x_fwd_px": {
+   "v": 209.3,
+   "src": "sheet 1 (1.tif) side view: WL meets the stem (make_outlines FRONT)",
+   "conf": "med"
+  },
+  "x_aft_px": {
+   "v": 1282.9,
+   "src": "sheet 1 (1.tif) side view: WL meets the stern post (line A of the rudder band)",
+   "conf": "med"
+  },
+  "z_mean": {
+   "v": 5.44,
+   "src": "level: no trim drawn (keel drawn level too)",
+   "conf": "high"
+  },
+  "length_m": {
+   "v": 44.21,
+   "src": "LWL as drawn",
+   "conf": "high"
+  },
+  "model": "build_params waterline_z 5.8 (19 ft, Wikipedia; deliberately deeper than the kit's 5.41)"
+ },
+ "sheer": {
+  "rail_open": {
+   "v": [
+    [
+     206.0,
+     14.056
+    ],
+    [
+     299.4,
+     13.932
+    ],
+    [
+     379.2,
+     13.953
+    ],
+    [
+     459.0,
+     13.86
+    ],
+    [
+     595.0,
+     13.876
+    ],
+    [
+     689.0,
+     13.696
+    ],
+    [
+     768.8,
+     13.694
+    ],
+    [
+     848.5,
+     13.748
+    ],
+    [
+     928.3,
+     13.847
+    ],
+    [
+     1050.1,
+     13.917
+    ],
+    [
+     1129.4,
+     14.152
+    ],
+    [
+     1209.1,
+     14.386
+    ],
+    [
+     1288.9,
+     14.631
+    ],
+    [
+     1368.7,
+     14.865
+    ]
+   ],
+   "src": "sheet 1 (1.tif) side view: traced line (measure_lines.py) - top line of the side = light rail ('Listello tiglio 3x3') on stanchions over the waist; in the waist the band between it and rail_cap is open (far-side red bulwark seen through, 'Verniciare in rosso opaco')",
+   "conf": "high"
+  },
+  "rail_cap": {
+   "v": [
+    [
+     217.5,
+     12.865
+    ],
+    [
+     307.6,
+     12.662
+    ],
+    [
+     394.5,
+     12.514
+    ],
+    [
+     481.4,
+     12.389
+    ],
+    [
+     568.2,
+     12.298
+    ],
+    [
+     656.2,
+     12.308
+    ],
+    [
+     743.1,
+     12.318
+    ],
+    [
+     829.4,
+     12.396
+    ],
+    [
+     916.3,
+     12.473
+    ],
+    [
+     1003.2,
+     12.573
+    ],
+    [
+     1090.0,
+     12.741
+    ],
+    [
+     1176.9,
+     12.964
+    ],
+    [
+     1273.6,
+     13.302
+    ],
+    [
+     1360.5,
+     13.559
+    ]
+   ],
+   "src": "sheet 1 (1.tif) side view: traced line (measure_lines.py) - thick double line = top of the planked side in the waist (section A-A: bulwark top 1.62 m over the deck; entry port 1.69 m), runs on fore and aft as a moulding",
+   "conf": "high"
+  },
+  "fc_bulwark": {
+   "v": [
+    [
+     196.7,
+     14.235
+    ],
+    [
+     244.8,
+     14.23
+    ],
+    [
+     272.1,
+     14.165
+    ],
+    [
+     299.4,
+     14.101
+    ],
+    [
+     326.2,
+     14.025
+    ],
+    [
+     353.5,
+     14.028
+    ],
+    [
+     380.8,
+     13.986
+    ],
+    [
+     408.1,
+     13.945
+    ],
+    [
+     435.5,
+     13.903
+    ],
+    [
+     462.8,
+     13.883
+    ],
+    [
+     489.6,
+     13.864
+    ],
+    [
+     516.9,
+     13.822
+    ],
+    [
+     544.2,
+     13.803
+    ],
+    [
+     573.7,
+     13.75
+    ]
+   ],
+   "src": "sheet 1 (1.tif) side view: traced line (measure_lines.py) - forecastle bulwark top (forward of the forecastle break kx ~560)",
+   "conf": "med"
+  },
+  "qd_bulwark": {
+   "v": [
+    [
+     956.2,
+     14.548
+    ],
+    [
+     985.1,
+     14.596
+    ],
+    [
+     1010.3,
+     14.577
+    ],
+    [
+     1075.8,
+     14.539
+    ],
+    [
+     1135.9,
+     14.501
+    ],
+    [
+     1162.2,
+     14.527
+    ],
+    [
+     1192.2,
+     14.62
+    ],
+    [
+     1217.3,
+     14.668
+    ],
+    [
+     1242.5,
+     14.491
+    ],
+    [
+     1267.6,
+     14.561
+    ],
+    [
+     1293.3,
+     14.654
+    ],
+    [
+     1318.4,
+     14.725
+    ],
+    [
+     1343.6,
+     14.795
+    ],
+    [
+     1368.7,
+     14.865
+    ]
+   ],
+   "src": "sheet 1 (1.tif) side view: traced line (measure_lines.py) - quarterdeck bulwark top (aft of the break kx ~966), stanchions above it",
+   "conf": "high"
+  },
+  "rail": {
+   "v": [
+    [
+     206.0,
+     14.056
+    ],
+    [
+     299.4,
+     13.932
+    ],
+    [
+     379.2,
+     13.953
+    ],
+    [
+     459.0,
+     13.86
+    ],
+    [
+     595.0,
+     13.876
+    ],
+    [
+     689.0,
+     13.696
+    ],
+    [
+     768.8,
+     13.694
+    ],
+    [
+     848.5,
+     13.748
+    ],
+    [
+     928.3,
+     13.847
+    ],
+    [
+     1050.1,
+     13.917
+    ],
+    [
+     1129.4,
+     14.152
+    ],
+    [
+     1209.1,
+     14.386
+    ],
+    [
+     1288.9,
+     14.631
+    ],
+    [
+     1368.7,
+     14.865
+    ]
+   ],
+   "src": "= rail_open (top of the side as drawn incl. the open waist rail); the planked waist side ends at rail_cap",
+   "conf": "high"
+  },
+  "wales": [
+   {
+    "name": "upper_wale (over the 12-pdr ports)",
+    "top": [
+     [
+      245.9,
+      10.731
+     ],
+     [
+      337.7,
+      10.888
+     ],
+     [
+      425.6,
+      10.853
+     ],
+     [
+      508.1,
+      10.75
+     ],
+     [
+      591.2,
+      10.714
+     ],
+     [
+      675.3,
+      10.724
+     ],
+     [
+      758.4,
+      10.745
+     ],
+     [
+      840.9,
+      10.799
+     ],
+     [
+      923.9,
+      10.877
+     ],
+     [
+      1007.0,
+      10.976
+     ],
+     [
+      1090.0,
+      11.121
+     ],
+     [
+      1172.5,
+      11.31
+     ],
+     [
+      1255.6,
+      11.545
+     ],
+     [
+      1353.4,
+      11.916
+     ]
+    ],
+    "bottom": [
+     [
+      245.9,
+      10.731
+     ],
+     [
+      375.4,
+      10.757
+     ],
+     [
+      455.7,
+      10.631
+     ],
+     [
+      535.5,
+      10.528
+     ],
+     [
+      616.9,
+      10.526
+     ],
+     [
+      697.2,
+      10.535
+     ],
+     [
+      777.5,
+      10.567
+     ],
+     [
+      857.3,
+      10.599
+     ],
+     [
+      937.6,
+      10.698
+     ],
+     [
+      1017.9,
+      10.809
+     ],
+     [
+      1098.2,
+      10.964
+     ],
+     [
+      1178.0,
+      11.153
+     ],
+     [
+      1258.3,
+      11.388
+     ],
+     [
+      1355.0,
+      11.534
+     ]
+    ],
+    "top_m": [
+     [
+      40.84,
+      10.731
+     ],
+     [
+      37.06,
+      10.888
+     ],
+     [
+      33.44,
+      10.853
+     ],
+     [
+      30.04,
+      10.75
+     ],
+     [
+      26.62,
+      10.714
+     ],
+     [
+      23.15,
+      10.724
+     ],
+     [
+      19.73,
+      10.745
+     ],
+     [
+      16.34,
+      10.799
+     ],
+     [
+      12.91,
+      10.877
+     ],
+     [
+      9.49,
+      10.976
+     ],
+     [
+      6.08,
+      11.121
+     ],
+     [
+      2.68,
+      11.31
+     ],
+     [
+      -0.74,
+      11.545
+     ],
+     [
+      -4.77,
+      11.916
+     ]
+    ],
+    "bottom_m": [
+     [
+      40.84,
+      10.731
+     ],
+     [
+      35.5,
+      10.757
+     ],
+     [
+      32.2,
+      10.631
+     ],
+     [
+      28.91,
+      10.528
+     ],
+     [
+      25.56,
+      10.526
+     ],
+     [
+      22.25,
+      10.535
+     ],
+     [
+      18.95,
+      10.567
+     ],
+     [
+      15.66,
+      10.599
+     ],
+     [
+      12.35,
+      10.698
+     ],
+     [
+      9.04,
+      10.809
+     ],
+     [
+      5.74,
+      10.964
+     ],
+     [
+      2.45,
+      11.153
+     ],
+     [
+      -0.85,
+      11.388
+     ],
+     [
+      -4.84,
+      11.534
+     ]
+    ],
+    "src": "sheet 1 (1.tif) side view: traced, pair of lines 0.2 m apart over the 12-pdr port frames",
+    "conf": "med",
+    "note": "which strakes the kit paints dark (86: 2x2 mm strips, dark brown) is not marked line by line; these are the paired lines that run the whole length"
+   },
+   {
+    "name": "middle_wale (under the 12-pdr ports)",
+    "top": [
+     [
+      213.1,
+      8.691
+     ],
+     [
+      315.3,
+      8.815
+     ],
+     [
+      400.5,
+      8.667
+     ],
+     [
+      485.7,
+      8.565
+     ],
+     [
+      571.0,
+      8.518
+     ],
+     [
+      657.3,
+      8.517
+     ],
+     [
+      742.5,
+      8.538
+     ],
+     [
+      827.2,
+      8.593
+     ],
+     [
+      912.5,
+      8.693
+     ],
+     [
+      997.7,
+      8.838
+     ],
+     [
+      1082.9,
+      9.005
+     ],
+     [
+      1168.2,
+      9.183
+     ],
+     [
+      1253.4,
+      9.362
+     ],
+     [
+      1338.6,
+      9.642
+     ]
+    ],
+    "bottom": [
+     [
+      213.1,
+      8.691
+     ],
+     [
+      295.6,
+      8.689
+     ],
+     [
+      375.9,
+      8.53
+     ],
+     [
+      456.8,
+      8.404
+     ],
+     [
+      537.1,
+      8.346
+     ],
+     [
+      618.5,
+      8.333
+     ],
+     [
+      698.8,
+      8.331
+     ],
+     [
+      779.7,
+      8.362
+     ],
+     [
+      860.0,
+      8.417
+     ],
+     [
+      940.3,
+      8.538
+     ],
+     [
+      1020.6,
+      8.683
+     ],
+     [
+      1101.5,
+      8.827
+     ],
+     [
+      1181.8,
+      9.016
+     ],
+     [
+      1262.1,
+      9.217
+     ]
+    ],
+    "top_m": [
+     [
+      42.19,
+      8.691
+     ],
+     [
+      37.98,
+      8.815
+     ],
+     [
+      34.47,
+      8.667
+     ],
+     [
+      30.96,
+      8.565
+     ],
+     [
+      27.45,
+      8.518
+     ],
+     [
+      23.89,
+      8.517
+     ],
+     [
+      20.38,
+      8.538
+     ],
+     [
+      16.9,
+      8.593
+     ],
+     [
+      13.39,
+      8.693
+     ],
+     [
+      9.88,
+      8.838
+     ],
+     [
+      6.37,
+      9.005
+     ],
+     [
+      2.86,
+      9.183
+     ],
+     [
+      -0.65,
+      9.362
+     ],
+     [
+      -4.16,
+      9.642
+     ]
+    ],
+    "bottom_m": [
+     [
+      42.19,
+      8.691
+     ],
+     [
+      38.79,
+      8.689
+     ],
+     [
+      35.48,
+      8.53
+     ],
+     [
+      32.15,
+      8.404
+     ],
+     [
+      28.84,
+      8.346
+     ],
+     [
+      25.49,
+      8.333
+     ],
+     [
+      22.18,
+      8.331
+     ],
+     [
+      18.86,
+      8.362
+     ],
+     [
+      15.55,
+      8.417
+     ],
+     [
+      12.24,
+      8.538
+     ],
+     [
+      8.93,
+      8.683
+     ],
+     [
+      5.6,
+      8.827
+     ],
+     [
+      2.29,
+      9.016
+     ],
+     [
+      -1.01,
+      9.217
+     ]
+    ],
+    "src": "sheet 1 (1.tif) side view: traced, pair under the 12-pdr sills",
+    "conf": "med",
+    "note": "which strakes the kit paints dark (86: 2x2 mm strips, dark brown) is not marked line by line; these are the paired lines that run the whole length"
+   },
+   {
+    "name": "main_wale",
+    "top": [
+     [
+      213.1,
+      6.947
+     ],
+     [
+      296.1,
+      6.765
+     ],
+     [
+      379.2,
+      6.618
+     ],
+     [
+      462.2,
+      6.492
+     ],
+     [
+      545.8,
+      6.445
+     ],
+     [
+      630.0,
+      6.455
+     ],
+     [
+      713.0,
+      6.465
+     ],
+     [
+      796.1,
+      6.497
+     ],
+     [
+      879.1,
+      6.574
+     ],
+     [
+      962.2,
+      6.673
+     ],
+     [
+      1045.8,
+      6.818
+     ],
+     [
+      1128.8,
+      7.008
+     ],
+     [
+      1211.9,
+      7.344
+     ],
+     [
+      1294.9,
+      7.904
+     ]
+    ],
+    "bottom": [
+     [
+      213.1,
+      6.936
+     ],
+     [
+      296.1,
+      6.585
+     ],
+     [
+      379.2,
+      6.415
+     ],
+     [
+      462.2,
+      6.312
+     ],
+     [
+      545.8,
+      6.243
+     ],
+     [
+      630.0,
+      6.253
+     ],
+     [
+      713.0,
+      6.262
+     ],
+     [
+      796.1,
+      6.294
+     ],
+     [
+      879.1,
+      6.371
+     ],
+     [
+      962.2,
+      6.471
+     ],
+     [
+      1045.8,
+      6.616
+     ],
+     [
+      1128.8,
+      6.783
+     ],
+     [
+      1211.9,
+      7.141
+     ],
+     [
+      1294.9,
+      7.657
+     ]
+    ],
+    "top_m": [
+     [
+      42.19,
+      6.947
+     ],
+     [
+      38.77,
+      6.765
+     ],
+     [
+      35.35,
+      6.618
+     ],
+     [
+      31.93,
+      6.492
+     ],
+     [
+      28.48,
+      6.445
+     ],
+     [
+      25.02,
+      6.455
+     ],
+     [
+      21.6,
+      6.465
+     ],
+     [
+      18.18,
+      6.497
+     ],
+     [
+      14.76,
+      6.574
+     ],
+     [
+      11.34,
+      6.673
+     ],
+     [
+      7.9,
+      6.818
+     ],
+     [
+      4.48,
+      7.008
+     ],
+     [
+      1.06,
+      7.344
+     ],
+     [
+      -2.36,
+      7.904
+     ]
+    ],
+    "bottom_m": [
+     [
+      42.19,
+      6.936
+     ],
+     [
+      38.77,
+      6.585
+     ],
+     [
+      35.35,
+      6.415
+     ],
+     [
+      31.93,
+      6.312
+     ],
+     [
+      28.48,
+      6.243
+     ],
+     [
+      25.02,
+      6.253
+     ],
+     [
+      21.6,
+      6.262
+     ],
+     [
+      18.18,
+      6.294
+     ],
+     [
+      14.76,
+      6.371
+     ],
+     [
+      11.34,
+      6.471
+     ],
+     [
+      7.9,
+      6.616
+     ],
+     [
+      4.48,
+      6.783
+     ],
+     [
+      1.06,
+      7.141
+     ],
+     [
+      -2.36,
+      7.657
+     ]
+    ],
+    "src": "sheet 1 (1.tif) side view: traced, pair 0.2 m apart, 0.85 m over the WL amidships",
+    "conf": "med",
+    "note": "which strakes the kit paints dark (86: 2x2 mm strips, dark brown) is not marked line by line; these are the paired lines that run the whole length"
+   }
+  ],
+  "port_sills": {
+   "Upper": {
+    "v": [
+     [
+      307.1,
+      9.14
+     ],
+     [
+      379.2,
+      8.991
+     ],
+     [
+      451.3,
+      8.887
+     ],
+     [
+      523.4,
+      8.828
+     ],
+     [
+      595.6,
+      8.791
+     ],
+     [
+      667.7,
+      8.822
+     ],
+     [
+      739.8,
+      8.808
+     ],
+     [
+      811.9,
+      8.884
+     ],
+     [
+      884.6,
+      8.96
+     ],
+     [
+      956.2,
+      9.058
+     ],
+     [
+      1029.4,
+      9.179
+     ],
+     [
+      1102.6,
+      9.345
+     ],
+     [
+      1170.3,
+      9.442
+     ],
+     [
+      1243.6,
+      9.653
+     ]
+    ],
+    "src": "sheet 1 (1.tif) side view: bottom bar of each drawn port (measure_ports.py)",
+    "conf": "high"
+   },
+   "Lower": {
+    "v": [
+     [
+      1065.4,
+      7.18
+     ],
+     [
+      1138.7,
+      7.369
+     ],
+     [
+      1206.4,
+      7.602
+     ]
+    ],
+    "src": "sheet 1 (1.tif) side view: closed lids (hinges drawn), bottom edge",
+    "conf": "med"
+   },
+   "Forecastle": {
+    "v": [
+     [
+      371.0,
+      13.063
+     ],
+     [
+      478.1,
+      13.008
+     ]
+    ],
+    "src": "sheet 1 (1.tif) side view: small square ports with a round muzzle between the fore deadeyes",
+    "conf": "med"
+   },
+   "Quarter": {
+    "v": [
+     [
+      1062.2,
+      11.77
+     ],
+     [
+      1241.1,
+      12.106
+     ]
+    ],
+    "src": "sheet 1 (1.tif) side view: frames like the 12-pdr ports, under the quarterdeck",
+    "conf": "med"
+   }
+  },
+  "upper_deck": {
+   "v": [
+    [
+     580.3,
+     10.47
+    ],
+    [
+     689.5,
+     10.5
+    ],
+    [
+     826.1,
+     10.59
+    ],
+    [
+     919.0,
+     10.74
+    ]
+   ],
+   "src": "sheet 2 longitudinal section: deck line under the boat / capstan (section px), z calibrated on sheet 1 entry steps",
+   "conf": "med"
+  },
+  "forecastle_deck": {
+   "v": [
+    [
+     361.7,
+     11.71
+    ],
+    [
+     498.3,
+     11.67
+    ]
+   ],
+   "src": "sheet 2 section: forecastle deck (bitts, grating on it)",
+   "conf": "med"
+  },
+  "quarter_deck": {
+   "v": [
+    [
+     990.0,
+     13.17
+    ],
+    [
+     1044.7,
+     13.17
+    ],
+    [
+     1126.6,
+     13.24
+    ]
+   ],
+   "src": "sheet 2 section: quarterdeck (capstan 'argano' below it on the upper deck)",
+   "conf": "med"
+  },
+  "gun_deck": {
+   "v": null,
+   "src": "not on plans (kit has no deck under the 12-pdr ports; dummy gun blocks '80' in section A-A)",
+   "conf": "high",
+   "est": {
+    "v": 8.19,
+    "src": "est: 12-pdr sill amidships - 0.6 m (sill height of the period)",
+    "conf": "low"
+   }
+  },
+  "lower_deck": {
+   "v": null,
+   "src": "not on plans",
+   "conf": "high",
+   "est": {
+    "v": 6.77,
+    "src": "est: 18-pdr lid bottom - 0.6 m",
+    "conf": "low"
+   }
+  }
+ },
+ "ports": {
+  "Upper": {
+   "size_w": {
+    "v": 0.7,
+    "src": "sheet 1 (1.tif) side view: inner opening 31 px (frame 42 px = 0.95 m)",
+    "conf": "med"
+   },
+   "size_h": {
+    "v": 0.72,
+    "src": "sheet 1 (1.tif) side view: inner bar -> sill (frame top -> sill 1.43 m)",
+    "conf": "med"
+   },
+   "x_list_px": {
+    "v": [
+     307.1,
+     379.2,
+     451.3,
+     523.4,
+     595.6,
+     667.7,
+     739.8,
+     811.9,
+     884.6,
+     956.2,
+     1029.4,
+     1102.6,
+     1170.3,
+     1243.6
+    ],
+    "src": "sheet 1 (1.tif) side view: 14 frames, pitch 132 px = 2.97 m",
+    "conf": "high"
+   },
+   "per_port": [
+    {
+     "x_px": 307.1,
+     "x_m": 38.32,
+     "frame_top": 10.535,
+     "opening_top": 9.793,
+     "sill": 9.14
+    },
+    {
+     "x_px": 379.2,
+     "x_m": 35.35,
+     "frame_top": 10.409,
+     "opening_top": 9.689,
+     "sill": 8.991
+    },
+    {
+     "x_px": 451.3,
+     "x_m": 32.38,
+     "frame_top": 10.327,
+     "opening_top": 9.585,
+     "sill": 8.887
+    },
+    {
+     "x_px": 523.4,
+     "x_m": 29.41,
+     "frame_top": 10.245,
+     "opening_top": 9.48,
+     "sill": 8.828
+    },
+    {
+     "x_px": 595.6,
+     "x_m": 26.44,
+     "frame_top": 10.231,
+     "opening_top": 9.466,
+     "sill": 8.791
+    },
+    {
+     "x_px": 667.7,
+     "x_m": 23.47,
+     "frame_top": 10.33,
+     "opening_top": 9.587,
+     "sill": 8.822
+    },
+    {
+     "x_px": 739.8,
+     "x_m": 20.5,
+     "frame_top": 10.248,
+     "opening_top": 9.64,
+     "sill": 8.808
+    },
+    {
+     "x_px": 811.9,
+     "x_m": 17.53,
+     "frame_top": 10.301,
+     "opening_top": 9.514,
+     "sill": 8.884
+    },
+    {
+     "x_px": 884.6,
+     "x_m": 14.54,
+     "frame_top": 10.4,
+     "opening_top": 9.792,
+     "sill": 8.96
+    },
+    {
+     "x_px": 956.2,
+     "x_m": 11.59,
+     "frame_top": 10.453,
+     "opening_top": 9.755,
+     "sill": 9.058
+    },
+    {
+     "x_px": 1029.4,
+     "x_m": 8.57,
+     "frame_top": 10.574,
+     "opening_top": 9.899,
+     "sill": 9.179
+    },
+    {
+     "x_px": 1102.6,
+     "x_m": 5.56,
+     "frame_top": 10.83,
+     "opening_top": 10.177,
+     "sill": 9.345
+    },
+    {
+     "x_px": 1170.3,
+     "x_m": 2.77,
+     "frame_top": 10.837,
+     "opening_top": 10.117,
+     "sill": 9.442
+    },
+    {
+     "x_px": 1243.6,
+     "x_m": -0.25,
+     "frame_top": 11.093,
+     "opening_top": 10.441,
+     "sill": 9.653
+    }
+   ],
+   "note": "each port is drawn as a frame 0.95 x 1.43 m with a ring bolt in the upper half and the muzzle in the lower 0.70 x 0.70 m opening; build_params Upper z 9.86 = centre +-0.35 -> 9.51-10.21 m, the drawn opening is 8.8-9.5 m amidships (frame 8.8-10.25)."
+  },
+  "Lower": {
+   "size_w": {
+    "v": 0.94,
+    "src": "sheet 1 (1.tif) side view: lid width",
+    "conf": "med"
+   },
+   "size_h": {
+    "v": 0.94,
+    "src": "sheet 1 (1.tif) side view: lid 2270-2328 ~ 40-50 px",
+    "conf": "low"
+   },
+   "x_list_px": {
+    "v": [
+     1065.4,
+     1138.7,
+     1206.4
+    ],
+    "src": "sheet 1 (1.tif) side view: 3 closed lids aft",
+    "conf": "high"
+   },
+   "lid_top_bottom": [
+    [
+     8.035,
+     7.18
+    ],
+    [
+     8.381,
+     7.369
+    ],
+    [
+     8.682,
+     7.602
+    ]
+   ]
+  },
+  "Forecastle": {
+   "size_w": {
+    "v": 0.63,
+    "src": "sheet 1 (1.tif) side view",
+    "conf": "med"
+   },
+   "size_h": {
+    "v": 0.58,
+    "src": "sheet 1 (1.tif) side view",
+    "conf": "med"
+   },
+   "x_list_px": {
+    "v": [
+     371.0,
+     478.1
+    ],
+    "src": "sheet 1 (1.tif) side view",
+    "conf": "high"
+   },
+   "top_sill": [
+    [
+     13.648,
+     13.063
+    ],
+    [
+     13.593,
+     13.008
+    ]
+   ]
+  },
+  "Quarter": {
+   "size_w": {
+    "v": 0.7,
+    "src": "sheet 1 (1.tif) side view: inner opening like Upper",
+    "conf": "low"
+   },
+   "size_h": {
+    "v": 0.7,
+    "src": "sheet 1 (1.tif) side view",
+    "conf": "low"
+   },
+   "x_list_px": {
+    "v": [
+     1062.2,
+     1241.1
+    ],
+    "src": "sheet 1 (1.tif) side view",
+    "conf": "high"
+   },
+   "frame_top_bar_sill": [
+    [
+     13.12,
+     12.49,
+     11.77
+    ],
+    [
+     13.523,
+     12.803,
+     12.106
+    ]
+   ]
+  }
+ },
+ "deck_camber_m": {
+  "v": null,
+  "src": "not on plans: section A-A (sheet 2) draws the deck flat",
+  "conf": "high",
+  "est": {
+   "v": 0.24,
+   "src": "est: 1/50 of the 12 m beam (period practice)",
+   "conf": "low"
+  }
+ },
+ "deck_heights_amidships": {
+  "upper": {
+   "v": 10.59,
+   "src": "sheet 2 section + sheet 1 entry steps; section A-A: bulwark top 1.62 m over it",
+   "conf": "med"
+  },
+  "gun": {
+   "v": null,
+   "src": "not on plans (kit has no deck under the 12-pdr ports; dummy gun blocks '80' in section A-A)",
+   "conf": "high",
+   "est": {
+    "v": 8.19,
+    "src": "est: 12-pdr sill amidships - 0.6 m (sill height of the period)",
+    "conf": "low"
+   }
+  },
+  "lower": {
+   "v": null,
+   "src": "not on plans",
+   "conf": "high",
+   "est": {
+    "v": 6.77,
+    "src": "est: 18-pdr lid bottom - 0.6 m",
+    "conf": "low"
+   }
+  },
+  "forecastle": {
+   "v": 11.69,
+   "src": "sheet 2 section, 1.2 m over the upper deck",
+   "conf": "med"
+  },
+  "quarter": {
+   "v": 13.2,
+   "src": "sheet 2 section, 2.4 m over the upper deck; its rail (section Y 290-303) comes out 0.3 m under sheet 1's qd_bulwark, so +0.3 is possible",
+   "conf": "med"
+  }
+ },
+ "masts": {
+  "Fore": {
+   "x_px": {
+    "v": 337.7,
+    "src": "sheet 1 (1.tif) side view: lower-mast centre between its edges at the wooldings (Y 1660-1760)",
+    "conf": "high"
+   },
+   "x_m": 37.06,
+   "rake_deg": {
+    "v": 0.0,
+    "src": "sheet 1 (1.tif) side view: mast edges keep the same X from the channels to the top (e.g. fore 1711/1745 at Y 1550-1950); upper masts stand forward of the lower by the doubling, not raked",
+    "conf": "high"
+   },
+   "heel_z": {
+    "v": 8.86,
+    "src": "lower cap (sheet 1) - kit lower-mast length (sheet 3)",
+    "conf": "low"
+   },
+   "lower": {
+    "len": {
+     "v": 24.0,
+     "src": "sheet 3 schema: 29.7 cm",
+     "conf": "high"
+    },
+    "dia": {
+     "v": 0.81,
+     "src": "sheet 3 schema: ø10 mm",
+     "conf": "high"
+    }
+   },
+   "top": {
+    "len": {
+     "v": 16.16,
+     "src": "sheet 3 schema: 20 cm",
+     "conf": "high"
+    },
+    "len_drawn": {
+     "v": 16.96,
+     "src": "sheet 1 (1.tif) side view: top platform -> topmast cap/truck",
+     "conf": "med"
+    }
+   },
+   "tgallant": {
+    "len": {
+     "v": 10.5,
+     "src": "sheet 3 schema: 13 cm",
+     "conf": "high"
+    },
+    "pole": {
+     "v": 1.89,
+     "src": "sheet 1 (1.tif) side view: topgallant masthead (stays) -> truck",
+     "conf": "med"
+    }
+   },
+   "top_platform_z": {
+    "v": 30.181,
+    "src": "sheet 1 (1.tif) side view: upper face of the top",
+    "conf": "high"
+   },
+   "cap_z": {
+    "v": 32.859,
+    "src": "sheet 1 (1.tif) side view: top of the lower cap = lower masthead",
+    "conf": "high"
+   },
+   "doubling_lower": {
+    "v": 2.68,
+    "src": "sheet 1 (1.tif) side view: top platform -> cap top",
+    "conf": "high"
+   },
+   "cap": {
+    "v": [
+     1.8,
+     null,
+     0.45
+    ],
+    "src": "sheet 1 (1.tif) side view: [length fore-aft, width not drawn, height]",
+    "conf": "med"
+   },
+   "top_platform": {
+    "length": {
+     "v": 4.09,
+     "src": "sheet 1 (1.tif) side view: fore-aft in the side view",
+     "conf": "high"
+    },
+    "width": {
+     "v": 5.53,
+     "src": "sheet 1 upper left 'vista in pianta della coffa': width/length ratio x side length",
+     "conf": "low"
+    },
+    "front": {
+     "v": "round",
+     "src": "sheet 1 plan views of the tops: D-shaped, round forward",
+     "conf": "high"
+    }
+   },
+   "truck_z": {
+    "v": 56.191,
+    "src": "sheet 1 (1.tif) side view",
+    "conf": "high"
+   },
+   "tgallant_head_z": {
+    "v": 54.301,
+    "src": "sheet 1 (1.tif) side view: where the stays meet the mast",
+    "conf": "med"
+   },
+   "yards": [
+    {
+     "name": "Course",
+     "z": {
+      "v": 27.346,
+      "src": "sheet 1 (1.tif) side view: yard row",
+      "conf": "high"
+     },
+     "len": {
+      "v": 22.38,
+      "src": "sheet 3 schema: 27.7 cm",
+      "conf": "high"
+     },
+     "dia": {
+      "v": 0.48,
+      "src": "sheet 3 schema: ø6 mm",
+      "conf": "high"
+     }
+    },
+    {
+     "name": "Topsail",
+     "z": {
+      "v": 42.759,
+      "src": "sheet 1 (1.tif) side view: yard row",
+      "conf": "high"
+     },
+     "len": {
+      "v": 16.16,
+      "src": "sheet 3 schema: 20 cm",
+      "conf": "high"
+     },
+     "dia": {
+      "v": 0.4,
+      "src": "sheet 3 schema: ø5 mm",
+      "conf": "high"
+     }
+    },
+    {
+     "name": "Topgallant",
+     "z": {
+      "v": 50.386,
+      "src": "sheet 1 (1.tif) side view: yard row",
+      "conf": "high"
+     },
+     "len": {
+      "v": 11.07,
+      "src": "sheet 3 schema: 13.7 cm",
+      "conf": "high"
+     },
+     "dia": {
+      "v": 0.32,
+      "src": "sheet 3 schema: ø4 mm",
+      "conf": "high"
+     }
+    }
+   ],
+   "shrouds": {
+    "lower": {
+     "v": 8,
+     "src": "sheet 1 (1.tif) side view: lower deadeyes on the channel (near side)",
+     "conf": "med"
+    },
+    "top": {
+     "v": 4,
+     "src": "sheet 1 (1.tif) side view: deadeyes on the top",
+     "conf": "med"
+    },
+    "tgallant": {
+     "v": 2,
+     "src": "sheet 1 (1.tif) side view: from the crosstrees ends",
+     "conf": "low"
+    }
+   },
+   "backstays": {
+    "v": 2,
+    "src": "sheet 1 (1.tif) side view: closer-spaced deadeyes aft of the shrouds on the channel",
+    "conf": "med"
+   },
+   "channel": {
+    "x0_px": {
+     "v": 330.6,
+     "src": "sheet 1 (1.tif) side view: first lower deadeye - 15 px",
+     "conf": "med"
+    },
+    "x1_px": {
+     "v": 554.6,
+     "src": "sheet 1 (1.tif) side view: last backstay deadeye + 15 px",
+     "conf": "med"
+    },
+    "z": {
+     "v": 11.001,
+     "src": "sheet 1 (1.tif) side view: line under the lower deadeyes",
+     "conf": "med"
+    },
+    "out": {
+     "v": null,
+     "src": "not measured (top view sheet 2)",
+     "conf": "high"
+    }
+   },
+   "trestletrees_z": {
+    "v": 45.189,
+    "src": "sheet 1 (1.tif) side view: crosstrees/trestletrees upper face",
+    "conf": "med"
+   },
+   "topmast_cap_z": {
+    "v": 47.146,
+    "src": "sheet 1 (1.tif) side view: top of the topmast cap",
+    "conf": "med"
+   },
+   "doubling_top": {
+    "v": 1.96,
+    "src": "sheet 1 (1.tif) side view: crosstrees -> topmast cap",
+    "conf": "med"
+   },
+   "crosstrees": {
+    "length": {
+     "v": 2.25,
+     "src": "sheet 1 (1.tif) side view: fore-aft",
+     "conf": "med"
+    },
+    "width": {
+     "v": null,
+     "src": "sheet 1 plan sketches 2/3 (crocette) not measured",
+     "conf": "high"
+    }
+   }
+  },
+  "Main": {
+   "x_px": {
+    "v": 791.7,
+    "src": "sheet 1 (1.tif) side view: lower-mast centre between its edges at the wooldings (Y 1660-1760)",
+    "conf": "high"
+   },
+   "x_m": 18.36,
+   "rake_deg": {
+    "v": 0.0,
+    "src": "sheet 1 (1.tif) side view: mast edges keep the same X from the channels to the top (e.g. fore 1711/1745 at Y 1550-1950); upper masts stand forward of the lower by the doubling, not raked",
+    "conf": "high"
+   },
+   "heel_z": {
+    "v": 9.04,
+    "src": "lower cap (sheet 1) - kit lower-mast length (sheet 3)",
+    "conf": "low"
+   },
+   "lower": {
+    "len": {
+     "v": 25.78,
+     "src": "sheet 3 schema: 31.9 cm",
+     "conf": "high"
+    },
+    "dia": {
+     "v": 0.81,
+     "src": "sheet 3 schema: ø10 mm",
+     "conf": "high"
+    }
+   },
+   "top": {
+    "len": {
+     "v": 17.94,
+     "src": "sheet 3 schema: 22.2 cm",
+     "conf": "high"
+    },
+    "len_drawn": {
+     "v": 19.17,
+     "src": "sheet 1 (1.tif) side view: top platform -> topmast cap/truck",
+     "conf": "med"
+    }
+   },
+   "tgallant": {
+    "len": {
+     "v": 10.5,
+     "src": "sheet 3 schema: 13 cm",
+     "conf": "high"
+    },
+    "pole": {
+     "v": 2.21,
+     "src": "sheet 1 (1.tif) side view: topgallant masthead (stays) -> truck",
+     "conf": "med"
+    }
+   },
+   "top_platform_z": {
+    "v": 31.674,
+    "src": "sheet 1 (1.tif) side view: upper face of the top",
+    "conf": "high"
+   },
+   "cap_z": {
+    "v": 34.824,
+    "src": "sheet 1 (1.tif) side view: top of the lower cap = lower masthead",
+    "conf": "high"
+   },
+   "doubling_lower": {
+    "v": 3.15,
+    "src": "sheet 1 (1.tif) side view: top platform -> cap top",
+    "conf": "high"
+   },
+   "cap": {
+    "v": [
+     1.91,
+     null,
+     0.45
+    ],
+    "src": "sheet 1 (1.tif) side view: [length fore-aft, width not drawn, height]",
+    "conf": "med"
+   },
+   "top_platform": {
+    "length": {
+     "v": 4.16,
+     "src": "sheet 1 (1.tif) side view: fore-aft in the side view",
+     "conf": "high"
+    },
+    "width": {
+     "v": 4.75,
+     "src": "sheet 1 upper left 'vista in pianta della coffa': width/length ratio x side length",
+     "conf": "low"
+    },
+    "front": {
+     "v": "round",
+     "src": "sheet 1 plan views of the tops: D-shaped, round forward",
+     "conf": "high"
+    }
+   },
+   "truck_z": {
+    "v": 59.484,
+    "src": "sheet 1 (1.tif) side view: main truck is at the sheet's top edge (may be cut)",
+    "conf": "med"
+   },
+   "tgallant_head_z": {
+    "v": 57.279,
+    "src": "sheet 1 (1.tif) side view: where the stays meet the mast",
+    "conf": "med"
+   },
+   "yards": [
+    {
+     "name": "Course",
+     "z": {
+      "v": 28.816,
+      "src": "sheet 1 (1.tif) side view: yard row",
+      "conf": "high"
+     },
+     "len": {
+      "v": 23.03,
+      "src": "sheet 3 schema: 28.5 cm",
+      "conf": "high"
+     },
+     "dia": {
+      "v": 0.48,
+      "src": "sheet 3 schema: ø6 mm",
+      "conf": "high"
+     }
+    },
+    {
+     "name": "Topsail",
+     "z": {
+      "v": 45.984,
+      "src": "sheet 1 (1.tif) side view: yard row",
+      "conf": "high"
+     },
+     "len": {
+      "v": 16.64,
+      "src": "sheet 3 schema: 20.6 cm",
+      "conf": "high"
+     },
+     "dia": {
+      "v": 0.4,
+      "src": "sheet 3 schema: ø5 mm",
+      "conf": "high"
+     }
+    },
+    {
+     "name": "Topgallant",
+     "z": {
+      "v": 54.039,
+      "src": "sheet 1 (1.tif) side view: yard row",
+      "conf": "high"
+     },
+     "len": {
+      "v": 11.31,
+      "src": "sheet 3 schema: 14 cm",
+      "conf": "high"
+     },
+     "dia": {
+      "v": 0.32,
+      "src": "sheet 3 schema: ø4 mm",
+      "conf": "high"
+     }
+    }
+   ],
+   "shrouds": {
+    "lower": {
+     "v": 8,
+     "src": "sheet 1 (1.tif) side view: lower deadeyes on the channel (near side)",
+     "conf": "med"
+    },
+    "top": {
+     "v": 4,
+     "src": "sheet 1 (1.tif) side view: deadeyes on the top",
+     "conf": "med"
+    },
+    "tgallant": {
+     "v": 2,
+     "src": "sheet 1 (1.tif) side view: from the crosstrees ends",
+     "conf": "low"
+    }
+   },
+   "backstays": {
+    "v": 2,
+    "src": "sheet 1 (1.tif) side view: closer-spaced deadeyes aft of the shrouds on the channel",
+    "conf": "med"
+   },
+   "channel": {
+    "x0_px": {
+     "v": 792.3,
+     "src": "sheet 1 (1.tif) side view: first lower deadeye - 15 px",
+     "conf": "med"
+    },
+    "x1_px": {
+     "v": 1002.6,
+     "src": "sheet 1 (1.tif) side view: last backstay deadeye + 15 px",
+     "conf": "med"
+    },
+    "z": {
+     "v": 11.099,
+     "src": "sheet 1 (1.tif) side view: line under the lower deadeyes",
+     "conf": "med"
+    },
+    "out": {
+     "v": null,
+     "src": "not measured (top view sheet 2)",
+     "conf": "high"
+    }
+   },
+   "trestletrees_z": {
+    "v": 48.729,
+    "src": "sheet 1 (1.tif) side view: crosstrees/trestletrees upper face",
+    "conf": "med"
+   },
+   "topmast_cap_z": {
+    "v": 50.844,
+    "src": "sheet 1 (1.tif) side view: top of the topmast cap",
+    "conf": "med"
+   },
+   "doubling_top": {
+    "v": 2.11,
+    "src": "sheet 1 (1.tif) side view: crosstrees -> topmast cap",
+    "conf": "med"
+   },
+   "crosstrees": {
+    "length": {
+     "v": 2.25,
+     "src": "sheet 1 (1.tif) side view: fore-aft",
+     "conf": "med"
+    },
+    "width": {
+     "v": null,
+     "src": "sheet 1 plan sketches 2/3 (crocette) not measured",
+     "conf": "high"
+    }
+   }
+  },
+  "Mizzen": {
+   "x_px": {
+    "v": 1113.0,
+    "src": "sheet 1 (1.tif) side view: lower-mast centre between its edges at the wooldings (Y 1660-1760)",
+    "conf": "high"
+   },
+   "x_m": 5.13,
+   "rake_deg": {
+    "v": 0.0,
+    "src": "sheet 1 (1.tif) side view: mast edges keep the same X from the channels to the top (e.g. fore 1711/1745 at Y 1550-1950); upper masts stand forward of the lower by the doubling, not raked",
+    "conf": "high"
+   },
+   "heel_z": {
+    "v": 8.98,
+    "src": "lower cap (sheet 1) - kit lower-mast length (sheet 3)",
+    "conf": "low"
+   },
+   "lower": {
+    "len": {
+     "v": 22.06,
+     "src": "sheet 3 schema: 27.3 cm",
+     "conf": "high"
+    },
+    "dia": {
+     "v": 0.65,
+     "src": "sheet 3 schema: ø8 mm",
+     "conf": "high"
+    }
+   },
+   "top": {
+    "len": {
+     "v": 17.94,
+     "src": "sheet 3 schema: 22.2 cm",
+     "conf": "high"
+    },
+    "len_drawn": {
+     "v": 19.8,
+     "src": "sheet 1 (1.tif) side view: top platform -> topmast cap/truck",
+     "conf": "med"
+    }
+   },
+   "tgallant": {
+    "len": {
+     "v": null,
+     "src": "single topmast (sheet 3: 'albero di contromezzana' 22.2 cm), pole included",
+     "conf": "high"
+    },
+    "pole": {
+     "v": 3.22,
+     "src": "sheet 1 (1.tif) side view: topmast head (stays) -> truck",
+     "conf": "med"
+    }
+   },
+   "top_platform_z": {
+    "v": 28.808,
+    "src": "sheet 1 (1.tif) side view: upper face of the top",
+    "conf": "high"
+   },
+   "cap_z": {
+    "v": 31.036,
+    "src": "sheet 1 (1.tif) side view: top of the lower cap = lower masthead",
+    "conf": "high"
+   },
+   "doubling_lower": {
+    "v": 2.23,
+    "src": "sheet 1 (1.tif) side view: top platform -> cap top",
+    "conf": "high"
+   },
+   "cap": {
+    "v": [
+     1.12,
+     null,
+     0.45
+    ],
+    "src": "sheet 1 (1.tif) side view: [length fore-aft, width not drawn, height]",
+    "conf": "med"
+   },
+   "top_platform": {
+    "length": {
+     "v": 3.87,
+     "src": "sheet 1 (1.tif) side view: fore-aft in the side view",
+     "conf": "high"
+    },
+    "width": {
+     "v": 5.65,
+     "src": "sheet 1 upper left 'vista in pianta della coffa': width/length ratio x side length",
+     "conf": "low"
+    },
+    "front": {
+     "v": "round",
+     "src": "sheet 1 plan views of the tops: D-shaped, round forward",
+     "conf": "high"
+    }
+   },
+   "truck_z": {
+    "v": 48.608,
+    "src": "sheet 1 (1.tif) side view",
+    "conf": "high"
+   },
+   "tgallant_head_z": {
+    "v": 45.391,
+    "src": "sheet 1 (1.tif) side view: where the stays meet the mast",
+    "conf": "med"
+   },
+   "yards": [
+    {
+     "name": "Crossjack",
+     "z": {
+      "v": 26.311,
+      "src": "sheet 1 (1.tif) side view: yard row",
+      "conf": "high"
+     },
+     "len": {
+      "v": 14.71,
+      "src": "sheet 3 schema: 18.2 cm",
+      "conf": "high"
+     },
+     "dia": {
+      "v": 0.4,
+      "src": "sheet 3 schema: ø5 mm",
+      "conf": "high"
+     }
+    },
+    {
+     "name": "Topsail",
+     "z": {
+      "v": 34.366,
+      "src": "sheet 1 (1.tif) side view: yard row",
+      "conf": "high"
+     },
+     "len": {
+      "v": 11.47,
+      "src": "sheet 3 schema: 14.2 cm",
+      "conf": "high"
+     },
+     "dia": {
+      "v": 0.4,
+      "src": "sheet 3 schema: ø5 mm",
+      "conf": "high"
+     }
+    },
+    {
+     "name": "Topgallant",
+     "z": {
+      "v": 41.071,
+      "src": "sheet 1 (1.tif) side view: yard row",
+      "conf": "high"
+     },
+     "len": {
+      "v": 7.76,
+      "src": "sheet 3 schema: 9.6 cm",
+      "conf": "high"
+     },
+     "dia": {
+      "v": 0.32,
+      "src": "sheet 3 schema: ø4 mm",
+      "conf": "high"
+     }
+    }
+   ],
+   "shrouds": {
+    "lower": {
+     "v": 6,
+     "src": "sheet 1 (1.tif) side view: lower deadeyes on the channel (near side)",
+     "conf": "med"
+    },
+    "top": {
+     "v": 3,
+     "src": "sheet 1 (1.tif) side view: deadeyes on the top",
+     "conf": "med"
+    },
+    "tgallant": {
+     "v": null,
+     "src": "sheet 1 (1.tif) side view: from the crosstrees ends",
+     "conf": "low"
+    }
+   },
+   "backstays": {
+    "v": 1,
+    "src": "sheet 1 (1.tif) side view: closer-spaced deadeyes aft of the shrouds on the channel",
+    "conf": "med"
+   },
+   "channel": {
+    "x0_px": {
+     "v": 1101.0,
+     "src": "sheet 1 (1.tif) side view: first lower deadeye - 15 px",
+     "conf": "med"
+    },
+    "x1_px": {
+     "v": 1213.0,
+     "src": "sheet 1 (1.tif) side view: last backstay deadeye + 15 px",
+     "conf": "med"
+    },
+    "z": {
+     "v": 13.176,
+     "src": "sheet 1 (1.tif) side view: line under the lower deadeyes",
+     "conf": "med"
+    },
+    "out": {
+     "v": null,
+     "src": "not measured (top view sheet 2)",
+     "conf": "high"
+    }
+   },
+   "trestletrees_z": {
+    "v": null,
+    "src": "mizzen topmast has no crosstrees on the plan",
+    "conf": "high"
+   },
+   "doubling_top": {
+    "v": null,
+    "src": "no topgallant mast",
+    "conf": "high"
+   }
+  }
+ },
+ "bowsprit": {
+  "steeve_deg": {
+   "v": 21.6,
+   "src": "sheet 1 (1.tif) side view: straight line fitted over X 500-1400 (93% dark, 21.8 deg) - 0.16 deg scan turn",
+   "conf": "med"
+  },
+  "heel": {
+   "v": [
+    202.2,
+    13.853
+   ],
+   "src": "sheet 1 (1.tif) side view: that line where it passes the stem head (upper edge)",
+   "conf": "low"
+  },
+  "len": {
+   "v": 18.34,
+   "src": "sheet 3 schema: 22.7 cm ø10",
+   "conf": "high"
+  },
+  "jibboom": {
+   "v": 14.14,
+   "src": "sheet 3 schema: 17.5 cm ø8",
+   "conf": "high"
+  },
+  "flying_jibboom": {
+   "v": null,
+   "src": "not on the schema (kit: bowsprit + one jibboom)",
+   "conf": "high"
+  },
+  "spritsail_yard": {
+   "v": 16.32,
+   "src": "sheet 3 schema: 20.2 cm ø5",
+   "conf": "high"
+  },
+  "spritsail_yard_z": {
+   "v": 15.283,
+   "src": "sheet 1 (1.tif) side view: yard over 'vela di civada' (73)",
+   "conf": "med"
+  }
+ },
+ "mizzen_rig": {
+  "lateen": {
+   "v": true,
+   "src": "sheet 1 (1.tif) side view: 'Antenna' (30), sheet 3 schema 30 cm ø6; sail 91 'vela di mezzana' under it",
+   "conf": "high"
+  },
+  "lateen_len": {
+   "v": 24.24,
+   "src": "sheet 3 schema: 30 cm",
+   "conf": "high"
+  },
+  "lateen_angle_deg": {
+   "v": 41.5,
+   "src": "sheet 1 (1.tif) side view: line fit over X 2900-3400",
+   "conf": "high"
+  },
+  "lateen_cross_mast_z": {
+   "v": 24.083,
+   "src": "sheet 1 (1.tif) side view: where the antenna crosses the mizzen",
+   "conf": "med"
+  },
+  "lateen_ends": {
+   "v": [
+    [
+     889.5,
+     16.498
+    ],
+    [
+     1328.8,
+     32.658
+    ]
+   ],
+   "src": "sheet 1 (1.tif) side view: upper end ring; lower end from the schema length",
+   "conf": "med"
+  },
+  "boom_z": {
+   "v": null,
+   "src": "not on plans: no boom (lateen sail, foot loose)",
+   "conf": "high"
+  },
+  "boom_len": {
+   "v": null,
+   "src": "not on plans",
+   "conf": "high"
+  },
+  "gaff_z": {
+   "v": null,
+   "src": "no gaff: lateen yard (see lateen_*)",
+   "conf": "high"
+  },
+  "gaff_len": {
+   "v": null,
+   "src": "no gaff",
+   "conf": "high"
+  },
+  "gaff_angle_deg": {
+   "v": null,
+   "src": "no gaff",
+   "conf": "high"
+  }
+ },
+ "rudder": {
+  "profile": {
+   "v": [
+    [
+     1315.1,
+     7.164
+    ],
+    [
+     1315.1,
+     7.164
+    ],
+    [
+     1316.2,
+     5.589
+    ],
+    [
+     1309.7,
+     4.014
+    ],
+    [
+     1302.6,
+     2.213
+    ],
+    [
+     1296.0,
+     0.637
+    ],
+    [
+     1296.0,
+     0.367
+    ],
+    [
+     1251.2,
+     0.362
+    ],
+    [
+     1251.2,
+     0.632
+    ],
+    [
+     1263.8,
+     2.208
+    ],
+    [
+     1278.0,
+     4.01
+    ],
+    [
+     1290.6,
+     5.586
+    ],
+    [
+     1302.6,
+     7.163
+    ]
+   ],
+   "src": "sheet 1 (1.tif) side view: aft edge top->bottom, sole, fore edge (= stern post aft edge) bottom->top; the blade narrows from 1.85 m at the sole to 0.5 m at the counter",
+   "conf": "med"
+  },
+  "head_z": {
+   "v": 7.726,
+   "src": "sheet 1 (1.tif) side view: where the rudder goes in under the counter (stock above not drawn)",
+   "conf": "med"
+  },
+  "post_rake_deg": {
+   "v": 18.1,
+   "src": "sheet 1 (1.tif) side view: stern post edges 0.33 px/px (fore edge 3379@2620 -> 3474@2330)",
+   "conf": "high"
+  },
+  "post_width_m": {
+   "v": 0.47,
+   "src": "sheet 1 (1.tif) side view: stern post band 21 px",
+   "conf": "med"
+  }
+ },
+ "head": {
+  "rails": {
+   "v": [
+    [
+     [
+      56.8,
+      12.757
+     ],
+     [
+      107.1,
+      12.447
+     ],
+     [
+      141.5,
+      12.046
+     ],
+     [
+      172.7,
+      11.802
+     ],
+     [
+      197.8,
+      11.895
+     ]
+    ],
+    [
+     [
+      70.5,
+      9.856
+     ],
+     [
+      107.1,
+      9.23
+     ],
+     [
+      145.3,
+      8.919
+     ],
+     [
+      180.3,
+      8.676
+     ],
+     [
+      195.6,
+      8.588
+     ]
+    ]
+   ],
+   "src": "sheet 1 (1.tif) side view: upper and lower (main) head rail, picked by eye at 1.4x; a middle rail and timbers between",
+   "conf": "low"
+  },
+  "platform_z": {
+   "v": null,
+   "src": "not drawn",
+   "conf": "high",
+   "est": {
+    "v": 9.165,
+    "src": "est: at the main (lower) head rail",
+    "conf": "low"
+   }
+  },
+  "figure": {
+   "v": "woman standing, bronze ('Polena in bronzo Donna in piedi', sheet 2 item 100)",
+   "src": "sheet 1 + sheet 2",
+   "conf": "high"
+  },
+  "figure_z": {
+   "v": [
+    9.829,
+    13.317
+   ],
+   "src": "sheet 1 (1.tif) side view: feet .. head of the figure",
+   "conf": "med"
+  },
+  "cathead": {
+   "x_px": {
+    "v": 222.4,
+    "src": "sheet 1 (1.tif) side view: square end (sheaves) seen end-on",
+    "conf": "high"
+   },
+   "z": {
+    "v": 13.676,
+    "src": "sheet 1 (1.tif) side view",
+    "conf": "med"
+   },
+   "angle_deg": {
+    "v": null,
+    "src": "seen end-on in the side view; angle not measured",
+    "conf": "high"
+   }
+  },
+  "anchor_droop_deg": {
+   "v": 6,
+   "src": "sheet 1 (1.tif) side view: shank hangs nearly vertical along the bow (1583,2045)->(1607,2255), 4.7 m",
+   "conf": "low"
+  }
+ },
+ "notes": [
+  "Усі висоти — як на кресленні набору (без zmap.py), від намальованого низу кіля в тій самій точці; скан повернутий на 0.16°, поправлено.",
+  "Аркуш 1 (1.tif) — головне джерело; sheet_a.png для чисел не брати: між рядами плиток він розходиться з 1.tif до ~0.45 м (рангоут вище 36 м).",
+  "Шкафут: суцільний борт закінчується на rail_cap (~12.3 м), вище до rail_open (~13.7 м) — легкий поручень на стійках (видно червоний фальшборт протилежного борту).",
+  "Палуби з поздовжнього розрізу аркуша 2: верхня ~10.6–10.8, бак ~11.7, шканці ~13.2 (+0.3 можливо) — шканці на 2.4 м вище верхньої палуби; гарматна й нижня палуби на кресленні не намальовані.",
+  "Седловатість несиметрична: пороги 12-фунтових портів на носі +0.35 м, на кормі +0.86 м від найнижчих (kx ~600–740); планшир (rail_cap) на кормі +1.3 м, на носі +0.5 м.",
+  "Щогли на кресленні вертикальні (нахил 0°). Стеньги на аркуші 1 на 1.1–1.6 м довші за палички зі схеми набору (аркуш 3); довжини тут — зі схеми, висоти — з аркуша 1.",
+  "Бізань — латинська рея (antenna 30 см = 24.2 м) під 41.5°, без гіка й гафеля.",
+  "Корму (транець, галереї, вікна) не міряно — її переробляє інший агент."
+ ]
+}

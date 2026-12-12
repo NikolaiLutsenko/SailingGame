@@ -1,0 +1,163 @@
+fileFormatVersion: 2
+guid: 8253ad2d86168894c9b82868b862843e
+ScriptedImporter:
+  internalIDToNameTable: []
+  externalObjects: {}
+  serializedVersion: 2
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+  script: {fileID: 11500000, guid: 715df9372183c47e389bb6e19fbc3b52, type: 3}
+  editorImportSettings:
+    generateSecondaryUVSet: 0
+  importSettings:
+    nodeNameMethod: 1
+    animationMethod: 2
+    generateMipMaps: 1
+    texturesReadable: 0
+    defaultMinFilterMode: 9729
+    defaultMagFilterMode: 9729
+    anisotropicFilterLevel: 1
+  instantiationSettings:
+    mask: -1
+    layer: 0
+    skinUpdateWhenOffscreen: 1
+    lightIntensityFactor: 1
+    sceneObjectCreation: 2
+  assetDependencies:
+  - type: 0
+    originalUri: Assets\_Project\Art\Ships\HMSAjax\HMSAjax.bin
+    assetPath: Assets\_Project\Art\Ships\HMSAjax\HMSAjax.bin
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_Wood_normal.png
+    assetPath: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_Wood_normal.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_Wood_baseColor.png
+    assetPath: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_Wood_baseColor.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_Canvas_normal.png
+    assetPath: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_Canvas_normal.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_Canvas_baseColor.png
+    assetPath: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_Canvas_baseColor.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_Rope_01_normal.png
+    assetPath: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_Rope_01_normal.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_Rope_01_baseColor.png
+    assetPath: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_Rope_01_baseColor.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_PaintBlack_normal.png
+    assetPath: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_PaintBlack_normal.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_PaintBlack_baseColor.png
+    assetPath: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_PaintBlack_baseColor.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_CannonSides_normal.png
+    assetPath: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_CannonSides_normal.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_CannonSides_baseColor.png
+    assetPath: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_CannonSides_baseColor.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_CannonSupport_normal.png
+    assetPath: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_CannonSupport_normal.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_CannonSupport_baseColor.png
+    assetPath: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_CannonSupport_baseColor.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_CannonAxel_normal.png
+    assetPath: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_CannonAxel_normal.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_CannonAxel_baseColor.png
+    assetPath: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_CannonAxel_baseColor.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_CannonMetal_normal.png
+    assetPath: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_CannonMetal_normal.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_CannonMetal_baseColor.png
+    assetPath: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_CannonMetal_baseColor.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_CannonWheels_normal.png
+    assetPath: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_CannonWheels_normal.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_CannonWheels_baseColor.png
+    assetPath: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_CannonWheels_baseColor.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_Fittings_normal.png
+    assetPath: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_Fittings_normal.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_Fittings_baseColor.png
+    assetPath: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_Fittings_baseColor.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_Deck_normal.png
+    assetPath: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_Deck_normal.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_Deck_baseColor.png
+    assetPath: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_Deck_baseColor.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_Cannon_normal.png
+    assetPath: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_Cannon_normal.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_Cannon_baseColor.png
+    assetPath: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_Cannon_baseColor.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_BarrelWood_02_normal.png
+    assetPath: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_BarrelWood_02_normal.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_BarrelWood_02_baseColor.png
+    assetPath: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_BarrelWood_02_baseColor.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_BarrelMetal_01_normal.png
+    assetPath: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_BarrelMetal_01_normal.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_BarrelMetal_01_baseColor.png
+    assetPath: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_BarrelMetal_01_baseColor.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_Rope_02_normal.png
+    assetPath: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_Rope_02_normal.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_Rope_02_baseColor.png
+    assetPath: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_Rope_02_baseColor.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_BarrelWood_01_normal.png
+    assetPath: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_BarrelWood_01_normal.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_BarrelWood_01_baseColor.png
+    assetPath: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_BarrelWood_01_baseColor.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_WoodDark_normal.png
+    assetPath: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_WoodDark_normal.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_WoodDark_baseColor.png
+    assetPath: Assets\_Project\Art\Ships\AleksandrFrigate\textures\M_Ship01B_WoodDark_baseColor.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_HullBright_normal.png
+    assetPath: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_HullBright_normal.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_HullBright_baseColor.png
+    assetPath: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_HullBright_baseColor.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_PaintRed_normal.png
+    assetPath: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_PaintRed_normal.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_PaintRed_baseColor.png
+    assetPath: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_PaintRed_baseColor.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_FriezeBlue_normal.png
+    assetPath: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_FriezeBlue_normal.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_FriezeBlue_baseColor.png
+    assetPath: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_FriezeBlue_baseColor.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_Bottom_normal.png
+    assetPath: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_Bottom_normal.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_Bottom_baseColor.png
+    assetPath: Assets\_Project\Art\Ships\HMSAjax\textures\Ajax_Bottom_baseColor.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\Shared\textures\Gilt_GoldLeaf_normal.png
+    assetPath: Assets\_Project\Art\Ships\Shared\textures\Gilt_GoldLeaf_normal.png
+  - type: 1
+    originalUri: Assets\_Project\Art\Ships\Shared\textures\Gilt_GoldLeaf_baseColor.png
+    assetPath: Assets\_Project\Art\Ships\Shared\textures\Gilt_GoldLeaf_baseColor.png
+  reportItems: []

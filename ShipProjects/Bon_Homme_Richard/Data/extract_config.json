@@ -1,0 +1,126 @@
+{
+ "out": "E:/SailingGame/ShipProjects/Bon_Homme_Richard/Data/outlines_bulkheads.json",
+ "debug": "E:/SailingGame/ShipProjects/Bon_Homme_Richard/Renders/extract_debug",
+ "parts": [
+  {
+   "name": "B01",
+   "image": "../Plans/Previews/3_full.png",
+   "seed": [
+    2362,
+    536
+   ],
+   "window": 340,
+   "threshold": 0.6
+  },
+  {
+   "name": "B02",
+   "image": "../Plans/Previews/3_full.png",
+   "seed": [
+    1030,
+    429
+   ],
+   "window": 340,
+   "threshold": 0.6
+  },
+  {
+   "name": "B03",
+   "image": "../Plans/Previews/3_full.png",
+   "seed": [
+    204,
+    902
+   ],
+   "window": 340,
+   "threshold": 0.6
+  },
+  {
+   "name": "B04",
+   "image": "../Plans/Previews/3_full.png",
+   "seed": [
+    719,
+    902
+   ],
+   "window": 340,
+   "threshold": 0.6
+  },
+  {
+   "name": "B05",
+   "image": "../Plans/Previews/3_full.png",
+   "seed": [
+    1314,
+    902
+   ],
+   "window": 340,
+   "threshold": 0.6
+  },
+  {
+   "name": "B06",
+   "image": "../Plans/Previews/3_full.png",
+   "seed": [
+    1847,
+    923
+   ],
+   "window": 340,
+   "threshold": 0.6
+  },
+  {
+   "name": "B07",
+   "image": "../Plans/Previews/3_full.png",
+   "seed": [
+    2384,
+    902
+   ],
+   "window": 340,
+   "threshold": 0.6
+  },
+  {
+   "name": "B08",
+   "image": "../Plans/Previews/3_full.png",
+   "seed": [
+    3468,
+    902
+   ],
+   "window": 340,
+   "threshold": 0.6
+  },
+  {
+   "name": "B09",
+   "image": "../Plans/Previews/3_full_b9.png",
+   "seed": [
+    2830,
+    780
+   ],
+   "window": 340,
+   "threshold": 0.6
+  },
+  {
+   "name": "B10",
+   "image": "../Plans/Previews/3_full.png",
+   "seed": [
+    204,
+    1503
+   ],
+   "window": 340,
+   "threshold": 0.6
+  },
+  {
+   "name": "B11",
+   "image": "../Plans/Previews/3_full.png",
+   "seed": [
+    708,
+    1503
+   ],
+   "window": 340,
+   "threshold": 0.6
+  },
+  {
+   "name": "B12",
+   "image": "../Plans/Previews/3_full.png",
+   "seed": [
+    1041,
+    1288
+   ],
+   "window": 340,
+   "threshold": 0.6
+  }
+ ]
+}

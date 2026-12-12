@@ -25,7 +25,11 @@ ShipProjects/
 1. Створити `ShipProjects/<Ship_Name>/` з підпапками як вище, покласти креслення в `Plans/`.
 2. Зняти з креслень перерізи та розміри в `Data/`.
 3. Згенерувати модель скриптами з `Tools/Blender/ShipBuilder/`, доробити в `Blender/<Ship_Name>.blend`.
-4. Експортувати в `SailingGame/Assets/_Project/Art/Ships/<ShipName>/` (ім'я без підкреслення, як `AleksandrFrigate`).
+4. Експортувати в `SailingGame/Assets/_Project/Art/Ships/<ShipName>/` (ім'я без підкреслення, як `AleksandrFrigate`): `<ShipName>.gltf` + `.bin`, `<ShipName>_LOD.gltf`, `<ShipName>.rig.json` (генератор пише `.gltf`, навіть якщо в команді вказано `.glb`).
+
+**Форми — з креслень самого корабля, а не з формул генератора** (`MECHANICS.md` → M13.10, зразок — `HMS_Ajax`). Виміри (лінії борту, палуб, поясів і портів кривими по точках, ватерлінія ніс/корма, погибь, щогли, бушприт, кермо, ніс) записати в `Data/shape_measured.json` — кожне число з аркушем, видом і впевненістю. У `Data/make_params.py` прочитати цей файл і заповнити `P["shape"]` (`absolute_lines: true`, `waterline`, `camber`, `well_floor`, `bands`, `open_rails`, списки `_measured` / `_formula`) та ключі щогл (`doubling`, `cap`, `top_platform`, `crosstrees`, `shrouds`, `channel`, `yard_z`, `lateen`), бушприта (`heel`, `flying`, `sprit_yard`), керма (`profile`, `pivot_z`), носа (`rails_curves`, `cathead.tip`); `null` — стара пропорція. Після збірки дивитися рядки `[shape]` (що ще з формули — дописати в `NOTES.md`), `[trim]` (найглибша точка = `draft` у `GraphicsTestSceneBuilder`) і `[guns] … 0 issues`, а бічний ортографічний вид накласти на креслення (`HMS_Ajax/Data/overlay_shape.py`).
+
+Усі кроки з перевірками (рангоут, деталі, текстури, штурвал, LOD, ліхтарі, вимпели, реєстрація в Unity, документи) — **чекліст «Новий корабель: чекліст» у [`.claude/rules/ships.md`](../.claude/rules/ships.md)**.
 
 ## Вимоги до готової моделі
 
@@ -38,6 +42,7 @@ ShipProjects/
 
 | Папка | Корабель | Клас | Джерело креслень | Статус |
 |---|---|---|---|---|
-| `HMS_Victory` | HMS Victory (1765) | Лінійний корабель 1-го рангу, 104 гармати | Mantua Model, набір Art. 738, 1:78 (1992) + переріз Corel DM 24 | v1 модель готова (~105k трикутників) |
+| `HMS_Victory` | HMS Victory (1765) | Лінійний корабель 1-го рангу, 104 гармати | Mantua Model, набір Art. 738, 1:78 (1992) + переріз Corel DM 24 | v21: форми з креслень (shape_measured.json, issue #105), фарбування 1805 (графіт + лососева охра), ~482k трикутників |
 | `Santisima_Trinidad` | Santísima Trinidad (1769, перебудова 1795–1805) | Лінійний корабель, 4 гарматні палуби, 114 гармат у моделі | Instituto de Historia y Cultura Naval (1983), теоретичне креслення 1:75 + рангоут, палуби, корма | v1 модель готова (~639k трикутників) |
-| `Bon_Homme_Richard` | Bon Homme Richard (1779) | Фрегат | Набір моделі (аркуші 1–4) | креслення додано, у черзі |
+| `Bon_Homme_Richard` | Bon Homme Richard (1779) | Фрегат, 42 гармати | Набір моделі «Fregata americana del 1779» (аркуші 1–4) | форми з креслень (`shape_measured.json`, issue #105), схема B чорне + червоний фриз, ~344k трикутників, у грі |
+| `HMS_Ajax` | HMS Ajax (1765) | Фрегат, 38 гармат (26×12 фн + 12×4 фн) | Euromodel «Fregata inglese AIAX», 1:72, аркуші 1–6 | v4: форми з креслень (~387k трикутників), у грі |

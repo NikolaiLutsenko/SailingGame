@@ -66,7 +66,9 @@ namespace SailingGame.EditorTools
                     "Assets/_Project/Art/Ships/AleksandrFrigate/Generated/CapstanBars.asset");
         }
 
-        // HMS Victory (Tools/Blender/ShipBuilder): origin at the waterline, keel 6.6 m below it, upper deck ~7.4 m above
+        // HMS Victory (Tools/Blender/ShipBuilder): origin at the waterline amidships, keel 6.69 m below it there and 7.02 m
+        // at the stern post (historical draft, trim 0.6 m by the stern, 2026-12-12; was the plan's copper line 5.97),
+        // quarterdeck/forecastle ~7.6 m above
         const string VictoryFolder = "Assets/_Project/Art/Ships/HMSVictory";
         static readonly ShipProfile Victory = new ShipProfile
         {
@@ -78,9 +80,12 @@ namespace SailingGame.EditorTools
             generatedFolder = VictoryFolder + "/Generated",
             materialFolder = "Assets/_Project/Materials/Ships/HMSVictory",
             texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",   // shared textures
-            draft = 6.6f, freeboardToDeck = 7.4f,
-            // ballast and the lower-deck 32-pounders: low in a deep hull (the frigate's 1.8 m scaled by the draft)
-            centerOfMassBelowWaterline = 3.6f,
+            // draft = the lowest point under the WL ("[trim] lowest point" 7.019: the keel at the post). 2026-12-12 (#105):
+            // 6.6 / 7.4 -> 5.97 / 8.3 (plan line) -> 7.02 / 7.6 (historical draft, the user; deck 14.27 - WL 6.69)
+            draft = 7.02f, freeboardToDeck = 7.6f,
+            // ballast and the lower-deck 32-pounders: low in a deep hull, 3.02 m over the keel as before
+            // (WL amidships 5.97 -> 6.69: 2.95 -> 3.67)
+            centerOfMassBelowWaterline = 3.67f,
             // deep hull: the keel is 3 m below the centre of mass, the push must follow the heel or she lies down in a turn
             buoyancyFollowsHeel = true,
             // Complement of a first-rate 100-gun ship: ~850 (821 aboard at Trafalgar, 1805)
@@ -95,7 +100,8 @@ namespace SailingGame.EditorTools
         };
 
         // Santisima Trinidad (Tools/Blender/ShipBuilder, ShipProjects/Santisima_Trinidad): four gun decks; origin at the
-        // waterline, keel 7.8 m below it (calado medio 28'6" Burgos), the top (4th) deck 14.0 m above the keel
+        // drawn waterline (sheets 5/6: 6.95 m at the stem, 7.60 m at the post, the model turned 0.66 deg by the stern;
+        // 7.27 m amidships), the top (4th) deck 14.26 m above the keel amidships (issue #105, MECHANICS.md M13.6)
         const string TrinidadFolder = "Assets/_Project/Art/Ships/SantisimaTrinidad";
         static readonly ShipProfile Trinidad = new ShipProfile
         {
@@ -107,9 +113,11 @@ namespace SailingGame.EditorTools
             generatedFolder = TrinidadFolder + "/Generated",
             materialFolder = "Assets/_Project/Materials/Ships/SantisimaTrinidad",
             texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",   // shared textures
-            draft = 7.8f, freeboardToDeck = 6.2f,
-            // four batteries of heavy guns and the ballast of a deeper, wider hull than Victory's
-            centerOfMassBelowWaterline = 4.2f,
+            // draft = the lowest point under the WL ([trim] 7.599: the keel at the post); was 7.8 level (2026-12-12, #105)
+            draft = 7.6f, freeboardToDeck = 6.9f,   // 4th deck 14.26 - WL 7.27, less the camber at the side (was 6.2)
+            // four batteries of heavy guns and the ballast of a deeper, wider hull than Victory's; 0.54 x the draught
+            // amidships as before (4.2 / 7.8): 3.9 now that she floats at 7.27 amidships (proposal, #105)
+            centerOfMassBelowWaterline = 3.9f,
             buoyancyFollowsHeel = true,
             // Complement at Trafalgar (1805): ~1050 (1048 on the muster)
             crewMax = 1050,
@@ -121,9 +129,76 @@ namespace SailingGame.EditorTools
             hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "HullBlack", "HullRed", "HullWhite", "BottomWood" }, maxAboveDeck = 3f },
         };
 
+        // Bon Homme Richard (Tools/Blender/ShipBuilder, ShipProjects/Bon_Homme_Richard): John Paul Jones's frigate, 1779, a
+        // converted French East Indiaman; origin at the waterline. Since 2026-12-12 night a LOW frigate silhouette after the
+        // user's references (MECHANICS.md M13.8): low solid bulwark + open rail, open waist, keel 4.84 m under the WL (the
+        // underwater body x 0.72). 36 guns: 28 12-pdrs (the waist ones open), eight 9-pdrs on the forecastle and
+        // quarterdeck; the six 18-pdrs low aft are gone (no lower ports in any reference)
+        const string RichardFolder = "Assets/_Project/Art/Ships/BonHommeRichard";
+        static readonly ShipProfile Richard = new ShipProfile
+        {
+            name = "BonHommeRichard",
+            title = "Bon Homme Richard (1779)",
+            nation = Nation.USA,
+            note = "Американський фрегат Джона Пола Джонса: колишній індіамен, 42 гармати, 380 людей.",
+            modelPath = RichardFolder + "/BonHommeRichard.gltf",
+            generatedFolder = RichardFolder + "/Generated",
+            materialFolder = "Assets/_Project/Materials/Ships/BonHommeRichard",
+            texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",   // shared textures
+            // draft = the lowest point under the waterline ([underwater] in the Blender log): 6.40 -> 4.84 m (2026-12-12
+            // night: WL 6.72 m over the old keel, the underwater body scaled x 0.72); deck = the top deck (forecastle,
+            // gangways, quarterdeck) 9.8-10.9 m over the old keel, 3.1 m over the WL amidships
+            draft = 4.84f, freeboardToDeck = 3.1f,
+            // the same share of the draft as before (3.96 / 6.40 = 0.62): 3.96 -> 3.0 m (proposal)
+            centerOfMassBelowWaterline = 3.0f,
+            buoyancyFollowsHeel = true,
+            // Complement at Flamborough Head (1779): ~380 (Wikipedia)
+            crewMax = 380,
+            // An old merchant hull of ~1000 t (Victory ~3500 t): stouter than the light rowing frigate, far below a
+            // first-rate; her timbers were old and weak (she sank after the battle), so the hull is not much tougher than
+            // the frigate's per hit
+            hullToughness = 1.2f, rigToughness = 1.2f,
+            hullHP = 1800f,
+            buildRig = (ship, hull) => VictoryRigBuilder.Build(ship, hull, RichardFolder + "/BonHommeRichard.rig.json",
+                                                               RichardFolder + "/BonHommeRichard_LOD.gltf", RichardFolder + "/Generated"),
+            hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "HullBlack", "HullOchre", "BottomWood", "HullWhite" }, maxAboveDeck = 3f },   // HullOchre = the white strake (2026-12-12)
+        };
+
+        // HMS Ajax (Tools/Blender/ShipBuilder, ShipProjects/HMS_Ajax): the Euromodel kit's "Fregata inglese AIAX", 1765
+        // version - a frigate of one covered battery (the historical Ajax of 1767 was a 74, see the project NOTES.md);
+        // origin at the waterline amidships; the model is turned by the drawn drag (0.64 deg, stern down, MECHANICS.md
+        // M13.9): keel 4.81 m under the water aft, 4.37 m forward, the upper deck ~7.9 m above the keel. 38 guns: 26 12-pdrs on
+        // the battery deck, eight 4-pdrs on the quarterdeck and four on the forecastle
+        const string AjaxFolder = "Assets/_Project/Art/Ships/HMSAjax";
+        static readonly ShipProfile Ajax = new ShipProfile
+        {
+            name = "HMSAjax",
+            title = "HMS Ajax (1765)",
+            nation = Nation.England,
+            note = "Британський фрегат: одна батарейна палуба 12-фунтових гармат, 38 гармат, 260 людей.",
+            modelPath = AjaxFolder + "/HMSAjax.gltf",
+            generatedFolder = AjaxFolder + "/Generated",
+            materialFolder = "Assets/_Project/Materials/Ships/HMSAjax",
+            texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",   // shared textures
+            // draft = the deepest point (the keel at the stern post, "[trim] lowest point" of build_ship.py): the
+            // waterline is measured from there, so the drawn waterline lies level at the origin
+            draft = 4.81f, freeboardToDeck = 3.2f,
+            // one battery of 12-pdrs and the ballast: Victory's 3.6 m scaled by the draft (4.66 / 6.6)
+            centerOfMassBelowWaterline = 2.55f,
+            buoyancyFollowsHeel = true,
+            // Complement of a 32-36 gun 12-pdr frigate of the 1760s: 220-260 (proposal: 260 for 38 guns)
+            crewMax = 260,
+            // A ~700 t frigate (Victory ~3500 t, Bon Homme Richard ~1000 t): a little stouter than the light Aleksandr
+            hullToughness = 1.15f, rigToughness = 1.15f,
+            hullHP = 1400f,
+            buildRig = (ship, hull) => VictoryRigBuilder.Build(ship, hull, AjaxFolder + "/HMSAjax.rig.json",
+                                                               AjaxFolder + "/HMSAjax_LOD.gltf", AjaxFolder + "/Generated"),
+            hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "HullBlack", "HullOchre", "BottomWood", "HullWhite" }, maxAboveDeck = 3f },
+        };
+
         static ShipProfile Profile = Frigate;
         /// <summary>Every ship of the game, in the order of the choice window; the first one is the default.</summary>
-        static ShipProfile[] AllShips => new[] { Frigate, Victory, Trinidad };
+        static ShipProfile[] AllShips => new[] { Frigate, Victory, Trinidad, Richard, Ajax };
         public const string GameScenePath = "Assets/_Project/Scenes/Game.unity";
         /// <summary>Aim overlay and spray materials: made once per scene build (every ship refers to the same ones).</summary>
         static bool sharedMaterialsMade;
@@ -539,6 +614,7 @@ namespace SailingGame.EditorTools
             model.name = "Model";
             model.transform.SetParent(ship.transform, false);
             var hull = ship.AddComponent<ShipHull>();
+            hull.shipClass = Profile.name;   // per-ship tables (ShipLanterns) find the ship by it; copies keep it
             MeasureHull(ship, hull);
             bowDir = FindBowDirection(ship, hull);
             hull.bowSign = ship.transform.InverseTransformDirection(bowDir).z >= 0f ? 1f : -1f;
@@ -793,12 +869,19 @@ namespace SailingGame.EditorTools
         {
             var root = ship.transform;
             var points = new List<Vector3>(700000);
+            var shell = new List<Vector3>(100000);   // the generated ships' "Hull" part: planking, bulwarks, decks
             foreach (var mf in ship.GetComponentsInChildren<MeshFilter>())
             {
                 var mesh = mf.sharedMesh;
                 if (mesh == null) continue;
                 Matrix4x4 m = root.worldToLocalMatrix * mf.transform.localToWorldMatrix;
-                foreach (var v in mesh.vertices) points.Add(m.MultiplyPoint3x4(v));
+                bool isShell = mf.name == "Hull" || (mf.transform.parent != null && mf.transform.parent.name == "Hull");
+                foreach (var v in mesh.vertices)
+                {
+                    var p = m.MultiplyPoint3x4(v);
+                    points.Add(p);
+                    if (isShell) shell.Add(p);
+                }
             }
             if (points.Count == 0)
             {
@@ -850,17 +933,72 @@ namespace SailingGame.EditorTools
                 float t = (p.z - mzMin) / Mathf.Max(mzMax - mzMin, 0.01f);
                 if (t < 0f || t > 1f) continue;
                 int i = Mathf.Clamp(Mathf.RoundToInt(t * (ShipHull.Slices - 1)), 0, ShipHull.Slices - 1);
-                for (int k = 0; k < ShipHull.Levels; k++)
+                for (int k = 0; k < levelY.Length; k++)
                 {
                     if (Mathf.Abs(p.y - levelY[k]) > band) continue;
                     int idx = i * ShipHull.Levels + k;
                     maskWidths[idx] = Mathf.Max(maskWidths[idx], Mathf.Abs(p.x - cx));
                 }
             }
+            // Over the deck (MECHANICS.md M8.7): the hull shell's half-width at deck + 0, 1, 2, 3 m, from the "Hull" part
+            // only (guns, channels, catheads and carvings stick out past the side). A wide stern above a narrow
+            // waterline is then covered: min(waterline, deck) left the aft ~6 m of the quarterdeck unmasked and the
+            // sea showed over the stern corners. A level the shell does not reach takes the one below it. Ships
+            // without a "Hull" part (Aleksandr) keep min(waterline, deck), as before.
+            int A = ShipHull.AboveDeckLevel;
+            float shellZMin = float.MaxValue, shellZMax = float.MinValue;
+            // Width near the slice itself (within a quarter of the spacing), not over the whole bin: at a fine bow
+            // the bin's widest end overshot the stem by ~1 m. A slice with no shell there takes the whole bin
+            var near = new float[ShipHull.Slices * ShipHull.AboveDeckCount];
+            var whole = new float[ShipHull.Slices * ShipHull.AboveDeckCount];
+            foreach (var p in shell)
+            {
+                if (p.y < deck - band || p.y > deck + ShipHull.AboveDeckCount - 1 + band) continue;
+                shellZMin = Mathf.Min(shellZMin, p.z); shellZMax = Mathf.Max(shellZMax, p.z);
+                float t = (p.z - mzMin) / Mathf.Max(mzMax - mzMin, 0.01f);
+                if (t < 0f || t > 1f) continue;
+                float f = t * (ShipHull.Slices - 1);
+                int i = Mathf.Clamp(Mathf.RoundToInt(f), 0, ShipHull.Slices - 1);
+                bool isNear = Mathf.Abs(f - i) <= 0.25f;
+                for (int k = 0; k < ShipHull.AboveDeckCount; k++)
+                {
+                    if (Mathf.Abs(p.y - (deck + k)) > band) continue;
+                    int idx = i * ShipHull.AboveDeckCount + k;
+                    float w = Mathf.Abs(p.x - cx);
+                    whole[idx] = Mathf.Max(whole[idx], w);
+                    if (isNear) near[idx] = Mathf.Max(near[idx], w);
+                }
+            }
+            for (int i = 0; i < ShipHull.Slices; i++)
+                for (int k = 0; k < ShipHull.AboveDeckCount; k++)
+                {
+                    int idx = i * ShipHull.AboveDeckCount + k;
+                    maskWidths[i * ShipHull.Levels + A + k] = near[idx] > 0f ? near[idx] : whole[idx];
+                }
+            for (int i = 0; i < ShipHull.Slices; i++)
+            {
+                int b = i * ShipHull.Levels;
+                if (shell.Count == 0)
+                {
+                    float old = Mathf.Min(maskWidths[b + 2], maskWidths[b + 3]);
+                    for (int k = 0; k < ShipHull.AboveDeckCount; k++) maskWidths[b + A + k] = old;
+                    continue;
+                }
+                for (int k = 1; k < ShipHull.AboveDeckCount; k++)
+                    if (maskWidths[b + A + k] <= 0f) maskWidths[b + A + k] = maskWidths[b + A + k - 1];
+            }
             hull.maskZMin = mzMin;
             hull.maskZMax = mzMax;
             hull.maskHalfWidths = maskWidths;
+            // the over-deck mask ends where the shell does (BHR's stern balcony and carvings reach past the transom)
+            bool hasShell = shellZMax > shellZMin;
+            hull.maskShellZMin = hasShell ? shellZMin : 0f;
+            hull.maskShellZMax = hasShell ? shellZMax : 0f;
             hull.maskTopY = deck + 5f;
+            Debug.Log(hasShell
+                ? $"[HullMask] {Profile.name}: over the deck from the Hull shell, z {shellZMin:F2}..{shellZMax:F2} (mask {mzMin:F2}..{mzMax:F2}); " +
+                  $"end slices 0 / 15 at deck +0 m: {maskWidths[A]:F2} / {maskWidths[(ShipHull.Slices - 1) * ShipHull.Levels + A]:F2}"
+                : $"[HullMask] {Profile.name}: no Hull part, over the deck min(waterline, deck) as before");
 
             hull.centerX = cx;
             hull.zMin = zMin;
@@ -878,10 +1016,17 @@ namespace SailingGame.EditorTools
         {
             foreach (var r in ship.GetComponentsInChildren<Renderer>())
             {
-                foreach (var m in r.sharedMaterials)
+                var mats = r.sharedMaterials;
+                var mesh = r.TryGetComponent<MeshFilter>(out var mf) ? mf.sharedMesh : null;
+                for (int i = 0; i < mats.Length; i++)
                 {
+                    var m = mats[i];
                     if (m == null || !m.name.Contains("FigureHead")) continue;
-                    float z = ship.transform.InverseTransformPoint(r.bounds.center).z;
+                    // The figurehead's own submesh, not the whole part: the part carrying it (HullDetails) also holds the
+                    // stern's carving, and its middle can lie aft of amidships (Santisima Trinidad, issue #105)
+                    Vector3 c = mesh != null && i < mesh.subMeshCount
+                        ? r.transform.TransformPoint(mesh.GetSubMesh(i).bounds.center) : r.bounds.center;
+                    float z = ship.transform.InverseTransformPoint(c).z;
                     float mid = (hull.zMin + hull.zMax) * 0.5f;
                     return ship.transform.TransformDirection(z < mid ? Vector3.back : Vector3.forward);
                 }

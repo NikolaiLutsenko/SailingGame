@@ -40,6 +40,15 @@ namespace SailingGame.Ocean
         [Header("Shape")]
         [Tooltip("Overall wave height multiplier")]
         [Range(0f, 3f)] public float heightScale = 0.85f;
+
+        /// <summary>
+        /// Energy multiplier on top of <see cref="heightScale"/>, the same for the card's sea (look) and <see cref="OceanCpu"/> (hulls, arena).
+        /// The h0(k) normalisation gives ~8–9× too much energy (~3× too high): the Gaussian's E|g|² = 2, h(k) + conj(h0(−k)) counts
+        /// every wave twice, the spread integrates to ~1.15 — a 12.5 m/s storm made Hs ≈ 8.5 m (real ~2.3 m), ships pitched 20°.
+        /// 2026-12-12 (user, #109): waves ÷1.5 in height = energy ×(1/1.5)² = 4/9. MECHANICS.md → M8.1.
+        /// </summary>
+        public const float SpectrumEnergyScale = 4f / 9f;
+        float SpectrumScale => heightScale * SpectrumEnergyScale;
         [Tooltip("Horizontal displacement. Higher = sharper crests")]
         [Range(0f, 2f)] public float choppiness = 1.1f;
         [Tooltip("Suppresses very short waves")]
@@ -188,7 +197,7 @@ namespace SailingGame.Ocean
             SpectrumNumbers(out float alpha, out float peakOmega, out float windAngle, out float b1, out float b2);
             return new OceanCpu.Spectrum
             {
-                lengthScales = lengthScales, cut1 = b1, cut2 = b2, seed = (uint)seed, scale = heightScale, windAngle = windAngle,
+                lengthScales = lengthScales, cut1 = b1, cut2 = b2, seed = (uint)seed, scale = SpectrumScale, windAngle = windAngle,
                 spreadBlend = spreadBlend, swell = swell, alpha = alpha, peakOmega = peakOmega, gamma = peakEnhancement,
                 shortWavesFade = shortWavesFade, depth = depth,
             };
@@ -336,7 +345,7 @@ namespace SailingGame.Ocean
             compute.SetVector("_CutoffsLow", new Vector4(0.0001f, b1, b2, 0f));
             compute.SetVector("_CutoffsHigh", new Vector4(b1, b2, 9999f, 0f));
             compute.SetInt("_Seed", seed);
-            compute.SetFloat("_Scale", heightScale);
+            compute.SetFloat("_Scale", SpectrumScale);
             compute.SetFloat("_WindAngle", windAngle);
             compute.SetFloat("_SpreadBlend", spreadBlend);
             compute.SetFloat("_Swell", swell);

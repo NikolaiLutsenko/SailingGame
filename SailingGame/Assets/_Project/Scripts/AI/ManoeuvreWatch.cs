@@ -49,6 +49,7 @@ namespace SailingGame.AI
             // the turn
             public bool turning; public int sign; public float t0, total, stillSince, lastMoveAt, totalAtMove;
             public float speedIn, speedMin, sailIn, sailMin, twaIn, minAbsTwa, helmMax, plan, planDeg;
+            public float wantLast; public int wantJumps; public ShipAI ai;   // #104: the bot's wanted heading jumping > 30° in the turn
             public bool throughWind, throughStern; public float lastTwa; public string modeIn; public View viewIn;
             // the sail cut
             public float sailRef; public bool cutting; public float cutT0, cutFrom, cutLow, cutSpeedIn, cutSpeedMin; public string cutMode; public View cutView;
@@ -161,6 +162,7 @@ namespace SailingGame.AI
                     var ai = ship.GetComponent<ShipAI>();
                     tr.plan = ai != null ? ai.LastTurnPlan : -1f;   // what the bot's turn model reckoned it would take
                     tr.planDeg = ai != null ? ai.LastTurnPlanDeg : 0f;   // ...and for how many degrees (v41)
+                    tr.ai = ai; tr.wantJumps = 0; tr.wantLast = ai != null ? ai.WantedHeading : 0f;
                 }
             }
             else
@@ -170,6 +172,9 @@ namespace SailingGame.AI
                 tr.sailMin = Mathf.Min(tr.sailMin, h.SailSet);
                 tr.minAbsTwa = Mathf.Min(tr.minAbsTwa, Mathf.Abs(twa));
                 tr.helmMax = Mathf.Max(tr.helmMax, Mathf.Abs(h.HelmOrder));
+                // 2026-12-12 (#104): the record's turn is one swing, which may carry several orders; the plan is the first
+                // one's. A jump of the wanted heading over 30° is a new order: "wantJumps" 0 = the turn went where it was planned
+                if (tr.ai != null && Mathf.Abs(Mathf.DeltaAngle(tr.wantLast, tr.ai.WantedHeading)) > 30f) { tr.wantJumps++; tr.wantLast = tr.ai.WantedHeading; }
                 bool onward = rate * tr.sign >= turnEnd;
                 if (onward) { tr.lastMoveAt = Time.time; tr.totalAtMove = tr.total; tr.stillSince = -1f; }
                 else if (tr.stillSince < 0f) tr.stillSince = Time.time;
@@ -221,7 +226,7 @@ namespace SailingGame.AI
             N("speedIn", tr.speedIn); N("speedMin", tr.speedMin); N("speedOut", h.Speed);
             N("sailIn", tr.sailIn); N("sailMin", tr.sailMin); N("sailOut", h.SailSet);
             N("twaIn", tr.twaIn); N("twaOut", tr.lastTwa); N("twaMin", tr.minAbsTwa); N("helmMax", tr.helmMax);
-            if (tr.plan > 0f) { N("plan", tr.plan); N("planDeg", tr.planDeg); }
+            if (tr.plan > 0f) { N("plan", tr.plan); N("planDeg", tr.planDeg); N("wantJumps", tr.wantJumps); }
             S("modeIn", tr.modeIn); S("modeOut", ModeOf(ship));
             Views(ship, tr.viewIn, now);
             Write(ship, "turn", kind, deg, dur);

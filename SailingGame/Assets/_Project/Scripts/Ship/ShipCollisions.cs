@@ -102,9 +102,9 @@ namespace SailingGame.Ship
         [Tooltip("Below this speed into the ground she only touches: no damage, m/s")]
         public float minShoreSpeed = 1f;
         [Tooltip("Hull lost, share of hullHPMax per (m/s)² of the speed into the ground (on rock; × softBottom on sand or mud)")]
-        public float shoreHullShare = 0.004f;
+        public float shoreHullShare = 0.002f;   // 2026-12-12 (#104, the user: "one blow took half his hull"): was 0.004
         [Tooltip("At most this share of hullHPMax from one blow")]
-        [Range(0f, 1f)] public float maxShoreHullShare = 0.4f;
+        [Range(0f, 1f)] public float maxShoreHullShare = 0.2f;   // 2026-12-12 (#104): was 0.4
         [Tooltip("Sand, mud, beach, grass: this share of the rock's damage, and no holes")]
         [Range(0f, 1f)] public float softBottom = 0.5f;
         [Tooltip("Planking stove in below the water on rock or reef, m² per whole hullHPMax lost (25% → 0.2 m²)")]
@@ -114,7 +114,7 @@ namespace SailingGame.Ship
         [Tooltip("Men killed, share of crewMax per m/s above shoreCrewSpeed")]
         public float shoreCrewShare = 0.006f;
         [Tooltip("The same ship is not damaged by the ground again sooner than this, s")]
-        public float shoreCooldown = 1f;
+        public float shoreCooldown = 3f;   // 2026-12-12 (#104): was 1
 
         [Header("Ice (M21)")]
         [Tooltip("Friction along an iceberg (ice is slippery)")]

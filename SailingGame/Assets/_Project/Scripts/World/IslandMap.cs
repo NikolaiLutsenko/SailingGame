@@ -221,7 +221,7 @@ namespace SailingGame.World
             Instance = this;
             OceanFFT.WaveScaleAt = WaveScale;
             PushWater();
-            if (Application.isPlaying && !HoldFirstMap && !SeededOnly) StartNext();
+            if (Application.isPlaying && !HoldFirstMap && !SeededOnly && SailingGame.Core.GameSettings.PrepareNextMap) StartNext();
         }
 
         void OnDisable()
@@ -274,7 +274,7 @@ namespace SailingGame.World
             Debug.Log($"[Map] seed {lastSeed}: {Map.theme}, {(Map.ice != null ? $"{Map.ice.iceShare:P0} ice, {Map.ice.bergs.Count} icebergs, {Map.ice.passages} passages ({Map.ice.blocked} choked)" : $"{Map.style}, {Map.islands.Count} islands")}; " +
                       $"start spot {(found ? "found" : "NOT found")} in {t.ElapsedMilliseconds} ms");
             Changed?.Invoke(this);
-            if (newMapEachBattle) StartNext();
+            if (newMapEachBattle && SailingGame.Core.GameSettings.PrepareNextMap) StartNext();   // off: the new battle window begins it (issue 108)
         }
 
         /// <summary>Where a battle may start: the map, or on the northern one its icebergs and thick floes (M21.1).</summary>
@@ -740,11 +740,12 @@ namespace SailingGame.World
             seed = 0;   // a seed typed in the inspector is used once
             int s = pendingSeed, hr = heightmapResolution, ar = alphamapResolution;
             var st = settings;
+            pendingGameFile = null;
             if (nextIce)
             {
                 var ip = pendingProgress = new BuildProgress();
                 float size = st.mapSize * st.worldScale;
-                string iceFile = GameCachePath(s, true, st, 0, 0, 0, null);   // the test slots' map cache (M11.9); null when off
+                string iceFile = pendingGameFile = GameCachePath(s, true, st, 0, 0, 0, null);   // the test slots' map cache (M11.9); null when off
                 pending = iceFile != null ? Task.Run(() => BuildGameCached(iceFile, s, () => BuildIce(s, size, ip), ip))
                                           : Task.Run(() => BuildIce(s, size, ip));
                 return;
@@ -754,7 +755,7 @@ namespace SailingGame.World
             IslandFlora.Settings? fs = fl != null && !NoFlora ? fl.Capture() : (IslandFlora.Settings?)null;
             var p = pendingProgress = new BuildProgress();
             string cached = given ? CachePath(s, st, hr) : null;   // null outside the arena's map pool (M20.10)
-            string gameFile = cached == null ? GameCachePath(s, false, st, hr, ar, blur, fs) : null;   // the test slots' (M11.9)
+            string gameFile = pendingGameFile = cached == null ? GameCachePath(s, false, st, hr, ar, blur, fs) : null;   // the test slots' (M11.9)
             pending = cached != null ? Task.Run(() => BuildCached(cached, s, st, hr, ar, blur, fs, p))
                     : gameFile != null ? Task.Run(() => BuildGameCached(gameFile, s, () => Build(s, st, hr, ar, blur, fs, p), p))
                                      : Task.Run(() => Build(s, st, hr, ar, blur, fs, p));
@@ -774,6 +775,7 @@ namespace SailingGame.World
             }
             pending = null;
             if (t.ElapsedMilliseconds > 50) Debug.Log($"[Map] waited {t.ElapsedMilliseconds} ms for the map");
+            SaveTaken(b, pendingSeed);   // the test slots' map cache: only a map a battle is fought on (issue 108)
             return b;
         }
 

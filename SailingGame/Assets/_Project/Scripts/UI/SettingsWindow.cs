@@ -68,7 +68,7 @@ namespace SailingGame.UI
             Styles();
             GUI.depth = -200;
 
-            const float w = 560f, h = 510f, pad = 30f, rowH = 36f, step = 50f;
+            const float w = 560f, h = 590f, pad = 30f, rowH = 36f, step = 50f;
             var box = new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
             var color = GUI.color; GUI.color = Back;
             GUI.DrawTexture(box, Texture2D.whiteTexture);
@@ -96,8 +96,15 @@ namespace SailingGame.UI
             pick = Choice(row, "Розмір текстур", TextureNames, at);
             if (pick != at) GameSettings.TextureSize = GameSettings.TextureSizes[pick];
 
-            // the test quick start (M11.9): this game folder's own, not the registry's
             row.y += step;
+            at = GameSettings.PrepareNextMap ? 1 : 0;
+            pick = Choice(row, "Готувати мапу наперед", OnOff, at);
+            if (pick != at) GameSettings.PrepareNextMap = pick == 1;
+            GUI.Label(new Rect(row.x, row.y + rowH, row.width, 40f),
+                "Мапа наступного бою генерується у фоні, поки йде бій. Вимк — менше навантаження в бою, але вікно «Новий бій» чекатиме мапу ~15 с.", hint);
+
+            // the test quick start (M11.9): this game folder's own, not the registry's
+            row.y += step + 30f;
             bool quick = GUI.Toggle(new Rect(row.x, row.y, row.width, rowH), QuickStart.Enabled, "  Швидкий старт (тест)", toggle);
             if (quick != QuickStart.Enabled) QuickStart.Enabled = quick;
             GUI.Label(new Rect(row.x, row.y + rowH - 4f, row.width, 40f),

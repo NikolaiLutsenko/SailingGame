@@ -491,6 +491,19 @@ namespace SailingGame.Combat
         }
 
         /// <summary>
+        /// Arena scenarios only (AI/ArenaScenarios, MECHANICS.md M20.13; nothing in the game calls it): a side loaded with
+        /// this shot and ready now, as <see cref="ResetForBattle"/> leaves it with round shot. The selected shot is not touched.
+        /// </summary>
+        public void LoadForScenario(Broadside side, int ammoIndex)
+        {
+            if (side == Broadside.Other) return;
+            int s = (int)side;
+            loadedAmmo[s] = Mathf.Clamp(ammoIndex, 0, ammoTypes.Length - 1);
+            readyAt[s] = Time.time;
+            reloadStart[s] = float.NegativeInfinity;
+        }
+
+        /// <summary>
         /// A new battle (#102; M11 "a new battle starts clean"): round shot in both sides, both loaded and ready now, nothing
         /// left of the last battle's firing — its reload (in ≈ 20% of arena battles a side was still reloading at second 0,
         /// 12 s on average, up to 50), the knock-back by hits, an order queued, guns of a broadside not gone off yet; the next

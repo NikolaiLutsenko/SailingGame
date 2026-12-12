@@ -5,7 +5,7 @@ using UnityEngine.Rendering.Universal;
 namespace SailingGame.Core
 {
     /// <summary>
-    /// The player's settings: sound volume, VSync, anti-aliasing, texture size. Kept in PlayerPrefs (the registry, by
+    /// The player's settings: sound volume, VSync, anti-aliasing, texture size, the next map made ahead. Kept in PlayerPrefs (the registry, by
     /// company and product name), so a rebuild or a new version does not reset them. Set in UI/SettingsWindow, in force
     /// at once. The arena and the capture runs ignore them: their numbers must not depend on them. MECHANICS.md → M11.7.
     /// </summary>
@@ -17,12 +17,13 @@ namespace SailingGame.Core
         public static readonly int[] TextureSizes = { 1024, 2048, 4096 };
 
         const string VolumeKey = "Settings.Volume", VSyncKey = "Settings.VSync", AntiAliasingKey = "Settings.AntiAliasing",
-            TextureKey = "Settings.TextureSize";
+            TextureKey = "Settings.TextureSize", PrepareMapKey = "Settings.PrepareNextMap";
 
         static float volume = 1f;
         static bool vsync;
         static int antiAliasing = 4, textureSize = 4096;
-        static bool ignored;
+        static bool ignored, capture;
+        static bool prepareNextMap = true;
 
         public static float Volume
         {
@@ -51,6 +52,17 @@ namespace SailingGame.Core
             set { textureSize = value; PlayerPrefs.SetInt(TextureKey, value); ApplyTextures(); }
         }
 
+        /// <summary>
+        /// The next battle's map made on a worker ahead of time — during a battle and while the main menu shows — so the new
+        /// battle window has it at once (issue 108). Off: it is begun when the window opens, which then waits for it.
+        /// Always off in the capture runs (their measured window has no map being made behind it); the arena keeps it.
+        /// </summary>
+        public static bool PrepareNextMap
+        {
+            get => prepareNextMap && !capture;
+            set { prepareNextMap = value; PlayerPrefs.SetInt(PrepareMapKey, value ? 1 : 0); }
+        }
+
         /// <summary>To the disk now, not at the game's exit (which a crash would skip).</summary>
         public static void Save()
         {
@@ -61,7 +73,7 @@ namespace SailingGame.Core
         // Into both logs: a frame time in perf.log means nothing without these
         static void Report()
         {
-            string line = $"[settings] vsync {(vsync ? 1 : 0)} | anti-aliasing {antiAliasing}x | textures {textureSize} | volume {volume * 100f:F0}%";
+            string line = $"[settings] vsync {(vsync ? 1 : 0)} | anti-aliasing {antiAliasing}x | textures {textureSize} | volume {volume * 100f:F0}% | next map ahead {(PrepareNextMap ? 1 : 0)}";
             Debug.Log(line);
             HitchLog.Write?.Invoke(line);
         }
@@ -70,12 +82,15 @@ namespace SailingGame.Core
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void Load()
         {
-            ignored = Array.Exists(Environment.GetCommandLineArgs(), a => a == "-arena" || a.StartsWith("-capture"));
+            var args = Environment.GetCommandLineArgs();
+            capture = Array.Exists(args, a => a.StartsWith("-capture"));
+            ignored = capture || Array.Exists(args, a => a == "-arena");
             if (ignored) return;
             volume = Mathf.Clamp01(PlayerPrefs.GetFloat(VolumeKey, 1f));
             vsync = PlayerPrefs.GetInt(VSyncKey, 0) != 0;
             antiAliasing = OneOf(AntiAliasingLevels, PlayerPrefs.GetInt(AntiAliasingKey, 4), 4);
             textureSize = OneOf(TextureSizes, PlayerPrefs.GetInt(TextureKey, 4096), 4096);
+            prepareNextMap = PlayerPrefs.GetInt(PrepareMapKey, 1) != 0;
 #if UNITY_EDITOR
             RestoreOnExit();
 #endif
