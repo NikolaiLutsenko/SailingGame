@@ -271,6 +271,12 @@ namespace SailingGame.UI
             }
             if (Toggle(0, c.show, "Clouds on", "Clouds off")) c.show = !c.show;
             if (Toggle(1, c.probeFreeze, "Clouds frozen", "Clouds moving")) c.probeFreeze = !c.probeFreeze;
+            // Issue #58: the thin-cloud step, to compare
+            y += Lh + 2f;
+            if (Toggle(0, c.thinEmptyOnly, "Thin: empty only", "Thin: all thin")) c.thinEmptyOnly = !c.thinEmptyOnly;
+            y += Lh + 2f;
+            Tuned(x, ref y, width, "Thin step ×", ref c.thinStep, 1f, 4f, v => $"×{v:F1}");
+            y -= Lh + 2f;
             // The march's heat map (issue #58): what each sky pixel cost, instead of the clouds
             y += Lh + 2f;
             GUI.color = c.heat > 0 ? Gold : Color.white;

@@ -32,6 +32,8 @@ Shader "Hidden/SailingGame/Clouds"
     float4 _CloudLight;       // x: forward scattering g; y: back g; z: share of back; w: ambient
     float _CloudLightEvery;   // the light toward the sun is measured on every n-th step inside a cloud, reused between
     float _CloudLightSimple;  // 1: the lighter light toward the sun everywhere (in the snow, under a grey dim sun)
+    float _CloudThinStep;     // issue #58: × the step inside a cloud where it is thin (density 0 → this, 0.3 and up → 1)
+    float _CloudThinEmpty;    // 1: only where the density is 0 (the 3D levels' reach round a cloud, nothing found there)
     float _CloudHeat;         // CLOUD_HEAT: 1 steps, 2 density samples, 3 light measured, 4 why the ray ended (issue #58)
     float4 _CloudLod;         // x: near light detail to, m; y: map-only light from, m; z: step inside a cloud, share of
                               // the distance; w: how much darker the crevices are in the sky's light
@@ -343,6 +345,17 @@ Shader "Hidden/SailingGame/Clouds"
                     // stacked up (2026-12-09, the user's screenshot); and half as long on its surface
                     if (shape <= 0.0)
                         stepIn *= (0.5 + frac(jitter + s * 0.618034)) * (anvilDens > 0.3 ? 1.0 : 0.5);
+                    // Thin cloud (issue #58: the haze and edges took 60–90 density samples a pixel, the solid ~10–20):
+                    // longer steps where the density is low — each its own length (× 0.5–1.5 of the lengthening, moved
+                    // every frame; the history averages it): one length for all drew horizontal lines on the clouds
+                    float thinW = _CloudThinEmpty > 0.5 ? (dens > 0.001 ? 0.0 : 1.0) : 1.0 - saturate(dens / 0.3);
+                    float thinK = 1.0 + (_CloudThinStep - 1.0) * thinW * (0.5 + frac(jitter * 3.17 + s * 0.618034));
+                    // ... up to 100 m a step: far, where the step is 90–200 m already, a longer one skipped through the
+                    // thin clouds at 15–40 km — they sparkled and striped (2026-12-12, the user)
+                    thinK = min(thinK, max(100.0 / small, 1.0));
+                    // ... and not on a cumulonimbus (its share in the map, as its coarse noise): its steps are long deep in
+                    // it already, even ×1.2 striped it faintly (the user). An anvil's steps (stepIn) are not lengthened
+                    thinK = lerp(thinK, 1.0, saturate(m.w * 5.0) * _CloudStorm.z);
                     if (dens > 0.001)
                     {
                         if (tFirst < 0.0) tFirst = t;
@@ -381,7 +394,7 @@ Shader "Hidden/SailingGame/Clouds"
                                 * exp(-max(an.y - h, 0.0) * 0.7 * _CloudLayer.z * 0.06);
                         amb *= 1.0 - _CloudLod.w * crevice;   // the sky reaches into crevices less
                         float3 S = (sunCol * lit + amb) * sigma;
-                        float Ts = exp(-sigma * (shape <= 0.0 ? stepIn : small));
+                        float Ts = exp(-sigma * (shape <= 0.0 ? stepIn : small * thinK));
                         float haze = exp(-t / _CloudRay.y);
                         col += T * lerp(sky * skyScale * (1.0 - Ts), (S - S * Ts) / max(sigma, 1e-6), haze);
                         T *= Ts;
@@ -390,7 +403,7 @@ Shader "Hidden/SailingGame/Clouds"
                     // A tall cloud's finest detail is its lumps, not billows: longer steps in it (× up to 2.5), only deep
                     // inside, where the density is full (2026-12-09: on its surface they cut it into terraces, twice —
                     // with a softer edge too, as horizontal lines)
-                    t += shape <= 0.0 ? stepIn : small * (1.0 + 1.8 * (1.0 - CloudTallK(m)) * saturate((dens - 0.6) * 2.5));
+                    t += shape <= 0.0 ? stepIn : small * thinK * (1.0 + 1.8 * (1.0 - CloudTallK(m)) * saturate((dens - 0.6) * 2.5));
                 }
             #if defined(CLOUD_HEAT)
                 {

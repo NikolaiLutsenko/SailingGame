@@ -86,6 +86,10 @@ namespace SailingGame.Weather
         [Header("Detail by distance (E1)")]
         [Tooltip("Step inside a cloud, share of the distance (12…200 m)")]
         public float fineStepShare = 0.006f;
+        [Tooltip("Issue #58: × the step inside a cloud where it is thin (density 0 → this, 0.3 and up → 1); 1 = off")]
+        [Range(1f, 4f)] public float thinStep = 2f;
+        [Tooltip("Issue #58: the longer step only where the density is 0 (no light error there), not in all thin cloud")]
+        public bool thinEmptyOnly = true;
         [Tooltip("Inside a cloud the light toward the sun is measured on every n-th step, reused between (1 = every step)")]
         [Range(1, 4)] public int lightEvery = 2;
         // Debug (F11 → Frozen): every cloud motion (life, drift, rising billows) stopped, for A/B in one view
@@ -174,7 +178,7 @@ namespace SailingGame.Weather
             RayId = Shader.PropertyToID("_CloudRay"), LodId = Shader.PropertyToID("_CloudLod"),
             LightEveryId = Shader.PropertyToID("_CloudLightEvery"), LightSimpleId = Shader.PropertyToID("_CloudLightSimple"), BaseId = Shader.PropertyToID("_CloudBase"),
             ReflectId = Shader.PropertyToID("_CloudReflect"), SkyLookId = Shader.PropertyToID("_WeatherSkyLook"),
-            ErosionId = Shader.PropertyToID("_CloudErosion"), ErodeId = Shader.PropertyToID("_CloudErode"), DeepSkipId = Shader.PropertyToID("_CloudDeepSkip"), WispId = Shader.PropertyToID("_CloudWisp"),
+            ErosionId = Shader.PropertyToID("_CloudErosion"), ErodeId = Shader.PropertyToID("_CloudErode"), ThinStepId = Shader.PropertyToID("_CloudThinStep"), ThinEmptyId = Shader.PropertyToID("_CloudThinEmpty"), DeepSkipId = Shader.PropertyToID("_CloudDeepSkip"), WispId = Shader.PropertyToID("_CloudWisp"),
             ErosionOutId = Shader.PropertyToID("_ErosionOut"),
             FarMapId = Shader.PropertyToID("_CloudMapFar"), FarRectId = Shader.PropertyToID("_CloudMapFarRect"), FarId = Shader.PropertyToID("_CloudFar"), DetailLightId = Shader.PropertyToID("_CloudDetailLight"), LightId = Shader.PropertyToID("_CloudLight"),
             DetailOutId = Shader.PropertyToID("_DetailOut"), MapOutId = Shader.PropertyToID("_MapOut"),
@@ -540,6 +544,8 @@ namespace SailingGame.Weather
             material.SetVector(DetailLightId, new Vector4(Mathf.Max(detailShadow, 0f), multiScatter, nearSteps, 0f));
             material.SetFloat(LightEveryId, thrift ? 4f : Mathf.Max(lightEvery, 1));
             material.SetFloat(LightSimpleId, thrift || sweepLightSimple ? 1f : 0f);
+            material.SetFloat(ThinStepId, Mathf.Max(thinStep, 1f));
+            material.SetFloat(ThinEmptyId, thinEmptyOnly ? 1f : 0f);
             if (heat > 0) material.EnableKeyword("CLOUD_HEAT"); else material.DisableKeyword("CLOUD_HEAT");
             material.SetFloat(HeatId, heat);
             material.SetVector(LodId, new Vector4(Mathf.Max(nearLight, 1f), Mathf.Max(farLight, nearLight), Mathf.Clamp(fineStepShare * (thrift ? 1.6f : 1f), 0.001f, 0.05f), creviceDark));
