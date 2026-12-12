@@ -25,13 +25,19 @@ float3 OceanIslandSample(float2 xz)
     return SAMPLE_TEXTURE2D_LOD(_IslandMapTex, sampler_IslandMapTex, uv, 0).xyz;
 }
 
-// Top of the land and its woods at a point, m (the sea's mirror walks it); far below the sea off the map
-float OceanIslandTop(float2 xz)
+// What the sea mirrors besides the sky (World/IslandMap.PushMirror): the islands' water map above (top in .w, distance
+// to the shore in .y) or, in the north, the icebergs' (top in .x, distance to the nearest berg in .y; #65, M21.6)
+TEXTURE2D(_MirrorMapTex); SAMPLER(sampler_MirrorMapTex);
+float4 _MirrorMapParams;   // as _IslandMapParams
+float4 _MirrorMapInfo;     // x = on, y = ice (its colour), z = 1: the top is in .x, not .w
+
+// The mirror map at a point: x = top (m), y = distance to it (m); onMap = false past its edge (open sea from there on)
+float2 MirrorMapAt(float2 xz, out bool onMap)
 {
-    if (_IslandMapParams2.x < 0.5) return -1000.0;
-    float2 uv = ((xz - _IslandMapParams.xy) * _IslandMapParams.z + 0.5) / _IslandMapParams.w;
-    if (any(uv < 0.0) || any(uv > 1.0)) return -1000.0;
-    return SAMPLE_TEXTURE2D_LOD(_IslandMapTex, sampler_IslandMapTex, uv, 0).w;
+    float2 uv = ((xz - _MirrorMapParams.xy) * _MirrorMapParams.z + 0.5) / _MirrorMapParams.w;
+    onMap = all(uv >= 0.0) && all(uv <= 1.0);
+    float4 m = SAMPLE_TEXTURE2D_LOD(_MirrorMapTex, sampler_MirrorMapTex, uv, 0);
+    return float2(_MirrorMapInfo.z > 0.5 ? m.x : m.w, m.y);
 }
 
 // How open to the sea this spot is, 0 (closed lagoon) … 1 (open sea): IslandMap.Exposure, M19.13

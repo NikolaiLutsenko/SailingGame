@@ -97,7 +97,25 @@ namespace SailingGame.MapGen
             b.volumeAbove = inside * cell * cell * cell;
             for (int i = 0; i < levels; i++) Skin(fields[i], b.scale, b.middle, b.corners[i] = new List<V3>(), b.normals[i] = new List<V3>());
             foreach (var p in b.corners[0]) b.top = Math.Max(b.top, p.Y);
+            b.tops = new float[fine.n * fine.n];
+            for (int k = 0; k < fine.n; k++)
+                for (int i = 0; i < fine.n; i++)
+                {
+                    float y = -1f;
+                    for (int j = fine.ny - 1; j >= fine.sea; j--)
+                        if (fine.d[fine.At(i, j, k)] < 0f) { y = (j - fine.sea) * fine.step * b.scale; break; }
+                    b.tops[k * fine.n + i] = y;
+                }
             return b;
+        }
+
+        float[] tops;   // the finest field's columns: the highest ice in each (unit space), −1 = none
+
+        /// <summary>The top of the ice above a spot (unit space), −1 where there is none: the sea's mirror (IslandMap.IceMirror).</summary>
+        public float TopAt(float x, float z)
+        {
+            int i = (int)Math.Floor((x / scale + middle.X + Reach) / solid.step + 0.5f), k = (int)Math.Floor((z / scale + middle.Z + Reach) / solid.step + 0.5f);
+            return i >= 0 && k >= 0 && i < solid.n && k < solid.n ? tops[k * solid.n + i] : -1f;
         }
 
         // ------------------------------------------------------------------ the pieces
