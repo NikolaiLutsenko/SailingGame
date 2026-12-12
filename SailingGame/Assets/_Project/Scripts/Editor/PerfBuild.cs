@@ -37,6 +37,15 @@ namespace SailingGame.EditorTools
                 Debug.LogWarning("Stop Play mode first, then build.");
                 return false;
             }
+            // This copy's game (or an arena run) holds the .exe open: the build would fail only at its very end
+            string exe = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Application.dataPath), outputDir, ExeName));
+            if (IsRunning(exe))
+            {
+                string msg = $"Build Game: {exe} is running (the game or an arena run). Close it first: the build cannot overwrite it.";
+                if (Application.isBatchMode) Debug.LogError(msg);
+                else EditorUtility.DisplayDialog("Build Game", msg, "OK");
+                return false;
+            }
             if (!File.Exists(scenePath))
             {
                 if (Application.isBatchMode) Debug.LogError($"Build Game: no scene {scenePath}");
@@ -106,6 +115,21 @@ namespace SailingGame.EditorTools
                 }
             }
             AssetDatabase.Refresh();
+        }
+
+        /// <summary>Whether a process runs from exactly this .exe; the game of another copy of the project does not count.</summary>
+        static bool IsRunning(string exePath)
+        {
+            foreach (var p in System.Diagnostics.Process.GetProcessesByName(Path.GetFileNameWithoutExtension(ExeName)))
+            {
+                try
+                {
+                    if (string.Equals(Path.GetFullPath(p.MainModule.FileName), exePath, System.StringComparison.OrdinalIgnoreCase)) return true;
+                }
+                catch (System.Exception) { }   // exiting, or not ours to read: not this build's game
+                finally { p.Dispose(); }
+            }
+            return false;
         }
     }
 }

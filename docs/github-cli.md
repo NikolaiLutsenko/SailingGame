@@ -29,7 +29,7 @@ gh project item-create 2 --owner NikolaiLutsenko --title "..." --format json --j
 gh project item-edit --id <id картки> --project-id PVT_kwHOAcic7M4BvZr4 --field-id PVTSSF_lAHOAcic7M4BvZr4zhtdWUA --single-select-option-id <id позначки>
 
 # уся купа: позначка, id картки, ідея
-gh project item-list 2 --owner NikolaiLutsenko --limit 500 --format json --jq '.items[] | select(.content.type=="DraftIssue") | [.idea, .id, .title] | @tsv'
+gh project item-list 2 --owner NikolaiLutsenko --limit 500 --format json --jq '.items[] | select(.content.type=="DraftIssue" and .idea) | [.idea, .id, .title] | @tsv'
 
 # перетворити на issue, далі поставити статус (сам стає Todo)
 gh api graphql -f query='mutation($i:ID!,$r:ID!){convertProjectV2DraftIssueItemToIssue(input:{itemId:$i,repositoryId:$r}){item{id content{... on Issue{number url}}}}}' -f i=<id картки> -f r=R_kgDOWIU4Qw
@@ -49,8 +49,11 @@ gh project item-edit --id <id картки> --project-id PVT_kwHOAcic7M4BvZr4 --
 # рядок Changelog
 gh project item-edit --id <id картки> --project-id PVT_kwHOAcic7M4BvZr4 --field-id PVTF_lAHOAcic7M4BvZr4zhtcjKk --text "..."
 
-# усі записи: рівень, номер, автор, рядок
-gh project item-list 2 --owner NikolaiLutsenko --limit 500 --format json --jq '.items[] | select(.status=="Done" and .impact) | [.impact, "#\(.content.number)", (.assignees // [] | join(",")), .changelog] | @tsv'
+# ще один запис до вже закритої задачі (перший не чіпати): чернетка → id картки, далі Status Done, Impact, Changelog як вище
+gh project item-create 2 --owner NikolaiLutsenko --title "#12: що додано" --format json --jq .id
+
+# усі записи: рівень, номер, автор, рядок (у чернеток номера нема — він у назві)
+gh project item-list 2 --owner NikolaiLutsenko --limit 500 --format json --jq '.items[] | select(.status=="Done" and .impact) | [.impact, (if .content.number then "#\(.content.number)" else .title end), (.assignees // [] | join(",")), .changelog] | @tsv'
 
 # які задачі закрито з дати
 gh issue list --repo NikolaiLutsenko/SailingGame --state closed --search "closed:>=2026-12-11" --json number,closedAt

@@ -5,6 +5,7 @@ using SailingGame.Ocean;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Random = UnityEngine.Random;
+using Time = SailingGame.Core.BattleTime;   // UnityEngine.Time, but the battle clock with the arena's roll seed (M20.12)
 
 namespace SailingGame.Combat
 {
@@ -109,6 +110,9 @@ namespace SailingGame.Combat
             public ShipHitZones glancedOff;  // the ship it already glanced off (it does not glance off her again)
             public int skips;
             public Vector3 skip0, skip1, skip2;
+            // Its identity for the battle's numbers (BattleRng, M20.12): the firing ship's team (-1 = not keyed), her own
+            // broadside key, gun x 1024 + pellet; and how many times it has come out of a hull
+            public int rngShip, rngBroadside, rngShot, exits;
         }
 
         /// <summary>A ball hit a ship.</summary>
@@ -139,6 +143,10 @@ namespace SailingGame.Combat
             public sbyte end;
             /// <summary>Hull, going in: the ball's speed once through the planking (0 = stuck in it), m/s.</summary>
             public float speedAfter;
+            /// <summary>The ball for the battle's numbers (BattleRng, M20.12): the firing ship's team (−1 = not keyed), her
+            /// own broadside key, gun x 1024 + pellet. Unlike <see cref="volley"/> and <see cref="ball"/> (counted across
+            /// every ship and battle) the same in two runs of the same battle.</summary>
+            public int rngShip, rngBroadside, rngShot;
         }
 
         // ------------------------------------------------------------------ broadsides
@@ -148,6 +156,9 @@ namespace SailingGame.Combat
         readonly Dictionary<int, VolleyState> volleys = new Dictionary<int, VolleyState>();
         readonly List<int> volleyDone = new List<int>();
         static int lastVolleyId;
+
+        /// <summary>The arena's seeded battle in a scene loaded anew (M20.12): broadside ids from 1 again, as in a copy just started.</summary>
+        public static void ForgetVolleyIds() => lastVolleyId = 0;
 
         /// <summary>The last ball of a broadside is done (hit or in the sea): its id.</summary>
         public static event Action<int> VolleyLanded;
@@ -281,8 +292,11 @@ namespace SailingGame.Combat
             Graphics.RenderMeshInstanced(renderParams, sphere, 0, warmMatrix);
         }
 
-        /// <summary>A new ball at <paramref name="position"/> with world velocity <paramref name="velocity"/>.</summary>
-        public void Launch(Vector3 position, Vector3 velocity, UnityEngine.Object owner = null, AmmoType ammo = null, bool primary = true, int volley = 0)
+        /// <summary>A new ball at <paramref name="position"/> with world velocity <paramref name="velocity"/>.
+        /// <paramref name="rngShip"/>, <paramref name="rngBroadside"/>, <paramref name="rngShot"/>: who fired it, for the
+        /// battle's numbers (BattleRng, M20.12; the firing ship's team, her own broadside key, gun x 1024 + pellet; −1 = none).</summary>
+        public void Launch(Vector3 position, Vector3 velocity, UnityEngine.Object owner = null, AmmoType ammo = null, bool primary = true, int volley = 0,
+                           int rngShip = -1, int rngBroadside = 0, int rngShot = 0)
         {
             if (volley != 0 && volleys.TryGetValue(volley, out var v)) v.inFlight++;
             else volley = 0;
@@ -290,6 +304,7 @@ namespace SailingGame.Combat
             {
                 pos = position, vel = velocity, owner = owner, ownerShip = (owner as Component)?.gameObject, sail = -1,
                 ammo = ammo, dragK = ammo != null ? ammo.DragK : DragK, primary = primary, id = ++lastBallId, volley = volley,
+                rngShip = rngShip, rngBroadside = rngBroadside, rngShot = rngShot,
             });
         }
 
@@ -481,6 +496,23 @@ namespace SailingGame.Combat
             if (plunge.HasValue) Impact(b.owner, plunge.Value, false);
         }
 
+        /// <summary>
+        /// The random turn of a ball coming out of a hull's far side (up to exitDeflection about a random axis). With the
+        /// arena's roll seed it is keyed by the ball itself (its ship, broadside, gun and pellet, and which exit this is:
+        /// M20.12), not drawn from the shared stream.
+        /// </summary>
+        Quaternion ExitTurn(ref Ball b)
+        {
+            int n = b.exits++;
+            if (!BattleRng.On || b.rngShip < 0)
+                return Quaternion.AngleAxis(Random.Range(-exitDeflection, exitDeflection), Random.onUnitSphere);
+            float angle = Mathf.Lerp(-exitDeflection, exitDeflection, BattleRng.At(b.rngShip, BattleRng.Src.Ball, b.rngBroadside, b.rngShot, n * 3));
+            float z = 2f * BattleRng.At(b.rngShip, BattleRng.Src.Ball, b.rngBroadside, b.rngShot, n * 3 + 1) - 1f;
+            float a = 2f * Mathf.PI * BattleRng.At(b.rngShip, BattleRng.Src.Ball, b.rngBroadside, b.rngShot, n * 3 + 2);
+            float r = Mathf.Sqrt(Mathf.Max(0f, 1f - z * z));
+            return Quaternion.AngleAxis(angle, new Vector3(r * Mathf.Cos(a), r * Mathf.Sin(a), z));
+        }
+
         static Vector3 Penetrate(Vector3 vel, float loss)
         {
             float s = vel.magnitude;
@@ -500,6 +532,7 @@ namespace SailingGame.Combat
             b.hitShip = true;
             using var _ = PerfTimer.Measure("BallHitEvents");   // (inside "Cannonballs": damage, effects, sound, records)
             hit.owner = b.owner; hit.ammo = b.ammo; hit.volley = b.volley; hit.ball = b.id;
+            hit.rngShip = b.rngShip; hit.rngBroadside = b.rngBroadside; hit.rngShot = b.rngShot;
             HitShip?.Invoke(hit);
         }
 
@@ -681,7 +714,7 @@ namespace SailingGame.Combat
                         Vector3 vin = b.vel;
                         b.vel = point.y < water ? Vector3.zero : Penetrate(b.vel, HullLoss(b, s));
                         if (b.vel == Vector3.zero) return false;   // stays inside the ship
-                        b.vel = Quaternion.AngleAxis(Random.Range(-exitDeflection, exitDeflection), Random.onUnitSphere) * b.vel;
+                        b.vel = ExitTurn(ref b) * b.vel;
                         Raise(ref b, s, HitPart.Hull, 0, point, normal, vin, true, false);
                         break;
                     }

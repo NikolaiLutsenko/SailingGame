@@ -525,9 +525,10 @@ namespace SailingGame.Audio
             Play("mast_fall", foot, 1f, 1f, 0.7f);
             var st = StateOf(masts.GetComponentInParent<ShipTeam>());
             if (st != null) PlayLater(1.2f, "crew_wounded", masts.transform, foot, 0.8f);
-            // Her own mast: the men cry out over the sails (near, as if on her deck)
+            // Her own mast: the men cry out over the sails (near, as if on her deck). At the ear, not the ship:
+            // the ear is ≥ 12 m off the hull (camera ≥ 20 m, ear 0.4 of the way in), past this sound's 10 m reach
             if (player != null && masts.GetComponentInParent<ShipTeam>() == player)
-                PlayLater(0.9f, "crew_sail_torn", player.transform, EarPosition, 1f);
+                PlayLater(0.9f, "crew_sail_torn", listener, EarPosition, 1f);
         }
 
         void OnMastLanded(ShipMasts masts, Vector3 foot) => Play("splash_debris", foot, 1f, 0.8f);

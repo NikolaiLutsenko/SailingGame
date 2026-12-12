@@ -229,6 +229,13 @@ namespace SailingGame.EditorTools
         [MenuItem("SailingGame/Create Game Scene")]
         public static void Create() => Create(true);
 
+        /// <summary>Batch: Unity -batchmode -projectPath … -executeMethod SailingGame.EditorTools.GraphicsTestSceneBuilder.CreateBatch</summary>
+        public static void CreateBatch()
+        {
+            Create(false);
+            EditorApplication.Exit(0);
+        }
+
         /// <param name="ask">false: no dialogs (automated runs: ShipViewCapture)</param>
         public static void Create(bool ask)
         {

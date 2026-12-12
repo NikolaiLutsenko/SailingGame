@@ -5,6 +5,7 @@ using SailingGame.Core;
 using SailingGame.MapGen;
 using UnityEngine;
 using Random = UnityEngine.Random;
+using Time = SailingGame.Core.BattleTime;   // UnityEngine.Time, but the battle clock with the arena's roll seed (M20.12)
 
 namespace SailingGame.Ship
 {
@@ -492,6 +493,10 @@ namespace SailingGame.Ship
             {
                 imp.kind = stemA ? Kind.HeadOn : Kind.Sides;
                 shareStriker = shareStruck = stemA ? headOnShare : sideShare;
+                // Neither is the striker: a is (her place in ShipTeam.All). A ship re-enabled after sinking goes to the end
+                // of that list, so on the arena with a roll seed the lower side is a (issue 96): head on only the
+                // "striker" loses her bowsprit (bowRigPerMJ), and that must not hang on the last battle
+                if (BattleRng.On && b.ship.team < a.ship.team) { striker = b; struck = a; }
             }
             // The heavier ship takes less of it, the lighter more
             shareStruck *= MassFactor(struck.rb.mass, striker.rb.mass);
@@ -568,6 +573,24 @@ namespace SailingGame.Ship
 
         class ShoalState { public bool on; public float since, hp, acc; public int holes; public Vector3 point; }
         readonly Dictionary<int, ShoalState> shoals = new Dictionary<int, ShoalState>();
+        static readonly int RngShoalHole = BattleRng.Key("shoal hole"), RngShoalZ = BattleRng.Key("shoal z"), RngShoalSide = BattleRng.Key("shoal side");
+        readonly List<(int, int)> forget = new List<(int, int)>();
+
+        /// <summary>
+        /// A ship set right for a new battle (ShipDamage.Repair): what this keeps of her by instance id — the cooldowns of
+        /// her blows (ships, the shore) and her shoal state — is forgotten, so nothing of the last battle carries into the
+        /// next (issue 96: a collision just before the end skipped the first blow of the next battle; the AI read LastBlow).
+        /// </summary>
+        public void Forget(ShipTeam ship)
+        {
+            if (ship == null) return;
+            int id = ship.GetInstanceID();
+            lastShore.Remove(id);
+            shoals.Remove(id);
+            forget.Clear();
+            foreach (var k in lastDamage.Keys) if (k.Item1 == id || k.Item2 == id) forget.Add(k);
+            foreach (var k in forget) lastDamage.Remove(k);
+        }
 
         /// <summary>
         /// The ship's bottom against the islands' ground (M16.5, M16.6): points along the keel and both bilges, moving with
@@ -695,13 +718,15 @@ namespace SailingGame.Ship
             float pace = share * (0.25f + 0.75f * Mathf.Min(speed / Mathf.Max(shoalFullSpeed, 0.1f), 1.5f));
             float dt = Time.fixedDeltaTime;
             st.acc += shoalHullPerSec * pace * dt * o.damage.hullHPMax;
-            bool hole = Random.value < shoalHolesPerSec * pace * dt;
+            // (her own throws: BattleRng, issue 96 — plain Random off)
+            int team = o.ship.team;
+            bool hole = BattleRng.Value(team, BattleRng.Src.Shoal, RngShoalHole) < shoalHolesPerSec * pace * dt;
             if (st.acc < 5f && !hole) return;   // the hull a few HP at a time (not every step), a hole when it comes
             // A hole: low in one side, somewhere along the part of the keel over the shoal
             var h = o.hull;
-            float z = h.transform.InverseTransformPoint(point).z + Random.Range(-0.15f, 0.15f) * h.Length;
+            float z = h.transform.InverseTransformPoint(point).z + BattleRng.Range(team, BattleRng.Src.Shoal, -0.15f, 0.15f, RngShoalZ) * h.Length;
             z = Mathf.Clamp(z, h.zMin + 1f, h.zMax - 1f);
-            float side = Random.value < 0.5f ? 1f : -1f;
+            float side = BattleRng.Value(team, BattleRng.Src.Shoal, RngShoalSide) < 0.5f ? 1f : -1f;
             Vector3 at = h.transform.TransformPoint(new Vector3(h.centerX + side * h.HalfWidthAt(z), h.waterlineY, z));
             Vector3 outward = h.transform.TransformDirection(new Vector3(side, 0f, 0f));
             var d = o.damage.TakeCollision(at, outward, -outward, st.acc, hole ? shoalHoleArea : 0f, shoalHoleArea, 1, 0f, 0f, gunRadius, 0f,

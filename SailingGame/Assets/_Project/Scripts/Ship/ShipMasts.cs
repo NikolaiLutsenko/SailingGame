@@ -4,6 +4,7 @@ using SailingGame.Combat;
 using SailingGame.Core;
 using SailingGame.Ocean;
 using UnityEngine;
+using Time = SailingGame.Core.BattleTime;   // UnityEngine.Time, but the battle clock with the arena's roll seed (M20.12)
 
 namespace SailingGame.Ship
 {
@@ -99,6 +100,10 @@ namespace SailingGame.Ship
         ShipHitZones zones;
         ShipHull hull;
         Rigidbody rb;
+        ShipTeam team;
+        /// <summary>Her side for BattleRng (ShipTeam.team; 0 without one).</summary>
+        int RngShip => team != null || TryGetComponent(out team) ? team.team : 0;
+        static readonly int RngPart = BattleRng.Key("part");
         float rollStiffness;   // N·m per radian of heel
         /// <summary>The hull's resistance to heeling, N·m per radian (from the waterline's widths).</summary>
         public float RollStiffness => rollStiffness;
@@ -194,7 +199,10 @@ namespace SailingGame.Ship
             MastFell?.Invoke(this, m.pivot.position);
             var st = state[i];
             var parent = m.pivot.parent != null ? m.pivot.parent : transform;
-            var rnd = new System.Random(unchecked(i * 7919 + Environment.TickCount));
+            // Which way it goes, how fast and how it lies change her drag and heel: on the arena with a roll seed the
+            // fall of mast i is her own throw (issue 96, M20.12), else as before
+            var rnd = new System.Random(BattleRng.On ? (int)(BattleRng.Next(RngShip, BattleRng.Src.Mast, i) * 16777216f)
+                                                     : unchecked(i * 7919 + Environment.TickCount));
             float R() => (float)rnd.NextDouble();
             float trait = Hash(i);   // each mast's own character, plus a little chance
 
@@ -763,15 +771,17 @@ namespace SailingGame.Ship
             var parent = p.pivot.parent;
             Vector3 d = parent.InverseTransformDirection(shotVelocity);
             d.y = 0f;
-            if (d.sqrMagnitude < 1e-4f) d = new Vector3(UnityEngine.Random.value < 0.5f ? -1f : 1f, 0f, 0f);
-            d = Quaternion.AngleAxis(UnityEngine.Random.Range(-directionJitter, directionJitter), Vector3.up) * d.normalized;
+            // (her own throws on the arena with a roll seed, issue 96: the part hangs where a ball may still meet it)
+            int sub = RngPart + i * 2 + part;
+            if (d.sqrMagnitude < 1e-4f) d = new Vector3(BattleRng.Value(RngShip, BattleRng.Src.Mast, sub) < 0.5f ? -1f : 1f, 0f, 0f);
+            d = Quaternion.AngleAxis(BattleRng.Range(RngShip, BattleRng.Src.Mast, -directionJitter, directionJitter, sub), Vector3.up) * d.normalized;
             if (Mathf.Abs(d.x) < 0.6f) d = new Vector3((d.x >= 0f ? 1f : -1f) * 0.6f, 0f, (d.z >= 0f ? 1f : -1f) * 0.8f);
             p.axis = Vector3.Cross(Vector3.up, d.normalized).normalized;
             p.down = true;
             p.landed = p.raising = false;
             p.angle = 0f;
-            p.speed = 0.1f + 0.15f * UnityEngine.Random.value;
-            p.rest = Mathf.Lerp(partHang.x, partHang.y, UnityEngine.Random.value);
+            p.speed = 0.1f + 0.15f * BattleRng.Value(RngShip, BattleRng.Src.Mast, sub);
+            p.rest = Mathf.Lerp(partHang.x, partHang.y, BattleRng.Value(RngShip, BattleRng.Src.Mast, sub));
             HideRigOf(i, p);
             UpdateRopes();
             // (the masthead pennant hangs on the topmost part from the start, PivotAt: it goes with it)

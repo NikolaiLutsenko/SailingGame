@@ -9,6 +9,7 @@
 *.uxml     text eol=lf
 *.json     text eol=lf
 *.md       text eol=lf
+Tools/githooks/*  text eol=lf
 *.py       text eol=lf
 
 # Unity YAML (Force Text serialization)

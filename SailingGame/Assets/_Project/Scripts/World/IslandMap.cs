@@ -18,7 +18,7 @@ namespace SailingGame.World
     /// height (<see cref="GroundAt"/>); grounding is step 4.
     /// </summary>
     [ExecuteAlways]
-    public class IslandMap : MonoBehaviour
+    public partial class IslandMap : MonoBehaviour
     {
         public static IslandMap Instance { get; private set; }
 
@@ -221,7 +221,7 @@ namespace SailingGame.World
             Instance = this;
             OceanFFT.WaveScaleAt = WaveScale;
             PushWater();
-            if (Application.isPlaying && !HoldFirstMap) StartNext();
+            if (Application.isPlaying && !HoldFirstMap && !SeededOnly) StartNext();
         }
 
         void OnDisable()
@@ -618,7 +618,7 @@ namespace SailingGame.World
         /// <summary>Makes sure a next map is being made (Play only).</summary>
         public void EnsureNext()
         {
-            if (Application.isPlaying && pending == null) StartNext();
+            if (Application.isPlaying && pending == null && !SeededOnly) StartNext();
         }
 
         /// <summary>The next battle's map from this seed (0 = a random one); the next battle takes it.</summary>
@@ -666,6 +666,12 @@ namespace SailingGame.World
         /// scene — the menu's small map is made first (all cores on it), the battle's after it (EnsureNext).
         /// </summary>
         public static bool HoldFirstMap;
+        /// <summary>
+        /// The arena with a map seed (M20.10): no map is begun without a seed given (<see cref="SetNextSeed"/>). The scene and
+        /// the ship choice window each begin a random map when they wake; the arena threw it away for its own, and with the
+        /// scene loaded anew before every battle (M20.12) that was a whole map built on every core for nothing, every battle.
+        /// </summary>
+        public static bool SeededOnly;
         Task<Built> showcase;
 
         /// <summary>The main menu's map is made (or making it failed): <see cref="PlaceShowcase"/> may take it.</summary>
@@ -729,6 +735,7 @@ namespace SailingGame.World
         /// <summary>Starts making the next map on a worker thread.</summary>
         void StartNext()
         {
+            bool given = seed != 0;   // the arena's map cache takes only maps asked for by seed (IslandMap.Cache.cs)
             pendingSeed = seed != 0 ? seed : Random.Range(1, int.MaxValue);
             seed = 0;   // a seed typed in the inspector is used once
             int s = pendingSeed, hr = heightmapResolution, ar = alphamapResolution;
@@ -737,14 +744,20 @@ namespace SailingGame.World
             {
                 var ip = pendingProgress = new BuildProgress();
                 float size = st.mapSize * st.worldScale;
-                pending = Task.Run(() => BuildIce(s, size, ip));
+                string iceFile = GameCachePath(s, true, st, 0, 0, 0, null);   // the test slots' map cache (M11.9); null when off
+                pending = iceFile != null ? Task.Run(() => BuildGameCached(iceFile, s, () => BuildIce(s, size, ip), ip))
+                                          : Task.Run(() => BuildIce(s, size, ip));
                 return;
             }
             int blur = seabedBlur;
             var fl = Flora;
             IslandFlora.Settings? fs = fl != null && !NoFlora ? fl.Capture() : (IslandFlora.Settings?)null;
             var p = pendingProgress = new BuildProgress();
-            pending = Task.Run(() => Build(s, st, hr, ar, blur, fs, p));
+            string cached = given ? CachePath(s, st, hr) : null;   // null outside the arena's map pool (M20.10)
+            string gameFile = cached == null ? GameCachePath(s, false, st, hr, ar, blur, fs) : null;   // the test slots' (M11.9)
+            pending = cached != null ? Task.Run(() => BuildCached(cached, s, st, hr, ar, blur, fs, p))
+                    : gameFile != null ? Task.Run(() => BuildGameCached(gameFile, s, () => Build(s, st, hr, ar, blur, fs, p), p))
+                                     : Task.Run(() => Build(s, st, hr, ar, blur, fs, p));
         }
 
         Built TakeNext()
@@ -1953,6 +1966,7 @@ namespace SailingGame.World
             else
             {
                 data.terrainLayers = layers;
+                b.alpha ??= AlphaFromControl(b.control);   // a map from the cache keeps the packed weights only (M11.9)
                 data.alphamapResolution = b.alpha.GetLength(0);
                 data.SetAlphamaps(0, 0, b.alpha);
             }
@@ -2061,7 +2075,7 @@ namespace SailingGame.World
         {
             if (customInstance == null)
                 customInstance = new Material(customTerrainMaterial) { name = "Islands Terrain (runtime)", hideFlags = HideFlags.DontSave, enableInstancing = true };
-            int ar = b.alpha != null ? b.alpha.GetLength(0) : alphamapResolution;   // the map's own (the menu's is smaller)
+            int ar = b.alpha != null ? b.alpha.GetLength(0) : b.control != null ? ControlRes(b.control) : alphamapResolution;   // the map's own (the menu's is smaller; a cached one has no alpha)
             if (controlTex == null || controlTex.width != ar)
             {
                 if (controlTex != null) DestroyImmediate(controlTex);

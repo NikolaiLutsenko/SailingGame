@@ -4,6 +4,7 @@ using System.Text;
 using SailingGame.Ship;
 using SailingGame.Wind;
 using UnityEngine;
+using Time = SailingGame.Core.BattleTime;   // UnityEngine.Time, but the battle clock with the arena's roll seed (M20.12)
 
 namespace SailingGame.AI
 {

@@ -3,6 +3,8 @@ using SailingGame.Combat;
 using SailingGame.Ship;
 using SailingGame.Wind;
 using UnityEngine;
+using Time = SailingGame.Core.BattleTime;   // UnityEngine.Time, but the battle clock with the arena's roll seed (M20.12)
+using BattleRng = SailingGame.Core.BattleRng;
 
 namespace SailingGame.AI
 {
@@ -437,12 +439,14 @@ namespace SailingGame.AI
             // His mistake: his level's; an angry man judges worse (Unpredictability no longer adds to it: it is variety now)
             float sigma = difficulty.judgeError * (1f + 0.6f * heat);
             if (trick.HasValue) sigma *= cap.TrickError(trick.Value);
-            float misjudged = Mathf.Clamp01(worth + Gauss() * sigma);
+            // The decision's own streams (M20.12): keyed by the move (stable across runs; `what` carries numbers)
+            int site = BattleRng.On ? BattleRng.Key(move ?? ua) : 0;
+            float misjudged = Mathf.Clamp01(worth + Gauss(BattleRng.Src.Perception, site) * sigma);
             float seen = misjudged;
             // The risk (M6.10): what she may do to us meanwhile, as a share of what we are (RiskOf), more when we are
             // already hurt; misjudged like the worth (Easy ±50%, Hard ±10%), dreaded by his character, taken off the worth
             float risk = RiskOf(riskHP);
-            float seenRisk = Mathf.Max(0f, risk * (1f + Gauss() * 2f * sigma));
+            float seenRisk = Mathf.Max(0f, risk * (1f + Gauss(BattleRng.Src.Perception, site) * 2f * sigma));
             float net = Mathf.Clamp01(seen - cap.RiskDread * seenRisk);
             lastNet = net; lastRiskHP = riskHP;
             float mastery = trick.HasValue ? cap.Mastery(trick.Value) : -1f;
@@ -467,7 +471,7 @@ namespace SailingGame.AI
             }
             // The arena's probe (MECHANICS.md M20.3): now and then a coin decides instead of him, so that actions he would
             // all but never take are tried and scored too. Never in a game with a player (ProbeChance is 0 there)
-            bool probe = ProbeChance > 0f && move != null && noMove != null && Random.value < ProbeChance;
+            bool probe = ProbeChance > 0f && move != null && noMove != null && Roll(BattleRng.Src.Decide, KProbe ^ site) < ProbeChance;
             if (gate && net < difficulty.actThreshold && !probe)
             {
                 BattleRecorder.Decision(team, move, noMove, "gate", false, c, worth, seen, riskHP, risk, seenRisk, cap.RiskDread, net, 0f, window, mastery);
@@ -476,10 +480,10 @@ namespace SailingGame.AI
             }
             float odds = c / Mathf.Max(1f - c, 1e-3f) * Mathf.Exp(decisionSharpness * (net - 0.5f));
             float p = Mathf.Clamp(odds / (1f + odds), 0.05f, 0.95f);
-            bool go = Random.value < p;
+            bool go = RollDecision(site) < p;
             if (probe)
             {
-                go = Random.value < 0.5f;
+                go = Roll(BattleRng.Src.Decide, KProbeCoin ^ site) < 0.5f;
                 Probed?.Invoke(this, go ? move : noMove);
                 if (log) Debug.Log($"[AI] {name}: PROBE — {what}: a coin instead of his {p:P0} → {(go ? "YES" : "no")}");
             }
@@ -745,7 +749,7 @@ namespace SailingGame.AI
             minFightSail = c.MinFightSail;
             posPull = c.PositionPull; readsPositions = posPull > 0.05f;
             copyBlend = c.CopyBlend; copiesPlayers = copyBlend > 0.05f;
-            windBias = Mathf.Clamp(Gauss() * c.WindMisjudge, -0.6f, 0.6f);
+            windBias = Mathf.Clamp(Gauss(BattleRng.Src.Mood, KWindBias) * c.WindMisjudge, -0.6f, 0.6f);
             readsWind = true;
             StrikeReason = "";
             anger = 0f; angerNoted = false; moodUntil = -1f; moodBroadside = moodRake = 0f; moodRange = 1f; ammoRollNow = false;
@@ -845,6 +849,36 @@ namespace SailingGame.AI
             ammo = pendingAmmo = AmmoKind.Round;
             helm.SelectAmmo(AmmoKind.Round);
             loggedSail = -1f;
+            ForgetLastBattle();
+        }
+
+        /// <summary>
+        /// What the last battle left behind on this ship (issue 96, 2026-12-12: ships are reused between arena battles, the
+        /// next one starts seconds after; these carried over — a way round ground long gone, a retreat "stuck", a false
+        /// approach stall measured against the old distance, broadsides of the last battle still waiting to land).
+        /// </summary>
+        void ForgetLastBattle()
+        {
+            // With the arena's roll seed (M20.12) a battle must not depend on the battles the copy played before: the
+            // accuracy he learnt this session and the damage a hit does start again from the project's knowledge
+            if (BattleRng.On)
+            {
+                seededFor = null;
+                SeedFromKnowledge();
+                perHit[0] = new Vector3(0.9f, 12f, 0.1f); perHit[1] = new Vector3(0.5f, 2.2f, 0.03f); perHit[2] = new Vector3(0.4f, 0.4f, 0.01f);
+            }
+            retreatCheckAt = -1f; retreatStuck = cantRunNoted = false;
+            escaping = false; escapeClearSince = -1f; escapeSince = escapeNotedAt = -99f; escapeSign = 0; escapeSail = 1f;
+            shoreSailCap = 1f; shoreAhead = false; shoreLapseUntil = shoreRollAt = -99f;
+            refugeFound = false; refugeSearchedAt = -99f;
+            approachCheckAt = approachStallUntil = -1f;
+            mastDownUntil = -99f; herFallenSeen = 0;
+            outOfReachSince = -1f;
+            headingHeldUntil = -1f; turnSailPick = turnSailUntil = -1f; stationFarUntil = -1f; stationFar = false;
+            fireNoticed = -1f;
+            for (int i = 0; i < layHint.Length; i++) layHint[i] = float.NaN;
+            foreach (var id in pendingVolleys.Keys) volleyOwner.Remove(id);
+            pendingVolleys.Clear();
         }
 
         void Update()
@@ -886,7 +920,7 @@ namespace SailingGame.AI
             }
             if (Time.time >= nextThink)
             {
-                nextThink = Time.time + difficulty.reassessInterval * Cap.ThinkScale * Random.Range(0.85f, 1.15f);
+                nextThink = Time.time + difficulty.reassessInterval * Cap.ThinkScale * RollRange(BattleRng.Src.Think, 0.85f, 1.15f, KThink);
                 using (var p1 = SailingGame.Core.PerfTimer.Measure("AI.Think")) Think();
                 if (mode == Mode.Struck) return;
             }
@@ -928,7 +962,7 @@ namespace SailingGame.AI
             {
                 trimRollAt = Time.time + Cap.RollHold(30f);
                 bool was = trimSloppy;
-                trimSloppy = Random.value < Captain.LeanOfMix(1f - m);
+                trimSloppy = RollDecision(KTrim) < Captain.LeanOfMix(1f - m);
                 if (log && trimSloppy != was) Debug.Log($"[AI] {name}: the yards — {(trimSloppy ? "left short of the wind" : "braced right round")} (Manoeuvre {m * 100f:F0}%)");
                 if (trimSloppy != was) Think(trimSloppy ? "команда недобрасопила реї — корабель іде трохи повільніше" : "реї добрасопили як слід");
             }
@@ -1029,7 +1063,7 @@ namespace SailingGame.AI
             if (who == null || a == null || side == Broadside.Other) return;
             var s = Seen(who, side);
             s.firedAt = Time.time; s.guns = guns; s.kind = Mathf.Clamp((int)a.kind, 0, 2);
-            s.readyAt = Time.time + who.reloadTime * Mathf.Max(a.reloadMultiplier, 0.1f) * Mathf.Clamp(1f + Gauss() * difficulty.judgeError, 0.5f, 1.6f);
+            s.readyAt = Time.time + who.reloadTime * Mathf.Max(a.reloadMultiplier, 0.1f) * Mathf.Clamp(1f + Gauss(BattleRng.Src.Perception, KHerReload) * difficulty.judgeError, 0.5f, 1.6f);
             if (target == null || target.Helm == null || target.Helm.Cannons != who || SideFacing(who, transform.position) != side) return;
             float d = Flat(target.transform.position - transform.position).magnitude;
             herVolleys++;
@@ -1364,7 +1398,7 @@ namespace SailingGame.AI
                     // 2026-12-11 (the user: "the whole point of hunting masts is to use it after"): the rig hunter first of
                     // all — RigTarget weighs half, Mind and Manoeuvre a quarter each; held 12 s × his ThinkScale (7…19 s)
                     // v39 (the user: Mind weights now; a clever captain knows the dead arc): RigTarget 0.4, Mind 0.35, Manoeuvre 0.25 (was 0.5 / 0.25 / 0.25)
-                    rigExploit = Random.value < Captain.LeanOfMix(0.4f * cap[Axis.RigTarget] + 0.35f * cap[Axis.Mind] + 0.25f * cap[Axis.Manoeuvre]);
+                    rigExploit = RollDecision(KRigExploit) < Captain.LeanOfMix(0.4f * cap[Axis.RigTarget] + 0.35f * cap[Axis.Mind] + 0.25f * cap[Axis.Manoeuvre]);
                     if (rigExploit != was)
                     {
                         if (log) Debug.Log($"[AI] {name}: her rig is worse off (she has lost {herRigGone * 100f:F0}%, we {ourRigGone * 100f:F0}%) — " +
@@ -1565,12 +1599,12 @@ namespace SailingGame.AI
         void RollMood()
         {
             if (Time.time < moodUntil) return;
-            moodUntil = Time.time + Random.Range(30f, 50f);
+            moodUntil = Time.time + RollRange(BattleRng.Src.Mood, 30f, 50f, KMoodTime);
             var cap = Cap;
             float m = cap.ModeMood, was = moodRange;
-            moodBroadside = Mathf.Clamp(Gauss(), -1.5f, 1.5f) * m;
-            moodRake = Mathf.Clamp(Gauss(), -1.5f, 1.5f) * m;
-            moodRange = 1f + Mathf.Clamp(Gauss(), -1.5f, 1.5f) * cap.RangeMood;
+            moodBroadside = Mathf.Clamp(Gauss(BattleRng.Src.Mood, KMoodBroadside), -1.5f, 1.5f) * m;
+            moodRake = Mathf.Clamp(Gauss(BattleRng.Src.Mood, KMoodRake), -1.5f, 1.5f) * m;
+            moodRange = 1f + Mathf.Clamp(Gauss(BattleRng.Src.Mood, KMoodRange), -1.5f, 1.5f) * cap.RangeMood;
             if (m < 0.03f) return;
             if (log) Debug.Log($"[AI] {name}: mood — broadside {moodBroadside:+0.00;-0.00}, rake {moodRake:+0.00;-0.00}, range x{moodRange:F2}");
             if (Mathf.Abs(moodRange - 1f) > 0.07f && Mathf.Abs(moodRange - was) > 0.07f)
@@ -1731,7 +1765,7 @@ namespace SailingGame.AI
             chasePressRollAt = Time.time + Cap.RollHold(30f);
             float lean = Cap.LeanOf(Axis.Predation);
             bool was = chasePress;
-            chasePress = Random.value < lean;
+            chasePress = RollDecision(KChasePress) < lean;
             if (log && chasePress != was) Debug.Log($"[AI] {name}: chase — {(chasePress ? "all sail and chain after her" : "as before")} (Predation → {lean * 100f:F0}%)");
             if (chasePress != was) Think(chasePress ? $"женеться на всіх вітрилах, книпелі по рангоуту втікача (кидок {lean * 100f:F0}%)" : "погоня як була");
         }
@@ -1751,7 +1785,7 @@ namespace SailingGame.AI
             if (Time.time < reEngageRollAt) return reEngage;
             reEngageRollAt = Time.time + Cap.RollHold(30f);
             float lean = Cap.LeanOf(Axis.Aggression);
-            reEngage = Random.value < lean;
+            reEngage = RollDecision(KReEngage) < lean;
             if (log) Debug.Log($"[AI] {name}: quiet for {quiet:F0} s and ahead — {(reEngage ? "back into the fight" : "stays off")} (Aggression → {lean * 100f:F0}%, {dist:F0} m)");
             Think(reEngage ? $"тиша {quiet:F0} с, а він попереду — назад у бій (кидок {lean * 100f:F0}%)" : $"тиша {quiet:F0} с — тримається осторонь (кидок {lean * 100f:F0}%)");
             return reEngage;
@@ -1909,7 +1943,7 @@ namespace SailingGame.AI
                     fireNoticed = Time.time;
                     // 2026-12-10 (M3.11): a fire heating a magazine is urgent for every captain
                     bool urgent = fire.TotalSize > 2.2f || (damage != null && damage.HullHealth < 0.25f) || cap.Has(Habit.FearsFire);
-                    fireDelay = urgent ? 0f : inFight ? Random.Range(5f, 9f) : Random.Range(1f, 3f);
+                    fireDelay = urgent ? 0f : inFight ? RollRange(BattleRng.Src.FireDelay, 5f, 9f, KFireDelay) : RollRange(BattleRng.Src.FireDelay, 1f, 3f, KFireDelay);
                     // A fire by a magazine: 0..5 s by his risk and nerve (M6.14)
                     if (!urgent && damage != null && damage.MagazineHeat > 0f) fireDelay = Mathf.Min(fireDelay, cap.MagazineFireDelay);
                     if (log) Debug.Log($"[AI] {name}: decision — fire aboard ({fire.Count} fires, size {fire.TotalSize:F1}, hull {damage?.HullHealth * 100f:F0}%): " +
@@ -2988,13 +3022,13 @@ namespace SailingGame.AI
             for (int k = 0; k < 3; k++) lastWorth[k] = raw[k];
             // Arena (M20.3): now and then the shot is drawn blind among those that reach her, so that chain and grape
             // are fired often enough to measure what they really do
-            if (AmmoProbeChance > 0f && Random.value < AmmoProbeChance)
+            if (AmmoProbeChance > 0f && Roll(BattleRng.Src.Ammo, KAmmoProbe) < AmmoProbeChance)
             {
                 int reach = 0;
                 for (int k = 0; k < 3; k++) if (v[k] > 0f) reach++;
                 if (reach > 1)
                 {
-                    int nth = Random.Range(0, reach), blind = 0;
+                    int nth = BattleRng.Range(RngShip, BattleRng.Src.Ammo, 0, reach, KAmmoProbeNth), blind = 0;
                     for (int k = 0; k < 3; k++) if (v[k] > 0f && nth-- == 0) blind = k;
                     if (log) Debug.Log($"[AI] {name}: PROBE — shot drawn blind at {dist:F0} m: {(AmmoKind)blind} (worth Round {raw[0] * 100f:F1}%, Chain {raw[1] * 100f:F1}%, Grape {raw[2] * 100f:F1}%)");
                     Probed?.Invoke(this, "ammo " + (AmmoKind)blind);
@@ -3025,7 +3059,7 @@ namespace SailingGame.AI
             sum = 0f;
             float floor = cap.AmmoFloor;
             for (int k = 0; k < 3; k++) { if (v[k] > 0f) p[k] = Mathf.Max(p[k], floor); sum += p[k]; }
-            float r = Random.value * sum, acc = 0f;
+            float r = Roll(BattleRng.Src.Ammo, KAmmoDraw) * sum, acc = 0f;
             int pick = 0;
             for (int k = 0; k < 3; k++) { acc += p[k]; if (p[k] > 0f && r <= acc) { pick = k; break; } }
             if (log)
@@ -3058,7 +3092,7 @@ namespace SailingGame.AI
             {
                 grapeNearRollAt = Time.time + Cap.RollHold(20f);
                 float lean = Cap.LeanOf(Axis.CrewTarget);
-                grapeNearOn = Random.value < lean;
+                grapeNearOn = RollDecision(KGrapeNear) < lean;
                 if (log) Debug.Log($"[AI] {name}: grape near — {(grapeNearOn ? "YES" : "no")} at {dist:F0} m (her side {HerSideOpen(d, theirs) * 100f:F0}% broken, Crew target → {lean * 100f:F0}%)");
                 Think(grapeNearOn ? $"картеч упритул: {dist:F0} м, борт розбито на {HerSideOpen(d, theirs) * 100f:F0}% (кидок {lean * 100f:F0}%)"
                                   : $"не бере картеч на {dist:F0} м (кидок {lean * 100f:F0}%)");
@@ -3173,7 +3207,7 @@ namespace SailingGame.AI
                 {
                     openFirstRollAt = Time.time + Cap.RollHold(20f);
                     bool was = openFirst;
-                    openFirst = Random.value < Cap.LeanOf(Axis.Mind);
+                    openFirst = RollDecision(KOpenFirst) < Cap.LeanOf(Axis.Mind);
                     if (log && openFirst != was) Debug.Log($"[AI] {name}: grape plan — {(openFirst ? "opens her side with round shot first" : "goes in for grape at once")} " +
                                                           $"(her side {open * 60f:F0}% broken, Mind {Cap[Axis.Mind] * 100f:F0}% → {Cap.LeanOf(Axis.Mind) * 100f:F0}%)");
                     if (openFirst != was && open < 1f && target != null)
@@ -3387,6 +3421,15 @@ namespace SailingGame.AI
         /// <summary>Spread scale each landed broadside of the AI showed (for the battle record), by broadside id.</summary>
         public static readonly Dictionary<int, float> SpreadByVolley = new Dictionary<int, float>();
         static readonly Dictionary<int, ShipAI> volleyOwner = new Dictionary<int, ShipAI>();
+
+        /// <summary>
+        /// The arena's seeded battle in a scene loaded anew (M20.12): the broadside tables (cleared at 500 entries, so a
+        /// lookup's answer depended on how many broadsides the copy had fired before) and who is aground, as in a copy just started.
+        /// </summary>
+        public static void ForgetSession()
+        {
+            SpreadByVolley.Clear(); volleyOwner.Clear(); ExpectedByVolley.Clear(); aground.Clear();
+        }
 
         /// <summary>
         /// The spread scale broadside <paramref name="volley"/> showed (0: not one of the AI's, or nothing to tell): worked
@@ -3955,7 +3998,7 @@ namespace SailingGame.AI
                 {
                     holdTillInRollAt = Time.time + Cap.RollHold(20f);
                     bool was = holdTillIn;
-                    holdTillIn = Random.value < Cap.LeanOf(Axis.FireDiscipline);
+                    holdTillIn = RollDecision(KHoldTillIn) < Cap.LeanOf(Axis.FireDiscipline);
                     if (log && holdTillIn != was) Debug.Log($"[AI] {name}: closing in from {dist:F0} m (wants {ideal:F0}) — {(holdTillIn ? "holds his fire till he is in" : "fires on the way in")}");
                 }
                 if (holdTillIn) turnCap = 0f;
@@ -4640,7 +4683,7 @@ namespace SailingGame.AI
             float settle = Captain.LeanOfMix(1f - cap[Axis.Stubbornness]);
             bool canChain = cannons != null && cannons.ammoTypes.Length > (int)AmmoKind.Chain && !cap.Has(Habit.HatesChain)
                             && target != null && target.Damage != null && target.Damage.SailPower > 0.6f;
-            stallPlan = canChain && Random.value < chain ? StallPlan.Chain : Random.value < settle ? StallPlan.Settle : StallPlan.Press;
+            stallPlan = canChain && RollDecision(KStallChain) < chain ? StallPlan.Chain : RollDecision(KStallSettle) < settle ? StallPlan.Settle : StallPlan.Press;
             stallPlanUntil = Time.time + cap.RollHold(40f);
             settleRange = dist;
             string what = stallPlan == StallPlan.Chain ? "chains her rig to slow her" : stallPlan == StallPlan.Settle ? "fights from here" : "presses on";
@@ -4902,9 +4945,9 @@ namespace SailingGame.AI
                 shoreRollAt = Time.time;
                 float level = shoreLapseLevel * Mathf.Clamp(0.4f + 5f * (difficulty != null ? difficulty.judgeError : 0.12f), 0.5f, 1.7f);
                 float p = Mathf.Clamp01(Cap.ShoreLapse * level);
-                if (Random.value < p)
+                if (Roll(BattleRng.Src.Shore, KShoreLapse) < p)
                 {
-                    shoreLapseUntil = Time.time + Cap.ShoreLapseTime * Random.Range(0.7f, 1.3f);
+                    shoreLapseUntil = Time.time + Cap.ShoreLapseTime * RollRange(BattleRng.Src.Shore, 0.7f, 1.3f, KShoreLapseTime);
                     if (log) Debug.Log($"[AI] {name}: misses the ground ahead ({tNow:F0} s on this course) for {shoreLapseUntil - Time.time:F0} s " +
                                        $"(seamanship {Cap[Axis.Seamanship] * 100f:F0}%, chance {p * 100f:F0}%)");
                     Think($"не помітив мілину / берег попереду (за {Mathf.Max(tNow, tWant):F0} с ходу) — {shoreLapseUntil - Time.time:F0} с іде, як ішов " +
@@ -5129,8 +5172,8 @@ namespace SailingGame.AI
                     // his level's × his nerve × his care (M6.9.5) × his haste: an angry man lays his guns in a hurry, and far off
                     // that tells (v35, M6.11.3: the user — a hothead's numbers at range must be much worse than 2-3%)
                     float err = AimError * HasteAim(Flat(target.transform.position - transform.position).magnitude);
-                    aimNoise[s] = new Vector2(Gauss() * err, Gauss() * err);
-                    leadNoise[s] = Gauss() * difficulty.leadError;
+                    aimNoise[s] = new Vector2(Gauss(BattleRng.Src.Perception, KAimX + s) * err, Gauss(BattleRng.Src.Perception, KAimY + s) * err);
+                    leadNoise[s] = Gauss(BattleRng.Src.Perception, KLead + s) * difficulty.leadError;
                     noiseRolled[s] = true;
                 }
                 float rawDist = Flat(point - muzzle).magnitude;
@@ -5433,7 +5476,11 @@ namespace SailingGame.AI
                     float z = mid;
                     var dmg = target.Damage;
                     // A dull captain sees it only now and then (M6.14): a roll that holds for 10 s at a time
-                    float roll = Mathf.Repeat(Mathf.Floor(Time.time / 10f) * 0.618034f + (GetInstanceID() & 255) * 0.0137f, 1f);
+                    // (M20.12: on the arena's roll seed a number of (his side, the 10 s window) — the instance id and the
+                    // absolute clock differ between two runs of the same battle)
+                    float roll = BattleRng.On
+                        ? BattleRng.At(RngShip, BattleRng.Src.Perception, KAimWear, Mathf.FloorToInt(BattleRng.Time / 10f))
+                        : Mathf.Repeat(Mathf.Floor(Time.time / 10f) * 0.618034f + (GetInstanceID() & 255) * 0.0137f, 1f);
                     if (dmg != null && roll < Cap.AimWearChance)
                     {
                         Vector3 me = target.transform.InverseTransformPoint(transform.position);
@@ -5513,11 +5560,36 @@ namespace SailingGame.AI
         static float Heading(Vector3 dir) => Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg;
         static Vector3 Dir(float heading) => new Vector3(Mathf.Sin(heading * Mathf.Deg2Rad), 0f, Mathf.Cos(heading * Mathf.Deg2Rad));
 
-        static float Gauss()
-        {
-            float u1 = Mathf.Max(Random.value, 1e-6f), u2 = Random.value;
-            return Mathf.Sqrt(-2f * Mathf.Log(u1)) * Mathf.Cos(2f * Mathf.PI * u2);
-        }
+        // ---- His throws (issue 96, M20.12): off — plain UnityEngine.Random, as before; on (the arena's roll seed) — each
+        // roll site its own stream of (his side, source, site), so one throw more or less elsewhere shifts nothing here.
+
+        /// <summary>The ship as the battle's numbers know her: her side (0 / 1 on the arena), never an instance id.</summary>
+        int RngShip => team != null ? team.team : 0;
+
+        /// <summary>[0, 1) of one roll site's stream.</summary>
+        float Roll(BattleRng.Src src, int site) => BattleRng.Value(RngShip, src, site);
+
+        float RollRange(BattleRng.Src src, float min, float max, int site) => BattleRng.Range(RngShip, src, min, max, site);
+
+        /// <summary>A 15-85% character roll (and Decide's): the k-th roll of this decision gets the same u in two runs.</summary>
+        float RollDecision(int site) => BattleRng.Decision(RngShip, site);
+
+        /// <summary>A standard normal number of one site's stream (off: two Random.value, exactly as the old static Gauss).</summary>
+        float Gauss(BattleRng.Src src, int site) => BattleRng.Gauss(RngShip, src, site);
+
+        // The roll sites' keys (part of the number's key: rename one and its numbers change)
+        static readonly int KProbe = BattleRng.Key("decide: probe?"), KProbeCoin = BattleRng.Key("decide: probe coin"),
+            KThink = BattleRng.Key("think jitter"), KTrim = BattleRng.Key("trim sloppy"), KRigExploit = BattleRng.Key("rig exploit"),
+            KWindBias = BattleRng.Key("wind bias"), KHerReload = BattleRng.Key("her reload seen"),
+            KMoodTime = BattleRng.Key("mood time"), KMoodBroadside = BattleRng.Key("mood broadside"),
+            KMoodRake = BattleRng.Key("mood rake"), KMoodRange = BattleRng.Key("mood range"),
+            KChasePress = BattleRng.Key("chase press"), KReEngage = BattleRng.Key("re-engage"),
+            KFireDelay = BattleRng.Key("fire delay"), KAmmoProbe = BattleRng.Key("ammo probe?"), KAmmoProbeNth = BattleRng.Key("ammo probe pick"),
+            KAmmoDraw = BattleRng.Key("ammo draw"), KGrapeNear = BattleRng.Key("grape near"), KOpenFirst = BattleRng.Key("open first"),
+            KHoldTillIn = BattleRng.Key("hold till in"), KStallChain = BattleRng.Key("stall: chain"), KStallSettle = BattleRng.Key("stall: settle"),
+            KShoreLapse = BattleRng.Key("shore lapse"), KShoreLapseTime = BattleRng.Key("shore lapse time"),
+            KAimX = BattleRng.Key("aim noise x"), KAimY = BattleRng.Key("aim noise y"), KLead = BattleRng.Key("lead noise"),
+            KAimWear = BattleRng.Key("aim at wear");
 
         void DrawDebug()
         {

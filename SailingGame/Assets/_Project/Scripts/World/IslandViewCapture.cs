@@ -63,8 +63,10 @@ namespace SailingGame.World
                     if (r.sharedMaterial != null && r.sharedMaterial.shader != null && r.sharedMaterial.shader.name.Contains("Ocean"))
                         r.enabled = false;
             IslandMap.PushSeabedCut();   // M19.26: no sea, so the floor is drawn whole
-            // -captureSeed <n>: the same map every run, to compare before and after a change
-            if (int.TryParse(Arg("-captureSeed", ""), out int mapSeed))
+            // -slot / -slotFile (M11.9): the test slot's battle — its map, ships and weather — begins itself; wait for it
+            while (UI.QuickStart.Busy) yield return null;
+            // -captureSeed <n>: the same map every run, to compare before and after a change (a slot has its own)
+            if (!UI.QuickStart.FromArgs && int.TryParse(Arg("-captureSeed", ""), out int mapSeed))
             {
                 while (IslandMap.Instance == null) yield return null;
                 IslandMap.Instance.SetNextSeed(mapSeed);
@@ -115,7 +117,7 @@ namespace SailingGame.World
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureVolley") >= 0)
             {
                 var vw = WeatherSystem.Instance;
-                if (vw != null && vw.database != null && vw.Selection.state != null)
+                if (OwnWeather && vw != null && vw.database != null && vw.Selection.state != null)
                 {
                     var sel = vw.Selection;
                     sel.time = Find(vw.database.times, Arg("-captureTime", "Day")) ?? sel.time;
@@ -138,7 +140,7 @@ namespace SailingGame.World
                 // the same weather every run (2026-12-10: a storm in one run and light clouds in the next made the GPU
                 // numbers of two sweeps incomparable): -captureTime / -captureState / -captureClouds, default a clear day
                 var w = WeatherSystem.Instance;
-                if (w != null && w.database != null && w.Selection.state != null)
+                if (OwnWeather && w != null && w.database != null && w.Selection.state != null)
                 {
                     var sel = w.Selection;
                     sel.time = Find(w.database.times, Arg("-captureTime", "Day")) ?? sel.time;
@@ -258,7 +260,7 @@ namespace SailingGame.World
             // a clear day; the weather is put back after
             var weather = WeatherSystem.Instance;
             WeatherSelection was = default; int wasSeed = 0; bool changed = false;
-            if (weather != null && weather.database != null && weather.Selection.state != null)
+            if (OwnWeather && weather != null && weather.database != null && weather.Selection.state != null)
             {
                 was = weather.Selection; wasSeed = weather.Seed;
                 var sel = was;
@@ -570,6 +572,22 @@ namespace SailingGame.World
             busy = false;
             Debug.Log($"[Capture] islands: {n} views written to {dir} (island centre {centre:F0}, radius {radius:F0} m)");
             Say($"Фото островів: {n} знімків → {dir}");
+        }
+
+        /// <summary>
+        /// The captures' own weather (a clear day unless -captureTime / -captureState / -captureClouds / -captureBiome /
+        /// -captureFall / -captureWeatherSeed say otherwise) — but a test slot (-slot, -slotFile; M11.9) keeps its own
+        /// unless one of them is given.
+        /// </summary>
+        static bool OwnWeather
+        {
+            get
+            {
+                if (!UI.QuickStart.FromArgs) return true;
+                foreach (var n in new[] { "-captureTime", "-captureState", "-captureClouds", "-captureBiome", "-captureFall", "-captureWeatherSeed" })
+                    if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), n) >= 0) return true;
+                return false;
+            }
         }
 
         static string Arg(string name, string fallback)

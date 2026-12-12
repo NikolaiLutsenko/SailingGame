@@ -71,7 +71,8 @@ foreach ($run in $Arena) {
     }
 }
 if (Test-Path $arenaDir) {
-    $runs = Get-ChildItem $arenaDir -Directory | Where-Object LastWriteTime -lt $cutDay
+    # _maps (and any _name) is the arena's map cache (M20.10), not a run: kept, never offered for deletion
+    $runs = Get-ChildItem $arenaDir -Directory | Where-Object { $_.LastWriteTime -lt $cutDay -and -not $_.Name.StartsWith('_') }
     if ($runs) {
         Write-Output "[cleanup] arena runs older than a day (ask the user which to delete):"
         $runs | ForEach-Object { Write-Output ("  {0,-16} {1,6} GB  {2}" -f $_.Name, (Get-SizeGB $_.FullName), $_.LastWriteTime.ToString('yyyy-MM-dd')) }

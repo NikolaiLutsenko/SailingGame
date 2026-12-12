@@ -2,6 +2,7 @@ using SailingGame.Combat;
 using SailingGame.Ship;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using Time = SailingGame.Core.BattleTime;   // UnityEngine.Time, but the battle clock with the arena's roll seed (M20.12)
 
 namespace SailingGame.AI
 {
@@ -347,13 +348,14 @@ namespace SailingGame.AI
 
         /// <summary>
         /// What a repair does not put back but a new battle must (#75): the sails ordered and set as at the start
-        /// (ShipSails.startLevel), round shot selected and loaded on both sides.
+        /// (ShipSails.startLevel), round shot selected and loaded on both sides and both ready (#102: the reload of the
+        /// last battle used to go on into the new one).
         /// </summary>
         static void ResetForBattle(GameObject ship)
         {
             if (ship == null) return;
             if (ship.TryGetComponent<ShipSails>(out var sails)) sails.ResetToStart();
-            if (ship.TryGetComponent<ShipCannons>(out var cannons)) cannons.ResetAmmo();
+            if (ship.TryGetComponent<ShipCannons>(out var cannons)) cannons.ResetForBattle();
         }
 
         float StartDraw(float min, float max) => startRng != null ? min + (max - min) * (float)startRng.NextDouble() : Random.Range(min, max);
