@@ -588,10 +588,7 @@ namespace SailingGame.Ship
                 }
             }
             else p = f.p0 + (p - f.p0) * f.deployed;
-            // UV in metres both ways (2026-12-12): from the stay to the clew a thread is as long as the foot at the tack,
-            // the leech at the head (by the foot alone, the cloth by the head was drawn 1.5-2x: SailCanvas.shader reads
-            // that as the strip out of the heap)
-            m = new float2(sL * luff, t * math.lerp(foot, math.distance(f.p1, f.p2), sL));
+            m = new float2(sL * luff, t * foot);
             u01 = new float2(sL, t);
         }
 

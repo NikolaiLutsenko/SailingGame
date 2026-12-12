@@ -161,14 +161,6 @@ Shader "SailingGame/SailCanvas"
             return sqrt(max(dot(alongU, alongU), dot(alongV, alongV))) / max(abs(det), 1e-12);
         }
 
-        /// A fore-and-aft sail furled in its own canvas: the grid's one strip of cloth between the heap and the sail, drawn
-        /// out from the sail's foot to the heap, is not drawn at all (2026-12-12, the user: the clew dragged a wedge of
-        /// cloth out of the heap). Over 3x drawn out = that strip (the sail itself is true to ~1.3x)
-        float BandKeep(float2 m, float3 posWS)
-        {
-            return _SailSize.z > 3.5 ? 3.0 - ClothStretch(m, posWS) : 1.0;
-        }
-
         /// The sail's kind: 0 square, 1 staysail, 2 spanker (_SailSize.z, less the 4 of one furled in its own canvas)
         float SailKindOf() { float z = _SailSize.z; return z > 3.5 ? z - 4.0 : z; }
 
@@ -395,7 +387,6 @@ Shader "SailingGame/SailCanvas"
                 float2 n01 = i.uv.zw;   // 0..1
                 float keep = CanvasKeep(m, n01, _SailSize.xy, _SailState.z);
                 clip(keep);
-                clip(BandKeep(m, i.positionWS));
                 RigFadeClipWS(i.positionCS, i.positionWS);
                 float t = _Time.y;
                 float3 posWS = i.positionWS;
@@ -423,11 +414,10 @@ Shader "SailingGame/SailCanvas"
                 // the sail while it is set or taken in): its pattern would streak into lines, so there it fades to plain
                 // canvas. stretch = metres of the surface per UV metre along each of the cloth's two directions, the larger
                 // (2026-12-12: measured over both together, a sail drawn out one way only, the spanker at its mast, was
-                // missed and its hoops streaked out); 1 = true. From 2x (the sail itself is true to ~1.3x: its UV are
-                // metres both ways, SailShapeJob; 2026-12-12 a spanker mapped by its gaff's length lost its pattern at the
-                // boom, 1.5-2x)
+                // missed and its hoops streaked out); 1 = true. (2026-12-12: a spanker mapped by its gaff's length lost its
+                // pattern at the boom, 1.5-2x: its UV are metres both ways now, SailShapeJob.Gaff)
                 float stretch = ClothStretch(m, posWS);
-                float plain = 1.0 - smoothstep(2.0, 3.0, stretch);
+                float plain = 1.0 - smoothstep(1.3, 2.0, stretch);
 
                 // --- Fine shape -> normal (surface gradient, no tangents needed)
                 // no wind waves on a roll, fewer on a sail hanging in its gear
@@ -781,7 +771,6 @@ Shader "SailingGame/SailCanvas"
             {
                 float4 positionCS : SV_POSITION;
                 float4 uv         : TEXCOORD0;
-                float3 positionWS : TEXCOORD1;
             };
 
             VaryingsShadow vertShadow(AttributesShadow v)
@@ -789,7 +778,6 @@ Shader "SailingGame/SailCanvas"
                 VaryingsShadow o;
                 o.uv = float4(v.uv, v.uv01);
                 float3 p = TransformObjectToWorld(v.positionOS.xyz);
-                o.positionWS = p;
                 float3 n = TransformObjectToWorldNormal(v.normalOS);
                 #if defined(_CASTING_PUNCTUAL_LIGHT_SHADOW)
                     float3 lightDir = normalize(_LightPosition - p);
@@ -811,7 +799,6 @@ Shader "SailingGame/SailCanvas"
             half4 fragShadow(VaryingsShadow i) : SV_Target
             {
                 clip(CanvasKeep(i.uv.xy, i.uv.zw, _SailSize.xy, _SailState.z));
-                clip(BandKeep(i.uv.xy, i.positionWS));
                 return 0;
             }
             ENDHLSL
@@ -834,14 +821,12 @@ Shader "SailingGame/SailCanvas"
             {
                 float4 positionCS : SV_POSITION;
                 float4 uv         : TEXCOORD0;
-                float3 positionWS : TEXCOORD1;
             };
 
             VaryingsDepth vertDepth(float4 positionOS : POSITION, float2 uv : TEXCOORD0, float2 uv01 : TEXCOORD1)
             {
                 VaryingsDepth o;
-                o.positionWS = TransformObjectToWorld(positionOS.xyz);
-                o.positionCS = TransformWorldToHClip(o.positionWS);
+                o.positionCS = TransformObjectToHClip(positionOS.xyz);
                 o.uv = float4(uv, uv01);
                 return o;
             }
@@ -849,7 +834,6 @@ Shader "SailingGame/SailCanvas"
             half fragDepth(VaryingsDepth i) : SV_Target
             {
                 clip(CanvasKeep(i.uv.xy, i.uv.zw, _SailSize.xy, _SailState.z));
-                clip(BandKeep(i.uv.xy, i.positionWS));
                 RigFadeClip(i.positionCS);
                 return i.positionCS.z;
             }
@@ -898,7 +882,6 @@ Shader "SailingGame/SailCanvas"
             half4 fragDN(VaryingsDN i) : SV_Target
             {
                 clip(CanvasKeep(i.uv.xy, i.uv.zw, _SailSize.xy, _SailState.z));
-                clip(BandKeep(i.uv.xy, i.positionWS));
                 RigFadeClipWS(i.positionCS, i.positionWS);
                 float3 n = i.normalWS;
                 float nn = dot(n, n);
