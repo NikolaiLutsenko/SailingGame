@@ -245,6 +245,21 @@ namespace SailingGame.Ship
         static readonly int SailFlowId = Shader.PropertyToID("_SailFlow");
         static readonly int SailSizeId = Shader.PropertyToID("_SailSize");
         static readonly int SailLampsId = Shader.PropertyToID("_SailLamps");
+        static readonly int SailFarId = Shader.PropertyToID("_SailFar");
+
+        /// <summary>
+        /// Distance from the camera (m) past which her sails' shadow has no holes (SailCanvas.shader: _SailFar). 2026-12-12,
+        /// optimisation: the sun's shadow there is blurred over 0.3-0.5 m, about the size of the holes.
+        /// </summary>
+        const float ShadowHolesTo = 150f;
+        /// <summary>
+        /// Distances from the camera (m) past which her canvas is reshaped every 2nd / every 3rd frame only (2026-12-12,
+        /// optimisation: the ship moves smoothly, the cloth is in her own space; its waving is 2-5 Hz, still 20-30
+        /// shapes a second).
+        /// </summary>
+        const float ShapeHalfFrom = 300f, ShapeThirdFrom = 600f;
+        float camDist;
+        float hurtAt = -1f;
         ShipLanterns lanterns;
         static readonly int SailHolesId = Shader.PropertyToID("_SailHoles");
         static readonly int SailHoleCountId = Shader.PropertyToID("_SailHoleCount");
@@ -721,6 +736,14 @@ namespace SailingGame.Ship
                 int every = Still && !Handling ? ShapeEvery * 10 : ShapeEvery;
                 if ((Time.frameCount + GetInstanceID()) % every != 0 && shapedOnce) return;
             }
+            else
+            {
+                // Far from the camera: reshaped every 2nd / 3rd frame (ShapeHalfFrom)
+                var cam = Camera.main;
+                camDist = cam != null ? Vector3.Distance(cam.transform.position, transform.position) : 0f;
+                int every = camDist > ShapeThirdFrom ? 3 : camDist > ShapeHalfFrom ? 2 : 1;
+                if (every > 1 && (Time.frameCount + GetInstanceID()) % every != 0 && shapedOnce) return;
+            }
             shapedOnce = true;
             UpdateVisuals(Time.time);
         }
@@ -816,7 +839,10 @@ namespace SailingGame.Ship
             FinishShapes();
             EnsureTiers();
             bool uvChanged = false;
-            if (!SailingGame.Core.Looks.Off) UpdateHurt(Time.deltaTime);
+            // The time since the last shaping (a far ship is shaped every 2nd / 3rd frame only), so tears go at their pace
+            float hurtDt = hurtAt >= 0f ? Mathf.Max(time - hurtAt, 0f) : Time.deltaTime;
+            hurtAt = time;
+            if (!SailingGame.Core.Looks.Off) UpdateHurt(hurtDt);
             for (int i = 0; i < sails.Length; i++)
             {
                 var s = sails[i];
@@ -962,6 +988,7 @@ namespace SailingGame.Ship
             block.SetVector(SailSizeId, new Vector4(width, height, kind, deployed));
             if (lanterns == null) lanterns = GetComponent<ShipLanterns>();
             block.SetFloat(SailLampsId, lanterns != null ? lanterns.LampSlot + 1 : 0f);   // what lights her at night (M17.16)
+            block.SetFloat(SailFarId, camDist > ShadowHolesTo ? 1f : 0f);
             renderers[i].SetPropertyBlock(block);
         }
 

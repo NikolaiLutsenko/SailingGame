@@ -107,13 +107,14 @@ Shader "SailingGame/SailCanvas"
         #define FURL_SLOPE_ALONG 1.0    // SailWrinkleBaker.SlopeAlong
         #define FURL_SLOPE_ROUND 12.0   // SailWrinkleBaker.SlopeRound
         #define FURL_HEIGHT 0.1         // SailWrinkleBaker.HeightRange
-        #define RELIEF_NEAR 40.0        // m: nearer, the cloth's relief by three looks (frag)
+        #define RELIEF_NEAR 80.0        // m: nearer, the cloth's relief by three looks (frag)
         #define ROLL_TURNS 1.15         // SailShapeJob.RollTurns: turns of the roll from the foot to the head
 
         // Per sail (property block), outside the material buffer: shot holes and wear
         float4 _SailHoles[16];   // xy = centre (UV metres), z = radius (m), w = stretch (a long rip: chain shot)
         float _SailHoleCount;
         float _SailDamage;
+        float _SailFar;     // her ship past ShipSails.ShadowHolesTo from the camera: the shadow without holes (1)
         float _SailLamps;   // her ship's place among the lanterns (NightGlow.hlsl) + 1; 0 = none
 
         float Hash21(float2 p)
@@ -190,6 +191,17 @@ Shader "SailingGame/SailCanvas"
             float r = 0.15 + 0.17 * Hash21(cell + 4.4);                       // m
             float dd = length((f - ctr) * float2(1.4, 0.8)) / r + (Noise(m * 6.0 + seed) - 0.5) * 0.6;
             return 1.0 - smoothstep(0.75, 1.0, dd);
+        }
+
+        /// What is left of a sail in rags (MECHANICS.md M2.11), nothing else: the shadow of a far ship (no holes, no
+        /// rips: the cloth's shadow is blurred over more than they are there)
+        float RagsKeep(float2 m, float2 n01, float2 size, float seed)
+        {
+            float rags = _SailFlow.z;
+            if (rags <= 0.01) return 1.0;
+            float sx = m.x + (Noise(float2(m.y * 0.9, seed * 9.0 + m.x * 0.15)) - 0.5) * 0.9;
+            float left = 1.1 * pow(abs(Noise(float2(sx * 0.55, seed * 13.0))), 1.6) + 0.3 * Noise(float2(sx * 2.6, seed * 7.0)) - 0.02;
+            return (lerp(1.3, left, rags) - n01.y) * size.y;
         }
 
         float CanvasKeep(float2 m, float2 n01, float2 size, float seed)
@@ -809,7 +821,9 @@ Shader "SailingGame/SailCanvas"
 
             half4 fragShadow(VaryingsShadow i) : SV_Target
             {
-                clip(CanvasKeep(i.uv.xy, i.uv.zw, _SailSize.xy, _SailState.z));
+                // A far ship (ShipSails: _SailFar): her sails' shadow without the holes and rips, only what rags leave
+                clip(_SailFar > 0.5 ? RagsKeep(i.uv.xy, i.uv.zw, _SailSize.xy, _SailState.z)
+                                    : CanvasKeep(i.uv.xy, i.uv.zw, _SailSize.xy, _SailState.z));
                 return 0;
             }
             ENDHLSL
