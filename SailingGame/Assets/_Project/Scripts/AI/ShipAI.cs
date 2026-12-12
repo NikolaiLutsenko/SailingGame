@@ -390,12 +390,23 @@ namespace SailingGame.AI
             /// <summary>M6.7.1: the swing in his turn model × 0.9 instead of turnPlanScale 1.23. ref1: turns that went where
             /// they were planned took 0.70 of the plan (p50, every kind, way and size).</summary>
             TurnModel = 1 << 7,
+            /// <summary>M6.9.8 (#104, the user: "the level changes only HOW WELL, not WHAT he decides"): an action is "not
+            /// even considered" under one bar for every level (levelFreeGate, Normal's 0.2) instead of his level's actThreshold
+            /// (Easy 0.1, Hard 0.28); the level acts only through how well he sees the worth (judgeError). ref1 (every 5th of
+            /// 10 000): at the same leaning a Hard captain hunted a mast in 9% of the evaluations, an Easy one in 23% (gate 79% vs
+            /// 46%); crossing her bow 15% vs 27%, putting off repairs 3% vs 15%.</summary>
+            LevelGate = 1 << 8,
         }
+        /// <summary>Fix LevelGate: the one bar under which an action is not even considered, on every level.</summary>
+        const float levelFreeGate = 0.2f;
+        /// <summary>The bar under which an action is not even considered: his level's, or one for all (Fix LevelGate).</summary>
+        float ActBar => Has(Fix.LevelGate) ? levelFreeGate : difficulty.actThreshold;
 
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
         public static readonly Fix Implemented = Fix.VolleyLatch | Fix.GrapeAhead | Fix.RigFollowUp | Fix.RunByCharacter
-                                                 | Fix.OffTheGround | Fix.SkirtGround | Fix.BothBroadsides | Fix.TurnModel;
+                                                 | Fix.OffTheGround | Fix.SkirtGround | Fix.BothBroadsides | Fix.TurnModel
+                                                 | Fix.LevelGate;
         /// <summary>Fixes that change the battle, not one ship (BattleManager): on when both ships have them.</summary>
         public static readonly Fix BattleLevel = Fix.None;
 
@@ -513,10 +524,10 @@ namespace SailingGame.AI
             // The arena's probe (MECHANICS.md M20.3): now and then a coin decides instead of him, so that actions he would
             // all but never take are tried and scored too. Never in a game with a player (ProbeChance is 0 there)
             bool probe = ProbeChance > 0f && move != null && noMove != null && Roll(BattleRng.Src.Decide, KProbe ^ site) < ProbeChance;
-            if (gate && net < difficulty.actThreshold && !probe)
+            if (gate && net < ActBar && !probe)
             {
                 BattleRecorder.Decision(team, move, noMove, "gate", false, c, worth, seen, riskHP, risk, seenRisk, cap.RiskDread, net, 0f, window, mastery);
-                if (log && show) Debug.Log($"[AI] {name}: weighs {what} — worth {worth:F2}, sees {seen:F2}{riskEn} → {net:F2}: under his level's {difficulty.actThreshold:F2}, not even considered");
+                if (log && show) Debug.Log($"[AI] {name}: weighs {what} — worth {worth:F2}, sees {seen:F2}{riskEn} → {net:F2}: under {(Has(Fix.LevelGate) ? "the bar for every level" : "his level's")} {ActBar:F2}, not even considered");
                 return false;
             }
             float odds = c / Mathf.Max(1f - c, 1e-3f) * Mathf.Exp(decisionSharpness * (net - 0.5f));
@@ -689,14 +700,14 @@ namespace SailingGame.AI
             // level's threshold (Easy 0.1, Normal 0.2, Hard 0.28) it is not a reason to think of running, as before the fix
             float e = Mathf.Clamp01(1.6f * (ourDown - herDown) + 0.8f * (0.45f - (tradeNow >= 0f ? tradeNow : 0.5f)) + (flood > cap.StrikeFlood * 0.75f ? 0.2f : 0f) + (sparesMen ? 0.2f : 0f));
             bool deep = ourDown >= runDownMin && ourDown - herDown >= runLeadMin;
-            if (!canGet || power < cantRunRig || !deep || e < difficulty.actThreshold)
+            if (!canGet || power < cantRunRig || !deep || e < ActBar)
             {
                 runRollAt = -1f;
                 if (!runGateNoted)
                 {
                     runGateNoted = true;
                     string why = !deep ? $"not deep enough (wants {runDownMin * 100f:F0}% down and {runLeadMin * 100f:F0}% worse than she is)"
-                               : e < difficulty.actThreshold ? $"worth {e:F2} under his level's {difficulty.actThreshold:F2}"
+                               : e < ActBar ? $"worth {e:F2} under {(Has(Fix.LevelGate) ? "the bar for every level" : "his level's")} {ActBar:F2}"
                                : $"can't get away (ours {vOurs:F1} m/s, his {vHers:F1}, wants ×{runEdgeRatio:F2}; rig {power * 100f:F0}%)";
                     BattleRecorder.Decision(team, "AI: run", "AI: fight on", "gate", false, RunLean, e, e, 0f, 0f, 0f, cap.RiskDread, e, 0f, 40f, -1f);
                     if (log) Debug.Log($"[AI] {name}: fix RunByCharacter — losing ({ourDown * 100f:F0}% down, she {herDown * 100f:F0}%), {why}: fights on");
