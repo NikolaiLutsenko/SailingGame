@@ -1,0 +1,44 @@
+{
+ "_comment": "HMS Victory's 1805 paint (scheme C of ShipProjects/_PaintResearch/paint_schemes.json, the 2015 paint analysis, chosen by the user 2026-12-12): graphite grey sides, wales and port lids outside; salmon-cream ochre bands along the three port rows; vermilion inside the lids and bulwarks. replaces = the shared texture it stands in for on this ship (build_params texture_overrides). The deck (VictoryDeck) and spar wood (Victory_Wood) stay. MECHANICS.md -> M14, M13.11. tint: colour correction to the scheme's #3C4048 / #E2C3A2 (salmon a little deeper, #DCB691: Unity's HullOchre spec desaturates 0.85) / #B03222 (applied to the generated files 2026-12-12).",
+ "out_dir": "SailingGame/Assets/_Project/Art/Ships/HMSVictory/textures",
+ "seed": 1805,
+ "suffix": "seamless tileable texture, the planks fill the entire frame edge to edge, tight joints, flat orthographic view, even diffuse overcast lighting, no shadows, no vignette, no borders, photorealistic, highly detailed",
+ "textures": {
+  "Victory_PaintGraphite": {
+   "replaces": "Plank_02",
+   "normal": 1.5,
+   "size": 4096,
+   "seed": 18,
+   "prompt": "ship hull planks running vertically, 7 long narrow oak planks painted with dark graphite grey lead paint, cool blue-grey charcoal colour, matte to slightly satin oil paint, weathered, faint pale salt streaks and run marks, small chips and scuffs at the plank edges, thin dark seams, small treenails",
+   "tint": [
+    0.88,
+    0.79,
+    0.79
+   ]
+  },
+  "Victory_PaintSalmon": {
+   "replaces": "Plank_04",
+   "normal": 1.4,
+   "size": 4096,
+   "seed": 5,
+   "prompt": "ship hull planks running vertically, 7 long narrow oak planks painted with chalky pale salmon cream ochre paint, soft pinkish buff colour, matte eighteenth century oil paint, slightly faded, faint grime and salt streaks running down, small chips showing wood, thin dark seams, small treenails",
+   "tint": [
+    0.921,
+    0.808,
+    0.72
+   ]
+  },
+  "Victory_PaintVermilion": {
+   "replaces": "Plank_03",
+   "normal": 1.4,
+   "size": 2048,
+   "seed": 33,
+   "prompt": "ship bulwark planks running vertically, 8 narrow planks painted with vermilion red paint, slightly orange red, matte, worn and scuffed, small flakes missing showing brown wood, faint dark grime",
+   "tint": [
+    0.95,
+    0.85,
+    1.1
+   ]
+  }
+ }
+}

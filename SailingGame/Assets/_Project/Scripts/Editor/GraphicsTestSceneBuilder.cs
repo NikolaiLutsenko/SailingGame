@@ -66,7 +66,9 @@ namespace SailingGame.EditorTools
                     "Assets/_Project/Art/Ships/AleksandrFrigate/Generated/CapstanBars.asset");
         }
 
-        // HMS Victory (Tools/Blender/ShipBuilder): origin at the waterline, keel 6.6 m below it, upper deck ~7.4 m above
+        // HMS Victory (Tools/Blender/ShipBuilder): origin at the waterline amidships, keel 6.69 m below it there and 7.02 m
+        // at the stern post (historical draft, trim 0.6 m by the stern, 2026-12-12; was the plan's copper line 5.97),
+        // quarterdeck/forecastle ~7.6 m above
         const string VictoryFolder = "Assets/_Project/Art/Ships/HMSVictory";
         static readonly ShipProfile Victory = new ShipProfile
         {
@@ -78,9 +80,12 @@ namespace SailingGame.EditorTools
             generatedFolder = VictoryFolder + "/Generated",
             materialFolder = "Assets/_Project/Materials/Ships/HMSVictory",
             texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",   // shared textures
-            draft = 6.6f, freeboardToDeck = 7.4f,
-            // ballast and the lower-deck 32-pounders: low in a deep hull (the frigate's 1.8 m scaled by the draft)
-            centerOfMassBelowWaterline = 3.6f,
+            // draft = the lowest point under the WL ("[trim] lowest point" 7.019: the keel at the post). 2026-12-12 (#105):
+            // 6.6 / 7.4 -> 5.97 / 8.3 (plan line) -> 7.02 / 7.6 (historical draft, the user; deck 14.27 - WL 6.69)
+            draft = 7.02f, freeboardToDeck = 7.6f,
+            // ballast and the lower-deck 32-pounders: low in a deep hull, 3.02 m over the keel as before
+            // (WL amidships 5.97 -> 6.69: 2.95 -> 3.67)
+            centerOfMassBelowWaterline = 3.67f,
             // deep hull: the keel is 3 m below the centre of mass, the push must follow the heel or she lies down in a turn
             buoyancyFollowsHeel = true,
             // Complement of a first-rate 100-gun ship: ~850 (821 aboard at Trafalgar, 1805)
