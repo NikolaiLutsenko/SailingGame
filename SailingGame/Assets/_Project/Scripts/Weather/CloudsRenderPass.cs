@@ -44,7 +44,7 @@ namespace SailingGame.Weather
         /// <summary>Set by WeatherClouds each frame: the panorama on, its distance, m, and its top, radians up.</summary>
         public bool pano;
         public float panoDistance = 15000f, panoTop = 0.6f;
-        public int panoSlices = 64;
+        public int panoSlices = 128;
         /// <summary>Set by WeatherClouds: the clouds or their light changed — drawn whole next frame.</summary>
         public bool panoRedraw;
         /// <summary>Why, for the log (WeatherClouds.PanoRedraw).</summary>

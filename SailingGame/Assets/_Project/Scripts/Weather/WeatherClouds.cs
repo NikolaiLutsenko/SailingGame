@@ -97,7 +97,7 @@ namespace SailingGame.Weather
         public float panoDistance = 15000f;
         Vector3 panoSunDir; Vector4 panoSun, panoAmb; float panoTopDrawn;   // what the panorama was last drawn whole under
         float farReach; bool thriftNow;   // this frame's march end, m, and the snow's thrift (the panorama off in it)
-        [Range(8, 256)] public int panoSlices = 64;
+        [Range(8, 256)] public int panoSlices = 128;   // 64 → 128 (2026-12-13, #58): all of it in ~2 s, half the cost a frame (reprojected, the age does not show)
         [System.NonSerialized] public float sweepMaxT;   // PerfSweep (issue #58): the march stops this far, m (0 off) — what the clouds past it cost
         const float NearMove = 2000f, FarMove = 6000f;    // static: the map moved this far off the camera — build it again, m
         const float RainRefresh = 1f;   // static: raining, the rain map alone built again from the shown near map this often, s (its strength changes)
