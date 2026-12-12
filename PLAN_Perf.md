@@ -69,7 +69,7 @@
 | 5. Пост, хмари | Виміряно пост, хмари, SSAO, MSAA; **не змінено** — далі лише ціною вигляду (див. нижче) | — | M15.2 |
 | 6. Завантаження мапи | Позначки часу кожного проходу; однопотокові цикли — паралельно (карта та сама до біта) | 9.3 → 3.8 с; головний потік ≈ 790 мс не змінено (`SetHeights`) | M19.20 |
 
-Інструменти, додані по ходу: `[ships]` у perf.log (що малює кожен корабель), `-captureShip`, `-capturePlayer/-captureEnemy`, фіксована погода в `-capturePerf`, `-sweepOnly`, `-captureSoftShadows`, `-noShadowLod`, `MapGenPreview --time`, кроки заміру `oceanMirror`, `cascades2`, `shadowRes2048`, `softMedium`, `ssao*`, `msaa2`.
+Інструменти, додані по ходу: `[ships]` у perf.log (що малює кожен корабель), `-captureShip`, `-capturePlayer/-captureEnemy`, фіксована погода в `-capturePerf`, `-sweepOnly`, `-captureSoftShadows`, `-noShadowLod`, `MapGenPreview --time`, кроки заміру `oceanMirror`, `cascades2`, `shadowRes2048`, `softMedium`, `ssao*`, `msaa2`; `-captureBiome Northern` і `-captureFall None|Snow|Blizzard|…` для `-capturePerf`, крок `shipFrost` (іній кораблів, M14.8).
 
 **Підсумковий замір** (білд 2026-12-10 вечір, сид 591406794, фрегат гравцем, ясний день): 3440×1440 — кадр 2.87 мс (≈ 350 fps), GPU 2.74, CPU main 1.54, draw call'ів 1145; 1920×1080 — кадр 2.06 мс (≈ 485 fps), GPU 1.39, CPU main 1.52. На початку дня: 1920×1080 кадр 2.15 мс, CPU main 1.75, 1950 draw call'ів; бій користувача на 3440×1440 — медіана ≈ 300 fps. Найдорожче на GPU тепер (3440×1440): терен −0.67 мс, море −0.86 (з них дзеркало 0.10), моделі кораблів −0.52, MSAA 4× (−0.30 за 2×), тіні сонця −0.22, SSAO −0.22, пост −0.20, хмари −0.14.
 
