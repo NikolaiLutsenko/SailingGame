@@ -101,7 +101,8 @@ namespace SailingGame.UI
             if (battle != null) mode = battle.startMode;
             // only the chosen player's ship lives; the others wait switched off
             for (int i = 0; i < ships.Length; i++) SetPlayerActive(i, i == playerIndex);
-            if (!MainMenu.Wanted) Open();   // the game starts in the main menu: its «В бій» opens this (M11.8)
+            // the game starts in the main menu: its «В бій» opens this (M11.8); the quick start begins its battle itself (M11.9)
+            if (!MainMenu.Wanted && !QuickStart.Active) Open();
         }
 
         void Update()
@@ -172,6 +173,36 @@ namespace SailingGame.UI
             return !IsOpen;
         }
 
+        /// <summary>The quick start's saved battle (M11.9), being begun by <see cref="StartSaved"/>; null for one chosen here.</summary>
+        QuickStart.Battle replay;
+
+        /// <summary>
+        /// The quick start (M11.9): the saved battle — its ships, mode, captains, biome, weather and its seed, map, start —
+        /// begins at once, the window unopened. False if its ships are not in the game any more or the map is not made.
+        /// </summary>
+        public bool StartSaved(QuickStart.Battle b)
+        {
+            int p = System.Array.FindIndex(ships, e => e != null && e.player != null && e.title == b.player);
+            int f = System.Array.FindIndex(ships, e => e != null && e.title == b.enemy);
+            if (p < 0 || f < 0 || battle == null || !MapReady) return false;
+            playerIndex = p;
+            enemyIndex = f;
+            mode = (BattleManager.BattleMode)b.mode;
+            if (battle.difficulties != null && battle.difficulties.Length > 0) battle.difficultyIndex = Mathf.Clamp(b.difficulty, 0, battle.difficulties.Length - 1);
+            var db = WeatherSystem.Instance != null ? WeatherSystem.Instance.database : null;
+            if (db != null)
+            {
+                var biome = QuickStart.Named(db.biomes, b.biome);
+                if (biome != null) db.chosenBiome = biome;
+                dials.SetRolled(QuickStart.Named(db.times, b.time), QuickStart.Named(db.states, b.state), QuickStart.Named(db.cloudiness, b.clouds),
+                                b.precipitation >= 0 ? (Precipitation)b.precipitation : (Precipitation?)null);
+            }
+            replay = b;
+            try { Apply(); }
+            finally { replay = null; }
+            return chosenOnce;
+        }
+
         /// <summary>The chosen ships into the battle; a new battle starts.</summary>
         void Apply()
         {
@@ -203,6 +234,12 @@ namespace SailingGame.UI
                 p.y = hull != null ? -hull.waterlineY : ship.transform.position.y;
                 ship.transform.SetPositionAndRotation(p, Quaternion.Euler(0f, old.eulerAngles.y, 0f));
             }
+            if (replay != null)   // where she was when the saved battle began (the map is laid round her)
+            {
+                var hull = ship.GetComponent<ShipHull>();
+                var at = new Vector3(replay.x, hull != null ? -hull.waterlineY : ship.transform.position.y, replay.z);
+                ship.transform.SetPositionAndRotation(at, Quaternion.Euler(0f, replay.yaw, 0f));
+            }
             ship.gameObject.SetActive(true);
             var body = ship.GetComponent<Rigidbody>();
             if (body != null && !body.isKinematic) { body.linearVelocity = Vector3.zero; body.angularVelocity = Vector3.zero; }
@@ -226,11 +263,31 @@ namespace SailingGame.UI
                       $"time: {(dials.time != null ? dials.time.displayName : "random")}, wind: {dials.state.displayName}, " +
                       $"clouds: {dials.cloudsChoice.displayName}, precipitation: {(dials.precipitation.HasValue ? dials.precipitation.Value.ToString() : "not chosen")}, " +
                       $"map seed: {(islands != null ? islands.NextSeed.ToString() : "none")}");
-            battle.Begin(mode);
+            // the start's layout and the map's spot from seeds of our own, so the quick start can draw them again (M11.9)
+            int startSeed = replay != null ? replay.startSeed : Random.Range(1, int.MaxValue);
+            int spotSeed = replay != null ? replay.spotSeed : Random.Range(1, int.MaxValue);
+            battle.startRng = new System.Random(startSeed);
+            if (islands != null) islands.spotSeed = (ulong)(uint)spotSeed;
+            if (replay != null)
+            {
+                battle.weatherSeed = replay.weatherSeed;
+                battle.fixedCaptains = QuickStart.Captains(replay);
+                if (!string.IsNullOrEmpty(replay.playerSails)) SailSet.Next = (replay.playerSails, replay.enemySails);
+            }
+            try { battle.Begin(mode); }
+            finally
+            {
+                battle.startRng = null;
+                battle.weatherSeed = 0;
+                battle.fixedCaptains = null;
+                SailSet.Next = null;
+                if (islands != null) islands.spotSeed = 0;
+            }
+            if (replay == null) QuickStart.Remember(QuickStart.Capture(battle, me.title, foe.title, startSeed, spotSeed));
         }
 
         /// <summary>The next map is made (or there are no islands, or making it failed: then the battle goes without it).</summary>
-        static bool MapReady
+        public static bool MapReady
         {
             get
             {

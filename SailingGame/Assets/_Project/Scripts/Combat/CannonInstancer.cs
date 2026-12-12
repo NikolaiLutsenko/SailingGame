@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using SailingGame.Core;
+using SailingGame.Ship;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -40,6 +41,7 @@ namespace SailingGame.Combat
         static readonly Dictionary<Material, Material> instancedCopies = new Dictionary<Material, Material>();
         MaterialPropertyBlock shipSpace;   // the ship's world-to-local for ShipSurface: the shared gun mesh has no ship space of its own
         static readonly int WorldToShipId = Shader.PropertyToID("_WorldToShip"), FromWorldId = Shader.PropertyToID("_ShipSpaceFromWorld");
+        GunThaw thaw;
         LODGroup lodGroup;
         float cullBelow;   // the guns' last LOD ends at this screen height (0 = always drawn)
         float detailBelow; // LOD0 ends here: below it the closed decks' carriages go (only their barrels show in the ports)
@@ -259,6 +261,7 @@ namespace SailingGame.Combat
             bounds.Expand(6f);   // the guns' own size, askew ones too
             if (shipSpace == null) { shipSpace = new MaterialPropertyBlock(); shipSpace.SetFloat(FromWorldId, 1f); }
             shipSpace.SetMatrix(WorldToShipId, transform.worldToLocalMatrix);
+            if (thaw != null || TryGetComponent(out thaw)) thaw.Apply(shipSpace);   // M14.8
             foreach (var b in batches)
             {
                 if (far && b.closeOnly) continue;

@@ -96,8 +96,163 @@ namespace SailingGame.MapGen
             float cell = fine.step * b.scale;
             b.volumeAbove = inside * cell * cell * cell;
             for (int i = 0; i < levels; i++) Skin(fields[i], b.scale, b.middle, b.corners[i] = new List<V3>(), b.normals[i] = new List<V3>());
+            if (!FinestOnly) b.Keel(index < Ordinary ? 12 : 20);
             foreach (var p in b.corners[0]) b.top = Math.Max(b.top, p.Y);
+            b.tops = new float[fine.n * fine.n];
+            for (int k = 0; k < fine.n; k++)
+                for (int i = 0; i < fine.n; i++)
+                {
+                    float y = -1f;
+                    for (int j = fine.ny - 1; j >= fine.sea; j--)
+                        if (fine.d[fine.At(i, j, k)] < 0f) { y = (j - fine.sea) * fine.step * b.scale; break; }
+                    b.tops[k * fine.n + i] = y;
+                }
             return b;
+        }
+
+        /// <summary>How many times deeper than the fine field (<see cref="Below"/>) the ice goes under the sea, as the keel's facets.</summary>
+        const float KeelDepth = 5f;
+
+        /// <summary>
+        /// The ice under the sea (2026-12-12, the user: carry the bergs on down, low-poly, five times deeper; the first try,
+        /// rings round the waterline, sat inside the shape and left a flat step at the field's end). Each level's mesh is
+        /// open at the bottom, <see cref="Below"/> under the sea: its open edge is followed round, and the same outline goes
+        /// on down from there — first the edge itself, then <paramref name="sides"/> of its corners a little wider, then
+        /// narrowing, and a blunt bottom. Flat facets; holes of loose bits are closed. Looks only: balls, ships, the mass and
+        /// the mirror keep to the field.
+        /// </summary>
+        void Keel(int sides)
+        {
+            float deep = Below * scale * KeelDepth;
+            for (int lod = 0; lod < Lods; lod++)
+            {
+                var cs = corners[lod];
+                var ns = normals[lod];
+                var g = new MapRandom(MapHash.Hash(seed, 0x4B33AUL));   // the same in every level: they match
+                // the winding comes from the open edge itself: a side a → b of it is closed by a face with b → a, so the
+                // keel is the same way round as the mesh (Skin: Cross(b − a, c − a) points out)
+                void Face(V3 a, V3 b, V3 c)
+                {
+                    var n = V3.Cross(b - a, c - a);
+                    cs.Add(a); cs.Add(b); cs.Add(c);
+                    ns.Add(n.LengthSquared() > 1e-20f ? V3.Normalize(n) : new V3(0f, -1f, 0f));
+                }
+
+                // the open edge: the triangles' sides that no other triangle has the other way round
+                var have = new HashSet<(V3, V3)>();
+                for (int t = 0; t + 2 < cs.Count; t += 3)
+                    for (int e = 0; e < 3; e++) have.Add((cs[t + e], cs[t + (e + 1) % 3]));
+                // followed side by side, not corner by corner: where the edge touches itself a corner has two ways on
+                var next = new Dictionary<V3, List<V3>>();
+                var open = new List<(V3, V3)>();
+                foreach (var (a, b) in have)
+                    if (!have.Contains((b, a)))
+                    {
+                        open.Add((a, b));
+                        if (!next.TryGetValue(a, out var l)) next[a] = l = new List<V3>();
+                        l.Add(b);
+                    }
+                var loops = new List<List<V3>>();
+                var walked = new HashSet<(V3, V3)>();
+                foreach (var (a0, b0) in open)
+                {
+                    if (!walked.Add((a0, b0))) continue;
+                    var loop = new List<V3> { a0 };
+                    for (V3 at = b0; at != a0;)
+                    {
+                        loop.Add(at);
+                        V3 to = at;
+                        bool found = false;
+                        foreach (var o in next[at]) if (walked.Add((at, o))) { to = o; found = true; break; }
+                        if (!found) break;
+                        at = to;
+                    }
+                    if (loop.Count >= 3) loops.Add(loop);
+                }
+                if (loops.Count == 0) continue;
+                float Area(List<V3> l)
+                {
+                    float sum = 0f;
+                    for (int a = 0, b = l.Count - 1; a < l.Count; b = a++) sum += l[b].X * l[a].Z - l[a].X * l[b].Z;
+                    return sum;
+                }
+                int main = 0;
+                for (int k = 1; k < loops.Count; k++) if (Math.Abs(Area(loops[k])) > Math.Abs(Area(loops[main]))) main = k;
+                // the small ones closed flat with a fan
+                for (int k = 0; k < loops.Count; k++)
+                {
+                    if (k == main) continue;
+                    V3 mid = default;
+                    foreach (var p in loops[k]) mid += p;
+                    mid /= loops[k].Count;
+                    for (int a = 0; a < loops[k].Count; a++) Face(loops[k][(a + 1) % loops[k].Count], loops[k][a], mid);
+                }
+
+                var edge = loops[main];
+                int m = edge.Count, sd = Math.Min(sides, m);
+                // corners of the edge, even along its length: their indices
+                var length = new float[m + 1];
+                for (int a = 0; a < m; a++) length[a + 1] = length[a] + V3.Distance(edge[a], edge[(a + 1) % m]);
+                var pick = new int[sd];
+                for (int c = 0, a = 0; c < sd; c++)
+                {
+                    while (a < m - 1 && length[a] < length[m] * c / sd) a++;
+                    pick[c] = Math.Min(Math.Max(a, c > 0 ? pick[c - 1] + 1 : 0), m - sd + c);
+                }
+                float y0 = 0f;
+                foreach (var p in edge) y0 += p.Y;
+                y0 /= m;
+                V3 mid0 = default;
+                foreach (var p in edge) mid0 += p;
+                mid0 /= m;
+                // the rings below: the picked corners about the edge's middle, wider then narrower, each its own
+                float drop = deep + y0;   // y0 < 0: what is left under the edge
+                var rings = new List<V3[]>();
+                foreach (var (share, lo, hi) in new[] { (0.3f, 1.0f, 1.12f), (0.62f, 0.78f, 0.95f), (0.88f, 0.4f, 0.55f) })
+                {
+                    var r = new V3[sd];
+                    for (int c = 0; c < sd; c++)
+                    {
+                        var p = edge[pick[c]];
+                        float w = g.Range(lo, hi);
+                        r[c] = new V3(mid0.X + (p.X - mid0.X) * w, y0 - drop * (share + g.Range(-0.05f, 0.05f)), mid0.Z + (p.Z - mid0.Z) * w);
+                    }
+                    rings.Add(r);
+                }
+                // the edge to the first ring: each side of the edge to the ring's corner it belongs to
+                var first = rings[0];
+                for (int c = 0; c < sd; c++)
+                {
+                    int from = pick[c], to = c + 1 < sd ? pick[c + 1] : pick[0] + m;
+                    for (int a = from; a < to; a++)
+                    {
+                        Face(edge[(a + 1) % m], edge[a % m], first[c]);
+                    }
+                    Face(edge[to % m], first[c], first[(c + 1) % sd]);
+                }
+                for (int r = 0; r + 1 < rings.Count; r++)
+                    for (int c = 0; c < sd; c++)
+                    {
+                        int c1 = (c + 1) % sd;
+                        Face(rings[r][c1], rings[r][c], rings[r + 1][c]);
+                        Face(rings[r][c1], rings[r + 1][c], rings[r + 1][c1]);
+                    }
+                var last = rings[rings.Count - 1];
+                var bottom = new V3(mid0.X + g.Range(-0.15f, 0.15f), y0 - drop, mid0.Z + g.Range(-0.15f, 0.15f));
+                for (int c = 0; c < sd; c++)
+                {
+                    Face(last[(c + 1) % sd], last[c], bottom);
+                }
+            }
+        }
+
+        float[] tops;   // the finest field's columns: the highest ice in each (unit space), −1 = none
+
+        /// <summary>The top of the ice above a spot (unit space), −1 where there is none: the sea's mirror (IslandMap.IceMirror).</summary>
+        public float TopAt(float x, float z)
+        {
+            int i = (int)Math.Floor((x / scale + middle.X + Reach) / solid.step + 0.5f), k = (int)Math.Floor((z / scale + middle.Z + Reach) / solid.step + 0.5f);
+            return i >= 0 && k >= 0 && i < solid.n && k < solid.n ? tops[k * solid.n + i] : -1f;
         }
 
         // ------------------------------------------------------------------ the pieces

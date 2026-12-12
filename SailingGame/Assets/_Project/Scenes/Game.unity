@@ -7579,8 +7579,8 @@ MonoBehaviour:
   randomStart: 1
   allyDistance: 160
   randomWind: 1
-  escapeDistance: 700
-  escapeTime: 60
+  escapeDistance: 1050
+  escapeTime: 90
   quietTime: 150
   quietDistance: 400
   waitForShipChoice: 1
@@ -17449,7 +17449,6 @@ MonoBehaviour:
   lookAhead: 8
   clearance: 1.3
   shoreWeight: 4
-  shoreGuardShare: 0.7
   escapeReplan: 0.6
   shoreLapseLevel: 1
   refugeWeight: 1.5
@@ -17462,7 +17461,7 @@ MonoBehaviour:
   fireNoGo: 40
   decisionSharpness: 6
   ramRange: 350
-  ramTime: 45
+  ramTime: 35
   minRamSpeed: 3
   ramCooldown: 30
   planCommit: 2
@@ -17495,7 +17494,7 @@ MonoBehaviour:
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
-  tacRepairRiskScale: 1.8
+  tacRepairRiskScale: 1.4
   crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
@@ -26962,7 +26961,6 @@ MonoBehaviour:
   lookAhead: 8
   clearance: 1.3
   shoreWeight: 4
-  shoreGuardShare: 0.7
   escapeReplan: 0.6
   shoreLapseLevel: 1
   refugeWeight: 1.5
@@ -26975,7 +26973,7 @@ MonoBehaviour:
   fireNoGo: 40
   decisionSharpness: 6
   ramRange: 350
-  ramTime: 45
+  ramTime: 35
   minRamSpeed: 3
   ramCooldown: 30
   planCommit: 2
@@ -27008,7 +27006,7 @@ MonoBehaviour:
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
-  tacRepairRiskScale: 1.8
+  tacRepairRiskScale: 1.4
   crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
@@ -33906,7 +33904,6 @@ MonoBehaviour:
   lookAhead: 8
   clearance: 1.3
   shoreWeight: 4
-  shoreGuardShare: 0.7
   escapeReplan: 0.6
   shoreLapseLevel: 1
   refugeWeight: 1.5
@@ -33919,7 +33916,7 @@ MonoBehaviour:
   fireNoGo: 40
   decisionSharpness: 6
   ramRange: 350
-  ramTime: 45
+  ramTime: 35
   minRamSpeed: 3
   ramCooldown: 30
   planCommit: 2
@@ -33952,7 +33949,7 @@ MonoBehaviour:
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
-  tacRepairRiskScale: 1.8
+  tacRepairRiskScale: 1.4
   crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
@@ -43920,7 +43917,6 @@ MonoBehaviour:
   lookAhead: 8
   clearance: 1.3
   shoreWeight: 4
-  shoreGuardShare: 0.7
   escapeReplan: 0.6
   shoreLapseLevel: 1
   refugeWeight: 1.5
@@ -43933,7 +43929,7 @@ MonoBehaviour:
   fireNoGo: 40
   decisionSharpness: 6
   ramRange: 350
-  ramTime: 45
+  ramTime: 35
   minRamSpeed: 3
   ramCooldown: 30
   planCommit: 2
@@ -43966,7 +43962,7 @@ MonoBehaviour:
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
-  tacRepairRiskScale: 1.8
+  tacRepairRiskScale: 1.4
   crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
@@ -62451,7 +62447,6 @@ MonoBehaviour:
   lookAhead: 8
   clearance: 1.3
   shoreWeight: 4
-  shoreGuardShare: 0.7
   escapeReplan: 0.6
   shoreLapseLevel: 1
   refugeWeight: 1.5
@@ -62464,7 +62459,7 @@ MonoBehaviour:
   fireNoGo: 40
   decisionSharpness: 6
   ramRange: 350
-  ramTime: 45
+  ramTime: 35
   minRamSpeed: 3
   ramCooldown: 30
   planCommit: 2
@@ -62497,7 +62492,7 @@ MonoBehaviour:
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
-  tacRepairRiskScale: 1.8
+  tacRepairRiskScale: 1.4
   crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
@@ -104648,7 +104643,6 @@ MonoBehaviour:
   lookAhead: 8
   clearance: 1.3
   shoreWeight: 4
-  shoreGuardShare: 0.7
   escapeReplan: 0.6
   shoreLapseLevel: 1
   refugeWeight: 1.5
@@ -104661,7 +104655,7 @@ MonoBehaviour:
   fireNoGo: 40
   decisionSharpness: 6
   ramRange: 350
-  ramTime: 45
+  ramTime: 35
   minRamSpeed: 3
   ramCooldown: 30
   planCommit: 2
@@ -104694,7 +104688,7 @@ MonoBehaviour:
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
-  tacRepairRiskScale: 1.8
+  tacRepairRiskScale: 1.4
   crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
@@ -154472,7 +154466,6 @@ MonoBehaviour:
   lookAhead: 8
   clearance: 1.3
   shoreWeight: 4
-  shoreGuardShare: 0.7
   escapeReplan: 0.6
   shoreLapseLevel: 1
   refugeWeight: 1.5
@@ -154485,7 +154478,7 @@ MonoBehaviour:
   fireNoGo: 40
   decisionSharpness: 6
   ramRange: 350
-  ramTime: 45
+  ramTime: 35
   minRamSpeed: 3
   ramCooldown: 30
   planCommit: 2
@@ -154518,7 +154511,7 @@ MonoBehaviour:
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
-  tacRepairRiskScale: 1.8
+  tacRepairRiskScale: 1.4
   crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
@@ -165355,7 +165348,6 @@ MonoBehaviour:
   lookAhead: 8
   clearance: 1.3
   shoreWeight: 4
-  shoreGuardShare: 0.7
   escapeReplan: 0.6
   shoreLapseLevel: 1
   refugeWeight: 1.5
@@ -165368,7 +165360,7 @@ MonoBehaviour:
   fireNoGo: 40
   decisionSharpness: 6
   ramRange: 350
-  ramTime: 45
+  ramTime: 35
   minRamSpeed: 3
   ramCooldown: 30
   planCommit: 2
@@ -165401,7 +165393,7 @@ MonoBehaviour:
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
-  tacRepairRiskScale: 1.8
+  tacRepairRiskScale: 1.4
   crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
@@ -173792,7 +173784,6 @@ MonoBehaviour:
   lookAhead: 8
   clearance: 1.3
   shoreWeight: 4
-  shoreGuardShare: 0.7
   escapeReplan: 0.6
   shoreLapseLevel: 1
   refugeWeight: 1.5
@@ -173805,7 +173796,7 @@ MonoBehaviour:
   fireNoGo: 40
   decisionSharpness: 6
   ramRange: 350
-  ramTime: 45
+  ramTime: 35
   minRamSpeed: 3
   ramCooldown: 30
   planCommit: 2
@@ -173838,7 +173829,7 @@ MonoBehaviour:
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
-  tacRepairRiskScale: 1.8
+  tacRepairRiskScale: 1.4
   crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180
@@ -234981,7 +234972,6 @@ MonoBehaviour:
   lookAhead: 8
   clearance: 1.3
   shoreWeight: 4
-  shoreGuardShare: 0.7
   escapeReplan: 0.6
   shoreLapseLevel: 1
   refugeWeight: 1.5
@@ -234994,7 +234984,7 @@ MonoBehaviour:
   fireNoGo: 40
   decisionSharpness: 6
   ramRange: 350
-  ramTime: 45
+  ramTime: 35
   minRamSpeed: 3
   ramCooldown: 30
   planCommit: 2
@@ -235027,7 +235017,7 @@ MonoBehaviour:
   roundRangeBase: 220
   farReach: 450
   grapeNear: 175
-  tacRepairRiskScale: 1.8
+  tacRepairRiskScale: 1.4
   crewWorthScale: 2
   deferBearWithin: 6
   deferNear: 180

@@ -88,6 +88,14 @@ namespace SailingGame.Ship
                  "slower turn — taking sail in while still carrying way turns the ship tighter (x = radius ×, y = rate limit ×)")]
         public Vector2 noSailTurn = new Vector2(0.6f, 1.25f);
         public Vector2 fullSailTurn = new Vector2(1.3f, 0.8f);
+        [Tooltip("Speed through the water at which the turning radius is the smallest (slowTurnRadius), m/s (MECHANICS.md M7.3)")]
+        public float slowTurnSpeed = 3f;
+        [Tooltip("Speed through the water at which the turning radius is the widest (fastTurnRadius), m/s")]
+        public float fastTurnSpeed = 12f;
+        [Tooltip("Turning radius x at slowTurnSpeed and below: a slow ship turns a tighter circle")]
+        public float slowTurnRadius = 0.75f;
+        [Tooltip("Turning radius x at fastTurnSpeed and above: a fast ship turns a wider circle (a little faster in degrees)")]
+        public float fastTurnRadius = 1.6f;
         [Tooltip("How strongly the keel resists sideways drift, 1/s")]
         public float lateralDrag = 1.5f;
 
@@ -158,8 +166,20 @@ namespace SailingGame.Ship
         public ShipDamage Damage => damage;
         public Rigidbody Body => rb;
 
-        /// <summary>Turning radius now, m (grows with the sail set).</summary>
-        public float TurnRadius => turnRadius * Vector2.Lerp(noSailTurn, fullSailTurn, SailSet).x;
+        /// <summary>Turning radius now, m (grows with the sail set and the speed).</summary>
+        public float TurnRadius => TurnRadiusAt(Speed, SailSet);
+
+        /// <summary>
+        /// Turning radius at a speed through the water and sail set, m (MECHANICS.md M7.3): the base radius x the sail
+        /// set's x (bare poles .. full sail) x the speed's x (slowTurnRadius at slowTurnSpeed .. fastTurnRadius at
+        /// fastTurnSpeed). The one formula: physics, the bot's turn plans and its shore watch all use it.
+        /// </summary>
+        public float TurnRadiusAt(float speed, float sailSet)
+        {
+            float bySail = Vector2.Lerp(noSailTurn, fullSailTurn, sailSet).x;
+            float bySpeed = Mathf.Lerp(slowTurnRadius, fastTurnRadius, Mathf.InverseLerp(slowTurnSpeed, fastTurnSpeed, Mathf.Abs(speed)));
+            return turnRadius * bySail * bySpeed;
+        }
 
         /// <summary>
         /// How fast she turns now with the helm hard over, degrees per second: her speed over the turning radius, at most
@@ -185,7 +205,7 @@ namespace SailingGame.Ship
         {
             float steerSpeed = Mathf.Max(Mathf.Abs(speed), minSteerSpeed);
             Vector2 sailTurn = Vector2.Lerp(noSailTurn, fullSailTurn, sailSet);
-            float rate = Mathf.Min(steerSpeed / Mathf.Max(turnRadius * sailTurn.x, 1f), maxTurnRate * sailTurn.y * Mathf.Deg2Rad) *
+            float rate = Mathf.Min(steerSpeed / Mathf.Max(TurnRadiusAt(speed, sailSet), 1f), maxTurnRate * sailTurn.y * Mathf.Deg2Rad) *
                          (crew != null ? crew.TurnFactor : 1f) * DamageTurnFactor * ShoalTurnFactor;
             return rate * Mathf.Rad2Deg;
         }
@@ -268,11 +288,8 @@ namespace SailingGame.Ship
             float rudderStep = Time.fixedDeltaTime / Mathf.Max(rudderTime, 0.05f);
             // The rudder jammed or the wheel shot away: it stays where it was (M3.12)
             if (!HelmGone) rudder = Mathf.MoveTowards(rudder, helmOrder, rudderStep);
-            // Constant turning radius: turn rate = speed / radius (faster ship turns faster, same circle)
-            float steerSpeed = Mathf.Max(Mathf.Abs(speed), minSteerSpeed);
-            Vector2 sailTurn = Vector2.Lerp(noSailTurn, fullSailTurn, SailSet);
-            float turnRate = Mathf.Min(steerSpeed / Mathf.Max(turnRadius * sailTurn.x, 1f), maxTurnRate * sailTurn.y * Mathf.Deg2Rad) *
-                             (crew != null ? crew.TurnFactor : 1f) * DamageTurnFactor * ShoalTurnFactor;
+            // Turn rate = speed / radius, the radius wider at speed (M7.3): the same formula the bot plans with
+            float turnRate = TurnRateAt(speed, SailSet) * Mathf.Deg2Rad;
             // Only a ship clearly going astern steers reversed (stopped head to wind it still answers the helm, slowly)
             float desiredYawRate = rudder * turnRate * (speed < -0.5f ? -1f : 1f);
             float yawRate = rb.angularVelocity.y;

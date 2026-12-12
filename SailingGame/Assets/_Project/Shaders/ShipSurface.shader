@@ -62,6 +62,11 @@ Shader "SailingGame/ShipSurface"
 
         [Header(Lit From Inside At Night  set by ShipLanterns)]
         _Glow ("Glow (rgb linear, w uneven)", Vector) = (0, 0, 0, 0)
+        [HideInInspector] _GunThaw ("Gun Thaw (Ship/GunThaw)", Vector) = (0, 0, 0, 0)
+        [HideInInspector] _GunThawM0 ("Gun Thaw M0", Vector) = (0, 0, 0, 0)
+        [HideInInspector] _GunThawM1 ("Gun Thaw M1", Vector) = (0, 0, 0, 0)
+        [HideInInspector] _GunThawP0 ("Gun Thaw P0", Vector) = (0, 0, 0, 0)
+        [HideInInspector] _GunThawP1 ("Gun Thaw P1", Vector) = (0, 0, 0, 0)
 
         [HideInInspector] _Cull ("Cull", Float) = 2
     }
@@ -251,6 +256,7 @@ Shader "SailingGame/ShipSurface"
                 gShipOpen = smoothstep(0.08h, 0.4h, ao);
                 float relief = ApplyShipDetail(s, i.shipPos, i.shipNormal);
                 ApplyShipWet(s, i.normalWS.y);
+                ApplyShipFrost(s, i.normalWS.y, i.shipPos, viewDist);
                 [branch] if (_Glow.r > 0.0)
                 {
                     half uneven = 0.02 + 0.98 * smoothstep(0.48, 0.6, ShipNoise3(i.shipPos * 0.55 + 17.0));

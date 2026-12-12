@@ -49,6 +49,7 @@ Shader "SailingGame/Ocean"
         _SurfStrength ("Surf Strength", Range(0, 1)) = 0.85
         _ShoalFoamDepth ("Foam Over Reefs Shallower Than (m)", Range(0, 4)) = 1.3
         _LandReflectColor ("Islands In The Mirror (lit colour)", Color) = (0.07, 0.11, 0.06, 1)
+        _IceReflectColor ("Icebergs In The Mirror (lit colour)", Color) = (0.55, 0.68, 0.78, 1)
         _MirrorSteps ("Islands In The Mirror: march steps (0 = off; PerfSweep oceanMirror)", Float) = 26
     }
 
@@ -98,6 +99,7 @@ Shader "SailingGame/Ocean"
             half _SurfStrength;
             float _ShoalFoamDepth;
             half4 _LandReflectColor;
+            half4 _IceReflectColor;
             float _MirrorSteps;
         CBUFFER_END
         // M19.26 (global, IslandMap.PushSeabedCut): x = the length of water (m) past which nothing of the sea floor
@@ -311,7 +313,9 @@ Shader "SailingGame/Ocean"
                 // distance to the shore (.y, m). Where it is far, the ray jumps that far at once (less a 15 m margin for
                 // the blur and the crowns over the shore), so it cannot pass over land, and over the open sea it is done
                 // in 2–3 steps instead of 26. The ×1.25 schedule and the reach (~2.6 km) are the old ones
-                [branch] if (_IslandMapParams2.x > 0.5 && R.y < 0.3 && _MirrorSteps > 0.5 && dist < 6000.0)
+                // The icebergs in the north the same way (#65, 2026-12-12): their own map of the ice's top and the
+                // distance to the nearest berg (IslandMap.IceMirror), the same march (IslandMap.PushMirror picks the map)
+                [branch] if (_MirrorMapInfo.x > 0.5 && R.y < 0.3 && _MirrorSteps > 0.5 && dist < 6000.0)
                 {
                     float t = 10.0, tPrev = 0.0;
                     float hitT = -1.0;
@@ -320,10 +324,10 @@ Shader "SailingGame/Ocean"
                     [loop] for (int st = 0; st < steps; st++)
                     {
                         float3 q = posWS + R * t;
-                        float2 uvM = ((q.xz - _IslandMapParams.xy) * _IslandMapParams.z + 0.5) / _IslandMapParams.w;
-                        if (any(uvM < 0.0) || any(uvM > 1.0)) break;   // off the map: open sea from here on
-                        float4 m = SAMPLE_TEXTURE2D_LOD(_IslandMapTex, sampler_IslandMapTex, uvM, 0);
-                        if (m.w > q.y) { hitT = t; break; }
+                        bool onMap;
+                        float2 m = MirrorMapAt(q.xz, onMap);
+                        if (!onMap) break;   // off the map: open sea from here on
+                        if (m.x > q.y) { hitT = t; break; }
                         tPrev = t;
                         t = max(t * 1.25, t + (m.y - 15.0) * invXZ);
                         if (t > 2650.0) break;
@@ -334,12 +338,14 @@ Shader "SailingGame/Ocean"
                         {
                             float tm = 0.5 * (tPrev + hitT);
                             float3 qm = posWS + R * tm;
-                            if (OceanIslandTop(qm.xz) > qm.y) hitT = tm; else tPrev = tm;
+                            bool onMap;
+                            if (MirrorMapAt(qm.xz, onMap).x > qm.y) hitT = tm; else tPrev = tm;
                         }
                     }
                     if (hitT > 0.0)
                     {
-                        half3 land = _LandReflectColor.rgb * (SampleSH(float3(0, 1, 0)) + lightColor * 0.45h * shadow);
+                        half3 land = (_MirrorMapInfo.y > 0.5 ? _IceReflectColor.rgb : _LandReflectColor.rgb)
+                                   * (SampleSH(float3(0, 1, 0)) + lightColor * 0.45h * shadow);
                     #if defined(FOG_EXP)
                         half seen = exp2(-unity_FogParams.x * hitT);   // as URP's ComputeFogIntensity
                     #elif defined(FOG_EXP2)

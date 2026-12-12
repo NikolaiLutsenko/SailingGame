@@ -144,8 +144,13 @@ namespace SailingGame.World
                     sel.time = Find(w.database.times, Arg("-captureTime", "Day")) ?? sel.time;
                     sel.state = Find(w.database.states, Arg("-captureState", "Light")) ?? sel.state;
                     sel.cloudiness = Find(w.database.cloudiness, Arg("-captureClouds", "Few")) ?? sel.cloudiness;
+                    sel.biome = Find(w.database.biomes, Arg("-captureBiome", "")) ?? sel.biome;   // e.g. Northern (frost, M14.8)
                     w.Apply(sel, 12345);
                     w.TuneClouds(w.Snapshot.clouds);
+                    // -captureFall None|Weak|Heavy|Storm|Snow|Blizzard: what falls, as the dials would set it
+                    if (System.Enum.TryParse(Arg("-captureFall", ""), out RainMode fall) && RainEffect.Instance != null)
+                        RainEffect.Instance.mode = fall;
+                    WetSurfaces.SoakNow();   // wet and frosted at once, not over the next half minute
                     float settle = Time.realtimeSinceStartup + 3f;
                     while (Time.realtimeSinceStartup < settle) yield return null;
                 }

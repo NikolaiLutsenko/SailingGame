@@ -20,7 +20,7 @@ namespace SailingGame.UI
         static readonly Color Gold = new Color(1f, 0.82f, 0.38f);
 
         bool open;
-        GUIStyle title, label, value, button, chosen, done;
+        GUIStyle title, label, value, button, chosen, done, toggle, hint;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Make()
@@ -56,6 +56,10 @@ namespace SailingGame.UI
             chosen = new GUIStyle(button) { fontStyle = FontStyle.Bold };
             chosen.normal.textColor = chosen.hover.textColor = Gold;
             done = new GUIStyle(GUI.skin.button) { fontSize = 18 };
+            toggle = new GUIStyle(GUI.skin.toggle) { fontSize = 17 };
+            toggle.normal.textColor = toggle.onNormal.textColor = toggle.hover.textColor = toggle.onHover.textColor = new Color(0.88f, 0.88f, 0.88f);
+            hint = new GUIStyle(GUI.skin.label) { fontSize = 13, wordWrap = true };
+            hint.normal.textColor = new Color(0.65f, 0.65f, 0.62f);
         }
 
         void OnGUI()
@@ -64,7 +68,7 @@ namespace SailingGame.UI
             Styles();
             GUI.depth = -200;
 
-            const float w = 560f, h = 340f, pad = 30f, rowH = 36f, step = 50f;
+            const float w = 560f, h = 430f, pad = 30f, rowH = 36f, step = 50f;
             var box = new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
             var color = GUI.color; GUI.color = Back;
             GUI.DrawTexture(box, Texture2D.whiteTexture);
@@ -91,6 +95,13 @@ namespace SailingGame.UI
             at = System.Array.IndexOf(GameSettings.TextureSizes, GameSettings.TextureSize);
             pick = Choice(row, "Розмір текстур", TextureNames, at);
             if (pick != at) GameSettings.TextureSize = GameSettings.TextureSizes[pick];
+
+            // the test quick start (M11.9): this game folder's own, not the registry's
+            row.y += step;
+            bool quick = GUI.Toggle(new Rect(row.x, row.y, row.width, rowH), QuickStart.Enabled, "  Швидкий старт (тест)", toggle);
+            if (quick != QuickStart.Enabled) QuickStart.Enabled = quick;
+            GUI.Label(new Rect(row.x, row.y + rowH - 4f, row.width, 40f),
+                "Запуск одразу в останній бій: ті самі кораблі, мапа, погода, час доби. Лише для цієї теки гри.", hint);
 
             if (GUI.Button(new Rect(box.x + pad, box.yMax - 62f, w - 2f * pad, 44f), "Назад  (Esc)", done)) Close();
 

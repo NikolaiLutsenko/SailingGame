@@ -786,6 +786,13 @@ namespace SailingGame.UI
             if (rolledTime) time = Roll(System.Array.FindAll(ringTimes, t => t != null), TimeAllowed, TimeWeight, null);
             WeatherDice.Seen(ringAllStates, state, precipitation.Value);
         }
+        /// <summary>The quick start's saved weather (M11.9), as if rolled: the window, opened again, shows them unchosen.</summary>
+        public void SetRolled(TimeOfDay t, WeatherState s, Cloudiness c, Precipitation? p)
+        {
+            time = t; state = s; cloudsChoice = c; precipitation = p;
+            rolledTime = rolledState = rolledClouds = rolledPrecipitation = true;
+        }
+
         /// <summary>Rolled at "В бій!", not chosen by the player: unchosen again when the window opens.</summary>
         bool rolledState, rolledPrecipitation, rolledClouds, rolledTime;
 

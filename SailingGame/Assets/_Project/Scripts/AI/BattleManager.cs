@@ -59,9 +59,9 @@ namespace SailingGame.AI
 
         [Header("Getting away")]
         [Tooltip("A side gets away when it keeps more than this from every ship of the other side, m ...")]
-        public float escapeDistance = 700f;
+        public float escapeDistance = 1050f;   // v40 (2026-12-12, the user: ×1.5): was 700 (M20.1)
         [Tooltip("... for this long, s")]
-        public float escapeTime = 60f;
+        public float escapeTime = 90f;   // v40: was 60
         [Tooltip("Or when nobody has hit anybody for this long and they are further apart than quietDistance, s: the one " +
                  "opening the distance (a retreating AI first) got away. Arena: unless one of them runs, the battle broke off")]
         public float quietTime = 150f;   // 2026-12-11: was 120 (the user: they may be repairing; M20.1)
@@ -93,6 +93,14 @@ namespace SailingGame.AI
         [System.NonSerialized] public float timeLimit;
         /// <summary>Where the duel's enemy starts: degrees off the player's bow, and her heading from the player's (the arena draws them).</summary>
         [System.NonSerialized] public float startBearing = 45f, startTurn = 255f;
+        /// <summary>The arena's bot seed (M20.10): the start (distance, bearing, headings) drawn from this; null = UnityEngine.Random</summary>
+        [System.NonSerialized] public System.Random startRng;
+        /// <summary>The arena's weather seed (M20.10): this battle's weather from this seed; 0 = a new one</summary>
+        [System.NonSerialized] public int weatherSeed;
+        /// <summary>Fixes on trial that change the battle, not one ship (ShipAI.BattleLevel, M20.11): the arena sets them</summary>
+        [System.NonSerialized] public ShipAI.Fix battleFixes;
+        /// <summary>The quick start's saved captains by ship (M11.9): a ship named here gets this one instead of a draw; null = none</summary>
+        [System.NonSerialized] public System.Collections.Generic.Dictionary<string, Captain> fixedCaptains;
         /// <summary>The bot in the player's place (arena), or null.</summary>
         ShipAI OwnAI => arena && player != null ? player.GetComponent<ShipAI>() : null;
         public float StartedAt => startedAt;
@@ -175,12 +183,12 @@ namespace SailingGame.AI
             startDistance = enemyDistance;
             if (randomStart && mode != BattleMode.TargetPractice)
             {
-                startDistance = enemyDistance + Random.Range(-startSpread, startSpread);
-                startBearing = Random.Range(-180f, 180f);
-                startTurn = Random.Range(0f, 360f);
-                spin = Random.Range(-180f, 180f);
-                turnA += spin + Random.Range(-40f, 40f);
-                turnB += spin + Random.Range(-40f, 40f);
+                startDistance = enemyDistance + StartDraw(-startSpread, startSpread);
+                startBearing = StartDraw(-180f, 180f);
+                startTurn = StartDraw(0f, 360f);
+                spin = StartDraw(-180f, 180f);
+                turnA += spin + StartDraw(-40f, 40f);
+                turnB += spin + StartDraw(-40f, 40f);
             }
             // Where everyone starts (relative to the player, who stays where he is)
             Vector3 duelEnemy = p + Rotate(bow, startBearing) * startDistance;
@@ -228,7 +236,7 @@ namespace SailingGame.AI
                 var weather = SailingGame.Weather.WeatherSystem.Instance;
                 if (weather == null)
                     Debug.LogWarning("[Battle] no WeatherSystem in the scene (rebuild it: SailingGame → Create … Test Scene): the wind is left as it is");
-                else if (weather.BeginRandomBattle(battleTime, battleState, battleClouds))
+                else if (weather.BeginRandomBattle(battleTime, battleState, battleClouds, weatherSeed))
                     what += $", weather {weather.Selection} (seed {weather.Seed})";
                 var rain = SailingGame.Weather.RainEffect.Instance;
                 if (rain != null)
@@ -330,7 +338,9 @@ namespace SailingGame.AI
             var t = go.GetComponent<ShipTeam>();
             if (t != null) t.team = team;
             ai.passive = false;
-            ai.requested = who ?? (team == ShipTeam.PlayerTeam ? null : enemyCaptain);   // ResetBrain below takes him (or draws one)
+            Captain saved = null;
+            if (fixedCaptains != null) fixedCaptains.TryGetValue(go.name, out saved);
+            ai.requested = who ?? saved ?? (team == ShipTeam.PlayerTeam ? null : enemyCaptain);   // ResetBrain below takes him (or draws one)
             ai.difficulty = level != null ? level : Difficulty != null ? Difficulty : ai.difficulty;
             ai.ResetBrain();
         }
@@ -345,6 +355,8 @@ namespace SailingGame.AI
             if (ship.TryGetComponent<ShipSails>(out var sails)) sails.ResetToStart();
             if (ship.TryGetComponent<ShipCannons>(out var cannons)) cannons.ResetAmmo();
         }
+
+        float StartDraw(float min, float max) => startRng != null ? min + (max - min) * (float)startRng.NextDouble() : Random.Range(min, max);
 
         static Vector3 Rotate(Vector3 dir, float degrees) => Quaternion.AngleAxis(degrees, Vector3.up) * dir;
 

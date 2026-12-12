@@ -83,14 +83,14 @@ namespace SailingGame.Wind
 
         void OnValidate()
         {
-            Evaluate(Application.isPlaying ? Time.time : 0f);
+            Evaluate(Application.isPlaying ? Time.time - clockZero : 0f);
             PushToOcean(force: true);
         }
 
         void Update()
         {
             using var perf = SailingGame.Core.PerfTimer.Measure("Wind");
-            Evaluate(Application.isPlaying ? Time.time : 0f);
+            Evaluate(Application.isPlaying ? Time.time - clockZero : 0f);
             PushToOcean(force: false);
         }
 
@@ -105,12 +105,24 @@ namespace SailingGame.Wind
             Direction = Mathf.Repeat(MeanDirection + N(t / gustPeriod, seedOffset + 73.1f) * gustVeer, 360f);
         }
 
+        float clockZero;
+
+        /// <summary>
+        /// The drift and the gusts start their course from now (M20.10, the arena's weather seed): without it they run on the
+        /// game's clock, and the same battle in two copies of the game got another wind course (start 0–8° apart).
+        /// </summary>
+        public void RestartClock()
+        {
+            clockZero = Application.isPlaying ? Time.time : 0f;
+            Evaluate(0f);
+        }
+
         /// <summary>A new mean wind (a new battle): direction it blows toward and speed; the waves are rebuilt for it.</summary>
         public void SetBase(float direction, float speed)
         {
             baseDirection = Mathf.Repeat(direction, 360f);
             baseSpeed = Mathf.Max(0f, speed);
-            Evaluate(Application.isPlaying ? Time.time : 0f);
+            Evaluate(Application.isPlaying ? Time.time - clockZero : 0f);
             PushToOcean(force: true);
         }
 

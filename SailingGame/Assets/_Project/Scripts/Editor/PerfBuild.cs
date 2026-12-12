@@ -53,6 +53,7 @@ namespace SailingGame.EditorTools
             SoundBankBuilder.Rebuild();   // new WAVs into the bank: its import hook runs on a delayCall, too late in batch mode
 
             string projectRoot = Path.GetDirectoryName(Application.dataPath);
+            ShipPsoList(projectRoot);
             string outDir = Path.Combine(projectRoot, outputDir);
             Directory.CreateDirectory(outDir);
             // Fresh log for every build; the last build's is kept beside it (perf_<its date>.log) to compare with
@@ -82,6 +83,29 @@ namespace SailingGame.EditorTools
             }
             Debug.LogError($"Game build failed: {summary.result}, {summary.totalErrors} errors (see the console).");
             return false;
+        }
+
+        /// <summary>
+        /// The newest pipeline-state list recorded with -tracePso (Builds/Game/PSO or Builds/GameDev/PSO) into
+        /// StreamingAssets/PSO, if newer than the one there: the build warms those states up at start (PsoCache, M15.8).
+        /// </summary>
+        static void ShipPsoList(string projectRoot)
+        {
+            string shipDir = Path.Combine(Application.dataPath, "StreamingAssets", Core.PsoCache.Folder);
+            foreach (string build in new[] { "Builds/Game", "Builds/GameDev" })
+            {
+                string dir = Path.Combine(projectRoot, build, Core.PsoCache.Folder);
+                if (!Directory.Exists(dir)) continue;
+                foreach (string file in Directory.GetFiles(dir, "*" + Core.PsoCache.Extension))
+                {
+                    string to = Path.Combine(shipDir, Path.GetFileName(file));
+                    if (File.Exists(to) && File.GetLastWriteTimeUtc(to) >= File.GetLastWriteTimeUtc(file)) continue;
+                    Directory.CreateDirectory(shipDir);
+                    File.Copy(file, to, true);
+                    Debug.Log($"[PSO] shipped list updated from {build}: {Path.GetFileName(file)} ({new FileInfo(file).Length / 1024} KB)");
+                }
+            }
+            AssetDatabase.Refresh();
         }
     }
 }

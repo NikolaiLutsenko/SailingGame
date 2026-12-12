@@ -58,14 +58,20 @@ CBUFFER_START(UnityPerMaterial)
     half _Algae;                // green slime and weed at the waterline, barnacles below (hull planking only)
     // Lit from inside at night (glass, gun ports; Ship/ShipLanterns): rgb, linear; w: how uneven it is (some panes dark)
     half4 _Glow;
+    // Guns that have fired thaw the frost round them (Ship/GunThaw): the gun line's |x|, the top guns' y, the first gun's z,
+    // 7 / the guns' length; and how thawed eight stretches fore and aft are on the -x side (M) and the +x side (P), 0..1
+    float4 _GunThaw;
+    float4 _GunThawM0, _GunThawM1, _GunThawP0, _GunThawP1;
 CBUFFER_END
 
 float4 _ShipWet;                // x: how wet the weather has made her, 0..1; y: how hard it rains (Weather/WetSurfaces)
+float4 _ShipFrost;              // share of the area under rime: x on what faces up, y on the rest; z blizzard; w the rest too (Weather/WetSurfaces)
 
 static half gShipPuddle;        // this pixel's puddle (0..1): ApplyShipDetail flattens the relief under water
 static half gShipSeam;          // this pixel's seam (0..1): sunk into the relief (height map), so it catches shadow
 
 TEXTURE3D(_AOVolume); SAMPLER(sampler_AOVolume);
+TEXTURE3D(_FrostNoise); SAMPLER(sampler_FrostNoise);   // ShipNoise3 baked, tiling every 16 cells (Weather/WetSurfaces, M14.8)
 TEXTURE2D_ARRAY(_DetailArray); SAMPLER(sampler_DetailArray);
 
 // ---------------------------------------------------------------- noise (ship space, no textures)
@@ -304,6 +310,71 @@ void ApplyShipWet(inout SurfaceData s, half upWS)
         half gloss = lerp(0.22 + 0.33 * deck, 0.6, saturate(_Metallic * 5.0 - 0.5)) * step(_DetailSlice, 4.5);   // 5, 6: cloth, rope
         s.albedo *= 1.0 - _ShipWet.x * (0.48 - 0.36 * _Metallic);
         s.smoothness += _ShipWet.x * max(gloss - s.smoothness, 0.0);
+    }
+}
+
+/// The frost's noise: ShipNoise3 baked into a 3D texture (EditorTools/FrostNoiseBaker), one sample instead of ~80 operations.
+/// p in noise cells, as for ShipNoise3.
+float FrostNoise(float3 p)
+{
+    return SAMPLE_TEXTURE3D_LOD(_FrostNoise, sampler_FrostNoise, p * (1.0 / 16.0), 0).r;
+}
+
+/// Frost and ice in the north (MECHANICS.md M14.8): rime, a thin film the surface shows through, in big patches (three
+/// octaves: ~20, ~5 and ~1.4 m); long stretches of the ropes rimed (one ~7 m noise), in a blizzard iced. _ShipFrost: x —
+/// the share of the area on what faces up and of the ropes' length; y — on the rest; z — blizzard (ice on the ropes);
+/// w — 1: the rest too (snow, blizzard), 0: only what faces up. Guns just fired thaw it (_GunThaw).
+void ApplyShipFrost(inout SurfaceData s, half upWS, float3 shipPos, float viewDist)
+{
+    [branch] if (_ShipFrost.x > 0.001)
+    {
+        half rope = step(5.5, _DetailSlice) * step(_DetailScale, 0.35);   // Rope: Hessian, the finest scale
+        half c = rope > 0.5 ? _ShipFrost.x : lerp(_ShipFrost.y, _ShipFrost.x, saturate(upWS * 2.5 - 1.0))
+                                             * max(_ShipFrost.w, smoothstep(0.1, 0.5, upWS));   // soft: thin round spars
+                                                                                              // rolling made a sharp line crawl
+        // Hull planking: none under water or in the wet spray band above it (M14.3)
+        c *= _HullWet > 0.5 ? smoothstep(_WetHeight, _WetHeight + 0.5, shipPos.y - _WaterlineY) : 1.0;
+        // Guns that have fired thaw it round them (Ship/GunThaw): eight stretches fore and aft, blended; softly from 1.5 m
+        // inside the gun line outwards and up to 1-2 m over the top guns, fading 3 m past the end guns
+        [branch] if (_GunThaw.w > 0.0)
+        {
+            float u = (shipPos.z - _GunThaw.z) * _GunThaw.w;
+            float uc = clamp(u, 0.0, 7.0);
+            float4 w0 = saturate(1.0 - abs(uc - float4(0, 1, 2, 3))), w1 = saturate(1.0 - abs(uc - float4(4, 5, 6, 7)));
+            half heat = shipPos.x < 0.0 ? dot(_GunThawM0, w0) + dot(_GunThawM1, w1) : dot(_GunThawP0, w0) + dot(_GunThawP1, w1);
+            heat *= saturate(1.0 - abs(u - uc) / (3.0 * _GunThaw.w))
+                  * smoothstep(_GunThaw.x - 1.5, _GunThaw.x - 0.3, abs(shipPos.x))
+                  * (1.0 - smoothstep(_GunThaw.y + 1.0, _GunThaw.y + 2.0, shipPos.y));
+            c *= 1.0 - heat;
+        }
+        [branch] if (c > 0.005)
+        {
+            float n, fine, k;
+            [branch] if (rope > 0.5)
+            {
+                n = FrostNoise(shipPos * 0.15 + 41.0);                     // along the ropes ~7 m
+                fine = 0.5; k = 0.52;
+            }
+            else
+            {
+                fine = FrostNoise(shipPos * 0.7 + 3.0);
+                n = FrostNoise(shipPos * 0.05 + 41.0) * 0.5 + FrostNoise(shipPos * 0.18 + 17.0) * 0.3 + fine * 0.2;
+                k = 0.31;
+            }
+            // Value noise lies about 0.5 (sigma 0.114 mixed, 0.185 alone; checked by sampling: 20…60%): the threshold over which
+            // lies that share of the area
+            float t = 0.5 + (0.5 - c) * k;
+            // The edge widens with distance (~a pixel's worth of noise), else it crawls on thin spars far off
+            float e = 0.05 + viewDist * 0.0006;
+            half cover = smoothstep(t - e, t + e, n) * saturate(c * 10.0);
+            half a = cover * lerp(0.25 + 0.3 * fine, 0.7, rope);           // rime, not a layer of snow; denser on thin ropes
+            s.albedo = lerp(s.albedo, half3(0.78, 0.82, 0.87), a);
+            s.smoothness = lerp(s.smoothness, 0.2, cover * 0.7);
+            s.metallic *= 1.0 - a;
+            half glaze = rope * cover * _ShipFrost.z;                      // a blizzard glazes those stretches in ice
+            s.albedo = lerp(s.albedo, half3(0.6, 0.66, 0.72), glaze * 0.4);
+            s.smoothness = lerp(s.smoothness, 0.6, glaze);
+        }
     }
 }
 

@@ -158,8 +158,12 @@ Shader "SailingGame/Iceberg"
                 half3 wall = lerp(_Deep.rgb, _Wall.rgb, smoothstep(0.0, 9.0 + 16.0 * i.lodGiant.z, i.up));
                 wall *= 1.0h + (rough - 0.5h) * 0.45h;
                 wall = lerp(wall, _Snow.rgb, 0.25h * i.hash);
+                // under the sea (the keel, BergForge.Keel, 2026-12-12) no snow on the faces turned up, and the wet band ends
+                // ~2 m down: below it the deep blue of the walls
+                top *= (half)smoothstep(-1.5, -0.3, i.up);
                 half3 albedo = lerp(wall, _Snow.rgb, top);
-                half wet = 1.0h - smoothstep(_WetBand * 0.55, _WetBand, i.up + WetLine(i.ice.xz, i.hash));
+                half wet = (1.0h - smoothstep(_WetBand * 0.55, _WetBand, i.up + WetLine(i.ice.xz, i.hash)))
+                         * (half)smoothstep(-2.5, -1.2, i.up);
                 albedo = lerp(albedo, _Wet.rgb, wet * 0.8h);
 
                 SurfaceData sd = (SurfaceData)0;

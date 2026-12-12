@@ -39,6 +39,15 @@ namespace SailingGame.AI
     ///   -arenaOpenRadius &lt;m&gt;    deep water needed around each ship at the start (default 220, was 120 until 2026-12-11; the game's 320): nearer the shores
     ///   -arenaOceanEvery &lt;n&gt;    the waves' heights are worked out every n-th frame (default 5 = every 0.1 s of game time)
     ///   -arenaView [scale]      drawn on screen at this time scale (default 4), to watch a battle of bots
+    ///   -arenaBotSeed &lt;n&gt;      M20.10: battle № k gets its ships, levels, both captains and start from (n, k); 0 = random
+    ///   -arenaWeatherSeed &lt;n&gt;  M20.10: its weather and wind from (n, k); 0 = random
+    ///   -arenaMapSeed &lt;n&gt;      M20.10: its map and the ships' place on it from (n, k), a new map every battle; 0 = random
+    ///                           With any of them each battle takes its number k once from &lt;folder&gt;/claims (k.claim)
+    ///   -arenaFix A,B           M20.11: these fixes on trial in both ships of every battle
+    ///   -arenaFixMix A,B,C      each ship each of these with a chance of 50%, independently
+    ///   -arenaFixSides A,B      side A with them and B without; the next battle (by number) the other way round
+    ///   -arenaFixIdle           allow fixes with no code yet (to test the arena's machinery only)
+    ///                           An unknown name ends the run at once (exit 2).
     /// A file named "stop" in the run's folder ends every worker at once.
     /// </summary>
     public class ArenaRunner : MonoBehaviour
@@ -54,6 +63,7 @@ namespace SailingGame.AI
         static float ArgF(string name, float fallback) =>
             float.TryParse(Arg(name, ""), NumberStyles.Float, CultureInfo.InvariantCulture, out float v) ? v : fallback;
         static bool Has(string name) => System.Array.IndexOf(args, name) >= 0;
+        static int ArgI(string name) => int.TryParse(Arg(name, ""), NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) ? v : 0;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void Create()
@@ -100,6 +110,19 @@ namespace SailingGame.AI
         float timeLimit, viewScale;
         bool view;
         string fixedLevel, pairs;
+        int botSeed, weatherSeed, mapSeed;
+        ShipAI.Fix fixAll, fixMix, fixSides;
+        string fixKey = "";
+        bool Seeded => botSeed != 0 || weatherSeed != 0 || mapSeed != 0;
+        /// <summary>The battle's number in the run: the claimed k with seeds, else this worker's count.</summary>
+        int k;
+        string claimsDir;
+        bool mapFailed;
+        /// <summary>Claims: numbers below this are taken (by this copy's search); the next search starts here (M20.10).</summary>
+        int nextTry;
+        bool swept;
+        static readonly int Me = System.Diagnostics.Process.GetCurrentProcess().Id;
+        static readonly long MeStarted = System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks;
 
         UI.ShipSelectWindow window;
         BattleManager battle;
@@ -127,6 +150,25 @@ namespace SailingGame.AI
             ShipAI.SlowLay = Has("-arenaSlowLay");
             ShipAI.AmmoProbeChance = Mathf.Clamp01(ArgF("-arenaAmmoProbe", 0.12f));
             ShipAI.ProbeChance = Mathf.Clamp01(ArgF("-arenaProbe", 0.08f));
+            botSeed = ArgI("-arenaBotSeed");
+            weatherSeed = ArgI("-arenaWeatherSeed");
+            mapSeed = ArgI("-arenaMapSeed");
+            bool idle = Has("-arenaFixIdle");
+            foreach (var key in new[] { "-arenaFix", "-arenaFixMix", "-arenaFixSides" })
+            {
+                if (!Has(key)) continue;
+                var f = ShipAI.ParseFixes(Arg(key, ""), idle, out string error);
+                if (f == null)
+                {
+                    Debug.LogError($"[Arena] {key}: {error}. The run is not started");
+                    Application.Quit(2);
+                    enabled = false;
+                    return;
+                }
+                if (key == "-arenaFix") fixAll = f.Value; else if (key == "-arenaFixMix") fixMix = f.Value; else fixSides = f.Value;
+                fixKey += (fixKey.Length > 0 ? " " : "") + key + " " + ShipAI.FixNames(f.Value).Replace(" ", "");
+            }
+            if (fixKey.Length > 0) Debug.Log($"[Arena] fixes on trial: {fixKey}");
 
             runDir = Path.GetFullPath(Arg("-arenaDir", Path.Combine(Path.GetDirectoryName(Application.dataPath) ?? ".", "Logs", "arena", "default")));
             workerDir = Path.Combine(runDir, "w" + worker);
@@ -134,6 +176,7 @@ namespace SailingGame.AI
             indexPath = Path.Combine(workerDir, "arena_index.jsonl");
             statusPath = Path.Combine(workerDir, "status.json");
             stopPath = Path.Combine(runDir, "stop");
+            claimsDir = Path.Combine(runDir, "claims");
             Directory.CreateDirectory(battlesDir);
             BattleRecorder.ArenaDir = battlesDir;
 
@@ -161,6 +204,7 @@ namespace SailingGame.AI
         void Resume()
         {
             var ids = new HashSet<string>();
+            var doneNumbers = new List<int>();
             if (File.Exists(indexPath))
             {
                 var good = new List<string>();
@@ -174,6 +218,8 @@ namespace SailingGame.AI
                     int end = l.IndexOf('"', at + 6);
                     ids.Add(l.Substring(at + 6, end - at - 6));
                     good.Add(l);
+                    var nm = NRx.Match(l);
+                    if (nm.Success) doneNumbers.Add(int.Parse(nm.Groups[1].Value, CultureInfo.InvariantCulture));
                     string o = Field(l, "outcome");
                     outcomes[o] = outcomes.TryGetValue(o, out int n) ? n + 1 : 1;
                 }
@@ -190,6 +236,7 @@ namespace SailingGame.AI
                 try { File.Delete(path); removed++; } catch (IOException) { }
             }
             doneAtStart = done;
+            if (Seeded) MarkDone(doneNumbers);
             Debug.Log($"[Arena] worker {worker}: {done} battles already in {indexPath}" +
                       (removed > 0 ? $", {removed} files of an unfinished battle removed" : "") + (target > 0 ? $"; target {target}" : ""));
         }
@@ -268,7 +315,7 @@ namespace SailingGame.AI
         {
             "ShipWake", "ShipSplashes", "ShipTrail", "ShipPennants", "ShipLanterns", "ShipYardRopes", "ShipSailRopes", "OceanSurface",
             "WeatherClouds", "WeatherSky", "SunShafts", "RainEffect", "FogEffect", "PerfMonitor", "CannonInstancer", "IslandFlora", "Lightning", "WetSurfaces",
-            "ShipAiming", "TargetSelector", "GunSmoke", "HitEffects", "ShipPumpWater", "FxWarmup", "IceRenderer",
+            "ShipAiming", "TargetSelector", "GunSmoke", "HitEffects", "ShipPumpWater", "FxWarmup", "IceRenderer", "GunThaw",
         };
 
         /// <summary>
@@ -326,14 +373,27 @@ namespace SailingGame.AI
             while (target <= 0 || done < target)
             {
                 if (File.Exists(stopPath)) { state = "stopped"; break; }
-                if (total > 0 && PoolTaken() >= total) break;
+                if (Seeded) { k = Claim(); if (k < 0) break; }
+                else { if (total > 0 && PoolTaken() >= total) break; k = done; }
                 // ---------------- the map
                 Core.GameTime.Hold(this);
                 state = "map";
                 // the others count this battle as taken from now on; not before the first battle: arena.ps1 starts
                 // the next wave of copies when status.json appears, i.e. when this copy has loaded and made its map
                 if (total > 0 && File.Exists(statusPath)) Status(true);
-                if (islands != null && (firstMap || mapEvery > 0 && ++sinceMap >= mapEvery))
+                if (islands != null && mapSeed != 0)
+                {
+                    // M20.10: battle k's own map, and its own place on it; a new map every battle (-arenaMapEvery is not used)
+                    int want = Mix(mapSeed, k, 2) & 0x7FFFFFFF | 1;
+                    islands.SetNextSeed(want);
+                    islands.spotSeed = (ulong)(uint)Mix(mapSeed, k, 3) << 32 | (uint)Mix(mapSeed, k, 4) | 1UL;
+                    while (islands.NextMap == null && !islands.NextFailed) yield return null;
+                    mapFailed = islands.NextFailed;   // the battle goes on the map before; the index says so, pair leaves it out
+                    if (mapFailed) Debug.LogWarning($"[Arena] battle {k}: map seed {want} failed to build; fought on the map before");
+                    islands.UseNext();
+                    if (perf) Debug.Log(ArenaProbe.MemoryLine("map set"));
+                }
+                else if (islands != null && (firstMap || mapEvery > 0 && ++sinceMap >= mapEvery))
                 {
                     sinceMap = 0; firstMap = false;
                     islands.EnsureNext();
@@ -350,8 +410,14 @@ namespace SailingGame.AI
                     if (e.enemy2 != null) e.enemy2.gameObject.SetActive(false);
                     if (e.ally != null) e.ally.gameObject.SetActive(false);
                 }
-                int ia = Random.Range(0, ships.Length), ib = Random.Range(0, ships.Length);
-                PickPair(ships, ref ia, ref ib);
+                // M20.10: with the bot seed every draw of the battle's sides comes from (botSeed, k), each part from its
+                // own generator and always the same number of draws, so one part never shifts another
+                System.Random root = botSeed != 0 ? new System.Random(Mix(botSeed, k, 1)) : null;
+                // rFixes the sixth and last: a new part at the end never changes the parts before (runs before the fixes stay comparable)
+                System.Random rShips = Sub(root), rLevels = Sub(root), rOwnCaptain = Sub(root), rFoeCaptain = Sub(root), rStart = Sub(root), rFixes = Sub(root);
+                int ia = Draw(rShips, ships.Length), ib = Draw(rShips, ships.Length);
+                float pairAt = Draw01(rShips), sideAt = Draw01(rShips), heading = Draw01(rShips) * 360f;
+                PickPair(ships, ref ia, ref ib, pairAt, sideAt);
                 var own = ships[ia].ally;
                 var foe = ships[ib].enemy1;
                 if (own == null || foe == null)
@@ -362,13 +428,18 @@ namespace SailingGame.AI
                 }
                 var hull = own.GetComponent<ShipHull>();
                 own.transform.SetPositionAndRotation(new Vector3(0f, hull != null ? -hull.waterlineY : own.transform.position.y, 0f),
-                                                     Quaternion.Euler(0f, Random.Range(0f, 360f), 0f));
+                                                     Quaternion.Euler(0f, heading, 0f));
                 battle.player = own.GetComponent<ShipTeam>();
                 battle.enemies = new[] { foe, null };
                 battle.ally = null;
-                battle.ownCaptain = battle.enemyCaptain = null;   // new random captains, both
-                battle.ownDifficulty = Level();
-                battle.enemyDifficulty = Level();
+                battle.ownCaptain = battle.enemyCaptain = null;   // new random captains, both (drawn by the ships)
+                if (root != null) { battle.ownCaptain = CaptainLibrary.Random(rOwnCaptain, true); battle.enemyCaptain = CaptainLibrary.Random(rFoeCaptain, true); }
+                battle.startRng = rStart;
+                battle.weatherSeed = weatherSeed != 0 ? Mix(weatherSeed, k, 5) & 0xFFFFFF | 1 : 0;   // < 2^24, as WeatherSystem's own
+                battle.ownDifficulty = Level(rLevels);
+                battle.enemyDifficulty = Level(rLevels);
+                DrawFixes(rFixes, out own.fixes, out foe.fixes);
+                battle.battleFixes = own.fixes & foe.fixes & ShipAI.BattleLevel;
                 battle.battleTime = null; battle.battleState = null; battle.battleClouds = null; battle.battlePrecipitation = null;
                 // The start (distance, bearing, heading) is drawn by BattleManager.Begin, as in the game (M11.4, 2026-12-11; was 300-800 m here)
                 if (view && window.shipCamera != null) { window.shipCamera.target = own.transform; window.shipCamera.SnapToConfigured(); }
@@ -407,6 +478,7 @@ namespace SailingGame.AI
                 while (Time.time < until && !aborted) yield return null;
                 ManoeuvreWatch.CloseAll();
                 WriteIndex(outcome, dur, aborted);
+                if (Seeded) MarkDone(new[] { k });
                 gameSeconds += Time.time - began;
                 done++;
                 state = "next";   // not "battle": the pool (PoolTaken) must not count a fight this copy may not start
@@ -457,16 +529,16 @@ namespace SailingGame.AI
         /// -arenaPairs (2026-12-11, the user: while balance and behaviour are being fixed, test ships against their own
         /// kind — three ships of very different strength drown the captains' effect): "mirror", or "A-B,C-D" pairs.
         /// </summary>
-        void PickPair(UI.ShipSelectWindow.Entry[] ships, ref int ia, ref int ib)
+        void PickPair(UI.ShipSelectWindow.Entry[] ships, ref int ia, ref int ib, float pairAt, float sideAt)
         {
             if (string.IsNullOrEmpty(pairs)) return;
             if (pairs.Equals("mirror", System.StringComparison.OrdinalIgnoreCase)) { ib = ia; return; }
             var list = pairs.Split(',');
-            var pair = list[Random.Range(0, list.Length)].Split('-');
+            var pair = list[Mathf.Min((int)(pairAt * list.Length), list.Length - 1)].Split('-');
             if (pair.Length != 2) { Debug.LogWarning($"[Arena] -arenaPairs: \"{pairs}\" — a pair is two names with '-'"); return; }
             int a = FindShip(ships, pair[0].Trim()), b = FindShip(ships, pair[1].Trim());
             if (a < 0 || b < 0) { Debug.LogWarning($"[Arena] -arenaPairs: no ship called \"{(a < 0 ? pair[0] : pair[1])}\""); return; }
-            if (Random.value < 0.5f) { ia = a; ib = b; } else { ia = b; ib = a; }
+            if (sideAt < 0.5f) { ia = a; ib = b; } else { ia = b; ib = a; }
         }
 
         static int FindShip(UI.ShipSelectWindow.Entry[] ships, string word)
@@ -480,13 +552,146 @@ namespace SailingGame.AI
             return -1;
         }
 
-        AIDifficulty Level()
+        AIDifficulty Level(System.Random r)
         {
             var levels = battle.difficulties;
             if (levels == null || levels.Length == 0) return null;
+            int drawn = Draw(r, levels.Length);   // drawn even when the level is fixed: the same draws every battle
             if (fixedLevel.Length > 0)
                 foreach (var l in levels) if (l != null && string.Equals(l.name, fixedLevel, System.StringComparison.OrdinalIgnoreCase)) return l;
-            return levels[Random.Range(0, levels.Length)];
+            return levels[drawn];
+        }
+
+        /// <summary>
+        /// M20.11: each side's fixes on trial. One draw for every value of ShipAI.Fix, side A's then side B's, in every battle
+        /// whatever the keys ask: adding a fix to the mix never changes the sets of the others.
+        /// </summary>
+        void DrawFixes(System.Random r, out ShipAI.Fix fa, out ShipAI.Fix fb)
+        {
+            var values = ShipAI.FixValues();
+            fa = fb = fixAll;
+            foreach (var v in values) if (Draw01(r) < 0.5f && (fixMix & v) != 0) fa |= v;
+            foreach (var v in values) if (Draw01(r) < 0.5f && (fixMix & v) != 0) fb |= v;
+            if (fixSides != ShipAI.Fix.None) { if (k % 2 == 0) fa |= fixSides; else fb |= fixSides; }
+        }
+
+        static string FixJson(ShipAI.Fix f)
+        {
+            var s = new StringBuilder("[");
+            foreach (var v in ShipAI.FixValues()) if ((f & v) != 0) s.Append(s.Length > 1 ? "," : "").Append('"').Append(v).Append('"');
+            return s.Append(']').ToString();
+        }
+
+        // ------------------------------------------------------------------ seeds (M20.10)
+
+        /// <summary>A number from (seed, battle, part): splitmix64, so neighbouring battles and parts are unrelated.</summary>
+        static int Mix(int seed, int battleNo, int part)
+        {
+            ulong x = (ulong)(uint)seed * 0x9E3779B97F4A7C15UL ^ (ulong)(uint)battleNo * 0xC2B2AE3D27D4EB4FUL ^ (ulong)(uint)part * 0x165667B19E3779F9UL;
+            x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9UL;
+            x = (x ^ (x >> 27)) * 0x94D049BB133111EBUL;
+            x ^= x >> 31;
+            return (int)(uint)x;
+        }
+
+        /// <summary>A part's own generator from the battle's (null without the bot seed: UnityEngine.Random as before).</summary>
+        static System.Random Sub(System.Random root) => root != null ? new System.Random(root.Next()) : null;
+        static int Draw(System.Random r, int n) => r != null ? r.Next(n) : Random.Range(0, n);
+        static float Draw01(System.Random r) => r != null ? (float)r.NextDouble() : Random.value;
+
+        static readonly System.Text.RegularExpressions.Regex NRx = new System.Text.RegularExpressions.Regex("\"n\":(\\d+)");
+
+        /// <summary>
+        /// The next battle number nobody has taken: k.claim made with CreateNew for k = 0, 1, 2… (made at most once in
+        /// Windows: two copies never get the same k). A claim of a battle that never finished (its copy is gone: killed,
+        /// stopped) is taken over. -1: the run's -arenaTotal battles are all taken.
+        /// </summary>
+        int Claim()
+        {
+            // Claims left by a copy that is gone: once from 0 when this copy starts, and again when no new number is left
+            if (!swept) { swept = true; int old = Sweep(); if (old >= 0) return old; }
+            for (int n = nextTry; total <= 0 || n < total; n++)
+                if (TryClaim(n)) { nextTry = n + 1; return n; }
+            nextTry = total;
+            return Sweep();
+        }
+
+        /// <summary>From 0 up to the first number nobody has claimed: a claim not done whose copy is gone is taken over.</summary>
+        int Sweep()
+        {
+            for (int n = 0; total <= 0 || n < total; n++)
+            {
+                string path = ClaimPath(n);
+                if (!File.Exists(path)) { if (n >= nextTry) break; continue; }
+                if (TakeOver(path) && TryClaim(n)) return n;
+            }
+            return -1;
+        }
+
+        /// <summary>claims/012/12345.claim: a thousand to a folder (a run of 100 000 battles is not 100 000 files in one).</summary>
+        string ClaimPath(int n) => Path.Combine(claimsDir, (n / 1000).ToString("D3", CultureInfo.InvariantCulture), n + ".claim");
+
+        bool TryClaim(int n)
+        {
+            string path = ClaimPath(n);
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                using (var f = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+                using (var w = new StreamWriter(f, new UTF8Encoding(false)))
+                    w.Write($"{Me} {MeStarted} {worker} {System.DateTime.Now:yyyy-MM-ddTHH:mm:ss}");
+                return true;
+            }
+            catch (IOException) { return false; }
+        }
+
+        /// <summary>Removes a claim whose battle never finished and whose copy is gone; true if removed.</summary>
+        static bool TakeOver(string path)
+        {
+            string text;
+            try { text = File.ReadAllText(path); } catch (IOException) { return false; } catch (System.UnauthorizedAccessException) { return false; }
+            if (text.StartsWith("done") || text.Length == 0) return false;   // empty: being written this moment
+            var parts = text.Split(' ');
+            if (!int.TryParse(parts[0], out int pid)) return false;
+            long started = parts.Length > 1 && long.TryParse(parts[1], out long st) ? st : 0;
+            if (Alive(pid, started)) return false;
+            // Moved aside first: of two copies taking it over at once only one moves it
+            string aside = path + "." + Me + ".old";
+            try { File.Move(path, aside); } catch (IOException) { return false; }
+            try
+            {
+                if (File.ReadAllText(aside) != text) { File.Move(aside, path); return false; }   // a fresh claim moved by mistake: back
+                File.Delete(aside);
+            }
+            catch (IOException) { return false; }
+            Debug.Log($"[Arena] battle {Path.GetFileNameWithoutExtension(path)}: its copy (process {pid}) is gone, the battle is played again");
+            return true;
+        }
+
+        /// <summary>The claim's copy still runs: the same PID and the same start time (Windows gives a dead copy's PID to new processes).</summary>
+        static bool Alive(int pid, long started)
+        {
+            try
+            {
+                var p = System.Diagnostics.Process.GetProcessById(pid);
+                if (p.HasExited || p.ProcessName.IndexOf("SailingGame", System.StringComparison.OrdinalIgnoreCase) < 0) return false;
+                return started == 0 || p.StartTime.ToUniversalTime().Ticks == started;
+            }
+            catch (System.ArgumentException) { return false; }
+            catch (System.InvalidOperationException) { return false; }
+        }
+
+        /// <summary>The battles are in the index: their claims say "done" and are never taken over.</summary>
+        void MarkDone(IEnumerable<int> numbers)
+        {
+            foreach (int n in numbers)
+                try
+                {
+                    string path = ClaimPath(n);
+                    Directory.CreateDirectory(Path.GetDirectoryName(path));
+                    File.WriteAllText(path, $"done {worker}");
+                }
+                catch (IOException) { }
         }
 
         // ------------------------------------------------------------------ what each side did
@@ -659,6 +864,9 @@ namespace SailingGame.AI
         static string Arr(int[] v) => $"[{v[0]},{v[1]},{v[2]}]";
         static string Arr(float[] v) => $"[{F(v[0])},{F(v[1])},{F(v[2])}]";
 
+        /// <summary>The run's seeds (0 = random), M20.10: battles with the same n and the same seed had the same conditions.</summary>
+        string SeedsJson() => $"\"botSeed\":{botSeed},\"weatherSeedRun\":{weatherSeed},\"mapSeedRun\":{mapSeed}";
+
         /// <summary>The battle's first line of the arena's own: who fights whom, from where.</summary>
         void Header()
         {
@@ -666,10 +874,11 @@ namespace SailingGame.AI
             foreach (var s in new[] { a, b })
                 s.twaStart = wind != null && s.team != null && s.team.Helm != null ? Vector3.SignedAngle(s.team.Helm.Bow, -wind.DirectionVector, Vector3.up) : 0f;
             BattleRecorder.Instance?.Raw("arena",
-                $"\"n\":{done},\"worker\":{worker},\"probe\":{F(ShipAI.ProbeChance)},\"step\":{step}," +
+                $"\"n\":{k},\"worker\":{worker},\"probe\":{F(ShipAI.ProbeChance)},\"step\":{step},{SeedsJson()}," +
                 $"\"a\":\"{Esc(a.ai.name)}\",\"aClass\":\"{Esc(a.cls)}\",\"aLevel\":\"{Esc(a.ai.difficulty != null ? a.ai.difficulty.name : "?")}\",\"aTwa\":{F(a.twaStart)}," +
                 $"\"b\":\"{Esc(b.ai.name)}\",\"bClass\":\"{Esc(b.cls)}\",\"bLevel\":\"{Esc(b.ai.difficulty != null ? b.ai.difficulty.name : "?")}\",\"bTwa\":{F(b.twaStart)}," +
-                $"\"startDist\":{F(battle.startDistance)},\"startBearing\":{F(battle.startBearing)},\"startTurn\":{F(battle.startTurn)}");
+                $"\"startDist\":{F(battle.startDistance)},\"startBearing\":{F(battle.startBearing)},\"startTurn\":{F(battle.startTurn)}," +
+                $"\"aFixes\":{FixJson(a.ai.fixes)},\"bFixes\":{FixJson(b.ai.fixes)},\"battleFixes\":{FixJson(battle.battleFixes)},\"fixKey\":\"{Esc(fixKey)}\"");
         }
 
         void SideJson(string key, Side s, bool won)
@@ -681,7 +890,7 @@ namespace SailingGame.AI
             float n = Mathf.Max(s.samples, 1);
             sb.Append(",\"").Append(key).Append("\":{");
             sb.Append($"\"ship\":\"{Esc(s.ai.name)}\",\"class\":\"{Esc(s.cls)}\",\"level\":\"{Esc(s.ai.difficulty != null ? s.ai.difficulty.name : "?")}\"");
-            sb.Append($",\"won\":{(won ? "true" : "false")},\"end\":\"{end}\"");
+            sb.Append($",\"won\":{(won ? "true" : "false")},\"end\":\"{end}\",\"fixes\":{FixJson(s.ai.fixes)}");
             if (t != null && t.Struck && !string.IsNullOrEmpty(s.ai.StrikeReason)) sb.Append($",\"strikeWhy\":\"{s.ai.StrikeReason}\"");
             if (s.ai.Captain != null) sb.Append(",\"captain\":").Append(s.ai.Captain.RecordLine());
             if (d != null)
@@ -726,13 +935,15 @@ namespace SailingGame.AI
             var weather = SailingGame.Weather.WeatherSystem.Instance;
             var isl = World.IslandMap.Instance;
             sb.Clear();
-            sb.Append($"{{\"id\":\"{id}\",\"n\":{done},\"worker\":{worker},\"v\":{BotKnowledge.MechanicsVersion},\"wall\":\"{System.DateTime.Now:yyyy-MM-ddTHH:mm:ss}\"");
+            sb.Append($"{{\"id\":\"{id}\",\"n\":{k},{SeedsJson()},\"worker\":{worker},\"v\":{BotKnowledge.MechanicsVersion},\"wall\":\"{System.DateTime.Now:yyyy-MM-ddTHH:mm:ss}\"");
             sb.Append($",\"realSec\":{F((float)(Time.realtimeSinceStartupAsDouble - battleRealStart))},\"dur\":{F(dur)},\"outcome\":\"{text}\",\"winner\":\"{winner}\"");
             if (wind != null) sb.Append($",\"wind\":{F(wind.baseSpeed)},\"windFrom\":{F(Mathf.Repeat(wind.baseDirection + 180f, 360f))}");
             if (weather != null && weather.Selection.state != null)
                 sb.Append($",\"weather\":\"{Esc(weather.Selection.state.name)}\",\"timeOfDay\":\"{Esc(weather.Selection.time != null ? weather.Selection.time.name : "")}\",\"weatherSeed\":{weather.Seed}");
-            if (isl != null && isl.Map != null) sb.Append($",\"mapSeed\":{isl.lastSeed},\"mapTheme\":\"{isl.Map.theme}\"");
+            if (isl != null && isl.Map != null) sb.Append($",\"mapSeed\":{isl.lastSeed},\"mapTheme\":\"{isl.Map.theme}\",\"spotFound\":{(isl.LastSpotFound ? "true" : "false")}");
+            if (mapFailed) sb.Append(",\"mapFailed\":true");
             sb.Append($",\"startDist\":{F(battle.startDistance)},\"startBearing\":{F(battle.startBearing)},\"startTurn\":{F(battle.startTurn)},\"probe\":{F(ShipAI.ProbeChance)}");
+            sb.Append($",\"battleFixes\":{FixJson(battle.battleFixes)},\"fixKey\":\"{Esc(fixKey)}\"");
             SideJson("a", a, winner == "A");
             SideJson("b", b, winner == "B");
             sb.Append('}');
