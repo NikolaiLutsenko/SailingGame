@@ -371,5 +371,15 @@ if SM:
      "_measured": measured + ["waterline fwd/aft (drag)", "deck camber", "deck spacing gun-upper",
                               "open rails (QD, FC, waist)"],
      "_formula": formula}
+# the after body tucked in under the counter (user 2026-12-12, .claude/rules/ships.md "Кожен корабель" item 7 - not a
+# loaf): aft of ~55 % of the waterline the side closes in from ~1 m over the water (b: the side at the water 10-16 %
+# inside the side at the guns), so the counter stands out over the water; the kit sections themselves (fore body,
+# amidships, the lower body) and everything above the taper line (ports, decks, stern) are as before
+P["shape"]["section_taper"] = {
+    "b":    [[0.0, 0.0], [0.50, 0.0], [0.70, 0.06], [0.84, 0.14], [0.94, 0.17], [1.0, 0.17]],
+    "s1":   [[0.0, 0.25], [1.0, 0.25]],
+    "from": [[0.0, 0.5], [0.50, 0.5], [0.80, 1.3], [1.0, 1.5]],
+    "cap": True}
+P["shape"]["_formula"].append("after body tuck under the counter (section_taper b; no body plan in the kit)")
 json.dump(P, open(os.path.join(HERE, "build_params.json"), "w", encoding="utf-8"), indent=1, ensure_ascii=False)
 print("written; masts", MAST_PX, "port span", SPAN, "rail", rail[:3], "...")
