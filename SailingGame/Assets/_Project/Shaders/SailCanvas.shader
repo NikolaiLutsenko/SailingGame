@@ -417,7 +417,10 @@ Shader "SailingGame/SailCanvas"
                 // missed and its hoops streaked out); 1 = true. (2026-12-12: a spanker mapped by its gaff's length lost its
                 // pattern at the boom, 1.5-2x: its UV are metres both ways now, SailShapeJob.Gaff)
                 float stretch = ClothStretch(m, posWS);
-                float plain = 1.0 - smoothstep(1.3, 2.0, stretch);
+                // Staysails from 1.3x (their strip out of the heap; the user liked them so), the rest from 2x (2026-12-12: the
+                // spanker lost its pattern at 1.3x)
+                float staysailK = abs(SailKindOf() - 1.0) < 0.5 ? 1.0 : 0.0;
+                float plain = 1.0 - smoothstep(lerp(2.0, 1.3, staysailK), lerp(3.0, 2.0, staysailK), stretch);
 
                 // --- Fine shape -> normal (surface gradient, no tangents needed)
                 // no wind waves on a roll, fewer on a sail hanging in its gear
