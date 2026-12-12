@@ -473,16 +473,7 @@ namespace SailingGame.Ship
             new Spots { zMin = -31.2f, scale = 0.8f, topScale = 0.55f, mastSide = 0.68f,
                 masts = new[] { new OnMast(true, true, 0f, 0.1f), new OnMast(true, true, 0f, 0.1f), new OnMast(true, true, 0f, 0.15f) },
                 hull = new[] { new Vector3(1.6f, 8.31f, 27.36f), new Vector3(-1.6f, 8.31f, 27.36f) } },
-            // Bon Homme Richard: the rail cap of the beakhead bulkhead (front face at z 23.15), each side of the bowsprit
-            new Spots { zMin = -21.2f, scale = 0.8f, topScale = 0.55f, mastSide = 0.6f,
-                masts = new[] { new OnMast(true, true, 0f, 0.15f), new OnMast(true, true, 0f, 0.1f), new OnMast(true, true, 0f, 0.2f) },
-                hull = new[] { new Vector3(1.6f, 9.52f, 22.95f), new Vector3(-1.6f, 9.52f, 22.95f) } },
-            // HMS Ajax: a round bow, no beakhead bulkhead - on the forecastle's cap rail by the catheads
-            new Spots { zMin = AjaxZMin, scale = 0.8f, topScale = 0.55f, mastSide = 0.55f,
-                masts = new[] { new OnMast(true, true, 0f, 0.15f), new OnMast(true, true, 0f, 0.1f), new OnMast(true, true, 0f, 0.2f) },
-                hull = new[] { new Vector3(2.6f, 4.72f, 19.2f), new Vector3(-2.6f, 4.72f, 19.2f) } },
         };
-        const float AjaxZMin = -21.33f;   // ShipHull.zMin of HMS Ajax: the rudder's heel, 21.33 m aft (the Blender model)
 
         struct Place { public Vector3 foot; public float scale; public bool light; }
 
@@ -503,8 +494,7 @@ namespace SailingGame.Ship
             hung = true;
             Spots spots = null;
             if (hull != null && masts != null)
-                foreach (var s in AllSpots)   // the nearest class within 0.4 m (Bon Homme Richard and HMS Ajax: 0.12 m apart)
-                    if (Mathf.Abs(s.zMin - hull.zMin) < 0.4f && (spots == null || Mathf.Abs(s.zMin - hull.zMin) < Mathf.Abs(spots.zMin - hull.zMin))) spots = s;
+                foreach (var s in AllSpots) if (Mathf.Abs(s.zMin - hull.zMin) < 0.4f) spots = s;
             if (spots != null) kind = spots.kind ??= MakeKind(CutLantern());
             if (kind == null) { if (hull != null) Debug.LogWarning($"[Lanterns] {name}: no lantern model or no places for this hull"); return; }
 

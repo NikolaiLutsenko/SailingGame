@@ -12,7 +12,5 @@ namespace SailingGame.Ship
         England = 2,
         France = 3,
         Russia = 4,
-        /// <summary>Continental Navy (Bon Homme Richard, 1779).</summary>
-        USA = 5,
     }
 }

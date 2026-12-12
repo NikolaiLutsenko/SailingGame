@@ -26,11 +26,10 @@ namespace SailingGame.EditorTools
         [Serializable] class RopeData { public string @object, yard, mast, mast_b; public float[] ends; }
         [Serializable] class CannonData { public string node, side; public float[] breech, muzzle; public float radius; }
         [Serializable] class RefData { public string node; public float[] pos; }
-        [Serializable] class WheelData { public string node, axis; public float[] pos; }
         [Serializable] class RigData
         {
             public MastData[] masts; public SailData[] sails; public RopeData[] ropes; public CannonData[] cannons;
-            public RefData @ref; public float deck_z; public string rudder; public WheelData helm_wheel;
+            public RefData @ref; public float deck_z; public string rudder;
         }
 
         public static void Build(GameObject ship, ShipHull hull, string rigPath, string lodModelPath, string generatedFolder)
@@ -212,17 +211,6 @@ namespace SailingGame.EditorTools
                 rudder.pivot = rudderNode;
             }
 
-            // ---------------- steering wheel: its own object, origin on the axle, local Z along it (MECHANICS.md M3.14).
-            // The simplified copies (HelmWheel_LOD1/_LOD2) are hung under it by AttachLods below and turn with it
-            string wheelName = data.helm_wheel != null && !string.IsNullOrEmpty(data.helm_wheel.node) ? data.helm_wheel.node : "HelmWheel";
-            var wheelNode = Node(wheelName);
-            if (wheelNode != null)
-            {
-                var hw = ship.GetComponent<ShipHelmWheel>();
-                if (hw == null) hw = ship.AddComponent<ShipHelmWheel>();
-                hw.wheel = wheelNode;
-            }
-
             // ---------------- guns: pivot at the breech, +Z out of the muzzle; the whole gun (barrel + carriage) recoils
             var gunsRoot = new GameObject("Cannons").transform;
             gunsRoot.SetParent(root, false);
@@ -275,12 +263,6 @@ namespace SailingGame.EditorTools
 
             // ---------------- LODs
             int lodCount = AttachLods(ship, nodes, lodModelPath);
-            if (wheelNode != null)
-            {
-                int wheelLods = wheelNode.Cast<Transform>().Count(c => c.name.StartsWith(wheelNode.name + "_LOD"));
-                Debug.Log($"[HelmWheel] {ship.name}: wheel found, {wheelLods} LOD copies");
-            }
-            else Debug.Log($"[HelmWheel] {ship.name}: no {wheelName} object, the wheel stays still");
 
             GeneratedAssets.SaveMeshes(generated, generatedFolder + "/Rig", generatedFolder + "/VictoryRig.asset");
             Debug.Log($"[VictoryRig] {yardPivots.Count} yards, {sails.Count} sails, {ropes.Count} yard ropes, " +
