@@ -30,6 +30,7 @@ namespace SailingGame.Ship
         bool[] lastSails;
 
         YardState[] yardState;
+        int[] yardOfSail;                       // per sail: the yard it is bent to (-1: none)
         readonly List<MastLuck> mastLuck = new List<MastLuck>();
         // Square sails sheeted to a yard below: which, and where its yardarms hold the clews (that yard's space)
         Transform[] below;
@@ -49,6 +50,9 @@ namespace SailingGame.Ship
                 if (st.group < 0) { st.group = mastLuck.Count; mastLuck.Add(new MastLuck { z = z }); }
             }
             int n = sails.Length;
+            yardOfSail = new int[n];
+            for (int i = 0; i < n; i++) yardOfSail[i] = -1;
+            for (int k = 0; k < yards.Length; k++) if (yardState[k].sail >= 0) yardOfSail[yardState[k].sail] = k;
             lastSails = new bool[n];
             float HeightOf(int k) => transform.InverseTransformPoint(yards[k].position).y;
             for (int k = 0; k < yards.Length; k++)
@@ -81,8 +85,29 @@ namespace SailingGame.Ship
             }
         }
 
-        /// <summary>What is wrong with yard k now.</summary>
+        YardHurt[] furledYard;      // per yard: skewed while its sail was furled (#93: what would tear the canvas)
+
+        /// <summary>What is wrong with yard k now: the mast's one yard, or one whose sail took its hurt furled.</summary>
         YardHurt HurtOfYard(int k)
+        {
+            var h = HurtOfMastYard(k);
+            return h != YardHurt.None || furledYard == null || SailingGame.Core.Looks.Off ? h : furledYard[k];
+        }
+
+        /// <summary>The yard of sail i skewed (its canvas furled, a tear came to it) or set right (mended below it).</summary>
+        void SkewFurled(int i, bool on)
+        {
+            if (yardOfSail == null || yardOfSail[i] < 0) return;
+            furledYard ??= new YardHurt[yards.Length];
+            int k = yardOfSail[i];
+            if (!on) { furledYard[k] = YardHurt.None; return; }
+            if (furledYard[k] != YardHurt.None) return;
+            var v = struck[i];
+            bool left = Luck.NextDouble() * (v.x + v.y + 0.1f) < v.x + 0.05f, tilt = Luck.NextDouble() < 0.5;
+            furledYard[k] = tilt ? left ? YardHurt.TiltLeft : YardHurt.TiltRight : left ? YardHurt.TurnLeft : YardHurt.TurnRight;
+        }
+
+        YardHurt HurtOfMastYard(int k)
         {
             var st = yardState[k];
             if (SailingGame.Core.Looks.Off) return YardHurt.None;
@@ -118,6 +143,23 @@ namespace SailingGame.Ship
                 y.localRotation = st.tilt == 0f && st.turn == 0f ? Quaternion.AngleAxis(brace, Vector3.up)
                                 : Quaternion.AngleAxis(Mathf.Clamp(brace + st.turn, -MaxTurn, MaxTurn), Vector3.up) * Quaternion.AngleAxis(st.tilt, Vector3.forward);
             }
+        }
+
+        /// <summary>
+        /// Sail i on a yard knocked round or askew: the wind on its canvas as it stands, to the wind it would have on its yard
+        /// braced as the others (1 = the same; less = edge on, it spills; below 0 = from the other side, it is pressed back).
+        /// </summary>
+        float SkewedWind(int i)
+        {
+            if (yardOfSail == null || SailingGame.Core.Looks.Off || yardOfSail[i] < 0) return 1f;
+            int k = yardOfSail[i];
+            var st = yardState[k];
+            if (st.tilt == 0f && st.turn == 0f || yards[k].parent == null) return 1f;
+            Vector3 wind = windWorld.normalized;
+            float now = Vector3.Dot(wind, yards[k].forward);
+            float home = Vector3.Dot(wind, yards[k].parent.rotation * (Quaternion.AngleAxis(brace, Vector3.up) * Vector3.forward));
+            if (Mathf.Abs(home) < 0.2f) home = home < 0f ? -0.2f : 0.2f;
+            return Mathf.Clamp(now / home, -0.6f, 1.2f);
         }
 
         bool OutOfPlace(Transform yard)

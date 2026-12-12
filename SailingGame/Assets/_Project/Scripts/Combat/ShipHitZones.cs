@@ -83,6 +83,8 @@ namespace SailingGame.Combat
         public float MastTopNow(int mast) =>
             mast >= 0 && mast < mastColliders.Count && mastColliders[mast] is CapsuleCollider cap ? Hull.deckY + cap.height : float.NaN;
 
+        /// <summary>The yard pivot (as in ShipSails.yards) of a Yard zone index.</summary>
+        public Transform YardSource(int yardIndex) => yardIndex >= 0 && yardIndex < yardZones.Count ? yardZones[yardIndex].source : null;
         public int YardMast(int yardIndex) => yardIndex >= 0 && yardIndex < yardMast.Count ? yardMast[yardIndex] : -1;
         /// <summary>The mast nearest to a point along the ship (ship-space Z), or -1 if there are none.</summary>
         public int NearestMast(float z)

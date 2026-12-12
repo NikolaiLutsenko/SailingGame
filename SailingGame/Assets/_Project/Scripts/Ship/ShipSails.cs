@@ -408,6 +408,7 @@ namespace SailingGame.Ship
         {
             EnsureDamageArrays();
             for (int i = 0; i < sails.Length; i++) { holeCount[i] = holeNext[i] = 0; wear[i] = hitWear[i] = pierced[i] = 0f; }
+            ClearShown();
             hurtDirty = true;
         }
 
@@ -682,6 +683,8 @@ namespace SailingGame.Ship
                 foreach (var m in leads.masts) mastBehind[m.sail] = m;
             StartHits();
             FindYards();
+            EnsureTiers();
+            StartShown();
             UpdateWind(true);
             for (int i = 0; i < sails.Length; i++) dyn[i] = BellyTarget(i, 0f);
             UpdateVisuals(0f);
@@ -735,6 +738,8 @@ namespace SailingGame.Ship
                 float rate = (target > sailOut[i] ? 1f / Mathf.Max(setTime, 0.1f) : 1f / Mathf.Max(furlTime, 0.1f)) / crew;
                 sailOut[i] = Mathf.MoveTowards(sailOut[i], target, rate * Time.deltaTime);
             }
+            UpdateShown(Time.time, Time.deltaTime, crew);
+            if (shown != null && !SailingGame.Core.Looks.Off) ShownHandling(out goingOut, out goingIn);
             Handling = goingOut + goingIn > 0f;
             HandlingOut = goingOut >= goingIn;
             UpdateDeployedShare();
@@ -871,7 +876,7 @@ namespace SailingGame.Ship
             for (int i = 0; i < sails.Length; i++)
             {
                 var s = sails[i];
-                float d = sailOut[i];
+                float d = Shown(i);
                 if (frozen[i] && (!wrecked[i] || SailingGame.Core.Looks.Off)) { jobFrames[i] = new SailFrame(); continue; }
                 bool square = s.kind == SailKind.Square;
                 if (s.furled != null)
@@ -918,7 +923,7 @@ namespace SailingGame.Ship
                 // Furled right in, on a mast still standing: its shape does not change (the mesh moves with its yard or
                 // stay). Shaped once, it is neither reshaped nor sent to the GPU again until it moves (M7.4)
                 bool still = d <= 0f && limp[i] <= 0f && !wrecked[i];
-                if (still && furledShaped[i] && uvOut[i] == sailOut[i])
+                if (still && furledShaped[i] && uvOut[i] == d)
                 {
                     var f = jobFrames[i];
                     f.visible = 0;
@@ -929,7 +934,7 @@ namespace SailingGame.Ship
             // UVs only change with the amount of sail out. A sail that is not drawn now gets them when it shows
             // (FinishShapes skips it), so it stays "not written"
             for (int i = 0; i < sails.Length; i++)
-                if (sailOut[i] != uvOut[i] && jobFrames[i].visible != 0) { uvChanged = true; uvOut[i] = sailOut[i]; }
+                if (Shown(i) != uvOut[i] && jobFrames[i].visible != 0) { uvChanged = true; uvOut[i] = Shown(i); }
             shapeJobWritesUV = uvChanged;
             shapeJob = new SailShapeJob
             {
@@ -947,7 +952,7 @@ namespace SailingGame.Ship
         {
             float own = (Mathf.PerlinNoise(time * 0.45f, i * 3.7f) - 0.5f) * 2f;
             float local = puff != null && i < puff.Length ? puff[i] : 1f;
-            float amount = sails[i].kind == SailKind.Square ? Mathf.Lerp(BellyAmount, -abackBelly, aback) : BellyAmount;
+            float amount = sails[i].kind == SailKind.Square ? Mathf.Lerp(BellyAmount, -abackBelly, aback) * SkewedWind(i) : BellyAmount;
             return amount * targetGustRaw * local * (1f + runningBelly * run) * (1f + bellyFlicker * own);
         }
 
@@ -1009,7 +1014,7 @@ namespace SailingGame.Ship
         {
             if (kick == null || i < 0 || i >= kick.Length || SailingGame.Core.Looks.Off) return;
             if (frozen != null && frozen[i]) return;
-            float set = sailOut[i];
+            float set = Shown(i);
             kick[i] = Mathf.Max(kick[i], strength * set);
             if (height * set <= 0f) return;
             // The older of its two goes
@@ -1095,6 +1100,8 @@ namespace SailingGame.Ship
             // Clewed up it still holds the wind, if less than sheeted home (the user 2026-12-12: the wind does not go away)
             f.foldBag = FoldBag * Mathf.Clamp(dyn[index], -0.6f, 1.4f) * storm * (1f - 0.45f * Wear(index)) * (1f - 0.35f * Mathf.Max(f.freeA, f.freeB));
             f.slack *= 1f - 0.7f * aback;       // pressed onto the mast it does not flog
+            // Its yard knocked round (M2.11): edge on to the wind it flogs
+            f.slack = Mathf.Max(f.slack, 1f - Mathf.Clamp01(Mathf.Abs(SkewedWind(index)) * 2f));
             var mast = mastBehind[index];
             if (mast != null && s.frame != null)
             {
@@ -1207,6 +1214,7 @@ namespace SailingGame.Ship
             EnsureTiers();
             Tier = StartTier;
             for (int i = 0; i < sails.Length; i++) { sailOut[i] = Tier >= sailTier[i] ? 1f : 0f; uvOut[i] = -1f; }
+            SyncShown();
             UpdateDeployedShare();
             Handling = false;
             // Nothing of the last battle (issue 96): the canvas is shaped anew, the smoothed wind (fill, brace — up to
@@ -1233,7 +1241,7 @@ namespace SailingGame.Ship
         /// just unrolling is not a target; fore-and-aft: any canvas out).
         /// </summary>
         bool SailHittable(int i) => renderers[i] != null && renderers[i].enabled && !frozen[i] &&
-                                    (sailOut == null || sailOut[i] > (sails[i].kind == SailKind.Square ? SailShapeJob.HitShare : 0.005f));
+                                    (sailOut == null || Shown(i) > (sails[i].kind == SailKind.Square ? SailShapeJob.HitShare : 0.005f));
 
         /// <summary>World box round every set sail of this ship, once a frame.</summary>
         bool SailsBox(out Bounds box)

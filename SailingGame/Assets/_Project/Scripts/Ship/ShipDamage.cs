@@ -1066,6 +1066,8 @@ namespace SailingGame.Ship
                 if (chain || round)
                     sails.Kick(h.index, chain ? ChainSailKick : RoundSailKick, chain ? ChainSailRipple : RoundSailRipple, h.uv, h.velocity);
             }
+            // A hit in a yard (and so in its furled sail) picks which yard goes askew (#93, looks only)
+            if (h.part == HitPart.Yard && sails != null && zones != null) sails.StrikeYard(zones.YardSource(h.index), h.point, ammo.sailDamage);
             if (mast >= 0 && mast < sectionDamage.Length)
             {
                 sectionDamage[mast] = Mathf.Min(sectionDamage[mast] + dmg * 100f / Mathf.Max(sectionHP, 1f), 100f);
