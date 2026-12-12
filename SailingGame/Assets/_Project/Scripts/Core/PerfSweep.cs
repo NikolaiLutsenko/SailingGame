@@ -177,6 +177,11 @@ namespace SailingGame.Core
                 Cloud("Light4", () => clouds.lightEvery = 4, () => clouds.lightEvery = le);
                 float nl = clouds.nearLight, fl = clouds.farLight;
                 Cloud("NearLight", () => { clouds.nearLight = 1f; clouds.farLight = 1f; }, () => { clouds.nearLight = nl; clouds.farLight = fl; });
+                // 2a turned off (the detailed steps to 9 km, three of them): the Δ is what it saves, negative
+                int ns = clouds.nearSteps;
+                Cloud("Near2a", () => { clouds.nearLight = 9000f; clouds.nearSteps = 3; }, () => { clouds.nearLight = nl; clouds.nearSteps = ns; });
+                // step 3 turned off: the Δ is what it saves, negative
+                Cloud("DeepSkip", () => clouds.erosionDeepSkip = false, () => clouds.erosionDeepSkip = true);
                 float stf = clouds.smallTowerFade, bf = clouds.billowFade;
                 Cloud("Small", () => { clouds.smallTowerFade = 1f; clouds.billowFade = 1f; }, () => { clouds.smallTowerFade = stf; clouds.billowFade = bf; });
                 float ef = clouds.erosionFade;

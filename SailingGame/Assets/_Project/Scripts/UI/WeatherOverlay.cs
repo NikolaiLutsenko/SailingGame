@@ -237,6 +237,11 @@ namespace SailingGame.UI
             if (c != null)
             {
                 Tuned(x, ref y, width, "Life ×", ref c.lifeSpeed, 0f, 40f, v => $"×{v:F0}");
+                // The near light toward the sun (issue #58, 2a): how far its detailed steps go and how many
+                Tuned(x, ref y, width, "Near light", ref c.nearLight, 1000f, 9000f, v => $"{v / 1000f:F1} km");
+                float steps = c.nearSteps;
+                if (Tuned(x, ref y, width, "Near steps", ref steps, 2f, 3f, v => $"{Mathf.RoundToInt(v)}"))
+                    c.nearSteps = Mathf.RoundToInt(steps);
                 y = CloudsDebug(c, x, y, width);
             }
             return y;

@@ -36,7 +36,8 @@ Shader "Hidden/SailingGame/Clouds"
     float4 _CloudLod;         // x: near light detail to, m; y: map-only light from, m; z: step inside a cloud, share of
                               // the distance; w: how much darker the crevices are in the sky's light
     float4 _CloudDetailLight; // x: × the optical depth of the near detailed steps toward the sun (the balls' shade);
-                              // y: × the second and third scattering orders (they fill the shade in)
+                              // y: × the second and third scattering orders (they fill the shade in);
+                              // z: the near light's detailed steps toward the sun (3 or 2)
     float4 _CloudScreen;      // xy: the camera target's pixels; z: turn our history upside down onto it
     float4 _CloudMotion;      // xyz: how far the air moved since last frame minus how far the camera did, m
 
@@ -191,8 +192,13 @@ Shader "Hidden/SailingGame/Clouds"
                 {
                     // The detailed steps count a little heavier: the balls' own shade (2026-12-09: × 3 made the
                     // clouds grey and dirty; with a softer surface a milder one shapes them instead)
-                    float n = (SunFull(p, h, L, 20.0, d, d) * 40.0 + SunFull(p, h, L, 60.0, d, d) * 40.0
-                            + SunFull(p, h, L, 130.0, d, d) * 100.0) * _CloudDetailLight.x
+                    // ... or two (issue #58, 2a): the 20 and 60 m steps as one at 40 m
+                    float n0 = 0.0;
+                    [branch] if (_CloudDetailLight.z > 2.5)
+                        n0 = SunFull(p, h, L, 20.0, d, d) * 40.0 + SunFull(p, h, L, 60.0, d, d) * 40.0;
+                    else
+                        n0 = SunFull(p, h, L, 40.0, d, d) * 80.0;
+                    float n = (n0 + SunFull(p, h, L, 130.0, d, d) * 100.0) * _CloudDetailLight.x
                             + SunMap(p, h, L, 240.0, d) * 140.0;
                     od += wNear * n;
                 }

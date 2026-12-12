@@ -62,6 +62,8 @@ namespace SailingGame.Weather
         public float erosionTile = 150f;
         [Range(0f, 1f)] public float erosion = 0.45f;
         public float erosionFade = 8000f, erosionWarp = 0.25f;
+        [Tooltip("Issue #58, step 3: the edges' noise is not read deep inside a cloud, where it changes nothing (off to compare)")]
+        public bool erosionDeepSkip = true;
         [Tooltip("Wisps past the surface: how far they reach out (coverage) and how dense they are")]
         public float wispReach = 0.07f;
         [Range(0f, 1f)] public float wispDensity = 0.3f;
@@ -109,9 +111,11 @@ namespace SailingGame.Weather
             return i >= 0 && i + 1 < a.Length && int.TryParse(a[i + 1], out int n) ? Mathf.Clamp(n, 0, HeatNames.Length - 1) : 0;
         }
         [Tooltip("Up to here the light toward the sun takes three short steps with every detail: towers shade each other, m")]
-        public float nearLight = 9000f;
+        public float nearLight = 4500f;   // was 9000 (issue #58, 2a: −1.0…1.3 ms on broken clouds, the user saw no change)
         [Tooltip("From here the light toward the sun reads the map alone, m")]
         public float farLight = 16000f;
+        [Tooltip("The near light's detailed steps toward the sun: 3 (20 / 60 / 130 m) or 2 (40 / 130 m) — issue #58, 2a")]
+        [Range(2, 3)] public int nearSteps = 2;
         [Tooltip("How much less of the sky's light reaches the crevices")]
         [Range(0f, 1f)] public float creviceDark = 0.6f;
         [Tooltip("× the optical depth of the near detailed steps toward the sun: the balls' own shade (3 was grey and dirty)")]
@@ -170,7 +174,7 @@ namespace SailingGame.Weather
             RayId = Shader.PropertyToID("_CloudRay"), LodId = Shader.PropertyToID("_CloudLod"),
             LightEveryId = Shader.PropertyToID("_CloudLightEvery"), LightSimpleId = Shader.PropertyToID("_CloudLightSimple"), BaseId = Shader.PropertyToID("_CloudBase"),
             ReflectId = Shader.PropertyToID("_CloudReflect"), SkyLookId = Shader.PropertyToID("_WeatherSkyLook"),
-            ErosionId = Shader.PropertyToID("_CloudErosion"), ErodeId = Shader.PropertyToID("_CloudErode"), WispId = Shader.PropertyToID("_CloudWisp"),
+            ErosionId = Shader.PropertyToID("_CloudErosion"), ErodeId = Shader.PropertyToID("_CloudErode"), DeepSkipId = Shader.PropertyToID("_CloudDeepSkip"), WispId = Shader.PropertyToID("_CloudWisp"),
             ErosionOutId = Shader.PropertyToID("_ErosionOut"),
             FarMapId = Shader.PropertyToID("_CloudMapFar"), FarRectId = Shader.PropertyToID("_CloudMapFarRect"), FarId = Shader.PropertyToID("_CloudFar"), DetailLightId = Shader.PropertyToID("_CloudDetailLight"), LightId = Shader.PropertyToID("_CloudLight"),
             DetailOutId = Shader.PropertyToID("_DetailOut"), MapOutId = Shader.PropertyToID("_MapOut"),
@@ -515,6 +519,7 @@ namespace SailingGame.Weather
             Shader.SetGlobalTexture(DetailId, detail);
             Shader.SetGlobalTexture(ErosionId, erosionTex);
             Shader.SetGlobalVector(WispId, new Vector4(Mathf.Max(wispReach, 0.001f), wispDensity, 0f, 0f));
+            Shader.SetGlobalFloat(DeepSkipId, erosionDeepSkip ? 1f : 0f);
             Shader.SetGlobalVector(ErodeId, new Vector4(1f / Mathf.Max(erosionTile, 1f), erosion, Mathf.Max(erosionFade, 1f), erosionWarp));
             Shader.SetGlobalVector(MapRectId, mapRect);
             Shader.SetGlobalVector(LayerId, layer);
@@ -527,7 +532,7 @@ namespace SailingGame.Weather
             Shader.SetGlobalVector(ShadowRectId, sweepNoShadow ? Vector4.zero : shadowRect);
             material.SetVector(RayId, new Vector4(maxDistance, Mathf.Max(look.hazeDistance, 1f), brightness, Mathf.Clamp(stepShare * (thrift ? 1.5f : 1f), 0.005f, 0.2f)));
             material.SetVector(LightId, new Vector4(forwardG, backG, backShare, ambient));
-            material.SetVector(DetailLightId, new Vector4(Mathf.Max(detailShadow, 0f), multiScatter, 0f, 0f));
+            material.SetVector(DetailLightId, new Vector4(Mathf.Max(detailShadow, 0f), multiScatter, nearSteps, 0f));
             material.SetFloat(LightEveryId, thrift ? 4f : Mathf.Max(lightEvery, 1));
             material.SetFloat(LightSimpleId, thrift || sweepLightSimple ? 1f : 0f);
             if (heat > 0) material.EnableKeyword("CLOUD_HEAT"); else material.DisableKeyword("CLOUD_HEAT");
