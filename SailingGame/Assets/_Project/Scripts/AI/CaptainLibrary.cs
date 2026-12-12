@@ -117,9 +117,14 @@ namespace SailingGame.AI
             "Барракуда", "Якір", "Солоний", "Кит", "Бурун", "Шквал", "Мартин", "Лоцман", "Шрам", "Вугіль", "Риф",
         };
 
-        static float Gauss()
+        // The draws of one captain, from one generator: the arena's bot seed (M20.10) gives the same captain for the same battle
+        static float Value(System.Random r) => (float)r.NextDouble();
+        static float Range(System.Random r, float a, float b) => a + (b - a) * (float)r.NextDouble();
+        static int Range(System.Random r, int a, int b) => r.Next(a, b);
+
+        static float Gauss(System.Random r)
         {
-            float u1 = 1f - UnityEngine.Random.value, u2 = UnityEngine.Random.value;
+            float u1 = 1f - Value(r), u2 = Value(r);
             return Mathf.Sqrt(-2f * Mathf.Log(u1)) * Mathf.Sin(2f * Mathf.PI * u2);
         }
 
@@ -129,38 +134,55 @@ namespace SailingGame.AI
         /// with a face, not a grey middle); 2–4 tricks drilled (likelier the more his axes lean to them, mastery 0.5..1),
         /// the rest barely (0..0.3); 0–2 habits that don't clash; a made-up name.
         /// </summary>
-        public static Captain Random()
+        public static Captain Random() => Random(new System.Random(UnityEngine.Random.Range(int.MinValue, int.MaxValue)));
+
+        /// <summary>
+        /// The same as <see cref="Random()"/>, every draw from <paramref name="r"/>: the same generator state gives the same
+        /// captain. <paramref name="shippedOnly"/> (the arena's bot seed, M20.10): "around a saved one" only from the captains
+        /// shipped with the game, by name — one saved by the player between two runs must not change the same seed's captains.
+        /// Both draws of "around" are made even with no captain to take, so the rest never shifts.
+        /// </summary>
+        public static Captain Random(System.Random r, bool shippedOnly = false)
         {
             var c = new Captain { generated = true };
-            var saved = All;
-            Captain around = saved.Count > 0 && UnityEngine.Random.value < 0.3f ? saved[UnityEngine.Random.Range(0, saved.Count)] : null;
+            IReadOnlyList<Captain> saved = All;
+            if (shippedOnly)
+            {
+                var list = new List<Captain>();
+                foreach (var x in All) if (x.preset) list.Add(x);
+                list.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
+                saved = list;
+            }
+            float aroundRoll = Value(r);
+            int aroundAt = Range(r, 0, 1 << 30);
+            Captain around = saved.Count > 0 && aroundRoll < 0.3f ? saved[aroundAt % saved.Count] : null;
             for (int i = 0; i < Captain.AxisCount; i++)
-                c.axes[i] = around != null ? Mathf.Clamp01(around.axes[i] + 0.2f * Gauss()) : UnityEngine.Random.value;
+                c.axes[i] = around != null ? Mathf.Clamp01(around.axes[i] + 0.2f * Gauss(r)) : Value(r);
             if (around == null)
                 for (int n = 0; n < 3; n++)
                 {
-                    int i = UnityEngine.Random.Range(0, Captain.AxisCount);
-                    c.axes[i] = c.axes[i] >= 0.5f ? UnityEngine.Random.Range(0.82f, 1f) : UnityEngine.Random.Range(0f, 0.18f);
+                    int i = Range(r, 0, Captain.AxisCount);
+                    c.axes[i] = c.axes[i] >= 0.5f ? Range(r, 0.82f, 1f) : Range(r, 0f, 0.18f);
                 }
 
-            int tricks = UnityEngine.Random.Range(2, 5);
+            int tricks = Range(r, 2, 5);
             var pool = new List<int>();
-            for (int i = 0; i < Captain.TrickCount; i++) { pool.Add(i); c.tricks[i] = Mathf.Round(UnityEngine.Random.Range(0f, 0.3f) * 20f) / 20f; }
+            for (int i = 0; i < Captain.TrickCount; i++) { pool.Add(i); c.tricks[i] = Mathf.Round(Range(r, 0f, 0.3f) * 20f) / 20f; }
             for (int n = 0; n < tricks && pool.Count > 0; n++)
             {
                 float sum = 0f;
                 foreach (int i in pool) sum += c.Lean((Trick)i);
-                float r = UnityEngine.Random.value * sum;
+                float at = Value(r) * sum;
                 int pick = pool[pool.Count - 1];
-                foreach (int i in pool) { r -= c.Lean((Trick)i); if (r <= 0f) { pick = i; break; } }
+                foreach (int i in pool) { at -= c.Lean((Trick)i); if (at <= 0f) { pick = i; break; } }
                 pool.Remove(pick);
-                c.tricks[pick] = Mathf.Round(UnityEngine.Random.Range(0.5f, 1f) * 20f) / 20f;
+                c.tricks[pick] = Mathf.Round(Range(r, 0.5f, 1f) * 20f) / 20f;
             }
 
-            int habits = UnityEngine.Random.Range(0, 3);
+            int habits = Range(r, 0, 3);
             for (int n = 0, guard = 0; n < habits && guard < 30; guard++)
             {
-                var h = (Habit)UnityEngine.Random.Range(0, Captain.HabitCount);
+                var h = (Habit)Range(r, 0, Captain.HabitCount);
                 if (c.Has(h)) continue;
                 bool clash = false;
                 for (int k = 0; k < Captain.HabitCount; k++) if (c.habits[k] && Captain.Clash(h, (Habit)k)) clash = true;
@@ -168,7 +190,7 @@ namespace SailingGame.AI
                 c.habits[(int)h] = true;
                 n++;
             }
-            c.name = $"{Ranks[UnityEngine.Random.Range(0, Ranks.Length)]} {Nicknames[UnityEngine.Random.Range(0, Nicknames.Length)]}";
+            c.name = $"{Ranks[Range(r, 0, Ranks.Length)]} {Nicknames[Range(r, 0, Nicknames.Length)]}";
             for (int i = 0; i < Captain.AxisCount; i++) c.axes[i] = Mathf.Round(c.axes[i] * 100f) / 100f;
             return c;
         }

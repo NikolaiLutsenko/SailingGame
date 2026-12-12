@@ -242,6 +242,11 @@ namespace SailingGame.World
         /// <paramref name="others"/>. A new map (or the same one, see <see cref="newMapEachBattle"/>) is placed so
         /// that all of them are in open deep water.
         /// </summary>
+        /// <summary>The arena's map seed (M20.10): where on the map the battle is drawn from this; 0 = from the frame count</summary>
+        [System.NonSerialized] public ulong spotSeed;
+        /// <summary>The last battle found open water for its ships (false: the islands were moved away, open sea).</summary>
+        public bool LastSpotFound { get; private set; } = true;
+
         public void PrepareBattle(Vector3 player, IList<Vector3> others)
         {
             if (newMapEachBattle || Map == null || takeNext) Apply(TakeNext());
@@ -255,8 +260,9 @@ namespace SailingGame.World
                 offsets[2 * i + 1] = others[i].z - player.z;
             }
             var t = Stopwatch.StartNew();
-            bool found = Spots.FindSpot(offsets, openRadius, minDepth, (ulong)(uint)lastSeed * 31UL + (ulong)Time.frameCount,
+            bool found = Spots.FindSpot(offsets, openRadius, minDepth, spotSeed != 0 ? spotSeed : (ulong)(uint)lastSeed * 31UL + (ulong)Time.frameCount,
                                       out float sx, out float sz);
+            LastSpotFound = found;
             if (found) Offset = new Vector3(player.x - sx, 0f, player.z - sz);
             else
             {

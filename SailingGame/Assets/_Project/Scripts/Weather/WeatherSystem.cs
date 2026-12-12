@@ -42,10 +42,11 @@ namespace SailingGame.Weather
         /// <paramref name="clouds"/> — this cloudiness, and (no state chosen) a state that allows it, by the limit as a
         /// random battle's. Null = random. MECHANICS.md M17.4.
         /// </summary>
-        public bool BeginRandomBattle(TimeOfDay time = null, WeatherState state = null, Cloudiness clouds = null)
+        /// <param name="withSeed">this seed (the arena's weather seed, M20.10); 0 = <see cref="fixedSeed"/> or a new one</param>
+        public bool BeginRandomBattle(TimeOfDay time = null, WeatherState state = null, Cloudiness clouds = null, int withSeed = 0)
         {
             if (database == null) { Debug.LogWarning("[Weather] no WeatherDatabase: the wind is left as it is"); return false; }
-            int s = fixedSeed != 0 ? fixedSeed : seeds.Next(1, 1 << 24);   // < 2^24: exact as a float in the battle record
+            int s = withSeed != 0 ? withSeed : fixedSeed != 0 ? fixedSeed : seeds.Next(1, 1 << 24);   // < 2^24: exact as a float in the battle record
             var rng = new System.Random(s);
             var sel = WeatherResolver.RandomBattle(database, rng, database.battleWindLimit);
             Vector2 limit = database.battleWindLimit;
@@ -64,6 +65,7 @@ namespace SailingGame.Weather
             if (time != null) sel.time = time;
             if (state != null || time != null || clouds != null) sel = WeatherResolver.Validate(database, sel);
             BattleStart = true;
+            if (withSeed != 0 && WindSystem.Instance != null) WindSystem.Instance.RestartClock();   // the same wind course too (M20.10)
             Set(s, sel, WeatherResolver.Resolve(sel, rng, limit));
             return true;
         }

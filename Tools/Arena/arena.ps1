@@ -6,12 +6,13 @@
 #   .\arena.ps1 report [-Run main]                                  write report.html and open it
 #   .\arena.ps1 watch  [-Run main]                                  the report, rewritten every 20 s until Ctrl+C
 #   .\arena.ps1 analyse [-Run main]                                 traits vs data, balance -> ArenaData\<Run>\analysis.txt (M20.7)
+#   .\arena.ps1 pair -Run A -With B                                 battle by battle, A against B (runs with the same seeds, M20.10)
 #
 # A run lives in ArenaData\<Run>. Stopping (this script, closing the PC, a crash) loses only the battles being fought
 # at that moment; "start" with the same -Run goes on until -Battles are in the index. -Battles larger than before
 # simply adds battles to the run.
 param(
-    [Parameter(Position = 0)][ValidateSet('start', 'stop', 'status', 'report', 'watch', 'analyse')][string]$Command = 'status',
+    [Parameter(Position = 0)][ValidateSet('start', 'stop', 'status', 'report', 'watch', 'analyse', 'pair')][string]$Command = 'status',
     [string]$Run = 'main',
     [int]$Workers = 0,          # 0 = as the run was started (24 for a new run, M20.8)
     [int]$Battles = 0,          # all copies together; 0 = as the run was started (5000 for a new run)
@@ -19,12 +20,16 @@ param(
     [double]$Probe = -1,        # chance a bot's decision is a coin (default 0.08)
     [string]$Level = '',        # Easy / Normal / Hard for both sides (default: random each)
     [string]$Pairs = '',        # which ships meet: 'mirror' (the same ship on both sides), or 'Victory-Trinidad,Frigate-Victory' (default: any two)
+    [int]$BotSeed = -1,         # M20.10: the same ships, levels, captains and start in battle n of every run with this seed; 0 = random (default)
+    [int]$WeatherSeed = -1,     # M20.10: the same weather and wind in battle n; 0 = random
+    [int]$MapSeed = -1,         # M20.10: the same map and place on it in battle n (a new map every battle); 0 = random
     [string]$Extra = '',        # more command-line keys for every copy, e.g. '-arenaOceanEvery 10' (this start only)
     [int]$Jobs = 2,             # Unity job threads a copy (a copy with all 31 fights the other copies for the cores)
     [int]$MaxWorkers = 32,      # the most copies a start gives (one for each processor thread; M20.8: 24 is the best here)
     [int]$Wave = 6,             # copies started at a time; the next ones wait until these are in their first battle (memory, see below)
     [switch]$Graphics,          # the copies open the graphics card as before (needed for -Extra '-arenaFull' or '-arenaSeaCheck'); default: none (M20.8)
     [switch]$Force,           # start although other copies of the game are running, or with more than -MaxWorkers
+    [string]$With = '',         # pair: the other run
     [string]$Exe = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -70,6 +75,11 @@ switch ($Command) {
         if ($Probe -ge 0) { $cfg.probe = $Probe }
         if ($Level) { $cfg.level = $Level }
         if ($Pairs) { $cfg | Add-Member -NotePropertyName pairs -NotePropertyValue $Pairs -Force }
+        # The seeds are the run's: kept in run.json, a restart goes on with them (M20.10)
+        foreach ($s in @(@('botSeed', $BotSeed), @('weatherSeed', $WeatherSeed), @('mapSeed', $MapSeed))) {
+            if ($s[1] -ge 0) { $cfg | Add-Member -NotePropertyName $s[0] -NotePropertyValue $s[1] -Force }
+            elseif (-not ($cfg.PSObject.Properties.Name -contains $s[0])) { $cfg | Add-Member -NotePropertyName $s[0] -NotePropertyValue 0 -Force }
+        }
         # One pool for all copies (-arenaTotal, M20.6): a copy takes the next battle while the run has fewer than -Battles,
         # so fast copies play more and all end together. Until 2026-12-11 each copy had a fixed share (battlesPerWorker):
         # the fast ones quit early and the last ~10 minutes of a run went on 2-3 copies out of 24
@@ -87,6 +97,9 @@ switch ($Command) {
                    '-arenaProbe', ([string]$cfg.probe).Replace(',', '.'), '-job-worker-count', $Jobs, '-logFile', "`"$(Join-Path $wd 'player.log')`"")
             if ($cfg.level) { $a += @('-arenaLevel', $cfg.level) }
             if ($cfg.pairs) { $a += @('-arenaPairs', "`"$($cfg.pairs)`"") }
+            if ($cfg.botSeed) { $a += @('-arenaBotSeed', $cfg.botSeed) }
+            if ($cfg.weatherSeed) { $a += @('-arenaWeatherSeed', $cfg.weatherSeed) }
+            if ($cfg.mapSeed) { $a += @('-arenaMapSeed', $cfg.mapSeed) }
             if (-not $Graphics) { $a += '-nographics' }   # M20.8: rules only, the copy opens no graphics device
             if ($Extra) { $a += $Extra.Split(' ', [StringSplitOptions]::RemoveEmptyEntries) }
             $p = Start-Process -FilePath $Exe -ArgumentList $a -WindowStyle Hidden -PassThru
@@ -108,7 +121,7 @@ switch ($Command) {
             }
         }
         ConvertTo-Json $ids | Set-Content $pidPath -Encoding utf8
-        Write-Host "Arena '$Run': $($cfg.workers) copies, $($cfg.battles) battles shared by all (~$per each), step $($cfg.step), probe $($cfg.probe). Folder: $runDir"
+        Write-Host "Arena '$Run': $($cfg.workers) copies, $($cfg.battles) battles shared by all (~$per each), step $($cfg.step), probe $($cfg.probe), seeds bot $($cfg.botSeed) weather $($cfg.weatherSeed) map $($cfg.mapSeed). Folder: $runDir"
         Write-Host "Progress: arena.ps1 report -Run $Run   |   stop: arena.ps1 stop -Run $Run"
     }
     'stop' {
@@ -133,6 +146,7 @@ switch ($Command) {
     }
     'report' { Write-Report -Open -NoRefresh:((Get-ArenaProcs).Count -eq 0) }
     'analyse' { & python (Join-Path $PSScriptRoot 'arena_analysis.py') $runDir }
+    'pair' { & python (Join-Path $PSScriptRoot 'arena_analysis.py') $runDir --pair (Join-Path $root "ArenaData\$With") }
     'watch' {
         Write-Report -Open
         while ($true) { Start-Sleep -Seconds 20; Write-Report }

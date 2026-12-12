@@ -1,6 +1,7 @@
 """Arena analysis: what the captains' characters really do, and where the balance is off (MECHANICS.md M20.7).
 
     python arena_analysis.py <run dir> [--volleys N] [--seed S]
+    python arena_analysis.py <run A> --pair <run B>     runs with the same seeds, battle n against n (M20.10)
     .\\arena.ps1 analyse -Run main
 
 Reads <run>/w*/arena_index.jsonl (one line per battle) and a sample of the full records
@@ -55,6 +56,7 @@ import collections
 import glob
 import gzip
 import json
+import math
 import os
 import random
 import re
@@ -1926,6 +1928,107 @@ def v40_research(run, B):
                 + ', '.join(f'{a}+{c2} {n2}' for (a, c2), n2 in collections.Counter(x['modes'] for x in v).most_common(3)))
 
 
+def pair(run_a, run_b):
+    """M20.10: two runs with the same seeds, battle n against battle n. Checks that what the seeds fix matched, then the
+    paired differences B - A: McNemar for shares (won / no winner), paired t for numbers."""
+    def index(run):
+        got, twice = {}, []
+        for f in glob.glob(os.path.join(run, 'w*', 'arena_index.jsonl')):
+            for line in open(f, encoding='utf-8'):
+                try:
+                    b = json.loads(line)
+                except ValueError:
+                    continue
+                if 'botSeed' in b:
+                    if b['n'] in got:
+                        twice.append(b['n'])   # a claim taken over while its first copy still finished it: a fault of the claims
+                    got[b['n']] = b
+        return got, sorted(twice)
+    (A, twice_a), (Bx, twice_b) = index(run_a), index(run_b)
+    name_a, name_b = (os.path.basename(os.path.normpath(r)) for r in (run_a, run_b))
+    say(f'== pair: {name_a} ({len(A)} battles) against {name_b} ({len(Bx)}) ==')
+    if not A or not Bx:
+        say('   no battles with seeds (M20.10) in one of the runs')
+        return
+    ka = next(iter(A.values()))
+    kb = next(iter(Bx.values()))
+    seeds = [(k, ka[k], kb[k]) for k in ('botSeed', 'weatherSeedRun', 'mapSeedRun')]
+    say('   seeds ' + ', '.join(f'{k} {x}' + ('' if x == y else f' / {y} (DIFFERENT)') for k, x, y in seeds))
+    fixed_bot = ka['botSeed'] != 0 and ka['botSeed'] == kb['botSeed']
+    fixed_weather = ka['weatherSeedRun'] != 0 and ka['weatherSeedRun'] == kb['weatherSeedRun']
+    fixed_map = ka['mapSeedRun'] != 0 and ka['mapSeedRun'] == kb['mapSeedRun']
+    for name, tw in ((name_a, twice_a), (name_b, twice_b)):
+        if tw:
+            say(f'   !! {name}: {len(tw)} battle numbers in the index TWICE (a fault of the claims): {tw[:10]}')
+    only_a, only_b = sorted(set(A) - set(Bx)), sorted(set(Bx) - set(A))
+    if only_a or only_b:
+        say(f'   only in {name_a}: {len(only_a)} {only_a[:10]};  only in {name_b}: {len(only_b)} {only_b[:10]}')
+    both = sorted(set(A) & set(Bx))
+    # Cut short (hung 30 min) or with a map that failed to build: not a comparison of the same battle
+    dropped = [n for n in both if 'aborted' in (A[n]['outcome'], Bx[n]['outcome']) or A[n].get('mapFailed') or Bx[n].get('mapFailed')]
+    both = [n for n in both if n not in set(dropped)]
+    say(f'   {len(both)} battles in both' + (f' ({len(dropped)} left out: aborted or the map failed — {dropped[:10]})' if dropped else ''))
+    if not both:
+        return
+
+    def cond(b):
+        c = {}
+        if fixed_bot:
+            for s in ('a', 'b'):
+                cap = b[s].get('captain') or {}
+                c[s] = (b[s]['class'], b[s]['level'], tuple(sorted((cap.get('axes') or {}).items())), tuple(sorted((cap.get('tricks') or {}).items())))
+            c['start'] = (round(b['startDist'], 1), round(b['startBearing'], 1), round(b['startTurn'], 1))
+        if fixed_weather:
+            c['weather'] = (b.get('weatherSeed'), b.get('weather'), b.get('timeOfDay'), round(b.get('wind', 0), 2), round(b.get('windFrom', 0), 1))
+        if fixed_map:
+            c['map'] = (b.get('mapSeed'), b.get('mapTheme'), b.get('spotFound'))
+        return c
+    bad = collections.Counter()
+    for n in both:
+        ca, cb = cond(A[n]), cond(Bx[n])
+        for k in ca:
+            if ca[k] != cb.get(k):
+                bad[k] += 1
+    same = sum(1 for n in both if A[n]['outcome'] == Bx[n]['outcome'] and abs(A[n]['dur'] - Bx[n]['dur']) < 0.5)
+    say('   conditions matched in every battle' if not bad else '   conditions DIFFER: ' + ', '.join(f'{k} in {v} battles' for k, v in bad.items()))
+    say(f'   battles with the same outcome and length (should be few: the throws inside a battle are not seeded): {same}')
+
+    def p_norm(z):
+        return math.erfc(abs(z) / math.sqrt(2))
+
+    def share(name, f):
+        xa = [f(A[n]) for n in both]
+        xb = [f(Bx[n]) for n in both]
+        b01 = sum(1 for x, y in zip(xa, xb) if not x and y)
+        b10 = sum(1 for x, y in zip(xa, xb) if x and not y)
+        chi = (abs(b01 - b10) - 1) ** 2 / (b01 + b10) if b01 + b10 else 0.0
+        p = math.erfc(math.sqrt(chi / 2)) if b01 + b10 else 1.0
+        d = (sum(xb) - sum(xa)) / len(both) * 100
+        say(f'   {name:22s} A {sum(xa) / len(both) * 100:5.1f}%  B {sum(xb) / len(both) * 100:5.1f}%  B-A {d:+5.1f} pp  (only A {b10}, only B {b01}; McNemar p {p:.3f})')
+
+    def number(name, f):
+        d = [f(Bx[n]) - f(A[n]) for n in both]
+        d = [x for x in d if x is not None and math.isfinite(x)]
+        if len(d) < 3:
+            return
+        mean = sum(d) / len(d)
+        sd = math.sqrt(sum((x - mean) ** 2 for x in d) / (len(d) - 1))
+        se = sd / math.sqrt(len(d))
+        p = p_norm(mean / se) if se > 0 else 1.0
+        av = sum(f(A[n]) for n in both) / len(both)
+        say(f'   {name:22s} A {av:7.2f}  B-A {mean:+7.2f} ± {1.96 * se:.2f} (95%)  paired t p {p:.3f}')
+
+    say('\n-- B - A, battle by battle --')
+    share('A side won', lambda b: b['winner'] == 'A')
+    share('B side won', lambda b: b['winner'] == 'B')
+    share('no winner', lambda b: b['winner'] == '')
+    for o in ('time out', 'broke off'):
+        share(o, lambda b, o=o: b['outcome'] == o)
+    number('length, min', lambda b: b['dur'] / 60)
+    number('broadsides a minute', lambda b: (sum(b['a']['volleys']) + sum(b['b']['volleys'])) / max(b['dur'] / 60, 0.5))
+    number('hull lost (both)', lambda b: (1 - b['a'].get('hp', 1)) + (1 - b['b'].get('hp', 1)))
+
+
 def main():
     args = sys.argv[1:]
     if not args:
@@ -1935,6 +2038,12 @@ def main():
     opt = lambda k, d: args[args.index(k) + 1] if k in args else d
     if '--list' in args:
         list_battles(run, opt('--list', ''))
+        return
+    if '--pair' in args:
+        pair(run, opt('--pair', ''))
+        with open(os.path.join(run, 'analysis_pair.txt'), 'w', encoding='utf-8') as f:
+            f.write('\n'.join(out_lines) + '\n')
+        print('\n->', os.path.join(run, 'analysis_pair.txt'))
         return
     if '--trace' in args:
         trace(run, opt('--trace', ''), float(opt('--from', 0)), float(opt('--to', 0)), float(opt('--step', 5)))
