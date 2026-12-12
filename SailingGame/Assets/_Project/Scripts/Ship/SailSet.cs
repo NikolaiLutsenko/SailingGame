@@ -78,6 +78,8 @@ namespace SailingGame.Ship
         /// <summary>The sets drawn for the battle now running: the player's side and the enemy's (always different).</summary>
         public static SailSet PlayerSet { get; private set; }
         public static SailSet EnemySet { get; private set; }
+        /// <summary>The next battle's sets by name instead of a draw (the quick start, M11.9); cleared once used.</summary>
+        public static (string player, string enemy)? Next;
 
         /// <summary>
         /// Draws two different sets at random, one for each side, and puts them on every ship by her team
@@ -87,6 +89,13 @@ namespace SailingGame.Ship
         {
             int a = Random.Range(0, All.Length);
             int b = (a + Random.Range(1, All.Length)) % All.Length;
+            // the quick start's saved sets (M11.9), used once
+            if (Next.HasValue)
+            {
+                int na = System.Array.FindIndex(All, s => s.name == Next.Value.player), nb = System.Array.FindIndex(All, s => s.name == Next.Value.enemy);
+                if (na >= 0 && nb >= 0) { a = na; b = nb; }
+                Next = null;
+            }
             PlayerSet = All[a];
             EnemySet = All[b];
             foreach (var t in ShipTeam.All)

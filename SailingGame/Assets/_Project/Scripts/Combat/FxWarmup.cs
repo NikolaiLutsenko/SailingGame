@@ -63,6 +63,6 @@ namespace SailingGame.Combat
             Destroy(gameObject);
         }
 
-        static bool Hidden => ShipSelectWindow.IsOpen || MainMenu.Covered;
+        static bool Hidden => ShipSelectWindow.IsOpen || MainMenu.Covered || QuickStart.Covering;
     }
 }

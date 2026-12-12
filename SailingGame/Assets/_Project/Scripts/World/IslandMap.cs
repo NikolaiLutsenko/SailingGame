@@ -642,6 +642,16 @@ namespace SailingGame.World
             SetNextSeed(pendingSeed);
         }
 
+        /// <summary>The quick start (M11.9, HoldFirstMap set): the first battle's map from this seed, islands or ice, begun now.</summary>
+        public void StartFirst(int s, bool ice)
+        {
+            if (!Application.isPlaying) return;
+            nextIce = ice;
+            seed = s;
+            StartNext();
+            takeNext = true;
+        }
+
         /// <summary>The next battle takes the map shown in the pre-battle window (even if newMapEachBattle is off).</summary>
         public void UseNext()
         {
