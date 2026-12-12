@@ -409,7 +409,7 @@ Shader "SailingGame/SailCanvas"
                 float3 alongU = dpx * dmy.y - dpy * dmx.y;      // * 1/det: surface per UV metre along m.x
                 float3 alongV = dpy * dmx.x - dpx * dmy.x;      // along m.y
                 float stretch = sqrt(max(dot(alongU, alongU), dot(alongV, alongV))) / max(abs(det), 1e-12);
-                float plain = 1.0 - smoothstep(1.7, 4.0, stretch);
+                float plain = 1.0 - smoothstep(1.3, 2.0, stretch);
 
                 // --- Fine shape -> normal (surface gradient, no tangents needed)
                 // no wind waves on a roll, fewer on a sail hanging in its gear
@@ -422,6 +422,9 @@ Shader "SailingGame/SailCanvas"
                 bool alongY = ownFurl && _SailSize.z > 5.5;
                 // SailShapeJob.InHeap: the cloth still in the heap (a staysail's head comes out first, a spanker's leech)
                 float heapAmt = ownFurl ? smoothstep(_SailSize.w - 0.04, _SailSize.w + 0.04, 0.04 + 0.92 * (1.0 - n01.x)) : 0.0;
+                // The cloth between the heap and the sail (drawn out, see plain) is neither: plain canvas, no wrinkles,
+                // gaskets or doubled cloth half on (2026-12-12: they streaked and left a jagged line at the sail's edge)
+                heapAmt *= plain;
                 float furlAmt = max(rollAmt, heapAmt) * _SailFurlOn;
                 float heapSail = max(rollAmt, ownFurl ? saturate((1.0 - _SailSize.w) * 20.0) : 0.0) * _SailFurlOn;   // the same for the whole sail
                 float furl = furlAmt * _FurlWrinkles * saturate(1.0 - dist / (2.0 * _DetailFade)) * plain;
