@@ -588,7 +588,10 @@ namespace SailingGame.Ship
                 }
             }
             else p = f.p0 + (p - f.p0) * f.deployed;
-            m = new float2(sL * luff, t * foot);
+            // UV in metres both ways (2026-12-12): from the stay to the clew a thread is as long as the foot at the tack,
+            // the leech at the head (by the foot alone, the cloth by the head was drawn 1.5-2x: SailCanvas.shader reads
+            // that as the strip out of the heap)
+            m = new float2(sL * luff, t * math.lerp(foot, math.distance(f.p1, f.p2), sL));
             u01 = new float2(sL, t);
         }
 
@@ -626,7 +629,9 @@ namespace SailingGame.Ship
                 p = math.lerp(p, FurlPoint(f, f.p1, dir, side, MastRadius, v * luff, v * 2f - 1f, round, left), heapNow);
             }
             float mu = f.ownFurl != 0 ? q : u;          // furled in its own canvas the cloth keeps its place in the texture
-            m = new float2(mu * head, v * luff);
+            // UV in metres both ways (2026-12-12): across, as wide as the gaff at the head, the boom at the foot (by the gaff
+            // alone the cloth by the boom was drawn out 1.5-2x and lost its pattern, SailCanvas.shader: plain)
+            m = new float2(mu * math.lerp(head, math.distance(f.p0, f.p3), v), v * luff);
             u01 = new float2(mu, v);
         }
     }
