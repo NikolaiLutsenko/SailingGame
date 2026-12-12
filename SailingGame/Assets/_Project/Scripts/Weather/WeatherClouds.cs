@@ -310,6 +310,33 @@ namespace SailingGame.Weather
         /// <summary>The clouds as the weather wants them now, without the blend over <see cref="transition"/> (a
         /// capture: the same weather already set leaves its blend running, and a sweep measured the change).</summary>
         public void Settle() { look = from = target; blend = 1f; }
+        /// <summary>A look of its own at once (capture runs, issue #58: a cumulonimbus scene of its own coverage).</summary>
+        public void SetLook(CloudLook l) { look = from = target = l; blend = 1f; }
+
+        // Issue #58, to compare by eye (F11, capture): the clouds as before the task's optimisations — the near light's
+        // reach and steps, the thin step, the erosion's reach, its skip deep inside, the panorama, the clouds alive
+        struct Opts { public float nearLight, thinStep, erosionFade, detailShadow, midShadow; public int nearSteps; public bool deepSkip, panorama, live; }
+        Opts saved;
+        public bool AsBefore { get; private set; }
+        public bool NearLight2a { get => nearSteps == 2 && nearLight < 9000f; set { nearSteps = value ? 2 : 3; nearLight = value ? 4500f : 9000f; } }
+        public void SetAsBefore(bool on)
+        {
+            if (on == AsBefore) return;
+            AsBefore = on;
+            if (on)
+            {
+                saved = new Opts { nearLight = nearLight, thinStep = thinStep, erosionFade = erosionFade, nearSteps = nearSteps,
+                                   deepSkip = erosionDeepSkip, panorama = panorama, live = cloudsLive, detailShadow = detailShadow, midShadow = midShadow };
+                NearLight2a = false; thinStep = 1f; erosionFade = 8000f; erosionDeepSkip = false; panorama = false; cloudsLive = true;
+                detailShadow = 1.8f; midShadow = 1f;
+            }
+            else
+            {
+                nearLight = saved.nearLight; thinStep = saved.thinStep; erosionFade = saved.erosionFade; nearSteps = saved.nearSteps;
+                erosionDeepSkip = saved.deepSkip; panorama = saved.panorama; cloudsLive = saved.live;
+                detailShadow = saved.detailShadow; midShadow = saved.midShadow;
+            }
+        }
 
         /// <summary>New weather: a battle's (the first in a while) comes at once, a change in the overlay blends.</summary>
         void OnWeather(WeatherSystem w)

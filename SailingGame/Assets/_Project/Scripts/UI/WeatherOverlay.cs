@@ -276,7 +276,17 @@ namespace SailingGame.UI
             if (Toggle(0, c.thinEmptyOnly, "Thin: empty only", "Thin: all thin")) c.thinEmptyOnly = !c.thinEmptyOnly;
             if (Toggle(1, !c.cloudsLive, "Clouds static", "Clouds alive")) c.cloudsLive = !c.cloudsLive;
             y += Lh + 2f;
+            if (Toggle(0, c.panorama, "Far: panorama", "Far: marched")) c.panorama = !c.panorama;
+            if (Toggle(1, c.NearLight2a, "Light: 2 steps, 4.5 km", "Light: 3 steps, 9 km")) c.NearLight2a = !c.NearLight2a;
+            y += Lh + 2f;
+            if (Toggle(0, c.erosionFade < 6000f, "Erosion to 5 km", "Erosion to 8 km")) c.erosionFade = c.erosionFade < 6000f ? 8000f : 5000f;
+            if (Toggle(1, c.erosionDeepSkip, "Deep: no erosion", "Deep: erosion")) c.erosionDeepSkip = !c.erosionDeepSkip;
+            y += Lh + 2f;
+            if (Toggle(0, c.AsBefore, "ALL AS BEFORE #58", "All: optimised")) c.SetAsBefore(!c.AsBefore);
+            y += Lh + 2f;
             Tuned(x, ref y, width, "Thin step ×", ref c.thinStep, 1f, 4f, v => $"×{v:F1}");
+            Tuned(x, ref y, width, "Shade near ×", ref c.detailShadow, 1f, 4f, v => $"×{v:F1}");
+            Tuned(x, ref y, width, "Shade mid ×", ref c.midShadow, 0.5f, 3f, v => $"×{v:F1}");
             y -= Lh + 2f;
             // The march's heat map (issue #58): what each sky pixel cost, instead of the clouds
             y += Lh + 2f;

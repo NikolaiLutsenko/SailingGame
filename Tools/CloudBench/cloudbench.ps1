@@ -37,6 +37,10 @@ $scenes = [ordered]@{
     overcast = @('Day',  'Fresh',  'Overcast', 'None',  '',         90)
     dawn     = @('Dawn', 'Fresh',  'Squally',  'None',  '',         0)
     snow     = @('Day',  'Strong', 'Overcast', 'Snow',  'Northern', 90)
+    # a cumulonimbus tower and one with an anvil in view (run with -Seeds 1; the user picked the views): the clouds'
+    # own numbers over the weather's (few base clouds, big cumulonimbus), no rain
+    cb       = @('Day',  'Strong', 'Broken',   'None',  '',         135, @('-captureCover', '0.25', '-captureStorms', '5', '-captureStormSize', '1'))
+    anvil    = @('Day',  'Strong', 'Broken',   'None',  '',         180, @('-captureCover', '0.25', '-captureStorms', '5', '-captureStormSize', '1', '-captureAnvils', '3'))
 }
 
 if (-not $Report) {
@@ -74,6 +78,7 @@ if (-not $Report) {
                    '-screen-fullscreen', '0', '-screen-width', '1920', '-screen-height', '1080',
                    '-logFile', (Join-Path $out "$tag.player.log"))
             if ($s[4]) { $a += @('-captureBiome', $s[4]) }
+            if ($s.Count -gt 6) { $a += $s[6] }
             if ($Shots) { $a += @('-captureCloudShots', (Join-Path $out $tag)) }
             $a += $Extra
             Write-Output ("[bench] {0} {1}  ({2})" -f (Get-Date -Format 'HH:mm:ss'), $tag, ($s[0..3] -join ' '))

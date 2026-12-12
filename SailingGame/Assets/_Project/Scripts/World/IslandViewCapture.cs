@@ -150,6 +150,19 @@ namespace SailingGame.World
                     w.Apply(sel, 12345);
                     w.TuneClouds(w.Snapshot.clouds);
                     if (WeatherClouds.Instance != null) WeatherClouds.Instance.Settle();   // not over its 20 s blend
+                    // -captureCover <0..1> / -captureStorms <per 80 km field> (issue #58): the clouds' own numbers over the
+                    // weather's, e.g. few base clouds and cumulonimbus seen whole
+                    if (WeatherClouds.Instance != null)
+                    {
+                        var l = WeatherClouds.Instance.look;
+                        var inv = System.Globalization.CultureInfo.InvariantCulture;
+                        if (float.TryParse(Arg("-captureCover", ""), System.Globalization.NumberStyles.Float, inv, out float cover)) l.coverage = cover;
+                        if (float.TryParse(Arg("-captureStorms", ""), System.Globalization.NumberStyles.Float, inv, out float st)) l.storms = st;
+                        if (float.TryParse(Arg("-captureStormSize", ""), System.Globalization.NumberStyles.Float, inv, out float ss)) l.stormSize = ss;
+                        if (float.TryParse(Arg("-captureAnvils", ""), System.Globalization.NumberStyles.Float, inv, out float av)) l.anvils = av;
+                        WeatherClouds.Instance.SetLook(l);
+                        Debug.Log($"[Capture] clouds: coverage {l.coverage:F2}, cumulonimbus {l.storms:F1}, size {l.stormSize:F2}, anvils {l.anvils:F1}");
+                    }
                     // -captureFall None|Weak|Heavy|Storm|Snow|Blizzard: what falls, as the dials would set it
                     if (System.Enum.TryParse(Arg("-captureFall", ""), out RainMode fall) && RainEffect.Instance != null)
                         RainEffect.Instance.mode = fall;
@@ -205,6 +218,26 @@ namespace SailingGame.World
                             int mode = hm;
                             variants.Add(($"{hm}_{WeatherClouds.HeatNames[hm].Replace(' ', '_')}", x => x.heat = mode));
                         }
+                    else if (Arg("-captureViews", "").Length > 0)
+                    {
+                        // -captureViews 0,90,180,270: one shot per way the camera looks, degrees from the sun's bearing
+                        var cam = Camera.main;
+                        Vector3 toSun = sky != null && sky.sun != null ? -sky.sun.transform.forward : Vector3.forward;
+                        float bearing = Mathf.Atan2(toSun.x, toSun.z) * Mathf.Rad2Deg;
+                        float pitch = cam != null ? -Mathf.DeltaAngle(0f, cam.transform.eulerAngles.x) : 4f;
+                        foreach (var part in Arg("-captureViews", "").Split(','))
+                            if (cam != null && float.TryParse(part, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float vw))
+                            {
+                                // -captureCompare: each way twice — as before the optimisations (issue #58), and as now
+                                if (Arg("-captureCompare", "x") != "x")
+                                {
+                                    variants.Add(($"view_{vw:F0}_a_before", x => { cam.transform.rotation = Quaternion.Euler(-pitch, bearing + vw, 0f); x.SetAsBefore(true); }));
+                                    variants.Add(($"view_{vw:F0}_b_now", x => x.SetAsBefore(false)));
+                                }
+                                else
+                                    variants.Add(($"view_{vw:F0}", x => cam.transform.rotation = Quaternion.Euler(-pitch, bearing + vw, 0f)));
+                            }
+                    }
                     else
                     {
                         variants.Add(("a_before", x => x.erosionDeepSkip = false));

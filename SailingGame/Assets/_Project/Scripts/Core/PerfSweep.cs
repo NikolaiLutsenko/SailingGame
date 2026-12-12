@@ -188,6 +188,11 @@ namespace SailingGame.Core
                 // the thin-cloud step turned off: the Δ is what it saves, negative
                 float ts = clouds.thinStep;
                 Cloud("Thin", () => clouds.thinStep = 1f, () => clouds.thinStep = ts);
+                // the march cut at 15 / 25 km: the Δ is what the clouds past there cost; erosion back to 8 km: what 5 saves
+                Cloud("Past15", () => clouds.sweepMaxT = 15000f, () => clouds.sweepMaxT = 0f);
+                Cloud("Past25", () => clouds.sweepMaxT = 25000f, () => clouds.sweepMaxT = 0f);
+                Cloud("Erosion8", () => clouds.erosionFade = 8000f, () => clouds.erosionFade = 5000f);
+                Cloud("Pano", () => clouds.panorama = false, () => clouds.panorama = true);   // the far clouds marched every frame: what the panorama saves
                 Cloud("Live", () => clouds.cloudsLive = true, () => clouds.cloudsLive = false);   // alive, maps rebuilt all the time: what static saves
                 bool te = clouds.thinEmptyOnly;
                 Cloud("ThinAll", () => clouds.thinEmptyOnly = false, () => clouds.thinEmptyOnly = te);   // in all thin cloud: more saved
