@@ -2,6 +2,7 @@
 #
 #   .\cloudbench.ps1 [-Run name] [-Scene storm,dawn] [-Seeds 1,2] [-Only clouds,rain] [-Release]
 #   .\cloudbench.ps1 -Report -Run name          the table again from a run's logs
+#   .\cloudbench.ps1 -Shots -Run name -Scene broken -Seeds 1   no sweep: a screenshot per clouds variant (issue #58)
 #
 # Every scene x seed is one launch of the game: -captureIslands -capturePerf with the scene's weather, the camera held
 # still at -captureView degrees from the sun's bearing, the same map (-captureSeed) and the same clouds over the camera
@@ -17,7 +18,8 @@ param(
     [string]$Only = 'clouds,rain',
     [int]$MapSeed = 4242,
     [switch]$Release,
-    [switch]$Report
+    [switch]$Report,
+    [switch]$Shots   # no sweep: the clouds frozen, a shot per optimisation variant into <run>/<scene>_s<seed>/
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -55,12 +57,14 @@ if (-not $Report) {
                    '-screen-fullscreen', '0', '-screen-width', '1920', '-screen-height', '1080',
                    '-logFile', (Join-Path $out "$tag.player.log"))
             if ($s[4]) { $a += @('-captureBiome', $s[4]) }
+            if ($Shots) { $a += @('-captureCloudShots', (Join-Path $out $tag)) }
             Write-Output ("[bench] {0} {1}  ({2})" -f (Get-Date -Format 'HH:mm:ss'), $tag, ($s[0..3] -join ' '))
             # the build's perf.log goes on from launch to launch: only what this one added is its own
             $perf = Join-Path $build 'Logs\perf.log'
             $from = if (Test-Path $perf) { (Get-Item $perf).Length } else { 0 }
             $p = Start-Process $exe -ArgumentList $a -PassThru
             if (-not $p.WaitForExit(15 * 60 * 1000)) { $p.Kill(); Write-Output "[bench] $tag timed out, stopped" }
+            if ($Shots) { continue }
             $bytes = [System.IO.File]::ReadAllBytes($perf)
             if ($bytes.Length -lt $from) { $from = 0 }   # begun anew
             [System.IO.File]::WriteAllBytes((Join-Path $out "$tag.perf.log"), $bytes[$from..($bytes.Length - 1)])
@@ -72,4 +76,4 @@ if (-not $Report) {
         if (Test-Path $saved) { Start-Process reg -ArgumentList 'import', "`"$saved`"" -Wait -NoNewWindow; Write-Output "[bench] player settings put back from $saved" }
     }
 }
-& python (Join-Path $PSScriptRoot 'cloudbench.py') $out
+if (-not $Shots) { & python (Join-Path $PSScriptRoot 'cloudbench.py') $out }

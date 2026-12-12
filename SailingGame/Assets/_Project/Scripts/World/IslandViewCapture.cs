@@ -185,6 +185,28 @@ namespace SailingGame.World
                     float settle = Time.realtimeSinceStartup + 3f;
                     while (Time.realtimeSinceStartup < settle) yield return null;
                 }
+                // -captureCloudShots <dir> (issue #58): the clouds frozen, one shot per optimisation variant, no sweep
+                string shots = Arg("-captureCloudShots", "");
+                var wc = WeatherClouds.Instance;
+                if (shots.Length > 0 && wc != null)
+                {
+                    Directory.CreateDirectory(shots);
+                    wc.probeFreeze = true;
+                    var variants = new (string name, bool deep)[] { ("a_2a", false), ("b_step3", true) };
+                    foreach (var v in variants)
+                    {
+                        wc.erosionDeepSkip = v.deep;
+                        float t1 = Time.realtimeSinceStartup + 2f;   // the history settles on the variant
+                        while (Time.realtimeSinceStartup < t1) yield return null;
+                        yield return new WaitForEndOfFrame();
+                        var shot = ScreenCapture.CaptureScreenshotAsTexture();
+                        File.WriteAllBytes(Path.Combine(shots, v.name + ".png"), shot.EncodeToPNG());
+                        Destroy(shot);
+                    }
+                    Debug.Log("[Capture] cloud shots → " + shots);
+                    Application.Quit();
+                    yield break;
+                }
                 if (sweep != null)
                 {
                     sweep.Begin();
