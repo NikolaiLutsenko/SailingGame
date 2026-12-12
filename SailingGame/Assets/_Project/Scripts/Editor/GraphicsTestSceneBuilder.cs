@@ -539,6 +539,7 @@ namespace SailingGame.EditorTools
             model.name = "Model";
             model.transform.SetParent(ship.transform, false);
             var hull = ship.AddComponent<ShipHull>();
+            hull.shipClass = Profile.name;   // per-ship tables (ShipLanterns) find the ship by it; copies keep it
             MeasureHull(ship, hull);
             bowDir = FindBowDirection(ship, hull);
             hull.bowSign = ship.transform.InverseTransformDirection(bowDir).z >= 0f ? 1f : -1f;
@@ -878,10 +879,17 @@ namespace SailingGame.EditorTools
         {
             foreach (var r in ship.GetComponentsInChildren<Renderer>())
             {
-                foreach (var m in r.sharedMaterials)
+                var mats = r.sharedMaterials;
+                var mesh = r.TryGetComponent<MeshFilter>(out var mf) ? mf.sharedMesh : null;
+                for (int i = 0; i < mats.Length; i++)
                 {
+                    var m = mats[i];
                     if (m == null || !m.name.Contains("FigureHead")) continue;
-                    float z = ship.transform.InverseTransformPoint(r.bounds.center).z;
+                    // The figurehead's own submesh, not the whole part: the part carrying it (HullDetails) also holds the
+                    // stern's carving, and its middle can lie aft of amidships (Santisima Trinidad, issue #105)
+                    Vector3 c = mesh != null && i < mesh.subMeshCount
+                        ? r.transform.TransformPoint(mesh.GetSubMesh(i).bounds.center) : r.bounds.center;
+                    float z = ship.transform.InverseTransformPoint(c).z;
                     float mid = (hull.zMin + hull.zMax) * 0.5f;
                     return ship.transform.TransformDirection(z < mid ? Vector3.back : Vector3.forward);
                 }

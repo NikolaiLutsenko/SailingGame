@@ -15,6 +15,8 @@ namespace SailingGame.Ship
         /// <summary>Mask width levels: keel, half draft, waterline, deck.</summary>
         public const int Levels = 4;
 
+        [Tooltip("Which ship this is: the scene builder's profile name (HMSVictory, SantisimaTrinidad...); empty = unknown")]
+        public string shipClass = "";
         [Tooltip("Hull centerline offset along X (local)")]
         public float centerX;
         [Tooltip("Underwater hull extent along local Z")]
