@@ -14,6 +14,7 @@ Shader "SailingGame/Ocean"
 
         [Header(Transparency)]
         _Clarity ("Water Clarity (m)", Range(0.2, 20)) = 6
+        _ObjectClarity ("Clarity For Things In The Water: hulls, wrecks (m)", Range(0.2, 20)) = 1.8
         _Absorption ("Absorption (per channel, red goes first)", Color) = (1.0, 0.32, 0.2, 1)
         _RefractionStrength ("Refraction Strength", Range(0, 0.2)) = 0.04
 
@@ -69,6 +70,7 @@ Shader "SailingGame/Ocean"
             half _WavePeakScatter;
             half _FaceScatter;
             half _Clarity;
+            half _ObjectClarity;
             half4 _Absorption;
             half _RefractionStrength;
             half _ViewScatter;
@@ -442,6 +444,18 @@ Shader "SailingGame/Ocean"
                 // The sea out to the horizon lies at the far plane, like the sky behind it: never see-through there
                 if (dist > 5000.0 || edgePixel) thickness = 1000.0;
                 float3 transmittance = exp(-thickness * _Absorption.rgb * (3.0 / max(_Clarity, 0.01)));
+                // M8.8 (2026-12-12, the user: through the water the whole pale bottom of a hull showed, the ships read as
+                // "loaves"): what hangs in the water above the sea floor — a hull, a wreck — fades much sooner than the
+                // floor: its own clarity (_ObjectClarity), and the sunlight that lights it had to come down to it first
+                // (+ its depth below the mean surface). 1.8 m (1.25 -> 2.6 -> 1.8, 2026-12-12 the user: "the middle"): ~1 m of a hull shows, the keel is gone; the
+                // floor of the shallows keeps _Clarity. "Above the floor" by the island map at that point (+ 0.75…2 m)
+                float aboveFloor = underWS.y - OceanIslandSample(underWS.xz).x;
+                float inWater = smoothstep(0.75, 2.0, aboveFloor);
+                [branch] if (inWater > 0.0)
+                {
+                    float3 objectT = exp(-(thickness + meanDepth) * _Absorption.rgb * (3.0 / max(_ObjectClarity, 0.01)));
+                    transmittance = lerp(transmittance, objectT, inWater);
+                }
                 // M19.26: the last 1 % of the floor's light goes out smoothly over the last 30 % of that length — a
                 // sunlit floor is bright, and even 0.2 % of it showed on dark water as an edge where the terrain stops
                 transmittance *= _SeabedCut.x > 0.0 ? 1.0 - smoothstep(_SeabedCut.x * 0.7, _SeabedCut.x, thickness) : 1.0;

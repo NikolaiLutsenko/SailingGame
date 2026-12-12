@@ -1,7 +1,7 @@
 {
  "_comment": "Bon Homme Richard (1779; ex-East Indiaman Duc de Duras). Italian kit plans, sheets 1-4 (Plans/). Keel px = Plans/Previews/sheer_keel.png: sheet 1 side view cropped at (1110, 1000) full px and scaled 0.0225 -> 0.04118 m/px, bow left. Heights in m above the keel bottom. Stations: bulkheads of sheet 3 (0.0225 m/px), at the dotted bulkhead lines of sheet 1 (keel-piece slots of sheet 3 match their spacing). See ../NOTES.md.",
  "name": "BonHommeRichard",
- "outlines": "outlines_raw.json",
+ "outlines": "outlines_bow.json",
  "scale_bulkhead": 0.0225,
  "scale_keel": 0.04118,
  "keel_bottom_px": 899,
@@ -23,7 +23,7 @@
    224,
    672
   ],
-  "beakhead_flat": 0.2,
+  "beakhead_flat": 0.0,
   "above_head_rake": 0.12,
   "profile": [
    [
@@ -972,7 +972,9 @@
    "figure_material": "FigureHeadGilt",
    "figure_height": 2.6,
    "figure_lean": 38,
-   "platform_width": 1.0
+   "platform_width": 3.0,
+   "rails_from_px": 216,
+   "rails_rise": 0.15
   },
   "cathead": {
    "aft_px": 28,
@@ -2275,7 +2277,9 @@
    "reference photo: head lower, raked stem along the kit's stem outline (3D model)",
    "reference photo: stern heights over 8.45 x 0.643",
    "reference photo: gilt figurehead (plan: bronze)",
-   "reference photo: paint black + one white strake along the 12-pdr ports"
+   "reference photo: paint black + one white strake along the 12-pdr ports",
+   "reference photo: sharp bow - no beakhead face, B02 x 0.72-0.90, B03 x 0.93-0.975 (outlines_bow.json)",
+   "reference photo: sections close in under the water (section_taper: cap at the WL, round bilge amidships, rising floors at the ends, after third tucked from WL + 0.6)"
   ],
   "_formula": [
    "forecastle deck 11.163-11.088 m = forecastle port sills - 0.65 (sheet 2 section: 11.7; reference photo: lowered)",
@@ -2300,10 +2304,133 @@
    "reference photo: stern heights over 8.45 x 0.643",
    "reference photo: gilt figurehead (plan: bronze)",
    "reference photo: paint black + one white strake along the 12-pdr ports",
+   "reference photo: sharp bow - no beakhead face, B02 x 0.72-0.90, B03 x 0.93-0.975 (outlines_bow.json)",
+   "reference photo: sections close in under the water (section_taper: cap at the WL, round bilge amidships, rising floors at the ends, after third tucked from WL + 0.6)",
    "deck camber (section A-A draws the deck flat: none)",
    "gun deck / lower deck (not drawn)"
   ],
-  "underwater_scale": 0.72
+  "underwater_scale": 0.72,
+  "section_taper": {
+   "a": [
+    [
+     0.0,
+     0.9
+    ],
+    [
+     0.1,
+     0.9
+    ],
+    [
+     0.25,
+     0.5
+    ],
+    [
+     0.5,
+     0.4
+    ],
+    [
+     0.7,
+     0.48
+    ],
+    [
+     0.85,
+     0.64
+    ],
+    [
+     1.0,
+     0.68
+    ]
+   ],
+   "p": [
+    [
+     0.0,
+     1.2
+    ],
+    [
+     0.1,
+     1.2
+    ],
+    [
+     0.3,
+     1.7
+    ],
+    [
+     0.5,
+     1.9
+    ],
+    [
+     0.7,
+     1.6
+    ],
+    [
+     0.88,
+     1.35
+    ],
+    [
+     1.0,
+     1.3
+    ]
+   ],
+   "b": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     0.5,
+     0.0
+    ],
+    [
+     0.7,
+     0.08
+    ],
+    [
+     0.85,
+     0.17
+    ],
+    [
+     1.0,
+     0.19
+    ]
+   ],
+   "s1": [
+    [
+     0.0,
+     0.25
+    ],
+    [
+     0.7,
+     0.25
+    ],
+    [
+     1.0,
+     0.3
+    ]
+   ],
+   "from": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     0.5,
+     0.0
+    ],
+    [
+     0.75,
+     1.0
+    ],
+    [
+     0.9,
+     1.7
+    ],
+    [
+     1.0,
+     1.7
+    ]
+   ],
+   "cap": true
+  }
  },
  "gun_height_scale": {
   "Forecastle": 0.72,
