@@ -118,6 +118,57 @@ namespace SailingGame.UI
                 Application.Quit();
 #endif
             }
+            if (QuickStart.TestMode) TestSlots(box);
+        }
+
+        GUIStyle slotItem, slotLast, slotNote, slotSmall;
+
+        /// <summary>Test mode (M11.9): the kept battles right of the menu — a click begins one at once, ★ pins it, ✕ drops it.</summary>
+        void TestSlots(Rect menu)
+        {
+            if (slotItem == null)
+            {
+                slotItem = new GUIStyle(GUI.skin.button) { fontSize = 14, alignment = TextAnchor.MiddleLeft, wordWrap = false, clipping = TextClipping.Clip };
+                slotItem.padding.left = 10;
+                slotLast = new GUIStyle(slotItem) { fontStyle = FontStyle.Bold };
+                slotLast.normal.textColor = slotLast.hover.textColor = new Color(1f, 0.82f, 0.38f);
+                slotSmall = new GUIStyle(GUI.skin.button) { fontSize = 16 };
+                slotNote = new GUIStyle(GUI.skin.label) { fontSize = 13, wordWrap = true };
+                slotNote.normal.textColor = new Color(0.65f, 0.65f, 0.62f);
+            }
+            var slots = QuickStart.Slots;
+            const float rowH = 34f, gap = 6f, pad = 16f;
+            float w = Mathf.Min(640f, Screen.width - menu.xMax - 24f);
+            if (w < 260f) return;
+            float listH = Mathf.Min(QuickStart.MaxSlots, Mathf.Max(1, slots.Count)) * (rowH + gap);
+            var box = new Rect(menu.xMax + 12f, menu.y, w, Mathf.Max(menu.height, 66f + listH + 50f));
+            var back = GUI.color; GUI.color = Back;
+            GUI.DrawTexture(box, Texture2D.whiteTexture);
+            GUI.color = back;
+            GUI.Label(new Rect(box.x, box.y + 14, w, 34), "Тестові бої", title);
+
+            var list = new Rect(box.x + pad, box.y + 62f, w - 2f * pad, listH);
+            if (slots.Count == 0)
+                GUI.Label(list, "Ще нема: бій з вікна «Новий бій» записується сюди сам.", slotNote);
+            QuickStart.Slot play = null, drop = null, pin = null;
+            for (int i = 0; i < slots.Count; i++)
+            {
+                var s = slots[i];
+                float y = list.y + i * (rowH + gap);
+                string text = $"{i + 1}.  {s.label}" + (string.IsNullOrEmpty(s.when) ? "" : $"   ({s.when})");
+                if (GUI.Button(new Rect(list.x, y, list.width - 2f * (rowH + gap), rowH), new GUIContent(text, text), s.id == QuickStart.LastPlayed ? slotLast : slotItem)) play = s;
+                if (GUI.Button(new Rect(list.xMax - 2f * rowH - gap, y, rowH, rowH), new GUIContent(s.pinned ? "★" : "☆", s.pinned ? "Відкріпити" : "Закріпити: не витісняється новими"), slotSmall)) pin = s;
+                if (GUI.Button(new Rect(list.xMax - rowH, y, rowH, rowH), new GUIContent("✕", "Видалити"), slotSmall)) drop = s;
+            }
+            GUI.Label(new Rect(list.x, box.yMax - 44f, list.width, 40f),
+                string.IsNullOrEmpty(GUI.tooltip) ? "Клік — цей бій одразу, мапа з диска. Запуск з командного рядка: -slot N (номер тут) або -slotFile <файл>." : GUI.tooltip, slotNote);
+            if (pin != null) QuickStart.Pin(pin, !pin.pinned);
+            if (drop != null) QuickStart.Delete(drop);
+            if (play != null)
+            {
+                Close();
+                QuickStart.Play(play);
+            }
         }
     }
 }

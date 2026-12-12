@@ -744,7 +744,9 @@ namespace SailingGame.World
             {
                 var ip = pendingProgress = new BuildProgress();
                 float size = st.mapSize * st.worldScale;
-                pending = Task.Run(() => BuildIce(s, size, ip));
+                string iceFile = GameCachePath(s, true, st, 0, 0, 0, null);   // the test slots' map cache (M11.9); null when off
+                pending = iceFile != null ? Task.Run(() => BuildGameCached(iceFile, s, () => BuildIce(s, size, ip), ip))
+                                          : Task.Run(() => BuildIce(s, size, ip));
                 return;
             }
             int blur = seabedBlur;
@@ -752,7 +754,9 @@ namespace SailingGame.World
             IslandFlora.Settings? fs = fl != null && !NoFlora ? fl.Capture() : (IslandFlora.Settings?)null;
             var p = pendingProgress = new BuildProgress();
             string cached = given ? CachePath(s, st, hr) : null;   // null outside the arena's map pool (M20.10)
+            string gameFile = cached == null ? GameCachePath(s, false, st, hr, ar, blur, fs) : null;   // the test slots' (M11.9)
             pending = cached != null ? Task.Run(() => BuildCached(cached, s, st, hr, ar, blur, fs, p))
+                    : gameFile != null ? Task.Run(() => BuildGameCached(gameFile, s, () => Build(s, st, hr, ar, blur, fs, p), p))
                                      : Task.Run(() => Build(s, st, hr, ar, blur, fs, p));
         }
 
@@ -1962,6 +1966,7 @@ namespace SailingGame.World
             else
             {
                 data.terrainLayers = layers;
+                b.alpha ??= AlphaFromControl(b.control);   // a map from the cache keeps the packed weights only (M11.9)
                 data.alphamapResolution = b.alpha.GetLength(0);
                 data.SetAlphamaps(0, 0, b.alpha);
             }
@@ -2070,7 +2075,7 @@ namespace SailingGame.World
         {
             if (customInstance == null)
                 customInstance = new Material(customTerrainMaterial) { name = "Islands Terrain (runtime)", hideFlags = HideFlags.DontSave, enableInstancing = true };
-            int ar = b.alpha != null ? b.alpha.GetLength(0) : alphamapResolution;   // the map's own (the menu's is smaller)
+            int ar = b.alpha != null ? b.alpha.GetLength(0) : b.control != null ? ControlRes(b.control) : alphamapResolution;   // the map's own (the menu's is smaller; a cached one has no alpha)
             if (controlTex == null || controlTex.width != ar)
             {
                 if (controlTex != null) DestroyImmediate(controlTex);

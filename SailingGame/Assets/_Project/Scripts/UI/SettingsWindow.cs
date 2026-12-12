@@ -68,7 +68,7 @@ namespace SailingGame.UI
             Styles();
             GUI.depth = -200;
 
-            const float w = 560f, h = 430f, pad = 30f, rowH = 36f, step = 50f;
+            const float w = 560f, h = 510f, pad = 30f, rowH = 36f, step = 50f;
             var box = new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
             var color = GUI.color; GUI.color = Back;
             GUI.DrawTexture(box, Texture2D.whiteTexture);
@@ -101,7 +101,13 @@ namespace SailingGame.UI
             bool quick = GUI.Toggle(new Rect(row.x, row.y, row.width, rowH), QuickStart.Enabled, "  Швидкий старт (тест)", toggle);
             if (quick != QuickStart.Enabled) QuickStart.Enabled = quick;
             GUI.Label(new Rect(row.x, row.y + rowH - 4f, row.width, 40f),
-                "Запуск одразу в останній бій: ті самі кораблі, мапа, погода, час доби. Лише для цієї теки гри.", hint);
+                "Запуск одразу в останній зіграний тестовий бій: ті самі кораблі, мапа, погода, час доби. Лише для цієї теки гри.", hint);
+
+            row.y += step + 30f;
+            bool record = GUI.Toggle(new Rect(row.x, row.y, row.width, rowH), QuickStart.Recording, $"  Записувати останні бої (до {QuickStart.MaxSlots}, тест)", toggle);
+            if (record != QuickStart.Recording) QuickStart.Recording = record;
+            GUI.Label(new Rect(row.x, row.y + rowH - 4f, row.width, 40f),
+                "Кожен бій з мапою на диску: Esc — вибрати й одразу почати, ★ — закріпити. Мапа з диска замість генерації.", hint);
 
             if (GUI.Button(new Rect(box.x + pad, box.yMax - 62f, w - 2f * pad, 44f), "Назад  (Esc)", done)) Close();
 

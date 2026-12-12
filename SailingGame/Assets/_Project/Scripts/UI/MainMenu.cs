@@ -57,9 +57,10 @@ namespace SailingGame.UI
             instance = null;
             IslandMap.HoldFirstMap = false;
             if (Application.isBatchMode) return;
+            // the saved battle's map at once, no menu (M11.9) — also a capture run's -slot: no random map made for nothing
+            if (QuickStart.Active) { IslandMap.HoldFirstMap = true; return; }
             foreach (var a in System.Environment.GetCommandLineArgs())
                 if (a.StartsWith("-arena") || a.StartsWith("-capture")) return;
-            if (QuickStart.Active) { IslandMap.HoldFirstMap = true; return; }   // the saved battle's map at once, no menu (M11.9)
             Wanted = IsOpen = true;
             IslandMap.HoldFirstMap = true;   // the menu's small map first, the battle's after it
         }
