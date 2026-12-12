@@ -902,6 +902,7 @@ namespace SailingGame.AI
             Num("trim", Mathf.Asin(Mathf.Clamp((ship.transform.forward * sign).y, -1f, 1f)) * Mathf.Rad2Deg);
             var floats = ship.GetComponent<ShipBuoyancy>();
             if (floats != null) { Num("waveAccel", floats.WaveAcceleration); Num("bowBuried", floats.BowBuried); }   // M8.2
+            if (ship.Damage != null) Num("sink", ship.Damage.Sinkage);   // #104, M3.5: m deeper than her flooding explains (10 s mean)
             if (h != null)
             {
                 Num("heading", Mathf.Repeat(Mathf.Atan2(h.Bow.x, h.Bow.z) * Mathf.Rad2Deg, 360f));

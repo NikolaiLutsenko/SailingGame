@@ -64,6 +64,9 @@ namespace SailingGame.Ship
         public float WaveAcceleration { get; private set; }
         /// <summary>Metres of water above the bow's own waterline now (0 = the bow rides clear).</summary>
         public float BowBuried { get; private set; }
+        /// <summary>Metres of water over the buoyancy points (at the keel), their mean, unclamped, this step — what she floats
+        /// in, waves and all; design draft when she floats as built (read only: the "sits low" diagnostic, ShipDamage, M3.5).</summary>
+        public float MeanSubmergence { get; private set; }
 
         void Awake()
         {
@@ -164,6 +167,9 @@ namespace SailingGame.Ship
                     for (int j = 0; j < across; j++) waterAt[s0 + j] = Mathf.Lerp(mean, waterAt[s0 + j], waveRollResponse);
                 }
 
+            float sub = 0f;
+            for (int i = 0; i < n; i++) sub += waterAt[i] - worldAt[i].y;
+            MeanSubmergence = sub / Mathf.Max(n, 1);
             for (int i = 0; i < n; i++)
             {
                 Vector3 wp = worldAt[i];
