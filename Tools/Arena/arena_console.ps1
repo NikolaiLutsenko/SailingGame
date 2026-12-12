@@ -1,5 +1,7 @@
-# Arena in one window (Arena.bat in the repository root): asks how many battles and copies, starts arena.ps1, then shows a
-# progress bar and the time left until the run ends or Q stops it the right way (arena.ps1 stop). MECHANICS.md M20.
+# Arena in one window (Arena.bat in the repository root): asks how many battles and copies, the pairs and, for a new run,
+# the seeds (default 1 = all four seeds, so battle n replays in a later run: M20.10, M20.12; an old run keeps its own),
+# starts arena.ps1, then shows a progress bar and the time left until the run ends or Q stops it the right way
+# (arena.ps1 stop). MECHANICS.md M20.
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 [Console]::InputEncoding = [Text.Encoding]::UTF8
@@ -63,9 +65,18 @@ if ($going.Count -gt 0) {
     $workers = Read-Int 'Скільки копій гри паралельно (24 — найшвидше на цьому ПК, макс. 32)' $(if ($cfgOld) { [int]$cfgOld.workers } else { 24 }) 1 32
     $p = Read-Host 'Пари кораблів: Enter = дзеркальні (однаковий корабель з обох боків), 1 = будь-які'
     $pairs = if ($p -eq '1') { '' } else { 'mirror' }
+    # Seeds (M20.10, M20.12): a new run asks; an old one keeps its own (arena.ps1 would overwrite them with any given again)
+    $seed = 0
+    if ($cfgOld) {
+        Write-Host "  Прогін продовжується зі своїми сидами: бот $([int]$cfgOld.botSeed), погода $([int]$cfgOld.weatherSeed), мапа $([int]$cfgOld.mapSeed) (пул $([int]$cfgOld.mapPool)), кидки $([int]$cfgOld.rollSeed)."
+    } else {
+        $seed = Read-Int 'Сиди (той самий бій № n у наступному прогоні з тим самим сидом — для порівняння "до / після"): число = свій сид, 0 = без сидів (усе випадкове, як раніше)' 1 0 ([int]::MaxValue)
+    }
     Write-Host ''
     $a = @{ Run = $run; Battles = $battles; Workers = $workers; Big = $true }
     if ($pairs) { $a.Pairs = $pairs }
+    if ($seed -gt 0) { $a.BotSeed = $seed; $a.WeatherSeed = $seed; $a.MapSeed = $seed; $a.RollSeed = $seed }   # MapPool: arena.ps1 gives a new run 32
+    if (-not $cfgOld) { Write-Host $(if ($seed -gt 0) { "Сиди: $seed (бот, погода, мапа — пул 32 мап, кидки)." } else { 'Сиди: без сидів (усе випадкове).' }) }
     & $arena start @a
     if ((Get-RunProcs (Join-Path $dataDir $run)).Count -eq 0) { Write-Host 'Арена не стартувала (див. вище).' -ForegroundColor Red; Wait-Key; exit 1 }
 }
@@ -125,6 +136,7 @@ while ($true) {
         Remove-Item (Join-Path $runDir 'pids.json') -ErrorAction SilentlyContinue
         & $arena status -Run $run 6>$null | Out-Null
         Write-Host "Дані: $runDir. Звіт: report.html там же. Аналіз: .\Tools\Arena\arena.ps1 analyse -Run $run"
+        if ($cfg.botSeed -or $cfg.rollSeed) { Write-Host "Порівняти наступний прогін з тими самими сидами бій за боєм: .\Tools\Arena\arena.ps1 pair -Run $run -With <наступний>" }
         break
     }
 
