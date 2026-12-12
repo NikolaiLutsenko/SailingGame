@@ -17,6 +17,7 @@ param(
     [int[]]$Seeds = @(1, 2),
     [string]$Only = 'clouds,rain',
     [int]$MapSeed = 4242,
+    [switch]$NoSlot,   # the map made from -captureSeed every launch, not read from the slot's map cache
     [switch]$Release,
     [switch]$Report,
     [string[]]$Extra = @(),   # more game arguments, e.g. -Extra '-cloudHeat','5'
@@ -52,7 +53,22 @@ if (-not $Report) {
         if (-not $s) { throw "Unknown scene $n (known: $($scenes.Keys -join ', '))" }
         foreach ($seed in $Seeds) {
             $tag = "${n}_s$seed"
-            $a = @('-captureIslands', '-capturePerf', '-captureSeed', $MapSeed,
+            # The map from the quick start's cache (issue #40, M11.9): a -slotFile of this map seed, its map kept whole in
+            # the build's QuickStart/maps after the first launch (~13 s of map generation -> ~0.6 s). The slot's weather
+            # is overridden by the -capture weather keys below
+            if ($NoSlot) { $mapArgs = @('-captureSeed', $MapSeed) }
+            else {
+                $north = [bool]$s[4]
+                $slot = Join-Path $out ("slot_{0}_{1}.json" -f $MapSeed, $(if ($north) { 'north' } else { 'temperate' }))
+                if (-not (Test-Path $slot)) {
+                    [ordered]@{ player = 'HMS Victory (1765)'; enemy = 'HMS Victory (1765)'; mode = 0; difficulty = 1; captains = @()
+                        biome = $(if ($north) { 'Northern' } else { 'Temperate' }); time = $s[0]; state = $s[1]; clouds = $s[2]; precipitation = -1
+                        weatherSeed = 1; mapSeed = $MapSeed; ice = $north; startSeed = 1; spotSeed = 1; x = 0; z = 0; yaw = 0
+                        playerSails = 'New canvas'; enemySails = 'New canvas' } | ConvertTo-Json | Set-Content -Encoding utf8 $slot
+                }
+                $mapArgs = @('-slotFile', $slot)
+            }
+            $a = @('-captureIslands', '-capturePerf') + $mapArgs + @(
                    '-captureTime', $s[0], '-captureState', $s[1], '-captureClouds', $s[2], '-captureFall', $s[3],
                    '-captureView', $s[5], '-captureCloudSeed', $seed, '-sweepOnly', $Only, '-captureNoIslands', '-mute',
                    '-screen-fullscreen', '0', '-screen-width', '1920', '-screen-height', '1080',
