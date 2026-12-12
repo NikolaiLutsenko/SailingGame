@@ -19,6 +19,7 @@ param(
     [int]$MapSeed = 4242,
     [switch]$Release,
     [switch]$Report,
+    [string[]]$Extra = @(),   # more game arguments, e.g. -Extra '-cloudHeat','5'
     [switch]$Shots   # no sweep: the clouds frozen, a shot per optimisation variant into <run>/<scene>_s<seed>/
 )
 $ErrorActionPreference = 'Stop'
@@ -58,6 +59,7 @@ if (-not $Report) {
                    '-logFile', (Join-Path $out "$tag.player.log"))
             if ($s[4]) { $a += @('-captureBiome', $s[4]) }
             if ($Shots) { $a += @('-captureCloudShots', (Join-Path $out $tag)) }
+            $a += $Extra
             Write-Output ("[bench] {0} {1}  ({2})" -f (Get-Date -Format 'HH:mm:ss'), $tag, ($s[0..3] -join ' '))
             # the build's perf.log goes on from launch to launch: only what this one added is its own
             $perf = Join-Path $build 'Logs\perf.log'
