@@ -90,7 +90,7 @@ float SunDepth(float3 p, float h, float3 L, float distance)
     {
         float m = SunFull(p, h, L, 40.0, d, d) * 80.0
                 + SunFull(p, h, L, 160.0, d, d * 4.0) * 160.0;   // towers only
-        od += (1.0 - wNear) * (1.0 - wFar) * m;
+        od += (1.0 - wNear) * (1.0 - wFar) * m * _CloudDetailLight.w;   // issue #58: × its own shade (midShadow)
     }
     [branch] if (wFar > 0.0)
         od += (1.0 - wNear) * wFar * (SunMap(p, h, L, 40.0, d) * 80.0 + SunMap(p, h, L, 160.0, d) * 160.0);

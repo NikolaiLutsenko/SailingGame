@@ -61,7 +61,7 @@ namespace SailingGame.Weather
                  "how far the billows bend it (tile shares)")]
         public float erosionTile = 150f;
         [Range(0f, 1f)] public float erosion = 0.45f;
-        public float erosionFade = 8000f, erosionWarp = 0.25f;
+        public float erosionFade = 5000f, erosionWarp = 0.25f;   // 8 → 5 km (issue #58, 2026-12-12)
         [Tooltip("Issue #58, step 3: the edges' noise is not read deep inside a cloud, where it changes nothing (off to compare)")]
         public bool erosionDeepSkip = true;
         [Tooltip("Wisps past the surface: how far they reach out (coverage) and how dense they are")]
@@ -87,7 +87,7 @@ namespace SailingGame.Weather
         [Tooltip("Step inside a cloud, share of the distance (12…200 m)")]
         public float fineStepShare = 0.006f;
         [Tooltip("Issue #58: × the step inside a cloud where it is thin (density 0 → this, 0.3 and up → 1); 1 = off")]
-        [Range(1f, 4f)] public float thinStep = 2f;
+        [Range(1f, 4f)] public float thinStep = 1.6f;   // 2 → 1.6 (2026-12-12, the user: stripes on the clouds at 2, gone at 1.6)
         [Tooltip("Issue #58: the longer step only where the density is 0 (no light error there), not in all thin cloud")]
         public bool thinEmptyOnly = true;
         [Tooltip("Issue #58: false — the clouds are not born and do not dissolve, they only drift with the air: the maps are built again only when needed (the camera or the air moved on, the weather changed, every few seconds), in 16 / 32 slices. true — as before: alive, rebuilt all the time in 4 / 8")]
@@ -134,7 +134,9 @@ namespace SailingGame.Weather
         [Tooltip("How much less of the sky's light reaches the crevices")]
         [Range(0f, 1f)] public float creviceDark = 0.6f;
         [Tooltip("× the optical depth of the near detailed steps toward the sun: the balls' own shade (3 was grey and dirty)")]
-        public float detailShadow = 1.8f;
+        public float detailShadow = 2.4f;   // 1.8 → 2.4 (issue #58, 2026-12-12: with 2a's two near steps the balls' shade was thinner)
+        [Tooltip("Issue #58: × the middle light's depth toward the sun (past nearLight, where the detailed one was up to 9 km): its shade as dense as the near")]
+        public float midShadow = 1.4f;
         [Tooltip("× the second and third scattering orders: how much they fill the shade in (0.6 was dirty)")]
         [Range(0f, 1f)] public float multiScatter = 0.85f;
 
@@ -600,7 +602,7 @@ namespace SailingGame.Weather
             Shader.SetGlobalVector(ShadowRectId, sweepNoShadow ? Vector4.zero : shadowRect);
             material.SetVector(RayId, new Vector4(maxDistance, Mathf.Max(look.hazeDistance, 1f), brightness, Mathf.Clamp(stepShare * (thrift ? 1.5f : 1f), 0.005f, 0.2f)));
             material.SetVector(LightId, new Vector4(forwardG, backG, backShare, ambient));
-            material.SetVector(DetailLightId, new Vector4(Mathf.Max(detailShadow, 0f), multiScatter, nearSteps, 0f));
+            material.SetVector(DetailLightId, new Vector4(Mathf.Max(detailShadow, 0f), multiScatter, nearSteps, Mathf.Max(midShadow, 0f)));
             material.SetFloat(LightEveryId, thrift ? 4f : Mathf.Max(lightEvery, 1));
             material.SetFloat(LightSimpleId, thrift || sweepLightSimple ? 1f : 0f);
             material.SetFloat(ThinStepId, Mathf.Max(thinStep, 1f));
