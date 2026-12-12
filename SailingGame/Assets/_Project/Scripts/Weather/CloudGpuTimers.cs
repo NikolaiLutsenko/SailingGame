@@ -21,7 +21,7 @@ namespace SailingGame.Weather
 
         public static readonly ProfilingSampler March = Get("Clouds March"), Resolve = Get("Clouds Resolve"),
             Composite = Get("Clouds Composite"), MapNear = Get("Clouds Map Near"), MapFar = Get("Clouds Map Far"),
-            Grid = Get("Clouds Grid"), Anvils = Get("Clouds Anvils"), Shadow = Get("Clouds Shadow"), RainMap = Get("Rain Map");
+            Grid = Get("Clouds Grid"), Anvils = Get("Clouds Anvils"), Shadow = Get("Clouds Shadow"), Pano = Get("Clouds Pano"), RainMap = Get("Rain Map");
         static readonly string[] Groups = { "clouds", "rain", "shafts" };
         static readonly double[] groupMax = new double[3];
         static readonly float[] groupNow = new float[3];

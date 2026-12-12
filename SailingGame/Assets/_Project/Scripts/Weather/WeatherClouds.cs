@@ -92,6 +92,13 @@ namespace SailingGame.Weather
         public bool thinEmptyOnly = true;
         [Tooltip("Issue #58: false — the clouds are not born and do not dissolve, they only drift with the air: the maps are built again only when needed (the camera or the air moved on, the weather changed, every few seconds), in 16 / 32 slices. true — as before: alive, rebuilt all the time in 4 / 8")]
         public bool cloudsLive = false;
+        [Tooltip("Issue #58: the clouds past panoDistance from a 360° panorama round the camera, marched a slice a frame (all of it in about a second), not every frame")]
+        public bool panorama = true;
+        public float panoDistance = 15000f;
+        Vector3 panoSunDir; Vector4 panoSun, panoAmb; float panoTopDrawn;   // what the panorama was last drawn whole under
+        float farReach; bool thriftNow;   // this frame's march end, m, and the snow's thrift (the panorama off in it)
+        [Range(8, 256)] public int panoSlices = 64;
+        [System.NonSerialized] public float sweepMaxT;   // PerfSweep (issue #58): the march stops this far, m (0 off) — what the clouds past it cost
         const float NearMove = 2000f, FarMove = 6000f;    // static: the map moved this far off the camera — build it again, m
         const float NearRefresh = 5f, FarRefresh = 10f;   // ... and at least this often (cumulonimbus tiles, rain), s
         [Tooltip("Inside a cloud the light toward the sun is measured on every n-th step, reused between (1 = every step)")]
@@ -307,7 +314,14 @@ namespace SailingGame.Weather
             var next = w.Snapshot.clouds;
             if (next.ToString() == target.ToString()) return;   // the sun or the time of day moved, not the clouds
             target = next;
-            if (w.BattleStart || w.Instant || transition <= 0f) { look = from = target; blend = 1f; }
+            if (w.BattleStart || w.Instant || transition <= 0f)
+            {
+                look = from = target; blend = 1f;
+                // The maps built whole on the next frame, the panorama with them (2026-12-12, the user: after the battle
+                // loaded the far clouds still went round once — the maps, valid from the menu, took the battle's clouds
+                // in slices, the near one 16 frames on, the far one 32; the panorama took each new map a slice a frame)
+                nearBuilt = farFront = anvilBuilt = default; nearSlice = 0; farSlice = 0;
+            }
             else { from = look; blend = 0f; }
             Debug.Log($"[Weather] clouds → {w.Selection}: {target}" + (blend < 1f ? $" (over {transition:F0} s)" : ""));
         }
@@ -322,7 +336,12 @@ namespace SailingGame.Weather
             if (data == null || data.scriptableRenderer == null) return;
             pass.checkerboard = checkerboard;
             pass.cameraPosition = cam.transform.position;
+            pass.airDrift = drift;   // the panorama's slices found again where the air took their clouds
             pass.divisor = Mathf.Max(marchDivisor, 1);
+            // the panorama (issue #58): up to the angle the tallest top shows at past its distance (no clouds above it there)
+            pass.pano = panorama && !thriftNow && panoDistance < farReach;
+            pass.panoDistance = panoDistance;
+            pass.panoSlices = panoSlices;   // (its top: LateUpdate)
             if (!sweepNoDraw) data.scriptableRenderer.EnqueuePass(pass);
         }
 
@@ -481,6 +500,7 @@ namespace SailingGame.Weather
             // 4 frames a build, the cost spread evenly. The first time (or after a reset) all of it at once
             if (!nearBuilt.valid)
             {
+                PanoRedraw("near map built whole");   // new clouds (a battle's weather, a seed): the panorama drawn again whole
                 nearSlice = 0;
                 do NearSlice(mapRect, mapParams, gm, raining ? rain : null); while (nearSlice != 0);
             }
@@ -501,7 +521,7 @@ namespace SailingGame.Weather
             {   // the far map
                 // The first time (or after a long jump of the camera) all of it at once, else a slice
                 bool whole = !farFront.valid || (new Vector2(c.x, c.z) - farFront.Centre).sqrMagnitude > FarJump * FarJump;
-                if (whole) farSlice = 0;
+                if (whole) { farSlice = 0; PanoRedraw("far map built whole"); }
                 // (while the look changes or a cycle is begun it goes on: an old weather's map is not to stay)
                 bool farDue = cloudsLive ? !thrift : mapParams != farCycleParams || Time.time - farBuiltAt > FarRefresh
                               || (new Vector2(c.x, c.z) - farFront.CentreNow(drift)).sqrMagnitude > FarMove * FarMove;
@@ -515,6 +535,8 @@ namespace SailingGame.Weather
             bool anyAnvil = storms.Anvils > 0f && storms.Sent > 0;
             if (anyAnvil && ((Time.frameCount & 7) == 0 || !anvilBuilt.valid))
             {
+                // (their first map, not the rebuilds every 8th frame: those only drift them, the slices take that)
+                if (!anvilBuilt.valid) PanoRedraw("anvils' map made");
                 Vector3 w3 = wind != null ? WindSystem.DirToVector(wind.MeanDirection) : Vector3.right;   // the drift's way
                 var wd = new Vector2(w3.x, w3.z);
                 cs.SetVector(AnvilWindId, wd.sqrMagnitude > 1e-6f ? wd.normalized : Vector2.right);
@@ -524,7 +546,7 @@ namespace SailingGame.Weather
                 TimedDispatch(CloudGpuTimers.Anvils, kAnvils, gm, gm);
                 anvilBuilt = new BuiltMap(new Vector4(farCorner.x, farCorner.y, 1f / (2f * fRange), 0f), drift);
             }
-            if (!anyAnvil) anvilBuilt = default;
+            if (!anyAnvil && anvilBuilt.valid) { anvilBuilt = default; PanoRedraw("anvils gone"); }
             Shader.SetGlobalTexture(AnvilMapId, anvilMap);
             var anvilRect = anvilBuilt.valid ? anvilBuilt.Now(drift) : Vector4.zero;
             float anvilTop = look.baseHeight + storms.Tallest;
@@ -558,8 +580,10 @@ namespace SailingGame.Weather
             Shader.SetGlobalTexture(MapId, map);
             Shader.SetGlobalTexture(FarMapId, farMap);
             Shader.SetGlobalVector(FarRectId, farRect);
-            Shader.SetGlobalVector(FarId, new Vector4(range * 0.8f - nearOff, range * 0.98f - nearOff,
-                thrift ? Mathf.Min(fRange, 1000f * (rain.mode == RainMode.Blizzard ? rain.snow.cloudsBlizzard : rain.snow.cloudsSnow)) : fRange, 0f));
+            farReach = Mathf.Min(thrift ? Mathf.Min(fRange, 1000f * (rain.mode == RainMode.Blizzard ? rain.snow.cloudsBlizzard : rain.snow.cloudsSnow)) : fRange,
+                                 sweepMaxT > 0f ? sweepMaxT : float.MaxValue);
+            thriftNow = thrift;
+            Shader.SetGlobalVector(FarId, new Vector4(range * 0.8f - nearOff, range * 0.98f - nearOff, farReach, 0f));
             Shader.SetGlobalTexture(DetailId, detail);
             Shader.SetGlobalTexture(ErosionId, erosionTex);
             Shader.SetGlobalVector(WispId, new Vector4(Mathf.Max(wispReach, 0.001f), wispDensity, 0f, 0f));
@@ -594,6 +618,26 @@ namespace SailingGame.Weather
             }
             RenderSettings.ambientProbe.Evaluate(Up, probe);
             material.SetVector(AmbientId, new Vector4(probe[0].r, probe[0].g, probe[0].b, 0f));
+            // The panorama drawn again whole when what lights it or where its rows lie has changed (2026-12-12, the user:
+            // at the start it was drawn under the menu's sun and another height, its slices then laid side by side
+            // with the old ones — a seam and white far clouds at dusk for ~4 s)
+            {
+                var sunNow = sunLight != null ? (Vector4)(sunLight.color.linear * sunLight.intensity) : Vector4.zero;
+                var dirNow = sunLight != null ? -sunLight.transform.forward : Vector3.up;
+                var ambNow = (Vector4)probe[0];
+                float Rel(Vector4 a, Vector4 b) => (a - b).magnitude / Mathf.Max(b.magnitude, 1e-3f);
+                // Its top here, not in OnCamera (2026-12-12: compared here, it was the last frame's — a second whole draw a
+                // frame late): this frame's look and cumulonimbus
+                pass.panoTop = Mathf.Atan2(look.baseHeight + storms.Tallest + 500f, panoDistance);   // (from the sea: the camera's height would move its rows)
+                // (not while the weather blends: it changes every frame then, each new march taken whole; once it ends, here)
+                bool lit = Vector3.Angle(dirNow, panoSunDir) > 0.5f || Rel(sunNow, panoSun) > 0.03f || Rel(ambNow, panoAmb) > 0.03f;
+                bool top = Mathf.Abs(pass.panoTop - panoTopDrawn) > 0.002f;
+                if (blend >= 1f && (lit || top))
+                {
+                    PanoRedraw(lit ? "light changed" : "its top moved");
+                    panoSunDir = dirNow; panoSun = sunNow; panoAmb = ambNow; panoTopDrawn = pass.panoTop;
+                }
+            }
 
             // The undersides as the sea mirrors them: what the march gives a base — the sky's light from below (× 0.6),
             // dimmed by the cloud above, and the sun deep through it (its weakest scattering order) — in the sky's units
@@ -717,11 +761,25 @@ namespace SailingGame.Weather
         Vector4 nearCycleRect, nearCycleParams, nearCycleGrid;
         Vector2 nearCycleDrift;
 
+        // The panorama drawn again whole when a map built in slices shows other clouds than the one before it (2026-12-12):
+        // a weather's blend ended (its last cycle begun after it), not the routine builds as the camera moves on (the same
+        // clouds; the slices take those). Coverage, cell size, life — not the clock: alive, it runs every frame
+        Vector4 nearShownParams, farShownParams;
+        bool nearCycleFinal, farCycleFinal;   // the cycle begun with the weather settled (no blend)
+        static bool NewClouds(Vector4 a, Vector4 b) => a.x != b.x || a.y != b.y || a.w != b.w;
+
+        /// <summary>The panorama drawn whole on the next pass (CloudsRenderPass), the reasons to its log line.</summary>
+        void PanoRedraw(string why)
+        {
+            pass.panoWhy = pass.panoRedraw && pass.panoWhy != null ? pass.panoWhy + ", " + why : why;
+            pass.panoRedraw = true;
+        }
+
         void NearSlice(Vector4 rect, Vector4 mapParams, int gm, RainEffect rain)
         {
             if (nearSlice == 0)
             {
-                nearCycleRect = rect; nearCycleParams = mapParams; nearCycleDrift = drift; nearCycleSlices = NearSlices;
+                nearCycleRect = rect; nearCycleParams = mapParams; nearCycleDrift = drift; nearCycleSlices = NearSlices; nearCycleFinal = blend >= 1f;
                 nearCycleGrid = BuildGrid(grid, new Vector2(rect.x, rect.y), mapParams, drift);
             }
             cs.SetVector(MapParamsId, nearCycleParams);
@@ -735,6 +793,8 @@ namespace SailingGame.Weather
             TimedDispatch(CloudGpuTimers.MapNear, kMap, gm, rows / 8);
             if (++nearSlice < nearCycleSlices) return;
             nearSlice = 0;
+            if (nearBuilt.valid && nearCycleFinal && NewClouds(nearCycleParams, nearShownParams)) PanoRedraw("near map: new clouds");
+            nearShownParams = nearCycleParams;
             (map, nearBack) = (nearBack, map);
             nearBuilt = new BuiltMap(nearCycleRect, nearCycleDrift);
             nearBuiltAt = Time.time;
@@ -745,7 +805,7 @@ namespace SailingGame.Weather
         {
             if (farSlice == 0)
             {
-                farCycleRect = rect; farCycleParams = mapParams; farCycleDrift = drift; farCycleSlices = FarSlices;
+                farCycleRect = rect; farCycleParams = mapParams; farCycleDrift = drift; farCycleSlices = FarSlices; farCycleFinal = blend >= 1f;
                 farCycleGrid = BuildGrid(farGrid, new Vector2(rect.x, rect.y), mapParams, drift);
             }
             cs.SetVector(MapParamsId, farCycleParams);
@@ -759,6 +819,8 @@ namespace SailingGame.Weather
             TimedDispatch(CloudGpuTimers.MapFar, kMap, gm, rows / 8);
             if (++farSlice < farCycleSlices) return;
             farSlice = 0;
+            if (farFront.valid && farCycleFinal && NewClouds(farCycleParams, farShownParams)) PanoRedraw("far map: new clouds");
+            farShownParams = farCycleParams;
             (farMap, farBack) = (farBack, farMap);
             farFront = new BuiltMap(farCycleRect, farCycleDrift);
             farBuiltAt = Time.time;
