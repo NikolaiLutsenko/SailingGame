@@ -138,7 +138,7 @@ namespace SailingGame.UI
             }
             Debug.Log($"[Menu] world ready in {Time.realtimeSinceStartup - since:F1} s");
             live = true;
-            if (islands != null) islands.EnsureNext();   // the first battle's map, while the menu shows
+            if (islands != null && Core.GameSettings.PrepareNextMap) islands.EnsureNext();   // the first battle's map, while the menu shows (issue 108)
         }
 
         /// <summary>No menu after all: the new battle window, as the game started before the menu.</summary>

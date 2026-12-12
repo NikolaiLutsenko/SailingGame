@@ -57,7 +57,10 @@ namespace SailingGame.World
             return parts.Length == 3 && int.TryParse(parts[1], out int s) ? s : 0;
         }
 
-        /// <summary>Worker thread: the map from its file, or made — then written on another worker, not waited for.</summary>
+        /// <summary>The cache file of the map being made (null: the cache is off); written once a battle takes the map.</summary>
+        string pendingGameFile;
+
+        /// <summary>Worker thread: the map from its file, or made — written later, when a battle takes it (<see cref="SaveTaken"/>).</summary>
         static Built BuildGameCached(string path, int seed, Func<Built> make, BuildProgress p)
         {
             var t = Stopwatch.StartNew();
@@ -76,14 +79,24 @@ namespace SailingGame.World
                 return b;
             }
             b = make();
-            var made = b;
-            b.stages += $" cache ({why}): written after";
+            b.stages += $" cache ({why}): written when a battle takes it";
+            return b;
+        }
+
+        /// <summary>
+        /// Main thread: the map just taken for a battle goes into the cache, on a worker, not waited for (issue 108) — a map
+        /// made ahead and never fought on is never written. One read from the cache is not written again.
+        /// </summary>
+        void SaveTaken(Built b, int seed)
+        {
+            string path = pendingGameFile;
+            pendingGameFile = null;
+            if (path == null || b == null || File.Exists(path)) return;
             Task.Run(() =>
             {
-                try { Debug.Log($"[Map] seed {seed}: cache {WriteGameCache(path, seed, made)}"); }
+                try { Debug.Log($"[Map] seed {seed}: cache {WriteGameCache(path, seed, b)}"); }
                 catch (Exception e) { Debug.LogWarning($"[Map] seed {seed}: cache not written: {e.GetType().Name}: {e.Message}"); }
             });
-            return b;
         }
 
         // ------------------------------------------------------------------ the file
