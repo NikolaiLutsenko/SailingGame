@@ -20,18 +20,34 @@
    "replaces": "Plank_03",
    "normal": 1.5,
    "prompt": "ship hull planks running vertically, 8 long narrow wooden planks painted with dull brick red iron oxide paint, weathered and faded by sun and salt, small flakes of paint missing showing brown wood, fine cracks, faint dark grime streaks",
-   "seed": -34
+   "seed": -34,
+   "tint": [
+    1.114,
+    0.874,
+    0.735
+   ],
+   "_tint_comment": "issue #105 scheme A 1805: tinted to mean #9E3A26 (red ochre, almagre); black #1E1D1B, white #DCD4BF (_PaintResearch/paint_schemes.json). Applied 2026-12-12 to the existing 4K outputs (same multiply as generate_comfy's tint)."
   },
   "Trinidad_PaintBlack": {
    "replaces": "Plank_02",
    "normal": 1.5,
    "prompt": "ship hull planks running vertically, 8 narrow planks coated with black pitch tar paint, satin, weathered, smooth surface, light scuffs, faint grey salt bloom",
-   "seed": 9
+   "seed": 9,
+   "tint": [
+    0.94,
+    0.77,
+    0.65
+   ]
   },
   "Trinidad_PaintWhite": {
    "replaces": "Plank_05",
    "normal": 1.2,
-   "prompt": "ship hull planks running vertically, 8 narrow planks painted with off-white chalky lead paint, slightly yellowed and dirty, fine cracks"
+   "prompt": "ship hull planks running vertically, 8 narrow planks painted with off-white chalky lead paint, slightly yellowed and dirty, fine cracks",
+   "tint": [
+    0.931,
+    0.896,
+    0.86
+   ]
   },
   "Trinidad_Bottom": {
    "replaces": "Plank_01",

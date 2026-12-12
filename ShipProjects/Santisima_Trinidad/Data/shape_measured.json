@@ -1,0 +1,2835 @@
+{
+ "ship": "SantisimaTrinidad",
+ "scale": {
+  "m_per_px_side": 0.04118,
+  "keel_bottom_px": 486,
+  "x": "keel px of Plans/Previews/sheer_keel.png (bow left); m from the stern post = (1588 - px) * 0.04118",
+  "z": "m above the keel bottom",
+  "sheets": {
+   "1 stcuader": "lines E 1:75, 4.7625 mm/px, rotated 1.66 deg; sheer_keel.png frame rebuilt exactly (corr 0.985)",
+   "2 st2": "longitudinal section E 1:75, rotated 0.5 deg; registered by the lower ports (residual <= 3 px)",
+   "3 st3": "decks and boats E 1:75 (cathead, channels width)",
+   "4 st4": "spars at 1:75 (checks: heel from deck marks 2.14 vs sheet 2 2.23; tops agree with sheets 5/6 to ~0.5 m)",
+   "5 st5": "standing rigging profile ~1:100, rotated 0.73 deg; similarity fit on 12 lower ports",
+   "6 st6": "running rigging profile, rotated 1.0 deg; similarity fit on 12 lower ports",
+   "8": "anchors"
+  }
+ },
+ "waterline": {
+  "z_fwd": {
+   "v": 6.95,
+   "src": "sheets 5 and 6 (rig profiles): drawn waterline, mapped by the 12 lower ports (residual <= 5 cm); at stem px 222",
+   "conf": "med"
+  },
+  "z_aft": {
+   "v": 7.6,
+   "src": "same line at the stern post px 1588; st5 6.92/7.60, st6 6.95/7.59",
+   "conf": "med"
+  },
+  "x_fwd_px": 222,
+  "x_aft_px": 1588,
+  "trim_deg": {
+   "v": 0.74,
+   "src": "sheets 5/6: hull drawn trimmed by the stern 0.72 / 0.77 deg against the waterline",
+   "conf": "med"
+  },
+  "calado_medio": {
+   "v": 7.94,
+   "src": "title block: calado medio 28 ft 6 in Burgos (0.2786 m/ft); sheet 1 top waterline LA.7 = 7.81, level",
+   "conf": "high"
+  },
+  "alt_est": {
+   "z_fwd": 7.61,
+   "z_aft": 8.27,
+   "est": "calado medio 7.94 with the 0.66 m trim of sheets 5/6"
+  },
+  "note": "Sheets 5/6 give mean 7.28 m, 0.66 m below the title-block calado medio 7.94. Model: 7.8 level."
+ },
+ "sheer": {
+  "rail": {
+   "forecastle": {
+    "v": [
+     [
+      224,
+      15.96
+     ],
+     [
+      259,
+      15.81
+     ],
+     [
+      294,
+      15.69
+     ],
+     [
+      330,
+      15.58
+     ],
+     [
+      365,
+      15.51
+     ],
+     [
+      400,
+      15.46
+     ],
+     [
+      435,
+      15.41
+     ],
+     [
+      471,
+      15.37
+     ],
+     [
+      506,
+      15.33
+     ],
+     [
+      541,
+      15.29
+     ]
+    ],
+    "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): top of the cap rail",
+    "conf": "high"
+   },
+   "waist": {
+    "v": [
+     [
+      560,
+      15.12
+     ],
+     [
+      614,
+      15.12
+     ],
+     [
+      667,
+      15.13
+     ],
+     [
+      721,
+      15.13
+     ],
+     [
+      774,
+      15.15
+     ],
+     [
+      828,
+      15.18
+     ],
+     [
+      881,
+      15.2
+     ],
+     [
+      935,
+      15.22
+     ]
+    ],
+    "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py)",
+    "conf": "high"
+   },
+   "quarterdeck_fwd_step": {
+    "v": [
+     [
+      950,
+      15.39
+     ],
+     [
+      976,
+      15.39
+     ],
+     [
+      1002,
+      15.41
+     ],
+     [
+      1028,
+      15.43
+     ]
+    ],
+    "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): first, low step of the QD side (scroll at px ~940)",
+    "conf": "high"
+   },
+   "quarterdeck": {
+    "v": [
+     [
+      1032,
+      15.98
+     ],
+     [
+      1070,
+      15.99
+     ],
+     [
+      1107,
+      16.01
+     ],
+     [
+      1145,
+      16.03
+     ],
+     [
+      1183,
+      16.06
+     ],
+     [
+      1221,
+      16.09
+     ],
+     [
+      1258,
+      16.1
+     ],
+     [
+      1296,
+      16.12
+     ]
+    ],
+    "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): second step from px 1030 (scroll)",
+    "conf": "high"
+   },
+   "poop": {
+    "v": [
+     [
+      1315,
+      16.59
+     ],
+     [
+      1354,
+      16.66
+     ],
+     [
+      1392,
+      16.74
+     ],
+     [
+      1431,
+      16.83
+     ],
+     [
+      1469,
+      16.92
+     ],
+     [
+      1508,
+      17.05
+     ],
+     [
+      1546,
+      17.2
+     ],
+     [
+      1585,
+      17.36
+     ],
+     [
+      1623,
+      17.54
+     ],
+     [
+      1662,
+      17.75
+     ]
+    ],
+    "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): top of the solid side of the toldilla",
+    "conf": "high"
+   },
+   "poop_open_rail": {
+    "v": [
+     [
+      1310,
+      17.7
+     ],
+     [
+      1361,
+      17.77
+     ],
+     [
+      1411,
+      17.84
+     ],
+     [
+      1462,
+      17.92
+     ],
+     [
+      1513,
+      18.04
+     ],
+     [
+      1564,
+      18.2
+     ],
+     [
+      1614,
+      18.41
+     ],
+     [
+      1665,
+      18.64
+     ]
+    ],
+    "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): open rail on stanchions above the poop side",
+    "conf": "high"
+   }
+  },
+  "upper_deck": {
+   "v": [
+    [
+     223,
+     14.72
+    ],
+    [
+     343,
+     14.44
+    ],
+    [
+     463,
+     14.29
+    ],
+    [
+     584,
+     14.24
+    ],
+    [
+     704,
+     14.24
+    ],
+    [
+     824,
+     14.26
+    ],
+    [
+     944,
+     14.3
+    ],
+    [
+     1065,
+     14.35
+    ],
+    [
+     1185,
+     14.41
+    ],
+    [
+     1305,
+     14.5
+    ],
+    [
+     1425,
+     14.66
+    ],
+    [
+     1546,
+     14.92
+    ]
+   ],
+   "src": "sheet 2 (Plano 2, st2, longitudinal section E 1:75): deck top at the centreline traced, robust deg-4 fit; st2 deskewed 0.5 deg, registered to Plano 1 by the lower ports (kx = X/4*0.9982-121.38, keel bottom Y=3982); fit rms 0.038 m",
+   "conf": "high"
+  },
+  "gun_deck": {
+   "v": [
+    [
+     203,
+     8.96
+    ],
+    [
+     328,
+     8.58
+    ],
+    [
+     453,
+     8.38
+    ],
+    [
+     579,
+     8.29
+    ],
+    [
+     704,
+     8.26
+    ],
+    [
+     829,
+     8.27
+    ],
+    [
+     954,
+     8.29
+    ],
+    [
+     1080,
+     8.32
+    ],
+    [
+     1205,
+     8.36
+    ],
+    [
+     1330,
+     8.44
+    ],
+    [
+     1455,
+     8.59
+    ],
+    [
+     1581,
+     8.87
+    ]
+   ],
+   "src": "sheet 2 (Plano 2, st2, longitudinal section E 1:75): deck top at the centreline traced, robust deg-4 fit; st2 deskewed 0.5 deg, registered to Plano 1 by the lower ports (kx = X/4*0.9982-121.38, keel bottom Y=3982); fit rms 0.018 m",
+   "conf": "high"
+  },
+  "lower_deck": {
+   "v": [
+    [
+     203,
+     8.96
+    ],
+    [
+     328,
+     8.58
+    ],
+    [
+     453,
+     8.38
+    ],
+    [
+     579,
+     8.29
+    ],
+    [
+     704,
+     8.26
+    ],
+    [
+     829,
+     8.27
+    ],
+    [
+     954,
+     8.29
+    ],
+    [
+     1080,
+     8.32
+    ],
+    [
+     1205,
+     8.36
+    ],
+    [
+     1330,
+     8.44
+    ],
+    [
+     1455,
+     8.59
+    ],
+    [
+     1581,
+     8.87
+    ]
+   ],
+   "src": "sheet 2 (Plano 2, st2, longitudinal section E 1:75): deck top at the centreline traced, robust deg-4 fit; st2 deskewed 0.5 deg, registered to Plano 1 by the lower ports (kx = X/4*0.9982-121.38, keel bottom Y=3982); fit rms 0.018 m",
+   "conf": "high"
+  },
+  "orlop": {
+   "v": [
+    [
+     253,
+     6.35
+    ],
+    [
+     371,
+     6.18
+    ],
+    [
+     490,
+     6.08
+    ],
+    [
+     608,
+     6.03
+    ],
+    [
+     727,
+     6.01
+    ],
+    [
+     845,
+     6.01
+    ],
+    [
+     963,
+     6.03
+    ],
+    [
+     1082,
+     6.06
+    ],
+    [
+     1200,
+     6.12
+    ],
+    [
+     1319,
+     6.21
+    ],
+    [
+     1437,
+     6.38
+    ],
+    [
+     1556,
+     6.64
+    ]
+   ],
+   "src": "sheet 2 (Plano 2, st2, longitudinal section E 1:75): deck top at the centreline traced, robust deg-4 fit; st2 deskewed 0.5 deg, registered to Plano 1 by the lower ports (kx = X/4*0.9982-121.38, keel bottom Y=3982); fit rms 0.012 m",
+   "conf": "high"
+  },
+  "decks_all": {
+   "orlop (sollado)": {
+    "v": [
+     [
+      253,
+      6.35
+     ],
+     [
+      371,
+      6.18
+     ],
+     [
+      490,
+      6.08
+     ],
+     [
+      608,
+      6.03
+     ],
+     [
+      727,
+      6.01
+     ],
+     [
+      845,
+      6.01
+     ],
+     [
+      963,
+      6.03
+     ],
+     [
+      1082,
+      6.06
+     ],
+     [
+      1200,
+      6.12
+     ],
+     [
+      1319,
+      6.21
+     ],
+     [
+      1437,
+      6.38
+     ],
+     [
+      1556,
+      6.64
+     ]
+    ],
+    "src": "sheet 2 (Plano 2, st2, longitudinal section E 1:75): deck top at the centreline traced, robust deg-4 fit; st2 deskewed 0.5 deg, registered to Plano 1 by the lower ports (kx = X/4*0.9982-121.38, keel bottom Y=3982); fit rms 0.012 m",
+    "conf": "high"
+   },
+   "1st battery (36-pdr)": {
+    "v": [
+     [
+      203,
+      8.96
+     ],
+     [
+      328,
+      8.58
+     ],
+     [
+      453,
+      8.38
+     ],
+     [
+      579,
+      8.29
+     ],
+     [
+      704,
+      8.26
+     ],
+     [
+      829,
+      8.27
+     ],
+     [
+      954,
+      8.29
+     ],
+     [
+      1080,
+      8.32
+     ],
+     [
+      1205,
+      8.36
+     ],
+     [
+      1330,
+      8.44
+     ],
+     [
+      1455,
+      8.59
+     ],
+     [
+      1581,
+      8.87
+     ]
+    ],
+    "src": "sheet 2 (Plano 2, st2, longitudinal section E 1:75): deck top at the centreline traced, robust deg-4 fit; st2 deskewed 0.5 deg, registered to Plano 1 by the lower ports (kx = X/4*0.9982-121.38, keel bottom Y=3982); fit rms 0.018 m",
+    "conf": "high"
+   },
+   "2nd battery (24-pdr)": {
+    "v": [
+     [
+      203,
+      10.93
+     ],
+     [
+      330,
+      10.65
+     ],
+     [
+      456,
+      10.5
+     ],
+     [
+      583,
+      10.44
+     ],
+     [
+      709,
+      10.42
+     ],
+     [
+      836,
+      10.42
+     ],
+     [
+      963,
+      10.43
+     ],
+     [
+      1089,
+      10.45
+     ],
+     [
+      1216,
+      10.5
+     ],
+     [
+      1342,
+      10.61
+     ],
+     [
+      1469,
+      10.83
+     ],
+     [
+      1596,
+      11.21
+     ]
+    ],
+    "src": "sheet 2 (Plano 2, st2, longitudinal section E 1:75): deck top at the centreline traced, robust deg-4 fit; st2 deskewed 0.5 deg, registered to Plano 1 by the lower ports (kx = X/4*0.9982-121.38, keel bottom Y=3982); fit rms 0.021 m",
+    "conf": "high"
+   },
+   "3rd battery (12-pdr)": {
+    "v": [
+     [
+      203,
+      12.91
+     ],
+     [
+      330,
+      12.59
+     ],
+     [
+      456,
+      12.43
+     ],
+     [
+      583,
+      12.38
+     ],
+     [
+      709,
+      12.37
+     ],
+     [
+      836,
+      12.39
+     ],
+     [
+      963,
+      12.41
+     ],
+     [
+      1089,
+      12.44
+     ],
+     [
+      1216,
+      12.48
+     ],
+     [
+      1342,
+      12.59
+     ],
+     [
+      1469,
+      12.8
+     ],
+     [
+      1596,
+      13.19
+     ]
+    ],
+    "src": "sheet 2 (Plano 2, st2, longitudinal section E 1:75): deck top at the centreline traced, robust deg-4 fit; st2 deskewed 0.5 deg, registered to Plano 1 by the lower ports (kx = X/4*0.9982-121.38, keel bottom Y=3982); fit rms 0.021 m",
+    "conf": "high"
+   },
+   "4th deck (castillo / passamanos / alcazar)": {
+    "v": [
+     [
+      223,
+      14.72
+     ],
+     [
+      343,
+      14.44
+     ],
+     [
+      463,
+      14.29
+     ],
+     [
+      584,
+      14.24
+     ],
+     [
+      704,
+      14.24
+     ],
+     [
+      824,
+      14.26
+     ],
+     [
+      944,
+      14.3
+     ],
+     [
+      1065,
+      14.35
+     ],
+     [
+      1185,
+      14.41
+     ],
+     [
+      1305,
+      14.5
+     ],
+     [
+      1425,
+      14.66
+     ],
+     [
+      1546,
+      14.92
+     ]
+    ],
+    "src": "sheet 2 (Plano 2, st2, longitudinal section E 1:75): deck top at the centreline traced, robust deg-4 fit; st2 deskewed 0.5 deg, registered to Plano 1 by the lower ports (kx = X/4*0.9982-121.38, keel bottom Y=3982); fit rms 0.038 m",
+    "conf": "high"
+   },
+   "toldilla (poop)": {
+    "v": [
+     [
+      1171,
+      16.28
+     ],
+     [
+      1196,
+      16.26
+     ],
+     [
+      1221,
+      16.26
+     ],
+     [
+      1246,
+      16.28
+     ],
+     [
+      1271,
+      16.3
+     ],
+     [
+      1296,
+      16.34
+     ],
+     [
+      1321,
+      16.38
+     ],
+     [
+      1346,
+      16.42
+     ],
+     [
+      1371,
+      16.46
+     ],
+     [
+      1396,
+      16.49
+     ],
+     [
+      1421,
+      16.52
+     ],
+     [
+      1446,
+      16.53
+     ]
+    ],
+    "src": "sheet 2 (Plano 2, st2, longitudinal section E 1:75): deck top at the centreline traced, robust deg-4 fit; st2 deskewed 0.5 deg, registered to Plano 1 by the lower ports (kx = X/4*0.9982-121.38, keel bottom Y=3982); fit rms 0.020 m",
+    "conf": "high"
+   }
+  },
+  "_note_decks": "upper_deck = 4th (top) deck; gun_deck = lower_deck = 1st battery (the schema has one gun deck, all five decks + poop are in decks_all). Deck tops at the centreline.",
+  "port_sills": {
+   "Lower": {
+    "v": [
+     [
+      306,
+      9.03
+     ],
+     [
+      382,
+      8.89
+     ],
+     [
+      458,
+      8.84
+     ],
+     [
+      536,
+      8.79
+     ],
+     [
+      616,
+      8.79
+     ],
+     [
+      696,
+      8.79
+     ],
+     [
+      775,
+      8.78
+     ],
+     [
+      855,
+      8.79
+     ],
+     [
+      934,
+      8.82
+     ],
+     [
+      1014,
+      8.83
+     ],
+     [
+      1096,
+      8.86
+     ],
+     [
+      1177,
+      8.88
+     ],
+     [
+      1253,
+      8.92
+     ],
+     [
+      1328,
+      8.95
+     ],
+     [
+      1402,
+      9.06
+     ],
+     [
+      1478,
+      9.19
+     ]
+    ],
+    "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): sill (bottom of the opening)",
+    "conf": "high"
+   },
+   "Middle": {
+    "v": [
+     [
+      280,
+      11.11
+     ],
+     [
+      420,
+      10.91
+     ],
+     [
+      497,
+      10.84
+     ],
+     [
+      576,
+      10.82
+     ],
+     [
+      657,
+      10.84
+     ],
+     [
+      736,
+      10.83
+     ],
+     [
+      815,
+      10.86
+     ],
+     [
+      894,
+      10.87
+     ],
+     [
+      973,
+      10.86
+     ],
+     [
+      1056,
+      10.86
+     ],
+     [
+      1138,
+      10.9
+     ],
+     [
+      1292,
+      11.0
+     ],
+     [
+      1366,
+      11.06
+     ],
+     [
+      1440,
+      11.18
+     ]
+    ],
+    "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): sill (bottom of the opening)",
+    "conf": "high"
+   },
+   "Upper": {
+    "v": [
+     [
+      314,
+      12.9
+     ],
+     [
+      384,
+      12.79
+     ],
+     [
+      457,
+      12.73
+     ],
+     [
+      535,
+      12.69
+     ],
+     [
+      615,
+      12.7
+     ],
+     [
+      775,
+      12.72
+     ],
+     [
+      854,
+      12.75
+     ],
+     [
+      933,
+      12.75
+     ],
+     [
+      1013,
+      12.75
+     ],
+     [
+      1095,
+      12.73
+     ],
+     [
+      1177,
+      12.77
+     ],
+     [
+      1254,
+      12.82
+     ],
+     [
+      1329,
+      12.87
+     ],
+     [
+      1399,
+      12.99
+     ],
+     [
+      1474,
+      13.11
+     ]
+    ],
+    "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): sill (bottom of the opening)",
+    "conf": "high"
+   },
+   "Quarter": {
+    "v": [
+     [
+      277,
+      14.75
+     ],
+     [
+      342,
+      14.62
+     ],
+     [
+      419,
+      14.52
+     ],
+     [
+      496,
+      14.47
+     ],
+     [
+      575,
+      14.46
+     ],
+     [
+      656,
+      14.47
+     ],
+     [
+      735,
+      14.5
+     ],
+     [
+      815,
+      14.53
+     ],
+     [
+      894,
+      14.56
+     ],
+     [
+      973,
+      14.51
+     ],
+     [
+      1052,
+      14.52
+     ],
+     [
+      1132,
+      14.52
+     ],
+     [
+      1210,
+      14.57
+     ],
+     [
+      1288,
+      14.64
+     ]
+    ],
+    "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): sill (bottom of the opening)",
+    "conf": "high"
+   }
+  },
+  "wales": {
+   "v": [
+    {
+     "name": "main wale (cinta principal), under the Lower ports",
+     "top": [
+      [
+       230,
+       9.27
+      ],
+      [
+       334,
+       8.82
+      ],
+      [
+       437,
+       8.57
+      ],
+      [
+       541,
+       8.47
+      ],
+      [
+       644,
+       8.46
+      ],
+      [
+       748,
+       8.46
+      ],
+      [
+       852,
+       8.46
+      ],
+      [
+       955,
+       8.47
+      ],
+      [
+       1059,
+       8.5
+      ],
+      [
+       1163,
+       8.56
+      ],
+      [
+       1266,
+       8.7
+      ],
+      [
+       1370,
+       8.88
+      ],
+      [
+       1473,
+       9.14
+      ],
+      [
+       1577,
+       9.57
+      ]
+     ],
+     "bottom": [
+      [
+       229,
+       8.06
+      ],
+      [
+       331,
+       7.63
+      ],
+      [
+       434,
+       7.37
+      ],
+      [
+       536,
+       7.29
+      ],
+      [
+       638,
+       7.26
+      ],
+      [
+       741,
+       7.27
+      ],
+      [
+       843,
+       7.27
+      ],
+      [
+       945,
+       7.27
+      ],
+      [
+       1047,
+       7.28
+      ],
+      [
+       1150,
+       7.34
+      ],
+      [
+       1252,
+       7.47
+      ],
+      [
+       1354,
+       7.65
+      ],
+      [
+       1457,
+       7.89
+      ],
+      [
+       1559,
+       8.26
+      ]
+     ]
+    },
+    {
+     "name": "wale between Lower and Middle ports",
+     "top": [
+      [
+       229,
+       11.29
+      ],
+      [
+       330,
+       10.86
+      ],
+      [
+       431,
+       10.62
+      ],
+      [
+       532,
+       10.51
+      ],
+      [
+       632,
+       10.49
+      ],
+      [
+       733,
+       10.5
+      ],
+      [
+       834,
+       10.49
+      ],
+      [
+       935,
+       10.5
+      ],
+      [
+       1036,
+       10.52
+      ],
+      [
+       1137,
+       10.59
+      ],
+      [
+       1237,
+       10.7
+      ],
+      [
+       1338,
+       10.85
+      ],
+      [
+       1439,
+       11.08
+      ],
+      [
+       1540,
+       11.43
+      ]
+     ],
+     "bottom": [
+      [
+       229,
+       10.52
+      ],
+      [
+       330,
+       10.11
+      ],
+      [
+       431,
+       9.86
+      ],
+      [
+       532,
+       9.74
+      ],
+      [
+       634,
+       9.72
+      ],
+      [
+       735,
+       9.72
+      ],
+      [
+       836,
+       9.7
+      ],
+      [
+       937,
+       9.7
+      ],
+      [
+       1038,
+       9.72
+      ],
+      [
+       1139,
+       9.8
+      ],
+      [
+       1241,
+       9.92
+      ],
+      [
+       1342,
+       10.1
+      ],
+      [
+       1443,
+       10.34
+      ],
+      [
+       1544,
+       10.68
+      ]
+     ]
+    },
+    {
+     "name": "wale between Middle and Upper ports",
+     "top": [
+      [
+       229,
+       13.19
+      ],
+      [
+       330,
+       12.77
+      ],
+      [
+       430,
+       12.57
+      ],
+      [
+       531,
+       12.43
+      ],
+      [
+       632,
+       12.43
+      ],
+      [
+       732,
+       12.44
+      ],
+      [
+       833,
+       12.45
+      ],
+      [
+       934,
+       12.47
+      ],
+      [
+       1035,
+       12.48
+      ],
+      [
+       1135,
+       12.51
+      ],
+      [
+       1236,
+       12.6
+      ],
+      [
+       1337,
+       12.74
+      ],
+      [
+       1437,
+       12.97
+      ],
+      [
+       1538,
+       13.34
+      ]
+     ],
+     "bottom": [
+      [
+       232,
+       12.37
+      ],
+      [
+       333,
+       11.97
+      ],
+      [
+       433,
+       11.77
+      ],
+      [
+       534,
+       11.67
+      ],
+      [
+       634,
+       11.65
+      ],
+      [
+       735,
+       11.66
+      ],
+      [
+       836,
+       11.68
+      ],
+      [
+       936,
+       11.69
+      ],
+      [
+       1037,
+       11.69
+      ],
+      [
+       1138,
+       11.72
+      ],
+      [
+       1238,
+       11.82
+      ],
+      [
+       1339,
+       11.98
+      ],
+      [
+       1439,
+       12.23
+      ],
+      [
+       1540,
+       12.6
+      ]
+     ]
+    },
+    {
+     "name": "wale between Upper and Quarter ports",
+     "top": [
+      [
+       245,
+       14.73
+      ],
+      [
+       339,
+       14.46
+      ],
+      [
+       432,
+       14.3
+      ],
+      [
+       526,
+       14.17
+      ],
+      [
+       620,
+       14.12
+      ],
+      [
+       713,
+       14.14
+      ],
+      [
+       807,
+       14.16
+      ],
+      [
+       900,
+       14.17
+      ],
+      [
+       994,
+       14.15
+      ],
+      [
+       1088,
+       14.18
+      ],
+      [
+       1181,
+       14.25
+      ],
+      [
+       1275,
+       14.31
+      ]
+     ],
+     "bottom": [
+      [
+       229,
+       14.04
+      ],
+      [
+       329,
+       13.7
+      ],
+      [
+       429,
+       13.51
+      ],
+      [
+       529,
+       13.4
+      ],
+      [
+       629,
+       13.39
+      ],
+      [
+       729,
+       13.41
+      ],
+      [
+       829,
+       13.42
+      ],
+      [
+       930,
+       13.43
+      ],
+      [
+       1030,
+       13.44
+      ],
+      [
+       1130,
+       13.47
+      ],
+      [
+       1230,
+       13.54
+      ],
+      [
+       1330,
+       13.69
+      ],
+      [
+       1430,
+       13.91
+      ],
+      [
+       1530,
+       14.22
+      ]
+     ],
+     "note": "top line lost in the mizzen channel deadeyes aft of px 1275"
+    }
+   ],
+   "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): the plain strakes between port rows are the wales; aft ends at the quarter gallery",
+   "conf": "high"
+  },
+  "paint_bands": {
+   "v": null,
+   "src": "not on plans (black-and-white drawings); bands normally sit on the wales above",
+   "conf": "med"
+  },
+  "LA_waterlines": {
+   "v": {
+    "LA.1": 2.05,
+    "LA.2": 3.02,
+    "LA.3": 3.99,
+    "LA.4": 5.0,
+    "LA.5": 5.91,
+    "LA.6": 6.88,
+    "LA.7": 7.81,
+    "base_line": 0.5,
+    "keel_bottom": -0.03
+   },
+   "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): horizontal waterlines ~0.97 m (3.5 Burgos ft) apart, parallel to the keel",
+   "conf": "high"
+  }
+ },
+ "deck_camber_m": {
+  "v": null,
+  "src": "not on plans",
+  "conf": "med",
+  "est": 0.3,
+  "est_src": "period practice ~1/50 of the 15.5 m beam"
+ },
+ "deck_heights_amidships": {
+  "orlop": {
+   "v": 6.01,
+   "src": "sheet 2 (Plano 2, st2, longitudinal section E 1:75): deck top at the centreline traced, robust deg-4 fit; st2 deskewed 0.5 deg, registered to Plano 1 by the lower ports (kx = X/4*0.9982-121.38, keel bottom Y=3982) at px 800",
+   "conf": "high"
+  },
+  "lower": {
+   "v": 8.27,
+   "src": "sheet 2 (Plano 2, st2, longitudinal section E 1:75): deck top at the centreline traced, robust deg-4 fit; st2 deskewed 0.5 deg, registered to Plano 1 by the lower ports (kx = X/4*0.9982-121.38, keel bottom Y=3982)",
+   "conf": "high"
+  },
+  "gun": {
+   "v": 8.27,
+   "src": "= lower (1st battery)",
+   "conf": "high"
+  },
+  "gun_2": {
+   "v": 10.42,
+   "src": "sheet 2 (Plano 2, st2, longitudinal section E 1:75): deck top at the centreline traced, robust deg-4 fit; st2 deskewed 0.5 deg, registered to Plano 1 by the lower ports (kx = X/4*0.9982-121.38, keel bottom Y=3982)",
+   "conf": "high"
+  },
+  "upper_3": {
+   "v": 12.39,
+   "src": "sheet 2 (Plano 2, st2, longitudinal section E 1:75): deck top at the centreline traced, robust deg-4 fit; st2 deskewed 0.5 deg, registered to Plano 1 by the lower ports (kx = X/4*0.9982-121.38, keel bottom Y=3982)",
+   "conf": "high"
+  },
+  "upper": {
+   "v": 14.26,
+   "src": "sheet 2 (Plano 2, st2, longitudinal section E 1:75): deck top at the centreline traced, robust deg-4 fit; st2 deskewed 0.5 deg, registered to Plano 1 by the lower ports (kx = X/4*0.9982-121.38, keel bottom Y=3982): 4th deck (sheet 3 shows the waist opening, foso del combes, in it)",
+   "conf": "high"
+  },
+  "poop": {
+   "v": 16.28,
+   "src": "sheet 2 (Plano 2, st2, longitudinal section E 1:75): deck top at the centreline traced, robust deg-4 fit; st2 deskewed 0.5 deg, registered to Plano 1 by the lower ports (kx = X/4*0.9982-121.38, keel bottom Y=3982) at px 1250",
+   "conf": "high"
+  }
+ },
+ "ports": {
+  "Lower": {
+   "size_w": {
+    "v": 0.87,
+    "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): white interior of the opening, median",
+    "conf": "high"
+   },
+   "size_h": {
+    "v": 0.76,
+    "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): median",
+    "conf": "high"
+   },
+   "x_list_px": {
+    "v": [
+     305.9,
+     382.2,
+     458.1,
+     536.1,
+     616.5,
+     695.9,
+     775.4,
+     855.2,
+     934.0,
+     1013.5,
+     1095.9,
+     1177.2,
+     1253.0,
+     1328.5,
+     1402.5,
+     1477.8
+    ],
+    "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): centres of the openings (connected components)",
+    "conf": "high"
+   },
+   "x_list_m_from_post": [
+    52.8,
+    49.65,
+    46.53,
+    43.32,
+    40.01,
+    36.74,
+    33.46,
+    30.17,
+    26.93,
+    23.66,
+    20.27,
+    16.91,
+    13.8,
+    10.69,
+    7.64,
+    4.54
+   ],
+   "count_found": 16,
+   "note": "16 a side (sheets 5/6 also show 16; 1805: 32 x 36-pdr). Small bow port 0.55 x 0.73 m at px 242, sill 9.23."
+  },
+  "Middle": {
+   "size_w": {
+    "v": 0.83,
+    "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): white interior of the opening, median",
+    "conf": "high"
+   },
+   "size_h": {
+    "v": 0.67,
+    "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): median",
+    "conf": "high"
+   },
+   "x_list_px": {
+    "v": [
+     279.6,
+     420.4,
+     496.9,
+     576.0,
+     656.9,
+     735.6,
+     815.4,
+     894.2,
+     973.1,
+     1056.1,
+     1137.8,
+     1292.4,
+     1365.8,
+     1440.1
+    ],
+    "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): centres of the openings (connected components)",
+    "conf": "high"
+   },
+   "x_list_m_from_post": [
+    53.88,
+    48.08,
+    44.93,
+    41.67,
+    38.34,
+    35.1,
+    31.82,
+    28.57,
+    25.32,
+    21.9,
+    18.54,
+    12.17,
+    9.15,
+    6.09
+   ],
+   "count_found": 14,
+   "note": "2 more hidden on sheet 1: px ~343 (closed lid with hinges drawn) and px ~1215 (gap of two spacings) -> 16."
+  },
+  "Upper": {
+   "size_w": {
+    "v": 0.72,
+    "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): white interior of the opening, median",
+    "conf": "high"
+   },
+   "size_h": {
+    "v": 0.56,
+    "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): median",
+    "conf": "high"
+   },
+   "x_list_px": {
+    "v": [
+     313.5,
+     383.8,
+     457.4,
+     534.9,
+     615.2,
+     775.0,
+     853.6,
+     932.8,
+     1013.2,
+     1095.1,
+     1177.2,
+     1254.0,
+     1328.6,
+     1399.4,
+     1473.6
+    ],
+    "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): centres of the openings (connected components)",
+    "conf": "high"
+   },
+   "x_list_m_from_post": [
+    52.48,
+    49.59,
+    46.56,
+    43.37,
+    40.06,
+    33.48,
+    30.24,
+    26.98,
+    23.67,
+    20.3,
+    16.91,
+    13.75,
+    10.68,
+    7.77,
+    4.71
+   ],
+   "count_found": 15,
+   "note": "1 more hidden at px ~695 (gap); small 0.53 m port at px 249; the last (px 1474) is at the quarter-gallery front."
+  },
+  "Quarter": {
+   "size_w": {
+    "v": 0.59,
+    "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): white interior of the opening, median",
+    "conf": "high"
+   },
+   "size_h": {
+    "v": 0.48,
+    "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): median",
+    "conf": "high"
+   },
+   "x_list_px": {
+    "v": [
+     277.0,
+     341.9,
+     418.8,
+     496.0,
+     574.8,
+     655.6,
+     734.8,
+     814.9,
+     893.5,
+     972.8,
+     1052.4,
+     1132.1,
+     1210.1,
+     1287.6
+    ],
+    "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): centres of the openings (connected components)",
+    "conf": "high"
+   },
+   "x_list_m_from_post": [
+    53.99,
+    51.32,
+    48.15,
+    44.97,
+    41.73,
+    38.4,
+    35.14,
+    31.84,
+    28.6,
+    25.34,
+    22.06,
+    18.77,
+    15.56,
+    12.37
+   ],
+   "count_found": 14,
+   "note": "forecastle + quarterdeck row (14); aft of px 1300 the side has cabin windows (stern agent)."
+  }
+ },
+ "masts": {
+  "Fore": {
+   "x_px": {
+    "v": 349.4,
+    "src": "sheet 1 stump (349.3) and sheet 2 centreline (349.5)",
+    "conf": "high"
+   },
+   "x_m_from_post": 51.01,
+   "rake_deg": {
+    "v": -0.24,
+    "src": "sheet 2 (Plano 2): mast centreline measured at many heights from the step: 5 x4-px forward over 12.4 m; sheets 5/6 draw masts square to their trimmed waterline (~-0.7 deg to the keel)",
+    "conf": "med"
+   },
+   "heel_z": {
+    "v": 2.9,
+    "src": "sheet 2 (Plano 2): mast centreline measured at many heights from the step: foot in the step (tintero del trinquete)",
+    "conf": "med"
+   },
+   "lower": {
+    "len": {
+     "v": 37.5,
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: PALO TRINQUETE foot 1998 -> head 30 q",
+     "conf": "high"
+    },
+    "dia": {
+     "v": 1.03,
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: width at the castillo mark",
+     "conf": "med"
+    }
+   },
+   "top": {
+    "len": {
+     "v": 21.0,
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: MASTELERO DE VELACHO 668 -> 1770 q",
+     "conf": "high"
+    }
+   },
+   "tgallant": {
+    "len": {
+     "v": 15.5,
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: MASTELERILLO DE JUANETE Y SOBRE (one spar: topgallant + royal + pole)",
+     "conf": "high"
+    },
+    "pole": {
+     "v": 6.3,
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: part above the topgallant stop",
+     "conf": "med"
+    }
+   },
+   "doubling_lower": {
+    "v": 5.65,
+    "src": "sheets 5/6: top platform 35.7 -> lower cap top 41.35 (sheet 4 masthead 5.24)",
+    "conf": "med"
+   },
+   "doubling_top": {
+    "v": 2.4,
+    "src": "sheet 5 (Plano 5, standing rigging) deskewed 0.73 deg, registered by the 12 lower ports (rig_tf): crosstrees 53.7 -> topmast cap top 56.1",
+    "conf": "med"
+   },
+   "cap": {
+    "v": [
+     1.85,
+     null,
+     0.42
+    ],
+    "src": "sheet 6 (Plano 6, running rigging) deskewed 1.0 deg, registered by the 12 lower ports (rig_tf): lower cap fore-aft x height (width not seen in profile)",
+    "conf": "med",
+    "topmast_cap": [
+     1.02,
+     null,
+     0.37
+    ]
+   },
+   "top_platform": {
+    "width": {
+     "v": 7.5,
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: COFA DE TRINQUETE plan, athwartships",
+     "conf": "med"
+    },
+    "length": {
+     "v": 5.7,
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end plan, fore-aft (side view st5 4.96)",
+     "conf": "med"
+    },
+    "front": {
+     "v": "round",
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: rounded fore corners, square aft",
+     "conf": "high"
+    }
+   },
+   "crosstrees": {
+    "width": {
+     "v": 3.9,
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: CRUCETA DE TRINQUETE plan",
+     "conf": "low"
+    },
+    "length": {
+     "v": 2.8,
+     "src": "sheet 5 (Plano 5, standing rigging) deskewed 0.73 deg, registered by the 12 lower ports (rig_tf) side view",
+     "conf": "low"
+    }
+   },
+   "trestletrees_z": {
+    "v": 35.7,
+    "src": "sheets 5/6 top platform (35.83 / 35.63)",
+    "conf": "high"
+   },
+   "heights_z": {
+    "top_platform": 35.7,
+    "lower_cap_top": 41.35,
+    "crosstrees": 53.7,
+    "topmast_cap_top": 56.1,
+    "tg_hounds": 63.9,
+    "truck": 68.4,
+    "src": "sheet 5 (Plano 5, standing rigging) deskewed 0.73 deg, registered by the 12 lower ports (rig_tf) and sheet 6 (Plano 6, running rigging) deskewed 1.0 deg, registered by the 12 lower ports (rig_tf) (truck 68.71 / 68.12)"
+   },
+   "yards": [
+    {
+     "name": "Course",
+     "z": {
+      "v": 32.5,
+      "src": "sheet 6 (Plano 6, running rigging) deskewed 1.0 deg, registered by the 12 lower ports (rig_tf): verga trinquete",
+      "conf": "med"
+     },
+     "len": {
+      "v": 29.87,
+      "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: VERGA DE TRINQUETE, between yardarm ticks",
+      "conf": "high"
+     }
+    },
+    {
+     "name": "Topsail",
+     "z": {
+      "v": 52.2,
+      "src": "sheet 6 (Plano 6, running rigging) deskewed 1.0 deg, registered by the 12 lower ports (rig_tf): verga de velacho, hoisted",
+      "conf": "med"
+     },
+     "len": {
+      "v": 24.67,
+      "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: VERGA DE VELACHO",
+      "conf": "high"
+     }
+    },
+    {
+     "name": "Topgallant",
+     "z": {
+      "v": 61.7,
+      "src": "sheet 6 (Plano 6, running rigging) deskewed 1.0 deg, registered by the 12 lower ports (rig_tf): verga de juanete",
+      "conf": "med"
+     },
+     "len": {
+      "v": 16.95,
+      "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: VERGA DE JUANETE (fore)",
+      "conf": "high"
+     }
+    },
+    {
+     "name": "Royal",
+     "z": {
+      "v": 66.3,
+      "src": "sheet 6 (Plano 6, running rigging) deskewed 1.0 deg, registered by the 12 lower ports (rig_tf): verga de sobrejuanete de proa",
+      "conf": "med"
+     },
+     "len": {
+      "v": 10.69,
+      "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: VERGA DE SOBREJUANETE (fore)",
+      "conf": "high"
+     }
+    }
+   ],
+   "shrouds": {
+    "lower": {
+     "v": 10,
+     "src": "sheets 1/5: large deadeyes on the fore channel",
+     "conf": "med"
+    },
+    "top": {
+     "v": 5,
+     "src": "sheet 5 (Plano 5, standing rigging) deskewed 0.73 deg, registered by the 12 lower ports (rig_tf): deadeyes on the top rim",
+     "conf": "med"
+    },
+    "tgallant": {
+     "v": 3,
+     "src": "sheet 5 (Plano 5, standing rigging) deskewed 0.73 deg, registered by the 12 lower ports (rig_tf)",
+     "conf": "low"
+    }
+   },
+   "backstays": {
+    "v": 5,
+    "src": "sheets 1/5: small deadeyes aft on the channel (backstays)",
+    "conf": "low"
+   },
+   "channel": {
+    "x0_px": {
+     "v": 346,
+     "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): channel bar ends",
+     "conf": "high"
+    },
+    "x1_px": {
+     "v": 566,
+     "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py)",
+     "conf": "high"
+    },
+    "z": {
+     "v": 14.0,
+     "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): top of the bar 14.1 fwd -> 13.9 aft",
+     "conf": "high"
+    },
+    "out": {
+     "v": 1.3,
+     "src": "sheet 3 plan (mesa de guarnicion del trinquete), width",
+     "conf": "low"
+    }
+   }
+  },
+  "Main": {
+   "x_px": {
+    "v": 978.4,
+    "src": "sheet 1 stump (978.3) and sheet 2 centreline (978.5)",
+    "conf": "high"
+   },
+   "x_m_from_post": 25.1,
+   "rake_deg": {
+    "v": 0.22,
+    "src": "sheet 2 (Plano 2): mast centreline measured at many heights from the step: 5.5 x4-px aft over 14.4 m",
+    "conf": "med"
+   },
+   "heel_z": {
+    "v": 2.2,
+    "src": "sheet 2 (Plano 2): mast centreline measured at many heights from the step: foot in the step; sheet 4 alcazar mark 12.15 m above the foot gives 2.14",
+    "conf": "high"
+   },
+   "lower": {
+    "len": {
+     "v": 42.1,
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: PALO MAYOR foot 3218 -> head 1007 q",
+     "conf": "high"
+    },
+    "dia": {
+     "v": 1.14,
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: width at the alcazar mark",
+     "conf": "med"
+    }
+   },
+   "top": {
+    "len": {
+     "v": 23.24,
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: MASTELERO DE GAVIA",
+     "conf": "high"
+    }
+   },
+   "tgallant": {
+    "len": {
+     "v": 18.25,
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: MASTELERILLO DE JUANETE Y SOBRE (main)",
+     "conf": "high"
+    },
+    "pole": {
+     "v": 7.8,
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: above the stop",
+     "conf": "med"
+    }
+   },
+   "doubling_lower": {
+    "v": 5.2,
+    "src": "sheets 5/6: top 39.1 -> lower cap top 44.3 (sheet 4 masthead 5.35)",
+    "conf": "med"
+   },
+   "doubling_top": {
+    "v": 3.45,
+    "src": "sheet 5 (Plano 5, standing rigging) deskewed 0.73 deg, registered by the 12 lower ports (rig_tf): crosstrees 57.8 -> topmast cap top 61.25",
+    "conf": "med"
+   },
+   "cap": {
+    "v": [
+     1.85,
+     null,
+     0.5
+    ],
+    "src": "sheets 5/6: lower cap fore-aft x height",
+    "conf": "med",
+    "topmast_cap": [
+     1.19,
+     null,
+     0.28
+    ]
+   },
+   "top_platform": {
+    "width": {
+     "v": 7.35,
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: COFA DE MAYOR plan",
+     "conf": "med"
+    },
+    "length": {
+     "v": 6.0,
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end plan (side view st5 6.15)",
+     "conf": "med"
+    },
+    "front": {
+     "v": "round",
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end",
+     "conf": "high"
+    }
+   },
+   "crosstrees": {
+    "width": {
+     "v": 4.29,
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: CRUCETA DEL MAYOR plan",
+     "conf": "med"
+    },
+    "length": {
+     "v": 3.07,
+     "src": "sheet 5 (Plano 5, standing rigging) deskewed 0.73 deg, registered by the 12 lower ports (rig_tf) side view",
+     "conf": "med"
+    }
+   },
+   "trestletrees_z": {
+    "v": 39.1,
+    "src": "sheets 5/6 top platform (39.14 / 39.04)",
+    "conf": "high"
+   },
+   "heights_z": {
+    "top_platform": 39.1,
+    "lower_cap_top": 44.3,
+    "crosstrees": 57.8,
+    "topmast_cap_top": 61.25,
+    "truck": 74.06,
+    "src": "sheet 5 (Plano 5, standing rigging) deskewed 0.73 deg, registered by the 12 lower ports (rig_tf) / sheet 6 (Plano 6, running rigging) deskewed 1.0 deg, registered by the 12 lower ports (rig_tf)"
+   },
+   "yards": [
+    {
+     "name": "Course",
+     "z": {
+      "v": 35.8,
+      "src": "sheet 6 (Plano 6, running rigging) deskewed 1.0 deg, registered by the 12 lower ports (rig_tf): verga mayor (studding-sail boom drawn just above)",
+      "conf": "med"
+     },
+     "len": {
+      "v": 34.87,
+      "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: VERGA DE MAYOR",
+      "conf": "high"
+     }
+    },
+    {
+     "name": "Topsail",
+     "z": {
+      "v": 56.5,
+      "src": "sheet 6 (Plano 6, running rigging) deskewed 1.0 deg, registered by the 12 lower ports (rig_tf): verga de gavia, hoisted",
+      "conf": "med"
+     },
+     "len": {
+      "v": 27.36,
+      "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: VERGA DE GAVIA",
+      "conf": "high"
+     }
+    },
+    {
+     "name": "Topgallant",
+     "z": {
+      "v": 66.1,
+      "src": "sheet 6 (Plano 6, running rigging) deskewed 1.0 deg, registered by the 12 lower ports (rig_tf): verga de juanete mayor",
+      "conf": "med"
+     },
+     "len": {
+      "v": 19.22,
+      "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: VERGA DE JUANETE MAYOR",
+      "conf": "high"
+     }
+    },
+    {
+     "name": "Royal",
+     "z": {
+      "v": 71.3,
+      "src": "sheet 6 (Plano 6, running rigging) deskewed 1.0 deg, registered by the 12 lower ports (rig_tf): verga de sobrejuanete de mayor",
+      "conf": "med"
+     },
+     "len": {
+      "v": 12.4,
+      "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: VERGA DE SOBREJUANETE (main)",
+      "conf": "med"
+     }
+    }
+   ],
+   "shrouds": {
+    "lower": {
+     "v": 11,
+     "src": "sheets 1/5: large deadeyes on the main channel",
+     "conf": "med"
+    },
+    "top": {
+     "v": 5,
+     "src": "sheet 5 (Plano 5, standing rigging) deskewed 0.73 deg, registered by the 12 lower ports (rig_tf)",
+     "conf": "med"
+    },
+    "tgallant": {
+     "v": 3,
+     "src": "sheet 5 (Plano 5, standing rigging) deskewed 0.73 deg, registered by the 12 lower ports (rig_tf)",
+     "conf": "low"
+    }
+   },
+   "backstays": {
+    "v": 6,
+    "src": "sheets 1/5: small deadeyes aft on the main channel",
+    "conf": "low"
+   },
+   "channel": {
+    "x0_px": {
+     "v": 978,
+     "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py)",
+     "conf": "high"
+    },
+    "x1_px": {
+     "v": 1280,
+     "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py)",
+     "conf": "high"
+    },
+    "z": {
+     "v": 14.0,
+     "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): 13.94 fwd -> 14.09 aft",
+     "conf": "high"
+    },
+    "out": {
+     "v": 1.3,
+     "src": "sheet 3 plan",
+     "conf": "low"
+    }
+   }
+  },
+  "Mizzen": {
+   "x_px": {
+    "v": 1352.9,
+    "src": "sheet 1 stump (1354.9) and sheet 2 centreline (1350.8)",
+    "conf": "high"
+   },
+   "x_m_from_post": 9.68,
+   "rake_deg": {
+    "v": 0.4,
+    "src": "sheet 2 (Plano 2): mast centreline measured at many heights from the step: 5 x4-px aft over 7.2 m",
+    "conf": "low"
+   },
+   "heel_z": {
+    "v": 8.8,
+    "src": "sheet 2 (Plano 2): mast centreline measured at many heights from the step: steps on the 1st battery deck (tintero del mesana), not on the keel; sheet 4 deck marks give 9.1",
+    "conf": "med"
+   },
+   "lower": {
+    "len": {
+     "v": 27.97,
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: PALO MESANA 1810 -> 342 q",
+     "conf": "high"
+    },
+    "dia": {
+     "v": 0.74,
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: width at the alcazar mark",
+     "conf": "med"
+    }
+   },
+   "top": {
+    "len": {
+     "v": 16.4,
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: MASTELERO DE MESANA",
+     "conf": "high"
+    }
+   },
+   "tgallant": {
+    "len": {
+     "v": 10.9,
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: MASTELERILLO (mizzen)",
+     "conf": "high"
+    },
+    "pole": {
+     "v": 4.3,
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: above the stop",
+     "conf": "med"
+    }
+   },
+   "doubling_lower": {
+    "v": 3.5,
+    "src": "sheet 6 (Plano 6, running rigging) deskewed 1.0 deg, registered by the 12 lower ports (rig_tf): top 33.4 -> lower cap top 36.9 (sheet 4 masthead 3.87)",
+    "conf": "med"
+   },
+   "doubling_top": {
+    "v": 2.2,
+    "src": "sheet 5 (Plano 5, standing rigging) deskewed 0.73 deg, registered by the 12 lower ports (rig_tf): crosstrees 47.8 -> topmast cap 50.0",
+    "conf": "med"
+   },
+   "cap": {
+    "v": [
+     1.15,
+     null,
+     0.28
+    ],
+    "src": "sheet 6 (Plano 6, running rigging) deskewed 1.0 deg, registered by the 12 lower ports (rig_tf): lower cap",
+    "conf": "med",
+    "topmast_cap": [
+     0.83,
+     null,
+     0.23
+    ]
+   },
+   "top_platform": {
+    "width": {
+     "v": 5.6,
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: COFA DE MESANA plan",
+     "conf": "med"
+    },
+    "length": {
+     "v": 3.85,
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end plan (side views 3.6)",
+     "conf": "med"
+    },
+    "front": {
+     "v": "round",
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end",
+     "conf": "high"
+    }
+   },
+   "crosstrees": {
+    "width": {
+     "v": 2.57,
+     "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: CRUCETA DE MESANA plan",
+     "conf": "low"
+    },
+    "length": {
+     "v": 2.1,
+     "src": "sheet 5 (Plano 5, standing rigging) deskewed 0.73 deg, registered by the 12 lower ports (rig_tf) side view",
+     "conf": "low"
+    }
+   },
+   "trestletrees_z": {
+    "v": 33.4,
+    "src": "sheets 5/6 top platform (33.56 / 33.32)",
+    "conf": "high"
+   },
+   "heights_z": {
+    "top_platform": 33.4,
+    "lower_cap_top": 36.9,
+    "crosstrees": 47.8,
+    "topmast_cap_top": 50.0,
+    "truck": 58.5,
+    "src": "sheet 5 (Plano 5, standing rigging) deskewed 0.73 deg, registered by the 12 lower ports (rig_tf) / sheet 6 (Plano 6, running rigging) deskewed 1.0 deg, registered by the 12 lower ports (rig_tf) (truck 58.98 / 57.97)"
+   },
+   "yards": [
+    {
+     "name": "Crossjack",
+     "z": {
+      "v": 31.2,
+      "src": "sheet 6 (Plano 6, running rigging) deskewed 1.0 deg, registered by the 12 lower ports (rig_tf): verga SECA, below the top",
+      "conf": "med"
+     },
+     "len": {
+      "v": 21.93,
+      "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: VERGA SECA",
+      "conf": "high"
+     }
+    },
+    {
+     "name": "Topsail",
+     "z": {
+      "v": 46.5,
+      "src": "sheet 6 (Plano 6, running rigging) deskewed 1.0 deg, registered by the 12 lower ports (rig_tf): labelled VERGA DE MESANA, above the top = mizzen topsail yard",
+      "conf": "med"
+     },
+     "len": {
+      "v": 18.81,
+      "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: VERGA DE MESANA",
+      "conf": "high"
+     }
+    },
+    {
+     "name": "Topgallant",
+     "z": {
+      "v": 53.3,
+      "src": "sheet 6 (Plano 6, running rigging) deskewed 1.0 deg, registered by the 12 lower ports (rig_tf): highest mizzen yard",
+      "conf": "med"
+     },
+     "len": {
+      "v": 15.64,
+      "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: VERGA DE SOBREMESANA",
+      "conf": "high"
+     }
+    }
+   ],
+   "shrouds": {
+    "lower": {
+     "v": 7,
+     "src": "sheets 1/5: large deadeyes on the mizzen channel",
+     "conf": "med"
+    },
+    "top": {
+     "v": 5,
+     "src": "sheet 5 (Plano 5, standing rigging) deskewed 0.73 deg, registered by the 12 lower ports (rig_tf)",
+     "conf": "low"
+    },
+    "tgallant": {
+     "v": 2,
+     "src": "sheet 5 (Plano 5, standing rigging) deskewed 0.73 deg, registered by the 12 lower ports (rig_tf)",
+     "conf": "low"
+    }
+   },
+   "backstays": {
+    "v": 3,
+    "src": "sheets 1/5",
+    "conf": "low"
+   },
+   "channel": {
+    "x0_px": {
+     "v": 1350,
+     "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): channel bar on the poop side, read by eye",
+     "conf": "med"
+    },
+    "x1_px": {
+     "v": 1505,
+     "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py)",
+     "conf": "med"
+    },
+    "z": {
+     "v": 15.7,
+     "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): 15.45 fwd -> 15.9 aft, rises with the poop side",
+     "conf": "med"
+    },
+    "out": {
+     "v": 1.1,
+     "src": "sheet 3 plan",
+     "conf": "low"
+    }
+   },
+   "extra_yard_on_plano4": {
+    "v": 12.14,
+    "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: a 4th VERGA DE JUANETE in the mizzen group, not set on sheet 6 (probably mizzen royal)",
+    "conf": "med"
+   }
+  }
+ },
+ "bowsprit": {
+  "heel": {
+   "v": [
+    314,
+    11.86
+   ],
+   "src": "sheet 2: heel against the bitts post by the fore mast (st2_x4 X 1745, Y 2830)",
+   "conf": "med"
+  },
+  "steeve_deg": {
+   "v": 28.5,
+   "src": "sheet 1: hatched bowsprit edges 27.6 / 28.4 deg; sheet 2 edges 29.3 / 29.7",
+   "conf": "med"
+  },
+  "len": {
+   "v": 22.3,
+   "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: BAUPRES 1688 -> 2858 q",
+   "conf": "med"
+  },
+  "dia": {
+   "v": 1.0,
+   "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end (sheet 1 outboard: 0.91)",
+   "conf": "low"
+  },
+  "jibboom": {
+   "v": 26.3,
+   "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: BOTALON DEL FOQUE 1470 -> 2853 q",
+   "conf": "med"
+  },
+  "flying_jibboom": {
+   "v": null,
+   "src": "not on plans (sheets 4/5/6: bowsprit + one boom)",
+   "conf": "med"
+  },
+  "spritsail_yard": {
+   "v": 22.01,
+   "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: VERGA CEBADERA; sheet 6: under the bowsprit, centre px ~-63, z ~19.95",
+   "conf": "high"
+  },
+  "sprit_topsail_yard": {
+   "v": 15.77,
+   "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: SOBRECEBADERA; sheet 6: near the jibboom end, centre px ~-408, z ~29.45",
+   "conf": "high"
+  }
+ },
+ "mizzen_rig": {
+  "boom_z": {
+   "v": 18.9,
+   "src": "sheet 6 (Plano 6, running rigging) deskewed 1.0 deg, registered by the 12 lower ports (rig_tf): BOTAVARA 18.74 fwd -> 18.97 aft",
+   "conf": "med"
+  },
+  "boom_len": {
+   "v": 16.55,
+   "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: BOTAVARA (sheet 6 shows 17.0)",
+   "conf": "high"
+  },
+  "gaff_z": {
+   "v": 30.5,
+   "src": "sheet 6 (Plano 6, running rigging) deskewed 1.0 deg, registered by the 12 lower ports (rig_tf): throat of the PICO CANGREJA, just under the crossjack",
+   "conf": "med"
+  },
+  "gaff_len": {
+   "v": 13.49,
+   "src": "sheet 4 (Plano 4, palos, E 1:75: 0.01905 m per quarter-scale px), spar drawn alone, end to end: PICO, peak to jaw tips (12.9 to the throat)",
+   "conf": "high"
+  },
+  "gaff_angle_deg": {
+   "v": 44,
+   "src": "sheet 6 (Plano 6, running rigging) deskewed 1.0 deg, registered by the 12 lower ports (rig_tf): throat (px 1360, z 30.5) -> peak (px 1580, z 39.3)",
+   "conf": "med"
+  },
+  "lateen": {
+   "v": false,
+   "src": "sheet 6: gaff (pico cangreja) + boom (botavara)",
+   "conf": "high"
+  }
+ },
+ "rudder": {
+  "profile": {
+   "v": {
+    "aft_edge": [
+     [
+      1629.3,
+      0.25
+     ],
+     [
+      1629.8,
+      1.48
+     ],
+     [
+      1629.3,
+      2.31
+     ],
+     [
+      1628.0,
+      3.13
+     ],
+     [
+      1625.8,
+      3.95
+     ],
+     [
+      1623.5,
+      4.78
+     ],
+     [
+      1622.0,
+      5.6
+     ],
+     [
+      1621.8,
+      6.42
+     ],
+     [
+      1622.5,
+      7.25
+     ],
+     [
+      1623.0,
+      7.66
+     ],
+     [
+      1620.0,
+      8.07
+     ],
+     [
+      1620.5,
+      8.89
+     ],
+     [
+      1622.5,
+      9.72
+     ],
+     [
+      1623.5,
+      10.13
+     ],
+     [
+      1624.3,
+      10.54
+     ]
+    ],
+    "fore_edge": [
+     [
+      1577.0,
+      0.66
+     ],
+     [
+      1580.8,
+      1.89
+     ],
+     [
+      1584.5,
+      3.13
+     ],
+     [
+      1587.0,
+      3.95
+     ],
+     [
+      1590.8,
+      5.19
+     ],
+     [
+      1594.5,
+      6.42
+     ],
+     [
+      1598.5,
+      7.66
+     ],
+     [
+      1602.3,
+      8.89
+     ],
+     [
+      1605.8,
+      10.13
+     ]
+    ],
+    "bottom_z": 0.15
+   },
+   "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): aft pen line of the blade and the hinge strip along the post, every 0.4 m; ~2.1 m wide at the heel, ~0.9-1.0 m at z 10; pintle straps drawn",
+   "conf": "med"
+  },
+  "head_z": {
+   "v": 14.7,
+   "src": "sheet 2: tiller (cana) on the 4th deck under the poop; on sheet 1 the blade goes under the counter at z ~10.6",
+   "conf": "low"
+  }
+ },
+ "head": {
+  "rails": {
+   "v": [
+    [
+     [
+      76,
+      15.07
+     ],
+     [
+      95,
+      14.15
+     ],
+     [
+      125,
+      12.92
+     ],
+     [
+      155,
+      12.4
+     ],
+     [
+      190,
+      12.3
+     ],
+     [
+      212,
+      12.5
+     ],
+     [
+      225,
+      13.1
+     ],
+     [
+      229,
+      13.9
+     ]
+    ],
+    [
+     [
+      75,
+      14.35
+     ],
+     [
+      100,
+      13.13
+     ],
+     [
+      130,
+      12.1
+     ],
+     [
+      162,
+      11.64
+     ],
+     [
+      197,
+      11.58
+     ],
+     [
+      220,
+      11.89
+     ],
+     [
+      235,
+      12.6
+     ],
+     [
+      240,
+      13.74
+     ]
+    ],
+    [
+     [
+      75,
+      13.74
+     ],
+     [
+      105,
+      12.3
+     ],
+     [
+      140,
+      11.26
+     ],
+     [
+      175,
+      10.85
+     ],
+     [
+      215,
+      10.7
+     ]
+    ]
+   ],
+   "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): three curved head rails from behind the figure to the bow, read by eye (Renders/measure/p1_head.png)",
+   "conf": "low"
+  },
+  "platform_z": {
+   "v": 10.75,
+   "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): foot of the head timbers (head gratings)",
+   "conf": "low"
+  },
+  "figure": {
+   "v": "crowned rampant lion; crown top px ~60 z ~16.7, scroll foot px ~95 z ~10.5",
+   "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py)",
+   "conf": "med"
+  },
+  "hawse_holes": {
+   "v": [
+    [
+     205,
+     9.72
+    ],
+    [
+     215,
+     9.72
+    ]
+   ],
+   "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): two escobenes",
+   "conf": "high"
+  },
+  "cathead": {
+   "x_px": {
+    "v": 233,
+    "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py): square end face of the pescante de gata",
+    "conf": "high"
+   },
+   "z": {
+    "v": 15.07,
+    "src": "sheet 1 (Plano 1, stcuader, lines E 1:75), sheer view deskewed 1.66 deg; pen line traced (measure_plano1.py)",
+    "conf": "high"
+   },
+   "angle_deg": {
+    "v": null,
+    "src": "elevation not measurable; end face seen square-on (near horizontal)",
+    "conf": "low"
+   },
+   "plan_angle_from_centreline_deg": {
+    "v": 65,
+    "src": "sheet 3 castillo plan: points outboard and a little forward (25 deg from athwartships)",
+    "conf": "med"
+   },
+   "outboard_len": {
+    "v": 1.8,
+    "src": "sheet 3 plan: rail to end",
+    "conf": "med"
+   }
+  },
+  "anchor_droop_deg": {
+   "v": null,
+   "src": "not on plans",
+   "conf": "med"
+  },
+  "anchor": {
+   "v": {
+    "stock_len": 3.64,
+    "shank_len_est": 5.9
+   },
+   "src": "sheet 8 (anclas): oak stock labelled 3640 mm; shank by the Burgos-ft ruler (low)",
+   "conf": "low"
+  }
+ },
+ "stern": {
+  "v": null,
+  "src": "skipped: another agent",
+  "conf": "med"
+ },
+ "notes": [
+  "Усі виміри — з креслень Instituto de Historia y Cultura Naval 1983; скрипти Data/measure_*.py, накладки в Renders/measure/overlay_*.png.",
+  "Седловатість палуб несиметрична: найнижче біля px 700-850, до корми підйом більший (1-ша батарея: 8.96 ніс / 8.27 / 8.87 корма).",
+  "Планшир (rail) уже містить седловатість; генератор додає ще параболу sheer 0.2 — подвійний облік.",
+  "Рангоут Trinidad вищий, ніж у моделі (скопійованої з Victory): клотики 68.4 / 74.1 / 58.5 м від низу кіля (модель 63.0 / 70.4 / 54.9).",
+  "Щогли на Plano 2 майже прямовисні до кіля (фок -0.24 deg, грот +0.22, бізань +0.4); на аркушах 5/6 корпус має диферент 0.74 deg на корму.",
+  "Висоти рей — з Plano 6 (марселі підняті), довжини — з Plano 4 (між нок-бугелями).",
+  "Ватерлінія: аркуші 5/6 дають 6.95 / 7.60, а calado medio у штампі 7.94 — суперечність, див. waterline.note.",
+  "Бізань стоїть на палубі 1-ї батареї (heel 8.8 м), а не на кілі.",
+  "Бушприт без бом-утлегаря: лише baupres + botalon del foque; дві блінда-реї (cebadera, sobrecebadera)."
+ ]
+}

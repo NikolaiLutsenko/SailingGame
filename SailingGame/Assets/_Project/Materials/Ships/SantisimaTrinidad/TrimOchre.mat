@@ -72,15 +72,21 @@ Material:
     - _Smoothness: 0.12
     - _SmoothnessVariation: 0.05
     - _UseNormalMap: 1
-    - _WaterlineY: 0
+    - _WaterlineY: 0.0005054474
     - _Wear: 0.35
     - _WetDarken: 0.6
     - _WetHeight: 1.1
     - _WetSmoothness: 0.55
     m_Colors:
-    - _AOVolumeInvSize: {r: 0.030075189, g: 0.050632913, b: 0.00954654, a: 0}
-    - _AOVolumeMin: {r: -16.59, g: -8.400001, b: -37.424076, a: 0}
+    - _AOVolumeInvSize: {r: 0.027586207, g: 0.049382716, b: 0.010126582, a: 0}
+    - _AOVolumeMin: {r: -18.0369, g: -8.199494, b: -37.54842, a: 0}
     - _BaseColor: {r: 1, g: 0.8962438, b: 0.6342527, a: 1}
+    - _Glow: {r: 0, g: 0, b: 0, a: 0}
+    - _GunThaw: {r: 0, g: 0, b: 0, a: 0}
+    - _GunThawM0: {r: 0, g: 0, b: 0, a: 0}
+    - _GunThawM1: {r: 0, g: 0, b: 0, a: 0}
+    - _GunThawP0: {r: 0, g: 0, b: 0, a: 0}
+    - _GunThawP1: {r: 0, g: 0, b: 0, a: 0}
     - _WeedColor: {r: 0.41999996, g: 0.45999992, b: 0.29999998, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

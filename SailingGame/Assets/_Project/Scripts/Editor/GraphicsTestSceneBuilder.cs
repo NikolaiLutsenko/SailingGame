@@ -100,7 +100,8 @@ namespace SailingGame.EditorTools
         };
 
         // Santisima Trinidad (Tools/Blender/ShipBuilder, ShipProjects/Santisima_Trinidad): four gun decks; origin at the
-        // waterline, keel 7.8 m below it (calado medio 28'6" Burgos), the top (4th) deck 14.0 m above the keel
+        // drawn waterline (sheets 5/6: 6.95 m at the stem, 7.60 m at the post, the model turned 0.66 deg by the stern;
+        // 7.27 m amidships), the top (4th) deck 14.26 m above the keel amidships (issue #105, MECHANICS.md M13.6)
         const string TrinidadFolder = "Assets/_Project/Art/Ships/SantisimaTrinidad";
         static readonly ShipProfile Trinidad = new ShipProfile
         {
@@ -112,9 +113,11 @@ namespace SailingGame.EditorTools
             generatedFolder = TrinidadFolder + "/Generated",
             materialFolder = "Assets/_Project/Materials/Ships/SantisimaTrinidad",
             texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",   // shared textures
-            draft = 7.8f, freeboardToDeck = 6.2f,
-            // four batteries of heavy guns and the ballast of a deeper, wider hull than Victory's
-            centerOfMassBelowWaterline = 4.2f,
+            // draft = the lowest point under the WL ([trim] 7.599: the keel at the post); was 7.8 level (2026-12-12, #105)
+            draft = 7.6f, freeboardToDeck = 6.9f,   // 4th deck 14.26 - WL 7.27, less the camber at the side (was 6.2)
+            // four batteries of heavy guns and the ballast of a deeper, wider hull than Victory's; 0.54 x the draught
+            // amidships as before (4.2 / 7.8): 3.9 now that she floats at 7.27 amidships (proposal, #105)
+            centerOfMassBelowWaterline = 3.9f,
             buoyancyFollowsHeel = true,
             // Complement at Trafalgar (1805): ~1050 (1048 on the muster)
             crewMax = 1050,
