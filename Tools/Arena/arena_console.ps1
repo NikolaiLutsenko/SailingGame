@@ -64,7 +64,7 @@ if ($going.Count -gt 0) {
     $p = Read-Host 'Пари кораблів: Enter = дзеркальні (однаковий корабель з обох боків), 1 = будь-які'
     $pairs = if ($p -eq '1') { '' } else { 'mirror' }
     Write-Host ''
-    $a = @{ Run = $run; Battles = $battles; Workers = $workers }
+    $a = @{ Run = $run; Battles = $battles; Workers = $workers; Big = $true }
     if ($pairs) { $a.Pairs = $pairs }
     & $arena start @a
     if ((Get-RunProcs (Join-Path $dataDir $run)).Count -eq 0) { Write-Host 'Арена не стартувала (див. вище).' -ForegroundColor Red; Wait-Key; exit 1 }

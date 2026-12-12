@@ -8,14 +8,6 @@
         ]
       }
     ],
-    "PreToolUse": [
-      {
-        "matcher": "Bash|PowerShell",
-        "hooks": [
-          { "type": "command", "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$CLAUDE_PROJECT_DIR/Tools/claude-hooks/pre-bash.ps1\"", "timeout": 30 }
-        ]
-      }
-    ],
     "PostToolUse": [
       {
         "matcher": "Bash|PowerShell",

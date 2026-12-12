@@ -33,6 +33,7 @@ param(
     [switch]$Graphics,          # the copies open the graphics card as before (needed for -Extra '-arenaFull' or '-arenaSeaCheck'); default: none (M20.8)
     [switch]$Force,           # start although other copies of the game are running, or with more than -MaxWorkers
     [string]$With = '',         # pair: the other run
+    [switch]$Big,             # a run of 500+ battles: only the user starts it (Arena.bat passes it; CLAUDE.md -> Arena)
     [string]$Exe = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -94,6 +95,10 @@ switch ($Command) {
         $per = [int][math]::Ceiling($cfg.battles / $cfg.workers)   # only for the line below and old reports
         $cfg | Add-Member -NotePropertyName battlesPerWorker -NotePropertyValue $per -Force
         $cfg | Add-Member -NotePropertyName pool -NotePropertyValue $true -Force
+        if ($cfg.battles -ge 500 -and -not $Big) {
+            Write-Host "A run of $($cfg.battles) battles: runs of 500+ are started only by the user (Arena.bat, or -Big). A check run: -Battles under 500."
+            exit 1
+        }
         $cfg | ConvertTo-Json | Set-Content $cfgPath -Encoding utf8
         Remove-Item $stopPath -ErrorAction SilentlyContinue
         $ids = @()
