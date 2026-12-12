@@ -794,12 +794,19 @@ namespace SailingGame.EditorTools
         {
             var root = ship.transform;
             var points = new List<Vector3>(700000);
+            var shell = new List<Vector3>(100000);   // the generated ships' "Hull" part: planking, bulwarks, decks
             foreach (var mf in ship.GetComponentsInChildren<MeshFilter>())
             {
                 var mesh = mf.sharedMesh;
                 if (mesh == null) continue;
                 Matrix4x4 m = root.worldToLocalMatrix * mf.transform.localToWorldMatrix;
-                foreach (var v in mesh.vertices) points.Add(m.MultiplyPoint3x4(v));
+                bool isShell = mf.name == "Hull" || (mf.transform.parent != null && mf.transform.parent.name == "Hull");
+                foreach (var v in mesh.vertices)
+                {
+                    var p = m.MultiplyPoint3x4(v);
+                    points.Add(p);
+                    if (isShell) shell.Add(p);
+                }
             }
             if (points.Count == 0)
             {
@@ -851,17 +858,72 @@ namespace SailingGame.EditorTools
                 float t = (p.z - mzMin) / Mathf.Max(mzMax - mzMin, 0.01f);
                 if (t < 0f || t > 1f) continue;
                 int i = Mathf.Clamp(Mathf.RoundToInt(t * (ShipHull.Slices - 1)), 0, ShipHull.Slices - 1);
-                for (int k = 0; k < ShipHull.Levels; k++)
+                for (int k = 0; k < levelY.Length; k++)
                 {
                     if (Mathf.Abs(p.y - levelY[k]) > band) continue;
                     int idx = i * ShipHull.Levels + k;
                     maskWidths[idx] = Mathf.Max(maskWidths[idx], Mathf.Abs(p.x - cx));
                 }
             }
+            // Over the deck (MECHANICS.md M8.7): the hull shell's half-width at deck + 0, 1, 2, 3 m, from the "Hull" part
+            // only (guns, channels, catheads and carvings stick out past the side). A wide stern above a narrow
+            // waterline is then covered: min(waterline, deck) left the aft ~6 m of the quarterdeck unmasked and the
+            // sea showed over the stern corners. A level the shell does not reach takes the one below it. Ships
+            // without a "Hull" part (Aleksandr) keep min(waterline, deck), as before.
+            int A = ShipHull.AboveDeckLevel;
+            float shellZMin = float.MaxValue, shellZMax = float.MinValue;
+            // Width near the slice itself (within a quarter of the spacing), not over the whole bin: at a fine bow
+            // the bin's widest end overshot the stem by ~1 m. A slice with no shell there takes the whole bin
+            var near = new float[ShipHull.Slices * ShipHull.AboveDeckCount];
+            var whole = new float[ShipHull.Slices * ShipHull.AboveDeckCount];
+            foreach (var p in shell)
+            {
+                if (p.y < deck - band || p.y > deck + ShipHull.AboveDeckCount - 1 + band) continue;
+                shellZMin = Mathf.Min(shellZMin, p.z); shellZMax = Mathf.Max(shellZMax, p.z);
+                float t = (p.z - mzMin) / Mathf.Max(mzMax - mzMin, 0.01f);
+                if (t < 0f || t > 1f) continue;
+                float f = t * (ShipHull.Slices - 1);
+                int i = Mathf.Clamp(Mathf.RoundToInt(f), 0, ShipHull.Slices - 1);
+                bool isNear = Mathf.Abs(f - i) <= 0.25f;
+                for (int k = 0; k < ShipHull.AboveDeckCount; k++)
+                {
+                    if (Mathf.Abs(p.y - (deck + k)) > band) continue;
+                    int idx = i * ShipHull.AboveDeckCount + k;
+                    float w = Mathf.Abs(p.x - cx);
+                    whole[idx] = Mathf.Max(whole[idx], w);
+                    if (isNear) near[idx] = Mathf.Max(near[idx], w);
+                }
+            }
+            for (int i = 0; i < ShipHull.Slices; i++)
+                for (int k = 0; k < ShipHull.AboveDeckCount; k++)
+                {
+                    int idx = i * ShipHull.AboveDeckCount + k;
+                    maskWidths[i * ShipHull.Levels + A + k] = near[idx] > 0f ? near[idx] : whole[idx];
+                }
+            for (int i = 0; i < ShipHull.Slices; i++)
+            {
+                int b = i * ShipHull.Levels;
+                if (shell.Count == 0)
+                {
+                    float old = Mathf.Min(maskWidths[b + 2], maskWidths[b + 3]);
+                    for (int k = 0; k < ShipHull.AboveDeckCount; k++) maskWidths[b + A + k] = old;
+                    continue;
+                }
+                for (int k = 1; k < ShipHull.AboveDeckCount; k++)
+                    if (maskWidths[b + A + k] <= 0f) maskWidths[b + A + k] = maskWidths[b + A + k - 1];
+            }
             hull.maskZMin = mzMin;
             hull.maskZMax = mzMax;
             hull.maskHalfWidths = maskWidths;
+            // the over-deck mask ends where the shell does (BHR's stern balcony and carvings reach past the transom)
+            bool hasShell = shellZMax > shellZMin;
+            hull.maskShellZMin = hasShell ? shellZMin : 0f;
+            hull.maskShellZMax = hasShell ? shellZMax : 0f;
             hull.maskTopY = deck + 5f;
+            Debug.Log(hasShell
+                ? $"[HullMask] {Profile.name}: over the deck from the Hull shell, z {shellZMin:F2}..{shellZMax:F2} (mask {mzMin:F2}..{mzMax:F2}); " +
+                  $"end slices 0 / 15 at deck +0 m: {maskWidths[A]:F2} / {maskWidths[(ShipHull.Slices - 1) * ShipHull.Levels + A]:F2}"
+                : $"[HullMask] {Profile.name}: no Hull part, over the deck min(waterline, deck) as before");
 
             hull.centerX = cx;
             hull.zMin = zMin;
