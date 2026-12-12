@@ -376,6 +376,13 @@ namespace SailingGame.AI
             window.enabled = false;   // closes it: the game is no longer held by it
             foreach (var e in window.ships) if (e.player != null) e.player.gameObject.SetActive(false);
             if (view) Time.timeScale = viewScale; else GoHeadless();
+            if (rollSeed != 0 && !view) Core.BattleRng.Quantum = (double)step * Time.fixedDeltaTime;   // M20.12: the battle clock in whole frames
+            // M20.12: Unity runs a physics step only when the game clock is MORE than a step ahead of the physics clock, so a
+            // copy just started (both clocks 0) spends its first running frame without a step, while every later battle
+            // starts one step behind already and steps at once — the twins were one physics step apart from second 0.
+            // One running frame here, before anything is staged, puts the first battle in the same state as the later ones.
+            if (rollSeed != 0 && !view && !Core.GameTime.Paused && Time.timeAsDouble - Time.fixedTimeAsDouble < Time.fixedDeltaTime * 0.5)
+                yield return null;
             battle.arena = true;
             battle.arenaView = view;
             battle.timeLimit = timeLimit;
@@ -527,6 +534,13 @@ namespace SailingGame.AI
                 // wind object's name, not its instance id, which differs in a scene loaded anew
                 if (rollSeed != 0 && WindSystem.Instance != null) WindSystem.Instance.RestartClock();
                 battle.Begin(BattleManager.BattleMode.Duel);
+                // M20.12 (the ships wake in Begin, ShipBuoyancy.Setup; this is for those awake already): nothing is drawn, so the hulls need no smoothing between physics steps — and the smoothed pose the
+                // logic reads in Update depends on how far the game clock is ahead of the physics clock, which drifts with
+                // the copy's age (0.999999 of a step in a copy just started, 0.996 after one battle): the twins' aim
+                // differed in the sixth digit from second 1
+                if (rollSeed != 0 && !view)
+                    foreach (var ai in new[] { own, foe })
+                        if (ai.TryGetComponent<Rigidbody>(out var body)) body.interpolation = RigidbodyInterpolation.None;
                 a.team = own.Team; b.team = foe.Team;
                 ArenaScenarios.Current?.Staged(own, foe);   // M20.13: the wind, the ground
                 if (Has("-arenaStateDump")) ArenaStateDump.Write(Path.Combine(workerDir, "dumps", $"dump_{k}.txt"), own.gameObject, foe.gameObject);   // M20.12: what the battle before left behind
@@ -542,6 +556,7 @@ namespace SailingGame.AI
                 bool aborted = false;
                 int dbgFrame = 0;   // -arenaStateDump: the state after loading and at battle frames 1-3, 10, 50 too (where the twins part)
                 if (Has("-arenaStateDump")) ArenaStateDump.Write(Path.Combine(workerDir, "dumps", $"dump_{k}_f0.txt"), own.gameObject, foe.gameObject);
+                if (Has("-arenaStateDump")) Debug.Log($"[Arena] clock: battle {k} begins with the game clock {(Time.timeAsDouble - Time.fixedTimeAsDouble) / Time.fixedDeltaTime:F6} steps ahead of physics, scale {Time.timeScale}");
                 while (battle.Outcome == 0)
                 {
                     yield return null;

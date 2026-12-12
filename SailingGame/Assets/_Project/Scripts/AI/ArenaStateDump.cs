@@ -28,7 +28,8 @@ namespace SailingGame.AI
                 string tag = "ship" + s;
                 foreach (var rb in ships[s].GetComponentsInChildren<Rigidbody>(true))
                     sb.Append(tag).Append(" Rigidbody ").Append(Path(rb.transform, ships[s].transform)).Append(" pos ").Append(V(rb.position)).Append(" rot ").Append(V(rb.rotation.eulerAngles))
-                      .Append(" vel ").Append(V(rb.linearVelocity)).Append(" ang ").Append(V(rb.angularVelocity)).Append(" sleeping ").Append(rb.IsSleeping()).Append('\n');
+                      .Append(" vel ").Append(V(rb.linearVelocity)).Append(" ang ").Append(V(rb.angularVelocity)).Append(" sleeping ").Append(rb.IsSleeping())
+                      .Append(" smoothing ").Append(rb.interpolation).Append(" shown at ").Append(V(rb.transform.position)).Append(" turned ").Append(rb.transform.rotation.ToString("R")).Append('\n');
                 foreach (var m in ships[s].GetComponentsInChildren<MonoBehaviour>(true))
                     if (m != null) Fields(sb, tag + " " + m.GetType().Name + " " + Path(m.transform, ships[s].transform), m, now);
             }

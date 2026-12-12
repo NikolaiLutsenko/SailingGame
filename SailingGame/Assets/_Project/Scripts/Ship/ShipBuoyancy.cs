@@ -99,7 +99,10 @@ namespace SailingGame.Ship
             float mass = WaterDensity * waterplaneArea * hull.Draft;
             rb.mass = mass;
             rb.useGravity = true;
-            rb.interpolation = RigidbodyInterpolation.Interpolate;
+            // The arena's roll seed without a picture (M20.12): no smoothing between physics steps — the smoothed pose, which
+            // the logic reads in Update, depends on how far the game clock is ahead of the physics clock, and that drifts
+            // with the copy's age (the twins' aim differed in the sixth digit)
+            rb.interpolation = SailingGame.Core.Looks.Off && SailingGame.Core.BattleRng.Quantum > 0.0 ? RigidbodyInterpolation.None : RigidbodyInterpolation.Interpolate;
             rb.linearDamping = horizontalDrag;
             rb.angularDamping = angularDrag;
 

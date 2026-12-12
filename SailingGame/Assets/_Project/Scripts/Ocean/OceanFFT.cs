@@ -209,7 +209,7 @@ namespace SailingGame.Ocean
                 cpu.Begin(now, choppiness);
             }
             if (cpu.Take()) Readbacks++;
-            cpu.Begin(now + SimulateEvery * Time.deltaTime, choppiness);
+            cpu.Begin(now + SimulateEvery * SailingGame.Core.BattleRng.Delta, choppiness);
             OceanTime = now;
             lastSimTime = now;
             cpuValid = true;

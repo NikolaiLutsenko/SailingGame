@@ -121,9 +121,68 @@ namespace SailingGame.EditorTools
             hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "HullBlack", "HullRed", "HullWhite", "BottomWood" }, maxAboveDeck = 3f },
         };
 
+        // Bon Homme Richard (Tools/Blender/ShipBuilder, ShipProjects/Bon_Homme_Richard): John Paul Jones's frigate, 1779, a
+        // converted French East Indiaman; origin at the waterline, keel 5.45 m below it (19 ft), the upper deck 11.5 m above
+        // the keel. 42 guns: six 18-pdrs low aft, 28 12-pdrs on the gun deck, eight 9-pdrs on the forecastle and quarterdeck
+        const string RichardFolder = "Assets/_Project/Art/Ships/BonHommeRichard";
+        static readonly ShipProfile Richard = new ShipProfile
+        {
+            name = "BonHommeRichard",
+            title = "Bon Homme Richard (1779)",
+            nation = Nation.USA,
+            note = "Американський фрегат Джона Пола Джонса: колишній індіамен, 42 гармати, 380 людей.",
+            modelPath = RichardFolder + "/BonHommeRichard.gltf",
+            generatedFolder = RichardFolder + "/Generated",
+            materialFolder = "Assets/_Project/Materials/Ships/BonHommeRichard",
+            texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",   // shared textures
+            draft = 5.45f, freeboardToDeck = 6.05f,
+            // one battery of 12-pdrs and a few 18-pdrs low aft: Victory's 3.6 m scaled by the draft (5.45 / 6.6)
+            centerOfMassBelowWaterline = 3.0f,
+            buoyancyFollowsHeel = true,
+            // Complement at Flamborough Head (1779): ~380 (Wikipedia)
+            crewMax = 380,
+            // An old merchant hull of ~1000 t (Victory ~3500 t): stouter than the light rowing frigate, far below a
+            // first-rate; her timbers were old and weak (she sank after the battle), so the hull is not much tougher than
+            // the frigate's per hit
+            hullToughness = 1.2f, rigToughness = 1.2f,
+            hullHP = 1800f,
+            buildRig = (ship, hull) => VictoryRigBuilder.Build(ship, hull, RichardFolder + "/BonHommeRichard.rig.json",
+                                                               RichardFolder + "/BonHommeRichard_LOD.gltf", RichardFolder + "/Generated"),
+            hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "HullBlack", "HullOchre", "BottomWood", "HullWhite" }, maxAboveDeck = 3f },
+        };
+
+        // HMS Ajax (Tools/Blender/ShipBuilder, ShipProjects/HMS_Ajax): the Euromodel kit's "Fregata inglese AIAX", 1765
+        // version - a frigate of one covered battery (the historical Ajax of 1767 was a 74, see the project NOTES.md);
+        // origin at the waterline, keel 4.66 m below it, the upper deck ~7.9 m above the keel. 38 guns: 26 12-pdrs on
+        // the battery deck, eight 4-pdrs on the quarterdeck and four on the forecastle
+        const string AjaxFolder = "Assets/_Project/Art/Ships/HMSAjax";
+        static readonly ShipProfile Ajax = new ShipProfile
+        {
+            name = "HMSAjax",
+            title = "HMS Ajax (1765)",
+            nation = Nation.England,
+            note = "Британський фрегат: одна батарейна палуба 12-фунтових гармат, 38 гармат, 260 людей.",
+            modelPath = AjaxFolder + "/HMSAjax.gltf",
+            generatedFolder = AjaxFolder + "/Generated",
+            materialFolder = "Assets/_Project/Materials/Ships/HMSAjax",
+            texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",   // shared textures
+            draft = 4.66f, freeboardToDeck = 3.2f,
+            // one battery of 12-pdrs and the ballast: Victory's 3.6 m scaled by the draft (4.66 / 6.6)
+            centerOfMassBelowWaterline = 2.55f,
+            buoyancyFollowsHeel = true,
+            // Complement of a 32-36 gun 12-pdr frigate of the 1760s: 220-260 (proposal: 260 for 38 guns)
+            crewMax = 260,
+            // A ~700 t frigate (Victory ~3500 t, Bon Homme Richard ~1000 t): a little stouter than the light Aleksandr
+            hullToughness = 1.15f, rigToughness = 1.15f,
+            hullHP = 1400f,
+            buildRig = (ship, hull) => VictoryRigBuilder.Build(ship, hull, AjaxFolder + "/HMSAjax.rig.json",
+                                                               AjaxFolder + "/HMSAjax_LOD.gltf", AjaxFolder + "/Generated"),
+            hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "HullBlack", "HullOchre", "BottomWood", "HullWhite" }, maxAboveDeck = 3f },
+        };
+
         static ShipProfile Profile = Frigate;
         /// <summary>Every ship of the game, in the order of the choice window; the first one is the default.</summary>
-        static ShipProfile[] AllShips => new[] { Frigate, Victory, Trinidad };
+        static ShipProfile[] AllShips => new[] { Frigate, Victory, Trinidad, Richard, Ajax };
         public const string GameScenePath = "Assets/_Project/Scenes/Game.unity";
         /// <summary>Aim overlay and spray materials: made once per scene build (every ship refers to the same ones).</summary>
         static bool sharedMaterialsMade;

@@ -73,9 +73,20 @@ namespace SailingGame.Core
 
         /// <summary>Seconds since the battle began (the arena's roll seed), else Time.time: a clock that is the same in the
         /// same battle of two runs however long the copy has run.</summary>
-        public static float Time => clock ? (float)(UnityEngine.Time.timeAsDouble - startD) : UnityEngine.Time.time;
+        public static float Time => clock ? Whole(UnityEngine.Time.timeAsDouble - startD, Quantum) : UnityEngine.Time.time;
+        /// <summary>
+        /// Seconds of game time in a frame when every frame is the same length (the arena without a picture: the frame is
+        /// a whole number of physics steps), else 0. With it the battle clock is a whole number of frames, and the physics
+        /// clock a whole number of steps: Unity's own clock is not — after 800 s of play "now − the battle's start" differs
+        /// in the last digits from the same moment in a copy just started, and so did the phase of the waves (measured
+        /// 2026-12-12: the twins' aim differed in the sixth digit from second 1).
+        /// </summary>
+        public static double Quantum;
+        static float Whole(double t, double q) => q > 0.0 ? (float)(System.Math.Round(t / q) * q) : (float)t;
+        /// <summary>Time.deltaTime; with <see cref="Quantum"/> and the battle clock — exactly one frame while the game runs.</summary>
+        public static float Delta => clock && Quantum > 0.0 && UnityEngine.Time.deltaTime > 0f && !UnityEngine.Time.inFixedTimeStep ? (float)Quantum : UnityEngine.Time.deltaTime;
         /// <summary>The physics clock the same way (Time.fixedTime off).</summary>
-        public static float FixedTime => clock ? (float)(UnityEngine.Time.fixedTimeAsDouble - fixedStartD) : UnityEngine.Time.fixedTime;
+        public static float FixedTime => clock ? Whole(UnityEngine.Time.fixedTimeAsDouble - fixedStartD, Quantum > 0.0 ? UnityEngine.Time.fixedDeltaTime : 0.0) : UnityEngine.Time.fixedTime;
         /// <summary>Frames since the battle began (the roll seed), else Time.frameCount.</summary>
         public static int Frame => clock ? UnityEngine.Time.frameCount - frame0 : UnityEngine.Time.frameCount;
         /// <summary>Time.time at which the battle began (0 when off): Time.time − Epoch is the battle clock.</summary>
@@ -182,6 +193,7 @@ namespace SailingGame.Core
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics()
         {
+            Quantum = 0.0;
             On = false;
             clock = false;
             PerturbAt = -1f;
@@ -204,7 +216,7 @@ namespace SailingGame.Core
     {
         public static float time => BattleRng.Time;
         public static float fixedTime => BattleRng.FixedTime;
-        public static float deltaTime => UnityEngine.Time.deltaTime;
+        public static float deltaTime => BattleRng.Delta;
         public static float fixedDeltaTime => UnityEngine.Time.fixedDeltaTime;
         public static float unscaledDeltaTime => UnityEngine.Time.unscaledDeltaTime;
         public static float realtimeSinceStartup => UnityEngine.Time.realtimeSinceStartup;
