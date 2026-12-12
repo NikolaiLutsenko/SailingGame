@@ -169,6 +169,7 @@ namespace SailingGame.World
                         eye.y = Mathf.Max(eye.y, 12f);
                         main.transform.SetPositionAndRotation(eye, Quaternion.Euler(-pitch, bearing + view, 0f));
                         Debug.Log($"[Capture] view {view:F0}° from the sun's bearing, pitch {pitch:F0}°, at {eye:F0}");
+                        FindAnyObjectByType<SailingGame.Weather.WeatherClouds>()?.LogStorms(eye, bearing);
                     }
                     // -captureNoIslands (issue #58): no land and no flora drawn, so they add no noise to a sky measurement
                     if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureNoIslands") >= 0)

@@ -346,6 +346,29 @@ namespace SailingGame.Weather
             Graphics.ExecuteCommandBuffer(timedCmd);
         }
 
+        /// <summary>The cumulonimbus round the camera to the log (issue #58: a perf view pointed at one): distance and
+        /// the -captureView angle from the sun's bearing.</summary>
+        public void LogStorms(Vector3 eye, float sunBearing) { stormLog = (eye, sunBearing); stormLogFrame = Time.frameCount + 2; }
+        (Vector3 eye, float bearing)? stormLog;
+        int stormLogFrame;   // a frame or two on: the cumulonimbus placed for a reseed done this frame
+
+        void WriteStormLog(Vector3 eye, float sunBearing)
+        {
+            var list = new System.Collections.Generic.List<(float dist, string text)>();
+            for (int i = 0; i < storms.Sent; i++)
+            {
+                storms.ReadCell(i, out var air, out float radius, out float presence);
+                if (presence <= 0f) continue;
+                var d = air + drift - new Vector2(eye.x, eye.z);
+                float view = Mathf.DeltaAngle(0f, Mathf.Atan2(d.x, d.y) * Mathf.Rad2Deg - sunBearing);
+                list.Add((d.magnitude, $"{d.magnitude / 1000f:F0} km at view {view:F0}° (r {radius / 1000f:F1} km)"));
+            }
+            list.Sort((a, b) => a.dist.CompareTo(b.dist));
+            var sb = new System.Text.StringBuilder($"[Weather] cumulonimbus nearest the camera ({list.Count}):");
+            for (int i = 0; i < Mathf.Min(6, list.Count); i++) sb.Append(i == 0 ? " " : "; ").Append(list[i].text);
+            Debug.Log(sb.ToString());
+        }
+
         /// <summary>
         /// The clouds from a seed (-captureCloudSeed, issue #58): their clock and the point of the air over the camera,
         /// so a perf scene meets the same clouds in every run, whatever the map; another seed, other clouds. The maps are
@@ -435,6 +458,7 @@ namespace SailingGame.Weather
             // shadow's ceiling at the tallest of them
             storms.Update(look.storms, look.stormSize, look.anvils, new Vector2(c.x, c.z) - drift, look.baseHeight, layer.y, Mathf.Max(farDistance, maxDistance));
             storms.Bind(cs);
+            if (stormLog.HasValue && Time.frameCount >= stormLogFrame) { WriteStormLog(stormLog.Value.eye, stormLog.Value.bearing); stormLog = null; }
             var storm = new Vector4(storms.Tallest, 0f, 1f, 0f);   // z 1: the cumulonimbus with the coarse 3D level
             cs.SetVector(StormId, storm);
             Shader.SetGlobalVector(StormId, storm);
