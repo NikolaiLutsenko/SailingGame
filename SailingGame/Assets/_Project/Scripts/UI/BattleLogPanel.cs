@@ -17,6 +17,7 @@ namespace SailingGame.UI
     ///   and every move scored (good / bad over the next 20 s, both ships).
     /// 40% see-through; solid while the mouse is over it (a click there does not fire the guns). Cleared when a battle
     /// begins. Made by itself at start.
+    /// In a visual-check run (M11.10) a third button and the check list in the log's place, open from the start.
     /// </summary>
     public class BattleLogPanel : MonoBehaviour
     {
@@ -70,6 +71,7 @@ namespace SailingGame.UI
         readonly Dictionary<int, Volley> byVolley = new Dictionary<int, Volley>();
         float battleStart;
         bool full;
+        bool check;   // the check list is shown, not the log (M11.10)
         Vector2 scroll;
         GUIStyle text, title, small, wrap, tab;
 
@@ -90,7 +92,7 @@ namespace SailingGame.UI
         public static bool Blocks(Vector2 mouseScreen)
         {
             var gui = new Vector2(mouseScreen.x, Screen.height - mouseScreen.y);
-            return (panel.width > 0f && panel.Contains(gui)) || (buttons.width > 0f && buttons.Contains(gui));
+            return (panel.width > 0f && panel.Contains(gui)) || (buttons.width > 0f && buttons.Contains(gui)) || RunTimer.Blocks(gui);
         }
 
         void OnEnable()
@@ -105,6 +107,7 @@ namespace SailingGame.UI
             ShipCollisions.HitShore += OnHitShore;
             ShipCollisions.Shoal += OnShoal;
             battleStart = Time.time;
+            if (CheckList.Loaded) { open = check = true; slide = 1f; }
         }
 
         void OnDisable()
@@ -130,8 +133,10 @@ namespace SailingGame.UI
         /// <summary>A tab's button: opens the log on that tab, closes it if that tab is already up, else switches.</summary>
         void Toggle(bool wantFull)
         {
-            if (open && full == wantFull) { open = false; return; }
+            if (open && !check && full == wantFull) { open = false; return; }
             if (full != wantFull) scroll = Vector2.zero;
+            check = false;
+            CheckList.Unfocus();
             full = wantFull;
             open = true;
         }
@@ -370,29 +375,51 @@ namespace SailingGame.UI
             var rFull = new Rect(Screen.width - margin - bw2, Screen.height - margin - bh, bw2, bh);
             var rShort = new Rect(rFull.x - 6f - bw1, rFull.y, bw1, bh);
             buttons = Rect.MinMaxRect(rShort.xMin, rShort.yMin, rFull.xMax, rFull.yMax);
-            GUI.color = new Color(1f, 1f, 1f, open && !full ? 1f : 0.75f);
+            if (CheckList.Loaded)
+            {
+                float bw3 = 96f * Mathf.Max(k, 0.75f);
+                var rCheck = new Rect(rShort.x - 6f - bw3, rFull.y, bw3, bh);
+                buttons.xMin = rCheck.xMin;
+                GUI.color = new Color(1f, 1f, 1f, open && check ? 1f : 0.75f);
+                if (GUI.Button(rCheck, "Перевірка", tab))
+                {
+                    if (open && check) { open = false; CheckList.Unfocus(); }
+                    else open = check = true;
+                }
+            }
+            GUI.color = new Color(1f, 1f, 1f, open && !check && !full ? 1f : 0.75f);
             if (GUI.Button(rShort, "Лог", tab)) Toggle(false);
-            GUI.color = new Color(1f, 1f, 1f, open && full ? 1f : 0.75f);
+            GUI.color = new Color(1f, 1f, 1f, open && !check && full ? 1f : 0.75f);
             if (GUI.Button(rFull, "Повний лог", tab)) Toggle(true);
             GUI.color = keep;
             if (slide <= 0f) { panel = default; return; }   // closed: nothing laid out or drawn
+
+            // The check list: as tall as it needs, up to 70% of the screen
+            if (check) h = Mathf.Min(CheckList.Height(w - 26f, lh, text.fontSize) + 16f + lh, Screen.height * 0.7f);
 
             // The panel above the buttons, sliding up from below the screen's edge
             float restY = buttons.yMin - 6f - h;
             float e01 = 1f - (1f - slide) * (1f - slide) * (1f - slide);   // ease out
             panel = new Rect(Screen.width - w - margin, Mathf.Lerp(Screen.height + 4f, restY, e01), w, h);
             bool hover = panel.Contains(Event.current.mousePosition);
-            float a = hover ? 1f : idleOpacity;
+            float a = hover ? 1f : check ? 0.9f : idleOpacity;
 
             GUI.color = new Color(0.05f, 0.06f, 0.08f, 0.8f * a);
             GUI.DrawTexture(panel, HudIcons.White);
 
             // Header: the title of the tab shown
             GUI.color = new Color(1f, 1f, 1f, a);
-            GUI.Label(new Rect(panel.x + 8f, panel.y + 4f, w - 16f, lh), full ? "ПОВНИЙ ЛОГ БОЮ" : "ЛОГ БОЮ", title);
+            GUI.Label(new Rect(panel.x + 8f, panel.y + 4f, w - 16f, lh), check ? "ПЕРЕВІРИТИ: " + CheckList.Title : full ? "ПОВНИЙ ЛОГ БОЮ" : "ЛОГ БОЮ", title);
+
+            var view = new Rect(panel.x + 4f, panel.y + 8f + lh, w - 8f, h - 12f - lh);
+            if (check)
+            {
+                CheckList.Draw(view, lh, text.fontSize, a);
+                GUI.color = keep;
+                return;
+            }
 
             // The rows: heights first (the scroll view needs the whole height)
-            var view = new Rect(panel.x + 4f, panel.y + 8f + lh, w - 8f, h - 12f - lh);
             float inner = view.width - 18f;
             float total = 0f;
             foreach (var e in entries) total += RowHeight(e, lh, inner);

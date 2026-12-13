@@ -113,7 +113,7 @@ namespace SailingGame.MapGen
             ulong sPlunge = MapHash.Hash(seed, 0xB0C7);
 
             // rows in parallel: each writes only its own cells of outH, reads h0 / h (untouched until the end)
-            System.Threading.Tasks.Parallel.For(0, res, j =>
+            System.Threading.Tasks.Parallel.For(0, res, SailingGame.MapGen.MapThreads.Options, j =>
             {
                 float z = map.WorldZ(j);
                 for (int i = 0; i < res; i++)

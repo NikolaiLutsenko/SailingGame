@@ -45,6 +45,7 @@ namespace SailingGame.Core
             if (kb != null && kb.f3Key.wasPressedThisFrame && (kb.leftCtrlKey.isPressed || kb.rightCtrlKey.isPressed))
             {
                 if (Running) Stop("stopped");
+                else if (kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed) BeginOcean();
                 else Begin();
             }
             if (!Running || Time.realtimeSinceStartup < phaseEnd) return;
@@ -58,7 +59,7 @@ namespace SailingGame.Core
             }
             // A step measured: log it, turn the part back on, go on
             bool partOff = (index & 1) == 1;
-            monitor.FlushNow("sweep " + (partOff ? steps[index / 2].name + " off" : "full"));
+            monitor.FlushNow("sweep " + viewTag + (partOff ? steps[index / 2].name + " off" : "full"));
             if (partOff) steps[index / 2].on();
             index++;
             if (index > steps.Count * 2) { Stop("done"); return; }
@@ -104,6 +105,179 @@ namespace SailingGame.Core
                     if (n.Length > 0 && (st.name.Equals(n, StringComparison.OrdinalIgnoreCase)
                         || st.name.StartsWith(n + "(", StringComparison.OrdinalIgnoreCase))) { st.off(); back.Add(st.on); done.Add(st.name); break; }
             return () => { for (int i = back.Count - 1; i >= 0; i--) back[i](); };
+        }
+
+        /// <summary>
+        /// #118 (a tool kept for the sea's work, the user's decision). Ctrl+Shift+F3: the sea only, from whatever view the
+        /// player picked: the whole sea off (first and last, for the noise), then its parts one at a time — the wave
+        /// simulation, the depth passes, the islands' mirror — and the sea's settings.
+        /// </summary>
+        public void BeginOcean() => BeginOcean(null);
+
+        /// <param name="only">Step keys to keep (ocean, sim, depthonly, depthnormals, mirror, seaaniso4,
+        /// ripple150, …: the name after "ocean"/"ocean_"); null = all. The whole sea stays first and last if kept.</param>
+        public void BeginOcean(string[] only)
+        {
+            var all = BuildSteps();
+            var ocean = all.Find(st => st.name.StartsWith("ocean("));
+            if (ocean.name == null) { Debug.Log("[Perf] sea sweep: no sea in the scene"); return; }
+            var mats = new List<Material>();
+            foreach (var o in FindObjectsByType<OceanSurface>(FindObjectsSortMode.None))
+                foreach (var r in o.GetComponentsInChildren<Renderer>(true))
+                    foreach (var m in r.sharedMaterials)
+                        if (m != null && m.shader.name.Contains("Ocean") && !mats.Contains(m)) mats.Add(m);
+
+            steps = new List<Step> { ocean };
+            steps.Add(new Step { name = "oceanSim", off = () => OceanFFT.SimulateEvery = int.MaxValue, on = () => OceanFFT.SimulateEvery = 1 });
+            foreach (var pass in new[] { "DepthOnly", "DepthNormals" })
+                steps.Add(new Step
+                {
+                    name = "ocean" + pass,
+                    off = () => { foreach (var m in mats) m.SetShaderPassEnabled(pass, false); },
+                    on = () => { foreach (var m in mats) m.SetShaderPassEnabled(pass, true); },
+                });
+            var mirror = all.Find(st => st.name == "oceanMirror");
+            if (mirror.name != null) steps.Add(mirror);
+            // The settings (#118): the sea's anisotropic filtering and how far its ripples are drawn, against the current
+            foreach (int level in new[] { 1, 2, 4, 8 })
+                steps.Add(new Step
+                {
+                    name = "ocean_seaaniso" + level,
+                    off = () => GameSettings.ApplySeaAniso(level),
+                    on = () => GameSettings.ApplySeaAniso(GameSettings.SeaAniso),
+                });
+            foreach (float reach in new[] { 400f, 150f, -1f })
+                steps.Add(new Step
+                {
+                    name = "ocean_ripple" + (reach < 0f ? "off" : reach.ToString("F0")),
+                    off = () => GameSettings.ApplyRipple(reach),
+                    on = () => GameSettings.ApplyRipple(GameSettings.RippleReach),
+                });
+            steps.Add(ocean);
+            if (only != null)
+                steps.RemoveAll(st => Array.IndexOf(only, StepKey(st.name)) < 0);
+            if (steps.Count == 0) { Debug.Log("[Perf] sea sweep: no step left"); return; }
+            // The clouds and the rain stand still for the run: moving, the full scene drifted by ~1 ms in 3 min
+            var clouds = SailingGame.Weather.WeatherClouds.Instance;
+            if (clouds != null && !clouds.probeFreeze)
+            {
+                clouds.probeFreeze = true;
+                afterStop = () => clouds.probeFreeze = false;
+            }
+            Run();
+        }
+
+        static string StepKey(string name)
+        {
+            if (name.StartsWith("ocean(")) return "ocean";
+            if (name.StartsWith("ocean_")) return name.Substring(6);
+            return name.StartsWith("ocean") ? name.Substring(5).ToLowerInvariant() : name;
+        }
+
+        System.Action afterStop;
+        string viewTag = "";   // the bench's view, in front of every perf.log line of the sweep
+
+        /// <summary>
+        /// #118 (kept, as Ctrl+Shift+F3). -captureOcean (IslandViewCapture, after the weather is set): the sea alone —
+        /// no terrain, flora, ships or guns — from fixed views by the player's ship, short steps, then back to the caller
+        /// (which quits). -oceanViews sun,away,down (default sun,away); -oceanSteps keys (BeginOcean; default below).
+        /// </summary>
+        public System.Collections.IEnumerator OceanBench()
+        {
+            string[] views = ArgList("-oceanViews", "sun,away");
+            string[] keys = ArgList("-oceanSteps", "ocean,seaaniso1,seaaniso2,seaaniso4,seaaniso8,ripple400,ripple150,rippleoff");
+            // -oceanShots: no measuring — the same frame of every view photographed with each of the sea's settings, the
+            // whole scene in it (islands and ships as in the game), for judging the look
+            bool shots = Array.IndexOf(Environment.GetCommandLineArgs(), "-oceanShots") >= 0;
+            if (shots) { yield return OceanShots(views); yield break; }
+
+            foreach (var t in FindObjectsByType<Terrain>(FindObjectsSortMode.None)) { t.drawHeightmap = false; t.drawTreesAndFoliage = false; }
+            SailingGame.World.IslandFlora.SweepHidden = true;
+            SailingGame.World.IslandFlora.SweepImpostorsHidden = true;
+            CannonInstancer.SweepHidden = true;
+            HitEffects.SweepHidden = true;
+            foreach (var h in FindObjectsByType<ShipHull>(FindObjectsSortMode.None))
+                foreach (var r in h.GetComponentsInChildren<Renderer>()) r.enabled = false;   // the hulls' masks stay
+
+            var cam = FindFirstObjectByType<SailingGame.CameraControl.ShipCamera>();
+            Vector3 at = cam != null && cam.target != null ? cam.target.position : Vector3.zero;
+            at.y = 15f;
+            Vector3 sun = RenderSettings.sun != null ? -RenderSettings.sun.transform.forward : Vector3.forward;
+            float sunYaw = Mathf.Atan2(sun.x, sun.z) * Mathf.Rad2Deg;
+            float wasSettle = settle, wasMeasure = measure;
+            settle = 0.5f; measure = 2.5f;   // the frame is still and steady (±0.05 ms): a short window is enough
+
+            foreach (var v in views)
+            {
+                float yaw = v == "away" ? sunYaw + 180f : v == "side" ? sunYaw + 90f : sunYaw;
+                float pitch = v == "down" ? 35f : 6f;   // down: the near sea fills the frame (foam, ripples)
+                var pose = new SailingGame.CameraControl.CameraPose(at, Quaternion.Euler(pitch, yaw, 0f), 60f);
+                if (cam != null) cam.Director = dt => pose;
+                float until = Time.realtimeSinceStartup + 1.5f;
+                while (Time.realtimeSinceStartup < until) yield return null;
+                viewTag = v + " ";
+                monitor.Note($"=== ocean bench view {v}: yaw {yaw:F0}° pitch {pitch:F0}°, camera at {at.x:F0},{at.z:F0}, sun {Mathf.Asin(Mathf.Clamp(sun.y, -1f, 1f)) * Mathf.Rad2Deg:F0}° up ===");
+                BeginOcean(keys);
+                while (Running) yield return null;
+            }
+            viewTag = "";
+            settle = wasSettle; measure = wasMeasure;
+            if (cam != null) cam.Director = null;
+        }
+
+        /// <summary>#118 (kept with the bench): A/B photos of the sea's settings — Screenshots/oceanAB/&lt;time&gt;/&lt;view&gt;_&lt;setting&gt;.png
+        /// next to the game. The game stands paused, so the waves are the same in every photo of a view.</summary>
+        System.Collections.IEnumerator OceanShots(string[] views)
+        {
+            var settings = new (string name, int aniso, float ripple)[]
+            {
+                ("base_aniso16", 16, 0f), ("aniso2", 2, 0f), ("anisoOff", 1, 0f), ("rippleOff", 16, -1f),
+            };
+            string dir = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "Screenshots", "oceanAB", DateTime.Now.ToString("HHmmss")));
+            System.IO.Directory.CreateDirectory(dir);
+            GameTime.Hold(this);
+            var clouds = WeatherClouds.Instance;
+            bool wasFrozen = clouds != null && clouds.probeFreeze;
+            if (clouds != null) clouds.probeFreeze = true;
+
+            var cam = FindFirstObjectByType<SailingGame.CameraControl.ShipCamera>();
+            Vector3 at = cam != null && cam.target != null ? cam.target.position : Vector3.zero;
+            at.y = 15f;
+            Vector3 sun = RenderSettings.sun != null ? -RenderSettings.sun.transform.forward : Vector3.forward;
+            float sunYaw = Mathf.Atan2(sun.x, sun.z) * Mathf.Rad2Deg;
+            foreach (var v in views)
+            {
+                float yaw = v == "away" ? sunYaw + 180f : v == "side" ? sunYaw + 90f : sunYaw;
+                float pitch = v == "down" ? 35f : 6f;
+                var pose = new SailingGame.CameraControl.CameraPose(at, Quaternion.Euler(pitch, yaw, 0f), 60f);
+                if (cam != null) cam.Director = dt => pose;
+                foreach (var st in settings)
+                {
+                    GameSettings.ApplySeaAniso(st.aniso);
+                    GameSettings.ApplyRipple(st.ripple);
+                    float until = Time.realtimeSinceStartup + 1.5f;   // the camera settles, a new variant compiles
+                    while (Time.realtimeSinceStartup < until) yield return null;
+                    yield return new WaitForEndOfFrame();
+                    var shot = ScreenCapture.CaptureScreenshotAsTexture();
+                    System.IO.File.WriteAllBytes(System.IO.Path.Combine(dir, $"{v}_{st.name}.png"), shot.EncodeToPNG());
+                    Destroy(shot);
+                }
+            }
+            GameSettings.ApplySeaAniso(GameSettings.SeaAniso);
+            GameSettings.ApplyRipple(GameSettings.RippleReach);
+            if (cam != null) cam.Director = null;
+            if (clouds != null) clouds.probeFreeze = wasFrozen;
+            GameTime.Release(this);
+            monitor.Note("[ocean shots] → " + dir);
+            Debug.Log("[ocean shots] → " + dir);
+        }
+
+        static string[] ArgList(string name, string fallback)
+        {
+            var args = Environment.GetCommandLineArgs();
+            int k = Array.IndexOf(args, name);
+            string s = k >= 0 && k + 1 < args.Length && !args[k + 1].StartsWith("-") ? args[k + 1] : fallback;
+            return s.ToLowerInvariant().Split(',');
         }
 
         void Run()
@@ -164,6 +338,8 @@ namespace SailingGame.Core
             index = -1;
             QualitySettings.vSyncCount = wasSync;
             SailingGame.Core.GameTime.Release(this);
+            afterStop?.Invoke();
+            afterStop = null;
             monitor.Note($"=== sweep {why} ===");
             Debug.Log("[Perf] sweep " + why);
         }

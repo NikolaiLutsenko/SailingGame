@@ -4224,7 +4224,11 @@ MonoBehaviour:
   aim:
     eyeHeight: 2
     towardBow: 1
-    fov: 20
+    horizontalFov: 35
+    wideStepBack: 1
+    wideStepBackMax: 0.7
+    mastClear: 15
+    mastRadius: 0.6
     shroudEdge: 0.85
     lookDown: 3
     tilt: 0.3

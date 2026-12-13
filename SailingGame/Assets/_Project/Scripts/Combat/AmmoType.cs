@@ -13,6 +13,13 @@ namespace SailingGame.Combat
     [CreateAssetMenu(menuName = "SailingGame/Ammo Type", fileName = "Ammo")]
     public class AmmoType : ScriptableObject
     {
+        /// <summary>
+        /// Every hit of every shot does this many times what its numbers say (ShipDamage.ApplyHit): hull HP, men, rig and
+        /// canvas, guns, the rudder, the leak, the chance of a fire. 2026-12-13 (the user's balance decision): 1 -> 1.2
+        /// (MECHANICS.md M1.1). One number here rather than in every asset (Data/Ammo) and every default below.
+        /// </summary>
+        public const float HitScale = 1.2f;
+
         public AmmoKind kind;
         public string displayName = "Round shot";
 

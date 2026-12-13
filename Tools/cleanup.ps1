@@ -69,6 +69,9 @@ if (Test-Path $bench) {
         Remove-Item $_.FullName -Recurse -Force -Confirm:$false
     }
 }
+# Check lists of visual runs (lock.ps1 launch -Checklist), older than 3 days.
+$checks = Join-Path $env:LOCALAPPDATA 'SailingGame\checks'
+if (Test-Path $checks) { Get-ChildItem $checks -File | Where-Object LastWriteTime -lt $cut3 | Remove-Item -Force -Confirm:$false }
 
 # 5. Arena runs: delete only the ones named with -Arena (the user agreed); list the rest.
 $arenaDir = Join-Path $root 'ArenaData'

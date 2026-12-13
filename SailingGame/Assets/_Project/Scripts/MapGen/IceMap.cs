@@ -70,7 +70,7 @@ namespace SailingGame.MapGen
 
             // how far into the ice a spot is, m (< 0: open water)
             var into = new float[n];
-            System.Threading.Tasks.Parallel.For(0, res, j =>
+            System.Threading.Tasks.Parallel.For(0, res, SailingGame.MapGen.MapThreads.Options, j =>
             {
                 float z = ice.origin + (j + 0.5f) * ice.cell;
                 for (int i = 0; i < res; i++)
@@ -94,7 +94,7 @@ namespace SailingGame.MapGen
             var sorted = (float[])into.Clone();
             Array.Sort(sorted);
             float cut = sorted[Math.Min(n - 1, Math.Max(0, (int)((1f - target) * n)))];
-            System.Threading.Tasks.Parallel.For(0, res, j =>
+            System.Threading.Tasks.Parallel.For(0, res, SailingGame.MapGen.MapThreads.Options, j =>
             {
                 float z = ice.origin + (j + 0.5f) * ice.cell;
                 for (int i = 0; i < res; i++)

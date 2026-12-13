@@ -37,9 +37,9 @@ MonoBehaviour:
   splinterScale: 0.5
   hullDamage: 0.2
   hullHPScale: 0.3
-  mastDamage: 3.3
-  yardDamage: 4.4
-  sailDamage: 11
+  mastDamage: 3.8
+  yardDamage: 5.05
+  sailDamage: 12.65
   rigDamageSailsSet: 1.2
   rigDamageSailsFurled: 0.4
   gunDamage: 0.3

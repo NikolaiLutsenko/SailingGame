@@ -254,9 +254,20 @@ namespace SailingGame.Weather
         /// <summary>The rain's pass is in the main camera's frame now: it lays the sun shafts over too.</summary>
         public bool Drawn { get; private set; }
 
+        const string SeaRainKeyword = "OCEAN_RAIN";
+        static bool seaRainOn;
+
         void OnCamera(ScriptableRenderContext context, Camera cam)
         {
             if (cam != Camera.main) return;
+            // #118: the sea's rain (rings, dull mirror, rain in the mirror) only while the setting has rain — far
+            // showers alone gave the sea little, and its code cost the whole sea ≈ 2 ms on a weak card
+            bool seaRain = show && strength > 0f && mode != RainMode.None;
+            if (seaRain != seaRainOn)
+            {
+                seaRainOn = seaRain;
+                if (seaRain) Shader.EnableKeyword(SeaRainKeyword); else Shader.DisableKeyword(SeaRainKeyword);
+            }
             Drawn = false;
             Shader.SetGlobalVector(SeaId, Vector4.zero);
             Shader.SetGlobalVector(OverShaftsId, Vector4.zero);   // no rain drawn: the sun shafts are as they were

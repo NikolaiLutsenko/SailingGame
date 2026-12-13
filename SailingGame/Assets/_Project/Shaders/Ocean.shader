@@ -124,6 +124,11 @@ Shader "SailingGame/Ocean"
 
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
             #pragma multi_compile_fog
+            // #118: the rain's code only while the weather's setting has rain (RainEffect); without it the shader is
+            // small enough for weak cards (≈ 2 ms of GPU on a GTX 1050 Ti at 1080p, though the code did not run)
+            #pragma multi_compile_fragment _ OCEAN_RAIN
+            // #118: the sea's anisotropic filtering, the player's setting (GameSettings.SeaAniso; OceanCommon.hlsl)
+            #pragma multi_compile_fragment _ OCEAN_ANISO_1 OCEAN_ANISO_2 OCEAN_ANISO_4 OCEAN_ANISO_8 OCEAN_ANISO_16
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
@@ -229,11 +234,14 @@ Shader "SailingGame/Ocean"
                 float dist = distance(_WorldSpaceCameraPos, posWS);
 
                 float4 turb;
-                float3 N = OceanNormal(i.baseXZ, turb);
+                // #118: the turbulence only where the crests' foam can be (it fades out by _FoamFadeDistance; the
+                // undisplaced point is a few m off the drawn one, hence the margin)
+                float3 N = OceanNormal(i.baseXZ, turb, _FoamFadeDistance + 25.0);
 
                 // Rain: rings by the camera; a rougher, duller mirror everywhere it falls
                 // (snow leaves no mark on the sea, M17.13: it only hides the sun and the sky it mirrors)
                 float rainHit = 0.0, rainMirror = 0.0, pitted = 0.0;
+            #if defined(OCEAN_RAIN)
                 [branch] if (_RainSea.z + _RainSea.w > 0.0)
                 {
                     float2 ruv = (posWS.xz + _RainSea.xy * _CloudLayer.x - _CloudMapRect.xy) * _CloudMapRect.z;
@@ -251,6 +259,7 @@ Shader "SailingGame/Ocean"
                         N = normalize(N + float3(rings.x, 0.0, rings.y));
                     }
                 }
+            #endif
 
                 // M8.5: past the shadows' reach URP answers "lit" only after all the soft shadow's taps: not taken there
                 float4 shadowCoord = TransformWorldToShadowCoord(posWS);
@@ -300,11 +309,13 @@ Shader "SailingGame/Ocean"
 
                 reflection *= 1.0 - 0.45 * _RainSeaLook.x * pitted;   // pitted by the drops
 
+            #if defined(OCEAN_RAIN)
                 [branch] if (_RainSea.z + _RainSea.w > 0.0 && _CloudReflect.a > 0.0 && fresnel > 0.05)
                 {
                     rainMirror = RainInMirror(posWS, R);
                     reflection = lerp(reflection, (half3)_CloudReflect.rgb * (0.9 * _ReflectionStrength), rainMirror);
                 }
+            #endif
 
                 // Islands in the mirror (2026-12-09, the user: a bright strip of sky under the island): the reflected
                 // ray walks the island map's top — the ground and the crowns of the woods on it (IslandMap.AddCanopy;
@@ -474,6 +485,7 @@ Shader "SailingGame/Ocean"
                 // Not over the shallows: their own glow is there already
                 color += sunWater * (1.0 - seaMirror) * (1.0 - transmittance) * saturate(1.0 - shallow);
 
+                float foam = 0.0;
                 // --- Foam: turbulence (compression that recovers slowly) -> trailing foam streaks
                 // Only large and medium cascades: foam comes from breaking waves, not from ripples
                 float compression = (1.0 - turb.x) + 0.7 * (1.0 - turb.y);
@@ -481,19 +493,22 @@ Shader "SailingGame/Ocean"
                 float threshold = lerp(1.0, 0.1, _FoamCoverage);
                 float foamBase = saturate((compression - threshold) * _FoamScale);
                 // Far away the foam texture averages into a white haze: fade it out instead
-                float foamFade = saturate(1.0 - dist / max(_FoamFadeDistance, 1.0));
-                // M19.18: ^3 (was ^2) — the crisp white crest streaks 300–800 m out were the far sea's harshest marks
-                foamFade *= foamFade * foamFade;
+                // #118 (the user: whole foam out to the fade distance less 300 m, gone over those 300 m): smooth over the last
+                // 300 m, to _FoamFadeDistance as before (was ^3 from the camera, M19.18)
+                float foamFade = smoothstep(_FoamFadeDistance, _FoamFadeDistance - 300.0, dist);
 
                 // Foam at a moving ship (2026-12-10, the user: no constant white line round the hull): the bow wave's broken
                 // crest and a torn strip along the sides, by the ship's speed; none at rest. Every ship
-                float3 hullWave = OceanHullWave(i.baseXZ);
-                float bowFoam = hullWave.y * saturate((800.0 - dist) / 500.0);
-                float sideFoam = OceanHullWave(posWS.xz).z * saturate((300.0 - dist) / 150.0);
-                // Waves breaking on the sides, at rest too (2026-12-10, the user)
-                float hitFoam = 0.0;
-                [branch] if (dist < 500.0)
-                    hitFoam = OceanHullHit(posWS.xz, posWS, i.height) * saturate((500.0 - dist) / 300.0);
+                // #118: all of it only near a ship (one cheap loop for the rest of the sea, OceanNearHulls)
+                float bowFoam = 0.0, sideFoam = 0.0, hitFoam = 0.0;
+                [branch] if (dist < 800.0 && OceanNearHulls(posWS.xz))
+                {
+                    bowFoam = OceanHullWave(i.baseXZ).y * saturate((800.0 - dist) / 500.0);
+                    sideFoam = OceanHullWave(posWS.xz).z * smoothstep(800.0, 500.0, dist);   // #118 (the user): whole to 500 m, gone by 800 (was 150 → 300)
+                    // Waves breaking on the sides, at rest too (2026-12-10, the user)
+                    [branch] if (dist < 500.0)
+                        hitFoam = OceanHullHit(posWS.xz, posWS, i.height) * saturate((500.0 - dist) / 300.0);
+                }
                 // Foam churned up by the ship's own waves (bow wave, wake)
                 float wakeFoam = OceanWakeSample(i.baseXZ).z;
                 // Foam left along the ship's path: broken up into patches, thinner as it spreads
@@ -523,7 +538,6 @@ Shader "SailingGame/Ocean"
                 // M8.5: the three foam noises only where some foam can be. Each kind below is exactly 0 without its
                 // source (the widest the surf gets is surfBase × 1.45, the most "wander" can be), so the rest of the sea
                 // — most of it — skips them and gets the same 0
-                float foam = 0.0;
                 [branch] if (_OceanNoSkip > 0.5 || foamBase * foamFade > 0.0 || bowFoam > 0.0 || sideFoam > 0.0 || hitFoam > 0.0
                              || wakeFoam > 0.0 || trailFoam > 0.0 || contact * contactGate > 0.0
                              || ((isle.y < surfBase * 1.45 || shoalFoam > 0.0) && shoreFade > 0.0))

@@ -113,6 +113,7 @@ namespace SailingGame.Combat
             // Its identity for the battle's numbers (BattleRng, M20.12): the firing ship's team (-1 = not keyed), her own
             // broadside key, gun x 1024 + pellet; and how many times it has come out of a hull
             public int rngShip, rngBroadside, rngShot, exits;
+            public Vector3 origin;          // where it left the muzzle (the flight's length at a hit, M20.11)
         }
 
         /// <summary>A ball hit a ship.</summary>
@@ -147,6 +148,8 @@ namespace SailingGame.Combat
             /// own broadside key, gun x 1024 + pellet. Unlike <see cref="volley"/> and <see cref="ball"/> (counted across
             /// every ship and battle) the same in two runs of the same battle.</summary>
             public int rngShip, rngBroadside, rngShot;
+            /// <summary>Where the ball left the muzzle (its flight's length = from here to <see cref="point"/>).</summary>
+            public Vector3 origin;
         }
 
         // ------------------------------------------------------------------ broadsides
@@ -304,7 +307,7 @@ namespace SailingGame.Combat
             {
                 pos = position, vel = velocity, owner = owner, ownerShip = (owner as Component)?.gameObject, sail = -1,
                 ammo = ammo, dragK = ammo != null ? ammo.DragK : DragK, primary = primary, id = ++lastBallId, volley = volley,
-                rngShip = rngShip, rngBroadside = rngBroadside, rngShot = rngShot,
+                rngShip = rngShip, rngBroadside = rngBroadside, rngShot = rngShot, origin = position,
             });
         }
 
@@ -532,7 +535,7 @@ namespace SailingGame.Combat
             b.hitShip = true;
             using var _ = PerfTimer.Measure("BallHitEvents");   // (inside "Cannonballs": damage, effects, sound, records)
             hit.owner = b.owner; hit.ammo = b.ammo; hit.volley = b.volley; hit.ball = b.id;
-            hit.rngShip = b.rngShip; hit.rngBroadside = b.rngBroadside; hit.rngShot = b.rngShot;
+            hit.rngShip = b.rngShip; hit.rngBroadside = b.rngBroadside; hit.rngShot = b.rngShot; hit.origin = b.origin;
             HitShip?.Invoke(hit);
         }
 
