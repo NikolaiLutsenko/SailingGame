@@ -202,7 +202,8 @@ namespace SailingGame.Combat
 
         /// <summary>
         /// LongGuns: the hit's force by the distance flown (horizontal, muzzle to the hit), the whole law (the speed's force
-        /// is not on top of it). Round: linear 1 at the muzzle → 0.5 at 600 m (it loses its energy all the way). Chain
+        /// is not on top of it). Round (v5): linear 1 at the muzzle → <see cref="LongRoundFar"/> 0.65 at 600 m (it loses its
+        /// energy all the way). Chain
         /// (v2, 2026-12-13: the whole curve × 0.9): 0.36 to 50 m (not yet spun open, it passes between the rigging),
         /// smoothly to 0.9 at 120 m, 0.9 to 250 m, linear to 0.72 at 420 m. Grape (hull HP, the rudder; v4): 3/7 to
         /// 25 m, smoothly to 1 at 50 m, 1 to 150 m, linear to 0.5 at 300 m.
@@ -217,7 +218,7 @@ namespace SailingGame.Combat
                 case AmmoKind.Grape:
                     return GrapeLaw(flown, 3f / 7f, 1f);
                 default:
-                    return Mathf.Max(1f - 0.5f * flown / 600f, 0.5f);
+                    return Mathf.Max(1f - (1f - LongRoundFar) * flown / 600f, LongRoundFar);
             }
         }
 
@@ -266,6 +267,12 @@ namespace SailingGame.Combat
         public const float LongGrapeFullTo = 150f;
         /// <summary>LongGuns: grape's laws at 300 m, × their full value (v4: 0.75 → 0.5).</summary>
         public const float LongGrapeFar = 0.5f;
+        // v5 (2026-12-13, #104, run v46_long4 against v46_main, 1000 mirror battles each: losers sunk 471 → 284, struck with
+        // no men left 337 → 537, hull lost −0.17 (p 0.000) — round shot weakening all the way (0.5 at 600 m) broke hulls
+        // ~16% slower and the crews ran out first): round 0.5 → 0.65 at 600 m (100 m 0.92 → 0.94, 300 m 0.75 → 0.83,
+        // 500 m 0.58 → 0.71)
+        /// <summary>LongGuns: round shot's force at 600 m flown, linear from 1 at the muzzle (v5: 0.5 → 0.65).</summary>
+        public const float LongRoundFar = 0.65f;
 
         static float Smooth(float x, float x0, float x1, float y0, float y1) => Mathf.Lerp(y0, y1, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(x0, x1, x)));
 

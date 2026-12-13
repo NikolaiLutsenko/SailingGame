@@ -173,7 +173,7 @@ namespace SailingGame.AI
                     if (a != null) reach += $" {a.kind} {a.LevelReach:F0} m (top {a.MaxElevation:F1}°)";
                 }
             Debug.Log($"[Battle] fix LongGuns on trial: each shot's distance profile (M1.1, M5.6) — reach level to level:{reach}; " +
-                      "round ×1 → ×0.5 by 600 m flown, chain ×0.36 to 50 m / ×0.9 120–250 m / ×0.72 at 420 m, grape men ×1.35 → ×2.4 50–150 m → ×1.2 at 300 m, rig ×0.48 → ×0.72 → ×0.36, guns ×0.67 → ×1.3 → ×0.65, bot's grape near 200 m (v4)");
+                      "round ×1 → ×0.65 by 600 m flown, chain ×0.36 to 50 m / ×0.9 120–250 m / ×0.72 at 420 m, grape men ×1.35 → ×2.4 50–150 m → ×1.2 at 300 m, rig ×0.48 → ×0.72 → ×0.36, guns ×0.67 → ×1.3 → ×0.65, bot's grape near 200 m (v5)");
         }
 
         public void Begin(BattleMode mode)
