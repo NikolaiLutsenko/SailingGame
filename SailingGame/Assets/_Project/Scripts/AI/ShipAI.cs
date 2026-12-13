@@ -385,18 +385,15 @@ namespace SailingGame.AI
             /// turn is waited for (no turn), else the plan leads the line by ω past the look-ahead (±30°); a side the line runs
             /// away from fast is weighed by its turn time once more.</summary>
             LineComesRound = 1 << 2,
-            /// <summary>M16.4 (ram): the ram's bow gate by the time to bring her on the bow (his turn share minus her drift
-            /// across his bow), not by the bow angle alone.</summary>
-            RamReach = 1 << 3,
             /// <summary>M6.9.7 (Vengeful, chain): revenge for his own lost mast is a roll (lean 0.85, held 60 s) that triples chain's weight
             /// in the ammo choice, not a forced chain for 60 s; ends when her rig is done or his hull is under 40%.</summary>
-            VengeRoll = 1 << 4,
+            VengeRoll = 1 << 3,
             /// <summary>M6.9.8 (level): where he wants to fight (worth/best range) is weighed by one bar for every level
             /// (0.3 × HoldFire coverage, Normal's aim error); the level's own bar stays for firing.</summary>
-            LevelFreeReach = 1 << 5,
+            LevelFreeReach = 1 << 4,
             /// <summary>M6.9.6 (mast hunt): the aim moves only halfway toward the hunted mast (chain height kept); the hunt is
             /// weighed only with chain in a bearing side, the weakest mast ≤ 60% and her rig not done.</summary>
-            MastHuntAim = 1 << 6,
+            MastHuntAim = 1 << 5,
         }
         /// <summary>M6.9.8 (FairJudge, accepted 2026-12-13, #104): the chance as he misjudges it — the same mean for every
         /// level. z = Φ(draw) is uniform, so E[(1 − w)·p + w·[z &lt; p]] = (1 − w)·p + w·p = p; the level (σ) sets only how
@@ -419,7 +416,7 @@ namespace SailingGame.AI
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
         public static readonly Fix Implemented = Fix.ApproachAngle | Fix.GrapeInReach | Fix.LineComesRound
-                                                  | Fix.RamReach | Fix.VengeRoll | Fix.LevelFreeReach | Fix.MastHuntAim;
+                                                  | Fix.VengeRoll | Fix.LevelFreeReach | Fix.MastHuntAim;
         /// <summary>Fixes that change the battle, not one ship (BattleManager): on when both ships have them. None now
         /// (QuietApart, the last, accepted 2026-12-13); the machinery stays for the next.</summary>
         public static readonly Fix BattleLevel = Fix.None;
@@ -2581,34 +2578,30 @@ namespace SailingGame.AI
             worth += 0.25f * enemyHelpless;
             // v39 (2026-12-11, second look): she must be near his bow already. Run v39b_check (with the swing in the time):
             // 414 rams, the stem struck in 20% with her within 45° of his bow, 4% at 45-90°, 0% beyond — and 85% were
-            // still decided beyond 45° (the aim point ahead of her looked near his bow). Full worth within ramBowFull°, none
-            // past ramBowNone°. v40 (2026-12-12): for a helpless enemy too — run v39c_check: 43 of 104 rams were decided
-            // beyond 70° through that bypass, and not one of them struck (M16.4)
+            // still decided beyond 45° (the aim point ahead of her looked near his bow). v40 (2026-12-12): for a helpless
+            // enemy too — run v39c_check: 43 of 104 rams were decided beyond 70° through that bypass, and not one struck (M16.4)
+            // M16.4 (RamReach, accepted 2026-12-13, #104; v44_main): the gate by the time to bring her onto his bow — his turn
+            // (a share of the rate he has now) less her drift across his bow — not by the angle alone (was: full worth within
+            // 40° of his bow, none past 70°): she slid away as he swung
             float off = Vector3.Angle(Flat(helm.Bow), Flat(tp - pos));
-            float bowGate = Mathf.InverseLerp(ramBowNone, ramBowFull, off);
-            if (Has(Fix.RamReach))
+            Vector3 rel = Flat(tp - pos);
+            Vector3 rv = tv - Flat(rb.linearVelocity);
+            float drift = rel.sqrMagnitude > 1f
+                ? Vector3.Cross(rel, rv).y / rel.sqrMagnitude * Mathf.Rad2Deg * Mathf.Sign(Vector3.SignedAngle(Flat(helm.Bow), rel, Vector3.up))
+                : 0f;   // + = she slides away from his bow
+            float net = RamYawShare * helm.TurnRateNow - drift;
+            float tBow = net > 0.2f ? off / net : 999f;
+            float bowGate = Mathf.InverseLerp(RamBowTimeNone, RamBowTimeFull, tBow);
+            if (bowGate <= 0f && log && worth > 0f && Time.time - ramReachNotedAt > 10f)
             {
-                // Fix RamReach (2026-12-13, v44_main): the gate by the time to bring her onto his bow — his turn (a share of the
-                // rate he has now) less her drift across his bow — not by the angle alone: she slid away as he swung
-                Vector3 rel = Flat(tp - pos);
-                Vector3 rv = tv - Flat(rb.linearVelocity);
-                float drift = rel.sqrMagnitude > 1f
-                    ? Vector3.Cross(rel, rv).y / rel.sqrMagnitude * Mathf.Rad2Deg * Mathf.Sign(Vector3.SignedAngle(Flat(helm.Bow), rel, Vector3.up))
-                    : 0f;   // + = she slides away from his bow
-                float net = RamYawShare * helm.TurnRateNow - drift;
-                float tBow = net > 0.2f ? off / net : 999f;
-                bowGate = Mathf.InverseLerp(RamBowTimeNone, RamBowTimeFull, tBow);
-                if (bowGate <= 0f && log && worth > 0f && Time.time - ramReachNotedAt > 10f)
-                {
-                    ramReachNotedAt = Time.time;
-                    Debug.Log($"[AI] {name}: fix RamReach — no ram: her bow-on in {tBow:F0} s (off {off:F0}°, she drifts {drift:F1}°/s of his {net:F1})");
-                }
+                ramReachNotedAt = Time.time;
+                Debug.Log($"[AI] {name}: no ram: her bow-on in {tBow:F0} s (off {off:F0}°, she drifts {drift:F1}°/s of his {net:F1})");
             }
             return Mathf.Clamp01(worth) * Mathf.InverseLerp(0.5f, 0.85f, square) * RamMakesIt(t) * bowGate;
         }
-        /// <summary>Fix RamReach: the share of his turn rate now he can put into bringing her onto the bow.</summary>
+        /// <summary>M16.4: the share of his turn rate now he can put into bringing her onto the bow.</summary>
         const float RamYawShare = 0.55f;
-        /// <summary>Fix RamReach: her bow-on in this long or more — no ram; within RamBowTimeFull — full worth, s.</summary>
+        /// <summary>M16.4: her bow-on in this long or more — no ram; within RamBowTimeFull — full worth, s.</summary>
         const float RamBowTimeNone = 15f, RamBowTimeFull = 8f;
         float ramReachNotedAt = -99f;
 
@@ -2629,8 +2622,6 @@ namespace SailingGame.AI
         [SerializeField] float ramRiskScale = 1f, ramAfterTime = 8f;   // v41: 1.7 and 15 s over-reckoned (run v41_check: 342 HP reckoned, 172 lost)
         [Tooltip("× the risk he reckons (v41, run v41_check: real / reckoned — a chase 0.42 (n 517) and 0.37, the weather gauge 0.38 and 0.22, firing at one who repairs 0.60 and 0.75; MECHANICS.md M6.10)")]
         [SerializeField] float chaseRiskScale = 0.45f, gaugeRiskScale = 0.4f, hitRepairerRiskScale = 0.7f;
-        [Tooltip("Ram (v39, M16.4): full worth with her within this many degrees of our bow, none past ramBowNone")]
-        [SerializeField] float ramBowFull = 40f, ramBowNone = 70f;
 
         /// <summary>
         /// HP her side toward us takes from our bow before the blow lands t s from now: her first volley when that side is
