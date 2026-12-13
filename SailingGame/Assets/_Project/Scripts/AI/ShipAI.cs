@@ -367,12 +367,7 @@ namespace SailingGame.AI
             /// clear heading on the same side, each tick, the volley turn kept. ref1: 24% of the ways of 30 s+ held a clear
             /// heading at 7.7 m/s till the 60 s limit while the heading to her ran over the ground.</summary>
             SkirtGround = 1 << 5,
-            /// <summary>M6.9.6 (#104): "hit the repairer" weighed from 2× her reload (worth 0.33), not 1.5× (worth 0). ref1: the
-            /// slope of "yes" on the leaning +0.17 / −0.04 / −0.14 (Easy / Normal / Hard), gated 29–41%: the first roll came
-            /// at worth ≈ 0 and was held RollHold(30 s).</summary>
-            RepairerWorth = 1 << 10,
         }
-        const float repairerFrom = 2f;   // Fix RepairerWorth: her side's silence, × her reload, before he weighs it
         /// <summary>M6.9.8 (FairJudge, accepted 2026-12-13, #104): the chance as he misjudges it — the same mean for every
         /// level. z = Φ(draw) is uniform, so E[(1 − w)·p + w·[z &lt; p]] = (1 − w)·p + w·p = p; the level (σ) sets only how
         /// far a single chance strays. Before: clamp01(worth + N(0, σ)) is lifted near 0 (worth 0.05 seen 0.13 on average at
@@ -393,8 +388,7 @@ namespace SailingGame.AI
 
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
-        public static readonly Fix Implemented = Fix.OffTheGround | Fix.SkirtGround
-                                                 | Fix.RepairerWorth;
+        public static readonly Fix Implemented = Fix.OffTheGround | Fix.SkirtGround;
         /// <summary>Fixes that change the battle, not one ship (BattleManager): on when both ships have them.</summary>
         public static readonly Fix BattleLevel = Fix.None;
 
@@ -1931,6 +1925,7 @@ namespace SailingGame.AI
         /// Hitting her while she repairs: her side toward us stays silent longer than 1.3 × her usual reload (her men are
         /// busy: guns load three times slower) — close in for 15 s.
         /// </summary>
+        const float repairerFrom = 2f;   // M6.9.6: her side's silence, × her reload, before he weighs it (was 1.5)
         void HitRepairerDecision(float dist, bool inFight)
         {
             var cap = Cap;
@@ -1941,10 +1936,10 @@ namespace SailingGame.AI
             // Seen, not read off her (2026-12-10): how long that side has been silent with us in its arc and reach,
             // against her usual reload for the shot she last fired
             float slow = SeenSilence(theirs, facing, dist);
-            if (slow < 1.5f) return;
-            // Fix RepairerWorth (M6.9.6, #104): weighed once her silence is worth something (2× her reload, worth 0.33),
-            // not the moment it passes 1.5× (worth 0: every first roll was "not even considered" and then held 30 s)
-            if (Has(Fix.RepairerWorth) && slow < repairerFrom) return;
+            // M6.9.6 (RepairerWorth, accepted 2026-12-13, #104): weighed once her silence is worth something (2× her reload,
+            // worth 0.33), not the moment it passes 1.5× (worth 0: every first roll was "not even considered" and then held
+            // 30 s; ref1: the slope of "yes" on the leaning +0.17 / −0.04 / −0.14, Easy / Normal / Hard)
+            if (slow < repairerFrom) return;
             hitRepRollAt = Time.time + Cap.RollHold(30f);
             if (Decide($"pressing her while her guns are slow ({slow:F1}× her reload)", "тиснути, поки ворог ремонтується", For(Trick.HitRepairer),
                        Mathf.InverseLerp(1.5f, 3f, slow), "AI: hit the repairer", "AI: leave the repairer", Trick.HitRepairer,
