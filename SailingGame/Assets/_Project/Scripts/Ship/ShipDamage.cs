@@ -990,7 +990,8 @@ namespace SailingGame.Ship
             float energy = Mathf.Clamp01(h.velocity.sqrMagnitude / (150f * 150f));
             // The share of its damage the hit still has: 0.3..1 by its speed; with LongGuns (on trial, M1.1) by the distance
             // it flew, less only what it lost going through something on the way
-            ammo.HitForces(h.velocity, CannonballSystem.Flown(h), out float force, out float crewForce);
+            // rigForce, gunForce: without LongGuns force and 1, as ever; with it each by its own law (grape v3, M1.1)
+            ammo.HitForces(h.velocity, CannonballSystem.Flown(h), out float force, out float crewForce, out float rigForce, out float gunForce);
             if (AmmoType.LongGuns) energy = Mathf.InverseLerp(0.3f, 1f, force);   // the fire's chance and the modules by the same share
             // A spent ball or pellet kills fewer men: the same 0.3..1 of its force as for the hull
             // Every hit ×AmmoType.HitScale (2026-12-13, M1.1): men, hull HP, rig, guns, rudder, leak, fire
@@ -1046,7 +1047,7 @@ namespace SailingGame.Ship
                 HitPart.Mast => mastHitDamage * ammo.mastDamage,
                 HitPart.Yard => yardHitDamage * ammo.yardDamage,
                 _ => sailHitDamage * ammo.sailDamage,
-            } * force * punch / (h.part == HitPart.Hull ? 1f : Mathf.Max(rigToughness, 0.1f));
+            } * (h.part == HitPart.Hull ? force : rigForce) * punch / (h.part == HitPart.Hull ? 1f : Mathf.Max(rigToughness, 0.1f));
             // Chain and grape tear set canvas and drag the spars with it; through furled sails they mostly fly clear
             if (h.part != HitPart.Hull)
                 dmg *= Mathf.Lerp(ammo.rigDamageSailsFurled, ammo.rigDamageSailsSet, sails != null ? sails.Deployed : 1f);
@@ -1123,7 +1124,7 @@ namespace SailingGame.Ship
                 // Grape (M3.8): a whole side stops most of it, a shattered one lets it among the men
                 if (ammo.kind == AmmoKind.Grape) crew *= Mathf.Lerp(grapeIntact, grapeWrecked, fatigue);
                 Kill(h.exit ? new Vector2Int(k.x / 2, k.y / 2) : k, crew, loc.level == HitLocation.Level.UpperWorks);
-                if (info.pen) HitGuns(h, ammo, info.run);
+                if (info.pen) HitGuns(h, ammo, info.run, gunForce);
                 // The rudder (M3.12): a ball at the stern post, or one in through her stern at the tiller
                 if (entry)
                 {
@@ -1295,10 +1296,12 @@ namespace SailingGame.Ship
         /// Guns near the ball's path inside her: across her beam, or along her decks for <paramref name="run"/> m when it
         /// came in through her stern or bow (then at most rakeGunsMax guns, the nearest the entry first, each next 25% less).
         /// </summary>
-        void HitGuns(in CannonballSystem.ShipHit h, AmmoType ammo, float run)
+        void HitGuns(in CannonballSystem.ShipHit h, AmmoType ammo, float run, float gunForce)
         {
             if (cannons == null || ammo.gunDamage <= 0f) return;
             float gunHit = gunHitDamage * ammo.gunDamage * AmmoType.HitScale;   // 2026-12-13: every hit ×1.2 (M1.1)
+            // LongGuns grape (v3, M1.1): × its guns law by the distance (without the flag, round and chain: × 1, as ever)
+            if (gunForce != 1f) gunHit *= gunForce;
             Vector3 dir = h.velocity.sqrMagnitude > 1e-4f ? h.velocity.normalized : -h.normal;
             bool raking = run > 0f;
             Vector3 a = h.point, b = h.point + dir * (raking ? run : beam * 1.1f);
