@@ -381,7 +381,39 @@ namespace SailingGame.AI
             /// <summary>M1.1, M5.6 (the user's design, 2026-12-13, #104), battle level: each shot's whole distance profile —
             /// reach round ~606 / chain ~420 / grape ~300 m, the hit by the distance flown, the spread growing faster past the
             /// effective range; the bot reckons with all of it (AmmoType.LongGuns).</summary>
+            [FixNote("Далекі гармати",
+                "Ядро б'є до 600 м, книпель до 420 м, картеч до 300 м. Здалеку ядро влучає рідше й слабше; книпель слабкий " +
+                "ближче 50 м; картеч найсильніша на 50–150 м, упритул і здалеку слабша. Діє на всі кораблі бою, твій теж.")]
             LongGuns = 1 << 0,
+        }
+
+        /// <summary>
+        /// Every value of <see cref="Fix"/> carries one (M20.11): its short Ukrainian name and 1–2 sentences of what it does, for
+        /// the settings' section "fixes on trial" (UI/SettingsWindow). A fix without one shows "(без опису)" there and an
+        /// error goes to the log at the start.
+        /// </summary>
+        [System.AttributeUsage(System.AttributeTargets.Field)]
+        public sealed class FixNoteAttribute : System.Attribute
+        {
+            public readonly string name, text;
+            public FixNoteAttribute(string name, string text) { this.name = name; this.text = text; }
+        }
+
+        static readonly System.Collections.Generic.Dictionary<Fix, FixNoteAttribute> notes = new System.Collections.Generic.Dictionary<Fix, FixNoteAttribute>();
+
+        /// <summary>The fix's note (name, text), or null — then the settings show "(без опису)"; the error is logged once.</summary>
+        public static FixNoteAttribute NoteOf(Fix f)
+        {
+            if (notes.TryGetValue(f, out var note)) return note;
+            var field = typeof(Fix).GetField(f.ToString());
+            note = field != null ? (FixNoteAttribute)System.Attribute.GetCustomAttribute(field, typeof(FixNoteAttribute)) : null;
+            if (note == null || string.IsNullOrWhiteSpace(note.name) || string.IsNullOrWhiteSpace(note.text))
+            {
+                note = null;
+                Debug.LogError($"[AI] the fix on trial {f} has no [FixNote(name, text)]: the settings show it \"(без опису)\" (M20.11)");
+            }
+            notes[f] = note;
+            return note;
         }
         /// <summary>M6.9.8 (FairJudge, accepted 2026-12-13, #104): the chance as he misjudges it — the same mean for every
         /// level. z = Φ(draw) is uniform, so E[(1 − w)·p + w·[z &lt; p]] = (1 − w)·p + w·p = p; the level (σ) sets only how
@@ -411,8 +443,56 @@ namespace SailingGame.AI
         /// <summary>This ship's fixes on trial (the arena sets them before each battle; in the game <see cref="DefaultFixes"/>).
         /// Not serialized on purpose: a scene's value beats the code's (so the tactical repair's risk ×1.4 got lost in v40).</summary>
         [System.NonSerialized] public Fix fixes;
-        /// <summary>The game's fixes: none, unless the exe is started with -botFix A,B (a battle against a bot with a fix).</summary>
+        /// <summary>The game's fixes in this battle: the -botFix A,B key's if given, else those switched on in the settings
+        /// (<see cref="ChosenFixes"/>, taken at each battle's start); none at the arena and in the capture runs.</summary>
         public static Fix DefaultFixes;
+        /// <summary>The exe was started with a valid -botFix key: it wins over the settings (their toggles are off).</summary>
+        public static bool FixesByKey { get; private set; }
+        /// <summary>The key's text as given (for the settings to show).</summary>
+        public static string FixKeyText { get; private set; }
+        /// <summary>The arena or a capture run: the settings' fixes are never read (their numbers must not depend on them).</summary>
+        static bool fixPrefsIgnored;
+        const string FixPrefsKey = "Settings.FixesOnTrial";
+        static Fix chosenFixes;
+
+        /// <summary>
+        /// The fixes switched on in the settings (M20.11): kept in PlayerPrefs as names ("LongGuns,X" — not bits, which shift
+        /// when a value is removed; a name no longer on trial is dropped), in force from the next battle (<see cref="TakeChosenFixes"/>).
+        /// </summary>
+        public static Fix ChosenFixes
+        {
+            get => chosenFixes;
+            set
+            {
+                value &= Implemented;
+                if (value == chosenFixes) return;
+                chosenFixes = value;
+                PlayerPrefs.SetString(FixPrefsKey, value == Fix.None ? "" : FixNames(value).Replace(" ", ""));
+                PlayerPrefs.Save();
+                Debug.Log($"[AI] settings: fixes on trial from the next battle — {FixNames(value)}");
+            }
+        }
+
+        /// <summary>At a game battle's start (BattleManager): the settings' fixes become this battle's, unless the key gave them.</summary>
+        public static void TakeChosenFixes()
+        {
+            if (FixesByKey || fixPrefsIgnored) return;
+            if (DefaultFixes != chosenFixes) Debug.Log($"[AI] fixes on trial from the settings: {FixNames(chosenFixes)}");
+            DefaultFixes = chosenFixes;
+        }
+
+        /// <summary>The settings' saved names: unknown ones, and ones with no code, are ignored.</summary>
+        static Fix ReadChosenFixes()
+        {
+            var f = Fix.None;
+            foreach (var raw in PlayerPrefs.GetString(FixPrefsKey, "").Split(','))
+            {
+                string name = raw.Trim();
+                if (name.Length > 0 && char.IsLetter(name[0]) && System.Enum.TryParse(name, false, out Fix one) && one != Fix.None
+                    && System.Enum.IsDefined(typeof(Fix), one) && (Implemented & one) != 0) f |= one;
+            }
+            return f;
+        }
         bool Has(Fix f) => (fixes & f) != 0;
 
         /// <summary>The single values of <see cref="Fix"/> in order (the arena draws one number for each).</summary>
@@ -452,17 +532,22 @@ namespace SailingGame.AI
             return parts.Count > 0 ? string.Join(", ", parts) : "none";
         }
 
-        /// <summary>The game's -botFix key, read once.</summary>
+        /// <summary>The game's -botFix key, read once; else the settings' fixes (not at the arena nor in a capture run).</summary>
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void ReadBotFix()
         {
             var args = System.Environment.GetCommandLineArgs();
+            foreach (var v in FixValues()) if ((Implemented & v) != 0) NoteOf(v);   // a fix with no note: an error at once
+            fixPrefsIgnored = System.Array.Exists(args, a => a.StartsWith("-arena") || a.StartsWith("-capture"));
+            if (!fixPrefsIgnored) chosenFixes = ReadChosenFixes();
             int i = System.Array.IndexOf(args, "-botFix");
-            if (i < 0 || i + 1 >= args.Length) return;
+            if (i < 0 || i + 1 >= args.Length) { TakeChosenFixes(); return; }
             var f = ParseFixes(args[i + 1], false, out string error);
-            if (f == null) { Debug.LogError("[AI] -botFix: " + error); return; }
+            if (f == null) { Debug.LogError("[AI] -botFix: " + error); TakeChosenFixes(); return; }
             DefaultFixes = f.Value;
-            Debug.Log($"[AI] -botFix: the game's bots have the fixes on trial {FixNames(DefaultFixes)}");
+            FixesByKey = true;
+            FixKeyText = args[i + 1];
+            Debug.Log($"[AI] -botFix: the game's bots have the fixes on trial {FixNames(DefaultFixes)} (the settings' are not used)");
         }
 
         /// <summary>Arena only: the chance that a decision with a pair of moves is made by a coin (0 = never). M20.3.</summary>

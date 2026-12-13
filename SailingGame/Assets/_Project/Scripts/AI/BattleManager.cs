@@ -156,11 +156,16 @@ namespace SailingGame.AI
 
         /// <summary>
         /// The battle's own fixes on trial (ShipAI.BattleLevel, M20.11): at the arena as it set them; in the game those of the
-        /// -botFix key. LongGuns (M1.1, M5.6): one ammo profile for the whole battle, every ship's guns — logged once.
+        /// -botFix key, else of the settings (taken here, from this battle on). LongGuns (M1.1, M5.6): one ammo profile for
+        /// the whole battle, every ship's guns — logged once.
         /// </summary>
         void SetBattleFixes()
         {
-            if (!arena) battleFixes = ShipAI.DefaultFixes & ShipAI.BattleLevel;
+            if (!arena)
+            {
+                ShipAI.TakeChosenFixes();   // before the ships' ResetBrain, which takes DefaultFixes
+                battleFixes = ShipAI.DefaultFixes & ShipAI.BattleLevel;
+            }
             bool longGuns = (battleFixes & ShipAI.Fix.LongGuns) != 0;
             AmmoType.SetLongGuns(longGuns);
             if (!longGuns) return;
@@ -184,6 +189,7 @@ namespace SailingGame.AI
             CannonballSystem.Instance?.ClearAll();
             GunSmoke.Instance?.ClearAll();
             // Battle-level fixes on trial (M20.11): the arena sets them (both ships have them); in the game the -botFix key's
+            // or the settings'
             SetBattleFixes();
             Began?.Invoke(mode);
             startedAt = Time.time;

@@ -427,6 +427,8 @@ namespace SailingGame.AI
                     windFrom = w0 != null ? WindFrom(w0) : 0f,
                     arena = arena,
                     longGuns = Combat.AmmoType.LongGuns,   // M1.1 trial: kept out of the AI's knowledge
+                    // M20.11: the game's fixes on trial (the key's or the settings'), kept out of the AI's knowledge too
+                    fixes = !arena && ShipAI.DefaultFixes != ShipAI.Fix.None ? ShipAI.FixNames(ShipAI.DefaultFixes) : "",
                 };
                 TakeWeather(summary);
                 packed = arena;
