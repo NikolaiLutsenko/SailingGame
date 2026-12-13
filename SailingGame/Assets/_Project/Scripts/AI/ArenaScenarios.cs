@@ -90,7 +90,7 @@ namespace SailingGame.AI
                 aSpeed = new Vector2(4f, 5f), bSpeed = new Vector2(4f, 5f), axis = Axis.CrewTarget,
                 test = "beam to beam at 150 m, B converging 8-12°, both with round in both sides, A a close fighter (Range 0-0.2): " +
                        "half or more of A's broadsides within 175 m are grape (90 s)" },
-            // Fix.VolleyLatch: a 40-80° turn onto a firing heading
+            // A 40-80° turn onto a firing heading (M6.3, the volley latch)
             new Scenario { name = "volleyturn", kind = Kind.VolleyTurn, pairs = Ships,
                 limit = 60f, dist = new Vector2(230f, 270f), bearing = new Vector2(130f, 170f), signedBearing = true,
                 turn = new Vector2(-10f, 10f), wind = new Vector2(6f, 12f),

@@ -359,10 +359,6 @@ namespace SailingGame.AI
         [System.Flags] public enum Fix
         {
             None = 0,
-            /// <summary>M6.3: a turn onto a firing heading once begun is kept (the press may only delay its start, by the time the
-            /// side has waited loaded); the planned side keeps its plan 6° past the no-go angle. ref1: 39% of the broken volley
-            /// turns were the press uncommitting him, 33% of the planned side's drops "off the wind" by 1° (p50).</summary>
-            VolleyLatch = 1 << 0,
             /// <summary>M6.4: grape gets into the guns close in — the shot drawn after a broadside goes into the reload just
             /// begun, the draw looks at the range when the reload ends, a loaded round side is drawn for grape going in.
             /// ref1: round fired at 0-175 m was loaded p50 341 m off and 71 s before; grape picked after a broadside was in
@@ -422,7 +418,7 @@ namespace SailingGame.AI
 
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
-        public static readonly Fix Implemented = Fix.VolleyLatch | Fix.GrapeAhead | Fix.RigFollowUp | Fix.RunByCharacter
+        public static readonly Fix Implemented = Fix.GrapeAhead | Fix.RigFollowUp | Fix.RunByCharacter
                                                  | Fix.OffTheGround | Fix.SkirtGround | Fix.BothBroadsides | Fix.TurnModel
                                                  | Fix.LevelGate | Fix.FairJudge
                                                  | Fix.RepairerWorth;
@@ -4659,16 +4655,16 @@ namespace SailingGame.AI
                 // v41: with way on (4 m/s+) she may luff to 0.75 of the no-go angle for the broadside (30° of 40) — her way
                 // carries her that long; 18% of the reasons
                 float noGo = helm.Speed >= 4f ? fireNoGo * 0.75f : fireNoGo;
-                // Fix VolleyLatch (M6.3, 2026-12-12): the side he is already turning onto keeps its plan 6° past the no-go
-                // angle, and the luff allowance from 3 m/s (not 4) — ref1: 33% of the planned side's drops were "off the wind",
-                // short by 1° (p50), 61% of them planned again within 5 s
-                if (Has(Fix.VolleyLatch) && s == fireTurnSide)
+                // M6.3 (VolleyLatch, accepted 2026-12-13): the side he is already turning onto keeps its plan 6° past the
+                // no-go angle, and the luff allowance from 3 m/s (not 4) — ref1: 33% of the planned side's drops were "off the
+                // wind", short by 1° (p50), 61% of them planned again within 5 s
+                if (s == fireTurnSide)
                 {
                     float kept = (helm.Speed >= 3f ? fireNoGo * 0.75f : fireNoGo) - latchNoGoSlack;
                     if (twa < noGo && twa >= kept && log && Time.time - latchNoGoLogAt > 5f)
                     {
                         latchNoGoLogAt = Time.time;
-                        Debug.Log($"[AI] {name}: fix VolleyLatch — keeps the {side} plan {twa:F0}° off the wind (≥ {kept:F0}, not {noGo:F0})");
+                        Debug.Log($"[AI] {name}: volley latch — keeps the {side} plan {twa:F0}° off the wind (≥ {kept:F0}, not {noGo:F0})");
                     }
                     noGo = kept;
                 }
@@ -4728,30 +4724,30 @@ namespace SailingGame.AI
 
         /// <summary>
         /// Time to turn onto this side's firing heading now: the slack (reload left less the turn) has run out, less what the
-        /// press holds it back (Press). Fix VolleyLatch (M6.3, 2026-12-12): with a side loaded the slack is minus the turn,
-        /// so the press made him commit only while the turn was long and let go as it got short — then the tactic swung him
-        /// off and he committed again (ref1: 39% of the turns onto a firing heading that broke off and came back within
-        /// 10 s). With the fix a turn begun is kept (till it fires, is given up or dropped, or the mode changes), and the
-        /// press delays the start by at most the time the side has waited loaded.
+        /// press holds it back (Press). M6.3 (VolleyLatch, accepted 2026-12-13): with a side loaded the slack is minus the
+        /// turn, so the press made him commit only while the turn was long and let go as it got short — then the tactic swung
+        /// him off and he committed again (ref1: 39% of the turns onto a firing heading that broke off and came back within
+        /// 10 s). So a turn begun is kept (till it fires, is given up or dropped, or the mode changes), and the press delays
+        /// the start by at most the time the side has waited loaded.
         /// </summary>
         bool MustTurn(float slack, int side)
         {
             if (slack <= volleyMargin - pressHoldNow) return true;
-            if (!Has(Fix.VolleyLatch) || side < 0 || cannons == null) return false;
+            if (side < 0 || cannons == null) return false;
             if (!committed) latchLogged = false;
             if (committed && side == fireTurnSide && mode == latchMode)
             {
                 if (log && !latchLogged)
                 {
                     latchLogged = true;
-                    Debug.Log($"[AI] {name}: fix VolleyLatch — keeps the turn onto the {(Broadside)side} firing heading (press x{pressHoldNow / PressHold:F2}, {slack:F1} s to spare)");
+                    Debug.Log($"[AI] {name}: volley latch — keeps the turn onto the {(Broadside)side} firing heading (press x{pressHoldNow / PressHold:F2}, {slack:F1} s to spare)");
                 }
                 return true;
             }
             var b = (Broadside)side;
             if (cannons.ReloadRemaining(b) <= 0f && cannons.LoadedFor(b) >= pressHoldNow)
             {
-                if (log && Time.time - latchLoadLogAt > 5f) Debug.Log($"[AI] {name}: fix VolleyLatch — {b} loaded {cannons.LoadedFor(b):F0} s: the press waits no longer (x{pressHoldNow / PressHold:F2})");
+                if (log && Time.time - latchLoadLogAt > 5f) Debug.Log($"[AI] {name}: volley latch — {b} loaded {cannons.LoadedFor(b):F0} s: the press waits no longer (x{pressHoldNow / PressHold:F2})");
                 latchLoadLogAt = Time.time;
                 return true;
             }
@@ -4761,7 +4757,7 @@ namespace SailingGame.AI
         bool latchLogged;
         float latchLoadLogAt = -99f;
         float latchNoGoLogAt = -99f;
-        const float latchNoGoSlack = 6f;   // Fix VolleyLatch: degrees past the no-go angle the planned side keeps its plan
+        const float latchNoGoSlack = 6f;   // M6.3: degrees past the no-go angle the planned side keeps its plan
 
         [Tooltip("The volley plan carries both ships on in a straight line this long at most, s (v41, MECHANICS.md M6.3)")]
         [SerializeField] float planLookAhead = 12f;
