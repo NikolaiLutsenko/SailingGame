@@ -2779,6 +2779,10 @@ SCEN_KEYS = {   # 2026-12-12 (#104): the key numbers printed first, the rest aft
     'ground': ['struck', 'strikeAt', 'roundGroundSec', 'distEnd', 'volleys', 'groundAhead', 'tries'],
     'turn': ['ratio', 'real', 'plan', 'speedAtOrder', 'longWay', 'turnDeg'],
     'rake': ['deadArcSec', 'volleys', 'aspect0', 'dist0'],
+    'kite': ['volleys', 'firstFire', 'bVolleys', 'bHits', 'closing', 'distEnd', 'bandShare', 'grapeFarSec',
+             'returnFire', 'angleOff', 'grapeBarred', 'settles', 'broadsideShare', 'turnBig'],   # #133
+    'circle': ['volleys', 'firstFire', 'outArc', 'helmErr', 'planLead', 'helmTurn', 'helmFull', 'turnSec', 'turnDrySec', 'bVolleys', 'bHits', 'bandShare',
+               'bRate', 'bBeamOff', 'bHelm', 'helmAll', 'helmTrack', 'planClock', 'gaveUp', 'drops', 'distEnd', 'bHelmCap'],   # #133
 }
 
 

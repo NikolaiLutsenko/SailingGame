@@ -38,6 +38,26 @@ namespace SailingGame.AI
         /// his turn model (LastTurnPlan) stay his. NaN (always in the game) = none.
         /// </summary>
         [System.NonSerialized] public float arenaHeading = float.NaN;
+        /// <summary>
+        /// The arena's "kite" scenario only (ArenaScenarios, MECHANICS.md M20.13, #133): ship B plays a kiting player — she
+        /// keeps this range (m) from her target, broadside on (beam to the line, edging away or in by up to 90° at ±40 m;
+        /// all sail inside it, two tiers to + 40 m, one beyond), turns onto a firing heading up to 60° whatever her mode and fires at a chance
+        /// of 30% (or her own bar if lower). The game never sets it. NaN (always in the game) = none.
+        /// </summary>
+        [System.NonSerialized] public float arenaKite = float.NaN;
+        /// <summary>
+        /// The arena's "circle" scenario only (ArenaScenarios, MECHANICS.md M20.13, #133): ship B plays a circling player —
+        /// she keeps her target on her beam (the side it was on at the start) at about this range (m; the beam heading up
+        /// to 25° toward or away from it at ±50 m) by her own tracking helm (<see cref="CircleSteer"/>, not his), never
+        /// past <see cref="arenaCircleHelm"/>; all sail, no turning onto a firing heading; fires as her side bears at a
+        /// chance of 30% (or her own bar if lower). The game never sets it.
+        /// NaN (always in the game) = none.
+        /// </summary>
+        [System.NonSerialized] public float arenaCircle = float.NaN;
+        /// <summary>"circle" only: the most helm she puts on, 0..1 (a player circling with partial helm, never hard over).</summary>
+        [System.NonSerialized] public float arenaCircleHelm = 1f;
+        /// <summary>"circle" only: the way she circles, +1 to starboard, -1 to port; 0 = the side he is on at her first frame.</summary>
+        [System.NonSerialized] public int arenaCircleSide;
         [Tooltip("Sail kept set while passive or with no enemy, 0..1")]
         [Range(0f, 1f)] public float idleSail = 0f;
 
@@ -385,7 +405,51 @@ namespace SailingGame.AI
                 "Ядро б'є до 600 м, книпель до 420 м, картеч до 300 м. Здалеку ядро влучає рідше й слабше; книпель слабкий " +
                 "ближче 50 м; картеч найсильніша на 50–150 м, упритул і здалеку слабша. Діє на всі кораблі бою, твій теж.")]
             LongGuns = 1 << 0,
+            // #133 (2026-12-13, the user's battle: a kiting player to windward at 380-450 m, the bot 2 broadsides in 9 min)
+            /// <summary>M6.12.10 (#133): she hits him from beyond his far-approach range (within 60 s) — far off he fires at
+            /// ReturnFireBar (0.35; her own hit share from there if lower, not under 0.30) instead of MinChance, turns onto a
+            /// firing heading for it, and his "hold fire till in" roll leans × 0.4.</summary>
+            [FixNote("Відповідь здалеку",
+                "Коли ворог влучає в нього здалеку, а він ще далеко від своєї дистанції, бот стріляє й з гіршим шансом " +
+                "(від 35%) і рідше тримає вогонь до зближення.")]
+            ReturnFire = 1 << 1,
+            /// <summary>M6.12.4 (#133): the approach angle (ApproachAngle) only when a side can fire from here (chance ≥ the
+            /// bar, not holding fire); holding fire — his evade angle only while it still closes ≥ 2 m/s; else the old goal.</summary>
+            [FixNote("Кут зближення — лише для залпу",
+                "Зближення під кутом до лінії лише тоді, коли звідси борт справді може стріляти; інакше бот іде на ворога " +
+                "прямо (лавіруючи, коли ворог навітряніше).")]
+            AngleOnlyIfFiring = 1 << 2,
+            /// <summary>M6.4 (#133): grape in the guns, she beyond 1.3 × grape reach for 20 s and he not closing (≤ 1 m/s, or
+            /// the approach stalled) — back to round shot, no grape again till she is within 1.15 × its reach.</summary>
+            [FixNote("Картеч, що не дістає",
+                "Якщо картеч заряджена, а ворог понад 20 с далі за її досяжність і бот не зближується, — назад на ядра; " +
+                "картеч знову лише тоді, як ворог підійде на її відстань.")]
+            GrapeOutOfReach = 1 << 3,
+            /// <summary>M6.12.11 (#133): she out-shoots him from afar and his approach gets nowhere — a roll (Range axis and
+            /// Mind) to stop closing and fight from her range, broadside on (the stall plan "fights from here"), firing at the
+            /// ReturnFire bar. Bit 5: 1 &lt;&lt; 4 was RealSea (#134) in the committed enum.</summary>
+            [FixNote("Бій звідси, коли перестрілюють",
+                "Якщо ворог б'є здалеку, а зближення нічого не дає, бот (частіше — далекий і тямущий капітан) перестає " +
+                "наздоганяти й стає бортом на цій дистанції, стріляючи звідти.")]
+            SettleOutgunned = 1 << 5,
             // #134: RealSea (1 << 4) accepted 2026-12-13 — the game's sea and hulls now (Core.RealSea, MECHANICS.md M8.9)
+            /// <summary>M6.7.1 (#133, the user's battle 2026-12-13: circling, she kept him abeam, he "never turns enough"): the
+            /// helm reckons with the turn of the heading he wants — the easing term is (his yaw rate − that heading's rate) ×
+            /// lead (was his yaw rate alone, which stops him on a heading that has moved on), plus that rate's share of his
+            /// hard-over rate as helm. A heading that holds still steers as before.</summary>
+            [FixNote("Кермо встигає за курсом",
+                "Коли курс, якого бот хоче, сам повертає (ворог кружляє довкола), бот кладе кермо з урахуванням цього " +
+                "повороту, а не відпускає його завчасно, — і не відстає від борту ворога.")]
+            HelmTrack = 1 << 6,
+            /// <summary>M6.3 (#133, the circling battle; arena "circle", "kite"): the firing heading's clock runs down — the side
+            /// he is turning onto keeps the time of fire its last plan reckoned as the least time of the next plan, so a heading
+            /// reached is held while she comes into the arc. Was: every plan (0.16-0.45 s) began again from "turn now (from
+            /// where she is now), fire in t s", led her by t s of motion afresh, and the firing heading ran ahead with her
+            /// line — he chased it and she never came into the arc.</summary>
+            [FixNote("Час залпу спливає",
+                "Розпочатий поворот на курс залпу пам'ятає, коли планував стріляти: дійшовши до курсу, бот тримає його, " +
+                "поки ворог увійде в сектор, а не тягнеться щоразу за новим упередженням.")]
+            PlanClock = 1 << 7,
         }
 
         /// <summary>
@@ -436,7 +500,7 @@ namespace SailingGame.AI
 
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
-        public static readonly Fix Implemented = Fix.LongGuns;
+        public static readonly Fix Implemented = Fix.LongGuns | Fix.ReturnFire | Fix.AngleOnlyIfFiring | Fix.GrapeOutOfReach | Fix.SettleOutgunned | Fix.HelmTrack | Fix.PlanClock;
         /// <summary>Fixes that change the battle, not one ship (BattleManager): on when both ships have them. LongGuns: one
         /// ammo profile for the whole battle (both sides' guns, the player's too), set by BattleManager.Begin.</summary>
         public static readonly Fix BattleLevel = Fix.LongGuns;
@@ -971,7 +1035,7 @@ namespace SailingGame.AI
             lureUntil = feintRollAt = springUntil = -1f;
             tacRollAt = tacRepairUntil = -1f; tacRepairing = false;
             crossUntil = crossRollAt = chaseUntil = chaseRollAt = gaugeUntil = gaugeRollAt = hitRepRollAt = huntRollAt = -1f;
-            stallPlanUntil = -1f; stalls = 0; trimRollAt = -1f; System.Array.Clear(bestReach, 0, 3); rangeChance = 1f;
+            stallPlanUntil = -1f; stalls = 0; settleOut = false; settleRollAt = settleSlowSince = -1f; trimRollAt = -1f; System.Array.Clear(bestReach, 0, 3); rangeChance = 1f;
             huntMast = -1;
             ramReachNotedAt = -99f;   // fixes' logs (#104)
             vengeUntil = mastPanicUntil = -1f; recentLoss = 0f;
@@ -1087,6 +1151,11 @@ namespace SailingGame.AI
             refugeFound = false; refugeSearchedAt = -99f;
             approachCheckAt = approachStallUntil = -1f;
             approachAngled = false; approachAngleNoted = -1f;
+            closingSmooth = 0f; closingSmoothAt = -1f; angleHoldKept = false; angleNoted = null; angleSince = -1f;   // #133
+            returnFireOn = false; returnFireLogAt = -99f;
+            trackPrev = float.NaN; trackRate = 0f; trackLogAt = -99f; trackChangeAt = -1f;   // #133 (HelmTrack)
+            planFireAt = -1f; planFireSide = -1; planClockLogAt = -99f;   // #133 (PlanClock)
+            grapeBarred = false; grapeFarSince = -1f; grapeBarLogAt = -99f;
             mastDownUntil = -99f; herFallenSeen = 0;
             outOfReachSince = -1f;
             headingHeldUntil = -1f; turnSailPick = turnSailUntil = -1f; stationFarUntil = -1f; stationFar = false;
@@ -1159,6 +1228,8 @@ namespace SailingGame.AI
         public float LastTurnPlanDeg { get; private set; }
         /// <summary>The heading he wants now (after the tactic, the volley and the ground watch) — ManoeuvreWatch counts its jumps in a turn (#104).</summary>
         public float WantedHeading => desiredHeading;
+        /// <summary>The side he is turning onto a firing heading for now (0 port, 1 starboard), -1 none — the arena's "circle" (#133).</summary>
+        public int VolleyTurnSide => committed ? fireTurnSide : -1;
 
         float trimRollAt = -1f;
         bool trimSloppy;
@@ -1204,6 +1275,10 @@ namespace SailingGame.AI
         float answerAt = -1f, memRange = 1f, memRangeFloor, guardNotedAt = -99f;
         string answerKey = "";
         bool guardOblique, fireRangeNoted, ramGuard;
+        // #133 (ReturnFire): her fire at us from beyond his far-approach range (farEdge): the last hit, her balls fired from
+        // there and how many of them hit (each ball once). Only read under Fix.ReturnFire; kept always (no roll, no effect)
+        float herFarHitAt = -1f, herFarHitDist, herFarBalls, farEdge = float.MaxValue, herHitAt = -1f;
+        readonly HashSet<long> herFarBallsHit = new HashSet<long>();
 
         class SeenSide { public float firedAt = -1f, readyAt; public int guns, kind; }
         readonly Dictionary<ShipCannons, SeenSide[]> seenGuns = new Dictionary<ShipCannons, SeenSide[]>();
@@ -1218,6 +1293,7 @@ namespace SailingGame.AI
             answerAt = -1f; memRange = 1f; memRangeFloor = 0f; guardNotedAt = -99f; answerKey = "";
             guardOblique = fireRangeNoted = ramGuard = false;
             firstBloodAt = -1f; dodges = 0; dodgeGuard = false; pressNotedAt = -99f;
+            herFarHitAt = herHitAt = -1f; herFarHitDist = herFarBalls = 0f; farEdge = float.MaxValue; herFarBallsHit.Clear();   // #133
         }
 
         void Remember(string en, string ua)
@@ -1287,7 +1363,12 @@ namespace SailingGame.AI
             herVolleysByKind[s.kind]++;
             herVolleyDistSum += d;
             herFarthestVolley = Mathf.Max(herFarthestVolley, d);
+            if (d >= farEdge) herFarBalls += guns * Mathf.Max(a.pellets, 1);   // #133 (ReturnFire): her balls from far off
         }
+
+        /// <summary>#133 (ReturnFire): the share of her balls fired from beyond his far-approach range that hit us; -1 while
+        /// under 30 balls (too few to tell).</summary>
+        float HerFarShare => herFarBalls >= 30f ? herFarBallsHit.Count / herFarBalls : -1f;
 
         /// <summary>× his leaning toward a move from this battle's lessons: each time it cost him takes his memory's share off, each time it paid gives a third back.</summary>
         float LessonFactor(Lesson l)
@@ -1556,6 +1637,7 @@ namespace SailingGame.AI
             float idealNow = IdealRange(ammo);
             idealSeen = idealNow;
             GrapeTrack(dist);
+            if (Has(Fix.GrapeOutOfReach)) GrapeOutTrack(dist);   // #133
             // 2026-12-11 (v32): + 10 … + 80 m over his range × 1.1 (was × 1.15 + 20 … + 150): run "arena_121126_balance" — a
             // close captain wanted ~90-120 m and fought at 286, a far one wanted ~260 and fought at 311
             float uApproach = inFight ? 0.15f + 0.9f * Mathf.InverseLerp(idealNow * 1.1f + 10f, idealNow * 1.1f + 80f, dist) : 1f;
@@ -3097,6 +3179,70 @@ namespace SailingGame.AI
         float MinChance => Mathf.Min(Mathf.Min(difficulty.minCoverage * Cap.HoldFire, rangeChance) * (1f - 0.3f * Anger), 0.9f);
 
         /// <summary>
+        /// The chance per ball he fires at now: MinChance — lower only (#133) while ReturnFire is on (<see cref="returnFireOn"/>)
+        /// or in the arena's "kite" (ship B). Without either it IS MinChance, so every gate reads as before.
+        /// </summary>
+        float FireBar
+        {
+            get
+            {
+                float bar = MinChance;
+                if (returnFireOn) bar = Mathf.Min(bar, returnBar);
+                if (!float.IsNaN(arenaKite) || !float.IsNaN(arenaCircle)) bar = Mathf.Min(bar, KiteFireBar);   // the arena's kite / circle B
+                return bar;
+            }
+        }
+        /// <summary>The plan's "hit chance then only" gate (× 0.7 of the bar) and a "last chance" / unconverged "fair" shot's
+        /// (× 0.5). #133 (ReturnFire): × 0.85 / × 0.8 of the lowered bar, never above the old MinChance × 0.7 / × 0.5 — the
+        /// bar is already near its floor, and half of 0.35 at 400+ m is powder thrown away (2026-12-09: "last chance"
+        /// broadsides at 400 m, 0 hits of 15). Without ReturnFire and the kite: MinChance × 0.7 / × 0.5, as before.</summary>
+        float PlanBar => returnFireOn ? Mathf.Min(MinChance * 0.7f, FireBar * ReturnFirePlanScale) : FireBar * 0.7f;
+        float LastBar => returnFireOn ? Mathf.Min(MinChance * 0.5f, FireBar * ReturnFireLastScale) : FireBar * 0.5f;
+        /// <summary>
+        /// #133 (ReturnFire): the chance per ball he fires at far off while she out-shoots him from there. 0.35: the user's
+        /// battle — his round shot at 378-426 m had 34-46% (Victory class against Ajax; the gunnery table 54% at 400 m
+        /// broadside on, 29% at 500 m) while his bar was 55% (Normal × fire discipline 0.96); 0.35 opens 400-450 m, not 500 m.
+        /// Her own share of hits from there, if lower, down to 0.30: she wins the exchange with it, so it is worth his powder.
+        /// </summary>
+        const float ReturnFireBar = 0.35f, ReturnFireFloor = 0.30f;
+        const float ReturnFirePlanScale = 0.85f, ReturnFireLastScale = 0.8f;
+        /// <summary>#133 (ReturnFire): her last hit from far off counts this long, s (≈ 4 of her reloads).</summary>
+        const float ReturnFireMemory = 60f;
+        /// <summary>#133 (ReturnFire): × his lean to "hold fire till he is in" while it is on — still a roll (6-34%).</summary>
+        const float ReturnFireHoldLean = 0.4f;
+        /// <summary>The arena's "kite" (#133): ship B's bar.</summary>
+        const float KiteFireBar = 0.30f;
+        bool returnFireOn;
+        float returnBar = ReturnFireBar, returnFireLogAt = -99f;
+
+        /// <summary>
+        /// #133 (ReturnFire), each Navigate: on while she has hit him from beyond his far-approach range (farEdge) within
+        /// ReturnFireMemory s and he is still that far off. Switching on: the "hold fire till in" roll is thrown again at
+        /// once with its lean × 0.4 (bot.md: the first roll as soon as the chance is there).
+        /// </summary>
+        void UpdateReturnFire(float dist)
+        {
+            bool was = returnFireOn;
+            returnFireOn = (Has(Fix.ReturnFire) && target != null && target.Fighting && herFarHitAt >= 0f
+                            && Time.time - herFarHitAt < ReturnFireMemory && dist > farEdge)
+                           || SettledOutgunned;   // SettleOutgunned: fighting at her range is firing at her range (same bar)
+            if (!returnFireOn) return;
+            float share = HerFarShare;
+            returnBar = share >= 0f ? Mathf.Clamp(share, ReturnFireFloor, ReturnFireBar) : ReturnFireBar;
+            if (!was)
+            {
+                holdTillInRollAt = -1f;
+                if (log && Time.time - returnFireLogAt > 20f)
+                {
+                    returnFireLogAt = Time.time;
+                    Debug.Log($"[AI] {name}: return fire — she hits us from {herFarHitDist:F0} m ({Time.time - herFarHitAt:F0} s ago; her share from far off " +
+                              $"{(share >= 0f ? $"{share * 100f:F0}%" : "not known yet")}): fires at {Mathf.Min(MinChance, returnBar) * 100f:F0}% from here, not {MinChance * 100f:F0}% ({dist:F0} m)");
+                    Think($"він б'є нас здалеку ({herFarHitDist:F0} м) — відповідає вогнем звідси, з шансом від {Mathf.Min(MinChance, returnBar) * 100f:F0}%");
+                }
+            }
+        }
+
+        /// <summary>
         /// v36 (M6.12.4): the round-shot range his Range axis wants, m, the same for every ship and enemy: 220 × RangeScale
         /// (130 m at 0 … 210 m at the middle) up to farReach (450 m) at the top (FarRange); never past 0.85 of the guns' reach.
         /// </summary>
@@ -3137,6 +3283,9 @@ namespace SailingGame.AI
                     Think($"заряджає картеч на підході: {dist:F0} м, до {GrapeNear:F0} м — менше за перезарядку");
                 }
                 want = rolledAmmo;
+                // #133 (GrapeOutOfReach): grape barred — round shot instead; the roll itself stays, so grape comes back
+                // by itself once she is within reach again
+                if (grapeBarred && want == AmmoKind.Grape) want = AmmoKind.Round;
             }
             if (want == AmmoKind.Chain) MastHuntDecision();
             else huntMast = -1;
@@ -3942,6 +4091,17 @@ namespace SailingGame.AI
             recentLoss += loss;
             lossTotal += loss;
             if (firstBloodAt < 0f && loss > 0f) firstBloodAt = Time.time;
+            // #133 (ReturnFire): a ball of hers from beyond his far-approach range (no roll, no effect without the flag)
+            if (target != null && !h.exit && h.owner is Component hc && hc != null && hc.GetComponentInParent<ShipTeam>() == target)
+            {
+                float d = Flat(target.transform.position - transform.position).magnitude;
+                herHitAt = Time.time;   // SettleOutgunned: she still out-shoots him (from any range)
+                if (d >= farEdge)
+                {
+                    herFarHitAt = Time.time; herFarHitDist = d;
+                    if (h.ball != 0) herFarBallsHit.Add(((long)h.volley << 32) | (uint)h.ball);
+                }
+            }
             // His temper (M6.9.5): a 5% broadside angers an ice-cold captain by 0.1, a hot one by 0.8
             anger = Mathf.Min(1f, Anger + loss * 10f * Cap.TemperGain);
             angerAt = Time.time;
@@ -4162,6 +4322,7 @@ namespace SailingGame.AI
             if (target == null || mode == Mode.Idle)
             {
                 // Nothing to fight: keep the heading, easy sail
+                returnFireOn = false;   // #133
                 sailOrder = Mathf.Max(idleSail, 0.5f);
                 if (!hasHeading) { desiredHeading = Heading(helm.Bow); hasHeading = true; }
                 if (!float.IsNaN(arenaHeading)) desiredHeading = arenaHeading;   // M20.13 "turn" only (no turn model here: LastTurnPlan stays)
@@ -4178,6 +4339,17 @@ namespace SailingGame.AI
             Vector3 tBow = target.Helm != null ? target.Helm.Bow : target.transform.forward;
             farFromHer = (mode == Mode.Approach || mode == Mode.Rake || mode == Mode.Broadside) && dist > ideal * 1.3f + 40f;
             farLine = bearing;
+            // #133: his far-approach edge (her hits from beyond it: ReturnFire) and the closing rate smoothed over ~5 s
+            // (AngleOnlyIfFiring, GrapeOutOfReach) — bookkeeping only, no roll
+            farEdge = ideal * 1.3f + 40f;
+            {
+                float closingNow = ClosingSpeed(to, dist);
+                float dtc = closingSmoothAt >= 0f ? Mathf.Max(Time.time - closingSmoothAt, 0f) : 999f;
+                closingSmooth = Mathf.Lerp(closingSmooth, closingNow, 1f - Mathf.Exp(-dtc / 5f));
+                closingSmoothAt = Time.time;
+            }
+            if (Has(Fix.SettleOutgunned)) SettleOutgunnedTick(dist, ideal);   // #133 (before the bar: it may switch it)
+            UpdateReturnFire(dist);
 
             switch (mode)
             {
@@ -4227,6 +4399,8 @@ namespace SailingGame.AI
                     // windward), closing 0.7–1.7 m/s at 6–7 m/s. Now the bow at a set angle off the line, on the side nearer his
                     // heading (as Evade): his evade angle when he holds his fire, else ApproachFireAngle (a side can still come to bear)
                     approachAngled = dist > ideal * 1.3f + 40f && InHerReach() && !running && !stalled;
+                    if (!approachAngled) angleSince = -1f;
+                    else if (Has(Fix.AngleOnlyIfFiring)) approachAngled = AngleWorthIt(dist, ideal);   // #133
                     if (approachAngled)
                     {
                         float angle = holdTillIn ? Cap.EvadeAngle : ApproachFireAngle;
@@ -4367,6 +4541,17 @@ namespace SailingGame.AI
                     break;
                 }
             }
+            // The arena's "kite" (M20.13, #133; never in the game): beam to the line to her, edging away (or in) to keep the range
+            if (!float.IsNaN(arenaKite))
+            {
+                float cur = Heading(helm.Bow);
+                float a = bearing + 90f, b = bearing - 90f;
+                float beam = Mathf.Abs(Mathf.DeltaAngle(cur, a)) <= Mathf.Abs(Mathf.DeltaAngle(cur, b)) ? a : b;
+                float away = Mathf.Clamp((arenaKite - dist) / 40f, -1f, 1f) * 90f;   // + = away from her (90: straight away)
+                preferred = beam + Mathf.Sign(Mathf.DeltaAngle(bearing, beam)) * away;
+                preferredWeight = 3f;
+                hasGoal = false; approachAngled = false; stationKeep = false;
+            }
             desiredHeading = ChooseHeading(wind);
             hasHeading = true;
             headingWhy = mode switch
@@ -4402,7 +4587,7 @@ namespace SailingGame.AI
                 // ...and not at all while the chance per ball here is under what he fires at (run "v32_check3": 38% of his
                 // headings in a far approach were "onto the firing heading", for broadsides he then held)
                 var shot = cannons.Ammo((int)ammo);
-                if (shot != null && HitChance((int)ammo, shot, dist, 1f) < MinChance) turnCap = 0f;
+                if (shot != null && HitChance((int)ammo, shot, dist, 1f) < FireBar) turnCap = 0f;   // #133: MinChance unless ReturnFire
                 // 2026-12-11 (v32): "holds his fire till he is in" — a roll every 30 s of such an approach, 15% … 85% by
                 // Fire discipline (CLAUDE.md: a chance). Held: no turning onto a firing heading at all, only a side that
                 // already bears fires. Run "v32_check5": a close fighter beyond 300 m spent 42% of his heading calls turning
@@ -4411,8 +4596,12 @@ namespace SailingGame.AI
                 {
                     holdTillInRollAt = Time.time + Cap.RollHold(20f);
                     bool was = holdTillIn;
-                    holdTillIn = RollDecision(KHoldTillIn) < Cap.LeanOf(Axis.FireDiscipline);
-                    if (log && holdTillIn != was) Debug.Log($"[AI] {name}: closing in from {dist:F0} m (wants {ideal:F0}) — {(holdTillIn ? "holds his fire till he is in" : "fires on the way in")}");
+                    // #133 (ReturnFire): she out-shoots him from here — the lean × 0.4 (15-85% → 6-34%), still a roll
+                    float holdLean = Cap.LeanOf(Axis.FireDiscipline);
+                    if (returnFireOn) holdLean *= ReturnFireHoldLean;
+                    holdTillIn = RollDecision(KHoldTillIn) < holdLean;
+                    if (log && holdTillIn != was) Debug.Log($"[AI] {name}: closing in from {dist:F0} m (wants {ideal:F0}) — {(holdTillIn ? "holds his fire till he is in" : "fires on the way in")}" +
+                                                            (returnFireOn ? $" (return fire: lean {holdLean * 100f:F0}%)" : ""));
                 }
                 if (holdTillIn) turnCap = 0f;
             }
@@ -4443,6 +4632,8 @@ namespace SailingGame.AI
             // that loses him the ground he made (M6.12.8; it was up to 150°: he fell behind at every broadside)
             if (mode == Mode.Approach && HerRunning(dist) && dist > worthRange[(int)AmmoKind.Round] * 0.7f) turnCap = Mathf.Min(turnCap, 45f);
             // 2026-12-10 (M3.12): the helm gone (rudder jammed, wheel hit): no turning onto a firing heading — only the side that bears
+            if (!float.IsNaN(arenaKite)) turnCap = 60f;   // the arena's "kite" (#133): she fires whatever her mode's restraint
+            if (!float.IsNaN(arenaCircle)) turnCap = 0f;   // the arena's "circle" (#133): only a side that bears; her helm is CircleSteer's
             if (helm.HelmGone) turnCap = 0f;
             float press = Press(dist, ideal);
             pressHoldNow = press * PressHold;
@@ -4522,6 +4713,7 @@ namespace SailingGame.AI
                 sailOrder = KeepAbeamSail(wind, to, dist, stationKeep || closeStation ? 1f / 3f : -1f);
             if (mode == Mode.Approach) sailOrder = ApproachSail(sailOrder, to, dist, ideal);   // v40: not past her at 25 m/s (M6.12.4)
             if (!float.IsNaN(arenaHeading)) { desiredHeading = arenaHeading; headingWhy = "arena: ordered heading"; }   // M20.13 "turn" only
+            if (!float.IsNaN(arenaCircle)) { desiredHeading = CircleHeading(out _); headingWhy = "arena: circling, her beam to him"; }   // M20.13 "circle" (B) only
             ShoreGuard(wind);   // last: no tactic or volley takes her onto the ground (unless he doesn't see it, M6.13)
             // Which way round the helm goes (reckoning with the wind: the quicker way, M6.7), and does the way go through the wind
             bool throughWind = false;
@@ -4545,6 +4737,8 @@ namespace SailingGame.AI
             sailOrder = TurnSail(wind, turnLeft, sailOrder, throughWind, to, dist, ideal, bearing);
             // Turning to fire, slow: way on her — at least two tiers
             if (committed && helm.Speed < 4.5f) sailOrder = Mathf.Max(sailOrder, 2f / 3f);
+            if (!float.IsNaN(arenaKite)) sailOrder = dist < arenaKite ? 1f : dist < arenaKite + 40f ? 2f / 3f : 1f / 3f;   // the arena's "kite" (#133)
+            if (!float.IsNaN(arenaCircle)) sailOrder = 1f;   // the arena's "circle" (#133)
             if (chasePress && mode != Mode.Retreat) sailOrder = 1f;   // v39: pressing the chase, all sail (the ground watch still caps it)
             sailOrder = Mathf.Round(Mathf.Clamp01(sailOrder) * 3f) / 3f;
             sailOrder = CapSail(sailOrder);   // last: the ground watch (M6.13.1)
@@ -4785,6 +4979,7 @@ namespace SailingGame.AI
             Vector3 tBow = target.Helm != null ? target.Helm.Bow : target.transform.forward;
             int bestSide = -1;
             float bestScore = float.MaxValue, bestH = 0f, bestTurn = 0f, bestReady = 0f, bestTurnTime = 0f, bestChance = 0f, bestDist = 0f;
+            float bestT = 0f, bestFloor = 0f;
             for (int s = 0; s < 2; s++)
             {
                 var side = (Broadside)s;
@@ -4800,6 +4995,9 @@ namespace SailingGame.AI
                 float offset = Mathf.DeltaAngle(cur, Heading(Flat(cannons.FireLine(gun))));   // where this side points, from the bow
                 // Where both will be when it fires (two passes: the turn may take longer than the reload)
                 float t = ready, h = cur, turn = 0f, tTurn = 0f, d = 0f, tof = 0f;
+                // #133 (PlanClock): the side he is turning onto — its planned time of fire is the least time of the plan
+                float floor = Has(Fix.PlanClock) && committed && s == fireTurnSide && planFireAt > Time.time ? planFireAt - Time.time : 0f;
+                t = Mathf.Max(t, floor);
                 bool reach = true;
                 for (int it = 0; it < 2; it++)
                 {
@@ -4822,7 +5020,7 @@ namespace SailingGame.AI
                     // the firing heading for that long
                     float bAfter = turn > 1f ? cannons.BloomAfterTurn(side, turn, rate) : cannons.Bloom(side);
                     tTurn += cannons.SecondsToConverge(side, bAfter, Cap.ConvergeWant(false));
-                    t = Mathf.Max(ready, tTurn);
+                    t = Mathf.Max(Mathf.Max(ready, tTurn), floor);
                 }
                 if (!reach) { planWhy[s] = $"out of reach then: {d:F0} m ({a.kind} reaches {range[k] * 0.95f:F0})"; continue; }
                 // The longer a side waits loaded with her in reach, the further he will swing for it (M6.3, 2026-12-08)
@@ -4855,7 +5053,7 @@ namespace SailingGame.AI
                 if (risk > 0.5f) { planWhy[s] = $"collision risk {risk:F2} on the firing heading"; continue; }
                 Vector3 lineDir = Dir(Heading(Flat(target.transform.position + herVel * t - transform.position - myVel * t)));
                 float chance = HitChance(k, a, d, Mathf.Abs(Vector3.Cross(tBow, lineDir).y));
-                if (chance < MinChance * 0.7f) { planWhy[s] = $"hit chance then only {chance * 100f:F0}% at {d:F0} m"; continue; }
+                if (chance < PlanBar) { planWhy[s] = $"hit chance then only {chance * 100f:F0}% at {d:F0} m"; continue; }
                 // Soonest volley first; a poor chance counts as a few seconds later, and so does a side with fewer guns left
                 // than the other (2026-12-10: half the guns = 2 s); keep to the side already chosen
                 int most = Mathf.Max(cannons.FirableCount(Broadside.Port), cannons.FirableCount(Broadside.Starboard), 1);
@@ -4863,7 +5061,7 @@ namespace SailingGame.AI
                 if (score < bestScore)
                 {
                     bestScore = score; bestSide = s; bestH = h; bestTurn = turn; bestReady = ready; bestTurnTime = tTurn;
-                    bestChance = chance; bestDist = d;
+                    bestChance = chance; bestDist = d; bestT = t; bestFloor = floor;
                 }
             }
             if (bestSide < 0)
@@ -4900,8 +5098,24 @@ namespace SailingGame.AI
                           $"заряджений через {bestReady:F0} с; потім {bestDist:F0} м, шанс {bestChance * 100f:F0}% ({Ua(cannons.LoadedAmmo((Broadside)bestSide).kind)})");
             }
             heading = bestH;
+            if (Has(Fix.PlanClock))
+            {
+                // #133: the time of fire this plan reckons, for the next plan of the same turn (MustTurn decides the turn
+                // after this: a plan not turned onto keeps no clock)
+                bool wasRunning = planFireAt > Time.time && bestSide == planFireSide;
+                planFireAt = Time.time + bestT; planFireSide = bestSide;
+                if (log && bestFloor > 0f && bestT <= bestFloor + 0.01f && Time.time - planClockLogAt > 10f && wasRunning)
+                {
+                    planClockLogAt = Time.time;
+                    Debug.Log($"[AI] {name}: plan clock — holds the {(Broadside)bestSide} firing heading ({bestTurn:F0}° to go): she comes " +
+                              $"into the arc in {bestT:F1} s, as planned (not led afresh)");
+                }
+            }
             return true;
         }
+        // #133 (PlanClock): the time of fire the last plan reckoned, and its side
+        float planFireAt = -1f, planClockLogAt = -99f;
+        int planFireSide = -1;
 
         /// <summary>
         /// Time to turn onto this side's firing heading now: the slack (reload left less the turn) has run out, less what the
@@ -5150,7 +5364,56 @@ namespace SailingGame.AI
         const float ApproachFireAngle = 50f;
         /// <summary>M6.12.4 (ApproachAngle): the turn onto a firing heading allowed then (was 40), °.</summary>
         const float ApproachFireTurn = 50f;
-        int stalls;                                   // approaches that got nowhere in a row (M6.12.11)
+        /// <summary>#133: the closing rate (m/s, + = closing) smoothed over ~5 s in Navigate, and when it was last taken.</summary>
+        float closingSmooth, closingSmoothAt = -1f;
+        /// <summary>#133 (AngleOnlyIfFiring): holding his fire, the evade angle is kept while it closes at least this (on)
+        /// and dropped under AngleHoldOff (off) — 1 m/s apart, or the angle flips with the closing it changes.</summary>
+        const float AngleHoldOn = 2f, AngleHoldOff = 1f;
+        bool angleHoldKept;
+        string angleNoted;
+        float angleSince = -1f;          // #133: when this far approach (where the angle would steer) began
+        const float AngleGrace = 8f;
+
+        /// <summary>
+        /// #133 (AngleOnlyIfFiring), in a far approach where ApproachAngle would steer: is the angle worth it? Firing (not
+        /// holding fire): only if a side can fire from here — his chance per ball ≥ his bar (FireBar: MinChance, or the
+        /// ReturnFire bar). The user's battle: the angle (50°) was for a side to bear, his chance at 400 m was 42-54% under
+        /// his 55%, turnCap 0 — the angle gave no broadside and closed −2.4…+4 m/s on a ship to windward. Holding fire: the
+        /// evade angle (her balls glance off a slanting side, his ends are not shown to her) only while it still closes
+        /// ≥ 2 m/s (dropped under 1); else straight for the approach's goal — the plain approach, tacking for a ship to
+        /// windward (ChooseHeading).
+        /// </summary>
+        bool AngleWorthIt(float dist, float ideal)
+        {
+            string why;
+            bool keep;
+            if (angleSince < 0f) angleSince = Time.time;
+            if (holdTillIn)
+            {
+                // the first AngleGrace s of such an approach the angle stays: the closing is not known yet (c133e_all: at
+                // second 0 the smoothed closing was 0 from rest, the angle dropped for 3 s and 7 of 96 "closing" battles went
+                // another way)
+                angleHoldKept = Time.time - angleSince < AngleGrace || closingSmooth >= (angleHoldKept ? AngleHoldOff : AngleHoldOn);
+                keep = angleHoldKept;
+                why = keep ? null : $"holds fire and closes only {closingSmooth:F1} m/s at {Cap.EvadeAngle:F0}°";
+            }
+            else
+            {
+                angleHoldKept = false;
+                var shot = cannons != null ? cannons.Ammo((int)ammo) : null;
+                float chance = shot != null ? HitChance((int)ammo, shot, dist, 1f) : 0f;
+                keep = chance >= FireBar;
+                why = keep ? null : $"no side can fire from here ({chance * 100f:F0}% < {FireBar * 100f:F0}%)";
+            }
+            string tag = keep ? "" : holdTillIn ? "hold" : "no fire";
+            if (log && tag != angleNoted)
+            {
+                angleNoted = tag;
+                if (!keep) Debug.Log($"[AI] {name}: angle only if firing — {why}: straight for the approach ({dist:F0} m, wants {ideal:F0}; closing {closingSmooth:F1} m/s)");
+            }
+            return keep;
+        }
+        int stalls;                                  // approaches that got nowhere in a row (M6.12.11)
         enum StallPlan { Press, Chain, Settle }
         StallPlan stallPlan;
         float stallPlanUntil = -1f, settleRange;
@@ -5186,6 +5449,87 @@ namespace SailingGame.AI
         bool StallChain => stallPlan == StallPlan.Chain && stallPlanUntil > Time.time;
         bool StallSettle => stallPlan == StallPlan.Settle && stallPlanUntil > Time.time;
         public bool EscapingGround => escaping;
+
+        // #133 (SettleOutgunned): the stall plan "fights from here" taken because she out-shoots him from afar
+        bool settleOut;
+        float settleRollAt = -1f, settleSlowSince = -1f, settleWant, settleLogAt = -99f;
+        /// <summary>The stall plan "fights from here" is on because of SettleOutgunned (not the two-stall roll).</summary>
+        bool SettledOutgunned => settleOut && StallSettle;
+        /// <summary>#133: the approach is "not working" after this long under SettleSlowClosing m/s (smoothed), s.
+        /// 15 s: the stall rule looks every 20 s and wants 25 m (1.25 m/s); in the user's battle he closed −2.4…+4 m/s
+        /// for 9 min, in "kite" 0.13 m/s on average — 15 s of under 1.5 m/s is already the same picture.</summary>
+        const float SettleSlowFor = 15f, SettleSlowClosing = 1.5f;
+        /// <summary>#133: his round shot's chance must be at least this here (or FireBar if lower) to settle; the settle
+        /// range is pulled in (10 m steps) until it is — no point lying broadside where he will not fire.</summary>
+        const float SettleMinChance = 0.30f;
+        /// <summary>#133: her last hit (any range) older than this — she no longer out-shoots him: back to his own range, s.</summary>
+        const float SettleHerSilence = 60f;
+
+        /// <summary>
+        /// #133 (SettleOutgunned), each Navigate. The situation: she hit him within ReturnFireMemory s from beyond his far
+        /// edge, he is still beyond it in an approach, and it is not working (smoothed closing &lt; 1.5 m/s for 15 s, or
+        /// the stall rule fired once — StallPlanRoll waits for two), and his round shot has ≥ min(FireBar, 0.30) here.
+        /// Then a roll (bot.md), 15…85% by 0.6 × Range + 0.4 × Mind (a far fighter takes a gunnery duel readily — it is his
+        /// manner; a clever one sees the approach is lost; a close fighter mostly keeps closing), held RollHold(30 s),
+        /// thrown at once when the situation appears and forgotten when it goes. "Yes" = StallPlan.Settle (M6.12.11) at the
+        /// range now (pulled in to where the chance holds): his wanted range becomes that (IdealRange), so he lies broadside
+        /// to her (Mode.Broadside, PreferBroadside) and fires at the ReturnFire bar. Over: she is within his own far edge
+        /// again, no hit of hers for 60 s, or the hold ends and the re-roll (if the situation is still there) says no.
+        /// </summary>
+        void SettleOutgunnedTick(float dist, float ideal)
+        {
+            if (target == null) return;
+            float now = Time.time;
+            if (settleOut)
+            {
+                string over = !StallSettle ? null
+                            : dist <= settleWant * 1.3f + 40f ? $"she is within his own range again ({dist:F0} m, wants {settleWant:F0})"
+                            : herHitAt < 0f || now - herHitAt > SettleHerSilence ? $"she has not hit him for {SettleHerSilence:F0} s"
+                            : HerRunning(dist) ? "she runs: the chase decides"
+                            : mode == Mode.Retreat || mode == Mode.Struck ? "he breaks off"
+                            : null;
+                if (StallSettle && over == null) return;
+                if (over != null) stallPlanUntil = now;   // ends the plan
+                settleOut = false;
+                settleRollAt = -1f;
+                if (log && over != null) Debug.Log($"[AI] {name}: settle outgunned — over: {over}");
+                if (over != null) Think("бій звідси скінчено — повертається до своєї дистанції");
+                if (over != null) return;
+                // the hold ran out: the roll again below, at once if the situation is still there
+            }
+            // Approach, or Broadside right after a settle ran out (he lay broadside out there): the re-roll comes at once
+            bool far = (mode == Mode.Approach || mode == Mode.Broadside) && dist > ideal * 1.3f + 40f && !HerRunning(dist);
+            bool outshot = herFarHitAt >= 0f && now - herFarHitAt < ReturnFireMemory;
+            if (far && closingSmooth < SettleSlowClosing) { if (settleSlowSince < 0f) settleSlowSince = now; }
+            else settleSlowSince = -1f;
+            bool stuck = (settleSlowSince >= 0f && now - settleSlowSince >= SettleSlowFor) || stalls >= 1;
+            var shot = cannons != null ? cannons.Ammo((int)AmmoKind.Round) : null;
+            float bar = Mathf.Min(FireBar, SettleMinChance);
+            bool chance = shot != null && HitChance((int)AmmoKind.Round, shot, dist, 1f) >= bar;
+            if (!(far && outshot && stuck && chance) || stallPlanUntil > now) { if (!(far && outshot)) settleRollAt = -1f; return; }
+            if (now < settleRollAt) return;
+            var cap = Cap;
+            settleRollAt = now + cap.RollHold(30f);
+            float lean = Captain.LeanOfMix(0.6f * cap[Axis.Range] + 0.4f * cap[Axis.Mind]);
+            bool yes = RollDecision(KSettleOut) < lean;
+            if (log && now - settleLogAt > 10f)
+            {
+                settleLogAt = now;
+                Debug.Log($"[AI] {name}: settle outgunned — she out-shoots us from {herFarHitDist:F0} m, the approach gets nowhere (closing {closingSmooth:F1} m/s, {dist:F0} m, wants {ideal:F0}): " +
+                          $"{(yes ? "fights from here" : "presses on")} (leaning {lean * 100f:F0}%)");
+            }
+            if (!yes) { Think($"він б'є здалеку, а зближення не вдається ({dist:F0} м) — усе одно зближується (кидок {lean * 100f:F0}%)"); return; }
+            // the range: here, pulled in (10 m steps, not under his own wanted range) to where the chance holds
+            float r = dist;
+            while (r > ideal + 10f && HitChance((int)AmmoKind.Round, shot, r, 1f) < bar) r -= 10f;
+            settleWant = ideal;
+            settleOut = true;
+            stallPlan = StallPlan.Settle;
+            stallPlanUntil = settleRollAt;
+            settleRange = r;
+            if (log) Debug.Log($"[AI] {name}: settle outgunned — fights from here: broadside on at {r:F0} m (was wanting {ideal:F0}) for {settleRollAt - now:F0} s");
+            Think($"він б'є здалеку, а зближення не вдається — б'ється звідси, бортом на {r:F0} м (кидок {lean * 100f:F0}%)");
+        }
 
         /// <summary>
         /// How far ahead he watches for ground now, s of way (2026-12-11, M6.13): his own sight (Captain.ShoreSight,
@@ -5736,14 +6080,107 @@ namespace SailingGame.AI
         /// <summary>Helm toward the wanted heading, easing off before it (the rudder and the ship's swing lag behind).</summary>
         void Steer()
         {
-            if (!hasHeading) { helm.HelmOrder = 0f; return; }
+            if (!float.IsNaN(arenaCircle)) { CircleSteer(); return; }   // the arena's "circle" B (#133): her own helm
+            if (!hasHeading) { helm.HelmOrder = 0f; trackPrev = float.NaN; trackRate = 0f; return; }
             float err = Mathf.DeltaAngle(Heading(helm.Bow), desiredHeading);
             // The long way round (the short one goes through the wind): keep going that way till nearly there
             if (turnSign != 0 && Mathf.Abs(err) > 15f && Mathf.Sign(err) != turnSign) err += 360f * turnSign;
             float yawRate = rb.angularVelocity.y * Mathf.Rad2Deg;
             float fullAt = committed ? fireHelmFullAt : helmHardWithin;
             float lead = SteerLead(committed ? helmLead * 0.7f : helmLead, helm.TurnRateNow);
+            if (Has(Fix.HelmTrack))
+            {
+                // #133 (M6.7.1): the heading he wants turns at trackRate — ease against the error's rate, not his own swing
+                // (that stops him on where the heading WAS: a lag of rate × lead + the helm's share × fullAt, 20-30° circling),
+                // and hold the helm that rate needs (the rate is linear in the rudder: ShipHelmControl.FixedUpdate)
+                float wanted = TrackWantedRate();
+                float maxRate = Mathf.Max(helm.TurnRateNow, 0.5f);
+                float order = (err - (yawRate - wanted) * lead) / Mathf.Max(fullAt, 1f) + wanted / maxRate;
+                helm.HelmOrder = Mathf.Clamp(order, -1f, 1f);
+                if (log && Mathf.Abs(wanted) >= HelmTrackLogRate && Time.time - trackLogAt > HelmTrackLogEvery)
+                {
+                    trackLogAt = Time.time;
+                    float plain = Mathf.Clamp((err - yawRate * lead) / Mathf.Max(fullAt, 1f), -1f, 1f);
+                    Debug.Log($"[AI] {name}: helm track — the heading he wants turns {wanted:F1}°/s (his {yawRate:F1} of {maxRate:F1}), " +
+                              $"{err:F0}° off: helm {helm.HelmOrder:F2} (without it {plain:F2}){(committed ? ", onto the firing heading" : "")}");
+                }
+                return;
+            }
             helm.HelmOrder = Mathf.Clamp((err - yawRate * lead) / Mathf.Max(fullAt, 1f), -1f, 1f);
+        }
+
+        // #133 (HelmTrack, M6.7.1): the wanted heading's rate of turn, smoothed
+        float trackPrev = float.NaN, trackRate, trackLogAt = -99f;
+        /// <summary>Smoothing of the wanted heading's rate, s: Navigate moves it in steps every 0.16-0.45 s (and the 5° grid of
+        /// ChooseHeading), the mean of the steps over this is the rate.</summary>
+        const float HelmTrackSmooth = 1.5f;
+        /// <summary>A jump of the wanted heading this big in one frame is a new heading (a plan, a mode, the ground), not a turn
+        /// it tracks: the rate starts again from 0. The steps of a tracked heading are ≤ rate × 0.45 s (≈ 5°).</summary>
+        const float HelmTrackJump = 20f;
+        /// <summary>Under this, °/s, no rate is counted (a heading that holds still steers exactly as without the fix).</summary>
+        const float HelmTrackDead = 0.3f;
+        const float HelmTrackLogRate = 1f, HelmTrackLogEvery = 10f;
+
+        /// <summary>
+        /// HelmTrack (#133): the rate the wanted heading turns at, °/s. Navigate moves it in steps (every 0.16-0.45 s, on
+        /// ChooseHeading's 5° grid): each change is a sample — its step over the time since the last change — smoothed
+        /// over <see cref="HelmTrackSmooth"/> s. A change faster than his hard-over rate is not a turn he could track (a
+        /// new plan, the grid, a mode): left out; one over <see cref="HelmTrackJump"/>° starts again from 0. A heading
+        /// that stops moving fades the rate out. 0 the long way round (turnSign).
+        /// </summary>
+        float TrackWantedRate()
+        {
+            float now = Time.time;
+            float max = Mathf.Max(helm.TurnRateNow, 0.5f);
+            if (turnSign != 0 || float.IsNaN(trackPrev))
+            {
+                trackPrev = desiredHeading; trackRate = 0f; trackChangeAt = now;
+                return 0f;
+            }
+            float step = Mathf.DeltaAngle(trackPrev, desiredHeading);
+            if (step != 0f)
+            {
+                float dtc = Mathf.Max(now - trackChangeAt, 1e-3f);
+                trackPrev = desiredHeading; trackChangeAt = now;
+                if (Mathf.Abs(step) > HelmTrackJump) trackRate = 0f;
+                else if (Mathf.Abs(step) <= max * dtc) trackRate += (step / dtc - trackRate) * (1f - Mathf.Exp(-dtc / HelmTrackSmooth));
+            }
+            // no change for longer than Navigate's longest step: the heading holds — the rate fades
+            float still = now - trackChangeAt - 0.5f;
+            float rate = still > 0f ? trackRate * Mathf.Exp(-still / HelmTrackSmooth) : trackRate;
+            rate = Mathf.Clamp(rate, -max, max);
+            return Mathf.Abs(rate) < HelmTrackDead ? 0f : rate;
+        }
+        float trackChangeAt = -1f;
+
+        /// <summary>The arena's "circle" B (#133): the heading that puts her target on her beam (the side she circles to),
+        /// up to 25° toward it (beyond the range) or away (inside) at ±50 m; <paramref name="rate"/> — how fast that heading
+        /// turns now (the line to him: their relative motion across it over the range), °/s, clockwise + as Heading.</summary>
+        float CircleHeading(out float rate)
+        {
+            rate = 0f;
+            if (target == null) return Heading(helm.Bow);
+            Vector3 to = Flat(target.transform.position - transform.position);
+            if (arenaCircleSide == 0) arenaCircleSide = Vector3.SignedAngle(helm.Bow, to, Vector3.up) >= 0f ? 1 : -1;
+            float dist = Mathf.Max(to.magnitude, 1f);
+            float inward = Mathf.Clamp((dist - arenaCircle) / 50f, -1f, 1f) * 25f;
+            Vector3 rel = Flat(target.Velocity) - Flat(rb.linearVelocity);
+            rate = Vector3.Cross(to, rel).y / (dist * dist) * Mathf.Rad2Deg;
+            return Heading(to) - arenaCircleSide * (90f - inward);
+        }
+
+        /// <summary>The arena's "circle" B (#133): a player's tracking helm on <see cref="CircleHeading"/> every frame — the
+        /// error, its rate, and the helm the line's turn needs (as a player sees the line swing) — never past
+        /// ± arenaCircleHelm: she circles with him, partial helm, never hard over.</summary>
+        void CircleSteer()
+        {
+            float want = CircleHeading(out float rate);
+            float err = Mathf.DeltaAngle(Heading(helm.Bow), want);
+            float yawRate = rb.angularVelocity.y * Mathf.Rad2Deg;
+            float maxRate = Mathf.Max(helm.TurnRateNow, 0.5f);
+            float order = (err - (yawRate - rate) * SteerLead(helmLead * 0.6f, helm.TurnRateNow)) / 10f + rate / maxRate;
+            float cap = Mathf.Clamp01(arenaCircleHelm);
+            helm.HelmOrder = Mathf.Clamp(order, -cap, cap);
         }
 
         /// <summary>The seconds of swing he reckons ahead when easing the helm: <paramref name="lead"/> + the time its slow
@@ -5773,6 +6210,15 @@ namespace SailingGame.AI
                     drawnOutAt[s] = Time.time;
                     if (log) Debug.Log($"[AI] {name}: {fixWhy}");
                     Think($"рішення — {Ua(side)}: витягає {Ua(a.kind)}, заряджає {Ua(ammo)} ({fixWhy.Split('—')[0].Trim()})");
+                    noShot[s] = "redrawing";
+                    continue;
+                }
+                // #133 (GrapeOutOfReach): grape barred — a loaded grape side is drawn for the round shot chosen
+                if (grapeBarred && a.kind == AmmoKind.Grape && ammo != AmmoKind.Grape && !GrapeCooling(s) && helm.Redraw(side))
+                {
+                    drawnOutAt[s] = Time.time;
+                    if (log) Debug.Log($"[AI] {name}: grape out of reach — {side}: draws the Grape, loads {ammo} ({Flat(target.transform.position - transform.position).magnitude:F0} m)");
+                    Think($"рішення — {Ua(side)}: витягає картеч, заряджає {Ua(ammo)} (картеч не дістає)");
                     noShot[s] = "redrawing";
                     continue;
                 }
@@ -5866,9 +6312,11 @@ namespace SailingGame.AI
                 float full = bloomNow > 0.001f ? HitChance((int)a.kind, a, dist, sinA, cannons.SpreadScaleAt(0f)) : chance;
                 // The turn onto this heading is about to be given up: a fair shot is better than none
                 bool lastChance = committed && fireTurnSide == s && fireTurnUntil - Time.time < 2f;
-                float need = lastChance ? MinChance * 0.5f : MinChance;
+                float need = lastChance ? LastBar : FireBar;   // #133: MinChance unless ReturnFire / the arena's kite
                 // 2026-12-10 (M5.8): this side's first broadside (laid with care, tighter) is not wasted far off
-                if (cannons.FirstBroadside(side) && !lastChance) need = Mathf.Min(need * Cap.FirstBroadsideWait, 0.9f);
+                // #133 (ReturnFire): not while she out-shoots him from here — k133c_rf: "hit chance only 36% (wants 41%)",
+                // the bar of 35% lifted back by this wait (× 1.17); the side still lays with care (its converge wait stays)
+                if (cannons.FirstBroadside(side) && !lastChance && !returnFireOn) need = Mathf.Min(need * Cap.FirstBroadsideWait, 0.9f);
                 // (M5.7): her side toward us reloading, 2–6 s to go as he sees it — hits now put her off further
                 var herGuns = target.Helm != null ? target.Helm.Cannons : null;
                 if (herGuns != null)
@@ -5915,7 +6363,7 @@ namespace SailingGame.AI
                     // (LossWant) of a converged side's hits. Close in a ship is wider than the spread and he fires at once
                     float lossOk = LossWantFor(side);
                     bool gains = chance < need || chance < full * (1f - lossOk);
-                    bool fair = chance >= MinChance * 0.5f;
+                    bool fair = chance >= LastBar;
                     if (gains && !(fair && (leaving || lastChance || tooLong)))
                     {
                         noShot[s] = $"converging {(1f - bloomNow) * 100f:F0}%: {(full > 0f ? (1f - chance / full) * 100f : 0f):F0}% of the hits go wide (bears {lossOk * 100f:F0}%)";
@@ -6112,6 +6560,48 @@ namespace SailingGame.AI
             if (dist > GrapeNear * grapeKeep) grapeSwapped[0] = grapeSwapped[1] = false;   // the close spell is over
         }
         bool GrapeCooling(int s) => Time.time - drawnOutAt[s] < grapeDrawCooldown;
+
+        /// <summary>
+        /// #133 (GrapeOutOfReach), each Think: grape chosen or in the side toward her, she beyond GrapeOutFar × the grape's
+        /// reach for GrapeOutAfter s, and he is not closing (smoothed closing &lt; GrapeOutClosing m/s, or the approach
+        /// stalled, M6.12.4) — grape barred: round shot chosen (ChooseAmmo) and grape drawn from loaded sides (Gunnery), till
+        /// she is within GrapeOutBack × its reach. The user's battle: 3+ min at 250-400 m with grape in ("out of reach 253 m
+        /// of 206"), never back to round while he could not close. Narrow on purpose: GrapeInReach (rejected 2026-12-13)
+        /// drew grape whenever it did not reach and unloaded it unfired 251 → 890 times; closing in for grape (≥ 1 m/s)
+        /// never trips this.
+        /// </summary>
+        void GrapeOutTrack(float dist)
+        {
+            if (cannons == null || target == null) return;
+            float reach = range[(int)AmmoKind.Grape];
+            if (grapeBarred)
+            {
+                if (dist <= reach * GrapeOutBack)
+                {
+                    grapeBarred = false;
+                    if (log) Debug.Log($"[AI] {name}: grape out of reach — over: she is within {dist:F0} m (≤ {reach * GrapeOutBack:F0}), grape may come back");
+                }
+                return;
+            }
+            var facing = SideFacing(cannons, target.transform.position);
+            bool grapeIn = ammo == AmmoKind.Grape || (cannons.LoadedAmmo(facing) != null && cannons.LoadedAmmo(facing).kind == AmmoKind.Grape);
+            if (!grapeIn || dist <= reach * GrapeOutFar) { grapeFarSince = -1f; return; }
+            if (grapeFarSince < 0f) grapeFarSince = Time.time;
+            bool stalled = approachStallUntil > Time.time;
+            if (Time.time - grapeFarSince < GrapeOutAfter || (closingSmooth >= GrapeOutClosing && !stalled)) return;
+            grapeBarred = true;
+            grapeFarSince = -1f;
+            if (log && Time.time - grapeBarLogAt > 10f)
+            {
+                grapeBarLogAt = Time.time;
+                Debug.Log($"[AI] {name}: grape out of reach — she has been beyond {reach * GrapeOutFar:F0} m for {GrapeOutAfter:F0} s+ ({dist:F0} m, closing " +
+                          $"{closingSmooth:F1} m/s{(stalled ? ", the approach stalled" : "")}): back to round shot, no grape till within {reach * GrapeOutBack:F0} m");
+                Think($"картеч не дістає ({dist:F0} м), а він не зближується — назад на ядра, картеч лише ближче {reach * GrapeOutBack:F0} м");
+            }
+        }
+        bool grapeBarred;
+        float grapeFarSince = -1f, grapeBarLogAt = -99f;
+        const float GrapeOutFar = 1.3f, GrapeOutBack = 1.15f, GrapeOutAfter = 20f, GrapeOutClosing = 1f;
         float grapeZoneSince = -1f;
         readonly bool[] grapeSwapped = new bool[2];
         readonly float[] drawnOutAt = { -99f, -99f };
@@ -6302,7 +6792,7 @@ namespace SailingGame.AI
             KShoreLapse = BattleRng.Key("shore lapse"), KShoreLapseTime = BattleRng.Key("shore lapse time"),
             KAimX = BattleRng.Key("aim noise x"), KAimY = BattleRng.Key("aim noise y"), KLead = BattleRng.Key("lead noise"),
             KAimWear = BattleRng.Key("aim at wear"), KRigHunt = BattleRng.Key("fix: hunt her rig"), KRunRoll = BattleRng.Key("fix: run by character"),
-            KVengeRoll = BattleRng.Key("fix: venge roll");
+            KVengeRoll = BattleRng.Key("fix: venge roll"), KSettleOut = BattleRng.Key("fix: settle outgunned");
 
         void DrawDebug()
         {

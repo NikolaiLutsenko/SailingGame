@@ -16,7 +16,9 @@ namespace SailingGame.AI
     /// their count, n the battle's number): ArenaRunner picks the pair and the captains as usual, then the scenario
     /// overrides the pair (if it names classes), the start (distance, bearing, headings, way), the wind relative to ship
     /// A's bow, and — only through arena-only setters that the game never calls (ShipDamage.BreakRigForScenario,
-    /// ShipDamage.DamageHull, ShipCannons.LoadForScenario, ShipAI.arenaHeading) — damage, loads and an ordered heading.
+    /// ShipDamage.DamageHull, ShipCannons.LoadForScenario, ShipAI.arenaHeading, ShipAI.arenaKite, ShipAI.arenaCircle) — damage, loads,
+    /// an ordered heading, and B kiting (keeping her range and firing, "kite") or circling him ("circle"); A, the one
+    /// judged, is never touched.
     /// It watches ship A, writes what it measured ("scenarioM" in the index line, the "scenario" event in the record) and
     /// ends the battle at its own verdict or time limit ("time out"). arena_analysis.py --only scenarios prints a line each.
     /// The bot's logic is never changed by a scenario; the captains stay random (the bot seed's), except an axis a
@@ -25,7 +27,7 @@ namespace SailingGame.AI
     /// </summary>
     public class ArenaScenarios
     {
-        public enum Kind { LineAbeam, ClosingAhead, SternRake, AsternRun, GroundAhead, Grape, VolleyTurn, Cripple, Losing, Turn }
+        public enum Kind { LineAbeam, ClosingAhead, SternRake, AsternRun, GroundAhead, Grape, VolleyTurn, Cripple, Losing, Turn, Kite, Circle }
 
         public sealed class Scenario
         {
@@ -117,6 +119,22 @@ namespace SailingGame.AI
                 turn = new Vector2(0f, 0f), axis = Axis.Manoeuvre,
                 test = "A alone (B passive 1.5 km astern), way 4 / 8 / 11 m/s, ordered through 60° bearing away, 120° luffing up, a tack or a wear: " +
                        "real seconds against his turn model's (LastTurnPlan)" },
+            // #133 (the user's battle 2026-12-13): a kiting enemy to windward at 380-450 m out-shoots him with round shot
+            new Scenario { name = "kite", kind = Kind.Kite, pairs = Ships,
+                limit = 120f, dist = new Vector2(380f, 450f), bearing = new Vector2(35f, 60f), signedBearing = true,
+                turn = new Vector2(-10f, 10f), twa = new Vector2(0f, 30f), wind = new Vector2(10f, 14f),
+                aSpeed = new Vector2(4f, 6f), bSpeed = new Vector2(4f, 6f), axis = Axis.FireDiscipline,
+                test = "B 380-450 m, 35-60° off A's bow and to windward of him (the wind 0-30° further aft than the line to her: A " +
+                       "close-hauled to a beam reach, closing), B broadside to the line, both with way; B keeps the range and fires " +
+                       "(ShipAI.arenaKite): A fires 2+ broadsides in 120 s" },
+            // #133 (the user's battle 2026-12-13): circling, she keeps him on her beam with partial helm; he "never turns enough"
+            new Scenario { name = "circle", kind = Kind.Circle, pairs = Ships,
+                limit = 90f, dist = new Vector2(250f, 350f), bearing = new Vector2(10f, 30f), signedBearing = true,
+                turn = new Vector2(-15f, 15f), twa = new Vector2(45f, 180f), wind = new Vector2(4f, 7f),
+                aSpeed = new Vector2(4f, 6f), bSpeed = new Vector2(4f, 6f), axis = Axis.Manoeuvre,
+                test = "B 250-350 m on A's beam (10-30° off it, fore or aft), on the opposite course, both with way, light wind 4-7 m/s; " +
+                       "B keeps A on her beam at that range with 50-70% helm at most (ShipAI.arenaCircle: they circle), firing as her " +
+                       "side bears: A fires within 45 s" },
         };
 
         /// <summary>The run's scenarios (null: no -arenaScenario, nothing changes)</summary>
@@ -132,7 +150,16 @@ namespace SailingGame.AI
             ShipCannons.VolleyFired += OnVolley;
             ShipCollisions.HitShore += OnShore;
             ShipCollisions.Shoal += OnShoal;
+            ShipDamage.HitDone += OnHit;
             Application.logMessageReceived += OnLog;
+        }
+
+        /// <summary>kite: B's balls into A (each ball once, however many parts it went through).</summary>
+        void OnHit(ShipDamage ship, CannonballSystem.ShipHit h, int crew, float hp, int guns, int masts)
+        {
+            if (!Live || (sc.kind != Kind.Kite && sc.kind != Kind.Circle) || a == null || b == null || ship == null || h.exit) return;
+            if (TeamOf(ship) != a.Team || !(h.owner is Component oc) || oc == null || TeamOf(oc) != b.Team) return;
+            if (h.ball != 0 && kiteHits.Add(((long)h.volley << 32) | (uint)h.ball)) MAdd("bHits");
         }
 
         /// <summary>-arenaScenario: "all", one name or "a,b"; sets <see cref="Current"/>. Null and an error for an unknown name.</summary>
@@ -192,7 +219,13 @@ namespace SailingGame.AI
         // per-kind state
         string aPrefix;
         int crewB0, crewA0;
-        float hullB0;
+        float hullB0, hullA0;
+        /// <summary>kite: B's balls that hit A, each once (volley, ball)</summary>
+        readonly HashSet<long> kiteHits = new HashSet<long>();
+        /// <summary>circle: A's turn onto a firing heading now — its seconds so far, and was a volley fired in it</summary>
+        float circleTurn;
+        int circleSide = -1, circleVolleysAt;
+        static bool IsGrape(AmmoType t) => t != null && t.kind == AmmoKind.Grape;
         float tFirstGrape = -1f, tRun = -1f, tStrike = -1f, groundSince = -1f;
         bool aRoundGround, ordered, sideKnown;
         float headingOrdered, tOrder, planSec = -1f, planDeg, speedAtOrder, turnDeg, h0, firstSign;
@@ -268,6 +301,20 @@ namespace SailingGame.AI
                 case Kind.Losing:
                     variant = varU < 0.5f ? "fast" : "slow";
                     break;
+                case Kind.Kite:
+                    // A closing on her (she 35-60° off his bow, no side bearing yet), the wind 0-30° further aft than the
+                    // line to her (B to windward; A close-hauled to a beam reach); B broadside to the line (± 10°), her
+                    // heading turned on away from A's course
+                    twaDrawn = Mathf.DeltaAngle(0f, bearing + side * Mathf.Lerp(sc.twa.x, sc.twa.y, twaU));
+                    bm.startTurn = bearing + side * (90f + Mathf.Lerp(sc.turn.x, sc.turn.y, turnU));
+                    break;
+                case Kind.Circle:
+                    // B 10-30° fore or aft of A's beam (no side of his bears yet), on the opposite course (± 15°): passing,
+                    // the line between them turns, she turns with it and they circle; the wind from anywhere but his bow
+                    bm.startBearing = side * (90f + (varU < 0.5f ? -1f : 1f) * Mathf.Lerp(sc.bearing.x, sc.bearing.y, bearU));
+                    bm.startTurn = 180f + Mathf.Lerp(sc.turn.x, sc.turn.y, turnU);
+                    variant = varU < 0.5f ? "fore" : "aft";
+                    break;
                 case Kind.GroundAhead:
                     variant = varU < 0.5f ? "run" : "still";
                     // Placed for real once the map is down (Staged); here only out of the way, astern
@@ -330,6 +377,18 @@ namespace SailingGame.AI
             if (savedOpenRadius >= 0f && isl != null) { isl.openRadius = savedOpenRadius; savedOpenRadius = -1f; }
             if (a == null || b == null) { Unstaged("no ships"); return; }
             a.arenaHeading = b.arenaHeading = float.NaN;
+            a.arenaKite = b.arenaKite = float.NaN;
+            a.arenaCircle = b.arenaCircle = float.NaN;
+            a.arenaCircleHelm = b.arenaCircleHelm = 1f;
+            if (sc.kind == Kind.Kite) b.arenaKite = distDrawn;   // B keeps the range drawn and fires (#133)
+            if (sc.kind == Kind.Circle)
+            {
+                // B circles him at the range drawn with 50-70% helm at most (the user: he never put the helm hard over)
+                b.arenaCircle = distDrawn;
+                b.arenaCircleHelm = Mathf.Lerp(0.5f, 0.7f, mastU);
+                b.arenaCircleSide = 0;
+                M("bHelmCap", b.arenaCircleHelm);
+            }
             aPrefix = $"[AI] {a.name}: ";
             if (sc.kind == Kind.GroundAhead && !PlaceAtGround(isl)) return;
 
@@ -557,6 +616,19 @@ namespace SailingGame.AI
                 case Kind.VolleyTurn: M("drops", 0f); M("commits", 0f); break;
                 case Kind.Losing: M("runRolls", 0f); break;
                 case Kind.GroundAhead: M("roundGroundSec", 0f); break;
+                case Kind.Kite:
+                    M("bVolleys", 0f); M("bHits", 0f); M("grapeFarSec", 0f); M("bandSec", 0f); M("nearSec", 0f);
+                    M("returnFire", 0f); M("angleOff", 0f); M("grapeBarred", 0f);
+                    M("settles", 0f); M("turnBig", 0f); M("broadsideSec", 0f);
+                    kiteHits.Clear();
+                    break;
+                case Kind.Circle:
+                    M("bVolleys", 0f); M("bHits", 0f); M("bandSec", 0f); M("turnSec", 0f); M("turnDrySec", 0f);
+                    M("outArcSum", 0f); M("helmSum", 0f); M("helmAllSum", 0f); M("bRateSum", 0f); M("bBeamOffSum", 0f); M("bHelmSum", 0f); M("helmFullSec", 0f); M("helmErrSum", 0f); M("planLeadSum", 0f); M("planClock", 0f);
+                    M("helmTrack", 0f); M("gaveUp", 0f); M("drops", 0f);
+                    kiteHits.Clear();
+                    circleTurn = 0f; circleSide = -1; circleVolleysAt = 0;
+                    break;
             }
             foreach (var (ship, v) in new[] { (a, aSpeedDrawn), (b, bSpeedDrawn) })
                 if (v > 0f && ship.TryGetComponent<Rigidbody>(out var rb)) rb.linearVelocity = Bow(ship) * v;
@@ -565,6 +637,7 @@ namespace SailingGame.AI
             crewA0 = da != null ? da.Crew : 0;
             crewB0 = db != null ? db.Crew : 0;
             hullB0 = db != null ? db.HullHealth : 1f;
+            hullA0 = da != null ? da.HullHealth : 1f;
             h0 = HeadingOf(Bow(a));
             M("dist0", Dist);
             if (sc.kind == Kind.SternRake || sc.kind == Kind.Cripple) M("aspect0", Aspect);
@@ -580,6 +653,7 @@ namespace SailingGame.AI
             lastT = t;
             switch (sc.kind)
             {
+                case Kind.Circle: CircleTick(dt); break;
                 case Kind.AsternRun:
                 {
                     Vector3 to = Flat(b.transform.position - a.transform.position);
@@ -612,9 +686,68 @@ namespace SailingGame.AI
                     TurnTick(t);
                     if (decided) return;
                     break;
+                case Kind.Kite:
+                {
+                    float d = Dist;
+                    if (d >= 350f && d <= 480f) MAdd("bandSec", dt);
+                    else if (d < 350f) MAdd("nearSec", dt);
+                    if (a.CurrentMode == ShipAI.Mode.Broadside) MAdd("broadsideSec", dt);
+                    // A's grape in a side while she is beyond 1.3 × his grape's reach (#133, GrapeOutOfReach)
+                    var ca = a.Team != null && a.Team.Helm != null ? a.Team.Helm.Cannons : null;
+                    if (ca != null)
+                    {
+                        var g = ca.Ammo((int)AmmoKind.Grape);
+                        bool grape = IsGrape(ca.LoadedAmmo(Broadside.Port)) || IsGrape(ca.LoadedAmmo(Broadside.Starboard));
+                        if (grape && g != null && d > ca.Reach(g) * 1.3f) MAdd("grapeFarSec", dt);
+                    }
+                    break;
+                }
             }
             if (t < sc.limit) return;
             Finish(t);
+        }
+
+        /// <summary>
+        /// The "circle" scenario, every frame: the range band (200-400 m), B's circling (her |turn rate|, how far A is off
+        /// her beam), A's helm, and his turns onto a firing heading — seconds, |out of arc| of her (beyond the guns'
+        /// traverse), |helm| and the share of it hard over, and the seconds of turns that ended without a volley ("dry").
+        /// </summary>
+        void CircleTick(float dt)
+        {
+            float d = Dist;
+            if (d >= 200f && d <= 400f) MAdd("bandSec", dt);
+            var rbB = b.GetComponent<Rigidbody>();
+            if (rbB != null) MAdd("bRateSum", Mathf.Abs(rbB.angularVelocity.y * Mathf.Rad2Deg) * dt);
+            var helmB = b.Team != null ? b.Team.Helm : null;
+            if (helmB != null) MAdd("bHelmSum", Mathf.Abs(helmB.HelmOrder) * dt);
+            Vector3 toA = Flat(a.transform.position - b.transform.position);
+            MAdd("bBeamOffSum", Mathf.Abs(Vector3.Angle(Bow(b), toA) - 90f) * dt);
+            var helmA = a.Team != null ? a.Team.Helm : null;
+            float helmAbs = helmA != null ? Mathf.Abs(helmA.HelmOrder) : 0f;
+            MAdd("helmAllSum", helmAbs * dt);
+            int side = a.VolleyTurnSide;
+            int vols = (int)MGet("volleys");
+            if (side != circleSide || vols != circleVolleysAt)
+            {
+                // a turn ended (side changed or dropped) without a volley in it: dry
+                if (circleSide >= 0 && vols == circleVolleysAt) MAdd("turnDrySec", circleTurn);
+                circleTurn = 0f; circleSide = side; circleVolleysAt = vols;
+            }
+            if (side < 0) return;
+            circleTurn += dt;
+            MAdd("turnSec", dt);
+            MAdd("helmSum", helmAbs * dt);
+            if (helmAbs >= 0.95f) MAdd("helmFullSec", dt);   // hard over: the turn is all he has, not the helm's lag
+            var ca = helmA != null ? helmA.Cannons : null;
+            float limit = ca != null ? ca.traverseLimit : 6f;
+            float beam = HeadingOf(Bow(a)) + (side == (int)Broadside.Starboard ? 90f : -90f);
+            float off = Mathf.Abs(Mathf.DeltaAngle(beam, HeadingOf(Flat(b.transform.position - a.transform.position))));
+            MAdd("outArcSum", Mathf.Max(0f, off - limit) * dt);
+            // where the off-arc comes from: his heading short of the firing heading he wants (the helm), and that heading's
+            // own lead on the line to her now (the plan)
+            MAdd("helmErrSum", Mathf.Abs(Mathf.DeltaAngle(HeadingOf(Bow(a)), a.WantedHeading)) * dt);
+            float beamWanted = a.WantedHeading + (side == (int)Broadside.Starboard ? 90f : -90f);
+            MAdd("planLeadSum", Mathf.Abs(Mathf.DeltaAngle(beamWanted, HeadingOf(Flat(b.transform.position - a.transform.position)))) * dt);
         }
 
         /// <summary>The "turn" scenario: 3 s holding her heading with the way given, then the heading ordered; done within 3° of it.</summary>
@@ -692,9 +825,46 @@ namespace SailingGame.AI
                     a.arenaHeading = float.NaN;
                     Decide(false, ordered ? "not round in time" : "never ordered", t);
                     break;
+                case Kind.Kite:
+                {
+                    float d = Dist, vol = MGet("volleys");
+                    M("distEnd", d);
+                    if (t > 1f) M("closing", (MGet("dist0") - d) / t);   // m/s, + = A closed on her
+                    if (t > 1f) M("bandShare", MGet("bandSec") / t);
+                    if (t > 1f) M("broadsideShare", MGet("broadsideSec") / t);
+                    if (aFire >= 0f) M("firstFire", aFire);
+                    if (da != null) { M("ourHullLost", hullA0 - da.HullHealth); M("ourMenLost", crewA0 - da.Crew); }
+                    Decide(vol >= 2f, vol >= 2f ? "answered her" : vol > 0f ? "one broadside only" : "silent", t, vol < 2f ? Silence() : null);
+                    break;
+                }
+                case Kind.Circle:
+                {
+                    float vol = MGet("volleys"), turnSec = MGet("turnSec");
+                    if (circleSide >= 0 && (int)vol == circleVolleysAt) MAdd("turnDrySec", circleTurn);   // the turn still open: dry
+                    circleSide = -1;
+                    M("distEnd", Dist);
+                    if (t > 1f)
+                    {
+                        M("bandShare", MGet("bandSec") / t);
+                        M("bRate", MGet("bRateSum") / t);
+                        M("bBeamOff", MGet("bBeamOffSum") / t);
+                        M("bHelm", MGet("bHelmSum") / t);
+                        M("helmAll", MGet("helmAllSum") / t);
+                    }
+                    if (turnSec > 0.5f) { M("outArc", MGet("outArcSum") / turnSec); M("helmTurn", MGet("helmSum") / turnSec); M("helmFull", MGet("helmFullSec") / turnSec);
+                                          M("helmErr", MGet("helmErrSum") / turnSec); M("planLead", MGet("planLeadSum") / turnSec); }
+                    if (aFire >= 0f) M("firstFire", aFire);
+                    if (da != null) { M("ourHullLost", hullA0 - da.HullHealth); M("ourMenLost", crewA0 - da.Crew); }
+                    bool okC = aFire >= 0f && aFire <= CircleFireBy;
+                    Decide(okC, okC ? "fired" : aFire >= 0f ? "fired late" : "silent", t, okC ? null : Silence());
+                    break;
+                }
                 default: Decide(false, "silent", t, Silence()); break;
             }
         }
+
+        /// <summary>circle: the success — A's first broadside within this, s (the limit 90 s goes on counting)</summary>
+        const float CircleFireBy = 45f;
 
         /// <summary>Why A has not fired, in the game's own words: his mode and each side's reason.</summary>
         string Silence()
@@ -713,6 +883,7 @@ namespace SailingGame.AI
             sec = t;
             why = reason;
             if (a != null) a.arenaHeading = float.NaN;
+            if (b != null) { b.arenaKite = float.NaN; b.arenaCircle = float.NaN; b.arenaCircleHelm = 1f; }
             if (sc.kind == Kind.Losing) M("ran", tRun >= 0f ? 1f : 0f);
             if (sc.kind == Kind.VolleyTurn) M("fired", aFire >= 0f ? 1f : 0f);
             if (sc.kind == Kind.GroundAhead) M("struck", tStrike >= 0f ? 1f : 0f);
@@ -728,7 +899,7 @@ namespace SailingGame.AI
             if (!Live || a == null || b == null) return;
             var t = TeamOf(cannons);
             float now = Now;
-            if (t != null && t == b.Team) { if (bFire < 0f) bFire = now; return; }
+            if (t != null && t == b.Team) { if (bFire < 0f) bFire = now; if (sc.kind == Kind.Kite || sc.kind == Kind.Circle) MAdd("bVolleys"); return; }
             if (t == null || t != a.Team) return;
             if (aFire < 0f) aFire = now;
             float d = Dist;
@@ -801,6 +972,19 @@ namespace SailingGame.AI
                 case Kind.Losing:
                     if (text.Contains("runs from a fight")) MAdd("runRolls");
                     break;
+                case Kind.Kite:   // #133: how often each fix on trial spoke up in A
+                    if (text.Contains(": return fire — ")) MAdd("returnFire");
+                    else if (text.Contains(": angle only if firing — ")) MAdd("angleOff");
+                    else if (text.Contains(": grape out of reach — she has been")) MAdd("grapeBarred");
+                    else if (text.Contains(": settle outgunned — fights from here: ")) MAdd("settles");
+                    if (text.Contains("° too big (")) MAdd("turnBig");   // a side's plan refused: the turn onto it too big
+                    break;
+                case Kind.Circle:   // #133
+                    if (text.Contains(": helm track — ")) MAdd("helmTrack");
+                    else if (text.Contains(": plan clock — ")) MAdd("planClock");
+                    else if (text.Contains("— gave up (")) MAdd("gaveUp");
+                    else if (text.Contains("volley plan dropped")) MAdd("drops");
+                    break;
                 case Kind.GroundAhead:
                     if (text.Contains("decision — heading"))
                     {
@@ -855,6 +1039,7 @@ namespace SailingGame.AI
                 sec = Now;
                 why = staged ? "ended before the verdict" : "not staged";
                 if (a != null) a.arenaHeading = float.NaN;
+                if (b != null) { b.arenaKite = float.NaN; b.arenaCircle = float.NaN; b.arenaCircleHelm = 1f; }
                 BattleRecorder.Instance?.Raw("scenario", VerdictJson());
             }
             float lean = float.IsFinite(axisValue) ? 0.15f + 0.70f * Mathf.Clamp01(axisValue) : float.NaN;   // Captain.LeanOf
