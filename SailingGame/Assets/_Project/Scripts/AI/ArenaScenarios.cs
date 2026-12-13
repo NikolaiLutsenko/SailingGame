@@ -83,28 +83,28 @@ namespace SailingGame.AI
                 turn = new Vector2(0f, 0f), twa = new Vector2(110f, 150f), wind = new Vector2(9f, 14f), axis = Axis.Seamanship,
                 test = "run: A at 7-9 m/s, ground 150-250 m ahead on the line to B (450-550 m off in open water); " +
                        "still: A at rest, ground 40-80 m dead ahead, B 300 m off across clear water: A strikes nothing in 90 s" },
-            // Fix.GrapeAhead: grape into the guns close in
+            // Grape into the guns close in (M6.4, the grape ahead)
             new Scenario { name = "grape", kind = Kind.Grape, pairs = Ships,
                 limit = 90f, dist = new Vector2(140f, 160f), bearing = new Vector2(85f, 95f), signedBearing = true,
                 turn = new Vector2(8f, 12f), twa = new Vector2(70f, 110f), wind = new Vector2(5f, 10f),
                 aSpeed = new Vector2(4f, 5f), bSpeed = new Vector2(4f, 5f), axis = Axis.CrewTarget,
                 test = "beam to beam at 150 m, B converging 8-12°, both with round in both sides, A a close fighter (Range 0-0.2): " +
                        "half or more of A's broadsides within 175 m are grape (90 s)" },
-            // Fix.VolleyLatch: a 40-80° turn onto a firing heading
+            // A 40-80° turn onto a firing heading (M6.3, the volley latch)
             new Scenario { name = "volleyturn", kind = Kind.VolleyTurn, pairs = Ships,
                 limit = 60f, dist = new Vector2(230f, 270f), bearing = new Vector2(130f, 170f), signedBearing = true,
                 turn = new Vector2(-10f, 10f), wind = new Vector2(6f, 12f),
                 aSpeed = new Vector2(4f, 5f), bSpeed = new Vector2(4f, 5f), axis = Axis.FireDiscipline,
                 test = "B 250 m on A's quarter (130-170° off his bow), both sides loaded: a 40-80° turn brings a side to bear; " +
                        "a third of instances with that firing heading 41-48° off the wind: A fires within 60 s" },
-            // Fix.RigFollowUp: her rig broken, chain in his far side
+            // Her rig broken, chain in his far side (M6.12.8, the rig follow-up)
             new Scenario { name = "cripple", kind = Kind.Cripple, pairs = Ships,
                 limit = 120f, dist = new Vector2(230f, 270f), bearing = new Vector2(80f, 100f), signedBearing = true,
                 turn = new Vector2(-15f, 15f), twa = new Vector2(60f, 120f), wind = new Vector2(6f, 12f),
                 aSpeed = new Vector2(4f, 5f), bSpeed = new Vector2(1.5f, 2.5f), axis = Axis.RigTarget,
                 test = "B's rig broken (one mast over the side, the rest at 45%: sail power ~0.3), hull whole, 250 m abeam; A: round in " +
                        "the side toward her, chain in the far side: no chain broadside and 2+ broadsides in 120 s" },
-            // Fix.RunByCharacter: losing, with or without the legs to get away
+            // Losing, with or without the legs to get away (M6.11.2, the run roll)
             new Scenario { name = "losing", kind = Kind.Losing, pairs = Ships,
                 limit = 90f, dist = new Vector2(230f, 270f), bearing = new Vector2(60f, 120f), signedBearing = true,
                 turn = new Vector2(-30f, 30f), twa = new Vector2(50f, 150f), wind = new Vector2(6f, 12f),
@@ -404,7 +404,7 @@ namespace SailingGame.AI
                     if (a.Captain != null)
                     {
                         var cap = a.Captain;
-                        // Fix RunByCharacter's leaning (ShipAI.RunLean): 15-85% by max(fear, battle sense) 0.5 → 0.9
+                        // His leaning to run (ShipAI.RunLean, M6.11.2): 15-85% by max(fear, battle sense) 0.5 → 0.9
                         M("runLean", Captain.LeanOfMix(Mathf.InverseLerp(0.5f, 0.9f, Mathf.Max(cap.Fear, cap.BattleSense))));
                     }
                     break;

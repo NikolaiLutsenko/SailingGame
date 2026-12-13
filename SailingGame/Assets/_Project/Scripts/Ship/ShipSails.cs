@@ -307,8 +307,9 @@ namespace SailingGame.Ship
         [Tooltip("How fast shot holes batter a sail: its wear grows by this times the share of its canvas shot away")]
         public float hitWearPerArea = 3f;
 
-        /// <summary>A shot hole in a sail: where (canvas UV metres, as <see cref="RaycastSails"/> gives), radius (m), stretch (1 = round, more = a long rip).</summary>
-        public void AddHole(int sail, Vector2 uv, float radius, float stretch = 1f)
+        /// <summary>A shot hole in a sail: where (canvas UV metres, as <see cref="RaycastSails"/> gives), radius (m), stretch (1 = round, more = a long rip);
+        /// <paramref name="wearScale"/>: the canvas it costs × this (AmmoType.HitScale; the hole drawn as it is).</summary>
+        public void AddHole(int sail, Vector2 uv, float radius, float stretch = 1f, float wearScale = 1f)
         {
             if (sail < 0 || sail >= sails.Length) return;
             EnsureDamageArrays();
@@ -335,7 +336,7 @@ namespace SailingGame.Ship
                 list[best] = new Vector4(c.x, c.y, Mathf.Sqrt(r2 + n2 * 1.6f), Mathf.Max(h.w, stretch));
             }
             float area = canvasArea[sail] > 1f ? canvasArea[sail] : 60f;
-            hitWear[sail] = Mathf.Clamp01(hitWear[sail] + hitWearPerArea * Mathf.PI * radius * radius * Mathf.Max(1f, stretch) / area);
+            hitWear[sail] = Mathf.Clamp01(hitWear[sail] + hitWearPerArea * Mathf.PI * radius * radius * Mathf.Max(1f, stretch) * wearScale / area);
             pierced[sail] = Mathf.Max(pierced[sail], hitWear[sail]);
         }
 

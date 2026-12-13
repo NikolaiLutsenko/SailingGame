@@ -56,10 +56,15 @@ function Resolve-GameExe([string]$g) { if ($g -like '*.exe') { [IO.Path]::GetFul
 # Copies of the game started as arena copies (-arena on the command line): the user's own game does not count
 function Get-ArenaCopies { @(Get-CimInstance Win32_Process -Filter "Name='SailingGame.exe'" | Where-Object { $_.CommandLine -match '\s-arena(\s|$)' }) }
 
+# Copies of this run: a pid from pids.json counts only while its command line has -arenaDir of this run. Windows reuses
+# pids: 2026-12-13 a pid of the finished 'sc_volley_twin' belonged to a copy of 'v43b_fix11', and the old run looked alive.
+# Matched by the run folder's name: ArenaData of the frozen tree is a junction, the path may come through either tree.
 function Get-ArenaProcs {
     if (-not (Test-Path $pidPath)) { return @() }
     $ids = @(Get-Content $pidPath -Raw | ConvertFrom-Json)
-    @($ids | ForEach-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue } | Where-Object { $_ -and $_.ProcessName -eq 'SailingGame' })
+    $mine = '-arenaDir\s+"?[^"]*[\\/]' + [regex]::Escape((Split-Path $runDir -Leaf)) + '"?(\s|$)'
+    $ok = @(Get-ArenaCopies | Where-Object { $ids -contains [int]$_.ProcessId -and $_.CommandLine -match $mine } | ForEach-Object { [int]$_.ProcessId })
+    @($ok | ForEach-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue } | Where-Object { $_ })
 }
 
 function Write-Report([switch]$Open, [switch]$NoRefresh) {
@@ -126,6 +131,16 @@ switch ($Command) {
         if ($cfg.battles -ge 500 -and -not $Big) {
             Write-Host "A run of $($cfg.battles) battles: runs of 500+ are started only by the user (Arena.bat, or -Big). A check run: -Battles under 500."
             exit 1
+        }
+        # The code the run plays (2026-12-13): the commit of the build's tree and when its code was built, so two runs can be
+        # checked to play the same code. Written at the first start only (an old run has none); "+changes" = the tree had uncommitted game files then
+        if ($isNew) {
+            $tree = Split-Path (Split-Path (Split-Path (Split-Path ([IO.Path]::GetFullPath($Exe)) -Parent) -Parent) -Parent) -Parent
+            $c = (git -C $tree rev-parse --short HEAD 2>$null)
+            if ($c -and (git -C $tree status --porcelain -- SailingGame/Assets 2>$null)) { $c += '+changes' }
+            $dll = Join-Path (Split-Path $Exe -Parent) 'SailingGame_Data\Managed\Assembly-CSharp.dll'
+            $cfg | Add-Member -NotePropertyName commit -NotePropertyValue $(if ($c) { "$c" } else { '' }) -Force
+            $cfg | Add-Member -NotePropertyName built -NotePropertyValue $(if (Test-Path $dll) { (Get-Item $dll).LastWriteTime.ToString('yyyy-MM-dd HH:mm') } else { '' }) -Force
         }
         $cfg | ConvertTo-Json | Set-Content $cfgPath -Encoding utf8
         Remove-Item $stopPath -ErrorAction SilentlyContinue

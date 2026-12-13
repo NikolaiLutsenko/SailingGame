@@ -94,6 +94,7 @@ namespace SailingGame.World
             if (path == null || b == null || File.Exists(path)) return;
             Task.Run(() =>
             {
+                SailingGame.MapGen.MapThreads.InBackground();   // written as the battle begins: a few cores (issue 124)
                 try { Debug.Log($"[Map] seed {seed}: cache {WriteGameCache(path, seed, b)}"); }
                 catch (Exception e) { Debug.LogWarning($"[Map] seed {seed}: cache not written: {e.GetType().Name}: {e.Message}"); }
             });
@@ -110,7 +111,7 @@ namespace SailingGame.World
             var t = Stopwatch.StartNew();
             var fields = GameFields;
             var chunks = new byte[fields.Length][];
-            Parallel.For(0, fields.Length, i =>
+            Parallel.For(0, fields.Length, SailingGame.MapGen.MapThreads.Options, i =>
             {
                 using (var ms = new MemoryStream())
                 {
@@ -168,7 +169,7 @@ namespace SailingGame.World
             }
             var values = new object[fields.Length];
             bool ok = true;
-            Parallel.For(0, fields.Length, i =>
+            Parallel.For(0, fields.Length, SailingGame.MapGen.MapThreads.Options, i =>
             {
                 if (Fnv(all, at[i], len[i]) != hash[i]) { ok = false; return; }
                 using (var z = new DeflateStream(new MemoryStream(all, at[i], len[i], false), CompressionMode.Decompress))

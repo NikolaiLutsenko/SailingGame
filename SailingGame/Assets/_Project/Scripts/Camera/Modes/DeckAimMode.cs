@@ -7,8 +7,9 @@ namespace SailingGame.CameraControl
 {
     /// <summary>
     /// Aiming from the deck: the camera stands on your ship's centre line at eye height beside her middle mast, and
-    /// looks straight out over the side nearer the way the camera faced, a little down, with a narrow fixed field of
-    /// view — that mast's shrouds at one edge of the frame. It rides the ship's heave in full but only part of her
+    /// looks straight out over the side nearer the way the camera faced, a little down, with a narrow field of view
+    /// fixed across the screen (wide screens see less height, not more breadth) — that mast's shrouds at one edge of
+    /// the frame. It rides the ship's heave in full but only part of her
     /// roll and pitch. Wheel button + mouse: a look within the side, which stays where it is left; pushed on past
     /// the side's edge it turns on round over the deck to the other side's beam (1 s).
     /// A child of the ship named <see cref="AnchorName"/> sets the spot by hand.
@@ -48,8 +49,21 @@ namespace SailingGame.CameraControl
         };
         [Tooltip("The camera is moved on this far towards the bow from where the shrouds put it, m")]
         public float towardBow = 1f;
-        [Tooltip("Field of view, degrees (narrower than the free view's)")]
-        [Range(10f, 50f)] public float fov = 20f;
+        [Tooltip("Field of view across the screen, degrees: every screen shape sees the same breadth of sea (the " +
+                 "height follows the screen; 35° = 20° high on 16:9)")]
+        [Range(15f, 80f)] public float horizontalFov = 35f;
+        [Tooltip("Screens wider than 16:9 see the same breadth, so they look closer: the camera steps back across the " +
+                 "deck from the side it looks over, this share of the way that keeps the near rail as big as on 16:9 " +
+                 "(1 = all of it, 0 = stays on the centre line)")]
+        [Range(0f, 1.5f)] public float wideStepBack = 1f;
+        [Tooltip("...but never past this share of the deck's half-width beyond the centre line")]
+        [Range(0f, 1f)] public float wideStepBackMax = 0.7f;
+        [Tooltip("Stepped back off the centre line the camera sees the masts beside it: it moves along the ship until " +
+                 "every mast stands at least this far outside the frame's edge, degrees (that much look round before " +
+                 "one shows)")]
+        [Range(0f, 45f)] public float mastClear = 15f;
+        [Tooltip("A mast's radius at eye height for that check, m")]
+        public float mastRadius = 0.6f;
         [Tooltip("The nearest mast's shrouds stand this far off the frame's centre, part of the half-width (the " +
                  "camera is put along the ship to get it)")]
         [Range(0.3f, 1f)] public float shroudEdge = 0.85f;
@@ -78,6 +92,7 @@ namespace SailingGame.CameraControl
         public float shakeScale = 3f;
 
         Vector3 spot;           // ship space; x is for the +x side (mirrored for the other)
+        float stepBack;         // m across the deck away from the side looked over (wide screens, see wideStepBack)
         float side = 1f;        // +1 = the ship's +x side
         float yaw, pitch;       // yaw within the side, ±lookYaw
         float push, pushVel;    // mouse degrees pushed on past the edge yaw is at (see PushTurn)
@@ -119,8 +134,12 @@ namespace SailingGame.CameraControl
             Vector3 local = new Vector3(Mirror(ctx, spot.x, across), spot.y, spot.z);
             Vector3 pos = ship.TransformPoint(local);
             Quaternion view = Quaternion.Euler(lookDown + pitch, viewYaw, 0f);
-            return new CameraPose(pos, Frame(ship) * view, fov);
+            return new CameraPose(pos, Frame(ship) * view, VerticalFov(ctx.Aspect));
         }
+
+        /// <summary>The camera's vertical field of view that gives <see cref="horizontalFov"/> across this screen.</summary>
+        float VerticalFov(float aspect) =>
+            2f * Mathf.Atan(Mathf.Tan(horizontalFov * 0.5f * Mathf.Deg2Rad) / Mathf.Max(aspect, 0.1f)) * Mathf.Rad2Deg;
 
         /// <summary>
         /// The look round within the side. Pushed on past its edge the view still turns, stiffly, on to the bow or
@@ -184,7 +203,7 @@ namespace SailingGame.CameraControl
         float Mirror(CameraContext ctx, float x, float across)
         {
             float centre = ctx.Hull != null ? ctx.Hull.centerX : 0f;
-            return centre + across * Mathf.Abs(x - centre);
+            return centre + across * (Mathf.Abs(x - centre) - stepBack);
         }
 
         /// <summary>
@@ -199,6 +218,11 @@ namespace SailingGame.CameraControl
             ShipHull hull = ctx.Hull;
             float zMin = hull != null ? hull.zMin : -20f, zMax = hull != null ? hull.zMax : 20f;
             float mid = (zMin + zMax) * 0.5f;
+            // A screen wider than 16:9 shows the same breadth closer up (zoom = aspect / 16:9): stepping back from
+            // the rail by that much keeps the rail and the shrouds as big in the frame as on 16:9
+            float zoom = Mathf.Max(1f, ctx.Aspect / (16f / 9f));
+            float halfMid = hull != null ? hull.HalfWidthAt(mid) : 5f;
+            stepBack = Mathf.Min(halfMid * (zoom - 1f) * wideStepBack, halfMid * wideStepBackMax);
             if (anchor != null) return ship.InverseTransformPoint(anchor.position);
 
             float z = mid;
@@ -209,14 +233,16 @@ namespace SailingGame.CameraControl
                 float mast = zones.Masts[0].z;
                 foreach (var m in zones.Masts)
                     if (Mathf.Abs(m.z - mid) < Mathf.Abs(mast - mid)) mast = m.z;
-                // The rail at the mast seen shroudEdge of the half-width off the view's centre
-                float half = hull != null ? hull.HalfWidthAt(mast) : 5f;
-                float tanH = Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad) * ctx.Aspect;
-                float off = half * Mathf.Tan(Mathf.Atan(tanH) * shroudEdge);
+                // The rail at the mast seen shroudEdge of the half-width off the view's centre (from where the camera
+                // stands across the deck)
+                float half = (hull != null ? hull.HalfWidthAt(mast) : 5f) + stepBack;
+                float off = half * Mathf.Tan(horizontalFov * 0.5f * Mathf.Deg2Rad * shroudEdge);
                 z = mast + (mid >= mast ? off : -off);
             }
             float bow = hull != null ? hull.bowSign : 1f;
             z += bow * towardBow;
+            float zBeforeMasts = z;
+            if (zones != null) z = ClearOfMasts(zones, z, mid);
             // The eyes clear the side beside the spot: deckY is one figure per ship (on the frigate it is the gun
             // deck under her gangways), and a high side with hammocks on it fills the whole frame
             float eye = deck + eyeHeight, railTop = float.NaN;
@@ -239,8 +265,38 @@ namespace SailingGame.CameraControl
                         break;
                     }
             Debug.Log($"[Camera] deck view on {ship.name}: eyes {eye:F2} m (deck {deck:F2} + {eyeHeight:F1}, rail top " +
-                      $"{railTop:F2} + {railClearance:F1}, own raise {raise:+0.0;-0.0;0}), {z:F1} m along");
+                      $"{railTop:F2} + {railClearance:F1}, own raise {raise:+0.0;-0.0;0}), {z:F1} m along, " +
+                      $"{stepBack:F1} m back from the side (screen {ctx.Aspect:F2}), moved {z - zBeforeMasts:+0.0;-0.0;0} m " +
+                      $"along to keep the masts {mastClear:F0}° outside the frame");
             return new Vector3(centre, eye, z);
+        }
+
+        /// <summary>
+        /// Stepped back off the centre line, the masts (on it) stand beside the camera, not behind it: moves the spot
+        /// along the ship, away from any mast whose trunk comes within <see cref="mastClear"/> of the frame's edge.
+        /// </summary>
+        float ClearOfMasts(ShipHitZones zones, float z, float mid)
+        {
+            float dx = stepBack;
+            if (dx < 0.01f || zones.Masts.Count == 0) return z;
+            float a = Mathf.Min(85f, horizontalFov * 0.5f + mastClear) * Mathf.Deg2Rad;
+            // The trunk's edge at angle a off the view's axis: |dz| ≥ dx·tan(a) + r / cos(a)
+            float need = dx * Mathf.Tan(a) + mastRadius / Mathf.Cos(a);
+            for (int pass = 0; pass < 4; pass++)
+            {
+                bool moved = false;
+                foreach (var m in zones.Masts)
+                {
+                    float dz = z - m.z;
+                    if (Mathf.Abs(dz) >= need - 1e-3f) continue;
+                    // Away from the mast on the side the spot already is; right on it, towards the hull's middle
+                    float dir = Mathf.Abs(dz) > 1e-3f ? Mathf.Sign(dz) : (mid >= m.z ? 1f : -1f);
+                    z = m.z + dir * need;
+                    moved = true;
+                }
+                if (!moved) break;
+            }
+            return z;
         }
     }
 }

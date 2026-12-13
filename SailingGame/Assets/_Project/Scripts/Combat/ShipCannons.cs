@@ -40,7 +40,7 @@ namespace SailingGame.Combat
     {
         public Cannon[] cannons = Array.Empty<Cannon>();
         [Tooltip("Seconds to reload a broadside after its last gun fired")]
-        public float reloadTime = 10f;
+        public float reloadTime = 12.5f;   // 2026-12-13 (the user: reload 25% slower): 10 -> 12.5 (MECHANICS.md M5.1)
 
         [Header("Broadside ripple")]
         [Tooltip("Average time between one gun and the next, s")]
@@ -303,6 +303,19 @@ namespace SailingGame.Combat
         public float SpreadScaleAt(float b) => 1f + (Mathf.Max(unconvergedSpread, 1f) - 1f) * Mathf.Clamp01(b);
         /// <summary>The spread scale the broadside now going off (or the last one) was ordered with.</summary>
         public float FiringSpread(Broadside side) => side == Broadside.Other ? 1f : firingSpread[(int)side];
+
+        /// <summary>The bot commanding this ship, if any and switched on (its gunnery fixes on trial act on what these guns
+        /// fire, M20.11); null for the player's ship.</summary>
+        public SailingGame.AI.ShipAI CommandingAI
+        {
+            get
+            {
+                if (!aiLooked) { aiLooked = true; commandingAI = GetComponent<SailingGame.AI.ShipAI>(); }
+                return commandingAI != null && commandingAI.enabled ? commandingAI : null;
+            }
+        }
+        SailingGame.AI.ShipAI commandingAI;
+        bool aiLooked;
         /// <summary>Seconds for a side to converge from one bloom to another, now (its gun crew as it is), nothing disturbing it.</summary>
         public float SecondsToConverge(Broadside side, float from, float to) =>
             Mathf.Max(0f, ConvergeSeconds(side) * (Mathf.Sqrt(Mathf.Clamp01(from)) - Mathf.Sqrt(Mathf.Clamp01(to))));
@@ -1179,6 +1192,10 @@ namespace SailingGame.Combat
                 ? new Vector2(aim.x - muzzle.x, aim.z - muzzle.z).magnitude
                 : RangeAt(c, ammo, elev, 0f, yaw);
             float sigma = ammo.SpreadSigmaDeg(dist) * FiringSpread(c.side);
+            // Gunnery fixes on trial (FarSpread, FarMarksman; M5.6, M20.11): the firing bot's flags scale the spread (no
+            // draws; × exactly 1 without them)
+            var cmd = CommandingAI;
+            if (cmd != null) sigma *= cmd.GunSpreadScale(dist);
             int ship = RngShip, key = shotKey[i];
             Vector2 spread = Gauss2(2.5f, ship, key, i) * sigma;
             float pitch = spread.y, turn = yaw + spread.x;
