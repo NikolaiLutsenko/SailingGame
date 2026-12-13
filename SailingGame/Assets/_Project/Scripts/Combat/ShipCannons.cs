@@ -40,7 +40,7 @@ namespace SailingGame.Combat
     {
         public Cannon[] cannons = Array.Empty<Cannon>();
         [Tooltip("Seconds to reload a broadside after its last gun fired")]
-        public float reloadTime = 10f;
+        public float reloadTime = 12.5f;   // 2026-12-13 (the user: reload 25% slower): 10 -> 12.5 (MECHANICS.md M5.1)
 
         [Header("Broadside ripple")]
         [Tooltip("Average time between one gun and the next, s")]

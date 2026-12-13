@@ -26047,7 +26047,7 @@ MonoBehaviour:
     length: 2.6000001
     muzzleRadius: 0.17
     side: 1
-  reloadTime: 10
+  reloadTime: 12.5
   rippleInterval: 0.04
   rippleJitter: 0.015
   hangFireChance: 0.07
@@ -50009,7 +50009,7 @@ MonoBehaviour:
     length: 1.9999998
     muzzleRadius: 0.15
     side: 1
-  reloadTime: 10
+  reloadTime: 12.5
   rippleInterval: 0.04
   rippleJitter: 0.015
   hangFireChance: 0.07
@@ -53369,7 +53369,7 @@ MonoBehaviour:
     length: 1.9999998
     muzzleRadius: 0.15
     side: 1
-  reloadTime: 10
+  reloadTime: 12.5
   rippleInterval: 0.04
   rippleJitter: 0.015
   hangFireChance: 0.07
@@ -61073,7 +61073,7 @@ MonoBehaviour:
     length: 2.9989228
     muzzleRadius: 0.20330736
     side: 1
-  reloadTime: 10
+  reloadTime: 12.5
   rippleInterval: 0.04
   rippleJitter: 0.015
   hangFireChance: 0.07
@@ -64351,7 +64351,7 @@ MonoBehaviour:
     length: 2.6000001
     muzzleRadius: 0.16
     side: 1
-  reloadTime: 10
+  reloadTime: 12.5
   rippleInterval: 0.04
   rippleJitter: 0.015
   hangFireChance: 0.07
@@ -86024,7 +86024,7 @@ MonoBehaviour:
     length: 1.9999998
     muzzleRadius: 0.15
     side: 1
-  reloadTime: 10
+  reloadTime: 12.5
   rippleInterval: 0.04
   rippleJitter: 0.015
   hangFireChance: 0.07
@@ -129839,7 +129839,7 @@ MonoBehaviour:
     length: 2.9989228
     muzzleRadius: 0.20330736
     side: 1
-  reloadTime: 10
+  reloadTime: 12.5
   rippleInterval: 0.04
   rippleJitter: 0.015
   hangFireChance: 0.07
@@ -140246,7 +140246,7 @@ MonoBehaviour:
     length: 3
     muzzleRadius: 0.2
     side: 1
-  reloadTime: 10
+  reloadTime: 12.5
   rippleInterval: 0.04
   rippleJitter: 0.015
   hangFireChance: 0.07
@@ -147372,7 +147372,7 @@ MonoBehaviour:
     length: 2.6000001
     muzzleRadius: 0.17
     side: 1
-  reloadTime: 10
+  reloadTime: 12.5
   rippleInterval: 0.04
   rippleJitter: 0.015
   hangFireChance: 0.07
@@ -162212,7 +162212,7 @@ MonoBehaviour:
     length: 2.9989228
     muzzleRadius: 0.20330736
     side: 1
-  reloadTime: 10
+  reloadTime: 12.5
   rippleInterval: 0.04
   rippleJitter: 0.015
   hangFireChance: 0.07
@@ -176168,7 +176168,7 @@ MonoBehaviour:
     length: 2.6000001
     muzzleRadius: 0.16
     side: 1
-  reloadTime: 10
+  reloadTime: 12.5
   rippleInterval: 0.04
   rippleJitter: 0.015
   hangFireChance: 0.07
@@ -194878,7 +194878,7 @@ MonoBehaviour:
     length: 1.9999998
     muzzleRadius: 0.15
     side: 1
-  reloadTime: 10
+  reloadTime: 12.5
   rippleInterval: 0.04
   rippleJitter: 0.015
   hangFireChance: 0.07
@@ -199816,7 +199816,7 @@ MonoBehaviour:
     length: 2.6000001
     muzzleRadius: 0.16
     side: 1
-  reloadTime: 10
+  reloadTime: 12.5
   rippleInterval: 0.04
   rippleJitter: 0.015
   hangFireChance: 0.07
@@ -227910,7 +227910,7 @@ MonoBehaviour:
     length: 2.6000001
     muzzleRadius: 0.17
     side: 1
-  reloadTime: 10
+  reloadTime: 12.5
   rippleInterval: 0.04
   rippleJitter: 0.015
   hangFireChance: 0.07
@@ -238350,7 +238350,7 @@ MonoBehaviour:
     length: 2.6000001
     muzzleRadius: 0.17
     side: 1
-  reloadTime: 10
+  reloadTime: 12.5
   rippleInterval: 0.04
   rippleJitter: 0.015
   hangFireChance: 0.07
@@ -276367,7 +276367,7 @@ MonoBehaviour:
     length: 3
     muzzleRadius: 0.2
     side: 1
-  reloadTime: 10
+  reloadTime: 12.5
   rippleInterval: 0.04
   rippleJitter: 0.015
   hangFireChance: 0.07
@@ -283768,7 +283768,7 @@ MonoBehaviour:
     length: 2.9989228
     muzzleRadius: 0.20330736
     side: 1
-  reloadTime: 10
+  reloadTime: 12.5
   rippleInterval: 0.04
   rippleJitter: 0.015
   hangFireChance: 0.07
@@ -290595,7 +290595,7 @@ MonoBehaviour:
     length: 3
     muzzleRadius: 0.2
     side: 1
-  reloadTime: 10
+  reloadTime: 12.5
   rippleInterval: 0.04
   rippleJitter: 0.015
   hangFireChance: 0.07
@@ -305303,7 +305303,7 @@ MonoBehaviour:
     length: 2.9989228
     muzzleRadius: 0.20330736
     side: 1
-  reloadTime: 10
+  reloadTime: 12.5
   rippleInterval: 0.04
   rippleJitter: 0.015
   hangFireChance: 0.07
@@ -333195,7 +333195,7 @@ MonoBehaviour:
     length: 3
     muzzleRadius: 0.2
     side: 1
-  reloadTime: 10
+  reloadTime: 12.5
   rippleInterval: 0.04
   rippleJitter: 0.015
   hangFireChance: 0.07
@@ -338983,7 +338983,7 @@ MonoBehaviour:
     length: 2.6000001
     muzzleRadius: 0.16
     side: 1
-  reloadTime: 10
+  reloadTime: 12.5
   rippleInterval: 0.04
   rippleJitter: 0.015
   hangFireChance: 0.07
