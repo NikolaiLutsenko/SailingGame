@@ -378,6 +378,10 @@ namespace SailingGame.AI
             // GrapeInReach, LevelFreeReach, LineComesRound (M20.11)
             // Gunnery, the user's idea (2026-12-13, #104: far captains win too much): FarSpread, FarDamage, FarMarksman
             // rejected the same day (no clear effect; M20.11)
+            /// <summary>M1.1, M5.6 (the user's design, 2026-12-13, #104), battle level: each shot's whole distance profile —
+            /// reach round ~606 / chain ~420 / grape ~300 m, the hit by the distance flown, the spread growing faster past the
+            /// effective range; the bot reckons with all of it (AmmoType.LongGuns).</summary>
+            LongGuns = 1 << 0,
         }
         /// <summary>M6.9.8 (FairJudge, accepted 2026-12-13, #104): the chance as he misjudges it — the same mean for every
         /// level. z = Φ(draw) is uniform, so E[(1 − w)·p + w·[z &lt; p]] = (1 − w)·p + w·p = p; the level (σ) sets only how
@@ -399,10 +403,10 @@ namespace SailingGame.AI
 
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
-        public static readonly Fix Implemented = Fix.None;
-        /// <summary>Fixes that change the battle, not one ship (BattleManager): on when both ships have them. None now
-        /// (QuietApart, the last, accepted 2026-12-13); the machinery stays for the next.</summary>
-        public static readonly Fix BattleLevel = Fix.None;
+        public static readonly Fix Implemented = Fix.LongGuns;
+        /// <summary>Fixes that change the battle, not one ship (BattleManager): on when both ships have them. LongGuns: one
+        /// ammo profile for the whole battle (both sides' guns, the player's too), set by BattleManager.Begin.</summary>
+        public static readonly Fix BattleLevel = Fix.LongGuns;
 
         /// <summary>This ship's fixes on trial (the arena sets them before each battle; in the game <see cref="DefaultFixes"/>).
         /// Not serialized on purpose: a scene's value beats the code's (so the tactical repair's risk ×1.4 got lost in v40).</summary>
@@ -906,6 +910,14 @@ namespace SailingGame.AI
             float hits = kd.hitSum[j];
             if (hits < 20f) return mine;
             var known = new Vector3(kd.hitSum[j + 1], kd.hitSum[j + 2], kd.hitSum[j + 3]) / hits;
+            // LongGuns (on trial, M1.1): the knowledge was learnt with the force by speed (battles with LongGuns are not
+            // learnt from) — taken over to the distance law: × its force here over the force by speed it had then (the same
+            // flight within the old reach, so the table's speed is the speed then)
+            if (AmmoType.LongGuns && Lookup(k, dist, out _, out float v, out _))
+            {
+                var a = cannons.Ammo(k);
+                if (a != null) known *= force / Mathf.Max(AmmoType.SpeedForce(v * v) * a.KillFalloff(v), 0.05f);
+            }
             return Vector3.Lerp(mine, known, Mathf.Clamp01(hits / 200f));
         }
 
@@ -915,7 +927,7 @@ namespace SailingGame.AI
             if (h.ammo == null) return;
             int k = (int)h.ammo.kind;
             if (k < 0 || k >= perHit.Length) return;
-            float force = Mathf.Lerp(0.3f, 1f, Mathf.Clamp01(h.velocity.sqrMagnitude / (150f * 150f)));
+            h.ammo.HitForces(h.velocity, CannonballSystem.Flown(h), out float force, out _);   // LongGuns: by the distance (M1.1)
             perHit[k] = Vector3.Lerp(perHit[k], new Vector3(crew, hp * (ship != null ? Mathf.Max(ship.hullToughness, 0.5f) : 1f), guns) / force, 0.01f);
         }
         void OnDisable()
@@ -3024,12 +3036,12 @@ namespace SailingGame.AI
                     rolledAmmo = DrawAmmo(dist, to);
                 }
                 // v40 (M6.4): on the way in, the grape roll's "yes" loads grape now — by grapeNear it is in the guns
-                if (rolledAmmo != AmmoKind.Grape && dist > grapeNear && GrapeNearRoll(dist))
+                if (rolledAmmo != AmmoKind.Grape && dist > GrapeNear && GrapeNearRoll(dist))
                 {
                     rolledAmmo = AmmoKind.Grape;
                     ammoRollAt = Time.time + Cap.RollHold(30f);
-                    if (log) Debug.Log($"[AI] {name}: loads grape on the way in ({dist:F0} m, at {grapeNear:F0} m within a reload)");
-                    Think($"заряджає картеч на підході: {dist:F0} м, до {grapeNear:F0} м — менше за перезарядку");
+                    if (log) Debug.Log($"[AI] {name}: loads grape on the way in ({dist:F0} m, at {GrapeNear:F0} m within a reload)");
+                    Think($"заряджає картеч на підході: {dist:F0} м, до {GrapeNear:F0} м — менше за перезарядку");
                 }
                 want = rolledAmmo;
             }
@@ -3214,7 +3226,7 @@ namespace SailingGame.AI
                 // Another shot takes a reload to be in the guns: no use if she will be out of its reach by then (2026-12-10)
                 if ((AmmoKind)k != ammo && dk + Mathf.Max(opening, 0f) * cannons.reloadTime * Mathf.Max(a.reloadMultiplier, 0.1f) > worthRange[k]) continue;
                 float hits = ourGuns * Mathf.Max(a.pellets, 1) * HitChance(k, a, dk, sinA);
-                float force = Mathf.Lerp(0.3f, 1f, Mathf.Clamp01(speed * speed / (150f * 150f))) * a.KillFalloff(speed);
+                float force = a.CrewForce(speed * speed, speed, dk);   // LongGuns: the distance law (M1.1)
                 Vector3 e = PerHitAt(k, dk, force) * hits;
                 // 2026-12-11 (v32, the user: does he know round shot opens her side for grape?): grape over her deck kills
                 // ×0.6 past a whole bulwark … ×1.3 past one shot to pieces (ShipDamage.grapeIntact / grapeWrecked, M3.4).
@@ -3322,8 +3334,8 @@ namespace SailingGame.AI
         {
             var d = target != null ? target.Damage : null;
             var theirs = target != null && target.Helm != null ? target.Helm.Cannons : null;
-            bool near = dist <= grapeNear && dist <= worthRange[(int)AmmoKind.Grape];
-            bool soon = dist > grapeNear && GrapeSoon(dist);
+            bool near = dist <= GrapeNear && dist <= worthRange[(int)AmmoKind.Grape];
+            bool soon = dist > GrapeNear && GrapeSoon(dist);
             // M6.4 (GrapeAhead, accepted 2026-12-13): her side broken 25%+ is asked for only when he rolled "open her side
             // with round shot first" (the Mind roll, IdealRange); otherwise the Crew target roll alone decides
             bool chance = (near || soon) && d != null && !Cap.Has(Habit.SparesMen) && (HerSideOpen(d, theirs) >= 0.25f || !openFirst);
@@ -3353,10 +3365,10 @@ namespace SailingGame.AI
         /// <summary>v40 (M6.4): closing on her, and at this pace he is at grapeNear sooner than a grape reload takes.</summary>
         bool GrapeSoon(float dist)
         {
-            if (target == null || worthRange[(int)AmmoKind.Grape] < grapeNear) return false;
+            if (target == null || worthRange[(int)AmmoKind.Grape] < GrapeNear) return false;
             Vector3 to = Flat(target.transform.position - transform.position);
             float closing = ClosingSpeed(to, dist);
-            return closing > 0.3f && (dist - grapeNear) / closing < GrapeReload();
+            return closing > 0.3f && (dist - GrapeNear) / closing < GrapeReload();
         }
 
         /// <summary>
@@ -3366,13 +3378,17 @@ namespace SailingGame.AI
         /// in 48% of the draws, but only 28% of the broadsides at 100-175 m were grape.
         /// </summary>
         bool GrapeKeep(float dist) =>
-            dist < Mathf.Max(grapeNear * grapeKeep, range[(int)AmmoKind.Grape] * 1.1f) || GrapeSoon(dist);
+            dist < Mathf.Max(GrapeNear * grapeKeep, range[(int)AmmoKind.Grape] * 1.1f) || GrapeSoon(dist);
         [Tooltip("Grape in the guns is kept within grapeNear × this (v40, MECHANICS.md M6.4)")]
         [SerializeField] float grapeKeep = 1.35f;
         [Tooltip("Grape is drawn unfired only after she has been beyond that for this long and the range is not closing, s (v40)")]
         [SerializeField] float grapeDrawAfter = 20f;   // v41: was 10
         [Tooltip("Within this many metres a roll may load grape (v39, MECHANICS.md M6.4)")]
         [SerializeField] float grapeNear = 175f;
+        /// <summary>grapeNear for this battle: with LongGuns (on trial, M1.1, M6.4) × the grape's longer reach (~300 / 205 m:
+        /// 175 → ~256 m) — its crew law is full out to 275 m, so "grape near" moves out with it.</summary>
+        float GrapeNear => AmmoType.LongGuns ? grapeNear * LongGrapeNearScale : grapeNear;
+        const float LongGrapeNearScale = 300f / 205f;
         [Tooltip("× the risk he reckons for a tactical repair (v39: 1.8 — run v39_check real / reckoned 2.66; v40: 1.4 — run v40_check real / reckoned 0.71 at 1.8, the user wants ~0.9; MECHANICS.md M6.9.6)")]
         [SerializeField] float tacRepairRiskScale = 1.4f;
         [Tooltip("× her men against her hull in the worth of a shot (v39, MECHANICS.md M6.4: a lead in men wins about twice as often as the same lead in hull)")]
@@ -3482,7 +3498,7 @@ namespace SailingGame.AI
                 }
                 float closeIn = Cap.GrapeRange * (openFirst ? open : 1f);
                 // v39: the grape fighter's range never past grapeNear (175 m), where a roll may load grape (GrapeNearRoll)
-                own = Mathf.Lerp(own, Mathf.Clamp(bestRange[(int)AmmoKind.Grape] * Cap.RangeScale * 1.4f, 50f, Mathf.Min(own, grapeNear)), closeIn);
+                own = Mathf.Lerp(own, Mathf.Clamp(bestRange[(int)AmmoKind.Grape] * Cap.RangeScale * 1.4f, 50f, Mathf.Min(own, GrapeNear)), closeIn);
             }
             if (memRangeFloor > 0f && k != AmmoKind.Grape) own = Mathf.Max(own, Mathf.Min(memRangeFloor, top));
             if (StallSettle && k != AmmoKind.Grape) own = Mathf.Max(own, Mathf.Min(settleRange, top));   // M6.12.11
@@ -3534,11 +3550,20 @@ namespace SailingGame.AI
         }
 
         readonly float[] bestReach = new float[3];
+        int rangesProfile = -1;   // AmmoType.ProfileVersion the reach and tables are for
 
         void UpdateRanges()
         {
             if (cannons == null || Time.time - rangeTime < 2f) return;
             rangeTime = Time.time;
+            // LongGuns (M1.1) switched for this battle: the reach and the gunnery tables of the other profile are no good
+            if (rangesProfile != AmmoType.ProfileVersion)
+            {
+                rangesProfile = AmmoType.ProfileVersion;
+                System.Array.Clear(bestReach, 0, 3);
+                for (int k = 0; k < tables.Length; k++) tables[k] = null;
+                tableTarget = null;
+            }
             Cannon port = MiddleGun(Broadside.Port), stbd = MiddleGun(Broadside.Starboard);
             Cannon any = port ?? stbd;
             if (any == null) return;
@@ -3978,8 +4003,7 @@ namespace SailingGame.AI
         float ShotValue(int k, AmmoType a, float dist)
         {
             if (!Lookup(k, dist, out _, out float v, out _)) return 0f;
-            float energy = Mathf.Clamp01(v * v / (150f * 150f));
-            return HitChance(k, a, dist, 1f) * Mathf.Lerp(0.3f, 1f, energy);
+            return HitChance(k, a, dist, 1f) * a.HitForce(v * v, dist);   // LongGuns: the distance law (M1.1)
         }
 
         static float Erf(float x)
@@ -4396,7 +4420,7 @@ namespace SailingGame.AI
             // v40 (M6.12.8, M6.12.9): holding a station — the dead arc, or a grape fighter within grapeNear + 50 m — he may
             // take in sail down to one tier (his character's least sail in a fight is for the plain broadside); going for
             // the point in her dead arc, sail for her way plus the distance to go (StationSail), not all sail
-            bool closeStation = mode == Mode.Broadside && ideal <= grapeNear && dist < grapeNear + 50f;
+            bool closeStation = mode == Mode.Broadside && ideal <= GrapeNear && dist < GrapeNear + 50f;
             if (stationKeep && hasGoal) sailOrder = StationSail(wind, goal);
             else if (mode == Mode.Broadside || (mode == Mode.Rake && !hasGoal))
                 sailOrder = KeepAbeamSail(wind, to, dist, stationKeep || closeStation ? 1f / 3f : -1f);
@@ -5967,7 +5991,7 @@ namespace SailingGame.AI
 
         /// <summary>M6.4: he means to fight within grape range (his wanted range ≤ grapeNear × 1.2) and is closing or
         /// lying broadside — the range will come back: grape in the guns stays.</summary>
-        bool GrapeComingBack() => idealSeen <= grapeNear * 1.2f && (mode == Mode.Approach || mode == Mode.Broadside);
+        bool GrapeComingBack() => idealSeen <= GrapeNear * 1.2f && (mode == Mode.Approach || mode == Mode.Broadside);
 
         /// <summary>
         /// M6.4 (GrapeAhead), the hysteresis (2026-12-12, the user: "do not change the load back until the range has clearly moved
@@ -5980,10 +6004,10 @@ namespace SailingGame.AI
         /// </summary>
         void GrapeTrack(float dist)
         {
-            bool inZone = dist <= grapeNear || GrapeSoon(dist);
+            bool inZone = dist <= GrapeNear || GrapeSoon(dist);
             if (!inZone) grapeZoneSince = -1f;
             else if (grapeZoneSince < 0f) grapeZoneSince = Time.time;
-            if (dist > grapeNear * grapeKeep) grapeSwapped[0] = grapeSwapped[1] = false;   // the close spell is over
+            if (dist > GrapeNear * grapeKeep) grapeSwapped[0] = grapeSwapped[1] = false;   // the close spell is over
         }
         bool GrapeCooling(int s) => Time.time - drawnOutAt[s] < grapeDrawCooldown;
         float grapeZoneSince = -1f;
@@ -6010,7 +6034,7 @@ namespace SailingGame.AI
             float off = Vector3.Angle(Flat(cannons.FireLine(gun)), Flat(target.transform.position - gun.MuzzlePosition));
             if (off <= cannons.traverseLimit + 20f) return false;
             if (ammo == AmmoKind.Grape && loaded != AmmoKind.Grape
-                && (target.Damage == null || target.Damage.HullHealth >= 0.15f) && (d <= grapeNear || GrapeSoon(d))
+                && (target.Damage == null || target.Damage.HullHealth >= 0.15f) && (d <= GrapeNear || GrapeSoon(d))
                 && off <= grapeSwapMaxOff && !grapeSwapped[s] && !GrapeCooling(s)
                 && grapeZoneSince >= 0f && Time.time - grapeZoneSince >= grapeSwapSteady)
             {

@@ -113,7 +113,7 @@ namespace SailingGame.Combat
             // Its identity for the battle's numbers (BattleRng, M20.12): the firing ship's team (-1 = not keyed), her own
             // broadside key, gun x 1024 + pellet; and how many times it has come out of a hull
             public int rngShip, rngBroadside, rngShot, exits;
-            public Vector3 origin;          // where it left the muzzle (the flight's length at a hit, M20.11)
+            public Vector3 origin;          // where it left the muzzle (the flight's length at a hit, M1.1)
         }
 
         /// <summary>A ball hit a ship.</summary>
@@ -151,6 +151,9 @@ namespace SailingGame.Combat
             /// <summary>Where the ball left the muzzle (its flight's length = from here to <see cref="point"/>).</summary>
             public Vector3 origin;
         }
+
+        /// <summary>How far a ball flew to this hit: muzzle to the hit, horizontal, m (LongGuns' damage by distance, M1.1).</summary>
+        public static float Flown(in ShipHit h) => new Vector2(h.point.x - h.origin.x, h.point.z - h.origin.z).magnitude;
 
         // ------------------------------------------------------------------ broadsides
         // A broadside is done when every gun ordered has fired and no ball of it is still flying (or running on under water)

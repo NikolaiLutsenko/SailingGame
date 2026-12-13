@@ -121,8 +121,156 @@ namespace SailingGame.Combat
         {
             float e = Mathf.Max(effectiveShare, 0.05f);
             float f = Mathf.Max(dist, 0f) / Mathf.Max(spreadRange, 1f) / e;   // 1 = the effective range
-            float d = spreadHeight * spreadAtEffective * (f < 1f ? Mathf.Pow(f, spreadCloseExponent) : f);
+            // LongGuns (M5.6): past the effective range (the same metres as without it) the circle grows faster than the distance
+            float d = spreadHeight * spreadAtEffective * (f < 1f ? Mathf.Pow(f, spreadCloseExponent) : LongGuns ? Mathf.Pow(f, LongFarExponent) : f);
             return Mathf.Max(d, spreadMin);
+        }
+
+        // ------------------------------------------------------------------ the LongGuns trial (MECHANICS.md M1.1, M5.6, M20.11)
+        // The user's design (2026-12-13, #104): each shot's whole distance profile — longer reach, damage by the distance
+        // flown, spread growing faster past the effective range. One flag for the battle (ShipAI.Fix.LongGuns, battle level:
+        // on when both ships have it; BattleManager.Begin sets it). Without it every number below is unused and the shots are
+        // exactly as before (the same expressions, the same draws).
+
+        /// <summary>The LongGuns profile is on for this battle (BattleManager.Begin).</summary>
+        public static bool LongGuns { get; private set; }
+        /// <summary>Counts the profile's changes: whoever keeps ballistics (reach, tables) builds them anew when it moves.</summary>
+        public static int ProfileVersion { get; private set; }
+
+        public static void SetLongGuns(bool on)
+        {
+            if (on == LongGuns) return;
+            LongGuns = on;
+            ProfileVersion++;
+        }
+
+        /// <summary>LongGuns: the top elevation, degrees — the reach comes from raising the guns (the quoins out, above the
+        /// carriages' usual 15°), not from the speed or the drag: every flight within the old reach stays the same.
+        /// Round 15 → 19° (~513 → ~606 m level to level), chain 14 → 17.5° (~368 → ~420 m), grape 8.5 → 13.7° (~204 → ~300 m).</summary>
+        float LongElevation => kind switch { AmmoKind.Chain => 17.5f, AmmoKind.Grape => 13.7f, _ => 19f };
+
+        /// <summary>LongGuns: past the effective range the circle grows as (distance / effective)^this (1 = linear, as without
+        /// it). Round 1.65: 300 m 6.2 m, 400 m 10 m, 500 m 14.4 m, 600 m 19.5 m; chain 1.4: 420 m 16.4 m; grape unchanged
+        /// (its pellets' cone already puts most of them off her at its reach).</summary>
+        float LongFarExponent => kind switch { AmmoKind.Round => 1.65f, AmmoKind.Chain => 1.4f, _ => 1f };
+
+        /// <summary>The guns are raised no higher than this for this shot, degrees (its useful range).</summary>
+        public float MaxElevation => LongGuns ? LongElevation : maxElevation;
+
+        /// <summary>The force a hit has by its speed (without LongGuns): 0.3 of the hit for a spent ball … 1 at 150 m/s.</summary>
+        public static float SpeedForce(float speedSq) => Mathf.Lerp(0.3f, 1f, Mathf.Clamp01(speedSq / (150f * 150f)));
+
+        /// <summary>
+        /// The share of a hit's damage a ball still carries at this speed after flying this far (planning: a ball that went
+        /// through nothing on the way) — HP, rig, guns, rudder, leak, fire: without LongGuns by its speed
+        /// (<see cref="SpeedForce"/>); with it by the distance flown (<see cref="LongForce"/>).
+        /// </summary>
+        public float HitForce(float speedSq, float flown) => LongGuns ? LongForce(flown) : SpeedForce(speedSq);
+
+        /// <summary>The men such a hit kills, × this: without LongGuns its speed's force × <see cref="KillFalloff"/>; with it
+        /// the distance law (<see cref="LongCrew"/>).</summary>
+        public float CrewForce(float speedSq, float speed, float flown) =>
+            LongGuns ? LongCrew(flown) : SpeedForce(speedSq) * KillFalloff(speed);
+
+        /// <summary>
+        /// A real hit (ShipDamage, and what the bot learns from it): its <paramref name="force"/> (HP, rig, guns, rudder,
+        /// leak, fire) and the men it kills × <paramref name="crew"/>. Without LongGuns by its speed, as ever. With it the
+        /// distance law, less only what the ball lost going through something on the way (a side, a sail, a skip off the
+        /// water): its speed's force against that of a ball that flew as far through the air alone.
+        /// </summary>
+        public void HitForces(Vector3 velocity, float flown, out float force, out float crew)
+        {
+            float sq = velocity.sqrMagnitude;
+            if (!LongGuns) { force = SpeedForce(sq); crew = force * KillFalloff(velocity.magnitude); return; }
+            float air = AirSpeedAt(flown);
+            float lost = Mathf.Min(1f, SpeedForce(sq) / SpeedForce(air * air));
+            force = LongForce(flown) * lost;
+            crew = LongCrew(flown) * lost;
+        }
+
+        /// <summary>
+        /// LongGuns: the hit's force by the distance flown (horizontal, muzzle to the hit), the whole law (the speed's force
+        /// is not on top of it). Round: linear 1 at the muzzle → 0.5 at 600 m (it loses its energy all the way). Chain:
+        /// 0.4 to 50 m (not yet spun open, it passes between the rigging), smoothly to 1 at 120 m, 1 to 250 m, linear to
+        /// 0.8 at 420 m. Grape: its crew law over its peak — 1 from 50 to 275 m.
+        /// </summary>
+        public float LongForce(float flown)
+        {
+            switch (kind)
+            {
+                case AmmoKind.Chain:
+                    if (flown <= 120f) return Smooth(flown, 50f, 120f, 0.4f, 1f);
+                    return Mathf.Lerp(1f, 0.8f, Mathf.InverseLerp(250f, 420f, flown));
+                case AmmoKind.Grape:
+                    return LongCrew(flown) / GrapePeak;
+                default:
+                    return Mathf.Max(1f - 0.5f * flown / 600f, 0.5f);
+            }
+        }
+
+        /// <summary>LongGuns: men killed × this by the distance flown. Grape: ×1.2 to 25 m (no time to spread: the pellets go
+        /// in together), smoothly to the full ×2.8 at 50 m, ×2.8 to 275 m, linear to ×2.2 at 300 m (weaker, not nothing).
+        /// Round and chain: their <see cref="LongForce"/>.</summary>
+        public float LongCrew(float flown)
+        {
+            if (kind != AmmoKind.Grape) return LongForce(flown);
+            if (flown <= 50f) return Smooth(flown, 25f, 50f, 1.2f, GrapePeak);
+            return Mathf.Lerp(GrapePeak, 2.2f, Mathf.InverseLerp(275f, 300f, flown));
+        }
+        const float GrapePeak = 2.8f;
+
+        static float Smooth(float x, float x0, float x1, float y0, float y1) => Mathf.Lerp(y0, y1, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(x0, x1, x)));
+
+        // The speed a ball has at a distance from the air alone (level to level, the lowest elevation that gets there): with
+        // LongGuns a hit is weaker than its distance law only by what it lost going through something on the way (a side,
+        // a sail, a skip off the water) — ShipDamage takes that share from its speed against this one
+        float[] airSpeed;
+        int airSpeedFor = -1;
+        const float AirStep = 10f;
+
+        /// <summary>The speed a ball of this shot has after <paramref name="flown"/> m of air (the game's own flight, sea level
+        /// to sea level, the lowest elevation that reaches), m/s; and the reach of the top elevation (<see cref="LevelReach"/>).</summary>
+        public float AirSpeedAt(float flown)
+        {
+            BuildAirSpeed();
+            float i = Mathf.Clamp(flown / AirStep, 0f, airSpeed.Length - 1.001f);
+            int i0 = (int)i;
+            return Mathf.Lerp(airSpeed[i0], airSpeed[i0 + 1], i - i0);
+        }
+
+        /// <summary>Level-to-level reach at the top elevation, m (the profile now; for the battle's log).</summary>
+        public float LevelReach { get { BuildAirSpeed(); return levelReach; } }
+        float levelReach;
+
+        void BuildAirSpeed()
+        {
+            if (airSpeed != null && airSpeedFor == ProfileVersion) return;
+            airSpeedFor = ProfileVersion;
+            const float Dt = 0.02f;
+            Vector3 g = CannonballSystem.Instance != null ? CannonballSystem.Instance.BallGravity : CannonballSystem.DefaultBallGravity;
+            float k = DragK, top = MaxElevation;
+            var speeds = new System.Collections.Generic.List<float> { muzzleSpeed };
+            levelReach = 0f;
+            for (float e = 0.1f; e <= top + 1e-3f; e = Mathf.Min(e + 0.1f, e < top ? top : top + 1f))
+            {
+                // One flight at this elevation from sea level to sea level: its speed at every AirStep it has newly reached
+                float rad = e * Mathf.Deg2Rad;
+                Vector3 pos = Vector3.zero, vel = new Vector3(0f, Mathf.Sin(rad), Mathf.Cos(rad)) * muzzleSpeed;
+                for (float t = 0f; t < 20f; t += Dt)
+                {
+                    Vector3 prev = pos, pv = vel;
+                    CannonballSystem.Step(ref pos, ref vel, k, g, Dt);
+                    while (speeds.Count * AirStep <= pos.z && pos.y > 0f)
+                    {
+                        float u = Mathf.InverseLerp(prev.z, pos.z, speeds.Count * AirStep);
+                        speeds.Add(Mathf.Lerp(pv.magnitude, vel.magnitude, u));
+                    }
+                    if (pos.y <= 0f) { levelReach = Mathf.Max(levelReach, Mathf.Lerp(prev.z, pos.z, prev.y / Mathf.Max(prev.y - pos.y, 1e-5f))); break; }
+                }
+                if (e >= top) break;
+            }
+            if (speeds.Count < 2) speeds.Add(muzzleSpeed);
+            airSpeed = speeds.ToArray();
         }
 
         /// <summary>Spread of one ball, degrees (standard deviation each way, fully converged): the circle is 2 of them round the aim.</summary>

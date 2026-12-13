@@ -154,6 +154,28 @@ namespace SailingGame.AI
         /// <summary>A battle (or target practice) starts or restarts.</summary>
         public static event System.Action<BattleMode> Began;
 
+        /// <summary>
+        /// The battle's own fixes on trial (ShipAI.BattleLevel, M20.11): at the arena as it set them; in the game those of the
+        /// -botFix key. LongGuns (M1.1, M5.6): one ammo profile for the whole battle, every ship's guns — logged once.
+        /// </summary>
+        void SetBattleFixes()
+        {
+            if (!arena) battleFixes = ShipAI.DefaultFixes & ShipAI.BattleLevel;
+            bool longGuns = (battleFixes & ShipAI.Fix.LongGuns) != 0;
+            AmmoType.SetLongGuns(longGuns);
+            if (!longGuns) return;
+            var guns = player != null ? player.GetComponent<ShipCannons>() : null;
+            string reach = "";
+            if (guns != null)
+                for (int k = 0; k < 3; k++)
+                {
+                    var a = guns.Ammo(k);
+                    if (a != null) reach += $" {a.kind} {a.LevelReach:F0} m (top {a.MaxElevation:F1}°)";
+                }
+            Debug.Log($"[Battle] fix LongGuns on trial: each shot's distance profile (M1.1, M5.6) — reach level to level:{reach}; " +
+                      "round ×1 → ×0.5 by 600 m flown, chain ×0.4 to 50 m / ×1 120–250 m / ×0.8 at 420 m, grape men ×1.2 → ×2.8 50–275 m → ×2.2 at 300 m");
+        }
+
         public void Begin(BattleMode mode)
         {
             Mode = mode;
@@ -161,6 +183,8 @@ namespace SailingGame.AI
             // last battle's record is still open) and its powder smoke
             CannonballSystem.Instance?.ClearAll();
             GunSmoke.Instance?.ClearAll();
+            // Battle-level fixes on trial (M20.11): the arena sets them (both ships have them); in the game the -botFix key's
+            SetBattleFixes();
             Began?.Invoke(mode);
             startedAt = Time.time;
             fireHeldUntil = Time.time + startFireHold;

@@ -293,6 +293,7 @@ namespace SailingGame.Combat
         float lastShipYaw = float.NaN;
         readonly float[] reach = new float[3];
         float reachTime = float.NegativeInfinity;
+        int reachProfile = -1;   // AmmoType.ProfileVersion the reach was measured for (LongGuns, M1.1)
 
         /// <summary>How far a side is from converged: 0 = fully, 1 = not at all.</summary>
         public float Bloom(Broadside side) => side == Broadside.Other ? 1f : bloom[(int)side];
@@ -353,9 +354,10 @@ namespace SailingGame.Combat
         {
             if (ammo == null) return 400f;
             int k = Mathf.Clamp((int)ammo.kind, 0, reach.Length - 1);
-            if (Time.time - reachTime > 5f || reach[k] <= 0f)
+            if (Time.time - reachTime > 5f || reach[k] <= 0f || reachProfile != AmmoType.ProfileVersion)
             {
                 reachTime = Time.time;
+                reachProfile = AmmoType.ProfileVersion;
                 Cannon top = null;
                 foreach (var c in cannons)
                     if (c.pivot != null && (top == null || c.pivot.position.y > top.pivot.position.y)) top = c;
@@ -535,8 +537,10 @@ namespace SailingGame.Combat
 
         public AmmoType LoadedAmmo(Broadside side) => Ammo(LoadedAmmoIndex(side));
 
-        /// <summary>Barrel elevation limits for a shot type, degrees.</summary>
-        public Vector2 ElevationLimits(AmmoType ammo) => new Vector2(elevationLimits.x, Mathf.Min(elevationLimits.y, ammo.maxElevation));
+        /// <summary>Barrel elevation limits for a shot type, degrees. LongGuns (on trial, M1.1): the shot's own top elevation,
+        /// above the carriages' limit (its reach comes from raising the guns).</summary>
+        public Vector2 ElevationLimits(AmmoType ammo) =>
+            new Vector2(elevationLimits.x, AmmoType.LongGuns ? ammo.MaxElevation : Mathf.Min(elevationLimits.y, ammo.maxElevation));
 
         void EnsureAmmo()
         {

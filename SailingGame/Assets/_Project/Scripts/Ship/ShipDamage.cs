@@ -988,10 +988,14 @@ namespace SailingGame.Ship
             using var _ = PerfTimer.Measure("Damage");
             var ammo = h.ammo != null ? h.ammo : defaultAmmo ??= AmmoType.CreateDefault(AmmoKind.Round);
             float energy = Mathf.Clamp01(h.velocity.sqrMagnitude / (150f * 150f));
+            // The share of its damage the hit still has: 0.3..1 by its speed; with LongGuns (on trial, M1.1) by the distance
+            // it flew, less only what it lost going through something on the way
+            ammo.HitForces(h.velocity, CannonballSystem.Flown(h), out float force, out float crewForce);
+            if (AmmoType.LongGuns) energy = Mathf.InverseLerp(0.3f, 1f, force);   // the fire's chance and the modules by the same share
             // A spent ball or pellet kills fewer men: the same 0.3..1 of its force as for the hull
             // Every hit ×AmmoType.HitScale (2026-12-13, M1.1): men, hull HP, rig, guns, rudder, leak, fire
             float punch = AmmoType.HitScale;
-            float killForce = Mathf.Lerp(0.3f, 1f, energy) * ammo.KillFalloff(h.velocity.magnitude) * punch;
+            float killForce = crewForce * punch;
             // One source of "where it struck" for everything below (MECHANICS.md M3.4)
             var loc = HitLocation.Of(h, transform, hull, cannons, zones);
             var info = new HitInfo { loc = loc, zone = -1 };
@@ -1042,7 +1046,7 @@ namespace SailingGame.Ship
                 HitPart.Mast => mastHitDamage * ammo.mastDamage,
                 HitPart.Yard => yardHitDamage * ammo.yardDamage,
                 _ => sailHitDamage * ammo.sailDamage,
-            } * Mathf.Lerp(0.3f, 1f, energy) * punch / (h.part == HitPart.Hull ? 1f : Mathf.Max(rigToughness, 0.1f));
+            } * force * punch / (h.part == HitPart.Hull ? 1f : Mathf.Max(rigToughness, 0.1f));
             // Chain and grape tear set canvas and drag the spars with it; through furled sails they mostly fly clear
             if (h.part != HitPart.Hull)
                 dmg *= Mathf.Lerp(ammo.rigDamageSailsFurled, ammo.rigDamageSailsSet, sails != null ? sails.Deployed : 1f);
@@ -1082,7 +1086,7 @@ namespace SailingGame.Ship
             {
                 info.zone = ZoneIndex(loc);
                 float fatigue = zoneDamage[info.zone];
-                float hp = hullHitHP * ammo.hullHPScale * Mathf.Lerp(0.3f, 1f, energy) * punch * (h.exit ? 0.33f : 1f) / Mathf.Max(hullToughness, 0.1f);
+                float hp = hullHitHP * ammo.hullHPScale * force * punch * (h.exit ? 0.33f : 1f) / Mathf.Max(hullToughness, 0.1f);
                 if (h.glance)
                 {
                     // Glanced off the side (MECHANICS.md M3.9): a little HP, nothing else
@@ -1123,7 +1127,7 @@ namespace SailingGame.Ship
                 // The rudder (M3.12): a ball at the stern post, or one in through her stern at the tiller
                 if (entry)
                 {
-                    float rd = rudderHitDamage * ammo.hullHPScale * Mathf.Lerp(0.3f, 1f, energy) * punch;
+                    float rd = rudderHitDamage * ammo.hullHPScale * force * punch;
                     if (loc.rudder) { DamageRudder(rd, "a ball at the stern post"); loc.module = "rudder"; }
                     else if (info.pen && h.end < 0 && BattleRng.Value(RngShip, BattleRng.Src.Module, RngTiller) < tillerChance) { DamageRudder(rd, "the tiller"); loc.module = "tiller"; }
                 }
