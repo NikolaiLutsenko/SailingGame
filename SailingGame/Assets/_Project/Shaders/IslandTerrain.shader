@@ -101,7 +101,8 @@ Shader "SailingGame/IslandTerrain"
         float4 _TerrainBench3;
         // TEMPORARY (#116, -benchBand / -benchSideFade / -benchLight): x the wall projections' blend band in N.y (0 = as
         // is, 0.2), y the wall projections fade out from y/2 to y m (0 = never), z IslandPBR gCheapLight bits, w bits: 1 triplanar (biplanar off),
-        // 2 the foreign beds on the LOD mesh's height (TrueHeightOS off); F11 → TERRAIN
+        // 2 the foreign beds on the LOD mesh's height (TrueHeightOS off), 4 one side projection on the walls,
+        // 8 far away one side projection instead of the top one (over the walls' fade distance); F11 → TERRAIN
         float4 _TerrainBench4;
         static float3 gGrid;   // this vertex in the heightmap (x, y) and its patch's step (z), from TerrainVertex
 
@@ -597,7 +598,8 @@ Shader "SailingGame/IslandTerrain"
                 // #116 (2026-12-13): far away the walls from above only — from _FarCut.w / 2 to _FarCut.w m they fade out.
                 // Cheaper, and the walls' white specks far away (#129) go with them; the look better far off (the user)
                 float wallFade = _TerrainBench4.y != 0.0 ? _TerrainBench4.y : _FarCut.w;   // TEMPORARY override, < 0 = off
-                [branch] if (wallFade > 0.0) side *= 1.0 - smoothstep(wallFade * 0.5, wallFade, viewDist);
+                uint wb = (uint)(_TerrainBench4.w + 0.5);
+                [branch] if (wallFade > 0.0 && !(wb & 8u)) side *= 1.0 - smoothstep(wallFade * 0.5, wallFade, viewDist);
                 if (_TerrainBench3.w > 0.5) side = 0.0;
                 float2 wsXZ = pow(abs(N.xz), 4.0);
                 wsXZ /= max(wsXZ.x + wsXZ.y, 1e-5);
@@ -606,6 +608,18 @@ Shader "SailingGame/IslandTerrain"
                     side = saturate((side - c) / (1.0 - 2.0 * c));
                     wsXZ = saturate((wsXZ - c) / (1.0 - 2.0 * c));
                     wsXZ /= max(wsXZ.x + wsXZ.y, 1e-5);
+                }
+                // #116 try: one side projection on a wall, the one facing it most (x or z) — half the walls' reads; the two
+                // blend only where the wall turns through ≈ 40°–50° to the axes, the border moved by a noise (no straight seam)
+                {
+                    // 8: far away the walls keep one side projection (not the top one), over the same distance as the fade
+                    float one = (wb & 4u) ? 1.0 : ((wb & 8u) && wallFade > 0.0) ? smoothstep(wallFade * 0.5, wallFade, viewDist) : 0.0;
+                    [branch] if (one > 0.0)
+                    {
+                        float d = wsXZ.x - wsXZ.y + ValueNoise(xz / 7.0 + 3.7) * 0.12;
+                        float sx = smoothstep(-0.2, 0.2, d);
+                        wsXZ = lerp(wsXZ, float2(sx, 1.0 - sx), one);
+                    }
                 }
                 float wTop = 1.0 - side, wX = side * wsXZ.x, wZ = side * wsXZ.y;
                 // biplanar (#116, 2026-12-13): the weakest of the three projections is taken out, the other two renormalised —

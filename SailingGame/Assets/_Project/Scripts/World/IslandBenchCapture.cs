@@ -44,6 +44,12 @@ namespace SailingGame.World
         public static bool Prepass { get => Core.TerrainPrepass.On; set => Core.TerrainPrepass.On = value; }
         public static bool Biplanar { get => !Bit(B4.w, 1); set { if (value != Biplanar) { B4.w = Flip(B4.w, 1); Push(); } } }
         public static bool TrueHeight { get => !Bit(B4.w, 2); set { if (value != TrueHeight) { B4.w = Flip(B4.w, 2); Push(); } } }
+        /// <summary>One side projection on the walls: 0 two as is, 1 always one, 2 far away one side instead of the top one (over WallFade).</summary>
+        public static int OneSide
+        {
+            get => Bit(B4.w, 4) ? 1 : Bit(B4.w, 8) ? 2 : 0;
+            set { int w = ((int)(B4.w + 0.5f)) & ~12; B4.w = w | (value == 1 ? 4 : value == 2 ? 8 : 0); Push(); }
+        }
         /// <summary>The narrow band (0.1, tried) or as is (0.2).</summary>
         public static bool Band { get => B4.x > 0f && B4.x < 0.15f; set { B4.x = value ? 0.1f : 0f; Push(); } }
         /// <summary>The walls from above only by this many metres; 0 = never. Default: the material's _FarCut.w.</summary>
@@ -142,6 +148,8 @@ namespace SailingGame.World
             float.TryParse(IslandViewCapture.Arg("-benchBand", "0"), NumberStyles.Float, CultureInfo.InvariantCulture, out b4.x);
             float.TryParse(IslandViewCapture.Arg("-benchSideFade", "0"), NumberStyles.Float, CultureInfo.InvariantCulture, out b4.y);
             float.TryParse(IslandViewCapture.Arg("-benchLight", "0"), NumberStyles.Float, CultureInfo.InvariantCulture, out b4.z);
+            // -benchOneSide 1 (always) | 2 (far away instead of the top one): _TerrainBench4.w bits 4 / 8
+            if (int.TryParse(IslandViewCapture.Arg("-benchOneSide", "0"), out int os) && os > 0) b4.w = os == 1 ? 4 : 8;
             TerrainCuts.B4 = b4;
             TerrainCuts.Push();
             if (b4 != Vector4.zero) Debug.Log($"[bench] band {b4.x}, side fade {b4.y} m, light {b4.z}");
@@ -263,7 +271,7 @@ namespace SailingGame.World
             if (sideArg.Length > 0) off.Add("side " + sideArg);
             string wallArg = IslandViewCapture.Arg("-benchWall", "");
             if (wallArg.Length > 0) off.Add("wall " + wallArg);
-            foreach (var k in new[] { "-benchBand", "-benchSideFade", "-benchLight" })
+            foreach (var k in new[] { "-benchBand", "-benchSideFade", "-benchLight", "-benchOneSide" })
             {
                 string v = IslandViewCapture.Arg(k, "");
                 if (v.Length > 0) off.Add(k.Substring(6).ToLowerInvariant() + " " + v);

@@ -289,6 +289,9 @@ namespace SailingGame.UI
             float fade = World.TerrainCuts.WallFade;
             if (Toggle(0, fade > 0f, $"Walls fade: {fade:F0} m", "Walls fade: off"))
                 World.TerrainCuts.WallFade = fade <= 0f ? 1000f : fade < 1500f ? 2000f : fade < 2500f ? 3000f : 0f;   // off → 1000 → 2000 → 3000
+            int one = World.TerrainCuts.OneSide;
+            if (Toggle(1, one > 0, one == 1 ? "One side: always" : $"Far: one side, not top ({World.TerrainCuts.WallFade:F0} m)", "One side: off (two)"))
+                World.TerrainCuts.OneSide = (one + 1) % 3;
             return y + Lh + 4f;
         }
 
