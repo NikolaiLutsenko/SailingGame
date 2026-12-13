@@ -376,14 +376,8 @@ namespace SailingGame.AI
             // Of the second round (2026-12-13, research on v44_main), accepted (#104, v45_main / v45_fix8): QuietApart,
             // RamReach, VengeRoll, MastHuntAim, ApproachAngle (paired run against v45_main, 400 battles); rejected:
             // GrapeInReach, LevelFreeReach, LineComesRound (M20.11)
-            // Gunnery, the user's idea (2026-12-13, #104: far captains win too much — the Range axis far +10…15 pp, close
-            // −9 pp). The SHOOTER's flags: they act on what this bot's guns fire (ShipCannons, ShipDamage)
-            /// <summary>M5.6: the spread of each ball as fired × 1 up to 250 m to the aim, × 1.5 at 450 m and beyond.</summary>
-            FarSpread = 1 << 0,
-            /// <summary>M1.1: a round shot's hit (every effect) × 1 up to 250 m of flight, × 0.8 at 450 m and beyond.</summary>
-            FarDamage = 1 << 1,
-            /// <summary>M5.6: a far-fighting captain lays his guns better — spread × Lerp(1, 0.75, his Range axis), any shot, any range.</summary>
-            FarMarksman = 1 << 2,
+            // Gunnery, the user's idea (2026-12-13, #104: far captains win too much): FarSpread, FarDamage, FarMarksman
+            // rejected the same day (no clear effect; M20.11)
         }
         /// <summary>M6.9.8 (FairJudge, accepted 2026-12-13, #104): the chance as he misjudges it — the same mean for every
         /// level. z = Φ(draw) is uniform, so E[(1 − w)·p + w·[z &lt; p]] = (1 − w)·p + w·p = p; the level (σ) sets only how
@@ -405,7 +399,7 @@ namespace SailingGame.AI
 
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
-        public static readonly Fix Implemented = Fix.FarSpread | Fix.FarDamage | Fix.FarMarksman;
+        public static readonly Fix Implemented = Fix.None;
         /// <summary>Fixes that change the battle, not one ship (BattleManager): on when both ships have them. None now
         /// (QuietApart, the last, accepted 2026-12-13); the machinery stays for the next.</summary>
         public static readonly Fix BattleLevel = Fix.None;
@@ -416,62 +410,6 @@ namespace SailingGame.AI
         /// <summary>The game's fixes: none, unless the exe is started with -botFix A,B (a battle against a bot with a fix).</summary>
         public static Fix DefaultFixes;
         bool Has(Fix f) => (fixes & f) != 0;
-
-        /// <summary>FarSpread, FarDamage: × 1 up to this distance (to the aim / flown), m.</summary>
-        const float FarFrom = 250f;
-        /// <summary>FarSpread, FarDamage: the full effect from this distance on, m.</summary>
-        const float FarTo = 450f;
-        /// <summary>FarSpread: the spread × this at FarTo and beyond.</summary>
-        const float FarSpreadMax = 1.5f;
-        /// <summary>FarDamage: a round shot's hit × this after FarTo of flight and beyond.</summary>
-        const float FarDamageMin = 0.8f;
-        /// <summary>FarMarksman: the spread × this for a captain at Range axis 1 (× 1 at 0; a smooth "how", bot rule 4).</summary>
-        const float FarMarksmanMin = 0.75f;
-        /// <summary>The gunnery fixes already logged this battle (once each).</summary>
-        Fix gunFixNoted;
-
-        /// <summary>
-        /// Fixes on trial FarSpread and FarMarksman (M5.6, M20.11): × the spread of a ball his guns fire at an aim this far
-        /// away (ShipCannons.Shoot). Exactly 1 without them; no draws.
-        /// </summary>
-        public float GunSpreadScale(float dist)
-        {
-            if ((fixes & (Fix.FarSpread | Fix.FarMarksman)) == 0) return 1f;
-            float s = 1f;
-            if (Has(Fix.FarSpread))
-            {
-                float f = Mathf.Lerp(1f, FarSpreadMax, Mathf.InverseLerp(FarFrom, FarTo, dist));
-                if (f > 1f) NoteGunFix(Fix.FarSpread, $"spread ×{f:F2} at {dist:F0} m (×1 to {FarFrom:F0} m, ×{FarSpreadMax:F1} from {FarTo:F0} m)");
-                s *= f;
-            }
-            if (Has(Fix.FarMarksman))
-            {
-                float range = Cap[Axis.Range];
-                float f = Mathf.Lerp(1f, FarMarksmanMin, range);
-                NoteGunFix(Fix.FarMarksman, $"spread ×{f:F2} by his Range axis {range:F2}");
-                s *= f;
-            }
-            return s;
-        }
-
-        /// <summary>
-        /// Fix on trial FarDamage (M1.1, M20.11): × a hit of a ball his guns fired that flew this far (ShipDamage.ApplyHit) —
-        /// round shot only. Exactly 1 without it.
-        /// </summary>
-        public float HitDamageScale(AmmoType ammo, float flown)
-        {
-            if (!Has(Fix.FarDamage) || (ammo != null && ammo.kind != AmmoKind.Round)) return 1f;
-            float f = Mathf.Lerp(1f, FarDamageMin, Mathf.InverseLerp(FarFrom, FarTo, flown));
-            if (f < 1f) NoteGunFix(Fix.FarDamage, $"round shot's hit ×{f:F2} after {flown:F0} m of flight (×1 to {FarFrom:F0} m, ×{FarDamageMin:F1} from {FarTo:F0} m)");
-            return f;
-        }
-
-        void NoteGunFix(Fix f, string what)
-        {
-            if ((gunFixNoted & f) != 0) return;
-            gunFixNoted |= f;
-            if (log) Debug.Log($"[AI] {name}: fix {f} — {what}");
-        }
 
         /// <summary>The single values of <see cref="Fix"/> in order (the arena draws one number for each).</summary>
         public static Fix[] FixValues()
@@ -1015,7 +953,6 @@ namespace SailingGame.AI
             LogSummary("new battle");
             if (!ArenaRunner.On) fixes = DefaultFixes;   // the arena sets each ship's before the battle
             if (fixes != Fix.None) Debug.Log($"[AI] {name}: fixes on trial — {FixNames(fixes)}");
-            gunFixNoted = Fix.None;
             ChooseCaptain();
             fireTurnSide = -1;
             committed = false;

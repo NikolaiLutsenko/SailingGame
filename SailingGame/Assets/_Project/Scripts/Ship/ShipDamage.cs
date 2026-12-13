@@ -810,7 +810,7 @@ namespace SailingGame.Ship
             if (fire == null || Foundering || fire.Count >= maxFiresFromHits) return;
             Vector3 local = transform.InverseTransformPoint(h.point);
             if (local.y < hull.waterlineY + 0.3f) return;
-            if (BattleRng.Value(RngShip, BattleRng.Src.Fire, RngChance) > fireChancePerHit * ammo.hullDamage * Mathf.Lerp(0.5f, 1f, energy) * AmmoType.HitScale * hitFar) return;
+            if (BattleRng.Value(RngShip, BattleRng.Src.Fire, RngChance) > fireChancePerHit * ammo.hullDamage * Mathf.Lerp(0.5f, 1f, energy) * AmmoType.HitScale) return;
             // A little inboard of the hole, on the deck it went through
             Vector3 inward = h.velocity.sqrMagnitude > 1e-4f ? h.velocity.normalized : -h.normal;
             if (h.exit) inward = -inward;
@@ -983,18 +983,6 @@ namespace SailingGame.Ship
             return n;
         }
 
-        /// <summary>The hit being applied: × this for the firing bot's fix FarDamage (1 = none; TryIgnite and HitGuns too).</summary>
-        float hitFar = 1f;
-
-        /// <summary>Fix FarDamage on trial (M20.11): the firing bot's round shot × 1 … 0.8 by its flight's length; else 1.</summary>
-        static float FarDamage(in CannonballSystem.ShipHit h, AmmoType ammo)
-        {
-            var ai = (h.owner as ShipCannons)?.CommandingAI;
-            if (ai == null) return 1f;
-            float flown = new Vector2(h.point.x - h.origin.x, h.point.z - h.origin.z).magnitude;
-            return ai.HitDamageScale(ammo, flown);
-        }
-
         void ApplyHit(CannonballSystem.ShipHit h)
         {
             using var _ = PerfTimer.Measure("Damage");
@@ -1002,9 +990,7 @@ namespace SailingGame.Ship
             float energy = Mathf.Clamp01(h.velocity.sqrMagnitude / (150f * 150f));
             // A spent ball or pellet kills fewer men: the same 0.3..1 of its force as for the hull
             // Every hit ×AmmoType.HitScale (2026-12-13, M1.1): men, hull HP, rig, guns, rudder, leak, fire
-            // × the firing bot's fix on trial FarDamage (M20.11): round shot weaker after a long flight (exactly 1 without it)
-            hitFar = FarDamage(h, ammo);
-            float punch = AmmoType.HitScale * hitFar;
+            float punch = AmmoType.HitScale;
             float killForce = Mathf.Lerp(0.3f, 1f, energy) * ammo.KillFalloff(h.velocity.magnitude) * punch;
             // One source of "where it struck" for everything below (MECHANICS.md M3.4)
             var loc = HitLocation.Of(h, transform, hull, cannons, zones);
@@ -1308,7 +1294,7 @@ namespace SailingGame.Ship
         void HitGuns(in CannonballSystem.ShipHit h, AmmoType ammo, float run)
         {
             if (cannons == null || ammo.gunDamage <= 0f) return;
-            float gunHit = gunHitDamage * ammo.gunDamage * AmmoType.HitScale * hitFar;   // 2026-12-13: every hit ×1.2 (M1.1)
+            float gunHit = gunHitDamage * ammo.gunDamage * AmmoType.HitScale;   // 2026-12-13: every hit ×1.2 (M1.1)
             Vector3 dir = h.velocity.sqrMagnitude > 1e-4f ? h.velocity.normalized : -h.normal;
             bool raking = run > 0f;
             Vector3 a = h.point, b = h.point + dir * (raking ? run : beam * 1.1f);
