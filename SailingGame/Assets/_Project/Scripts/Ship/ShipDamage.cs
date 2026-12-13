@@ -269,6 +269,8 @@ namespace SailingGame.Ship
         /// <summary>Water the pumps throw over the side now, m³/s.</summary>
         public float PumpFlow { get; private set; }
         public bool Foundering { get; private set; }
+        /// <summary>The buoyancy she has lost foundering, as a weight, N (0 afloat; ShipBuoyancy's RealSea added mass reads it).</summary>
+        public float FounderLoad { get; private set; }
         public float Heel => Mathf.Asin(Mathf.Clamp(transform.right.y, -1f, 1f)) * Mathf.Rad2Deg;
         public int Crew { get; private set; }
         /// <summary>Men killed on deck and aloft (sail handlers): over the deck, the upper works, falling spars (M3.4).</summary>
@@ -1586,7 +1588,8 @@ namespace SailingGame.Ship
             else
             {
                 float t = Mathf.Clamp01((Time.time - founderStart) / Mathf.Max(founderTime, 0.1f));
-                rb.AddForce(Vector3.down * (rb.mass * g * founderLostBuoyancy * t), ForceMode.Force);
+                FounderLoad = rb.mass * g * founderLostBuoyancy * t;
+                rb.AddForce(Vector3.down * FounderLoad, ForceMode.Force);
                 if (deckMid.y < seaLevel - goneDepth) gameObject.SetActive(false);
             }
 
@@ -1671,6 +1674,7 @@ namespace SailingGame.Ship
             if (crewOrders != null) crewOrders.ResetDuty();
             LeakingHoles = 0;
             Foundering = false;
+            FounderLoad = 0f;
             deckRiseSeconds = 0f; nextDeckWarning = 0f;   // the "sits low" diagnostic starts again (log only)
             deckUnderTime = 0f;
             waterCg = new Vector3(hull.centerX, hull.keelY, (hull.zMin + hull.zMax) * 0.5f);

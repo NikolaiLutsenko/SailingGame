@@ -105,8 +105,23 @@ namespace SailingGame.Ship
         int RngShip => team != null || TryGetComponent(out team) ? team.team : 0;
         static readonly int RngPart = BattleRng.Key("part");
         float rollStiffness;   // N·m per radian of heel
-        /// <summary>The hull's resistance to heeling, N·m per radian (from the waterline's widths).</summary>
-        public float RollStiffness => rollStiffness;
+        ShipBuoyancy floats;
+        /// <summary>The hull's resistance to heeling, N·m per radian (from the waterline's widths). RealSea on (M8.9): the
+        /// hull's real righting stiffness m·g·GM (ShipBuoyancy.MetacentricHeight), so the wind and a wreck over the side
+        /// heel her as much as they are meant to (with the old number she heeled 1.0–1.1× the designed heel, small ships ~2×).</summary>
+        public float RollStiffness
+        {
+            get
+            {
+                if (rollStiffness <= 0f || !SailingGame.Core.RealSea.On) return rollStiffness;
+                if (floats == null && !TryGetComponent(out floats)) return rollStiffness;
+                if (rb == null || floats.MetacentricHeight <= 0f) return rollStiffness;
+                return rb.mass * Physics.gravity.magnitude * floats.MetacentricHeight;
+            }
+        }
+        /// <summary>The wrecks over the side now: their weight on the rail, N (ShipBuoyancy's RealSea added mass takes it as
+        /// weight she carries).</summary>
+        public float WreckLoad { get; private set; }
 
         const float WaterDensity = 1025f;
 
@@ -942,7 +957,9 @@ namespace SailingGame.Ship
 
         void FixedUpdate()
         {
+            WreckLoad = 0f;
             if (state == null || rb == null) return;
+            float stiffness = RollStiffness;
             for (int i = 0; i < masts.Length; i++)
             {
                 var st = state[i];
@@ -964,11 +981,12 @@ namespace SailingGame.Ship
                 rb.AddForceAtPosition(-v * (wreckDrag * rb.mass * k), rail, ForceMode.Force);
 
                 // Its weight on the rail heels her
-                if (rollStiffness > 0f)
+                if (stiffness > 0f)
                 {
                     float lever = Mathf.Max(half, 1f);
-                    float force = rollStiffness * st.heel * HeelShare() * Mathf.Deg2Rad / lever;
+                    float force = stiffness * st.heel * HeelShare() * Mathf.Deg2Rad / lever;
                     rb.AddForceAtPosition(Vector3.down * (force * k), rail, ForceMode.Force);
+                    WreckLoad += force * k;
                 }
             }
         }
