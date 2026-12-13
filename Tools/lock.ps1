@@ -5,6 +5,7 @@
 #   .\lock.ps1 acquire -Kind build|visual|perf|arena|series [-Series <id>] [-Wait] [-MaxWaitMin 240]   prints the lock id; holds until release (max 12 h)
 #   .\lock.ps1 release -Lock <id>                 drop a lock; a game's lock ends with the game
 #   .\lock.ps1 launch -Profile <name> (-Timeout 1..10 | -UntilClosed) [-Series <id>] [-Wait]   start the game, lock it
+#       [-Checklist <file.json>] shows {"title", "items": [...]} in the game, marks go to the .result.json (M11.10); [-Arguments "..."] more game keys
 #   .\lock.ps1 arena start <arena.ps1 keys>       arena start under a lock; other arena commands pass through
 #   .\lock.ps1 series-start -Name <text> [-Wait]  prints the series id; its runs pass -Series <id>
 #   .\lock.ps1 series-end -Series <id>
@@ -25,6 +26,7 @@ param(
     [int]$Minutes = 0,
     [string]$Exe = '',
     [string]$Arguments = '',
+    [string]$Checklist = '',
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest
 )
 $ErrorActionPreference = 'Stop'
@@ -239,10 +241,26 @@ function Invoke-Launch {
     if (-not $UntilClosed -and ($Timeout -lt 1 -or $Timeout -gt 10)) { throw 'set -Timeout 1..10 minutes or -UntilClosed (ask the user which)' }
     $exe = if ($env:SAILING_GAME_EXE) { $env:SAILING_GAME_EXE } else { Join-Path $root 'SailingGame\Builds\Game\SailingGame.exe' }
     if (-not (Test-Path $exe)) { throw "no build at $exe" }
+    if ($Checklist -and -not (Test-Path $Checklist)) { throw "no check list at $Checklist" }
     $c = Invoke-Acquire $pr.kind $Series $Profile "launch $Profile"
     if (-not $c) { exit 1 }
     try {
         $argList = @($pr.args)
+        if ($Arguments) { $argList += $Arguments }
+        # kept beside the locks, not in a session's temp folder: the game writes the marks and the deadline there
+        $checks = Join-Path (Split-Path $dir -Parent) 'checks'
+        New-Item -ItemType Directory -Force $checks | Out-Null
+        if (-not $UntilClosed) {
+            # the game counts down and may move the moment (M11.10); the watcher reads the same file
+            $deadline = Join-Path $checks "$($c.id).deadline"
+            Set-Content $deadline ((Get-Date).ToUniversalTime().AddMinutes($Timeout).ToString('o'))
+            $argList += @('-closeAt', "`"$deadline`"")
+        }
+        if ($Checklist) {
+            $list = Join-Path $checks "$($c.id).json"
+            Copy-Item $Checklist $list -Force
+            $argList += @('-checklist', "`"$list`"")
+        }
         $p = if ($argList.Count) { Start-Process -FilePath $exe -ArgumentList $argList -WorkingDirectory (Split-Path $exe) -PassThru }
              else { Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru }
     }
@@ -253,15 +271,28 @@ function Invoke-Launch {
     }
     $end = if ($UntilClosed) { 'until closed' } else { "closes at $((Get-Date).AddMinutes($Timeout).ToString('HH:mm'))" }
     Write-Host "lock $($c.id): $Profile, pid $($p.Id), $end, args: $($argList -join ' ')"
+    if ($Checklist) {
+        Write-Host "marks: $(Join-Path $checks "$($c.id).result.json")"
+        Write-Host "messages: $(Join-Path $checks "$($c.id).messages.txt")"
+    }
 }
 
-# Closes the game at the timeout: the window first, the process after 5 s. Started by launch.
+# Backstop of the timeout: the game closes itself at its deadline (and may move it); one still running 10 s later
+# gets its window closed, then the process after 5 s. Started by launch.
 function Invoke-Watch {
     $f = Join-Path $heldDir "$Lock.json"
     if (-not (Test-Path $f)) { return }
     $h = Get-Json $f
     $end = (Get-Date).AddMinutes($Minutes)
-    while ((Get-Date) -lt $end -and (Test-Held $h)) { Start-Sleep -Seconds 5 }
+    $deadline = Join-Path (Split-Path $dir -Parent) "checks\$Lock.deadline"
+    while (Test-Held $h) {
+        if ($Minutes -gt 0 -and (Test-Path $deadline)) {
+            try { $end = [datetime]::Parse((Get-Content $deadline -Raw).Trim(), [cultureinfo]::InvariantCulture, 'RoundtripKind').ToLocalTime().AddSeconds(10) }
+            catch { }   # being written: the last moment read stays
+        }
+        if ((Get-Date) -ge $end) { break }
+        Start-Sleep -Seconds 2
+    }
     if (Test-Held $h) {
         $g = Get-Process -Id $h.proc -ErrorAction SilentlyContinue
         if ($g) { [void]$g.CloseMainWindow() }
