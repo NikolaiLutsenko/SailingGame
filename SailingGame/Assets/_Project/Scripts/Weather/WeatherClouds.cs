@@ -61,7 +61,7 @@ namespace SailingGame.Weather
                  "how far the billows bend it (tile shares)")]
         public float erosionTile = 150f;
         [Range(0f, 1f)] public float erosion = 0.45f;
-        public float erosionFade = 8000f, erosionWarp = 0.25f;
+        public float erosionFade = 5000f, erosionWarp = 0.25f;   // 8 → 5 km (issue #58, 2026-12-12)
         [Tooltip("Wisps past the surface: how far they reach out (coverage) and how dense they are")]
         public float wispReach = 0.07f;
         [Range(0f, 1f)] public float wispDensity = 0.3f;
@@ -84,18 +84,31 @@ namespace SailingGame.Weather
         [Header("Detail by distance (E1)")]
         [Tooltip("Step inside a cloud, share of the distance (12…200 m)")]
         public float fineStepShare = 0.006f;
+        [Tooltip("Issue #58: × the step inside a cloud where it is thin (density 0 → this, 0.3 and up → 1); 1 = off")]
+        [Range(1f, 4f)] public float thinStep = 1.6f;   // 2 → 1.6 (2026-12-12, the user: stripes on the clouds at 2, gone at 1.6)
+        [Tooltip("Issue #58: the clouds past panoDistance from a 360° panorama round the camera, marched a slice a frame (all of it in about a second), not every frame")]
+        public bool panorama = true;
+        public float panoDistance = 15000f;
+        Vector3 panoSunDir; Vector4 panoSun, panoAmb; float panoTopDrawn;   // what the panorama was last drawn whole under
+        float farReach; bool thriftNow;   // this frame's march end, m, and the snow's thrift (the panorama off in it)
+        [Range(8, 256)] public int panoSlices = 64;
+        const float NearMove = 2000f, FarMove = 6000f;    // static: the map moved this far off the camera — build it again, m
+        const float RainRefresh = 1f;   // static: raining, the rain map alone built again from the shown near map this often, s (its strength changes)
+        float rainBuiltAt;
         [Tooltip("Inside a cloud the light toward the sun is measured on every n-th step, reused between (1 = every step)")]
         [Range(1, 4)] public int lightEvery = 2;
         // Debug (F11 → Frozen): every cloud motion (life, drift, rising billows) stopped, for A/B in one view
         [System.NonSerialized] public bool probeFreeze;
         [Tooltip("Up to here the light toward the sun takes three short steps with every detail: towers shade each other, m")]
-        public float nearLight = 9000f;
+        public float nearLight = 4500f;   // was 9000 (issue #58, 2a: −1.0…1.3 ms on broken clouds, the user saw no change)
         [Tooltip("From here the light toward the sun reads the map alone, m")]
         public float farLight = 16000f;
         [Tooltip("How much less of the sky's light reaches the crevices")]
         [Range(0f, 1f)] public float creviceDark = 0.6f;
         [Tooltip("× the optical depth of the near detailed steps toward the sun: the balls' own shade (3 was grey and dirty)")]
-        public float detailShadow = 1.8f;
+        public float detailShadow = 2.4f;   // 1.8 → 2.4 (issue #58, 2026-12-12: with 2a's two near steps the balls' shade was thinner)
+        [Tooltip("Issue #58: × the middle light's depth toward the sun (past nearLight, where the detailed one was up to 9 km): its shade as dense as the near")]
+        public float midShadow = 1.4f;
         [Tooltip("× the second and third scattering orders: how much they fill the shade in (0.6 was dirty)")]
         [Range(0f, 1f)] public float multiScatter = 0.85f;
 
@@ -110,7 +123,7 @@ namespace SailingGame.Weather
         ComputeShader cs;
         Material material;
         Vector4 shadowRect;   // the shadow map's place as last built
-        RenderTexture detail, erosionTex, map, farMap, farBack, shadow, anvilMap;
+        RenderTexture detail, erosionTex, map, nearBack, farMap, farBack, shadow, anvilMap;
         CloudsRenderPass pass;
         readonly StormCells storms = new StormCells(1);
         static readonly Vector3[] Up = { Vector3.up };
@@ -145,11 +158,12 @@ namespace SailingGame.Weather
             MapRectId = Shader.PropertyToID("_CloudMapRect"), LayerId = Shader.PropertyToID("_CloudLayer"),
             SunColorId = Shader.PropertyToID("_CloudSunColor"), CloudSunDirId = Shader.PropertyToID("_CloudSunDir"),
             AmbientId = Shader.PropertyToID("_CloudAmbient"),
+
             ShadowMapId = Shader.PropertyToID("_CloudShadowMap"), ShadowRectId = Shader.PropertyToID("_CloudShadowRect"),
             RayId = Shader.PropertyToID("_CloudRay"), LodId = Shader.PropertyToID("_CloudLod"),
             LightEveryId = Shader.PropertyToID("_CloudLightEvery"), LightSimpleId = Shader.PropertyToID("_CloudLightSimple"), BaseId = Shader.PropertyToID("_CloudBase"),
             ReflectId = Shader.PropertyToID("_CloudReflect"), SkyLookId = Shader.PropertyToID("_WeatherSkyLook"),
-            ErosionId = Shader.PropertyToID("_CloudErosion"), ErodeId = Shader.PropertyToID("_CloudErode"), WispId = Shader.PropertyToID("_CloudWisp"),
+            ErosionId = Shader.PropertyToID("_CloudErosion"), ErodeId = Shader.PropertyToID("_CloudErode"), ThinStepId = Shader.PropertyToID("_CloudThinStep"), WispId = Shader.PropertyToID("_CloudWisp"),
             ErosionOutId = Shader.PropertyToID("_ErosionOut"),
             FarMapId = Shader.PropertyToID("_CloudMapFar"), FarRectId = Shader.PropertyToID("_CloudMapFarRect"), FarId = Shader.PropertyToID("_CloudFar"), DetailLightId = Shader.PropertyToID("_CloudDetailLight"), LightId = Shader.PropertyToID("_CloudLight"),
             DetailOutId = Shader.PropertyToID("_DetailOut"), MapOutId = Shader.PropertyToID("_MapOut"),
@@ -205,6 +219,7 @@ namespace SailingGame.Weather
             };
             erosionTex.Create();
             map = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Map");
+            nearBack = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Map (building)");
             farMap = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Map Far");
             farBack = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Map Far (building)");
             shadow = Map2D(ShadowSize, RenderTextureFormat.RGHalf, TextureWrapMode.Clamp, "Cloud Shadow", true);   // its last mip: the mean, for past the map
@@ -255,10 +270,10 @@ namespace SailingGame.Weather
             Shader.SetGlobalVector(ReflectId, Vector4.zero);
             void Kill(Object o) { if (o != null) Destroy(o); }
             if (rainProbePending) AsyncGPUReadback.WaitAllRequests();   // none may outlive the map it reads
-            Kill(material); Kill(detail); Kill(erosionTex); Kill(map); Kill(farMap); Kill(farBack); Kill(shadow); Kill(anvilMap); Kill(RainMap); Kill(grid); Kill(farGrid);
+            Kill(material); Kill(detail); Kill(erosionTex); Kill(map); Kill(nearBack); Kill(farMap); Kill(farBack); Kill(shadow); Kill(anvilMap); Kill(RainMap); Kill(grid); Kill(farGrid);
         }
 
-        void OnScene(Scene s, LoadSceneMode m) { skyChecked = false; blend = 1f; nearBuilt = farFront = anvilBuilt = default; farSlice = 0; }
+        void OnScene(Scene s, LoadSceneMode m) { skyChecked = false; blend = 1f; nearBuilt = farFront = anvilBuilt = default; nearSlice = 0; farSlice = 0; }
 
         CloudLook from, target;
         float blend = 1f;
@@ -269,7 +284,14 @@ namespace SailingGame.Weather
             var next = w.Snapshot.clouds;
             if (next.ToString() == target.ToString()) return;   // the sun or the time of day moved, not the clouds
             target = next;
-            if (w.BattleStart || w.Instant || transition <= 0f) { look = from = target; blend = 1f; }
+            if (w.BattleStart || w.Instant || transition <= 0f)
+            {
+                look = from = target; blend = 1f;
+                // The maps built whole on the next frame, the panorama with them (2026-12-12, the user: after the battle
+                // loaded the far clouds still went round once — the maps, valid from the menu, took the battle's clouds
+                // in slices, the near one 16 frames on, the far one 32; the panorama took each new map a slice a frame)
+                nearBuilt = farFront = anvilBuilt = default; nearSlice = 0; farSlice = 0;
+            }
             else { from = look; blend = 0f; }
             Debug.Log($"[Weather] clouds → {w.Selection}: {target}" + (blend < 1f ? $" (over {transition:F0} s)" : ""));
         }
@@ -284,24 +306,43 @@ namespace SailingGame.Weather
             if (data == null || data.scriptableRenderer == null) return;
             pass.checkerboard = checkerboard;
             pass.cameraPosition = cam.transform.position;
+            pass.airDrift = drift;   // the panorama's slices found again where the air took their clouds
+            // the panorama (issue #58): up to the angle the tallest top shows at past its distance (no clouds above it there)
+            pass.pano = panorama && !thriftNow && panoDistance < farReach;
+            pass.panoDistance = panoDistance;
+            pass.panoSlices = panoSlices;   // (its top: LateUpdate)
             data.scriptableRenderer.EnqueuePass(pass);
         }
 
-        // TEMPORARY (CloudGpuTimers): the dispatches in a named sample so the profiler times them
+        // The dispatches in a named sample so the GPU time of each is known (CloudGpuTimers); mips — its texture's mip
+        // chain made inside the same sample. Run at once: the compute's parameters are set on it just before
         CommandBuffer timedCmd;
-        void TimedDispatch(ProfilingSampler sampler, int kernel, int gx, int gy)
+        // What the compute dispatched last frame (issue #58: the spike log, CloudGpuTimers; filled in dev builds only)
+        readonly System.Text.StringBuilder built = new System.Text.StringBuilder();
+        public string BuiltNow => built.Length > 0 ? built.ToString() : "-";
+
+        void TimedDispatch(ProfilingSampler sampler, int kernel, int gx, int gy, RenderTexture mips = null)
         {
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+            built.Append(built.Length > 0 ? "+" : "").Append(sampler.name.Replace("Clouds ", "").Replace(" ", ""));
+#endif
             timedCmd ??= new CommandBuffer { name = "Clouds Compute" };
             timedCmd.Clear();
             using (new ProfilingScope(timedCmd, sampler))
+            {
                 timedCmd.DispatchCompute(cs, kernel, gx, gy, 1);
+                if (mips != null) timedCmd.GenerateMips(mips);
+            }
             Graphics.ExecuteCommandBuffer(timedCmd);
         }
 
         void LateUpdate()
         {
             using var perf = SailingGame.Core.PerfTimer.Measure("Clouds");
-            CloudGpuTimers.Tick(this);   // TEMPORARY
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+            CloudGpuTimers.Tick(this);   // GPU times per pass: dev builds only (issue #58)
+            built.Clear();
+#endif
             if (!skyChecked)
             {
                 var sky = FindAnyObjectByType<WeatherSky>();
@@ -319,7 +360,8 @@ namespace SailingGame.Weather
                 blend = Mathf.Min(1f, blend + Time.unscaledDeltaTime / Mathf.Max(transition, 0.01f));
                 look = CloudLook.Lerp(from, target, Mathf.SmoothStep(0f, 1f, blend));
             }
-            clock += dt * lifeSpeed;
+            // (issue #58: the clouds are static — their clock stands, they are not born and do not dissolve; the air still
+            // drifts, and the maps are built again only when needed)
             var wind = WindSystem.Instance;
             if (wind != null)
             {
@@ -336,7 +378,7 @@ namespace SailingGame.Weather
             if (look.coverage <= 0.001f && look.storms <= 0f && look.anvils <= 0f)
             {
                 on = RainReady = false;
-                nearBuilt = farFront = anvilBuilt = default;
+                nearBuilt = farFront = anvilBuilt = default; nearSlice = 0;
                 farSlice = 0;
                 Shader.SetGlobalVector(ShadowRectId, Vector4.zero);
                 Shader.SetGlobalVector(ReflectId, Vector4.zero);
@@ -384,19 +426,28 @@ namespace SailingGame.Weather
             bool thrift = rain != null && rain.Snows;
             if (raining && !RainReady) nearBuilt = default;   // just begun: its map at once
             if (!raining) RainReady = false;
-            if ((Time.frameCount & (thrift ? 7 : 3)) == 0 || !nearBuilt.valid)
+            // ... in slices too (issue #58, 2026-12-12: built whole every 4th frame it was +1.4–1.7 ms in that frame, up
+            // to 3–5 in the snow — the frame time shook): a quarter a frame into nearBack, shown once whole — the same
+            // 4 frames a build, the cost spread evenly. The first time (or after a reset) all of it at once
+            if (!nearBuilt.valid)
             {
-                cs.SetVector(MapParamsId, mapParams);
-                cs.SetVector(MapDriftId, drift);
-                cs.SetVector(MapRectId, mapRect);
-                cs.SetInt(MapRow0Id, 0);
-                cs.SetTexture(kMap, MapOutId, map);
-                BuildGrid(grid, mapCorner, mapParams, drift);
-                TimedDispatch(CloudGpuTimers.Map, kMap, gm, gm);
-                nearBuilt = new BuiltMap(mapRect, drift);
-                if (raining) BuildRain(rain, gm);
+                PanoRedraw("near map built whole");   // new clouds (a battle's weather, a seed): the panorama drawn again whole
+                nearSlice = 0;
+                do NearSlice(mapRect, mapParams, gm, raining ? rain : null); while (nearSlice != 0);
+            }
+            else if (nearSlice != 0 || blend < 1f || mapParams != nearCycleParams
+                     || (new Vector2(c.x, c.z) - nearBuilt.CentreNow(drift)).sqrMagnitude > NearMove * NearMove)
+                NearSlice(mapRect, mapParams, gm, raining ? rain : null);
+            else if (raining && Time.time - rainBuiltAt > RainRefresh)
+            {   // the rain map alone, from the shown near map (its cycle's square and drift: no cycle is under way)
+                cs.SetVector(MapParamsId, nearCycleParams);
+                cs.SetVector(MapDriftId, nearCycleDrift);
+                cs.SetVector(MapRectId, nearCycleRect);
+                BuildRain(rain, gm);
             }
             mapRect = NearRect = nearBuilt.Now(drift);
+            // static, the map off the camera by up to NearMove: the near band ends that much sooner (inside the map)
+            float nearOff = (new Vector2(c.x, c.z) - nearBuilt.CentreNow(drift)).magnitude;
             cs.SetVector(MapRectId, mapRect);
 
             // The far map: the same clouds over a wider square, for the clouds past the near one
@@ -407,9 +458,11 @@ namespace SailingGame.Weather
             {   // the far map
                 // The first time (or after a long jump of the camera) all of it at once, else a slice
                 bool whole = !farFront.valid || (new Vector2(c.x, c.z) - farFront.Centre).sqrMagnitude > FarJump * FarJump;
-                if (whole) farSlice = 0;
+                if (whole) { farSlice = 0; PanoRedraw("far map built whole"); }
                 // (while the look changes or a cycle is begun it goes on: an old weather's map is not to stay)
-                if (whole || !thrift || blend < 1f || farSlice != 0)
+                bool farDue = mapParams != farCycleParams
+                              || (new Vector2(c.x, c.z) - farFront.CentreNow(drift)).sqrMagnitude > FarMove * FarMove;
+                if (whole || farDue || blend < 1f || farSlice != 0)
                     do FarSlice(farRect, mapParams, gm); while (whole && farSlice != 0);
             }
             farRect = farFront.Now(drift);
@@ -419,16 +472,18 @@ namespace SailingGame.Weather
             bool anyAnvil = storms.Anvils > 0f && storms.Sent > 0;
             if (anyAnvil && ((Time.frameCount & 7) == 0 || !anvilBuilt.valid))
             {
+                // (their first map, not the rebuilds every 8th frame: those only drift them, the slices take that)
+                if (!anvilBuilt.valid) PanoRedraw("anvils' map made");
                 Vector3 w3 = wind != null ? WindSystem.DirToVector(wind.MeanDirection) : Vector3.right;   // the drift's way
                 var wd = new Vector2(w3.x, w3.z);
                 cs.SetVector(AnvilWindId, wd.sqrMagnitude > 1e-6f ? wd.normalized : Vector2.right);
                 cs.SetVector(MapDriftId, drift);
                 cs.SetVector(MapRectId, new Vector4(farCorner.x, farCorner.y, 1f / (2f * fRange), 0f));
                 cs.SetTexture(kAnvils, AnvilOutId, anvilMap);
-                cs.Dispatch(kAnvils, gm, gm, 1);
+                TimedDispatch(CloudGpuTimers.Anvils, kAnvils, gm, gm);
                 anvilBuilt = new BuiltMap(new Vector4(farCorner.x, farCorner.y, 1f / (2f * fRange), 0f), drift);
             }
-            if (!anyAnvil) anvilBuilt = default;
+            if (!anyAnvil && anvilBuilt.valid) { anvilBuilt = default; PanoRedraw("anvils gone"); }
             Shader.SetGlobalTexture(AnvilMapId, anvilMap);
             var anvilRect = anvilBuilt.valid ? anvilBuilt.Now(drift) : Vector4.zero;
             float anvilTop = look.baseHeight + storms.Tallest;
@@ -455,16 +510,16 @@ namespace SailingGame.Weather
                 cs.SetVector(RainShadeId, rainShade ? rain.ShadeParams : Vector4.zero);
                 cs.SetVector(RainShadeSigmaId, rainShade ? rain.ShadeSigma : Vector4.zero);
                 int gs = ShadowSize / 8;
-                TimedDispatch(CloudGpuTimers.Shadow, kShadow, gs, gs);
-                shadow.GenerateMips();
+                TimedDispatch(CloudGpuTimers.Shadow, kShadow, gs, gs, shadow);
                 shadowRect = new Vector4(shadowCorner.x, shadowCorner.y, 1f / (2f * shadowRange), 1f);
             }
 
             Shader.SetGlobalTexture(MapId, map);
             Shader.SetGlobalTexture(FarMapId, farMap);
             Shader.SetGlobalVector(FarRectId, farRect);
-            Shader.SetGlobalVector(FarId, new Vector4(range * 0.8f, range * 0.98f,
-                thrift ? Mathf.Min(fRange, 1000f * (rain.mode == RainMode.Blizzard ? rain.snow.cloudsBlizzard : rain.snow.cloudsSnow)) : fRange, 0f));
+            farReach = thrift ? Mathf.Min(fRange, 1000f * (rain.mode == RainMode.Blizzard ? rain.snow.cloudsBlizzard : rain.snow.cloudsSnow)) : fRange;
+            thriftNow = thrift;
+            Shader.SetGlobalVector(FarId, new Vector4(range * 0.8f - nearOff, range * 0.98f - nearOff, farReach, 0f));
             Shader.SetGlobalTexture(DetailId, detail);
             Shader.SetGlobalTexture(ErosionId, erosionTex);
             Shader.SetGlobalVector(WispId, new Vector4(Mathf.Max(wispReach, 0.001f), wispDensity, 0f, 0f));
@@ -480,9 +535,10 @@ namespace SailingGame.Weather
             Shader.SetGlobalVector(ShadowRectId, shadowRect);
             material.SetVector(RayId, new Vector4(maxDistance, Mathf.Max(look.hazeDistance, 1f), brightness, Mathf.Clamp(stepShare * (thrift ? 1.5f : 1f), 0.005f, 0.2f)));
             material.SetVector(LightId, new Vector4(forwardG, backG, backShare, ambient));
-            material.SetVector(DetailLightId, new Vector4(Mathf.Max(detailShadow, 0f), multiScatter, 0f, 0f));
+            material.SetVector(DetailLightId, new Vector4(Mathf.Max(detailShadow, 0f), multiScatter, 0f, Mathf.Max(midShadow, 0f)));
             material.SetFloat(LightEveryId, thrift ? 4f : Mathf.Max(lightEvery, 1));
             material.SetFloat(LightSimpleId, thrift ? 1f : 0f);
+            material.SetFloat(ThinStepId, Mathf.Max(thinStep, 1f));
             material.SetVector(LodId, new Vector4(Mathf.Max(nearLight, 1f), Mathf.Max(farLight, nearLight), Mathf.Clamp(fineStepShare * (thrift ? 1.6f : 1f), 0.001f, 0.05f), creviceDark));
 
             // The light, given straight (a full-screen draw has no per-object probe or light setup of its own)
@@ -494,6 +550,26 @@ namespace SailingGame.Weather
             }
             RenderSettings.ambientProbe.Evaluate(Up, probe);
             material.SetVector(AmbientId, new Vector4(probe[0].r, probe[0].g, probe[0].b, 0f));
+            // The panorama drawn again whole when what lights it or where its rows lie has changed (2026-12-12, the user:
+            // at the start it was drawn under the menu's sun and another height, its slices then laid side by side
+            // with the old ones — a seam and white far clouds at dusk for ~4 s)
+            {
+                var sunNow = sunLight != null ? (Vector4)(sunLight.color.linear * sunLight.intensity) : Vector4.zero;
+                var dirNow = sunLight != null ? -sunLight.transform.forward : Vector3.up;
+                var ambNow = (Vector4)probe[0];
+                float Rel(Vector4 a, Vector4 b) => (a - b).magnitude / Mathf.Max(b.magnitude, 1e-3f);
+                // Its top here, not in OnCamera (2026-12-12: compared here, it was the last frame's — a second whole draw a
+                // frame late): this frame's look and cumulonimbus
+                pass.panoTop = Mathf.Atan2(look.baseHeight + storms.Tallest + 500f, panoDistance);   // (from the sea: the camera's height would move its rows)
+                // (not while the weather blends: it changes every frame then, each new march taken whole; once it ends, here)
+                bool lit = Vector3.Angle(dirNow, panoSunDir) > 0.5f || Rel(sunNow, panoSun) > 0.03f || Rel(ambNow, panoAmb) > 0.03f;
+                bool top = Mathf.Abs(pass.panoTop - panoTopDrawn) > 0.002f;
+                if (blend >= 1f && (lit || top))
+                {
+                    PanoRedraw(lit ? "light changed" : "its top moved");
+                    panoSunDir = dirNow; panoSun = sunNow; panoAmb = ambNow; panoTopDrawn = pass.panoTop;
+                }
+            }
 
             // The undersides as the sea mirrors them: what the march gives a base — the sky's light from below (× 0.6),
             // dimmed by the cloud above, and the sun deep through it (its weakest scattering order) — in the sky's units
@@ -521,9 +597,9 @@ namespace SailingGame.Weather
             cs.SetVector(SnowParamsId, rain.SnowParams(look.coverage));
             cs.SetTexture(kRain, MapId, map);
             cs.SetTexture(kRain, RainOutId, RainMap);
-            cs.Dispatch(kRain, gm, gm, 1);
-            RainMap.GenerateMips();
+            TimedDispatch(CloudGpuTimers.RainMap, kRain, gm, gm, RainMap);
             RainReady = true;
+            rainBuiltAt = Time.time;
             // Is there any rain on the map at all? Read back a 32 px level of it (a few frames late; a new shower comes in
             // at the map's far edge). Without rain RainEffect skips its pass: in dry weather it marched 24 steps over
             // the screen every frame for far showers that were not there (PerfSweep 2026-12-10: 0.25 ms of GPU)
@@ -597,6 +673,7 @@ namespace SailingGame.Weather
             public BuiltMap(Vector4 rect, Vector2 drift) { this.rect = rect; this.drift = drift; valid = true; }
             /// <summary>The centre of its square as built, world xz.</summary>
             public Vector2 Centre => new Vector2(rect.x, rect.y) + Vector2.one * (0.5f / rect.z);
+            public Vector2 CentreNow(Vector2 driftNow) => Centre + driftNow - drift;   // drifted with the air since
             /// <summary>Its square now: moved with the air since it was built.</summary>
             public Vector4 Now(Vector2 driftNow) => new Vector4(rect.x + driftNow.x - drift.x, rect.y + driftNow.y - drift.y, rect.z, rect.w);
         }
@@ -604,17 +681,61 @@ namespace SailingGame.Weather
 
         // The far map in slices: a cycle of FarSlices frames builds it into farBack from one snapshot (its square, the
         // air's drift, the clock, the look, taken at the cycle's start, so the slices fit), then it is shown
-        const int FarSlices = 8;
+        const int FarSlices = 32;
         const float FarJump = 20000f;   // the camera moved this far from the shown far map: build it whole, m
-        int farSlice;
+        int farSlice, farCycleSlices;
         Vector4 farCycleRect, farCycleParams, farCycleGrid;
         Vector2 farCycleDrift;
+
+        const int NearSlices = 16;
+        int nearSlice, nearCycleSlices;
+        Vector4 nearCycleRect, nearCycleParams, nearCycleGrid;
+        Vector2 nearCycleDrift;
+
+        // The panorama drawn again whole when a map built in slices shows other clouds than the one before it (2026-12-12):
+        // a weather's blend ended (its last cycle begun after it), not the routine builds as the camera moves on (the same
+        // clouds; the slices take those). Coverage, cell size, life — not the clock
+        Vector4 nearShownParams, farShownParams;
+        bool nearCycleFinal, farCycleFinal;   // the cycle begun with the weather settled (no blend)
+        static bool NewClouds(Vector4 a, Vector4 b) => a.x != b.x || a.y != b.y || a.w != b.w;
+
+        /// <summary>The panorama drawn whole on the next pass (CloudsRenderPass), the reasons to its log line.</summary>
+        void PanoRedraw(string why)
+        {
+            pass.panoWhy = pass.panoRedraw && pass.panoWhy != null ? pass.panoWhy + ", " + why : why;
+            pass.panoRedraw = true;
+        }
+
+        void NearSlice(Vector4 rect, Vector4 mapParams, int gm, RainEffect rain)
+        {
+            if (nearSlice == 0)
+            {
+                nearCycleRect = rect; nearCycleParams = mapParams; nearCycleDrift = drift; nearCycleSlices = NearSlices; nearCycleFinal = blend >= 1f;
+                nearCycleGrid = BuildGrid(grid, new Vector2(rect.x, rect.y), mapParams, drift);
+            }
+            cs.SetVector(MapParamsId, nearCycleParams);
+            cs.SetVector(MapDriftId, nearCycleDrift);
+            cs.SetVector(MapRectId, nearCycleRect);
+            cs.SetVector(GridOriginId, nearCycleGrid);
+            cs.SetTexture(kMap, GridId, grid);
+            int rows = MapSize / nearCycleSlices;
+            cs.SetInt(MapRow0Id, nearSlice * rows);
+            cs.SetTexture(kMap, MapOutId, nearBack);
+            TimedDispatch(CloudGpuTimers.MapNear, kMap, gm, rows / 8);
+            if (++nearSlice < nearCycleSlices) return;
+            nearSlice = 0;
+            if (nearBuilt.valid && nearCycleFinal && NewClouds(nearCycleParams, nearShownParams)) PanoRedraw("near map: new clouds");
+            nearShownParams = nearCycleParams;
+            (map, nearBack) = (nearBack, map);
+            nearBuilt = new BuiltMap(nearCycleRect, nearCycleDrift);
+            if (rain != null) BuildRain(rain, gm);   // from the new map, with its square and drift (set above)
+        }
 
         void FarSlice(Vector4 rect, Vector4 mapParams, int gm)
         {
             if (farSlice == 0)
             {
-                farCycleRect = rect; farCycleParams = mapParams; farCycleDrift = drift;
+                farCycleRect = rect; farCycleParams = mapParams; farCycleDrift = drift; farCycleSlices = FarSlices; farCycleFinal = blend >= 1f;
                 farCycleGrid = BuildGrid(farGrid, new Vector2(rect.x, rect.y), mapParams, drift);
             }
             cs.SetVector(MapParamsId, farCycleParams);
@@ -622,12 +743,14 @@ namespace SailingGame.Weather
             cs.SetVector(MapRectId, farCycleRect);
             cs.SetVector(GridOriginId, farCycleGrid);
             cs.SetTexture(kMap, GridId, farGrid);
-            int rows = MapSize / FarSlices;
+            int rows = MapSize / farCycleSlices;
             cs.SetInt(MapRow0Id, farSlice * rows);
             cs.SetTexture(kMap, MapOutId, farBack);
-            TimedDispatch(CloudGpuTimers.Map, kMap, gm, rows / 8);
-            if (++farSlice < FarSlices) return;
+            TimedDispatch(CloudGpuTimers.MapFar, kMap, gm, rows / 8);
+            if (++farSlice < farCycleSlices) return;
             farSlice = 0;
+            if (farFront.valid && farCycleFinal && NewClouds(farCycleParams, farShownParams)) PanoRedraw("far map: new clouds");
+            farShownParams = farCycleParams;
             (farMap, farBack) = (farBack, farMap);
             farFront = new BuiltMap(farCycleRect, farCycleDrift);
         }
@@ -651,7 +774,7 @@ namespace SailingGame.Weather
             cs.SetTexture(kGrid, GridOutId, target);
             cs.SetTexture(kMap, GridId, target);
             // Cells past the grid's side (very small cells) are worked out in the map itself, as before
-            TimedDispatch(CloudGpuTimers.Map, kGrid, GridSide * 2 / 8, GridSide / 8);
+            TimedDispatch(CloudGpuTimers.Grid, kGrid, GridSide * 2 / 8, GridSide / 8);
             return origin;
         }
 

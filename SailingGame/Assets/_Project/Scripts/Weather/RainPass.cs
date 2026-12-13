@@ -136,7 +136,7 @@ namespace SailingGame.Weather
         /// depth — the scene's.</summary>
         void Draw(RenderGraph graph, string name, int pass, TextureHandle target, TextureHandle target2, TextureHandle tex, TextureHandle end, TextureHandle depth, TextureHandle test = default, TextureHandle shafts = default)
         {
-            using var builder = graph.AddRasterRenderPass<PassData>(name, out var data);
+            using var builder = graph.AddRasterRenderPass<PassData>(name, out var data, CloudGpuTimers.Get(name));   // its GPU time (issue #58)
             data.material = material;
             data.pass = pass;
             data.pass2 = pass == 2 ? 8 : pass == 6 ? 9 : -1;   // over the sky, then over what stands before it
