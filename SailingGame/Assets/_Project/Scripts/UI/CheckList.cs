@@ -17,7 +17,7 @@ namespace SailingGame.UI
         const string MessageControl = "checkMessage";
 
         [Serializable] class Source { public string title; public string[] items; }
-        [Serializable] class Item { public string text; public string state; }   // "unseen", "ok", "bad"
+        [Serializable] class Item { public string text; public string state; }   // "unseen", "ok", "replan" (done as agreed, but the plan was wrong), "bad"
         [Serializable] class Result { public string title; public Item[] items; public List<string> messages = new List<string>(); }
 
         static Result result;
@@ -78,7 +78,7 @@ namespace SailingGame.UI
             Typing = false;
         }
 
-        static float ButtonWidth(float lh) => lh * 2.8f;
+        static float ButtonWidth(float lh) => lh * 3.8f;
         static float RowHeight(Item item, float width, float lh) =>
             Mathf.Max(lh * 1.3f, wrap.CalcHeight(new GUIContent("8. " + item.text), width - ButtonWidth(lh) - 8f)) + 4f;
 
@@ -114,11 +114,12 @@ namespace SailingGame.UI
             {
                 var item = result.items[i];
                 float rh = RowHeight(item, inner, lh);
-                GUI.color = item.state == "ok" ? new Color(0.55f, 1f, 0.55f, a) : item.state == "bad" ? new Color(1f, 0.5f, 0.45f, a) : new Color(1f, 1f, 1f, a);
-                string mark = item.state == "ok" ? "ОК" : item.state == "bad" ? "НЕ ТАК" : "—";
+                GUI.color = item.state == "ok" ? new Color(0.55f, 1f, 0.55f, a) : item.state == "replan" ? new Color(1f, 0.85f, 0.35f, a)
+                          : item.state == "bad" ? new Color(1f, 0.5f, 0.45f, a) : new Color(1f, 1f, 1f, a);
+                string mark = item.state == "ok" ? "ОК" : item.state == "replan" ? "МІНЯЄМО" : item.state == "bad" ? "НЕ ТАК" : "—";
                 if (GUI.Button(new Rect(4f, y + (rh - lh * 1.2f) * 0.5f, bw, lh * 1.2f), mark, button))
                 {
-                    item.state = item.state == "unseen" ? "ok" : item.state == "ok" ? "bad" : "unseen";
+                    item.state = item.state == "unseen" ? "ok" : item.state == "ok" ? "replan" : item.state == "replan" ? "bad" : "unseen";
                     Save();
                 }
                 GUI.Label(new Rect(bw + 12f, y, inner - bw - 12f, rh), $"{i + 1}. {item.text}", wrap);
