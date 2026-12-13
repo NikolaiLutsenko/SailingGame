@@ -43,7 +43,7 @@ namespace SailingGame.MapGen
         static readonly Lazy<BergForge[]> all = new Lazy<BergForge[]>(() =>
         {
             var made = new BergForge[Count];
-            System.Threading.Tasks.Parallel.For(0, Count, i => made[i] = Make(i));
+            System.Threading.Tasks.Parallel.For(0, Count, SailingGame.MapGen.MapThreads.Options, i => made[i] = Make(i));
             return made;
         });
         /// <summary>All of them, made once (≈ 0.4 s: the map's worker thread asks first).</summary>

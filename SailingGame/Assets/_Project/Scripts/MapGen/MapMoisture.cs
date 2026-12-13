@@ -44,7 +44,7 @@ namespace SailingGame.MapGen
             }
             ulong sN = MapHash.Hash((ulong)m.seed, 0xEC1UL);
             var moist = new float[n];
-            System.Threading.Tasks.Parallel.For(0, res, j =>
+            System.Threading.Tasks.Parallel.For(0, res, SailingGame.MapGen.MapThreads.Options, j =>
             {
                 float z = m.WorldZ(j);
                 for (int i = 0; i < res; i++)
