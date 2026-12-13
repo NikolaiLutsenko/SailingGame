@@ -359,11 +359,6 @@ namespace SailingGame.AI
         [System.Flags] public enum Fix
         {
             None = 0,
-            /// <summary>M6.4: grape gets into the guns close in — the shot drawn after a broadside goes into the reload just
-            /// begun, the draw looks at the range when the reload ends, a loaded round side is drawn for grape going in.
-            /// ref1: round fired at 0-175 m was loaded p50 341 m off and 71 s before; grape picked after a broadside was in
-            /// the next one 29%.</summary>
-            GrapeAhead = 1 << 1,
             /// <summary>M6.12.8: chain stops once her rig is broken (and a loaded chain side is drawn), "hunt her rig now" is a
             /// held roll, the use of her slowness is rolled at once and fires on the way round. ref1: after her rig fell under
             /// 0.4 the hunter fired chain in 23% of broadsides, 2.2 broadsides in 120 s, her hull loss did not rise.</summary>
@@ -418,7 +413,7 @@ namespace SailingGame.AI
 
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
-        public static readonly Fix Implemented = Fix.GrapeAhead | Fix.RigFollowUp | Fix.RunByCharacter
+        public static readonly Fix Implemented = Fix.RigFollowUp | Fix.RunByCharacter
                                                  | Fix.OffTheGround | Fix.SkirtGround | Fix.BothBroadsides | Fix.TurnModel
                                                  | Fix.LevelGate | Fix.FairJudge
                                                  | Fix.RepairerWorth;
@@ -1483,7 +1478,7 @@ namespace SailingGame.AI
             // in arena run "main" bots wanted 197 m (90…285) and fought at 328 m whatever their Range axis
             float idealNow = IdealRange(ammo);
             idealSeen = idealNow;
-            if (Has(Fix.GrapeAhead)) GrapeTrack(dist);
+            GrapeTrack(dist);
             // 2026-12-11 (v32): + 10 … + 80 m over his range × 1.1 (was × 1.15 + 20 … + 150): run "arena_121126_balance" — a
             // close captain wanted ~90-120 m and fought at 286, a far one wanted ~260 and fought at 311
             float uApproach = inFight ? 0.15f + 0.9f * Mathf.InverseLerp(idealNow * 1.1f + 10f, idealNow * 1.1f + 80f, dist) : 1f;
@@ -3011,7 +3006,7 @@ namespace SailingGame.AI
             {
                 // A new draw when it matters (2026-12-10; was every 8 s, and each draw could flip the load): a side has
                 // just fired (the next load is being chosen), the shot drawn can no longer reach her, or 30 s have gone
-                bool reaches = AheadDist((int)rolledAmmo, dist, ClosingSpeedIf(to, dist)) <= worthRange[(int)rolledAmmo];
+                bool reaches = AheadDist((int)rolledAmmo, dist, ClosingSpeed(to, dist)) <= worthRange[(int)rolledAmmo];
                 if (Time.time >= ammoRollAt || !reaches || ammoRollNow)
                 {
                     ammoRollAt = Time.time + Cap.RollHold(30f);
@@ -3050,12 +3045,12 @@ namespace SailingGame.AI
                 pendingSince = Time.time;
             }
             bool bothReloading = cannons != null && !cannons.IsReady(Broadside.Port) && !cannons.IsReady(Broadside.Starboard);
-            // Fix GrapeAhead (M6.4, 2026-12-12): a side that has just fired takes the new shot into this reload only within
+            // M6.4 (GrapeAhead, accepted 2026-12-13): a side that has just fired takes the new shot into this reload only within
             // ShipCannons.freeSwitchWindow (3 s) — the 3 s "holds first" missed it (ref1: the new pick came 4.6 s after the
             // broadside, p50; grape picked so was in that side's next broadside 29%). Within the window: at once
-            bool freeNow = Has(Fix.GrapeAhead) && cannons != null && (cannons.CanSwitchFree(Broadside.Port) || cannons.CanSwitchFree(Broadside.Starboard));
+            bool freeNow = cannons != null && (cannons.CanSwitchFree(Broadside.Port) || cannons.CanSwitchFree(Broadside.Starboard));
             if (!bothReloading && !freeNow && Time.time - pendingSince < 3f) return;
-            if (freeNow && log) Debug.Log($"[AI] {name}: fix GrapeAhead — next load {want} into the reload just begun ({dist:F0} m)");
+            if (freeNow && log) Debug.Log($"[AI] {name}: grape ahead — next load {want} into the reload just begun ({dist:F0} m)");
             if (log) Debug.Log($"[AI] {name}: load {want} ({dist:F0} m)");
             Think($"заряджає {Ua(want)} ({dist:F0} м)");
             ammo = want;
@@ -3204,7 +3199,7 @@ namespace SailingGame.AI
             for (int k = 0; k < 3 && k < cannons.ammoTypes.Length; k++)
             {
                 var a = cannons.Ammo(k);
-                float dk = AheadDist(k, dist, -opening);   // Fix GrapeAhead: the range when this shot's reload ends (else dist)
+                float dk = AheadDist(k, dist, -opening);   // M6.4: the range when this shot's reload ends (closing; else dist)
                 if (a == null || dk > worthRange[k] || !Lookup(k, dk, out _, out float speed, out _)) continue;
                 // Another shot takes a reload to be in the guns: no use if she will be out of its reach by then (2026-12-10)
                 if ((AmmoKind)k != ammo && dk + Mathf.Max(opening, 0f) * cannons.reloadTime * Mathf.Max(a.reloadMultiplier, 0.1f) > worthRange[k]) continue;
@@ -3312,9 +3307,9 @@ namespace SailingGame.AI
             var theirs = target != null && target.Helm != null ? target.Helm.Cannons : null;
             bool near = dist <= grapeNear && dist <= worthRange[(int)AmmoKind.Grape];
             bool soon = dist > grapeNear && GrapeSoon(dist);
-            // Fix GrapeAhead (M6.4): her side broken 25%+ is asked for only when he rolled "open her side with round shot
-            // first" (the Mind roll, IdealRange); otherwise the Crew target roll alone decides
-            bool chance = (near || soon) && d != null && !Cap.Has(Habit.SparesMen) && (HerSideOpen(d, theirs) >= 0.25f || (Has(Fix.GrapeAhead) && !openFirst));
+            // M6.4 (GrapeAhead, accepted 2026-12-13): her side broken 25%+ is asked for only when he rolled "open her side
+            // with round shot first" (the Mind roll, IdealRange); otherwise the Crew target roll alone decides
+            bool chance = (near || soon) && d != null && !Cap.Has(Habit.SparesMen) && (HerSideOpen(d, theirs) >= 0.25f || !openFirst);
             if (!chance) { grapeNearRollAt = -1f; grapeNearOn = false; return false; }
             if (Time.time >= grapeNearRollAt)
             {
@@ -5548,7 +5543,7 @@ namespace SailingGame.AI
                 var gun = MiddleGun(side);
                 if (gun == null) continue;
                 var a = cannons.LoadedAmmo(side);
-                // Fixes GrapeAhead / RigFollowUp (2026-12-12): a loaded side drawn for grape going in, or chain whose work is done
+                // GrapeAhead (M6.4, accepted 2026-12-13) / fix RigFollowUp: a loaded side drawn for grape going in, or chain whose work is done
                 if (a.kind != ammo && FixRedraw(s, a.kind, gun, out string fixWhy) && helm.Redraw(side))
                 {
                     drawnOutAt[s] = Time.time;
@@ -5728,8 +5723,8 @@ namespace SailingGame.AI
                     }
                     volleys++;
                     ammoRollNow = true;
-                    // Fix GrapeAhead (M6.4): the next shot is drawn now, so that it goes into the reload just begun
-                    if (Has(Fix.GrapeAhead)) ChooseAmmo(Flat(target.transform.position - transform.position).magnitude, Flat(target.transform.position - transform.position));
+                    // M6.4 (GrapeAhead, accepted 2026-12-13): the next shot is drawn now, so that it goes into the reload just begun
+                    ChooseAmmo(Flat(target.transform.position - transform.position).magnitude, Flat(target.transform.position - transform.position));
                     volleysBySide[s]++;
                     sumDist += dist;
                     sumChance += chance;
@@ -5850,7 +5845,7 @@ namespace SailingGame.AI
             // loads drawn unfired, 88% of them beyond 250 m, thrown out of his range after a pass and on his way back
             if (loaded == AmmoKind.Grape)
                 farOut = dist <= range[(int)ammo] * 0.95f && !GrapeKeep(dist) && !GrapeComingBack()
-                         && ClosingSpeed(Flat(target.transform.position - transform.position), dist) < (Has(Fix.GrapeAhead) ? -0.5f : 0.5f);
+                         && ClosingSpeed(Flat(target.transform.position - transform.position), dist) < -0.5f;   // M6.4 (GrapeAhead, 2026-12-13): only while the range opens (was < 0.5)
             if (!farOut) outOfReachSince = -1f;
             else if (outOfReachSince < 0f) outOfReachSince = Time.time;
             bool finish = ammo == AmmoKind.Round && target.Damage != null && target.Damage.HullHealth < 0.15f;
@@ -5859,26 +5854,25 @@ namespace SailingGame.AI
 
         float outOfReachSince = -1f;
 
-        /// <summary>His wanted range at the last tactics pass (Think), for the fixes below — no new reckoning, no roll.</summary>
+        /// <summary>His wanted range at the last tactics pass (Think), for the grape reckoning below — no new reckoning, no roll.</summary>
         float idealSeen = 200f;
 
-        /// <summary>Fix GrapeAhead (M6.4, 2026-12-12): the range when a reload of shot k would end, if he is closing (not
-        /// nearer than his own wanted range); without the fix, or not closing: the range now.</summary>
+        /// <summary>M6.4 (GrapeAhead, accepted 2026-12-13): the range when a reload of shot k would end, if he is closing
+        /// (not nearer than his own wanted range); not closing: the range now.</summary>
         float AheadDist(int k, float dist, float closing)
         {
-            if (!Has(Fix.GrapeAhead) || closing <= 0.3f || cannons == null) return dist;
+            if (closing <= 0.3f || cannons == null) return dist;
             var a = cannons.Ammo(k);
             float reload = cannons.reloadTime * (a != null ? Mathf.Max(a.reloadMultiplier, 0.1f) : 1f) * Mathf.Max(cannons.ReloadScale, 0.1f);
             return Mathf.Max(dist - closing * reload, Mathf.Min(dist, idealSeen));
         }
-        float ClosingSpeedIf(Vector3 to, float dist) => Has(Fix.GrapeAhead) ? ClosingSpeed(to, dist) : 0f;
 
-        /// <summary>Fix GrapeAhead: he means to fight within grape range (his wanted range ≤ grapeNear × 1.2) and is closing or
+        /// <summary>M6.4: he means to fight within grape range (his wanted range ≤ grapeNear × 1.2) and is closing or
         /// lying broadside — the range will come back: grape in the guns stays.</summary>
-        bool GrapeComingBack() => Has(Fix.GrapeAhead) && idealSeen <= grapeNear * 1.2f && (mode == Mode.Approach || mode == Mode.Broadside);
+        bool GrapeComingBack() => idealSeen <= grapeNear * 1.2f && (mode == Mode.Approach || mode == Mode.Broadside);
 
         /// <summary>
-        /// Fix GrapeAhead, the hysteresis (2026-12-12, the user: "do not change the load back until the range has clearly moved
+        /// M6.4 (GrapeAhead), the hysteresis (2026-12-12, the user: "do not change the load back until the range has clearly moved
         /// away"). Run fix_grape: 862 loaded round sides drawn for grape — the far side (p50 140° off her), fired next p50 81 s
         /// later and grape within 60 s in only 16%; half of the 369 grape draw-outs undid such a swap (p50 93 s later).
         /// Now a round side goes for grape only if it is ≤ grapeSwapMaxOff off her, she has been in grape range (grapeNear or
@@ -5893,18 +5887,18 @@ namespace SailingGame.AI
             else if (grapeZoneSince < 0f) grapeZoneSince = Time.time;
             if (dist > grapeNear * grapeKeep) grapeSwapped[0] = grapeSwapped[1] = false;   // the close spell is over
         }
-        bool GrapeCooling(int s) => Has(Fix.GrapeAhead) && Time.time - drawnOutAt[s] < grapeDrawCooldown;
+        bool GrapeCooling(int s) => Time.time - drawnOutAt[s] < grapeDrawCooldown;
         float grapeZoneSince = -1f;
         readonly bool[] grapeSwapped = new bool[2];
         readonly float[] drawnOutAt = { -99f, -99f };
-        const float grapeSwapMaxOff = 100f;     // Fix GrapeAhead: a round side farther off her than this is not drawn for grape (°)
+        const float grapeSwapMaxOff = 100f;     // M6.4: a round side farther off her than this is not drawn for grape (°)
         const float grapeSwapSteady = 5f;       // ...she has been in grape range at least this long (s)
         const float grapeDrawCooldown = 30f;    // ...no side drawn out twice within this (s)
 
         /// <summary>
-        /// A loaded side drawn for what the fixes on trial want in it now (2026-12-12; none of this without them):
-        /// GrapeAhead (M6.4) — grape is the chosen shot (his Crew target roll or the draw), she is within grapeNear or will be
-        /// within a grape reload, she is not nearly done, and this side is neither the one he is bringing round to fire nor
+        /// A loaded side drawn for what he wants in it now. GrapeAhead (M6.4, accepted 2026-12-13) — grape is the chosen shot
+        /// (his Crew target roll or the draw), she is within grapeNear or will be within a grape reload, she is not nearly
+        /// done, and this side is neither the one he is bringing round to fire nor
         /// near bearing (20° past its traverse): round loaded 340 m off is not fired at 80 m (ref1: 36% of the round fired
         /// at 0-175 m went off with grape already chosen). RigFollowUp (M6.12.8) — chain loaded, its work done (ChainDone),
         /// the side not about to bear.
@@ -5912,18 +5906,18 @@ namespace SailingGame.AI
         bool FixRedraw(int s, AmmoKind loaded, Cannon gun, out string why)
         {
             why = null;
-            if (target == null || gun == null || (fixes & (Fix.GrapeAhead | Fix.RigFollowUp)) == 0) return false;
+            if (target == null || gun == null) return false;
             float d = Flat(target.transform.position - transform.position).magnitude;
             if (fireTurnSide == s) return false;
             float off = Vector3.Angle(Flat(cannons.FireLine(gun)), Flat(target.transform.position - gun.MuzzlePosition));
             if (off <= cannons.traverseLimit + 20f) return false;
-            if (Has(Fix.GrapeAhead) && ammo == AmmoKind.Grape && loaded != AmmoKind.Grape
+            if (ammo == AmmoKind.Grape && loaded != AmmoKind.Grape
                 && (target.Damage == null || target.Damage.HullHealth >= 0.15f) && (d <= grapeNear || GrapeSoon(d))
                 && off <= grapeSwapMaxOff && !grapeSwapped[s] && !GrapeCooling(s)
                 && grapeZoneSince >= 0f && Time.time - grapeZoneSince >= grapeSwapSteady)
             {
                 grapeSwapped[s] = true;
-                why = $"fix GrapeAhead — {(Broadside)s}: draws the {loaded} at {d:F0} m for grape (the side {off:F0}° off her, grape in {GrapeReload():F0} s; " +
+                why = $"grape going in — {(Broadside)s}: draws the {loaded} at {d:F0} m for grape (the side {off:F0}° off her, grape in {GrapeReload():F0} s; " +
                       $"in grape range {Time.time - grapeZoneSince:F0} s)";
                 return true;
             }

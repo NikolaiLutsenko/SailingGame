@@ -83,7 +83,7 @@ namespace SailingGame.AI
                 turn = new Vector2(0f, 0f), twa = new Vector2(110f, 150f), wind = new Vector2(9f, 14f), axis = Axis.Seamanship,
                 test = "run: A at 7-9 m/s, ground 150-250 m ahead on the line to B (450-550 m off in open water); " +
                        "still: A at rest, ground 40-80 m dead ahead, B 300 m off across clear water: A strikes nothing in 90 s" },
-            // Fix.GrapeAhead: grape into the guns close in
+            // Grape into the guns close in (M6.4, the grape ahead)
             new Scenario { name = "grape", kind = Kind.Grape, pairs = Ships,
                 limit = 90f, dist = new Vector2(140f, 160f), bearing = new Vector2(85f, 95f), signedBearing = true,
                 turn = new Vector2(8f, 12f), twa = new Vector2(70f, 110f), wind = new Vector2(5f, 10f),
