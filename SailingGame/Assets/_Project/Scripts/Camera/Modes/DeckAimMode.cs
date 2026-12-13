@@ -44,7 +44,7 @@ namespace SailingGame.CameraControl
         [Tooltip("Per ship corrections of the spot, on top of eye height and rail clearance (read when the view is entered)")]
         public ShipSpot[] perShip =
         {
-            // User 2026-12-09: after clearing the rail by 0.8 m still at least 1.5 m too low (hammocks fill the view)
+            // User 2026-12-09: after clearing the rail by 0.8 m still at least 1.5 m too low (hammocks fill the view).
             new ShipSpot { ship = "SantisimaTrinidad", raise = 1.5f },
         };
         [Tooltip("The camera is moved on this far towards the bow from where the shrouds put it, m")]
@@ -133,8 +133,9 @@ namespace SailingGame.CameraControl
             Transform ship = ctx.Ship;
             Vector3 local = new Vector3(Mirror(ctx, spot.x, across), spot.y, spot.z);
             Vector3 pos = ship.TransformPoint(local);
+            Quaternion frame = Frame(ship);
             Quaternion view = Quaternion.Euler(lookDown + pitch, viewYaw, 0f);
-            return new CameraPose(pos, Frame(ship) * view, VerticalFov(ctx.Aspect));
+            return new CameraPose(pos, frame * view, VerticalFov(ctx.Aspect));
         }
 
         /// <summary>The camera's vertical field of view that gives <see cref="horizontalFov"/> across this screen.</summary>
@@ -209,7 +210,8 @@ namespace SailingGame.CameraControl
         /// <summary>
         /// The camera's spot in ship space: the anchor if there is one, else on the centre line at eye height, beside
         /// the mast nearest the middle of the hull (towards the middle), just so far from it that the mast's shrouds,
-        /// coming down to the rail, stand at one edge of the frame.
+        /// coming down to the rail, stand at one edge of the frame. Then (the anchor and the ship's own correction
+        /// included) slid along the deck until every mast's real trunk stands <see cref="mastClear"/> beyond the frame.
         /// </summary>
         Vector3 FindSpot(CameraContext ctx)
         {
@@ -223,80 +225,283 @@ namespace SailingGame.CameraControl
             float zoom = Mathf.Max(1f, ctx.Aspect / (16f / 9f));
             float halfMid = hull != null ? hull.HalfWidthAt(mid) : 5f;
             stepBack = Mathf.Min(halfMid * (zoom - 1f) * wideStepBack, halfMid * wideStepBackMax);
-            if (anchor != null) return ship.InverseTransformPoint(anchor.position);
 
-            float z = mid;
             float centre = hull != null ? hull.centerX : 0f;
             float deck = hull != null ? hull.deckY : 2f;
-            if (ship.TryGetComponent(out ShipHitZones zones) && zones.Masts.Count > 0)
-            {
-                float mast = zones.Masts[0].z;
-                foreach (var m in zones.Masts)
-                    if (Mathf.Abs(m.z - mid) < Mathf.Abs(mast - mid)) mast = m.z;
-                // The rail at the mast seen shroudEdge of the half-width off the view's centre (from where the camera
-                // stands across the deck)
-                float half = (hull != null ? hull.HalfWidthAt(mast) : 5f) + stepBack;
-                float off = half * Mathf.Tan(horizontalFov * 0.5f * Mathf.Deg2Rad * shroudEdge);
-                z = mast + (mid >= mast ? off : -off);
-            }
             float bow = hull != null ? hull.bowSign : 1f;
-            z += bow * towardBow;
-            float zBeforeMasts = z;
-            if (zones != null) z = ClearOfMasts(zones, z, mid);
-            // The eyes clear the side beside the spot: deckY is one figure per ship (on the frigate it is the gun
-            // deck under her gangways), and a high side with hammocks on it fills the whole frame
-            float eye = deck + eyeHeight, railTop = float.NaN;
-            if (ship.TryGetComponent(out ShipHitZones hz))
+            ship.TryGetComponent(out ShipHitZones zones);
+            // The masts' real trunks (2026-12-13, #136: the hit zones put a mast at its lowest yard, which hangs 0.9–1.6 m
+            // before the trunk, and the camera stood 0.4 m from the real one)
+            FindTrunks(ship, zones, deck + eyeHeight);
+
+            Vector3 spot;
+            float raise = 0f, shiftBow = 0f;
+            if (perShip != null)
+                foreach (var s in perShip)
+                    if (!string.IsNullOrEmpty(s.ship) && ship.name.Contains(s.ship)) { raise = s.raise; shiftBow = s.towardBow; break; }
+            if (anchor != null) spot = ship.InverseTransformPoint(anchor.position);
+            else
+            {
+                float z = mid;
+                if (trunks.Count > 0)
+                {
+                    float mast = trunks[0].y;
+                    foreach (var t in trunks)
+                        if (Mathf.Abs(t.y - mid) < Mathf.Abs(mast - mid)) mast = t.y;
+                    // The rail at the mast seen shroudEdge of the half-width off the view's centre (from where the camera
+                    // stands across the deck)
+                    float half = (hull != null ? hull.HalfWidthAt(mast) : 5f) + stepBack;
+                    float off = half * Mathf.Tan(horizontalFov * 0.5f * Mathf.Deg2Rad * shroudEdge);
+                    z = mast + (mid >= mast ? off : -off);
+                }
+                z += bow * (towardBow + shiftBow);
+                spot = new Vector3(centre, deck + eyeHeight, z);
+            }
+            float zWanted = spot.z;
+            searchZones = zones;
+            searchDeck = deck;
+            searchRaise = raise;
+            searchAnchorY = anchor != null ? spot.y : float.NaN;
+            searchCtx = ctx;
+            searchSpot = spot;
+            FindGuns(ship);
+            // The masts and the guns last, after every correction: the spot slides along the deck (its middle part) to
+            // the nearest place where every trunk stands mastClear beyond the frame's edge and no gun near by lies in the
+            // frame, on either side
+            float reach = hull != null ? (zMax - zMin) * 0.3f : 12f;
+            spot.z = ClearSpot(ctx, spot, mid - reach, mid + reach);
+            if (anchor == null)
+            {
+                spot.y = EyeAt(spot.z, out float railTop);
+                LastReport = $"eyes {spot.y:F2} m (deck {deck:F2} + {eyeHeight:F1}, rail top {railTop:F2} + " +
+                             $"{railClearance:F1}, own raise {raise:+0.0;-0.0;0})";
+            }
+            else LastReport = $"anchor {AnchorName}, eyes {spot.y:F2} m";
+            // The report with the trunks at the final eye height
+            FindTrunks(ship, zones, spot.y);
+            float clear = ClearAngle(ctx, spot, spot.z, out float nearDist, out float nearZ);
+            string yardMast = "";
+            if (zones != null && zones.Masts.Count > 0 && !float.IsNaN(nearZ))
+            {
+                float best = zones.Masts[0].z;
+                foreach (var m in zones.Masts) if (Mathf.Abs(m.z - nearZ) < Mathf.Abs(best - nearZ)) best = m.z;
+                yardMast = $", hit zones put it at {best:F2}";
+            }
+            LastReport = $"{LastReport}, {spot.z:F1} m along, {stepBack:F1} m back from the side (screen {ctx.Aspect:F2}), " +
+                         $"moved {spot.z - zWanted:+0.0;-0.0;0} m along to keep the masts {mastClear:F0}° outside the " +
+                         $"frame; nearest trunk ({trunkSource}) at {nearZ:F2} m along{yardMast}: {nearDist:F1} m away, " +
+                         $"{clear:F0}° beyond the frame's edge; guns within {GunRange:F0} m reach " +
+                         $"{GunIntrusion(ctx, spot, spot.z, spot.y, out int gunCount, out string gunNote) * 100f:F0}% up the " +
+                         $"frame, {gunCount} of {guns.Count} above {GunStrip * 100f:F0}%{gunNote}";
+            Debug.Log($"[Camera] deck view on {ship.name}: {LastReport}");
+            return spot;
+        }
+
+        /// <summary>The last spot's report (the log line without the ship's name; the deck-aim capture logs it per shot).</summary>
+        public string LastReport { get; private set; } = "";
+
+        // The standing masts' trunks at the eye height being checked: x = across, y = along (ship space)
+        readonly System.Collections.Generic.List<Vector2> trunks = new System.Collections.Generic.List<Vector2>();
+        string trunkSource = "none";
+
+        /// <summary>
+        /// Where each standing mast's trunk passes the height <paramref name="eyeY"/>, ship space: along the mast's own
+        /// axis (its pivot's up, the rake with it) from <see cref="ShipMasts"/>; without them the hit zones' masts.
+        /// </summary>
+        void FindTrunks(Transform ship, ShipHitZones zones, float eyeY)
+        {
+            trunks.Clear();
+            trunkSource = "none";
+            if (ship.TryGetComponent(out ShipMasts masts) && masts.masts != null)
+                for (int i = 0; i < masts.masts.Length; i++)
+                {
+                    var m = masts.masts[i];
+                    if (m == null || m.pivot == null || masts.IsDown(i)) continue;
+                    Vector3 p = ship.InverseTransformPoint(m.pivot.position);
+                    Vector3 up = ship.InverseTransformDirection(m.pivot.up);
+                    if (up.y < 0f) up = -up;
+                    if (up.y > 0.2f) p += up * ((eyeY - p.y) / up.y);
+                    trunks.Add(new Vector2(p.x, p.z));
+                    trunkSource = "masts";
+                }
+            if (trunks.Count > 0 || zones == null) return;
+            float centre = ship.TryGetComponent(out ShipHull hull) ? hull.centerX : 0f;
+            foreach (var m in zones.Masts) trunks.Add(new Vector2(centre, m.z));
+            if (trunks.Count > 0) trunkSource = "hit zones";
+        }
+
+        /// <summary>
+        /// How far (degrees) the nearest trunk's edge stands beyond the frame's edge, the camera at <paramref name="z"/>
+        /// looking straight out over either side (the worst of the two; a trunk at or behind the camera's own line is
+        /// beside it, the angle measured from the view's axis). Negative = a trunk in the frame; -90 = the eye inside
+        /// or touching one.
+        /// </summary>
+        float ClearAngle(CameraContext ctx, Vector3 spot, float z, out float nearDist, out float nearZ)
+        {
+            float centre = ctx.Hull != null ? ctx.Hull.centerX : 0f;
+            float off = Mathf.Abs(spot.x - centre) - stepBack;   // the eye's distance across from the centre, toward the side looked over
+            float worst = 90f;
+            nearDist = float.PositiveInfinity;
+            nearZ = float.NaN;
+            float halfFov = horizontalFov * 0.5f;
+            for (int s = -1; s <= 1; s += 2)
+            {
+                float camX = centre + s * off;
+                foreach (var t in trunks)
+                {
+                    float fwd = (t.x - camX) * s, lat = Mathf.Abs(t.y - z);
+                    float dist = Mathf.Sqrt(fwd * fwd + lat * lat);
+                    float a;
+                    if (dist < mastRadius + MinMastGap) a = -90f;
+                    else a = Mathf.Atan2(lat, fwd) * Mathf.Rad2Deg - Mathf.Asin(Mathf.Min(1f, mastRadius / dist)) * Mathf.Rad2Deg - halfFov;
+                    worst = Mathf.Min(worst, a);
+                    if (dist < nearDist) { nearDist = dist; nearZ = t.y; }
+                }
+            }
+            return worst;
+        }
+
+        /// <summary>The eye keeps at least this far off a trunk's surface, m (the near clip and the eye's own width).</summary>
+        const float MinMastGap = 0.4f;
+
+        // What the spot search reads (set by FindSpot)
+        ShipHitZones searchZones;
+        float searchDeck, searchRaise, searchAnchorY;
+
+        CameraContext searchCtx;
+        Vector3 searchSpot;
+
+        /// <summary>
+        /// The eyes' height at <paramref name="z"/>: deck + <see cref="eyeHeight"/>, at least <see cref="railClearance"/>
+        /// over the side's top within <see cref="railSpan"/> fore and aft (<paramref name="railTop"/>, its highest), plus
+        /// the ship's own raise; the anchor's own height if there is one.
+        /// </summary>
+        float EyeAt(float z, out float railTop)
+        {
+            railTop = float.NaN;
+            if (!float.IsNaN(searchAnchorY)) return searchAnchorY;
+            // deckY is one figure per ship (on the frigate it is the gun deck under her gangways), and a high side with
+            // hammocks on it fills the whole frame
+            float eye = searchDeck + eyeHeight;
+            if (searchZones != null)
                 for (float dz = -railSpan; dz <= railSpan + 0.01f; dz += railSpan)
                 {
-                    float rail = hz.RailTopAt(z + dz);
+                    float rail = searchZones.RailTopAt(z + dz);
                     if (float.IsNaN(rail)) continue;
                     railTop = float.IsNaN(railTop) ? rail : Mathf.Max(railTop, rail);
                     eye = Mathf.Max(eye, rail + railClearance);
                 }
-            float raise = 0f;
-            if (perShip != null)
-                foreach (var s in perShip)
-                    if (!string.IsNullOrEmpty(s.ship) && ship.name.Contains(s.ship))
+            return eye + searchRaise;
+        }
+
+        // The guns' barrels, breech to muzzle, ship space
+        // The guns' barrels, breech to muzzle, ship space, and the barrel's radius at the breech
+        readonly System.Collections.Generic.List<(Vector3 a, Vector3 b, float r)> guns = new System.Collections.Generic.List<(Vector3, Vector3, float)>();
+
+        void FindGuns(Transform ship)
+        {
+            guns.Clear();
+            if (!ship.TryGetComponent(out ShipCannons cannons) || cannons.cannons == null) return;
+            foreach (var c in cannons.cannons)
+                if (c != null && c.pivot != null)
+                    guns.Add((ship.InverseTransformPoint(c.pivot.position), ship.InverseTransformPoint(c.MuzzlePosition),
+                              Mathf.Max(0.15f, c.muzzleRadius * 1.6f)));
+        }
+
+        /// <summary>A gun this near (m, level) lying in the frame spoils it (2026-12-13, #136: a barrel over the lower middle
+        /// of the frigate's frame); farther ones are small.</summary>
+        const float GunRange = 15f;
+        /// <summary>...and it must stand this far (degrees) outside the frame's side edges.</summary>
+        const float GunClear = 3f;
+        /// <summary>A gun in the frame no higher than this part of the frame's height above its bottom is let be (a
+        /// muzzle's tip beside the side's strip); higher, it spoils the frame.</summary>
+        public const float GunStrip = 0.08f;
+
+        /// <summary>
+        /// How high the guns within <see cref="GunRange"/> reach into the frame from <paramref name="z"/> at eye height
+        /// <paramref name="eye"/>, over either side (the worse of the two): the highest point of a barrel (its top, the
+        /// breech to the muzzle) in front of the camera and within the frame across (plus <see cref="GunClear"/>), as a
+        /// part of the frame's height above its bottom edge; 0 = none in the frame. <paramref name="count"/> = the guns
+        /// reaching above <see cref="GunStrip"/>.
+        /// </summary>
+        float GunIntrusion(CameraContext ctx, Vector3 spot, float z, float eye, out int count, out string note)
+        {
+            note = "";
+            count = 0;
+            if (guns.Count == 0) return 0f;
+            ShipHull hull = ctx.Hull;
+            float centre = hull != null ? hull.centerX : 0f;
+            float off = Mathf.Abs(spot.x - centre) - stepBack;
+            float across = Mathf.Tan((horizontalFov * 0.5f + GunClear) * Mathf.Deg2Rad);
+            float tanHalf = Mathf.Tan(VerticalFov(ctx.Aspect) * 0.5f * Mathf.Deg2Rad);
+            float worst = 0f;
+            for (int s = -1; s <= 1; s += 2)
+            {
+                float camX = centre + s * off;
+                int n = 0;
+                foreach (var (a, b, r) in guns)
+                {
+                    float gunTop = 0f;
+                    for (int k = 0; k <= 4; k++)
                     {
-                        raise = s.raise;
-                        eye += s.raise;
-                        z += bow * s.towardBow;
-                        break;
+                        Vector3 p = Vector3.Lerp(a, b, k / 4f);
+                        float fwd = (p.x - camX) * s, lat = Mathf.Abs(p.z - z);
+                        if (fwd < 0.3f || fwd * fwd + lat * lat > GunRange * GunRange || lat > fwd * across) continue;
+                        // the barrel's top: its angle below level, then where that is on the screen
+                        float below = Mathf.Atan((eye - p.y - r) / fwd) * Mathf.Rad2Deg;
+                        float ndc = -Mathf.Tan((below - lookDown) * Mathf.Deg2Rad) / tanHalf;   // -1 = the bottom edge
+                        gunTop = Mathf.Max(gunTop, Mathf.Clamp01((1f + ndc) * 0.5f));
                     }
-            Debug.Log($"[Camera] deck view on {ship.name}: eyes {eye:F2} m (deck {deck:F2} + {eyeHeight:F1}, rail top " +
-                      $"{railTop:F2} + {railClearance:F1}, own raise {raise:+0.0;-0.0;0}), {z:F1} m along, " +
-                      $"{stepBack:F1} m back from the side (screen {ctx.Aspect:F2}), moved {z - zBeforeMasts:+0.0;-0.0;0} m " +
-                      $"along to keep the masts {mastClear:F0}° outside the frame");
-            return new Vector3(centre, eye, z);
+                    if (gunTop > GunStrip)
+                    {
+                        n++;
+                        if (gunTop > worst) note = $" (the worst {gunTop * 100f:F0}% of the frame high, at {Vector3.Lerp(a, b, 0.5f).z:F1} m along)";
+                    }
+                    worst = Mathf.Max(worst, gunTop);
+                }
+                count = Mathf.Max(count, n);
+            }
+            return worst;
         }
 
         /// <summary>
-        /// Stepped back off the centre line, the masts (on it) stand beside the camera, not behind it: moves the spot
-        /// along the ship, away from any mast whose trunk comes within <see cref="mastClear"/> of the frame's edge.
+        /// The spot along the ship nearest <paramref name="spot"/>.z, within <paramref name="zLo"/>..<paramref name="zHi"/>,
+        /// where every trunk stands at least <see cref="mastClear"/> beyond the frame's edge and no gun near by lies in the
+        /// frame, from either side's view; none — the nearest clear of the masts alone; none either — the clearest of
+        /// the masts.
         /// </summary>
-        float ClearOfMasts(ShipHitZones zones, float z, float mid)
+        float ClearSpot(CameraContext ctx, Vector3 spot, float zLo, float zHi)
         {
-            float dx = stepBack;
-            if (dx < 0.01f || zones.Masts.Count == 0) return z;
-            float a = Mathf.Min(85f, horizontalFov * 0.5f + mastClear) * Mathf.Deg2Rad;
-            // The trunk's edge at angle a off the view's axis: |dz| ≥ dx·tan(a) + r / cos(a)
-            float need = dx * Mathf.Tan(a) + mastRadius / Mathf.Cos(a);
-            for (int pass = 0; pass < 4; pass++)
+            if (trunks.Count == 0 && guns.Count == 0) return spot.z;
+            bool Masts(float z) => trunks.Count == 0 || ClearAngle(ctx, spot, z, out _, out _) >= mastClear;
+            float Guns(float z) => GunIntrusion(ctx, spot, z, EyeAt(z, out _), out _, out _);
+            if (Masts(spot.z) && Guns(spot.z) <= GunStrip) return spot.z;
+            // both clear: the nearest; else clear of the masts with the guns reaching least into the frame (the
+            // nearest of those); else the clearest of the masts
+            float both = float.NaN, leastGun = float.NaN, leastGunH = float.PositiveInfinity;
+            float clearest = spot.z, bestClear = float.NegativeInfinity;
+            const float Step = 0.05f;
+            for (float z = zLo; z <= zHi + 1e-3f; z += Step)
             {
-                bool moved = false;
-                foreach (var m in zones.Masts)
+                float gap = Mathf.Abs(z - spot.z);
+                float c = trunks.Count == 0 ? 90f : ClearAngle(ctx, spot, z, out _, out _);
+                if (c < mastClear)
                 {
-                    float dz = z - m.z;
-                    if (Mathf.Abs(dz) >= need - 1e-3f) continue;
-                    // Away from the mast on the side the spot already is; right on it, towards the hull's middle
-                    float dir = Mathf.Abs(dz) > 1e-3f ? Mathf.Sign(dz) : (mid >= m.z ? 1f : -1f);
-                    z = m.z + dir * need;
-                    moved = true;
+                    if (c > bestClear) { bestClear = c; clearest = z; }
+                    continue;
                 }
-                if (!moved) break;
+                float g = Guns(z);
+                if (g <= GunStrip)
+                {
+                    if (float.IsNaN(both) || gap < Mathf.Abs(both - spot.z)) both = z;
+                }
+                else if (g < leastGunH - 0.005f || (g < leastGunH + 0.005f && gap < Mathf.Abs(leastGun - spot.z)))
+                {
+                    leastGunH = Mathf.Min(leastGunH, g);
+                    leastGun = z;
+                }
             }
-            return z;
+            return !float.IsNaN(both) ? both : !float.IsNaN(leastGun) ? leastGun : clearest;
         }
     }
 }

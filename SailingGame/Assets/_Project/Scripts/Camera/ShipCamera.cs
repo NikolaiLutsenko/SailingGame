@@ -301,6 +301,23 @@ namespace SailingGame.CameraControl
             pose.position.y = Mathf.Max(pose.position.y, ocean.GetWaterHeight(pose.position) + minHeightAboveWater);
         }
 
+        /// <summary>
+        /// The deck-aim capture (-captureDeckAim, IslandViewCapture): onto the deck looking over the side nearer
+        /// <paramref name="facing"/> (world), the enemy <paramref name="pick"/> picked or none. Returns the spot's report.
+        /// </summary>
+        public string AimFromDeck(Vector3 facing, SailingGame.Ship.ShipTeam pick)
+        {
+            if (target == null) return "";
+            if (target != boundShip) Bind();
+            if (selector != null) selector.Set(pick);
+            ctx.Target = selector != null ? selector.Current : pick;
+            Debug.Log($"[Camera] mode {Mode} → {CameraMode.Aim} (capture)", this);
+            blendT = 1f;
+            aim.Enter(ctx, facing);
+            SetMode(CameraMode.Aim);
+            return aim.LastReport;
+        }
+
         /// <summary>Places the camera at its start place without smoothing (also usable in edit mode).</summary>
         public void SnapToConfigured()
         {

@@ -174193,7 +174193,7 @@ MonoBehaviour:
     railSpan: 2
     perShip:
     - ship: SantisimaTrinidad
-      raise: 1.5
+      raise: 0.5
       towardBow: 0
     towardBow: 1
     horizontalFov: 35

@@ -36,8 +36,19 @@ namespace SailingGame.World
         {
             // The built game run with -captureIslands: starts the battle itself, takes the views and quits, so Claude
             // can look at the islands and the sea after a change without asking for screenshots
-            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureIslands") >= 0 || OceanBench)
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureIslands") >= 0 || OceanBench || DeckAim)
                 StartCoroutine(Auto());
+            // the deck-aim capture never stays open: it quits after its shots, or after 4 minutes (10 for all the ships)
+            // whatever happened
+            if (DeckAim) StartCoroutine(QuitAfter(Arg("-capturePlayer", "") == "" ? 600f : 240f));
+        }
+
+        static IEnumerator QuitAfter(float seconds)
+        {
+            float until = Time.realtimeSinceStartup + seconds;
+            while (Time.realtimeSinceStartup < until) yield return null;
+            Debug.Log($"[Capture] gave up after {seconds:F0} s: quitting");
+            Application.Quit();
         }
 
         IEnumerator Auto()
@@ -113,6 +124,33 @@ namespace SailingGame.World
             while (AI.BattleManager.Loading) yield return null;
             float until = Time.realtimeSinceStartup + 4f;
             while (Time.realtimeSinceStartup < until) yield return null;
+            // -captureDeckAim (2026-12-13, #136): the view aiming from the deck, over each side, with and without the
+            // enemy picked (no mast trunk in the frame, the rig not over it), then quit. The ship: -capturePlayer
+            if (DeckAim)
+            {
+                yield return DeckAimShots();
+                // without -capturePlayer: every playable ship in turn, each in a new battle begun as the game menu's
+                // "new battle" begins it (the ship choice, this ship the player's), all in this one launch
+                if (window != null && Arg("-capturePlayer", "") == "")
+                {
+                    int first = window.playerIndex;
+                    for (int i = 0; i < window.ships.Length; i++)
+                    {
+                        if (i == first || window.ships[i] == null || window.ships[i].player == null) continue;
+                        window.OpenChoice();
+                        window.playerIndex = i;
+                        float wait = Time.realtimeSinceStartup + 60f;
+                        while (!window.StartNow() && Time.realtimeSinceStartup < wait) yield return null;
+                        yield return null;
+                        while (AI.BattleManager.Loading) yield return null;
+                        float settled = Time.realtimeSinceStartup + 4f;
+                        while (Time.realtimeSinceStartup < settled) yield return null;
+                        yield return DeckAimShots();
+                    }
+                }
+                Application.Quit();
+                yield break;
+            }
             // -captureVolley (2026-12-11, #72): broadsides fired under the perf monitor, then quit
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureVolley") >= 0)
             {
@@ -515,6 +553,68 @@ namespace SailingGame.World
         /// unless one of them is given.
         /// </summary>
         static bool OceanBench => System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureOcean") >= 0;
+
+        static bool DeckAim => System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureDeckAim") >= 0;
+
+        /// <summary>
+        /// -captureDeckAim: the player's camera on deck aiming over starboard and port, without and with the nearest
+        /// enemy picked, the screen as the player sees it (HUD too) into Screenshots/deckaim/&lt;ship&gt;/&lt;side&gt;_&lt;lock&gt;.png;
+        /// the spot's report (nearest mast trunk, its angle beyond the frame) logged per shot.
+        /// </summary>
+        IEnumerator DeckAimShots()
+        {
+            var shipCam = FindFirstObjectByType<SailingGame.CameraControl.ShipCamera>();
+            Transform ship = shipCam != null ? shipCam.Target : null;
+            if (ship == null) { Debug.Log("[Capture] deck aim: no player's camera or ship"); yield break; }
+            // a clear day, as the other captures (unless -captureTime / -captureState / -captureClouds say otherwise)
+            var w = WeatherSystem.Instance;
+            if (OwnWeather && w != null && w.database != null && w.Selection.state != null)
+            {
+                var sel = w.Selection;
+                sel.time = Find(w.database.times, Arg("-captureTime", "Day")) ?? sel.time;
+                sel.state = Find(w.database.states, Arg("-captureState", "Light")) ?? sel.state;
+                sel.cloudiness = Find(w.database.cloudiness, Arg("-captureClouds", "Few")) ?? sel.cloudiness;
+                w.Apply(sel, 12345);
+                w.TuneClouds(w.Snapshot.clouds);
+                float settle = Time.realtimeSinceStartup + 2f;
+                while (Time.realtimeSinceStartup < settle) yield return null;
+            }
+            // the nearest ship of another side
+            SailingGame.Ship.ShipTeam enemy = null;
+            ship.TryGetComponent(out SailingGame.Ship.ShipTeam own);
+            float bestD = float.MaxValue;
+            foreach (var t in FindObjectsByType<SailingGame.Ship.ShipTeam>(FindObjectsSortMode.None))
+            {
+                if (t == null || t.transform == ship || !t.isActiveAndEnabled || (own != null && t.team == own.team)) continue;
+                float d = (t.transform.position - ship.position).sqrMagnitude;
+                if (d < bestD) { bestD = d; enemy = t; }
+            }
+            string dir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", Application.isEditor ? ".." : ".", "Screenshots", "deckaim", ship.name));
+            Directory.CreateDirectory(dir);
+            var hull = ship.GetComponent<SailingGame.Ship.ShipHull>();
+            float bowSign = hull != null ? hull.bowSign : 1f;
+            int n = 0;
+            foreach (bool starboard in new[] { true, false })
+                foreach (bool locked in new[] { false, true })
+                {
+                    if (locked && enemy == null) continue;
+                    Vector3 bow = ship.forward * bowSign;
+                    bow.y = 0f;
+                    Vector3 facing = Vector3.Cross(Vector3.up, bow.normalized) * (starboard ? 1f : -1f);
+                    string report = shipCam.AimFromDeck(facing, locked ? enemy : null);
+                    // the shake, the flora and the exposure settle
+                    float until = Time.realtimeSinceStartup + 2f;
+                    while (Time.realtimeSinceStartup < until) yield return null;
+                    yield return new WaitForEndOfFrame();
+                    var shot = ScreenCapture.CaptureScreenshotAsTexture();
+                    string name = $"{(starboard ? "starboard" : "port")}_{(locked ? "locked" : "free")}_{Screen.width}x{Screen.height}.png";
+                    File.WriteAllBytes(Path.Combine(dir, name), shot.EncodeToPNG());
+                    Destroy(shot);
+                    n++;
+                    Debug.Log($"[Capture] deck aim {ship.name} {name} ({Screen.width}×{Screen.height}): {report}");
+                }
+            Debug.Log($"[Capture] deck aim: {n} shots → {dir}");
+        }
 
         static bool OwnWeather
         {

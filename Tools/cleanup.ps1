@@ -31,7 +31,7 @@ if (Test-Path $cache) {
     Get-ChildItem $cache -Force | Remove-Item -Recurse -Force -Confirm:$false
 }
 
-# 2. Auto-capture screenshots in builds, older than a day.
+# 2. Auto-capture screenshots in builds, older than a day (islands, startup, deckaim — -captureDeckAim, #136 — and the rest).
 Get-ChildItem (Join-Path $game 'Builds') -Directory -ErrorAction SilentlyContinue | ForEach-Object {
     $shots = Join-Path $_.FullName 'Screenshots'
     if (Test-Path $shots) {
