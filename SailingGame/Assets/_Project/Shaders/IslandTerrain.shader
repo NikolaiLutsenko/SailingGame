@@ -22,7 +22,7 @@ Shader "SailingGame/IslandTerrain"
         _ForestFloor ("Forest floor: drifts of dry leaves (x: amount)", Vector) = (0.7, 0, 0, 0)
         _Parallax ("Rock parallax (x: depth, m; y: fade end, m)", Vector) = (0.35, 40, 0, 0)
         _Foreign ("Beds of another rock in the rock (x: amount)", Vector) = (0.75, 0, 0, 0)
-        _FarCut ("Far away fewer layers (x: from, y: to, m; z: the third layer only over this share)", Vector) = (300, 600, 0.15, 0)
+        _FarCut ("Far away fewer layers (x: from, y: to, m; z: the third layer only over this share; w: walls from above only by, m)", Vector) = (300, 600, 0.15, 2000)
         _CanopyShade ("Under the crowns (x: ambient off, y: colour, z: sun off far away, w: from, m)", Vector) = (0.45, 0.12, 0.7, 230)
         [NoScaleOffset] _AOTex ("Baked AO (set from script)", 2D) = "white" {}
         _Eco ("Sub-biomes (set from script): dry/wet tint of green ground, far canopy by moisture", Vector) = (0, 0, 0, 0)
@@ -60,7 +60,7 @@ Shader "SailingGame/IslandTerrain"
         float4 _Foreign;                           // M19.24: x share of the other rock's beds
         float4 _ForeignK[16];                      // M19.24: colour factor of the beds in each host layer (IslandMap.ForeignTints)
         float4 _CanopyShade;                       // M19.24: x ambient, y colour, z sun (far), w from (m)
-        float4 _FarCut;                            // PLAN_Perf 2026-12-10: x..y (m) the third layer fades, the wall projections sharpen; z (#116): the third layer only over this share
+        float4 _FarCut;                            // PLAN_Perf 2026-12-10: x..y (m) the third layer fades, the wall projections sharpen; z (#116): the third layer only over this share; w (#116): the walls' side projections gone by w m
         float4 _LayerAlt[TERRAIN_MAX_LAYERS];      // M19.21/23: x the layer's first other texture slice (−1 none), y how many
         float4 _AltTint[16];                       // M19.23: tint of each other texture, by slice − 16
         TEXTURE2D(_LandNrm); SAMPLER(sampler_LandNrm);
@@ -540,6 +540,9 @@ Shader "SailingGame/IslandTerrain"
                 // MECHANICS.md M19.7) from the side, along x and along z weighted by the wall's facing — a planar map
                 // from above smeared the texture down a wall into streaks. Between 41° and 57° both blend
                 float side = saturate((0.75 - N.y) / 0.2);
+                // #116 (2026-12-13): far away the walls from above only — from _FarCut.w / 2 to _FarCut.w m they fade out.
+                // −0.6 / −1.8 / −1.5 ms by the shore / mid / far; the walls' white specks far away (#129) go with them
+                [branch] if (_FarCut.w > 0.0) side *= 1.0 - smoothstep(_FarCut.w * 0.5, _FarCut.w, viewDist);
                 float2 wsXZ = pow(abs(N.xz), 4.0);
                 wsXZ /= max(wsXZ.x + wsXZ.y, 1e-5);
                 {
@@ -549,6 +552,14 @@ Shader "SailingGame/IslandTerrain"
                     wsXZ /= max(wsXZ.x + wsXZ.y, 1e-5);
                 }
                 float wTop = 1.0 - side, wX = side * wsXZ.x, wZ = side * wsXZ.y;
+                // biplanar (#116, 2026-12-13): the weakest of the three projections is taken out, the other two renormalised —
+                // at most two projections a pixel, not three. Screenshots the same as triplanar (the user)
+                {
+                    float m = min(wTop, min(wX, wZ));
+                    wTop -= m; wX -= m; wZ -= m;
+                    float sw = max(wTop + wX + wZ, 1e-4);
+                    wTop /= sw; wX /= sw; wZ /= sw;
+                }
                 half3 albedo = 0, nWS = 0; half smooth = 0;
                 // derivatives outside the branches (undefined inside them)
                 float2 zy = i.positionOS.zy, xy = i.positionOS.xy;
