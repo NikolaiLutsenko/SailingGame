@@ -374,24 +374,20 @@ namespace SailingGame.AI
             None = 0,
             // #104: the 11 fixes of the first round accepted 2026-12-13 (M20.11). A new fix goes here, its own bit, at the end.
             // Second round (2026-12-13, research on v44_main, 1000 mirror battles):
-            /// <summary>M6.12.4, M6.12.10 (Approach): far out of his reach he closes at a set angle off the line to her (25–45° Cap.EvadeAngle
-            /// when holding fire, else 50°) instead of the beam reach his heading score likes (v44_main: close captains ~69° off,
-            /// closing 0.7–1.7 m/s at 6–7 m/s).</summary>
-            ApproachAngle = 1 << 0,
             /// <summary>M6.3 (PlanVolley): the line to her turns (ω); a side the line swings onto by itself sooner than he could
             /// turn is waited for (no turn), else the plan leads the line by ω past the look-ahead (±30°); a side the line runs
             /// away from fast is weighed by its turn time once more.</summary>
-            LineComesRound = 1 << 1,
+            LineComesRound = 1 << 0,
             // Of the second round, accepted 2026-12-13 (#104, v45_main / v45_fix8): QuietApart, RamReach, VengeRoll,
-            // MastHuntAim; rejected: GrapeInReach, LevelFreeReach (M20.11)
+            // MastHuntAim, ApproachAngle (paired run against v45_main, 400 battles); rejected: GrapeInReach, LevelFreeReach (M20.11)
             // Gunnery, the user's idea (2026-12-13, #104: far captains win too much — the Range axis far +10…15 pp, close
             // −9 pp). The SHOOTER's flags: they act on what this bot's guns fire (ShipCannons, ShipDamage)
             /// <summary>M5.6: the spread of each ball as fired × 1 up to 250 m to the aim, × 1.5 at 450 m and beyond.</summary>
-            FarSpread = 1 << 2,
+            FarSpread = 1 << 1,
             /// <summary>M1.1: a round shot's hit (every effect) × 1 up to 250 m of flight, × 0.8 at 450 m and beyond.</summary>
-            FarDamage = 1 << 3,
+            FarDamage = 1 << 2,
             /// <summary>M5.6: a far-fighting captain lays his guns better — spread × Lerp(1, 0.75, his Range axis), any shot, any range.</summary>
-            FarMarksman = 1 << 4,
+            FarMarksman = 1 << 3,
         }
         /// <summary>M6.9.8 (FairJudge, accepted 2026-12-13, #104): the chance as he misjudges it — the same mean for every
         /// level. z = Φ(draw) is uniform, so E[(1 − w)·p + w·[z &lt; p]] = (1 − w)·p + w·p = p; the level (σ) sets only how
@@ -413,7 +409,7 @@ namespace SailingGame.AI
 
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
-        public static readonly Fix Implemented = Fix.ApproachAngle | Fix.LineComesRound | Fix.FarSpread | Fix.FarDamage | Fix.FarMarksman;
+        public static readonly Fix Implemented = Fix.LineComesRound | Fix.FarSpread | Fix.FarDamage | Fix.FarMarksman;
         /// <summary>Fixes that change the battle, not one ship (BattleManager): on when both ships have them. None now
         /// (QuietApart, the last, accepted 2026-12-13); the machinery stays for the next.</summary>
         public static readonly Fix BattleLevel = Fix.None;
@@ -4106,7 +4102,7 @@ namespace SailingGame.AI
         {
             hasGoal = false; farFromHer = false; stationKeep = false;
             preferredWeight = 0f;
-            if (mode != Mode.Approach || target == null) { approachAngled = false; approachAngleNoted = -1f; }   // Fix ApproachAngle
+            if (mode != Mode.Approach || target == null) { approachAngled = false; approachAngleNoted = -1f; }   // M6.12.4 (ApproachAngle)
             sailOrder = 1f;
             shoreSailCap = 1f;
             Vector3 pos = transform.position;
@@ -4173,11 +4169,11 @@ namespace SailingGame.AI
                     float offset = running || stalled ? 0f : gaugeUntil > Time.time && dist < 600f ? 1.3f : near ? 0.3f : 0.25f;
                     goal = tp + Flat(target.Velocity) * lead + Flat(windward).normalized * ideal * offset;
                     hasGoal = true;
-                    // Fix ApproachAngle (2026-12-13, v44_main): far out of his reach and in hers, he scored headings by speed ×
-                    // cos(angle to the goal) — a beam reach ~69° off the line to her (goal led 10–20 s, to windward), closing
-                    // 0.7–1.7 m/s at 6–7 m/s. Now the bow at a set angle off the line, on the side nearer his heading (as Evade):
-                    // his evade angle when he holds his fire, else ApproachFireAngle (a side can still come to bear)
-                    approachAngled = Has(Fix.ApproachAngle) && dist > ideal * 1.3f + 40f && InHerReach() && !running && !stalled;
+                    // M6.12.4 (ApproachAngle, accepted 2026-12-13, #104; v44_main): far out of his reach and in hers, he scored
+                    // headings by speed × cos(angle to the goal) — a beam reach ~69° off the line to her (goal led 10–20 s, to
+                    // windward), closing 0.7–1.7 m/s at 6–7 m/s. Now the bow at a set angle off the line, on the side nearer his
+                    // heading (as Evade): his evade angle when he holds his fire, else ApproachFireAngle (a side can still come to bear)
+                    approachAngled = dist > ideal * 1.3f + 40f && InHerReach() && !running && !stalled;
                     if (approachAngled)
                     {
                         float angle = holdTillIn ? Cap.EvadeAngle : ApproachFireAngle;
@@ -4188,7 +4184,7 @@ namespace SailingGame.AI
                         if (log && Mathf.Abs(angle - approachAngleNoted) > 1f)
                         {
                             float closing = Vector3.Dot(Flat(rb.linearVelocity) - Flat(target.Velocity), to / Mathf.Max(dist, 1f));
-                            Debug.Log($"[AI] {name}: fix ApproachAngle — approaches at {angle:F0}° off the line (closing {closing:F1} m/s; {dist:F0} m, wants {ideal:F0})");
+                            Debug.Log($"[AI] {name}: approaches at {angle:F0}° off the line (closing {closing:F1} m/s; {dist:F0} m, wants {ideal:F0})");
                         }
                         approachAngleNoted = angle;
                     }
@@ -4348,7 +4344,7 @@ namespace SailingGame.AI
             if (mode == Mode.Approach && dist > ideal * 1.3f + 40f && !HerRunning(dist))
             {
                 // ...65° when the approach got nowhere and he chains her or fights from here (M6.12.11)
-                // Fix ApproachAngle: closing at ApproachFireAngle (not holding fire), a side is 50° off — up to 50° of turn
+                // M6.12.4 (ApproachAngle): closing at ApproachFireAngle (not holding fire), a side is 50° off — up to 50° of turn
                 turnCap = Mathf.Min(turnCap, StallChain || StallSettle ? 65f : approachAngled && !holdTillIn ? ApproachFireTurn : 40f);
                 // ...and not at all while the chance per ball here is under what he fires at (run "v32_check3": 38% of his
                 // headings in a far approach were "onto the firing heading", for broadsides he then held)
@@ -5148,11 +5144,11 @@ namespace SailingGame.AI
         float shoreSailCap = 1f;
         /// <summary>He is steering round the ground: the turn goes one way only (no flip-flop) until it is done.</summary>
         float approachCheckAt = -1f, approachCheckDist, approachStallUntil = -1f;   // M6.12.4
-        bool approachAngled;                 // Fix ApproachAngle: this Navigate he closes at a set angle off the line
+        bool approachAngled;                 // M6.12.4 (ApproachAngle): this Navigate he closes at a set angle off the line
         float approachAngleNoted = -1f;      // ...at this angle (logged on a change; -1 = not)
-        /// <summary>Fix ApproachAngle: the angle off the line to her when closing in and not holding his fire, °.</summary>
+        /// <summary>M6.12.4 (ApproachAngle): the angle off the line to her when closing in and not holding his fire, °.</summary>
         const float ApproachFireAngle = 50f;
-        /// <summary>Fix ApproachAngle: the turn onto a firing heading allowed then (was 40), °.</summary>
+        /// <summary>M6.12.4 (ApproachAngle): the turn onto a firing heading allowed then (was 40), °.</summary>
         const float ApproachFireTurn = 50f;
         int stalls;                                   // approaches that got nowhere in a row (M6.12.11)
         enum StallPlan { Press, Chain, Settle }
