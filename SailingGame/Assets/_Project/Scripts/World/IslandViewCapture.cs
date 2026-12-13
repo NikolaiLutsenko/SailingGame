@@ -36,7 +36,8 @@ namespace SailingGame.World
         {
             // The built game run with -captureIslands: starts the battle itself, takes the views and quits, so Claude
             // can look at the islands and the sea after a change without asking for screenshots
-            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureIslands") >= 0)
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureIslands") >= 0
+                || System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-islandBench") >= 0)
                 StartCoroutine(Auto());
         }
 
@@ -137,25 +138,7 @@ namespace SailingGame.World
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-capturePerf") >= 0)
             {
                 var sweep = FindFirstObjectByType<SailingGame.Core.PerfSweep>();
-                // the same weather every run (2026-12-10: a storm in one run and light clouds in the next made the GPU
-                // numbers of two sweeps incomparable): -captureTime / -captureState / -captureClouds, default a clear day
-                var w = WeatherSystem.Instance;
-                if (OwnWeather && w != null && w.database != null && w.Selection.state != null)
-                {
-                    var sel = w.Selection;
-                    sel.time = Find(w.database.times, Arg("-captureTime", "Day")) ?? sel.time;
-                    sel.state = Find(w.database.states, Arg("-captureState", "Light")) ?? sel.state;
-                    sel.cloudiness = Find(w.database.cloudiness, Arg("-captureClouds", "Few")) ?? sel.cloudiness;
-                    sel.biome = Find(w.database.biomes, Arg("-captureBiome", "")) ?? sel.biome;   // e.g. Northern (frost, M14.8)
-                    w.Apply(sel, 12345);
-                    w.TuneClouds(w.Snapshot.clouds);
-                    // -captureFall None|Weak|Heavy|Storm|Snow|Blizzard: what falls, as the dials would set it
-                    if (System.Enum.TryParse(Arg("-captureFall", ""), out RainMode fall) && RainEffect.Instance != null)
-                        RainEffect.Instance.mode = fall;
-                    WetSurfaces.SoakNow();   // wet and frosted at once, not over the next half minute
-                    float settle = Time.realtimeSinceStartup + 3f;
-                    while (Time.realtimeSinceStartup < settle) yield return null;
-                }
+                yield return FixedWeather();
                 if (sweep != null)
                 {
                     sweep.Begin();
@@ -164,14 +147,48 @@ namespace SailingGame.World
                 Application.Quit();
                 yield break;
             }
+            // -islandBench (2026-12-13, #116): the camera flies the islands' route under the measures, then quit
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-islandBench") >= 0)
+            {
+                yield return FixedWeather();
+                yield return IslandBenchCapture.Run();
+                Application.Quit();
+                yield break;
+            }
             yield return Run();
             Application.Quit();
+        }
+
+        /// <summary>
+        /// The same weather every run (2026-12-10: a storm in one run and light clouds in the next made the GPU numbers of
+        /// two sweeps incomparable): -captureTime / -captureState / -captureClouds / -captureBiome, default a clear day;
+        /// -captureFall None|Weak|Heavy|Storm|Snow|Blizzard: what falls, as the dials would set it.
+        /// </summary>
+        static IEnumerator FixedWeather()
+        {
+            var w = WeatherSystem.Instance;
+            if (!OwnWeather || w == null || w.database == null || w.Selection.state == null) yield break;
+            var sel = w.Selection;
+            sel.time = Find(w.database.times, Arg("-captureTime", "Day")) ?? sel.time;
+            sel.state = Find(w.database.states, Arg("-captureState", "Light")) ?? sel.state;
+            sel.cloudiness = Find(w.database.cloudiness, Arg("-captureClouds", "Few")) ?? sel.cloudiness;
+            sel.biome = Find(w.database.biomes, Arg("-captureBiome", "")) ?? sel.biome;   // e.g. Northern (frost, M14.8)
+            w.Apply(sel, 12345);
+            w.TuneClouds(w.Snapshot.clouds);
+            if (System.Enum.TryParse(Arg("-captureFall", ""), out RainMode fall) && RainEffect.Instance != null)
+                RainEffect.Instance.mode = fall;
+            WetSurfaces.SoakNow();   // wet and frosted at once, not over the next half minute
+            float settle = Time.realtimeSinceStartup + 3f;
+            while (Time.realtimeSinceStartup < settle) yield return null;
         }
 
         void Update()
         {
             var kb = Keyboard.current;
             if (!busy && kb != null && kb.f12Key.wasPressedThisFrame) StartCoroutine(Run());
+            // Ctrl+F4 (#116): the islands' fly-through bench in the running battle
+            if (!busy && !IslandBenchCapture.Running && kb != null && kb.f4Key.wasPressedThisFrame && (kb.leftCtrlKey.isPressed || kb.rightCtrlKey.isPressed))
+                StartCoroutine(IslandBenchCapture.Run());
         }
 
         void OnGUI()
@@ -372,6 +389,30 @@ namespace SailingGame.World
             }
             // -captureNoInstancing: the terrain drawn the classic way (diagnostics of its normals)
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureNoInstancing") >= 0) terrain.drawInstanced = false;
+            // TEMPORARY, branch islands-bench (#116): -benchPixelError k — the terrain's mesh k× coarser, to see what #86's
+            // modes look like; -captureViews a,b — only the views whose names start so
+            if (float.TryParse(Arg("-benchPixelError", ""), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float pek) && pek > 0f)
+            {
+                terrain.heightmapPixelError *= pek;
+                Debug.Log($"[Capture] terrain pixel error {terrain.heightmapPixelError:F1}");
+            }
+            // -benchFarCut from,to (m): the third layer and the wall projections gone nearer (#116 step 6)
+            var fcp = Arg("-benchFarCut", "").Split(',');
+            var fmat = terrain.materialTemplate;
+            if (fcp.Length == 2 && fmat != null && fmat.HasProperty("_FarCut")
+                && float.TryParse(fcp[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float fca)
+                && float.TryParse(fcp[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float fcb))
+            {
+                var fcWas = fmat.GetVector("_FarCut");
+                fmat.SetVector("_FarCut", new Vector4(fca, fcb, fcWas.z, fcWas.w));
+                Debug.Log($"[Capture] terrain far cut {fca:F0}-{fcb:F0}");
+            }
+            string onlyViews = Arg("-captureViews", "");
+            if (onlyViews.Length > 0)
+            {
+                var keep = onlyViews.Split(',');
+                views.RemoveAll(v => System.Array.FindIndex(keep, k => v.Item1.StartsWith(k, System.StringComparison.Ordinal)) < 0);
+            }
             // -captureNoLand: the terrain hidden (to tell what draws over the land)
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureNoLand") >= 0) terrain.drawHeightmap = false;
             // -captureFlatLand: the terrain layers without their normal maps (diagnostics)
@@ -523,7 +564,7 @@ namespace SailingGame.World
             }
         }
 
-        static string Arg(string name, string fallback)
+        internal static string Arg(string name, string fallback)
         {
             var args = System.Environment.GetCommandLineArgs();
             int i = System.Array.IndexOf(args, name);
@@ -543,7 +584,7 @@ namespace SailingGame.World
         /// The biggest land on the terrain (its land cells nearest to the heaviest one), its centre and radius, and a
         /// shore point: from the centre along the longest open way out (where the island ends nearest).
         /// </summary>
-        static bool FindIsland(Terrain t, out Vector3 centre, out float radius, out Vector3 shore, out Vector3 outward)
+        internal static bool FindIsland(Terrain t, out Vector3 centre, out float radius, out Vector3 shore, out Vector3 outward)
         {
             const int N = 160;
             var pos = t.transform.position;

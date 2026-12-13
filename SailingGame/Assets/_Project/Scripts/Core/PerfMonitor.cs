@@ -87,6 +87,8 @@ namespace SailingGame.Core
         // Frames each state value held in this window, per state
         readonly Dictionary<string, Dictionary<string, int>> stateFrames = new Dictionary<string, Dictionary<string, int>>();
         PerfSweep sweep;
+        /// <summary>Someone else (IslandBenchCapture) decides when a line is written: no 5 s lines in between.</summary>
+        public static bool ExternalWindow;
 
         void OnEnable()
         {
@@ -197,7 +199,7 @@ namespace SailingGame.Core
             CountStates();
 
             // During a sweep PerfSweep decides when a line is written
-            if (now - windowStart >= logInterval && (sweep == null || !sweep.Running)) Flush(now, null);
+            if (now - windowStart >= logInterval && (sweep == null || !sweep.Running) && !ExternalWindow) Flush(now, null);
         }
 
         /// <summary>Starts a fresh measuring window now (PerfSweep).</summary>

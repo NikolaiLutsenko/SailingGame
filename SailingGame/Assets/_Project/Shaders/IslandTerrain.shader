@@ -22,7 +22,7 @@ Shader "SailingGame/IslandTerrain"
         _ForestFloor ("Forest floor: drifts of dry leaves (x: amount)", Vector) = (0.7, 0, 0, 0)
         _Parallax ("Rock parallax (x: depth, m; y: fade end, m)", Vector) = (0.35, 40, 0, 0)
         _Foreign ("Beds of another rock in the rock (x: amount)", Vector) = (0.75, 0, 0, 0)
-        _FarCut ("Far away fewer layers (x: from, y: to, m)", Vector) = (600, 900, 0, 0)
+        _FarCut ("Far away fewer layers (x: from, y: to, m; z: the third layer only over this share)", Vector) = (300, 600, 0.15, 0)
         _CanopyShade ("Under the crowns (x: ambient off, y: colour, z: sun off far away, w: from, m)", Vector) = (0.45, 0.12, 0.7, 230)
         [NoScaleOffset] _AOTex ("Baked AO (set from script)", 2D) = "white" {}
         _Eco ("Sub-biomes (set from script): dry/wet tint of green ground, far canopy by moisture", Vector) = (0, 0, 0, 0)
@@ -60,7 +60,7 @@ Shader "SailingGame/IslandTerrain"
         float4 _Foreign;                           // M19.24: x share of the other rock's beds
         float4 _ForeignK[16];                      // M19.24: colour factor of the beds in each host layer (IslandMap.ForeignTints)
         float4 _CanopyShade;                       // M19.24: x ambient, y colour, z sun (far), w from (m)
-        float4 _FarCut;                            // PLAN_Perf 2026-12-10: x..y (m) the third layer fades, the wall projections sharpen
+        float4 _FarCut;                            // PLAN_Perf 2026-12-10: x..y (m) the third layer fades, the wall projections sharpen; z (#116): the third layer only over this share
         float4 _LayerAlt[TERRAIN_MAX_LAYERS];      // M19.21/23: x the layer's first other texture slice (−1 none), y how many
         float4 _AltTint[16];                       // M19.23: tint of each other texture, by slice − 16
         TEXTURE2D(_LandNrm); SAMPLER(sampler_LandNrm);
@@ -88,6 +88,17 @@ Shader "SailingGame/IslandTerrain"
         // x = the length of water along the view (m) through which nothing of the floor shows (0 = off; the sea fades
         // the floor out to nothing by there, Ocean.shader), y = sea level, z = 1: the terrain leaves the hidden floor out
         float4 _SeabedCut;
+        // TEMPORARY, branch islands-bench (#116): global switches for the bench (IslandBenchCapture -benchShader), 0 = as is.
+        // x one tile variant instead of two, y no flattening reads (mip 8 / 11), z no far copy, w flat colour (no shading)
+        float4 _TerrainBench;
+        // TEMPORARY (#116; IslandBenchCapture -benchFarOnly, -benchSide), 0 = as is. x: the second layer only over 0.1 %
+        // of share; y: from y m on the far copy alone (blending in over 200 m before; turned down); z: cheap wall
+        // projections (two layers, one tile variant, no far copy, no detail normal, no parallax); w: biplanar (the
+        // weakest of the three projections taken out, the rest renormalised)
+        float4 _TerrainBench2;
+        // TEMPORARY (#116, the rest of the terrain's cost; IslandBenchCapture -benchSplit), 0 = as is. x: no lighting
+        // (albedo out), y: every value noise 0, z: fixed layers (no weight reads, no border warp), w: the top projection only
+        float4 _TerrainBench3;
         static float3 gGrid;   // this vertex in the heightmap (x, y) and its patch's step (z), from TerrainVertex
 
         float3 LandNormalAt(float2 xzOS)
@@ -142,6 +153,21 @@ Shader "SailingGame/IslandTerrain"
             return hidden;
         }
         #define SEABED_NAN asfloat(0x7FC00000u)
+
+        // #116 (2026-12-13): the land's true height at a pixel, bilinear from the full heightmap — not the LOD mesh's,
+        // which is metres off on a coarse patch ("islands detail" medium / low, M11.7) and jumps as the patch changes its
+        // LOD. The foreign rock's beds (4–9 m thick) hang on it, so they would move with the LOD. As the normals (M19.18)
+        SamplerState sampler_hm_linear_clamp;
+        float TrueHeightOS(float2 xzOS, float meshY)
+        {
+        #ifdef UNITY_INSTANCING_ENABLED
+            // the vertex is at sample (sc) × _TerrainHeightmapScale.xz (TerrainVertex): back to the sample, then to its texel centre
+            float2 uv = (xzOS / _TerrainHeightmapScale.xz + 0.5) * _TerrainHeightmapRecipSize.xy;
+            return UnpackHeightmap(_TerrainHeightmapTexture.SampleLevel(sampler_hm_linear_clamp, uv, 0)) * _TerrainHeightmapScale.y;
+        #else
+            return meshY;
+        #endif
+        }
         ENDHLSL
 
         Pass
@@ -210,6 +236,7 @@ Shader "SailingGame/IslandTerrain"
             float Hash21(float2 p) { p = frac(p * float2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return frac((p.x + p.y) * p.x) * 2.0 - 1.0; }
             float ValueNoise(float2 p)
             {
+                [branch] if (_TerrainBench3.y > 0.5) return 0.0;
                 float2 c = floor(p), f = frac(p);
                 f = f * f * (3.0 - 2.0 * f);
                 return lerp(lerp(Hash21(c), Hash21(c + float2(1, 0)), f.x), lerp(Hash21(c + float2(0, 1)), Hash21(c + float2(1, 1)), f.x), f.y);
@@ -224,6 +251,11 @@ Shader "SailingGame/IslandTerrain"
             // M19.24: the pixel's map-local height (the foreign rock's beds), how much of a wall it is, and the parallax:
             // the view's way across the current projection's uv per metre of relief (× the pom fade)
             static float gAltY, gSide;
+            // #116 step 4 (2026-12-13): the foreign rock's share, once a pixel (it was worked out in every layer of every
+            // projection, up to 9 times: 4 noises each); its inputs are the pixel's, the same in all of them
+            static float gForeign;
+            static bool gCheapSide;  // TEMPORARY (#116): this projection is a wall one and _TerrainBench2.z is on
+            static float gFarOnly;   // TEMPORARY (#116 step 5): 1 = the far copy alone, the near tile not read
             static float2 gParDir;
             static float gPom;
 
@@ -248,7 +280,7 @@ Shader "SailingGame/IslandTerrain"
                 float2 uv = xz * st.x, gx = dx * st.x, gy = dy * st.x;
                 // M19.24 (PLAN_TerrainAAA 9.1): rock and stony layers close up — offset mapping by the layer's real
                 // height (Depth Anything, height_comfy.py): the high parts of the relief shift toward the eye, cracks sink
-                [branch] if (gPom > 0.001 && st.w >= 0.8)
+                [branch] if (gPom > 0.001 && st.w >= 0.8 && !gCheapSide)
                 {
                     half hh = SAMPLE_TEXTURE2D_ARRAY_GRAD(_AlbedoArr, sampler_AlbedoArr, uv, l, gx, gy).a;
                     uv += gParDir * ((hh - 0.5) * _Parallax.x * gPom) * st.x;
@@ -268,8 +300,10 @@ Shader "SailingGame/IslandTerrain"
                 half3 kf = alt.x >= 0.0 ? (half3)(_AltTint[((uint)alt.x - 16u) & 15u].rgb / lt) : half3(1, 1, 1);
                 half4 aa = 0, ab = 0; half2 na = 0, nb = 0;
                 float t = smoothstep(0.25, 0.75, f);
-                [branch] if (t < 0.999) SampleVariant(sa, uv, gx, gy, ha * 37.0, ra, aa, na);
-                [branch] if (t > 0.001) SampleVariant(sb, uv, gx, gy, hb * 37.0, rb, ab, nb);
+                if (_TerrainBench.x > 0.5 || gCheapSide) t = 0.0;
+                bool nearTile = gFarOnly < 0.999;
+                [branch] if (nearTile && t < 0.999) SampleVariant(sa, uv, gx, gy, ha * 37.0, ra, aa, na);
+                [branch] if (nearTile && t > 0.001) SampleVariant(sb, uv, gx, gy, hb * 37.0, rb, ab, nb);
                 aa.rgb *= ka;
                 ab.rgb *= kb;
                 // height-aware: the higher of the two shows through first
@@ -281,7 +315,7 @@ Shader "SailingGame/IslandTerrain"
                 // (the tile minus its own mip-8 copy, ≈ 1/8 tile per texel, plus the layer's mean colour): the small
                 // leaves stay and the land's large-scale tone comes from the macro variation, which does not repeat
                 float flat = _LayerTint[l].a;
-                [branch] if (flat > 0.001)
+                [branch] if (nearTile && flat > 0.001 && _TerrainBench.y < 0.5)
                 {
                     float2x2 Ra = ra == 0 ? float2x2(1, 0, 0, 1) : ra == 1 ? float2x2(0, -1, 1, 0) : ra == 2 ? float2x2(-1, 0, 0, -1) : float2x2(0, 1, -1, 0);
                     float2x2 Rb = rb == 0 ? float2x2(1, 0, 0, 1) : rb == 1 ? float2x2(0, -1, 1, 0) : rb == 2 ? float2x2(-1, 0, 0, -1) : float2x2(0, 1, -1, 0);
@@ -291,14 +325,18 @@ Shader "SailingGame/IslandTerrain"
                     half3 mb = SAMPLE_TEXTURE2D_ARRAY_LOD(_AlbedoArr, sampler_AlbedoArr, float2(0.5, 0.5), sb, 11).rgb;
                     albedo.rgb = max(0.0h, albedo.rgb + (lerp(ma * ka, mb * kb, t) - lerp(la * ka, lb * kb, t)) * flat);
                 }
-                [branch] if (far > 0.001)
+                [branch] if (far > 0.001 && _TerrainBench.z < 0.5 && !gCheapSide)
                 {
                     float2 uf = uv * 0.2317 + 0.37;
-                    half3 af = 0;
-                    [branch] if (share < 0.999) af = SAMPLE_TEXTURE2D_ARRAY_GRAD(_AlbedoArr, sampler_AlbedoArr, uf, l, gx * 0.2317, gy * 0.2317).rgb;
+                    half4 af4 = 0;
+                    [branch] if (share < 0.999) af4 = SAMPLE_TEXTURE2D_ARRAY_GRAD(_AlbedoArr, sampler_AlbedoArr, uf, l, gx * 0.2317, gy * 0.2317);
                     // M19.21: the far copy takes the second texture by the place's share (rock layers are not flattened)
                     [branch] if (share > 0.001)
-                        af = lerp(af, SAMPLE_TEXTURE2D_ARRAY_GRAD(_AlbedoArr, sampler_AlbedoArr, uf, (uint)alt.x, gx * 0.2317, gy * 0.2317).rgb * kf, share);
+                    {
+                        half4 fb = SAMPLE_TEXTURE2D_ARRAY_GRAD(_AlbedoArr, sampler_AlbedoArr, uf, (uint)alt.x, gx * 0.2317, gy * 0.2317);
+                        af4 = lerp(af4, half4(fb.rgb * kf, fb.a), share);
+                    }
+                    half3 af = af4.rgb;
                     // a flattened layer takes the far copy flattened too (its patches would come back 4.3× larger)
                     [branch] if (flat > 0.001)
                     {
@@ -306,8 +344,9 @@ Shader "SailingGame/IslandTerrain"
                         half3 mf = SAMPLE_TEXTURE2D_ARRAY_LOD(_AlbedoArr, sampler_AlbedoArr, float2(0.5, 0.5), l, 11).rgb;
                         af = max(0.0h, af + (mf - lf) * flat);
                     }
-                    albedo.rgb = lerp(albedo.rgb, af, far * 0.5);
-                    n *= 1.0 - 0.6 * far;
+                    albedo.rgb = lerp(albedo.rgb, af, lerp(far * 0.5, 1.0, gFarOnly));
+                    albedo.a = lerp(albedo.a, af4.a, gFarOnly);   // its height for the blend between layers
+                    n *= (1.0 - 0.6 * far) * (1.0 - gFarOnly);
                     // coarse-grained layers (the pebbly black sand) smoothed far away: their speckle turns to a
                     // grainy mess from afar (2026-12-09, the user; MECHANICS.md M19.11)
                     float fs = _LayerFar[l].x * far;
@@ -320,7 +359,7 @@ Shader "SailingGame/IslandTerrain"
                 }
                 // close-up detail (PLAN_TerrainAAA 1.6, MECHANICS.md M19.11): the layer's own normal at a 3.7× finer tile,
                 // turned, added under ≈ 45 m — the ground keeps a fine grain right under the camera instead of blurring
-                [branch] if (near > 0.001)
+                [branch] if (near > 0.001 && !gCheapSide)
                 {
                     float2 ud = mul(float2x2(0.6, -0.8, 0.8, 0.6), uv) * 3.7 + 0.31;
                     half2 nd = SAMPLE_TEXTURE2D_ARRAY_GRAD(_NormalArr, sampler_NormalArr, ud, t < 0.5 ? sa : sb, gx * 3.7, gy * 3.7).rg * 2.0h - 1.0h;
@@ -330,7 +369,7 @@ Shader "SailingGame/IslandTerrain"
                 uint fl = RockForeignSlice(l);
                 [branch] if (fl != 0xFFFFu && _Foreign.x > 0.0)
                 {
-                    float fsh = RockForeignShare(float3(gAltXZ.x, gAltY, gAltXZ.y)) * _Foreign.x * (0.45 + 0.55 * gSide);
+                    float fsh = gForeign;
                     [branch] if (fsh > 0.01)
                     {
                         float2 uf = uv * 1.13 + 0.71;
@@ -355,8 +394,18 @@ Shader "SailingGame/IslandTerrain"
             {
                 half4 a0 = 0, a1 = 0, a2 = 0;
                 half3 n0 = half3(0, 0, 1), n1 = n0, n2 = n0;
+                [branch] if (gCheapSide)
+                {
+                    float s01 = max(w0 + w1, 1e-4);
+                    w0 /= s01; w1 /= s01; w2 = 0.0;
+                }
                 SampleLayer(i0, xz, dx, dy, far, near, a0, n0);
-                SampleLayer(i1, xz, dx, dy, far, near, a1, n1);
+                [branch] if (w1 > 0.001 || _TerrainBench2.x < 0.5)
+                {
+                    half4 ta; half3 tn;
+                    SampleLayer(i1, xz, dx, dy, far, near, ta, tn);
+                    a1 = ta; n1 = tn;
+                }
                 [branch] if (w2 > 0.01)
                 {
                     half4 ta; half3 tn;
@@ -399,19 +448,28 @@ Shader "SailingGame/IslandTerrain"
 
             half4 frag(Varyings i) : SV_Target
             {
+                [branch] if (_TerrainBench.w > 0.5) return half4(0.25, 0.32, 0.18, 1.0);
                 // --- the three strongest layers here ---
                 // The weights are read a little off the pixel, the offset a warped noise (≈ ±16 m over 45 m, ±5 m over
                 // 11 m): the borders between layers run ragged instead of along the smooth contours of the 11 m weight
                 // grid (first build of the shader: sharp round blobs)
                 float2 pxz = i.positionOS.xz;
-                float2 warp = float2(ValueNoise(pxz / 45.0), ValueNoise(pxz / 45.0 + 17.3)) * _BorderWarp.x
-                            + float2(ValueNoise(pxz / 11.0 + 5.1), ValueNoise(pxz / 11.0 + 41.7)) * _BorderWarp.y;
-                float2 cuv = (pxz + warp) * _ControlUV.xy;
                 float w[TERRAIN_MAX_LAYERS];
-                [unroll] for (int s = 0; s < TERRAIN_SLICES; s++)
+                [branch] if (_TerrainBench3.z > 0.5)
                 {
-                    float4 c = SAMPLE_TEXTURE2D_ARRAY(_ControlArr, sampler_ControlArr, cuv, s);
-                    w[4 * s] = c.r; w[4 * s + 1] = c.g; w[4 * s + 2] = c.b; w[4 * s + 3] = c.a;
+                    [unroll] for (int s0 = 0; s0 < TERRAIN_MAX_LAYERS; s0++) w[s0] = 0.0;
+                    w[3] = 0.5; w[1] = 0.3; w[0] = 0.2;
+                }
+                else
+                {
+                    float2 warp = float2(ValueNoise(pxz / 45.0), ValueNoise(pxz / 45.0 + 17.3)) * _BorderWarp.x
+                                + float2(ValueNoise(pxz / 11.0 + 5.1), ValueNoise(pxz / 11.0 + 41.7)) * _BorderWarp.y;
+                    float2 cuv = (pxz + warp) * _ControlUV.xy;
+                    [unroll] for (int s = 0; s < TERRAIN_SLICES; s++)
+                    {
+                        float4 c = SAMPLE_TEXTURE2D_ARRAY(_ControlArr, sampler_ControlArr, cuv, s);
+                        w[4 * s] = c.r; w[4 * s + 1] = c.g; w[4 * s + 2] = c.b; w[4 * s + 3] = c.a;
+                    }
                 }
                 // The wet sand at the waterline, from this pixel's own height (2026-12-09, the user: a "chocolate bar" of
                 // squares on the wet sand — the band came from the 13.7 m weight texels): white and golden sand turn to
@@ -503,11 +561,19 @@ Shader "SailingGame/IslandTerrain"
                 // below sharpen: every pixel then reads 2 layers in 1–2 projections instead of up to 3 in 3
                 float farCut = _FarCut.y > _FarCut.x ? smoothstep(_FarCut.x, _FarCut.y, viewDist) : 0.0;
                 w2 *= 1.0 - farCut;
+                // #116 step 4a (2026-12-13): a weak third layer is not read at all — under _FarCut.z of the share it is gone,
+                // up to twice that it fades in (no seam). Bench by the island: −2.5 ms; the look the same (the user's check)
+                [branch] if (_FarCut.z > 0.0)
+                {
+                    float c = _FarCut.z;
+                    w2 *= smoothstep(c, 2.0 * c, w2 / max(w0 + w1 + w2, 1e-4));
+                }
                 float sum = max(w0 + w1 + w2, 1e-4);
                 w0 /= sum; w1 /= sum; w2 /= sum;
 
                 float2 xz = i.positionOS.xz;
                 float far = smoothstep(40.0, 300.0, viewDist);
+                gFarOnly = _TerrainBench2.y > 0.0 ? smoothstep(_TerrainBench2.y - 200.0, _TerrainBench2.y, viewDist) : 0.0;
                 float near = 1.0 - smoothstep(_DetailNormal.y * 0.4, _DetailNormal.y, viewDist);
                 float3 N = Ng;
 
@@ -515,6 +581,7 @@ Shader "SailingGame/IslandTerrain"
                 // MECHANICS.md M19.7) from the side, along x and along z weighted by the wall's facing — a planar map
                 // from above smeared the texture down a wall into streaks. Between 41° and 57° both blend
                 float side = saturate((0.75 - N.y) / 0.2);
+                if (_TerrainBench3.w > 0.5) side = 0.0;
                 float2 wsXZ = pow(abs(N.xz), 4.0);
                 wsXZ /= max(wsXZ.x + wsXZ.y, 1e-5);
                 {
@@ -524,12 +591,23 @@ Shader "SailingGame/IslandTerrain"
                     wsXZ /= max(wsXZ.x + wsXZ.y, 1e-5);
                 }
                 float wTop = 1.0 - side, wX = side * wsXZ.x, wZ = side * wsXZ.y;
+                [branch] if (_TerrainBench2.w > 0.5)
+                {
+                    float m = min(wTop, min(wX, wZ));
+                    wTop -= m; wX -= m; wZ -= m;
+                    float sw = max(wTop + wX + wZ, 1e-4);
+                    wTop /= sw; wX /= sw; wZ /= sw;
+                }
+                gCheapSide = false;
                 half3 albedo = 0, nWS = 0; half smooth = 0;
                 // derivatives outside the branches (undefined inside them)
                 float2 zy = i.positionOS.zy, xy = i.positionOS.xy;
                 gAltXZ = xz;
                 gAltY = i.positionOS.y;
                 gSide = side;
+                gForeign = 0.0;
+                [branch] if (_Foreign.x > 0.0 && (RockForeignSlice(i0) != 0xFFFFu || RockForeignSlice(i1) != 0xFFFFu || RockForeignSlice(i2) != 0xFFFFu))
+                    gForeign = RockForeignShare(float3(xz.x, TrueHeightOS(xz, i.positionOS.y), xz.y)) * _Foreign.x * (0.45 + 0.55 * side);
                 float3 V = normalize(GetCameraPositionWS() - i.positionWS);
                 gPom = 1.0 - smoothstep(_Parallax.y * 0.5, _Parallax.y, viewDist);
                 float2 dxT = ddx(xz), dyT = ddy(xz), dxX = ddx(zy), dyX = ddy(zy), dxZ = ddx(xy), dyZ = ddy(xy);
@@ -542,6 +620,7 @@ Shader "SailingGame/IslandTerrain"
                     float3 B = cross(T, N);
                     albedo += a * wTop; smooth += sm * wTop; nWS += (T * nt.x + B * nt.y + N * nt.z) * wTop;
                 }
+                gCheapSide = _TerrainBench2.z > 0.5;
                 [branch] if (wX > 0.02)   // a wall facing ±x: u along z, v up
                 {
                     half3 a; half sm; half3 nt;
@@ -676,6 +755,8 @@ Shader "SailingGame/IslandTerrain"
                 d.bakedGI = SampleSH(d.normalWS);
                 d.shadowMask = half4(1, 1, 1, 1);
 
+                [branch] if (_TerrainBench3.x > 0.5)
+                    return half4(sd.albedo + (half3)d.normalWS * 0.001h + (sd.smoothness + sd.occlusion + d.bakedGI.r) * 0.001h, 1.0);
                 half4 color = TerrainFragmentPBR(d, sd);
                 color.rgb = LandFog(color.rgb, d.viewDirectionWS, d.fogCoord);   // M19.18: greyer, thinner haze on the land (WeatherFog.hlsl)
                 return half4(color.rgb, 1.0);
@@ -741,6 +822,37 @@ Shader "SailingGame/IslandTerrain"
                 return TransformObjectToHClip(v.positionOS.xyz);
             }
             half fragDepth(float4 positionCS : SV_POSITION) : SV_Target { return positionCS.z; }
+            ENDHLSL
+        }
+
+        // #116 (2026-12-13): the terrain's own depth prepass (Core/TerrainPrepass draws it before the opaques, into the
+        // camera's own depth, MSAA or not). The lit pass then shades only what is seen: the GPU throws the hidden pixels
+        // away before the fragment (early-Z): hills behind hills, the far side of a slope, the floor. Bench by the island,
+        // MSAA 1× with URP's priming: 65 → 42 ms. The position as in ForwardLit; pushed back a hair (Offset) so the
+        // lit pass's own depth is never behind it (no holes from the two programs rounding differently).
+        Pass
+        {
+            Name "TerrainPrepass"
+            Tags { "LightMode" = "TerrainPrepass" }
+            ZWrite On
+            ZTest LEqual
+            ColorMask 0
+            Offset 1, 1
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex vertPre
+            #pragma multi_compile_instancing
+            #pragma instancing_options assumeuniformscaling nomatrices nolightprobe nolightmap
+            #pragma fragment fragPre
+
+            float4 vertPre(TerrainAttr v) : SV_POSITION
+            {
+                TerrainVertex(v);
+                if (SeabedHidden(v.positionOS.xyz)) return SEABED_NAN;
+                return GetVertexPositionInputs(v.positionOS.xyz).positionCS;
+            }
+            half4 fragPre() : SV_Target { return 0; }
             ENDHLSL
         }
 

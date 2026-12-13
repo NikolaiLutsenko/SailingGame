@@ -76,6 +76,12 @@ namespace SailingGame.World
         public static event System.Action<IslandMap> Changed;
 
         Terrain terrain;
+
+        /// <summary>The terrain's LOD error: pixelError × the player's islands detail (M11.7, #86).</summary>
+        public void ApplyPixelError()
+        {
+            if (terrain != null) terrain.heightmapPixelError = pixelError * Core.GameSettings.IslandDetail;
+        }
         TerrainData data;
         TerrainLayer[] layers;
         Task<Built> pending;
@@ -1989,7 +1995,7 @@ namespace SailingGame.World
             if (custom) terrain.materialTemplate = CustomMaterial(b);
             else if (terrainMaterial != null) terrain.materialTemplate = terrainMaterial;
             Lap("material");
-            terrain.heightmapPixelError = pixelError;
+            ApplyPixelError();
             // Never the far 'basemap' shader: in the build the land beyond its distance (was 2500 m) was not drawn and the
             // trees on it hung in the air (user's screenshot 2026-12-09). The full shader everywhere, the LOD stays.
             terrain.basemapDistance = 100000f;

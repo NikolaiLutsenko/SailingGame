@@ -50,7 +50,7 @@ Material:
     - _CanopyShade: {r: 0.45, g: 0.12, b: 0.7, a: 230}
     - _DetailNormal: {r: 0.6, g: 45, b: 0, a: 0}
     - _Eco: {r: 0, g: 0, b: 0, a: 0}
-    - _FarCut: {r: 600, g: 900, b: 0, a: 0}
+    - _FarCut: {r: 300, g: 600, b: 0.15, a: 0}
     - _Foreign: {r: 0.75, g: 0, b: 0, a: 0}
     - _ForestFloor: {r: 0.7, g: 0, b: 0, a: 0}
     - _Ledge: {r: 0.9, g: 0.8, b: 0.09, a: 0.9}

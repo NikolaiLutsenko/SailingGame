@@ -31,7 +31,6 @@ namespace SailingGame.Core
         float phaseEnd;
         bool measuring;
         int wasSync;         // the player's VSync: off for the sweep, or every step would measure the monitor
-        readonly List<Renderer> turnedOff = new List<Renderer>();
         // The game is paused for the sweep: a battle going on changed the picture between steps (smoke, fires, hits,
         // SetPass 360 -> 547 in one sweep, 2026-12-09), so neighbouring steps were not comparable. Paused, every step
         // draws the same frame; the per-frame scripts still run (their own cost stays in), the simulation stands
@@ -90,6 +89,21 @@ namespace SailingGame.Core
                 steps.RemoveAll(st => Array.FindIndex(only, o => st.name.StartsWith(o, StringComparison.OrdinalIgnoreCase)) < 0);
             }
             Run();
+        }
+
+        /// <summary>
+        /// Turns off every part named (exactly, or with its renderer count) one of <paramref name="names"/> (IslandBenchCapture -benchOff); the
+        /// returned action turns them back on.
+        /// </summary>
+        public Action TurnOff(IEnumerable<string> names, List<string> done)
+        {
+            var back = new List<Action>();
+            foreach (var st in BuildSteps())
+                foreach (var n in names)
+                    // the whole name, or the name before a renderer count ("ocean" = "ocean(3)"): "terrain" is not "terrainParallax"
+                    if (n.Length > 0 && (st.name.Equals(n, StringComparison.OrdinalIgnoreCase)
+                        || st.name.StartsWith(n + "(", StringComparison.OrdinalIgnoreCase))) { st.off(); back.Add(st.on); done.Add(st.name); break; }
+            return () => { for (int i = back.Count - 1; i >= 0; i--) back[i](); };
         }
 
         void Run()
@@ -381,19 +395,21 @@ namespace SailingGame.Core
         void AddRenderers(List<Step> list, string name, List<Renderer> renderers)
         {
             if (renderers.Count == 0) return;
+            var own = new List<Renderer>();
             list.Add(new Step
             {
                 name = $"{name}({renderers.Count})",
+                // each step its own list: several turned off at once (IslandBenchCapture -benchOff) come back each
                 off = () =>
                 {
-                    turnedOff.Clear();
+                    own.Clear();
                     foreach (var r in renderers)
-                        if (r != null && r.enabled) { r.enabled = false; turnedOff.Add(r); }
+                        if (r != null && r.enabled) { r.enabled = false; own.Add(r); }
                 },
                 on = () =>
                 {
-                    foreach (var r in turnedOff) if (r != null) r.enabled = true;
-                    turnedOff.Clear();
+                    foreach (var r in own) if (r != null) r.enabled = true;
+                    own.Clear();
                 },
             });
         }

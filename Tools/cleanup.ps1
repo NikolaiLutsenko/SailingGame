@@ -61,6 +61,15 @@ if ((Test-Path $dev) -and (Get-Item $dev).LastWriteTime -lt $cutDay) {
     Remove-Item $dev -Recurse -Force -Confirm:$false
 }
 
+# 4b. Island bench runs (IslandBenchCapture, #116), older than 7 days.
+$bench = Join-Path $game 'IslandBench'
+if (Test-Path $bench) {
+    Get-ChildItem $bench -Directory | Where-Object LastWriteTime -lt (Get-Date).AddDays(-7) | ForEach-Object {
+        Write-Output ("[cleanup] IslandBench\{0}: {1} GB" -f $_.Name, (Get-SizeGB $_.FullName))
+        Remove-Item $_.FullName -Recurse -Force -Confirm:$false
+    }
+}
+
 # 5. Arena runs: delete only the ones named with -Arena (the user agreed); list the rest.
 $arenaDir = Join-Path $root 'ArenaData'
 foreach ($run in $Arena) {
