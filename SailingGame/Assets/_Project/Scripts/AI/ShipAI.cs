@@ -388,9 +388,6 @@ namespace SailingGame.AI
             /// <summary>M6.9.8 (level): where he wants to fight (worth/best range) is weighed by one bar for every level
             /// (0.3 × HoldFire coverage, Normal's aim error); the level's own bar stays for firing.</summary>
             LevelFreeReach = 1 << 3,
-            /// <summary>M6.9.6 (mast hunt): the aim moves only halfway toward the hunted mast (chain height kept); the hunt is
-            /// weighed only with chain in a bearing side, the weakest mast ≤ 60% and her rig not done.</summary>
-            MastHuntAim = 1 << 4,
         }
         /// <summary>M6.9.8 (FairJudge, accepted 2026-12-13, #104): the chance as he misjudges it — the same mean for every
         /// level. z = Φ(draw) is uniform, so E[(1 − w)·p + w·[z &lt; p]] = (1 − w)·p + w·p = p; the level (σ) sets only how
@@ -413,7 +410,7 @@ namespace SailingGame.AI
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
         public static readonly Fix Implemented = Fix.ApproachAngle | Fix.GrapeInReach | Fix.LineComesRound
-                                                  | Fix.LevelFreeReach | Fix.MastHuntAim;
+                                                  | Fix.LevelFreeReach;
         /// <summary>Fixes that change the battle, not one ship (BattleManager): on when both ships have them. None now
         /// (QuietApart, the last, accepted 2026-12-13); the machinery stays for the next.</summary>
         public static readonly Fix BattleLevel = Fix.None;
@@ -3459,23 +3456,15 @@ namespace SailingGame.AI
             if (d == null) { huntMast = -1; return; }
             if (huntMast >= 0 && (huntMast >= d.MastCount || d.MastHealth(huntMast) <= 0f))
             {
-                if (log && Has(Fix.MastHuntAim)) Debug.Log($"[AI] {name}: fix MastHuntAim — mast down: the hunted mast {huntMast} is over");
+                if (log) Debug.Log($"[AI] {name}: mast down: the hunted mast {huntMast} is over");
                 Note($"mast hunt: mast {huntMast} is down", "полювання на щогли: щогла впала");
                 huntMast = -1;
             }
             var cap = Cap;
             if (huntMast >= 0 || Time.time < huntRollAt) return;
-            if (Has(Fix.MastHuntAim))
-            {
-                // Fix MastHuntAim (2026-12-13, v44_main): weighed only when it can pay now — chain in a side that bears (or
-                // nearly), her weakest mast at HuntMastMax or less, her rig not done; else the roll waits for the chance
-                // (bot rule 3), silently
-                int wk = -1; float lw = 2f;
-                for (int i = 0; i < d.MastCount; i++) { float h = d.MastHealth(i); if (h > 0f && h < lw) { lw = h; wk = i; } }
-                if (wk < 0 || lw > HuntMastMax || !ChainBears() || ChainDone(out _)) { huntRollAt = -1f; return; }
-            }
-            if (ChainDone(out _)) return;   // M6.12.8: her rig is done for: no new mast to hunt
-            huntRollAt = Time.time + Cap.RollHold(20f);
+            // M6.9.6 (MastHuntAim, accepted 2026-12-13, #104; v44_main): weighed only when it can pay now — chain in a side
+            // that bears (or nearly), her weakest mast at HuntMastMax or less, her rig not done (M6.12.8); else the roll
+            // waits for the chance (bot rule 3), silently. Was: every 20 s while chain was his shot
             int weakest = -1;
             float low = 2f;
             for (int i = 0; i < d.MastCount; i++)
@@ -3483,20 +3472,20 @@ namespace SailingGame.AI
                 float h = d.MastHealth(i);
                 if (h > 0f && h < low) { low = h; weakest = i; }
             }
-            if (weakest < 0) return;
+            if (weakest < 0 || low > HuntMastMax || !ChainBears() || ChainDone(out _)) { huntRollAt = -1f; return; }
+            huntRollAt = Time.time + Cap.RollHold(20f);
             if (Decide($"hunting her weakest mast ({weakest}, {low * 100f:F0}%)", "полювання на щогли", For(Trick.MastHunt),
                        Mathf.InverseLerp(0.1f, 0.8f, 1f - low), "AI: hunt a mast", "AI: chain anywhere", Trick.MastHunt, $"найслабша щогла — {low * 100f:F0}%", window: 45f))
             {
                 huntMast = weakest;
-                if (log && Has(Fix.MastHuntAim))
-                    Debug.Log($"[AI] {name}: fix MastHuntAim — hunts mast {weakest} ({low * 100f:F0}%): the chain's aim halfway to it, at the chain's height");
+                if (log) Debug.Log($"[AI] {name}: hunts mast {weakest} ({low * 100f:F0}%): the chain's aim halfway to it, at the chain's height");
             }
         }
-        /// <summary>Fix MastHuntAim: the hunt is weighed only with her weakest mast at this health or less.</summary>
+        /// <summary>M6.9.6: the hunt is weighed only with her weakest mast at this health or less.</summary>
         const float HuntMastMax = 0.6f;
-        /// <summary>Fix MastHuntAim: a side "bears" within its traverse + this, ° (as FixRedraw's "about to bear").</summary>
+        /// <summary>M6.9.6: a side "bears" within its traverse + this, ° (as FixRedraw's "about to bear").</summary>
         const float HuntBearSlack = 20f;
-        /// <summary>Fix MastHuntAim: a side loaded (or loading) with chain points at her, within its traverse + HuntBearSlack.</summary>
+        /// <summary>M6.9.6: a side loaded (or loading) with chain points at her, within its traverse + HuntBearSlack.</summary>
         bool ChainBears()
         {
             if (cannons == null || target == null) return false;
@@ -6238,16 +6227,11 @@ namespace SailingGame.AI
                         }
                         mastTops[target] = top;
                     }
-                    // Mast hunt: at that mast, half its height
+                    // Mast hunt (M6.9.6, MastHuntAim accepted 2026-12-13, #104; v44_main): the chain's own height (the whole
+                    // rig), only halfway along her toward the hunted mast (was: at that mast's z and half its height)
                     var mz = huntMast >= 0 ? target.GetComponent<ShipHitZones>() : null;
                     if (mz != null && huntMast < mz.Masts.Count)
-                    {
-                        // Fix MastHuntAim (2026-12-13, v44_main): the chain's own height (the whole rig), only halfway along
-                        // her toward the hunted mast (was: at that mast's z and half its height)
-                        if (Has(Fix.MastHuntAim))
-                            return new Vector3(h.centerX, h.deckY + 0.5f * (top - h.deckY), Mathf.Lerp(mid, mz.Masts[huntMast].z, 0.5f));
-                        return new Vector3(h.centerX, h.deckY + 0.5f * (mz.Masts[huntMast].top - h.deckY), mz.Masts[huntMast].z);
-                    }
+                        return new Vector3(h.centerX, h.deckY + 0.5f * (top - h.deckY), Mathf.Lerp(mid, mz.Masts[huntMast].z, 0.5f));
                     return new Vector3(h.centerX, h.deckY + 0.5f * (top - h.deckY), mid);
                 case AmmoKind.Grape:
                     return new Vector3(h.centerX, h.deckY + 1.2f, mid);
