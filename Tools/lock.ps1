@@ -1,7 +1,8 @@
 # Locks between the agents and the two copies of the project (issue #125): build, visual, perf, arena, series.
 #
 #   .\lock.ps1 status
-#   .\lock.ps1 acquire -Kind build|visual|perf|arena|series [-Series <id>] [-Wait] [-MaxWaitMin 240]   prints the lock id
+#   .\lock.ps1 run -Kind build|perf [-Series <id>] [-Wait] -Exe <program> [-Arguments "..."]   holds the lock while the program runs; its exit code passes through
+#   .\lock.ps1 acquire -Kind build|visual|perf|arena|series [-Series <id>] [-Wait] [-MaxWaitMin 240]   prints the lock id; holds until release (max 12 h)
 #   .\lock.ps1 release -Lock <id>                 drop a lock; a game's lock ends with the game
 #   .\lock.ps1 launch -Profile <name> (-Timeout 1..10 | -UntilClosed) [-Series <id>] [-Wait]   start the game, lock it
 #   .\lock.ps1 arena start <arena.ps1 keys>       arena start under a lock; other arena commands pass through
@@ -22,6 +23,8 @@ param(
     [switch]$UntilClosed,
     [string]$Name = '',
     [int]$Minutes = 0,
+    [string]$Exe = '',
+    [string]$Arguments = '',
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest
 )
 $ErrorActionPreference = 'Stop'
@@ -33,7 +36,8 @@ $heldDir = Join-Path $dir 'held'
 $queueDir = Join-Path $dir 'queue'
 New-Item -ItemType Directory -Force $heldDir, $queueDir | Out-Null
 $prio = @{ visual = 0; build = 1; perf = 2; arena = 2; series = 2 }
-$reserveSec = @{ build = 10; visual = 10; perf = 10; arena = 60; series = 604800 }
+# Lock without a process (acquire): alive until release, at most this long. Visual needs a process within 10 s (launch attaches it at once).
+$maxAgeSec = @{ build = 43200; visual = 10; perf = 43200; arena = 60; series = 604800 }
 
 function Get-Json([string]$path) { Get-Content $path -Raw | ConvertFrom-Json }
 function Save-Json($obj, [string]$path) { $obj | ConvertTo-Json -Depth 5 | Set-Content $path -Encoding utf8 }
@@ -84,11 +88,15 @@ function Get-Waiters {
     , $list
 }
 
-# Matrix: perf and arena conflict with everything; series conflicts with perf, arena and other series, except the owner's own runs;
-# build and visual conflict only within one copy.
+# Matrix: perf and arena conflict with everything; build and visual conflict only within one copy.
+# series: blocks perf, arena, build (any copy, the owner's too) and other series; visual passes between its runs; the owner's perf runs pass.
 function Test-Conflict($a, $b) {
-    if ($b.kind -eq 'series') { return ($a.kind -in 'perf', 'arena', 'series') -and -not ($a.series -and $a.series -eq $b.id) }
-    if ($a.kind -eq 'series') { return $b.kind -in 'perf', 'arena', 'series' }
+    if ($b.kind -eq 'series') {
+        if ($a.kind -eq 'visual') { return $false }
+        if ($a.kind -in 'perf', 'arena') { return -not ($a.series -and $a.series -eq $b.id) }
+        return $a.kind -in 'build', 'series'
+    }
+    if ($a.kind -eq 'series') { return $b.kind -in 'perf', 'arena', 'series', 'build' }
     if ($a.kind -in 'perf', 'arena' -or $b.kind -in 'perf', 'arena') { return $true }
     return $a.copy -eq $b.copy
 }
@@ -110,7 +118,7 @@ function New-Entry([string]$kind, [string]$series, [string]$profile, [string]$pu
         kind = $kind; copy = $copy; series = $series; profile = $profile; purpose = $purpose
         prio = $prio[$kind]; waitPid = $PID; created = (Get-Date).ToString('o')
         proc = $null; procStart = $null
-        reservedUntil = (Get-Date).AddSeconds($reserveSec[$kind]).ToString('o')
+        reservedUntil = (Get-Date).AddSeconds($maxAgeSec[$kind]).ToString('o')
     }
 }
 
@@ -144,7 +152,7 @@ function Invoke-Acquire([string]$kind, [string]$series, [string]$profile, [strin
         $r = Try-Take $c
         if ($r.ok) { return $c }
         if (-not $Wait) {
-            Write-Warning "busy: $($r.blockers -join "; ")"
+            [Console]::Error.WriteLine("busy: $($r.blockers -join '; ')")
             return $null
         }
         if ((Get-Date) -gt $deadline) {
@@ -152,7 +160,7 @@ function Invoke-Acquire([string]$kind, [string]$series, [string]$profile, [strin
             throw "waited $MaxWaitMin min for $kind"
         }
         $now = $r.blockers -join '; '
-        if ($now -ne $said) { Write-Warning "waiting for ${kind}: $now"; $said = $now }
+        if ($now -ne $said) { [Console]::Error.WriteLine("waiting for ${kind}: $now"); $said = $now }
         Start-Sleep -Seconds 1
     }
 }
@@ -185,7 +193,7 @@ function Show-Status {
     finally { Exit-Guard }
     if (-not $held.Count) { Write-Host 'no locks held' }
     foreach ($h in $held) {
-        $state = if ($h.proc) { "pid $($h.proc)" } else { "reserved until $($h.reservedUntil)" }
+        $state = if ($h.proc) { "pid $($h.proc)" } else { "until released, since $($h.created)" }
         Write-Host ("{0} {1} {2} {3} {4} {5}" -f $h.id, $h.kind, $h.copy, $(if ($h.series) { "series=$($h.series)" } else { '' }), $(if ($h.profile) { "profile=$($h.profile)" } else { '' }), $state)
     }
     foreach ($w in $waiters) { Write-Host ("queued {0} {1} {2} since {3}" -f $w.id, $w.kind, $w.copy, $w.created) }
@@ -247,6 +255,20 @@ switch ($Command) {
             Remove-Item $f -Force
         }
         finally { Exit-Guard }
+    }
+    'run' {
+        if ($Kind -notin 'build', 'perf') { throw 'run: -Kind build or perf' }
+        if (-not $Exe) { throw 'run: -Exe <program> [-Arguments "..."]' }
+        $c = Invoke-Acquire $Kind $Series '' "$Exe $Arguments"
+        if (-not $c) { exit 1 }
+        # the lock lives as long as this process: a crash frees it
+        Set-Attached $c.id $PID
+        try {
+            $p = Start-Process -FilePath $Exe -ArgumentList $Arguments -NoNewWindow -Wait -PassThru
+            $code = $p.ExitCode
+        }
+        finally { Remove-Held $c.id }
+        exit $code
     }
     'launch' { Invoke-Launch }
     'arena' {
