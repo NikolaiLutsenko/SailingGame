@@ -5,7 +5,7 @@ namespace SailingGame.AI
     /// <summary>
     /// How good an AI captain is. One asset per level (Data/AI/Easy|Normal|Hard); edit the numbers there, no code.
     /// The AI never gets more than the player has: these only make it worse or slower than perfect. The hands (aim,
-    /// reaction) and the head (how well he judges a chance, how good it must be); what he wants is his character
+    /// reaction) and the head (how well he judges a chance); what he wants is his character
     /// (Captain, MECHANICS.md M6.9). No level forbids any action any more (2026-12-08).
     /// </summary>
     [CreateAssetMenu(menuName = "SailingGame/AI Difficulty", fileName = "AIDifficulty")]
@@ -33,9 +33,8 @@ namespace SailingGame.AI
         [Header("Judgement (MECHANICS.md M6.9.8): the head, over any captain's character")]
         [Tooltip("His mistake in judging how much an action is worth now (standard deviation, on a 0..1 worth): Easy 0.25, Normal 0.12, Hard 0.05")]
         [Range(0f, 0.5f)] public float judgeError = 0.12f;
-        [Tooltip("He only weighs an action whose worth, as he sees it, is at least this (0..1): Easy 0.1 (takes poor chances), Normal 0.2, Hard 0.28. " +
-                 "2026-12-10: were 0.25 and 0.4 — the better captain hardly ever acted (a trick or two in a battle); also his guess of the enemy's reload is off by judgeError")]
-        [Range(0f, 0.8f)] public float actThreshold = 0.2f;
+        // actThreshold (the level's bar: Easy 0.1, Normal 0.2, Hard 0.28) removed 2026-12-13: one bar for every level,
+        // ShipAI.ActBar (M6.9.8, #104); the stale value in Data/AI/*.asset is ignored
 
         public static AIDifficulty Create(string level)
         {
@@ -45,11 +44,11 @@ namespace SailingGame.AI
             {
                 case "Easy":
                     d.aimError = 1.3f; d.leadAccuracy = 0.9f; d.leadError = 0.3f; d.reactionTime = 1.6f; d.minCoverage = 0.15f;
-                    d.reassessInterval = 3f; d.judgeError = 0.25f; d.actThreshold = 0.1f;
+                    d.reassessInterval = 3f; d.judgeError = 0.25f;
                     break;
                 case "Hard":
                     d.aimError = 0.25f; d.leadAccuracy = 1f; d.leadError = 0.07f; d.reactionTime = 0.25f; d.minCoverage = 0.45f;
-                    d.reassessInterval = 0.75f; d.judgeError = 0.05f; d.actThreshold = 0.28f;
+                    d.reassessInterval = 0.75f; d.judgeError = 0.05f;
                     break;
             }
             return d;

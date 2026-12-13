@@ -367,12 +367,6 @@ namespace SailingGame.AI
             /// clear heading on the same side, each tick, the volley turn kept. ref1: 24% of the ways of 30 s+ held a clear
             /// heading at 7.7 m/s till the 60 s limit while the heading to her ran over the ground.</summary>
             SkirtGround = 1 << 5,
-            /// <summary>M6.9.8 (#104, the user: "the level changes only HOW WELL, not WHAT he decides"): an action is "not
-            /// even considered" under one bar for every level (levelFreeGate, Normal's 0.2) instead of his level's actThreshold
-            /// (Easy 0.1, Hard 0.28); the level acts only through how well he sees the worth (judgeError). ref1 (every 5th of
-            /// 10 000): at the same leaning a Hard captain hunted a mast in 9% of the evaluations, an Easy one in 23% (gate 79% vs
-            /// 46%); crossing her bow 15% vs 27%, putting off repairs 3% vs 15%.</summary>
-            LevelGate = 1 << 8,
             /// <summary>M6.9.8 (#104): his level's misjudging spreads the chance, never moves its mean. Before: clamp01(worth +
             /// N(0, σ)) is lifted near 0 (worth 0.05 seen 0.13 on average at Easy σ 0.25) and the chance is convex in it, so a
             /// poor captain took poor chances more often by rule. Now the gate and the chance come from the true net worth, and
@@ -392,15 +386,18 @@ namespace SailingGame.AI
             float z = Phi(draw);
             return (1f - w) * p + w * (z < p ? 1f : 0f);
         }
-        /// <summary>Fix LevelGate: the one bar under which an action is not even considered, on every level.</summary>
-        const float levelFreeGate = 0.2f;
-        /// <summary>The bar under which an action is not even considered: his level's, or one for all (Fix LevelGate).</summary>
-        float ActBar => Has(Fix.LevelGate) ? levelFreeGate : difficulty.actThreshold;
+        /// <summary>
+        /// The bar under which an action is not even considered — one for every level (M6.9.8; LevelGate accepted 2026-12-13,
+        /// #104, the user: "the level changes only HOW WELL, not WHAT he decides"). Was his level's AIDifficulty.actThreshold
+        /// (Easy 0.1, Normal 0.2, Hard 0.28): ref1 (every 5th of 10 000) — at the same leaning a Hard captain hunted a mast
+        /// in 9% of the evaluations, an Easy one in 23% (gate 79% vs 46%). The level acts only through judgeError.
+        /// </summary>
+        const float ActBar = 0.2f;
 
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
         public static readonly Fix Implemented = Fix.OffTheGround | Fix.SkirtGround
-                                                 | Fix.LevelGate | Fix.FairJudge
+                                                 | Fix.FairJudge
                                                  | Fix.RepairerWorth;
         /// <summary>Fixes that change the battle, not one ship (BattleManager): on when both ships have them.</summary>
         public static readonly Fix BattleLevel = Fix.None;
@@ -531,7 +528,7 @@ namespace SailingGame.AI
             if (gate && net < ActBar && !probe)
             {
                 BattleRecorder.Decision(team, move, noMove, "gate", false, c, worth, seen, riskHP, risk, seenRisk, cap.RiskDread, net, 0f, window, mastery);
-                if (log && show) Debug.Log($"[AI] {name}: weighs {what} — worth {worth:F2}, sees {seen:F2}{riskEn} → {net:F2}: under {(Has(Fix.LevelGate) ? "the bar for every level" : "his level's")} {ActBar:F2}, not even considered");
+                if (log && show) Debug.Log($"[AI] {name}: weighs {what} — worth {worth:F2}, sees {seen:F2}{riskEn} → {net:F2}: under the bar {ActBar:F2}, not even considered");
                 return false;
             }
             float odds = c / Mathf.Max(1f - c, 1e-3f) * Mathf.Exp(decisionSharpness * (net - 0.5f));
@@ -708,8 +705,8 @@ namespace SailingGame.AI
             var cap = Cap;
             float edge = RunEdge(out float vOurs, out float vHers);
             bool canGet = edge >= 1f || vOurs >= runEdgeRatio * Mathf.Max(vHers, 0.1f);
-            // How bad it is (the old path's worth of running, without the speed edge — that is the gate above): under his
-            // level's threshold (Easy 0.1, Normal 0.2, Hard 0.28) it is not a reason to think of running (the bar: ActBar)
+            // How bad it is (the old path's worth of running, without the speed edge — that is the gate above): under the
+            // bar (ActBar, the same for every level) it is not a reason to think of running
             float e = Mathf.Clamp01(1.6f * (ourDown - herDown) + 0.8f * (0.45f - (tradeNow >= 0f ? tradeNow : 0.5f)) + (flood > cap.StrikeFlood * 0.75f ? 0.2f : 0f) + (sparesMen ? 0.2f : 0f));
             bool deep = ourDown >= runDownMin && ourDown - herDown >= runLeadMin;
             if (!canGet || power < cantRunRig || !deep || e < ActBar)
@@ -719,7 +716,7 @@ namespace SailingGame.AI
                 {
                     runGateNoted = true;
                     string why = !deep ? $"not deep enough (wants {runDownMin * 100f:F0}% down and {runLeadMin * 100f:F0}% worse than she is)"
-                               : e < ActBar ? $"worth {e:F2} under {(Has(Fix.LevelGate) ? "the bar for every level" : "his level's")} {ActBar:F2}"
+                               : e < ActBar ? $"worth {e:F2} under the bar {ActBar:F2}"
                                : $"can't get away (ours {vOurs:F1} m/s, his {vHers:F1}, wants ×{runEdgeRatio:F2}; rig {power * 100f:F0}%)";
                     BattleRecorder.Decision(team, "AI: run", "AI: fight on", "gate", false, RunLean, e, e, 0f, 0f, 0f, cap.RiskDread, e, 0f, 40f, -1f);
                     if (log) Debug.Log($"[AI] {name}: run roll — losing ({ourDown * 100f:F0}% down, she {herDown * 100f:F0}%), {why}: fights on");
