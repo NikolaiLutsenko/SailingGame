@@ -4,6 +4,29 @@
 // Textures produced by OceanFFT.cs (3 cascades in a Texture2DArray)
 TEXTURE2D_ARRAY(_OceanDisplacement);  SAMPLER(sampler_OceanDisplacement);  // Dx, Dy, Dz, turbulence
 TEXTURE2D_ARRAY(_OceanDerivatives);   SAMPLER(sampler_OceanDerivatives);   // Dyx, Dyz, Dxx, Dzz
+// #118: the pixel's reads of the waves' maps with the sea's own anisotropic filtering (GameSettings.SeaAniso sets one
+// keyword): an inline sampler state, so the quality's forced level of every other texture does not reach it.
+// No keyword (another shader, the editor before play): the textures' own samplers, as before
+#if defined(OCEAN_ANISO_1)
+    SAMPLER(ocean_trilinear_repeat);
+    #define OCEAN_WAVES_SAMPLER ocean_trilinear_repeat
+#elif defined(OCEAN_ANISO_2)
+    SAMPLER(ocean_trilinear_repeat_aniso2);
+    #define OCEAN_WAVES_SAMPLER ocean_trilinear_repeat_aniso2
+#elif defined(OCEAN_ANISO_4)
+    SAMPLER(ocean_trilinear_repeat_aniso4);
+    #define OCEAN_WAVES_SAMPLER ocean_trilinear_repeat_aniso4
+#elif defined(OCEAN_ANISO_8)
+    SAMPLER(ocean_trilinear_repeat_aniso8);
+    #define OCEAN_WAVES_SAMPLER ocean_trilinear_repeat_aniso8
+#elif defined(OCEAN_ANISO_16)
+    SAMPLER(ocean_trilinear_repeat_aniso16);
+    #define OCEAN_WAVES_SAMPLER ocean_trilinear_repeat_aniso16
+#endif
+#ifndef OCEAN_WAVES_SAMPLER
+    #define OCEAN_WAVES_SAMPLER sampler_OceanDerivatives
+#endif
+float _OceanRippleReach;      // #118 (GameSettings.RippleReach): the ripples' normals this far from the camera, m; 0 = everywhere
 float4 _OceanLengthScales;
 float _OceanRippleCut;       // 2026-12-10: share of the smallest cascade (12 m) taken out of the normal (OceanFFT.rippleNormal)
 float _OceanTime;
@@ -173,6 +196,23 @@ float _OceanHullCount;
 float4 _OceanHullsBow[OCEAN_MAX_HULLS];   // xy = stem at the waterline (world x, z), zw = forward (world x, z)
 float4 _OceanHullsWave[OCEAN_MAX_HULLS];  // x = crest height (m), y = speed (0..1 of the full bow wave), z = stem (local z), w = hull length (m)
 
+// #118: is the point near any hull at all — one box per hull round all the hull's own work: bow wave and side foam
+// (OceanHullSide: -8 m ahead .. length + 8 aft, 35 m off), hits on the sides, the water mask (-12 .. +12, 22 m). The
+// margins are wider still: the callers ask with the undisplaced point or the displaced one (the waves shift it a few m).
+// False for most of the sea: everything about the ships is skipped there with one cheap loop
+bool OceanNearHulls(float2 xz)
+{
+    int n = min((int)_OceanHullCount, OCEAN_MAX_HULLS);
+    for (int h = 0; h < n; h++)
+    {
+        float4 bow = _OceanHullsBow[h];
+        float2 rel = xz - bow.xy;
+        float aft = -dot(rel, bow.zw);
+        if (aft > -18.0 && aft < _OceanHullsWave[h].w + 18.0 && abs(dot(rel, float2(bow.w, -bow.z))) < 42.0) return true;
+    }
+    return false;
+}
+
 // Where a point of the sea is by a hull: m aft of the stem (< 0: ahead of it), m off the side (0 inside),
 // and the way the side faces (world x, z). False: far from this hull
 bool OceanHullSide(int h, float2 xz, out float aft, out float off, out float2 outward)
@@ -265,7 +305,7 @@ float OceanHullWaveHeightForMesh(float2 xz, float cell)
 float2 OceanHullWaveSlope(float2 xz)
 {
     float fade = saturate((500.0 - distance(_WorldSpaceCameraPos.xz, xz)) / 250.0);
-    if (fade <= 0.0) return 0;
+    if (fade <= 0.0 || !OceanNearHulls(xz)) return 0;   // #118: three bow waves (each a loop over the hulls) only near one
     const float e = 0.3;
     float h0 = OceanHullWave(xz).x;
     return float2(OceanHullWave(xz + float2(e, 0)).x - h0, OceanHullWave(xz + float2(0, e)).x - h0) / e * fade;
@@ -329,7 +369,9 @@ float4 OceanPinToFarPlane(float4 positionCS)
 }
 
 // Per-pixel normal from the summed slope derivatives (hardware mips handle filtering)
-float3 OceanNormal(float2 xz, out float4 turbulence)
+// turbulenceReach (#118): the turbulence (for the crests' foam only) is read only nearer than this to the camera, m;
+// past it 1 — the foam that needs it has faded out there anyway (Ocean.shader passes its foam's reach)
+float3 OceanNormal(float2 xz, out float4 turbulence, float turbulenceReach)
 {
     float2 uv0 = xz / _OceanLengthScales.x;
     float2 uv1 = xz / _OceanLengthScales.y;
@@ -340,18 +382,31 @@ float3 OceanNormal(float2 xz, out float4 turbulence)
     float rippleShelter = lerp(0.35, 1.0, shelter);
     // Over the shallows the waves are lower (and so less steep); the wind still ruffles the water there
     float shoal = OceanIslandWaveScale(OceanIslandSample(xz).x);
-    float4 der = (SAMPLE_TEXTURE2D_ARRAY(_OceanDerivatives, sampler_OceanDerivatives, uv0, 0)
-               + SAMPLE_TEXTURE2D_ARRAY(_OceanDerivatives, sampler_OceanDerivatives, uv1, 1) * shelter) * shoal
-               + SAMPLE_TEXTURE2D_ARRAY(_OceanDerivatives, sampler_OceanDerivatives, uv2, 2) * (rippleShelter * max(shoal, 0.6) * (1.0 - _OceanRippleCut));
+    float camDist = distance(_WorldSpaceCameraPos.xz, xz);
+    float4 der = (SAMPLE_TEXTURE2D_ARRAY(_OceanDerivatives, OCEAN_WAVES_SAMPLER, uv0, 0)
+               + SAMPLE_TEXTURE2D_ARRAY(_OceanDerivatives, OCEAN_WAVES_SAMPLER, uv1, 1) * shelter) * shoal;
+    // #118: the ripples (12 m) fade out over the last third of their reach and are not read past it
+    float rippleWeight = rippleShelter * max(shoal, 0.6) * (1.0 - _OceanRippleCut);
+    if (_OceanRippleReach > 0.0) rippleWeight *= saturate((_OceanRippleReach - camDist) / (0.35 * _OceanRippleReach));
+    float2 dx2 = ddx(uv2), dy2 = ddy(uv2);
+    [branch] if (rippleWeight > 0.0)
+        der += SAMPLE_TEXTURE2D_ARRAY_GRAD(_OceanDerivatives, OCEAN_WAVES_SAMPLER, uv2, 2, dx2, dy2) * rippleWeight;
 
-    turbulence.x = lerp(1.0, SAMPLE_TEXTURE2D_ARRAY(_OceanDisplacement, sampler_OceanDisplacement, uv0, 0).w, shoal);
-    turbulence.y = lerp(1.0, SAMPLE_TEXTURE2D_ARRAY(_OceanDisplacement, sampler_OceanDisplacement, uv1, 1).w, shelter * shoal);
-    turbulence.z = lerp(1.0, SAMPLE_TEXTURE2D_ARRAY(_OceanDisplacement, sampler_OceanDisplacement, uv2, 2).w, shelter);
-    turbulence.w = shelter;
+    // (the ripples' turbulence, .z, was read too and used nowhere: 1 now)
+    // The texture's level from the gradients outside the branch: a branch cannot take them itself
+    float2 dx0 = ddx(uv0), dy0 = ddy(uv0), dx1 = ddx(uv1), dy1 = ddy(uv1);
+    turbulence = float4(1.0, 1.0, 1.0, shelter);
+    [branch] if (camDist < turbulenceReach)
+    {
+        turbulence.x = lerp(1.0, SAMPLE_TEXTURE2D_ARRAY_GRAD(_OceanDisplacement, OCEAN_WAVES_SAMPLER, uv0, 0, dx0, dy0).w, shoal);
+        turbulence.y = lerp(1.0, SAMPLE_TEXTURE2D_ARRAY_GRAD(_OceanDisplacement, OCEAN_WAVES_SAMPLER, uv1, 1, dx1, dy1).w, shelter * shoal);
+    }
 
     float2 slope = float2(der.x / (1.0 + der.z), der.y / (1.0 + der.w)) + OceanWakeSlope(xz) + OceanHullWaveSlope(xz);
     return normalize(float3(-slope.x, 1.0, -slope.y));
 }
+
+float3 OceanNormal(float2 xz, out float4 turbulence) { return OceanNormal(xz, turbulence, 1e9); }
 
 // Hull masks: hide the water surface inside every ship (arrays above)
 
@@ -402,29 +457,31 @@ bool OceanInsideOneHull(int h, float3 positionWS)
 
 bool OceanInsideHull(float3 positionWS)
 {
+    if (!OceanNearHulls(positionWS.xz)) return false;
     int n = min((int)_OceanHullCount, OCEAN_MAX_HULLS);
     for (int h = 0; h < n; h++)
+    {
+        // #118: a box round the hull first (stem and heading as the bow wave's, OceanHullSide), the matrix only in it.
+        // Wide margins: the stern's galleries hang past the waterline's length, a beam is at most ~16 m, a heeled hull leans out by its height
+        float4 bow = _OceanHullsBow[h];
+        float2 rel = positionWS.xz - bow.xy;
+        float aft = -dot(rel, bow.zw);
+        if (aft < -12.0 || aft > _OceanHullsWave[h].w + 12.0 || abs(dot(rel, float2(bow.w, -bow.z))) > 22.0) continue;
         if (OceanInsideOneHull(h, positionWS)) return true;
+    }
     return false;
 }
 
-float OceanHash21(float2 p)
-{
-    p = frac(p * float2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return frac(p.x * p.y);
-}
-
+// #118: the lattice's random values from a 256² texture (OceanFFT.FoamNoise, one texel a cell, bilinear): one read
+// instead of four hashes. The smooth curve goes into where it is read, so the bilinear blend is the same smoothstep
+// blend. Repeats every 256 cells (≥ 400 m of foam), the octaves' rotations hide it
+TEXTURE2D(_OceanFoamNoiseTex); SAMPLER(sampler_OceanFoamNoiseTex);
 float OceanValueNoise(float2 p)
 {
     float2 i = floor(p);
     float2 f = frac(p);
-    float a = OceanHash21(i);
-    float b = OceanHash21(i + float2(1, 0));
-    float c = OceanHash21(i + float2(0, 1));
-    float d = OceanHash21(i + float2(1, 1));
     float2 u = f * f * (3.0 - 2.0 * f);
-    return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+    return SAMPLE_TEXTURE2D_LOD(_OceanFoamNoiseTex, sampler_OceanFoamNoiseTex, (i + u + 0.5) * (1.0 / 256.0), 0).r;
 }
 
 // Foam breakup noise: octaves rotated against each other, so the square grid of value noise never shows

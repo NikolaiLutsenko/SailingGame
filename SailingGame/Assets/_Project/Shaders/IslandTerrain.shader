@@ -22,7 +22,7 @@ Shader "SailingGame/IslandTerrain"
         _ForestFloor ("Forest floor: drifts of dry leaves (x: amount)", Vector) = (0.7, 0, 0, 0)
         _Parallax ("Rock parallax (x: depth, m; y: fade end, m)", Vector) = (0.35, 40, 0, 0)
         _Foreign ("Beds of another rock in the rock (x: amount)", Vector) = (0.75, 0, 0, 0)
-        _FarCut ("Far away fewer layers (x: from, y: to, m)", Vector) = (600, 900, 0, 0)
+        _FarCut ("Far away fewer layers (x: from, y: to, m; z: the third layer only over this share)", Vector) = (300, 600, 0.15, 0)
         _CanopyShade ("Under the crowns (x: ambient off, y: colour, z: sun off far away, w: from, m)", Vector) = (0.45, 0.12, 0.7, 230)
         [NoScaleOffset] _AOTex ("Baked AO (set from script)", 2D) = "white" {}
         _Eco ("Sub-biomes (set from script): dry/wet tint of green ground, far canopy by moisture", Vector) = (0, 0, 0, 0)
@@ -60,7 +60,7 @@ Shader "SailingGame/IslandTerrain"
         float4 _Foreign;                           // M19.24: x share of the other rock's beds
         float4 _ForeignK[16];                      // M19.24: colour factor of the beds in each host layer (IslandMap.ForeignTints)
         float4 _CanopyShade;                       // M19.24: x ambient, y colour, z sun (far), w from (m)
-        float4 _FarCut;                            // PLAN_Perf 2026-12-10: x..y (m) the third layer fades, the wall projections sharpen
+        float4 _FarCut;                            // PLAN_Perf 2026-12-10: x..y (m) the third layer fades, the wall projections sharpen; z (#116): the third layer only over this share
         float4 _LayerAlt[TERRAIN_MAX_LAYERS];      // M19.21/23: x the layer's first other texture slice (−1 none), y how many
         float4 _AltTint[16];                       // M19.23: tint of each other texture, by slice − 16
         TEXTURE2D(_LandNrm); SAMPLER(sampler_LandNrm);
@@ -142,6 +142,21 @@ Shader "SailingGame/IslandTerrain"
             return hidden;
         }
         #define SEABED_NAN asfloat(0x7FC00000u)
+
+        // #116 (2026-12-13): the land's true height at a pixel, bilinear from the full heightmap — not the LOD mesh's,
+        // which is metres off on a coarse patch ("islands detail" medium / low, M11.7) and jumps as the patch changes its
+        // LOD. The foreign rock's beds (4–9 m thick) hang on it, so they would move with the LOD. As the normals (M19.18)
+        SamplerState sampler_hm_linear_clamp;
+        float TrueHeightOS(float2 xzOS, float meshY)
+        {
+        #ifdef UNITY_INSTANCING_ENABLED
+            // the vertex is at sample (sc) × _TerrainHeightmapScale.xz (TerrainVertex): back to the sample, then to its texel centre
+            float2 uv = (xzOS / _TerrainHeightmapScale.xz + 0.5) * _TerrainHeightmapRecipSize.xy;
+            return UnpackHeightmap(_TerrainHeightmapTexture.SampleLevel(sampler_hm_linear_clamp, uv, 0)) * _TerrainHeightmapScale.y;
+        #else
+            return meshY;
+        #endif
+        }
         ENDHLSL
 
         Pass
@@ -224,6 +239,9 @@ Shader "SailingGame/IslandTerrain"
             // M19.24: the pixel's map-local height (the foreign rock's beds), how much of a wall it is, and the parallax:
             // the view's way across the current projection's uv per metre of relief (× the pom fade)
             static float gAltY, gSide;
+            // #116 (2026-12-13): the foreign rock's share, once a pixel (it was worked out in every layer of every
+            // projection, up to 9 times: 4 noises each); its inputs are the pixel's, the same in all of them
+            static float gForeign;
             static float2 gParDir;
             static float gPom;
 
@@ -330,7 +348,7 @@ Shader "SailingGame/IslandTerrain"
                 uint fl = RockForeignSlice(l);
                 [branch] if (fl != 0xFFFFu && _Foreign.x > 0.0)
                 {
-                    float fsh = RockForeignShare(float3(gAltXZ.x, gAltY, gAltXZ.y)) * _Foreign.x * (0.45 + 0.55 * gSide);
+                    float fsh = gForeign;
                     [branch] if (fsh > 0.01)
                     {
                         float2 uf = uv * 1.13 + 0.71;
@@ -503,6 +521,13 @@ Shader "SailingGame/IslandTerrain"
                 // below sharpen: every pixel then reads 2 layers in 1–2 projections instead of up to 3 in 3
                 float farCut = _FarCut.y > _FarCut.x ? smoothstep(_FarCut.x, _FarCut.y, viewDist) : 0.0;
                 w2 *= 1.0 - farCut;
+                // #116 (2026-12-13): a weak third layer is not read at all — under _FarCut.z of the share it is gone, up to
+                // twice that it fades in (no seam). Bench by the island: −2.5 ms; the look the same (the user's check)
+                [branch] if (_FarCut.z > 0.0)
+                {
+                    float c = _FarCut.z;
+                    w2 *= smoothstep(c, 2.0 * c, w2 / max(w0 + w1 + w2, 1e-4));
+                }
                 float sum = max(w0 + w1 + w2, 1e-4);
                 w0 /= sum; w1 /= sum; w2 /= sum;
 
@@ -530,6 +555,9 @@ Shader "SailingGame/IslandTerrain"
                 gAltXZ = xz;
                 gAltY = i.positionOS.y;
                 gSide = side;
+                gForeign = 0.0;
+                [branch] if (_Foreign.x > 0.0 && (RockForeignSlice(i0) != 0xFFFFu || RockForeignSlice(i1) != 0xFFFFu || RockForeignSlice(i2) != 0xFFFFu))
+                    gForeign = RockForeignShare(float3(xz.x, TrueHeightOS(xz, i.positionOS.y), xz.y)) * _Foreign.x * (0.45 + 0.55 * side);
                 float3 V = normalize(GetCameraPositionWS() - i.positionWS);
                 gPom = 1.0 - smoothstep(_Parallax.y * 0.5, _Parallax.y, viewDist);
                 float2 dxT = ddx(xz), dyT = ddy(xz), dxX = ddx(zy), dyX = ddy(zy), dxZ = ddx(xy), dyZ = ddy(xy);
@@ -741,6 +769,37 @@ Shader "SailingGame/IslandTerrain"
                 return TransformObjectToHClip(v.positionOS.xyz);
             }
             half fragDepth(float4 positionCS : SV_POSITION) : SV_Target { return positionCS.z; }
+            ENDHLSL
+        }
+
+        // #116 (2026-12-13): the terrain's own depth prepass (Core/TerrainPrepass draws it before the opaques, into the
+        // camera's own depth, MSAA or not). The lit pass then shades only what is seen: the GPU throws the hidden pixels
+        // away before the fragment (early-Z): hills behind hills, the far side of a slope, the floor. Bench by the island,
+        // MSAA 1× with URP's priming: 65 → 42 ms. The position as in ForwardLit; pushed back a hair (Offset) so the
+        // lit pass's own depth is never behind it (no holes from the two programs rounding differently).
+        Pass
+        {
+            Name "TerrainPrepass"
+            Tags { "LightMode" = "TerrainPrepass" }
+            ZWrite On
+            ZTest LEqual
+            ColorMask 0
+            Offset 1, 1
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex vertPre
+            #pragma multi_compile_instancing
+            #pragma instancing_options assumeuniformscaling nomatrices nolightprobe nolightmap
+            #pragma fragment fragPre
+
+            float4 vertPre(TerrainAttr v) : SV_POSITION
+            {
+                TerrainVertex(v);
+                if (SeabedHidden(v.positionOS.xyz)) return SEABED_NAN;
+                return GetVertexPositionInputs(v.positionOS.xyz).positionCS;
+            }
+            half4 fragPre() : SV_Target { return 0; }
             ENDHLSL
         }
 
