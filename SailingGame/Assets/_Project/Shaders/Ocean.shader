@@ -306,7 +306,7 @@ Shader "SailingGame/Ocean"
                 half3 skyMirror = GlossyEnvironmentReflection(R, sqrt(roughness), 1.0);
                 [branch] if (_NightSky.x > 0.0)   // the northern lights (M17.14)
                     skyMirror += AuroraLight(R, 1.0 + 4.0 * saturate(roughness * 3.0));
-                half3 reflection = CloudReflection(posWS, R, skyMirror) * _ReflectionStrength;
+                half3 reflection = CloudReflectionMap(posWS, R, skyMirror) * _ReflectionStrength;   // #118: from the mirror maps
                 // Under a cloud's shadow the sea's mirror dims a little too: far away the sea is almost all reflection,
                 // and the clouds' shadows vanished there (2026-12-09; 0.6 before the clouds were mirrored)
                 // (toward the sun more: the glow round it, mirrored at full in the shade, read as sunshine; 2026-12-10, the user)

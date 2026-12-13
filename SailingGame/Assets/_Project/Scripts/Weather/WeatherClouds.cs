@@ -124,6 +124,10 @@ namespace SailingGame.Weather
         Material material;
         Vector4 shadowRect;   // the shadow map's place as last built
         RenderTexture detail, erosionTex, map, nearBack, farMap, farBack, shadow, anvilMap;
+        // #118: the clouds in the sea's mirror (R8), built with each map by the same kernel, swapped with it
+        RenderTexture mirror, mirrorBack, farMirror, farMirrorBack;
+        static readonly int MirrorOutId = Shader.PropertyToID("_MirrorOut"), MirrorId = Shader.PropertyToID("_CloudMirror"),
+            FarMirrorId = Shader.PropertyToID("_CloudMirrorFar");
         CloudsRenderPass pass;
         readonly StormCells storms = new StormCells(1);
         static readonly Vector3[] Up = { Vector3.up };
@@ -222,6 +226,10 @@ namespace SailingGame.Weather
             nearBack = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Map (building)");
             farMap = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Map Far");
             farBack = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Map Far (building)");
+            mirror = Map2D(MapSize, RenderTextureFormat.R8, TextureWrapMode.Clamp, "Cloud Mirror");
+            mirrorBack = Map2D(MapSize, RenderTextureFormat.R8, TextureWrapMode.Clamp, "Cloud Mirror (building)");
+            farMirror = Map2D(MapSize, RenderTextureFormat.R8, TextureWrapMode.Clamp, "Cloud Mirror Far");
+            farMirrorBack = Map2D(MapSize, RenderTextureFormat.R8, TextureWrapMode.Clamp, "Cloud Mirror Far (building)");
             shadow = Map2D(ShadowSize, RenderTextureFormat.RGHalf, TextureWrapMode.Clamp, "Cloud Shadow", true);   // its last mip: the mean, for past the map
             anvilMap = Map2D(MapSize, RenderTextureFormat.ARGBHalf, TextureWrapMode.Clamp, "Cloud Anvils");
             grid = Grid2D("Cloud Cluster Grid");
@@ -270,7 +278,7 @@ namespace SailingGame.Weather
             Shader.SetGlobalVector(ReflectId, Vector4.zero);
             void Kill(Object o) { if (o != null) Destroy(o); }
             if (rainProbePending) AsyncGPUReadback.WaitAllRequests();   // none may outlive the map it reads
-            Kill(material); Kill(detail); Kill(erosionTex); Kill(map); Kill(nearBack); Kill(farMap); Kill(farBack); Kill(shadow); Kill(anvilMap); Kill(RainMap); Kill(grid); Kill(farGrid);
+            Kill(material); Kill(detail); Kill(erosionTex); Kill(map); Kill(nearBack); Kill(farMap); Kill(farBack); Kill(mirror); Kill(mirrorBack); Kill(farMirror); Kill(farMirrorBack); Kill(shadow); Kill(anvilMap); Kill(RainMap); Kill(grid); Kill(farGrid);
         }
 
         void OnScene(Scene s, LoadSceneMode m) { skyChecked = false; blend = 1f; nearBuilt = farFront = anvilBuilt = default; nearSlice = 0; farSlice = 0; }
@@ -404,6 +412,7 @@ namespace SailingGame.Weather
             cs.SetVector(LayerId, layer);
             var cloudBase = new Vector4(Mathf.Max(baseSag, 0f), Mathf.Max(baseVary, 0f), 1f / Mathf.Max(baseVaryTile, 100f), 0f);
             cs.SetVector(BaseId, cloudBase);
+            cs.SetVector(NoiseAmountId, new Vector4(look.towers, look.smallTowers, look.billows, baseRounding));   // #118: the mirror's base edge
             cs.SetInt("_MapSize", MapSize);
             cs.SetInt("_ShadowSize", ShadowSize);
             // The cumulonimbus: in the air (it drifts), the copy of their tile nearest the camera; the march's and the
@@ -516,6 +525,8 @@ namespace SailingGame.Weather
 
             Shader.SetGlobalTexture(MapId, map);
             Shader.SetGlobalTexture(FarMapId, farMap);
+            Shader.SetGlobalTexture(MirrorId, mirror);
+            Shader.SetGlobalTexture(FarMirrorId, farMirror);
             Shader.SetGlobalVector(FarRectId, farRect);
             farReach = thrift ? Mathf.Min(fRange, 1000f * (rain.mode == RainMode.Blizzard ? rain.snow.cloudsBlizzard : rain.snow.cloudsSnow)) : fRange;
             thriftNow = thrift;
@@ -721,12 +732,14 @@ namespace SailingGame.Weather
             int rows = MapSize / nearCycleSlices;
             cs.SetInt(MapRow0Id, nearSlice * rows);
             cs.SetTexture(kMap, MapOutId, nearBack);
+            cs.SetTexture(kMap, MirrorOutId, mirrorBack);
             TimedDispatch(CloudGpuTimers.MapNear, kMap, gm, rows / 8);
             if (++nearSlice < nearCycleSlices) return;
             nearSlice = 0;
             if (nearBuilt.valid && nearCycleFinal && NewClouds(nearCycleParams, nearShownParams)) PanoRedraw("near map: new clouds");
             nearShownParams = nearCycleParams;
             (map, nearBack) = (nearBack, map);
+            (mirror, mirrorBack) = (mirrorBack, mirror);
             nearBuilt = new BuiltMap(nearCycleRect, nearCycleDrift);
             if (rain != null) BuildRain(rain, gm);   // from the new map, with its square and drift (set above)
         }
@@ -746,12 +759,14 @@ namespace SailingGame.Weather
             int rows = MapSize / farCycleSlices;
             cs.SetInt(MapRow0Id, farSlice * rows);
             cs.SetTexture(kMap, MapOutId, farBack);
+            cs.SetTexture(kMap, MirrorOutId, farMirrorBack);
             TimedDispatch(CloudGpuTimers.MapFar, kMap, gm, rows / 8);
             if (++farSlice < farCycleSlices) return;
             farSlice = 0;
             if (farFront.valid && farCycleFinal && NewClouds(farCycleParams, farShownParams)) PanoRedraw("far map: new clouds");
             farShownParams = farCycleParams;
             (farMap, farBack) = (farBack, farMap);
+            (farMirror, farMirrorBack) = (farMirrorBack, farMirror);
             farFront = new BuiltMap(farCycleRect, farCycleDrift);
         }
 
