@@ -68,14 +68,13 @@ namespace SailingGame.Ship
         /// in, waves and all; design draft when she floats as built (read only: the "sits low" diagnostic, ShipDamage, M3.5).</summary>
         public float MeanSubmergence { get; private set; }
 
-        // RealSea (fix on trial, M8.9): set up for the flag as it was then; added heave mass share Ca / (1 + Ca), 0 = off
-        bool realSea;
+        // The heavy hull (M8.9): added heave mass share Ca / (1 + Ca)
         float heaveAddedShare, liftRest;   // liftRest: slow mean of the push off the weights she is known to carry, N
         ShipDamage loads;
         ShipMasts wrecks;
-        float smoothAlong;    // m: the water is read this far fore and aft of each point too (0 = off)
+        float smoothAlong;    // m: the water is read this far fore and aft of each point too
 
-        /// <summary>Metacentric height of this model, m (RealSea on: after the centre of mass is raised; for the log).</summary>
+        /// <summary>Metacentric height of this model, m, after the centre of mass is raised (M8.9; ShipMasts' roll stiffness, the log).</summary>
         public float MetacentricHeight { get; private set; }
 
         void Awake()
@@ -84,14 +83,6 @@ namespace SailingGame.Ship
             hull = GetComponent<ShipHull>();
             Setup();
         }
-
-        void OnEnable()
-        {
-            SailingGame.Core.RealSea.Changed += OnRealSea;
-            OnRealSea();   // switched while she was off (sunk, brought back)
-        }
-        void OnDisable() => SailingGame.Core.RealSea.Changed -= OnRealSea;
-        void OnRealSea() { if (rb != null && realSea != SailingGame.Core.RealSea.On) Setup(); }
 
         void OnValidate()
         {
@@ -129,25 +120,7 @@ namespace SailingGame.Ship
 
             float cz = (hull.zMin + hull.zMax) * 0.5f;
             pointArea = waterplaneArea / localPoints.Length;
-            realSea = SailingGame.Core.RealSea.On;
-            if (realSea)
-            {
-                SetupRealSea(mass, beam, length, cz);
-                return;
-            }
-            heaveAddedShare = 0f;
-            smoothAlong = 0f;
-            rb.centerOfMass = new Vector3(hull.centerX, hull.waterlineY - centerOfMassBelowWaterline, cz);
-
-            // Inertia from typical radii of gyration of a ship
-            float kRoll = 0.35f * beam, kPitch = 0.25f * length, kYaw = 0.27f * length;
-            rb.inertiaTensor = new Vector3(mass * kPitch * kPitch, mass * kYaw * kYaw, mass * kRoll * kRoll);
-            rb.inertiaTensorRotation = Quaternion.identity;
-
-            float stiffness = WaterDensity * Physics.gravity.magnitude * waterplaneArea; // N per m of sinkage
-            float criticalDamping = 2f * Mathf.Sqrt(stiffness * mass);
-            pointDamping = damping * criticalDamping / localPoints.Length;
-            MetacentricHeight = Metacentric(centerOfMassBelowWaterline, waterplaneArea);
+            SetupMass(mass, beam, length, cz);
         }
 
         /// <summary>
@@ -164,13 +137,14 @@ namespace SailingGame.Ship
         }
 
         /// <summary>
-        /// RealSea (M8.9): the centre of mass halfway up to the waterline (not above a metacentric height of
-        /// RealSea.MinMetacentricHeight × beam), roll gyration 0.45 B, the water's added mass (roll inertia +20%, heave
+        /// The heavy hull (M8.9, since 2026-12-13; was: the centre of mass at the scene's centerOfMassBelowWaterline, roll
+        /// gyration 0.35 B, no added mass): the centre of mass halfway up to the waterline (not above a metacentric height
+        /// of RealSea.MinMetacentricHeight × beam), roll gyration 0.45 B, the water's added mass (roll inertia +20%, heave
         /// mass and pitch inertia +80%), and the point damping × √1.8, so the damping ratio of heave and pitch stays as it
         /// was (roll's grows). The added heave mass is a force at the centre of mass each step (FixedUpdate); roll and pitch
         /// take it in the inertia tensor.
         /// </summary>
-        void SetupRealSea(float mass, float beam, float length, float cz)
+        void SetupMass(float mass, float beam, float length, float cz)
         {
             float waterplaneArea = pointArea * localPoints.Length;
             float below = centerOfMassBelowWaterline * SailingGame.Core.RealSea.CenterOfMassDepth;
@@ -203,7 +177,7 @@ namespace SailingGame.Ship
             float tRoll = 2f * Mathf.PI * Mathf.Sqrt(mass * kRoll * kRoll * addRoll / rollK);
             float tPitch = pitchK > 0f ? 2f * Mathf.PI * Mathf.Sqrt(mass * kPitch * kPitch * addHP / pitchK) : 0f;
             float tHeave = 2f * Mathf.PI * Mathf.Sqrt(mass * addHP / stiffness);
-            if (!SailingGame.Core.Looks.Off) Debug.Log($"[Buoyancy] {name}: RealSea (M8.9) — centre of mass {below:F2} m under the waterline (scene {centerOfMassBelowWaterline:F2}), " +
+            if (!SailingGame.Core.Looks.Off) Debug.Log($"[Buoyancy] {name}: M8.9 — centre of mass {below:F2} m under the waterline (scene {centerOfMassBelowWaterline:F2}), " +
                       $"GM {MetacentricHeight:F2} m, periods roll {tRoll:F1} s, pitch {tPitch:F1} s, heave {tHeave:F1} s");
         }
 

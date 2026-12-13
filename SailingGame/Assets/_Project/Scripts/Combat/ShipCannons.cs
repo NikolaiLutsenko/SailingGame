@@ -1206,8 +1206,8 @@ namespace SailingGame.Combat
                 if (heelKick > 0f)
                 {
                     float share = Mathf.Min(1f, heelKickBroadside / (float)Mathf.Max(1, GunsOnSide(c.side)));
-                    // RealSea (M8.9): × RealSea.HeelKick — her longer roll period turned the same kick into twice the heel
-                    float kick = SailingGame.Core.RealSea.On ? heelKick * SailingGame.Core.RealSea.HeelKick : heelKick;
+                    // M8.9: × RealSea.HeelKick — her longer roll period turned the same kick into twice the heel
+                    float kick = heelKick * SailingGame.Core.RealSea.HeelKick;
                     body.AddTorque(Vector3.Cross(Vector3.up, back) * (kick * share * Mathf.Deg2Rad), ForceMode.VelocityChange);
                 }
             }

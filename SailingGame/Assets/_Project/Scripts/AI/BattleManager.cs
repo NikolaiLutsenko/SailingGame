@@ -157,7 +157,7 @@ namespace SailingGame.AI
         /// <summary>
         /// The battle's own fixes on trial (ShipAI.BattleLevel, M20.11): at the arena as it set them; in the game those of the
         /// -botFix key, else of the settings (taken here, from this battle on). LongGuns (M1.1, M5.6): one ammo profile for
-        /// the whole battle, every ship's guns — logged once. RealSea (M8.9): the sea, every hull, helm and the camera.
+        /// the whole battle, every ship's guns — logged once.
         /// </summary>
         void SetBattleFixes()
         {
@@ -166,14 +166,6 @@ namespace SailingGame.AI
                 ShipAI.TakeChosenFixes();   // before the ships' ResetBrain, which takes DefaultFixes
                 battleFixes = ShipAI.DefaultFixes & ShipAI.BattleLevel;
             }
-            // RealSea (M8.9, #134): the sea's spectrum and every hull's mass and inertia follow (RealSea.Changed); the helm
-            // and the bot's models read it live
-            bool realSea = (battleFixes & ShipAI.Fix.RealSea) != 0;
-            if (realSea != SailingGame.Core.RealSea.On)
-                Debug.Log($"[Battle] fix RealSea on trial {(realSea ? "on" : "off")} (M8.9): waves ×0.6 in height, choppiness 0.8, " +
-                          "the hull's water over L/6; centre of mass halfway up, added mass, roll gyration 0.45 B; rudder 5.5 s, slow swing, " +
-                          "way ×5 / ×6 slower, keel 0.7 1/s; camera pivot smoothed");
-            SailingGame.Core.RealSea.Set(realSea);
             bool longGuns = (battleFixes & ShipAI.Fix.LongGuns) != 0;
             AmmoType.SetLongGuns(longGuns);
             if (!longGuns) return;

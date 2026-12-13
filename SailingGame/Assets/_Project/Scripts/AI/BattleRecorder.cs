@@ -458,7 +458,6 @@ namespace SailingGame.AI
             if (isl != null && isl.Map != null) { Int("mapSeed", isl.lastSeed); Str("mapTheme", isl.Map.theme.ToString()); }
             Bool("arena", !string.IsNullOrEmpty(ArenaDir));
             if (Combat.AmmoType.LongGuns) Bool("longGuns", true);
-            if (SailingGame.Core.RealSea.On) Bool("realSea", true);   // M8.9 trial: another sea and other hulls
             End();
         }
 

@@ -294,15 +294,10 @@ namespace SailingGame.Ship
             // Only a ship clearly going astern steers reversed (stopped head to wind it still answers the helm, slowly)
             float desiredYawRate = rudder * turnRate * (speed < -0.5f ? -1f : 1f);
             float yawRate = rb.angularVelocity.y;
-            float yawAccel;
-            if (SailingGame.Core.RealSea.On)
-                // RealSea (M8.9): the swing closes on the asked rate at YawGain 1/s, its change at most YawAccelMax rad/s²
-                // (both × RealSea.YawScale for a short hull); the water's resistance (angular damping) on the swing she
-                // has is paid back on top, so the rate asked is the rate reached
-                yawAccel = Mathf.Clamp((desiredYawRate - yawRate) * YawGain, -YawAccelMax, YawAccelMax) + yawRate * rb.angularDamping;
-            else
-                // Feed-forward the water's resistance to turning (angular damping), so the ship really reaches the asked rate
-                yawAccel = Mathf.Clamp((desiredYawRate - yawRate) * 1.5f + desiredYawRate * rb.angularDamping, -0.08f, 0.08f);
+            // M8.9: the swing closes on the asked rate at YawGain 1/s, its change at most YawAccelMax rad/s² (both
+            // × RealSea.YawScale for a short hull); the water's resistance (angular damping) on the swing she has is paid
+            // back on top, so the rate asked is the rate reached. Before 2026-12-13: gain 1.5 1/s, at most 0.08 rad/s²
+            float yawAccel = Mathf.Clamp((desiredYawRate - yawRate) * YawGain, -YawAccelMax, YawAccelMax) + yawRate * rb.angularDamping;
             rb.AddTorque(Vector3.up * yawAccel, ForceMode.Acceleration);
 
             float target = Mathf.Max(targetSpeed, 0f);
@@ -318,11 +313,13 @@ namespace SailingGame.Ship
 
         /// <summary>
         /// 2026-12-13 (the user: "add inertia to the ship when sails are set / taken in", M7.7): gaining way she is this many
-        /// times slower than the sails' push alone made her (0 → 90% of 10 m/s: 3.5 → 5.9 s)...
+        /// times slower than the sails' push alone made her (0 → 90% of 10 m/s: 3.5 → 5.9 s; × 1.7, and since the same day's
+        /// M8.9 × 5: 17.4 s)...
         /// </summary>
-        public const float GainSlower = 1.7f;
-        /// <summary>...and losing it, with the sails taken in, this many times slower than the water's drag alone (10 → 5 m/s: 1.7 → 3.5 s).</summary>
-        public const float CoastSlower = 2f;
+        public const float GainSlower = SailingGame.Core.RealSea.GainSlower;
+        /// <summary>...and losing it, with the sails taken in, this many times slower than the water's drag alone (10 → 5 m/s:
+        /// 1.7 → 3.5 s at × 2; M8.9 × 6: 10.4 s).</summary>
+        public const float CoastSlower = SailingGame.Core.RealSea.CoastSlower;
 
         /// <summary>
         /// How fast her way through the water changes, m/s² (+ gaining), at <paramref name="speed"/> toward
@@ -339,33 +336,31 @@ namespace SailingGame.Ship
             // The push (as before 2026-12-13) against the drag a physics step really takes: zero at her old top speed
             float net = (target > 0f ? Mathf.Max(0f, target * drag + extra) : 0f) - WaterTake(drag) * speed;
             if (speed <= 0f) return net;
-            // RealSea on trial (M8.9): a heavier hull — 5× / 6× (0 → 90% of 10 m/s ~17 s)
-            bool real = SailingGame.Core.RealSea.On;
-            if (net > 0f) return net / (real ? SailingGame.Core.RealSea.GainSlower : GainSlower);
-            return carry ? net / (real ? SailingGame.Core.RealSea.CoastSlower : CoastSlower) : net;
+            if (net > 0f) return net / GainSlower;
+            return carry ? net / CoastSlower : net;
         }
 
-        // ------------------------------------------------------------------ RealSea on trial (MECHANICS.md M8.9)
+        // ------------------------------------------------------------------ the heavy hull's helm (MECHANICS.md M8.9)
 
-        /// <summary>Seconds to move the rudder from centre to hard over: rudderTime, or RealSea's while that fix is on.</summary>
-        public float RudderTime => SailingGame.Core.RealSea.On ? SailingGame.Core.RealSea.RudderTime : rudderTime;
-        /// <summary>The keel's resistance to sideways drift, 1/s: lateralDrag, or RealSea's.</summary>
-        public float LateralDrag => SailingGame.Core.RealSea.On ? SailingGame.Core.RealSea.LateralDrag : lateralDrag;
+        /// <summary>Seconds to move the rudder from centre to hard over: RealSea.RudderTime (5.5), over the scene's rudderTime (1.5).</summary>
+        public float RudderTime => SailingGame.Core.RealSea.RudderTime;
+        /// <summary>The keel's resistance to sideways drift, 1/s: RealSea.LateralDrag (0.7), over the scene's lateralDrag (1.5).</summary>
+        public float LateralDrag => SailingGame.Core.RealSea.LateralDrag;
         float HullLength => hull != null ? hull.Length : SailingGame.Core.RealSea.YawLength;
-        /// <summary>RealSea: the yaw rate closes on the asked one at this rate, 1/s (a short hull quicker).</summary>
+        /// <summary>The yaw rate closes on the asked one at this rate, 1/s (a short hull quicker).</summary>
         public float YawGain => SailingGame.Core.RealSea.YawGain * SailingGame.Core.RealSea.YawScale(HullLength);
-        /// <summary>RealSea: the yaw rate changes by at most this, rad/s².</summary>
+        /// <summary>The yaw rate changes by at most this, rad/s².</summary>
         public float YawAccelMax => SailingGame.Core.RealSea.YawAccelMax * SailingGame.Core.RealSea.YawScale(HullLength);
 
         /// <summary>
-        /// The seconds RealSea's slower helm and swing add to a turn's start (and to the swing carrying on once the helm
-        /// eases): the rudder going over (half its time) and the swing closing on the rate (1 / gain) — or the rate's
-        /// limit, if the rate asked grows faster than it allows — against the same of the plain helm (half of rudderTime,
-        /// 1 / (1.5 + angular damping)). 0 with the fix off. The bot's turn models add it (TurnTime, TurnPath, Steer).
+        /// The seconds the heavy hull's slow helm and swing (M8.9) add to a turn's start (and to the swing carrying on once
+        /// the helm eases): the rudder going over (half its time) and the swing closing on the rate (1 / gain) — or the
+        /// rate's limit, if the rate asked grows faster than it allows — against the same of the old quick helm the bot's
+        /// base reckoning was tuned for (half of the scene's rudderTime, 1 / (1.5 + angular damping)). The bot's turn
+        /// models add it (TurnTime, TurnPath, Steer).
         /// </summary>
         public float YawLagExtra(float rateDeg)
         {
-            if (!SailingGame.Core.RealSea.On) return 0f;
             float damp = rb != null ? rb.angularDamping : 0.5f;
             float ramp = Mathf.Max(RudderTime, Mathf.Abs(rateDeg) * Mathf.Deg2Rad / Mathf.Max(YawAccelMax, 1e-4f));
             float real = 0.5f * ramp + 1f / Mathf.Max(YawGain, 0.05f);
@@ -374,8 +369,8 @@ namespace SailingGame.Ship
         }
 
         /// <summary>The bot's reckoning of the time a turn takes to get going, s (M6.7.1): 0.7 × the rudder's time + 0.8,
-        /// and RealSea's extra lag (<see cref="YawLagExtra"/>) while it is on.</summary>
-        public float TurnLag(float rateDeg) => SailingGame.Core.RealSea.On ? rudderTime * 0.7f + 0.8f + YawLagExtra(rateDeg) : rudderTime * 0.7f + 0.8f;
+        /// and the heavy hull's extra lag (<see cref="YawLagExtra"/>, M8.9).</summary>
+        public float TurnLag(float rateDeg) => rudderTime * 0.7f + 0.8f + YawLagExtra(rateDeg);
 
         /// <summary>The drag a physics step takes off her way, per m/s (the damping comes off after the push).</summary>
         static float WaterTake(float damp) => damp / Mathf.Max(1f - damp * Time.fixedDeltaTime, 0.5f);

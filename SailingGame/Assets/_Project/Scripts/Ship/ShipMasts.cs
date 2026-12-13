@@ -106,14 +106,14 @@ namespace SailingGame.Ship
         static readonly int RngPart = BattleRng.Key("part");
         float rollStiffness;   // N·m per radian of heel
         ShipBuoyancy floats;
-        /// <summary>The hull's resistance to heeling, N·m per radian (from the waterline's widths). RealSea on (M8.9): the
-        /// hull's real righting stiffness m·g·GM (ShipBuoyancy.MetacentricHeight), so the wind and a wreck over the side
-        /// heel her as much as they are meant to (with the old number she heeled 1.0–1.1× the designed heel, small ships ~2×).</summary>
+        /// <summary>The hull's resistance to heeling, N·m per radian: since 2026-12-13 (M8.9) the hull's real righting
+        /// stiffness m·g·GM (ShipBuoyancy.MetacentricHeight), so the wind and a wreck over the side heel her as much as they
+        /// are meant to; the waterline's widths (the old number) only while the hull has none.</summary>
         public float RollStiffness
         {
             get
             {
-                if (rollStiffness <= 0f || !SailingGame.Core.RealSea.On) return rollStiffness;
+                if (rollStiffness <= 0f) return rollStiffness;
                 if (floats == null && !TryGetComponent(out floats)) return rollStiffness;
                 if (rb == null || floats.MetacentricHeight <= 0f) return rollStiffness;
                 return rb.mass * Physics.gravity.magnitude * floats.MetacentricHeight;

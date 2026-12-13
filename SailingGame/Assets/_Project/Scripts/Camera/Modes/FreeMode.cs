@@ -58,19 +58,19 @@ namespace SailingGame.CameraControl
 
         float relYaw, pitch, distance;
         float heading, headingVel, curYaw, curPitch, curDistance, curScreenX, screenXVel;
-        // RealSea on trial (MECHANICS.md M8.9): the pivot's height follows the ship's heave over RealSea.CameraHeave s
+        // MECHANICS.md M8.9: the pivot's height follows the ship's heave over RealSea.CameraHeave s
         float pivotY, pivotYVel;
-        bool realSeaSeen;
+        bool pivotSet;
 
-        /// <summary>The start height angle: startPitch, or RealSea's while that fix is on (M8.9).</summary>
-        float StartPitch => SailingGame.Core.RealSea.On ? SailingGame.Core.RealSea.CameraStartPitch : startPitch;
-        static bool SmoothHeave => SailingGame.Core.RealSea.On && !SailingGame.Core.Looks.Off;
+        /// <summary>The start height angle (M8.9: RealSea.CameraStartPitch, over the scene's startPitch).</summary>
+        static float StartPitch => SailingGame.Core.RealSea.CameraStartPitch;
 
-        /// <summary>The point the camera circles: over the ship, its height smoothed with RealSea on.</summary>
+        /// <summary>The point the camera circles: over the ship, its height smoothed (M8.9).</summary>
         Vector3 Pivot(CameraContext ctx, float dt)
         {
             Vector3 p = ctx.Ship.position + pivotOffset;
-            if (!SmoothHeave) return p;
+            if (SailingGame.Core.Looks.Off) return p;
+            if (!pivotSet) SnapPivot(ctx);
             if (dt > 0f) pivotY = Mathf.SmoothDamp(pivotY, p.y, ref pivotYVel, SailingGame.Core.RealSea.CameraHeave, Mathf.Infinity, dt);
             p.y = pivotY;
             return p;
@@ -80,7 +80,7 @@ namespace SailingGame.CameraControl
         {
             pivotY = ctx.Ship != null ? ctx.Ship.position.y + pivotOffset.y : 0f;
             pivotYVel = 0f;
-            realSeaSeen = SailingGame.Core.RealSea.On;
+            pivotSet = ctx.Ship != null;
         }
 
         /// <summary>Puts the camera at its start place right away.</summary>
@@ -117,12 +117,6 @@ namespace SailingGame.CameraControl
 
         public CameraPose Tick(CameraContext ctx, in CameraInputFrame input, float dt)
         {
-            // RealSea switched at a battle's start (M8.9): its start height angle once; the player turns it as he likes after
-            if (realSeaSeen != SailingGame.Core.RealSea.On)
-            {
-                SnapPivot(ctx);
-                pitch = StartPitch;
-            }
             if (input.look)
             {
                 relYaw += input.lookDelta.x * lookSensitivity;

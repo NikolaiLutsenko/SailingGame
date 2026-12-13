@@ -48,13 +48,12 @@ namespace SailingGame.Ocean
         /// 2026-12-12 (user, #109): waves ÷1.5 in height = energy ×(1/1.5)² = 4/9. MECHANICS.md → M8.1.
         /// </summary>
         public const float SpectrumEnergyScale = 4f / 9f;
-        /// <summary>RealSea on trial (M8.9): the energy × RealSea.WaveEnergy more (height × 0.6), the same for both seas.</summary>
-        float SpectrumScale => SailingGame.Core.RealSea.On ? heightScale * SpectrumEnergyScale * SailingGame.Core.RealSea.WaveEnergy
-                                                           : heightScale * SpectrumEnergyScale;
+        /// <summary>2026-12-13 (M8.9, #134): the energy × RealSea.WaveEnergy more (height × 0.6), the same for both seas.</summary>
+        float SpectrumScale => heightScale * SpectrumEnergyScale * SailingGame.Core.RealSea.WaveEnergy;
         [Tooltip("Horizontal displacement. Higher = sharper crests")]
         [Range(0f, 2f)] public float choppiness = 1.1f;
-        /// <summary>The choppiness in use: the scene's, or RealSea's (M8.9) while that fix is on.</summary>
-        float Lambda => SailingGame.Core.RealSea.On ? SailingGame.Core.RealSea.Choppiness : choppiness;
+        /// <summary>The choppiness in use: RealSea's (M8.9, 0.8), over the scene's <see cref="choppiness"/>.</summary>
+        float Lambda => SailingGame.Core.RealSea.Choppiness;
         [Tooltip("Suppresses very short waves")]
         [Range(0f, 0.2f)] public float shortWavesFade = 0.02f;
         [Range(1f, 7f)] public float peakEnhancement = 3.3f;
@@ -145,18 +144,13 @@ namespace SailingGame.Ocean
             spectrumDirty = true;
             firstFrame = true;
             CreateResources();
-            SailingGame.Core.RealSea.Changed += OnRealSea;
 #if UNITY_EDITOR
             EditorApplication.update += EditorTick;
 #endif
         }
 
-        /// <summary>RealSea switched (M8.9, a battle's start): the waves' amplitudes are made anew for its heights at the next step.</summary>
-        void OnRealSea() => spectrumDirty = true;
-
         void OnDisable()
         {
-            SailingGame.Core.RealSea.Changed -= OnRealSea;
 #if UNITY_EDITOR
             EditorApplication.update -= EditorTick;
 #endif
