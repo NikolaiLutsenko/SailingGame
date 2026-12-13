@@ -265,7 +265,14 @@ namespace SailingGame.AI
         // men killed, hull HP, guns dismounted. Starting values from the logged battles of 2026-12-07
         // 2026-12-10: the HP is kept for a hull of toughness 1 (× the target's toughness when learnt, ÷ when used): what
         // was learnt on a frigate held for a three-decker
-        static readonly Vector3[] perHit = { new Vector3(0.9f, 12f, 0.1f), new Vector3(0.5f, 2.2f, 0.03f), new Vector3(0.4f, 0.4f, 0.01f) };
+        /// <summary>His first guess of what a hit at full force does (men, hull HP, guns) by shot, before any is seen: the
+        /// numbers before v45 × AmmoType.HitScale (2026-12-13, v45: every hit 20% harder, M1.1).</summary>
+        static readonly Vector3[] PerHitSeed =
+        {
+            new Vector3(0.9f, 12f, 0.1f) * AmmoType.HitScale, new Vector3(0.5f, 2.2f, 0.03f) * AmmoType.HitScale,
+            new Vector3(0.4f, 0.4f, 0.01f) * AmmoType.HitScale,
+        };
+        static readonly Vector3[] perHit = (Vector3[])PerHitSeed.Clone();   // after PerHitSeed: statics start in this order
         static bool learning;
 
         // Gunnery table per shot kind (built from the real ballistics): by distance — time of flight, speed and descent at
@@ -961,7 +968,7 @@ namespace SailingGame.AI
             {
                 seededFor = null;
                 SeedFromKnowledge();
-                perHit[0] = new Vector3(0.9f, 12f, 0.1f); perHit[1] = new Vector3(0.5f, 2.2f, 0.03f); perHit[2] = new Vector3(0.4f, 0.4f, 0.01f);
+                for (int k = 0; k < perHit.Length; k++) perHit[k] = PerHitSeed[k];
             }
             retreatCheckAt = -1f; retreatStuck = cantRunNoted = false;
             escaping = false; escapeClearSince = -1f; escapeSince = escapeNotedAt = -99f; escapeSign = 0; escapeSail = 1f; skirting = false; skirtSign = 0; skirtNotedAt = -99f; skirtBowSince = -1f; offGroundNotedAt = -99f; offGroundUntil = -99f;
@@ -2280,9 +2287,41 @@ namespace SailingGame.AI
             float twa = wind.TrueWindAngle(Dir(h + sign * d * 0.5f));
             if (twa < 30f) eye = true;
             float target = helm.PolarSpeed(twa, wind.Speed) * sail * power;
-            v = target > v ? Mathf.Min(target, v + helm.maxAcceleration * 0.7f * dt) : Mathf.Max(target, v * Mathf.Exp(-drag * dt));
+            v = WayAfter(v, target, drag, dt);
             t += dt;
             h += sign * d;
+        }
+
+        /// <summary>
+        /// Her way after <paramref name="dt"/> s toward <paramref name="target"/> m/s, by the same law as the physics
+        /// (ShipHelmControl.WayRate: the hull carries its way, M7.7, v45), in steps of at most 0.5 s, never past the target.
+        /// </summary>
+        float WayAfter(float v, float target, float drag, float dt)
+        {
+            int n = Mathf.Clamp(Mathf.CeilToInt(dt / 0.5f), 1, 60);
+            float h = dt / n;
+            for (int i = 0; i < n; i++)
+            {
+                float nv = v + helm.WayRate(v, target, drag) * h;
+                v = v < target ? Mathf.Min(nv, target) : Mathf.Max(nv, target);
+                if (Mathf.Abs(v - target) < 1e-3f) break;
+            }
+            return Mathf.Max(v, 0f);
+        }
+
+        /// <summary>Seconds to get 90% of the way lost back, from <paramref name="from"/> to <paramref name="to"/> m/s, by the
+        /// physics' law (ShipHelmControl.WayRate, M7.7, v45); 0 when there is none to get back.</summary>
+        float WayBackTime(float from, float to, float drag)
+        {
+            if (to <= from + 0.01f) return 0f;
+            float goal = from + 0.9f * (to - from), v = Mathf.Max(from, 0f), t = 0f;
+            const float dt = 0.25f;
+            while (v < goal && t < 60f)
+            {
+                v += Mathf.Max(helm.WayRate(v, to, drag), 0.01f) * dt;
+                t += dt;
+            }
+            return t;
         }
 
         // The whole circle walked once each way from the present heading, in TurnPath's own 5° steps: the time, speed and
@@ -3157,14 +3196,14 @@ namespace SailingGame.AI
                 v[k] += 0.15f * d.ShockFor(e.x) / ShipDamage.ShockMax;
                 // 2026-12-11 (M6.4, v25): chain — her rig as a share of her defeat. It was a small sum on top (0.004 a hit),
                 // 7-15 times under round shot at any range: 21 chain broadsides in 630 arena battles. Now: the share of her
-                // rig these hits take (a hit ≈ 30 section HP at full force, through her rig's toughness, of all her
-                // masts' HP) × what her whole rig is worth to this captain (RigWorth)
+                // rig these hits take (a hit ≈ 30 section HP at full force — × AmmoType.HitScale since v45, 2026-12-13 —
+                // through her rig's toughness, of all her masts' HP) × what her whole rig is worth to this captain (RigWorth)
                 if ((AmmoKind)k == AmmoKind.Chain)
                 {
                     float rigHP = Mathf.Max(d.rigToughness, 0.1f) * Mathf.Max(d.sectionHP, 1f) * Mathf.Max(d.MastCount, 1);
-                    v[k] += Mathf.Min(hits * 30f * force / rigHP, d.RigHealth) * RigWorth(speedEdge, opening);
+                    v[k] += Mathf.Min(hits * 30f * AmmoType.HitScale * force / rigHP, d.RigHealth) * RigWorth(speedEdge, opening);
                 }
-                // Per minute, not per broadside: a shot that loads faster fires more often (grape 7 s, round 10, chain 15)
+                // Per minute, not per broadside: a shot that loads faster fires more often (its reloadMultiplier × the base reload)
                 v[k] *= 60f / Mathf.Max(cannons.reloadTime * Mathf.Max(a.reloadMultiplier, 0.1f), 1f);
                 // 2026-12-10 (M4.1): she is faster — grape among her sail handlers slows her sail work (worth +30% while
                 // she still has them)
@@ -4418,20 +4457,22 @@ namespace SailingGame.AI
             float power = damage != null ? Mathf.Max(damage.SailPower, 0.05f) : 1f;
             float vFull = helm.PolarSpeed(wind.TrueWindAngle(dir), wind.Speed) * power;
             float vOrder = vFull * AreaAt(tier);
-            float accel = Mathf.Max(helm.maxAcceleration * helm.DamageAccelerationFactor, 0.1f);
+            float drag = rb != null ? rb.linearDamping : 0.4f;
             // v41 (2026-12-12, M6.7.2): the turn as it really goes (TurnSim) — the canvas comes in over the furl time and
             // the way follows it, the turn rate by both at every step. It was: the mean of the way now and the way after,
             // the canvas in at once. Run v40_check: 8264 times (20.7 a battle) he took sail in reckoning 20 s against 26;
             // turns of 60°+ from 7+ m/s took 30.7 s per 90° with sail taken in (least way 4.6 m/s) and 24.8 s without
             // (8.3 m/s). Less sail only when it is clearly cheaper: by a tenth and a second
             float tOrder = TurnSim(turnLeft, AreaAt(tier), vFull, out float vEndOrder);
-            float costOrder = tOrder + need * Mathf.Max(vOrder - vEndOrder, 0f) / accel;
+            // v45 (2026-12-13, M7.7): the way back as the physics gives it (WayRate: 90% of what was lost), not the speed lost
+            // over the full push
+            float costOrder = tOrder + need * WayBackTime(vEndOrder, vOrder, drag);
             float best = tier, bestCost = costOrder, tBest = tOrder;
             for (int t = Mathf.RoundToInt(tier * 3f) - 1; t >= 1; t--)
             {
                 float s = t / 3f;
                 float tTurn = TurnSim(turnLeft, AreaAt(s), vFull, out float vEnd);
-                float cost = tTurn + need * Mathf.Max(vOrder - vEnd, 0f) / accel;
+                float cost = tTurn + need * WayBackTime(vEnd, vOrder, drag);
                 if (cost < costOrder * 0.9f - 1f && cost < bestCost - 0.01f) { bestCost = cost; best = s; tBest = tTurn; }
             }
             turnSailUntil = Time.time + 6f;
@@ -4458,13 +4499,13 @@ namespace SailingGame.AI
             var sl = helm.Sails;
             float over = sl != null ? (areaTo < a ? sl.furlTime : sl.setTime) : 1f;
             float aRate = Mathf.Abs(areaTo - a) / Mathf.Max(over, 0.1f);
-            float damp = rb.linearDamping, maxAcc = helm.maxAcceleration, gain = maxAcc * helm.DamageAccelerationFactor;
+            float damp = rb.linearDamping;
             const float dt = 0.5f;
             while (done < turnLeft && t < 120f)
             {
                 a = Mathf.MoveTowards(a, areaTo, aRate * dt);
                 float vTo = vFull * a;
-                v = Mathf.Max(v + (damp * (vTo - v) + Mathf.Clamp((vTo - v) * 0.5f, -maxAcc, gain)) * dt, 0f);
+                v = WayAfter(v, vTo, damp, dt);   // v45 (M7.7): the physics' own law (was the push before the hull carried its way)
                 done += Mathf.Max(helm.TurnRateAt(v, a) * 0.8f, 0.3f) * dt;
                 t += dt;
             }
