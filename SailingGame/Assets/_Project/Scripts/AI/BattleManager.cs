@@ -73,6 +73,14 @@ namespace SailingGame.AI
         /// <summary>+2: the enemy escaped; -2: the player escaped (0 while it goes on).</summary>
         int escaped;
         float farSince = -1f, lastHit;
+        // Fix QuietApart (ShipAI.Fix, M20.11, 2026-12-13): the last time the two were within QuietNear of each other, and
+        // whether "quiet by the hits but near lately" was logged for this stretch
+        float lastNear;
+        bool quietNearNoted;
+        /// <summary>Fix QuietApart: within this they are still at it, hits or not, m.</summary>
+        const float QuietNear = 350f;
+        /// <summary>Fix QuietApart: quiet anyway this long after the last hit, whatever the distance meanwhile, s.</summary>
+        const float QuietCap = 300f;
 
         GUIStyle bigStyle, smallStyle;
         float startedAt;
@@ -160,6 +168,8 @@ namespace SailingGame.AI
             escaped = 0;
             farSince = -1f;
             lastHit = Time.time;
+            lastNear = Time.time;   // Fix QuietApart: nothing from the previous battle (M20.12)
+            quietNearNoted = false;
             met = false;
             if (player == null) return;
             // A new battle after the first: the player's ship is repaired (where she is; brought back if she sank)
@@ -405,6 +415,25 @@ namespace SailingGame.AI
             else farSince = -1f;
             bool far = farSince >= 0f && Time.time - farSince >= escapeTime;
             bool quiet = Time.time - lastHit >= quietTime && dist > quietDistance;
+            if ((battleFixes & ShipAI.Fix.QuietApart) != 0)
+            {
+                // Fix QuietApart (v44_main: battles "broke off" while they had been within 350 m a moment before and only
+                // stopped hitting while manoeuvring): quiet from the later of the last hit and the last time within 350 m,
+                // and quiet anyway QuietCap after the last hit
+                if (dist <= QuietNear) lastNear = Time.time;
+                float now = Time.time;
+                bool byHits = now - lastHit >= quietTime && dist > quietDistance;
+                quiet = dist > quietDistance && (now - Mathf.Max(lastHit, lastNear) >= quietTime || now - lastHit >= QuietCap);
+                if (byHits && !quiet)
+                {
+                    if (!quietNearNoted)
+                    {
+                        quietNearNoted = true;
+                        Debug.Log($"[Battle] quiet {now - lastHit:F0} s but under {QuietNear:F0} m {now - lastNear:F0} s ago: goes on");
+                    }
+                }
+                else quietNearNoted = false;
+            }
             if (!far && !quiet) return;
 
             Vector3 away = near.transform.position - player.transform.position;
