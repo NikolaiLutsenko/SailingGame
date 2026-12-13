@@ -97,6 +97,27 @@ namespace SailingGame.Ocean
 
         static readonly int DisplacementId = Shader.PropertyToID("_OceanDisplacement");
         static readonly int DerivativesId = Shader.PropertyToID("_OceanDerivatives");
+        static readonly int FoamNoiseId = Shader.PropertyToID("_OceanFoamNoiseTex");
+        static Texture2D foamNoise;
+
+        /// <summary>#118: the foam noise's lattice — 256² random values, one texel a cell, bilinear and repeating
+        /// (OceanCommon.hlsl OceanValueNoise reads it in place of four hashes). Made once, the same every run.</summary>
+        static Texture2D FoamNoise()
+        {
+            if (foamNoise != null) return foamNoise;
+            const int n = 256;
+            foamNoise = new Texture2D(n, n, TextureFormat.R8, false, true)
+            {
+                name = "OceanFoamNoise", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Bilinear,
+                anisoLevel = 0, hideFlags = HideFlags.DontSave,
+            };
+            var rnd = new System.Random(118);
+            var px = new byte[n * n];
+            rnd.NextBytes(px);
+            foamNoise.SetPixelData(px, 0);
+            foamNoise.Apply(false, true);
+            return foamNoise;
+        }
         static readonly int LengthScalesId = Shader.PropertyToID("_OceanLengthScales");
         static readonly int RippleCutId = Shader.PropertyToID("_OceanRippleCut");
         /// <summary>-oceanRipple &lt;0…1&gt; overrides rippleNormal (A/B captures).</summary>
@@ -411,6 +432,7 @@ namespace SailingGame.Ocean
 
             Shader.SetGlobalTexture(DisplacementId, displacement);
             Shader.SetGlobalTexture(DerivativesId, derivatives);
+            Shader.SetGlobalTexture(FoamNoiseId, FoamNoise());
             Shader.SetGlobalVector(LengthScalesId, new Vector4(lengthScales.x, lengthScales.y, lengthScales.z, 1f));
             Shader.SetGlobalFloat(TimeId, time);
             Shader.SetGlobalFloat(RippleCutId, 1f - RippleNormal());

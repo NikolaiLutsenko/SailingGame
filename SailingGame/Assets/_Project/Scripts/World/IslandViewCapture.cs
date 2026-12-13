@@ -36,7 +36,7 @@ namespace SailingGame.World
         {
             // The built game run with -captureIslands: starts the battle itself, takes the views and quits, so Claude
             // can look at the islands and the sea after a change without asking for screenshots
-            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureIslands") >= 0)
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureIslands") >= 0 || OceanBench)
                 StartCoroutine(Auto());
         }
 
@@ -134,7 +134,7 @@ namespace SailingGame.World
             }
             // -capturePerf (2026-12-10): the performance sweep (PerfSweep, Ctrl+F3) from the game's own camera, then quit —
             // what each part of the scene costs, measured without the user
-            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-capturePerf") >= 0)
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-capturePerf") >= 0 || OceanBench)
             {
                 var sweep = FindFirstObjectByType<SailingGame.Core.PerfSweep>();
                 // the same weather every run (2026-12-10: a storm in one run and light clouds in the next made the GPU
@@ -156,7 +156,9 @@ namespace SailingGame.World
                     float settle = Time.realtimeSinceStartup + 3f;
                     while (Time.realtimeSinceStartup < settle) yield return null;
                 }
-                if (sweep != null)
+                // #118 (kept with the bench, PerfSweep): -captureOcean — the sea alone from fixed views (PerfSweep.OceanBench)
+                if (sweep != null && OceanBench) yield return sweep.OceanBench();
+                else if (sweep != null)
                 {
                     sweep.Begin();
                     while (sweep.Running) yield return null;
@@ -512,6 +514,8 @@ namespace SailingGame.World
         /// -captureFall / -captureWeatherSeed say otherwise) — but a test slot (-slot, -slotFile; M11.9) keeps its own
         /// unless one of them is given.
         /// </summary>
+        static bool OceanBench => System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureOcean") >= 0;
+
         static bool OwnWeather
         {
             get

@@ -15,13 +15,21 @@ namespace SailingGame.Core
         public static readonly int[] AntiAliasingLevels = { 1, 2, 4 };
         /// <summary>The largest textures' size (the ships' are 4096): the smaller ones shrink as many times.</summary>
         public static readonly int[] TextureSizes = { 1024, 2048, 4096 };
+        /// <summary>Anisotropic filtering levels (#118): 1 = off. The sea and the rest each have their own.</summary>
+        public static readonly int[] AnisoLevels = { 1, 2, 4, 8, 16 };
+        /// <summary>How far from the camera the sea's ripples (the 12 m waves' normals) are drawn, m (#118): on = 300 m
+        /// (farther they cost and barely show), off = none (-1). Past it the sea's pixel takes one texture read less.</summary>
+        public static readonly float[] RippleReaches = { 300f, -1f };
 
         const string VolumeKey = "Settings.Volume", VSyncKey = "Settings.VSync", AntiAliasingKey = "Settings.AntiAliasing",
-            TextureKey = "Settings.TextureSize", PrepareMapKey = "Settings.PrepareNextMap";
+            TextureKey = "Settings.TextureSize", PrepareMapKey = "Settings.PrepareNextMap",
+            SeaAnisoKey = "Settings.SeaAniso", RestAnisoKey = "Settings.RestAniso", RippleKey = "Settings.RippleReach";
 
         static float volume = 1f;
         static bool vsync;
         static int antiAliasing = 4, textureSize = 4096;
+        static int seaAniso = 4, restAniso = 16;   // the sea 4x: the user's pick by eye (#118), ~0.6 ms under 16x
+        static float rippleReach = 300f;
         static bool ignored, capture;
         static bool prepareNextMap = true;
 
@@ -52,6 +60,27 @@ namespace SailingGame.Core
             set { textureSize = value; PlayerPrefs.SetInt(TextureKey, value); ApplyTextures(); }
         }
 
+        /// <summary>The sea's anisotropic filtering (its waves' maps, Ocean.shader OCEAN_ANISO_n), 1 = off.</summary>
+        public static int SeaAniso
+        {
+            get => seaAniso;
+            set { seaAniso = value; PlayerPrefs.SetInt(SeaAnisoKey, value); ApplySeaAniso(value); }
+        }
+
+        /// <summary>Anisotropic filtering of every other texture (the quality's forced level), 1 = off.</summary>
+        public static int RestAniso
+        {
+            get => restAniso;
+            set { restAniso = value; PlayerPrefs.SetInt(RestAnisoKey, value); ApplyRestAniso(value); }
+        }
+
+        /// <summary>The sea's ripples drawn this far, m: one of <see cref="RippleReaches"/>.</summary>
+        public static float RippleReach
+        {
+            get => rippleReach;
+            set { rippleReach = value; PlayerPrefs.SetFloat(RippleKey, value); ApplyRipple(value); }
+        }
+
         /// <summary>
         /// The next battle's map made on a worker ahead of time — during a battle and while the main menu shows — so the new
         /// battle window has it at once (issue 108). Off: it is begun when the window opens, which then waits for it.
@@ -73,7 +102,8 @@ namespace SailingGame.Core
         // Into both logs: a frame time in perf.log means nothing without these
         static void Report()
         {
-            string line = $"[settings] vsync {(vsync ? 1 : 0)} | anti-aliasing {antiAliasing}x | textures {textureSize} | volume {volume * 100f:F0}% | next map ahead {(PrepareNextMap ? 1 : 0)}";
+            string line = $"[settings] vsync {(vsync ? 1 : 0)} | anti-aliasing {antiAliasing}x | textures {textureSize} | volume {volume * 100f:F0}% | next map ahead {(PrepareNextMap ? 1 : 0)}" +
+                          $" | aniso sea {seaAniso}x rest {restAniso}x | ripples {(rippleReach == 0f ? "all" : rippleReach < 0f ? "off" : rippleReach.ToString("F0") + " m")}";
             Debug.Log(line);
             HitchLog.Write?.Invoke(line);
         }
@@ -91,6 +121,10 @@ namespace SailingGame.Core
             antiAliasing = OneOf(AntiAliasingLevels, PlayerPrefs.GetInt(AntiAliasingKey, 4), 4);
             textureSize = OneOf(TextureSizes, PlayerPrefs.GetInt(TextureKey, 4096), 4096);
             prepareNextMap = PlayerPrefs.GetInt(PrepareMapKey, 1) != 0;
+            seaAniso = OneOf(AnisoLevels, PlayerPrefs.GetInt(SeaAnisoKey, 4), 4);
+            restAniso = OneOf(AnisoLevels, PlayerPrefs.GetInt(RestAnisoKey, 16), 16);
+            rippleReach = PlayerPrefs.GetFloat(RippleKey, 300f);
+            if (Array.IndexOf(RippleReaches, rippleReach) < 0) rippleReach = 300f;
 #if UNITY_EDITOR
             RestoreOnExit();
 #endif
@@ -101,13 +135,57 @@ namespace SailingGame.Core
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void ApplyToScene()
         {
-            if (ignored) return;
+            // the sea's keyword must be set in every run, the arena and the captures too (their own defaults then):
+            // without one the sea would take the texture's sampler
+            ApplySeaAniso(seaAniso);
+            ApplyRestAniso(restAniso);
+            ApplyRipple(rippleReach);
+            if (ignored)
+            {
+                // #118 (kept with the sea's bench): -captureMsaa 1|2|4 — a capture run with the player's smoothing, not the project's 4×
+                var args = Environment.GetCommandLineArgs();
+                int k = Array.IndexOf(args, "-captureMsaa");
+                if (capture && k >= 0 && k + 1 < args.Length && int.TryParse(args[k + 1], out int msaa))
+                {
+                    antiAliasing = OneOf(AntiAliasingLevels, msaa, 4);
+                    ignored = false;   // ApplyAntiAliasing works only for the player's settings
+                    ApplyAntiAliasing();
+                    ignored = true;
+                    Report();
+                }
+                return;
+            }
             ApplyVSync();
             ApplyAntiAliasing();
             Report();
         }
 
         static int OneOf(int[] allowed, int value, int fallback) => Array.IndexOf(allowed, value) >= 0 ? value : fallback;
+
+        static readonly string[] SeaAnisoKeywords = { "OCEAN_ANISO_1", "OCEAN_ANISO_2", "OCEAN_ANISO_4", "OCEAN_ANISO_8", "OCEAN_ANISO_16" };
+
+        /// <summary>Sets the sea's filtering now, not kept (PerfSweep's steps too). Its own sampler state, so the
+        /// quality's forced level of the rest does not change it.</summary>
+        public static void ApplySeaAniso(int level)
+        {
+            int k = Mathf.Max(0, Array.IndexOf(AnisoLevels, level));
+            for (int i = 0; i < SeaAnisoKeywords.Length; i++)
+                if (i == k) Shader.EnableKeyword(SeaAnisoKeywords[i]); else Shader.DisableKeyword(SeaAnisoKeywords[i]);
+        }
+
+        /// <summary>Every other texture: 1 = off; 16 = as it was (the quality's forced 9..16); else exactly that level.</summary>
+        public static void ApplyRestAniso(int level)
+        {
+            if (level <= 1) { QualitySettings.anisotropicFiltering = AnisotropicFiltering.Disable; return; }
+            QualitySettings.anisotropicFiltering = AnisotropicFiltering.ForceEnable;
+            if (level >= 16) Texture.SetGlobalAnisotropicFilteringLimits(-1, -1);
+            else Texture.SetGlobalAnisotropicFilteringLimits(level, level);
+        }
+
+        static readonly int RippleReachId = Shader.PropertyToID("_OceanRippleReach");
+
+        /// <summary>The sea's ripples this far (0 everywhere, below 0 none), now, not kept.</summary>
+        public static void ApplyRipple(float reach) => Shader.SetGlobalFloat(RippleReachId, reach < 0f ? 0.01f : reach);
 
         static void ApplyVSync()
         {
@@ -136,9 +214,12 @@ namespace SailingGame.Core
             int sync = QualitySettings.vSyncCount, limit = QualitySettings.globalTextureMipmapLimit;
             var urp = UniversalRenderPipeline.asset;
             int msaa = urp != null ? urp.msaaSampleCount : 1;
+            var aniso = QualitySettings.anisotropicFiltering;
             void Restore()
             {
                 Application.quitting -= Restore;
+                QualitySettings.anisotropicFiltering = aniso;
+                Texture.SetGlobalAnisotropicFilteringLimits(-1, -1);
                 QualitySettings.vSyncCount = sync;
                 QualitySettings.globalTextureMipmapLimit = limit;
                 if (urp != null) urp.msaaSampleCount = msaa;
