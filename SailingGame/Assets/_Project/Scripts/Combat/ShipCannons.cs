@@ -293,6 +293,7 @@ namespace SailingGame.Combat
         float lastShipYaw = float.NaN;
         readonly float[] reach = new float[3];
         float reachTime = float.NegativeInfinity;
+        int reachProfile = -1;   // AmmoType.ProfileVersion the reach was measured for (LongGuns, M1.1)
 
         /// <summary>How far a side is from converged: 0 = fully, 1 = not at all.</summary>
         public float Bloom(Broadside side) => side == Broadside.Other ? 1f : bloom[(int)side];
@@ -303,19 +304,6 @@ namespace SailingGame.Combat
         public float SpreadScaleAt(float b) => 1f + (Mathf.Max(unconvergedSpread, 1f) - 1f) * Mathf.Clamp01(b);
         /// <summary>The spread scale the broadside now going off (or the last one) was ordered with.</summary>
         public float FiringSpread(Broadside side) => side == Broadside.Other ? 1f : firingSpread[(int)side];
-
-        /// <summary>The bot commanding this ship, if any and switched on (its gunnery fixes on trial act on what these guns
-        /// fire, M20.11); null for the player's ship.</summary>
-        public SailingGame.AI.ShipAI CommandingAI
-        {
-            get
-            {
-                if (!aiLooked) { aiLooked = true; commandingAI = GetComponent<SailingGame.AI.ShipAI>(); }
-                return commandingAI != null && commandingAI.enabled ? commandingAI : null;
-            }
-        }
-        SailingGame.AI.ShipAI commandingAI;
-        bool aiLooked;
         /// <summary>Seconds for a side to converge from one bloom to another, now (its gun crew as it is), nothing disturbing it.</summary>
         public float SecondsToConverge(Broadside side, float from, float to) =>
             Mathf.Max(0f, ConvergeSeconds(side) * (Mathf.Sqrt(Mathf.Clamp01(from)) - Mathf.Sqrt(Mathf.Clamp01(to))));
@@ -366,9 +354,10 @@ namespace SailingGame.Combat
         {
             if (ammo == null) return 400f;
             int k = Mathf.Clamp((int)ammo.kind, 0, reach.Length - 1);
-            if (Time.time - reachTime > 5f || reach[k] <= 0f)
+            if (Time.time - reachTime > 5f || reach[k] <= 0f || reachProfile != AmmoType.ProfileVersion)
             {
                 reachTime = Time.time;
+                reachProfile = AmmoType.ProfileVersion;
                 Cannon top = null;
                 foreach (var c in cannons)
                     if (c.pivot != null && (top == null || c.pivot.position.y > top.pivot.position.y)) top = c;
@@ -548,8 +537,10 @@ namespace SailingGame.Combat
 
         public AmmoType LoadedAmmo(Broadside side) => Ammo(LoadedAmmoIndex(side));
 
-        /// <summary>Barrel elevation limits for a shot type, degrees.</summary>
-        public Vector2 ElevationLimits(AmmoType ammo) => new Vector2(elevationLimits.x, Mathf.Min(elevationLimits.y, ammo.maxElevation));
+        /// <summary>Barrel elevation limits for a shot type, degrees. LongGuns (on trial, M1.1): the shot's own top elevation,
+        /// above the carriages' limit (its reach comes from raising the guns).</summary>
+        public Vector2 ElevationLimits(AmmoType ammo) =>
+            new Vector2(elevationLimits.x, AmmoType.LongGuns ? ammo.MaxElevation : Mathf.Min(elevationLimits.y, ammo.maxElevation));
 
         void EnsureAmmo()
         {
@@ -1192,10 +1183,6 @@ namespace SailingGame.Combat
                 ? new Vector2(aim.x - muzzle.x, aim.z - muzzle.z).magnitude
                 : RangeAt(c, ammo, elev, 0f, yaw);
             float sigma = ammo.SpreadSigmaDeg(dist) * FiringSpread(c.side);
-            // Gunnery fixes on trial (FarSpread, FarMarksman; M5.6, M20.11): the firing bot's flags scale the spread (no
-            // draws; × exactly 1 without them)
-            var cmd = CommandingAI;
-            if (cmd != null) sigma *= cmd.GunSpreadScale(dist);
             int ship = RngShip, key = shotKey[i];
             Vector2 spread = Gauss2(2.5f, ship, key, i) * sigma;
             float pitch = spread.y, turn = yaw + spread.x;

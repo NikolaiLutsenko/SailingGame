@@ -3,13 +3,15 @@
 #   .\lock.ps1 status
 #   .\lock.ps1 watch [-Once]                     live tables for the user: who holds, the queue, the games; redrawn on a change (Ctrl+C ends)
 #   Every acquire / run / launch / arena start: -Purpose "#N what" is shown there.
-#   .\lock.ps1 run -Kind build|perf [-Series <id>] [-Wait] -Exe <program> [-Arguments "..."]   holds the lock while the program runs; its exit code passes through
-#   .\lock.ps1 acquire -Kind build|visual|perf|arena|series [-Series <id>] [-Wait] [-MaxWaitMin 240]   prints the lock id; holds until release (max 12 h)
+#   Limits, minutes: run / acquire / series need -Minutes (1..30), counted from the moment the lock is taken; a run still
+#   going then is killed (exit code 124), the lock is dropped. Waiting in the queue: -MaxWaitMin, at most 60.
+#   .\lock.ps1 run -Kind build|perf -Minutes <n> [-Series <id>] [-Wait] -Exe <program> [-Arguments "..."]   holds the lock while the program runs; its exit code passes through
+#   .\lock.ps1 acquire -Kind build|visual|perf|arena|series [-Minutes <n>] [-Series <id>] [-Wait] [-MaxWaitMin 60]   prints the lock id; holds until release or -Minutes
 #   .\lock.ps1 release -Lock <id>                 drop a lock; a game's lock ends with the game
 #   .\lock.ps1 launch -Profile <name> (-Timeout 1..10 | -UntilClosed) [-Series <id>] [-Wait]   start the game, lock it
 #       [-Checklist <file.json>] shows {"title", "items": [...]} in the game, marks go to the .result.json (M11.10); [-Arguments "..."] more game keys
 #   .\lock.ps1 arena start <arena.ps1 keys>       arena start under a lock; other arena commands pass through
-#   .\lock.ps1 series-start -Name <text> [-Wait]  prints the series id; its runs pass -Series <id>
+#   .\lock.ps1 series-start -Name <text> -Minutes <n> [-Wait]  prints the series id; its runs pass -Series <id>
 #   .\lock.ps1 series-end -Series <id>
 #
 # Lock files: %LOCALAPPDATA%\SailingGame\locks (SAILING_LOCK_DIR overrides, for tests). Profiles: Tools\lock-profiles.json.
@@ -19,7 +21,7 @@ param(
     [ValidateSet('', 'build', 'visual', 'perf', 'arena', 'series')][string]$Kind = '',
     [string]$Series = '',
     [switch]$Wait,
-    [int]$MaxWaitMin = 240,
+    [int]$MaxWaitMin = 60,
     [string]$Lock = '',
     [string]$Profile = '',
     [int]$Timeout = 0,
@@ -41,9 +43,10 @@ $dir = if ($env:SAILING_LOCK_DIR) { $env:SAILING_LOCK_DIR } else { Join-Path $en
 $heldDir = Join-Path $dir 'held'
 $queueDir = Join-Path $dir 'queue'
 New-Item -ItemType Directory -Force $heldDir, $queueDir | Out-Null
+$limitMin = @{ wait = 60; run = 30; series = 30 }
 $prio = @{ visual = 0; build = 1; perf = 2; arena = 2; series = 2 }
-# Lock without a process (acquire): alive until release, at most this long. Visual needs a process within 10 s (launch attaches it at once).
-$maxAgeSec = @{ build = 43200; visual = 10; perf = 43200; arena = 60; series = 604800 }
+# Lock without a process and without -Minutes: alive until release, at most this long from the take. Visual needs a process within 10 s (launch attaches it at once).
+$maxAgeSec = @{ visual = 10; arena = 60 }
 
 function Get-Json([string]$path) { Get-Content $path -Raw | ConvertFrom-Json }
 function Save-Json($obj, [string]$path) { $obj | ConvertTo-Json -Depth 5 | Set-Content $path -Encoding utf8 }
@@ -108,12 +111,21 @@ function Test-Conflict($a, $b) {
     return $a.copy -eq $b.copy
 }
 
+# The held lock a game is under: its own process or a parent's (run: the game is a child of the lock tool).
+function Get-GameLock($game, $held) {
+    $id = [int]$game.ProcessId
+    for ($i = 0; $i -lt 8 -and $id -gt 0; $i++) {
+        $h = $held | Where-Object { $_.proc -and [int]$_.proc -eq $id } | Select-Object -First 1
+        if ($h) { return $h }
+        $id = [int](Get-CimInstance Win32_Process -Filter "ProcessId=$id").ParentProcessId
+    }
+}
+
 # Games that are not under a lock: a manual game or an arena started outside the lock tool. Perf/arena/series wait for any of them, build/visual only for this copy's.
 function Get-Untracked($c, $held) {
-    $tracked = @($held | Where-Object { $_.proc } | ForEach-Object { [int]$_.proc })
     $arenaHeld = @($held | Where-Object { $_.kind -eq 'arena' }).Count -gt 0
     $games = @(Get-Games | Where-Object {
-        $tracked -notcontains [int]$_.ProcessId -and -not ($arenaHeld -and $_.CommandLine -match '\s-arena(\s|$)')
+        -not (Get-GameLock $_ $held) -and -not ($arenaHeld -and $_.CommandLine -match '\s-arena(\s|$)')
     })
     if ($c.kind -in 'perf', 'arena', 'series') { return $games }
     return @($games | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($buildsDir, [StringComparison]::OrdinalIgnoreCase) })
@@ -125,8 +137,8 @@ function New-Entry([string]$kind, [string]$series, [string]$profile, [string]$pu
         agent = "$env:CLAUDE_CODE_SESSION_ID" -replace '^(.{0,4}).*$', '$1'
         kind = $kind; copy = $copy; series = $series; profile = $profile; purpose = $purpose
         prio = $prio[$kind]; waitPid = $PID; created = (Get-Date).ToString('o')
-        proc = $null; procStart = $null; takenAt = $null; waitUntil = $null
-        reservedUntil = (Get-Date).AddSeconds($maxAgeSec[$kind]).ToString('o')
+        proc = $null; procStart = $null; takenAt = $null; waitUntil = $null; reservedUntil = $null
+        minutes = if ($kind -in 'build', 'perf', 'series') { $Minutes }
     }
 }
 
@@ -149,10 +161,16 @@ function Try-Take($c) {
     Enter-Guard
     try {
         $held = Get-Held
+        if ($c.series -and -not ($held | Where-Object { $_.kind -eq 'series' -and $_.id -eq $c.series })) {
+            throw "series $($c.series) has ended or its time is over: start a new one (series-start)"
+        }
         $waiters = Get-Waiters
         $blockers = Get-Blockers $c $held $waiters
         if ($blockers.Count -gt 0) { return [pscustomobject]@{ ok = $false; blockers = $blockers } }
         $c.takenAt = (Get-Date).ToString('o')
+        # the limit runs from the take, not from queueing
+        $seconds = if ($c.minutes) { 60 * $c.minutes } else { $maxAgeSec[$c.kind] }
+        $c.reservedUntil = (Get-Date).AddSeconds($seconds).ToString('o')
         Save-Json $c (Join-Path $heldDir "$($c.id).json")
         Remove-Item (Join-Path $queueDir "$($c.id).json") -Force -ErrorAction SilentlyContinue
         return [pscustomobject]@{ ok = $true; blockers = @() }
@@ -162,6 +180,7 @@ function Try-Take($c) {
 
 function Invoke-Acquire([string]$kind, [string]$series, [string]$profile, [string]$purpose) {
     if ($script:Purpose) { $purpose = $script:Purpose }
+    if ($Wait -and $MaxWaitMin -gt $limitMin.wait) { throw "-MaxWaitMin is at most $($limitMin.wait)" }
     $c = New-Entry $kind $series $profile $purpose
     $queueFile = Join-Path $queueDir "$($c.id).json"
     $deadline = (Get-Date).AddMinutes($MaxWaitMin)
@@ -193,8 +212,14 @@ function Test-Ours([int]$id) {
     return $false
 }
 
+# run, acquire and series-start must say how long they need.
+function Assert-Minutes([string]$kind) {
+    $max = if ($kind -eq 'series') { $limitMin.series } else { $limitMin.run }
+    if ($Minutes -lt 1 -or $Minutes -gt $max) { throw "set -Minutes 1..$max (how long this $kind needs once it has the lock)" }
+}
+
 # Waits for the measured program; games that are not its own and under no lock are collected (the measurement is spoiled).
-function Wait-Measured($p) {
+function Wait-Measured($p, [datetime]$end) {
     $seen = @{}
     $foreign = @{}
     do {
@@ -204,7 +229,7 @@ function Wait-Measured($p) {
             $locked = @(Get-ChildItem $heldDir -Filter *.json | ForEach-Object { (Get-Json $_.FullName).proc }) -contains $g.Id
             if (-not $locked -and -not (Test-Ours $g.Id)) { $foreign[$g.Id] = "pid $($g.Id) since $($g.StartTime.ToString('HH:mm:ss'))" }
         }
-    } while (-not $p.WaitForExit(5000))
+    } while (-not $p.WaitForExit(5000) -and (Get-Date) -lt $end)
     if ($foreign.Count) { [Console]::Error.WriteLine("WARNING: untracked game ran during this measurement: $($foreign.Values -join ', ')") }
 }
 
@@ -240,9 +265,8 @@ function Show-Status {
         Write-Host ("{0} {1} {2} {3} {4} {5}" -f $h.id, $h.kind, $h.copy, $(if ($h.series) { "series=$($h.series)" } else { '' }), $(if ($h.profile) { "profile=$($h.profile)" } else { '' }), $state)
     }
     foreach ($w in $waiters) { Write-Host ("queued {0} {1} {2} since {3}" -f $w.id, $w.kind, $w.copy, $w.created) }
-    $tracked = @($held | Where-Object { $_.proc } | ForEach-Object { [int]$_.proc })
     foreach ($g in $games) {
-        $mark = if ($tracked -contains [int]$g.ProcessId) { '' } else { ' UNTRACKED (no lock)' }
+        $mark = if (Get-GameLock $g $held) { '' } else { ' UNTRACKED (no lock)' }
         Write-Host ("SailingGame.exe pid {0} since {1}{2}: {3}" -f $g.ProcessId, $g.CreationDate.ToString('HH:mm:ss'), $mark, $g.ExecutablePath)
     }
 }
@@ -264,29 +288,43 @@ function Get-Limit($h) {
         try { return 'гра до ' + [datetime]::Parse((Get-Content $file -Raw).Trim(), [cultureinfo]::InvariantCulture, 'RoundtripKind').ToLocalTime().ToString('HH:mm:ss') } catch { }
     }
     if ($h.kind -eq 'arena') { return 'поки йде арена' }
-    if ($h.proc) { if ($h.profile) { return 'до закриття' } else { return 'поки працює' } }
+    if ($h.proc) {
+        if ($h.profile) { return 'до закриття' }
+        if (-not $h.minutes) { return 'поки працює' }
+    }
     'макс. ' + (Get-Time $h.reservedUntil)
 }
 
-# Rows as a table no wider than the window: the last column takes what is left.
-function Format-Table2([string[]]$head, $rows, [int]$width) {
-    $w = @(for ($i = 0; $i -lt $head.Count; $i++) {
-        (@($head[$i].Length) + @($rows | ForEach-Object { "$($_[$i])".Length }) | Measure-Object -Maximum).Maximum
-    })
-    $used = 2
-    for ($i = 0; $i -lt $head.Count - 1; $i++) { $used += $w[$i] + 3 }
-    $w[$head.Count - 1] = [math]::Max(20, $width - $used - 1)
-    $line = { param($cells)
-        $out = @(for ($i = 0; $i -lt $head.Count; $i++) {
-            $v = "$($cells[$i])"
-            if ($v.Length -gt $w[$i]) { $v = $v.Substring(0, $w[$i] - 1) + '…' }
-            $v.PadRight($w[$i])
-        })
-        '  ' + ($out -join ' │ ').TrimEnd()
+# A cell's text wrapped by words to the column width; a longer word (a path) is cut.
+function Split-Cell([string]$text, [int]$width) {
+    $lines = @()
+    $line = ''
+    foreach ($word in ($text -split '\s+' | Where-Object { $_ })) {
+        if ($line -and $line.Length + 1 + $word.Length -le $width) { $line += " $word"; continue }
+        if ($line) { $lines += $line }
+        while ($word.Length -gt $width) { $lines += $word.Substring(0, $width); $word = $word.Substring($width) }
+        $line = $word
     }
+    if ($line) { $lines += $line }
+    , $lines
+}
+
+# Rows as a table no wider than the window. Column widths are fixed; the 0 ones share what is left equally.
+function Format-Table2([string[]]$head, [int[]]$cols, $rows, [int]$width) {
+    $used = 2 + 3 * ($cols.Count - 1) + ($cols | Measure-Object -Sum).Sum
+    $flex = @($cols | Where-Object { $_ -eq 0 }).Count
+    $share = [math]::Max(12, [math]::Floor(($width - 1 - $used) / $flex))
+    $w = @($cols | ForEach-Object { if ($_) { $_ } else { $share } })
+    $line = { param($cells)
+        $parts = @(for ($i = 0; $i -lt $head.Count; $i++) { , (Split-Cell "$($cells[$i])" $w[$i]) })
+        $height = ($parts | ForEach-Object { $_.Count } | Measure-Object -Maximum).Maximum
+        for ($j = 0; $j -lt $height; $j++) {
+            '  ' + (@(for ($i = 0; $i -lt $head.Count; $i++) { "$($parts[$i][$j])".PadRight($w[$i]) }) -join ' │ ').TrimEnd()
+        }
+    }
+    $rule = '  ' + (@($w | ForEach-Object { '─' * $_ }) -join '─┼─')
     & $line $head
-    '  ' + (@(for ($i = 0; $i -lt $head.Count; $i++) { '─' * $w[$i] }) -join '─┼─')
-    foreach ($r in $rows) { & $line $r }
+    foreach ($r in $rows) { $rule; & $line $r }
 }
 
 # Everything that can change what the window shows, read cheaply (no process query by command line).
@@ -295,7 +333,8 @@ function Get-WatchState {
         Where-Object { $_.Extension -in '.json', '.deadline' -and $_.Name -notlike '*.result.json' })
     $text = @($files | ForEach-Object { "$($_.FullName) $($_.LastWriteTimeUtc.Ticks)" })
     $pids = @($files | ForEach-Object { if ((Get-Content $_.FullName -Raw -ErrorAction SilentlyContinue) -match '"(proc|waitPid)":\s+(\d+)') { [int]$Matches[2] } })
-    $text += @(Get-Process -Id $pids -ErrorAction SilentlyContinue | ForEach-Object { "alive $($_.Id)" })
+    # an empty -Id array is a binding error that SilentlyContinue does not suppress
+    if ($pids.Count) { $text += @(Get-Process -Id $pids -ErrorAction SilentlyContinue | ForEach-Object { "alive $($_.Id)" }) }
     $text += @(Get-Process -Name $gameName -ErrorAction SilentlyContinue | ForEach-Object { "game $($_.Id)" })
     ($text | Sort-Object) -join '|'
 }
@@ -309,7 +348,7 @@ function Get-View([int]$width) {
         $rows = @($held | Sort-Object takenAt, created | ForEach-Object {
             , @($_.kind, (Get-CopyName $_.copy), $(if ($_.agent) { $_.agent } else { '?' }), (Get-Time $_.created), (Get-Time $_.takenAt), (Get-Limit $_), "$(Get-Purpose $_)  [$($_.id)]")
         })
-        $lines += Format-Table2 @('тип', 'копія', 'агент', 'поставлено', 'взято', 'таймаут', 'мета') $rows $width
+        $lines += Format-Table2 @('тип', 'копія', 'агент', 'поставлено', 'взято', 'таймаут', 'мета') @(6, 5, 5, 10, 10, 15, 0) $rows $width
     }
     else { $lines += '  вільно' }
     $lines += @('', 'ЧЕРГА')
@@ -320,18 +359,18 @@ function Get-View([int]$width) {
             $blockers = (Get-Blockers $_ $held $waiters) -join '; '
             , @($i, $_.kind, (Get-CopyName $_.copy), $(if ($_.agent) { $_.agent } else { '?' }), (Get-Time $_.created), (Get-Time $_.waitUntil), $blockers, "$(Get-Purpose $_)  [$($_.id)]")
         })
-        $lines += Format-Table2 @('№', 'тип', 'копія', 'агент', 'поставлено', 'чекає до', 'чекає на', 'мета') $rows $width
+        $lines += Format-Table2 @('№', 'тип', 'копія', 'агент', 'поставлено', 'чекає до', 'чекає на', 'мета') @(2, 6, 5, 5, 10, 10, 0, 0) $rows $width
     }
     else { $lines += '  порожня' }
     $lines += @('', 'ЗАПУЩЕНІ ІГРИ')
     $games = @(Get-Games)
     if ($games.Count) {
-        $tracked = @($held | Where-Object { $_.proc } | ForEach-Object { [int]$_.proc })
         $rows = @($games | ForEach-Object {
-            $mark = if ($tracked -contains [int]$_.ProcessId) { 'під локом' } elseif ($_.CommandLine -match '\s-arena(\s|$)') { 'арена' } else { 'БЕЗ ЛОКА' }
+            $h = Get-GameLock $_ $held
+            $mark = if ($h.series) { 'серія' } elseif ($h) { 'під локом' } elseif ($_.CommandLine -match '\s-arena(\s|$)') { 'арена' } else { 'БЕЗ ЛОКА' }
             , @($_.ProcessId, $_.CreationDate.ToString('HH:mm:ss'), $mark, $_.ExecutablePath)
         })
-        $lines += Format-Table2 @('pid', 'з', 'лок', 'exe') $rows $width
+        $lines += Format-Table2 @('pid', 'з', 'лок', 'exe') @(6, 8, 9, 0) $rows $width
     }
     else { $lines += '  немає' }
     $lines
@@ -433,6 +472,7 @@ switch ($Command) {
     'status' { Show-Status }
     'watch' { Show-Watch }
     'acquire' {
+        if ($Kind -in 'build', 'perf', 'series') { Assert-Minutes $Kind }
         $c = Invoke-Acquire $Kind $Series '' ''
         if ($c) { $c.id } else { exit 1 }
     }
@@ -450,6 +490,7 @@ switch ($Command) {
     'run' {
         if ($Kind -notin 'build', 'perf') { throw 'run: -Kind build or perf' }
         if (-not $Exe) { throw 'run: -Exe <program> [-Arguments "..."]' }
+        Assert-Minutes $Kind
         $c = Invoke-Acquire $Kind $Series '' "$Exe $Arguments"
         if (-not $c) { exit 1 }
         # the lock lives as long as this process: a crash frees it
@@ -457,8 +498,17 @@ switch ($Command) {
         try {
             $p = Start-Process -FilePath $Exe -ArgumentList $Arguments -NoNewWindow -PassThru
             $null = $p.Handle   # or ExitCode stays empty without -Wait
-            if ($Kind -eq 'perf') { Wait-Measured $p } else { $p.WaitForExit() }
-            $code = $p.ExitCode
+            $end = [datetime]$c.reservedUntil
+            if ($Kind -eq 'perf') { Wait-Measured $p $end }
+            else { [void]$p.WaitForExit([int][math]::Max(0, ($end - (Get-Date)).TotalMilliseconds)) }
+            if ($p.HasExited) { $code = $p.ExitCode }
+            else {
+                # with its children, before the lock is dropped
+                taskkill.exe /PID $p.Id /T /F | Out-Null
+                [void]$p.WaitForExit(10000)
+                [Console]::Error.WriteLine("TIMEOUT: killed after $Minutes min: $Exe")
+                $code = 124
+            }
         }
         finally { Remove-Held $c.id }
         exit $code
@@ -475,6 +525,7 @@ switch ($Command) {
         else { & $arena @Rest }
     }
     'series-start' {
+        Assert-Minutes 'series'
         $c = Invoke-Acquire 'series' '' '' $Name
         if ($c) { $c.id } else { exit 1 }
     }

@@ -16,21 +16,31 @@ namespace SailingGame.EditorTools
         /// <summary>The game (Game scene: ship choice at the start) into Builds/Game.</summary>
         [MenuItem("SailingGame/Build Game")]
         public static void Build() =>
-            Build(GraphicsTestSceneBuilder.GameScenePath, "Builds/Game", "SailingGame → Create Game Scene", false);
+            Build(GraphicsTestSceneBuilder.GameScenePath, "Builds/Game", "SailingGame → Create Game Scene", false, false);
+
+        /// <summary>
+        /// Recompiles the code into the existing Builds/Game, data left as it was: only for changes in code. Changed
+        /// assets, scenes, shaders or serialized fields need Build Game.
+        /// </summary>
+        [MenuItem("SailingGame/Build Scripts Only")]
+        public static void BuildScripts() =>
+            Build(GraphicsTestSceneBuilder.GameScenePath, "Builds/Game", "SailingGame → Create Game Scene", false, true);
 
         /// <summary>
         /// From the command line (editor closed): Unity.exe -batchmode -quit -projectPath … -executeMethod
-        /// SailingGame.EditorTools.PerfBuild.BuildBatch [-dev]. -dev builds a development build into Builds/GameDev (the
+        /// SailingGame.EditorTools.PerfBuild.BuildBatch [-dev] [-scripts]. -scripts is Build Scripts Only.
+        /// -dev builds a development build into Builds/GameDev (the
         /// GPU timers of CloudGpuTimers work only there). Exits with 1 on failure.
         /// </summary>
         public static void BuildBatch()
         {
             bool dev = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-dev") >= 0;
-            bool ok = Build(GraphicsTestSceneBuilder.GameScenePath, dev ? "Builds/GameDev" : "Builds/Game", "SailingGame → Create Game Scene", dev);
+            bool scriptsOnly = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-scripts") >= 0;
+            bool ok = Build(GraphicsTestSceneBuilder.GameScenePath, dev ? "Builds/GameDev" : "Builds/Game", "SailingGame → Create Game Scene", dev, scriptsOnly);
             EditorApplication.Exit(ok ? 0 : 1);
         }
 
-        static bool Build(string scenePath, string outputDir, string createMenu, bool dev)
+        static bool Build(string scenePath, string outputDir, string createMenu, bool dev, bool scriptsOnly)
         {
             if (EditorApplication.isPlaying)
             {
@@ -53,16 +63,28 @@ namespace SailingGame.EditorTools
                 return false;
             }
 
-            // the terrain's texture arrays are not in git (~110 MB): made from the PNGs if missing or stale
-            IslandArtBuilder.EnsureFloraExtras();
-            IslandArtBuilder.EnsureSliceMeans();    // the beds of another rock: mean colours read once   // M19.24: new trees' leaves, grass tufts
-            if (IslandArtBuilder.EnsureTerrainArrays(false) == null) Debug.LogWarning("Build Game: no terrain texture arrays — the islands fall back to URP Terrain/Lit");
-
-            DialArtBaker.Ensure();   // the weather dials' pictures
-            SoundBankBuilder.Rebuild();   // new WAVs into the bank: its import hook runs on a delayCall, too late in batch mode
+            if (scriptsOnly && !File.Exists(exe))
+            {
+                string msg = $"Build Scripts Only: no {exe}. Run Build Game first.";
+                if (Application.isBatchMode) Debug.LogError(msg);
+                else EditorUtility.DisplayDialog("Build Scripts Only", msg, "OK");
+                return false;
+            }
 
             string projectRoot = Path.GetDirectoryName(Application.dataPath);
-            ShipPsoList(projectRoot);
+            // a scripts-only build does not repack data, so nothing to prepare
+            if (!scriptsOnly)
+            {
+                // the terrain's texture arrays are not in git (~110 MB): made from the PNGs if missing or stale
+                IslandArtBuilder.EnsureFloraExtras();
+                IslandArtBuilder.EnsureSliceMeans();    // the beds of another rock: mean colours read once   // M19.24: new trees' leaves, grass tufts
+                if (IslandArtBuilder.EnsureTerrainArrays(false) == null) Debug.LogWarning("Build Game: no terrain texture arrays — the islands fall back to URP Terrain/Lit");
+
+                DialArtBaker.Ensure();   // the weather dials' pictures
+                SoundBankBuilder.Rebuild();   // new WAVs into the bank: its import hook runs on a delayCall, too late in batch mode
+
+                ShipPsoList(projectRoot);
+            }
             string outDir = Path.Combine(projectRoot, outputDir);
             Directory.CreateDirectory(outDir);
             // Fresh log for every build; the last build's is kept beside it (perf_<its date>.log) to compare with
@@ -82,6 +104,7 @@ namespace SailingGame.EditorTools
                 targetGroup = BuildTargetGroup.Standalone,
                 options = dev ? BuildOptions.Development : BuildOptions.None,
             };
+            if (scriptsOnly) options.options |= BuildOptions.BuildScriptsOnly;
             var report = BuildPipeline.BuildPlayer(options);
             var summary = report.summary;
             if (summary.result == BuildResult.Succeeded)

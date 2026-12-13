@@ -797,6 +797,7 @@ namespace SailingGame.Audio
         void Ships()
         {
             float dt = Mathf.Max(Time.deltaTime, 1e-4f), now = Time.time;
+            bool menu = UI.MainMenu.CanReturn;   // the main menu's ship sailing by herself: no crew calls (issue 132)
             foreach (var t in ShipTeam.All)
             {
                 if (t == null || !t.isActiveAndEnabled) continue;
@@ -855,7 +856,7 @@ namespace SailingGame.Audio
                         if (sails.HandlingOut) PlayLater(2.5f, "sail_fill", t.transform, aloft);
                     }
                     st.handling = sails.Handling;
-                    if (t == player && st.tier >= 0 && sails.Tier != st.tier)
+                    if (t == player && !menu && st.tier >= 0 && sails.Tier != st.tier)
                         PlayLater(0.2f, Order(sails.Tier > st.tier ? "order_make_sail" : "order_shorten_sail"), t.transform, at, 0.8f);
                     st.tier = sails.Tier;
 
@@ -888,14 +889,16 @@ namespace SailingGame.Audio
                     }
                     st.rudder = helm.Rudder;
 
-                    // another kind of shot chosen (keys 1-3 or the HUD); a side loaded again: the gun captain calls it
+                    // another kind of shot chosen (keys 1-3 or the HUD); a side loaded again: the gun captain calls it.
+                    // Not under the main menu: its ship sails by herself, nobody commands her (issue 132); the state is
+                    // still followed, so the first battle does not open with a call for guns loaded in the menu
                     var guns = helm.Cannons;
                     if (guns != null)
                     {
                         int ready = (guns.IsReady(Broadside.Port) ? 1 : 0) | (guns.IsReady(Broadside.Starboard) ? 2 : 0);
-                        if (st.ready >= 0 && (ready & ~st.ready) != 0) Play("captain_ready", at + t.transform.up * 3f);
+                        if (!menu && st.ready >= 0 && (ready & ~st.ready) != 0) Play("captain_ready", at + t.transform.up * 3f);
                         st.ready = ready;
-                        if (st.ammo >= 0 && guns.SelectedAmmoIndex != st.ammo) Play2D("ui_click");
+                        if (!menu && st.ammo >= 0 && guns.SelectedAmmoIndex != st.ammo) Play2D("ui_click");
                         st.ammo = guns.SelectedAmmoIndex;
                     }
                 }
