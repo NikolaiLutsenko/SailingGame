@@ -1,3 +1,4 @@
+using SailingGame.AI;
 using SailingGame.Core;
 using UnityEngine;
 
@@ -22,8 +23,11 @@ namespace SailingGame.UI
         static readonly Color Back = new Color(0.06f, 0.07f, 0.09f, 0.97f);
         static readonly Color Gold = new Color(1f, 0.82f, 0.38f);
 
+        const float rowH = 36f;
+
         bool open;
-        GUIStyle title, label, value, button, chosen, done, toggle, hint;
+        Vector2 scroll;
+        GUIStyle title, label, value, button, chosen, done, toggle, hint, section;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Make()
@@ -63,6 +67,8 @@ namespace SailingGame.UI
             toggle.normal.textColor = toggle.onNormal.textColor = toggle.hover.textColor = toggle.onHover.textColor = new Color(0.88f, 0.88f, 0.88f);
             hint = new GUIStyle(GUI.skin.label) { fontSize = 13, wordWrap = true };
             hint.normal.textColor = new Color(0.65f, 0.65f, 0.62f);
+            section = new GUIStyle(label) { fontStyle = FontStyle.Bold };
+            section.normal.textColor = Gold;
         }
 
         void OnGUI()
@@ -71,14 +77,21 @@ namespace SailingGame.UI
             Styles();
             GUI.depth = -200;
 
-            const float w = 560f, h = 790f, pad = 30f, rowH = 36f, step = 50f;
+            // fixesAt: below the last row (9 rows of 50, two toggles with hints of 80 each, the last one's hint)
+            const float w = 560f, pad = 30f, step = 50f, top = 64f, bottom = 80f, fixesAt = 650f;
+            float inner = w - 2f * pad;
+            float content = fixesAt + Fixes(0f, pad, inner, false) + 10f;
+            float h = Mathf.Min(top + content + bottom, Screen.height - 20f);
             var box = new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
             var color = GUI.color; GUI.color = Back;
             GUI.DrawTexture(box, Texture2D.whiteTexture);
             GUI.color = color;
             GUI.Label(new Rect(box.x, box.y + 14f, w, 34f), "Налаштування", title);
 
-            var row = new Rect(box.x + pad, box.y + 64f, w - 2f * pad, rowH);
+            // the rows scroll when the screen is too low for them all (the fixes' section grows with the fixes on trial)
+            var view = new Rect(box.x, box.y + top, w, h - top - bottom);
+            scroll = GUI.BeginScrollView(view, scroll, new Rect(0f, 0f, w - 20f, content));
+            var row = new Rect(pad, 0f, inner, rowH);
             var right = Right(row, "Гучність");
             float volume = GUI.HorizontalSlider(new Rect(right.x, right.y + 12f, right.width - 64f, 16f), GameSettings.Volume, 0f, 1f);
             if (volume != GameSettings.Volume) GameSettings.Volume = volume;
@@ -140,11 +153,63 @@ namespace SailingGame.UI
             GUI.Label(new Rect(row.x, row.y + rowH - 4f, row.width, 40f),
                 "Кожен бій з мапою на диску: Esc — вибрати й одразу почати, ★ — закріпити. Мапа з диска замість генерації.", hint);
 
+            Fixes(fixesAt, pad, inner, true);
+            GUI.EndScrollView();
+
             if (GUI.Button(new Rect(box.x + pad, box.yMax - 62f, w - 2f * pad, 44f), "Назад  (Esc)", done)) Close();
 
             // nothing beneath the window takes its clicks
             var ev = Event.current;
             if (ev.type == EventType.MouseDown && box.Contains(ev.mousePosition)) ev.Use();
+        }
+
+        /// <summary>
+        /// "Правки на перевірці" (M20.11): one toggle per fix whose code is in the game (ShipAI.Implemented), with its note
+        /// (ShipAI.FixNoteAttribute), in force from the next battle; the -botFix key, if given, wins and the toggles are off.
+        /// Measures only (<paramref name="draw"/> false) or draws; returns the height.
+        /// </summary>
+        float Fixes(float y, float x, float width, bool draw)
+        {
+            float y0 = y;
+            if (draw) GUI.Label(new Rect(x, y, width, 30f), "Правки на перевірці", section);
+            y += 30f;
+            string about = ShipAI.FixesByKey
+                ? $"Задано ключем запуску (-botFix {ShipAI.FixKeyText}): перемикачі не діють."
+                : "Зміни балансу, які ще перевіряємо. Діє з наступного бою. Бої з правкою не йдуть у знання бота.";
+            float ah = hint.CalcHeight(new GUIContent(about), width);
+            if (draw) GUI.Label(new Rect(x, y, width, ah), about, hint);
+            y += ah + 6f;
+
+            var shown = ShipAI.FixesByKey ? ShipAI.DefaultFixes : ShipAI.ChosenFixes;
+            bool any = false;
+            foreach (var f in ShipAI.FixValues())
+            {
+                if ((ShipAI.Implemented & f) == 0) continue;
+                any = true;
+                var note = ShipAI.NoteOf(f);
+                bool on = (shown & f) != 0;
+                string name = "  " + (note != null ? note.name : f.ToString());
+                if (!ShipAI.FixesByKey && ((ShipAI.ChosenFixes ^ ShipAI.DefaultFixes) & f) != 0) name += "   (з наступного бою)";
+                if (draw)
+                {
+                    bool was = GUI.enabled;
+                    GUI.enabled = was && !ShipAI.FixesByKey;
+                    bool now = GUI.Toggle(new Rect(x, y, width, rowH), on, name, toggle);
+                    GUI.enabled = was;
+                    if (now != on && !ShipAI.FixesByKey) ShipAI.ChosenFixes = now ? ShipAI.ChosenFixes | f : ShipAI.ChosenFixes & ~f;
+                }
+                y += rowH - 4f;
+                string text = note != null ? note.text : "(без опису)";
+                float th = hint.CalcHeight(new GUIContent(text), width);
+                if (draw) GUI.Label(new Rect(x, y, width, th), text, hint);
+                y += th + 10f;
+            }
+            if (!any)
+            {
+                if (draw) GUI.Label(new Rect(x, y, width, rowH), "Зараз правок на перевірці нема", label);
+                y += rowH;
+            }
+            return y - y0;
         }
 
         /// <summary>The row's name on the left; returns the place for its control.</summary>

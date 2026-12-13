@@ -269,6 +269,8 @@ namespace SailingGame.Ship
         /// <summary>Water the pumps throw over the side now, m³/s.</summary>
         public float PumpFlow { get; private set; }
         public bool Foundering { get; private set; }
+        /// <summary>The buoyancy she has lost foundering, as a weight, N (0 afloat; ShipBuoyancy's RealSea added mass reads it).</summary>
+        public float FounderLoad { get; private set; }
         public float Heel => Mathf.Asin(Mathf.Clamp(transform.right.y, -1f, 1f)) * Mathf.Rad2Deg;
         public int Crew { get; private set; }
         /// <summary>Men killed on deck and aloft (sail handlers): over the deck, the upper works, falling spars (M3.4).</summary>
@@ -810,7 +812,7 @@ namespace SailingGame.Ship
             if (fire == null || Foundering || fire.Count >= maxFiresFromHits) return;
             Vector3 local = transform.InverseTransformPoint(h.point);
             if (local.y < hull.waterlineY + 0.3f) return;
-            if (BattleRng.Value(RngShip, BattleRng.Src.Fire, RngChance) > fireChancePerHit * ammo.hullDamage * Mathf.Lerp(0.5f, 1f, energy) * AmmoType.HitScale * hitFar) return;
+            if (BattleRng.Value(RngShip, BattleRng.Src.Fire, RngChance) > fireChancePerHit * ammo.hullDamage * Mathf.Lerp(0.5f, 1f, energy) * AmmoType.HitScale) return;
             // A little inboard of the hole, on the deck it went through
             Vector3 inward = h.velocity.sqrMagnitude > 1e-4f ? h.velocity.normalized : -h.normal;
             if (h.exit) inward = -inward;
@@ -983,29 +985,20 @@ namespace SailingGame.Ship
             return n;
         }
 
-        /// <summary>The hit being applied: × this for the firing bot's fix FarDamage (1 = none; TryIgnite and HitGuns too).</summary>
-        float hitFar = 1f;
-
-        /// <summary>Fix FarDamage on trial (M20.11): the firing bot's round shot × 1 … 0.8 by its flight's length; else 1.</summary>
-        static float FarDamage(in CannonballSystem.ShipHit h, AmmoType ammo)
-        {
-            var ai = (h.owner as ShipCannons)?.CommandingAI;
-            if (ai == null) return 1f;
-            float flown = new Vector2(h.point.x - h.origin.x, h.point.z - h.origin.z).magnitude;
-            return ai.HitDamageScale(ammo, flown);
-        }
-
         void ApplyHit(CannonballSystem.ShipHit h)
         {
             using var _ = PerfTimer.Measure("Damage");
             var ammo = h.ammo != null ? h.ammo : defaultAmmo ??= AmmoType.CreateDefault(AmmoKind.Round);
             float energy = Mathf.Clamp01(h.velocity.sqrMagnitude / (150f * 150f));
+            // The share of its damage the hit still has: 0.3..1 by its speed; with LongGuns (on trial, M1.1) by the distance
+            // it flew, less only what it lost going through something on the way
+            // rigForce, gunForce: without LongGuns force and 1, as ever; with it each by its own law (grape v3, M1.1)
+            ammo.HitForces(h.velocity, CannonballSystem.Flown(h), out float force, out float crewForce, out float rigForce, out float gunForce);
+            if (AmmoType.LongGuns) energy = Mathf.InverseLerp(0.3f, 1f, force);   // the fire's chance and the modules by the same share
             // A spent ball or pellet kills fewer men: the same 0.3..1 of its force as for the hull
             // Every hit ×AmmoType.HitScale (2026-12-13, M1.1): men, hull HP, rig, guns, rudder, leak, fire
-            // × the firing bot's fix on trial FarDamage (M20.11): round shot weaker after a long flight (exactly 1 without it)
-            hitFar = FarDamage(h, ammo);
-            float punch = AmmoType.HitScale * hitFar;
-            float killForce = Mathf.Lerp(0.3f, 1f, energy) * ammo.KillFalloff(h.velocity.magnitude) * punch;
+            float punch = AmmoType.HitScale;
+            float killForce = crewForce * punch;
             // One source of "where it struck" for everything below (MECHANICS.md M3.4)
             var loc = HitLocation.Of(h, transform, hull, cannons, zones);
             var info = new HitInfo { loc = loc, zone = -1 };
@@ -1056,7 +1049,7 @@ namespace SailingGame.Ship
                 HitPart.Mast => mastHitDamage * ammo.mastDamage,
                 HitPart.Yard => yardHitDamage * ammo.yardDamage,
                 _ => sailHitDamage * ammo.sailDamage,
-            } * Mathf.Lerp(0.3f, 1f, energy) * punch / (h.part == HitPart.Hull ? 1f : Mathf.Max(rigToughness, 0.1f));
+            } * (h.part == HitPart.Hull ? force : rigForce) * punch / (h.part == HitPart.Hull ? 1f : Mathf.Max(rigToughness, 0.1f));
             // Chain and grape tear set canvas and drag the spars with it; through furled sails they mostly fly clear
             if (h.part != HitPart.Hull)
                 dmg *= Mathf.Lerp(ammo.rigDamageSailsFurled, ammo.rigDamageSailsSet, sails != null ? sails.Deployed : 1f);
@@ -1096,7 +1089,7 @@ namespace SailingGame.Ship
             {
                 info.zone = ZoneIndex(loc);
                 float fatigue = zoneDamage[info.zone];
-                float hp = hullHitHP * ammo.hullHPScale * Mathf.Lerp(0.3f, 1f, energy) * punch * (h.exit ? 0.33f : 1f) / Mathf.Max(hullToughness, 0.1f);
+                float hp = hullHitHP * ammo.hullHPScale * force * punch * (h.exit ? 0.33f : 1f) / Mathf.Max(hullToughness, 0.1f);
                 if (h.glance)
                 {
                     // Glanced off the side (MECHANICS.md M3.9): a little HP, nothing else
@@ -1133,11 +1126,11 @@ namespace SailingGame.Ship
                 // Grape (M3.8): a whole side stops most of it, a shattered one lets it among the men
                 if (ammo.kind == AmmoKind.Grape) crew *= Mathf.Lerp(grapeIntact, grapeWrecked, fatigue);
                 Kill(h.exit ? new Vector2Int(k.x / 2, k.y / 2) : k, crew, loc.level == HitLocation.Level.UpperWorks);
-                if (info.pen) HitGuns(h, ammo, info.run);
+                if (info.pen) HitGuns(h, ammo, info.run, gunForce);
                 // The rudder (M3.12): a ball at the stern post, or one in through her stern at the tiller
                 if (entry)
                 {
-                    float rd = rudderHitDamage * ammo.hullHPScale * Mathf.Lerp(0.3f, 1f, energy) * punch;
+                    float rd = rudderHitDamage * ammo.hullHPScale * force * punch;
                     if (loc.rudder) { DamageRudder(rd, "a ball at the stern post"); loc.module = "rudder"; }
                     else if (info.pen && h.end < 0 && BattleRng.Value(RngShip, BattleRng.Src.Module, RngTiller) < tillerChance) { DamageRudder(rd, "the tiller"); loc.module = "tiller"; }
                 }
@@ -1305,10 +1298,12 @@ namespace SailingGame.Ship
         /// Guns near the ball's path inside her: across her beam, or along her decks for <paramref name="run"/> m when it
         /// came in through her stern or bow (then at most rakeGunsMax guns, the nearest the entry first, each next 25% less).
         /// </summary>
-        void HitGuns(in CannonballSystem.ShipHit h, AmmoType ammo, float run)
+        void HitGuns(in CannonballSystem.ShipHit h, AmmoType ammo, float run, float gunForce)
         {
             if (cannons == null || ammo.gunDamage <= 0f) return;
-            float gunHit = gunHitDamage * ammo.gunDamage * AmmoType.HitScale * hitFar;   // 2026-12-13: every hit ×1.2 (M1.1)
+            float gunHit = gunHitDamage * ammo.gunDamage * AmmoType.HitScale;   // 2026-12-13: every hit ×1.2 (M1.1)
+            // LongGuns grape (v3, M1.1): × its guns law by the distance (without the flag, round and chain: × 1, as ever)
+            if (gunForce != 1f) gunHit *= gunForce;
             Vector3 dir = h.velocity.sqrMagnitude > 1e-4f ? h.velocity.normalized : -h.normal;
             bool raking = run > 0f;
             Vector3 a = h.point, b = h.point + dir * (raking ? run : beam * 1.1f);
@@ -1593,7 +1588,8 @@ namespace SailingGame.Ship
             else
             {
                 float t = Mathf.Clamp01((Time.time - founderStart) / Mathf.Max(founderTime, 0.1f));
-                rb.AddForce(Vector3.down * (rb.mass * g * founderLostBuoyancy * t), ForceMode.Force);
+                FounderLoad = rb.mass * g * founderLostBuoyancy * t;
+                rb.AddForce(Vector3.down * FounderLoad, ForceMode.Force);
                 if (deckMid.y < seaLevel - goneDepth) gameObject.SetActive(false);
             }
 
@@ -1678,6 +1674,7 @@ namespace SailingGame.Ship
             if (crewOrders != null) crewOrders.ResetDuty();
             LeakingHoles = 0;
             Foundering = false;
+            FounderLoad = 0f;
             deckRiseSeconds = 0f; nextDeckWarning = 0f;   // the "sits low" diagnostic starts again (log only)
             deckUnderTime = 0f;
             waterCg = new Vector3(hull.centerX, hull.keelY, (hull.zMin + hull.zMax) * 0.5f);

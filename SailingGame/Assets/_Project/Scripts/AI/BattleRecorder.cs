@@ -426,6 +426,9 @@ namespace SailingGame.AI
                     windSpeed = w0 != null ? w0.baseSpeed : 0f, outcome = "unfinished",
                     windFrom = w0 != null ? WindFrom(w0) : 0f,
                     arena = arena,
+                    longGuns = Combat.AmmoType.LongGuns,   // M1.1 trial: kept out of the AI's knowledge
+                    // M20.11: the game's fixes on trial (the key's or the settings'), kept out of the AI's knowledge too
+                    fixes = !arena && ShipAI.DefaultFixes != ShipAI.Fix.None ? ShipAI.FixNames(ShipAI.DefaultFixes) : "",
                 };
                 TakeWeather(summary);
                 packed = arena;
@@ -454,6 +457,7 @@ namespace SailingGame.AI
             var isl = SailingGame.World.IslandMap.Instance;
             if (isl != null && isl.Map != null) { Int("mapSeed", isl.lastSeed); Str("mapTheme", isl.Map.theme.ToString()); }
             Bool("arena", !string.IsNullOrEmpty(ArenaDir));
+            if (Combat.AmmoType.LongGuns) Bool("longGuns", true);
             End();
         }
 

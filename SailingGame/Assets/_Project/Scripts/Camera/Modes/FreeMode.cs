@@ -58,12 +58,37 @@ namespace SailingGame.CameraControl
 
         float relYaw, pitch, distance;
         float heading, headingVel, curYaw, curPitch, curDistance, curScreenX, screenXVel;
+        // MECHANICS.md M8.9: the pivot's height follows the ship's heave over RealSea.CameraHeave s
+        float pivotY, pivotYVel;
+        bool pivotSet;
+
+        /// <summary>The start height angle (M8.9: RealSea.CameraStartPitch, over the scene's startPitch).</summary>
+        static float StartPitch => SailingGame.Core.RealSea.CameraStartPitch;
+
+        /// <summary>The point the camera circles: over the ship, its height smoothed (M8.9).</summary>
+        Vector3 Pivot(CameraContext ctx, float dt)
+        {
+            Vector3 p = ctx.Ship.position + pivotOffset;
+            if (SailingGame.Core.Looks.Off) return p;
+            if (!pivotSet) SnapPivot(ctx);
+            if (dt > 0f) pivotY = Mathf.SmoothDamp(pivotY, p.y, ref pivotYVel, SailingGame.Core.RealSea.CameraHeave, Mathf.Infinity, dt);
+            p.y = pivotY;
+            return p;
+        }
+
+        void SnapPivot(CameraContext ctx)
+        {
+            pivotY = ctx.Ship != null ? ctx.Ship.position.y + pivotOffset.y : 0f;
+            pivotYVel = 0f;
+            pivotSet = ctx.Ship != null;
+        }
 
         /// <summary>Puts the camera at its start place right away.</summary>
         public void Reset(CameraContext ctx)
         {
             relYaw = startYaw;
-            pitch = startPitch;
+            pitch = StartPitch;
+            SnapPivot(ctx);
             distance = startDistance;
             ctx.Shift = maxShift > 0f ? Mathf.Clamp((screenShip.x - 0.5f) / maxShift, -1f, 1f) : 0f;
             heading = ctx.Heading;
@@ -78,6 +103,7 @@ namespace SailingGame.CameraControl
         /// <summary>Back from another mode: the player's angle and distance stay (the shift is shared); only the following restarts.</summary>
         public void Resume(CameraContext ctx)
         {
+            SnapPivot(ctx);
             heading = ctx.Heading;
             headingVel = 0f;
             curYaw = heading + relYaw;
@@ -110,7 +136,7 @@ namespace SailingGame.CameraControl
             // Glides with its own speed carried over between notches (an exponential step jerked on every notch)
             curScreenX = Mathf.SmoothDamp(curScreenX, ScreenX(ctx), ref screenXVel, shiftSmoothTime, Mathf.Infinity, dt);
 
-            return OrbitMath.Around(ctx.Ship.position + pivotOffset, curYaw, curPitch, curDistance,
+            return OrbitMath.Around(Pivot(ctx, dt), curYaw, curPitch, curDistance,
                                     new Vector2(curScreenX, screenShip.y), ctx.BaseFov, ctx.Aspect);
         }
     }
