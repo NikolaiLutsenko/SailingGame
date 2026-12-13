@@ -190,17 +190,18 @@ namespace SailingGame.Combat
 
         /// <summary>
         /// LongGuns: the hit's force by the distance flown (horizontal, muzzle to the hit), the whole law (the speed's force
-        /// is not on top of it). Round: linear 1 at the muzzle → 0.5 at 600 m (it loses its energy all the way). Chain:
-        /// 0.4 to 50 m (not yet spun open, it passes between the rigging), smoothly to 1 at 120 m, 1 to 250 m, linear to
-        /// 0.8 at 420 m. Grape: its crew law over its peak — 1 from 50 to 275 m.
+        /// is not on top of it). Round: linear 1 at the muzzle → 0.5 at 600 m (it loses its energy all the way). Chain
+        /// (v2, 2026-12-13: the whole curve × 0.9): 0.36 to 50 m (not yet spun open, it passes between the rigging),
+        /// smoothly to 0.9 at 120 m, 0.9 to 250 m, linear to 0.72 at 420 m. Grape: its crew law over its peak — 1 from 50
+        /// to 240 m.
         /// </summary>
         public float LongForce(float flown)
         {
             switch (kind)
             {
                 case AmmoKind.Chain:
-                    if (flown <= 120f) return Smooth(flown, 50f, 120f, 0.4f, 1f);
-                    return Mathf.Lerp(1f, 0.8f, Mathf.InverseLerp(250f, 420f, flown));
+                    if (flown <= 120f) return ChainScale * Smooth(flown, 50f, 120f, 0.4f, 1f);
+                    return ChainScale * Mathf.Lerp(1f, 0.8f, Mathf.InverseLerp(250f, 420f, flown));
                 case AmmoKind.Grape:
                     return LongCrew(flown) / GrapePeak;
                 default:
@@ -208,16 +209,22 @@ namespace SailingGame.Combat
             }
         }
 
-        /// <summary>LongGuns: men killed × this by the distance flown. Grape: ×1.2 to 25 m (no time to spread: the pellets go
-        /// in together), smoothly to the full ×2.8 at 50 m, ×2.8 to 275 m, linear to ×2.2 at 300 m (weaker, not nothing).
-        /// Round and chain: their <see cref="LongForce"/>.</summary>
+        /// <summary>LongGuns: men killed × this by the distance flown. Grape (v2, 2026-12-13): 3/7 of the peak (×1.03) to
+        /// 25 m (no time to spread: the pellets go in together), smoothly to the full ×2.4 at 50 m, ×2.4 to 240 m, linear to
+        /// 0.75 of it (×1.8) at 300 m (weaker, not nothing). Round and chain: their <see cref="LongForce"/>.</summary>
         public float LongCrew(float flown)
         {
             if (kind != AmmoKind.Grape) return LongForce(flown);
-            if (flown <= 50f) return Smooth(flown, 25f, 50f, 1.2f, GrapePeak);
-            return Mathf.Lerp(GrapePeak, 2.2f, Mathf.InverseLerp(275f, 300f, flown));
+            if (flown <= 50f) return Smooth(flown, 25f, 50f, GrapePeak * 3f / 7f, GrapePeak);
+            return Mathf.Lerp(GrapePeak, GrapePeak * 0.75f, Mathf.InverseLerp(LongGrapeFullTo, 300f, flown));
         }
-        const float GrapePeak = 2.8f;
+        // v2 (2026-12-13, #104, run v46_main / v46_long: losers struck with no men left 337 → 646 of 1000, grape kills per
+        // gun at 50–200 m 3.5–5.2 → 5.6–6.9; the user: ×1–1.5 of today at the best distances, a shorter full band):
+        // grape peak ×2.8 → 2.4, full band to 275 → 240 m, 300 m ×2.2 → 1.8; chain × 1 → 0.9
+        const float GrapePeak = 2.4f;
+        const float ChainScale = 0.9f;
+        /// <summary>LongGuns: grape's crew law is full out to this, m (the bot's "grape near" follows it, ShipAI.GrapeNear).</summary>
+        public const float LongGrapeFullTo = 240f;
 
         static float Smooth(float x, float x0, float x1, float y0, float y1) => Mathf.Lerp(y0, y1, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(x0, x1, x)));
 
