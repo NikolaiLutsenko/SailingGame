@@ -367,10 +367,6 @@ namespace SailingGame.AI
             /// clear heading on the same side, each tick, the volley turn kept. ref1: 24% of the ways of 30 s+ held a clear
             /// heading at 7.7 m/s till the 60 s limit while the heading to her ran over the ground.</summary>
             SkirtGround = 1 << 5,
-            /// <summary>M6.13.1: a broadside tactic's heading counts as either firing heading (h or h+180) in choosing the way
-            /// round; a re-plan to the other side of the bow needs twice the gain. ref1: 14% of the ways of 30 s+ flipped
-            /// 0° → 175° → 0° as the tactic's side flipped Port / Starboard.</summary>
-            BothBroadsides = 1 << 6,
             /// <summary>M6.7.1: the swing in his turn model × 0.9 instead of turnPlanScale 1.23. ref1: turns that went where
             /// they were planned took 0.70 of the plan (p50, every kind, way and size).</summary>
             TurnModel = 1 << 7,
@@ -406,7 +402,7 @@ namespace SailingGame.AI
 
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
-        public static readonly Fix Implemented = Fix.OffTheGround | Fix.SkirtGround | Fix.BothBroadsides | Fix.TurnModel
+        public static readonly Fix Implemented = Fix.OffTheGround | Fix.SkirtGround | Fix.TurnModel
                                                  | Fix.LevelGate | Fix.FairJudge
                                                  | Fix.RepairerWorth;
         /// <summary>Fixes that change the battle, not one ship (BattleManager): on when both ships have them.</summary>
@@ -5292,9 +5288,9 @@ namespace SailingGame.AI
             {
                 for (int k = 0; k < 72; k++) guardRisk[k] = stuck ? NearGroundRisk(Dir(k * 5f)) : ShoreRisk(Dir(k * 5f), v, out _);
                 float bowNow = Heading(helm.Bow), tactic = desiredHeading;
-                // Fix BothBroadsides (#104): a broadside tactic's heading is either firing heading — the way round goes by
-                // the nearer one (it flipped 0° → 175° → 0° as the tactic's side flipped)
-                bool both = Has(Fix.BothBroadsides) && (headingWhy.StartsWith("volley") || headingWhy.Contains("broadside"));
+                // M6.13.1 (BothBroadsides, accepted 2026-12-13, #104): a broadside tactic's heading is either firing heading —
+                // the way round goes by the nearer one (it flipped 0° → 175° → 0° as the tactic's side flipped)
+                bool both = (headingWhy.StartsWith("volley") || headingWhy.Contains("broadside"));
                 // 2026-12-11 (M6.13): the swing itself — the worst ground her bow passes over on the way round to this
                 // heading (the shorter way) counts too, and so does how far round it is from where she heads NOW. It was
                 // only the heading's own line and its distance from the wanted one: he "bore away" 110° across the shoal
@@ -5357,16 +5353,16 @@ namespace SailingGame.AI
                 else if (bestCost < Cost(escapeH) - escapeReplan)   // only a clearly better way, not every flicker
                 {
                     why = "a clearly better way";
-                    // Fix BothBroadsides: to the other side of the bow only for twice the gain
+                    // M6.13.1 (BothBroadsides): to the other side of the bow only for twice the gain
                     float sNew = Mathf.DeltaAngle(bowNow, bestH), sOld = Mathf.DeltaAngle(bowNow, escapeH);
-                    if (Has(Fix.BothBroadsides) && Mathf.Abs(sNew) > 15f && Mathf.Abs(sOld) > 15f && Mathf.Sign(sNew) != Mathf.Sign(sOld)
+                    if (Mathf.Abs(sNew) > 15f && Mathf.Abs(sOld) > 15f && Mathf.Sign(sNew) != Mathf.Sign(sOld)
                         && bestCost >= Cost(escapeH) - 2f * escapeReplan)
                     {
                         why = null;
                         if (log && Time.time - escapeNotedAt > 3f)
                         {
                             escapeNotedAt = Time.time;
-                            Debug.Log($"[AI] {name}: fix BothBroadsides — keeps the way round at {escapeH:F0}° (not across the bow to {bestH:F0}°: gain {Cost(escapeH) - bestCost:F2} < {2f * escapeReplan:F2})");
+                            Debug.Log($"[AI] {name}: both broadsides — keeps the way round at {escapeH:F0}° (not across the bow to {bestH:F0}°: gain {Cost(escapeH) - bestCost:F2} < {2f * escapeReplan:F2})");
                         }
                     }
                 }
@@ -5381,7 +5377,7 @@ namespace SailingGame.AI
                         int k = Mathf.RoundToInt(Mathf.Repeat(bestH, 360f) / 5f) % 72;
                         Debug.Log($"[AI] {name}: ground ahead in {Mathf.Max(tWant, tNow):F0} s (risk {Mathf.Max(riskWant, riskNow):F2}) — bears away to {bestH:F0}° " +
                                   $"(risk {guardRisk[k]:F2}), turning {(escapeSign > 0 ? "to starboard" : escapeSign < 0 ? "to port" : "—")}, holds it till clear ({why}) " +
-                                  $"[bow {tNow:F0} s, her heading {tWant:F0} s, room {guardT:F0} s{(stuck ? ", fix OffTheGround: judged by 2 hull lengths" : "")}{(both ? ", fix BothBroadsides" : "")}]");
+                                  $"[bow {tNow:F0} s, her heading {tWant:F0} s, room {guardT:F0} s{(stuck ? ", fix OffTheGround: judged by 2 hull lengths" : "")}{(both ? ", either broadside" : "")}]");
                         Think($"мілина / берег попереду за {Mathf.Max(tWant, tNow):F0} с — відвертає на {bestH:F0}° і тримає цей курс, доки не мине");
                     }
                 }
