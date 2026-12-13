@@ -297,7 +297,7 @@ namespace SailingGame.World
             int step = System.Math.Max(1, (int)System.Math.Round(navTarget / spacing));
             int n = (hr - 1) / step;
             var nav = new float[n * n];
-            System.Threading.Tasks.Parallel.For(0, n, j =>
+            System.Threading.Tasks.Parallel.For(0, n, SailingGame.MapGen.MapThreads.Options, j =>
             {
                 for (int i = 0; i < n; i++)
                 {
@@ -334,7 +334,7 @@ namespace SailingGame.World
             var nav = new float[n * n];
             var fine = b.fine = new ushort[hr * hr];
             b.fineRes = hr;
-            System.Threading.Tasks.Parallel.For(0, n, () => new float[(step + 1) * hr], (j, loop, rows) =>
+            System.Threading.Tasks.Parallel.For(0, n, SailingGame.MapGen.MapThreads.Options, () => new float[(step + 1) * hr], (j, loop, rows) =>
             {
                 int z0 = j * step, z1 = System.Math.Min(hr - 1, (j + 1) * step);
                 for (int z = z0; z <= z1; z++)
@@ -746,8 +746,8 @@ namespace SailingGame.World
                 var ip = pendingProgress = new BuildProgress();
                 float size = st.mapSize * st.worldScale;
                 string iceFile = pendingGameFile = GameCachePath(s, true, st, 0, 0, 0, null);   // the test slots' map cache (M11.9); null when off
-                pending = iceFile != null ? Task.Run(() => BuildGameCached(iceFile, s, () => BuildIce(s, size, ip), ip))
-                                          : Task.Run(() => BuildIce(s, size, ip));
+                pending = iceFile != null ? RunAhead(() => BuildGameCached(iceFile, s, () => BuildIce(s, size, ip), ip))
+                                          : RunAhead(() => BuildIce(s, size, ip));
                 return;
             }
             int blur = seabedBlur;
@@ -756,15 +756,31 @@ namespace SailingGame.World
             var p = pendingProgress = new BuildProgress();
             string cached = given ? CachePath(s, st, hr) : null;   // null outside the arena's map pool (M20.10)
             string gameFile = pendingGameFile = cached == null ? GameCachePath(s, false, st, hr, ar, blur, fs) : null;   // the test slots' (M11.9)
-            pending = cached != null ? Task.Run(() => BuildCached(cached, s, st, hr, ar, blur, fs, p))
-                    : gameFile != null ? Task.Run(() => BuildGameCached(gameFile, s, () => Build(s, st, hr, ar, blur, fs, p), p))
-                                     : Task.Run(() => Build(s, st, hr, ar, blur, fs, p));
+            pending = cached != null ? RunAhead(() => BuildCached(cached, s, st, hr, ar, blur, fs, p))
+                    : gameFile != null ? RunAhead(() => BuildGameCached(gameFile, s, () => Build(s, st, hr, ar, blur, fs, p), p))
+                                     : RunAhead(() => Build(s, st, hr, ar, blur, fs, p));
+        }
+
+        /// <summary>
+        /// The next map on a worker, on a few cores (issue 124, MapThreads): it is made ahead while the game runs. Whoever
+        /// waits for it calls <see cref="MapThreads.Hurry"/>. The arena keeps every core (its copies wait for each map).
+        /// </summary>
+        static Task<Built> RunAhead(System.Func<Built> make)
+        {
+            if (SeededOnly || SailingGame.Core.Looks.Off) return Task.Run(make);
+            return Task.Run(() => { MapThreads.InBackground(); return make(); });
         }
 
         Built TakeNext()
         {
             if (pending == null) StartNext();
             var t = Stopwatch.StartNew();
+            // the battle waits for it on this frame: every core until it is done (a hurry lasts half a second)
+            while (!pending.IsCompleted)
+            {
+                MapThreads.Hurry();
+                ((System.IAsyncResult)pending).AsyncWaitHandle.WaitOne(100);
+            }
             Built b;
             try { b = pending.Result; }   // usually long done; on the first battle it may wait a moment
             catch (System.Exception e)
@@ -962,7 +978,7 @@ namespace SailingGame.World
 
             // M19.16: rows in parallel (TerrainDetail only reads) — the heaviest loop of the map
             var heights = b.heights = new float[hr, hr];
-            System.Threading.Tasks.Parallel.For(0, hr, z =>
+            System.Threading.Tasks.Parallel.For(0, hr, SailingGame.MapGen.MapThreads.Options, z =>
             {
                 float wz = map.origin + z * size / (hr - 1);
                 for (int x = 0; x < hr; x++)
@@ -1160,7 +1176,7 @@ namespace SailingGame.World
                 BlurAxis(tmp, a, radius, false);
             }
             // rows in parallel (PLAN_Perf step 6: 1.3 s on one thread in the game's Mono); the same result
-            Parallel.For(0, ar, z =>
+            Parallel.For(0, ar, SailingGame.MapGen.MapThreads.Options, z =>
             {
                 for (int x = 0; x < ar; x++)
                 {
@@ -1186,7 +1202,7 @@ namespace SailingGame.World
             ulong sWarp = seed * 0x9E3779B97F4A7C15UL + 0x5EA1UL, sPatch = seed * 0xBF58476D1CE4E5B9UL + 0x5EA2UL,
                   sFine = seed * 0x94D049BB133111EBUL + 0x5EA3UL;
             // rows in parallel (PLAN_Perf step 6: 1.0 s on one thread in the game's Mono); the same result
-            Parallel.For(0, ar, z =>
+            Parallel.For(0, ar, SailingGame.MapGen.MapThreads.Options, z =>
             {
                 float wz = origin + (z + 0.5f) / ar * size;
                 for (int x = 0; x < ar; x++)
@@ -1210,7 +1226,7 @@ namespace SailingGame.World
             // the sand, 2–20 m: smaller clumps (≈ 20–90 m) of their own noise, so the sand, the seagrass, the pebbles
             // and the rock make a patchwork (2026-12-09, the user: "more variety under the water: pebbles, rocks")
             ulong sPeb = seed * 0xD6E8FEB86659FD93UL + 0x5EA4UL, sOut = seed * 0xA0761D6478BD642FUL + 0x5EA5UL;
-            Parallel.For(0, ar, z =>
+            Parallel.For(0, ar, SailingGame.MapGen.MapThreads.Options, z =>
             {
                 float wz = origin + (z + 0.5f) / ar * size;
                 for (int x = 0; x < ar; x++)
@@ -1246,7 +1262,7 @@ namespace SailingGame.World
             int n = src.GetLength(0), layers = src.GetLength(2);
             float inv = 1f / (2 * r + 1);
             // lines in parallel: each writes only its own row (or column) of dst
-            Parallel.For(0, n, line =>
+            Parallel.For(0, n, SailingGame.MapGen.MapThreads.Options, line =>
             {
                 for (int l = 0; l < layers; l++)
                 {
@@ -1331,7 +1347,7 @@ namespace SailingGame.World
                 // both fields at once (PLAN_Perf step 6), each with its own nearest-cell array
                 var near2 = new int[n];
                 int side = fr;
-                Parallel.Invoke(() => DistanceField.Compute(land, side, toLand, near), () => DistanceField.Compute(sea, side, toSea, near2));
+                Parallel.Invoke(SailingGame.MapGen.MapThreads.Options, () => DistanceField.Compute(land, side, toLand, near), () => DistanceField.Compute(sea, side, toSea, near2));
                 for (int z = 0; z < fr; z++)
                     for (int x = 0; x < fr; x++)
                     {
@@ -1434,7 +1450,7 @@ namespace SailingGame.World
             int nn = n;
             var o = new byte[n * n * 2];
             float k = span / (size / n) * 0.5f;   // height units → rise per metre, halved for the two-edge average
-            System.Threading.Tasks.Parallel.For(0, n, z =>
+            System.Threading.Tasks.Parallel.For(0, n, SailingGame.MapGen.MapThreads.Options, z =>
             {
                 for (int x = 0; x < nn; x++)
                 {
@@ -1744,7 +1760,7 @@ namespace SailingGame.World
             ulong fs = IslandFlora.FloraSeed(map);
             float size = map.size;
             var moist = map.Moisture;
-            System.Threading.Tasks.Parallel.For(0, ar, z =>
+            System.Threading.Tasks.Parallel.For(0, ar, SailingGame.MapGen.MapThreads.Options, z =>
             {
                 float wz = map.origin + (z + 0.5f) / ar * size;
                 for (int x = 0; x < ar; x++)
@@ -1831,7 +1847,7 @@ namespace SailingGame.World
             }
             ulong sBig = seed * 0x9E3779B97F4A7C15UL + 0x7A11UL, sFine = seed * 0xC2B2AE3D27D4EB4FUL + 0x7A12UL;
             var bare = new float[res * res];
-            System.Threading.Tasks.Parallel.For(0, res, j =>
+            System.Threading.Tasks.Parallel.For(0, res, SailingGame.MapGen.MapThreads.Options, j =>
             {
                 for (int i = 0; i < res; i++)
                 {

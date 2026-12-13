@@ -294,7 +294,7 @@ namespace SailingGame.MapGen
             var seabed = new float[n];
             // PLAN_Perf step 6: the per-cell loops run by rows in parallel (each row writes only its own cells; the
             // result is the same to the bit). In the game's Mono they were 1.2–1.7 s each on the worker thread
-            System.Threading.Tasks.Parallel.For(0, res, j =>
+            System.Threading.Tasks.Parallel.For(0, res, SailingGame.MapGen.MapThreads.Options, j =>
             {
                 float z = map.WorldZ(j);
                 for (int i = 0; i < res; i++)
@@ -318,7 +318,7 @@ namespace SailingGame.MapGen
                 float reach = isl.BoundRadius + 3f * s.cellSize;
                 Box(map, isl, reach, out int i0, out int i1, out int j0, out int j1);
                 int own = idx;
-                System.Threading.Tasks.Parallel.For(j0, j1 + 1, j =>
+                System.Threading.Tasks.Parallel.For(j0, j1 + 1, SailingGame.MapGen.MapThreads.Options, j =>
                 {
                     float z = map.WorldZ(j);
                     for (int i = i0; i <= i1; i++)
@@ -357,7 +357,7 @@ namespace SailingGame.MapGen
                 var inlandMax = new float[map.islands.Count];
                 for (int k = 0; k < n; k++)
                     if (h[k] >= 0f && owner[k] >= 0) inlandMax[owner[k]] = Math.Max(inlandMax[owner[k]], inland[k] * s.cellSize);
-                System.Threading.Tasks.Parallel.For(0, res, j =>
+                System.Threading.Tasks.Parallel.For(0, res, SailingGame.MapGen.MapThreads.Options, j =>
                 {
                     float z = map.WorldZ(j);
                     for (int i = 0; i < res; i++)
@@ -489,7 +489,7 @@ namespace SailingGame.MapGen
             {
                 if (!isl.HasChannel) continue;
                 Box(map, isl, isl.BoundRadius + 300f, out int i0, out int i1, out int j0, out int j1);
-                System.Threading.Tasks.Parallel.For(j0, j1 + 1, j =>
+                System.Threading.Tasks.Parallel.For(j0, j1 + 1, SailingGame.MapGen.MapThreads.Options, j =>
                 {
                     float z = map.WorldZ(j);
                     for (int i = i0; i <= i1; i++)
@@ -549,7 +549,7 @@ namespace SailingGame.MapGen
                 if (!isl.HasSubmerged) continue;
                 bool atoll = isl.type == IslandArchetype.Atoll;
                 Box(map, isl, isl.SubmergedReach(deepest), out int i0, out int i1, out int j0, out int j1);
-                System.Threading.Tasks.Parallel.For(j0, j1 + 1, j =>
+                System.Threading.Tasks.Parallel.For(j0, j1 + 1, SailingGame.MapGen.MapThreads.Options, j =>
                 {
                     float z = map.WorldZ(j);
                     for (int i = i0; i <= i1; i++)
@@ -671,7 +671,7 @@ namespace SailingGame.MapGen
             {
                 if (!isl.HasChannel && isl.calderaR <= 0f) continue;
                 Box(map, isl, isl.BoundRadius + 60f, out int i0, out int i1, out int j0, out int j1);
-                System.Threading.Tasks.Parallel.For(j0, j1 + 1, j =>
+                System.Threading.Tasks.Parallel.For(j0, j1 + 1, SailingGame.MapGen.MapThreads.Options, j =>
                 {
                     for (int i = i0; i <= i1; i++)
                         if (h[j * res + i] < 0f && isl.CutWater(map.WorldX(i), map.WorldZ(j), 5f * cell)) cut[j * res + i] = true;

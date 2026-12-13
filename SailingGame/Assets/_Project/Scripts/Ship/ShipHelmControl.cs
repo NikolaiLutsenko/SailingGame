@@ -298,14 +298,62 @@ namespace SailingGame.Ship
             float yawAccel = Mathf.Clamp((desiredYawRate - yawRate) * 1.5f + desiredYawRate * rb.angularDamping, -0.08f, 0.08f);
             rb.AddTorque(Vector3.up * yawAccel, ForceMode.Acceleration);
 
-            if (targetSpeed <= 0f) return;
-            // Thrust = water drag at the target speed (so the ship can actually reach it)
-            // + a limited extra push toward the target (a heavy ship gains speed slowly)
-            float hold = targetSpeed * rb.linearDamping;
-            float gain = maxAcceleration * DamageAccelerationFactor;   // slowing down is the water's work: not less with a wrecked rig
-            float extra = Mathf.Clamp((targetSpeed - speed) * 0.5f, -maxAcceleration, gain);
-            float accel = Mathf.Max(0f, hold + extra);
+            float target = Mathf.Max(targetSpeed, 0f);
+            if (target <= 0f && speed <= 0f) return;
+            // The water's drag on her way (rb.linearDamping, taken off after the push in a physics step) is paid back, and
+            // her way changes by WayRate: what the sails and the water would make of it, slower — the hull carries its way
+            // (M7.7). At the target the push is the drag at the target, as before: the same top speed
+            float damp = rb.linearDamping;
+            bool carry = !Touching && ShoalSpeedFactor >= 1f && IceSpeedFactor >= 1f;   // ground, ships, ice stop her as they did
+            float accel = Mathf.Max(0f, WaterTake(damp) * speed + WayRate(speed, target, damp, carry));
             rb.AddForce(bow * accel, ForceMode.Acceleration);
+        }
+
+        /// <summary>
+        /// 2026-12-13 (the user: "add inertia to the ship when sails are set / taken in", M7.7): gaining way she is this many
+        /// times slower than the sails' push alone made her (0 → 90% of 10 m/s: 3.5 → 5.9 s)...
+        /// </summary>
+        public const float GainSlower = 1.7f;
+        /// <summary>...and losing it, with the sails taken in, this many times slower than the water's drag alone (10 → 5 m/s: 1.7 → 3.5 s).</summary>
+        public const float CoastSlower = 2f;
+
+        /// <summary>
+        /// How fast her way through the water changes, m/s² (+ gaining), at <paramref name="speed"/> toward
+        /// <paramref name="target"/> (the speed the wind and her sail set give): the sails' push (the water's drag at the
+        /// target + up to maxAcceleration toward it, less with a wrecked rig) less the water's drag at her speed, slowed by
+        /// the hull's way (GainSlower / CoastSlower; not going astern, nor with <paramref name="carry"/> false). The same
+        /// numbers FixedUpdate uses: for planning (the bot's turn and way models).
+        /// </summary>
+        public float WayRate(float speed, float target, float drag, bool carry = true)
+        {
+            target = Mathf.Max(target, 0f);
+            float gain = maxAcceleration * DamageAccelerationFactor;   // slowing down is the water's work: not less with a wrecked rig
+            float extra = Mathf.Clamp((target - speed) * 0.5f, -maxAcceleration, gain);
+            // The push (as before 2026-12-13) against the drag a physics step really takes: zero at her old top speed
+            float net = (target > 0f ? Mathf.Max(0f, target * drag + extra) : 0f) - WaterTake(drag) * speed;
+            if (speed <= 0f) return net;
+            if (net > 0f) return net / GainSlower;
+            return carry ? net / CoastSlower : net;
+        }
+
+        /// <summary>The drag a physics step takes off her way, per m/s (the damping comes off after the push).</summary>
+        static float WaterTake(float damp) => damp / Mathf.Max(1f - damp * Time.fixedDeltaTime, 0.5f);
+
+        /// <summary>The same with her own drag (rb.linearDamping).</summary>
+        public float WayRate(float speed, float target) => WayRate(speed, target, rb != null ? rb.linearDamping : 0.4f);
+
+        /// <summary>Touching the ground or another ship (ShipCollisions, last physics step).</summary>
+        bool Touching
+        {
+            get
+            {
+                var col = ShipCollisions.Instance;
+                if (col == null) return false;
+                var list = col.Touching;
+                for (int i = 0; i < list.Count; i++)
+                    if ((list[i].a != null && list[i].a.gameObject == gameObject) || (list[i].b != null && list[i].b.gameObject == gameObject)) return true;
+                return false;
+            }
         }
     }
 }

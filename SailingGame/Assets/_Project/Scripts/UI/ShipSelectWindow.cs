@@ -616,6 +616,7 @@ namespace SailingGame.UI
             else Fill(img, PanelBack);
             if (!ready)
             {
+                SailingGame.MapGen.MapThreads.Hurry();   // the player looks at "Малюю мапу…": every core (issue 124)
                 GUI.Label(img, islands.NextFailed ? "Мапа не вийшла (див. Console)" : "Малюю мапу…", headCenter);
                 // M19.16 (the user: the map takes longer to make — show its stages): a small bar and the stage's name
                 if (!islands.NextFailed)

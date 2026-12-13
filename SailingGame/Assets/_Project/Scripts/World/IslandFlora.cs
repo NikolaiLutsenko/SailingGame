@@ -394,7 +394,7 @@ namespace SailingGame.World
             // plants, in the same order, as one thread made them (was ≈ 1.4 s on one core)
             var rowItems = new List<Instance>[res];
             var rowData = new Data[res];
-            System.Threading.Tasks.Parallel.For(1, res - 1, j =>
+            System.Threading.Tasks.Parallel.For(1, res - 1, SailingGame.MapGen.MapThreads.Options, j =>
             {
                 var rl = new List<Instance>(64);
                 var rd = new Data();

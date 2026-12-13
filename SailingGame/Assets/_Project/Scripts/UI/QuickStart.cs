@@ -351,6 +351,7 @@ namespace SailingGame.UI
             float since = Time.realtimeSinceStartup;
             while (window != null && !ShipSelectWindow.MapReady && Time.realtimeSinceStartup - since < MapMaxSeconds)
             {
+                SailingGame.MapGen.MapThreads.Hurry();   // the player waits for this map: every core (issue 124)
                 if (islands != null) stage = $"Тестовий бій · мапа {b.mapSeed}: {islands.NextStage} {islands.NextProgress * 100f:F0}%";
                 yield return null;
             }

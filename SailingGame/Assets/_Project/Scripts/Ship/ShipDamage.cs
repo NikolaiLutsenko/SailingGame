@@ -810,7 +810,7 @@ namespace SailingGame.Ship
             if (fire == null || Foundering || fire.Count >= maxFiresFromHits) return;
             Vector3 local = transform.InverseTransformPoint(h.point);
             if (local.y < hull.waterlineY + 0.3f) return;
-            if (BattleRng.Value(RngShip, BattleRng.Src.Fire, RngChance) > fireChancePerHit * ammo.hullDamage * Mathf.Lerp(0.5f, 1f, energy)) return;
+            if (BattleRng.Value(RngShip, BattleRng.Src.Fire, RngChance) > fireChancePerHit * ammo.hullDamage * Mathf.Lerp(0.5f, 1f, energy) * AmmoType.HitScale * hitFar) return;
             // A little inboard of the hole, on the deck it went through
             Vector3 inward = h.velocity.sqrMagnitude > 1e-4f ? h.velocity.normalized : -h.normal;
             if (h.exit) inward = -inward;
@@ -983,13 +983,29 @@ namespace SailingGame.Ship
             return n;
         }
 
+        /// <summary>The hit being applied: × this for the firing bot's fix FarDamage (1 = none; TryIgnite and HitGuns too).</summary>
+        float hitFar = 1f;
+
+        /// <summary>Fix FarDamage on trial (M20.11): the firing bot's round shot × 1 … 0.8 by its flight's length; else 1.</summary>
+        static float FarDamage(in CannonballSystem.ShipHit h, AmmoType ammo)
+        {
+            var ai = (h.owner as ShipCannons)?.CommandingAI;
+            if (ai == null) return 1f;
+            float flown = new Vector2(h.point.x - h.origin.x, h.point.z - h.origin.z).magnitude;
+            return ai.HitDamageScale(ammo, flown);
+        }
+
         void ApplyHit(CannonballSystem.ShipHit h)
         {
             using var _ = PerfTimer.Measure("Damage");
             var ammo = h.ammo != null ? h.ammo : defaultAmmo ??= AmmoType.CreateDefault(AmmoKind.Round);
             float energy = Mathf.Clamp01(h.velocity.sqrMagnitude / (150f * 150f));
             // A spent ball or pellet kills fewer men: the same 0.3..1 of its force as for the hull
-            float killForce = Mathf.Lerp(0.3f, 1f, energy) * ammo.KillFalloff(h.velocity.magnitude);
+            // Every hit ×AmmoType.HitScale (2026-12-13, M1.1): men, hull HP, rig, guns, rudder, leak, fire
+            // × the firing bot's fix on trial FarDamage (M20.11): round shot weaker after a long flight (exactly 1 without it)
+            hitFar = FarDamage(h, ammo);
+            float punch = AmmoType.HitScale * hitFar;
+            float killForce = Mathf.Lerp(0.3f, 1f, energy) * ammo.KillFalloff(h.velocity.magnitude) * punch;
             // One source of "where it struck" for everything below (MECHANICS.md M3.4)
             var loc = HitLocation.Of(h, transform, hull, cannons, zones);
             var info = new HitInfo { loc = loc, zone = -1 };
@@ -1040,7 +1056,7 @@ namespace SailingGame.Ship
                 HitPart.Mast => mastHitDamage * ammo.mastDamage,
                 HitPart.Yard => yardHitDamage * ammo.yardDamage,
                 _ => sailHitDamage * ammo.sailDamage,
-            } * Mathf.Lerp(0.3f, 1f, energy) / (h.part == HitPart.Hull ? 1f : Mathf.Max(rigToughness, 0.1f));
+            } * Mathf.Lerp(0.3f, 1f, energy) * punch / (h.part == HitPart.Hull ? 1f : Mathf.Max(rigToughness, 0.1f));
             // Chain and grape tear set canvas and drag the spars with it; through furled sails they mostly fly clear
             if (h.part != HitPart.Hull)
                 dmg *= Mathf.Lerp(ammo.rigDamageSailsFurled, ammo.rigDamageSailsSet, sails != null ? sails.Deployed : 1f);
@@ -1074,13 +1090,13 @@ namespace SailingGame.Ship
                 UpdateWear(mast);
                 BreakMast(mast, h.velocity);
             }
-            if (h.part == HitPart.Sail && sails != null) sails.AddHole(h.index, h.uv, ammo.sailHoleRadius, ammo.sailHoleStretch);
+            if (h.part == HitPart.Sail && sails != null) sails.AddHole(h.index, h.uv, ammo.sailHoleRadius, ammo.sailHoleStretch, punch);
 
             if (h.part == HitPart.Hull)
             {
                 info.zone = ZoneIndex(loc);
                 float fatigue = zoneDamage[info.zone];
-                float hp = hullHitHP * ammo.hullHPScale * Mathf.Lerp(0.3f, 1f, energy) * (h.exit ? 0.33f : 1f) / Mathf.Max(hullToughness, 0.1f);
+                float hp = hullHitHP * ammo.hullHPScale * Mathf.Lerp(0.3f, 1f, energy) * punch * (h.exit ? 0.33f : 1f) / Mathf.Max(hullToughness, 0.1f);
                 if (h.glance)
                 {
                     // Glanced off the side (MECHANICS.md M3.9): a little HP, nothing else
@@ -1121,7 +1137,7 @@ namespace SailingGame.Ship
                 // The rudder (M3.12): a ball at the stern post, or one in through her stern at the tiller
                 if (entry)
                 {
-                    float rd = rudderHitDamage * ammo.hullHPScale * Mathf.Lerp(0.3f, 1f, energy);
+                    float rd = rudderHitDamage * ammo.hullHPScale * Mathf.Lerp(0.3f, 1f, energy) * punch;
                     if (loc.rudder) { DamageRudder(rd, "a ball at the stern post"); loc.module = "rudder"; }
                     else if (info.pen && h.end < 0 && BattleRng.Value(RngShip, BattleRng.Src.Module, RngTiller) < tillerChance) { DamageRudder(rd, "the tiller"); loc.module = "tiller"; }
                 }
@@ -1141,10 +1157,10 @@ namespace SailingGame.Ship
                 if (entry) GrowZone(info.zone, hp0 - HullHP);
                 info.zoneDmg = zoneDamage[info.zone];
                 if (!entry || info.pen) TryIgnite(h, ammo, energy);
-                if (ammo.holeScale > 0f) AddHole(h, ammo.holeScale);
+                if (ammo.holeScale > 0f) AddHole(h, ammo.holeScale * Mathf.Sqrt(punch));   // the hole's area (the leak) ×punch
             }
             else if (h.part != HitPart.Sail && (h.part == HitPart.Mast ? ammo.mastDamage : ammo.yardDamage) >= 0.5f)
-                Kill(killedSpar, 1f, true);
+                Kill(killedSpar, punch, true);
             info.loc = loc;
             LastHit = info;
         }
@@ -1292,6 +1308,7 @@ namespace SailingGame.Ship
         void HitGuns(in CannonballSystem.ShipHit h, AmmoType ammo, float run)
         {
             if (cannons == null || ammo.gunDamage <= 0f) return;
+            float gunHit = gunHitDamage * ammo.gunDamage * AmmoType.HitScale * hitFar;   // 2026-12-13: every hit ×1.2 (M1.1)
             Vector3 dir = h.velocity.sqrMagnitude > 1e-4f ? h.velocity.normalized : -h.normal;
             bool raking = run > 0f;
             Vector3 a = h.point, b = h.point + dir * (raking ? run : beam * 1.1f);
@@ -1304,13 +1321,13 @@ namespace SailingGame.Ship
                 float near = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(gunHitNear, gunHitFar, d));
                 if (near <= 0f) continue;
                 if (raking) { rakeGuns.Add((Vector3.Dot(c.pivot.position - a, dir), i, near)); continue; }
-                DamageOneGun(i, gunHitDamage * ammo.gunDamage * near * BattleRng.Range(RngShip, BattleRng.Src.GunHit, 0.8f, 1.2f), h.volley);
+                DamageOneGun(i, gunHit * near * BattleRng.Range(RngShip, BattleRng.Src.GunHit, 0.8f, 1.2f), h.volley);
             }
             if (!raking) return;
             rakeGuns.Sort((x, y) => x.along.CompareTo(y.along));
             float k = 1f;
             for (int j = 0; j < rakeGuns.Count && j < Mathf.Max(rakeGunsMax, 0); j++, k *= 0.75f)
-                DamageOneGun(rakeGuns[j].gun, gunHitDamage * ammo.gunDamage * rakeGuns[j].near * k * BattleRng.Range(RngShip, BattleRng.Src.GunHit, 0.8f, 1.2f), h.volley);
+                DamageOneGun(rakeGuns[j].gun, gunHit * rakeGuns[j].near * k * BattleRng.Range(RngShip, BattleRng.Src.GunHit, 0.8f, 1.2f), h.volley);
         }
 
         void DamageOneGun(int i, float damage, int volley)
