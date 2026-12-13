@@ -378,16 +378,12 @@ namespace SailingGame.AI
             /// when holding fire, else 50°) instead of the beam reach his heading score likes (v44_main: close captains ~69° off,
             /// closing 0.7–1.7 m/s at 6–7 m/s).</summary>
             ApproachAngle = 1 << 0,
-            /// <summary>M6.12.9: grape is loaded by the closing speed averaged over 10 s (not the moment's), and a grape side
-            /// out of reach (× 1.05) with no closing for 8 s is drawn for round even when "she comes back".</summary>
-            GrapeInReach = 1 << 1,
             /// <summary>M6.3 (PlanVolley): the line to her turns (ω); a side the line swings onto by itself sooner than he could
             /// turn is waited for (no turn), else the plan leads the line by ω past the look-ahead (±30°); a side the line runs
             /// away from fast is weighed by its turn time once more.</summary>
-            LineComesRound = 1 << 2,
-            /// <summary>M6.9.8 (level): where he wants to fight (worth/best range) is weighed by one bar for every level
-            /// (0.3 × HoldFire coverage, Normal's aim error); the level's own bar stays for firing.</summary>
-            LevelFreeReach = 1 << 3,
+            LineComesRound = 1 << 1,
+            // Of the second round, accepted 2026-12-13 (#104, v45_main / v45_fix8): QuietApart, RamReach, VengeRoll,
+            // MastHuntAim; rejected: GrapeInReach, LevelFreeReach (M20.11)
         }
         /// <summary>M6.9.8 (FairJudge, accepted 2026-12-13, #104): the chance as he misjudges it — the same mean for every
         /// level. z = Φ(draw) is uniform, so E[(1 − w)·p + w·[z &lt; p]] = (1 − w)·p + w·p = p; the level (σ) sets only how
@@ -409,8 +405,7 @@ namespace SailingGame.AI
 
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
-        public static readonly Fix Implemented = Fix.ApproachAngle | Fix.GrapeInReach | Fix.LineComesRound
-                                                  | Fix.LevelFreeReach;
+        public static readonly Fix Implemented = Fix.ApproachAngle | Fix.LineComesRound;
         /// <summary>Fixes that change the battle, not one ship (BattleManager): on when both ships have them. None now
         /// (QuietApart, the last, accepted 2026-12-13); the machinery stays for the next.</summary>
         public static readonly Fix BattleLevel = Fix.None;
@@ -894,7 +889,7 @@ namespace SailingGame.AI
             crossUntil = crossRollAt = chaseUntil = chaseRollAt = gaugeUntil = gaugeRollAt = hitRepRollAt = huntRollAt = -1f;
             stallPlanUntil = -1f; stalls = 0; trimRollAt = -1f; System.Array.Clear(bestReach, 0, 3); rangeChance = 1f;
             huntMast = -1;
-            levelReachNotedFor = null; ramReachNotedAt = -99f; lineRoundNotedAt[0] = lineRoundNotedAt[1] = -99f;   // fixes' logs (#104)
+            ramReachNotedAt = -99f; lineRoundNotedAt[0] = lineRoundNotedAt[1] = -99f;   // fixes' logs (#104)
             vengeUntil = mastPanicUntil = -1f; recentLoss = 0f;
             recentLossAt = lastDealtAt = -1f; chasePress = reEngage = grapeNearOn = false;   // v39
             chasePressRollAt = reEngageRollAt = grapeNearRollAt = -1f;
@@ -1002,7 +997,6 @@ namespace SailingGame.AI
             approachAngled = false; approachAngleNoted = -1f;
             mastDownUntil = -99f; herFallenSeen = 0;
             outOfReachSince = -1f;
-            rangeSampleN = rangeSampleHead = 0; rangeSampleOf = null; grapeOutSince = -1f; grapeOutNotedAt = -99f;   // Fix GrapeInReach
             headingHeldUntil = -1f; turnSailPick = turnSailUntil = -1f; stationFarUntil = -1f; stationFar = false;
             fireNoticed = -1f;
             for (int i = 0; i < layHint.Length; i++) layHint[i] = float.NaN;
@@ -1469,7 +1463,6 @@ namespace SailingGame.AI
             // in arena run "main" bots wanted 197 m (90…285) and fought at 328 m whatever their Range axis
             float idealNow = IdealRange(ammo);
             idealSeen = idealNow;
-            if (Has(Fix.GrapeInReach)) SampleRange(dist);   // no draws: the same game without the flag
             GrapeTrack(dist);
             // 2026-12-11 (v32): + 10 … + 80 m over his range × 1.1 (was × 1.15 + 20 … + 150): run "arena_121126_balance" — a
             // close captain wanted ~90-120 m and fought at 286, a far one wanted ~260 and fought at 311
@@ -1700,15 +1693,7 @@ namespace SailingGame.AI
         float HasteAim(float dist) =>
             1f + 1.5f * Anger * (0.6f + 0.4f * Cap[Axis.Temper]) * Mathf.InverseLerp(120f, 400f, dist);
 
-        float AimError => (planAim ? PlanAimError : difficulty.aimError) * Cap.NerveScale(Losses, Time.time < mastPanicUntil) * Cap.AimCare;
-        /// <summary>Fix LevelFreeReach: true only inside RateRanges' reckoning of where he wants to fight — the aim error is
-        /// Normal's there, whatever his level (his own nerve and care stay).</summary>
-        bool planAim;
-        /// <summary>Fix LevelFreeReach: Normal's AIDifficulty.aimError (Data/AI/Normal.asset), °.</summary>
-        const float PlanAimError = 0.6f;
-        /// <summary>Fix LevelFreeReach: the chance per ball where he plans to fight — Normal's minCoverage, × his HoldFire.</summary>
-        const float PlanCoverage = 0.3f;
-        SailingGame.Ship.ShipTeam levelReachNotedFor;
+        float AimError => difficulty.aimError * Cap.NerveScale(Losses, Time.time < mastPanicUntil) * Cap.AimCare;
 
         /// <summary>0..1: how near a ship is to defeat, from what is seen — the hull gone, the hold full (85% sinks her), the men she can still lose.</summary>
         static float Down(ShipDamage d) => d == null ? 0f : Mathf.Max(1f - d.HullHealth, Mathf.Clamp01(d.Flooding / 0.85f),
@@ -3376,47 +3361,8 @@ namespace SailingGame.AI
         {
             if (target == null || worthRange[(int)AmmoKind.Grape] < grapeNear) return false;
             Vector3 to = Flat(target.transform.position - transform.position);
-            // Fix GrapeInReach (2026-12-13, v44_main): the closing over the last 10 s, not the moment's — grape went in at
-            // 300+ m on a moment's closing (a swing of the bow) and then was never fired
-            float closing = Has(Fix.GrapeInReach) ? AvgClosing(to, dist) : ClosingSpeed(to, dist);
+            float closing = ClosingSpeed(to, dist);
             return closing > 0.3f && (dist - grapeNear) / closing < GrapeReload();
-        }
-
-        /// <summary>Fix GrapeInReach: the range to her, sampled about once a second (time, m), for the closing over GrapeAvgSec.</summary>
-        readonly Vector2[] rangeSamples = new Vector2[16];
-        int rangeSampleN, rangeSampleHead;
-        SailingGame.Ship.ShipTeam rangeSampleOf;
-        /// <summary>Fix GrapeInReach: the span the closing speed is averaged over, s.</summary>
-        const float GrapeAvgSec = 10f;
-        /// <summary>Fix GrapeInReach: grape beyond its reach × 1.05 and not coming in this long is drawn, s.</summary>
-        const float GrapeOutOfReachSec = 8f;
-        float grapeOutSince = -1f, grapeOutNotedAt = -99f;
-
-        /// <summary>Fix GrapeInReach: a range sample (each tactics pass, at most once a second; a new target starts afresh).</summary>
-        void SampleRange(float dist)
-        {
-            if (rangeSampleOf != target) { rangeSampleOf = target; rangeSampleN = 0; rangeSampleHead = 0; }
-            if (rangeSampleN > 0 && Time.time - rangeSamples[(rangeSampleHead + rangeSamples.Length - 1) % rangeSamples.Length].x < 1f) return;
-            rangeSamples[rangeSampleHead] = new Vector2(Time.time, dist);
-            rangeSampleHead = (rangeSampleHead + 1) % rangeSamples.Length;
-            rangeSampleN = Mathf.Min(rangeSampleN + 1, rangeSamples.Length);
-        }
-
-        /// <summary>Fix GrapeInReach: the range drop per second since the sample nearest GrapeAvgSec ago (+ = closing); under
-        /// 3 s of samples, the moment's closing.</summary>
-        float AvgClosing(Vector3 to, float dist)
-        {
-            float now = Time.time;
-            Vector2 old = Vector2.zero;
-            bool found = false;
-            for (int i = 0; i < rangeSampleN; i++)
-            {
-                var smp = rangeSamples[(rangeSampleHead + rangeSamples.Length - 1 - i) % rangeSamples.Length];
-                if (now - smp.x > GrapeAvgSec + 0.5f) break;
-                old = smp; found = true;
-            }
-            if (!found || now - old.x < 3f) return ClosingSpeed(to, dist);
-            return (old.y - dist) / (now - old.x);
         }
 
         /// <summary>
@@ -4000,52 +3946,10 @@ namespace SailingGame.AI
         {
             tableTarget = target;
             var sb = new System.Text.StringBuilder();
-            // Fix LevelFreeReach (2026-12-13, v44_main): where he wants to fight (worth / best range → IdealRange → the reload
-            // windows' fits and risk) by one bar for every level — Normal's eye and PlanCoverage × his HoldFire; his level's
-            // own bar (MinChance, rangeChance below) stays for when he fires
-            bool levelFree = Has(Fix.LevelFreeReach);
-            var levelSb = levelFree && log && levelReachNotedFor != target ? new System.Text.StringBuilder() : null;
             for (int k = 0; k < 3 && k < cannons.ammoTypes.Length; k++)
             {
                 var a = cannons.Ammo(k);
                 if (a == null || tables[k] == null) continue;
-                if (levelFree)
-                {
-                    if (levelSb != null)
-                    {
-                        // What his level alone would have planned (for the log, once per target)
-                        float lw = 40f;
-                        for (float d = 40f; d <= range[k]; d += 10f)
-                            if (HitChance(k, a, d, 1f) >= Mathf.Min(difficulty.minCoverage * Cap.HoldFire, 0.9f)) lw = d;
-                        levelSb.Append($" {(AmmoKind)k} level {lw:F0} m →");
-                    }
-                    if (k == (int)AmmoKind.Round)   // his firing bar at his own range: his level's eye, as before
-                        rangeChance = Mathf.Clamp(HitChance(k, a, RoundRange, 1f) * 0.95f, 0.05f, 1f);
-                    planAim = true;
-                    try
-                    {
-                        float bar = Mathf.Min(PlanCoverage * Cap.HoldFire, 0.9f);
-                        float pw = 40f, pb = 40f, ptop = 0f;
-                        for (float d = 40f; d <= range[k]; d += 10f) ptop = Mathf.Max(ptop, ShotValue(k, a, d));
-                        for (float d = 40f; d <= range[k]; d += 10f)
-                        {
-                            if (HitChance(k, a, d, 1f) >= bar) pw = d;
-                            if (ShotValue(k, a, d) >= 0.85f * ptop) pb = d;
-                        }
-                        if (k == (int)AmmoKind.Round)
-                        {
-                            float planRangeChance = Mathf.Clamp(HitChance(k, a, RoundRange, 1f) * 0.95f, 0.05f, 1f);
-                            for (float d = pw + 10f; d <= range[k]; d += 10f)
-                                if (HitChance(k, a, d, 1f) >= Mathf.Min(planRangeChance, bar)) pw = d;
-                        }
-                        worthRange[k] = pw;
-                        bestRange[k] = Mathf.Clamp(pb, 50f, pw);
-                    }
-                    finally { planAim = false; }
-                    sb.Append($" {(AmmoKind)k}: planned by Normal's eye → fire ≤ {worthRange[k]:F0} m, best ≤ {bestRange[k]:F0} m;");
-                    levelSb?.Append($" {worthRange[k]:F0} m (best {bestRange[k]:F0});");
-                    continue;
-                }
                 // Worth firing: the chance per ball is at least the minimum. Best: the damage a ball does (its chance times
                 // the force it still has: ShipDamage scales every hit by 0.3..1 of the muzzle energy) is still 85% of the
                 // most it does at any distance
@@ -4074,12 +3978,6 @@ namespace SailingGame.AI
                 sb.Append($" → fire ≤ {worthRange[k]:F0} m, best ≤ {bestRange[k]:F0} m;");
             }
             if (log) Debug.Log($"[AI] {name}: gunnery vs {target.name} (broadside on; chance per ball / damage per ball vs the best):{sb}");
-            if (levelSb != null)
-            {
-                levelReachNotedFor = target;
-                Debug.Log($"[AI] {name}: fix LevelFreeReach — plans his reach vs {target.name} by one bar ({PlanCoverage * Cap.HoldFire * 100f:F0}% a ball, " +
-                          $"Normal's eye; fires by his level's {MinChance * 100f:F0}%):{levelSb}");
-            }
         }
 
         /// <summary>What a ball is worth at this distance, broadside on: its chance to hit times the force left to it.</summary>
@@ -6105,25 +6003,6 @@ namespace SailingGame.AI
             if (loaded == AmmoKind.Grape)
                 farOut = dist <= range[(int)ammo] * 0.95f && !GrapeKeep(dist) && !GrapeComingBack()
                          && ClosingSpeed(Flat(target.transform.position - transform.position), dist) < -0.5f;   // M6.4 (GrapeAhead, 2026-12-13): only while the range opens (was < 0.5)
-            if (loaded == AmmoKind.Grape && Has(Fix.GrapeInReach))
-            {
-                // Fix GrapeInReach (2026-12-13, v44_main): grape loaded far out was never drawn — "she comes back" held it for
-                // any close captain in Approach / Broadside, and the draw wanted the range opening. Now: beyond the grape's
-                // reach × 1.05 and not coming in within a grape reload (closing over 10 s) for GrapeOutOfReachSec — drawn
-                bool fixFinish = ammo == AmmoKind.Round && target.Damage != null && target.Damage.HullHealth < 0.15f;
-                float reach = range[(int)AmmoKind.Grape];
-                bool outNow = dist <= range[(int)ammo] * 0.95f && dist > reach * 1.05f && !GrapeSoon(dist);
-                if (!outNow) grapeOutSince = -1f;
-                else if (grapeOutSince < 0f) grapeOutSince = Time.time;
-                bool drawIt = outNow && Time.time - grapeOutSince > GrapeOutOfReachSec;
-                if (drawIt && log && Time.time - grapeOutNotedAt > 10f)
-                {
-                    grapeOutNotedAt = Time.time;
-                    float closingAvg = AvgClosing(Flat(target.transform.position - transform.position), dist);
-                    Debug.Log($"[AI] {name}: fix GrapeInReach — grape out of reach: {dist:F0} m (reaches {reach:F0}), closing {closingAvg:F1} m/s — draws for {ammo}");
-                }
-                return fixFinish || drawIt;
-            }
             if (!farOut) outOfReachSince = -1f;
             else if (outOfReachSince < 0f) outOfReachSince = Time.time;
             bool finish = ammo == AmmoKind.Round && target.Damage != null && target.Damage.HullHealth < 0.15f;
