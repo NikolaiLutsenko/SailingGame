@@ -97,7 +97,7 @@ namespace SailingGame.AI
                 aSpeed = new Vector2(4f, 5f), bSpeed = new Vector2(4f, 5f), axis = Axis.FireDiscipline,
                 test = "B 250 m on A's quarter (130-170° off his bow), both sides loaded: a 40-80° turn brings a side to bear; " +
                        "a third of instances with that firing heading 41-48° off the wind: A fires within 60 s" },
-            // Fix.RigFollowUp: her rig broken, chain in his far side
+            // Her rig broken, chain in his far side (M6.12.8, the rig follow-up)
             new Scenario { name = "cripple", kind = Kind.Cripple, pairs = Ships,
                 limit = 120f, dist = new Vector2(230f, 270f), bearing = new Vector2(80f, 100f), signedBearing = true,
                 turn = new Vector2(-15f, 15f), twa = new Vector2(60f, 120f), wind = new Vector2(6f, 12f),

@@ -359,10 +359,6 @@ namespace SailingGame.AI
         [System.Flags] public enum Fix
         {
             None = 0,
-            /// <summary>M6.12.8: chain stops once her rig is broken (and a loaded chain side is drawn), "hunt her rig now" is a
-            /// held roll, the use of her slowness is rolled at once and fires on the way round. ref1: after her rig fell under
-            /// 0.4 the hunter fired chain in 23% of broadsides, 2.2 broadsides in 120 s, her hull loss did not rise.</summary>
-            RigFollowUp = 1 << 2,
             /// <summary>M6.11.2: running is a held character roll (15-85%), weighed only when losing with a speed edge.
             /// ref1: 46% of those who ran had a leaning under 0.3; a "no" was rolled again every 8-20 s.</summary>
             RunByCharacter = 1 << 3,
@@ -413,7 +409,7 @@ namespace SailingGame.AI
 
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
-        public static readonly Fix Implemented = Fix.RigFollowUp | Fix.RunByCharacter
+        public static readonly Fix Implemented = Fix.RunByCharacter
                                                  | Fix.OffTheGround | Fix.SkirtGround | Fix.BothBroadsides | Fix.TurnModel
                                                  | Fix.LevelGate | Fix.FairJudge
                                                  | Fix.RepairerWorth;
@@ -1530,16 +1526,15 @@ namespace SailingGame.AI
                 // the trip round her ends cost more fire than it won
                 float herRigGone = target.Damage != null ? 1f - target.Damage.RigHealth : 0f, ourRigGone = damage != null ? 1f - damage.RigHealth : 0f;
                 float rigEdge = Mathf.InverseLerp(0.1f, 0.4f, herRigGone - ourRigGone);
-                // Fix RigFollowUp (M6.12.8): the moment her rig is broken enough (ChainDone), "use her slowness" is rolled at
-                // once, not up to 30 s later — ref1: her rig is back over 0.6 in 104 s (p50)
-                if (Has(Fix.RigFollowUp))
+                // M6.12.8 (RigFollowUp, accepted 2026-12-13): the moment her rig is broken enough (ChainDone), "use her
+                // slowness" is rolled at once, not up to 30 s later — ref1: her rig is back over 0.6 in 104 s (p50)
                 {
                     string doneWhy = null;
                     bool done = inFight && ChainDone(out doneWhy);
                     if (done && !chainDoneSeen)
                     {
                         rigExploitRollAt = -1f;
-                        if (log) Debug.Log($"[AI] {name}: fix RigFollowUp — her rig is broken ({doneWhy}): no more chain, uses it now");
+                        if (log) Debug.Log($"[AI] {name}: rig follow-up — her rig is broken ({doneWhy}): no more chain, uses it now");
                         Think($"рангоут ворога розбито ({doneWhy}) — книпелі більше не потрібні, заходить з носа чи корми й б'є");
                     }
                     chainDoneSeen = done;
@@ -3086,11 +3081,11 @@ namespace SailingGame.AI
             // aims at hulls .. × 1.5 for a hunter of rigs (the Target axis), on top of his taste in shot (M6.9.4).
             // The first version (0.25 + 0.35 + 0.35 + 0.5 × use for anyone) drew chain in 27% of all draws, and a
             // captain with no liking for rigs fired it nearly as often as a rig hunter (22% of ships against 36%)
-            // Fix RigFollowUp (M6.12.8, 2026-12-12): where hunting her rig is in question (RigHuntRoll), his held roll "hunt
-            // her rig now" decides — ×1.5 yes, ×0.3 no — instead of the smooth multiplier that gave the same every time
-            if (Has(Fix.RigFollowUp) && rigHuntActive) w *= rigHuntOn ? 1.5f : 0.3f;
+            // M6.12.8 (RigFollowUp, accepted 2026-12-13): where hunting her rig is in question (RigHuntRoll), his held roll
+            // "hunt her rig now" decides — ×1.5 yes, ×0.3 no — instead of the smooth multiplier that gave the same every time
+            if (rigHuntActive) w *= rigHuntOn ? 1.5f : 0.3f;
             else w *= Mathf.Lerp(0.3f, 1.5f, cap[Axis.RigTarget]);
-            if (Has(Fix.RigFollowUp) && ChainDone(out _)) return 0f;
+            if (ChainDone(out _)) return 0f;
             // 2026-12-11 (v32): her rig already broken is worth little more — nothing under 30% of her sail power, all from
             // 70%. Run "arena_121126_balance": rig hunters fired 27% of their chain at a rig under half, and still had
             // chain in the guns 31% of the time after it broke, while her hull went 10.7 → 7.8%/min
@@ -3099,7 +3094,7 @@ namespace SailingGame.AI
         }
 
         /// <summary>
-        /// Fix RigFollowUp (M6.12.8, 2026-12-12): chain has done its work — her sail power under chainDoneSail, or (a quarter of
+        /// M6.12.8 (RigFollowUp): chain has done its work — her sail power under chainDoneSail, or (a quarter of
         /// her rig gone) she swings so slowly that he can keep off her end at his station: his way / (her turn rate hard over
         /// × 1.1) ≥ the station (100-200 m), the same reckoning as the dead-arc hold (Navigate). ref1: after her rig fell
         /// under 0.4 the hunter still fired chain in 23% of his broadsides and had it in a side 41% of the time.
@@ -3117,14 +3112,14 @@ namespace SailingGame.AI
             why = $"she swings {herRate * Mathf.Rad2Deg:F1}°/s, he can keep off her end at {station:F0} m";
             return true;
         }
-        const float chainDoneSail = 0.45f;   // Fix RigFollowUp: under this sail power of hers chain is done
+        const float chainDoneSail = 0.45f;   // M6.12.8: under this sail power of hers chain is done
         bool chainDoneSeen;
         float cashInLogAt = -99f;
 
         /// <summary>
-        /// Fix RigFollowUp (M6.12.8): "hunt her rig now" — a roll held RollHold(45 s), 15…85% by 0.6 Rig target + 0.4 Mind,
+        /// M6.12.8 (RigFollowUp): "hunt her rig now" — a roll held RollHold(45 s), 15…85% by 0.6 Rig target + 0.4 Mind,
         /// weighed while it is in question: in his reach (≤ 300 m), her rig still whole (sail power ≥ 0.6), his hull ≥ half.
-        /// Yes: her rig is worth ×1.5 to him in the shot's draw (RigWorth), no: ×0.3. Out of the question: as before.
+        /// Yes: her rig is worth ×1.5 to him in the shot's draw (RigWorth), no: ×0.3. Out of the question: by his Rig target.
         /// ref1: hunters began chaining at 184 m with her rig 0.98 (p50), and lost 10.8%/min against her 9.2 while chain was
         /// in a side.
         /// </summary>
@@ -3138,7 +3133,7 @@ namespace SailingGame.AI
             float lean = Captain.LeanOfMix(0.6f * Cap[Axis.RigTarget] + 0.4f * Cap[Axis.Mind]);
             bool was = rigHuntOn;
             rigHuntOn = RollDecision(KRigHunt) < lean;
-            if (log) Debug.Log($"[AI] {name}: fix RigFollowUp — hunt her rig now: {(rigHuntOn ? "YES" : "no")} at {dist:F0} m (her sail {d.SailPower * 100f:F0}%, Rig target and Mind → {lean * 100f:F0}%)");
+            if (log) Debug.Log($"[AI] {name}: hunt her rig now: {(rigHuntOn ? "YES" : "no")} at {dist:F0} m (her sail {d.SailPower * 100f:F0}%, Rig target and Mind → {lean * 100f:F0}%)");
             if (rigHuntOn != was || rigHuntOn)
                 Think(rigHuntOn ? $"полює на рангоут зараз: {dist:F0} м (кидок {lean * 100f:F0}%)" : $"не полює на рангоут зараз (кидок {lean * 100f:F0}%)");
         }
@@ -3260,7 +3255,7 @@ namespace SailingGame.AI
             if (GrapeNearRoll(dist)) return AmmoKind.Grape;
             Vector3 bias = cap.AmmoTaste;
             // 2026-12-11 (v32, the user: chain the runner if it reaches, to slow her): she runs — chain ×2.5 (was ×1.5, chasing only)
-            if ((HerRunning(dist) || StallChain) && !(Has(Fix.RigFollowUp) && ChainDone(out _))) bias.y *= chasePress ? 3.5f : 2.5f;   // ...and when he can't catch her (M6.12.11); v39: pressing the chase ×3.5
+            if ((HerRunning(dist) || StallChain) && !ChainDone(out _)) bias.y *= chasePress ? 3.5f : 2.5f;   // ...and when he can't catch her (M6.12.11); v39: pressing the chase ×3.5
             // The shot already in the guns is worth a little more: changing it costs a broadside (his stubbornness)
             v[(int)ammo] *= cap.AmmoStay;
             for (int k = 0; k < 3; k++) { v[k] *= Mathf.Max(bias[k], 0f); best = Mathf.Max(best, v[k]); }
@@ -3384,7 +3379,7 @@ namespace SailingGame.AI
             }
             var cap = Cap;
             if (huntMast >= 0 || Time.time < huntRollAt) return;
-            if (Has(Fix.RigFollowUp) && ChainDone(out _)) return;   // her rig is done for: no new mast to hunt
+            if (ChainDone(out _)) return;   // M6.12.8: her rig is done for: no new mast to hunt
             huntRollAt = Time.time + Cap.RollHold(20f);
             int weakest = -1;
             float low = 2f;
@@ -4238,13 +4233,13 @@ namespace SailingGame.AI
             // 243 m (median) 160 s before the end and over 700 m by the end, each turning onto his firing heading (up to
             // 150°) broadside after broadside — square to the line or away from her — while the range opened
             bool farFight = (mode == Mode.Rake || mode == Mode.Broadside) && dist > ideal * 1.3f + 40f && !(mode == Mode.Rake && enemyHelpless > 0.5f && dist < 320f);
-            // Fix RigFollowUp (M6.12.8): her rig broken and her loaded side not bearing on him — every side fires on the way
+            // M6.12.8 (RigFollowUp): her rig broken and her loaded side not bearing on him — every side fires on the way
             // round her (ref1: 2.2 broadsides in the 120 s after her rig fell under 0.4; 3+ of them: won 76% against 30%)
-            bool cashIn = Has(Fix.RigFollowUp) && mode == Mode.Rake && dist < 320f && ChainDone(out _) && !HerLoadedSideBears();
+            bool cashIn = mode == Mode.Rake && dist < 320f && ChainDone(out _) && !HerLoadedSideBears();
             if (cashIn && log && Time.time - cashInLogAt > 20f)
             {
                 cashInLogAt = Time.time;
-                Debug.Log($"[AI] {name}: fix RigFollowUp — she is crippled and her side doesn't bear: fires on the way round ({dist:F0} m)");
+                Debug.Log($"[AI] {name}: rig follow-up — she is crippled and her side doesn't bear: fires on the way round ({dist:F0} m)");
             }
             if (farFight && !cashIn) turnCap = Mathf.Min(turnCap, 60f);
             // v41 (2026-12-12, M6.12.8): going for his station in her dead arc and not in the arc yet — the same 60°: a
@@ -5543,7 +5538,7 @@ namespace SailingGame.AI
                 var gun = MiddleGun(side);
                 if (gun == null) continue;
                 var a = cannons.LoadedAmmo(side);
-                // GrapeAhead (M6.4, accepted 2026-12-13) / fix RigFollowUp: a loaded side drawn for grape going in, or chain whose work is done
+                // GrapeAhead (M6.4) / RigFollowUp (M6.12.8): a loaded side drawn for grape going in, or chain whose work is done
                 if (a.kind != ammo && FixRedraw(s, a.kind, gun, out string fixWhy) && helm.Redraw(side))
                 {
                     drawnOutAt[s] = Time.time;
@@ -5921,9 +5916,9 @@ namespace SailingGame.AI
                       $"in grape range {Time.time - grapeZoneSince:F0} s)";
                 return true;
             }
-            if (Has(Fix.RigFollowUp) && loaded == AmmoKind.Chain && ChainDone(out string done))
+            if (loaded == AmmoKind.Chain && ChainDone(out string done))
             {
-                why = $"fix RigFollowUp — {(Broadside)s}: chain's work done ({done}), draws the Chain, loads {ammo}";
+                why = $"chain done — {(Broadside)s}: chain's work done ({done}), draws the Chain, loads {ammo}";
                 return true;
             }
             return false;
