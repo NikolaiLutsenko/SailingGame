@@ -266,6 +266,29 @@ namespace SailingGame.UI
             }
             if (Toggle(0, c.show, "Clouds on", "Clouds off")) c.show = !c.show;
             if (Toggle(1, c.probeFreeze, "Clouds frozen", "Clouds moving")) c.probeFreeze = !c.probeFreeze;
+            y += Lh + 4f;
+
+            // TEMPORARY (#116, branch islands-bench): the terrain's features one by one, to find what an artifact comes from
+            Section(x, ref y, width, "TERRAIN (#116)");
+            void Row(string a, bool aOn, System.Action aHit, string b, bool bOn, System.Action bHit)
+            {
+                if (Toggle(0, aOn, a + ": on", a + ": off")) aHit();
+                if (b != null && Toggle(1, bOn, b + ": on", b + ": off")) bHit();
+                y += Lh + 2f;
+            }
+            Row("Depth prepass", World.TerrainCuts.Prepass, () => World.TerrainCuts.Prepass = !World.TerrainCuts.Prepass,
+                "Biplanar", World.TerrainCuts.Biplanar, () => World.TerrainCuts.Biplanar = !World.TerrainCuts.Biplanar);
+            Row("3rd layer cut", World.TerrainCuts.ThirdCut, () => World.TerrainCuts.ThirdCut = !World.TerrainCuts.ThirdCut,
+                "Layers 300-600", World.TerrainCuts.NearFarCut, () => World.TerrainCuts.NearFarCut = !World.TerrainCuts.NearFarCut);
+            Row("Foreign rock", World.TerrainCuts.Foreign, () => World.TerrainCuts.Foreign = !World.TerrainCuts.Foreign,
+                "Beds true height", World.TerrainCuts.TrueHeight, () => World.TerrainCuts.TrueHeight = !World.TerrainCuts.TrueHeight);
+            Label(new Rect(x, y, width, Lh), "trying:", text, Dim);
+            y += Lh;
+            Row("Band 0.1", World.TerrainCuts.Band, () => World.TerrainCuts.Band = !World.TerrainCuts.Band,
+                "Cheap light", World.TerrainCuts.CheapLight, () => World.TerrainCuts.CheapLight = !World.TerrainCuts.CheapLight);
+            float fade = World.TerrainCuts.WallFade;
+            if (Toggle(0, fade > 0f, $"Walls fade: {fade:F0} m", "Walls fade: off"))
+                World.TerrainCuts.WallFade = fade <= 0f ? 1000f : fade < 1500f ? 2000f : fade < 2500f ? 3000f : 0f;   // off → 1000 → 2000 → 3000
             return y + Lh + 4f;
         }
 

@@ -26,6 +26,65 @@ namespace SailingGame.World
     /// -benchOff flora,terrainShadows,… (PerfSweep's parts, by name start), -benchSegs orbit,line_h400 (only these
     /// segments, by name start), -benchShort (near, middle, far: 3 × 20 s), -benchPixelError k, -benchFarCut a,b, -benchShader variant,flat,far,cheap, -benchRaw (the profiler's binary .raw too: costs time itself). In a battle: Ctrl+F4.
     /// </summary>
+    /// <summary>
+    /// TEMPORARY (#116): the terrain's features on and off by hand in a running game (F11 → TERRAIN), to find which one
+    /// an artifact comes from. Shader side: _TerrainBench4 (IslandTerrain.shader), the material's _FarCut and _Foreign.
+    /// </summary>
+    public static class TerrainCuts
+    {
+        public static Vector4 B4;   // x band, y walls' fade m, z cheap light bits, w bits: 1 triplanar, 2 mesh height
+        static Vector4 farCutWas = new Vector4(-1, 0, 0, 0);
+        static float foreignWas = -1f;
+
+        static Material Mat => Terrain.activeTerrain != null ? Terrain.activeTerrain.materialTemplate : null;
+        public static void Push() => Shader.SetGlobalVector("_TerrainBench4", B4);
+        static bool Bit(float v, int b) => (((int)(v + 0.5f)) & b) != 0;
+        static float Flip(float v, int b) => ((int)(v + 0.5f)) ^ b;
+
+        public static bool Prepass { get => Core.TerrainPrepass.On; set => Core.TerrainPrepass.On = value; }
+        public static bool Biplanar { get => !Bit(B4.w, 1); set { if (value != Biplanar) { B4.w = Flip(B4.w, 1); Push(); } } }
+        public static bool TrueHeight { get => !Bit(B4.w, 2); set { if (value != TrueHeight) { B4.w = Flip(B4.w, 2); Push(); } } }
+        /// <summary>The narrow band (0.1, tried) or as is (0.2).</summary>
+        public static bool Band { get => B4.x > 0f && B4.x < 0.15f; set { B4.x = value ? 0.1f : 0f; Push(); } }
+        /// <summary>The walls from above only by this many metres; 0 = never. Default: the material's _FarCut.w.</summary>
+        public static float WallFade
+        {
+            get => B4.y < 0f ? 0f : B4.y > 0f ? B4.y : FarCut.w;
+            set { B4.y = value <= 0f ? -1f : value; Push(); }
+        }
+        public static bool CheapLight { get => B4.z > 0f; set { B4.z = value ? 3f : 0f; Push(); } }
+
+        static Vector4 FarCut
+        {
+            get { var m = Mat; return m != null && m.HasProperty("_FarCut") ? m.GetVector("_FarCut") : Vector4.zero; }
+            set { var m = Mat; if (m != null && m.HasProperty("_FarCut")) m.SetVector("_FarCut", value); }
+        }
+        static void KeepFarCut() { if (farCutWas.x < 0f) farCutWas = FarCut; }
+        /// <summary>The third layer only over its share (_FarCut.z).</summary>
+        public static bool ThirdCut
+        {
+            get => FarCut.z > 0f;
+            set { KeepFarCut(); var f = FarCut; f.z = value ? (farCutWas.z > 0f ? farCutWas.z : 0.15f) : 0f; FarCut = f; }
+        }
+        /// <summary>Fewer layers from 300–600 m (as is) or 600–900 m (before #116).</summary>
+        public static bool NearFarCut
+        {
+            get => FarCut.x < 450f;
+            set { KeepFarCut(); var f = FarCut; f.x = value ? 300f : 600f; f.y = value ? 600f : 900f; FarCut = f; }
+        }
+        public static bool Foreign
+        {
+            get { var m = Mat; return m != null && m.HasProperty("_Foreign") && m.GetVector("_Foreign").x > 0f; }
+            set
+            {
+                var m = Mat; if (m == null || !m.HasProperty("_Foreign")) return;
+                var v = m.GetVector("_Foreign");
+                if (foreignWas < 0f) foreignWas = v.x > 0f ? v.x : 0.75f;
+                v.x = value ? foreignWas : 0f; m.SetVector("_Foreign", v);
+            }
+        }
+    }
+
     public static class IslandBenchCapture
     {
         /// <summary>The first second of a segment (the camera jumped there): its frames are counted apart.</summary>
@@ -65,7 +124,12 @@ namespace SailingGame.World
             // -benchSide second,cheap,biplanar (#116): the second layer only with a share, cheap wall projections, biplanar
             string sd = IslandViewCapture.Arg("-benchSide", "");
             bench2.x = sd.Contains("second") ? 1 : 0;
-            bench2.z = sd.Contains("cheap") ? 1 : 0;
+            bench2.z = sd.Contains("cheap") ? 23 : 0;
+            // -benchWall 1,2,3,4 (#116): the wall projections' cuts one by one — 1 one tile variant, 2 no far copy,
+            // 3 no detail normal and parallax, 4 the dominant layer only (IslandTerrain.shader gWall)
+            foreach (var wv in IslandViewCapture.Arg("-benchWall", "").Split(','))
+                if (int.TryParse(wv, out int wi) && wi >= 1 && wi <= 4) bench2.z = (int)bench2.z | (1 << (wi - 1));
+            if (bench2.z != 0) Debug.Log($"[bench] wall cuts {bench2.z}");
             bench2.w = sd.Contains("biplanar") ? 1 : 0;
             if (sd.Length > 0) Debug.Log($"[bench] side {sd}");
             Shader.SetGlobalVector("_TerrainBench2", bench2);
@@ -73,6 +137,20 @@ namespace SailingGame.World
             string sp = IslandViewCapture.Arg("-benchSplit", "");
             var b3 = new Vector4(sp.Contains("light") ? 1 : 0, sp.Contains("noise") ? 1 : 0, sp.Contains("layers") ? 1 : 0, sp.Contains("top") ? 1 : 0);
             Shader.SetGlobalVector("_TerrainBench3", b3);
+            // -benchBand w, -benchSideFade m, -benchLight 1|2|3 (#116): IslandTerrain.shader _TerrainBench4
+            var b4 = Vector4.zero;
+            float.TryParse(IslandViewCapture.Arg("-benchBand", "0"), NumberStyles.Float, CultureInfo.InvariantCulture, out b4.x);
+            float.TryParse(IslandViewCapture.Arg("-benchSideFade", "0"), NumberStyles.Float, CultureInfo.InvariantCulture, out b4.y);
+            float.TryParse(IslandViewCapture.Arg("-benchLight", "0"), NumberStyles.Float, CultureInfo.InvariantCulture, out b4.z);
+            TerrainCuts.B4 = b4;
+            TerrainCuts.Push();
+            if (b4 != Vector4.zero) Debug.Log($"[bench] band {b4.x}, side fade {b4.y} m, light {b4.z}");
+            // -benchTex n (#116 two states): the textures' mip limit (0 = full, 1 = half...), as the "textures" setting; less VRAM
+            if (int.TryParse(IslandViewCapture.Arg("-benchTex", "-1"), out int tl) && tl >= 0)
+            {
+                QualitySettings.globalTextureMipmapLimit = tl;
+                Debug.Log($"[bench] texture mip limit {tl}");
+            }
             if (b3 != Vector4.zero) Debug.Log($"[bench] split {sp}");
             if (bench2 != Vector4.zero || !Core.TerrainPrepass.On)
                 Debug.Log($"[bench] switches: prepass {(Core.TerrainPrepass.On ? 1 : 0)}, farOnly {bench2.y}");
@@ -183,6 +261,13 @@ namespace SailingGame.World
             if (bench2.y != 0) off.Add($"farOnly {bench2.y:0}");
             string sideArg = IslandViewCapture.Arg("-benchSide", "");
             if (sideArg.Length > 0) off.Add("side " + sideArg);
+            string wallArg = IslandViewCapture.Arg("-benchWall", "");
+            if (wallArg.Length > 0) off.Add("wall " + wallArg);
+            foreach (var k in new[] { "-benchBand", "-benchSideFade", "-benchLight" })
+            {
+                string v = IslandViewCapture.Arg(k, "");
+                if (v.Length > 0) off.Add(k.Substring(6).ToLowerInvariant() + " " + v);
+            }
             string split = IslandViewCapture.Arg("-benchSplit", "");
             if (split.Length > 0) off.Add("split " + split);
             var segments = Route(terrain, centre, radius, main.fieldOfView);
@@ -244,12 +329,36 @@ namespace SailingGame.World
             var markerFrames = new int[segments.Count];
             var timing = new FrameTiming[1];
             var started = DateTime.Now;
+            // #116 two states (35 vs 44 ms by the shore, run to run): texture streaming and the terrain, at each segment's
+            // start and end — state.txt next to summary.txt
+            var state = new StringBuilder("when,t,texCurMB,texDesiredMB,texTargetMB,texNonStreamMB,loading,pending,mipBudgetMB,streamingOn,pixelError,basemapDist,drawInstanced\n");
+            // #116 two states: a frame with the main thread over 9 ms or the GPU 5 ms off the frame before — its markers over
+            // 0.3 ms (CPU and GPU) to spikes.txt: what ran in the frame the cheaper state began
+            var spikes = new StringBuilder();
+            float lastGpu = 0f;
+            void Spike(string seg, Frame f)
+            {
+                spikes.AppendLine(string.Format(CultureInfo.InvariantCulture, "== {0} t {1:F3} | cpuMain {2:F2} gpu {3:F2} (was {4:F2}) | realtime {5:F2}",
+                    seg, f.t, f.cpuMain, f.gpu, lastGpu, Time.realtimeSinceStartup));
+                for (int m = 0; m < markers.Count; m++)
+                {
+                    double c = markers[m].elapsedNanoseconds * 1e-6, g = markers[m].gpuElapsedNanoseconds * 1e-6;
+                    if (c > 0.3 || g > 0.3) spikes.AppendLine(string.Format(CultureInfo.InvariantCulture, "   {0,-60} cpu {1,7:F2} gpu {2,7:F2}", markerNames[m], c, g));
+                }
+            }
+            void State(string when) => state.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "{0},{1:F1},{2:F0},{3:F0},{4:F0},{5:F0},{6},{7},{8:F0},{9},{10},{11},{12}",
+                when, Time.realtimeSinceStartup, Texture.currentTextureMemory / 1048576.0, Texture.desiredTextureMemory / 1048576.0,
+                Texture.targetTextureMemory / 1048576.0, Texture.nonStreamingTextureMemory / 1048576.0,
+                Texture.streamingTextureLoadingCount, Texture.streamingTexturePendingLoadCount, QualitySettings.streamingMipmapsMemoryBudget,
+                QualitySettings.streamingMipmapsActive, terrain.heightmapPixelError, terrain.basemapDistance, terrain.drawInstanced));
             for (int si = 0; si < segments.Count; si++)
             {
                 var seg = segments[si];
                 float t0 = Time.realtimeSinceStartup;
                 shipCam.Director = _ => seg.pose(Mathf.Clamp01((Time.realtimeSinceStartup - t0) / seg.seconds));
                 monitor?.RestartWindow();
+                State("start " + seg.name);
                 yield return null;   // the first frame drawn from the segment's start
                 while (true)
                 {
@@ -268,6 +377,8 @@ namespace SailingGame.World
                         fr.gpu = (float)timing[0].gpuFrameTime;
                     }
                     frames.Add(fr);
+                    if (fr.gpu > 0f && (fr.cpuMain > 9f || (lastGpu > 0f && Mathf.Abs(fr.gpu - lastGpu) > 5f))) Spike(seg.name, fr);
+                    if (fr.gpu > 0f) lastGpu = fr.gpu;
                     if (t >= EnterSeconds)
                     {
                         for (int m = 0; m < markers.Count; m++)
@@ -279,6 +390,7 @@ namespace SailingGame.World
                     }
                     yield return null;
                 }
+                State("end " + seg.name);
                 monitor?.FlushNow("bench " + seg.name);
             }
             shipCam.Director = null;
@@ -303,6 +415,8 @@ namespace SailingGame.World
             GameTime.Release(typeof(IslandBenchCapture));
 
             Write(dir, seed, tag, radius, off, segments, frames, markerNames, markerSums, markerGpu, markerFrames, started);
+            File.WriteAllText(Path.Combine(dir, "state.txt"), state.ToString());
+            File.WriteAllText(Path.Combine(dir, "spikes.txt"), spikes.ToString());
             monitor?.Note("=== island bench done → " + dir + " ===");
             Debug.Log("[Bench] done → " + dir);
             Running = false;
