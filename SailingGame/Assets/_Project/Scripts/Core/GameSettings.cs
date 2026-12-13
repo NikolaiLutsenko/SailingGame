@@ -11,8 +11,12 @@ namespace SailingGame.Core
     /// </summary>
     public static class GameSettings
     {
-        /// <summary>MSAA samples; 1 = no smoothing at all (the camera's SMAA is off too).</summary>
-        public static readonly int[] AntiAliasingLevels = { 1, 2, 4 };
+        /// <summary>
+        /// MSAA samples, with the camera's SMAA; 1 = no smoothing at all (SMAA off too), 0 = SMAA only, no MSAA (#116,
+        /// 2026-12-13: MSAA 4× cost ≈ 22 ms of the GPU by an island on a GTX 1050 Ti, SMAA ≈ 1 ms; the look nearly the same).
+        /// </summary>
+        public static readonly int[] AntiAliasingLevels = { 1, 0, 2, 4 };
+        public const int SmaaOnly = 0, DefaultAntiAliasing = 2;
         /// <summary>The largest textures' size (the ships' are 4096): the smaller ones shrink as many times.</summary>
         public static readonly int[] TextureSizes = { 1024, 2048, 4096 };
         /// <summary>Anisotropic filtering levels (#118): 1 = off. The sea and the rest each have their own.</summary>
@@ -21,17 +25,25 @@ namespace SailingGame.Core
         /// (farther they cost and barely show), off = none (-1). Past it the sea's pixel takes one texture read less.</summary>
         public static readonly float[] RippleReaches = { 300f, -1f };
 
+        /// <summary>
+        /// The islands' detail (#86): how many times coarser the terrain's mesh is than IslandMap.pixelError — low, medium,
+        /// high. Bench by the volcano, GTX 1050 Ti: medium −9…−11 ms of the GPU; close up the same, far away the shore line
+        /// and some rocks change (the user, 2026-12-13).
+        /// </summary>
+        public static readonly int[] IslandCoarseness = { 3, 2, 1 };
+
         const string VolumeKey = "Settings.Volume", VSyncKey = "Settings.VSync", AntiAliasingKey = "Settings.AntiAliasing",
-            TextureKey = "Settings.TextureSize", PrepareMapKey = "Settings.PrepareNextMap",
+            TextureKey = "Settings.TextureSize", PrepareMapKey = "Settings.PrepareNextMap", IslandKey = "Settings.IslandCoarseness",
             SeaAnisoKey = "Settings.SeaAniso", RestAnisoKey = "Settings.RestAniso", RippleKey = "Settings.RippleReach";
 
         static float volume = 1f;
         static bool vsync;
-        static int antiAliasing = 4, textureSize = 4096;
+        static int antiAliasing = DefaultAntiAliasing, textureSize = 4096;
         static int seaAniso = 4, restAniso = 16;   // the sea 4x: the user's pick by eye (#118), ~0.6 ms under 16x
         static float rippleReach = 300f;
         static bool ignored, capture;
         static bool prepareNextMap = true;
+        static int islandCoarseness = 1;
 
         public static float Volume
         {
@@ -92,6 +104,13 @@ namespace SailingGame.Core
             set { prepareNextMap = value; PlayerPrefs.SetInt(PrepareMapKey, value ? 1 : 0); }
         }
 
+        /// <summary>The islands' mesh: IslandMap.pixelError × this. At once on the terrain there is.</summary>
+        public static int IslandDetail
+        {
+            get => islandCoarseness;
+            set { islandCoarseness = value; PlayerPrefs.SetInt(IslandKey, value); World.IslandMap.Instance?.ApplyPixelError(); }
+        }
+
         /// <summary>To the disk now, not at the game's exit (which a crash would skip).</summary>
         public static void Save()
         {
@@ -102,7 +121,7 @@ namespace SailingGame.Core
         // Into both logs: a frame time in perf.log means nothing without these
         static void Report()
         {
-            string line = $"[settings] vsync {(vsync ? 1 : 0)} | anti-aliasing {antiAliasing}x | textures {textureSize} | volume {volume * 100f:F0}% | next map ahead {(PrepareNextMap ? 1 : 0)}" +
+            string line = $"[settings] vsync {(vsync ? 1 : 0)} | anti-aliasing {(antiAliasing == SmaaOnly ? "SMAA" : antiAliasing + "x")} | textures {textureSize} | volume {volume * 100f:F0}% | next map ahead {(PrepareNextMap ? 1 : 0)} | islands coarser x{islandCoarseness}" +
                           $" | aniso sea {seaAniso}x rest {restAniso}x | ripples {(rippleReach == 0f ? "all" : rippleReach < 0f ? "off" : rippleReach.ToString("F0") + " m")}";
             Debug.Log(line);
             HitchLog.Write?.Invoke(line);
@@ -118,9 +137,10 @@ namespace SailingGame.Core
             if (ignored) return;
             volume = Mathf.Clamp01(PlayerPrefs.GetFloat(VolumeKey, 1f));
             vsync = PlayerPrefs.GetInt(VSyncKey, 0) != 0;
-            antiAliasing = OneOf(AntiAliasingLevels, PlayerPrefs.GetInt(AntiAliasingKey, 4), 4);
+            antiAliasing = OneOf(AntiAliasingLevels, PlayerPrefs.GetInt(AntiAliasingKey, DefaultAntiAliasing), DefaultAntiAliasing);
             textureSize = OneOf(TextureSizes, PlayerPrefs.GetInt(TextureKey, 4096), 4096);
             prepareNextMap = PlayerPrefs.GetInt(PrepareMapKey, 1) != 0;
+            islandCoarseness = OneOf(IslandCoarseness, PlayerPrefs.GetInt(IslandKey, 1), 1);
             seaAniso = OneOf(AnisoLevels, PlayerPrefs.GetInt(SeaAnisoKey, 4), 4);
             restAniso = OneOf(AnisoLevels, PlayerPrefs.GetInt(RestAnisoKey, 16), 16);
             rippleReach = PlayerPrefs.GetFloat(RippleKey, 300f);
@@ -200,11 +220,11 @@ namespace SailingGame.Core
         static void ApplyAntiAliasing()
         {
             if (ignored) return;
-            if (UniversalRenderPipeline.asset != null) UniversalRenderPipeline.asset.msaaSampleCount = antiAliasing;
+            if (UniversalRenderPipeline.asset != null) UniversalRenderPipeline.asset.msaaSampleCount = Mathf.Max(1, antiAliasing);
             var cam = Camera.main;
             if (cam != null)
                 cam.GetUniversalAdditionalCameraData().antialiasing =
-                    antiAliasing > 1 ? AntialiasingMode.SubpixelMorphologicalAntiAliasing : AntialiasingMode.None;
+                    antiAliasing != 1 ? AntialiasingMode.SubpixelMorphologicalAntiAliasing : AntialiasingMode.None;
         }
 
 #if UNITY_EDITOR

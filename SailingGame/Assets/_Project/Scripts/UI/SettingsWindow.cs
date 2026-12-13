@@ -14,10 +14,11 @@ namespace SailingGame.UI
 
         static SettingsWindow instance;
         static readonly string[] OnOff = { "Вимк", "Увімк" };
-        static readonly string[] AntiAliasingNames = { "Вимк", "2×", "4×" };
+        static readonly string[] AntiAliasingNames = { "Вимк", "SMAA", "2×", "4×" };
         static readonly string[] TextureNames = { "1K", "2K", "4K" };
         static readonly string[] AnisoNames = { "Вимк", "2×", "4×", "8×", "16×" };
         static readonly string[] RippleNames = { "Увімк", "Вимк" };
+        static readonly string[] IslandNames = { "Низька", "Середня", "Висока" };
         static readonly Color Back = new Color(0.06f, 0.07f, 0.09f, 0.97f);
         static readonly Color Gold = new Color(1f, 0.82f, 0.38f);
 
@@ -70,7 +71,7 @@ namespace SailingGame.UI
             Styles();
             GUI.depth = -200;
 
-            const float w = 560f, h = 740f, pad = 30f, rowH = 36f, step = 50f;
+            const float w = 560f, h = 790f, pad = 30f, rowH = 36f, step = 50f;
             var box = new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
             var color = GUI.color; GUI.color = Back;
             GUI.DrawTexture(box, Texture2D.whiteTexture);
@@ -113,6 +114,11 @@ namespace SailingGame.UI
             at = System.Array.IndexOf(GameSettings.RippleReaches, GameSettings.RippleReach);
             pick = Choice(row, "Брижа на воді", RippleNames, at);
             if (pick != at) GameSettings.RippleReach = GameSettings.RippleReaches[pick];
+
+            row.y += step;
+            at = System.Array.IndexOf(GameSettings.IslandCoarseness, GameSettings.IslandDetail);
+            pick = Choice(row, "Деталізація островів", IslandNames, at);
+            if (pick != at) GameSettings.IslandDetail = GameSettings.IslandCoarseness[pick];
 
             row.y += step;
             at = GameSettings.PrepareNextMap ? 1 : 0;
