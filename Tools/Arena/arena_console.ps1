@@ -45,7 +45,8 @@ function Format-Span([double]$sec) {
 }
 
 # The fixes the played build knows (M20.11): Fix.<Name> tokens of ShipAI.Implemented in that build's source tree;
-# a Game folder <tree>\SailingGame\Builds\Game -> <tree>\SailingGame\Assets\...; none = this tree. $null if not found
+# a Game folder <tree>\SailingGame\Builds\Game -> <tree>\SailingGame\Assets\...; none = this tree. $null if not found,
+# an empty list if the build has nothing on trial (Implemented = Fix.None)
 function Get-FixNames([string]$game) {
     $proj = Join-Path $root 'SailingGame'
     if ($game) {
@@ -57,7 +58,6 @@ function Get-FixNames([string]$game) {
     $m = [regex]::Match((Get-Content $src -Raw), 'Fix\s+Implemented\s*=\s*([^;]+);')
     if (-not $m.Success) { return $null }
     $names = @([regex]::Matches($m.Groups[1].Value, 'Fix\.(\w+)') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -ne 'None' })
-    if ($names.Count -eq 0) { return $null }
     return , $names
 }
 
@@ -130,9 +130,10 @@ if ($going.Count -gt 0) {
         Write-Host "  Прогін продовжується зі своїми прапорцями: $(if ($cfgOld.fix) { $cfgOld.fix } else { 'без прапорців' })."
     } else {
         $known = Get-FixNames $fixGame
-        if ($known) { Write-Host "  Правки на перевірці в цьому білді: $($known -join ', ')" }
+        if ($null -ne $known -and $known.Count -eq 0) { Write-Host '  У цьому білді правок на перевірці нема: прогін без прапорців.' }
+        elseif ($known) { Write-Host "  Правки на перевірці в цьому білді: $($known -join ', ')" }
         else { Write-Host '  Не знайшов перелік правок (ShipAI.Implemented) у коді цього білду: назви не перевіряю, гра сама відмовить невідомі.' -ForegroundColor Yellow }
-        while ($true) {
+        while ($null -eq $known -or $known.Count -gt 0) {
             $s = Read-Host 'Прапорці правок (ShipAI.Fix): Enter = без прапорців, * = усі, або назви через кому'
             $s = "$s".Trim()
             if (-not $s) { break }

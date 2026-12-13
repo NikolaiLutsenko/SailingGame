@@ -359,10 +359,7 @@ namespace SailingGame.AI
         [System.Flags] public enum Fix
         {
             None = 0,
-            /// <summary>M6.13.1: on the ground or at it with no way (under 2 m/s) and the bow on the way out — at least two
-            /// tiers, the way out judged by the first two hull lengths. ref1: 20% of the ways round the ground of 30 s+ sat on
-            /// or at a shoal at 0.6 m/s on one tier, 82% of them ran to the 60 s limit and began again.</summary>
-            OffTheGround = 1 << 4,
+            // Nothing on trial since 2026-12-13 (#104: the 11 fixes accepted, M20.11). A new fix goes here, its own bit.
         }
         /// <summary>M6.9.8 (FairJudge, accepted 2026-12-13, #104): the chance as he misjudges it — the same mean for every
         /// level. z = Φ(draw) is uniform, so E[(1 − w)·p + w·[z &lt; p]] = (1 − w)·p + w·p = p; the level (σ) sets only how
@@ -384,7 +381,7 @@ namespace SailingGame.AI
 
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
-        public static readonly Fix Implemented = Fix.OffTheGround;
+        public static readonly Fix Implemented = Fix.None;
         /// <summary>Fixes that change the battle, not one ship (BattleManager): on when both ships have them.</summary>
         public static readonly Fix BattleLevel = Fix.None;
 
@@ -4886,7 +4883,7 @@ namespace SailingGame.AI
         bool skirting;              // M6.13.1 (SkirtGround, accepted 2026-12-13): the bow clear, he follows the nearest clear heading to the tactic's (no held way round)
         int skirtSign;              // ...on this side of the bow
         float skirtNotedAt = -99f, skirtBowSince = -1f, offGroundNotedAt = -99f;
-        float offGroundUntil = -99f;   // Fix OffTheGround (2026-12-13): "at the ground with no way" held till then (no flip at 2 m/s)
+        float offGroundUntil = -99f;   // M6.13.1 (OffTheGround, 2026-12-13): "at the ground with no way" held till then (no flip at 2 m/s)
         float escapeTNow, escapeTWant, escapeGuardT;   // the watch's last look: s of way to the ground on the bow / on the tactic's heading, the room in s (log)
         int escapeSign;
         /// <summary>Sail no tactic may go above this turn (the ground watch, M6.13.1); 1 = no limit, 0 = sails in.</summary>
@@ -5057,7 +5054,7 @@ namespace SailingGame.AI
         }
 
         /// <summary>
-        /// Fix OffTheGround (#104): ShoreRisk's measure over the first two hull lengths past the bow only — the way off the
+        /// M6.13.1 (OffTheGround): ShoreRisk's measure over the first two hull lengths past the bow only — the way off the
         /// ground he is on or at (on a shoal the whole line of his sight runs over it whichever way he heads). 0 = clear water
         /// there; the same scale as ShoreRisk (+0.3 once any ground).
         /// </summary>
@@ -5250,13 +5247,13 @@ namespace SailingGame.AI
             // M6.13.1 (SkirtGround): not on a held way round, the bow clear, only the tactic's heading meets the ground
             bool skirtNow = !escaping && (tNow < 0f || tNow > guardT) && !wantClear;
             if (!skirtNow) skirting = false;
-            // Fix OffTheGround (#104): at the ground (on the bow within a second) with no way — the way out by the first two
+            // M6.13.1 (OffTheGround): at the ground (on the bow within a second) with no way — the way out by the first two
             // hull lengths, not the whole line of his sight (on a shoal every line of it runs over ground)
-            bool stuckNow = Has(Fix.OffTheGround) && helm.Speed < 2f && tNow >= 0f && tNow <= 1f;
-            // Fix OffTheGround, 2026-12-13: held 5 s past the moment (and while under 3.5 m/s) — it flipped at 2 m/s between
+            bool stuckNow = helm.Speed < 2f && tNow >= 0f && tNow <= 1f;
+            // M6.13.1 (OffTheGround), 2026-12-13: held 5 s past the moment (and while under 3.5 m/s) — it flipped at 2 m/s between
             // the near look and the whole line, and the whole line then held a heading with near ground on it
             if (stuckNow) offGroundUntil = Time.time + 5f;
-            bool stuck = stuckNow || (Has(Fix.OffTheGround) && Time.time < offGroundUntil && helm.Speed < 3.5f);
+            bool stuck = stuckNow || (Time.time < offGroundUntil && helm.Speed < 3.5f);
 
             if (escaping || !wantClear || !bowClear)
             {
@@ -5282,7 +5279,7 @@ namespace SailingGame.AI
                     // was 0.3 / 0.5): wanting her 180° astern with far ground somewhere on the way round, he "bore away"
                     // straight on, away from her, again and again — 480 → 1050 m in a minute, the battle lost as an escape
                     sweep = Mathf.Max(0f, sweep - 0.4f) / 0.6f;
-                    // Fix OffTheGround, 2026-12-13: at the ground with no way she pivots — the sweep past near ground does not
+                    // M6.13.1 (OffTheGround), 2026-12-13: at the ground with no way she pivots — the sweep past near ground does not
                     // count (it outweighed a clear way out, and the bow into the land won or tied)
                     if (stuck) sweep = 0f;
                     float off = Mathf.Abs(Mathf.DeltaAngle(tactic, h));
@@ -5331,15 +5328,15 @@ namespace SailingGame.AI
                          || (stuck && guardRisk[Mathf.RoundToInt(Mathf.Repeat(escapeH, 360f) / 5f) % 72] > 0f && guardRisk[kBest] <= 0f))
                 {
                     why = "a clearly better way";
-                    // Fix OffTheGround, 2026-12-13: at the ground with no way, a held way over near ground is dropped as soon
+                    // M6.13.1 (OffTheGround), 2026-12-13: at the ground with no way, a held way over near ground is dropped as soon
                     // as a clear one exists, whatever the gain
                     int kHeld = Mathf.RoundToInt(Mathf.Repeat(escapeH, 360f) / 5f) % 72;
                     bool offClear = stuck && guardRisk[kHeld] > 0f && guardRisk[kBest] <= 0f;
                     if (offClear)
                     {
-                        why = "fix OffTheGround: a clear way out";
+                        why = "a clear way off the ground";
                         if (log)
-                            Debug.Log($"[AI] {name}: fix OffTheGround — the held way out {escapeH:F0}° runs over ground (near risk {guardRisk[kHeld]:F2}): " +
+                            Debug.Log($"[AI] {name}: off the ground — the held way out {escapeH:F0}° runs over ground (near risk {guardRisk[kHeld]:F2}): " +
                                       $"takes the clear {bestH:F0}° (near risk {guardRisk[kBest]:F2})");
                     }
                     // M6.13.1 (BothBroadsides): to the other side of the bow only for twice the gain
@@ -5366,7 +5363,7 @@ namespace SailingGame.AI
                         int k = Mathf.RoundToInt(Mathf.Repeat(bestH, 360f) / 5f) % 72;
                         Debug.Log($"[AI] {name}: ground ahead in {Mathf.Max(tWant, tNow):F0} s (risk {Mathf.Max(riskWant, riskNow):F2}) — bears away to {bestH:F0}° " +
                                   $"(risk {guardRisk[k]:F2}), turning {(escapeSign > 0 ? "to starboard" : escapeSign < 0 ? "to port" : "—")}, holds it till clear ({why}) " +
-                                  $"[bow {tNow:F0} s, her heading {tWant:F0} s, room {guardT:F0} s{(stuck ? ", fix OffTheGround: judged by 2 hull lengths" : "")}{(both ? ", either broadside" : "")}]");
+                                  $"[bow {tNow:F0} s, her heading {tWant:F0} s, room {guardT:F0} s{(stuck ? ", judged by 2 hull lengths" : "")}{(both ? ", either broadside" : "")}]");
                         Think($"мілина / берег попереду за {Mathf.Max(tWant, tNow):F0} с — відвертає на {bestH:F0}° і тримає цей курс, доки не мине");
                     }
                 }
@@ -5413,7 +5410,7 @@ namespace SailingGame.AI
                 // tier, 1 m/s, a 165° turn off a lee shore took over a minute, his guns silent)
                 float off = Mathf.Abs(Mathf.DeltaAngle(Heading(helm.Bow), escapeH));
                 int ke = Mathf.RoundToInt(Mathf.Repeat(escapeH, 360f) / 5f) % 72;
-                // Fix OffTheGround, 2026-12-13: at the ground with no way, two tiers for steerage only toward a clear way out
+                // M6.13.1 (OffTheGround), 2026-12-13: at the ground with no way, two tiers for steerage only toward a clear way out
                 // (no clear way: the sail stays at what the ground allows, one tier at least)
                 if (helm.Speed < 2.5f && off > 40f && (!stuck || guardRisk[ke] <= 0f)) { cap = Mathf.Max(cap, 0.67f); escapeSail = Mathf.Max(escapeSail, 0.67f); }
                 // 2026-12-11 (v35): on his way out (bow within 15° of it) and that way is clearly less risky than where the
@@ -5421,7 +5418,7 @@ namespace SailingGame.AI
                 // steered round the ground — a pursuer crawled at 2 m/s on 17% sail for a minute, "ground ahead in 0 s"
                 // on the very heading out, and the enemy got away (M6.13.4)
                 if (off < 15f && guardRisk[ke] < riskNow - 0.1f) { cap = Mathf.Max(cap, 0.67f); escapeSail = Mathf.Max(escapeSail, 0.67f); }
-                // Fix OffTheGround: at the ground with no way and the bow on the way out — two tiers (on a shoal the way out
+                // M6.13.1 (OffTheGround): at the ground with no way and the bow on the way out — two tiers (on a shoal the way out
                 // is not "clearly less risky" by the whole line, and one tier left her at 0.6 m/s). 2026-12-13: only onto a
                 // clear way out (near risk 0 over two hull lengths) — 708 of 731 such lines chose a way with near risk ≥ 1.5,
                 // and 193 of 230 shore blows came after them
@@ -5431,20 +5428,20 @@ namespace SailingGame.AI
                     if (log && Time.time - offGroundNotedAt > 10f)
                     {
                         offGroundNotedAt = Time.time;
-                        Debug.Log($"[AI] {name}: fix OffTheGround — at the ground with no way ({helm.Speed:F1} m/s), the bow on the way out {escapeH:F0}° " +
+                        Debug.Log($"[AI] {name}: off the ground — at the ground with no way ({helm.Speed:F1} m/s), the bow on the way out {escapeH:F0}° " +
                                   $"(near risk {guardRisk[ke]:F2}): two tiers");
                     }
                 }
                 else if (stuck && off < 15f && log && Time.time - offGroundNotedAt > 10f)
                 {
                     offGroundNotedAt = Time.time;
-                    Debug.Log($"[AI] {name}: fix OffTheGround — at the ground with no way ({helm.Speed:F1} m/s), the way out {escapeH:F0}° not clear " +
+                    Debug.Log($"[AI] {name}: off the ground — at the ground with no way ({helm.Speed:F1} m/s), the way out {escapeH:F0}° not clear " +
                               $"(near risk {guardRisk[ke]:F2}): no two tiers, the sail stays at {cap * 100f:F0}%");
                 }
             }
             // No clear way and the ground close ahead (not on it already: off a shoal she needs her way): sails in
             int ki = Mathf.RoundToInt(Mathf.Repeat(desiredHeading, 360f) / 5f) % 72;
-            bool strike = escaping && guardRisk[ki] > 0.8f && tNow > 0f && tNow < 0.35f * guardT && !stuck;   // Fix OffTheGround: no way, no blow to soften   // v40: was a quarter of his sight (0.35 of the room ≈ the same share of the old 70%)
+            bool strike = escaping && guardRisk[ki] > 0.8f && tNow > 0f && tNow < 0.35f * guardT && !stuck;   // M6.13.1 (OffTheGround): no way, no blow to soften   // v40: was a quarter of his sight (0.35 of the room ≈ the same share of the old 70%)
             if (strike)
             {
                 cap = 0f;
