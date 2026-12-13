@@ -1,0 +1,269 @@
+# Locks between the agents and the two copies of the project (issue #125): build, visual, perf, arena, series.
+#
+#   .\lock.ps1 status
+#   .\lock.ps1 acquire -Kind build|visual|perf|arena|series [-Series <id>] [-Wait] [-MaxWaitMin 240]   prints the lock id
+#   .\lock.ps1 release -Lock <id>                 drop a lock; a game's lock ends with the game
+#   .\lock.ps1 launch -Profile <name> (-Timeout 1..10 | -UntilClosed) [-Series <id>] [-Wait]   start the game, lock it
+#   .\lock.ps1 arena start <arena.ps1 keys>       arena start under a lock; other arena commands pass through
+#   .\lock.ps1 series-start -Name <text> [-Wait]  prints the series id; its runs pass -Series <id>
+#   .\lock.ps1 series-end -Series <id>
+#
+# Lock files: %LOCALAPPDATA%\SailingGame\locks (SAILING_LOCK_DIR overrides, for tests). Profiles: Tools\lock-profiles.json.
+# Test hooks: SAILING_GAME_EXE, SAILING_LOCK_PROFILES (never set in normal use).
+param(
+    [Parameter(Position = 0)][string]$Command = 'status',
+    [ValidateSet('', 'build', 'visual', 'perf', 'arena', 'series')][string]$Kind = '',
+    [string]$Series = '',
+    [switch]$Wait,
+    [int]$MaxWaitMin = 240,
+    [string]$Lock = '',
+    [string]$Profile = '',
+    [int]$Timeout = 0,
+    [switch]$UntilClosed,
+    [string]$Name = '',
+    [int]$Minutes = 0,
+    [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+$copy = Split-Path $root -Leaf
+$buildsDir = Join-Path $root 'SailingGame\Builds'
+$dir = if ($env:SAILING_LOCK_DIR) { $env:SAILING_LOCK_DIR } else { Join-Path $env:LOCALAPPDATA 'SailingGame\locks' }
+$heldDir = Join-Path $dir 'held'
+$queueDir = Join-Path $dir 'queue'
+New-Item -ItemType Directory -Force $heldDir, $queueDir | Out-Null
+$prio = @{ visual = 0; build = 1; perf = 2; arena = 2; series = 2 }
+$reserveSec = @{ build = 10; visual = 10; perf = 10; arena = 60; series = 604800 }
+
+function Get-Json([string]$path) { Get-Content $path -Raw | ConvertFrom-Json }
+function Save-Json($obj, [string]$path) { $obj | ConvertTo-Json -Depth 5 | Set-Content $path -Encoding utf8 }
+
+# Check-and-take runs under one short guard file, so two agents cannot both pass the check (CreateNew is atomic).
+function Enter-Guard {
+    $g = Join-Path $dir 'guard.lock'
+    for ($i = 0; $i -lt 400; $i++) {
+        try { [IO.File]::Open($g, 'CreateNew', 'Write', 'None').Dispose(); return }
+        catch {
+            $item = Get-Item $g -ErrorAction SilentlyContinue
+            if ($item -and ((Get-Date) - $item.LastWriteTime).TotalSeconds -gt 30) { Remove-Item $g -Force -ErrorAction SilentlyContinue }
+            Start-Sleep -Milliseconds 50
+        }
+    }
+    throw 'lock guard is busy'
+}
+function Exit-Guard { Remove-Item (Join-Path $dir 'guard.lock') -Force -ErrorAction SilentlyContinue }
+
+function Get-Games { @(Get-CimInstance Win32_Process -Filter "Name='SailingGame.exe'") }
+function Get-ArenaCopies { @(Get-Games | Where-Object { $_.CommandLine -match '\s-arena(\s|$)' }) }
+
+# A lock is alive while its process runs (same start time, so no PID reuse); arena: while arena copies run; otherwise until its reservation ends.
+function Test-Held($h) {
+    if ($h.kind -eq 'arena') { return ((Get-ArenaCopies).Count -gt 0) -or ((Get-Date) -lt [datetime]$h.reservedUntil) }
+    if ($h.proc) {
+        $p = Get-Process -Id $h.proc -ErrorAction SilentlyContinue
+        return [bool]($p -and $p.StartTime.ToString('o') -eq $h.procStart)
+    }
+    return (Get-Date) -lt [datetime]$h.reservedUntil
+}
+
+function Get-Held {
+    $list = @()
+    foreach ($f in Get-ChildItem $heldDir -Filter *.json -ErrorAction SilentlyContinue) {
+        $h = Get-Json $f.FullName
+        if (Test-Held $h) { $list += $h } else { Remove-Item $f.FullName -Force }
+    }
+    , $list
+}
+
+function Get-Waiters {
+    $list = @()
+    foreach ($f in Get-ChildItem $queueDir -Filter *.json -ErrorAction SilentlyContinue) {
+        $w = Get-Json $f.FullName
+        if (Get-Process -Id $w.waitPid -ErrorAction SilentlyContinue) { $list += $w } else { Remove-Item $f.FullName -Force }
+    }
+    , $list
+}
+
+# Matrix: perf and arena conflict with everything; series conflicts with perf, arena and other series, except the owner's own runs;
+# build and visual conflict only within one copy.
+function Test-Conflict($a, $b) {
+    if ($b.kind -eq 'series') { return ($a.kind -in 'perf', 'arena', 'series') -and -not ($a.series -and $a.series -eq $b.id) }
+    if ($a.kind -eq 'series') { return $b.kind -in 'perf', 'arena', 'series' }
+    if ($a.kind -in 'perf', 'arena' -or $b.kind -in 'perf', 'arena') { return $true }
+    return $a.copy -eq $b.copy
+}
+
+# Games that are not under a lock: a manual game or an arena started outside the lock tool. Perf/arena/series wait for any of them, build/visual only for this copy's.
+function Get-Untracked($c, $held) {
+    $tracked = @($held | Where-Object { $_.proc } | ForEach-Object { [int]$_.proc })
+    $arenaHeld = @($held | Where-Object { $_.kind -eq 'arena' }).Count -gt 0
+    $games = @(Get-Games | Where-Object {
+        $tracked -notcontains [int]$_.ProcessId -and -not ($arenaHeld -and $_.CommandLine -match '\s-arena(\s|$)')
+    })
+    if ($c.kind -in 'perf', 'arena', 'series') { return $games }
+    return @($games | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($buildsDir, [StringComparison]::OrdinalIgnoreCase) })
+}
+
+function New-Entry([string]$kind, [string]$series, [string]$profile, [string]$purpose) {
+    [pscustomobject]@{
+        id = [guid]::NewGuid().ToString('N').Substring(0, 8)
+        kind = $kind; copy = $copy; series = $series; profile = $profile; purpose = $purpose
+        prio = $prio[$kind]; waitPid = $PID; created = (Get-Date).ToString('o')
+        proc = $null; procStart = $null
+        reservedUntil = (Get-Date).AddSeconds($reserveSec[$kind]).ToString('o')
+    }
+}
+
+# One guarded check-and-take. Returns the blockers when busy.
+function Try-Take($c) {
+    Enter-Guard
+    try {
+        $held = Get-Held
+        $waiters = Get-Waiters
+        $blockers = @($held | Where-Object { Test-Conflict $c $_ } | ForEach-Object { "$($_.kind) $($_.copy) $($_.id)" })
+        $blockers += @(Get-Untracked $c $held | ForEach-Object { "game pid $($_.ProcessId) (untracked)" })
+        # an earlier waiter that conflicts goes first: visual before perf/arena, FIFO inside a class
+        $blockers += @($waiters | Where-Object {
+            $_.id -ne $c.id -and (Test-Conflict $c $_) -and ($_.prio -lt $c.prio -or ($_.prio -eq $c.prio -and $_.created -lt $c.created))
+        } | ForEach-Object { "queued $($_.kind) $($_.copy) $($_.id)" })
+        if ($blockers.Count -gt 0) { return [pscustomobject]@{ ok = $false; blockers = $blockers } }
+        Save-Json $c (Join-Path $heldDir "$($c.id).json")
+        Remove-Item (Join-Path $queueDir "$($c.id).json") -Force -ErrorAction SilentlyContinue
+        return [pscustomobject]@{ ok = $true; blockers = @() }
+    }
+    finally { Exit-Guard }
+}
+
+function Invoke-Acquire([string]$kind, [string]$series, [string]$profile, [string]$purpose) {
+    $c = New-Entry $kind $series $profile $purpose
+    $queueFile = Join-Path $queueDir "$($c.id).json"
+    if ($Wait) { Enter-Guard; try { Save-Json $c $queueFile } finally { Exit-Guard } }
+    $deadline = (Get-Date).AddMinutes($MaxWaitMin)
+    $said = ''
+    while ($true) {
+        $r = Try-Take $c
+        if ($r.ok) { return $c }
+        if (-not $Wait) {
+            Write-Warning "busy: $($r.blockers -join "; ")"
+            return $null
+        }
+        if ((Get-Date) -gt $deadline) {
+            Remove-Item $queueFile -Force -ErrorAction SilentlyContinue
+            throw "waited $MaxWaitMin min for $kind"
+        }
+        $now = $r.blockers -join '; '
+        if ($now -ne $said) { Write-Warning "waiting for ${kind}: $now"; $said = $now }
+        Start-Sleep -Seconds 1
+    }
+}
+
+function Set-Attached([string]$id, [int]$proc) {
+    Enter-Guard
+    try {
+        $f = Join-Path $heldDir "$id.json"
+        $h = Get-Json $f
+        $h.proc = $proc
+        $h.procStart = (Get-Process -Id $proc).StartTime.ToString('o')
+        Save-Json $h $f
+    }
+    finally { Exit-Guard }
+}
+
+function Remove-Held([string]$id) {
+    Enter-Guard
+    try { Remove-Item (Join-Path $heldDir "$id.json") -Force -ErrorAction SilentlyContinue }
+    finally { Exit-Guard }
+}
+
+function Show-Status {
+    Enter-Guard
+    try {
+        $held = Get-Held
+        $waiters = Get-Waiters
+        $games = Get-Games
+    }
+    finally { Exit-Guard }
+    if (-not $held.Count) { Write-Host 'no locks held' }
+    foreach ($h in $held) {
+        $state = if ($h.proc) { "pid $($h.proc)" } else { "reserved until $($h.reservedUntil)" }
+        Write-Host ("{0} {1} {2} {3} {4} {5}" -f $h.id, $h.kind, $h.copy, $(if ($h.series) { "series=$($h.series)" } else { '' }), $(if ($h.profile) { "profile=$($h.profile)" } else { '' }), $state)
+    }
+    foreach ($w in $waiters) { Write-Host ("queued {0} {1} {2} since {3}" -f $w.id, $w.kind, $w.copy, $w.created) }
+    foreach ($g in $games) { Write-Host ("SailingGame.exe pid {0}: {1}" -f $g.ProcessId, $g.ExecutablePath) }
+}
+
+function Invoke-Launch {
+    $profilesPath = if ($env:SAILING_LOCK_PROFILES) { $env:SAILING_LOCK_PROFILES } else { Join-Path $PSScriptRoot 'lock-profiles.json' }
+    $pr = (Get-Json $profilesPath).$Profile
+    if (-not $pr) { throw "no profile '$Profile' in $profilesPath" }
+    if (-not $UntilClosed -and ($Timeout -lt 1 -or $Timeout -gt 10)) { throw 'set -Timeout 1..10 minutes or -UntilClosed (ask the user which)' }
+    $exe = if ($env:SAILING_GAME_EXE) { $env:SAILING_GAME_EXE } else { Join-Path $root 'SailingGame\Builds\Game\SailingGame.exe' }
+    if (-not (Test-Path $exe)) { throw "no build at $exe" }
+    $c = Invoke-Acquire $pr.kind $Series $Profile "launch $Profile"
+    if (-not $c) { exit 1 }
+    try {
+        $argList = @($pr.args)
+        $p = if ($argList.Count) { Start-Process -FilePath $exe -ArgumentList $argList -WorkingDirectory (Split-Path $exe) -PassThru }
+             else { Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru }
+    }
+    catch { Remove-Held $c.id; throw }
+    Set-Attached $c.id $p.Id
+    if (-not $UntilClosed) {
+        Start-Process powershell.exe -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '_watch', '-Lock', $c.id, '-Minutes', "$Timeout") | Out-Null
+    }
+    $end = if ($UntilClosed) { 'until closed' } else { "closes at $((Get-Date).AddMinutes($Timeout).ToString('HH:mm'))" }
+    Write-Host "lock $($c.id): $Profile, pid $($p.Id), $end, args: $($argList -join ' ')"
+}
+
+# Closes the game at the timeout: the window first, the process after 5 s. Started by launch.
+function Invoke-Watch {
+    $f = Join-Path $heldDir "$Lock.json"
+    if (-not (Test-Path $f)) { return }
+    $h = Get-Json $f
+    $end = (Get-Date).AddMinutes($Minutes)
+    while ((Get-Date) -lt $end -and (Test-Held $h)) { Start-Sleep -Seconds 5 }
+    if (Test-Held $h) {
+        $g = Get-Process -Id $h.proc -ErrorAction SilentlyContinue
+        if ($g) { [void]$g.CloseMainWindow() }
+        Start-Sleep -Seconds 5
+        if (Get-Process -Id $h.proc -ErrorAction SilentlyContinue) { Stop-Process -Id $h.proc -Force -ErrorAction SilentlyContinue }
+    }
+    Remove-Held $Lock
+}
+
+switch ($Command) {
+    'status' { Show-Status }
+    'acquire' {
+        $c = Invoke-Acquire $Kind $Series '' ''
+        if ($c) { $c.id } else { exit 1 }
+    }
+    'release' {
+        Enter-Guard
+        try {
+            $f = Join-Path $heldDir "$Lock.json"
+            if (-not (Test-Path $f)) { Write-Host "no lock $Lock"; return }
+            $h = Get-Json $f
+            if ($h.proc -and (Test-Held $h)) { throw "lock $Lock is a running game: it ends with the game" }
+            Remove-Item $f -Force
+        }
+        finally { Exit-Guard }
+    }
+    'launch' { Invoke-Launch }
+    'arena' {
+        $arena = Join-Path $root 'Tools\Arena\arena.ps1'
+        if ($Rest.Count -and $Rest[0] -eq 'start') {
+            $c = Invoke-Acquire 'arena' $Series '' 'arena start'
+            if (-not $c) { exit 1 }
+            $keys = @($Rest | Select-Object -Skip 1)
+            & $arena start @keys
+        }
+        else { & $arena @Rest }
+    }
+    'series-start' {
+        $c = Invoke-Acquire 'series' '' '' $Name
+        if ($c) { $c.id } else { exit 1 }
+    }
+    'series-end' { Remove-Held $Series }
+    '_watch' { Invoke-Watch }
+    default { throw "unknown command '$Command'" }
+}
