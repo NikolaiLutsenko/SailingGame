@@ -1,6 +1,7 @@
 # Arena in one window (Arena.bat in the repository root): asks how many battles and copies, the pairs and, for a new run,
-# the seeds (default 1 = all four seeds, so battle n replays in a later run: M20.10, M20.12; an old run keeps its own),
-# starts arena.ps1, then shows a progress bar and the time left until the run ends or Q stops it the right way
+# the seeds (default 1 = all four seeds, so battle n replays in a later run: M20.10, M20.12; an old run keeps its own)
+# and the bot fix flags (-Fix, M20.11: names read from ShipAI.Implemented of the played build's tree; Enter = none,
+# * = all; an old run keeps its own), starts arena.ps1, then shows a progress bar and the time left until the run ends or Q stops it the right way
 # (arena.ps1 stop). MECHANICS.md M20.
 # -Game <folder with SailingGame.exe>: a new run plays that build (e.g. the frozen tree E:\SailingGame_arena); an old run keeps its own
 param([string]$Game = '')
@@ -27,7 +28,12 @@ function Get-RunProcs([string]$runDir) {
     $pidPath = Join-Path $runDir 'pids.json'
     if (-not (Test-Path $pidPath)) { return @() }
     $ids = @(Get-Content $pidPath -Raw | ConvertFrom-Json)
-    @($ids | ForEach-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue } | Where-Object { $_ -and $_.ProcessName -eq 'SailingGame' })
+    # A pid counts only while its command line has -arenaDir of this run: Windows reuses pids (2026-12-13 a pid of the
+    # finished 'sc_volley_twin' was a copy of 'v43b_fix11', and Arena.bat showed the old run instead of the questions).
+    # By the folder's name: ArenaData of the frozen tree is a junction, the path may come through either tree.
+    $mine = '-arenaDir\s+"?[^"]*[\\/]' + [regex]::Escape((Split-Path $runDir -Leaf)) + '"?(\s|$)'
+    $ok = @(Get-CimInstance Win32_Process -Filter "Name='SailingGame.exe'" | Where-Object { $ids -contains [int]$_.ProcessId -and $_.CommandLine -match $mine } | ForEach-Object { [int]$_.ProcessId })
+    @($ok | ForEach-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue } | Where-Object { $_ })
 }
 
 function Format-Span([double]$sec) {
@@ -38,10 +44,35 @@ function Format-Span([double]$sec) {
     return '{0} с' -f $t.Seconds
 }
 
+# The fixes the played build knows (M20.11): Fix.<Name> tokens of ShipAI.Implemented in that build's source tree;
+# a Game folder <tree>\SailingGame\Builds\Game -> <tree>\SailingGame\Assets\...; none = this tree. $null if not found
+function Get-FixNames([string]$game) {
+    $proj = Join-Path $root 'SailingGame'
+    if ($game) {
+        $dir = if ($game -like '*.exe') { Split-Path ([IO.Path]::GetFullPath($game)) -Parent } else { [IO.Path]::GetFullPath($game) }
+        $proj = Split-Path (Split-Path $dir -Parent) -Parent
+    }
+    $src = Join-Path $proj 'Assets\_Project\Scripts\AI\ShipAI.cs'
+    if (-not (Test-Path $src)) { return $null }
+    $m = [regex]::Match((Get-Content $src -Raw), 'Fix\s+Implemented\s*=\s*([^;]+);')
+    if (-not $m.Success) { return $null }
+    $names = @([regex]::Matches($m.Groups[1].Value, 'Fix\.(\w+)') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -ne 'None' })
+    if ($names.Count -eq 0) { return $null }
+    return , $names
+}
+
 function Wait-Key { if (-not $live) { return }; Write-Host ''; Write-Host 'Натисни будь-яку клавішу, щоб закрити вікно.'; [void][Console]::ReadKey($true) }
+
+# No -Game: a new run plays the frozen tree next to this one (<parent>\SailingGame_arena), so a double click on Arena.bat
+# never plays the working build, which is rebuilt after every change (user's request 2026-12-13).
+# -Game default = this tree's own Builds\Game.
+$frozen = Join-Path (Split-Path $root -Parent) 'SailingGame_arena\SailingGame\Builds\Game'
+if (-not $Game -and (Split-Path $root -Leaf) -ne 'SailingGame_arena' -and (Test-Path (Join-Path $frozen 'SailingGame.exe'))) { $Game = $frozen }
+$fixGame = if ($Game -eq 'default') { '' } else { $Game }
 
 if ($live) { Clear-Host }
 Write-Host '=== Арена: бої ботів без картинки ===' -ForegroundColor Cyan
+Write-Host "Білд для нового прогону: $(if ($fixGame) { $fixGame } else { Join-Path $root 'SailingGame\Builds\Game' })"
 Write-Host ''
 
 # A run already going (the window was closed while it ran): watch it instead of starting a second one
@@ -50,12 +81,30 @@ $going = @(Get-ChildItem $dataDir -Directory -ErrorAction SilentlyContinue | Whe
 if ($going.Count -gt 0) {
     $run = $going[0].Name
     Write-Host "Прогін '$run' уже йде (копій гри: $((Get-RunProcs $going[0].FullName).Count)). Показую його." -ForegroundColor Yellow
+    $goingCfg = try { Get-Content (Join-Path $going[0].FullName 'run.json') -Raw | ConvertFrom-Json } catch { $null }
+    if ($goingCfg) { Write-Host "  Прапорці: $(if ($goingCfg.fix) { $goingCfg.fix } else { 'без прапорців' })." }
     Start-Sleep -Seconds 2
 } elseif (@(Get-CimInstance Win32_Process -Filter "Name='SailingGame.exe'" | Where-Object { $_.CommandLine -match '\s-arena(\s|$)' }).Count -gt 0) {
     Write-Host 'Копії арени вже працюють без прогону. Зупини їх і запусти арену знову:' -ForegroundColor Yellow
     Write-Host 'дві арени одночасно 2026-12-11 поклали Windows. (Сама гра арені не заважає.)'
     Wait-Key; exit 1
 } else {
+    # The frozen build behind main's mechanics (MECHANICS.md commits): offer to update and rebuild it first (2026-12-13)
+    $upd = Join-Path $PSScriptRoot 'frozen_update.ps1'
+    if ($fixGame -and $fixGame -eq $frozen -and (Test-Path $upd)) {
+        $lack = @(& pwsh -NoProfile -File $upd -Check)
+        if ($LASTEXITCODE -eq 1) {
+            Write-Host 'У замороженому білді арени нема цих змін механік з main:' -ForegroundColor Yellow
+            $lack | ForEach-Object { Write-Host $_ }
+            $ans = Read-Host 'Перебілдити заморожений білд зараз (кілька хвилин)? Enter = так, н = ні'
+            if ("$ans".Trim() -notmatch '^(н|n|ні|no)$') {
+                & pwsh -NoProfile -File $upd
+                if ($LASTEXITCODE -ne 0) { Write-Host 'Перебілд не вдався (див. вище). Прогін не запускаю.' -ForegroundColor Red; Wait-Key; exit 1 }
+                Write-Host 'Старі прогони з новими не порівнюються: базовий прогін (без прапорців) — заново.' -ForegroundColor Yellow
+            }
+            Write-Host ''
+        }
+    }
     $default = 'arena_' + (Get-Date).ToString('MMdd_HHmm')
     $run = Read-Host "Назва прогону (та сама назва продовжить старий) [Enter = $default]"
     if (-not $run) { $run = $default }
@@ -74,12 +123,42 @@ if ($going.Count -gt 0) {
     } else {
         $seed = Read-Int 'Сиди (той самий бій № n у наступному прогоні з тим самим сидом — для порівняння "до / після"): число = свій сид, 0 = без сидів (усе випадкове, як раніше)' 1 0 ([int]::MaxValue)
     }
+    # Fix flags (M20.11): a new run asks, checked against ShipAI.Implemented before any copy starts; an old one keeps its own
+    # (arena.ps1 would overwrite them with any -Fix given again)
+    $fix = ''
+    if ($cfgOld) {
+        Write-Host "  Прогін продовжується зі своїми прапорцями: $(if ($cfgOld.fix) { $cfgOld.fix } else { 'без прапорців' })."
+    } else {
+        $known = Get-FixNames $fixGame
+        if ($known) { Write-Host "  Правки на перевірці в цьому білді: $($known -join ', ')" }
+        else { Write-Host '  Не знайшов перелік правок (ShipAI.Implemented) у коді цього білду: назви не перевіряю, гра сама відмовить невідомі.' -ForegroundColor Yellow }
+        while ($true) {
+            $s = Read-Host 'Прапорці правок (ShipAI.Fix): Enter = без прапорців, * = усі, або назви через кому'
+            $s = "$s".Trim()
+            if (-not $s) { break }
+            if ($s -eq '*') {
+                if ($known) { $fix = $known -join ','; break }
+                Write-Host '  Без переліку правок "*" не розгорнути: введи назви.' -ForegroundColor Yellow; continue
+            }
+            $want = @($s -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+            if (-not $known) { $fix = $want -join ','; break }
+            $bad = @($want | Where-Object { $known -notcontains $_ })   # -notcontains is case-insensitive
+            if ($bad.Count -gt 0) { Write-Host "  Невідомі назви: $($bad -join ', '). Є: $($known -join ', ')." -ForegroundColor Yellow; continue }
+            $fix = @($want | ForEach-Object { $w = $_; $known | Where-Object { $_ -eq $w } | Select-Object -First 1 } | Select-Object -Unique) -join ','
+            break
+        }
+    }
     Write-Host ''
     $a = @{ Run = $run; Battles = $battles; Workers = $workers; Big = $true }
     if ($pairs) { $a.Pairs = $pairs }
-    if ($Game -and -not $cfgOld) { $a.Game = $Game; Write-Host "Білд: $Game" }
+    if ($Game -and -not $cfgOld) { $a.Game = $Game; Write-Host "Білд: $(if ($fixGame) { $fixGame } else { Join-Path $root 'SailingGame\Builds\Game' })" }
+    if ($cfgOld) { Write-Host "Білд: свій, з першого запуску прогону ($(if ($cfgOld.game) { $cfgOld.game } else { 'Builds\Game дерева, де його запустили' }))." }
     if ($seed -gt 0) { $a.BotSeed = $seed; $a.WeatherSeed = $seed; $a.MapSeed = $seed; $a.RollSeed = $seed }   # MapPool: arena.ps1 gives a new run 32
-    if (-not $cfgOld) { Write-Host $(if ($seed -gt 0) { "Сиди: $seed (бот, погода, мапа — пул 32 мап, кидки)." } else { 'Сиди: без сидів (усе випадкове).' }) }
+    if ($fix) { $a.Fix = $fix }
+    if (-not $cfgOld) {
+        Write-Host $(if ($seed -gt 0) { "Сиди: $seed (бот, погода, мапа — пул 32 мап, кидки)." } else { 'Сиди: без сидів (усе випадкове).' })
+        Write-Host $(if ($fix) { "Прапорці: $fix" } else { 'Прапорці: без прапорців.' })
+    }
     & $arena start @a
     if ((Get-RunProcs (Join-Path $dataDir $run)).Count -eq 0) { Write-Host 'Арена не стартувала (див. вище).' -ForegroundColor Red; Wait-Key; exit 1 }
 }
