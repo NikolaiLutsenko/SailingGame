@@ -1,6 +1,8 @@
-# Locks between the agents and the two copies of the project (issue #125): build, visual, perf, arena, series.
+﻿# Locks between the agents and the two copies of the project (issue #125): build, visual, perf, arena, series.
 #
 #   .\lock.ps1 status
+#   .\lock.ps1 watch [-Once]                     live tables for the user: who holds, the queue, the games; redrawn on a change (Ctrl+C ends)
+#   Every acquire / run / launch / arena start: -Purpose "#N what" is shown there.
 #   .\lock.ps1 run -Kind build|perf [-Series <id>] [-Wait] -Exe <program> [-Arguments "..."]   holds the lock while the program runs; its exit code passes through
 #   .\lock.ps1 acquire -Kind build|visual|perf|arena|series [-Series <id>] [-Wait] [-MaxWaitMin 240]   prints the lock id; holds until release (max 12 h)
 #   .\lock.ps1 release -Lock <id>                 drop a lock; a game's lock ends with the game
@@ -23,6 +25,8 @@ param(
     [int]$Timeout = 0,
     [switch]$UntilClosed,
     [string]$Name = '',
+    [string]$Purpose = '',
+    [switch]$Once,
     [int]$Minutes = 0,
     [string]$Exe = '',
     [string]$Arguments = '',
@@ -65,7 +69,7 @@ function Get-ArenaCopies { @(Get-Games | Where-Object { $_.CommandLine -match '\
 
 # A lock is alive while its process runs (same start time, so no PID reuse); arena: while arena copies run; otherwise until its reservation ends.
 function Test-Held($h) {
-    if ($h.kind -eq 'arena') { return ((Get-ArenaCopies).Count -gt 0) -or ((Get-Date) -lt [datetime]$h.reservedUntil) }
+    if ($h.kind -eq 'arena') { return (@(Get-ArenaCopies).Count -gt 0) -or ((Get-Date) -lt [datetime]$h.reservedUntil) }
     if ($h.proc) {
         $p = Get-Process -Id $h.proc -ErrorAction SilentlyContinue
         return [bool]($p -and $p.StartTime.ToString('o') -eq $h.procStart)
@@ -118,11 +122,26 @@ function Get-Untracked($c, $held) {
 function New-Entry([string]$kind, [string]$series, [string]$profile, [string]$purpose) {
     [pscustomobject]@{
         id = [guid]::NewGuid().ToString('N').Substring(0, 8)
+        agent = "$env:CLAUDE_CODE_SESSION_ID" -replace '^(.{0,4}).*$', '$1'
         kind = $kind; copy = $copy; series = $series; profile = $profile; purpose = $purpose
         prio = $prio[$kind]; waitPid = $PID; created = (Get-Date).ToString('o')
-        proc = $null; procStart = $null
+        proc = $null; procStart = $null; takenAt = $null; waitUntil = $null
         reservedUntil = (Get-Date).AddSeconds($maxAgeSec[$kind]).ToString('o')
     }
+}
+
+# What keeps this entry from being taken now.
+function Get-Blockers($c, $held, $waiters) {
+    $blockers = @($held | Where-Object { Test-Conflict $c $_ } | ForEach-Object { "$($_.kind) $($_.copy) $($_.id)" })
+    $blockers += @(Get-Untracked $c $held | ForEach-Object { "game pid $($_.ProcessId) (untracked)" })
+    # an earlier waiter that conflicts goes first: visual before perf/arena, FIFO inside a class. Not one that the
+    # candidate's own series keeps out: it waits for the series to end, the series would wait for it (deadlock)
+    $own = $held | Where-Object { $_.kind -eq 'series' -and $c.series -and $_.id -eq $c.series } | Select-Object -First 1
+    $waiters = @($waiters | Where-Object { -not ($own -and (Test-Conflict $_ $own)) })
+    $blockers += @($waiters | Where-Object {
+        $_.id -ne $c.id -and (Test-Conflict $c $_) -and ($_.prio -lt $c.prio -or ($_.prio -eq $c.prio -and $_.created -lt $c.created))
+    } | ForEach-Object { "queued $($_.kind) $($_.copy) $($_.id)" })
+    , $blockers
 }
 
 # One guarded check-and-take. Returns the blockers when busy.
@@ -131,16 +150,9 @@ function Try-Take($c) {
     try {
         $held = Get-Held
         $waiters = Get-Waiters
-        $blockers = @($held | Where-Object { Test-Conflict $c $_ } | ForEach-Object { "$($_.kind) $($_.copy) $($_.id)" })
-        $blockers += @(Get-Untracked $c $held | ForEach-Object { "game pid $($_.ProcessId) (untracked)" })
-        # an earlier waiter that conflicts goes first: visual before perf/arena, FIFO inside a class. Not one that the
-        # candidate's own series keeps out: it waits for the series to end, the series would wait for it (deadlock)
-        $own = $held | Where-Object { $_.kind -eq 'series' -and $c.series -and $_.id -eq $c.series } | Select-Object -First 1
-        $waiters = @($waiters | Where-Object { -not ($own -and (Test-Conflict $_ $own)) })
-        $blockers += @($waiters | Where-Object {
-            $_.id -ne $c.id -and (Test-Conflict $c $_) -and ($_.prio -lt $c.prio -or ($_.prio -eq $c.prio -and $_.created -lt $c.created))
-        } | ForEach-Object { "queued $($_.kind) $($_.copy) $($_.id)" })
+        $blockers = Get-Blockers $c $held $waiters
         if ($blockers.Count -gt 0) { return [pscustomobject]@{ ok = $false; blockers = $blockers } }
+        $c.takenAt = (Get-Date).ToString('o')
         Save-Json $c (Join-Path $heldDir "$($c.id).json")
         Remove-Item (Join-Path $queueDir "$($c.id).json") -Force -ErrorAction SilentlyContinue
         return [pscustomobject]@{ ok = $true; blockers = @() }
@@ -149,10 +161,11 @@ function Try-Take($c) {
 }
 
 function Invoke-Acquire([string]$kind, [string]$series, [string]$profile, [string]$purpose) {
+    if ($script:Purpose) { $purpose = $script:Purpose }
     $c = New-Entry $kind $series $profile $purpose
     $queueFile = Join-Path $queueDir "$($c.id).json"
-    if ($Wait) { Enter-Guard; try { Save-Json $c $queueFile } finally { Exit-Guard } }
     $deadline = (Get-Date).AddMinutes($MaxWaitMin)
+    if ($Wait) { $c.waitUntil = $deadline.ToString('o'); Enter-Guard; try { Save-Json $c $queueFile } finally { Exit-Guard } }
     $said = ''
     while ($true) {
         $r = Try-Take $c
@@ -218,7 +231,7 @@ function Show-Status {
     try {
         $held = Get-Held
         $waiters = Get-Waiters
-        $games = Get-Games
+        $games = @(Get-Games)
     }
     finally { Exit-Guard }
     if (-not $held.Count) { Write-Host 'no locks held' }
@@ -232,6 +245,120 @@ function Show-Status {
         $mark = if ($tracked -contains [int]$g.ProcessId) { '' } else { ' UNTRACKED (no lock)' }
         Write-Host ("SailingGame.exe pid {0} since {1}{2}: {3}" -f $g.ProcessId, $g.CreationDate.ToString('HH:mm:ss'), $mark, $g.ExecutablePath)
     }
+}
+
+# ---- the user's window (watch)
+function Get-CopyName([string]$c) { if ($c -eq 'SailingGame') { '1' } elseif ($c -match '^SailingGame(.+)$') { $Matches[1] } else { $c } }
+function Get-Time([string]$iso) {
+    if (-not $iso) { return '-' }
+    $t = [datetime]$iso
+    if ($t.Date -eq (Get-Date).Date) { $t.ToString('HH:mm:ss') } else { $t.ToString('dd.MM HH:mm') }
+}
+function Get-Purpose($e) {
+    (@($e.purpose, $(if ($e.profile) { "профіль $($e.profile)" }), $(if ($e.series) { "серія $($e.series)" })) | Where-Object { $_ }) -join ' · '
+}
+# When a held lock ends by itself: the game's deadline (it may be extended), the process, or the age limit.
+function Get-Limit($h) {
+    $file = Join-Path (Split-Path $dir -Parent) "checks\$($h.id).deadline"
+    if (Test-Path $file) {
+        try { return 'гра до ' + [datetime]::Parse((Get-Content $file -Raw).Trim(), [cultureinfo]::InvariantCulture, 'RoundtripKind').ToLocalTime().ToString('HH:mm:ss') } catch { }
+    }
+    if ($h.kind -eq 'arena') { return 'поки йде арена' }
+    if ($h.proc) { if ($h.profile) { return 'до закриття' } else { return 'поки працює' } }
+    'макс. ' + (Get-Time $h.reservedUntil)
+}
+
+# Rows as a table no wider than the window: the last column takes what is left.
+function Format-Table2([string[]]$head, $rows, [int]$width) {
+    $w = @(for ($i = 0; $i -lt $head.Count; $i++) {
+        (@($head[$i].Length) + @($rows | ForEach-Object { "$($_[$i])".Length }) | Measure-Object -Maximum).Maximum
+    })
+    $used = 2
+    for ($i = 0; $i -lt $head.Count - 1; $i++) { $used += $w[$i] + 3 }
+    $w[$head.Count - 1] = [math]::Max(20, $width - $used - 1)
+    $line = { param($cells)
+        $out = @(for ($i = 0; $i -lt $head.Count; $i++) {
+            $v = "$($cells[$i])"
+            if ($v.Length -gt $w[$i]) { $v = $v.Substring(0, $w[$i] - 1) + '…' }
+            $v.PadRight($w[$i])
+        })
+        '  ' + ($out -join ' │ ').TrimEnd()
+    }
+    & $line $head
+    '  ' + (@(for ($i = 0; $i -lt $head.Count; $i++) { '─' * $w[$i] }) -join '─┼─')
+    foreach ($r in $rows) { & $line $r }
+}
+
+# Everything that can change what the window shows, read cheaply (no process query by command line).
+function Get-WatchState {
+    $files = @(Get-ChildItem $heldDir, $queueDir, (Join-Path (Split-Path $dir -Parent) 'checks') -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Extension -in '.json', '.deadline' -and $_.Name -notlike '*.result.json' })
+    $text = @($files | ForEach-Object { "$($_.FullName) $($_.LastWriteTimeUtc.Ticks)" })
+    $pids = @($files | ForEach-Object { if ((Get-Content $_.FullName -Raw -ErrorAction SilentlyContinue) -match '"(proc|waitPid)":\s+(\d+)') { [int]$Matches[2] } })
+    $text += @(Get-Process -Id $pids -ErrorAction SilentlyContinue | ForEach-Object { "alive $($_.Id)" })
+    $text += @(Get-Process -Name $gameName -ErrorAction SilentlyContinue | ForEach-Object { "game $($_.Id)" })
+    ($text | Sort-Object) -join '|'
+}
+
+function Get-View([int]$width) {
+    Enter-Guard
+    try { $held = Get-Held; $waiters = Get-Waiters }
+    finally { Exit-Guard }
+    $lines = @('ЗАРАЗ ТРИМАЮТЬ')
+    if ($held.Count) {
+        $rows = @($held | Sort-Object takenAt, created | ForEach-Object {
+            , @($_.kind, (Get-CopyName $_.copy), $(if ($_.agent) { $_.agent } else { '?' }), (Get-Time $_.created), (Get-Time $_.takenAt), (Get-Limit $_), "$(Get-Purpose $_)  [$($_.id)]")
+        })
+        $lines += Format-Table2 @('тип', 'копія', 'агент', 'поставлено', 'взято', 'таймаут', 'мета') $rows $width
+    }
+    else { $lines += '  вільно' }
+    $lines += @('', 'ЧЕРГА')
+    if ($waiters.Count) {
+        $i = 0
+        $rows = @($waiters | Sort-Object prio, created | ForEach-Object {
+            $i++
+            $blockers = (Get-Blockers $_ $held $waiters) -join '; '
+            , @($i, $_.kind, (Get-CopyName $_.copy), $(if ($_.agent) { $_.agent } else { '?' }), (Get-Time $_.created), (Get-Time $_.waitUntil), $blockers, "$(Get-Purpose $_)  [$($_.id)]")
+        })
+        $lines += Format-Table2 @('№', 'тип', 'копія', 'агент', 'поставлено', 'чекає до', 'чекає на', 'мета') $rows $width
+    }
+    else { $lines += '  порожня' }
+    $lines += @('', 'ЗАПУЩЕНІ ІГРИ')
+    $games = @(Get-Games)
+    if ($games.Count) {
+        $tracked = @($held | Where-Object { $_.proc } | ForEach-Object { [int]$_.proc })
+        $rows = @($games | ForEach-Object {
+            $mark = if ($tracked -contains [int]$_.ProcessId) { 'під локом' } elseif ($_.CommandLine -match '\s-arena(\s|$)') { 'арена' } else { 'БЕЗ ЛОКА' }
+            , @($_.ProcessId, $_.CreationDate.ToString('HH:mm:ss'), $mark, $_.ExecutablePath)
+        })
+        $lines += Format-Table2 @('pid', 'з', 'лок', 'exe') $rows $width
+    }
+    else { $lines += '  немає' }
+    $lines
+}
+
+function Show-Watch {
+    [Console]::OutputEncoding = [Text.Encoding]::UTF8
+    $state = $null
+    $drawn = Get-Date
+    do {
+        $width = 150
+        try { if ([Console]::WindowWidth -gt 40) { $width = [Console]::WindowWidth } } catch { }
+        try {
+            $now = "$width|$(Get-WatchState)"
+            # redrawn on a change; once a minute anyway (a reservation or an age limit ends with no file change)
+            if ($now -ne $state -or ((Get-Date) - $drawn).TotalSeconds -ge 60) {
+                $view = Get-View $width
+                if (-not $Once) { Clear-Host }
+                Write-Host "Локи SailingGame · оновлено $((Get-Date).ToString('HH:mm:ss'))`n"
+                $view | ForEach-Object { Write-Host $_ }
+                $state = $now
+                $drawn = Get-Date
+            }
+        }
+        catch { Write-Host "не прочитано: $($_.Exception.Message)"; $state = $null }
+        if (-not $Once) { Start-Sleep -Seconds 1 }
+    } while (-not $Once)
 }
 
 function Invoke-Launch {
@@ -304,6 +431,7 @@ function Invoke-Watch {
 
 switch ($Command) {
     'status' { Show-Status }
+    'watch' { Show-Watch }
     'acquire' {
         $c = Invoke-Acquire $Kind $Series '' ''
         if ($c) { $c.id } else { exit 1 }
@@ -339,7 +467,7 @@ switch ($Command) {
     'arena' {
         $arena = Join-Path $root 'Tools\Arena\arena.ps1'
         if ($Rest.Count -and $Rest[0] -eq 'start') {
-            $c = Invoke-Acquire 'arena' $Series '' 'arena start'
+            $c = Invoke-Acquire 'arena' $Series '' "arena $($Rest -join ' ')"
             if (-not $c) { exit 1 }
             $keys = @($Rest | Select-Object -Skip 1)
             & $arena start @keys
