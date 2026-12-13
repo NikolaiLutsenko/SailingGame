@@ -373,21 +373,17 @@ namespace SailingGame.AI
         {
             None = 0,
             // #104: the 11 fixes of the first round accepted 2026-12-13 (M20.11). A new fix goes here, its own bit, at the end.
-            // Second round (2026-12-13, research on v44_main, 1000 mirror battles):
-            /// <summary>M6.3 (PlanVolley): the line to her turns (ω); a side the line swings onto by itself sooner than he could
-            /// turn is waited for (no turn), else the plan leads the line by ω past the look-ahead (±30°); a side the line runs
-            /// away from fast is weighed by its turn time once more.</summary>
-            LineComesRound = 1 << 0,
-            // Of the second round, accepted 2026-12-13 (#104, v45_main / v45_fix8): QuietApart, RamReach, VengeRoll,
-            // MastHuntAim, ApproachAngle (paired run against v45_main, 400 battles); rejected: GrapeInReach, LevelFreeReach (M20.11)
+            // Of the second round (2026-12-13, research on v44_main), accepted (#104, v45_main / v45_fix8): QuietApart,
+            // RamReach, VengeRoll, MastHuntAim, ApproachAngle (paired run against v45_main, 400 battles); rejected:
+            // GrapeInReach, LevelFreeReach, LineComesRound (M20.11)
             // Gunnery, the user's idea (2026-12-13, #104: far captains win too much — the Range axis far +10…15 pp, close
             // −9 pp). The SHOOTER's flags: they act on what this bot's guns fire (ShipCannons, ShipDamage)
             /// <summary>M5.6: the spread of each ball as fired × 1 up to 250 m to the aim, × 1.5 at 450 m and beyond.</summary>
-            FarSpread = 1 << 1,
+            FarSpread = 1 << 0,
             /// <summary>M1.1: a round shot's hit (every effect) × 1 up to 250 m of flight, × 0.8 at 450 m and beyond.</summary>
-            FarDamage = 1 << 2,
+            FarDamage = 1 << 1,
             /// <summary>M5.6: a far-fighting captain lays his guns better — spread × Lerp(1, 0.75, his Range axis), any shot, any range.</summary>
-            FarMarksman = 1 << 3,
+            FarMarksman = 1 << 2,
         }
         /// <summary>M6.9.8 (FairJudge, accepted 2026-12-13, #104): the chance as he misjudges it — the same mean for every
         /// level. z = Φ(draw) is uniform, so E[(1 − w)·p + w·[z &lt; p]] = (1 − w)·p + w·p = p; the level (σ) sets only how
@@ -409,7 +405,7 @@ namespace SailingGame.AI
 
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
-        public static readonly Fix Implemented = Fix.LineComesRound | Fix.FarSpread | Fix.FarDamage | Fix.FarMarksman;
+        public static readonly Fix Implemented = Fix.FarSpread | Fix.FarDamage | Fix.FarMarksman;
         /// <summary>Fixes that change the battle, not one ship (BattleManager): on when both ships have them. None now
         /// (QuietApart, the last, accepted 2026-12-13); the machinery stays for the next.</summary>
         public static readonly Fix BattleLevel = Fix.None;
@@ -949,7 +945,7 @@ namespace SailingGame.AI
             crossUntil = crossRollAt = chaseUntil = chaseRollAt = gaugeUntil = gaugeRollAt = hitRepRollAt = huntRollAt = -1f;
             stallPlanUntil = -1f; stalls = 0; trimRollAt = -1f; System.Array.Clear(bestReach, 0, 3); rangeChance = 1f;
             huntMast = -1;
-            ramReachNotedAt = -99f; lineRoundNotedAt[0] = lineRoundNotedAt[1] = -99f;   // fixes' logs (#104)
+            ramReachNotedAt = -99f;   // fixes' logs (#104)
             vengeUntil = mastPanicUntil = -1f; recentLoss = 0f;
             recentLossAt = lastDealtAt = -1f; chasePress = reEngage = grapeNearOn = false;   // v39
             chasePressRollAt = reEngageRollAt = grapeNearRollAt = -1f;
@@ -4706,14 +4702,6 @@ namespace SailingGame.AI
         /// reload left minus the time the turn takes: when it runs out the ship must be turning onto the heading.
         /// Not into the wind, not into another ship; a planned turn that fails gives that side up for a few seconds.
         /// </summary>
-        /// <summary>Fix LineComesRound: the plan leads the line's turn past planLookAhead at most this much, °.</summary>
-        const float LineLeadMax = 30f;
-        /// <summary>Fix LineComesRound: a line turning slower than this is not waited for, °/s.</summary>
-        const float LineOmegaMin = 0.2f;
-        /// <summary>Fix LineComesRound: a line running from a side faster than this share of his turn rate costs it its turn time once more.</summary>
-        const float LineAwayShare = 0.6f;
-        readonly float[] lineRoundNotedAt = { -99f, -99f };
-
         bool PlanVolley(WindSystem wind, float turnCap, out float heading, out float slack)
         {
             heading = 0f; slack = 0f;
@@ -4779,51 +4767,6 @@ namespace SailingGame.AI
                     tTurn += cannons.SecondsToConverge(side, bAfter, Cap.ConvergeWant(false));
                     t = Mathf.Max(ready, tTurn);
                 }
-                float lineAway = 0f;   // Fix LineComesRound: the line runs from this side's guns faster than he turns — its turn time once more
-                if (Has(Fix.LineComesRound))
-                {
-                    // Fix LineComesRound (2026-12-13, v44_main): the line to her turns ~1.6°/s while he turns ~2.1°/s, so a 30°
-                    // turn onto the beam takes ~30 s, and the plan saw only planLookAhead (12 s) of it. ω, °/s (+ = the bearing grows)
-                    Vector3 toNow = Flat(target.transform.position - transform.position);
-                    float dNow = Mathf.Max(toNow.magnitude, 1f);
-                    float omega = Vector3.Cross(toNow / dNow, herVel - myVel).y / dNow * Mathf.Rad2Deg;
-                    // How far the line must swing to lie on this side's guns as they point now (+ = the way ω turns it)
-                    float move = Mathf.DeltaAngle(Heading(toNow), cur + offset);
-                    float tLine = Mathf.Abs(omega) > LineOmegaMin && Mathf.Sign(move) == Mathf.Sign(omega) ? Mathf.Abs(move) / Mathf.Abs(omega) : float.MaxValue;
-                    if (turn > cannons.traverseLimit && tLine < tTurn)
-                    {
-                        // The line comes onto the guns sooner than he could turn them onto it: he keeps his heading and waits
-                        float tKeep = tLine + cannons.SecondsToConverge(side, cannons.Bloom(side), Cap.ConvergeWant(false));
-                        if (log && Time.time - lineRoundNotedAt[s] > 10f)
-                        {
-                            lineRoundNotedAt[s] = Time.time;
-                            Debug.Log($"[AI] {name}: fix LineComesRound — {side} lets her come round: {Mathf.Abs(move):F0}° in {tLine:F1} s " +
-                                      $"(line {omega:F1}°/s; the turn would take {tTurn:F1} s)");
-                        }
-                        h = cur; turn = 0f; tTurn = tKeep;
-                        t = Mathf.Max(ready, tTurn);
-                        float tPos = Mathf.Min(t, planLookAhead);
-                        d = Flat(target.transform.position + herVel * tPos - (transform.position + myVel * tPos + muzzleOff)).magnitude;
-                        reach = Lookup(k, d, out tof, out _, out _) && d <= range[k] * 0.95f;
-                    }
-                    else
-                    {
-                        // Lead: the line goes on turning past what the plan's straight run saw
-                        float leadDeg = Mathf.Clamp(omega * Mathf.Max(t - planLookAhead, 0f), -LineLeadMax, LineLeadMax);
-                        if (Mathf.Abs(leadDeg) > 0.5f)
-                        {
-                            h += leadDeg;
-                            turn = Mathf.Abs(Mathf.DeltaAngle(cur, h));
-                            tTurn = readsWind ? TurnChoice(wind, h, out _) : TurnTime(turn);
-                            float bLead = turn > 1f ? cannons.BloomAfterTurn(side, turn, rate) : cannons.Bloom(side);
-                            tTurn += cannons.SecondsToConverge(side, bLead, Cap.ConvergeWant(false));
-                            t = Mathf.Max(ready, tTurn);
-                        }
-                        // The line runs away from this side's guns faster than 0.6 of his turn: the other side, likely
-                        if (Mathf.Abs(omega) > LineAwayShare * helm.TurnRateNow && Mathf.Sign(move) != Mathf.Sign(omega) && turn > cannons.traverseLimit)
-                            lineAway = tTurn;
-                    }
-                }
                 if (!reach) { planWhy[s] = $"out of reach then: {d:F0} m ({a.kind} reaches {range[k] * 0.95f:F0})"; continue; }
                 // The longer a side waits loaded with her in reach, the further he will swing for it (M6.3, 2026-12-08)
                 float waiting = Mathf.Max(0f, cannons.LoadedFor(side) - 5f) * Cap.FireTurnGrowth;
@@ -4859,7 +4802,7 @@ namespace SailingGame.AI
                 // Soonest volley first; a poor chance counts as a few seconds later, and so does a side with fewer guns left
                 // than the other (2026-12-10: half the guns = 2 s); keep to the side already chosen
                 int most = Mathf.Max(cannons.FirableCount(Broadside.Port), cannons.FirableCount(Broadside.Starboard), 1);
-                float score = t + (1f - chance) * 6f + 4f * (1f - cannons.FirableCount(side) / (float)most) - (s == fireTurnSide ? 2f : 0f) + lineAway;
+                float score = t + (1f - chance) * 6f + 4f * (1f - cannons.FirableCount(side) / (float)most) - (s == fireTurnSide ? 2f : 0f);
                 if (score < bestScore)
                 {
                     bestScore = score; bestSide = s; bestH = h; bestTurn = turn; bestReady = ready; bestTurnTime = tTurn;
