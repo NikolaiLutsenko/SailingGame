@@ -385,21 +385,18 @@ namespace SailingGame.AI
             /// turn is waited for (no turn), else the plan leads the line by ω past the look-ahead (±30°); a side the line runs
             /// away from fast is weighed by its turn time once more.</summary>
             LineComesRound = 1 << 2,
-            /// <summary>M20.1 (battle end, quiet): "quiet" counts from the last hit OR the last time they were within 350 m (cap
-            /// 300 s from the last hit). Battle level: on when both ships have it.</summary>
-            QuietApart = 1 << 3,
             /// <summary>M16.4 (ram): the ram's bow gate by the time to bring her on the bow (his turn share minus her drift
             /// across his bow), not by the bow angle alone.</summary>
-            RamReach = 1 << 4,
+            RamReach = 1 << 3,
             /// <summary>M6.9.7 (Vengeful, chain): revenge for his own lost mast is a roll (lean 0.85, held 60 s) that triples chain's weight
             /// in the ammo choice, not a forced chain for 60 s; ends when her rig is done or his hull is under 40%.</summary>
-            VengeRoll = 1 << 5,
+            VengeRoll = 1 << 4,
             /// <summary>M6.9.8 (level): where he wants to fight (worth/best range) is weighed by one bar for every level
             /// (0.3 × HoldFire coverage, Normal's aim error); the level's own bar stays for firing.</summary>
-            LevelFreeReach = 1 << 6,
+            LevelFreeReach = 1 << 5,
             /// <summary>M6.9.6 (mast hunt): the aim moves only halfway toward the hunted mast (chain height kept); the hunt is
             /// weighed only with chain in a bearing side, the weakest mast ≤ 60% and her rig not done.</summary>
-            MastHuntAim = 1 << 7,
+            MastHuntAim = 1 << 6,
         }
         /// <summary>M6.9.8 (FairJudge, accepted 2026-12-13, #104): the chance as he misjudges it — the same mean for every
         /// level. z = Φ(draw) is uniform, so E[(1 − w)·p + w·[z &lt; p]] = (1 − w)·p + w·p = p; the level (σ) sets only how
@@ -421,10 +418,11 @@ namespace SailingGame.AI
 
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
-        public static readonly Fix Implemented = Fix.ApproachAngle | Fix.GrapeInReach | Fix.LineComesRound | Fix.QuietApart
+        public static readonly Fix Implemented = Fix.ApproachAngle | Fix.GrapeInReach | Fix.LineComesRound
                                                   | Fix.RamReach | Fix.VengeRoll | Fix.LevelFreeReach | Fix.MastHuntAim;
-        /// <summary>Fixes that change the battle, not one ship (BattleManager): on when both ships have them.</summary>
-        public static readonly Fix BattleLevel = Fix.QuietApart;
+        /// <summary>Fixes that change the battle, not one ship (BattleManager): on when both ships have them. None now
+        /// (QuietApart, the last, accepted 2026-12-13); the machinery stays for the next.</summary>
+        public static readonly Fix BattleLevel = Fix.None;
 
         /// <summary>This ship's fixes on trial (the arena sets them before each battle; in the game <see cref="DefaultFixes"/>).
         /// Not serialized on purpose: a scene's value beats the code's (so the tactical repair's risk ×1.4 got lost in v40).</summary>
