@@ -204,8 +204,8 @@ namespace SailingGame.Combat
         /// LongGuns: the hit's force by the distance flown (horizontal, muzzle to the hit), the whole law (the speed's force
         /// is not on top of it). Round: linear 1 at the muzzle → 0.5 at 600 m (it loses its energy all the way). Chain
         /// (v2, 2026-12-13: the whole curve × 0.9): 0.36 to 50 m (not yet spun open, it passes between the rigging),
-        /// smoothly to 0.9 at 120 m, 0.9 to 250 m, linear to 0.72 at 420 m. Grape (hull HP, the rudder; as v2): 3/7 to
-        /// 25 m, smoothly to 1 at 50 m, 1 to 240 m, linear to 0.75 at 300 m.
+        /// smoothly to 0.9 at 120 m, 0.9 to 250 m, linear to 0.72 at 420 m. Grape (hull HP, the rudder; v4): 3/7 to
+        /// 25 m, smoothly to 1 at 50 m, 1 to 150 m, linear to 0.5 at 300 m.
         /// </summary>
         public float LongForce(float flown)
         {
@@ -223,27 +223,28 @@ namespace SailingGame.Combat
 
         /// <summary>LongGuns: men killed × this by the distance flown. Grape (v3, 2026-12-13): ×1.35 to 25 m (no time to
         /// spread: the pellets go in together; today's ×2.03 there / 1.5), smoothly to the full ×2.4 at 50 m, ×2.4 to
-        /// 240 m, linear to 0.75 of it (×1.8) at 300 m (weaker, not nothing). Round and chain: their <see cref="LongForce"/>.</summary>
+        /// 150 m (v4; v3 240 m), linear to 0.5 of it (×1.2; v3 0.75, ×1.8) at 300 m (weaker, not nothing). Round and chain:
+        /// their <see cref="LongForce"/>.</summary>
         public float LongCrew(float flown) =>
             kind == AmmoKind.Grape ? GrapeLaw(flown, GrapeMenNear, GrapePeak) : LongForce(flown);
 
-        /// <summary>LongGuns: the damage to sails, yards and masts × this by the distance flown. Grape (v3): ×0.72 from 50
-        /// to 240 m (1.1 × today's mean force over 50–175 m, 0.658), ×0.48 to 25 m (today's 0.726 there / 1.5), 0.75 of
+        /// <summary>LongGuns: the damage to sails, yards and masts × this by the distance flown. Grape (v3, band v4): ×0.72 from 50
+        /// to 150 m (1.1 × today's mean force over 50–175 m, 0.658), ×0.48 to 25 m (today's 0.726 there / 1.5), 0.5 of
         /// the band at 300 m. Round and chain: their <see cref="LongForce"/>.</summary>
         public float LongRig(float flown) =>
             kind == AmmoKind.Grape ? GrapeLaw(flown, GrapeRigNear, GrapeRigPeak) : LongForce(flown);
 
         /// <summary>LongGuns: the damage to the guns near the ball's path inside her × this (today it takes no force: ×1 at
-        /// any distance). Grape (v3): ×1.3 from 50 to 240 m, ×1/1.5 to 25 m, 0.75 of the band at 300 m. Round and chain:
+        /// any distance). Grape (v3, band v4): ×1.3 from 50 to 150 m, ×1/1.5 to 25 m, 0.5 of the band at 300 m. Round and chain:
         /// ×1, as without it.</summary>
         public float LongGunHit(float flown) =>
             kind == AmmoKind.Grape ? GrapeLaw(flown, GrapeGunNear, GrapeGunPeak) : 1f;
 
         /// <summary>Grape's shape for every law: <paramref name="near"/> to 25 m, smoothly to <paramref name="peak"/> at
-        /// 50 m, the peak to <see cref="LongGrapeFullTo"/>, linear to 0.75 of it at 300 m.</summary>
+        /// 50 m, the peak to <see cref="LongGrapeFullTo"/>, linear to <see cref="LongGrapeFar"/> of it at 300 m.</summary>
         static float GrapeLaw(float flown, float near, float peak) =>
             flown <= 50f ? Smooth(flown, 25f, 50f, near, peak)
-                         : Mathf.Lerp(peak, peak * 0.75f, Mathf.InverseLerp(LongGrapeFullTo, 300f, flown));
+                         : Mathf.Lerp(peak, peak * LongGrapeFar, Mathf.InverseLerp(LongGrapeFullTo, 300f, flown));
 
         // v2 (2026-12-13, #104, run v46_main / v46_long: losers struck with no men left 337 → 646 of 1000, grape kills per
         // gun at 50–200 m 3.5–5.2 → 5.6–6.9; the user: ×1–1.5 of today at the best distances, a shorter full band):
@@ -257,8 +258,14 @@ namespace SailingGame.Combat
         const float GrapeMenNear = 2.03f / 1.5f;
         const float GrapeRigPeak = 1.1f * 0.658f, GrapeRigNear = 0.726f / 1.5f;
         const float GrapeGunPeak = 1.3f, GrapeGunNear = 1f / 1.5f;
-        /// <summary>LongGuns: grape's laws are full out to this, m (the bot's "grape near" follows it, ShipAI.GrapeNear).</summary>
-        public const float LongGrapeFullTo = 240f;
+        // v4 (2026-12-13, #104, run v46_long2 against v46_main, 1000 mirror battles each: losers sunk 471 → 247, struck with
+        // no men left 337 → 587 — grape still decides most battles; at 200–300 m it killed 4.0–4.7 men a gun where today's
+        // grape does not reach at all; the user: grape may win, not win everything): the full band 50–240 → 50–150 m,
+        // 300 m 0.75 → 0.5 of the band (men ×2.4 at 150 m, ×2.0 at 200 m, ×1.68 at 240 m, ×1.2 at 300 m)
+        /// <summary>LongGuns: grape's laws are full out to this, m (v4: 240 → 150).</summary>
+        public const float LongGrapeFullTo = 150f;
+        /// <summary>LongGuns: grape's laws at 300 m, × their full value (v4: 0.75 → 0.5).</summary>
+        public const float LongGrapeFar = 0.5f;
 
         static float Smooth(float x, float x0, float x1, float y0, float y1) => Mathf.Lerp(y0, y1, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(x0, x1, x)));
 

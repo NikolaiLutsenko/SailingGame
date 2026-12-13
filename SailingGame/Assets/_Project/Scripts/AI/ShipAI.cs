@@ -3385,10 +3385,12 @@ namespace SailingGame.AI
         [SerializeField] float grapeDrawAfter = 20f;   // v41: was 10
         [Tooltip("Within this many metres a roll may load grape (v39, MECHANICS.md M6.4)")]
         [SerializeField] float grapeNear = 175f;
-        /// <summary>grapeNear for this battle: with LongGuns (on trial, M1.1, M6.4) out to where the grape's crew law stops
-        /// being full (v2: 175 → 240 m, AmmoType.LongGrapeFullTo; v1 was × reach 300 / 205 → ~256 m with the band to 275 m).</summary>
+        /// <summary>grapeNear for this battle: with LongGuns (on trial, M1.1, M6.4) out to where grape is still clearly worth
+        /// it — v4: 175 → 200 m (the crew law full to 150 m, ×2.0 at 200 m, still above today's best); v2–v3 was the band's
+        /// end, 240 m; v1 × reach 300 / 205 → ~256 m. With it move grapeKeep's hold (× 1.35: 324 → 270 m), the grape
+        /// fighter's range cap, the station "close" (≤ grapeNear, within + 50 m) and "grape coming back" (× 1.2: 288 → 240 m).</summary>
         float GrapeNear => AmmoType.LongGuns ? grapeNear * LongGrapeNearScale : grapeNear;
-        const float LongGrapeNearScale = AmmoType.LongGrapeFullTo / 175f;
+        const float LongGrapeNearScale = 200f / 175f;
         [Tooltip("× the risk he reckons for a tactical repair (v39: 1.8 — run v39_check real / reckoned 2.66; v40: 1.4 — run v40_check real / reckoned 0.71 at 1.8, the user wants ~0.9; MECHANICS.md M6.9.6)")]
         [SerializeField] float tacRepairRiskScale = 1.4f;
         [Tooltip("× her men against her hull in the worth of a shot (v39, MECHANICS.md M6.4: a lead in men wins about twice as often as the same lead in hull)")]
