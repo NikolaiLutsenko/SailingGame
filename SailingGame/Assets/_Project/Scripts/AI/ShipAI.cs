@@ -199,11 +199,11 @@ namespace SailingGame.AI
         float huntRollAt = -1f;
         // Habits (M6.9.7) and nerve (M6.9.5)
         float vengeUntil = -1f, mastPanicUntil = -1f, recentLoss;
-        /// <summary>Fix VengeRoll: the leaning of the "take revenge" roll (a Vengeful habit, not an axis: one value).</summary>
+        /// <summary>M6.9.7: the leaning of the "take revenge" roll (a Vengeful habit, not an axis: one value).</summary>
         const float VengeLean = 0.85f;
-        /// <summary>Fix VengeRoll: chain's taste × this while the revenge lasts.</summary>
+        /// <summary>M6.9.7: chain's taste × this while the revenge lasts.</summary>
         const float VengeChainBias = 3f;
-        /// <summary>Fix VengeRoll: the revenge ends with his hull under this.</summary>
+        /// <summary>M6.9.7: the revenge ends with his hull under this.</summary>
         const float VengeMinHull = 0.4f;
         int ownFallen;
         readonly float[] lastWorth = new float[3];   // the last draw's worth of each shot (before his taste), for 'close in for grape'
@@ -385,15 +385,12 @@ namespace SailingGame.AI
             /// turn is waited for (no turn), else the plan leads the line by ω past the look-ahead (±30°); a side the line runs
             /// away from fast is weighed by its turn time once more.</summary>
             LineComesRound = 1 << 2,
-            /// <summary>M6.9.7 (Vengeful, chain): revenge for his own lost mast is a roll (lean 0.85, held 60 s) that triples chain's weight
-            /// in the ammo choice, not a forced chain for 60 s; ends when her rig is done or his hull is under 40%.</summary>
-            VengeRoll = 1 << 3,
             /// <summary>M6.9.8 (level): where he wants to fight (worth/best range) is weighed by one bar for every level
             /// (0.3 × HoldFire coverage, Normal's aim error); the level's own bar stays for firing.</summary>
-            LevelFreeReach = 1 << 4,
+            LevelFreeReach = 1 << 3,
             /// <summary>M6.9.6 (mast hunt): the aim moves only halfway toward the hunted mast (chain height kept); the hunt is
             /// weighed only with chain in a bearing side, the weakest mast ≤ 60% and her rig not done.</summary>
-            MastHuntAim = 1 << 5,
+            MastHuntAim = 1 << 4,
         }
         /// <summary>M6.9.8 (FairJudge, accepted 2026-12-13, #104): the chance as he misjudges it — the same mean for every
         /// level. z = Φ(draw) is uniform, so E[(1 − w)·p + w·[z &lt; p]] = (1 − w)·p + w·p = p; the level (σ) sets only how
@@ -416,7 +413,7 @@ namespace SailingGame.AI
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
         public static readonly Fix Implemented = Fix.ApproachAngle | Fix.GrapeInReach | Fix.LineComesRound
-                                                  | Fix.VengeRoll | Fix.LevelFreeReach | Fix.MastHuntAim;
+                                                  | Fix.LevelFreeReach | Fix.MastHuntAim;
         /// <summary>Fixes that change the battle, not one ship (BattleManager): on when both ships have them. None now
         /// (QuietApart, the last, accepted 2026-12-13); the machinery stays for the next.</summary>
         public static readonly Fix BattleLevel = Fix.None;
@@ -1774,23 +1771,15 @@ namespace SailingGame.AI
                 anger = Mathf.Min(1f, Anger + 0.3f * Cap.TemperGain); angerAt = Time.time;
                 if (Cap.Has(Habit.Vengeful) && !Cap.Has(Habit.HatesChain))
                 {
-                    if (Has(Fix.VengeRoll))
-                    {
-                        // Fix VengeRoll (2026-12-13, v44_main): revenge is a roll (bot rule 1), held RollHold(60 s), and a yes
-                        // only weighs chain ×3 in the draw (softmax, his stubbornness) — no forced chain for 60 s
-                        float hold = Cap.RollHold(60f);
-                        bool yes = RollDecision(KVengeRoll) < VengeLean;
-                        vengeUntil = yes ? Time.time + hold : -1f;
-                        if (log) Debug.Log($"[AI] {name}: fix VengeRoll — a mast of ours is down: take revenge — {(yes ? "YES" : "no")} " +
-                                           $"(lean {VengeLean * 100f:F0}%, held {hold:F0} s{(yes ? $"; chain ×{VengeChainBias:F0} in the draw" : "")})");
-                        Think(yes ? $"мстивий: нашу щоглу збито — {hold:F0} с книпелі важать ×{VengeChainBias:F0} (кидок {VengeLean * 100f:F0}%)"
-                                  : $"нашу щоглу збито — не мститься (кидок {VengeLean * 100f:F0}%)");
-                    }
-                    else
-                    {
-                        vengeUntil = Time.time + 60f;
-                        Note("vengeful: a mast of ours is down — chain at hers for 60 s", "мстивий: нашу щоглу збито — 60 с книпелі по його щоглах");
-                    }
+                    // M6.9.7 (VengeRoll, accepted 2026-12-13, #104; v44_main): revenge is a roll (bot rule 1), held RollHold(60 s),
+                    // and a yes only weighs chain ×3 in the draw (softmax, his stubbornness). Was: forced chain for 60 s
+                    float hold = Cap.RollHold(60f);
+                    bool yes = RollDecision(KVengeRoll) < VengeLean;
+                    vengeUntil = yes ? Time.time + hold : -1f;
+                    if (log) Debug.Log($"[AI] {name}: a mast of ours is down: take revenge — {(yes ? "YES" : "no")} " +
+                                       $"(lean {VengeLean * 100f:F0}%, held {hold:F0} s{(yes ? $"; chain ×{VengeChainBias:F0} in the draw" : "")})");
+                    Think(yes ? $"мстивий: нашу щоглу збито — {hold:F0} с книпелі важать ×{VengeChainBias:F0} (кидок {VengeLean * 100f:F0}%)"
+                              : $"нашу щоглу збито — не мститься (кидок {VengeLean * 100f:F0}%)");
                 }
             }
             ownFallen = fallen;
@@ -3306,15 +3295,15 @@ namespace SailingGame.AI
             Vector3 bias = cap.AmmoTaste;
             // 2026-12-11 (v32, the user: chain the runner if it reaches, to slow her): she runs — chain ×2.5 (was ×1.5, chasing only)
             if ((HerRunning(dist) || StallChain) && !ChainDone(out _)) bias.y *= chasePress ? 3.5f : 2.5f;   // ...and when he can't catch her (M6.12.11); v39: pressing the chase ×3.5
-            // Fix VengeRoll: the revenge rolled "yes" — chain ×3 in the draw; over when her rig is done or his hull is low
-            if (Has(Fix.VengeRoll) && vengeUntil > Time.time)
+            // M6.9.7 (VengeRoll): the revenge rolled "yes" — chain ×3 in the draw; over when her rig is done or his hull is low
+            if (vengeUntil > Time.time)
             {
                 bool rigDone = ChainDone(out string doneWhy);
                 float hullNow = damage != null ? damage.HullHealth : 1f;
                 if (rigDone || hullNow < VengeMinHull)
                 {
                     vengeUntil = -1f;
-                    if (log) Debug.Log($"[AI] {name}: fix VengeRoll — revenge over: {(rigDone ? doneWhy : $"his hull {hullNow * 100f:F0}%")}");
+                    if (log) Debug.Log($"[AI] {name}: revenge over: {(rigDone ? doneWhy : $"his hull {hullNow * 100f:F0}%")}");
                     Think(rigDone ? "помста скінчилась: його рангоут уже розбито" : $"помста скінчилась: наш корпус {hullNow * 100f:F0}%");
                 }
                 else bias.y *= VengeChainBias;
@@ -3323,12 +3312,6 @@ namespace SailingGame.AI
             v[(int)ammo] *= cap.AmmoStay;
             for (int k = 0; k < 3; k++) { v[k] *= Mathf.Max(bias[k], 0f); best = Mathf.Max(best, v[k]); }
             if (best <= 0f) return AmmoKind.Round;
-            // Vengeful: a mast of ours went over — chain at hers while it lasts, if chain reaches
-            if (!Has(Fix.VengeRoll) && vengeUntil > Time.time && v[(int)AmmoKind.Chain] > 0f)
-            {
-                Think("мстивий: книпелі по його щоглах");
-                return AmmoKind.Chain;
-            }
             float temperature = cap.AmmoTemperature, sum = 0f;
             var p = new float[3];
             for (int k = 0; k < 3; k++) { p[k] = v[k] > 0f ? Mathf.Exp((v[k] - best) / (temperature * best)) : 0f; sum += p[k]; }
