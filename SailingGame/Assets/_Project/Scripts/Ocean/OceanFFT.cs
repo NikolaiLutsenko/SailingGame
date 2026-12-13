@@ -48,9 +48,12 @@ namespace SailingGame.Ocean
         /// 2026-12-12 (user, #109): waves ÷1.5 in height = energy ×(1/1.5)² = 4/9. MECHANICS.md → M8.1.
         /// </summary>
         public const float SpectrumEnergyScale = 4f / 9f;
-        float SpectrumScale => heightScale * SpectrumEnergyScale;
+        /// <summary>2026-12-13 (M8.9, #134): the energy × RealSea.WaveEnergy more (height × 0.6), the same for both seas.</summary>
+        float SpectrumScale => heightScale * SpectrumEnergyScale * SailingGame.Core.RealSea.WaveEnergy;
         [Tooltip("Horizontal displacement. Higher = sharper crests")]
         [Range(0f, 2f)] public float choppiness = 1.1f;
+        /// <summary>The choppiness in use: RealSea's (M8.9, 0.8), over the scene's <see cref="choppiness"/>.</summary>
+        float Lambda => SailingGame.Core.RealSea.Choppiness;
         [Tooltip("Suppresses very short waves")]
         [Range(0f, 0.2f)] public float shortWavesFade = 0.02f;
         [Range(1f, 7f)] public float peakEnhancement = 3.3f;
@@ -236,10 +239,10 @@ namespace SailingGame.Ocean
             {
                 if (spectrumDirty) { spectrumDirty = false; cpu.Init(CpuSpectrum()); }
                 // A new clock (M20.12): the field begun a step ago was for the other clock's time — dropped, this one's now
-                cpu.Begin(now, choppiness);
+                cpu.Begin(now, Lambda);
             }
             if (cpu.Take()) Readbacks++;
-            cpu.Begin(now + SimulateEvery * SailingGame.Core.BattleRng.Delta, choppiness);
+            cpu.Begin(now + SimulateEvery * SailingGame.Core.BattleRng.Delta, Lambda);
             OceanTime = now;
             lastSimTime = now;
             cpuValid = true;
@@ -254,7 +257,7 @@ namespace SailingGame.Ocean
         {
             cpu ??= new OceanCpu();
             cpu.Init(CpuSpectrum());
-            cpu.Begin(checkTime, choppiness);
+            cpu.Begin(checkTime, Lambda);
             cpu.Take();
             float worst = 0f, high = 0f;
             for (int c = 0; c < OceanCpu.Cascades; c++)
@@ -398,7 +401,7 @@ namespace SailingGame.Ocean
             compute.SetFloat("_SimTime", time);
             // On the first frame push turbulence straight to "calm" so the sea doesn't start fully foamed
             compute.SetFloat("_DeltaTime", firstFrame ? 100f : deltaTime);
-            compute.SetFloat("_Lambda", choppiness);
+            compute.SetFloat("_Lambda", Lambda);
             compute.SetFloat("_FoamDecay", foamDecay);
             firstFrame = false;
 

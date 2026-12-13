@@ -385,6 +385,7 @@ namespace SailingGame.AI
                 "Ядро б'є до 600 м, книпель до 420 м, картеч до 300 м. Здалеку ядро влучає рідше й слабше; книпель слабкий " +
                 "ближче 50 м; картеч найсильніша на 50–150 м, упритул і здалеку слабша. Діє на всі кораблі бою, твій теж.")]
             LongGuns = 1 << 0,
+            // #134: RealSea (1 << 4) accepted 2026-12-13 — the game's sea and hulls now (Core.RealSea, MECHANICS.md M8.9)
         }
 
         /// <summary>
@@ -2373,7 +2374,9 @@ namespace SailingGame.AI
             float t = 0f, h = from;
             for (float done = 0f; done < total; done += 5f)
                 TurnStep(wind, sign, Mathf.Min(5f, total - done), done, sail, power, drag, ref v, ref t, ref h, ref eye);
-            return t + helm.rudderTime * 0.7f + 0.8f + TurnTail(total, helm.TurnRateAt(v, sail) * 0.85f);
+            // M8.9: + the slow helm and swing (ShipHelmControl.TurnLag)
+            float rate = helm.TurnRateAt(v, sail) * 0.85f;
+            return t + helm.TurnLag(rate) + TurnTail(total, rate);
         }
 
         /// <summary>
@@ -2486,7 +2489,8 @@ namespace SailingGame.AI
             float v = sweepV[o], t = sweepT[o], h = sweepH[o];
             eye = sweepEye[o];
             TurnStep(wind, sign, Mathf.Min(5f, total - done), done, sweepSail, sweepPower, sweepDrag, ref v, ref t, ref h, ref eye);
-            float result = t + helm.rudderTime * 0.7f + 0.8f + TurnTail(total, helm.TurnRateAt(v, sweepSail) * 0.85f);
+            float rate = helm.TurnRateAt(v, sweepSail) * 0.85f;
+            float result = t + helm.TurnLag(rate) + TurnTail(total, rate);   // as TurnPath
             if (VerifySweep)
             {
                 float full = TurnPath(wind, sweepFrom, to, sign, out bool eyeFull);
@@ -2677,6 +2681,7 @@ namespace SailingGame.AI
         {
             if (target == null || target.Helm == null) return 1f;
             float dodge = ramDodgeReact + ramDodgeAngle / Mathf.Max(target.Helm.TurnRateNow, 0.3f);
+            dodge += target.Helm.YawLagExtra(target.Helm.TurnRateNow);   // M8.9: her swing is slow to start
             return Mathf.Lerp(Mathf.InverseLerp(dodge * 2.5f, dodge, t), 1f, enemyHelpless);
         }
         [SerializeField] float ramDodgeReact = 2f, ramDodgeAngle = 35f;
@@ -2775,7 +2780,9 @@ namespace SailingGame.AI
             if (target == null || target.Helm == null) return 0f;
             float off = Mathf.Abs(Vector3.Angle(target.Helm.Bow, Flat(transform.position - target.transform.position)) - 90f);
             float swing = off - herGunArc;
-            return swing <= 0f ? 0f : swing / Mathf.Max(target.Helm.TurnRateNow, 0.5f);
+            if (swing <= 0f) return 0f;
+            float bear = swing / Mathf.Max(target.Helm.TurnRateNow, 0.5f);
+            return bear + target.Helm.YawLagExtra(target.Helm.TurnRateNow);   // M8.9: her swing is slow to start
         }
 
         /// <summary>
@@ -2838,6 +2845,7 @@ namespace SailingGame.AI
             float need = rel < 50f ? 50f - rel : rel > 130f ? rel - 130f : 0f;
             float rate = helm != null ? Mathf.Max(helm.TurnRateNow, 0.3f) : 3f;
             float swing = need <= 0f ? 0f : 1f + need / rate;
+            if (swing > 0f && helm != null) swing += helm.YawLagExtra(rate);   // M8.9: slow to start the swing
             float bears = Mathf.InverseLerp(deferBearWithin, 0f, swing);
             return near * dry * bears;
         }
@@ -4103,7 +4111,7 @@ namespace SailingGame.AI
         static float Phi(float x) => 0.5f * (1f + Erf(x * 0.70710678f));
 
         /// <summary>Seconds to turn through an angle with the helm hard over: the rudder going over, the swing, settling.</summary>
-        float TurnTime(float degrees) => degrees < 1f ? 0f : helm.rudderTime * 0.7f + 0.8f
+        float TurnTime(float degrees) => degrees < 1f ? 0f : helm.TurnLag(helm.TurnRateNow * 0.8f)   // RealSea (M8.9): + its slower helm and swing
                                                              + turnPlanScale * (Mathf.Min(degrees, 90f) + Mathf.Max(degrees - 90f, 0f) / longSwingShare) / Mathf.Max(helm.TurnRateNow * 0.8f, 0.3f)
                                                              + TurnTail(degrees, helm.TurnRateNow * 0.8f);
 
@@ -4133,10 +4141,11 @@ namespace SailingGame.AI
         float TurnTail(float degrees, float rate)
         {
             float r = Mathf.Max(rate, 0.3f);
-            float zone = helmHardWithin + r * helmLead;
+            float lead = SteerLead(helmLead, r);   // RealSea (M8.9): as Steer reckons it
+            float zone = helmHardWithin + r * lead;
             float d = Mathf.Min(degrees, zone);
             if (d <= 3f) return 0f;
-            float tau = helmHardWithin / r + helmLead;
+            float tau = helmHardWithin / r + lead;
             return Mathf.Max(0f, tau * Mathf.Log(d / 3f) - d / r);
         }
 
@@ -5201,7 +5210,9 @@ namespace SailingGame.AI
             // v41 (2026-12-12): one turning radius (was 1.5) — run v40_check: the way round began 25 s (p50) and 136-185 m
             // off at 3-9 m/s (v39c: 19 s, 87-147 m), the blows did not change (8 ships of 800), the watch took 14% of the
             // silent time in reach
-            float room = helm.TurnRadiusAt(v, helm.SailSet) * shoreRoomCircles + v * (helm.rudderTime + 2f) + (hull != null ? hull.Length * 0.5f : 20f);
+            // M8.9: the way made while its slow rudder and swing get going too
+            float react = helm.rudderTime + 2f + helm.YawLagExtra(helm.TurnRateNow);
+            float room = helm.TurnRadiusAt(v, helm.SailSet) * shoreRoomCircles + v * react + (hull != null ? hull.Length * 0.5f : 20f);
             return room * Mathf.Lerp(0.7f, 1.3f, Cap[Axis.Seamanship]);
         }
 
@@ -5731,9 +5742,13 @@ namespace SailingGame.AI
             if (turnSign != 0 && Mathf.Abs(err) > 15f && Mathf.Sign(err) != turnSign) err += 360f * turnSign;
             float yawRate = rb.angularVelocity.y * Mathf.Rad2Deg;
             float fullAt = committed ? fireHelmFullAt : helmHardWithin;
-            float lead = committed ? helmLead * 0.7f : helmLead;
+            float lead = SteerLead(committed ? helmLead * 0.7f : helmLead, helm.TurnRateNow);
             helm.HelmOrder = Mathf.Clamp((err - yawRate * lead) / Mathf.Max(fullAt, 1f), -1f, 1f);
         }
+
+        /// <summary>The seconds of swing he reckons ahead when easing the helm: <paramref name="lead"/> + the time its slow
+        /// rudder and swing take to stop her (ShipHelmControl.YawLagExtra, M8.9) — else she overshoots.</summary>
+        float SteerLead(float lead, float rateDeg) => lead + helm.YawLagExtra(rateDeg);
 
         // ------------------------------------------------------------------ gunnery
 

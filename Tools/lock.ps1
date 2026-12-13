@@ -405,7 +405,9 @@ function Invoke-Launch {
     $pr = (Get-Json $profilesPath).$Profile
     if (-not $pr) { throw "no profile '$Profile' in $profilesPath" }
     if (-not $UntilClosed -and ($Timeout -lt 1 -or $Timeout -gt 10)) { throw 'set -Timeout 1..10 minutes or -UntilClosed (ask the user which)' }
-    $exe = if ($env:SAILING_GAME_EXE) { $env:SAILING_GAME_EXE } else { Join-Path $root 'SailingGame\Builds\Game\SailingGame.exe' }
+    # the build the work is in (2026-12-13, the user): a profile's "build" names its folder under Builds (Game by default)
+    $buildName = if ($pr.build) { $pr.build } else { 'Game' }
+    $exe = if ($env:SAILING_GAME_EXE) { $env:SAILING_GAME_EXE } else { Join-Path $root "SailingGame\Builds\$buildName\SailingGame.exe" }
     if (-not (Test-Path $exe)) { throw "no build at $exe" }
     if ($Checklist -and -not (Test-Path $Checklist)) { throw "no check list at $Checklist" }
     $c = Invoke-Acquire $pr.kind $Series $Profile "launch $Profile"

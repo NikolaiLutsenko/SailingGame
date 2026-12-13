@@ -13,6 +13,7 @@
 RWTexture3D<float> _DetailOut;
 RWTexture3D<float2> _ErosionOut;
 RWTexture2D<float4> _MapOut;   // coverage, age, the layer's thickness / the height above the base, the cumulonimbus share
+RWTexture2D<float> _MirrorOut;   // #118: the clouds in the sea's mirror, 0..1 (CloudsCommon CloudMirrorAt)
 RWTexture2D<float2> _ShadowOut;   // r: the clouds' shadow and the rain's; g: the clouds' alone (the rainbow)
 RWTexture2D<float4> _AnvilOut;   // the anvils: how much, top, bottom (m above the sea)
 float4 _AnvilWind;               // xy: downwind (unit)
@@ -291,6 +292,9 @@ void Map(uint3 id : SV_DispatchThreadID)
     [branch] if (_StormCount > 0) Storms(o, qa, q, clock);
     o.z = min(_CloudLayer.y / max(o.z, 10.0), 1.0);   // Storms had it in metres (CloudsCommon → _CloudMap)
     _MapOut[id.xy] = o;
+    // #118: the sea's mirror — how much cloud a reflected ray meets at the height it looks for the clouds' undersides
+    // (CloudReflection's), worked out here once, not by every pixel of the sea from this map
+    _MirrorOut[id.xy] = saturate(CloudShapeK(o, _CloudLayer.x + _CloudLayer.y * 0.15, 2.0) * 1.5);
 }
 
 // The anvils (E2R round 2, the first round's shape, 2026-12-09): a cumulonimbus with one spreads its top downwind — a

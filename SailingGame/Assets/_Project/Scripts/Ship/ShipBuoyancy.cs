@@ -68,6 +68,15 @@ namespace SailingGame.Ship
         /// in, waves and all; design draft when she floats as built (read only: the "sits low" diagnostic, ShipDamage, M3.5).</summary>
         public float MeanSubmergence { get; private set; }
 
+        // The heavy hull (M8.9): added heave mass share Ca / (1 + Ca)
+        float heaveAddedShare, liftRest;   // liftRest: slow mean of the push off the weights she is known to carry, N
+        ShipDamage loads;
+        ShipMasts wrecks;
+        float smoothAlong;    // m: the water is read this far fore and aft of each point too
+
+        /// <summary>Metacentric height of this model, m, after the centre of mass is raised (M8.9; ShipMasts' roll stiffness, the log).</summary>
+        public float MetacentricHeight { get; private set; }
+
         void Awake()
         {
             rb = GetComponent<Rigidbody>();
@@ -110,17 +119,66 @@ namespace SailingGame.Ship
             rb.angularDamping = angularDrag;
 
             float cz = (hull.zMin + hull.zMax) * 0.5f;
-            rb.centerOfMass = new Vector3(hull.centerX, hull.waterlineY - centerOfMassBelowWaterline, cz);
-
-            // Inertia from typical radii of gyration of a ship
-            float kRoll = 0.35f * beam, kPitch = 0.25f * length, kYaw = 0.27f * length;
-            rb.inertiaTensor = new Vector3(mass * kPitch * kPitch, mass * kYaw * kYaw, mass * kRoll * kRoll);
-            rb.inertiaTensorRotation = Quaternion.identity;
-
             pointArea = waterplaneArea / localPoints.Length;
-            float stiffness = WaterDensity * Physics.gravity.magnitude * waterplaneArea; // N per m of sinkage
-            float criticalDamping = 2f * Mathf.Sqrt(stiffness * mass);
+            SetupMass(mass, beam, length, cz);
+        }
+
+        /// <summary>
+        /// Metacentric height of this model, m: the points' own waterplane moment (Σ area × across²) over the displaced
+        /// volume, plus how far the centre of mass lies under the points' push (half the draft under the waterline; the
+        /// push follows the heel) — less the keel's swing when it does not. As the physics really rights her.
+        /// </summary>
+        float Metacentric(float comBelow, float waterplaneArea)
+        {
+            float moment = 0f;
+            foreach (var p in localPoints) { float s = p.x - hull.centerX; moment += pointArea * s * s; }
+            float bm = moment / Mathf.Max(waterplaneArea * hull.Draft, 1e-3f);
+            return bm + (buoyancyFollowsHeel ? comBelow - hull.Draft * 0.5f : comBelow - hull.Draft);
+        }
+
+        /// <summary>
+        /// The heavy hull (M8.9, since 2026-12-13; was: the centre of mass at the scene's centerOfMassBelowWaterline, roll
+        /// gyration 0.35 B, no added mass): the centre of mass halfway up to the waterline (not above a metacentric height
+        /// of RealSea.MinMetacentricHeight × beam), roll gyration 0.45 B, the water's added mass (roll inertia +20%, heave
+        /// mass and pitch inertia +80%), and the point damping × √1.8, so the damping ratio of heave and pitch stays as it
+        /// was (roll's grows). The added heave mass is a force at the centre of mass each step (FixedUpdate); roll and pitch
+        /// take it in the inertia tensor.
+        /// </summary>
+        void SetupMass(float mass, float beam, float length, float cz)
+        {
+            float waterplaneArea = pointArea * localPoints.Length;
+            float below = centerOfMassBelowWaterline * SailingGame.Core.RealSea.CenterOfMassDepth;
+            float gmMin = SailingGame.Core.RealSea.MinMetacentricHeight * Mathf.Max(beam, 1f);
+            float gm = Metacentric(below, waterplaneArea);
+            if (gm < gmMin) below += gmMin - gm;   // GM grows metre for metre with the depth of the centre of mass
+            below = Mathf.Min(below, centerOfMassBelowWaterline);
+            MetacentricHeight = Metacentric(below, waterplaneArea);
+            rb.centerOfMass = new Vector3(hull.centerX, hull.waterlineY - below, cz);
+
+            float addRoll = 1f + SailingGame.Core.RealSea.AddedRoll, addHP = 1f + SailingGame.Core.RealSea.AddedHeavePitch;
+            float kRoll = SailingGame.Core.RealSea.RollGyration * beam, kPitch = 0.25f * length, kYaw = 0.27f * length;
+            rb.inertiaTensor = new Vector3(mass * kPitch * kPitch * addHP, mass * kYaw * kYaw, mass * kRoll * kRoll * addRoll);
+            rb.inertiaTensorRotation = Quaternion.identity;
+            heaveAddedShare = SailingGame.Core.RealSea.AddedHeavePitch / addHP;
+            liftRest = 0f;
+            loads = GetComponent<ShipDamage>();
+            wrecks = GetComponent<ShipMasts>();
+
+            float stiffness = WaterDensity * Physics.gravity.magnitude * waterplaneArea;
+            float criticalDamping = 2f * Mathf.Sqrt(stiffness * mass * addHP);
             pointDamping = damping * criticalDamping / localPoints.Length;
+            smoothAlong = length * SailingGame.Core.RealSea.WaterSmoothing * 0.5f;
+
+            float g = Physics.gravity.magnitude;
+            float rollK = mass * g * Mathf.Max(MetacentricHeight, 0.01f);
+            float pitchMoment = 0f;
+            foreach (var p in localPoints) { float z = p.z - cz; pitchMoment += pointArea * z * z; }
+            float pitchK = WaterDensity * g * pitchMoment + mass * g * (buoyancyFollowsHeel ? below - hull.Draft * 0.5f : below - hull.Draft);
+            float tRoll = 2f * Mathf.PI * Mathf.Sqrt(mass * kRoll * kRoll * addRoll / rollK);
+            float tPitch = pitchK > 0f ? 2f * Mathf.PI * Mathf.Sqrt(mass * kPitch * kPitch * addHP / pitchK) : 0f;
+            float tHeave = 2f * Mathf.PI * Mathf.Sqrt(mass * addHP / stiffness);
+            if (!SailingGame.Core.Looks.Off) Debug.Log($"[Buoyancy] {name}: M8.9 — centre of mass {below:F2} m under the waterline (scene {centerOfMassBelowWaterline:F2}), " +
+                      $"GM {MetacentricHeight:F2} m, periods roll {tRoll:F1} s, pitch {tPitch:F1} s, heave {tHeave:F1} s");
         }
 
         void BuildPoints()
@@ -156,6 +214,20 @@ namespace SailingGame.Ship
                 worldAt[i] = transform.TransformPoint(localPoints[i]);
                 waterAt[i] = ocean.GetWaterHeight(worldAt[i], cascadesFelt);
             }
+            // RealSea (M8.9): each point feels the water averaged over ~L/6 along the hull (weights ¼ ½ ¼ at −L/12, 0, +L/12):
+            // waves much shorter than that hardly rock her
+            if (smoothAlong > 0f)
+            {
+                Vector3 along = transform.forward;
+                along.y = 0f;
+                if (along.sqrMagnitude > 1e-4f)
+                {
+                    along = along.normalized * smoothAlong;
+                    for (int i = 0; i < n; i++)
+                        waterAt[i] = 0.5f * waterAt[i] + 0.25f * (ocean.GetWaterHeight(worldAt[i] - along, cascadesFelt) +
+                                                                  ocean.GetWaterHeight(worldAt[i] + along, cascadesFelt));
+                }
+            }
             // Less rolling from waves: across each station, the sides feel partly the station's average water height
             int across = Mathf.Max(1, pointsAcross);
             if (across > 1 && waveRollResponse < 1f)
@@ -170,6 +242,7 @@ namespace SailingGame.Ship
             float sub = 0f;
             for (int i = 0; i < n; i++) sub += waterAt[i] - worldAt[i].y;
             MeanSubmergence = sub / Mathf.Max(n, 1);
+            float lift = 0f;
             for (int i = 0; i < n; i++)
             {
                 Vector3 wp = worldAt[i];
@@ -184,6 +257,22 @@ namespace SailingGame.Ship
                 float vy = rb.GetPointVelocity(applyAt).y;
                 float drag = -pointDamping * vy;
                 rb.AddForceAtPosition(new Vector3(0f, buoyancy + drag, 0f), applyAt, ForceMode.Force);
+                lift += buoyancy + drag;
+            }
+            // RealSea (M8.9): the water's added mass in heave, (m + Ca·m)·a = F − W, taken as the share Ca / (1 + Ca) of the
+            // water's vertical force off its slow mean turned back at the centre of mass (no torque; no feedback of the
+            // acceleration, so stable at any step). Off the weight she carries, known each step — her own, water in the hold
+            // (ShipDamage.WaterVolume), lost buoyancy foundering, wrecks over the side (ShipMasts.WreckLoad) — plus a slow mean
+            // (RealSea.AddedMassMean s) of whatever else is left, so she floats and settles where she did. 2026-12-13: the
+            // reference was the slow mean of the whole push; with water coming in steadily it lagged and the term pulled
+            // her down (0.48 m deeper at 0.08 m/s of settling, the "sits low" lines in rs_on)
+            if (heaveAddedShare > 0f)
+            {
+                float carried = rb.mass * g;
+                if (loads != null) carried += WaterDensity * g * loads.WaterVolume + loads.FounderLoad;
+                if (wrecks != null) carried += wrecks.WreckLoad;
+                liftRest += (lift - carried - liftRest) * (1f - Mathf.Exp(-Time.fixedDeltaTime / SailingGame.Core.RealSea.AddedMassMean));
+                rb.AddForceAtPosition(Vector3.up * (-heaveAddedShare * (lift - carried - liftRest)), rb.worldCenterOfMass, ForceMode.Force);
             }
 
             WavesAlong(g, across);

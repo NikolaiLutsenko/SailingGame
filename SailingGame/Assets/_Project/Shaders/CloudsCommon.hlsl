@@ -360,6 +360,44 @@ half3 CloudReflection(float3 pos, float3 R, half3 sky)
     return (half3)min(lerp(sky, under, a) + streak, 60.0);
 }
 
+// #118: the same mirror from the maps of it the clouds' compute builds with each cloud map (WeatherClouds.compute Map,
+// _MirrorOut): one byte a point holds CloudShapeK at the undersides' height, so the sea reads 1 byte, not 8, and does not
+// work the shape out (the reads of a wavy mirror scatter over the map: the big map missed the cache, ~1 ms of the sea)
+Texture2D<float> _CloudMirror;
+Texture2D<float> _CloudMirrorFar;
+
+float CloudMirrorNear(float2 xz)
+{
+    float2 uv = (xz - _CloudMapRect.xy) * _CloudMapRect.z;
+    if (any(uv < 0.0) || any(uv > 1.0)) return 0.0;
+    return _CloudMirror.SampleLevel(cloud_linear_clamp_sampler, uv, 0);
+}
+
+float CloudMirrorFar(float2 xz)
+{
+    float2 uv = (xz - _CloudMapFarRect.xy) * _CloudMapFarRect.z;
+    if (any(uv < 0.0) || any(uv > 1.0)) return 0.0;
+    return _CloudMirrorFar.SampleLevel(cloud_linear_clamp_sampler, uv, 0);
+}
+
+half3 CloudReflectionMap(float3 pos, float3 R, half3 sky)
+{
+    if (_CloudReflect.a <= 0.0 || R.y <= 0.01) return sky;
+    [branch] if (_FlashInfo.x > 0.5) return CloudReflection(pos, R, sky);   // lightning: the full way, as before
+    float h = _CloudLayer.x + _CloudLayer.y * 0.15;
+    float t = max(h - pos.y, 0.0) / R.y;
+    float2 xz = pos.xz + R.xz * t;
+    float a;
+    [branch] if (t <= _CloudFar.x) a = CloudMirrorNear(xz);
+    else
+    {
+        a = CloudMirrorFar(xz);
+        [branch] if (t < _CloudFar.y) a = lerp(CloudMirrorNear(xz), a, (t - _CloudFar.x) / (_CloudFar.y - _CloudFar.x));
+    }
+    a *= exp(-t * _CloudReflect.a);
+    return (half3)min(lerp(sky, (half3)_CloudReflect.rgb, a), 60.0);
+}
+
 // How much cloud there is straight above a point inside one, m (darkens the bases of tall clouds)
 float CloudAbove(float4 m, float h)
 {

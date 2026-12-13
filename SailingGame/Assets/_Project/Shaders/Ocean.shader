@@ -202,6 +202,13 @@ Shader "SailingGame/Ocean"
                 return 1.0 - exp(-1.5 * od * len * 0.5);
             }
 
+            // #118: the scene's colour read at mip 0, usable inside a branch (SampleSceneColor takes gradients)
+            half3 OceanSceneColorLod(float2 uv)
+            {
+                uv = ClampAndScaleUVForBilinear(UnityStereoTransformScreenSpaceTex(uv), _CameraOpaqueTexture_TexelSize.xy);
+                return SAMPLE_TEXTURE2D_X_LOD(_CameraOpaqueTexture, sampler_CameraOpaqueTexture, uv, 0).rgb;
+            }
+
             float3 RainHash(float3 p)
             {
                 p = frac(p * float3(0.1031, 0.1030, 0.0973));
@@ -299,7 +306,7 @@ Shader "SailingGame/Ocean"
                 half3 skyMirror = GlossyEnvironmentReflection(R, sqrt(roughness), 1.0);
                 [branch] if (_NightSky.x > 0.0)   // the northern lights (M17.14)
                     skyMirror += AuroraLight(R, 1.0 + 4.0 * saturate(roughness * 3.0));
-                half3 reflection = CloudReflection(posWS, R, skyMirror) * _ReflectionStrength;
+                half3 reflection = CloudReflectionMap(posWS, R, skyMirror) * _ReflectionStrength;   // #118: from the mirror maps
                 // Under a cloud's shadow the sea's mirror dims a little too: far away the sea is almost all reflection,
                 // and the clouds' shadows vanished there (2026-12-09; 0.6 before the clouds were mirrored)
                 // (toward the sun more: the glow round it, mirrored at full in the shade, read as sunshine; 2026-12-10, the user)
@@ -436,41 +443,47 @@ Shader "SailingGame/Ocean"
                     }
                     edgePixel = sceneEyeFlat < waterEye;   // still nothing behind the water: taken as deep below
                 }
-                float2 refractUV = screenUV + N.xz * _RefractionStrength * saturate((sceneEyeFlat - waterEye) * 0.5) / (1.0 + dist * 0.01);
-                float sceneRaw = SampleSceneDepth(refractUV);
-                float sceneEye = LinearEyeDepth(sceneRaw, _ZBufferParams);
-                if (sceneEye < waterEye) // refracted sample is in front of the water: don't refract
+                // #118: nothing under the water in the depth texture (the open sea, at the far plane), the horizon, or an
+                // edge with nothing behind: the water is opaque there — the refracted reads, the floor's position, the
+                // island map and the scene's colour are skipped (they came to transmittance 0 there anyway)
+                float3 transmittance = 0.0;
+                half3 underwater = scatter;
+                [branch] if (!edgePixel && dist <= 5000.0 && sceneEyeFlat < _ProjectionParams.z * 0.99)
                 {
-                    refractUV = screenUV;
-                    sceneRaw = SampleSceneDepth(screenUV);
-                    sceneEye = sceneEyeFlat;
+                    float2 refractUV = screenUV + N.xz * _RefractionStrength * saturate((sceneEyeFlat - waterEye) * 0.5) / (1.0 + dist * 0.01);
+                    float sceneRaw = SampleSceneDepth(refractUV);
+                    float sceneEye = LinearEyeDepth(sceneRaw, _ZBufferParams);
+                    if (sceneEye < waterEye) // refracted sample is in front of the water: don't refract
+                    {
+                        refractUV = screenUV;
+                        sceneRaw = SampleSceneDepth(screenUV);
+                        sceneEye = sceneEyeFlat;
+                    }
+                    float thickness = max(0.0, sceneEye - waterEye) * dist / max(waterEye, 1e-3);
+                    // In a wave's trough the water over the sea floor is thinner along the view ray, and the bottom showed
+                    // through for a moment (2026-12-09, the user): the path is at least the one from the MEAN sea level
+                    // (the undisplaced surface) down to what is under the water, along the view
+                    float3 underWS = ComputeWorldSpacePosition(refractUV, sceneRaw, UNITY_MATRIX_I_VP);
+                    float meanDepth = max(0.0, (posWS.y - i.height) - underWS.y);
+                    thickness = max(thickness, meanDepth / max(V.y, 0.25));
+                    transmittance = exp(-thickness * _Absorption.rgb * (3.0 / max(_Clarity, 0.01)));
+                    // M8.8 (2026-12-12, the user: through the water the whole pale bottom of a hull showed, the ships read as
+                    // "loaves"): what hangs in the water above the sea floor — a hull, a wreck — fades much sooner than the
+                    // floor: its own clarity (_ObjectClarity), and the sunlight that lights it had to come down to it first
+                    // (+ its depth below the mean surface). 1.8 m (1.25 -> 2.6 -> 1.8, 2026-12-12 the user: "the middle"): ~1 m of a hull shows, the keel is gone; the
+                    // floor of the shallows keeps _Clarity. "Above the floor" by the island map at that point (+ 0.75…2 m)
+                    float aboveFloor = underWS.y - OceanIslandSample(underWS.xz).x;
+                    float inWater = smoothstep(0.75, 2.0, aboveFloor);
+                    [branch] if (inWater > 0.0)
+                    {
+                        float3 objectT = exp(-(thickness + meanDepth) * _Absorption.rgb * (3.0 / max(_ObjectClarity, 0.01)));
+                        transmittance = lerp(transmittance, objectT, inWater);
+                    }
+                    // M19.26: the last 1 % of the floor's light goes out smoothly over the last 30 % of that length — a
+                    // sunlit floor is bright, and even 0.2 % of it showed on dark water as an edge where the terrain stops
+                    transmittance *= _SeabedCut.x > 0.0 ? 1.0 - smoothstep(_SeabedCut.x * 0.7, _SeabedCut.x, thickness) : 1.0;
+                    underwater = OceanSceneColorLod(refractUV) * transmittance + scatter * (1.0 - transmittance);
                 }
-                float thickness = max(0.0, sceneEye - waterEye) * dist / max(waterEye, 1e-3);
-                // In a wave's trough the water over the sea floor is thinner along the view ray, and the bottom showed
-                // through for a moment (2026-12-09, the user): the path is at least the one from the MEAN sea level
-                // (the undisplaced surface) down to what is under the water, along the view
-                float3 underWS = ComputeWorldSpacePosition(refractUV, sceneRaw, UNITY_MATRIX_I_VP);
-                float meanDepth = max(0.0, (posWS.y - i.height) - underWS.y);
-                thickness = max(thickness, meanDepth / max(V.y, 0.25));
-                // The sea out to the horizon lies at the far plane, like the sky behind it: never see-through there
-                if (dist > 5000.0 || edgePixel) thickness = 1000.0;
-                float3 transmittance = exp(-thickness * _Absorption.rgb * (3.0 / max(_Clarity, 0.01)));
-                // M8.8 (2026-12-12, the user: through the water the whole pale bottom of a hull showed, the ships read as
-                // "loaves"): what hangs in the water above the sea floor — a hull, a wreck — fades much sooner than the
-                // floor: its own clarity (_ObjectClarity), and the sunlight that lights it had to come down to it first
-                // (+ its depth below the mean surface). 1.8 m (1.25 -> 2.6 -> 1.8, 2026-12-12 the user: "the middle"): ~1 m of a hull shows, the keel is gone; the
-                // floor of the shallows keeps _Clarity. "Above the floor" by the island map at that point (+ 0.75…2 m)
-                float aboveFloor = underWS.y - OceanIslandSample(underWS.xz).x;
-                float inWater = smoothstep(0.75, 2.0, aboveFloor);
-                [branch] if (inWater > 0.0)
-                {
-                    float3 objectT = exp(-(thickness + meanDepth) * _Absorption.rgb * (3.0 / max(_ObjectClarity, 0.01)));
-                    transmittance = lerp(transmittance, objectT, inWater);
-                }
-                // M19.26: the last 1 % of the floor's light goes out smoothly over the last 30 % of that length — a
-                // sunlit floor is bright, and even 0.2 % of it showed on dark water as an edge where the terrain stops
-                transmittance *= _SeabedCut.x > 0.0 ? 1.0 - smoothstep(_SeabedCut.x * 0.7, _SeabedCut.x, thickness) : 1.0;
-                half3 underwater = SampleSceneColor(refractUV) * transmittance + scatter * (1.0 - transmittance);
 
                 half3 color = lerp(underwater, reflection, fresnel);
 
