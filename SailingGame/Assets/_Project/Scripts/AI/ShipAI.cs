@@ -367,9 +367,6 @@ namespace SailingGame.AI
             /// clear heading on the same side, each tick, the volley turn kept. ref1: 24% of the ways of 30 s+ held a clear
             /// heading at 7.7 m/s till the 60 s limit while the heading to her ran over the ground.</summary>
             SkirtGround = 1 << 5,
-            /// <summary>M6.7.1: the swing in his turn model × 0.9 instead of turnPlanScale 1.23. ref1: turns that went where
-            /// they were planned took 0.70 of the plan (p50, every kind, way and size).</summary>
-            TurnModel = 1 << 7,
             /// <summary>M6.9.8 (#104, the user: "the level changes only HOW WELL, not WHAT he decides"): an action is "not
             /// even considered" under one bar for every level (levelFreeGate, Normal's 0.2) instead of his level's actThreshold
             /// (Easy 0.1, Hard 0.28); the level acts only through how well he sees the worth (judgeError). ref1 (every 5th of
@@ -402,7 +399,7 @@ namespace SailingGame.AI
 
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
-        public static readonly Fix Implemented = Fix.OffTheGround | Fix.SkirtGround | Fix.TurnModel
+        public static readonly Fix Implemented = Fix.OffTheGround | Fix.SkirtGround
                                                  | Fix.LevelGate | Fix.FairJudge
                                                  | Fix.RepairerWorth;
         /// <summary>Fixes that change the battle, not one ship (BattleManager): on when both ships have them.</summary>
@@ -2305,7 +2302,7 @@ namespace SailingGame.AI
         /// <summary>One step of <see cref="TurnPath"/>: <paramref name="d"/> degrees further round, with what it does to her speed.</summary>
         void TurnStep(WindSystem wind, int sign, float d, float done, float sail, float power, float drag, ref float v, ref float t, ref float h, ref bool eye)
         {
-            float dt = PlanScale * d / Mathf.Max(helm.TurnRateAt(v, sail) * 0.85f * (done >= 90f ? longSwingShare : 1f), 0.2f);
+            float dt = turnPlanScale * d / Mathf.Max(helm.TurnRateAt(v, sail) * 0.85f * (done >= 90f ? longSwingShare : 1f), 0.2f);
             float twa = wind.TrueWindAngle(Dir(h + sign * d * 0.5f));
             if (twa < 30f) eye = true;
             float target = helm.PolarSpeed(twa, wind.Speed) * sail * power;
@@ -3913,7 +3910,7 @@ namespace SailingGame.AI
 
         /// <summary>Seconds to turn through an angle with the helm hard over: the rudder going over, the swing, settling.</summary>
         float TurnTime(float degrees) => degrees < 1f ? 0f : helm.rudderTime * 0.7f + 0.8f
-                                                             + PlanScale * (Mathf.Min(degrees, 90f) + Mathf.Max(degrees - 90f, 0f) / longSwingShare) / Mathf.Max(helm.TurnRateNow * 0.8f, 0.3f)
+                                                             + turnPlanScale * (Mathf.Min(degrees, 90f) + Mathf.Max(degrees - 90f, 0f) / longSwingShare) / Mathf.Max(helm.TurnRateNow * 0.8f, 0.3f)
                                                              + TurnTail(degrees, helm.TurnRateNow * 0.8f);
 
         /// <summary>
@@ -3933,12 +3930,11 @@ namespace SailingGame.AI
         /// 2026-12-11 (v39, M6.7.1, the user: "take the median and slow the model by it"): × the swing time in his turn
         /// models (TurnTime, TurnStep). Run arena_121126_2 (v36), real / planned time p50: tack 1.16 (n 473), turn 1.22
         /// (n 1057), wear 1.26 (n 1694) — 1.23 weighted by count.
+        /// 2026-12-13 (TurnModel accepted, #104): × 0.9 (was the serialized 1.23; a stale value in a scene is ignored). The
+        /// 1.23 came from real / planned medians of records that ran several orders into one turn; turns that went where
+        /// planned took 0.70 of the plan (ref1).
         /// </summary>
-        [SerializeField] float turnPlanScale = 1.23f;
-        /// <summary>Fix TurnModel (M6.7.1, 2026-12-12, #104): the swing × 0.9. The 1.23 came from real / planned medians of
-        /// records that ran several orders into one turn; turns that went where planned took 0.70 of the plan (ref1).</summary>
-        const float turnPlanScaleFix = 0.9f;
-        float PlanScale => Has(Fix.TurnModel) ? turnPlanScaleFix : turnPlanScale;
+        const float turnPlanScale = 0.9f;
 
         float TurnTail(float degrees, float rate)
         {
