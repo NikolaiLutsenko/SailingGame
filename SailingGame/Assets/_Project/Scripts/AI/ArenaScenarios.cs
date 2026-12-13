@@ -104,7 +104,7 @@ namespace SailingGame.AI
                 aSpeed = new Vector2(4f, 5f), bSpeed = new Vector2(1.5f, 2.5f), axis = Axis.RigTarget,
                 test = "B's rig broken (one mast over the side, the rest at 45%: sail power ~0.3), hull whole, 250 m abeam; A: round in " +
                        "the side toward her, chain in the far side: no chain broadside and 2+ broadsides in 120 s" },
-            // Fix.RunByCharacter: losing, with or without the legs to get away
+            // Losing, with or without the legs to get away (M6.11.2, the run roll)
             new Scenario { name = "losing", kind = Kind.Losing, pairs = Ships,
                 limit = 90f, dist = new Vector2(230f, 270f), bearing = new Vector2(60f, 120f), signedBearing = true,
                 turn = new Vector2(-30f, 30f), twa = new Vector2(50f, 150f), wind = new Vector2(6f, 12f),
@@ -404,7 +404,7 @@ namespace SailingGame.AI
                     if (a.Captain != null)
                     {
                         var cap = a.Captain;
-                        // Fix RunByCharacter's leaning (ShipAI.RunLean): 15-85% by max(fear, battle sense) 0.5 → 0.9
+                        // His leaning to run (ShipAI.RunLean, M6.11.2): 15-85% by max(fear, battle sense) 0.5 → 0.9
                         M("runLean", Captain.LeanOfMix(Mathf.InverseLerp(0.5f, 0.9f, Mathf.Max(cap.Fear, cap.BattleSense))));
                     }
                     break;

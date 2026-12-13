@@ -359,9 +359,6 @@ namespace SailingGame.AI
         [System.Flags] public enum Fix
         {
             None = 0,
-            /// <summary>M6.11.2: running is a held character roll (15-85%), weighed only when losing with a speed edge.
-            /// ref1: 46% of those who ran had a leaning under 0.3; a "no" was rolled again every 8-20 s.</summary>
-            RunByCharacter = 1 << 3,
             /// <summary>M6.13.1: on the ground or at it with no way (under 2 m/s) and the bow on the way out — at least two
             /// tiers, the way out judged by the first two hull lengths. ref1: 20% of the ways round the ground of 30 s+ sat on
             /// or at a shoal at 0.6 m/s on one tier, 82% of them ran to the 60 s limit and began again.</summary>
@@ -409,8 +406,7 @@ namespace SailingGame.AI
 
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
-        public static readonly Fix Implemented = Fix.RunByCharacter
-                                                 | Fix.OffTheGround | Fix.SkirtGround | Fix.BothBroadsides | Fix.TurnModel
+        public static readonly Fix Implemented = Fix.OffTheGround | Fix.SkirtGround | Fix.BothBroadsides | Fix.TurnModel
                                                  | Fix.LevelGate | Fix.FairJudge
                                                  | Fix.RepairerWorth;
         /// <summary>Fixes that change the battle, not one ship (BattleManager): on when both ships have them.</summary>
@@ -706,7 +702,7 @@ namespace SailingGame.AI
         /// HerBestSpeed (her rig, the water in her): 0 at 0.95 … 1 at 1.20. A ship that can't chase (helpless): 1.
         /// </summary>
         /// <summary>
-        /// Fix RunByCharacter (M6.11.2, 2026-12-12; the user: "run less often, and by character"). While he is losing:
+        /// M6.11.2 (RunByCharacter, accepted 2026-12-13; the user: "run less often, and by character"). While he is losing:
         /// a gate — he can get away (his best way off her ≥ runEdgeRatio × hers, or she can't chase) and has the rig to run
         /// (cantRunRig) — only says there is a reason to think of it (recorded once a losing spell); then a roll, the leaning
         /// alone: 15% … 85% by the more of his fear and his battle sense (runLeanFrom → runLeanTo), held RollHold(60 s),
@@ -720,7 +716,7 @@ namespace SailingGame.AI
             float edge = RunEdge(out float vOurs, out float vHers);
             bool canGet = edge >= 1f || vOurs >= runEdgeRatio * Mathf.Max(vHers, 0.1f);
             // How bad it is (the old path's worth of running, without the speed edge — that is the gate above): under his
-            // level's threshold (Easy 0.1, Normal 0.2, Hard 0.28) it is not a reason to think of running, as before the fix
+            // level's threshold (Easy 0.1, Normal 0.2, Hard 0.28) it is not a reason to think of running (the bar: ActBar)
             float e = Mathf.Clamp01(1.6f * (ourDown - herDown) + 0.8f * (0.45f - (tradeNow >= 0f ? tradeNow : 0.5f)) + (flood > cap.StrikeFlood * 0.75f ? 0.2f : 0f) + (sparesMen ? 0.2f : 0f));
             bool deep = ourDown >= runDownMin && ourDown - herDown >= runLeadMin;
             if (!canGet || power < cantRunRig || !deep || e < ActBar)
@@ -733,7 +729,7 @@ namespace SailingGame.AI
                                : e < ActBar ? $"worth {e:F2} under {(Has(Fix.LevelGate) ? "the bar for every level" : "his level's")} {ActBar:F2}"
                                : $"can't get away (ours {vOurs:F1} m/s, his {vHers:F1}, wants ×{runEdgeRatio:F2}; rig {power * 100f:F0}%)";
                     BattleRecorder.Decision(team, "AI: run", "AI: fight on", "gate", false, RunLean, e, e, 0f, 0f, 0f, cap.RiskDread, e, 0f, 40f, -1f);
-                    if (log) Debug.Log($"[AI] {name}: fix RunByCharacter — losing ({ourDown * 100f:F0}% down, she {herDown * 100f:F0}%), {why}: fights on");
+                    if (log) Debug.Log($"[AI] {name}: run roll — losing ({ourDown * 100f:F0}% down, she {herDown * 100f:F0}%), {why}: fights on");
                     Think($"програє ({ourDown * 100f:F0}% проти {herDown * 100f:F0}%), але тікати не думає — б'ється далі");
                 }
                 return;
@@ -747,7 +743,7 @@ namespace SailingGame.AI
             BattleRecorder.Move(team, go ? "AI: run" : "AI: fight on", 40f);
             BattleRecorder.Decision(team, "AI: run", "AI: fight on", "roll", go, lean, e, e, 0f, 0f, 0f, cap.RiskDread, e, lean, 40f, -1f);
             if (log) Debug.Log($"[AI] {name}: decision — runs from a fight he is losing (we are {ourDown * 100f:F0}% of the way down, she {herDown * 100f:F0}%, " +
-                               $"ours {vOurs:F1} m/s, his {vHers:F1}): fix RunByCharacter — leaning {lean:P0} → {(go ? "YES" : "no")}, held {runRollAt - Time.time:F0} s");
+                               $"ours {vOurs:F1} m/s, his {vHers:F1}): leaning {lean:P0} → {(go ? "YES" : "no")}, held {runRollAt - Time.time:F0} s");
             Think($"рішення — вийти з бою, який програє (ми побиті на {ourDown * 100f:F0}%, він — на {herDown * 100f:F0}%): схильність {Pct(lean)} → {(go ? "ТАК" : "ні")}");
             CaptainJournal.Add(this, $"<b>Вийти з бою, який програє → {(go ? "ТАК" : "ні")}</b> (шанс {Pct(lean)})\n" +
                                      $"Зараз: ми побиті на {ourDown * 100f:F0}%, він — на {herDown * 100f:F0}%; наш хід геть від нього {vOurs:F1} м/с, його {vHers:F1} м/с.\n" +
@@ -756,11 +752,11 @@ namespace SailingGame.AI
             runsNow = go;
             if (go) fightOnRollAt = Time.time + cap.RetreatEvery;   // running: the speed edge is looked at again then, as before
         }
-        /// <summary>Fix RunByCharacter: his leaning to run, 15% (neither fearful nor quick) … 85%.</summary>
+        /// <summary>M6.11.2: his leaning to run, 15% (neither fearful nor quick) … 85%.</summary>
         float RunLean => Captain.LeanOfMix(Mathf.InverseLerp(runLeanFrom, runLeanTo, Mathf.Max(Cap.Fear, Cap.BattleSense)));
-        const float runEdgeRatio = 1.10f;              // Fix RunByCharacter: his way off her at least this × hers to think of running (was 1.05)
-        const float runDownMin = 0.55f, runLeadMin = 0.25f;   // Fix RunByCharacter: at least this far down, and this much worse off than she is
-        const float runLeanFrom = 0.5f, runLeanTo = 0.9f;   // Fix RunByCharacter: max(fear, battle sense) at 15% … at 85%
+        const float runEdgeRatio = 1.10f;              // M6.11.2: his way off her at least this × hers to think of running (was 1.05)
+        const float runDownMin = 0.55f, runLeadMin = 0.25f;   // M6.11.2: at least this far down, and this much worse off than she is
+        const float runLeanFrom = 0.5f, runLeanTo = 0.9f;   // M6.11.2: max(fear, battle sense) at 15% … at 85%
         float runRollAt = -1f, runDownAtRoll;
         bool runGateNoted;
 
@@ -1584,8 +1580,9 @@ namespace SailingGame.AI
             // and not always). Before: everyone hurt past his limits (water, men, rig, hull) ran unless a roll said fight
             // on — 47% of the ships in arena run "main" retreated, and 14% of those won. Now hurt alone is no reason:
             // losing is — he is further down than she is (Down: hull, water, men), at least 20% of the way, or he loses
-            // the trade broadside to broadside. Weighed every RetreatEvery s (20 s slow … 8 s quick) while it lasts;
-            // his leaning is RetreatLean (fear or battle sense); once running he runs till he is no longer losing
+            // the trade broadside to broadside. Since 2026-12-13 (RunByCharacter accepted) weighed by RunRoll: a held roll
+            // of his leaning (RunLean: fear or battle sense) once he can get away; once running he runs till he is no
+            // longer losing (or loses the speed edge)
             float uRetreat = 0f;
             {
                 float ourDown = Down(damage), herDown = Down(target.Damage);
@@ -1597,34 +1594,8 @@ namespace SailingGame.AI
                 // escape, the runner's hull median 48%
                 bool losing = (ourDown >= 0.45f && ourDown > herDown + 0.2f) || (tradeNow >= 0f && tradeNow < 0.3f && ourDown >= 0.35f) || sparesMen;
                 if (!losing) { runsNow = false; fightOnRollAt = -1f; runRollAt = -1f; runGateNoted = false; }
-                else if (Has(Fix.RunByCharacter))
-                {
-                    if (!runsNow) RunRoll(ourDown, herDown, tradeNow, flood, sparesMen, power);
-                }
-                else if (!runsNow && Time.time > fightOnRollAt)
-                {
-                    fightOnRollAt = Time.time + cap.RetreatEvery;
-                    float e = Mathf.Clamp01(1.6f * (ourDown - herDown) + 0.8f * (0.45f - (tradeNow >= 0f ? tradeNow : 0.5f))
-                                            + (flood > cap.StrikeFlood * 0.75f ? 0.2f : 0f) + (sparesMen ? 0.2f : 0f) - (retreatStuck ? 0.3f : 0f) - 0.15f * Anger);
-                    // v40 (2026-12-12, M6.11.2): only with the legs to get away — × the speed edge (RunEdge, 0 at 0.95 of her
-                    // way … 1 at 1.20). Run v39c_check: after "run" 74% still lost; with a better rig (8.4-11.7 against
-                    // 6.7-8.6 m/s) 17-32% got away, with the same 72-76% lost, with a worse one 83%
-                    float runEdge = RunEdge(out float vOurs, out float vHers);
-                    e *= runEdge;
-                    if (runEdge <= 0f)
-                    {
-                        // Not weighed at all: a gate, as for any decision under the threshold (the arena's analysis, section 18)
-                        BattleRecorder.Decision(team, "AI: run", "AI: fight on", "gate", false, For(Act.Retreats).lean, 0f, 0f, 0f, 0f, 0f, cap.RiskDread, 0f, 0f, 40f, -1f);
-                        if (log) Debug.Log($"[AI] {name}: losing ({ourDown * 100f:F0}% down, she {herDown * 100f:F0}%) — no speed edge to run (ours {vOurs:F1} m/s, his {vHers:F1} m/s): fights on");
-                        Think($"програє, але втекти нема чим: наш хід {vOurs:F1} м/с, його {vHers:F1} м/с — б'ється далі");
-                    }
-                    // Neither a coward nor a quick head: he does not even think of running, unless it is hopeless
-                    else if (cap.RetreatMind <= 0f && e < 0.85f) { }
-                    else
-                    runsNow = Decide($"runs from a fight he is losing (we are {ourDown * 100f:F0}% of the way down, she {herDown * 100f:F0}%, trade {tradeNow:F2})",
-                                     "вийти з бою, який програє", For(Act.Retreats), e, "AI: run", "AI: fight on", null,
-                                     $"ми побиті на {ourDown * 100f:F0}%, він — на {herDown * 100f:F0}%{(retreatStuck ? "; втекти не виходить" : "")}", window: 40f);
-                }
+                // M6.11.2 (RunByCharacter, accepted 2026-12-13): a held roll of his character, weighed only with a reason
+                else if (!runsNow) RunRoll(ourDown, herDown, tradeNow, flood, sparesMen, power);
                 if (runsNow && retreatStuck && Time.time > fightOnRollAt) runsNow = false;   // gets nowhere: weighs it anew next time
                 else if (runsNow && Time.time > fightOnRollAt)
                 {
