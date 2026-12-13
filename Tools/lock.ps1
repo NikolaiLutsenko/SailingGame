@@ -10,7 +10,7 @@
 #   .\lock.ps1 series-end -Series <id>
 #
 # Lock files: %LOCALAPPDATA%\SailingGame\locks (SAILING_LOCK_DIR overrides, for tests). Profiles: Tools\lock-profiles.json.
-# Test hooks: SAILING_GAME_EXE, SAILING_LOCK_PROFILES (never set in normal use).
+# Test hooks: SAILING_GAME_EXE, SAILING_LOCK_PROFILES, SAILING_GAME_PROCESS (never set in normal use).
 param(
     [Parameter(Position = 0)][string]$Command = 'status',
     [ValidateSet('', 'build', 'visual', 'perf', 'arena', 'series')][string]$Kind = '',
@@ -57,7 +57,8 @@ function Enter-Guard {
 }
 function Exit-Guard { Remove-Item (Join-Path $dir 'guard.lock') -Force -ErrorAction SilentlyContinue }
 
-function Get-Games { @(Get-CimInstance Win32_Process -Filter "Name='SailingGame.exe'") }
+$gameName = if ($env:SAILING_GAME_PROCESS) { $env:SAILING_GAME_PROCESS } else { 'SailingGame' }
+function Get-Games { @(Get-CimInstance Win32_Process -Filter "Name='$gameName.exe'") }
 function Get-ArenaCopies { @(Get-Games | Where-Object { $_.CommandLine -match '\s-arena(\s|$)' }) }
 
 # A lock is alive while its process runs (same start time, so no PID reuse); arena: while arena copies run; otherwise until its reservation ends.
@@ -89,12 +90,12 @@ function Get-Waiters {
 }
 
 # Matrix: perf and arena conflict with everything; build and visual conflict only within one copy.
-# series: blocks perf, arena, build (any copy, the owner's too) and other series; visual passes between its runs; the owner's perf runs pass.
+# series: blocks perf, arena, build (any copy) and other series; visual passes between its runs; the owner's own perf and build\n# (they pass -Series <id>) go through, or a series that builds would wait for itself.
 function Test-Conflict($a, $b) {
     if ($b.kind -eq 'series') {
         if ($a.kind -eq 'visual') { return $false }
-        if ($a.kind -in 'perf', 'arena') { return -not ($a.series -and $a.series -eq $b.id) }
-        return $a.kind -in 'build', 'series'
+        if ($a.kind -eq 'series') { return $true }
+        return -not ($a.series -and $a.series -eq $b.id)
     }
     if ($a.kind -eq 'series') { return $b.kind -in 'perf', 'arena', 'series', 'build' }
     if ($a.kind -in 'perf', 'arena' -or $b.kind -in 'perf', 'arena') { return $true }
@@ -130,7 +131,10 @@ function Try-Take($c) {
         $waiters = Get-Waiters
         $blockers = @($held | Where-Object { Test-Conflict $c $_ } | ForEach-Object { "$($_.kind) $($_.copy) $($_.id)" })
         $blockers += @(Get-Untracked $c $held | ForEach-Object { "game pid $($_.ProcessId) (untracked)" })
-        # an earlier waiter that conflicts goes first: visual before perf/arena, FIFO inside a class
+        # an earlier waiter that conflicts goes first: visual before perf/arena, FIFO inside a class. Not one that the
+        # candidate's own series keeps out: it waits for the series to end, the series would wait for it (deadlock)
+        $own = $held | Where-Object { $_.kind -eq 'series' -and $c.series -and $_.id -eq $c.series } | Select-Object -First 1
+        $waiters = @($waiters | Where-Object { -not ($own -and (Test-Conflict $_ $own)) })
         $blockers += @($waiters | Where-Object {
             $_.id -ne $c.id -and (Test-Conflict $c $_) -and ($_.prio -lt $c.prio -or ($_.prio -eq $c.prio -and $_.created -lt $c.created))
         } | ForEach-Object { "queued $($_.kind) $($_.copy) $($_.id)" })
@@ -165,6 +169,30 @@ function Invoke-Acquire([string]$kind, [string]$series, [string]$profile, [strin
     }
 }
 
+# Is the process this script's own child or grandchild (a game the measured program started)?
+function Test-Ours([int]$id) {
+    for ($i = 0; $i -lt 8 -and $id -gt 0; $i++) {
+        if ($id -eq $PID) { return $true }
+        $id = [int](Get-CimInstance Win32_Process -Filter "ProcessId=$id").ParentProcessId
+    }
+    return $false
+}
+
+# Waits for the measured program; games that are not its own and under no lock are collected (the measurement is spoiled).
+function Wait-Measured($p) {
+    $seen = @{}
+    $foreign = @{}
+    do {
+        foreach ($g in Get-Process -Name $gameName -ErrorAction SilentlyContinue) {
+            if ($seen.ContainsKey($g.Id) -or $g.Id -eq $p.Id) { continue }
+            $seen[$g.Id] = $true
+            $locked = @(Get-ChildItem $heldDir -Filter *.json | ForEach-Object { (Get-Json $_.FullName).proc }) -contains $g.Id
+            if (-not $locked -and -not (Test-Ours $g.Id)) { $foreign[$g.Id] = "pid $($g.Id) since $($g.StartTime.ToString('HH:mm:ss'))" }
+        }
+    } while (-not $p.WaitForExit(5000))
+    if ($foreign.Count) { [Console]::Error.WriteLine("WARNING: untracked game ran during this measurement: $($foreign.Values -join ', ')") }
+}
+
 function Set-Attached([string]$id, [int]$proc) {
     Enter-Guard
     try {
@@ -197,7 +225,11 @@ function Show-Status {
         Write-Host ("{0} {1} {2} {3} {4} {5}" -f $h.id, $h.kind, $h.copy, $(if ($h.series) { "series=$($h.series)" } else { '' }), $(if ($h.profile) { "profile=$($h.profile)" } else { '' }), $state)
     }
     foreach ($w in $waiters) { Write-Host ("queued {0} {1} {2} since {3}" -f $w.id, $w.kind, $w.copy, $w.created) }
-    foreach ($g in $games) { Write-Host ("SailingGame.exe pid {0}: {1}" -f $g.ProcessId, $g.ExecutablePath) }
+    $tracked = @($held | Where-Object { $_.proc } | ForEach-Object { [int]$_.proc })
+    foreach ($g in $games) {
+        $mark = if ($tracked -contains [int]$g.ProcessId) { '' } else { ' UNTRACKED (no lock)' }
+        Write-Host ("SailingGame.exe pid {0} since {1}{2}: {3}" -f $g.ProcessId, $g.CreationDate.ToString('HH:mm:ss'), $mark, $g.ExecutablePath)
+    }
 }
 
 function Invoke-Launch {
@@ -264,7 +296,9 @@ switch ($Command) {
         # the lock lives as long as this process: a crash frees it
         Set-Attached $c.id $PID
         try {
-            $p = Start-Process -FilePath $Exe -ArgumentList $Arguments -NoNewWindow -Wait -PassThru
+            $p = Start-Process -FilePath $Exe -ArgumentList $Arguments -NoNewWindow -PassThru
+            $null = $p.Handle   # or ExitCode stays empty without -Wait
+            if ($Kind -eq 'perf') { Wait-Measured $p } else { $p.WaitForExit() }
             $code = $p.ExitCode
         }
         finally { Remove-Held $c.id }
