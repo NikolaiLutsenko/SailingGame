@@ -363,10 +363,6 @@ namespace SailingGame.AI
             /// tiers, the way out judged by the first two hull lengths. ref1: 20% of the ways round the ground of 30 s+ sat on
             /// or at a shoal at 0.6 m/s on one tier, 82% of them ran to the 60 s limit and began again.</summary>
             OffTheGround = 1 << 4,
-            /// <summary>M6.13.1: the bow clear and only the tactic's heading meets the ground — no held way round: the cheapest
-            /// clear heading on the same side, each tick, the volley turn kept. ref1: 24% of the ways of 30 s+ held a clear
-            /// heading at 7.7 m/s till the 60 s limit while the heading to her ran over the ground.</summary>
-            SkirtGround = 1 << 5,
         }
         /// <summary>M6.9.8 (FairJudge, accepted 2026-12-13, #104): the chance as he misjudges it — the same mean for every
         /// level. z = Φ(draw) is uniform, so E[(1 − w)·p + w·[z &lt; p]] = (1 − w)·p + w·p = p; the level (σ) sets only how
@@ -388,7 +384,7 @@ namespace SailingGame.AI
 
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
-        public static readonly Fix Implemented = Fix.OffTheGround | Fix.SkirtGround;
+        public static readonly Fix Implemented = Fix.OffTheGround;
         /// <summary>Fixes that change the battle, not one ship (BattleManager): on when both ships have them.</summary>
         public static readonly Fix BattleLevel = Fix.None;
 
@@ -4887,7 +4883,7 @@ namespace SailingGame.AI
         // warning 15+ s ahead (median 52 s)
         bool escaping;
         float escapeH, escapeSince = -99f, escapeClearSince = -1f, escapeSail = 1f, escapeNotedAt = -99f;
-        bool skirting;              // Fix SkirtGround: the bow clear, he follows the nearest clear heading to the tactic's (no held way round)
+        bool skirting;              // M6.13.1 (SkirtGround, accepted 2026-12-13): the bow clear, he follows the nearest clear heading to the tactic's (no held way round)
         int skirtSign;              // ...on this side of the bow
         float skirtNotedAt = -99f, skirtBowSince = -1f, offGroundNotedAt = -99f;
         float escapeTNow, escapeTWant, escapeGuardT;   // the watch's last look: s of way to the ground on the bow / on the tactic's heading, the room in s (log)
@@ -5236,26 +5232,22 @@ namespace SailingGame.AI
             // The way round the ground he is on (M6.13.1): over once the bow and the tactic's heading are both clear for
             // 2 s (or after 60 s — then he looks anew)
             escapeTNow = tNow; escapeTWant = tWant; escapeGuardT = guardT;   // for the log lines (#104)
-            bool skirt = Has(Fix.SkirtGround);
             if (escaping)
             {
                 // v41: the bow clear for 1.3 × the room (was: no ground on the bow within his whole sight, 12-60 s of way)
                 bool bowFar = tNow < 0f || tNow > guardT * 1.3f;
                 if (bowFar && wantClear) { if (escapeClearSince < 0f) escapeClearSince = Time.time; }
                 else escapeClearSince = -1f;
-                // Fix SkirtGround (#104): the bow clear for 2 s and only the tactic's heading meets the ground — the held way
-                // round ends, he skirts the ground below
-                if (skirt)
-                {
-                    if (bowFar && !wantClear) { if (skirtBowSince < 0f) skirtBowSince = Time.time; }
-                    else skirtBowSince = -1f;
-                }
+                // M6.13.1 (SkirtGround, accepted 2026-12-13, #104): the bow clear for 2 s and only the tactic's heading meets
+                // the ground — the held way round ends, he skirts the ground below
+                if (bowFar && !wantClear) { if (skirtBowSince < 0f) skirtBowSince = Time.time; }
+                else skirtBowSince = -1f;
                 if (escapeClearSince >= 0f && Time.time - escapeClearSince > 2f) EndEscape("clear of the ground");
-                else if (skirt && skirtBowSince >= 0f && Time.time - skirtBowSince > 2f) { EndEscape("fix SkirtGround: the bow clear, only the heading to her meets the ground — skirts it"); skirtBowSince = -1f; }
+                else if (skirtBowSince >= 0f && Time.time - skirtBowSince > 2f) { EndEscape("skirts: the bow clear, only the heading to her meets the ground — skirts it"); skirtBowSince = -1f; }
                 else if (Time.time - escapeSince > 60f) EndEscape("60 s round the ground — looks anew");
             }
-            // Fix SkirtGround: not on a held way round, the bow clear, only the tactic's heading meets the ground
-            bool skirtNow = skirt && !escaping && (tNow < 0f || tNow > guardT) && !wantClear;
+            // M6.13.1 (SkirtGround): not on a held way round, the bow clear, only the tactic's heading meets the ground
+            bool skirtNow = !escaping && (tNow < 0f || tNow > guardT) && !wantClear;
             if (!skirtNow) skirting = false;
             // Fix OffTheGround (#104): at the ground (on the bow within a second) with no way — the way out by the first two
             // hull lengths, not the whole line of his sight (on a shoal every line of it runs over ground)
@@ -5289,7 +5281,7 @@ namespace SailingGame.AI
                     if (both) off = Mathf.Min(off, Mathf.Abs(Mathf.DeltaAngle(tactic + 180f, h)));
                     float c = shoreWeight * (r + 0.7f * sweep) + 0.6f * off / 180f
                               + 0.3f * Mathf.Abs(swing) / 180f + (wind.TrueWindAngle(Dir(h)) < 45f ? 0.8f : 0f);
-                    // Fix SkirtGround: he keeps passing the ground on the side he chose (of the tactic's heading)
+                    // M6.13.1 (SkirtGround): he keeps passing the ground on the side he chose (of the tactic's heading)
                     if (skirtNow && skirting && skirtSign != 0) { float d = Mathf.DeltaAngle(tactic, h); if (Mathf.Abs(d) > 10f && Mathf.Sign(d) != skirtSign) c += 1f; }
                     return c;
                 }
@@ -5303,7 +5295,7 @@ namespace SailingGame.AI
                 int kBest = Mathf.RoundToInt(Mathf.Repeat(bestH, 360f) / 5f) % 72;
                 if (skirtNow && guardRisk[kBest] <= 0f)
                 {
-                    // Fix SkirtGround: the cheapest clear heading each tick — no hold, the volley turn kept, no sail cap (the bow is clear)
+                    // M6.13.1 (SkirtGround): the cheapest clear heading each tick — no hold, the volley turn kept, no sail cap (the bow is clear)
                     if (!skirting) { float d = Mathf.DeltaAngle(tactic, bestH); skirtSign = Mathf.Abs(d) < 3f ? 0 : (d > 0f ? 1 : -1); }
                     bool newSkirt = !skirting;
                     skirting = true;
@@ -5312,7 +5304,7 @@ namespace SailingGame.AI
                     if (log && (newSkirt || Time.time - skirtNotedAt > 10f))
                     {
                         skirtNotedAt = Time.time;
-                        Debug.Log($"[AI] {name}: fix SkirtGround — the bow clear (ground {tNow:F0} s), the heading to her meets the ground in {tWant:F0} s " +
+                        Debug.Log($"[AI] {name}: skirts the ground — the bow clear (ground {tNow:F0} s), the heading to her meets the ground in {tWant:F0} s " +
                                   $"(room {guardT:F0} s): skirts it at {bestH:F0}° on its {(skirtSign > 0 ? "starboard" : skirtSign < 0 ? "port" : "near")} side");
                     }
                 }
@@ -5370,7 +5362,7 @@ namespace SailingGame.AI
             // sail only comes in (the lowest so far), till the bow is clear — no tactic sets it again (it was overwritten
             // by the next tactic tick and by "turning to fire, slow: two tiers at least")
             float cap = 1f;
-            if (tNow > 0.5f && !skirting)   // Fix SkirtGround: no sail cap while the bow is clear
+            if (tNow > 0.5f && !skirting)   // M6.13.1 (SkirtGround): no sail cap while the bow is clear
             {
                 float swing = Mathf.Abs(Mathf.DeltaAngle(Heading(helm.Bow), desiredHeading));
                 float need = TurnTime(Mathf.Min(swing, 60f)) * Mathf.Lerp(0.6f, 1.1f, Cap[Axis.Seamanship]);
