@@ -25,11 +25,12 @@ namespace SailingGame.UI
         // The player's motion: samples every 0.1 s over the last 30 s
         const int Samples = 300;
         readonly float[] heave = new float[Samples], pitch = new float[Samples], roll = new float[Samples], speed = new float[Samples], heading = new float[Samples],
-            way = new float[Samples], waterAlong = new float[Samples], waterAcross = new float[Samples], waterUp = new float[Samples];
+            way = new float[Samples], waveYaw = new float[Samples], waterAlong = new float[Samples], waterAcross = new float[Samples], waterUp = new float[Samples];
         int count, at;
         float nextSample;
         Rigidbody player;
         ShipBuoyancy playerFloats;
+        ShipHelmControl playerHelm;
 
         public static bool Blocks(Vector2 guiPoint) => WeatherOverlay.IsOpen && window.Contains(guiPoint);
 
@@ -52,7 +53,7 @@ namespace SailingGame.UI
                 toRecord = false;
                 var sw = OceanFFT.Instance != null ? OceanFFT.Instance.CurrentSwell : default;
                 Debug.Log(System.FormattableString.Invariant(
-                    $"[Sea] overlay: swell ×{SeaTune.SwellHeight:F2} (Hs {sw.height:F2} m), period ×{SeaTune.SwellPeriod:F2} ({sw.period:F1} s), offset {SeaTune.SwellOffset:F0}°, spread ±{SeaTune.SwellSpread:F0}°, wind sea ×{SeaTune.WindSea:F2}, roll from waves {SeaTune.RollFromWaves:F2}, heave mass +{SeaTune.AddedHeave * 100f:F0}%, heave damping {SeaTune.HeaveDamping:F2}, water flow ×{SeaTune.WaterFlow:F2}, zones: shelter {SeaTune.Shelter:F2}, shoal ×{SeaTune.ShoalGain:F2}, shoal foam {SeaTune.ShoalFoam:F2}"));
+                    $"[Sea] overlay: swell ×{SeaTune.SwellHeight:F2} (Hs {sw.height:F2} m), period ×{SeaTune.SwellPeriod:F2} ({sw.period:F1} s), offset {SeaTune.SwellOffset:F0}°, spread ±{SeaTune.SwellSpread:F0}°, wind sea ×{SeaTune.WindSea:F2}, roll from waves {SeaTune.RollFromWaves:F2}, heave mass +{SeaTune.AddedHeave * 100f:F0}%, heave damping {SeaTune.HeaveDamping:F2}, water flow ×{SeaTune.WaterFlow:F2}, wave yaw ×{SeaTune.WaveYaw:F2}, zones: shelter {SeaTune.Shelter:F2}, shoal ×{SeaTune.ShoalGain:F2}, shoal foam {SeaTune.ShoalFoam:F2}"));
                 BattleRecorder.Instance?.WeatherEdited();
             }
             Sample();
@@ -66,7 +67,7 @@ namespace SailingGame.UI
             {
                 player = null;
                 foreach (var p in FindObjectsByType<PlayerShipInput>(FindObjectsSortMode.None))
-                    if (p.isActiveAndEnabled) { player = p.GetComponent<Rigidbody>(); playerFloats = p.GetComponent<ShipBuoyancy>(); break; }
+                    if (p.isActiveAndEnabled) { player = p.GetComponent<Rigidbody>(); playerFloats = p.GetComponent<ShipBuoyancy>(); playerHelm = p.GetComponent<ShipHelmControl>(); break; }
                 count = 0;
                 if (player == null) return;
             }
@@ -87,6 +88,7 @@ namespace SailingGame.UI
             // Her way through the water (M8.13): her speed less the flow her hull feels
             Vector3 flow = playerFloats != null ? playerFloats.WaterFlow : Vector3.zero;
             way[at] = Vector3.Dot(player.linearVelocity - flow, fl);
+            waveYaw[at] = playerHelm != null ? playerHelm.WaveYawDegrees : 0f;   // M8.14
             at = (at + 1) % Samples;
             count = Mathf.Min(count + 1, Samples);
         }
@@ -122,7 +124,7 @@ namespace SailingGame.UI
             var sw = OceanFFT.Instance != null ? OceanFFT.Instance.CurrentSwell : default;
             float swellSigma = sw.period > 0f ? 2f * Mathf.PI / sw.period * sw.height / 4f : 0f;
             return System.FormattableString.Invariant(
-                $"water σ along {Sigma(waterAlong):F2} · across {Sigma(waterAcross):F2} · up {Sigma(waterUp):F2} m/s\nwater peak flow {Peak(waterAlong, waterAcross):F2} m/s · swell alone σ ≈ {swellSigma:F2}");
+                $"water σ along {Sigma(waterAlong):F2} · across {Sigma(waterAcross):F2} · up {Sigma(waterUp):F2} m/s\nwater peak flow {Peak(waterAlong, waterAcross):F2} m/s · swell alone σ ≈ {swellSigma:F2}\nwave yaw σ {Sigma(waveYaw):F2}°, peak {Peak(waveYaw, waveYaw) / 1.4142f:F2}°");
         }
 
         public string MotionLine() => System.FormattableString.Invariant(
@@ -187,6 +189,7 @@ namespace SailingGame.UI
             if (Tuned(x, ref y, width, "Heave mass +", ref SeaTune.AddedHeave, 0f, 1f, v => $"+{v * 100f:F0}%")) Edited();
             if (Tuned(x, ref y, width, "Heave damping", ref SeaTune.HeaveDamping, 0.1f, 1f, v => $"{v:F2}")) Edited();
             if (Tuned(x, ref y, width, "Water flow ×", ref SeaTune.WaterFlow, 0f, 1.5f, v => $"×{v:F2}")) Edited();
+            if (Tuned(x, ref y, width, "Wave yaw ×", ref SeaTune.WaveYaw, 0f, 2f, v => $"×{v:F2}")) Edited();
 
             Section(x, ref y, width, "YOUR SHIP, LAST 30 s");
             Label(new Rect(x, y, width, Lh), player != null ? MotionLine() : "no player ship", text, Color.white);

@@ -95,6 +95,10 @@ namespace SailingGame.Core
         /// <summary>#164 (M8.13): the hull's drag along and the keel's across are against her speed through the water — her
         /// speed less this share of the water's own (orbital) velocity under her (before: against the world, 0).</summary>
         public const float WaterFlow = 1f;
+        /// <summary>#164 (M8.14): the waves turn her — the water's flow across her differs bow to stern — but only a little,
+        /// not to spoil the aim: her heading off the helm's at most this many degrees, swinging at most this many degrees
+        /// a second (under the guns' bloomRateAllowed 1.5°/s), drifting back to the helm's over WaveYawBack s.</summary>
+        public const float WaveYawMax = 2f, WaveYawRateMax = 0.6f, WaveYawBack = 8f;
 
         // ------------------------------------------------------------------ the camera (player only, FreeMode)
 

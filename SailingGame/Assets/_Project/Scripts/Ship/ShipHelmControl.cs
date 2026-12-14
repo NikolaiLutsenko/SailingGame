@@ -106,6 +106,7 @@ namespace SailingGame.Ship
         ShipCannons cannons;
         ShipDamage damage;
         ShipBuoyancy floats;
+        float waveYaw;   // rad: her heading off the helm's from the waves (M8.14)
         ShipCrewOrders crew;
         float helmOrder;    // -1 = hard to port (left), +1 = hard to starboard (right)
         float rudder;       // where the blade actually is (follows the order at rudderTime)
@@ -296,7 +297,7 @@ namespace SailingGame.Ship
             // Turn rate = speed / radius, the radius wider at speed (M7.3): the same formula the bot plans with
             float turnRate = TurnRateAt(speed, SailSet) * Mathf.Deg2Rad;
             // Only a ship clearly going astern steers reversed (stopped head to wind it still answers the helm, slowly)
-            float desiredYawRate = rudder * turnRate * (speed < -0.5f ? -1f : 1f);
+            float desiredYawRate = rudder * turnRate * (speed < -0.5f ? -1f : 1f) + WaveYawRate();
             float yawRate = rb.angularVelocity.y;
             // M8.9: the swing closes on the asked rate at YawGain 1/s, its change at most YawAccelMax rad/s² (both
             // × RealSea.YawScale for a short hull); the water's resistance (angular damping) on the swing she has is paid
@@ -316,6 +317,28 @@ namespace SailingGame.Ship
             float accel = Mathf.Max(0f, WaterTake(damp) * way + WayRate(way, target, damp, carry));
             rb.AddForce(bow * accel, ForceMode.Acceleration);
         }
+
+        /// <summary>
+        /// #164 (M8.14): the waves turn her a little — the water's turn under her (ShipBuoyancy.WaterYawRate) builds an
+        /// offset off the helm's heading that drifts back over RealSea.WaveYawBack s, at most RealSea.WaveYawMax degrees,
+        /// changing at most RealSea.WaveYawRateMax degrees a second (the guns' aim stays steady). Returns the offset's
+        /// rate, rad/s, added to the turn the helm asks for.
+        /// </summary>
+        float WaveYawRate()
+        {
+            float dt = Time.fixedDeltaTime;
+            float turn = floats != null ? floats.WaterYawRate * SailingGame.Ocean.SeaTune.WaveYaw : 0f;
+            if (dt <= 0f || (turn == 0f && waveYaw == 0f)) return 0f;
+            const float D = Mathf.Deg2Rad;
+            float next = waveYaw + (turn - waveYaw / SailingGame.Core.RealSea.WaveYawBack) * dt;
+            next = Mathf.Clamp(next, -SailingGame.Core.RealSea.WaveYawMax * D, SailingGame.Core.RealSea.WaveYawMax * D);
+            float rate = Mathf.Clamp((next - waveYaw) / dt, -SailingGame.Core.RealSea.WaveYawRateMax * D, SailingGame.Core.RealSea.WaveYawRateMax * D);
+            waveYaw += rate * dt;
+            return rate;
+        }
+
+        /// <summary>Her heading off the helm's from the waves now, degrees (M8.14).</summary>
+        public float WaveYawDegrees => waveYaw * Mathf.Rad2Deg;
 
         /// <summary>
         /// 2026-12-13 (the user: "add inertia to the ship when sails are set / taken in", M7.7): gaining way she is this many

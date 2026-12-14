@@ -71,6 +71,9 @@ namespace SailingGame.Ship
         /// at her stations' centres along the keel (shorter waves cancel over her length), × SeaTune.WaterFlow. Her drag
         /// (rb.linearDamping, here) and keel and way (ShipHelmControl) work against her speed through it.</summary>
         public Vector3 WaterFlow { get; private set; }
+        /// <summary>#164 (M8.14): how fast the water's flow across her turns her, rad/s (+ = to starboard, as Unity's yaw):
+        /// the change of the flow across her, bow to stern, per metre along the keel. ShipHelmControl takes a little of it.</summary>
+        public float WaterYawRate { get; private set; }
 
         // The heavy hull (M8.9): added heave mass share Ca / (1 + Ca)
         float liftRest;   // slow mean of the push off the weights she is known to carry, N
@@ -309,13 +312,29 @@ namespace SailingGame.Ship
         {
             int n = localPoints.Length, nz = n / across;
             float share = SeaTune.WaterFlow;
+            WaterYawRate = 0f;
             if (share <= 0f || nz < 1) { WaterFlow = Vector3.zero; return; }
+            Vector3 fwd = transform.forward; fwd.y = 0f;
+            fwd = fwd.sqrMagnitude > 1e-4f ? fwd.normalized : Vector3.forward;
+            Vector3 right = new Vector3(fwd.z, 0f, -fwd.x);
             Vector3 sum = Vector3.zero;
+            float ms = 0f, mu = 0f, cov = 0f, var = 0f;
             for (int k = 0; k < nz; k++)
             {
                 Vector3 c = Vector3.zero;
                 for (int j = 0; j < across; j++) c += worldAt[k * across + j];
-                sum += ocean.GetWaterVelocity(c / across);
+                c /= across;
+                Vector3 w = ocean.GetWaterVelocity(c);
+                sum += w;
+                // The flow across her against the station's place along her (least squares: its slope is the water's turn)
+                float s = Vector3.Dot(c, fwd), u = Vector3.Dot(w, right);
+                ms += s; mu += u; cov += s * u; var += s * s;
+            }
+            if (nz > 1)
+            {
+                ms /= nz; mu /= nz;
+                float v = var / nz - ms * ms;
+                if (v > 1f) WaterYawRate = (cov / nz - ms * mu) / v * share;
             }
             sum *= share / nz;
             sum.y = 0f;
