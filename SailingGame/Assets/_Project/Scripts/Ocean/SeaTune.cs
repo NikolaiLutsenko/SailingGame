@@ -22,6 +22,8 @@ namespace SailingGame.Ocean
         /// <summary>The hulls' added mass in heave (× 1 + this) and heave damping (share of critical), every ship (ShipBuoyancy).</summary>
         public static float AddedHeave = SailingGame.Core.RealSea.AddedHeave;
         public static float HeaveDamping = SailingGame.Core.RealSea.HeaveDamping;
+        /// <summary>× the water's own velocity the hull's drag and keel work against (M8.13; 0 = against the world, as before).</summary>
+        public static float WaterFlow = SailingGame.Core.RealSea.WaterFlow;
 
         /// <summary>The sea's zones by the map (IslandMap.Zones, M8.12): closed water, shoaling gain, shoaling foam.</summary>
         public static float Shelter = SailingGame.Core.RealSea.ZoneShelter;
@@ -40,6 +42,7 @@ namespace SailingGame.Ocean
             RollFromWaves = SailingGame.Core.RealSea.WaveRollResponse;
             AddedHeave = SailingGame.Core.RealSea.AddedHeave;
             HeaveDamping = SailingGame.Core.RealSea.HeaveDamping;
+            WaterFlow = SailingGame.Core.RealSea.WaterFlow;
             SwellOffset = SailingGame.Core.RealSea.SwellOffset;
             SwellSpread = SailingGame.Core.RealSea.SwellSpread;
             bool zones = Shelter != SailingGame.Core.RealSea.ZoneShelter || ShoalGain != SailingGame.Core.RealSea.ShoalGain || ShoalFoam != SailingGame.Core.RealSea.ShoalFoam;
@@ -51,6 +54,7 @@ namespace SailingGame.Ocean
         public static bool IsDefault =>
             SwellHeight == 1f && WindSea == 1f && SwellPeriod == 1f && RollFromWaves == SailingGame.Core.RealSea.WaveRollResponse &&
             AddedHeave == SailingGame.Core.RealSea.AddedHeave && HeaveDamping == SailingGame.Core.RealSea.HeaveDamping &&
+            WaterFlow == SailingGame.Core.RealSea.WaterFlow &&
             Shelter == SailingGame.Core.RealSea.ZoneShelter && ShoalGain == SailingGame.Core.RealSea.ShoalGain && ShoalFoam == SailingGame.Core.RealSea.ShoalFoam &&
             SwellOffset == SailingGame.Core.RealSea.SwellOffset && SwellSpread == SailingGame.Core.RealSea.SwellSpread;
     }

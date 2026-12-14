@@ -92,6 +92,9 @@ namespace SailingGame.Core
         public const float CoastSlower = 6f;
         /// <summary>The keel's resistance to sideways drift, 1/s (before 2026-12-13: the scene's lateralDrag, 1.5).</summary>
         public const float LateralDrag = 0.7f;
+        /// <summary>#164 (M8.13): the hull's drag along and the keel's across are against her speed through the water — her
+        /// speed less this share of the water's own (orbital) velocity under her (before: against the world, 0).</summary>
+        public const float WaterFlow = 1f;
 
         // ------------------------------------------------------------------ the camera (player only, FreeMode)
 

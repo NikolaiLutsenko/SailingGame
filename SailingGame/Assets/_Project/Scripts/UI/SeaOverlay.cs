@@ -25,10 +25,11 @@ namespace SailingGame.UI
         // The player's motion: samples every 0.1 s over the last 30 s
         const int Samples = 300;
         readonly float[] heave = new float[Samples], pitch = new float[Samples], roll = new float[Samples], speed = new float[Samples], heading = new float[Samples],
-            waterAlong = new float[Samples], waterAcross = new float[Samples], waterUp = new float[Samples];
+            way = new float[Samples], waterAlong = new float[Samples], waterAcross = new float[Samples], waterUp = new float[Samples];
         int count, at;
         float nextSample;
         Rigidbody player;
+        ShipBuoyancy playerFloats;
 
         public static bool Blocks(Vector2 guiPoint) => WeatherOverlay.IsOpen && window.Contains(guiPoint);
 
@@ -51,7 +52,7 @@ namespace SailingGame.UI
                 toRecord = false;
                 var sw = OceanFFT.Instance != null ? OceanFFT.Instance.CurrentSwell : default;
                 Debug.Log(System.FormattableString.Invariant(
-                    $"[Sea] overlay: swell ×{SeaTune.SwellHeight:F2} (Hs {sw.height:F2} m), period ×{SeaTune.SwellPeriod:F2} ({sw.period:F1} s), offset {SeaTune.SwellOffset:F0}°, spread ±{SeaTune.SwellSpread:F0}°, wind sea ×{SeaTune.WindSea:F2}, roll from waves {SeaTune.RollFromWaves:F2}, heave mass +{SeaTune.AddedHeave * 100f:F0}%, heave damping {SeaTune.HeaveDamping:F2}, zones: shelter {SeaTune.Shelter:F2}, shoal ×{SeaTune.ShoalGain:F2}, shoal foam {SeaTune.ShoalFoam:F2}"));
+                    $"[Sea] overlay: swell ×{SeaTune.SwellHeight:F2} (Hs {sw.height:F2} m), period ×{SeaTune.SwellPeriod:F2} ({sw.period:F1} s), offset {SeaTune.SwellOffset:F0}°, spread ±{SeaTune.SwellSpread:F0}°, wind sea ×{SeaTune.WindSea:F2}, roll from waves {SeaTune.RollFromWaves:F2}, heave mass +{SeaTune.AddedHeave * 100f:F0}%, heave damping {SeaTune.HeaveDamping:F2}, water flow ×{SeaTune.WaterFlow:F2}, zones: shelter {SeaTune.Shelter:F2}, shoal ×{SeaTune.ShoalGain:F2}, shoal foam {SeaTune.ShoalFoam:F2}"));
                 BattleRecorder.Instance?.WeatherEdited();
             }
             Sample();
@@ -65,7 +66,7 @@ namespace SailingGame.UI
             {
                 player = null;
                 foreach (var p in FindObjectsByType<PlayerShipInput>(FindObjectsSortMode.None))
-                    if (p.isActiveAndEnabled) { player = p.GetComponent<Rigidbody>(); break; }
+                    if (p.isActiveAndEnabled) { player = p.GetComponent<Rigidbody>(); playerFloats = p.GetComponent<ShipBuoyancy>(); break; }
                 count = 0;
                 if (player == null) return;
             }
@@ -83,6 +84,9 @@ namespace SailingGame.UI
             waterAlong[at] = Vector3.Dot(w, fl);
             waterAcross[at] = Vector3.Dot(w, new Vector3(fl.z, 0f, -fl.x));
             waterUp[at] = w.y;
+            // Her way through the water (M8.13): her speed less the flow her hull feels
+            Vector3 flow = playerFloats != null ? playerFloats.WaterFlow : Vector3.zero;
+            way[at] = Vector3.Dot(player.linearVelocity - flow, fl);
             at = (at + 1) % Samples;
             count = Mathf.Min(count + 1, Samples);
         }
@@ -122,7 +126,7 @@ namespace SailingGame.UI
         }
 
         public string MotionLine() => System.FormattableString.Invariant(
-            $"heave σ {Sigma(heave):F2} m · pitch σ {Sigma(pitch):F2}° · roll σ {Sigma(roll):F2}° · speed σ {Sigma(speed):F2} m/s · heading σ {Sigma(heading, true):F2}°  ({count / 10f:F0} s)");
+            $"heave σ {Sigma(heave):F2} m · pitch σ {Sigma(pitch):F2}° · roll σ {Sigma(roll):F2}° · speed σ {Sigma(speed):F2} (through water {Sigma(way):F2}) m/s · heading σ {Sigma(heading, true):F2}°  ({count / 10f:F0} s)");
 
         void OnGUI()
         {
@@ -182,6 +186,7 @@ namespace SailingGame.UI
             if (Tuned(x, ref y, width, "Roll from waves", ref SeaTune.RollFromWaves, 0f, 1f, v => $"{v:F2}")) Edited();
             if (Tuned(x, ref y, width, "Heave mass +", ref SeaTune.AddedHeave, 0f, 1f, v => $"+{v * 100f:F0}%")) Edited();
             if (Tuned(x, ref y, width, "Heave damping", ref SeaTune.HeaveDamping, 0.1f, 1f, v => $"{v:F2}")) Edited();
+            if (Tuned(x, ref y, width, "Water flow ×", ref SeaTune.WaterFlow, 0f, 1.5f, v => $"×{v:F2}")) Edited();
 
             Section(x, ref y, width, "YOUR SHIP, LAST 30 s");
             Label(new Rect(x, y, width, Lh), player != null ? MotionLine() : "no player ship", text, Color.white);

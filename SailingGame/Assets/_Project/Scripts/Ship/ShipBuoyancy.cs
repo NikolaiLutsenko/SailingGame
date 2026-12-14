@@ -67,6 +67,10 @@ namespace SailingGame.Ship
         /// <summary>Metres of water over the buoyancy points (at the keel), their mean, unclamped, this step — what she floats
         /// in, waves and all; design draft when she floats as built (read only: the "sits low" diagnostic, ShipDamage, M3.5).</summary>
         public float MeanSubmergence { get; private set; }
+        /// <summary>#164 (M8.13): the water's own velocity under her, horizontal, m/s — the long waves' orbital flow, the mean
+        /// at her stations' centres along the keel (shorter waves cancel over her length), × SeaTune.WaterFlow. Her drag
+        /// (rb.linearDamping, here) and keel and way (ShipHelmControl) work against her speed through it.</summary>
+        public Vector3 WaterFlow { get; private set; }
 
         // The heavy hull (M8.9): added heave mass share Ca / (1 + Ca)
         float liftRest;   // slow mean of the push off the weights she is known to carry, N
@@ -246,6 +250,7 @@ namespace SailingGame.Ship
                 }
 
             WaterRates(ocean.OceanTime, n);
+            FlowUnder(ocean, across);
 
             float sub = 0f;
             for (int i = 0; i < n; i++) sub += waterAt[i] - worldAt[i].y;
@@ -294,6 +299,28 @@ namespace SailingGame.Ship
             }
 
             WavesAlong(g, across);
+        }
+
+        /// <summary>
+        /// #164 (M8.13): the water's flow under her (<see cref="WaterFlow"/>), and her drag made against it: Unity's linear
+        /// damping takes d·v off each step, so d·flow is given back — her horizontal drag is d·(v − flow).
+        /// </summary>
+        void FlowUnder(OceanFFT ocean, int across)
+        {
+            int n = localPoints.Length, nz = n / across;
+            float share = SeaTune.WaterFlow;
+            if (share <= 0f || nz < 1) { WaterFlow = Vector3.zero; return; }
+            Vector3 sum = Vector3.zero;
+            for (int k = 0; k < nz; k++)
+            {
+                Vector3 c = Vector3.zero;
+                for (int j = 0; j < across; j++) c += worldAt[k * across + j];
+                sum += ocean.GetWaterVelocity(c / across);
+            }
+            sum *= share / nz;
+            sum.y = 0f;
+            WaterFlow = sum;
+            if (sum != Vector3.zero) rb.AddForce(sum * rb.linearDamping, ForceMode.Acceleration);
         }
 
         /// <summary>
