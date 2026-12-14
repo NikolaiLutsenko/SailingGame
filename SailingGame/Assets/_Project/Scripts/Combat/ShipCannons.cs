@@ -74,17 +74,13 @@ namespace SailingGame.Combat
         public bool holdElevationToHorizon = true;
         [Tooltip("How far the barrels can be lowered / raised, degrees (each shot type may raise them less)")]
         public Vector2 elevationLimits = new Vector2(-3f, 15f);
-        [Tooltip("Each gun can be turned this many degrees left / right toward the target")]
-        public float traverseLimit = 6f;
-        /// <summary>M5.9 (HonestFan, the user 2026-12-14): the traverse with the honest fan — real broadside guns trained
-        /// some 10–20° either way, limited by the port; ours 6° was on the careful side.</summary>
+        /// <summary>M5.9 (the honest fan, accepted 2026-12-14, v49): each gun can be turned this many degrees left / right
+        /// toward the target — real broadside guns trained some 10–20° either way, limited by the port. Was the field
+        /// traverseLimit, 6°. A gun that can't bear on the side's aim point (past its traverse) holds its fire and stays
+        /// loaded.</summary>
         public const float HonestTraverse = 12f;
-        /// <summary>The traverse in force: <see cref="HonestTraverse"/> with the honest fan, else <see cref="traverseLimit"/>.</summary>
-        public float TraverseLimit => HonestFan ? HonestTraverse : traverseLimit;
-
-        /// <summary>M5.9 (on trial, ShipAI.Fix.HonestFan — the battle's, both ships): a broadside's gun that can't bear on the
-        /// side's aim point (past its own traverse) holds its fire and stays loaded. Set by BattleManager each battle.</summary>
-        public static bool HonestFan;
+        /// <summary>The traverse in force.</summary>
+        public float TraverseLimit => HonestTraverse;
         const float BearSlack = 0.5f;   // °: a gun bears up to TraverseLimit + this
 
         /// <summary>The gun can turn onto the point (its bearing within ±TraverseLimit, + a hair): M5.9.</summary>
@@ -254,7 +250,7 @@ namespace SailingGame.Combat
 
         /// <summary>
         /// Aim a side at a point on the water. Every gun is laid for it by itself the moment it fires: turned toward it
-        /// (within <see cref="traverseLimit"/>) and raised for its distance, so how high its muzzle is on the waves
+        /// (within <see cref="TraverseLimit"/>) and raised for its distance, so how high its muzzle is on the waves
         /// doesn't scatter the shots.
         /// </summary>
         public void SetAimPoint(Broadside side, Vector3 point, Transform target = null)
@@ -1195,7 +1191,7 @@ namespace SailingGame.Combat
             // orders (the player's zone) are each gun's own point, laid within its traverse — they always fire
             if (holds == null || holds.Length != cannons.Length) holds = new bool[cannons.Length];
             System.Array.Clear(holds, 0, holds.Length);
-            if (HonestFan && side != Broadside.Other && TryGetAimPoint(side, out Vector3 bearOn))
+            if (side != Broadside.Other && TryGetAimPoint(side, out Vector3 bearOn))
             {
                 int bearing = 0, held = 0;
                 for (int i = 0; i < cannons.Length; i++)

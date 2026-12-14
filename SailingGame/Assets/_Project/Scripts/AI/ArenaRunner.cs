@@ -546,8 +546,6 @@ namespace SailingGame.AI
                 battle.ownDifficulty = Level(rLevels);
                 battle.enemyDifficulty = Level(rLevels);
                 DrawFixes(rFixes, out own.fixes, out foe.fixes);
-                // M5.9 (HonestFan): the battle's — on when both ships have it
-                ShipCannons.HonestFan = (own.fixes & foe.fixes & ShipAI.Fix.HonestFan) != 0;
                 battle.battleTime = null; battle.battleState = null; battle.battleClouds = null; battle.battlePrecipitation = null;
                 // The start (distance, bearing, heading) is drawn by BattleManager.Begin, as in the game (M11.4, 2026-12-11; was 300-800 m here)
                 if (view && window.shipCamera != null) { window.shipCamera.target = own.transform; window.shipCamera.SnapToConfigured(); }

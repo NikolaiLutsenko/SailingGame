@@ -430,6 +430,8 @@ namespace SailingGame.AI
             // now (M6.12.10, M6.12.11, M6.3); AngleOnlyIfFiring (1 << 2), GrapeOutOfReach (1 << 3) rejected, code removed.
             // #134: RealSea (1 << 4) accepted 2026-12-13 — the game's sea and hulls now (Core.RealSea, MECHANICS.md M8.9).
             // #142 (2026-12-14): HeadingCost (1 << 8) accepted — plain code now (M6.7, ChooseHeading).
+            // #114 #127 (Serhii; accepted by the user 2026-12-14, v49): GunLaying (1 << 8), AimCone (1 << 9), HonestFan (1 << 10)
+            // — plain code now: the player aims at a point with the broadside's cone (M10.8), the honest fan for both ships (M5.9).
             // The bits of the values left are kept as they were (PlayerPrefs keep names; the arena draws in value order).
             /// <summary>M6.7.1 (#133, the user's battle 2026-12-13: circling, she kept him abeam, he "never turns enough"): the
             /// helm reckons with the turn of the heading he wants — the easing term is (his yaw rate − that heading's rate) ×
@@ -439,32 +441,6 @@ namespace SailingGame.AI
                 "Коли курс, якого бот хоче, сам повертає (ворог кружляє довкола), бот кладе кермо з урахуванням цього " +
                 "повороту, а не відпускає його завчасно, — і не відстає від борту ворога.")]
             HelmTrack = 1 << 6,
-            /// <summary>M10.8 (#114 #127, the user's design 2026-12-14), the player's ship only: aiming at a point — bearing and
-            /// range on the water under the mouse plus a height (wheel); RMB locks it in the ship's frame and the broadside's
-            /// guns fire as ordered for it (Combat/GunLaying). Refused by the arena's keys (<see cref="PlayerOnly"/>).</summary>
-            [FixNote("Наведення в точку",
-                "Ціль — точка в повітрі в зоні борту: колесо — висота, Ctrl+колесо — зум, ПКМ — зафіксувати точку, гармати " +
-                "стріляють туди, куди їх навели. Tab — фокус на ворогові, клік колесом — приціл з палуби.")]
-            GunLaying = 1 << 8,
-            /// <summary>M10.8 (#114 #127, step 3), the player's ship only, with <see cref="GunLaying"/> (alone it does nothing):
-            /// a side with a locked aim and loaded shows its broadside's cone — one see-through surface from its guns along the
-            /// mean arc through the zone (as wide as the spread now) and on to the water; denser — more visible; a line where it
-            /// meets the water and where it passes through a ship. Refused by the arena's keys (<see cref="PlayerOnly"/>).</summary>
-            [FixNote("Конус залпу",
-                "Лише разом із «Наведення в точку» (без неї не діє). Коли точку зафіксовано і борт заряджений, від гармат через " +
-                "зону тягнеться прозорий конус залпу до води: що щільніше лягають ядра, то він видніший; світла лінія — де він " +
-                "торкається води й де проходить крізь корабель.")]
-            AimCone = 1 << 9,
-            /// <summary>M5.9 (#114 #127, the user's design 2026-12-14), the battle's (both ships, bot and player): the honest
-            /// fan — a broadside's guns that can't bear on its aim point (past their own traverse, ±12° with it, ShipCannons.HonestTraverse)
-            /// hold their fire and stay loaded; the bot sees a side in arc while any of its guns bears and weighs the shot by
-            /// the share of guns that bear (his aiming as before). Was: the arc was the middle gun's ±7°, and a gun past its
-            /// traverse fired at its limit, wide.</summary>
-            [FixNote("Чесне віяло",
-                "Для обох кораблів, і бота, і гравця. Гармата, що не дістає точки прицілу своїм поворотом, у залпі мовчить " +
-                "і лишається зарядженою. Бот стріляє, щойно ворога бачить хоч частина гармат борту, і зважує постріл часткою " +
-                "гармат, що дістають; цілиться, як раніше. Гравцеві віяло й зона малюються за справжніми межами гармат.")]
-            HonestFan = 1 << 10,
         }
 
         /// <summary>
@@ -515,9 +491,9 @@ namespace SailingGame.AI
 
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
-        public static readonly Fix Implemented = Fix.HelmTrack | Fix.GunLaying | Fix.AimCone | Fix.HonestFan;
+        public static readonly Fix Implemented = Fix.HelmTrack;
         /// <summary>Fixes of the player's own controls and looks (M10.8): the arena has no player, its keys refuse them; the bots never have them.</summary>
-        public static readonly Fix PlayerOnly = Fix.GunLaying | Fix.AimCone;
+        public static readonly Fix PlayerOnly = Fix.None;
 
         /// <summary>This ship's fixes on trial (the arena sets them before each battle; in the game <see cref="DefaultFixes"/>).
         /// Not serialized on purpose: a scene's value beats the code's (so the tactical repair's risk ×1.4 got lost in v40).</summary>
@@ -6396,9 +6372,8 @@ namespace SailingGame.AI
 
                 // Clearly out of this side's arc or reach: no ballistics this frame
                 Vector3 raw = Flat(point - muzzle);
-                // M5.9 (HonestFan): the arc is any of the side's guns', not the middle one's
-                bool farOff = ShipCannons.HonestFan ? cannons.BearingGuns(side, point, out _, 15f) == 0
-                                                    : Vector3.Angle(Flat(cannons.FireLine(gun)), raw) > cannons.TraverseLimit + 15f;
+                // M5.9 (the honest fan): the arc is any of the side's guns', not the middle one's
+                bool farOff = cannons.BearingGuns(side, point, out _, 15f) == 0;
                 if (raw.sqrMagnitude < 1f || raw.magnitude > range[(int)a.kind] * 1.2f || farOff)
                 {
                     noShot[s] = $"far off: {Vector3.Angle(Flat(cannons.FireLine(gun)), raw):F0}° from the guns, {raw.magnitude:F0} m";
@@ -6462,7 +6437,6 @@ namespace SailingGame.AI
                 // M5.9 (HonestFan): in arc while any gun bears; the shot weighed by the share that bears (the rest hold fire)
                 float bearShare = 1f;
                 bool shareFalling = false;
-                if (ShipCannons.HonestFan)
                 {
                     int bearing = cannons.BearingGuns(side, p, out int firable);
                     bearShare = firable > 0 ? bearing / (float)firable : 0f;
@@ -6506,7 +6480,7 @@ namespace SailingGame.AI
                 helm.AimAt(side, p);
                 if (!good)
                 {
-                    noShot[s] = !inArc ? (ShipCannons.HonestFan ? "out of arc: no gun bears" : $"out of arc {off:F1}° (limit {cannons.TraverseLimit:F0}°)")
+                    noShot[s] = !inArc ? "out of arc: no gun bears"
                               : !inReach ? $"out of reach {dist:F0} m of {range[(int)a.kind] * 0.95f:F0}"
                               : Mathf.Max(chance, settled) < need ? $"hit chance only {Mathf.Max(chance, settled) * 100f:F0}% (wants {need * 100f:F0}%)"
                               : "a friend in the way";
@@ -6532,8 +6506,7 @@ namespace SailingGame.AI
                 // chance" volleys at 400 m and x4 spread, 0 hits of 15)
                 if (bloomNow > wantBloom)
                 {
-                    bool leaving = ShipCannons.HonestFan ? bearShare < 1f && shareFalling
-                                                         : Mathf.Abs(off) > cannons.TraverseLimit - 0.5f;
+                    bool leaving = bearShare < 1f && shareFalling;
                     float waited = Time.time - goodSince[s] - difficulty.reactionTime;
                     bool tooLong = waited > cannons.SecondsToConverge(side, 1f, wantBloom) + 3f;
                     // He waits only while too many of the balls that would hit converged go wide now: his nerve's share

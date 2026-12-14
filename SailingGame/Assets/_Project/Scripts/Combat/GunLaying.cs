@@ -133,10 +133,8 @@ namespace SailingGame.Combat
             if (!playerGuns.TryGetComponent(out GunLaying g)) g = playerGuns.gameObject.AddComponent<GunLaying>();
             g.enabled = true;
             active = g;
-            g.coneOn = (SailingGame.AI.ShipAI.DefaultFixes & SailingGame.AI.ShipAI.Fix.AimCone) != 0;
             g.Begin();
-            Debug.Log($"[GunLaying] on for {playerGuns.name} (on trial, M10.8): aim height 0..{MaxAimHeight:F0} m" +
-                      (g.coneOn ? ", the broadside's cone on (AimCone)" : ""));
+            Debug.Log($"[GunLaying] on for {playerGuns.name} (M10.8): aim height 0..{MaxAimHeight:F0} m, the broadside's cone on");
         }
 
         void Awake()
@@ -844,7 +842,7 @@ namespace SailingGame.Combat
                 Vector3 q = m + dir * Vector3.Dot(p - m, dir);
                 if (ripple) q += RippleShift(q, cannons.MeanRippleDelay(order));
                 order++;
-                if (ShipCannons.HonestFan) Face(side, b.P);   // ShapePoint turned it to the gun's point
+                Face(side, b.P);   // ShapePoint turned it to the gun's point
                 float x = AlongX(b.P, q), y = p.y - b.P.y;
                 b.x0 = Mathf.Min(b.x0, x); b.x1 = Mathf.Max(b.x1, x);
                 b.y0 = Mathf.Min(b.y0, y); b.y1 = Mathf.Max(b.y1, y);
@@ -1285,7 +1283,7 @@ namespace SailingGame.Combat
             return 0f;
         }
 
-        bool coneOn;   // this battle's fixes have AimCone (with GunLaying)
+        const bool coneOn = true;   // the broadside's cone: accepted 2026-12-14 (was the trial flag AimCone)
         Material coneMaterial;
         bool coneNoShader;
         readonly Mesh[] coneMesh = new Mesh[2];
@@ -1804,7 +1802,7 @@ namespace SailingGame.Combat
         bool PivotOf(Broadside side, out Vector3 O)
         {
             O = Vector3.zero;
-            if (!ShipCannons.HonestFan || side == Broadside.Other) return false;
+            if (side == Broadside.Other) return false;
             int s = (int)side;
             if (pivotFrame[s] != Time.frameCount)
             {
