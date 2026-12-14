@@ -210,8 +210,7 @@ namespace SailingGame.CameraControl
             // the pad's ✕ (#155, M10.9): tapped — 40 → 90 → 220 → 40 m (on the deck: off it to 40 m); held — the deck and back
             if (frame.deck && GunLaying.KeysOn)
             {
-                frame.click = true;   // held ✕: the deck, or off it to the near step
-                if (Mode == CameraMode.Aim) free.PadNear();
+                frame.click = true;   // held ✕: the deck, or off it back to the view as it was (angle, height, distance; #166)
             }
             else if (frame.zoomStep && GunLaying.KeysOn)
             {

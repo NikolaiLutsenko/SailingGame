@@ -37,7 +37,9 @@ namespace SailingGame.Core
         int sentTrigger = -1;                    // 0 off, 1 weapon
         byte sequence;
         Gamepad device;
-        int reportSize;                          // DualSense: 48 over USB, 78 over Bluetooth; 0 — not a DualSense
+        int reportSize;                          // DualSense: the device's output report length (48 USB, 547 Bluetooth); 0 — not a DualSense
+        bool bluetooth;                          // the DualSense's Bluetooth report (0x31, CRC) in place of USB's (0x02)
+        int sendsLogged;
         ShipDamage playerDamage;
         ShipCannons playerGuns;
         float nextFind;
@@ -124,8 +126,12 @@ namespace SailingGame.Core
             {
                 int size = 48;
                 try { size = HID.HIDDeviceDescriptor.FromJson(pad.description.capabilities).outputReportSize; } catch { }
-                reportSize = size >= 78 ? 78 : 48;
-                Debug.Log($"[Haptics] {pad.displayName}: own DualSense reports over {(reportSize == 78 ? "Bluetooth" : "USB")} (output report {size} bytes)");
+                // Windows writes a HID output report only at the device's whole output length: over Bluetooth it is 547 (the
+                // largest report), so the 78 bytes of 0x31 go padded with zeros (#166: sent as 78, nothing reached the pad)
+                reportSize = Mathf.Clamp(size, 48, HidOut.MaxReport);
+                bluetooth = size >= 78;
+                sendsLogged = 0;
+                Debug.Log($"[Haptics] {pad.displayName}: own DualSense reports over {(bluetooth ? "Bluetooth" : "USB")} (output report {size} bytes, sent as {reportSize})");
             }
             else if (pad != null) Debug.Log($"[Haptics] {pad.displayName}: motors only (no trigger effects)");
         }
@@ -158,8 +164,8 @@ namespace SailingGame.Core
             }
             else p[10] = 0x05;   // off: no resistance
 
-            var report = new byte[80];
-            if (reportSize == 48)
+            var report = new byte[reportSize];
+            if (!bluetooth)
             {
                 report[0] = 0x02;
                 System.Array.Copy(p, 0, report, 1, 47);
@@ -173,8 +179,14 @@ namespace SailingGame.Core
                 uint crc = Crc32(report, 74);
                 report[74] = (byte)crc; report[75] = (byte)(crc >> 8); report[76] = (byte)(crc >> 16); report[77] = (byte)(crc >> 24);
             }
-            var cmd = HidOut.Create(report, reportSize);
-            device.ExecuteCommand(ref cmd);
+            var cmd = HidOut.Create(report);
+            long result = device.ExecuteCommand(ref cmd);
+            // the first sends and every failure (a few): whether the pad takes the reports at all
+            if (sendsLogged < 3 || (result < 0 && sendsLogged < 10))
+            {
+                sendsLogged++;
+                Debug.Log($"[Haptics] report {reportSize} bytes (motors {l:F2} / {h:F2}, trigger {trigger}) → {result}");
+            }
         }
 
         /// <summary>The DualSense's Bluetooth CRC: CRC-32 over 0xA2 (the output header) and the report's first <paramref name="n"/> bytes.</summary>
@@ -193,32 +205,21 @@ namespace SailingGame.Core
             return crc;
         }
 
-        /// <summary>A raw HID output report as a device command (no unsafe code: the bytes in ulongs).</summary>
-        [StructLayout(LayoutKind.Explicit, Size = InputDeviceCommand.BaseCommandSize + 80)]
+        /// <summary>A raw HID output report as a device command; its bytes written through a span (no unsafe code).</summary>
+        [StructLayout(LayoutKind.Explicit, Size = InputDeviceCommand.BaseCommandSize + MaxReport)]
         struct HidOut : IInputDeviceCommandInfo
         {
+            public const int MaxReport = 560;   // the DualSense over Bluetooth on Windows: 547
             static FourCC Type => new FourCC('H', 'I', 'D', 'O');
             public FourCC typeStatic => Type;
             [FieldOffset(0)] public InputDeviceCommand baseCommand;
-            [FieldOffset(InputDeviceCommand.BaseCommandSize + 0)] ulong b0;
-            [FieldOffset(InputDeviceCommand.BaseCommandSize + 8)] ulong b1;
-            [FieldOffset(InputDeviceCommand.BaseCommandSize + 16)] ulong b2;
-            [FieldOffset(InputDeviceCommand.BaseCommandSize + 24)] ulong b3;
-            [FieldOffset(InputDeviceCommand.BaseCommandSize + 32)] ulong b4;
-            [FieldOffset(InputDeviceCommand.BaseCommandSize + 40)] ulong b5;
-            [FieldOffset(InputDeviceCommand.BaseCommandSize + 48)] ulong b6;
-            [FieldOffset(InputDeviceCommand.BaseCommandSize + 56)] ulong b7;
-            [FieldOffset(InputDeviceCommand.BaseCommandSize + 64)] ulong b8;
-            [FieldOffset(InputDeviceCommand.BaseCommandSize + 72)] ulong b9;
 
-            public static HidOut Create(byte[] r, int size)
+            public static HidOut Create(byte[] r)
             {
-                ulong U(int i) => System.BitConverter.ToUInt64(r, i * 8);
-                return new HidOut
-                {
-                    baseCommand = new InputDeviceCommand(Type, InputDeviceCommand.BaseCommandSize + size),
-                    b0 = U(0), b1 = U(1), b2 = U(2), b3 = U(3), b4 = U(4), b5 = U(5), b6 = U(6), b7 = U(7), b8 = U(8), b9 = U(9),
-                };
+                var cmd = new HidOut { baseCommand = new InputDeviceCommand(Type, InputDeviceCommand.BaseCommandSize + r.Length) };
+                var bytes = System.Runtime.InteropServices.MemoryMarshal.AsBytes(System.Runtime.InteropServices.MemoryMarshal.CreateSpan(ref cmd, 1));
+                new System.ReadOnlySpan<byte>(r).CopyTo(bytes.Slice(InputDeviceCommand.BaseCommandSize));
+                return cmd;
             }
         }
     }
