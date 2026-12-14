@@ -258,8 +258,40 @@ namespace SailingGame.Combat
             orderDist[gun] = distance;
         }
 
+        /// <summary>GunLaying: gun <paramref name="gun"/>'s order (false — none: it lays itself).</summary>
+        public bool TryGetOrder(int gun, out float elevationDeg, out float yaw, out float distance)
+        {
+            elevationDeg = yaw = distance = float.NaN;
+            if (orderElev == null || gun < 0 || gun >= orderElev.Length || float.IsNaN(orderElev[gun])) return false;
+            elevationDeg = orderElev[gun]; yaw = orderYaw[gun]; distance = orderDist[gun];
+            return true;
+        }
+
         /// <summary>GunLaying off: the guns lay themselves for the aim point again.</summary>
         public void ClearOrders() => orderElev = orderYaw = orderDist = null;
+
+        /// <summary>GunLaying: how far the aim moves from one point to another as the ship sees it, degrees — the swing measure
+        /// of the convergence (bearing + elevation + the distance's share × <see cref="rangeRateDegrees"/>, M5.6).</summary>
+        public float LayChange(Vector3 from, Vector3 to)
+        {
+            Vector3 Lay(Vector3 p)
+            {
+                Vector3 d = p - transform.position;
+                float flat = new Vector2(d.x, d.z).magnitude;
+                return new Vector3(Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg, Mathf.Atan2(d.y, Mathf.Max(flat, 1f)) * Mathf.Rad2Deg, flat);
+            }
+            Vector3 a = Lay(from), b = Lay(to);
+            return Mathf.Abs(Mathf.DeltaAngle(a.x, b.x)) + Mathf.Abs(b.y - a.y) + Mathf.Abs(b.z - a.z) / Mathf.Max(a.z, 20f) * rangeRateDegrees;
+        }
+
+        /// <summary>GunLaying: the side's crews re-lay as if its aim jerked this many degrees at once (a new shape of the
+        /// convergence round the same aim point, M10.8): one frame's swing, then it spreads and converges as for any jerk.</summary>
+        public void Jerk(Broadside side, float degrees)
+        {
+            if (side != Broadside.Other && degrees > 0f) pendingJerk[(int)side] += degrees;
+        }
+
+        readonly float[] pendingJerk = new float[2];
 
         /// <summary>How far a side's reload has got, 0..1 (1 = loaded; 0 while its broadside is still going off). The side's
         /// guns load together (one reload per side), so this is also the share of them loaded.</summary>
@@ -444,6 +476,8 @@ namespace SailingGame.Combat
                     lastLay[s] = lay;
                     hasLay[s] = true;
                 }
+                raw += pendingJerk[s] / dt;   // GunLaying: a new shape of the lock (Jerk); 0 otherwise
+                pendingJerk[s] = 0f;
                 swingRate[s] = Mathf.Lerp(swingRate[s], raw, k);
                 // Spreads gradually, the faster the swing the faster; converges all the while: d(b)/dt = -2 sqrt(b) / T
                 float b = Mathf.Clamp01(bloom[s] + BloomGrowth(swingRate[s] + roll * rollRateWeight) * dt);

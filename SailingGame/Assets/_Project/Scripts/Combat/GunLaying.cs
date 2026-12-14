@@ -14,8 +14,10 @@ namespace SailingGame.Combat
     /// height above the sea, 0 .. the tallest mast top of the game's ships. The height is held under what the side's guns
     /// can reach at that range (highest live gun at its top elevation .. lowest at its lowest, the loaded shot).
     /// RMB locks the point in the ship's frame (bearing from her heading, range, height): it turns and moves with her.
-    /// Each gun of that broadside is ordered an elevation and a traverse for it (<see cref="ShipCannons.SetOrder"/>) and
-    /// fires so until the next lock; at a battle's start every gun is at 0° / 0°.
+    /// The side converges on its kept shape on that point (W both ways along the target, H up; an RMB drag sets a new one),
+    /// widened where its guns can't turn that far: each gun of that broadside is ordered an elevation and a traverse for its own point of it
+    /// (<see cref="ShipCannons.SetOrder"/>) and fires so until the next lock; at a battle's start every gun is at 0°,
+    /// turned to its point of the base shape (a horizontal line half the side's gun span long).
     /// Third-person views only; from the deck <see cref="ShipAiming"/> aims the old way and its shot becomes the order.
     /// </summary>
     [RequireComponent(typeof(ShipCannons))]
@@ -47,12 +49,36 @@ namespace SailingGame.Combat
         // Pure red. The mesh colour goes to the shader as linear, so 0.04 showed as ~0.22 on screen: pink (user 2026-12-14, twice)
         static readonly Color CeilingColor = new Color(1f, 0f, 0f, 1f);
         const int LabelSize = 12;                                                  // px (user 2026-12-14: 15 was too big)
+        // The shape of the convergence (step 2): RMB press → drag → let go = a line from the pressed point
+        const float DragSlop = 10f;     // px: the cursor moved less than this from the press — a click; each of W, H under it stays 0
+        const float DeckTie = 0.5f;     // m: guns this close in height are one deck
+        const float MinSize = 0.25f;    // m: a W or H under this is none
+        const float DoubleClick = 0.3f; // s: a second RMB press this soon after a click — a double click (the base shape)
+        const float ShapePixels = 0.9f; // the locked zone's outline, px
+        static readonly Color ZoneLineColor = new Color(0.72f, 0.74f, 0.77f, 0.6f);   // grey: the locked zone's outline
+        static readonly Color ZoneFillColor = new Color(0.72f, 0.74f, 0.77f, 0.16f);  // the cursor's zone, filled, no outline
 
         /// <summary>The player's ship has it this battle: the camera's keys change (Tab, wheel-button click, Ctrl + wheel).</summary>
         public static bool KeysOn => active != null && active.isActiveAndEnabled;
         static GunLaying active;
 
-        struct Lock { public bool set; public Vector3 local; public float height; public int version; }
+        /// <summary>A side's lock in the ship's frame (heading only): the aim point c (x, z on the water, y = height over the
+        /// sea) and the shape the guns converge on round it (W both ways along the target, H up from c; zero — the point).</summary>
+        struct Lock { public bool set; public Vector3 c; public Vector2 shape; public int version; }
+
+        // The RMB gesture: the press locked the aim point; dragged past DragSlop, the release sets the side's new shape
+        bool pressing, dragShown;
+        float pressTime, lastClickTime = float.NegativeInfinity;
+        Vector2 lastClickPos;
+        Broadside lastClickSide = Broadside.Other;
+        Broadside dragSide;
+        Vector2 pressCursor;
+        Vector3 pressPoint;   // ship frame, y = height over the sea
+        float endSolveTime = float.NegativeInfinity;
+        float[] placeX = new float[0], placeY = new float[0], zoneX = new float[0], zoneY = new float[0], effX = new float[0], effY = new float[0], keyH = new float[0], keyF = new float[0];
+        System.Comparison<int> byHeight, byDeckThenFore, byFore;   // made once: no garbage a frame
+        int[] deckOf = new int[0], rowOf = new int[0];
+        readonly List<int> ranked = new List<int>(64);
 
         ShipCannons cannons;
         ShipHelmControl helm;
@@ -61,6 +87,7 @@ namespace SailingGame.Combat
         Camera cam;
         SailingGame.CameraControl.ShipCamera shipCamera;
         readonly Lock[] locks = new Lock[2];
+        readonly Vector3[] lockMark = new Vector3[2];   // where each lock's ring was drawn (its zone's centre)
         readonly int[] solvedVersion = { -1, -1 }, solvedAmmo = { -1, -1 };
         int lockCounter;
         float setHeight;          // what the wheel set, m above the sea (remembered; the shown point is held under the reach)
@@ -116,9 +143,15 @@ namespace SailingGame.Combat
                 solvedVersion[s] = solvedAmmo[s] = -1;
                 cannons.ClearAimPoint((Broadside)s);
             }
+            // Every gun at 0°; each side's guns turned to its base shape (a horizontal line half its gun span long)
+            EnsureArrays();
             for (int i = 0; i < cannons.cannons.Length; i++) cannons.SetOrder(i, 0f, 0f, float.NaN);
+            float sea = OceanFFT.Instance != null ? OceanFFT.Instance.SeaLevel : 0f;
+            LayBase(Broadside.Port, sea);
+            LayBase(Broadside.Starboard, sea);
             setHeight = 0f;
             hasCandidate = false;
+            pressing = dragShown = false;
         }
 
         void OnDisable()
@@ -186,14 +219,19 @@ namespace SailingGame.Combat
             // The order goes on whatever the view: re-laid for a new lock or another shot (not mid-broadside), and the
             // locked point is the side's aim (convergence, M5.6, sees it ride with the ship)
             bool onDeck = shipCamera != null && shipCamera.Mode == SailingGame.CameraControl.CameraMode.Aim;
+            EnsureArrays();
             for (int s = 0; s < 2; s++)
             {
                 if (!locks[s].set) continue;
                 var side = (Broadside)s;
                 if (solvedVersion[s] != locks[s].version || solvedAmmo[s] != cannons.LoadedAmmoIndex(side)) Order(side, sea);
-                if (!onDeck) AimAt(side, ToWorld(locks[s], sea));
+                if (!onDeck) AimAt(side, ZoneBox(side, locks[s].c, locks[s].shape, sea).centre);   // the zone's centre
             }
-            if (SailingGame.CameraControl.ShipCamera.Flying || onDeck) return;   // free flight: nothing; the deck: ShipAiming
+            if (SailingGame.CameraControl.ShipCamera.Flying || onDeck)   // free flight: nothing; the deck: ShipAiming
+            {
+                pressing = dragShown = false;   // a drag cut off by the view: the pressed point stays locked
+                return;
+            }
             using var perf = PerfTimer.Measure("GunLaying");
             var mouse = Mouse.current;
             if (mouse == null) return;
@@ -228,8 +266,30 @@ namespace SailingGame.Combat
             if (hasCandidate)
             {
                 SolveReach(sea);
-                // RMB: lock (in the active pause too: it is an order); LMB: fire the side facing the cursor
-                if (free && !looking && mouse.rightButton.wasPressedThisFrame) LockAt(candSide, candidate, shownHeight, sea);
+                // RMB press: lock the point (in the active pause too: it is an order) — a click ends there; dragged, the
+                // release sets the side's new shape (below). A double click (the second press soon after a click, near it,
+                // same side): no lock, the side's shape back to the base, the guns on the order they had before the first
+                // click. LMB: fire the side facing the cursor
+                if (free && !looking && mouse.rightButton.wasPressedThisFrame)
+                {
+                    float now = Time.unscaledTime;
+                    if (now - lastClickTime <= DoubleClick && (pos - lastClickPos).magnitude < DragSlop && candSide == lastClickSide)
+                    {
+                        lastClickTime = float.NegativeInfinity;
+                        Unlock(candSide);
+                    }
+                    else
+                    {
+                        SaveOrders(candSide);
+                        pressTime = now;
+                        LockAt(candSide, candidate, shownHeight, sea);
+                        pressing = true; dragShown = false;
+                        dragSide = candSide;
+                        pressCursor = pos;
+                        pressPoint = locks[(int)candSide].c;
+                        endSolveTime = float.NegativeInfinity;
+                    }
+                }
                 if (free && !looking && aiming != null && aiming.fireWithLeftMouse && mouse.leftButton.wasPressedThisFrame &&
                     !SailingGame.AI.BattleManager.PlayerFireHeld && !SailingGame.UI.ActivePause.On)
                 {
@@ -237,6 +297,7 @@ namespace SailingGame.Combat
                     else cannons.Fire(candSide, true);
                 }
             }
+            if (pressing) Drag(mouse, pos, looking, sea);
             if (!Looks.Off) Draw(sea);
         }
 
@@ -294,10 +355,11 @@ namespace SailingGame.Combat
             return q;
         }
 
-        Vector3 ToWorld(in Lock l, float sea)
+        /// <summary>A point of the ship's frame (y = height over the sea) in the world.</summary>
+        Vector3 World(Vector3 local, float sea)
         {
-            Vector3 w = transform.position + Heading() * l.local;
-            w.y = sea + l.height;
+            Vector3 w = transform.position + Heading() * new Vector3(local.x, 0f, local.z);
+            w.y = sea + local.y;
             return w;
         }
 
@@ -365,11 +427,32 @@ namespace SailingGame.Combat
         /// <summary>The set height held between the floor and the ceiling. The same in the frames between two workings-out
         /// (they used to skip the floor, so near the side the point jumped between 0 and the floor every few frames, user
         /// 2026-12-14); a floor under <see cref="FloorDeadband"/> m (the gun's heave on the waves) is not held at all.</summary>
-        float ShownHeight()
+        float ShownHeight() => outOfReach ? 0f : HoldHeight(setHeight, floorHeight, ceiling);
+
+        static float HoldHeight(float h, float floor, float ceil) =>
+            Mathf.Clamp(h, floor > FloorDeadband ? Mathf.Min(floor, ceil) : 0f, ceil);
+
+        /// <summary>How high and how low the side's guns reach over a point on the water, m over a calm sea (the highest live
+        /// gun at its top elevation, the lowest at its lowest, the loaded shot); false — out of reach.</summary>
+        bool Limits(Broadside side, Vector3 water, out float floor, out float ceil)
         {
-            if (outOfReach) return 0f;
-            float floor = floorHeight > FloorDeadband ? Mathf.Min(floorHeight, ceiling) : 0f;
-            return Mathf.Clamp(setHeight, floor, ceiling);
+            floor = ceil = 0f;
+            TopAndLow(side, out var top, out var low);
+            if (top == null) return false;
+            var ammo = cannons.LoadedAmmo(side);
+            Vector2 lim = cannons.ElevationLimits(ammo);
+            RangeYaw(top, water, out float r, out float y);
+            float hi = cannons.HeightAtRange(top, ammo, lim.y, y, r);
+            RangeYaw(low, water, out r, out y);
+            float lo = cannons.HeightAtRange(low, ammo, lim.x, y, r);
+            // Heights over a calm sea: from the muzzle's height over its own waterline, not where the ship's heave has it
+            // now (the floor near the side used to jump 0 ↔ 1–2 m with every wave, user 2026-12-14)
+            hi = CalmHeight(top, hi);
+            lo = CalmHeight(low, lo);
+            if (float.IsInfinity(hi) || float.IsNaN(hi) || hi < 0f) return false;
+            ceil = hi;
+            floor = float.IsInfinity(lo) || float.IsNaN(lo) ? 0f : Mathf.Max(0f, lo);
+            return true;
         }
 
         void SolveReach(float sea)
@@ -398,22 +481,12 @@ namespace SailingGame.Combat
                     fanOuter = cannons.RangeAt(top, ammo, lim.y, 0f, 0f);
                     fanInner = Mathf.Clamp(cannons.RangeAt(low, ammo, lim.x, 0f, 0f), 0f, fanOuter * 0.9f);
                 }
-                RangeYaw(top, candidate, out float r, out float y);
-                float hi = cannons.HeightAtRange(top, ammo, lim.y, y, r);
-                RangeYaw(low, candidate, out r, out y);
-                float lo = cannons.HeightAtRange(low, ammo, lim.x, y, r);
-                // Heights over a calm sea: from the muzzle's height over its own waterline, not where the ship's heave has it
-                // now (the floor near the side used to jump 0 ↔ 1–2 m with every wave, user 2026-12-14)
-                hi = CalmHeight(top, hi);
-                lo = CalmHeight(low, lo);
-                outOfReach = float.IsInfinity(hi) || float.IsNaN(hi) || hi < 0f;
-                ceiling = outOfReach ? 0f : hi;
-                floorHeight = float.IsInfinity(lo) || float.IsNaN(lo) ? 0f : Mathf.Max(0f, lo);
+                outOfReach = !Limits(candSide, candidate, out floorHeight, out ceiling);
                 shownHeight = ShownHeight();
             }
         }
 
-        /// <summary>The deck view's shot (ShipAiming, aimed the old way): the point becomes the side's order.</summary>
+        /// <summary>The deck view's shot (ShipAiming, aimed the old way): the point becomes the side's order (its shape kept).</summary>
         public void OrderAt(Broadside side, Vector3 point)
         {
             if (side == Broadside.Other) return;
@@ -421,14 +494,347 @@ namespace SailingGame.Combat
             LockAt(side, point, Mathf.Max(0f, point.y - sea), sea);
         }
 
-        /// <summary>Locks a side's point (clamped into its fan) and orders its guns at once, unless a broadside is still going off.</summary>
+        // ------------------------------------------------------------------ the shape of the convergence (step 2)
+
+        /// <summary>Each side's shape, kept until a drag sets another: x = W, half the width along the target (both ways),
+        /// y = H, the height up from the aim point (never below it), m; zero = a point. At a battle's start W = a quarter of
+        /// the side's gun span (a horizontal line half the span long), H = 0.</summary>
+        readonly Vector2[] shapes = new Vector2[2];
+
+        /// <summary>The side's shape now: the one being dragged, else the kept one.</summary>
+        Vector2 CurrentShape(Broadside side) => pressing && dragShown && side == dragSide ? dragShape : shapes[(int)side];
+
+        /// <summary>The side's frame on the water (ship frame, flat): the mean muzzle, the line of fire, along (to the bow).</summary>
+        struct SideFrame { public bool ok; public Vector3 refPos, dir, along; public float gMin, gMax; }
+
+        SideFrame Frame(Broadside side)
+        {
+            var f = new SideFrame();
+            Quaternion inv = Quaternion.Inverse(Heading());
+            Vector3 dir = Vector3.zero;
+            int n = 0;
+            for (int i = 0; i < cannons.cannons.Length; i++)
+            {
+                var c = cannons.cannons[i];
+                if (c.side != side || c.pivot == null) continue;
+                f.refPos += ToShip(c.MuzzlePosition);
+                dir += inv * cannons.FireLine(c);
+                n++;
+            }
+            if (n == 0) return f;
+            f.ok = true;
+            f.refPos /= n;
+            dir.y = 0f;
+            f.dir = dir.sqrMagnitude > 1e-6f ? dir.normalized : Vector3.right;
+            f.along = Vector3.Cross(Vector3.up, f.dir);
+            if (f.along.z < 0f) f.along = -f.along;
+            f.gMin = float.MaxValue; f.gMax = float.MinValue;
+            for (int i = 0; i < cannons.cannons.Length; i++)
+            {
+                var c = cannons.cannons[i];
+                if (c.side != side || c.pivot == null) continue;
+                float g = Vector3.Dot(ToShip(c.MuzzlePosition) - f.refPos, f.along);
+                f.gMin = Mathf.Min(f.gMin, g); f.gMax = Mathf.Max(f.gMax, g);
+            }
+            return f;
+        }
+
+        /// <summary>
+        /// Each live gun's place on the side's shape: x −1 (stern end) .. +1 (bow end), y 0 (the aim point) .. 1 (the top);
+        /// the rest at the aim point. Guns within <see cref="DeckTie"/> m of height are one deck. A width only: all by position
+        /// along the hull, the foremost at the bow end. A height only: by height, the lowest deck at the point and the highest
+        /// at the top (fore to aft within a deck). Both: each deck a row (lowest at the point, highest at the top; a ship with
+        /// one deck — two rows, every other gun), across its row by position. Evenly spread.
+        /// </summary>
+        void Places(Broadside side, Vector2 shape, float[] px, float[] py)
+        {
+            int len = cannons.cannons.Length;
+            for (int i = 0; i < len; i++) px[i] = py[i] = 0f;
+            ranked.Clear();
+            for (int i = 0; i < len; i++)
+            {
+                var c = cannons.cannons[i];
+                if (c.side != side || c.pivot == null || !cannons.CanFire(i)) continue;
+                Vector3 m = transform.InverseTransformPoint(c.MuzzlePosition);   // the hull's own frame: no roll noise
+                keyH[i] = m.y; keyF[i] = m.z;
+                ranked.Add(i);
+            }
+            int n = ranked.Count;
+            bool wide = shape.x > MinSize, tall = shape.y > MinSize;
+            if (n == 0 || (!wide && !tall)) return;
+            byHeight ??= (i, j) => keyH[i].CompareTo(keyH[j]);
+            byDeckThenFore ??= (i, j) => deckOf[i] != deckOf[j] ? deckOf[i].CompareTo(deckOf[j]) : keyF[j].CompareTo(keyF[i]);
+            byFore ??= (i, j) => keyF[j].CompareTo(keyF[i]);
+            ranked.Sort(byHeight);
+            int decks = 1;
+            for (int k = 0; k < n; k++)
+            {
+                if (k > 0 && keyH[ranked[k]] - keyH[ranked[k - 1]] > DeckTie) decks++;
+                deckOf[ranked[k]] = decks - 1;
+            }
+            if (tall && !wide)
+            {
+                ranked.Sort(byDeckThenFore);
+                for (int k = 0; k < n; k++) py[ranked[k]] = n == 1 ? 0f : k / (float)(n - 1);
+                return;
+            }
+            ranked.Sort(byFore);   // the foremost first
+            int rows = !tall ? 1 : decks >= 2 ? decks : 2;
+            for (int k = 0; k < n; k++) rowOf[ranked[k]] = !tall ? 0 : decks >= 2 ? deckOf[ranked[k]] : k % 2;
+            for (int r = 0; r < rows; r++)
+            {
+                int m = 0, k = 0;
+                foreach (int i in ranked) if (rowOf[i] == r) m++;
+                foreach (int i in ranked)
+                {
+                    if (rowOf[i] != r) continue;
+                    px[i] = m == 1 ? 0f : 1f - 2f * k / (m - 1);
+                    py[i] = rows > 1 ? r / (float)(rows - 1) : 0f;
+                    k++;
+                }
+            }
+        }
+
+        /// <summary>Gun <paramref name="i"/>'s own point of a lock (ship frame, y = height over the sea).</summary>
+        static Vector3 GunPoint(in Lock l, in SideFrame f, float px, float py) =>
+            l.c + f.along * (l.shape.x * px) + Vector3.up * (l.shape.y * py);
+
+        /// <summary>The zone the side's shots really go to (marks' plane, see <see cref="Face"/>): x along the plane, y up, m
+        /// off the aim point P; centre — the box's middle in the world (the ring, the label and the side's aim for convergence).</summary>
+        struct Box { public Vector3 P, centre; public float x0, x1, y0, y1; }
+
+        /// <summary>
+        /// The zone of a lock (aim point c, ship frame, and its shape): each live gun's own point of the shape, turned no more
+        /// than ±traverseLimit off its line of fire (as LayFor lays it), so inside the fan; the box round all of them, held
+        /// so that, padded by the spread, it stays inside the fan's edges. Cheap (no ballistics): every frame.
+        /// </summary>
+        Box ZoneBox(Broadside side, Vector3 c, Vector2 shape, float sea)
+        {
+            var b = new Box { P = World(c, sea) };
+            b.centre = b.P;
+            Face(side, b.P);
+            var f = Frame(side);
+            if (!f.ok) return b;
+            Places(side, shape, effX, effY);
+            float T = cannons.traverseLimit;
+            bool any = false;
+            b.x0 = b.y0 = float.MaxValue; b.x1 = b.y1 = float.MinValue;
+            for (int i = 0; i < cannons.cannons.Length; i++)
+            {
+                var g = cannons.cannons[i];
+                if (g.side != side || g.pivot == null || !cannons.CanFire(i)) continue;
+                Vector3 p = World(c + f.along * (shape.x * effX[i]) + Vector3.up * (shape.y * effY[i]), sea);
+                Vector3 m = g.MuzzlePosition, to = p - m;
+                to.y = 0f;
+                float yaw = to.sqrMagnitude > 1e-4f ? Mathf.Clamp(Vector3.SignedAngle(cannons.FireLine(g), to, Vector3.up), -T, T) : 0f;
+                Vector3 dir = cannons.FireLine(g, yaw);
+                Vector3 q = m + dir * Vector3.Dot(p - m, dir);
+                float x = Vector3.Dot(q - b.P, faceRight), y = p.y - b.P.y;
+                b.x0 = Mathf.Min(b.x0, x); b.x1 = Mathf.Max(b.x1, x);
+                b.y0 = Mathf.Min(b.y0, y); b.y1 = Mathf.Max(b.y1, y);
+                any = true;
+            }
+            if (!any) { b.x0 = b.x1 = b.y0 = b.y1 = 0f; return b; }
+            // The whole capsule (the box padded by the spread) inside the fan: the box shortened / shifted off its edges,
+            // never cut (user 2026-12-14: a round end cut flat at the edge)
+            if (FanGeom(side, b.P.y, out Vector3 p0, out Vector3 p1, out Vector3 d0, out Vector3 d1))
+            {
+                Vector3 n = Beam(b.P);
+                float e0 = EdgeX(p0, d0, b.P, n), e1 = EdgeX(p1, d1, b.P, n);
+                if (!float.IsNaN(e0) && !float.IsNaN(e1))
+                {
+                    Vector3 mid0 = b.P + faceRight * (0.5f * (b.x0 + b.x1));
+                    float r = SpreadRadius(side, Flat(mid0 - transform.position));
+                    float lo = Mathf.Min(e0, e1) + r, hi = Mathf.Max(e0, e1) - r;
+                    if (lo > hi) b.x0 = b.x1 = 0.5f * (lo + hi);
+                    else { b.x0 = Mathf.Clamp(b.x0, lo, hi); b.x1 = Mathf.Clamp(b.x1, lo, hi); }
+                }
+            }
+            b.centre = b.P + faceRight * (0.5f * (b.x0 + b.x1)) + Vector3.up * (0.5f * (b.y0 + b.y1));
+            return b;
+        }
+
+        // The orders a side's guns had before the last click (a double click puts them back)
+        float[] savedE = new float[0], savedY = new float[0], savedD = new float[0];
+        bool[] savedHas = new bool[0];
+        Broadside savedSide = Broadside.Other;
+
+        void SaveOrders(Broadside side)
+        {
+            int len = cannons.cannons.Length;
+            if (savedE.Length != len) { savedE = new float[len]; savedY = new float[len]; savedD = new float[len]; savedHas = new bool[len]; }
+            savedSide = side;
+            for (int i = 0; i < len; i++)
+                savedHas[i] = cannons.cannons[i].side == side && cannons.TryGetOrder(i, out savedE[i], out savedY[i], out savedD[i]);
+        }
+
+        /// <summary>A double click: the side's lock gone, its shape the base, its guns back on the orders from before the
+        /// first click (that click re-laid them).</summary>
+        void Unlock(Broadside side)
+        {
+            int s = (int)side;
+            locks[s] = default;
+            shapes[s] = BaseShape(side);
+            cannons.ClearAimPoint(side);
+            if (savedSide == side)
+                for (int i = 0; i < savedHas.Length && i < cannons.cannons.Length; i++)
+                    if (savedHas[i]) { cannons.SetOrder(i, savedE[i], savedY[i], savedD[i]); SetLastElev(i, savedE[i]); }
+            Debug.Log($"[GunLaying] {side} unlocked (double click): base shape, the guns as before the click");
+        }
+
+        /// <summary>The base shape of a side: a horizontal line half its gun span long (W = a quarter of the span), H = 0.</summary>
+        Vector2 BaseShape(Broadside side)
+        {
+            var f = Frame(side);
+            return f.ok ? new Vector2(0.25f * (f.gMax - f.gMin), 0f) : Vector2.zero;
+        }
+
+        /// <summary>A lock of the shape on an aim point (ship frame, y = its height); its top held under the ceiling there.</summary>
+        Lock BuildLock(Broadside side, Vector3 centre, Vector2 shape, float sea)
+        {
+            var l = new Lock { set = true, c = centre, shape = shape };
+            if (shape.y > 0f && Limits(side, World(new Vector3(centre.x, 0f, centre.z), sea), out _, out float ceil))
+                l.shape.y = Mathf.Clamp(ceil - centre.y, 0f, shape.y);
+            return l;
+        }
+
+        /// <summary>A click: the point (in the fan) locked with the side's kept shape and its guns ordered.</summary>
         void LockAt(Broadside side, Vector3 water, float height, float sea)
         {
-            Vector3 local = ClampToFan(side, ToShip(water));
-            locks[(int)side] = new Lock { set = true, local = local, height = height, version = ++lockCounter };
-            float bearing = Mathf.Atan2(local.x, local.z) * Mathf.Rad2Deg;
-            Debug.Log($"[GunLaying] {side} locked: bearing {bearing:F0}° from the bow, {new Vector2(local.x, local.z).magnitude:F0} m, height {height:F0} m");
+            Vector3 centre = ClampToFan(side, ToShip(water));
+            centre.y = height;
+            Commit(side, BuildLock(side, centre, shapes[(int)side], sea), sea);
+        }
+
+        /// <summary>
+        /// The lock goes in and the guns are ordered. Convergence (M5.6): the side's aim point is the centre of the lock's
+        /// zone, fed every frame, so its move jerks the side as any jerk of the aim does; on top of that, a change of the shape
+        /// jerks it by how far the guns' own points moved beyond the centre's move: the mean over the live guns of each gun's
+        /// point's move (as the ship sees it, ShipCannons.LayChange) minus the centre's, if more (a point → a point: nothing extra).
+        /// </summary>
+        void Commit(Broadside side, Lock neu, float sea)
+        {
+            int s = (int)side;
+            var old = locks[s];
+            neu.version = ++lockCounter;
+            float extra = 0f;
+            if (old.set)
+            {
+                var f = Frame(side);
+                Places(side, old.shape, placeX, placeY);
+                Places(side, neu.shape, zoneX, zoneY);
+                float sum = 0f;
+                int n = 0;
+                for (int i = 0; i < cannons.cannons.Length; i++)
+                {
+                    var c = cannons.cannons[i];
+                    if (c.side != side || c.pivot == null || !cannons.CanFire(i)) continue;
+                    sum += cannons.LayChange(World(GunPoint(old, f, placeX[i], placeY[i]), sea), World(GunPoint(neu, f, zoneX[i], zoneY[i]), sea));
+                    n++;
+                }
+                if (n > 0) extra = sum / n - cannons.LayChange(ZoneBox(side, old.c, old.shape, sea).centre, ZoneBox(side, neu.c, neu.shape, sea).centre);
+                cannons.Jerk(side, extra);
+            }
+            locks[s] = neu;
+            float bearing = Mathf.Atan2(neu.c.x, neu.c.z) * Mathf.Rad2Deg;
+            Debug.Log($"[GunLaying] {side} locked: bearing {bearing:F0}° from the bow, {new Vector2(neu.c.x, neu.c.z).magnitude:F0} m, height {neu.c.y:F0} m" +
+                      (neu.shape != Vector2.zero ? $", shape {2f * neu.shape.x:F0} m wide × {neu.shape.y:F0} m up" : "") +
+                      (extra > 0.05f ? $", shape jerk {extra:F1}°" : ""));
             Order(side, sea);
+        }
+
+        /// <summary>The per-gun work arrays sized to the guns.</summary>
+        void EnsureArrays()
+        {
+            int len = cannons.cannons.Length;
+            if (placeX.Length == len) return;
+            placeX = new float[len]; placeY = new float[len]; zoneX = new float[len]; zoneY = new float[len]; effX = new float[len]; effY = new float[len];
+            keyH = new float[len]; keyF = new float[len]; deckOf = new int[len]; rowOf = new int[len];
+        }
+
+        /// <summary>
+        /// The battle's start: every side's guns at 0° and each turned to its own point of the base shape (a horizontal line
+        /// half the side's gun span long) at the range a 0° shot falls, its middle abreast of the middle of the guns; no lock
+        /// shown until the first click.
+        /// </summary>
+        void LayBase(Broadside side, float sea)
+        {
+            int s = (int)side;
+            var f = Frame(side);
+            shapes[s] = BaseShape(side);
+            if (!f.ok) return;
+            var ammo = cannons.LoadedAmmo(side);
+            float o = 0f;
+            int n = 0;
+            for (int i = 0; i < cannons.cannons.Length; i++)
+            {
+                var c = cannons.cannons[i];
+                if (c.side != side || c.pivot == null) continue;
+                o += Vector3.Dot(ToShip(c.MuzzlePosition) - f.refPos, f.dir) + cannons.RangeAt(c, ammo, 0f, 0f, 0f);
+                n++;
+            }
+            var l = new Lock { c = f.refPos + f.dir * Mathf.Max(o / n, MinOut) + f.along * (0.5f * (f.gMin + f.gMax)), shape = shapes[s] };
+            l.c.y = 0f;
+            Places(side, l.shape, placeX, placeY);
+            for (int i = 0; i < cannons.cannons.Length; i++)
+            {
+                var c = cannons.cannons[i];
+                if (c.side != side || c.pivot == null) continue;
+                RangeYaw(c, World(GunPoint(l, f, placeX[i], placeY[i]), sea), out _, out float yaw);
+                cannons.SetOrder(i, 0f, yaw, float.NaN);
+            }
+        }
+
+        // ------------------------------------------------------------------ the RMB drag: a new shape
+
+        /// <summary>
+        /// RMB held after the press (which locked the aim point): the cursor's move from the press, in metres at the point's
+        /// distance from the camera, sets the shape — sideways → W (both ways at once), up → H (down: none). Each under
+        /// <see cref="DragSlop"/> px — that one stays 0; the whole move under it when let go — a click (the shape kept), or,
+        /// after a drag, back to the point shape. Let go: the side's new shape round the pressed point.
+        /// </summary>
+        void Drag(Mouse mouse, Vector2 pos, bool looking, float sea)
+        {
+            Vector2 d = pos - pressCursor;
+            if (d.magnitude >= DragSlop) dragShown = true;
+            if (dragShown && !looking) dragShape = ShapeFrom(d, sea);
+            if (mouse.rightButton.isPressed)
+            {
+                if (dragShown && Time.unscaledTime - endSolveTime > 1f / SolveRateMoving)
+                {
+                    endSolveTime = Time.unscaledTime;
+                    dragPreview = BuildLock(dragSide, pressPoint, dragShape, sea);
+                }
+                return;
+            }
+            pressing = false;
+            if (!dragShown)   // a click: the press locked the point with the kept shape
+            {
+                lastClickTime = pressTime; lastClickPos = pressCursor; lastClickSide = dragSide;
+                return;
+            }
+            dragShown = false;
+            int s = (int)dragSide;
+            shapes[s] = dragShape;
+            Commit(dragSide, BuildLock(dragSide, pressPoint, shapes[s], sea), sea);
+        }
+
+        Vector2 dragShape;
+        Lock dragPreview;
+
+        /// <summary>The shape from the cursor's move on screen (see <see cref="Drag"/>): W not wider than the side's fan there,
+        /// H not over the aim's height range.</summary>
+        Vector2 ShapeFrom(Vector2 d, float sea)
+        {
+            if (d.magnitude < DragSlop || cam == null) return Vector2.zero;
+            Vector3 P = World(pressPoint, sea);
+            float metres = 2f * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) / Mathf.Max(1, Screen.height) * Vector3.Distance(cam.transform.position, P);
+            float w = Mathf.Abs(d.x) >= DragSlop ? Mathf.Abs(d.x) * metres : 0f;
+            float h = d.y >= DragSlop ? d.y * metres : 0f;
+            var f = Frame(dragSide);
+            float o = f.ok ? Mathf.Max(Vector3.Dot(new Vector3(pressPoint.x, 0f, pressPoint.z) - f.refPos, f.dir), MinOut) : MinOut;
+            float halfFan = f.ok ? 0.5f * (f.gMax - f.gMin) + o * Mathf.Tan(cannons.traverseLimit * Mathf.Deg2Rad) : w;
+            return new Vector2(Mathf.Min(w, halfFan), Mathf.Min(h, MaxAimHeight));
         }
 
         /// <summary>
@@ -471,7 +877,7 @@ namespace SailingGame.Combat
         }
 
         /// <summary>
-        /// The side's guns are told their elevation and traverse for the locked point (each its own: the existing flight
+        /// The side's guns are told their elevation and traverse for their points of the locked shape (each its own: the existing flight
         /// model with drag, the lower arc within the elevation limits; started from its last order). Not while a
         /// broadside of that side is going off: the rest of it fires as ordered.
         /// </summary>
@@ -483,12 +889,17 @@ namespace SailingGame.Combat
             bool sameAmmo = solvedAmmo[s] == cannons.LoadedAmmoIndex(side);
             solvedVersion[s] = locks[s].version;
             solvedAmmo[s] = cannons.LoadedAmmoIndex(side);
-            Vector3 p = ToWorld(locks[s], sea);
             using var perf = PerfTimer.Measure("GunLaying.Order");
+            // Each gun to its own point of the shape (a point: all to it); one that can't reach it within its traverse is
+            // laid at the limit toward it (LayFor clamps): the zone the shots really go to (ZoneBox)
+            var l = locks[s];
+            var f = Frame(side);
+            Places(side, l.shape, placeX, placeY);
             for (int i = 0; i < cannons.cannons.Length; i++)
             {
                 var c = cannons.cannons[i];
                 if (c.side != side || c.pivot == null) continue;
+                Vector3 p = World(GunPoint(l, f, placeX[i], placeY[i]), sea);
                 float hint = sameAmmo ? LastElev(i) : float.NaN;
                 cannons.LayFor(c, ammo, p, out float e, out float y, hint);
                 Vector3 to = p - c.MuzzlePosition;
@@ -524,19 +935,27 @@ namespace SailingGame.Combat
             verts.Clear(); colors.Clear(); tris.Clear();
             hasRangeTip = false;
 
-            // The locked points: a ring as big as the shot's spread there fully converged (M5.6), filling yellow from the
-            // top clockwise as the side reloads (grey = not yet), on a thin line down to the water
+            // The locks: in the centre of the zone where the side's shots go a ring as big as the shot's spread there fully
+            // converged (M5.6), filling yellow from the top clockwise as the side reloads (grey = not yet), on a thin line
+            // down to the water; round it a thin grey outline of the zone. While dragging, that side's lock shows the new shape
             for (int s = 0; s < 2; s++)
             {
                 if (!locks[s].set) continue;
-                Vector3 p = ToWorld(locks[s], sea), w = p;
+                var side = (Broadside)s;
+                var l = pressing && dragShown && side == dragSide ? dragPreview : locks[s];
+                if (!l.set) l = locks[s];
+                var box = ZoneBox(side, l.c, l.shape, sea);
+                Vector3 p = box.centre, w = p;
+                lockMark[s] = p;
                 w.y = sea + WaterLift;
                 Segment(w, p, LinePixels, WithAlpha(AimLineColor, 0.7f));
-                float r = SpreadRadius((Broadside)s, Flat(p - transform.position));
-                ProgressRing(p, r, Loaded((Broadside)s));
+                float r = AtLeastPixels(p, SpreadRadius(side, Flat(p - transform.position)));
+                ZoneOutline(side, box, r, false);
+                Face(side, p);
+                ProgressRing(p, r, Loaded(side));
             }
 
-            if (hasCandidate) DrawCandidate(sea);
+            if (hasCandidate && !dragShown) DrawCandidate(sea);   // stretching a zone: the cursor's aim hidden (user 2026-12-14)
             mesh.Clear();
             if (verts.Count == 0) return;
             // Each vertex slides along its own view ray toward the camera: the same place on screen, only nearer in depth,
@@ -579,7 +998,20 @@ namespace SailingGame.Combat
             }
             // The point: a clock of the side's reload (yellow = loaded share), 0.85 of the locked ring at this range
             if (outOfReach) Disc(shown, CandidatePixels, CeilingColor);
-            else Clock(shown, CandidateShare * SpreadRadius(candSide, Flat(shown - transform.position)), Loaded(candSide));
+            else
+            {
+                // Behind the clock (in its centre), filled and faint without an outline: the zone where the side's shots would
+                // go here (its shape now — the dragged one while dragging — as its guns can turn)
+                Vector3 local = ToShip(candidate);
+                local.y = shownHeight;
+                Vector2 shape = CurrentShape(candSide);
+                shape.y = Mathf.Clamp(ceiling - shownHeight, 0f, shape.y);
+                var box = ZoneBox(candSide, local, shape, sea);   // every frame: it follows the cursor smoothly
+                float r = SpreadRadius(candSide, Flat(box.centre - transform.position));
+                ZoneOutline(candSide, box, AtLeastPixels(box.centre, r), true);
+                Face(candSide, box.centre);
+                Clock(box.centre, CandidateShare * r, Loaded(candSide));   // in the zone's centre
+            }
         }
 
         /// <summary>
@@ -618,9 +1050,7 @@ namespace SailingGame.Combat
                 }
                 return;
             }
-            Vector3 along = c - transform.position;
-            along.y = 0f;
-            along = along.sqrMagnitude > 1e-4f ? along.normalized : transform.forward;
+            Vector3 along = Beam(c);   // abeam; the across line parallel to the hull's long axis (user 2026-12-14)
             Vector3 across = Vector3.Cross(Vector3.up, along);
             FadingLine(c, along); FadingLine(c, -along); FadingLine(c, across); FadingLine(c, -across);
         }
@@ -643,6 +1073,14 @@ namespace SailingGame.Combat
             p0 = p1 = d0 = d1 = Vector3.zero;
             var selector = aiming != null ? aiming.GetComponent<TargetSelector>() : null;
             if (aiming == null || !aiming.showRangeFans || selector == null || selector.Current == null || fanOuter <= 1f) return false;
+            return FanGeom(side, y, out p0, out p1, out d0, out d1);
+        }
+
+        /// <summary>The side's fan whether it shows or not: the foremost live gun (p0) with its fire line turned to the bow by
+        /// the traverse limit (d0), the aftmost (p1, d1), at height y.</summary>
+        bool FanGeom(Broadside side, float y, out Vector3 p0, out Vector3 p1, out Vector3 d0, out Vector3 d1)
+        {
+            p0 = p1 = d0 = d1 = Vector3.zero;
             Cannon fore = null, aft = null;
             float fMax = float.MinValue, fMin = float.MaxValue;
             Vector3 fwd = transform.forward;
@@ -707,35 +1145,96 @@ namespace SailingGame.Combat
         /// <summary>World radius, but never under <see cref="MinMarkPixels"/> on screen.</summary>
         float AtLeastPixels(Vector3 p, float r) => Mathf.Max(r, MinMarkPixels * pixelSize * Vector3.Distance(cam.transform.position, p));
 
-        /// <summary>Unit direction on a camera-facing circle: 0 = up, clockwise as seen (a clock's hand).</summary>
-        Vector3 ClockDir(float t)
+        // The plane the aim marks lie in (user 2026-12-14): vertical, along the ship's fore-aft axis (heading only) through
+        // the point — the fan's ±6° tilt doesn't turn it; right as seen from the ship looking out at that side
+        Vector3 faceRight = Vector3.right;
+
+        /// <summary>Sets the marks' plane for a point: vertical, parallel to the ship's long axis.</summary>
+        void Face(Broadside side, Vector3 p) => faceRight = Vector3.Cross(Vector3.up, Beam(p));
+
+        /// <summary>Flat, abeam: from the ship's long axis out toward the side the point is on.</summary>
+        Vector3 Beam(Vector3 p)
         {
-            Transform ct = cam.transform;
-            float a = t * Mathf.PI * 2f;
-            return ct.up * Mathf.Cos(a) + ct.right * Mathf.Sin(a);
+            Vector3 r = Heading() * Vector3.right;
+            return Vector3.Dot(p - transform.position, r) >= 0f ? r : -r;
         }
 
-        /// <summary>A camera-facing ring of world radius <paramref name="radius"/>: yellow over <paramref name="fill"/> of it, grey the rest.</summary>
+        /// <summary>Unit direction on a circle in the marks' plane (<see cref="Face"/>): 0 = up, clockwise as seen from the ship.</summary>
+        Vector3 ClockDir(float t)
+        {
+            float a = t * Mathf.PI * 2f;
+            return Vector3.up * Mathf.Cos(a) + faceRight * Mathf.Sin(a);
+        }
+
+        /// <summary>A ring in the marks' plane (<see cref="Face"/>) of world radius <paramref name="radius"/>: yellow over <paramref name="fill"/> of it, grey the rest.</summary>
         void ProgressRing(Vector3 p, float radius, float fill)
         {
             const int N = 48;
             radius = AtLeastPixels(p, radius);
             int cut = Mathf.RoundToInt(Mathf.Clamp01(fill) * N);
-            if (cut > 0)
-            {
-                line.Clear();
-                for (int j = 0; j <= cut; j++) line.Add(p + ClockDir(j / (float)N) * radius);
-                Ribbon(line, false, RingPixels, LoadedColor);
-            }
-            if (cut < N)
-            {
-                line.Clear();
-                for (int j = cut; j <= N; j++) line.Add(p + ClockDir(j / (float)N) * radius);
-                Ribbon(line, false, RingPixels, LockColor);
-            }
+            Arc(p, radius, 0, cut, N, RingPixels, LoadedColor);
+            Arc(p, radius, cut, N, N, RingPixels, LockColor);
         }
 
-        /// <summary>A camera-facing filled clock: a yellow sector over <paramref name="fill"/> from the top, grey the rest.</summary>
+        /// <summary>The ring's steps <paramref name="from"/> .. <paramref name="to"/> of <paramref name="n"/>, from the top clockwise.</summary>
+        void Arc(Vector3 p, float radius, int from, int to, int n, float pixels, Color color)
+        {
+            if (to <= from) return;
+            line.Clear();
+            for (int j = from; j <= to; j++) line.Add(p + ClockDir(j / (float)n) * radius);
+            Ribbon(line, false, pixels, color);
+        }
+
+        /// <summary>
+        /// A zone (<see cref="ZoneBox"/>) in the marks' plane: the box where the shots go padded by <paramref name="r"/> — the
+        /// spread at full convergence — all round, drawn as a capsule over it (the longer axis ends in full half-circles of
+        /// half the shorter side; as wide as tall — a circle), always whole (ZoneBox keeps it inside the fan). Filled faint
+        /// (the cursor) or a thin grey outline (a lock); a lone point — nothing (its ring / clock shows it).
+        /// </summary>
+        void ZoneOutline(Broadside side, in Box b, float r, bool filled)
+        {
+            if (b.x1 - b.x0 < MinSize && b.y1 - b.y0 < MinSize) return;
+            Face(side, b.P);
+            float x0 = b.x0 - r, x1 = b.x1 + r, y0 = b.y0 - r, y1 = b.y1 + r;
+            float w = x1 - x0, ht = y1 - y0, R = 0.5f * Mathf.Min(w, ht);
+            Vector2 A, B;
+            if (w >= ht) { float y = 0.5f * (y0 + y1); A = new Vector2(x0 + R, y); B = new Vector2(x1 - R, y); }
+            else { float x = 0.5f * (x0 + x1); A = new Vector2(x, y0 + R); B = new Vector2(x, y1 - R); }
+            float a0 = (B - A).sqrMagnitude > 1e-8f ? Mathf.Atan2(B.y - A.y, B.x - A.x) : 0f;
+            line.Clear();
+            const int Half = 24;
+            for (int e = 0; e < 2; e++)   // the end round B (from −90° to +90° off the spine), then round A
+            {
+                Vector2 c = e == 0 ? B : A;
+                float start = a0 - 0.5f * Mathf.PI + e * Mathf.PI;
+                for (int j = 0; j <= Half; j++)
+                {
+                    float a = start + Mathf.PI * j / Half;
+                    Vector2 q = c + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * R;
+                    line.Add(b.P + faceRight * q.x + Vector3.up * q.y);
+                }
+            }
+            if (!filled) { Ribbon(line, true, ShapePixels, ZoneLineColor); return; }
+            Vector3 mid = Vector3.zero;
+            for (int i = 0; i < line.Count; i++) mid += line[i];
+            mid /= line.Count;
+            int c0 = verts.Count;
+            verts.Add(mid); colors.Add(ZoneFillColor);
+            for (int i = 0; i < line.Count; i++) { verts.Add(line[i]); colors.Add(ZoneFillColor); }
+            for (int i = 0; i < line.Count; i++) { tris.Add(c0); tris.Add(c0 + 1 + i); tris.Add(c0 + 1 + (i + 1) % line.Count); }
+        }
+
+        /// <summary>Where a fan edge ray (flat) crosses the plane through P with normal n: x along faceRight off P (NaN — never).</summary>
+        float EdgeX(Vector3 from, Vector3 dir, Vector3 P, Vector3 n)
+        {
+            from.y = P.y;
+            float den = Vector3.Dot(dir, n);
+            if (Mathf.Abs(den) < 1e-4f) return float.NaN;
+            float t = Vector3.Dot(P - from, n) / den;
+            return t <= 0f ? float.NaN : Vector3.Dot(from + dir * t - P, faceRight);
+        }
+
+        /// <summary>A filled clock in the marks' plane (<see cref="Face"/>): a yellow sector over <paramref name="fill"/> from the top, grey the rest.</summary>
         void Clock(Vector3 p, float radius, float fill)
         {
             const int N = 32;
@@ -764,7 +1263,7 @@ namespace SailingGame.Combat
             for (int s = 0; s < 2; s++)
             {
                 if (!locks[s].set) continue;
-                Vector3 p = ToWorld(locks[s], sea);
+                Vector3 p = lockMark[s];   // the zone's centre, as drawn
                 Vector3 sp = cam.WorldToScreenPoint(p);
                 if (sp.z <= 0f) continue;
                 var side = (Broadside)s;
@@ -774,7 +1273,7 @@ namespace SailingGame.Combat
                 string state = $"aim {cannons.Convergence(side) * 100f:F0}%" + (wont != null ? $" · {wont}" : reload > 0f ? $" · {Mathf.Ceil(reload):F0} s" : "");
                 Shadowed(new Rect(sp.x + rPx + 6f, Screen.height - sp.y - 9f, 300f, 20f), state, new Color(0.9f, 0.92f, 0.95f, 0.95f));
             }
-            if (!hasCandidate) return;
+            if (!hasCandidate || dragShown) return;
             Vector3 shown = candidate;
             shown.y = sea + shownHeight;
             Vector3 a = cam.WorldToScreenPoint(shown);
