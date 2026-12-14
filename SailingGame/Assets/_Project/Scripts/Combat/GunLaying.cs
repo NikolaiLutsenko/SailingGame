@@ -1148,6 +1148,7 @@ namespace SailingGame.Combat
             bool any = false;
             int order = 0;   // the gun's place in the broadside's ripple (bow to stern, the guns that fire)
             b.x0 = b.y0 = float.MaxValue; b.x1 = b.y1 = float.MinValue;
+            float s0 = float.MaxValue, s1 = float.MinValue;   // the box where the balls land (ripple): along x, shifted
             for (int i = 0; i < cannons.cannons.Length; i++)
             {
                 var g = cannons.cannons[i];
@@ -1157,18 +1158,21 @@ namespace SailingGame.Combat
                 to.y = 0f;
                 float yaw = to.sqrMagnitude > 1e-4f ? Mathf.Clamp(Vector3.SignedAngle(cannons.FireLine(g), to, Vector3.up), -T, T) : 0f;
                 Vector3 dir = cannons.FireLine(g, yaw);
-                Vector3 q = m + dir * Vector3.Dot(p - m, dir);
-                if (ripple && AimAssist.Drift) q += RippleShift(q, cannons.MeanRippleDelay(order)) + landOff[(int)side];   // #154: the drift can be off
+                Vector3 q = m + dir * Vector3.Dot(p - m, dir), qs = q;
+                if (ripple && AimAssist.Drift) qs += RippleShift(q, cannons.MeanRippleDelay(order)) + landOff[(int)side];   // #154: the drift can be off
                 order++;
                 Face(side, b.P);   // ShapePoint turned it to the gun's point
-                float x = AlongX(b.P, q), y = p.y - b.P.y;
+                float x = AlongX(b.P, q), xs = AlongX(b.P, qs), y = p.y - b.P.y;
                 b.x0 = Mathf.Min(b.x0, x); b.x1 = Mathf.Max(b.x1, x);
+                s0 = Mathf.Min(s0, xs); s1 = Mathf.Max(s1, xs);
                 b.y0 = Mathf.Min(b.y0, y); b.y1 = Mathf.Max(b.y1, y);
                 any = true;
             }
             if (!any) { b.x0 = b.x1 = b.y0 = b.y1 = 0f; return b; }
             // The whole capsule (the box padded by the spread) inside the fan: the box shortened / shifted off its edges,
-            // never cut (user 2026-12-14: a round end cut flat at the edge)
+            // never cut (user 2026-12-14: a round end cut flat at the edge). Only where the guns are aimed: the drift is added
+            // after it, so the cone leaves the fan as the balls do (#158: it stopped at the edge)
+            float d0x = s0 - b.x0, d1x = s1 - b.x1;
             if (FanGeom(side, b.P.y, out Vector3 p0, out Vector3 p1, out Vector3 d0, out Vector3 d1))
             {
                 Vector3 n = Beam(b.P);
@@ -1190,6 +1194,7 @@ namespace SailingGame.Combat
                     else { b.x0 = Mathf.Clamp(b.x0, lo, hi); b.x1 = Mathf.Clamp(b.x1, lo, hi); }
                 }
             }
+            b.x0 += d0x; b.x1 += d1x;
             b.centre = Bend(b.P, 0.5f * (b.x0 + b.x1)) + Vector3.up * (0.5f * (b.y0 + b.y1));
             return b;
         }
