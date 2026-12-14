@@ -78,9 +78,10 @@ namespace SailingGame.Ocean
         /// waves shrink over the shallows (MECHANICS.md M19.5). The sea shader scales its waves the same way, so the
         /// heights asked here match the surface that is seen.
         /// </summary>
-        public static System.Func<float, float, float> WaveScaleAt;
+        public static System.Func<float, float, Vector2> WaveScaleAt;
 
-        static float WaveScale(Vector2 xz) => WaveScaleAt != null ? WaveScaleAt(xz.x, xz.y) : 1f;
+        /// <summary>x — the long waves' share here (cascade 0), y — the shorter ones' (#164, M8.11: the map's sea zones).</summary>
+        static Vector2 WaveScale(Vector2 xz) => WaveScaleAt != null ? WaveScaleAt(xz.x, xz.y) : Vector2.one;
         public float OceanTime { get; private set; }
         public float SeaLevel => transform.position.y;
         public RenderTexture DisplacementTexture => displacement;
@@ -540,12 +541,13 @@ namespace SailingGame.Ocean
         {
             if (!cpuValid) return Vector3.zero;
             Vector3 sum = Vector3.zero;
+            Vector2 scale = WaveScale(xz);
             for (int c = 0; c < Mathf.Min(cascadeCount, Cascades); c++)
             {
                 float l = lengthScales[c];
-                sum += SampleCascade(c, xz.x / l, xz.y / l);
+                sum += SampleCascade(c, xz.x / l, xz.y / l) * (c == 0 ? scale.x : scale.y);
             }
-            return sum * WaveScale(xz);
+            return sum;
         }
 
         /// <summary>Displacement with the short-wave cascades (1, 2) scaled, matching the hull shelter in the shader.</summary>
@@ -558,7 +560,8 @@ namespace SailingGame.Ocean
             if (!cpuValid) return Vector3.zero;
             Vector3 sum = SampleCascade(0, xz.x / lengthScales.x, xz.y / lengthScales.x);
             Vector3 shortWaves = SampleCascade(1, xz.x / lengthScales.y, xz.y / lengthScales.y);
-            return (sum + shortWaves * shortWaveScale) * WaveScale(xz);
+            Vector2 scale = WaveScale(xz);
+            return sum * scale.x + shortWaves * (shortWaveScale * scale.y);
         }
 
         /// <summary>

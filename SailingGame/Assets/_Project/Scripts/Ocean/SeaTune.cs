@@ -23,6 +23,14 @@ namespace SailingGame.Ocean
         public static float AddedHeave = SailingGame.Core.RealSea.AddedHeave;
         public static float HeaveDamping = SailingGame.Core.RealSea.HeaveDamping;
 
+        /// <summary>The sea's zones by the map (IslandMap.Zones, M8.11): closed water, shoaling gain, shoaling foam.</summary>
+        public static float Shelter = SailingGame.Core.RealSea.ZoneShelter;
+        public static float ShoalGain = SailingGame.Core.RealSea.ShoalGain;
+        public static float ShoalFoam = SailingGame.Core.RealSea.ShoalFoam;
+        /// <summary>The zones' knobs moved: the map bakes them again.</summary>
+        public static event System.Action ZonesChanged;
+        public static void TouchZones() => ZonesChanged?.Invoke();
+
         public static int Version { get; private set; }
         public static void Touch() => Version++;
 
@@ -34,12 +42,16 @@ namespace SailingGame.Ocean
             HeaveDamping = SailingGame.Core.RealSea.HeaveDamping;
             SwellOffset = SailingGame.Core.RealSea.SwellOffset;
             SwellSpread = SailingGame.Core.RealSea.SwellSpread;
+            bool zones = Shelter != SailingGame.Core.RealSea.ZoneShelter || ShoalGain != SailingGame.Core.RealSea.ShoalGain || ShoalFoam != SailingGame.Core.RealSea.ShoalFoam;
+            Shelter = SailingGame.Core.RealSea.ZoneShelter; ShoalGain = SailingGame.Core.RealSea.ShoalGain; ShoalFoam = SailingGame.Core.RealSea.ShoalFoam;
             Touch();
+            if (zones) TouchZones();
         }
 
         public static bool IsDefault =>
             SwellHeight == 1f && WindSea == 1f && SwellPeriod == 1f && RollFromWaves == SailingGame.Core.RealSea.WaveRollResponse &&
             AddedHeave == SailingGame.Core.RealSea.AddedHeave && HeaveDamping == SailingGame.Core.RealSea.HeaveDamping &&
+            Shelter == SailingGame.Core.RealSea.ZoneShelter && ShoalGain == SailingGame.Core.RealSea.ShoalGain && ShoalFoam == SailingGame.Core.RealSea.ShoalFoam &&
             SwellOffset == SailingGame.Core.RealSea.SwellOffset && SwellSpread == SailingGame.Core.RealSea.SwellSpread;
     }
 

@@ -65,6 +65,15 @@ namespace SailingGame.Core
         /// <summary>The swell among the ice (#164): × this — it comes from far over open water, the ice's short fetch is
         /// not its (was × √ of the fetch share, 0.6, like the wind's sea: "too small in the winter sea").</summary>
         public const float SwellInIce = 0.85f;
+        // ------------------------------------------------------------------ the sea's zones by the map (#164, M8.11; IslandMap.Zones)
+        /// <summary>Waves in closed water (a lagoon, an archipelago's inside): × lerp(this, 1, openness).</summary>
+        public const float ZoneShelter = 0.4f;
+        /// <summary>Over the shelf the long waves shoal: × this at most (on an open coast).</summary>
+        public const float ShoalGain = 1.5f;
+        /// <summary>…the shorter ones × (1 + this) more: they slow and steepen, the waves there look shorter.</summary>
+        public const float ShoalShortBoost = 0.6f;
+        /// <summary>Shoaling foam strength (the breaking band over the shelf).</summary>
+        public const float ShoalFoam = 0.6f;
 
         // ------------------------------------------------------------------ the helm (ShipHelmControl) and the bot's model of it
 

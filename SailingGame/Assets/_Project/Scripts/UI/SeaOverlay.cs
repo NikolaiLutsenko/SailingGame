@@ -19,8 +19,8 @@ namespace SailingGame.UI
                               Dim = new Color(0.55f, 0.6f, 0.66f);
         GUIStyle text, bold, title, button;
         float height = 400f;
-        float lastEdit = -10f;
-        bool toRecord;
+        float lastEdit = -10f, lastZones = -10f;
+        bool toRecord, zonesPending;
 
         // The player's motion: samples every 0.1 s over the last 30 s
         const int Samples = 300;
@@ -43,12 +43,14 @@ namespace SailingGame.UI
         void Update()
         {
             if (SailingGame.Core.Looks.Off) { enabled = false; return; }   // the arena: nothing to show (M20)
+            // The map bakes its zones again at most every 0.3 s while a knob is dragged (M8.11)
+            if (zonesPending && Time.unscaledTime - lastZones > 0.3f) { zonesPending = false; lastZones = Time.unscaledTime; SeaTune.TouchZones(); }
             if (toRecord && Time.unscaledTime - lastEdit > 0.5f)
             {
                 toRecord = false;
                 var sw = OceanFFT.Instance != null ? OceanFFT.Instance.CurrentSwell : default;
                 Debug.Log(System.FormattableString.Invariant(
-                    $"[Sea] overlay: swell ×{SeaTune.SwellHeight:F2} (Hs {sw.height:F2} m), period ×{SeaTune.SwellPeriod:F2} ({sw.period:F1} s), offset {SeaTune.SwellOffset:F0}°, spread ±{SeaTune.SwellSpread:F0}°, wind sea ×{SeaTune.WindSea:F2}, roll from waves {SeaTune.RollFromWaves:F2}, heave mass +{SeaTune.AddedHeave * 100f:F0}%, heave damping {SeaTune.HeaveDamping:F2}"));
+                    $"[Sea] overlay: swell ×{SeaTune.SwellHeight:F2} (Hs {sw.height:F2} m), period ×{SeaTune.SwellPeriod:F2} ({sw.period:F1} s), offset {SeaTune.SwellOffset:F0}°, spread ±{SeaTune.SwellSpread:F0}°, wind sea ×{SeaTune.WindSea:F2}, roll from waves {SeaTune.RollFromWaves:F2}, heave mass +{SeaTune.AddedHeave * 100f:F0}%, heave damping {SeaTune.HeaveDamping:F2}, zones: shelter {SeaTune.Shelter:F2}, shoal ×{SeaTune.ShoalGain:F2}, shoal foam {SeaTune.ShoalFoam:F2}"));
                 BattleRecorder.Instance?.WeatherEdited();
             }
             Sample();
@@ -143,6 +145,13 @@ namespace SailingGame.UI
             Section(x, ref y, width, "WIND SEA");
             moved |= Tuned(x, ref y, width, "Height ×", ref SeaTune.WindSea, 0f, 1.5f, v => $"×{v:F2}");
             if (moved) { SeaTune.Touch(); Edited(); }
+
+            Section(x, ref y, width, "BY THE MAP (islands)");
+            bool zones = false;
+            zones |= Tuned(x, ref y, width, "Closed water ×", ref SeaTune.Shelter, 0f, 1f, v => $"×{v:F2}");
+            zones |= Tuned(x, ref y, width, "Shoaling ×", ref SeaTune.ShoalGain, 1f, 2f, v => $"×{v:F2}");
+            zones |= Tuned(x, ref y, width, "Shoaling foam", ref SeaTune.ShoalFoam, 0f, 2f, v => $"{v:F2}");
+            if (zones) { zonesPending = true; Edited(); }
 
             Section(x, ref y, width, "HULLS (all ships)");
             if (Tuned(x, ref y, width, "Roll from waves", ref SeaTune.RollFromWaves, 0f, 1f, v => $"{v:F2}")) Edited();
