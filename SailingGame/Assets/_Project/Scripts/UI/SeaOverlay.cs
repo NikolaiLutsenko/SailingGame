@@ -24,7 +24,8 @@ namespace SailingGame.UI
 
         // The player's motion: samples every 0.1 s over the last 30 s
         const int Samples = 300;
-        readonly float[] heave = new float[Samples], pitch = new float[Samples], roll = new float[Samples], speed = new float[Samples], heading = new float[Samples];
+        readonly float[] heave = new float[Samples], pitch = new float[Samples], roll = new float[Samples], speed = new float[Samples], heading = new float[Samples],
+            waterAlong = new float[Samples], waterAcross = new float[Samples], waterUp = new float[Samples];
         int count, at;
         float nextSample;
         Rigidbody player;
@@ -76,6 +77,12 @@ namespace SailingGame.UI
             Vector3 flat = new Vector3(f.x, 0f, f.z);
             speed[at] = flat.sqrMagnitude > 1e-4f ? Vector3.Dot(player.linearVelocity, flat.normalized) : 0f;
             heading[at] = Mathf.Atan2(f.x, f.z) * Mathf.Rad2Deg;
+            // #164: the water's own velocity under her middle (the long waves), along and across her
+            Vector3 w = OceanFFT.Instance != null ? OceanFFT.Instance.GetWaterVelocity(player.worldCenterOfMass) : Vector3.zero;
+            Vector3 fl = flat.sqrMagnitude > 1e-4f ? flat.normalized : Vector3.forward;
+            waterAlong[at] = Vector3.Dot(w, fl);
+            waterAcross[at] = Vector3.Dot(w, new Vector3(fl.z, 0f, -fl.x));
+            waterUp[at] = w.y;
             at = (at + 1) % Samples;
             count = Mathf.Min(count + 1, Samples);
         }
@@ -94,6 +101,24 @@ namespace SailingGame.UI
             }
             double mean = sum / count;
             return (float)System.Math.Sqrt(System.Math.Max(0.0, sum2 / count - mean * mean));
+        }
+
+        float Peak(float[] a, float[] b)
+        {
+            float m = 0f;
+            int first = (at - count + Samples) % Samples;
+            for (int i = 0; i < count; i++) { int k = (first + i) % Samples; m = Mathf.Max(m, Mathf.Sqrt(a[k] * a[k] + b[k] * b[k])); }
+            return m;
+        }
+
+        /// <summary>#164: the water's velocity under her — σ along / across / up, the peak flow, and what the swell alone
+        /// would give (σ = ω·Hs/4 for a narrow band).</summary>
+        public string WaterLine()
+        {
+            var sw = OceanFFT.Instance != null ? OceanFFT.Instance.CurrentSwell : default;
+            float swellSigma = sw.period > 0f ? 2f * Mathf.PI / sw.period * sw.height / 4f : 0f;
+            return System.FormattableString.Invariant(
+                $"water σ along {Sigma(waterAlong):F2} · across {Sigma(waterAcross):F2} · up {Sigma(waterUp):F2} m/s\nwater peak flow {Peak(waterAlong, waterAcross):F2} m/s · swell alone σ ≈ {swellSigma:F2}");
         }
 
         public string MotionLine() => System.FormattableString.Invariant(
@@ -160,10 +185,16 @@ namespace SailingGame.UI
 
             Section(x, ref y, width, "YOUR SHIP, LAST 30 s");
             Label(new Rect(x, y, width, Lh), player != null ? MotionLine() : "no player ship", text, Color.white);
-            y += Lh + 4f;
+            y += Lh;
+            if (player != null)
+            {
+                string[] water = WaterLine().Split('\n');
+                foreach (var line in water) { Label(new Rect(x, y, width, Lh), line, text, Color.white); y += Lh; }
+            }
+            y += 4f;
             float bw = (width - 4f) / 2f;
             if (GUI.Button(new Rect(x, y, bw, Lh), "Log motion", button))
-                Debug.Log("[Sea] motion: " + MotionLine() + System.FormattableString.Invariant(
+                Debug.Log("[Sea] motion: " + MotionLine() + " · " + WaterLine().Replace('\n', ' ') + System.FormattableString.Invariant(
                     $" — swell Hs {sw.height:F2} m, {sw.period:F1} s, wind sea ×{SeaTune.WindSea:F2}, wind {ocean.windSpeed:F1} m/s"));
             GUI.color = SeaTune.IsDefault ? Dim : Color.white;
             if (GUI.Button(new Rect(x + bw + 4f, y, bw, Lh), "Defaults", button))

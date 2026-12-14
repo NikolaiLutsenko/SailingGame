@@ -260,10 +260,11 @@ namespace SailingGame.Ocean
             if (spectrumDirty || newClock)
             {
                 if (spectrumDirty) { spectrumDirty = false; cpu.Init(CpuSpectrum()); }
+                ResetVelocity();
                 // A new clock (M20.12): the field begun a step ago was for the other clock's time — dropped, this one's now
                 cpu.Begin(now, Lambda);
             }
-            if (cpu.Take()) Readbacks++;
+            if (cpu.Take()) { Readbacks++; NewField(cpu.FieldTime); }
             cpu.Begin(now + SimulateEvery * SailingGame.Core.BattleRng.Delta, Lambda);
             OceanTime = now;
             lastSimTime = now;
@@ -385,6 +386,8 @@ namespace SailingGame.Ocean
         void InitSpectrum()
         {
             spectrumDirty = false;
+            spectrumVersion++;
+            ResetVelocity();
             SpectrumNumbers(out float alpha, out float peakOmega, out float windAngle, out float b1, out float b2);
 
             compute.SetVector("_LengthScales", new Vector4(lengthScales.x, lengthScales.y, lengthScales.z, 1f));
@@ -480,6 +483,7 @@ namespace SailingGame.Ocean
             if (readbackPending || !SystemInfo.supportsAsyncGPUReadback) return;
             readbackPending = true;
             requestTime = lastSimTime;
+            requestSpectrum = spectrumVersion;
             AsyncGPUReadback.Request(displacement, 0, 0, Size, 0, Size, 0, Cascades, TextureFormat.RGBAHalf, OnReadback);
             if (FlushAfter) GL.Flush();
         }
@@ -503,14 +507,21 @@ namespace SailingGame.Ocean
                 data.CopyTo(cpuDisp[c]);
             }
             cpuValid = true;
+            if (requestSpectrum != spectrumVersion) ResetVelocity();   // read before the sea changed: not with what comes next
+            else NewField(requestTime);
             if (CpuCheck) { checkTime = requestTime; CheckAgainstCpu(); }
         }
         float requestTime;
+        int spectrumVersion, requestSpectrum;
 
         Vector3 SampleCascade(int c, float u, float v)
         {
             if (CpuSim) return c < OceanCpu.Cascades ? cpu.Sample(c, u, v) : Vector3.zero;   // no ripples there (M20.8)
-            ushort[] d = cpuDisp[c];
+            return SampleHalf(cpuDisp[c], u, v);
+        }
+
+        static Vector3 SampleHalf(ushort[] d, float u, float v)
+        {
             float fx = u * Size - 0.5f, fy = v * Size - 0.5f;
             int x0 = Mathf.FloorToInt(fx), y0 = Mathf.FloorToInt(fy);
             float tx = fx - x0, ty = fy - y0;
@@ -523,6 +534,66 @@ namespace SailingGame.Ocean
             }
             return Vector3.Lerp(Vector3.Lerp(Get(ax, ay), Get(bx, ay), tx),
                                 Vector3.Lerp(Get(ax, by), Get(bx, by), tx), ty);
+        }
+
+        // ------------------------------------------------------------------ the water's velocity (#164)
+
+        /// <summary>
+        /// The water's velocity is the change of cascade 0's displacement (the swell and the long wind sea) between the field
+        /// read now and one kept 0.2–0.4 s before, at the same place: the same point of the sea in both, so her own speed
+        /// does not enter it. A kept field is taken every VelocityBaseline s into the older of two slots.
+        /// </summary>
+        const float VelocityBaseline = 0.2f;
+        readonly ushort[][] keptDisp = new ushort[2][];
+        readonly float[] keptTime = { -1f, -1f };
+        float fieldTime = -1f;
+
+        void ResetVelocity() { keptTime[0] = keptTime[1] = -1f; fieldTime = -1f; }
+
+        /// <summary>A new field (of this sea time) is the one read now: keep it if the newer kept one is old enough.</summary>
+        void NewField(float time)
+        {
+            if (time < fieldTime) ResetVelocity();   // the clock went back (a new battle's in the arena)
+            fieldTime = time;
+            int newer = keptTime[0] >= keptTime[1] ? 0 : 1;
+            if (keptTime[newer] >= 0f && time - keptTime[newer] < VelocityBaseline) return;
+            int slot = 1 - newer;
+            if (CpuSim) cpu.Keep(slot);
+            else
+            {
+                if (keptDisp[slot] == null || keptDisp[slot].Length != cpuDisp[0].Length) keptDisp[slot] = new ushort[cpuDisp[0].Length];
+                System.Array.Copy(cpuDisp[0], keptDisp[slot], cpuDisp[0].Length);
+            }
+            keptTime[slot] = time;
+        }
+
+        /// <summary>
+        /// #164: the velocity of the water at the surface here from the long waves (cascade 0: the swell and the wind
+        /// sea's longer waves), m/s — x, z the orbital flow, y rising. About 0.1–0.2 s behind the field it is read from;
+        /// zero until two fields are in, and for a moment after the sea changes.
+        /// </summary>
+        public Vector3 GetWaterVelocity(Vector3 worldPos)
+        {
+            if (!cpuValid) return Vector3.zero;
+            int older = keptTime[0] <= keptTime[1] ? 0 : 1;
+            if (keptTime[older] < 0f) older = 1 - older;
+            float dt = fieldTime - keptTime[older];
+            if (keptTime[older] < 0f || dt < VelocityBaseline * 0.5f) return Vector3.zero;
+            // The water particle here: where its surface point rests (displacement of cascade 0 taken back)
+            float l = lengthScales.x;
+            var target = new Vector2(worldPos.x, worldPos.z);
+            Vector2 p = target;
+            for (int i = 0; i < 2; i++)
+            {
+                Vector3 d = SampleCascade(0, p.x / l, p.y / l) * WaveScale(p).x;
+                p = target - new Vector2(d.x, d.z);
+            }
+            Vector3 now = SampleCascade(0, p.x / l, p.y / l);
+            Vector3 was = CpuSim ? cpu.SampleKept(older, p.x / l, p.y / l) : SampleHalf(keptDisp[older], p.x / l, p.y / l);
+            Vector3 v = (now - was) * (WaveScale(p).x / dt);
+            // The horizontal displacement is the orbit's times the choppiness
+            float chop = Mathf.Max(Lambda, 0.05f);
+            return new Vector3(v.x / chop, v.y, v.z / chop);
         }
 
         /// <summary>Displacement of the undisplaced surface point at world (x, z), summing the first <paramref name="cascadeCount"/> cascades.</summary>
