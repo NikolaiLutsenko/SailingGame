@@ -128,6 +128,15 @@ namespace SailingGame.AI
                 test = "B 380-450 m, 35-60° off A's bow and to windward of him (the wind 0-30° further aft than the line to her: A " +
                        "close-hauled to a beam reach, closing), B broadside to the line, both with way; B keeps the range and fires " +
                        "(ShipAI.arenaKite): A fires 2+ broadsides in 120 s" },
+            // #152 (the user's battles 2026-12-13/14: the bot 0.46 volleys a minute against his 2.7 — he held 250-410 m,
+            // the bot on his beam, firing every reload; the bot sat in Approach 65% of the time). The kite again, nearer
+            // and for five minutes: what counts is A's volleys a minute over a whole fight, not the first answer
+            new Scenario { name = "player", kind = Kind.Kite, pairs = Ships,
+                limit = 300f, dist = new Vector2(280f, 400f), bearing = new Vector2(35f, 60f), signedBearing = true,
+                turn = new Vector2(-10f, 10f), twa = new Vector2(0f, 30f), wind = new Vector2(7f, 13f),
+                aSpeed = new Vector2(4f, 6f), bSpeed = new Vector2(4f, 6f), axis = Axis.FireDiscipline,
+                test = "the kite at 280-400 m for 300 s (B keeps the range, broadside on, and fires: ShipAI.arenaKite): " +
+                       "A fires 2+ broadsides; the measure is his volleys a minute against hers" },
             // #133 (the user's battle 2026-12-13): circling, she keeps him on her beam with partial helm; he "never turns enough"
             new Scenario { name = "circle", kind = Kind.Circle, pairs = Ships,
                 limit = 90f, dist = new Vector2(250f, 350f), bearing = new Vector2(10f, 30f), signedBearing = true,
