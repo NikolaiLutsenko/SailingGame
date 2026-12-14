@@ -24,6 +24,8 @@ namespace SailingGame.CameraControl
         public float shift;
         /// <summary>Cursor position, pixels from the bottom-left (where it stood when looking began, while looking).</summary>
         public Vector2 cursor;
+        /// <summary>GunLaying (M10.8): Tab — pick the enemy under the cursor / drop the pick / pick the nearest.</summary>
+        public bool tab;
     }
 
     /// <summary>One frame of input for the free flight (FlyMode).</summary>
@@ -56,6 +58,9 @@ namespace SailingGame.CameraControl
 
         float rmbDownTime = -1f;
         bool holdFired, looking;
+        // GunLaying (M10.8): a short wheel-button press that hardly moved the mouse is a click (the deck view)
+        const float WheelClickSlop = 4f;   // px of mouse movement while held
+        float mmbDownTime = -1f, mmbMoved;
         Vector2 savedCursor;
 
         /// <summary>The wheel button is held this frame.</summary>
@@ -69,8 +74,12 @@ namespace SailingGame.CameraControl
             float now = Time.unscaledTime;
             f.cursor = mouse.position.ReadValue();
 
-            ReadRightButton(mouse.rightButton, now, ref f);
-            ReadLook(mouse, ref f);
+            // GunLaying (on trial, M10.8): the right button locks the aim point (GunLaying reads it), the deck view is a
+            // wheel-button click, the pick is Tab, the distance Ctrl + wheel (the bare wheel sets the aim's height)
+            bool laying = SailingGame.Combat.GunLaying.KeysOn;
+            if (!laying) ReadRightButton(mouse.rightButton, now, ref f);
+            else { rmbDownTime = -1f; f.tab = TabPressed(); }
+            ReadLook(mouse, now, laying, ref f);
 
             // Scroll units differ between setups (±1 or ±120 per notch): only the direction matters.
             // macOS and many mouse / touchpad drivers turn Shift + wheel into a horizontal scroll: take either axis then.
@@ -83,7 +92,7 @@ namespace SailingGame.CameraControl
                 !SailingGame.UI.BattleMinimap.Blocks(f.cursor))   // over the log the wheel scrolls it; over the minimap it zooms the map; over the weather window or the battle summary nothing
             {
                 if (shiftHeld) f.shift = Mathf.Sign(scroll);
-                else f.zoom = Mathf.Sign(scroll);
+                else if (!laying || (kb != null && kb.ctrlKey.isPressed)) f.zoom = Mathf.Sign(scroll);
             }
             return f;
         }
@@ -105,9 +114,24 @@ namespace SailingGame.CameraControl
             rmbDownTime = -1f;
         }
 
-        void ReadLook(Mouse mouse, ref CameraInputFrame f)
+        static bool TabPressed()
+        {
+            var kb = Keyboard.current;
+            return kb != null && kb.tabKey.wasPressedThisFrame && !SailingGame.UI.WeatherOverlay.Typing &&
+                   !SailingGame.UI.ShipSelectWindow.IsOpen && !SailingGame.UI.StatsWindow.IsOpen && !SailingGame.UI.GameMenu.IsOpen;
+        }
+
+        void ReadLook(Mouse mouse, float now, bool clickToo, ref CameraInputFrame f)
         {
             bool held = mouse.middleButton.isPressed;
+            if (mouse.middleButton.wasPressedThisFrame) { mmbDownTime = now; mmbMoved = 0f; }
+            else if (held && mmbDownTime >= 0f) mmbMoved += mouse.delta.ReadValue().magnitude;
+            if (!held && mmbDownTime >= 0f)
+            {
+                // Let go: a click if short and still (the cursor comes back where it was, as after a look)
+                if (clickToo && now - mmbDownTime <= clickTime && mmbMoved < WheelClickSlop) f.click = true;
+                mmbDownTime = -1f;
+            }
             if (held && !looking)
             {
                 looking = true;
@@ -175,6 +199,7 @@ namespace SailingGame.CameraControl
         public void ResetButtons()
         {
             rmbDownTime = -1f;
+            mmbDownTime = -1f;
             holdFired = false;
         }
 

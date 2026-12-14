@@ -178,6 +178,11 @@ namespace SailingGame.AI
             {
                 if (!Has(key)) continue;
                 var f = ShipAI.ParseFixes(Arg(key, ""), idle, out string error);
+                if (f != null && (f.Value & ShipAI.PlayerOnly) != 0)   // M20.11: the arena has no player (GunLaying, M10.8)
+                {
+                    error = $"{ShipAI.FixNames(f.Value & ShipAI.PlayerOnly)} — the player's controls only, the arena has no player";
+                    f = null;
+                }
                 if (f == null)
                 {
                     Debug.LogError($"[Arena] {key}: {error}. The run is not started");

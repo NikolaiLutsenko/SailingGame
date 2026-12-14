@@ -230,6 +230,51 @@ namespace SailingGame.Combat
             sideAim[(int)side] = target != null ? target.InverseTransformPoint(point) : point;
         }
 
+        /// <summary>The side has no aim point (it converges as the ship turns, M5.6).</summary>
+        public void ClearAimPoint(Broadside side)
+        {
+            if (side == Broadside.Other) return;
+            sideAim[(int)side] = new Vector3(float.NaN, 0f, 0f);
+            sideAimTarget[(int)side] = null;
+        }
+
+        // GunLaying (#114 #127, on trial, the player's ship only; MECHANICS.md M10.8): each gun fires as it was ordered —
+        // elevation and traverse — not laid for an aim point by itself. null = not used (the bot; the flag off)
+        float[] orderElev, orderYaw, orderDist;
+
+        /// <summary>GunLaying: gun <paramref name="gun"/> fires at this elevation and traverse, degrees; <paramref name="distance"/>
+        /// (m, NaN = its fall at that elevation) sets its spread (M5.6).</summary>
+        public void SetOrder(int gun, float elevationDeg, float yaw, float distance)
+        {
+            if (orderElev == null || orderElev.Length != cannons.Length)
+            {
+                orderElev = new float[cannons.Length];
+                orderYaw = new float[cannons.Length];
+                orderDist = new float[cannons.Length];
+                Array.Fill(orderElev, float.NaN);
+            }
+            orderElev[gun] = elevationDeg;
+            orderYaw[gun] = yaw;
+            orderDist[gun] = distance;
+        }
+
+        /// <summary>GunLaying off: the guns lay themselves for the aim point again.</summary>
+        public void ClearOrders() => orderElev = orderYaw = orderDist = null;
+
+        /// <summary>How far a side's reload has got, 0..1 (1 = loaded; 0 while its broadside is still going off). The side's
+        /// guns load together (one reload per side), so this is also the share of them loaded.</summary>
+        public float ReloadProgress(Broadside side)
+        {
+            if (side == Broadside.Other) return 1f;
+            float now = Time.time, ready = readyAt[(int)side], start = reloadStart[(int)side];
+            if (now >= ready) return 1f;
+            float span = ready - start;
+            return float.IsInfinity(span) || span <= 1e-4f ? 0f : Mathf.Clamp01((now - start) / span);
+        }
+
+        /// <summary>Guns of a broadside of this side have not gone off yet.</summary>
+        public bool RipplePending(Broadside side) => side != Broadside.Other && firingPending[(int)side] > 0;
+
         /// <summary>The ship (or other transform) a side's aim rides with, null = a point on the water.</summary>
         public Transform AimTarget(Broadside side) => side == Broadside.Other ? null : sideAimTarget[(int)side];
 
@@ -1175,11 +1220,15 @@ namespace SailingGame.Combat
             Vector3 shipVel = body != null ? body.GetPointVelocity(muzzle) : Vector3.zero;
             float elev = GetElevation(c.side), yaw = 0f;
             bool aimed = TryGetFiringAim(c.side, out Vector3 aim);
-            if (aimed) LayFor(c, ammo, aim, out elev, out yaw);
+            bool ordered = orderElev != null && !float.IsNaN(orderElev[i]);   // GunLaying (M10.8): as ordered
+            if (ordered) { elev = orderElev[i]; yaw = orderYaw[i]; }
+            else if (aimed) LayFor(c, ammo, aim, out elev, out yaw);
             if (c.side != Broadside.Other && firingPending[(int)c.side] > 0) firingPending[(int)c.side]--;
             // The spread (M5.6): the shot's own at this distance x how converged the side was when ordered; a normal
             // scatter (most balls near the aim, a few far out), cut at 2.5 standard deviations
-            float dist = aimed
+            float dist = ordered
+                ? (float.IsNaN(orderDist[i]) ? RangeAt(c, ammo, elev, 0f, yaw) : orderDist[i])
+                : aimed
                 ? new Vector2(aim.x - muzzle.x, aim.z - muzzle.z).magnitude
                 : RangeAt(c, ammo, elev, 0f, yaw);
             float sigma = ammo.SpreadSigmaDeg(dist) * FiringSpread(c.side);

@@ -224,6 +224,7 @@ namespace SailingGame.CameraControl
         /// <summary>Right button held: the selector previews what the hold will do, and acts when it completes.</summary>
         void UpdateTarget(in CameraInputFrame frame)
         {
+            if (frame.tab) selector.Toggle(frame.cursor, cam);   // GunLaying (M10.8): Tab instead of the hold
             if (frame.holdDone) selector.Commit(frame.cursor, cam);
             else if (frame.holdProgress >= 0f) selector.Hold(frame.holdProgress, frame.cursor, cam);
             else selector.CancelHold();

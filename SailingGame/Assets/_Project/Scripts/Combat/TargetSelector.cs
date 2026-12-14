@@ -102,6 +102,37 @@ namespace SailingGame.Combat
             return action;
         }
 
+        /// <summary>
+        /// Tab (GunLaying, M10.8): the enemy under the cursor is picked; none there — the pick is dropped; nothing picked —
+        /// the enemy nearest your ship.
+        /// </summary>
+        public TargetAction Toggle(Vector2 cursor, Camera cam)
+        {
+            ShipTeam picked = Current, under = cam != null ? UnderCursor(cursor, cam) : null, ship;
+            TargetAction action;
+            if (under != null) { ship = under; action = under == picked ? TargetAction.None : picked != null ? TargetAction.Switch : TargetAction.Focus; }
+            else if (picked != null) { ship = picked; action = TargetAction.Release; }
+            else { ship = NearestEnemy(); action = ship != null ? TargetAction.Focus : TargetAction.None; }
+            CancelHold();
+            if (action == TargetAction.Focus || action == TargetAction.Switch) Set(ship);
+            else if (action == TargetAction.Release) Set(null);
+            if (action != TargetAction.None) Debug.Log($"[Target] Tab: {action} {(ship != null ? ship.name : "-")}", this);
+            return action;
+        }
+
+        ShipTeam NearestEnemy()
+        {
+            ShipTeam best = null;
+            float bestD = float.MaxValue;
+            foreach (var t in ShipTeam.All)
+            {
+                if (!IsEnemy(t)) continue;
+                float d = (t.transform.position - transform.position).sqrMagnitude;
+                if (d < bestD) { bestD = d; best = t; }
+            }
+            return best;
+        }
+
         /// <summary>What a hold at this cursor would do, and on which ship.</summary>
         public TargetAction Preview(Vector2 cursor, Camera cam, out ShipTeam ship)
         {

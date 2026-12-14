@@ -450,6 +450,13 @@ namespace SailingGame.AI
                 "Розпочатий поворот на курс залпу пам'ятає, коли планував стріляти: дійшовши до курсу, бот тримає його, " +
                 "поки ворог увійде в сектор, а не тягнеться щоразу за новим упередженням.")]
             PlanClock = 1 << 7,
+            /// <summary>M10.8 (#114 #127, the user's design 2026-12-14), the player's ship only: aiming at a point — bearing and
+            /// range on the water under the mouse plus a height (wheel); RMB locks it in the ship's frame and the broadside's
+            /// guns fire as ordered for it (Combat/GunLaying). Refused by the arena's keys (<see cref="PlayerOnly"/>).</summary>
+            [FixNote("Наведення в точку",
+                "Ціль — точка в повітрі в зоні борту: колесо — висота, Ctrl+колесо — зум, ПКМ — зафіксувати точку, гармати " +
+                "стріляють туди, куди їх навели. Tab — фокус на ворогові, клік колесом — приціл з палуби.")]
+            GunLaying = 1 << 8,
         }
 
         /// <summary>
@@ -500,7 +507,9 @@ namespace SailingGame.AI
 
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
-        public static readonly Fix Implemented = Fix.LongGuns | Fix.ReturnFire | Fix.AngleOnlyIfFiring | Fix.GrapeOutOfReach | Fix.SettleOutgunned | Fix.HelmTrack | Fix.PlanClock;
+        public static readonly Fix Implemented = Fix.LongGuns | Fix.ReturnFire | Fix.AngleOnlyIfFiring | Fix.GrapeOutOfReach | Fix.SettleOutgunned | Fix.HelmTrack | Fix.PlanClock | Fix.GunLaying;
+        /// <summary>Fixes of the player's own controls (M10.8): the arena has no player, its keys refuse them; the bots never have them.</summary>
+        public static readonly Fix PlayerOnly = Fix.GunLaying;
         /// <summary>Fixes that change the battle, not one ship (BattleManager): on when both ships have them. LongGuns: one
         /// ammo profile for the whole battle (both sides' guns, the player's too), set by BattleManager.Begin.</summary>
         public static readonly Fix BattleLevel = Fix.LongGuns;
@@ -1113,7 +1122,7 @@ namespace SailingGame.AI
             rangeTime = float.NegativeInfinity;
             mastTops.Clear();
             LogSummary("new battle");
-            if (!ArenaRunner.On) fixes = DefaultFixes;   // the arena sets each ship's before the battle
+            if (!ArenaRunner.On) fixes = DefaultFixes & ~PlayerOnly;   // the arena sets each ship's before the battle
             if (fixes != Fix.None) Debug.Log($"[AI] {name}: fixes on trial — {FixNames(fixes)}");
             ChooseCaptain();
             fireTurnSide = -1;

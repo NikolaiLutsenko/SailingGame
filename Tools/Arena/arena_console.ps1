@@ -58,6 +58,12 @@ function Get-FixNames([string]$game) {
     $m = [regex]::Match((Get-Content $src -Raw), 'Fix\s+Implemented\s*=\s*([^;]+);')
     if (-not $m.Success) { return $null }
     $names = @([regex]::Matches($m.Groups[1].Value, 'Fix\.(\w+)') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -ne 'None' })
+    # The player's own controls (ShipAI.PlayerOnly, e.g. GunLaying, M10.8): the arena has no player and refuses them
+    $p = [regex]::Match((Get-Content $src -Raw), 'Fix\s+PlayerOnly\s*=\s*([^;]+);')
+    if ($p.Success) {
+        $player = @([regex]::Matches($p.Groups[1].Value, 'Fix\.(\w+)') | ForEach-Object { $_.Groups[1].Value })
+        $names = @($names | Where-Object { $player -notcontains $_ })
+    }
     return , $names
 }
 

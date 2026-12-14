@@ -208,6 +208,8 @@ namespace SailingGame.AI
             if (begunOnce && playerDamage != null && ownAI == null) playerDamage.Repair(!player.gameObject.activeSelf);
             begunOnce = true;
             ResetForBattle(player.gameObject);
+            // GunLaying (on trial, M10.8): the player's aiming at a point, from this battle's fixes; never at the arena
+            GunLaying.SetUp(player.GetComponent<ShipCannons>(), !arena && (ShipAI.DefaultFixes & ShipAI.Fix.GunLaying) != 0);
 
             foreach (var e in enemies) if (e != null) e.gameObject.SetActive(false);
             if (ally != null) ally.gameObject.SetActive(false);

@@ -156,6 +156,8 @@ namespace SailingGame.Combat
         Camera cam;
         SailingGame.CameraControl.ShipCamera shipCamera;
         TargetSelector selector;
+        GunLaying laying;   // on trial (M10.8): aims the player's guns at a point in the third-person views
+        Material pulledMaterial;   // GunLaying on: the facing fan, depth-tested (ships hide it), pulled over the waves
         float pixelSize;   // world size of one pixel at 1 m from the camera
 
         void OnEnable()
@@ -192,6 +194,7 @@ namespace SailingGame.Combat
             if (zoneMaterial != null) Destroy(zoneMaterial);
             if (hitMesh != null) Destroy(hitMesh);
             if (hitMaterial != null) Destroy(hitMaterial);
+            if (pulledMaterial != null) Destroy(pulledMaterial);
         }
 
         void OnImpact(Object owner, Vector3 pos, bool skip)
@@ -212,11 +215,27 @@ namespace SailingGame.Combat
             verts.Clear(); colors.Clear(); tris.Clear();
             if (shipCamera == null && cam != null) shipCamera = cam.GetComponent<SailingGame.CameraControl.ShipCamera>();
             if (selector == null) selector = GetComponent<TargetSelector>();
-            using (PerfTimer.Measure("Aiming.Aim")) Aim(ocean);
+            if (laying == null) laying = GetComponent<GunLaying>();
+            bool pointAim = laying != null && laying.isActiveAndEnabled && (shipCamera == null || shipCamera.Mode != SailingGame.CameraControl.CameraMode.Aim);
+            if (!pointAim)   // GunLaying (M10.8) aims instead: no aim on the water here, the fans and hit rings stay
+                using (PerfTimer.Measure("Aiming.Aim")) Aim(ocean);
             using var fans = PerfTimer.Measure("Aiming.Draw");   // the range fans, arcs, hit marks and their meshes
             // The side facing the enemy: over the waves (crests must not cut it up)
             AddRangeFans(ocean != null ? ocean.SeaLevel : 0f, true);
-            Draw(zoneMesh, zoneMaterial);
+            if (pointAim && overlayMaterial != null)
+            {
+                // GunLaying (M10.8): ships hide the fan (the own one too); the waves don't — pulled toward the camera
+                if (pulledMaterial == null)
+                {
+                    pulledMaterial = new Material(overlayMaterial) { name = "Aim Zone (hidden by ships)" };
+                    pulledMaterial.SetFloat("_ZTest", (float)CompareFunction.LessEqual);
+                    pulledMaterial.SetFloat("_HiddenAlpha", 0f);
+                }
+                GunLaying.PullToEye(verts, cam.transform.position);
+                GunLaying.Soften(colors);
+                Draw(zoneMesh, pulledMaterial);
+            }
+            else Draw(zoneMesh, zoneMaterial);
 
             // The arc goes into the depth-tested mesh (hidden behind the hull and sails)
             verts.Clear(); colors.Clear(); tris.Clear();
@@ -224,7 +243,15 @@ namespace SailingGame.Combat
             AddRangeFans(ocean != null ? ocean.SeaLevel : 0f, false);
             if (HasAim) AddGunArcs();
             if (HasAim && showMiddleArc) AddArc();
-            Draw(arcMesh, overlayMaterial);
+            if (pointAim && pulledMaterial != null)
+            {
+                // GunLaying: the other side the same way as the facing one (its own material let the hull show it through
+                // on one side, user 2026-12-14)
+                GunLaying.PullToEye(verts, cam.transform.position);
+                GunLaying.Soften(colors);
+                Draw(arcMesh, pulledMaterial);
+            }
+            else Draw(arcMesh, overlayMaterial);
 
             verts.Clear(); colors.Clear(); tris.Clear();
             AddHitMarks(ocean);
@@ -360,13 +387,16 @@ namespace SailingGame.Combat
                 // Fire at the aim that was on the screen when the button went down: a jerk of the mouse in the same
                 // frame doesn't throw the broadside off (from here on ShipCannons holds the aim for the whole ripple)
                 Broadside fireSide = side;
+                Vector3 firePoint = aimPoint;
                 if (shownAim.valid && shownAim.frame == Time.frameCount - 1)
                 {
                     fireSide = shownAim.side;
-                    Vector3 p = shownAim.target != null ? shownAim.target.TransformPoint(shownAim.point) : shownAim.point;
+                    Vector3 p = firePoint = shownAim.target != null ? shownAim.target.TransformPoint(shownAim.point) : shownAim.point;
                     if (helm != null) helm.AimAt(fireSide, p, shownAim.target);
                     else cannons.SetAimPoint(fireSide, p, shownAim.target);
                 }
+                // GunLaying on, from the deck (aimed the old way for now, M10.8): the shot is the side's new order
+                if (laying != null && laying.isActiveAndEnabled) laying.OrderAt(fireSide, firePoint);
                 if (helm != null) helm.Fire(fireSide, true);
                 else cannons.Fire(fireSide, true);
             }
@@ -691,7 +721,8 @@ namespace SailingGame.Combat
                         Vector3 dir = Vector3.Slerp(d0, d1, t);
                         line.Add(Vector3.Lerp(p0, p1, t) + dir * R);
                     }
-                    if (k == loaded) AddFanFill(p0, p1, d0, d1, ammo, fanMin[k], R, col, Steps, onDeck);
+                    // GunLaying (M10.8): the fans without the fill, lines only
+                    if (k == loaded && (laying == null || !laying.isActiveAndEnabled)) AddFanFill(p0, p1, d0, d1, ammo, fanMin[k], R, col, Steps, onDeck);
                     AddRibbon(line, false, k == loaded ? 3f : 2.2f, WithAlpha(col, fanAlpha * strength));
                 }
                 // The two straight edges end where the loaded shot ends (they went on to the round shot's reach whatever
