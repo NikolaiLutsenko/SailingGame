@@ -345,7 +345,11 @@ namespace SailingGame.UI
             var b = battle;
             Core.GameTime.Hold(this);
             var islands = IslandMap.Instance;
-            if (islands != null) islands.StartFirst(b.mapSeed, b.ice);
+            // M21.1.1: the saved battle was in the open sea — no map is made for it
+            var wdb = Weather.WeatherSystem.Instance != null ? Weather.WeatherSystem.Instance.database : null;
+            var saved = wdb != null ? Named(wdb.biomes, b.biome) : null;
+            if (islands != null && saved != null && saved.openSea) islands.SetNextOpenSea(true);
+            else if (islands != null) islands.StartFirst(b.mapSeed, b.ice);
             yield return null;   // the window's Start has run (it stays closed: Active)
             var window = FindFirstObjectByType<ShipSelectWindow>();
             float since = Time.realtimeSinceStartup;

@@ -41,6 +41,8 @@ namespace SailingGame.AI
     ///   -arenaView [scale]      drawn on screen at this time scale (default 4), to watch a battle of bots
     ///   -arenaBotSeed &lt;n&gt;      M20.10: battle № k gets its ships, levels, both captains and start from (n, k); 0 = random
     ///   -arenaWeatherSeed &lt;n&gt;  M20.10: its weather and wind from (n, k); 0 = random
+    ///   -arenaOpenSea            M21.1.1: no map — every battle in the open sea (no islands, no shoals); the map seed and
+    ///                            pool are not used
     ///   -arenaMapSeed &lt;n&gt;      M20.10: its map and the ships' place on it from (n, k), a new map every battle; 0 = random
     ///   -arenaMapPool &lt;N&gt;      M20.10 (issue 96): with the map seed, battle k plays map № k mod N of a fixed pool (default 32),
     ///                           its place on it still from (n, k); the maps are cached in ArenaData/_maps
@@ -106,7 +108,7 @@ namespace SailingGame.AI
                 SailingGame.Ocean.OceanFFT.CpuSim = !full;
                 SailingGame.Ocean.OceanFFT.CpuCheck = Has("-arenaSeaCheck");
             }
-            SailingGame.World.IslandMap.SeededOnly = ArgI("-arenaMapSeed") != 0;   // M20.10: only the maps the battles ask for
+            SailingGame.World.IslandMap.SeededOnly = ArgI("-arenaMapSeed") != 0 || Has("-arenaOpenSea");   // M20.10: only the maps the battles ask for
             var go = new GameObject("Arena");
             DontDestroyOnLoad(go);
             go.AddComponent<ArenaRunner>();
@@ -120,6 +122,7 @@ namespace SailingGame.AI
         bool view;
         string fixedLevel, pairs;
         int botSeed, weatherSeed, mapSeed, rollSeed;
+        bool openSea;   // -arenaOpenSea (M21.1.1)
         /// <summary>-arenaMapPool: maps in the run's pool (with the map seed); 0 = a new map every battle.</summary>
         int mapPool;
         /// <summary>-arenaPerturb: the battle second of the trial's turned-over roll (negative = none; only with the roll seed).</summary>
@@ -166,6 +169,7 @@ namespace SailingGame.AI
             botSeed = ArgI("-arenaBotSeed");
             weatherSeed = ArgI("-arenaWeatherSeed");
             mapSeed = ArgI("-arenaMapSeed");
+            openSea = Has("-arenaOpenSea");
             mapPool = mapSeed == 0 ? 0 : Has("-arenaMapPool") ? Mathf.Max(0, ArgI("-arenaMapPool")) : 32;
             rollSeed = ArgI("-arenaRollSeed");
             perturb = rollSeed != 0 && Has("-arenaPerturb") ? ArgF("-arenaPerturb", -1f) : -1f;
@@ -478,7 +482,8 @@ namespace SailingGame.AI
                 // the others count this battle as taken from now on; not before the first battle: arena.ps1 starts
                 // the next wave of copies when status.json appears, i.e. when this copy has loaded and made its map
                 if (total > 0 && File.Exists(statusPath)) Status(true);
-                if (islands != null && mapSeed != 0)
+                if (islands != null && openSea) islands.SetNextOpenSea(true);   // M21.1.1: no map at all
+                else if (islands != null && mapSeed != 0)
                 {
                     // M20.10: battle k's own place on its map; the map № k mod mapPool of the run's pool (issue 96: making a
                     // map cost ≈ 22 processor seconds a battle, the battle itself ≈ 13), or a new one every battle with
@@ -541,8 +546,6 @@ namespace SailingGame.AI
                 battle.ownDifficulty = Level(rLevels);
                 battle.enemyDifficulty = Level(rLevels);
                 DrawFixes(rFixes, out own.fixes, out foe.fixes);
-                // M5.9 (HonestFan): the battle's — on when both ships have it
-                ShipCannons.HonestFan = (own.fixes & foe.fixes & ShipAI.Fix.HonestFan) != 0;
                 battle.battleTime = null; battle.battleState = null; battle.battleClouds = null; battle.battlePrecipitation = null;
                 // The start (distance, bearing, heading) is drawn by BattleManager.Begin, as in the game (M11.4, 2026-12-11; was 300-800 m here)
                 if (view && window.shipCamera != null) { window.shipCamera.target = own.transform; window.shipCamera.SnapToConfigured(); }
@@ -1096,7 +1099,8 @@ namespace SailingGame.AI
             if (wind != null) sb.Append($",\"wind\":{F(wind.baseSpeed)},\"windFrom\":{F(Mathf.Repeat(wind.baseDirection + 180f, 360f))}");
             if (weather != null && weather.Selection.state != null)
                 sb.Append($",\"weather\":\"{Esc(weather.Selection.state.name)}\",\"timeOfDay\":\"{Esc(weather.Selection.time != null ? weather.Selection.time.name : "")}\",\"weatherSeed\":{weather.Seed}");
-            if (isl != null && isl.Map != null) sb.Append($",\"mapSeed\":{isl.lastSeed},\"mapTheme\":\"{isl.Map.theme}\",\"spotFound\":{(isl.LastSpotFound ? "true" : "false")}");
+            if (isl != null && isl.OpenSea) sb.Append(",\"openSea\":true");
+            else if (isl != null && isl.Map != null) sb.Append($",\"mapSeed\":{isl.lastSeed},\"mapTheme\":\"{isl.Map.theme}\",\"spotFound\":{(isl.LastSpotFound ? "true" : "false")}");
             if (mapFailed) sb.Append(",\"mapFailed\":true");
             sb.Append($",\"startDist\":{F(battle.startDistance)},\"startBearing\":{F(battle.startBearing)},\"startTurn\":{F(battle.startTurn)},\"probe\":{F(ShipAI.ProbeChance)}");
             sb.Append($",\"fixKey\":\"{Esc(fixKey)}\"");

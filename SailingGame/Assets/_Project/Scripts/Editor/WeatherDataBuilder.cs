@@ -67,6 +67,7 @@ namespace SailingGame.EditorTools
         {
             ("Temperate", "Temperate", "Bay of Biscay / the Channel", 45f),
             ("Northern",  "Northern",  "Labrador Sea / Hudson Strait (La Pérouse, 1782)", 62f),
+            ("OpenSea",   "Open sea",  "The Atlantic off Ushant, no land in sight", 48f),   // M21.1.1: no map
         };
         const float MidMay = 15f;
 
@@ -150,7 +151,7 @@ namespace SailingGame.EditorTools
             WeatherBiome Biome(int i, WeatherState[] allowed)
             {
                 var b = Biomes[i];
-                var a = LoadOrCreate<WeatherBiome>("Biomes", b.id, x => { x.displayName = b.name; x.allowedStates = allowed; x.post = GradeOf(b.id); x.snow = x.nights = b.id == "Northern"; });
+                var a = LoadOrCreate<WeatherBiome>("Biomes", b.id, x => { x.displayName = b.name; x.allowedStates = allowed; x.post = GradeOf(b.id); x.snow = x.nights = b.id == "Northern"; x.openSea = b.id == "OpenSea"; });
                 if (string.IsNullOrEmpty(a.place))   // the place and the sun came later (task C)
                 {
                     a.place = b.place; a.latitude = b.latitude; a.solarDeclination = MidMay;
@@ -160,6 +161,7 @@ namespace SailingGame.EditorTools
             }
             var temperate = Biome(0, states);
             var northern = Biome(1, states.Where((s, i) => States[i].id != "Hurricane").ToArray());   // no hurricanes in the north
+            var openSea = Biome(2, states);
 
             var db = AssetDatabase.LoadAssetAtPath<WeatherDatabase>(DatabasePath);
             if (db == null)
@@ -168,7 +170,7 @@ namespace SailingGame.EditorTools
                 db.battleBiome = temperate;
                 AssetDatabase.CreateAsset(db, DatabasePath);
             }
-            db.biomes = new[] { temperate, northern };
+            db.biomes = new[] { temperate, northern, openSea };
             db.times = times;
             db.states = states;
             db.cloudiness = clouds;

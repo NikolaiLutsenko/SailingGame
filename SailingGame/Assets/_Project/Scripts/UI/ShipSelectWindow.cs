@@ -145,7 +145,12 @@ namespace SailingGame.UI
             drop = Drop.None;
             seedDirty = false;
             dials.ForgetRolled();
-            if (IslandMap.Instance != null) IslandMap.Instance.EnsureNext();
+            if (IslandMap.Instance != null)
+            {
+                var wdb = WeatherSystem.Instance != null ? WeatherSystem.Instance.database : null;
+                if (wdb != null && wdb.Biome != null) IslandMap.Instance.SetNextOpenSea(wdb.Biome.openSea);   // M21.1.1
+                IslandMap.Instance.EnsureNext();
+            }
         }
 
         void Close()
@@ -292,7 +297,7 @@ namespace SailingGame.UI
             get
             {
                 var islands = IslandMap.Instance;
-                return islands == null || islands.NextMap != null || islands.NextFailed;
+                return islands == null || islands.NextOpenSea || islands.NextMap != null || islands.NextFailed;
             }
         }
 
@@ -583,10 +588,20 @@ namespace SailingGame.UI
                         wdb.chosenBiome = b;
                         dials.FitBiome(b);
                         CommitSeed();
-                        islands.SetNextIce(IsNorth(b));
+                        islands.SetNextOpenSea(b.openSea);   // M21.1.1: no map for the open sea
+                        if (!b.openSea) islands.SetNextIce(IsNorth(b));
                     }
                     bx += bw + 4f;
                 }
+            }
+
+            if (islands.NextOpenSea)
+            {
+                // M21.1.1: the open sea — nothing to show and no seed to choose
+                Fill(img, new Color(0.07f, 0.19f, 0.28f, 1f));
+                GUI.Label(new Rect(img.x + 16, img.y, img.width - 32, img.height),
+                    "Відкрите море\n\nОстровів нема: лише море й погода.", textCenter);
+                return;
             }
 
             // the picture: made on the map's worker thread, here only copied into a texture
@@ -676,7 +691,7 @@ namespace SailingGame.UI
 
         /// <summary>The biome whose maps are ice (the asset's id: its file name).</summary>
         static bool IsNorth(WeatherBiome b) => b.name == "Northern";
-        static string BiomeName(WeatherBiome b) => IsNorth(b) ? "Північ" : b.name == "Temperate" ? "Помірний" : b.displayName;
+        static string BiomeName(WeatherBiome b) => b.openSea ? "Море" : IsNorth(b) ? "Північ" : b.name == "Temperate" ? "Помірний" : b.displayName;
 
         static string ThemeName(SailingGame.MapGen.MapTheme t) => t switch
         {

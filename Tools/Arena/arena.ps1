@@ -4,6 +4,7 @@
 #   .\arena.ps1 stop   [-Run main]                                  stop every copy at once; nothing breaks
 #   .\arena.ps1 status [-Run main]                                  how far it is, in the console
 #   .\arena.ps1 report [-Run main] [-Open]                          write report.html (-Open: and open it in the browser)
+#   .\arena.ps1 budget [-Run main] [-First N]                       where the firing time goes -> analysis_budget.txt (#148)
 #   .\arena.ps1 watch  [-Run main]                                  the report, rewritten every 20 s until Ctrl+C
 #   .\arena.ps1 analyse [-Run main]                                 traits vs data, balance -> ArenaData\<Run>\analysis.txt (M20.7)
 #   .\arena.ps1 pair -Run A -With B                                 battle by battle, A against B (runs with the same seeds, M20.10)
@@ -13,7 +14,7 @@
 # at that moment; "start" with the same -Run goes on until -Battles are in the index. -Battles larger than before
 # simply adds battles to the run.
 param(
-    [Parameter(Position = 0)][ValidateSet('start', 'stop', 'status', 'report', 'watch', 'analyse', 'pair', 'diverge')][string]$Command = 'status',
+    [Parameter(Position = 0)][ValidateSet('start', 'stop', 'status', 'report', 'watch', 'analyse', 'pair', 'diverge', 'budget')][string]$Command = 'status',
     [string]$Run = 'main',
     [int]$Workers = 0,          # 0 = as the run was started (24 for a new run, M20.8)
     [int]$Battles = 0,          # all copies together; 0 = as the run was started (5000 for a new run)
@@ -35,7 +36,9 @@ param(
     [int]$Jobs = 2,             # Unity job threads a copy (a copy with all 31 fights the other copies for the cores)
     [int]$MaxWorkers = 32,      # the most copies a start gives (one for each processor thread; M20.8: 24 is the best here)
     [int]$Wave = 6,             # copies started at a time; the next ones wait until these are in their first battle (memory, see below)
+    [switch]$OpenSea,           # M21.1.1: every battle in the open sea, no map made (kept in run.json); for bot-against-bot measurements
     [switch]$Graphics,          # the copies open the graphics card as before (needed for -Extra '-arenaFull' or '-arenaSeaCheck'); default: none (M20.8)
+    [int]$First = 0,          # budget: only battles 1..N of the run (to pair a short run with a long one's same battles)
     [switch]$Open,            # report: also open report.html in the browser (2026-12-14: never by default — agents polling 'report' opened a new tab each time and took the user's focus)
     [switch]$Force,          # start although other copies of the game are running, or with more than -MaxWorkers
     [string]$With = '',         # pair: the other run
@@ -116,6 +119,7 @@ switch ($Command) {
             if ($s[1] -ge 0) { $cfg | Add-Member -NotePropertyName $s[0] -NotePropertyValue $s[1] -Force }
             elseif (-not ($cfg.PSObject.Properties.Name -contains $s[0])) { $cfg | Add-Member -NotePropertyName $s[0] -NotePropertyValue 0 -Force }
         }
+        if ($OpenSea) { $cfg | Add-Member -NotePropertyName openSea -NotePropertyValue $true -Force }
         # The map pool (issue 96) is the run's too: 32 for a new run, 0 for a run started before the pool (its maps stay as they were)
         if ($MapPool -ge 0) { $cfg | Add-Member -NotePropertyName mapPool -NotePropertyValue $MapPool -Force }
         elseif (-not ($cfg.PSObject.Properties.Name -contains 'mapPool')) { $cfg | Add-Member -NotePropertyName mapPool -NotePropertyValue $(if ($isNew) { 32 } else { 0 }) -Force }
@@ -156,7 +160,8 @@ switch ($Command) {
             if ($cfg.pairs) { $a += @('-arenaPairs', "`"$($cfg.pairs)`"") }
             if ($cfg.botSeed) { $a += @('-arenaBotSeed', $cfg.botSeed) }
             if ($cfg.weatherSeed) { $a += @('-arenaWeatherSeed', $cfg.weatherSeed) }
-            if ($cfg.mapSeed) { $a += @('-arenaMapSeed', $cfg.mapSeed, '-arenaMapPool', $cfg.mapPool) }
+            if ($cfg.openSea) { $a += '-arenaOpenSea' }
+            elseif ($cfg.mapSeed) { $a += @('-arenaMapSeed', $cfg.mapSeed, '-arenaMapPool', $cfg.mapPool) }
             if ($cfg.rollSeed) { $a += @('-arenaRollSeed', $cfg.rollSeed) }
             if ($cfg.rollSeed -and $cfg.perturb -ge 0) { $a += @('-arenaPerturb', ([string]$cfg.perturb).Replace(',', '.')) }
             if ($cfg.fix) { $a += @('-arenaFix', $cfg.fix) }
@@ -210,6 +215,13 @@ switch ($Command) {
     }
     'report' { Write-Report -Open:$Open -NoRefresh:((Get-ArenaProcs).Count -eq 0) }
     'analyse' { & python (Join-Path $PSScriptRoot 'arena_analysis.py') $runDir }
+    'budget' {
+        # Where the firing time goes (#148, M20.7): fire_budget.py -> analysis_budget.txt (and the console)
+        $env:PYTHONIOENCODING = 'utf-8'
+        $a = @((Join-Path $PSScriptRoot 'fire_budget.py'), $runDir)
+        if ($First -gt 0) { $a += @('--first', $First) }
+        & python @a | Tee-Object -FilePath (Join-Path $runDir 'analysis_budget.txt')
+    }
     'pair' { & python (Join-Path $PSScriptRoot 'arena_analysis.py') $runDir --pair (Join-Path $root "ArenaData\$With") }
     'diverge' { & python (Join-Path $PSScriptRoot 'arena_analysis.py') $runDir --diverge (Join-Path $root "ArenaData\$With") }
     'watch' {

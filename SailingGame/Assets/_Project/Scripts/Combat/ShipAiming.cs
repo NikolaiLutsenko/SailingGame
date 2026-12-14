@@ -729,7 +729,7 @@ namespace SailingGame.Combat
                 Color edge = WithAlpha(Color.white, fanAlpha * 0.6f * fanShow);
                 // M5.9 (HonestFan, with GunLaying): the outer edges thicker; the inner ones — the fore gun turned aft to its
                 // limit, the aft gun forward — thin and dashed: inside them every gun bears (user 2026-12-14)
-                bool honest = ShipCannons.HonestFan && laying != null && laying.isActiveAndEnabled;
+                bool honest = laying != null && laying.isActiveAndEnabled;
                 float edgePx = honest ? HonestOuterPixels : 1.8f;
                 line.Clear(); line.Add(p0); line.Add(p0 + d0 * far); AddRibbon(line, false, edgePx, edge);
                 line.Clear(); line.Add(p1); line.Add(p1 + d1 * far); AddRibbon(line, false, edgePx, edge);

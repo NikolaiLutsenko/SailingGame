@@ -163,9 +163,6 @@ namespace SailingGame.AI
             if (!arena)
             {
                 ShipAI.TakeChosenFixes();   // before the ships' ResetBrain, which takes DefaultFixes
-                // M5.9 (HonestFan): the battle's, both ships — in the game the settings' (the bots take DefaultFixes too)
-                ShipCannons.HonestFan = (ShipAI.DefaultFixes & ShipAI.Fix.HonestFan) != 0;
-                if (ShipCannons.HonestFan) Debug.Log("[Battle] fix HonestFan on trial: guns ±12°, a gun that can't bear holds its fire and stays loaded; the bot's arc — any gun bears (M5.9)");
             }
             if (reachLogged) return;
             ShipCannons guns = null;
@@ -207,8 +204,8 @@ namespace SailingGame.AI
             if (begunOnce && playerDamage != null && ownAI == null) playerDamage.Repair(!player.gameObject.activeSelf);
             begunOnce = true;
             ResetForBattle(player.gameObject);
-            // GunLaying (on trial, M10.8): the player's aiming at a point, from this battle's fixes; never at the arena
-            GunLaying.SetUp(player.GetComponent<ShipCannons>(), !arena && (ShipAI.DefaultFixes & ShipAI.Fix.GunLaying) != 0);
+            // GunLaying (M10.8, accepted 2026-12-14): the player's aiming at a point; never at the arena
+            GunLaying.SetUp(player.GetComponent<ShipCannons>(), !arena);
 
             foreach (var e in enemies) if (e != null) e.gameObject.SetActive(false);
             if (ally != null) ally.gameObject.SetActive(false);
