@@ -18,7 +18,8 @@ namespace SailingGame.Combat
     /// widened where its guns can't turn that far: each gun of that broadside is ordered an elevation and a traverse for its own point of it
     /// (<see cref="ShipCannons.SetOrder"/>) and fires so until the next lock; at a battle's start every gun is at 0°,
     /// turned to its point of the base shape (a horizontal line half the side's gun span long).
-    /// Third-person views only; from the deck <see cref="ShipAiming"/> aims the old way and its shot becomes the order.
+    /// Third person: the point under the cursor. The deck view (step 4): the cursor hidden and locked, the mouse moves the
+    /// point itself (bearing round the eye, range), a range scale beside it; the cone shows only its lines from there.
     /// </summary>
     [RequireComponent(typeof(ShipCannons))]
     public class GunLaying : MonoBehaviour
@@ -156,7 +157,7 @@ namespace SailingGame.Combat
             LayBase(Broadside.Port, sea);
             LayBase(Broadside.Starboard, sea);
             setHeight = 0f;
-            hasCandidate = false;
+            hasCandidate = hadCandidate = hasDeckPoint = false;
             pressing = dragShown = false;
         }
 
@@ -165,7 +166,15 @@ namespace SailingGame.Combat
             if (cannons != null) cannons.ClearOrders();
             if (mesh != null) mesh.Clear();
             if (cursorHidden) { Cursor.visible = true; cursorHidden = false; }   // never left hidden after the battle
+            if (deckLocked) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; deckLocked = false; }   // nor locked
+            deckView = false;
             for (int s = 0; s < 2; s++) coneShown[s] = false;
+        }
+
+        /// <summary>Focus lost (Alt+Tab): the deck view's cursor let go; it is locked again in Update once back (deck, no Alt).</summary>
+        void OnApplicationFocus(bool focus)
+        {
+            if (!focus && deckLocked) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; deckLocked = false; }
         }
 
         void OnDestroy()
@@ -244,25 +253,74 @@ namespace SailingGame.Combat
                 if (!locks[s].set) continue;
                 var side = (Broadside)s;
                 if (solvedVersion[s] != locks[s].version || solvedAmmo[s] != cannons.LoadedAmmoIndex(side)) Order(side, sea);
-                if (!onDeck) AimAt(side, LockCentre(locks[s], sea));   // the locked centre (not the fitted / shifted zone's)
+                AimAt(side, LockCentre(locks[s], sea));   // the locked centre (not the fitted / shifted zone's)
             }
-            if (SailingGame.CameraControl.ShipCamera.Flying || onDeck)   // free flight: nothing; the deck: ShipAiming
+            if (SailingGame.CameraControl.ShipCamera.Flying)   // free flight: nothing
             {
                 pressing = dragShown = false;   // a drag cut off by the view: the pressed point stays locked
                 HideCursor(false);
+                DeckLock(false);
+                deckView = false;
                 return;
             }
             using var perf = PerfTimer.Measure("GunLaying");
             var mouse = Mouse.current;
-            if (mouse == null) { HideCursor(false); return; }
+            if (mouse == null) { HideCursor(false); DeckLock(false); return; }
             Vector2 pos = mouse.position.ReadValue();
             bool windows = SailingGame.UI.StatsWindow.IsOpen || SailingGame.UI.ShipSelectWindow.IsOpen;
-            bool free = !windows && PointerFree(pos);
-            // The system cursor hidden while RMB is held and inside a side's fan (the aim marks are the cursor); shown over
-            // the UI, outside the fans and out of battle (user 2026-12-14). Hysteresis at the fan's edge: hidden once the
-            // whole cross of CursorEdgePixels round the cursor is in, shown once none of it is
-            bool inFan = cursorHidden ? InFanAny(pos, sea) : InFanAll(pos, sea);
-            HideCursor(free && ((pressing && mouse.rightButton.isPressed) || inFan));
+            if (onDeck != deckView)
+            {
+                // The view switched (wheel click): a drag cut off, the pressed point stays locked. Onto the deck the point
+                // starts where the cursor's was; off it the OS cursor comes back over the point and aims from there
+                pressing = dragShown = false;
+                if (onDeck)
+                {
+                    hasDeckPoint = hadCandidate;
+                    if (hadCandidate) deckPoint = ToShip(candidate);
+                    deckCursor = Vector2.zero;
+                }
+                else
+                {
+                    DeckLock(false);
+                    if (hadCandidate)
+                    {
+                        Vector3 sp = cam.WorldToScreenPoint(candidate);
+                        if (sp.z > 0f && sp.x >= 0f && sp.y >= 0f && sp.x < Screen.width && sp.y < Screen.height)
+                        {
+                            pos = sp;
+                            mouse.WarpCursorPosition(pos);
+                        }
+                    }
+                }
+                deckView = onDeck;
+            }
+            bool free;
+            Vector2 deckDelta = Vector2.zero;
+            if (onDeck)
+            {
+                // The deck (step 4): the OS cursor hidden and locked, the mouse moves the point itself; freed over any
+                // window, the menu, the log, the pause and the battle's end (the point then stays where it is)
+                // Alt held (either): the cursor free for the UI (minimap, log, HUD, windows), the aim still; out of focus too
+                bool alt = Keyboard.current != null && Keyboard.current.altKey.isPressed;
+                bool held = windows || DeckHeld() || alt || !Application.isFocused;
+                HideCursor(false);
+                DeckLock(!held);
+                free = !held;
+                // The frames right after the cursor got locked carry its jump to the screen's centre: skipped
+                if (deckLocked && deckSettle <= 0) deckDelta = mouse.delta.ReadValue();
+                else if (deckSettle > 0) deckSettle--;
+                deckCursor += deckDelta;
+                pos = deckCursor;   // the RMB gesture's pixels: the mouse's moves summed
+            }
+            else
+            {
+                free = !windows && PointerFree(pos);
+                // The system cursor hidden while RMB is held and inside a side's fan (the aim marks are the cursor); shown over
+                // the UI, outside the fans and out of battle (user 2026-12-14). Hysteresis at the fan's edge: hidden once the
+                // whole cross of CursorEdgePixels round the cursor is in, shown once none of it is
+                bool inFan = cursorHidden ? InFanAny(pos, sea) : InFanAll(pos, sea);
+                HideCursor(free && ((pressing && mouse.rightButton.isPressed) || inFan));
+            }
 
             // Wheel without Ctrl / Shift: the height, HeightStep a notch
             var kb = Keyboard.current;
@@ -272,9 +330,15 @@ namespace SailingGame.Combat
 
             // The point on the water under the cursor (held while the camera looks round: it stays where it was)
             bool looking = shipCamera != null && shipCamera.IsLooking;
-            Ray ray = cam.ScreenPointToRay(pos);
-            if (looking) hasCandidate = hadCandidate;
-            else if (ray.direction.y < -1e-4f)   // not above the horizon
+            if (onDeck)
+            {
+                // The wheel button held (a look or a click to come): the point stays put; RMB held: frozen for the gesture
+                looking |= mouse.middleButton.isPressed;
+                bool move = free && !looking && !(pressing && mouse.rightButton.isPressed);
+                hasCandidate = DeckPoint(move ? deckDelta : Vector2.zero, !looking, sea);
+            }
+            else if (looking) hasCandidate = hadCandidate;
+            else if (cam.ScreenPointToRay(pos) is var ray && ray.direction.y < -1e-4f)   // not above the horizon
             {
                 Vector3 water = ray.origin + ray.direction * ((sea - ray.origin.y) / ray.direction.y);
                 candSide = Facing(water);
@@ -551,12 +615,86 @@ namespace SailingGame.Combat
             }
         }
 
-        /// <summary>The deck view's shot (ShipAiming, aimed the old way): the point becomes the side's order (its shape kept).</summary>
-        public void OrderAt(Broadside side, Vector3 point)
+        // ------------------------------------------------------------------ the deck view (step 4)
+
+        // The mouse drives the point itself (no cursor): sideways turns its bearing round the eye (degrees a pixel, like a
+        // look), up / down its range (metres a pixel at any range); the wheel its height as in third person
+        const float DeckYawPerPixel = 0.035f;   // deg of bearing a pixel of mouse sideways (user 2026-12-14: 0.06 too quick)
+        // m of range a pixel of mouse up / down: between metres and an angle — finer near, quicker far (user 2026-12-14:
+        // a flat 0.5 m/px was too quick in the first 100–150 m): 0.27 m/px at 100 m, 0.57 at 300 m, 1.02 at 600 m
+        const float DeckRangeBase = 0.12f, DeckRangeShare = 0.0015f;
+        const float DeckSeed = 200f;            // m out along the view when its centre is over the horizon
+        bool deckView;                          // the deck view was on last frame
+        bool hasDeckPoint, deckLocked;
+        int deckSettle;                         // frames the mouse's move is skipped after the cursor got locked (its jump to the centre)
+        Vector3 deckPoint;                      // the point on the water, ship frame (flat): it rides with her
+        Vector2 deckCursor;                     // the mouse's moves summed, px: the RMB gesture's "cursor"
+
+        /// <summary>The deck view frees the cursor (and stops aiming) over these: the menu, any window, the log (not the check
+        /// list), the active pause, the battle's summary.</summary>
+        static bool DeckHeld() =>
+            SailingGame.UI.GameMenu.IsOpen || SailingGame.UI.SettingsWindow.IsOpen || SailingGame.UI.CaptainBuilderWindow.IsOpen ||
+            SailingGame.UI.MainMenu.IsOpen || SailingGame.UI.BattleSummaryWindow.IsOpen || SailingGame.UI.WeatherOverlay.IsOpen ||
+            SailingGame.UI.BattleLogPanel.LogOpen || SailingGame.UI.ActivePause.On;
+
+        /// <summary>The deck view's OS cursor: hidden and locked (on) or back as it was (off, only if we locked it). Not while
+        /// the camera looks round: it holds the cursor itself, and lets it go when done (then it is locked again here).</summary>
+        void DeckLock(bool on)
         {
-            if (side == Broadside.Other) return;
-            float sea = OceanFFT.Instance != null ? OceanFFT.Instance.SeaLevel : 0f;
-            LockAt(side, point, Mathf.Max(0f, point.y - sea), sea);
+            if (shipCamera != null && shipCamera.IsLooking) return;
+            if (on)
+            {
+                if (Cursor.lockState != CursorLockMode.Locked) { Cursor.lockState = CursorLockMode.Locked; deckSettle = 2; }
+                Cursor.visible = false;
+                deckLocked = true;
+            }
+            else if (deckLocked)
+            {
+                Cursor.lockState = CursorLockMode.None;
+                Cursor.visible = true;
+                deckLocked = false;
+            }
+        }
+
+        /// <summary>
+        /// The deck view's point: moved by the mouse (<paramref name="delta"/>, px) round the eye — bearing and range — and
+        /// held in the side's fan (it waits on the edge). None yet, or (<paramref name="reseed"/>, not while looking round)
+        /// on the side the camera doesn't look over: it starts where the view's centre meets the water.
+        /// </summary>
+        bool DeckPoint(Vector2 delta, bool reseed, float sea)
+        {
+            Vector3 eyeW = cam.transform.position, fwd = cam.transform.forward;
+            fwd.y = 0f;
+            if (fwd.sqrMagnitude < 1e-6f) return false;
+            fwd.Normalize();
+            Broadside look = Facing(eyeW + fwd * 100f);
+            if (look == Broadside.Other) return false;
+            Vector3 eye = ToShip(eyeW);
+            // Re-seeded on the other side only with the view settled over it (within 60° of abeam), not mid-flip over the bow
+            bool settled = Mathf.Abs(Vector3.Dot(fwd, Heading() * Vector3.right)) > 0.5f;
+            if (!hasDeckPoint || (reseed && settled && Facing(World(deckPoint, sea)) != look))
+            {
+                Ray ray = cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
+                Vector3 water = ray.direction.y < -1e-3f ? ray.origin + ray.direction * ((sea - ray.origin.y) / ray.direction.y) : eyeW + fwd * DeckSeed;
+                deckPoint = ToShip(water);
+                hasDeckPoint = true;
+            }
+            else if (delta != Vector2.zero)
+            {
+                Vector3 v = deckPoint - eye;
+                v.y = 0f;
+                float d = v.magnitude;
+                if (d < 1f) { v = Quaternion.Inverse(Heading()) * fwd; d = 1f; }
+                else v /= d;
+                v = Quaternion.AngleAxis(delta.x * DeckYawPerPixel, Vector3.up) * v;   // right: clockwise from above
+                deckPoint = eye + v * Mathf.Max(MinOut, d + delta.y * (DeckRangeBase + DeckRangeShare * d));
+            }
+            deckPoint.y = 0f;
+            candSide = Facing(World(deckPoint, sea));
+            if (candSide == Broadside.Other) return false;
+            deckPoint = ClampToFan(candSide, deckPoint, fanOuter * ReachShare);   // kept clamped: it waits on the edge
+            candidate = World(deckPoint, sea);
+            return true;
         }
 
         // ------------------------------------------------------------------ the shape of the convergence (step 2)
@@ -1069,6 +1207,8 @@ namespace SailingGame.Combat
                     if (coneShown[s]) DrawCone(s, sea);
                 }
             if (hasCandidate && !dragShown) DrawCandidate(sea);   // stretching a zone: the cursor's aim hidden (user 2026-12-14)
+            scaleLabels.Clear();
+            if (deckView && hasCandidate && !dragShown) RangeScale(sea);
             mesh.Clear();
             if (verts.Count == 0) return;
             // Each vertex slides along its own view ray toward the camera: the same place on screen, only nearer in depth,
@@ -1100,7 +1240,7 @@ namespace SailingGame.Combat
         const float ConeWaterPixels = 0.6f, ConeWaterMin = 0.15f;
 
         static readonly Color ConeEdgeColor = new Color(1f, 0.97f, 0.9f, 0.3f);   // the shader's ship line (its default)
-        static readonly int EdgeColorId = Shader.PropertyToID("_EdgeColor");
+        static readonly int EdgeColorId = Shader.PropertyToID("_EdgeColor"), SurfaceShareId = Shader.PropertyToID("_SurfaceShare");
         MaterialPropertyBlock coneProps;
 
         /// <summary>The cone shows from the side being loaded through its whole broadside, until its last gun has fired.</summary>
@@ -1363,6 +1503,8 @@ namespace SailingGame.Combat
             Color edge = cannons.IsReady((Broadside)s) ? LoadedColor : ConeEdgeColor;
             edge.a = ConeEdgeColor.a;
             coneProps.SetColor(EdgeColorId, edge);
+            // From the deck the surface itself is not drawn, only where it cuts a ship (and its line on the water, below)
+            coneProps.SetFloat(SurfaceShareId, deckView ? 0f : 1f);
             Graphics.RenderMesh(new RenderParams(coneMaterial) { shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false, matProps = coneProps },
                 coneMesh[s], 0, frame);
             var water = coneWater[s];
@@ -1412,7 +1554,8 @@ namespace SailingGame.Combat
                 shape.y = Mathf.Clamp(ceiling - shownHeight, 0f, shape.y);
                 var box = ZoneBox(candSide, local, shape, sea);   // every frame: it follows the cursor smoothly
                 float r = SpreadRadius(candSide, Flat(box.centre - transform.position));
-                ZoneOutline(candSide, box, AtLeastPixels(box.centre, r), true);
+                // From the deck only the clock: the filled zone hid half the narrow view (user 2026-12-14)
+                if (!deckView) ZoneOutline(candSide, box, AtLeastPixels(box.centre, r), true);
                 // The clock at the crosshair's point (what a press would lock), the zone round it where it really goes (user
                 // 2026-12-14: was in the zone's centre)
                 Face(candSide, box.P);
@@ -1448,7 +1591,7 @@ namespace SailingGame.Combat
                 Vector3 end = leftIs0 ? e0 : e1, inner = leftIs0 ? line[1] : line[N - 1];
                 Vector3 outward = end - inner;
                 outward.y = 0f;
-                if (outward.sqrMagnitude > 1e-6f)
+                if (!deckView && outward.sqrMagnitude > 1e-6f)   // from the deck the range scale says it
                 {
                     Vector3 tip = end + outward.normalized * (TickPixels * pixelSize * Vector3.Distance(cam.transform.position, end));
                     Segment(end, tip, CrossLinePixels, CrossColor);
@@ -1470,6 +1613,70 @@ namespace SailingGame.Combat
                 Segment(c + dir * (a * FallbackReach), c + dir * (b * FallbackReach), CrossLinePixels,
                         WithAlpha(CrossColor, CrossColor.a * (1f - 0.5f * (a + b))));
             }
+        }
+
+        // The deck view's range scale (step 4): from the deck the water runs at a grazing angle, so the range is hard to judge
+        const float ScaleStep = 50f, ScaleLabelStep = 100f;        // m: a tick every 50, labelled every 100
+        const float ScaleTickPixels = 5f, ScaleMajorPixels = 9f;   // the ticks' length, px
+        const float ScaleMarkPixels = 16f;                         // the point's range mark, px
+        const float ScaleMargin = 48f;                             // px: kept this far inside the screen's left edge
+        static readonly Color ScaleColor = new Color(0.92f, 0.95f, 1f, 0.32f);
+        static readonly Color ScaleLabelColor = new Color(0.92f, 0.95f, 1f, 0.55f);
+        readonly List<Vector4> scaleLabels = new List<Vector4>(16);   // xyz the tick's tip, w the range (< 0: the point's mark)
+
+        /// <summary>
+        /// The deck view's range scale: along the side's fan edge on the left of the screen (or, past the screen's edge, the
+        /// fan's ray just inside it), ticks every <see cref="ScaleStep"/> m from the gun line to the fan's reach, every
+        /// <see cref="ScaleLabelStep"/> m longer and labelled, and a longer mark at the point's range (labelled too). Ranges as
+        /// the crosshair's: along the fan's ray from the gun line. Faint, as the crosshair.
+        /// </summary>
+        void RangeScale(float sea)
+        {
+            float y = sea + WaterLift;
+            if (fanOuter <= 1f || !FanGeom(candSide, y, out Vector3 p0, out Vector3 p1, out Vector3 d0, out Vector3 d1)) return;
+            Vector3 c = candidate;
+            c.y = y;
+            if (!FanParam(c, p0, p1, d0, d1, out float tp, out float rp))
+            {
+                tp = 0.5f;
+                rp = Flat(c - 0.5f * (p0 + p1));
+            }
+            float Sx(float t)
+            {
+                Vector3 q = cam.WorldToScreenPoint(Vector3.Lerp(p0, p1, t) + Vector3.Slerp(d0, d1, t) * rp);
+                return q.z > 0f ? q.x : float.NegativeInfinity;
+            }
+            float te = Sx(0f) <= Sx(1f) ? 0f : 1f;   // the fan's left edge on screen
+            if (Sx(te) < ScaleMargin)
+            {
+                // Off the screen: the fan's ray that stands ScaleMargin px in (never past the point's own)
+                float lo = te, hi = tp;
+                if (Sx(hi) < ScaleMargin) lo = hi;
+                else
+                    for (int k = 0; k < 16; k++)
+                    {
+                        float mid = 0.5f * (lo + hi);
+                        if (Sx(mid) < ScaleMargin) lo = mid; else hi = mid;
+                    }
+                te = hi;
+            }
+            Vector3 from = Vector3.Lerp(p0, p1, te), dir = Vector3.Slerp(d0, d1, te);
+            Vector3 eye = cam.transform.position;
+            Vector3 mark = from + dir * rp;
+            Vector3 left = Vector3.Cross(Vector3.up, dir).normalized;   // across the ray, on the water: toward the screen's left
+            if (cam.WorldToScreenPoint(mark + left).x > cam.WorldToScreenPoint(mark).x) left = -left;
+            Segment(from + dir * ScaleStep, from + dir * fanOuter, CrossLinePixels, ScaleColor);
+            for (float r = ScaleStep; r <= fanOuter + 0.01f; r += ScaleStep)
+            {
+                Vector3 q = from + dir * r;
+                bool major = Mathf.RoundToInt(r / ScaleStep) % Mathf.RoundToInt(ScaleLabelStep / ScaleStep) == 0;
+                Vector3 tip = q + left * ((major ? ScaleMajorPixels : ScaleTickPixels) * pixelSize * Vector3.Distance(eye, q));
+                Segment(q, tip, CrossLinePixels, ScaleColor);
+                if (major) scaleLabels.Add(new Vector4(tip.x, tip.y, tip.z, r));
+            }
+            Vector3 markTip = mark + left * (ScaleMarkPixels * pixelSize * Vector3.Distance(eye, mark));
+            Segment(mark, markTip, CrossLinePixels * 1.6f, CrossLabelColor);
+            scaleLabels.Add(new Vector4(markTip.x, markTip.y, markTip.z, -Mathf.Max(rp, 0.01f)));
         }
 
         /// <summary>The side's fan as ShipAiming draws it (only while it shows: an enemy picked): from the foremost live gun
@@ -1786,6 +1993,29 @@ namespace SailingGame.Combat
             {
                 Vector3 t = cam.WorldToScreenPoint(rangeTip);
                 if (t.z > 0f) Shadowed(new Rect(t.x - 304f, Screen.height - t.y - 9f, 300f, 20f), $"{rangeShown:F0} м", CrossLabelColor, TextAnchor.UpperRight);
+            }
+            // The deck view's range scale: the point's range by its mark, the ticks' ranges where they don't crowd it or each other
+            if (scaleLabels.Count > 0)
+            {
+                const float Gap = 13f;   // px between two labels' lines
+                float markY = float.NaN, lastY = float.NaN;
+                foreach (var l in scaleLabels)
+                {
+                    if (l.w >= 0f) continue;
+                    Vector3 m = cam.WorldToScreenPoint(new Vector3(l.x, l.y, l.z));
+                    if (m.z <= 0f) continue;
+                    markY = Screen.height - m.y;
+                    Shadowed(new Rect(m.x - 304f, markY - 9f, 300f, 20f), $"{-l.w:F0} м", CrossLabelColor, TextAnchor.UpperRight);
+                }
+                foreach (var l in scaleLabels)
+                {
+                    if (l.w < 0f) continue;
+                    Vector3 m = cam.WorldToScreenPoint(new Vector3(l.x, l.y, l.z));
+                    float gy = Screen.height - m.y;
+                    if (m.z <= 0f || Mathf.Abs(gy - markY) < Gap || Mathf.Abs(gy - lastY) < Gap) continue;
+                    Shadowed(new Rect(m.x - 303f, gy - 9f, 300f, 20f), $"{l.w:F0}", ScaleLabelColor, TextAnchor.UpperRight);
+                    lastY = gy;
+                }
             }
         }
 

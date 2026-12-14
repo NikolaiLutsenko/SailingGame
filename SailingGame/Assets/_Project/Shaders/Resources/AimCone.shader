@@ -3,12 +3,13 @@ Shader "SailingGame/AimCone"
     // The broadside's cone (GunLaying + AimCone on trial, MECHANICS.md M10.8): one see-through lofted surface from the guns to
     // the aim and on to the water. Vertex colour (alpha = how dense the salvo is there); uv0.x = how much a ship's edge may
     // show there (0 near the own ship). Where the surface passes through anything in the depth texture (a ship's hull, sails)
-    // a faint light line: the soft-particle test — the fragment close in front of the scene's depth. In Resources: kept in
-    // the build (Shader.Find).
+    // a faint light line: the soft-particle test — the fragment close in front of the scene's depth. _SurfaceShare 0 (the deck
+    // view, step 4): the surface itself is not drawn, only that line. In Resources: kept in the build (Shader.Find).
     Properties
     {
         _EdgeColor ("Ship Line Colour", Color) = (1, 0.97, 0.9, 0.3)
         _EdgeWidth ("Ship Line Width, px", Float) = 1.2
+        _SurfaceShare ("Surface Shown (0 = the ship line only)", Range(0, 1)) = 1
     }
 
     SubShader
@@ -33,6 +34,7 @@ Shader "SailingGame/AimCone"
             CBUFFER_START(UnityPerMaterial)
                 half4 _EdgeColor;
                 float _EdgeWidth;
+                float _SurfaceShare;
             CBUFFER_END
 
             struct Attributes { float4 positionOS : POSITION; half4 color : COLOR; float2 uv : TEXCOORD0; };
@@ -61,8 +63,8 @@ Shader "SailingGame/AimCone"
                 // cone jumps the depth by tens of metres and would draw a line there too
                 float perPixel = clamp(fwidth(gap), 1e-4, 0.02 * i.eyeDepth + 0.2);
                 float edge = saturate(1.0 - gap / (perPixel * max(_EdgeWidth, 0.1))) * i.edgeShare;
-                half a = max(i.color.a, _EdgeColor.a * edge);
-                half3 rgb = lerp(i.color.rgb, _EdgeColor.rgb, saturate(edge * 2.0));
+                half a = max(i.color.a * _SurfaceShare, _EdgeColor.a * edge);
+                half3 rgb = lerp(i.color.rgb, _EdgeColor.rgb, saturate(edge * 2.0 + 1.0 - _SurfaceShare));
                 return half4(rgb, a);
             }
             ENDHLSL

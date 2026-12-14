@@ -216,7 +216,7 @@ namespace SailingGame.Combat
             if (shipCamera == null && cam != null) shipCamera = cam.GetComponent<SailingGame.CameraControl.ShipCamera>();
             if (selector == null) selector = GetComponent<TargetSelector>();
             if (laying == null) laying = GetComponent<GunLaying>();
-            bool pointAim = laying != null && laying.isActiveAndEnabled && (shipCamera == null || shipCamera.Mode != SailingGame.CameraControl.CameraMode.Aim);
+            bool pointAim = laying != null && laying.isActiveAndEnabled;   // every view, the deck too (step 4)
             if (!pointAim)   // GunLaying (M10.8) aims instead: no aim on the water here, the fans and hit rings stay
                 using (PerfTimer.Measure("Aiming.Aim")) Aim(ocean);
             using var fans = PerfTimer.Measure("Aiming.Draw");   // the range fans, arcs, hit marks and their meshes
@@ -387,16 +387,13 @@ namespace SailingGame.Combat
                 // Fire at the aim that was on the screen when the button went down: a jerk of the mouse in the same
                 // frame doesn't throw the broadside off (from here on ShipCannons holds the aim for the whole ripple)
                 Broadside fireSide = side;
-                Vector3 firePoint = aimPoint;
                 if (shownAim.valid && shownAim.frame == Time.frameCount - 1)
                 {
                     fireSide = shownAim.side;
-                    Vector3 p = firePoint = shownAim.target != null ? shownAim.target.TransformPoint(shownAim.point) : shownAim.point;
+                    Vector3 p = shownAim.target != null ? shownAim.target.TransformPoint(shownAim.point) : shownAim.point;
                     if (helm != null) helm.AimAt(fireSide, p, shownAim.target);
                     else cannons.SetAimPoint(fireSide, p, shownAim.target);
                 }
-                // GunLaying on, from the deck (aimed the old way for now, M10.8): the shot is the side's new order
-                if (laying != null && laying.isActiveAndEnabled) laying.OrderAt(fireSide, firePoint);
                 if (helm != null) helm.Fire(fireSide, true);
                 else cannons.Fire(fireSide, true);
             }

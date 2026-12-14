@@ -122,10 +122,15 @@ namespace SailingGame.UI
             ShipCollisions.HitShore -= OnHitShore;
             ShipCollisions.Shoal -= OnShoal;
             panel = buttons = default;
+            LogOpen = false;
         }
+
+        /// <summary>The log (not the check list) is open: GunLaying's deck view frees the cursor meanwhile (M10.8).</summary>
+        public static bool LogOpen { get; private set; }
 
         void Update()
         {
+            LogOpen = open && !check;
             float to = open ? 1f : 0f;
             if (slide != to) slide = Mathf.MoveTowards(slide, to, Time.unscaledDeltaTime / SlideTime);
         }
