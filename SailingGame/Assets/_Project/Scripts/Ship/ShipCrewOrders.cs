@@ -28,8 +28,11 @@ namespace SailingGame.Ship
         [Header("All hands on one job")]
         [Tooltip("Sails are set and taken in this many times slower")]
         public float allHandsSailSlowdown = 4f;
-        [Tooltip("Guns reload this many times slower")]
-        public float allHandsReloadSlowdown = 3f;
+        /// <summary>Guns reload this many times slower while all hands are on one job. 2 since 2026-12-14 (v51, #152, the
+        /// user's decision; was 3, the scene field allHandsReloadSlowdown): run sea_clean — a quarter of the reloads at
+        /// 300-450 m ran with all hands off the guns and took 41 s against 18; with 2, broadsides a ship-minute 1.48 → 1.55.
+        /// A constant, not a field: the scene held 3 for every ship. MECHANICS.md → M4.1</summary>
+        public const float AllHandsReloadSlowdown = 2f;
         [Tooltip("Holes are plugged this many times faster (on top of the job's own work)")]
         public float allHandsPlugging = 5f;
         [Tooltip("The pumps move this many times more water")]
@@ -303,7 +306,7 @@ namespace SailingGame.Ship
             float deckLoss = damage != null ? damage.DeckLoss : 0f, gunLoss = damage != null ? damage.GunLoss : 0f;
             float shock = damage != null ? damage.Shock : 0f;   // M4.4: men just lost
             if (sails != null) sails.CrewTimeScale = (allHands ? allHandsSailSlowdown : 1f) * (1f + sailLossSlow * deckLoss) * (1f + shock);
-            if (cannons != null) cannons.ReloadScale = (allHands ? allHandsReloadSlowdown : 1f) * (1f + floodedReloadPenalty * Flooding) *
+            if (cannons != null) cannons.ReloadScale = (allHands ? AllHandsReloadSlowdown : 1f) * (1f + floodedReloadPenalty * Flooding) *
                                                        (1f + gunLossSlow * gunLoss) * (1f + shock);
         }
 
