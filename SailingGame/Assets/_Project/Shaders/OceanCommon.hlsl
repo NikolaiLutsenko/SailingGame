@@ -54,6 +54,29 @@ TEXTURE2D(_MirrorMapTex); SAMPLER(sampler_MirrorMapTex);
 float4 _MirrorMapParams;   // as _IslandMapParams
 float4 _MirrorMapInfo;     // x = on, y = ice (its colour), z = 1: the top is in .x, not .w
 
+// The mirror map's texel as it is (#169: the ground .x under the crowns .w, for the islands' colour in the mirror)
+float4 MirrorMapRaw(float2 xz)
+{
+    float2 uv = ((xz - _MirrorMapParams.xy) * _MirrorMapParams.z + 0.5) / _MirrorMapParams.w;
+    return SAMPLE_TEXTURE2D_LOD(_MirrorMapTex, sampler_MirrorMapTex, saturate(uv), 0);
+}
+
+// What the island is where the mirrored ray meets it (#169, the "shape" level): the crowns of a wood, sand by the water,
+// rock on a steep slope, else grass; the icebergs their ice. Not lit
+half3 OceanMirrorLandAlbedo(float3 q, half3 iceColor)
+{
+    if (_MirrorMapInfo.y > 0.5) return iceColor;
+    float4 m = MirrorMapRaw(q.xz);
+    if (q.y > m.x + 1.0 && m.w > m.x + 2.0) return half3(0.05h, 0.085h, 0.04h);   // in the crowns
+    float e = 1.0 / max(_MirrorMapParams.z, 1e-3);
+    float gx = MirrorMapRaw(q.xz + float2(e, 0.0)).x - MirrorMapRaw(q.xz - float2(e, 0.0)).x;
+    float gz = MirrorMapRaw(q.xz + float2(0.0, e)).x - MirrorMapRaw(q.xz - float2(0.0, e)).x;
+    float slope = length(float2(gx, gz)) / (2.0 * e);
+    if (slope > 0.8) return half3(0.22h, 0.21h, 0.19h);
+    if (m.x < 3.0) return half3(0.42h, 0.38h, 0.29h);
+    return half3(0.10h, 0.15h, 0.06h);
+}
+
 // The mirror map at a point: x = top (m), y = distance to it (m); onMap = false past its edge (open sea from there on)
 float2 MirrorMapAt(float2 xz, out bool onMap)
 {
@@ -470,6 +493,115 @@ bool OceanInsideHull(float3 positionWS)
         if (OceanInsideOneHull(h, positionWS)) return true;
     }
     return false;
+}
+
+// --- The ships in the sea's mirror (#165, Ship/ShipMirror.cs; per masked hull h, the ship's local space)
+#define OCEAN_MIRROR_MASTS 4
+float4 _OceanMirrorBoxMin[OCEAN_MAX_HULLS];   // xyz: the box round the hull, rig and bowsprit; w: standing masts
+float4 _OceanMirrorBoxMax[OCEAN_MAX_HULLS];
+float4 _OceanMirrorMast[OCEAN_MAX_HULLS * OCEAN_MIRROR_MASTS];       // x, z, foot y, top y
+float4 _OceanMirrorSail[OCEAN_MAX_HULLS * OCEAN_MIRROR_MASTS];       // the set square sails: bottom y, top y, half-width there
+float4 _OceanMirrorSailDepth[OCEAN_MAX_HULLS * OCEAN_MIRROR_MASTS];  // x: half-depth fore and aft (bracing, belly)
+float _OceanShipMirror;   // 0 off, 1 shape, 2 SSR (GameSettings.ShipMirror)
+float _OceanIslandMirror; // the islands' (and icebergs'), the same levels (#169, GameSettings.IslandMirror)
+float _OceanShipMirrorCalm;    // how far toward up the mirror of the ships and the islands takes the sea's normal (GameSettings.ShipMirrorCalm)
+float _OceanShipMirrorBoost;   // × their Fresnel (GameSettings.ShipMirrorBoost)
+
+// The ray's span inside an axis box (t0 < t1 when it goes through)
+float2 OceanRayBox(float3 o, float3 invD, float3 lo, float3 hi)
+{
+    float3 a = (lo - o) * invD, b = (hi - o) * invD;
+    float3 n = min(a, b), f = max(a, b);
+    return float2(max(max(n.x, n.y), max(n.z, 0.0)), min(min(f.x, f.y), f.z));
+}
+
+// Inside the hull's shape: from the waterline to the bulwark over the deck, the mask's widths
+bool OceanMirrorInHull(int h, float3 p)
+{
+    float4 prm = _OceanHullsParams[h], prm2 = _OceanHullsParams2[h];
+    float t = (p.z - prm.x) / max(prm.y - prm.x, 0.01);
+    if (t < 0.0 || t > 1.0 || p.y < prm2.z - 0.3 || p.y > prm2.w + 1.3) return false;   // 1.3: ShipMirror.Bulwark
+    int i = min((int)(t * 15.0), 14);
+    float wl = lerp(_OceanHullsWidths[h * OCEAN_HULL_STRIDE + i * OCEAN_HULL_LEVELS + 2],
+                    _OceanHullsWidths[h * OCEAN_HULL_STRIDE + (i + 1) * OCEAN_HULL_LEVELS + 2], frac(t * 15.0));
+    float wd = lerp(_OceanHullsWidths[h * OCEAN_HULL_STRIDE + i * OCEAN_HULL_LEVELS + 3],
+                    _OceanHullsWidths[h * OCEAN_HULL_STRIDE + (i + 1) * OCEAN_HULL_LEVELS + 3], frac(t * 15.0));
+    float w = p.y < prm2.w ? lerp(wl, wd, saturate((p.y - prm2.z) / max(prm2.w - prm2.z, 0.1))) : wd;
+    return abs(p.x - prm2.y) < w + 0.1;
+}
+
+// Is any ship's box on the reflected ray (from pos along R): the nearest span (t0, t1) and its hull, -1 none
+int OceanMirrorShipBox(float3 pos, float3 R, out float2 span)
+{
+    span = float2(1e9, -1.0);
+    int best = -1;
+    int n = min((int)_OceanHullCount, OCEAN_MAX_HULLS);
+    for (int h = 0; h < n; h++)
+    {
+        if (_OceanHullsParams2[h].x < 0.5 || _OceanMirrorBoxMax[h].y <= _OceanMirrorBoxMin[h].y) continue;
+        float4x4 M = _OceanHullsWorldToLocal[h];
+        float3 o = mul(M, float4(pos, 1.0)).xyz, d = mul((float3x3)M, R);
+        float2 s = OceanRayBox(o, 1.0 / (d + 1e-6), _OceanMirrorBoxMin[h].xyz, _OceanMirrorBoxMax[h].xyz);
+        if (s.x < s.y && s.x < span.x) { span = s; best = h; }
+    }
+    return best;
+}
+
+// The shape of ship h on the ray: the nearest of the hull, a mast or its sails. t of the hit (-1 none), what it is:
+// 0 hull, 1 mast, 2 sail
+float OceanMirrorShape(int h, float3 pos, float3 R, float2 span, out int what)
+{
+    what = -1;
+    float4x4 M = _OceanHullsWorldToLocal[h];
+    float3 o = mul(M, float4(pos, 1.0)).xyz, d = mul((float3x3)M, R);
+    float3 invD = 1.0 / (d + 1e-6);
+    float best = 1e9;
+    // the hull: its box, then 10 points through it (the mask's widths taper it to the stem and the stern)
+    float4 prm = _OceanHullsParams[h], prm2 = _OceanHullsParams2[h];
+    float beam = _OceanMirrorBoxMax[h].x - prm2.y;
+    float2 hs = OceanRayBox(o, invD, float3(prm2.y - beam, prm2.z - 0.3, prm.x), float3(prm2.y + beam, prm2.w + 1.3, prm.y));
+    [branch] if (hs.x < hs.y)
+    {
+        [loop] for (int k = 0; k < 10; k++)
+        {
+            float t = lerp(hs.x, hs.y, (k + 0.5) / 10.0);
+            if (OceanMirrorInHull(h, o + d * t)) { best = t; what = 0; break; }
+        }
+    }
+    int masts = min((int)_OceanMirrorBoxMin[h].w, OCEAN_MIRROR_MASTS);
+    for (int m = 0; m < masts; m++)
+    {
+        int k = h * OCEAN_MIRROR_MASTS + m;
+        float4 ma = _OceanMirrorMast[k];
+        // the mast: a pole 0.45 m round (in plan, the circle the ray goes by)
+        float2 oc = o.xz - ma.xy, dd = d.xz;
+        float A = dot(dd, dd), B = dot(oc, dd), C = dot(oc, oc) - 0.45 * 0.45;
+        float disc = B * B - A * C;
+        if (disc > 0.0 && A > 1e-6)
+        {
+            float t = (-B - sqrt(disc)) / A;
+            float y = o.y + d.y * t;
+            if (t > 0.0 && t < best && y > ma.z && y < ma.w) { best = t; what = 1; }
+        }
+        // the sails: a box round the trapezoid, then the trapezoid's width where the ray is in it
+        float4 sa = _OceanMirrorSail[k];
+        if (sa.y > sa.x)
+        {
+            float hw = max(sa.z, sa.w), dz = _OceanMirrorSailDepth[k].x;
+            float2 ss = OceanRayBox(o, invD, float3(ma.x - hw, sa.x, ma.y - dz), float3(ma.x + hw, sa.y, ma.y + dz));
+            if (ss.x < ss.y && ss.x < best)
+            {
+                [unroll] for (int q = 0; q < 3; q++)
+                {
+                    float t = lerp(ss.x, ss.y, q * 0.5);
+                    float3 p = o + d * t;
+                    float w = lerp(sa.z, sa.w, saturate((p.y - sa.x) / (sa.y - sa.x)));
+                    if (abs(p.x - ma.x) < w) { if (t < best) { best = t; what = 2; } break; }
+                }
+            }
+        }
+    }
+    return what >= 0 ? best : -1.0;   // the local space is the world's scale: t in m along R
 }
 
 // #118: the lattice's random values from a 256² texture (OceanFFT.FoamNoise, one texel a cell, bilinear): one read

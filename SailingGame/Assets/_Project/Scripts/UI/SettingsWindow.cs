@@ -21,6 +21,7 @@ namespace SailingGame.UI
         static readonly string[] AnisoNames = { "Вимк", "2×", "4×", "8×", "16×" };
         static readonly string[] RippleNames = { "Увімк", "Вимк" };
         static readonly string[] IslandNames = { "Низька", "Середня", "Висока" };
+        static readonly string[] ShipMirrorNames = { "Вимк", "Силует", "SSR" };
         static readonly Color Back = new Color(0.06f, 0.07f, 0.09f, 0.97f);
         static readonly Color Gold = new Color(1f, 0.82f, 0.38f);
 
@@ -185,7 +186,7 @@ namespace SailingGame.UI
         {
             switch (t)
             {
-                case Graphics: return 6f * step + rowH;    // 7 rows
+                case Graphics: return 8f * step + rowH;    // 9 rows
                 case Audio: return rowH;
                 case Play: return rowH + 40f;              // a row with its hint
                 case ControlsTab: return 2f * step + Mathf.Max(GuideHeight(false, inner), GuideHeight(true, inner));
@@ -263,6 +264,18 @@ namespace SailingGame.UI
             at = System.Array.IndexOf(GameSettings.RippleReaches, GameSettings.RippleReach);
             pick = Choice(row, "Брижа на воді", RippleNames, at);
             if (pick != at) GameSettings.RippleReach = GameSettings.RippleReaches[pick];
+
+            // #165: the ships in the sea's mirror
+            row.y += step;
+            at = System.Array.IndexOf(GameSettings.ShipMirrorLevels, GameSettings.ShipMirror);
+            pick = Choice(row, "Відбиття кораблів", ShipMirrorNames, at);
+            if (pick != at) GameSettings.ShipMirror = GameSettings.ShipMirrorLevels[pick];
+
+            // #169: the islands in the sea's mirror, the same levels
+            row.y += step;
+            at = System.Array.IndexOf(GameSettings.ShipMirrorLevels, GameSettings.IslandMirror);
+            pick = Choice(row, "Відбиття островів", ShipMirrorNames, at);
+            if (pick != at) GameSettings.IslandMirror = GameSettings.ShipMirrorLevels[pick];
 
             row.y += step;
             at = System.Array.IndexOf(GameSettings.IslandCoarseness, GameSettings.IslandDetail);

@@ -32,9 +32,20 @@ namespace SailingGame.Core
         /// </summary>
         public static readonly int[] IslandCoarseness = { 3, 2, 1 };
 
+        /// <summary>
+        /// The ships in the sea's mirror (#165): 0 = none (the sky under them, as before), 1 = their shape (hull, masts, the
+        /// sails set — Ship/ShipMirror), 2 = SSR: the real ship read from the screen, the shape where she is off it.
+        /// </summary>
+        public static readonly int[] ShipMirrorLevels = { 0, 1, 2 };
+        public const int DefaultShipMirror = 2;
+        /// <summary>The islands (and icebergs) in the sea's mirror (#169): the same levels — none (the sky), their shape coloured
+        /// by what is there (sand, grass, wood, rock), SSR: their own colour from the screen, the shape where they are off it.</summary>
+        public const int DefaultIslandMirror = 2;
+
         const string VolumeKey = "Settings.Volume", VSyncKey = "Settings.VSync", AntiAliasingKey = "Settings.AntiAliasing",
             TextureKey = "Settings.TextureSize", PrepareMapKey = "Settings.PrepareNextMap", IslandKey = "Settings.IslandCoarseness",
-            SeaAnisoKey = "Settings.SeaAniso", RestAnisoKey = "Settings.RestAniso", RippleKey = "Settings.RippleReach";
+            SeaAnisoKey = "Settings.SeaAniso", RestAnisoKey = "Settings.RestAniso", RippleKey = "Settings.RippleReach",
+            ShipMirrorKey = "Settings.ShipMirror", IslandMirrorKey = "Settings.IslandMirror";
 
         static float volume = 1f;
         static bool vsync;
@@ -44,6 +55,7 @@ namespace SailingGame.Core
         static bool ignored, capture;
         static bool prepareNextMap = true;
         static int islandCoarseness = 1;
+        static int shipMirror = DefaultShipMirror, islandMirror = DefaultIslandMirror;
 
         public static float Volume
         {
@@ -104,6 +116,20 @@ namespace SailingGame.Core
             set { prepareNextMap = value; PlayerPrefs.SetInt(PrepareMapKey, value ? 1 : 0); }
         }
 
+        /// <summary>The ships in the sea's mirror: one of <see cref="ShipMirrorLevels"/>. At once.</summary>
+        public static int ShipMirror
+        {
+            get => shipMirror;
+            set { shipMirror = value; PlayerPrefs.SetInt(ShipMirrorKey, value); ApplyShipMirror(value); }
+        }
+
+        /// <summary>The islands in the sea's mirror: one of <see cref="ShipMirrorLevels"/>. At once.</summary>
+        public static int IslandMirror
+        {
+            get => islandMirror;
+            set { islandMirror = value; PlayerPrefs.SetInt(IslandMirrorKey, value); ApplyIslandMirror(value); }
+        }
+
         /// <summary>The islands' mesh: IslandMap.pixelError × this. At once on the terrain there is.</summary>
         public static int IslandDetail
         {
@@ -122,7 +148,8 @@ namespace SailingGame.Core
         static void Report()
         {
             string line = $"[settings] vsync {(vsync ? 1 : 0)} | anti-aliasing {(antiAliasing == SmaaOnly ? "SMAA" : antiAliasing + "x")} | textures {textureSize} | volume {volume * 100f:F0}% | next map ahead {(PrepareNextMap ? 1 : 0)} | islands coarser x{islandCoarseness}" +
-                          $" | aniso sea {seaAniso}x rest {restAniso}x | ripples {(rippleReach == 0f ? "all" : rippleReach < 0f ? "off" : rippleReach.ToString("F0") + " m")}";
+                          $" | aniso sea {seaAniso}x rest {restAniso}x | ripples {(rippleReach == 0f ? "all" : rippleReach < 0f ? "off" : rippleReach.ToString("F0") + " m")}" +
+                          $" | mirror ships {MirrorName(shipMirror)} islands {MirrorName(islandMirror)}";
             Debug.Log(line);
             HitchLog.Write?.Invoke(line);
         }
@@ -145,6 +172,8 @@ namespace SailingGame.Core
             restAniso = OneOf(AnisoLevels, PlayerPrefs.GetInt(RestAnisoKey, 16), 16);
             rippleReach = PlayerPrefs.GetFloat(RippleKey, 300f);
             if (Array.IndexOf(RippleReaches, rippleReach) < 0) rippleReach = 300f;
+            shipMirror = OneOf(ShipMirrorLevels, PlayerPrefs.GetInt(ShipMirrorKey, DefaultShipMirror), DefaultShipMirror);
+            islandMirror = OneOf(ShipMirrorLevels, PlayerPrefs.GetInt(IslandMirrorKey, DefaultIslandMirror), DefaultIslandMirror);
 #if UNITY_EDITOR
             RestoreOnExit();
 #endif
@@ -162,6 +191,22 @@ namespace SailingGame.Core
             ApplyRipple(rippleReach);
             if (ignored)
             {
+                // #165: -captureShipMirror 0|1|2 — a capture run with that level (A/B of the ships in the sea's mirror)
+                var a = Environment.GetCommandLineArgs();
+                int m = Array.IndexOf(a, "-captureShipMirror");
+                if (capture && m >= 0 && m + 1 < a.Length && int.TryParse(a[m + 1], out int level))
+                    shipMirror = OneOf(ShipMirrorLevels, level, DefaultShipMirror);
+                m = Array.IndexOf(a, "-captureIslandMirror");
+                if (capture && m >= 0 && m + 1 < a.Length && int.TryParse(a[m + 1], out int isle))
+                    islandMirror = OneOf(ShipMirrorLevels, isle, DefaultIslandMirror);
+                ApplyIslandMirror(islandMirror);
+                m = Array.IndexOf(a, "-captureShipMirrorCalm");
+                if (capture && m >= 0 && m + 1 < a.Length && float.TryParse(a[m + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float calm))
+                    ShipMirrorCalm = Mathf.Clamp01(calm);
+                m = Array.IndexOf(a, "-captureShipMirrorBoost");
+                if (capture && m >= 0 && m + 1 < a.Length && float.TryParse(a[m + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float boost))
+                    ShipMirrorBoost = Mathf.Max(0f, boost);
+                ApplyShipMirror(shipMirror);
                 // #118 (kept with the sea's bench): -captureMsaa 1|2|4 — a capture run with the player's smoothing, not the project's 4×
                 var args = Environment.GetCommandLineArgs();
                 int k = Array.IndexOf(args, "-captureMsaa");
@@ -175,6 +220,8 @@ namespace SailingGame.Core
                 }
                 return;
             }
+            ApplyShipMirror(shipMirror);
+            ApplyIslandMirror(islandMirror);
             ApplyVSync();
             ApplyAntiAliasing();
             Report();
@@ -206,6 +253,39 @@ namespace SailingGame.Core
 
         /// <summary>The sea's ripples this far (0 everywhere, below 0 none), now, not kept.</summary>
         public static void ApplyRipple(float reach) => Shader.SetGlobalFloat(RippleReachId, reach < 0f ? 0.01f : reach);
+
+        static readonly int ShipMirrorId = Shader.PropertyToID("_OceanShipMirror");
+
+        static readonly int ShipMirrorCalmId = Shader.PropertyToID("_OceanShipMirrorCalm"),
+            ShipMirrorBoostId = Shader.PropertyToID("_OceanShipMirrorBoost");
+
+        /// <summary>
+        /// How far toward up the ships' mirror takes the sea's normal, 0..1 (#165, 2026-12-14): with the full normal the
+        /// ripples broke her into specks. And × her Fresnel. Picked by eye (-captureShipMirrorAB); a capture run may set
+        /// them (-captureShipMirrorCalm, -captureShipMirrorBoost).
+        /// </summary>
+        public static float ShipMirrorCalm = 0.8f, ShipMirrorBoost = 1.5f;   // 0.6 × 1 read as specks still; 0.8 whole (A/B 2026-12-14)
+
+        /// <summary>The ships in the sea's mirror at this level, now, not kept (none with Looks.Off: the arena).</summary>
+        public static void ApplyShipMirror(int level)
+        {
+            Shader.SetGlobalFloat(ShipMirrorId, Looks.Off ? 0f : level);
+            ApplyShipMirrorLook(ShipMirrorCalm, ShipMirrorBoost);
+        }
+
+        static readonly int IslandMirrorId = Shader.PropertyToID("_OceanIslandMirror");
+
+        /// <summary>The islands in the sea's mirror at this level, now, not kept (none with Looks.Off: the arena).</summary>
+        public static void ApplyIslandMirror(int level) => Shader.SetGlobalFloat(IslandMirrorId, Looks.Off ? 0f : level);
+
+        static string MirrorName(int level) => level == 0 ? "off" : level == 1 ? "shape" : "ssr";
+
+        /// <summary>The mirror's calm and Fresnel boost (the ships' and the islands'), now, not kept.</summary>
+        public static void ApplyShipMirrorLook(float calm, float boost)
+        {
+            Shader.SetGlobalFloat(ShipMirrorCalmId, calm);
+            Shader.SetGlobalFloat(ShipMirrorBoostId, boost);
+        }
 
         static void ApplyVSync()
         {

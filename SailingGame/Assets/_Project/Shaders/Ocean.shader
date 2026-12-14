@@ -335,15 +335,37 @@ Shader "SailingGame/Ocean"
                 // in 2–3 steps instead of 26. The ×1.25 schedule and the reach (~2.6 km) are the old ones
                 // The icebergs in the north the same way (#65, 2026-12-12): their own map of the ice's top and the
                 // distance to the nearest berg (IslandMap.IceMirror), the same march (IslandMap.PushMirror picks the map)
-                [branch] if (_MirrorMapInfo.x > 0.5 && R.y < 0.3 && _MirrorSteps > 0.5 && dist < 6000.0)
+                // #165, #169: the ships and the islands in the mirror take their own calmer normal (2026-12-14, the user:
+                // "barely a silhouette"): with the full one every ripple sent each pixel's ray its own way and the picture
+                // broke into specks. Towards up by _OceanShipMirrorCalm the swell still bends it into a wavy but whole one;
+                // its Fresnel from the same normal, × _OceanShipMirrorBoost. The sky keeps the full normal
+                float3 Nm = normalize(lerp(N, float3(0.0, 1.0, 0.0), _OceanShipMirrorCalm));
+                float3 Rm = reflect(-V, Nm);
+                Rm.y = abs(Rm.y);
+                // its Fresnel from the full normal (2026-12-14, the user: the mirror sat in a smooth patch with the ripples all
+                // round it): the picture stays whole, its brightness ripples like the sea's
+                half mirFresnel = (half)saturate(fresnel * _OceanShipMirrorBoost);
+                // The light the shapes in the mirror are lit by: the sun's brightness and only a quarter of its hue (2026-12-14,
+                // the user: at sunset and dusk the mirrored sails came out pink — the low sun's full orange on white canvas;
+                // "if their colour changes at all, only a little")
+                half3 mirSun = lerp((half3)dot(lightColor, half3(0.2126h, 0.7152h, 0.0722h)), lightColor, 0.25h);
+                half3 mirLight = SampleSH(float3(0, 1, 0)) + mirSun * (0.3h + 0.5h * (half)saturate(L.y)) * cloudShade;
+
+                // #169 (2026-12-14): the levels of GameSettings.IslandMirror, as the ships': shape — the march's hit coloured
+                // by what is there (OceanMirrorLandAlbedo; one dark green before); SSR — that hit point looked up on the
+                // screen, and where the depth there is the same point, the island's own colour from the frame
+                float isleT = 1e9;   // #165: how far the island in the mirror is (a ship before it hides it)
+                half3 isleCol = 0.0h;
+                half isleMix = 0.0h;
+                [branch] if (_OceanIslandMirror > 0.5 && _MirrorMapInfo.x > 0.5 && Rm.y < 0.3 && _MirrorSteps > 0.5 && dist < 6000.0)
                 {
                     float t = 10.0, tPrev = 0.0;
                     float hitT = -1.0;
                     int steps = (int)_MirrorSteps;
-                    float invXZ = 1.0 / max(length(R.xz), 0.5);
+                    float invXZ = 1.0 / max(length(Rm.xz), 0.5);
                     [loop] for (int st = 0; st < steps; st++)
                     {
-                        float3 q = posWS + R * t;
+                        float3 q = posWS + Rm * t;
                         bool onMap;
                         float2 m = MirrorMapAt(q.xz, onMap);
                         if (!onMap) break;   // off the map: open sea from here on
@@ -357,15 +379,12 @@ Shader "SailingGame/Ocean"
                         [unroll] for (int b = 0; b < 4; b++)
                         {
                             float tm = 0.5 * (tPrev + hitT);
-                            float3 qm = posWS + R * tm;
+                            float3 qm = posWS + Rm * tm;
                             bool onMap;
                             if (MirrorMapAt(qm.xz, onMap).x > qm.y) hitT = tm; else tPrev = tm;
                         }
-                    }
-                    if (hitT > 0.0)
-                    {
-                        half3 land = (_MirrorMapInfo.y > 0.5 ? _IceReflectColor.rgb : _LandReflectColor.rgb)
-                                   * (SampleSH(float3(0, 1, 0)) + lightColor * 0.45h * shadow);
+                        float3 qh = posWS + Rm * hitT;
+                        half3 land = OceanMirrorLandAlbedo(qh, _IceReflectColor.rgb) * mirLight;
                     #if defined(FOG_EXP)
                         half seen = exp2(-unity_FogParams.x * hitT);   // as URP's ComputeFogIntensity
                     #elif defined(FOG_EXP2)
@@ -373,8 +392,123 @@ Shader "SailingGame/Ocean"
                     #else
                         half seen = 1.0h;
                     #endif
-                        land = lerp(WeatherFogColor(-R), land, seen);
-                        reflection = land * _ReflectionStrength;
+                        land = lerp(WeatherFogColor(-Rm), land, seen);
+                        [branch] if (_OceanIslandMirror > 1.5)
+                        {
+                            float4 cs = TransformWorldToHClip(qh);
+                            float4 sp = ComputeScreenPos(cs);
+                            float2 uv = sp.xy / sp.w;
+                            [branch] if (cs.w > 0.0 && all(uv > 0.0) && all(uv < 1.0))
+                            {
+                                float sceneEye = LinearEyeDepth(LoadSceneDepth(uint2(uv * _ScaledScreenParams.xy)), _ZBufferParams);
+                                // Whatever land is seen there, not only the same point (2026-12-14, the user: flat grey and white
+                                // patches): where a nearer slope hides it or the coarse map misses it, the frame's land there
+                                // is far closer to it than the shape's flat colour. Not where the sky is
+                                float near = sceneEye < cs.w + 6.0 + 0.04 * cs.w ? 1.0 : 0.0;   // not what lies behind it
+                                float2 edge = saturate(min(uv, 1.0 - uv) / 0.06);
+                                // not at the island's edge against the sky (the half-size colour took the sky there), as the ships'
+                                float skyBy = 0.0;
+                                [unroll] for (int k = 0; k < 4; k++)
+                                {
+                                    float2 o = float2(k == 0 ? 2.0 : k == 1 ? -2.0 : 0.0, k == 2 ? 2.0 : k == 3 ? -2.0 : 0.0);
+                                    float2 pix = clamp(uv * _ScaledScreenParams.xy + o, 0.0, _ScaledScreenParams.xy - 1.0);
+                                    skyBy += LinearEyeDepth(LoadSceneDepth(uint2(pix)), _ZBufferParams) > _ProjectionParams.z * 0.9 ? 0.25 : 0.0;
+                                }
+                                land = lerp(land, OceanSceneColorLod(uv), (half)(near * edge.x * edge.y * (1.0 - skyBy)));
+                            }
+                        }
+                        isleCol = land * _ReflectionStrength;
+                        isleMix = 1.0h;
+                        isleT = hitT;
+                    }
+                }
+
+                // The ships in the mirror (#165, GameSettings.ShipMirror; Ship/ShipMirror): only where the reflected ray goes
+                // through a ship's box. Shape: her hull, masts and set sails traced as simple solids, lit flat. SSR: the
+                // ray walks that span over the screen's depth and takes the colour of what it meets there — the ship as
+                // she is drawn — and the shape where she is off the screen or the walk finds nothing. The waves bend R,
+                // so the picture breaks up on them as a real ship's does
+                // Their own calmer normal (2026-12-14, the user: "barely a silhouette, no detail of the ship"): with the
+                // full one every ripple sent each pixel's ray its own way and the ship broke into specks. Towards up by
+                // _OceanShipMirrorCalm, the swell still bends her into a wavy but whole picture; its Fresnel from the same
+                half3 shipCol = 0.0h;
+                half shipMix = 0.0h;
+                [branch] if (_OceanShipMirror > 0.5 && _OceanHullCount > 0.5 && dist < 2500.0)
+                {
+                    float2 span;
+                    int sh = OceanMirrorShipBox(posWS, Rm, span);
+                    [branch] if (sh >= 0 && span.x < isleT)
+                    {
+                        int what;
+                        float shapeT = OceanMirrorShape(sh, posWS, Rm, span, what);
+                        half3 shipSeen = 0.0h;
+                        half shipA = 0.0h;
+                        [branch] if (_OceanShipMirror > 1.5)
+                        {
+                            // SSR: 20 steps through the box, then 5 halvings; a hit is a point just behind the depth there
+                            float t0 = max(span.x, 0.05), t1 = min(span.y, t0 + 400.0);
+                            float dt = (t1 - t0) / 20.0, tPrev = t0, hitT = -1.0;
+                            float2 hitUV = 0.0;
+                            [loop] for (int st = 1; st <= 20; st++)
+                            {
+                                float t = t0 + dt * st;
+                                float4 cs = TransformWorldToHClip(posWS + Rm * t);
+                                float4 sp = ComputeScreenPos(cs);
+                                float2 uv = sp.xy / sp.w;
+                                if (cs.w <= 0.0 || any(uv < 0.0) || any(uv > 1.0)) break;
+                                float sceneEye = LinearEyeDepth(LoadSceneDepth(uint2(uv * _ScaledScreenParams.xy)), _ZBufferParams);
+                                if (cs.w > sceneEye && cs.w - sceneEye < max(1.5, dt * 1.5)) { hitT = t; break; }
+                                tPrev = t;
+                            }
+                            [branch] if (hitT > 0.0)
+                            {
+                                [unroll] for (int b = 0; b < 5; b++)
+                                {
+                                    float tm = 0.5 * (tPrev + hitT);
+                                    float4 cs = TransformWorldToHClip(posWS + Rm * tm);
+                                    float4 sp = ComputeScreenPos(cs);
+                                    float2 uv = sp.xy / sp.w;
+                                    float sceneEye = LinearEyeDepth(LoadSceneDepth(uint2(saturate(uv) * _ScaledScreenParams.xy)), _ZBufferParams);
+                                    if (cs.w > sceneEye) hitT = tm; else tPrev = tm;
+                                }
+                                float4 cs = TransformWorldToHClip(posWS + Rm * hitT);
+                                float4 sp = ComputeScreenPos(cs);
+                                hitUV = sp.xy / sp.w;
+                                // fades out by the screen's edges, where the walk could no longer see her
+                                float2 edge = saturate(min(hitUV, 1.0 - hitUV) / 0.06);
+                                // and on a rope or a mast's edge with the sky round it: the scene's colour is at half size and
+                                // took the sky there — orange specks round the rigging at sunset (2026-12-14); the shape then
+                                float skyBy = 0.0;
+                                [unroll] for (int k = 0; k < 4; k++)
+                                {
+                                    float2 o = float2(k == 0 ? 2.0 : k == 1 ? -2.0 : 0.0, k == 2 ? 2.0 : k == 3 ? -2.0 : 0.0);
+                                    float2 pix = clamp(hitUV * _ScaledScreenParams.xy + o, 0.0, _ScaledScreenParams.xy - 1.0);
+                                    skyBy += LinearEyeDepth(LoadSceneDepth(uint2(pix)), _ZBufferParams) > _ProjectionParams.z * 0.9 ? 0.25 : 0.0;
+                                }
+                                shipA = (half)(edge.x * edge.y * (1.0 - skyBy));
+                                shipSeen = OceanSceneColorLod(hitUV);
+                            }
+                        }
+                        [branch] if (shapeT > 0.0 && shipA < 0.999h)
+                        {
+                            // the shape lit flat: the sky's light and the sun's on her; the sails the canvas' colour. Not by
+                            // this point's shadow: the ship's own shadow on the sea lies right where her mirror is, and the
+                            // mirrored sails came out black (2026-12-14)
+                            half3 albedo = what == 2 ? half3(0.62h, 0.58h, 0.50h) : what == 1 ? half3(0.10h, 0.075h, 0.05h) : half3(0.05h, 0.042h, 0.035h);
+                            half3 lit = albedo * mirLight;
+                        #if defined(FOG_EXP)
+                            half seen = exp2(-unity_FogParams.x * shapeT);   // as the islands': the sea's own fog comes on top
+                        #elif defined(FOG_EXP2)
+                            half seen = exp2(-unity_FogParams.x * unity_FogParams.x * shapeT * shapeT);
+                        #else
+                            half seen = 1.0h;
+                        #endif
+                            lit = lerp(WeatherFogColor(-Rm), lit, seen);
+                            shipSeen = lerp(lit, shipSeen, shipA);
+                            shipA = 1.0h;
+                        }
+                        shipCol = shipSeen * _ReflectionStrength;
+                        shipMix = shipA;
                     }
                 }
 
@@ -486,6 +620,8 @@ Shader "SailingGame/Ocean"
                 }
 
                 half3 color = lerp(underwater, reflection, fresnel);
+                color = lerp(color, lerp(underwater, isleCol, mirFresnel), isleMix);   // #169: the islands in the mirror
+                color = lerp(color, lerp(underwater, shipCol, mirFresnel), shipMix);   // #165: the ships in the mirror
 
                 // --- Sunlit water (2026-12-10, the user: not darker shadows but lighter water in the sun): sunlight that
                 // comes back out of the depth, none under a cloud's or a ship's shadow; a little of the sky's everywhere.

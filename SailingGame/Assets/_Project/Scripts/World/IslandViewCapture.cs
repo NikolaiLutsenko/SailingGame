@@ -416,6 +416,18 @@ namespace SailingGame.World
                     ("s8_side_600", c - across * 600f + Vector3.up * 20f, c),
                     ("s9_keel_low", c + across * 28f - fwd * 10f - Vector3.up * 3f, c - Vector3.up * 5f),
                 };
+                // #165: low over the water, where the sea mirrors her most, and the game's own camera behind her
+                if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureShipMirrorAB") >= 0)
+                {
+                    // every sail set (2026-12-14, the user: the canvas' colour in the mirror shows only with the sails set)
+                    foreach (var ss in FindObjectsByType<SailingGame.Ship.ShipSails>(FindObjectsSortMode.None)) ss.SetNow(SailingGame.Ship.ShipSails.TierCount);
+                    views.Add(("m1_low_sunside", c + sun * 70f + across * 25f - Vector3.up * 2f, c));
+                    views.Add(("m2_low_downsun", c - sun * 70f + across * 25f - Vector3.up * 2f, c));
+                    views.Add(("m3_game_cam", c - fwd * 45f + Vector3.up * 14f, c + fwd * 30f - Vector3.up * 6f));
+                    views.Add(("m4_bow_low", c + fwd * 60f + across * 8f - Vector3.up * 3f, c));
+                    // as the user saw it (2026-12-14): her side from ~90 m, a little above
+                    views.Add(("m5_side_high", c + across * 90f + fwd * 15f + Vector3.up * 14f, c - Vector3.up * 8f));
+                }
             }
             // -captureNoInstancing: the terrain drawn the classic way (diagnostics of its normals)
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureNoInstancing") >= 0) terrain.drawInstanced = false;
@@ -473,6 +485,26 @@ namespace SailingGame.World
                     RenderTexture.active = null;
                     File.WriteAllBytes(Path.Combine(dir, name + "_nocut.png"), tex.EncodeToPNG());
                     Shader.SetGlobalVector("_SeabedCut", seabedCut);
+                }
+                // -captureShipMirrorAB (#165, #169): the same frame with the ships' mirror as their shape and with none, then the
+                // islands' the same way: <name>_shape.png, _off.png, _isleShape.png, _isleOff.png (the first shot has the
+                // capture's levels, SSR by default)
+                if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureShipMirrorAB") >= 0)
+                {
+                    foreach (var (ship, isle, suffix) in new[] { (1, 2, "_shape"), (0, 2, "_off"), (2, 1, "_isleShape"), (2, 0, "_isleOff") })
+                    {
+                        Core.GameSettings.ApplyShipMirror(ship);
+                        Core.GameSettings.ApplyIslandMirror(isle);
+                        for (int f = 0; f < 3; f++) yield return null;
+                        yield return new WaitForEndOfFrame();
+                        RenderTexture.active = rt;
+                        tex.ReadPixels(new Rect(0, 0, Width, Height), 0, 0);
+                        tex.Apply();
+                        RenderTexture.active = null;
+                        File.WriteAllBytes(Path.Combine(dir, name + suffix + ".png"), tex.EncodeToPNG());
+                    }
+                    Core.GameSettings.ApplyShipMirror(Core.GameSettings.ShipMirror);
+                    Core.GameSettings.ApplyIslandMirror(Core.GameSettings.IslandMirror);
                 }
                 // -captureLodAB (2026-12-11, #73): the same frame again with every ship drawn at LOD0, as <name>_lod0.png
                 if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureLodAB") >= 0)

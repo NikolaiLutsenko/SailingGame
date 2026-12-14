@@ -92,6 +92,10 @@ namespace SailingGame.Ship
         static readonly Vector4[] bowBuffer = new Vector4[MaxMaskedHulls], waveBuffer = new Vector4[MaxMaskedHulls];
         static readonly System.Collections.Generic.List<ShipHull> active = new System.Collections.Generic.List<ShipHull>();
         static int pushedFrame = -1;
+        // #165: her masts and sails for the sea's mirror (ShipMirror), looked up once
+        bool mirrorLooked;
+        ShipMasts mirrorMasts;
+        ShipSails mirrorSails;
 
         /// <summary>
         /// CPU copy of OceanShelter() in OceanCommon.hlsl: 1 = open water, lower = short waves damped by this hull.
@@ -294,6 +298,7 @@ namespace SailingGame.Ship
             if (pushedFrame == Time.frameCount && Application.isPlaying) return;
             pushedFrame = Time.frameCount;
             int n = 0;
+            bool mirror = !Core.Looks.Off && Core.GameSettings.ShipMirror > 0;
             foreach (var h in active)
             {
                 if (n >= MaxMaskedHulls) break;
@@ -323,8 +328,15 @@ namespace SailingGame.Ship
                 params3Buffer[n] = shellRange ? new Vector4(h.maskShellZMin, h.maskShellZMax, 0f, 0f)
                                               : new Vector4(h.maskZMin, h.maskZMax, 0f, 0f);
                 h.BowWave(out bowBuffer[n], out waveBuffer[n]);
+                // #165: her shape in the sea's mirror (only looks; the arena draws no sea)
+                if (mirror && Application.isPlaying)
+                {
+                    if (!h.mirrorLooked) { h.mirrorLooked = true; h.TryGetComponent(out h.mirrorMasts); h.TryGetComponent(out h.mirrorSails); }
+                    ShipMirror.Fill(n, h, h.mirrorMasts, h.mirrorSails);
+                }
                 n++;
             }
+            if (mirror) ShipMirror.Push(Application.isPlaying ? n : 0);
             for (int k = n; k < MaxMaskedHulls; k++) params2Buffer[k] = Vector4.zero;
             Shader.SetGlobalMatrixArray(MatrixId, matrixBuffer);
             Shader.SetGlobalVectorArray(ParamsId, paramsBuffer);
