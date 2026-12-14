@@ -106,8 +106,6 @@ namespace SailingGame.AI
         [System.NonSerialized] public System.Random startRng;
         /// <summary>The arena's weather seed (M20.10): this battle's weather from this seed; 0 = a new one</summary>
         [System.NonSerialized] public int weatherSeed;
-        /// <summary>Fixes on trial that change the battle, not one ship (ShipAI.BattleLevel, M20.11): the arena sets them</summary>
-        [System.NonSerialized] public ShipAI.Fix battleFixes;
         /// <summary>The quick start's saved captains by ship (M11.9): a ship named here gets this one instead of a draw; null = none</summary>
         [System.NonSerialized] public System.Collections.Generic.Dictionary<string, Captain> fixedCaptains;
         /// <summary>The bot in the player's place (arena), or null.</summary>
@@ -154,33 +152,33 @@ namespace SailingGame.AI
         /// <summary>A battle (or target practice) starts or restarts.</summary>
         public static event System.Action<BattleMode> Began;
 
+        static bool reachLogged;
+
         /// <summary>
-        /// The battle's own fixes on trial (ShipAI.BattleLevel, M20.11): at the arena as it set them; in the game those of the
-        /// -botFix key, else of the settings (taken here, from this battle on). LongGuns (M1.1, M5.6): one ammo profile for
-        /// the whole battle, every ship's guns — logged once.
+        /// In the game the fixes on trial of the -botFix key, else of the settings, are taken here, from this battle on (M20.11;
+        /// the arena sets each ship's itself). The guns' reach of each shot (M1.1, M5.6) is logged once.
         /// </summary>
-        void SetBattleFixes()
+        void TakeFixes()
         {
             if (!arena)
             {
                 ShipAI.TakeChosenFixes();   // before the ships' ResetBrain, which takes DefaultFixes
-                battleFixes = ShipAI.DefaultFixes & ShipAI.BattleLevel;
+                // M5.9 (HonestFan): the battle's, both ships — in the game the settings' (the bots take DefaultFixes too)
+                ShipCannons.HonestFan = (ShipAI.DefaultFixes & ShipAI.Fix.HonestFan) != 0;
+                if (ShipCannons.HonestFan) Debug.Log("[Battle] fix HonestFan on trial: guns ±12°, a gun that can't bear holds its fire and stays loaded; the bot's arc — any gun bears (M5.9)");
             }
-            bool longGuns = (battleFixes & ShipAI.Fix.LongGuns) != 0;
-            AmmoType.SetLongGuns(longGuns);
-            ShipCannons.HonestFan = (battleFixes & ShipAI.Fix.HonestFan) != 0;   // M5.9: both ships
-            if (ShipCannons.HonestFan) Debug.Log("[Battle] fix HonestFan on trial: a gun that can't bear holds its fire and stays loaded; the bot's arc — any gun bears (M5.9)");
-            if (!longGuns) return;
-            var guns = player != null ? player.GetComponent<ShipCannons>() : null;
+            if (reachLogged) return;
+            ShipCannons guns = null;
+            if (player != null) guns = player.Helm != null && player.Helm.Cannons != null ? player.Helm.Cannons : player.GetComponentInChildren<ShipCannons>();
+            if (guns == null) return;
+            reachLogged = true;
             string reach = "";
-            if (guns != null)
-                for (int k = 0; k < 3; k++)
-                {
-                    var a = guns.Ammo(k);
-                    if (a != null) reach += $" {a.kind} {a.LevelReach:F0} m (top {a.MaxElevation:F1}°)";
-                }
-            Debug.Log($"[Battle] fix LongGuns on trial: each shot's distance profile (M1.1, M5.6) — reach level to level:{reach}; " +
-                      "round ×1 → ×0.5 by 600 m flown, chain ×0.36 to 50 m / ×0.9 120–250 m / ×0.72 at 420 m, grape men ×1.35 → ×2.4 50–150 m → ×1.2 at 300 m, rig ×0.48 → ×0.72 → ×0.36, guns ×0.67 → ×1.3 → ×0.65, bot's grape near 200 m (v4)");
+            for (int k = 0; k < 3; k++)
+            {
+                var a = guns.Ammo(k);
+                if (a != null) reach += $" {a.kind} {a.LevelReach:F0} m (top {a.MaxElevation:F1}°)";
+            }
+            Debug.Log($"[Battle] each shot's distance profile (M1.1, M5.6) — reach level to level:{reach}");
         }
 
         public void Begin(BattleMode mode)
@@ -190,9 +188,8 @@ namespace SailingGame.AI
             // last battle's record is still open) and its powder smoke
             CannonballSystem.Instance?.ClearAll();
             GunSmoke.Instance?.ClearAll();
-            // Battle-level fixes on trial (M20.11): the arena sets them (both ships have them); in the game the -botFix key's
-            // or the settings'
-            SetBattleFixes();
+            // The game's fixes on trial (M20.11): the -botFix key's or the settings'
+            TakeFixes();
             Began?.Invoke(mode);
             startedAt = Time.time;
             fireHeldUntil = Time.time + startFireHold;

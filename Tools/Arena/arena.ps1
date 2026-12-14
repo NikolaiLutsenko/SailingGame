@@ -3,7 +3,7 @@
 #   .\arena.ps1 start  [-Run main] [-Workers 24] [-Battles 5000]   start, or go on after a stop (the same -Run)
 #   .\arena.ps1 stop   [-Run main]                                  stop every copy at once; nothing breaks
 #   .\arena.ps1 status [-Run main]                                  how far it is, in the console
-#   .\arena.ps1 report [-Run main]                                  write report.html and open it
+#   .\arena.ps1 report [-Run main] [-Open]                          write report.html (-Open: and open it in the browser)
 #   .\arena.ps1 watch  [-Run main]                                  the report, rewritten every 20 s until Ctrl+C
 #   .\arena.ps1 analyse [-Run main]                                 traits vs data, balance -> ArenaData\<Run>\analysis.txt (M20.7)
 #   .\arena.ps1 pair -Run A -With B                                 battle by battle, A against B (runs with the same seeds, M20.10)
@@ -36,7 +36,8 @@ param(
     [int]$MaxWorkers = 32,      # the most copies a start gives (one for each processor thread; M20.8: 24 is the best here)
     [int]$Wave = 6,             # copies started at a time; the next ones wait until these are in their first battle (memory, see below)
     [switch]$Graphics,          # the copies open the graphics card as before (needed for -Extra '-arenaFull' or '-arenaSeaCheck'); default: none (M20.8)
-    [switch]$Force,           # start although other copies of the game are running, or with more than -MaxWorkers
+    [switch]$Open,            # report: also open report.html in the browser (2026-12-14: never by default — agents polling 'report' opened a new tab each time and took the user's focus)
+    [switch]$Force,          # start although other copies of the game are running, or with more than -MaxWorkers
     [string]$With = '',         # pair: the other run
     [switch]$Big,             # a run of 500+ battles: only the user starts it (Arena.bat passes it; CLAUDE.md -> Arena)
     [string]$Game = '',         # the build the copies run: a folder with SailingGame.exe (e.g. the frozen tree E:\SailingGame_arena\SailingGame\Builds\Game) or the .exe; kept in run.json; 'default' = this tree's Builds\Game. The data stays in this tree's ArenaData
@@ -207,7 +208,7 @@ switch ($Command) {
                 @{n = 'battles/h'; e = { [math]::Round($_.battlesPerHour) } }, @{n = 'eta min'; e = { if ($_.etaSec -ge 0) { [math]::Round($_.etaSec / 60) } else { '-' } } }, errors, last -AutoSize
         Write-Report -NoRefresh:($alive.Count -eq 0)
     }
-    'report' { Write-Report -Open -NoRefresh:((Get-ArenaProcs).Count -eq 0) }
+    'report' { Write-Report -Open:$Open -NoRefresh:((Get-ArenaProcs).Count -eq 0) }
     'analyse' { & python (Join-Path $PSScriptRoot 'arena_analysis.py') $runDir }
     'pair' { & python (Join-Path $PSScriptRoot 'arena_analysis.py') $runDir --pair (Join-Path $root "ArenaData\$With") }
     'diverge' { & python (Join-Path $PSScriptRoot 'arena_analysis.py') $runDir --diverge (Join-Path $root "ArenaData\$With") }

@@ -152,7 +152,7 @@ namespace SailingGame.Combat
             public Vector3 origin;
         }
 
-        /// <summary>How far a ball flew to this hit: muzzle to the hit, horizontal, m (LongGuns' damage by distance, M1.1).</summary>
+        /// <summary>How far a ball flew to this hit: muzzle to the hit, horizontal, m (the damage by distance, M1.1).</summary>
         public static float Flown(in ShipHit h) => new Vector2(h.point.x - h.origin.x, h.point.z - h.origin.z).magnitude;
 
         // ------------------------------------------------------------------ broadsides

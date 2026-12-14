@@ -16,9 +16,10 @@ namespace SailingGame.AI
     /// their count, n the battle's number): ArenaRunner picks the pair and the captains as usual, then the scenario
     /// overrides the pair (if it names classes), the start (distance, bearing, headings, way), the wind relative to ship
     /// A's bow, and — only through arena-only setters that the game never calls (ShipDamage.BreakRigForScenario,
-    /// ShipDamage.DamageHull, ShipCannons.LoadForScenario, ShipAI.arenaHeading, ShipAI.arenaKite, ShipAI.arenaCircle) — damage, loads,
-    /// an ordered heading, and B kiting (keeping her range and firing, "kite") or circling him ("circle"); A, the one
-    /// judged, is never touched.
+    /// ShipDamage.DamageHull, ShipCannons.LoadForScenario, ShipAI.arenaHeading, ShipAI.arenaKite, ShipAI.arenaCircle, ShipAI.arenaGoal,
+    /// ShipAI.arenaRam) — damage, loads, an ordered heading, B kiting (keeping her range and firing, "kite") or circling
+    /// him ("circle"), and for A only a point to make for ("steer") or a ram plan begun unrolled ("ram"): his logic
+    /// past that is untouched.
     /// It watches ship A, writes what it measured ("scenarioM" in the index line, the "scenario" event in the record) and
     /// ends the battle at its own verdict or time limit ("time out"). arena_analysis.py --only scenarios prints a line each.
     /// The bot's logic is never changed by a scenario; the captains stay random (the bot seed's), except an axis a
@@ -27,7 +28,7 @@ namespace SailingGame.AI
     /// </summary>
     public class ArenaScenarios
     {
-        public enum Kind { LineAbeam, ClosingAhead, SternRake, AsternRun, GroundAhead, Grape, VolleyTurn, Cripple, Losing, Turn, Kite, Circle }
+        public enum Kind { LineAbeam, ClosingAhead, SternRake, AsternRun, GroundAhead, Grape, VolleyTurn, Cripple, Losing, Turn, Kite, Circle, Steer, Ram, Island }
 
         public sealed class Scenario
         {
@@ -135,6 +136,29 @@ namespace SailingGame.AI
                 test = "B 250-350 m on A's beam (10-30° off it, fore or aft), on the opposite course, both with way, light wind 4-7 m/s; " +
                        "B keeps A on her beam at that range with 50-70% helm at most (ShipAI.arenaCircle: they circle), firing as her " +
                        "side bears: A fires within 45 s" },
+            // #140 (the audit #139): his own heading choice for a fixed point and his helm — does he under-turn?
+            new Scenario { name = "steer", kind = Kind.Steer, pairs = Ships,
+                limit = 120f, dist = new Vector2(1400f, 1600f), bearing = new Vector2(180f, 180f),
+                turn = new Vector2(0f, 0f), axis = Axis.Manoeuvre,
+                test = "A alone (B passive 1.5 km astern), way 4 / 8 / 11 m/s, a point 2.5 km off 30 / 60 / 90 / 120 / 150° off his bow " +
+                       "(ShipAI.arenaGoal: his heading choice and helm, all sail), the wind 60°+ off the bow on the other side, never within 55° " +
+                       "of the turn: his bow within 5° of the bearing to it within 1.5 × his turn model's time" },
+            // #140: a ram appointed (not rolled) on a ship crossing ahead of him — does the stem get there?
+            new Scenario { name = "ram", kind = Kind.Ram, pairs = Ships,
+                limit = 60f, dist = new Vector2(200f, 320f), bearing = new Vector2(15f, 40f), signedBearing = true,
+                turn = new Vector2(0f, 0f), twa = new Vector2(90f, 140f), wind = new Vector2(6f, 10f),
+                aSpeed = new Vector2(6f, 9f), bSpeed = new Vector2(3f, 6f), axis = Axis.Aggression,
+                test = "B 200-320 m, 15-40° off A's bow, crossing ahead of him (her course 85-95° / 105-120° converging / 60-75° opening " +
+                       "across his), passive, 3-6 m/s, helm amidships; A 6-9 m/s, the wind 90-140° off his bow from her side; his ram " +
+                       "plan begun at his first rethink (ShipAI.arenaRam): his stem into her within 60 s" },
+            // #140: the enemy behind ground — does he get round it, or loop?
+            new Scenario { name = "island", kind = Kind.Island, pairs = Ships,
+                limit = 240f, dist = new Vector2(500f, 900f), bearing = new Vector2(0f, 0f),
+                turn = new Vector2(0f, 0f), twa = new Vector2(60f, 170f), wind = new Vector2(6f, 12f),
+                aSpeed = new Vector2(4f, 6f), axis = Axis.Seamanship,
+                test = "B stopped (passive) 500-900 m dead ahead of A in open water, ground 200-400 m ahead of A squarely on the line " +
+                       "(also 30 m to each side of it); A the ordinary bot at 4-6 m/s: within 400 m of her with a clear line in 240 s, " +
+                       "no shore struck" },
         };
 
         /// <summary>The run's scenarios (null: no -arenaScenario, nothing changes)</summary>
@@ -151,6 +175,7 @@ namespace SailingGame.AI
             ShipCollisions.HitShore += OnShore;
             ShipCollisions.Shoal += OnShoal;
             ShipDamage.HitDone += OnHit;
+            ShipCollisions.Collided += OnCollided;
             Application.logMessageReceived += OnLog;
         }
 
@@ -230,6 +255,17 @@ namespace SailingGame.AI
         bool aRoundGround, ordered, sideKnown;
         float headingOrdered, tOrder, planSec = -1f, planDeg, speedAtOrder, turnDeg, h0, firstSign;
         int orderedSign;
+        // steer (#140): the point, the side and angle it was off his bow at the order, when he got on its bearing
+        Vector3 goalPt;
+        int goalSide;
+        float tOn = -1f;
+        // ram (#140): the plan seen on, when it runs out, its end without contact; the blows; the stem's nearest to her
+        bool ramSeen, ramOver;
+        float ramUntilSeen, tStem = -1f, tTouch = -1f, stemMin = float.MaxValue;
+        string dropWhy;
+        // island (#140): the detour side last seen, A's draft line for the clear-line test
+        int detourLast;
+        float shallowIsl;
 
         /// <summary>
         /// Before BattleManager.Begin (ArenaRunner, after the pair is picked): which scenario battle n plays, its pair, its
@@ -253,6 +289,9 @@ namespace SailingGame.AI
             tFirstGrape = tRun = tStrike = groundSince = -1f;
             aRoundGround = ordered = sideKnown = false;
             planSec = -1f; planDeg = 0f; firstSign = 0f; orderedSign = 0;
+            tOn = -1f; goalSide = 0; goalPt = Vector3.zero;
+            ramSeen = ramOver = false; ramUntilSeen = 0f; tStem = tTouch = -1f; stemMin = float.MaxValue; dropWhy = null;
+            detourLast = 0; detourOn = false; shallowIsl = -7.5f;
             var r = rStart != null ? new System.Random(rStart.Next()) : new System.Random(unchecked(System.Environment.TickCount * 31 + n * 7919));
             float U() => (float)r.NextDouble();
             float pairU = U(), distU = U(), bearU = U(), bearSign = U() < 0.5f ? -1f : 1f, turnU = U(), twaU = U(), twaSign = U() < 0.5f ? -1f : 1f;
@@ -350,8 +389,43 @@ namespace SailingGame.AI
                     if (isl != null) { savedOpenRadius = isl.openRadius; isl.openRadius = 450f; }
                     break;
                 }
+                case Kind.Steer:
+                {
+                    // the point 30 / 60 / 90 / 120 / 150° off his bow, either side (bearSign); the way as "turn"; the wind
+                    // 60° … (300° − the angle) round from the bow on the other side: never within 55° of the bow, the point
+                    // or any heading between them (heading choice and helm, not a tack)
+                    int ang = Mathf.Min((int)(turnKindU * 5f), 4), way = Mathf.Min((int)(wayU * 3f), 2);
+                    float[] ways = { 4f, 8f, 11f };
+                    aSpeedDrawn = ways[way];
+                    Vector2[] winds = { new Vector2(4f, 6f), new Vector2(8f, 10f), new Vector2(12f, 15f) };
+                    windOverride = winds[way];
+                    turnDeg = 30f + 30f * ang;
+                    goalSide = bearSign > 0f ? 1 : -1;
+                    float off = Mathf.Lerp(60f, 300f - turnDeg, twaU);
+                    twaDrawn = Mathf.DeltaAngle(0f, -goalSide * off);
+                    variant = $"{turnDeg:F0}° {ways[way]:F0} m/s";
+                    M("goalDeg", turnDeg); M("way", ways[way]); M("windOff", off);
+                    if (isl != null) { savedOpenRadius = isl.openRadius; isl.openRadius = 450f; }
+                    break;
+                }
+                case Kind.Ram:
+                {
+                    // B crossing ahead of him, from the side she is on to the other: square, converging (her course turned
+                    // back toward him) or opening; the wind from her side, 90-140° off his bow (his lead course sailable)
+                    float cross = varU < 1f / 3f ? Mathf.Lerp(85f, 95f, turnU) : varU < 2f / 3f ? Mathf.Lerp(105f, 120f, turnU) : Mathf.Lerp(60f, 75f, turnU);
+                    variant = varU < 1f / 3f ? "square" : varU < 2f / 3f ? "converging" : "opening";
+                    bm.startTurn = -side * cross;
+                    twaDrawn = side * Mathf.Lerp(sc.twa.x, sc.twa.y, twaU);
+                    M("cross", cross); M("bearing0", Mathf.Abs(bearing));
+                    break;
+                }
+                case Kind.Island:
+                    // Placed for real once the map is down (Staged), as "ground"
+                    bm.enemyDistance = 450f; bm.startBearing = 180f; bm.startTurn = 0f;
+                    if (isl != null) { savedOpenRadius = isl.openRadius; isl.openRadius = 60f; }
+                    break;
             }
-            if (sc.kind != Kind.Turn) windOverride = sc.wind;
+            if (sc.kind != Kind.Turn && sc.kind != Kind.Steer) windOverride = sc.wind;
             bm.timeLimit = sc.limit + 0.5f;   // BattleManager's time out ends it if the verdict somehow does not
         }
 
@@ -380,6 +454,8 @@ namespace SailingGame.AI
             a.arenaKite = b.arenaKite = float.NaN;
             a.arenaCircle = b.arenaCircle = float.NaN;
             a.arenaCircleHelm = b.arenaCircleHelm = 1f;
+            a.arenaGoal = b.arenaGoal = new Vector3(float.NaN, 0f, 0f);
+            a.arenaRam = b.arenaRam = false;
             if (sc.kind == Kind.Kite) b.arenaKite = distDrawn;   // B keeps the range drawn and fires (#133)
             if (sc.kind == Kind.Circle)
             {
@@ -391,6 +467,7 @@ namespace SailingGame.AI
             }
             aPrefix = $"[AI] {a.name}: ";
             if (sc.kind == Kind.GroundAhead && !PlaceAtGround(isl)) return;
+            if (sc.kind == Kind.Island && !PlaceBehindGround(isl)) return;
 
             // The wind: from twaDrawn off A's bow (positive = from starboard, as WindSystem.SignedTrueWindAngle)
             var wind = WindSystem.Instance;
@@ -405,7 +482,7 @@ namespace SailingGame.AI
                 twaStart = wind.SignedTrueWindAngle(bow);
             }
 
-            if (sc.kind == Kind.Turn)
+            if (sc.kind == Kind.Turn || sc.kind == Kind.Steer)
             {
                 b.passive = true;   // B sails nowhere: the turn is A's alone
                 // the wind whose polar speed at her start angle is the way asked (all sail), so the way holds until the order
@@ -421,6 +498,22 @@ namespace SailingGame.AI
                     wind.SetBase(wind.baseDirection, best);
                     windStart = best;
                     M("polarWay", helmA.PolarSpeed(Mathf.Abs(twaDrawn), best));
+                }
+            }
+            if (sc.kind == Kind.Ram || sc.kind == Kind.Island)
+            {
+                // B: no mind of her own — helm amidships, her sail held (ram: the tier nearest the way drawn at her wind
+                // angle, she sails a steady course across his; island: none, she lies stopped)
+                b.passive = true;
+                bIdleSail0 = b.idleSail;   // the ships are kept from battle to battle: put back at the verdict (RestoreB)
+                b.idleSail = 0f;
+                var helmB = b.Team != null ? b.Team.Helm : null;
+                if (sc.kind == Kind.Ram && wind != null && helmB != null)
+                {
+                    float full = Mathf.Max(helmB.PolarSpeed(wind.TrueWindAngle(Bow(b)), wind.Speed), 0.1f);
+                    float tier = Mathf.Clamp(Mathf.Round(bSpeedDrawn / full * 3f), 1f, 3f) / 3f;
+                    b.idleSail = tier;
+                    M("bSail", tier); M("bTwa", wind.TrueWindAngle(Bow(b))); M("bPolar", full);
                 }
             }
             if (a.Captain != null) axisValue = a.Captain[sc.axis];
@@ -536,6 +629,52 @@ namespace SailingGame.AI
             return false;
         }
 
+        /// <summary>
+        /// Island scenario (#140): a spot searched on the whole map (up to 800 points from the instance's own seed) — A in
+        /// deep open water (60 m round), B 500-900 m off on a heading in deep open water (70 m round), the ground above A's
+        /// keel + 1.5 m first met 200-400 m out on the line to her, and on the lines 30 m to either side of it too (a
+        /// straight course strikes it, not a corner of it). A's bow on the line, B broadside to it. False (unstaged) if the
+        /// map has no such place.
+        /// </summary>
+        bool PlaceBehindGround(World.IslandMap isl)
+        {
+            if (isl == null || isl.Map == null) { Unstaged("no map"); return false; }
+            var hullA = a.Team != null ? a.Team.Hull : a.GetComponent<ShipHull>();
+            var hullB = b.Team != null ? b.Team.Hull : b.GetComponent<ShipHull>();
+            float draftA = hullA != null ? hullA.Draft : 6f, draftB = hullB != null ? hullB.Draft : 6f;
+            float shallowA = -(draftA + 1.5f), deepA = -(draftA + 3f), deepB = -(draftB + 3f);
+            shallowIsl = shallowA;
+            var rs = new System.Random(searchSeed);
+            float R() => (float)rs.NextDouble();
+            float half = isl.Map.size * 0.5f * 0.85f;
+            Vector3 c = isl.Offset;
+            for (int tries = 0; tries < 800; tries++)
+            {
+                Vector3 p = new Vector3(c.x + (R() * 2f - 1f) * half, a.transform.position.y, c.z + (R() * 2f - 1f) * half);
+                float th0 = R() * 360f, distB = Mathf.Lerp(sc.dist.x, sc.dist.y, R());
+                if (!Open(isl, p, deepA, 60f)) continue;
+                for (int k = 0; k < 36; k++)
+                {
+                    Vector3 dir = Quaternion.AngleAxis(th0 + k * 10f, Vector3.up) * Vector3.forward;
+                    float g = FirstGround(isl, p, dir, shallowA, 410f, 20f);
+                    if (g < 200f || g > 400f) continue;
+                    Vector3 at = p + dir * distB;
+                    if (!Open(isl, at, deepB, 70f)) continue;
+                    Vector3 across = Vector3.Cross(Vector3.up, dir);
+                    if (FirstGround(isl, p + across * 30f, dir, shallowA, distB - 70f, 20f) > distB - 70f
+                        || FirstGround(isl, p - across * 30f, dir, shallowA, distB - 70f, 20f) > distB - 70f) continue;
+                    Turn(a, p, dir);
+                    at.y = b.transform.position.y;
+                    Turn(b, at, R() < 0.5f ? across : -across);
+                    M("groundAhead", g); M("distB", distB); M("tries", tries + 1);
+                    note = $"ground {g:F0} m ahead, B {distB:F0} m off";
+                    return true;
+                }
+            }
+            Unstaged("no spot with ground between on this map");
+            return false;
+        }
+
         /// <summary>Metres along dir to the first point with ground above <paramref name="above"/> (no map there: water); MaxValue if none.</summary>
         static float FirstGround(World.IslandMap isl, Vector3 from, Vector3 dir, float above, float max, float from0 = 20f)
         {
@@ -629,6 +768,16 @@ namespace SailingGame.AI
                     kiteHits.Clear();
                     circleTurn = 0f; circleSide = -1; circleVolleysAt = 0;
                     break;
+                case Kind.Steer:
+                    M("turnSec", 0f); M("helmSum", 0f); M("againstSec", 0f); M("rateSum", 0f); M("lagSum", 0f); M("overshoot", 0f);
+                    break;
+                case Kind.Ram:
+                    M("stemHit", 0f); M("anyTouch", 0f); M("dropped", 0f); M("aimFrozenSec", 0f); M("ramModeSec", 0f); M("planSec", 0f); M("bowGateNotes", 0f);
+                    a.arenaRam = true;   // the plan begins at his next rethink, as on a "yes"
+                    break;
+                case Kind.Island:
+                    M("shoreHit", 0f); M("sideFlips", 0f); M("detours", 0f); M("detourSec", 0f); M("roundSec", 0f);
+                    break;
             }
             foreach (var (ship, v) in new[] { (a, aSpeedDrawn), (b, bSpeedDrawn) })
                 if (v > 0f && ship.TryGetComponent<Rigidbody>(out var rb)) rb.linearVelocity = Bow(ship) * v;
@@ -686,13 +835,25 @@ namespace SailingGame.AI
                     TurnTick(t);
                     if (decided) return;
                     break;
+                case Kind.Steer:
+                    SteerTick(t, dt);
+                    if (decided) return;
+                    break;
+                case Kind.Ram:
+                    RamTick(t, dt);
+                    if (decided) return;
+                    break;
+                case Kind.Island:
+                    IslandTick(t, dt);
+                    if (decided) return;
+                    break;
                 case Kind.Kite:
                 {
                     float d = Dist;
                     if (d >= 350f && d <= 480f) MAdd("bandSec", dt);
                     else if (d < 350f) MAdd("nearSec", dt);
                     if (a.CurrentMode == ShipAI.Mode.Broadside) MAdd("broadsideSec", dt);
-                    // A's grape in a side while she is beyond 1.3 × his grape's reach (#133, GrapeOutOfReach)
+                    // A's grape in a side while she is beyond 1.3 × his grape's reach (#133; GrapeOutOfReach rejected 2026-12-14, the measure stays)
                     var ca = a.Team != null && a.Team.Helm != null ? a.Team.Helm.Cannons : null;
                     if (ca != null)
                     {
@@ -788,6 +949,190 @@ namespace SailingGame.AI
             }
         }
 
+        /// <summary>
+        /// The "steer" scenario (#140): 3 s holding his heading with the way given (as "turn"), then the point set
+        /// (ShipAI.arenaGoal) 2.5 km off at the angle drawn; till his bow is within 5° of the bearing to it: the helm (|order|,
+        /// against the turn), his real swing over the rate he could make, and how far the heading he wants is from that
+        /// bearing; then 5 s more (the overshoot) and the verdict.
+        /// </summary>
+        void SteerTick(float t, float dt)
+        {
+            float hNow = HeadingOf(Bow(a));
+            var helmA = a.Team != null ? a.Team.Helm : null;
+            if (!ordered)
+            {
+                a.arenaHeading = h0;
+                float v = helmA != null ? helmA.Speed : 0f;
+                if (t < 3f || (t < 12f && Mathf.Abs(v - aSpeedDrawn) > 0.5f)) return;
+                ordered = true;
+                tOrder = t;
+                a.arenaHeading = float.NaN;
+                float hg = hNow + goalSide * turnDeg;
+                goalPt = a.transform.position + Quaternion.AngleAxis(hg, Vector3.up) * Vector3.forward * SteerGoalDist;
+                a.arenaGoal = goalPt;
+                planSec = a.TurnTimeFor(turnDeg);
+                M("plan", planSec); M("speedAtOrder", v);
+                return;
+            }
+            float brg = HeadingOf(Flat(goalPt - a.transform.position));
+            float err = Mathf.DeltaAngle(hNow, brg);   // + = the point to starboard of his bow
+            if (tOn < 0f)
+            {
+                float turned = Mathf.DeltaAngle(h0, hNow);
+                if (!sideKnown && Mathf.Abs(turned) > 5f) { sideKnown = true; M("longWay", Mathf.Sign(turned) == goalSide ? 0f : 1f); }
+                if (Mathf.Abs(err) <= 5f)
+                {
+                    tOn = t;
+                    float on = t - tOrder;
+                    M("onSec", on);
+                    if (planSec > 0f) M("onRatio", on / planSec);
+                    return;
+                }
+                MAdd("turnSec", dt);
+                if (helmA != null)
+                {
+                    MAdd("helmSum", Mathf.Abs(helmA.HelmOrder) * dt);
+                    if (helmA.HelmOrder * goalSide < -0.05f) MAdd("againstSec", dt);
+                    var rbA = a.GetComponent<Rigidbody>();
+                    if (rbA != null) MAdd("rateSum", rbA.angularVelocity.y * Mathf.Rad2Deg * goalSide / Mathf.Max(helmA.TurnRateNow, 0.1f) * dt);
+                }
+                MAdd("lagSum", Mathf.Abs(Mathf.DeltaAngle(a.WantedHeading, brg)) * dt);
+                // #142: wantLag split — the pick with no turn cost off the bearing (wind, way: VMG), and his want off that pick
+                if (!float.IsNaN(a.ArenaFreeHeading))
+                {
+                    MAdd("freeSum", Mathf.Abs(Mathf.DeltaAngle(a.ArenaFreeHeading, brg)) * dt);
+                    MAdd("creepSum", Mathf.Abs(Mathf.DeltaAngle(a.WantedHeading, a.ArenaFreeHeading)) * dt);
+                }
+                return;
+            }
+            M("overshoot", Mathf.Max(MGet("overshoot"), -err * goalSide));
+            if (t - tOn < 5f) return;
+            SteerMeans();
+            float on2 = tOn - tOrder;
+            bool okS = planSec > 0f && on2 <= planSec * 1.5f;
+            Decide(okS, okS ? "on the bearing" : "on the bearing, late", t, $"{on2:F1} s, plan {planSec:F1} s");
+        }
+
+        /// <summary>steer: the point's distance, m (its bearing hardly moves as he sails)</summary>
+        const float SteerGoalDist = 2500f;
+
+        void SteerMeans()
+        {
+            float ts = MGet("turnSec");
+            if (ts < 0.25f) return;
+            M("helmMean", MGet("helmSum") / ts);
+            M("helmAgainst", MGet("againstSec") / ts);
+            M("rateShare", MGet("rateSum") / ts);
+            M("wantLag", MGet("lagSum") / ts);
+            M("freeLag", MGet("freeSum") / ts);     // #142: the no-turn-cost pick off the bearing
+            M("creepLag", MGet("creepSum") / ts);   // #142: his want off that pick (the turn cost's share)
+        }
+
+        /// <summary>
+        /// The "ram" scenario (#140): the plan's life (ShipAI.RamPlanOn) — seconds in Ram mode, seconds of them with the aim
+        /// kept because his look found the ram worth nothing (ShipAI.RamAimFrozen), its end without contact (dropped: when,
+        /// why, her bearing off his bow then); the nearest his stem came to her centreline; the blow (OnCollided).
+        /// </summary>
+        void RamTick(float t, float dt)
+        {
+            var hullA = a.Team != null ? a.Team.Hull : null;
+            var hullB = b.Team != null ? b.Team.Hull : null;
+            Vector3 stem = Flat(a.transform.position) + Bow(a) * (hullA != null ? hullA.Length * 0.5f : 25f);
+            float halfB = hullB != null ? hullB.Length * 0.5f : 25f;
+            Vector3 bc = Flat(b.transform.position), bb = Bow(b);
+            float along = Mathf.Clamp(Vector3.Dot(stem - bc, bb), -halfB, halfB);
+            stemMin = Mathf.Min(stemMin, (stem - (bc + bb * along)).magnitude);
+            var col = ShipCollisions.Instance;
+            if (col != null && tTouch < 0f)
+                foreach (var tc in col.Touching)
+                    if ((tc.a == a.Team && tc.b == b.Team) || (tc.a == b.Team && tc.b == a.Team)) { tTouch = t; M("anyTouch", 1f); M("touchSec", t); break; }
+            if (a.RamPlanOn)
+            {
+                if (!ramSeen) { ramSeen = true; M("planAt", t); }
+                ramUntilSeen = a.RamPlanUntil;
+                MAdd("planSec", dt);
+                if (a.CurrentMode == ShipAI.Mode.Ram)
+                {
+                    MAdd("ramModeSec", dt);
+                    if (a.RamAimFrozen) MAdd("aimFrozenSec", dt);
+                }
+            }
+            else if (ramSeen && !ramOver && tStem < 0f && tTouch < 0f)
+            {
+                ramOver = true;
+                M("dropped", 1f); M("dropSec", t);
+                if (dropWhy == null) dropWhy = Time.time >= ramUntilSeen - 0.05f ? "ran out of time" : "cancelled (out of reach or hurt)";
+                M("dropOff", Vector3.Angle(Bow(a), Flat(b.transform.position - a.transform.position)));
+                M("dropDist", Dist);
+                note = string.IsNullOrEmpty(note) ? "dropped: " + dropWhy : note + "; dropped: " + dropWhy;
+            }
+        }
+
+        void RamEnd(float t)
+        {
+            if (tStem < 0f && stemMin < float.MaxValue) M("missBy", stemMin);
+            M("distEnd", Dist);
+        }
+
+        /// <summary>ram: a blow between A and B — the stem (Kind.Ram, A the striker) decides it; any other is a touch.</summary>
+        void OnCollided(ShipCollisions.Impact i)
+        {
+            if (!Live || sc.kind != Kind.Ram || a == null || b == null) return;
+            bool pair = (i.striker == a.Team && i.struck == b.Team) || (i.striker == b.Team && i.struck == a.Team);
+            if (!pair) return;
+            float now = Now;
+            if (tTouch < 0f) { tTouch = now; M("touchSec", now); }
+            M("anyTouch", 1f);
+            if (i.kind == ShipCollisions.Kind.Ram && i.striker == a.Team)
+            {
+                tStem = now;
+                M("stemHit", 1f); M("hitSec", now); M("hitSpeed", i.speed);
+                if (ramSeen && !ramOver) M("hitInPlan", 1f);
+                RamEnd(now);
+                Decide(true, "stem hit", now, $"{i.speed:F1} m/s");
+            }
+            else note = (string.IsNullOrEmpty(note) ? "" : note + "; ") + $"{i.kind} at {now:F0} s ({i.speed:F1} m/s)";
+        }
+
+        /// <summary>
+        /// The "island" scenario (#140): within IslandReach m of her with no ground on the line — reached; the side he goes round the
+        /// ground (ShipAI.DetourSide) and its changes, the seconds of his heading reasons naming the ground.
+        /// </summary>
+        void IslandTick(float t, float dt)
+        {
+            // a detour begins when he starts going round the ground; a flip — the side changed from the last one seen
+            // (within a detour or from one detour to the next)
+            int side = a.DetourSide;
+            if (side != 0)
+            {
+                MAdd("detourSec", dt);
+                if (!detourOn) MAdd("detours");
+                if (detourLast != 0 && side != detourLast) MAdd("sideFlips");
+                detourLast = side;
+            }
+            detourOn = side != 0;
+            if (aRoundGround) MAdd("roundSec", dt);
+            float d = Dist;
+            var isl = World.IslandMap.Instance;
+            if (d > IslandReach || isl == null) return;
+            Vector3 to = Flat(b.transform.position - a.transform.position);
+            if (FirstGround(isl, a.transform.position, to / Mathf.Max(d, 1f), shallowIsl, d, 8f) < float.MaxValue) return;
+            M("reachSec", t); M("distEnd", d);
+            bool okI = MGet("shoreHit") <= 0f;
+            Decide(okI, okI ? "reached" : "reached, struck on the way", t);
+        }
+        bool detourOn;
+        /// <summary>island: "reached" within this of her, m, the line clear (300 at first: 20 of 96 stopped at 300-470 m — his
+        /// own range — and sank her from there, the battle ending "not reached")</summary>
+        const float IslandReach = 400f;
+        /// <summary>ram, island: B's own idleSail, put back at the verdict (NaN: not changed)</summary>
+        float bIdleSail0 = float.NaN;
+        void RestoreB()
+        {
+            if (b != null && float.IsFinite(bIdleSail0)) b.idleSail = bIdleSail0;
+            bIdleSail0 = float.NaN;
+        }
+
         /// <summary>The time limit: each kind's verdict from what it measured.</summary>
         void Finish(float t)
         {
@@ -824,6 +1169,18 @@ namespace SailingGame.AI
                 case Kind.Turn:
                     a.arenaHeading = float.NaN;
                     Decide(false, ordered ? "not round in time" : "never ordered", t);
+                    break;
+                case Kind.Steer:
+                    SteerMeans();
+                    Decide(false, !ordered ? "never ordered" : tOn >= 0f ? "on the bearing, late" : "never on the bearing", t);
+                    break;
+                case Kind.Ram:
+                    RamEnd(t);
+                    Decide(false, tTouch >= 0f ? "touched, not the stem" : ramOver ? "plan ended: " + dropWhy : ramSeen ? "no contact" : "plan never began", t, $"mode {a.CurrentMode}");
+                    break;
+                case Kind.Island:
+                    M("distEnd", Dist);
+                    Decide(false, MGet("shoreHit") > 0f ? "struck, not reached" : "not reached", t, $"mode {a.CurrentMode}");
                     break;
                 case Kind.Kite:
                 {
@@ -882,8 +1239,9 @@ namespace SailingGame.AI
             ok = success;
             sec = t;
             why = reason;
-            if (a != null) a.arenaHeading = float.NaN;
+            if (a != null) { a.arenaHeading = float.NaN; a.arenaGoal = new Vector3(float.NaN, 0f, 0f); a.arenaRam = false; }
             if (b != null) { b.arenaKite = float.NaN; b.arenaCircle = float.NaN; b.arenaCircleHelm = 1f; }
+            RestoreB();
             if (sc.kind == Kind.Losing) M("ran", tRun >= 0f ? 1f : 0f);
             if (sc.kind == Kind.VolleyTurn) M("fired", aFire >= 0f ? 1f : 0f);
             if (sc.kind == Kind.GroundAhead) M("struck", tStrike >= 0f ? 1f : 0f);
@@ -944,13 +1302,15 @@ namespace SailingGame.AI
 
         void OnShore(ShipCollisions.ShoreImpact i)
         {
-            if (!Live || sc.kind != Kind.GroundAhead || a == null || i.ship != a.Team) return;
+            if (!Live || (sc.kind != Kind.GroundAhead && sc.kind != Kind.Island) || a == null || i.ship != a.Team) return;
+            if (sc.kind == Kind.Island) MAdd("shoreHit");
             if (tStrike < 0f) { tStrike = Now; M("strikeAt", tStrike); note += $"; shore at {i.speed:F1} m/s"; }
         }
 
         void OnShoal(ShipCollisions.ShoalEvent e)
         {
-            if (!Live || sc.kind != Kind.GroundAhead || a == null || !e.on || e.ship != a.Team) return;
+            if (!Live || (sc.kind != Kind.GroundAhead && sc.kind != Kind.Island) || a == null || !e.on || e.ship != a.Team) return;
+            if (sc.kind == Kind.Island) MAdd("shoreHit");
             if (tStrike < 0f) { tStrike = Now; M("strikeAt", tStrike); note += $"; shoal at {e.speed:F1} m/s"; }
         }
 
@@ -985,6 +1345,12 @@ namespace SailingGame.AI
                     else if (text.Contains("— gave up (")) MAdd("gaveUp");
                     else if (text.Contains("volley plan dropped")) MAdd("drops");
                     break;
+                case Kind.Ram:
+                    if (text.Contains("drops the ram: going badly")) dropWhy = "going badly";
+                    else if (text.Contains("drops the ram: no longer worth it")) dropWhy = "no longer worth it";
+                    else if (text.Contains(": no ram: her bow-on in ")) MAdd("bowGateNotes");
+                    break;
+                case Kind.Island:
                 case Kind.GroundAhead:
                     if (text.Contains("decision — heading"))
                     {
@@ -1038,8 +1404,9 @@ namespace SailingGame.AI
                 ok = false;
                 sec = Now;
                 why = staged ? "ended before the verdict" : "not staged";
-                if (a != null) a.arenaHeading = float.NaN;
+                if (a != null) { a.arenaHeading = float.NaN; a.arenaGoal = new Vector3(float.NaN, 0f, 0f); a.arenaRam = false; }
                 if (b != null) { b.arenaKite = float.NaN; b.arenaCircle = float.NaN; b.arenaCircleHelm = 1f; }
+                RestoreB();
                 BattleRecorder.Instance?.Raw("scenario", VerdictJson());
             }
             float lean = float.IsFinite(axisValue) ? 0.15f + 0.70f * Mathf.Clamp01(axisValue) : float.NaN;   // Captain.LeanOf

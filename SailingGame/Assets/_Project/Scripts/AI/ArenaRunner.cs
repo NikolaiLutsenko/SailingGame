@@ -541,7 +541,8 @@ namespace SailingGame.AI
                 battle.ownDifficulty = Level(rLevels);
                 battle.enemyDifficulty = Level(rLevels);
                 DrawFixes(rFixes, out own.fixes, out foe.fixes);
-                battle.battleFixes = own.fixes & foe.fixes & ShipAI.BattleLevel;
+                // M5.9 (HonestFan): the battle's — on when both ships have it
+                ShipCannons.HonestFan = (own.fixes & foe.fixes & ShipAI.Fix.HonestFan) != 0;
                 battle.battleTime = null; battle.battleState = null; battle.battleClouds = null; battle.battlePrecipitation = null;
                 // The start (distance, bearing, heading) is drawn by BattleManager.Begin, as in the game (M11.4, 2026-12-11; was 300-800 m here)
                 if (view && window.shipCamera != null) { window.shipCamera.target = own.transform; window.shipCamera.SnapToConfigured(); }
@@ -1032,7 +1033,7 @@ namespace SailingGame.AI
                 $"\"a\":\"{Esc(a.ai.name)}\",\"aClass\":\"{Esc(a.cls)}\",\"aLevel\":\"{Esc(a.ai.difficulty != null ? a.ai.difficulty.name : "?")}\",\"aTwa\":{F(a.twaStart)}," +
                 $"\"b\":\"{Esc(b.ai.name)}\",\"bClass\":\"{Esc(b.cls)}\",\"bLevel\":\"{Esc(b.ai.difficulty != null ? b.ai.difficulty.name : "?")}\",\"bTwa\":{F(b.twaStart)}," +
                 $"\"startDist\":{F(battle.startDistance)},\"startBearing\":{F(battle.startBearing)},\"startTurn\":{F(battle.startTurn)}," +
-                $"\"aFixes\":{FixJson(a.ai.fixes)},\"bFixes\":{FixJson(b.ai.fixes)},\"battleFixes\":{FixJson(battle.battleFixes)},\"fixKey\":\"{Esc(fixKey)}\"" +
+                $"\"aFixes\":{FixJson(a.ai.fixes)},\"bFixes\":{FixJson(b.ai.fixes)},\"fixKey\":\"{Esc(fixKey)}\"" +
                 (ArenaScenarios.Current?.HeaderJson() ?? ""));
         }
 
@@ -1098,7 +1099,7 @@ namespace SailingGame.AI
             if (isl != null && isl.Map != null) sb.Append($",\"mapSeed\":{isl.lastSeed},\"mapTheme\":\"{isl.Map.theme}\",\"spotFound\":{(isl.LastSpotFound ? "true" : "false")}");
             if (mapFailed) sb.Append(",\"mapFailed\":true");
             sb.Append($",\"startDist\":{F(battle.startDistance)},\"startBearing\":{F(battle.startBearing)},\"startTurn\":{F(battle.startTurn)},\"probe\":{F(ShipAI.ProbeChance)}");
-            sb.Append($",\"battleFixes\":{FixJson(battle.battleFixes)},\"fixKey\":\"{Esc(fixKey)}\"");
+            sb.Append($",\"fixKey\":\"{Esc(fixKey)}\"");
             if (ArenaScenarios.Current != null) sb.Append(ArenaScenarios.Current.IndexJson());   // M20.13
             if (rollSeed != 0)
             {

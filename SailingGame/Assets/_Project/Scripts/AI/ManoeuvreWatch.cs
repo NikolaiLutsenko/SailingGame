@@ -35,6 +35,8 @@ namespace SailingGame.AI
         public float sailStep = 0.2f;
         [Tooltip("A sail cut is closed after this long if the sail was never set again, s")]
         public float sailCutMax = 120f;
+        /// <summary>#140: a helm order beyond this the other way than the turn is "against the turn"</summary>
+        const float HelmAgainstMin = 0.05f;
 
         /// <summary>A manoeuvre was written: ship, kind ("tack", "wear", "turn", "sailcut"), degrees turned (0 for a sail cut), seconds.</summary>
         public static event System.Action<ShipTeam, string, float, float> Done;
@@ -50,6 +52,7 @@ namespace SailingGame.AI
             public bool turning; public int sign; public float t0, total, stillSince, lastMoveAt, totalAtMove;
             public float speedIn, speedMin, sailIn, sailMin, twaIn, minAbsTwa, helmMax, plan, planDeg;
             public float wantLast; public int wantJumps; public ShipAI ai;   // #104: the bot's wanted heading jumping > 30° in the turn
+            public int looks, helmAgainst;   // #140: looks in the turn, and those with the helm ordered against the turn
             public bool throughWind, throughStern; public float lastTwa; public string modeIn; public View viewIn;
             // the sail cut
             public float sailRef; public bool cutting; public float cutT0, cutFrom, cutLow, cutSpeedIn, cutSpeedMin; public string cutMode; public View cutView;
@@ -163,6 +166,7 @@ namespace SailingGame.AI
                     tr.plan = ai != null ? ai.LastTurnPlan : -1f;   // what the bot's turn model reckoned it would take
                     tr.planDeg = ai != null ? ai.LastTurnPlanDeg : 0f;   // ...and for how many degrees (v41)
                     tr.ai = ai; tr.wantJumps = 0; tr.wantLast = ai != null ? ai.WantedHeading : 0f;
+                    tr.looks = 1; tr.helmAgainst = h.HelmOrder * tr.sign < -HelmAgainstMin ? 1 : 0;
                 }
             }
             else
@@ -172,6 +176,8 @@ namespace SailingGame.AI
                 tr.sailMin = Mathf.Min(tr.sailMin, h.SailSet);
                 tr.minAbsTwa = Mathf.Min(tr.minAbsTwa, Mathf.Abs(twa));
                 tr.helmMax = Mathf.Max(tr.helmMax, Mathf.Abs(h.HelmOrder));
+                tr.looks++;
+                if (h.HelmOrder * tr.sign < -HelmAgainstMin) tr.helmAgainst++;   // #140: the helm held against the turn
                 // 2026-12-12 (#104): the record's turn is one swing, which may carry several orders; the plan is the first
                 // one's. A jump of the wanted heading over 30° is a new order: "wantJumps" 0 = the turn went where it was planned
                 if (tr.ai != null && Mathf.Abs(Mathf.DeltaAngle(tr.wantLast, tr.ai.WantedHeading)) > 30f) { tr.wantJumps++; tr.wantLast = tr.ai.WantedHeading; }
@@ -227,6 +233,11 @@ namespace SailingGame.AI
             N("sailIn", tr.sailIn); N("sailMin", tr.sailMin); N("sailOut", h.SailSet);
             N("twaIn", tr.twaIn); N("twaOut", tr.lastTwa); N("twaMin", tr.minAbsTwa); N("helmMax", tr.helmMax);
             if (tr.plan > 0f) { N("plan", tr.plan); N("planDeg", tr.planDeg); N("wantJumps", tr.wantJumps); }
+            // #140: the bot's wanted heading still ahead of the bow at the end, along the turn (+ = short of it, - = past it);
+            // the share of the turn's looks (to its settling) with the helm ordered against the turn
+            if (tr.ai != null && tr.ai.enabled)
+                N("wantShort", Mathf.DeltaAngle(Mathf.Atan2(h.Bow.x, h.Bow.z) * Mathf.Rad2Deg, tr.ai.WantedHeading) * tr.sign);
+            if (tr.looks > 0) N("helmAgainst", tr.helmAgainst / (float)tr.looks);
             S("modeIn", tr.modeIn); S("modeOut", ModeOf(ship));
             Views(ship, tr.viewIn, now);
             Write(ship, "turn", kind, deg, dur);

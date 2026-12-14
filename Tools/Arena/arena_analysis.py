@@ -2783,6 +2783,12 @@ SCEN_KEYS = {   # 2026-12-12 (#104): the key numbers printed first, the rest aft
              'returnFire', 'angleOff', 'grapeBarred', 'settles', 'broadsideShare', 'turnBig'],   # #133
     'circle': ['volleys', 'firstFire', 'outArc', 'helmErr', 'planLead', 'helmTurn', 'helmFull', 'turnSec', 'turnDrySec', 'bVolleys', 'bHits', 'bandShare',
                'bRate', 'bBeamOff', 'bHelm', 'helmAll', 'helmTrack', 'planClock', 'gaveUp', 'drops', 'distEnd', 'bHelmCap'],   # #133
+    'steer': ['onSec', 'onRatio', 'plan', 'helmMean', 'helmAgainst', 'rateShare', 'wantLag', 'overshoot', 'longWay',
+              'goalDeg', 'speedAtOrder'],   # #140
+    'ram': ['stemHit', 'anyTouch', 'hitSec', 'missBy', 'dropped', 'dropSec', 'dropOff', 'aimFrozenSec', 'ramModeSec',
+            'planSec', 'planAt', 'bowGateNotes', 'cross', 'bSail'],   # #140
+    'island': ['shoreHit', 'reachSec', 'sideFlips', 'detours', 'detourSec', 'roundSec', 'distEnd', 'groundAhead',
+               'distB', 'tries'],   # #140
 }
 
 
