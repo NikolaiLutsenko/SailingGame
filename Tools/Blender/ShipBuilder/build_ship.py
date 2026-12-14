@@ -1962,7 +1962,12 @@ if DI:
     sk = DI["skids"]
     ya_, yb2 = yb(d2px(sk["y"][0])) - 1.0, yb(d2px(sk["y"][-1])) + 1.0
     if WELL:   # one spar each side, between the outer boats and the well's rails
-        xs_ = [(s_ * (WELL_CFG["half_width"] - 0.22), 0.14) for s_ in (-1, 1)] if "half_width" in WELL_CFG else []
+        # the well's real half-width over the skids: `half_width` 99 means "no limit, the beam less the gangway" (BHR),
+        # so the raw number put the spars ~99 m out over the sea (#156)
+        _px = np.linspace(d2px(sk["y"][0]), d2px(sk["y"][-1]), 9)
+        _hw = min(WELL_CFG.get("half_width", 99.0), min(well_hw(p_) for p_ in _px))
+        xs_ = [(s_ * (_hw - 0.22), 0.14) for s_ in (-1, 1)] if "half_width" in WELL_CFG else []
+        print(f"[spares] spars on the skids at x = ±{_hw - 0.22:.2f} m (well half-width {_hw:.2f})")
     else:
         xs_ = [(dx(xd), r_) for xd, r_ in ((sk["x"][0] + 12, 0.16), (sk["x"][0] + 22, 0.12), (sk["x"][1] - 12, 0.16), (sk["x"][1] - 22, 0.12))]
     for x_, r_ in xs_:
