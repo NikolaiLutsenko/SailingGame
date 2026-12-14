@@ -32,6 +32,25 @@ float _OceanRippleCut;       // 2026-12-10: share of the smallest cascade (12 m)
 float _OceanTime;
 float4 _OceanWindDir;       // xy = direction the waves travel toward (world x, z), z = wind speed, m/s
 
+// The long swell's own waves (#164, MECHANICS.md M8.10; Ocean/SeaTune.cs Swell.Waves): the same waves the FFT carries in
+// cascade 0, so its height can be taken off where only the wind's crests should show (the crests' glow)
+#define OCEAN_MAX_SWELL 16
+float4 _OceanSwellWaves[OCEAN_MAX_SWELL];   // kx, kz, omega, amplitude (m)
+float _OceanSwellPhase[OCEAN_MAX_SWELL];
+float _OceanSwellCount;
+
+float OceanSwellHeight(float2 xz)
+{
+    float h = 0.0;
+    int n = min((int)_OceanSwellCount, OCEAN_MAX_SWELL);
+    for (int i = 0; i < n; i++)
+    {
+        float4 w = _OceanSwellWaves[i];
+        h += w.w * cos(dot(w.xy, xz) - w.z * _OceanTime + _OceanSwellPhase[i]);
+    }
+    return h;
+}
+
 // Battle map under the sea (set by World/IslandMap.cs, MECHANICS.md M19.5), one texel per map vertex:
 // x = ground height (m, + land, − depth), y = distance to the nearest land (m), z = sea-floor brightness (0…1),
 // w = top of what stands there: the ground, or the crowns of the plants on it (m; IslandMap.AddCanopy)

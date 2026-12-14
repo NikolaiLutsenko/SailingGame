@@ -152,12 +152,14 @@ Shader "SailingGame/Ocean"
                 float2 baseXZ     : TEXCOORD1;
                 float  height     : TEXCOORD2;
                 float  fogCoord   : TEXCOORD3;
+                float  swellH     : TEXCOORD4;   // #164: the swell's share of the height (the crests' glow leaves it out)
             };
 
             Varyings vert(Attributes v)
             {
                 Varyings o;
                 o.positionWS = OceanDisplacedWorldPos(v.positionOS.xyz, o.baseXZ, o.height);
+                o.swellH = OceanSwellHeight(o.baseXZ) * OceanIslandWaveScale(OceanIslandSample(o.baseXZ).x);
                 o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.fogCoord = ComputeFogFactor(o.positionCS.z);
                 o.positionCS = OceanPinToFarPlane(o.positionCS);
@@ -380,7 +382,11 @@ Shader "SailingGame/Ocean"
 
                 // --- Subsurface scattering (Atlas, GDC 2019)
                 half3 ambient = SampleSH(float3(0, 1, 0));
-                float h = max(0.0, i.height) / max(_ScatterHeightScale, 0.01);
+                // #164: the glow is for the wind's thin crests, not the swell's: its own height (its waves summed in the
+                // vertex, OceanSwellHeight) is taken off. A first try, the long cascade blurred over ~60 m, left a fifth
+                // to a third of the swell's crests glowing (seen from above)
+                float3 isle = OceanIslandSample(i.baseXZ);
+                float h = max(0.0, i.height - i.swellH) / max(_ScatterHeightScale, 0.01);
                 float k1 = _WavePeakScatter * h * pow(saturate(dot(L, -V)), 4.0) * pow(saturate(0.5 - 0.5 * dot(L, N)), 3.0);
                 float k2 = _ViewScatter * pow(abs(NdotV), 2.0);
                 float k3 = _BubbleDensity * NdotL;
@@ -393,7 +399,6 @@ Shader "SailingGame/Ocean"
                 // --- Shallows (PLAN_MapGen step 3, M19.5): sunlight comes back up from a near sea floor, so the water
                 // over a shallow glows turquoise (bright over sand, dull over mud and rock) and fades with depth. It is
                 // light inside the water: it shows where the bottom itself is already lost (deeper than ~3 m)
-                float3 isle = OceanIslandSample(i.baseXZ);
                 float floorDepth = max(0.0, -isle.x);
                 half shallow = exp(-floorDepth / max(_ShallowFade, 0.1)) * _ShallowStrength * lerp(0.35h, 1.0h, (half)isle.z);
                 scatter += _ShallowColor.rgb * (ambient + lightColor * saturate(L.y) * lerp(0.35h, 1.0h, shadow)) * shallow;
