@@ -426,7 +426,6 @@ namespace SailingGame.AI
                     windSpeed = w0 != null ? w0.baseSpeed : 0f, outcome = "unfinished",
                     windFrom = w0 != null ? WindFrom(w0) : 0f,
                     arena = arena,
-                    longGuns = Combat.AmmoType.LongGuns,   // M1.1 trial: kept out of the AI's knowledge
                     // M20.11: the game's fixes on trial (the key's or the settings'), kept out of the AI's knowledge too
                     fixes = !arena && ShipAI.DefaultFixes != ShipAI.Fix.None ? ShipAI.FixNames(ShipAI.DefaultFixes) : "",
                 };
@@ -457,7 +456,6 @@ namespace SailingGame.AI
             var isl = SailingGame.World.IslandMap.Instance;
             if (isl != null && isl.Map != null) { Int("mapSeed", isl.lastSeed); Str("mapTheme", isl.Map.theme.ToString()); }
             Bool("arena", !string.IsNullOrEmpty(ArenaDir));
-            if (Combat.AmmoType.LongGuns) Bool("longGuns", true);
             End();
         }
 
@@ -568,6 +566,7 @@ namespace SailingGame.AI
                     if (ship == null || !ship.isActiveAndEnabled) continue;
                     Begin("state");
                     ShipFields(ship);
+                    SteerFields(ship);
                     Picture(ship);
                     var c = ship.Helm != null ? ship.Helm.Cannons : null;
                     if (c != null) { Aim(ship, c, Broadside.Port, "port"); Aim(ship, c, Broadside.Starboard, "stbd"); }
@@ -889,6 +888,21 @@ namespace SailingGame.AI
         {
             var ai = ship.GetComponent<ShipAI>();
             return ai != null && ai.enabled && ai.difficulty != null ? ai.difficulty.name : battleLevel;
+        }
+
+        /// <summary>
+        /// The "state" line's steering (#140, M20.5): the rudder blade (-1 port … +1 starboard, it lags the helm order),
+        /// the real yaw rate, °/s (+ = to starboard; "turnRate" is the rate she could make now) and the bot's wanted heading.
+        /// </summary>
+        void SteerFields(ShipTeam ship)
+        {
+            var h = ship.Helm;
+            if (h == null) return;
+            Num("rudder", h.Rudder);
+            var rb = ship.Body;
+            if (rb != null) Num("yawRate", rb.angularVelocity.y * Mathf.Rad2Deg);
+            var ai = ship.GetComponent<ShipAI>();
+            if (ai != null && ai.enabled) Num("want", Mathf.Repeat(ai.WantedHeading, 360f));
         }
 
         /// <summary>The ship's own state.</summary>

@@ -989,12 +989,10 @@ namespace SailingGame.Ship
         {
             using var _ = PerfTimer.Measure("Damage");
             var ammo = h.ammo != null ? h.ammo : defaultAmmo ??= AmmoType.CreateDefault(AmmoKind.Round);
-            float energy = Mathf.Clamp01(h.velocity.sqrMagnitude / (150f * 150f));
-            // The share of its damage the hit still has: 0.3..1 by its speed; with LongGuns (on trial, M1.1) by the distance
-            // it flew, less only what it lost going through something on the way
-            // rigForce, gunForce: without LongGuns force and 1, as ever; with it each by its own law (grape v3, M1.1)
+            // The share of its damage the hit still has: by the distance it flew, less only what it lost going through
+            // something on the way (M1.1); men, rig and guns each by its own law (grape v3)
             ammo.HitForces(h.velocity, CannonballSystem.Flown(h), out float force, out float crewForce, out float rigForce, out float gunForce);
-            if (AmmoType.LongGuns) energy = Mathf.InverseLerp(0.3f, 1f, force);   // the fire's chance and the modules by the same share
+            float energy = Mathf.InverseLerp(0.3f, 1f, force);   // the fire's chance and the modules by the same share
             // A spent ball or pellet kills fewer men: the same 0.3..1 of its force as for the hull
             // Every hit ×AmmoType.HitScale (2026-12-13, M1.1): men, hull HP, rig, guns, rudder, leak, fire
             float punch = AmmoType.HitScale;
@@ -1302,7 +1300,7 @@ namespace SailingGame.Ship
         {
             if (cannons == null || ammo.gunDamage <= 0f) return;
             float gunHit = gunHitDamage * ammo.gunDamage * AmmoType.HitScale;   // 2026-12-13: every hit ×1.2 (M1.1)
-            // LongGuns grape (v3, M1.1): × its guns law by the distance (without the flag, round and chain: × 1, as ever)
+            // Grape (v3, M1.1): × its guns law by the distance (round and chain: × 1)
             if (gunForce != 1f) gunHit *= gunForce;
             Vector3 dir = h.velocity.sqrMagnitude > 1e-4f ? h.velocity.normalized : -h.normal;
             bool raking = run > 0f;
