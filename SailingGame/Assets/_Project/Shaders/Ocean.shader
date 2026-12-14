@@ -382,9 +382,9 @@ Shader "SailingGame/Ocean"
 
                 // --- Subsurface scattering (Atlas, GDC 2019)
                 half3 ambient = SampleSH(float3(0, 1, 0));
-                // #164: the glow is for the wind's thin crests, not the swell's: its own height (its waves summed in the
-                // vertex, OceanSwellHeight) is taken off. A first try, the long cascade blurred over ~60 m, left a fifth
-                // to a third of the swell's crests glowing (seen from above)
+                // #164: the glow is for the wind's thin crests, not the swell's: the shorter cascades' height alone
+                // (windH, from the vertex). Tried before: the long cascade blurred over ~60 m (left a fifth to a third of
+                // the swell glowing), the swell's 16 strongest waves summed in the vertex (bands of foam and glow)
                 float3 isle = OceanIslandSample(i.baseXZ);
                 float h = max(0.0, i.windH) * 1.1 / max(_ScatterHeightScale, 0.01);   // ×1.1: the wind waves alone lost ~10% (#164)
                 float k1 = _WavePeakScatter * h * pow(saturate(dot(L, -V)), 4.0) * pow(saturate(0.5 - 0.5 * dot(L, N)), 3.0);

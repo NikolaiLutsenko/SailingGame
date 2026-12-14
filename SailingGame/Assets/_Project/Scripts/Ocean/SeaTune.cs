@@ -105,56 +105,5 @@ namespace SailingGame.Ocean
             sw.norm = sum > 1e-6f && sw.height > 0f ? sw.height * sw.height / 32f / sum : 0f;
             return sw;
         }
-
-        public const int MaxWaves = 16;
-
-        /// <summary>
-        /// The swell's own waves as the FFT makes them (#164: the shader takes its height off the crests' glow): each cell's
-        /// swell part A·g/|g| (g — the card's Gaussian of that cell, cascade 0) and its mirror make the wave
-        /// 2A cos(k·x − ωt + arg g − δ), δ = π (nx + nz) / 256 — the card's texel centre. The strongest
-        /// <see cref="MaxWaves"/>: xyzw = kx, kz, ω, 2A; phase = arg g − δ. Returns how many.
-        /// </summary>
-        public int Waves(uint seed, float tileLength, float cut, float depth, Vector4[] waves, float[] phase)
-        {
-            if (norm <= 0f) return 0;
-            float dk = 2f * Mathf.PI / tileLength;
-            var list = new System.Collections.Generic.List<(float a, Vector4 w, float p)>();
-            for (int nz = -63; nz <= 63; nz++)
-                for (int nx = -63; nx <= 63; nx++)
-                {
-                    float kx = nx * dk, kz = nz * dk, kl = Mathf.Sqrt(kx * kx + kz * kz);
-                    if (kl < 0.0001f || kl > cut) continue;
-                    float a = Mathf.Sqrt(norm * Weight(kl, Mathf.Atan2(kz, kx)));
-                    if (a < 1e-3f) continue;
-                    Vector2 g = Gaussian(seed, (uint)(nx + 128), (uint)(nz + 128), 0u);
-                    float omega = Mathf.Sqrt(9.81f * kl * (float)System.Math.Tanh(Mathf.Min(kl * depth, 20f)));
-                    list.Add((a, new Vector4(kx, kz, omega, 2f * a), Mathf.Atan2(g.y, g.x) - Mathf.PI * (nx + nz) / 256f));
-                }
-            list.Sort((p, q) => q.a.CompareTo(p.a));
-            int n = Mathf.Min(list.Count, MaxWaves);
-            for (int i = 0; i < n; i++) { waves[i] = list[i].w; phase[i] = list[i].p; }
-            return n;
-        }
-
-        static uint Pcg(uint v)
-        {
-            unchecked
-            {
-                uint state = v * 747796405u + 2891336453u;
-                uint word = ((state >> (int)((state >> 28) + 4u)) ^ state) * 277803737u;
-                return (word >> 22) ^ word;
-            }
-        }
-
-        /// <summary>The card's Gaussian of a cell (OceanFFT.compute Gaussian, OceanCpu.Gaussian).</summary>
-        static Vector2 Gaussian(uint seed, uint x, uint y, uint z)
-        {
-            uint s;
-            unchecked { s = Pcg(x + Pcg(y + Pcg(z + Pcg(seed)))); }
-            s = Pcg(s); float u1 = Mathf.Max((s & 0x00FFFFFFu) / 16777216f, 1e-7f);
-            s = Pcg(s); float u2 = (s & 0x00FFFFFFu) / 16777216f;
-            float r = Mathf.Sqrt(-2f * Mathf.Log(u1));
-            return new Vector2(r * Mathf.Cos(2f * Mathf.PI * u2), r * Mathf.Sin(2f * Mathf.PI * u2));
-        }
     }
 }

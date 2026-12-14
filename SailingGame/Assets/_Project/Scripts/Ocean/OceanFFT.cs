@@ -193,19 +193,8 @@ namespace SailingGame.Ocean
                 Debug.Log(System.FormattableString.Invariant(
                     $"[Ocean] swell (M8.10): Hs {sw.height:F2} m, period {sw.period:F1} s ({2f * Mathf.PI / sw.k:F0} m), toward {Mathf.Repeat(toward, 360f):F0}° (wind {windDirection:F0}°, {windSpeed:F1} m/s), spread ±{SeaTune.SwellSpread:F0}°, wind sea ×{SeaTune.WindSea:F2}"));
             CurrentSwell = sw;
-            // #164: the swell's own waves for the shader (the crests' glow leaves them out)
-            int count = sw.Waves((uint)seed, lengthScales.x, 2f * Mathf.PI / lengthScales.y * 6f, depth, swellWaves, swellPhase);
-            for (int i = count; i < Swell.MaxWaves; i++) { swellWaves[i] = Vector4.zero; swellPhase[i] = 0f; }
-            Shader.SetGlobalVectorArray(SwellWavesId, swellWaves);
-            Shader.SetGlobalFloatArray(SwellPhaseId, swellPhase);
-            Shader.SetGlobalFloat(SwellCountId, count);
             return sw;
         }
-
-        readonly Vector4[] swellWaves = new Vector4[Swell.MaxWaves];
-        readonly float[] swellPhase = new float[Swell.MaxWaves];
-        static readonly int SwellWavesId = Shader.PropertyToID("_OceanSwellWaves"), SwellPhaseId = Shader.PropertyToID("_OceanSwellPhase"),
-                            SwellCountId = Shader.PropertyToID("_OceanSwellCount");
 
         float fetchShare = 1f;
         /// <summary>The wind has only this share of its open sea to raise waves over (the ice, MECHANICS.md M21.7): the waves are √ of it as high.</summary>
