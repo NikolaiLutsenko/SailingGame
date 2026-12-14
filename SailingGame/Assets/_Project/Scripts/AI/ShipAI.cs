@@ -4073,7 +4073,7 @@ namespace SailingGame.AI
 
         void OnVolleyFired(ShipCannons who, Broadside side, int volley, int guns, AmmoType a)
         {
-            if (who != cannons) { SeeVolley(who, side, guns, a); return; }
+            if (who != cannons) { if (!who.SingleShot) SeeVolley(who, side, guns, a); return; }   // a single gun (GunLaying, M10.8) is no broadside
             if (!firingNow || volley == 0) return;
             pendingVolleys[volley] = new PendingVolley
             {

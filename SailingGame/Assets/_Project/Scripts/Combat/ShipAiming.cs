@@ -944,8 +944,7 @@ namespace SailingGame.Combat
             mesh.SetColors(colors);
             mesh.SetTriangles(tris, 0, false);
             mesh.RecalculateBounds();
-            Graphics.RenderMesh(new RenderParams(material) { shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false },
-                mesh, 0, Matrix4x4.identity);
+            AimOverlay.Draw(mesh, material, Matrix4x4.identity);   // over the fog (user 2026-12-14)
         }
 
         void OnGUI()

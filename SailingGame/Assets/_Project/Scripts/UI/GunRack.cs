@@ -10,6 +10,7 @@ namespace SailingGame.UI
     /// ports — a row a deck (the top deck on top), across by place on the hull from bow to stern. Loaded — yellow with
     /// a light outline inside; empty — grey, filling with yellow from the bottom up as the side reloads; port under
     /// water — blue; destroyed — red. Each on its own dark edge, so the gaps show and empty slots stay clear. Drawn by the YOUR SHIP panel (ShipDamage).
+    /// Single-shot mode (step 6): the gun LMB fires next — a white outline inside its square.
     /// </summary>
     public static class GunRack
     {
@@ -20,6 +21,7 @@ namespace SailingGame.UI
         static readonly Color EmptyColor = new Color(0.55f, 0.57f, 0.6f, 0.75f);  // grey: not loaded yet
         static readonly Color WreckColor = new Color(0.92f, 0.2f, 0.14f, 0.95f);  // red: the gun is destroyed
         static readonly Color DrownColor = new Color(0.25f, 0.55f, 1f, 0.95f);    // blue: its port under water, can't fire
+        static readonly Color ChosenColor = new Color(1f, 1f, 1f, 1f);           // the picked gun's outline (blinks)
         static readonly Color BackColor = new Color(0f, 0f, 0f, 0.55f);           // the dark back under the squares
         const float FramePad = 3f;                                                // px: the fire side's frame round the array
 
@@ -74,14 +76,15 @@ namespace SailingGame.UI
             }
             // Each gun on the column nearest its place: a row's guns are a column or more apart, so the gaps always show
             int last = Mathf.Max(0, l.cols[s] - 1);
+            int chosen = GunLaying.SingleGun;   // the gun LMB fires next
             foreach (var slot in l.slots[s])
             {
                 float u = bowLeft ? slot.u : 1f - slot.u;
-                Square(guns, slot.gun, x0 + Mathf.Floor(u * last + 0.5f) * (cell + gap), top + slot.row * (cell + gap), cell);
+                Square(guns, slot.gun, x0 + Mathf.Floor(u * last + 0.5f) * (cell + gap), top + slot.row * (cell + gap), cell, slot.gun == chosen);
             }
         }
 
-        static void Square(ShipCannons guns, int gun, float x, float y, float c)
+        static void Square(ShipCannons guns, int gun, float x, float y, float c, bool chosen = false)
         {
             Fill(x - 1f, y - 1f, c + 2f, c + 2f, BackColor);   // each square its own dark edge: empty slots stay clear
             if (guns.IsDestroyed(gun)) { Fill(x, y, c, c, WreckColor); return; }
@@ -89,8 +92,11 @@ namespace SailingGame.UI
             float load = guns.GunLoad(gun);
             if (load >= 1f)
             {
-                Fill(x, y, c, c, OutlineColor);   // the outline inside the square: the gaps stay
-                Fill(x + 1f, y + 1f, c - 2f, c - 2f, LoadedColor);
+                // The outline inside the square: the gaps stay. The picked gun (LMB fires it next): a white one, 2 px, blinking
+                float edge = chosen && c >= 6f ? 2f : 1f;
+                bool lit = chosen && Mathf.Repeat(Time.unscaledTime * 2.5f, 1f) < 0.5f;   // blinks (user 2026-12-14: hard to see)
+                Fill(x, y, c, c, lit ? ChosenColor : chosen ? LoadedColor : OutlineColor);
+                Fill(x + edge, y + edge, c - 2f * edge, c - 2f * edge, LoadedColor);
                 return;
             }
             Fill(x, y, c, c, EmptyColor);

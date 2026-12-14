@@ -220,6 +220,9 @@ namespace SailingGame.Combat
             delay = Mathf.Min(delay, Mathf.Max(0f, cap - suppressed[s]));
             if (delay <= 0.01f) return 0f;
             readyAt[s] += delay;
+            if (PerGun && singleReady != null)   // each gun still reloading by itself is knocked back as much
+                for (int i = 0; i < cannons.Length; i++)
+                    if (cannons[i].side == side && Time.time < singleReady[i]) singleReady[i] += delay;
             suppressed[s] += delay;
             suppressedAt[s] = Time.time;
             Debug.Log($"[Guns] {name}: suppressed {side} +{delay:F1} s ({n} of {N} guns)");
@@ -348,9 +351,150 @@ namespace SailingGame.Combat
             var side = cannons[gun].side;
             if (side == Broadside.Other) return 1f;
             int s = (int)side;
-            if (Time.time >= readyAt[s] || !float.IsNaN(fireAt[gun])) return 1f;
-            return drawn[s] || firedAt[gun] >= orderedAt[s] ? ReloadProgress(side) : 1f;
+            if (!float.IsNaN(fireAt[gun])) return 1f;
+            float load = Time.time >= readyAt[s] ? 1f
+                       : drawn[s] || (firedAt[gun] >= orderedAt[s] && !SingleLast(gun)) ? ReloadProgress(side) : 1f;
+            // Its own reload after a single shot (step 6): never more loaded than that
+            if (singleReady != null && Time.time < singleReady[gun])
+            {
+                float span = singleReady[gun] - singleStart[gun];
+                load = Mathf.Min(load, span > 1e-4f ? Mathf.Clamp01((Time.time - singleStart[gun]) / span) : 0f);
+            }
+            return load;
         }
+
+        // ------------------------------------------------------------------ single shots (GunLaying step 6, M10.8)
+        // The player's ship only, with GunLaying: one gun fires at its own point of the zone; it reloads by itself (the
+        // side's other guns keep their load and their orders); its spread is the side's convergence (M5.6).
+        // PerGun (GunLaying, user 2026-12-14): every gun reloads by itself — a broadside fires the guns loaded now, as soon
+        // as one is, and each of them reloads from its own shot (the side's reload time); the bot keeps the side's reload.
+
+        /// <summary>The player's guns with GunLaying (M10.8): each gun reloads by itself and a broadside fires those loaded.</summary>
+        [System.NonSerialized] public bool PerGun;
+
+        void EnsureGunReload()
+        {
+            int n = cannons.Length;
+            if (singleReady != null && singleReady.Length == n) return;
+            singleReady = new float[n]; singleStart = new float[n]; singleLast = new bool[n];
+            Array.Fill(singleReady, float.NegativeInfinity);
+        }
+
+        /// <summary>Gun i is out of a broadside: reloading by itself (a single, or with PerGun its own shot).</summary>
+        bool Unloaded(int i) => PerGun ? GunLoad(i) < 1f : SingleReloading(i);
+
+        /// <summary>PerGun: a broadside can go — the side is not mid-ripple and a gun that can fire is loaded.</summary>
+        public bool AnyLoaded(Broadside side)
+        {
+            if (side == Broadside.Other || fireAt == null || RipplePending(side)) return false;
+            for (int i = 0; i < cannons.Length; i++)
+                if (cannons[i].side == side && cannons[i].pivot != null && CanFire(i) && GunLoad(i) >= 1f) return true;
+            return false;
+        }
+
+        // The picked gun's lay (user 2026-12-14): the single shots' gun is laid on the crosshair, not on its point of the
+        // zone. Picked, it starts as converged as its side, jerked by how far it turns from its point of the zone to the
+        // crosshair (LayChange); then the crosshair's swing spreads it and it converges as a side does (M5.6)
+        bool singleAimOn, singleHasLay;
+        Broadside singleAimSide = Broadside.Port;
+        Vector3 singleAim, singleLay;
+        float singleSwing, singleBloom = 1f, singleJerk;
+
+        /// <summary>A gun is picked for single shots on this side: its lay starts from the side's, jerked by <paramref name="degrees"/>.</summary>
+        public void PickSingle(Broadside side, float degrees)
+        {
+            if (side == Broadside.Other) return;
+            singleAimSide = side;
+            singleBloom = Bloom(side);
+            singleSwing = swingRate[(int)side];
+            singleJerk = Mathf.Max(degrees, 0f);
+            singleHasLay = false;
+            singleAimOn = true;
+        }
+
+        /// <summary>The picked gun's aim this frame (the crosshair point, world).</summary>
+        public void SetSingleAim(Vector3 point) => singleAim = point;
+
+        /// <summary>No gun picked.</summary>
+        public void ClearSingleAim() { singleAimOn = singleHasLay = false; singleJerk = 0f; }
+
+        /// <summary>The picked gun's spread now, × the fully converged spread.</summary>
+        public float SingleSpreadScale => singleAimOn ? SpreadScaleAt(singleBloom) : SpreadScale(singleAimSide);
+
+        /// <summary>How converged the picked gun is, 0..1.</summary>
+        public float SingleConvergence => singleAimOn ? 1f - singleBloom : Convergence(singleAimSide);
+
+        void UpdateSingleConvergence(float dt, float yaw, float roll, float k)
+        {
+            if (!singleAimOn) return;
+            Vector3 to = singleAim - transform.position;
+            float flat = new Vector2(to.x, to.z).magnitude;
+            var lay = new Vector3(Mathf.DeltaAngle(yaw, Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg), Mathf.Atan2(to.y, Mathf.Max(flat, 1f)) * Mathf.Rad2Deg, flat);
+            float raw = 0f;
+            if (singleHasLay)
+                raw = (Mathf.Abs(Mathf.DeltaAngle(singleLay.x, lay.x)) + Mathf.Abs(lay.y - singleLay.y) +
+                       Mathf.Abs(lay.z - singleLay.z) / Mathf.Max(singleLay.z, 20f) * rangeRateDegrees) / dt;
+            singleLay = lay;
+            singleHasLay = true;
+            raw += singleJerk / dt;
+            singleJerk = 0f;
+            singleSwing = Mathf.Lerp(singleSwing, raw, k);
+            float b = Mathf.Clamp01(singleBloom + BloomGrowth(singleSwing + roll * rollRateWeight) * dt);
+            float r = Mathf.Sqrt(b) - dt / ConvergeSeconds(singleAimSide);
+            singleBloom = r > 0f ? r * r : 0f;
+        }
+
+        /// <summary>A broadside can go now: the side loaded (with PerGun: any gun loaded).</summary>
+        public bool CanBroadside(Broadside side) => PerGun ? AnyLoaded(side) : IsReady(side);
+
+        float[] singleReady, singleStart;   // per gun: its own reload after a single (null: none this battle)
+        bool[] singleLast;                  // per gun: its last shot was a single (not the side's last broadside)
+        bool singleFiring;                  // Shoot is firing a single: its lay and spread below, not the order's
+        float singleE, singleY, singleD, singleS;
+
+        /// <summary>True while <see cref="VolleyFired"/> is raised for a single gun (a bot does not take it for a broadside).</summary>
+        public bool SingleShot { get; private set; }
+
+        bool SingleLast(int gun) => singleLast != null && singleLast[gun];
+
+        /// <summary>Gun <paramref name="gun"/> is still reloading after a single shot.</summary>
+        public bool SingleReloading(int gun) => singleReady != null && Time.time < singleReady[gun];
+
+        /// <summary>Gun <paramref name="gun"/> can fire a single now: it can fire, is loaded, and its side is not mid-broadside.</summary>
+        public bool SingleReady(int gun) =>
+            fireAt != null && gun >= 0 && gun < cannons.Length && cannons[gun].side != Broadside.Other && cannons[gun].pivot != null &&
+            CanFire(gun) && float.IsNaN(fireAt[gun]) && !RipplePending(cannons[gun].side) && GunLoad(gun) >= 1f;
+
+        /// <summary>
+        /// Fires one gun at this elevation and traverse (degrees); <paramref name="distance"/> (m) and <paramref name="spreadScale"/>
+        /// (× the fully converged spread) set its spread. Only that gun reloads (the side's reload time of the shot in it).
+        /// </summary>
+        public bool FireSingle(int gun, float elevationDeg, float yaw, float distance, float spreadScale)
+        {
+            if (!SingleReady(gun)) return false;
+            int n = cannons.Length;
+            EnsureGunReload();
+            var side = cannons[gun].side;
+            int s = (int)side;
+            float now = Time.time;
+            var ammo = Ammo(loadedAmmo[s]);
+            shotAmmo[gun] = loadedAmmo[s];
+            shotKey[gun] = RngBroadside(side);
+            int volley = CannonballSystem.Instance != null ? CannonballSystem.Instance.OpenVolley(1) : 0;
+            shotVolley[gun] = volley;
+            SingleShot = true;
+            try { VolleyFired?.Invoke(this, side, volley, 1, ammo); }
+            finally { SingleShot = false; }
+            singleLast[gun] = true;
+            singleStart[gun] = now;
+            singleReady[gun] = now + ReloadSeconds(ammo);
+            singleE = elevationDeg; singleY = yaw; singleD = distance; singleS = Mathf.Max(spreadScale, 1f);
+            singleFiring = true;
+            try { Shoot(gun, now); }
+            finally { singleFiring = false; }
+            return true;
+        }
+
 
         // The reload indicator: when each side's last broadside was ordered (+inf: none this battle), its charge drawn since
         readonly float[] orderedAt = { float.PositiveInfinity, float.PositiveInfinity };
@@ -546,6 +690,7 @@ namespace SailingGame.Combat
                 float r = Mathf.Sqrt(b) - dt / ConvergeSeconds((Broadside)s);
                 bloom[s] = r > 0f ? r * r : 0f;
             }
+            UpdateSingleConvergence(dt, yaw, roll, k);
         }
 
         /// <summary>How fast a side's aim swings now, degrees a second (smoothed).</summary>
@@ -674,6 +819,9 @@ namespace SailingGame.Combat
                 for (int i = 0; i < fireAt.Length; i++)
                     if (!float.IsNaN(fireAt[i])) { fireAt[i] = float.NaN; pending--; }
             if (pending < 0) pending = 0;
+            singleReady = singleStart = null;
+            singleLast = null;
+            ClearSingleAim();
         }
 
         /// <summary>What a side's guns hold (while reloading: what they are being loaded with).</summary>
@@ -1154,6 +1302,10 @@ namespace SailingGame.Combat
             reloadStart[(int)side] = Time.time;
             readyAt[(int)side] = Time.time + ReloadSeconds(SelectedAmmo);
             drawn[(int)side] = true;
+            // The whole side unloads: a gun's own reload after a single goes into the side's
+            if (singleReady != null)
+                for (int i = 0; i < cannons.Length; i++)
+                    if (cannons[i].side == side) { singleReady[i] = float.NegativeInfinity; singleLast[i] = false; }
             Debug.Log($"[Cannons] {name}: {side} — draws the {Ammo(was).kind}, loads {SelectedAmmo.kind} ({ReloadRemaining(side):F0} s)");
             return true;
         }
@@ -1182,7 +1334,7 @@ namespace SailingGame.Combat
         /// </summary>
         public bool Fire(Broadside side, bool queue = false)
         {
-            if (!IsReady(side))
+            if (!CanBroadside(side))
             {
                 if (!queue || side == Broadside.Other) return false;
                 if (FirableCount(side) > 0 && ReloadRemaining(side) <= fireQueueWindow)
@@ -1200,7 +1352,7 @@ namespace SailingGame.Combat
                 int bearing = 0, held = 0;
                 for (int i = 0; i < cannons.Length; i++)
                 {
-                    if (cannons[i].side != side || cannons[i].pivot == null || destroyed[i] || !manned[i] || IsDrowned(i)) continue;
+                    if (cannons[i].side != side || cannons[i].pivot == null || destroyed[i] || !manned[i] || IsDrowned(i) || Unloaded(i)) continue;
                     if (orderElev != null && !float.IsNaN(orderElev[i])) { bearing++; continue; }
                     if (Bears(cannons[i], bearOn)) bearing++;
                     else { holds[i] = true; held++; }
@@ -1213,6 +1365,14 @@ namespace SailingGame.Combat
                 if (held > 0) Debug.Log($"[Cannons] {name}: {side} — {held} gun(s) can't bear and hold their fire (M5.9)");
             }
             if (side != Broadside.Other) queuedUntil[(int)side] = -1f;
+            int guns = 0;
+            for (int i = 0; i < cannons.Length; i++)
+                if (cannons[i].side == side && cannons[i].pivot != null && !destroyed[i] && manned[i] && !IsDrowned(i) && !Unloaded(i) && !holds[i]) guns++;
+            if (guns == 0)   // GunLaying (M10.8): every loaded gun went off singly and is reloading by itself (or holds, M5.9)
+            {
+                Debug.Log($"[Cannons] {name}: {side} won't fire — its guns are reloading after single shots");
+                return false;
+            }
             BroadsideOrdered?.Invoke(this, side);
             // The guns are laid now: the aim is locked for this broadside
             firingAim[(int)side] = sideAim[(int)side];
@@ -1230,14 +1390,11 @@ namespace SailingGame.Combat
             int loaded = LoadedAmmoIndex(side);   // what is in the guns now; the reload takes the selected kind
             int ship = RngShip, key = RngBroadside(side);   // this ship's own broadside: the key of its throws (M20.12)
             float t = BattleRng.RangeAt(ship, BattleRng.Src.Ripple, 0f, RippleStartMax, key, -1), last = 0f;
-            int guns = 0;
-            for (int i = 0; i < cannons.Length; i++)
-                if (cannons[i].side == side && cannons[i].pivot != null && !destroyed[i] && manned[i] && !IsDrowned(i) && !holds[i]) guns++;
             int volley = CannonballSystem.Instance != null ? CannonballSystem.Instance.OpenVolley(guns) : 0;
             VolleyFired?.Invoke(this, side, volley, guns, Ammo(LoadedAmmoIndex(side)));
             for (int i = 0; i < cannons.Length; i++)
             {
-                if (cannons[i].side != side || cannons[i].pivot == null || destroyed[i] || !manned[i] || IsDrowned(i) || holds[i]) continue;
+                if (cannons[i].side != side || cannons[i].pivot == null || destroyed[i] || !manned[i] || IsDrowned(i) || Unloaded(i) || holds[i]) continue;
                 shotAmmo[i] = loaded;
                 shotVolley[i] = volley;
                 shotKey[i] = key;
@@ -1245,6 +1402,7 @@ namespace SailingGame.Combat
                 if (BattleRng.ValueAt(ship, BattleRng.Src.HangFire, key, i, 0) < hangFireChance)
                     delay += BattleRng.RangeAt(ship, BattleRng.Src.HangFire, hangFireDelay.x, hangFireDelay.y, key, i, 1);
                 fireAt[i] = now + delay;
+                if (PerGun) { EnsureGunReload(); singleStart[i] = now + delay; singleReady[i] = now + delay + ReloadSeconds(SelectedAmmo); singleLast[i] = false; }
                 pending++;
                 firingPending[(int)side]++;
                 last = Mathf.Max(last, delay);
@@ -1296,7 +1454,7 @@ namespace SailingGame.Combat
             {
                 if (queuedUntil[s] < 0f) continue;
                 if (Time.time > queuedUntil[s]) { queuedUntil[s] = -1f; continue; }
-                if (IsReady((Broadside)s)) Fire((Broadside)s);
+                if (CanBroadside((Broadside)s)) Fire((Broadside)s);
             }
             if (heelWatchUntil > 0f && body != null)
             {
@@ -1342,18 +1500,22 @@ namespace SailingGame.Combat
             Vector3 shipVel = body != null ? body.GetPointVelocity(muzzle) : Vector3.zero;
             float elev = GetElevation(c.side), yaw = 0f;
             bool aimed = TryGetFiringAim(c.side, out Vector3 aim);
-            bool ordered = orderElev != null && !float.IsNaN(orderElev[i]);   // GunLaying (M10.8): as ordered
-            if (ordered) { elev = orderElev[i]; yaw = orderYaw[i]; }
+            bool single = singleFiring;   // GunLaying step 6: a single shot, its own lay and spread
+            bool ordered = !single && orderElev != null && !float.IsNaN(orderElev[i]);   // GunLaying (M10.8): as ordered
+            if (single) { elev = singleE; yaw = singleY; }
+            else if (ordered) { elev = orderElev[i]; yaw = orderYaw[i]; }
             else if (aimed) LayFor(c, ammo, aim, out elev, out yaw);
-            if (c.side != Broadside.Other && firingPending[(int)c.side] > 0) firingPending[(int)c.side]--;
+            if (!single && c.side != Broadside.Other && firingPending[(int)c.side] > 0) firingPending[(int)c.side]--;
+            if (!single && singleLast != null) singleLast[i] = false;
             // The spread (M5.6): the shot's own at this distance x how converged the side was when ordered; a normal
             // scatter (most balls near the aim, a few far out), cut at 2.5 standard deviations
-            float dist = ordered
+            float dist = single ? singleD
+                : ordered
                 ? (float.IsNaN(orderDist[i]) ? RangeAt(c, ammo, elev, 0f, yaw) : orderDist[i])
                 : aimed
                 ? new Vector2(aim.x - muzzle.x, aim.z - muzzle.z).magnitude
                 : RangeAt(c, ammo, elev, 0f, yaw);
-            float sigma = ammo.SpreadSigmaDeg(dist) * FiringSpread(c.side);
+            float sigma = ammo.SpreadSigmaDeg(dist) * (single ? singleS : FiringSpread(c.side));
             int ship = RngShip, key = shotKey[i];
             Vector2 spread = Gauss2(2.5f, ship, key, i) * sigma;
             float pitch = spread.y, turn = yaw + spread.x;

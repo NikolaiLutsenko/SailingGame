@@ -109,6 +109,8 @@ namespace SailingGame.CameraControl
             Vector3 right = frame * Vector3.right;
             side = Vector3.Dot(new Vector3(facing.x, 0f, facing.z), right) >= 0f ? 1f : -1f;
             yaw = pitch = push = pushVel = 0f;
+            lagYaw = float.NaN;
+            lagVel = 0f;
             flipT = 1f;
         }
 
@@ -133,7 +135,10 @@ namespace SailingGame.CameraControl
             Transform ship = ctx.Ship;
             Vector3 local = new Vector3(Mirror(ctx, spot.x, across), spot.y, spot.z);
             Vector3 pos = ship.TransformPoint(local);
-            Quaternion frame = Frame(ship);
+            // Following her turns a little late (user 2026-12-14: without the lag it made one queasy), as the free view does
+            float shipYaw = ship.eulerAngles.y;
+            lagYaw = float.IsNaN(lagYaw) ? shipYaw : Mathf.SmoothDampAngle(lagYaw, shipYaw, ref lagVel, headingLag, Mathf.Infinity, dt);
+            Quaternion frame = Quaternion.Euler(0f, Mathf.DeltaAngle(shipYaw, lagYaw), 0f) * Frame(ship);
             Quaternion view = Quaternion.Euler(lookDown + pitch, viewYaw, 0f);
             return new CameraPose(pos, frame * view, VerticalFov(ctx.Aspect));
         }
@@ -191,6 +196,9 @@ namespace SailingGame.CameraControl
         float PushRoom => Mathf.Max(0f, 90f - lookYaw);
 
         /// <summary>The ship's level heading with part of her roll and pitch.</summary>
+        const float headingLag = 0.6f;   // s the deck view lags behind her turns (the free view: FreeMode.headingLag, 1.2)
+        float lagYaw = float.NaN, lagVel;
+
         Quaternion Frame(Transform ship)
         {
             Vector3 fwd = ship.forward;

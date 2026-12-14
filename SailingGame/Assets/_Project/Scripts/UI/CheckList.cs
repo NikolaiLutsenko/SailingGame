@@ -143,6 +143,8 @@ namespace SailingGame.UI
             if (enter && draft.Trim().Length > 0) { Send(draft.Trim()); draft = ""; e.Use(); }
             else if (enter) { Unfocus(); e.Use(); }
             else if (e.type == EventType.MouseDown && !line.Contains(e.mousePosition)) Unfocus();
+            // Tab is the game's (the focus on a ship): IMGUI would move the keys into the line with it (user 2026-12-14)
+            if (!Typing && e.isKey && (e.keyCode == KeyCode.Tab || e.character == '\t')) e.Use();
             GUI.SetNextControlName(MessageControl);
             draft = GUI.TextField(line, draft, 300, field);
             Typing = GUI.GetNameOfFocusedControl() == MessageControl && GUIUtility.keyboardControl != 0;

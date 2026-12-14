@@ -203,7 +203,8 @@ namespace SailingGame.CameraControl
             CameraInputFrame frame = input.Read();
             UpdateTarget(frame);
             // Aim is entered and left by a click, sharply; free and focus follow the pick, gliding
-            CameraMode orbit = ctx.Target != null ? CameraMode.Focus : CameraMode.Free;
+            // In battle with GunLaying no focus view (user 2026-12-14): the pick stays (the lead, the arrow), the camera on her
+            CameraMode orbit = ctx.Target != null && !GunLaying.KeysOn ? CameraMode.Focus : CameraMode.Free;
             if (frame.click) SwitchTo(Mode == CameraMode.Aim ? orbit : CameraMode.Aim, false);
             else if (Mode != CameraMode.Aim && orbit != Mode) SwitchTo(orbit, true);
 
@@ -261,7 +262,7 @@ namespace SailingGame.CameraControl
             input.ResetButtons();
             Flying = false;
             Mode = CameraMode.Free;   // (SwitchTo logs the change from Free; the glide starts from the flight's last pose)
-            SwitchTo(ctx.Target != null ? CameraMode.Focus : CameraMode.Free, true);
+            SwitchTo(ctx.Target != null && !GunLaying.KeysOn ? CameraMode.Focus : CameraMode.Free, true);
             blendTime0 = blendTime;
             blendTime = flyReturnTime;
         }
