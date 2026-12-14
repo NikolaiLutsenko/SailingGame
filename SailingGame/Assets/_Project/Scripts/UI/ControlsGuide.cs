@@ -140,6 +140,7 @@ namespace SailingGame.UI
                 new Row("✕", "Натиснути"),
                 new Row("○, Options", "Назад"),
                 new Row("L1 / R1", "Вкладки налаштувань"),
+                new Row("R2", "«В бій!» у вікні нового бою"),
                 new Row("← / →", "Повзунок: ±5%"),
                 new Row("Правий стік", "Прокрутити текст")),
             new Group("Пристрій", false,

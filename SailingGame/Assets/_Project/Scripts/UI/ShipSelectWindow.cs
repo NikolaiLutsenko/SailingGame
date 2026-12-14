@@ -100,6 +100,7 @@ namespace SailingGame.UI
         void Start()
         {
             if (battle != null) mode = battle.startMode;
+            Recall();
             // only the chosen player's ship lives; the others wait switched off
             for (int i = 0; i < ships.Length; i++) SetPlayerActive(i, i == playerIndex);
             // the game starts in the main menu: its «В бій» opens this (M11.8); the quick start begins its battle itself (M11.9)
@@ -116,6 +117,8 @@ namespace SailingGame.UI
             else if (CaptainBuilderWindow.IsOpen) { if (PadInput.Cancel()) CaptainBuilderWindow.Close(); }
             else if (drop != Drop.None) { if (PadInput.Cancel()) drop = Drop.None; }
             else if (enter) { if (seedFocused) commitSeedNow = true; else Apply(); }
+            // the pad's R2 (#167): «В бій!» — with no list open and no other window over this one
+            else if (PadInput.UsingPad && PadInput.Pad != null && PadInput.Take(PadInput.Pad.rightTrigger)) Apply();
             else if (chosenOnce && PadInput.Cancel()) Close();
             else if (MainMenu.CanReturn && PadInput.Cancel()) BackToMenu();
         }
@@ -254,6 +257,7 @@ namespace SailingGame.UI
             battle.enemies = new[] { foe.enemy1, foe.enemy2 };
             battle.ally = me.ally;
             battle.enemyCaptain = captain;
+            if (replay == null && !NotKept) Remember();   // what was chosen, before the unchosen weather is rolled (#167)
             dials.RollUnchosen();
             battle.battleTime = dials.time;
             battle.battleState = dials.state;
@@ -290,6 +294,78 @@ namespace SailingGame.UI
                 if (islands != null) islands.spotSeed = 0;
             }
             if (replay == null) QuickStart.Remember(QuickStart.Capture(battle, me.title, foe.title, startSeed, spotSeed));
+        }
+
+        // ------------------------------------------------------------------ the last choice, kept between runs (#167)
+
+        const string ChoiceKey = "NewBattle.Choice";
+
+        /// <summary>
+        /// What the window had chosen at the last «В бій!» (user 2026-12-14: the window remembers it between runs): the
+        /// ships, mode, difficulty, captain (a saved one, by file; an unsaved one — random again), biome, and on the dials
+        /// only what was chosen (the rest stays random). The map is new each time (its seed is not kept).
+        /// </summary>
+        [System.Serializable]
+        class Choice
+        {
+            public string player, enemy, captain, biome, time, state, clouds;
+            public int mode = -1, difficulty = -1, kind = -1, precipitation = -1;
+        }
+
+        /// <summary>A -capture* or arena run: the choice is neither read nor written.</summary>
+        static bool NotKept => Application.isBatchMode ||
+            System.Array.Exists(System.Environment.GetCommandLineArgs(), a => a.StartsWith("-capture") || a.StartsWith("-arena"));
+
+        void Remember()
+        {
+            var c = new Choice
+            {
+                player = ships[playerIndex].title, enemy = ships[enemyIndex].title, mode = (int)mode,
+                difficulty = battle != null ? battle.difficultyIndex : -1,
+                captain = captain != null && captain.saved ? captain.file : null,
+                time = dials.time != null ? dials.time.name : null, state = dials.state != null ? dials.state.name : null,
+                clouds = dials.cloudsChoice != null ? dials.cloudsChoice.name : null,
+                kind = dials.kind.HasValue ? (int)dials.kind.Value : -1,
+                precipitation = dials.precipitation.HasValue ? (int)dials.precipitation.Value : -1,
+            };
+            var db = WeatherSystem.Instance != null ? WeatherSystem.Instance.database : null;
+            if (db != null && db.chosenBiome != null) c.biome = db.chosenBiome.name;
+            PlayerPrefs.SetString(ChoiceKey, JsonUtility.ToJson(c));
+            PlayerPrefs.Save();
+        }
+
+        /// <summary>The last choice back into the window (once, at the start); what is gone from the game stays as it was.</summary>
+        void Recall()
+        {
+            // the -capture* runs and the arena choose for themselves: the player's last choice would change their pictures
+            if (!PlayerPrefs.HasKey(ChoiceKey) || NotKept) return;
+            Choice c;
+            try { c = JsonUtility.FromJson<Choice>(PlayerPrefs.GetString(ChoiceKey)); }
+            catch (System.Exception e) { Debug.LogWarning("[Ships] the last choice unread: " + e.Message); return; }
+            if (c == null) return;
+            int p = System.Array.FindIndex(ships, e => e != null && e.player != null && e.title == c.player);
+            int f = System.Array.FindIndex(ships, e => e != null && e.title == c.enemy);
+            if (p >= 0) playerIndex = p;
+            if (f >= 0) enemyIndex = f;
+            if (System.Enum.IsDefined(typeof(BattleManager.BattleMode), c.mode)) mode = (BattleManager.BattleMode)c.mode;
+            if (battle != null && battle.difficulties != null && c.difficulty >= 0 && c.difficulty < battle.difficulties.Length)
+                battle.difficultyIndex = c.difficulty;
+            if (!string.IsNullOrEmpty(c.captain))
+                foreach (var x in CaptainLibrary.All) if (x.file == c.captain) { captain = x; break; }
+            var db = WeatherSystem.Instance != null ? WeatherSystem.Instance.database : null;
+            if (db != null)
+            {
+                var biome = QuickStart.Named(db.biomes, c.biome);
+                if (biome != null) db.chosenBiome = biome;
+                dials.time = QuickStart.Named(db.times, c.time);
+                dials.state = QuickStart.Named(db.states, c.state);
+                dials.cloudsChoice = QuickStart.Named(db.cloudiness, c.clouds);
+            }
+            dials.kind = c.kind >= 0 ? (NightLight)c.kind : (NightLight?)null;
+            dials.precipitation = c.precipitation >= 0 ? (Precipitation)c.precipitation : (Precipitation?)null;
+            Debug.Log($"[Ships] the last choice back: you {ships[playerIndex].title}, enemy {ships[enemyIndex].title}, {mode}, " +
+                      $"captain {(captain != null ? captain.name : "random")}, biome {c.biome ?? "-"}, time {c.time ?? "random"}, " +
+                      $"wind {c.state ?? "random"}, clouds {c.clouds ?? "random"}, precipitation {(c.precipitation >= 0 ? ((Precipitation)c.precipitation).ToString() : "random")}");
         }
 
         /// <summary>The next map is made (or there are no islands, or making it failed: then the battle goes without it).</summary>
