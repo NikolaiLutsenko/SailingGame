@@ -68,8 +68,7 @@ namespace SailingGame.UI
                 open = true;
                 scroll = Vector2.zero;
             }
-            var kb = Keyboard.current;
-            if (open && kb != null && kb.escapeKey.wasPressedThisFrame) open = false;
+            if (open && Core.PadInput.Cancel()) open = false;   // Esc, the pad's ○ / Options (#155)
         }
 
         void Styles()
@@ -104,6 +103,7 @@ namespace SailingGame.UI
                 if (GUI.Button(reopen, "Підсумок бою", button)) { open = true; scroll = Vector2.zero; }
                 return;
             }
+            PadNav.Layer(PadNav.SummaryLayer);   // the pad's focus (#155); the reopen button above stays the mouse's
             var ais = battle.Captained();
             float w = Mathf.Min(1280f, Screen.width - 30f), h = Mathf.Min(800f, Screen.height - 30f);
             box = new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
@@ -129,7 +129,7 @@ namespace SailingGame.UI
                 var a = ais[i];
                 string label = $"{a.Captain.name} — {(a.Team != null && a.Team.team == SailingGame.Ship.ShipTeam.PlayerTeam ? "союзник" : "ворог")}";
                 float bw = Mathf.Min(300f, 30f + label.Length * 8f);
-                if (GUI.Button(new Rect(tx, box.y + 52, bw, 28), label, i == tab ? head : button)) { tab = i; scroll = Vector2.zero; }
+                if (PadNav.Button(new Rect(tx, box.y + 52, bw, 28), label, i == tab ? head : button)) { tab = i; scroll = Vector2.zero; }
                 tx += bw + 6;
             }
             var ai = ais[tab];
@@ -213,6 +213,7 @@ namespace SailingGame.UI
                 GUI.Label(new Rect(timeW + textW + 6, y, verdictW + 10, 36), v, st);
                 y += heights[i];
             }
+            PadNav.StickScroll(ref scroll);
             GUI.EndScrollView();
         }
 
@@ -221,7 +222,7 @@ namespace SailingGame.UI
             float by = box.yMax - 48;
             if (c != null && !c.saved)
             {
-                if (GUI.Button(new Rect(box.x + 20, by, 220, 34), "Зберегти цього капітана", button))
+                if (PadNav.Button(new Rect(box.x + 20, by, 220, 34), "Зберегти цього капітана", button))
                 {
                     var copy = c.Clone();
                     copy.preset = false;
@@ -229,13 +230,13 @@ namespace SailingGame.UI
                 }
                 GUI.Label(new Rect(box.x + 250, by + 8, 520, 20), saved, small);
             }
-            if (GUI.Button(new Rect(box.xMax - 380, by, 200, 34), "Новий бій (F4)", button))
+            if (PadNav.Button(new Rect(box.xMax - 380, by, 200, 34), "Новий бій (F4)", button))
             {
                 open = false;
                 var sel = FindFirstObjectByType<ShipSelectWindow>();
                 if (sel != null) sel.OpenChoice();
             }
-            if (GUI.Button(new Rect(box.xMax - 170, by, 150, 34), "Закрити (Esc)", button)) open = false;
+            if (PadNav.Button(new Rect(box.xMax - 170, by, 150, 34), Core.PadInput.UsingPad ? "Закрити (○)" : "Закрити (Esc)", button)) open = false;
         }
     }
 }

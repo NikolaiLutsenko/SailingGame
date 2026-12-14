@@ -84,6 +84,7 @@ namespace SailingGame.UI
             GUI.color = back;
 
             GUI.Label(new Rect(box.x + 20, box.y + 12, 330, 32), "Конструктор капітана", title);
+            PadNav.Layer(PadNav.CaptainLayer);   // the pad's focus (#155); the name field stays the keyboard's
             GUI.Label(new Rect(box.x + 360, box.y + 18, 60, 24), "Ім'я:", head);
             work.name = GUI.TextField(new Rect(box.x + 420, box.y + 16, 300, 28), work.name ?? "", 40);
             string where = work.preset ? "готовий капітан гри" : work.saved ? "збережений" : work.generated ? "згенерований, не збережений" : "новий, не збережений";
@@ -97,25 +98,25 @@ namespace SailingGame.UI
 
             // Buttons
             float bx = box.x + 20, by = box.yMax - 50, bw = 150, gap = 8;
-            if (GUI.Button(new Rect(bx, by, bw, 34), "🎲 Випадковий", button))
+            if (PadNav.Button(new Rect(bx, by, bw, 34), "🎲 Випадковий", button))
             {
                 work = CaptainLibrary.Random();   // a new captain: «Зберегти» makes a new file, the one you opened stays as it was
                 Say($"згенеровано: {work.name} (не збережений)");
             }
             bx += bw + gap;
-            if (GUI.Button(new Rect(bx, by, bw, 34), "Скинути", button))
+            if (PadNav.Button(new Rect(bx, by, bw, 34), "Скинути", button))
             {
                 work = original != null ? original.Clone() : new Captain { name = "Новий капітан" };
                 Say("скинуто");
             }
             bx += bw + gap;
-            if (GUI.Button(new Rect(bx, by, bw, 34), "Зберегти", button))
+            if (PadNav.Button(new Rect(bx, by, bw, 34), "Зберегти", button))
             {
                 if (CaptainLibrary.Save(work, false)) { original = work.Clone(); onPick?.Invoke(CaptainLibrary.Same(work) ?? work); Say($"збережено: {work.name}"); }
                 else Say("не вдалося зберегти (див. лог)");
             }
             bx += bw + gap;
-            if (GUI.Button(new Rect(bx, by, bw + 20, 34), "Зберегти як нового", button))
+            if (PadNav.Button(new Rect(bx, by, bw + 20, 34), "Зберегти як нового", button))
             {
                 work.preset = false;
                 if (CaptainLibrary.Save(work, true)) { original = work.Clone(); onPick?.Invoke(CaptainLibrary.Same(work) ?? work); Say($"збережено як нового: {work.name}"); }
@@ -123,13 +124,13 @@ namespace SailingGame.UI
             }
             bx += bw + 20 + gap;
             GUI.enabled = work.saved && !work.preset;
-            if (GUI.Button(new Rect(bx, by, bw - 30, 34), "Видалити", button))
+            if (PadNav.Button(new Rect(bx, by, bw - 30, 34), "Видалити", button))
             {
                 if (CaptainLibrary.Delete(work)) { work.saved = false; work.file = null; onPick?.Invoke(null); Say("видалено"); }
             }
             GUI.enabled = true;
             bx += bw - 30 + gap;
-            if (GUI.Button(new Rect(bx, by, bw + 10, 34), "В бій з ним", button))
+            if (PadNav.Button(new Rect(bx, by, bw + 10, 34), "В бій з ним", button))
             {
                 var c = work.Clone();
                 if (!c.saved) c.generated = true;
@@ -140,7 +141,7 @@ namespace SailingGame.UI
                 open = false;
             }
             bx += bw + 10 + gap;
-            if (GUI.Button(new Rect(box.xMax - 140, by, 120, 34), "Закрити (Esc)", button)) open = false;
+            if (PadNav.Button(new Rect(box.xMax - 140, by, 120, 34), Core.PadInput.UsingPad ? "Закрити (○)" : "Закрити (Esc)", button)) open = false;
 
             string tip = Time.unscaledTime < statusUntil ? status : GUI.tooltip;
             GUI.Label(new Rect(box.x + 20, box.yMax - 14 - 2, w - 40, 16), tip, small);
@@ -166,7 +167,7 @@ namespace SailingGame.UI
                 GUI.Label(new Rect(r.xMax - 50, y, 50, 18), work.axes[i].ToString("0.00"), value);
                 float sy = y + 18f;
                 GUI.Label(new Rect(r.x, sy, side - 6, 16), Captain.AxisLow[i], smallR);
-                float v = GUI.HorizontalSlider(new Rect(r.x + side, sy + 3, r.width - 2 * side, 14), work.axes[i], 0f, 1f);
+                float v = PadNav.Slider(new Rect(r.x + side, sy + 3, r.width - 2 * side, 14), work.axes[i], 0f, 1f);
                 work.axes[i] = Mathf.Round(v * 100f) / 100f;
                 GUI.Label(new Rect(r.xMax - side + 6, sy, side - 6, 16), Captain.AxisHigh[i], small);
                 y += row;
@@ -176,6 +177,7 @@ namespace SailingGame.UI
         void TricksAndHabits(Rect r)
         {
             float inner = 30f + Captain.TrickCount * 32f + 40f + Captain.HabitCount * 24f;
+            int firstInScroll = PadNav.Count;
             scrollMid = GUI.BeginScrollView(r, scrollMid, new Rect(0, 0, r.width - 18f, Mathf.Max(inner, r.height - 2f)));
             float wd = r.width - 18f, y = 0f;
             GUI.Label(new Rect(0, y, wd, 24), new GUIContent("Трюки: майстерність (0 — не вчився)",
@@ -184,7 +186,7 @@ namespace SailingGame.UI
             for (int i = 0; i < Captain.TrickCount; i++)
             {
                 GUI.Label(new Rect(0, y, wd * 0.6f, 22), new GUIContent(Captain.TrickTitle[i], Captain.TrickNote[i]), text);
-                float m = GUI.HorizontalSlider(new Rect(wd * 0.63f, y + 5, wd * 0.25f, 14), work.tricks[i], 0f, 1f);
+                float m = PadNav.Slider(new Rect(wd * 0.63f, y + 5, wd * 0.25f, 14), work.tricks[i], 0f, 1f);
                 work.tricks[i] = Mathf.Round(m * 20f) / 20f;
                 GUI.Label(new Rect(wd * 0.89f, y + 1, wd * 0.11f, 20), $"{work.tricks[i] * 100f:F0}%", small);
                 y += 32f;
@@ -195,7 +197,7 @@ namespace SailingGame.UI
             for (int i = 0; i < Captain.HabitCount; i++)
             {
                 bool has = work.habits[i];
-                bool now = GUI.Toggle(new Rect(0, y, wd, 22), has, new GUIContent(Captain.HabitTitle[i], Captain.HabitNote[i]), toggle);
+                bool now = PadNav.Toggle(new Rect(0, y, wd, 22), has, new GUIContent(Captain.HabitTitle[i], Captain.HabitNote[i]), toggle);
                 if (now != has)
                 {
                     work.habits[i] = now;
@@ -206,6 +208,7 @@ namespace SailingGame.UI
                 y += 24f;
             }
             GUI.EndScrollView();
+            PadNav.KeepInView(ref scrollMid, r, firstInScroll);
         }
 
         /// <summary>How he will fight: the numbers from his axes, his leanings, strengths and weaknesses.</summary>
@@ -217,6 +220,7 @@ namespace SailingGame.UI
             float hh = wrap.CalcHeight(new GUIContent(s), rr.width - 18f);
             scrollRight = GUI.BeginScrollView(rr, scrollRight, new Rect(0, 0, rr.width - 18f, Mathf.Max(hh, rr.height - 2f)));
             GUI.Label(new Rect(0, 0, rr.width - 18f, hh), s, wrap);
+            PadNav.StickScroll(ref scrollRight);
             GUI.EndScrollView();
         }
 

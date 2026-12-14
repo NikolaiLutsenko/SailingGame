@@ -151,6 +151,13 @@ namespace SailingGame.World
                 Application.Quit();
                 yield break;
             }
+            // -capturePadAim (#155): the pad's aim driven by a virtual gamepad, shot, then quit
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-capturePadAim") >= 0)
+            {
+                yield return PadAimCapture.Run();
+                Application.Quit();
+                yield break;
+            }
             // -captureVolley (2026-12-11, #72): broadsides fired under the perf monitor, then quit
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureVolley") >= 0)
             {

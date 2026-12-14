@@ -36,13 +36,15 @@ namespace SailingGame.UI
 
         void Update()
         {
-            var kb = Keyboard.current;
-            if (kb != null && kb.escapeKey.wasPressedThisFrame && !otherWasOpen && !OtherOpen)
+            if (otherWasOpen || OtherOpen) return;
+            // Esc; the pad (#155): Options opens and closes it, ○ closes it (in a battle ○ picks the enemy)
+            if (IsOpen)
             {
-                if (IsOpen && SettingsWindow.IsOpen) SettingsWindow.Close();
-                else if (IsOpen) Close();
-                else Open();
+                if (!Core.PadInput.Cancel()) return;
+                if (SettingsWindow.IsOpen) SettingsWindow.Close();
+                else Close();
             }
+            else if (Core.PadInput.Menu()) Open();
         }
 
         void LateUpdate() => otherWasOpen = OtherOpen;
@@ -92,25 +94,26 @@ namespace SailingGame.UI
             GUI.Label(new Rect(box.x, box.y + 14, w, 34), "Меню", title);
 
             float y = box.y + 66f, bw = w - 60f, bx = box.x + 30f;
-            if (GUI.Button(new Rect(bx, y, bw, 44), "Продовжити  (Esc)", item)) Close();
+            PadNav.Layer(PadNav.GameMenuLayer);   // the pad's focus (#155); the corner button stays the mouse's (Options)
+            if (PadNav.Button(new Rect(bx, y, bw, 44), Core.PadInput.UsingPad ? "Продовжити  (○)" : "Продовжити  (Esc)", item)) Close();
             y += 52f;
-            if (GUI.Button(new Rect(bx, y, bw, 44), "Новий бій: вибір кораблів", item))
+            if (PadNav.Button(new Rect(bx, y, bw, 44), "Новий бій: вибір кораблів", item))
             {
                 Close();
                 var select = FindAnyObjectByType<ShipSelectWindow>();
                 if (select != null) select.OpenChoice();
             }
             y += 52f;
-            if (GUI.Button(new Rect(bx, y, bw, 44), "Статистика боїв  (F10)", item))
+            if (PadNav.Button(new Rect(bx, y, bw, 44), "Статистика боїв  (F10)", item))
             {
                 Close();
                 var stats = FindAnyObjectByType<StatsWindow>();
                 if (stats != null) stats.Toggle();
             }
             y += 52f;
-            if (GUI.Button(new Rect(bx, y, bw, 44), "Налаштування", item)) SettingsWindow.Open();
+            if (PadNav.Button(new Rect(bx, y, bw, 44), "Налаштування", item)) SettingsWindow.Open();
             y += 52f;
-            if (GUI.Button(new Rect(bx, y, bw, 44), "Вийти з гри", item))
+            if (PadNav.Button(new Rect(bx, y, bw, 44), "Вийти з гри", item))
             {
 #if UNITY_EDITOR
                 UnityEditor.EditorApplication.isPlaying = false;
@@ -156,9 +159,9 @@ namespace SailingGame.UI
                 var s = slots[i];
                 float y = list.y + i * (rowH + gap);
                 string text = $"{i + 1}.  {s.label}" + (string.IsNullOrEmpty(s.when) ? "" : $"   ({s.when})");
-                if (GUI.Button(new Rect(list.x, y, list.width - 2f * (rowH + gap), rowH), new GUIContent(text, text), s.id == QuickStart.LastPlayed ? slotLast : slotItem)) play = s;
-                if (GUI.Button(new Rect(list.xMax - 2f * rowH - gap, y, rowH, rowH), new GUIContent(s.pinned ? "★" : "☆", s.pinned ? "Відкріпити" : "Закріпити: не витісняється новими"), slotSmall)) pin = s;
-                if (GUI.Button(new Rect(list.xMax - rowH, y, rowH, rowH), new GUIContent("✕", "Видалити"), slotSmall)) drop = s;
+                if (PadNav.Button(new Rect(list.x, y, list.width - 2f * (rowH + gap), rowH), new GUIContent(text, text), s.id == QuickStart.LastPlayed ? slotLast : slotItem)) play = s;
+                if (PadNav.Button(new Rect(list.xMax - 2f * rowH - gap, y, rowH, rowH), new GUIContent(s.pinned ? "★" : "☆", s.pinned ? "Відкріпити" : "Закріпити: не витісняється новими"), slotSmall)) pin = s;
+                if (PadNav.Button(new Rect(list.xMax - rowH, y, rowH, rowH), new GUIContent("✕", "Видалити"), slotSmall)) drop = s;
             }
             GUI.Label(new Rect(list.x, box.yMax - 44f, list.width, 40f),
                 string.IsNullOrEmpty(GUI.tooltip) ? "Клік — цей бій одразу, мапа з диска. Запуск з командного рядка: -slot N (номер тут) або -slotFile <файл>." : GUI.tooltip, slotNote);

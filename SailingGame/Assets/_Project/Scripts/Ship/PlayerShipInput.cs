@@ -1,4 +1,5 @@
 using SailingGame.Combat;
+using SailingGame.Core;
 using SailingGame.Wind;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -34,6 +35,12 @@ namespace SailingGame.Ship
         ShipCrewOrders crew;
         GUIStyle style, bannerStyle;
         float steerInput;   // the helm as moved with A / D, -1..1: stays where it was left
+        const float PadHelmDead = 0.25f;   // the left stick moves the helm past this (#155)
+        const float PadAmmoSettle = 0.5f;  // s with no D-pad ← / → before the guns draw their charge for the shot chosen
+        float ammoRedrawAt;                // when the pad's chosen shot goes in (0: nothing waits)
+        /// <summary>R2 fires the broadside here, where the DualSense's trigger gives way (PadHaptics' weapon end zone, 7 of 0..9).</summary>
+        public const float R2Fire = 0.7f;
+        float r2Was;
         float detentLeft;   // seconds the helm still holds at the centre
 
         void Awake()
@@ -50,11 +57,16 @@ namespace SailingGame.Ship
         void Update()
         {
             var keyboard = Keyboard.current;
-            if (keyboard == null || SailingGame.UI.WeatherOverlay.Typing) return;   // digits typed into the seed are not ammo keys
+            if (SailingGame.UI.WeatherOverlay.Typing) return;   // digits typed into the seed are not ammo keys
             if (SailingGame.UI.ShipSelectWindow.IsOpen) return;   // the new battle window: its seed field takes digits, Enter starts the battle
             if (SailingGame.CameraControl.ShipCamera.Flying) return;   // free flight: W A S D Q E fly the camera (M10.4)
-            UpdateHelm(keyboard);
+            // the pad (#155, M10.9), unless a window has it (the menu's D-pad and ✕ are its own)
+            var pad = PadInput.Pad;
+            if (pad != null && SailingGame.UI.PadNav.Active) pad = null;
+            UpdateHelm(keyboard, pad);
             helm.HelmOrder = Mathf.Abs(steerInput) <= helmDeadZone ? 0f : steerInput;
+            UpdatePad(pad);
+            if (keyboard == null) return;
             UpdateSails(keyboard);
 
             var wind = WindSystem.Instance;
@@ -104,10 +116,17 @@ namespace SailingGame.Ship
         /// <summary>The helm order moves on the real clock in the active pause (an order given there, M11.6).</summary>
         static float HelmDt => SailingGame.UI.ActivePause.On ? Time.unscaledDeltaTime : Time.deltaTime;
 
-        void UpdateHelm(Keyboard keyboard)
+        void UpdateHelm(Keyboard keyboard, Gamepad pad)
         {
-            int dir = (keyboard.dKey.isPressed ? 1 : 0) - (keyboard.aKey.isPressed ? 1 : 0);
-            if (dir == 0) { detentLeft = 0f; return; }
+            float dir = keyboard == null ? 0f : (keyboard.dKey.isPressed ? 1 : 0) - (keyboard.aKey.isPressed ? 1 : 0);
+            if (pad != null && !SailingGame.UI.PadWheel.IsOpen)   // the wheel open: the left stick is its, the helm holds
+            {
+                if (PadInput.Down(pad.leftStickButton)) { steerInput = 0f; detentLeft = 0f; }   // L3: amidships
+                // the left stick across: as A / D, the farther over the faster the helm moves (it stays when let go)
+                float x = pad.leftStick.ReadValue().x;
+                if (Mathf.Abs(x) > PadHelmDead && dir == 0f) dir = Mathf.Sign(x) * Mathf.InverseLerp(PadHelmDead, 0.95f, Mathf.Abs(x));
+            }
+            if (dir == 0f) { detentLeft = 0f; return; }
             if (Mathf.Abs(steerInput) <= helmDeadZone && detentLeft > 0f)
             {
                 detentLeft -= HelmDt;   // held at the centre
@@ -122,6 +141,53 @@ namespace SailingGame.Ship
                 return;
             }
             steerInput = next;
+        }
+
+        /// <summary>
+        /// The pad's battle buttons (#155, M10.9): D-pad ↑ / ↓ — sails; ← / → — the shot, round the three kinds: chosen at
+        /// once, the charge drawn (a whole reload, as 1 / 2 / 3) only when no ← / → came for <see cref="PadAmmoSettle"/> s,
+        /// so stepping through to grape draws once. L1 is the wheel (PadWheel: shots, sides, all hands to the leaks or the
+        /// fire), R1 one gun (GunLaying), R2 the aimed side's broadside; □ and △ are free (user 2026-12-14).
+        /// </summary>
+        /// <summary>The pad's wheel (#155): a shot picked — loaded as 1 / 2 / 3 load it (both sides draw).</summary>
+        public void PickAmmo(int index)
+        {
+            if (helm == null || index < 0 || index > 2) return;
+            helm.SelectAmmo((AmmoKind)index);
+            ammoRedrawAt = 0f;
+            helm.Redraw(Broadside.Port);
+            helm.Redraw(Broadside.Starboard);
+        }
+
+        void UpdatePad(Gamepad pad)
+        {
+            if (ammoRedrawAt > 0f && Time.unscaledTime >= ammoRedrawAt)
+            {
+                ammoRedrawAt = 0f;
+                helm.Redraw(Broadside.Port);
+                helm.Redraw(Broadside.Starboard);
+            }
+            if (pad == null) return;
+            if (sails != null && !PadInput.LookHeld)   // L2 held: D-pad up / down is the aim's height (GunLaying)
+            {
+                if (PadInput.Down(pad.dpad.up)) sails.SetTier(sails.Tier + 1);
+                if (PadInput.Down(pad.dpad.down)) sails.SetTier(sails.Tier - 1);
+            }
+            int step = PadInput.Down(pad.dpad.right) ? 1 : PadInput.Down(pad.dpad.left) ? -1 : 0;
+            if (step != 0 && cannons != null)
+            {
+                const int Kinds = 3;   // round, chain, grape
+                int next = ((cannons.SelectedAmmoIndex + step) % Kinds + Kinds) % Kinds;
+                helm.SelectAmmo((AmmoKind)next);
+                ammoRedrawAt = Time.unscaledTime + PadAmmoSettle;
+            }
+            // L1 — the wheel (shots, sides, the crew's jobs: PadWheel); R1 — one gun (GunLaying); R2 — the broadside of the
+            // side the aim is on (as Q / E there; no aim point — nothing; user 2026-12-14)
+            bool held = SailingGame.AI.BattleManager.PlayerFireHeld || SailingGame.UI.ActivePause.On;   // M11.5, M11.6
+            var aimSide = SailingGame.Combat.GunLaying.FireSide;
+            float r2 = pad.rightTrigger.ReadValue();
+            if (r2 >= R2Fire && r2Was < R2Fire && !held && aimSide != Broadside.Other) helm.Fire(aimSide, true);
+            r2Was = r2;
         }
 
         /// <summary>W / S step the sail order (2%) at the crew's pace, so the sails follow the keys closely.</summary>

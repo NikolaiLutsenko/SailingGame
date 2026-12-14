@@ -37,6 +37,7 @@ namespace SailingGame.UI
         {
             var kb = Keyboard.current;
             if (kb != null && kb.f10Key.wasPressedThisFrame) Toggle();
+            else if (IsOpen && Core.PadInput.Cancel()) Close();   // Esc, the pad's ○ / Options (#155)
         }
 
         void OnDisable()
@@ -100,11 +101,12 @@ namespace SailingGame.UI
             GUI.DrawTexture(win, HudIcons.White);
             GUI.color = Color.white;
 
+            PadNav.Layer(PadNav.StatsLayer);   // the pad's focus (#155)
             // Header
             GUI.Label(new Rect(win.x + 16f, win.y + 10f, win.width * 0.6f, lh * 1.3f), $"СТАТИСТИКА БОЇВ  ·  боїв: {battles}", title);
             float bw = 110f * k;
-            if (GUI.Button(new Rect(win.xMax - 16f - bw, win.y + 10f, bw, lh), "Закрити (F10)", tab)) { Close(); GUI.color = keep; return; }
-            if (GUI.Button(new Rect(win.xMax - 24f - bw * 2f, win.y + 10f, bw, lh), "Оновити", tab)) Refresh();
+            if (PadNav.Button(new Rect(win.xMax - 16f - bw, win.y + 10f, bw, lh), "Закрити (F10)", tab)) { Close(); GUI.color = keep; return; }
+            if (PadNav.Button(new Rect(win.xMax - 24f - bw * 2f, win.y + 10f, bw, lh), "Оновити", tab)) Refresh();
 
             // Sections
             float top = win.y + 16f + lh * 1.4f, side = 220f * k;
@@ -112,7 +114,7 @@ namespace SailingGame.UI
             {
                 var r = new Rect(win.x + 12f, top + i * (lh + 4f), side, lh);
                 GUI.color = i == current ? new Color(1f, 0.85f, 0.45f) : Color.white;
-                if (GUI.Button(r, sections[i].title, tab)) { current = i; scroll = Vector2.zero; }
+                if (PadNav.Button(r, sections[i].title, tab)) { current = i; scroll = Vector2.zero; }
             }
             GUI.color = Color.white;
             if (battles == 0)
@@ -144,6 +146,7 @@ namespace SailingGame.UI
                 y += nh + 4f;
             }
             foreach (var t in s.tables) y = DrawTable(t, y, lh) + lh * 0.6f;
+            PadNav.StickScroll(ref scroll);
             GUI.EndScrollView();
             GUI.color = keep;
         }

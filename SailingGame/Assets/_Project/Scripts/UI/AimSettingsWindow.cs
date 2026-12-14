@@ -73,8 +73,10 @@ namespace SailingGame.UI
             GUI.DrawTexture(box, Texture2D.whiteTexture);
             GUI.color = color;
             GUI.Label(new Rect(box.x, box.y + 14f, w, 34f), "Налаштування прицілювання", title);
+            PadNav.Layer(PadNav.AimSettingsLayer);   // the pad's focus (#155)
 
             var view = new Rect(box.x, box.y + top, w, h - top - bottom);
+            int firstInScroll = PadNav.Count;
             scroll = GUI.BeginScrollView(view, scroll, new Rect(0f, 0f, w - 20f, content));
             float y = 0f;
 
@@ -82,9 +84,9 @@ namespace SailingGame.UI
             GUI.Label(new Rect(pad, y, inner, 28f), "Набори", section);
             y += 30f;
             float bw = (inner - 12f) / 3f;
-            if (GUI.Button(new Rect(pad, y, bw, rowH), "Усе", AimAssist.IsAll() ? chosen : button)) AimAssist.All();
-            if (GUI.Button(new Rect(pad + bw + 6f, y, bw, rowH), "Мінімум", AimAssist.IsMinimum() ? chosen : button)) AimAssist.Minimum();
-            if (GUI.Button(new Rect(pad + 2f * (bw + 6f), y, bw, rowH), "Без упередження", AimAssist.IsNoLead() ? chosen : button)) AimAssist.NoLead();
+            if (PadNav.Button(new Rect(pad, y, bw, rowH), "Усе", AimAssist.IsAll() ? chosen : button)) AimAssist.All();
+            if (PadNav.Button(new Rect(pad + bw + 6f, y, bw, rowH), "Мінімум", AimAssist.IsMinimum() ? chosen : button)) AimAssist.Minimum();
+            if (PadNav.Button(new Rect(pad + 2f * (bw + 6f), y, bw, rowH), "Без упередження", AimAssist.IsNoLead() ? chosen : button)) AimAssist.NoLead();
             y += rowH + 4f;
             GUI.Label(new Rect(pad, y, inner, 34f), "Без упередження: конус і дуга без відхилення від ходу корабля, шпиль ворога — по його центру.", hint);
             y += 40f;
@@ -99,7 +101,7 @@ namespace SailingGame.UI
             GUI.Label(new Rect(pad, y, nameW, rowH), "Шпиль ворога", label);
             float mw = (inner - nameW - 12f) / 3f;
             for (int i = 0; i < 3; i++)
-                if (GUI.Button(new Rect(pad + nameW + i * (mw + 6f), y, mw, rowH), MarkNames[i], (int)AimAssist.EnemyMark == i ? chosen : button))
+                if (PadNav.Button(new Rect(pad + nameW + i * (mw + 6f), y, mw, rowH), MarkNames[i], (int)AimAssist.EnemyMark == i ? chosen : button))
                     AimAssist.EnemyMark = (AimAssist.EnemyMarkMode)i;
             y += rowH + 6f;
             y = Toggle(pad, y, inner, AimAssist.Arrow, "Стрілка на ворога за кадром", v => AimAssist.Arrow = v);
@@ -114,15 +116,16 @@ namespace SailingGame.UI
             y += 6f;
             GUI.Label(new Rect(pad, y, inner, 40f), "Завжди видно: межі стелі й підлоги, шпиль над прицілом, кільце гармат, блимання.", hint);
             GUI.EndScrollView();
+            PadNav.KeepInView(ref scroll, view, firstInScroll);
 
-            if (GUI.Button(new Rect(box.x + pad, box.yMax - 62f, w - 2f * pad, 44f), "Назад  (Esc)", done)) Close();
+            if (PadNav.Button(new Rect(box.x + pad, box.yMax - 62f, w - 2f * pad, 44f), Core.PadInput.UsingPad ? "Назад  (○)" : "Назад  (Esc)", done)) Close();
             var ev = Event.current;
             if (ev.type == EventType.MouseDown && box.Contains(ev.mousePosition)) ev.Use();
         }
 
         float Toggle(float x, float y, float width, bool on, string name, System.Action<bool> set)
         {
-            bool now = GUI.Toggle(new Rect(x, y, width, rowH), on, "  " + name, toggle);
+            bool now = PadNav.Toggle(new Rect(x, y, width, rowH), on, "  " + name, toggle);
             if (now != on) set(now);
             return y + rowH;
         }

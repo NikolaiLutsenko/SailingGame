@@ -7,6 +7,7 @@ using SailingGame.Ship;
 using SailingGame.Weather;
 using SailingGame.Wind;
 using SailingGame.World;
+using SailingGame.Core;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -107,16 +108,16 @@ namespace SailingGame.UI
 
         void Update()
         {
+            // Esc and the pad's ○ / Options (#155): PadInput.Cancel, once a frame for the thing on top
             var kb = Keyboard.current;
-            if (kb == null) return;
-            bool enter = kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame;
-            if (!IsOpen && kb.f4Key.wasPressedThisFrame && !StatsWindow.IsOpen && !SettingsWindow.IsOpen) Open();
-            else if (IsOpen && SettingsWindow.IsOpen) { if (kb.escapeKey.wasPressedThisFrame) SettingsWindow.Close(); }
-            else if (IsOpen && CaptainBuilderWindow.IsOpen) { if (kb.escapeKey.wasPressedThisFrame) CaptainBuilderWindow.Close(); }
-            else if (IsOpen && drop != Drop.None) { if (kb.escapeKey.wasPressedThisFrame) drop = Drop.None; }
-            else if (IsOpen && enter) { if (seedFocused) commitSeedNow = true; else Apply(); }
-            else if (IsOpen && chosenOnce && kb.escapeKey.wasPressedThisFrame) Close();
-            else if (IsOpen && MainMenu.CanReturn && kb.escapeKey.wasPressedThisFrame) BackToMenu();
+            bool enter = kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame);
+            if (!IsOpen) { if (kb != null && kb.f4Key.wasPressedThisFrame && !StatsWindow.IsOpen && !SettingsWindow.IsOpen) Open(); }
+            else if (SettingsWindow.IsOpen) { if (PadInput.Cancel()) SettingsWindow.Close(); }
+            else if (CaptainBuilderWindow.IsOpen) { if (PadInput.Cancel()) CaptainBuilderWindow.Close(); }
+            else if (drop != Drop.None) { if (PadInput.Cancel()) drop = Drop.None; }
+            else if (enter) { if (seedFocused) commitSeedNow = true; else Apply(); }
+            else if (chosenOnce && PadInput.Cancel()) Close();
+            else if (MainMenu.CanReturn && PadInput.Cancel()) BackToMenu();
         }
 
         /// <summary>Before the first battle: back to the main menu (M11.8).</summary>
@@ -459,7 +460,7 @@ namespace SailingGame.UI
         /// <summary>A drop-down button; a click opens (or closes) its list.</summary>
         void DropButton(Rect r, Drop which, string label)
         {
-            if (GUI.Button(r, label, drop == which ? chosen : button))
+            if (PadNav.Button(r, label, drop == which ? chosen : button))
             {
                 drop = drop == which ? Drop.None : which;
                 popupScroll = 0f;
@@ -522,6 +523,7 @@ namespace SailingGame.UI
             popupScroll = Mathf.Clamp(popupScroll, 0f, Mathf.Max(0f, rows.Count * PopupRowH - h));
             Fill(new Rect(popupRect.x - 1, popupRect.y - 1, popupRect.width + 2, popupRect.height + 2), new Color(0.55f, 0.48f, 0.32f, 1f));
             Fill(popupRect, new Color(0.13f, 0.14f, 0.17f, 1f));
+            PadNav.Layer(PadNav.ShipSelectList);   // the pad (#155): the open list takes the focus; ✕ picks a row
             GUI.BeginGroup(popupRect);
             var mouse = Event.current.mousePosition;
             // the name column as wide as the longest name (bold, as the chosen row is drawn), the rest for the note
@@ -531,6 +533,14 @@ namespace SailingGame.UI
             for (int i = 0; i < rows.Count; i++)
             {
                 var r = new Rect(0, i * PopupRowH - popupScroll, popupRect.width, PopupRowH);
+                if (PadNav.Button(r, GUIContent.none, GUIStyle.none)) { PickRow(i); drop = Drop.None; }
+                if (PadNav.LastFocused)
+                {
+                    // the focused row in view, and lit as under the mouse
+                    if (r.y < 0) popupScroll = i * PopupRowH;
+                    else if (r.yMax > h) popupScroll = (i + 1) * PopupRowH - h;
+                    if (!rows[i].on) Fill(r, new Color(0.22f, 0.23f, 0.27f, 1f));
+                }
                 if (r.yMax < 0 || r.y > h) continue;
                 if (rows[i].on) Fill(r, new Color(0.32f, 0.24f, 0.1f, 1f));
                 else if (r.Contains(mouse)) Fill(r, new Color(0.22f, 0.23f, 0.27f, 1f));
@@ -582,7 +592,7 @@ namespace SailingGame.UI
                 foreach (var b in wdb.biomes)
                 {
                     if (b == null) continue;
-                    if (GUI.Button(new Rect(bx, r.y, bw, 28f), BiomeName(b), b == wdb.Biome ? smallChosen : small) && b != wdb.Biome)
+                    if (PadNav.Button(new Rect(bx, r.y, bw, 28f), BiomeName(b), b == wdb.Biome ? smallChosen : small) && b != wdb.Biome)
                     {
                         GUI.FocusControl(null);
                         wdb.chosenBiome = b;
@@ -672,13 +682,13 @@ namespace SailingGame.UI
                 commitSeedNow = false;
                 CommitSeed();
             }
-            if (GUI.Button(new Rect(r.x + 206, y, 60, 32), "Нова", small))
+            if (PadNav.Button(new Rect(r.x + 206, y, 60, 32), "Нова", small))
             {
                 GUI.FocusControl(null);
                 seedDirty = false;
                 islands.SetNextSeed(0);
             }
-            if (GUI.Button(new Rect(r.x + 272, y, r.width - 272, 32), "Копія", small))
+            if (PadNav.Button(new Rect(r.x + 272, y, r.width - 272, 32), "Копія", small))
                 GUIUtility.systemCopyBuffer = islands.NextSeed.ToString();
             y += 38;
             var map = islands.NextMap;
@@ -710,7 +720,7 @@ namespace SailingGame.UI
             for (int i = 0; i < Modes.Length; i++)
             {
                 var r = new Rect(panel.x + 14 + (i % 2) * (bw + 8), panel.y + 40 + (i / 2) * 40, bw, 34);
-                if (GUI.Button(r, Modes[i].label, Modes[i].mode == mode ? smallChosen : small)) mode = Modes[i].mode;
+                if (PadNav.Button(r, Modes[i].label, Modes[i].mode == mode ? smallChosen : small)) mode = Modes[i].mode;
             }
             string modeNote = "";
             foreach (var x in Modes) if (x.mode == mode) modeNote = x.note;
@@ -719,11 +729,13 @@ namespace SailingGame.UI
             bool ready = MapReady && !seedDirty;
             var was = GUI.enabled;
             GUI.enabled = ready;
-            if (GUI.Button(new Rect(panel.x + 14, panel.yMax - 106, panel.width - 28, 56), ready ? "В бій!" : "Мапа малюється…", go)) Apply();
+            if (PadNav.Button(new Rect(panel.x + 14, panel.yMax - 106, panel.width - 28, 56), ready ? "В бій!" : "Мапа малюється…", go) && ready) Apply();
             GUI.enabled = was;
             GUI.Label(new Rect(panel.x + 14, panel.yMax - 44, panel.width - 28, 40),
-                chosenOnce ? "F4 — знову це вікно\nEsc — назад до бою"
-                : MainMenu.CanReturn ? "F4 — знову це вікно під час гри\nEsc — головне меню" : "F4 — знову це вікно під час гри", note);
+                PadInput.UsingPad
+                    ? (chosenOnce ? "Options — меню гри\n○ — назад до бою" : MainMenu.CanReturn ? "○ — головне меню" : " ")
+                    : chosenOnce ? "F4 — знову це вікно\nEsc — назад до бою"
+                    : MainMenu.CanReturn ? "F4 — знову це вікно під час гри\nEsc — головне меню" : "F4 — знову це вікно під час гри", note);
         }
 
         // ------------------------------------------------------------------ the window
@@ -755,11 +767,12 @@ namespace SailingGame.UI
             GUI.matrix = Matrix4x4.TRS(new Vector3((Screen.width - W * scale) * 0.5f, (Screen.height - H * scale) * 0.5f, 0f), Quaternion.identity, new Vector3(scale, scale, 1f));
 
             PopupInput();   // an open list takes its clicks before the controls under it
+            PadNav.Layer(PadNav.ShipSelectLayer);   // the pad's focus (#155); the seed field stays the keyboard's
 
             var box = new Rect(0, 0, W, H);
             Fill(box, Back);
             GUI.Label(new Rect(0, 14, W, 36), "Новий бій", title);
-            if (!chosenOnce && MainMenu.CanReturn && GUI.Button(new Rect(Pad, 14f, 170f, 34f), "← Головне меню", small))
+            if (!chosenOnce && MainMenu.CanReturn && PadNav.Button(new Rect(Pad, 14f, 170f, 34f), "← Головне меню", small))
             {
                 drop = Drop.None;
                 GUI.FocusControl(null);
@@ -767,7 +780,7 @@ namespace SailingGame.UI
                 GUI.matrix = oldMatrix;
                 return;
             }
-            if (GUI.Button(new Rect(W - Pad - 140f, 14f, 140f, 34f), "Налаштування", small))
+            if (PadNav.Button(new Rect(W - Pad - 140f, 14f, 140f, 34f), "Налаштування", small))
             {
                 drop = Drop.None;
                 GUI.FocusControl(null);
@@ -800,12 +813,12 @@ namespace SailingGame.UI
             float capDropW = valueW - 8 - 130 - 8 - 110;
             Rect capDrop = new Rect(x + LabelW, y, capDropW, RowH);
             DropButton(capDrop, Drop.Captain, Title(captain));
-            if (GUI.Button(new Rect(capDrop.xMax + 8, y, 130, RowH), "Конструктор…", small))
+            if (PadNav.Button(new Rect(capDrop.xMax + 8, y, 130, RowH), "Конструктор…", small))
             {
                 drop = Drop.None;
                 CaptainBuilderWindow.Open(captain, Picked);
             }
-            if (GUI.Button(new Rect(capDrop.xMax + 146, y, 110, RowH), "Новий", small))
+            if (PadNav.Button(new Rect(capDrop.xMax + 146, y, 110, RowH), "Новий", small))
             {
                 drop = Drop.None;
                 temp = CaptainLibrary.Random();
