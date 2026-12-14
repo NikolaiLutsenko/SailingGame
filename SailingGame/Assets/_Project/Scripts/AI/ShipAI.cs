@@ -466,6 +466,16 @@ namespace SailingGame.AI
                 "зону тягнеться прозорий конус залпу до води: що щільніше лягають ядра, то він видніший; світла лінія — де він " +
                 "торкається води й де проходить крізь корабель.")]
             AimCone = 1 << 9,
+            /// <summary>M5.9 (#114 #127, the user's design 2026-12-14), the battle's (both ships, bot and player): the honest
+            /// fan — a broadside's guns that can't bear on its aim point (past their own traverse, ShipCannons.traverseLimit)
+            /// hold their fire and stay loaded; the bot sees a side in arc while any of its guns bears and weighs the shot by
+            /// the share of guns that bear (his aiming as before). Was: the arc was the middle gun's ±7°, and a gun past its
+            /// traverse fired at its limit, wide.</summary>
+            [FixNote("Чесне віяло",
+                "Для обох кораблів, і бота, і гравця. Гармата, що не дістає точки прицілу своїм поворотом, у залпі мовчить " +
+                "і лишається зарядженою. Бот стріляє, щойно ворога бачить хоч частина гармат борту, і зважує постріл часткою " +
+                "гармат, що дістають; цілиться, як раніше. Гравцеві віяло й зона малюються за справжніми межами гармат.")]
+            HonestFan = 1 << 10,
         }
 
         /// <summary>
@@ -516,12 +526,12 @@ namespace SailingGame.AI
 
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
-        public static readonly Fix Implemented = Fix.LongGuns | Fix.ReturnFire | Fix.AngleOnlyIfFiring | Fix.GrapeOutOfReach | Fix.SettleOutgunned | Fix.HelmTrack | Fix.PlanClock | Fix.GunLaying | Fix.AimCone;
+        public static readonly Fix Implemented = Fix.LongGuns | Fix.ReturnFire | Fix.AngleOnlyIfFiring | Fix.GrapeOutOfReach | Fix.SettleOutgunned | Fix.HelmTrack | Fix.PlanClock | Fix.GunLaying | Fix.AimCone | Fix.HonestFan;
         /// <summary>Fixes of the player's own controls and looks (M10.8): the arena has no player, its keys refuse them; the bots never have them.</summary>
         public static readonly Fix PlayerOnly = Fix.GunLaying | Fix.AimCone;
         /// <summary>Fixes that change the battle, not one ship (BattleManager): on when both ships have them. LongGuns: one
         /// ammo profile for the whole battle (both sides' guns, the player's too), set by BattleManager.Begin.</summary>
-        public static readonly Fix BattleLevel = Fix.LongGuns;
+        public static readonly Fix BattleLevel = Fix.LongGuns | Fix.HonestFan;
 
         /// <summary>This ship's fixes on trial (the arena sets them before each battle; in the game <see cref="DefaultFixes"/>).
         /// Not serialized on purpose: a scene's value beats the code's (so the tactical repair's risk ×1.4 got lost in v40).</summary>
@@ -3714,7 +3724,7 @@ namespace SailingGame.AI
                 var gun = MiddleGun(side);
                 if (gun == null) continue;
                 float off = Vector3.Angle(Flat(cannons.FireLine(gun)), Flat(target.transform.position - gun.MuzzlePosition));
-                if (off <= cannons.traverseLimit + HuntBearSlack) return true;
+                if (off <= cannons.TraverseLimit + HuntBearSlack) return true;
             }
             return false;
         }
@@ -4593,7 +4603,7 @@ namespace SailingGame.AI
             bool fighting = mode == Mode.Approach || mode == Mode.Broadside || mode == Mode.Rake;
             // Running away she still fires, if a small turn brings a side to bear; a retreat that gets nowhere: only a
             // side that already bears (2026-12-08: he kept broadside at 150 m "retreating", her grape on him)
-            float turnCap = fighting ? 150f : mode == Mode.Retreat ? (retreatStuck ? cannons.traverseLimit : 35f) : mode == Mode.Ram ? 15f : 0f;   // ramming: only a side nearly bearing
+            float turnCap = fighting ? 150f : mode == Mode.Retreat ? (retreatStuck ? cannons.TraverseLimit : 35f) : mode == Mode.Ram ? 15f : 0f;   // ramming: only a side nearly bearing
             // 2026-12-11 (v32): closing in, well outside his range — only a side nearly bearing (≤ 40° of turn), he keeps
             // closing. Run "v32_check": 40-47% of the time in Approach at 390-480 m, half the broadsides from it at 330-380 m
             // (turning up to 150° for each), the approach "getting nowhere" 5 times a battle. A runner he still turns on (M6.12.8)
@@ -5107,11 +5117,11 @@ namespace SailingGame.AI
                 if (!mustTurn)
                     Think($"планує залп з {Ua((Broadside)bestSide)}{(hadSide >= 0 && hadSide != bestSide ? $" (замість {Ua((Broadside)hadSide)})" : "")}: " +
                           $"заряджений через {bestReady:F0} с, поворот на {bestTurn:F0}° займе ~{bestTurnTime:F0} с, потім {bestDist:F0} м, шанс {bestChance * 100f:F0}%");
-                if (log && mustTurn && bestTurn > cannons.traverseLimit)
+                if (log && mustTurn && bestTurn > cannons.TraverseLimit)
                     Debug.Log($"[AI] {name}: volley {(Broadside)bestSide} — turning {bestTurn:F0}° now: ~{bestTurnTime:F1} s at " +
                               $"{helm.TurnRateNow:F1}°/s, loaded in {bestReady:F1} s; then {bestDist:F0} m, chance {bestChance * 100f:F0}% " +
                               $"({cannons.LoadedAmmo((Broadside)bestSide).kind})");
-                if (mustTurn && bestTurn > cannons.traverseLimit)
+                if (mustTurn && bestTurn > cannons.TraverseLimit)
                     Think($"залп з {Ua((Broadside)bestSide)} — повертає на {bestTurn:F0}° зараз: ~{bestTurnTime:F0} с, " +
                           $"заряджений через {bestReady:F0} с; потім {bestDist:F0} м, шанс {bestChance * 100f:F0}% ({Ua(cannons.LoadedAmmo((Broadside)bestSide).kind)})");
             }
@@ -6255,8 +6265,10 @@ namespace SailingGame.AI
 
                 // Clearly out of this side's arc or reach: no ballistics this frame
                 Vector3 raw = Flat(point - muzzle);
-                if (raw.sqrMagnitude < 1f || raw.magnitude > range[(int)a.kind] * 1.2f ||
-                    Vector3.Angle(Flat(cannons.FireLine(gun)), raw) > cannons.traverseLimit + 15f)
+                // M5.9 (HonestFan): the arc is any of the side's guns', not the middle one's
+                bool farOff = ShipCannons.HonestFan ? cannons.BearingGuns(side, point, out _, 15f) == 0
+                                                    : Vector3.Angle(Flat(cannons.FireLine(gun)), raw) > cannons.TraverseLimit + 15f;
+                if (raw.sqrMagnitude < 1f || raw.magnitude > range[(int)a.kind] * 1.2f || farOff)
                 {
                     noShot[s] = $"far off: {Vector3.Angle(Flat(cannons.FireLine(gun)), raw):F0}° from the guns, {raw.magnitude:F0} m";
                     goodSince[s] = -1f;
@@ -6315,7 +6327,22 @@ namespace SailingGame.AI
 
                 // In the guns' arc, in reach, covered by the spread, nobody of ours in the way?
                 float off = Vector3.SignedAngle(Flat(cannons.FireLine(gun)), lineDir, Vector3.up);
-                bool inArc = Mathf.Abs(off) <= cannons.traverseLimit + 1f;
+                bool inArc = Mathf.Abs(off) <= cannons.TraverseLimit + 1f;
+                // M5.9 (HonestFan): in arc while any gun bears; the shot weighed by the share that bears (the rest hold fire)
+                float bearShare = 1f;
+                bool shareFalling = false;
+                if (ShipCannons.HonestFan)
+                {
+                    int bearing = cannons.BearingGuns(side, p, out int firable);
+                    bearShare = firable > 0 ? bearing / (float)firable : 0f;
+                    inArc = bearing > 0;
+                    // Leaving the arc = the guns that bear growing fewer, not just "not all bear": coming into the arc from
+                    // its edge he waits for them (the play test 2026-12-14: a broadside at x4 spread as she came in)
+                    float was = lastBearShare[s];
+                    if (Time.time - lastBearAt[s] > 0.5f) was = float.NaN;   // a stale reading tells nothing
+                    shareFalling = !float.IsNaN(was) && bearShare < was - 1e-3f;
+                    if (float.IsNaN(was) || Time.time - lastBearAt[s] >= 0.25f) { lastBearShare[s] = bearShare; lastBearAt[s] = Time.time; }
+                }
                 bool inReach = dist <= range[(int)a.kind] * 0.95f && dist > 15f;
                 Vector3 tBow = target.Helm != null ? target.Helm.Bow : target.transform.forward;
                 // Her side as it will lie to the balls when they come: she goes on turning in their flight
@@ -6323,11 +6350,11 @@ namespace SailingGame.AI
                 float sinA = Mathf.Abs(Vector3.Cross(tBow, lineDir).y);
                 // The spread now, as converged as the side is, and once it has converged as far as he waits for (M5.6)
                 float layNow = cannons.SpreadScale(side), bloomNow = cannons.Bloom(side), wantBloom = WantBloomFor(side);
-                float chance = HitChance((int)a.kind, a, dist, sinA, layNow);
-                float settled = bloomNow > wantBloom ? HitChance((int)a.kind, a, dist, sinA, cannons.SpreadScaleAt(wantBloom)) : chance;
+                float chance = HitChance((int)a.kind, a, dist, sinA, layNow) * bearShare;
+                float settled = bloomNow > wantBloom ? HitChance((int)a.kind, a, dist, sinA, cannons.SpreadScaleAt(wantBloom)) * bearShare : chance;
                 // 2026-12-11 (the user: Nerve 1 is not "waits for 100% converged" but "fires when few balls go wide"): the
                 // hits a fully converged side would give here — what he weighs his spread now against
-                float full = bloomNow > 0.001f ? HitChance((int)a.kind, a, dist, sinA, cannons.SpreadScaleAt(0f)) : chance;
+                float full = bloomNow > 0.001f ? HitChance((int)a.kind, a, dist, sinA, cannons.SpreadScaleAt(0f)) * bearShare : chance;
                 // The turn onto this heading is about to be given up: a fair shot is better than none
                 bool lastChance = committed && fireTurnSide == s && fireTurnUntil - Time.time < 2f;
                 float need = lastChance ? LastBar : FireBar;   // #133: MinChance unless ReturnFire / the arena's kite
@@ -6348,7 +6375,7 @@ namespace SailingGame.AI
                 helm.AimAt(side, p);
                 if (!good)
                 {
-                    noShot[s] = !inArc ? $"out of arc {off:F1}° (limit {cannons.traverseLimit:F0}°)"
+                    noShot[s] = !inArc ? (ShipCannons.HonestFan ? "out of arc: no gun bears" : $"out of arc {off:F1}° (limit {cannons.TraverseLimit:F0}°)")
                               : !inReach ? $"out of reach {dist:F0} m of {range[(int)a.kind] * 0.95f:F0}"
                               : Mathf.Max(chance, settled) < need ? $"hit chance only {Mathf.Max(chance, settled) * 100f:F0}% (wants {need * 100f:F0}%)"
                               : "a friend in the way";
@@ -6374,7 +6401,8 @@ namespace SailingGame.AI
                 // chance" volleys at 400 m and x4 spread, 0 hits of 15)
                 if (bloomNow > wantBloom)
                 {
-                    bool leaving = Mathf.Abs(off) > cannons.traverseLimit - 0.5f;
+                    bool leaving = ShipCannons.HonestFan ? bearShare < 1f && shareFalling
+                                                         : Mathf.Abs(off) > cannons.TraverseLimit - 0.5f;
                     float waited = Time.time - goodSince[s] - difficulty.reactionTime;
                     bool tooLong = waited > cannons.SecondsToConverge(side, 1f, wantBloom) + 3f;
                     // He waits only while too many of the balls that would hit converged go wide now: his nerve's share
@@ -6642,7 +6670,7 @@ namespace SailingGame.AI
             float d = Flat(target.transform.position - transform.position).magnitude;
             if (fireTurnSide == s) return false;
             float off = Vector3.Angle(Flat(cannons.FireLine(gun)), Flat(target.transform.position - gun.MuzzlePosition));
-            if (off <= cannons.traverseLimit + 20f) return false;
+            if (off <= cannons.TraverseLimit + 20f) return false;
             if (ammo == AmmoKind.Grape && loaded != AmmoKind.Grape
                 && (target.Damage == null || target.Damage.HullHealth >= 0.15f) && (d <= GrapeNear || GrapeSoon(d))
                 && off <= grapeSwapMaxOff && !grapeSwapped[s] && !GrapeCooling(s)
@@ -6736,6 +6764,10 @@ namespace SailingGame.AI
         }
 
         /// <summary>The live gun nearest the middle of a side (no allocation).</summary>
+        // M5.9 (HonestFan): each side's share of guns bearing a moment ago, to tell her leaving the arc from coming into it
+        readonly float[] lastBearShare = { float.NaN, float.NaN };
+        readonly float[] lastBearAt = { -1f, -1f };
+
         Cannon MiddleGun(Broadside side)
         {
             Vector3 fwd = transform.forward;

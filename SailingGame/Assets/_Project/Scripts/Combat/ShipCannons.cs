@@ -76,6 +76,41 @@ namespace SailingGame.Combat
         public Vector2 elevationLimits = new Vector2(-3f, 15f);
         [Tooltip("Each gun can be turned this many degrees left / right toward the target")]
         public float traverseLimit = 6f;
+        /// <summary>M5.9 (HonestFan, the user 2026-12-14): the traverse with the honest fan — real broadside guns trained
+        /// some 10–20° either way, limited by the port; ours 6° was on the careful side.</summary>
+        public const float HonestTraverse = 12f;
+        /// <summary>The traverse in force: <see cref="HonestTraverse"/> with the honest fan, else <see cref="traverseLimit"/>.</summary>
+        public float TraverseLimit => HonestFan ? HonestTraverse : traverseLimit;
+
+        /// <summary>M5.9 (on trial, ShipAI.Fix.HonestFan — the battle's, both ships): a broadside's gun that can't bear on the
+        /// side's aim point (past its own traverse) holds its fire and stays loaded. Set by BattleManager each battle.</summary>
+        public static bool HonestFan;
+        const float BearSlack = 0.5f;   // °: a gun bears up to TraverseLimit + this
+
+        /// <summary>The gun can turn onto the point (its bearing within ±TraverseLimit, + a hair): M5.9.</summary>
+        public bool Bears(Cannon c, Vector3 point, float slack = BearSlack)
+        {
+            Vector3 to = point - c.MuzzlePosition;
+            to.y = 0f;
+            return to.sqrMagnitude > 1e-4f && Mathf.Abs(Vector3.SignedAngle(FireLine(c), to, Vector3.up)) <= TraverseLimit + slack;
+        }
+
+        /// <summary>Guns of the side that can fire now and of them those that bear on the point (M5.9).</summary>
+        public int BearingGuns(Broadside side, Vector3 point, out int firable, float slack = BearSlack)
+        {
+            int n = 0;
+            firable = 0;
+            if (side == Broadside.Other || cannons == null) return 0;
+            for (int i = 0; i < cannons.Length; i++)
+            {
+                if (cannons[i].side != side || !CanFire(i)) continue;
+                firable++;
+                if (Bears(cannons[i], point, slack)) n++;
+            }
+            return n;
+        }
+
+        bool[] holds;   // M5.9: this broadside's guns that can't bear and hold their fire
 
         [Header("Rendering")]
         [Tooltip("Draw all the guns of a kind in one go (GPU instancing): a gun deck is one draw call per material, not one per gun. " +
@@ -672,7 +707,7 @@ namespace SailingGame.Combat
             Vector3 muzzle = c.MuzzlePosition;
             Vector3 to = point - muzzle;
             to.y = 0f;
-            yaw = to.sqrMagnitude > 1e-4f ? Mathf.Clamp(Vector3.SignedAngle(FireLine(c), to, Vector3.up), -traverseLimit, traverseLimit) : 0f;
+            yaw = to.sqrMagnitude > 1e-4f ? Mathf.Clamp(Vector3.SignedAngle(FireLine(c), to, Vector3.up), -TraverseLimit, TraverseLimit) : 0f;
             float range = Vector3.Dot(point - muzzle, FireLine(c, yaw));
             elevationDeg = ElevationToHit(c, ammo, range, point.y, yaw, hint);
         }
@@ -1159,6 +1194,27 @@ namespace SailingGame.Combat
                     Debug.Log($"[Cannons] {name}: {side} won't fire — {WontFireReason(side)}");
                 return false;
             }
+            // M5.9 (HonestFan): guns that can't bear on the aim point hold their fire (and stay loaded); the GunLaying
+            // orders (the player's zone) are each gun's own point, laid within its traverse — they always fire
+            if (holds == null || holds.Length != cannons.Length) holds = new bool[cannons.Length];
+            System.Array.Clear(holds, 0, holds.Length);
+            if (HonestFan && side != Broadside.Other && TryGetAimPoint(side, out Vector3 bearOn))
+            {
+                int bearing = 0, held = 0;
+                for (int i = 0; i < cannons.Length; i++)
+                {
+                    if (cannons[i].side != side || cannons[i].pivot == null || destroyed[i] || !manned[i] || IsDrowned(i)) continue;
+                    if (orderElev != null && !float.IsNaN(orderElev[i])) { bearing++; continue; }
+                    if (Bears(cannons[i], bearOn)) bearing++;
+                    else { holds[i] = true; held++; }
+                }
+                if (bearing == 0)
+                {
+                    Debug.Log($"[Cannons] {name}: {side} won't fire — no gun bears on the aim (M5.9)");
+                    return false;
+                }
+                if (held > 0) Debug.Log($"[Cannons] {name}: {side} — {held} gun(s) can't bear and hold their fire (M5.9)");
+            }
             if (side != Broadside.Other) queuedUntil[(int)side] = -1f;
             BroadsideOrdered?.Invoke(this, side);
             // The guns are laid now: the aim is locked for this broadside
@@ -1179,12 +1235,12 @@ namespace SailingGame.Combat
             float t = BattleRng.RangeAt(ship, BattleRng.Src.Ripple, 0f, RippleStartMax, key, -1), last = 0f;
             int guns = 0;
             for (int i = 0; i < cannons.Length; i++)
-                if (cannons[i].side == side && cannons[i].pivot != null && !destroyed[i] && manned[i] && !IsDrowned(i)) guns++;
+                if (cannons[i].side == side && cannons[i].pivot != null && !destroyed[i] && manned[i] && !IsDrowned(i) && !holds[i]) guns++;
             int volley = CannonballSystem.Instance != null ? CannonballSystem.Instance.OpenVolley(guns) : 0;
             VolleyFired?.Invoke(this, side, volley, guns, Ammo(LoadedAmmoIndex(side)));
             for (int i = 0; i < cannons.Length; i++)
             {
-                if (cannons[i].side != side || cannons[i].pivot == null || destroyed[i] || !manned[i] || IsDrowned(i)) continue;
+                if (cannons[i].side != side || cannons[i].pivot == null || destroyed[i] || !manned[i] || IsDrowned(i) || holds[i]) continue;
                 shotAmmo[i] = loaded;
                 shotVolley[i] = volley;
                 shotKey[i] = key;

@@ -522,7 +522,7 @@ namespace SailingGame.Combat
         {
             Vector3 to = p - c.MuzzlePosition;
             to.y = 0f;
-            yaw = to.sqrMagnitude > 1e-4f ? Mathf.Clamp(Vector3.SignedAngle(cannons.FireLine(c), to, Vector3.up), -cannons.traverseLimit, cannons.traverseLimit) : 0f;
+            yaw = to.sqrMagnitude > 1e-4f ? Mathf.Clamp(Vector3.SignedAngle(cannons.FireLine(c), to, Vector3.up), -cannons.TraverseLimit, cannons.TraverseLimit) : 0f;
             range = Vector3.Dot(p - c.MuzzlePosition, cannons.FireLine(c, yaw));
         }
 
@@ -828,7 +828,7 @@ namespace SailingGame.Combat
             var f = Frame(side);
             if (!f.ok) return b;
             Places(side, shape, effX, effY);
-            float T = cannons.traverseLimit;
+            float T = cannons.TraverseLimit;
             bool any = false;
             int order = 0;   // the gun's place in the broadside's ripple (bow to stern, the guns that fire)
             b.x0 = b.y0 = float.MaxValue; b.x1 = b.y1 = float.MinValue;
@@ -836,7 +836,7 @@ namespace SailingGame.Combat
             {
                 var g = cannons.cannons[i];
                 if (g.side != side || g.pivot == null || !cannons.CanFire(i)) continue;
-                Vector3 p = World(c + f.along * (shape.x * effX[i]) + Vector3.up * (shape.y * effY[i]), sea);
+                Vector3 p = ShapePoint(side, c, f, shape.x * effX[i], shape.y * effY[i], sea);
                 Vector3 m = g.MuzzlePosition, to = p - m;
                 to.y = 0f;
                 float yaw = to.sqrMagnitude > 1e-4f ? Mathf.Clamp(Vector3.SignedAngle(cannons.FireLine(g), to, Vector3.up), -T, T) : 0f;
@@ -844,7 +844,8 @@ namespace SailingGame.Combat
                 Vector3 q = m + dir * Vector3.Dot(p - m, dir);
                 if (ripple) q += RippleShift(q, cannons.MeanRippleDelay(order));
                 order++;
-                float x = Vector3.Dot(q - b.P, faceRight), y = p.y - b.P.y;
+                if (ShipCannons.HonestFan) Face(side, b.P);   // ShapePoint turned it to the gun's point
+                float x = AlongX(b.P, q), y = p.y - b.P.y;
                 b.x0 = Mathf.Min(b.x0, x); b.x1 = Mathf.Max(b.x1, x);
                 b.y0 = Mathf.Min(b.y0, y); b.y1 = Mathf.Max(b.y1, y);
                 any = true;
@@ -855,17 +856,25 @@ namespace SailingGame.Combat
             if (FanGeom(side, b.P.y, out Vector3 p0, out Vector3 p1, out Vector3 d0, out Vector3 d1))
             {
                 Vector3 n = Beam(b.P);
-                float e0 = EdgeX(p0, d0, b.P, n), e1 = EdgeX(p1, d1, b.P, n);
+                float e0, e1;
+                if (PivotOf(side, out Vector3 O))   // the honest fan: its edges are rays from the pivot — their arc off P
+                {
+                    Vector3 a = b.P - O;
+                    a.y = 0f;
+                    e0 = Vector3.SignedAngle(a, d0, Vector3.up) * Mathf.Deg2Rad * a.magnitude;
+                    e1 = Vector3.SignedAngle(a, d1, Vector3.up) * Mathf.Deg2Rad * a.magnitude;
+                }
+                else { e0 = EdgeX(p0, d0, b.P, n); e1 = EdgeX(p1, d1, b.P, n); }
                 if (!float.IsNaN(e0) && !float.IsNaN(e1))
                 {
-                    Vector3 mid0 = b.P + faceRight * (0.5f * (b.x0 + b.x1));
+                    Vector3 mid0 = Bend(b.P, 0.5f * (b.x0 + b.x1));
                     float r = SpreadRadius(side, Flat(mid0 - transform.position));
                     float lo = Mathf.Min(e0, e1) + r, hi = Mathf.Max(e0, e1) - r;
                     if (lo > hi) b.x0 = b.x1 = 0.5f * (lo + hi);
                     else { b.x0 = Mathf.Clamp(b.x0, lo, hi); b.x1 = Mathf.Clamp(b.x1, lo, hi); }
                 }
             }
-            b.centre = b.P + faceRight * (0.5f * (b.x0 + b.x1)) + Vector3.up * (0.5f * (b.y0 + b.y1));
+            b.centre = Bend(b.P, 0.5f * (b.x0 + b.x1)) + Vector3.up * (0.5f * (b.y0 + b.y1));
             return b;
         }
 
@@ -960,7 +969,7 @@ namespace SailingGame.Combat
                 {
                     var c = cannons.cannons[i];
                     if (c.side != side || c.pivot == null || !cannons.CanFire(i)) continue;
-                    sum += cannons.LayChange(World(GunPoint(old, f, placeX[i], placeY[i]), sea), World(GunPoint(neu, f, zoneX[i], zoneY[i]), sea));
+                    sum += cannons.LayChange(ShapePoint(side, old.c, f, old.shape.x * placeX[i], old.shape.y * placeY[i], sea), ShapePoint(side, neu.c, f, neu.shape.x * zoneX[i], neu.shape.y * zoneY[i], sea));
                     n++;
                 }
                 if (n > 0) extra = sum / n - cannons.LayChange(LockCentre(old, sea), LockCentre(neu, sea));
@@ -1018,7 +1027,7 @@ namespace SailingGame.Combat
             {
                 var c = cannons.cannons[i];
                 if (c.side != side || c.pivot == null) continue;
-                RangeYaw(c, World(GunPoint(l, f, placeX[i], placeY[i]), sea), out _, out float yaw);
+                RangeYaw(c, ShapePoint(side, l.c, f, l.shape.x * placeX[i], l.shape.y * placeY[i], sea), out _, out float yaw);
                 cannons.SetOrder(i, 0f, yaw, float.NaN);
             }
         }
@@ -1080,7 +1089,7 @@ namespace SailingGame.Combat
             float h = d.y >= DragSlop ? d.y * metres : 0f;
             var f = Frame(dragSide);
             float o = f.ok ? Mathf.Max(Vector3.Dot(new Vector3(pressPoint.x, 0f, pressPoint.z) - f.refPos, f.dir), MinOut) : MinOut;
-            float halfFan = f.ok ? 0.5f * (f.gMax - f.gMin) + o * Mathf.Tan(cannons.traverseLimit * Mathf.Deg2Rad) : w;
+            float halfFan = f.ok ? 0.5f * (f.gMax - f.gMin) + o * Mathf.Tan(cannons.TraverseLimit * Mathf.Deg2Rad) : w;
             return new Vector2(Mathf.Min(w, halfFan), Mathf.Min(h, MaxAimHeight));
         }
 
@@ -1116,7 +1125,7 @@ namespace SailingGame.Combat
             }
             float o = Mathf.Max(MinOut, Vector3.Dot(p - refPos, dir));
             if (maxOut > MinOut) o = Mathf.Min(o, maxOut);
-            float spread = o * Mathf.Tan(cannons.traverseLimit * Mathf.Deg2Rad);
+            float spread = o * Mathf.Tan(cannons.TraverseLimit * Mathf.Deg2Rad);
             float al = Mathf.Clamp(Vector3.Dot(p - refPos, along), aMin - spread, aMax + spread);
             Vector3 q = refPos + dir * o + along * al;
             q.y = 0f;
@@ -1146,7 +1155,7 @@ namespace SailingGame.Combat
             {
                 var c = cannons.cannons[i];
                 if (c.side != side || c.pivot == null) continue;
-                Vector3 p = World(GunPoint(l, f, placeX[i], placeY[i]), sea);
+                Vector3 p = ShapePoint(side, l.c, f, l.shape.x * placeX[i], l.shape.y * placeY[i], sea);
                 float hint = sameAmmo ? LastElev(i) : float.NaN;
                 cannons.LayFor(c, ammo, p, out float e, out float y, hint);
                 Vector3 to = p - c.MuzzlePosition;
@@ -1585,10 +1594,13 @@ namespace SailingGame.Combat
                 Segment(from, from + dir * fanOuter, CrossLinePixels, CrossColor);
                 const int N = 24;
                 line.Clear();
+                bool round = PivotOf(candSide, out Vector3 O);   // the honest fan: an arc round its pivot through the point
+                float rho = Flat(c - O);
                 for (int j = 0; j <= N; j++)
                 {
                     float u = j / (float)N;
-                    line.Add(Vector3.Lerp(p0, p1, u) + Vector3.Slerp(d0, d1, u) * r);
+                    if (round) { Vector3 q = O + Vector3.Slerp(d0, d1, u) * rho; q.y = c.y; line.Add(q); }
+                    else line.Add(Vector3.Lerp(p0, p1, u) + Vector3.Slerp(d0, d1, u) * r);
                 }
                 Ribbon(line, false, CrossLinePixels, CrossColor);
                 // Past the fan's left edge (on screen) the arc goes on a little outward, with the range in metres at its
@@ -1715,8 +1727,8 @@ namespace SailingGame.Combat
             if (fore == null) return false;
             p0 = fore.MuzzlePosition; p1 = aft.MuzzlePosition;
             p0.y = p1.y = y;
-            d0 = cannons.FireLine(fore, cannons.traverseLimit * Mathf.Sign(Vector3.Dot(Vector3.Cross(Vector3.up, cannons.FireLine(fore)), fwd)));
-            d1 = cannons.FireLine(aft, -cannons.traverseLimit * Mathf.Sign(Vector3.Dot(Vector3.Cross(Vector3.up, cannons.FireLine(aft)), fwd)));
+            d0 = cannons.FireLine(fore, cannons.TraverseLimit * Mathf.Sign(Vector3.Dot(Vector3.Cross(Vector3.up, cannons.FireLine(fore)), fwd)));
+            d1 = cannons.FireLine(aft, -cannons.TraverseLimit * Mathf.Sign(Vector3.Dot(Vector3.Cross(Vector3.up, cannons.FireLine(aft)), fwd)));
             d0.y = d1.y = 0f;
             d0.Normalize(); d1.Normalize();
             return true;
@@ -1770,7 +1782,88 @@ namespace SailingGame.Combat
         Vector3 faceRight = Vector3.right;
 
         /// <summary>Sets the marks' plane for a point: vertical, parallel to the ship's long axis.</summary>
-        void Face(Broadside side, Vector3 p) => faceRight = Vector3.Cross(Vector3.up, Beam(p));
+        void Face(Broadside side, Vector3 p)
+        {
+            faceSide = side;
+            faceRight = Vector3.Cross(Vector3.up, PivotOf(side, out Vector3 O) ? Radial(O, p) : Beam(p));
+        }
+
+        Broadside faceSide;
+
+        // ------------------------------------------------------------------ the honest fan (M5.9, ShipCannons.HonestFan)
+
+        readonly Vector3[] pivots = new Vector3[2];
+        readonly bool[] pivotOk = new bool[2];
+        readonly int[] pivotFrame = { -1, -1 };
+
+        /// <summary>
+        /// The honest fan's pivot (flat, y 0): where its outer edges (the fore gun turned forward to its limit, the aft gun
+        /// aft) meet, extended in behind the guns. The crosshair's arc, the zone and its guns' points go round it (user
+        /// 2026-12-14). False without HonestFan or when the edges don't meet behind the guns.
+        /// </summary>
+        bool PivotOf(Broadside side, out Vector3 O)
+        {
+            O = Vector3.zero;
+            if (!ShipCannons.HonestFan || side == Broadside.Other) return false;
+            int s = (int)side;
+            if (pivotFrame[s] != Time.frameCount)
+            {
+                pivotFrame[s] = Time.frameCount;
+                pivotOk[s] = false;
+                if (FanGeom(side, 0f, out Vector3 p0, out Vector3 p1, out Vector3 d0, out Vector3 d1))
+                {
+                    float den = d0.x * d1.z - d0.z * d1.x;
+                    Vector3 w = p1 - p0;
+                    float t = Mathf.Abs(den) > 1e-5f ? (w.x * d1.z - w.z * d1.x) / den : 0f;
+                    if (t < -1f) { pivots[s] = p0 + d0 * t; pivots[s].y = 0f; pivotOk[s] = true; }
+                }
+            }
+            O = pivots[s];
+            return pivotOk[s];
+        }
+
+        /// <summary>Flat unit direction from the pivot out through p.</summary>
+        static Vector3 Radial(Vector3 O, Vector3 p)
+        {
+            Vector3 r = p - O;
+            r.y = 0f;
+            return r.sqrMagnitude > 1e-6f ? r.normalized : Vector3.forward;
+        }
+
+        /// <summary>The point x m along the marks' plane off P (<see cref="Face"/>): straight along faceRight, or with the honest
+        /// fan round its pivot (an arc of x m at P's radius). The height kept.</summary>
+        Vector3 Bend(Vector3 P, float x)
+        {
+            if (!PivotOf(faceSide, out Vector3 O)) return P + faceRight * x;
+            Vector3 r = P - O;
+            r.y = 0f;
+            float rho = r.magnitude;
+            if (rho < 1f) return P + faceRight * x;
+            Vector3 q = O + Quaternion.AngleAxis(x / rho * Mathf.Rad2Deg, Vector3.up) * r;
+            q.y = P.y;
+            return q;
+        }
+
+        /// <summary>Where q is along the marks' plane off P (the inverse of <see cref="Bend"/>): its arc at P's radius round the
+        /// pivot, or straight along faceRight.</summary>
+        float AlongX(Vector3 P, Vector3 q)
+        {
+            if (!PivotOf(faceSide, out Vector3 O)) return Vector3.Dot(q - P, faceRight);
+            Vector3 a = P - O, b = q - O;
+            a.y = b.y = 0f;
+            return Vector3.SignedAngle(a, b, Vector3.up) * Mathf.Deg2Rad * a.magnitude;
+        }
+
+        /// <summary>A gun's own point of a shape, world: the aim point c (ship frame) moved x along the side's frame and y up —
+        /// along the ship's axis, or with the honest fan along the arc round its pivot.</summary>
+        Vector3 ShapePoint(Broadside side, Vector3 c, in SideFrame f, float x, float y, float sea)
+        {
+            if (!PivotOf(side, out _)) return World(c + f.along * x + Vector3.up * y, sea);
+            Vector3 P = World(c + Vector3.up * y, sea);
+            Face(side, P);
+            float sgn = Vector3.Dot(Heading() * f.along, faceRight) >= 0f ? 1f : -1f;
+            return Bend(P, x * sgn);
+        }
 
         /// <summary>Flat, abeam: from the ship's long axis out toward the side the point is on.</summary>
         Vector3 Beam(Vector3 p)
@@ -1831,7 +1924,7 @@ namespace SailingGame.Combat
                 {
                     float a = start + Mathf.PI * j / Half;
                     Vector2 q = c + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * R;
-                    line.Add(b.P + faceRight * q.x + Vector3.up * q.y);
+                    line.Add(Bend(b.P, q.x) + Vector3.up * q.y);
                 }
             }
             if (!filled) { Ribbon(line, true, ShapePixels, ZoneLineColor); return; }
@@ -1893,7 +1986,7 @@ namespace SailingGame.Combat
                 {
                     float a = start + Mathf.PI * j / Half;
                     Vector2 q = c + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * R;
-                    line.Add(P + faceRight * q.x + Vector3.up * q.y);
+                    line.Add(Bend(P, q.x) + Vector3.up * q.y);
                 }
             }
         }

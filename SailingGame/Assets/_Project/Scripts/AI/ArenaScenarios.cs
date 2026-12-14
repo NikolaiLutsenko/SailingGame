@@ -739,7 +739,7 @@ namespace SailingGame.AI
             MAdd("helmSum", helmAbs * dt);
             if (helmAbs >= 0.95f) MAdd("helmFullSec", dt);   // hard over: the turn is all he has, not the helm's lag
             var ca = helmA != null ? helmA.Cannons : null;
-            float limit = ca != null ? ca.traverseLimit : 6f;
+            float limit = ca != null ? ca.TraverseLimit : 6f;
             float beam = HeadingOf(Bow(a)) + (side == (int)Broadside.Starboard ? 90f : -90f);
             float off = Mathf.Abs(Mathf.DeltaAngle(beam, HeadingOf(Flat(b.transform.position - a.transform.position))));
             MAdd("outArcSum", Mathf.Max(0f, off - limit) * dt);

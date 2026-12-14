@@ -696,8 +696,8 @@ namespace SailingGame.Combat
                 if (facing != facingPass) continue;
                 Vector3 p0 = fore.MuzzlePosition, p1 = aft.MuzzlePosition;
                 p0.y = p1.y = y;
-                Vector3 d0 = cannons.FireLine(fore, cannons.traverseLimit * Mathf.Sign(Vector3.Dot(Vector3.Cross(Vector3.up, cannons.FireLine(fore)), fwd)));
-                Vector3 d1 = cannons.FireLine(aft, -cannons.traverseLimit * Mathf.Sign(Vector3.Dot(Vector3.Cross(Vector3.up, cannons.FireLine(aft)), fwd)));
+                Vector3 d0 = cannons.FireLine(fore, cannons.TraverseLimit * Mathf.Sign(Vector3.Dot(Vector3.Cross(Vector3.up, cannons.FireLine(fore)), fwd)));
+                Vector3 d1 = cannons.FireLine(aft, -cannons.TraverseLimit * Mathf.Sign(Vector3.Dot(Vector3.Cross(Vector3.up, cannons.FireLine(aft)), fwd)));
                 d0.y = d1.y = 0f;
                 d0.Normalize(); d1.Normalize();
                 int loaded = cannons.LoadedAmmoIndex((Broadside)side);
@@ -727,8 +727,35 @@ namespace SailingGame.Combat
                 float far = loaded >= 0 && loaded < fanRange.Length && fanRange[loaded] > 1f ? fanRange[loaded] : 0f;
                 if (far <= 0f) foreach (float r in fanRange) far = Mathf.Max(far, r);
                 Color edge = WithAlpha(Color.white, fanAlpha * 0.6f * fanShow);
-                line.Clear(); line.Add(p0); line.Add(p0 + d0 * far); AddRibbon(line, false, 1.8f, edge);
-                line.Clear(); line.Add(p1); line.Add(p1 + d1 * far); AddRibbon(line, false, 1.8f, edge);
+                // M5.9 (HonestFan, with GunLaying): the outer edges thicker; the inner ones — the fore gun turned aft to its
+                // limit, the aft gun forward — thin and dashed: inside them every gun bears (user 2026-12-14)
+                bool honest = ShipCannons.HonestFan && laying != null && laying.isActiveAndEnabled;
+                float edgePx = honest ? HonestOuterPixels : 1.8f;
+                line.Clear(); line.Add(p0); line.Add(p0 + d0 * far); AddRibbon(line, false, edgePx, edge);
+                line.Clear(); line.Add(p1); line.Add(p1 + d1 * far); AddRibbon(line, false, edgePx, edge);
+                if (honest)
+                {
+                    Vector3 i0 = cannons.FireLine(fore, -cannons.TraverseLimit * Mathf.Sign(Vector3.Dot(Vector3.Cross(Vector3.up, cannons.FireLine(fore)), fwd)));
+                    Vector3 i1 = cannons.FireLine(aft, cannons.TraverseLimit * Mathf.Sign(Vector3.Dot(Vector3.Cross(Vector3.up, cannons.FireLine(aft)), fwd)));
+                    i0.y = i1.y = 0f;
+                    DashedEdge(p0, i0.normalized, far, edge);
+                    DashedEdge(p1, i1.normalized, far, edge);
+                }
+            }
+        }
+
+        const float HonestOuterPixels = 2.6f, HonestInnerPixels = 1.1f;   // M5.9: the honest fan's edges, px
+        const float HonestDash = 9f, HonestGap = 7f;                      // m: its inner edges' dashes
+
+        /// <summary>M5.9: an inner edge of the honest fan, dashed, from the gun out to <paramref name="far"/>.</summary>
+        void DashedEdge(Vector3 from, Vector3 dir, float far, Color color)
+        {
+            for (float d = 0f; d < far; d += HonestDash + HonestGap)
+            {
+                line.Clear();
+                line.Add(from + dir * d);
+                line.Add(from + dir * Mathf.Min(d + HonestDash, far));
+                AddRibbon(line, false, HonestInnerPixels, color);
             }
         }
 

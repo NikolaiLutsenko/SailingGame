@@ -168,6 +168,8 @@ namespace SailingGame.AI
             }
             bool longGuns = (battleFixes & ShipAI.Fix.LongGuns) != 0;
             AmmoType.SetLongGuns(longGuns);
+            ShipCannons.HonestFan = (battleFixes & ShipAI.Fix.HonestFan) != 0;   // M5.9: both ships
+            if (ShipCannons.HonestFan) Debug.Log("[Battle] fix HonestFan on trial: a gun that can't bear holds its fire and stays loaded; the bot's arc — any gun bears (M5.9)");
             if (!longGuns) return;
             var guns = player != null ? player.GetComponent<ShipCannons>() : null;
             string reach = "";
