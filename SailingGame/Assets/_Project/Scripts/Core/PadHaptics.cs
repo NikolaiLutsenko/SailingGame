@@ -27,14 +27,23 @@ namespace SailingGame.Core
         const float KnockStrength = 0.55f, KnockTime = 0.09f;  // a side loaded
         const float SendGap = 0.03f;                           // not more often than this (the pad's report queue)
 
-        // the trigger: the DualSense "weapon" effect — resistance from zone Start to End (of 0..9), then a click
-        // the broadside's trigger (user 2026-12-14): hard from 20% of the travel, gives way at 70% — the shot (PlayerShipInput.R2Fire)
-        const int WeaponStart = 2, WeaponEnd = 7, WeaponStrength = 8;   // zones 0..9, strength 1..8 (was 3, 6, 7)
+        // the broadside's trigger (#168, user 2026-12-14): the DualSense's "feedback by position" effect — the resistance
+        // grows zone by zone (10% of the travel each) to the strongest at 60–70%, then none: it gives way at 70%, the shot
+        // (PlayerShipInput.R2Fire). Strength 1..8 per zone, 0 — free. Was: the "weapon" effect, an even pull from 20 to 70%
+        static readonly int[] TriggerRamp = { 0, 1, 2, 3, 5, 6, 8, 0, 0, 0 };
+        // your own guns (#168): each gun going off knocks the hand of its side, a broadside's ripple a run of knocks
+        const float ShotNear = 0.75f, ShotFar = 0.3f, ShotTime = 0.09f;
+        // the aimed side reloaded (#168, user 2026-12-14): R2 itself buzzes — the DualSense trigger's vibration effect (0x26)
+        // over the whole travel, this strong (1..8) and fast (Hz): two buzzes this long with a gap (user: one 0.2 s buzz at
+        // 40 Hz was "almost not felt" — slower is a harder knock)
+        const int BuzzAmplitude = 8, BuzzHz = 20;
+        const float BuzzTime = 0.18f, BuzzGap = 0.07f;
 
         static PadHaptics instance;
         float lowUntil, highUntil, low, high;   // the motors' pulses (left grip low, right grip high)
         float sentLow = -1f, sentHigh = -1f, nextSend;
-        int sentTrigger = -1;                    // 0 off, 1 weapon
+        int sentTrigger = -1;                    // 0 off, 1 the ramp, 2 the reload buzz
+        float buzzFrom = -10f;                   // the aimed side reloaded then: the trigger's two buzzes run from it
         byte sequence;
         Gamepad device;
         int reportSize;                          // DualSense: the device's output report length (48 USB, 547 Bluetooth); 0 — not a DualSense
@@ -50,11 +59,16 @@ namespace SailingGame.Core
             if (instance == null) instance = host.AddComponent<PadHaptics>();
         }
 
-        void OnEnable() => ShipDamage.HitDone += OnHit;
+        void OnEnable()
+        {
+            ShipDamage.HitDone += OnHit;
+            ShipCannons.AnyFired += OnFired;
+        }
 
         void OnDisable()
         {
             ShipDamage.HitDone -= OnHit;
+            ShipCannons.AnyFired -= OnFired;
             Quiet();
         }
 
@@ -82,6 +96,13 @@ namespace SailingGame.Core
             Pulse(s, s * 0.7f, HitBase + HitPerStrength * s);
         }
 
+        void OnFired(ShipCannons guns, Cannon c)
+        {
+            if (guns == null || guns != playerGuns || c == null || !PadInput.UsingPad) return;
+            bool port = c.side == Broadside.Port;
+            Pulse(port ? ShotNear : ShotFar, port ? ShotFar : ShotNear, ShotTime);
+        }
+
         void Update()
         {
             var pad = PadInput.UsingPad ? Gamepad.current : null;
@@ -101,14 +122,19 @@ namespace SailingGame.Core
                 {
                     bool loaded = playerGuns.ReloadProgress((Broadside)s) >= 1f;
                     if (loaded && !sideLoaded[s] && playerGuns.FirableCount((Broadside)s) > 0)
+                    {
                         Pulse(s == (int)Broadside.Port ? KnockStrength : 0f, s == (int)Broadside.Starboard ? KnockStrength : 0f, KnockTime);
+                        if ((Broadside)s == GunLaying.FireSide) buzzFrom = Time.unscaledTime;   // R2 can fire it now
+                    }
                     sideLoaded[s] = loaded;
                 }
 
             bool menus = SailingGame.UI.PadNav.Active;
             float now = Time.unscaledTime;
             float l = !menus && now < lowUntil ? low : 0f, h = !menus && now < highUntil ? high : 0f;
-            int trigger = !menus && GunLaying.BroadsideArmed ? 1 : 0;
+            float since = now - buzzFrom;
+            bool buzz = since >= 0f && (since < BuzzTime || (since >= BuzzTime + BuzzGap && since < 2f * BuzzTime + BuzzGap));
+            int trigger = menus ? 0 : buzz ? 2 : GunLaying.BroadsideArmed ? 1 : 0;
             if ((l != sentLow || h != sentHigh || trigger != sentTrigger) && now >= nextSend)
             {
                 nextSend = now + SendGap;
@@ -151,16 +177,41 @@ namespace SailingGame.Core
 
             // the DualSense output payload (47 bytes): flags, motors, the right trigger's effect at 10..20
             var p = new byte[47];
-            p[0] = 0x01 | 0x02 | 0x04;   // rumble on, as the classic motors (no "haptics" audio), the right trigger's effect
+            // rumble as the classic motors (no "haptics" audio), the right trigger's effect. The motors' "compatible vibration"
+            // is 0x01 in flag 0 on old firmware, but 0x40 in flag 1 and 0x04 in flag 2 (payload 38) on 2.24 and newer (SDL,
+            // hid-playstation): all set, so either takes it (#168: over Bluetooth nothing shook with 0x01 alone)
+            p[0] = 0x01 | 0x02 | 0x04;
+            p[1] = 0x40;
+            p[38] = 0x04;
             p[2] = (byte)Mathf.RoundToInt(Mathf.Clamp01(h) * 255f);   // right motor
             p[3] = (byte)Mathf.RoundToInt(Mathf.Clamp01(l) * 255f);   // left motor
             if (trigger == 1)
             {
-                int zones = (1 << WeaponStart) | (1 << WeaponEnd);
-                p[10] = 0x25;   // weapon: resistance from the start zone, a click at the end one
-                p[11] = (byte)(zones & 0xff);
-                p[12] = (byte)(zones >> 8);
-                p[13] = (byte)(WeaponStrength - 1);
+                // 0x21 feedback by position: the zones with a force (10 bits), then 3 bits of force-1 per zone (30 bits)
+                int active = 0;
+                uint forces = 0;
+                for (int z = 0; z < 10; z++)
+                {
+                    if (TriggerRamp[z] <= 0) continue;
+                    active |= 1 << z;
+                    forces |= (uint)((TriggerRamp[z] - 1) & 7) << (3 * z);
+                }
+                p[10] = 0x21;
+                p[11] = (byte)(active & 0xff);
+                p[12] = (byte)(active >> 8);
+                p[13] = (byte)forces; p[14] = (byte)(forces >> 8); p[15] = (byte)(forces >> 16); p[16] = (byte)(forces >> 24);
+            }
+            else if (trigger == 2)
+            {
+                // 0x26 vibration: the zones it buzzes in (10 bits), 3 bits of amplitude-1 per zone (30 bits), the frequency
+                int active = 0x3ff;
+                uint amps = 0;
+                for (int z = 0; z < 10; z++) amps |= (uint)((BuzzAmplitude - 1) & 7) << (3 * z);
+                p[10] = 0x26;
+                p[11] = (byte)(active & 0xff);
+                p[12] = (byte)(active >> 8);
+                p[13] = (byte)amps; p[14] = (byte)(amps >> 8); p[15] = (byte)(amps >> 16); p[16] = (byte)(amps >> 24);
+                p[19] = BuzzHz;
             }
             else p[10] = 0x05;   // off: no resistance
 
