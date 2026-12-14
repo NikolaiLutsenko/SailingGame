@@ -26,6 +26,12 @@ namespace SailingGame.CameraControl
         public Vector2 cursor;
         /// <summary>GunLaying (M10.8): Tab — pick the enemy under the cursor / drop the pick / pick the nearest.</summary>
         public bool tab;
+        /// <summary>The pad's ○ (#155): the nearest enemy, then the next one out, then none.</summary>
+        public bool nextTarget;
+        /// <summary>The pad's ✕ tapped (#155): the camera's distance to its next step (near, middle, far, round).</summary>
+        public bool zoomStep;
+        /// <summary>The pad's ✕ held (#155, user 2026-12-14): straight onto the deck, or off it.</summary>
+        public bool deck;
     }
 
     /// <summary>One frame of input for the free flight (FlyMode).</summary>
@@ -57,6 +63,8 @@ namespace SailingGame.CameraControl
         public float holdTime = 1.5f;
 
         float rmbDownTime = -1f;
+        float crossDownTime = -1f;   // the pad's ✕ went down (a tap steps the distance, a hold goes to the deck)
+        const float PadDeckHold = 0.4f;
         bool holdFired, looking;
         // GunLaying (M10.8): a short wheel-button press that hardly moved the mouse is a click (the deck view)
         const float WheelClickSlop = 4f;   // px of mouse movement while held
@@ -66,11 +74,15 @@ namespace SailingGame.CameraControl
         /// <summary>The wheel button is held this frame.</summary>
         public bool Looking => looking;
 
+        // The pad's right stick at full tilt turns the camera as a mouse moved this many px a second (#155); a const: a
+        // new serialized field would keep its first value in the scene's built data
+        const float PadLookSpeed = 900f;
+
         public CameraInputFrame Read()
         {
             var f = new CameraInputFrame { holdProgress = -1f };
             var mouse = Mouse.current;
-            if (mouse == null) return f;
+            if (mouse == null) { ReadPad(ref f); return f; }
             float now = Time.unscaledTime;
             f.cursor = mouse.position.ReadValue();
 
@@ -94,7 +106,33 @@ namespace SailingGame.CameraControl
                 if (shiftHeld) f.shift = Mathf.Sign(scroll);
                 else if (!laying || (kb != null && kb.ctrlKey.isPressed)) f.zoom = Mathf.Sign(scroll);
             }
+            ReadPad(ref f);
             return f;
+        }
+
+        /// <summary>
+        /// The pad (#155, M10.9), unless a window has it: the right stick looks round (as the wheel button held and the
+        /// mouse moved), ✕ — the distance's next step, R3 — the deck view and back, ○ — the next enemy.
+        /// </summary>
+        void ReadPad(ref CameraInputFrame f)
+        {
+            var pad = SailingGame.Core.PadInput.Pad;
+            if (pad == null || SailingGame.UI.PadNav.Active || SailingGame.UI.WeatherOverlay.Typing) return;
+            // with GunLaying the right stick aims and R3 pins (M10.9): the camera looks only with L2 held
+            bool aims = SailingGame.Combat.GunLaying.KeysOn;
+            Vector2 s = !aims || SailingGame.Core.PadInput.LookHeld ? SailingGame.Core.PadInput.Stick(pad.rightStick) : Vector2.zero;
+            if (s != Vector2.zero && !looking)
+            {
+                f.look = true;
+                f.lookDelta = s * PadLookSpeed * Time.unscaledDeltaTime;
+            }
+            // ✕: a tap — the next distance (on its release), held PadDeckHold — the deck and back, at once
+            var cross = pad.buttonSouth;
+            if (SailingGame.Core.PadInput.Down(cross)) crossDownTime = Time.unscaledTime;
+            if (crossDownTime >= 0f && cross.isPressed && Time.unscaledTime - crossDownTime >= PadDeckHold) { f.deck = true; crossDownTime = -1f; }
+            else if (crossDownTime >= 0f && !cross.isPressed) { f.zoomStep = true; crossDownTime = -1f; }
+            if (!aims && SailingGame.Core.PadInput.Down(pad.rightStickButton)) f.click = true;
+            if (SailingGame.Core.PadInput.Down(pad.buttonEast)) f.nextTarget = true;
         }
 
         void ReadRightButton(ButtonControl rmb, float now, ref CameraInputFrame f)
@@ -153,7 +191,9 @@ namespace SailingGame.CameraControl
         public bool FlyToggle()
         {
             var kb = Keyboard.current;
-            return kb != null && kb.vKey.wasPressedThisFrame && !SailingGame.UI.WeatherOverlay.Typing &&
+            bool pressed = (kb != null && kb.vKey.wasPressedThisFrame) ||
+                           (SailingGame.Core.PadInput.CreateHeld && !SailingGame.UI.PadNav.Active);   // the pad: Create held (#155)
+            return pressed && !SailingGame.UI.WeatherOverlay.Typing &&
                    !SailingGame.UI.ShipSelectWindow.IsOpen && !SailingGame.UI.StatsWindow.IsOpen && !SailingGame.UI.GameMenu.IsOpen;
         }
 
@@ -189,6 +229,20 @@ namespace SailingGame.CameraControl
                 f.move = new Vector3(Axis(kb.dKey, kb.aKey), Axis(kb.eKey, kb.qKey), Axis(kb.wKey, kb.sKey));
                 f.fast = kb.shiftKey.isPressed;
                 f.slow = kb.ctrlKey.isPressed;
+            }
+            // the pad (#155): the left stick flies, the right one looks, L2 / R2 down / up, D-pad ↑ / ↓ the speed, L1 ×¼, R1 ×4
+            var pad = SailingGame.Core.PadInput.Pad;
+            if (pad != null && !windows && !SailingGame.UI.PadNav.Active)
+            {
+                Vector2 m = SailingGame.Core.PadInput.Stick(pad.leftStick);
+                float up = pad.rightTrigger.ReadValue() - pad.leftTrigger.ReadValue();
+                if (m != Vector2.zero || Mathf.Abs(up) > 0.1f) f.move = new Vector3(m.x, up, m.y);
+                Vector2 s = SailingGame.Core.PadInput.Stick(pad.rightStick);
+                if (s != Vector2.zero && !looking) { f.look = true; f.lookDelta = s * PadLookSpeed * Time.unscaledDeltaTime; }
+                if (SailingGame.Core.PadInput.Down(pad.dpad.up)) f.speedSteps = 1f;
+                if (SailingGame.Core.PadInput.Down(pad.dpad.down)) f.speedSteps = -1f;
+                f.fast |= pad.rightShoulder.isPressed;
+                f.slow |= pad.leftShoulder.isPressed;
             }
             return f;
         }

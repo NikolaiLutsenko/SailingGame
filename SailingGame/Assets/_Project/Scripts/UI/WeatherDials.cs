@@ -270,6 +270,14 @@ namespace SailingGame.UI
                     ev.Use();
                 }
             }
+            // the pad (#155): ✕ on the dice in the centre rolls the time (the ring's zones are the mouse's)
+            if (zoneTime.Length > 0 && PadNav.Button(new Rect(c.x - CentreR, c.y - CentreR, 2f * CentreR, 2f * CentreR), GUIContent.none, GUIStyle.none))
+            {
+                time = Roll(System.Array.FindAll(db.times, t => t != null), TimeAllowed, TimeWeight, time);
+                if (time != null && time.IsMidnight && time.night != NightLight.Moon) kind = time.night;
+                Changed = true;
+            }
+            centre |= PadNav.LastFocused;   // the pad's focus lights the dice as the mouse over them
 
             // the zones, the chosen one's line, the names outside
             var back = GUI.color;
@@ -536,6 +544,16 @@ namespace SailingGame.UI
                 else if (centerPrecip) { precipitation = RollPrecipitation(); Changed = true; ev.Use(); }
                 else if (centerWind) { state = Roll(states, WindAllowed, WeatherDice.Weight, state); Changed = true; ev.Use(); }
             }
+            // the pad (#155): ✕ on a die in the centre rolls the clouds, the precipitation or the wind (the segments are the mouse's)
+            if (PadNav.Button(new Rect(c.x - CentreR, c.y - CentreR, CentreR - 1f, CentreR), GUIContent.none, GUIStyle.none))
+            { cloudsChoice = Roll(clouds, CloudsAllowed, c1 => WeatherDice.Weight(c1, precipitation), cloudsChoice); Changed = true; }
+            centerCloud |= PadNav.LastFocused;   // the pad's focus lights a die as the mouse over it
+            if (PadNav.Button(new Rect(c.x + 1f, c.y - CentreR, CentreR - 1f, CentreR), GUIContent.none, GUIStyle.none))
+            { precipitation = RollPrecipitation(); Changed = true; }
+            centerPrecip |= PadNav.LastFocused;
+            if (PadNav.Button(new Rect(c.x - CentreR, c.y, 2f * CentreR, CentreR), GUIContent.none, GUIStyle.none))
+            { state = Roll(states, WindAllowed, WeatherDice.Weight, state); Changed = true; }
+            centerWind |= PadNav.LastFocused;
 
             // the segments: under the mouse lighter, not allowed by the other choice dark; the chosen underlined
             var back = GUI.color;

@@ -74,7 +74,7 @@ namespace SailingGame.Ship
         ShipDamage loads;
         ShipMasts wrecks;
         float smoothAlong;    // m: the water is read this far fore and aft of each point too
-        // #164 (M8.10): how fast the water rises at each point as she meets it, m/s — the point damping acts on her speed
+        // #164 (M8.11): how fast the water rises at each point as she meets it, m/s — the point damping acts on her speed
         // against it, not against the world. Taken over the time between two new fields of the sea (the field changes
         // once a frame, the physics may step more often), then smoothed
         float[] waterRate, waterAnchor;

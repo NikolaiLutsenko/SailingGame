@@ -23,7 +23,7 @@ namespace SailingGame.Ocean
         public static float AddedHeave = SailingGame.Core.RealSea.AddedHeave;
         public static float HeaveDamping = SailingGame.Core.RealSea.HeaveDamping;
 
-        /// <summary>The sea's zones by the map (IslandMap.Zones, M8.11): closed water, shoaling gain, shoaling foam.</summary>
+        /// <summary>The sea's zones by the map (IslandMap.Zones, M8.12): closed water, shoaling gain, shoaling foam.</summary>
         public static float Shelter = SailingGame.Core.RealSea.ZoneShelter;
         public static float ShoalGain = SailingGame.Core.RealSea.ShoalGain;
         public static float ShoalFoam = SailingGame.Core.RealSea.ShoalFoam;
@@ -56,7 +56,7 @@ namespace SailingGame.Ocean
     }
 
     /// <summary>
-    /// The swell's numbers for one spectrum (M8.10): it lives in the longest cascade's spectrum, beside the wind sea, with
+    /// The swell's numbers for one spectrum (M8.11): it lives in the longest cascade's spectrum, beside the wind sea, with
     /// a set amplitude per wave (random phase only), so its height is the one asked for whatever the seed.
     /// The same weight on the card (OceanFFT.compute SwellWeight) and the processor (OceanCpu).
     /// </summary>

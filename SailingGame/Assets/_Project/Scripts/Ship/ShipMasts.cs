@@ -571,6 +571,19 @@ namespace SailingGame.Ship
             return masts[i].pivot;
         }
 
+        /// <summary>
+        /// The top of what still stands of mast i (world): its head, or the cap below a topmast or topgallant shot away
+        /// (#165: the ship's shape in the sea's mirror, ShipMirror). Only for a mast that is not down.
+        /// </summary>
+        public Vector3 StandingTop(int i)
+        {
+            var m = masts[i];
+            float y = m.length;
+            if (IsPartDown(i, PartTopmast)) y = parts[i, PartTopmast].cutY;
+            else if (IsPartDown(i, PartTopgallant)) y = parts[i, PartTopgallant].cutY;
+            return m.pivot.position + m.pivot.up * y;
+        }
+
         /// <summary>Mast i lies over the side (it has come down and is not being hauled up).</summary>
         public bool IsLying(int i) => IsDown(i) && state[i].landed && !state[i].raising;
 

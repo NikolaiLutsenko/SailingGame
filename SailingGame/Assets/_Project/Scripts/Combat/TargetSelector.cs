@@ -120,6 +120,25 @@ namespace SailingGame.Combat
             return action;
         }
 
+        /// <summary>
+        /// The pad's ○ (#155, M10.9): nothing picked — the nearest enemy; picked — the next one farther out; past the
+        /// farthest — none.
+        /// </summary>
+        public void Next()
+        {
+            ShipTeam picked = Current, next = null;
+            float from = picked != null ? (picked.transform.position - transform.position).sqrMagnitude : -1f, best = float.MaxValue;
+            foreach (var t in ShipTeam.All)
+            {
+                if (!IsEnemy(t) || t == picked) continue;
+                float d = (t.transform.position - transform.position).sqrMagnitude;
+                if (d >= from && d < best) { best = d; next = t; }
+            }
+            CancelHold();
+            Set(next);
+            Debug.Log($"[Target] pad: {(next != null ? "Focus " + next.name : "Release")}", this);
+        }
+
         ShipTeam NearestEnemy()
         {
             ShipTeam best = null;

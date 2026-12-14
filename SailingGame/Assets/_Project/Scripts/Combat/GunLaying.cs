@@ -74,6 +74,44 @@ namespace SailingGame.Combat
         /// <summary>The gun LMB fires next (-1: none).</summary>
         public static int SingleGun => KeysOn ? active.singleGun : -1;
 
+        /// <summary>
+        /// The pad's wheel (#155): the aim over to <paramref name="side"/> — the point mirrored across the ship, at the
+        /// same range (on the deck the view turns over too); none yet — abeam there.
+        /// </summary>
+        public static void PadSide(Broadside side)
+        {
+            if (!KeysOn || side == Broadside.Other) return;
+            active.ToSide(side);
+        }
+
+        void ToSide(Broadside side)
+        {
+            float sign = side == Broadside.Starboard ? 1f : -1f;
+            bool onDeck = shipCamera != null && shipCamera.Mode == SailingGame.CameraControl.CameraMode.Aim;
+            if (onDeck)
+            {
+                if (hasDeckPoint) deckPoint.x = sign * Mathf.Abs(deckPoint.x);
+                shipCamera.DeckSide(sign);
+            }
+            else
+            {
+                if (!hasPadPoint)
+                {
+                    padPoint = hadCandidate ? ToShip(candidate) : new Vector3(PadSeed, 0f, 0f);
+                    hasPadPoint = true;
+                }
+                padPoint.x = sign * Mathf.Abs(padPoint.x);
+                if (shipCamera != null) shipCamera.FreeSide(sign);   // the camera swings round to look out on it
+            }
+            Debug.Log($"[GunLaying] pad: the aim over to {side}");
+        }
+
+        /// <summary>The side the aim is on is loaded (the pad's R2, its broadside, is stiff then, PadHaptics, #155).</summary>
+        public static bool BroadsideArmed => FireSide is var side && side != Broadside.Other &&
+                                             active.cannons.FirableCount(side) > 0 && active.cannons.ReloadProgress(side) >= 1f &&
+                                             !SailingGame.AI.BattleManager.PlayerFireHeld && !SailingGame.UI.ActivePause.On &&
+                                          !SailingGame.CameraControl.ShipCamera.Flying;
+
         // ------------------------------------------------------------------ single shots (LMB, M10.8)
         int singleGun = -1;
         float refusedAt = float.NegativeInfinity;   // LMB found no loaded gun reaching the point: the mark blinks red
@@ -307,6 +345,12 @@ namespace SailingGame.Combat
             if (mouse == null) { HideCursor(false); DeckLock(false); return; }
             Vector2 pos = mouse.position.ReadValue();
             bool windows = SailingGame.UI.StatsWindow.IsOpen || SailingGame.UI.ShipSelectWindow.IsOpen;
+            // The pad (#155, M10.9): the right stick moves the point as the mouse would (L2 held: the camera looks, the point
+            // stays), L2 + D-pad up / down — the height, R3 — pin / unpin, R2 — one gun (held: one after another)
+            var gp = SailingGame.Core.PadInput.AimPad ? SailingGame.Core.PadInput.Pad : null;
+            bool padLook = gp != null && SailingGame.Core.PadInput.LookHeld;
+            Vector2 padStick = gp != null && !padLook ? SailingGame.Core.PadInput.Stick(gp.rightStick, PadDead) : Vector2.zero;
+            if (gp == null || onDeck) hasPadPoint = false;   // the pad's point starts from the aim the mouse or the deck left
             if (onDeck != deckView)
             {
                 // The view switched (wheel click): a drag cut off, the pressed point stays locked. Onto the deck the point
@@ -348,9 +392,17 @@ namespace SailingGame.Combat
                 // The frames right after the cursor got locked carry its jump to the screen's centre: skipped
                 if (deckLocked && deckSettle <= 0) deckDelta = mouse.delta.ReadValue();
                 else if (deckSettle > 0) deckSettle--;
+                // the pad: the stick as the mouse's pixels (squared: fine near the centre)
+                if (gp != null) deckDelta += padStick * padStick.magnitude * PadDeckPixels * Time.unscaledDeltaTime;
                 deckCursor += deckDelta;
                 cursorInFan = true;   // from the deck the point is the cursor, always in a fan
                 pos = deckCursor;   // the RMB gesture's pixels: the mouse's moves summed
+            }
+            else if (gp != null)
+            {
+                free = !windows && !DeckHeld();
+                cursorInFan = true;   // the point is the pad's, always in a fan
+                HideCursor(false);    // (PadCursor hides the OS cursor while the pad is in use)
             }
             else
             {
@@ -368,6 +420,11 @@ namespace SailingGame.Combat
             float sv = mouse.scroll.ReadValue().y;
             if (free && Mathf.Abs(sv) > 0.01f && (kb == null || (!kb.ctrlKey.isPressed && !kb.shiftKey.isPressed)))
                 setHeight = Mathf.Clamp(setHeight + Mathf.Sign(sv) * HeightStep, 0f, MaxAimHeight);
+            if (free && padLook)   // the pad: L2 + D-pad up / down, a notch each
+            {
+                if (SailingGame.Core.PadInput.Take(gp.dpad.up)) setHeight = Mathf.Clamp(setHeight + HeightStep, 0f, MaxAimHeight);
+                if (SailingGame.Core.PadInput.Take(gp.dpad.down)) setHeight = Mathf.Clamp(setHeight - HeightStep, 0f, MaxAimHeight);
+            }
 
             // The point on the water under the cursor (held while the camera looks round: it stays where it was)
             bool looking = shipCamera != null && shipCamera.IsLooking;
@@ -379,6 +436,7 @@ namespace SailingGame.Combat
                 hasCandidate = DeckPoint(move ? deckDelta : Vector2.zero, !looking, sea);
             }
             else if (looking) hasCandidate = hadCandidate;
+            else if (gp != null) hasCandidate = PadPoint(free ? padStick : Vector2.zero, sea);
             else if (cam.ScreenPointToRay(pos) is var ray && ray.direction.y < -1e-4f)   // not above the horizon
             {
                 Vector3 water = ray.origin + ray.direction * ((sea - ray.origin.y) / ray.direction.y);
@@ -411,11 +469,24 @@ namespace SailingGame.Combat
                     pressPoint = locks[(int)candSide].c;
                     endSolveTime = float.NegativeInfinity;
                 }
+                // the pad's R3: a click of RMB — pin the point here; on a pinned side, unpin it
+                if (gp != null && free && !looking && !pressing && SailingGame.Core.PadInput.Take(gp.rightStickButton))
+                {
+                    bool unpin = pinned[(int)candSide];
+                    pinned[(int)candSide] = true;
+                    LockAt(candSide, candidate, shownHeight, sea);
+                    if (unpin)
+                    {
+                        pinned[(int)candSide] = false;
+                        Debug.Log($"[GunLaying] {candSide} unpinned (pad): the zone follows the crosshair");
+                    }
+                }
                 if (!pinned[(int)candSide]) FollowCrosshair(sea);
                 PickSingle(sea);
                 bool canFire = free && !looking && aiming != null && aiming.fireWithLeftMouse &&
                                !SailingGame.AI.BattleManager.PlayerFireHeld && !SailingGame.UI.ActivePause.On;
-                if (canFire && mouse.leftButton.wasPressedThisFrame) { FireSingle(); nextAuto = Time.time + AutoHold; }
+                bool r1Now = gp != null && gp.rightShoulder.wasPressedThisFrame;   // the pad's R1: one gun a press, no run (#155)
+                if (canFire && (mouse.leftButton.wasPressedThisFrame || r1Now)) { FireSingle(); nextAuto = Time.time + AutoHold; }
                 // Held: one gun after another (user 2026-12-14) — after AutoHold, then every AutoGap (no even beat)
                 else if (canFire && mouse.leftButton.isPressed && Time.time >= nextAuto)
                 {
@@ -429,6 +500,62 @@ namespace SailingGame.Combat
         }
 
         bool hadCandidate;
+
+        // ------------------------------------------------------------------ the pad's aim (#155, M10.9)
+        const float PadDead = 0.15f;          // the right stick's dead zone
+        const float PadDeckPixels = 900f;     // from the deck: px of "mouse" a second at full stick
+        const float PadMoveBase = 25f;        // third person: m/s at full stick on a near point … (60 crossed the screen in a second)
+        const float PadMoveShare = 0.35f;     // … plus this share of the point's distance from the camera, a second
+        const float PadSeed = 250f;           // the first point: abeam, m out, on the side the camera looks over
+        Vector3 padPoint;                     // ship frame, flat
+        bool hasPadPoint;
+
+        /// <summary>
+        /// Third person, the pad: the point moves on the water across the screen — the stick right moves it right on the
+        /// screen, up moves it away — faster the further it is; it does not leave the screen and waits on the fan's edge.
+        /// </summary>
+        bool PadPoint(Vector2 stick, float sea)
+        {
+            if (!hasPadPoint)
+            {
+                if (hadCandidate) padPoint = ToShip(candidate);
+                else
+                {
+                    Vector3 f0 = cam.transform.forward;
+                    padPoint = new Vector3(Vector3.Dot(f0, Heading() * Vector3.right) >= 0f ? PadSeed : -PadSeed, 0f, 0f);
+                }
+                hasPadPoint = true;
+            }
+            if (stick != Vector2.zero)
+            {
+                Vector3 w = World(padPoint, sea);
+                Vector3 r = cam.transform.right, f = cam.transform.forward;
+                r.y = 0f; f.y = 0f;
+                if (r.sqrMagnitude > 1e-6f && f.sqrMagnitude > 1e-6f)
+                {
+                    r.Normalize(); f.Normalize();
+                    Vector3 eye = cam.transform.position; eye.y = sea;
+                    float speed = PadMoveBase + PadMoveShare * Vector3.Distance(eye, w);
+                    Vector2 s = stick * stick.magnitude;   // fine near the centre
+                    Vector3 next = w + (r * s.x + f * s.y) * speed * Time.unscaledDeltaTime;
+                    // kept on the screen (a move that would take it off is refused; one already off may come back)
+                    if (OnScreen(next) || !OnScreen(w)) padPoint = ToShip(next);
+                }
+            }
+            padPoint.y = 0f;
+            Vector3 world = World(padPoint, sea);
+            candSide = Facing(world);
+            if (candSide == Broadside.Other || InOwnHull(world)) return false;
+            padPoint = ClampToFan(candSide, padPoint, fanOuter * ReachShare);
+            candidate = World(padPoint, sea);
+            return true;
+        }
+
+        bool OnScreen(Vector3 world)
+        {
+            Vector3 v = cam.WorldToViewportPoint(world);
+            return v.z > 0f && v.x > 0.03f && v.x < 0.97f && v.y > 0.03f && v.y < 0.97f;
+        }
 
         // Single-shot mode, LMB held (user 2026-12-14): the first gun on the press, the next after AutoHold s, then every
         // AutoGap s (random: an even beat looks wrong)

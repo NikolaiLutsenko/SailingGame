@@ -36,7 +36,7 @@ namespace SailingGame.Core
         public const float WaveEnergy = 0.36f;
         /// <summary>Horizontal displacement of the waves (before 2026-12-13: the scene's choppiness, 1.1).</summary>
         public const float Choppiness = 0.8f;
-        // ------------------------------------------------------------------ the swell (#164, MECHANICS.md M8.10)
+        // ------------------------------------------------------------------ the swell (#164, MECHANICS.md M8.11)
         /// <summary>Swell significant height with no wind, m, and what each m/s of the battle's mean wind adds: long waves
         /// from far-off weather that carry the hull (the wind's own sea peaks at 48–86 m, shorter than a ship of the line,
         /// and her length cancels most of it).</summary>
@@ -65,7 +65,7 @@ namespace SailingGame.Core
         /// <summary>The swell among the ice (#164): × this — it comes from far over open water, the ice's short fetch is
         /// not its (was × √ of the fetch share, 0.6, like the wind's sea: "too small in the winter sea").</summary>
         public const float SwellInIce = 0.85f;
-        // ------------------------------------------------------------------ the sea's zones by the map (#164, M8.11; IslandMap.Zones)
+        // ------------------------------------------------------------------ the sea's zones by the map (#164, M8.12; IslandMap.Zones)
         /// <summary>Waves in closed water (a lagoon, an archipelago's inside): × lerp(this, 1, openness).</summary>
         public const float ZoneShelter = 0.4f;
         /// <summary>Over the shelf the long waves shoal: × this at most (on an open coast).</summary>

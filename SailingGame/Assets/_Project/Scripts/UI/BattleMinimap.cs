@@ -89,7 +89,8 @@ namespace SailingGame.UI
         void Update()
         {
             var kb = Keyboard.current;
-            if (kb != null && kb.mKey.wasPressedThisFrame && !WeatherOverlay.Typing && !ShipSelectWindow.IsOpen) hidden = !hidden;
+            bool toggle = (kb != null && kb.mKey.wasPressedThisFrame) || (SailingGame.Core.PadInput.CreateTapped && !PadNav.Active);   // the pad's Create (#155)
+            if (toggle && !WeatherOverlay.Typing && !ShipSelectWindow.IsOpen) hidden = !hidden;
 
             float s = size * Mathf.Max(1f, Screen.height / 1080f);
             ScreenRect = hidden || WindowOver ? Rect.zero : new Rect(Screen.width - margin - s, margin, s, s);

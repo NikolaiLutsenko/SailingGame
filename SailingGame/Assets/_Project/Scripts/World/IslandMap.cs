@@ -608,7 +608,7 @@ namespace SailingGame.World
 
         /// <summary>
         /// Share of the open sea's wave height at a world point: x — the long waves (cascade 0, the swell; what the hulls
-        /// feel), y — the shorter ones. From the sea's zones baked once a map (#164, M8.11; before: from the depth at each
+        /// feel), y — the shorter ones. From the sea's zones baked once a map (#164, M8.12; before: from the depth at each
         /// point, M19.5): calm by the shore and in closed water, higher over the shelf where the waves shoal. The sea shader
         /// reads the same zones (_IslandExposureTex .g .b), so the ships float on the waves that are seen.
         /// </summary>
@@ -625,7 +625,7 @@ namespace SailingGame.World
             return new Vector2(Bi(zoneLong), Bi(zoneShort));
         }
 
-        // ------------------------------------------------------------------ the sea's zones (#164, MECHANICS.md M8.11)
+        // ------------------------------------------------------------------ the sea's zones (#164, MECHANICS.md M8.12)
 
         float[] zoneLong, zoneShort;
         byte[] zoneExposure;
@@ -704,7 +704,7 @@ namespace SailingGame.World
             exposureTex.Apply(false, false);
             if (!SailingGame.Core.Looks.Off)
                 Shader.SetGlobalFloat("_OceanShoalFoam", SailingGame.Ocean.SeaTune.ShoalFoam);
-                Debug.Log($"[Map] sea zones (M8.11): {res}² in {t.ElapsedMilliseconds} ms — shelter {SailingGame.Ocean.SeaTune.Shelter:F2}, shoal ×{SailingGame.Ocean.SeaTune.ShoalGain:F2}, foam {SailingGame.Ocean.SeaTune.ShoalFoam:F2}");
+                Debug.Log($"[Map] sea zones (M8.12): {res}² in {t.ElapsedMilliseconds} ms — shelter {SailingGame.Ocean.SeaTune.Shelter:F2}, shoal ×{SailingGame.Ocean.SeaTune.ShoalGain:F2}, foam {SailingGame.Ocean.SeaTune.ShoalFoam:F2}");
             PushWater();
         }
 
@@ -2156,7 +2156,7 @@ namespace SailingGame.World
             waterTex.SetPixelData(b.water, 0);
             waterTex.Apply(false, false);
             zoneExposure = b.exposure;
-            RebakeZones();   // #164: openness + the sea's zones in one texture (M8.11)
+            RebakeZones();   // #164: openness + the sea's zones in one texture (M8.12)
 
             Lap("water+exposure");
             SetHudMinimap(b);

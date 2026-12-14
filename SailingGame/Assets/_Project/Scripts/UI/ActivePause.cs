@@ -48,7 +48,8 @@ namespace SailingGame.UI
         void Update()
         {
             var kb = Keyboard.current;
-            if (kb == null || !kb.spaceKey.wasPressedThisFrame) return;
+            bool pressed = (kb != null && kb.spaceKey.wasPressedThisFrame) || SailingGame.Core.PadInput.Take(SailingGame.Core.PadInput.Touchpad);   // the pad's touchpad (#155)
+            if (!pressed) return;
             // Windows that stop the game themselves, or a text field taking the key
             if (GameMenu.IsOpen || ShipSelectWindow.IsOpen || StatsWindow.IsOpen || BattleSummaryWindow.IsOpen || WeatherOverlay.Typing) return;
             Set(!On);

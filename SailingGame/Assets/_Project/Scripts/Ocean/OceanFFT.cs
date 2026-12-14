@@ -61,7 +61,7 @@ namespace SailingGame.Ocean
         [Tooltip("Tile size of each cascade, meters (large, medium, small)")]
         public Vector3 lengthScales = new Vector3(500f, 85f, 12f);
         [Tooltip("Share of the smallest cascade (ripples) in the surface normal; 2026-12-10, the user: too much fine ripple (1 → 0.7 → 0.6)")]
-        [Range(0f, 1f)] public float rippleNormal = 0.6f;
+        [Range(0f, 1f)] public float rippleNormal = 0.48f;
         public int seed = 1;
 
         [Header("Foam")]
@@ -80,7 +80,7 @@ namespace SailingGame.Ocean
         /// </summary>
         public static System.Func<float, float, Vector2> WaveScaleAt;
 
-        /// <summary>x — the long waves' share here (cascade 0), y — the shorter ones' (#164, M8.11: the map's sea zones).</summary>
+        /// <summary>x — the long waves' share here (cascade 0), y — the shorter ones' (#164, M8.12: the map's sea zones).</summary>
         static Vector2 WaveScale(Vector2 xz) => WaveScaleAt != null ? WaveScaleAt(xz.x, xz.y) : Vector2.one;
         public float OceanTime { get; private set; }
         public float SeaLevel => transform.position.y;
@@ -178,11 +178,11 @@ namespace SailingGame.Ocean
         }
 
         /// <summary>The battle's base wind direction (toward): the swell runs SeaTune.SwellOffset off it and does not follow
-        /// the wind's drift (M8.10). NaN until WindSystem says it: the mean wind's then.</summary>
+        /// the wind's drift (M8.11). NaN until WindSystem says it: the mean wind's then.</summary>
         float swellWind = float.NaN;
         int tuneVersion;
 
-        /// <summary>The swell of the spectrum being built (M8.10; the F11 sea window shows it).</summary>
+        /// <summary>The swell of the spectrum being built (M8.11; the F11 sea window shows it).</summary>
         public Swell CurrentSwell { get; private set; }
 
         Swell SwellNow()
@@ -191,7 +191,7 @@ namespace SailingGame.Ocean
             var sw = Swell.For(toward, windSpeed, fetchShare, lengthScales.x, 2f * Mathf.PI / lengthScales.y * 6f);
             if (!Mathf.Approximately(sw.height, CurrentSwell.height) || !Mathf.Approximately(sw.k, CurrentSwell.k) || !Mathf.Approximately(sw.angle, CurrentSwell.angle))
                 Debug.Log(System.FormattableString.Invariant(
-                    $"[Ocean] swell (M8.10): Hs {sw.height:F2} m, period {sw.period:F1} s ({2f * Mathf.PI / sw.k:F0} m), toward {Mathf.Repeat(toward, 360f):F0}° (wind {windDirection:F0}°, {windSpeed:F1} m/s), spread ±{SeaTune.SwellSpread:F0}°, wind sea ×{SeaTune.WindSea:F2}"));
+                    $"[Ocean] swell (M8.11): Hs {sw.height:F2} m, period {sw.period:F1} s ({2f * Mathf.PI / sw.k:F0} m), toward {Mathf.Repeat(toward, 360f):F0}° (wind {windDirection:F0}°, {windSpeed:F1} m/s), spread ±{SeaTune.SwellSpread:F0}°, wind sea ×{SeaTune.WindSea:F2}"));
             CurrentSwell = sw;
             return sw;
         }

@@ -277,8 +277,7 @@ namespace SailingGame.UI
         {
             if (ended) return;
             if (!ShipSelectWindow.IsOpen && Time.unscaledTime >= nextHide) Hide();   // anything made since (the window keeps them hidden too)
-            var kb = Keyboard.current;
-            if (IsOpen && kb != null && kb.escapeKey.wasPressedThisFrame && SettingsWindow.IsOpen) SettingsWindow.Close();
+            if (IsOpen && SettingsWindow.IsOpen && Core.PadInput.Cancel()) SettingsWindow.Close();   // Esc, the pad's ○ / Options
             if (live) curtain = Mathf.Max(0f, curtain - Time.unscaledDeltaTime / CurtainFade);
         }
 
@@ -332,9 +331,10 @@ namespace SailingGame.UI
 
             GUI.DrawTexture(new Rect(0, 0, panel, h), shade, ScaleMode.StretchToFill, true);
             float x = 72f * u, bw = panel - x;
-            if (GUI.Button(new Rect(x, h * 0.2f, bw, 70f * u), "В бій", big)) Fight();
-            if (GUI.Button(new Rect(x, h * 0.2f + 84f * u, bw, 50f * u), "Налаштування", item)) SettingsWindow.Open();
-            if (GUI.Button(new Rect(x, h - 120f * u, bw, 50f * u), "Вихід", item)) Quit();
+            PadNav.Layer(PadNav.MainMenuLayer);   // the pad's focus (#155)
+            if (PadNav.Button(new Rect(x, h * 0.2f, bw, 70f * u), "В бій", big)) Fight();
+            if (PadNav.Button(new Rect(x, h * 0.2f + 84f * u, bw, 50f * u), "Налаштування", item)) SettingsWindow.Open();
+            if (PadNav.Button(new Rect(x, h - 120f * u, bw, 50f * u), "Вихід", item)) Quit();
         }
 
         /// <summary>«В бій»: the new battle window over the sea; the menu's world goes on behind it until the battle begins.</summary>

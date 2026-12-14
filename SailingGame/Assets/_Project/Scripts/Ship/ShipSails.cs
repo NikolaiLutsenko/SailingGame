@@ -1203,6 +1203,16 @@ namespace SailingGame.Ship
         /// <summary>Sail order in tiers, 0..3 (W adds one, S takes one away).</summary>
         public void SetTier(int tier) => Tier = Mathf.Clamp(tier, 0, TierCount);
 
+        /// <summary>Sail order in tiers with the canvas already there, no crew work (#165: the capture runs' set sails).</summary>
+        public void SetNow(int tier)
+        {
+            EnsureTiers();
+            SetTier(tier);
+            for (int i = 0; i < sails.Length; i++) { sailOut[i] = Tier >= sailTier[i] ? 1f : 0f; uvOut[i] = -1f; }
+            SyncShown();
+            UpdateDeployedShare();
+        }
+
         /// <summary>The tier the ship starts a battle with (<see cref="startLevel"/>).</summary>
         public int StartTier => Mathf.RoundToInt(Mathf.Clamp01(startLevel) * TierCount);
 

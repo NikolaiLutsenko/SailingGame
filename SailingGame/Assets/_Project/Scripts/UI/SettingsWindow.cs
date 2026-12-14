@@ -21,6 +21,7 @@ namespace SailingGame.UI
         static readonly string[] AnisoNames = { "Вимк", "2×", "4×", "8×", "16×" };
         static readonly string[] RippleNames = { "Увімк", "Вимк" };
         static readonly string[] IslandNames = { "Низька", "Середня", "Висока" };
+        static readonly string[] ShipMirrorNames = { "Вимк", "Силует", "SSR" };
         static readonly Color Back = new Color(0.06f, 0.07f, 0.09f, 0.97f);
         static readonly Color Gold = new Color(1f, 0.82f, 0.38f);
 
@@ -30,20 +31,9 @@ namespace SailingGame.UI
 
         const float rowH = 36f, step = 50f;
 
-        /// <summary>The battle's controls in short (user 2026-12-14, #114 #127 #154), on the controls tab.</summary>
-        const string Controls =
-            "• Миша над морем — точка прицілу. Колесо — її висота (крок 2 м), Ctrl + колесо — відстань камери.\n" +
-            "• ЛКМ — постріл однією гарматою в перехрестя; затиснута ЛКМ — черга.\n" +
-            "• Q / E — залп лівим / правим бортом у його зону.\n" +
-            "• ПКМ (клік) — закріпити зону борту; ще клік на закріпленому борті — зняти (зона знову йде за мишею, поза віялом її не видно).\n" +
-            "• ПКМ з протягуванням — форма зони: вбік — ширша, вгору — вища.\n" +
-            "• Tab — ворог під курсором у фокус (червоний шпиль з упередженням, стрілка, коли він за кадром); без ворога під курсором — зняти фокус.\n" +
-            "• Клік колесом — вид з палуби й назад; затиснуте колесо — обертати камеру. З палуби миша водить точку, затиснутий Alt — вільний курсор.\n" +
-            "• Кожна гармата заряджається окремо; Q / E блимає, коли борт майже заряджений. Кільце прицілу — гармати борту: жовта заряджена, біла блимає — наступна для ЛКМ; червоне блимання — нема чим стріляти.\n" +
-            "• Зона — куди наведено гармати, конус — куди полетять ядра. Червоне біля прицілу — межа стелі чи дальності.\n" +
-            "• Caps Lock більше нічого не робить; у бою камера за ворогом не повертається.";
-
         bool open;
+        static bool padGuide;          // the controls tab shows the gamepad (else the keyboard and the mouse)
+        int guideSeenTab = -1;         // the tab last drawn: the guide opens on the device in use
         Vector2 scroll;
         static int tab = -1;   // the last tab chosen, remembered between launches (PlayerPrefs)
         GUIStyle title, label, value, button, chosen, done, toggle, hint, section, tabStyle, tabChosen;
@@ -55,12 +45,41 @@ namespace SailingGame.UI
             var go = new GameObject("Settings Window");
             DontDestroyOnLoad(go);
             instance = go.AddComponent<SettingsWindow>();
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureControls") >= 0)
+                instance.StartCoroutine(instance.CaptureControls());
+        }
+
+        /// <summary>
+        /// -captureControls: the controls tab shot for a look without the user (#155): the keyboard and the gamepad, each
+        /// at the top and scrolled down, to Screenshots/controls; then the game quits.
+        /// </summary>
+        System.Collections.IEnumerator CaptureControls()
+        {
+            string dir = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "Screenshots", "controls"));
+            System.IO.Directory.CreateDirectory(dir);
+            yield return new WaitForSecondsRealtime(4f);
+            open = true;
+            tab = ControlsTab;
+            foreach (bool pad in new[] { false, true })
+                foreach (float down in new[] { 0f, 100000f })
+                {
+                    padGuide = pad;
+                    guideSeenTab = ControlsTab;
+                    scroll = new Vector2(0f, down);
+                    yield return new WaitForSecondsRealtime(0.6f);
+                    string file = System.IO.Path.Combine(dir, $"{(pad ? "pad" : "keys")}_{(down > 0f ? "bottom" : "top")}_{Screen.width}x{Screen.height}.png");
+                    ScreenCapture.CaptureScreenshot(file);
+                    yield return new WaitForSecondsRealtime(0.6f);
+                    Debug.Log($"[Capture] {file}");
+                }
+            Application.Quit();
         }
 
         public static void Open()
         {
             Make();
             instance.open = true;
+            instance.guideSeenTab = -1;   // the controls guide opens on the device in use
         }
 
         public static void Close()
@@ -104,8 +123,8 @@ namespace SailingGame.UI
             if (tab < 0) tab = Mathf.Clamp(PlayerPrefs.GetInt(TabPref, Graphics), 0, TabNames.Length - 1);
 
             // tabs under the title; the box fits the tallest tab, so it does not jump when the tab changes
-            // (640 wide: the controls guide, #154)
-            const float w = 640f, pad = 30f, tabsAt = 58f, tabH = 34f, top = 108f, bottom = 80f;
+            // (760 wide: the controls guide's gamepad scheme with its callouts, #155)
+            const float w = 760f, pad = 30f, tabsAt = 58f, tabH = 34f, top = 108f, bottom = 80f;
             float inner = w - 2f * pad;
             float tallest = 0f;
             for (int i = 0; i < TabNames.Length; i++) tallest = Mathf.Max(tallest, TabHeight(i, inner));
@@ -115,11 +134,25 @@ namespace SailingGame.UI
             GUI.DrawTexture(box, Texture2D.whiteTexture);
             GUI.color = color;
             GUI.Label(new Rect(box.x, box.y + 14f, w, 34f), "Налаштування", title);
+            PadNav.Layer(PadNav.SettingsLayer);   // the pad's focus (#155)
+
+            // the pad's L1 / R1: the tab before / after (once a frame: the Layout event comes first)
+            var gp = PadInput.Pad;
+            if (Event.current.type == EventType.Layout && gp != null && PadNav.Active)
+            {
+                int turn = PadInput.Take(gp.leftShoulder) ? -1 : PadInput.Take(gp.rightShoulder) ? 1 : 0;
+                if (turn != 0)
+                {
+                    tab = (tab + turn + TabNames.Length) % TabNames.Length;
+                    scroll = Vector2.zero;
+                    PlayerPrefs.SetInt(TabPref, tab);
+                }
+            }
 
             const float tabGap = 6f;
             float tw = (inner - tabGap * (TabNames.Length - 1)) / TabNames.Length;
             for (int i = 0; i < TabNames.Length; i++)
-                if (GUI.Button(new Rect(box.x + pad + i * (tw + tabGap), box.y + tabsAt, tw, tabH), TabNames[i], i == tab ? tabChosen : tabStyle) && i != tab)
+                if (PadNav.Button(new Rect(box.x + pad + i * (tw + tabGap), box.y + tabsAt, tw, tabH), TabNames[i], i == tab ? tabChosen : tabStyle) && i != tab)
                 {
                     tab = i;
                     scroll = Vector2.zero;
@@ -129,6 +162,7 @@ namespace SailingGame.UI
             // the tab's rows scroll when the screen is too low for them (the fixes grow with the fixes on trial)
             float content = TabHeight(tab, inner) + 10f;
             var view = new Rect(box.x, box.y + top, w, h - top - bottom);
+            int firstInScroll = PadNav.Count;
             scroll = GUI.BeginScrollView(view, scroll, new Rect(0f, 0f, w - 20f, content));
             var row = new Rect(pad, 0f, inner, rowH);
             if (tab == Graphics) GraphicsTab(row);
@@ -136,9 +170,11 @@ namespace SailingGame.UI
             else if (tab == Play) PlayTab(row);
             else if (tab == ControlsTab) ControlsTabRows(row, inner);
             else DevTab(row);
+            if (Event.current.type == EventType.Repaint) guideSeenTab = tab;
             GUI.EndScrollView();
+            PadNav.KeepInView(ref scroll, view, firstInScroll);
 
-            if (GUI.Button(new Rect(box.x + pad, box.yMax - 62f, w - 2f * pad, 44f), "Назад  (Esc)", done)) Close();
+            if (PadNav.Button(new Rect(box.x + pad, box.yMax - 62f, w - 2f * pad, 44f), PadInput.UsingPad ? "Назад  (○)" : "Назад  (Esc)", done)) Close();
 
             // nothing beneath the window takes its clicks
             var ev = Event.current;
@@ -150,10 +186,10 @@ namespace SailingGame.UI
         {
             switch (t)
             {
-                case Graphics: return 6f * step + rowH;    // 7 rows
+                case Graphics: return 8f * step + rowH;    // 9 rows
                 case Audio: return rowH;
                 case Play: return rowH + 40f;              // a row with its hint
-                case ControlsTab: return GuideHeight(inner) + rowH;
+                case ControlsTab: return 2f * step + Mathf.Max(GuideHeight(false, inner), GuideHeight(true, inner));
                 default: return DevFixesAt + Fixes(0f, 0f, inner, false);
             }
         }
@@ -161,23 +197,38 @@ namespace SailingGame.UI
         // the dev tab: two test toggles with hints of 80 each, then the fixes on trial
         const float DevFixesAt = 2f * (step + 30f) + 10f;
 
-        /// <summary>The controls guide's height: its title, the text, a gap.</summary>
-        float GuideHeight(float inner) => 30f + hint.CalcHeight(new GUIContent(Controls), inner) + 14f;
+        /// <summary>The controls guide's height: the keyboard's table, or the gamepad's scheme and table.</summary>
+        static float GuideHeight(bool pad, float inner) => pad
+            ? ControlsGuide.SchemeHeight(inner) + 16f + ControlsGuide.TableHeight(ControlsGuide.Pad, inner)
+            : ControlsGuide.TableHeight(ControlsGuide.Keyboard, inner);
 
-        /// <summary>The controls tab: the battle's controls in short, then the aiming aids' own window (#154).</summary>
+        /// <summary>
+        /// The controls tab (#155, the user 2026-12-14): the aiming aids' window (#154), then every control of the game
+        /// (UI/ControlsGuide) — the keyboard and the mouse as a table, or the gamepad as a scheme with callouts.
+        /// </summary>
         void ControlsTabRows(Rect row, float inner)
         {
-            float guide = GuideHeight(inner);
-            GUI.Label(new Rect(row.x, row.y, inner, 28f), "Керування в бою", section);
-            GUI.Label(new Rect(row.x, row.y + 30f, inner, guide - 44f), Controls, hint);
-            row.y += guide;
-            if (GUI.Button(row, "Налаштування прицілювання…", button)) AimSettingsWindow.Open();
+            if (guideSeenTab != ControlsTab) padGuide = PadInput.UsingPad;   // opened on the device in use
+            // the aiming aids' button first: the pad reaches it without scrolling past the text (the right stick scrolls it)
+            if (PadNav.Button(row, "Налаштування прицілювання…", button)) AimSettingsWindow.Open();
+            row.y += step;
+            float half = (inner - 6f) / 2f;
+            if (PadNav.Button(new Rect(row.x, row.y, half, rowH), "Клавіатура й миша", padGuide ? button : chosen)) padGuide = false;
+            if (PadNav.Button(new Rect(row.x + half + 6f, row.y, half, rowH), "Геймпад PS", padGuide ? chosen : button)) padGuide = true;
+            row.y += step;
+            if (padGuide)
+            {
+                row.y += ControlsGuide.Scheme(new Rect(row.x, row.y, inner, 0f)) + 16f;
+                ControlsGuide.Table(new Rect(row.x, row.y, inner, 0f), ControlsGuide.Pad);
+            }
+            else ControlsGuide.Table(new Rect(row.x, row.y, inner, 0f), ControlsGuide.Keyboard);
+            PadNav.StickScroll(ref scroll);
         }
 
         void AudioTab(Rect row)
         {
             var right = Right(row, "Гучність");
-            float volume = GUI.HorizontalSlider(new Rect(right.x, right.y + 12f, right.width - 64f, 16f), GameSettings.Volume, 0f, 1f);
+            float volume = PadNav.Slider(new Rect(right.x, right.y + 12f, right.width - 64f, 16f), GameSettings.Volume, 0f, 1f);
             if (volume != GameSettings.Volume) GameSettings.Volume = volume;
             GUI.Label(new Rect(right.xMax - 60f, right.y, 60f, rowH), $"{GameSettings.Volume * 100f:F0}%", value);
         }
@@ -214,6 +265,18 @@ namespace SailingGame.UI
             pick = Choice(row, "Брижа на воді", RippleNames, at);
             if (pick != at) GameSettings.RippleReach = GameSettings.RippleReaches[pick];
 
+            // #165: the ships in the sea's mirror
+            row.y += step;
+            at = System.Array.IndexOf(GameSettings.ShipMirrorLevels, GameSettings.ShipMirror);
+            pick = Choice(row, "Відбиття кораблів", ShipMirrorNames, at);
+            if (pick != at) GameSettings.ShipMirror = GameSettings.ShipMirrorLevels[pick];
+
+            // #169: the islands in the sea's mirror, the same levels
+            row.y += step;
+            at = System.Array.IndexOf(GameSettings.ShipMirrorLevels, GameSettings.IslandMirror);
+            pick = Choice(row, "Відбиття островів", ShipMirrorNames, at);
+            if (pick != at) GameSettings.IslandMirror = GameSettings.ShipMirrorLevels[pick];
+
             row.y += step;
             at = System.Array.IndexOf(GameSettings.IslandCoarseness, GameSettings.IslandDetail);
             pick = Choice(row, "Деталізація островів", IslandNames, at);
@@ -232,13 +295,13 @@ namespace SailingGame.UI
         void DevTab(Rect row)
         {
             // the test quick start (M11.9): this game folder's own, not the registry's
-            bool quick = GUI.Toggle(new Rect(row.x, row.y, row.width, rowH), QuickStart.Enabled, "  Швидкий старт (тест)", toggle);
+            bool quick = PadNav.Toggle(new Rect(row.x, row.y, row.width, rowH), QuickStart.Enabled, "  Швидкий старт (тест)", toggle);
             if (quick != QuickStart.Enabled) QuickStart.Enabled = quick;
             GUI.Label(new Rect(row.x, row.y + rowH - 4f, row.width, 40f),
                 "Запуск одразу в останній зіграний тестовий бій: ті самі кораблі, мапа, погода, час доби. Лише для цієї теки гри.", hint);
 
             row.y += step + 30f;
-            bool record = GUI.Toggle(new Rect(row.x, row.y, row.width, rowH), QuickStart.Recording, $"  Записувати останні бої (до {QuickStart.MaxSlots}, тест)", toggle);
+            bool record = PadNav.Toggle(new Rect(row.x, row.y, row.width, rowH), QuickStart.Recording, $"  Записувати останні бої (до {QuickStart.MaxSlots}, тест)", toggle);
             if (record != QuickStart.Recording) QuickStart.Recording = record;
             GUI.Label(new Rect(row.x, row.y + rowH - 4f, row.width, 40f),
                 "Кожен бій з мапою на диску: Esc — вибрати й одразу почати, ★ — закріпити. Мапа з диска замість генерації.", hint);
@@ -277,7 +340,7 @@ namespace SailingGame.UI
                 {
                     bool was = GUI.enabled;
                     GUI.enabled = was && !ShipAI.FixesByKey;
-                    bool now = GUI.Toggle(new Rect(x, y, width, rowH), on, name, toggle);
+                    bool now = PadNav.Toggle(new Rect(x, y, width, rowH), on, name, toggle);
                     GUI.enabled = was;
                     if (now != on && !ShipAI.FixesByKey) ShipAI.ChosenFixes = now ? ShipAI.ChosenFixes | f : ShipAI.ChosenFixes & ~f;
                 }
@@ -310,7 +373,7 @@ namespace SailingGame.UI
             var r = Right(row, name);
             float bw = (r.width - gap * (options.Length - 1)) / options.Length;
             for (int i = 0; i < options.Length; i++)
-                if (GUI.Button(new Rect(r.x + i * (bw + gap), r.y, bw, r.height), options[i], i == current ? chosen : button)) current = i;
+                if (PadNav.Button(new Rect(r.x + i * (bw + gap), r.y, bw, r.height), options[i], i == current ? chosen : button)) current = i;
             return current;
         }
     }

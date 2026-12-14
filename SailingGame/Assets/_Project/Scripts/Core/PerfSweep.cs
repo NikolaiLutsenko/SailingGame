@@ -546,6 +546,12 @@ namespace SailingGame.Core
                     on = () => { for (int i = 0; i < mirrorMats.Count; i++) mirrorMats[i].SetFloat("_MirrorSteps", was[i]); },
                 });
             }
+            // #165: the ships in the sea's mirror — off, and as their shape only — against the current level (SSR by default)
+            list.Add(new Step { name = "shipMirrorOff", off = () => GameSettings.ApplyShipMirror(0), on = () => GameSettings.ApplyShipMirror(GameSettings.ShipMirror) });
+            list.Add(new Step { name = "shipMirrorShape", off = () => GameSettings.ApplyShipMirror(1), on = () => GameSettings.ApplyShipMirror(GameSettings.ShipMirror) });
+            // #169: the islands' the same way
+            list.Add(new Step { name = "islandMirrorOff", off = () => GameSettings.ApplyIslandMirror(0), on = () => GameSettings.ApplyIslandMirror(GameSettings.IslandMirror) });
+            list.Add(new Step { name = "islandMirrorShape", off = () => GameSettings.ApplyIslandMirror(1), on = () => GameSettings.ApplyIslandMirror(GameSettings.IslandMirror) });
 
             var particles = new List<Renderer>();
             foreach (var r in FindObjectsByType<ParticleSystemRenderer>(FindObjectsSortMode.None))

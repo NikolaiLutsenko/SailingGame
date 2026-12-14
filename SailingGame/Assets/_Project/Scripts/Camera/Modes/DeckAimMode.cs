@@ -183,6 +183,18 @@ namespace SailingGame.CameraControl
             yaw = push = 0f;
         }
 
+        /// <summary>Over to a side (+1 the +x one) as a long push flips (the pad's wheel, #155); there already — nothing.</summary>
+        public void FlipTo(float to)
+        {
+            if (flipT < 1f || Mathf.Sign(to) == side) return;
+            float dir = yaw >= 0f ? 1f : -1f;   // round the way the view leans
+            flipFrom = side * 90f + yaw + Mathf.Sign(yaw) * PushTurn(push);
+            side = -side;
+            flipTo = flipFrom + dir * Mathf.Repeat(dir * (side * 90f - flipFrom), 360f);
+            flipT = 0f;
+            yaw = push = 0f;
+        }
+
         /// <summary>
         /// How far past the edge (deg) a push turns the view: evenly stiff (flipPush of mouse for the room left), so
         /// at the flip it points exactly along the ship.

@@ -162,6 +162,7 @@ namespace SailingGame.UI
             var p1 = new Rect(x, y, pw, 300f);
             var p2 = new Rect(x + pw + Pad, y, pw, 300f);
             Fill(p1, PanelBack); Fill(p2, PanelBack);
+            PadNav.Layer(PadNav.NoLayer);   // a debug overlay: its dials stay the mouse's (#155)
             dials.TimeDial(p1, db);
             dials.WeatherDial(p2, db);
             if (dials.Changed)

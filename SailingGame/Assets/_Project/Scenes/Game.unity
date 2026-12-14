@@ -57080,7 +57080,7 @@ MonoBehaviour:
   peakEnhancement: 3.3
   depth: 500
   lengthScales: {x: 500, y: 85, z: 12}
-  rippleNormal: 0.6
+  rippleNormal: 0.48
   seed: 1
   foamDecay: 0.5
   animateInEditMode: 1

@@ -115,6 +115,36 @@ namespace SailingGame.CameraControl
 
         float ScreenX(CameraContext ctx) => 0.5f + ctx.Shift * maxShift;
 
+        // The pad's ✕ (#155, M10.9): the distance in steps — near, middle, far, then near again
+        static readonly float[] PadSteps = { 40f, 90f, 220f };
+
+        /// <summary>Back from the deck by ✕: the near step.</summary>
+        public void PadNear() => distance = PadSteps[0];
+
+        const float SideGlide = 0.45f;   // s, the orbit's swing over to the other side (SmoothDamp time)
+        const float SideMin = 25f, SideMax = 155f;   // the camera's look off the bow then, degrees
+        float sideGlideUntil, sideVel;
+
+        /// <summary>
+        /// The pad's wheel chose a side (#155, user 2026-12-14): the camera swings round to look out on it — the same angle
+        /// off the bow mirrored (at least <see cref="SideMin"/>), gliding over <see cref="SideGlide"/> s, the long way
+        /// round behind the ship if need be; already looking that way — nothing.
+        /// </summary>
+        public void LookSide(float side)
+        {
+            float a = Mathf.DeltaAngle(0f, relYaw);
+            if (Mathf.Sign(a) == Mathf.Sign(side) && Mathf.Abs(a) >= SideMin) return;
+            relYaw = Mathf.Sign(side) * Mathf.Clamp(Mathf.Abs(a), SideMin, SideMax);
+            sideGlideUntil = Time.unscaledTime + SideGlide * 4f;
+            sideVel = 0f;
+        }
+
+        static float NextStep(float d)
+        {
+            foreach (float s in PadSteps) if (s > d * 1.1f) return s;
+            return PadSteps[0];
+        }
+
         public CameraPose Tick(CameraContext ctx, in CameraInputFrame input, float dt)
         {
             if (input.look)
@@ -123,6 +153,7 @@ namespace SailingGame.CameraControl
                 pitch -= input.lookDelta.y * lookSensitivity;
             }
             if (input.zoom != 0f) distance *= Mathf.Exp(-input.zoom * zoomStep);
+            if (input.zoomStep) distance = NextStep(distance);
             if (input.shift != 0f && maxShift > 0f)
                 ctx.Shift = Mathf.Clamp(ctx.Shift + input.shift * shiftStep / maxShift, -1f, 1f);
             pitch = Mathf.Clamp(pitch, minPitch, maxPitch);
@@ -130,7 +161,9 @@ namespace SailingGame.CameraControl
 
             heading = Mathf.SmoothDampAngle(heading, ctx.Heading, ref headingVel, headingLag, Mathf.Infinity, dt);
             float k = OrbitMath.Smooth(smoothing, dt);
-            curYaw = Mathf.LerpAngle(curYaw, heading + relYaw, k);
+            if (Time.unscaledTime < sideGlideUntil)   // swinging over to a side: slower and even, not the input's snap
+                curYaw = Mathf.SmoothDampAngle(curYaw, heading + relYaw, ref sideVel, SideGlide, Mathf.Infinity, dt);
+            else curYaw = Mathf.LerpAngle(curYaw, heading + relYaw, k);
             curPitch = Mathf.Lerp(curPitch, pitch, k);
             curDistance = Mathf.Lerp(curDistance, distance, k);
             // Glides with its own speed carried over between notches (an exponential step jerked on every notch)

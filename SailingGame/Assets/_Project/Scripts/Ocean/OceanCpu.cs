@@ -75,7 +75,7 @@ namespace SailingGame.Ocean
             public float cut1, cut2;        // between cascades 0|1 and 1|2, rad/m
             public uint seed;
             public float scale, windAngle, spreadBlend, swell, alpha, peakOmega, gamma, shortWavesFade, depth;
-            public Swell longSwell;         // M8.10: the long swell in cascade 0 (norm 0 = none)
+            public Swell longSwell;         // M8.11: the long swell in cascade 0 (norm 0 = none)
         }
 
         Spectrum sp;
@@ -154,7 +154,7 @@ namespace SailingGame.Ocean
             float spectrum = Jonswap(omega) * DirectionSpectrum(angle, omega) * Mathf.Exp(-sp.shortWavesFade * sp.shortWavesFade * kLength * kLength);
             Vector2 g = Gaussian((uint)(nx + GpuSize / 2), (uint)(nz + GpuSize / 2), (uint)c);
             h = g * Mathf.Sqrt(2f * spectrum * Mathf.Abs(FrequencyDerivative(kLength)) / kLength * deltaK * deltaK);
-            // M8.10: the swell — a set amplitude, the Gaussian's phase (as OceanFFT.compute InitSpectrum)
+            // M8.11: the swell — a set amplitude, the Gaussian's phase (as OceanFFT.compute InitSpectrum)
             if (c == 0 && sp.longSwell.norm > 0f)
                 h += g / Mathf.Max(g.magnitude, 1e-6f) * Mathf.Sqrt(sp.longSwell.norm * sp.longSwell.Weight(kLength, angle));
             return true;

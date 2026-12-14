@@ -9,7 +9,7 @@ namespace SailingGame.UI
     /// Debug (#164): the sea window beside F11's weather window — the swell (height, period, direction, spread), the wind
     /// sea's height, the hulls' roll from the waves — and how the player's ship moves over the last 30 s, to compare one
     /// setting with another. A change marks the battle's record as the weather's does (out of the AI's knowledge).
-    /// MECHANICS.md M8.10.
+    /// MECHANICS.md M8.11.
     /// </summary>
     public class SeaOverlay : MonoBehaviour
     {
@@ -43,7 +43,7 @@ namespace SailingGame.UI
         void Update()
         {
             if (SailingGame.Core.Looks.Off) { enabled = false; return; }   // the arena: nothing to show (M20)
-            // The map bakes its zones again at most every 0.3 s while a knob is dragged (M8.11)
+            // The map bakes its zones again at most every 0.3 s while a knob is dragged (M8.12)
             if (zonesPending && Time.unscaledTime - lastZones > 0.3f) { zonesPending = false; lastZones = Time.unscaledTime; SeaTune.TouchZones(); }
             if (toRecord && Time.unscaledTime - lastEdit > 0.5f)
             {

@@ -61,6 +61,12 @@ namespace SailingGame.CameraControl
         /// <summary>The picked enemy (null = none).</summary>
         public Transform PickedEnemy => ctx.Target != null ? ctx.Target.transform : null;
         public CameraMode Mode { get; private set; } = CameraMode.Free;
+
+        /// <summary>From the deck, over to a side (+1 the ship's +x side): the pad's wheel (#155), as a push past the edge.</summary>
+        public void DeckSide(float side) => aim.FlipTo(side);
+
+        /// <summary>The orbit over to look out on a side (+1 the ship's +x one): the pad's wheel (#155), gliding.</summary>
+        public void FreeSide(float side) => free.LookSide(side);
         /// <summary>The wheel button is held: the mouse looks round (aiming should hold still meanwhile).</summary>
         public bool IsLooking => input.Looking;
 
@@ -201,6 +207,15 @@ namespace SailingGame.CameraControl
             }
 
             CameraInputFrame frame = input.Read();
+            // the pad's ✕ (#155, M10.9): tapped — 40 → 90 → 220 → 40 m (on the deck: off it to 40 m); held — the deck and back
+            if (frame.deck && GunLaying.KeysOn)
+            {
+                frame.click = true;   // held ✕: the deck, or off it back to the view as it was (angle, height, distance; #166)
+            }
+            else if (frame.zoomStep && GunLaying.KeysOn)
+            {
+                if (Mode == CameraMode.Aim) { frame.zoomStep = false; frame.click = true; free.PadNear(); }
+            }
             UpdateTarget(frame);
             // Aim is entered and left by a click, sharply; free and focus follow the pick, gliding
             // In battle with GunLaying no focus view (user 2026-12-14): the pick stays (the lead, the arrow), the camera on her
@@ -226,6 +241,7 @@ namespace SailingGame.CameraControl
         void UpdateTarget(in CameraInputFrame frame)
         {
             if (frame.tab) selector.Toggle(frame.cursor, cam);   // GunLaying (M10.8): Tab instead of the hold
+            if (frame.nextTarget) selector.Next();               // the pad's ○ (#155)
             if (frame.holdDone) selector.Commit(frame.cursor, cam);
             else if (frame.holdProgress >= 0f) selector.Hold(frame.holdProgress, frame.cursor, cam);
             else selector.CancelHold();
