@@ -441,6 +441,27 @@ namespace SailingGame.AI
                 "Коли курс, якого бот хоче, сам повертає (ворог кружляє довкола), бот кладе кермо з урахуванням цього " +
                 "повороту, а не відпускає його завчасно, — і не відстає від борту ворога.")]
             HelmTrack = 1 << 6,
+            /// <summary>M6.7.3 (#152, the user 2026-12-14: "if he sees he cannot bring the guns round — take in sail, let her
+            /// through, change the shape of the fight"; not by the clock, a roll by character). Lying broadside with way on,
+            /// the side toward her loaded (or nearly), she aft of his beam and out of the guns' arc: he may take in sail down
+            /// to one tier so that she comes up onto his beam (the sail for keeping her abeam, KeepAbeamSail — his character's
+            /// least sail in a fight, 60-85%, rounds to all sail and never let it work). A roll on the occasion: 15-85% by
+            /// Manoeuvre and Mind, +20 pp when the loaded side has waited 10 s; held RollHold(12 s).</summary>
+            [FixNote("Гальмо вітрилами: пропустити ворога на траверз",
+                "У бою бортом, коли заряджений борт не дістає ворога, а той позаду траверзу, бот може прибрати вітрила й " +
+                "пропустити його на траверз. Це кидок за характером (маневр і розум), а не правило.")]
+            SailBrake = 1 << 14,
+            /// <summary>M6.14.1 (#152, the user 2026-12-14: "does the bot know he can call the emergency repair off to load
+            /// faster, fire, and go on with the repair?" — he did not: mirror run sea_v49, 25% of his fighting time the side
+            /// toward her was loading with all hands at the leaks, three times slower). With the flag, when the water is
+            /// under his own limit (RepairFlood), she is in round-shot reach near his beam and the side toward her would be
+            /// loaded within 6 s with the men back at the guns: a roll — 15-85% by Repair delay and Aggression, held
+            /// RollHold(15 s) — to call the repair off (after the 20 s a job must run, as for the player) or not to start it
+            /// yet; the broadside fired (or 6 s past its loading), the repair is ordered again as usual.</summary>
+            [FixNote("Спершу залп, потім ремонт",
+                "Коли води ще небагато, а борт до ворога от-от зарядиться, бот може відкласти чи перервати екстрений ремонт, " +
+                "дати залп і повернути людей до ремонту. Це кидок за характером (відкладає ремонт, агресивний), а не правило.")]
+            VolleyThenRepair = 1 << 15,
         }
 
         /// <summary>
@@ -491,7 +512,7 @@ namespace SailingGame.AI
 
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
-        public static readonly Fix Implemented = Fix.HelmTrack;
+        public static readonly Fix Implemented = Fix.HelmTrack | Fix.SailBrake | Fix.VolleyThenRepair;
         /// <summary>Fixes of the player's own controls and looks (M10.8): the arena has no player, its keys refuse them; the bots never have them.</summary>
         public static readonly Fix PlayerOnly = Fix.None;
 
@@ -1016,7 +1037,7 @@ namespace SailingGame.AI
                                $"learned positions pull x{posPull:F2}, copies the players' range x{copyBlend:F2}, answers the enemy's habits after {c.CounterNeeds} (0 = never)");
             fightsOn = runsNow = crippleOn = false;
             crippleRollAt = fightOnRollAt = openFirstRollAt = rigExploitRollAt = holdTillInRollAt = -1f;
-            openFirst = rigExploit = holdTillIn = holdDeadArc = false;
+            openFirst = rigExploit = holdTillIn = holdDeadArc = false; sailBrake = false; sailBrakeRollAt = -1f; volleyFirst = false; volleyFirstUntil = volleyFirstRollAt = -1f;
             blastFleeUntil = -1f;
             deferUntil = deferRollAt = closeUntil = windowRolledAt = shyUntil = shyRolledAt = ammoRollAt = -1f;
             ramUntil = ramRolledAt = -1f;
@@ -2218,6 +2239,7 @@ namespace SailingGame.AI
                 fireNoticed = -1f;
                 if (tacRepairUntil > 0f) { tacRepairing = true; tacRepairUntil = -1f; }
                 TacRepairAbort(flood);
+                VolleyFirst(flood, true);
                 return;
             }
             var cap = Cap;
@@ -2348,6 +2370,7 @@ namespace SailingGame.AI
                 }
                 if (Time.time < deferUntil) return;
             }
+            if (repair && VolleyFirst(flood, false)) return;
             if (repair && crewOrders.StartJob(CrewDuty.Leaks) && log)
             {
                 Debug.Log($"[AI] {name}: decision — ALL HANDS TO REPAIRS (~{crewOrders.EstimateTime(CrewDuty.Leaks):F0} s)");
@@ -4698,7 +4721,8 @@ namespace SailingGame.AI
             bool closeStation = mode == Mode.Broadside && ideal <= GrapeNear && dist < GrapeNear + 50f;
             if (stationKeep && hasGoal) sailOrder = StationSail(wind, goal);
             else if (mode == Mode.Broadside || (mode == Mode.Rake && !hasGoal))
-                sailOrder = KeepAbeamSail(wind, to, dist, stationKeep || closeStation ? 1f / 3f : -1f);
+                sailOrder = KeepAbeamSail(wind, to, dist, stationKeep || closeStation || SailBrakeTick(to, dist) ? 1f / 3f : -1f);
+            else sailBrakeRollAt = -1f;
             if (mode == Mode.Approach) sailOrder = ApproachSail(sailOrder, to, dist, ideal);   // v40: not past her at 25 m/s (M6.12.4)
             if (!float.IsNaN(arenaHeading)) { desiredHeading = arenaHeading; headingWhy = "arena: ordered heading"; }   // M20.13 "turn" only
             if (!float.IsNaN(arenaCircle)) { desiredHeading = CircleHeading(out _); headingWhy = "arena: circling, her beam to him"; }   // M20.13 "circle" (B) only
@@ -5564,6 +5588,99 @@ namespace SailingGame.AI
         const float SettleMinChance = 0.30f;
         /// <summary>#133: her last hit (any range) older than this — she no longer out-shoots him: back to his own range, s.</summary>
         const float SettleHerSilence = 60f;
+
+        // #152 (VolleyThenRepair, on trial, M6.14.1): the broadside first, then the repair
+        float volleyFirstUntil = -1f, volleyFirstRollAt = -1f;
+        bool volleyFirst;
+        const float VolleyFirstWithin = 6f;   // s: the side toward her loaded within this with the men at the guns
+        const float VolleyFirstArc = 10f;     // °: she this far outside the guns' traverse at most
+        const float VolleyFirstHold = 15f;    // s × ThinkScale: the roll is held
+
+        /// <summary>
+        /// The all-hands repair waits for the broadside (true: do not start it now; under way: it is called off).
+        /// The occasion: water under his limit, she fights in round-shot reach near his beam, the side toward her loaded
+        /// within VolleyFirstWithin s once the men are at the guns. The roll at once on the occasion, held.
+        /// </summary>
+        bool VolleyFirst(float flood, bool underWay)
+        {
+            if (!Has(Fix.VolleyThenRepair) || target == null || cannons == null || crewOrders == null) return false;
+            var side = SideFacing(cannons, target.transform.position);
+            float wait = Wait(side);
+            if (volleyFirstUntil > 0f)
+            {
+                // Fired (the side is loading again), time out, or the water at his limit: the repair goes on as usual
+                if (underWay || wait > VolleyFirstWithin + 2f || Time.time > volleyFirstUntil || flood >= Cap.RepairFlood) volleyFirstUntil = -1f;
+                else return true;
+            }
+            Vector3 to = Flat(target.transform.position - transform.position);
+            float dist = to.magnitude;
+            float rel = Mathf.Abs(Vector3.SignedAngle(helm.Bow, to, Vector3.up));
+            if (underWay) wait /= Mathf.Max(crewOrders.allHandsReloadSlowdown, 1f);   // with the men back at the guns
+            bool occasion = target.Fighting && flood < Cap.RepairFlood && dist <= range[(int)AmmoKind.Round] * 0.9f
+                            && wait <= VolleyFirstWithin && Mathf.Abs(rel - 90f) <= cannons.TraverseLimit + VolleyFirstArc
+                            && (!underWay || (crewOrders.Duty == CrewDuty.Leaks && crewOrders.CanCancel && crewOrders.JobLeft > wait + 4f));
+            if (!occasion) { volleyFirstRollAt = -1f; return false; }
+            if (Time.time > volleyFirstRollAt)
+            {
+                volleyFirstRollAt = Time.time + Cap.RollHold(VolleyFirstHold);
+                float lean = Captain.LeanOfMix(0.5f * Cap[Axis.RepairDelay] + 0.5f * Cap[Axis.Aggression]);
+                volleyFirst = RollDecision(KVolleyFirst) < lean;
+                if (log) Debug.Log($"[AI] {name}: decision — the {side} side loaded in {wait:F0} s with the men at the guns, she {dist:F0} m, flooding {flood * 100f:F0}% " +
+                                   $"(his limit {Cap.RepairFlood * 100f:F0}%): " + (volleyFirst ? (underWay ? "CALLS THE REPAIR OFF for the broadside" : "the broadside first, then the repair")
+                                                                                              : "the repair first") + $" (lean {lean * 100f:F0}%)");
+                Think(volleyFirst ? $"рішення — {Ua(side)} зарядиться за {wait:F0} с, води {flood * 100f:F0}%: спершу залп, потім ремонт"
+                                  : $"рішення — {Ua(side)} зарядиться за {wait:F0} с, але спершу ремонт");
+            }
+            if (!volleyFirst) return false;
+            if (underWay)
+            {
+                if (!crewOrders.CancelJob()) return false;
+                tacRepairing = false;
+            }
+            volleyFirstUntil = Time.time + wait + VolleyFirstWithin;
+            return true;
+        }
+
+        // #152 (SailBrake, on trial): the roll "takes in sail to let her come up onto his beam" (M6.7.3)
+        float sailBrakeRollAt = -1f, sailBrakeLogAt = -99f;
+        bool sailBrake;
+        const float SailBrakeWay = 4f;      // m/s: no braking under this — a ship barely moving barely turns
+        const float SailBrakeAft = 3f;      // °: she this far past the guns' traverse aft of the beam
+        const float SailBrakeHold = 12f;    // s × ThinkScale: the roll is held
+
+        /// <summary>The occasion and the roll of the sail brake; true — KeepAbeamSail may go down to one tier.</summary>
+        bool SailBrakeTick(Vector3 to, float dist)
+        {
+            bool occasion = false;
+            Broadside side = Broadside.Other;
+            float rel = 0f;
+            if (Has(Fix.SailBrake) && target != null && target.Fighting && cannons != null && helm.Speed >= SailBrakeWay
+                && dist <= range[(int)AmmoKind.Round] * 0.95f)
+            {
+                side = SideFacing(cannons, target.transform.position);
+                rel = Mathf.Abs(Vector3.SignedAngle(helm.Bow, to, Vector3.up));   // 90 = abeam, more = aft of it
+                occasion = Wait(side) < 6f && rel > 90f + cannons.TraverseLimit + SailBrakeAft;
+            }
+            if (!occasion) { sailBrakeRollAt = -1f; sailBrake = false; return false; }
+            if (Time.time > sailBrakeRollAt)
+            {
+                sailBrakeRollAt = Time.time + Cap.RollHold(SailBrakeHold);
+                float lean = Cap.LeanOf(Axis.Manoeuvre, Axis.Mind);
+                float waited = cannons.LoadedFor(side);
+                if (waited > 10f) lean = Mathf.Min(lean + 0.2f, 0.9f);
+                bool was = sailBrake;
+                sailBrake = RollDecision(KSailBrake) < lean;
+                if (log && (sailBrake != was || Time.time - sailBrakeLogAt > 20f))
+                {
+                    sailBrakeLogAt = Time.time;
+                    Debug.Log($"[AI] {name}: sail brake — she is {rel - 90f:F0}° aft of the beam, the {side} side loaded {waited:F0} s, {helm.Speed:F1} m/s: " +
+                              (sailBrake ? "takes in sail to let her come up" : "keeps his sail") + $" (lean {lean * 100f:F0}%)");
+                    Think(sailBrake ? $"ворог на {rel - 90f:F0}° позаду траверзу, борт заряджений — прибираю вітрила, хай вийде на траверз"
+                                    : $"ворог на {rel - 90f:F0}° позаду траверзу — вітрил не чіпаю, доверну кермом");
+                }
+            }
+            return sailBrake;
+        }
 
         // #152 (FightFromHere, accepted 2026-12-14, v48). The user's battles 2026-12-13/14: the bot 0.46 volleys a minute
         // against his 2.7 within 450 m (7-9 December: 2.55) — he held 250-410 m and the bot sat in Approach 65% of the silent
@@ -6908,7 +7025,7 @@ namespace SailingGame.AI
             KShoreLapse = BattleRng.Key("shore lapse"), KShoreLapseTime = BattleRng.Key("shore lapse time"),
             KAimX = BattleRng.Key("aim noise x"), KAimY = BattleRng.Key("aim noise y"), KLead = BattleRng.Key("lead noise"),
             KAimWear = BattleRng.Key("aim at wear"), KRigHunt = BattleRng.Key("fix: hunt her rig"), KRunRoll = BattleRng.Key("fix: run by character"),
-            KVengeRoll = BattleRng.Key("fix: venge roll"), KSettleOut = BattleRng.Key("fix: settle outgunned");
+            KVengeRoll = BattleRng.Key("fix: venge roll"), KSettleOut = BattleRng.Key("fix: settle outgunned"), KSailBrake = BattleRng.Key("fix: sail brake"), KVolleyFirst = BattleRng.Key("fix: volley then repair");
 
         void DrawDebug()
         {
