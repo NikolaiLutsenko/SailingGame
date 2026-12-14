@@ -65,6 +65,13 @@ namespace SailingGame.Combat
         public static bool KeysOn => active != null && active.isActiveAndEnabled;
         static GunLaying active;
 
+        /// <summary>GunLaying is on for these guns this battle (the player's ship): her HUD shows the reload indicator.</summary>
+        public static bool On(ShipCannons guns) => guns != null && KeysOn && active.cannons == guns;
+
+        /// <summary>The side LMB would fire now (the one the aim point is on, third person or deck); Other — no aim point.</summary>
+        public static Broadside FireSide =>
+            KeysOn && active.hasCandidate && !SailingGame.CameraControl.ShipCamera.Flying ? active.candSide : Broadside.Other;
+
         /// <summary>A side's lock in the ship's frame (heading only): the aim point c (x, z on the water, y = height over the
         /// sea) and the shape the guns converge on round it (W both ways along the target, H up from c; zero — the point).</summary>
         struct Lock { public bool set; public Vector3 c; public Vector2 shape; public int version; }

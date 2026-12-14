@@ -1742,6 +1742,9 @@ namespace SailingGame.Ship
         public float StatusBottom { get; private set; } = float.NaN;
 
         static readonly Color TextColor = new Color(1f, 0.95f, 0.84f, 1f);
+        // GunLaying's reload indicator in the panel (M10.8), px: the gap between squares, the biggest square (smaller when
+        // the decks don't fit the bars' height), the room between the array and the bars / the count (its frame fits in it)
+        const float RackGap = 2f, RackCell = 8f, RackPad = 9f;
         GUIStyle infoStyle;
 
         /// <summary>
@@ -1804,7 +1807,9 @@ namespace SailingGame.Ship
             if (own && selector == null) selector = GetComponent<TargetSelector>();
             if (!own && !InFocus) return;
             bool onScreen = ShipBottomOnScreen(cam, out float cx, out float shipBottom);
-            bool docked = own && ((selector != null && selector.Current != null) || !onScreen || shipBottom > Screen.height - 40f ||
+            // GunLaying (M10.8): the reload indicator replaces the gun icons, and the own panel is always in its corner
+            bool rack = cannons != null && SailingGame.Combat.GunLaying.On(cannons);
+            bool docked = own && (rack || (selector != null && selector.Current != null) || !onScreen || shipBottom > Screen.height - 40f ||
                                   cx < 0f || cx > Screen.width);
             if (!onScreen && !docked) return;
             if (white == null) white = Texture2D.whiteTexture;
@@ -1815,10 +1820,13 @@ namespace SailingGame.Ship
             float scale = docked ? 1f : Mathf.Clamp(barFullSizeDistance / Mathf.Max(distance, 1f), 0.6f, 1f);
             float w = barWidth * scale, h = Mathf.Max(4f, barHeight * scale), gap = Mathf.Max(3f, 4f * scale);
             float block = h * 4f + gap * 3f;
+            // The reload indicator: each side's guns as squares, a row a deck within the bars' height
+            float rackP = rack ? SailingGame.UI.GunRack.Width(cannons, Broadside.Port, block, RackGap, RackCell) : 0f;
+            float rackS = rack ? SailingGame.UI.GunRack.Width(cannons, Broadside.Starboard, block, RackGap, RackCell) : 0f;
             if (docked)
             {
-                // Lower-left corner, clear of the gun icon and its count on the left
-                cx = 24f + 46f + 46f + w * 0.5f;
+                // Lower-left corner, clear of the gun icon (or the reload indicator) and its count on the left
+                cx = 24f + 46f + (rack ? rackP + RackPad + 6f : 46f) + w * 0.5f;
                 shipBottom = Screen.height - 150f;
                 infoStyle.fontSize = 12;
                 Shadowed(new Rect(cx - 150f, shipBottom - 22f, 300f, 20f), "YOUR SHIP", infoStyle, new Color(TextColor.r, TextColor.g, TextColor.b, 0.7f));
@@ -1867,16 +1875,24 @@ namespace SailingGame.Ship
                     starboardText = sa.ToString();
                 }
                 float ih = Mathf.Max(13f, 20f * scale), iw = ih * 2f, cy = y0 + block * 0.5f, pad = 6f * scale;
+                float iwP = rack ? rackP : iw, iwS = rack ? rackS : iw;
+                float countGap = rack ? 6f : 0f;   // clear of the frame
+                if (rack) pad = RackPad;
+                // GunLaying: [count][squares] | bars | [squares][count] — the bow guns toward the bars on both sides, a thin
+                // yellow frame round the side LMB would fire
+                var fire = rack ? SailingGame.Combat.GunLaying.FireSide : Broadside.Other;
                 // Port: [count][icon] on the left
                 Color pc = pa * 2 < pt ? GunsLow : GunsOk;
-                Icon(new Rect(x - pad - iw, cy - ih * 0.5f, iw, ih), false, pc);
+                if (rack) SailingGame.UI.GunRack.Draw(cannons, Broadside.Port, new Rect(x - pad - iwP, y0, iwP, block), RackGap, RackCell, false, fire == Broadside.Port);
+                else Icon(new Rect(x - pad - iw, cy - ih * 0.5f, iw, ih), false, pc);
                 style.alignment = TextAnchor.MiddleRight;
-                Shadowed(new Rect(x - pad - iw - 46f, cy - 11f, 44f, 22f), portText, style, pc);
+                Shadowed(new Rect(x - pad - iwP - countGap - 46f, cy - 11f, 44f, 22f), portText, style, pc);
                 // Starboard: [icon][count] on the right
                 Color scol = sa * 2 < st ? GunsLow : GunsOk;
-                Icon(new Rect(x + w + pad, cy - ih * 0.5f, iw, ih), true, scol);
+                if (rack) SailingGame.UI.GunRack.Draw(cannons, Broadside.Starboard, new Rect(x + w + pad, y0, iwS, block), RackGap, RackCell, true, fire == Broadside.Starboard);
+                else Icon(new Rect(x + w + pad, cy - ih * 0.5f, iw, ih), true, scol);
                 style.alignment = TextAnchor.MiddleLeft;
-                Shadowed(new Rect(x + w + pad + iw + 2f, cy - 11f, 44f, 22f), starboardText, style, scol);
+                Shadowed(new Rect(x + w + pad + iwS + countGap + 2f, cy - 11f, 44f, 22f), starboardText, style, scol);
             }
 
             // Crew: a sailor and how many men are left, under the bars; once men fall, the sail handlers and the gunners (M3.4)

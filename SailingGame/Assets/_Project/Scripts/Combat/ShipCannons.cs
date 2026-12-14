@@ -304,6 +304,23 @@ namespace SailingGame.Combat
             return float.IsInfinity(span) || span <= 1e-4f ? 0f : Mathf.Clamp01((now - start) / span);
         }
 
+        /// <summary>GunLaying's reload indicator (M10.8): how loaded gun <paramref name="gun"/> is, 0..1 (1 = loaded). A gun that
+        /// went off in the side's last broadside (or a side whose charge was drawn) is empty at once and fills with the side's
+        /// reload (<see cref="ReloadProgress"/>); a gun still to go off in a broadside, or one that didn't fire in it, is loaded.</summary>
+        public float GunLoad(int gun)
+        {
+            if (fireAt == null || gun < 0 || gun >= cannons.Length) return 0f;
+            var side = cannons[gun].side;
+            if (side == Broadside.Other) return 1f;
+            int s = (int)side;
+            if (Time.time >= readyAt[s] || !float.IsNaN(fireAt[gun])) return 1f;
+            return drawn[s] || firedAt[gun] >= orderedAt[s] ? ReloadProgress(side) : 1f;
+        }
+
+        // The reload indicator: when each side's last broadside was ordered (+inf: none this battle), its charge drawn since
+        readonly float[] orderedAt = { float.PositiveInfinity, float.PositiveInfinity };
+        readonly bool[] drawn = new bool[2];
+
         /// <summary>The first gun of a broadside goes off up to this long after the order, s (random, M5.1).</summary>
         const float RippleStartMax = 0.05f;
 
@@ -593,6 +610,7 @@ namespace SailingGame.Combat
             int s = (int)side;
             loadedAmmo[s] = Mathf.Clamp(ammoIndex, 0, ammoTypes.Length - 1);
             readyAt[s] = Time.time;
+            drawn[s] = false;
             reloadStart[s] = float.NegativeInfinity;
         }
 
@@ -613,6 +631,8 @@ namespace SailingGame.Combat
                 suppressed[s] = 0f;
                 suppressedAt[s] = -10f;
                 queuedUntil[s] = -1f;
+                orderedAt[s] = float.PositiveInfinity;
+                drawn[s] = false;
                 firingPending[s] = 0;
                 firstBroadside[s] = true;
                 bloom[s] = 1f;
@@ -1101,6 +1121,7 @@ namespace SailingGame.Combat
             loadedAmmo[(int)side] = selectedAmmo;
             reloadStart[(int)side] = Time.time;
             readyAt[(int)side] = Time.time + ReloadSeconds(SelectedAmmo);
+            drawn[(int)side] = true;
             Debug.Log($"[Cannons] {name}: {side} — draws the {Ammo(was).kind}, loads {SelectedAmmo.kind} ({ReloadRemaining(side):F0} s)");
             return true;
         }
@@ -1151,6 +1172,8 @@ namespace SailingGame.Combat
             bloom[(int)side] = 1f;
             // Bow to stern (the array is in that order), each gun a little after the previous one
             float now = Time.time;
+            orderedAt[(int)side] = now;
+            drawn[(int)side] = false;
             int loaded = LoadedAmmoIndex(side);   // what is in the guns now; the reload takes the selected kind
             int ship = RngShip, key = RngBroadside(side);   // this ship's own broadside: the key of its throws (M20.12)
             float t = BattleRng.RangeAt(ship, BattleRng.Src.Ripple, 0f, RippleStartMax, key, -1), last = 0f;

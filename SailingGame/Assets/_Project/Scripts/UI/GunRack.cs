@@ -1,0 +1,186 @@
+using System.Collections.Generic;
+using SailingGame.Combat;
+using SailingGame.Core;
+using UnityEngine;
+
+namespace SailingGame.UI
+{
+    /// <summary>
+    /// GunLaying's reload indicator (MECHANICS.md M10.8, #114 #127): a side's guns as small squares, roughly as their
+    /// ports — a row a deck (the top deck on top), across by place on the hull from bow to stern. Loaded — yellow with
+    /// a light outline inside; empty — grey, filling with yellow from the bottom up as the side reloads; port under
+    /// water — blue; destroyed — red. Each on its own dark edge, so the gaps show and empty slots stay clear. Drawn by the YOUR SHIP panel (ShipDamage).
+    /// </summary>
+    public static class GunRack
+    {
+        const float DeckTie = 0.5f;   // m: guns this close in height are one deck (as GunLaying's shape)
+
+        static readonly Color LoadedColor = new Color(1f, 0.86f, 0.15f, 0.95f);   // GunLaying.LoadedColor
+        static readonly Color OutlineColor = new Color(1f, 0.97f, 0.85f, 0.95f);  // the loaded square's outline
+        static readonly Color EmptyColor = new Color(0.55f, 0.57f, 0.6f, 0.75f);  // grey: not loaded yet
+        static readonly Color WreckColor = new Color(0.92f, 0.2f, 0.14f, 0.95f);  // red: the gun is destroyed
+        static readonly Color DrownColor = new Color(0.25f, 0.55f, 1f, 0.95f);    // blue: its port under water, can't fire
+        static readonly Color BackColor = new Color(0f, 0f, 0f, 0.55f);           // the dark back under the squares
+        const float FramePad = 3f;                                                // px: the fire side's frame round the array
+
+        struct Slot { public int gun, row; public float u; }   // u: 0 the bow end .. 1 the stern end (left edges' track)
+
+        class Layout
+        {
+            public int count = -1;
+            public readonly List<Slot>[] slots = { new List<Slot>(), new List<Slot>() };
+            public readonly int[] rows = new int[2], cols = new int[2];
+        }
+
+        static readonly Dictionary<ShipCannons, Layout> layouts = new Dictionary<ShipCannons, Layout>();
+        static readonly List<int> buf = new List<int>(64);
+        static readonly List<float> ys = new List<float>(64), zs = new List<float>(64);
+
+        /// <summary>A side's square, px: the block's height shared by its decks (with the gaps), no bigger than
+        /// <paramref name="maxCell"/>. 0 — no guns on the side.</summary>
+        public static float Cell(ShipCannons guns, Broadside side, float height, float gap, float maxCell)
+        {
+            if (guns == null || side == Broadside.Other) return 0f;
+            int rows = Get(guns).rows[(int)side];
+            return rows == 0 ? 0f : Mathf.Floor(Mathf.Min(maxCell, (height - (rows - 1) * gap) / rows));
+        }
+
+        /// <summary>Width of a side's array, px: its squares in a row (of the deck with the most guns) and the gaps.</summary>
+        public static float Width(ShipCannons guns, Broadside side, float height, float gap, float maxCell)
+        {
+            float cell = Cell(guns, side, height, gap, maxCell);
+            int cols = cell > 0f ? Get(guns).cols[(int)side] : 0;
+            return cols == 0 ? 0f : cols * cell + (cols - 1) * gap;
+        }
+
+        /// <summary>Draws a side's array in <paramref name="r"/> (the width from <see cref="Width"/>, the block's height: the
+        /// array centred in it); <paramref name="bowLeft"/> — the bow end on the left; <paramref name="fireSide"/> — a thin
+        /// yellow frame round it (the side LMB fires).</summary>
+        public static void Draw(ShipCannons guns, Broadside side, Rect r, float gap, float maxCell, bool bowLeft, bool fireSide)
+        {
+            if (Looks.Off || guns == null || side == Broadside.Other) return;
+            var l = Get(guns);
+            int s = (int)side, rows = l.rows[s];
+            float cell = Cell(guns, side, r.height, gap, maxCell);
+            if (rows == 0 || cell <= 0f) return;
+            float h = rows * cell + (rows - 1) * gap, top = Mathf.Round(r.y + (r.height - h) * 0.5f), x0 = Mathf.Round(r.x);
+            if (fireSide)
+            {
+                float fx = x0 - FramePad, fy = top - FramePad, fw = r.width + 2f * FramePad, fh = h + 2f * FramePad;
+                Fill(fx, fy, fw, 1f, LoadedColor);
+                Fill(fx, fy + fh - 1f, fw, 1f, LoadedColor);
+                Fill(fx, fy + 1f, 1f, fh - 2f, LoadedColor);
+                Fill(fx + fw - 1f, fy + 1f, 1f, fh - 2f, LoadedColor);
+            }
+            // Each gun on the column nearest its place: a row's guns are a column or more apart, so the gaps always show
+            int last = Mathf.Max(0, l.cols[s] - 1);
+            foreach (var slot in l.slots[s])
+            {
+                float u = bowLeft ? slot.u : 1f - slot.u;
+                Square(guns, slot.gun, x0 + Mathf.Floor(u * last + 0.5f) * (cell + gap), top + slot.row * (cell + gap), cell);
+            }
+        }
+
+        static void Square(ShipCannons guns, int gun, float x, float y, float c)
+        {
+            Fill(x - 1f, y - 1f, c + 2f, c + 2f, BackColor);   // each square its own dark edge: empty slots stay clear
+            if (guns.IsDestroyed(gun)) { Fill(x, y, c, c, WreckColor); return; }
+            if (guns.IsDrowned(gun)) { Fill(x, y, c, c, DrownColor); return; }
+            float load = guns.GunLoad(gun);
+            if (load >= 1f)
+            {
+                Fill(x, y, c, c, OutlineColor);   // the outline inside the square: the gaps stay
+                Fill(x + 1f, y + 1f, c - 2f, c - 2f, LoadedColor);
+                return;
+            }
+            Fill(x, y, c, c, EmptyColor);
+            float f = Mathf.Round(c * Mathf.Clamp01(load));
+            Fill(x, y + c - f, c, f, LoadedColor);
+        }
+
+        static void Fill(float x, float y, float w, float h, Color c)
+        {
+            if (w <= 0f || h <= 0f) return;
+            var old = GUI.color;
+            GUI.color = c;
+            GUI.DrawTexture(new Rect(x, y, w, h), HudIcons.White);
+            GUI.color = old;
+        }
+
+        /// <summary>The ship's guns laid out once (they don't move on the hull); again if their number changes.</summary>
+        static Layout Get(ShipCannons guns)
+        {
+            if (!layouts.TryGetValue(guns, out var l))
+            {
+                if (layouts.Count > 8) layouts.Clear();   // ships of past battles
+                layouts[guns] = l = new Layout();
+            }
+            if (l.count == guns.cannons.Length) return l;
+            l.count = guns.cannons.Length;
+            for (int s = 0; s < 2; s++) Build(guns, (Broadside)s, l);
+            return l;
+        }
+
+        static void Build(ShipCannons guns, Broadside side, Layout l)
+        {
+            int s = (int)side;
+            var slots = l.slots[s];
+            slots.Clear();
+            l.rows[s] = l.cols[s] = 0;
+            buf.Clear(); ys.Clear(); zs.Clear();
+            var t = guns.transform;
+            for (int i = 0; i < guns.cannons.Length; i++)
+            {
+                var c = guns.cannons[i];
+                if (c.side != side || c.pivot == null) continue;
+                Vector3 m = t.InverseTransformPoint(c.pivot.position);
+                buf.Add(i); ys.Add(m.y); zs.Add(m.z);
+            }
+            int n = buf.Count;
+            if (n == 0) return;
+            // Decks: by height, a new one past DeckTie m
+            var order = new int[n];
+            for (int k = 0; k < n; k++) order[k] = k;
+            System.Array.Sort(order, (a, b) => ys[a].CompareTo(ys[b]));
+            var deck = new int[n];
+            int decks = 1;
+            for (int k = 0; k < n; k++)
+            {
+                if (k > 0 && ys[order[k]] - ys[order[k - 1]] > DeckTie) decks++;
+                deck[order[k]] = decks - 1;
+            }
+            float zFore = float.MinValue, zAft = float.MaxValue;
+            for (int k = 0; k < n; k++) { zFore = Mathf.Max(zFore, zs[k]); zAft = Mathf.Min(zAft, zs[k]); }
+            float span = Mathf.Max(0.01f, zFore - zAft);
+            // Each deck its row (the top one first), its guns bow to stern over their own stretch of the hull
+            var row = new List<int>(32);
+            int cols = 0;
+            for (int d = 0; d < decks; d++)
+            {
+                row.Clear();
+                for (int k = 0; k < n; k++) if (deck[k] == d) row.Add(k);
+                row.Sort((a, b) => zs[b].CompareTo(zs[a]));
+                cols = Mathf.Max(cols, row.Count);
+            }
+            for (int d = 0; d < decks; d++)
+            {
+                row.Clear();
+                for (int k = 0; k < n; k++) if (deck[k] == d) row.Add(k);
+                row.Sort((a, b) => zs[b].CompareTo(zs[a]));
+                int m = row.Count;
+                float u0 = (zFore - zs[row[0]]) / span, u1 = (zFore - zs[row[m - 1]]) / span;
+                // Never closer than a square a gun: a short row with many guns spreads round its middle
+                float need = cols > 1 ? (m - 1) / (float)(cols - 1) : 0f;
+                if (u1 - u0 < need)
+                {
+                    float mid = Mathf.Clamp((u0 + u1) * 0.5f, need * 0.5f, 1f - need * 0.5f);
+                    u0 = mid - need * 0.5f; u1 = mid + need * 0.5f;
+                }
+                for (int k = 0; k < m; k++)
+                    slots.Add(new Slot { gun = buf[row[k]], row = decks - 1 - d, u = m == 1 ? (u0 + u1) * 0.5f : Mathf.Lerp(u0, u1, k / (float)(m - 1)) });
+            }
+            l.rows[s] = decks;
+            l.cols[s] = cols;
+        }
+    }
+}
