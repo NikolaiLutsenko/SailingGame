@@ -6,7 +6,8 @@ namespace SailingGame.UI
 {
     /// <summary>
     /// The settings (GameSettings), opened from the ship choice window or the game menu, over it: whichever opened it
-    /// keeps the game paused, stays hidden meanwhile and passes Esc here. Every change is seen at once.
+    /// keeps the game paused, stays hidden meanwhile and passes Esc here. Every change is seen at once. Tabs (#138):
+    /// graphics, audio, game, controls (#154), dev; the last one chosen is remembered.
     /// Made by itself. MECHANICS.md → M11.7.
     /// </summary>
     public class SettingsWindow : MonoBehaviour
@@ -23,9 +24,13 @@ namespace SailingGame.UI
         static readonly Color Back = new Color(0.06f, 0.07f, 0.09f, 0.97f);
         static readonly Color Gold = new Color(1f, 0.82f, 0.38f);
 
-        const float rowH = 36f;
+        static readonly string[] TabNames = { "Графіка", "Аудіо", "Гра", "Керування", "Dev" };
+        const int Graphics = 0, Audio = 1, Play = 2, ControlsTab = 3, Dev = 4;
+        const string TabPref = "SettingsWindow.Tab";
 
-        /// <summary>The battle's controls in short (user 2026-12-14, #114 #127 #154), at the top of the window.</summary>
+        const float rowH = 36f, step = 50f;
+
+        /// <summary>The battle's controls in short (user 2026-12-14, #114 #127 #154), on the controls tab.</summary>
         const string Controls =
             "• Миша над морем — точка прицілу. Колесо — її висота (крок 2 м), Ctrl + колесо — відстань камери.\n" +
             "• ЛКМ — постріл однією гарматою в перехрестя; затиснута ЛКМ — черга.\n" +
@@ -40,7 +45,8 @@ namespace SailingGame.UI
 
         bool open;
         Vector2 scroll;
-        GUIStyle title, label, value, button, chosen, done, toggle, hint, section;
+        static int tab = -1;   // the last tab chosen, remembered between launches (PlayerPrefs)
+        GUIStyle title, label, value, button, chosen, done, toggle, hint, section, tabStyle, tabChosen;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Make()
@@ -83,6 +89,10 @@ namespace SailingGame.UI
             hint.normal.textColor = new Color(0.65f, 0.65f, 0.62f);
             section = new GUIStyle(label) { fontStyle = FontStyle.Bold };
             section.normal.textColor = Gold;
+            tabStyle = new GUIStyle(GUI.skin.button) { fontSize = 17 };
+            tabChosen = new GUIStyle(tabStyle) { fontStyle = FontStyle.Bold };
+            tabChosen.normal.textColor = tabChosen.hover.textColor = Gold;
+            tabChosen.normal.background = tabChosen.hover.background = tabChosen.active.background;   // looks pressed
         }
 
         void OnGUI()
@@ -91,33 +101,89 @@ namespace SailingGame.UI
             Styles();
             GUI.depth = -200;
 
-            // fixesAt: below the last row (the aiming button and 9 rows of 50, two toggles with hints of 80 each, the last one's hint)
-            const float w = 640f, pad = 30f, step = 50f, top = 64f, bottom = 80f, fixesAt = 700f;
+            if (tab < 0) tab = Mathf.Clamp(PlayerPrefs.GetInt(TabPref, Graphics), 0, TabNames.Length - 1);
+
+            // tabs under the title; the box fits the tallest tab, so it does not jump when the tab changes
+            // (640 wide: the controls guide, #154)
+            const float w = 640f, pad = 30f, tabsAt = 58f, tabH = 34f, top = 108f, bottom = 80f;
             float inner = w - 2f * pad;
-            float guide = 30f + hint.CalcHeight(new GUIContent(Controls), inner) + 14f;   // the controls over the rows
-            float content = guide + fixesAt + Fixes(0f, pad, inner, false) + 10f;
-            float h = Mathf.Min(top + content + bottom, Screen.height - 20f);
+            float tallest = 0f;
+            for (int i = 0; i < TabNames.Length; i++) tallest = Mathf.Max(tallest, TabHeight(i, inner));
+            float h = Mathf.Min(top + tallest + 10f + bottom, Screen.height - 20f);
             var box = new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
             var color = GUI.color; GUI.color = Back;
             GUI.DrawTexture(box, Texture2D.whiteTexture);
             GUI.color = color;
             GUI.Label(new Rect(box.x, box.y + 14f, w, 34f), "Налаштування", title);
 
-            // the rows scroll when the screen is too low for them all (the fixes' section grows with the fixes on trial)
+            const float tabGap = 6f;
+            float tw = (inner - tabGap * (TabNames.Length - 1)) / TabNames.Length;
+            for (int i = 0; i < TabNames.Length; i++)
+                if (GUI.Button(new Rect(box.x + pad + i * (tw + tabGap), box.y + tabsAt, tw, tabH), TabNames[i], i == tab ? tabChosen : tabStyle) && i != tab)
+                {
+                    tab = i;
+                    scroll = Vector2.zero;
+                    PlayerPrefs.SetInt(TabPref, tab);
+                }
+
+            // the tab's rows scroll when the screen is too low for them (the fixes grow with the fixes on trial)
+            float content = TabHeight(tab, inner) + 10f;
             var view = new Rect(box.x, box.y + top, w, h - top - bottom);
             scroll = GUI.BeginScrollView(view, scroll, new Rect(0f, 0f, w - 20f, content));
-            GUI.Label(new Rect(pad, 0f, inner, 28f), "Керування в бою", section);
-            GUI.Label(new Rect(pad, 30f, inner, guide - 44f), Controls, hint);
-            var row = new Rect(pad, guide, inner, rowH);
-            // The aiming aids' own window (#154)
+            var row = new Rect(pad, 0f, inner, rowH);
+            if (tab == Graphics) GraphicsTab(row);
+            else if (tab == Audio) AudioTab(row);
+            else if (tab == Play) PlayTab(row);
+            else if (tab == ControlsTab) ControlsTabRows(row, inner);
+            else DevTab(row);
+            GUI.EndScrollView();
+
+            if (GUI.Button(new Rect(box.x + pad, box.yMax - 62f, w - 2f * pad, 44f), "Назад  (Esc)", done)) Close();
+
+            // nothing beneath the window takes its clicks
+            var ev = Event.current;
+            if (ev.type == EventType.MouseDown && box.Contains(ev.mousePosition)) ev.Use();
+        }
+
+        /// <summary>The tab's content height, as its *Tab method lays it out.</summary>
+        float TabHeight(int t, float inner)
+        {
+            switch (t)
+            {
+                case Graphics: return 6f * step + rowH;    // 7 rows
+                case Audio: return rowH;
+                case Play: return rowH + 40f;              // a row with its hint
+                case ControlsTab: return GuideHeight(inner) + rowH;
+                default: return DevFixesAt + Fixes(0f, 0f, inner, false);
+            }
+        }
+
+        // the dev tab: two test toggles with hints of 80 each, then the fixes on trial
+        const float DevFixesAt = 2f * (step + 30f) + 10f;
+
+        /// <summary>The controls guide's height: its title, the text, a gap.</summary>
+        float GuideHeight(float inner) => 30f + hint.CalcHeight(new GUIContent(Controls), inner) + 14f;
+
+        /// <summary>The controls tab: the battle's controls in short, then the aiming aids' own window (#154).</summary>
+        void ControlsTabRows(Rect row, float inner)
+        {
+            float guide = GuideHeight(inner);
+            GUI.Label(new Rect(row.x, row.y, inner, 28f), "Керування в бою", section);
+            GUI.Label(new Rect(row.x, row.y + 30f, inner, guide - 44f), Controls, hint);
+            row.y += guide;
             if (GUI.Button(row, "Налаштування прицілювання…", button)) AimSettingsWindow.Open();
-            row.y += step;
+        }
+
+        void AudioTab(Rect row)
+        {
             var right = Right(row, "Гучність");
             float volume = GUI.HorizontalSlider(new Rect(right.x, right.y + 12f, right.width - 64f, 16f), GameSettings.Volume, 0f, 1f);
             if (volume != GameSettings.Volume) GameSettings.Volume = volume;
             GUI.Label(new Rect(right.xMax - 60f, right.y, 60f, rowH), $"{GameSettings.Volume * 100f:F0}%", value);
+        }
 
-            row.y += step;
+        void GraphicsTab(Rect row)
+        {
             int at = GameSettings.VSync ? 1 : 0;
             int pick = Choice(row, "Вертикальна синхронізація", OnOff, at);
             if (pick != at) GameSettings.VSync = pick == 1;
@@ -152,16 +218,20 @@ namespace SailingGame.UI
             at = System.Array.IndexOf(GameSettings.IslandCoarseness, GameSettings.IslandDetail);
             pick = Choice(row, "Деталізація островів", IslandNames, at);
             if (pick != at) GameSettings.IslandDetail = GameSettings.IslandCoarseness[pick];
+        }
 
-            row.y += step;
-            at = GameSettings.PrepareNextMap ? 1 : 0;
-            pick = Choice(row, "Готувати мапу наперед", OnOff, at);
+        void PlayTab(Rect row)
+        {
+            int at = GameSettings.PrepareNextMap ? 1 : 0;
+            int pick = Choice(row, "Готувати мапу наперед", OnOff, at);
             if (pick != at) GameSettings.PrepareNextMap = pick == 1;
             GUI.Label(new Rect(row.x, row.y + rowH, row.width, 40f),
                 "Мапа наступного бою генерується у фоні, поки йде бій. Вимк — менше навантаження в бою, але вікно «Новий бій» чекатиме мапу ~15 с.", hint);
+        }
 
+        void DevTab(Rect row)
+        {
             // the test quick start (M11.9): this game folder's own, not the registry's
-            row.y += step + 30f;
             bool quick = GUI.Toggle(new Rect(row.x, row.y, row.width, rowH), QuickStart.Enabled, "  Швидкий старт (тест)", toggle);
             if (quick != QuickStart.Enabled) QuickStart.Enabled = quick;
             GUI.Label(new Rect(row.x, row.y + rowH - 4f, row.width, 40f),
@@ -173,14 +243,7 @@ namespace SailingGame.UI
             GUI.Label(new Rect(row.x, row.y + rowH - 4f, row.width, 40f),
                 "Кожен бій з мапою на диску: Esc — вибрати й одразу почати, ★ — закріпити. Мапа з диска замість генерації.", hint);
 
-            Fixes(guide + fixesAt, pad, inner, true);
-            GUI.EndScrollView();
-
-            if (GUI.Button(new Rect(box.x + pad, box.yMax - 62f, w - 2f * pad, 44f), "Назад  (Esc)", done)) Close();
-
-            // nothing beneath the window takes its clicks
-            var ev = Event.current;
-            if (ev.type == EventType.MouseDown && box.Contains(ev.mousePosition)) ev.Use();
+            Fixes(DevFixesAt, row.x, row.width, true);
         }
 
         /// <summary>
