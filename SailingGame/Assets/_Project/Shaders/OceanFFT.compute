@@ -43,6 +43,13 @@ float _Gamma;
 float _ShortWavesFade;
 float _Depth;
 
+// The long swell in cascade 0 (MECHANICS.md M8.10, #164; Ocean/SeaTune.cs Swell): a set amplitude per wave
+float _SwellAngle;  // rad, direction it travels toward (atan2(z, x))
+float _SwellK;      // peak wave number, rad/m
+float _SwellS;      // directional power, cos^(2s) of half the angle
+float _SwellBand;   // sigma of ln k
+float _SwellNorm;   // |h0|^2 per unit weight, m^2; 0 = none
+
 // ---------------------------------------------------------------- random
 
 uint Pcg(uint v)
@@ -128,6 +135,12 @@ float JONSWAP(float omega)
         * pow(abs(_Gamma), r);
 }
 
+float SwellWeight(float kLength, float kAngle)
+{
+    float r = log(kLength / _SwellK) / _SwellBand;
+    return exp(-0.5 * r * r) * pow(abs(cos(0.5 * (kAngle - _SwellAngle))), 2.0 * _SwellS);
+}
+
 float ShortWavesFade(float kLength)
 {
     return exp(-_ShortWavesFade * _ShortWavesFade * kLength * kLength);
@@ -150,7 +163,12 @@ void InitSpectrum(uint3 id : SV_DispatchThreadID)
         _WaveData[id] = float4(k.x, 1.0 / kLength, k.y, omega);
         float dOmegadk = FrequencyDerivative(kLength);
         float spectrum = JONSWAP(omega) * DirectionSpectrum(kAngle, omega) * ShortWavesFade(kLength);
-        _H0K[id] = Gaussian(id) * sqrt(2.0 * spectrum * abs(dOmegadk) / kLength * deltaK * deltaK);
+        float2 g = Gaussian(id);
+        float2 h = g * sqrt(2.0 * spectrum * abs(dOmegadk) / kLength * deltaK * deltaK);
+        // M8.10: the swell, a set amplitude with the Gaussian's phase (the same as OceanCpu.H0K)
+        if (id.z == 0 && _SwellNorm > 0.0)
+            h += g / max(length(g), 1e-6) * sqrt(_SwellNorm * SwellWeight(kLength, kAngle));
+        _H0K[id] = h;
     }
     else
     {

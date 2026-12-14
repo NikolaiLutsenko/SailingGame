@@ -141,7 +141,7 @@ namespace SailingGame.Wind
             float dirDelta = Mathf.Abs(Mathf.DeltaAngle(ocean.windDirection, MeanDirection));
             float speedDelta = Mathf.Abs(ocean.windSpeed - baseSpeed);
             if (force || dirDelta > oceanDirectionThreshold || speedDelta > oceanSpeedThreshold)
-                ocean.SetWind(Mathf.Repeat(MeanDirection, 360f), Mathf.Max(baseSpeed, 0.5f));
+                ocean.SetWind(Mathf.Repeat(MeanDirection, 360f), Mathf.Max(baseSpeed, 0.5f), baseDirection);   // the swell keeps to the base (M8.10)
         }
 
         /// <summary>

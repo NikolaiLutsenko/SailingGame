@@ -49,7 +49,7 @@ namespace SailingGame.Ocean
         /// </summary>
         public const float SpectrumEnergyScale = 4f / 9f;
         /// <summary>2026-12-13 (M8.9, #134): the energy × RealSea.WaveEnergy more (height × 0.6), the same for both seas.</summary>
-        float SpectrumScale => heightScale * SpectrumEnergyScale * SailingGame.Core.RealSea.WaveEnergy;
+        float SpectrumScale => heightScale * SpectrumEnergyScale * SailingGame.Core.RealSea.WaveEnergy * SeaTune.WindSea * SeaTune.WindSea;
         [Tooltip("Horizontal displacement. Higher = sharper crests")]
         [Range(0f, 2f)] public float choppiness = 1.1f;
         /// <summary>The choppiness in use: RealSea's (M8.9, 0.8), over the scene's <see cref="choppiness"/>.</summary>
@@ -167,13 +167,44 @@ namespace SailingGame.Ocean
         /// Set the wind that shapes the waves (called by WindSystem). Rebuilds the spectrum,
         /// so call it only when the mean wind has changed noticeably.
         /// </summary>
-        public void SetWind(float direction, float speed)
+        public void SetWind(float direction, float speed, float baseDirection = float.NaN)
         {
+            if (!float.IsNaN(baseDirection) && !Mathf.Approximately(baseDirection, swellWind)) { swellWind = baseDirection; spectrumDirty = true; }
             if (Mathf.Approximately(direction, windDirection) && Mathf.Approximately(speed, windSpeed)) return;
             windDirection = direction;
             windSpeed = speed;
             spectrumDirty = true;
         }
+
+        /// <summary>The battle's base wind direction (toward): the swell runs SeaTune.SwellOffset off it and does not follow
+        /// the wind's drift (M8.10). NaN until WindSystem says it: the mean wind's then.</summary>
+        float swellWind = float.NaN;
+        int tuneVersion;
+
+        /// <summary>The swell of the spectrum being built (M8.10; the F11 sea window shows it).</summary>
+        public Swell CurrentSwell { get; private set; }
+
+        Swell SwellNow()
+        {
+            float toward = (float.IsNaN(swellWind) ? windDirection : swellWind) + SeaTune.SwellOffset;
+            var sw = Swell.For(toward, windSpeed, fetchShare, lengthScales.x, 2f * Mathf.PI / lengthScales.y * 6f);
+            if (!Mathf.Approximately(sw.height, CurrentSwell.height) || !Mathf.Approximately(sw.k, CurrentSwell.k) || !Mathf.Approximately(sw.angle, CurrentSwell.angle))
+                Debug.Log(System.FormattableString.Invariant(
+                    $"[Ocean] swell (M8.10): Hs {sw.height:F2} m, period {sw.period:F1} s ({2f * Mathf.PI / sw.k:F0} m), toward {Mathf.Repeat(toward, 360f):F0}° (wind {windDirection:F0}°, {windSpeed:F1} m/s), spread ±{SeaTune.SwellSpread:F0}°, wind sea ×{SeaTune.WindSea:F2}"));
+            CurrentSwell = sw;
+            // #164: the swell's own waves for the shader (the crests' glow leaves them out)
+            int count = sw.Waves((uint)seed, lengthScales.x, 2f * Mathf.PI / lengthScales.y * 6f, depth, swellWaves, swellPhase);
+            for (int i = count; i < Swell.MaxWaves; i++) { swellWaves[i] = Vector4.zero; swellPhase[i] = 0f; }
+            Shader.SetGlobalVectorArray(SwellWavesId, swellWaves);
+            Shader.SetGlobalFloatArray(SwellPhaseId, swellPhase);
+            Shader.SetGlobalFloat(SwellCountId, count);
+            return sw;
+        }
+
+        readonly Vector4[] swellWaves = new Vector4[Swell.MaxWaves];
+        readonly float[] swellPhase = new float[Swell.MaxWaves];
+        static readonly int SwellWavesId = Shader.PropertyToID("_OceanSwellWaves"), SwellPhaseId = Shader.PropertyToID("_OceanSwellPhase"),
+                            SwellCountId = Shader.PropertyToID("_OceanSwellCount");
 
         float fetchShare = 1f;
         /// <summary>The wind has only this share of its open sea to raise waves over (the ice, MECHANICS.md M21.7): the waves are √ of it as high.</summary>
@@ -195,6 +226,7 @@ namespace SailingGame.Ocean
             // The arena (MECHANICS.md M20.2): the sea every n-th frame, with the time that passed since
             if (!newClock && SimulateEvery > 1 && SailingGame.Core.BattleRng.Frame % SimulateEvery != 0) { skipped += Time.deltaTime; return; }
             simClock = ClockId;
+            if (tuneVersion != SeaTune.Version) { tuneVersion = SeaTune.Version; spectrumDirty = true; }
             if (CpuSim) { SimulateCpu(newClock); return; }
             Simulate(SailingGame.Core.BattleRng.Time, Time.deltaTime + skipped);
             skipped = 0f;
@@ -223,7 +255,7 @@ namespace SailingGame.Ocean
             {
                 lengthScales = lengthScales, cut1 = b1, cut2 = b2, seed = (uint)seed, scale = SpectrumScale, windAngle = windAngle,
                 spreadBlend = spreadBlend, swell = swell, alpha = alpha, peakOmega = peakOmega, gamma = peakEnhancement,
-                shortWavesFade = shortWavesFade, depth = depth,
+                shortWavesFade = shortWavesFade, depth = depth, longSwell = SwellNow(),
             };
         }
 
@@ -378,6 +410,12 @@ namespace SailingGame.Ocean
             compute.SetFloat("_Gamma", peakEnhancement);
             compute.SetFloat("_ShortWavesFade", shortWavesFade);
             compute.SetFloat("_Depth", depth);
+            var sw = SwellNow();
+            compute.SetFloat("_SwellAngle", sw.angle);
+            compute.SetFloat("_SwellK", sw.k);
+            compute.SetFloat("_SwellS", sw.s);
+            compute.SetFloat("_SwellBand", sw.band);
+            compute.SetFloat("_SwellNorm", sw.norm);
 
             compute.SetTexture(kInit, "_H0K", h0k);
             compute.SetTexture(kInit, "_WaveData", waveData);
