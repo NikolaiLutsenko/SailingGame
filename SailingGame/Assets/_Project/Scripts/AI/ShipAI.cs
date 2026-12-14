@@ -457,6 +457,15 @@ namespace SailingGame.AI
                 "Ціль — точка в повітрі в зоні борту: колесо — висота, Ctrl+колесо — зум, ПКМ — зафіксувати точку, гармати " +
                 "стріляють туди, куди їх навели. Tab — фокус на ворогові, клік колесом — приціл з палуби.")]
             GunLaying = 1 << 8,
+            /// <summary>M10.8 (#114 #127, step 3), the player's ship only, with <see cref="GunLaying"/> (alone it does nothing):
+            /// a side with a locked aim and loaded shows its broadside's cone — one see-through surface from its guns along the
+            /// mean arc through the zone (as wide as the spread now) and on to the water; denser — more visible; a line where it
+            /// meets the water and where it passes through a ship. Refused by the arena's keys (<see cref="PlayerOnly"/>).</summary>
+            [FixNote("Конус залпу",
+                "Лише разом із «Наведення в точку» (без неї не діє). Коли точку зафіксовано і борт заряджений, від гармат через " +
+                "зону тягнеться прозорий конус залпу до води: що щільніше лягають ядра, то він видніший; світла лінія — де він " +
+                "торкається води й де проходить крізь корабель.")]
+            AimCone = 1 << 9,
         }
 
         /// <summary>
@@ -507,9 +516,9 @@ namespace SailingGame.AI
 
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
-        public static readonly Fix Implemented = Fix.LongGuns | Fix.ReturnFire | Fix.AngleOnlyIfFiring | Fix.GrapeOutOfReach | Fix.SettleOutgunned | Fix.HelmTrack | Fix.PlanClock | Fix.GunLaying;
-        /// <summary>Fixes of the player's own controls (M10.8): the arena has no player, its keys refuse them; the bots never have them.</summary>
-        public static readonly Fix PlayerOnly = Fix.GunLaying;
+        public static readonly Fix Implemented = Fix.LongGuns | Fix.ReturnFire | Fix.AngleOnlyIfFiring | Fix.GrapeOutOfReach | Fix.SettleOutgunned | Fix.HelmTrack | Fix.PlanClock | Fix.GunLaying | Fix.AimCone;
+        /// <summary>Fixes of the player's own controls and looks (M10.8): the arena has no player, its keys refuse them; the bots never have them.</summary>
+        public static readonly Fix PlayerOnly = Fix.GunLaying | Fix.AimCone;
         /// <summary>Fixes that change the battle, not one ship (BattleManager): on when both ships have them. LongGuns: one
         /// ammo profile for the whole battle (both sides' guns, the player's too), set by BattleManager.Begin.</summary>
         public static readonly Fix BattleLevel = Fix.LongGuns;

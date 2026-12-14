@@ -54,6 +54,8 @@ namespace SailingGame.Combat
         const float DeckTie = 0.5f;     // m: guns this close in height are one deck
         const float MinSize = 0.25f;    // m: a W or H under this is none
         const float DoubleClick = 0.3f; // s: a second RMB press this soon after a click — a double click (the base shape)
+        const float LongPress = 0.4f;   // s: RMB held this long without a drag — the smallest zone (a point) there (user 2026-12-14)
+        bool longApplied;               // this press already made the point shape
         const float ShapePixels = 0.9f; // the locked zone's outline, px
         static readonly Color ZoneLineColor = new Color(0.72f, 0.74f, 0.77f, 0.6f);   // grey: the locked zone's outline
         static readonly Color ZoneFillColor = new Color(0.72f, 0.74f, 0.77f, 0.16f);  // the cursor's zone, filled, no outline
@@ -123,8 +125,10 @@ namespace SailingGame.Combat
             if (!playerGuns.TryGetComponent(out GunLaying g)) g = playerGuns.gameObject.AddComponent<GunLaying>();
             g.enabled = true;
             active = g;
+            g.coneOn = (SailingGame.AI.ShipAI.DefaultFixes & SailingGame.AI.ShipAI.Fix.AimCone) != 0;
             g.Begin();
-            Debug.Log($"[GunLaying] on for {playerGuns.name} (on trial, M10.8): aim height 0..{MaxAimHeight:F0} m");
+            Debug.Log($"[GunLaying] on for {playerGuns.name} (on trial, M10.8): aim height 0..{MaxAimHeight:F0} m" +
+                      (g.coneOn ? ", the broadside's cone on (AimCone)" : ""));
         }
 
         void Awake()
@@ -141,6 +145,8 @@ namespace SailingGame.Combat
             {
                 locks[s] = default;
                 solvedVersion[s] = solvedAmmo[s] = -1;
+                wasFiring[s] = false;
+                coneHoldUntil[s] = float.NegativeInfinity;
                 cannons.ClearAimPoint((Broadside)s);
             }
             // Every gun at 0°; each side's guns turned to its base shape (a horizontal line half its gun span long)
@@ -158,12 +164,16 @@ namespace SailingGame.Combat
         {
             if (cannons != null) cannons.ClearOrders();
             if (mesh != null) mesh.Clear();
+            if (cursorHidden) { Cursor.visible = true; cursorHidden = false; }   // never left hidden after the battle
+            for (int s = 0; s < 2; s++) coneShown[s] = false;
         }
 
         void OnDestroy()
         {
             if (mesh != null) Destroy(mesh);
             if (material != null) Destroy(material);
+            for (int s = 0; s < 2; s++) if (coneMesh[s] != null) Destroy(coneMesh[s]);
+            if (coneMaterial != null) Destroy(coneMaterial);
         }
 
         // ------------------------------------------------------------------ the tallest mast of the game
@@ -220,24 +230,39 @@ namespace SailingGame.Combat
             // locked point is the side's aim (convergence, M5.6, sees it ride with the ship)
             bool onDeck = shipCamera != null && shipCamera.Mode == SailingGame.CameraControl.CameraMode.Aim;
             EnsureArrays();
+            // The cone stays until the broadside's last ball is down: when the last gun has fired, its flight to the water
+            // (its order, no spread) from now
+            if (coneOn)
+                for (int s = 0; s < 2; s++)
+                {
+                    bool firing = cannons.RipplePending((Broadside)s);
+                    if (wasFiring[s] && !firing) coneHoldUntil[s] = Time.time + LastFlight((Broadside)s);
+                    wasFiring[s] = firing;
+                }
             for (int s = 0; s < 2; s++)
             {
                 if (!locks[s].set) continue;
                 var side = (Broadside)s;
                 if (solvedVersion[s] != locks[s].version || solvedAmmo[s] != cannons.LoadedAmmoIndex(side)) Order(side, sea);
-                if (!onDeck) AimAt(side, ZoneBox(side, locks[s].c, locks[s].shape, sea).centre);   // the zone's centre
+                if (!onDeck) AimAt(side, LockCentre(locks[s], sea));   // the locked centre (not the fitted / shifted zone's)
             }
             if (SailingGame.CameraControl.ShipCamera.Flying || onDeck)   // free flight: nothing; the deck: ShipAiming
             {
                 pressing = dragShown = false;   // a drag cut off by the view: the pressed point stays locked
+                HideCursor(false);
                 return;
             }
             using var perf = PerfTimer.Measure("GunLaying");
             var mouse = Mouse.current;
-            if (mouse == null) return;
+            if (mouse == null) { HideCursor(false); return; }
             Vector2 pos = mouse.position.ReadValue();
             bool windows = SailingGame.UI.StatsWindow.IsOpen || SailingGame.UI.ShipSelectWindow.IsOpen;
             bool free = !windows && PointerFree(pos);
+            // The system cursor hidden while RMB is held and inside a side's fan (the aim marks are the cursor); shown over
+            // the UI, outside the fans and out of battle (user 2026-12-14). Hysteresis at the fan's edge: hidden once the
+            // whole cross of CursorEdgePixels round the cursor is in, shown once none of it is
+            bool inFan = cursorHidden ? InFanAny(pos, sea) : InFanAll(pos, sea);
+            HideCursor(free && ((pressing && mouse.rightButton.isPressed) || inFan));
 
             // Wheel without Ctrl / Shift: the height, HeightStep a notch
             var kb = Keyboard.current;
@@ -283,7 +308,7 @@ namespace SailingGame.Combat
                         SaveOrders(candSide);
                         pressTime = now;
                         LockAt(candSide, candidate, shownHeight, sea);
-                        pressing = true; dragShown = false;
+                        pressing = true; dragShown = false; longApplied = false;
                         dragSide = candSide;
                         pressCursor = pos;
                         pressPoint = locks[(int)candSide].c;
@@ -302,6 +327,46 @@ namespace SailingGame.Combat
         }
 
         bool hadCandidate;
+
+        // ------------------------------------------------------------------ the system cursor (user 2026-12-14)
+
+        const float CursorEdgePixels = 6f;   // the hysteresis at a fan's edge, px each way
+        bool cursorHidden;                   // we hid the OS cursor (only what we hid we show again)
+
+        /// <summary>Hides / shows the OS cursor — never while the camera looks round (it locks and hides it itself).</summary>
+        void HideCursor(bool hide)
+        {
+            if (shipCamera != null && shipCamera.IsLooking) return;
+            if (hide) { Cursor.visible = false; cursorHidden = true; }   // every frame: a look's end shows it again
+            else if (cursorHidden) { Cursor.visible = true; cursorHidden = false; }
+        }
+
+        static readonly Vector2[] CursorCross = { Vector2.zero, new Vector2(1f, 0f), new Vector2(-1f, 0f), new Vector2(0f, 1f), new Vector2(0f, -1f) };
+
+        bool InFanAll(Vector2 pos, float sea)
+        {
+            foreach (var o in CursorCross) if (!InFan(pos + o * CursorEdgePixels, sea)) return false;
+            return true;
+        }
+
+        bool InFanAny(Vector2 pos, float sea)
+        {
+            foreach (var o in CursorCross) if (InFan(pos + o * CursorEdgePixels, sea)) return true;
+            return false;
+        }
+
+        /// <summary>The water under this screen point is in a side's fan (its live guns, ±traverse, out to the shot's reach), not over the own hull.</summary>
+        bool InFan(Vector2 screen, float sea)
+        {
+            if (cam == null) return false;
+            Ray ray = cam.ScreenPointToRay(screen);
+            if (ray.direction.y >= -1e-4f) return false;
+            Vector3 water = ray.origin + ray.direction * ((sea - ray.origin.y) / ray.direction.y);
+            var side = Facing(water);
+            if (side == Broadside.Other || InOwnHull(water)) return false;
+            return FanGeom(side, sea, out Vector3 p0, out Vector3 p1, out Vector3 d0, out Vector3 d1) &&
+                   FanParam(water, p0, p1, d0, d1, out _, out float r) && r <= cannons.Reach(cannons.LoadedAmmo(side));
+        }
 
         /// <summary>Slides each vertex along its view ray toward the eye by <see cref="DepthPull"/> m (at most half the way):
         /// the same place on screen, nearer in depth — over the waves, still behind a ship in front.</summary>
@@ -607,8 +672,10 @@ namespace SailingGame.Combat
         /// The zone of a lock (aim point c, ship frame, and its shape): each live gun's own point of the shape, turned no more
         /// than ±traverseLimit off its line of fire (as LayFor lays it), so inside the fan; the box round all of them, held
         /// so that, padded by the spread, it stays inside the fan's edges. Cheap (no ballistics): every frame.
+        /// <paramref name="ripple"/> (the locked zone as drawn, step 3): each gun's point moved where the ship's motion carries
+        /// it by the time that gun goes off in the broadside (<see cref="RippleShift"/>).
         /// </summary>
-        Box ZoneBox(Broadside side, Vector3 c, Vector2 shape, float sea)
+        Box ZoneBox(Broadside side, Vector3 c, Vector2 shape, float sea, bool ripple = false)
         {
             var b = new Box { P = World(c, sea) };
             b.centre = b.P;
@@ -618,6 +685,7 @@ namespace SailingGame.Combat
             Places(side, shape, effX, effY);
             float T = cannons.traverseLimit;
             bool any = false;
+            int order = 0;   // the gun's place in the broadside's ripple (bow to stern, the guns that fire)
             b.x0 = b.y0 = float.MaxValue; b.x1 = b.y1 = float.MinValue;
             for (int i = 0; i < cannons.cannons.Length; i++)
             {
@@ -629,6 +697,8 @@ namespace SailingGame.Combat
                 float yaw = to.sqrMagnitude > 1e-4f ? Mathf.Clamp(Vector3.SignedAngle(cannons.FireLine(g), to, Vector3.up), -T, T) : 0f;
                 Vector3 dir = cannons.FireLine(g, yaw);
                 Vector3 q = m + dir * Vector3.Dot(p - m, dir);
+                if (ripple) q += RippleShift(q, cannons.MeanRippleDelay(order));
+                order++;
                 float x = Vector3.Dot(q - b.P, faceRight), y = p.y - b.P.y;
                 b.x0 = Mathf.Min(b.x0, x); b.x1 = Mathf.Max(b.x1, x);
                 b.y0 = Mathf.Min(b.y0, y); b.y1 = Mathf.Max(b.y1, y);
@@ -652,6 +722,22 @@ namespace SailingGame.Combat
             }
             b.centre = b.P + faceRight * (0.5f * (b.x0 + b.x1)) + Vector3.up * (0.5f * (b.y0 + b.y1));
             return b;
+        }
+
+        /// <summary>
+        /// The ripple shift (step 3): the side's guns go off bow to stern, each at its mean time after the order
+        /// (<see cref="ShipCannons.MeanRippleDelay"/>: no random draw); its point is fixed in the ship's frame and the ball
+        /// keeps the ship's speed, so it lands where the ship's motion has carried the point by then: (her horizontal velocity
+        /// + yaw rate × the point's arm from her centre of mass) × that time, the speed and the turn as now. Flat, world.
+        /// </summary>
+        Vector3 RippleShift(Vector3 point, float t)
+        {
+            var body = cannons.Body;
+            if (body == null || t <= 0f) return Vector3.zero;
+            Vector3 v = body.linearVelocity;
+            float w = body.angularVelocity.y;
+            Vector3 r = point - body.worldCenterOfMass;
+            return new Vector3(v.x + w * r.z, 0f, v.z - w * r.x) * t;
         }
 
         // The orders a side's guns had before the last click (a double click puts them back)
@@ -732,7 +818,7 @@ namespace SailingGame.Combat
                     sum += cannons.LayChange(World(GunPoint(old, f, placeX[i], placeY[i]), sea), World(GunPoint(neu, f, zoneX[i], zoneY[i]), sea));
                     n++;
                 }
-                if (n > 0) extra = sum / n - cannons.LayChange(ZoneBox(side, old.c, old.shape, sea).centre, ZoneBox(side, neu.c, neu.shape, sea).centre);
+                if (n > 0) extra = sum / n - cannons.LayChange(LockCentre(old, sea), LockCentre(neu, sea));
                 cannons.Jerk(side, extra);
             }
             locks[s] = neu;
@@ -742,6 +828,13 @@ namespace SailingGame.Combat
                       (extra > 0.05f ? $", shape jerk {extra:F1}°" : ""));
             Order(side, sea);
         }
+
+        /// <summary>
+        /// The locked centre (user 2026-12-14, step 3): the locked point raised by half the shape's height — where the ring and
+        /// the label stand and the side's aim for convergence (M5.6). Never moved by the ripple shift or by fitting the zone
+        /// into the fan (those move only the outline and the cone), even if it then lies outside the drawn zone or the fan.
+        /// </summary>
+        Vector3 LockCentre(in Lock l, float sea) => World(l.c + Vector3.up * (0.5f * l.shape.y), sea);
 
         /// <summary>The per-gun work arrays sized to the guns.</summary>
         void EnsureArrays()
@@ -797,6 +890,14 @@ namespace SailingGame.Combat
         {
             Vector2 d = pos - pressCursor;
             if (d.magnitude >= DragSlop) dragShown = true;
+            // Held without a drag: the smallest zone — the point shape — at the pressed point, kept as the side's shape
+            if (!dragShown && !longApplied && mouse.rightButton.isPressed && Time.unscaledTime - pressTime >= LongPress)
+            {
+                longApplied = true;
+                int ls = (int)dragSide;
+                shapes[ls] = Vector2.zero;
+                Commit(dragSide, BuildLock(dragSide, pressPoint, Vector2.zero, sea), sea);
+            }
             if (dragShown && !looking) dragShape = ShapeFrom(d, sea);
             if (mouse.rightButton.isPressed)
             {
@@ -808,6 +909,7 @@ namespace SailingGame.Combat
                 return;
             }
             pressing = false;
+            if (!dragShown && longApplied) return;   // a long press: done, not a click (no double click from it)
             if (!dragShown)   // a click: the press locked the point with the kept shape
             {
                 lastClickTime = pressTime; lastClickPos = pressCursor; lastClickSide = dragSide;
@@ -944,17 +1046,28 @@ namespace SailingGame.Combat
                 var side = (Broadside)s;
                 var l = pressing && dragShown && side == dragSide ? dragPreview : locks[s];
                 if (!l.set) l = locks[s];
-                var box = ZoneBox(side, l.c, l.shape, sea);
-                Vector3 p = box.centre, w = p;
+                // Where the broadside really lands (the ripple shift) — but not while a new zone is being stretched: it starts at
+                // zero size from the pressed point and is shifted once it is locked (user 2026-12-14)
+                bool stretching = pressing && dragShown && side == dragSide;
+                var box = ZoneBox(side, l.c, l.shape, sea, !stretching);
+                Vector3 p = LockCentre(l, sea), w = p;   // the ring and the label stay where it was locked (user 2026-12-14)
                 lockMark[s] = p;
+                if (coneOn) Cone(side, box, sea);
                 w.y = sea + WaterLift;
                 Segment(w, p, LinePixels, WithAlpha(AimLineColor, 0.7f));
                 float r = AtLeastPixels(p, SpreadRadius(side, Flat(p - transform.position)));
                 ZoneOutline(side, box, r, false);
+                SetShape(side, l, box, r);
                 Face(side, p);
                 ProgressRing(p, r, Loaded(side));
             }
 
+            if (coneOn)
+                for (int s = 0; s < 2; s++)
+                {
+                    if (!locks[s].set || !ConeTime((Broadside)s) || (pressing && s == (int)dragSide)) coneShown[s] = false;   // no lock, reloading, a new aim being made: no cone
+                    if (coneShown[s]) DrawCone(s, sea);
+                }
             if (hasCandidate && !dragShown) DrawCandidate(sea);   // stretching a zone: the cursor's aim hidden (user 2026-12-14)
             mesh.Clear();
             if (verts.Count == 0) return;
@@ -970,6 +1083,297 @@ namespace SailingGame.Combat
             mesh.RecalculateBounds();
             Graphics.RenderMesh(new RenderParams(material) { shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false },
                 mesh, 0, Matrix4x4.identity);
+        }
+
+        // ------------------------------------------------------------------ the broadside's cone (step 3, ShipAI.Fix.AimCone)
+
+        const int ConeRings = 30, ConeQuarter = 7;   // slices from the guns to the water; points a quarter of the section (28 round)
+        const float ConeRebuild = 0.05f;              // s: rebuilt at most 20 times a second, and only when it changed
+        // Alpha ∝ 1 / the section's area: the fully converged zone's section ConeAlphaRef, held in ConeAlphaMin .. ConeAlphaMax
+        const float ConeAlphaRef = 0.07f, ConeAlphaMin = 0.012f, ConeAlphaMax = 0.11f;
+        const float ConeClear = 100f, ConeFade = 60f; // m from the guns: nothing up to ConeClear, full ConeFade m later
+        const float ConeSafety = 1.5f;                // a safety end only: this × the shot's reach (never met in play)
+        static readonly Color ConeColor = new Color(0.86f, 0.9f, 0.97f, 1f);
+        // Its outline on the sea, as thin and faint as the ship line of the shader (user 2026-12-14: was 1 px, 0.5 — thicker
+        // and brighter): alpha where as wide as the converged zone; wider cone — fainter, not under ConeWaterMin of it
+        static readonly Color ConeWaterColor = new Color(1f, 0.97f, 0.9f, 0.3f);
+        const float ConeWaterPixels = 0.6f, ConeWaterMin = 0.15f;
+
+        static readonly Color ConeEdgeColor = new Color(1f, 0.97f, 0.9f, 0.3f);   // the shader's ship line (its default)
+        static readonly int EdgeColorId = Shader.PropertyToID("_EdgeColor");
+        MaterialPropertyBlock coneProps;
+
+        /// <summary>The cone shows from the side being loaded through its whole broadside, until its last gun has fired.</summary>
+        bool ConeTime(Broadside side) => cannons.IsReady(side) || Firing(side);
+
+        /// <summary>The side's broadside is going off or its balls are still in the air (approximately, <see cref="LastFlight"/>).</summary>
+        bool Firing(Broadside side) => cannons.RipplePending(side) || Time.time < coneHoldUntil[(int)side];
+
+        readonly bool[] wasFiring = new bool[2];
+        readonly float[] coneHoldUntil = { float.NegativeInfinity, float.NegativeInfinity };
+
+        /// <summary>
+        /// The broadside's last ball in the air, s from its gun's shot (an approximation, not the real balls): the aftmost
+        /// firing gun of the side (the ripple goes bow to stern), its order (no spread) flown to the water with the shot it
+        /// fired (Predict). A ball that hits something earlier — the cone stays a little longer.
+        /// </summary>
+        float LastFlight(Broadside side)
+        {
+            for (int i = cannons.cannons.Length - 1; i >= 0; i--)
+            {
+                var c = cannons.cannons[i];
+                if (c.side != side || c.pivot == null || !cannons.CanFire(i) || !cannons.TryGetOrder(i, out float e, out float y, out _)) continue;
+                cannons.Predict(c, cannons.Ammo(cannons.ShotAmmoIndex(i)), e, 0f, y, out _, out float time);
+                return time;
+            }
+            return 0f;
+        }
+
+        bool coneOn;   // this battle's fixes have AimCone (with GunLaying)
+        Material coneMaterial;
+        bool coneNoShader;
+        readonly Mesh[] coneMesh = new Mesh[2];
+        readonly bool[] coneShown = new bool[2];
+        readonly float[] coneBuilt = { float.NegativeInfinity, float.NegativeInfinity }, coneElev = { float.NaN, float.NaN };
+        readonly int[] coneKey = new int[2];
+        readonly List<Vector4>[] coneWater = { new List<Vector4>(32), new List<Vector4>(32) };   // its outline on the sea, ship frame; w = alpha (< 0: none)
+        readonly List<Vector3> coneV = new List<Vector3>(ConeRings * ConeQuarter * 4), coneArc = new List<Vector3>(128);
+        readonly List<Color> coneC = new List<Color>(ConeRings * ConeQuarter * 4);
+        readonly List<Vector2> coneUV = new List<Vector2>(ConeRings * ConeQuarter * 4);
+        readonly List<int> coneT = new List<int>(ConeRings * ConeQuarter * 24);
+        readonly List<float> arcAlong = new List<float>(128), arcH = new List<float>(128);
+        readonly float[] ringD = new float[ConeRings], ringA = new float[ConeRings];
+
+        /// <summary>The ship frame the cone is kept in: her position on the mean sea, heading only.</summary>
+        Matrix4x4 ConeFrame(float sea)
+        {
+            Vector3 o = transform.position;
+            o.y = sea;
+            return Matrix4x4.TRS(o, Heading(), Vector3.one);
+        }
+
+        /// <summary>
+        /// A side's cone: shown while the side has a lock and is loaded; rebuilt (≤ 20 Hz) when its zone (ripple-shifted),
+        /// spread, shot or live guns changed — kept in the ship's frame, so her moving needs no rebuild.
+        /// </summary>
+        void Cone(Broadside side, in Box b, float sea)
+        {
+            int s = (int)side;
+            // No cone while that side's new aim is being made (RMB held), none while reloading (user 2026-12-14)
+            if (Looks.Off || !ConeTime(side) || (pressing && side == dragSide)) { coneShown[s] = false; return; }
+            if (coneMaterial == null)
+            {
+                if (coneNoShader) return;
+                var shader = Shader.Find("SailingGame/AimCone");
+                if (shader == null) { coneNoShader = true; Debug.LogError("[GunLaying] the shader SailingGame/AimCone is missing: no broadside's cone"); return; }
+                coneMaterial = new Material(shader) { name = "GunLaying cone" };
+            }
+            if (coneMesh[s] == null) { coneMesh[s] = new Mesh { name = "GunLaying cone " + side }; coneMesh[s].MarkDynamic(); }
+            Vector3 lc = Quaternion.Inverse(Heading()) * (b.centre - transform.position);
+            // The spread now; during the broadside the one it was fired at (the firing reset the convergence)
+            float pad = SpreadRadius(side, Flat(b.centre - transform.position)) *
+                        (Firing(side) ? cannons.FiringSpread(side) : cannons.SpreadScale(side));
+            int key = System.HashCode.Combine(Mathf.RoundToInt(lc.x * 10f), Mathf.RoundToInt((b.centre.y - sea) * 10f), Mathf.RoundToInt(lc.z * 10f),
+                                              Mathf.RoundToInt((b.x1 - b.x0) * 10f), Mathf.RoundToInt((b.y1 - b.y0) * 10f), Mathf.RoundToInt(pad * 20f),
+                                              cannons.LoadedAmmoIndex(side), cannons.FirableCount(side));
+            float now = Time.unscaledTime;
+            if (coneShown[s] && (key == coneKey[s] || now - coneBuilt[s] < ConeRebuild)) return;
+            using var perf = PerfTimer.Measure("GunLaying.Cone");
+            coneShown[s] = BuildCone(s, side, b, pad, sea);
+            coneKey[s] = key;
+            coneBuilt[s] = now;
+        }
+
+        /// <summary>
+        /// One lofted surface: from the side's gun line (foremost to aftmost live gun, at the guns' height) along the mean
+        /// arc (the middle gun laid for the zone's centre) to the zone — its section there the zone padded by the spread now
+        /// (fully converged: the locked capsule itself) — and on, widening as the spread does, until its top is under the
+        /// water. Each section a capsule in the marks' plane; alpha ∝ 1 / its area, none near the own ship.
+        /// </summary>
+        bool BuildCone(int s, Broadside side, in Box b, float pad, float sea)
+        {
+            Cannon fore = null, aft = null;
+            float fMax = float.MinValue, fMin = float.MaxValue, hLo = float.MaxValue, hHi = float.MinValue;
+            Vector3 fwd = Heading() * Vector3.forward;
+            for (int i = 0; i < cannons.cannons.Length; i++)
+            {
+                var c = cannons.cannons[i];
+                if (c.side != side || c.pivot == null || !cannons.CanFire(i)) continue;
+                float f = Vector3.Dot(c.MuzzlePosition, fwd), h = CalmHeight(c, c.MuzzlePosition.y);
+                if (f > fMax) { fMax = f; fore = c; }
+                if (f < fMin) { fMin = f; aft = c; }
+                hLo = Mathf.Min(hLo, h); hHi = Mathf.Max(hHi, h);
+            }
+            if (fore == null) return false;
+            Vector3 G = 0.5f * (fore.MuzzlePosition + aft.MuzzlePosition);
+            float Gh = 0.5f * (hLo + hHi);   // the gun line's height over a calm sea
+            Cannon mid = null;
+            float best = float.MaxValue;
+            for (int i = 0; i < cannons.cannons.Length; i++)
+            {
+                var c = cannons.cannons[i];
+                if (c.side != side || c.pivot == null || !cannons.CanFire(i)) continue;
+                float d = Mathf.Abs(Vector3.Dot(c.MuzzlePosition - G, fwd));
+                if (d < best) { best = d; mid = c; }
+            }
+            Face(side, b.P);
+            Vector3 right = faceRight;
+            Vector3 C = b.centre;
+            float D = Flat(C - G);
+            if (D < 1f) return false;
+            float gx = 0.5f * Mathf.Abs(Vector3.Dot(fore.MuzzlePosition - aft.MuzzlePosition, right)), gy = 0.5f * (hHi - hLo);
+            float bx = 0.5f * (b.x1 - b.x0), by = 0.5f * (b.y1 - b.y0);
+            float rFull = SpreadRadius(side, Flat(C - transform.position));
+            float Ch = C.y - sea;
+
+            // The mean arc: the middle gun laid for the centre, its flight (height over the sea by the distance along its line)
+            var ammo = cannons.LoadedAmmo(side);
+            cannons.LayFor(mid, ammo, C, out float e, out float yaw, coneElev[s]);
+            coneElev[s] = e;
+            coneArc.Clear(); arcAlong.Clear(); arcH.Clear();
+            cannons.Predict(mid, ammo, e, 0f, yaw, out _, out _, coneArc, 0.05f);
+            Vector3 m = mid.MuzzlePosition, line = cannons.FireLine(mid, yaw);
+            foreach (var p in coneArc) { arcAlong.Add(Vector3.Dot(p - m, line)); arcH.Add(p.y - sea); }
+            if (arcAlong.Count < 2) return false;
+            float Dg = Mathf.Max(1f, Vector3.Dot(C - m, line));
+            float h0 = ArcAt(0f), h1 = ArcAt(Dg);
+
+            // Where it ends: always at the water — its top under it (user 2026-12-14: was cut at 2.5 × D, in the air when the
+            // aim was close). Its height stops growing where its centre goes under (its width doesn't), so the top gets there
+            // too; a safety end far past the shot's reach
+            float dMax = Mathf.Max(ConeSafety * cannons.Reach(ammo), 2f * D), step = (dMax - D) / 400f;
+            float dWater = dMax;
+            for (float d = D; d <= dMax; d += step) if (Centre(d) < 0f) { dWater = d; break; }
+            float uWater = dWater / D;
+            float dEnd = dMax;
+            for (float d = D; d <= dMax; d += step) if (Centre(d) + HalfH(d) < 0f) { dEnd = d; break; }
+            int before = Mathf.Clamp(Mathf.RoundToInt((ConeRings - 1) * D / dEnd), 6, ConeRings - 3), after = ConeRings - 1 - before;
+            for (int i = 0; i < ConeRings; i++)
+                ringD[i] = i <= before ? D * i / before : D + (dEnd - D) * (i - before) / after;
+
+            // The rings, in the ship's frame (position on the mean sea, heading only)
+            Matrix4x4 toShip = ConeFrame(sea).inverse;
+            float aRef = bx + rFull, bRef = by + rFull, rRef = Mathf.Min(aRef, bRef);
+            float areaRef = Mathf.Max(4f * aRef * bRef - (4f - Mathf.PI) * rRef * rRef, 1e-3f);
+            coneV.Clear(); coneC.Clear(); coneUV.Clear(); coneT.Clear();
+            const int M = 4 * ConeQuarter;
+            Vector3 Gf = new Vector3(G.x, 0f, G.z), Cf = new Vector3(C.x, 0f, C.z);
+            for (int i = 0; i < ConeRings; i++)
+            {
+                float d = ringD[i], u = d / D, w = Mathf.Min(u, 1f);
+                float a = Mathf.Lerp(gx, bx, w) + pad * u, bb = HalfH(d), R = Mathf.Min(a, bb);
+                ringA[i] = a;
+                Vector3 centre = Gf + (Cf - Gf) * u;
+                centre.y = sea + Centre(d);
+                float area = 4f * a * bb - (4f - Mathf.PI) * R * R;
+                float near = Near(d);
+                float alpha = Mathf.Clamp(ConeAlphaRef * areaRef / Mathf.Max(area, 1e-3f), ConeAlphaMin, ConeAlphaMax) * near;
+                Color col = ConeColor;
+                col.a = alpha;
+                if (QualitySettings.activeColorSpace == ColorSpace.Linear) col = col.linear;   // the shader takes it as linear
+                for (int q = 0; q < 4; q++)
+                {
+                    float sx = q == 0 || q == 3 ? 1f : -1f, sy = q < 2 ? 1f : -1f;
+                    for (int j = 0; j < ConeQuarter; j++)
+                    {
+                        float th = (q + j / (float)(ConeQuarter - 1)) * 0.5f * Mathf.PI;
+                        float x = sx * Mathf.Max(a - R, 0f) + R * Mathf.Cos(th), y = sy * Mathf.Max(bb - R, 0f) + R * Mathf.Sin(th);
+                        coneV.Add(toShip.MultiplyPoint3x4(centre + right * x + Vector3.up * y));
+                        coneC.Add(col);
+                        coneUV.Add(new Vector2(near, 0f));
+                    }
+                }
+                if (i == 0) continue;
+                int r0 = (i - 1) * M, r1 = i * M;
+                for (int j = 0; j < M; j++)
+                {
+                    int j1 = (j + 1) % M;
+                    coneT.Add(r0 + j); coneT.Add(r1 + j); coneT.Add(r0 + j1);
+                    coneT.Add(r0 + j1); coneT.Add(r1 + j); coneT.Add(r1 + j1);
+                }
+            }
+            var mesh = coneMesh[s];
+            mesh.Clear();
+            mesh.SetVertices(coneV);
+            mesh.SetColors(coneC);
+            mesh.SetUVs(0, coneUV);
+            mesh.SetTriangles(coneT, 0, false);
+            mesh.RecalculateBounds();
+
+            // Its outline on the sea: where each lengthwise line of the surface first goes under the mean sea level
+            var water = coneWater[s];
+            water.Clear();
+            for (int j = 0; j < M; j++)
+            {
+                Vector4 hit = new Vector4(0f, 0f, 0f, -1f);
+                for (int i = 1; i < ConeRings; i++)
+                {
+                    Vector3 p0 = coneV[(i - 1) * M + j], p1 = coneV[i * M + j];
+                    if (p0.y <= 0f || p1.y > 0f) continue;
+                    float f = p0.y / (p0.y - p1.y);
+                    Vector3 p = Vector3.Lerp(p0, p1, f);
+                    float a = Mathf.Lerp(ringA[i - 1], ringA[i], f), d = Mathf.Lerp(ringD[i - 1], ringD[i], f);
+                    hit = new Vector4(p.x, 0f, p.z, ConeWaterColor.a * Mathf.Clamp(aRef / Mathf.Max(a, 1e-3f), ConeWaterMin, 1f) * Near(d));
+                    break;
+                }
+                water.Add(hit);
+            }
+            return true;
+
+            // Height of the arc's centre over the sea d m out from the gun line toward the zone: the middle gun's flight,
+            // pinned to the gun line's height at the guns and the zone's centre at the zone; past it the flight on
+            float Centre(float d)
+            {
+                float u = d / D, w = Mathf.Min(u, 1f);
+                return ArcAt(u * Dg) + (1f - w) * (Gh - h0) + w * (Ch - h1);
+            }
+            float HalfH(float d)
+            {
+                float u = d / D;
+                return Mathf.Lerp(gy, by, Mathf.Min(u, 1f)) + pad * Mathf.Min(u, uWater);
+            }
+        }
+
+        /// <summary>The cone's arc: height over the sea at a distance along the middle gun's line (the flight's last slope past its end).</summary>
+        float ArcAt(float along)
+        {
+            int n = arcAlong.Count;
+            int k = 1;
+            while (k < n - 1 && arcAlong[k] < along) k++;
+            float a0 = arcAlong[k - 1], a1 = arcAlong[k];
+            float f = (along - a0) / Mathf.Max(a1 - a0, 1e-4f);
+            return Mathf.LerpUnclamped(arcH[k - 1], arcH[k], Mathf.Max(f, 0f));
+        }
+
+        /// <summary>0 up to <see cref="ConeClear"/> m out from the guns, smoothly 1 over the next <see cref="ConeFade"/> m.</summary>
+        static float Near(float d)
+        {
+            float t = Mathf.Clamp01((d - ConeClear) / ConeFade);
+            return t * t * (3f - 2f * t);
+        }
+
+        /// <summary>The side's cone as last built (it rides with the ship) and its outline on the sea (in the aim's mesh).</summary>
+        void DrawCone(int s, float sea)
+        {
+            if (coneMaterial == null || coneMesh[s] == null) return;
+            Matrix4x4 frame = ConeFrame(sea);
+            // The ship line yellow (the ring's loaded colour, as faint) while the side is ready to fire; light during the
+            // broadside (user 2026-12-14)
+            coneProps ??= new MaterialPropertyBlock();
+            Color edge = cannons.IsReady((Broadside)s) ? LoadedColor : ConeEdgeColor;
+            edge.a = ConeEdgeColor.a;
+            coneProps.SetColor(EdgeColorId, edge);
+            Graphics.RenderMesh(new RenderParams(coneMaterial) { shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false, matProps = coneProps },
+                coneMesh[s], 0, frame);
+            var water = coneWater[s];
+            int n = water.Count;
+            for (int j = 0; j < n; j++)
+            {
+                Vector4 a = water[j], b = water[(j + 1) % n];
+                if (a.w <= 0.003f || b.w <= 0.003f) continue;
+                Vector3 pa = frame.MultiplyPoint3x4(new Vector3(a.x, WaterLift, a.z)), pb = frame.MultiplyPoint3x4(new Vector3(b.x, WaterLift, b.z));
+                Segment(pa, pb, ConeWaterPixels, WithAlpha(ConeWaterColor, Mathf.Min(a.w, b.w)));
+            }
         }
 
         void DrawCandidate(float sea)
@@ -1000,7 +1404,7 @@ namespace SailingGame.Combat
             if (outOfReach) Disc(shown, CandidatePixels, CeilingColor);
             else
             {
-                // Behind the clock (in its centre), filled and faint without an outline: the zone where the side's shots would
+                // Round the clock, filled and faint without an outline: the zone where the side's shots would
                 // go here (its shape now — the dragged one while dragging — as its guns can turn)
                 Vector3 local = ToShip(candidate);
                 local.y = shownHeight;
@@ -1009,8 +1413,10 @@ namespace SailingGame.Combat
                 var box = ZoneBox(candSide, local, shape, sea);   // every frame: it follows the cursor smoothly
                 float r = SpreadRadius(candSide, Flat(box.centre - transform.position));
                 ZoneOutline(candSide, box, AtLeastPixels(box.centre, r), true);
-                Face(candSide, box.centre);
-                Clock(box.centre, CandidateShare * r, Loaded(candSide));   // in the zone's centre
+                // The clock at the crosshair's point (what a press would lock), the zone round it where it really goes (user
+                // 2026-12-14: was in the zone's centre)
+                Face(candSide, box.P);
+                Clock(box.P, CandidateShare * r, Loaded(candSide));
             }
         }
 
@@ -1222,6 +1628,89 @@ namespace SailingGame.Combat
             verts.Add(mid); colors.Add(ZoneFillColor);
             for (int i = 0; i < line.Count; i++) { verts.Add(line[i]); colors.Add(ZoneFillColor); }
             for (int i = 0; i < line.Count; i++) { tris.Add(c0); tris.Add(c0 + 1 + i); tris.Add(c0 + 1 + (i + 1) % line.Count); }
+        }
+
+        const float GhostDash = 5f, GhostGap = 4f;   // the set shape's dashed outline, px
+        const float GhostMinPixels = 7f;           // the set shape never drawn smaller than this radius / half-size on screen, px
+        const int GhostFewDashes = 6;              // a small one: this many dashes round it, as long as the gaps
+        static readonly Color GhostColor = new Color(0.72f, 0.74f, 0.77f, 0.5f);
+
+        /// <summary>
+        /// The minimum shown (user 2026-12-14): when the drawn zone — where the shots really go, widened by the guns' ±6°
+        /// and the ripple shift — is not the shape the player set, the set shape (W both ways, H up from the point, padded by
+        /// the same spread) is drawn inside as a thin dashed "ghost", as the struck-through set height under the ceiling.
+        /// At its real size but never under <see cref="GhostMinPixels"/> px from its middle each way (a point: a small dashed
+        /// circle, 6 dashes round). The same within ~1.5 px — nothing. Also while dragging (the outline stops at the minimum).
+        /// </summary>
+        void SetShape(Broadside side, in Lock l, in Box b, float r)
+        {
+            float px = pixelSize * Vector3.Distance(cam.transform.position, b.P);
+            float tol = Mathf.Max(1.5f * px, 0.1f);
+            float gx0 = -l.shape.x, gx1 = l.shape.x, gy0 = 0f, gy1 = l.shape.y;
+            if (Mathf.Abs(b.x0 - gx0) < tol && Mathf.Abs(b.x1 - gx1) < tol && Mathf.Abs(b.y0 - gy0) < tol && Mathf.Abs(b.y1 - gy1) < tol) return;
+            Face(side, b.P);
+            // At its real size, but never under GhostMinPixels each way from its middle (a point: a small dashed circle)
+            // Per axis: where the set size is the real one, exactly the outline's (same box, same padding); only an axis that
+            // differs gets the on-screen minimum (user 2026-12-14: a zone of the least height had a taller ghost)
+            bool sameX = Mathf.Abs(b.x0 - gx0) < tol && Mathf.Abs(b.x1 - gx1) < tol, sameY = Mathf.Abs(b.y0 - gy0) < tol && Mathf.Abs(b.y1 - gy1) < tol;
+            float x0 = (sameX ? b.x0 : gx0) - r, x1 = (sameX ? b.x1 : gx1) + r, y0 = (sameY ? b.y0 : gy0) - r, y1 = (sameY ? b.y1 : gy1) + r;
+            float m = GhostMinPixels * px;
+            if (!sameX && x1 - x0 < 2f * m) { float c = 0.5f * (x0 + x1); x0 = c - m; x1 = c + m; }
+            if (!sameY && y1 - y0 < 2f * m) { float c = 0.5f * (y0 + y1); y0 = c - m; y1 = c + m; }
+            Capsule(b.P, x0, x1, y0, y1);
+            Dashed(line, px, GhostColor);
+        }
+
+        /// <summary>The closed capsule over a box in the marks' plane (see <see cref="ZoneOutline"/>) into <see cref="line"/>.</summary>
+        void Capsule(Vector3 P, float x0, float x1, float y0, float y1)
+        {
+            float w = x1 - x0, ht = y1 - y0, R = 0.5f * Mathf.Min(w, ht);
+            Vector2 A, B;
+            if (w >= ht) { float y = 0.5f * (y0 + y1); A = new Vector2(x0 + R, y); B = new Vector2(x1 - R, y); }
+            else { float x = 0.5f * (x0 + x1); A = new Vector2(x, y0 + R); B = new Vector2(x, y1 - R); }
+            float a0 = (B - A).sqrMagnitude > 1e-8f ? Mathf.Atan2(B.y - A.y, B.x - A.x) : 0f;
+            line.Clear();
+            const int Half = 24;
+            for (int e = 0; e < 2; e++)
+            {
+                Vector2 c = e == 0 ? B : A;
+                float start = a0 - 0.5f * Mathf.PI + e * Mathf.PI;
+                for (int j = 0; j <= Half; j++)
+                {
+                    float a = start + Mathf.PI * j / Half;
+                    Vector2 q = c + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * R;
+                    line.Add(P + faceRight * q.x + Vector3.up * q.y);
+                }
+            }
+        }
+
+        readonly List<Vector3> dashPts = new List<Vector3>(256);
+
+        /// <summary>A closed loop as dashes of <see cref="GhostDash"/> px with <see cref="GhostGap"/> px gaps (at the loop's distance: <paramref name="px"/> m a pixel).</summary>
+        void Dashed(List<Vector3> loop, float px, Color color)
+        {
+            dashPts.Clear();
+            dashPts.AddRange(loop);
+            int n = dashPts.Count;
+            float dash = GhostDash * px, gap = GhostGap * px, phase = 0f;   // phase: metres into the current dash + gap
+            float perimeter = 0f;
+            for (int i = 0; i < n; i++) perimeter += Vector3.Distance(dashPts[i], dashPts[(i + 1) % n]);
+            if (perimeter < GhostFewDashes * (dash + gap)) dash = gap = perimeter / (2f * GhostFewDashes);   // small: 6 dashes round
+            for (int i = 0; i < n; i++)
+            {
+                Vector3 a = dashPts[i], b = dashPts[(i + 1) % n];
+                float len = Vector3.Distance(a, b), t = 0f;
+                while (t < len)
+                {
+                    bool on = phase < dash;
+                    float left = on ? dash - phase : dash + gap - phase;
+                    float step = Mathf.Min(left, len - t);
+                    if (on) Segment(Vector3.Lerp(a, b, t / len), Vector3.Lerp(a, b, (t + step) / len), ShapePixels, color);
+                    t += step;
+                    phase += step;
+                    if (phase >= dash + gap - 1e-5f) phase = 0f;
+                }
+            }
         }
 
         /// <summary>Where a fan edge ray (flat) crosses the plane through P with normal n: x along faceRight off P (NaN — never).</summary>

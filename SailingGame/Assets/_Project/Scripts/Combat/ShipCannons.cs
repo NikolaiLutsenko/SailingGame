@@ -304,6 +304,18 @@ namespace SailingGame.Combat
             return float.IsInfinity(span) || span <= 1e-4f ? 0f : Mathf.Clamp01((now - start) / span);
         }
 
+        /// <summary>The first gun of a broadside goes off up to this long after the order, s (random, M5.1).</summary>
+        const float RippleStartMax = 0.05f;
+
+        /// <summary>GunLaying (M10.8, the ripple shift): the mean time after the order at which the
+        /// <paramref name="order"/>-th gun of a broadside (0 = the foremost that fires; bow to stern) goes off, s — the means
+        /// of the random start, intervals and hang-fires of <see cref="Fire"/>, nothing drawn.</summary>
+        public float MeanRippleDelay(int order) =>
+            0.5f * RippleStartMax + order * Mathf.Max(0.02f, rippleInterval) + hangFireChance * 0.5f * (hangFireDelay.x + hangFireDelay.y);
+
+        /// <summary>GunLaying (M10.8, the cone): the shot gun <paramref name="gun"/> fired (or fires) last.</summary>
+        public int ShotAmmoIndex(int gun) => shotAmmo != null && gun >= 0 && gun < shotAmmo.Length ? shotAmmo[gun] : selectedAmmo;
+
         /// <summary>Guns of a broadside of this side have not gone off yet.</summary>
         public bool RipplePending(Broadside side) => side != Broadside.Other && firingPending[(int)side] > 0;
 
@@ -1141,7 +1153,7 @@ namespace SailingGame.Combat
             float now = Time.time;
             int loaded = LoadedAmmoIndex(side);   // what is in the guns now; the reload takes the selected kind
             int ship = RngShip, key = RngBroadside(side);   // this ship's own broadside: the key of its throws (M20.12)
-            float t = BattleRng.RangeAt(ship, BattleRng.Src.Ripple, 0f, 0.05f, key, -1), last = 0f;
+            float t = BattleRng.RangeAt(ship, BattleRng.Src.Ripple, 0f, RippleStartMax, key, -1), last = 0f;
             int guns = 0;
             for (int i = 0; i < cannons.Length; i++)
                 if (cannons[i].side == side && cannons[i].pivot != null && !destroyed[i] && manned[i] && !IsDrowned(i)) guns++;
