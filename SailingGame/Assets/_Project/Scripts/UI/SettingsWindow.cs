@@ -188,7 +188,7 @@ namespace SailingGame.UI
                 any = true;
                 var note = ShipAI.NoteOf(f);
                 bool on = (shown & f) != 0;
-                string name = "  " + (note != null ? note.name : f.ToString());
+                string name = "  " + (note != null ? $"{note.name}   [{f}]" : f.ToString());   // the code name too: the arena, logs and docs use it
                 if (!ShipAI.FixesByKey && ((ShipAI.ChosenFixes ^ ShipAI.DefaultFixes) & f) != 0) name += "   (з наступного бою)";
                 if (draw)
                 {
