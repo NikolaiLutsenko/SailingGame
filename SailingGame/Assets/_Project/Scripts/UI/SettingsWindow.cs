@@ -25,6 +25,19 @@ namespace SailingGame.UI
 
         const float rowH = 36f;
 
+        /// <summary>The battle's controls in short (user 2026-12-14, #114 #127 #154), at the top of the window.</summary>
+        const string Controls =
+            "• Миша над морем — точка прицілу. Колесо — її висота (крок 2 м), Ctrl + колесо — відстань камери.\n" +
+            "• ЛКМ — постріл однією гарматою в перехрестя; затиснута ЛКМ — черга.\n" +
+            "• Q / E — залп лівим / правим бортом у його зону.\n" +
+            "• ПКМ (клік) — закріпити зону борту; ще клік на закріпленому борті — зняти (зона знову йде за мишею, поза віялом її не видно).\n" +
+            "• ПКМ з протягуванням — форма зони: вбік — ширша, вгору — вища.\n" +
+            "• Tab — ворог під курсором у фокус (червоний шпиль з упередженням, стрілка, коли він за кадром); без ворога під курсором — зняти фокус.\n" +
+            "• Клік колесом — вид з палуби й назад; затиснуте колесо — обертати камеру. З палуби миша водить точку, затиснутий Alt — вільний курсор.\n" +
+            "• Кожна гармата заряджається окремо; Q / E блимає, коли борт майже заряджений. Кільце прицілу — гармати борту: жовта заряджена, біла блимає — наступна для ЛКМ; червоне блимання — нема чим стріляти.\n" +
+            "• Зона — куди наведено гармати, конус — куди полетять ядра. Червоне біля прицілу — межа стелі чи дальності.\n" +
+            "• Caps Lock більше нічого не робить; у бою камера за ворогом не повертається.";
+
         bool open;
         Vector2 scroll;
         GUIStyle title, label, value, button, chosen, done, toggle, hint, section;
@@ -47,6 +60,7 @@ namespace SailingGame.UI
         public static void Close()
         {
             if (!IsOpen) return;
+            if (AimSettingsWindow.IsOpen) { AimSettingsWindow.Close(); return; }   // Esc / Back: its own window first
             instance.open = false;
             GameSettings.Save();
         }
@@ -73,14 +87,15 @@ namespace SailingGame.UI
 
         void OnGUI()
         {
-            if (!open || StatsWindow.IsOpen) return;
+            if (!open || StatsWindow.IsOpen || AimSettingsWindow.IsOpen) return;
             Styles();
             GUI.depth = -200;
 
-            // fixesAt: below the last row (9 rows of 50, two toggles with hints of 80 each, the last one's hint)
-            const float w = 560f, pad = 30f, step = 50f, top = 64f, bottom = 80f, fixesAt = 650f;
+            // fixesAt: below the last row (the aiming button and 9 rows of 50, two toggles with hints of 80 each, the last one's hint)
+            const float w = 640f, pad = 30f, step = 50f, top = 64f, bottom = 80f, fixesAt = 700f;
             float inner = w - 2f * pad;
-            float content = fixesAt + Fixes(0f, pad, inner, false) + 10f;
+            float guide = 30f + hint.CalcHeight(new GUIContent(Controls), inner) + 14f;   // the controls over the rows
+            float content = guide + fixesAt + Fixes(0f, pad, inner, false) + 10f;
             float h = Mathf.Min(top + content + bottom, Screen.height - 20f);
             var box = new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
             var color = GUI.color; GUI.color = Back;
@@ -91,7 +106,12 @@ namespace SailingGame.UI
             // the rows scroll when the screen is too low for them all (the fixes' section grows with the fixes on trial)
             var view = new Rect(box.x, box.y + top, w, h - top - bottom);
             scroll = GUI.BeginScrollView(view, scroll, new Rect(0f, 0f, w - 20f, content));
-            var row = new Rect(pad, 0f, inner, rowH);
+            GUI.Label(new Rect(pad, 0f, inner, 28f), "Керування в бою", section);
+            GUI.Label(new Rect(pad, 30f, inner, guide - 44f), Controls, hint);
+            var row = new Rect(pad, guide, inner, rowH);
+            // The aiming aids' own window (#154)
+            if (GUI.Button(row, "Налаштування прицілювання…", button)) AimSettingsWindow.Open();
+            row.y += step;
             var right = Right(row, "Гучність");
             float volume = GUI.HorizontalSlider(new Rect(right.x, right.y + 12f, right.width - 64f, 16f), GameSettings.Volume, 0f, 1f);
             if (volume != GameSettings.Volume) GameSettings.Volume = volume;
@@ -153,7 +173,7 @@ namespace SailingGame.UI
             GUI.Label(new Rect(row.x, row.y + rowH - 4f, row.width, 40f),
                 "Кожен бій з мапою на диску: Esc — вибрати й одразу почати, ★ — закріпити. Мапа з диска замість генерації.", hint);
 
-            Fixes(fixesAt, pad, inner, true);
+            Fixes(guide + fixesAt, pad, inner, true);
             GUI.EndScrollView();
 
             if (GUI.Button(new Rect(box.x + pad, box.yMax - 62f, w - 2f * pad, 44f), "Назад  (Esc)", done)) Close();

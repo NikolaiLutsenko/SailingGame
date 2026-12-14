@@ -133,6 +133,7 @@ namespace SailingGame.Combat
         bool hasCandidate, outOfReach;
         Vector3 candidate;        // on the water, world
         Broadside candSide = Broadside.Other;
+        bool cursorInFan = true;   // the cursor over a side's fan (hysteresis as the system cursor's); off it a lock not pinned is hidden
         float shownHeight, ceiling;
         Vector3 solvedAt;
         float solvedTime = float.NegativeInfinity;
@@ -348,6 +349,7 @@ namespace SailingGame.Combat
                 if (deckLocked && deckSettle <= 0) deckDelta = mouse.delta.ReadValue();
                 else if (deckSettle > 0) deckSettle--;
                 deckCursor += deckDelta;
+                cursorInFan = true;   // from the deck the point is the cursor, always in a fan
                 pos = deckCursor;   // the RMB gesture's pixels: the mouse's moves summed
             }
             else
@@ -357,6 +359,7 @@ namespace SailingGame.Combat
                 // the UI, outside the fans and out of battle (user 2026-12-14). Hysteresis at the fan's edge: hidden once the
                 // whole cross of CursorEdgePixels round the cursor is in, shown once none of it is
                 bool inFan = cursorHidden ? InFanAny(pos, sea) : InFanAll(pos, sea);
+                cursorInFan = inFan;
                 HideCursor(free && ((pressing && mouse.rightButton.isPressed) || inFan));
             }
 
@@ -439,6 +442,10 @@ namespace SailingGame.Combat
         /// kept) up to <see cref="SolveRateMoving"/> times a second, so its guns are ordered there and its convergence (M5.6)
         /// sees the moves as any move of the aim. Not while an RMB press / drag is making a shape (the gestures as ever).
         /// </summary>
+        /// <summary>A side's lock drawn: pinned, or following the crosshair while the cursor is over that side's fan (user
+        /// 2026-12-14: the aim not pinned hidden once the mouse leaves the fan).</summary>
+        bool Shown(int s) => pinned[s] || (cursorInFan && hasCandidate && (int)candSide == s) || (pressing && s == (int)dragSide);
+
         void FollowCrosshair(float sea)
         {
             if (!hasCandidate || outOfReach || pressing) return;
@@ -1024,7 +1031,7 @@ namespace SailingGame.Combat
                 float yaw = to.sqrMagnitude > 1e-4f ? Mathf.Clamp(Vector3.SignedAngle(cannons.FireLine(g), to, Vector3.up), -T, T) : 0f;
                 Vector3 dir = cannons.FireLine(g, yaw);
                 Vector3 q = m + dir * Vector3.Dot(p - m, dir);
-                if (ripple) q += RippleShift(q, cannons.MeanRippleDelay(order)) + landOff[(int)side];
+                if (ripple && AimAssist.Drift) q += RippleShift(q, cannons.MeanRippleDelay(order)) + landOff[(int)side];   // #154: the drift can be off
                 order++;
                 Face(side, b.P);   // ShapePoint turned it to the gun's point
                 float x = AlongX(b.P, q), y = p.y - b.P.y;
@@ -1337,7 +1344,7 @@ namespace SailingGame.Combat
         {
             int s = (int)side;
             var l = locks[s];
-            if (!l.set) { landOff[s] = Vector3.zero; return; }
+            if (!l.set || !AimAssist.Drift) { landOff[s] = Vector3.zero; return; }
             if (Time.unscaledTime - landAt[s] < 1f / LandRate) return;
             landAt[s] = Time.unscaledTime;
             int i = MiddleGunIndex(side);
@@ -1406,7 +1413,7 @@ namespace SailingGame.Combat
             // down to the water; round it a thin grey outline of the zone. While dragging, that side's lock shows the new shape
             for (int s = 0; s < 2; s++)
             {
-                if (!locks[s].set) continue;
+                if (!locks[s].set || !Shown(s)) continue;
                 var side = (Broadside)s;
                 var l = pressing && dragShown && side == dragSide ? dragPreview : locks[s];
                 if (!l.set) l = locks[s];
@@ -1420,7 +1427,7 @@ namespace SailingGame.Combat
                 w.y = sea + WaterLift;
                 Segment(w, p, LinePixels, WithAlpha(AimLineColor, 0.7f));
                 float r = AtLeastPixels(p, SpreadRadius(side, Flat(p - transform.position)));
-                ZoneOutline(side, box, r, false);
+                if (AimAssist.ZoneOutline) ZoneOutline(side, box, r, false);
                 SetShape(side, l, box, r);
                 Face(side, p);
                 GunRing(p, r, side);
@@ -1431,7 +1438,7 @@ namespace SailingGame.Combat
             if (coneOn)
                 for (int s = 0; s < 2; s++)
                 {
-                    if (!locks[s].set || !ConeTime((Broadside)s) || (pressing && s == (int)dragSide)) coneShown[s] = false;   // no lock, reloading, a new aim being made: no cone
+                    if (!locks[s].set || !Shown(s) || !ConeTime((Broadside)s) || (pressing && s == (int)dragSide)) coneShown[s] = false;   // no lock, reloading, a new aim being made: no cone
                     if (coneShown[s]) DrawCone(s, sea);
                 }
             // The picked gun's flight to the crosshair, a thin arc (user 2026-12-14), from any view
@@ -1439,7 +1446,7 @@ namespace SailingGame.Combat
             LeadSpike(sea);
             if (hasCandidate && !dragShown) DrawCandidate(sea);   // stretching a zone: the cursor's aim hidden (user 2026-12-14)
             scaleLabels.Clear();
-            if (deckView && hasCandidate && !dragShown) RangeScale(sea);
+            if (deckView && hasCandidate && !dragShown && AimAssist.DeckScale) RangeScale(sea);
             mesh.Clear();
             if (verts.Count == 0) return;
             // Each vertex slides along its own view ray toward the camera: the same place on screen, only nearer in depth,
@@ -1499,7 +1506,7 @@ namespace SailingGame.Combat
             return 0f;
         }
 
-        const bool coneOn = true;   // the broadside's cone: accepted 2026-12-14 (was the trial flag AimCone)
+        static bool coneOn => AimAssist.Cone || AimAssist.ConeLines;   // the broadside's cone: its surface or its lines (#154)
         Material coneMaterial;
         bool coneNoShader;
         readonly Mesh[] coneMesh = new Mesh[3];   // port, starboard, the single gun (step 6)
@@ -1539,7 +1546,7 @@ namespace SailingGame.Combat
             int key = System.HashCode.Combine(Mathf.RoundToInt(lc.x * 10f), Mathf.RoundToInt((b.centre.y - sea) * 10f), Mathf.RoundToInt(lc.z * 10f),
                                               Mathf.RoundToInt((b.x1 - b.x0) * 10f), Mathf.RoundToInt((b.y1 - b.y0) * 10f), Mathf.RoundToInt(pad * 20f),
                                               System.HashCode.Combine(cannons.LoadedAmmoIndex(side), cannons.FirableCount(side),
-                                                  Mathf.RoundToInt(LocalVelocity().z * 4f), Mathf.RoundToInt(YawRate() * 4f)));   // her way bends it
+                                                  Mathf.RoundToInt(LocalVelocity().z * 4f), Mathf.RoundToInt(YawRate() * 4f), AimAssist.Drift));   // her way bends it (#154: if shown)
             float now = Time.unscaledTime;
             if (coneShown[s] && (key == coneKey[s] || now - coneBuilt[s] < ConeRebuild)) return;
             using var perf = PerfTimer.Measure("GunLaying.Cone");
@@ -1645,7 +1652,7 @@ namespace SailingGame.Combat
                 Vector3 centre = Gf + (Cf - Gf) * u;
                 // Bent as the ball's flight is (user 2026-12-14): the ship's way it keeps carries it sideways — the mean arc's
                 // swing off its chord, the ends where they are
-                centre += across * (ArcAt(u * Dg, arcLat) - Mathf.Lerp(l0, l1, Mathf.Min(u, 1f)));
+                if (AimAssist.Drift) centre += across * (ArcAt(u * Dg, arcLat) - Mathf.Lerp(l0, l1, Mathf.Min(u, 1f)));
                 centre.y = sea + Centre(d);
                 float area = 4f * a * bb - (4f - Mathf.PI) * R * R;
                 float near = Near(d);
@@ -1746,12 +1753,13 @@ namespace SailingGame.Combat
             var props = coneProps[s] ??= new MaterialPropertyBlock();
             Color edge = cannons.CanBroadside((Broadside)s) ? LoadedColor : ConeEdgeColor;
             edge.a = ConeEdgeColor.a;
-            props.SetColor(EdgeColorId, edge);
             // From the deck the surface itself is not drawn, only where it cuts a ship (and its line on the water, below)
-            props.SetFloat(SurfaceShareId, deckView ? 0f : 1f);
+            props.SetFloat(SurfaceShareId, deckView || !AimAssist.Cone ? 0f : 1f);
+            if (!AimAssist.ConeLines) edge.a = 0f;   // #154: the line where it cuts a ship off with the water's
+            props.SetColor(EdgeColorId, edge);
             AimOverlay.Draw(coneMesh[s], coneMaterial, frame, props);
             var water = coneWater[s];
-            int n = water.Count;
+            int n = AimAssist.ConeLines ? water.Count : 0;
             for (int j = 0; j < n; j++)
             {
                 Vector4 a = water[j], b = water[(j + 1) % n];
@@ -1800,7 +1808,7 @@ namespace SailingGame.Combat
                 // From the deck only the clock: the filled zone hid half the narrow view (user 2026-12-14)
                 // Not pinned: the side's lock follows the crosshair and is the mark (its thin outline and ring)
                 if (!pinned[(int)candSide] && locks[(int)candSide].set) return;
-                if (!deckView) ZoneOutline(candSide, box, AtLeastPixels(box.centre, r), true);
+                if (!deckView && AimAssist.ZoneOutline) ZoneOutline(candSide, box, AtLeastPixels(box.centre, r), true);
                 // At the crosshair's point (what a press would lock): a thin cross and the ring of the side's guns, the same
                 // from the deck and from behind (user 2026-12-14: the filled clock hid the view from the deck)
                 Face(candSide, box.P);
@@ -1820,6 +1828,7 @@ namespace SailingGame.Combat
         void Crosshair(Vector3 c)
         {
             hasRangeTip = false;
+            if (!AimAssist.CrossLines) return;   // #154
             if (FanAt(candSide, c.y, out Vector3 p0, out Vector3 p1, out Vector3 d0, out Vector3 d1) && FanParam(c, p0, p1, d0, d1, out float t, out float r) && r <= fanOuter)
             {
                 Vector3 from = Vector3.Lerp(p0, p1, t), dir = Vector3.Slerp(d0, d1, t);
@@ -2388,12 +2397,17 @@ namespace SailingGame.Combat
         /// ball as fired now: laid on the crosshair, carried off it by the ship's way.</summary>
         void SingleArc()
         {
+            if (!AimAssist.SingleArc) return;   // #154
             var c = cannons.cannons[singleGun];
             if (float.IsNaN(sElev[singleGun])) return;
             var ammo = cannons.LoadedAmmo(c.side);
             cannons.LayFor(c, ammo, singlePoint, out float e, out float yaw, sElev[singleGun]);
             arcPts.Clear();
-            cannons.Predict(c, ammo, e, 0f, yaw, out _, out _, arcPts, 0.05f);
+            cannons.Predict(c, ammo, e, 0f, yaw, out _, out float tEnd, arcPts, 0.05f);
+            // Without the drift (#154): each point less the ship's way carried over its time (sampled every 0.05 s, the last at the end)
+            if (!AimAssist.Drift)
+                for (int j = 1; j < arcPts.Count; j++)
+                    arcPts[j] -= RippleShift(arcPts[j], j == arcPts.Count - 1 ? tEnd : j * 0.05f);
             if (arcPts.Count > 1) Ribbon(arcPts, false, ArcPixels, WithAlpha(CandidateColor, 0.6f));
         }
 
@@ -2416,8 +2430,11 @@ namespace SailingGame.Combat
             e.y = sea;
             hasFocus = true;
             focusPoint = e;
+            var mode = AimAssist.EnemyMark;   // #154: off, on her centre, or with the lead
+            if (mode == AimAssist.EnemyMarkMode.Off) return;
             float now = Time.unscaledTime;
-            if (now - leadAt > 0.1f)
+            if (mode == AimAssist.EnemyMarkMode.Centre) { leadOffset = Vector3.zero; leadAt = float.NegativeInfinity; }
+            else if (now - leadAt > 0.1f)
             {
                 leadAt = now;
                 if (!LeadOf(enemy, e, sea, out leadOffset)) { leadOffset = new Vector3(float.NaN, 0f, 0f); return; }
@@ -2497,7 +2514,7 @@ namespace SailingGame.Combat
                 Big(() => Shadowed(new Rect(x + 8f, Screen.height - y - 13f, 160f, 26f), $"{leadRange:F0} м", LeadColor));
                 return;
             }
-            if (seen) return;
+            if (seen || !AimAssist.Arrow) return;
             // Off the screen: from the screen's centre toward it (behind the camera: mirrored), on the edge
             Vector3 f = cam.WorldToScreenPoint(focusPoint);
             Vector2 c = new Vector2(Screen.width, Screen.height) * 0.5f, d = new Vector2(f.x, f.y) - c;
@@ -2606,7 +2623,7 @@ namespace SailingGame.Combat
             // Beside each locked ring: how converged its side is (M5.6) and its reload (user 2026-12-14: by the ring, not the cross)
             for (int s = 0; s < 2; s++)
             {
-                if (!locks[s].set) continue;
+                if (!locks[s].set || !Shown(s)) continue;
                 Vector3 p = lockMark[s];   // the zone's centre, as drawn
                 Vector3 sp = cam.WorldToScreenPoint(p);
                 if (sp.z <= 0f) continue;
@@ -2645,9 +2662,9 @@ namespace SailingGame.Combat
                 GUI.DrawTexture(strike, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, CeilingColor, 0f, 0f);
                 Shadowed(new Rect(at.x + sw, at.y, at.width, at.height), $" {shownHeight:F0} м", Color.white);
             }
-            else Shadowed(at, $"{shownHeight:F0} м", Color.white);
+            else if (AimAssist.Labels) Shadowed(at, $"{shownHeight:F0} м", Color.white);
             // The range by the crosshair's mark, under its height (user 2026-12-14: at the arc's end it went unseen)
-            if (!outOfReach)
+            if (!outOfReach && AimAssist.Labels)
                 Shadowed(new Rect(at.x, at.y + 15f, 300f, 20f), $"{(hasRangeTip ? rangeShown : Flat(candidate - transform.position)):F0} м", CrossLabelColor);
             // The deck view's range scale: the point's range by its mark, the ticks' ranges where they don't crowd it or each other
             if (scaleLabels.Count > 0)
