@@ -16,6 +16,9 @@ namespace SailingGame.Weather
         [Tooltip("Weather states that can happen here (the north has no hurricanes)")]
         public WeatherState[] allowedStates = new WeatherState[0];
 
+        [Tooltip("No map at all: the battle is in the open sea, only the sea and the weather (M21.1.1)")]
+        public bool openSea;
+
         [Header("Sun")]
         [Tooltip("Latitude, degrees north")]
         [Range(0f, 80f)] public float latitude = 45f;

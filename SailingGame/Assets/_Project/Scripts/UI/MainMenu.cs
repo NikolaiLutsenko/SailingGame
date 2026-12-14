@@ -115,7 +115,7 @@ namespace SailingGame.UI
             WeatherBiome biome = null;
             if (db != null)
             {
-                var all = System.Array.FindAll(db.biomes, b => b != null);
+                var all = System.Array.FindAll(db.biomes, b => b != null && !b.openSea);   // the menu shows land (M21.1.1)
                 if (all.Length > 0) biome = all[Random.Range(0, all.Length)];
             }
             bool ice = biome != null && biome.name == "Northern";

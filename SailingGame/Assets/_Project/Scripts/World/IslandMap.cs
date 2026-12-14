@@ -255,6 +255,21 @@ namespace SailingGame.World
 
         public void PrepareBattle(Vector3 player, IList<Vector3> others)
         {
+            OpenSea = nextOpen;
+            if (nextOpen)
+            {
+                // M21.1.1: the open sea — no map is taken or made; the last battle's islands (if any) go out of sight and
+                // out of every reckoning (GroundAt and the sea chart read "off the map" there)
+                LastSpotFound = true;
+                if (Map != null)
+                {
+                    Offset = new Vector3(player.x + Map.size * 20f, 0f, player.z);
+                    PlaceTerrain();
+                }
+                Debug.Log("[Map] open sea: no islands in this battle");
+                Changed?.Invoke(this);
+                return;
+            }
             if (newMapEachBattle || Map == null || takeNext) Apply(TakeNext());
             takeNext = false;
             if (Map == null) return;
@@ -624,7 +639,21 @@ namespace SailingGame.World
         /// <summary>Makes sure a next map is being made (Play only).</summary>
         public void EnsureNext()
         {
-            if (Application.isPlaying && pending == null && !SeededOnly) StartNext();
+            if (Application.isPlaying && pending == null && !SeededOnly && !nextOpen) StartNext();
+        }
+
+        /// <summary>M21.1.1: the open-sea biome is chosen — the next battle has no map (none is made for it).</summary>
+        public bool NextOpenSea => nextOpen;
+        bool nextOpen;
+        /// <summary>The battle now being fought is in the open sea (no map placed for it).</summary>
+        public bool OpenSea { get; private set; }
+
+        /// <summary>Open sea or a map for the next battles; back to a map: one is begun if none is ready.</summary>
+        public void SetNextOpenSea(bool on)
+        {
+            if (nextOpen == on) return;
+            nextOpen = on;
+            if (!on) EnsureNext();
         }
 
         /// <summary>The next battle's map from this seed (0 = a random one); the next battle takes it.</summary>
