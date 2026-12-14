@@ -61,7 +61,7 @@ namespace SailingGame.Ocean
         [Tooltip("Tile size of each cascade, meters (large, medium, small)")]
         public Vector3 lengthScales = new Vector3(500f, 85f, 12f);
         [Tooltip("Share of the smallest cascade (ripples) in the surface normal; 2026-12-10, the user: too much fine ripple (1 → 0.7 → 0.6)")]
-        [Range(0f, 1f)] public float rippleNormal = 0.6f;
+        [Range(0f, 1f)] public float rippleNormal = 0.48f;
         public int seed = 1;
 
         [Header("Foam")]
