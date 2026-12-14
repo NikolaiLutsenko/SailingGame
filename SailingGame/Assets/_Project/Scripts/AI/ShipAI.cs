@@ -435,6 +435,8 @@ namespace SailingGame.AI
             // #152 (2026-12-14), rejected by the user, code removed — no effect on the fire rate or the wins in the runs:
             // HelmTrack (1 << 6, #133, M6.7.1), SailBrake (1 << 14, M6.7.3), VolleyThenRepair (1 << 15, M6.14.1),
             // FightRepair (1 << 16, M6.14.2), BreakCircle (1 << 17, M6.7.4).
+            // #152 (accepted by the user 2026-12-14, v50): ReachStuck (1 << 18) — plain code now: a shot that does not reach
+            // her from a side lying toward her is drawn (M6.4).
             // The bits of the values left are kept as they were (PlayerPrefs keep names; the arena draws in value order).
         }
 
@@ -1132,7 +1134,7 @@ namespace SailingGame.AI
             returnFireOn = false; returnFireLogAt = -99f;
             planFireAt = -1f; planFireSide = -1; planClockLogAt = -99f;   // #133 (PlanClock)
             mastDownUntil = -99f; herFallenSeen = 0;
-            outOfReachSince = -1f;
+            outOfReachSince = -1f; reachStuckSince[0] = reachStuckSince[1] = -1f;
             headingHeldUntil = -1f; turnSailPick = turnSailUntil = -1f; stationFarUntil = -1f; stationFar = false;
             choiceHeld = choiceNote = float.NaN; choiceAt = choiceLogAt = -99f;   // #142 (HeadingCost)
             fireNoticed = -1f;
@@ -3709,6 +3711,7 @@ namespace SailingGame.AI
             // shot by the axis in metres, the same for every ship (RoundRange) — it was from her table, and a frigate's
             // lighter guns against a smaller hull gave the same captain ~60 m less (far: 237 m frigate, 298 m line)
             float far = k == AmmoKind.Round ? Mathf.Min(RoundRange, top) : Mathf.Lerp(bestRange[(int)k] * Cap.RangeScale, top * 0.95f, Cap.FarRange);
+            if (k != AmmoKind.Round) far = Mathf.Min(far, range[(int)k] * 0.88f);   // M6.4 (#152, v50): not at the very edge of its reach
             // Anger draws him in (up to 30%); a far fighter only half as much (v33: his range is his manner, anger or not)
             float own = Mathf.Clamp(far * moodRange * memRange * (dodgeGuard ? 0.85f : 1f) * (1f - 0.3f * Anger * (1f - 0.5f * Cap.FarRange)), 50f, top);
             // A close fighter (the Range axis under its middle) wants round shot's range part of the way to grape's (M6.4)
@@ -6291,6 +6294,17 @@ namespace SailingGame.AI
                     noShot[s] = "redrawing";
                     continue;
                 }
+                // M6.4 (#152, v50): the shot in this side does not reach her and the range is not closing
+                if (a.kind != ammo && ReachStuckTick(s, a.kind) && helm.Redraw(side))
+                {
+                    drawnOutAt[s] = Time.time; reachStuckSince[s] = -1f;
+                    float dNow = Flat(target.transform.position - transform.position).magnitude;
+                    if (log) Debug.Log($"[AI] {name}: decision — {side}: draws the {a.kind} (reaches {range[(int)a.kind] * 0.95f:F0} m, the enemy at {dNow:F0} m " +
+                                       $"for {ReachStuckAfter:F0} s, closing {closingSmooth:F1} m/s), loads {ammo}");
+                    Think($"рішення — {Ua(side)}: {Ua(a.kind)} не дістає ({dNow:F0} м) і дистанція не скорочується — заряджає {Ua(ammo)}");
+                    noShot[s] = "redrawing";
+                    continue;
+                }
                 if (a.kind != ammo && !GrapeCooling(s) && ShouldRedraw(a.kind) && helm.Redraw(side))
                 {
                     drawnOutAt[s] = Time.time;
@@ -6612,6 +6626,23 @@ namespace SailingGame.AI
         }
 
         float outOfReachSince = -1f;
+
+        /// <summary>M6.4 (#152, v50; run sea_clean 2026-12-14: he lay broadside with chain at 420-430 m of its 406, grape at
+        /// 310-330 m of its 290, up to 113 s — neither "far out" (reach × 1.1) nor "the range opens" drew it). Side s
+        /// (toward her) holds a shot that does not reach her, she is in reach of the chosen one, and the range is not
+        /// closing (smoothed, under 1.5 m/s) — for ReachStuckAfter s: the shot is drawn. Run sea_rs: 48 draws in 192 battles.</summary>
+        bool ReachStuckTick(int s, AmmoKind loaded)
+        {
+            Vector3 to = Flat(target.transform.position - transform.position);
+            float dist = to.magnitude;
+            bool herSide = (Vector3.Dot(to, transform.right) > 0f) == (s == (int)Broadside.Starboard);
+            bool stuck = herSide && dist > range[(int)loaded] * 0.95f && dist <= range[(int)ammo] * 0.95f && closingSmooth < 1.5f;
+            if (!stuck) { reachStuckSince[s] = -1f; return false; }
+            if (reachStuckSince[s] < 0f) reachStuckSince[s] = Time.time;
+            return Time.time - reachStuckSince[s] > ReachStuckAfter;
+        }
+        readonly float[] reachStuckSince = { -1f, -1f };
+        const float ReachStuckAfter = 10f;
 
         /// <summary>His wanted range at the last tactics pass (Think), for the grape reckoning below — no new reckoning, no roll.</summary>
         float idealSeen = 200f;
