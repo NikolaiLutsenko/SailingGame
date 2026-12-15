@@ -6,9 +6,11 @@ Shader "SailingGame/Ocean"
         _DeepColor ("Deep Color", Color) = (0.01, 0.07, 0.16, 1)
         _ScatterColor ("Scatter Color (light inside water)", Color) = (0.0, 0.42, 0.42, 1)
         _BubbleColor ("Bubble Color", Color) = (0.0, 0.3, 0.32, 1)
-        _WavePeakScatter ("Wave Peak Scatter (backlit crests)", Range(0, 5)) = 2.5
-        _FaceScatter ("Wave Face Scatter (turquoise crests)", Range(0, 3)) = 1.0
-        _ViewScatter ("View Scatter (wave faces)", Range(0, 2)) = 0.45
+        // These defaults are the game's numbers: Create Game Scene makes Ocean.mat anew from them, tuning kept only in the
+        // .mat is lost. The scatters here and _SunWater: x0.8 on 2026-12-14 (the user, MECHANICS.md M8.10)
+        _WavePeakScatter ("Wave Peak Scatter (backlit crests)", Range(0, 5)) = 2
+        _FaceScatter ("Wave Face Scatter (turquoise crests)", Range(0, 3)) = 0.8
+        _ViewScatter ("View Scatter (wave faces)", Range(0, 2)) = 0.36
         _BubbleDensity ("Bubble Density", Range(0, 1)) = 0.25
         _ScatterHeightScale ("Scatter Height Scale (m)", Float) = 1.5
 
@@ -28,7 +30,7 @@ Shader "SailingGame/Ocean"
 
         [Header(Sunlit water)]
         _SunWaterColor ("Sunlight Coming Back Out Of The Water", Color) = (0.01, 0.036, 0.042, 1)
-        _SunWater ("Sunlit Water Strength", Range(0, 4)) = 1
+        _SunWater ("Sunlit Water Strength", Range(0, 4)) = 0.8
         _SkyWater ("... And Of The Sky's Light (shade too)", Range(0, 4)) = 1
 
         [Header(Foam)]
