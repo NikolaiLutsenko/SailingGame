@@ -2763,13 +2763,15 @@ namespace SailingGame.Combat
                 float rPx = Mathf.Max(MinMarkPixels, SpreadRadius(side, Flat(p - transform.position)) / (pixelSize * sp.z));
                 float reload = cannons.ReloadRemaining(side);
                 string wont = cannons.FirableCount(side) == 0 ? cannons.WontFireReason(side) : null;
-                // Left of the ring (user 2026-12-14): the key, the convergence over it, the reload under it — all right-aligned
+                // Left of the ring (user 2026-12-14): the key, the convergence over it, the reload under it — all right-aligned;
+                // on the pad no key (user 2026-12-15: R2 fires either side), the two rows together
                 var info = new Color(0.9f, 0.92f, 0.95f, 0.95f);
                 float lx = sp.x - rPx - 308f, cy = Screen.height - sp.y;
-                Big(() => Shadowed(new Rect(lx, cy - 12f, 300f, 24f), KeyOf(side), KeyShown(side), TextAnchor.MiddleRight), KeySize);
-                Shadowed(new Rect(lx, cy - 12f - 18f, 300f, 18f), $"aim {cannons.Convergence(side) * 100f:F0}%", info, TextAnchor.MiddleRight);
+                float keyHalf = SailingGame.Core.PadInput.UsingPad ? 0f : 12f;
+                if (keyHalf > 0f) Big(() => Shadowed(new Rect(lx, cy - 12f, 300f, 24f), KeyOf(side), KeyShown(side), TextAnchor.MiddleRight), KeySize);
+                Shadowed(new Rect(lx, cy - keyHalf - 18f, 300f, 18f), $"aim {cannons.Convergence(side) * 100f:F0}%", info, TextAnchor.MiddleRight);
                 string under = wont ?? (reload > 0f ? $"{Mathf.Ceil(reload):F0} s" : null);
-                if (under != null) Shadowed(new Rect(lx, cy + 12f, 300f, 18f), under, info, TextAnchor.MiddleRight);
+                if (under != null) Shadowed(new Rect(lx, cy + keyHalf, 300f, 18f), under, info, TextAnchor.MiddleRight);
             }
             // The lead's range over everything (the spike itself hides behind ships): beside the spike, on its part in view
             // (user 2026-12-14); the enemy in focus off the screen — an arrow at the edge toward it, with its range
