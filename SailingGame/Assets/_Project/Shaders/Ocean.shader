@@ -104,6 +104,7 @@ Shader "SailingGame/Ocean"
             half4 _IceReflectColor;
             float _MirrorSteps;
         CBUFFER_END
+        float _OceanShoalFoam;   // global: the shoaling foam's coverage (IslandMap, SEA window; M8.12)
         // M19.26 (global, IslandMap.PushSeabedCut): x = the length of water (m) past which nothing of the sea floor
         // shows (0 = as before); the terrain does not draw the floor a little past it
         float4 _SeabedCut;
@@ -152,12 +153,13 @@ Shader "SailingGame/Ocean"
                 float2 baseXZ     : TEXCOORD1;
                 float  height     : TEXCOORD2;
                 float  fogCoord   : TEXCOORD3;
+                float  windH      : TEXCOORD4;   // #164: the wind waves' height over the long waves' base (crests' glow, foam)
             };
 
             Varyings vert(Attributes v)
             {
                 Varyings o;
-                o.positionWS = OceanDisplacedWorldPos(v.positionOS.xyz, o.baseXZ, o.height);
+                o.positionWS = OceanDisplacedWorldPos(v.positionOS.xyz, o.baseXZ, o.height, o.windH);
                 o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.fogCoord = ComputeFogFactor(o.positionCS.z);
                 o.positionCS = OceanPinToFarPlane(o.positionCS);
@@ -514,7 +516,11 @@ Shader "SailingGame/Ocean"
 
                 // --- Subsurface scattering (Atlas, GDC 2019)
                 half3 ambient = SampleSH(float3(0, 1, 0));
-                float h = max(0.0, i.height) / max(_ScatterHeightScale, 0.01);
+                // #164: the glow is for the wind's thin crests, not the swell's: the shorter cascades' height alone
+                // (windH, from the vertex). Tried before: the long cascade blurred over ~60 m (left a fifth to a third of
+                // the swell glowing), the swell's 16 strongest waves summed in the vertex (bands of foam and glow)
+                float3 isle = OceanIslandSample(i.baseXZ);
+                float h = max(0.0, i.windH) * 1.1 / max(_ScatterHeightScale, 0.01);   // ×1.1: the wind waves alone lost ~10% (#164)
                 float k1 = _WavePeakScatter * h * pow(saturate(dot(L, -V)), 4.0) * pow(saturate(0.5 - 0.5 * dot(L, N)), 3.0);
                 float k2 = _ViewScatter * pow(abs(NdotV), 2.0);
                 float k3 = _BubbleDensity * NdotL;
@@ -527,7 +533,6 @@ Shader "SailingGame/Ocean"
                 // --- Shallows (PLAN_MapGen step 3, M19.5): sunlight comes back up from a near sea floor, so the water
                 // over a shallow glows turquoise (bright over sand, dull over mud and rock) and fades with depth. It is
                 // light inside the water: it shows where the bottom itself is already lost (deeper than ~3 m)
-                float3 isle = OceanIslandSample(i.baseXZ);
                 float floorDepth = max(0.0, -isle.x);
                 half shallow = exp(-floorDepth / max(_ShallowFade, 0.1)) * _ShallowStrength * lerp(0.35h, 1.0h, (half)isle.z);
                 scatter += _ShallowColor.rgb * (ambient + lightColor * saturate(L.y) * lerp(0.35h, 1.0h, shadow)) * shallow;
@@ -666,7 +671,9 @@ Shader "SailingGame/Ocean"
                 // and foam where waves break over reef crests and banks just under the surface (M19.5)
                 // M19.13 (the user: every coast, a closed lagoon too, ringed by the same thick double band): the surf
                 // scales with how open the spot is to the sea, and its width wanders along the shore (≈ 150 m noise)
-                float exposure = OceanIslandExposure(i.baseXZ);
+                float4 zone = OceanZones(i.baseXZ);   // openness, waves' shares, shoaling foam (M8.12)
+                float exposure = zone.x;
+                float shoalBand = zone.w * saturate(1.0 - dist / max(_FoamFadeDistance * 2.5, 1.0));
                 // Foam ring where rocks by the shore cut through the surface: like the surf, by how open the sea is there
                 float contactThickness = max(0.0, sceneEyeFlat - waterEye) * dist / max(waterEye, 1e-3);
                 float contact = saturate(1.0 - contactThickness / max(_ContactFoamWidth, 0.01));
@@ -688,7 +695,7 @@ Shader "SailingGame/Ocean"
                 // source (the widest the surf gets is surfBase × 1.45, the most "wander" can be), so the rest of the sea
                 // — most of it — skips them and gets the same 0
                 [branch] if (_OceanNoSkip > 0.5 || foamBase * foamFade > 0.0 || bowFoam > 0.0 || sideFoam > 0.0 || hitFoam > 0.0
-                             || wakeFoam > 0.0 || trailFoam > 0.0 || contact * contactGate > 0.0
+                             || wakeFoam > 0.0 || trailFoam > 0.0 || contact * contactGate > 0.0 || shoalBand > 0.01
                              || ((isle.y < surfBase * 1.45 || shoalFoam > 0.0) && shoreFade > 0.0))
                 {
                     // --- Foam: turbulence (compression that recovers slowly) -> trailing foam streaks
@@ -709,6 +716,16 @@ Shader "SailingGame/Ocean"
                     float surfLine = pow(saturate(sin(phase) * 0.5 + 0.5), 5.0);
                     float surf = shore * (shore * 0.55 + surfLine * 0.9 * lerp(0.4, 1.0, exposure)) * lerp(0.55, 1.0, exposure);
                     foam = max(foam, saturate(max(surf, shoalFoam) * (0.3 + 1.4 * n) - 0.1) * _SurfStrength * shoreFade);
+                    // #164 (M8.12): waves breaking over the shelf — the same noise (no new reads), on the crests: the higher
+                    // the water stands, the more breaks; patchy, drifting with the sea
+                    // The swell's crests make the bands (the waves' lines are seen), the wind waves' crests and the noise
+                    // tear them into patches (user, 2026-12-14: the whole height — wide bands too often; the wind waves
+                    // alone — fine noise, no lines); the knob widens the patches (a lower threshold), it does not fade them
+                    float longUp = saturate((i.height - i.windH) * 0.45 - 0.15);
+                    float windUp = saturate(i.windH * 1.5);
+                    float cover = shoalBand * _OceanShoalFoam;
+                    float breaking = saturate((longUp * 0.75 + windUp * 0.35 + n * 0.4 - (1.05 - 0.3 * cover)) * 5.0);
+                    foam = max(foam, breaking * saturate(shoalBand * 3.0) * 0.9);
                 }
                 half3 foamLit = _FoamColor.rgb * (ambient + lightColor * (NdotL * 0.7 + 0.3) * lerp(0.5, 1.0, shadow));
                 color = lerp(color, foamLit, foam);

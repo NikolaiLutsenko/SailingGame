@@ -36,6 +36,44 @@ namespace SailingGame.Core
         public const float WaveEnergy = 0.36f;
         /// <summary>Horizontal displacement of the waves (before 2026-12-13: the scene's choppiness, 1.1).</summary>
         public const float Choppiness = 0.8f;
+        // ------------------------------------------------------------------ the swell (#164, MECHANICS.md M8.11)
+        /// <summary>Swell significant height with no wind, m, and what each m/s of the battle's mean wind adds: long waves
+        /// from far-off weather that carry the hull (the wind's own sea peaks at 48–86 m, shorter than a ship of the line,
+        /// and her length cancels most of it).</summary>
+        public const float SwellBase = 1.2f, SwellPerWind = 0.24f;   // × 2 of the first trial (0.6, 0.12): the user, 2026-12-14, "in the open sea ×2 looks right"
+        /// <summary>Swell peak period, s, with no wind, and what each m/s of the battle's mean wind adds (7 m/s ≈ 10.8 s,
+        /// 180 m; storm 12.5 m/s ≈ 12.1 s, 230 m). Was 11 s for any wind (2026-12-14, the first trial).</summary>
+        public const float SwellPeriodBase = 9f, SwellPeriodPerWind = 0.25f;
+        /// <summary>Degrees the swell runs off the battle's mean wind (it came from elsewhere), and its spread ± degrees.</summary>
+        public const float SwellOffset = 25f, SwellSpread = 15f;
+        /// <summary>Width of the swell's band of wave lengths: σ of ln k.</summary>
+        public const float SwellBand = 0.2f;
+        /// <summary>How much the hull rolls with the waves (ShipBuoyancy.waveRollResponse, over the scene's 0.4): each side
+        /// feels this share of its own water height. 2026-12-14 (#164, the user: "0.6 looks right").</summary>
+        public const float WaveRollResponse = 0.6f;
+        /// <summary>Share of the water's rising speed the point damping takes as the water's own (#164): 1 lifted her off a
+        /// rising crest too boldly, 0 (the world) hung her in the air off a falling one.</summary>
+        public const float DampingWaterShare = 0.5f;
+        /// <summary>The added heave mass stays whole while this share of her hull is wet, then fades to none out of the water.</summary>
+        public const float AddedMassWetFull = 0.35f;
+        /// <summary>Added mass of water in heave alone, × (1 + this) (#164; was AddedHeavePitch 0.8 for heave too: she rose and
+        /// fell as in syrup, "pops up, then falls slowly"). Pitch keeps AddedHeavePitch.</summary>
+        public const float AddedHeave = 0.4f;
+        /// <summary>Heave damping, share of critical (#164; over the scene's ShipBuoyancy.damping 0.35): she overshot the
+        /// waterline off a crest.</summary>
+        public const float HeaveDamping = 0.45f;
+        /// <summary>The swell among the ice (#164): × this — it comes from far over open water, the ice's short fetch is
+        /// not its (was × √ of the fetch share, 0.6, like the wind's sea: "too small in the winter sea").</summary>
+        public const float SwellInIce = 0.85f;
+        // ------------------------------------------------------------------ the sea's zones by the map (#164, M8.12; IslandMap.Zones)
+        /// <summary>Waves in closed water (a lagoon, an archipelago's inside): × lerp(this, 1, openness).</summary>
+        public const float ZoneShelter = 0.4f;
+        /// <summary>Over the shelf the long waves shoal: × this at most (on an open coast).</summary>
+        public const float ShoalGain = 1.5f;
+        /// <summary>…the shorter ones × (1 + this) more: they slow and steepen, the waves there look shorter.</summary>
+        public const float ShoalShortBoost = 0.6f;
+        /// <summary>Shoaling foam strength (the breaking band over the shelf).</summary>
+        public const float ShoalFoam = 0.6f;
 
         // ------------------------------------------------------------------ the helm (ShipHelmControl) and the bot's model of it
 
@@ -54,6 +92,13 @@ namespace SailingGame.Core
         public const float CoastSlower = 6f;
         /// <summary>The keel's resistance to sideways drift, 1/s (before 2026-12-13: the scene's lateralDrag, 1.5).</summary>
         public const float LateralDrag = 0.7f;
+        /// <summary>#164 (M8.13): the hull's drag along and the keel's across are against her speed through the water — her
+        /// speed less this share of the water's own (orbital) velocity under her (before: against the world, 0).</summary>
+        public const float WaterFlow = 1f;
+        /// <summary>#164 (M8.14): the waves turn her — the water's flow across her differs bow to stern — but only a little,
+        /// not to spoil the aim: her heading off the helm's at most this many degrees, swinging at most this many degrees
+        /// a second (under the guns' bloomRateAllowed 1.5°/s), drifting back to the helm's over WaveYawBack s.</summary>
+        public const float WaveYawMax = 2f, WaveYawRateMax = 0.6f, WaveYawBack = 8f;
 
         // ------------------------------------------------------------------ the camera (player only, FreeMode)
 

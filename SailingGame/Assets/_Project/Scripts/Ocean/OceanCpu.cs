@@ -32,8 +32,13 @@ namespace SailingGame.Ocean
         NativeArray<float2> a, b, column;
         NativeArray<byte> rowUsed;
         NativeArray<float3> front, back;
+        NativeArray<float3> kept0, kept1;   // #164: two earlier copies of cascade 0, for the water's velocity
         JobHandle pending;
         bool hasPending, made;
+        float pendingTime;
+
+        /// <summary>The time of the field <see cref="Sample"/> reads (-1 before the first).</summary>
+        public float FieldTime { get; private set; } = -1f;
 
         public int Waves => made ? start[Cascades] : 0;
 
@@ -55,6 +60,8 @@ namespace SailingGame.Ocean
             rowUsed = new NativeArray<byte>(N, Allocator.Persistent);
             front = new NativeArray<float3>(Cascades * N * N, Allocator.Persistent);
             back = new NativeArray<float3>(Cascades * N * N, Allocator.Persistent);
+            kept0 = new NativeArray<float3>(N * N, Allocator.Persistent);
+            kept1 = new NativeArray<float3>(N * N, Allocator.Persistent);
             start = new NativeArray<int>(Cascades + 1, Allocator.Persistent);
         }
 
@@ -64,7 +71,7 @@ namespace SailingGame.Ocean
             hasPending = false;
             void D<T>(ref NativeArray<T> x) where T : struct { if (x.IsCreated) x.Dispose(); }
             D(ref start); D(ref cell); D(ref wave); D(ref h0); D(ref twiddle); D(ref rev);
-            D(ref a); D(ref b); D(ref column); D(ref rowUsed); D(ref front); D(ref back);
+            D(ref a); D(ref b); D(ref column); D(ref rowUsed); D(ref front); D(ref back); D(ref kept0); D(ref kept1);
         }
 
         // ------------------------------------------------------------------ the spectrum (OceanFFT.compute, InitSpectrum)
@@ -75,6 +82,7 @@ namespace SailingGame.Ocean
             public float cut1, cut2;        // between cascades 0|1 and 1|2, rad/m
             public uint seed;
             public float scale, windAngle, spreadBlend, swell, alpha, peakOmega, gamma, shortWavesFade, depth;
+            public Swell longSwell;         // M8.11: the long swell in cascade 0 (norm 0 = none)
         }
 
         Spectrum sp;
@@ -151,8 +159,11 @@ namespace SailingGame.Ocean
             float angle = Mathf.Atan2(kz, kx);
             omega = Frequency(kLength);
             float spectrum = Jonswap(omega) * DirectionSpectrum(angle, omega) * Mathf.Exp(-sp.shortWavesFade * sp.shortWavesFade * kLength * kLength);
-            h = Gaussian((uint)(nx + GpuSize / 2), (uint)(nz + GpuSize / 2), (uint)c) *
-                Mathf.Sqrt(2f * spectrum * Mathf.Abs(FrequencyDerivative(kLength)) / kLength * deltaK * deltaK);
+            Vector2 g = Gaussian((uint)(nx + GpuSize / 2), (uint)(nz + GpuSize / 2), (uint)c);
+            h = g * Mathf.Sqrt(2f * spectrum * Mathf.Abs(FrequencyDerivative(kLength)) / kLength * deltaK * deltaK);
+            // M8.11: the swell — a set amplitude, the Gaussian's phase (as OceanFFT.compute InitSpectrum)
+            if (c == 0 && sp.longSwell.norm > 0f)
+                h += g / Mathf.Max(g.magnitude, 1e-6f) * Mathf.Sqrt(sp.longSwell.norm * sp.longSwell.Weight(kLength, angle));
             return true;
         }
 
@@ -281,6 +292,7 @@ namespace SailingGame.Ocean
                 a = a, b = b, column = column, rowUsed = rowUsed, result = back,
             }.Schedule();
             hasPending = true;
+            pendingTime = time;
         }
 
         /// <summary>The field begun last is now the one <see cref="Sample"/> reads (waits for it if it is not ready).</summary>
@@ -290,6 +302,7 @@ namespace SailingGame.Ocean
             pending.Complete();
             hasPending = false;
             (front, back) = (back, front);
+            FieldTime = pendingTime;
             return true;
         }
 
@@ -297,15 +310,22 @@ namespace SailingGame.Ocean
         /// Displacement at (u, v) of a cascade's tile — at the same place of the sea as the card's texture read by
         /// OceanFFT.SampleCascade: its texel 2q is this grid's q, and it lies at u = (2q + 0.5) / 256.
         /// </summary>
-        public Vector3 Sample(int c, float u, float v)
+        public Vector3 Sample(int c, float u, float v) => Sample(front, c * N * N, u, v);
+
+        /// <summary>#164: copies cascade 0 of the field read now into kept slot 0 or 1.</summary>
+        public void Keep(int slot) => NativeArray<float3>.Copy(front, 0, slot == 0 ? kept0 : kept1, 0, N * N);
+
+        /// <summary>Cascade 0's displacement at (u, v) in kept slot 0 or 1 (as <see cref="Sample"/>).</summary>
+        public Vector3 SampleKept(int slot, float u, float v) => Sample(slot == 0 ? kept0 : kept1, 0, u, v);
+
+        static Vector3 Sample(NativeArray<float3> field, int o, float u, float v)
         {
             float fx = u * N - 0.25f, fy = v * N - 0.25f;
             int x0 = Mathf.FloorToInt(fx), y0 = Mathf.FloorToInt(fy);
             float tx = fx - x0, ty = fy - y0;
             int ax = x0 & (N - 1), bx = (x0 + 1) & (N - 1), ay = y0 & (N - 1), by = (y0 + 1) & (N - 1);
-            int o = c * N * N;
-            float3 p = math.lerp(math.lerp(front[o + ay * N + ax], front[o + ay * N + bx], tx),
-                                 math.lerp(front[o + by * N + ax], front[o + by * N + bx], tx), ty);
+            float3 p = math.lerp(math.lerp(field[o + ay * N + ax], field[o + ay * N + bx], tx),
+                                 math.lerp(field[o + by * N + ax], field[o + by * N + bx], tx), ty);
             return new Vector3(p.x, p.y, p.z);
         }
 

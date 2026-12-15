@@ -55,7 +55,11 @@ namespace SailingGame.UI
 
         /// <summary>True when the mouse (Input System position: origin at the bottom left) is over the window.</summary>
         public static bool Blocks(Vector2 mouseScreen) =>
-            IsOpen && (window.Contains(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y)));
+            IsOpen && (window.Contains(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y)) ||
+                       SeaOverlay.Blocks(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y)));
+
+        /// <summary>The window on the screen (GUI coordinates): the sea window (#164) stands beside it.</summary>
+        public static Rect Window => window;
 
         void Update()
         {

@@ -49,7 +49,7 @@ namespace SailingGame.Ocean
         /// </summary>
         public const float SpectrumEnergyScale = 4f / 9f;
         /// <summary>2026-12-13 (M8.9, #134): the energy × RealSea.WaveEnergy more (height × 0.6), the same for both seas.</summary>
-        float SpectrumScale => heightScale * SpectrumEnergyScale * SailingGame.Core.RealSea.WaveEnergy;
+        float SpectrumScale => heightScale * SpectrumEnergyScale * SailingGame.Core.RealSea.WaveEnergy * SeaTune.WindSea * SeaTune.WindSea;
         [Tooltip("Horizontal displacement. Higher = sharper crests")]
         [Range(0f, 2f)] public float choppiness = 1.1f;
         /// <summary>The choppiness in use: RealSea's (M8.9, 0.8), over the scene's <see cref="choppiness"/>.</summary>
@@ -78,9 +78,10 @@ namespace SailingGame.Ocean
         /// waves shrink over the shallows (MECHANICS.md M19.5). The sea shader scales its waves the same way, so the
         /// heights asked here match the surface that is seen.
         /// </summary>
-        public static System.Func<float, float, float> WaveScaleAt;
+        public static System.Func<float, float, Vector2> WaveScaleAt;
 
-        static float WaveScale(Vector2 xz) => WaveScaleAt != null ? WaveScaleAt(xz.x, xz.y) : 1f;
+        /// <summary>x — the long waves' share here (cascade 0), y — the shorter ones' (#164, M8.12: the map's sea zones).</summary>
+        static Vector2 WaveScale(Vector2 xz) => WaveScaleAt != null ? WaveScaleAt(xz.x, xz.y) : Vector2.one;
         public float OceanTime { get; private set; }
         public float SeaLevel => transform.position.y;
         public RenderTexture DisplacementTexture => displacement;
@@ -167,12 +168,32 @@ namespace SailingGame.Ocean
         /// Set the wind that shapes the waves (called by WindSystem). Rebuilds the spectrum,
         /// so call it only when the mean wind has changed noticeably.
         /// </summary>
-        public void SetWind(float direction, float speed)
+        public void SetWind(float direction, float speed, float baseDirection = float.NaN)
         {
+            if (!float.IsNaN(baseDirection) && !Mathf.Approximately(baseDirection, swellWind)) { swellWind = baseDirection; spectrumDirty = true; }
             if (Mathf.Approximately(direction, windDirection) && Mathf.Approximately(speed, windSpeed)) return;
             windDirection = direction;
             windSpeed = speed;
             spectrumDirty = true;
+        }
+
+        /// <summary>The battle's base wind direction (toward): the swell runs SeaTune.SwellOffset off it and does not follow
+        /// the wind's drift (M8.11). NaN until WindSystem says it: the mean wind's then.</summary>
+        float swellWind = float.NaN;
+        int tuneVersion;
+
+        /// <summary>The swell of the spectrum being built (M8.11; the F11 sea window shows it).</summary>
+        public Swell CurrentSwell { get; private set; }
+
+        Swell SwellNow()
+        {
+            float toward = (float.IsNaN(swellWind) ? windDirection : swellWind) + SeaTune.SwellOffset;
+            var sw = Swell.For(toward, windSpeed, fetchShare, lengthScales.x, 2f * Mathf.PI / lengthScales.y * 6f);
+            if (!Mathf.Approximately(sw.height, CurrentSwell.height) || !Mathf.Approximately(sw.k, CurrentSwell.k) || !Mathf.Approximately(sw.angle, CurrentSwell.angle))
+                Debug.Log(System.FormattableString.Invariant(
+                    $"[Ocean] swell (M8.11): Hs {sw.height:F2} m, period {sw.period:F1} s ({2f * Mathf.PI / sw.k:F0} m), toward {Mathf.Repeat(toward, 360f):F0}° (wind {windDirection:F0}°, {windSpeed:F1} m/s), spread ±{SeaTune.SwellSpread:F0}°, wind sea ×{SeaTune.WindSea:F2}"));
+            CurrentSwell = sw;
+            return sw;
         }
 
         float fetchShare = 1f;
@@ -195,6 +216,7 @@ namespace SailingGame.Ocean
             // The arena (MECHANICS.md M20.2): the sea every n-th frame, with the time that passed since
             if (!newClock && SimulateEvery > 1 && SailingGame.Core.BattleRng.Frame % SimulateEvery != 0) { skipped += Time.deltaTime; return; }
             simClock = ClockId;
+            if (tuneVersion != SeaTune.Version) { tuneVersion = SeaTune.Version; spectrumDirty = true; }
             if (CpuSim) { SimulateCpu(newClock); return; }
             Simulate(SailingGame.Core.BattleRng.Time, Time.deltaTime + skipped);
             skipped = 0f;
@@ -223,7 +245,7 @@ namespace SailingGame.Ocean
             {
                 lengthScales = lengthScales, cut1 = b1, cut2 = b2, seed = (uint)seed, scale = SpectrumScale, windAngle = windAngle,
                 spreadBlend = spreadBlend, swell = swell, alpha = alpha, peakOmega = peakOmega, gamma = peakEnhancement,
-                shortWavesFade = shortWavesFade, depth = depth,
+                shortWavesFade = shortWavesFade, depth = depth, longSwell = SwellNow(),
             };
         }
 
@@ -238,10 +260,11 @@ namespace SailingGame.Ocean
             if (spectrumDirty || newClock)
             {
                 if (spectrumDirty) { spectrumDirty = false; cpu.Init(CpuSpectrum()); }
+                ResetVelocity();
                 // A new clock (M20.12): the field begun a step ago was for the other clock's time — dropped, this one's now
                 cpu.Begin(now, Lambda);
             }
-            if (cpu.Take()) Readbacks++;
+            if (cpu.Take()) { Readbacks++; NewField(cpu.FieldTime); }
             cpu.Begin(now + SimulateEvery * SailingGame.Core.BattleRng.Delta, Lambda);
             OceanTime = now;
             lastSimTime = now;
@@ -363,6 +386,8 @@ namespace SailingGame.Ocean
         void InitSpectrum()
         {
             spectrumDirty = false;
+            spectrumVersion++;
+            ResetVelocity();
             SpectrumNumbers(out float alpha, out float peakOmega, out float windAngle, out float b1, out float b2);
 
             compute.SetVector("_LengthScales", new Vector4(lengthScales.x, lengthScales.y, lengthScales.z, 1f));
@@ -378,6 +403,12 @@ namespace SailingGame.Ocean
             compute.SetFloat("_Gamma", peakEnhancement);
             compute.SetFloat("_ShortWavesFade", shortWavesFade);
             compute.SetFloat("_Depth", depth);
+            var sw = SwellNow();
+            compute.SetFloat("_SwellAngle", sw.angle);
+            compute.SetFloat("_SwellK", sw.k);
+            compute.SetFloat("_SwellS", sw.s);
+            compute.SetFloat("_SwellBand", sw.band);
+            compute.SetFloat("_SwellNorm", sw.norm);
 
             compute.SetTexture(kInit, "_H0K", h0k);
             compute.SetTexture(kInit, "_WaveData", waveData);
@@ -452,6 +483,7 @@ namespace SailingGame.Ocean
             if (readbackPending || !SystemInfo.supportsAsyncGPUReadback) return;
             readbackPending = true;
             requestTime = lastSimTime;
+            requestSpectrum = spectrumVersion;
             AsyncGPUReadback.Request(displacement, 0, 0, Size, 0, Size, 0, Cascades, TextureFormat.RGBAHalf, OnReadback);
             if (FlushAfter) GL.Flush();
         }
@@ -475,14 +507,21 @@ namespace SailingGame.Ocean
                 data.CopyTo(cpuDisp[c]);
             }
             cpuValid = true;
+            if (requestSpectrum != spectrumVersion) ResetVelocity();   // read before the sea changed: not with what comes next
+            else NewField(requestTime);
             if (CpuCheck) { checkTime = requestTime; CheckAgainstCpu(); }
         }
         float requestTime;
+        int spectrumVersion, requestSpectrum;
 
         Vector3 SampleCascade(int c, float u, float v)
         {
             if (CpuSim) return c < OceanCpu.Cascades ? cpu.Sample(c, u, v) : Vector3.zero;   // no ripples there (M20.8)
-            ushort[] d = cpuDisp[c];
+            return SampleHalf(cpuDisp[c], u, v);
+        }
+
+        static Vector3 SampleHalf(ushort[] d, float u, float v)
+        {
             float fx = u * Size - 0.5f, fy = v * Size - 0.5f;
             int x0 = Mathf.FloorToInt(fx), y0 = Mathf.FloorToInt(fy);
             float tx = fx - x0, ty = fy - y0;
@@ -497,17 +536,78 @@ namespace SailingGame.Ocean
                                 Vector3.Lerp(Get(ax, by), Get(bx, by), tx), ty);
         }
 
+        // ------------------------------------------------------------------ the water's velocity (#164)
+
+        /// <summary>
+        /// The water's velocity is the change of cascade 0's displacement (the swell and the long wind sea) between the field
+        /// read now and one kept 0.2–0.4 s before, at the same place: the same point of the sea in both, so her own speed
+        /// does not enter it. A kept field is taken every VelocityBaseline s into the older of two slots.
+        /// </summary>
+        const float VelocityBaseline = 0.2f;
+        readonly ushort[][] keptDisp = new ushort[2][];
+        readonly float[] keptTime = { -1f, -1f };
+        float fieldTime = -1f;
+
+        void ResetVelocity() { keptTime[0] = keptTime[1] = -1f; fieldTime = -1f; }
+
+        /// <summary>A new field (of this sea time) is the one read now: keep it if the newer kept one is old enough.</summary>
+        void NewField(float time)
+        {
+            if (time < fieldTime) ResetVelocity();   // the clock went back (a new battle's in the arena)
+            fieldTime = time;
+            int newer = keptTime[0] >= keptTime[1] ? 0 : 1;
+            if (keptTime[newer] >= 0f && time - keptTime[newer] < VelocityBaseline) return;
+            int slot = 1 - newer;
+            if (CpuSim) cpu.Keep(slot);
+            else
+            {
+                if (keptDisp[slot] == null || keptDisp[slot].Length != cpuDisp[0].Length) keptDisp[slot] = new ushort[cpuDisp[0].Length];
+                System.Array.Copy(cpuDisp[0], keptDisp[slot], cpuDisp[0].Length);
+            }
+            keptTime[slot] = time;
+        }
+
+        /// <summary>
+        /// #164: the velocity of the water at the surface here from the long waves (cascade 0: the swell and the wind
+        /// sea's longer waves), m/s — x, z the orbital flow, y rising. About 0.1–0.2 s behind the field it is read from;
+        /// zero until two fields are in, and for a moment after the sea changes.
+        /// </summary>
+        public Vector3 GetWaterVelocity(Vector3 worldPos)
+        {
+            if (!cpuValid) return Vector3.zero;
+            int older = keptTime[0] <= keptTime[1] ? 0 : 1;
+            if (keptTime[older] < 0f) older = 1 - older;
+            float dt = fieldTime - keptTime[older];
+            if (keptTime[older] < 0f || dt < VelocityBaseline * 0.5f) return Vector3.zero;
+            // The water particle here: where its surface point rests (displacement of cascade 0 taken back)
+            float l = lengthScales.x;
+            var target = new Vector2(worldPos.x, worldPos.z);
+            Vector2 p = target;
+            for (int i = 0; i < 2; i++)
+            {
+                Vector3 d = SampleCascade(0, p.x / l, p.y / l) * WaveScale(p).x;
+                p = target - new Vector2(d.x, d.z);
+            }
+            Vector3 now = SampleCascade(0, p.x / l, p.y / l);
+            Vector3 was = CpuSim ? cpu.SampleKept(older, p.x / l, p.y / l) : SampleHalf(keptDisp[older], p.x / l, p.y / l);
+            Vector3 v = (now - was) * (WaveScale(p).x / dt);
+            // The horizontal displacement is the orbit's times the choppiness
+            float chop = Mathf.Max(Lambda, 0.05f);
+            return new Vector3(v.x / chop, v.y, v.z / chop);
+        }
+
         /// <summary>Displacement of the undisplaced surface point at world (x, z), summing the first <paramref name="cascadeCount"/> cascades.</summary>
         public Vector3 GetDisplacement(Vector2 xz, int cascadeCount = Cascades)
         {
             if (!cpuValid) return Vector3.zero;
             Vector3 sum = Vector3.zero;
+            Vector2 scale = WaveScale(xz);
             for (int c = 0; c < Mathf.Min(cascadeCount, Cascades); c++)
             {
                 float l = lengthScales[c];
-                sum += SampleCascade(c, xz.x / l, xz.y / l);
+                sum += SampleCascade(c, xz.x / l, xz.y / l) * (c == 0 ? scale.x : scale.y);
             }
-            return sum * WaveScale(xz);
+            return sum;
         }
 
         /// <summary>Displacement with the short-wave cascades (1, 2) scaled, matching the hull shelter in the shader.</summary>
@@ -520,7 +620,8 @@ namespace SailingGame.Ocean
             if (!cpuValid) return Vector3.zero;
             Vector3 sum = SampleCascade(0, xz.x / lengthScales.x, xz.y / lengthScales.x);
             Vector3 shortWaves = SampleCascade(1, xz.x / lengthScales.y, xz.y / lengthScales.y);
-            return (sum + shortWaves * shortWaveScale) * WaveScale(xz);
+            Vector2 scale = WaveScale(xz);
+            return sum * scale.x + shortWaves * (shortWaveScale * scale.y);
         }
 
         /// <summary>

@@ -86,15 +86,19 @@ float2 MirrorMapAt(float2 xz, out bool onMap)
     return float2(_MirrorMapInfo.z > 0.5 ? m.x : m.w, m.y);
 }
 
-// How open to the sea this spot is, 0 (closed lagoon) … 1 (open sea): IslandMap.Exposure, M19.13
+// The sea's zones, baked once a map (IslandMap.Zones; #164, MECHANICS.md M8.12; was openness alone, M19.13):
+// x — how open to the sea, 0 (closed lagoon) … 1 (open sea); y — the long waves' share (cascade 0, the swell);
+// z — the shorter ones' (they shoal more over the shelf); w — the shoaling foam. Open sea: (1, 1, 1, 0)
 TEXTURE2D(_IslandExposureTex); SAMPLER(sampler_IslandExposureTex);
-float OceanIslandExposure(float2 xz)
+float4 OceanZones(float2 xz)
 {
-    if (_IslandMapParams2.x < 0.5) return 1.0;
+    if (_IslandMapParams2.x < 0.5) return float4(1.0, 1.0, 1.0, 0.0);
     float2 uv = ((xz - _IslandMapParams.xy) * _IslandMapParams.z + 0.5) / _IslandMapParams.w;
-    if (any(uv < 0.0) || any(uv > 1.0)) return 1.0;
-    return SAMPLE_TEXTURE2D_LOD(_IslandExposureTex, sampler_IslandExposureTex, uv, 0).r;
+    if (any(uv < 0.0) || any(uv > 1.0)) return float4(1.0, 1.0, 1.0, 0.0);
+    float4 z = SAMPLE_TEXTURE2D_LOD(_IslandExposureTex, sampler_IslandExposureTex, uv, 0);
+    return float4(z.r, z.g * 2.0, z.b * 2.0, z.a);
 }
+float OceanIslandExposure(float2 xz) { return OceanZones(xz).x; }
 
 // Share of the open sea's wave height over this ground (same formula as IslandMap.WaveScale on the CPU)
 float OceanIslandWaveScale(float ground)
@@ -354,29 +358,40 @@ float OceanVertexLod(float distance, float lengthScale)
     return max(0.0, log2(cell / texel));
 }
 
-float3 OceanSampleDisplacement(float2 xz, float distance)
+// windH: the shorter waves' height alone (cascades 1, 2) — the wind's chop over the long waves' base: the crests' foam
+// and glow sit on it, not on the swell (#164, the user: the effects read the whole height, not the wind waves' over the swell)
+float3 OceanSampleDisplacement(float2 xz, float distance, out float windH)
 {
     // Long swell (cascade 0) passes under the ship; shorter waves are sheltered by the hull
     float shelter = OceanShelter(xz);
     float3 d = SAMPLE_TEXTURE2D_ARRAY_LOD(_OceanDisplacement, sampler_OceanDisplacement, xz / _OceanLengthScales.x, 0, OceanVertexLod(distance, _OceanLengthScales.x)).xyz;
     float3 shortWaves = SAMPLE_TEXTURE2D_ARRAY_LOD(_OceanDisplacement, sampler_OceanDisplacement, xz / _OceanLengthScales.y, 1, OceanVertexLod(distance, _OceanLengthScales.y)).xyz
                       + SAMPLE_TEXTURE2D_ARRAY_LOD(_OceanDisplacement, sampler_OceanDisplacement, xz / _OceanLengthScales.z, 2, OceanVertexLod(distance, _OceanLengthScales.z)).xyz;
-    d += shortWaves * shelter;
-    // The waves shrink over the shallows (the CPU heights do the same: OceanFFT.WaveScaleAt)
-    d *= OceanIslandWaveScale(OceanIslandSample(xz).x);
+    // The map's sea zones (M8.12): calm by the shore and in closed water, higher over the shelf, the short waves more
+    // (the CPU heights do the same: OceanFFT.WaveScaleAt)
+    float4 zone = OceanZones(xz);
+    shortWaves *= shelter * zone.z;
+    windH = shortWaves.y;
+    d = d * zone.y + shortWaves;
     float cell = OceanMeshCell(distance);   // the rings step out farther away (OceanSurface, 2026-12-10)
     d.y += OceanWakeHeightForMesh(xz, cell) + OceanHullWaveHeightForMesh(xz, cell);
     return d;
 }
+float3 OceanSampleDisplacement(float2 xz, float distance) { float windH; return OceanSampleDisplacement(xz, distance, windH); }
 
-float3 OceanDisplacedWorldPos(float3 positionOS, out float2 baseXZ, out float height)
+float3 OceanDisplacedWorldPos(float3 positionOS, out float2 baseXZ, out float height, out float windH)
 {
     float3 wp = TransformObjectToWorld(positionOS);
     baseXZ = wp.xz;
     float dist = distance(_WorldSpaceCameraPos.xz, wp.xz);
-    float3 d = OceanSampleDisplacement(wp.xz, dist);
+    float3 d = OceanSampleDisplacement(wp.xz, dist, windH);
     height = d.y;
     return wp + d;
+}
+float3 OceanDisplacedWorldPos(float3 positionOS, out float2 baseXZ, out float height)
+{
+    float windH;
+    return OceanDisplacedWorldPos(positionOS, baseXZ, height, windH);
 }
 
 // The sea reaches the horizon, far past the camera's far plane: there its depth is pinned just in front of that plane
@@ -403,11 +418,13 @@ float3 OceanNormal(float2 xz, out float4 turbulence, float turbulenceReach)
     float shelter = OceanShelter(xz);
     // keep a little ripple even in the calmest spot
     float rippleShelter = lerp(0.35, 1.0, shelter);
-    // Over the shallows the waves are lower (and so less steep); the wind still ruffles the water there
-    float shoal = OceanIslandWaveScale(OceanIslandSample(xz).x);
+    // The map's sea zones (M8.12): lower by the shore and in closed water (and so less steep), higher and steeper over
+    // the shelf; the wind still ruffles the water everywhere
+    float4 zone = OceanZones(xz);
+    float shoal = min(zone.z, 1.0);
     float camDist = distance(_WorldSpaceCameraPos.xz, xz);
-    float4 der = (SAMPLE_TEXTURE2D_ARRAY(_OceanDerivatives, OCEAN_WAVES_SAMPLER, uv0, 0)
-               + SAMPLE_TEXTURE2D_ARRAY(_OceanDerivatives, OCEAN_WAVES_SAMPLER, uv1, 1) * shelter) * shoal;
+    float4 der = SAMPLE_TEXTURE2D_ARRAY(_OceanDerivatives, OCEAN_WAVES_SAMPLER, uv0, 0) * zone.y
+               + SAMPLE_TEXTURE2D_ARRAY(_OceanDerivatives, OCEAN_WAVES_SAMPLER, uv1, 1) * (shelter * zone.z);
     // #118: the ripples (12 m) fade out over the last third of their reach and are not read past it
     float rippleWeight = rippleShelter * max(shoal, 0.6) * (1.0 - _OceanRippleCut);
     if (_OceanRippleReach > 0.0) rippleWeight *= saturate((_OceanRippleReach - camDist) / (0.35 * _OceanRippleReach));

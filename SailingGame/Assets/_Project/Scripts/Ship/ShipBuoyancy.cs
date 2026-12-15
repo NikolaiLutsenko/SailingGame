@@ -30,7 +30,7 @@ namespace SailingGame.Ship
         [Range(1, 3)] public int cascadesFelt = 1;
         [Tooltip("How much the ship rolls with the waves: 1 = each side feels its own water height, " +
                  "0 = both sides feel the average (no rolling from waves). The ship still rights itself and heels from other pushes")]
-        [Range(0f, 1f)] public float waveRollResponse = 0.4f;
+        [Range(0f, 1f)] public float waveRollResponse = 0.4f;   // the scene's; in play SeaTune.RollFromWaves (RealSea 0.6, #164)
         [Tooltip("Centre of mass height relative to the waterline (negative = below)")]
         public float centerOfMassBelowWaterline = 1.8f;
         [Tooltip("Each point's push acts at the middle of its submerged column measured along the ship's own up, so when the ship " +
@@ -67,12 +67,26 @@ namespace SailingGame.Ship
         /// <summary>Metres of water over the buoyancy points (at the keel), their mean, unclamped, this step — what she floats
         /// in, waves and all; design draft when she floats as built (read only: the "sits low" diagnostic, ShipDamage, M3.5).</summary>
         public float MeanSubmergence { get; private set; }
+        /// <summary>#164 (M8.13): the water's own velocity under her, horizontal, m/s — the long waves' orbital flow, the mean
+        /// at her stations' centres along the keel (shorter waves cancel over her length), × SeaTune.WaterFlow. Her drag
+        /// (rb.linearDamping, here) and keel and way (ShipHelmControl) work against her speed through it.</summary>
+        public Vector3 WaterFlow { get; private set; }
+        /// <summary>#164 (M8.14): how fast the water's flow across her turns her, rad/s (+ = to starboard, as Unity's yaw):
+        /// the change of the flow across her, bow to stern, per metre along the keel. ShipHelmControl takes a little of it.</summary>
+        public float WaterYawRate { get; private set; }
 
         // The heavy hull (M8.9): added heave mass share Ca / (1 + Ca)
-        float heaveAddedShare, liftRest;   // liftRest: slow mean of the push off the weights she is known to carry, N
+        float liftRest;   // slow mean of the push off the weights she is known to carry, N
+        float heaveCritical;   // 2√(k m): critical heave damping without added mass, N·s/m (#164: the share and the added mass live, SeaTune)
         ShipDamage loads;
         ShipMasts wrecks;
         float smoothAlong;    // m: the water is read this far fore and aft of each point too
+        // #164 (M8.11): how fast the water rises at each point as she meets it, m/s — the point damping acts on her speed
+        // against it, not against the world. Taken over the time between two new fields of the sea (the field changes
+        // once a frame, the physics may step more often), then smoothed
+        float[] waterRate, waterAnchor;
+        float anchorTime = -1f, anchorOceanTime = float.NaN;
+        const float WaterRateSmooth = 0.15f, WaterRateMax = 6f;
 
         /// <summary>Metacentric height of this model, m, after the centre of mass is raised (M8.9; ShipMasts' roll stiffness, the log).</summary>
         public float MetacentricHeight { get; private set; }
@@ -159,14 +173,12 @@ namespace SailingGame.Ship
             float kRoll = SailingGame.Core.RealSea.RollGyration * beam, kPitch = 0.25f * length, kYaw = 0.27f * length;
             rb.inertiaTensor = new Vector3(mass * kPitch * kPitch * addHP, mass * kYaw * kYaw, mass * kRoll * kRoll * addRoll);
             rb.inertiaTensorRotation = Quaternion.identity;
-            heaveAddedShare = SailingGame.Core.RealSea.AddedHeavePitch / addHP;
             liftRest = 0f;
             loads = GetComponent<ShipDamage>();
             wrecks = GetComponent<ShipMasts>();
 
             float stiffness = WaterDensity * Physics.gravity.magnitude * waterplaneArea;
-            float criticalDamping = 2f * Mathf.Sqrt(stiffness * mass * addHP);
-            pointDamping = damping * criticalDamping / localPoints.Length;
+            heaveCritical = 2f * Mathf.Sqrt(stiffness * mass);
             smoothAlong = length * SailingGame.Core.RealSea.WaterSmoothing * 0.5f;
 
             float g = Physics.gravity.magnitude;
@@ -176,7 +188,7 @@ namespace SailingGame.Ship
             float pitchK = WaterDensity * g * pitchMoment + mass * g * (buoyancyFollowsHeel ? below - hull.Draft * 0.5f : below - hull.Draft);
             float tRoll = 2f * Mathf.PI * Mathf.Sqrt(mass * kRoll * kRoll * addRoll / rollK);
             float tPitch = pitchK > 0f ? 2f * Mathf.PI * Mathf.Sqrt(mass * kPitch * kPitch * addHP / pitchK) : 0f;
-            float tHeave = 2f * Mathf.PI * Mathf.Sqrt(mass * addHP / stiffness);
+            float tHeave = 2f * Mathf.PI * Mathf.Sqrt(mass * (1f + SailingGame.Core.RealSea.AddedHeave) / stiffness);
             if (!SailingGame.Core.Looks.Off) Debug.Log($"[Buoyancy] {name}: M8.9 — centre of mass {below:F2} m under the waterline (scene {centerOfMassBelowWaterline:F2}), " +
                       $"GM {MetacentricHeight:F2} m, periods roll {tRoll:F1} s, pitch {tPitch:F1} s, heave {tHeave:F1} s");
         }
@@ -208,7 +220,7 @@ namespace SailingGame.Ship
             float g = Physics.gravity.magnitude;
             float maxDepth = hull.deckY - hull.keelY + 2f;
             int n = localPoints.Length;
-            if (waterAt == null || waterAt.Length != n) { waterAt = new float[n]; worldAt = new Vector3[n]; }
+            if (waterAt == null || waterAt.Length != n) { waterAt = new float[n]; worldAt = new Vector3[n]; waterRate = new float[n]; waterAnchor = new float[n]; anchorTime = -1f; }
             for (int i = 0; i < n; i++)
             {
                 worldAt[i] = transform.TransformPoint(localPoints[i]);
@@ -230,19 +242,27 @@ namespace SailingGame.Ship
             }
             // Less rolling from waves: across each station, the sides feel partly the station's average water height
             int across = Mathf.Max(1, pointsAcross);
-            if (across > 1 && waveRollResponse < 1f)
+            float rollResponse = SeaTune.RollFromWaves;
+            if (across > 1 && rollResponse < 1f)
                 for (int s0 = 0; s0 + across <= n; s0 += across)
                 {
                     float mean = 0f;
                     for (int j = 0; j < across; j++) mean += waterAt[s0 + j];
                     mean /= across;
-                    for (int j = 0; j < across; j++) waterAt[s0 + j] = Mathf.Lerp(mean, waterAt[s0 + j], waveRollResponse);
+                    for (int j = 0; j < across; j++) waterAt[s0 + j] = Mathf.Lerp(mean, waterAt[s0 + j], rollResponse);
                 }
+
+            WaterRates(ocean.OceanTime, n);
+            FlowUnder(ocean, across);
 
             float sub = 0f;
             for (int i = 0; i < n; i++) sub += waterAt[i] - worldAt[i].y;
             MeanSubmergence = sub / Mathf.Max(n, 1);
-            float lift = 0f;
+            // #164: heave damping and added mass from SeaTune (RealSea 0.45 / 0.4; were the scene's 0.35 and 0.8)
+            float addedHeave = Mathf.Max(0f, SeaTune.AddedHeave);
+            float heaveAddedShare = addedHeave / (1f + addedHeave);
+            pointDamping = SeaTune.HeaveDamping * heaveCritical * Mathf.Sqrt(1f + addedHeave) / n;
+            float lift = 0f, wet = 0f;
             for (int i = 0; i < n; i++)
             {
                 Vector3 wp = worldAt[i];
@@ -255,9 +275,12 @@ namespace SailingGame.Ship
                 // pushing from below the centre of mass would act like an inverted pendulum and capsize the ship.
                 Vector3 applyAt = buoyancyFollowsHeel ? wp + transform.up * (depth * 0.5f) : new Vector3(wp.x, wp.y + depth * 0.5f, wp.z);
                 float vy = rb.GetPointVelocity(applyAt).y;
-                float drag = -pointDamping * vy;
+                // #164: against her speed through the water rising or falling there (was: against the world — she lagged
+                // the wave and hung in the air off its crest)
+                float drag = -pointDamping * (vy - SailingGame.Core.RealSea.DampingWaterShare * waterRate[i]);
                 rb.AddForceAtPosition(new Vector3(0f, buoyancy + drag, 0f), applyAt, ForceMode.Force);
                 lift += buoyancy + drag;
+                wet += Mathf.Min(depth, hull.Draft);
             }
             // RealSea (M8.9): the water's added mass in heave, (m + Ca·m)·a = F − W, taken as the share Ca / (1 + Ca) of the
             // water's vertical force off its slow mean turned back at the centre of mass (no torque; no feedback of the
@@ -272,10 +295,76 @@ namespace SailingGame.Ship
                 if (loads != null) carried += WaterDensity * g * loads.WaterVolume + loads.FounderLoad;
                 if (wrecks != null) carried += wrecks.WreckLoad;
                 liftRest += (lift - carried - liftRest) * (1f - Mathf.Exp(-Time.fixedDeltaTime / SailingGame.Core.RealSea.AddedMassMean));
-                rb.AddForceAtPosition(Vector3.up * (-heaveAddedShare * (lift - carried - liftRest)), rb.worldCenterOfMass, ForceMode.Force);
+                // #164: the added mass is the water round her wet hull — as she comes out of it, it goes (was: all of it out
+                // of the water too, so off a crest she fell at g / 1.8)
+                float wetShare = Mathf.Clamp01(wet / Mathf.Max(n * hull.Draft, 1e-3f) / SailingGame.Core.RealSea.AddedMassWetFull);
+                rb.AddForceAtPosition(Vector3.up * (-heaveAddedShare * wetShare * (lift - carried - liftRest)), rb.worldCenterOfMass, ForceMode.Force);
             }
 
             WavesAlong(g, across);
+        }
+
+        /// <summary>
+        /// #164 (M8.13): the water's flow under her (<see cref="WaterFlow"/>), and her drag made against it: Unity's linear
+        /// damping takes d·v off each step, so d·flow is given back — her horizontal drag is d·(v − flow).
+        /// </summary>
+        void FlowUnder(OceanFFT ocean, int across)
+        {
+            int n = localPoints.Length, nz = n / across;
+            float share = SeaTune.WaterFlow;
+            WaterYawRate = 0f;
+            if (share <= 0f || nz < 1) { WaterFlow = Vector3.zero; return; }
+            Vector3 fwd = transform.forward; fwd.y = 0f;
+            fwd = fwd.sqrMagnitude > 1e-4f ? fwd.normalized : Vector3.forward;
+            Vector3 right = new Vector3(fwd.z, 0f, -fwd.x);
+            Vector3 sum = Vector3.zero;
+            float ms = 0f, mu = 0f, cov = 0f, var = 0f;
+            for (int k = 0; k < nz; k++)
+            {
+                Vector3 c = Vector3.zero;
+                for (int j = 0; j < across; j++) c += worldAt[k * across + j];
+                c /= across;
+                Vector3 w = ocean.GetWaterVelocity(c);
+                sum += w;
+                // The flow across her against the station's place along her (least squares: its slope is the water's turn)
+                float s = Vector3.Dot(c, fwd), u = Vector3.Dot(w, right);
+                ms += s; mu += u; cov += s * u; var += s * s;
+            }
+            if (nz > 1)
+            {
+                ms /= nz; mu /= nz;
+                float v = var / nz - ms * ms;
+                if (v > 1f) WaterYawRate = (cov / nz - ms * mu) / v * share;
+            }
+            sum *= share / nz;
+            sum.y = 0f;
+            WaterFlow = sum;
+            if (sum != Vector3.zero) rb.AddForce(sum * rb.linearDamping, ForceMode.Acceleration);
+        }
+
+        /// <summary>
+        /// #164: how fast the water rises at each point as she moves through it (m/s), from the heights read at the last new
+        /// field of the sea and this one, smoothed over WaterRateSmooth s.
+        /// </summary>
+        void WaterRates(float oceanTime, int n)
+        {
+            float now = Time.fixedTime;
+            if (anchorTime < 0f || now - anchorTime > 1f)
+            {
+                for (int i = 0; i < n; i++) { waterAnchor[i] = waterAt[i]; waterRate[i] = 0f; }
+                anchorTime = now; anchorOceanTime = oceanTime;
+                return;
+            }
+            if (oceanTime == anchorOceanTime || now <= anchorTime) return;   // the same field: wait for the next one
+            float span = now - anchorTime;
+            float keep = Mathf.Exp(-span / WaterRateSmooth);
+            for (int i = 0; i < n; i++)
+            {
+                float raw = Mathf.Clamp((waterAt[i] - waterAnchor[i]) / span, -WaterRateMax, WaterRateMax);
+                waterRate[i] = raw + (waterRate[i] - raw) * keep;
+                waterAnchor[i] = waterAt[i];
+            }
+            anchorTime = now; anchorOceanTime = oceanTime;
         }
 
         /// <summary>

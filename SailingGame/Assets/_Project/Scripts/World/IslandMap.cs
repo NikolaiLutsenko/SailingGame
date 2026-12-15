@@ -226,6 +226,7 @@ namespace SailingGame.World
         {
             Instance = this;
             OceanFFT.WaveScaleAt = WaveScale;
+            SailingGame.Ocean.SeaTune.ZonesChanged += RebakeZones;
             PushWater();
             if (Application.isPlaying && !HoldFirstMap && !SeededOnly && SailingGame.Core.GameSettings.PrepareNextMap) StartNext();
         }
@@ -233,7 +234,8 @@ namespace SailingGame.World
         void OnDisable()
         {
             if (Instance == this) Instance = null;
-            if (OceanFFT.WaveScaleAt == (System.Func<float, float, float>)WaveScale) OceanFFT.WaveScaleAt = null;
+            if (OceanFFT.WaveScaleAt == (System.Func<float, float, Vector2>)WaveScale) OceanFFT.WaveScaleAt = null;
+            SailingGame.Ocean.SeaTune.ZonesChanged -= RebakeZones;
             Shader.SetGlobalVector(WaterParams2Id, Vector4.zero);
             Shader.SetGlobalVector(MirrorInfoId, Vector4.zero);
             if (!Application.isPlaying) DestroyTerrain();   // the edit-mode preview is never saved
@@ -614,18 +616,105 @@ namespace SailingGame.World
         }
 
         /// <summary>
-        /// Share of the open sea's wave height at a world point (M19.5): 1 in water deeper than
-        /// <see cref="waveCalmDepth"/>, down to <see cref="waveScaleAtShore"/> at the shoreline and over land. The sea
-        /// shader does the same from the water map, so the ships float on the waves that are seen.
+        /// Share of the open sea's wave height at a world point: x — the long waves (cascade 0, the swell; what the hulls
+        /// feel), y — the shorter ones. From the sea's zones baked once a map (#164, M8.12; before: from the depth at each
+        /// point, M19.5): calm by the shore and in closed water, higher over the shelf where the waves shoal. The sea shader
+        /// reads the same zones (_IslandExposureTex .g .b), so the ships float on the waves that are seen.
         /// </summary>
-        public float WaveScale(float x, float z)
+        public Vector2 WaveScale(float x, float z)
         {
-            if (Map == null) return 1f;
-            float mx = x - Offset.x, mz = z - Offset.z, half = Map.size * 0.5f;
-            if (mx < -half || mx > half || mz < -half || mz > half) return 1f;
-            float depth = -Map.Sample(mx, mz);
-            return Mathf.Lerp(waveScaleAtShore, 1f, Mathf.Clamp01(depth / Mathf.Max(waveCalmDepth, 0.01f)))
-                 * Mathf.Clamp01(depth / Mathf.Max(waveZeroDepth, 0.01f));
+            if (Map == null || zoneLong == null) return Vector2.one;
+            float fx = (x - Offset.x - Map.origin) / Map.cellSize, fz = (z - Offset.z - Map.origin) / Map.cellSize;
+            int res = Map.resolution;
+            if (fx < 0f || fz < 0f || fx > res - 1 || fz > res - 1) return Vector2.one;
+            fx = Mathf.Min(fx, res - 1.001f); fz = Mathf.Min(fz, res - 1.001f);
+            int i = (int)fx, j = (int)fz, k = j * res + i;
+            float tx = fx - i, tz = fz - j;
+            float Bi(float[] a) => (a[k] * (1f - tx) + a[k + 1] * tx) * (1f - tz) + (a[k + res] * (1f - tx) + a[k + res + 1] * tx) * tz;
+            return new Vector2(Bi(zoneLong), Bi(zoneShort));
+        }
+
+        // ------------------------------------------------------------------ the sea's zones (#164, MECHANICS.md M8.12)
+
+        float[] zoneLong, zoneShort;
+        byte[] zoneExposure;
+        static Texture2D openSeaZones;
+
+        /// <summary>The zones of the open sea (no zones baked yet): open, the waves whole, no shoaling foam.</summary>
+        static Texture2D OpenSeaZones()
+        {
+            if (openSeaZones != null) return openSeaZones;
+            openSeaZones = new Texture2D(1, 1, TextureFormat.RGBA32, false, true) { hideFlags = HideFlags.DontSave, name = "Open Sea Zones" };
+            openSeaZones.SetPixelData(new byte[] { 255, 128, 128, 0 }, 0);
+            openSeaZones.Apply(false, true);
+            return openSeaZones;
+        }
+
+        /// <summary>
+        /// The sea's zones, once a map (cheap: one texture read where the sea needs it, no depths): per map vertex the long
+        /// and the short waves' share and the shoaling foam, from the depth and how open the spot is (M19.13):
+        /// - by the shore the waves die out as before (M19.5: 0.3 at the waterline, whole from 15 m, none under 2.5 m);
+        /// - closed water (lagoons, an archipelago's inside) × lerp(<see cref="SeaTune.Shelter"/>, 1, openness);
+        /// - over the shelf (5–12 m rising, 25–45 m falling) the waves shoal: the long ones × <see cref="SeaTune.ShoalGain"/>,
+        ///   the short ones more (× 1 + 0.6, they slow and steepen — the period looks shorter), and break: foam;
+        ///   more on an open coast.
+        /// Blurred ±2 cells (32 m) for soft edges. Texture RGBA8: r openness (the surf, as before), g long / 2, b short / 2,
+        /// a shoaling foam.
+        /// </summary>
+        static void Zones(MapData map, byte[] exposure, float calmDepth, float shoreScale, float zeroDepth,
+                          float[] lng, float[] sht, byte[] rgba)
+        {
+            int res = map.resolution, n = res * res;
+            var foam = new float[n];
+            float shelter = SailingGame.Ocean.SeaTune.Shelter, gain = SailingGame.Ocean.SeaTune.ShoalGain,
+                  shortBoost = SailingGame.Core.RealSea.ShoalShortBoost;
+            for (int k = 0; k < n; k++)
+            {
+                float d = -map.height[k];
+                float e = exposure != null ? exposure[k] / 255f : 1f;
+                float calm = Mathf.Lerp(shoreScale, 1f, Mathf.Clamp01(d / calmDepth)) * Mathf.Clamp01(d / zeroDepth);
+                float band = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(5f, 12f, d)) * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(25f, 45f, d)));
+                float open = Mathf.Lerp(0.3f, 1f, e);
+                float l = calm * Mathf.Lerp(shelter, 1f, e) * (1f + (gain - 1f) * band * open);
+                lng[k] = l;
+                sht[k] = l * (1f + shortBoost * band * open);
+                foam[k] = band * open;   // where it may break; how much of it does — the shader (_OceanShoalFoam)
+            }
+            var tmp = new float[n];
+            foreach (var a in new[] { lng, sht, foam }) { BoxBlur(a, tmp, res, 2, true); BoxBlur(tmp, a, res, 2, false); }
+            for (int k = 0; k < n; k++)
+            {
+                rgba[k * 4] = exposure != null ? exposure[k] : (byte)255;
+                rgba[k * 4 + 1] = (byte)Mathf.RoundToInt(255f * Mathf.Clamp01(lng[k] * 0.5f));
+                rgba[k * 4 + 2] = (byte)Mathf.RoundToInt(255f * Mathf.Clamp01(sht[k] * 0.5f));
+                rgba[k * 4 + 3] = (byte)Mathf.RoundToInt(255f * Mathf.Clamp01(foam[k]));
+            }
+        }
+
+        /// <summary>Bakes the zones for the map in use and hands them to the sea (a new map; the F11 sea window's knobs).</summary>
+        void RebakeZones()
+        {
+            if (Map == null || Map.ice != null) { zoneLong = zoneShort = null; return; }
+            int res = Map.resolution, n = res * res;
+            if (zoneLong == null || zoneLong.Length != n) { zoneLong = new float[n]; zoneShort = new float[n]; }
+            var rgba = new byte[n * 4];
+            var t = System.Diagnostics.Stopwatch.StartNew();
+            Zones(Map, zoneExposure, Mathf.Max(waveCalmDepth, 0.01f), waveScaleAtShore, Mathf.Max(waveZeroDepth, 0.01f), zoneLong, zoneShort, rgba);
+            if (exposureTex == null || exposureTex.width != res)
+            {
+                if (exposureTex != null) DestroyImmediate(exposureTex);
+                exposureTex = new Texture2D(res, res, TextureFormat.RGBA32, false, true)
+                {
+                    name = "Island Sea Zones", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear,
+                    hideFlags = HideFlags.DontSave,
+                };
+            }
+            exposureTex.SetPixelData(rgba, 0);
+            exposureTex.Apply(false, false);
+            if (!SailingGame.Core.Looks.Off)
+                Shader.SetGlobalFloat("_OceanShoalFoam", SailingGame.Ocean.SeaTune.ShoalFoam);
+                Debug.Log($"[Map] sea zones (M8.12): {res}² in {t.ElapsedMilliseconds} ms — shelter {SailingGame.Ocean.SeaTune.Shelter:F2}, shoal ×{SailingGame.Ocean.SeaTune.ShoalGain:F2}, foam {SailingGame.Ocean.SeaTune.ShoalFoam:F2}");
+            PushWater();
         }
 
         // ------------------------------------------------------------------ the next map (pre-battle window)
@@ -927,6 +1016,7 @@ namespace SailingGame.World
         void ApplyIce(Built b)
         {
             Map = b.map;
+            zoneLong = zoneShort = null;   // no zones in the north: the open sea's waves (× the ice's own, M21.7)
             if (b.iceMirror != null)
             {
                 iceMirrorRes = b.iceMirrorRes;
@@ -2074,21 +2164,8 @@ namespace SailingGame.World
             }
             waterTex.SetPixelData(b.water, 0);
             waterTex.Apply(false, false);
-            if (b.exposure != null)
-            {
-                int er = Map.resolution;
-                if (exposureTex == null || exposureTex.width != er)
-                {
-                    if (exposureTex != null) DestroyImmediate(exposureTex);
-                    exposureTex = new Texture2D(er, er, TextureFormat.R8, false, true)
-                    {
-                        name = "Island Exposure", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear,
-                        hideFlags = HideFlags.DontSave,
-                    };
-                }
-                exposureTex.SetPixelData(b.exposure, 0);
-                exposureTex.Apply(false, false);
-            }
+            zoneExposure = b.exposure;
+            RebakeZones();   // #164: openness + the sea's zones in one texture (M8.12)
 
             Lap("water+exposure");
             SetHudMinimap(b);
@@ -2255,7 +2332,7 @@ namespace SailingGame.World
             if (on)
             {
                 Shader.SetGlobalTexture(WaterTexId, waterTex);
-                Shader.SetGlobalTexture("_IslandExposureTex", exposureTex != null ? exposureTex : (Texture)Texture2D.whiteTexture);
+                Shader.SetGlobalTexture("_IslandExposureTex", exposureTex != null ? exposureTex : OpenSeaZones());
                 Shader.SetGlobalVector(WaterParamsId, new Vector4(Offset.x + Map.origin, Offset.z + Map.origin, (waterRes - 1) / Map.size, waterRes));
             }
             Shader.SetGlobalVector(WaterParams2Id, new Vector4(on ? 1f : 0f, Mathf.Max(waveCalmDepth, 0.01f), waveScaleAtShore, Mathf.Max(waveZeroDepth, 0.01f)));
