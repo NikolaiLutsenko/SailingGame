@@ -5,29 +5,38 @@ namespace SailingGame.UI
 {
     /// <summary>
     /// The hull of a ship in the status panel (MECHANICS.md M3.8): her plan seen from above, stern on the left, bow on the
-    /// right, port the upper side. The armour of each side, of the bow and of the stern is its own piece, coloured by the
-    /// HP it has left (green, amber, red; shot away — dark); inside them her structure, a bar that empties toward the stern.
-    /// A piece that has just been hit flashes. Drawn by ShipDamage.OnGUI for the player's ship and the picked enemy.
+    /// right, port the upper side. The armour of each side, of the bow and of the stern is its own piece, and inside them
+    /// her structure. Every piece is a bar: coloured by the HP it has left (green, amber, red) and as full as that HP — the
+    /// sides and the structure empty toward the stern, the bow and the stern toward the hull; shot away — dark. No numbers
+    /// (#189). A whole piece is a calm bone colour: colour comes with damage. A piece that has just been hit flashes.
+    /// Beside the plan her rig (DrawRig), under all of it a dark plate (Plate); everything of the panel is drawn through
+    /// Fade, so the whole of it is a little see-through. Drawn by ShipDamage.OnGUI for the player's ship and the picked enemy.
     /// </summary>
     public static class ShipStatusPanel
     {
         /// <summary>Height of the plan for its width.</summary>
-        public const float Aspect = 0.34f;
+        public const float Aspect = 0.2f;
+
+        /// <summary>Her sides on the plan, of its width: from the stern piece to the bow piece (her guns go along them).</summary>
+        public const float SideFrom = 0.12f, SideTo = 0.80f;
+        /// <summary>Alpha of everything the panel draws while it is set (ShipDamage sets it for the panel and back to 1).</summary>
+        public static float Fade = 1f;
+
+        static Color F(Color c) { c.a *= Fade; return c; }
 
         const int TexW = 256, TexH = 88;
         // The plan, px of the mask: the stern and bow pieces, how thick the sides are, the gap between pieces
-        const float SternEnd = 0.12f * TexW, BowStart = 0.80f * TexW, Shell = 17f, Gap = 1.3f;
+        const float SternEnd = SideFrom * TexW, BowStart = SideTo * TexW, Shell = 17f, Gap = 1.3f;
         // order: port, starboard, bow, stern (ShipDamage.HullPart), then the structure and the whole hull (the backing)
         const int Structure = 4, Whole = 5;
         static Texture2D[] masks;
 
-        static readonly Color Good = new Color(0.42f, 0.82f, 0.30f), Worn = new Color(0.96f, 0.76f, 0.20f),
+        static readonly Color Good = new Color(0.80f, 0.77f, 0.68f), Worn = new Color(0.96f, 0.76f, 0.20f),
                               Bad = new Color(0.95f, 0.22f, 0.13f), Gone = new Color(0.27f, 0.07f, 0.05f),
                               Empty = new Color(0.10f, 0.10f, 0.10f, 0.85f), Back = new Color(0f, 0f, 0f, 0.6f),
                               Frame = new Color(0.94f, 0.88f, 0.72f);
-        static GUIStyle text;
 
-        /// <summary>Green to amber to red by the HP left, 0..1.</summary>
+        /// <summary>Calm bone while whole, then amber to red by the HP left, 0..1 (was green while whole; #189).</summary>
         public static Color HealthColor(float health) =>
             health >= 0.55f ? Color.Lerp(Worn, Good, Mathf.InverseLerp(0.55f, 0.9f, health)) : Color.Lerp(Bad, Worn, Mathf.InverseLerp(0.15f, 0.55f, health));
 
@@ -84,68 +93,131 @@ namespace SailingGame.UI
             }
         }
 
+        /// <summary>Piece <paramref name="m"/> as full as <paramref name="fill"/> (0..1).</summary>
         static void Piece(Rect r, int m, Color c, float fill = 1f)
         {
             if (fill <= 0f || c.a <= 0f) return;
-            GUI.color = c;
-            if (fill >= 1f) GUI.DrawTexture(r, masks[m]);
-            else
-            {
-                // The structure empties toward the stern: only its part between the two end pieces is the bar
-                float u0 = SternEnd / TexW, u1 = u0 + (BowStart - SternEnd) / TexW * fill;
-                GUI.DrawTextureWithTexCoords(new Rect(r.x, r.y, r.width * u1, r.height), masks[m], new Rect(0f, 0f, u1, 1f));
-            }
-        }
-
-        static void Number(Rect r, string s, int size, Color c)
-        {
-            text ??= new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, clipping = TextClipping.Overflow, wordWrap = false };
-            text.fontSize = size;
-            text.normal.textColor = new Color(0f, 0f, 0f, 0.85f * c.a);
-            GUI.Label(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), s, text);
-            text.normal.textColor = c;
-            GUI.Label(r, s, text);
-        }
-
-        static readonly string[] percent = new string[101];
-        static string Percent(float health)
-        {
-            int p = Mathf.Clamp(Mathf.CeilToInt(health * 100f - 0.001f), 0, 100);
-            return percent[p] ??= p.ToString();
+            GUI.color = F(c);
+            if (fill >= 1f) { GUI.DrawTexture(r, masks[m]); return; }
+            // What is left of it, as a span of the mask: the bow keeps its part by the hull, so does the stern; the sides and
+            // the structure keep their after part
+            float s = SternEnd / TexW, b = BowStart / TexW, u0, u1;
+            if (m == (int)ShipDamage.HullPart.Bow) { u0 = b; u1 = b + (1f - b) * fill; }
+            else if (m == (int)ShipDamage.HullPart.Stern) { u0 = s - s * fill; u1 = s; }
+            else { u0 = s; u1 = s + (b - s) * fill; }
+            GUI.DrawTextureWithTexCoords(new Rect(r.x + r.width * u0, r.y, r.width * (u1 - u0), r.height), masks[m], new Rect(u0, 0f, u1 - u0, 1f));
         }
 
         /// <summary>
-        /// Her hull's plan in <paramref name="r"/> (height = width × Aspect). <paramref name="numbers"/>: the HP of each
-        /// piece written on it (armour in %, the structure in HP) — for a panel big enough to read.
+        /// Her hull's plan in <paramref name="r"/> (height = width × Aspect).
         /// </summary>
-        public static void Draw(Rect r, ShipDamage d, bool numbers, ref string structureText, ref int structureShown)
+        public static void Draw(Rect r, ShipDamage d)
         {
             for (int i = 0; i < ShipDamage.PartCount; i++) { live[i] = d.ArmourHealth((ShipDamage.HullPart)i); liveHit[i] = d.PartHitTime(i); }
-            Draw(r, live, d.Foundering && d.StructureHP <= 0f ? 0f : d.StructureHealth, d.StructureHP, liveHit, d.StructureHitTime, numbers, ref structureText, ref structureShown);
+            Draw(r, live, d.Foundering && d.StructureHP <= 0f ? 0f : d.StructureHealth, liveHit, d.StructureHitTime);
+        }
+
+        // A mast under sail, seen from abeam, her bow to the right like the plan's: the mask, px (y up) — the pole and three
+        // square sails edge-on, each bellying forward of the pole and smaller than the one under it
+        const int MastW = 40, MastH = 64;
+        const float PoleX = 10f;
+        static Texture2D mast;
+
+        static bool InSail(float dx, float y, float y0, float y1, float belly)
+        {
+            if (y < y0 || y > y1) return false;
+            float curve = Mathf.Sin(Mathf.PI * (y - y0) / (y1 - y0));
+            return dx > -2.5f + 0.3f * belly * curve && dx < 3.5f + belly * Mathf.Pow(curve, 0.6f);
+        }
+
+        static bool InMast(float x, float y)
+        {
+            float dx = x - PoleX;
+            return Mathf.Abs(dx) < 1.2f                 // the pole
+                || InSail(dx, y, 5f, 24f, 22f)          // course
+                || InSail(dx, y, 27f, 44f, 17.5f)       // topsail
+                || InSail(dx, y, 47f, 60f, 12.5f);       // topgallant
+        }
+
+        static void BuildMast()
+        {
+            var px = new Color32[MastW * MastH];
+            const int S = 3;
+            for (int y = 0; y < MastH; y++)
+                for (int x = 0; x < MastW; x++)
+                {
+                    int count = 0;
+                    for (int sy = 0; sy < S; sy++)
+                        for (int sx = 0; sx < S; sx++)
+                            if (InMast(x + (sx + 0.5f) / S, y + (sy + 0.5f) / S)) count++;
+                    px[y * MastW + x] = new Color32(255, 255, 255, (byte)(255 * count / (S * S)));
+                }
+            mast = new Texture2D(MastW, MastH, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, hideFlags = HideFlags.HideAndDontSave };
+            mast.SetPixels32(px);
+            mast.Apply(false, true);
+        }
+
+        /// <summary>
+        /// Her rig beside the plan (#189): in <paramref name="r"/> a mast under sail for each entry of
+        /// <paramref name="health"/> (0..1, the foremast first — it stands toward the bow, on the right), all on the lower
+        /// edge. Each is a bar: full canvas while whole, emptying from the top down; gone — grey.
+        /// </summary>
+        public static void DrawRig(Rect r, float[] health, Color canvas, Color gone)
+        {
+            if (mast == null) BuildMast();
+            var old = GUI.color;
+            int n = health.Length;
+            float step = r.width / n;
+            for (int i = 0; i < n; i++)
+            {
+                float t = n > 1 ? i / (float)(n - 1) : 0.4f;
+                float mh = r.height * (1f - 0.22f * Mathf.Abs(t - 0.4f) / 0.6f);     // the main the tallest, the mizzen the shortest
+                float mw = Mathf.Min(mh * MastW / MastH, step * 1.05f);
+                var m = new Rect(r.xMax - step * (i + 1) + (step - mw) * 0.5f, r.yMax - mh, mw, mh);
+                float hp = Mathf.Clamp01(health[i]);
+                GUI.color = F(Back);
+                GUI.DrawTexture(new Rect(m.x + 1f, m.y + 1f, m.width, m.height), mast);
+                GUI.color = F(hp <= 0f ? gone : Empty);
+                GUI.DrawTexture(m, mast);
+                if (hp > 0f)
+                {
+                    GUI.color = F(canvas);
+                    GUI.DrawTextureWithTexCoords(new Rect(m.x, m.y + m.height * (1f - hp), m.width, m.height * hp), mast, new Rect(0f, 0f, 1f, hp));
+                }
+            }
+            GUI.color = old;
+        }
+
+        static readonly Color PlateColor = new Color(0.02f, 0.04f, 0.055f, 0.47f);
+
+        /// <summary>The dark plate under the whole panel: it reads over any sea, and holds its pieces together.</summary>
+        public static void Plate(Rect r, float radius)
+        {
+            GUI.DrawTexture(r, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, F(PlateColor), 0f, radius);
         }
 
         static readonly float[] live = new float[ShipDamage.PartCount], liveHit = new float[ShipDamage.PartCount];
 
         /// <summary>
         /// The same from plain numbers (the replay): the armour left of port, starboard, bow, stern (0..1), the structure
-        /// left (0..1 and HP); <paramref name="hitTime"/> (unscaled, per part; null: no flashes).
+        /// left (0..1); <paramref name="hitTime"/> (unscaled, per part; null: no flashes).
         /// </summary>
-        public static void Draw(Rect r, float[] armour, float st, float structureHP, float[] hitTime, float structureHit, bool numbers,
-                                ref string structureText, ref int structureShown)
+        public static void Draw(Rect r, float[] armour, float st, float[] hitTime, float structureHit)
         {
             if (masks == null || masks[0] == null) Build();
             var old = GUI.color;
             float now = Time.unscaledTime;
             Piece(new Rect(r.x - 1f, r.y - 1f, r.width + 2f, r.height + 2f), Whole, Back);
 
-            // Armour: each piece by the HP it has left
+            // Armour: each piece a bar, as full as the HP it has left and coloured by it; shot away — dark
             for (int i = 0; i < ShipDamage.PartCount; i++)
             {
-                float hp = armour[i];
-                Color c = hp <= 0f ? Gone : HealthColor(hp);
-                if (hp > 0f && hp < 0.25f) c = Color.Lerp(Gone, c, 0.6f + 0.4f * Mathf.Sin(now * 8f));
+                float hp = Mathf.Clamp01(armour[i]);
+                Color c = HealthColor(hp);
+                if (hp < 0.25f) c = Color.Lerp(Gone, c, 0.6f + 0.4f * Mathf.Sin(now * 8f));
                 float flash = hitTime != null ? 1f - Mathf.Clamp01((now - hitTime[i]) / 0.45f) : 0f;
-                Piece(r, i, Color.Lerp(c, Color.white, flash * 0.8f));
+                Piece(r, i, Color.Lerp(hp <= 0f ? Gone : Empty, Color.white, flash * 0.5f));
+                Piece(r, i, Color.Lerp(c, Color.white, flash * 0.8f), hp);
             }
             // Structure: a bar inside her, emptying toward the stern; low — it blinks
             Piece(r, Structure, Empty);
@@ -154,20 +226,6 @@ namespace SailingGame.UI
             float sflash = 1f - Mathf.Clamp01((now - structureHit) / 0.45f);
             Piece(r, Structure, Color.Lerp(sc, Color.white, sflash * 0.8f), st);
 
-            if (numbers)
-            {
-                GUI.color = Color.white;   // (the last piece's tint is not the text's)
-                float k = r.width / TexW;
-                int small = Mathf.Max(10, Mathf.RoundToInt(r.height * 0.17f)), big = Mathf.Max(13, Mathf.RoundToInt(r.height * 0.3f));
-                float mid = (SternEnd + BowStart) * 0.5f * k, band = Shell * k;
-                Number(new Rect(r.x + mid - 30f, r.y + 2f * k, 60f, band), Percent(armour[(int)ShipDamage.HullPart.Port]), small, Color.white);
-                Number(new Rect(r.x + mid - 30f, r.yMax - 2f * k - band, 60f, band), Percent(armour[(int)ShipDamage.HullPart.Starboard]), small, Color.white);
-                Number(new Rect(r.x, r.y, SternEnd * k, r.height), Percent(armour[(int)ShipDamage.HullPart.Stern]), small, Color.white);
-                Number(new Rect(r.x + BowStart * k, r.y, (TexW - BowStart) * k * 0.62f, r.height), Percent(armour[(int)ShipDamage.HullPart.Bow]), small, Color.white);
-                int hpNow = Mathf.CeilToInt(structureHP);
-                if (structureText == null || structureShown != hpNow) { structureShown = hpNow; structureText = hpNow.ToString(); }
-                Number(new Rect(r.x + mid - 40f, r.y + band, 80f, r.height - band * 2f), structureText, big, Color.white);
-            }
             GUI.color = old;
         }
     }

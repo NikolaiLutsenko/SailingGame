@@ -30,7 +30,7 @@ namespace SailingGame.UI
         /// <summary>A replay is on the screen.</summary>
         public static bool Playing => instance != null && instance.live;
         /// <summary>The chat's line has the keyboard.</summary>
-        public static bool Typing => Playing && instance.chat.Typing;
+        public static bool Typing => (Playing && instance.chat.Typing) || (instance != null && instance.renaming != null);
 
         /// <summary>The wheel over the replay's panels is theirs, not the camera's.</summary>
         public static bool Blocks(Vector2 mouseScreen)
@@ -104,6 +104,7 @@ namespace SailingGame.UI
             if (instance == null || instance.loading) return;
             instance.ReadList();
             instance.message = "";
+            instance.ForgetListAsks();
             instance.listOpen = true;
             GameTime.Hold(ListKey);
         }
@@ -111,7 +112,84 @@ namespace SailingGame.UI
         void CloseList()
         {
             listOpen = false;
+            ForgetListAsks();
             GameTime.Release(ListKey);
+        }
+
+        // ------------------------------------------------------------------ a record's name, deleting (#188)
+
+        /// <summary>The record whose name is being typed, and the one "Delete" was pressed on once (null: none).</summary>
+        string renaming, confirmDelete;
+        string renameText = "";
+        bool confirmAll, focusRename;
+        int renameEndedFrame = -10;
+
+        void ForgetListAsks()
+        {
+            renaming = confirmDelete = null;
+            confirmAll = false;
+        }
+
+        /// <summary>Not to be deleted now: the battle being written, the replay on the screen.</summary>
+        bool Kept(string id) => id == ReplayRecorder.RecordingId || (live && data != null && data.head.id == id);
+
+        void BeginRename(ReplayRecorder.Info r)
+        {
+            ForgetListAsks();
+            renaming = r.id;
+            renameText = r.name ?? "";
+            focusRename = true;
+            message = "";
+        }
+
+        void EndRename(bool keep)
+        {
+            string id = renaming;
+            renaming = null;
+            renameEndedFrame = Time.frameCount;
+            GUIUtility.keyboardControl = 0;
+            if (!keep || id == null) return;
+            string name = renameText.Trim();
+            if (ReplayRecorder.Rename(id, name)) { foreach (var r in list) if (r.id == id) r.name = name; }
+            else message = "Назву не вдалося зберегти.";
+        }
+
+        bool Delete(string id)
+        {
+            try
+            {
+                File.Delete(PathOf(id));
+                File.Delete(ReplayRecorder.InfoPath(id));
+                return true;
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning($"[Replay] {id} not deleted: {e.Message}");
+                return false;
+            }
+        }
+
+        void DeleteOne(string id)
+        {
+            confirmDelete = null;
+            bool done = !Kept(id) && Delete(id);
+            ReadList();
+            message = done ? "Запис видалено." : "Запис не вдалося видалити.";
+            if (done) Debug.Log($"[Replay] {id} deleted by the player");
+        }
+
+        void DeleteAll()
+        {
+            confirmAll = false;
+            int done = 0, failed = 0;
+            foreach (var r in list)
+            {
+                if (Kept(r.id)) continue;
+                if (Delete(r.id)) done++; else failed++;
+            }
+            ReadList();
+            message = failed == 0 ? $"Видалено записів: {done}." : $"Видалено записів: {done}, не вдалося: {failed}.";
+            Debug.Log($"[Replay] {done} records deleted by the player, {failed} failed");
         }
 
         void ReadList()
@@ -358,7 +436,12 @@ namespace SailingGame.UI
 
         void Update()
         {
-            if (listOpen && PadInput.Cancel()) CloseList();
+            // Esc: out of the name's field or of a "sure?" first, then out of the list
+            if (listOpen && PadInput.Cancel() && renaming == null && Time.frameCount > renameEndedFrame + 1)
+            {
+                if (confirmAll || confirmDelete != null) ForgetListAsks();
+                else CloseList();
+            }
             if (!live) return;
             chat.Poll();
             if (!chat.Typing && !GameMenu.IsOpen && !ShipSelectWindow.IsOpen && !StatsWindow.IsOpen && !SettingsWindow.IsOpen && !listOpen) Keys();

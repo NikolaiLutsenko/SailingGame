@@ -287,6 +287,15 @@ namespace SailingGame.UI
             if (pick != at) GameSettings.PrepareNextMap = pick == 1;
             GUI.Label(new Rect(row.x, row.y + rowH, row.width, 40f),
                 "Мапа наступного бою генерується у фоні, поки йде бій. Вимк — менше навантаження в бою, але вікно «Новий бій» чекатиме мапу ~15 с.", hint);
+
+            // #189: the ship's status panel (hull, guns, masts, crew) bigger or smaller
+            row.y += rowH + 46f;
+            var right = Right(row, "Розмір панелі корабля");
+            float size = PadNav.Slider(new Rect(right.x, right.y + 12f, right.width - 64f, 16f), GameSettings.ShipPanelScale, GameSettings.ShipPanelMin, GameSettings.ShipPanelMax);
+            if (size != GameSettings.ShipPanelScale) GameSettings.ShipPanelScale = size;
+            GUI.Label(new Rect(right.xMax - 60f, right.y, 60f, rowH), $"{GameSettings.ShipPanelScale * 100f:F0}%", value);
+            GUI.Label(new Rect(row.x, row.y + rowH, row.width, 40f),
+                "Панель стану в лівому нижньому куті й над вибраним ворогом: корпус, гармати, щогли, екіпаж.", hint);
         }
 
         void DevTab(Rect row)
