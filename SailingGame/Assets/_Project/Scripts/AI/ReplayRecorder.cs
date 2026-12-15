@@ -36,6 +36,32 @@ namespace SailingGame.AI
             public string id, when, label, outcome;
             public float duration;
             public string version;
+            /// <summary>The player's own name for the record (empty: none). A named record is not cleaned away (Tools/cleanup.ps1).</summary>
+            public string name;
+        }
+
+        /// <summary>The battle whose record is being written now (null: none).</summary>
+        public static string RecordingId => Instance != null && Instance.file != null ? Instance.id : null;
+
+        public static string InfoPath(string id) => Path.Combine(Dir, $"replay_{id}.info.json");
+
+        /// <summary>Gives a record the player's name (empty: takes it away).</summary>
+        public static bool Rename(string id, string name)
+        {
+            try
+            {
+                var of = JsonUtility.FromJson<Info>(File.ReadAllText(InfoPath(id)));
+                of.name = name;
+                File.WriteAllText(InfoPath(id), JsonUtility.ToJson(of));
+                // the record still being written keeps its own copy and writes it again at the end
+                if (Instance != null && Instance.info != null && Instance.info.id == id) Instance.info.name = name;
+                return true;
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning($"[Replay] {id} not renamed: {e.Message}");
+                return false;
+            }
         }
 
         class Ship
@@ -122,7 +148,7 @@ namespace SailingGame.AI
 
         void WriteInfo()
         {
-            try { File.WriteAllText(Path.Combine(Dir, $"replay_{id}.info.json"), JsonUtility.ToJson(info)); }
+            try { File.WriteAllText(InfoPath(id), JsonUtility.ToJson(info)); }
             catch (System.Exception e) { Debug.LogWarning($"[Replay] {e.Message}"); }
         }
 

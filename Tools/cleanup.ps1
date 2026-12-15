@@ -46,6 +46,13 @@ Get-ChildItem (Join-Path $game 'Builds') -Directory -ErrorAction SilentlyContinu
         $dir = Join-Path $_.FullName $sub
         if (Test-Path $dir) {
             $old = Get-ChildItem $dir -Recurse -File -Force | Where-Object LastWriteTime -lt $cut3
+            # Replays the player gave a name to stay (MECHANICS.md M11.11, #188): "name" in replay_<id>.info.json.
+            $named = @(Get-ChildItem (Join-Path $dir 'replays') -Filter 'replay_*.info.json' -File -ErrorAction SilentlyContinue | Where-Object {
+                try { [bool](Get-Content $_.FullName -Raw -Encoding UTF8 | ConvertFrom-Json).name } catch { $false }
+            } | ForEach-Object { $_.Name -replace '\.info\.json$', '' })
+            if ($named.Count -gt 0) {
+                $old = $old | Where-Object { $named -notcontains ($_.Name -replace '\.(info\.json|jsonl)$', '') }
+            }
             if ($old) {
                 Write-Output ("[cleanup] {0}\{1}: {2} files older than 3 days" -f $_.Name, $sub, $old.Count)
                 $old | Remove-Item -Force -Confirm:$false
