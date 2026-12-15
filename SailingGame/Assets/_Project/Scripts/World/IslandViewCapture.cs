@@ -416,6 +416,21 @@ namespace SailingGame.World
                     ("s8_side_600", c - across * 600f + Vector3.up * 20f, c),
                     ("s9_keel_low", c + across * 28f - fwd * 10f - Vector3.up * 3f, c - Vector3.up * 5f),
                 };
+                // #111: her figurehead — from ahead, off each bow, close to the faces, and from where the game's camera can be
+                var bowHull = player.GetComponent<SailingGame.Ship.ShipHull>();
+                if (bowHull != null)
+                {
+                    float bz = bowHull.bowSign >= 0f ? bowHull.zMax : bowHull.zMin;
+                    // the knee of the head stands ahead of the measured waterline length, about 5 m over the deck
+                    Vector3 fig = st.TransformPoint(new Vector3(0f, bowHull.deckY + 1.5f, bz + bowHull.bowSign * 4.5f));
+                    Vector3 f = fwd * bowHull.bowSign, r = Vector3.Cross(Vector3.up, f);
+                    views.Add(("f1_figure_front", fig + f * 9f + Vector3.up * 0.5f, fig));
+                    views.Add(("f2_figure_starboard", fig + f * 5f + r * 5f + Vector3.up * 0.5f, fig));
+                    views.Add(("f3_figure_port", fig + f * 5f - r * 5f + Vector3.up * 0.5f, fig));
+                    views.Add(("f4_figure_close", fig + f * 4f + r * 1f + Vector3.up * 1f, fig));
+                    views.Add(("f5_bow_side", fig + r * 14f, fig - f * 3f));
+                    views.Add(("f6_bow_30m", fig + f * 28f + r * 14f + Vector3.up * 5f, fig - f * 4f));
+                }
                 // #165: low over the water, where the sea mirrors her most, and the game's own camera behind her
                 if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureShipMirrorAB") >= 0)
                 {

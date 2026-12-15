@@ -2010,7 +2010,7 @@ if HD:
     material("RoyalRed", color=(0.45, 0.04, 0.03), rough=0.5)
     DET_MATS = ["HullBlack", OCH, "DarkWood", "Iron", "SternGlass", "Gilt", "Deck", "FigureHeadGilt", "RoyalBlue", "RoyalRed", "Rope", "PortBlack"]
     if WELL and WELL_CFG.get("rail") == "hammocks": DET_MATS += ["Hammocks", "Hammocks2"]
-    FIG = HD["head"].get("figure", "arms")             # figurehead: royal arms (Victory) or a standing woman
+    FIG = HD["head"].get("figure", "arms")             # figurehead: royal arms, a standing woman, ... or "model" (figure_model)
     FIG_MAT = HD["head"].get("figure_material", "FigureHeadGilt")
     if FIG_MAT == "Bronze" and "Bronze" not in MATS:   # (Bon Homme Richard: 'polena in bronzo' on the kit plans)
         material("Bronze", "Shared/Gilt_GoldLeaf", (0.36, 0.29, 0.2), rough=0.5, metal=1.0)
@@ -2177,6 +2177,8 @@ if HD:
         for sx_ in (-1, 1):
             dmerge(tube_path([P_(0.74, sx_ * 0.2, -0.12), P_(0.55, sx_ * 0.24, -0.22), P_(0.32, sx_ * 0.2, -0.28),
                               P_(0.15, sx_ * 0.12, -0.25)], 0.05, 6), FIG_MAT)
+    elif FIG == "model":
+        pass                                                         # a finished mesh, put on after the trim (below)
     else:
         lean = math.radians(15)
         U_ = Vector((0, math.sin(lean), math.cos(lean)))          # up the shield (leans aft)
@@ -3093,6 +3095,37 @@ if _UWS:
     _low = min((ob.matrix_world @ v.co).z for ob in coll.objects if ob.type == "MESH" for v in ob.data.vertices)
     print(f"[underwater] x {_UWS}: {_n_uw} objects; lowest point now {-_low:.3f} m under the WL (Unity profile draft)")
 
+# ---------------------------------------------------------------- a finished figurehead (head.figure "model", #111)
+# figure_model: {"mesh": .glb beside the params, "textures": stem in texture_dir (<stem>_baseColor / _normal.png; a
+# <stem>_mask.png, R metallic G smoothness, is picked up by Unity's ShipSurfaceBuilder), "loc": ship space (after the trim),
+# "lean_deg": forward about X}. Its own object "Figurehead"; the material's name must hold "FigureHead" (Unity finds the bow by it)
+FM = (HD or {}).get("head", {}).get("figure_model") if (HD or {}).get("head", {}).get("figure") == "model" else None
+if FM:
+    _had = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=os.path.join(DATA, FM["mesh"]))
+    _new = [o for o in bpy.data.objects if o not in _had]
+    fig_ob = next(o for o in _new if o.type == "MESH")
+    bpy.context.view_layer.update()
+    _mw = fig_ob.matrix_world.copy(); fig_ob.parent = None
+    fig_ob.data.transform(_mw)
+    for o in _new:
+        if o is not fig_ob: bpy.data.objects.remove(o)
+    for c_ in list(fig_ob.users_collection): c_.objects.unlink(fig_ob)
+    coll.objects.link(fig_ob); fig_ob.name = fig_ob.data.name = "Figurehead"
+    fm_ = material("FigureHeadPainted", rough=0.5)
+    nt_ = fm_.node_tree; bs_ = nt_.nodes.get("Principled BSDF")
+    tb_ = nt_.nodes.new("ShaderNodeTexImage"); tb_.image = bpy.data.images.load(f"{OWN_TEX_DIR}/{FM['textures']}_baseColor.png")
+    tn_ = nt_.nodes.new("ShaderNodeTexImage"); tn_.image = bpy.data.images.load(f"{OWN_TEX_DIR}/{FM['textures']}_normal.png")
+    tn_.image.colorspace_settings.name = "Non-Color"
+    nn_ = nt_.nodes.new("ShaderNodeNormalMap")
+    nt_.links.new(tb_.outputs["Color"], bs_.inputs["Base Color"])
+    nt_.links.new(tn_.outputs["Color"], nn_.inputs["Color"]); nt_.links.new(nn_.outputs["Normal"], bs_.inputs["Normal"])
+    fig_ob.data.materials.clear(); fig_ob.data.materials.append(fm_)
+    fig_ob.parent = root
+    fig_ob.rotation_mode = "XYZ"; fig_ob.location = FM["loc"]; fig_ob.rotation_euler = (-math.radians(FM["lean_deg"]), 0, 0)
+    bpy.context.view_layer.update()
+    print(f"[figurehead] {FM['mesh']}: {sum(len(p_.vertices) - 2 for p_ in fig_ob.data.polygons):,} triangles at {FM['loc']}")
+
 # ---------------------------------------------------------------- stats
 tri_total = 0
 for ob in coll.objects:
@@ -3139,6 +3172,7 @@ if OUT_GLB != "-":
     if P.get("props") and "DeckProps" not in LODS["prefixes"]: LODS["prefixes"] = LODS["prefixes"] + ["DeckProps"]
     # the turning wheel (wheel_object): its copies hang under it in the game and turn with it (MECHANICS.md M3.14)
     if "HelmWheel" in bpy.data.objects and "HelmWheel" not in LODS["prefixes"]: LODS["prefixes"] = LODS["prefixes"] + ["HelmWheel"]
+    if "Figurehead" in bpy.data.objects: LODS["prefixes"] = LODS["prefixes"] + ["Figurehead"]
     LOD_LAST = {"DeckProps": 1, "DeckDressing": 1}
     made = []
     src_objs = [o for o in bpy.data.objects if o.type == "MESH" and

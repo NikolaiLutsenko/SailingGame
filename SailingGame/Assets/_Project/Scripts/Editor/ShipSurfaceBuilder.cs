@@ -35,6 +35,7 @@ namespace SailingGame.EditorTools
             public string[] names;
             public float smoothness = 0.12f, metallic, smoothVar = 0.06f, colorVar = 0.08f, grain = 0.12f, dirt = 0.35f;
             public float saturation = 1f, brightness = 1f;   // weathered paint
+            public float aoStrength = 1f;                    // the baked AO's share
             public bool hull;
             // Detail material (DetailSlices): slice, metres per tile, strengths
             public int detail = -1;
@@ -60,6 +61,10 @@ namespace SailingGame.EditorTools
         // First match wins (material names contain these)
         static readonly MatSpec[] Specs =
         {
+            // A finished figurehead, painted and gilt in its own textures (#111, Victory's cherubs): metal and gloss from its
+            // mask (× these), no wood over the faces, no chipped paint. Half the mask's metal: a full one mirrors the dark sea
+            // in the shade, and the gilding and the arms went black (2026-12-15); the AO cells (0.25 m) are coarse for it too
+            new MatSpec { names = new[] { "FigureHeadPainted" }, smoothness = 1f, metallic = 0.45f, smoothVar = 0f, colorVar = 0f, hue = 0f, grain = 0f, dirt = 0.1f, wear = 0f, brightness = 1.5f, aoStrength = 0.5f },
             new MatSpec { names = new[] { "Glass" }, smoothness = 0.9f, smoothVar = 0f, colorVar = 0f, grain = 0f, dirt = 0f, wear = 0f },
             new MatSpec { names = new[] { "GunBore" }, smoothness = 0.05f, smoothVar = 0f, colorVar = 0f, grain = 0f, dirt = 0f, wear = 0f, hue = 0f },   // the dark inside of a barrel
             new MatSpec { names = new[] { "PropWater" }, smoothness = 0.95f, smoothVar = 0f, colorVar = 0f, grain = 0f, dirt = 0f, wear = 0f },
@@ -125,6 +130,7 @@ namespace SailingGame.EditorTools
                 // BC7 instead of BC1 (no blocky smear on the plank grain), trilinear + 8x anisotropic, Kaiser mips
                 // (a box filter blurs every mip a little more)
                 bool changed = false;
+                if (Path.GetFileNameWithoutExtension(path).EndsWith(MaskSuffix) && imp.sRGBTexture) { imp.sRGBTexture = false; changed = true; }
                 if (normal && imp.textureType != TextureImporterType.NormalMap) { imp.textureType = TextureImporterType.NormalMap; changed = true; }
                 if (imp.maxTextureSize != 4096) { imp.maxTextureSize = 4096; changed = true; }
                 if (imp.textureCompression != TextureImporterCompression.CompressedHQ) { imp.textureCompression = TextureImporterCompression.CompressedHQ; changed = true; }
@@ -133,6 +139,16 @@ namespace SailingGame.EditorTools
                 if (imp.mipmapFilter != TextureImporterMipFilter.KaiserFilter) { imp.mipmapFilter = TextureImporterMipFilter.KaiserFilter; changed = true; }
                 if (changed) imp.SaveAndReimport();
             }
+        }
+
+        /// <summary>"<stem>_mask" beside a material's "<stem>_baseColor": R metallic, G smoothness (the shader's _MaskMap).</summary>
+        const string MaskSuffix = "_mask";
+
+        static Texture2D MaskOf(Texture baseMap)
+        {
+            string p = baseMap != null ? AssetDatabase.GetAssetPath(baseMap) : null;
+            return string.IsNullOrEmpty(p) || !p.Contains("_baseColor.") ? null
+                : AssetDatabase.LoadAssetAtPath<Texture2D>(p.Replace("_baseColor.", MaskSuffix + "."));
         }
 
         const string SharedTexDir = "Assets/_Project/Art/Ships/Shared";
@@ -429,6 +445,8 @@ namespace SailingGame.EditorTools
             }
             m.SetFloat("_Smoothness", spec.smoothness);
             m.SetFloat("_Metallic", spec.metallic);
+            var mask = MaskOf(m.GetTexture("_BaseMap"));
+            if (mask != null) { m.SetTexture("_MaskMap", mask); m.EnableKeyword("_SHIP_MASKMAP"); }
             m.SetFloat("_SmoothnessVariation", spec.smoothVar);
             m.SetFloat("_ColorVariation", spec.colorVar);
             m.SetFloat("_GrainStrength", spec.grain);
@@ -439,6 +457,7 @@ namespace SailingGame.EditorTools
             m.SetVector("_AOVolumeMin", min);
             m.SetVector("_AOVolumeInvSize", new Vector3(1f / size.x, 1f / size.y, 1f / size.z));
             m.SetFloat("_AOFlat", flat);
+            m.SetFloat("_AOStrength", spec.aoStrength);
             m.SetFloat("_HullWet", spec.hull ? 1f : 0f);
             m.SetFloat("_WaterlineY", waterlineY);
             var detailArray = spec.detail >= 0 ? DetailArray() : null;

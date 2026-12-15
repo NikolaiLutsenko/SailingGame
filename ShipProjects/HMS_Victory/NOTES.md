@@ -206,3 +206,8 @@ blender -b --factory-startup -P Tools/Blender/ShipBuilder/build_ship.py -- ShipP
 - **Виправлення в генераторі (для всіх кораблів):** верх перебірки йде за крайнім рядом палуби точка в точку, над проходами — темний торець палуби; край палуб, проходів і дна шкафуту — `hull_hb − 0.33` (`deck_inset`), заходить у борт на ~2 см. `MECHANICS.md` → M13.10.
 - **Заміри** (`Tools/Blender/ShipBuilder/check_deck_gaps.py`): уздовж бортів бак 1.0 → −2.0 см (у борті), проходи 0.2 → −2.8, шканці/ют 1.3 → −1.7; кінці палуб біля шкафуту 25 → 0 см. `[guns] 100, 0 issues`, `[trim]` той самий, `[stats]` 481,266 → 481,294, LOD 94,937 / 19,102, `check_normals` 0.
 - Рендери до/після: `Renders/gapfix/gap_vic_ends.png`, `gap_vic_edges.png`; числа — `gap_before.txt` / `gap_after.txt`.
+
+## Версія 22 (2026-12-15) — носова фігура з янголами (#111)
+
+- Готова фігура замість позолоченої з генератора: `Data/figurehead/Victory_Figurehead.glb`, `figure_model` у `make_params.py`. Опис — `MECHANICS.md` → M13.12, рецепт — `Tools/Textures/README_3D.md`.
+- Контрольна збірка без фігури збіглась із попередньою моделлю (179 зі 180 частин до байта); після заміни інша лише `HullDetails` (без старої фігури) і нова `Figurehead`. `[guns] 100 guns, 0 issues`, `rig.json` той самий, `[stats]` 481,294 → 491,858.

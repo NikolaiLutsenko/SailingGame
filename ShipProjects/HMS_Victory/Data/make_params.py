@@ -238,6 +238,10 @@ P["paint"] = {"_comment": "1805 (scheme C): grey sides, salmon-ochre bands, copp
                           "over the (historical) waterline",
               "default": "HullBlack", "bottom": "Copper", "bottom_above_wl": 0.25, "bands": []}
 P["band_material"] = "HullOchre"
+# the figurehead the user approved 2026-12-13 (#111; recipe: Tools/Textures/README_3D.md): cherubs holding the royal arms
+P["hull_details"]["head"]["figure"] = "model"
+P["hull_details"]["head"]["figure_model"] = {"mesh": "figurehead/Victory_Figurehead.glb", "textures": "Victory_Figurehead",
+                                             "loc": [0, -33.55, 7.55], "lean_deg": 17}
 # own 1805 textures (Tools/Textures/hmsvictory_textures.json, ComfyUI): graphite for HullBlack (sides, lids outside,
 # cap rail, yards and tops - dark grey-black), salmon ochre for the bands, vermilion inside; masts natural oiled pine,
 # the stern's frames salmon to match the bands

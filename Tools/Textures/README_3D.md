@@ -131,6 +131,10 @@ LOD0 14 764 тр., `_LOD1.glb` 3 986 тр., текстури 2K: basecolor з г
    нижче — малинове (0.32, 0.03, 0.04); маска: глибина [y0−0.045, y0+0.10], нормаль до глядача, не шкіра (HSV:
    hue 0.03–0.10, sat 0.25–0.78, val > 0.2). Герб запікається В текстуру кольору (EMIT, self-bake), без декалі в грі.
 6. **LOD1:** Decimate 0.27 від ігрового меша (його власні UV лишаються).
+7. **У гру** (2026-12-15, `MECHANICS.md` → M13.12): меш без текстур — `ShipProjects/HMS_Victory/Data/figurehead/`; текстури
+   `Victory_Figurehead_baseColor / _normal / _mask.png` (mask: R металевість, G = 1 − шорсткість) — у `Art/Ships/HMSVictory/textures`;
+   місце — `figure_model` у `make_params.py`. Спрощені копії Unity робить сама (`ShipLodRemesh`), LOD1 з п. 6 не потрібен.
+   Метал у матеріалі × 0.45: повний у тіні чорний, хоч рендер Blender гарний — **дивитись у грі, і в тіні, і на сонці**.
 Скрипти прототипу (issue #111): `Tools/Textures/ornaments/` — `fig_r3.py` (запікання й герб), `lib_r3.py` (спільне, його
 підвантажує `fig_r3.py`), `export_fig.py` (LOD1 і `.glb`). Запускати в Blender. Вхідні меші, герб і сцена лежать у
 `ShipProjects/HMS_Victory/Renders/ornament_proto/` — лише на диску, не в git; решта пробних скриптів — там само в `scripts/`.

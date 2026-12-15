@@ -71,6 +71,7 @@ static half gShipPuddle;        // this pixel's puddle (0..1): ApplyShipDetail f
 static half gShipSeam;          // this pixel's seam (0..1): sunk into the relief (height map), so it catches shadow
 
 TEXTURE3D(_AOVolume); SAMPLER(sampler_AOVolume);
+TEXTURE2D(_MaskMap);                                  // with _SHIP_MASKMAP: R metallic, G smoothness (_BaseMap's sampler)
 TEXTURE3D(_FrostNoise); SAMPLER(sampler_FrostNoise);   // ShipNoise3 baked, tiling every 16 cells (Weather/WetSurfaces, M14.8)
 TEXTURE2D_ARRAY(_DetailArray); SAMPLER(sampler_DetailArray);
 
@@ -153,6 +154,11 @@ void InitializeShipSurfaceData(float2 uv, float3 shipPos, float3 shipNormal, flo
     s.metallic = _Metallic;
     s.specular = half3(0, 0, 0);
     s.smoothness = _Smoothness;
+#if defined(_SHIP_MASKMAP)
+    half2 mask = SAMPLE_TEXTURE2D(_MaskMap, sampler_BaseMap, uv).rg;
+    s.metallic *= mask.r;
+    s.smoothness *= mask.g;
+#endif
 #if defined(_NORMALMAP)
     s.normalTS = SampleNormal(uv, TEXTURE2D_ARGS(_BumpMap, sampler_BumpMap), _BumpScale);
 #else

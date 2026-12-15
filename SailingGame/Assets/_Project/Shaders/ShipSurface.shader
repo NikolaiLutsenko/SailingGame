@@ -12,6 +12,8 @@ Shader "SailingGame/ShipSurface"
         [Normal] _BumpMap ("Normal Map", 2D) = "bump" {}
         _BumpScale ("Normal Strength", Float) = 1
         [Toggle(_NORMALMAP)] _UseNormalMap ("Use Normal Map", Float) = 0
+        // Only a part painted and gilt in one texture (a carved figurehead, M13): R metallic, G smoothness, × the two below
+        [NoScaleOffset] _MaskMap ("Metal (R), Smoothness (G)", 2D) = "white" {}
         _Smoothness ("Smoothness", Range(0, 1)) = 0.12
         _Metallic ("Metallic", Range(0, 1)) = 0
         _ShadowSkyKeep ("Metal: Sky Reflection Kept In Shadow", Range(0, 1)) = 0.4
@@ -88,6 +90,7 @@ Shader "SailingGame/ShipSurface"
             #pragma fragment frag
 
             #pragma shader_feature_local _NORMALMAP
+            #pragma shader_feature_local_fragment _SHIP_MASKMAP
 
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
