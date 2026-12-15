@@ -280,8 +280,7 @@ namespace SailingGame.UI
             {
                 float pw = Mathf.Min(200f, w * 0.5f), ph = pw * ShipStatusPanel.Aspect;
                 planArmour[0] = p.a0; planArmour[1] = p.a1; planArmour[2] = p.a2; planArmour[3] = p.a3;
-                string st = null; int shown = -1;
-                ShipStatusPanel.Draw(new Rect(x, y + 2f, pw, ph), planArmour, s.head.hpMax > 0f ? Mathf.Clamp01(p.hp / s.head.hpMax) : 0f, p.hp, null, -9f, true, ref st, ref shown);
+                ShipStatusPanel.Draw(new Rect(x, y + 2f, pw, ph), planArmour, s.head.hpMax > 0f ? Mathf.Clamp01(p.hp / s.head.hpMax) : 0f, null, -9f);
                 float tx = x + pw + 12f, tw = w - pw - 12f;
                 GUI.Label(new Rect(tx, y, tw, 20f), $"броня: Л {p.a0 * 100f:F0}% · П {p.a1 * 100f:F0}%", small);
                 GUI.Label(new Rect(tx, y + 17f, tw, 20f), $"ніс {p.a2 * 100f:F0}% · корма {p.a3 * 100f:F0}%", small);

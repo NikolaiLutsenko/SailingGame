@@ -7,8 +7,9 @@ namespace SailingGame.UI
 {
     /// <summary>
     /// GunLaying's reload indicator (MECHANICS.md M10.8, #114 #127): a side's guns as small squares, roughly as their
-    /// ports — a row a deck (the top deck on top), across by place on the hull from bow to stern. Loaded — yellow with
-    /// a light outline inside; empty — grey, filling with yellow from the bottom up as the side reloads; port under
+    /// ports — a row a deck, along her side on the panel's plan (#189): the bow guns toward its bow, the squares as big as
+    /// the side's length lets the deck with the most guns be. Loaded — a warm bone colour with
+    /// a light outline inside; empty — grey, filling from the bottom up as the side reloads; port under
     /// water — blue; destroyed — red. Each on its own dark edge, so the gaps show and empty slots stay clear. Drawn by the YOUR SHIP panel (ShipDamage).
     /// Single-shot mode (step 6): the gun LMB fires next — a white outline inside its square.
     /// </summary>
@@ -16,7 +17,8 @@ namespace SailingGame.UI
     {
         const float DeckTie = 0.5f;   // m: guns this close in height are one deck (as GunLaying's shape)
 
-        static readonly Color LoadedColor = new Color(1f, 0.86f, 0.15f, 0.95f);   // GunLaying.LoadedColor
+        static readonly Color LoadedColor = new Color(0.93f, 0.86f, 0.62f, 0.95f);  // calm: was GunLaying's yellow (#189)
+        static readonly Color FrameColor = new Color(1f, 0.86f, 0.15f, 0.95f);    // GunLaying.LoadedColor: the fire side's frame
         static readonly Color OutlineColor = new Color(1f, 0.97f, 0.85f, 0.95f);  // the loaded square's outline
         static readonly Color EmptyColor = new Color(0.55f, 0.57f, 0.6f, 0.75f);  // grey: not loaded yet
         static readonly Color WreckColor = new Color(0.92f, 0.2f, 0.14f, 0.95f);  // red: the gun is destroyed
@@ -38,49 +40,57 @@ namespace SailingGame.UI
         static readonly List<int> buf = new List<int>(64);
         static readonly List<float> ys = new List<float>(64), zs = new List<float>(64);
 
-        /// <summary>A side's square, px: the block's height shared by its decks (with the gaps), no bigger than
-        /// <paramref name="maxCell"/>. 0 — no guns on the side.</summary>
-        public static float Cell(ShipCannons guns, Broadside side, float height, float gap, float maxCell)
+        /// <summary>A side's square, px, and the gap between squares: as big as lets the deck with the most guns lie along
+        /// <paramref name="width"/>, no bigger than <paramref name="maxCell"/>; a crowded deck closes the gap to 1 px.
+        /// 0 — no guns on the side.</summary>
+        static float Fit(Layout l, int s, float width, float maxCell, ref float gap)
+        {
+            int cols = l.cols[s];
+            if (cols == 0) return 0f;
+            float cell = Mathf.Floor(Mathf.Min(maxCell, (width - (cols - 1) * gap) / cols));
+            if (cell < 5f && gap > 1f) { gap = 1f; cell = Mathf.Floor(Mathf.Min(maxCell, (width - (cols - 1) * gap) / cols)); }
+            return Mathf.Max(2f, cell);
+        }
+
+        /// <summary>Height of a side's array laid along <paramref name="width"/>, px: a row a deck and the gaps.</summary>
+        public static float Height(ShipCannons guns, Broadside side, float width, float gap, float maxCell)
         {
             if (guns == null || side == Broadside.Other) return 0f;
-            int rows = Get(guns).rows[(int)side];
-            return rows == 0 ? 0f : Mathf.Floor(Mathf.Min(maxCell, (height - (rows - 1) * gap) / rows));
+            var l = Get(guns);
+            float cell = Fit(l, (int)side, width, maxCell, ref gap);
+            int rows = l.rows[(int)side];
+            return cell <= 0f ? 0f : rows * cell + (rows - 1) * gap;
         }
 
-        /// <summary>Width of a side's array, px: its squares in a row (of the deck with the most guns) and the gaps.</summary>
-        public static float Width(ShipCannons guns, Broadside side, float height, float gap, float maxCell)
-        {
-            float cell = Cell(guns, side, height, gap, maxCell);
-            int cols = cell > 0f ? Get(guns).cols[(int)side] : 0;
-            return cols == 0 ? 0f : cols * cell + (cols - 1) * gap;
-        }
-
-        /// <summary>Draws a side's array in <paramref name="r"/> (the width from <see cref="Width"/>, the block's height: the
-        /// array centred in it); <paramref name="bowLeft"/> — the bow end on the left; <paramref name="fireSide"/> — a thin
+        /// <summary>Draws a side's array along <paramref name="r"/> (its width — her side on the plan, the bow end on the
+        /// right; the height from <see cref="Height"/>); <paramref name="upperDeckOnTop"/> — the upper deck's row on top
+        /// (the side drawn over the plan), else at the bottom (the side under it); <paramref name="fireSide"/> — a thin
         /// yellow frame round it (the side LMB fires).</summary>
-        public static void Draw(ShipCannons guns, Broadside side, Rect r, float gap, float maxCell, bool bowLeft, bool fireSide)
+        public static void Draw(ShipCannons guns, Broadside side, Rect r, float gap, float maxCell, bool upperDeckOnTop, bool fireSide)
         {
             if (Looks.Off || guns == null || side == Broadside.Other) return;
             var l = Get(guns);
             int s = (int)side, rows = l.rows[s];
-            float cell = Cell(guns, side, r.height, gap, maxCell);
+            float cell = Fit(l, s, r.width, maxCell, ref gap);
             if (rows == 0 || cell <= 0f) return;
-            float h = rows * cell + (rows - 1) * gap, top = Mathf.Round(r.y + (r.height - h) * 0.5f), x0 = Mathf.Round(r.x);
+            float h = rows * cell + (rows - 1) * gap, top = Mathf.Round(r.y), x0 = Mathf.Round(r.x);
             if (fireSide)
             {
-                float fx = x0 - FramePad, fy = top - FramePad, fw = r.width + 2f * FramePad, fh = h + 2f * FramePad;
-                Fill(fx, fy, fw, 1f, LoadedColor);
-                Fill(fx, fy + fh - 1f, fw, 1f, LoadedColor);
-                Fill(fx, fy + 1f, 1f, fh - 2f, LoadedColor);
-                Fill(fx + fw - 1f, fy + 1f, 1f, fh - 2f, LoadedColor);
+                float fx = x0 - FramePad, fy = top - FramePad, fw = Mathf.Round(r.width) + 2f * FramePad, fh = h + 2f * FramePad;
+                Fill(fx, fy, fw, 1f, FrameColor);
+                Fill(fx, fy + fh - 1f, fw, 1f, FrameColor);
+                Fill(fx, fy + 1f, 1f, fh - 2f, FrameColor);
+                Fill(fx + fw - 1f, fy + 1f, 1f, fh - 2f, FrameColor);
             }
-            // Each gun on the column nearest its place: a row's guns are a column or more apart, so the gaps always show
+            // Each gun on the column nearest its place, the columns spread over her side: a row's guns are a column or
+            // more apart, so the gaps always show
             int last = Mathf.Max(0, l.cols[s] - 1);
+            float step = last > 0 ? (Mathf.Round(r.width) - cell) / last : 0f;
             int chosen = GunLaying.SingleGun;   // the gun LMB fires next
             foreach (var slot in l.slots[s])
             {
-                float u = bowLeft ? slot.u : 1f - slot.u;
-                Square(guns, slot.gun, x0 + Mathf.Floor(u * last + 0.5f) * (cell + gap), top + slot.row * (cell + gap), cell, slot.gun == chosen);
+                int col = Mathf.FloorToInt(slot.u * last + 0.5f), row = upperDeckOnTop ? slot.row : rows - 1 - slot.row;
+                Square(guns, slot.gun, x0 + Mathf.Round((last - col) * step), top + row * (cell + gap), cell, slot.gun == chosen);
             }
         }
 
@@ -108,6 +118,7 @@ namespace SailingGame.UI
         {
             if (w <= 0f || h <= 0f) return;
             var old = GUI.color;
+            c.a *= ShipStatusPanel.Fade;
             GUI.color = c;
             GUI.DrawTexture(new Rect(x, y, w, h), HudIcons.White);
             GUI.color = old;
