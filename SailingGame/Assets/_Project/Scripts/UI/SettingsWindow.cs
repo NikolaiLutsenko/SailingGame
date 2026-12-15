@@ -190,12 +190,9 @@ namespace SailingGame.UI
                 case Audio: return rowH;
                 case Play: return rowH + 40f;              // a row with its hint
                 case ControlsTab: return 2f * step + Mathf.Max(GuideHeight(false, inner), GuideHeight(true, inner));
-                default: return DevFixesAt + Fixes(0f, 0f, inner, false);
+                default: return Fixes(0f, 0f, inner, false);
             }
         }
-
-        // the dev tab: two test toggles with hints of 80 each, then the fixes on trial
-        const float DevFixesAt = 2f * (step + 30f) + 10f;
 
         /// <summary>The controls guide's height: the keyboard's table, or the gamepad's scheme and table.</summary>
         static float GuideHeight(bool pad, float inner) => pad
@@ -294,19 +291,7 @@ namespace SailingGame.UI
 
         void DevTab(Rect row)
         {
-            // the test quick start (M11.9): this game folder's own, not the registry's
-            bool quick = PadNav.Toggle(new Rect(row.x, row.y, row.width, rowH), QuickStart.Enabled, "  Швидкий старт (тест)", toggle);
-            if (quick != QuickStart.Enabled) QuickStart.Enabled = quick;
-            GUI.Label(new Rect(row.x, row.y + rowH - 4f, row.width, 40f),
-                "Запуск одразу в останній зіграний тестовий бій: ті самі кораблі, мапа, погода, час доби. Лише для цієї теки гри.", hint);
-
-            row.y += step + 30f;
-            bool record = PadNav.Toggle(new Rect(row.x, row.y, row.width, rowH), QuickStart.Recording, $"  Записувати останні бої (до {QuickStart.MaxSlots}, тест)", toggle);
-            if (record != QuickStart.Recording) QuickStart.Recording = record;
-            GUI.Label(new Rect(row.x, row.y + rowH - 4f, row.width, 40f),
-                "Кожен бій з мапою на диску: Esc — вибрати й одразу почати, ★ — закріпити. Мапа з диска замість генерації.", hint);
-
-            Fixes(DevFixesAt, row.x, row.width, true);
+            Fixes(row.y, row.x, row.width, true);
         }
 
         /// <summary>

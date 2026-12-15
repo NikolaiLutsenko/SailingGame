@@ -98,7 +98,8 @@ namespace SailingGame.UI
                 result.messages.RemoveAt(result.messages.Count - 1);
                 return false;
             }
-            try { File.AppendAllText(messagesPath, $"{DateTime.Now:HH:mm:ss} {message}\n"); }
+            string notification = message.Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ');
+            try { File.AppendAllText(messagesPath, $"{DateTime.Now:HH:mm:ss} {notification}\n"); }
             catch (Exception e) { Debug.LogWarning($"[CheckList] {messagesPath} not written: {e.Message}"); }
             scroll.y = float.MaxValue;   // the newest message and the line in sight
             return true;
@@ -155,7 +156,7 @@ namespace SailingGame.UI
         {
             wrap ??= new GUIStyle(GUI.skin.label) { wordWrap = true, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(0, 0, 0, 0) };
             button ??= new GUIStyle(GUI.skin.button) { padding = new RectOffset(2, 2, 1, 1) };
-            field ??= new GUIStyle(GUI.skin.textField);
+            field ??= new GUIStyle(GUI.skin.textArea) { wordWrap = true, alignment = TextAnchor.UpperLeft };
             wrap.fontSize = button.fontSize = field.fontSize = fontSize;
         }
 
@@ -168,7 +169,9 @@ namespace SailingGame.UI
             return received.Contains(number) ? "Доставлено агенту · очікує відповіді…" : "Очікує доставки…";
         }
 
-        static float FooterHeight(float lh) => lh * 4.4f + 14f;
+        static float InputHeight(float lh) => lh * 3.3f;
+
+        static float FooterHeight(float lh) => lh * 3f + InputHeight(lh) + 14f;
 
         static float HistoryHeight(float width, float lh)
         {
@@ -231,22 +234,22 @@ namespace SailingGame.UI
 
             float footerX = view.x + 4f;
             GUI.color = new Color(1f, 1f, 1f, a * 0.6f);
-            GUI.Label(new Rect(footerX, history.yMax + 2f, inner - 4f, lh), saveError.Length > 0 ? saveError : "Повідомлення (Enter — надіслати):", wrap);
-            var line = new Rect(footerX, history.yMax + lh + 4f, inner - 4f, lh * 1.4f);
+            GUI.Label(new Rect(footerX, history.yMax + 2f, inner - 4f, lh), saveError.Length > 0 ? saveError : "Enter — надіслати · Shift+Enter — новий рядок", wrap);
+            var input = new Rect(footerX, history.yMax + lh + 4f, inner - 4f, InputHeight(lh));
             GUI.color = new Color(1f, 1f, 1f, a);
             // Enter sends and keeps the line; Enter on an empty line or a click past it gives the keys back (Esc is the menu's)
             var e = Event.current;
             bool down = Typing && e.type == EventType.KeyDown;
-            bool enter = down && (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter);
+            bool enter = down && !e.shift && (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter);
             if (enter && draft.Trim().Length > 0) { if (Send(draft.Trim())) draft = ""; e.Use(); }
             else if (enter) { Unfocus(); e.Use(); }
-            else if (e.type == EventType.MouseDown && !line.Contains(e.mousePosition)) Unfocus();
+            else if (e.type == EventType.MouseDown && !input.Contains(e.mousePosition)) Unfocus();
             // Tab is the game's (the focus on a ship): IMGUI would move the keys into the line with it (user 2026-12-14)
             if (!Typing && e.isKey && (e.keyCode == KeyCode.Tab || e.character == '\t')) e.Use();
             GUI.SetNextControlName(MessageControl);
-            draft = GUI.TextField(line, draft, 300, field);
+            draft = GUI.TextArea(input, draft, 300, field);
             Typing = GUI.GetNameOfFocusedControl() == MessageControl && GUIUtility.keyboardControl != 0;
-            if (GUI.Button(new Rect(footerX, line.yMax + 6f, lh * 6f, lh * 1.3f), "Закрити гру", button)) Application.Quit();
+            if (GUI.Button(new Rect(footerX, input.yMax + 6f, lh * 6f, lh * 1.3f), "Закрити гру", button)) Application.Quit();
             GUI.color = keep;
         }
     }

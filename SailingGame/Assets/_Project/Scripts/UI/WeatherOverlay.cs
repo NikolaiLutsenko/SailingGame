@@ -49,11 +49,11 @@ namespace SailingGame.UI
         string toRecord;
         const float Step = 0.2f, Settle = 0.5f;
 
-        GUIStyle text, bold, title, button;
+        GUIStyle text, bold, title, button, slotButton, lastSlotButton;
         readonly FrameTiming[] timing = new FrameTiming[1];
         float gpuMs;
 
-        const float Width = 870f, SidebarWidth = 126f, Pad = 12f, Lh = 22f, LabelW = 96f, ValueW = 90f;
+        const float Width = 894f, SidebarWidth = 150f, Pad = 12f, Lh = 22f, LabelW = 96f, ValueW = 90f;
         static readonly Color Back = new Color(0.06f, 0.07f, 0.09f, 0.9f), Gold = new Color(1f, 0.85f, 0.45f),
                               Dim = new Color(0.55f, 0.6f, 0.66f), PanelBack = new Color(0.10f, 0.11f, 0.14f, 1f);
 
@@ -74,6 +74,7 @@ namespace SailingGame.UI
         {
             pages = new[]
             {
+                new SettingsPage("Збережені сцени", DrawScenes),
                 new SettingsPage("Погода", DrawWeather),
                 new SettingsPage("Хмари", DrawClouds),
                 new SettingsPage("Море", DrawSea)
@@ -86,8 +87,10 @@ namespace SailingGame.UI
             var kb = Keyboard.current;
             if (kb != null && kb.f11Key.wasPressedThisFrame)
             {
-                IsOpen = !IsOpen;
-                GUIUtility.keyboardControl = 0;
+                if (IsOpen) Close();
+                else if (!MainMenu.Wanted && !QuickStart.Busy && !ShipSelectWindow.IsOpen && !SettingsWindow.IsOpen && !StatsWindow.IsOpen &&
+                         !BattleSummaryWindow.IsOpen && !ReplayPlayer.ListOpen)
+                    Open();
             }
             if (w == null) return;
             float now = Time.unscaledTime;
@@ -105,11 +108,25 @@ namespace SailingGame.UI
 
         void OnDisable() => IsOpen = false;
 
+        static void Open()
+        {
+            IsOpen = true;
+            GUIUtility.keyboardControl = 0;
+        }
+
+        internal static void Close()
+        {
+            IsOpen = false;
+            GUIUtility.keyboardControl = 0;
+        }
+
         // ------------------------------------------------------------------ drawing
 
         void OnGUI()
         {
             if (!IsOpen) return;
+            int oldDepth = GUI.depth;
+            GUI.depth = -110;
             float k = Mathf.Min(Mathf.Clamp(Screen.height / 1080f, 0.6f, 1.5f), (Screen.width - 32f) / Width);
             if (text == null)
             {
@@ -117,6 +134,9 @@ namespace SailingGame.UI
                 bold = new GUIStyle(text) { fontStyle = FontStyle.Bold };
                 title = new GUIStyle(bold) { fontSize = 16 };
                 button = new GUIStyle(GUI.skin.button) { fontSize = 13, padding = new RectOffset(8, 8, 2, 2) };
+                slotButton = new GUIStyle(button) { alignment = TextAnchor.MiddleLeft, wordWrap = true };
+                lastSlotButton = new GUIStyle(slotButton) { fontStyle = FontStyle.Bold };
+                lastSlotButton.normal.textColor = lastSlotButton.hover.textColor = Gold;
             }
             float x0 = 16f, y0 = Mathf.Clamp(Screen.height * 0.08f, 10f, 90f);
             float height = (Screen.height - y0 - 16f) / k;
@@ -129,16 +149,20 @@ namespace SailingGame.UI
 
             float top = Pad + Lh + Pad;
             float bodyHeight = height - top - Pad;
+            PadNav.Layer(PadNav.DevSettingsLayer);
             DrawPageList(new Rect(Pad, top, SidebarWidth, bodyHeight));
 
             float contentX = 2f * Pad + SidebarWidth;
             var content = new Rect(contentX, top, Width - contentX - Pad, bodyHeight);
             var page = pages[selectedPage];
             float contentWidth = content.width - 18f; // room for the scrollbar when the page grows
+            int first = PadNav.Count;
             page.Scroll = GUI.BeginScrollView(content, page.Scroll, new Rect(0f, 0f, contentWidth, page.Height));
             page.Height = page.Draw(0f, 0f, contentWidth) + Pad;
             GUI.EndScrollView();
+            PadNav.KeepInView(ref page.Scroll, content, first);
             GUI.matrix = oldMatrix;
+            GUI.depth = oldDepth;
             GUI.color = keep;
         }
 
@@ -146,11 +170,12 @@ namespace SailingGame.UI
         {
             const float row = Lh + 6f;
             float innerWidth = area.width - 16f;
+            int first = PadNav.Count;
             pageListScroll = GUI.BeginScrollView(area, pageListScroll, new Rect(0f, 0f, innerWidth, pages.Length * row));
             for (int i = 0; i < pages.Length; i++)
             {
                 GUI.color = selectedPage == i ? Gold : Color.white;
-                if (GUI.Button(new Rect(0f, i * row, innerWidth, row - 4f), pages[i].Name, button) && selectedPage != i)
+                if (PadNav.Button(new Rect(0f, i * row, innerWidth, row - 4f), pages[i].Name, button) && selectedPage != i)
                 {
                     selectedPage = i;
                     GUIUtility.keyboardControl = 0;
@@ -158,6 +183,50 @@ namespace SailingGame.UI
             }
             GUI.color = Color.white;
             GUI.EndScrollView();
+            PadNav.KeepInView(ref pageListScroll, area, first);
+        }
+
+        float DrawScenes(float x, float y, float width)
+        {
+            bool quick = PadNav.Toggle(new Rect(x, y, width, Lh), QuickStart.Enabled, "Швидкий старт з останньої сцени", GUI.skin.toggle);
+            if (quick != QuickStart.Enabled) QuickStart.Enabled = quick;
+            y += Lh + 4f;
+            bool record = PadNav.Toggle(new Rect(x, y, width, Lh), QuickStart.Recording,
+                $"Зберігати останні бої (до {QuickStart.MaxSlots})", GUI.skin.toggle);
+            if (record != QuickStart.Recording) QuickStart.Recording = record;
+            y += Lh + Pad;
+
+            var slots = QuickStart.Slots;
+            if (slots.Count == 0)
+            {
+                Label(new Rect(x, y, width, Lh), "Перший бій, розпочатий у вікні «Новий бій», з’явиться тут.", text, Dim);
+                return y + Lh;
+            }
+
+            const float actionWidth = 36f, gap = 6f;
+            float labelWidth = width - 2f * (actionWidth + gap);
+            QuickStart.Slot play = null, pin = null, drop = null;
+            for (int i = 0; i < slots.Count; i++)
+            {
+                var slot = slots[i];
+                var style = slot.id == QuickStart.LastPlayed ? lastSlotButton : slotButton;
+                var label = new GUIContent($"{i + 1}. {slot.label}" + (string.IsNullOrEmpty(slot.when) ? "" : $" · {slot.when}"));
+                float rowHeight = Mathf.Max(34f, style.CalcHeight(label, labelWidth));
+                if (PadNav.Button(new Rect(x, y, labelWidth, rowHeight), label, style)) play = slot;
+                if (PadNav.Button(new Rect(x + labelWidth + gap, y, actionWidth, rowHeight),
+                    new GUIContent(slot.pinned ? "★" : "☆", slot.pinned ? "Відкріпити" : "Закріпити"), button)) pin = slot;
+                if (PadNav.Button(new Rect(x + width - actionWidth, y, actionWidth, rowHeight),
+                    new GUIContent("✕", "Видалити"), button)) drop = slot;
+                y += rowHeight + gap;
+            }
+            if (pin != null) QuickStart.Pin(pin, !pin.pinned);
+            if (drop != null) QuickStart.Delete(drop);
+            if (play != null && !QuickStart.Busy)
+            {
+                Close();
+                QuickStart.Play(play);
+            }
+            return y;
         }
 
         float DrawSea(float x, float y, float width)
