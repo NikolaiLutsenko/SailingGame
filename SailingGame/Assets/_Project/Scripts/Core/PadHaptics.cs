@@ -109,12 +109,16 @@ namespace SailingGame.Core
             if (pad != device) { Quiet(); Attach(pad); }
             if (device == null) return;
 
-            if (Time.unscaledTime >= nextFind && (playerDamage == null || playerGuns == null))
+            // the ship put away for another one (the menu's, the ship choice) is only hidden, not destroyed: look again then too
+            bool known = playerDamage != null && playerGuns != null && playerGuns.gameObject.activeInHierarchy;
+            if (!known && Time.unscaledTime >= nextFind)
             {
                 nextFind = Time.unscaledTime + 1f;
                 var player = FindAnyObjectByType<PlayerShipInput>();
                 playerDamage = player != null ? player.GetComponent<ShipDamage>() : null;
                 playerGuns = player != null ? player.GetComponent<ShipCannons>() : null;
+                sideLoaded[0] = sideLoaded[1] = true;   // no knock for the change itself
+                if (playerGuns != null) Debug.Log($"[Haptics] feels for {playerGuns.name}");
             }
             // a side's reload done: a knock in that side's hand
             if (playerGuns != null)
