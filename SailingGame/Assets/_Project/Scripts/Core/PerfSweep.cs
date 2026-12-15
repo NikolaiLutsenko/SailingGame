@@ -484,8 +484,12 @@ namespace SailingGame.Core
                 foreach (var r in f.GetComponentsInChildren<Renderer>())
                     if (r.gameObject.name.StartsWith("Fire ", StringComparison.Ordinal) || r.gameObject.name == "Burn Mark") fires.Add(r);
             AddRenderers(list, "fires", fires);
-            if (GunSmoke.Instance != null)
-                AddRenderers(list, "gunSmoke", new List<Renderer>(GunSmoke.Instance.GetComponentsInChildren<Renderer>()));
+            var gunSmoke = GunSmoke.Instance;
+            if (gunSmoke != null)
+            {
+                AddRenderers(list, "gunSmoke", new List<Renderer>(gunSmoke.GetComponentsInChildren<Renderer>()));
+                list.Add(new Step { name = "powderSmoke", off = () => gunSmoke.ShowPowderSmoke = false, on = () => gunSmoke.ShowPowderSmoke = true });
+            }
 
             // The islands (2026-12-10: the 4097 heightmap, M19.17, and the flora — their share was not measured)
             var terrain = FindFirstObjectByType<Terrain>();

@@ -91,6 +91,7 @@ namespace SailingGame.Ship
             params3Buffer = new Vector4[MaxMaskedHulls];
         static readonly Vector4[] bowBuffer = new Vector4[MaxMaskedHulls], waveBuffer = new Vector4[MaxMaskedHulls];
         static readonly System.Collections.Generic.List<ShipHull> active = new System.Collections.Generic.List<ShipHull>();
+        internal static System.Collections.Generic.IReadOnlyList<ShipHull> ActiveHulls => active;
         static int pushedFrame = -1;
         // #165: her masts and sails for the sea's mirror (ShipMirror), looked up once
         bool mirrorLooked;
@@ -131,6 +132,21 @@ namespace SailingGame.Ship
             float t = Mathf.Clamp01((z - zMin) / Mathf.Max(Length, 0.01f)) * (Slices - 1);
             int i = Mathf.Min((int)t, Slices - 2);
             return Mathf.Lerp(halfWidths[i], halfWidths[i + 1], t - i);
+        }
+
+        internal float PowderHullTop => deckY + 0.35f;
+
+        internal float PowderHalfWidth(int slice)
+        {
+            int stride = maskHalfWidths != null ? maskHalfWidths.Length / Slices : 0;
+            if (stride == Levels || stride == OldLevels)
+            {
+                int first = slice * stride;
+                // Use the measured deck and waterline profiles conservatively at the bow and stern.
+                float width = Mathf.Min(maskHalfWidths[first + 2], maskHalfWidths[first + 3]);
+                if (width > 0f) return Mathf.Max(0f, width - maskInset - 0.12f);
+            }
+            return HalfWidthAt(Mathf.Lerp(maskZMin, maskZMax, slice / (Slices - 1f)));
         }
 
         /// <summary>

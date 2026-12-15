@@ -1,0 +1,84 @@
+#pragma kernel Density
+
+#define CAPACITY 192
+#define REGIONS 24
+#define GRID_X 40
+#define GRID_Y 24
+#define GRID_Z 32
+
+RWTexture3D<float> _PowderDensity;
+Texture3D<float> _PowderNoise;
+SamplerState sampler_PowderNoise;
+
+float4 _GridMin[REGIONS];       // xyz: local lower corner; w: first parcel
+float4 _GridSize[REGIONS];      // xyz: box size; w: parcel count, negative for a close-view region
+float4 _ParcelAt[CAPACITY];     // xyz: local centre; w: peak density
+float4 _ParcelAxis[CAPACITY];   // xyz: forward; w: fixed grain seed
+float4 _ParcelExtent[CAPACITY]; // xyz: reciprocal radii; w: remaining blast pressure
+float4 _ParcelRoll[CAPACITY];   // cos, sin, vortex strength
+float _DensityTime;
+
+float ParcelDensity(float3 position, uint i)
+{
+    float4 at = _ParcelAt[i], axis = _ParcelAxis[i], extent = _ParcelExtent[i];
+    float3 p = position - at.xyz;
+    if (dot(p, p) * min(extent.x, min(extent.y, extent.z)) * min(extent.x, min(extent.y, extent.z)) >= 1.0)
+        return 0.0;
+
+    float3 upright = abs(axis.y) < 0.95 ? float3(0.0, 1.0, 0.0) : float3(0.0, 0.0, 1.0);
+    float3 right = normalize(cross(upright, axis.xyz));
+    float3 up = cross(axis.xyz, right);
+    float3 q = float3(dot(p, right), dot(p, up), dot(p, axis.xyz)) * extent.xyz;
+    float r2 = dot(q, q);
+    if (r2 >= 1.0) return 0.0;
+
+    float4 roll = _ParcelRoll[i];
+    float radius = length(q.xy);
+    float compression = extent.w / (extent.w + 0.09) * 0.78 + roll.z * 0.20;
+    float2 ring = float2(radius - 0.46, (q.z - 0.31) * 1.32);
+    float2 rotated = float2(roll.x * ring.x - roll.y * ring.y, roll.y * ring.x + roll.x * ring.y);
+    float turn = roll.z * smoothstep(0.05, 0.32, radius) * (1.0 - smoothstep(0.23, 0.81, length(ring)));
+    float2 displacement = turn * (rotated - ring);
+    float3 curled = float3(q.xy * (1.0 + displacement.x * 0.74 / max(radius, 0.2)),
+                          q.z + displacement.y * 0.66);
+    float3 seed = frac(axis.w * float3(1.0, 7.739, 19.143));
+    float billow = _PowderNoise.SampleLevel(sampler_PowderNoise, curled * float3(0.20, 0.20, 0.23) + seed, 0);
+    float detail = _PowderNoise.SampleLevel(sampler_PowderNoise, curled * 0.48 + seed.zxy, 0);
+
+    // The rotating layer shapes the head as well as the grain inside it. The outer soft envelope
+    // keeps curled lobes inside the same parcel without introducing fine spikes.
+    float taper = 1.0 - compression * 0.68 * (1.0 - smoothstep(-0.85, 0.46, q.z));
+    float head = q.z - compression * 0.21 * (1.0 - q.z * q.z) + displacement.y * 0.29;
+    float crossSection = max(0.0, radius + displacement.x * 0.33) / taper;
+    float metric = crossSection * crossSection + head * head;
+    float expanded = 1.0 - compression;
+    float lobes = (billow - 0.51) * (0.42 + 0.32 * roll.z + 0.24 * expanded);
+    float edge = 1.0 - smoothstep(0.50, 0.94, metric - lobes);
+    edge *= 1.0 - smoothstep(0.86, 1.0, r2);
+    float ridge = (1.0 - smoothstep(0.10, 0.43, length(ring))) * roll.z;
+    float grainDensity = 0.56 + 0.26 * ridge + (billow - 0.47) * 1.04
+        + (detail - 0.5) * (0.39 + 0.35 * expanded);
+    return at.w * edge * max(0.08, grainDensity);
+}
+
+[numthreads(8, 4, 4)]
+void Density(uint3 id : SV_DispatchThreadID)
+{
+    uint region = id.z / GRID_Z;
+    uint z = id.z % GRID_Z;
+    float4 low = _GridMin[region], size = _GridSize[region];
+    float3 position = low.xyz + size.xyz * ((float3(id.xy, z) + 0.5) / float3(GRID_X, GRID_Y, GRID_Z));
+    float density = 0.0;
+    uint end = (uint)(low.w + abs(size.w));
+    [loop] for (uint i = (uint)low.w; i < end; i++)
+        density += ParcelDensity(position, i);
+    if (size.w < 0.0 && density > 0.001)
+    {
+        float3 phase = _DensityTime * float3(0.011, -0.017, 0.007);
+        float broad = _PowderNoise.SampleLevel(sampler_PowderNoise, position * 0.068 + phase, 0);
+        float fine = _PowderNoise.SampleLevel(sampler_PowderNoise, position * 0.158 - phase.yxz, 0);
+        float detail = smoothstep(0.27, 0.72, broad * 0.72 + fine * 0.28);
+        density *= lerp(0.24, 1.66, detail);
+    }
+    _PowderDensity[id] = min(density, 22.0);
+}

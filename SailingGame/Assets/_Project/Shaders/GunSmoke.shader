@@ -31,6 +31,8 @@ Shader "SailingGame/GunSmoke"
         _UnderGlowTime ("Lit From Below Lasts (part of life)", Range(0.01, 0.5)) = 0.12
         _ErodeStart ("Thinning Starts At Age", Range(0, 1)) = 0.04
         _ErodeMax ("Thinning Strength", Range(0, 1)) = 1
+        [HideInInspector] _SingleJet ("Single Gun Smoke", Float) = 0
+        [HideInInspector] _SingleJetExpansion ("Single Gun Expansion", Vector) = (0, 0, 0, 0)
     }
 
     SubShader
@@ -82,6 +84,8 @@ Shader "SailingGame/GunSmoke"
                 half _UnderGlowTime;
                 half _ErodeStart;
                 half _ErodeMax;
+                half _SingleJet;
+                float4 _SingleJetExpansion;
             CBUFFER_END
 
             struct Attributes
@@ -102,6 +106,7 @@ Shader "SailingGame/GunSmoke"
                 float fogCoord    : TEXCOORD3;
                 half3 glow        : TEXCOORD4;   // lanterns, flashes and fires at night
                 float3 glowDir    : TEXCOORD5;   // where most of it comes from, × its brightness
+                float2 tileRoll   : TEXCOORD6;
             };
 
             Varyings vert(Attributes v)
@@ -112,6 +117,14 @@ Shader "SailingGame/GunSmoke"
                 o.color = v.color;
                 o.uv = v.uv;
                 o.extra = v.extra;
+                float roll = 0.0;
+                if (_SingleJet > 0.5h)
+                {
+                    float direction = v.color.b > 0.5h ? 1.0 : -1.0;
+                    float size = 1.0 + _SingleJetExpansion.x * (1.0 - exp(-_SingleJetExpansion.y * v.extra.z));
+                    roll = direction * lerp(1.9, 2.8, v.extra.y) * (1.0 - rcp(size));
+                }
+                sincos(roll, o.tileRoll.x, o.tileRoll.y);
                 o.fogCoord = ComputeFogFactor(o.positionCS.z);
                 // Per vertex: a broadside's smoke is many layers deep, per pixel it would cost too much
                 float3 glow = 0.0, dir = 0.0;
@@ -137,11 +150,26 @@ Shader "SailingGame/GunSmoke"
                 return (cell + local) / _Grid;
             }
 
+            float2 RollInTile(float2 uv, float2 rotation)
+            {
+                float2 cell = floor(uv * _Grid);
+                float2 local = uv * _Grid - cell - 0.5;
+                float2 turned = float2(local.x * rotation.y - local.y * rotation.x,
+                                       local.x * rotation.x + local.y * rotation.y);
+                return (cell + clamp(turned + 0.5, 0.001, 0.999)) / _Grid;
+            }
+
             half4 frag(Varyings i) : SV_Target
             {
                 bool mirrored = i.extra.y > 0.5;
-                float2 uv0 = mirrored ? MirrorInTile(i.uv.xy) : i.uv.xy;
-                float2 uv1 = mirrored ? MirrorInTile(i.uv.zw) : i.uv.zw;
+                float2 frame0 = i.uv.xy, frame1 = i.uv.zw;
+                if (_SingleJet > 0.5h)
+                {
+                    frame0 = RollInTile(frame0, i.tileRoll);
+                    frame1 = RollInTile(frame1, i.tileRoll);
+                }
+                float2 uv0 = mirrored ? MirrorInTile(frame0) : frame0;
+                float2 uv1 = mirrored ? MirrorInTile(frame1) : frame1;
                 half4 a = lerp(SAMPLE_TEXTURE2D(_MapA, sampler_MapA, uv0), SAMPLE_TEXTURE2D(_MapA, sampler_MapA, uv1), i.extra.x);
                 half4 b = lerp(SAMPLE_TEXTURE2D(_MapB, sampler_MapB, uv0), SAMPLE_TEXTURE2D(_MapB, sampler_MapB, uv1), i.extra.x);
                 half right = mirrored ? b.r : a.r;
@@ -152,8 +180,10 @@ Shader "SailingGame/GunSmoke"
                 // outline: nothing is eaten away from the edges, so it never shrinks to a core)
                 float age = i.extra.z;
                 // Fastest at first and easing off: no long dense spell, no sudden end — a long faint tail
-                float thin = saturate((age - _ErodeStart) / max(1.0 - _ErodeStart, 1e-3));
-                thin = lerp(1.0, pow(abs(1.0 - thin), 1.6), _ErodeMax);
+                float thinningStart = _SingleJet > 0.5h ? 0.018 : _ErodeStart;
+                float thinningRate = _SingleJet > 0.5h ? 2.65 : 1.6;
+                float thin = saturate((age - thinningStart) / max(1.0 - thinningStart, 1e-3));
+                thin = lerp(1.0, pow(abs(1.0 - thin), thinningRate), _ErodeMax);
                 // The late frames of the flipbook reach the edges of their tile: fade out round the middle of the
                 // frame, so the sprite's square (and the next frame bleeding in at its border) never shows
                 float2 local = frac(i.uv.xy * _Grid) - 0.5;
@@ -171,7 +201,7 @@ Shader "SailingGame/GunSmoke"
                 // puff turned or flipped keeps its light from the right side), and toward the camera
                 float3 toCam = GetWorldSpaceNormalizeViewDir(i.positionWS);
                 float3 dp1 = ddx(i.positionWS), dp2 = ddy(i.positionWS);
-                float2 duv1 = ddx(i.uv.xy), duv2 = ddy(i.uv.xy);
+                float2 duv1 = ddx(frame0), duv2 = ddy(frame0);
                 float3 dp2perp = cross(dp2, toCam), dp1perp = cross(toCam, dp1);
                 float3 texRight = dp2perp * duv1.x + dp1perp * duv2.x;
                 float3 texUp = dp2perp * duv1.y + dp1perp * duv2.y;
@@ -206,6 +236,18 @@ Shader "SailingGame/GunSmoke"
                 // Vertex colour G: 1 = powder smoke, 0 = dust and smoke from smashed wood (a hit)
                 half3 tint = lerp(_DustTint.rgb, _Tint.rgb, i.color.g);
                 half3 color = tint * ((sunLit * sunLight + liftColor * liftLight) * _SunScale + sky * _SkyScale);
+                // Keep the six-way pattern in the body and fill the thin rim with sky and sun.
+                [branch] if (_SingleJet > 0.5h)
+                {
+                    half3 ambient = max(SampleSH(float3(0, 1, 0)), 0.0h);
+                    half3 softLight = tint * (ambient * (0.31h * _SkyScale) + liftColor * (0.16h * _SunScale));
+                    half rim = smoothstep(0.025h, 0.18h, a.a) * (1.0h - smoothstep(0.22h, 0.64h, a.a));
+                    color = lerp(color, max(color, softLight), rim * 0.72h);
+                    // Local differences in the baked lighting leave grey folds in the body.
+                    half folds = saturate(0.5h + (max(top, max(right, front)) - sunLight) * 1.75h);
+                    half body = smoothstep(0.24h, 0.72h, a.a);
+                    color *= 1.0h - body * folds * 0.29h;
+                }
                 // Fire still burning inside the young smoke near the muzzle (vertex colour R = how hot this puff starts):
                 // glows from its dense core, cools from yellow through orange to red, then it is just smoke
                 float heat = i.color.r * (1.0 - smoothstep(0.0, _GlowTime, age));
@@ -215,6 +257,11 @@ Shader "SailingGame/GunSmoke"
                 // A fire under the smoke lights its underside orange (the bottom-lit map), fading as the puff rises
                 half under = i.color.r * _UnderGlow * (1.0 - smoothstep(0.0, _UnderGlowTime, age));
                 color += BlackbodyColor(1500.0) * litDown * under;
+                [branch] if (_SingleJet > 0.5h)
+                {
+                    half flash = i.color.r * (1.0h - smoothstep(0.0h, 0.035h, age));
+                    color += BlackbodyColor(2600.0) * flash * lerp(0.38h, 0.82h, saturate(a.a));
+                }
                 // Lit by flashes, fires and lanterns at night; half of it whatever the side (they burn inside the smoke too)
                 [branch] if (i.glow.r > 1e-3)
                 {

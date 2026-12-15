@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using SailingGame.Core;
+using SailingGame.Ocean;
+using SailingGame.Ship;
 using SailingGame.Wind;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -13,6 +15,15 @@ namespace SailingGame.Combat
     /// </summary>
     public class GunSmoke : MonoBehaviour
     {
+        const float JetHeadAlong = 0.90f;
+        const float SingleJetSpreadScale = 1.18f;
+        const float JetLifetimeScale = 5f;
+        const float JetGrowth = 5f;
+        const float JetGrowthEasing = 3.7f;
+        const float JetLateGrowth = 1.25f;
+        static readonly int SingleJetId = Shader.PropertyToID("_SingleJet");
+        static readonly int SingleJetExpansionId = Shader.PropertyToID("_SingleJetExpansion");
+
         public static GunSmoke Instance { get; private set; }
 
         public Material smokeMaterial;
@@ -64,9 +75,17 @@ namespace SailingGame.Combat
         [Tooltip("At most this many lights blink at once (the rest of a broadside reuses them)")]
         public int maxLights = 6;
 
-        ParticleSystem smoke, flash, flame, sparks;
+        ParticleSystem smoke, jetSmoke, flash, flame, sparks;
+        GunSmokeWindShear jetWindShear;
+        PowderSmoke powderSmoke;
+        public bool ShowPowderSmoke { get; set; } = true;
 
-        struct Puff { public float shotTime, time, size, lifetime, heat, powder; public Vector3 position, velocity, shipVelocity; }
+        struct Puff
+        {
+            public float shotTime, time, size, lifetime, heat, powder, opacity, rotation;
+            public Vector3 position, velocity, shipVelocity;
+            public bool jet, upperLayer;
+        }
         readonly List<Puff> pendingPuffs = new List<Puff>(256);
         ParticleSystem.ForceOverLifetimeModule smokeWind;
 
@@ -77,56 +96,33 @@ namespace SailingGame.Combat
         void OnEnable()
         {
             Instance = this;
+            if (!Looks.Off) powderSmoke = new PowderSmoke();
             smoke = CreateSystem("Gun Smoke", 2000, smokeMaterial, false, ParticleSystemSortMode.Distance, SmokeStreams);
             if (smoke != null)
             {
-                var main = smoke.main;
-                main.gravityModifier = -0.012f;   // warm smoke rises a little
-                // Each puff turned at random (and turning slowly) so no two look alike: the shader takes the light maps'
-                // frame from the sprite itself, so the light still comes from the right side
-                // The baked puff grows by itself through the flipbook: the burst plays fast while the jet forms, then slowly
-                var sheet = smoke.textureSheetAnimation;
-                sheet.enabled = true;
-                sheet.mode = ParticleSystemAnimationMode.Grid;
-                sheet.numTilesX = flipbookGrid;
-                sheet.numTilesY = flipbookGrid;
-                sheet.animation = ParticleSystemAnimationType.WholeSheet;
-                sheet.cycleCount = 1;
-                // Starts from an already billowing puff (the first frames are a tiny ball), bursts open, then evolves slowly
-                sheet.frameOverTime = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(
-                    new Keyframe(0f, 0.14f, 2.5f, 2.5f), new Keyframe(0.12f, 0.35f, 1.1f, 1.1f), new Keyframe(1f, 0.999f, 0.6f, 0.6f)));
-                var size = smoke.sizeOverLifetime;
-                size.enabled = true;
-                // Spreads all its life, to the very end: fast while the blast is fresh, then steadily as it drifts off
-                size.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(
-                    new Keyframe(0f, 1f, 3f, 3f), new Keyframe(0.3f, Mathf.Lerp(1f, smokeGrowth, 0.42f), 1.3f, 1.3f),
-                    new Keyframe(1f, smokeGrowth, 1f, 1f)));
-                var color = smoke.colorOverLifetime;
-                color.enabled = true;
-                var g = new Gradient();
-                g.SetKeys(
-                    new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 0.25f), new GradientColorKey(Color.white, 1f) },
-                    // Small and thick at first; the more it spreads the thinner it is, till it is gone. The fade itself is
-                    // the shader's (GunSmoke: age, eased out); this only makes sure the last of it goes to nothing
-                    new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(1f, 0.8f), new GradientAlphaKey(0f, 1f) });
-                color.color = g;
-                var limit = smoke.limitVelocityOverLifetime;
-                limit.enabled = true;
-                limit.drag = airDrag;
-                limit.multiplyDragByParticleSize = false;
-                limit.multiplyDragByParticleVelocity = false;
-                // Wind: a force of drag × wind against the drag above makes the smoke settle at exactly the wind's
-                // velocity (dv/dt = drag · (wind − v)): light smoke goes wherever the air goes, as fast as it blows
-                smokeWind = smoke.forceOverLifetime;
-                smokeWind.enabled = true;
-                smokeWind.space = ParticleSystemSimulationSpace.World;
-                var noise = smoke.noise;
-                noise.enabled = turbulence > 0f;
-                noise.strength = turbulence;
-                noise.frequency = 0.08f;
-                noise.scrollSpeed = 0.1f;
-                noise.damping = false;
-                noise.quality = ParticleSystemNoiseQuality.Medium;
+                smokeWind = ConfigureSmoke(smoke, new AnimationCurve(
+                    new Keyframe(0f, 0.14f, 2.5f, 2.5f), new Keyframe(0.12f, 0.35f, 1.1f, 1.1f), new Keyframe(1f, 0.999f, 0.6f, 0.6f)),
+                    new AnimationCurve(new Keyframe(0f, 1f, 3f, 3f),
+                        new Keyframe(0.3f, Mathf.Lerp(1f, smokeGrowth, 0.42f), 1.3f, 1.3f), new Keyframe(1f, smokeGrowth, 1f, 1f)));
+            }
+            if (!Looks.Off && smokeMaterial != null)
+            {
+                if (jetSmoke == null)
+                {
+                    // Gun ripples can overlap across ships and both sides; keep their live layers in one sorted system.
+                    jetSmoke = CreateSystem("Gun Smoke Jets", 4096, smokeMaterial, false, ParticleSystemSortMode.Distance, SmokeStreams);
+                    var properties = new MaterialPropertyBlock();
+                    properties.SetFloat(SingleJetId, 1f);
+                    float growthScale = (JetGrowth - 1f) / (1f - Mathf.Exp(-JetGrowthEasing));
+                    properties.SetVector(SingleJetExpansionId, new Vector4(growthScale, JetGrowthEasing, 0f, 0f));
+                    jetSmoke.GetComponent<ParticleSystemRenderer>().SetPropertyBlock(properties);
+                }
+                ConfigureSmoke(jetSmoke, TaperedGrowth(0.14f, 0.997f, 5.5f),
+                    TaperedGrowth(1f, JetGrowth, JetGrowthEasing, JetLateGrowth));
+                var jetMain = jetSmoke.main;
+                jetMain.simulationSpace = ParticleSystemSimulationSpace.Local;
+                jetWindShear = jetSmoke.GetComponent<GunSmokeWindShear>();
+                if (jetWindShear == null) jetWindShear = jetSmoke.gameObject.AddComponent<GunSmokeWindShear>();
             }
 
             flash = CreateSystem("Muzzle Fireball", 300, flashMaterial, false, ParticleSystemSortMode.None);
@@ -174,13 +170,76 @@ namespace SailingGame.Combat
         void OnDisable()
         {
             if (Instance == this) Instance = null;
+            powderSmoke?.Dispose();
+            powderSmoke = null;
+        }
+
+        ParticleSystem.ForceOverLifetimeModule ConfigureSmoke(ParticleSystem system, AnimationCurve animation, AnimationCurve growth)
+        {
+            var main = system.main;
+            main.gravityModifier = -0.012f;
+            var sheet = system.textureSheetAnimation;
+            sheet.enabled = true;
+            sheet.mode = ParticleSystemAnimationMode.Grid;
+            sheet.numTilesX = flipbookGrid;
+            sheet.numTilesY = flipbookGrid;
+            sheet.animation = ParticleSystemAnimationType.WholeSheet;
+            sheet.cycleCount = 1;
+            sheet.frameOverTime = new ParticleSystem.MinMaxCurve(1f, animation);
+            var size = system.sizeOverLifetime;
+            size.enabled = true;
+            size.size = new ParticleSystem.MinMaxCurve(1f, growth);
+            var color = system.colorOverLifetime;
+            color.enabled = true;
+            var gradient = new Gradient();
+            var alpha = system == jetSmoke
+                ? new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(1f, 0.03f), new GradientAlphaKey(0.35f, 0.175f),
+                          new GradientAlphaKey(0.12f, 0.375f), new GradientAlphaKey(0f, 1f) }
+                : new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(1f, 0.8f), new GradientAlphaKey(0f, 1f) };
+            gradient.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) }, alpha);
+            color.color = gradient;
+            var limit = system.limitVelocityOverLifetime;
+            limit.enabled = true;
+            limit.drag = airDrag;
+            limit.multiplyDragByParticleSize = false;
+            limit.multiplyDragByParticleVelocity = false;
+            var force = system.forceOverLifetime;
+            force.enabled = system != jetSmoke;
+            force.space = ParticleSystemSimulationSpace.World;
+            var noise = system.noise;
+            noise.enabled = turbulence > 0f;
+            noise.strength = turbulence;
+            noise.frequency = 0.08f;
+            noise.scrollSpeed = 0.1f;
+            noise.damping = false;
+            noise.quality = ParticleSystemNoiseQuality.Medium;
+            return force;
+        }
+
+        static AnimationCurve TaperedGrowth(float start, float end, float easing, float lateGrowth = 0f)
+        {
+            // Preserve the expansion's derivative at each key. Extra spread eases in after the initial jet.
+            var keys = new Keyframe[7];
+            float scale = (end - start) / (1f - Mathf.Exp(-easing));
+            for (int i = 0; i < keys.Length; i++)
+            {
+                float t = i / (keys.Length - 1f);
+                float rate = Mathf.Exp(-easing * t);
+                float spread = Mathf.Clamp01((t - 1f / 3f) * 1.5f);
+                float value = start + scale * (1f - rate) + lateGrowth * spread * spread * (3f - 2f * spread);
+                float tangent = scale * easing * rate + lateGrowth * 9f * spread * (1f - spread);
+                keys[i] = new Keyframe(t, value, tangent, tangent);
+            }
+            return new AnimationCurve(keys);
         }
 
         /// <summary>A new battle (#75): the last battle's powder smoke, flashes and blinks are gone at once.</summary>
         public void ClearAll()
         {
+            powderSmoke?.Clear();
             pendingPuffs.Clear();
             if (smoke != null) smoke.Clear();
+            if (jetSmoke != null) jetSmoke.Clear();
             if (flash != null) flash.Clear();
             if (flame != null) flame.Clear();
             if (sparks != null) sparks.Clear();
@@ -221,6 +280,7 @@ namespace SailingGame.Combat
                     lifetime = Random.Range(lifetime.x, lifetime.y) * 0.8f,
                     heat = 0f,
                     powder = powder,
+                    opacity = 1f,
                 });
             }
         }
@@ -257,14 +317,31 @@ namespace SailingGame.Combat
         }
 
         /// <summary>A gun fired: muzzle position, bore direction, the ship's velocity at the muzzle, muzzle radius.</summary>
-        public void Shot(Vector3 muzzle, Vector3 dir, Vector3 shipVelocity, float muzzleRadius)
+        public void Shot(Vector3 muzzle, Vector3 dir, Vector3 shipVelocity, float muzzleRadius, ShipHull hull)
         {
             if (SailingGame.Core.Looks.Off) return;   // the arena: looks only (M20.2)
             using var _ = PerfTimer.Measure("GunSmoke");
             var ep = new ParticleSystem.EmitParams();
             float bore = Mathf.Clamp(muzzleRadius / 0.15f, 0.5f, 2f);   // bigger guns, bigger blast
 
-            if (smoke != null)
+            float scale = Mathf.Sqrt(bore);
+            if (jetSmoke != null)
+            {
+                float heavy = Mathf.InverseLerp(0.15f, 0.20f, muzzleRadius);
+                float headDistance = Random.Range(6f + heavy, 9f + heavy);
+                float reach = headDistance / JetHeadAlong;
+                float reachScale = reach / Mathf.Max(jetLength * scale, 0.01f);
+                QueueJet(muzzle, dir, shipVelocity, scale, reach);
+                if (powderSmoke?.Ready == true)
+                    powderSmoke.Shot(muzzle, dir, shipVelocity, scale, reach,
+                                    blastFrontSpeed * SingleJetSpreadScale, hull, closeView: true,
+                                    axialScale: reachScale / SingleJetSpreadScale);
+            }
+            else if (powderSmoke != null && powderSmoke.Ready)
+            {
+                powderSmoke.Shot(muzzle, dir, shipVelocity, scale, jetLength * scale, blastFrontSpeed, hull, closeView: false);
+            }
+            else if (smoke != null)
             {
                 // A jet along the bore (like the reference photo): narrow at the muzzle, a big billowing head at the far end.
                 // Each puff is placed at its spot in the jet when the blast front gets there (so the jet shoots out of the
@@ -289,6 +366,7 @@ namespace SailingGame.Combat
                         lifetime = (jetTime + Random.Range(lifetime.x, lifetime.y)) * smokeLifetimeScale,
                         heat = Mathf.Clamp01(1f - t * 1.7f),   // the first part of the jet is still burning
                         powder = 1f,
+                        opacity = 1f,
                     });
                 }
             }
@@ -354,10 +432,75 @@ namespace SailingGame.Combat
             }
         }
 
+        void QueueJet(Vector3 muzzle, Vector3 axis, Vector3 carrier, float scale, float reach)
+        {
+            float now = Time.time;
+            Vector3 reference = Mathf.Abs(axis.y) < 0.95f ? Vector3.up : Vector3.forward;
+            Vector3 side = Vector3.Cross(reference, axis).normalized * (Random.value < 0.5f ? -1f : 1f);
+            Vector3 up = Vector3.ProjectOnPlane(Vector3.up, axis).normalized;
+            float frontTime = jetLength * scale / Mathf.Max(blastFrontSpeed, 1f);
+            // The smaller layers form the narrow connection to the broad, overlapping head.
+            Layer(0.04f, 0.20f, 0.69f, Vector3.zero);
+            Layer(0.063f, 0.22f, 0.72f, Vector3.zero);
+            Layer(0.085f, 0.23f, 0.76f, -up * 0.03f);
+            Layer(0.112f, 0.25f, 0.78f, up * 0.02f);
+            Layer(0.14f, 0.27f, 0.79f, up * 0.04f);
+            Layer(0.17f, 0.29f, 0.80f, -up * 0.04f);
+            Layer(0.20f, 0.32f, 0.82f, up * 0.06f);
+            Layer(0.235f, 0.35f, 0.81f, up * 0.07f);
+            Layer(0.27f, 0.37f, 0.81f, up * 0.09f);
+            Layer(0.35f, 0.42f, 0.80f, -side * 0.08f - up * 0.05f);
+            Layer(0.395f, 0.46f, 0.80f, -side * 0.03f);
+            Layer(0.44f, 0.50f, 0.80f, side * 0.10f);
+            Layer(0.53f, 0.58f, 0.82f, -side * 0.13f - up * 0.12f);
+            Layer(0.575f, 0.63f, 0.82f, up * 0.07f);
+            Layer(0.62f, 0.69f, 0.87f, -up * 0.14f);
+            Layer(0.71f, 0.87f, 0.95f, up * 0.22f);
+            Layer(0.81f, 0.70f, 0.82f, side * 0.37f - up * 0.12f);
+            Layer(JetHeadAlong, 0.49f, 0.68f, -side * 0.30f + up * 0.25f);
+
+            void Layer(float along, float width, float opacity, Vector3 offset)
+            {
+                float distance = along * reach;
+                float rollRange = Mathf.Lerp(38f, 65f, along);
+                pendingPuffs.Add(new Puff
+                {
+                    shotTime = now,
+                    time = now + along * frontTime,
+                    position = muzzle + axis * distance + offset * scale,
+                    shipVelocity = carrier,
+                    velocity = axis * Mathf.Lerp(0.85f, 2.8f, along) + offset * 0.38f,
+                    size = width * jetWidth.y * scale / Mathf.Max(puffFill, 0.05f) * smokeScale,
+                    lifetime = Mathf.Lerp(lifetime.x, lifetime.y, along) * smokeLifetimeScale * JetLifetimeScale,
+                    heat = 1f - Mathf.SmoothStep(0f, 1f, along / 0.55f),
+                    powder = 1f,
+                    opacity = opacity,
+                    rotation = Random.Range(-rollRange, rollRange),
+                    jet = true,
+                    upperLayer = Vector3.Dot(offset, up) >= 0f,
+                });
+            }
+        }
+
         void Update()
         {
             if (SailingGame.Core.Looks.Off) return;   // the arena: looks only (M20.2)
-            if (smoke != null && pendingPuffs.Count > 0)
+            var wind = WindSystem.Instance;
+            Vector3 windVelocity = wind != null ? wind.Velocity * windScale : Vector3.zero;
+            Vector3 horizontalWind = new Vector3(windVelocity.x, 0f, windVelocity.z);
+            float seaLevel = OceanFFT.Instance != null ? OceanFFT.Instance.SeaLevel : 0f;
+            Vector3 extraWind = jetSmoke != null && (jetSmoke.particleCount > 0 || pendingPuffs.Count > 0)
+                ? UpperWindExtra(horizontalWind) : Vector3.zero;
+            powderSmoke?.Advance(horizontalWind, extraWind, seaLevel, Time.deltaTime);
+            if (jetSmoke != null)
+            {
+                // Move the air once for the whole system. Particle drag only damps motion relative to that air.
+                if (jetSmoke.particleCount == 0) jetSmoke.transform.localPosition = Vector3.zero;
+                else jetSmoke.transform.position += horizontalWind * Time.deltaTime;
+                jetWindShear.LocalSeaLevel = seaLevel - jetSmoke.transform.position.y;
+                jetWindShear.ExtraWind = jetSmoke.transform.InverseTransformVector(extraWind);
+            }
+            if (pendingPuffs.Count > 0)
             {
                 float now = Time.time;
                 var ep = new ParticleSystem.EmitParams();
@@ -370,31 +513,53 @@ namespace SailingGame.Combat
                     ep.velocity = p.velocity + p.shipVelocity * 0.3f;
                     ep.startSize = p.size;
                     ep.startLifetime = p.lifetime;
-                    ep.rotation = Random.Range(0f, 360f);
-                    ep.angularVelocity = Random.Range(-12f, 12f);
-                    ep.startColor = new Color(p.heat, p.powder, 1f, 1f);   // R = heat for the shader's fire glow, G = powder smoke (0 = wood dust)
-                    smoke.Emit(ep, 1);
+                    ep.rotation = p.jet ? p.rotation : Random.Range(0f, 360f);
+                    ep.angularVelocity = p.jet ? 0f : Random.Range(-12f, 12f);
+                    ep.startColor = new Color(p.heat, p.powder, !p.jet || p.upperLayer ? 1f : 0f, p.opacity);
+                    var target = p.jet ? jetSmoke : smoke;
+                    if (p.jet && target != null)
+                    {
+                        float height = GunSmokeWindShear.HeightFraction(ep.position.y - seaLevel);
+                        ep.position = target.transform.InverseTransformPoint(ep.position);
+                        ep.velocity = target.transform.InverseTransformVector(ep.velocity - horizontalWind - extraWind * height);
+                    }
+                    if (target != null) target.Emit(ep, 1);
                     pendingPuffs.RemoveAt(i);
                 }
             }
+            Vector3 w = windVelocity * airDrag;
             if (smoke != null)
             {
-                var wind = WindSystem.Instance;
-                Vector3 w = (wind != null ? wind.Velocity * windScale : Vector3.zero) * airDrag;
                 smokeWind.x = w.x;
                 smokeWind.y = 0f;
                 smokeWind.z = w.z;
-                PerfTimer.SetValue("smoke", smoke.particleCount);
             }
+            PerfTimer.SetValue("smoke", (smoke != null ? smoke.particleCount : 0) + (jetSmoke != null ? jetSmoke.particleCount : 0));
             foreach (var b in lights)
             {
                 if (!b.light.enabled) continue;
                 float u = (Time.time - b.start) / Mathf.Max(lightTime, 0.01f);
                 if (u >= 1f) { b.light.enabled = false; continue; }
                 b.light.intensity = lightIntensity * (1f - u) * (1f - u) * Random.Range(0.8f, 1f);
+                AddPowderLight(b.light, 0.20f);
                 SailingGame.Weather.NightGlow.Add(b.light, 1.5f, 50f, 1f, b.toward);   // sails, sea and smoke at night (M17.16)
             }
         }
+
+        static Vector3 UpperWindExtra(Vector3 surfaceWind)
+        {
+            float surfaceSpeed = surfaceWind.magnitude;
+            if (surfaceSpeed < 0.001f) return Vector3.zero;
+            float fastest = 0f;
+            foreach (var ship in ShipTeam.All)
+            {
+                if (ship != null && ship.TryGetComponent<ShipHelmControl>(out var helm) && helm.polar != null)
+                    fastest = Mathf.Max(fastest, helm.polar.maxSpeed * helm.polar.gameSpeedMultiplier * helm.ClassSpeed);
+            }
+            return surfaceWind * (Mathf.Max(0f, 1.5f * fastest - surfaceSpeed) / surfaceSpeed);
+        }
+
+        public void AddPowderLight(Light light, float strength) => powderSmoke?.AddLight(light, strength);
 
         static readonly List<ParticleSystemVertexStream> DefaultStreams = new List<ParticleSystemVertexStream>
         {

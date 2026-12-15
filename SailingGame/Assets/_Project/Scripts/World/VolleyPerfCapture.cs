@@ -55,6 +55,8 @@ namespace SailingGame.World
             if (oi >= 0 && oi + 1 < args.Length)
             {
                 var only = args[oi + 1].Split(',');
+                if (System.Array.Exists(only, name => name.Equals("powder", System.StringComparison.OrdinalIgnoreCase)))
+                    variants.Insert(1, ("powder off", () => PowderShown(false), () => PowderShown(true)));
                 variants.RemoveAll(v => System.Array.FindIndex(only, o => v.name.StartsWith(o, System.StringComparison.OrdinalIgnoreCase)) < 0);
             }
             int ri = System.Array.IndexOf(args, "-volleyRepeats");
@@ -73,7 +75,7 @@ namespace SailingGame.World
                     if (!fired) Debug.LogWarning($"[VolleyPerf] {name}: won't fire — {guns.WontFireReason(Broadside.Starboard)}");
                     monitor.RestartWindow();
                     yield return Wait(VolleyWindow);
-                    monitor.FlushNow("volley " + name);
+                    monitor.FlushNow((fired ? "volley " : "skipped ") + name);
                 }
                 on?.Invoke();
             }
@@ -90,8 +92,14 @@ namespace SailingGame.World
 
         static readonly List<Renderer> hidden = new List<Renderer>();
 
+        static void PowderShown(bool on)
+        {
+            if (GunSmoke.Instance != null) GunSmoke.Instance.ShowPowderSmoke = on;
+        }
+
         static void SmokeShown(bool on)
         {
+            PowderShown(on);
             if (on) { foreach (var r in hidden) if (r != null) r.enabled = true; hidden.Clear(); return; }
             if (GunSmoke.Instance == null) return;
             foreach (var r in GunSmoke.Instance.GetComponentsInChildren<Renderer>())
