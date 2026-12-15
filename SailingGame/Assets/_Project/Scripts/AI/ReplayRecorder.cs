@@ -155,7 +155,8 @@ namespace SailingGame.AI
                 sb.Append("{\"i\":").Append(i);
                 Str("name", s.team.name); Int("role", s.role); Int("team", s.team.team);
                 Str("captain", s.ai != null && s.ai.enabled && s.ai.Captain != null ? s.ai.Captain.name : "");
-                if (s.team.Damage != null) { Num("hpMax", s.team.Damage.hullHPMax); Int("crewMax", s.team.Damage.crewMax); }
+                if (s.team.Damage != null) { Num("hpMax", s.team.Damage.StructureMax);
+                    if (s.guns != null) { Int("gp", s.guns.GunCount(Broadside.Port)); Int("gs", s.guns.GunCount(Broadside.Starboard)); } Int("crewMax", s.team.Damage.crewMax); }
                 sb.Append('}');
             }
             sb.Append(']');
@@ -211,7 +212,16 @@ namespace SailingGame.AI
             Num("ex", r.x); Num("ey", r.y); Num("ez", r.z);
             if (h != null) { Num("v", h.Speed); Num("h", h.HelmOrder); Num("rd", h.Rudder); }
             if (s.sails != null) Int("st", s.sails.Tier);
-            if (d != null) { Num("hp", d.HullHP); Int("cr", d.Crew); Num("fl", d.Flooding); Num("rg", d.SailPower); }
+            if (d != null)
+            {
+                Num("hp", d.StructureHP); Int("cr", d.Crew); Num("fl", d.Flooding); Num("rg", d.SailPower);
+                // 2026-12-15 (#187): her hull in parts (armour left 0..1: port, starboard, bow, stern; "av" marks a record that
+                // has them), the sail handlers and gunners left, the guns not wrecked a side
+                Int("av", 1); Num("a0", d.ArmourHealth(ShipDamage.HullPart.Port)); Num("a1", d.ArmourHealth(ShipDamage.HullPart.Starboard));
+                Num("a2", d.ArmourHealth(ShipDamage.HullPart.Bow)); Num("a3", d.ArmourHealth(ShipDamage.HullPart.Stern));
+                Int("dc", d.DeckCrewLeft); Int("gc", d.GunCrewLeft);
+                if (s.guns != null) { Int("g0", s.guns.AliveCount(Broadside.Port)); Int("g1", s.guns.AliveCount(Broadside.Starboard)); }
+            }
             if (s.fire != null && s.fire.Count > 0) Int("fi", s.fire.Count);
             if (s.masts != null)
             {

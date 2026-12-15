@@ -46,6 +46,11 @@ CBUFFER_START(UnityPerMaterial)
     half _DetailBump;
     // How battered this ship is, 0..1 (1 - hull HP; ShipDamage sets it on the ship's own copies of the materials)
     half _BattleDamage;
+    // ...and each part of her hull by its own armour (M3.8): x port, y starboard, z bow, w stern, 0..1 shot away;
+    // _BattleSpan: zMin, 1 / length, centre x, bow sign (ship space); _BattleEnd: the bow's and the stern's share of her length
+    half4 _BattleParts;
+    float4 _BattleSpan;
+    half _BattleEnd;
     // Planking laid out in ship space (decks fore and aft across X, sides and ends stacked up in Y): dark caulked seams,
     // staggered butt joints, each plank its own shade and hue
     half _SeamStrength;
@@ -252,7 +257,18 @@ void InitializeShipSurfaceData(float2 uv, float3 shipPos, float3 shipNormal, flo
 
     // Battle damage all over the ship, growing as her hull HP falls: grime and soot in big blotches, paint knocked
     // off down to raw splintered wood, dark powder-smoke streaks running up the sides
-    half D = _BattleDamage;
+    half D = _BattleDamage * 0.5;
+    if (_BattleSpan.y > 0.0)
+    {
+        // The part this point is in: the two ends of her, between them the side it is on (a soft seam between parts)
+        float u = (shipPos.z - _BattleSpan.x) * _BattleSpan.y;
+        u = _BattleSpan.w < 0.0 ? 1.0 - u : u;
+        half part = lerp(_BattleParts.x, _BattleParts.y, smoothstep(-0.8, 0.8, (shipPos.x - _BattleSpan.z) * _BattleSpan.w));
+        part = lerp(_BattleParts.w, part, smoothstep(_BattleEnd - 0.03, _BattleEnd + 0.03, u));
+        part = lerp(part, _BattleParts.z, smoothstep(1.0 - _BattleEnd - 0.03, 1.0 - _BattleEnd + 0.03, u));
+        D = saturate(D + part * 0.75);
+    }
+    else D = _BattleDamage;
     if (D > 0.002)
     {
         float blot = ShipNoise3(shipPos * 0.33 + 3.1) * 0.6 + ShipNoise3(shipPos * 1.4 + 9.7) * 0.3 + ShipNoise3(shipPos * 5.0) * 0.1;

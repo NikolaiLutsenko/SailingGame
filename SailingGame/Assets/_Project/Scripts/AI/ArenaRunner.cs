@@ -914,7 +914,7 @@ namespace SailingGame.AI
             else if (k == 2)
             {
                 tags.Add("grapeAny");
-                tags.Add(od.HullHP < 0.7f * od.hullHPMax ? "grapeHullOpen" : "grapeHullWhole");
+                tags.Add(od.HullHealth < 0.7f ? "grapeHullOpen" : "grapeHullWhole");
             }
             else tags.Add(od.FallenMasts > 0 ? "chainDismasted" : "chainRigWhole");
             foreach (var t in tags) { var v = s.Sit(t); v[0]++; v[1] += guns; }
@@ -1053,7 +1053,7 @@ namespace SailingGame.AI
             if (t != null && t.Struck && !string.IsNullOrEmpty(s.ai.StrikeReason)) sb.Append($",\"strikeWhy\":\"{s.ai.StrikeReason}\"");
             if (s.ai.Captain != null) sb.Append(",\"captain\":").Append(s.ai.Captain.RecordLine());
             if (d != null)
-                sb.Append($",\"hp\":{F(d.HullHP / Mathf.Max(d.hullHPMax, 1f))},\"crew\":{F(d.Crew / Mathf.Max(d.crewMax, 1f))},\"rig\":{F(d.SailPower)}" +
+                sb.Append($",\"hp\":{F(d.HullHealth)},\"crew\":{F(d.Crew / Mathf.Max(d.crewMax, 1f))},\"rig\":{F(d.SailPower)}" +
                           $",\"flood\":{F(d.Flooding)},\"holes\":{d.UnderwaterHoles},\"mastsDown\":{d.FallenMasts},\"hpMax\":{F(d.hullHPMax)},\"crewMax\":{F(d.crewMax)}");
             sb.Append($",\"firesMax\":{s.firesMax},\"magazine\":{(s.magazine ? "true" : "false")}");
             sb.Append($",\"volleys\":{Arr(s.volleys)},\"gunsFired\":{Arr(s.gunsFired)},\"hits\":{Arr(s.hits)},\"balls\":{Arr(s.balls)},\"crewKilled\":{Arr(s.crewKilled)},\"hpDealt\":{Arr(s.hpDealt)}");

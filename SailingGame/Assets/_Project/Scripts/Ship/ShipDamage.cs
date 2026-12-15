@@ -85,9 +85,12 @@ namespace SailingGame.Ship
         [Tooltip("Masts, yards and sails: every hit takes this many times less of a section's 100 HP")]
         public float rigToughness = 1f;
 
-        [Header("Hull strength (HP): at 0 the ship breaks up and sinks")]
-        [Tooltip("HP of the hull: frames, beams, knees, planking. A frigate ~1000, a first-rate ~3000")]
+        [Header("Hull strength (HP): her sides' armour by her class, the structure the same for every ship (M3.1, M3.8)")]
+        [Tooltip("The measure of her planking by her class: the armour of her sides, bow and stern is a share of it " +
+                 "(sideArmour, bowArmour, sternArmour). A frigate ~1000, a first-rate ~3400")]
         public float hullHPMax = 1000f;
+        /// <summary>HP of her structure: frames, beams, knees. The same for every ship; at 0 she breaks up and sinks (M3.1).</summary>
+        public const float StructureHPAll = 600f;
         [Tooltip("HP a full-speed round shot through the side takes (times AmmoType.hullHPScale), divided by hullToughness; " +
                  "coming out the far side a third. 2026-12-07: 8 -> 11.2 (+40%): a first-rate goes down in ~3-4 broadsides of a first-rate")]
         public float hullHitHP = 16f;
@@ -155,12 +158,21 @@ namespace SailingGame.Ship
         [Tooltip("Damage (of a gun's 100) a round shot does passing right by it (times AmmoType.gunDamage, ±20%)")]
         public float gunHitDamage = 130f;
 
-        [Header("Hull zones and fatigue (MECHANICS.md M3.8)")]
-        [Tooltip("Share of the hull's HP a zone (one of 2 sides x bow / waist / stern) must take to be shot to pieces")]
-        public float zoneShare = 0.25f;
-        [Tooltip("A shot-to-pieces zone takes this much more HP from a ball going in (x 1 + this x zone damage; ceiling x1.5)")]
-        public float fatigueDamage = 0.5f;
-        [Tooltip("A shot-to-pieces zone stops this much less of a ball's speed (x 1 - this x zone damage)")]
+        // Hull parts (MECHANICS.md M3.8). Consts, not fields: an incremental build keeps a new field's first default in the
+        // scene's cached data, so a tuned default never reached the game (#42)
+        /// <summary>Armour HP of each side, of her bow (thinner) and of her stern (the thinnest): shares of hullHPMax.</summary>
+        public const float SideArmour = 0.45f, BowArmour = 0.22f, SternArmour = 0.18f;
+        /// <summary>Her bow and her stern are each this share of her length; between them the two sides.</summary>
+        public const float EndLength = 0.12f;
+        /// <summary>
+        /// A ball that went through armour still standing: this share of its HP goes on into the structure (one stuck in
+        /// the planking or glancing off: none; armour at 0: all of it).
+        /// </summary>
+        /// <summary>Shot takes this many times its HP off armour (the structure's share is of the shot's own HP).</summary>
+        public const float ArmourDamage = 1.2f;   // 2026-12-15 (the user, after playing: damage to the armour a little stronger)
+        public const float PenetrationToStructure = 0.1f;   // 2026-12-15: 0.2 -> 0.1 (the user, after playing frigates: the armour should go faster, the structure slower)
+        [Header("Hull parts (MECHANICS.md M3.8)")]
+        [Tooltip("Armour shot away stops this much less of a ball's speed (x 1 - this x the part's damage)")]
         public float fatiguePenetration = 0.4f;
 
         [Header("Angle and penetration (MECHANICS.md M3.9)")]
@@ -198,7 +210,7 @@ namespace SailingGame.Ship
         [Tooltip("Heat at which the magazine is in danger (everyone is warned, the countdown runs)")]
         public float magazineWarn = 20f;
         [Tooltip("Then this much more heat (≈ seconds of one big fire) and it blows up")]
-        public float magazineFuse = 20f;
+        public float magazineFuse = 26f;   // 2026-12-15: 20 -> 26 (the user: a ship blowing up a little rarer); the scenes carry it
         [Header("Magazine explosion (MECHANICS.md M3.11)")]
         [Tooltip("Ships within this distance, m, are hurt by the blast (k = 1 - distance / radius)")]
         public float blastRadius = 80f;
@@ -281,9 +293,29 @@ namespace SailingGame.Ship
         public float DeckLoss => Mathf.Clamp01(DeckKilled / Mathf.Max(crewMax * deckCrewShare, 1f));
         /// <summary>0..1: share of the gun crews lost.</summary>
         public float GunLoss => Mathf.Clamp01(GunKilled / Mathf.Max(crewMax * (1f - deckCrewShare), 1f));
-        /// <summary>Hull HP left (0..hullHPMax).</summary>
-        public float HullHP { get; private set; }
-        public float HullHealth => hullHPMax > 0f ? Mathf.Clamp01(HullHP / hullHPMax) : 1f;
+        /// <summary>HP of her structure left (0..structureHP): at 0 she breaks up and sinks.</summary>
+        public float StructureHP { get; private set; }
+        public float StructureMax => StructureHPAll;
+        public float StructureHealth => Mathf.Clamp01(StructureHP / StructureMax);
+        /// <summary>
+        /// HP of shot she can still take through her weaker side before she breaks up: her structure and that side's
+        /// armour (what the bot and the records reckon her hull by).
+        /// </summary>
+        public float HullHP => StructureHP <= 0f ? 0f : StructureHP + Mathf.Min(armour[(int)HullPart.Port], armour[(int)HullPart.Starboard]);
+        /// <summary>The same of a whole ship.</summary>
+        public float HullHPFull => StructureMax + ArmourMax(HullPart.Port);
+        /// <summary>0..1: HullHP of HullHPFull (1 = whole, 0 = breaking up).</summary>
+        public float HullHealth => Mathf.Clamp01(HullHP / HullHPFull);
+        /// <summary>
+        /// Everything of her hull still standing, HP: the structure and the armour of every part. Its fall between two
+        /// moments is the hull HP she lost (the broadside report, the records; a share of hullHPMax as before).
+        /// </summary>
+        public float HullPoints
+        {
+            get { float s = StructureHP; for (int i = 0; i < PartCount; i++) s += armour[i]; return s; }
+        }
+        /// <summary>Numbers set for a 1000 HP hull (fire, a magazine's blast, a raking ball's run) against her structure.</summary>
+        float StructureScale => StructureMax / 1000f;
         /// <summary>The fewest men that can still work her.</summary>
         public int MinCrew => Mathf.CeilToInt(crewMax * minCrewShare);
         /// <summary>Too few men left to sail and fight her: she is out of the fight.</summary>
@@ -292,52 +324,109 @@ namespace SailingGame.Ship
         public bool Defeated => Foundering || Unmanned || !gameObject.activeInHierarchy;
         public int MastCount => sectionDamage.Length;
 
-        // ------------------------------------------------------------------ hull zones (MECHANICS.md M3.8)
+        // ------------------------------------------------------------------ hull parts (MECHANICS.md M3.8)
 
-        /// <summary>Six zones: 2 sides x bow / waist / stern.</summary>
-        public const int ZoneCount = 6;
-        readonly float[] zoneDamage = new float[ZoneCount];   // 0 = whole, 1 = shot to pieces
-        /// <summary>0..1: how shot to pieces a zone is (index = section x 2 + (port ? 0 : 1)).</summary>
-        public float ZoneDamage(int z) => z >= 0 && z < ZoneCount ? zoneDamage[z] : 0f;
-        public static int ZoneIndex(HitLocation loc) => (int)loc.section * 2 + (loc.port ? 0 : 1);
-        public static int ZoneIndex(HitLocation.Section section, bool port) => (int)section * 2 + (port ? 0 : 1);
-        /// <summary>The zones of one side summed (0..3).</summary>
-        public float SideDamage(bool port)
-        {
-            float s = 0f;
-            for (int i = 0; i < 3; i++) s += zoneDamage[i * 2 + (port ? 0 : 1)];
-            return s;
-        }
-        /// <summary>The zone at a point in ship space.</summary>
-        public int ZoneAt(Vector3 local)
+        /// <summary>The armoured parts of her hull: two sides, the bow and the stern.</summary>
+        public enum HullPart { Port, Starboard, Bow, Stern }
+        public const int PartCount = 4;
+        readonly float[] armour = new float[PartCount];   // HP left
+
+        public float ArmourMax(HullPart p) =>
+            Mathf.Max(hullHPMax * (p == HullPart.Bow ? BowArmour : p == HullPart.Stern ? SternArmour : SideArmour), 1f);
+        public float ArmourHP(HullPart p) => armour[(int)p];
+        /// <summary>0..1: 1 = whole, 0 = shot away.</summary>
+        public float ArmourHealth(HullPart p) => Mathf.Clamp01(armour[(int)p] / ArmourMax(p));
+        /// <summary>0..1: 0 = whole, 1 = shot away.</summary>
+        public float PartDamage(HullPart p) => 1f - ArmourHealth(p);
+
+        /// <summary>
+        /// The part at a point in ship space: her bow and stern are the last endLength of her each (and wherever a ball
+        /// came in end-on, <paramref name="end"/> ±1), the rest is the side the point is on.
+        /// </summary>
+        public HullPart PartAt(Vector3 local, sbyte end = 0)
         {
             float u = (local.z - hull.zMin) / Mathf.Max(hull.Length, 1f);
             if (hull.bowSign < 0f) u = 1f - u;
-            var section = u > 0.75f ? HitLocation.Section.Bow : u < 0.25f ? HitLocation.Section.Stern : HitLocation.Section.Waist;
-            return ZoneIndex(section, (local.x - hull.centerX) * hull.bowSign < 0f);
+            if (end > 0 || u > 1f - EndLength) return HullPart.Bow;
+            if (end < 0 || u < EndLength) return HullPart.Stern;
+            return (local.x - hull.centerX) * hull.bowSign < 0f ? HullPart.Port : HullPart.Starboard;
         }
+
+        // The six zones of the damage model 2.0 (2 sides x bow / waist / stern), kept for the bot and the records: a zone
+        // reads the part it lies in
+        public const int ZoneCount = 6;
+        /// <summary>0..1: how shot away the armour of a zone's part is (index = section x 2 + (port ? 0 : 1)).</summary>
+        public float ZoneDamage(int z) => z < 0 || z >= ZoneCount ? 0f :
+            PartDamage(z / 2 == (int)HitLocation.Section.Bow ? HullPart.Bow : z / 2 == (int)HitLocation.Section.Stern ? HullPart.Stern :
+                       z % 2 == 0 ? HullPart.Port : HullPart.Starboard);
+        public static int ZoneIndex(HitLocation loc) => (int)loc.section * 2 + (loc.port ? 0 : 1);
+        public static int ZoneIndex(HitLocation.Section section, bool port) => (int)section * 2 + (port ? 0 : 1);
+        /// <summary>How shot away a side's armour is, 0..3 (the scale of the three zones it once was).</summary>
+        public float SideDamage(bool port) => 3f * PartDamage(port ? HullPart.Port : HullPart.Starboard);
         /// <summary>
         /// How much of a ball's speed her planking takes at a world point, relative to the shot's own figure: her toughness,
-        /// the stern and bow thinner, a side shot to pieces weaker (MECHANICS.md M3.9).
+        /// the stern and bow thinner, armour shot away weaker (MECHANICS.md M3.9).
         /// </summary>
         public float PenetrationFactor(Vector3 worldPoint, sbyte end)
         {
             float endFactor = end < 0 ? sternToughness : end > 0 ? bowToughness : 1f;
-            float fatigue = 1f - fatiguePenetration * zoneDamage[ZoneAt(transform.InverseTransformPoint(worldPoint))];
-            return Mathf.Max(hullToughness, 0.1f) * endFactor * fatigue;
+            float worn = 1f - fatiguePenetration * PartDamage(PartAt(transform.InverseTransformPoint(worldPoint), end));
+            return Mathf.Max(hullToughness, 0.1f) * endFactor * worn;
         }
-        /// <summary>Shores up the shot-to-pieces sides: every zone above <paramref name="to"/> loses <paramref name="amount"/> (repairs).</summary>
-        public void ShoreZones(float to, float amount)
+
+        /// <summary>
+        /// A part's armour takes <paramref name="hp"/>; <paramref name="through"/> of what it took goes on into the
+        /// structure, and all of what it could not take (armour at 0: the structure takes the lot).
+        /// </summary>
+        void DamagePart(HullPart p, float hp, float through, string why, bool scatter = true)
         {
-            for (int i = 0; i < ZoneCount; i++)
-                if (zoneDamage[i] > to) zoneDamage[i] = Mathf.Max(to, zoneDamage[i] - amount);
+            if (hp <= 0f || StructureHP <= 0f) return;
+            // (took: the share of the shot's own HP the armour stopped; it loses ArmourDamage times that)
+            float took = Mathf.Min(armour[(int)p] / ArmourDamage, hp);
+            armour[(int)p] = Mathf.Max(0f, armour[(int)p] - took * ArmourDamage);
+            if (took > 0f) partHitTime[(int)p] = UnityEngine.Time.unscaledTime;
+            if (took > 0f && took >= hp) UpdateBattleLook();
+            DamageHull(took * Mathf.Clamp01(through) + (hp - took), why, scatter);
         }
-        /// <summary>The worst zone above <paramref name="to"/>: how much is left to shore up (0 = nothing).</summary>
-        public float ZoneRepairNeeded(float to)
+
+        /// <summary>
+        /// Arena scenarios only (AI/ArenaScenarios; nothing in the game calls it): her hull as if shot — the structure and
+        /// every part's armour less this share of their full.
+        /// </summary>
+        public void WearHullForScenario(float share)
         {
-            float m = 0f;
-            for (int i = 0; i < ZoneCount; i++) m = Mathf.Max(m, zoneDamage[i] - to);
-            return m;
+            share = Mathf.Clamp01(share);
+            for (int i = 0; i < PartCount; i++) armour[i] = Mathf.Max(0f, armour[i] - share * ArmourMax((HullPart)i));
+            DamageHull(share * StructureMax, "arena scenario", false);
+            UpdateBattleLook();
+        }
+
+        // The status panel's flash (looks only): when a part's armour and the structure last took a hit, unscaled time
+        readonly float[] partHitTime = { -9f, -9f, -9f, -9f };
+        public float PartHitTime(int part) => part >= 0 && part < PartCount ? partHitTime[part] : -9f;
+        public float StructureHitTime { get; private set; } = -9f;
+
+        /// <summary>
+        /// Captures only (World/HullCapture; nothing in the game calls it): the HP left of her port and starboard armour,
+        /// bow, stern and structure, 0..1 of their full.
+        /// </summary>
+        public void SetHullForScenario(float port, float starboard, float bow, float stern, float structure)
+        {
+            float[] left = { port, starboard, bow, stern };
+            for (int i = 0; i < PartCount; i++)
+            {
+                armour[i] = Mathf.Clamp01(left[i]) * ArmourMax((HullPart)i);
+                partHitTime[i] = UnityEngine.Time.unscaledTime;
+            }
+            StructureHP = Mathf.Max(Mathf.Clamp01(structure), 0.05f) * StructureMax;
+            StructureHitTime = UnityEngine.Time.unscaledTime;
+            UpdateBattleLook();
+        }
+
+        void ResetHull()
+        {
+            StructureHP = StructureMax;
+            for (int i = 0; i < PartCount; i++) armour[i] = ArmourMax((HullPart)i);
         }
 
         /// <summary>What the last hit did beyond the plain numbers (read in HitDone: the record, the battle log).</summary>
@@ -345,7 +434,8 @@ namespace SailingGame.Ship
         {
             public HitLocation loc;
             public int zone;
-            public float zoneDmg;     // the zone's damage after the hit
+            public HullPart hullPart; // the armoured part it struck (zone >= 0)
+            public float zoneDmg;     // how shot away that part's armour is after the hit, 0..1
             public bool pen;          // hull, going in: went through
             public float run;         // raking: how far it ran along her decks, m
             public float suppress;    // seconds the hit added to her reload (M5.7)
@@ -529,7 +619,7 @@ namespace SailingGame.Ship
             Debug.Log($"[Fire] {name}: MAGAZINE EXPLOSION");
             int keep = Mathf.RoundToInt(Crew * 0.1f);
             Take(Crew - keep, BattleRng.Value(RngShip, BattleRng.Src.Crew, RngBlastDeck) < 0.5f);
-            HullHP = 0f;
+            StructureHP = 0f;
             UpdateBattleLook();
             if (masts != null)
                 for (int i = 0; i < sectionDamage.Length; i++)
@@ -557,7 +647,7 @@ namespace SailingGame.Ship
         {
             int crew0 = Crew;
             Take(Mathf.RoundToInt(blastCrew * crewMax * k), true);
-            DamageHull(blastHP * k / Mathf.Max(hullToughness, 0.1f), "blast of " + who + "'s magazine");
+            DamageHull(blastHP * StructureScale * k / Mathf.Max(hullToughness, 0.1f), "blast of " + who + "'s magazine");
             if (k > 0.5f && fire != null) { fire.IgniteRandomOnDeck(); fire.IgniteRandomOnDeck(); }
             Debug.Log($"[Fire] {name}: caught by {who}'s blast (k {k:F2}): -{crew0 - Crew} men, hull {HullHealth * 100f:F0}%");
         }
@@ -775,7 +865,7 @@ namespace SailingGame.Ship
             // Full crew and hull from the first frame: Start comes a frame late for a ship spawned mid-frame (the ship
             // choice), and with Crew 0 the battle read her as unmanned and scored "player lost" at 0 s (2026-12-08)
             Crew = crewMax;
-            HullHP = hullHPMax;
+            ResetHull();
             if (!All.Contains(this)) All.Add(this);
         }
 
@@ -783,7 +873,7 @@ namespace SailingGame.Ship
         void Start()
         {
             Crew = crewMax;
-            HullHP = hullHPMax;
+            ResetHull();
             OwnMaterials();
             nextScatter = 1f - scatterEveryHealth;
             fire = GetComponent<ShipFire>();
@@ -855,12 +945,30 @@ namespace SailingGame.Ship
             }
         }
 
+        static readonly int BattlePartsId = Shader.PropertyToID("_BattleParts"), BattleSpanId = Shader.PropertyToID("_BattleSpan"),
+                            BattleEndId = Shader.PropertyToID("_BattleEnd");
+        Vector4 shownParts = new Vector4(-1f, -1f, -1f, -1f);
+
+        /// <summary>
+        /// Her surface by her damage (ShipSurface shader): each part of the hull as battered as its armour is shot away
+        /// (port, starboard, bow, stern), and all of her by her structure.
+        /// </summary>
         void UpdateBattleLook()
         {
-            float d = 1f - HullHealth;
-            if (Mathf.Abs(d - shownDamage) < 0.005f) return;
+            float d = 1f - StructureHealth;
+            var parts = new Vector4(PartDamage(HullPart.Port), PartDamage(HullPart.Starboard), PartDamage(HullPart.Bow), PartDamage(HullPart.Stern));
+            if (Mathf.Abs(d - shownDamage) < 0.005f && (parts - shownParts).sqrMagnitude < 2.5e-5f) return;
             shownDamage = d;
-            foreach (var m in ownMaterials) if (m != null) m.SetFloat(BattleDamageId, d);
+            shownParts = parts;
+            var span = new Vector4(hull.zMin, 1f / Mathf.Max(hull.Length, 1f), hull.centerX, hull.bowSign < 0f ? -1f : 1f);
+            foreach (var m in ownMaterials)
+            {
+                if (m == null) continue;
+                m.SetFloat(BattleDamageId, d);
+                m.SetVector(BattlePartsId, parts);
+                m.SetVector(BattleSpanId, span);
+                m.SetFloat(BattleEndId, EndLength);
+            }
         }
 
         /// <summary>Wreckage somewhere on its sides, between the waterline and a little above the deck.</summary>
@@ -872,7 +980,10 @@ namespace SailingGame.Ship
             {
                 float z = Mathf.Lerp(hull.zMin, hull.zMax, Random.Range(0.08f, 0.92f));
                 float y = Random.Range(hull.waterlineY + 0.3f, hull.deckY + 0.8f);
-                float side = Random.value < 0.5f ? -1f : 1f;
+                // (more of it on the side whose armour is more shot away)
+                float dPort = PartDamage(HullPart.Port), dStar = PartDamage(HullPart.Starboard);
+                bool port = Random.value < (0.25f + dPort) / (0.5f + dPort + dStar);
+                float side = port == (hull.bowSign > 0f) ? -1f : 1f;
                 Vector3 from = transform.TransformPoint(new Vector3(hull.centerX + side * (hull.HalfWidthAt(z) + 5f), y, z));
                 Vector3 dir = transform.TransformDirection(new Vector3(-side, 0f, 0f));
                 float best = float.MaxValue;
@@ -892,7 +1003,7 @@ namespace SailingGame.Ship
             foreach (var m in ownMaterials) if (m != null) Destroy(m);
         }
 
-        /// <summary>Takes HP off the hull; at 0 her frames give way and she goes down.</summary>
+        /// <summary>Takes HP off her structure, past her armour (fire, a blast, a raking ball's run); at 0 her frames give way and she goes down.</summary>
         public void DamageHull(float hp, string why) => DamageHull(hp, why, true);
 
         /// <summary>
@@ -901,8 +1012,9 @@ namespace SailingGame.Ship
         /// </summary>
         public void DamageHull(float hp, string why, bool scatter)
         {
-            if (hp <= 0f || HullHP <= 0f) return;
-            HullHP = Mathf.Max(0f, HullHP - hp);
+            if (hp <= 0f || StructureHP <= 0f) return;
+            StructureHP = Mathf.Max(0f, StructureHP - hp);
+            if (hp >= 1f) StructureHitTime = UnityEngine.Time.unscaledTime;   // a hit, not a fire's steady burn
             UpdateBattleLook();
             for (int guard = 0; guard < 60 && scatterEveryHealth > 0f && HullHealth < nextScatter; guard++)
             {
@@ -910,10 +1022,10 @@ namespace SailingGame.Ship
                 if (scatter && guard < 6) ScatterWreckage();
             }
             // Nothing left of her but splinters: she goes (not a ship hanging on with a handful of HP)
-            if (HullHP <= hullHPMax * Mathf.Clamp01(brokenUpAt)) HullHP = 0f;
-            if (HullHP <= 0f && !Foundering)
+            if (StructureHP <= StructureMax * Mathf.Clamp01(brokenUpAt)) StructureHP = 0f;
+            if (StructureHP <= 0f && !Foundering)
             {
-                Debug.Log($"[Damage] {name}: hull HP 0 ({why}): the ship breaks up and sinks");
+                Debug.Log($"[Damage] {name}: structure HP 0 ({why}): the ship breaks up and sinks");
                 Founder();
             }
         }
@@ -925,7 +1037,7 @@ namespace SailingGame.Ship
             if (fire != null && fire.Count > 0)
             {
                 float dt = Time.deltaTime, held = 1f - fire.Suppression;
-                DamageHull(fireHPPerSecond * fire.TotalSize * held * dt, "burnt out");
+                DamageHull(fireHPPerSecond * StructureScale * fire.TotalSize * held * dt, "burnt out");
                 for (int f = 0; f < fire.Count; f++)
                 {
                     fire.GetFire(f, out Vector3 at, out float strength);
@@ -972,9 +1084,9 @@ namespace SailingGame.Ship
         {
             if (zones == null || h.ship != zones) return;
             int crew0 = Crew, guns0 = DestroyedGuns(), masts0 = FallenMasts;
-            float hp0 = HullHP;
+            float hp0 = HullPoints;
             ApplyHit(h);
-            HitDone?.Invoke(this, h, crew0 - Crew, hp0 - HullHP, DestroyedGuns() - guns0, FallenMasts - masts0);
+            HitDone?.Invoke(this, h, crew0 - Crew, hp0 - HullPoints, DestroyedGuns() - guns0, FallenMasts - masts0);
         }
 
         int DestroyedGuns()
@@ -1009,7 +1121,9 @@ namespace SailingGame.Ship
                     Vector3 vl = transform.InverseTransformDirection(h.velocity);
                     loc.port = vl.x * hull.bowSign > 0f;   // flying toward starboard: it came over the port rail
                     info.zone = ZoneIndex(loc);
-                    info.zoneDmg = zoneDamage[info.zone];
+                    info.hullPart = PartAt(loc.local);
+                    if (info.hullPart == HullPart.Port || info.hullPart == HullPart.Starboard) info.hullPart = loc.port ? HullPart.Port : HullPart.Starboard;
+                    info.zoneDmg = PartDamage(info.hullPart);
                     grape = Mathf.Lerp(grapeIntact, grapeWrecked, info.zoneDmg);
                 }
                 Kill(ammo.crewKillsDeck, ammo.crewKillScale * killForce * grape, true);
@@ -1086,15 +1200,14 @@ namespace SailingGame.Ship
             if (h.part == HitPart.Hull)
             {
                 info.zone = ZoneIndex(loc);
-                float fatigue = zoneDamage[info.zone];
+                var part = info.hullPart = PartAt(loc.local, h.end);
+                float worn = PartDamage(part);   // how shot away her armour was where it struck
                 float hp = hullHitHP * ammo.hullHPScale * force * punch * (h.exit ? 0.33f : 1f) / Mathf.Max(hullToughness, 0.1f);
                 if (h.glance)
                 {
-                    // Glanced off the side (MECHANICS.md M3.9): a little HP, nothing else
-                    float lost = HullHP;
-                    DamageHull(hp * glanceDamage, "shot to pieces");
-                    GrowZone(info.zone, lost - HullHP);
-                    info.zoneDmg = zoneDamage[info.zone];
+                    // Glanced off the side (MECHANICS.md M3.9): a little of her armour, nothing else
+                    DamagePart(part, hp * glanceDamage, 0f, "shot to pieces");
+                    info.zoneDmg = PartDamage(part);
                     info.loc = loc;
                 LastHit = info;
                     return;
@@ -1116,13 +1229,11 @@ namespace SailingGame.Ship
                     float after = Mathf.Clamp01(h.speedAfter / RakeFullSpeed);
                     info.run = Mathf.Min(hull.Length, rakeRunFull * after);
                     crew *= Mathf.Min(1f + rakeCrew * info.run / Mathf.Max(hull.Length, 1f), rakeCrewMax);
-                    // ...and it wrecks what it meets on the way: knees, beams, bulkheads — hull HP up to ×(1 + RakeHull)
-                    float lostRake = HullHP;
-                    DamageHull(hp * RakeHull * info.run / Mathf.Max(hull.Length, 1f), "raked from end to end");
-                    GrowZone(info.zone, lostRake - HullHP);
+                    // ...and it wrecks what it meets on the way: knees, beams, bulkheads — her structure, past the armour
+                    DamageHull(hp * RakeHull * StructureScale * info.run / Mathf.Max(hull.Length, 1f), "raked from end to end");
                 }
                 // Grape (M3.8): a whole side stops most of it, a shattered one lets it among the men
-                if (ammo.kind == AmmoKind.Grape) crew *= Mathf.Lerp(grapeIntact, grapeWrecked, fatigue);
+                if (ammo.kind == AmmoKind.Grape) crew *= Mathf.Lerp(grapeIntact, grapeWrecked, worn);
                 Kill(h.exit ? new Vector2Int(k.x / 2, k.y / 2) : k, crew, loc.level == HitLocation.Level.UpperWorks);
                 if (info.pen) HitGuns(h, ammo, info.run, gunForce);
                 // The rudder (M3.12): a ball at the stern post, or one in through her stern at the tiller
@@ -1141,12 +1252,10 @@ namespace SailingGame.Ship
                 // A round shot in among the guns of a side reloading puts the crews off (M5.7)
                 if (entry && ammo.kind == AmmoKind.Round && among && cannons != null)
                     info.suppress = cannons.Suppress(loc.port ? Broadside.Port : Broadside.Starboard, loc.local, info.pen ? 1f : 0.3f);
-                // A side shot to pieces gives way more (M3.8)
-                if (entry) hp *= 1f + fatigueDamage * fatigue;
-                float hp0 = HullHP;
-                DamageHull(hp, "shot to pieces");
-                if (entry) GrowZone(info.zone, hp0 - HullHP);
-                info.zoneDmg = zoneDamage[info.zone];
+                // Her armour there takes it (M3.8): a ball stuck in it does the structure nothing, one that went through
+                // (or came out the far side) a share; with the armour gone all of it is the structure's
+                DamagePart(part, hp, info.pen || h.exit ? PenetrationToStructure : 0f, "shot to pieces");
+                info.zoneDmg = PartDamage(part);
                 if (!entry || info.pen) TryIgnite(h, ammo, energy);
                 if (ammo.holeScale > 0f) AddHole(h, ammo.holeScale * Mathf.Sqrt(punch));   // the hole's area (the leak) ×punch
             }
@@ -1154,13 +1263,6 @@ namespace SailingGame.Ship
                 Kill(killedSpar, punch, true);
             info.loc = loc;
             LastHit = info;
-        }
-
-        /// <summary>A zone takes its share of the HP a hit took (M3.8).</summary>
-        void GrowZone(int z, float hpLost)
-        {
-            if (z < 0 || z >= ZoneCount || hpLost <= 0f) return;
-            zoneDamage[z] = Mathf.Min(1f, zoneDamage[z] + hpLost / Mathf.Max(hullHPMax * zoneShare, 1f));
         }
 
         /// <summary>
@@ -1384,7 +1486,7 @@ namespace SailingGame.Ship
             var r = new CollisionDamage();
             if (Foundering || hull == null) return r;
             int crew0 = Crew, guns0 = DestroyedGuns();
-            float hp0 = HullHP;
+            float hp0 = HullPoints;
             Vector3 local = transform.InverseTransformPoint(point);
             float side = Mathf.Sign(local.x - hull.centerX);
             if (side == 0f) side = 1f;
@@ -1437,8 +1539,15 @@ namespace SailingGame.Ship
                 }
             }
 
-            DamageHull(hp / toughness, why, false);
-            r.hp = hp0 - HullHP;
+            // The blow as a share of her (hp of hullHPMax, as it was set): the armour where she was struck and her
+            // structure each lose that share of their own
+            float blow = hp / toughness / Mathf.Max(hullHPMax, 1f);
+            var struck = PartAt(local);
+            armour[(int)struck] = Mathf.Max(0f, armour[(int)struck] - blow * ArmourMax(struck));
+            if (blow > 0f) partHitTime[(int)struck] = UnityEngine.Time.unscaledTime;
+            UpdateBattleLook();
+            DamageHull(blow * StructureMax, why, false);
+            r.hp = hp0 - HullPoints;
             r.crew = crew0 - Crew;
             r.guns = DestroyedGuns() - guns0;
             return r;
@@ -1647,7 +1756,6 @@ namespace SailingGame.Ship
             bool sinking = Foundering || Vector3.Angle(transform.up, Vector3.up) > refloatTilt;
             holes.Clear();
             partDamage.Clear();
-            System.Array.Clear(zoneDamage, 0, ZoneCount);
             System.Array.Clear(sectionDamage, 0, sectionDamage.Length);
             breakPlace = null;
             Crew = crewMax;
@@ -1660,7 +1768,7 @@ namespace SailingGame.Ship
             if (team != null || TryGetComponent(out team)) ShipCollisions.Instance?.Forget(team);   // her blows' cooldowns, her shoal
             Exploded = false;
             magazineHeat[0] = magazineHeat[1] = 0f;
-            HullHP = hullHPMax;
+            ResetHull();
             nextScatter = 1f - scatterEveryHealth;
             UpdateBattleLook();
             if (cannons != null) cannons.RepairGuns();
@@ -1726,7 +1834,6 @@ namespace SailingGame.Ship
         static Texture2D white;
         static readonly Color BarBack = new Color(0f, 0f, 0f, 0.55f);
         static readonly Color CrewFull = new Color(0.92f, 0.92f, 0.88f), CrewLow = new Color(0.9f, 0.18f, 0.12f);
-        static readonly Color HullFull = new Color(0.45f, 0.85f, 0.3f), HullLow = new Color(0.95f, 0.2f, 0.12f);
         static readonly Color WaterColor = new Color(0.25f, 0.55f, 1f), WaterDanger = new Color(0.55f, 0.8f, 1f);
         static readonly Color CanvasColor = new Color(0.9f, 0.82f, 0.64f), CanvasGone = new Color(0.35f, 0.35f, 0.35f, 0.8f);
         string infoText, portText, starboardText;
@@ -1817,7 +1924,10 @@ namespace SailingGame.Ship
             float distance = Vector3.Distance(cam.transform.position, transform.position);
             float scale = docked ? 1f : Mathf.Clamp(barFullSizeDistance / Mathf.Max(distance, 1f), 0.6f, 1f);
             float w = barWidth * scale, h = Mathf.Max(4f, barHeight * scale), gap = Mathf.Max(3f, 4f * scale);
-            float block = h * 4f + gap * 3f;
+            // Docked (her own corner): bigger, with the HP written on every piece of her hull
+            if (docked) w *= 1.6f;
+            float planH = w * SailingGame.UI.ShipStatusPanel.Aspect;
+            float block = planH + h * 3f + gap * 3f;
             // The reload indicator: each side's guns as squares, a row a deck within the bars' height
             float rackP = rack ? SailingGame.UI.GunRack.Width(cannons, Broadside.Port, block, RackGap, RackCell) : 0f;
             float rackS = rack ? SailingGame.UI.GunRack.Width(cannons, Broadside.Starboard, block, RackGap, RackCell) : 0f;
@@ -1825,18 +1935,15 @@ namespace SailingGame.Ship
             {
                 // Lower-left corner, clear of the gun icon (or the reload indicator) and its count on the left
                 cx = 24f + 46f + (rack ? rackP + RackPad + 6f : 46f) + w * 0.5f;
-                shipBottom = Screen.height - 150f;
+                shipBottom = Screen.height - 205f;
                 infoStyle.fontSize = 12;
                 Shadowed(new Rect(cx - 150f, shipBottom - 22f, 300f, 20f), "YOUR SHIP", infoStyle, new Color(TextColor.r, TextColor.g, TextColor.b, 0.7f));
             }
             float x = cx - w * 0.5f, y0 = shipBottom + (docked ? 0f : barGapBelowShip * scale), y = y0;
 
-            // Hull HP: green to red, blinks when low
-            float hpShare = HullHealth;
-            Color hpColor = Color.Lerp(HullLow, HullFull, hpShare);
-            if (hpShare < 0.25f) hpColor.a = 0.6f + 0.4f * Mathf.Sin(Time.time * 8f);
-            Bar(x, y, w, h, hpShare, hpColor);
-            y += h + gap;
+            // Her hull (M3.8): the armour of her sides, bow and stern, her structure inside them
+            SailingGame.UI.ShipStatusPanel.Draw(new Rect(x, y, w, planH), this, docked || scale >= 0.95f, ref structureText, ref structureShown);
+            y += planH + gap;
             // Sails: one section per mast, bow first
             int n = Mathf.Max(1, sectionDamage.Length);
             float sg = Mathf.Max(2f, 3f * scale), sw = (w - sg * (n - 1)) / n;
@@ -1910,24 +2017,6 @@ namespace SailingGame.Ship
             Shadowed(new Rect(startX + ch + 3f, y, textW + 20f, ch + 2f), crewText, style, crewLabel);
             y += ch + gap;
 
-            // Hull zones (M3.8): her sides seen from above, stern on the left, bow on the right; port the upper row
-            float worstZone = 0f;
-            for (int i = 0; i < ZoneCount; i++) worstZone = Mathf.Max(worstZone, zoneDamage[i]);
-            if (worstZone > 0.01f)
-            {
-                float zw = w * 0.5f, zh = Mathf.Max(4f, h * 0.8f), zx = cx - zw * 0.5f, cell = (zw - 4f) / 3f;
-                for (int sec = 0; sec < 3; sec++)
-                    for (int side = 0; side < 2; side++)
-                    {
-                        // sections: 0 bow, 1 waist, 2 stern; drawn stern first
-                        float d = zoneDamage[(2 - sec) * 2 + side];
-                        float px = zx + sec * (cell + 2f), py = y + side * (zh + 2f);
-                        Fill(px - 1f, py - 1f, cell + 2f, zh + 2f, BarBack);
-                        Fill(px, py, cell, zh, Color.Lerp(HullFull, HullLow, d));
-                    }
-                y += zh * 2f + 2f + gap;
-            }
-
             // Small debug line while the balance is tuned
             int heel = Mathf.RoundToInt(Heel);
             var duty = crewOrders != null ? crewOrders.Duty : CrewDuty.Normal;
@@ -1954,8 +2043,13 @@ namespace SailingGame.Ship
             StatusBottom = y;
         }
 
-        string crewText;
-        int crewShown = -1;
+        /// <summary>Sail handlers left (M3.4).</summary>
+        public int DeckCrewLeft => Mathf.Min(Crew, Mathf.Max(0, Mathf.RoundToInt(crewMax * deckCrewShare) - DeckKilled));
+        /// <summary>Gunners left.</summary>
+        public int GunCrewLeft => Mathf.Max(0, Crew - DeckCrewLeft);
+
+        string crewText, structureText;
+        int crewShown = -1, structureShown = -1;
         SailingGame.CameraControl.ShipCamera shipCamera;
         ShipTeam team;
         TargetSelector selector;
