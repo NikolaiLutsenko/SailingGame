@@ -45,9 +45,10 @@ namespace SailingGame.Core
         const string VolumeKey = "Settings.Volume", VSyncKey = "Settings.VSync", AntiAliasingKey = "Settings.AntiAliasing",
             TextureKey = "Settings.TextureSize", PrepareMapKey = "Settings.PrepareNextMap", IslandKey = "Settings.IslandCoarseness",
             SeaAnisoKey = "Settings.SeaAniso", RestAnisoKey = "Settings.RestAniso", RippleKey = "Settings.RippleReach",
-            ShipMirrorKey = "Settings.ShipMirror", IslandMirrorKey = "Settings.IslandMirror", ShipPanelKey = "Settings.ShipPanelScale";
+            ShipMirrorKey = "Settings.ShipMirror", IslandMirrorKey = "Settings.IslandMirror", ShipPanelKey = "Settings.ShipPanelScale",
+            MinimapKey = "Settings.MinimapScale";
 
-        static float volume = 1f, shipPanelScale = 1f;
+        static float volume = 1f, shipPanelScale = 1f, minimapScale = 1f;
         static bool vsync;
         static int antiAliasing = DefaultAntiAliasing, textureSize = 4096;
         static int seaAniso = 4, restAniso = 16;   // the sea 4x: the user's pick by eye (#118), ~0.6 ms under 16x
@@ -147,6 +148,13 @@ namespace SailingGame.Core
             set { shipPanelScale = Mathf.Clamp(Mathf.Round(value * 20f) / 20f, ShipPanelMin, ShipPanelMax); PlayerPrefs.SetFloat(ShipPanelKey, shipPanelScale); }
         }
 
+        /// <summary>The size of the battle minimap (#190): times its own size, in the same range and steps as the ship's panel.</summary>
+        public static float MinimapScale
+        {
+            get => minimapScale;
+            set { minimapScale = Mathf.Clamp(Mathf.Round(value * 20f) / 20f, ShipPanelMin, ShipPanelMax); PlayerPrefs.SetFloat(MinimapKey, minimapScale); }
+        }
+
         public static void Save()
         {
             PlayerPrefs.Save();
@@ -158,7 +166,7 @@ namespace SailingGame.Core
         {
             string line = $"[settings] vsync {(vsync ? 1 : 0)} | anti-aliasing {(antiAliasing == SmaaOnly ? "SMAA" : antiAliasing + "x")} | textures {textureSize} | volume {volume * 100f:F0}% | next map ahead {(PrepareNextMap ? 1 : 0)} | islands coarser x{islandCoarseness}" +
                           $" | aniso sea {seaAniso}x rest {restAniso}x | ripples {(rippleReach == 0f ? "all" : rippleReach < 0f ? "off" : rippleReach.ToString("F0") + " m")}" +
-                          $" | mirror ships {MirrorName(shipMirror)} islands {MirrorName(islandMirror)} | ship panel {shipPanelScale * 100f:F0}%";
+                          $" | mirror ships {MirrorName(shipMirror)} islands {MirrorName(islandMirror)} | ship panel {shipPanelScale * 100f:F0}% minimap {minimapScale * 100f:F0}%";
             Debug.Log(line);
             HitchLog.Write?.Invoke(line);
         }
@@ -184,6 +192,7 @@ namespace SailingGame.Core
             shipMirror = OneOf(ShipMirrorLevels, PlayerPrefs.GetInt(ShipMirrorKey, DefaultShipMirror), DefaultShipMirror);
             islandMirror = OneOf(ShipMirrorLevels, PlayerPrefs.GetInt(IslandMirrorKey, DefaultIslandMirror), DefaultIslandMirror);
             shipPanelScale = Mathf.Clamp(PlayerPrefs.GetFloat(ShipPanelKey, 1f), ShipPanelMin, ShipPanelMax);
+            minimapScale = Mathf.Clamp(PlayerPrefs.GetFloat(MinimapKey, 1f), ShipPanelMin, ShipPanelMax);
 #if UNITY_EDITOR
             RestoreOnExit();
 #endif

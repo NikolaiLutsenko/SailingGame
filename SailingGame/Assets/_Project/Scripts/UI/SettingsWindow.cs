@@ -188,7 +188,7 @@ namespace SailingGame.UI
             {
                 case Graphics: return 8f * step + rowH;    // 9 rows
                 case Audio: return rowH;
-                case Play: return rowH + 40f;              // a row with its hint
+                case Play: return 3f * (rowH + 46f);       // three rows with their hints
                 case ControlsTab: return 2f * step + Mathf.Max(GuideHeight(false, inner), GuideHeight(true, inner));
                 default: return DevFixesAt + Fixes(0f, 0f, inner, false);
             }
@@ -299,6 +299,15 @@ namespace SailingGame.UI
             GUI.Label(new Rect(right.xMax - 60f, right.y, 60f, rowH), $"{GameSettings.ShipPanelScale * 100f:F0}%", value);
             GUI.Label(new Rect(row.x, row.y + rowH, row.width, 40f),
                 "Панель стану в лівому нижньому куті й над вибраним ворогом: корпус, гармати, щогли, екіпаж.", hint);
+
+            // #190: the battle minimap bigger or smaller
+            row.y += rowH + 46f;
+            right = Right(row, "Розмір мінімапи");
+            size = PadNav.Slider(new Rect(right.x, right.y + 12f, right.width - 64f, 16f), GameSettings.MinimapScale, GameSettings.ShipPanelMin, GameSettings.ShipPanelMax);
+            if (size != GameSettings.MinimapScale) GameSettings.MinimapScale = size;
+            GUI.Label(new Rect(right.xMax - 60f, right.y, 60f, rowH), $"{GameSettings.MinimapScale * 100f:F0}%", value);
+            GUI.Label(new Rect(row.x, row.y + rowH, row.width, 40f),
+                "Мінімапа бою в правому верхньому куті.", hint);
         }
 
         void DevTab(Rect row)

@@ -1851,7 +1851,7 @@ namespace SailingGame.Ship
         // The hull's plan (#189): in her own corner 14.1% of the screen's height wide on any screen (203 × 41 px at 1440,
         // 152 × 30 px at 1080), and everything of the panel sized from it; over another ship that much smaller at close
         // range. PanelFade: the whole panel a little see-through
-        const float PlanWidthOfScreen = 0.141f, PlanOverShip = 1f / 1.4f, PanelFade = 0.85f;
+        const float PlanWidthOfScreen = 0.169f, PlanOverShip = 1f / 1.4f, PanelFade = 0.85f;
         GUIStyle infoStyle;
 
         /// <summary>

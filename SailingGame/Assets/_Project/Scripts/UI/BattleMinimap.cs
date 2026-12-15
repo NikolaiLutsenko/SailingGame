@@ -19,8 +19,8 @@ namespace SailingGame.UI
     {
         public static BattleMinimap Instance { get; private set; }
 
-        [Tooltip("Side of the map on a 1080-line screen, px (grows with taller screens)")]
-        public float size = 260f;
+        [Tooltip("Side of the map on a 1080-line screen at the minimap size setting of 100%, px (grows with taller screens; #190: was 260)")]
+        public float size = 208f;
         [Tooltip("Margin from the screen's corner, px")]
         public float margin = 12f;
         [Tooltip("Half the side of the map's view at start, m")]
@@ -47,8 +47,8 @@ namespace SailingGame.UI
         /// <summary>Width taken from the top right corner by the map (and its margins), px: others place their HUD left of it.</summary>
         public static float ReservedWidth => ScreenRect.width > 0f ? ScreenRect.width + 2f * (Instance != null ? Instance.margin : 12f) : 0f;
 
-        /// <summary>The bottom of the map and its caption (GUI y), px; 0 when hidden.</summary>
-        public static float Bottom => ScreenRect.height > 0f ? ScreenRect.yMax + 22f : 0f;
+        /// <summary>The bottom of the map and its frame (GUI y), px; 0 when hidden.</summary>
+        public static float Bottom => ScreenRect.height > 0f ? ScreenRect.yMax + 3f : 0f;
 
         /// <summary>The cursor is over the map (mouse coordinates, y up): the wheel zooms it, a click doesn't fire.</summary>
         public static bool Blocks(Vector2 mouseScreen)
@@ -84,7 +84,8 @@ namespace SailingGame.UI
             foreach (var t in new[] { arrow, ring, cone }) if (t != null) Destroy(t);   // (white is Unity's own)
         }
 
-        bool WindowOver => ShipSelectWindow.IsOpen || StatsWindow.IsOpen || GameMenu.IsOpen;
+        // Shown under the settings opened from the battle's menu (#190, the user): its size slider is seen at work
+        bool WindowOver => ShipSelectWindow.IsOpen || StatsWindow.IsOpen || (GameMenu.IsOpen && !SettingsWindow.IsOpen);
 
         void Update()
         {
@@ -92,7 +93,7 @@ namespace SailingGame.UI
             bool toggle = (kb != null && kb.mKey.wasPressedThisFrame) || (SailingGame.Core.PadInput.CreateTapped && !PadNav.Active);   // the pad's Create (#155)
             if (toggle && !WeatherOverlay.Typing && !ShipSelectWindow.IsOpen) hidden = !hidden;
 
-            float s = size * Mathf.Max(1f, Screen.height / 1080f);
+            float s = Mathf.Round(size * Mathf.Max(1f, Screen.height / 1080f) * SailingGame.Core.GameSettings.MinimapScale);   // Settings → Game → minimap size (#190)
             ScreenRect = hidden || WindowOver ? Rect.zero : new Rect(Screen.width - margin - s, margin, s, s);
 
             var mouse = Mouse.current;
@@ -145,7 +146,9 @@ namespace SailingGame.UI
             Fill(new Rect(r.x - 3f, r.y - 3f, r.width + 6f, r.height + 6f), new Color(0.05f, 0.06f, 0.08f, 0.85f));
             Fill(r, DeepSea);
             var map = IslandMap.Instance;
-            if (map != null && map.Map != null && map.HudMinimap != null)
+            // #190: no map in the open sea (M21.1.1) or with the islands moved away — the last battle's map is still held
+            // there, and the view, kept inside it, showed its edge
+            if (map != null && map.Map != null && map.HudMinimap != null && !map.OpenSea && map.LastSpotFound)
             {
                 // v16: the shoals are marked for a player's ship that grounds on them (M16.6)
                 if (player != shoalsFor)
@@ -225,7 +228,7 @@ namespace SailingGame.UI
                 Draw(white, Centered(p, 6f), Color.white);
             }
 
-            // north, scale bar, caption
+            // north, scale bar
             label ??= new GUIStyle(GUI.skin.label) { fontSize = 12, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(0, 0, 0, 0) };
             north ??= new GUIStyle(label) { fontSize = 14, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
             Shadow(new Rect(r.center.x - 10f, r.y + 2f, 20f, 18f), "Пн", north, Color.white);
@@ -236,9 +239,7 @@ namespace SailingGame.UI
             Fill(new Rect(bar.x - 1f, bar.y - 1f, bar.width + 2f, bar.height + 2f), new Color(0f, 0f, 0f, 0.6f));
             Fill(bar, Color.white);
             Shadow(new Rect(bar.x, bar.y - 17f, 120f, 16f), barM >= 1000f ? $"{barM / 1000f:0.#} км" : $"{barM:0} м", label, Color.white);
-
-            string caption = flying ? $"Камера · {shipCam.FlySpeed:0} м/с · M сховати" : "Колесо — масштаб · M сховати";
-            Shadow(new Rect(r.x, r.yMax + 3f, r.width, 16f), caption, label, new Color(1f, 1f, 1f, 0.7f));
+            // no caption under the map (#190, the user; was "wheel — zoom · M to hide" and the flying camera's speed)
         }
 
         /// <summary>One ship's arrow along her bow; beyond the map's edge — on the edge, smaller and pale.</summary>
