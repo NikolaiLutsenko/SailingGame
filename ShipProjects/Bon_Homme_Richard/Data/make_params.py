@@ -41,7 +41,11 @@ SH_ = SM["sheer"]
 # Deviations (all "reference photo", NOTES.md): waterline 5.44 -> 6.40 (lowest 18-pdr sill 0.78 m over it, the
 # 12-pdr sills >= 2.39), the waist deck 0.55 lower (0.44 m over the 12-pdr port tops), the waist planksheer 1.1 m over
 # it, no open rail over the waist, forecastle and quarterdeck (and their ports) lower, bulwarks ~1.1-1.2 m over decks.
-REF = {"wl": 6.72, "waist_floor": -0.55, "waist_cap": -1.24, "fc_deck": -1.20, "fc_ports": -1.25, "fc_rail": -1.45,
+# 2026-12-15 (issue #191, the user: "back to the drawing"): the waterline is the plan's again - 5.44 m, level (sheet 1,
+# 'Linea di galleggiamento'); it was raised to 6.40 and then 6.72 after the reference pictures. The low upper works
+# below stay. "wl_ref" = the height the reference-photo shapes (sharp bow, section taper) were made at: they keep
+# their place on the hull.
+REF = {"wl_ref": 6.72, "waist_floor": -0.55, "waist_cap": -1.24, "fc_deck": -1.20, "fc_ports": -1.25, "fc_rail": -1.45,
        "qd_deck": -1.05, "qd_rail": (-1.29, -0.60), "open_rail": False, "channel_z": {"Main": 10.70, "Mizzen": 12.55},
        "hammock_cranes": [0.7, [0.35, 0.68]]}
 def _shift(o, f):
@@ -63,7 +67,7 @@ SM["ports"]["Forecastle"]["top_sill"] = [[round(a + REF["fc_ports"], 3) for a in
 SM["ports"]["Quarter"]["frame_top_bar_sill"] = [[round(a + REF["qd_deck"], 3) for a in r] for r in SM["ports"]["Quarter"]["frame_top_bar_sill"]]
 SM["bowsprit"]["heel"]["v"][1] = round(SM["bowsprit"]["heel"]["v"][1] + REF["fc_rail"], 3)   # read where it passes the stem head
 SM["head"]["cathead"]["z"]["v"] = round(SM["head"]["cathead"]["z"]["v"] + REF["fc_rail"], 3)
-REF_LIST = [f"reference photo: waterline {REF['wl']} (plan 5.44)", "reference photo: waist deck -0.55, planksheer -1.24, no open rail",
+REF_LIST = ["reference photo: waist deck -0.55, planksheer -1.24, no open rail",
             "reference photo: forecastle deck -1.20 (ports -1.25, bulwark -1.45)", "reference photo: quarterdeck -1.05 (bulwark -1.29, taffrail -0.60 = 14.27)",
             "reference photo: bowsprit heel / cathead -1.45, main/mizzen channels 10.7/12.55", "reference photo: gilt figurehead (plan: bronze)", "reference photo: paint black + one white strake along the 12-pdr ports"]
 
@@ -102,10 +106,11 @@ ro = cv(SH_["rail_open"])
 open_rail = ([[FC_BRK + 12, round(ro(FC_BRK + 12), 3)]] + [p for p in pts(SH_["rail_open"]) if FC_BRK + 15 < p[0] < QD_BRK - 8] +
              [[QD_BRK - 6, round(ro(QD_BRK - 6), 3)]])
 
-# ---- waterline: the plan's (level, 5.44 m; 19 ft historical = 5.8 m was used before)
-WLm = SM["waterline"]; WLZ = REF["wl"]                  # reference photo (plan: V(WLm["z_mean"]) = 5.44)
+# ---- waterline: the plan's (level, 5.44 m; 19 ft historical = 5.8 m was used before #105; the reference pictures'
+# 6.40 / 6.72 from 2026-12-12 to issue #191)
+WLm = SM["waterline"]; WLZ = V(WLm["z_mean"])
 Q["waterline_z"] = WLZ
-formula.append(f"waterline {WLZ} m level - reference photo (sheet 1 draws 5.44)")
+measured.append(f"waterline {WLZ} m level (sheet 1)")
 
 # ---- ports: absolute centres off sheet 1
 ports = {r["row"]: r for r in Q["ports"]}
@@ -274,9 +279,9 @@ formula.append("stern widths = plan x 0.69 (the stern view 130 is drawn wider th
 # heads stand out of it into the black - here sill - 0.28 .. sill + 0.62 (12-pdr port 0.72 m high).
 def wale(i): w = SH_["wales"][i]; return w["top"], w["bottom"]
 bands = []
-# the main wale (wale 2, 6.24-6.47 amidships) lies at the new waterline: as a band its rows dragged the bottom's edge
-# up along the stern (white to 7.3 m); black on black anyway, so it is left out (reference photo: painting, no wale)
-for i in range(2):
+# the main wale (wale 2, 6.24-6.47 amidships): left out while the waterline lay at it (6.40 / 6.72: its rows dragged
+# the bottom's edge up along the stern); with the plan's waterline (#191) it is 0.8-1.0 m over the water - a band again
+for i in range(3):
     t_, b_ = wale(i)
     bands.append({"top": pts(t_), "bottom": pts(b_), "mat": "BottomWood"})
 _sill = [[p["x_px"], p["sill"]] for p in SPm["Upper"]["per_port"]]
@@ -285,7 +290,7 @@ bands.append({"top": [[x, round(z + 0.45, 3)] for x, z in _sill], "bottom": [[x,
 # FLUSH pass (painting re-measured): the strake sill - 0.45 .. sill + 0.45 (port heads in the black), a thin white
 # line ~1.05 m under the sills and another 0.2-0.3 m under the rail (the painting's two narrow light lines)
 bands.append({"top": [[x, round(z - 1.0, 3)] for x, z in _sill], "bottom": [[x, round(z - 1.1, 3)] for x, z in _sill], "mat": "HullOchre"})
-measured.append("paint lines: two upper wales; white strake along the 12-pdr sills (reference photo: painting)")
+measured.append("paint lines: three wales; white strake along the 12-pdr sills (reference photo: painting)")
 Q["paint"] = {"_comment": "reference painting (user 2026-12-12): black sides, one white strake along the 12-pdr ports, "
                           "tarred wales, red inside the bulwarks only, white stuff bottom + 0.12 m boot-top. Bands: shape.bands.",
               "default": "HullBlack", "bottom": "HullWhite", "bottom_above_wl": 0.12, "bands": []}
@@ -361,8 +366,9 @@ Q["shape"]["open_rails"] = [OPEN_RAIL]
 HD["breastwork"].pop("none", None)
 Q["deck_items"].pop("hammock_cranes", None)              # the open rail replaces the cranes
 Q["gun_height_scale"] = {"Forecastle": 0.72, "Quarter": 0.72}
-Q["ports"] = [r for r in Q["ports"] if r["row"] != "Lower"]      # no 18-pdr row
-Q["port_lid_rows"] = ["Upper"]
+# the 18-pdr row (3 a side aft, sills from 7.18 m) was removed while the waterline was 6.72 (0.46 m over the water);
+# with the plan's waterline the sills are 1.74 m over it: the row is back, as drawn (issue #191) - 42 guns
+Q["port_lid_rows"] = ["Lower", "Upper"]
 # forecastle / quarterdeck 9-pdrs: over the low bulwark (barbette): the bore 0.64 m over the deck, 0.09 over the
 # bulwark; the "port" is only a shallow notch in the bulwark (top_margin -0.8 lets its head stand over the rail)
 for r_, xs_ in ((fcp, (371.0, 478.1)), (qp, (1062.2, 1241.1))):
@@ -400,7 +406,8 @@ QG = HD["stern"]["quarter"]
 QG.update({"from_z": zs(QG["from_z"]), "to_z": zs(QG["to_z"]), "tiers": [[zs(a), zs(b)] for a, b in QG["tiers"]],
            "dome": 0.5, "finial": 0.9})
 Q["deck_inset"] = 0.32                                  # the waist floor edge 0.7 cm short of the side at the QD end with 0.33
-Q["shape"]["underwater_scale"] = 0.72                   # keel 0.44 x beam under the WL, as HMS Ajax (0.437)
+# (shape.underwater_scale 0.72 - the squashed underwater body of 2026-12-12 - is gone with issue #191: the keel is
+# 5.44 m under the plan's waterline, as drawn)
 # a raked, flowing stem (3D model): the planked bow follows the kit's own keel/stem outline (outlines_raw KEEL rows,
 # raking forward 201 -> 182 px from 6.5 to 9.35 m) and rakes on above the head, instead of the old line that ran AFT
 # from the water (201) to the head (224 px) - the bluff, upright bow
@@ -414,7 +421,6 @@ Q["stations"] = {k_: v_ for k_, v_ in Q["stations"].items() if k_ not in ("B08",
 Q["interpolate"] = {}
 REF_LIST[:] = [f"reference photo: LOW rail {min(z for _, z in RAIL):.2f}-{RAIL[0][1]} (bow), open rail +{OPEN_H}, taffrail {RAIL[-1][1]}",
                f"reference photo: top deck 0.3 over the 12-pdr port heads, bulwark {BUL}, open waist (gangways 1.6), QD +{QD_STEP}, poop +{POOP_STEP}",
-               f"reference photo: waterline {REF['wl']} (plan 5.44); 18-pdr ports removed; underwater body x 0.72",
                "reference photo: forecastle/quarterdeck 9-pdrs over the low bulwark", "reference photo: head lower, raked stem along the kit's stem outline (3D model)",
                f"reference photo: stern heights over 8.45 x {KS:.3f}", "reference photo: gilt figurehead (plan: bronze)",
                "reference photo: paint black + one white strake along the 12-pdr ports"]
@@ -431,7 +437,7 @@ REF_LIST[:] = [f"reference photo: LOW rail {min(z for _, z in RAIL):.2f}-{RAIL[0
 #   5 / 7.5 / 10 / 15 % of L from the stem: 0.29 0.54 0.70 0.78 0.85 -> ~0.18 0.36 0.52 0.64 0.80 (Ajax 0.15 0.40
 #   0.55 0.66 0.82 - a ratio guide only, not its curves). Ports, guns, catheads, bowsprit heel unchanged.
 BOW = {"B02": (0.70, 0.80), "B03": (0.92, 0.95)}
-BOW_Z = (WLZ, WLZ + 3.6)
+BOW_Z = (REF["wl_ref"], REF["wl_ref"] + 3.6)            # where the narrowing was made (the old waterline .. the rail)
 def _ss(a, b, x):
     t = min(1.0, max(0.0, (x - a) / (b - a))); return t * t * (3 - 2 * t)
 _raw = json.load(open(os.path.join(HERE, Q["outlines"]), encoding="utf-8"))
@@ -455,12 +461,16 @@ REF_LIST.append("reference photo: sharp bow - no beakhead face, B02 x 0.72-0.90,
 # it (cap), a round bilge amidships (p 1.9) and rising floors / a V toward the ends (p 1.3-1.5), the after third tucked
 # in under the counter from 0.6 m over the water. Ratio guide: HMS Ajax's kit sections (mid-depth / WL half-breadth
 # 0.36 0.60 0.78 0.43 0.23 at 10/25/50/75/90 %), a little fuller here (ex-Indiaman). The depth stays x 0.72.
+# Issue #191 (plan waterline 5.44): the taper keeps its place on the hull - it starts at the old line (6.72 + "from"),
+# so "from" is given over the new waterline (+ _TZ); the body between 5.44 and 6.72, now above the water, is the same
+# tapered shape as before, only no longer squashed.
+_TZ = round(REF["wl_ref"] - WLZ, 3)
 Q["shape"]["section_taper"] = {
     "a":    [[0.0, 0.90], [0.10, 0.90], [0.25, 0.50], [0.50, 0.40], [0.70, 0.48], [0.85, 0.64], [1.0, 0.68]],
     "p":    [[0.0, 1.2], [0.10, 1.2], [0.30, 1.7], [0.50, 1.9], [0.70, 1.6], [0.88, 1.35], [1.0, 1.3]],
     "b":    [[0.0, 0.0], [0.50, 0.0], [0.70, 0.08], [0.85, 0.17], [1.0, 0.19]],
     "s1":   [[0.0, 0.25], [0.7, 0.25], [1.0, 0.30]],
-    "from": [[0.0, 0.0], [0.50, 0.0], [0.75, 1.0], [0.90, 1.7], [1.0, 1.7]],
+    "from": [[u_, round(v_ + _TZ, 3)] for u_, v_ in [[0.0, 0.0], [0.50, 0.0], [0.75, 1.0], [0.90, 1.7], [1.0, 1.7]]],
     "cap": True}
 REF_LIST.append("reference photo: sections close in under the water (section_taper: cap at the WL, round bilge "
                 "amidships, rising floors at the ends, after third tucked from WL + 0.6)")
