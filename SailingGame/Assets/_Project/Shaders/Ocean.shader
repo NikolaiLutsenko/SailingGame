@@ -506,8 +506,39 @@ Shader "SailingGame/Ocean"
                             half seen = 1.0h;
                         #endif
                             lit = lerp(WeatherFogColor(-Rm), lit, seen);
-                            shipSeen = lerp(lit, shipSeen, shipA);
-                            shipA = 1.0h;
+                            half keep = 1.0h;
+                            // #176: SSR — where the shape's point is on the screen, the frame knows better than the shape (one wide
+                            // trapezoid a mast: white bands round every sail in the mirror). The ship there: her own colour;
+                            // the sky, the sea or land far behind: no sail there, nothing drawn. Off the screen: the shape as it is
+                            [branch] if (_OceanShipMirror > 1.5)
+                            {
+                                float3 q = posWS + Rm * shapeT;
+                                float4 cs = TransformWorldToHClip(q);
+                                float4 sp = ComputeScreenPos(cs);
+                                float2 uv = sp.xy / sp.w;
+                                [branch] if (cs.w > 0.0 && all(uv > 0.0) && all(uv < 1.0))
+                                {
+                                    float2 edge = saturate(min(uv, 1.0 - uv) / 0.06);
+                                    half on = (half)(edge.x * edge.y);
+                                    float sceneEye = LinearEyeDepth(LoadSceneDepth(uint2(uv * _ScaledScreenParams.xy)), _ZBufferParams);
+                                    // the height of what the frame has there: under the sea it is the bottom, not the ship
+                                    float sceneY = _WorldSpaceCameraPos.y + (q.y - _WorldSpaceCameraPos.y) * sceneEye / cs.w;
+                                    // the sails' box reaches ahead of the canvas by the bracing (ShipMirror's depth): more slack
+                                    bool gap = sceneEye > cs.w + (what == 2 ? 15.0 : 4.0) || sceneY < posWS.y - 1.0;
+                                    float skyBy = 0.0;   // by the sky, as above: the half-size colour took it
+                                    [unroll] for (int k = 0; k < 4; k++)
+                                    {
+                                        float2 o = float2(k == 0 ? 2.0 : k == 1 ? -2.0 : 0.0, k == 2 ? 2.0 : k == 3 ? -2.0 : 0.0);
+                                        float2 pix = clamp(uv * _ScaledScreenParams.xy + o, 0.0, _ScaledScreenParams.xy - 1.0);
+                                        skyBy += LinearEyeDepth(LoadSceneDepth(uint2(pix)), _ZBufferParams) > _ProjectionParams.z * 0.9 ? 0.25 : 0.0;
+                                    }
+                                    keep = gap ? 1.0h - on : 1.0h - on * (half)skyBy;
+                                    if (!gap) lit = lerp(lit, OceanSceneColorLod(uv), on);
+                                }
+                            }
+                            half rest = (1.0h - shipA) * keep;
+                            shipSeen = (shipSeen * shipA + lit * rest) / max(shipA + rest, 1e-3h);
+                            shipA += rest;
                         }
                         shipCol = shipSeen * _ReflectionStrength;
                         shipMix = shipA;
