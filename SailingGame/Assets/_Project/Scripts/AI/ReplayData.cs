@@ -8,7 +8,7 @@ namespace SailingGame.AI
     public class ReplayData
     {
         [System.Serializable]
-        public class ShipHead { public int i, role, team, crewMax; public string name, captain; public float hpMax; }
+        public class ShipHead { public int i, role, team, crewMax, gp, gs; public string name, captain; public float hpMax; }
 
         [System.Serializable]
         public class Head
@@ -23,8 +23,8 @@ namespace SailingGame.AI
         [System.Serializable]
         public class Pose
         {
-            public float t, x, y, z, w, ex, ey, ez, v, h, rd, hp, fl, rg, wt;
-            public int s, st, cr, fi, md, vt;
+            public float t, x, y, z, w, ex, ey, ez, v, h, rd, hp, fl, rg, wt, a0, a1, a2, a3;
+            public int s, st, cr, fi, md, vt, av, dc, gc, g0, g1;
             public string du, mo;
             [System.NonSerialized] public float rise;
             [System.NonSerialized] public Quaternion rot;

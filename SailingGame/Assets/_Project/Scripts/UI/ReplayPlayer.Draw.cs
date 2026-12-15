@@ -108,7 +108,7 @@ namespace SailingGame.UI
 
         void Panels(float sw, float sh, float u)
         {
-            const float gap = 10f, lineH = 104f, panelH = 250f;
+            const float gap = 10f, lineH = 104f, panelH = 326f;
             if (Event.current.type == EventType.Layout) panels.Clear();
             var line = new Rect(gap, sh - lineH - gap, sw - 2f * gap, lineH);
             Panel(line, u);
@@ -136,6 +136,8 @@ namespace SailingGame.UI
 
         string Who(int ship) => ship == 0 ? "Ти" : Enemy(ship) ? "Бот" : "Союзник";
 
+        readonly float[] planArmour = new float[4];
+
         void ShipPanel(Rect r, int i)
         {
             var s = data.ships[i];
@@ -149,7 +151,7 @@ namespace SailingGame.UI
             if (bot && !string.IsNullOrEmpty(p.mo)) name += " · " + p.mo;
             Say(new Rect(x, y, w, 22f), name, bold, Enemy(i) ? His : Mine);
             y += 22f;
-            string state = $"корпус {p.hp:F0}/{s.head.hpMax:F0} · люди {p.cr}/{s.head.crewMax} · вода {p.fl * 100f:F0}% · хід {p.v:F1} м/с · вітрила {p.st}/3";
+            string state = $"структура {p.hp:F0}/{s.head.hpMax:F0} · люди {p.cr}/{s.head.crewMax} · вода {p.fl * 100f:F0}% · хід {p.v:F1} м/с · вітрила {p.st}/3 · рангоут {p.rg * 100f:F0}%";
             int masts = 0;
             for (int m = p.md; m != 0; m >>= 1) masts += m & 1;
             if (masts > 0) state += $" · щогл збито {masts}";
@@ -158,6 +160,20 @@ namespace SailingGame.UI
             float h = small.CalcHeight(new GUIContent(state), w);
             GUI.Label(new Rect(x, y, w, h), state, small);
             y += h + 4f;
+            // Her hull in parts, her men and her guns at this second (#187; records since 2026-12-15)
+            if (p.av != 0)
+            {
+                float pw = Mathf.Min(200f, w * 0.5f), ph = pw * ShipStatusPanel.Aspect;
+                planArmour[0] = p.a0; planArmour[1] = p.a1; planArmour[2] = p.a2; planArmour[3] = p.a3;
+                string st = null; int shown = -1;
+                ShipStatusPanel.Draw(new Rect(x, y + 2f, pw, ph), planArmour, s.head.hpMax > 0f ? Mathf.Clamp01(p.hp / s.head.hpMax) : 0f, p.hp, null, -9f, true, ref st, ref shown);
+                float tx = x + pw + 12f, tw = w - pw - 12f;
+                GUI.Label(new Rect(tx, y, tw, 20f), $"броня: Л {p.a0 * 100f:F0}% · П {p.a1 * 100f:F0}%", small);
+                GUI.Label(new Rect(tx, y + 17f, tw, 20f), $"ніс {p.a2 * 100f:F0}% · корма {p.a3 * 100f:F0}%", small);
+                GUI.Label(new Rect(tx, y + 34f, tw, 20f), $"матроси {p.dc} · каноніри {p.gc}", small);
+                GUI.Label(new Rect(tx, y + 51f, tw, 20f), $"гармати: Л {p.g0}/{s.head.gp} · П {p.g1}/{s.head.gs}", small);
+                y += Mathf.Max(ph + 4f, 72f) + 4f;
+            }
             for (int b = 0; b < 2; b++) y = SideRow(x, y, w, s, b, bot, p.vt == b + 1);
             if (!bot) return;
             int at = ReplayData.At(s.thoughts, clock);

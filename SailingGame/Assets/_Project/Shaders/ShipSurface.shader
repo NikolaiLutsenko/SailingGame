@@ -52,6 +52,9 @@ Shader "SailingGame/ShipSurface"
 
         [Header(Battle Damage  per ship and set by ShipDamage)]
         _BattleDamage ("Battle Damage", Range(0, 1)) = 0
+        [HideInInspector] _BattleParts ("Battle Damage: port, starboard, bow, stern", Vector) = (0, 0, 0, 0)
+        [HideInInspector] _BattleSpan ("Hull: zMin, 1 / length, centre x, bow sign", Vector) = (0, 0, 0, 1)
+        [HideInInspector] _BattleEnd ("Bow and stern, share of length", Float) = 0.12
 
         [Header(Planking and Wear)]
         _SeamStrength ("Plank Seams", Range(0, 1)) = 0

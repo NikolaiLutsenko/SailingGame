@@ -158,6 +158,17 @@ namespace SailingGame.World
                 Application.Quit();
                 yield break;
             }
+            // -captureHull (#187): the hull in parts — the status panel in the game's own view; then quit, or with
+            // -captureShip go on to her close views with her parts battered
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureHull") >= 0)
+            {
+                yield return HullCapture.Run();
+                if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureShip") < 0)
+                {
+                    Application.Quit();
+                    yield break;
+                }
+            }
             // -captureVolley (2026-12-11, #72): broadsides fired under the perf monitor, then quit
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureVolley") >= 0)
             {

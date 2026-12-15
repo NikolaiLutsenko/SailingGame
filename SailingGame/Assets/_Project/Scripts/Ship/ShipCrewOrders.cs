@@ -55,8 +55,7 @@ namespace SailingGame.Ship
         [Range(0f, 1f)] public float rudderRepairTo = 0.7f;
         [Tooltip("...taking this long from shot away to rudderRepairTo, s, for the reference crew")]
         public float rudderRepairTime = 25f;
-        [Tooltip("Repairs, after the holes: the sides shot to pieces are shored up down to this damage (MECHANICS.md M3.8); " +
-                 "below it not at sea")]
+        [Tooltip("Not used since 2026-12-15 (#187, M3.8): the hull's armour and structure are not mended in battle")]
         [Range(0f, 1f)] public float zoneRepairTo = 0.3f;
         [Tooltip("...this much zone damage a second, for the reference crew (every zone at once)")]
         public float zoneRepairRate = 0.02f;
@@ -161,7 +160,7 @@ namespace SailingGame.Ship
                 int holes = damage.UnderwaterHoles;
                 float masts = damage.MastRepairNeeded(mastRepairTo);
                 int fallen = damage.FallenMasts;
-                float zones = damage.ZoneRepairNeeded(zoneRepairTo);
+                float zones = 0f;   // 2026-12-15 (#187, M3.8, M4.2): the hull's armour and structure are not mended in battle
                 float rudderNeed = Mathf.Max(0f, rudderRepairTo - damage.RudderHealth);
                 if (holes == 0 && masts < 0.01f && fallen == 0 && zones < 0.02f && rudderNeed < 0.02f && !damage.PumpsHit &&
                     damage.Flooding <= repairDoneWater) return 0f;
@@ -329,9 +328,8 @@ namespace SailingGame.Ship
                 float rudderEnd = HolesTime + RudderTime;
                 if (t >= HolesTime && t - dt < rudderEnd)
                     damage.RepairRudder(rudderRepairTo, t >= rudderEnd ? 1f : rudderRepairTo * dt / Mathf.Max(RudderTime, dt));
-                // 3. The sides shot to pieces shored up (MECHANICS.md M3.8)
+                // 3. (the sides were shored up here until 2026-12-15; the hull is not mended in battle now, ZonesTime = 0)
                 float shoreEnd = rudderEnd + ZonesTime;
-                if (t >= rudderEnd && t - dt < shoreEnd) damage.ShoreZones(zoneRepairTo, ZoneRate * dt);
                 // 4. Masts: fishing over the whole masts part, a fallen one hauled up whenever none is on its way up
                 float mastsEnd = shoreEnd + MastsTime;
                 if (t >= shoreEnd && t - dt < mastsEnd)
