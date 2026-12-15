@@ -111,7 +111,7 @@ namespace SailingGame.UI
         /// <summary>This launch begins a battle given on the command line (-slot N, -slotFile &lt;file&gt;): capture runs too.</summary>
         public static bool FromArgs => !Arena && (Arg("-slot") != null || Arg("-slotFile") != null);
 
-        /// <summary>Quick start or recording on, or a slot from the command line: the slots in Esc and the maps cached.</summary>
+        /// <summary>Quick start or recording on, or a slot from the command line: cache the maps.</summary>
         public static bool TestMode => FromArgs || (!Ignored && (Data.enabled || Data.record));
 
         static Store Data
@@ -234,7 +234,7 @@ namespace SailingGame.UI
         /// <summary>The curtain is up: FxWarmup may draw behind it.</summary>
         public static bool Covering => instance != null;
 
-        /// <summary>A saved battle is being begun (at launch or from Esc): the capture tools wait for it.</summary>
+        /// <summary>A saved battle is being begun: the capture tools wait for it.</summary>
         public static bool Busy => instance != null || Active;
 
         /// <summary>A battle begun from the window: kept as the newest slot (not in the arena or the capture runs).</summary>
@@ -277,7 +277,7 @@ namespace SailingGame.UI
             Write();
         }
 
-        /// <summary>Esc: this slot's battle begins now (its map read from the cache), the current one ends.</summary>
+        /// <summary>F11: this slot's battle begins now and the current one ends.</summary>
         public static void Play(Slot s)
         {
             if (s == null || s.battle == null || instance != null) return;

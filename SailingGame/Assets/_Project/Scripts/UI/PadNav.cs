@@ -17,7 +17,7 @@ namespace SailingGame.UI
         /// <summary>No layer: controls drawn under it are the mouse's only (a debug overlay sharing a window's parts).</summary>
         public const int NoLayer = -1;
         public const int MainMenuLayer = 10, GameMenuLayer = 15, ShipSelectLayer = 20, ShipSelectList = 22, SummaryLayer = 25,
-            CaptainLayer = 30, StatsLayer = 35, SettingsLayer = 40, AimSettingsLayer = 45;
+            CaptainLayer = 30, StatsLayer = 35, SettingsLayer = 40, AimSettingsLayer = 45, DevSettingsLayer = 50;
 
         enum Kind { Button, Slider }
 
