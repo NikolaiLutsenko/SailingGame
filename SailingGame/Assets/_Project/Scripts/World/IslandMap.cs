@@ -298,6 +298,15 @@ namespace SailingGame.World
             if (newMapEachBattle && SailingGame.Core.GameSettings.PrepareNextMap) StartNext();   // off: the new battle window begins it (issue 108)
         }
 
+        /// <summary>A replay (M11.11): the map laid exactly where it was in the recorded battle.</summary>
+        public void PlaceAt(Vector3 offset)
+        {
+            if (Map == null || (offset - Offset).sqrMagnitude < 0.01f) return;
+            Offset = offset;
+            PlaceTerrain();
+            Changed?.Invoke(this);
+        }
+
         /// <summary>Where a battle may start: the map, or on the northern one its icebergs and thick floes (M21.1).</summary>
         MapData Spots => Map.ice != null ? Map.ice.starts : Map;
 

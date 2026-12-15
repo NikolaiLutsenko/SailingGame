@@ -18,7 +18,7 @@ namespace SailingGame.UI
         public static bool IsOpen { get; private set; }
 
         /// <summary>A text field of the window has the keyboard: the ship's keys must not hear the typing.</summary>
-        public static bool Typing => (IsOpen && GUIUtility.keyboardControl != 0) || CheckList.Typing;
+        public static bool Typing => (IsOpen && GUIUtility.keyboardControl != 0) || CheckList.Typing || ReplayPlayer.Typing;
 
         /// <summary>The window on the screen (GUI coordinates, after the scale).</summary>
         static Rect window;

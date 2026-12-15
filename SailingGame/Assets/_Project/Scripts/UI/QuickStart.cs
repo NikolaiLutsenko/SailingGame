@@ -328,7 +328,7 @@ namespace SailingGame.UI
             if (Active && instance == null) Run(Launch);
         }
 
-        static void Run(Battle b)
+        internal static void Run(Battle b)
         {
             var go = new GameObject("Quick Start");
             DontDestroyOnLoad(go);
@@ -430,7 +430,7 @@ namespace SailingGame.UI
         static readonly string[] ModeNames = { "стрільби", "дуель", "1 проти 2", "2 проти 2" };
 
         /// <summary>One line for the slots' list: the ships, the mode, the biome, the weather.</summary>
-        static string LabelOf(Battle b)
+        internal static string LabelOf(Battle b)
         {
             var db = Weather.WeatherSystem.Instance != null ? Weather.WeatherSystem.Instance.database : null;
             string Shown<T>(T[] all, string name) where T : Object

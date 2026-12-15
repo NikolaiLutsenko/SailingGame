@@ -52,6 +52,9 @@ namespace SailingGame.UI
         readonly WeatherDials dials = new WeatherDials();
 
         public static bool IsOpen { get; private set; }
+        /// <summary>The titles of the ships of the battle now being fought (the replay's record, M11.11).</summary>
+        public string PlayerTitle => ships.Length > 0 && ships[Mathf.Clamp(playerIndex, 0, ships.Length - 1)] != null ? ships[Mathf.Clamp(playerIndex, 0, ships.Length - 1)].title : "";
+        public string EnemyTitle => ships.Length > 0 && ships[Mathf.Clamp(enemyIndex, 0, ships.Length - 1)] != null ? ships[Mathf.Clamp(enemyIndex, 0, ships.Length - 1)].title : "";
 
         BattleManager.BattleMode mode = BattleManager.BattleMode.Duel;
         bool chosenOnce;

@@ -32,7 +32,7 @@ namespace SailingGame.UI
         /// <summary>The corner button's left edge: left of the battle minimap when it shows (M10.5).</summary>
         static float ButtonX => 12f;   // the top left corner (2026-12-11, the user; was the top right, left of the minimap)
 
-        static bool OtherOpen => ShipSelectWindow.IsOpen || StatsWindow.IsOpen || BattleSummaryWindow.IsOpen;
+        static bool OtherOpen => ShipSelectWindow.IsOpen || StatsWindow.IsOpen || BattleSummaryWindow.IsOpen || ReplayPlayer.ListOpen;
 
         void Update()
         {
@@ -77,7 +77,7 @@ namespace SailingGame.UI
 
         void OnGUI()
         {
-            if (ShipSelectWindow.IsOpen || StatsWindow.IsOpen || SettingsWindow.IsOpen) return;   // their own windows over everything
+            if (ShipSelectWindow.IsOpen || StatsWindow.IsOpen || SettingsWindow.IsOpen || ReplayPlayer.ListOpen || MainMenu.IsOpen) return;   // their own windows over everything
             Styles();
             GUI.depth = -90;
             if (!IsOpen)
@@ -86,7 +86,7 @@ namespace SailingGame.UI
                 return;
             }
 
-            float w = 360f, h = 352f;
+            float w = 360f, h = 404f;
             var box = new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
             var back = GUI.color; GUI.color = Back;
             GUI.DrawTexture(box, Texture2D.whiteTexture);
@@ -109,6 +109,12 @@ namespace SailingGame.UI
                 Close();
                 var stats = FindAnyObjectByType<StatsWindow>();
                 if (stats != null) stats.Toggle();
+            }
+            y += 52f;
+            if (PadNav.Button(new Rect(bx, y, bw, 44), "Повтори боїв", item))
+            {
+                Close();
+                ReplayPlayer.OpenList();
             }
             y += 52f;
             if (PadNav.Button(new Rect(bx, y, bw, 44), "Налаштування", item)) SettingsWindow.Open();

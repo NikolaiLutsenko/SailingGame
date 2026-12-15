@@ -219,7 +219,7 @@ namespace SailingGame.UI
 
         void Buttons(Captain c)
         {
-            float by = box.yMax - 48;
+            float by = box.yMax - 48, w0 = box.width;
             if (c != null && !c.saved)
             {
                 if (PadNav.Button(new Rect(box.x + 20, by, 220, 34), "Зберегти цього капітана", button))
@@ -228,7 +228,12 @@ namespace SailingGame.UI
                     copy.preset = false;
                     saved = CaptainLibrary.Save(copy, true) ? $"збережено: {copy.name} — він тепер у списку капітанів" : "не вдалося зберегти (див. лог)";
                 }
-                GUI.Label(new Rect(box.x + 250, by + 8, 520, 20), saved, small);
+                GUI.Label(new Rect(box.x + 250, by + 8, w0 - 860, 20), saved, small);
+            }
+            if (ReplayRecorder.LastId != null && PadNav.Button(new Rect(box.xMax - 590, by, 200, 34), "Повтор бою", button))
+            {
+                open = false;
+                ReplayPlayer.PlayLast();
             }
             if (PadNav.Button(new Rect(box.xMax - 380, by, 200, 34), "Новий бій (F4)", button))
             {

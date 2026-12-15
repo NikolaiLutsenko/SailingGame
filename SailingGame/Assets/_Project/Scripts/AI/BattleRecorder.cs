@@ -408,7 +408,7 @@ namespace SailingGame.AI
             nextPos = 0f;
             summary = null;
             summaryPath = null;
-            if (mode == BattleManager.BattleMode.TargetPractice) return;
+            if (mode == BattleManager.BattleMode.TargetPractice || ReplayRecorder.Suspended) return;   // a replay's world is not a battle (M11.11)
             try
             {
                 bool arena = !string.IsNullOrEmpty(ArenaDir);
@@ -457,6 +457,7 @@ namespace SailingGame.AI
             if (isl != null && isl.Map != null) { Int("mapSeed", isl.lastSeed); Str("mapTheme", isl.Map.theme.ToString()); }
             Bool("arena", !string.IsNullOrEmpty(ArenaDir));
             End();
+            if (string.IsNullOrEmpty(ArenaDir)) ReplayRecorder.Instance?.BeginBattle(manager, summary.id, started);
         }
 
         /// <summary>
@@ -513,6 +514,7 @@ namespace SailingGame.AI
             ScoreMoves(true);
             ScorePositions(true);
             WriteSummary(why);
+            ReplayRecorder.Instance?.Close(why);
             if (file == null) return;
             if (!ended)
             {
@@ -542,6 +544,7 @@ namespace SailingGame.AI
                 Str("outcome", battle.OutcomeText);
                 End();
                 if (summary != null) summary.outcome = battle.OutcomeText;
+                ReplayRecorder.Instance?.Ended(battle.OutcomeText);
                 ScoreMoves(true);
                 ScorePositions(true);
                 WriteSummary(null);
@@ -844,6 +847,9 @@ namespace SailingGame.AI
                     foreach (var w in t.where) where[w.Key] = where.TryGetValue(w.Key, out int c0) ? c0 + w.Value : w.Value;
                     if (kv.Key != null) targets += (targets.Length > 0 ? "," : "") + kv.Key.name;
                 }
+            int balls = 0;   // each ball once, as the bot counts (hits: every part it went through)
+            if (map != null) foreach (var t in map.Values) balls += t.aimed;
+            ReplayRecorder.Instance?.Result(volley, balls, crew, hp, guns, masts);
             Int("hits", hits); Int("crewKilled", crew); Num("hpLost", hp); Int("gunsLost", guns); Int("mastsDown", masts);
             Str("targets", targets);
             Int("hullHits", hullHits); Int("belowWater", below); Int("sparHits", rig); Int("sailHits", sail); Int("deckSweeps", deck);

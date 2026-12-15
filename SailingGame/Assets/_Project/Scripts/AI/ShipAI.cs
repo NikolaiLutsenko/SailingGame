@@ -226,6 +226,30 @@ namespace SailingGame.AI
         float loggedHeading = float.NaN;
         string loggedHeadingWhy = "", headingWhy = "";
         readonly string[] loggedNoShot = { "", "" };
+
+        /// <summary>What his gunnery saw on a side the last time it looked, for the battle's replay (MECHANICS.md M11.11): read only.</summary>
+        public struct GunSight
+        {
+            /// <summary>Why the side does not fire (English, as in the log).</summary>
+            public string why;
+            /// <summary>The numbers below belong to this moment (the shot was worked out), else only <see cref="why"/> does.</summary>
+            public bool numbers;
+            public float chance, settled, need, full, bloom, wantBloom, bearShare, dist, reach, sinA, lossOk;
+            public bool lastChance;
+            internal float at;
+        }
+        readonly GunSight[] sights = new GunSight[2];
+        float gunneryAt = -99f;
+
+        /// <summary>The side's last look (<see cref="GunSight"/>).</summary>
+        public GunSight Sight(Broadside side)
+        {
+            var g = sights[(int)side];
+            bool looked = Time.time - gunneryAt < 0.2f;
+            g.numbers = looked && Time.time - g.at < 0.2f;
+            g.why = looked ? noShot[(int)side] : $"not looking: {mode}";
+            return g;
+        }
         readonly float[] noShotLoggedAt = new float[2];
         string loggedDutyWhy = "";
 
@@ -6278,6 +6302,7 @@ namespace SailingGame.AI
         {
             if (cannons == null || target == null || !target.Fighting) return;
             LogStatus();
+            gunneryAt = Time.time;
             for (int s = 0; s < 2; s++)
             {
                 var side = (Broadside)s;
@@ -6426,6 +6451,11 @@ namespace SailingGame.AI
                 bool good = inArc && inReach && Mathf.Max(chance, settled) >= need && LineClear(muzzle, p);
 
                 helm.AimAt(side, p);
+                sights[s] = new GunSight
+                {
+                    at = Time.time, chance = chance, settled = settled, need = need, full = full, bloom = bloomNow, wantBloom = wantBloom,
+                    bearShare = bearShare, dist = dist, reach = range[(int)a.kind] * 0.95f, sinA = sinA, lossOk = -1f, lastChance = lastChance,
+                };
                 if (!good)
                 {
                     noShot[s] = !inArc ? "out of arc: no gun bears"
@@ -6460,6 +6490,7 @@ namespace SailingGame.AI
                     // He waits only while too many of the balls that would hit converged go wide now: his nerve's share
                     // (LossWant) of a converged side's hits. Close in a ship is wider than the spread and he fires at once
                     float lossOk = LossWantFor(side);
+                    sights[s].lossOk = lossOk;
                     bool gains = chance < need || chance < full * (1f - lossOk);
                     bool fair = chance >= LastBar;
                     if (gains && !(fair && (leaving || lastChance || tooLong)))
@@ -6479,6 +6510,7 @@ namespace SailingGame.AI
                 firingNow = true;
                 bool fired = helm.Fire(side);
                 firingNow = false;
+                noShot[s] = fired ? "fired" : "the guns did not take the order";
                 if (fired)
                 {
                     float since = lastVolleyAt >= 0f ? Time.time - lastVolleyAt : Time.time - battleStart;

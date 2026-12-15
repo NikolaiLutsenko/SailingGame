@@ -261,7 +261,7 @@ namespace SailingGame.UI
 
         static bool HiddenInMenu(MonoBehaviour b)
         {
-            if (b is MainMenu || b is ShipSelectWindow || b is SettingsWindow || b is CaptainBuilderWindow) return false;
+            if (b is MainMenu || b is ShipSelectWindow || b is SettingsWindow || b is CaptainBuilderWindow || b is ReplayPlayer) return false;
             return b.GetType().Namespace == "SailingGame.UI" || b is PlayerShipInput || b is ShipAiming || b is BattleManager;
         }
 
@@ -327,13 +327,14 @@ namespace SailingGame.UI
             }
             float panel = Mathf.Max(520f * u, w * 0.34f);
             if (director != null) director.LeftCover = Mathf.Clamp01(panel / Mathf.Max(w, 1f));   // she stays out from under it
-            if (!IsOpen || ShipSelectWindow.IsOpen || SettingsWindow.IsOpen) return;
+            if (!IsOpen || ShipSelectWindow.IsOpen || SettingsWindow.IsOpen || ReplayPlayer.ListOpen) return;
 
             GUI.DrawTexture(new Rect(0, 0, panel, h), shade, ScaleMode.StretchToFill, true);
             float x = 72f * u, bw = panel - x;
             PadNav.Layer(PadNav.MainMenuLayer);   // the pad's focus (#155)
             if (PadNav.Button(new Rect(x, h * 0.2f, bw, 70f * u), "В бій", big)) Fight();
             if (PadNav.Button(new Rect(x, h * 0.2f + 84f * u, bw, 50f * u), "Налаштування", item)) SettingsWindow.Open();
+            if (PadNav.Button(new Rect(x, h * 0.2f + 142f * u, bw, 50f * u), "Повтори боїв", item)) ReplayPlayer.OpenList();
             if (PadNav.Button(new Rect(x, h - 120f * u, bw, 50f * u), "Вихід", item)) Quit();
         }
 
