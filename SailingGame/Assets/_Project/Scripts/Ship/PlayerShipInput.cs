@@ -119,7 +119,7 @@ namespace SailingGame.Ship
         void UpdateHelm(Keyboard keyboard, Gamepad pad)
         {
             float dir = keyboard == null ? 0f : (keyboard.dKey.isPressed ? 1 : 0) - (keyboard.aKey.isPressed ? 1 : 0);
-            if (pad != null && !SailingGame.UI.PadWheel.IsOpen)   // the wheel open: the left stick is its, the helm holds
+            if (pad != null && !SailingGame.UI.PadWheel.HoldsHelm)   // the wheel open: the left stick is its, the helm holds
             {
                 if (PadInput.Down(pad.leftStickButton)) { steerInput = 0f; detentLeft = 0f; }   // L3: amidships
                 // the left stick across: as A / D, the farther over the faster the helm moves (it stays when let go)

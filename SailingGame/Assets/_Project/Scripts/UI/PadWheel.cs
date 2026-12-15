@@ -8,15 +8,19 @@ namespace SailingGame.UI
     /// <summary>
     /// The pad's wheel (#155, the user 2026-12-14, MECHANICS.md M10.9): L1 held — a ring in the middle of the screen, the
     /// three shots at the top (round top-left, chain top, grape top-right), the sides left and right, the crew's jobs at
-    /// the bottom (leaks bottom-left, fire bottom-right); the left stick points at one, letting L1 go picks it (the stick
-    /// in the middle — nothing). A shot: loaded as 1 / 2 / 3 load it (both sides draw); a side: the aim goes over to it
-    /// (GunLaying.PadSide); a job: all hands to it, or back if they are on it (G / F). The shot loaded, the side aimed at
-    /// and the job on are marked gold; the one under the stick lit. The battle goes on while it is open; the helm holds.
+    /// the bottom (leaks bottom-left, fire bottom-right); the left stick pointed at one carries it out at once, whatever
+    /// L1 does after (#177; it was: on letting L1 go, the stick still held there). One a visit: again only after the stick
+    /// has been in the middle or on another. A shot: loaded as 1 / 2 / 3 load it (both sides draw); a side: the aim goes
+    /// over to it (GunLaying.PadSide); a job: all hands to it, or back if they are on it (G / F). The shot loaded, the side
+    /// aimed at and the job on are marked gold; the one under the stick lit. The battle goes on while it is open; the helm
+    /// holds, and after it until the stick is back in the middle.
     /// </summary>
     [DefaultExecutionOrder(-50)]   // before PlayerShipInput reads the left stick
     public class PadWheel : MonoBehaviour
     {
-        const float StickPick = 0.5f;          // the stick this far out points at a sector
+        const float StickPick = 0.5f;          // the stick this far out points at a sector …
+        const float StickLeave = 0.35f;        // … until it is back within this (no flicker at the edge)
+        const float Settle = 0.08f;            // s on a sector before it is carried out: one only swept over on the way is not
         const float RadiusShare = 0.25f;       // the ring's outer radius, a share of the screen's height (270 px on 1080)
         const float Inner = 0.42f;             // the ring's inner radius, a share of the outer
 
@@ -34,13 +38,19 @@ namespace SailingGame.UI
         static float Centre(int i) => Sectors[i].from + Mathf.Repeat(Sectors[i].to - Sectors[i].from, 360f) * 0.5f;
 
         static PadWheel instance;
-        Slot hover = Slot.None;
+        Slot hover = Slot.None;     // under the stick
+        Slot waiting = Slot.None;   // pointed at, not carried out yet …
+        float since;                // … since then
+        Slot done = Slot.None;      // carried out on this visit of the stick (or where it stood when the wheel opened)
         Texture2D[] masks, lines;
 
         static float Radius => Mathf.Round(Screen.height * RadiusShare);
 
         /// <summary>The wheel is open: the left stick is its (the helm holds).</summary>
         public static bool IsOpen { get; private set; }
+
+        /// <summary>The left stick does not steer: the wheel is open, or the stick is not back in the middle after it.</summary>
+        public static bool HoldsHelm { get; private set; }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Make()
@@ -49,6 +59,10 @@ namespace SailingGame.UI
             var go = new GameObject("Pad Wheel");
             DontDestroyOnLoad(go);
             instance = go.AddComponent<PadWheel>();
+            if (Application.isEditor) return;   // the editor paints them: at the first opening, not at every Play
+            instance.Pictures();
+            _ = HudIcons.RoundShot; _ = HudIcons.ChainShot; _ = HudIcons.Grapeshot; _ = HudIcons.Flame; _ = HudIcons.Hammer;
+            DialArt.Disc();
         }
 
         void Update()
@@ -56,28 +70,58 @@ namespace SailingGame.UI
             var pad = PadInput.AimPad && FindAnyObjectByType<PlayerShipInput>() != null ? PadInput.Pad : null;
             if (pad == null || SailingGame.CameraControl.ShipCamera.Flying)
             {
-                IsOpen = false;   // menus, the keyboard, out of battle, free flight
+                IsOpen = HoldsHelm = false;   // menus, the keyboard, out of battle, free flight
                 return;
             }
+            Vector2 stick = PadInput.Stick(pad.leftStick, 0.2f);
             var l1 = pad.leftShoulder;
             if (l1.wasPressedThisFrame)
             {
-                IsOpen = true;
-                hover = Slot.None;
+                IsOpen = HoldsHelm = true;
+                waiting = Slot.None;
+                done = Pick(stick, StickPick);   // the stick was steering: where it stands is not a choice
             }
-            if (!IsOpen) return;
-            hover = Pick(PadInput.Stick(pad.leftStick, 0.2f));
-            if (hover != Slot.None && !Enabled(hover)) hover = Slot.None;
+            if (!IsOpen)
+            {
+                if (stick == Vector2.zero) HoldsHelm = false;
+                return;
+            }
+            Point(Pick(stick, waiting != Slot.None || done != Slot.None ? StickLeave : StickPick));
             if (!l1.isPressed)
             {
-                Apply(hover);
+                if (waiting != Slot.None) Apply(waiting);   // a quick one: L1 let go before it settled
+                waiting = Slot.None;
                 IsOpen = false;
             }
         }
 
-        static Slot Pick(Vector2 stick)
+        /// <summary>The stick is at this sector now: carried out once it has settled there, or left for the middle.</summary>
+        void Point(Slot at)
         {
-            if (stick.magnitude < StickPick) return Slot.None;
+            bool can = at != Slot.None && Enabled(at);
+            hover = can ? at : Slot.None;
+            if (at == Slot.None)
+            {
+                if (waiting != Slot.None) Apply(waiting);   // a flick
+                waiting = done = Slot.None;
+            }
+            else if (!can || at == done) waiting = Slot.None;
+            else if (at != waiting)
+            {
+                waiting = at;
+                since = Time.unscaledTime;
+            }
+            else if (Time.unscaledTime - since >= Settle)
+            {
+                Apply(at);
+                done = at;
+                waiting = Slot.None;
+            }
+        }
+
+        static Slot Pick(Vector2 stick, float from)
+        {
+            if (stick.magnitude < from) return Slot.None;
             float a = DialArt.AngleOf(new Vector2(stick.x, -stick.y));   // stick up = screen up
             if (a >= 300f && a < 340f) return Slot.Round;
             if (a >= 340f || a < 20f) return Slot.Chain;
@@ -141,7 +185,7 @@ namespace SailingGame.UI
             if (!IsOpen) return;
             GUI.depth = -150;
             if (Event.current.type != EventType.Repaint) return;
-            Paint();
+            Pictures();
             var c = new Vector2(Screen.width * 0.5f, Screen.height * 0.5f);
             var box = new Rect(c.x - Radius, c.y - Radius, 2f * Radius, 2f * Radius);
             var old = GUI.color;
@@ -221,8 +265,9 @@ namespace SailingGame.UI
             GUI.Label(new Rect(at.x - 50f * k, at.y + 8f * k, 100f * k, 20f * k), name, labelStyle);
         }
 
-        /// <summary>The sectors' pictures (white, tinted when drawn): each one's fill, and its chosen mark along the outer edge.</summary>
-        void Paint()
+        /// <summary>The sectors' pictures (white, tinted when drawn): each one's fill, and its chosen mark along the outer
+        /// edge. A build carries them ready (DialArt; painted at the first opening they stopped the game, #177).</summary>
+        void Pictures()
         {
             if (masks != null) return;
             masks = new Texture2D[Sectors.Length];
@@ -230,35 +275,20 @@ namespace SailingGame.UI
             for (int i = 0; i < Sectors.Length; i++)
             {
                 var (from, to, gf, gt) = Sectors[i];
-                masks[i] = Sector(from, to, gf, gt, Inner, 1f);
-                lines[i] = Sector(from, to, gf, gt, 0.92f, 1f);
+                masks[i] = DialArt.WheelSector(from, to, gf, gt, Inner, 1f);
+                lines[i] = DialArt.WheelSector(from, to, gf, gt, 0.92f, 1f);
             }
         }
 
-        /// <summary>A ring's piece from one screen angle clockwise to another; a thin gap (≈4° at mid-ring) at an end marked so.</summary>
-        static Texture2D Sector(float from, float to, bool gapFrom, bool gapTo, float r0, float r1)
+        /// <summary>Asks for every picture the wheel draws (DialArtBaker, before a build).</summary>
+        public static void AskPictures()
         {
-            const int n = 512;   // the ring is up to 720 px across (1440 high)
-            var t = new Texture2D(n, n, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
-            var px = new Color32[n * n];
-            float aa = 2f / n;
-            for (int y = 0; y < n; y++)
-                for (int x = 0; x < n; x++)
-                {
-                    var p = new Vector2((x + 0.5f) / n * 2f - 1f, -((y + 0.5f) / n * 2f - 1f));   // GUI offset (rows go up)
-                    float r = p.magnitude;
-                    float band = Mathf.Clamp01((r - r0) / aa + 0.5f) * Mathf.Clamp01((r1 - aa - r) / aa + 0.5f);
-                    float a = DialArt.AngleOf(p), span = Mathf.Repeat(to - from, 360f);
-                    float inFrom = Mathf.Repeat(a - from, 360f);
-                    if (inFrom > span + 0.5f * (360f - span)) inFrom -= 360f;   // just before 'from': negative
-                    float dFrom = inFrom * Mathf.Deg2Rad * r, dTo = (span - inFrom) * Mathf.Deg2Rad * r;   // to the edges, half-sides
-                    const float Gap = 0.025f;
-                    float across = Mathf.Clamp01((dFrom - (gapFrom ? Gap : 0f)) / aa + 0.5f) * Mathf.Clamp01((dTo - (gapTo ? Gap : 0f)) / aa + 0.5f);
-                    px[y * n + x] = new Color32(255, 255, 255, (byte)(255f * band * across));
-                }
-            t.SetPixels32(px);
-            t.Apply(false, true);
-            return t;
+            foreach (var (from, to, gf, gt) in Sectors)
+            {
+                DialArt.WheelSector(from, to, gf, gt, Inner, 1f);
+                DialArt.WheelSector(from, to, gf, gt, 0.92f, 1f);
+            }
+            DialArt.Disc();
         }
     }
 }

@@ -38,7 +38,7 @@ namespace SailingGame.World
             yield return Stick(new Vector2(-1f, -0.5f), 1.0f); // the crosshair moves, the pinned zone stays
             yield return Shot(dir, "5_third_moved_after_pin");
             yield return Press(GamepadButton.RightStick);      // R3 again: unpinned
-            // L1 held: the wheel; the left stick to the other side, a shot while it is open; let go — the aim goes over
+            // L1 held: the wheel; the left stick to the other side — the aim goes over at once, L1 still held
             var side0 = SailingGame.Combat.GunLaying.FireSide;
             float lean = side0 == SailingGame.Combat.Broadside.Starboard ? -1f : 1f;
             state = state.WithButton(GamepadButton.LeftShoulder, true);
@@ -47,7 +47,11 @@ namespace SailingGame.World
             state.leftStick = new Vector2(lean, 0f);
             Queue();
             yield return Wait(0.3f);
+            Debug.Log($"[PadAim] wheel: L1 still held, {side0} → {SailingGame.Combat.GunLaying.FireSide}");
             yield return Shot(dir, "5b_wheel_open");
+            state.leftStick = Vector2.zero;   // the stick let go first: the choice stays
+            Queue();
+            yield return Wait(0.2f);
             state = state.WithButton(GamepadButton.LeftShoulder, false);
             Queue();
             yield return null;

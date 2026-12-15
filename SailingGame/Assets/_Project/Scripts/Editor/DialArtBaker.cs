@@ -10,7 +10,7 @@ using Debug = UnityEngine.Debug;
 namespace SailingGame.EditorTools
 {
     /// <summary>
-    /// Paints the pictures of the weather dials (DialArt) for every biome ahead and keeps them in one asset of the build:
+    /// Paints the pictures of the weather dials (DialArt) for every biome and the pad's wheel ahead and keeps them in one asset of the build:
     /// painted in the game they stopped it for 2–4 s. Runs before every build (PerfBuild); paints again only when DialArt's
     /// code or the weather's data ask for other pictures. MECHANICS.md M17.4.
     /// </summary>
@@ -28,6 +28,7 @@ namespace SailingGame.EditorTools
             {
                 new WeatherDials().Prepare(db, db.battleBiome);
                 foreach (var b in db.biomes) if (b != null) new WeatherDials().Prepare(db, b);
+                PadWheel.AskPictures();
             }
             string stamp = Hash128.Compute(File.ReadAllText(CodePath)).ToString();
             var keys = DialArt.Asked(All);

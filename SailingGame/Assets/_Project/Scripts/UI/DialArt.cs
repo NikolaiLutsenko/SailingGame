@@ -6,7 +6,7 @@ using UnityEngine;
 namespace SailingGame.UI
 {
     /// <summary>
-    /// Procedural pictures for the pre-battle window's dials (no art assets): the 24-hour day ring, the wind scale, a
+    /// Procedural pictures for the pre-battle window's dials and the pad's wheel (no art assets): the 24-hour day ring, the wind scale, a
     /// soft disc for markers. Painting them pixel by pixel took 2–4 s (perf.log 2026-12-11), so a build carries them ready
     /// (DialArtBaked, made by DialArtBaker before every build); the editor paints. Made once, kept for the game. Angles are screen angles: clockwise from the top.
     /// </summary>
@@ -243,6 +243,21 @@ namespace SailingGame.UI
         /// shares of the outer pictures' half side (the nights under the day ring, M17.14).</summary>
         public static Texture2D OuterZone(float from, float to, float r0, float r1, int n = 384) =>
             Paint(Key(nameof(OuterZone), from, to, r0 * 100f, r1 * 100f), n, (p, aa) => new Color(1f, 1f, 1f, ZoneCov(p, aa, from, to, r0, r1)));
+
+        /// <summary>
+        /// The pad's wheel (PadWheel): a ring's piece in white (tint it) from one screen angle clockwise to another, a thin
+        /// gap (≈4° at mid-ring) at an end marked so. 512: the ring is up to 720 px across (1440 high).
+        /// </summary>
+        public static Texture2D WheelSector(float from, float to, bool gapFrom, bool gapTo, float r0, float r1, int n = 512) =>
+            Paint(Key(nameof(WheelSector), from, to, gapFrom, gapTo, r0 * 100f, r1 * 100f), n, (p, aa) =>
+            {
+                const float Gap = 0.025f;
+                float r = p.magnitude, span = Mathf.Repeat(to - from, 360f), inFrom = Mathf.Repeat(AngleOf(p) - from, 360f);
+                if (inFrom > span + 0.5f * (360f - span)) inFrom -= 360f;   // just before 'from': negative
+                float dFrom = inFrom * Mathf.Deg2Rad * r, dTo = (span - inFrom) * Mathf.Deg2Rad * r;   // to the edges, half-sides
+                float across = Mathf.Clamp01((dFrom - (gapFrom ? Gap : 0f)) / aa + 0.5f) * Mathf.Clamp01((dTo - (gapTo ? Gap : 0f)) / aa + 0.5f);
+                return new Color(1f, 1f, 1f, Band(r, r0, r1 - aa, aa) * across);
+            });
 
         /// <summary>Coverage of segment <paramref name="only"/> (−1: any) of an arc at p; seg — the segment there.</summary>
         static float SegmentCov(Vector2 p, float aa, bool top, int k, int only, out int seg, float r0 = WeatherIn, float r1 = RingOut)
