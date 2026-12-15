@@ -343,8 +343,6 @@ namespace SailingGame.AI
         public float NoticeWear => 0.35f - 0.25f * this[Axis.Mind];
         /// <summary>Her section he aims at by its wear: a sharp mind always, a dull one a third of the time.</summary>
         public float AimWearChance => 0.33f + 0.67f * this[Axis.Mind];
-        /// <summary>A side's first broadside (tighter, M5.8): the chance he wants ×0.95..1.25 — disciplined waits, hot-tempered fires.</summary>
-        public float FirstBroadsideWait => Mathf.Clamp(1f + 0.25f * this[Axis.FireDiscipline] - 0.1f * this[Axis.Temper], 0.95f, 1.25f);
         /// <summary>Grape at her sail handlers when she is faster: +0..+45% worth by his taste for men (Crew target).</summary>
         public float GrapeAtHandlers => 0.45f * this[Axis.CrewTarget];
         /// <summary>Seconds before all hands to a fire by a magazine (M3.11): 0 (careful, or fears fire) .. 5 (bold and cool).</summary>
@@ -364,14 +362,6 @@ namespace SailingGame.AI
         /// How far from converged (ShipCannons.Bloom, 0 = fully) he lets his guns be when he fires (MECHANICS.md M5.6, M6.9.5):
         /// iron nerve 0.05 (waits ~5 s of the 7), none 0.4 (~2.6 s); under fire a jumpy one fires sooner still, up to 0.8.
         /// </summary>
-        /// <summary>
-        /// The share of the hits a converged side would give that he lets go wide to fire now (2026-12-11, the user: "Nerve
-        /// 1 means he fires when fewer balls fly past her, not that he always waits for 100%"; MECHANICS.md M6.9.5):
-        /// iron nerve 5%, none 40%; under fire a jumpy one up to 80%. Close in, where the spread still lands on her, he
-        /// fires at once whatever his nerve.
-        /// </summary>
-        public float LossWant(bool underFire) =>
-            Mathf.Clamp01(0.05f + 0.35f * Inv(Axis.Nerve) + (underFire ? 0.4f * Inv(Axis.Nerve) : 0f));
         public float ConvergeWant(bool underFire) =>
             Mathf.Clamp01(0.05f + 0.35f * Inv(Axis.Nerve) + (underFire ? 0.4f * Inv(Axis.Nerve) : 0f));
 

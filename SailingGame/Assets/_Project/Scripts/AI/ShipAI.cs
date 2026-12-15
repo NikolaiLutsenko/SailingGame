@@ -462,13 +462,8 @@ namespace SailingGame.AI
             // #152 (accepted by the user 2026-12-14, v50): ReachStuck (1 << 18) — plain code now: a shot that does not reach
             // her from a side lying toward her is drawn (M6.4).
             // The bits of the values left are kept as they were (PlayerPrefs keep names; the arena draws in value order).
-            // #175 (2026-12-15), found in the battle replay with the user:
-            [FixNote("Цілитись у частину корпусу в секторі", "Коли середина ворога поза сектором борту, а ніс чи корма вже в ньому, бот цілиться туди, куди дістає більше гармат.")]
-            HullInArc = 1 << 19,
-            [FixNote("Стріляти чи чекати — за вигодою", "Замість порога шансу: бот чекає, лише якщо за час перезарядки видно кращий постріл, вартий чекання; ціль виходить із сектора — стріляє.")]
-            FireByWorth = 1 << 20,
-            [FixNote("Притримати поворот заради залпу", "Ворог у секторі зарядженого борту, а поворот не дає зведенню дійти: бот тримає курс до 5 с, стріляє й повертає далі.")]
-            HoldForVolley = 1 << 21,
+            // #175 (found in the battle replay with the user; accepted by the user 2026-12-15, v55): HullInArc (1 << 19),
+            // FireByWorth (1 << 20), HoldForVolley (1 << 21) — plain code now (M6.3).
         }
 
         /// <summary>
@@ -519,7 +514,7 @@ namespace SailingGame.AI
 
         /// <summary>Fixes whose code is in the bot. A name not here is refused by the keys (a run "with" a fix that does nothing
         /// would pass unnoticed) — unless -arenaFixIdle, to test the arena's own machinery.</summary>
-        public static readonly Fix Implemented = Fix.HullInArc | Fix.FireByWorth | Fix.HoldForVolley;
+        public static readonly Fix Implemented = Fix.None;
         /// <summary>Fixes of the player's own controls and looks (M10.8): the arena has no player, its keys refuse them; the bots never have them.</summary>
         public static readonly Fix PlayerOnly = Fix.None;
 
@@ -3201,11 +3196,12 @@ namespace SailingGame.AI
             return dist < range[(int)AmmoKind.Round] * 0.95f && target.Fighting;
         }
 
-        /// <summary>The hit chance a ball must have before he fires: his level's minimum × his fire discipline (0.85..1.35), at most 90%; angry, up to 30% less.</summary>
+        /// <summary>The hit chance a ball must have for his plans, his range and his shot (since v55 not for the firing itself:
+        /// WaitsForBetter, M6.3): his level's minimum × his fire discipline (0.85..1.35), at most 90%; angry, up to 30% less.</summary>
         float MinChance => Mathf.Min(Mathf.Min(difficulty.minCoverage * Cap.HoldFire, rangeChance) * (1f - 0.3f * Anger), 0.9f);
 
         /// <summary>
-        /// The chance per ball he fires at now: MinChance — lower only (#133, ReturnFire, accepted 2026-12-14, #144) while
+        /// The chance per ball he plans to fire at now: MinChance — lower only (#133, ReturnFire, accepted 2026-12-14, #144) while
         /// she out-shoots him from afar (<see cref="returnFireOn"/>) or in the arena's "kite" (ship B).
         /// </summary>
         float FireBar
@@ -3218,12 +3214,9 @@ namespace SailingGame.AI
                 return bar;
             }
         }
-        /// <summary>The plan's "hit chance then only" gate (× 0.7 of the bar) and a "last chance" / unconverged "fair" shot's
-        /// (× 0.5). #133 (ReturnFire): × 0.85 / × 0.8 of the lowered bar, never above the old MinChance × 0.7 / × 0.5 — the
-        /// bar is already near its floor, and half of 0.35 at 400+ m is powder thrown away (2026-12-09: "last chance"
-        /// broadsides at 400 m, 0 hits of 15). Otherwise: MinChance × 0.7 / × 0.5.</summary>
+        /// <summary>The plan's "hit chance then only" gate: × 0.7 of the bar. #133 (ReturnFire): × 0.85 of the lowered bar,
+        /// never above MinChance × 0.7 — the bar is already near its floor.</summary>
         float PlanBar => returnFireOn ? Mathf.Min(MinChance * 0.7f, FireBar * ReturnFirePlanScale) : FireBar * 0.7f;
-        float LastBar => returnFireOn ? Mathf.Min(MinChance * 0.5f, FireBar * ReturnFireLastScale) : FireBar * 0.5f;
         /// <summary>
         /// #133 (ReturnFire): the chance per ball he fires at far off while she out-shoots him from there. 0.35: the user's
         /// battle — his round shot at 378-426 m had 34-46% (Victory class against Ajax; the gunnery table 54% at 400 m
@@ -3231,7 +3224,7 @@ namespace SailingGame.AI
         /// Her own share of hits from there, if lower, down to 0.30: she wins the exchange with it, so it is worth his powder.
         /// </summary>
         const float ReturnFireBar = 0.35f, ReturnFireFloor = 0.30f;
-        const float ReturnFirePlanScale = 0.85f, ReturnFireLastScale = 0.8f;
+        const float ReturnFirePlanScale = 0.85f;
         /// <summary>#133 (ReturnFire): her last hit from far off counts this long, s (≈ 4 of her reloads).</summary>
         const float ReturnFireMemory = 60f;
         /// <summary>#133 (ReturnFire): × his lean to "hold fire till he is in" while it is on — still a roll (6-34%).</summary>
@@ -3915,18 +3908,6 @@ namespace SailingGame.AI
             return want;
         }
 
-        /// <summary>
-        /// The share of a converged side's hits he lets go wide when he fires (his nerve, Captain.LossWant), less patient
-        /// the longer the side has been loaded past convergePatienceAfter, as WantBloomFor. 2026-12-11.
-        /// </summary>
-        float LossWantFor(Broadside side)
-        {
-            float want = Cap.LossWant(UnderFire());
-            float over = cannons.LoadedFor(side) - convergePatienceAfter;
-            if (over > 0f) want = Mathf.Min(want + over * convergePatienceDecay, Mathf.Max(want, 0.6f));
-            return want;
-        }
-
         /// <summary>The spread his plans count on: the guns converged as far as he waits for (when calm).</summary>
         float PlanLay => cannons != null ? cannons.SpreadScaleAt(Cap.ConvergeWant(false)) : 1f;
 
@@ -4213,7 +4194,7 @@ namespace SailingGame.AI
             // The lead mistake moves the aim along her course: across our line of fire when she is broadside on
             float lead = LeadSigma(dist, tofAt);
             float sigmaX = Mathf.Max(Mathf.Sqrt(Mathf.Pow(dist * Mathf.Tan(sx * Mathf.Deg2Rad), 2f) + Mathf.Pow(lead * sinA, 2f)), 0.05f) * spread;
-            // HullInArc (#175): the aim this far (m, across the line of fire) from her middle
+            // HullShift (#175): the aim this far (m, across the line of fire) from her middle
             float pX = aimOff == 0f ? Erf(width * 0.5f / (sigmaX * 1.41421f))
                                     : Phi((width * 0.5f - aimOff) / sigmaX) - Phi((-width * 0.5f - aimOff) / sigmaX);
 
@@ -6259,7 +6240,7 @@ namespace SailingGame.AI
             if (!float.IsNaN(arenaCircle)) { CircleSteer(); return; }   // the arena's "circle" B (#133): her own helm
             if (!hasHeading) { helm.HelmOrder = 0f; return; }
             float err = Mathf.DeltaAngle(Heading(helm.Bow), desiredHeading);
-            if (Time.time < holdTurnUntil)   // HoldForVolley (#175): steady for a broadside, then on round
+            if (Time.time < holdTurnUntil)   // #175 (M6.3): steady for a broadside, then on round
             {
                 if (HoldIsSafe())
                 {
@@ -6426,17 +6407,14 @@ namespace SailingGame.AI
                      lineDir * (dist * Mathf.Tan(aimNoise[s].y * Mathf.Deg2Rad) * 4f * RangeScale(dist));
 
                 float aimOff = 0f;
-                if (Has(Fix.HullInArc))
+                float shift = HullShift(s, side, a, p, dist, lineDir, tof * leadFactor, out Vector3 keel);
+                if (shift != 0f)
                 {
-                    float shift = HullShift(s, side, a, p, dist, lineDir, tof * leadFactor, out Vector3 keel);
-                    if (shift != 0f)
-                    {
-                        p += keel * shift;
-                        line = Flat(p - muzzle);
-                        dist = line.magnitude;
-                        lineDir = line / Mathf.Max(dist, 1f);
-                        aimOff = Mathf.Abs(shift) * Mathf.Abs(Vector3.Cross(keel, lineDir).y);
-                    }
+                    p += keel * shift;
+                    line = Flat(p - muzzle);
+                    dist = line.magnitude;
+                    lineDir = line / Mathf.Max(dist, 1f);
+                    aimOff = Mathf.Abs(shift) * Mathf.Abs(Vector3.Cross(keel, lineDir).y);
                 }
 
                 // In the guns' arc, in reach, covered by the spread, nobody of ours in the way?
@@ -6444,17 +6422,10 @@ namespace SailingGame.AI
                 bool inArc = Mathf.Abs(off) <= cannons.TraverseLimit + 1f;
                 // M5.9 (HonestFan): in arc while any gun bears; the shot weighed by the share that bears (the rest hold fire)
                 float bearShare = 1f;
-                bool shareFalling = false;
                 {
                     int bearing = cannons.BearingGuns(side, p, out int firable);
                     bearShare = firable > 0 ? bearing / (float)firable : 0f;
                     inArc = bearing > 0;
-                    // Leaving the arc = the guns that bear growing fewer, not just "not all bear": coming into the arc from
-                    // its edge he waits for them (the play test 2026-12-14: a broadside at x4 spread as she came in)
-                    float was = lastBearShare[s];
-                    if (Time.time - lastBearAt[s] > 0.5f) was = float.NaN;   // a stale reading tells nothing
-                    shareFalling = !float.IsNaN(was) && bearShare < was - 1e-3f;
-                    if (float.IsNaN(was) || Time.time - lastBearAt[s] >= 0.25f) { lastBearShare[s] = bearShare; lastBearAt[s] = Time.time; }
                 }
                 bool inReach = dist <= range[(int)a.kind] * 0.95f && dist > 15f;
                 Vector3 tBow = target.Helm != null ? target.Helm.Bow : target.transform.forward;
@@ -6470,23 +6441,9 @@ namespace SailingGame.AI
                 float full = bloomNow > 0.001f ? HitChance((int)a.kind, a, dist, sinA, cannons.SpreadScaleAt(0f), aimOff) * bearShare : chance;
                 // The turn onto this heading is about to be given up: a fair shot is better than none
                 bool lastChance = committed && fireTurnSide == s && fireTurnUntil - Time.time < 2f;
-                float need = lastChance ? LastBar : FireBar;   // #133: MinChance unless ReturnFire / the arena's kite
-                // 2026-12-10 (M5.8): this side's first broadside (laid with care, tighter) is not wasted far off
-                // #133 (ReturnFire): not while she out-shoots him from here — k133c_rf: "hit chance only 36% (wants 41%)",
-                // the bar of 35% lifted back by this wait (× 1.17); the side still lays with care (its converge wait stays)
-                if (cannons.FirstBroadside(side) && !lastChance && !returnFireOn) need = Mathf.Min(need * Cap.FirstBroadsideWait, 0.9f);
-                // (M5.7): her side toward us reloading, 2–6 s to go as he sees it — hits now put her off further
-                var herGuns = target.Helm != null ? target.Helm.Cannons : null;
-                if (herGuns != null)
-                {
-                    var herSide = SideFacing(herGuns, transform.position);
-                    float herWait = SeenGuns(herGuns, herSide) > 0 ? SeenWait(herGuns, herSide) : 0f;
-                    if (herWait >= 2f && herWait <= 6f) need *= 0.85f;
-                }
-                bool byWorth = Has(Fix.FireByWorth);
-                bool waits = false;
-                if ((byWorth || Has(Fix.HoldForVolley)) && inArc && inReach) waits = WaitsForBetter(s, side, a, chance);
-                if (byWorth) need = WorthFloor;
+                // v55 (#175): fire or wait by what waiting is worth, not by a bar of his level's (15 / 30 / 45%); under WorthFloor never
+                const float need = WorthFloor;
+                bool waits = inArc && inReach && WaitsForBetter(s, side, a, chance);
                 bool good = inArc && inReach && Mathf.Max(chance, settled) >= need && LineClear(muzzle, p);
 
                 helm.AimAt(side, p);
@@ -6513,7 +6470,7 @@ namespace SailingGame.AI
                     LogNoShot(s);
                     continue;
                 }
-                if (byWorth && (waits || chance < WorthFloor))
+                if (waits || chance < WorthFloor)
                 {
                     if (goodSince[s] < 0f) goodSince[s] = Time.time;
                     noShot[s] = $"a better shot soon: {laterChance[s] * 100f:F0}% in {laterIn[s]:F1} s (now {chance * 100f:F0}%)";
@@ -6524,28 +6481,6 @@ namespace SailingGame.AI
                 LogNoShot(s);
                 if (goodSince[s] < 0f) goodSince[s] = Time.time;
                 if (Time.time - goodSince[s] < difficulty.reactionTime) continue;
-                // Waits for the guns to converge (his nerve, M6.9.5) — unless it gains little, she is leaving the arc,
-                // the plan is about to be given up, or he has waited past all reason (the roll may never let them settle)
-                // Those reasons to fire unconverged count only for a shot still worth its powder now (2026-12-09: "last
-                // chance" volleys at 400 m and x4 spread, 0 hits of 15)
-                if (!byWorth && bloomNow > wantBloom)
-                {
-                    bool leaving = bearShare < 1f && shareFalling;
-                    float waited = Time.time - goodSince[s] - difficulty.reactionTime;
-                    bool tooLong = waited > cannons.SecondsToConverge(side, 1f, wantBloom) + 3f;
-                    // He waits only while too many of the balls that would hit converged go wide now: his nerve's share
-                    // (LossWant) of a converged side's hits. Close in a ship is wider than the spread and he fires at once
-                    float lossOk = LossWantFor(side);
-                    sights[s].lossOk = lossOk;
-                    bool gains = chance < need || chance < full * (1f - lossOk);
-                    bool fair = chance >= LastBar;
-                    if (gains && !(fair && (leaving || lastChance || tooLong)))
-                    {
-                        noShot[s] = $"converging {(1f - bloomNow) * 100f:F0}%: {(full > 0f ? (1f - chance / full) * 100f : 0f):F0}% of the hits go wide (bears {lossOk * 100f:F0}%)";
-                        LogNoShot(s);
-                        continue;
-                    }
-                }
                 int guns = cannons.FirableCount(side);
                 // What the model expects of this broadside (balls into her, not counting the deck), for the accuracy check
                 firingDist = dist;
@@ -6861,7 +6796,7 @@ namespace SailingGame.AI
         readonly float[] hullShift = new float[2], hullShiftAt = { -1f, -1f };
 
         /// <summary>
-        /// HullInArc (#175): metres along her keel (+ to her bow) from the point he aims at to where more of the side's guns
+        /// #175 (M6.3): metres along her keel (+ to her bow) from the point he aims at to where more of the side's guns
         /// bear for a better chance; 0 while they all bear. Her side is tens of metres long: her stern was under 2-12 guns of
         /// 15 for 10 s while the one point, led 10 m ahead, lay out of the arc. Moved smoothly, not to shake the guns' converging.
         /// </summary>
@@ -6903,11 +6838,11 @@ namespace SailingGame.AI
         float holdTurnUntil = -1f, holdTurnNext = -1f, holdTurnHeading;
 
         /// <summary>
-        /// FireByWorth (#175): is a shot within this reload worth waiting for? A second of waiting costs a second of reloading,
+        /// #175 (M6.3): is a shot within this reload worth waiting for? A second of waiting costs a second of reloading,
         /// so the chance u seconds on counts × (1 − price × u / reload); a target about to leave the arc has none. He never waits for
         /// a chance no better than now. The price: his level misjudges it (drawn once a broadside), a cool captain and a calm one
         /// put it lower, a hot one higher; it grows with the seconds already waited (a better shot that never comes).
-        /// HoldForVolley: the same reckoned with the turn stopped — clearly better, he steadies her for it.
+        /// And the same reckoned with the turn stopped — clearly better, he steadies her for it.
         /// </summary>
         bool WaitsForBetter(int s, Broadside side, AmmoType a, float chance)
         {
@@ -6924,7 +6859,7 @@ namespace SailingGame.AI
             bool holding = Time.time < holdTurnUntil;
             float best = BestLater(side, a, chance, reload / price, 12f, holding, out float c, out float at);
             laterChance[s] = c; laterIn[s] = at;
-            if (Has(Fix.HoldForVolley) && !holding && Time.time >= holdTurnNext && HoldIsSafe()
+            if (!holding && Time.time >= holdTurnNext && HoldIsSafe()
                 && Mathf.Abs(rb.angularVelocity.y) * Mathf.Rad2Deg > 0.7f)
             {
                 float steady = BestLater(side, a, chance, reload / price, HoldTurnMost, true, out float hc, out float hAt);
@@ -6986,7 +6921,7 @@ namespace SailingGame.AI
             float sinA = Mathf.Abs(Vector3.Cross(bow, line.normalized).y);
             // The share of the battery that bears: its guns stand along the side, so she leaves their arcs one by one
             float battery = Mathf.Atan2((team.Hull != null ? team.Hull.Length : 40f) * 0.33f, dist) * Mathf.Rad2Deg, arc = cannons.TraverseLimit;
-            if (Has(Fix.HullInArc) && target.Hull != null) arc += Mathf.Atan2(target.Hull.Length * 0.25f * sinA, dist) * Mathf.Rad2Deg;
+            if (target.Hull != null) arc += Mathf.Atan2(target.Hull.Length * 0.25f * sinA, dist) * Mathf.Rad2Deg;
             float share = Mathf.Clamp01((arc + battery - Mathf.Abs(off)) / Mathf.Max(2f * battery, 0.1f));
             if (share <= 0f) return 0f;
             float b = cannons.Bloom(side);
@@ -6998,7 +6933,7 @@ namespace SailingGame.AI
             return HitChance(k, a, dist, sinA, cannons.SpreadScaleAt(b)) * share;
         }
 
-        /// <summary>HoldForVolley: nothing on this heading for the next seconds, and he is neither ramming, dodging nor running.</summary>
+        /// <summary>To hold a turn for a broadside: nothing on this heading for the next seconds, and he is neither ramming, dodging nor running.</summary>
         bool HoldIsSafe()
         {
             if (mode == Mode.Ram || mode == Mode.Retreat || mode == Mode.Evade || mode == Mode.Struck || mode == Mode.Idle) return false;
@@ -7026,10 +6961,6 @@ namespace SailingGame.AI
         }
 
         /// <summary>The live gun nearest the middle of a side (no allocation).</summary>
-        // M5.9 (HonestFan): each side's share of guns bearing a moment ago, to tell her leaving the arc from coming into it
-        readonly float[] lastBearShare = { float.NaN, float.NaN };
-        readonly float[] lastBearAt = { -1f, -1f };
-
         Cannon MiddleGun(Broadside side)
         {
             Vector3 fwd = transform.forward;
