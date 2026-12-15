@@ -231,6 +231,7 @@ namespace SailingGame.UI
             if (why.StartsWith("she is swinging")) return $"Не стріляє: ціль різко повертає ({N(0)}°/с), чекає, поки вирівняється";
             if (why.StartsWith("waiting reaction")) return "Не стріляє: щойно побачив нагоду, час реакції";
             if (why.StartsWith("converging")) return $"Не стріляє: чекає зведення гармат (зведено {N(0)}%, повз піде {N(1)}% влучань, терпить {N(2)}%)";
+            if (why.StartsWith("a better shot soon")) return $"Не стріляє: чекає кращого пострілу — {N(0)}% за {N(1)} с (зараз {N(2)}%)";
             if (why.StartsWith("the guns did not")) return "Наказав залп, але гармати його не прийняли";
             if (why.StartsWith("not looking")) return "Не цілиться: цілі нема або він не в бою";
             return why;
