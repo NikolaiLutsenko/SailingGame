@@ -623,6 +623,7 @@ namespace SailingGame.Ship
                 new VertexAttributeDescriptor(VertexAttribute.Normal, VertexAttributeFormat.Float32, 3, 0),
                 new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 2, 1),
                 new VertexAttributeDescriptor(VertexAttribute.TexCoord1, VertexAttributeFormat.Float32, 2, 1),
+                new VertexAttributeDescriptor(VertexAttribute.TexCoord2, VertexAttributeFormat.Float32, 1, 1),
             };
             dyn = new float[sails.Length];
             dynVel = new float[sails.Length];
@@ -1100,6 +1101,7 @@ namespace SailingGame.Ship
             f.sheetPlay = course ? Mathf.Max(1.01f, 0.12f * height) : 0.3f;
             f.roll = roll;
             f.gather = gather;
+            f.squareFestoons = SailingGame.Core.Looks.Off ? 0 : 1;
             // Clewed up it still holds the wind, if less than sheeted home (the user 2026-12-12: the wind does not go away)
             f.foldBag = FoldBag * Mathf.Clamp(dyn[index], -0.6f, 1.4f) * storm * (1f - 0.45f * Wear(index)) * (1f - 0.35f * Mathf.Max(f.freeA, f.freeB));
             f.slack *= 1f - 0.7f * aback;       // pressed onto the mast it does not flog

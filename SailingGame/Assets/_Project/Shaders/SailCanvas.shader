@@ -316,6 +316,7 @@ Shader "SailingGame/SailCanvas"
                 float3 normalOS   : NORMAL;
                 float2 uv         : TEXCOORD0;
                 float2 uv01       : TEXCOORD1;
+                float tieDistance : TEXCOORD2;
             };
 
             struct Varyings
@@ -324,7 +325,7 @@ Shader "SailingGame/SailCanvas"
                 float3 positionWS : TEXCOORD0;
                 float3 normalWS   : TEXCOORD1;
                 float4 uv         : TEXCOORD2; // xy metres, zw 0..1
-                float fogCoord    : TEXCOORD3;
+                float2 fogAndTie  : TEXCOORD3;
             };
 
             Varyings vert(Attributes v)
@@ -334,7 +335,7 @@ Shader "SailingGame/SailCanvas"
                 o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
                 o.uv = float4(v.uv, v.uv01);
-                o.fogCoord = ComputeFogFactor(o.positionCS.z);
+                o.fogAndTie = float2(ComputeFogFactor(o.positionCS.z), v.tieDistance);
                 return o;
             }
 
@@ -601,14 +602,13 @@ Shader "SailingGame/SailCanvas"
                     albedo *= 1.0 + yarn * _Yarn * plain;
                 }
                 albedo *= 1.0 - 0.04 * doubled;
-                // The roll: folds shade each other a little; gaskets (small ropes) tie it to the yard every ~1.1 m
+                // The roll: folds shade each other a little; gaskets tie it to the yard at the narrow joins.
                 albedo *= 1.0 - 0.12 * (1.0 - 0.7 * _SailFurlOn) * max(rollAmt, heapAmt) * (1.0 - Noise(m * float2(3.0, 9.0) + sailSeed));
                 // ...and the baked folds: deep in a crease is darker
                 albedo *= 1.0 - 0.35 * furl * saturate(-(fw.b * 2.0 - 1.0) * FURL_HEIGHT / 0.08);
                 if (rolled > 0.01)
                 {
-                    float gx = abs(frac(m.x / 1.1 + 0.5 + Hash21(float2(sailSeed, 4.4)) * 0.3) - 0.5) * 1.1;
-                    float gasket = 1.0 - smoothstep(0.022, 0.034, gx);
+                    float gasket = 1.0 - smoothstep(0.028, 0.05, i.fogAndTie.y);
                     half twist = 0.8 + 0.25 * sin((m.y * 40.0 + m.x * 30.0));
                     albedo = lerp(albedo, half3(0.36, 0.29, 0.21) * twist, gasket * rolled);
                 }
@@ -761,7 +761,7 @@ Shader "SailingGame/SailCanvas"
                 }
                 color += (half3)(glowSum * albedo);
 
-                color = MixFogColor(color, WeatherFogColor(V), i.fogCoord);
+                color = MixFogColor(color, WeatherFogColor(V), i.fogAndTie.x);
                 // Never let a bad value reach the bloom (it turns one pixel into a big flash)
                 color = any(isnan(color)) || any(isinf(color)) ? half3(0, 0, 0) : clamp(color, 0.0, 64.0);
                 return half4(color, 1);
