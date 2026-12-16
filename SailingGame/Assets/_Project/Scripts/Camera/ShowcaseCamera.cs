@@ -53,6 +53,8 @@ namespace SailingGame.CameraControl
         /// <summary>The share of the screen's width the menu covers on the left (0..1), set by the menu each frame:
         /// she is kept in the rest of the screen (MECHANICS.md M11.8).</summary>
         public float LeftCover;
+        /// <summary>The same on the right: the ship card while it is out (0 when it is in).</summary>
+        public float RightCover;
 
         /// <summary>The lowest the camera goes above the mean sea, m: 10, higher in a strong wind (its waves are higher):
         /// +0.6 m for each m/s over 10 (a hurricane of 30 m/s: 22 m).</summary>
@@ -242,13 +244,15 @@ namespace SailingGame.CameraControl
 
         /// <summary>Keeps her out from under the menu: the camera turns left (round the world's up, the horizon stays
         /// level) so what it looks at stands in the middle of the free part of the screen, then a little more or less so
-        /// her whole box is inside it (a 3% margin from the menu's edge, 4% from the right); if she is wider than the
+        /// her whole box is inside it (a 3% margin from the menu's edge, 4% from the right, or from the ship card when it
+        /// is out: <see cref="RightCover"/>); if she is wider than the
         /// free part, the lens opens (up to +25°). Both eased over ~0.6 s, so the shot never jerks.</summary>
         void Clear(Vector3 at, ref Quaternion rot, ref float fov, float dt)
         {
             float aspect = Screen.height > 0 ? (float)Screen.width / Screen.height : 16f / 9f;
             float tanH = Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad) * aspect;
-            float left = Mathf.Clamp(2f * (LeftCover + 0.03f) - 1f, -1f, 0.6f), right = 0.92f;
+            float left = Mathf.Clamp(2f * (LeftCover + 0.03f) - 1f, -1f, 0.6f);
+            float right = Mathf.Max(left + 0.2f, 0.92f - 2f * Mathf.Clamp01(RightCover));
             float aL = Mathf.Atan(left * tanH) * Mathf.Rad2Deg, aR = Mathf.Atan(right * tanH) * Mathf.Rad2Deg;
             // the look point to the middle of the free part
             float target = Mathf.Atan((left + right) * 0.5f * tanH) * Mathf.Rad2Deg;
