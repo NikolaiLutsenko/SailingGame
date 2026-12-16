@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using SailingGame.AI;
+using SailingGame.Weather;
 using UnityEngine;
 
 namespace SailingGame.UI
@@ -16,20 +18,79 @@ namespace SailingGame.UI
     {
         const string MessageControl = "checkMessage";
 
-        [Serializable] class Source { public string title; public string[] items; }
-        [Serializable] class Item { public string text; public string state; }   // "unseen", "ok", "replan" (done as agreed, but the plan was wrong), "bad"
-        [Serializable] class Result { public string runId, title; public Item[] items; public List<string> messages = new List<string>(); }
+        [Serializable] class Source { public string title; public string[] items; public ControlRequest[] controls; }
+        [Serializable] class Item
+        {
+            public string text, state;
+            public List<ControlValue> controls = new List<ControlValue>();
+        }
+        [Serializable] class Result
+        {
+            public string runId, title;
+            public Item[] items;
+            public ControlInfo[] availableControls;
+            public List<string> messages = new List<string>();
+        }
         [Serializable] class ChatEvent { public string runId, text; public int n; public bool received; }
+        [Serializable] class ControlRequest { public string runId, id; public int item; }
+        [Serializable] class ControlValue { public string id, label, kind; public float initial, value; }
+        [Serializable] class ControlInfo
+        {
+            public string id, label, kind;
+            public float min, max;
+        }
+
+        sealed class Binding
+        {
+            public readonly ControlInfo Info;
+            public readonly Func<float?> Read;
+            public readonly Action<float> Apply;
+
+            public Binding(string id, string label, string kind, float min, float max, Func<float?> read, Action<float> apply)
+            {
+                Info = new ControlInfo { id = id, label = label, kind = kind, min = min, max = max };
+                Read = read;
+                Apply = apply;
+            }
+        }
+
+        static readonly Binding[] bindings =
+        {
+            new Binding("clouds.lifeSpeed", "Швидкість розвитку хмар ×", "slider", 0f, 40f,
+                () => WeatherClouds.Instance != null ? WeatherClouds.Instance.lifeSpeed : (float?)null,
+                v => WeatherClouds.Instance.lifeSpeed = v),
+            new Binding("clouds.show", "Показувати хмари", "toggle", 0f, 1f,
+                () => WeatherClouds.Instance != null ? (WeatherClouds.Instance.show ? 1f : 0f) : (float?)null,
+                v => WeatherClouds.Instance.show = v > 0.5f),
+            new Binding("wind.speed", "Швидкість вітру, м/с", "slider", 0f, 25f, ReadWindSpeed, ApplyWindSpeed)
+        };
+
+        static float? ReadWindSpeed()
+        {
+            var weather = WeatherSystem.Instance;
+            return weather != null && weather.Selection.state != null ? weather.Snapshot.windSpeed : (float?)null;
+        }
+
+        static void ApplyWindSpeed(float speed)
+        {
+            var weather = WeatherSystem.Instance;
+            var wind = weather.Snapshot;
+            wind.windSpeed = speed;
+            weather.TuneWind(wind);
+            BattleRecorder.Instance?.WeatherEdited();
+        }
 
         static readonly Dictionary<int, string> answers = new Dictionary<int, string>();
         static readonly HashSet<int> received = new HashSet<int>();
+        static readonly List<ControlRequest> pendingControls = new List<ControlRequest>();
+        static readonly HashSet<string> attachedControls = new HashSet<string>();
         static Result result;
-        static string resultPath, messagesPath, answersPath;
+        static string resultPath, messagesPath, answersPath, controlsPath;
         static string draft = "", saveError = "";
-        static long answersSize;
+        static long answersSize, controlsSize;
         static float nextPoll;
         static Vector2 scroll;
-        static GUIStyle wrap, button, field;
+        static GUIStyle wrap, button, field, toggle;
 
         public static bool Loaded => result != null;
         public static string Title => result?.title ?? "";
@@ -45,7 +106,9 @@ namespace SailingGame.UI
             draft = saveError = "";
             answers.Clear();
             received.Clear();
-            answersSize = -1;
+            answersSize = controlsSize = -1;
+            pendingControls.Clear();
+            attachedControls.Clear();
             nextPoll = 0f;
             var args = Environment.GetCommandLineArgs();
             int i = Array.IndexOf(args, "-checklist");
@@ -59,11 +122,15 @@ namespace SailingGame.UI
                 {
                     runId = Guid.NewGuid().ToString("N"),
                     title = source.title ?? "",
-                    items = Array.ConvertAll(source.items, t => new Item { text = t, state = "unseen" })
+                    items = Array.ConvertAll(source.items, t => new Item { text = t, state = "unseen" }),
+                    availableControls = Array.ConvertAll(bindings, b => b.Info)
                 };
                 resultPath = Path.ChangeExtension(path, ".result.json");
                 messagesPath = Path.ChangeExtension(path, ".messages.txt");
                 answersPath = Path.ChangeExtension(path, ".answers.jsonl");
+                controlsPath = Path.ChangeExtension(path, ".controls.jsonl");
+                if (source.controls != null)
+                    foreach (var request in source.controls) QueueControl(request);
                 File.WriteAllText(messagesPath, "");
                 Save();
             }
@@ -105,16 +172,60 @@ namespace SailingGame.UI
             return true;
         }
 
-        static void PollAnswers()
+        static void QueueControl(ControlRequest request)
+        {
+            if (request == null || request.item < 1 || request.item > result.items.Length || string.IsNullOrEmpty(request.id))
+                return;
+            if (Array.Find(bindings, b => b.Info.id == request.id) != null && attachedControls.Add(request.id))
+                pendingControls.Add(request);
+        }
+
+        static void AttachControls()
+        {
+            for (int i = 0; i < pendingControls.Count;)
+            {
+                var request = pendingControls[i];
+                var binding = Array.Find(bindings, b => b.Info.id == request.id);
+                float? initial = binding.Read();
+                if (!initial.HasValue) { i++; continue; }
+                var info = binding.Info;
+                var controls = result.items[request.item - 1].controls;
+                controls.Add(new ControlValue { id = info.id, label = info.label, kind = info.kind, initial = initial.Value, value = initial.Value });
+                if (!Save()) { controls.RemoveAt(controls.Count - 1); return; }
+                pendingControls.RemoveAt(i);
+            }
+        }
+
+        static void Poll()
         {
             if (Time.unscaledTime < nextPoll) return;
             nextPoll = Time.unscaledTime + 0.5f;
+            ReadEvents(answersPath, ref answersSize, ReadAnswer);
+            if (GUIUtility.hotControl != 0) return; // keep IMGUI control IDs stable while dragging
+            ReadEvents(controlsPath, ref controlsSize, line =>
+            {
+                var request = JsonUtility.FromJson<ControlRequest>(line);
+                if (request?.runId == result.runId) QueueControl(request);
+            });
+            AttachControls();
+        }
+
+        static void ReadAnswer(string line)
+        {
+            var entry = JsonUtility.FromJson<ChatEvent>(line);
+            if (entry == null || entry.runId != result.runId || entry.n <= 0 || entry.n > result.messages.Count) return;
+            if (entry.received) received.Add(entry.n);
+            if (!string.IsNullOrWhiteSpace(entry.text)) answers[entry.n] = entry.text;
+        }
+
+        static void ReadEvents(string path, ref long seenSize, Action<string> read)
+        {
             try
             {
-                if (!File.Exists(answersPath)) return;
-                using var stream = new FileStream(answersPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (!File.Exists(path)) return;
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 long size = stream.Length;
-                if (size == answersSize) return;
+                if (size == seenSize) return;
                 using var reader = new StreamReader(stream);
                 string content = reader.ReadToEnd();
                 // The agent may still be appending the last line.
@@ -125,17 +236,10 @@ namespace SailingGame.UI
                 while ((line = lines.ReadLine()) != null)
                 {
                     if (string.IsNullOrWhiteSpace(line)) continue;
-                    try
-                    {
-                        var entry = JsonUtility.FromJson<ChatEvent>(line);
-                        if (entry == null || entry.runId != result.runId || entry.n <= 0 || entry.n > result.messages.Count)
-                            continue;
-                        if (entry.received) received.Add(entry.n);
-                        if (!string.IsNullOrWhiteSpace(entry.text)) answers[entry.n] = entry.text;
-                    }
-                    catch (ArgumentException) { }   // A damaged line should not hide the remaining replies.
+                    try { read(line); }
+                    catch (ArgumentException) { }   // A damaged line should not hide later events.
                 }
-                answersSize = size;
+                seenSize = size;
             }
             catch (IOException) { }   // Retry on the next poll if the agent is writing.
         }
@@ -157,7 +261,8 @@ namespace SailingGame.UI
             wrap ??= new GUIStyle(GUI.skin.label) { wordWrap = true, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(0, 0, 0, 0) };
             button ??= new GUIStyle(GUI.skin.button) { padding = new RectOffset(2, 2, 1, 1) };
             field ??= new GUIStyle(GUI.skin.textArea) { wordWrap = true, alignment = TextAnchor.UpperLeft };
-            wrap.fontSize = button.fontSize = field.fontSize = fontSize;
+            toggle ??= new GUIStyle(GUI.skin.toggle);
+            wrap.fontSize = button.fontSize = field.fontSize = toggle.fontSize = fontSize;
         }
 
         static float MessageHeight(string message, float width, float lh) =>
@@ -176,7 +281,7 @@ namespace SailingGame.UI
         static float HistoryHeight(float width, float lh)
         {
             float h = 0f;
-            foreach (var item in result.items) h += RowHeight(item, width, lh);
+            foreach (var item in result.items) h += RowHeight(item, width, lh) + item.controls.Count * (lh * 2f + 4f);
             for (int i = 0; i < result.messages.Count; i++)
             {
                 h += MessageHeight("› " + result.messages[i], width - 4f, lh);
@@ -188,7 +293,7 @@ namespace SailingGame.UI
         /// <summary>The height the list, conversation, input and close button take at this width.</summary>
         public static float Height(float width, float lh, int fontSize)
         {
-            PollAnswers();
+            Poll();
             Styles(fontSize);
             return HistoryHeight(width, lh) + FooterHeight(lh);
         }
@@ -216,6 +321,12 @@ namespace SailingGame.UI
                 }
                 GUI.Label(new Rect(bw + 12f, y, inner - bw - 12f, rh), $"{i + 1}. {item.text}", wrap);
                 y += rh;
+                GUI.color = new Color(1f, 1f, 1f, a);
+                foreach (var control in item.controls)
+                {
+                    DrawControl(new Rect(bw + 12f, y, inner - bw - 16f, lh), control);
+                    y += lh * 2f + 4f;
+                }
             }
             for (int i = 0; i < result.messages.Count; i++)
             {
@@ -252,5 +363,36 @@ namespace SailingGame.UI
             if (GUI.Button(new Rect(footerX, input.yMax + 6f, lh * 6f, lh * 1.3f), "Закрити гру", button)) Application.Quit();
             GUI.color = keep;
         }
+
+        static void DrawControl(Rect row, ControlValue control)
+        {
+            var binding = Array.Find(bindings, b => b.Info.id == control.id);
+            float? current = binding.Read();
+            bool enabled = GUI.enabled;
+            GUI.enabled = enabled && current.HasValue;
+            float value = current ?? control.value;
+            bool isToggle = control.kind == "toggle";
+            GUI.Label(row, control.label, wrap);
+            row.y += row.height;
+            float next;
+            if (isToggle)
+                next = GUI.Toggle(row, value > 0.5f, value > 0.5f ? "Увімкнено" : "Вимкнено", toggle) ? 1f : 0f;
+            else
+            {
+                const float valueWidth = 44f;
+                GUI.Label(new Rect(row.xMax - valueWidth, row.y, valueWidth, row.height), value.ToString("0.0"), wrap);
+                row.width -= valueWidth + 6f;
+                // Quantize only actual edits, so drawing cannot change an existing value.
+                next = GUI.HorizontalSlider(row, value, binding.Info.min, binding.Info.max);
+                if (next != value) next = Mathf.Round(next * 10f) / 10f;
+            }
+            GUI.enabled = enabled;
+            if (!current.HasValue || next == value) return;
+            float previous = control.value;
+            control.value = next;
+            if (Save()) binding.Apply(next);
+            else control.value = previous;
+        }
+
     }
 }
