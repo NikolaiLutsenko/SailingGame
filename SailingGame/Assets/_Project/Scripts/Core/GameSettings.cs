@@ -5,7 +5,7 @@ using UnityEngine.Rendering.Universal;
 namespace SailingGame.Core
 {
     /// <summary>
-    /// The player's settings: sound volume, VSync, anti-aliasing, texture size, the next map made ahead. Kept in PlayerPrefs (the registry, by
+    /// The player's settings: sound volume, frame-rate limit, VSync, anti-aliasing, texture size, the next map made ahead. Kept in PlayerPrefs (the registry, by
     /// company and product name), so a rebuild or a new version does not reset them. Set in UI/SettingsWindow, in force
     /// at once. The arena and the capture runs ignore them: their numbers must not depend on them. MECHANICS.md → M11.7.
     /// </summary>
@@ -45,15 +45,20 @@ namespace SailingGame.Core
         public const int LowSmoke = 0, MediumSmoke = 1, HighSmoke = 2;
         public const int SmokeMirrorOff = 0, SmokeMirrorShape = 1, SmokeMirrorFull = 2;
 
-        const string VolumeKey = "Settings.Volume", VSyncKey = "Settings.VSync", AntiAliasingKey = "Settings.AntiAliasing",
+        public const int DefaultFrameRateLimit = 30;
+        public static readonly int[] FrameRateLimits = { 30, 60, 120, -1 };
+
+        const string VolumeKey = "Settings.Volume", VSyncKey = "Settings.VSync", FrameRateKey = "Settings.FrameRate",
+            AntiAliasingKey = "Settings.AntiAliasing",
             TextureKey = "Settings.TextureSize", PrepareMapKey = "Settings.PrepareNextMap", IslandKey = "Settings.IslandCoarseness",
             SeaAnisoKey = "Settings.SeaAniso", RestAnisoKey = "Settings.RestAniso", RippleKey = "Settings.RippleReach",
             ShipMirrorKey = "Settings.ShipMirror", IslandMirrorKey = "Settings.IslandMirror",
             SmokeQualityKey = "Settings.SmokeQuality", SmokeMirrorKey = "Settings.SmokeMirror",
-            ShipPanelKey = "Settings.ShipPanelScale", MinimapKey = "Settings.MinimapScale";
+            ShipPanelKey = "Settings.ShipPanelScale", MinimapKey = "Settings.MinimapScale", EnemyPanelKey = "Settings.EnemyPanelScale";
 
-        static float volume = 1f, shipPanelScale = 1f, minimapScale = 1f;
+        static float volume = 1f, shipPanelScale = 1f, minimapScale = 1f, enemyPanelScale = 1f;
         static bool vsync;
+        static int frameRateLimit = DefaultFrameRateLimit;
         static int antiAliasing = DefaultAntiAliasing, textureSize = 4096;
         static int seaAniso = 4, restAniso = 16;   // the sea 4x: the user's pick by eye (#118), ~0.6 ms under 16x
         static float rippleReach = 300f;
@@ -72,10 +77,21 @@ namespace SailingGame.Core
         /// <summary>What the sound is multiplied by: the slider squared, the ear hears loudness so more evenly.</summary>
         public static float Loudness => volume * volume;
 
+        public static int FrameRateLimit
+        {
+            get => frameRateLimit;
+            set
+            {
+                frameRateLimit = OneOf(FrameRateLimits, value, DefaultFrameRateLimit);
+                PlayerPrefs.SetInt(FrameRateKey, frameRateLimit);
+                ApplyFramePacing();
+            }
+        }
+
         public static bool VSync
         {
             get => vsync;
-            set { vsync = value; PlayerPrefs.SetInt(VSyncKey, value ? 1 : 0); ApplyVSync(); }
+            set { vsync = value; PlayerPrefs.SetInt(VSyncKey, value ? 1 : 0); ApplyFramePacing(); }
         }
 
         public static int AntiAliasing
@@ -175,6 +191,14 @@ namespace SailingGame.Core
             set { shipPanelScale = Mathf.Clamp(Mathf.Round(value * 20f) / 20f, ShipPanelMin, ShipPanelMax); PlayerPrefs.SetFloat(ShipPanelKey, shipPanelScale); }
         }
 
+        /// <summary>The size of the panel under the picked enemy (#193), apart from the own ship's: times its own size
+        /// (the own panel's ÷ 1.4, shrinking with the distance), in the same range and steps.</summary>
+        public static float EnemyPanelScale
+        {
+            get => enemyPanelScale;
+            set { enemyPanelScale = Mathf.Clamp(Mathf.Round(value * 20f) / 20f, ShipPanelMin, ShipPanelMax); PlayerPrefs.SetFloat(EnemyPanelKey, enemyPanelScale); }
+        }
+
         /// <summary>The size of the battle minimap (#190): times its own size, in the same range and steps as the ship's panel.</summary>
         public static float MinimapScale
         {
@@ -191,10 +215,12 @@ namespace SailingGame.Core
         // Into both logs: a frame time in perf.log means nothing without these
         static void Report()
         {
-            string line = $"[settings] vsync {(vsync ? 1 : 0)} | anti-aliasing {(antiAliasing == SmaaOnly ? "SMAA" : antiAliasing + "x")} | textures {textureSize} | volume {volume * 100f:F0}% | next map ahead {(PrepareNextMap ? 1 : 0)} | islands coarser x{islandCoarseness}" +
+            string cap = capture || Array.Exists(Environment.GetCommandLineArgs(), a => a == "-arena")
+                ? "ignored" : frameRateLimit < 0 ? "unlimited" : frameRateLimit + " FPS";
+            string line = $"[settings] fps limit {cap} | vsync {QualitySettings.vSyncCount} | anti-aliasing {(antiAliasing == SmaaOnly ? "SMAA" : antiAliasing + "x")} | textures {textureSize} | volume {volume * 100f:F0}% | next map ahead {(PrepareNextMap ? 1 : 0)} | islands coarser x{islandCoarseness}" +
                           $" | aniso sea {seaAniso}x rest {restAniso}x | ripples {(rippleReach == 0f ? "all" : rippleReach < 0f ? "off" : rippleReach.ToString("F0") + " m")}" +
                           $" | mirror ships {MirrorName(shipMirror)} islands {MirrorName(islandMirror)}" +
-                          $" | ship panel {shipPanelScale * 100f:F0}% minimap {minimapScale * 100f:F0}%" +
+                          $" | ship panel {shipPanelScale * 100f:F0}% enemy panel {enemyPanelScale * 100f:F0}% minimap {minimapScale * 100f:F0}%" +
                           $" | smoke {smokeQuality} mirror {MirrorName(smokeMirror)}";
             Debug.Log(line);
             HitchLog.Write?.Invoke(line);
@@ -214,6 +240,7 @@ namespace SailingGame.Core
             }
             volume = Mathf.Clamp01(PlayerPrefs.GetFloat(VolumeKey, 1f));
             vsync = PlayerPrefs.GetInt(VSyncKey, 0) != 0;
+            frameRateLimit = OneOf(FrameRateLimits, PlayerPrefs.GetInt(FrameRateKey, DefaultFrameRateLimit), DefaultFrameRateLimit);
             antiAliasing = OneOf(AntiAliasingLevels, PlayerPrefs.GetInt(AntiAliasingKey, DefaultAntiAliasing), DefaultAntiAliasing);
             textureSize = OneOf(TextureSizes, PlayerPrefs.GetInt(TextureKey, 4096), 4096);
             prepareNextMap = PlayerPrefs.GetInt(PrepareMapKey, 1) != 0;
@@ -234,6 +261,7 @@ namespace SailingGame.Core
             ApplySmokeLaunchOptions(args);
             shipPanelScale = Mathf.Clamp(PlayerPrefs.GetFloat(ShipPanelKey, 1f), ShipPanelMin, ShipPanelMax);
             minimapScale = Mathf.Clamp(PlayerPrefs.GetFloat(MinimapKey, 1f), ShipPanelMin, ShipPanelMax);
+            enemyPanelScale = Mathf.Clamp(PlayerPrefs.GetFloat(EnemyPanelKey, 1f), ShipPanelMin, ShipPanelMax);
 #if UNITY_EDITOR
             RestoreOnExit();
 #endif
@@ -296,7 +324,7 @@ namespace SailingGame.Core
             }
             ApplyShipMirror(shipMirror);
             ApplyIslandMirror(islandMirror);
-            ApplyVSync();
+            ApplyFramePacing();
             ApplyAntiAliasing();
             Report();
         }
@@ -361,9 +389,27 @@ namespace SailingGame.Core
             Shader.SetGlobalFloat(ShipMirrorBoostId, boost);
         }
 
-        static void ApplyVSync()
+        static void ApplyFramePacing()
         {
-            if (!ignored) QualitySettings.vSyncCount = vsync ? 1 : 0;
+            if (ignored) return;
+            if (vsync)
+            {
+                QualitySettings.vSyncCount = frameRateLimit > 0 ? VSyncDivisor(frameRateLimit) : 1;
+                Application.targetFrameRate = -1;  // VSync's divisor supplies the selected cap when possible
+            }
+            else
+            {
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = frameRateLimit;
+            }
+        }
+
+        /// <summary>VSync displays once every N monitor refreshes. Round upward so the synchronized rate stays at or below the cap.</summary>
+        static int VSyncDivisor(float targetFps)
+        {
+            double refreshRate = Screen.currentResolution.refreshRateRatio.value;
+            if (refreshRate <= 0d) refreshRate = 60d;
+            return Mathf.Clamp(Mathf.CeilToInt((float)(refreshRate / targetFps)), 1, 4);
         }
 
         static void ApplyTextures()
@@ -385,7 +431,7 @@ namespace SailingGame.Core
         // In the editor these live in the project's own assets: put back, or Play mode would change the files in git
         static void RestoreOnExit()
         {
-            int sync = QualitySettings.vSyncCount, limit = QualitySettings.globalTextureMipmapLimit;
+            int sync = QualitySettings.vSyncCount, targetRate = Application.targetFrameRate, limit = QualitySettings.globalTextureMipmapLimit;
             var urp = UniversalRenderPipeline.asset;
             int msaa = urp != null ? urp.msaaSampleCount : 1;
             var aniso = QualitySettings.anisotropicFiltering;
@@ -395,6 +441,7 @@ namespace SailingGame.Core
                 QualitySettings.anisotropicFiltering = aniso;
                 Texture.SetGlobalAnisotropicFilteringLimits(-1, -1);
                 QualitySettings.vSyncCount = sync;
+                Application.targetFrameRate = targetRate;
                 QualitySettings.globalTextureMipmapLimit = limit;
                 if (urp != null) urp.msaaSampleCount = msaa;
             }

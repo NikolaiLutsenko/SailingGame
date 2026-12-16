@@ -253,8 +253,6 @@ namespace SailingGame.Ship
         [Header("Status bars")]
         public bool showStatus = true;
         public float barHeight = 9f;
-        [Tooltip("Gap between the ship's waterline on screen and the top of the bars, px")]
-        public float barGapBelowShip = 10f;
         [Tooltip("Above this distance the bars shrink (down to 60%), m")]
         public float barFullSizeDistance = 120f;
 
@@ -1852,6 +1850,9 @@ namespace SailingGame.Ship
         // 152 × 30 px at 1080), and everything of the panel sized from it; over another ship that much smaller at close
         // range. PanelFade: the whole panel a little see-through
         const float PlanWidthOfScreen = 0.169f, PlanOverShip = 1f / 1.4f, PanelFade = 0.85f;
+        /// <summary>The panel under a ship hangs this far below her, as part of the screen's height (#193: 26 px at 1080p,
+        /// it was 10 px on any screen — flush with the pick's frame, which stands 10 px out of her box).</summary>
+        const float GapBelowShipOfScreen = 0.024f;
         GUIStyle infoStyle;
 
         /// <summary>
@@ -1926,7 +1927,9 @@ namespace SailingGame.Ship
             float distance = Vector3.Distance(cam.transform.position, transform.position);
             float scale = docked ? 1f : Mathf.Clamp(barFullSizeDistance / Mathf.Max(distance, 1f), 0.6f, 1f);
             // Docked (her own corner): bigger. u: the panel's px for a px of a 1440-high screen
-            float w = Screen.height * PlanWidthOfScreen * GameSettings.ShipPanelScale * (docked ? 1f : PlanOverShip * scale), u = w / 203f;
+            // The own ship's panel and the picked enemy's each have their size in the settings (#193)
+            float w = Screen.height * PlanWidthOfScreen * (own ? GameSettings.ShipPanelScale : GameSettings.EnemyPanelScale) *
+                      (docked ? 1f : PlanOverShip * scale), u = w / 203f;
             float planH = w * SailingGame.UI.ShipStatusPanel.Aspect;
             // Her guns lie along her sides (#189): port over the plan, starboard under it, the bow guns toward its bow
             float pad = 9f * u, sideGap = cannons != null ? Mathf.Round(5f * u) : 0f;
@@ -1948,7 +1951,7 @@ namespace SailingGame.Ship
             float plateH = plateDry + (wet ? rowH + 2f * u : 0f);
             // Docked: the lower-left corner, the plate's lower edge where the bars' was (water adds a row under it)
             float px = Mathf.Round(docked ? 24f : cx - plateW * 0.5f);
-            float py = Mathf.Round(docked ? Screen.height - 66f - plateDry : shipBottom + barGapBelowShip * scale);
+            float py = Mathf.Round(docked ? Screen.height - 66f - plateDry : shipBottom + Screen.height * GapBelowShipOfScreen * scale);
             cx = px + plateW * 0.5f;
             SailingGame.UI.ShipStatusPanel.Fade = PanelFade;
             SailingGame.UI.ShipStatusPanel.Plate(new Rect(px, py, plateW, plateH), 7f * u);

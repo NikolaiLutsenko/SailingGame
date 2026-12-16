@@ -29,7 +29,9 @@ namespace SailingGame.World
             if (guns == null) { Debug.LogWarning("[VolleyPerf] the player has no guns"); yield break; }
             var ship = player.transform;
             int wasSync = QualitySettings.vSyncCount;
+            int wasTargetFrameRate = Application.targetFrameRate;
             QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
             var args = System.Environment.GetCommandLineArgs();
             int sideArg = System.Array.IndexOf(args, "-volleySide");
             bool port = sideArg >= 0 && sideArg + 1 < args.Length && args[sideArg + 1].Equals("port", System.StringComparison.OrdinalIgnoreCase);
@@ -97,6 +99,7 @@ namespace SailingGame.World
             }
             cam.Director = null;
             QualitySettings.vSyncCount = wasSync;
+            Application.targetFrameRate = wasTargetFrameRate;
             Debug.Log("[VolleyPerf] done");
         }
 
