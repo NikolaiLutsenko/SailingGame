@@ -485,7 +485,8 @@ namespace SailingGame.Ship
             new Spots { ship = "BonHommeRichard", zMin = -22.57f, scale = 0.8f, topScale = 0.55f, mastSide = 0.6f,
                 masts = new[] { new OnMast(true, true, 0f, 0.15f), new OnMast(true, true, 0f, 0.1f), new OnMast(true, true, 0f, 0.2f) },
                 // 2026-12-12 reference pictures: WL 5.44 -> 6.40, the beakhead cap 14.23 -> 12.785 m (y 8.85 -> 6.44)
-                hull = new[] { new Vector3(1.3f, 4.18f, 23.7f), new Vector3(-1.3f, 4.18f, 23.7f) } },
+                // 2026-12-15 (#191): the plan's waterline again, 6.72 -> 5.44 - the same cap 1.28 m higher (y 4.18 -> 5.46)
+                hull = new[] { new Vector3(1.3f, 5.46f, 23.7f), new Vector3(-1.3f, 5.46f, 23.7f) } },
             // HMS Ajax: a round bow, no beakhead bulkhead - on the forecastle's cap rail by the catheads
             new Spots { ship = "HMSAjax", zMin = AjaxZMin, scale = 0.8f, topScale = 0.55f, mastSide = 0.55f,
                 masts = new[] { new OnMast(true, true, 0f, 0.15f), new OnMast(true, true, 0f, 0.1f), new OnMast(true, true, 0f, 0.2f) },

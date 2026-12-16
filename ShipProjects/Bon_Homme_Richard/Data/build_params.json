@@ -401,7 +401,7 @@
   }
  },
  "deck_below_rail": 0.55,
- "waterline_z": 6.72,
+ "waterline_z": 5.44,
  "sheer": 0.35,
  "kit_scale": 0.0808,
  "guns": {
@@ -427,6 +427,31 @@
   ]
  },
  "ports": [
+  {
+   "row": "Lower",
+   "z": 7.83,
+   "count": 3,
+   "from_px": 1064,
+   "to_px": 1206,
+   "size": [
+    0.8,
+    0.78
+   ],
+   "at": [
+    [
+     1065.4,
+     7.607
+    ],
+    [
+     1138.7,
+     7.875
+    ],
+    [
+     1206.4,
+     8.142
+    ]
+   ]
+  },
   {
    "row": "Upper",
    "z": 9.86,
@@ -542,6 +567,7 @@
   }
  ],
  "port_lid_rows": [
+  "Lower",
   "Upper"
  ],
  "masts": {
@@ -1384,11 +1410,11 @@
   "waterline": {
    "fwd": [
     209.3,
-    6.72
+    5.44
    ],
    "aft": [
     1282.9,
-    6.72
+    5.44
    ]
   },
   "well_floor": [
@@ -1660,6 +1686,125 @@
      [
       1262.1,
       9.217
+     ]
+    ],
+    "mat": "BottomWood"
+   },
+   {
+    "top": [
+     [
+      213.1,
+      6.947
+     ],
+     [
+      296.1,
+      6.765
+     ],
+     [
+      379.2,
+      6.618
+     ],
+     [
+      462.2,
+      6.492
+     ],
+     [
+      545.8,
+      6.445
+     ],
+     [
+      630.0,
+      6.455
+     ],
+     [
+      713.0,
+      6.465
+     ],
+     [
+      796.1,
+      6.497
+     ],
+     [
+      879.1,
+      6.574
+     ],
+     [
+      962.2,
+      6.673
+     ],
+     [
+      1045.8,
+      6.818
+     ],
+     [
+      1128.8,
+      7.008
+     ],
+     [
+      1211.9,
+      7.344
+     ],
+     [
+      1294.9,
+      7.904
+     ]
+    ],
+    "bottom": [
+     [
+      213.1,
+      6.936
+     ],
+     [
+      296.1,
+      6.585
+     ],
+     [
+      379.2,
+      6.415
+     ],
+     [
+      462.2,
+      6.312
+     ],
+     [
+      545.8,
+      6.243
+     ],
+     [
+      630.0,
+      6.253
+     ],
+     [
+      713.0,
+      6.262
+     ],
+     [
+      796.1,
+      6.294
+     ],
+     [
+      879.1,
+      6.371
+     ],
+     [
+      962.2,
+      6.471
+     ],
+     [
+      1045.8,
+      6.616
+     ],
+     [
+      1128.8,
+      6.783
+     ],
+     [
+      1211.9,
+      7.141
+     ],
+     [
+      1294.9,
+      7.657
      ]
     ],
     "mat": "BottomWood"
@@ -2259,6 +2404,7 @@
    "upper deck (waist floor)",
    "quarterdeck",
    "open waist rail on stanchions",
+   "waterline 5.44 m level (sheet 1)",
    "ports: 18-pdr 3, 12-pdr 14, forecastle 2, quarter 2 - places and openings",
    "Fore: x, rake 0, heel (cap - lower), lower/top/topgallant to the drawn cap/top/truck, doublings, cap, top length, crosstrees, yards [27.346, 42.759, 50.386], shrouds [8, 4, 2], channel",
    "Main: x, rake 0, heel (cap - lower), lower/top/topgallant to the drawn cap/top/truck, doublings, cap, top length, crosstrees, yards [28.816, 45.984, 54.039], shrouds [8, 4, 2], channel",
@@ -2267,12 +2413,11 @@
    "bowsprit heel, steeve, length, jibboom, spritsail yard; no flying jibboom",
    "rudder outline and head",
    "cathead end",
-   "paint lines: two upper wales; white strake along the 12-pdr sills (reference photo: painting)"
+   "paint lines: three wales; white strake along the 12-pdr sills (reference photo: painting)"
   ],
   "_reference_photo": [
    "reference photo: LOW rail 10.39-10.93 (bow), open rail +0.5, taffrail 12.191",
    "reference photo: top deck 0.3 over the 12-pdr port heads, bulwark 0.55, open waist (gangways 1.6), QD +0.2, poop +0.35",
-   "reference photo: waterline 6.72 (plan 5.44); 18-pdr ports removed; underwater body x 0.72",
    "reference photo: forecastle/quarterdeck 9-pdrs over the low bulwark",
    "reference photo: head lower, raked stem along the kit's stem outline (3D model)",
    "reference photo: stern heights over 8.45 x 0.643",
@@ -2283,7 +2428,6 @@
   ],
   "_formula": [
    "forecastle deck 11.163-11.088 m = forecastle port sills - 0.65 (sheet 2 section: 11.7; reference photo: lowered)",
-   "waterline 6.72 m level - reference photo (sheet 1 draws 5.44)",
    "18-pdr port opening 0.80 x 0.78 m (lids drawn closed, 0.94 m)",
    "Fore top width = 1.15 x its length (plan sketch width low confidence); round front not modelled",
    "Fore channel out, crosstrees width, backstays (2 drawn; generator 3)",
@@ -2298,7 +2442,6 @@
    "stern widths = plan x 0.69 (the stern view 130 is drawn wider than the kit's transom bulkhead B12 and deck plan)",
    "reference photo: LOW rail 10.39-10.93 (bow), open rail +0.5, taffrail 12.191",
    "reference photo: top deck 0.3 over the 12-pdr port heads, bulwark 0.55, open waist (gangways 1.6), QD +0.2, poop +0.35",
-   "reference photo: waterline 6.72 (plan 5.44); 18-pdr ports removed; underwater body x 0.72",
    "reference photo: forecastle/quarterdeck 9-pdrs over the low bulwark",
    "reference photo: head lower, raked stem along the kit's stem outline (3D model)",
    "reference photo: stern heights over 8.45 x 0.643",
@@ -2309,7 +2452,6 @@
    "deck camber (section A-A draws the deck flat: none)",
    "gun deck / lower deck (not drawn)"
   ],
-  "underwater_scale": 0.72,
   "section_taper": {
    "a": [
     [
@@ -2410,23 +2552,23 @@
    "from": [
     [
      0.0,
-     0.0
+     1.28
     ],
     [
      0.5,
-     0.0
+     1.28
     ],
     [
      0.75,
-     1.0
+     2.28
     ],
     [
      0.9,
-     1.7
+     2.98
     ],
     [
      1.0,
-     1.7
+     2.98
     ]
    ],
    "cap": true
