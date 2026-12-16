@@ -2638,9 +2638,13 @@ namespace SailingGame.Combat
                         Mathf.Max(a.y, b.y) > 0f && Mathf.Min(a.y, b.y) < Screen.height;
             if (seen && hasLead)
             {
-                // On the spike's part in view, kept in the screen's middle third of its height (user 2026-12-14)
-                float lo = Mathf.Max(Mathf.Min(a.y, b.y), Screen.height / 3f), hi = Mathf.Min(Mathf.Max(a.y, b.y), Screen.height * 2f / 3f);
-                float y = lo <= hi ? Mathf.Clamp(Mathf.Lerp(a.y, b.y, 0.6f), lo, hi) : Mathf.Clamp(Mathf.Lerp(a.y, b.y, 0.6f), Screen.height / 3f, Screen.height * 2f / 3f);
+                // If the spike misses the central 80% of the screen, use its nearest visible end.
+                float visibleBottom = Mathf.Max(Mathf.Min(a.y, b.y), 0f);
+                float visibleTop = Mathf.Min(Mathf.Max(a.y, b.y), Screen.height);
+                float edgeBand = Screen.height * 0.1f;
+                float lo = Mathf.Clamp(edgeBand, visibleBottom, visibleTop);
+                float hi = Mathf.Clamp(Screen.height - edgeBand, visibleBottom, visibleTop);
+                float y = Mathf.Clamp(Mathf.Lerp(a.y, b.y, 0.6f), lo, hi);
                 float t = Mathf.Abs(b.y - a.y) > 1f ? (y - a.y) / (b.y - a.y) : 0f;
                 float x = Mathf.Lerp(a.x, b.x, t);
                 Big(() => Shadowed(new Rect(x + 8f, Screen.height - y - 13f, 160f, 26f), $"{leadRange:F0} м", LeadColor));
