@@ -1024,7 +1024,14 @@ namespace SailingGame.Combat
         /// </summary>
         public Vector3 ShotVelocity(Cannon c, AmmoType ammo, float elevationDeg, float pitch = 0f, float yaw = 0f)
         {
-            Vector3 dir;
+            Vector3 dir = ShotDirection(c, elevationDeg, pitch, yaw);
+            // With the gun held to the horizon only the ship's own speed is added, not the swing of the roll
+            Vector3 shipVel = body == null ? Vector3.zero : holdElevationToHorizon ? body.linearVelocity : body.GetPointVelocity(c.MuzzlePosition);
+            return dir * ammo.muzzleSpeed + shipVel;
+        }
+
+        Vector3 ShotDirection(Cannon c, float elevationDeg, float pitch, float yaw)
+        {
             if (holdElevationToHorizon)
             {
                 // The crew lays the gun against the horizon: the ship's roll / pitch don't change where the ball goes
@@ -1032,13 +1039,9 @@ namespace SailingGame.Combat
                 Vector3 flat = new Vector3(fwd.x, 0f, fwd.z);
                 flat = flat.sqrMagnitude > 1e-6f ? flat.normalized : Vector3.forward;
                 Vector3 right = Vector3.Cross(Vector3.up, flat);
-                dir = Quaternion.AngleAxis(yaw, Vector3.up) * (Quaternion.AngleAxis(-elevationDeg + pitch, right) * flat);
+                return Quaternion.AngleAxis(yaw, Vector3.up) * (Quaternion.AngleAxis(-elevationDeg + pitch, right) * flat);
             }
-            else
-                dir = c.pivot.rotation * (Quaternion.Euler(-elevationDeg + pitch, yaw, 0f) * Vector3.forward);
-            // With the gun held to the horizon only the ship's own speed is added, not the swing of the roll
-            Vector3 shipVel = body == null ? Vector3.zero : holdElevationToHorizon ? body.linearVelocity : body.GetPointVelocity(c.MuzzlePosition);
-            return dir * ammo.muzzleSpeed + shipVel;
+            return c.pivot.rotation * (Quaternion.Euler(-elevationDeg + pitch, yaw, 0f) * Vector3.forward);
         }
 
         // ------------------------------------------------------------------ wrecked guns
@@ -1219,6 +1222,7 @@ namespace SailingGame.Combat
         float rollRateBefore, kickEnd;
         bool kickLogged;
         Rigidbody body;
+        ShipHull smokeHull;
         ShipWake wake;
 
         int[] gunsOnSide;
@@ -1239,6 +1243,7 @@ namespace SailingGame.Combat
             if (instancedGuns && GetComponent<CannonInstancer>() == null) gameObject.AddComponent<CannonInstancer>();
             if (!Looks.Off && GetComponent<GunThaw>() == null) gameObject.AddComponent<GunThaw>();   // M14.8
             body = GetComponentInParent<Rigidbody>();
+            smokeHull = GetComponentInParent<ShipHull>();
             wake = GetComponentInParent<ShipWake>();
             int n = cannons.Length;
             fireAt = new float[n];
@@ -1523,8 +1528,8 @@ namespace SailingGame.Combat
                                                   ship, key, i * 1024 + p);
             }
             CannonballSystem.Instance?.GunFired(shotVolley[i]);
+            GunSmoke.Instance?.Shot(muzzle, ShotDirection(c, elev, 0f, yaw), shipVel, c.muzzleRadius, smokeHull);
             shotVolley[i] = 0;
-            GunSmoke.Instance?.Shot(muzzle, c.Direction, shipVel, c.muzzleRadius);
 
             // The gun kicks the ship back, and (fired high on the side) rolls it away from the shot.
             // The roll is given directly: the real kick is damped away by the hull before it shows

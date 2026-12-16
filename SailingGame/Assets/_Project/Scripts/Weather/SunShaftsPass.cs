@@ -42,7 +42,7 @@ namespace SailingGame.Weather
         public SunShaftsPass(Material material)
         {
             this.material = material;
-            renderPassEvent = RenderPassEvent.BeforeRenderingPostProcessing - 2;   // before the rain (RainPass)
+            renderPassEvent = RenderPassEvent.BeforeRenderingPostProcessing - 4;   // before the rain (RainPass)
         }
 
         public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)

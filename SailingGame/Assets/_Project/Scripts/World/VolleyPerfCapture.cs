@@ -10,8 +10,8 @@ namespace SailingGame.World
     /// <summary>
     /// -captureVolley (2026-12-11, GitHub #72 «FPS: просідання під час залпів»): the player's ship fires her starboard
     /// broadside again and again (the reload skipped) with the camera held close over that side looking out along the
-    /// shot, and perf.log gets one line per window: "volley &lt;variant&gt;" (6 s from the order) and "quiet &lt;variant&gt;"
-    /// (4 s before it, the smoke of the last one still drifting). Variants, 2 broadsides each (-volleyRepeats), any subset by -volleyOnly: the full scene, the gun
+    /// shot, and perf.log gets one line per window: "volley &lt;variant&gt;" (4 s from the order) and "quiet &lt;variant&gt;"
+    /// (2 s before it). Each measured salvo starts with clear smoke. Variants, 2 broadsides each (-volleyRepeats), any subset by -volleyOnly: the full scene, the gun
     /// smoke not drawn, the night glow list empty, the aiming fans off, the full scene again. A diagnostic only.
     /// </summary>
     public static class VolleyPerfCapture
@@ -30,16 +30,23 @@ namespace SailingGame.World
             var ship = player.transform;
             int wasSync = QualitySettings.vSyncCount;
             QualitySettings.vSyncCount = 0;
+            var args = System.Environment.GetCommandLineArgs();
+            int sideArg = System.Array.IndexOf(args, "-volleySide");
+            bool port = sideArg >= 0 && sideArg + 1 < args.Length && args[sideArg + 1].Equals("port", System.StringComparison.OrdinalIgnoreCase);
+            Broadside side = port ? Broadside.Port : Broadside.Starboard;
+            float viewSide = port ? -1f : 1f;
 
-            // the camera close over her starboard side, a little abaft, looking out and a little forward along the shot
+            // Look across the complete firing side from near the water, rather than along the barrel axes.
             cam.Director = dt =>
             {
                 Vector3 f = Vector3.ProjectOnPlane(ship.forward, Vector3.up).normalized, r = Vector3.Cross(Vector3.up, f);
-                Vector3 at = ship.position + r * 14f - f * 22f + Vector3.up * 13f;
-                Vector3 look = ship.position + r * 140f + f * 25f;
-                return new CameraPose(at, Quaternion.LookRotation(look - at, Vector3.up), 50f);
+                Vector3 at = ship.position + r * (49f * viewSide) - f * 6f + Vector3.up * 12f;
+                Vector3 look = ship.position + r * (5f * viewSide) + Vector3.up * 10f;
+                return new CameraPose(at, Quaternion.LookRotation(look - at, Vector3.up), 56f);
             };
-            var readyAt = typeof(ShipCannons).GetField("readyAt", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            const System.Reflection.BindingFlags reloadFields = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var readyAt = typeof(ShipCannons).GetField("readyAt", reloadFields);
+            var singleReady = typeof(ShipCannons).GetField("singleReady", reloadFields);
 
             var variants = new List<(string name, System.Action off, System.Action on)>
             {
@@ -50,16 +57,21 @@ namespace SailingGame.World
                 ("full again", null, null),
             };
             // -volleyOnly full,aim: only the variants whose names start so; -volleyRepeats N: broadsides per variant (2)
-            var args = System.Environment.GetCommandLineArgs();
             int oi = System.Array.IndexOf(args, "-volleyOnly");
             if (oi >= 0 && oi + 1 < args.Length)
             {
                 var only = args[oi + 1].Split(',');
+                if (System.Array.Exists(only, name => name.Equals("powder", System.StringComparison.OrdinalIgnoreCase)))
+                    variants.Insert(1, ("powder off", () => PowderShown(false), () => PowderShown(true)));
+                if (System.Array.Exists(only, name => name.Equals("sprites", System.StringComparison.OrdinalIgnoreCase)))
+                    variants.Insert(1, ("sprites off", () => SpritesShown(false), () => SpritesShown(true)));
+                if (System.Array.Exists(only, name => name.Equals("resolution", System.StringComparison.OrdinalIgnoreCase)))
+                    variants.Insert(1, ("resolution full", () => SpriteHalfResolution(false), () => SpriteHalfResolution(true)));
                 variants.RemoveAll(v => System.Array.FindIndex(only, o => v.name.StartsWith(o, System.StringComparison.OrdinalIgnoreCase)) < 0);
             }
             int ri = System.Array.IndexOf(args, "-volleyRepeats");
             int Repeats = ri >= 0 && ri + 1 < args.Length && int.TryParse(args[ri + 1], out int rr) ? Mathf.Max(1, rr) : 2;
-            monitor.Note($"=== volley capture: {player.name}, {Repeats} starboard broadsides per variant, {QualitySettings.vSyncCount} vsync ===");
+            monitor.Note($"=== volley capture: {player.name}, {Repeats} {side} broadsides per variant, {QualitySettings.vSyncCount} vsync ===");
             foreach (var (name, off, on) in variants)
             {
                 off?.Invoke();
@@ -68,12 +80,18 @@ namespace SailingGame.World
                     monitor.RestartWindow();
                     yield return Wait(QuietWindow);
                     monitor.FlushNow("quiet " + name);
-                    if (readyAt?.GetValue(guns) is float[] ready) ready[(int)Broadside.Starboard] = 0f;
-                    bool fired = guns.Fire(Broadside.Starboard);
-                    if (!fired) Debug.LogWarning($"[VolleyPerf] {name}: won't fire — {guns.WontFireReason(Broadside.Starboard)}");
+                    float deadline = Time.realtimeSinceStartup + 8f;
+                    while (guns.RipplePending(side) && Time.realtimeSinceStartup < deadline)
+                        yield return null;
+                    GunSmoke.Instance?.ClearAll();
+                    if (readyAt?.GetValue(guns) is float[] ready) ready[(int)side] = 0f;
+                    if (singleReady?.GetValue(guns) is float[] perGunReady)
+                        System.Array.Fill(perGunReady, float.NegativeInfinity);
+                    bool fired = guns.Fire(side);
+                    if (!fired) Debug.LogWarning($"[VolleyPerf] {name}: won't fire — {guns.WontFireReason(side)}");
                     monitor.RestartWindow();
                     yield return Wait(VolleyWindow);
-                    monitor.FlushNow("volley " + name);
+                    monitor.FlushNow((fired ? "volley " : "skipped ") + name);
                 }
                 on?.Invoke();
             }
@@ -90,8 +108,24 @@ namespace SailingGame.World
 
         static readonly List<Renderer> hidden = new List<Renderer>();
 
+        static void PowderShown(bool on)
+        {
+            if (GunSmoke.Instance != null) GunSmoke.Instance.ShowPowderSmoke = on;
+        }
+
+        static void SpritesShown(bool on)
+        {
+            if (GunSmoke.Instance != null) GunSmoke.Instance.ShowJetSprites = on;
+        }
+
+        static void SpriteHalfResolution(bool on)
+        {
+            if (GunSmoke.Instance != null) GunSmoke.Instance.HalfResolutionJets = on;
+        }
+
         static void SmokeShown(bool on)
         {
+            PowderShown(on);
             if (on) { foreach (var r in hidden) if (r != null) r.enabled = true; hidden.Clear(); return; }
             if (GunSmoke.Instance == null) return;
             foreach (var r in GunSmoke.Instance.GetComponentsInChildren<Renderer>())
