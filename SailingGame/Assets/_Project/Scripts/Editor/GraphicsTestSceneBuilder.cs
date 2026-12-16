@@ -131,9 +131,10 @@ namespace SailingGame.EditorTools
 
         // Bon Homme Richard (Tools/Blender/ShipBuilder, ShipProjects/Bon_Homme_Richard): John Paul Jones's frigate, 1779, a
         // converted French East Indiaman; origin at the waterline. Since 2026-12-12 night a LOW frigate silhouette after the
-        // user's references (MECHANICS.md M13.8): low solid bulwark + open rail, open waist, keel 4.84 m under the WL (the
-        // underwater body x 0.72). 36 guns: 28 12-pdrs (the waist ones open), eight 9-pdrs on the forecastle and
-        // quarterdeck; the six 18-pdrs low aft are gone (no lower ports in any reference)
+        // user's references (MECHANICS.md M13.8): low solid bulwark + open rail, open waist. Since 2026-12-15 (issue #191)
+        // the waterline is the plan's again: keel 5.44 m under it (was 4.84: WL 6.72 over the keel, the underwater body
+        // x 0.72). 42 guns: 28 12-pdrs (the waist ones open), eight 9-pdrs on the forecastle and quarterdeck, six 18-pdrs
+        // low aft (back with the plan's waterline: sills 1.74 m over the water)
         const string RichardFolder = "Assets/_Project/Art/Ships/BonHommeRichard";
         static readonly ShipProfile Richard = new ShipProfile
         {
@@ -145,12 +146,12 @@ namespace SailingGame.EditorTools
             generatedFolder = RichardFolder + "/Generated",
             materialFolder = "Assets/_Project/Materials/Ships/BonHommeRichard",
             texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",   // shared textures
-            // draft = the lowest point under the waterline ([underwater] in the Blender log): 6.40 -> 4.84 m (2026-12-12
-            // night: WL 6.72 m over the old keel, the underwater body scaled x 0.72); deck = the top deck (forecastle,
-            // gangways, quarterdeck) 9.8-10.9 m over the old keel, 3.1 m over the WL amidships
-            draft = 4.84f, freeboardToDeck = 3.1f,
-            // the same share of the draft as before (3.96 / 6.40 = 0.62): 3.96 -> 3.0 m (proposal)
-            centerOfMassBelowWaterline = 3.0f,
+            // draft = the lowest point under the waterline: 4.84 -> 5.44 m (2026-12-15, #191: the plan's waterline, the
+            // keel as drawn; 2026-12-12 night: 6.40 -> 4.84, WL 6.72 and the underwater body x 0.72); deck = the top deck
+            // (forecastle, gangways, quarterdeck) 9.8-10.9 m over the keel: 3.1 -> 4.38 m over the WL amidships
+            draft = 5.44f, freeboardToDeck = 4.38f,
+            // the same share of the draft as before (0.62): 3.0 -> 3.37 m (proposal)
+            centerOfMassBelowWaterline = 3.37f,
             buoyancyFollowsHeel = true,
             // Complement at Flamborough Head (1779): ~380 (Wikipedia)
             crewMax = 380,

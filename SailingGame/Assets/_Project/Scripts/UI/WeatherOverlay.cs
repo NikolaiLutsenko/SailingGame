@@ -7,11 +7,8 @@ using UnityEngine.InputSystem;
 namespace SailingGame.UI
 {
     /// <summary>
-    /// Debug: F11 opens the weather window (the game goes on, so a change is seen at once). Since 2026-12-10 (the
-    /// user): the pre-battle menu's two dials (time of day; clouds and wind), then every number finely — the sun's
-    /// hour, the wind (direction, speed, drift, gusts, puffs), the clouds (coverage, cumulonimbus, their size, anvils,
-    /// the sun kept, life speed). A change in a battle marks its record (BattleRecorder.WeatherEdited): such battles stay
-    /// out of the AI's knowledge. Made by itself at start. MECHANICS.md M17.2.
+    /// F11 hosts live developer settings, including the pre-battle weather dials and fine weather controls.
+    /// Weather changes still mark the battle record. MECHANICS.md M17.2.
     /// </summary>
     public class WeatherOverlay : MonoBehaviour
     {
@@ -25,7 +22,23 @@ namespace SailingGame.UI
 
         readonly WeatherDials dials = new WeatherDials();
         WeatherSky sky;
-        float height = 700f;   // of the window (unscaled), from the last drawing
+        sealed class SettingsPage
+        {
+            public readonly string Name;
+            public readonly System.Func<float, float, float, float> Draw;
+            public Vector2 Scroll;
+            public float Height;
+
+            public SettingsPage(string name, System.Func<float, float, float, float> draw)
+            {
+                Name = name;
+                Draw = draw;
+            }
+        }
+
+        SettingsPage[] pages;
+        int selectedPage;
+        Vector2 pageListScroll;
 
         // The sun and the clouds re-bake the sky: applied at most every Step s; the battle's record is marked once
         // nothing has moved for Settle s
@@ -36,11 +49,11 @@ namespace SailingGame.UI
         string toRecord;
         const float Step = 0.2f, Settle = 0.5f;
 
-        GUIStyle text, bold, title, button;
+        GUIStyle text, bold, title, button, slotButton, lastSlotButton;
         readonly FrameTiming[] timing = new FrameTiming[1];
         float gpuMs;
 
-        const float W = 720f, Pad = 12f, Lh = 22f, LabelW = 96f, ValueW = 90f;
+        const float Width = 894f, SidebarWidth = 150f, Pad = 12f, Lh = 22f, LabelW = 96f, ValueW = 90f;
         static readonly Color Back = new Color(0.06f, 0.07f, 0.09f, 0.9f), Gold = new Color(1f, 0.85f, 0.45f),
                               Dim = new Color(0.55f, 0.6f, 0.66f), PanelBack = new Color(0.10f, 0.11f, 0.14f, 1f);
 
@@ -55,11 +68,18 @@ namespace SailingGame.UI
 
         /// <summary>True when the mouse (Input System position: origin at the bottom left) is over the window.</summary>
         public static bool Blocks(Vector2 mouseScreen) =>
-            IsOpen && (window.Contains(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y)) ||
-                       SeaOverlay.Blocks(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y)));
+            IsOpen && window.Contains(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y));
 
-        /// <summary>The window on the screen (GUI coordinates): the sea window (#164) stands beside it.</summary>
-        public static Rect Window => window;
+        void Awake()
+        {
+            pages = new[]
+            {
+                new SettingsPage("Збережені сцени", DrawScenes),
+                new SettingsPage("Погода", DrawWeather),
+                new SettingsPage("Хмари", DrawClouds),
+                new SettingsPage("Море", DrawSea)
+            };
+        }
 
         void Update()
         {
@@ -67,8 +87,10 @@ namespace SailingGame.UI
             var kb = Keyboard.current;
             if (kb != null && kb.f11Key.wasPressedThisFrame)
             {
-                IsOpen = !IsOpen;
-                GUIUtility.keyboardControl = 0;
+                if (IsOpen) Close();
+                else if (!MainMenu.Wanted && !QuickStart.Busy && !ShipSelectWindow.IsOpen && !SettingsWindow.IsOpen && !StatsWindow.IsOpen &&
+                         !BattleSummaryWindow.IsOpen && !ReplayPlayer.ListOpen)
+                    Open();
             }
             if (w == null) return;
             float now = Time.unscaledTime;
@@ -86,38 +108,139 @@ namespace SailingGame.UI
 
         void OnDisable() => IsOpen = false;
 
+        static void Open()
+        {
+            IsOpen = true;
+            GUIUtility.keyboardControl = 0;
+        }
+
+        internal static void Close()
+        {
+            IsOpen = false;
+            GUIUtility.keyboardControl = 0;
+        }
+
         // ------------------------------------------------------------------ drawing
 
         void OnGUI()
         {
             if (!IsOpen) return;
-            float k = Mathf.Clamp(Screen.height / 1080f, 0.6f, 1.5f);
-            k = Mathf.Min(k, (Screen.height - 20f) / height);   // the whole window on the screen
+            int oldDepth = GUI.depth;
+            GUI.depth = -110;
+            float k = Mathf.Min(Mathf.Clamp(Screen.height / 1080f, 0.6f, 1.5f), (Screen.width - 32f) / Width);
             if (text == null)
             {
                 text = new GUIStyle(GUI.skin.label) { fontSize = 13, wordWrap = false, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(0, 0, 0, 0) };
                 bold = new GUIStyle(text) { fontStyle = FontStyle.Bold };
                 title = new GUIStyle(bold) { fontSize = 16 };
                 button = new GUIStyle(GUI.skin.button) { fontSize = 13, padding = new RectOffset(8, 8, 2, 2) };
+                slotButton = new GUIStyle(button) { alignment = TextAnchor.MiddleLeft, wordWrap = true };
+                lastSlotButton = new GUIStyle(slotButton) { fontStyle = FontStyle.Bold };
+                lastSlotButton.normal.textColor = lastSlotButton.hover.textColor = Gold;
             }
-            float x0 = 16f, y0 = Mathf.Max(10f, Mathf.Min(130f, Screen.height - height * k - 10f));   // below the controls hint
-            window = new Rect(x0, y0, W * k, height * k);
+            float x0 = 16f, y0 = Mathf.Clamp(Screen.height * 0.08f, 10f, 90f);
+            float height = (Screen.height - y0 - 16f) / k;
+            window = new Rect(x0, y0, Width * k, height * k);
             var keep = GUI.color;
             var oldMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.TRS(new Vector3(x0, y0, 0f), Quaternion.identity, new Vector3(k, k, 1f));
-            GUI.color = Back;
-            GUI.DrawTexture(new Rect(0f, 0f, W, height), HudIcons.White);
-            GUI.color = Color.white;
-            height = Draw(WeatherSystem.Instance, Pad, Pad, W - 2f * Pad) + Pad;
+            Fill(new Rect(0f, 0f, Width, height), Back);
+            Label(new Rect(Pad, Pad, Width - 2f * Pad, Lh), "Дев-налаштування · F11", title, Color.white);
+
+            float top = Pad + Lh + Pad;
+            float bodyHeight = height - top - Pad;
+            PadNav.Layer(PadNav.DevSettingsLayer);
+            DrawPageList(new Rect(Pad, top, SidebarWidth, bodyHeight));
+
+            float contentX = 2f * Pad + SidebarWidth;
+            var content = new Rect(contentX, top, Width - contentX - Pad, bodyHeight);
+            var page = pages[selectedPage];
+            float contentWidth = content.width - 18f; // room for the scrollbar when the page grows
+            int first = PadNav.Count;
+            page.Scroll = GUI.BeginScrollView(content, page.Scroll, new Rect(0f, 0f, contentWidth, page.Height));
+            page.Height = page.Draw(0f, 0f, contentWidth) + Pad;
+            GUI.EndScrollView();
+            PadNav.KeepInView(ref page.Scroll, content, first);
             GUI.matrix = oldMatrix;
+            GUI.depth = oldDepth;
             GUI.color = keep;
         }
 
-        /// <summary>Lays the window out from (x, y); returns the bottom.</summary>
-        float Draw(WeatherSystem ws, float x, float y, float width)
+        void DrawPageList(Rect area)
         {
-            Label(new Rect(x, y, width, Lh * 1.2f), "WEATHER  ·  F11", title, Color.white);
-            y += Lh * 1.4f;
+            const float row = Lh + 6f;
+            float innerWidth = area.width - 16f;
+            int first = PadNav.Count;
+            pageListScroll = GUI.BeginScrollView(area, pageListScroll, new Rect(0f, 0f, innerWidth, pages.Length * row));
+            for (int i = 0; i < pages.Length; i++)
+            {
+                GUI.color = selectedPage == i ? Gold : Color.white;
+                if (PadNav.Button(new Rect(0f, i * row, innerWidth, row - 4f), pages[i].Name, button) && selectedPage != i)
+                {
+                    selectedPage = i;
+                    GUIUtility.keyboardControl = 0;
+                }
+            }
+            GUI.color = Color.white;
+            GUI.EndScrollView();
+            PadNav.KeepInView(ref pageListScroll, area, first);
+        }
+
+        float DrawScenes(float x, float y, float width)
+        {
+            bool quick = PadNav.Toggle(new Rect(x, y, width, Lh), QuickStart.Enabled, "Швидкий старт з останньої сцени", GUI.skin.toggle);
+            if (quick != QuickStart.Enabled) QuickStart.Enabled = quick;
+            y += Lh + 4f;
+            bool record = PadNav.Toggle(new Rect(x, y, width, Lh), QuickStart.Recording,
+                $"Зберігати останні бої (до {QuickStart.MaxSlots})", GUI.skin.toggle);
+            if (record != QuickStart.Recording) QuickStart.Recording = record;
+            y += Lh + Pad;
+
+            var slots = QuickStart.Slots;
+            if (slots.Count == 0)
+            {
+                Label(new Rect(x, y, width, Lh), "Перший бій, розпочатий у вікні «Новий бій», з’явиться тут.", text, Dim);
+                return y + Lh;
+            }
+
+            const float actionWidth = 36f, gap = 6f;
+            float labelWidth = width - 2f * (actionWidth + gap);
+            QuickStart.Slot play = null, pin = null, drop = null;
+            for (int i = 0; i < slots.Count; i++)
+            {
+                var slot = slots[i];
+                var style = slot.id == QuickStart.LastPlayed ? lastSlotButton : slotButton;
+                var label = new GUIContent($"{i + 1}. {slot.label}" + (string.IsNullOrEmpty(slot.when) ? "" : $" · {slot.when}"));
+                float rowHeight = Mathf.Max(34f, style.CalcHeight(label, labelWidth));
+                if (PadNav.Button(new Rect(x, y, labelWidth, rowHeight), label, style)) play = slot;
+                if (PadNav.Button(new Rect(x + labelWidth + gap, y, actionWidth, rowHeight),
+                    new GUIContent(slot.pinned ? "★" : "☆", slot.pinned ? "Відкріпити" : "Закріпити"), button)) pin = slot;
+                if (PadNav.Button(new Rect(x + width - actionWidth, y, actionWidth, rowHeight),
+                    new GUIContent("✕", "Видалити"), button)) drop = slot;
+                y += rowHeight + gap;
+            }
+            if (pin != null) QuickStart.Pin(pin, !pin.pinned);
+            if (drop != null) QuickStart.Delete(drop);
+            if (play != null && !QuickStart.Busy)
+            {
+                Close();
+                QuickStart.Play(play);
+            }
+            return y;
+        }
+
+        float DrawSea(float x, float y, float width)
+        {
+            var sea = SeaOverlay.Instance;
+            if (sea != null && sea.isActiveAndEnabled) return sea.DrawSettings(x, y, width);
+            Label(new Rect(x, y, width, Lh), "No ocean", text, Dim);
+            return y + Lh;
+        }
+
+        /// <summary>Lays out the weather controls from (x, y) and returns the bottom.</summary>
+        float DrawWeather(float x, float y, float width)
+        {
+            var ws = WeatherSystem.Instance;
             var db = ws != null ? ws.database : null;
             if (ws == null || db == null || ws.Selection.state == null)
             {
@@ -225,10 +348,18 @@ namespace SailingGame.UI
             windMoved |= Tuned(x, ref y, width, "Puffs", ref tune.puffStrength, 0f, 1f, v => $"+{v * 100f:F0}%");
             windMoved |= Tuned(x, ref y, width, "Puff share", ref tune.puffCoverage, 0f, 1f, v => $"{v * 100f:F0}% sea");
             if (windMoved) { ws.TuneWind(tune); Edited("wind"); }
+            return y;
+        }
 
-            // The clouds: how many of each kind (the cloudiness level's until the next weather)
-            Section(x, ref y, width, "CLOUDS");
-            var look = cloudsPending ? pendingLook : s.clouds;
+        float DrawClouds(float x, float y, float width)
+        {
+            var ws = WeatherSystem.Instance;
+            if (ws == null || ws.Selection.state == null)
+            {
+                Label(new Rect(x, y, width, Lh), "No weather yet", text, Dim);
+                return y + Lh;
+            }
+            var look = cloudsPending ? pendingLook : ws.Snapshot.clouds;
             bool lookMoved = false;
             lookMoved |= Tuned(x, ref y, width, "Cover", ref look.coverage, 0f, 1f, v => $"{v * 100f:F0}%");
             lookMoved |= Tuned(x, ref y, width, "Storms", ref look.storms, 0f, 8f, v => $"{v:F1} / 80 km");

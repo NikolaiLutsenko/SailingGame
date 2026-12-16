@@ -476,7 +476,7 @@ namespace SailingGame.UI
             var d = e.player.GetComponent<ShipDamage>();
             var c = e.player.GetComponent<ShipCannons>();
             int guns = c != null ? c.cannons.Length : 0;
-            return $"{guns} гармат · екіпаж {(d != null ? d.crewMax : 0)} · корпус {(d != null ? d.hullHPMax : 0):F0} HP";
+            return $"{guns} гармат · екіпаж {(d != null ? d.crewMax : 0)} · борт {(d != null ? d.ArmourMax(ShipDamage.HullPart.Port) : 0):F0} HP · структура {(d != null ? d.StructureMax : 0):F0} HP";
         }
 
         const string RandomTitle = "Випадковий";

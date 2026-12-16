@@ -6,19 +6,19 @@ using UnityEngine;
 namespace SailingGame.UI
 {
     /// <summary>
-    /// Debug (#164): the sea window beside F11's weather window — the swell (height, period, direction, spread), the wind
+    /// Debug (#164): F11's sea settings — the swell (height, period, direction, spread), the wind
     /// sea's height, the hulls' roll from the waves — and how the player's ship moves over the last 30 s, to compare one
     /// setting with another. A change marks the battle's record as the weather's does (out of the AI's knowledge).
     /// MECHANICS.md M8.11.
     /// </summary>
     public class SeaOverlay : MonoBehaviour
     {
-        static Rect window;
-        const float W = 460f, Pad = 12f, Lh = 22f, LabelW = 120f, ValueW = 110f;
-        static readonly Color Back = new Color(0.06f, 0.07f, 0.09f, 0.9f), Gold = new Color(1f, 0.85f, 0.45f),
+        public static SeaOverlay Instance { get; private set; }
+
+        const float Lh = 22f, LabelW = 120f, ValueW = 110f;
+        static readonly Color Gold = new Color(1f, 0.85f, 0.45f),
                               Dim = new Color(0.55f, 0.6f, 0.66f);
-        GUIStyle text, bold, title, button;
-        float height = 400f;
+        GUIStyle text, bold, button;
         float lastEdit = -10f, lastZones = -10f;
         bool toRecord, zonesPending;
 
@@ -32,8 +32,6 @@ namespace SailingGame.UI
         ShipBuoyancy playerFloats;
         ShipHelmControl playerHelm;
 
-        public static bool Blocks(Vector2 guiPoint) => WeatherOverlay.IsOpen && window.Contains(guiPoint);
-
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Create()
         {
@@ -41,6 +39,13 @@ namespace SailingGame.UI
             var go = new GameObject("Sea Overlay");
             DontDestroyOnLoad(go);
             go.AddComponent<SeaOverlay>();
+        }
+
+        void Awake() => Instance = this;
+
+        void OnDestroy()
+        {
+            if (Instance == this) Instance = null;
         }
 
         void Update()
@@ -130,36 +135,14 @@ namespace SailingGame.UI
         public string MotionLine() => System.FormattableString.Invariant(
             $"heave σ {Sigma(heave):F2} m · pitch σ {Sigma(pitch):F2}° · roll σ {Sigma(roll):F2}° · speed σ {Sigma(speed):F2} (through water {Sigma(way):F2}) m/s · heading σ {Sigma(heading, true):F2}°  ({count / 10f:F0} s)");
 
-        void OnGUI()
+        internal float DrawSettings(float x, float y, float width)
         {
-            if (!WeatherOverlay.IsOpen) return;
-            float k = Mathf.Clamp(Screen.height / 1080f, 0.6f, 1.5f);
             if (text == null)
             {
                 text = new GUIStyle(GUI.skin.label) { fontSize = 13, wordWrap = false, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(0, 0, 0, 0) };
                 bold = new GUIStyle(text) { fontStyle = FontStyle.Bold };
-                title = new GUIStyle(bold) { fontSize = 16 };
                 button = new GUIStyle(GUI.skin.button) { fontSize = 13, padding = new RectOffset(8, 8, 2, 2) };
             }
-            var weather = WeatherOverlay.Window;
-            float x0 = weather.width > 0f ? weather.xMax + 12f : 16f, y0 = weather.width > 0f ? weather.y : 130f;
-            if (x0 + W * k > Screen.width) x0 = Mathf.Max(0f, Screen.width - W * k - 8f);
-            window = new Rect(x0, y0, W * k, height * k);
-            var keep = GUI.color;
-            var oldMatrix = GUI.matrix;
-            GUI.matrix = Matrix4x4.TRS(new Vector3(x0, y0, 0f), Quaternion.identity, new Vector3(k, k, 1f));
-            GUI.color = Back;
-            GUI.DrawTexture(new Rect(0f, 0f, W, height), HudIcons.White);
-            GUI.color = Color.white;
-            height = Draw(Pad, Pad, W - 2f * Pad) + Pad;
-            GUI.matrix = oldMatrix;
-            GUI.color = keep;
-        }
-
-        float Draw(float x, float y, float width)
-        {
-            Label(new Rect(x, y, width, Lh * 1.2f), "SEA  ·  #164", title, Color.white);
-            y += Lh * 1.4f;
             var ocean = OceanFFT.Instance;
             if (ocean == null) { Label(new Rect(x, y, width, Lh), "No ocean", text, Dim); return y + Lh; }
             var sw = ocean.CurrentSwell;

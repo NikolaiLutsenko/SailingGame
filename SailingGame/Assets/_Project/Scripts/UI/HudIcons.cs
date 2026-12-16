@@ -9,7 +9,7 @@ namespace SailingGame.UI
     /// </summary>
     public static class HudIcons
     {
-        static Texture2D gun, round, chain, grape, white, crew, flame, hammer, leak;
+        static Texture2D gun, round, chain, grape, white, crew, flame, hammer, leak, drop;
 
         public static Texture2D White => white != null ? white : white = Texture2D.whiteTexture;
 
@@ -111,6 +111,14 @@ namespace SailingGame.UI
             float line = Cover(Mathf.Abs(y - 38f) - 1.3f) * Cover(side);
             Color wave = new Color(0.75f, 0.9f, 1f, line);
             return Over(wave, Over(hole, Over(sea, wood)));
+        });
+
+        /// <summary>A drop of water (white: tint it with GUI.color): the water in her hold on the status panel.</summary>
+        public static Texture2D Drop => drop != null ? drop : drop = Make(64, 64, (x, y) =>
+        {
+            float d = float.MaxValue;
+            for (int k = 0; k <= 8; k++) { float t = k / 8f; d = Mathf.Min(d, Circle(x, y, 32f, 22f + 34f * t, 16f * (1f - t) + 0.5f)); }
+            return new Color(1f, 1f, 1f, Cover(d));
         });
 
         public static Texture2D Ammo(int kind) => kind switch { 1 => ChainShot, 2 => Grapeshot, _ => RoundShot };

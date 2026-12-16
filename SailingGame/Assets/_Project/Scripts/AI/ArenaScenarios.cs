@@ -557,8 +557,8 @@ namespace SailingGame.AI
                     break;
                 case Kind.Losing:
                     if (da == null || db == null) { Unstaged("no damage model"); return; }
-                    da.DamageHull(da.hullHPMax * 0.65f, "arena scenario", false);
-                    db.DamageHull(db.hullHPMax * 0.2f, "arena scenario", false);
+                    da.WearHullForScenario(0.65f);
+                    db.WearHullForScenario(0.2f);
                     if (variant == "fast") db.BreakRigForScenario(0.5f, -1, Vector3.zero);
                     else da.BreakRigForScenario(0.75f, -1, Vector3.zero);
                     M("ourSail", da.SailPower); M("herSail", db.SailPower);

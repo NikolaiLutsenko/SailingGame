@@ -138,7 +138,8 @@ function New-Entry([string]$kind, [string]$series, [string]$profile, [string]$pu
         kind = $kind; copy = $copy; series = $series; profile = $profile; purpose = $purpose
         prio = $prio[$kind]; waitPid = $PID; created = (Get-Date).ToString('o')
         proc = $null; procStart = $null; takenAt = $null; waitUntil = $null; reservedUntil = $null
-        minutes = if ($kind -in 'build', 'perf', 'series') { $Minutes }
+        minutes = if ($kind -in 'build', 'perf', 'series') { $Minutes };
+        buildKey = if ($kind -eq 'build') { "$copy-$(if ($Arguments -match '(^|\s)-dev(\s|$)') { 'dev' } else { 'release' })" }
     }
 }
 
@@ -309,6 +310,26 @@ function Split-Cell([string]$text, [int]$width) {
     , $lines
 }
 
+# Build progress: Unity reports no percent, so it is the time gone against the last successful builds of this copy.
+$timesDir = Join-Path (Split-Path $dir -Parent) 'build-times'
+function Get-BuildSeconds([string]$key) {
+    $f = Join-Path $timesDir "$key.txt"
+    if (Test-Path $f) { Get-Content $f | ForEach-Object { [int]$_ } }
+}
+function Add-BuildSeconds([string]$key, [int]$seconds) {
+    New-Item -ItemType Directory -Force $timesDir | Out-Null
+    $last = @(@(Get-BuildSeconds $key) + $seconds | Select-Object -Last 5)
+    Set-Content (Join-Path $timesDir "$key.txt") $last
+}
+# "~45%" of the median build; without history yet, the time gone (m:ss).
+function Get-Progress($h) {
+    if (-not ($h.buildKey -and $h.proc)) { return '' }
+    $gone = ((Get-Date) - [datetime]$h.takenAt).TotalSeconds
+    $past = @(Get-BuildSeconds $h.buildKey | Sort-Object)
+    if (-not $past.Count) { return '{0}:{1:00}' -f [math]::Floor($gone / 60), [math]::Floor($gone % 60) }
+    '~{0}%' -f [math]::Min(99, [math]::Floor(100 * $gone / [math]::Max(1, $past[[math]::Floor($past.Count / 2)])))
+}
+
 # Rows as a table no wider than the window. Column widths are fixed; the 0 ones share what is left equally.
 function Format-Table2([string[]]$head, [int[]]$cols, $rows, [int]$width) {
     $used = 2 + 3 * ($cols.Count - 1) + ($cols | Measure-Object -Sum).Sum
@@ -343,10 +364,12 @@ function Get-View([int]$width) {
     Enter-Guard
     try { $held = Get-Held; $waiters = Get-Waiters }
     finally { Exit-Guard }
+    # a running build's percent moves with no file change
+    $script:redrawSec = if ($held | Where-Object { $_.buildKey -and $_.proc }) { 5 } else { 60 }
     $lines = @('ЗАРАЗ ТРИМАЮТЬ')
     if ($held.Count) {
         $rows = @($held | Sort-Object takenAt, created | ForEach-Object {
-            , @($_.kind, (Get-CopyName $_.copy), $(if ($_.agent) { $_.agent } else { '?' }), (Get-Time $_.created), (Get-Time $_.takenAt), (Get-Limit $_), "$(Get-Purpose $_)  [$($_.id)]")
+            , @("$($_.kind) $(Get-Progress $_)", (Get-CopyName $_.copy), $(if ($_.agent) { $_.agent } else { '?' }), (Get-Time $_.created), (Get-Time $_.takenAt), (Get-Limit $_), "$(Get-Purpose $_)  [$($_.id)]")
         })
         $lines += Format-Table2 @('тип', 'копія', 'агент', 'поставлено', 'взято', 'таймаут', 'мета') @(6, 5, 5, 10, 10, 15, 0) $rows $width
     }
@@ -386,7 +409,7 @@ function Show-Watch {
         try {
             $now = "$width|$(Get-WatchState)"
             # redrawn on a change; once a minute anyway (a reservation or an age limit ends with no file change)
-            if ($now -ne $state -or ((Get-Date) - $drawn).TotalSeconds -ge 60) {
+            if ($now -ne $state -or ((Get-Date) - $drawn).TotalSeconds -ge $script:redrawSec) {
                 $view = Get-View $width
                 if (-not $Once) { Clear-Host }
                 Write-Host "Локи SailingGame · оновлено $((Get-Date).ToString('HH:mm:ss'))`n"
@@ -510,6 +533,9 @@ switch ($Command) {
                 [void]$p.WaitForExit(10000)
                 [Console]::Error.WriteLine("TIMEOUT: killed after $Minutes min: $Exe")
                 $code = 124
+            }
+            if ($Kind -eq 'build' -and $code -eq 0 -and $Exe -match 'Unity(\.exe)?$') {
+                Add-BuildSeconds $c.buildKey ((Get-Date) - [datetime]$c.takenAt).TotalSeconds
             }
         }
         finally { Remove-Held $c.id }

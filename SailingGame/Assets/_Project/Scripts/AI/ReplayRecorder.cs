@@ -36,6 +36,32 @@ namespace SailingGame.AI
             public string id, when, label, outcome;
             public float duration;
             public string version;
+            /// <summary>The player's own name for the record (empty: none). A named record is not cleaned away (Tools/cleanup.ps1).</summary>
+            public string name;
+        }
+
+        /// <summary>The battle whose record is being written now (null: none).</summary>
+        public static string RecordingId => Instance != null && Instance.file != null ? Instance.id : null;
+
+        public static string InfoPath(string id) => Path.Combine(Dir, $"replay_{id}.info.json");
+
+        /// <summary>Gives a record the player's name (empty: takes it away).</summary>
+        public static bool Rename(string id, string name)
+        {
+            try
+            {
+                var of = JsonUtility.FromJson<Info>(File.ReadAllText(InfoPath(id)));
+                of.name = name;
+                File.WriteAllText(InfoPath(id), JsonUtility.ToJson(of));
+                // the record still being written keeps its own copy and writes it again at the end
+                if (Instance != null && Instance.info != null && Instance.info.id == id) Instance.info.name = name;
+                return true;
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning($"[Replay] {id} not renamed: {e.Message}");
+                return false;
+            }
         }
 
         class Ship
@@ -122,7 +148,7 @@ namespace SailingGame.AI
 
         void WriteInfo()
         {
-            try { File.WriteAllText(Path.Combine(Dir, $"replay_{id}.info.json"), JsonUtility.ToJson(info)); }
+            try { File.WriteAllText(InfoPath(id), JsonUtility.ToJson(info)); }
             catch (System.Exception e) { Debug.LogWarning($"[Replay] {e.Message}"); }
         }
 
@@ -155,7 +181,8 @@ namespace SailingGame.AI
                 sb.Append("{\"i\":").Append(i);
                 Str("name", s.team.name); Int("role", s.role); Int("team", s.team.team);
                 Str("captain", s.ai != null && s.ai.enabled && s.ai.Captain != null ? s.ai.Captain.name : "");
-                if (s.team.Damage != null) { Num("hpMax", s.team.Damage.hullHPMax); Int("crewMax", s.team.Damage.crewMax); }
+                if (s.team.Damage != null) { Num("hpMax", s.team.Damage.StructureMax);
+                    if (s.guns != null) { Int("gp", s.guns.GunCount(Broadside.Port)); Int("gs", s.guns.GunCount(Broadside.Starboard)); } Int("crewMax", s.team.Damage.crewMax); }
                 sb.Append('}');
             }
             sb.Append(']');
@@ -211,7 +238,16 @@ namespace SailingGame.AI
             Num("ex", r.x); Num("ey", r.y); Num("ez", r.z);
             if (h != null) { Num("v", h.Speed); Num("h", h.HelmOrder); Num("rd", h.Rudder); }
             if (s.sails != null) Int("st", s.sails.Tier);
-            if (d != null) { Num("hp", d.HullHP); Int("cr", d.Crew); Num("fl", d.Flooding); Num("rg", d.SailPower); }
+            if (d != null)
+            {
+                Num("hp", d.StructureHP); Int("cr", d.Crew); Num("fl", d.Flooding); Num("rg", d.SailPower);
+                // 2026-12-15 (#187): her hull in parts (armour left 0..1: port, starboard, bow, stern; "av" marks a record that
+                // has them), the sail handlers and gunners left, the guns not wrecked a side
+                Int("av", 1); Num("a0", d.ArmourHealth(ShipDamage.HullPart.Port)); Num("a1", d.ArmourHealth(ShipDamage.HullPart.Starboard));
+                Num("a2", d.ArmourHealth(ShipDamage.HullPart.Bow)); Num("a3", d.ArmourHealth(ShipDamage.HullPart.Stern));
+                Int("dc", d.DeckCrewLeft); Int("gc", d.GunCrewLeft);
+                if (s.guns != null) { Int("g0", s.guns.AliveCount(Broadside.Port)); Int("g1", s.guns.AliveCount(Broadside.Starboard)); }
+            }
             if (s.fire != null && s.fire.Count > 0) Int("fi", s.fire.Count);
             if (s.masts != null)
             {

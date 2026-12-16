@@ -12,7 +12,8 @@ namespace SailingGame.UI
         bool showOurs = true, showTheirs = true;
         Vector2 listScroll;
         Material glMaterial;
-        GUIStyle text, bold, small, button, title, row, tag;
+        GUIStyle text, bold, small, button, title, row, tag, nameField, note;
+        const string RenameControl = "replayName";
         static readonly Color Back = new Color(0.04f, 0.05f, 0.07f, 0.86f), Mine = new Color(0.45f, 0.75f, 1f), His = new Color(1f, 0.5f, 0.4f),
             Ready = new Color(0.45f, 0.95f, 0.45f), Reloading = new Color(1f, 0.6f, 0.2f), Missed = new Color(1f, 0.85f, 0.2f);
         static readonly string[] AmmoUa = { "ядра", "книпелі", "картеч" };
@@ -28,6 +29,8 @@ namespace SailingGame.UI
             row = new GUIStyle(GUI.skin.button) { fontSize = 14, alignment = TextAnchor.MiddleLeft, clipping = TextClipping.Clip };
             row.padding.left = 10;
             tag = new GUIStyle(GUI.skin.label) { fontSize = 14, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+            note = new GUIStyle(GUI.skin.label) { fontSize = 13, alignment = TextAnchor.MiddleCenter };
+            nameField = new GUIStyle(GUI.skin.textField) { fontSize = 14, alignment = TextAnchor.MiddleLeft };
         }
 
         static void Fill(Rect r, Color c)
@@ -73,13 +76,41 @@ namespace SailingGame.UI
             var box = new Rect((sw - w) / 2f, (sh - h) / 2f, w, h);
             Fill(box, new Color(Back.r, Back.g, Back.b, 0.97f));
             GUI.Label(new Rect(box.x + 24f, box.y + 14f, 500f, 36f), "Повтори боїв", title);
-            GUI.Label(new Rect(box.x + 24f, box.y + 52f, w - 48f, 22f), "Бій, що йшов щойно, відкривається одразу; для старіших гра спершу робить їхню мапу. Записи, старші за 3 дні, прибираються.", small);
+            GUI.Label(new Rect(box.x + 24f, box.y + 52f, w - 48f, 22f), "Бій, що йшов щойно, відкривається одразу; для старіших гра спершу робить їхню мапу. Записи без назви, старші за 3 дні, прибираються самі.", small);
             var view = new Rect(box.x + 24f, box.y + 84f, w - 48f, h - 160f);
             listScroll = GUI.BeginScrollView(view, listScroll, new Rect(0f, 0f, view.width - 20f, list.Count * 40f));
-            string play = null;
+            string play = null, remove = null;
+            var e = Event.current;
+            // the name's field: Enter keeps, Esc drops (before the field takes the key)
+            if (renaming != null && e.type == EventType.KeyDown)
+            {
+                if (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter) { EndRename(true); e.Use(); }
+                else if (e.keyCode == KeyCode.Escape) { EndRename(false); e.Use(); }
+            }
+            // a row: the brush (the name), the record, the bin; the name being typed: the field, the tick (keep), the cross (drop)
+            const float brushW = 44f, delW = 76f, gap = 6f, keepW = 44f, cancelW = 44f;
+            float rowW = view.width - 24f, mainW = rowW - brushW - delW - 2f * gap;
             for (int i = 0; i < list.Count; i++)
             {
                 var r = list[i];
+                float y = i * 40f;
+                var nameR = new Rect(0f, y, brushW, 34f);
+                var delR = new Rect(rowW - delW, y, delW, 34f);
+                if (renaming == r.id)
+                {
+                    GUI.SetNextControlName(RenameControl);
+                    float fieldW = rowW - keepW - cancelW - 2f * gap;
+                    renameText = GUI.TextField(new Rect(0f, y, fieldW, 34f), renameText, 60, nameField);
+                    if (focusRename && e.type == EventType.Repaint) { GUI.FocusControl(RenameControl); focusRename = false; }
+                    if (renameText.Length == 0) Say(new Rect(10f, y + 6f, fieldW - 10f, 22f), "Назва запису (Enter — зберегти, Esc — скасувати; порожня — без назви)", small, new Color(1f, 1f, 1f, 0.5f));
+                    var keepR = new Rect(fieldW + gap, y, keepW, 34f);
+                    var dropR = new Rect(fieldW + keepW + 2f * gap, y, cancelW, 34f);
+                    if (GUI.Button(keepR, GUIContent.none, button)) EndRename(true);
+                    Icon(keepR, tickIcon ??= Drawn(Tick));
+                    if (GUI.Button(dropR, GUIContent.none, button)) EndRename(false);
+                    Icon(dropR, crossIcon ??= Drawn(Cross));
+                    continue;
+                }
                 string end = r.outcome switch
                 {
                     "player won" => "перемога",
@@ -89,13 +120,97 @@ namespace SailingGame.UI
                     _ => "не закінчено",
                 };
                 string len = r.duration > 0f ? ReplayChat.Clock(r.duration) : "—";
-                if (GUI.Button(new Rect(0f, i * 40f, view.width - 24f, 34f), $"{r.when}   {len}   {end}   ·   {r.label}", row)) play = r.id;
+                string named = string.IsNullOrEmpty(r.name) ? "" : $"«{r.name}»   ·   ";
+                if (GUI.Button(nameR, GUIContent.none, button)) BeginRename(r);
+                Icon(nameR, brushIcon ??= Drawn(Brush));
+                if (GUI.Button(new Rect(brushW + gap, y, mainW, 34f), $"{r.when}   {len}   {end}   ·   {named}{r.label}", row)) play = r.id;
+                if (Kept(r.id)) Say(delR, r.id == ReplayRecorder.RecordingId ? "пишеться" : "відкрито", note, new Color(1f, 1f, 1f, 0.5f));
+                else if (confirmDelete == r.id)
+                {
+                    // the second click deletes; a click anywhere else takes the question back
+                    if (e.type == EventType.MouseDown && !delR.Contains(e.mousePosition)) confirmDelete = null;
+                    var was = GUI.color;
+                    GUI.color = His;
+                    if (GUI.Button(delR, GUIContent.none, button)) remove = r.id;
+                    GUI.color = was;
+                    Icon(delR, tickIcon ??= Drawn(Tick));
+                }
+                else
+                {
+                    if (GUI.Button(delR, GUIContent.none, button)) { ForgetListAsks(); confirmDelete = r.id; }
+                    Icon(delR, binIcon ??= Drawn(Bin));
+                }
             }
             GUI.EndScrollView();
             if (list.Count == 0) GUI.Label(view, "Записів ще нема: зіграй бій, він запишеться сам.", text);
-            Say(new Rect(box.x + 24f, box.yMax - 60f, w - 220f, 40f), message, text, Missed);
-            if (GUI.Button(new Rect(box.xMax - 174f, box.yMax - 58f, 150f, 36f), "Закрити (Esc)", button)) CloseList();
-            if (play != null) Play(play);
+            int can = 0;
+            foreach (var r in list) if (!Kept(r.id)) can++;
+            float bx = box.xMax - 174f, by = box.yMax - 58f;
+            bool all = false;
+            if (confirmAll && can > 0)
+            {
+                Say(new Rect(box.x + 24f, box.yMax - 52f, w - 560f, 40f), $"Видалити всі записи ({can}), і названі теж? Повернути не вийде.", text, Missed);
+                var was = GUI.color;
+                GUI.color = His;
+                if (GUI.Button(new Rect(bx - 330f, by, 160f, 36f), "Так, видалити", button)) all = true;
+                GUI.color = was;
+                if (GUI.Button(new Rect(bx - 160f, by, 150f, 36f), "Ні", button)) confirmAll = false;
+            }
+            else
+            {
+                Say(new Rect(box.x + 24f, box.yMax - 52f, w - 400f, 40f), message, text, Missed);
+                if (can > 0 && GUI.Button(new Rect(bx - 160f, by, 150f, 36f), "Видалити всі", button)) { ForgetListAsks(); confirmAll = true; message = ""; }
+            }
+            if (GUI.Button(new Rect(bx, by, 150f, 36f), "Закрити (Esc)", button)) CloseList();
+            if (remove != null) DeleteOne(remove);
+            else if (all) DeleteAll();
+            else if (play != null) Play(play);
+        }
+
+        // The list's icons, drawn once as lines on a 32-pixel square (x right, y down): a brush to name, a bin to delete, a tick to confirm, a cross to take back.
+        Texture2D binIcon, tickIcon, brushIcon, crossIcon;
+        static readonly float[] Bin =
+        {
+            6, 9, 26, 9,   13, 9, 13, 6,   13, 6, 19, 6,   19, 6, 19, 9,          // the lid and its handle
+            9, 9, 10.5f, 27,   10.5f, 27, 21.5f, 27,   21.5f, 27, 23, 9,          // the body
+            13.5f, 13, 13.5f, 23,   18.5f, 13, 18.5f, 23,                         // the slits
+        };
+        static readonly float[] Brush =
+        {
+            27, 6, 17, 16,   25, 4, 15, 14,   25, 4, 27, 6,   15, 14, 17, 16,                              // the handle
+            15, 14, 10, 16,   10, 16, 8, 20,   8, 20, 5, 27,   5, 27, 12, 24,   12, 24, 16, 21,   16, 21, 17, 16,   // the hairs
+        };
+        static readonly float[] Cross = { 9, 9, 23, 23,   23, 9, 9, 23 };
+        static readonly float[] Tick = { 7, 17, 13, 24,   13, 24, 25, 9 };
+
+        static Texture2D Drawn(float[] lines)
+        {
+            const int n = 32;
+            const float half = 1.1f;
+            var t = new Texture2D(n, n, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
+            var px = new Color32[n * n];
+            for (int y = 0; y < n; y++)
+                for (int x = 0; x < n; x++)
+                {
+                    var p = new Vector2(x + 0.5f, y + 0.5f);
+                    float near = float.MaxValue;
+                    for (int k = 0; k + 3 < lines.Length; k += 4)
+                    {
+                        Vector2 a = new Vector2(lines[k], lines[k + 1]), b = new Vector2(lines[k + 2], lines[k + 3]), ab = b - a;
+                        float f = Mathf.Clamp01(Vector2.Dot(p - a, ab) / ab.sqrMagnitude);
+                        near = Mathf.Min(near, (p - (a + ab * f)).magnitude);
+                    }
+                    px[(n - 1 - y) * n + x] = new Color(1f, 1f, 1f, Mathf.Clamp01(half + 0.5f - near));
+                }
+            t.SetPixels32(px);
+            t.Apply(false, true);
+            return t;
+        }
+
+        static void Icon(Rect button, Texture2D icon)
+        {
+            const float size = 24f;
+            GUI.DrawTexture(new Rect(button.center.x - size / 2f, button.center.y - size / 2f, size, size), icon);
         }
 
         // ------------------------------------------------------------------ the panels
@@ -108,7 +223,7 @@ namespace SailingGame.UI
 
         void Panels(float sw, float sh, float u)
         {
-            const float gap = 10f, lineH = 104f, panelH = 250f;
+            const float gap = 10f, lineH = 104f, panelH = 326f;
             if (Event.current.type == EventType.Layout) panels.Clear();
             var line = new Rect(gap, sh - lineH - gap, sw - 2f * gap, lineH);
             Panel(line, u);
@@ -136,6 +251,8 @@ namespace SailingGame.UI
 
         string Who(int ship) => ship == 0 ? "Ти" : Enemy(ship) ? "Бот" : "Союзник";
 
+        readonly float[] planArmour = new float[4];
+
         void ShipPanel(Rect r, int i)
         {
             var s = data.ships[i];
@@ -149,7 +266,7 @@ namespace SailingGame.UI
             if (bot && !string.IsNullOrEmpty(p.mo)) name += " · " + p.mo;
             Say(new Rect(x, y, w, 22f), name, bold, Enemy(i) ? His : Mine);
             y += 22f;
-            string state = $"корпус {p.hp:F0}/{s.head.hpMax:F0} · люди {p.cr}/{s.head.crewMax} · вода {p.fl * 100f:F0}% · хід {p.v:F1} м/с · вітрила {p.st}/3";
+            string state = $"структура {p.hp:F0}/{s.head.hpMax:F0} · люди {p.cr}/{s.head.crewMax} · вода {p.fl * 100f:F0}% · хід {p.v:F1} м/с · вітрила {p.st}/3 · рангоут {p.rg * 100f:F0}%";
             int masts = 0;
             for (int m = p.md; m != 0; m >>= 1) masts += m & 1;
             if (masts > 0) state += $" · щогл збито {masts}";
@@ -158,6 +275,19 @@ namespace SailingGame.UI
             float h = small.CalcHeight(new GUIContent(state), w);
             GUI.Label(new Rect(x, y, w, h), state, small);
             y += h + 4f;
+            // Her hull in parts, her men and her guns at this second (#187; records since 2026-12-15)
+            if (p.av != 0)
+            {
+                float pw = Mathf.Min(200f, w * 0.5f), ph = pw * ShipStatusPanel.Aspect;
+                planArmour[0] = p.a0; planArmour[1] = p.a1; planArmour[2] = p.a2; planArmour[3] = p.a3;
+                ShipStatusPanel.Draw(new Rect(x, y + 2f, pw, ph), planArmour, s.head.hpMax > 0f ? Mathf.Clamp01(p.hp / s.head.hpMax) : 0f, null, -9f);
+                float tx = x + pw + 12f, tw = w - pw - 12f;
+                GUI.Label(new Rect(tx, y, tw, 20f), $"броня: Л {p.a0 * 100f:F0}% · П {p.a1 * 100f:F0}%", small);
+                GUI.Label(new Rect(tx, y + 17f, tw, 20f), $"ніс {p.a2 * 100f:F0}% · корма {p.a3 * 100f:F0}%", small);
+                GUI.Label(new Rect(tx, y + 34f, tw, 20f), $"матроси {p.dc} · каноніри {p.gc}", small);
+                GUI.Label(new Rect(tx, y + 51f, tw, 20f), $"гармати: Л {p.g0}/{s.head.gp} · П {p.g1}/{s.head.gs}", small);
+                y += Mathf.Max(ph + 4f, 72f) + 4f;
+            }
             for (int b = 0; b < 2; b++) y = SideRow(x, y, w, s, b, bot, p.vt == b + 1);
             if (!bot) return;
             int at = ReplayData.At(s.thoughts, clock);

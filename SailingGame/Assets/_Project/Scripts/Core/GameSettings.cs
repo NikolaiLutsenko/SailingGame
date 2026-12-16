@@ -49,9 +49,10 @@ namespace SailingGame.Core
             TextureKey = "Settings.TextureSize", PrepareMapKey = "Settings.PrepareNextMap", IslandKey = "Settings.IslandCoarseness",
             SeaAnisoKey = "Settings.SeaAniso", RestAnisoKey = "Settings.RestAniso", RippleKey = "Settings.RippleReach",
             ShipMirrorKey = "Settings.ShipMirror", IslandMirrorKey = "Settings.IslandMirror",
-            SmokeQualityKey = "Settings.SmokeQuality", SmokeMirrorKey = "Settings.SmokeMirror";
+            SmokeQualityKey = "Settings.SmokeQuality", SmokeMirrorKey = "Settings.SmokeMirror",
+            ShipPanelKey = "Settings.ShipPanelScale", MinimapKey = "Settings.MinimapScale";
 
-        static float volume = 1f;
+        static float volume = 1f, shipPanelScale = 1f, minimapScale = 1f;
         static bool vsync;
         static int antiAliasing = DefaultAntiAliasing, textureSize = 4096;
         static int seaAniso = 4, restAniso = 16;   // the sea 4x: the user's pick by eye (#118), ~0.6 ms under 16x
@@ -165,6 +166,22 @@ namespace SailingGame.Core
         }
 
         /// <summary>To the disk now, not at the game's exit (which a crash would skip).</summary>
+        /// <summary>The size of the ship's status panel (#189): times its own size, 4.5%-of-the-screen plan and all; in
+        /// steps of 5%.</summary>
+        public const float ShipPanelMin = 0.6f, ShipPanelMax = 1.6f;
+        public static float ShipPanelScale
+        {
+            get => shipPanelScale;
+            set { shipPanelScale = Mathf.Clamp(Mathf.Round(value * 20f) / 20f, ShipPanelMin, ShipPanelMax); PlayerPrefs.SetFloat(ShipPanelKey, shipPanelScale); }
+        }
+
+        /// <summary>The size of the battle minimap (#190): times its own size, in the same range and steps as the ship's panel.</summary>
+        public static float MinimapScale
+        {
+            get => minimapScale;
+            set { minimapScale = Mathf.Clamp(Mathf.Round(value * 20f) / 20f, ShipPanelMin, ShipPanelMax); PlayerPrefs.SetFloat(MinimapKey, minimapScale); }
+        }
+
         public static void Save()
         {
             PlayerPrefs.Save();
@@ -177,6 +194,7 @@ namespace SailingGame.Core
             string line = $"[settings] vsync {(vsync ? 1 : 0)} | anti-aliasing {(antiAliasing == SmaaOnly ? "SMAA" : antiAliasing + "x")} | textures {textureSize} | volume {volume * 100f:F0}% | next map ahead {(PrepareNextMap ? 1 : 0)} | islands coarser x{islandCoarseness}" +
                           $" | aniso sea {seaAniso}x rest {restAniso}x | ripples {(rippleReach == 0f ? "all" : rippleReach < 0f ? "off" : rippleReach.ToString("F0") + " m")}" +
                           $" | mirror ships {MirrorName(shipMirror)} islands {MirrorName(islandMirror)}" +
+                          $" | ship panel {shipPanelScale * 100f:F0}% minimap {minimapScale * 100f:F0}%" +
                           $" | smoke {smokeQuality} mirror {MirrorName(smokeMirror)}";
             Debug.Log(line);
             HitchLog.Write?.Invoke(line);
@@ -214,6 +232,8 @@ namespace SailingGame.Core
                 PlayerPrefs.Save();
             }
             ApplySmokeLaunchOptions(args);
+            shipPanelScale = Mathf.Clamp(PlayerPrefs.GetFloat(ShipPanelKey, 1f), ShipPanelMin, ShipPanelMax);
+            minimapScale = Mathf.Clamp(PlayerPrefs.GetFloat(MinimapKey, 1f), ShipPanelMin, ShipPanelMax);
 #if UNITY_EDITOR
             RestoreOnExit();
 #endif

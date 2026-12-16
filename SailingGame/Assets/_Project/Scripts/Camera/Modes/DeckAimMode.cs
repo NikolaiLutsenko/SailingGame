@@ -49,10 +49,13 @@ namespace SailingGame.CameraControl
         };
         [Tooltip("The camera is moved on this far towards the bow from where the shrouds put it, m")]
         public float towardBow = 1f;
-        [Tooltip("Field of view across the screen, degrees: every screen shape sees the same breadth of sea (the " +
-                 "height follows the screen; 35° = 20° high on 16:9)")]
+        [Tooltip("Field of view across the screen up to 16:9, degrees: all these screens see the same breadth of sea " +
+                 "(the height follows the screen; 35° = 20° high on 16:9)")]
         [Range(15f, 80f)] public float horizontalFov = 35f;
-        [Tooltip("Screens wider than 16:9 see the same breadth, so they look closer: the camera steps back across the " +
+        [Tooltip("The same on an ultrawide 21:9 screen (3440×1440), degrees: 55° = 25° high. Between 16:9 and 21:9 it " +
+                 "grows evenly, wider still the height stays as on 21:9")]
+        [Range(15f, 100f)] public float ultrawideFov = 55f;
+        [Tooltip("Where a wider screen still looks closer than 16:9 (its frame is lower in degrees): the camera steps back across the " +
                  "deck from the side it looks over, this share of the way that keeps the near rail as big as on 16:9 " +
                  "(1 = all of it, 0 = stays on the centre line)")]
         [Range(0f, 1.5f)] public float wideStepBack = 1f;
@@ -143,9 +146,22 @@ namespace SailingGame.CameraControl
             return new CameraPose(pos, frame * view, VerticalFov(ctx.Aspect));
         }
 
-        /// <summary>The camera's vertical field of view that gives <see cref="horizontalFov"/> across this screen.</summary>
-        float VerticalFov(float aspect) =>
-            2f * Mathf.Atan(Mathf.Tan(horizontalFov * 0.5f * Mathf.Deg2Rad) / Mathf.Max(aspect, 0.1f)) * Mathf.Rad2Deg;
+        const float Standard = 16f / 9f, Ultrawide = 3440f / 1440f;
+
+        /// <summary>
+        /// The field of view across a screen of this shape, degrees (#157): <see cref="horizontalFov"/> up to 16:9, evenly
+        /// up to <see cref="ultrawideFov"/> at 21:9, wider still the 21:9 height kept.
+        /// </summary>
+        float AcrossFov(float aspect)
+        {
+            if (aspect <= Ultrawide) return Mathf.Lerp(horizontalFov, ultrawideFov, Mathf.InverseLerp(Standard, Ultrawide, aspect));
+            return 2f * Mathf.Atan(Mathf.Tan(ultrawideFov * 0.5f * Mathf.Deg2Rad) * aspect / Ultrawide) * Mathf.Rad2Deg;
+        }
+
+        float TanHalfHeight(float aspect) => Mathf.Tan(AcrossFov(aspect) * 0.5f * Mathf.Deg2Rad) / Mathf.Max(aspect, 0.1f);
+
+        /// <summary>The camera's vertical field of view that gives <see cref="AcrossFov"/> across this screen.</summary>
+        float VerticalFov(float aspect) => 2f * Mathf.Atan(TanHalfHeight(aspect)) * Mathf.Rad2Deg;
 
         /// <summary>
         /// The look round within the side. Pushed on past its edge the view still turns, stiffly, on to the bow or
@@ -240,9 +256,9 @@ namespace SailingGame.CameraControl
             ShipHull hull = ctx.Hull;
             float zMin = hull != null ? hull.zMin : -20f, zMax = hull != null ? hull.zMax : 20f;
             float mid = (zMin + zMax) * 0.5f;
-            // A screen wider than 16:9 shows the same breadth closer up (zoom = aspect / 16:9): stepping back from
-            // the rail by that much keeps the rail and the shrouds as big in the frame as on 16:9
-            float zoom = Mathf.Max(1f, ctx.Aspect / (16f / 9f));
+            // A frame lower (in degrees) than on 16:9 shows everything closer up (zoom): stepping back from the rail by
+            // that much keeps the rail and the shrouds as big in the frame as on 16:9. None at the 55° of 21:9
+            float zoom = Mathf.Max(1f, TanHalfHeight(Standard) / TanHalfHeight(Mathf.Max(ctx.Aspect, Standard)));
             float halfMid = hull != null ? hull.HalfWidthAt(mid) : 5f;
             stepBack = Mathf.Min(halfMid * (zoom - 1f) * wideStepBack, halfMid * wideStepBackMax);
 
@@ -271,7 +287,7 @@ namespace SailingGame.CameraControl
                     // The rail at the mast seen shroudEdge of the half-width off the view's centre (from where the camera
                     // stands across the deck)
                     float half = (hull != null ? hull.HalfWidthAt(mast) : 5f) + stepBack;
-                    float off = half * Mathf.Tan(horizontalFov * 0.5f * Mathf.Deg2Rad * shroudEdge);
+                    float off = half * Mathf.Tan(AcrossFov(ctx.Aspect) * 0.5f * Mathf.Deg2Rad * shroudEdge);
                     z = mast + (mid >= mast ? off : -off);
                 }
                 z += bow * (towardBow + shiftBow);
@@ -363,7 +379,7 @@ namespace SailingGame.CameraControl
             float worst = 90f;
             nearDist = float.PositiveInfinity;
             nearZ = float.NaN;
-            float halfFov = horizontalFov * 0.5f;
+            float halfFov = AcrossFov(ctx.Aspect) * 0.5f;
             for (int s = -1; s <= 1; s += 2)
             {
                 float camX = centre + s * off;
@@ -452,7 +468,7 @@ namespace SailingGame.CameraControl
             ShipHull hull = ctx.Hull;
             float centre = hull != null ? hull.centerX : 0f;
             float off = Mathf.Abs(spot.x - centre) - stepBack;
-            float across = Mathf.Tan((horizontalFov * 0.5f + GunClear) * Mathf.Deg2Rad);
+            float across = Mathf.Tan((AcrossFov(ctx.Aspect) * 0.5f + GunClear) * Mathf.Deg2Rad);
             float tanHalf = Mathf.Tan(VerticalFov(ctx.Aspect) * 0.5f * Mathf.Deg2Rad);
             float worst = 0f;
             for (int s = -1; s <= 1; s += 2)
