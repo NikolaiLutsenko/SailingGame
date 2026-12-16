@@ -37,7 +37,7 @@ RWTexture2D<float2> _Field;       // complex field for the FFT (in place)
 Texture2D<float2> _FieldIn;
 RWTexture2D<float2> _FieldOut;
 
-Texture2D<float4> _StateIn;       // h, previous h, foam, -   (what the ocean shader reads)
+Texture2D<float4> _StateIn;       // h, previous h, foam, blast calm (what the ocean shader reads)
 RWTexture2D<float4> _StateOut;
 Texture2D<float> _HullPrev;
 RWTexture2D<float> _HullOut;
@@ -192,6 +192,7 @@ void Apply(uint3 id : SV_DispatchThreadID)
     float2 f = InGrid(s0) ? _FieldIn[s0] : 0;
     float4 prev = InGrid(s0) ? _StateIn[s0] : 0;
     float2 hull = _HullDeltaIn[c];
+    float blastCalm = max(0.0, prev.w - _Dt / 0.65);
 
     f.x += hull.x * _SourceScale;
 
@@ -204,6 +205,8 @@ void Apply(uint3 id : SV_DispatchThreadID)
         float4 ib = _Impulses[n * 2 + 1];
         float2 d = wp - ia.xy;
         float r = length(d);
+        // Flatten the short wind waves inside the new ring. Overlapping shots refresh the mask.
+        blastCalm = max(blastCalm, 1.0 - smoothstep(0.55 * ib.y, ib.z, r));
         float kw = 2.0 * PI / ib.y;
         float s = r - ib.z;
         // Smooth envelope (narrow spectrum: few short waves to lag behind inside the ring); the centre stays calm
@@ -229,7 +232,7 @@ void Apply(uint3 id : SV_DispatchThreadID)
     float foam = prev.z * exp(-_Dt * _FoamDecay)
                + _FoamGain * _Dt * (max(0.0, push - 0.35) * 0.6 + max(0.0, rise - 1.0) * 0.4);
     _FieldOut[c] = f;
-    _StateOut[c] = float4(f.x, prev.x, saturate(foam) * sponge, 0);
+    _StateOut[c] = float4(f.x, prev.x, saturate(foam) * sponge, blastCalm);
 }
 
 [numthreads(64, 1, 1)]

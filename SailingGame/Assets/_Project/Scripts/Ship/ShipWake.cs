@@ -111,8 +111,7 @@ namespace SailingGame.Ship
                 overlap += blast.height * distanceWeight * distanceWeight * timeWeight;
             }
             height *= BlastHeightScale * Mathf.Clamp01(1f - overlap / (BlastOverlapCeiling * height));
-            if (height <= 0f) return;
-            recentBlasts.Enqueue((position, now, height));
+            if (height > 0f) recentBlasts.Enqueue((position, now, height));
 
             impulses[impulseCount * 2] = new Vector4(position.x, position.y, d.x, d.y);
             impulses[impulseCount * 2 + 1] = new Vector4(height, wavelength, wavelength * 1.5f, Mathf.Clamp01(bias));
