@@ -46,7 +46,7 @@ Texture2D<float2> _HullDeltaIn;
 
 float4x4 _WorldToHull;
 float4 _HullA;           // zMin, zMax, keelY, waterlineY (hull local)
-float4 _HullB;           // centerX, max depth
+float4 _HullB;           // centerX, max depth, bow sign, midship half-width
 float4 _HullWidths[4];   // 16 half widths along the length (waterline)
 
 Texture2DArray<float4> _OceanDisp;
@@ -102,6 +102,11 @@ void HullDepth(uint3 id : SV_DispatchThreadID)
     _HullOut[id.xy] = d;
     float delta = _HullValid > 0.5 ? clamp(d - prev, -0.2, 0.2) : 0.0;
     delta *= delta < 0.0 ? _SinkScale : 1.0;
+    // Mute the narrow central source near the stern. The flanks still drive the outgoing wake.
+    float fromStern = _HullB.z > 0.0 ? t : 1.0 - t;
+    float stern = 1.0 - smoothstep(0.05, 0.28, fromStern);
+    float center = 1.0 - smoothstep(0.25, 0.72, ax / max(0.1, _HullB.w));
+    delta *= 1.0 - 0.82 * stern * center;
     float obstruction = smoothstep(-0.6, 0.0, edge);
     _HullDelta[id.xy] = float2(delta, obstruction);
 }

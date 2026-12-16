@@ -275,7 +275,7 @@ namespace SailingGame.Ship
             // --- Hull: how deep it sits in the water at each cell, and the change since the last step
             compute.SetMatrix("_WorldToHull", hull.transform.worldToLocalMatrix);
             compute.SetVector("_HullA", new Vector4(hull.zMin, hull.zMax, hull.keelY, hull.waterlineY));
-            compute.SetVector("_HullB", new Vector4(hull.centerX, hull.Draft + 0.5f, 0f, 0f));
+            compute.SetVector("_HullB", new Vector4(hull.centerX, hull.Draft + 0.5f, hull.bowSign, hull.HalfWidthAt((hull.zMin + hull.zMax) * 0.5f)));
             for (int i = 0; i < 4; i++)
             {
                 float W(int s) => hull.halfWidths != null && s < hull.halfWidths.Length ? hull.halfWidths[s] : 0f;
