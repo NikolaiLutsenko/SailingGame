@@ -116,8 +116,13 @@ namespace SailingGame.Ship
         /// <summary>How far its clews and foot are hauled up to the yard, by the share set (1 = up at the yard); eased only at the set end.</summary>
         /// <summary>A staysail furled in its own canvas lies along this share of its stay from the tack (2 m at least).</summary>
         public const float HeapShareOfStay = 0.4f;
-        /// <summary>The length of a staysail's heap along its stay, m.</summary>
+        /// <summary>The final share of a staysail's travel spent tucking its loose edge into the heap.</summary>
+        const float StaysailTuckShare = 0.055f;
+        const float StaysailHeapLengthScale = 1.3f, StaysailHeapThicknessScale = 0.7f;
+        /// <summary>Reference heap length along the stay, m, before shaping its proportions.</summary>
         public static float HeapLength(float luff) => math.min(math.max(HeapShareOfStay * luff, 2f), luff);
+        /// <summary>The head gets a start along the stay before the sheet takes the clew out across the wind.</summary>
+        public static float StaysailClewSpread(float deployed) => deployed * math.smoothstep(0.075f, 0.31f, deployed);
         /// <summary>
         /// A fore-and-aft sail furled in its own canvas, how much of the cloth at q (0..1, the order it comes out in) is
         /// still in the heap when <paramref name="deployed"/> of it is out (SailCanvas.shader: the same).
@@ -597,6 +602,42 @@ namespace SailingGame.Ship
             return o + dir * along + side * (off + 0.75f * radius * taper) + d * rho;
         }
 
+        static float StaysailHeapAlong(float cloth)
+        {
+            // Most of the cloth fits in the wide foot. Only the last part reaches up the thin sleeve.
+            float square = cloth * cloth;
+            float fourth = square * square;
+            return 0.17f * cloth + 0.83f * fourth * fourth;
+        }
+
+        static float3 StaysailHeapPoint(in SailFrame f, float3 dir, float heapLen, float cloth, float t, float left, float leftRoot, float packed)
+        {
+            float3 side = math.normalizesafe(new float3(0f, -1f, 0f) + dir * dir.y, new float3(0f, 0f, -1f));
+            float3 across = math.cross(dir, side);
+            float k = StaysailHeapAlong(cloth);
+            float3 centre = f.p0 + dir * (k * heapLen);
+
+            float lower = (0.46f + 0.54f * math.smoothstep(0f, 0.22f, k)) * (1f - math.smoothstep(0.2f, 0.65f, k));
+            float radius = StaysailHeapThicknessScale * f.furlRadius * math.sqrt(leftRoot) * (math.lerp(0.28f, 0.09f, k) + 1.65f * lower);
+            // Tuck the ends into the heap. While it is open, leave the section feeding out of the heap broad.
+            float lowerEnd = math.sqrt(math.smoothstep(0f, 0.105f, k));
+            float upperEnd = math.sqrt(math.saturate((left - cloth) / 0.08f));
+            radius *= lowerEnd * math.lerp(1f, upperEnd, packed);
+            // Broad pinches in the mesh, with two narrow ropes drawn at their centres (SailCanvas.shader).
+            float tie = math.min(math.abs(cloth - 0.44f), math.abs(cloth - 0.69f));
+            radius *= 1f - 0.29f * (1f - math.smoothstep(0.006f, 0.105f, tie)) * math.smoothstep(0.02f, 0.11f, left - cloth);
+            // The section leaves the stay and folds back to it in one smooth loop. The luff sits on the stay in
+            // both shapes, and the free edge is tucked into the same inner crease until that section opens.
+            float angle = 2f * Pi * t;
+            math.sincos(angle, out float sn, out float cs);
+            float fold = 0.5f * (1f - cs);
+            float lump = 1f + lower * (0.17f * math.sin(13f * k + 2f * angle + f.phase)
+                                     + 0.10f * math.sin(25f * k - 3f * angle));
+            float depth = (1.24f - 0.135f * lower) * fold;
+            float width = (0.635f + 0.17f * lower + 0.127f * fold) * sn;
+            return centre + (radius * lump) * (side * depth + across * width);
+        }
+
         void Staysail(in SailFrame f, int r, int c, out float3 p, out float2 m, out float2 u01)
         {
             // Hoisted up the stay: the whole triangle grows from the tack
@@ -606,11 +647,12 @@ namespace SailingGame.Ship
             float sL = Across01(c);                     // 0 at the tack, 1 at the head (the cloth)
             // Furled in its own canvas (MECHANICS.md -> M7.4): hoisting, the head comes up out of the heap first; the
             // cloth out of it makes the triangle (sS: where in it), the rest is still in the heap
-            float heapNow = 0f, sS = sL;
+            float heapNow = 0f, sS = sL, packed = 0f;
             if (f.ownFurl != 0)
             {
-                heapNow = InHeap(1f - sL, f.deployed);
-                sS = math.saturate((sL - (1f - f.deployed)) / math.max(f.deployed, 1e-3f));
+                packed = 1f - math.smoothstep(0f, StaysailTuckShare, f.deployed);
+                heapNow = math.lerp(InHeap(1f - sL, f.deployed), 1f, packed);
+                sS = f.deployed > 0f ? math.saturate(1f - (1f - sL) / f.deployed) : 0f;
             }
             p = math.lerp(math.lerp(f.p0, f.p1, sS), f.p2, t);
             // From the stay to the clew every thread is the same arc; the edges start flatter. They all come into the clew
@@ -637,18 +679,27 @@ namespace SailingGame.Ship
                 // The cloth out of the heap hangs from the stay above it, from the heap's top up (2026-12-12: grown from
                 // the tack it came back down through the heap and through itself); the heap below, under the stay, the
                 // cloth in it in the order it comes out
-                float heapLen = HeapLength(luff);
+                float heapLen = math.min(luff, StaysailHeapLengthScale * HeapLength(luff));
                 float left = 1f - f.deployed;
                 float3 dir = (f.p1 - f.p0) / math.max(luff, 0.1f);
-                // The heap shortens and thins as its cloth comes out (length and radius² both as the root of what is left)
-                float nowLen = heapLen * math.sqrt(math.max(left, 0f));
-                float3 top = f.p0 + dir * nowLen;
-                p = top + (p - f.p0) * f.deployed;
+                float leftRoot = math.sqrt(math.max(left, 0f));
+                // The mouth retreats as the heap pays out, but the head is pulled up the stay on its own path.
+                float mouth = StaysailHeapAlong(left) * heapLen;
+                float head = math.lerp(heapLen, luff, f.deployed);
+                float foldedAlong = StaysailHeapAlong(sL) * heapLen;
+                float luffAlong = math.lerp(math.min(foldedAlong, mouth), head, sS);
+                float luffShift = luffAlong - luff * f.deployed * sS;
+                // Start the loose corner beside the broad part of the heap. It moves outward as the sail spreads,
+                // with the sheet appearing only when the corner has cleared the bundle (ShipSailRopes).
+                float spread = StaysailClewSpread(f.deployed);
+                float3 clewStart = dir * (0.23f * heapLen);
+                float3 clewShift = clewStart * (1f - spread) + (f.p2 - f.p0) * (spread - f.deployed);
+                p = f.p0 + (p - f.p0) * f.deployed + math.lerp(dir * luffShift, clewShift, t);
                 if (heapNow > 0f)
                 {
-                    float k = math.saturate(sL / math.max(left, 1e-3f));
-                    float3 side = math.normalizesafe(new float3(0f, -1f, 0f) - dir * -dir.y, f.p3);
-                    float3 heap = FurlPoint(f, f.p0, dir, side, 0f, k * nowLen, k * 2f - 1f, t, math.sqrt(math.max(left, 0f)));
+                    // Each section peels off from its original position. Clamping the sections that begin to open
+                    // to the moving mouth piles them all into one lip and pulls the head down with it.
+                    float3 heap = StaysailHeapPoint(f, dir, heapLen, sL, t, left, leftRoot, packed);
                     p = math.lerp(p, heap, heapNow);
                 }
             }

@@ -174,7 +174,9 @@ Shader "SailingGame/SailCanvas"
             float d = _SailSize.w, z = _SailSize.z;
             if (z < 0.5) return cos(1.5707963 * saturate(d / 0.45));       // SailShapeJob.UnrollShare
             if (z < 3.5) return 0.0;
-            return smoothstep(d - 0.04, d + 0.04, 0.04 + 0.92 * (1.0 - n01.x));
+            float heap = smoothstep(d - 0.04, d + 0.04, 0.04 + 0.92 * (1.0 - n01.x));
+            // SailShapeJob.StaysailTuckShare: the last loose cloth eases into the closed heap.
+            return z < 5.5 ? lerp(heap, 1.0, 1.0 - smoothstep(0.0, 0.055, d)) : heap;
         }
 
         /// Damage on furled cloth (MECHANICS.md M7.4): no holes through it, a few dark torn and scorched patches on it
@@ -445,7 +447,7 @@ Shader "SailingGame/SailCanvas"
                 bool ownFurl = _SailSize.z > 3.5;
                 bool alongY = ownFurl && _SailSize.z > 5.5;
                 // SailShapeJob.InHeap: the cloth still in the heap (a staysail's head comes out first, a spanker's leech)
-                float heapAmt = ownFurl ? smoothstep(_SailSize.w - 0.04, _SailSize.w + 0.04, 0.04 + 0.92 * (1.0 - n01.x)) : 0.0;
+                float heapAmt = ownFurl ? FurlCover(n01) : 0.0;
                 // The cloth between the heap and the sail (drawn out, see plain) is neither: plain canvas, no wrinkles,
                 // gaskets or doubled cloth half on (2026-12-12: they streaked and left a jagged line at the sail's edge)
                 heapAmt *= plain;
@@ -610,14 +612,19 @@ Shader "SailingGame/SailCanvas"
                     half twist = 0.8 + 0.25 * sin((m.y * 40.0 + m.x * 30.0));
                     albedo = lerp(albedo, half3(0.36, 0.29, 0.21) * twist, gasket * rolled);
                 }
-                // The heaps of the fore-and-aft sails tied the same way (2026-12-12, the user): gaskets round the heap
-                // along its stay (mast), every 1.1 m of the cloth in it
+                // The spanker has gaskets down the mast. A staysail has two over the pinches in its lower heap.
                 float heaped = smoothstep(0.9, 1.0, heapAmt);
                 if (heaped > 0.01)
                 {
                     float al = alongY ? m.y : m.x;
                     float gx = abs(frac(al / 1.1 + 0.5 + Hash21(float2(sailSeed, 4.4)) * 0.3) - 0.5) * 1.1;
                     float gasket = 1.0 - smoothstep(0.022, 0.034, gx);
+                    if (!alongY)
+                    {
+                        // SailShapeJob.StaysailHeapPoint: both ties loosen as the cloth feeds out.
+                        float tie = min(abs(n01.x - 0.44), abs(n01.x - 0.69));
+                        gasket = (1.0 - smoothstep(0.005, 0.011, tie)) * smoothstep(0.02, 0.11, 1.0 - _SailSize.w - n01.x);
+                    }
                     half twist = 0.8 + 0.25 * sin(((alongY ? m.x : m.y) * 40.0 + al * 30.0));
                     albedo = lerp(albedo, half3(0.36, 0.29, 0.21) * twist, gasket * heaped);
                 }

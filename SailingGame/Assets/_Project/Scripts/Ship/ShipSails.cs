@@ -704,6 +704,8 @@ namespace SailingGame.Ship
         /// <summary>The side the wind blows to, -1..1 (ship's local x).</summary>
         public float Leeward => leeward;
 
+        internal bool CanvasOnScreen(int i) => renderers != null && renderers[i] != null && renderers[i].isVisible;
+
         /// <summary>
         /// Where the canvas of sail i has its lower corner now, in the ship's space (square: side -1 / +1; the others have
         /// one). False: no canvas out, or it went over the side with its mast.
