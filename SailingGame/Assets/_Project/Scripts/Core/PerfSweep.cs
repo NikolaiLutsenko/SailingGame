@@ -31,6 +31,7 @@ namespace SailingGame.Core
         float phaseEnd;
         bool measuring;
         int wasSync;         // the player's VSync: off for the sweep, or every step would measure the monitor
+        int wasTargetFrameRate;
         readonly List<Renderer> turnedOff = new List<Renderer>();
         // The game is paused for the sweep: a battle going on changed the picture between steps (smoke, fires, hits,
         // SetPass 360 -> 547 in one sweep, 2026-12-09), so neighbouring steps were not comparable. Paused, every step
@@ -270,7 +271,9 @@ namespace SailingGame.Core
         {
             SailingGame.Core.GameTime.Hold(this);
             wasSync = QualitySettings.vSyncCount;
+            wasTargetFrameRate = Application.targetFrameRate;
             QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
             index = 0;
             measuring = false;
             phaseEnd = Time.realtimeSinceStartup + settle;
@@ -323,6 +326,7 @@ namespace SailingGame.Core
             if (index >= 0 && (index & 1) == 1 && index / 2 < steps.Count) steps[index / 2].on();
             index = -1;
             QualitySettings.vSyncCount = wasSync;
+            Application.targetFrameRate = wasTargetFrameRate;
             SailingGame.Core.GameTime.Release(this);
             afterStop?.Invoke();
             afterStop = null;
