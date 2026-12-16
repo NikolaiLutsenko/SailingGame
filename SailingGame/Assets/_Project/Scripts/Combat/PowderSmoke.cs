@@ -404,12 +404,13 @@ namespace SailingGame.Combat
             float entrain = 1f - Mathf.Exp(-1.65f * dt);
             float swirlDrag = Mathf.Exp(-0.56f * dt);
             float mixing = Mathf.Exp(-0.23f * dt);
-            float closeMixing = Mathf.Exp(-0.065f * dt);
+            float closeMixing = Mathf.Exp(-0.0325f * dt);
             for (int r = regions.Count - 1; r >= 0; r--)
             {
                 var region = regions[r];
                 float regionMixing = region.closeView ? closeMixing : mixing;
-                float minOpticalDepth = region.closeView ? 0.003f : 0.017f;
+                // Keep the dispersing close-view parcels longer as their optical depth falls.
+                float minOpticalDepth = region.closeView ? 0.00075f : 0.017f;
                 for (int i = region.parcels.Count - 1; i >= 0; i--)
                 {
                     var p = region.parcels[i];
@@ -418,8 +419,10 @@ namespace SailingGame.Combat
                     p.blast *= blastDrag;
                     Vector3 localWind = region.closeView
                         ? wind + extraWind * GunSmokeWindShear.HeightFraction(p.centre.y - seaLevel) : wind;
-                    p.velocity = Vector3.Lerp(p.velocity, localWind + Vector3.up * (0.20f + p.swirl * 0.35f), entrain);
-                    Vector3 step = p.axis * (axialTravel * 0.52f) + p.velocity * dt;
+                    float rise = region.closeView ? GunSmokeWindShear.RiseSpeed(p.centre.y - seaLevel) : 0f;
+                    if (!region.closeView) localWind.y += 0.20f + p.swirl * 0.35f;
+                    p.velocity = Vector3.Lerp(p.velocity, localWind, entrain);
+                    Vector3 step = p.axis * (axialTravel * 0.52f) + (p.velocity + Vector3.up * rise) * dt;
                     p.centre += step;
                     float spread = region.closeView ? 1f + 0.25f * (1f - Mathf.Clamp01(p.swirl)) : 1f;
                     p.extent += new Vector3(travel * 0.163f + dt * spread * 1.62f, travel * 0.132f + dt * 0.72f,

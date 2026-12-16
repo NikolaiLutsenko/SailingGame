@@ -55,12 +55,15 @@ namespace SailingGame.Combat
         void OnParticleUpdateJobScheduled()
         {
             float dt = Time.deltaTime;
-            if ((ExtraWind.sqrMagnitude == 0f && hulls.Length == 0) || dt <= 0f) return;
+            if (dt <= 0f) return;
             new DriftJob { Drift = ExtraWind * dt, SurfaceStep = SurfaceWind * dt,
                 Up = Up, SeaLevel = LocalSeaLevel, Hulls = hulls, Dt = dt }.Schedule(system, 128);
         }
 
         internal static float HeightFraction(float height) => math.saturate(height / FullSpeedHeight);
+
+        // From the gun deck this adds about 30 m in 15 s, then tapers out above the low plume.
+        internal static float RiseSpeed(float height) => 2.14f * (1f - math.smoothstep(28f, 42f, height));
 
         internal static float HullLift(float wallDistance, float inward, float deckClearance, float along)
         {
@@ -96,10 +99,12 @@ namespace SailingGame.Combat
                 var y = positions.y;
                 var z = positions.z;
                 float3 pos = new float3(x[index], y[index], z[index]);
-                float3 shear = Drift * HeightFraction(pos.y - SeaLevel);
-                pos += shear;
+                float height = pos.y - SeaLevel;
+                float3 shear = Drift * HeightFraction(height);
+                float3 rise = Up * (RiseSpeed(height) * Dt);
+                pos += shear + rise;
                 var velocities = data.velocities;
-                float3 travel = shear + SurfaceStep + Dt * new float3(velocities.x[index], velocities.y[index], velocities.z[index]);
+                float3 travel = shear + rise + SurfaceStep + Dt * new float3(velocities.x[index], velocities.y[index], velocities.z[index]);
                 foreach (var hull in Hulls)
                 {
                     float3 current = math.mul(hull.ToHull, new float4(pos, 1f));

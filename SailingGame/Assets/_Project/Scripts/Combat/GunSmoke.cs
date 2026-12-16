@@ -41,10 +41,11 @@ namespace SailingGame.Combat
     {
         const float JetHeadAlong = 0.90f;
         const float SingleJetSpreadScale = 1.18f;
-        const float JetLifetimeScale = 5f;
-        const float JetGrowth = 5f;
+        const float CloudLifetimeMultiplier = 2f;
+        const float JetLifetimeScale = 5f * CloudLifetimeMultiplier;
+        const float JetGrowth = 10f;
         const float JetGrowthEasing = 3.7f;
-        const float JetLateGrowth = 1.25f;
+        const float JetLateGrowth = 2.5f;
         static readonly int SingleJetId = Shader.PropertyToID("_SingleJet");
         static readonly int SingleJetExpansionId = Shader.PropertyToID("_SingleJetExpansion");
 
@@ -273,7 +274,6 @@ namespace SailingGame.Combat
             Bounds bounds = jetRenderer.bounds;
             Rect screenRect = SmokeViewport(camera, bounds);
             if (screenRect.width <= 0f || screenRect.height <= 0f) return;
-            foregroundSmoke.ScreenRect = screenRect;
             foregroundSmoke.HalfResolution = HalfResolutionJets;
             // Growing billboards can extend past the camera even from a broadside view. Use the firing position
             // to retain detail near the jets, and let the close density pass carry the detail inside detached smoke.
@@ -345,11 +345,10 @@ namespace SailingGame.Combat
             readonly MaterialPropertyBlock compositeProperties = new MaterialPropertyBlock();
             readonly MaterialPropertyBlock depthProperties = new MaterialPropertyBlock();
             readonly int upsample, reduceDepth;
-            public Rect ScreenRect;
             public bool HalfResolution;
 
             class PassData { public RendererListHandle list; public TextureHandle depth; public Vector4 lowSize; public bool captureReflection; public int depthMode; }
-            class CompositeData { public TextureHandle smoke, smokeDepth, depth; public Material material; public MaterialPropertyBlock props; public Vector4 lowSize; public int pass, divisor; public Rect scissor; }
+            class CompositeData { public TextureHandle smoke, smokeDepth, depth; public Material material; public MaterialPropertyBlock props; public Vector4 lowSize; public int pass, divisor; }
 
             public ForegroundSmokePass(Material material, bool captureReflection = false)
             {
@@ -464,7 +463,6 @@ namespace SailingGame.Combat
                 result.props = compositeProperties;
                 result.lowSize = size;
                 result.pass = upsample;
-                result.scissor = ScreenScissor(target.width, target.height, 3);
                 composite.UseTexture(color);
                 composite.UseTexture(smokeDepth);
                 composite.UseTexture(sceneDepth);
@@ -475,23 +473,17 @@ namespace SailingGame.Combat
                     pass.props.SetTexture(LowDepthId, pass.smokeDepth);
                     pass.props.SetTexture(SceneDepthId, pass.depth);
                     pass.props.SetVector(LowSizeId, pass.lowSize);
-                    context.cmd.EnableScissorRect(pass.scissor);
+                    // The upsample rejects empty texels. A CPU rectangle can clip a growing, camera-facing billboard.
                     context.cmd.DrawProcedural(Matrix4x4.identity, pass.material, pass.pass, MeshTopology.Triangles, 3, 1, pass.props);
-                    context.cmd.DisableScissorRect();
                 });
             }
 
-            Rect ScreenScissor(int width, int height, int padding) =>
-                Rect.MinMaxRect(Mathf.Max(0, Mathf.FloorToInt(ScreenRect.xMin * width) - padding),
-                    Mathf.Max(0, Mathf.FloorToInt(ScreenRect.yMin * height) - padding),
-                    Mathf.Min(width, Mathf.CeilToInt(ScreenRect.xMax * width) + padding),
-                    Mathf.Min(height, Mathf.CeilToInt(ScreenRect.yMax * height) + padding));
         }
 
         ParticleSystem.ForceOverLifetimeModule ConfigureSmoke(ParticleSystem system, AnimationCurve animation, AnimationCurve growth)
         {
             var main = system.main;
-            main.gravityModifier = -0.012f;
+            main.gravityModifier = system == jetSmoke ? 0f : -0.012f;
             var sheet = system.textureSheetAnimation;
             sheet.enabled = true;
             sheet.mode = ParticleSystemAnimationMode.Grid;
@@ -507,8 +499,9 @@ namespace SailingGame.Combat
             color.enabled = true;
             var gradient = new Gradient();
             var alpha = system == jetSmoke
-                ? new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.01f), new GradientAlphaKey(1f, 0.03f), new GradientAlphaKey(0.35f, 0.175f),
-                          new GradientAlphaKey(0.12f, 0.375f), new GradientAlphaKey(0f, 1f) }
+                ? new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.005f), new GradientAlphaKey(1f, 0.015f),
+                          new GradientAlphaKey(0.31f, 0.095f), new GradientAlphaKey(0.12f, 0.23f),
+                          new GradientAlphaKey(0.045f, 0.48f), new GradientAlphaKey(0f, 1f) }
                 : new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(1f, 0.8f), new GradientAlphaKey(0f, 1f) };
             gradient.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) }, alpha);
             color.color = gradient;
@@ -811,7 +804,7 @@ namespace SailingGame.Combat
                     time = now + along * frontTime,
                     position = muzzle + axis * distance + offset * scale,
                     shipVelocity = carrier,
-                    velocity = axis * Mathf.Lerp(0.85f, 2.8f, along) + offset * 0.38f,
+                    velocity = axis * Mathf.Lerp(1.25f, 4.2f, along) + offset * 0.57f,
                     size = width * jetWidth.y * scale / Mathf.Max(puffFill, 0.05f) * smokeScale,
                     lifetime = Mathf.Lerp(lifetime.x, lifetime.y, along) * smokeLifetimeScale * JetLifetimeScale
                         * variation,
