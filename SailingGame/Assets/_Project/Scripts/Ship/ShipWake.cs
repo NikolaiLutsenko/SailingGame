@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using SailingGame.Ocean;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -52,6 +53,10 @@ namespace SailingGame.Ship
         const int resolution = 512; // fixed by the FFT in ShipWake.compute
         const int MaxProbes = 64;
         const int MaxImpulses = 32;
+        const float BlastHeightScale = 0.8f;
+        const float BlastOverlapCeiling = 1.1f; // relative to the configured single-shot height
+        const float BlastOverlapTime = 2f; // seconds
+        const float BlastOverlapRange = 3f; // wavelengths
 
         static readonly int WakeTexId = Shader.PropertyToID("_ShipWakeTex");
         static readonly int WakeParamsId = Shader.PropertyToID("_ShipWakeParams");
@@ -62,6 +67,7 @@ namespace SailingGame.Ship
         RenderTexture stateA, stateB, hullA, hullB, hullDelta, fieldF, fieldG;
         ComputeBuffer probePosBuffer, probeOutBuffer, impulseBuffer;
         readonly Vector4[] impulses = new Vector4[MaxImpulses * 2];
+        readonly Queue<(Vector2 position, float time, float height)> recentBlasts = new(64);
         int impulseCount;
         int kHull, kRows, kCols, kPropagate, kApply, kProbe;
         Vector2Int originCell;
@@ -78,18 +84,37 @@ namespace SailingGame.Ship
         public Vector2 GetProbe(int i) => i < MaxProbes ? probeResults[i] : Vector2.zero;
 
         /// <summary>
-        /// Starts a ring of waves running out from a world point (a gun's muzzle blast, an explosion): a few crests of
+        /// Starts a ring of waves running out from a muzzle blast: a few crests of
         /// <paramref name="wavelength"/> m and <paramref name="height"/> m that already travel outward (height and water motion
         /// of a real travelling wave). <paramref name="bias"/> 0 = the same all round, 1 = almost only toward
         /// <paramref name="direction"/> (horizontal). Points outside the grid are ignored.
         /// </summary>
-        public void AddWaveRing(Vector3 worldPos, Vector3 direction, float height, float wavelength, float bias)
+        public void AddBlastWave(Vector3 worldPos, Vector3 direction, float height, float wavelength, float bias)
         {
-            if (impulseCount >= MaxImpulses) return;
+            if (height <= 0f || !isActiveAndEnabled || impulseCount >= MaxImpulses) return;
+            var position = new Vector2(worldPos.x, worldPos.z);
             var d = new Vector2(direction.x, direction.z);
             d = d.sqrMagnitude > 1e-6f ? d.normalized : Vector2.right;
             wavelength = Mathf.Max(wavelength, cellSize * 6f);
-            impulses[impulseCount * 2] = new Vector4(worldPos.x, worldPos.z, d.x, d.y);
+
+            // Use the remaining height near this muzzle so a salvo grows along the broadside
+            // without stacking full-height crests. The wake itself is outside this budget.
+            float now = Time.time;
+            while (recentBlasts.Count > 0 && now - recentBlasts.Peek().time >= BlastOverlapTime)
+                recentBlasts.Dequeue();
+            float range = BlastOverlapRange * wavelength;
+            float overlap = 0f;
+            foreach (var blast in recentBlasts)
+            {
+                float distanceWeight = Mathf.Clamp01(1f - (position - blast.position).sqrMagnitude / (range * range));
+                float timeWeight = 1f - (now - blast.time) / BlastOverlapTime;
+                overlap += blast.height * distanceWeight * distanceWeight * timeWeight;
+            }
+            height *= BlastHeightScale * Mathf.Clamp01(1f - overlap / (BlastOverlapCeiling * height));
+            if (height <= 0f) return;
+            recentBlasts.Enqueue((position, now, height));
+
+            impulses[impulseCount * 2] = new Vector4(position.x, position.y, d.x, d.y);
             impulses[impulseCount * 2 + 1] = new Vector4(height, wavelength, wavelength * 1.5f, Mathf.Clamp01(bias));
             impulseCount++;
         }
@@ -128,6 +153,7 @@ namespace SailingGame.Ship
             probeOutBuffer = new ComputeBuffer(MaxProbes, sizeof(float) * 2);
             impulseBuffer = new ComputeBuffer(MaxImpulses * 2, sizeof(float) * 4);
             impulseCount = 0;
+            recentBlasts.Clear();
 
             hasOrigin = false;
             hullValid = false;
