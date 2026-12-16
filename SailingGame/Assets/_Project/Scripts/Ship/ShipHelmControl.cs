@@ -41,6 +41,37 @@ namespace SailingGame.Ship
         /// <summary>The speed this ship makes at a true wind angle with full sail and no damage (the polar x her class).</summary>
         public float PolarSpeed(float trueWindAngle, float windSpeed) => polar.TargetSpeed(trueWindAngle, windSpeed) * ClassSpeed;
 
+        /// <summary>
+        /// The main menu's ship card (MECHANICS.md M11.8): her best speed under full sail in this wind, knots, and how
+        /// fast she turns at that speed with the helm hard over, degrees a second. The battle's own numbers
+        /// (<see cref="PolarSpeed"/>, <see cref="TurnRateAt"/>), undamaged; the speed without the polar's game multiplier,
+        /// so it reads as a ship's knots. Works on a ship that has not woken yet (the menu's other ships).
+        /// </summary>
+        public void CardNumbers(float windSpeed, out float knots, out float turnRate)
+        {
+            var p = polar != null ? polar : SailPolar.CreateDefault();
+            var h = GetComponent<ShipHull>();
+            var c = GetComponent<ShipCannons>();
+            int guns = c != null ? c.cannons.Length : 0;
+            float cls = guns <= 0 ? 1f : guns >= lineShipGuns ? lineShipSpeed : frigateSpeed;
+            float best = 0f;
+            for (float a = 0f; a <= 180f; a += 5f) best = Mathf.Max(best, p.TargetSpeed(a, windSpeed));
+            best *= cls;
+            knots = best / Mathf.Max(p.gameSpeedMultiplier, 0.1f) * 1.94384f;
+
+            // Awake sizes the radius and the rate limit by her length: the same here for a ship still asleep
+            float radius = turnRadius, limit = maxTurnRate;
+            if (rb == null && h != null && h.Length > 1f)
+            {
+                if (turnRadiusInLengths > 0f) radius = h.Length * turnRadiusInLengths;
+                if (referenceLength > 0f) limit *= Mathf.Min(1f, referenceLength / h.Length);
+            }
+            float bySpeed = Mathf.Lerp(slowTurnRadius, fastTurnRadius, Mathf.InverseLerp(slowTurnSpeed, fastTurnSpeed, best));
+            float rate = Mathf.Min(Mathf.Max(best, minSteerSpeed) / Mathf.Max(radius * fullSailTurn.x * bySpeed, 1f),
+                                   limit * fullSailTurn.y * Mathf.Deg2Rad);
+            turnRate = rate * Mathf.Rad2Deg;
+        }
+
         [Tooltip("Maximum push, m/s^2")]
         public float maxAcceleration = 0.9f;
 

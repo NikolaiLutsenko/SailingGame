@@ -1,0 +1,77 @@
+using System.Collections.Generic;
+using System.Text.RegularExpressions;
+using SailingGame.Combat;
+using SailingGame.Ship;
+using UnityEngine;
+
+namespace SailingGame.UI
+{
+    /// <summary>
+    /// What the main menu shows of a ship (MECHANICS.md M11.8): her tile's picture and the card's numbers. Her name and
+    /// year come from her title in the new battle window, her guns, crew, speed and turn from her own components (they
+    /// are what the battle uses), so a new ship has them at once. Only her tonnage is history, not the game's:
+    /// <see cref="Tons"/>, by ShipHull.shipClass — a ship without a line there shows no tonnage. Her picture is made by
+    /// the game itself (-captureShipIcons, World/ShipIconCapture) into Resources/ShipIcons/&lt;shipClass&gt;.png; a ship
+    /// without one shows her name on the tile.
+    /// </summary>
+    public class ShipCard
+    {
+        public string name, year, nation, note;
+        public float tons, knots, turn;
+        public bool tonsRough;
+        public int guns, crew;
+        public Texture2D icon;
+
+        /// <summary>The wind the card's speed and turn are given for, m/s (a fresh breeze).</summary>
+        public const float CardWind = 10f;
+
+        /// <summary>Tonnage by ShipHull.shipClass, t (displacement); rough = an estimate, shown with «≈».</summary>
+        static readonly Dictionary<string, (float tons, bool rough)> Tons = new Dictionary<string, (float, bool)>
+        {
+            { "HMSVictory", (3500f, false) },          // ~3 500 t at load (2 142 tons burthen)
+            { "SantisimaTrinidad", (4950f, false) },   // 4 950 t after the 1795 rebuild
+            { "BonHommeRichard", (1000f, true) },      // Duc de Duras, ~900–1 000 tons burthen
+            { "HMSAjax", (700f, true) },               // a 12-pdr frigate of the 1760s: ~680–720 tons burthen
+            { "AleksandrFrigate", (650f, true) },      // estimate from her size: 39.6 m × ~10 m × 3.1 m
+        };
+
+        static readonly Regex YearInTitle = new Regex(@"\s*\((\d{4})\)\s*$");
+
+        public static ShipCard Of(ShipSelectWindow.Entry e)
+        {
+            var card = new ShipCard { name = e.title ?? "", year = "", note = e.note ?? "" };
+            var m = YearInTitle.Match(card.name);
+            if (m.Success)
+            {
+                card.year = m.Groups[1].Value;
+                card.name = card.name.Substring(0, m.Index);
+            }
+            if (e.player == null) return card;
+            card.nation = NationName(e.player.nation);
+            var hull = e.player.GetComponent<ShipHull>();
+            var damage = e.player.GetComponent<ShipDamage>();
+            var cannons = e.player.GetComponent<ShipCannons>();
+            var helm = e.player.GetComponent<ShipHelmControl>();
+            card.guns = cannons != null ? cannons.cannons.Length : 0;
+            card.crew = damage != null ? damage.crewMax : 0;
+            if (helm != null) helm.CardNumbers(CardWind, out card.knots, out card.turn);
+            string cls = hull != null ? hull.shipClass : "";
+            if (!string.IsNullOrEmpty(cls))
+            {
+                if (Tons.TryGetValue(cls, out var t)) { card.tons = t.tons; card.tonsRough = t.rough; }
+                card.icon = Resources.Load<Texture2D>("ShipIcons/" + cls);
+            }
+            return card;
+        }
+
+        static string NationName(Nation n) => n switch
+        {
+            Nation.Spain => "Іспанія",
+            Nation.England => "Велика Британія",
+            Nation.France => "Франція",
+            Nation.Russia => "Російська імперія",
+            Nation.USA => "США",
+            _ => "",
+        };
+    }
+}
