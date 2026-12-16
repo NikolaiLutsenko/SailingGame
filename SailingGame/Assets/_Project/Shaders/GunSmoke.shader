@@ -39,29 +39,27 @@ Shader "SailingGame/GunSmoke"
     {
         Tags { "RenderType" = "Transparent" "Queue" = "Transparent" "RenderPipeline" = "UniversalPipeline" "IgnoreProjector" = "True" }
 
-        Pass
-        {
-            Name "GunSmoke"
-            Tags { "LightMode" = "UniversalForward" }
-            Blend SrcAlpha OneMinusSrcAlpha
-            ZWrite Off
-            Cull Off
+        Blend SrcAlpha OneMinusSrcAlpha
+        ZWrite Off
+        Cull Off
 
-            HLSLPROGRAM
-            #pragma target 4.5
-            #pragma vertex vert
-            #pragma fragment frag
-            #pragma multi_compile_fog
-
+        HLSLINCLUDE
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
             #include "FireCommon.hlsl"
             #include "WeatherFog.hlsl"
             #include "NightGlow.hlsl"
+            #include "OceanCommon.hlsl"
 
             TEXTURE2D(_MapA); SAMPLER(sampler_MapA);
             TEXTURE2D(_MapB); SAMPLER(sampler_MapB);
+            TEXTURE2D_X_FLOAT(_GunSmokeSceneDepth);
+            TEXTURE2D(_GunSmokeLowColor);
+            TEXTURE2D(_GunSmokeLowDepth);
+            float4 _GunSmokeLowSize;
+            int _GunSmokeConservativeDepth;
+            float _GunSmokeSeaLevel;
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _MapA_ST;
@@ -93,7 +91,8 @@ Shader "SailingGame/GunSmoke"
                 float4 positionOS : POSITION;
                 half4 color       : COLOR;
                 float4 uv         : TEXCOORD0;   // xy = this frame, zw = next frame
-                float4 extra      : TEXCOORD1;   // x = blend to next frame, y = random, z = age 0..1
+                float4 extra      : TEXCOORD1;   // blend, random, age, size (jet only)
+                float3 centerWS   : TEXCOORD2;   // particle centre (jet only)
             };
 
             struct Varyings
@@ -107,6 +106,7 @@ Shader "SailingGame/GunSmoke"
                 half3 glow        : TEXCOORD4;   // lanterns, flashes and fires at night
                 float3 glowDir    : TEXCOORD5;   // where most of it comes from, × its brightness
                 float2 tileRoll   : TEXCOORD6;
+                nointerpolation float4 centerWS : TEXCOORD7;
             };
 
             Varyings vert(Attributes v)
@@ -117,6 +117,9 @@ Shader "SailingGame/GunSmoke"
                 o.color = v.color;
                 o.uv = v.uv;
                 o.extra = v.extra;
+                // A billboard corner must lie within its own size of the particle centre.
+                float3 fromCenter = v.centerWS - o.positionWS;
+                o.centerWS = float4(v.centerWS, dot(fromCenter, fromCenter) <= v.extra.w * v.extra.w * 1.25 ? 1.0 : 0.0);
                 float roll = 0.0;
                 if (_SingleJet > 0.5h)
                 {
@@ -159,8 +162,73 @@ Shader "SailingGame/GunSmoke"
                 return (cell + clamp(turned + 0.5, 0.001, 0.999)) / _Grid;
             }
 
-            half4 frag(Varyings i) : SV_Target
+            float HullCoverage(float3 positionWS, float4 centerWS)
             {
+                if (!OceanNearHulls(positionWS.xz)) return 1.0;
+                float coverage = 1.0;
+                int count = min((int)_OceanHullCount, OCEAN_MAX_HULLS);
+                for (int h = 0; h < count; h++)
+                {
+                    if (_OceanHullsParams2[h].x < 0.5) continue;
+                    float4 box = _OceanHullsParams[h], hull = _OceanHullsParams2[h];
+                    float3 p = mul(_OceanHullsWorldToLocal[h], float4(positionWS, 1.0)).xyz;
+                    float along = (p.z - box.x) / max(box.y - box.x, 0.01);
+                    if (along <= 0.0 || along >= 1.0 || p.y >= hull.w + 1.15) continue;
+                    float3 c = mul(_OceanHullsWorldToLocal[h], float4(centerWS.xyz, 1.0)).xyz;
+                    float slice = along * 15.0;
+                    int i = min((int)slice, 14);
+                    float width = lerp(OceanHullWidthAtSlice(h, i), OceanHullWidthAtSlice(h, i + 1), slice - i);
+                    float across = p.x - hull.y, centerAcross = c.x - hull.y;
+                    // Always keep the exposed side of the puff intact. Only its crossing tail is masked.
+                    float wall = abs(across) - width;
+                    float centerSide = smoothstep(-0.45, 0.45, centerAcross);
+                    float sameSide = centerWS.w > 0.5
+                        ? lerp(smoothstep(-0.3, 0.3, -across), smoothstep(-0.3, 0.3, across), centerSide) : 1.0;
+                    float clearWall = smoothstep(-0.25, 0.85, wall) * sameSide;
+                    float aboveDeck = smoothstep(hull.w - 0.15, hull.w + 1.15, p.y);
+                    float aroundEnds = 1.0 - smoothstep(0.0, 0.045, min(along, 1.0 - along));
+                    coverage = min(coverage, max(max(aboveDeck, aroundEnds), clearWall));
+                }
+                return coverage;
+            }
+
+            float SmokeSceneEye(float2 uv)
+            {
+                uint2 pixel = uint2(clamp(uv * _ScaledScreenParams.xy, 0.0, _ScaledScreenParams.xy - 1.0));
+                return LinearEyeDepth(LOAD_TEXTURE2D_X(_GunSmokeSceneDepth, pixel).r, _ZBufferParams);
+            }
+
+            float ConservativeSceneEye(float2 uv)
+            {
+                // The half-resolution raster can only reject what is hidden in every covered full pixel.
+                float2 halfPixel = 0.5 / _ScaledScreenParams.xy;
+                float a = SmokeSceneEye(uv - halfPixel);
+                float b = SmokeSceneEye(uv + float2(halfPixel.x, -halfPixel.y));
+                float c = SmokeSceneEye(uv + float2(-halfPixel.x, halfPixel.y));
+                float d = SmokeSceneEye(uv + halfPixel);
+                return max(max(a, b), max(c, d));
+            }
+
+            float SpriteSceneEye(float2 uv)
+            {
+                if (_GunSmokeConservativeDepth != 1) return SmokeSceneEye(uv);
+                return LOAD_TEXTURE2D_X(_GunSmokeSceneDepth, uint2(uv * _GunSmokeLowSize.xy)).r;
+            }
+
+            half4 ShadeSmoke(Varyings i, bool lowRes)
+            {
+                // Reject transparent corners and occluded pixels before sampling the lighting flipbook.
+                float2 local = frac(i.uv.xy * _Grid) - 0.5;
+                float tileEdge = 1.0 - smoothstep(0.36, 0.49, length(local));
+                float2 screenUV = lowRes ? i.positionCS.xy * _GunSmokeLowSize.zw : GetNormalizedScreenSpaceUV(i.positionCS);
+                float sceneEye = (lowRes || _GunSmokeConservativeDepth == 2)
+                    ? SpriteSceneEye(screenUV) : LinearEyeDepth(SampleSceneDepth(screenUV), _ZBufferParams);
+                float particleEye = LinearEyeDepth(i.positionCS.z, _ZBufferParams);
+                float coverage = tileEdge * i.color.a;
+                coverage *= saturate((sceneEye - particleEye) / _Softness);
+                coverage *= saturate((particleEye - _NearFade * 0.5) / _NearFade);
+                if (_SingleJet > 0.5h)
+                    coverage *= smoothstep(-0.25, 0.95, i.positionWS.y - _GunSmokeSeaLevel);
                 bool mirrored = i.extra.y > 0.5;
                 float2 frame0 = i.uv.xy, frame1 = i.uv.zw;
                 if (_SingleJet > 0.5h)
@@ -170,38 +238,39 @@ Shader "SailingGame/GunSmoke"
                 }
                 float2 uv0 = mirrored ? MirrorInTile(frame0) : frame0;
                 float2 uv1 = mirrored ? MirrorInTile(frame1) : frame1;
-                half4 a = lerp(SAMPLE_TEXTURE2D(_MapA, sampler_MapA, uv0), SAMPLE_TEXTURE2D(_MapA, sampler_MapA, uv1), i.extra.x);
-                half4 b = lerp(SAMPLE_TEXTURE2D(_MapB, sampler_MapB, uv0), SAMPLE_TEXTURE2D(_MapB, sampler_MapB, uv1), i.extra.x);
-                half right = mirrored ? b.r : a.r;
-                half left = mirrored ? a.r : b.r;
-                half top = a.g, bottom = b.g, back = a.b, front = b.b;
-
-                // Thinning: the whole puff grows more and more see-through as it spreads (it keeps its size and
-                // outline: nothing is eaten away from the edges, so it never shrinks to a core)
+                float2 gradX0 = ddx(uv0), gradY0 = ddy(uv0);
+                float2 gradX1 = ddx(uv1), gradY1 = ddy(uv1);
+                float3 dp1 = ddx(i.positionWS), dp2 = ddy(i.positionWS);
+                float2 duv1 = ddx(frame0), duv2 = ddy(frame0);
+                clip(coverage - 0.002);
                 float age = i.extra.z;
-                // Fastest at first and easing off: no long dense spell, no sudden end — a long faint tail
                 float thinningStart = _SingleJet > 0.5h ? 0.018 : _ErodeStart;
                 float thinningRate = _SingleJet > 0.5h ? 2.65 : 1.6;
                 float thin = saturate((age - thinningStart) / max(1.0 - thinningStart, 1e-3));
                 thin = lerp(1.0, pow(abs(1.0 - thin), thinningRate), _ErodeMax);
-                // The late frames of the flipbook reach the edges of their tile: fade out round the middle of the
-                // frame, so the sprite's square (and the next frame bleeding in at its border) never shows
-                float2 local = frac(i.uv.xy * _Grid) - 0.5;
-                float tileEdge = 1.0 - smoothstep(0.36, 0.49, length(local));
-                float density = saturate(a.a * _Opacity) * thin * tileEdge;
-                float alpha = density * i.color.a;
-                float2 screenUV = GetNormalizedScreenSpaceUV(i.positionCS);
-                float sceneEye = LinearEyeDepth(SampleSceneDepth(screenUV), _ZBufferParams);
-                float particleEye = LinearEyeDepth(i.positionCS.z, _ZBufferParams);
-                alpha *= saturate((sceneEye - particleEye) / _Softness);
-                alpha *= saturate((particleEye - _NearFade * 0.5) / _NearFade);
+                // The atlas alpha is at most one, so a very faint fragment cannot survive later shading.
+                coverage *= thin;
+                clip(coverage - 0.002);
+                if (_SingleJet > 0.5h)
+                {
+                    coverage *= HullCoverage(i.positionWS, i.centerWS);
+                    clip(coverage - 0.002);
+                }
+                half4 a = lerp(SAMPLE_TEXTURE2D_GRAD(_MapA, sampler_MapA, uv0, gradX0, gradY0),
+                               SAMPLE_TEXTURE2D_GRAD(_MapA, sampler_MapA, uv1, gradX1, gradY1), i.extra.x);
+
+                float alpha = saturate(a.a * _Opacity) * coverage;
                 clip(alpha - 0.002);
+                alpha *= smoothstep(0.002, 0.014, alpha);
+                half4 b = lerp(SAMPLE_TEXTURE2D_GRAD(_MapB, sampler_MapB, uv0, gradX0, gradY0),
+                               SAMPLE_TEXTURE2D_GRAD(_MapB, sampler_MapB, uv1, gradX1, gradY1), i.extra.x);
+                half right = mirrored ? b.r : a.r;
+                half left = mirrored ? a.r : b.r;
+                half top = a.g, bottom = b.g, back = a.b, front = b.b;
 
                 // The light maps' frame: the texture's own right and up on the billboard (from the screen derivatives, so a
                 // puff turned or flipped keeps its light from the right side), and toward the camera
                 float3 toCam = GetWorldSpaceNormalizeViewDir(i.positionWS);
-                float3 dp1 = ddx(i.positionWS), dp2 = ddy(i.positionWS);
-                float2 duv1 = ddx(frame0), duv2 = ddy(frame0);
                 float3 dp2perp = cross(dp2, toCam), dp1perp = cross(toCam, dp1);
                 float3 texRight = dp2perp * duv1.x + dp1perp * duv2.x;
                 float3 texUp = dp2perp * duv1.y + dp1perp * duv2.y;
@@ -272,6 +341,147 @@ Shader "SailingGame/GunSmoke"
                 }
                 color = MixFogColor(color, WeatherFogColor(toCam), i.fogCoord);
                 return half4(color, alpha);
+            }
+        ENDHLSL
+
+        Pass
+        {
+            Name "GunSmoke"
+            Tags { "LightMode" = "UniversalForward" }
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma multi_compile_fog
+            half4 frag(Varyings i) : SV_Target
+            {
+                return ShadeSmoke(i, false);
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "GunSmokeForeground"
+            Tags { "LightMode" = "GunSmokeForeground" }
+            Blend One OneMinusSrcAlpha
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma multi_compile_fog
+            half4 frag(Varyings i) : SV_Target
+            {
+                clip(_SingleJet - 0.5h);
+                half4 smoke = ShadeSmoke(i, _GunSmokeLowSize.x > 0.0);
+                return half4(smoke.rgb * smoke.a, smoke.a);
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "GunSmokeWeightedDepth"
+            Tags { "LightMode" = "GunSmokeWeightedDepth" }
+            Blend One OneMinusSrcAlpha
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma multi_compile_fog
+            struct SmokeTargets
+            {
+                half4 color : SV_Target0;
+                float4 depth : SV_Target1;
+            };
+
+            SmokeTargets frag(Varyings i)
+            {
+                clip(_SingleJet - 0.5h);
+                half4 smoke = ShadeSmoke(i, _GunSmokeLowSize.x > 0.0);
+                float eye = LinearEyeDepth(i.positionCS.z, _ZBufferParams);
+                SmokeTargets output;
+                output.color = half4(smoke.rgb * smoke.a, smoke.a);
+                output.depth = float4(eye * smoke.a, smoke.a, 0.0, smoke.a);
+                return output;
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "GunSmokeUpsample"
+            Tags { "LightMode" = "GunSmokeUpsample" }
+            Blend One OneMinusSrcAlpha
+            ZTest Always
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex FullscreenVert
+            #pragma fragment Upsample
+
+            float4 FullscreenVert(uint vertex : SV_VertexID) : SV_Position
+            {
+                return GetFullScreenTriangleVertexPosition(vertex);
+            }
+
+            half4 Upsample(float4 position : SV_Position) : SV_Target
+            {
+                float2 uv = GetNormalizedScreenSpaceUV(position);
+                float2 px = uv * _GunSmokeLowSize.xy - 0.5;
+                float2 basePx = floor(px);
+                float2 blend = frac(px);
+                const int2 corners[4] = { int2(0, 0), int2(1, 0), int2(0, 1), int2(1, 1) };
+                float4 weights = float4((1.0 - blend.x) * (1.0 - blend.y), blend.x * (1.0 - blend.y),
+                                       (1.0 - blend.x) * blend.y, blend.x * blend.y);
+                half4 taps[4];
+                int2 at[4];
+                [unroll] for (int i = 0; i < 4; i++)
+                {
+                    at[i] = clamp(int2(basePx) + corners[i], 0, int2(_GunSmokeLowSize.xy) - 1);
+                    taps[i] = LOAD_TEXTURE2D(_GunSmokeLowColor, at[i]);
+                }
+                if (max(max(taps[0].a, taps[1].a), max(taps[2].a, taps[3].a)) < 0.0001h) return 0.0h;
+                float eye = SmokeSceneEye(uv);
+                float tolerance = max(0.12, min(0.8, eye * 0.012));
+                float4 sum = 0.0;
+                float total = 0.0;
+                [unroll] for (int j = 0; j < 4; j++)
+                {
+                    float tapEye = SmokeSceneEye((at[j] + 0.5) * _GunSmokeLowSize.zw);
+                    float2 smokeDepth = LOAD_TEXTURE2D(_GunSmokeLowDepth, at[j]).rg;
+                    float smokeEye = smokeDepth.x / max(smokeDepth.y, 0.0001);
+                    float inFront = smoothstep(0.0, tolerance, eye - smokeEye);
+                    float agreement = 1.0 - smoothstep(tolerance, tolerance * 3.0, abs(tapEye - eye));
+                    float hasSmoke = smoothstep(0.0001, 0.012, smokeDepth.y);
+                    float weight = weights[j] * max(agreement, inFront * hasSmoke);
+                    sum += taps[j] * (weight * inFront);
+                    total += weight;
+                }
+                half4 smoke = (half4)(sum / max(total, 0.20));
+                return smoke * smoothstep(0.0001h, 0.008h, smoke.a);
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "GunSmokeReduceDepth"
+            Tags { "LightMode" = "GunSmokeReduceDepth" }
+            Blend Off
+            ZTest Always
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex FullscreenVert
+            #pragma fragment ReduceDepth
+
+            float4 FullscreenVert(uint vertex : SV_VertexID) : SV_Position
+            {
+                return GetFullScreenTriangleVertexPosition(vertex);
+            }
+
+            float ReduceDepth(float4 position : SV_Position) : SV_Target
+            {
+                return ConservativeSceneEye(position.xy * _GunSmokeLowSize.zw);
             }
             ENDHLSL
         }

@@ -437,6 +437,7 @@ Shader "SailingGame/Ocean"
                 // _OceanShipMirrorCalm, the swell still bends her into a wavy but whole picture; its Fresnel from the same
                 half3 shipCol = 0.0h;
                 half shipMix = 0.0h;
+                float shipT = 1e9;
                 [branch] if (_OceanShipMirror > 0.5 && _OceanHullCount > 0.5 && dist < 2500.0)
                 {
                     float2 span;
@@ -491,6 +492,7 @@ Shader "SailingGame/Ocean"
                                 }
                                 shipA = (half)(edge.x * edge.y * (1.0 - skyBy));
                                 shipSeen = OceanSceneColorLod(hitUV);
+                                if (shipA > 0.05h) shipT = hitT;
                             }
                         }
                         [branch] if (shapeT > 0.0 && shipA < 0.999h)
@@ -539,6 +541,7 @@ Shader "SailingGame/Ocean"
                                 }
                             }
                             half rest = (1.0h - shipA) * keep;
+                            if (rest > 0.05h) shipT = min(shipT, shapeT);
                             shipSeen = (shipSeen * shipA + lit * rest) / max(shipA + rest, 1e-3h);
                             shipA += rest;
                         }
@@ -660,6 +663,23 @@ Shader "SailingGame/Ocean"
                 half3 color = lerp(underwater, reflection, fresnel);
                 color = lerp(color, lerp(underwater, isleCol, mirFresnel), isleMix);   // #169: the islands in the mirror
                 color = lerp(color, lerp(underwater, shipCol, mirFresnel), shipMix);   // #165: the ships in the mirror
+                [branch] if (_PowderMirrorCount > 0 && _OceanShipMirror > 0.5 && dist < 260.0)
+                {
+                    float stop = min(180.0, min(isleT, shipT));
+                    float smokeT;
+                    half smoke = (half)OceanMirrorPowder(posWS, Rm, stop, smokeT);
+                    half3 smokeLight = mirLight * (0.48h * _ReflectionStrength);
+                    [branch] if (_OceanShipMirror > 1.5 && _PowderScreenSmokeEnabled != 0 && smoke > 0.001h)
+                    {
+                        half4 screenSmoke = OceanScreenPowder(posWS + Rm * smokeT);
+                        half detail = smoothstep(0.02h, 0.32h, screenSmoke.a);
+                        smokeLight = lerp(smokeLight, screenSmoke.rgb * _ReflectionStrength, detail);
+                        smoke = lerp(smoke, screenSmoke.a, detail * 0.75h);
+                    }
+                    smoke *= 1.0h - smoothstep(170.0, 260.0, dist);
+                    half smokeFresnel = saturate(mirFresnel * 1.65h);
+                    color = lerp(color, lerp(underwater, smokeLight, smokeFresnel), smoke * (1.0h - 0.4h * pitted));
+                }
 
                 // --- Sunlit water (2026-12-10, the user: not darker shadows but lighter water in the sun): sunlight that
                 // comes back out of the depth, none under a cloud's or a ship's shadow; a little of the sky's everywhere.

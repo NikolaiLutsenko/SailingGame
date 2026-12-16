@@ -167,7 +167,7 @@ Shader "Hidden/SailingGame/PowderSmoke"
         float3 skyColor = lerp(dot(sky, luminance), sky, 0.52);
         float3 color = float3(0.935, 0.95, 0.975) * (0.03 + skyColor * 0.61 + sunColor * (lit + forward * 0.10));
         color += _PowderGlow[region].rgb;
-        optical = min(12.0, optical);
+        optical = min(12.0, optical) * smoothstep(0.001, 0.016, optical);
         return float4(color * optical, optical);
     }
 
@@ -211,7 +211,7 @@ Shader "Hidden/SailingGame/PowderSmoke"
             density += w * taps[j];
             sum += w;
         }
-        density /= max(sum, 0.02);
+        density /= max(sum, 0.16);
         float opacity = 1.0 - exp(-density.a);
         return float4(density.rgb * (opacity / max(density.a, 0.001)), opacity);
     }

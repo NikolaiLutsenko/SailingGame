@@ -532,6 +532,55 @@ float2 OceanRayBox(float3 o, float3 invD, float3 lo, float3 hi)
     return float2(max(max(n.x, n.y), max(n.z, 0.0)), min(min(f.x, f.y), f.z));
 }
 
+// The broadside's existing parcels supply a few low-frequency smoke shapes for the water mirror.
+#define POWDER_MIRROR_CAPACITY 12
+int _PowderMirrorCount;
+int _PowderScreenSmokeEnabled;
+TEXTURE2D(_PowderScreenSmoke); SAMPLER(sampler_PowderScreenSmoke);
+float4 _PowderMirrorCentres[POWDER_MIRROR_CAPACITY];
+float4 _PowderMirrorRadii[POWDER_MIRROR_CAPACITY];
+float3 _PowderMirrorMin, _PowderMirrorMax;
+
+float OceanMirrorPowder(float3 origin, float3 ray, float stop, out float sampleDistance)
+{
+    sampleDistance = 0.0;
+    float3 inverseRay = lerp(-1.0, 1.0, step(0.0, ray)) / max(abs(ray), 1e-5);
+    float2 span = OceanRayBox(origin, inverseRay, _PowderMirrorMin, _PowderMirrorMax);
+    span.y = min(span.y, stop);
+    if (span.y <= span.x) return 0.0;
+
+    float optical = 0.0;
+    [loop] for (int i = 0; i < min(_PowderMirrorCount, POWDER_MIRROR_CAPACITY); i++)
+    {
+        float4 cloud = _PowderMirrorCentres[i];
+        float3 scale = _PowderMirrorRadii[i].xyz;
+        float3 q = (origin - cloud.xyz) * scale, d = ray * scale;
+        float a = dot(d, d);
+        float closest = -dot(q, d) / max(a, 1e-8);
+        float3 at = q + d * closest;
+        float radial = 1.0 - dot(at, at);
+        if (radial <= 0.0) continue;
+        float reach = sqrt(radial / max(a, 1e-8));
+        float start = max(span.x, closest - reach), end = min(span.y, closest + reach);
+        float weight = cloud.w * radial * radial * saturate((end - start) / max(2.0 * reach, 1e-3));
+        optical += weight;
+        sampleDistance += weight * (0.5 * (start + end));
+    }
+    sampleDistance /= max(optical, 1e-4);
+    return 1.0 - exp2(-optical);
+}
+
+half4 OceanScreenPowder(float3 positionWS)
+{
+    float4 clip = TransformWorldToHClip(positionWS);
+    if (clip.w <= 0.0) return 0.0h;
+    float2 uv = ComputeScreenPos(clip).xy / clip.w;
+    if (any(uv <= 0.0) || any(uv >= 1.0)) return 0.0h;
+    half4 smoke = SAMPLE_TEXTURE2D_LOD(_PowderScreenSmoke, sampler_PowderScreenSmoke, uv, 0);
+    float2 edge = saturate(min(uv, 1.0 - uv) / 0.06);
+    return half4(smoke.rgb / max(smoke.a, 0.001h), smoke.a * (half)(edge.x * edge.y));
+}
+
 // Inside the hull's shape: from the waterline to the bulwark over the deck, the mask's widths
 bool OceanMirrorInHull(int h, float3 p)
 {

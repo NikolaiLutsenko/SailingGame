@@ -84,7 +84,7 @@ namespace SailingGame.World
             }
             float give = Time.realtimeSinceStartup + 120f;
             UI.ShipSelectWindow window = null;
-            while (Time.realtimeSinceStartup < give)
+            while (!UI.QuickStart.FromArgs && Time.realtimeSinceStartup < give)
             {
                 if (window == null)
                 {

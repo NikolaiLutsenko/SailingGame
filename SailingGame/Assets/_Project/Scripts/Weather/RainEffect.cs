@@ -313,6 +313,7 @@ namespace SailingGame.Weather
             material.SetVector(DropMoveId, dropsMoved);
             material.SetVector(DropDirId, drop.normalized);
             data.scriptableRenderer.EnqueuePass(pass);
+            if (pass.drops) data.scriptableRenderer.EnqueuePass(pass.ForegroundDrops);
             Drawn = true;
         }
 

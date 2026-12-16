@@ -8,8 +8,7 @@ namespace SailingGame.Weather
 {
     /// <summary>
     /// The rain's render pass (Hidden/SailingGame/Rain): the march at a quarter (or half) of the resolution, its smoothing, then laid over the
-    /// picture, and the drops round the camera — after the transparents (sea, smoke), before the
-    /// post-processing. Enqueued by RainEffect.
+    /// picture after the sea. Drops around the camera are drawn in a later pass over cannon smoke.
     /// </summary>
     public class RainPass : ScriptableRenderPass
     {
@@ -42,6 +41,7 @@ namespace SailingGame.Weather
         public int calmFlakes, blizzardFlakes;   // how many
         public float dropAmount = 1f;   // × DropCount of them
         public int divisor = 4;   // the march's resolution: the screen's / this
+        public ScriptableRenderPass ForegroundDrops { get; }
 
         class PassData
         {
@@ -55,7 +55,8 @@ namespace SailingGame.Weather
         public RainPass(Material material)
         {
             this.material = material;
-            renderPassEvent = RenderPassEvent.BeforeRenderingPostProcessing - 1;
+            renderPassEvent = RenderPassEvent.BeforeRenderingPostProcessing - 3;
+            ForegroundDrops = new DropsPass(this);
         }
 
         public void Dispose()
@@ -119,11 +120,29 @@ namespace SailingGame.Weather
                 Draw(renderGraph, "Rain and Sun Shafts Composite", 6, resources.activeColorTexture, none, blur, end, depth, resources.activeDepthTexture, left.tex);
             }
             else Draw(renderGraph, "Rain Composite", 2, resources.activeColorTexture, none, blur, end, depth, resources.activeDepthTexture);
-            if (drops && (snow || blizzard))
+        }
+
+        sealed class DropsPass : ScriptableRenderPass
+        {
+            readonly RainPass rain;
+
+            public DropsPass(RainPass rain)
             {
-                if (calmFlakes + (blizzard ? blizzardFlakes : 0) > 0) Draw(renderGraph, "Snowflakes", 7, resources.activeColorTexture, none, none, none, none, resources.activeDepthTexture);
+                this.rain = rain;
+                renderPassEvent = RenderPassEvent.BeforeRenderingPostProcessing;
             }
-            else if (drops) Draw(renderGraph, "Rain Drops", 3, resources.activeColorTexture, none, none, none, none, resources.activeDepthTexture);
+
+            public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
+            {
+                if (!rain.drops) return;
+                var resources = frameData.Get<UniversalResourceData>();
+                if (!resources.cameraDepthTexture.IsValid()) return;
+                bool flakes = rain.snow || rain.blizzard;
+                if (flakes && rain.calmFlakes + (rain.blizzard ? rain.blizzardFlakes : 0) == 0) return;
+                TextureHandle none = TextureHandle.nullHandle;
+                rain.Draw(graph, flakes ? "Snowflakes" : "Rain Drops", flakes ? 7 : 3,
+                    resources.activeColorTexture, none, none, none, none, resources.activeDepthTexture);
+            }
         }
 
         static TextureHandle Make(RenderGraph graph, int w, int h, GraphicsFormat format, string name) =>

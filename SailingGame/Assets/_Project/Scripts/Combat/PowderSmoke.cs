@@ -16,6 +16,12 @@ namespace SailingGame.Combat
         const int MaxRegions = 24; // also in PowderSmokeDensity.compute
         const float RegionLength = 18f;
         const float CloseViewRange = 5f;
+        const int MirrorCapacity = 12;
+        static readonly int MirrorCountId = Shader.PropertyToID("_PowderMirrorCount");
+        static readonly int MirrorCentresId = Shader.PropertyToID("_PowderMirrorCentres");
+        static readonly int MirrorRadiiId = Shader.PropertyToID("_PowderMirrorRadii");
+        static readonly int MirrorMinId = Shader.PropertyToID("_PowderMirrorMin");
+        static readonly int MirrorMaxId = Shader.PropertyToID("_PowderMirrorMax");
 
         struct Parcel
         {
@@ -46,6 +52,8 @@ namespace SailingGame.Combat
 
         readonly List<Region> regions = new List<Region>(MaxRegions);
         readonly List<EmitterLight> lights = new List<EmitterLight>(24);
+        readonly Vector4[] mirrorCentres = new Vector4[MirrorCapacity];
+        readonly Vector4[] mirrorRadii = new Vector4[MirrorCapacity];
         readonly Material material;
         readonly SmokePass pass;
         int lightsFrame = -1;
@@ -75,6 +83,7 @@ namespace SailingGame.Combat
         public void Dispose()
         {
             RenderPipelineManager.beginCameraRendering -= OnCamera;
+            Shader.SetGlobalInt(MirrorCountId, 0);
             CoreUtils.Destroy(material);
         }
 
@@ -83,8 +92,54 @@ namespace SailingGame.Combat
             regions.Clear();
             lights.Clear();
             parcelCount = 0;
+            Shader.SetGlobalInt(MirrorCountId, 0);
             Core.PerfTimer.SetValue("powderVolumes", 0);
             Core.PerfTimer.SetValue("powderDrawn", 0);
+        }
+
+        public void PublishMirror(float seaLevel)
+        {
+            int count = 0;
+            Vector3 min = Vector3.one * float.PositiveInfinity, max = Vector3.one * float.NegativeInfinity;
+            if (Core.GameSettings.ShipMirror > 0)
+            {
+                foreach (var region in regions)
+                {
+                    if (!region.closeView) continue;
+                    float opticalSum = 0f;
+                    Vector3 first = Vector3.zero, second = Vector3.zero;
+                    foreach (var p in region.parcels)
+                    {
+                        float optical = OpticalEstimate(p);
+                        Vector3 offset = p.centre - region.origin;
+                        float horizontal = Mathf.Max(p.extent.x, p.extent.z);
+                        Vector3 radius = new Vector3(horizontal, p.extent.y, horizontal);
+                        first += offset * optical;
+                        second += (Vector3.Scale(offset, offset) + Vector3.Scale(radius, radius) * 0.45f) * optical;
+                        opticalSum += optical;
+                    }
+                    if (opticalSum < 0.012f) continue;
+                    Vector3 mean = first / opticalSum;
+                    Vector3 variance = second / opticalSum - Vector3.Scale(mean, mean);
+                    Vector3 radiusWS = new Vector3(Mathf.Sqrt(Mathf.Max(variance.x, 1f)), Mathf.Sqrt(Mathf.Max(variance.y, 0.5f)),
+                                                  Mathf.Sqrt(Mathf.Max(variance.z, 1f))) * 1.65f;
+                    Vector3 centre = region.origin + mean;
+                    if (centre.y + radiusWS.y <= seaLevel) continue;
+                    float strength = Mathf.Min(2.8f, opticalSum * 0.60f);
+                    mirrorCentres[count] = new Vector4(centre.x, centre.y, centre.z, strength);
+                    mirrorRadii[count++] = new Vector4(1f / radiusWS.x, 1f / radiusWS.y, 1f / radiusWS.z, 0f);
+                    min = Vector3.Min(min, centre - radiusWS);
+                    max = Vector3.Max(max, centre + radiusWS);
+                    if (count == MirrorCapacity) break;
+                }
+            }
+            Shader.SetGlobalInt(MirrorCountId, count);
+            if (count == 0) return;
+            min.y = Mathf.Max(seaLevel, min.y);
+            Shader.SetGlobalVector(MirrorMinId, min);
+            Shader.SetGlobalVector(MirrorMaxId, max);
+            Shader.SetGlobalVectorArray(MirrorCentresId, mirrorCentres);
+            Shader.SetGlobalVectorArray(MirrorRadiiId, mirrorRadii);
         }
 
         public void Shot(Vector3 muzzle, Vector3 direction, Vector3 shipVelocity, float scale, float length, float frontSpeed,
@@ -207,18 +262,18 @@ namespace SailingGame.Combat
                     float travel = p.blast * (1f - blastDrag) / 8.4f;
                     float axialTravel = travel * p.axialScale;
                     p.blast *= blastDrag;
-                    p.centre += p.axis * (axialTravel * 0.52f);
                     Vector3 localWind = region.closeView
                         ? wind + extraWind * GunSmokeWindShear.HeightFraction(p.centre.y - seaLevel) : wind;
                     p.velocity = Vector3.Lerp(p.velocity, localWind + Vector3.up * (0.20f + p.swirl * 0.35f), entrain);
-                    p.centre += p.velocity * dt;
+                    Vector3 step = p.axis * (axialTravel * 0.52f) + p.velocity * dt;
+                    p.centre += step;
                     float spread = region.closeView ? 1f + 0.25f * (1f - Mathf.Clamp01(p.swirl)) : 1f;
                     p.extent += new Vector3(travel * 0.163f + dt * spread * 1.62f, travel * 0.132f + dt * 0.72f,
                                             axialTravel * 0.49f + dt * spread * 1.68f);
                     p.twist += travel * 0.56f + p.swirl * dt * 1.9f;
                     p.swirl *= swirlDrag;
                     // Turbulence entrains clear air most strongly while the initial eddies are energetic.
-                    p.mass *= regionMixing * Mathf.Exp(-0.70f * p.swirl * dt) * HullMixing(region, p.centre, dt);
+                    p.mass *= regionMixing * Mathf.Exp(-0.70f * p.swirl * dt) * DeflectAtHull(region, ref p.centre, step, localWind * dt, seaLevel, p.seed, dt);
                     if (OpticalEstimate(p) < minOpticalDepth)
                     {
                         region.parcels.RemoveAt(i);
@@ -234,16 +289,36 @@ namespace SailingGame.Combat
 
         static float OpticalEstimate(Parcel p) => p.Peak * Mathf.Max(p.extent.x, Mathf.Max(p.extent.y, p.extent.z));
 
-        static float HullMixing(Region region, Vector3 position, float dt)
+        static float DeflectAtHull(Region region, ref Vector3 position, Vector3 step, Vector3 windStep, float seaLevel, float seed, float dt)
         {
             var hull = region.hull;
             if (hull == null || !hull.isActiveAndEnabled || region.side == 0f) return 1f;
             Vector3 local = hull.transform.InverseTransformPoint(position);
-            if (local.y >= hull.PowderHullTop || local.z <= hull.maskZMin || local.z >= hull.maskZMax) return 1f;
-            float slice = Mathf.InverseLerp(hull.maskZMin, hull.maskZMax, local.z) * (ShipHull.Slices - 1);
+            float clearance = hull.PowderHullTop - local.y;
+            if (clearance <= -7f || local.z <= hull.maskZMin || local.z >= hull.maskZMax) return 1f;
+            float along = Mathf.InverseLerp(hull.maskZMin, hull.maskZMax, local.z);
+            float slice = along * (ShipHull.Slices - 1);
             int a = Mathf.Min((int)slice, ShipHull.Slices - 2);
             float width = Mathf.Lerp(hull.PowderHalfWidth(a), hull.PowderHalfWidth(a + 1), slice - a);
             float wall = (local.x - hull.centerX) * region.side;
+            if (region.closeView)
+            {
+                float windAcross = hull.transform.InverseTransformVector(windStep).x;
+                float down = GunSmokeWindShear.LeeDescent(local.x - hull.centerX, width, windAcross,
+                    position.y - seaLevel, -clearance, along, seed * 0.4f);
+                position -= Vector3.up * down;
+            }
+            if (clearance <= 0f) return 1f;
+            if (region.closeView && wall < width + GunSmokeWindShear.HullApproach)
+            {
+                Vector3 lateral = hull.transform.TransformVector(Vector3.right) * region.side;
+                float inward = -hull.transform.InverseTransformVector(step).x * region.side;
+                float turn = GunSmokeWindShear.HullLift(wall - width, inward, clearance, along);
+                float recovery = GunSmokeWindShear.HullRecovery(width - wall, clearance, dt);
+                float correction = turn + recovery;
+                position += lateral * correction + Vector3.up * (turn * 1.2f + recovery * 0.65f);
+                wall += correction;
+            }
             float immersion = Smooth((width - wall) / Mathf.Max(0.8f, width * 0.58f));
             float belowDeck = Smooth((hull.PowderHullTop - local.y) / 1.1f);
             return Mathf.Exp(-dt * 9f * immersion * belowDeck);
@@ -336,7 +411,7 @@ namespace SailingGame.Combat
                 compute.SetTexture(kernel, NoiseId, noise);
                 gridFormat = SystemInfo.IsFormatSupported(GraphicsFormat.R16_SFloat, GraphicsFormatUsage.LoadStore)
                     ? GraphicsFormat.R16_SFloat : GraphicsFormat.R32_SFloat;
-                renderPassEvent = RenderPassEvent.AfterRenderingTransparents;
+                renderPassEvent = RenderPassEvent.BeforeRenderingPostProcessing - 1;
                 ConfigureInput(ScriptableRenderPassInput.Depth);
             }
 
