@@ -245,9 +245,10 @@ Shader "SailingGame/Ocean"
                 float dist = distance(_WorldSpaceCameraPos, posWS);
 
                 float4 turb;
+                float4 wake = OceanWakeSample(i.baseXZ);
                 // #118: the turbulence only where the crests' foam can be (it fades out by _FoamFadeDistance; the
                 // undisplaced point is a few m off the drawn one, hence the margin)
-                float3 N = OceanNormal(i.baseXZ, turb, _FoamFadeDistance + 25.0);
+                float3 N = OceanNormal(i.baseXZ, turb, _FoamFadeDistance + 25.0, 1.0 - wake.w);
 
                 // Rain: rings by the camera; a rougher, duller mirror everywhere it falls
                 // (snow leaves no mark on the sea, M17.13: it only hides the sun and the sky it mirrors)
@@ -727,7 +728,7 @@ Shader "SailingGame/Ocean"
                         hitFoam = OceanHullHit(posWS.xz, posWS, i.height) * saturate((500.0 - dist) / 300.0);
                 }
                 // Foam churned up by the ship's own waves (bow wave, wake)
-                float wakeFoam = OceanWakeSample(i.baseXZ).z;
+                float wakeFoam = wake.z;
                 // Foam left along the ship's path: broken up into patches, thinner as it spreads
                 float trailFoam = OceanTrailSample(i.baseXZ).y;
                 // Surf: lines of broken water rolling in toward the shore, a steady white band at the waterline;

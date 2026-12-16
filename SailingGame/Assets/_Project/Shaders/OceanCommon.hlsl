@@ -159,7 +159,7 @@ float OceanShelter(float2 xz)
     return min(OceanHullShelter(xz), 1.0 - _ShipTrailCalm * OceanTrailSample(xz).x);
 }
 
-// Dynamic waves around the ship (set by ShipWake.cs): x = height, z = foam
+// Dynamic waves around the ship (set by ShipWake.cs): x = height, z = foam, w = blast calm
 TEXTURE2D(_ShipWakeTex); SAMPLER(sampler_ShipWakeTex);
 float4 _ShipWakeParams;  // xy = grid origin (world xz), z = 1 / grid size, w = enabled
 float4 _ShipWakeTexel;   // x = cell size (m)
@@ -176,9 +176,8 @@ float4 OceanWakeSample(float2 xz)
 
 // Ship wave height smoothed to the ocean mesh's cell size: crests shorter than a triangle would otherwise
 // break into sharp facets (the mesh can only show what its vertices sample)
-float OceanWakeHeightForMesh(float2 xz, float cell)
+float OceanWakeHeightForMesh(float2 xz, float cell, float h)
 {
-    float h = OceanWakeSample(xz).x;
     if (cell <= _ShipWakeTexel.x * 1.5) return h;
     float r = cell * 0.5;
     float sum = h * 2.0
@@ -370,11 +369,12 @@ float3 OceanSampleDisplacement(float2 xz, float distance, out float windH)
     // The map's sea zones (M8.12): calm by the shore and in closed water, higher over the shelf, the short waves more
     // (the CPU heights do the same: OceanFFT.WaveScaleAt)
     float4 zone = OceanZones(xz);
-    shortWaves *= shelter * zone.z;
+    float4 wake = OceanWakeSample(xz);
+    shortWaves *= shelter * zone.z * (1.0 - wake.w);
     windH = shortWaves.y;
     d = d * zone.y + shortWaves;
     float cell = OceanMeshCell(distance);   // the rings step out farther away (OceanSurface, 2026-12-10)
-    d.y += OceanWakeHeightForMesh(xz, cell) + OceanHullWaveHeightForMesh(xz, cell);
+    d.y += OceanWakeHeightForMesh(xz, cell, wake.x) + OceanHullWaveHeightForMesh(xz, cell);
     return d;
 }
 float3 OceanSampleDisplacement(float2 xz, float distance) { float windH; return OceanSampleDisplacement(xz, distance, windH); }
@@ -409,7 +409,7 @@ float4 OceanPinToFarPlane(float4 positionCS)
 // Per-pixel normal from the summed slope derivatives (hardware mips handle filtering)
 // turbulenceReach (#118): the turbulence (for the crests' foam only) is read only nearer than this to the camera, m;
 // past it 1 — the foam that needs it has faded out there anyway (Ocean.shader passes its foam's reach)
-float3 OceanNormal(float2 xz, out float4 turbulence, float turbulenceReach)
+float3 OceanNormal(float2 xz, out float4 turbulence, float turbulenceReach, float shortWaveScale)
 {
     float2 uv0 = xz / _OceanLengthScales.x;
     float2 uv1 = xz / _OceanLengthScales.y;
@@ -423,10 +423,11 @@ float3 OceanNormal(float2 xz, out float4 turbulence, float turbulenceReach)
     float4 zone = OceanZones(xz);
     float shoal = min(zone.z, 1.0);
     float camDist = distance(_WorldSpaceCameraPos.xz, xz);
+    float windWeight = shelter * zone.z * shortWaveScale;
     float4 der = SAMPLE_TEXTURE2D_ARRAY(_OceanDerivatives, OCEAN_WAVES_SAMPLER, uv0, 0) * zone.y
-               + SAMPLE_TEXTURE2D_ARRAY(_OceanDerivatives, OCEAN_WAVES_SAMPLER, uv1, 1) * (shelter * zone.z);
+               + SAMPLE_TEXTURE2D_ARRAY(_OceanDerivatives, OCEAN_WAVES_SAMPLER, uv1, 1) * windWeight;
     // #118: the ripples (12 m) fade out over the last third of their reach and are not read past it
-    float rippleWeight = rippleShelter * max(shoal, 0.6) * (1.0 - _OceanRippleCut);
+    float rippleWeight = rippleShelter * max(shoal, 0.6) * (1.0 - _OceanRippleCut) * shortWaveScale;
     if (_OceanRippleReach > 0.0) rippleWeight *= saturate((_OceanRippleReach - camDist) / (0.35 * _OceanRippleReach));
     float2 dx2 = ddx(uv2), dy2 = ddy(uv2);
     [branch] if (rippleWeight > 0.0)
@@ -439,14 +440,14 @@ float3 OceanNormal(float2 xz, out float4 turbulence, float turbulenceReach)
     [branch] if (camDist < turbulenceReach)
     {
         turbulence.x = lerp(1.0, SAMPLE_TEXTURE2D_ARRAY_GRAD(_OceanDisplacement, OCEAN_WAVES_SAMPLER, uv0, 0, dx0, dy0).w, shoal);
-        turbulence.y = lerp(1.0, SAMPLE_TEXTURE2D_ARRAY_GRAD(_OceanDisplacement, OCEAN_WAVES_SAMPLER, uv1, 1, dx1, dy1).w, shelter * shoal);
+        turbulence.y = lerp(1.0, SAMPLE_TEXTURE2D_ARRAY_GRAD(_OceanDisplacement, OCEAN_WAVES_SAMPLER, uv1, 1, dx1, dy1).w, shelter * shoal * shortWaveScale);
     }
 
     float2 slope = float2(der.x / (1.0 + der.z), der.y / (1.0 + der.w)) + OceanWakeSlope(xz) + OceanHullWaveSlope(xz);
     return normalize(float3(-slope.x, 1.0, -slope.y));
 }
 
-float3 OceanNormal(float2 xz, out float4 turbulence) { return OceanNormal(xz, turbulence, 1e9); }
+float3 OceanNormal(float2 xz, out float4 turbulence) { return OceanNormal(xz, turbulence, 1e9, 1.0 - OceanWakeSample(xz).w); }
 
 // Hull masks: hide the water surface inside every ship (arrays above)
 

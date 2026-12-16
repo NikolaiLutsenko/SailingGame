@@ -128,7 +128,7 @@ namespace SailingGame.Combat
         public bool logHeel = true;
         [Tooltip("The blast hits the water this far out from the muzzle (m, along the bore) and sends waves out from there")]
         public float blastReach = 2f;
-        [Tooltip("Height of the blast's waves, m")]
+        [Tooltip("Base height of the blast's waves before overlap attenuation, m")]
         public float blastWaveHeight = 0.5f;
         [Tooltip("Length of the blast's waves, m")]
         public float blastWavelength = 5.2f;
@@ -1549,7 +1549,7 @@ namespace SailingGame.Combat
             if (wake != null && blastWaveHeight > 0f)
             {
                 Vector3 flat = new Vector3(c.Direction.x, 0f, c.Direction.z).normalized;
-                wake.AddWaveRing(muzzle + flat * blastReach, flat, blastWaveHeight, blastWavelength, blastWaveBias);
+                wake.AddBlastWave(muzzle + flat * blastReach, flat, blastWaveHeight, blastWavelength, blastWaveBias);
             }
 
             Fired?.Invoke(c);
