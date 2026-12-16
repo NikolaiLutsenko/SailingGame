@@ -1,4 +1,5 @@
 using SailingGame.AI;
+using SailingGame.Combat;
 using SailingGame.Weather;
 using SailingGame.Wind;
 using UnityEngine;
@@ -77,7 +78,8 @@ namespace SailingGame.UI
                 new SettingsPage("Збережені сцени", DrawScenes),
                 new SettingsPage("Погода", DrawWeather),
                 new SettingsPage("Хмари", DrawClouds),
-                new SettingsPage("Море", DrawSea)
+                new SettingsPage("Море", DrawSea),
+                new SettingsPage("Снаряди", DrawProjectiles)
             };
         }
 
@@ -235,6 +237,43 @@ namespace SailingGame.UI
             if (sea != null && sea.isActiveAndEnabled) return sea.DrawSettings(x, y, width);
             Label(new Rect(x, y, width, Lh), "No ocean", text, Dim);
             return y + Lh;
+        }
+
+        float DrawProjectiles(float x, float y, float width)
+        {
+            var shots = CannonballSystem.Instance;
+            if (shots == null)
+            {
+                Label(new Rect(x, y, width, Lh), "Снаряди будуть доступні в бою.", text, Dim);
+                return y + Lh;
+            }
+
+            Section(x, ref y, width, "Видимий розмір");
+            shots.RoundVisualSize = ProjectileSlider(x, ref y, width, "Розмір ядер зблизька", shots.RoundVisualSize, 0.2f, 1.5f, "×");
+            shots.GrapeVisualSize = ProjectileSlider(x, ref y, width, "Розмір картечі", shots.GrapeVisualSize, 0.2f, 1.5f, "×");
+            shots.ChainVisualSize = ProjectileSlider(x, ref y, width, "Розмір книпелів", shots.ChainVisualSize, 0.2f, 1.5f, "×");
+
+            Section(x, ref y, width, "Хвіст і димовий слід");
+            shots.TrailLengthScale = ProjectileSlider(x, ref y, width, "Довжина хвоста й сліду", shots.TrailLengthScale, 0.25f, 4f, "×");
+            shots.TrailTransparencyPercent = ProjectileSlider(x, ref y, width, "Прозорість диму", shots.TrailTransparencyPercent, 0f, 100f, "%");
+            shots.DayAirTailTransparencyPercent = ProjectileSlider(x, ref y, width, "Прозорість хвоста вдень",
+                shots.DayAirTailTransparencyPercent, 0f, 100f, "%");
+            shots.NightAirTailTransparencyIncrease = ProjectileSlider(x, ref y, width, "Додаткова прозорість уночі",
+                shots.NightAirTailTransparencyIncrease, 0f, 100f, " п.п.");
+            Label(new Rect(x, y, width, Lh), $"Прозорість хвоста зараз  {shots.AirTailTransparencyPercent:0.#}%", text, Dim);
+            return y + Lh;
+        }
+
+        float ProjectileSlider(float x, ref float y, float width, string name, float value, float min, float max, string unit)
+        {
+            const float labelWidth = 225f;
+            string shown = unit == "×" ? $"×{value:0.##}" : $"{value:0.#}{unit}";
+            Label(new Rect(x, y, labelWidth, Lh), name, text, Dim);
+            Label(new Rect(x + width - ValueW, y, ValueW, Lh), shown, text, Color.white);
+            var slider = new Rect(x + labelWidth, y + Lh * 0.3f, width - labelWidth - ValueW - 8f, Lh);
+            float next = PadNav.Slider(slider, value, min, max);
+            y += Lh + 2f;
+            return next;
         }
 
         /// <summary>Lays out the weather controls from (x, y) and returns the bottom.</summary>

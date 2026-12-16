@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using SailingGame.Core;
 using SailingGame.Ocean;
+using SailingGame.Weather;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Random = UnityEngine.Random;
@@ -11,7 +12,7 @@ namespace SailingGame.Combat
 {
     /// <summary>
     /// All cannonballs in flight (one system for every ship): ballistics with gravity and air drag,
-    /// the ball drawn in flight (instanced, stretched a little along its motion so it doesn't strobe) with a light trail,
+    /// the ball drawn in flight (instanced) with a light trail,
     /// water: a flat hit skips (ricochet), a steep one throws up a splash column and the ball is gone.
     /// Ships (ShipHitZones): a ball goes through the hull side and out the other side if it still has the speed,
     /// through sails, through a yard if fast enough; a mast stops it. Every hit is reported by <see cref="HitShip"/>.
@@ -34,8 +35,6 @@ namespace SailingGame.Combat
         public float visualScale = 2.5f;
         [Tooltip("Never drawn smaller than this many pixels, so a ball can be followed from far away")]
         public float minPixels = 5f;
-        [Tooltip("Seconds of motion shown as the ball's length (a hint of motion blur)")]
-        public float streakTime = 0.012f;
         public float maxLifetime = 10f;
 
         [Header("Water")]
@@ -79,6 +78,34 @@ namespace SailingGame.Combat
         public Material splashMistMaterial;
         [Tooltip("A trail puff every this many metres of flight")]
         public float trailSpacing = 3f;
+
+        const float DefaultShotSize = 0.65f;
+        const float RoundNearDistance = 50f;
+        const float RoundFarDistance = 400f;
+        const float RoundFarSizeRatio = 0.4f / 0.7f;
+        const float AirTailSeconds = 0.055f;
+        const float ChainVisualSpinScale = 0.25f;
+        public float RoundVisualSize { get; set; } = 0.7f;
+        public float GrapeVisualSize { get; set; } = DefaultShotSize;
+        public float ChainVisualSize { get; set; } = DefaultShotSize;
+        public float TrailLengthScale { get; set; } = 2.5f;
+        public float TrailTransparencyPercent { get; set; } = 40f;
+
+        public float DayAirTailTransparencyPercent { get; set; } = 90f;
+        public float NightAirTailTransparencyIncrease { get; set; } = 7f;
+
+        public float AirTailTransparencyPercent => Mathf.Clamp(
+            DayAirTailTransparencyPercent + NightAirTailTransparencyIncrease * TailDarkness(), 0f, 100f);
+
+        static float TailDarkness()
+        {
+            var weather = WeatherSystem.Instance;
+            var time = weather != null ? weather.Selection.time : null;
+            if (time == null) return 0f;
+            if (time.IsMidnight) return 1f;
+            // The requested 90% day / 95% evening / 97% night puts twilight five sevenths of the way to night.
+            return time.IsNight || time.side == TimeOfDay.Side.Evening ? 5f / 7f : 0f;
+        }
 
         struct Ball
         {
@@ -243,9 +270,13 @@ namespace SailingGame.Combat
 
         readonly List<Ball> balls = new List<Ball>(256);
         readonly List<Matrix4x4> matrices = new List<Matrix4x4>(256);
+        readonly List<Vector3> tailVertices = new List<Vector3>(1024);
+        readonly List<Vector2> tailUVs = new List<Vector2>(1024);
+        readonly List<int> tailTriangles = new List<int>(1536);
         readonly RaycastHit[] rayHits = new RaycastHit[16];
-        Mesh sphere;
-        RenderParams renderParams;
+        Mesh sphere, airTailMesh;
+        Material airTailMaterial;
+        RenderParams renderParams, airTailRenderParams;
         ParticleSystem trail, splashDrops, splashMist;
         float pixelSize;
 
@@ -277,6 +308,20 @@ namespace SailingGame.Combat
             ballMaterial.enableInstancing = true;
             renderParams = new RenderParams(ballMaterial) { shadowCastingMode = ShadowCastingMode.Off, receiveShadows = true };
 
+            var airTailShader = Looks.Off ? null : Resources.Load<Shader>("ProjectileAirTail");
+            if (airTailShader != null)
+            {
+                airTailMesh = new Mesh { name = "Projectile Air Tails", indexFormat = IndexFormat.UInt32 };
+                airTailMesh.MarkDynamic();
+                airTailMaterial = new Material(airTailShader);
+                airTailRenderParams = new RenderParams(airTailMaterial)
+                {
+                    shadowCastingMode = ShadowCastingMode.Off,
+                    receiveShadows = false,
+                    layer = gameObject.layer
+                };
+            }
+
             trail = CreateSystem("Ball Trail", 3000, -0.02f, trailMaterial, false, 0.6f);
             splashDrops = CreateSystem("Ball Splash Drops", 6000, 1f, splashDropletMaterial, true, 1f);
             splashMist = CreateSystem("Ball Splash Mist", 800, 0.12f, splashMistMaterial, false, 1f);
@@ -285,6 +330,10 @@ namespace SailingGame.Combat
         void OnDisable()
         {
             if (Instance == this) Instance = null;
+            if (airTailMesh != null) Destroy(airTailMesh);
+            if (airTailMaterial != null) Destroy(airTailMaterial);
+            airTailMesh = null;
+            airTailMaterial = null;
         }
 
         readonly List<Matrix4x4> warmMatrix = new List<Matrix4x4>(1);
@@ -340,13 +389,13 @@ namespace SailingGame.Combat
         }
 
         /// <summary>Chain shot: the direction from one half to the other (spinning about the line of flight).</summary>
-        static Vector3 ChainAxis(in Ball b)
+        static Vector3 ChainAxis(in Ball b, float spinScale = 1f)
         {
             Vector3 fwd = b.vel.sqrMagnitude > 1e-4f ? b.vel.normalized : Vector3.forward;
             Vector3 across = Vector3.Cross(fwd, Vector3.up);
             if (across.sqrMagnitude < 1e-4f) across = Vector3.right;
             float spin = b.ammo != null ? b.ammo.spinRate : 0f;
-            return Quaternion.AngleAxis(b.age * spin * 360f, fwd) * across.normalized;
+            return Quaternion.AngleAxis(b.age * spin * spinScale * 360f, fwd) * across.normalized;
         }
 
         /// <summary>Speed a ball loses through a ship's side: the shot's own figure times how thick her sides are.</summary>
@@ -382,6 +431,11 @@ namespace SailingGame.Combat
             Vector3 camPos = cam != null ? cam.transform.position : Vector3.zero;
             pixelSize = cam != null ? 2f * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) / Mathf.Max(1, Screen.height) : 0f;
             matrices.Clear();
+            tailVertices.Clear();
+            tailUVs.Clear();
+            tailTriangles.Clear();
+            float tailOpacity = Looks.Off ? 0f : 1f - AirTailTransparencyPercent / 100f;
+            bool drawAirTails = !Looks.Off && airTailMesh != null && cam != null && tailOpacity > 0f;
             bool ships = ShipHitZones.All.Count > 0;
             if (ships) ShipHitZones.SyncAll();
 
@@ -464,33 +518,95 @@ namespace SailingGame.Combat
                 }
                 if (b.age > maxLifetime) { ReportWater(b, b.underwater ? b.plungeAt : (Vector3?)null); BallGone(b); balls.RemoveAt(i); continue; }
 
-                EmitTrail(ref b, prev, Mathf.Max(1f, 4f * pixelSize * Vector3.Distance(camPos, b.pos) / 0.35f));
+                if (Looks.Off) { balls[i] = b; continue; }
+
+                var am = b.ammo;
+                var kind = am != null ? am.kind : AmmoKind.Round;
+                float cameraDistance = cam != null ? Vector3.Distance(camPos, b.pos) : 0f;
+                float size = kind switch
+                {
+                    AmmoKind.Grape => GrapeVisualSize,
+                    AmmoKind.Chain => ChainVisualSize,
+                    _ => RoundVisualSize * Mathf.SmoothStep(1f, RoundFarSizeRatio,
+                        Mathf.InverseLerp(RoundNearDistance, RoundFarDistance, cameraDistance))
+                };
+                float baseR = am != null ? am.diameter * 0.5f * am.visualScale : r0;
+                float metresPerPixel = pixelSize * cameraDistance;
+                // Keep the tracer readable without enlarging the solid round shot at distance.
+                float tailRadius = Mathf.Max(baseR, 0.5f * (am != null ? am.minPixels : minPixels) * metresPerPixel) * size;
+                float r = kind == AmmoKind.Round ? baseR * size : tailRadius;
+                float referenceRadius = Mathf.Max(r0, 0.5f * minPixels * metresPerPixel) * DefaultShotSize;
+                float trailSize = tailRadius / Mathf.Max(referenceRadius, 0.001f);
+                EmitTrail(ref b, prev, Mathf.Max(1f, 4f * metresPerPixel / 0.35f), trailSize);
                 balls[i] = b;
 
                 speed = b.vel.magnitude;
-                var am = b.ammo;
-                float baseR = am != null ? am.diameter * 0.5f * am.visualScale : r0;
-                float r = Mathf.Max(baseR, 0.5f * (am != null ? am.minPixels : minPixels) * pixelSize * Vector3.Distance(camPos, b.pos));
                 Vector3 fwd = speed > 0.01f ? b.vel / speed : Vector3.forward;
+                float tailLength = drawAirTails && b.insideHull == null && speed > 0.01f
+                    ? speed * Mathf.Min(b.age, AirTailSeconds * TrailLengthScale * trailSize)
+                    : 0f;
+                Vector3 ballScale = Vector3.one * (r * 2f);
                 if (am != null && am.chainSpan > 0f)
                 {
                     // Chain shot: two half-balls on a chain, spinning about the line of flight
-                    Vector3 across = ChainAxis(b);
-                    float span = Mathf.Max(am.chainSpan, r * 3f);
-                    Quaternion rot = Quaternion.LookRotation(fwd);
-                    matrices.Add(Matrix4x4.TRS(b.pos + across * (span * 0.5f), rot, Vector3.one * (r * 2f)));
-                    matrices.Add(Matrix4x4.TRS(b.pos - across * (span * 0.5f), rot, Vector3.one * (r * 2f)));
+                    Vector3 across = ChainAxis(b, ChainVisualSpinScale);
+                    float span = Mathf.Max(am.chainSpan * size, r * 3f);
+                    Vector3 offset = across * (span * 0.5f);
+                    Vector3 first = b.pos + offset;
+                    Vector3 second = b.pos - offset;
+                    matrices.Add(Matrix4x4.TRS(first, Quaternion.identity, ballScale));
+                    matrices.Add(Matrix4x4.TRS(second, Quaternion.identity, ballScale));
                     matrices.Add(Matrix4x4.TRS(b.pos, Quaternion.LookRotation(across), new Vector3(r * 0.5f, r * 0.5f, span)));
+                    if (tailLength > 0f)
+                    {
+                        AddAirTail(first, fwd, camPos, tailRadius, tailLength);
+                        AddAirTail(second, fwd, camPos, tailRadius, tailLength);
+                    }
                 }
                 else
                 {
-                    float len = Mathf.Max(r * 2f, speed * streakTime);
-                    matrices.Add(Matrix4x4.TRS(b.pos, Quaternion.LookRotation(fwd), new Vector3(r * 2f, r * 2f, len)));
+                    matrices.Add(Matrix4x4.TRS(b.pos, Quaternion.identity, ballScale));
+                    if (tailLength > 0f) AddAirTail(b.pos, fwd, camPos, tailRadius, tailLength);
                 }
             }
 
             if (matrices.Count > 0 && !Looks.Off) Graphics.RenderMeshInstanced(renderParams, sphere, 0, matrices);   // the arena draws nothing (M20.8)
+            if (tailVertices.Count > 0) DrawAirTails(cam, tailOpacity);
             PerfTimer.SetValue("balls", balls.Count);
+        }
+
+        void AddAirTail(Vector3 head, Vector3 forward, Vector3 cameraPosition, float radius, float length)
+        {
+            Vector3 across = Vector3.Cross(forward, cameraPosition - head).normalized * (0.85f * radius);
+            Vector3 tip = head - forward * length;
+            Vector3 tipAcross = across * 0.15f;
+            int first = tailVertices.Count;
+            tailVertices.Add(head - across);
+            tailVertices.Add(head + across);
+            tailVertices.Add(tip - tipAcross);
+            tailVertices.Add(tip + tipAcross);
+            tailUVs.Add(new Vector2(0f, 0f));
+            tailUVs.Add(new Vector2(1f, 0f));
+            tailUVs.Add(new Vector2(0f, 1f));
+            tailUVs.Add(new Vector2(1f, 1f));
+            tailTriangles.Add(first);
+            tailTriangles.Add(first + 1);
+            tailTriangles.Add(first + 2);
+            tailTriangles.Add(first + 2);
+            tailTriangles.Add(first + 1);
+            tailTriangles.Add(first + 3);
+        }
+
+        void DrawAirTails(Camera cam, float opacity)
+        {
+            airTailMesh.Clear();
+            airTailMesh.SetVertices(tailVertices);
+            airTailMesh.SetUVs(0, tailUVs);
+            airTailMesh.SetTriangles(tailTriangles, 0);
+            airTailMaterial.SetFloat("_Opacity", opacity);
+            airTailRenderParams.camera = cam;
+            airTailRenderParams.worldBounds = airTailMesh.bounds;
+            Graphics.RenderMesh(airTailRenderParams, airTailMesh, 0, Matrix4x4.identity);
         }
 
         void ReportWater(in Ball b, Vector3? plunge)
@@ -735,7 +851,7 @@ namespace SailingGame.Combat
             return true;
         }
 
-        void EmitTrail(ref Ball b, Vector3 prev, float grow)
+        void EmitTrail(ref Ball b, Vector3 prev, float grow, float size)
         {
             float scale = b.ammo != null ? b.ammo.trailScale : 1f;
             if (trail == null || trailSpacing <= 0f || scale <= 0f) return;
@@ -748,9 +864,9 @@ namespace SailingGame.Combat
             {
                 ep.position = prev + seg * (d / Mathf.Max(segLen, 1e-4f));
                 ep.velocity = Random.insideUnitSphere * 0.3f;
-                ep.startSize = Random.Range(0.25f, 0.45f) * grow;
-                ep.startLifetime = Random.Range(0.6f, 1.1f);
-                ep.startColor = new Color(0.85f, 0.85f, 0.85f, 0.32f);
+                ep.startSize = Random.Range(0.25f, 0.45f) * grow * size;
+                ep.startLifetime = Random.Range(0.6f, 1.1f) * TrailLengthScale * size;
+                ep.startColor = new Color(0.85f, 0.85f, 0.85f, 1f - TrailTransparencyPercent / 100f);
                 trail.Emit(ep, 1);
                 d += spacing;
             }
