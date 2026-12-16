@@ -762,12 +762,13 @@ namespace SailingGame.Combat
         {
             if (SailingGame.Core.Looks.Off) return;   // the arena: looks only (M20.2)
             using var _ = PerfTimer.Measure("BallSplash");
+            float detail = Looks.SplashDetail(at);
             Vector3 flat = new Vector3(ballVel.x, 0f, ballVel.z);
             Vector3 fwd = flat.sqrMagnitude > 1e-4f ? flat.normalized : Vector3.forward;
             var ep = new ParticleSystem.EmitParams();
             if (splashDrops != null)
             {
-                int n = Mathf.RoundToInt(140 * power);
+                int n = Mathf.RoundToInt(140 * power * detail);
                 for (int i = 0; i < n; i++)
                 {
                     // A column: mostly up, leaning a little the way the ball went; a few drops thrown wide
@@ -785,7 +786,7 @@ namespace SailingGame.Combat
             }
             if (splashMist != null)
             {
-                int n = Mathf.RoundToInt(24 * power);
+                int n = Mathf.RoundToInt(24 * power * detail);
                 for (int i = 0; i < n; i++)
                 {
                     Vector2 c = Random.insideUnitCircle;
