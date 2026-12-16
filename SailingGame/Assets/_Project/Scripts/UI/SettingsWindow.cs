@@ -191,7 +191,7 @@ namespace SailingGame.UI
             {
                 case Graphics: return 11f * step + rowH;   // 12 rows
                 case Audio: return rowH;
-                case Play: return 3f * (rowH + 46f);       // three rows with their hints
+                case Play: return 4f * (rowH + 46f);       // four rows with their hints
                 case ControlsTab: return 2f * step + Mathf.Max(GuideHeight(false, inner), GuideHeight(true, inner));
                 default: return Fixes(0f, 0f, inner, false);
             }
@@ -313,7 +313,16 @@ namespace SailingGame.UI
             if (size != GameSettings.ShipPanelScale) GameSettings.ShipPanelScale = size;
             GUI.Label(new Rect(right.xMax - 60f, right.y, 60f, rowH), $"{GameSettings.ShipPanelScale * 100f:F0}%", value);
             GUI.Label(new Rect(row.x, row.y + rowH, row.width, 40f),
-                "Панель стану в лівому нижньому куті й над вибраним ворогом: корпус, гармати, щогли, екіпаж.", hint);
+                "Панель стану свого корабля в лівому нижньому куті: корпус, гармати, щогли, екіпаж.", hint);
+
+            // #193: the panel under the picked enemy, its own size
+            row.y += rowH + 46f;
+            right = Right(row, "Розмір панелі ворога");
+            size = PadNav.Slider(new Rect(right.x, right.y + 12f, right.width - 64f, 16f), GameSettings.EnemyPanelScale, GameSettings.ShipPanelMin, GameSettings.ShipPanelMax);
+            if (size != GameSettings.EnemyPanelScale) GameSettings.EnemyPanelScale = size;
+            GUI.Label(new Rect(right.xMax - 60f, right.y, 60f, rowH), $"{GameSettings.EnemyPanelScale * 100f:F0}%", value);
+            GUI.Label(new Rect(row.x, row.y + rowH, row.width, 40f),
+                "Панель стану під ворогом, якого взято у фокус.", hint);
 
             // #190: the battle minimap bigger or smaller
             row.y += rowH + 46f;
