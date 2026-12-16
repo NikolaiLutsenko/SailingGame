@@ -170,16 +170,17 @@ namespace SailingGame.Ship
         /// </summary>
         /// <summary>Shot takes this many times its HP off armour (the structure's share is of the shot's own HP).</summary>
         public const float ArmourDamage = 1.2f;   // 2026-12-15 (the user, after playing: damage to the armour a little stronger)
-        public const float PenetrationToStructure = 0.1f;   // 2026-12-15: 0.2 -> 0.1 (the user, after playing frigates: the armour should go faster, the structure slower)
+        public const float PenetrationToStructure = 0.08f;   // 2026-12-16 (#198): 0.1 -> 0.08; 2026-12-15: 0.2 -> 0.1 (the user, after playing frigates: the armour should go faster, the structure slower)
         [Header("Hull parts (MECHANICS.md M3.8)")]
         [Tooltip("Armour shot away stops this much less of a ball's speed (x 1 - this x the part's damage)")]
         public float fatiguePenetration = 0.4f;
 
+        /// <summary>
+        /// Her stern (transom) and her bow are this thick against her side: a ball in from that end loses this share of
+        /// the side's speed loss (M3.9). Consts (see above: a field's tuned default never reached the built scene).
+        /// </summary>
+        public const float SternToughness = 0.3f, BowToughness = 0.4f;   // 2026-12-16 (#198, the user): 0.4 -> 0.3, 0.7 -> 0.4
         [Header("Angle and penetration (MECHANICS.md M3.9)")]
-        [Tooltip("Her stern (transom) is this thick against her side (a ball loses this share of the side's speed loss)")]
-        public float sternToughness = 0.4f;
-        [Tooltip("Her bow, the same")]
-        public float bowToughness = 0.7f;
         [Tooltip("A ball glancing off the side takes this share of the HP of a hit (no men, no guns, no hole, no fire)")]
         public float glanceDamage = 0.25f;
         [Tooltip("A round shot stuck in the side kills this share of the men (splinters only)")]
@@ -190,8 +191,14 @@ namespace SailingGame.Ship
         public float rakeRunFull = 45f;
         /// <summary>A raking ball runs its full way along the decks from this speed after the planking, m/s (M3.10).</summary>
         public const float RakeFullSpeed = 90f;
-        /// <summary>A ball that runs her whole length takes this much more hull HP (M3.10): ×(1 + RakeHull × run / length).</summary>
-        public const float RakeHull = 2.5f;   // 2026-12-11: 1.5 -> 2.5 the same day (the user: a rake should clearly beat a broadside)
+        /// <summary>
+        /// A ball that runs her whole length takes this much more hull HP (M3.10): ×(1 + RakeHull × run / length). All of
+        /// it by the rule of any hit (M3.8): the armour of the end it came in through first, her structure once that is gone.
+        /// </summary>
+        // 2026-12-16 (#198, the user: "her stern whole and 40% of the structure gone"): 2.5 -> 1.8, and through the end's
+        // armour (it went straight into the structure, past the armour, x StructureScale)
+        // 2026-12-11: 1.5 -> 2.5 the same day (the user: a rake should clearly beat a broadside)
+        public const float RakeHull = 1.8f;
         [Tooltip("Men killed x (1 + this x run / length)...")]
         public float rakeCrew = 3f;      // 2026-12-11 (v30): 2 -> 3 (the user: a rake x3 the men of a broadside)
         [Tooltip("...at most this many times")]
@@ -365,7 +372,7 @@ namespace SailingGame.Ship
         /// </summary>
         public float PenetrationFactor(Vector3 worldPoint, sbyte end)
         {
-            float endFactor = end < 0 ? sternToughness : end > 0 ? bowToughness : 1f;
+            float endFactor = end < 0 ? SternToughness : end > 0 ? BowToughness : 1f;
             float worn = 1f - fatiguePenetration * PartDamage(PartAt(transform.InverseTransformPoint(worldPoint), end));
             return Mathf.Max(hullToughness, 0.1f) * endFactor * worn;
         }
@@ -1209,6 +1216,7 @@ namespace SailingGame.Ship
                     return;
                 }
                 bool entry = !h.exit;
+                string why = "shot to pieces";
                 info.pen = entry && !h.stopped;
                 // Through the side at a gun deck or the upper works the splinters fly among the men; lower, into the hold (M3.4)
                 bool among = loc.level == HitLocation.Level.GunDeck || loc.level == HitLocation.Level.UpperWorks;
@@ -1225,8 +1233,10 @@ namespace SailingGame.Ship
                     float after = Mathf.Clamp01(h.speedAfter / RakeFullSpeed);
                     info.run = Mathf.Min(hull.Length, rakeRunFull * after);
                     crew *= Mathf.Min(1f + rakeCrew * info.run / Mathf.Max(hull.Length, 1f), rakeCrewMax);
-                    // ...and it wrecks what it meets on the way: knees, beams, bulkheads — her structure, past the armour
-                    DamageHull(hp * RakeHull * StructureScale * info.run / Mathf.Max(hull.Length, 1f), "raked from end to end");
+                    // ...and it wrecks what it meets on the way: so much more HP, taken below as any hit's — by the
+                    // armour of that end while it stands (#198; was: straight into her structure, past the armour)
+                    hp *= 1f + RakeHull * info.run / Mathf.Max(hull.Length, 1f);
+                    why = "raked from end to end";
                 }
                 // Grape (M3.8): a whole side stops most of it, a shattered one lets it among the men
                 if (ammo.kind == AmmoKind.Grape) crew *= Mathf.Lerp(grapeIntact, grapeWrecked, worn);
@@ -1250,7 +1260,7 @@ namespace SailingGame.Ship
                     info.suppress = cannons.Suppress(loc.port ? Broadside.Port : Broadside.Starboard, loc.local, info.pen ? 1f : 0.3f);
                 // Her armour there takes it (M3.8): a ball stuck in it does the structure nothing, one that went through
                 // (or came out the far side) a share; with the armour gone all of it is the structure's
-                DamagePart(part, hp, info.pen || h.exit ? PenetrationToStructure : 0f, "shot to pieces");
+                DamagePart(part, hp, info.pen || h.exit ? PenetrationToStructure : 0f, why);
                 info.zoneDmg = PartDamage(part);
                 if (!entry || info.pen) TryIgnite(h, ammo, energy);
                 if (ammo.holeScale > 0f) AddHole(h, ammo.holeScale * Mathf.Sqrt(punch));   // the hole's area (the leak) ×punch
