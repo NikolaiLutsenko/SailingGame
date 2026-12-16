@@ -663,20 +663,30 @@ Shader "SailingGame/Ocean"
                 half3 color = lerp(underwater, reflection, fresnel);
                 color = lerp(color, lerp(underwater, isleCol, mirFresnel), isleMix);   // #169: the islands in the mirror
                 color = lerp(color, lerp(underwater, shipCol, mirFresnel), shipMix);   // #165: the ships in the mirror
-                [branch] if (_PowderMirrorCount > 0 && _OceanShipMirror > 0.5 && dist < 260.0)
+                bool localSmokeMirror = (_GunSmokeOptimization & GUN_SMOKE_LOCAL_REFLECTION) != 0;
+                float smokeMirrorEnd = localSmokeMirror ? 560.0 : 260.0;
+                [branch] if (_PowderMirrorCount > 0 && _PowderSmokeMirrorMode > 0 && dist < smokeMirrorEnd
+                    && (!localSmokeMirror || (all(posWS.xz >= _PowderMirrorWater.xy) && all(posWS.xz <= _PowderMirrorWater.zw))))
                 {
                     float stop = min(180.0, min(isleT, shipT));
-                    float smokeT;
-                    half smoke = (half)OceanMirrorPowder(posWS, Rm, stop, smokeT);
+                    float smokeT, smokeRangeFade;
+                    half smoke = (half)OceanMirrorPowder(posWS, Rm, stop, smokeT, smokeRangeFade);
                     half3 smokeLight = mirLight * (0.48h * _ReflectionStrength);
-                    [branch] if (_OceanShipMirror > 1.5 && _PowderScreenSmokeEnabled != 0 && smoke > 0.001h)
+                    [branch] if (smoke > 0.001h && ((_GunSmokeOptimization & GUN_SMOKE_LOW_DETAIL) != 0 || _PowderSmokeMirrorMode == 1))
+                        smokeLight = GunSmokeLowDiffuse(ambient, mainLight.color) * (0.65h * _ReflectionStrength);
+                    [branch] if (_PowderSmokeMirrorMode == 2 && _PowderScreenSmokeEnabled != 0 && smoke > 0.001h)
                     {
-                        half4 screenSmoke = OceanScreenPowder(posWS + Rm * smokeT);
+                        float3 samplePosition = posWS + Rm * smokeT;
+                        float detailRange = (_GunSmokeOptimization & GUN_SMOKE_DISTANCE_LOD) != 0
+                            ? 1.0 - GunSmokeDistanceLod(samplePosition) : 1.0;
+                        half4 screenSmoke = 0.0h;
+                        [branch] if (detailRange > 0.0) screenSmoke = OceanScreenPowder(samplePosition);
+                        screenSmoke.a *= (half)(smokeRangeFade * detailRange);
                         half detail = smoothstep(0.02h, 0.32h, screenSmoke.a);
                         smokeLight = lerp(smokeLight, screenSmoke.rgb * _ReflectionStrength, detail);
                         smoke = lerp(smoke, screenSmoke.a, detail * 0.75h);
                     }
-                    smoke *= 1.0h - smoothstep(170.0, 260.0, dist);
+                    smoke *= 1.0h - smoothstep(localSmokeMirror ? 440.0 : 170.0, smokeMirrorEnd, dist);
                     half smokeFresnel = saturate(mirFresnel * 1.65h);
                     color = lerp(color, lerp(underwater, smokeLight, smokeFresnel), smoke * (1.0h - 0.4h * pitted));
                 }

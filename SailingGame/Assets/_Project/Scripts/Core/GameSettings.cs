@@ -41,11 +41,15 @@ namespace SailingGame.Core
         /// <summary>The islands (and icebergs) in the sea's mirror (#169): the same levels — none (the sky), their shape coloured
         /// by what is there (sand, grass, wood, rock), SSR: their own colour from the screen, the shape where they are off it.</summary>
         public const int DefaultIslandMirror = 2;
+        public static readonly int[] SmokeQualityLevels = { 0, 1, 2 };
+        public const int LowSmoke = 0, MediumSmoke = 1, HighSmoke = 2;
+        public const int SmokeMirrorOff = 0, SmokeMirrorShape = 1, SmokeMirrorFull = 2;
 
         const string VolumeKey = "Settings.Volume", VSyncKey = "Settings.VSync", AntiAliasingKey = "Settings.AntiAliasing",
             TextureKey = "Settings.TextureSize", PrepareMapKey = "Settings.PrepareNextMap", IslandKey = "Settings.IslandCoarseness",
             SeaAnisoKey = "Settings.SeaAniso", RestAnisoKey = "Settings.RestAniso", RippleKey = "Settings.RippleReach",
-            ShipMirrorKey = "Settings.ShipMirror", IslandMirrorKey = "Settings.IslandMirror";
+            ShipMirrorKey = "Settings.ShipMirror", IslandMirrorKey = "Settings.IslandMirror",
+            SmokeQualityKey = "Settings.SmokeQuality", SmokeMirrorKey = "Settings.SmokeMirror";
 
         static float volume = 1f;
         static bool vsync;
@@ -56,6 +60,7 @@ namespace SailingGame.Core
         static bool prepareNextMap = true;
         static int islandCoarseness = 1;
         static int shipMirror = DefaultShipMirror, islandMirror = DefaultIslandMirror;
+        static int smokeQuality = HighSmoke, smokeMirror = SmokeMirrorFull;
 
         public static float Volume
         {
@@ -130,6 +135,28 @@ namespace SailingGame.Core
             set { islandMirror = value; PlayerPrefs.SetInt(IslandMirrorKey, value); ApplyIslandMirror(value); }
         }
 
+        public static int SmokeQuality
+        {
+            get => smokeQuality;
+            set
+            {
+                smokeQuality = OneOf(SmokeQualityLevels, value, HighSmoke);
+                PlayerPrefs.SetInt(SmokeQualityKey, smokeQuality);
+                if (Combat.GunSmoke.Instance != null) Combat.GunSmoke.Instance.ApplySmokeQuality();
+            }
+        }
+
+        public static int SmokeMirror
+        {
+            get => smokeMirror;
+            set
+            {
+                smokeMirror = OneOf(ShipMirrorLevels, value, SmokeMirrorFull);
+                PlayerPrefs.SetInt(SmokeMirrorKey, smokeMirror);
+                if (Combat.GunSmoke.Instance != null) Combat.GunSmoke.Instance.ApplySmokeMirror();
+            }
+        }
+
         /// <summary>The islands' mesh: IslandMap.pixelError × this. At once on the terrain there is.</summary>
         public static int IslandDetail
         {
@@ -149,7 +176,8 @@ namespace SailingGame.Core
         {
             string line = $"[settings] vsync {(vsync ? 1 : 0)} | anti-aliasing {(antiAliasing == SmaaOnly ? "SMAA" : antiAliasing + "x")} | textures {textureSize} | volume {volume * 100f:F0}% | next map ahead {(PrepareNextMap ? 1 : 0)} | islands coarser x{islandCoarseness}" +
                           $" | aniso sea {seaAniso}x rest {restAniso}x | ripples {(rippleReach == 0f ? "all" : rippleReach < 0f ? "off" : rippleReach.ToString("F0") + " m")}" +
-                          $" | mirror ships {MirrorName(shipMirror)} islands {MirrorName(islandMirror)}";
+                          $" | mirror ships {MirrorName(shipMirror)} islands {MirrorName(islandMirror)}" +
+                          $" | smoke {smokeQuality} mirror {MirrorName(smokeMirror)}";
             Debug.Log(line);
             HitchLog.Write?.Invoke(line);
         }
@@ -161,7 +189,11 @@ namespace SailingGame.Core
             var args = Environment.GetCommandLineArgs();
             capture = Array.Exists(args, a => a.StartsWith("-capture"));
             ignored = capture || Array.Exists(args, a => a == "-arena");
-            if (ignored) return;
+            if (ignored)
+            {
+                ApplySmokeLaunchOptions(args);
+                return;
+            }
             volume = Mathf.Clamp01(PlayerPrefs.GetFloat(VolumeKey, 1f));
             vsync = PlayerPrefs.GetInt(VSyncKey, 0) != 0;
             antiAliasing = OneOf(AntiAliasingLevels, PlayerPrefs.GetInt(AntiAliasingKey, DefaultAntiAliasing), DefaultAntiAliasing);
@@ -174,10 +206,32 @@ namespace SailingGame.Core
             if (Array.IndexOf(RippleReaches, rippleReach) < 0) rippleReach = 300f;
             shipMirror = OneOf(ShipMirrorLevels, PlayerPrefs.GetInt(ShipMirrorKey, DefaultShipMirror), DefaultShipMirror);
             islandMirror = OneOf(ShipMirrorLevels, PlayerPrefs.GetInt(IslandMirrorKey, DefaultIslandMirror), DefaultIslandMirror);
+            smokeQuality = OneOf(SmokeQualityLevels, PlayerPrefs.GetInt(SmokeQualityKey, HighSmoke), HighSmoke);
+            smokeMirror = OneOf(ShipMirrorLevels, PlayerPrefs.GetInt(SmokeMirrorKey, shipMirror), SmokeMirrorFull);
+            if (!PlayerPrefs.HasKey(SmokeMirrorKey))
+            {
+                PlayerPrefs.SetInt(SmokeMirrorKey, smokeMirror);
+                PlayerPrefs.Save();
+            }
+            ApplySmokeLaunchOptions(args);
 #if UNITY_EDITOR
             RestoreOnExit();
 #endif
             ApplyTextures();
+        }
+
+        static void ApplySmokeLaunchOptions(string[] args)
+        {
+            if (capture)
+            {
+                int at = Array.IndexOf(args, "-captureSmokeMirror");
+                if (at < 0) at = Array.IndexOf(args, "-captureShipMirror");
+                if (at >= 0 && at + 1 < args.Length && int.TryParse(args[at + 1], out int level))
+                    smokeMirror = OneOf(ShipMirrorLevels, level, SmokeMirrorFull);
+            }
+            if (Array.IndexOf(args, "-smokeLowQuality") < 0) return;
+            smokeQuality = LowSmoke;
+            smokeMirror = Mathf.Min(smokeMirror, SmokeMirrorShape);
         }
 
         // After the scene: PerfMonitor has switched VSync off by then, the camera is there

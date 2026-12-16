@@ -105,7 +105,7 @@ Shader "SailingGame/GunSmoke"
                 float fogCoord    : TEXCOORD3;
                 half3 glow        : TEXCOORD4;   // lanterns, flashes and fires at night
                 float3 glowDir    : TEXCOORD5;   // where most of it comes from, × its brightness
-                float2 tileRoll   : TEXCOORD6;
+                float4 tileRollAndThin : TEXCOORD6;
                 nointerpolation float4 centerWS : TEXCOORD7;
             };
 
@@ -120,6 +120,12 @@ Shader "SailingGame/GunSmoke"
                 // A billboard corner must lie within its own size of the particle centre.
                 float3 fromCenter = v.centerWS - o.positionWS;
                 o.centerWS = float4(v.centerWS, dot(fromCenter, fromCenter) <= v.extra.w * v.extra.w * 1.25 ? 1.0 : 0.0);
+                o.tileRollAndThin.w = 0.0;
+                if (_SingleJet > 0.5h && (_GunSmokeOptimization & GUN_SMOKE_DISTANCE_LOD) != 0)
+                {
+                    o.tileRollAndThin.w = GunSmokeDistanceLod(o.centerWS.w > 0.5 ? v.centerWS : o.positionWS);
+                    if (v.color.b > 0.2h && v.color.b < 0.8h) o.color.a *= 1.0h - (half)o.tileRollAndThin.w;
+                }
                 float roll = 0.0;
                 if (_SingleJet > 0.5h)
                 {
@@ -127,11 +133,16 @@ Shader "SailingGame/GunSmoke"
                     float size = 1.0 + _SingleJetExpansion.x * (1.0 - exp(-_SingleJetExpansion.y * v.extra.z));
                     roll = direction * lerp(1.9, 2.8, v.extra.y) * (1.0 - rcp(size));
                 }
-                sincos(roll, o.tileRoll.x, o.tileRoll.y);
+                sincos(roll, o.tileRollAndThin.x, o.tileRollAndThin.y);
+                float thinningStart = _SingleJet > 0.5h ? 0.018 : _ErodeStart;
+                float thinningRate = _SingleJet > 0.5h ? 2.65 : 1.6;
+                float thin = saturate((v.extra.z - thinningStart) / max(1.0 - thinningStart, 1e-3));
+                o.tileRollAndThin.z = lerp(1.0, pow(abs(1.0 - thin), thinningRate), _ErodeMax);
                 o.fogCoord = ComputeFogFactor(o.positionCS.z);
                 // Per vertex: a broadside's smoke is many layers deep, per pixel it would cost too much
                 float3 glow = 0.0, dir = 0.0;
-                [loop] for (int k = 0; k < (int)_GlowCount; k++)
+                int glowCount = (int)_GlowCount;
+                [loop] for (int k = 0; k < glowCount; k++)
                 {
                     float3 toLight;
                     float3 lit = GlowAt(k, o.positionWS, 12.0, toLight);
@@ -233,8 +244,8 @@ Shader "SailingGame/GunSmoke"
                 float2 frame0 = i.uv.xy, frame1 = i.uv.zw;
                 if (_SingleJet > 0.5h)
                 {
-                    frame0 = RollInTile(frame0, i.tileRoll);
-                    frame1 = RollInTile(frame1, i.tileRoll);
+                    frame0 = RollInTile(frame0, i.tileRollAndThin.xy);
+                    frame1 = RollInTile(frame1, i.tileRollAndThin.xy);
                 }
                 float2 uv0 = mirrored ? MirrorInTile(frame0) : frame0;
                 float2 uv1 = mirrored ? MirrorInTile(frame1) : frame1;
@@ -244,10 +255,7 @@ Shader "SailingGame/GunSmoke"
                 float2 duv1 = ddx(frame0), duv2 = ddy(frame0);
                 clip(coverage - 0.002);
                 float age = i.extra.z;
-                float thinningStart = _SingleJet > 0.5h ? 0.018 : _ErodeStart;
-                float thinningRate = _SingleJet > 0.5h ? 2.65 : 1.6;
-                float thin = saturate((age - thinningStart) / max(1.0 - thinningStart, 1e-3));
-                thin = lerp(1.0, pow(abs(1.0 - thin), thinningRate), _ErodeMax);
+                float thin = i.tileRollAndThin.z;
                 // The atlas alpha is at most one, so a very faint fragment cannot survive later shading.
                 coverage *= thin;
                 clip(coverage - 0.002);
@@ -262,6 +270,40 @@ Shader "SailingGame/GunSmoke"
                 float alpha = saturate(a.a * _Opacity) * coverage;
                 clip(alpha - 0.002);
                 alpha *= smoothstep(0.002, 0.014, alpha);
+                float3 toCam = GetWorldSpaceNormalizeViewDir(i.positionWS);
+                Light sun = GetMainLight();
+                half3 tint = lerp(_DustTint.rgb, _Tint.rgb, i.color.g);
+                [branch] if ((_GunSmokeOptimization & GUN_SMOKE_LOW_DETAIL) != 0 && _SingleJet > 0.5h)
+                {
+                    half relief = lerp(0.52h, 0.95h, saturate(a.g));
+                    half3 color = GunSmokeLowDiffuse(SampleSH(float3(0, 1, 0)), sun.color) * relief;
+                    color += _PowderSmokeLowTint.rgb * i.glow * 0.55h;
+                    color += half3(1.0h, 0.61h, 0.30h) * (i.color.r * saturate(1.0h - age * 30.0h) * a.a * 0.32h);
+                    return half4(MixFogColor(color, WeatherFogColor(toCam), i.fogCoord), alpha);
+                }
+                half3 sunHue = SunHueToYellow(sun.color, _SunHue);
+                half3 liftColor = SunOnParticles(sunHue, _LiftSaturation);
+                half cheap = 0.0h;
+                half3 cheapColor = 0.0h;
+                [branch] if (((_GunSmokeOptimization & GUN_SMOKE_SPRITE_LIGHTING) != 0 || i.tileRollAndThin.w > 0.0)
+                    && _SingleJet > 0.5h)
+                {
+                    // Use a fixed half-resolution reference so a target resolution change cannot switch the lighting.
+                    float2 referenceScale = lowRes ? (2.0 * _GunSmokeLowSize.xy / _ScaledScreenParams.xy) : 2.0;
+                    float tilePixels = rcp(max(length(duv1) * referenceScale.x, length(duv2) * referenceScale.y) * _Grid + 1e-5);
+                    float small = 1.0 - smoothstep(10.0, 22.0, tilePixels);
+                    float faint = 1.0 - smoothstep(0.17, 0.43, i.color.a * thin);
+                    cheap = (half)max(i.tileRollAndThin.w, max(small, faint) * smoothstep(0.11, 0.23, age));
+                    [branch] if (cheap > 0.0h)
+                    {
+                        half3 ambient = max(SampleSH(float3(0, 1, 0)), 0.0h);
+                        half relief = lerp(0.60h, 1.0h, saturate(a.g));
+                        cheapColor = tint * (ambient * (0.55h * _SkyScale) + liftColor * (0.24h * _SunScale)) * relief;
+                        cheapColor += tint * i.glow * 0.55h;
+                        cheapColor = MixFogColor(cheapColor, WeatherFogColor(toCam), i.fogCoord);
+                    }
+                    [branch] if (cheap >= 0.999h) return half4(cheapColor, alpha);
+                }
                 half4 b = lerp(SAMPLE_TEXTURE2D_GRAD(_MapB, sampler_MapB, uv0, gradX0, gradY0),
                                SAMPLE_TEXTURE2D_GRAD(_MapB, sampler_MapB, uv1, gradX1, gradY1), i.extra.x);
                 half right = mirrored ? b.r : a.r;
@@ -270,13 +312,11 @@ Shader "SailingGame/GunSmoke"
 
                 // The light maps' frame: the texture's own right and up on the billboard (from the screen derivatives, so a
                 // puff turned or flipped keeps its light from the right side), and toward the camera
-                float3 toCam = GetWorldSpaceNormalizeViewDir(i.positionWS);
                 float3 dp2perp = cross(dp2, toCam), dp1perp = cross(toCam, dp1);
                 float3 texRight = dp2perp * duv1.x + dp1perp * duv2.x;
                 float3 texUp = dp2perp * duv1.y + dp1perp * duv2.y;
                 texRight = dot(texRight, texRight) > 1e-20 ? normalize(texRight) : UNITY_MATRIX_V[0].xyz;
                 texUp = dot(texUp, texUp) > 1e-20 ? normalize(texUp) : UNITY_MATRIX_V[1].xyz;
-                Light sun = GetMainLight();
                 // Squared weights add up to 1 for any direction
                 #define SIX_WAY(D) (right * pow(saturate(dot(D, texRight)), 2) + left * pow(saturate(-dot(D, texRight)), 2)                                   + top * pow(saturate(dot(D, texUp)), 2) + bottom * pow(saturate(-dot(D, texUp)), 2)                                   + front * pow(saturate(dot(D, toCam)), 2) + back * pow(saturate(-dot(D, toCam)), 2))
                 half sunLight = SIX_WAY(sun.direction);
@@ -298,12 +338,9 @@ Shader "SailingGame/GunSmoke"
                 // shaded side weaker (_ShadowLift 0.3) and grey (_LiftSaturation 0): lifted in the sun's colour the whole
                 // flat puff went pink at dusk (2026-12-08)
                 // Its hue first moved toward yellow (_SunHue): the deep-red dusk sun made the smoke red (2026-12-08)
-                half3 sunHue = SunHueToYellow(sun.color, _SunHue);
                 half3 sunLit = SunOnParticles(sunHue, _SunSaturation);
-                half3 liftColor = SunOnParticles(sunHue, _LiftSaturation);
 
                 // Vertex colour G: 1 = powder smoke, 0 = dust and smoke from smashed wood (a hit)
-                half3 tint = lerp(_DustTint.rgb, _Tint.rgb, i.color.g);
                 half3 color = tint * ((sunLit * sunLight + liftColor * liftLight) * _SunScale + sky * _SkyScale);
                 // Keep the six-way pattern in the body and fill the thin rim with sky and sun.
                 [branch] if (_SingleJet > 0.5h)
@@ -340,7 +377,7 @@ Shader "SailingGame/GunSmoke"
                     color += tint * i.glow * (0.5h * gl + 0.5h * average);
                 }
                 color = MixFogColor(color, WeatherFogColor(toCam), i.fogCoord);
-                return half4(color, alpha);
+                return half4(lerp(color, cheapColor, cheap), alpha);
             }
         ENDHLSL
 
@@ -427,6 +464,16 @@ Shader "SailingGame/GunSmoke"
             half4 Upsample(float4 position : SV_Position) : SV_Target
             {
                 float2 uv = GetNormalizedScreenSpaceUV(position);
+                [branch] if ((_GunSmokeOptimization & GUN_SMOKE_LOW_DETAIL) != 0)
+                {
+                    half4 smoke = SAMPLE_TEXTURE2D_LOD(_GunSmokeLowColor, sampler_LinearClamp, uv, 0);
+                    if (smoke.a < 0.001h) return 0.0h;
+                    float2 depth = SAMPLE_TEXTURE2D_LOD(_GunSmokeLowDepth, sampler_LinearClamp, uv, 0).rg;
+                    float eye = SmokeSceneEye(uv);
+                    float smokeEye = depth.x / max(depth.y, 0.0001);
+                    return smoke * smoothstep(0.0, max(0.12, min(0.8, eye * 0.012)), eye - smokeEye)
+                        * smoothstep(0.001h, 0.010h, smoke.a);
+                }
                 float2 px = uv * _GunSmokeLowSize.xy - 0.5;
                 float2 basePx = floor(px);
                 float2 blend = frac(px);
@@ -443,19 +490,34 @@ Shader "SailingGame/GunSmoke"
                 if (max(max(taps[0].a, taps[1].a), max(taps[2].a, taps[3].a)) < 0.0001h) return 0.0h;
                 float eye = SmokeSceneEye(uv);
                 float tolerance = max(0.12, min(0.8, eye * 0.012));
-                float4 sum = 0.0;
-                float total = 0.0;
+                float4 front, hasSmoke;
                 [unroll] for (int j = 0; j < 4; j++)
                 {
-                    float tapEye = SmokeSceneEye((at[j] + 0.5) * _GunSmokeLowSize.zw);
                     float2 smokeDepth = LOAD_TEXTURE2D(_GunSmokeLowDepth, at[j]).rg;
                     float smokeEye = smokeDepth.x / max(smokeDepth.y, 0.0001);
-                    float inFront = smoothstep(0.0, tolerance, eye - smokeEye);
-                    float agreement = 1.0 - smoothstep(tolerance, tolerance * 3.0, abs(tapEye - eye));
-                    float hasSmoke = smoothstep(0.0001, 0.012, smokeDepth.y);
-                    float weight = weights[j] * max(agreement, inFront * hasSmoke);
-                    sum += taps[j] * (weight * inFront);
-                    total += weight;
+                    front[j] = smoothstep(0.0, tolerance, eye - smokeEye);
+                    hasSmoke[j] = smoothstep(0.0001, 0.012, smokeDepth.y);
+                }
+                float4 sum = 0.0;
+                float total = 0.0;
+                // For four occupied taps wholly in front of the opaque surface, depth agreement
+                // cannot change their weights. Skip the scene depth reads needed at silhouettes.
+                [branch] if ((_GunSmokeOptimization & GUN_SMOKE_COMPOSITE_FAST_PATH) != 0
+                    && all(front >= 1.0) && all(hasSmoke >= 1.0))
+                {
+                    [unroll] for (int j = 0; j < 4; j++) sum += taps[j] * weights[j];
+                    total = 1.0;
+                }
+                else
+                {
+                    [unroll] for (int j = 0; j < 4; j++)
+                    {
+                        float tapEye = SmokeSceneEye((at[j] + 0.5) * _GunSmokeLowSize.zw);
+                        float agreement = 1.0 - smoothstep(tolerance, tolerance * 3.0, abs(tapEye - eye));
+                        float weight = weights[j] * max(agreement, front[j] * hasSmoke[j]);
+                        sum += taps[j] * (weight * front[j]);
+                        total += weight;
+                    }
                 }
                 half4 smoke = (half4)(sum / max(total, 0.20));
                 return smoke * smoothstep(0.0001h, 0.008h, smoke.a);
@@ -479,9 +541,55 @@ Shader "SailingGame/GunSmoke"
                 return GetFullScreenTriangleVertexPosition(vertex);
             }
 
+            float _GunSmokeDepthReductionDivisor;
+
             float ReduceDepth(float4 position : SV_Position) : SV_Target
             {
-                return ConservativeSceneEye(position.xy * _GunSmokeLowSize.zw);
+                [branch] if ((_GunSmokeOptimization & GUN_SMOKE_LOW_DETAIL) != 0)
+                {
+                    float2 uv = position.xy * _GunSmokeLowSize.zw;
+                    float2 offset = _GunSmokeLowSize.zw * 0.31;
+                    float4 eye = float4(SmokeSceneEye(uv - offset), SmokeSceneEye(uv + float2(offset.x, -offset.y)),
+                        SmokeSceneEye(uv + float2(-offset.x, offset.y)), SmokeSceneEye(uv + offset));
+                    return max(SmokeSceneEye(uv), max(max(eye.x, eye.y), max(eye.z, eye.w)));
+                }
+                if (_GunSmokeDepthReductionDivisor < 2.5)
+                    return ConservativeSceneEye(position.xy * _GunSmokeLowSize.zw);
+
+                // Keep the farthest full-resolution depth over the complete footprint, including odd target sizes.
+                uint2 full = (uint2)_ScaledScreenParams.xy, low = (uint2)_GunSmokeLowSize.xy;
+                uint2 pixel = (uint2)position.xy;
+                #if UNITY_REVERSED_Z
+                    float farthest = 1.0;
+                    #define KEEP_FARTHEST min
+                #else
+                    float farthest = 0.0;
+                    #define KEEP_FARTHEST max
+                #endif
+                [branch] if (all(full == low * 3))
+                {
+                    uint2 first = pixel * 3;
+                    [unroll] for (uint y = 0; y < 3; y++)
+                        [unroll] for (uint x = 0; x < 3; x++)
+                            farthest = KEEP_FARTHEST(farthest, LOAD_TEXTURE2D_X(_GunSmokeSceneDepth, first + uint2(x, y)).r);
+                }
+                else if (all(full == low * 5))
+                {
+                    uint2 first = pixel * 5;
+                    [unroll] for (uint y = 0; y < 5; y++)
+                        [unroll] for (uint x = 0; x < 5; x++)
+                            farthest = KEEP_FARTHEST(farthest, LOAD_TEXTURE2D_X(_GunSmokeSceneDepth, first + uint2(x, y)).r);
+                }
+                else
+                {
+                    uint2 first = pixel * full / low;
+                    uint2 end = min(full, ((pixel + 1) * full + low - 1) / low);
+                    [loop] for (uint y = first.y; y < end.y; y++)
+                        [loop] for (uint x = first.x; x < end.x; x++)
+                            farthest = KEEP_FARTHEST(farthest, LOAD_TEXTURE2D_X(_GunSmokeSceneDepth, uint2(x, y)).r);
+                }
+                #undef KEEP_FARTHEST
+                return LinearEyeDepth(farthest, _ZBufferParams);
             }
             ENDHLSL
         }

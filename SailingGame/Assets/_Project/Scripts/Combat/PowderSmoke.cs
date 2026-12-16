@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using SailingGame.Ocean;
 using SailingGame.Ship;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
@@ -17,11 +18,16 @@ namespace SailingGame.Combat
         const float RegionLength = 18f;
         const float CloseViewRange = 5f;
         const int MirrorCapacity = 12;
+        const float MirrorRadius = 200f;
+        const float MirrorFadeStart = 160f;
+        const float MirrorStormPadding = 24f;
         static readonly int MirrorCountId = Shader.PropertyToID("_PowderMirrorCount");
         static readonly int MirrorCentresId = Shader.PropertyToID("_PowderMirrorCentres");
         static readonly int MirrorRadiiId = Shader.PropertyToID("_PowderMirrorRadii");
         static readonly int MirrorMinId = Shader.PropertyToID("_PowderMirrorMin");
         static readonly int MirrorMaxId = Shader.PropertyToID("_PowderMirrorMax");
+        static readonly int MirrorShipsId = Shader.PropertyToID("_PowderMirrorShips");
+        static readonly int MirrorWaterId = Shader.PropertyToID("_PowderMirrorWater");
 
         struct Parcel
         {
@@ -37,7 +43,7 @@ namespace SailingGame.Combat
             public int section;
             public float side;
             public bool closeView;
-            public Vector3 origin, forward, right;
+            public Vector3 origin, muzzleLocal, forward, right;
             public readonly List<Parcel> parcels = new List<Parcel>(16);
 
             public Vector3 ToLocalVector(Vector3 v) => new Vector3(Vector3.Dot(v, right), v.y, Vector3.Dot(v, forward));
@@ -54,13 +60,41 @@ namespace SailingGame.Combat
         readonly List<EmitterLight> lights = new List<EmitterLight>(24);
         readonly Vector4[] mirrorCentres = new Vector4[MirrorCapacity];
         readonly Vector4[] mirrorRadii = new Vector4[MirrorCapacity];
+        readonly List<SpriteMirrorGroup> spriteMirrorGroups = new List<SpriteMirrorGroup>(MirrorCapacity);
+        ParticleSystem.Particle[] mirrorParticles = Array.Empty<ParticleSystem.Particle>();
         readonly Material material;
         readonly SmokePass pass;
         int lightsFrame = -1;
+        int drawFrame = -1;
         int parcelCount;
         uint shotCount;
 
+        sealed class SpriteMirrorGroup
+        {
+            public ShipHull hull;
+            public int side, section;
+            public Vector3 origin, first, second;
+            public float weight;
+        }
+
+        public int SpriteMirrorGroupId(ShipHull hull, Vector3 muzzle, Vector3 axis)
+        {
+            Vector3 local = hull != null ? hull.transform.InverseTransformPoint(muzzle) : muzzle;
+            int section = hull != null ? (local.z < (hull.maskZMin + hull.maskZMax) * 0.5f ? -1 : 1)
+                : Mathf.FloorToInt(local.z / RegionLength);
+            int side = hull != null ? (int)Mathf.Sign(Vector3.Dot(hull.transform.right, axis)) : Mathf.FloorToInt(local.x / RegionLength);
+            for (int i = 0; i < spriteMirrorGroups.Count; i++)
+            {
+                var group = spriteMirrorGroups[i];
+                if (ReferenceEquals(group.hull, hull) && group.section == section && group.side == side) return i + 1;
+            }
+            if (spriteMirrorGroups.Count == ushort.MaxValue) return 0;
+            spriteMirrorGroups.Add(new SpriteMirrorGroup { hull = hull, section = section, side = side });
+            return spriteMirrorGroups.Count;
+        }
+
         public bool Ready => pass != null;
+        public bool HasCloseVolume => drawFrame == Time.frameCount;
 
         public PowderSmoke()
         {
@@ -90,51 +124,170 @@ namespace SailingGame.Combat
         public void Clear()
         {
             regions.Clear();
+            spriteMirrorGroups.Clear();
             lights.Clear();
             parcelCount = 0;
+            hasMirrorWater = false;
             Shader.SetGlobalInt(MirrorCountId, 0);
             Core.PerfTimer.SetValue("powderVolumes", 0);
             Core.PerfTimer.SetValue("powderDrawn", 0);
+            Core.PerfTimer.SetValue("powderMirrorRegions", 0);
         }
 
-        public void PublishMirror(float seaLevel)
+        readonly Vector4[] mirrorShips = new Vector4[MirrorCapacity];
+        readonly Plane[] mirrorFrustum = new Plane[6];
+        Bounds mirrorWaterBounds;
+        bool hasMirrorWater;
+
+        int publishedMirrorCount;
+
+        public bool CanSeeMirrorWater(Camera camera, bool distanceLod)
+        {
+            if (!hasMirrorWater || OceanFFT.Instance == null) return false;
+            if (distanceLod && !HasScreenMirrorNear(camera.transform.position)) return false;
+            float top = mirrorWaterBounds.max.y;
+            if (camera.transform.position.y > top && FrustumAboveHeight(camera, top)) return false;
+            GeometryUtility.CalculateFrustumPlanes(camera, mirrorFrustum);
+            return GeometryUtility.TestPlanesAABB(mirrorFrustum, mirrorWaterBounds);
+        }
+
+        bool HasScreenMirrorNear(Vector3 eye)
+        {
+            for (int i = 0; i < publishedMirrorCount; i++)
+            {
+                Vector4 inverse = mirrorRadii[i];
+                var bounds = new Bounds(mirrorCentres[i], new Vector3(2f / inverse.x, 2f / inverse.y, 2f / inverse.z));
+                if (bounds.SqrDistance(eye) < GunSmoke.DistantLodEnd * GunSmoke.DistantLodEnd) return true;
+            }
+            return false;
+        }
+
+        static bool FrustumAboveHeight(Camera camera, float height)
+        {
+            // A wide receiving box can pass separate plane tests behind the camera even when the entire view
+            // is above the water. Check the vertical range of the frustum itself before that broad-phase test.
+            for (int i = 0; i < 4; i++)
+            {
+                var corner = new Vector3(i & 1, i >> 1, camera.nearClipPlane);
+                if (camera.ViewportToWorldPoint(corner).y <= height) return false;
+                corner.z = camera.farClipPlane;
+                if (camera.ViewportToWorldPoint(corner).y <= height) return false;
+            }
+            return true;
+        }
+
+        public bool HasMuzzleNear(Vector3 cameraPosition, float distance)
+        {
+            float radiusSq = distance * distance;
+            foreach (var region in regions)
+            {
+                if (!region.closeView) continue;
+                Vector3 muzzle = region.hull != null ? region.hull.transform.TransformPoint(region.muzzleLocal) : region.origin;
+                if ((muzzle - cameraPosition).sqrMagnitude < radiusSq) return true;
+            }
+            return false;
+        }
+
+        void ReadSpriteMirrorGroups(ParticleSystem sprites, Camera view, bool distanceLod, float seaLevel)
+        {
+            foreach (var group in spriteMirrorGroups)
+            {
+                group.weight = 0f;
+                group.first = group.second = Vector3.zero;
+            }
+            int active = sprites.particleCount;
+            if (mirrorParticles.Length < active) mirrorParticles = new ParticleSystem.Particle[Mathf.NextPowerOfTwo(active)];
+            int count = sprites.GetParticles(mirrorParticles);
+            Matrix4x4 toWorld = sprites.transform.localToWorldMatrix;
+            for (int i = 0; i < count; i++)
+            {
+                var particle = mirrorParticles[i];
+                int groupIndex = (int)(particle.randomSeed >> 16) - 1;
+                if ((uint)groupIndex >= (uint)spriteMirrorGroups.Count) continue;
+                Vector3 position = toWorld.MultiplyPoint3x4(particle.position);
+                float age = 1f - particle.remainingLifetime / Mathf.Max(0.001f, particle.startLifetime);
+                float opacity = particle.GetCurrentColor(sprites).a / 255f;
+                opacity *= Mathf.Pow(1f - Mathf.InverseLerp(0.018f, 1f, age), 2.65f);
+                if (distanceLod && view != null && particle.startColor.b > 51 && particle.startColor.b < 204)
+                {
+                    float distanceSq = (position - view.transform.position).sqrMagnitude;
+                    opacity *= 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(
+                        GunSmoke.DistantLodStart * GunSmoke.DistantLodStart, GunSmoke.DistantLodEnd * GunSmoke.DistantLodEnd, distanceSq));
+                }
+                if (opacity < 0.008f) continue;
+                float radius = Mathf.Max(0.1f, particle.GetCurrentSize(sprites) * 0.30f);
+                if (position.y + radius <= seaLevel) continue;
+                float weight = opacity * radius * radius;
+                var group = spriteMirrorGroups[groupIndex];
+                if (group.weight == 0f) group.origin = position;
+                Vector3 offset = position - group.origin;
+                group.first += offset * weight;
+                group.second += (Vector3.Scale(offset, offset) + Vector3.one * (radius * radius * 0.27f)) * weight;
+                group.weight += weight;
+            }
+        }
+
+        public void PublishMirror(ParticleSystem sprites, float seaLevel, bool enabled, bool localReflection, bool silhouette, bool distanceLod)
         {
             int count = 0;
             Vector3 min = Vector3.one * float.PositiveInfinity, max = Vector3.one * float.NegativeInfinity;
-            if (Core.GameSettings.ShipMirror > 0)
+            Vector3 waterMin = Vector3.one * float.PositiveInfinity, waterMax = Vector3.one * float.NegativeInfinity;
+            var ocean = OceanFFT.Instance;
+            float windFraction = ocean != null ? ocean.windSpeed / 30f : 1f;
+            // Leave room above and below the surface for wave displacement, including stronger custom seas.
+            float wavePadding = Mathf.Max(4f, MirrorStormPadding * windFraction * windFraction
+                * (ocean != null ? Mathf.Max(1f, ocean.heightScale) : 1f));
+            if (enabled && sprites != null && sprites.particleCount > 0)
             {
-                foreach (var region in regions)
+                Camera view = silhouette || distanceLod ? Camera.main : null;
+                ReadSpriteMirrorGroups(sprites, view, distanceLod, seaLevel);
+                foreach (var group in spriteMirrorGroups)
                 {
-                    if (!region.closeView) continue;
-                    float opticalSum = 0f;
-                    Vector3 first = Vector3.zero, second = Vector3.zero;
-                    foreach (var p in region.parcels)
-                    {
-                        float optical = OpticalEstimate(p);
-                        Vector3 offset = p.centre - region.origin;
-                        float horizontal = Mathf.Max(p.extent.x, p.extent.z);
-                        Vector3 radius = new Vector3(horizontal, p.extent.y, horizontal);
-                        first += offset * optical;
-                        second += (Vector3.Scale(offset, offset) + Vector3.Scale(radius, radius) * 0.45f) * optical;
-                        opticalSum += optical;
-                    }
-                    if (opticalSum < 0.012f) continue;
-                    Vector3 mean = first / opticalSum;
-                    Vector3 variance = second / opticalSum - Vector3.Scale(mean, mean);
-                    Vector3 radiusWS = new Vector3(Mathf.Sqrt(Mathf.Max(variance.x, 1f)), Mathf.Sqrt(Mathf.Max(variance.y, 0.5f)),
-                                                  Mathf.Sqrt(Mathf.Max(variance.z, 1f))) * 1.65f;
-                    Vector3 centre = region.origin + mean;
+                    if (group.weight < 0.012f) continue;
+                    Vector3 mean = group.first / group.weight;
+                    Vector3 variance = group.second / group.weight - Vector3.Scale(mean, mean);
+                    Vector3 radiusWS = new Vector3(Mathf.Sqrt(Mathf.Max(variance.x, 0.04f)), Mathf.Sqrt(Mathf.Max(variance.y, 0.04f)),
+                                                  Mathf.Sqrt(Mathf.Max(variance.z, 0.04f))) * 1.9f;
+                    Vector3 centre = group.origin + mean;
                     if (centre.y + radiusWS.y <= seaLevel) continue;
-                    float strength = Mathf.Min(2.8f, opticalSum * 0.60f);
+                    float strength = Mathf.Min(2.4f, group.weight * 0.48f / (Mathf.Max(radiusWS.x, radiusWS.z) * radiusWS.y));
                     mirrorCentres[count] = new Vector4(centre.x, centre.y, centre.z, strength);
-                    mirrorRadii[count++] = new Vector4(1f / radiusWS.x, 1f / radiusWS.y, 1f / radiusWS.z, 0f);
+                    mirrorRadii[count] = new Vector4(1f / radiusWS.x, 1f / radiusWS.y, 1f / radiusWS.z, 0f);
+                    if (localReflection)
+                    {
+                        Vector3 ship = group.hull != null ? group.hull.transform.position : group.origin;
+                        ship.y = seaLevel;
+                        float waterRadius = MirrorRadius, fadeStart = MirrorFadeStart;
+                        if (silhouette)
+                        {
+                            float distance = view != null ? Vector2.Distance(
+                                new Vector2(view.transform.position.x, view.transform.position.z), new Vector2(ship.x, ship.z)) : 0f;
+                            // Seen at a shallow angle, taller smoke reflects farther out from the hull.
+                            float far = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(170f, 350f, distance));
+                            waterRadius = Mathf.Lerp(100f, MirrorRadius, far);
+                            fadeStart = Mathf.Lerp(70f, MirrorFadeStart, far);
+                        }
+                        Vector3 waterPadding = new Vector3(waterRadius, wavePadding, waterRadius);
+                        mirrorShips[count] = new Vector4(ship.x, ship.z, fadeStart * fadeStart, waterRadius * waterRadius);
+                        waterMin = Vector3.Min(waterMin, ship - waterPadding);
+                        waterMax = Vector3.Max(waterMax, ship + waterPadding);
+                    }
                     min = Vector3.Min(min, centre - radiusWS);
                     max = Vector3.Max(max, centre + radiusWS);
-                    if (count == MirrorCapacity) break;
+                    if (++count == MirrorCapacity) break;
                 }
             }
             Shader.SetGlobalInt(MirrorCountId, count);
+            publishedMirrorCount = count;
+            Core.PerfTimer.SetValue("powderMirrorRegions", count);
+            hasMirrorWater = localReflection && count > 0;
             if (count == 0) return;
+            if (hasMirrorWater)
+            {
+                mirrorWaterBounds.SetMinMax(waterMin, waterMax);
+                Shader.SetGlobalVectorArray(MirrorShipsId, mirrorShips);
+                Shader.SetGlobalVector(MirrorWaterId, new Vector4(waterMin.x, waterMin.z, waterMax.x, waterMax.z));
+            }
             min.y = Mathf.Max(seaLevel, min.y);
             Shader.SetGlobalVector(MirrorMinId, min);
             Shader.SetGlobalVector(MirrorMaxId, max);
@@ -193,6 +346,7 @@ namespace SailingGame.Combat
             return new Region
             {
                 hull = hull, side = side, section = section, origin = muzzle, closeView = closeView,
+                muzzleLocal = hull != null ? hull.transform.InverseTransformPoint(muzzle) : Vector3.zero,
                 forward = flat, right = Vector3.Cross(Vector3.up, flat),
             };
         }
@@ -273,7 +427,8 @@ namespace SailingGame.Combat
                     p.twist += travel * 0.56f + p.swirl * dt * 1.9f;
                     p.swirl *= swirlDrag;
                     // Turbulence entrains clear air most strongly while the initial eddies are energetic.
-                    p.mass *= regionMixing * Mathf.Exp(-0.70f * p.swirl * dt) * DeflectAtHull(region, ref p.centre, step, localWind * dt, seaLevel, p.seed, dt);
+                    p.mass *= regionMixing * Mathf.Exp(-0.70f * p.swirl * dt);
+                    p.mass *= DeflectAtHull(region, ref p.centre, step, localWind * dt, seaLevel, p.seed, dt);
                     if (OpticalEstimate(p) < minOpticalDepth)
                     {
                         region.parcels.RemoveAt(i);
@@ -348,11 +503,21 @@ namespace SailingGame.Combat
 
         void OnCamera(ScriptableRenderContext context, Camera camera)
         {
-            if (parcelCount == 0 || Core.Looks.Off || GunSmoke.Instance?.ShowPowderSmoke != true || camera != Camera.main) return;
+            var gunSmoke = GunSmoke.Instance;
+            if (camera == Camera.main && gunSmoke?.HasVolumeDetail == false)
+            {
+                Core.PerfTimer.SetValue("powderDrawn", 0);
+                return;
+            }
+            if (parcelCount == 0 || Core.Looks.Off || gunSmoke?.ShowPowderSmoke != true
+                || camera != Camera.main) return;
             pass.Prepare(camera, regions, lightsFrame == Time.frameCount ? lights : null);
             Core.PerfTimer.SetValue("powderDrawn", pass.Count);
             if (pass.Count > 0)
+            {
+                drawFrame = Time.frameCount;
                 camera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(pass);
+            }
         }
 
         sealed class SmokePass : ScriptableRenderPass

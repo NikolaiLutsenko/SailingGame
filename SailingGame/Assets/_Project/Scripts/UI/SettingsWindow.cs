@@ -22,6 +22,8 @@ namespace SailingGame.UI
         static readonly string[] RippleNames = { "Увімк", "Вимк" };
         static readonly string[] IslandNames = { "Низька", "Середня", "Висока" };
         static readonly string[] ShipMirrorNames = { "Вимк", "Силует", "SSR" };
+        static readonly string[] SmokeQualityNames = { "Низька", "Середня", "Висока" };
+        static readonly string[] SmokeMirrorNames = { "Нема", "Силует", "Повне" };
         static readonly Color Back = new Color(0.06f, 0.07f, 0.09f, 0.97f);
         static readonly Color Gold = new Color(1f, 0.82f, 0.38f);
 
@@ -186,7 +188,7 @@ namespace SailingGame.UI
         {
             switch (t)
             {
-                case Graphics: return 8f * step + rowH;    // 9 rows
+                case Graphics: return 10f * step + rowH;   // 11 rows
                 case Audio: return rowH;
                 case Play: return rowH + 40f;              // a row with its hint
                 case ControlsTab: return 2f * step + Mathf.Max(GuideHeight(false, inner), GuideHeight(true, inner));
@@ -270,6 +272,16 @@ namespace SailingGame.UI
             at = System.Array.IndexOf(GameSettings.ShipMirrorLevels, GameSettings.ShipMirror);
             pick = Choice(row, "Відбиття кораблів", ShipMirrorNames, at);
             if (pick != at) GameSettings.ShipMirror = GameSettings.ShipMirrorLevels[pick];
+
+            row.y += step;
+            at = System.Array.IndexOf(GameSettings.SmokeQualityLevels, GameSettings.SmokeQuality);
+            pick = Choice(row, "Якість диму", SmokeQualityNames, at);
+            if (pick != at) GameSettings.SmokeQuality = GameSettings.SmokeQualityLevels[pick];
+
+            row.y += step;
+            at = System.Array.IndexOf(GameSettings.ShipMirrorLevels, GameSettings.SmokeMirror);
+            pick = Choice(row, "Якість відбиття диму", SmokeMirrorNames, at);
+            if (pick != at) GameSettings.SmokeMirror = GameSettings.ShipMirrorLevels[pick];
 
             // #169: the islands in the sea's mirror, the same levels
             row.y += step;
