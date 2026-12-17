@@ -30,9 +30,9 @@ namespace SailingGame.UI
         float resultAt = -1f;
         int tab;
         Rect box, reopen;
-        Vector2 scroll;
+        Vector2 scroll, listScroll;
         string saved = "";
-        GUIStyle title, head, text, small, wrap, button, good, bad, even, pending;
+        GUIStyle title, head, text, small, wrap, button, listOn, listOff, good, bad, even, pending;
         static readonly Color Back = new Color(0.05f, 0.06f, 0.08f, 0.95f);
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -52,6 +52,7 @@ namespace SailingGame.UI
             open = shownThisBattle = false;
             resultAt = -1f;
             tab = 0;
+            listScroll = Vector2.zero;
             saved = "";
         }
 
@@ -83,6 +84,9 @@ namespace SailingGame.UI
             small.normal.textColor = new Color(0.62f, 0.62f, 0.6f);
             wrap = new GUIStyle(text) { wordWrap = true, richText = true };
             button = new GUIStyle(GUI.skin.button) { fontSize = 14 };
+            listOff = new GUIStyle(GUI.skin.button) { fontSize = 14, alignment = TextAnchor.MiddleLeft, clipping = TextClipping.Clip, padding = new RectOffset(10, 6, 2, 2) };
+            listOn = new GUIStyle(listOff) { fontStyle = FontStyle.Bold };
+            listOn.normal.background = listOn.hover.background = GUI.skin.button.active.background;
             good = new GUIStyle(text) { fontStyle = FontStyle.Bold, alignment = TextAnchor.UpperRight };
             good.normal.textColor = new Color(0.45f, 0.9f, 0.45f);
             bad = new GUIStyle(good); bad.normal.textColor = new Color(1f, 0.45f, 0.4f);
@@ -121,24 +125,54 @@ namespace SailingGame.UI
                 Buttons(null);
                 return;
             }
-            // A tab per captain (1 against 2, 2 on 2)
+            // The captains down the left, allies first, then enemies; it scrolls (5 on 5 is 9 of them, #219)
             tab = Mathf.Clamp(tab, 0, ais.Count - 1);
-            float tx = box.x + 20;
-            for (int i = 0; i < ais.Count; i++)
-            {
-                var a = ais[i];
-                string label = $"{a.Captain.name} — {(a.Team != null && a.Team.team == SailingGame.Ship.ShipTeam.PlayerTeam ? "союзник" : "ворог")}";
-                float bw = Mathf.Min(300f, 30f + label.Length * 8f);
-                if (PadNav.Button(new Rect(tx, box.y + 52, bw, 28), label, i == tab ? head : button)) { tab = i; scroll = Vector2.zero; }
-                tx += bw + 6;
-            }
+            float top = box.y + 56f, bottom = box.yMax - 60f;
+            List(new Rect(box.x + 20, top, ListW, bottom - top), ais);
             var ai = ais[tab];
             var c = ai.Captain;
-            float top = box.y + 90f, bottom = box.yMax - 60f;
-            float leftW = w * 0.36f;
-            Portrait(new Rect(box.x + 20, top, leftW, bottom - top), ai, c);
-            Journal(new Rect(box.x + 40 + leftW, top, w - leftW - 60, bottom - top), ai);
+            float x0 = box.x + 40 + ListW, rest = box.xMax - 20 - x0;
+            float leftW = rest * 0.42f;
+            Portrait(new Rect(x0, top, leftW, bottom - top), ai, c);
+            Journal(new Rect(x0 + leftW + 20, top, rest - leftW - 20, bottom - top), ai);
             Buttons(c);
+        }
+
+        const float ListW = 230f, ListRow = 32f, ListHead = 22f;
+
+        static bool Ally(ShipAI a) => a.Team != null && a.Team.team == SailingGame.Ship.ShipTeam.PlayerTeam;
+
+        /// <summary>Every captain of the battle, one under another under "Союзники" / "Вороги"; a click shows him on the right.</summary>
+        void List(Rect r, List<ShipAI> ais)
+        {
+            int allies = 0;
+            foreach (var a in ais) if (Ally(a)) allies++;
+            int enemies = ais.Count - allies;
+            float total = (allies > 0 ? ListHead + allies * ListRow : 0f) + (enemies > 0 ? ListHead + enemies * ListRow : 0f);
+            bool bar = total > r.height;
+            float bw = r.width - (bar ? 18f : 0f);
+            listScroll = GUI.BeginScrollView(r, listScroll, new Rect(0, 0, bw, Mathf.Max(total, r.height - 2)));
+            int first = PadNav.Count;
+            float y = 0f;
+            for (int side = 0; side < 2; side++)
+            {
+                bool ally = side == 0;
+                if ((ally ? allies : enemies) == 0) continue;
+                GUI.Label(new Rect(4, y, bw, ListHead), ally ? "Союзники" : "Вороги", small);
+                y += ListHead;
+                for (int i = 0; i < ais.Count; i++)
+                {
+                    var a = ais[i];
+                    if (Ally(a) != ally) continue;
+                    string state = a.Team != null && a.Team.Struck ? " · здався" : a.Team != null && !a.Team.Fighting ? " · вибув" : "";
+                    var st = i == tab ? listOn : listOff;
+                    st.normal.textColor = st.hover.textColor = ally ? new Color(0.6f, 0.9f, 0.6f) : new Color(1f, 0.6f, 0.55f);
+                    if (PadNav.Button(new Rect(0, y, bw, ListRow - 4), $"{a.Captain.name}{state}", st)) { tab = i; scroll = Vector2.zero; }
+                    y += ListRow;
+                }
+            }
+            GUI.EndScrollView();
+            PadNav.KeepInView(ref listScroll, r, first);
         }
 
         /// <summary>The captain: name, where he came from, his axes as bars, tricks, habits.</summary>
