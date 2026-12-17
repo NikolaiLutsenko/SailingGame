@@ -5,8 +5,7 @@ Shader "SailingGame/SailCanvas"
     //    reef bands (square sails), weave, weather stains that grow toward the foot.
     //  - Light through the cloth: sunlight behind the sail glows through it, warmer, with seams, bands and
     //    edges showing dark (double cloth). Strongest when looking toward the sun.
-    //  - Fine shape the mesh is too coarse for, as a normal perturbation: scallops between the robands at the
-    //    yard, tension creases from the clews, slack folds, and small wind ripples running across the canvas.
+    //  - Fine relief at the rigging attachments and baked wrinkles on furled canvas.
     // UV0 = metres (x along the edge the sail hangs from, y away from it); UV1 = the same 0..1.
     // Per-sail values come from a MaterialPropertyBlock: _SailState, _SailFlow, _SailSize.
     //  - Damage: shot holes where balls went through (_SailHoles, UV metres) with ragged, scorched edges, and general
@@ -534,28 +533,10 @@ Shader "SailingGame/SailCanvas"
                 return ClothFold(offset, width).x * strength * 0.085;
             }
 
-            // Tension creases running from a free corner toward the middle of the edge the sail hangs from
-            float Creases(float2 m, float2 corner01, float2 size)
+            // Local relief only at the points holding the sail.
+            float AttachmentRelief(float2 m)
             {
-                float2 corner = corner01 * size;
-                float2 target = float2(0.5, 0.0) * size;
-                if (_SailSize.z < 0.5) { corner.x -= size.x * 0.5; target.x = 0.0; } // square sails: x is centred
-                float2 d = m - corner;
-                float2 a = normalize(target - corner + 1e-4);
-                float across = dot(d, float2(-a.y, a.x));
-                float dist = length(d);
-                float fan = 1.0 + dist * 0.25;                                  // creases fan out away from the corner
-                float fade = exp(-dist / 2.2) * smoothstep(0.0, 0.5, dist);
-                return sin(across / fan * (6.2831853 / 0.32)) * fade;
-            }
-
-            // Small-scale shape of the cloth, metres along the normal
-            float Height(float2 m, float2 n01, float t)
-            {
-                float slack = _SailState.x;
-                float fill = _SailState.w;
-                float2 size = _SailSize.xy;
-                float h = 0;
+                float h = 0.0;
 
                 // Held at points, not all along (MECHANICS.md M7.4): the cloth sags between them. A square sail and the
                 // spanker's head: robands every 0.45 m along the yard (gaff); a staysail: hanks every 1 m along its stay,
@@ -564,22 +545,6 @@ Shader "SailingGame/SailCanvas"
                 if (kind < 0.5 || kind > 1.5) h += 0.04 * (abs(sin(PI * m.x / 0.45)) - 0.64) * exp(-m.y / 0.45);
                 else                          h += 0.06 * (abs(sin(PI * m.x / 1.0)) - 0.64) * exp(-m.y / 0.7);
                 if (kind > 1.5)               h += 0.04 * (abs(sin(PI * m.y / 0.65)) - 0.64) * exp(-m.x / 0.4);
-
-                // Tension creases from the free corners: crisp when the sail is full
-                float tension = lerp(0.3, 1.0, fill) * (1.0 - slack * 0.7);
-                h += 0.03 * tension * (Creases(m, float2(0, 1), size) + Creases(m, float2(1, 1), size));
-
-                // A slack sail falls into soft moving folds
-                h += slack * 0.10 * sin(m.x * (6.2831853 / 1.6) + 1.7 * t + sin(m.y * 1.3 + t + _SailState.z));
-
-                // Wind ripples running across the canvas (stronger toward the free edges)
-                float2 flow = _SailFlow.xy;
-                float s = dot(m, flow);
-                float c = dot(m, float2(-flow.y, flow.x));
-                float edge = saturate(max(n01.y, abs(n01.x * 2.0 - 1.0)));
-                float ripple = sin(s * (6.2831853 / 1.1) - t * (6.2831853 * 1.6) + _SailState.z * 7.0)
-                             * (0.55 + 0.45 * sin(c * (6.2831853 / 3.5) + t * 0.8 + _SailState.z));
-                h += _SailState.y * 0.035 * (0.4 + 0.6 * edge) * ripple * (1.0 - 0.4 * _ShipWet.x);   // wet canvas is heavy
 
                 return h;
             }
@@ -591,7 +556,6 @@ Shader "SailingGame/SailCanvas"
                 float keep = CanvasKeep(m, n01, _SailSize.xy, _SailState.z);
                 clip(keep);
                 RigFadeClipWS(i.positionCS, i.positionWS);
-                float t = _Time.y;
                 float3 posWS = i.positionWS;
                 float3 V = GetWorldSpaceNormalizeViewDir(posWS);
                 float dist = distance(_WorldSpaceCameraPos, posWS);
@@ -756,7 +720,7 @@ Shader "SailingGame/SailCanvas"
                 float doubled = 1.0 - (1.0 - seam) * (1.0 - tabling) * (1.0 - reef) * (1.0 - saturate(layers));
 
                 // Use the fabric normals for light and transmission. Seam relief is shaded in the fabric coordinates.
-                float hFar = (detail > 0.001 && dist > RELIEF_NEAR - 2.0) ? Height(m, n01, t) * detail : 0.0;
+                float hFar = (detail > 0.001 && dist > RELIEF_NEAR - 2.0) ? AttachmentRelief(m) * detail : 0.0;
                 float hFarX = ddx(hFar), hFarY = ddy(hFar);
                 bool reliefNear = dist < RELIEF_NEAR;
                 half4 fw = half4(0.5, 0.5, 0.5, 1);
@@ -782,9 +746,9 @@ Shader "SailingGame/SailCanvas"
                     if (detail > 0.001 && reliefNear)
                     {
                         const float e = 0.03;
-                        float h0 = Height(m, n01, t);
-                        dhdu = (Height(m + float2(e, 0), n01, t) - h0) / e * detail;
-                        dhdv = (Height(m + float2(0, e), n01, t) - h0) / e * detail;
+                        float h0 = AttachmentRelief(m);
+                        dhdu = (AttachmentRelief(m + float2(e, 0)) - h0) / e * detail;
+                        dhdv = (AttachmentRelief(m + float2(0, e)) - h0) / e * detail;
                     }
                     // A turn of the roll is 1 / ROLL_TURNS of the sail's height in UV metres
                     float slopeAlong = (fw.r * 2.0 - 1.0) * FURL_SLOPE_ALONG * furl;
@@ -914,7 +878,7 @@ Shader "SailingGame/SailCanvas"
                     albedo = lerp(albedo, lerp(half3(0.42, 0.36, 0.29), half3(0.11, 0.09, 0.07), smoothstep(0.5, 1.0, scar)), scar * 0.9);
                 }
                 // Where it is tied on: robands at the yard (and the spanker's gaff), hanks on the stay, hoops round the mast
-                // (the same points as the sag in Height); thin, so faded out before they would shimmer
+                // (the same points as the sag in AttachmentRelief); thin, so faded out before they would shimmer
                 float tieFade = saturate(1.0 - dist / 120.0) * (1.0 - furledHere);
                 if (tieFade > 0.01)
                 {
