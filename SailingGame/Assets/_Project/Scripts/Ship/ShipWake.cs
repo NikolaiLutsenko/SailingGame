@@ -113,8 +113,21 @@ namespace SailingGame.Ship
             height *= BlastHeightScale * Mathf.Clamp01(1f - overlap / (BlastOverlapCeiling * height));
             if (height > 0f) recentBlasts.Enqueue((position, now, height));
 
+            QueueWave(position, d, height, wavelength, bias, calmCenter: true);
+        }
+
+        public void AddImpactWave(Vector3 worldPos, Vector3 direction, float height, float wavelength, float bias)
+        {
+            if (height <= 0f || !isActiveAndEnabled || impulseCount >= MaxImpulses) return;
+            var position = new Vector2(worldPos.x, worldPos.z);
+            var heading = new Vector2(direction.x, direction.z).normalized;
+            QueueWave(position, heading, height, Mathf.Max(wavelength, cellSize * 6f), bias, calmCenter: false);
+        }
+
+        void QueueWave(Vector2 position, Vector2 d, float height, float wavelength, float bias, bool calmCenter)
+        {
             impulses[impulseCount * 2] = new Vector4(position.x, position.y, d.x, d.y);
-            impulses[impulseCount * 2 + 1] = new Vector4(height, wavelength, wavelength * 1.5f, Mathf.Clamp01(bias));
+            impulses[impulseCount * 2 + 1] = new Vector4(height, wavelength, calmCenter ? 1f : 0f, Mathf.Clamp01(bias));
             impulseCount++;
         }
 
@@ -275,7 +288,7 @@ namespace SailingGame.Ship
             // --- Hull: how deep it sits in the water at each cell, and the change since the last step
             compute.SetMatrix("_WorldToHull", hull.transform.worldToLocalMatrix);
             compute.SetVector("_HullA", new Vector4(hull.zMin, hull.zMax, hull.keelY, hull.waterlineY));
-            compute.SetVector("_HullB", new Vector4(hull.centerX, hull.Draft + 0.5f, 0f, 0f));
+            compute.SetVector("_HullB", new Vector4(hull.centerX, hull.Draft + 0.5f, hull.bowSign, hull.HalfWidthAt((hull.zMin + hull.zMax) * 0.5f)));
             for (int i = 0; i < 4; i++)
             {
                 float W(int s) => hull.halfWidths != null && s < hull.halfWidths.Length ? hull.halfWidths[s] : 0f;

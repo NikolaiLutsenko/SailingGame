@@ -49,8 +49,10 @@ namespace SailingGame.Ship
         public float[] maskHalfWidths = new float[Slices * Levels];
         [Tooltip("Along Z the over-deck levels reach only as far as the hull shell does (a stern balcony or carvings past the transom are not hull); max <= min: maskZMin..maskZMax")]
         public float maskShellZMin, maskShellZMax;
+        const float BowWaveHeightScale = 3f;
+
         [Header("Bow wave (MECHANICS.md M8.3)")]
-        [Tooltip("Height of the wave the bow pushes at full speed, meters")]
+        [Tooltip("Base bow wave height before the shape scale, meters")]
         [Min(0f)] public float bowWaveHeight = 0.8f;
         [Tooltip("Ship speed (m/s) at which the bow wave and the foam along the sides are full")]
         [Min(0.1f)] public float bowWaveFullSpeed = 16f;
@@ -305,7 +307,7 @@ namespace SailingGame.Ship
             float speed = body != null ? Mathf.Max(0f, Vector3.Dot(body.linearVelocity, f)) : 0f;   // none going astern
             float k = Mathf.Clamp01(speed / Mathf.Max(bowWaveFullSpeed, 0.1f));
             bow = new Vector4(stem.x, stem.z, f.x, f.z);
-            wave = new Vector4(bowWaveHeight * k * k, k, stemZ, Length);   // a real bow wave rises as the speed squared
+            wave = new Vector4(bowWaveHeight * BowWaveHeightScale * k * k, k, stemZ, Length);
         }
 
         /// <summary>Every enabled hull's water mask, sent once per frame (whichever hull updates first).</summary>

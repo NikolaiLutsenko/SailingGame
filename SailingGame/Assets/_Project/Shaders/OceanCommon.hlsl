@@ -306,8 +306,8 @@ float3 OceanHullWave(float2 xz)
 
         // The crest: piled up round the stem, then peeling off the sides in a V, wider and lower
         float back = max(aft, 0.0);
-        float ahead = max(-aft, 0.0) / 2.2;
-        float width = 1.3 + 0.1 * back;
+        float ahead = max(-aft, 0.0) / 3.2;
+        float width = 2.0 + 0.1 * back;
         float across = (off - 0.2 * back) / width;
         float crest = exp(-across * across - ahead * ahead) * exp(-back / (0.28 * wave.w));
         sum.x += wave.x * crest;

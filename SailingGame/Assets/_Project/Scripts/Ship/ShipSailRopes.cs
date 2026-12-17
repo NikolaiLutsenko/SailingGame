@@ -20,6 +20,7 @@ namespace SailingGame.Ship
         const int Rings = 6, Sides = 3;
         const float ShiftTime = 1.5f;               // s, the crew takes the rope from one lead to the other
         const float Taut = 1.004f, Loose = 1.012f;  // length of a rope, share of the distance it spans
+        const float LeeSheetStart = 0.055f, LeeSheetFull = 0.23f;
 
         class Rope
         {
@@ -159,9 +160,18 @@ namespace SailingGame.Ship
 
         void LateUpdate()
         {
-            if (view == null || !view.isVisible) return;
+            if (view == null || !view.isVisible && !LeeSailOnScreen()) return;
             using var perf = SailingGame.Core.PerfTimer.Measure("SailRopes");
             UpdateRopes(Time.deltaTime);
+        }
+
+        bool LeeSailOnScreen()
+        {
+            // The rope mesh can be culled with its old bounds while a jib visible to the camera is being set again.
+            foreach (var rope in ropes)
+                if (rope.lead.kind == SailRopeLeads.Kind.Lee && SailShapeJob.StaysailClewSpread(sails.SeenOut(rope.lead.sail)) > LeeSheetStart &&
+                    sails.CanvasOnScreen(rope.lead.sail)) return true;
+            return false;
         }
 
         void UpdateRopes(float dt)
@@ -169,8 +179,16 @@ namespace SailingGame.Ship
             for (int i = 0; i < ropes.Count; i++)
             {
                 var r = ropes[i];
-                if (!sails.Clew(r.lead.sail, r.lead.side, out var clew)) { spans[i] = default; r.length = 0f; continue; }
-                if (sails.ClewLoose(r.lead.sail, r.lead.side)) { spans[i] = default; r.length = 0f; continue; }   // torn loose
+                bool lee = r.lead.kind == SailRopeLeads.Kind.Lee;
+                float sheetOut = lee ? sails.SeenOut(r.lead.sail) : 1f;
+                float exposedClew = lee ? SailShapeJob.StaysailClewSpread(sheetOut) : 1f;
+                float radius = r.lead.radius * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(LeeSheetStart, LeeSheetFull, exposedClew));
+                if (radius <= 0f || sails.ClewLoose(r.lead.sail, r.lead.side) || !sails.Clew(r.lead.sail, r.lead.side, out var clew))
+                {
+                    spans[i] = default;
+                    r.length = 0f;
+                    continue;
+                }
                 float slack = Taut;
                 if (r.lead.kind == SailRopeLeads.Kind.Course)
                 {
@@ -180,19 +198,22 @@ namespace SailingGame.Ship
                     r.toOther = forward > (r.toOther ? 0.3f : 0.4f);
                     slack = 0.5f * (Taut + Loose);
                 }
-                else if (r.lead.kind == SailRopeLeads.Kind.Lee)
+                else if (lee)
                 {
                     slack = Mathf.Lerp(Loose, Taut, sails.Fill);
                 }
                 r.blend = r.length <= 0f ? (r.toOther ? 1f : 0f) : Mathf.MoveTowards(r.blend, r.toOther ? 1f : 0f, dt / ShiftTime);
-                Vector3 end = r.lead.kind == SailRopeLeads.Kind.Lee ? sails.SheetLead(r.lead) : Vector3.Lerp(r.lead.end, r.lead.other, Mathf.SmoothStep(0f, 1f, r.blend));
+                Vector3 end = lee ? sails.SheetLead(r.lead) : Vector3.Lerp(r.lead.end, r.lead.other, Mathf.SmoothStep(0f, 1f, r.blend));
                 if (r.lead.kind == SailRopeLeads.Kind.Yard)
                     end = transform.InverseTransformPoint(sails.sails[r.lead.sail].frame.TransformPoint(end + sails.ClewShift(r.lead.sail, r.lead.side)));
                 // The crew keeps it at that length; a quick swing of the canvas pulls it taut or lets it sag
                 float d = Vector3.Distance(clew, end);
-                r.length = r.length <= 0f ? d * slack : Mathf.Lerp(r.length, d * slack, 1f - Mathf.Exp(-1.2f * dt));
+                float paidOut = d * slack;
+                float easing = lee ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.75f, 1f, sheetOut)) : 1f;
+                // The sheet is hauled in or paid out with the moving clew. Its usual slack returns once the sail is set.
+                r.length = r.length <= 0f ? paidOut : Mathf.Lerp(paidOut, r.length, easing * Mathf.Exp(-1.2f * dt));
                 float sag = Mathf.Min(Mathf.Sqrt(0.375f * d * Mathf.Max(r.length - d, 0f)), 0.12f * d);
-                spans[i] = new Span { a = clew, b = end, sag = sag, radius = r.lead.radius };
+                spans[i] = new Span { a = clew, b = end, sag = sag, radius = radius };
             }
             new TubeJob { spans = spans, vertices = verts, box = box }.Run();
             mesh.SetVertexBufferData(verts, 0, 0, verts.Length, 0, NoChecks);

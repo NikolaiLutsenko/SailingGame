@@ -46,7 +46,7 @@ Texture2D<float2> _HullDeltaIn;
 
 float4x4 _WorldToHull;
 float4 _HullA;           // zMin, zMax, keelY, waterlineY (hull local)
-float4 _HullB;           // centerX, max depth
+float4 _HullB;           // centerX, max depth, bow sign, midship half-width
 float4 _HullWidths[4];   // 16 half widths along the length (waterline)
 
 Texture2DArray<float4> _OceanDisp;
@@ -57,7 +57,7 @@ StructuredBuffer<float2> _ProbePos;
 RWStructuredBuffer<float2> _ProbeOut;
 int _ProbeCount;
 
-StructuredBuffer<float4> _Impulses;  // pairs: (world x, world z, dir x, dir z), (height, wavelength, start radius, bias)
+StructuredBuffer<float4> _Impulses;  // pairs: (world x, world z, dir x, dir z), (height, wavelength, calm center, bias)
 int _ImpulseCount;
 
 bool InGrid(int2 c) { return c.x >= 0 && c.y >= 0 && c.x < N && c.y < N; }
@@ -102,6 +102,11 @@ void HullDepth(uint3 id : SV_DispatchThreadID)
     _HullOut[id.xy] = d;
     float delta = _HullValid > 0.5 ? clamp(d - prev, -0.2, 0.2) : 0.0;
     delta *= delta < 0.0 ? _SinkScale : 1.0;
+    // Mute the narrow central source near the stern. The flanks still drive the outgoing wake.
+    float fromStern = _HullB.z > 0.0 ? t : 1.0 - t;
+    float stern = 1.0 - smoothstep(0.05, 0.28, fromStern);
+    float center = 1.0 - smoothstep(0.25, 0.72, ax / max(0.1, _HullB.w));
+    delta *= 1.0 - 0.82 * stern * center;
     float obstruction = smoothstep(-0.6, 0.0, edge);
     _HullDelta[id.xy] = float2(delta, obstruction);
 }
@@ -196,7 +201,7 @@ void Apply(uint3 id : SV_DispatchThreadID)
 
     f.x += hull.x * _SourceScale;
 
-    // Blasts: a ring of a few crests that already runs outward (once). A travelling deep-water wave
+    // Ring impulses: a few crests that already run outward (once). A travelling deep-water wave
     // h = A cos(k s), phi = A g / w sin(k s) (s = distance past the ring's start radius) moves toward +s.
     float2 wp = _Origin + (float2(c) + 0.5) * _CellSize;
     for (int n = 0; n < _ImpulseCount; n++)
@@ -205,10 +210,11 @@ void Apply(uint3 id : SV_DispatchThreadID)
         float4 ib = _Impulses[n * 2 + 1];
         float2 d = wp - ia.xy;
         float r = length(d);
+        float radius = 1.5 * ib.y;
         // Flatten the short wind waves inside the new ring. Overlapping shots refresh the mask.
-        blastCalm = max(blastCalm, 1.0 - smoothstep(0.55 * ib.y, ib.z, r));
+        blastCalm = max(blastCalm, ib.z * (1.0 - smoothstep(0.55 * ib.y, radius, r)));
         float kw = 2.0 * PI / ib.y;
-        float s = r - ib.z;
+        float s = r - radius;
         // Smooth envelope (narrow spectrum: few short waves to lag behind inside the ring); the centre stays calm
         float env = exp(-(s * s) / (0.75 * ib.y * ib.y));
         env *= smoothstep(0.3 * ib.y, 1.0 * ib.y, r);

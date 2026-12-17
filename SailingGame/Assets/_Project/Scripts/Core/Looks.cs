@@ -8,5 +8,13 @@ namespace SailingGame.Core
     public static class Looks
     {
         public static bool Off;
+
+        public static float SplashDetail(UnityEngine.Vector3 position)
+        {
+            var camera = UnityEngine.Camera.main;
+            if (camera == null) return 1f;
+            float distance = UnityEngine.Vector3.Distance(camera.transform.position, position);
+            return UnityEngine.Mathf.Lerp(1f, 0.25f, UnityEngine.Mathf.InverseLerp(45f, 220f, distance));
+        }
     }
 }
