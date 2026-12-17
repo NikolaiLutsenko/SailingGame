@@ -162,6 +162,17 @@ namespace SailingGame.Ship
         /// <summary>Her side's flag in this battle (#214, M11.3): the ensign of this country; null — her own nation's.</summary>
         Nation? sideFlag;
 
+        /// <summary>The country whose ensign she flies: her side's, or her own nation's when the side has none (the HUD's flags, #221).</summary>
+        public Nation ShownEnsign
+        {
+            get
+            {
+                if (sideFlag.HasValue) return sideFlag.Value;
+                var team = GetComponent<ShipTeam>();
+                return team != null ? team.nation : Nation.None;
+            }
+        }
+
         /// <summary>The ensign of her side for this battle (null: her own nation's). Only the ensign: the pennants stay hers.</summary>
         public void SetFlag(Nation? nation)
         {
