@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using SailingGame.AI;
-using SailingGame.Ship;
 using SailingGame.Weather;
 using UnityEngine;
 
@@ -55,12 +54,6 @@ namespace SailingGame.UI
             }
         }
 
-        static Vector4 sailTuning;
-        static float sailShadowDepth;
-        static float sailSunlitShadowDepth;
-        static float sailReflectionReduction;
-        static bool sailComparison;
-
         static readonly Binding[] bindings =
         {
             new Binding("clouds.lifeSpeed", "Швидкість розвитку хмар ×", "slider", 0f, 40f,
@@ -69,36 +62,8 @@ namespace SailingGame.UI
             new Binding("clouds.show", "Показувати хмари", "toggle", 0f, 1f,
                 () => WeatherClouds.Instance != null ? (WeatherClouds.Instance.show ? 1f : 0f) : (float?)null,
                 v => WeatherClouds.Instance.show = v > 0.5f),
-            new Binding("wind.speed", "Швидкість вітру, м/с", "slider", 0f, 25f, ReadWindSpeed, ApplyWindSpeed),
-            new Binding("sails.compare", "A/B · нова парусина", "toggle", 0f, 1f,
-                () => sailComparison ? 1f : 0f, value => { sailComparison = value > 0.5f; ApplySailTuning(); }),
-            SailControl("transmission", "Сонячний просвіт, % від базового", 0, 0f, 260f),
-            SailControl("variation", "Нерівномірність просвіту, ±%", 1, 0f, 25f),
-            SailControl("ao", "Затемнення від фактури (AO), %", 2, 0f, 100f),
-            SailControl("glow", "Сяйво проти сонця, % від базового", 3, 0f, 200f),
-            new Binding("sails.shadowDepth", "Глибина тіні зі звороту, %", "slider", 100f, 200f,
-                () => sailShadowDepth, value => { sailShadowDepth = value; ApplySailTuning(); }),
-            new Binding("sails.sunlitShadowDepth", "Глибина тіні на сонячному боці, %", "slider", 100f, 200f,
-                () => sailSunlitShadowDepth, value => { sailSunlitShadowDepth = value; ApplySailTuning(); }),
-            new Binding("sails.reflectionReduction", "Приглушення відбиття сонця, %", "slider", 0f, 60f,
-                () => sailReflectionReduction, value => { sailReflectionReduction = value; ApplySailTuning(); })
+            new Binding("wind.speed", "Швидкість вітру, м/с", "slider", 0f, 25f, ReadWindSpeed, ApplyWindSpeed)
         };
-
-        static Binding SailControl(string id, string label, int channel, float min, float max)
-        {
-            return new Binding("sails." + id, label, "slider", min, max, () => sailTuning[channel], value =>
-            {
-                sailTuning[channel] = value;
-                ApplySailTuning();
-            });
-        }
-
-        static void ApplySailTuning()
-        {
-            // A restores the original cloth response. Toggling preserves the edited B settings.
-            var optics = new Vector4(sailShadowDepth, ShipSails.DefaultCanvasOptics.y, sailReflectionReduction, sailSunlitShadowDepth);
-            ShipSails.SetCanvasLook(sailComparison ? sailTuning : ShipSails.OriginalCanvasTuning, sailComparison ? optics : Vector4.zero);
-        }
 
         static float? ReadWindSpeed()
         {
@@ -145,12 +110,6 @@ namespace SailingGame.UI
             pendingControls.Clear();
             attachedControls.Clear();
             nextPoll = 0f;
-            sailComparison = true;
-            sailTuning = ShipSails.DefaultCanvasTuning;
-            sailShadowDepth = ShipSails.DefaultCanvasOptics.x;
-            sailSunlitShadowDepth = ShipSails.DefaultCanvasOptics.w;
-            sailReflectionReduction = ShipSails.DefaultCanvasOptics.z;
-            ApplySailTuning();
             var args = Environment.GetCommandLineArgs();
             int i = Array.IndexOf(args, "-checklist");
             if (i < 0 || i + 1 >= args.Length) return;

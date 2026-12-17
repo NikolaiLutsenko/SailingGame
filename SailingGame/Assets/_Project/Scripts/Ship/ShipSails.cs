@@ -259,32 +259,6 @@ namespace SailingGame.Ship
         MaterialPropertyBlock block;
         float windSpeed, targetGustRaw = 1f, run;
         static readonly int SailStateId = Shader.PropertyToID("_SailState");
-        static readonly int SailCanvasLookId = Shader.PropertyToID("_SailCanvasLook");
-        static readonly int SailCanvasOpticsId = Shader.PropertyToID("_SailCanvasOptics");
-        // In percent: transmission, variation, weave AO and forward glow.
-        internal static readonly Vector4 DefaultCanvasTuning = new Vector4(70f, 8f, 35f, 16f);
-        // In percent: back shadow depth, neutralization, reflection reduction and sunlit shadow depth.
-        internal static readonly Vector4 DefaultCanvasOptics = new Vector4(130f, 80f, 60f, 150f);
-        internal static readonly Vector4 OriginalCanvasTuning = new Vector4(100f, 0f, 50f, 100f);
-        static Vector4 canvasLook = (DefaultCanvasTuning - OriginalCanvasTuning) * 0.01f;
-        static Vector4 canvasOptics = DefaultCanvasOptics * 0.01f;
-        internal static void SetCanvasLook(Vector4 tuning, Vector4 optics)
-        {
-            canvasLook = (tuning - OriginalCanvasTuning) * 0.01f;
-            canvasOptics = optics * 0.01f;
-            foreach (var team in ShipTeam.All)
-                if (team != null && team.TryGetComponent<ShipSails>(out var sails))
-                    sails.ApplyCanvasLook();
-        }
-
-        void ApplyCanvasLook()
-        {
-            if (canvasMaterial != null && canvasMaterial.HasProperty(SailCanvasLookId))
-            {
-                canvasMaterial.SetVector(SailCanvasLookId, canvasLook);
-                canvasMaterial.SetVector(SailCanvasOpticsId, canvasOptics);
-            }
-        }
         static readonly int SailFlowId = Shader.PropertyToID("_SailFlow");
         static readonly int SailSizeId = Shader.PropertyToID("_SailSize");
         static readonly int SailLampsId = Shader.PropertyToID("_SailLamps");
@@ -594,7 +568,6 @@ namespace SailingGame.Ship
                 ownMaterial = true;
             }
             set.ApplyTo(canvasMaterial, Mathf.Abs(GetInstanceID() % 997) * 0.731f);
-            ApplyCanvasLook();
             foreach (var r in renderers) if (r != null) r.sharedMaterial = canvasMaterial;
         }
 
@@ -632,7 +605,6 @@ namespace SailingGame.Ship
                 canvasMaterial = new Material(canvas != null ? canvas : Shader.Find("Universal Render Pipeline/Lit"));
                 if (canvas == null) canvasMaterial.SetFloat("_Cull", 0f);
             }
-            ApplyCanvasLook();
 
             // One sheet, drawn from both sides by the canvas shader
             int n = vertsPerSail = (columns + 1) * (GridRows + 1);
