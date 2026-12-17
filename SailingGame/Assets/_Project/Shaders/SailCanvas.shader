@@ -413,7 +413,7 @@ Shader "SailingGame/SailCanvas"
                 float3 positionWS : TEXCOORD0;
                 float3 normalWS   : TEXCOORD1;
                 float4 uv         : TEXCOORD2; // xy metres, zw 0..1
-                float2 fogAndTie  : TEXCOORD3;
+                float3 fogAndTie  : TEXCOORD3; // fog, distance to a gasket, metres along the yard
                 float2 headWeight : TEXCOORD4; // flat cloth, exposed triangle
             };
 
@@ -424,7 +424,7 @@ Shader "SailingGame/SailCanvas"
                 o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
                 o.uv = float4(v.uv, v.uv01);
-                o.fogAndTie = float2(ComputeFogFactor(o.positionCS.z), v.tieDistance);
+                o.fogAndTie = float3(ComputeFogFactor(o.positionCS.z), v.tieDistance, v.positionOS.x);
                 // The grid converges at the clew. Interpolate weights on the flat triangle, so the
                 // fabric coordinates are linear on the mesh and independent of that convergence.
                 float onStay = 1.0 - v.uv01.y;
@@ -760,12 +760,22 @@ Shader "SailingGame/SailCanvas"
                 float hFarX = ddx(hFar), hFarY = ddy(hFar);
                 bool reliefNear = dist < RELIEF_NEAR;
                 half4 fw = half4(0.5, 0.5, 0.5, 1);
+                const float squareWrinkleTile = 9.0;
+                const float squareWrinkleTurn = 0.85;
+                float2 squareWrinkleUV = float2(i.fogAndTie.z / squareWrinkleTile, n01.y * squareWrinkleTurn);
                 if (heapSail > 0.001)    // the same for the whole sail: no mip trouble at the branch's edge
                 {
                     float seedU = Hash21(float2(sailSeed, 2.9));
                     float2 fuv = alongY ? float2(m.y / FURL_TILE + seedU, n01.x * ROLL_TURNS) : float2(m.x / FURL_TILE + seedU, n01.y * ROLL_TURNS);
-                    fw = SAMPLE_TEXTURE2D(_SailFurlTex, sampler_SailFurlTex, fuv);
+                    if (squareSail)
+                    {
+                        // Space the crease bands in yard metres so a deep drape does not smear them across its width.
+                        float mipBias = -0.65 * (1.0 - smoothstep(15.0, 60.0, dist));
+                        fw = SAMPLE_TEXTURE2D_BIAS(_SailFurlTex, sampler_SailFurlTex, squareWrinkleUV + float2(seedU, 0.0), mipBias);
+                    }
+                    else fw = SAMPLE_TEXTURE2D(_SailFurlTex, sampler_SailFurlTex, fuv);
                 }
+                float2 squareWrinkleDx = ddx(squareWrinkleUV), squareWrinkleDy = ddy(squareWrinkleUV);
                 if (detail > 0.001 || furl > 0.001)
                 {
                     float dhdu = 0, dhdv = 0;
@@ -780,7 +790,7 @@ Shader "SailingGame/SailCanvas"
                     float slopeAlong = (fw.r * 2.0 - 1.0) * FURL_SLOPE_ALONG * furl;
                     float slopeRound = (fw.g * 2.0 - 1.0) * FURL_SLOPE_ROUND * ROLL_TURNS * furl;
                     if (alongY) { dhdv += slopeAlong; dhdu += slopeRound / max(_SailSize.x, 0.5); }
-                    else        { dhdu += slopeAlong; dhdv += slopeRound / max(_SailSize.y, 0.5); }
+                    else if (!squareSail) { dhdu += slopeAlong; dhdv += slopeRound / max(_SailSize.y, 0.5); }
                     float3 dp1 = ddx(posWS), dp2 = ddy(posWS);
                     float2 duv1 = ddx(m), duv2 = ddy(m);
                     float3 r1 = cross(dp2, N), r2 = cross(N, dp1);
@@ -790,6 +800,12 @@ Shader "SailingGame/SailCanvas"
                     {
                         float dHx = dhdu * duv1.x + dhdv * duv1.y + (reliefNear ? 0.0 : hFarX);
                         float dHy = dhdu * duv2.x + dhdv * duv2.y + (reliefNear ? 0.0 : hFarY);
+                        if (squareSail)
+                        {
+                            float2 wrinkleSlope = float2(slopeAlong * FURL_TILE, slopeRound / ROLL_TURNS);
+                            dHx += dot(wrinkleSlope, squareWrinkleDx);
+                            dHy += dot(wrinkleSlope, squareWrinkleDy);
+                        }
                         float3 grad = (dHx * r1 + dHy * r2) / det;
                         float g2 = dot(grad, grad);
                         grad *= g2 > 1.0 ? rsqrt(g2) : 1.0;     // never tilt more than 45 degrees

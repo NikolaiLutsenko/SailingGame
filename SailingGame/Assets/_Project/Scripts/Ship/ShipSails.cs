@@ -1129,7 +1129,8 @@ namespace SailingGame.Ship
             f.flowSign = flowSigns[index];
             f.rollRadius = rollRadius[index];
             f.rollCentre = rollCentre[index];
-            f.rollHalf = rollHalf[index];
+            // Both rig builders set w0 to 95% of the yard's half-length. Reach the yardarms with tapered cloth.
+            f.rollHalf = f.squareFestoons != 0 ? s.w0 / 0.95f : rollHalf[index];
             ShiftClews(index, ref f);
             float sideLength = Mathf.Sqrt(height * height + (s.w1 - s.w0) * (s.w1 - s.w0));
             block.SetVector(SailCornerEdgesId, new Vector4(2f * s.w0, 2f * s.w1, sideLength, sideLength));

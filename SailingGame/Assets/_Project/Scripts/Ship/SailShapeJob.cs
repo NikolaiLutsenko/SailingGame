@@ -222,7 +222,7 @@ namespace SailingGame.Ship
             f.burstB = Burst(f, 3.9f);
             f.burstFoot = Burst(f, 5.3f);
             int bays = f.squareFestoons != 0 && f.roll > 0f
-                ? math.min(math.max(1, columns / 2), 4 + (int)math.round(4f * math.saturate((2f * f.w0 - 7f) / 14f))) : 0;
+                ? math.min(math.max(1, columns / 2), f.w0 < 8f ? 4 : 5) : 0;
             for (int c = 0; c <= columns; c++)
             {
                 var col = f.kind == 0 ? ColumnOf(f, c, bays) : default;
@@ -477,7 +477,7 @@ namespace SailingGame.Ship
         struct Column
         {
             public float height, u, across, gu, corner, side;
-            public float foldSag, rollU, rollSag;                  // separate profiles for the gathered foot and the roll
+            public float foldSag, rollU, rollDepth;                // separate profiles for the gathered foot and the roll
             public float heap;
             public float tieDistance;
             public float from, turn, sinFrom, cosFrom, perTurn;     // the arc: slope at the yard, how far it turns, metres per radian
@@ -490,16 +490,16 @@ namespace SailingGame.Ship
             k.height = math.max(f.p0.y - f.p1.y, 0.1f);
             k.u = Across01(c) * 2f - 1f;
             k.rollU = k.u;
-            k.rollSag = 0f;
+            k.rollDepth = 0f;
             k.tieDistance = 2f;
             if (bays > 0)
-                SquareBay(f, c, bays, k.height, out k.rollU, out k.rollSag, out k.tieDistance);
+                SquareBay(f, c, bays, k.height, out k.rollU, out k.rollDepth, out k.tieDistance);
             k.foldSag = f.gather > 0f ? GatheredFootSag(f, k.u, k.height) : 0f;
             float u = k.u;
             float across = k.across = 1f - u * u;
             k.corner = u * u * u * u * (1f - (u < 0f ? f.freeA : f.freeB));   // a clew torn loose is held by nothing
             k.side = math.smoothstep(0.7f, 1f, math.abs(u)) * (0.75f + 0.25f * math.sign(u * f.flowSign));
-            k.heap = f.roll > 0f ? HeapAt((k.rollU + 1f) * f.w0, f.phase) : 1f;
+            k.heap = f.roll > 0f && bays == 0 ? HeapAt((u + 1f) * f.w0, f.phase) : 1f;
             // The corners come up sooner and go in toward the middle of the yard; the middle of the foot hangs lowest
             k.gu = math.saturate(f.gather * (1f + 0.35f * math.abs(u)));
             // The cloth does not stretch: going down a column it only turns, evenly (an arc of constant length), so the more
@@ -529,19 +529,16 @@ namespace SailingGame.Ship
         }
 
         /// <summary>
-        /// Place a mesh column at the edge of a drape or inside it. Keep a column at each deepest point even with
-        /// eight drapes on the sixteen-column grid, so narrow and off-centre folds read in the finished roll.
+        /// Put columns on the ties and sample each rounded drape on either side of its broadest point.
         /// </summary>
-        void SquareBay(in SailFrame f, int c, int bays, float height, out float u, out float sag, out float tieDistance)
+        void SquareBay(in SailFrame f, int c, int bays, float height, out float u, out float depth, out float tieDistance)
         {
             int bay = math.min(c * bays / columns, bays - 1);
             int first = (bay * columns + bays - 1) / bays;
             int end = ((bay + 1) * columns + bays - 1) / bays;
-            int middle = (first + end) / 2;
-            float peak = 0.5f + 0.16f * math.sin(4.47f * bay + f.phase + 0.8f);
-            float t = end - first < 2 ? (float)(c - first) / (end - first)
-                : c <= middle ? peak * (c - first) / (middle - first)
-                : math.lerp(peak, 1f, (float)(c - middle) / (end - middle));
+            float sample = (float)(c - first) / (end - first);
+            float skew = 0.11f * math.sin(4.47f * bay + f.phase + 0.8f);
+            float t = sample + skew * (4f * sample * (1f - sample));
 
             float lo = BayLine(bay, bays, f.phase), hi = BayLine(bay + 1, bays, f.phase);
             float span = hi - lo;
@@ -550,11 +547,11 @@ namespace SailingGame.Ship
             float toLeft = bay == 0 ? 1f : t * span;
             float toRight = bay == bays - 1 ? 1f : (1f - t) * span;
             tieDistance = 2f * f.rollHalf * math.min(toLeft, toRight);
-            float middleOfSail = 1f - math.abs(lo + hi - 1f);
-            float variation = 1f + 0.27f * math.sin(5.09f * bay + 1.8f * f.phase);
-            float depth = math.min(0.55f * height, 1.44f * f.w0 * span * math.lerp(0.24f, 0.86f, middleOfSail) * variation);
-            float rise = t < peak ? t / peak : (1f - t) / (1f - peak);
-            sag = depth * math.smoothstep(0f, 1f, rise);
+            float center = 1f - math.smoothstep(0.32f, 1f, math.abs(u));
+            float pinched = math.lerp(0.012f, 0.102f, center);
+            float loose = math.lerp(0.125f, 0.20f, 0.5f + 0.5f * math.sin(5.09f * bay + 1.8f * f.phase));
+            float drape = math.smoothstep(0f, 0.86f, math.sin(Pi * sample));
+            depth = height * (pinched + (loose - 0.102f) * center * drape);
         }
 
         static float BayLine(int line, int bays, float phase)
@@ -580,14 +577,24 @@ namespace SailingGame.Ship
         static float3 RollPoint(in SailFrame f, float t, in Column col)
         {
             float u = col.rollU;
+            float th = -(1f - t) * 2f * Pi * RollTurns;
+            math.sincos(th, out float sn, out float cs);
+            if (f.squareFestoons != 0)
+            {
+                // Unroll from the same shape that is visible on the yard. The outer seam hugs the yard and the
+                // hanging section is deeper than it is wide, including in the pinches bound by the gaskets.
+                float layer = 0.63f + 0.37f * t;
+                float depth = col.rollDepth * layer * math.lerp(1f, Lump(u, th, f.phase), 0.18f);
+                float down = 0.57f * (1f - cs) * depth;
+                float fore = f.bowSign * (0.30f * sn + 0.07f * (1f - cs)) * depth;
+                return new float3(f.p0.x + u * f.rollHalf, f.p0.y - down, f.p0.z + fore);
+            }
             float bunt = 0.5f + 0.5f * math.sqrt(math.max(1f - u * u, 0f));     // fatter in the middle (the bunt)
             // e1 points from the roll's middle to the yard, e2 across it
             float2 toYard = new float2(f.p0.y - f.rollCentre.y, f.p0.z - f.rollCentre.z);
             float l = math.length(toYard);
             float2 e1 = l > 1e-4f ? toYard / l : new float2(-1f, 0f);
             float2 e2 = new float2(-e1.y, e1.x);
-            float th = -(1f - t) * 2f * Pi * RollTurns;
-            math.sincos(th, out float sn, out float cs);
             float2 d = e1 * cs + e2 * sn;                                         // (y, z)
             float lump = Lump(u, th, f.phase);
             // The outer cloth sags down over the fore side under its weight; the side on the yard lies flatter.
@@ -595,9 +602,7 @@ namespace SailingGame.Ship
             float hang = math.max(math.dot(d, sag), 0f);
             float shape = (1f + 0.45f * hang * math.sqrt(hang)) * (1f - 0.15f * math.max(math.dot(d, e1), 0f));
             float rho = f.rollRadius * bunt * lump * math.lerp(1f, col.heap, t) * shape * (0.3f + 0.7f * t);
-            // The loose folds hang down from the rolled cloth until that cloth pays out through the existing blend.
-            float drape = math.min(0.72f * col.rollSag, 2.7f * f.rollRadius) * t * t * math.max(-d.x, 0f);
-            return new float3(f.p0.x + u * f.rollHalf, f.rollCentre.y + d.x * rho - drape, f.rollCentre.z + d.y * rho);
+            return new float3(f.p0.x + u * f.rollHalf, f.rollCentre.y + d.x * rho, f.rollCentre.z + d.y * rho);
         }
 
         /// <summary>Turns of a furled roll from its core to the outside (SailCanvas.shader: ROLL_TURNS).</summary>
