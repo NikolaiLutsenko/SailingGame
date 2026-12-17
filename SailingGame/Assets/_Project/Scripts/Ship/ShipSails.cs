@@ -678,10 +678,14 @@ namespace SailingGame.Ship
                 if (sails[i].furled != null) furledHome[i] = (sails[i].furled.parent, sails[i].furled.localPosition, sails[i].furled.localRotation);
             if (CurrentSet != null) ApplySet(CurrentSet);
             sheetLeads = new SailRopeLeads.Corner[sails.Length];
+            courseLeads = new CourseRigLead[2 * sails.Length];
             var leads = SailRopeLeads.Of(hull, this);
             if (leads != null)
                 foreach (var c in leads.corners)
+                {
                     if (c.kind == SailRopeLeads.Kind.Lee) sheetLeads[c.sail] = c;
+                    if (c.kind == SailRopeLeads.Kind.Course) courseLeads[CourseLeadIndex(c.sail, c.side)] = new CourseRigLead { lead = c, blend = -1f };
+                }
             mastBehind = new SailRopeLeads.Mast[sails.Length];
             if (leads?.masts != null)
                 foreach (var m in leads.masts) mastBehind[m.sail] = m;
@@ -699,6 +703,36 @@ namespace SailingGame.Ship
         SailRopeLeads.Mast[] mastBehind;        // square sails: the mast behind (null = not known)
         float aback;                            // 0..1: the wind presses the square sails back onto the masts
         SailRopeLeads.Corner[] sheetLeads;      // jibs and staysails: where the sheet leads (null = not known)
+        CourseRigLead[] courseLeads;
+        const float CourseFootScale = 0.85f, CourseLeadShiftTime = 1.5f;
+
+        struct CourseRigLead
+        {
+            public SailRopeLeads.Corner lead;
+            public float blend;
+            public bool tack;
+        }
+
+        static int CourseLeadIndex(int sail, int side) => 2 * sail + (side < 0 ? 0 : 1);
+
+        internal Vector3 CourseLead(SailRopeLeads.Corner lead)
+        {
+            float blend = courseLeads[CourseLeadIndex(lead.sail, lead.side)].blend;
+            return Vector3.Lerp(lead.end, lead.other, Mathf.SmoothStep(0f, 1f, blend));
+        }
+
+        bool UpdateCourseLead(int index, int side, Transform yard, float dt, out Vector3 point)
+        {
+            ref var state = ref courseLeads[CourseLeadIndex(index, side)];
+            point = Vector3.zero;
+            if (state.lead == null) return false;
+            float forward = -side * hull.bowSign * Mathf.Sin(brace * Mathf.Deg2Rad);
+            state.tack = forward > (state.tack ? 0.3f : 0.4f);
+            float goal = state.tack ? 1f : 0f;
+            state.blend = state.blend < 0f ? goal : Mathf.MoveTowards(state.blend, goal, dt / CourseLeadShiftTime);
+            point = yard.InverseTransformPoint(transform.TransformPoint(CourseLead(state.lead)));
+            return true;
+        }
 
         /// <summary>Where a jib's or staysail's sheet leads now: the lee side, over the ship as the sail goes over.</summary>
         public Vector3 SheetLead(SailRopeLeads.Corner c) =>
@@ -903,7 +937,7 @@ namespace SailingGame.Ship
                 if (!visible) { jobFrames[i] = new SailFrame(); continue; }
                 switch (s.kind)
                 {
-                    case SailKind.Square: jobFrames[i] = SquareFrame(s, d, time, i); break;
+                    case SailKind.Square: jobFrames[i] = SquareFrame(s, d, time, hurtDt, i); break;
                     case SailKind.Staysail: jobFrames[i] = StaysailFrame(s, d, time, i); break;
                     default: jobFrames[i] = GaffFrame(s, d, time, i); break;
                 }
@@ -1084,7 +1118,7 @@ namespace SailingGame.Ship
             };
         }
 
-        SailFrame SquareFrame(Sail s, float deployed, float time, int index)
+        SailFrame SquareFrame(Sail s, float deployed, float time, float dt, int index)
         {
             float height = Mathf.Max(s.p0.y - s.p1.y, 0.1f);
             // The belly grows with the canvas that is out: depth is a fraction of the CURRENT length of the sail
@@ -1099,6 +1133,16 @@ namespace SailingGame.Ship
             f.bend *= 1f - 0.35f * Mathf.Max(f.freeA, f.freeB) - 0.35f * f.freeA * f.freeB;    // a loose clew spills the wind
             // A course (free foot, no yard below) hangs by its clews on long ropes; the others are sheeted to the yardarms below
             bool course = s.footBelly > 0.5f;
+            if (course)
+            {
+                f.w1 *= CourseFootScale;
+                if (!SailingGame.Core.Looks.Off)
+                {
+                    Transform yard = s.frame != null ? s.frame : transform;
+                    if (UpdateCourseLead(index, -1, yard, dt, out var left)) { f.p2 = left; f.courseLeads |= 1; }
+                    if (UpdateCourseLead(index, 1, yard, dt, out var right)) { f.p3 = right; f.courseLeads |= 2; }
+                }
+            }
             f.cut = course ? 1f : 1.03f;
             f.sheetPlay = course ? Mathf.Max(1.01f, 0.12f * height) : 0.3f;
             f.roll = roll;
@@ -1132,9 +1176,9 @@ namespace SailingGame.Ship
             // Both rig builders set w0 to 95% of the yard's half-length. Reach the yardarms with tapered cloth.
             f.rollHalf = f.squareFestoons != 0 ? s.w0 / 0.95f : rollHalf[index];
             ShiftClews(index, ref f);
-            float sideLength = Mathf.Sqrt(height * height + (s.w1 - s.w0) * (s.w1 - s.w0));
-            block.SetVector(SailCornerEdgesId, new Vector4(2f * s.w0, 2f * s.w1, sideLength, sideLength));
-            PushShaderState(index, new Vector2(f.flowSign, 0.35f), 2f * Mathf.Max(s.w0, s.w1), height, deployed);
+            float sideLength = Mathf.Sqrt(height * height + (f.w1 - f.w0) * (f.w1 - f.w0));
+            block.SetVector(SailCornerEdgesId, new Vector4(2f * f.w0, 2f * f.w1, sideLength, sideLength));
+            PushShaderState(index, new Vector2(f.flowSign, 0.35f), 2f * Mathf.Max(f.w0, f.w1), height, deployed);
             return f;
         }
 

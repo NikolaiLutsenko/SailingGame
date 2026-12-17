@@ -29,6 +29,7 @@ namespace SailingGame.Ship
         public int kind;            // ShipSails.SailKind
         public int visible;
         public float3 p0, p1, p2, p3;
+        public int courseLeads;     // square course: p2 = port-side mesh lead (-x), p3 = starboard-side mesh lead (+x)
         public float w0, w1;        // square: half-widths; staysail: w0 = depth of the belly now, m, along p3
         public float deployed;
         public float depth;         // belly depth scale, m
@@ -370,6 +371,13 @@ namespace SailingGame.Ship
             }
 
             p += math.lerp(f.shiftA, f.shiftB, (u + 1f) * 0.5f) * (a * set);
+            int lead = u < 0f ? 1 : 2;
+            if ((f.courseLeads & lead) != 0 && set > 0f)
+            {
+                float3 toward = (lead == 1 ? f.p2 : f.p3) - p;
+                float travel = math.min(0.045f * height, 0.16f * math.length(toward));
+                p += math.normalizesafe(toward) * (travel * col.corner * a * a * set * set);
+            }
             p.z += f.bowSign * math.lerp(f.bagA, f.bagB, (u + 1f) * 0.5f) * arch * set;
             if (f.headA + f.headB > 0.01f && set > 0.01f)
             {

@@ -18,7 +18,6 @@ namespace SailingGame.Ship
     public class ShipSailRopes : MonoBehaviour
     {
         const int Rings = 6, Sides = 3;
-        const float ShiftTime = 1.5f;               // s, the crew takes the rope from one lead to the other
         const float Taut = 1.004f, Loose = 1.012f;  // length of a rope, share of the distance it spans
         const float LeeSheetStart = 0.055f, LeeSheetFull = 0.23f;
 
@@ -26,8 +25,6 @@ namespace SailingGame.Ship
         {
             public SailRopeLeads.Corner lead;
             public float length;
-            public bool toOther;    // leads to lead.other
-            public float blend;     // 0 = at lead.end, 1 = at lead.other
         }
 
         struct Span { public float3 a, b; public float sag, radius; }
@@ -192,18 +189,18 @@ namespace SailingGame.Ship
                 float slack = Taut;
                 if (r.lead.kind == SailRopeLeads.Kind.Course)
                 {
-                    // Before the wind both clews are held aft; braced up, the clew that goes forward is held by its tack
-                    // (one or the other, never left between them in the air)
-                    float forward = -r.lead.side * hull.bowSign * Mathf.Sin(sails.Brace * Mathf.Deg2Rad);
-                    r.toOther = forward > (r.toOther ? 0.3f : 0.4f);
                     slack = 0.5f * (Taut + Loose);
                 }
                 else if (lee)
                 {
                     slack = Mathf.Lerp(Loose, Taut, sails.Fill);
                 }
-                r.blend = r.length <= 0f ? (r.toOther ? 1f : 0f) : Mathf.MoveTowards(r.blend, r.toOther ? 1f : 0f, dt / ShiftTime);
-                Vector3 end = lee ? sails.SheetLead(r.lead) : Vector3.Lerp(r.lead.end, r.lead.other, Mathf.SmoothStep(0f, 1f, r.blend));
+                Vector3 end = r.lead.kind switch
+                {
+                    SailRopeLeads.Kind.Course => sails.CourseLead(r.lead),
+                    SailRopeLeads.Kind.Lee => sails.SheetLead(r.lead),
+                    _ => r.lead.end,
+                };
                 if (r.lead.kind == SailRopeLeads.Kind.Yard)
                     end = transform.InverseTransformPoint(sails.sails[r.lead.sail].frame.TransformPoint(end + sails.ClewShift(r.lead.sail, r.lead.side)));
                 // The crew keeps it at that length; a quick swing of the canvas pulls it taut or lets it sag
