@@ -1913,7 +1913,7 @@ namespace SailingGame.Ship
                 bool mine = TryGetComponent<PlayerShipInput>(out _);
                 string who = mine ? "ТВІЙ КОРАБЕЛЬ" : name;
                 float pulse = 0.65f + 0.35f * Mathf.Sin(Time.time * 9f);
-                float dangerTop = Mathf.Max(70f, SailingGame.UI.TeamFlagsHud.Bottom + 10f);   // under the sides' flags (#221)
+                float dangerTop = Mathf.Max(70f, SailingGame.UI.TeamFlagsHud.Bottom + 10f, SailingGame.UI.ActivePause.Bottom + 6f);   // under the sides' flags (#221) and the pause label (#224)
                 Shadowed(new Rect(Screen.width * 0.5f - 400f, dangerTop + 28f * All.IndexOf(this), 800f, 28f),
                          $"ПОЖЕЖА БІЛЯ ПОРОХОВОГО ПОГРЕБА — {who}: вибух через {Mathf.CeilToInt(MagazineCountdown)} с", dangerStyle,
                          new Color(1f, 0.35f, 0.2f, pulse));
