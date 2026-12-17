@@ -410,6 +410,15 @@ Shader "SailingGame/Ocean"
                                 // patches): where a nearer slope hides it or the coarse map misses it, the frame's land there
                                 // is far closer to it than the shape's flat colour. Not where the sky is
                                 float near = sceneEye < cs.w + 6.0 + 0.04 * cs.w ? 1.0 : 0.0;   // not what lies behind it
+                                // #207: and only land — what the frame has there must stand on an island (the mirror map:
+                                // within 10 m of the shore, no higher than its top (ground and plants) + 15 m). A ship or
+                                // her ensign in front of the island is over the water: the island's mirror took the flag
+                                {
+                                    float3 seenWS = _WorldSpaceCameraPos + (qh - _WorldSpaceCameraPos) * (sceneEye / cs.w);
+                                    bool seenOn;
+                                    float2 sm = MirrorMapAt(seenWS.xz, seenOn);
+                                    near *= seenOn && sm.y < 10.0 && seenWS.y < max(sm.x, 0.0) + 15.0 ? 1.0 : 0.0;
+                                }
                                 float2 edge = saturate(min(uv, 1.0 - uv) / 0.06);
                                 // not at the island's edge against the sky (the half-size colour took the sky there), as the ships'
                                 float skyBy = 0.0;
@@ -480,6 +489,14 @@ Shader "SailingGame/Ocean"
                                 float4 cs = TransformWorldToHClip(posWS + Rm * hitT);
                                 float4 sp = ComputeScreenPos(cs);
                                 hitUV = sp.xy / sp.w;
+                                // #207: a real hit touches the surface. The walk also stops where the ray passes a few metres
+                                // BEHIND something thin in front (the ensign, a pennant, a rope): after the halvings the gap is
+                                // still that far, and the mountains' mirror took the flag's colour. Such a "hit" is none
+                                float gapEye = cs.w - LinearEyeDepth(LoadSceneDepth(uint2(saturate(hitUV) * _ScaledScreenParams.xy)), _ZBufferParams);
+                                if (gapEye > max(0.75, dt * 0.15)) hitT = -1.0;
+                            }
+                            [branch] if (hitT > 0.0)
+                            {
                                 // fades out by the screen's edges, where the walk could no longer see her
                                 float2 edge = saturate(min(hitUV, 1.0 - hitUV) / 0.06);
                                 // and on a rope or a mast's edge with the sky round it: the scene's colour is at half size and
