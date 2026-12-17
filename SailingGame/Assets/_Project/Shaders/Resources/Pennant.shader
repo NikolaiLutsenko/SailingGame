@@ -15,6 +15,9 @@ Shader "SailingGame/Pennant"
         _Wrap ("Soft Light Wrap", Range(0, 1)) = 0.35
         _ShadowFloor ("Light Left In Shadow", Range(0, 1)) = 0.35
         _Fade ("Faded By Sun And Salt", Range(0, 1)) = 0.15
+        _Relief ("Weave And Seams In The Light, m per unit of brightness", Range(0, 0.02)) = 0.004
+        _Wrinkle ("Wrinkles And Creases, m (the ensign)", Range(0, 0.1)) = 0
+        _Sheen ("Wool Sheen At Grazing Angles (the ensign)", Range(0, 1)) = 0
     }
 
     HLSLINCLUDE
@@ -28,7 +31,28 @@ Shader "SailingGame/Pennant"
             half _Wrap;
             half _ShadowFloor;
             half _Fade;
+            half _Relief;
+            half _Wrinkle;
+            half _Sheen;
         CBUFFER_END
+
+        float PennantHash(float2 p) { return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453); }
+        float PennantNoise(float2 p)
+        {
+            float2 i = floor(p), f = frac(p);
+            f = f * f * (3.0 - 2.0 * f);
+            return lerp(lerp(PennantHash(i), PennantHash(i + float2(1, 0)), f.x),
+                        lerp(PennantHash(i + float2(0, 1)), PennantHash(i + float2(1, 1)), f.x), f.y);
+        }
+        // #205: a flag's wrinkles, m: soft creases over the field, sharper puckers by the hoist where it is lashed
+        float PennantWrinkle(float2 uv)
+        {
+            float h = 0.6 * PennantNoise(uv * float2(7.0, 5.0)) + 0.3 * PennantNoise(uv * float2(17.0, 13.0) + 3.1)
+                    + 0.1 * PennantNoise(uv * float2(41.0, 31.0) + 7.3);
+            float creases = abs(PennantNoise(uv * float2(3.0, 9.0) + 11.0) - 0.5) * 2.0;   // ridges
+            float hoist = saturate(1.0 - uv.x / 0.18) * (0.5 + 0.5 * sin(uv.y * 70.0 + PennantNoise(uv * 9.0) * 4.0));
+            return h + 0.6 * (1.0 - creases) + 0.8 * hoist;
+        }
 
         TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
 
@@ -103,6 +127,19 @@ Shader "SailingGame/Pennant"
                 N = dot(N, V) < 0.0 ? -N : N;
 
                 half3 albedo = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv.zy * _BaseMap_ST.xy + _BaseMap_ST.zw).rgb * _Tint.rgb;
+                // #205: the cloth's own relief in the light — the design's brightness as a height (weave, seams, the
+                // applique's stitched edge), screen-space surface gradient; fades out far away, where it would only shimmer
+                {
+                    float h = dot(albedo, half3(0.299, 0.587, 0.114)) * _Relief + PennantWrinkle(i.uv.xy) * _Wrinkle;
+                    float3 dpdx = ddx(posWS), dpdy = ddy(posWS);
+                    float3 r1 = cross(dpdy, N), r2 = cross(N, dpdx);
+                    float det = dot(dpdx, r1);
+                    float3 grad = sign(det) * (ddx(h) * r1 + ddy(h) * r2);
+                    float far = saturate(1.0 - length(posWS - _WorldSpaceCameraPos) / 120.0);
+                    float3 Nb = abs(det) * N - grad * far;
+                    float nb = dot(Nb, Nb);
+                    N = nb > 1e-20 ? Nb * rsqrt(nb) : N;
+                }
                 // Bunting fades in the sun and the salt, more toward the tip that flogs in the wind
                 half lum = dot(albedo, half3(0.299, 0.587, 0.114));
                 albedo = lerp(albedo, lum * half3(1.02, 0.98, 0.9) * 1.1, _Fade * (0.5 + 0.5 * i.uv.x));
@@ -120,6 +157,9 @@ Shader "SailingGame/Pennant"
                 // Thin cloth: from behind, the sun glows through it in its own colours
                 half3 direct = albedo * front + albedo * sqrt(albedo) * back * _Translucency * (1.0 + 1.5 * pow(toSun, 6.0));
                 half3 color = direct * light.color * atten + SampleSH(N) * albedo;
+                // #205: wool's soft sheen where the cloth turns away from us (a velvet-like rim, in the cloth's own tint)
+                half rim = pow(1.0 - saturate(dot(N, V)), 4.0);
+                color += _Sheen * rim * (light.color * atten * front + SampleSH(N)) * lerp(half3(1, 1, 1), albedo, 0.5);
 
                 color = MixFogColor(color, WeatherFogColor(V), i.fogCoord);
                 color = any(isnan(color)) || any(isinf(color)) ? half3(0, 0, 0) : clamp(color, 0.0, 64.0);

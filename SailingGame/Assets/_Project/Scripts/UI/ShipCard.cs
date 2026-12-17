@@ -71,6 +71,7 @@ namespace SailingGame.UI
             Nation.France => "Франція",
             Nation.Russia => "Російська імперія",
             Nation.USA => "США",
+            Nation.Netherlands => "Нідерланди",
             _ => "",
         };
     }

@@ -16,8 +16,6 @@ namespace SailingGame.World
     /// </summary>
     public class IceRenderer : MonoBehaviour
     {
-        /// <summary>Shadows end here (the quality's shadow distance), m: an iceberg whose shadow cannot reach that near casts none.</summary>
-        const float ShadowReach = 300f;
         /// <summary>Among the ice the shadows fade in over this last part of their distance (else a wall's shade jumps in).</summary>
         const float ShadowFade = 0.4f;
         float ownShadowFade = -1f;
@@ -120,7 +118,7 @@ namespace SailingGame.World
         void FadeShadows(bool on)
         {
             if (!(GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp) || on == ownShadowFade >= 0f) return;
-            if (on) { ownShadowFade = urp.cascadeBorder; urp.cascadeBorder = ShadowFade; }
+            if (on) { ownShadowFade = urp.cascadeBorder; urp.cascadeBorder = Mathf.Max(ownShadowFade, ShadowFade); }
             else { urp.cascadeBorder = ownShadowFade; ownShadowFade = -1f; }
         }
 
@@ -399,11 +397,13 @@ namespace SailingGame.World
             var sun = RenderSettings.sun;
             Vector3 ray = sun != null ? sun.transform.forward : new Vector3(0.7f, -0.7f, 0f);
             float longer = new Vector2(ray.x, ray.z).magnitude / Mathf.Max(-ray.y, 0.02f);
+            float shadowReach = GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp ? urp.shadowDistance : 300f;
+            shadowReach = Mathf.Min(shadowReach, cam.farClipPlane);
             foreach (var b in field.Bergs)
             {
                 float far = (b.centre - flat).magnitude;
                 float shade = Mathf.Min(shapes[b.shapeIndex].top * b.toWorld.m11 * longer, 700f);
-                if (far < ShadowReach + b.radius * 1.2f + shade) casting[b.shapeIndex].Add(b.toWorld);
+                if (far < shadowReach + b.radius * 1.2f + shade) casting[b.shapeIndex].Add(b.toWorld);
                 var at = new Vector3(b.centre.x, field.Sea, b.centre.y);
                 bool seen = true;
                 for (int p = 0; p < 6 && seen; p++) seen = planes[p].GetDistanceToPoint(at) > -b.radius * 2f;

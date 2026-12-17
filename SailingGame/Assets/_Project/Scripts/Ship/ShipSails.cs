@@ -261,14 +261,16 @@ namespace SailingGame.Ship
         static readonly int SailStateId = Shader.PropertyToID("_SailState");
         static readonly int SailFlowId = Shader.PropertyToID("_SailFlow");
         static readonly int SailSizeId = Shader.PropertyToID("_SailSize");
+        static readonly int SailTriangleId = Shader.PropertyToID("_SailTriangle");
+        static readonly int SailCornerEdgesId = Shader.PropertyToID("_SailCornerEdges");
         static readonly int SailLampsId = Shader.PropertyToID("_SailLamps");
         static readonly int SailFarId = Shader.PropertyToID("_SailFar");
 
         /// <summary>
-        /// Distance from the camera (m) past which her sails' shadow has no holes (SailCanvas.shader: _SailFar). 2026-12-12,
+        /// Distances from the camera (m) where the small holes in the sail's shadow fade out (SailCanvas.shader: _SailFar).
         /// optimisation: the sun's shadow there is blurred over 0.3-0.5 m, about the size of the holes.
         /// </summary>
-        const float ShadowHolesTo = 150f;
+        const float ShadowHolesFadeFrom = 150f, ShadowHolesFadeTo = 200f;
         /// <summary>
         /// Distances from the camera (m) past which her canvas is reshaped every 2nd / every 3rd frame only (2026-12-12,
         /// optimisation: the ship moves smoothly, the cloth is in her own space; its waving is 2-5 Hz, still 20-30
@@ -1061,7 +1063,7 @@ namespace SailingGame.Ship
             block.SetVector(SailSizeId, new Vector4(width, height, kind, deployed));
             if (lanterns == null) lanterns = GetComponent<ShipLanterns>();
             block.SetFloat(SailLampsId, lanterns != null ? lanterns.LampSlot + 1 : 0f);   // what lights her at night (M17.16)
-            block.SetFloat(SailFarId, camDist > ShadowHolesTo ? 1f : 0f);
+            block.SetFloat(SailFarId, Mathf.InverseLerp(ShadowHolesFadeFrom, ShadowHolesFadeTo, camDist));
             renderers[i].SetPropertyBlock(block);
         }
 
@@ -1127,8 +1129,11 @@ namespace SailingGame.Ship
             f.flowSign = flowSigns[index];
             f.rollRadius = rollRadius[index];
             f.rollCentre = rollCentre[index];
-            f.rollHalf = rollHalf[index];
+            // Both rig builders set w0 to 95% of the yard's half-length. Reach the yardarms with tapered cloth.
+            f.rollHalf = f.squareFestoons != 0 ? s.w0 / 0.95f : rollHalf[index];
             ShiftClews(index, ref f);
+            float sideLength = Mathf.Sqrt(height * height + (s.w1 - s.w0) * (s.w1 - s.w0));
+            block.SetVector(SailCornerEdgesId, new Vector4(2f * s.w0, 2f * s.w1, sideLength, sideLength));
             PushShaderState(index, new Vector2(f.flowSign, 0.35f), 2f * Mathf.Max(s.w0, s.w1), height, deployed);
             return f;
         }
@@ -1137,11 +1142,16 @@ namespace SailingGame.Ship
         {
             float luff = Vector3.Distance(s.p0, s.p1);
             float foot = Vector3.Distance(s.p0, s.p2);
-            PushShaderState(index, new Vector2(0.25f, 1f), luff, foot, deployed);
             // Seen along the stay: the clew hangs at "reach" from it, straight under it at rest (down), and swings round it
             Vector3 stay = (s.p1 - s.p0) / Mathf.Max(luff, 0.1f);
-            Vector3 hub = s.p0 + stay * Vector3.Dot(s.p2 - s.p0, stay);
+            float clewAlongStay = Vector3.Dot(s.p2 - s.p0, stay);
+            Vector3 hub = s.p0 + stay * clewAlongStay;
             float reach = Mathf.Max((s.p2 - hub).magnitude, 0.1f);
+            // Flat cloth coordinates and the three edge distances use the original rig triangle.
+            float leech = Vector3.Distance(s.p1, s.p2);
+            block.SetVector(SailTriangleId, new Vector4(clewAlongStay, reach,
+                luff * reach / Mathf.Max(foot, 0.1f), luff * reach / Mathf.Max(leech, 0.1f)));
+            PushShaderState(index, new Vector2(0.25f, 1f), luff, foot, deployed);
             Vector3 down = (s.p2 - hub) / reach;
             var f = BaseFrame(s, deployed, time, index, 0.25f * reach, index * 2.3f);
             // The belly, and the slope at which the cloth comes into the clew because of it
@@ -1193,6 +1203,8 @@ namespace SailingGame.Ship
         {
             float luff = Vector3.Distance(s.p0, s.p1);
             float head = Vector3.Distance(s.p1, s.p2);
+            block.SetVector(SailCornerEdgesId, new Vector4(head, Vector3.Distance(s.p0, s.p3),
+                luff, Vector3.Distance(s.p2, s.p3)));
             PushShaderState(index, new Vector2(1f, 0.15f), head, luff, deployed);
             return BaseFrame(s, deployed, time, index, foreAftBelly * Mathf.Max(luff, head) * deployed, index * 3.1f);
         }
@@ -1283,6 +1295,53 @@ namespace SailingGame.Ship
             float len = d.magnitude;
             if (len < 1e-5f) return box.Contains(a);
             return box.IntersectRay(new Ray(a, d / len), out float enter) && enter <= len;
+        }
+
+        /// <summary>
+        /// #207: how deep the gaff sail's belly is now, m (0 furled; the deepest point is ~0.8 of it, to leeward) — the
+        /// ensign keeps its cloth off the spanker by it (ShipPennants.OffSpanker).
+        /// </summary>
+        public float GaffBellyNow(int i)
+        {
+            if (dyn == null || sails == null || i < 0 || i >= sails.Length || i >= dyn.Length || sails[i].kind != SailKind.Gaff) return 0f;
+            var s = sails[i];
+            return Mathf.Abs(foreAftBelly * Mathf.Max(Vector3.Distance(s.p0, s.p1), Vector3.Distance(s.p1, s.p2)) * SeenOut(i) * dyn[i]);
+        }
+
+        int[,] cornerVertex;
+
+        /// <summary>
+        /// #207: a corner of the gaff sail's canvas (2 = peak, 3 = clew, as <see cref="Sail.p2"/> / p3) where the canvas
+        /// has it now, world — for the ensign to hang along the canvas's leech (not the spars': the gaff and the boom reach
+        /// past the canvas, and the canvas bellies and twists off the drawn corners). The vertex is the canvas's nearest
+        /// to the drawn corner once it is fully set; false while it is not set.
+        /// </summary>
+        public bool GaffCornerNow(int i, int corner, out Vector3 world)
+        {
+            world = default;
+            if (meshes == null || renderers == null || i < 0 || i >= meshes.Length || renderers[i] == null || !renderers[i].enabled) return false;
+            if (sails[i].kind != SailKind.Gaff || (sailOut != null && Shown(i) < 0.99f)) return false;
+            var v = SailVerts(i);
+            if (v.Count == 0) return false;
+            if (cornerVertex == null || cornerVertex.GetLength(0) != meshes.Length)
+            {
+                cornerVertex = new int[meshes.Length, 4];
+                for (int k = 0; k < meshes.Length; k++) for (int c = 0; c < 4; c++) cornerVertex[k, c] = -1;
+            }
+            int idx = cornerVertex[i, corner];
+            if (idx < 0 || idx >= v.Count)
+            {
+                Vector3 drawn = corner == 0 ? sails[i].p0 : corner == 1 ? sails[i].p1 : corner == 2 ? sails[i].p2 : sails[i].p3;
+                float best = float.MaxValue;
+                for (int k = 0; k < v.Count; k++)
+                {
+                    float d = (v[k] - drawn).sqrMagnitude;
+                    if (d < best) { best = d; idx = k; }
+                }
+                cornerVertex[i, corner] = idx;
+            }
+            world = renderers[i].transform.TransformPoint(v[idx]);
+            return true;
         }
 
         System.Collections.Generic.List<Vector3> SailVerts(int i)
@@ -1444,6 +1503,10 @@ namespace SailingGame.Ship
             }
             return tris;
         }
+
+        void OnEnable() => LocalSailShadow.Register(this);
+
+        void OnDisable() => LocalSailShadow.Unregister(this);
 
         void OnDestroy()
         {

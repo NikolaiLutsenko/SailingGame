@@ -14,5 +14,6 @@ namespace SailingGame.Ship
         Russia = 4,
         /// <summary>Continental Navy (Bon Homme Richard, 1779).</summary>
         USA = 5,
+        Netherlands = 6,
     }
 }
