@@ -41,11 +41,13 @@ namespace SailingGame.Combat
     {
         const float JetHeadAlong = 0.90f;
         const float SingleJetSpreadScale = 1.18f;
-        const float CloudLifetimeMultiplier = 2f;
-        const float JetLifetimeScale = 5f * CloudLifetimeMultiplier;
+        const float CloudLifetimeMultiplier = 3f;
+        const float JetLifetimeScale = 10f * CloudLifetimeMultiplier;
         const float JetGrowth = 10f;
         const float JetGrowthEasing = 3.7f;
-        const float JetLateGrowth = 2.5f;
+        const float JetCloudGrowth = 50f;
+        const float JetCloudGrowthStart = 0.06f;
+        const float JetCloudGrowthEnd = 0.48f;
         static readonly int SingleJetId = Shader.PropertyToID("_SingleJet");
         static readonly int SingleJetExpansionId = Shader.PropertyToID("_SingleJetExpansion");
 
@@ -192,12 +194,11 @@ namespace SailingGame.Combat
                     var properties = new MaterialPropertyBlock();
                     properties.SetFloat(SingleJetId, 1f);
                     float growthScale = (JetGrowth - 1f) / (1f - Mathf.Exp(-JetGrowthEasing));
-                    properties.SetVector(SingleJetExpansionId, new Vector4(growthScale, JetGrowthEasing, 0f, 0f));
+                    properties.SetVector(SingleJetExpansionId, new Vector4(growthScale, JetGrowthEasing, CloudLifetimeMultiplier, 0f));
                     jetRenderer = jetSmoke.GetComponent<ParticleSystemRenderer>();
                     jetRenderer.SetPropertyBlock(properties);
                 }
-                ConfigureSmoke(jetSmoke, TaperedGrowth(0.14f, 0.997f, 5.5f),
-                    TaperedGrowth(1f, JetGrowth, JetGrowthEasing, JetLateGrowth));
+                ConfigureSmoke(jetSmoke, TaperedGrowth(0.14f, 0.997f, 5.5f), JetSizeCurve());
                 Shader.SetGlobalColor(LowTintId, jetMaterial.GetColor("_Tint"));
                 Shader.SetGlobalVector(LowLightId, new Vector4(0.55f * jetMaterial.GetFloat("_SkyScale"),
                     0.28f * jetMaterial.GetFloat("_SunScale"), 0f, 0f));
@@ -377,7 +378,7 @@ namespace SailingGame.Combat
                 var draw = RenderingUtils.CreateDrawingSettings(tag, rendering, camera, lights, SortingCriteria.CommonTransparent);
                 var queue = new RenderQueueRange(Queue, Queue);
                 var list = graph.CreateRendererList(new RendererListParams(rendering.cullResults, draw, new FilteringSettings(queue)));
-                int divisor = captureReflection ? (CompactReflection ? 6 : 4) : SpriteDivisor;
+                int divisor = captureReflection ? (CompactReflection ? 8 : 4) : SpriteDivisor;
                 int width = Mathf.Max(1, (target.width + divisor - 1) / divisor);
                 int height = Mathf.Max(1, (target.height + divisor - 1) / divisor);
                 if (captureReflection) PerfTimer.SetValue("smokeSsrSource", width);
@@ -499,9 +500,12 @@ namespace SailingGame.Combat
             color.enabled = true;
             var gradient = new Gradient();
             var alpha = system == jetSmoke
-                ? new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.005f), new GradientAlphaKey(1f, 0.015f),
-                          new GradientAlphaKey(0.31f, 0.095f), new GradientAlphaKey(0.12f, 0.23f),
-                          new GradientAlphaKey(0.045f, 0.48f), new GradientAlphaKey(0f, 1f) }
+                ? new[] { new GradientAlphaKey(0f, 0f),
+                          new GradientAlphaKey(1f, 0.005f / CloudLifetimeMultiplier),
+                          new GradientAlphaKey(1f, 0.015f / CloudLifetimeMultiplier),
+                          new GradientAlphaKey(0.33f, 0.095f / CloudLifetimeMultiplier),
+                          new GradientAlphaKey(0.17f, 0.10f), new GradientAlphaKey(0.11f, 0.24f),
+                          new GradientAlphaKey(0.038f, 0.48f), new GradientAlphaKey(0f, 1f) }
                 : new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(1f, 0.8f), new GradientAlphaKey(0f, 1f) };
             gradient.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) }, alpha);
             color.color = gradient;
@@ -520,24 +524,51 @@ namespace SailingGame.Combat
             noise.scrollSpeed = 0.1f;
             noise.damping = false;
             noise.quality = ParticleSystemNoiseQuality.Medium;
+            if (system == jetSmoke && turbulence > 0f)
+            {
+                // Let the existing noise move maturing billows independently after the muzzle jet forms.
+                var drift = new AnimationCurve(new Keyframe(0f, turbulence),
+                    new Keyframe(JetCloudGrowthStart, turbulence),
+                    new Keyframe(JetCloudGrowthEnd, turbulence * 40f), new Keyframe(1f, turbulence * 40f));
+                noise.strength = new ParticleSystem.MinMaxCurve(1f, drift);
+            }
             return force;
         }
 
-        static AnimationCurve TaperedGrowth(float start, float end, float easing, float lateGrowth = 0f)
+        static AnimationCurve TaperedGrowth(float start, float end, float easing)
         {
-            // Preserve the expansion's derivative at each key. Extra spread eases in after the initial jet.
             var keys = new Keyframe[7];
             float scale = (end - start) / (1f - Mathf.Exp(-easing));
             for (int i = 0; i < keys.Length; i++)
             {
                 float t = i / (keys.Length - 1f);
                 float rate = Mathf.Exp(-easing * t);
-                float spread = Mathf.Clamp01((t - 1f / 3f) * 1.5f);
-                float value = start + scale * (1f - rate) + lateGrowth * spread * spread * (3f - 2f * spread);
-                float tangent = scale * easing * rate + lateGrowth * 9f * spread * (1f - spread);
+                float value = start + scale * (1f - rate);
+                float tangent = scale * easing * rate;
                 keys[i] = new Keyframe(t, value, tangent, tangent);
             }
             return new AnimationCurve(keys);
+        }
+
+        static AnimationCurve JetSizeCurve()
+        {
+            // Preserve the muzzle expansion in seconds. Ease in the extra spread over the cloud phase.
+            float easing = JetGrowthEasing * CloudLifetimeMultiplier;
+            float scale = (JetGrowth - 1f) / (1f - Mathf.Exp(-JetGrowthEasing));
+            float spreadDuration = JetCloudGrowthEnd - JetCloudGrowthStart;
+            float growthAtEnd = 1f + scale * (1f - Mathf.Exp(-easing * JetCloudGrowthEnd));
+            float cloudGrowth = JetCloudGrowth - growthAtEnd;
+            var curve = new AnimationCurve();
+            foreach (float age in new[] { 0f, 0.025f, JetCloudGrowthStart, 0.12f, 0.24f, 0.36f, JetCloudGrowthEnd })
+            {
+                float rate = Mathf.Exp(-easing * age);
+                float spread = Mathf.Clamp01((age - JetCloudGrowthStart) / spreadDuration);
+                float size = 1f + scale * (1f - rate) + cloudGrowth * Mathf.SmoothStep(0f, 1f, spread);
+                float tangent = scale * easing * rate + cloudGrowth * 6f * spread * (1f - spread) / spreadDuration;
+                curve.AddKey(new Keyframe(age, size, tangent, age < JetCloudGrowthEnd ? tangent : 0f));
+            }
+            curve.AddKey(new Keyframe(1f, JetCloudGrowth));
+            return curve;
         }
 
         /// <summary>A new battle (#75): the last battle's powder smoke, flashes and blinks are gone at once.</summary>
@@ -889,7 +920,7 @@ namespace SailingGame.Combat
             PerfTimer.SetValue("smoke", (smoke != null ? smoke.particleCount : 0) + (jetSmoke != null ? jetSmoke.particleCount : 0));
             powderSmoke?.PublishMirror(jetSmoke, seaLevel,
                 SmokeMirror != GameSettings.SmokeMirrorOff,
-                (Optimization & SmokeOptimization.LocalReflection) != 0, SmokeMirror == GameSettings.SmokeMirrorShape,
+                (Optimization & SmokeOptimization.LocalReflection) != 0,
                 (Optimization & SmokeOptimization.DistanceLod) != 0);
             foreach (var b in lights)
             {

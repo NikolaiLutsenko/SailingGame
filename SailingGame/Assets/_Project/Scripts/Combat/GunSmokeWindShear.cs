@@ -57,7 +57,7 @@ namespace SailingGame.Combat
             float dt = Time.deltaTime;
             if (dt <= 0f) return;
             new DriftJob { Drift = ExtraWind * dt, SurfaceStep = SurfaceWind * dt,
-                Up = Up, SeaLevel = LocalSeaLevel, Hulls = hulls, Dt = dt }.Schedule(system, 128);
+                Up = Up, SeaLevel = LocalSeaLevel, Hulls = hulls, Dt = dt, Elapsed = Time.time }.Schedule(system, 128);
         }
 
         internal static float HeightFraction(float height) => math.saturate(height / FullSpeedHeight);
@@ -89,7 +89,7 @@ namespace SailingGame.Combat
         struct DriftJob : IJobParticleSystemParallelFor
         {
             public float3 Drift, SurfaceStep, Up;
-            public float SeaLevel, Dt;
+            public float SeaLevel, Dt, Elapsed;
             public FixedList512Bytes<Hull> Hulls;
 
             public void Execute(ParticleSystemJobData data, int index)
@@ -102,9 +102,20 @@ namespace SailingGame.Combat
                 float height = pos.y - SeaLevel;
                 float3 shear = Drift * HeightFraction(height);
                 float3 rise = Up * (RiseSpeed(height) * Dt);
-                pos += shear + rise;
+                float3 plume = shear + rise;
+                float age = data.aliveTimePercent[index];
+                float spread = math.smoothstep(0.045f, 0.20f, age) * (1f - math.smoothstep(0.52f, 0.84f, age));
+                if (spread > 0f)
+                {
+                    // Broad cross-currents in the moving air bend groups of billows together.
+                    // Different wavelengths and periods make the plume change shape as it drifts.
+                    float acrossX = math.sin(pos.z * 0.089f + height * 0.055f + Elapsed * 0.23f);
+                    float acrossZ = math.sin(pos.x * 0.071f - height * 0.042f - Elapsed * 0.17f);
+                    plume += new float3(acrossX, 0f, acrossZ) * (5.2f * spread * Dt);
+                }
+                pos += plume;
                 var velocities = data.velocities;
-                float3 travel = shear + rise + SurfaceStep + Dt * new float3(velocities.x[index], velocities.y[index], velocities.z[index]);
+                float3 travel = plume + SurfaceStep + Dt * new float3(velocities.x[index], velocities.y[index], velocities.z[index]);
                 foreach (var hull in Hulls)
                 {
                     float3 current = math.mul(hull.ToHull, new float4(pos, 1f));
