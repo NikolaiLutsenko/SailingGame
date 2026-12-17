@@ -53,7 +53,7 @@ namespace SailingGame.Weather
             if (On && instance == null)
             {
                 var go = new GameObject("Night Glow");
-                DontDestroyOnLoad(go);
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(go, w.gameObject.scene);
                 instance = go.AddComponent<NightGlow>();
             }
         }
@@ -156,7 +156,11 @@ namespace SailingGame.Weather
 
         void OnDestroy()
         {
+            On = false;
+            instance = null;
             sources.Clear();
+            System.Array.Clear(taken, 0, taken.Length);
+            System.Array.Clear(lampLight, 0, lampLight.Length);
             Shader.SetGlobalFloat(CountId, 0f);
             ShowLamps(false);
         }

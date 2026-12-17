@@ -243,6 +243,26 @@ namespace SailingGame.World
 
         void OnValidate() { if (isActiveAndEnabled) PushWater(); }
 
+        void OnDestroy()
+        {
+            if (!Application.isPlaying) return;
+            Destroy(data);
+            Destroy(waterTex);
+            Destroy(iceMirrorTex);
+            Destroy(aoTex);
+            Destroy(nrmTex);
+            Destroy(exposureTex);
+            Destroy(hudMinimapTex);
+            Destroy(controlTex);
+            Destroy(customInstance);
+            if (layers != null && layers != layerAssets)
+                foreach (var layer in layers)
+                {
+                    Destroy(layer.diffuseTexture);
+                    Destroy(layer);
+                }
+        }
+
         // ------------------------------------------------------------------ battle
 
         /// <summary>
@@ -255,26 +275,25 @@ namespace SailingGame.World
         /// <summary>The last battle found open water for its ships (false: the islands were moved away, open sea).</summary>
         public bool LastSpotFound { get; private set; } = true;
 
-        public void PrepareBattle(Vector3 player, IList<Vector3> others)
+        public bool PrepareBattle(Vector3 player, IList<Vector3> others, bool allowFallback = true)
         {
             OpenSea = nextOpen;
             if (nextOpen)
             {
-                // M21.1.1: the open sea — no map is taken or made; the last battle's islands (if any) go out of sight and
-                // out of every reckoning (GroundAt and the sea chart read "off the map" there)
                 LastSpotFound = true;
-                if (Map != null)
-                {
-                    Offset = new Vector3(player.x + Map.size * 20f, 0f, player.z);
-                    PlaceTerrain();
-                }
+                Map = null;
+                Offset = Vector3.zero;
+                lastSeed = 0;
+                if (terrain != null) terrain.gameObject.SetActive(false);
+                if (Flora != null) Flora.SetData(null);
+                PushWater();
                 Debug.Log("[Map] open sea: no islands in this battle");
                 Changed?.Invoke(this);
-                return;
+                return true;
             }
             if (newMapEachBattle || Map == null || takeNext) Apply(TakeNext());
             takeNext = false;
-            if (Map == null) return;
+            if (Map == null) return allowFallback;
 
             var offsets = new float[(others?.Count ?? 0) * 2];
             for (int i = 0; others != null && i < others.Count; i++)
@@ -289,6 +308,11 @@ namespace SailingGame.World
             if (found) Offset = new Vector3(player.x - sx, 0f, player.z - sz);
             else
             {
+                if (!allowFallback)
+                {
+                    Debug.LogWarning($"[Map] seed {lastSeed}: no safe start for all the requested ships");
+                    return false;
+                }
                 // Nowhere fits (very rare): the islands go far away, the battle is in open sea
                 Offset = new Vector3(player.x + Map.size * 2f, 0f, player.z);
                 Debug.LogWarning($"[Map] seed {lastSeed}: no open water for this battle's ships; islands moved away");
@@ -298,6 +322,7 @@ namespace SailingGame.World
                       $"start spot {(found ? "found" : "NOT found")} in {t.ElapsedMilliseconds} ms");
             Changed?.Invoke(this);
             if (newMapEachBattle && SailingGame.Core.GameSettings.PrepareNextMap) StartNext();   // off: the new battle window begins it (issue 108)
+            return true;
         }
 
         /// <summary>A replay (M11.11): the map laid exactly where it was in the recorded battle.</summary>
@@ -754,6 +779,14 @@ namespace SailingGame.World
             if (!on) EnsureNext();
         }
 
+        internal void ChooseNextBiome(bool openSea, bool ice)
+        {
+            nextOpen = openSea;
+            if (openSea) return;
+            SetNextIce(ice);
+            EnsureNext();
+        }
+
         /// <summary>The next battle's map from this seed (0 = a random one); the next battle takes it.</summary>
         public void SetNextSeed(int s)
         {
@@ -779,6 +812,7 @@ namespace SailingGame.World
         public void StartFirst(int s, bool ice)
         {
             if (!Application.isPlaying) return;
+            nextOpen = false;
             nextIce = ice;
             seed = s;
             StartNext();
@@ -790,6 +824,45 @@ namespace SailingGame.World
         {
             EnsureNext();
             takeNext = true;
+        }
+
+        /// <summary>Carry the chosen map build into a fresh scene. The worker produces data only.</summary>
+        internal System.Action<IslandMap> NextForNewScene()
+        {
+            var build = nextOpen ? null : pending;
+            var file = nextOpen ? null : pendingGameFile;
+            var progress = nextOpen ? null : pendingProgress;
+            int mapSeed = nextOpen ? 0 : pendingSeed;
+            bool open = nextOpen, ice = !open && nextIce;
+            pending = null;
+            pendingGameFile = null;
+            pendingProgress = null;
+            return map =>
+            {
+                map.nextOpen = open;
+                map.nextIce = ice;
+                map.pending = build;
+                map.pendingSeed = mapSeed;
+                map.pendingProgress = progress;
+                map.pendingGameFile = file;
+                map.takeNext = true;
+            };
+        }
+
+        Built activeBuild;
+
+        /// <summary>Put the arena's reusable terrain data into a new world with a new placement.</summary>
+        internal System.Action<IslandMap> CurrentForNewScene()
+        {
+            var build = activeBuild;
+            if (build == null || OpenSea) return null;
+            return map =>
+            {
+                map.pending = Task.FromResult(build);
+                map.pendingSeed = build.map.seed;
+                map.nextIce = build.map.ice != null;
+                map.takeNext = true;
+            };
         }
 
         // ------------------------------------------------------------------ the main menu's map (MECHANICS.md M11.8)
@@ -2076,6 +2149,7 @@ namespace SailingGame.World
         void Apply(Built b)
         {
             if (b == null) return;
+            if (SailingGame.AI.ArenaRunner.On) activeBuild = b;
             if (b.map.ice != null) { ApplyIce(b); return; }
             var t = Stopwatch.StartNew();
             var lap = new System.Text.StringBuilder();

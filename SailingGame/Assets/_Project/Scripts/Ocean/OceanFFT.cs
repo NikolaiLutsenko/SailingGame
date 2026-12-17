@@ -97,6 +97,8 @@ namespace SailingGame.Ocean
         // Decoded lazily on sample: only a few points per frame are ever queried.
         readonly ushort[][] cpuDisp = new ushort[Cascades][];
         bool cpuValid;
+        public bool HeightsReady => cpuValid && !spectrumDirty && (CpuSim || heightSpectrum == spectrumVersion);
+        int heightSpectrum;
         bool readbackPending;
 
         static readonly int DisplacementId = Shader.PropertyToID("_OceanDisplacement");
@@ -507,6 +509,7 @@ namespace SailingGame.Ocean
                 data.CopyTo(cpuDisp[c]);
             }
             cpuValid = true;
+            heightSpectrum = requestSpectrum;
             if (requestSpectrum != spectrumVersion) ResetVelocity();   // read before the sea changed: not with what comes next
             else NewField(requestTime);
             if (CpuCheck) { checkTime = requestTime; CheckAgainstCpu(); }

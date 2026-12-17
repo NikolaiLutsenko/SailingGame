@@ -74,6 +74,21 @@ namespace SailingGame.Ship
         public float Length => zMax - zMin;
         public float Draft => waterlineY - keelY;
 
+        /// <summary>Conservative horizontal clearance from the spawn pivot, on any heading.</summary>
+        internal float SpawnRadius
+        {
+            get
+            {
+                float halfBeam = 0f;
+                if (halfWidths != null) foreach (float width in halfWidths) halfBeam = Mathf.Max(halfBeam, width);
+                if (maskHalfWidths != null) foreach (float width in maskHalfWidths) halfBeam = Mathf.Max(halfBeam, width);
+                var scale = transform.lossyScale;
+                float x = (Mathf.Abs(centerX) + halfBeam) * Mathf.Abs(scale.x);
+                float z = Mathf.Max(Mathf.Abs(zMin), Mathf.Abs(zMax), Mathf.Abs(maskZMin), Mathf.Abs(maskZMax)) * Mathf.Abs(scale.z);
+                return Mathf.Sqrt(x * x + z * z) + 2f;
+            }
+        }
+
         /// <summary>Most ships the ocean can hide water inside at once (OCEAN_MAX_HULLS in OceanCommon.hlsl).</summary>
         public const int MaxMaskedHulls = 4;
         static readonly int MatrixId = Shader.PropertyToID("_OceanHullsWorldToLocal");

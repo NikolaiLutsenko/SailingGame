@@ -9,7 +9,7 @@ namespace SailingGame.AI
     /// <summary>
     /// Test battles against the AI. The ships are already in the scene (built by the scene builder, inactive until a
     /// battle needs them); a battle places them around the player, by the wind, and lets the AI loose.
-    /// F5 — target practice (the anchored dummy), F9 — the next difficulty for every bot (starts the battle again).
+    /// F5 — target practice with both fleets holding position, F9 — start again with the next difficulty for every bot.
     /// The game's battles are fleets (#214, M11.3): the new battle window gives each side's ships, each bot's captain
     /// and level; the duel / 1 against 2 / 2 on 2 modes stay for the arena and the saved battles of before. R still repairs every ship and puts the AI ships
     /// back where the battle started them.
@@ -20,7 +20,7 @@ namespace SailingGame.AI
         public enum BattleMode { TargetPractice, Duel, OneVsTwo, TwoVsTwo, Fleet }
 
         public ShipTeam player;
-        [Tooltip("The anchored target dummy (target practice only)")]
+        [Tooltip("Legacy scene target, hidden when a session starts")]
         public GameObject dummy;
         public ShipAI[] enemies = new ShipAI[2];
         public ShipAI ally;
@@ -66,6 +66,8 @@ namespace SailingGame.AI
         [System.NonSerialized] public float startDistance = 550f;
         [Tooltip("The ally starts this far to the player's side, m")]
         public float allyDistance = 160f;
+        const float PracticeEnemyDistance = 150f;
+        const float PracticeGap = 100f;
 
         [Header("Weather")]
         [Tooltip("Every battle starts with new weather (WeatherSystem: a new seed, state, wind; the wind limit is in the WeatherDatabase)")]
@@ -97,7 +99,8 @@ namespace SailingGame.AI
 
         GUIStyle bigStyle, smallStyle;
         float startedAt;
-        bool announced, begunOnce;
+        bool announced;
+        readonly System.Collections.Generic.HashSet<ShipDamage> wokenShips = new();
 
         [Tooltip("The ship choice window (Battle scene) starts the first battle, not Start")]
         public bool waitForShipChoice;
@@ -136,13 +139,12 @@ namespace SailingGame.AI
             if (!arena)
             {
                 if (k == null || SailingGame.UI.ShipSelectWindow.IsOpen) return;
-                if (k.f5Key.wasPressedThisFrame) Begin(BattleMode.TargetPractice);
-                // F6–F8 (duel, 1 against 2, 2 on 2) are gone (#214, the user): the sides are chosen in the window
-                if (k.f9Key.wasPressedThisFrame)
+                if (!Loading && !SailingGame.UI.BattleSession.Loading &&
+                    (k.f5Key.wasPressedThisFrame || k.f9Key.wasPressedThisFrame))
                 {
-                    difficultyIndex = (difficultyIndex + 1) % Mathf.Max(1, difficulties.Length);
-                    levelOf = null;   // every bot at the new level, until the window gives each its own again
-                    Begin(Mode);
+                    var window = FindFirstObjectByType<SailingGame.UI.ShipSelectWindow>();
+                    if (window != null)
+                        window.Restart(k.f5Key.wasPressedThisFrame ? BattleMode.TargetPractice : Mode, k.f9Key.wasPressedThisFrame);
                 }
             }
             WatchEscape();
@@ -190,43 +192,13 @@ namespace SailingGame.AI
             Debug.Log($"[Battle] each shot's distance profile (M1.1, M5.6) — reach level to level:{reach}");
         }
 
-        public void Begin(BattleMode mode)
+        public bool Begin(BattleMode mode)
         {
-            Mode = mode;
-            // Nothing of the last battle flies on into this one (#75): its balls (their broadsides closed while the
-            // last battle's record is still open) and its powder smoke
-            CannonballSystem.Instance?.ClearAll();
-            GunSmoke.Instance?.ClearAll();
-            // The game's fixes on trial (M20.11): the -botFix key's or the settings'
-            TakeFixes();
-            Began?.Invoke(mode);
-            startedAt = Time.time;
-            fireHeldUntil = Time.time + startFireHold;
-            announced = false;
-            escaped = 0;
-            farSince = -1f;
-            lastHit = Time.time;
-            lastNear = Time.time;   // M20.1: nothing from the previous battle (M20.12)
-            quietNearNoted = false;
-            met = false;
-            if (player == null) return;
-            // A new battle after the first: the player's ship is repaired (where she is; brought back if she sank)
-            var playerDamage = player.GetComponent<ShipDamage>();
-            var ownAI = OwnAI;   // the arena's bot in the player's place: Place below repairs and starts her
-            if (begunOnce && playerDamage != null && ownAI == null) playerDamage.Repair(!player.gameObject.activeSelf);
-            begunOnce = true;
-            ResetForBattle(player.gameObject);
-            // GunLaying (M10.8, accepted 2026-12-14): the player's aiming at a point; never at the arena
-            GunLaying.SetUp(player.GetComponent<ShipCannons>(), !arena && ownAI == null);
-
-            foreach (var e in enemies) if (e != null) e.gameObject.SetActive(false);
-            if (ally != null) ally.gameObject.SetActive(false);
-            if (allies != null) foreach (var a in allies) if (a != null) a.gameObject.SetActive(false);
-            if (dummy != null) dummy.SetActive(mode == BattleMode.TargetPractice);
-
+            if (player == null) return false;
+            var ownAI = OwnAI;
             Vector3 p = player.transform.position;
-            var helm = player.GetComponent<ShipHelmControl>();
-            Vector3 bow = helm != null ? helm.Bow : player.transform.forward;
+            var hull = player.GetComponent<ShipHull>();
+            Vector3 bow = player.transform.forward * (hull != null ? hull.bowSign : 1f);
             Vector3 right = Vector3.Cross(Vector3.up, bow);
             // Each battle a new start (2026-12-11, the user, M11.4): the distance within ±startSpread of enemyDistance,
             // the enemy anywhere round the player and on any heading; with two enemies the pair turns round the player
@@ -248,52 +220,68 @@ namespace SailingGame.AI
             Vector3 secondEnemy1v2 = p + Rotate(bow, 15f + spin) * (startDistance + 120f);
             Vector3 secondEnemy2v2 = p + Rotate(bow, 10f + spin) * (startDistance + 120f);
             Vector3 allyAt = p - right * allyDistance - bow * 40f;
-            // A fleet battle (#214): where each bot of each side starts, and her heading from the player's
+            // The same placements are validated, checked against the map, and used to activate the ships.
             var fleetAllies = new System.Collections.Generic.List<(ShipAI ai, Vector3 at, float turn)>();
             var fleetEnemies = new System.Collections.Generic.List<(ShipAI ai, Vector3 at, float turn)>();
-            if (mode == BattleMode.Fleet) LayFleet(p, bow, right, fleetAllies, fleetEnemies);
-
-            // The battle's islands: a new map placed so that all these points are in open deep water (PLAN_MapGen.md)
-            var islands = SailingGame.World.IslandMap.Instance;
-            if (islands != null)
-            {
-                var spots = new System.Collections.Generic.List<Vector3>();
-                switch (mode)
-                {
-                    case BattleMode.TargetPractice: if (dummy != null) spots.Add(dummy.transform.position); break;
-                    case BattleMode.Duel: spots.Add(duelEnemy); break;
-                    case BattleMode.OneVsTwo: spots.Add(firstEnemy); spots.Add(secondEnemy1v2); break;
-                    case BattleMode.TwoVsTwo: spots.Add(allyAt); spots.Add(firstEnemy); spots.Add(secondEnemy2v2); break;
-                    case BattleMode.Fleet:
-                        foreach (var s in fleetAllies) spots.Add(s.at);
-                        foreach (var s in fleetEnemies) spots.Add(s.at);
-                        break;
-                }
-                islands.PrepareBattle(p, spots);
-            }
-
-            if (ownAI != null) Place(ownAI, p, 0f, bow, ShipTeam.PlayerTeam, ownDifficulty, ownCaptain);
             switch (mode)
             {
+                case BattleMode.Fleet:
+                    if (!LayFleet(p, bow, right, fleetAllies, fleetEnemies)) return false;
+                    break;
+                case BattleMode.TargetPractice:
+                    for (int i = 0; i < enemies.Length; i++)
+                        fleetEnemies.Add((enemies[i], p + right * (PracticeEnemyDistance + i * PracticeGap), 0f));
+                    if (allies != null)
+                        for (int i = 0; i < allies.Length; i++)
+                            fleetAllies.Add((allies[i], p - right * (allyDistance + i * PracticeGap), 0f));
+                    break;
                 case BattleMode.Duel:
-                    Place(enemies[0], duelEnemy, startTurn, bow, 1, arena ? enemyDifficulty : null);
+                    fleetEnemies.Add((enemies[0], duelEnemy, startTurn));
                     break;
                 case BattleMode.OneVsTwo:
-                    Place(enemies[0], firstEnemy, turnA, bow, 1);
-                    Place(enemies[1], secondEnemy1v2, turnB, bow, 1);
+                    fleetEnemies.Add((enemies[0], firstEnemy, turnA));
+                    fleetEnemies.Add((enemies[1], secondEnemy1v2, turnB));
                     break;
                 case BattleMode.TwoVsTwo:
-                    Place(ally, allyAt, 0f, bow, ShipTeam.PlayerTeam);
-                    Place(enemies[0], firstEnemy, turnA, bow, 1);
-                    Place(enemies[1], secondEnemy2v2, turnB, bow, 1);
+                    fleetAllies.Add((ally, allyAt, 0f));
+                    fleetEnemies.Add((enemies[0], firstEnemy, turnA));
+                    fleetEnemies.Add((enemies[1], secondEnemy2v2, turnB));
                     break;
-                case BattleMode.Fleet:
-                    foreach (var s in fleetAllies) Place(s.ai, s.at, s.turn, bow, ShipTeam.PlayerTeam);
-                    foreach (var s in fleetEnemies) Place(s.ai, s.at, s.turn, bow, 1);
-                    break;
+                default: return false;
             }
-            SailSet.DrawForBattle();   // the canvas of each side (MECHANICS.md -> M2.4)
-            string what = mode == BattleMode.TargetPractice ? "target practice"
+
+            var occupied = new System.Collections.Generic.List<(ShipHull hull, Vector2 at, float radius)>();
+            bool Fits(ShipHull shipHull, Vector3 position)
+            {
+                if (shipHull == null) return false;
+                float radius = shipHull.SpawnRadius;
+                var at = new Vector2(position.x, position.z);
+                foreach (var other in occupied)
+                {
+                    float gap = radius + other.radius;
+                    if (shipHull != other.hull && (at - other.at).sqrMagnitude >= gap * gap) continue;
+                    Debug.LogWarning($"[Battle] invalid start: {shipHull.name} and {other.hull.name} have overlapping hull bounds");
+                    return false;
+                }
+                occupied.Add((shipHull, at, radius));
+                return true;
+            }
+            if (!Fits(hull, p)) return false;
+            var spots = new System.Collections.Generic.List<Vector3>(fleetAllies.Count + fleetEnemies.Count);
+            foreach (var member in fleetAllies)
+            {
+                if (member.ai == null || !Fits(member.ai.GetComponent<ShipHull>(), member.at)) return false;
+                spots.Add(member.at);
+            }
+            foreach (var member in fleetEnemies)
+            {
+                if (member.ai == null || !Fits(member.ai.GetComponent<ShipHull>(), member.at)) return false;
+                spots.Add(member.at);
+            }
+            var islands = SailingGame.World.IslandMap.Instance;
+            if (islands != null && !islands.PrepareBattle(p, spots, arena)) return false;
+
+            string what = mode == BattleMode.TargetPractice ? $"target practice {1 + fleetAllies.Count} on {fleetEnemies.Count}"
                 : mode == BattleMode.Fleet ? $"Fleet {1 + fleetAllies.Count} on {fleetEnemies.Count} ({(mixedStart ? "mixed" : "sides apart")})"
                 : $"{mode}, {(Difficulty != null ? Difficulty.name : "?")}";
             var wind = SailingGame.Wind.WindSystem.Instance;
@@ -317,6 +305,44 @@ namespace SailingGame.AI
                     what += $", fog {fog.level}";
                 }
             }
+            // Activate the fleet only once the selected map and weather are installed.
+            Mode = mode;
+            if (arena)
+            {
+                CannonballSystem.Instance?.ClearAll();
+                GunSmoke.Instance?.ClearAll();
+            }
+            TakeFixes();
+            startedAt = lastHit = lastNear = Time.time;
+            fireHeldUntil = Time.time + startFireHold;
+            announced = quietNearNoted = met = false;
+            escaped = 0;
+            farSince = -1f;
+
+            if (ownAI != null) Place(ownAI, p, 0f, bow, ShipTeam.PlayerTeam, ownDifficulty, ownCaptain);
+            else player.gameObject.SetActive(true);
+            if (dummy != null) dummy.SetActive(false);
+            GunLaying.SetUp(player.GetComponent<ShipCannons>(), !arena && ownAI == null);
+            bool stationary = mode == BattleMode.TargetPractice;
+            foreach (var s in fleetAllies) Place(s.ai, s.at, s.turn, bow, ShipTeam.PlayerTeam, stationary: stationary);
+            foreach (var s in fleetEnemies) Place(s.ai, s.at, s.turn, bow, 1, arena ? enemyDifficulty : null, stationary: stationary);
+            if (stationary)
+            {
+                string Station(ShipAI ship)
+                {
+                    Vector3 offset = ship.transform.position - player.transform.position;
+                    int abeam = Mathf.RoundToInt(Vector3.Dot(offset, right));
+                    int along = Mathf.RoundToInt(Vector3.Dot(offset, bow));
+                    return $"{ship.name} {abeam:+0;-0;0}/{along:+0;-0;0}";
+                }
+                var stations = new System.Collections.Generic.List<string>(fleetAllies.Count + fleetEnemies.Count);
+                foreach (var s in fleetAllies) stations.Add(Station(s.ai));
+                foreach (var s in fleetEnemies) stations.Add(Station(s.ai));
+                what += $", stations (right/ahead, m) {string.Join(", ", stations)}";
+            }
+            SailSet.DrawForBattle();   // the canvas of each side (MECHANICS.md -> M2.4)
+
+            Began?.Invoke(mode);
             if (wind != null)
             {
                 // Where the wind comes from, seen from the player's bow (0 = right ahead)
@@ -336,6 +362,7 @@ namespace SailingGame.AI
             Debug.Log($"[Battle] new battle: {what}");
             BattleRecorder.Instance?.BeginBattle(this, mode, Difficulty != null ? Difficulty.name : "?");
             StartLoading();
+            return true;
         }
 
         // ------------------------------------------------------------------ loading screen
@@ -370,10 +397,12 @@ namespace SailingGame.AI
             float waited = Time.realtimeSinceStartup - loadingSince;
             var flora = SailingGame.World.IslandMap.Instance != null
                 ? SailingGame.World.IslandMap.Instance.GetComponent<SailingGame.World.IslandFlora>() : null;
-            bool ready = waited >= LoadMinSeconds && loadingFrames >= LoadMinFrames
+            var ocean = SailingGame.Ocean.OceanFFT.Instance;
+            bool heightsReady = ocean == null || ocean.HeightsReady;
+            bool ready = heightsReady && waited >= LoadMinSeconds && loadingFrames >= LoadMinFrames
                          && (flora == null || flora.Ready) && Time.unscaledDeltaTime < LoadSmoothFrame;
             // The arena draws nothing: a few frames for the terrain and the waves' heights to arrive, no more
-            if (arena && !arenaView) ready = loadingFrames >= 8;
+            if (arena && !arenaView) ready = heightsReady && loadingFrames >= 8;
             if (!ready && waited < LoadMaxSeconds) return;
             Loading = false;
             SailingGame.Core.GameTime.Release(LoadingKey);
@@ -387,7 +416,7 @@ namespace SailingGame.AI
         /// astern. Mixed: every bot somewhere in a circle round the player (wider with more ships), no two nearer than
         /// mixGap, on any heading. Drawn from the start's seed, so a saved battle lays out the same.
         /// </summary>
-        void LayFleet(Vector3 p, Vector3 bow, Vector3 right,
+        bool LayFleet(Vector3 p, Vector3 bow, Vector3 right,
                       System.Collections.Generic.List<(ShipAI ai, Vector3 at, float turn)> own,
                       System.Collections.Generic.List<(ShipAI ai, Vector3 at, float turn)> foes)
         {
@@ -399,6 +428,7 @@ namespace SailingGame.AI
             {
                 float radius = 300f + 70f * (mine.Count + theirs.Count);
                 var taken = new System.Collections.Generic.List<Vector3> { p };
+                bool valid = true;
                 Vector3 Spot()
                 {
                     Vector3 at = p;
@@ -407,14 +437,14 @@ namespace SailingGame.AI
                         at = p + Rotate(bow, StartDraw(-180f, 180f)) * (radius * Mathf.Sqrt(StartDraw(0.08f, 1f)));
                         bool clear = true;
                         foreach (var t in taken) if ((t - at).sqrMagnitude < mixGap * mixGap) { clear = false; break; }
-                        if (clear) break;
+                        if (clear) { taken.Add(at); return at; }
                     }
-                    taken.Add(at);
+                    valid = false;
                     return at;
                 }
                 foreach (var a in mine) own.Add((a, Spot(), StartDraw(0f, 360f)));
                 foreach (var e in theirs) foes.Add((e, Spot(), StartDraw(0f, 360f)));
-                return;
+                return valid;
             }
             for (int j = 0; j < mine.Count; j++)
             {
@@ -426,6 +456,7 @@ namespace SailingGame.AI
             Vector3 across = Rotate(bow, startBearing + 90f);
             for (int i = 0; i < theirs.Count; i++)
                 foes.Add((theirs[i], centre + across * ((i - (theirs.Count - 1) * 0.5f) * fleetGap), startTurn + (randomStart ? StartDraw(-20f, 20f) : 0f)));
+            return true;
         }
 
         /// <summary>"3 на 2" for a fleet, the mode's name for the rest (the summary, the screen).</summary>
@@ -458,29 +489,39 @@ namespace SailingGame.AI
         }
 
         /// <summary>Puts an AI ship at a point, heading <paramref name="turn"/> degrees from the player's heading, and starts its AI.</summary>
-        void Place(ShipAI ai, Vector3 position, float turn, Vector3 playerBow, int team, AIDifficulty level = null, Captain who = null)
+        void Place(ShipAI ai, Vector3 position, float turn, Vector3 playerBow, int team, AIDifficulty level = null, Captain who = null,
+                   bool stationary = false)
         {
             if (ai == null) return;
             var go = ai.gameObject;
             var hull = go.GetComponent<ShipHull>();
             float bowSign = hull != null ? hull.bowSign : 1f;
-            position.y = player.transform.position.y;
+            position.y = hull != null ? -hull.waterlineY : player.transform.position.y;
             Vector3 heading = Rotate(playerBow, turn);
             var rotation = Quaternion.LookRotation(heading * bowSign, Vector3.up);
             var d = go.GetComponent<ShipDamage>();
-            bool wokeBefore = d != null && BattleState.Woke(d);
+            bool wokeBefore = d != null && !wokenShips.Add(d);
+            var t = go.GetComponent<ShipTeam>();
+            if (t != null) t.team = team;
+            ai.passive = stationary;
+            if (stationary)
+            {
+                ai.enabled = false;
+                if (go.TryGetComponent<Rigidbody>(out var body))
+                    body.constraints |= RigidbodyConstraints.FreezePositionX | RigidbodyConstraints.FreezePositionZ |
+                                        RigidbodyConstraints.FreezeRotationY;
+            }
             go.transform.SetPositionAndRotation(position, rotation);
             go.SetActive(true);
+            if (stationary && team != ShipTeam.PlayerTeam && go.TryGetComponent<ShipSails>(out var sails))
+                sails.SetNow(ShipSails.TierCount);
             if (d != null)
             {
                 d.SetHome(position, rotation);
                 if (wokeBefore) d.Repair(true);
-                BattleState.MarkWoke(d);
             }
-            ResetForBattle(go);
-            var t = go.GetComponent<ShipTeam>();
-            if (t != null) t.team = team;
-            ai.passive = false;
+            if (wokeBefore) ResetForBattle(go);
+            if (stationary) return;
             Captain saved = null;
             if (fixedCaptains != null) fixedCaptains.TryGetValue(go.name, out saved);
             Captain given = null;
@@ -699,11 +740,5 @@ namespace SailingGame.AI
         }
 
         /// <summary>Which ships have been switched on once (their components have woken up and can be repaired).</summary>
-        static class BattleState
-        {
-            static readonly System.Collections.Generic.HashSet<ShipDamage> woke = new System.Collections.Generic.HashSet<ShipDamage>();
-            public static bool Woke(ShipDamage d) => woke.Contains(d);
-            public static void MarkWoke(ShipDamage d) => woke.Add(d);
-        }
     }
 }
