@@ -18,6 +18,8 @@ Shader "SailingGame/SailCanvas"
     Properties
     {
         _Color ("Canvas Colour", Color) = (0.86, 0.81, 0.71, 1)
+        [HideInInspector] _LocalSailShadowMap ("Local sail shadow", 2D) = "black" {}
+        [HideInInspector] _LocalSailShadowFarMap ("Local sail shadow, lower resolution", 2D) = "black" {}
         _PanelWidth ("Panel Width (m)", Range(0.3, 1.2)) = 0.6
         _SeamDarken ("Seam Darkening", Range(0, 0.5)) = 0.12
         _Dirt ("Weather Stains", Range(0, 1)) = 0.15
@@ -54,6 +56,8 @@ Shader "SailingGame/SailCanvas"
         [HideInInspector] _SailState ("State", Vector) = (0, 0.25, 0, 1)  // slack, ripple, seed, fill
         [HideInInspector] _SailFlow ("Flow", Vector) = (1, 0, 0, 0)       // wind direction across the canvas (UV metres)
         [HideInInspector] _SailSize ("Size", Vector) = (10, 8, 0, 1)      // width, height (m), kind (0 square), deployed
+        [HideInInspector] _SailCanvasLook ("Cloth Settings", Vector) = (0, 0, 0, 0)
+        [HideInInspector] _SailCanvasOptics ("Shadow and Transmission Colour", Vector) = (0, 0, 0, 0)
     }
 
     HLSLINCLUDE
@@ -94,6 +98,8 @@ Shader "SailingGame/SailCanvas"
             float4 _SailState;
             float4 _SailFlow;
             float4 _SailSize;
+            float4 _SailCanvasLook; // transmission gain, variation, weave AO and forward glow offsets
+            float4 _SailCanvasOptics; // back shadow depth, transmission neutralization, reflection reduction, sunlit shadow depth
         CBUFFER_END
 
         TEXTURE2D_ARRAY(_ClothArray); SAMPLER(sampler_ClothArray);
@@ -114,7 +120,7 @@ Shader "SailingGame/SailCanvas"
         float4 _SailHoles[16];   // xy = centre (UV metres), z = radius (m), w = stretch (a long rip: chain shot)
         float _SailHoleCount;
         float _SailDamage;
-        float _SailFar;     // her ship past ShipSails.ShadowHolesTo from the camera: the shadow without holes (1)
+        float _SailFar;     // Fade small holes out of the shadow between ShipSails' distance thresholds.
         float _SailLamps;   // her ship's place among the lanterns (NightGlow.hlsl) + 1; 0 = none
 
         float Hash21(float2 p)
@@ -304,11 +310,95 @@ Shader "SailingGame/SailCanvas"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #pragma multi_compile_fog
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
             #include "WeatherFog.hlsl"
             #include "NightGlow.hlsl"
+
+            TEXTURE2D_SHADOW(_LocalSailShadowMap);
+            TEXTURE2D_SHADOW(_LocalSailShadowFarMap);
+            float4x4 _LocalSailWorldToShadow;
+            float4x4 _LocalSailFarWorldToShadow;
+            float4 _LocalSailShadowParams; // local blend weight, one texel in UV, inverse width in metres, shadow strength
+            float4 _LocalSailShadowDetail; // far map texel in UV, resolution blend weight
+            float _LocalSailShadowCameraEnabled;
+
+            half FilterCanvasShadow(TEXTURE2D_SHADOW_PARAM(atlas, atlasSampler), float3 center,
+                                    float3 sa, float3 sb, float2 lower, float2 upper)
+            {
+                float sum = 0.0;
+                [unroll] for (int k = 0; k < 32; k++)
+                {
+                    float sn, cs;
+                    sincos(k * 2.39996323, sn, cs);
+                    float3 tap = center + (sa * cs + sb * sn) * sqrt((k + 0.5) / 32.0);
+                    tap.xy = clamp(tap.xy, lower, upper);
+                    sum += SAMPLE_TEXTURE2D_SHADOW(atlas, atlasSampler, tap);
+                }
+                return sum / 32.0;
+            }
+
+            bool TrySampleLocalCanvasShadow(TEXTURE2D_SHADOW_PARAM(atlas, atlasSampler), float4x4 worldToShadow,
+                                            float texel, float3 lifted, float3 tangent, float3 bitangent, out half lit)
+            {
+                lit = 1.0h;
+                float3 uvz = mul(worldToShadow, float4(lifted, 1.0)).xyz;
+                float radius = _ShadowSoftness * 1.1;
+                float edge = radius * _LocalSailShadowParams.z + texel;
+                if (any(uvz.xy <= edge) || any(uvz.xy >= 1.0 - edge) || uvz.z <= 0.0 || uvz.z >= 1.0)
+                    return false;
+
+                float3 sa = mul((float3x3)worldToShadow, tangent) * radius;
+                float3 sb = mul((float3x3)worldToShadow, bitangent) * radius;
+                float2 inset = (texel * 0.5).xx;
+                lit = FilterCanvasShadow(TEXTURE2D_SHADOW_ARGS(atlas, atlasSampler),
+                                         uvz, sa, sb, inset, 1.0 - inset);
+                return true;
+            }
+
+            #if defined(_MAIN_LIGHT_SHADOWS) || defined(_MAIN_LIGHT_SHADOWS_CASCADE)
+            half SampleCanvasShadow(int cascade, float3 lifted, float3 tangent, float3 bitangent,
+                                    float filterTexels)
+            {
+                float4x4 worldToShadow = _MainLightWorldToShadow[cascade];
+                float3 center = mul(worldToShadow, float4(lifted, 1.0)).xyz;
+                float2 texel = _MainLightShadowmapSize.xy;
+                float2 lower = texel * 0.5;
+                float2 upper = 1.0 - lower;
+                #if defined(_MAIN_LIGHT_SHADOWS_CASCADE)
+                    // URP packs directional cascades in square tiles, two per row.
+                    float2 tileSize = float2(0.5, 0.5 * _MainLightShadowmapSize.z * texel.y);
+                    float2 tile = float2(cascade & 1, cascade >> 1) * tileSize;
+                    lower = tile + texel * 0.5;
+                    upper = tile + tileSize - texel * 0.5;
+                #endif
+
+                // Keep the footprint wide enough for the coarser maps. Otherwise a small world-space disk can
+                // collapse to nearly a single texel, and pick up aliased shadows as the camera moves.
+                float2 scale = max(float2(length(worldToShadow[0].xyz), length(worldToShadow[1].xyz)), 1e-6);
+                float texelMetres = max(texel.x / scale.x, texel.y / scale.y);
+                if (center.z <= 0.0 || center.z >= 1.0) return 1.0h;
+
+                float radius = max(_ShadowSoftness * 1.1, filterTexels * texelMetres);
+                float3 sa = mul((float3x3)worldToShadow, tangent) * radius;
+                float3 sb = mul((float3x3)worldToShadow, bitangent) * radius;
+                return FilterCanvasShadow(TEXTURE2D_SHADOW_ARGS(_MainLightShadowmapTexture, sampler_LinearClampCompare),
+                                          center, sa, sb, lower, upper);
+            }
+
+            #if defined(_MAIN_LIGHT_SHADOWS_CASCADE)
+            float CanvasCascadeMargin(int cascade, float3 positionWS)
+            {
+                float4 sphere = cascade == 0 ? _CascadeShadowSplitSpheres0 :
+                    cascade == 1 ? _CascadeShadowSplitSpheres1 :
+                    cascade == 2 ? _CascadeShadowSplitSpheres2 : _CascadeShadowSplitSpheres3;
+                return sqrt(_CascadeShadowSplitSphereRadii[cascade]) - distance(sphere.xyz, positionWS);
+            }
+            #endif
+            #endif
 
             struct Attributes
             {
@@ -581,7 +671,8 @@ Shader "SailingGame/SailCanvas"
                 {
                     half4 cloth = SAMPLE_TEXTURE2D_ARRAY(_ClothArray, sampler_ClothArray, m / max(_ClothScale, 0.05), _ClothSlice);
                     half k = _ClothStrength * saturate(1.0 - dist / _DetailFade) * plain;
-                    albedo *= lerp(1.0, cloth.r * 2.0 * lerp(1.0, cloth.b, 0.5), k);
+                    half clothAO = 0.5 + _SailCanvasLook.z;
+                    albedo *= lerp(1.0, cloth.r * 2.0 * lerp(1.0, cloth.b, clothAO), k);
                 }
                 // Sailcloth: hand-woven flax/hemp, plain weave, ~9 threads per cm (Flux on a drawn weave, Resources/SailSets)
                 if (_WeaveStrength > 0.001 && dist < 30.0)         // faded out by 30 m
@@ -677,49 +768,98 @@ Shader "SailingGame/SailCanvas"
                 // Shadow: a few taps across the sheet soften the edge (shadows of sails high up have a wide penumbra),
                 // and never fully black: other sails let light through and the sky fills the rest
                 // Shadows on cloth read as a soft, warm dimming (light scattered through the other sails), not a black cut-out.
-                // All samples are lifted toward the sun off the sheet: a curved sail must not shadow itself.
+                // Offset the samples enough to avoid the sheet's own depth; distinct folds may still block the light.
                 Light light = GetMainLight();
+                float sideL = dot(baseN, light.direction);
+                half sunlitSide = smoothstep(-0.3, 0.3, sideL);
+                half shadowDepth = lerp(_SailCanvasOptics.x, _SailCanvasOptics.w, sunlitSide);
                 half shadow = 1.0;
+                half shadowFade = 1.0h;
                 #if defined(_MAIN_LIGHT_SHADOWS) || defined(_MAIN_LIGHT_SHADOWS_CASCADE)
+                shadowFade = smoothstep(0.0, 1.0, GetMainLightShadowFade(posWS));
+                #endif
+                float availableLocalWeight = _LocalSailShadowCameraEnabled * _LocalSailShadowParams.x;
+                [branch] if (shadowFade < 1.0h || availableLocalWeight > 0.0)
                 {
                     float3 towardSun = light.direction;
-                    float3 lifted = posWS + towardSun * 0.5;
+                    float planeFilter = saturate(shadowDepth) * smoothstep(0.25, 0.6, abs(sideL));
+                    float distantWeight = smoothstep(350.0, 500.0, dist);
+                    float receiverBias = lerp(0.5, 0.10, planeFilter);
+                    float3 lifted = posWS + towardSun * receiverBias;
                     float3 ta = normalize(cross(towardSun, abs(towardSun.y) < 0.9 ? float3(0, 1, 0) : float3(1, 0, 0)));
                     float3 tb = cross(towardSun, ta);
-                    // Plain reads of the map, spread evenly over a disk (2026-12-11): it was nine of URP's soft ones, 16 reads
-                    // each — 2.5 ms of a GTX 1050 Ti's frame. One cascade for all of them, that holds the whole disk
-                    float r = _ShadowSoftness * 1.1;
-                    float4 cascades = float4(ComputeCascadeIndex(lifted + ta * r), ComputeCascadeIndex(lifted - ta * r),
-                                             ComputeCascadeIndex(lifted + tb * r), ComputeCascadeIndex(lifted - tb * r));
-                    int cascade = (int)max(max(cascades.x, cascades.y), max(cascades.z, cascades.w));
-                    [branch] if (cascade < 4)
+                    // Counter the local receiver's slope at every tap. Near grazing, fade out the correction.
+                    float invIncidence = (sideL < 0.0 ? -1.0 : 1.0) / max(abs(sideL), 0.25);
+                    float3 planeStep = towardSun * (planeFilter * invIncidence);
+                    float3 tangent = ta - planeStep * dot(baseN, ta);
+                    float3 bitangent = tb - planeStep * dot(baseN, tb);
+                    half localWeight = 0.0h;
+                    half localShadow = 1.0h;
+                    [branch] if (availableLocalWeight > 0.0)
                     {
-                        float4x4 m = _MainLightWorldToShadow[cascade];
-                        float3 at = mul(m, float4(lifted, 1.0)).xyz;
-                        float3 sa = mul((float3x3)m, ta) * r, sb = mul((float3x3)m, tb) * r;
-                        [branch] if (at.z > 0.0 && at.z < 1.0)
+                        float detailBlend = _LocalSailShadowDetail.y;
+                        half nearLit = 1.0h;
+                        half farLit = 1.0h;
+                        bool nearValid = false;
+                        bool farValid = false;
+                        [branch] if (detailBlend < 1.0)
+                            nearValid = TrySampleLocalCanvasShadow(TEXTURE2D_SHADOW_ARGS(_LocalSailShadowMap, sampler_LinearClampCompare),
+                                _LocalSailWorldToShadow, _LocalSailShadowParams.y, lifted, tangent, bitangent, nearLit);
+                        [branch] if (detailBlend > 0.0)
+                            farValid = TrySampleLocalCanvasShadow(TEXTURE2D_SHADOW_ARGS(_LocalSailShadowFarMap, sampler_LinearClampCompare),
+                                _LocalSailFarWorldToShadow, _LocalSailShadowDetail.x, lifted, tangent, bitangent, farLit);
+                        if (nearValid || farValid)
                         {
-                            float sum = 0.0;
-                            [unroll] for (int k = 0; k < 32; k++)
-                            {
-                                float sn, cs;
-                                sincos(k * 2.39996323, sn, cs);
-                                float out1 = sqrt((k + 0.5) / 32.0);
-                                sum += SAMPLE_TEXTURE2D_SHADOW(_MainLightShadowmapTexture, sampler_LinearClampCompare, at + (sa * cs + sb * sn) * out1);
-                            }
-                            shadow = lerp(1.0, sum / 32.0, _MainLightShadowParams.x);
+                            localWeight = availableLocalWeight;
+                            half lit = nearValid && farValid ? lerp(nearLit, farLit, detailBlend) : (nearValid ? nearLit : farLit);
+                            localShadow = lerp(1.0h, lit, _LocalSailShadowParams.w);
                         }
                     }
+                    #if defined(_MAIN_LIGHT_SHADOWS) || defined(_MAIN_LIGHT_SHADOWS_CASCADE)
+                    [branch] if (localWeight < 1.0h && shadowFade < 1.0h)
+                    {
+                        #if defined(_MAIN_LIGHT_SHADOWS_CASCADE)
+                        int cascade = (int)ComputeCascadeIndex(lifted);
+                        #else
+                        int cascade = 0;
+                        #endif
+                        [branch] if (cascade < 4)
+                        {
+                            float filterTexels = 2.0 + 2.0 * distantWeight;
+                            half lit = SampleCanvasShadow(cascade, lifted, tangent, bitangent, filterTexels);
+                            #if defined(_MAIN_LIGHT_SHADOWS_CASCADE)
+                            int next = cascade + 1;
+                            [branch] if (next < 4)
+                            {
+                                float blendWidth = clamp(sqrt(_CascadeShadowSplitSphereRadii[cascade]) * 0.12, 4.0, 25.0);
+                                float margin = CanvasCascadeMargin(cascade, lifted);
+                                [branch] if (margin < blendWidth && CanvasCascadeMargin(next, lifted) > 0.0)
+                                {
+                                    half weight = 1.0h - smoothstep(0.0, blendWidth, margin);
+                                    lit = lerp(lit, SampleCanvasShadow(next, lifted, tangent, bitangent, filterTexels), weight);
+                                }
+                            }
+                            #endif
+                            shadow = lerp(1.0, lit, _MainLightShadowParams.x * (1.0 - shadowFade));
+                        }
+                    }
+                    #endif
+                    shadow = lerp(shadow, localShadow, localWeight);
                 }
-                #endif
                 half cloudShade = CloudShadow(posWS);
                 light.color *= CloudGapTint(cloudShade);
-                shadow = min(shadow, cloudShade);   // the same sun: the darker wins, not both (2026-12-09)
-                half3 atten = lerp(_ShadowFloor * _TransColor.rgb, half3(1, 1, 1), shadow) * light.distanceAttenuation;
                 // Everything below is continuous in the angle to the sun: a bellied sail turns from facing the sun to
                 // facing away across its surface, and any switch there shows as a hard wavy line
-                float sideL = dot(baseN, light.direction);
                 float NdotL = dot(N, light.direction);
+                // Keep the filtered shadow edge and deepen only the light left under a real occluder.
+                half3 shadowFloor = _ShadowFloor * _TransColor.rgb;
+                half shadowAbsorption = lerp(0.60, 0.55, sunlitSide);
+                half firstLayer = 1.0 - saturate(shadowDepth) * shadowAbsorption;
+                half secondLayer = 1.0 - saturate(shadowDepth - 1.0) * shadowAbsorption;
+                half3 castFloor = shadowFloor * (firstLayer * secondLayer);
+                half3 castLight = lerp(castFloor, half3(1, 1, 1), shadow);
+                half3 cloudLight = lerp(shadowFloor, half3(1, 1, 1), cloudShade);
+                half3 atten = min(castLight, cloudLight) * light.distanceAttenuation;
                 // Thin cloth: the lit side reflects, the far side receives what gets through
                 float thickness = 1.0 + 1.2 * doubled;
                 half trans = _Translucency * exp(-(thickness - 1.0) * 1.1);
@@ -727,18 +867,31 @@ Shader "SailingGame/SailCanvas"
                 float front = saturate((NdotL + _Wrap) / (1.0 + _Wrap));
                 front *= smoothstep(0.0, 0.3, front);             // smooth start of the wrap (no kink), full cosine above it
                 float back = saturate(-NdotL);
+                // Worn single-layer canvas varies in how much sunlight it passes. Reuse the broad cloth pattern.
+                float thinCloth = (1.0 - doubled) * plain;
+                float wearPattern = clamp((stains - 0.5) * 4.0, -1.0, 1.0);
+                float solarTrans = trans * (1.0 + thinCloth * _SailCanvasLook.x) * (1.0 + thinCloth * _SailCanvasLook.y * wearPattern);
                 float toSun = saturate(dot(-V, light.direction));
-                float glow = 1.0 + _ForwardGlow * pow(toSun, 6.0);
+                float glow = 1.0 + _ForwardGlow * (1.0 + thinCloth * _SailCanvasLook.w) * pow(toSun, 6.0);
                 // White cloth also scatters sunlight inside the weave: a share of it whatever the angle
-                half3 direct = albedo * (front + _Scatter) + albedo * _TransColor.rgb * (back * trans * glow);
                 half3 sheen = _Sheen * pow(1.0 - saturate(dot(N, V)), 5.0) * saturate(NdotL);
-                half3 color = (direct + sheen) * light.color * atten;
+                half3 sunlightAtCloth = light.color * atten;
+                half3 transmittedSun = _TransColor.rgb * sunlightAtCloth;
+                half transmittedLuma = Luminance(transmittedSun);
+                transmittedSun = lerp(transmittedSun, transmittedLuma.xxx, _SailCanvasOptics.y);
+                half3 reflectedSun = (albedo * front + sheen) * (1.0 - _SailCanvasOptics.z) + albedo * _Scatter;
+                half3 color = reflectedSun * sunlightAtCloth
+                            + albedo * transmittedSun * (back * solarTrans * glow);
 
                 // Sky light on this side, and a little through the cloth from the other
                 // (the side away from the sun sees less sky: the sail's own body and the rig block part of it)
-                half shade = lerp(_ShadeSide, 1.0, smoothstep(-0.3, 0.3, sideL));
+                half shade = lerp(_ShadeSide, 1.0, sunlitSide);
                 half3 ambient = (SampleSH(N) * albedo * shade + SampleSH(-N) * albedo * _TransColor.rgb * (trans * 0.3)) * _SkyLight;
-                color += ambient;
+                // Sky fill can wash out cast shadows on either side of the canvas.
+                half sunlight = saturate(max(light.color.r, max(light.color.g, light.color.b)) * light.distanceAttenuation);
+                half maskedSky = (1.0 - shadow) * cloudShade * sunlight;
+                half skyAbsorption = lerp(0.30, 0.10, sunlitSide);
+                color += ambient * (1.0 - skyAbsorption * shadowDepth * maskedSky);
 
                 // Gun flashes and fires at night, and her own ship's lanterns: on this side, and through the cloth from the other
                 float3 glowSum = 0.0;
@@ -828,9 +981,17 @@ Shader "SailingGame/SailCanvas"
 
             half4 fragShadow(VaryingsShadow i) : SV_Target
             {
-                // A far ship (ShipSails: _SailFar): her sails' shadow without the holes and rips, only what rags leave
-                clip(_SailFar > 0.5 ? RagsKeep(i.uv.xy, i.uv.zw, _SailSize.xy, _SailState.z)
-                                    : CanvasKeep(i.uv.xy, i.uv.zw, _SailSize.xy, _SailState.z));
+                // Smoothly close the small holes before switching to the cheap outline; keep torn-away strips at any range.
+                float keep;
+                [branch] if (_SailFar <= 0.0)
+                    keep = CanvasKeep(i.uv.xy, i.uv.zw, _SailSize.xy, _SailState.z);
+                else
+                {
+                    keep = RagsKeep(i.uv.xy, i.uv.zw, _SailSize.xy, _SailState.z);
+                    [branch] if (_SailFar < 1.0)
+                        keep = lerp(CanvasKeep(i.uv.xy, i.uv.zw, _SailSize.xy, _SailState.z), keep, _SailFar);
+                }
+                clip(keep);
                 return 0;
             }
             ENDHLSL

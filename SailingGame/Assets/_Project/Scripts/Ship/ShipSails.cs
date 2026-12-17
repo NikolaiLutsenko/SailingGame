@@ -259,16 +259,42 @@ namespace SailingGame.Ship
         MaterialPropertyBlock block;
         float windSpeed, targetGustRaw = 1f, run;
         static readonly int SailStateId = Shader.PropertyToID("_SailState");
+        static readonly int SailCanvasLookId = Shader.PropertyToID("_SailCanvasLook");
+        static readonly int SailCanvasOpticsId = Shader.PropertyToID("_SailCanvasOptics");
+        // In percent: transmission, variation, weave AO and forward glow.
+        internal static readonly Vector4 DefaultCanvasTuning = new Vector4(70f, 8f, 35f, 16f);
+        // In percent: back shadow depth, neutralization, reflection reduction and sunlit shadow depth.
+        internal static readonly Vector4 DefaultCanvasOptics = new Vector4(130f, 80f, 60f, 150f);
+        internal static readonly Vector4 OriginalCanvasTuning = new Vector4(100f, 0f, 50f, 100f);
+        static Vector4 canvasLook = (DefaultCanvasTuning - OriginalCanvasTuning) * 0.01f;
+        static Vector4 canvasOptics = DefaultCanvasOptics * 0.01f;
+        internal static void SetCanvasLook(Vector4 tuning, Vector4 optics)
+        {
+            canvasLook = (tuning - OriginalCanvasTuning) * 0.01f;
+            canvasOptics = optics * 0.01f;
+            foreach (var team in ShipTeam.All)
+                if (team != null && team.TryGetComponent<ShipSails>(out var sails))
+                    sails.ApplyCanvasLook();
+        }
+
+        void ApplyCanvasLook()
+        {
+            if (canvasMaterial != null && canvasMaterial.HasProperty(SailCanvasLookId))
+            {
+                canvasMaterial.SetVector(SailCanvasLookId, canvasLook);
+                canvasMaterial.SetVector(SailCanvasOpticsId, canvasOptics);
+            }
+        }
         static readonly int SailFlowId = Shader.PropertyToID("_SailFlow");
         static readonly int SailSizeId = Shader.PropertyToID("_SailSize");
         static readonly int SailLampsId = Shader.PropertyToID("_SailLamps");
         static readonly int SailFarId = Shader.PropertyToID("_SailFar");
 
         /// <summary>
-        /// Distance from the camera (m) past which her sails' shadow has no holes (SailCanvas.shader: _SailFar). 2026-12-12,
+        /// Distances from the camera (m) where the small holes in the sail's shadow fade out (SailCanvas.shader: _SailFar).
         /// optimisation: the sun's shadow there is blurred over 0.3-0.5 m, about the size of the holes.
         /// </summary>
-        const float ShadowHolesTo = 150f;
+        const float ShadowHolesFadeFrom = 150f, ShadowHolesFadeTo = 200f;
         /// <summary>
         /// Distances from the camera (m) past which her canvas is reshaped every 2nd / every 3rd frame only (2026-12-12,
         /// optimisation: the ship moves smoothly, the cloth is in her own space; its waving is 2-5 Hz, still 20-30
@@ -568,6 +594,7 @@ namespace SailingGame.Ship
                 ownMaterial = true;
             }
             set.ApplyTo(canvasMaterial, Mathf.Abs(GetInstanceID() % 997) * 0.731f);
+            ApplyCanvasLook();
             foreach (var r in renderers) if (r != null) r.sharedMaterial = canvasMaterial;
         }
 
@@ -605,6 +632,7 @@ namespace SailingGame.Ship
                 canvasMaterial = new Material(canvas != null ? canvas : Shader.Find("Universal Render Pipeline/Lit"));
                 if (canvas == null) canvasMaterial.SetFloat("_Cull", 0f);
             }
+            ApplyCanvasLook();
 
             // One sheet, drawn from both sides by the canvas shader
             int n = vertsPerSail = (columns + 1) * (GridRows + 1);
@@ -1061,7 +1089,7 @@ namespace SailingGame.Ship
             block.SetVector(SailSizeId, new Vector4(width, height, kind, deployed));
             if (lanterns == null) lanterns = GetComponent<ShipLanterns>();
             block.SetFloat(SailLampsId, lanterns != null ? lanterns.LampSlot + 1 : 0f);   // what lights her at night (M17.16)
-            block.SetFloat(SailFarId, camDist > ShadowHolesTo ? 1f : 0f);
+            block.SetFloat(SailFarId, Mathf.InverseLerp(ShadowHolesFadeFrom, ShadowHolesFadeTo, camDist));
             renderers[i].SetPropertyBlock(block);
         }
 
@@ -1491,6 +1519,10 @@ namespace SailingGame.Ship
             }
             return tris;
         }
+
+        void OnEnable() => LocalSailShadow.Register(this);
+
+        void OnDisable() => LocalSailShadow.Unregister(this);
 
         void OnDestroy()
         {
