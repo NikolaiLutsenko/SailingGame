@@ -114,7 +114,7 @@ namespace SailingGame.UI
             int outcome = battle.Outcome;
             title.normal.textColor = outcome == 1 ? new Color(1f, 0.85f, 0.4f) : outcome == -1 ? new Color(1f, 0.45f, 0.35f) : new Color(0.8f, 0.85f, 0.9f);
             GUI.Label(new Rect(box.x + 20, box.y + 10, 400, 36), $"{OutcomeUa(outcome)} — підсумок бою", title);
-            GUI.Label(new Rect(box.x + 440, box.y + 22, w - 460, 20), $"{battle.Mode} · {(battle.difficulties != null && battle.difficulties.Length > 0 ? battle.difficulties[Mathf.Clamp(battle.difficultyIndex, 0, battle.difficulties.Length - 1)].name : "?")}", small);
+            GUI.Label(new Rect(box.x + 440, box.y + 22, w - 460, 20), $"{battle.ModeLabel} · {battle.LevelLabel}", small);
             if (ais.Count == 0)
             {
                 GUI.Label(new Rect(box.x + 20, box.y + 60, w - 40, 24), "У цьому бою не було капітанів-ботів.", text);

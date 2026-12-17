@@ -151,6 +151,26 @@ namespace SailingGame.Ship
         }
 
         Pennant[] pennants = System.Array.Empty<Pennant>();
+        /// <summary>Her side's flag in this battle (#214, M11.3): the ensign of this country; null — her own nation's.</summary>
+        Nation? sideFlag;
+
+        /// <summary>The ensign of her side for this battle (null: her own nation's). Only the ensign: the pennants stay hers.</summary>
+        public void SetFlag(Nation? nation)
+        {
+            sideFlag = nation;
+            if (shader == null) return;   // not started yet: Start takes it
+            var team = GetComponent<ShipTeam>();
+            Nation shown = nation ?? (team != null ? team.nation : Nation.None);
+            foreach (var p in pennants)
+                if (p.isEnsign && p.renderer != null) p.renderer.sharedMaterial = EnsignDesign(shown);
+        }
+
+        /// <summary>A country's ensign design for a picture in the menus (null if none is drawn).</summary>
+        public static Texture2D EnsignPicture(Nation nation)
+        {
+            var list = Designs(nation == Nation.None ? NoNationFolder : nation.ToString(), EnsignsPath);
+            return list.Length > 0 ? list[0] : null;
+        }
         ShipMasts masts;
         Rigidbody rb;
         Shader shader;
@@ -185,7 +205,7 @@ namespace SailingGame.Ship
                 float len = i == tallest ? mainLength : otherLength;
                 list.Add(Make(m, i, len, hoistWidth * Mathf.Sqrt(len / mainLength)));
             }
-            Pennant flag = ensign ? MakeEnsign(nation) : null;
+            Pennant flag = ensign ? MakeEnsign(sideFlag ?? nation) : null;
             if (flag != null) list.Add(flag);
             pennants = list.ToArray();
             var sb = new System.Text.StringBuilder($"[Pennants] {name} ({nation}): {pennants.Length - (flag != null ? 1 : 0)} pennant(s)");

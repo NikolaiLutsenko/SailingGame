@@ -41,6 +41,21 @@ namespace SailingGame.UI
             public int startSeed, spotSeed;
             public float x, z, yaw;
             public string playerSails, enemySails;
+            // A fleet battle (#214, M11.3): each side's ships in order (mine[0] — the player's place); none: a battle
+            // of before, its sides come from player / enemy / mode
+            public Row[] mine, foes;
+            /// <summary>Each side's ensign: a Nation's number, −1 — every ship her own.</summary>
+            public int flagMine = -1, flagFoes = -1;
+            public bool mixed;
+        }
+
+        /// <summary>One ship of a side: her type (the title), the bot's level, and whether the player sails her himself.</summary>
+        [System.Serializable]
+        public class Row
+        {
+            public string ship;
+            public int level = 1;
+            public bool human;
         }
 
         /// <summary>A kept battle: also the format of a -slotFile (a bare Battle is read too).</summary>
@@ -427,7 +442,7 @@ namespace SailingGame.UI
             return b;
         }
 
-        static readonly string[] ModeNames = { "стрільби", "дуель", "1 проти 2", "2 проти 2" };
+        static readonly string[] ModeNames = { "стрільби", "дуель", "1 проти 2", "2 проти 2", "флоти" };
 
         /// <summary>One line for the slots' list: the ships, the mode, the biome, the weather.</summary>
         internal static string LabelOf(Battle b)
@@ -441,6 +456,8 @@ namespace SailingGame.UI
                 return !string.IsNullOrEmpty(d) ? d : name;
             }
             string mode = b.mode >= 0 && b.mode < ModeNames.Length ? ModeNames[b.mode] : b.mode.ToString();
+            if (b.mode == (int)BattleManager.BattleMode.Fleet && b.mine != null && b.foes != null && b.mine.Length > 0)
+                mode = $"{b.mine.Length} на {b.foes.Length}" + (b.mine[0].human ? "" : ", глядач") + (b.mixed ? ", впереміш" : "");
             var parts = new List<string> { $"{ShortShip(b.player)} — {ShortShip(b.enemy)}", mode };
             if (db != null)
             {

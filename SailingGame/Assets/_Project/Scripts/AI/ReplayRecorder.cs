@@ -159,12 +159,17 @@ namespace SailingGame.AI
             headWritten = true;
             ships.Clear();
             Add(battle.player, 0);
-            for (int i = 0; battle.enemies != null && i < battle.enemies.Length && i < 2; i++)
-                if (battle.enemies[i] != null && battle.enemies[i].gameObject.activeInHierarchy) Add(battle.enemies[i].GetComponent<ShipTeam>(), 1 + i);
+            // Roles: 0 the player's ship, 1–2 the first two enemies, 3 the first ally (as before #214); a fleet's further
+            // ships: 10 + i the enemy number i (from 2), 20 + j the ally number j (from 1)
+            for (int i = 0; battle.enemies != null && i < battle.enemies.Length; i++)
+                if (battle.enemies[i] != null && battle.enemies[i].gameObject.activeInHierarchy) Add(battle.enemies[i].GetComponent<ShipTeam>(), RoleOfEnemy(i));
             if (battle.ally != null && battle.ally.gameObject.activeInHierarchy) Add(battle.ally.GetComponent<ShipTeam>(), 3);
+            for (int j = 0; battle.allies != null && j < battle.allies.Length; j++)
+                if (battle.allies[j] != null && battle.allies[j].gameObject.activeInHierarchy) Add(battle.allies[j].GetComponent<ShipTeam>(), RoleOfAlly(j));
 
             var window = FindFirstObjectByType<ShipSelectWindow>();
             var setup = QuickStart.Capture(battle, window != null ? window.PlayerTitle : "", window != null ? window.EnemyTitle : "", 0, 0);
+            if (window != null) window.FillSides(setup);
             var islands = SailingGame.World.IslandMap.Instance;
             info = new Info { id = id, when = System.DateTime.Now.ToString("dd.MM HH:mm"), label = QuickStart.LabelOf(setup), outcome = "", version = BotKnowledge.MechanicsVersion.ToString() };
             LastId = id;
@@ -188,6 +193,9 @@ namespace SailingGame.AI
             sb.Append(']');
             End();
         }
+
+        public static int RoleOfEnemy(int i) => i < 2 ? 1 + i : 10 + i;
+        public static int RoleOfAlly(int j) => j == 0 ? 3 : 20 + j;
 
         void Add(ShipTeam t, int role)
         {

@@ -278,8 +278,15 @@ namespace SailingGame.UI
         ShipTeam ByRole(int role)
         {
             if (role == 0) return battle.player;
-            if (role == 3) return battle.ally != null ? battle.ally.GetComponent<ShipTeam>() : null;
-            return battle.enemies != null && battle.enemies.Length >= role && battle.enemies[role - 1] != null ? battle.enemies[role - 1].GetComponent<ShipTeam>() : null;
+            // 3 and 20 + j: the allies; 1, 2 and 10 + i: the enemies (ReplayRecorder.WriteHead, #214)
+            if (role == 3 || role >= 20)
+            {
+                int j = role == 3 ? 0 : role - 20;
+                if (battle.allies != null && j < battle.allies.Length && battle.allies[j] != null) return battle.allies[j].GetComponent<ShipTeam>();
+                return role == 3 && battle.ally != null ? battle.ally.GetComponent<ShipTeam>() : null;
+            }
+            int i = role >= 10 ? role - 10 : role - 1;
+            return battle.enemies != null && i >= 0 && i < battle.enemies.Length && battle.enemies[i] != null ? battle.enemies[i].GetComponent<ShipTeam>() : null;
         }
 
         /// <summary>The ships and the screen out of the game's hands into the replay's.</summary>
