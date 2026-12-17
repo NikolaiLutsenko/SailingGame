@@ -53,6 +53,8 @@ Shader "SailingGame/SailCanvas"
         _FurlWrinkles ("Furled Sail Wrinkles (baked from the frigate model)", Range(0, 2)) = 1
 
         [HideInInspector] _SailState ("State", Vector) = (0, 0.25, 0, 1)  // slack, ripple, seed, fill
+        [HideInInspector] _SailTriangle ("Triangular Cloth", Vector) = (0, 0, 0, 0)
+        [HideInInspector] _SailCornerEdges ("Cloth Edge Lengths", Vector) = (0, 0, 0, 0)
         [HideInInspector] _SailFlow ("Flow", Vector) = (1, 0, 0, 0)       // wind direction across the canvas (UV metres)
         [HideInInspector] _SailSize ("Size", Vector) = (10, 8, 0, 1)      // width, height (m), kind (0 square), deployed
     }
@@ -94,6 +96,8 @@ Shader "SailingGame/SailCanvas"
             float4 _SailState;
             float4 _SailFlow;
             float4 _SailSize;
+            float4 _SailTriangle; // clew along the stay, altitude to the stay, altitudes to the foot and leech
+            float4 _SailCornerEdges; // head, foot, left side, right side
         CBUFFER_END
 
         TEXTURE2D_ARRAY(_ClothArray); SAMPLER(sampler_ClothArray);
@@ -410,6 +414,7 @@ Shader "SailingGame/SailCanvas"
                 float3 normalWS   : TEXCOORD1;
                 float4 uv         : TEXCOORD2; // xy metres, zw 0..1
                 float2 fogAndTie  : TEXCOORD3;
+                float2 headWeight : TEXCOORD4; // flat cloth, exposed triangle
             };
 
             Varyings vert(Attributes v)
@@ -420,6 +425,13 @@ Shader "SailingGame/SailCanvas"
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
                 o.uv = float4(v.uv, v.uv01);
                 o.fogAndTie = float2(ComputeFogFactor(o.positionCS.z), v.tieDistance);
+                // The grid converges at the clew. Interpolate weights on the flat triangle, so the
+                // fabric coordinates are linear on the mesh and independent of that convergence.
+                float onStay = 1.0 - v.uv01.y;
+                float head = v.uv01.x;
+                float exposed = _SailSize.z > 3.5 && _SailSize.z < 4.5
+                    ? saturate(1.0 - (1.0 - head) / max(_SailSize.w, 0.0001)) : head;
+                o.headWeight = float2(head, exposed) * onStay;
                 return o;
             }
 
@@ -473,6 +485,46 @@ Shader "SailingGame/SailCanvas"
             float SewnThickness(float4 profile)
             {
                 return 1.0 - (1.0 - profile.x) * (0.80 / (0.80 + profile.y));
+            }
+
+            float4 TriangleHem(float3 edges, float3 altitudes, float2 variation, float pixelRadius, out float rimShade)
+            {
+                float4 hem = 0.0;
+                rimShade = 0.0;
+                [unroll] for (int edge = 0; edge < 3; edge++)
+                {
+                    float4 widths = PerimeterSeamWidths;
+                    widths.yz = min(widths.yz, max(0.001, altitudes[edge] * 0.35));
+                    float4 profile = SewnProfile(edges[edge] - 0.022, widths, PerimeterSeamStrength,
+                                                 edge == 0 ? variation.y : variation.x, pixelRadius, -0.44, 0.17);
+                    hem = BlendSewnProfiles(hem, profile);
+                    rimShade = max(rimShade, 1.0 - smoothstep(0.0, widths.y * 0.32, edges[edge]));
+                }
+                rimShade *= 0.17 * PerimeterSeamStrength.y;
+                return hem;
+            }
+
+            // A triangular reinforcement reaches 90 cm along each edge from its corner.
+            float CornerPatchInset(float2 n01, float headWeight, bool staysail, bool squareSail)
+            {
+                const float leg = 0.90;
+                if (staysail)
+                {
+                    float luff = _SailSize.x, foot = _SailSize.y;
+                    float leech = length(float2(luff - _SailTriangle.x, _SailTriangle.y));
+                    float clew = n01.y, head = headWeight, tack = max(0.0, 1.0 - clew - head);
+                    float3 fromCorner = float3(head * luff + clew * foot, tack * luff + clew * leech,
+                                               tack * foot + head * leech);
+                    return leg - min(fromCorner.x, min(fromCorner.y, fromCorner.z));
+                }
+
+                float4 edges = _SailCornerEdges;
+                float u = n01.x, v = n01.y;
+                float lower = min(u * edges.y + (1.0 - v) * edges.z,
+                                  (1.0 - u) * edges.y + (1.0 - v) * edges.w);
+                if (squareSail) return leg - lower;
+                float upper = min(u * edges.x + v * edges.z, (1.0 - u) * edges.x + v * edges.w);
+                return leg - min(lower, upper);
             }
 
             float BandSag(float offset, float spacing, float variation)
@@ -569,7 +621,8 @@ Shader "SailingGame/SailCanvas"
                 // pattern at the boom, 1.5-2x: its UV are metres both ways now, SailShapeJob.Gaff)
                 // Staysails from 1.3x (their strip out of the heap; the user liked them so), the rest from 2x (2026-12-12: the
                 // spanker lost its pattern at 1.3x)
-                float staysailK = abs(SailKindOf() - 1.0) < 0.5 ? 1.0 : 0.0;
+                bool staysail = abs(SailKindOf() - 1.0) < 0.5;
+                float staysailK = staysail ? 1.0 : 0.0;
                 // The screen-space stretch is faceted because it measures individual triangles. Use it
                 // for cloth still coming out of a roll or heap, then fade it out as the sail is set.
                 float deployedCloth = squareSail ? smoothstep(0.42, 0.55, _SailSize.w)
@@ -601,11 +654,13 @@ Shader "SailingGame/SailCanvas"
                 float furl = furlAmt * _FurlWrinkles * saturate(1.0 - dist / (2.0 * _DetailFade)) * plain;
                 // --- Canvas colour
                 float2 size = _SailSize.xy;
-                float panel = floor(m.x / _PanelWidth + 0.5);
+                float2 seamMetres = staysail
+                    ? float2(size.x * i.headWeight.x + _SailTriangle.x * n01.y, _SailTriangle.y * n01.y) : m;
+                float panel = floor(seamMetres.x / _PanelWidth + 0.5);
                 float sailSeed = _SailState.z + _SetSeed;
                 float pixelRadius = max(0.0001, dist / max(abs(UNITY_MATRIX_P._m11) * _ScaledScreenParams.y, 1.0));
-                float variationAlongPanel = Noise(m * float2(2.2, 3.4) + sailSeed);
-                float panelOffset = (frac(m.x / _PanelWidth + 0.5) - 0.5) * _PanelWidth;
+                float variationAlongPanel = Noise(seamMetres * float2(2.2, 3.4) + sailSeed);
+                float panelOffset = (frac(seamMetres.x / _PanelWidth + 0.5) - 0.5) * _PanelWidth;
                 float4 panelWidths = VerticalSeamWidths;
                 panelWidths.yz = min(panelWidths.yz, _PanelWidth * float2(0.42, 0.49));
                 float4 panelProfile = SewnProfile(panelOffset, panelWidths, VerticalSeamStrength,
@@ -644,27 +699,45 @@ Shader "SailingGame/SailCanvas"
                     patchEdge *= plain;
                 }
 
-                // Tabling along the edges, patches at the free corners (double cloth)
+                // The corner reinforcement uses the same cloth tint and sewn edge as the repairs.
+                float cornerInset = CornerPatchInset(n01, i.headWeight.x, staysail, squareSail);
+                float cornerCloth = smoothstep(-0.022, 0.025, cornerInset) * plain;
+                float cornerStitch = cornerCloth * (1.0 - smoothstep(0.006, 0.014, abs(cornerInset - 0.012)));
+                patch2 += cornerCloth * (1.0 - patch2);
+                patchEdge = max(patchEdge, cornerStitch);
+                patchTone = lerp(patchTone, 0.96, cornerCloth);
+
+                // Tabling along the edges
                 float2 e01 = min(n01, 1.0 - n01);
-                float patch = (1.0 - smoothstep(0.55, 0.65, min(length((n01 - float2(0, 1)) * size), length((n01 - float2(1, 1)) * size)))) * plain;
                 float reef = 0.0, bandSag = 0.0;
                 float2 edgeMetres = e01 * size;
-                float2 variation = float2(Noise(m * float2(1.1, 3.2) - sailSeed),
-                                          Noise(m * float2(3.2, 1.1) + sailSeed));
-                float4 sideWidths = PerimeterSeamWidths, endWidths = PerimeterSeamWidths;
-                sideWidths.yz = min(sideWidths.yz, size.x * 0.35);
-                endWidths.yz = min(endWidths.yz, size.y * 0.35);
-                // Evaluate the edges independently. Their rounded profiles meet without switching at the corners.
-                const float edgeInset = 0.022;
-                float4 side = SewnProfile(edgeMetres.x - edgeInset, sideWidths, PerimeterSeamStrength,
-                                          variation.x, pixelRadius, -0.44, 0.17);
-                float4 end = SewnProfile(edgeMetres.y - edgeInset, endWidths, PerimeterSeamStrength,
-                                         variation.y, pixelRadius, -0.44, 0.17);
-                float4 hem = BlendSewnProfiles(side, end);
+                float2 variation = float2(Noise(seamMetres * float2(1.1, 3.2) - sailSeed),
+                                          Noise(seamMetres * float2(3.2, 1.1) + sailSeed));
+                float4 hem;
+                float rimShade;
+                if (staysail)
+                {
+                    float3 altitudes = _SailTriangle.yzw;
+                    float3 edgeWeights = float3(n01.y, i.headWeight.y, 1.0 - n01.y - i.headWeight.y);
+                    hem = TriangleHem(saturate(edgeWeights) * altitudes, altitudes, variation, pixelRadius, rimShade);
+                }
+                else
+                {
+                    float4 sideWidths = PerimeterSeamWidths, endWidths = PerimeterSeamWidths;
+                    sideWidths.yz = min(sideWidths.yz, size.x * 0.35);
+                    endWidths.yz = min(endWidths.yz, size.y * 0.35);
+                    // Evaluate the edges independently. Their rounded profiles meet without switching at the corners.
+                    const float edgeInset = 0.022;
+                    float4 side = SewnProfile(edgeMetres.x - edgeInset, sideWidths, PerimeterSeamStrength,
+                                              variation.x, pixelRadius, -0.44, 0.17);
+                    float4 end = SewnProfile(edgeMetres.y - edgeInset, endWidths, PerimeterSeamStrength,
+                                             variation.y, pixelRadius, -0.44, 0.17);
+                    hem = BlendSewnProfiles(side, end);
+                    float2 hemRim = 1.0 - smoothstep(0.0, float2(sideWidths.y, endWidths.y) * 0.32, edgeMetres);
+                    rimShade = max(hemRim.x, hemRim.y) * 0.17 * PerimeterSeamStrength.y;
+                }
                 seamTone = BlendSewnProfiles(seamTone, hem);
                 float tabling = SewnThickness(hem) * plain;
-                float2 hemRim = 1.0 - smoothstep(0.0, float2(sideWidths.y, endWidths.y) * 0.32, edgeMetres);
-                float rimShade = max(hemRim.x, hemRim.y) * 0.17 * PerimeterSeamStrength.y;
                 if (squareSail)
                 {
                     // Place the narrow line at the top of each band, and let the cloth sag below it.
@@ -679,7 +752,7 @@ Shader "SailingGame/SailCanvas"
                     bandSag = BandSag(offsets.x, size.y * 0.16, variation.y)
                             + BandSag(offsets.y, size.y * 0.16, variation.y);
                 }
-                float layers = patch * 0.8 + patch2 * 0.55 + max(rollAmt, heapAmt) + 0.5 * gatherAmt;
+                float layers = patch2 * 0.55 + max(rollAmt, heapAmt) + 0.5 * gatherAmt;
                 float doubled = 1.0 - (1.0 - seam) * (1.0 - tabling) * (1.0 - reef) * (1.0 - saturate(layers));
 
                 // Use the fabric normals for light and transmission. Seam relief is shaded in the fabric coordinates.

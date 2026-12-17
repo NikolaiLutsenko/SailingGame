@@ -261,6 +261,8 @@ namespace SailingGame.Ship
         static readonly int SailStateId = Shader.PropertyToID("_SailState");
         static readonly int SailFlowId = Shader.PropertyToID("_SailFlow");
         static readonly int SailSizeId = Shader.PropertyToID("_SailSize");
+        static readonly int SailTriangleId = Shader.PropertyToID("_SailTriangle");
+        static readonly int SailCornerEdgesId = Shader.PropertyToID("_SailCornerEdges");
         static readonly int SailLampsId = Shader.PropertyToID("_SailLamps");
         static readonly int SailFarId = Shader.PropertyToID("_SailFar");
 
@@ -1129,6 +1131,8 @@ namespace SailingGame.Ship
             f.rollCentre = rollCentre[index];
             f.rollHalf = rollHalf[index];
             ShiftClews(index, ref f);
+            float sideLength = Mathf.Sqrt(height * height + (s.w1 - s.w0) * (s.w1 - s.w0));
+            block.SetVector(SailCornerEdgesId, new Vector4(2f * s.w0, 2f * s.w1, sideLength, sideLength));
             PushShaderState(index, new Vector2(f.flowSign, 0.35f), 2f * Mathf.Max(s.w0, s.w1), height, deployed);
             return f;
         }
@@ -1137,11 +1141,16 @@ namespace SailingGame.Ship
         {
             float luff = Vector3.Distance(s.p0, s.p1);
             float foot = Vector3.Distance(s.p0, s.p2);
-            PushShaderState(index, new Vector2(0.25f, 1f), luff, foot, deployed);
             // Seen along the stay: the clew hangs at "reach" from it, straight under it at rest (down), and swings round it
             Vector3 stay = (s.p1 - s.p0) / Mathf.Max(luff, 0.1f);
-            Vector3 hub = s.p0 + stay * Vector3.Dot(s.p2 - s.p0, stay);
+            float clewAlongStay = Vector3.Dot(s.p2 - s.p0, stay);
+            Vector3 hub = s.p0 + stay * clewAlongStay;
             float reach = Mathf.Max((s.p2 - hub).magnitude, 0.1f);
+            // Flat cloth coordinates and the three edge distances use the original rig triangle.
+            float leech = Vector3.Distance(s.p1, s.p2);
+            block.SetVector(SailTriangleId, new Vector4(clewAlongStay, reach,
+                luff * reach / Mathf.Max(foot, 0.1f), luff * reach / Mathf.Max(leech, 0.1f)));
+            PushShaderState(index, new Vector2(0.25f, 1f), luff, foot, deployed);
             Vector3 down = (s.p2 - hub) / reach;
             var f = BaseFrame(s, deployed, time, index, 0.25f * reach, index * 2.3f);
             // The belly, and the slope at which the cloth comes into the clew because of it
@@ -1193,6 +1202,8 @@ namespace SailingGame.Ship
         {
             float luff = Vector3.Distance(s.p0, s.p1);
             float head = Vector3.Distance(s.p1, s.p2);
+            block.SetVector(SailCornerEdgesId, new Vector4(head, Vector3.Distance(s.p0, s.p3),
+                luff, Vector3.Distance(s.p2, s.p3)));
             PushShaderState(index, new Vector2(1f, 0.15f), head, luff, deployed);
             return BaseFrame(s, deployed, time, index, foreAftBelly * Mathf.Max(luff, head) * deployed, index * 3.1f);
         }
