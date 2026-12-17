@@ -13,7 +13,7 @@ namespace SailingGame.MapGen
         /// Generator version. Raise it whenever the algorithm changes so that a seed shared as "v1 #1234" still means
         /// the map it meant (old versions are not kept, but the mismatch is visible).
         /// </summary>
-        public const int GeneratorVersion = 18;   // v18 (2026-12-11, #76): no needles — the grid's single-cell spikes cut (ArchipelagoGenerator.Despike), basalt crests from the 3×3 mean; v16 (2026-12-11): whole catchments, rias, wave-built bars, coast by rock and swell, calderas, Coast / Strait maps
+        public const int GeneratorVersion = 19;   // v19 (2026-12-17, #222): sea stacks only off steep shores, in groups; v18 (2026-12-11, #76): no needles — the grid's single-cell spikes cut (ArchipelagoGenerator.Despike), basalt crests from the 3×3 mean; v16 (2026-12-11): whole catchments, rias, wave-built bars, coast by rock and swell, calderas, Coast / Strait maps
 
         public int seed;
         public int version = GeneratorVersion;
@@ -38,6 +38,9 @@ namespace SailingGame.MapGen
         public float startNear = StartNearIslands;
         /// <summary>v16, for the logs: drowned river valleys, sand necks to islets, bars across bays on this map.</summary>
         public int rias, necks, bars;
+        /// <summary>#222, for Tools/MapGenPreview (not cached): sea stacks on this map, and how many of them stand off a gentle shore (no land
+        /// over ≈ 22 m within ≈ 50 m — a beach, not a cliff).</summary>
+        public int seaStacks, seaStacksGentle;
         /// <summary>v16: per cell, the index in <see cref="islands"/> of the island whose land it is; −1 for the sea
         /// floor that no island stamped. Null on the ice.</summary>
         public int[] owner;

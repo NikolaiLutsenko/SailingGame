@@ -255,7 +255,7 @@ namespace MapGenPreview
                         float dx = m.WorldX(i) - m.playerX, dz = m.WorldZ(j) - m.playerZ;
                         near = MathF.Min(near, dx * dx + dz * dz);
                     }
-            Console.WriteLine($"           map {m.size / 1000f:F1} km, highest {m.height.Max():F0} m, start → nearest land {MathF.Sqrt(near):F0} m, rias {m.rias} necks {m.necks} bars {m.bars} channels {m.islands.Count(i => i.HasChannel)}");
+            Console.WriteLine($"           map {m.size / 1000f:F1} km, highest {m.height.Max():F0} m, start → nearest land {MathF.Sqrt(near):F0} m, rias {m.rias} necks {m.necks} bars {m.bars} stacks {m.seaStacks} (gentle {m.seaStacksGentle}) channels {m.islands.Count(i => i.HasChannel)}");
             var pieces = LandPieces(m);
             Console.WriteLine($"           land pieces (ha, ≈ size m): {string.Join(", ", pieces.Select(a => $"{a / 1e4:F0} ({MathF.Sqrt(a):F0})"))}");
         }

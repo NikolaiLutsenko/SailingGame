@@ -575,6 +575,19 @@ namespace SailingGame.World
                             rd.rocks++;
                         }
                     }
+                    // a sandy beach within r metres of this cell
+                    bool SandWithin(float r)
+                    {
+                        int rr = Mathf.CeilToInt(r / cell);
+                        for (int dj = -rr; dj <= rr; dj++)
+                            for (int di = -rr; di <= rr; di++)
+                            {
+                                int ii = i + di, jj = j + dj;
+                                if (ii < 0 || jj < 0 || ii >= res || jj >= res || di * di + dj * dj > rr * rr) continue;
+                                if ((Biome)m.biome[jj * res + ii] == Biome.Sand) return true;
+                            }
+                        return false;
+                    }
                     float screeHere = scree != null ? scree[k] : 0f;
                     float chan = channel != null ? channel[k] : 0f;
                     // a cliff mass (PLAN_TerrainAAA §8): its face turned downhill, leaning a little into the slope, the
@@ -585,16 +598,7 @@ namespace SailingGame.World
                         float sc = rng.Range(minS, maxS);
                         // M19.15 (the user: dark mossy blocks "must not be on sandy beaches, and they are almost
                         // everywhere"): none with a sandy beach within its size + 25 m
-                        {
-                            int rr = Mathf.CeilToInt((sc + 25f) / cell);
-                            for (int dj = -rr; dj <= rr; dj++)
-                                for (int di = -rr; di <= rr; di++)
-                                {
-                                    int ii = i + di, jj = j + dj;
-                                    if (ii < 0 || jj < 0 || ii >= res || jj >= res || di * di + dj * dj > rr * rr) continue;
-                                    if ((Biome)m.biome[jj * res + ii] == Biome.Sand) return;
-                                }
-                        }
+                        if (SandWithin(sc + 25f)) return;
                         // 2026-12-09 (v11, the user: the blocks "do not fit on this gentle hill", tall slabs stood on a low
                         // islet's top like tombstones): on land only where there is a wall — ≥ 30 m of relief within two
                         // cells — and no block taller than the ground rising above it (a mass shows ≈ 0.85 × its scale)
@@ -813,7 +817,9 @@ namespace SailingGame.World
                             // in the sea: stacks and boulders off rocky shores (the references: rocks in the surf)
                             if (hk > -4f && toLand[k] * cell < 90f && nearHigh[k] > 35f && (b == Biome.SeabedRock || rng.Chance(0.25f)))
                             {
-                                Rock(0.07f, false, 1.5f, 5f, 0.3f);
+                                // #222 (the user: rock spikes "along the sea very often, nearly everywhere" — in the
+                                // shallows before beaches under a tall hill): no boulders within 30 m of a sandy beach
+                                if (!SandWithin(30f)) Rock(0.07f, false, 1.5f, 5f, 0.3f);
                                 // stacks and reefs of broken rock off the cliffs
                                 Cliff(0.012f, 4f, 11f, kind == RockRelief.Basalt ? 2 : kind == RockRelief.Sandstone ? 1 : (rng.Chance(0.5f) ? 2 : 0));
                             }
