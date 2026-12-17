@@ -99,9 +99,9 @@ namespace SailingGame.CameraControl
             var kb = Keyboard.current;
             bool shiftHeld = kb != null && kb.shiftKey.isPressed;
             float scroll = shiftHeld && Mathf.Abs(sv.y) < 0.01f ? sv.x : sv.y;
-            if (Mathf.Abs(scroll) > 0.01f && !SailingGame.UI.BattleLogPanel.Blocks(f.cursor) && !SailingGame.UI.StatsWindow.IsOpen &&
+            if (Mathf.Abs(scroll) > 0.01f && !SailingGame.UI.CheckListPanel.Blocks(f.cursor) && !SailingGame.UI.StatsWindow.IsOpen &&
                 !SailingGame.UI.WeatherOverlay.Blocks(f.cursor) && !SailingGame.UI.BattleSummaryWindow.IsOpen &&
-                !SailingGame.UI.BattleMinimap.Blocks(f.cursor) && !SailingGame.UI.ReplayPlayer.Blocks(f.cursor))   // over the log the wheel scrolls it; over the minimap it zooms the map; over the weather window or the battle summary nothing
+                !SailingGame.UI.BattleMinimap.Blocks(f.cursor) && !SailingGame.UI.ReplayPlayer.Blocks(f.cursor))   // over the check list the wheel scrolls it; over the minimap it zooms the map; over the weather window or the battle summary nothing
             {
                 if (shiftHeld) f.shift = Mathf.Sign(scroll);
                 else if (!laying || (kb != null && kb.ctrlKey.isPressed)) f.zoom = Mathf.Sign(scroll);
@@ -220,7 +220,7 @@ namespace SailingGame.CameraControl
                 if (looking && !pressedNow) f.lookDelta = mouse.delta.ReadValue();
                 Vector2 cursor = mouse.position.ReadValue();
                 float sv = mouse.scroll.ReadValue().y;
-                if (!windows && Mathf.Abs(sv) > 0.01f && !SailingGame.UI.BattleLogPanel.Blocks(cursor) && !SailingGame.UI.WeatherOverlay.Blocks(cursor) &&
+                if (!windows && Mathf.Abs(sv) > 0.01f && !SailingGame.UI.CheckListPanel.Blocks(cursor) && !SailingGame.UI.WeatherOverlay.Blocks(cursor) &&
                     !SailingGame.UI.BattleMinimap.Blocks(cursor) && !SailingGame.UI.ReplayPlayer.Blocks(cursor))
                     f.speedSteps = Mathf.Sign(sv);
             }

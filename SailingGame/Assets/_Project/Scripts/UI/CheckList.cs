@@ -9,7 +9,7 @@ namespace SailingGame.UI
 {
     /// <summary>
     /// What to check in a visual run (MECHANICS.md M11.10): -checklist &lt;file.json&gt; gives a title and items, shown by
-    /// <see cref="BattleLogPanel"/> in the log's place, numbered, with a message line (Enter sends) and a button that
+    /// <see cref="CheckListPanel"/> in the lower-right corner, numbered, with a message line (Enter sends) and a button that
     /// closes the game. The result stores marks and messages, and the message log notifies the agent. The agent
     /// appends receipts and replies to &lt;file&gt;.answers.jsonl with the run ID and the 1-based message number.
     /// Without the key there is nothing.

@@ -7051,11 +7051,15 @@ namespace SailingGame.AI
             if (Event.current.type != EventType.Repaint) return;
             var cam = Camera.main;
             if (cam == null) return;
-            Vector3 sp = cam.WorldToScreenPoint(transform.position - Vector3.up * 3f);
-            if (sp.z <= 0f) return;
-            float x = sp.x, y = Screen.height - sp.y;
-            // Under the ship's status panel, if it is shown
-            if (damage != null && !float.IsNaN(damage.StatusBottom)) y = damage.StatusBottom + 2f;
+            float x, y;
+            // Under the ship's status panel, if it is shown (the picked enemy's is in the lower-right corner, #220)
+            if (damage != null && !float.IsNaN(damage.StatusBottom)) { x = damage.StatusCenterX; y = damage.StatusBottom + 2f; }
+            else
+            {
+                Vector3 sp = cam.WorldToScreenPoint(transform.position - Vector3.up * 3f);
+                if (sp.z <= 0f) return;
+                x = sp.x; y = Screen.height - sp.y;
+            }
             if (mode == Mode.Struck)
             {
                 struckStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 18, fontStyle = FontStyle.Bold, alignment = TextAnchor.UpperCenter };
