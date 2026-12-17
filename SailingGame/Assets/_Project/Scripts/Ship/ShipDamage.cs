@@ -1851,6 +1851,8 @@ namespace SailingGame.Ship
 
         /// <summary>GUI y of the bottom of what the status panel drew last (other labels go under it); NaN = not shown.</summary>
         public float StatusBottom { get; private set; } = float.NaN;
+        /// <summary>GUI x of the middle of the status panel drawn last (with StatusBottom).</summary>
+        public float StatusCenterX { get; private set; }
 
         static readonly Color TextColor = new Color(1f, 0.95f, 0.84f, 1f);
         // GunLaying's reload indicator in the panel (M10.8), px of a 1440-high screen: the gap between squares, the biggest
@@ -1911,7 +1913,8 @@ namespace SailingGame.Ship
                 bool mine = TryGetComponent<PlayerShipInput>(out _);
                 string who = mine ? "ТВІЙ КОРАБЕЛЬ" : name;
                 float pulse = 0.65f + 0.35f * Mathf.Sin(Time.time * 9f);
-                Shadowed(new Rect(Screen.width * 0.5f - 400f, 70f + 28f * All.IndexOf(this), 800f, 28f),
+                float dangerTop = Mathf.Max(70f, SailingGame.UI.TeamFlagsHud.Bottom + 10f, SailingGame.UI.ActivePause.Bottom + 6f);   // under the sides' flags (#221) and the pause label (#224)
+                Shadowed(new Rect(Screen.width * 0.5f - 400f, dangerTop + 28f * All.IndexOf(this), 800f, 28f),
                          $"ПОЖЕЖА БІЛЯ ПОРОХОВОГО ПОГРЕБА — {who}: вибух через {Mathf.CeilToInt(MagazineCountdown)} с", dangerStyle,
                          new Color(1f, 0.35f, 0.2f, pulse));
             }
@@ -1919,15 +1922,17 @@ namespace SailingGame.Ship
             var cam = Camera.main;
             if (cam == null) return;
             // The ship the camera follows: when an enemy is picked (or she is off the screen) her panel
-            // sits in the lower-left corner, full size, so her state is always in sight
+            // sits in the lower-left corner, full size, so her state is always in sight. The picked enemy's panel sits in
+            // the lower-right corner, the same size, not under her (#220)
             shipCamera ??= cam.GetComponent<SailingGame.CameraControl.ShipCamera>();
             bool own = shipCamera != null && shipCamera.Target == transform;
             if (own && selector == null) selector = GetComponent<TargetSelector>();
             if (!own && !InFocus) return;
+            bool picked = !own && shipCamera != null && shipCamera.PickedEnemy == transform;
             bool onScreen = ShipBottomOnScreen(cam, out float cx, out float shipBottom);
             // GunLaying (M10.8): the reload indicator replaces the gun icons, and the own panel is always in its corner
             bool rack = cannons != null && SailingGame.Combat.GunLaying.On(cannons);
-            bool docked = own && (rack || (selector != null && selector.Current != null) || !onScreen || shipBottom > Screen.height - 40f ||
+            bool docked = picked || own && (rack || (selector != null && selector.Current != null) || !onScreen || shipBottom > Screen.height - 40f ||
                                   cx < 0f || cx > Screen.width);
             if (!onScreen && !docked) return;
             if (white == null) white = Texture2D.whiteTexture;
@@ -1959,11 +1964,17 @@ namespace SailingGame.Ship
             bool wet = Foundering || Flooding > 0.005f;
             float plateW = inner + pad * 2f + 3f * u, plateDry = pad + block + 7f * u + rowH + pad * 0.8f;
             float plateH = plateDry + (wet ? rowH + 2f * u : 0f);
-            // Docked: the lower-left corner, the plate's lower edge where the bars' was (water adds a row under it)
-            float px = Mathf.Round(docked ? 24f : cx - plateW * 0.5f);
+            // Docked: the lower-left corner (the picked enemy: the lower-right), the plate's lower edge where the bars' was
+            // (water adds a row under it); her name over it (#220). The check list's corner (M11.10) pushes the enemy's left
             float py = Mathf.Round(docked ? Screen.height - 66f - plateDry : shipBottom + Screen.height * GapBelowShipOfScreen * scale);
+            float nameH = docked ? Mathf.Round(Mathf.Max(18f, 22f * u)) : 0f;
+            float right = Screen.width - 24f;
+            var checkList = SailingGame.UI.CheckListPanel.Occupied;
+            if (picked && checkList.width > 0f && checkList.yMax > py - nameH) right = Mathf.Min(right, checkList.xMin - 12f);
+            float px = Mathf.Round(!docked ? cx - plateW * 0.5f : picked ? right - plateW : 24f);
             cx = px + plateW * 0.5f;
             SailingGame.UI.ShipStatusPanel.Fade = PanelFade;
+            if (docked) DrawName(new Rect(px + 2f * u, py - nameH - 2f * u, plateW - 4f * u, nameH), picked, u);
             SailingGame.UI.ShipStatusPanel.Plate(new Rect(px, py, plateW, plateH), 7f * u);
             float x0 = px + pad, top = py + pad, x = x0 + rigW + 6f * u + countW, yHull = top + sideH + sideGap;
 
@@ -2062,6 +2073,30 @@ namespace SailingGame.Ship
             }
             SailingGame.UI.ShipStatusPanel.Fade = 1f;
             StatusBottom = y;
+            StatusCenterX = cx;
+        }
+
+        string shipName;
+        GUIStyle nameStyle;
+        static readonly GUIContent nameContent = new GUIContent();
+        static readonly Color OwnMark = new Color(1f, 0.82f, 0.35f), EnemyMark = new Color(1f, 0.45f, 0.35f);
+
+        /// <summary>Her name over her docked panel and whose she is (#220): «HMS Victory * Ви» on the left, «… * Ворог» on
+        /// the right, flush with the panel's outer edge.</summary>
+        void DrawName(Rect r, bool enemy, float u)
+        {
+            shipName ??= SailingGame.UI.ShipCard.NameOf(gameObject);
+            nameStyle ??= new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, padding = new RectOffset(0, 0, 0, 0), clipping = TextClipping.Overflow };
+            nameStyle.fontSize = Mathf.Clamp(Mathf.RoundToInt(17f * u), 12, 20);
+            nameStyle.alignment = TextAnchor.LowerLeft;
+            string mark = enemy ? "  * Ворог" : "  * Ви";
+            nameContent.text = shipName;
+            float nameW = nameStyle.CalcSize(nameContent).x;
+            nameContent.text = mark;
+            float markW = nameStyle.CalcSize(nameContent).x;
+            float x = enemy ? r.xMax - nameW - markW : r.x;
+            Shadowed(new Rect(x, r.y, nameW + 2f, r.height), shipName, nameStyle, TextColor);
+            Shadowed(new Rect(x + nameW, r.y, markW + 2f, r.height), mark, nameStyle, enemy ? EnemyMark : OwnMark);
         }
 
         /// <summary>Sail handlers left (M3.4).</summary>

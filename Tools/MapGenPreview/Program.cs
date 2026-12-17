@@ -159,6 +159,56 @@ namespace MapGenPreview
                         Console.WriteLine("saved " + mpath);
                         return 0;
                     }
+                    case "--coast":
+                    {
+                        // #223 (the user: every island walled by a cliff of one height all round): per island, what its
+                        // shore is. For every shore cell (water beside land) the highest ground within 3 cells (≈ 50 m):
+                        // under 6 m a beach, 6…20 m a slope, over 20 m a wall. --coast <first seed> <count>
+                        int cs = int.Parse(Next()), cc = int.Parse(Next());
+                        var lines = new string[cc];
+                        var tot = new float[cc, 4];   // shore cells: all, beach, wall; islands walled over 70 %
+                        Parallel.For(0, cc, q =>
+                        {
+                            var m = ArchipelagoGenerator.Generate(cs + q, settings);
+                            int res = m.resolution, ni = m.islands.Count;
+                            var near = (float[])m.height.Clone();
+                            RockRelief.MaxFilter(near, res, 3);
+                            var all = new int[ni]; var beach = new int[ni]; var wall = new int[ni];
+                            var hs = new List<float>[ni];
+                            for (int i = 0; i < ni; i++) hs[i] = new List<float>();
+                            for (int j = 1; j < res - 1; j++)
+                                for (int i = 1; i < res - 1; i++)
+                                {
+                                    int k = j * res + i;
+                                    if (m.height[k] >= 0f) continue;
+                                    int o = -1;
+                                    foreach (int nb in new[] { k - 1, k + 1, k - res, k + res })
+                                        if (m.height[nb] >= 0f && m.owner != null && m.owner[nb] >= 0) o = m.owner[nb];
+                                    if (o < 0) continue;
+                                    all[o]++;
+                                    if (near[k] < 6f) beach[o]++;
+                                    else if (near[k] > 20f) { wall[o]++; hs[o].Add(near[k]); }
+                                }
+                            var sb = new System.Text.StringBuilder($"seed {cs + q} {m.theme} {m.style}\n");
+                            for (int i = 0; i < ni; i++)
+                            {
+                                if (all[i] < 20) continue;
+                                var isl = m.islands[i];
+                                hs[i].Sort();
+                                float P(float p) => hs[i].Count == 0 ? 0f : hs[i][(int)(p * (hs[i].Count - 1))];
+                                float w = 100f * wall[i] / all[i], b = 100f * beach[i] / all[i];
+                                sb.Append($"   {isl.type,-9} {isl.form,-12} r {isl.radius * settings.worldScale,4:F0} m a {isl.aspect:F2} peak {isl.peak * settings.worldScale,3:F0} m geo {RockRelief.Geology(m, i)} cliffiness {isl.cliffiness,5:F2} cliffH {isl.cliffHeight * settings.worldScale,4:F0} m  " +
+                                          $"shore {all[i] * m.cellSize / 1000f,4:F1} km: beach {b,3:F0}%  wall {w,3:F0}%  wall height p10/50/90 {P(0.1f),3:F0}/{P(0.5f),3:F0}/{P(0.9f),3:F0} m{(w > 70f ? "  <<< WALLED" : "")}\n");
+                                tot[q, 0] += all[i]; tot[q, 1] += beach[i]; tot[q, 2] += wall[i];
+                                if (w > 70f) tot[q, 3]++;
+                            }
+                            lines[q] = sb.ToString();
+                        });
+                        float ta = 0f, tb = 0f, tw = 0f, tn = 0f;
+                        for (int q = 0; q < cc; q++) { Console.Write(lines[q]); ta += tot[q, 0]; tb += tot[q, 1]; tw += tot[q, 2]; tn += tot[q, 3]; }
+                        Console.WriteLine($"all shores: beach {100f * tb / ta:F0}%  wall {100f * tw / ta:F0}%  islands walled over 70 %: {tn:F0}");
+                        return 0;
+                    }
                     case "--time":
                     {
                         // where the generator spends its time (PLAN_Perf step 6): the same seed 3 times, marks of the last
@@ -255,7 +305,7 @@ namespace MapGenPreview
                         float dx = m.WorldX(i) - m.playerX, dz = m.WorldZ(j) - m.playerZ;
                         near = MathF.Min(near, dx * dx + dz * dz);
                     }
-            Console.WriteLine($"           map {m.size / 1000f:F1} km, highest {m.height.Max():F0} m, start → nearest land {MathF.Sqrt(near):F0} m, rias {m.rias} necks {m.necks} bars {m.bars} channels {m.islands.Count(i => i.HasChannel)}");
+            Console.WriteLine($"           map {m.size / 1000f:F1} km, highest {m.height.Max():F0} m, start → nearest land {MathF.Sqrt(near):F0} m, rias {m.rias} necks {m.necks} bars {m.bars} stacks {m.seaStacks} (gentle {m.seaStacksGentle}) channels {m.islands.Count(i => i.HasChannel)}");
             var pieces = LandPieces(m);
             Console.WriteLine($"           land pieces (ha, ≈ size m): {string.Join(", ", pieces.Select(a => $"{a / 1e4:F0} ({MathF.Sqrt(a):F0})"))}");
         }

@@ -64,6 +64,27 @@ namespace SailingGame.UI
             return card;
         }
 
+        /// <summary>A ship's name as the new battle window gives her type, without the year («HMS Victory»): found by her
+        /// ShipHull.shipClass among the window's ships (the player's and the bots' copies of a type share it). Not found —
+        /// her object's name.</summary>
+        public static string NameOf(GameObject ship)
+        {
+            var hull = ship.GetComponent<ShipHull>();
+            var window = Object.FindAnyObjectByType<ShipSelectWindow>(FindObjectsInactive.Include);
+            if (hull != null && !string.IsNullOrEmpty(hull.shipClass) && window != null)
+                foreach (var e in window.ships)
+                {
+                    if (e == null || string.IsNullOrEmpty(e.title)) continue;
+                    if (!SameClass(e.player, hull) && !SameClass(e.enemy1, hull) && !SameClass(e.enemy2, hull) && !SameClass(e.ally, hull)) continue;
+                    var m = YearInTitle.Match(e.title);
+                    return m.Success ? e.title.Substring(0, m.Index) : e.title;
+                }
+            return ship.name;
+        }
+
+        static bool SameClass(Component c, ShipHull hull) =>
+            c != null && c.TryGetComponent(out ShipHull h) && h.shipClass == hull.shipClass;
+
         static string NationName(Nation n) => n switch
         {
             Nation.Spain => "Іспанія",
