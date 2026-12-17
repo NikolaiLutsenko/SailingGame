@@ -268,7 +268,6 @@ namespace SailingGame.Ship
         internal static readonly Vector4 OriginalCanvasTuning = new Vector4(100f, 0f, 50f, 100f);
         static Vector4 canvasLook = (DefaultCanvasTuning - OriginalCanvasTuning) * 0.01f;
         static Vector4 canvasOptics = DefaultCanvasOptics * 0.01f;
-
         internal static void SetCanvasLook(Vector4 tuning, Vector4 optics)
         {
             canvasLook = (tuning - OriginalCanvasTuning) * 0.01f;
@@ -292,10 +291,10 @@ namespace SailingGame.Ship
         static readonly int SailFarId = Shader.PropertyToID("_SailFar");
 
         /// <summary>
-        /// Distance from the camera (m) past which her sails' shadow has no holes (SailCanvas.shader: _SailFar). 2026-12-12,
+        /// Distances from the camera (m) where the small holes in the sail's shadow fade out (SailCanvas.shader: _SailFar).
         /// optimisation: the sun's shadow there is blurred over 0.3-0.5 m, about the size of the holes.
         /// </summary>
-        const float ShadowHolesTo = 150f;
+        const float ShadowHolesFadeFrom = 150f, ShadowHolesFadeTo = 200f;
         /// <summary>
         /// Distances from the camera (m) past which her canvas is reshaped every 2nd / every 3rd frame only (2026-12-12,
         /// optimisation: the ship moves smoothly, the cloth is in her own space; its waving is 2-5 Hz, still 20-30
@@ -1090,7 +1089,7 @@ namespace SailingGame.Ship
             block.SetVector(SailSizeId, new Vector4(width, height, kind, deployed));
             if (lanterns == null) lanterns = GetComponent<ShipLanterns>();
             block.SetFloat(SailLampsId, lanterns != null ? lanterns.LampSlot + 1 : 0f);   // what lights her at night (M17.16)
-            block.SetFloat(SailFarId, camDist > ShadowHolesTo ? 1f : 0f);
+            block.SetFloat(SailFarId, Mathf.InverseLerp(ShadowHolesFadeFrom, ShadowHolesFadeTo, camDist));
             renderers[i].SetPropertyBlock(block);
         }
 
@@ -1473,6 +1472,10 @@ namespace SailingGame.Ship
             }
             return tris;
         }
+
+        void OnEnable() => LocalSailShadow.Register(this);
+
+        void OnDisable() => LocalSailShadow.Unregister(this);
 
         void OnDestroy()
         {
