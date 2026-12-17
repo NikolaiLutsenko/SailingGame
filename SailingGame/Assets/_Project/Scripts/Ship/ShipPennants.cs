@@ -73,6 +73,8 @@ namespace SailingGame.Ship
         public Vector2Int ensignGrid = new Vector2Int(32, 12);
         [Tooltip("Ripples across the field (out of its plane), share of the hoist at the fly")]
         [Range(0f, 0.2f)] public float ensignRipple = 0.07f;
+        [Tooltip("#209: a drooping ensign gathers into soft folds along its hoist (off: a flat slanted sheet)")]
+        public bool ensignFolds = true;
 
         /// <summary>The ensign never points nearer the bow than this, degrees (clear of the spanker and the mizzen's sails).</summary>
         // 2026-12-17: 50 -> 60, the user: it still went into the sails a little
@@ -112,6 +114,12 @@ namespace SailingGame.Ship
         /// <summary>#207: the ensign's cloth beside the spanker stays this far outside its belly, m (the canvas's ripples
         /// and the flag's own).</summary>
         const float SpankerMargin = 0.45f;
+        /// <summary>#209: the folds a drooping ensign gathers into (the cloth its slant takes up), their length along the
+        /// fly, share of the flag's length.</summary>
+        const float EnsignFoldLength = 0.3f;
+        /// <summary>#209: ...and how deep they get at most, share of the flag's length (and never over 0.4 m: inside
+        /// SpankerMargin).</summary>
+        const float EnsignFoldDepth = 0.035f;
 
         const string TexturesPath = "Pennants/";
         const string EnsignsPath = "Ensigns/";
@@ -360,6 +368,15 @@ namespace SailingGame.Ship
         /// <summary>The halyard's foot, world: the spanker's clew (or the taffrail).</summary>
         Vector3 HalyardFoot(Pennant p) =>
             transform.TransformPoint(p.halyardFoot);
+
+        /// <summary>
+        /// #209: the way the ensign's hoist stands, foot to peak, world (no halyard: plumb). Every column of the cloth
+        /// stands this way, the whole length of the fly: the flag slants as it droops (a parallelogram), it is never
+        /// turned square to its upper edge. Turned (as it was over the first 0.35 of the fly), the columns' feet ran
+        /// back faster than their heads ran out, and the cloth lapped over itself: 8-9 columns of 32 in any wind up to
+        /// 3 m/s, on every ship (the user: "nearly all the flags are broken").
+        /// </summary>
+        Vector3 HoistUp(Pennant p) => p.halyard ? (p.pos[0] - HalyardFoot(p)).normalized : Vector3.up;
 
         /// <summary>The halyard as a thin tube from the hoist's foot to the taffrail (its own mesh, ship space).</summary>
         void WriteHalyard(Pennant p, Vector3 fromWS)
@@ -633,24 +650,28 @@ namespace SailingGame.Ship
             }
             // The cloth doesn't stretch: walk from the mast, every segment back to its length
             p.pos[0] = root;
-            Relax(p, d, seg);
+            Vector3 hoist = p.isEnsign ? HoistUp(p) : Vector3.up;
+            Relax(p, d, seg, hoist);
             if (p.isEnsign)
             {
                 // out of the sails' wedge, then the walk again so the push spreads along the cloth instead of a crease
                 for (int i = 1; i < n; i++) p.pos[i] = OutOfWedge(p, root, p.pos[i]);
-                Relax(p, d, seg);
+                Relax(p, d, seg, hoist);
             }
             p.started = true;
         }
 
         /// <summary>
         /// The cloth doesn't stretch: from the mast, every segment back to its length; an ensign's also bends at most
-        /// <see cref="EnsignMaxBend"/> from the one before (#207).
+        /// <see cref="EnsignMaxBend"/> from the one before (#207), and its upper edge never runs nearer the hoist's line
+        /// than <see cref="EnsignOffHoist"/> (#209: the lag and the push out of the wedge could lay it along the hoist,
+        /// and the cloth, whose columns stand along the hoist, was squeezed flat).
         /// </summary>
-        void Relax(Pennant p, Vector3 d, float seg)
+        void Relax(Pennant p, Vector3 d, float seg, Vector3 hoist)
         {
             int n = p.segs + 1;
             float maxBend = EnsignMaxBend * Mathf.Deg2Rad;
+            float maxAlong = Mathf.Cos(EnsignOffHoist * Mathf.Deg2Rad), minOff = Mathf.Sin(EnsignOffHoist * Mathf.Deg2Rad);
             Vector3 prev = Vector3.zero;
             for (int i = 1; i < n; i++)
             {
@@ -658,6 +679,17 @@ namespace SailingGame.Ship
                 float l = e.magnitude;
                 Vector3 dir = l > 1e-5f ? e / l : d;
                 if (p.isEnsign && i > 1) dir = Vector3.RotateTowards(prev, dir, maxBend, 0f);
+                if (p.isEnsign)
+                {
+                    float along = Vector3.Dot(dir, hoist);
+                    if (Mathf.Abs(along) > maxAlong)
+                    {
+                        Vector3 off = dir - hoist * along;
+                        if (off.sqrMagnitude < 1e-8f) off = d - hoist * Vector3.Dot(d, hoist);
+                        if (off.sqrMagnitude < 1e-8f) off = transform.right;
+                        dir = off.normalized * minOff + hoist * (Mathf.Sign(along) * maxAlong);
+                    }
+                }
                 prev = dir;
                 p.pos[i] = p.pos[i - 1] + dir * seg;
             }
@@ -724,12 +756,12 @@ namespace SailingGame.Ship
             var verts = p.verts;
             var normals = p.normals;
             var toLocal = p.root.worldToLocalMatrix;
-            Vector3 prevW = Vector3.up;
-            // #207: the ensign's hoist runs down its halyard (the spanker's leech + LeechGap), and the cloth next to it
-            // stands the same way — sheared, not squared off to the way it streams (squared off, only the first column
-            // lay along the leech and the rest stood off it: the user, "not along the edge at all") — easing to upright
-            // over the first 0.35 of the fly
-            Vector3 halyUp = p.halyard ? (p.pos[0] - HalyardFoot(p)).normalized : Vector3.up;
+            Vector3 prevW = Vector3.up, prevN = transform.right;
+            // #207: the ensign's hoist runs down its halyard (the spanker's leech + LeechGap); #209: and every column of
+            // the cloth stands the same way, to the fly (HoistUp)
+            Vector3 halyUp = p.isEnsign ? HoistUp(p) : Vector3.up;
+            float foldK = 2f * Mathf.PI / Mathf.Max(EnsignFoldLength * p.length, 0.5f);
+            float foldMax = Mathf.Min(EnsignFoldDepth * p.length, 0.4f);
             // #207: beside the spanker every column of the ensign is moved out sideways, whole, past the canvas's belly
             bool offSail = p.isEnsign && p.gaffSail >= 0 && sailsRef != null;
             float belly = offSail ? sailsRef.GaffBellyNow(p.gaffSail) : 0f;
@@ -743,20 +775,22 @@ namespace SailingGame.Ship
                 tangent.Normalize();
                 // Across the ribbon: as near to up as the line along it allows (a hanging pennant: toward the wind),
                 // keeping the same side as the previous point
-                Vector3 across = Vector3.up - tangent * Vector3.Dot(Vector3.up, tangent);
-                // nearly along the line (it hangs straight down): across the way it streams, then the previous point's
-                if (across.sqrMagnitude < 0.05f && p.isEnsign)
+                Vector3 across;
+                if (p.isEnsign) across = halyUp;
+                else
                 {
-                    Vector3 sideW = Vector3.Cross(Vector3.up, p.lastDir);
-                    Vector3 alt = Vector3.Cross(sideW, tangent);
-                    if (alt.sqrMagnitude > 1e-4f) across = alt;
+                    across = Vector3.up - tangent * Vector3.Dot(Vector3.up, tangent);
+                    // nearly along the line (it hangs straight down): the previous point's
+                    if (across.sqrMagnitude < 1e-4f) across = prevW - tangent * Vector3.Dot(prevW, tangent);
+                    across.Normalize();
+                    if (Vector3.Dot(across, prevW) < 0f) across = -across;
                 }
-                if (across.sqrMagnitude < 1e-4f) across = prevW - tangent * Vector3.Dot(prevW, tangent);
-                across.Normalize();
-                if (Vector3.Dot(across, prevW) < 0f) across = -across;
-                if (p.halyard && s < 0.35f) across = Vector3.Slerp(halyUp, across, Mathf.SmoothStep(0f, 1f, s / 0.35f)).normalized;
                 prevW = across;
-                Vector3 normal = Vector3.Cross(tangent, across).normalized;
+                Vector3 normal = Vector3.Cross(tangent, across);
+                // how square the cloth stands to its hoist here: 1 streaming out, less the more it slants
+                float square = normal.magnitude;
+                normal = square > 1e-4f ? normal / square : prevN;
+                prevN = normal;
                 float half = p.width * Mathf.Lerp(1f, p.taper, s) * 0.5f;
                 // The hoist is lashed to the mast (the ensign: to its halyard) from the truck down: the middle line runs
                 // half the hoist below it
@@ -775,11 +809,25 @@ namespace SailingGame.Ship
                 // An ensign's field ripples out of its plane too: slanting waves running to the fly, none at the hoist
                 float rip = p.isEnsign ? ensignRipple * p.width * s * p.calm : 0f;
                 float x = s * p.length;
+                // #209: slanting, the flag is narrower than its cloth is long: what is left over gathers into soft folds
+                // along the hoist, the deeper the more it droops (a sine of depth A and length L takes up (pi A / L)^2
+                // of its length); none at the hoist, deeper toward the foot
+                float fold = 0f;
+                if (p.isEnsign && ensignFolds)
+                {
+                    float spare = Mathf.Min(1f / Mathf.Max(square, 0.3f) - 1f, 0.5f);
+                    fold = Mathf.Min(0.6f * Mathf.Sqrt(Mathf.Max(spare, 0f)) / foldK * 2f, foldMax) * Mathf.SmoothStep(0f, 1f, s / 0.25f);
+                }
                 for (int j = 0; j < r; j++)
                 {
                     float f = j / (float)p.rows;
                     Vector3 q = c + across * ((f * 2f - 1f) * half);
                     if (rip > 0f) q += normal * (rip * Mathf.Sin(p.k * 1.3f * x - p.ph4 + f * 2.6f + p.seed));
+                    if (fold > 0f)
+                    {
+                        float ph = foldK * x - 0.3f * p.ph3 + 0.9f * f + 1.9f * p.seed;
+                        q += normal * (fold * Mathf.Lerp(1f, 0.55f, f) * (Mathf.Sin(ph) + 0.35f * Mathf.Sin(2.3f * ph + 1.7f)));
+                    }
                     verts[i * r + j] = toLocal.MultiplyPoint3x4(q);
                     normals[i * r + j] = nl;
                 }
@@ -788,6 +836,32 @@ namespace SailingGame.Ship
             if (p.isEnsign) p.mesh.RecalculateNormals();
             else p.mesh.normals = normals;
             if (p.halyard) WriteHalyard(p, p.pos[0] - halyUp * p.width);
+        }
+
+        /// <summary>
+        /// #209, for -captureEnsign: the ensign's shape as it was last drawn — how many of its columns lap over the one
+        /// before (the foot of the cloth running back against its head: the fold the user saw; must be 0), the cloth's
+        /// drawn area as a share of its own, and the smallest angle between its upper edge and its hoist, degrees.
+        /// </summary>
+        public bool EnsignShape(out int lapped, out float area, out float offHoist)
+        {
+            lapped = 0; area = 0f; offHoist = 180f;
+            foreach (var p in pennants)
+            {
+                if (!p.isEnsign || p.verts == null) continue;
+                int r = p.rows + 1;
+                for (int i = 0; i < p.segs; i++)
+                {
+                    Vector3 h0 = p.verts[i * r + p.rows], h1 = p.verts[(i + 1) * r + p.rows];   // the upper edge
+                    Vector3 f0 = p.verts[i * r], f1 = p.verts[(i + 1) * r];                     // the foot
+                    if (Vector3.Dot(f1 - f0, h1 - h0) < 0f) lapped++;
+                    area += 0.5f * (Vector3.Cross(h1 - h0, f0 - h0).magnitude + Vector3.Cross(f1 - f0, h1 - f1).magnitude);
+                    offHoist = Mathf.Min(offHoist, Vector3.Angle(h1 - h0, f0 - h0));
+                }
+                area /= p.length * p.width;
+                return true;
+            }
+            return false;
         }
 
         /// <summary>The truck of mast i in the mast pivot's space (where its pennant flies from, all parts standing).</summary>

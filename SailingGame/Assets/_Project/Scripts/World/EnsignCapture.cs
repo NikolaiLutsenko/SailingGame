@@ -138,14 +138,24 @@ namespace SailingGame.World
                     toward = w.toward;
                     filming = true;
                     for (int i = 0; i < Mathf.RoundToInt(Settle * Fps); i++) yield return null;
+                    int lappedFrames = 0, lappedMost = 0;
+                    float areaLeast = 9f, offLeast = 180f;
                     for (int i = 0; i < Mathf.RoundToInt(Film * Fps); i++)
                     {
                         yield return new WaitForEndOfFrame();
+                        // #209: the shape checked by numbers, every frame
+                        if (pen != null && pen.EnsignShape(out int lapped, out float area, out float off))
+                        {
+                            if (lapped > 0) lappedFrames++;
+                            lappedMost = Mathf.Max(lappedMost, lapped);
+                            areaLeast = Mathf.Min(areaLeast, area);
+                            offLeast = Mathf.Min(offLeast, off);
+                        }
                         var tex = ScreenCapture.CaptureScreenshotAsTexture();
                         File.WriteAllBytes(Path.Combine(dir, $"f_{i:000}.jpg"), tex.EncodeToJPG(88));
                         Destroy(tex);
                     }
-                    Debug.Log($"[EnsignCapture] {name}: wind {v} m/s toward {w.toward}° off the bow (true {wind.Speed:F1} m/s), {Film * Fps:F0} frames");
+                    Debug.Log($"[EnsignCapture] {name}: wind {v} m/s toward {w.toward}° off the bow (true {wind.Speed:F1} m/s), {Film * Fps:F0} frames; shape: {lappedFrames} frames with lapped columns (most {lappedMost}), least area {areaLeast * 100f:F0}%, least angle off the hoist {offLeast:F0}°");
                 }
             filming = false;
             Time.captureFramerate = 0;
