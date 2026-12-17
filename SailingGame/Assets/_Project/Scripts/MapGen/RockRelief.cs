@@ -61,7 +61,8 @@ namespace SailingGame.MapGen
         // v19 (#222): sea stacks in groups — the chance inside a group (was 14 % anywhere), the group noise's scale
         // (≈ 600 m) and threshold (Fbm above it is a group, fully 0.2 higher; ≈ 40 % of the coast). Seeds 1–32: 312
         // stacks, 203 of them off a gentle shore → 45, none
-        const float StackChance = 0.2f;
+        // v20 (#223): cliffs take half as much of the shore, so 0.2 → 0.3 inside a group (seeds 1–32: 24 stacks, none off a gentle shore)
+        const float StackChance = 0.3f;
         const float StackGroupScale = 222f;
         const float StackGroupFrom = -0.05f;
 
@@ -139,6 +140,9 @@ namespace SailingGame.MapGen
                         float inl = inland[k];
                         // headland cliffs: a wall at the sea, the land behind it sloping back gently over 6…14 cells
                         float hf = MapMath.Smoothstep(0.46f, 0.32f, landFrac[k]);
+                        // v20 (#223): only where the island's own coast is hard rock. A small island is a "headland"
+                        // all round by this measure, and got a wall 22–49 m high right round it, beach coast or not
+                        if (hf > 0f) hf *= MapMath.Smoothstep(0.15f, 0.6f, map.islands[o].CliffFactor(x, z));
                         if (hf > 0f)
                         {
                             float top = 8f + 10f * (Noise2D.Fbm(sCliff, x / 160f, z / 160f, 2) * 0.5f + 0.5f);
