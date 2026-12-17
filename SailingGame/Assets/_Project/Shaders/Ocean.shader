@@ -682,11 +682,11 @@ Shader "SailingGame/Ocean"
                 color = lerp(color, lerp(underwater, isleCol, mirFresnel), isleMix);   // #169: the islands in the mirror
                 color = lerp(color, lerp(underwater, shipCol, mirFresnel), shipMix);   // #165: the ships in the mirror
                 bool localSmokeMirror = (_GunSmokeOptimization & GUN_SMOKE_LOCAL_REFLECTION) != 0;
-                float smokeMirrorEnd = localSmokeMirror ? 560.0 : 260.0;
+                const float smokeMirrorEnd = 1600.0;
                 [branch] if (_PowderMirrorCount > 0 && _PowderSmokeMirrorMode > 0 && dist < smokeMirrorEnd
                     && (!localSmokeMirror || (all(posWS.xz >= _PowderMirrorWater.xy) && all(posWS.xz <= _PowderMirrorWater.zw))))
                 {
-                    float stop = min(180.0, min(isleT, shipT));
+                    float stop = min(450.0, min(isleT, shipT));
                     float smokeT, smokeRangeFade;
                     half smoke = (half)OceanMirrorPowder(posWS, Rm, stop, smokeT, smokeRangeFade);
                     half3 smokeLight = mirLight * (0.48h * _ReflectionStrength);
@@ -704,7 +704,7 @@ Shader "SailingGame/Ocean"
                         smokeLight = lerp(smokeLight, screenSmoke.rgb * _ReflectionStrength, detail);
                         smoke = lerp(smoke, screenSmoke.a, detail * 0.75h);
                     }
-                    smoke *= 1.0h - smoothstep(localSmokeMirror ? 440.0 : 170.0, smokeMirrorEnd, dist);
+                    smoke *= 1.0h - smoothstep(1200.0, smokeMirrorEnd, dist);
                     half smokeFresnel = saturate(mirFresnel * 1.65h);
                     color = lerp(color, lerp(underwater, smokeLight, smokeFresnel), smoke * (1.0h - 0.4h * pitted));
                 }

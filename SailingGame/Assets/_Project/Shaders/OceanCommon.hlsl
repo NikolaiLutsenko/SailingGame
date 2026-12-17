@@ -562,7 +562,7 @@ float GunSmokeDistanceLod(float3 positionWS)
 TEXTURE2D(_PowderScreenSmoke); SAMPLER(sampler_PowderScreenSmoke);
 float4 _PowderMirrorCentres[POWDER_MIRROR_CAPACITY];
 float4 _PowderMirrorRadii[POWDER_MIRROR_CAPACITY];
-float4 _PowderMirrorShips[POWDER_MIRROR_CAPACITY];
+float4 _PowderMirrorReceivers[POWDER_MIRROR_CAPACITY];
 float4 _PowderMirrorWater;
 float3 _PowderMirrorMin, _PowderMirrorMax;
 
@@ -583,11 +583,11 @@ float OceanMirrorPowder(float3 origin, float3 ray, float stop, out float sampleD
         float fade = 1.0;
         if (localReflection)
         {
-            float4 ship = _PowderMirrorShips[i];
-            float2 delta = origin.xz - ship.xy;
+            float4 receiver = _PowderMirrorReceivers[i];
+            float2 delta = origin.xz - receiver.xy;
             float distanceSq = dot(delta, delta);
-            if (distanceSq >= ship.w) continue;
-            fade = 1.0 - smoothstep(ship.z, ship.w, distanceSq);
+            if (distanceSq >= receiver.w) continue;
+            fade = 1.0 - smoothstep(receiver.z, receiver.w, distanceSq);
         }
         float4 cloud = _PowderMirrorCentres[i];
         float3 scale = _PowderMirrorRadii[i].xyz;

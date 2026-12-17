@@ -130,7 +130,8 @@ Shader "SailingGame/GunSmoke"
                 if (_SingleJet > 0.5h)
                 {
                     float direction = v.color.b > 0.5h ? 1.0 : -1.0;
-                    float size = 1.0 + _SingleJetExpansion.x * (1.0 - exp(-_SingleJetExpansion.y * v.extra.z));
+                    float jetAge = v.extra.z * _SingleJetExpansion.z;
+                    float size = 1.0 + _SingleJetExpansion.x * (1.0 - exp(-_SingleJetExpansion.y * jetAge));
                     roll = direction * lerp(1.9, 2.8, v.extra.y) * (1.0 - rcp(size));
                 }
                 sincos(roll, o.tileRollAndThin.x, o.tileRollAndThin.y);
@@ -254,7 +255,7 @@ Shader "SailingGame/GunSmoke"
                 float3 dp1 = ddx(i.positionWS), dp2 = ddy(i.positionWS);
                 float2 duv1 = ddx(frame0), duv2 = ddy(frame0);
                 clip(coverage - 0.002);
-                float age = i.extra.z;
+                float age = _SingleJet > 0.5h ? i.extra.z * _SingleJetExpansion.z : i.extra.z;
                 float thin = i.tileRollAndThin.z;
                 // The atlas alpha is at most one, so a very faint fragment cannot survive later shading.
                 coverage *= thin;
@@ -293,7 +294,8 @@ Shader "SailingGame/GunSmoke"
                     float tilePixels = rcp(max(length(duv1) * referenceScale.x, length(duv2) * referenceScale.y) * _Grid + 1e-5);
                     float small = 1.0 - smoothstep(10.0, 22.0, tilePixels);
                     float faint = 1.0 - smoothstep(0.17, 0.43, i.color.a * thin);
-                    cheap = (half)max(i.tileRollAndThin.w, max(small, faint) * smoothstep(0.11, 0.23, age));
+                    float mature = smoothstep(0.12, 0.28, i.extra.z);
+                    cheap = (half)max(max(i.tileRollAndThin.w, mature), max(small, faint) * smoothstep(0.11, 0.23, age));
                     [branch] if (cheap > 0.0h)
                     {
                         half3 ambient = max(SampleSH(float3(0, 1, 0)), 0.0h);
