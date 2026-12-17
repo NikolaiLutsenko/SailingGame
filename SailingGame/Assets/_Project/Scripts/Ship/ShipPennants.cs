@@ -116,7 +116,7 @@ namespace SailingGame.Ship
         const string TexturesPath = "Pennants/";
         const string EnsignsPath = "Ensigns/";
         const string NoNationFolder = "Other";
-        const string ShaderName = "SailingGame/Pennant";
+        internal const string ShaderName = "SailingGame/Pennant";
 
         class Pennant
         {
@@ -326,7 +326,6 @@ namespace SailingGame.Ship
             }
             p.ropeMesh.vertices = p.ropeVerts;
             p.ropeMesh.triangles = tris;
-            p.ropeMesh.bounds = new Bounds(Vector3.zero, Vector3.one * 400f);
             go.AddComponent<MeshFilter>().sharedMesh = p.ropeMesh;
             var mr = go.AddComponent<MeshRenderer>();
             var mat = new Material(shader) { name = "EnsignHalyard" };
@@ -359,6 +358,7 @@ namespace SailingGame.Ship
                 p.ropeVerts[k + Sides] = toLocal.MultiplyPoint3x4(toWS + o);
             }
             p.ropeMesh.vertices = p.ropeVerts;
+            p.ropeMesh.RecalculateBounds();
             p.ropeMesh.RecalculateNormals();
         }
 
