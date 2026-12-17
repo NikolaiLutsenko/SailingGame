@@ -54,6 +54,8 @@ Shader "SailingGame/SailCanvas"
         [HideInInspector] _SailState ("State", Vector) = (0, 0.25, 0, 1)  // slack, ripple, seed, fill
         [HideInInspector] _SailFlow ("Flow", Vector) = (1, 0, 0, 0)       // wind direction across the canvas (UV metres)
         [HideInInspector] _SailSize ("Size", Vector) = (10, 8, 0, 1)      // width, height (m), kind (0 square), deployed
+        [HideInInspector] _SailCanvasLook ("Cloth Settings", Vector) = (0, 0, 0, 0)
+        [HideInInspector] _SailCanvasOptics ("Shadow and Transmission Colour", Vector) = (0, 0, 0, 0)
     }
 
     HLSLINCLUDE
@@ -94,6 +96,8 @@ Shader "SailingGame/SailCanvas"
             float4 _SailState;
             float4 _SailFlow;
             float4 _SailSize;
+            float4 _SailCanvasLook; // transmission gain, variation, weave AO and forward glow offsets
+            float4 _SailCanvasOptics; // back shadow depth, transmission neutralization, reflection reduction, sunlit shadow depth
         CBUFFER_END
 
         TEXTURE2D_ARRAY(_ClothArray); SAMPLER(sampler_ClothArray);
@@ -304,9 +308,11 @@ Shader "SailingGame/SailCanvas"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #pragma multi_compile_fog
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
             #include "WeatherFog.hlsl"
             #include "NightGlow.hlsl"
 
@@ -581,7 +587,8 @@ Shader "SailingGame/SailCanvas"
                 {
                     half4 cloth = SAMPLE_TEXTURE2D_ARRAY(_ClothArray, sampler_ClothArray, m / max(_ClothScale, 0.05), _ClothSlice);
                     half k = _ClothStrength * saturate(1.0 - dist / _DetailFade) * plain;
-                    albedo *= lerp(1.0, cloth.r * 2.0 * lerp(1.0, cloth.b, 0.5), k);
+                    half clothAO = 0.5 + _SailCanvasLook.z;
+                    albedo *= lerp(1.0, cloth.r * 2.0 * lerp(1.0, cloth.b, clothAO), k);
                 }
                 // Sailcloth: hand-woven flax/hemp, plain weave, ~9 threads per cm (Flux on a drawn weave, Resources/SailSets)
                 if (_WeaveStrength > 0.001 && dist < 30.0)         // faded out by 30 m
@@ -677,13 +684,17 @@ Shader "SailingGame/SailCanvas"
                 // Shadow: a few taps across the sheet soften the edge (shadows of sails high up have a wide penumbra),
                 // and never fully black: other sails let light through and the sky fills the rest
                 // Shadows on cloth read as a soft, warm dimming (light scattered through the other sails), not a black cut-out.
-                // All samples are lifted toward the sun off the sheet: a curved sail must not shadow itself.
+                // Offset the samples enough to avoid the sheet's own depth; distinct folds may still block the light.
                 Light light = GetMainLight();
+                float sideL = dot(baseN, light.direction);
+                half sunlitSide = smoothstep(-0.3, 0.3, sideL);
+                half shadowDepth = lerp(_SailCanvasOptics.x, _SailCanvasOptics.w, sunlitSide);
                 half shadow = 1.0;
                 #if defined(_MAIN_LIGHT_SHADOWS) || defined(_MAIN_LIGHT_SHADOWS_CASCADE)
                 {
                     float3 towardSun = light.direction;
-                    float3 lifted = posWS + towardSun * 0.5;
+                    float planeFilter = saturate(shadowDepth) * smoothstep(0.25, 0.6, abs(sideL));
+                    float3 lifted = posWS + towardSun * lerp(0.5, 0.10, planeFilter);
                     float3 ta = normalize(cross(towardSun, abs(towardSun.y) < 0.9 ? float3(0, 1, 0) : float3(1, 0, 0)));
                     float3 tb = cross(towardSun, ta);
                     // Plain reads of the map, spread evenly over a disk (2026-12-11): it was nine of URP's soft ones, 16 reads
@@ -697,6 +708,12 @@ Shader "SailingGame/SailCanvas"
                         float4x4 m = _MainLightWorldToShadow[cascade];
                         float3 at = mul(m, float4(lifted, 1.0)).xyz;
                         float3 sa = mul((float3x3)m, ta) * r, sb = mul((float3x3)m, tb) * r;
+                        // Compare against the receiver plane at each tap. A slope across the disk is not an occluder.
+                        // Keep the original filter near grazing, where the ray/plane intersection is ill-conditioned.
+                        float invIncidence = (sideL < 0.0 ? -1.0 : 1.0) / max(abs(sideL), 0.25);
+                        float3 planeStep = mul((float3x3)m, towardSun) * (r * planeFilter * invIncidence);
+                        sa -= planeStep * dot(baseN, ta);
+                        sb -= planeStep * dot(baseN, tb);
                         [branch] if (at.z > 0.0 && at.z < 1.0)
                         {
                             float sum = 0.0;
@@ -707,19 +724,26 @@ Shader "SailingGame/SailCanvas"
                                 float out1 = sqrt((k + 0.5) / 32.0);
                                 sum += SAMPLE_TEXTURE2D_SHADOW(_MainLightShadowmapTexture, sampler_LinearClampCompare, at + (sa * cs + sb * sn) * out1);
                             }
-                            shadow = lerp(1.0, sum / 32.0, _MainLightShadowParams.x);
+                            half shadowFade = smoothstep(0.0, 1.0, GetMainLightShadowFade(posWS));
+                            shadow = lerp(1.0, sum / 32.0, _MainLightShadowParams.x * (1.0 - shadowFade));
                         }
                     }
                 }
                 #endif
                 half cloudShade = CloudShadow(posWS);
                 light.color *= CloudGapTint(cloudShade);
-                shadow = min(shadow, cloudShade);   // the same sun: the darker wins, not both (2026-12-09)
-                half3 atten = lerp(_ShadowFloor * _TransColor.rgb, half3(1, 1, 1), shadow) * light.distanceAttenuation;
                 // Everything below is continuous in the angle to the sun: a bellied sail turns from facing the sun to
                 // facing away across its surface, and any switch there shows as a hard wavy line
-                float sideL = dot(baseN, light.direction);
                 float NdotL = dot(N, light.direction);
+                // Keep the filtered shadow edge and deepen only the light left under a real occluder.
+                half3 shadowFloor = _ShadowFloor * _TransColor.rgb;
+                half shadowAbsorption = lerp(0.60, 0.55, sunlitSide);
+                half firstLayer = 1.0 - saturate(shadowDepth) * shadowAbsorption;
+                half secondLayer = 1.0 - saturate(shadowDepth - 1.0) * shadowAbsorption;
+                half3 castFloor = shadowFloor * (firstLayer * secondLayer);
+                half3 castLight = lerp(castFloor, half3(1, 1, 1), shadow);
+                half3 cloudLight = lerp(shadowFloor, half3(1, 1, 1), cloudShade);
+                half3 atten = min(castLight, cloudLight) * light.distanceAttenuation;
                 // Thin cloth: the lit side reflects, the far side receives what gets through
                 float thickness = 1.0 + 1.2 * doubled;
                 half trans = _Translucency * exp(-(thickness - 1.0) * 1.1);
@@ -727,18 +751,31 @@ Shader "SailingGame/SailCanvas"
                 float front = saturate((NdotL + _Wrap) / (1.0 + _Wrap));
                 front *= smoothstep(0.0, 0.3, front);             // smooth start of the wrap (no kink), full cosine above it
                 float back = saturate(-NdotL);
+                // Worn single-layer canvas varies in how much sunlight it passes. Reuse the broad cloth pattern.
+                float thinCloth = (1.0 - doubled) * plain;
+                float wearPattern = clamp((stains - 0.5) * 4.0, -1.0, 1.0);
+                float solarTrans = trans * (1.0 + thinCloth * _SailCanvasLook.x) * (1.0 + thinCloth * _SailCanvasLook.y * wearPattern);
                 float toSun = saturate(dot(-V, light.direction));
-                float glow = 1.0 + _ForwardGlow * pow(toSun, 6.0);
+                float glow = 1.0 + _ForwardGlow * (1.0 + thinCloth * _SailCanvasLook.w) * pow(toSun, 6.0);
                 // White cloth also scatters sunlight inside the weave: a share of it whatever the angle
-                half3 direct = albedo * (front + _Scatter) + albedo * _TransColor.rgb * (back * trans * glow);
                 half3 sheen = _Sheen * pow(1.0 - saturate(dot(N, V)), 5.0) * saturate(NdotL);
-                half3 color = (direct + sheen) * light.color * atten;
+                half3 sunlightAtCloth = light.color * atten;
+                half3 transmittedSun = _TransColor.rgb * sunlightAtCloth;
+                half transmittedLuma = Luminance(transmittedSun);
+                transmittedSun = lerp(transmittedSun, transmittedLuma.xxx, _SailCanvasOptics.y);
+                half3 reflectedSun = (albedo * front + sheen) * (1.0 - _SailCanvasOptics.z) + albedo * _Scatter;
+                half3 color = reflectedSun * sunlightAtCloth
+                            + albedo * transmittedSun * (back * solarTrans * glow);
 
                 // Sky light on this side, and a little through the cloth from the other
                 // (the side away from the sun sees less sky: the sail's own body and the rig block part of it)
-                half shade = lerp(_ShadeSide, 1.0, smoothstep(-0.3, 0.3, sideL));
+                half shade = lerp(_ShadeSide, 1.0, sunlitSide);
                 half3 ambient = (SampleSH(N) * albedo * shade + SampleSH(-N) * albedo * _TransColor.rgb * (trans * 0.3)) * _SkyLight;
-                color += ambient;
+                // Sky fill can wash out cast shadows on either side of the canvas.
+                half sunlight = saturate(max(light.color.r, max(light.color.g, light.color.b)) * light.distanceAttenuation);
+                half maskedSky = (1.0 - shadow) * cloudShade * sunlight;
+                half skyAbsorption = lerp(0.30, 0.10, sunlitSide);
+                color += ambient * (1.0 - skyAbsorption * shadowDepth * maskedSky);
 
                 // Gun flashes and fires at night, and her own ship's lanterns: on this side, and through the cloth from the other
                 float3 glowSum = 0.0;
