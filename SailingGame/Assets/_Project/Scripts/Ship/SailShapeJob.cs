@@ -296,7 +296,7 @@ namespace SailingGame.Ship
 
             // --- hanging (set .. gathered)
             float halfWidth = math.lerp(f.w0, f.w1, a);
-            float halfHere = math.lerp(halfWidth, f.w0 * math.lerp(1f, 0.72f, a), gu);
+            float halfHere = math.lerp(halfWidth, f.w0 * math.lerp(1f, GatheredFootWidthShare, a), gu);
             // The arc of the column (ColumnOf), down from the yard and out from it
             math.sincos(col.from - col.turn * a, out float sn, out float cs);
             float pinned = a * col.corner;
@@ -580,6 +580,7 @@ namespace SailingGame.Ship
 
         /// <summary>How far under the yard a clewed-up sail's foot comes where a line holds it, m.</summary>
         const float FootUnderYard = 0.35f;
+        const float GatheredFootWidthShare = 0.72f;
 
         /// <summary>A point of the roll on the yard: t = 0 core .. 1 the outer turn (meets the yard), u across the sail.</summary>
         static float3 RollPoint(in SailFrame f, float t, in Column col)
@@ -595,7 +596,11 @@ namespace SailingGame.Ship
                 float depth = col.rollDepth * layer * math.lerp(1f, Lump(u, th, f.phase), 0.18f);
                 float down = 0.57f * (1f - cs) * depth;
                 float fore = f.bowSign * (0.30f * sn + 0.07f * (1f - cs)) * depth;
-                return new float3(f.p0.x + u * f.rollHalf, f.p0.y - down, f.p0.z + fore);
+                // The foot is already gathered inward when it enters the core. Keep its axial position and let
+                // the wider outer cloth wrap around it, all the way to the yardarms at the head.
+                float coreX = col.u * (f.w0 * GatheredFootWidthShare);
+                float rollX = math.lerp(coreX, u * f.rollHalf, math.smoothstep(0f, 0.72f, t));
+                return new float3(f.p0.x + rollX, f.p0.y - down, f.p0.z + fore);
             }
             float bunt = 0.5f + 0.5f * math.sqrt(math.max(1f - u * u, 0f));     // fatter in the middle (the bunt)
             // e1 points from the roll's middle to the yard, e2 across it
