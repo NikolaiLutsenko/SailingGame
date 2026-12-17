@@ -145,6 +145,89 @@ namespace SailingGame.Ship
             }
         }
 
+        // Measure both ends in world space: hull heave, roll and changes to the yard itself all reach the cloth.
+        const float YardSampleInterval = 0.028f;
+        const float YardPulseInterval = 0.35f;
+        const float YardPulseLifetime = 0.70f;
+        float yardSampleTime = float.NegativeInfinity;
+        YardMotion[] yardMotion;
+
+        struct YardMotion
+        {
+            public Vector3 left, right, leftSpeed, rightSpeed;
+            public bool ready, armed;
+            public Vector2 latest, previous;   // start time, signed height in metres
+        }
+
+        void SampleYardMotion(float time)
+        {
+            float dt = time - yardSampleTime;
+            if (dt < YardSampleInterval) return;
+            yardSampleTime = time;
+            yardMotion ??= new YardMotion[sails.Length];
+            float follow = 1f - Mathf.Exp(-dt / 0.11f);
+            for (int i = 0; i < sails.Length; i++)
+            {
+                var s = sails[i];
+                if (s.kind != SailKind.Square || s.frame == null || frozen[i]) continue;
+                ref var motion = ref yardMotion[i];
+                Vector3 span = new Vector3(s.w0, 0f, 0f);
+                Vector3 left = s.frame.TransformPoint(s.p0 - span);
+                Vector3 right = s.frame.TransformPoint(s.p0 + span);
+                Vector3 dl = left - motion.left, dr = right - motion.right;
+                motion.left = left;
+                motion.right = right;
+                if (dt > 0.15f || dl.sqrMagnitude > 9f || dr.sqrMagnitude > 9f)
+                {
+                    motion.ready = false;
+                    motion.latest = motion.previous = Vector2.zero;
+                    continue;
+                }
+                Vector3 vl = dl / dt, vr = dr / dt;
+                if (!motion.ready)
+                {
+                    motion.leftSpeed = vl;
+                    motion.rightSpeed = vr;
+                    motion.ready = motion.armed = true;
+                    continue;
+                }
+                Vector3 fastLeft = vl - motion.leftSpeed, fastRight = vr - motion.rightSpeed;
+                motion.leftSpeed += fastLeft * follow;
+                motion.rightSpeed += fastRight * follow;
+                Vector3 fast = fastLeft.sqrMagnitude >= fastRight.sqrMagnitude ? fastLeft : fastRight;
+                float speed = fast.magnitude;
+                if (speed < 0.16f) motion.armed = true;
+                if (!motion.armed || speed < 0.26f || Shown(i) < 0.80f) continue;
+                motion.armed = false;
+                if (motion.latest.y != 0f && time - motion.latest.x < YardPulseInterval) continue;
+
+                // Normal movement leaves the cloth behind the yard. An in-plane jolt buckles it toward its belly.
+                float normal = Vector3.Dot(fast, s.frame.forward) * hull.bowSign;
+                float direction = Mathf.Abs(normal) >= 0.2f * speed ? -Mathf.Sign(normal) : 1f;
+                float height = Mathf.Lerp(0.20f, 0.60f, Mathf.InverseLerp(0.26f, 1.35f, speed));
+                motion.previous = motion.latest;
+                motion.latest = new Vector2(time, direction * height);
+            }
+        }
+
+        void SetYardPulses(int index, ref SailFrame f)
+        {
+            if (Still || SailingGame.Core.Looks.Off || yardMotion == null) return;
+            ref var motion = ref yardMotion[index];
+            float age = f.time - motion.latest.x;
+            if (motion.latest.y == 0f || age >= YardPulseLifetime) return;
+
+            // A backed or torn sail already has a distinct shape. Feed the impulse only through held canvas.
+            float loose = Mathf.Max(Mathf.Max(f.freeA, f.freeB), Mathf.Max(f.headA, f.headB));
+            float held = 1f - Mathf.SmoothStep(0f, 1f, Mathf.Max(loose, Mathf.Max(f.rags, limp[index])) * 2f);
+            float set = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.80f, 1f, f.deployed));
+            float scale = held * set * (1f - 0.75f * aback);
+            f.yardPulse = new Unity.Mathematics.float2(age, scale * motion.latest.y);
+            float previousAge = f.time - motion.previous.x;
+            if (previousAge < YardPulseLifetime)
+                f.yardPulsePrevious = new Unity.Mathematics.float2(previousAge, scale * motion.previous.y);
+        }
+
         /// <summary>
         /// Sail i on a yard knocked round or askew: the wind on its canvas as it stands, to the wind it would have on its yard
         /// braced as the others (1 = the same; less = edge on, it spills; below 0 = from the other side, it is pressed back).

@@ -791,6 +791,7 @@ namespace SailingGame.Ship
                 UpdateBellySprings(Time.deltaTime, Time.time);
             }
             TurnYards(Time.deltaTime);
+            if (!Still && !SailingGame.Core.Looks.Off) SampleYardMotion(Time.time);
             FadeKicks(Time.deltaTime);
             // The arena (MECHANICS.md M20.2): the canvas is shaped every n-th frame only. Balls are still tested against
             // it (RaycastSails reads these meshes), so it is not skipped — its shape is at most n frames old.
@@ -1179,6 +1180,7 @@ namespace SailingGame.Ship
             float sideLength = Mathf.Sqrt(height * height + (f.w1 - f.w0) * (f.w1 - f.w0));
             block.SetVector(SailCornerEdgesId, new Vector4(2f * f.w0, 2f * f.w1, sideLength, sideLength));
             PushShaderState(index, new Vector2(f.flowSign, 0.35f), 2f * Mathf.Max(f.w0, f.w1), height, deployed);
+            SetYardPulses(index, ref f);
             return f;
         }
 
@@ -1292,6 +1294,8 @@ namespace SailingGame.Ship
             // -30% of the drive) starts from this battle's heading and wind, not from where the last one ended
             shapedOnce = false;
             windFromScratch = true;
+            yardSampleTime = float.NegativeInfinity;
+            if (yardMotion != null) Array.Clear(yardMotion, 0, yardMotion.Length);
         }
         bool windFromScratch;
 
