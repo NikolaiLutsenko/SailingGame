@@ -1296,6 +1296,53 @@ namespace SailingGame.Ship
             return box.IntersectRay(new Ray(a, d / len), out float enter) && enter <= len;
         }
 
+        /// <summary>
+        /// #207: how deep the gaff sail's belly is now, m (0 furled; the deepest point is ~0.8 of it, to leeward) — the
+        /// ensign keeps its cloth off the spanker by it (ShipPennants.OffSpanker).
+        /// </summary>
+        public float GaffBellyNow(int i)
+        {
+            if (dyn == null || sails == null || i < 0 || i >= sails.Length || i >= dyn.Length || sails[i].kind != SailKind.Gaff) return 0f;
+            var s = sails[i];
+            return Mathf.Abs(foreAftBelly * Mathf.Max(Vector3.Distance(s.p0, s.p1), Vector3.Distance(s.p1, s.p2)) * SeenOut(i) * dyn[i]);
+        }
+
+        int[,] cornerVertex;
+
+        /// <summary>
+        /// #207: a corner of the gaff sail's canvas (2 = peak, 3 = clew, as <see cref="Sail.p2"/> / p3) where the canvas
+        /// has it now, world — for the ensign to hang along the canvas's leech (not the spars': the gaff and the boom reach
+        /// past the canvas, and the canvas bellies and twists off the drawn corners). The vertex is the canvas's nearest
+        /// to the drawn corner once it is fully set; false while it is not set.
+        /// </summary>
+        public bool GaffCornerNow(int i, int corner, out Vector3 world)
+        {
+            world = default;
+            if (meshes == null || renderers == null || i < 0 || i >= meshes.Length || renderers[i] == null || !renderers[i].enabled) return false;
+            if (sails[i].kind != SailKind.Gaff || (sailOut != null && Shown(i) < 0.99f)) return false;
+            var v = SailVerts(i);
+            if (v.Count == 0) return false;
+            if (cornerVertex == null || cornerVertex.GetLength(0) != meshes.Length)
+            {
+                cornerVertex = new int[meshes.Length, 4];
+                for (int k = 0; k < meshes.Length; k++) for (int c = 0; c < 4; c++) cornerVertex[k, c] = -1;
+            }
+            int idx = cornerVertex[i, corner];
+            if (idx < 0 || idx >= v.Count)
+            {
+                Vector3 drawn = corner == 0 ? sails[i].p0 : corner == 1 ? sails[i].p1 : corner == 2 ? sails[i].p2 : sails[i].p3;
+                float best = float.MaxValue;
+                for (int k = 0; k < v.Count; k++)
+                {
+                    float d = (v[k] - drawn).sqrMagnitude;
+                    if (d < best) { best = d; idx = k; }
+                }
+                cornerVertex[i, corner] = idx;
+            }
+            world = renderers[i].transform.TransformPoint(v[idx]);
+            return true;
+        }
+
         System.Collections.Generic.List<Vector3> SailVerts(int i)
         {
             if (hitVerts == null || hitVerts.Length != meshes.Length)

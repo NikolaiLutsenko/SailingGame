@@ -1,0 +1,697 @@
+{
+  "out_dir": "ArtSource/Flags/candidates",
+  "size": 2048,
+  "gen": 1280,
+  "prefix": "A highly detailed heraldic coat of arms, full heraldic achievement, perfectly symmetrical straight front view, centered with a wide empty margin all around, isolated on a flat plain pure white background, no shadow, no frame, no border, no text, no letters, no words, no motto ribbon. ",
+  "suffix": " Style: extremely intricate 18th century baroque state heraldry, densely detailed like a royal armorial manuscript, ornate acanthus leaf scrollwork and embossed gold relief, fine engraved hatching and ink linework, rich saturated heraldic tinctures, gilded gold with metallic highlights, tiny jewels, feathers and fur rendered strand by strand, every detail sharp and readable, clean silhouette against the white, game asset.",
+  "nations": {
+    "Solvera": {
+      "like": "Spain",
+      "ua": "Королівство Еспарія",
+      "arms": {
+        "v1": "An oval shield quartered: a golden three-towered castle on crimson, a crimson rampant lion crowned gold on silver, a golden radiant sun on crimson, golden and crimson vertical pallets. Topped by a heavy closed royal crown with arches, pearls and rubies. Flanked by two ornate golden columns each wrapped with a crimson ribbon and topped by a small crown. A golden fleece pendant hangs below the shield on a chain of golden links.",
+        "v2": "A single-headed black eagle with a golden halo, wings spread wide, holding on its chest an oval shield quartered with a golden castle on crimson and a crimson lion on silver, a small pomegranate at the base. A closed royal crown above the eagle. A golden radiant sun glory behind everything.",
+        "v3": "A crimson and gold shield with a golden castle and a golden radiant sun with a calm face above it, surrounded by a collar of golden links with a golden ram fleece pendant, crowned with a tall closed royal crown, supported by two rampant golden lions standing on a crimson and gold scrollwork base."
+      },
+      "seed": 1001,
+      "flags": {
+        "a": {
+          "field": [
+            {
+              "type": "stripes",
+              "colors": [
+                "#b3121f",
+                "#f1bf1a",
+                "#b3121f"
+              ],
+              "weights": [
+                1,
+                2,
+                1
+              ]
+            }
+          ],
+          "arms": {
+            "cx": 0.36,
+            "cy": 0.5,
+            "h": 0.62
+          }
+        },
+        "b": {
+          "field": [
+            {
+              "type": "stripes",
+              "colors": [
+                "#f4efe3"
+              ]
+            },
+            {
+              "type": "saltire",
+              "color": "#b3121f",
+              "width": 0.09
+            }
+          ],
+          "arms": {
+            "cx": 0.5,
+            "cy": 0.5,
+            "h": 0.6
+          }
+        },
+        "c": {
+          "field": [
+            {
+              "type": "stripes",
+              "colors": [
+                "#b3121f",
+                "#f1bf1a",
+                "#b3121f",
+                "#f1bf1a",
+                "#b3121f"
+              ]
+            }
+          ],
+          "arms": null
+        }
+      },
+      "chosen": {
+        "arms": "v1",
+        "flag": "a"
+      },
+      "game_nation": "Spain"
+    },
+    "Albria": {
+      "like": "Britain",
+      "ua": "Королівство Бритонія",
+      "arms": {
+        "v1": "A quartered shield: three golden sea-lions (lion front, fish tail) on red, a red lion rampant on gold inside a thin double border, a golden three-masted galleon on deep blue, a silver stag on green. The shield is encircled by a plain dark blue garter belt with a golden buckle, topped by a royal crown and a crowned golden lion crest. Supported by a crowned golden lion on the left and a white stag with golden antlers and a golden collar on the right, standing on a grassy mound with red roses and purple thistles.",
+        "v2": "A deep blue shield with a golden three-masted galleon on silver waves, a red chief with three golden lions passant, encircled by a plain dark blue garter belt, topped by a royal crown. Supported by two golden sea-lions (lion front, fish tail) holding tridents, standing on stylized sea waves. No lilies.",
+        "v3": "A red shield with three golden lions passant guardant, a blue border strewn with golden anchors, surrounded by a dark blue mantle lined with ermine, a royal crown above, supported by a golden lion and a white stag, red roses at the base."
+      },
+      "seed": 2001,
+      "flags": {
+        "a": {
+          "field": [
+            {
+              "type": "stripes",
+              "colors": [
+                "#1b2a5c"
+              ]
+            },
+            {
+              "type": "cross",
+              "color": "#f4efe3",
+              "width": 0.3
+            },
+            {
+              "type": "cross",
+              "color": "#b3121f",
+              "width": 0.18
+            },
+            {
+              "type": "disc",
+              "color": "#f4efe3",
+              "r": 0.34
+            },
+            {
+              "type": "disc",
+              "color": "#b3121f",
+              "r": 0.31
+            },
+            {
+              "type": "disc",
+              "color": "#f4efe3",
+              "r": 0.295
+            }
+          ],
+          "arms": {
+            "cx": 0.5,
+            "cy": 0.5,
+            "h": 0.5
+          }
+        },
+        "b": {
+          "field": [
+            {
+              "type": "persaltire",
+              "colors": [
+                "#b3121f",
+                "#1b2a5c"
+              ]
+            },
+            {
+              "type": "saltire",
+              "color": "#f4efe3",
+              "width": 0.13
+            }
+          ],
+          "arms": {
+            "cx": 0.5,
+            "cy": 0.5,
+            "h": 0.6
+          }
+        },
+        "c": {
+          "field": [
+            {
+              "type": "stripes",
+              "colors": [
+                "#b3121f"
+              ]
+            },
+            {
+              "type": "canton",
+              "w": 0.42,
+              "h": 0.5,
+              "bg": "#1b2a5c",
+              "layers": [
+                {
+                  "type": "saltire",
+                  "color": "#f4efe3",
+                  "width": 0.2
+                }
+              ]
+            }
+          ],
+          "arms": {
+            "cx": 0.71,
+            "cy": 0.58,
+            "h": 0.56
+          }
+        },
+        "d": {
+          "field": [
+            {
+              "type": "stripes",
+              "colors": [
+                "#f4efe3"
+              ]
+            },
+            {
+              "type": "cross",
+              "color": "#b3121f",
+              "width": 0.26,
+              "cx": 0.36
+            },
+            {
+              "type": "cross",
+              "color": "#1b2a5c",
+              "width": 0.16,
+              "cx": 0.36
+            }
+          ],
+          "arms": null
+        },
+        "e": {
+          "field": [
+            {
+              "type": "stripes",
+              "colors": [
+                "#1b2a5c",
+                "#b3121f",
+                "#1b2a5c"
+              ],
+              "weights": [
+                1,
+                2,
+                1
+              ]
+            },
+            {
+              "type": "border",
+              "color": "#f1bf1a",
+              "width": 0.0
+            }
+          ],
+          "arms": {
+            "cx": 0.5,
+            "cy": 0.5,
+            "h": 0.58
+          }
+        },
+        "f": {
+          "field": [
+            {
+              "type": "stripes",
+              "colors": [
+                "#f4efe3"
+              ]
+            },
+            {
+              "type": "border",
+              "color": "#b3121f",
+              "width": 0.1
+            },
+            {
+              "type": "canton",
+              "w": 0.42,
+              "h": 0.5,
+              "bg": "#1b2a5c",
+              "layers": [
+                {
+                  "type": "cross",
+                  "color": "#f4efe3",
+                  "width": 0.24
+                },
+                {
+                  "type": "cross",
+                  "color": "#b3121f",
+                  "width": 0.13
+                }
+              ]
+            }
+          ],
+          "arms": {
+            "cx": 0.68,
+            "cy": 0.6,
+            "h": 0.52
+          }
+        }
+      },
+      "chosen": {
+        "arms": "v3",
+        "flag": "a"
+      },
+      "game_nation": "England"
+    },
+    "Westmark": {
+      "like": "USA",
+      "ua": "Сполучені Штати Амерії",
+      "arms": {
+        "v1": "A fierce white-headed sea eagle with wings spread wide, clutching an olive branch in the right talons and a ship's anchor in the left. On its chest a shield with vertical red and white stripes under a blue chief with a row of silver stars. Above its head a ring of thirteen silver stars inside a glory of golden rays and soft clouds. No crown, a republic: the ring of stars is the only thing above the eagle.",
+        "v2": "A shield with red and white vertical stripes and a blue chief with silver stars, a golden ship's wheel behind the shield, two crossed anchors and an olive branch and an oak branch, a white-headed sea eagle perched on top of the shield with wings raised, a ring of silver stars around everything. No crown, no people, no faces.",
+        "v3": "A round seal-like emblem: a white-headed eagle with spread wings above a sailing frigate on blue sea, a red and white striped shield on the eagle's chest, a wreath of oak and olive branches around, a ring of thirteen silver stars on a blue band. No crown, a republic."
+      },
+      "seed": 3001,
+      "flags": {
+        "a": {
+          "field": [
+            {
+              "type": "stripes",
+              "colors": [
+                "#b3121f",
+                "#f4efe3",
+                "#b3121f",
+                "#f4efe3",
+                "#b3121f",
+                "#f4efe3",
+                "#b3121f",
+                "#f4efe3",
+                "#b3121f",
+                "#f4efe3",
+                "#b3121f",
+                "#f4efe3",
+                "#b3121f"
+              ]
+            },
+            {
+              "type": "canton",
+              "w": 0.42,
+              "h": 0.5384615384615384,
+              "bg": "#1b2a5c",
+              "layers": [
+                {
+                  "type": "stars",
+                  "n": 13,
+                  "ring": 0.34,
+                  "size": 0.075,
+                  "color": "#f4efe3"
+                }
+              ]
+            }
+          ],
+          "arms": null
+        },
+        "b": {
+          "field": [
+            {
+              "type": "stripes",
+              "colors": [
+                "#b3121f",
+                "#f4efe3",
+                "#b3121f",
+                "#f4efe3",
+                "#b3121f",
+                "#f4efe3",
+                "#b3121f",
+                "#f4efe3",
+                "#b3121f",
+                "#f4efe3",
+                "#b3121f",
+                "#f4efe3",
+                "#b3121f"
+              ]
+            },
+            {
+              "type": "canton",
+              "w": 0.42,
+              "h": 0.5384615384615384,
+              "bg": "#1b2a5c",
+              "layers": []
+            }
+          ],
+          "arms": {
+            "cx": 0.21,
+            "cy": 0.27,
+            "h": 0.5
+          }
+        },
+        "c": {
+          "field": [
+            {
+              "type": "vstripes",
+              "colors": [
+                "#b3121f",
+                "#f4efe3",
+                "#b3121f",
+                "#f4efe3",
+                "#b3121f",
+                "#f4efe3",
+                "#b3121f",
+                "#f4efe3",
+                "#b3121f"
+              ]
+            },
+            {
+              "type": "canton",
+              "w": 0.42,
+              "h": 0.5,
+              "bg": "#f4efe3",
+              "layers": []
+            }
+          ],
+          "arms": {
+            "cx": 0.21,
+            "cy": 0.25,
+            "h": 0.46
+          }
+        }
+      },
+      "chosen": {
+        "arms": "v2",
+        "flag": "b"
+      },
+      "game_nation": "USA"
+    },
+    "Merland": {
+      "like": "Netherlands",
+      "ua": "Республіка Нідерія",
+      "arms": {
+        "v1": "A deep blue shield strewn with small golden rectangles, a golden crowned lion rampant with red tongue and claws holding a raised silver sword in one paw and a golden anchor in the other. A royal crown on top of the shield. Supported by two golden crowned lions standing on an orange and gold scrollwork base.",
+        "v2": "A golden crowned lion rampant rising from stylized blue and white sea waves, holding a silver sword and a sheaf of seven golden wheat ears, on an orange shield with a blue border, topped by a crown, surrounded by orange tree branches with oranges.",
+        "v3": "A blue shield with a golden lion rampant holding an anchor, under a red cap of liberty on a spear above the shield, supported by two maidens in classical robes, one holding a golden anchor, the other a cornucopia, standing on a seashore scrollwork base."
+      },
+      "seed": 4001,
+      "flags": {
+        "a": {
+          "field": [
+            {
+              "type": "stripes",
+              "colors": [
+                "#e8761c",
+                "#f4efe3",
+                "#1f4fa0"
+              ]
+            }
+          ],
+          "arms": {
+            "cx": 0.5,
+            "cy": 0.5,
+            "h": 0.6
+          }
+        },
+        "b": {
+          "field": [
+            {
+              "type": "stripes",
+              "colors": [
+                "#b3121f",
+                "#f4efe3",
+                "#1f4fa0"
+              ]
+            }
+          ],
+          "arms": {
+            "cx": 0.5,
+            "cy": 0.5,
+            "h": 0.6
+          }
+        },
+        "c": {
+          "field": [
+            {
+              "type": "stripes",
+              "colors": [
+                "#e8761c",
+                "#f4efe3",
+                "#1f4fa0"
+              ]
+            }
+          ],
+          "arms": null
+        }
+      },
+      "chosen": {
+        "arms": "v2",
+        "flag": "b"
+      },
+      "game_nation": "Netherlands"
+    },
+    "Borealia": {
+      "like": "Russian Empire",
+      "ua": "Імперія Росланд",
+      "arms": {
+        "v1": "A golden shield with a black eagle with a single head, wings spread, golden beak and claws, holding a golden sceptre and a golden orb, three imperial crowns above the head connected by a blue ribbon. On the eagle's chest a red shield with a silver knight on a white horse spearing a black serpent. A chain of a chivalric order with a blue saltire badge around the chest shield.",
+        "v2": "A black crowned griffin rampant with golden wings on a golden shield, under a large imperial crown with a cross and two mitre arches, inside an imperial ermine mantle with golden tassels, a blue saltire order badge hanging below.",
+        "v3": "A golden imperial crown above a black eagle with spread wings holding crossed golden anchors in its talons, a small red shield with a silver knight on its chest, wings decorated with small shields of provinces, a golden laurel wreath behind."
+      },
+      "seed": 5001,
+      "flags": {
+        "a": {
+          "field": [
+            {
+              "type": "stripes",
+              "colors": [
+                "#141414",
+                "#f0b616",
+                "#f4efe3"
+              ]
+            }
+          ],
+          "arms": {
+            "cx": 0.5,
+            "cy": 0.5,
+            "h": 0.62
+          }
+        },
+        "b": {
+          "field": [
+            {
+              "type": "stripes",
+              "colors": [
+                "#f0b616"
+              ]
+            }
+          ],
+          "arms": {
+            "cx": 0.5,
+            "cy": 0.5,
+            "h": 0.78
+          },
+          "wear": 0.5
+        },
+        "c": {
+          "field": [
+            {
+              "type": "stripes",
+              "colors": [
+                "#f0b616"
+              ]
+            },
+            {
+              "type": "saltire",
+              "color": "#141414",
+              "width": 0.14
+            },
+            {
+              "type": "disc",
+              "color": "#141414",
+              "r": 0.36
+            },
+            {
+              "type": "disc",
+              "color": "#f0b616",
+              "r": 0.33
+            }
+          ],
+          "arms": {
+            "cx": 0.5,
+            "cy": 0.5,
+            "h": 0.56
+          }
+        },
+        "d": {
+          "field": [
+            {
+              "type": "stripes",
+              "colors": [
+                "#f0b616"
+              ]
+            },
+            {
+              "type": "border",
+              "color": "#141414",
+              "width": 0.1
+            },
+            {
+              "type": "border",
+              "color": "#f4efe3",
+              "width": 0.04
+            },
+            {
+              "type": "border",
+              "color": "#141414",
+              "width": 0.02
+            }
+          ],
+          "arms": {
+            "cx": 0.5,
+            "cy": 0.5,
+            "h": 0.66
+          }
+        },
+        "e": {
+          "field": [
+            {
+              "type": "stripes",
+              "colors": [
+                "#f4efe3"
+              ]
+            },
+            {
+              "type": "saltire",
+              "color": "#f0b616",
+              "width": 0.2
+            },
+            {
+              "type": "saltire",
+              "color": "#141414",
+              "width": 0.12
+            }
+          ],
+          "arms": {
+            "cx": 0.5,
+            "cy": 0.5,
+            "h": 0.56
+          }
+        },
+        "f": {
+          "field": [
+            {
+              "type": "stripes",
+              "colors": [
+                "#141414",
+                "#f0b616",
+                "#f4efe3"
+              ]
+            },
+            {
+              "type": "canton",
+              "w": 0.4,
+              "h": 0.6,
+              "bg": "#f0b616",
+              "layers": []
+            }
+          ],
+          "arms": {
+            "cx": 0.2,
+            "cy": 0.3,
+            "h": 0.52
+          }
+        }
+      },
+      "chosen": {
+        "arms": "v2",
+        "flag": "b"
+      },
+      "game_nation": "Russia"
+    },
+    "Lyseria": {
+      "like": "France",
+      "ua": "Королівство Франсія",
+      "arms": {
+        "v1": "An oval royal blue shield with three golden stylized iris flowers (two above one), topped by a royal crown with lily finials, surrounded by two chivalric order collars, under a royal blue pavilion mantle strewn with small golden iris flowers and lined with ermine, crowned with a golden dome crown.",
+        "v2": "A royal blue shield with three golden stylized iris flowers, a royal crown above, supported by two white herons with golden crowns around their necks, standing on a golden scrollwork base with laurel branches.",
+        "v3": "Two oval shields side by side, one royal blue with three golden iris flowers and one red with a golden chain net, under one royal crown, surrounded by a collar of golden shells and a collar with a dove pendant, palm and laurel branches below."
+      },
+      "seed": 6001,
+      "flags": {
+        "a": {
+          "field": [
+            {
+              "type": "stripes",
+              "colors": [
+                "#f4efe3"
+              ]
+            }
+          ],
+          "arms": {
+            "cx": 0.5,
+            "cy": 0.5,
+            "h": 0.66
+          }
+        },
+        "b": {
+          "field": [
+            {
+              "type": "vstripes",
+              "colors": [
+                "#16348c",
+                "#f4efe3",
+                "#16348c"
+              ],
+              "weights": [
+                1,
+                2,
+                1
+              ]
+            }
+          ],
+          "arms": {
+            "cx": 0.5,
+            "cy": 0.5,
+            "h": 0.62
+          }
+        },
+        "c": {
+          "field": [
+            {
+              "type": "stripes",
+              "colors": [
+                "#f4efe3"
+              ]
+            },
+            {
+              "type": "border",
+              "color": "#16348c",
+              "width": 0.09
+            }
+          ],
+          "arms": {
+            "cx": 0.5,
+            "cy": 0.5,
+            "h": 0.62
+          }
+        }
+      },
+      "chosen": {
+        "arms": "v1",
+        "flag": "b"
+      },
+      "game_nation": "France"
+    }
+  },
+  "export": {
+    "ensigns": "SailingGame/Assets/_Project/Art/Ensigns/Resources/Ensigns",
+    "arms": "SailingGame/Assets/_Project/Art/Heraldry"
+  }
+}

@@ -158,6 +158,13 @@ namespace SailingGame.World
                 Application.Quit();
                 yield break;
             }
+            // -captureEnemyPanel (#193): the panel under the picked enemy, near and far and at its sizes, shot, then quit
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureEnemyPanel") >= 0)
+            {
+                yield return EnemyPanelCapture.Run();
+                Application.Quit();
+                yield break;
+            }
             // -captureHull (#187): the hull in parts — the status panel in the game's own view; then quit, or with
             // -captureShip go on to her close views with her parts battered
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureHull") >= 0)
