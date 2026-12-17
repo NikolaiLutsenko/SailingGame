@@ -379,7 +379,12 @@ namespace SailingGame.UI
 
         static void Flag(Component ship, int nation)
         {
-            var p = ship != null ? ship.GetComponent<ShipPennants>() : null;
+            if (ship == null) return;
+            // A bot that has not been in a battle yet is switched off and has never woken, and her pennants are added
+            // as she wakes (ShipMasts.Awake): there was nothing to give the flag to, and she flew her own country's in
+            // her first battle (the user: "different flags inside one side"). Added here, the flag waits for her Start
+            var p = ship.GetComponent<ShipPennants>();
+            if (p == null) p = ship.gameObject.AddComponent<ShipPennants>();
             if (p != null) p.SetFlag(nation > 0 ? (Nation)nation : (Nation?)null);
         }
 
