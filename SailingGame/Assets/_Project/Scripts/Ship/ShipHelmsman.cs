@@ -11,7 +11,8 @@ namespace SailingGame.Ship
     /// side the man takes it low with bent knees and drives it up over his shoulders. Each man's body follows the height
     /// of the handle he holds, so the wheel itself decides who pulls and who pushes. With the wheel still both stand
     /// upright, turned more to the bow, hold a handle between belt and chin, shift from foot to foot and look about.
-    /// No animation clips: the bones are posed here every frame from where the handles are.
+    /// No animation clips: the bones are posed here from where the handles are: every frame close by while the wheel turns,
+    /// else so many times a second and only in the view (CrewPace, #236); between, the men ride the ship.
     /// Looks only: nothing reads it, the arena (Looks.Off) never makes the figures.
     /// Added by ShipHelmWheel on every ship that has a wheel of its own. The figures are not children of the ship (the
     /// ship's own scans of its renderers must not find them); they are put in place each frame.
@@ -64,12 +65,13 @@ namespace SailingGame.Ship
         // m from the camera. The file holds the figure three times on one skeleton (export_crew.py): 14.9k, 4.5k and 2.5k
         // triangles; one of them is drawn. At 150 m a man is a dozen pixels tall
         const float FullWithin = 25f, MiddleWithin = 70f, HideBeyond = 150f;
-        const float ShadowWithin = 60f;
+        const float HandSlip = 0.3f;            // degrees the wheel turns from under the hands before the men are posed again close by: 5 mm
         const float Hysteresis = 1.08f;         // a level is left this much farther than it is entered: no flicker on the border
 
         class Hand
         {
             public Transform upper, fore, hand, f1, f2, f3, t1, t2;
+            public CrewFingers fingers;
             public Quaternion palmFrameInv;     // hand rotation = LookRotation(fingers, palm normal) * this
             public Vector3 dirLocal, palmLocal;
             public float l1, l2, side, slot;    // side: +1 his left hand, -1 his right one; slot: its place on a handle, m beyond the rim
@@ -94,7 +96,12 @@ namespace SailingGame.Ship
         Man[] men = new Man[0];                 // abaft: port, starboard; a ship of the line also before the wheel: port, starboard
         bool made, tried;
         float radius, halfSpacing, wheelScale = 1f;
-        Quaternion wheelWas;
+        Quaternion wheelWas;                    // when the men were posed last
+        readonly CrewPace pace = new CrewPace(0);
+        readonly CrewShadows shadows = new CrewShadows();
+
+        /// <summary>Figures drawn now.</summary>
+        public int MenShown { get { int n = 0; foreach (var m in men) if (m.figure.activeSelf) n++; return n; } }
 
         // the ship's directions this frame
         Vector3 bow, up, port;
@@ -108,24 +115,56 @@ namespace SailingGame.Ship
         {
             if (Looks.Off) return;
             var cam = Camera.main;
-            Tick(Time.deltaTime, cam != null && wheel != null ? (cam.transform.position - wheel.position).magnitude : 0f);
+            using var _ = PerfTimer.Measure("Helmsmen");
+            Tick(Time.deltaTime, cam != null && wheel != null ? (cam.transform.position - wheel.position).magnitude : 0f,
+                 Time.unscaledDeltaTime, wheel == null || Crew.Sees(cam, wheel.position, 4f));
         }
 
-        /// <summary>One frame of all the men, seen from `far` metres (LateUpdate calls it; so does the editor's CrewPreview).</summary>
-        public void Tick(float dt, float far)
+        /// <summary>One frame of all the men, seen from `far` metres (LateUpdate calls it; so does the editor's CrewPreview).
+        /// `real`: s of the player's time, if the game's runs otherwise; `seen`: they are in the view.</summary>
+        public void Tick(float dt, float far, float real = -1f, bool seen = true)
         {
+            if (real < 0f) real = dt;
             if (!made)
             {
                 if (tried || !Spawn()) { tried = true; enabled = false; return; }
                 made = true;
             }
-            bool afloat = damage == null || (!damage.Foundering && !damage.Exploded);
+            bool afloat = (damage == null || (!damage.Foundering && !damage.Exploded)) && Crew.SweepShow != Crew.Sweep.Nobody;
+            shadows.Clear();
+            bool any = false, busy = Crew.SweepShow == Crew.Sweep.Fight;
+            for (int i = 0; i < men.Length; i++)
+            {
+                var m = men[i];
+                bool show = afloat && (damage == null || damage.Crew > i || !Application.isPlaying) && far <= HideBeyond * (m.figure.activeSelf ? Hysteresis : 1f);
+                if (m.figure.activeSelf != show) { m.figure.SetActive(show); if (show) pace.Hidden(); }
+                any |= show; busy |= m.Busy;
+            }
+            if (!any) { pace.Hidden(); WorstGap = 0f; shadows.Draw(default); return; }
+            float slipped = Quaternion.Angle(wheel.localRotation, wheelWas);
+            bool pose = pace.Due(dt, real, far, seen, busy || slipped > HandSlip, slipped > HandSlip, out float step, out bool renew);
+            if (pose) Pose(step, renew);
+            Matrix4x4 toWorld = transform.localToWorldMatrix, toShip = transform.worldToLocalMatrix;
+            foreach (var m in men)
+            {
+                if (!m.figure.activeSelf) continue;
+                m.Detail(far);
+                if (!pose) m.Ride();
+                else if (far < CrewShadow.Within * 1.2f) m.CastShadow(toShip);
+                else m.shadow.made = false;
+                if (far < CrewShadow.Within) shadows.Add(toWorld, m.shadow);
+            }
+            shadows.Draw(new Bounds(wheel.position, Vector3.one * 10f));
+        }
+
+        void Pose(float dt, bool renew)
+        {
             Frame();
             // how fast the port end of the wheel rises, degrees a second (the starboard end sinks as fast)
             Quaternion turned = wheel.localRotation * Quaternion.Inverse(wheelWas);
             wheelWas = wheel.localRotation;
             float rise = 0f;
-            if (dt > 1e-5f)
+            if (dt > 1e-5f && !renew)
             {
                 var parent = wheel.parent != null ? wheel.parent.rotation : Quaternion.identity;
                 Vector3 p = Quaternion.Inverse(parent) * port;
@@ -136,10 +175,8 @@ namespace SailingGame.Ship
             for (int i = 0; i < men.Length; i++)
             {
                 var m = men[i];
-                bool show = afloat && (damage == null || damage.Crew > i || !Application.isPlaying) && far <= HideBeyond * (m.figure.activeSelf ? Hysteresis : 1f);
-                if (m.figure.activeSelf != show) m.figure.SetActive(show);
-                if (!show) continue;
-                m.Detail(far);
+                if (!m.figure.activeSelf) continue;
+                if (renew) m.Renew();
                 m.Pose(dt, rise * m.side * m.end, wheelGone);
                 WorstGap = Mathf.Max(WorstGap, m.Gap);
             }
@@ -194,8 +231,8 @@ namespace SailingGame.Ship
             return true;
         }
 
-        void OnDisable() { foreach (var m in men) if (m != null && m.figure != null) m.figure.SetActive(false); }
-        void OnDestroy() { foreach (var m in men) if (m != null && m.figure != null) Destroy(m.figure); }
+        void OnDisable() { foreach (var m in men) if (m != null && m.figure != null) m.figure.SetActive(false); pace.Hidden(); }
+        void OnDestroy() { foreach (var m in men) if (m != null && m.figure != null) Destroy(m.figure); shadows.Destroy(); }
 
         /// <summary>One of the men. He knows only his own wheel and the way to it: for the forward pair "bow" is the stern, the whole
         /// figure is that of the after pair turned about.</summary>
@@ -213,10 +250,12 @@ namespace SailingGame.Ship
             public readonly Leg leftLeg = new Leg { side = 1f }, rightLeg = new Leg { side = -1f };
             public float Gap => Mathf.Max(left.gap, right.gap);
 
-            Transform[] bones;
+            Transform[] bones, posed;               // all; those a pose turns, the fingers aside
             SkinnedMeshRenderer[] levels;           // most triangles first
             int level = -1;
-            bool shadow = true;
+            public readonly CrewShadow shadow = new CrewShadow();
+            float ankleHeight;
+            Vector3 rideAt; Quaternion rideRot;     // the figure in the ship's space, for the frames it is not posed
             Quaternion[] bindLocal;
             Transform hips, spine, spine1, spine2, neck, head;
             Vector3 hipsBindLocal;
@@ -255,19 +294,34 @@ namespace SailingGame.Ship
 
             float Rand(float a, float b) => Mathf.Lerp(a, b, (float)rng.NextDouble());
 
-            /// <summary>Draws the copy of the figure that suits the distance, with a shadow only near.</summary>
+            public bool Busy => working || left.Moving || right.Moving || leftLeg.stepT >= 0f || rightLeg.stepT >= 0f;
+
+            /// <summary>Not posed this frame: he keeps his pose and goes with the ship.</summary>
+            public void Ride() => figure.transform.SetPositionAndRotation(o.transform.TransformPoint(rideAt), o.transform.rotation * rideRot);
+
+            public void CastShadow(in Matrix4x4 toShip) => shadow.Shape(toShip, o.up, ankleHeight,
+                CrewLimb.Of(leftLeg.upper, leftLeg.lower, leftLeg.foot), CrewLimb.Of(rightLeg.upper, rightLeg.lower, rightLeg.foot),
+                CrewLimb.Of(left.upper, left.fore, left.hand), CrewLimb.Of(right.upper, right.fore, right.hand),
+                head != null ? head.position : (left.upper.position + right.upper.position) * 0.5f + o.up * 0.12f);
+
+            /// <summary>Long unseen: he takes the wheel as at the start, where its handles are now.</summary>
+            public void Renew()
+            {
+                Frame();
+                working = false; rate = 0f; stillFor = 0f; pull = Vector3.zero;
+                left.miss = right.miss = Vector3.zero; left.moveT = right.moveT = -1f;
+                leftLeg.at = Stance(leftLeg, false); rightLeg.at = Stance(rightLeg, false); leftLeg.stepT = rightLeg.stepT = -1f;
+                FirstHold();
+            }
+
+            /// <summary>Draws the copy of the figure that suits the distance. The shadow is not the figure's own: CrewShadow.</summary>
             public void Detail(float far)
             {
                 int want = far < FullWithin * (level == 0 ? Hysteresis : 1f) ? 0 : far < MiddleWithin * (level <= 1 ? Hysteresis : 1f) ? 1 : 2;
                 want = Mathf.Min(want, levels.Length - 1);
-                bool wantShadow = far < ShadowWithin * (shadow ? Hysteresis : 1f);
-                if (want == level && wantShadow == shadow) return;
-                level = want; shadow = wantShadow;
-                for (int i = 0; i < levels.Length; i++)
-                {
-                    levels[i].enabled = i == level;
-                    levels[i].shadowCastingMode = shadow ? UnityEngine.Rendering.ShadowCastingMode.On : UnityEngine.Rendering.ShadowCastingMode.Off;
-                }
+                if (want == level) return;
+                level = want;
+                for (int i = 0; i < levels.Length; i++) levels[i].enabled = i == level;
             }
 
             public void Pose(float dt, float rise, bool wheelGone)
@@ -290,7 +344,8 @@ namespace SailingGame.Ship
                 var rot = Quaternion.LookRotation(face, o.up) * modelRotInv;
                 Vector3 stand = O - o.up * o.axle + outb * (o.radius + StandOut) - bow * StandBack;
                 figure.transform.SetPositionAndRotation(stand - rot * (anchor * scale), rot);
-                for (int i = 0; i < bones.Length; i++) bones[i].localRotation = bindLocal[i];
+                rideAt = o.transform.InverseTransformPoint(figure.transform.position); rideRot = Quaternion.Inverse(o.transform.rotation) * rot;
+                for (int i = 0; i < posed.Length; i++) posed[i].localRotation = bindLocal[i];
                 hips.localPosition = hipsBindLocal;
 
                 onWheel = Mathf.MoveTowards(onWheel, wheelGone ? 0f : 1f, dt / ArmsDownTime);
@@ -519,14 +574,7 @@ namespace SailingGame.Ship
 
                 // the four fingers close as one, round the handle; open on the way to another, half open when the arm hangs
                 float close = Mathf.Lerp(0.4f, grip, onWheel);
-                Vector3 K = Vector3.Cross(h.hand.rotation * h.dirLocal, h.hand.rotation * h.palmLocal);
-                Curl(h.f1, K, 58f * close); Curl(h.f2, K, 66f * close); Curl(h.f3, K, 42f * close);
-                Curl(h.t1, K, 20f * close); Curl(h.t2, K, 30f * close);
-            }
-
-            static void Curl(Transform bone, Vector3 axis, float degrees)
-            {
-                if (bone != null) bone.rotation = Quaternion.AngleAxis(degrees, axis) * bone.rotation;
+                h.fingers.Close(close);
             }
 
             /// <summary>Two bones from a toward t, the middle joint on the pole's side: the joint and the end really reached.</summary>
@@ -558,11 +606,10 @@ namespace SailingGame.Ship
                 {
                     if (material != null) r.sharedMaterial = material;
                     r.updateWhenOffscreen = false; r.skinnedMotionVectors = false;
+                    r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 }
 
                 bones = body.GetComponentsInChildren<Transform>();
-                bindLocal = new Quaternion[bones.Length];
-                for (int i = 0; i < bones.Length; i++) bindLocal[i] = bones[i].localRotation;
                 Transform crown = Bone("HeadTop_End"), lToe = Bone("LeftToeBase"), rToe = Bone("RightToeBase");
                 hips = Bone("Hips"); spine = Bone("Spine"); spine1 = Bone("Spine1"); spine2 = Bone("Spine2"); neck = Bone("Neck"); head = Bone("Head");
                 if (!ArmBones(left, "Left") || !ArmBones(right, "Right") || !LegBones(leftLeg, "Left") || !LegBones(rightLeg, "Right")
@@ -571,6 +618,10 @@ namespace SailingGame.Ship
                     Debug.LogWarning($"[Helmsman] {o.name}: {who.name} has no Mixamo skeleton (mixamorig:Hips, ...Arm, ...ForeArm, ...Hand, ...UpLeg, ...Leg, ...Foot)");
                     return false;
                 }
+
+                posed = System.Array.FindAll(new[] { hips, spine, spine1, spine2, neck, head, left.upper, left.fore, left.hand, right.upper, right.fore, right.hand,
+                    leftLeg.upper, leftLeg.lower, leftLeg.foot, rightLeg.upper, rightLeg.lower, rightLeg.foot }, b => b != null);
+                bindLocal = System.Array.ConvertAll(posed, b => b.localRotation);
 
                 // the figure's own up, forward and size, measured from its bones as it stands in the file
                 Vector3 upBind = crown.position - hips.position;
@@ -590,6 +641,7 @@ namespace SailingGame.Ship
                     fingers = (fingers - forwardBind * Vector3.Dot(fingers, forwardBind)).normalized;
                     h.dirLocal = Quaternion.Inverse(h.hand.rotation) * fingers;
                     h.palmFrameInv = Quaternion.Inverse(Quaternion.LookRotation(h.dirLocal, h.palmLocal));
+                    h.fingers = new CrewFingers(h.hand, h.dirLocal, h.palmLocal, h.f1, h.f2, h.f3, h.t1, h.t2);
                 }
                 foreach (var leg in new[] { leftLeg, rightLeg })
                 {
@@ -597,11 +649,18 @@ namespace SailingGame.Ship
                     leg.l2 = (leg.foot.position - leg.lower.position).magnitude * scale;
                     leg.at = Stance(leg, false);
                 }
+                ankleHeight = Vector3.Dot((leftLeg.foot.position + rightLeg.foot.position) * 0.5f - toes, upBind) * scale + who.sole;
                 hipsBindLocal = hips.localPosition;
                 figure.transform.localScale = Vector3.one * scale;
                 nextLook = Rand(2f, 6f); nextShift = Rand(3f, 9f);
 
-                // first hold: a handle each if two are in reach, else both on the one
+                FirstHold();
+                return true;
+            }
+
+            /// <summary>A handle each if two are in reach, else both on the one.</summary>
+            void FirstHold()
+            {
                 outb = port * side;
                 right.spoke = -1; left.spoke = -1;
                 right.spoke = Mathf.Max(Choose(right, left, false), 0); right.local = o.HandlePoint(right.spoke, right.slot, O);
@@ -609,7 +668,6 @@ namespace SailingGame.Ship
                 left.spoke = second >= 0 && o.Height(o.wheel.TransformPoint(o.HandlePoint(second, left.slot, O))) >= GrabLow ? second : right.spoke;
                 left.local = o.HandlePoint(left.spoke, left.slot, O);
                 right.height = left.height = 1.2f;
-                return true;
             }
 
             Transform Bone(string n)

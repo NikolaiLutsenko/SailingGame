@@ -26,25 +26,26 @@ namespace SailingGame.Combat
     /// shot; in the last seconds of the reload two haul the side tackles pull by pull with the gun's own steps while the
     /// captain shoves the carriage; then they stand clear, the captain with the lanyard. Every man has his own lag, size
     /// and habits, so no two crews move alike; the pulls and the flinch are together because the gun makes them so.
-    /// No animation clips: the bones are posed here every frame (CrewRig), the feet step after the place a man is wanted at.
+    /// No animation clips: the bones are posed here (CrewRig), so many times a second and only in the camera's view (#236);
+    /// between, a man keeps his pose and rides the ship. The feet step after the place a man is wanted at.
     /// Looks only: nothing reads it, the arena (Looks.Off) never makes the figures.
     /// Added by ShipCannons. Works for any ship: all sizes are measured from the gun.
     /// </summary>
     [DefaultExecutionOrder(150)]   // after ShipCannons has moved the guns
     public class ShipGunCrews : MonoBehaviour
     {
-        // m from the camera: the copies of a figure (most triangles first), no figures at all, no shadows, no gear in the hands
+        // m from the camera: the copies of a figure (most triangles first), no figures at all, no gear in the hands
         static readonly float[] LevelWithin = { 25f, 70f, 150f };
-        const float HideBeyond = 250f, ShadowWithin = 60f, GearWithin = 130f, Hysteresis = 1.08f;
-        const float EngagedLinger = 40f;        // s a side keeps its whole crews after its last shot or reload
+        const float HideBeyond = 250f, GearWithin = 130f, Hysteresis = 1.08f;
+        const float EngagedLinger = 40f;        // s the captains of a side stay at their guns, lanyard in hand, after its last shot or reload
         const float Flinch = 0.9f;              // s after the shot before the work starts
         const float SightTime = 1.7f;           // s the captain sights along the barrel when the gun is out
         const float Brace = 0.3f;               // s before the shot the men know it comes ("Fire!")
         const float SameLevel = 1.0f;           // m: guns of one deck differ in height by the sheer, less than this
         const float Balance = 0.3f;             // share of the ship's heel a man's body stands against
 
-        /// <summary>The editor's preview (CrewPreview) draws the gear as objects: instanced draws do not reach its pictures.</summary>
-        public static bool GearAsObjects;
+        /// <summary>Figures drawn now.</summary>
+        public int MenShown { get { int n = 0; foreach (var st in stations) foreach (var m in st.men) if (m.rig.Shown) n++; return n; } }
 
         ShipCannons cannons;
         ShipDamage damage;
@@ -73,7 +74,7 @@ namespace SailingGame.Combat
             if (cam == null) return;
             using var _ = PerfTimer.Measure("GunCrews");
             fromGuns ??= FromGuns;
-            Tick(Time.deltaTime, cam.transform.position, fromGuns);
+            Tick(Time.deltaTime, cam.transform.position, fromGuns, Time.unscaledDeltaTime, cam);
         }
 
         GunCycle FromGuns(int i)
@@ -86,31 +87,43 @@ namespace SailingGame.Combat
             int s = (int)cannons.cannons[i].side;
             if (c.left > 0f || !float.IsNaN(c.firesIn)) engagedUntil[s] = Time.time + EngagedLinger;
             c.engaged = Time.time < engagedUntil[s];
+            if (Crew.SweepShow == Crew.Sweep.Nobody) c.served = false;
+            else if (Crew.SweepShow == Crew.Sweep.Fight) c.engaged = cannons.cannons[i].side == Broadside.Starboard;
             return c;
         }
 
-        /// <summary>One frame of all the crews, seen from `eye` (LateUpdate calls it; so does the editor's CrewPreview).</summary>
-        public void Tick(float dt, Vector3 eye, Func<int, GunCycle> source)
+        readonly CrewShadows shadows = new CrewShadows();
+        Matrix4x4 toWorld, toLocal; Quaternion shipRot;   // the ship this frame
+
+        void ShipNow() { toWorld = ship.localToWorldMatrix; toLocal = ship.worldToLocalMatrix; shipRot = ship.rotation; }
+
+        /// <summary>One frame of all the crews, seen from `eye` (LateUpdate calls it; so does the editor's CrewPreview).
+        /// `real`: s of the player's time, if the game's runs otherwise; `view`: who is out of it is not posed.</summary>
+        public void Tick(float dt, Vector3 eye, Func<int, GunCycle> source, float real = -1f, Camera view = null)
         {
+            if (real < 0f) real = dt;
             if (!made)
             {
                 if (tried || !Spawn()) { tried = true; enabled = false; return; }
                 made = true;
             }
             WorstGap = 0f;
-            gear.Clear();
+            ShipNow();
+            gear.Clear(); shadows.Clear();
             Bounds bounds = default; bool any = false;
             foreach (var st in stations)
             {
                 st.Frame();
                 float far = (eye - st.O).magnitude;
-                st.Tick(dt, far, source(st.gun), runOut);
+                st.Tick(dt, real, far, Crew.Sees(view, st.O + st.up, 5f), source(st.gun), runOut);
                 if (st.gap > WorstGap) { WorstGap = st.gap; WorstWho = $"gun {st.gun} ({st.L:F1} m) man {st.gapMan}"; }
                 if (!st.shown) continue;
                 if (far < GearWithin) st.EmitGear(gear);
+                if (far < CrewShadow.Within) foreach (var m in st.men) shadows.Add(toWorld, m.shadow);
                 if (!any) { bounds = new Bounds(st.O, Vector3.zero); any = true; } else bounds.Encapsulate(st.O);
             }
-            if (any) { bounds.Expand(8f); gear.Draw(bounds, GearAsObjects); } else gear.Draw(bounds, GearAsObjects);
+            if (any) bounds.Expand(8f);
+            gear.Draw(bounds, Crew.AsObjects); shadows.Draw(bounds);
         }
 
         bool Spawn()
@@ -121,6 +134,7 @@ namespace SailingGame.Combat
             var hull = GetComponentInParent<ShipHull>();
             ship = hull != null ? hull.transform : transform;
             runOut = cannons.runOutTime;
+            ShipNow();
             int closed = 0, odd = 0, under = 0;
             // build_ship.py: the full gun stands on the weather deck, the lite one on the closed decks. A gun of another make:
             // nobody knows what deck it is on, no crew
@@ -238,7 +252,7 @@ namespace SailingGame.Combat
         }
 
         void OnDisable() { foreach (var st in stations) st.Show(false); if (gear != null) gear.Hide(); }
-        void OnDestroy() { foreach (var st in stations) st.Destroy(); if (gear != null) gear.Destroy(); }
+        void OnDestroy() { foreach (var st in stations) st.Destroy(); if (gear != null) gear.Destroy(); shadows.Destroy(); }
 
         // ============================================================================================ what a man is told
 
@@ -295,8 +309,7 @@ namespace SailingGame.Combat
             public float gap; public int gapMan;
             System.Random rng;
             float lag, early, warp = 1f, readyT = 100f, lastSince = float.PositiveInfinity;
-            int skip;
-            float owed;
+            CrewPace pace;
 
             // the gun now
             float bz, mz;                       // where the breech and the muzzle are, m out from the breech's place
@@ -305,7 +318,7 @@ namespace SailingGame.Combat
             // the gear
             float staffK, staffKVel, staffLen, depth, bore;
             Vector3 staffA, staffU;             // the staff's head and the way to its other end
-            Vector3 lanyardEnd; float lanyardW;
+            Vector3 lanyardEnd, lanyardHand; float lanyardW;
             readonly Vector3[] fallA = new Vector3[2], fallB = new Vector3[2];
             readonly float[] fallW = new float[2];
             Vector3 carried; float carriedR; int carriedKind = -1;   // 0 the cartridge, 1 the shot
@@ -345,7 +358,7 @@ namespace SailingGame.Combat
                 st.room = Mathf.Min(o.Headroom(st.deckLocal + st.rightLocal * side0), o.Headroom(st.deckLocal - st.rightLocal * side0),
                                     Mathf.Min(o.Headroom(st.deckLocal + st.outLocal * st.zLoad + st.rightLocal * (st.rm + 0.4f)), o.Headroom(st.deckLocal + st.outLocal * st.zLoad - st.rightLocal * (st.rm + 0.4f))));
                 st.lowDeck = st.room < StandTall;
-                st.lag = (float)st.rng.NextDouble() * 0.45f;
+                st.lag = (float)st.rng.NextDouble() * 0.45f; st.pace = new CrewPace(gun);
                 // the captain and the loader on one side of the gun, the sponger on the other: which, by chance
                 float side = st.rng.NextDouble() < 0.5 ? 1f : -1f;
                 string who = "gunner " + (c.name ?? gun.ToString());
@@ -366,11 +379,11 @@ namespace SailingGame.Combat
 
             public void Frame()
             {
-                var ship = o.ship;
-                O = ship.TransformPoint(deckLocal); up = ship.up;
-                outw = ship.TransformDirection(outLocal); right = ship.TransformDirection(rightLocal);
+                O = o.toWorld.MultiplyPoint3x4(deckLocal); up = o.shipRot * Vector3.up;
+                outw = o.shipRot * outLocal; right = o.shipRot * rightLocal;
             }
 
+            public Quaternion ShipRot => o.shipRot;
             public Vector3 W(Vector3 p) => O + right * p.x + up * p.y + outw * p.z;
             public Vector3 Dir(Vector3 p) => right * p.x + up * p.y + outw * p.z;
             public Vector3 Loc(Vector3 w) { Vector3 d = w - O; return new Vector3(Vector3.Dot(d, right), Vector3.Dot(d, up), Vector3.Dot(d, outw)); }
@@ -378,21 +391,19 @@ namespace SailingGame.Combat
             public void Show(bool on) { shown = on; if (!on && men != null) foreach (var m in men) if (m != null) m.rig.Shown = false; }
             public void Destroy() { if (men != null) foreach (var m in men) if (m != null) m.rig.Destroy(); }
 
-            public void Tick(float dt, float far, GunCycle c, float runOut)
+            public void Tick(float dt, float real, float far, bool seen, GunCycle c, float runOut)
             {
                 bool show = c.served && far <= HideBeyond * (shown ? Hysteresis : 1f);
-                if (!show) { if (shown) Show(false); gap = 0f; return; }
+                if (!show) { if (shown) Show(false); gap = 0f; pace.Hidden(); return; }
                 shown = true;
                 cycle = c;
                 bz = -c.backMetres; mz = bz + L;
 
-                // far off the men are posed every second or third frame; between, they only ride the ship
-                owed += dt;
-                int every = far < LevelWithin[1] ? 1 : far < LevelWithin[2] ? 2 : 3;
-                bool pose = ++skip >= every;
-                if (pose) skip = 0;
-                float step = pose ? owed : 0f;
-                if (pose) owed = 0f;
+                // close by every frame while the gun itself moves under their hands (CrewPace)
+                bool busy = c.left > 0f || !float.IsNaN(c.firesIn) || c.sinceShot < 2f || (Crew.SweepShow == Crew.Sweep.Fight && c.engaged);
+                bool moves = c.sinceShot < 1.5f || (c.left > 0f && c.left < runOut + 0.2f);
+                bool pose = pace.Due(dt, real, far, seen, busy, moves, out float step, out bool renew);
+                if (renew) foreach (var m in men) m.Renew();
 
                 if (pose)
                 {
@@ -405,15 +416,14 @@ namespace SailingGame.Combat
                     }
                     lastSince = c.sinceShot;
                     carriedKind = -1; fallW[0] = fallW[1] = 0f; lanyardW = 0f;
+                    gap = 0f;
                 }
-                gap = 0f;
                 for (int i = 0; i < men.Length; i++)
                 {
                     var m = men[i];
-                    bool here = (i == 0 || c.engaged) && (pose || m.placed);   // never before his first pose (#235)
-                    m.rig.Shown = here;
-                    if (!here) continue;
-                    m.rig.Detail(far, LevelWithin, ShadowWithin, Hysteresis);
+                    // all three at every gun, fight or not (#236); never before his first pose (#235): the pace poses them at once
+                    m.rig.Shown = true;
+                    m.rig.Detail(far, LevelWithin, 0f, Hysteresis);   // the shadow is not the figure's own: CrewShadow
                     if (!pose) { m.Ride(this); continue; }
                     var k = ClockOf(c, m.lag + (i == 0 ? 0f : lag), runOut);
                     var t = new Target { wide = 0.12f, gunHand = HandT.Hang, farHand = HandT.Hang };
@@ -421,10 +431,10 @@ namespace SailingGame.Combat
                     t.drop *= m.deep; t.lean *= m.bend;   // every man crouches and bends his own way
                     if (lowDeck) { t.drop = Mathf.Max(t.drop, Mathf.Max(0.06f, m.rig.stature - room + 0.10f)); t.lean = Mathf.Max(t.lean, 6f); }
                     m.Pose(this, step, ref t);
+                    if (far < CrewShadow.Within * 1.2f) m.rig.Shadow(m.shadow, o.toLocal, up); else m.shadow.made = false;
+                    if (i == 0 && lanyardW > 0.5f) lanyardHand = Loc(m.GunWrist);
                     if (m.gap > gap) { gap = m.gap; gapMan = i; }
                 }
-                if (pose && !c.engaged) staffK = Damp(staffK, 0f, ref staffKVel, 0.2f, step);
-                if (pose && !c.engaged) StaffAt(staffK, 0f);
             }
 
             Clock ClockOf(GunCycle c, float manLag, float runOut)
@@ -835,7 +845,7 @@ namespace SailingGame.Combat
                 // the lanyard: from the lock to the captain's hand, or hanging by the carriage
                 Vector3 lockAt = new Vector3(0f, H + rb, bz + 0.12f);
                 float cs = men[0].side;
-                Vector3 end = lanyardW > 0.5f ? Loc(men[0].GunWrist) : new Vector3(cs * (rb + 0.05f), H - 0.25f, bz + 0.05f);
+                Vector3 end = lanyardW > 0.5f ? lanyardHand : new Vector3(cs * (rb + 0.05f), H - 0.25f, bz + 0.05f);
                 g.Rod(W(lockAt), W(end), 0.006f, Gear.Hemp);
                 for (int f = 0; f < 2; f++)
                 {
@@ -937,8 +947,13 @@ namespace SailingGame.Combat
             public void Ride(Station st)
             {
                 if (!placed) return;
-                rig.figure.transform.SetPositionAndRotation(st.W(rideAt), Quaternion.LookRotation(st.Dir(rideRot * Vector3.forward), st.Dir(rideRot * Vector3.up)));
+                rig.figure.transform.SetPositionAndRotation(st.W(rideAt), st.ShipRot * rideRot);
             }
+
+            /// <summary>Long unseen: the next pose puts him where he is wanted at once.</summary>
+            public void Renew() { placed = false; leftHand.init = rightHand.init = false; leftFoot.stepT = rightFoot.stepT = -1f; pull = Vector3.zero; }
+
+            public readonly CrewShadow shadow = new CrewShadow();
 
             public void Pose(Station st, float dt, ref Target t)
             {
@@ -957,8 +972,7 @@ namespace SailingGame.Combat
                 Vector3 stand = st.W(new Vector3(mid.x, 0f, mid.y));
                 rig.Begin(stand, F, U);
                 rideAt = st.Loc(rig.figure.transform.position);
-                var fr = rig.figure.transform.rotation;
-                rideRot = Quaternion.LookRotation(st.Loc(st.O + fr * Vector3.forward), st.Loc(st.O + fr * Vector3.up));
+                rideRot = Quaternion.Inverse(st.ShipRot) * rig.figure.transform.rotation;
 
                 // from foot to foot now and then; breathing
                 if (now >= nextShift)
@@ -1146,7 +1160,7 @@ namespace SailingGame.Combat
 
             static void Ensure()
             {
-                if (rod == null) { rod = RodMesh(8); ball = BallMesh(8, 6); }
+                if (rod == null) { rod = CrewShadows.RodMesh(8); ball = BallMesh(8, 6); }
                 if (materials[0] != null) return;
                 var like = Resources.Load<Material>("Crew/Gunner_Mat");
                 for (int i = 0; i < 3; i++)
@@ -1205,28 +1219,6 @@ namespace SailingGame.Combat
             {
                 foreach (var o in objects) if (o != null) { if (Application.isPlaying) UnityEngine.Object.Destroy(o); else UnityEngine.Object.DestroyImmediate(o); }
                 objects.Clear();
-            }
-
-            /// <summary>A rod along Y from 0 to 1, radius 1, closed at both ends.</summary>
-            static Mesh RodMesh(int sides)
-            {
-                var v = new List<Vector3>(); var nrm = new List<Vector3>(); var tri = new List<int>();
-                for (int i = 0; i <= sides; i++)
-                {
-                    float a = i * Mathf.PI * 2f / sides; var r = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
-                    v.Add(r); nrm.Add(r); v.Add(r + Vector3.up); nrm.Add(r);
-                }
-                for (int i = 0; i < sides; i++) { int k = i * 2; tri.AddRange(new[] { k, k + 1, k + 2, k + 2, k + 1, k + 3 }); }
-                for (int end = 0; end < 2; end++)
-                {
-                    int c = v.Count; Vector3 nn = end == 0 ? Vector3.down : Vector3.up;
-                    v.Add(nn * 0f + Vector3.up * end); nrm.Add(nn);
-                    for (int i = 0; i <= sides; i++) { float a = i * Mathf.PI * 2f / sides; v.Add(new Vector3(Mathf.Cos(a), end, Mathf.Sin(a))); nrm.Add(nn); }
-                    for (int i = 0; i < sides; i++) tri.AddRange(end == 0 ? new[] { c, c + 1 + i, c + 2 + i } : new[] { c, c + 2 + i, c + 1 + i });
-                }
-                var m = new Mesh { name = "CrewRod", hideFlags = HideFlags.HideAndDontSave };
-                m.SetVertices(v); m.SetNormals(nrm); m.SetTriangles(tri, 0); m.RecalculateBounds();
-                return m;
             }
 
             static Mesh BallMesh(int around, int down)

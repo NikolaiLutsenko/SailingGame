@@ -91,6 +91,13 @@ namespace SailingGame.Core
                 var only = args[k + 1].Split(',');
                 steps.RemoveAll(st => Array.FindIndex(only, o => st.name.StartsWith(o, StringComparison.OrdinalIgnoreCase)) < 0);
             }
+            // -sweepRepeat n: the parts over and over, n times, to see the noise
+            k = Array.IndexOf(args, "-sweepRepeat");
+            if (k >= 0 && k + 1 < args.Length && int.TryParse(args[k + 1], out int times))
+            {
+                var once = steps.ToArray();
+                for (int i = 1; i < Mathf.Min(times, 20); i++) steps.AddRange(once);
+            }
             Run();
         }
 
@@ -480,6 +487,19 @@ namespace SailingGame.Core
             AddRenderers(list, "sails", sails);
 
             list.Add(new Step { name = "guns", off = () => CannonInstancer.SweepHidden = true, on = () => CannonInstancer.SweepHidden = false });
+            // The men on the decks (#236): nobody; at work as in a fight (paused, all of them stand by)
+            foreach (var show in new[] { Crew.Sweep.Nobody, Crew.Sweep.Fight })
+                list.Add(new Step
+                {
+                    name = "crew" + show,
+                    off = () => Crew.SweepShow = show,
+                    on = () =>
+                    {
+                        foreach (var c in FindObjectsByType<ShipGunCrews>(FindObjectsSortMode.None)) monitor.Note($"[crew] {show}: {c.name} {c.MenShown} figures");
+                        foreach (var c in FindObjectsByType<ShipHelmsman>(FindObjectsSortMode.None)) monitor.Note($"[crew] {show}: {c.name} {c.MenShown} helmsmen");
+                        Crew.SweepShow = Crew.Sweep.Game;
+                    },
+                });
             list.Add(new Step { name = "hullMarks", off = () => HitEffects.SweepHidden = true, on = () => HitEffects.SweepHidden = false });
 
             // Fires (flames, their smoke, embers, burn marks) and the guns' smoke: what grows as a battle goes on

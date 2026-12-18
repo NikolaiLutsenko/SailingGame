@@ -18,13 +18,16 @@ namespace SailingGame.Ship
             public Vector3 dirLocal, palmLocal;
             public float l1, l2, side;          // side: +1 his left arm, -1 his right one
             public float Length => l1 + l2;
+            public Vector3 from, mid, end;      // where Reach put the shoulder, the elbow and the wrist, world
+            public CrewFingers fingers;
         }
 
         public class Leg
         {
             public Transform upper, lower, foot;
             public float l1, l2, side;
-            public Quaternion footFacing;       // the foot's rotation as Begin left it: toes the way he faces
+            public Quaternion footBind, footFacing;   // the foot's rotation in the file, and as Begin left it: toes the way he faces
+            public Vector3 from, mid, end;      // where Plant put the hip joint, the knee and the ankle, world
             public float Length => l1 + l2;
         }
 
@@ -37,6 +40,7 @@ namespace SailingGame.Ship
         public int Level { get; private set; } = -1;
 
         Transform[] bones;
+        Transform[] posed;                      // the bones a pose turns, the fingers aside: Begin puts only these back
         Quaternion[] bindLocal;
         Vector3 hipsBindLocal, anchor;          // anchor: the point under his hips at sole height, in the figure's space
         Quaternion modelRotInv;
@@ -94,14 +98,21 @@ namespace SailingGame.Ship
                 fingers = (fingers - forwardBind * Vector3.Dot(fingers, forwardBind)).normalized;
                 a.dirLocal = Quaternion.Inverse(a.hand.rotation) * fingers;
                 a.palmFrameInv = Quaternion.Inverse(Quaternion.LookRotation(a.dirLocal, a.palmLocal));
+                a.fingers = new CrewFingers(a.hand, a.dirLocal, a.palmLocal, a.f1, a.f2, a.f3, a.t1, a.t2);
             }
             foreach (var leg in new[] { r.leftLeg, r.rightLeg })
             {
                 leg.l1 = (leg.lower.position - leg.upper.position).magnitude * s;
                 leg.l2 = (leg.foot.position - leg.lower.position).magnitude * s;
+                leg.footBind = leg.foot.rotation;   // the figure stands unturned here
             }
-            r.bindLocal = new Quaternion[r.bones.Length];
-            for (int i = 0; i < r.bones.Length; i++) r.bindLocal[i] = r.bones[i].localRotation;
+            var posed = new System.Collections.Generic.List<Transform> { r.hips, r.spine, r.spine1, r.spine2, r.neck, r.head };
+            foreach (var a in new[] { r.left, r.right }) { posed.Add(a.upper); posed.Add(a.fore); posed.Add(a.hand); }
+            foreach (var leg in new[] { r.leftLeg, r.rightLeg }) { posed.Add(leg.upper); posed.Add(leg.lower); posed.Add(leg.foot); }
+            posed.RemoveAll(b => b == null);
+            r.posed = posed.ToArray();
+            r.bindLocal = new Quaternion[r.posed.Length];
+            for (int i = 0; i < r.posed.Length; i++) r.bindLocal[i] = r.posed[i].localRotation;
             r.hipsBindLocal = r.hips.localPosition;
             r.figure.transform.localScale = Vector3.one * s;
             r.Shown = false;   // in the file's pose at the world's origin: not seen before he is posed and shown (#235)
@@ -142,9 +153,9 @@ namespace SailingGame.Ship
         {
             var rot = Quaternion.LookRotation(face, up) * modelRotInv;
             figure.transform.SetPositionAndRotation(stand - rot * (anchor * scale), rot);
-            for (int i = 0; i < bones.Length; i++) bones[i].localRotation = bindLocal[i];
+            for (int i = 0; i < posed.Length; i++) posed[i].localRotation = bindLocal[i];
             hips.localPosition = hipsBindLocal;
-            leftLeg.footFacing = leftLeg.foot.rotation; rightLeg.footFacing = rightLeg.foot.rotation;
+            leftLeg.footFacing = rot * leftLeg.footBind; rightLeg.footFacing = rot * rightLeg.footBind;
         }
 
         /// <summary>The leg from where the hip is now to an ankle at `ankle`, the knee to kneeTo's side, the toes turned
@@ -156,6 +167,7 @@ namespace SailingGame.Ship
             leg.upper.rotation = Quaternion.FromToRotation(leg.lower.position - leg.upper.position, knee - hip) * leg.upper.rotation;
             leg.lower.rotation = Quaternion.FromToRotation(leg.foot.position - leg.lower.position, end - leg.lower.position) * leg.lower.rotation;
             leg.foot.rotation = toes * leg.footFacing;
+            leg.from = hip; leg.mid = knee; leg.end = end;
         }
 
         /// <summary>The arm with its wrist at `wrist`, the elbow to the pole's side. Returns what it did not reach by.</summary>
@@ -165,6 +177,7 @@ namespace SailingGame.Ship
             TwoBone(S, wrist, a.l1, a.l2, pole, out Vector3 E, out Vector3 end);
             a.upper.rotation = Quaternion.FromToRotation(a.fore.position - a.upper.position, E - S) * a.upper.rotation;
             a.fore.rotation = Quaternion.FromToRotation(a.hand.position - a.fore.position, end - a.fore.position) * a.fore.rotation;
+            a.from = S; a.mid = E; a.end = end;
             return wrist - end;
         }
 
@@ -189,17 +202,13 @@ namespace SailingGame.Ship
         }
 
         /// <summary>Closes the fingers: 0 open, 1 round a staff. The four fingers bend as one.</summary>
-        public void Grip(Arm a, float close)
-        {
-            Vector3 K = Vector3.Cross(a.hand.rotation * a.dirLocal, a.hand.rotation * a.palmLocal);
-            Curl(a.f1, K, 58f * close); Curl(a.f2, K, 66f * close); Curl(a.f3, K, 42f * close);
-            Curl(a.t1, K, 20f * close); Curl(a.t2, K, 30f * close);
-        }
+        public void Grip(Arm a, float close) => a.fingers.Close(close);
 
-        static void Curl(Transform bone, Vector3 axis, float degrees)
-        {
-            if (bone != null) bone.rotation = Quaternion.AngleAxis(degrees, axis) * bone.rotation;
-        }
+        /// <summary>His shadow from the pose just made (after Plant and Reach of both legs and arms).</summary>
+        public void Shadow(CrewShadow shadow, in Matrix4x4 toShip, Vector3 up) => shadow.Shape(toShip, up, ankleHeight,
+            new CrewLimb(leftLeg.from, leftLeg.mid, leftLeg.end), new CrewLimb(rightLeg.from, rightLeg.mid, rightLeg.end),
+            new CrewLimb(left.from, left.mid, left.end), new CrewLimb(right.from, right.mid, right.end),
+            head != null ? head.position : (left.from + right.from) * 0.5f + up * 0.12f);
 
         /// <summary>Two bones from a toward t, the middle joint on the pole's side: the joint and the end really reached.</summary>
         public static void TwoBone(Vector3 a, Vector3 t, float l1, float l2, Vector3 pole, out Vector3 mid, out Vector3 end)

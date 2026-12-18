@@ -36,6 +36,7 @@ namespace SailingGame.EditorTools
         {
             var helm = ship.GetComponent<ShipHelmWheel>();
             if (helm == null || helm.wheel == null) { Debug.Log($"[CrewPreview] {ship.name}: no wheel"); return; }
+            Crew.AsObjects = true;
             var men = ship.AddComponent<ShipHelmsman>();
             men.Tick(0f, 5f);
             // several pictures in one editor frame would all show the first skinning: baked copies are drawn instead
@@ -44,7 +45,7 @@ namespace SailingGame.EditorTools
             {
                 if (!r.transform.root.name.Contains("helmsman") || !r.enabled) continue;
                 var c = new GameObject("~baked"); var mesh = new Mesh();
-                c.AddComponent<MeshFilter>().sharedMesh = mesh; c.AddComponent<MeshRenderer>().sharedMaterial = r.sharedMaterial;
+                c.AddComponent<MeshFilter>().sharedMesh = mesh; var cr = c.AddComponent<MeshRenderer>(); cr.sharedMaterial = r.sharedMaterial; cr.shadowCastingMode = r.shadowCastingMode;   // the men's shadows are not their own (#236)
                 copies.Add((r, mesh, c.transform)); r.forceRenderingOff = true;
             }
 
@@ -87,6 +88,7 @@ namespace SailingGame.EditorTools
             }
             Debug.Log($"[CrewPreview] {ship.name}: {frame} frames, worst hand gap {worst * 100f:F1} cm at {worstAt:F2} s, {loose} of {total} steps over 2 cm");
             foreach (var (r, mesh, c) in copies) { Object.DestroyImmediate(r.transform.root.gameObject); Object.DestroyImmediate(c.gameObject); Object.DestroyImmediate(mesh); }
+            foreach (var g in Resources.FindObjectsOfTypeAll<MeshRenderer>()) if (g.name == "~crewshadow") Object.DestroyImmediate(g.gameObject);   // no OnDestroy in the editor
             Object.DestroyImmediate(men); cam.targetTexture = null; Object.DestroyImmediate(go); rt.Release();
         }
         // ------------------------------------------------------------------ the gun crews (Combat/ShipGunCrews, M3.17)
@@ -122,7 +124,7 @@ namespace SailingGame.EditorTools
             var args = System.Environment.GetCommandLineArgs();
             var cannons = ship.GetComponentInChildren<ShipCannons>();
             if (cannons == null) { Debug.Log($"[CrewPreview] {ship.name}: no guns"); return; }
-            ShipGunCrews.GearAsObjects = true;
+            Crew.AsObjects = true;
             var crews = cannons.gameObject.AddComponent<ShipGunCrews>();
             int n = cannons.cannons.Length;
             var rest = new Vector3[n];
@@ -182,6 +184,7 @@ namespace SailingGame.EditorTools
                 ("out_first", first, new Vector3(-0.9f, 2.3f, crews.StationLength(first) + 3.2f), new Vector3(0f, 0.8f, -0.2f)),
                 ("out_last", last, new Vector3(0.9f, 2.3f, crews.StationLength(last) + 3.2f), new Vector3(0f, 0.8f, -0.2f)),
                 ("waist", big, new Vector3(3.5f, 1.5f, -2.2f), new Vector3(0f, 0.9f, 0.6f)),
+                ("top", small, new Vector3(1.5f, 6f, -5f), new Vector3(0f, 0.6f, -0.6f)),
                 ("waist_top", big, new Vector3(0.5f, 8f, -5f), new Vector3(0f, 1.5f, 0.6f)),
             };
             var world = new List<(string name, Vector3 eye, Vector3 at)>
@@ -219,6 +222,7 @@ namespace SailingGame.EditorTools
                     bool on = r.enabled && r.gameObject.activeInHierarchy;
                     c.copy.SetActive(on);
                     if (!on) continue;
+                    c.copy.GetComponent<MeshRenderer>().shadowCastingMode = r.shadowCastingMode;   // the crews' shadows are not their own (#236)
                     r.BakeMesh(c.mesh, true);
                     c.copy.transform.SetPositionAndRotation(r.transform.position, r.transform.rotation); c.copy.transform.localScale = r.transform.lossyScale;
                 }
