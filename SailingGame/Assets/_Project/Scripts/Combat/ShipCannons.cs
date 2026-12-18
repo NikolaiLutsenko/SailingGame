@@ -53,13 +53,13 @@ namespace SailingGame.Combat
         public Vector2 hangFireDelay = new Vector2(0.08f, 0.22f);
 
         [Header("Recoil")]
-        [Tooltip("How far the gun runs back, m (stopped by the breeching rope)")]
+        [Tooltip("How far the gun runs back, m (stopped by the breeching rope); more for a long gun: see RunIn")]
         public float recoilDistance = 1.1f;
         [Tooltip("Seconds of the run back")]
         public float recoilTime = 0.16f;
-        [Tooltip("Seconds the gun stays in before the crew runs it out")]
+        [Tooltip("Seconds the breeching rope takes to still the gun after its run back")]
         public float restTime = 0.7f;
-        [Tooltip("Seconds to run the gun out again")]
+        [Tooltip("Seconds to run the gun out again: the last of its reload")]
         public float runOutTime = 2.6f;
         [Tooltip("The muzzle jumps up this many degrees at the shot")]
         public float muzzleJump = 2.5f;
@@ -1080,6 +1080,7 @@ namespace SailingGame.Combat
                 if (c.side != Broadside.Other && firingPending[(int)c.side] > 0) firingPending[(int)c.side]--;
             }
             if (animating[i]) { animating[i] = false; active--; }
+            if (gunBack != null) { gunBack[i] = 0f; haulingOut[i] = false; }
             if (c.gun != null)
             {
                 // Thrown askew, the muzzle dropped, shoved back from the port
@@ -1214,6 +1215,21 @@ namespace SailingGame.Combat
         // keep its world pose). Recoil, the muzzle's jump, dismounting and repair work from it; writing identity
         // instead turned such guns 90 degrees along the side after their first shot (bug 2026-12-08)
         Vector3[] restPos;
+        float[] restBack;
+        const string GeneratedGun = "AleksandrCannon";   // the generator's gun meshes, full and lite (build_ship.py)
+        public const float GeneratedMuzzleOut = 0.85f;   // m: where the generator puts the muzzle, beyond the port's outer plane
+        public const float SideThick = 0.35f;            // m: the side's thickness (the hull's solidify in build_ship.py)
+        public const float CarriageFront = 0.641f;       // of the barrel's length from the breech: the front of the carriage (measured on the mesh)
+
+        /// <summary>Metres gun i's place run out stands inboard of where the model has it.</summary>
+        public float RestBack(int gun) => cannons != null && gun >= 0 && gun < cannons.Length ? RestBackOf(cannons[gun]) : 0f;
+
+        public static float RestBackOf(Cannon c)
+        {
+            var mf = c != null && c.gun != null ? c.gun.GetComponentInChildren<MeshFilter>(true) : null;
+            if (mf == null || mf.sharedMesh == null || !mf.sharedMesh.name.Contains(GeneratedGun)) return 0f;
+            return Mathf.Max(0f, GeneratedMuzzleOut + SideThick + 0.03f - (1f - CarriageFront) * c.length);
+        }
         Quaternion[] restRot;
         int pending, active;
         float heelWatchUntil, heelStart, heelPeak;
@@ -1236,12 +1252,11 @@ namespace SailingGame.Combat
             return gunsOnSide[(int)side];
         }
 
-        float CycleTime => recoilTime + restTime + runOutTime;
-
         void Awake()
         {
             if (instancedGuns && GetComponent<CannonInstancer>() == null) gameObject.AddComponent<CannonInstancer>();
             if (!Looks.Off && GetComponent<GunThaw>() == null) gameObject.AddComponent<GunThaw>();   // M14.8
+            if (!Looks.Off && GetComponent<ShipGunCrews>() == null) gameObject.AddComponent<ShipGunCrews>();   // M3.17
             body = GetComponentInParent<Rigidbody>();
             smokeHull = GetComponentInParent<ShipHull>();
             wake = GetComponentInParent<ShipWake>();
@@ -1258,6 +1273,17 @@ namespace SailingGame.Combat
                 var g = cannons[i].gun;
                 restPos[i] = g != null ? g.localPosition : Vector3.zero;
                 restRot[i] = g != null ? g.localRotation : Quaternion.identity;
+            }
+            restBack = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                // M5.1: the generator stands every gun with its muzzle 0.85 m out of the port, whatever its length, so a short
+                // gun's carriage and trucks hung outside the hull. Run out, the carriage stops against the inside of the side.
+                var g = cannons[i].gun;
+                restBack[i] = RestBackOf(cannons[i]);
+                if (restBack[i] <= 0f) continue;
+                restPos[i] += new Vector3(0f, 0f, -restBack[i]);   // the gun's parent looks out of the port, as for the recoil
+                g.localPosition = restPos[i];
             }
             gunHealth = new float[n];
             for (int i = 0; i < n; i++) gunHealth[i] = 100f;
@@ -1557,44 +1583,112 @@ namespace SailingGame.Combat
             AnyFired?.Invoke(this, c);
         }
 
+        // ------------------------------------------------------------------ the gun's cycle, as it is shown (M5.1, M3.17)
+        // After the shot the gun stays in, where the breeching rope stopped it, while it is sponged and loaded; its crew
+        // hauls it out on the side tackles in the last runOutTime seconds of its reload, in Heaves pulls. Looks only: the
+        // ball leaves from the pivot, hits on guns are counted from the pivot (until 2026-12-18 the gun ran out by itself
+        // restTime after the shot)
+
+        /// <summary>Pulls on the side tackles that run a gun out.</summary>
+        public const int Heaves = 3;
+        const float HeaveShare = 0.7f;   // of a pull the gun moves; the rest the men take a new hold
+
+        /// <summary>A gun was fired and its crew starts to haul it out (sounds).</summary>
+        public static event Action<ShipCannons, Cannon> AnyRunOut;
+
+        /// <summary>How far in the gun is while it is run out, 1..0, for u = 0..1 of the run-out: a step to each pull.</summary>
+        public static float RunOutCurve(float u)
+        {
+            float x = Mathf.Clamp01(u) * Heaves, k = Mathf.Min(Mathf.Floor(x), Heaves - 1);
+            return 1f - (k + Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((x - k) / HeaveShare))) / Heaves;
+        }
+
+        /// <summary>How far in a gun is (0 = run out, 1 = fully in), `age` seconds after its shot and `left` seconds before it
+        /// is loaded again.</summary>
+        public float BackAt(float age, float left)
+        {
+            float back;
+            if (age < recoilTime)
+            {
+                float u = age / Mathf.Max(recoilTime, 1e-4f);
+                back = 1f - (1f - u) * (1f - u) * (1f - u);   // fast at first, the rope brakes it
+            }
+            else
+            {
+                // The breeching rope snubs it: a small rebound forward, then still
+                float u = (age - recoilTime) / Mathf.Max(restTime, 1e-4f);
+                back = u < 1f / 3f ? 1f - 0.06f * Mathf.Sin(Mathf.PI * u * 3f) : 1f;
+            }
+            if (left < runOutTime) back = Mathf.Min(back, RunOutCurve(1f - left / Mathf.Max(runOutTime, 1e-4f)));
+            return back;
+        }
+
+        /// <summary>Seconds since gun i went off (infinity: it has not fired yet).</summary>
+        public float SinceShot(int gun) => firedAt == null || gun < 0 || gun >= firedAt.Length ? float.PositiveInfinity : Time.time - firedAt[gun];
+
+        /// <summary>Seconds until gun i goes off in the broadside that is ordered (NaN: no order).</summary>
+        public float FiresIn(int gun) => fireAt == null || gun < 0 || gun >= fireAt.Length || float.IsNaN(fireAt[gun]) ? float.NaN : fireAt[gun] - Time.time;
+
+        /// <summary>Seconds until gun i is loaded again (0: loaded; infinity: nobody loads it).</summary>
+        /// <summary>Seconds a gun's crew has it run out before the side is loaded: every gun its own, so that a deck of guns
+        /// does not come out as one (the user, 2026-12-18: "they all move alike, like robots").</summary>
+        public float RunOutEarly(int gun) => RunOutEarlyMost * Mathf.Repeat(Mathf.Sin(gun * 12.9898f + 4.1f) * 43758.547f, 1f);
+        public const float RunOutEarlyMost = 2.4f;
+
+        /// <summary>LoadLeft as the gun's own crew has it: done RunOutEarly sooner.</summary>
+        public float CrewLeft(int gun) { float left = LoadLeft(gun); return left <= 0f ? 0f : Mathf.Max(0f, left - RunOutEarly(gun)); }
+
+        public float LoadLeft(int gun)
+        {
+            if (fireAt == null || gun < 0 || gun >= cannons.Length) return 0f;
+            var side = cannons[gun].side;
+            if (side == Broadside.Other || !float.IsNaN(fireAt[gun])) return 0f;
+            int s = (int)side;
+            float now = Time.time, left = 0f;
+            if (now < readyAt[s] && (drawn[s] || (firedAt[gun] >= orderedAt[s] && !SingleLast(gun)))) left = readyAt[s] - now;
+            if (singleReady != null && now < singleReady[gun]) left = Mathf.Max(left, singleReady[gun] - now);
+            return left;
+        }
+
+        /// <summary>Metres a gun stands in after its shot: far enough for the muzzle to come inside the side, where it can be
+        /// sponged and loaded (run out, the carriage's front stands against the side's inner face).</summary>
+        public float RunIn(int gun) => Mathf.Max(recoilDistance, (1f - CarriageFront) * cannons[gun].length + MuzzleInside);
+        const float MuzzleInside = 0.3f;   // m the muzzle stands inside the side's inner face with the gun run in
+
+        float RunInOf(int gun) => RunIn(gun) * Mathf.Lerp(1f, recoilScale[gun], 0.3f);   // the breeching rope stops them all at much the same place
+
+        /// <summary>Metres gun i stands in from its place in the port now.</summary>
+        public float BackMetres(int gun) => gunBack != null && gun >= 0 && gun < gunBack.Length ? gunBack[gun] * RunInOf(gun) : 0f;
+
+        float[] gunBack;
+        bool[] haulingOut;
+
         void LateUpdate()
         {
-            if (active == 0) return;
+            if (active == 0 || Looks.Off) return;   // the arena draws nothing (M20.2): its guns stand still
             using var _ = PerfTimer.Measure("Cannons");
             float now = Time.time;
+            if (gunBack == null || gunBack.Length != cannons.Length) { gunBack = new float[cannons.Length]; haulingOut = new bool[cannons.Length]; }
             for (int i = 0; i < cannons.Length; i++)
             {
                 if (!animating[i]) continue;
                 var gun = cannons[i].gun;
-                float age = now - firedAt[i];
-                if (age >= CycleTime || gun == null)
+                float age = now - firedAt[i], left = CrewLeft(i);
+                if (gun == null || (age >= recoilTime && left <= 0f))
                 {
                     if (gun != null) { gun.localPosition = restPos[i]; gun.localRotation = restRot[i]; }
-                    animating[i] = false;
+                    animating[i] = false; gunBack[i] = 0f; haulingOut[i] = false;
                     active--;
                     continue;
                 }
-                float back; // 0 = run out (firing position), 1 = fully in
-                if (age < recoilTime)
-                {
-                    float u = age / recoilTime;
-                    back = 1f - (1f - u) * (1f - u) * (1f - u);   // fast at first, the rope brakes it
-                }
-                else if (age < recoilTime + restTime)
-                {
-                    // The breeching rope snubs it: a small rebound forward, then still
-                    float u = (age - recoilTime) / restTime;
-                    back = 1f - 0.06f * Mathf.Sin(Mathf.PI * Mathf.Min(1f, u * 3f));
-                }
-                else
-                {
-                    float u = (age - recoilTime - restTime) / runOutTime;
-                    back = 1f - u * u * (3f - 2f * u);              // hauled out by the tackles
-                }
+                float back = gunBack[i] = BackAt(age, left);   // 0 = run out (firing position), 1 = fully in
+                bool hauling = age >= recoilTime && left < runOutTime;
+                if (hauling && !haulingOut[i]) AnyRunOut?.Invoke(this, cannons[i]);
+                haulingOut[i] = hauling;
                 // The muzzle jumps at the shot and settles back as the gun runs in
-                float jump = muzzleJump * recoilScale[i] * (age < 0.03f ? age / 0.03f : Mathf.Exp(-(age - 0.03f) / 0.12f));
+                float jump = age > 1f ? 0f : muzzleJump * recoilScale[i] * (age < 0.03f ? age / 0.03f : Mathf.Exp(-(age - 0.03f) / 0.12f));
                 // Back along the bore and the muzzle up, about the pivot's axes (the bore is the pivot's Z)
-                gun.localPosition = restPos[i] + new Vector3(0f, 0f, -back * recoilDistance * recoilScale[i]);
+                gun.localPosition = restPos[i] + new Vector3(0f, 0f, -back * RunInOf(i));
                 gun.localRotation = Quaternion.Euler(-jump, 0f, 0f) * restRot[i];
             }
         }

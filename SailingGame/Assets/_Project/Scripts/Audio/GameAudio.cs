@@ -190,6 +190,7 @@ namespace SailingGame.Audio
         void OnEnable()
         {
             ShipCannons.AnyFired += OnFired;
+            ShipCannons.AnyRunOut += OnRunOut;
             CannonballSystem.HitShip += OnHit;
             CannonballSystem.Impact += OnImpact;
             ShipMasts.MastFell += OnMastFell;
@@ -206,6 +207,7 @@ namespace SailingGame.Audio
         void OnDisable()
         {
             ShipCannons.AnyFired -= OnFired;
+            ShipCannons.AnyRunOut -= OnRunOut;
             CannonballSystem.HitShip -= OnHit;
             CannonballSystem.Impact -= OnImpact;
             ShipMasts.MastFell -= OnMastFell;
@@ -460,14 +462,20 @@ namespace SailingGame.Audio
             if (far > 0.03f && !broadsideCovers) Play("cannon_fire_distant", p, Mathf.Sqrt(far));
 
             if (dist > crewSoundRange || c.pivot == null) return;
-            // The crew: hauls the gun out again after the recoil, and reloads during the broadside's reload
-            PlayLater(guns.recoilTime + guns.restTime + Random.Range(0f, 0.3f), "cannon_runout", c.pivot, p, 0.8f);
+            // The crew reloads during the broadside's reload; it hauls the gun out at the end of it (OnRunOut)
             if (newBroadside)
             {
-                float cycle = guns.recoilTime + guns.restTime + guns.runOutTime;
+                float start = guns.recoilTime + guns.restTime;
                 for (int k = 0; k < 3; k++)
-                    PlayLater(cycle * 0.5f + Random.Range(0f, Mathf.Max(1f, guns.reloadTime * 0.5f)), "cannon_reload", c.pivot, p, 0.8f);
+                    PlayLater(start + Random.Range(0f, Mathf.Max(1f, guns.reloadTime * 0.5f)), "cannon_reload", c.pivot, p, 0.8f);
             }
+        }
+
+        /// <summary>The crew hauls a gun out again: the last seconds of its reload (M5.1).</summary>
+        void OnRunOut(ShipCannons guns, Cannon c)
+        {
+            if (c.pivot == null || Distance(c.pivot.position) > crewSoundRange) return;
+            PlayLater(Random.Range(0f, 0.3f), "cannon_runout", c.pivot, c.pivot.position, 0.8f);
         }
 
         bool HasClips(string id)
