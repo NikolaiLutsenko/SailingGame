@@ -81,14 +81,43 @@ namespace SailingGame.Combat
         public const float HonestTraverse = 12f;
         /// <summary>The traverse in force.</summary>
         public float TraverseLimit => HonestTraverse;
-        const float BearSlack = 0.5f;   // °: a gun bears up to TraverseLimit + this
+        public const float BearSlack = 0.5f;   // °: a gun bears up to TraverseLimit + this
 
         /// <summary>The gun can turn onto the point (its bearing within ±TraverseLimit, + a hair): M5.9.</summary>
-        public bool Bears(Cannon c, Vector3 point, float slack = BearSlack)
+        public bool Bears(Cannon c, Vector3 point, float slack = BearSlack) => Bears(c.MuzzlePosition, FireLine(c), point, slack);
+
+        bool Bears(Vector3 muzzle, Vector3 fireLine, Vector3 point, float slack)
         {
-            Vector3 to = point - c.MuzzlePosition;
+            Vector3 to = point - muzzle;
             to.y = 0f;
-            return to.sqrMagnitude > 1e-4f && Mathf.Abs(Vector3.SignedAngle(FireLine(c), to, Vector3.up)) <= TraverseLimit + slack;
+            return to.sqrMagnitude > 1e-4f && Mathf.Abs(Vector3.SignedAngle(fireLine, to, Vector3.up)) <= TraverseLimit + slack;
+        }
+
+        Vector3[] scanMuzzle, scanLine;
+        int scanCount;
+
+        /// <summary>#255: the side's guns that can fire now, where they stand and point, read once for many
+        /// <see cref="BearingScanned"/> questions in a row (the bot's gunnery asks up to nine a frame).</summary>
+        public void ScanSide(Broadside side)
+        {
+            scanCount = 0;
+            if (side == Broadside.Other || cannons == null) return;
+            if (scanMuzzle == null || scanMuzzle.Length < cannons.Length) { scanMuzzle = new Vector3[cannons.Length]; scanLine = new Vector3[cannons.Length]; }
+            for (int i = 0; i < cannons.Length; i++)
+            {
+                if (cannons[i].side != side || !CanFire(i)) continue;
+                scanMuzzle[scanCount] = cannons[i].MuzzlePosition;
+                scanLine[scanCount++] = FireLine(cannons[i]);
+            }
+        }
+
+        /// <summary><see cref="BearingGuns"/> for the side of the last <see cref="ScanSide"/>, as it stood then.</summary>
+        public int BearingScanned(Vector3 point, out int firable, float slack = BearSlack)
+        {
+            int n = 0;
+            firable = scanCount;
+            for (int i = 0; i < scanCount; i++) if (Bears(scanMuzzle[i], scanLine[i], point, slack)) n++;
+            return n;
         }
 
         /// <summary>Guns of the side that can fire now and of them those that bear on the point (M5.9).</summary>

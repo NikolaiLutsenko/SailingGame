@@ -2468,30 +2468,39 @@ namespace SailingGame.AI
 
         /// <summary>
         /// Metres made toward <paramref name="line"/> (a heading) on the way round, as TurnPath walks it: negative when the
-        /// way carries her away (v36, M6.7).
+        /// way carries her away (v36, M6.7). From the heading of the last <see cref="BuildSweep"/>, its whole steps read off it.
         /// </summary>
-        float TurnGain(WindSystem wind, float from, float to, int sign, float line)
+        float TurnGain(WindSystem wind, float to, int sign, float line)
         {
-            float total = sign > 0 ? Mathf.Repeat(to - from, 360f) : Mathf.Repeat(from - to, 360f);
+            float total = sign > 0 ? Mathf.Repeat(to - sweepFrom, 360f) : Mathf.Repeat(sweepFrom - to, 360f);
             if (total < 1f) return 0f;
-            float v = Mathf.Max(helm.Speed, 0f), sail = helm.SailSet;
-            float power = damage != null ? Mathf.Max(damage.SailPower, 0.05f) : 1f;
-            float drag = rb != null ? rb.linearDamping : 0.4f;
-            float t = 0f, h = from, gain = 0f;
+            int o = sign > 0 ? 0 : SweepSteps + 1;
+            float v = sweepV[o], t = sweepT[o], h = sweepH[o], gain = 0f;
             bool eye = false;
+            int n = 0;
+            float vw = v, tw = t, hw = h, walked = 0f;   // -arenaVerify: the same walked in full
             for (float done = 0f; done < total; done += 5f)
             {
                 float t0 = t, v0 = v, h0 = h;
-                TurnStep(wind, sign, Mathf.Min(5f, total - done), done, sail, power, drag, ref v, ref t, ref h, ref eye);
+                if (VerifySweep)
+                {
+                    float tw0 = tw, vw0 = vw, hw0 = hw;
+                    TurnStep(wind, sign, Mathf.Min(5f, total - done), done, sweepSail, sweepPower, sweepDrag, ref vw, ref tw, ref hw, ref eye);
+                    walked += 0.5f * (vw0 + vw) * (tw - tw0) * Mathf.Cos(Mathf.DeltaAngle(line, 0.5f * (hw0 + hw)) * Mathf.Deg2Rad);
+                }
+                if (done + 5f < total && ++n <= SweepSteps) { t = sweepT[o + n]; v = sweepV[o + n]; h = sweepH[o + n]; }
+                else TurnStep(wind, sign, Mathf.Min(5f, total - done), done, sweepSail, sweepPower, sweepDrag, ref v, ref t, ref h, ref eye);
                 gain += 0.5f * (v0 + v) * (t - t0) * Mathf.Cos(Mathf.DeltaAngle(line, 0.5f * (h0 + h)) * Mathf.Deg2Rad);
             }
+            if (VerifySweep) CheckPlan("ground made in a turn", gain, walked);
             return gain;
         }
 
         /// <summary>One step of <see cref="TurnPath"/>: <paramref name="d"/> degrees further round, with what it does to her speed.</summary>
         void TurnStep(WindSystem wind, int sign, float d, float done, float sail, float power, float drag, ref float v, ref float t, ref float h, ref bool eye)
         {
-            float dt = turnPlanScale * d / Mathf.Max(helm.TurnRateAt(v, sail) * 0.85f * (done >= 90f ? longSwingShare : 1f), 0.2f);
+            float dt = turnPlanScale * d / Mathf.Max(helm.TurnRateAt(v, sail, planState) * 0.85f * (done >= 90f ? longSwingShare : 1f), 0.2f);
+            if (VerifySweep) CheckPlan("turn rate", helm.TurnRateAt(v, sail, planState), helm.TurnRateAt(v, sail));
             float twa = wind.TrueWindAngle(Dir(h + sign * d * 0.5f));
             if (twa < 30f) eye = true;
             float target = helm.PolarSpeed(twa, wind.Speed) * sail * power;
@@ -2510,7 +2519,8 @@ namespace SailingGame.AI
             float h = dt / n;
             for (int i = 0; i < n; i++)
             {
-                float nv = v + helm.WayRate(v, target, drag) * h;
+                if (VerifySweep) CheckPlan("way", helm.WayRate(v, target, planState), helm.WayRate(v, target, drag));
+                float nv = v + helm.WayRate(v, target, planState) * h;
                 v = v < target ? Mathf.Min(nv, target) : Mathf.Max(nv, target);
                 if (Mathf.Abs(v - target) < 1e-3f) break;
             }
@@ -2526,7 +2536,7 @@ namespace SailingGame.AI
             const float dt = 0.25f;
             while (v < goal && t < 60f)
             {
-                v += Mathf.Max(helm.WayRate(v, to, drag), 0.01f) * dt;
+                v += Mathf.Max(helm.WayRate(v, to, planState), 0.01f) * dt;
                 t += dt;
             }
             return t;
@@ -2540,11 +2550,25 @@ namespace SailingGame.AI
         readonly float[] sweepT = new float[2 * (SweepSteps + 1)], sweepV = new float[2 * (SweepSteps + 1)], sweepH = new float[2 * (SweepSteps + 1)];
         readonly bool[] sweepEye = new bool[2 * (SweepSteps + 1)];
         float sweepSail, sweepPower, sweepDrag, sweepFrom;
+        bool sweepReady;                          // built in this Navigate
+        ShipHelmControl.PlanState planState;      // her turning and way, read at the start of this Navigate
         /// <summary>Arena's check (-arenaVerify): every time read off the sweep is compared with TurnPath walked in full.</summary>
         public static bool VerifySweep;
 
+        /// <summary>-arenaVerify (#255): what is read once for a whole plan, compared with the same read afresh.</summary>
+        public static int PlanChecks, PlanMismatches;
+        void CheckPlan(string what, float quick, float slow)
+        {
+            PlanChecks++;
+            if (quick == slow) return;
+            if (++PlanMismatches <= 20) Debug.LogError($"[AI] {name}: {what} read once {quick:R}, afresh {slow:R}");
+        }
+
+        /// <summary>The sweep from this heading, walked once a Navigate (#255: the volley plans and the way round read it too).</summary>
         void BuildSweep(WindSystem wind, float from)
         {
+            if (sweepReady && sweepFrom == from) return;
+            sweepReady = true;
             sweepFrom = from;
             sweepSail = helm.SailSet;
             sweepPower = damage != null ? Mathf.Max(damage.SailPower, 0.05f) : 1f;
@@ -2578,7 +2602,7 @@ namespace SailingGame.AI
             float v = sweepV[o], t = sweepT[o], h = sweepH[o];
             eye = sweepEye[o];
             TurnStep(wind, sign, Mathf.Min(5f, total - done), done, sweepSail, sweepPower, sweepDrag, ref v, ref t, ref h, ref eye);
-            float rate = helm.TurnRateAt(v, sweepSail) * 0.85f;
+            float rate = helm.TurnRateAt(v, sweepSail, planState) * 0.85f;
             float lag = helm.TurnLag(rate);
             float result = t + (lagShare >= 1f ? lag : lag * lagShare) + TurnTail(total, rate);   // as TurnPath (lagShare 1)
             if (VerifySweep)
@@ -2602,7 +2626,8 @@ namespace SailingGame.AI
             int shorter = delta >= 0f ? 1 : -1;
             sign = 0;
             if (!readsWind || wind == null || Mathf.Abs(delta) < 10f) return TurnTime(Mathf.Abs(delta));
-            float a = TurnPath(wind, cur, to, shorter, out bool eyeA), b = TurnPath(wind, cur, to, -shorter, out bool eyeB);
+            BuildSweep(wind, cur);
+            float a = SweepPath(wind, to, shorter, out bool eyeA), b = SweepPath(wind, to, -shorter, out bool eyeB);
             // 2026-12-11 (v36, M6.7): far from her and wanting the range, the ground each way loses counts too — the metres
             // it carries her away from her (or toward) on the way round, as the seconds it takes to make them good again.
             // Run "v35_check2": at 350 m+ the bow was over 100° off the line to her 43% of the time, mostly turning back to
@@ -2610,8 +2635,8 @@ namespace SailingGame.AI
             if (farFromHer)
             {
                 float vRef = Mathf.Max(helm.Speed, 4f);
-                a -= TurnGain(wind, cur, to, shorter, farLine) / vRef;
-                b -= TurnGain(wind, cur, to, -shorter, farLine) / vRef;
+                a -= TurnGain(wind, to, shorter, farLine) / vRef;
+                b -= TurnGain(wind, to, -shorter, farLine) / vRef;
             }
             // His seamanship (2026-12-10; it was a coin: "reads the wind" or not): a way through the wind takes, as he
             // reckons it, (1 + his mistake of this battle) × what it will — a landsman tacks when he should wear, or the other way
@@ -4312,6 +4337,8 @@ namespace SailingGame.AI
 
         void Navigate(WindSystem wind)
         {
+            planState = helm.ReadPlanState();   // #255: nothing of hers changes while he reckons
+            sweepReady = false;
             hasGoal = false; farFromHer = false; stationKeep = false;
             preferredWeight = 0f;
             if (mode != Mode.Approach || target == null) { approachAngled = false; approachAngleNoted = -1f; }   // M6.12.4 (ApproachAngle)
@@ -4726,7 +4753,8 @@ namespace SailingGame.AI
                 TurnChoice(wind, desiredHeading, out turnSign);
                 float cur0 = Heading(helm.Bow);
                 int way = turnSign != 0 ? turnSign : (Mathf.DeltaAngle(cur0, desiredHeading) >= 0f ? 1 : -1);
-                LastTurnPlan = TurnPath(wind, cur0, desiredHeading, way, out throughWind);
+                BuildSweep(wind, cur0);
+                LastTurnPlan = SweepPath(wind, desiredHeading, way, out throughWind);
                 LastTurnPlanDeg = way > 0 ? Mathf.Repeat(desiredHeading - cur0, 360f) : Mathf.Repeat(cur0 - desiredHeading, 360f);   // the arena's record compares it with the turn made
                 if (turnSign != 0 && Mathf.Sign(Mathf.DeltaAngle(cur0, desiredHeading)) != turnSign) headingWhy += " (the long way round: through the wind would be slower)";
             }
@@ -4785,7 +4813,8 @@ namespace SailingGame.AI
                 TurnChoice(wind, desiredHeading, out turnSign);
                 float cur0 = Heading(helm.Bow);
                 int way = turnSign != 0 ? turnSign : (Mathf.DeltaAngle(cur0, desiredHeading) >= 0f ? 1 : -1);
-                LastTurnPlan = TurnPath(wind, cur0, desiredHeading, way, out _);
+                BuildSweep(wind, cur0);
+                LastTurnPlan = SweepPath(wind, desiredHeading, way, out _);
                 LastTurnPlanDeg = way > 0 ? Mathf.Repeat(desiredHeading - cur0, 360f) : Mathf.Repeat(cur0 - desiredHeading, 360f);
             }
             if (escaping && escapeSign != 0) turnSign = escapeSign;
@@ -4944,7 +4973,7 @@ namespace SailingGame.AI
                 a = Mathf.MoveTowards(a, areaTo, aRate * dt);
                 float vTo = vFull * a;
                 v = WayAfter(v, vTo, damp, dt);   // v45 (M7.7): the physics' own law (was the push before the hull carried its way)
-                done += Mathf.Max(helm.TurnRateAt(v, a) * 0.8f, 0.3f) * dt;
+                done += Mathf.Max(helm.TurnRateAt(v, a, planState) * 0.8f, 0.3f) * dt;
                 t += dt;
             }
             vEnd = v;
@@ -5304,6 +5333,7 @@ namespace SailingGame.AI
                 if (twaD >= 50f) directVmg = helm.PolarSpeed(twaD, wind.Speed) * power / maxV;
             }
             int headings = directVmg > 0f ? 73 : 72;
+            ScanOthers();
             for (int k = 0; k < headings; k++)
             {
                 float h = k < 72 ? k * 5f : goalRef;
@@ -5345,7 +5375,7 @@ namespace SailingGame.AI
                 }
                 if (hasHeading) score += 0.03f * Mathf.Cos(Mathf.DeltaAngle(desiredHeading, h) * Mathf.Deg2Rad);
                 float scoreFree1 = score;
-                score -= 3f * CollisionRisk(dir, Mathf.Max(vNow, 0.5f * (vNow + v)));
+                score -= 3f * RiskAhead(dir, Mathf.Max(vNow, 0.5f * (vNow + v)));
                 if (!ShoreBlind) score -= shoreWeight * ShoreRisk(dir, Mathf.Max(vNow, 0.5f * (vNow + v)), out _);
                 if (refugePull > 0f) score += refugePull * RefugeShare(dir, Mathf.Max(vNow, 0.5f * (vNow + v)));
                 float pv = PositionWorth(dir, v, out int pc, out float pn);
@@ -5468,14 +5498,69 @@ namespace SailingGame.AI
         /// <summary>0..~1.3: how soon and how close this heading brings us to another ship (straight-line look-ahead).</summary>
         float CollisionRisk(Vector3 dir, float speed)
         {
+            ScanOthers();
+            return RiskAhead(dir, speed);
+        }
+
+        Vector3[] otherAt = new Vector3[8], otherWay = new Vector3[8];   // from us to them; their velocity
+        float[] otherSafe = new float[8];                                // the clearance kept from them, m
+        int others;
+
+        /// <summary>#255: the other ships read once for all the headings weighed (with 20 ships: 1400 reads a choice).</summary>
+        void ScanOthers()
+        {
             float safe0 = clearance * (hull != null ? hull.Length : 40f);
             Vector3 pos = transform.position;
-            float risk = 0f;
+            others = 0;
             foreach (var other in ShipTeam.All)
             {
                 if (other == null || other == team) continue;
                 if (mode == Mode.Ram && other == target) continue;   // that one we mean to hit
                 float safe = ramGuard && other == target ? safe0 * 1.8f : safe0;   // memory (M6.11): she rams — a wide berth
+                if (others == otherAt.Length)
+                {
+                    System.Array.Resize(ref otherAt, others * 2);
+                    System.Array.Resize(ref otherWay, others * 2);
+                    System.Array.Resize(ref otherSafe, others * 2);
+                }
+                otherAt[others] = Flat(other.transform.position - pos);
+                otherWay[others] = Flat(other.Velocity);
+                otherSafe[others++] = safe;
+            }
+        }
+
+        /// <summary><see cref="CollisionRisk"/> on the ships of the last <see cref="ScanOthers"/>.</summary>
+        float RiskAhead(Vector3 dir, float speed)
+        {
+            float risk = 0f;
+            for (int i = 0; i < others; i++)
+            {
+                Vector3 rp = otherAt[i];
+                float safe = otherSafe[i], reach = safe + (speed + 8f) * lookAhead;
+                if (rp.sqrMagnitude > reach * reach) continue;
+                Vector3 rv = otherWay[i] - dir * speed;
+                for (float t = 0.5f; t <= lookAhead; t += 0.75f)
+                {
+                    float m = (rp + rv * t).magnitude;
+                    if (m >= safe) continue;
+                    risk = Mathf.Max(risk, (1f - t / (lookAhead + 1f)) * (1f - m / safe) + 0.3f);
+                    break;
+                }
+            }
+            if (VerifySweep) CheckPlan("collision risk", risk, RiskAfresh(dir, speed));
+            return risk;
+        }
+
+        /// <summary>-arenaVerify: the risk as it was reckoned before #255, every ship read for every heading.</summary>
+        float RiskAfresh(Vector3 dir, float speed)
+        {
+            float safe0 = clearance * (hull != null ? hull.Length : 40f), risk = 0f;
+            Vector3 pos = transform.position;
+            foreach (var other in ShipTeam.All)
+            {
+                if (other == null || other == team) continue;
+                if (mode == Mode.Ram && other == target) continue;
+                float safe = ramGuard && other == target ? safe0 * 1.8f : safe0;
                 Vector3 rp = Flat(other.transform.position - pos);
                 float reach = safe + (speed + 8f) * lookAhead;
                 if (rp.sqrMagnitude > reach * reach) continue;
@@ -6348,7 +6433,8 @@ namespace SailingGame.AI
                 // Clearly out of this side's arc or reach: no ballistics this frame
                 Vector3 raw = Flat(point - muzzle);
                 // M5.9 (the honest fan): the arc is any of the side's guns', not the middle one's
-                bool farOff = cannons.BearingGuns(side, point, out _, 15f) == 0;
+                cannons.ScanSide(side);   // #255: for every "which guns bear" below
+                bool farOff = Bearing(side, point, out _, 15f) == 0;
                 if (raw.sqrMagnitude < 1f || raw.magnitude > range[(int)a.kind] * 1.2f || farOff)
                 {
                     noShot[s] = $"far off: {Vector3.Angle(Flat(cannons.FireLine(gun)), raw):F0}° from the guns, {raw.magnitude:F0} m";
@@ -6423,7 +6509,7 @@ namespace SailingGame.AI
                 // M5.9 (HonestFan): in arc while any gun bears; the shot weighed by the share that bears (the rest hold fire)
                 float bearShare = 1f;
                 {
-                    int bearing = cannons.BearingGuns(side, p, out int firable);
+                    int bearing = Bearing(side, p, out int firable);
                     bearShare = firable > 0 ? bearing / (float)firable : 0f;
                     inArc = bearing > 0;
                 }
@@ -6443,7 +6529,7 @@ namespace SailingGame.AI
                 bool lastChance = committed && fireTurnSide == s && fireTurnUntil - Time.time < 2f;
                 // v55 (#175): fire or wait by what waiting is worth, not by a bar of his level's (15 / 30 / 45%); under WorthFloor never
                 const float need = WorthFloor;
-                bool waits = inArc && inReach && WaitsForBetter(s, side, a, chance);
+                bool waits = inArc && inReach && WaitsForBetter(s, side, a, chance, gun);
                 bool good = inArc && inReach && Mathf.Max(chance, settled) >= need && LineClear(muzzle, p);
 
                 helm.AimAt(side, p);
@@ -6806,7 +6892,7 @@ namespace SailingGame.AI
             if (Mathf.Abs(enemyYaw) > 0.5f) keel = Quaternion.AngleAxis(Mathf.Clamp(enemyYaw * flight, -60f, 60f), Vector3.up) * keel;
             keel = Flat(keel).normalized;
             float want = 0f;
-            int bears = cannons.BearingGuns(side, p, out int firable);
+            int bears = Bearing(side, p, out int firable);
             if (target.Hull != null && firable > 0 && bears < firable)
             {
                 float lay = cannons.SpreadScale(side), across = Mathf.Abs(Vector3.Cross(keel, lineDir).y), step = target.Hull.Length * 0.12f;
@@ -6815,7 +6901,7 @@ namespace SailingGame.AI
                     for (int way = -1; way <= 1; way += 2)
                     {
                         float z = way * i * step;
-                        int n = cannons.BearingGuns(side, p + keel * z, out _);
+                        int n = Bearing(side, p + keel * z, out _);
                         if (n <= bears) continue;
                         float c = HitChance((int)a.kind, a, dist, across, lay, Mathf.Abs(z) * across) * n / firable;
                         if (c > best) { best = c; want = z; }
@@ -6844,7 +6930,7 @@ namespace SailingGame.AI
         /// put it lower, a hot one higher; it grows with the seconds already waited (a better shot that never comes).
         /// And the same reckoned with the turn stopped — clearly better, he steadies her for it.
         /// </summary>
-        bool WaitsForBetter(int s, Broadside side, AmmoType a, float chance)
+        bool WaitsForBetter(int s, Broadside side, AmmoType a, float chance, Cannon gun)
         {
             if (worthAt[s] >= 0f && Time.time - worthAt[s] < WorthEvery) return worthWaits[s];
             worthAt[s] = Time.time;
@@ -6857,12 +6943,12 @@ namespace SailingGame.AI
             float reload = Mathf.Max(cannons.reloadTime * Mathf.Max(a.reloadMultiplier, 0.1f) * 1.1f, 2f);
             float price = (1.4f - 0.8f * Cap[Axis.FireDiscipline]) * (1f + 0.5f * Anger) * worthSeen[s] * (1f + worthWaited[s] / 4f);
             bool holding = Time.time < holdTurnUntil;
-            float best = BestLater(side, a, chance, reload / price, 12f, holding, out float c, out float at);
+            float best = BestLater(gun, side, a, chance, reload / price, 12f, holding, out float c, out float at);
             laterChance[s] = c; laterIn[s] = at;
             if (!holding && Time.time >= holdTurnNext && HoldIsSafe()
                 && Mathf.Abs(rb.angularVelocity.y) * Mathf.Rad2Deg > 0.7f)
             {
-                float steady = BestLater(side, a, chance, reload / price, HoldTurnMost, true, out float hc, out float hAt);
+                float steady = BestLater(gun, side, a, chance, reload / price, HoldTurnMost, true, out float hc, out float hAt);
                 if (hc >= WorthFloor * 2f && steady > 1.2f * Mathf.Max(chance, best))
                 {
                     holdTurnHeading = Heading(helm.Bow) + rb.angularVelocity.y * Mathf.Rad2Deg * 0.5f;
@@ -6879,14 +6965,14 @@ namespace SailingGame.AI
         }
 
         /// <summary>The best chance ahead, less what waiting for it costs (its own chance and time are given too).</summary>
-        float BestLater(Broadside side, AmmoType a, float chance, float reload, float upTo, bool hold, out float c, out float at)
+        float BestLater(Cannon gun, Broadside side, AmmoType a, float chance, float reload, float upTo, bool hold, out float c, out float at)
         {
-            float best = 0f, model = ChanceIn(side, a, 0f, hold);
+            float best = 0f, model = ChanceIn(gun, side, a, 0f, hold);
             c = 0f; at = 0f;
             foreach (float u in WorthTimes)
             {
                 if (u > upTo || u >= reload) break;
-                float later = ChanceIn(side, a, u, hold);
+                float later = ChanceIn(gun, side, a, u, hold);
                 if (later <= 0f) continue;
                 later = Mathf.Clamp01(later + (model > 0f ? chance - model : 0f));   // the model against the shot as it is really laid now
                 float v = later * (1f - u / reload);
@@ -6896,10 +6982,9 @@ namespace SailingGame.AI
         }
 
         /// <summary>The chance a ball of this side has in u seconds, both ships going on as they do (<paramref name="hold"/>: our turn stopped).</summary>
-        float ChanceIn(Broadside side, AmmoType a, float u, bool hold)
+        float ChanceIn(Cannon gun, Broadside side, AmmoType a, float u, bool hold)
         {
-            var gun = MiddleGun(side);
-            if (gun == null) return 0f;
+            if (VerifySweep) CheckPlan("middle gun", 1f, MiddleGun(side) == gun ? 1f : 0f);
             int k = (int)a.kind;
             float cur = Heading(helm.Bow), swing = rb.angularVelocity.y * Mathf.Rad2Deg, turn = swing * (hold ? Mathf.Min(u, 0.5f) : u);
             float left = Mathf.DeltaAngle(cur, desiredHeading);
@@ -6960,16 +7045,31 @@ namespace SailingGame.AI
             return true;
         }
 
+        /// <summary>The side's guns that bear on the point, by the last ScanSide (-arenaVerify: compared with every gun read afresh).</summary>
+        int Bearing(Broadside side, Vector3 point, out int firable, float slack = ShipCannons.BearSlack)
+        {
+            int n = cannons.BearingScanned(point, out firable, slack);
+            if (VerifySweep)
+            {
+                CheckPlan("guns that bear", n, cannons.BearingGuns(side, point, out int can, slack));
+                CheckPlan("guns that can fire", firable, can);
+            }
+            return n;
+        }
+
+        static float[] gunAlong;   // MiddleGun's: each gun's place along the ship
         /// <summary>The live gun nearest the middle of a side (no allocation).</summary>
         Cannon MiddleGun(Broadside side)
         {
             Vector3 fwd = transform.forward;
             float lo = float.MaxValue, hi = float.MinValue;
+            if (gunAlong == null || gunAlong.Length < cannons.cannons.Length) gunAlong = new float[cannons.cannons.Length];
             for (int i = 0; i < cannons.cannons.Length; i++)
             {
                 var c = cannons.cannons[i];
+                gunAlong[i] = float.NaN;
                 if (c.side != side || c.pivot == null || !cannons.CanFire(i)) continue;
-                float f = Vector3.Dot(c.pivot.position, fwd);
+                float f = gunAlong[i] = Vector3.Dot(c.pivot.position, fwd);
                 lo = Mathf.Min(lo, f); hi = Mathf.Max(hi, f);
             }
             if (lo > hi) return null;
@@ -6977,10 +7077,9 @@ namespace SailingGame.AI
             Cannon best = null;
             for (int i = 0; i < cannons.cannons.Length; i++)
             {
-                var c = cannons.cannons[i];
-                if (c.side != side || c.pivot == null || !cannons.CanFire(i)) continue;
-                float d = Mathf.Abs(Vector3.Dot(c.pivot.position, fwd) - mid);
-                if (d < bestD) { bestD = d; best = c; }
+                if (float.IsNaN(gunAlong[i])) continue;
+                float d = Mathf.Abs(gunAlong[i] - mid);
+                if (d < bestD) { bestD = d; best = cannons.cannons[i]; }
             }
             return best;
         }
