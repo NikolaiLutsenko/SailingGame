@@ -207,7 +207,7 @@ namespace SailingGame.CameraControl
             }
 
             CameraInputFrame frame = input.Read();
-            // the pad's ✕ (#155, M10.9): tapped — 40 → 90 → 220 → 40 m (on the deck: off it to 40 m); held — the deck and back
+            // the pad's ✕ (#155, M10.9): tapped — 40 → 165 → 260 → 40 m (on the deck: off it to 40 m); held — the deck and back
             if (frame.deck && GunLaying.KeysOn)
             {
                 frame.click = true;   // held ✕: the deck, or off it back to the view as it was (angle, height, distance; #166)
