@@ -109,6 +109,7 @@ namespace SailingGame.UI
 
         void OnGUI()
         {
+            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.VolleyReport");   // #250: IMGUI is drawn inside the render pipeline
             if (popups.Count == 0) return;
             var cam = Camera.main;
             if (cam == null) return;

@@ -77,6 +77,7 @@ namespace SailingGame.UI
 
         void OnGUI()
         {
+            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.StatsWindow");   // #250: IMGUI is drawn inside the render pipeline
             if (!IsOpen || sections == null) return;
             GUI.depth = -100;
             float k = Mathf.Max(Screen.height / 1080f, 0.7f);

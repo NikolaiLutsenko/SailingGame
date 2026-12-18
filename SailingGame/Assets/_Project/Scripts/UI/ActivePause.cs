@@ -59,6 +59,7 @@ namespace SailingGame.UI
 
         void OnGUI()
         {
+            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.ActivePause");   // #250: IMGUI is drawn inside the render pipeline
             if (!On || GameMenu.IsOpen || ShipSelectWindow.IsOpen || StatsWindow.IsOpen) { Bottom = 0f; return; }
             big ??= new GUIStyle(GUI.skin.label) { fontSize = 30, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
             small ??= new GUIStyle(GUI.skin.label) { fontSize = 15, alignment = TextAnchor.MiddleCenter };

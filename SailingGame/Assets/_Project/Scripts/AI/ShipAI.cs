@@ -7048,6 +7048,7 @@ namespace SailingGame.AI
 
         void OnGUI()
         {
+            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.ShipAI");   // #250: IMGUI is drawn inside the render pipeline
             if (Event.current.type != EventType.Repaint) return;
             var cam = Camera.main;
             if (cam == null) return;

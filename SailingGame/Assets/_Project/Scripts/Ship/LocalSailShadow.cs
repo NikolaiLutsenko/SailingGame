@@ -37,6 +37,9 @@ namespace SailingGame.Ship
         static readonly Pass LocalPass = new Pass();
         static BattleManager battle;
 
+        /// <summary>PerfSweep step "localSailShadows" (#250): the ships' own sail shadow maps not drawn.</summary>
+        internal static bool SweepOff;
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void Initialize()
         {
@@ -67,7 +70,7 @@ namespace SailingGame.Ship
             bool mainCamera = camera.cameraType == CameraType.Game && camera == Camera.main;
             var sun = RenderSettings.sun;
             bool enabled = mainCamera && sun != null && sun.isActiveAndEnabled && sun.type == LightType.Directional &&
-                           sun.shadows != LightShadows.None;
+                           sun.shadows != LightShadows.None && !SweepOff;
             Shader.SetGlobalFloat(CameraEnabledId, enabled ? 1f : 0f);
             if (!mainCamera) return;
             if (!enabled)

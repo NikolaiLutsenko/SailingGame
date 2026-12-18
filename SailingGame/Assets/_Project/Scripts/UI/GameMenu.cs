@@ -82,6 +82,7 @@ namespace SailingGame.UI
 
         void OnGUI()
         {
+            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.GameMenu");   // #250: IMGUI is drawn inside the render pipeline
             if (ShipSelectWindow.IsOpen || StatsWindow.IsOpen || SettingsWindow.IsOpen || ReplayPlayer.ListOpen ||
                 MainMenu.IsOpen || WeatherOverlay.IsOpen) return;
             Styles();

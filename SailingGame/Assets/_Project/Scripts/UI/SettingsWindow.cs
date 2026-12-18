@@ -119,6 +119,7 @@ namespace SailingGame.UI
 
         void OnGUI()
         {
+            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.SettingsWindow");   // #250: IMGUI is drawn inside the render pipeline
             if (!open || StatsWindow.IsOpen || AimSettingsWindow.IsOpen) return;
             Styles();
             GUI.depth = -200;

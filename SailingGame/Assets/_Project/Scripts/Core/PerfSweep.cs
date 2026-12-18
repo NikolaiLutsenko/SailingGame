@@ -75,7 +75,9 @@ namespace SailingGame.Core
         {
             if (!Running) return;
             float left = (steps.Count * 2 - index) * (settle + measure) + Mathf.Max(0f, phaseEnd - Time.realtimeSinceStartup) + (measuring ? 0f : measure);
-            GUI.Box(new Rect(Screen.width * 0.5f - 150f, 8f, 300f, 26f), $"Замір, гра на паузі: ще {(int)left / 60}:{(int)left % 60:00}");
+            // under the sides' flags and the pause label at the top centre: they hid it (the user, 2026-12-18, #250)
+            float top = Mathf.Max(8f, Mathf.Max(SailingGame.UI.TeamFlagsHud.Bottom, SailingGame.UI.ActivePause.Bottom) + 6f);
+            GUI.Box(new Rect(Screen.width * 0.5f - 150f, top, 300f, 26f),$"Замір, гра на паузі: ще {(int)left / 60}:{(int)left % 60:00}");
         }
 
         /// <summary>Starts the sweep (Ctrl+F3, or IslandViewCapture -capturePerf).</summary>
@@ -443,6 +445,23 @@ namespace SailingGame.Core
                     on = () => urp.mainLightShadowmapResolution = wasRes,
                 });
             }
+
+            // #250: the sun's shadows as far as before #202 (300 m, then 500 m; now 1000 m), and without the ships' own
+            // sail shadow maps (LocalSailShadow) - what the longer reach costs the main thread in shadow casters
+            if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urpS)
+            {
+                float wasDist = urpS.shadowDistance, wasBorder = urpS.cascadeBorder;
+                Vector2 wasSplit3 = urpS.cascade3Split;
+                void Reach(string step, float dist, Vector2 split, float border) => list.Add(new Step
+                {
+                    name = step,
+                    off = () => { urpS.shadowDistance = dist; urpS.cascade3Split = split; urpS.cascadeBorder = border; },
+                    on = () => { urpS.shadowDistance = wasDist; urpS.cascade3Split = wasSplit3; urpS.cascadeBorder = wasBorder; },
+                });
+                Reach("shadowDist300", 300f, new Vector2(0.167f, 0.4f), 0.108f);
+                Reach("shadowDist500", 500f, new Vector2(0.1f, 0.24f), 0.2f);
+            }
+            list.Add(new Step { name = "localSailShadows", off = () => LocalSailShadow.SweepOff = true, on = () => LocalSailShadow.SweepOff = false });
 
             // PLAN_Perf step 5: SSAO (a renderer feature: needs its own depth-normals pass of the whole scene) off, at half
             // resolution, and MSAA 2× instead of 4× — read through reflection, a diagnostic only

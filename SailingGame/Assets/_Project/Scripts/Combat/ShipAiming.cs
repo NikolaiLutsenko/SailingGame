@@ -949,6 +949,7 @@ namespace SailingGame.Combat
 
         void OnGUI()
         {
+            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.ShipAiming");   // #250: IMGUI is drawn inside the render pipeline
             if (!HasAim || cam == null || Event.current.type != EventType.Repaint) return;
             Vector3 a = cam.WorldToScreenPoint(labelLeft), b = cam.WorldToScreenPoint(labelRight), n = cam.WorldToScreenPoint(labelNear);
             if (a.z <= 0f || b.z <= 0f) return;

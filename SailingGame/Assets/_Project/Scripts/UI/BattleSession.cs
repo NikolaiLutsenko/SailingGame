@@ -70,6 +70,7 @@ namespace SailingGame.UI
 
         void OnGUI()
         {
+            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.BattleSession");   // #250: IMGUI is drawn inside the render pipeline
             GUI.depth = -1000;   // over everything, as BattleManager's loading screen that takes over from this one
             // white tinted black: Texture2D.blackTexture has no alpha, the empty new scene showed through it (#235)
             var colour = GUI.color;

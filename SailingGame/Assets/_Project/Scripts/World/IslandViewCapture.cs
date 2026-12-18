@@ -231,7 +231,10 @@ namespace SailingGame.World
                     while (Time.realtimeSinceStartup < settle) yield return null;
                 }
                 // #118 (kept with the bench, PerfSweep): -captureOcean — the sea alone from fixed views (PerfSweep.OceanBench)
-                if (sweep != null && OceanBench) yield return sweep.OceanBench();
+                // #250: -markers — a development build's profiler markers on the main thread (MarkerBreakdown), no sweep
+                if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-markers") >= 0)
+                    yield return SailingGame.Core.MarkerBreakdown.Run(8f);
+                else if (sweep != null && OceanBench) yield return sweep.OceanBench();
                 // #243: -crewAt 40,165,260 - the men on the decks from fixed distances (PerfSweep.CrewBench)
                 else if (sweep != null && Arg("-crewAt", "") != "") yield return sweep.CrewBench();
                 else if (sweep != null)

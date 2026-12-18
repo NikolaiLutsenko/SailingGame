@@ -707,6 +707,7 @@ namespace SailingGame.AI
 
         void OnGUI()
         {
+            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.BattleManager");   // #250: IMGUI is drawn inside the render pipeline
             if (Loading)
             {
                 // over everything else on screen (the HUD draws at depth 0)

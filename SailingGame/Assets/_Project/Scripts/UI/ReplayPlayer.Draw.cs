@@ -51,6 +51,7 @@ namespace SailingGame.UI
 
         void OnGUI()
         {
+            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.ReplayPlayer");   // #250: IMGUI is drawn inside the render pipeline
             if (!listOpen && !live) return;
             Styles();
             // one layout for a 1080-line screen, scaled

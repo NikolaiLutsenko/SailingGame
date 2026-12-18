@@ -49,6 +49,7 @@ namespace SailingGame.UI
 
         void OnGUI()
         {
+            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.CheckListPanel");   // #250: IMGUI is drawn inside the render pipeline
             float k = Screen.height / 1080f;
             float lh = Mathf.Round(20f * Mathf.Max(k, 0.75f));
             text ??= new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleLeft, wordWrap = false, clipping = TextClipping.Clip, padding = new RectOffset(0, 0, 0, 0) };

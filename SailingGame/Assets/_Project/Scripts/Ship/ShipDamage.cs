@@ -1928,6 +1928,7 @@ namespace SailingGame.Ship
 
         void OnGUI()
         {
+            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.ShipDamage");   // #250: IMGUI is drawn inside the render pipeline
             if (!showStatus || Event.current.type != EventType.Repaint) return;
             // A magazine in danger: both sides see it, at the top of the screen (M3.11)
             if (MagazineDanger)

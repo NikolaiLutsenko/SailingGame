@@ -410,7 +410,8 @@ namespace SailingGame.Combat
                 // The system cursor hidden while RMB is held and inside a side's fan (the aim marks are the cursor); shown over
                 // the UI, outside the fans and out of battle (user 2026-12-14). Hysteresis at the fan's edge: hidden once the
                 // whole cross of CursorEdgePixels round the cursor is in, shown once none of it is
-                bool inFan = cursorHidden ? InFanAny(pos, sea) : InFanAll(pos, sea);
+                bool inFan;
+                using (PerfTimer.Measure("GunLaying.Fan")) inFan = cursorHidden ? InFanAny(pos, sea) : InFanAll(pos, sea);
                 cursorInFan = inFan;
                 HideCursor(free && ((pressing && mouse.rightButton.isPressed) || inFan));
             }
@@ -496,7 +497,8 @@ namespace SailingGame.Combat
             }
             else DropSingle();
             if (pressing) Drag(mouse, pos, looking, sea);
-            if (!Looks.Off) Draw(sea);
+            if (!Looks.Off)
+                using (PerfTimer.Measure("GunLaying.Draw")) Draw(sea);   // #250: the aim's marks, rebuilt every frame
         }
 
         bool hadCandidate;
@@ -2753,6 +2755,7 @@ namespace SailingGame.Combat
 
         void OnGUI()
         {
+            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.GunLaying");   // #250: IMGUI is drawn inside the render pipeline
             if (Looks.Off || cam == null || Event.current.type != EventType.Repaint) return;
             float sea = OceanFFT.Instance != null ? OceanFFT.Instance.SeaLevel : 0f;
             labelStyle ??= new GUIStyle(GUI.skin.label) { fontSize = LabelSize, fontStyle = FontStyle.Bold };

@@ -130,6 +130,7 @@ namespace SailingGame.UI
 
         void OnGUI()
         {
+            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.BattleMinimap");   // #250: IMGUI is drawn inside the render pipeline
             if (Event.current.type != EventType.Repaint) return;
             var r = ScreenRect;
             if (r.width <= 0f) return;

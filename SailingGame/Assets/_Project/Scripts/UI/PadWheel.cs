@@ -182,6 +182,7 @@ namespace SailingGame.UI
 
         void OnGUI()
         {
+            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.PadWheel");   // #250: IMGUI is drawn inside the render pipeline
             if (!IsOpen) return;
             GUI.depth = -150;
             if (Event.current.type != EventType.Repaint) return;

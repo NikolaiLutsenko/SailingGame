@@ -98,6 +98,7 @@ namespace SailingGame.UI
 
         void OnGUI()
         {
+            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.BattleSummaryWindow");   // #250: IMGUI is drawn inside the render pipeline
             if (battle == null || battle.Outcome == 0 || ShipSelectWindow.IsOpen || CaptainBuilderWindow.IsOpen) return;
             Styles();
             GUI.depth = -50;
