@@ -292,6 +292,7 @@ namespace SailingGame.UI
         /// <summary>The ships and the screen out of the game's hands into the replay's.</summary>
         void Take()
         {
+            botPage = 0;
             ActivePause.Set(false);
             CannonballSystem.Instance?.ClearAll();
             GunSmoke.Instance?.ClearAll();
