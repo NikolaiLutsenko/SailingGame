@@ -24,8 +24,10 @@ namespace SailingGame.Ship
 
         public class Leg
         {
-            public Transform upper, lower, foot;
+            public Transform upper, lower, foot, toe;
             public float l1, l2, side;
+            public float ball, ballDrop;        // m from the ankle to the toe joint: ahead and down
+            public Quaternion toeBind, toeFacing, toeLocal; public bool heelUp;
             public Quaternion footBind, footFacing;   // the foot's rotation in the file, and as Begin left it: toes the way he faces
             public Vector3 from, mid, end;      // where Plant put the hip joint, the knee and the ankle, world
             public float Length => l1 + l2;
@@ -105,6 +107,10 @@ namespace SailingGame.Ship
                 leg.l1 = (leg.lower.position - leg.upper.position).magnitude * s;
                 leg.l2 = (leg.foot.position - leg.lower.position).magnitude * s;
                 leg.footBind = leg.foot.rotation;   // the figure stands unturned here
+                leg.toe = leg == r.leftLeg ? lToe : rToe;
+                leg.toeBind = leg.toe.rotation; leg.toeLocal = leg.toe.localRotation;
+                Vector3 toToe = leg.toe.position - leg.foot.position;
+                leg.ball = Vector3.Dot(toToe, forwardBind) * s; leg.ballDrop = -Vector3.Dot(toToe, upBind) * s;
             }
             var posed = new System.Collections.Generic.List<Transform> { r.hips, r.spine, r.spine1, r.spine2, r.neck, r.head };
             foreach (var a in new[] { r.left, r.right }) { posed.Add(a.upper); posed.Add(a.fore); posed.Add(a.hand); }
@@ -156,18 +162,35 @@ namespace SailingGame.Ship
             for (int i = 0; i < posed.Length; i++) posed[i].localRotation = bindLocal[i];
             hips.localPosition = hipsBindLocal;
             leftLeg.footFacing = rot * leftLeg.footBind; rightLeg.footFacing = rot * rightLeg.footBind;
+            leftLeg.toeFacing = rot * leftLeg.toeBind; rightLeg.toeFacing = rot * rightLeg.toeBind;
         }
 
         /// <summary>The leg from where the hip is now to an ankle at `ankle`, the knee to kneeTo's side, the toes turned
-        /// `toes` (a rotation from the way he faces).</summary>
-        public void Plant(Leg leg, Vector3 ankle, Vector3 kneeTo, Quaternion toes)
+        /// `toes` (a rotation from the way he faces). `heel`: degrees the heel is raised on the toes; the ankle is then
+        /// HeelShift from where it is with the foot flat.</summary>
+        public void Plant(Leg leg, Vector3 ankle, Vector3 kneeTo, Quaternion toes, float heel = 0f)
         {
             Vector3 hip = leg.upper.position;
             TwoBone(hip, ankle, leg.l1, leg.l2, kneeTo, out Vector3 knee, out Vector3 end);
             leg.upper.rotation = Quaternion.FromToRotation(leg.lower.position - leg.upper.position, knee - hip) * leg.upper.rotation;
             leg.lower.rotation = Quaternion.FromToRotation(leg.foot.position - leg.lower.position, end - leg.lower.position) * leg.lower.rotation;
             leg.foot.rotation = toes * leg.footFacing;
+            if (heel > 0.5f)
+            {
+                Vector3 up = figure.transform.rotation * Quaternion.Inverse(modelRotInv) * Vector3.up, ahead = toes * (figure.transform.rotation * Quaternion.Inverse(modelRotInv) * Vector3.forward);
+                leg.foot.rotation = Quaternion.AngleAxis(heel, Vector3.Cross(up, ahead)) * leg.foot.rotation;
+                leg.toe.rotation = toes * leg.toeFacing;   // the toes stay flat on the deck
+                leg.heelUp = true;
+            }
+            else if (leg.heelUp) { leg.toe.localRotation = leg.toeLocal; leg.heelUp = false; }
             leg.from = hip; leg.mid = knee; leg.end = end;
+        }
+
+        /// <summary>Where the ankle goes as the heel rises `heel` degrees with the toes in place.</summary>
+        public static Vector3 HeelShift(Leg leg, float heel, Vector3 ahead, Vector3 up)
+        {
+            float sn = Mathf.Sin(heel * Mathf.Deg2Rad), cs = Mathf.Cos(heel * Mathf.Deg2Rad);
+            return ahead * (leg.ball * (1f - cs) + leg.ballDrop * sn) + up * (leg.ball * sn - leg.ballDrop * (1f - cs));
         }
 
         /// <summary>The arm with its wrist at `wrist`, the elbow to the pole's side. Returns what it did not reach by.</summary>

@@ -44,6 +44,10 @@ namespace SailingGame.Combat
         const float SameLevel = 1.0f;           // m: guns of one deck differ in height by the sheer, less than this
         const float Balance = 0.3f;             // share of the ship's heel a man's body stands against
 
+        /// <summary>What a man of this role (0 captain, 1 sponger, 2 loader) does with nothing to do, instead of his own choice
+        /// (the editor's CrewPreview); null in the game.</summary>
+        public static Func<int, int> ShowAct;
+
         /// <summary>Figures drawn now.</summary>
         public int MenShown { get { int n = 0; foreach (var st in stations) foreach (var m in st.men) if (m.rig.Shown) n++; return n; } }
 
@@ -182,6 +186,7 @@ namespace SailingGame.Combat
                 if (st.lowDeck) { st.Destroy(); closed++; continue; }
                 stations.Add(st);
             }
+            SpreadOut();
             float least = float.PositiveInfinity; foreach (var st in stations) least = Mathf.Min(least, st.room);
             Debug.Log($"[GunCrews] {name}: room overhead measured on {roofs.Count / 3} flat faces, the least {least:F2} m");
             roofs = null;
@@ -196,6 +201,31 @@ namespace SailingGame.Combat
             Debug.Log($"[GunCrews] {name}: {stations.Count} guns on open decks get crews, {under} of them with little room overhead ({closed} on closed decks: nobody), {men} figures; " +
                       $"first gun {a.L:F2} m long, bore {a.H:F2} m above the deck, carriage {a.wC * 2f:F2} m wide, men {a.men[0].rig.stature:F2}-m tall");
             return true;
+        }
+
+        const float Elbows = 0.58f;             // m from man to man, so that they do not stand one in another
+
+        /// <summary>The places of all the men, moved apart where the guns stand close or the two sides meet.</summary>
+        void SpreadOut()
+        {
+            var men = new List<(Station st, Man m)>();
+            foreach (var st in stations) foreach (var m in st.men) men.Add((st, m));
+            for (int round = 0; round < 30; round++)
+            {
+                bool moved = false;
+                for (int a = 0; a < men.Count; a++)
+                    for (int b = a + 1; b < men.Count; b++)
+                    {
+                        Vector3 d = men[b].st.OnShip(men[b].st.Place(men[b].m)) - men[a].st.OnShip(men[a].st.Place(men[a].m));
+                        float far = d.magnitude;
+                        if (far >= Elbows) continue;
+                        Vector3 by = (far > 0.01f ? d / far : Vector3.forward) * ((Elbows - far) * 0.5f + 0.005f);
+                        men[a].st.Nudge(men[a].m, -by); men[b].st.Nudge(men[b].m, by);
+                        moved = true;
+                    }
+                if (!moved) break;
+            }
+            foreach (var (st, m) in men) m.home = m.claim = st.OnShip(st.Place(m));
         }
 
         // ---------------------------------------------------------------- the room overhead
@@ -256,14 +286,22 @@ namespace SailingGame.Combat
 
         // ============================================================================================ what a man is told
 
-        enum Mode { Hang, Point, Grip }
+        enum Mode { Hang, Point, Grip, Knee }
 
         struct HandT
         {
             public Mode mode;
             public Vector3 p, axis, palm;       // the station's space: the wrist (Point) or the place on a staff along `axis` (Grip)
             public float curl, snap;
-            public static HandT Hang => new HandT { mode = Mode.Hang, curl = 0.35f, snap = 0.22f };
+            public bool own;                    // a place on his own body: goes with it, and the body never goes after it
+            public HandT Own() { own = true; return this; }
+            public bool turned, ahead;          // the hand turned as `fingers` and `faces` say; the elbow before the body, not behind
+            public Vector3 fingers, faces;      // by his body: x inward for this arm, y up, z ahead - where the fingers point and the palm looks
+            public HandT Turned(Vector3 fingers, Vector3 faces, bool ahead = false) { turned = true; this.fingers = fingers; this.faces = faces; this.ahead = ahead; return this; }
+            /// <summary>Laid on something from above.</summary>
+            public HandT Laid() => Turned(new Vector3(0.2f, -0.1f, 1f), Vector3.down);
+            public static HandT OnKnee => new HandT { mode = Mode.Knee, curl = 0.3f, snap = 0.16f };
+            public static HandT Hang => new HandT { mode = Mode.Hang, curl = 0.35f, snap = 0.22f }.Turned(new Vector3(0f, -1f, 0.12f), new Vector3(1f, 0f, -0.25f));
             public static HandT At(Vector3 p, float curl = 0.3f, float snap = 0.16f) => new HandT { mode = Mode.Point, p = p, curl = curl, snap = snap };
             public static HandT On(Vector3 p, Vector3 axis, Vector3 palm, float curl = 1f, float snap = 0.07f) =>
                 new HandT { mode = Mode.Grip, p = p, axis = axis, palm = palm, curl = curl, snap = snap };
@@ -275,6 +313,8 @@ namespace SailingGame.Combat
             public float yaw;                   // degrees he faces, from straight out toward the right
             public float drop, lean, twist;     // m the hips are lowered; degrees the body leans forward, the chest is turned right
             public float wide, lunge;           // m: half the feet's spread; the gun-side foot ahead of the other
+            public float heel, walk;            // degrees the heel of the other foot is raised; 0..1 he walks the way he faces
+            public bool calm;                   // nothing hurries him: he turns round step by step
             public HandT gunHand, farHand;      // the hand on the gun's side as he faces out, and the other
             public Vector3 look;                // what he looks at, the station's space
         }
@@ -430,6 +470,7 @@ namespace SailingGame.Combat
                     if (i == 0) Captain(m, k, ref t); else if (i == 1) Sponger(m, k, ref t, step); else Loader(m, k, ref t);
                     t.drop *= m.deep; t.lean *= m.bend;   // every man crouches and bends his own way
                     if (lowDeck) { t.drop = Mathf.Max(t.drop, Mathf.Max(0.06f, m.rig.stature - room + 0.10f)); t.lean = Mathf.Max(t.lean, 6f); }
+                    m.claim = OnShip(t.spot);
                     m.Pose(this, step, ref t);
                     if (far < CrewShadow.Within * 1.2f) m.rig.Shadow(m.shadow, o.toLocal, up); else m.shadow.made = false;
                     if (i == 0 && lanyardW > 0.5f) lanyardHand = Loc(m.GunWrist);
@@ -476,8 +517,8 @@ namespace SailingGame.Combat
             void Ears(Man m, ref Target t, float how)
             {
                 float head = m.rig.stature - 0.13f;
-                t.gunHand = HandT.At(By(t, m, -m.side * 0.10f, head, 0.03f), 0.15f, 0.07f);
-                t.farHand = HandT.At(By(t, m, m.side * 0.10f, head, 0.03f), 0.15f, 0.07f);
+                t.gunHand = HandT.At(By(t, m, -m.side * 0.10f, head, 0.03f), 0.15f, 0.07f).Turned(new Vector3(0.1f, 1f, -0.2f), Vector3.right);
+                t.farHand = HandT.At(By(t, m, m.side * 0.10f, head, 0.03f), 0.15f, 0.07f).Turned(new Vector3(0.1f, 1f, -0.2f), Vector3.right);
                 t.drop += 0.10f * how; t.lean += 8f * how;
             }
 
@@ -499,9 +540,9 @@ namespace SailingGame.Combat
 
             void Captain(Man m, in Clock k, ref Target t)
             {
-                float s = m.side, near = Mathf.Max(rb + 0.36f, wC * 0.55f + 0.24f), away = wC + 0.50f;
+                float s = m.side, near = Mathf.Max(rb + 0.36f, wC * 0.55f + 0.24f), away = s * Place(m).x;
                 Vector3 vent = new Vector3(0f, H + rb + 0.02f, bz + 0.12f);
-                Vector2 clear = new Vector2(s * away, Mathf.Min(-0.55f, zStay - 0.85f));
+                Vector2 clear = Place(m);
                 t.look = new Vector3(0f, H, mz);
                 if (!k.engaged)
                 {
@@ -706,7 +747,7 @@ namespace SailingGame.Combat
             {
                 float s = m.side;
                 int fall = s > 0f ? 0 : 1;
-                Vector2 stay = new Vector2(s * (wC + 0.50f), zStay);
+                Vector2 stay = Place(m);
                 t.spot = stay; t.yaw = -s * 26f + m.idleYaw; t.wide = 0.14f;
                 t.look = m.Glance(this, new Vector3(-s * 1f, 1.2f, L + 30f));
                 if (k.phase == Phase.RunOut || k.phase == Phase.Work)
@@ -736,33 +777,72 @@ namespace SailingGame.Combat
 
             // ---------------------------------------------------------------- nothing to do: every man finds something
 
-            static readonly int[] HandActs = { 0, 0, 1, 2, 3, 4, 5, 6 }, CaptainActs = { 0, 0, 1, 2, 4, 6, 7, 8, 9 };
+            static readonly int[] HandActs = { 0, 0, 1, 2, 3, 4, 5, 6 }, CaptainActs = { 0, 0, 4, 6, 7, 8, 9 };   // not to the side: the loader is between
+
+            const float Pace = 1.3f;            // m the captain walks one way
+            Vector2 RailSpot(float s) => new Vector2(s * (wC + 0.45f), zWall - 0.30f);
+            Vector2 PortSpot(float s) => new Vector2(s * (wC + 0.28f), zWall - 0.50f);
+            float PaceZ(Vector2 home) => Mathf.Min(home.y, -rear - 0.6f);
+
+            /// <summary>Nobody of any gun stands, or has his place, where this would take him (the user, 2026-12-18: two men in one, #240).</summary>
+            public bool Room(Man m, int act, Vector2 home)
+            {
+                if (act == 1) return Free(m, RailSpot(m.side));
+                if (act == 2) return Free(m, PortSpot(m.side));
+                if (act != 9) return true;
+                for (int k = 0; k <= 3; k++) if (!Free(m, new Vector2(home.x - m.side * Pace * k / 3f, PaceZ(home)))) return false;
+                return true;
+            }
+
+            bool Free(Man m, Vector2 spot)
+            {
+                Vector3 p = OnShip(spot);
+                foreach (var st in o.stations)
+                    foreach (var n in st.men)
+                        if (n != m && ((n.claim - p).sqrMagnitude < Elbows * Elbows || (n.home - p).sqrMagnitude < Elbows * Elbows)) return false;
+                return true;
+            }
+
+            /// <summary>A place by this gun in the ship's space.</summary>
+            public Vector3 OnShip(Vector2 spot) => deckLocal + rightLocal * spot.x + outLocal * spot.y;
+
+            /// <summary>Where the man waits with the gun ready, before the neighbours are thought of.</summary>
+            public Vector2 Place(Man m) => new Vector2(m.side * (wC + 0.50f), m.role == 0 ? Mathf.Min(-0.55f, zStay - 0.85f) : zStay) + m.nudge;
+
+            /// <summary>Moves his place by `by` (the ship's space), not into his own gun nor far from it.</summary>
+            public void Nudge(Man m, Vector3 by)
+            {
+                Vector2 free = Place(m) - m.nudge, at = free + Vector2.ClampMagnitude(m.nudge + new Vector2(Vector3.Dot(by, rightLocal), Vector3.Dot(by, outLocal)), 0.45f);
+                at.x = m.side * Mathf.Max(m.side * at.x, wC + 0.28f); at.y = Mathf.Min(at.y, Mathf.Max(free.y, zWall - 0.45f));
+                m.nudge = at - free;
+            }
 
             /// <summary>The gun stands ready and nobody fires: he waits a while one way, then finds something else - looks over
             /// the side, out of the port along the gun, coils a fall down, has a word with his mate, paces (M3.17).</summary>
             void Idle(Man m, ref Target t, Vector2 home, bool captain)
             {
                 float s = m.side;
-                m.NextAct(captain ? CaptainActs : HandActs);
+                m.NextAct(captain ? CaptainActs : HandActs, this, home);
+                t.calm = true;
                 float a = m.ActT, v = m.actA;
                 int act = m.act;
                 if (act == 5 && captain) act = 7;
                 switch (act)
                 {
                     case 1:   // at the side, looking out over it
-                        t.spot = new Vector2(s * (wC + 0.45f), zWall - 0.30f); t.yaw = v * 14f; t.lean = 7f; t.drop = 0.02f;
+                        t.spot = RailSpot(s); t.yaw = v * 14f; t.lean = 7f; t.drop = 0.02f;
                         t.look = new Vector3(Mathf.Sin(a * 0.35f + v * 3f) * 40f, 1.0f, L + 60f);
                         if (m.ready != 2) Behind(m, ref t);
                         break;
                     case 2:   // bent by the port, a hand on the gun, looking out along it
-                        t.spot = new Vector2(s * (wC + 0.28f), zWall - 0.50f); t.yaw = -s * 38f; t.drop = 0.22f; t.lean = 24f; t.wide = 0.16f;
-                        t.gunHand = HandT.At(new Vector3(s * rb * 0.6f, H + rb * 0.85f, zWall - 0.40f), 0.2f, 0.2f);
+                        t.spot = PortSpot(s); t.yaw = -s * 38f; t.drop = 0.22f; t.lean = 24f; t.wide = 0.12f;
+                        t.gunHand = HandT.At(new Vector3(s * rb * 0.6f, H + rb * 0.85f, zWall - 0.40f), 0.2f, 0.2f).Laid();
                         t.look = new Vector3(-s * 0.3f + Mathf.Sin(a * 0.5f) * 8f, H + 0.1f, L + 50f);
                         break;
                     case 3:   // down over a fall on the deck, coiling it
                     {
-                        t.drop = 0.46f; t.lean = 40f; t.wide = 0.18f; t.lunge = 0.25f;
-                        Vector3 c = By(t, m, 0f, 0.16f, 0.50f);
+                        Haunches(m, ref t, 50f);
+                        Vector3 c = By(t, m, 0f, m.rig.hipHeight, 0.46f); c.y = 0.20f;
                         float ph = a * 2.4f;
                         t.gunHand = HandT.At(c + new Vector3(Mathf.Cos(ph) * 0.13f, 0.05f + 0.05f * Mathf.Sin(ph), Mathf.Sin(ph) * 0.13f), 0.7f, 0.1f);
                         t.farHand = HandT.At(c + new Vector3(s * 0.2f, 0.10f, -0.05f), 0.7f, 0.2f);
@@ -771,38 +851,54 @@ namespace SailingGame.Combat
                     }
                     case 4:   // wipes his brow
                         t.lean = 4f;
-                        t.farHand = HandT.At(By(t, m, s * 0.04f + Mathf.Sin(a * 4f) * 0.05f, m.rig.stature - 0.09f, 0.13f), 0.25f, 0.12f);
+                        t.farHand = HandT.At(By(t, m, s * 0.12f + Mathf.Sin(a * 4f) * 0.05f, m.rig.stature - 0.14f, 0.16f), 0.25f, 0.12f).Own().Turned(new Vector3(1f, 0.25f, -0.1f), Vector3.back);
                         break;
                     case 5:   // a word with his mate
                     {
                         bool withCaptain = s == men[0].side;
                         t.yaw = withCaptain ? s * 150f : -s * 95f; t.drop = 0.03f;
                         t.look = withCaptain ? new Vector3(s * (wC + 0.5f), 1.55f, Mathf.Min(-0.55f, zStay - 0.85f)) : new Vector3(-s * (wC + 0.5f), 1.55f, zStay);
-                        t.gunHand = HandT.At(By(t, m, -s * 0.18f, m.rig.shoulderHeight - 0.28f + 0.06f * Mathf.Sin(a * 3.1f), 0.30f + 0.05f * Mathf.Sin(a * 2.3f)), 0.4f, 0.15f);
+                        t.gunHand = HandT.At(By(t, m, -s * 0.18f, m.rig.shoulderHeight - 0.28f + 0.06f * Mathf.Sin(a * 3.1f), 0.30f + 0.05f * Mathf.Sin(a * 2.3f)), 0.4f, 0.15f).Turned(new Vector3(0.3f, 0.35f, 1f), new Vector3(1f, 0.35f, 0f));
                         break;
                     }
                     case 6:   // arms folded
                         t.lean = -2f; t.yaw += v * 20f;
-                        t.gunHand = HandT.At(By(t, m, s * 0.09f, m.rig.shoulderHeight - 0.24f, 0.17f), 0.4f, 0.3f);
-                        t.farHand = HandT.At(By(t, m, -s * 0.09f, m.rig.shoulderHeight - 0.27f, 0.19f), 0.4f, 0.3f);
+                        t.gunHand = HandT.At(By(t, m, s * 0.05f, m.rig.shoulderHeight - 0.23f, 0.22f), 0.6f, 0.3f).Own().Turned(new Vector3(1f, 0.2f, -0.25f), Vector3.back, true);
+                        t.farHand = HandT.At(By(t, m, -s * 0.05f, m.rig.shoulderHeight - 0.27f, 0.27f), 0.6f, 0.3f).Own().Turned(new Vector3(1f, 0.1f, -0.35f), Vector3.back, true);
                         break;
                     case 7:   // looks aloft, a hand over his eyes
                         t.lean = -4f;
                         t.look = new Vector3(v * 5f, 14f, -4f + Mathf.Sin(a * 0.4f) * 3f);
-                        t.farHand = HandT.At(By(t, m, s * 0.03f, m.rig.stature - 0.07f, 0.15f), 0.2f, 0.2f);
+                        t.farHand = HandT.At(By(t, m, s * 0.13f, m.rig.stature - 0.12f, 0.17f), 0.1f, 0.2f).Own().Turned(new Vector3(1f, 0.1f, 0.15f), new Vector3(0f, -1f, -0.4f));
                         break;
                     case 8:   // looks his gun over, a hand on the breech
-                        t.spot = new Vector2(s * Mathf.Max(rb + 0.36f, wC + 0.22f), 0.05f); t.yaw = -s * 72f; t.lean = 18f; t.drop = 0.08f;
-                        t.gunHand = HandT.At(new Vector3(s * rb * 0.3f, H + rb + 0.02f, 0.2f + 0.12f * Mathf.Sin(a * 1.3f)), 0.3f, 0.2f);
+                        t.spot = new Vector2(s * 0.18f, -rear - 0.42f); t.yaw = -s * 6f; t.lean = 28f; t.drop = 0.08f;   // from behind: the loader stands beside it
+                        t.gunHand = HandT.At(new Vector3(s * rb * 0.3f, H + rb + 0.03f, 0.02f + 0.06f * Mathf.Sin(a * 1.3f)), 0.25f, 0.2f).Laid();
                         t.look = new Vector3(0f, H + rb, 0.2f);
                         break;
                     case 9:   // paces the deck behind his gun
                     {
-                        float z = Mathf.Min(home.y, -rear - 0.6f), u = 0.5f - 0.5f * Mathf.Cos(a * 0.55f);
+                        float z = PaceZ(home), u = 0.5f - 0.5f * Mathf.Cos(a * 0.55f);
+                        t.walk = Mathf.Abs(Mathf.Sin(a * 0.55f)); t.wide = 0.09f;
                         bool inward = Mathf.Sin(a * 0.55f) > 0f;
-                        t.spot = new Vector2(s * (wC + 0.5f - 1.3f * u), z); t.yaw = inward ? -s * 90f : s * 90f; t.drop = 0.02f;
+                        t.spot = new Vector2(home.x - s * Pace * u, z); t.yaw = inward ? -s * 90f : s * 90f; t.drop = 0.02f;
                         t.look = new Vector3(t.spot.x + (inward ? -s : s) * 5f, 1.5f, z);
                         Behind(m, ref t);
+                        break;
+                    }
+                    case 10:   // strokes his beard
+                    {
+                        float down = 0.5f - 0.5f * Mathf.Cos(a * 2.6f);
+                        t.lean = 2f; t.yaw += v * 15f;
+                        RightHand(m, ref t, HandT.At(By(t, m, 0.08f, m.rig.stature - 0.355f - 0.05f * down, 0.20f + 0.02f * down), 0.55f, 0.18f).Own().Turned(new Vector3(0.45f, 1f, -0.15f), Vector3.back));
+                        break;
+                    }
+                    case 11:   // brushes his breeches down
+                    {
+                        float stroke = 0.5f - 0.5f * Mathf.Cos(a * 6f);
+                        t.drop = 0.10f; t.lean = 38f;
+                        t.look = By(t, m, 0.12f, 0.45f, 0.35f);
+                        RightHand(m, ref t, HandT.At(By(t, m, 0.20f, 0.84f - 0.15f * stroke, 0.27f + 0.04f * stroke), 0.2f, 0.08f).Own().Turned(new Vector3(0.1f, -1f, 0.25f), new Vector3(0f, -0.2f, -1f)));
                         break;
                     }
                     default:   // stands his own way
@@ -810,28 +906,36 @@ namespace SailingGame.Combat
                         else if (m.ready == 0)
                         {
                             // down on his haunches, hands on his knees
-                            t.drop = 0.30f; t.lean = 20f; t.wide = 0.17f;
-                            t.gunHand = HandT.At(By(t, m, -s * 0.16f, 0.54f + 0.3f, 0.30f), 0.3f, 0.2f);
-                            t.farHand = HandT.At(By(t, m, s * 0.16f, 0.54f + 0.3f, 0.30f), 0.3f, 0.2f);
+                            Haunches(m, ref t, 24f);
+                            t.gunHand = t.farHand = HandT.OnKnee;
                         }
                         else if (m.ready == 1)
                         {
                             // hands on his hips
                             t.drop = 0.05f; t.lean = 5f; t.yaw = -s * 40f + m.idleYaw;
-                            t.gunHand = HandT.At(By(t, m, -s * 0.21f, m.rig.hipHeight + 0.07f, 0.02f), 0.5f, 0.25f);
-                            t.farHand = HandT.At(By(t, m, s * 0.21f, m.rig.hipHeight + 0.07f, 0.02f), 0.5f, 0.25f);
+                            t.gunHand = HandT.At(By(t, m, -s * 0.21f, m.rig.hipHeight + 0.07f, 0.02f), 0.5f, 0.25f).Own().Turned(new Vector3(0.35f, -0.6f, 0.7f), Vector3.right);
+                            t.farHand = HandT.At(By(t, m, s * 0.21f, m.rig.hipHeight + 0.07f, 0.02f), 0.5f, 0.25f).Own().Turned(new Vector3(0.35f, -0.6f, 0.7f), Vector3.right);
                         }
                         else { t.drop = 0.03f; t.lean = 3f; }
                         break;
                 }
             }
 
+            static void RightHand(Man m, ref Target t, HandT h) { if (m.side > 0f) t.farHand = h; else t.gunHand = h; }
+
+            /// <summary>Down on his haunches: the feet close, one ahead, the heel of the other off the deck.</summary>
+            static void Haunches(Man m, ref Target t, float lean)
+            {
+                t.drop = (m.rig.hipHeight - 0.44f) / m.deep;   // all the way, whatever his own way of crouching
+                t.lean = lean; t.wide = 0.10f; t.lunge = 0.24f; t.heel = 38f;
+            }
+
             /// <summary>Hands clasped behind his back.</summary>
             static void Behind(Man m, ref Target t)
             {
                 float s = m.side;
-                t.gunHand = HandT.At(By(t, m, -s * 0.07f, m.rig.hipHeight + 0.04f, -0.13f), 0.5f, 0.3f);
-                t.farHand = HandT.At(By(t, m, s * 0.07f, m.rig.hipHeight + 0.02f, -0.13f), 0.5f, 0.3f);
+                t.gunHand = HandT.At(By(t, m, -s * 0.07f, m.rig.hipHeight + 0.04f, -0.13f), 0.5f, 0.3f).Own().Turned(new Vector3(0.7f, -0.7f, 0f), Vector3.back);
+                t.farHand = HandT.At(By(t, m, s * 0.07f, m.rig.hipHeight + 0.02f, -0.13f), 0.5f, 0.3f).Own().Turned(new Vector3(0.7f, -0.7f, 0f), Vector3.back);
             }
 
             // ---------------------------------------------------------------- the gear
@@ -868,7 +972,7 @@ namespace SailingGame.Combat
         class Foot
         {
             public Vector2 at, from, to;
-            public float yaw, yawFrom, yawTo, stepT = -1f, dur = 0.3f;
+            public float yaw, yawFrom, yawTo, stepT = -1f, dur = 0.3f, heel;
             public bool Stepping => stepT >= 0f;
         }
 
@@ -877,6 +981,10 @@ namespace SailingGame.Combat
         class Man
         {
             public CrewRig rig;
+            public bool stout;                  // the bearded gunner: folded arms do not go round him (the user, 2026-12-18)
+            public Vector2 nudge;               // m his place is moved off his neighbours', the station's space
+            public Vector3 home, claim;         // the ship's space: his place, and where he is wanted now
+            public int role;                    // 0 captain, 1 sponger, 2 loader
             public float side;                  // +1 he stands on the gun's right as it looks out of the port
             public float lag;                   // s he is behind the gun's clock
             public int ready, flinch;           // how he waits, how he takes the shot
@@ -885,14 +993,24 @@ namespace SailingGame.Combat
             public float actA, deep = 1f, bend = 1f;
             float actUntil, actStart;
             public float ActT => now - actStart;
-            static readonly float[] ActMin = { 4f, 6f, 4f, 4f, 2f, 4f, 5f, 3f, 4f, 7f }, ActMax = { 10f, 14f, 8f, 8f, 3f, 8f, 10f, 5f, 6f, 13f };
+            static readonly float[] ActMin = { 4f, 6f, 4f, 4f, 2f, 4f, 5f, 3f, 4f, 7f, 4f, 2.5f }, ActMax = { 10f, 14f, 8f, 8f, 3f, 8f, 10f, 5f, 6f, 13f, 8f, 4f };
 
             /// <summary>When he has had enough of what he does, something else from `set`.</summary>
-            public void NextAct(int[] set)
+            public void NextAct(int[] set, Station st, Vector2 home)
             {
+                if (ShowAct != null)
+                {
+                    int show = ShowAct(role);
+                    ready = show >= 100 ? show - 100 : 0;   // 100, 101, 102: standing, each of his ways
+                    if (show >= 100) show = 0;
+                    if (act != show) { act = show; actStart = now; }
+                    return;
+                }
                 if (now < actUntil) return;
                 int n = act;
-                for (int tries = 0; tries < 6 && n == act; tries++) n = set[rng.Next(set.Length)];
+                for (int tries = 0; tries < 6 && n == act; tries++) { n = set[rng.Next(set.Length)]; if (!st.Room(this, n, home)) n = act; }
+                if (!st.Room(this, n, home)) n = 0;
+                if (n == 6 && stout) n = 10 + rng.Next(2);
                 act = n; actStart = now; actUntil = now + Rand(ActMin[n], ActMax[n]); actA = Rand(-1f, 1f);
             }
 
@@ -911,7 +1029,7 @@ namespace SailingGame.Combat
 
             public static Man Make(Station st, int role, float side, string figure, string label)
             {
-                var m = new Man { side = side, rng = new System.Random(st.Pick(1 << 30)) };
+                var m = new Man { role = role, side = side, stout = figure == "Gunner", rng = new System.Random(st.Pick(1 << 30)) };
                 m.rig = CrewRig.Make(figure, label, st.lowDeck ? Mathf.Clamp(st.room - 0.05f, 1.52f, 1.66f) - m.Rand(0f, 0.04f) : m.Rand(1.63f, 1.78f));
                 if (m.rig == null) return null;
                 m.lag = role == 0 ? 0f : m.Rand(0f, 0.3f);
@@ -959,11 +1077,14 @@ namespace SailingGame.Combat
             {
                 now += dt; gap = 0f;
                 if (!placed) { yaw = t.yaw; drop = t.drop; lean = t.lean; }
-                yaw = Damp(yaw, t.yaw, ref yawVel, 0.26f, dt);
+                // right round in one go the legs would tangle: the feet turn a part of it at a step, the body with them
+                float face = t.yaw;
+                if (t.calm && placed) { float feet = (leftFoot.yaw + rightFoot.yaw) * 0.5f; face = feet + Mathf.Clamp(t.yaw - feet, -TurnStep, TurnStep); }
+                yaw = Damp(yaw, face, ref yawVel, 0.26f, dt);
                 drop = Damp(drop, t.drop, ref dropVel, 0.2f, dt);
                 lean = Damp(lean, t.lean, ref leanVel, 0.2f, dt);
                 twist = Damp(twist, t.twist, ref twistVel, 0.22f, dt);
-                Feet(dt, t);
+                Feet(dt, t, face);
                 placed = true;
 
                 float y = yaw * Mathf.Deg2Rad;
@@ -989,15 +1110,14 @@ namespace SailingGame.Combat
                 // the hips: over the feet, lowered until both legs reach; back a little as he leans; after hands that fall short
                 float ln = lean * Mathf.Deg2Rad;
                 Vector3 shift = -F * (0.10f * Mathf.Sin(ln)) + R * (0.035f * weight) + st.Dir(new Vector3(pull.x, 0f, pull.z));
-                float lift = 0f;
-                Vector3 aL = Ankle(st, leftFoot, ref lift), aR = Ankle(st, rightFoot, ref lift);
-                float d = Mathf.Max(drop - pull.y, 0f);
+                Vector3 aL = Ankle(st, rig.leftLeg, leftFoot, U), aR = Ankle(st, rig.rightLeg, rightFoot, U);
+                float d = Mathf.Max(Mathf.Min(drop - pull.y, rig.hipHeight - (t.heel > 0f ? 0.32f : 0.15f)), 0f);   // no hand pulls him through the deck
                 d = Mathf.Max(d, Need(rig.leftLeg, aL, shift, U), Need(rig.rightLeg, aR, shift, U));
                 rig.hips.position += shift - U * d;
                 rig.hips.rotation = Quaternion.AngleAxis(lean * 0.22f, R) * Quaternion.AngleAxis(-2.5f * weight, F) * rig.hips.rotation;
                 Vector3 lat = -R;
-                Leg(st, rig.leftLeg, leftFoot, aL, U, lat);
-                Leg(st, rig.rightLeg, rightFoot, aR, U, lat);
+                Leg(st, rig.leftLeg, leftFoot, aL, U);
+                Leg(st, rig.rightLeg, rightFoot, aR, U);
 
                 // the spine: forward, round, against the heel, breathing
                 var upright = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(U, Vector3.up), Balance);
@@ -1022,6 +1142,7 @@ namespace SailingGame.Combat
                 // the arms
                 var gunArm = side > 0f ? rig.left : rig.right; var farArm = side > 0f ? rig.right : rig.left;
                 var gunState = side > 0f ? leftHand : rightHand; var farState = side > 0f ? rightHand : leftHand;
+                t.gunHand.p = OwnPlace(t, t.gunHand, mid); t.farHand.p = OwnPlace(t, t.farHand, mid);
                 Vector3 miss = Arm(st, gunArm, t.gunHand, gunState, dt, F, lat, U) + Arm(st, farArm, t.farHand, farState, dt, F, lat, U);
                 Vector3 local = new Vector3(Vector3.Dot(miss, st.right), Vector3.Dot(miss, st.up), Vector3.Dot(miss, st.outw));
                 pull = pull * Mathf.Exp(-2.5f * dt) + local * (1f - Mathf.Exp(-25f * dt));
@@ -1029,33 +1150,55 @@ namespace SailingGame.Combat
                 pull = new Vector3(along.x, Mathf.Clamp(pull.y, -0.22f, 0.05f), along.y);
             }
 
+            /// <summary>A place on his body, said as if he already stood where he is wanted: to where he stands now.</summary>
+            Vector3 OwnPlace(in Target t, in HandT h, Vector2 mid)
+            {
+                if (!h.own) return h.p;
+                Vector3 d = Quaternion.AngleAxis(yaw - t.yaw, Vector3.up) * new Vector3(h.p.x - t.spot.x, 0f, h.p.z - t.spot.y);
+                return new Vector3(mid.x + d.x, h.p.y, mid.y + d.z);
+            }
+
             // ------------------------------------------------------------ the feet: they step after the place he is wanted at
 
-            void Feet(float dt, in Target t)
+            const float TurnStep = 60f;         // degrees
+            const float WalkWide = 0.05f;       // m: half the spread of a walking man's feet
+
+            void Feet(float dt, in Target t, float face)
             {
-                float y = t.yaw * Mathf.Deg2Rad;
+                float y = face * Mathf.Deg2Rad;
                 Vector2 f = new Vector2(Mathf.Sin(y), Mathf.Cos(y)), r = new Vector2(Mathf.Cos(y), -Mathf.Sin(y));
                 float lead = side > 0f ? 1f : -1f;      // facing out the gun is on his left if he stands to its right: that foot leads
-                Vector2 wantL = t.spot - r * t.wide + f * (t.lunge * 0.5f * lead), wantR = t.spot + r * t.wide - f * (t.lunge * 0.5f * lead);
-                float yawL = t.yaw - 9f, yawR = t.yaw + 9f;
+                // who walks the way he faces, in no hurry, sets his feet near one line, toes ahead; to stand he spreads them again
+                float walk = t.walk;
+                if (placed && t.calm)
+                {
+                    Vector2 go = t.spot - (leftFoot.at + rightFoot.at) * 0.5f;
+                    walk = Mathf.Max(walk, Mathf.InverseLerp(0.25f, 0.6f, go.magnitude) * Mathf.Abs(Vector2.Dot(go.normalized, f)));
+                }
+                float wide = Mathf.Lerp(t.wide, Mathf.Min(t.wide, WalkWide), walk), splay = Mathf.Lerp(9f, 3f, walk);
+                Vector2 spot = t.spot + f * (0.13f * t.walk);   // pacing, the foot lands ahead of him
+                Vector2 wantL = spot - r * wide + f * (t.lunge * 0.5f * lead), wantR = spot + r * wide - f * (t.lunge * 0.5f * lead);
+                float yawL = face - splay, yawR = face + splay;
+                leftFoot.heel = Mathf.MoveTowards(leftFoot.heel, lead > 0f ? 0f : t.heel, dt * 120f); rightFoot.heel = Mathf.MoveTowards(rightFoot.heel, lead > 0f ? t.heel : 0f, dt * 120f);
                 if (!placed)
                 {
                     leftFoot.at = wantL; rightFoot.at = wantR; leftFoot.yaw = yawL; rightFoot.yaw = yawR;
+                    leftFoot.heel = lead > 0f ? 0f : t.heel; rightFoot.heel = lead > 0f ? t.heel : 0f;
                     return;
                 }
                 if (!leftFoot.Stepping && !rightFoot.Stepping)
                 {
                     float eL = (wantL - leftFoot.at).magnitude + Mathf.Abs(yawL - leftFoot.yaw) / 90f * 0.25f;
                     float eR = (wantR - rightFoot.at).magnitude + Mathf.Abs(yawR - rightFoot.yaw) / 90f * 0.25f;
-                    if (Mathf.Max(eL, eR) > 0.09f)
+                    if (Mathf.Max(eL, eR) > Mathf.Lerp(0.09f, 0.26f, t.walk))
                     {
-                        if (eL >= eR) Start(leftFoot, wantL, yawL, rightFoot); else Start(rightFoot, wantR, yawR, leftFoot);
+                        if (eL >= eR) Start(leftFoot, wantL, yawL, t.walk); else Start(rightFoot, wantR, yawR, t.walk);
                     }
                 }
                 Advance(leftFoot, dt); Advance(rightFoot, dt);
             }
 
-            static void Start(Foot foot, Vector2 want, float wantYaw, Foot other)
+            static void Start(Foot foot, Vector2 want, float wantYaw, float pacing)
             {
                 Vector2 go = want - foot.at;
                 float far = go.magnitude;
@@ -1065,6 +1208,7 @@ namespace SailingGame.Combat
                 foot.from = foot.at; foot.to = foot.at + go * k;
                 foot.yawFrom = foot.yaw; foot.yawTo = Mathf.Lerp(foot.yaw, wantYaw, k);
                 foot.dur = Mathf.Lerp(0.2f, 0.3f, Mathf.Clamp01(far * k / Stride)) * (far > Stride ? 0.85f : 1f);
+                foot.dur = Mathf.Lerp(foot.dur, 0.45f, pacing);   // no hurry
                 foot.stepT = 0f;
             }
 
@@ -1077,11 +1221,15 @@ namespace SailingGame.Combat
                 if (foot.stepT >= 1f) foot.stepT = -1f;
             }
 
-            Vector3 Ankle(Station st, Foot foot, ref float lift)
+            /// <summary>Degrees this heel is up now: as the pose wants, and off the toes in a step.</summary>
+            static float HeelOf(Foot foot) => foot.heel + (foot.Stepping ? 20f * Mathf.Sin(Mathf.PI * Mathf.Clamp01(foot.stepT)) : 0f);
+
+            static Vector3 Toes(Station st, Foot foot) { float y = foot.yaw * Mathf.Deg2Rad; return st.Dir(new Vector3(Mathf.Sin(y), 0f, Mathf.Cos(y))); }
+
+            Vector3 Ankle(Station st, CrewRig.Leg leg, Foot foot, Vector3 U)
             {
                 float up = foot.Stepping ? 0.07f * Mathf.Sin(Mathf.PI * Mathf.Clamp01(foot.stepT)) : 0f;
-                lift = Mathf.Max(lift, up);
-                return st.W(new Vector3(foot.at.x, rig.ankleHeight + up, foot.at.y));
+                return st.W(new Vector3(foot.at.x, rig.ankleHeight + up, foot.at.y)) + CrewRig.HeelShift(leg, HeelOf(foot), Toes(st, foot), U);
             }
 
             /// <summary>Metres the hips must come down for this leg to reach its ankle.</summary>
@@ -1094,12 +1242,9 @@ namespace SailingGame.Combat
                 return Mathf.Max(0f, downNow - can);
             }
 
-            void Leg(Station st, CrewRig.Leg leg, Foot foot, Vector3 ankle, Vector3 U, Vector3 lat)
-            {
-                float fy = foot.yaw * Mathf.Deg2Rad;
-                Vector3 toes = st.Dir(new Vector3(Mathf.Sin(fy), 0f, Mathf.Cos(fy)));
-                rig.Plant(leg, ankle, toes + lat * (leg.side * 0.25f), Quaternion.AngleAxis(foot.yaw - yaw, U));
-            }
+            /// <summary>The knee goes where the toes point, no farther out (#240).</summary>
+            void Leg(Station st, CrewRig.Leg leg, Foot foot, Vector3 ankle, Vector3 U) =>
+                rig.Plant(leg, ankle, Toes(st, foot), Quaternion.AngleAxis(foot.yaw - yaw, U), HeelOf(foot));
 
             // ------------------------------------------------------------ an arm
 
@@ -1118,16 +1263,26 @@ namespace SailingGame.Combat
                     if (Vector3.Dot(n, st.Dir(h.palm)) < 0f) n = -n;
                     wrist = G - d * 0.085f - n * 0.035f; wantGrip = 1f;
                 }
+                if (h.turned)
+                {
+                    Vector3 inward = -lat * a.side;
+                    d = (inward * h.fingers.x + U * h.fingers.y + F * h.fingers.z).normalized; n = (inward * h.faces.x + U * h.faces.y + F * h.faces.z).normalized; wantGrip = 1f;
+                }
+                else if (h.mode == Mode.Knee)
+                {
+                    wrist = (a.side > 0f ? rig.leftLeg : rig.rightLeg).mid + U * 0.09f - F * 0.06f;
+                    d = (F - U * 0.5f).normalized; n = -(U + F * 0.5f).normalized; wantGrip = 1f;
+                }
                 Vector3 local = st.Loc(wrist);
                 if (!hs.init || dt <= 1e-5f) { hs.cur = local; hs.init = true; }
                 else hs.cur = Vector3.SmoothDamp(hs.cur, local, ref hs.vel, h.snap, Mathf.Infinity, dt);
                 hs.grip = Mathf.MoveTowards(hs.grip, wantGrip, dt / 0.2f);
                 hs.curl = Mathf.MoveTowards(hs.curl, h.curl, dt / 0.15f);
-                Vector3 pole = lat * (a.side * 0.9f) - F * 0.25f - U;
+                Vector3 pole = lat * (a.side * 0.9f) + F * (h.ahead ? 0.5f : -0.25f) - U;
                 Vector3 miss = rig.Reach(a, st.W(hs.cur), pole);
                 if (hs.grip > 0f) rig.Turn(a, d, n, hs.grip);
                 rig.Grip(a, hs.curl);
-                if (h.mode == Mode.Hang) return Vector3.zero;
+                if (h.mode == Mode.Hang || h.mode == Mode.Knee || h.own) return Vector3.zero;
                 if (h.mode == Mode.Grip) gap = Mathf.Max(gap, miss.magnitude);
                 return miss;
             }
