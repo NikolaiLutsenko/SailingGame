@@ -2104,13 +2104,13 @@ namespace SailingGame.Combat
             scaleLabels.Add(new Vector4(markTip.x, markTip.y, markTip.z, -Mathf.Max(rp, 0.01f)));
         }
 
-        /// <summary>The side's fan as ShipAiming draws it (only while it shows: an enemy picked): from the foremost live gun
+        /// <summary>The side's fan as ShipAiming draws it (only while it shows: TargetSelector.FansOn): from the foremost live gun
         /// (p0, its fire line turned to the bow by the traverse limit, d0) to the aftmost (p1, d1), at height y.</summary>
         bool FanAt(Broadside side, float y, out Vector3 p0, out Vector3 p1, out Vector3 d0, out Vector3 d1)
         {
             p0 = p1 = d0 = d1 = Vector3.zero;
             var selector = aiming != null ? aiming.GetComponent<TargetSelector>() : null;
-            if (aiming == null || !aiming.showRangeFans || selector == null || selector.Current == null || fanOuter <= 1f) return false;
+            if (aiming == null || !aiming.showRangeFans || selector == null || !selector.FansOn || fanOuter <= 1f) return false;
             return FanGeom(side, y, out p0, out p1, out d0, out d1);
         }
 

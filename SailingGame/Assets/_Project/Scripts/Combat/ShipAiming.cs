@@ -642,12 +642,12 @@ namespace SailingGame.Combat
         }
 
         /// <summary>
-        /// Locked on an enemy: from each side, the water its guns can reach — from the foremost to the aftmost live gun,
+        /// Locked on an enemy (TargetSelector.FansOn): from each side, the water its guns can reach — from the foremost to the aftmost live gun,
         /// each turned as far as it goes — out to the reach of every kind of shot (the loaded one a little stronger).
         /// </summary>
         void AddRangeFans(float sea, bool facingPass)
         {
-            bool locked = showRangeFans && selector != null && selector.Current != null;
+            bool locked = showRangeFans && selector != null && selector.FansOn;
             if (facingPass) fanShow = Mathf.MoveTowards(fanShow, locked ? 1f : 0f, Time.deltaTime * 2f);
             if (fanShow <= 0.001f) return;
             int kinds = cannons.ammoTypes.Length;
