@@ -833,8 +833,9 @@ for p, nrm, tan, up, w, hgt, closed in PORT_CUTS:
         d_ = f.calc_center_median() - p
         if abs(d_.dot(tan)) < w / 2 - 0.002 and abs(d_.dot(up)) < hgt / 2 - 0.002: dead.append(f)
     bmesh.ops.delete(hbm, geom=dead, context="FACES")
-    # lining: four boards round the opening, from just outside the planking to inside the bulwark
-    o_, i_ = p + nrm * 0.04, p - nrm * (0.6 if closed else 0.75)
+    # lining: four boards round the opening, from just outside the planking to the side's inner face (the side is
+    # 0.35 m thick: at 0.75 m every open port stood a red box 0.4 m into the deck - the user, 2026-12-18)
+    o_, i_ = p + nrm * 0.04, p - nrm * (0.6 if closed else 0.37)
     cs = [(-1, -1), (1, -1), (1, 1), (-1, 1)]
     ring = lambda c: [c + tan * (a * w / 2) + up * (b * hgt / 2) for a, b in cs]
     ro, ri = ring(o_), ring(i_)
