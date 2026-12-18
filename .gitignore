@@ -96,6 +96,10 @@ desktop.ini
 /SailingGame/Assets/_GeneratedTmp/
 /SailingGame/Assets/_GeneratedTmp.meta
 
+# Game scene: built from code by GraphicsTestSceneBuilder (SailingGame → Create Game Scene / CreateBatch); every rebuild renumbers
+# scene fileIDs (~187k diff lines, unmergeable). Game.unity.meta stays in git. The build skill rebuilds the scene when it is missing.
+/SailingGame/Assets/_Project/Scenes/Game.unity
+
 # Downloaded CC0 texture sources (Tools/Textures/build_detail_textures.py fetches them again)
 /ArtSource/PolyHaven/
 
