@@ -19,9 +19,19 @@ namespace SailingGame.Ship
     [DefaultExecutionOrder(200)]   // after ShipHelmWheel has turned the wheel
     public class ShipHelmsman : MonoBehaviour
     {
-        const string FigureResource = "Crew/Quartermaster";          // Art/Crew/Resources, made by Tools/Blender/Crew/export_crew.py
-        const string MaterialResource = "Crew/Quartermaster_Mat";    // made by Editor/CrewImport
-        const float BindHeight = 0.9621f;       // m, hips to crown of this figure (export_crew.py prints it): sizes it whatever the importer did with units
+        /// <summary>A figure of Art/Crew/Resources/Crew (Tools/Blender/Crew/export_crew.py; its material: Editor/CrewImport).</summary>
+        class Figure
+        {
+            public readonly string name;
+            public readonly float height, sole;     // m, hips to crown and toe joint to sole (export_crew.py prints the first): they size the figure whatever the importer did with units
+            public Figure(string name, float height, float sole) { this.name = name; this.height = height; this.sole = sole; }
+            public string Prefab => "Crew/" + name;
+            public string Material => "Crew/" + name + "_Mat";
+        }
+
+        static readonly Figure Quartermaster = new Figure("Quartermaster", 0.9621f, 0.01f), Seaman = new Figure("Topman", 0.7869f, 0.017f);
+        /// <summary>Who steers: quartermasters and able seamen, the two kinds crosswise. In the order of `men`.</summary>
+        static readonly Figure[] Watch = { Quartermaster, Seaman, Seaman, Quartermaster };
 
         // The wheel as build_ship.py makes it: radius of the rim R, axle R + 0.55 m above the deck, handles from the rim to
         // 0.24 m beyond it, spindle 0.25 m beyond each wheel, 10 spokes, the first 18 degrees from the wheel's local X
@@ -157,8 +167,6 @@ namespace SailingGame.Ship
             wheel = helm != null ? helm.wheel : null;
             if (wheel == null) return false;
             hull = GetComponent<ShipHull>(); damage = GetComponent<ShipDamage>();
-            var prefab = Resources.Load<GameObject>(FigureResource);
-            if (prefab == null) { Debug.LogWarning($"[Helmsman] {name}: no figure at Resources/{FigureResource}"); return false; }
 
             // the wheel's size from its mesh: spokes reach R + 0.24 in the wheel's plane, the spindle 0.25 beyond each wheel
             radius = DefaultRadius; halfSpacing = DefaultHalfSpacing;
@@ -173,16 +181,16 @@ namespace SailingGame.Ship
             }
             wheelScale = Mathf.Max(Mathf.Abs(wheel.lossyScale.x), 1e-4f); wheelWas = wheel.localRotation;
             Frame();
-            var material = Resources.Load<Material>(MaterialResource);
             men = new Man[hull != null && hull.shipOfTheLine ? 4 : 2];
             for (int i = 0; i < men.Length; i++)
             {
-                men[i] = new Man(this, i % 2 == 0 ? 1f : -1f, i < 2 ? 1f : -1f);
-                if (!men[i].Make(prefab, material)) { OnDestroy(); return false; }
+                men[i] = new Man(this, i % 2 == 0 ? 1f : -1f, i < 2 ? 1f : -1f, Watch[i]);
+                if (!men[i].Make()) { OnDestroy(); return false; }
             }
-            var a = men[0];
+            Man first = men[0], second = men[1];
+            string Build(Man m) => $"{m.who.name} x{m.scale:F2}, arm {m.left.l1:F2} + {m.left.l2:F2} m, leg {m.leftLeg.l1:F2} + {m.leftLeg.l2:F2} m";
             Debug.Log($"[Helmsman] {name}: wheel radius {radius:F2} m, wheels {halfSpacing:F2} m either side of the axle's middle, " +
-                      $"{men.Length} men, figure x{a.scale:F2}, arm {a.left.l1:F2} + {a.left.l2:F2} m, leg {a.leftLeg.l1:F2} + {a.leftLeg.l2:F2} m");
+                      $"{men.Length} men: {Build(first)}; {Build(second)}");
             return true;
         }
 
@@ -194,6 +202,7 @@ namespace SailingGame.Ship
         class Man
         {
             readonly ShipHelmsman o;
+            public readonly Figure who;
             public readonly float end;              // +1 he stands abaft the after wheel facing the bow, -1 before the forward one facing aft
             public readonly float side;             // +1 the wheel is on his right hand, -1 on his left (abaft: the port man, the starboard man)
             readonly float rest;                    // degrees he is turned to the axle when the wheel is still
@@ -231,9 +240,9 @@ namespace SailingGame.Ship
             Vector3 outb, face, lat;                // outboard on his side; where his body faces, and its left
 
             /// <summary>shipSide: +1 he stands to port, -1 to starboard.</summary>
-            public Man(ShipHelmsman owner, float shipSide, float end)
+            public Man(ShipHelmsman owner, float shipSide, float end, Figure who)
             {
-                o = owner; this.end = end; side = shipSide * end;
+                o = owner; this.who = who; this.end = end; side = shipSide * end;
                 rest = end > 0f ? FaceRest : FaceRestFore; turn = rest;
                 rng = new System.Random(owner.name.GetHashCode() + (shipSide > 0f ? 0 : 7919) + (end > 0f ? 0 : 3571));
                 // the hand on the bow's side lies farther out on the handle
@@ -535,8 +544,10 @@ namespace SailingGame.Ship
 
             // -------------------------------------------------------------- making the figure
 
-            public bool Make(GameObject prefab, Material material)
+            public bool Make()
             {
+                var prefab = Resources.Load<GameObject>(who.Prefab); var material = Resources.Load<Material>(who.Material);
+                if (prefab == null) { Debug.LogWarning($"[Helmsman] {o.name}: no figure at Resources/{who.Prefab}"); return false; }
                 Frame();
                 figure = new GameObject(o.name + " helmsman (" + (side * end > 0f ? "port" : "starboard") + (end > 0f ? ")" : ", fore)"));
                 var body = Instantiate(prefab, figure.transform, false);
@@ -557,18 +568,18 @@ namespace SailingGame.Ship
                 if (!ArmBones(left, "Left") || !ArmBones(right, "Right") || !LegBones(leftLeg, "Left") || !LegBones(rightLeg, "Right")
                     || hips == null || crown == null || lToe == null || rToe == null)
                 {
-                    Debug.LogWarning($"[Helmsman] {o.name}: the figure has no Mixamo skeleton (mixamorig:Hips, ...Arm, ...ForeArm, ...Hand, ...UpLeg, ...Leg, ...Foot)");
+                    Debug.LogWarning($"[Helmsman] {o.name}: {who.name} has no Mixamo skeleton (mixamorig:Hips, ...Arm, ...ForeArm, ...Hand, ...UpLeg, ...Leg, ...Foot)");
                     return false;
                 }
 
                 // the figure's own up, forward and size, measured from its bones as it stands in the file
                 Vector3 upBind = crown.position - hips.position;
-                scale = BindHeight / upBind.magnitude; upBind.Normalize();
+                scale = who.height / upBind.magnitude; upBind.Normalize();
                 Vector3 rightBind = (right.upper.position - left.upper.position).normalized;
                 Vector3 forwardBind = Vector3.Cross(rightBind, upBind).normalized;
                 modelRotInv = Quaternion.Inverse(Quaternion.LookRotation(forwardBind, upBind));
                 Vector3 toes = (lToe.position + rToe.position) * 0.5f;
-                anchor = hips.position - upBind * (Vector3.Dot(hips.position - toes, upBind) + 0.01f / scale);
+                anchor = hips.position - upBind * (Vector3.Dot(hips.position - toes, upBind) + who.sole / scale);
                 foreach (var h in new[] { left, right })
                 {
                     h.l1 = (h.fore.position - h.upper.position).magnitude * scale;
