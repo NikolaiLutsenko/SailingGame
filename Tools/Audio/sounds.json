@@ -219,14 +219,6 @@
       "prompt": "Ship anchor let go, heavy iron chain running out fast and rattling over wood, then a deep splash."
     },
     {
-      "id": "pump_loop",
-      "group": "Ship",
-      "seconds": 8,
-      "count": 2,
-      "loop": true,
-      "prompt": "Ship bilge pump worked by hand, rhythmic wooden piston squeak and water gushing out, constant pace."
-    },
-    {
       "id": "repair_hammer_loop",
       "group": "Ship",
       "seconds": 12,

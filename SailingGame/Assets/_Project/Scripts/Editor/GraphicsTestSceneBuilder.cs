@@ -647,7 +647,6 @@ namespace SailingGame.EditorTools
             dmg.rigToughness = Profile.rigToughness;
             dmg.hullHPMax = Profile.hullHP;
             ship.AddComponent<ShipCrewOrders>();
-            ship.AddComponent<ShipPumpWater>();
             ship.AddComponent<ShipFire>();
             Profile.buildRig(ship, hull);
             // Wood that looks used: baked AO, per-plank variation, wet waterline (after the rig has cut the model up)

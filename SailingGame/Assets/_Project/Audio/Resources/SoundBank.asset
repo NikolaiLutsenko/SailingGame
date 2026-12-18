@@ -440,19 +440,6 @@ MonoBehaviour:
     maxDistance: 1800
     maxVoices: 3
     minInterval: 0.02
-  - id: pump_loop
-    bus: 1
-    clips:
-    - {fileID: 8300000, guid: 0769f3c5115c6e84abce9814d512fa92, type: 3}
-    - {fileID: 8300000, guid: c4aac1ba804355a4b950ee0939b67061, type: 3}
-    - {fileID: 8300000, guid: 07ab7612ea02b1f4ebb75a295464f64b, type: 3}
-    volume: 0.7
-    pitch: {x: 0.97, y: 1.03}
-    spatialBlend: 1
-    minDistance: 10
-    maxDistance: 150
-    maxVoices: 4
-    minInterval: 0.02
   - id: rain_heavy_loop
     bus: 1
     clips:

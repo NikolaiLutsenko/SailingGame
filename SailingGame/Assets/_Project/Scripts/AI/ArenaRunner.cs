@@ -360,7 +360,7 @@ namespace SailingGame.AI
         {
             "ShipWake", "ShipSplashes", "ShipTrail", "ShipPennants", "ShipLanterns", "ShipYardRopes", "ShipSailRopes", "OceanSurface",
             "WeatherClouds", "WeatherSky", "SunShafts", "RainEffect", "FogEffect", "PerfMonitor", "CannonInstancer", "IslandFlora", "Lightning", "WetSurfaces",
-            "ShipAiming", "TargetSelector", "GunSmoke", "HitEffects", "ShipPumpWater", "FxWarmup", "IceRenderer", "GunThaw",
+            "ShipAiming", "TargetSelector", "GunSmoke", "HitEffects", "FxWarmup", "IceRenderer", "GunThaw",
         };
 
         /// <summary>
