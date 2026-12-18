@@ -284,6 +284,17 @@ namespace SailingGame.Core
 
         // After the scene: PerfMonitor has switched VSync off by then, the camera is there
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void ApplyToFirstScene()
+        {
+            // Every battle loads the scene anew (#218): its PerfMonitor takes the frame limit off again and its camera
+            // comes without the player's smoothing (#124, #235: the battles ran without the limit, 4-36 ms a frame)
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded -= OnSceneLoaded;
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded += OnSceneLoaded;
+            ApplyToScene();
+        }
+
+        static void OnSceneLoaded(UnityEngine.SceneManagement.Scene scene, UnityEngine.SceneManagement.LoadSceneMode mode) => ApplyToScene();
+
         static void ApplyToScene()
         {
             // the sea's keyword must be set in every run, the arena and the captures too (their own defaults then):

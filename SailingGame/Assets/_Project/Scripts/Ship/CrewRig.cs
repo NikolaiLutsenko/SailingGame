@@ -104,6 +104,7 @@ namespace SailingGame.Ship
             for (int i = 0; i < r.bones.Length; i++) r.bindLocal[i] = r.bones[i].localRotation;
             r.hipsBindLocal = r.hips.localPosition;
             r.figure.transform.localScale = Vector3.one * s;
+            r.Shown = false;   // in the file's pose at the world's origin: not seen before he is posed and shown (#235)
             return r;
         }
 

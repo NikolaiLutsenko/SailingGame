@@ -410,7 +410,7 @@ namespace SailingGame.Combat
                 for (int i = 0; i < men.Length; i++)
                 {
                     var m = men[i];
-                    bool here = i == 0 || c.engaged;
+                    bool here = (i == 0 || c.engaged) && (pose || m.placed);   // never before his first pose (#235)
                     m.rig.Shown = here;
                     if (!here) continue;
                     m.rig.Detail(far, LevelWithin, ShadowWithin, Hysteresis);
@@ -892,7 +892,7 @@ namespace SailingGame.Combat
             System.Random rng;
             readonly Foot leftFoot = new Foot(), rightFoot = new Foot();
             readonly HandState leftHand = new HandState(), rightHand = new HandState();
-            bool placed;
+            public bool placed;                 // he has been posed at least once
             float yaw, yawVel, drop, dropVel, lean, leanVel, twist, twistVel;
             float lookYaw, lookPitch, lookYawVel, lookPitchVel;
             float weight, weightTo, weightVel, nextShift, breath;
