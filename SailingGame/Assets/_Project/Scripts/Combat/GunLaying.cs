@@ -1131,6 +1131,31 @@ namespace SailingGame.Combat
         /// off the aim point P; centre — the box's middle in the world (the ring, the label and the side's aim for convergence).</summary>
         struct Box { public Vector3 P, centre; public float x0, x1, y0, y1; }
 
+        // #250: a locked zone's box as drawn — its size along the ship taken from all the side's guns ZonePace times a
+        // second (and at once when the lock or its shape changes), not every frame (0.25 ms a frame on a ship of the
+        // line). The size is in the ship's own frame, so between two takes the zone still rides with the ship each frame
+        const float ZonePace = 20f;
+        struct PacedBox { public bool set; public Vector3 c; public Vector2 shape; public float at, x0, x1, y0, y1; }
+        readonly PacedBox[] pacedBoxes = new PacedBox[4];   // side × (as aimed, where the balls land)
+
+        Box ZoneBoxPaced(Broadside side, Vector3 c, Vector2 shape, float sea, bool ripple)
+        {
+            int k = (int)side * 2 + (ripple ? 1 : 0);
+            if (k < 0 || k >= pacedBoxes.Length) return ZoneBox(side, c, shape, sea, ripple);
+            float now = Time.unscaledTime;
+            var e = pacedBoxes[k];
+            if (e.set && e.c == c && e.shape == shape && now - e.at < 1f / ZonePace && now >= e.at)
+            {
+                var b = new Box { P = World(c, sea), x0 = e.x0, x1 = e.x1, y0 = e.y0, y1 = e.y1 };
+                Face(side, b.P);
+                b.centre = Bend(b.P, 0.5f * (b.x0 + b.x1)) + Vector3.up * (0.5f * (b.y0 + b.y1));
+                return b;
+            }
+            var full = ZoneBox(side, c, shape, sea, ripple);
+            pacedBoxes[k] = new PacedBox { set = true, c = c, shape = shape, at = now, x0 = full.x0, x1 = full.x1, y0 = full.y0, y1 = full.y1 };
+            return full;
+        }
+
         /// <summary>
         /// The zone of a lock (aim point c, ship frame, and its shape): each live gun's own point of the shape, turned no more
         /// than ±traverseLimit off its line of fire (as LayFor lays it), so inside the fan; the box round all of them, held
@@ -1545,6 +1570,7 @@ namespace SailingGame.Combat
             // The locks: in the centre of the zone where the side's shots go a ring as big as the shot's spread there fully
             // converged (M5.6), filling yellow from the top clockwise as the side reloads (grey = not yet), on a thin line
             // down to the water; round it a thin grey outline of the zone. While dragging, that side's lock shows the new shape
+            using (PerfTimer.Measure("GunLaying.Draw.Locks"))   // #250: what of the marks costs the 0.5 ms a frame
             for (int s = 0; s < 2; s++)
             {
                 if (!locks[s].set || !Shown(s)) continue;
@@ -1554,10 +1580,10 @@ namespace SailingGame.Combat
                 // The zone: where the guns are aimed (user 2026-12-14); the cone: where the balls land — the ripple shift and the
                 // ship's way carrying them (UpdateLanding) — but not while a new zone is being stretched
                 bool stretching = pressing && dragShown && side == dragSide;
-                var box = ZoneBox(side, l.c, l.shape, sea);
+                var box = ZoneBoxPaced(side, l.c, l.shape, sea, false);
                 Vector3 p = LockCentre(l, sea), w = p;   // the ring and the label stay where it was locked (user 2026-12-14)
                 lockMark[s] = p;
-                if (coneOn) Cone(side, stretching ? box : ZoneBox(side, l.c, l.shape, sea, true), sea);
+                if (coneOn) Cone(side, stretching ? box : ZoneBoxPaced(side, l.c, l.shape, sea, true), sea);
                 w.y = sea + WaterLift;
                 Segment(w, p, LinePixels, WithAlpha(AimLineColor, 0.7f));
                 float r = AtLeastPixels(p, SpreadRadius(side, Flat(p - transform.position)));
@@ -1570,17 +1596,22 @@ namespace SailingGame.Combat
             }
 
             if (coneOn)
+                using (PerfTimer.Measure("GunLaying.Draw.Cones"))
                 for (int s = 0; s < 2; s++)
                 {
                     if (!locks[s].set || !Shown(s) || !ConeTime((Broadside)s) || (pressing && s == (int)dragSide)) coneShown[s] = false;   // no lock, reloading, a new aim being made: no cone
                     if (coneShown[s]) DrawCone(s, sea);
                 }
             // The picked gun's flight to the crosshair, a thin arc (user 2026-12-14), from any view
-            if (singleGun >= 0 && hasCandidate && !dragShown && !outOfReach) SingleArc();
-            LeadSpike(sea);
-            if (hasCandidate && !dragShown) DrawCandidate(sea);   // stretching a zone: the cursor's aim hidden (user 2026-12-14)
+            using (PerfTimer.Measure("GunLaying.Draw.Aim"))
+            {
+                if (singleGun >= 0 && hasCandidate && !dragShown && !outOfReach) SingleArc();
+                LeadSpike(sea);
+                if (hasCandidate && !dragShown) DrawCandidate(sea);
+            }   // stretching a zone: the cursor's aim hidden (user 2026-12-14)
             scaleLabels.Clear();
             if (deckView && hasCandidate && !dragShown && AimAssist.DeckScale) RangeScale(sea);
+            using var meshPerf = PerfTimer.Measure("GunLaying.Draw.Mesh");
             mesh.Clear();
             if (verts.Count == 0) return;
             // Each vertex slides along its own view ray toward the camera: the same place on screen, only nearer in depth,
@@ -2525,6 +2556,11 @@ namespace SailingGame.Combat
         // ------------------------------------------------------------------ the picked gun's flight, the lead spike, Q / E
 
         readonly List<Vector3> arcPts = new List<Vector3>();
+        readonly List<Vector3> arcLocal = new List<Vector3>();   // the flight as last worked out, the ship's flat frame
+        const float ArcPace = 20f, ArcMove = 0.2f;
+        int arcKey;
+        Vector3 arcAim;
+        float arcAt = float.NegativeInfinity;
         const float ArcPixels = 1.1f;
 
         /// <summary>The picked gun's flight through the crosshair point on to the water (user 2026-12-14): a thin line, its
@@ -2535,13 +2571,33 @@ namespace SailingGame.Combat
             var c = cannons.cannons[singleGun];
             if (float.IsNaN(sElev[singleGun])) return;
             var ammo = cannons.LoadedAmmo(c.side);
-            cannons.LayFor(c, ammo, singlePoint, out float e, out float yaw, sElev[singleGun]);
-            arcPts.Clear();
-            cannons.Predict(c, ammo, e, 0f, yaw, out _, out float tEnd, arcPts, 0.05f);
-            // Without the drift (#154): each point less the ship's way carried over its time (sampled every 0.05 s, the last at the end)
-            if (!AimAssist.Drift)
-                for (int j = 1; j < arcPts.Count; j++)
-                    arcPts[j] -= RippleShift(arcPts[j], j == arcPts.Count - 1 ? tEnd : j * 0.05f);
+            // #250: the flight is worked out again when the crosshair moved (ArcMove m in the ship's frame), the gun, its
+            // shot or the drift's setting changed, and ArcPace times a second anyway — not every frame (0.15 ms); kept in
+            // the ship's flat frame (her place and heading, not her roll: a roll would swing the far end), so the line
+            // rides and turns with her in between
+            Vector3 origin = transform.position;
+            Quaternion heading = Heading(), toShip = Quaternion.Inverse(heading);
+            Vector3 local = toShip * (singlePoint - origin);
+            float now = Time.unscaledTime;
+            int key = System.HashCode.Combine(singleGun, cannons.LoadedAmmoIndex(c.side), AimAssist.Drift, sElev[singleGun]);
+            if (key != arcKey || (local - arcAim).sqrMagnitude > ArcMove * ArcMove || now - arcAt >= 1f / ArcPace || now < arcAt)
+            {
+                arcKey = key; arcAim = local; arcAt = now;
+                cannons.LayFor(c, ammo, singlePoint, out float e, out float yaw, sElev[singleGun]);
+                arcPts.Clear();
+                cannons.Predict(c, ammo, e, 0f, yaw, out _, out float tEnd, arcPts, 0.05f);
+                // Without the drift (#154): each point less the ship's way carried over its time (sampled every 0.05 s, the last at the end)
+                if (!AimAssist.Drift)
+                    for (int j = 1; j < arcPts.Count; j++)
+                        arcPts[j] -= RippleShift(arcPts[j], j == arcPts.Count - 1 ? tEnd : j * 0.05f);
+                arcLocal.Clear();
+                for (int j = 0; j < arcPts.Count; j++) arcLocal.Add(toShip * (arcPts[j] - origin));
+            }
+            else
+            {
+                arcPts.Clear();
+                for (int j = 0; j < arcLocal.Count; j++) arcPts.Add(origin + heading * arcLocal[j]);
+            }
             if (arcPts.Count > 1) Ribbon(arcPts, false, ArcPixels, WithAlpha(CandidateColor, 0.6f));
         }
 
