@@ -76,7 +76,6 @@ namespace SailingGame.Ship
         float lookYaw, lookPitch, lookYawVel, lookPitchVel;
         float weight, weightTo, weightVel;
         Vector3 pull, glance; float nextGlance;
-        Vector3 rideAt; Quaternion rideRot;     // the figure in the ship's space, for the frames it is not posed
 
         protected float Rand(float a, float b) => Mathf.Lerp(a, b, (float)rng.NextDouble());
 
@@ -119,13 +118,6 @@ namespace SailingGame.Ship
             return glance == Vector3.zero ? main : glance;
         }
 
-        /// <summary>Not posed this frame: he keeps his pose and goes with the ship.</summary>
-        public void Ride(CrewPlace st)
-        {
-            if (!placed) return;
-            rig.figure.transform.SetPositionAndRotation(st.W(rideAt), st.ShipRot * rideRot);
-        }
-
         /// <summary>Long unseen: the next pose puts him where he is wanted at once.</summary>
         public void Renew() { placed = false; leftHand.init = rightHand.init = false; leftFoot.stepT = rightFoot.stepT = -1f; pull = Vector3.zero; }
 
@@ -150,8 +142,6 @@ namespace SailingGame.Ship
             Vector2 mid = (leftFoot.at + rightFoot.at) * 0.5f;
             Vector3 stand = st.W(new Vector3(mid.x, 0f, mid.y));
             rig.Begin(stand, F, U);
-            rideAt = st.Loc(rig.figure.transform.position);
-            rideRot = Quaternion.Inverse(st.ShipRot) * rig.figure.transform.rotation;
 
             // from foot to foot now and then; breathing
             if (now >= nextShift)

@@ -30,6 +30,8 @@ namespace SailingGame.Ship
 
         readonly List<Man> men = new List<Man>();
         readonly CrewShadows shadows = new CrewShadows();
+        readonly CrewDeck deck = new CrewDeck();   // the men ride the ship on it between their poses
+        float reach, missed, missedReal;           // m from the ship's middle to her farthest man and round him; s out of the view, the game's and the player's
         CrewGear gear;
         ShipSails sails;
         ShipMasts masts;
@@ -46,7 +48,7 @@ namespace SailingGame.Ship
             var cam = Camera.main;
             if (cam == null) return;
             using var _ = PerfTimer.Measure("SailCrews");
-            if (made && !away)
+            if (made && !away && Crew.Sees(cam, transform.position, reach))
             {
                 Array.Clear(moves, 0, moves.Length);
                 for (int i = 0; i < mastOfSail.Length; i++)
@@ -67,6 +69,9 @@ namespace SailingGame.Ship
             {
                 if (tried || !Spawn()) { tried = true; enabled = false; return; }
                 made = true;
+                reach = 0f;
+                foreach (var m in men) { reach = Mathf.Max(reach, m.lead.at.magnitude); deck.Take(transform, m.rig.figure); }
+                reach += 10f;
             }
             float shipFar = (eye - transform.position).magnitude;
             level = Crew.LevelAt(shipFar, level);
@@ -79,6 +84,10 @@ namespace SailingGame.Ship
                 return;
             }
             away = false;
+            deck.Ride(transform);
+            // the whole ship out of the view: her men go with her and nothing else is done (#257); the time is owed to them
+            if (view != null && !Crew.Sees(view, transform.position, reach)) { missed += dt; missedReal += real; return; }
+            dt += missed; real += missedReal; missed = missedReal = 0f;
             Matrix4x4 toWorld = transform.localToWorldMatrix, toShip = transform.worldToLocalMatrix;
             float slow = sails != null ? Mathf.Clamp(sails.CrewTimeScale, 1f, 1.6f) : 1f;
             for (int i = 0; i < men.Count; i++)
@@ -99,7 +108,6 @@ namespace SailingGame.Ship
                     if (far < CrewShadow.Within * 1.2f) m.rig.Shadow(m.shadow, toShip, m.place.up); else m.shadow.made = false;
                     if (m.gap > WorstGap) { WorstGap = m.gap; WorstWho = m.rig.figure.name + " " + m.Doing; }
                 }
-                else m.Ride(m.place);
                 m.rig.Shown = true; m.rig.Detail(level);
                 if (shipFar < Crew.GearWithin && !down) m.EmitRope(gear);
                 if (far < CrewShadow.Within) shadows.Add(toWorld, m.shadow);
@@ -147,7 +155,7 @@ namespace SailingGame.Ship
         void OnDisable() => HideAll();
         void OnDestroy() => Remove();
         /// <summary>Takes the figures away (the editor's preview calls it: there is no OnDestroy there).</summary>
-        public void Remove() { foreach (var m in men) m.rig.Destroy(); men.Clear(); if (gear != null) gear.Destroy(); shadows.Destroy(); }
+        public void Remove() { foreach (var m in men) m.rig.Destroy(); men.Clear(); if (gear != null) gear.Destroy(); shadows.Destroy(); deck.Destroy(); }
 
         // ============================================================================================ one man
 

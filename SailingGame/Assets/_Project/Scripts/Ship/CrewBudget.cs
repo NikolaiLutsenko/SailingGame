@@ -51,6 +51,36 @@ namespace SailingGame.Ship
         }
     }
 
+    /// <summary>What a ship's men of one kind stand on: an empty object at the scene's root, put where the ship is once a frame,
+    /// so a man who is not posed this frame goes with her untouched (#257; was: every man put in his place every frame).
+    /// Not a child of the ship: what goes through her renderers (the rigging seen through, the damage, the sweeps) is not
+    /// to find the men.</summary>
+    public class CrewDeck
+    {
+        Transform at;
+
+        /// <summary>The figure stands on it from now on, where and as large as it is.</summary>
+        public void Take(Transform ship, GameObject figure)
+        {
+            if (at == null)
+            {
+                at = new GameObject("~crew " + ship.name).transform;
+                at.SetPositionAndRotation(ship.position, ship.rotation); at.localScale = ship.lossyScale;
+            }
+            figure.transform.SetParent(at, true);
+        }
+
+        /// <summary>Before any man is posed this frame.</summary>
+        public void Ride(Transform ship) { if (at != null) at.SetPositionAndRotation(ship.position, ship.rotation); }
+
+        public void Destroy()
+        {
+            if (at == null) return;
+            if (Application.isPlaying) Object.Destroy(at.gameObject); else Object.DestroyImmediate(at.gameObject);
+            at = null;
+        }
+    }
+
     /// <summary>When a group of men is posed: so many times a second, not every frame; men at work oftener than those who stand
     /// by, the farther the more seldom (#243), out of the view not at all. Between the poses they ride the ship.</summary>
     public class CrewPace
