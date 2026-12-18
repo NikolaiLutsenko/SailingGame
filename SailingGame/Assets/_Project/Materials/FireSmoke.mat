@@ -42,6 +42,7 @@ Material:
     - _NearFade: 1.5
     - _Opacity: 1
     - _ShadowLift: 0.3
+    - _SingleJet: 0
     - _SkyScale: 2
     - _Softness: 1.5
     - _SunHue: 0.5
@@ -52,6 +53,7 @@ Material:
     - _YoungLift: 0.3
     m_Colors:
     - _DustTint: {r: 0.24, g: 0.2, b: 0.17, a: 1}
+    - _SingleJetExpansion: {r: 0, g: 0, b: 0, a: 0}
     - _Tint: {r: 0.46, g: 0.43, b: 0.4, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1
