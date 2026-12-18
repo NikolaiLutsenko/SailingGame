@@ -1282,6 +1282,7 @@ namespace SailingGame.Combat
                 firedAt[i] = float.NegativeInfinity;
                 if (cannons[i].side != Broadside.Other) { count[(int)cannons[i].side]++; alive[(int)cannons[i].side]++; }
             }
+            ResetForBattle();
         }
 
         public int GunCount(Broadside side) => side == Broadside.Other ? 0 : count[(int)side];

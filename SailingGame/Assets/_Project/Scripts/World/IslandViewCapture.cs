@@ -51,7 +51,7 @@ namespace SailingGame.World
             Application.Quit();
         }
 
-        IEnumerator Auto()
+        static void ApplyCaptureLook()
         {
             // -postSat / -postCon <n>: the neutral grade's saturation and contrast; -postTonemap aces|neutral|none:
             // to compare looks on the same views
@@ -74,6 +74,10 @@ namespace SailingGame.World
                     if (r.sharedMaterial != null && r.sharedMaterial.shader != null && r.sharedMaterial.shader.name.Contains("Ocean"))
                         r.enabled = false;
             IslandMap.PushSeabedCut();   // M19.26: no sea, so the floor is drawn whole
+        }
+
+        IEnumerator Auto()
+        {
             // -slot / -slotFile (M11.9): the test slot's battle — its map, ships and weather — begins itself; wait for it
             while (UI.QuickStart.Busy) yield return null;
             // -captureSeed <n>: the same map every run, to compare before and after a change (a slot has its own)
@@ -86,6 +90,7 @@ namespace SailingGame.World
             UI.ShipSelectWindow window = null;
             while (!UI.QuickStart.FromArgs && Time.realtimeSinceStartup < give)
             {
+                if (UI.BattleSession.Loading) { yield return null; continue; }
                 if (window == null)
                 {
                     window = FindFirstObjectByType<UI.ShipSelectWindow>();
@@ -103,6 +108,7 @@ namespace SailingGame.World
                 if (window != null && window.StartNow()) break;
                 yield return null;
             }
+            ApplyCaptureLook();
             // -captureStartup: what the player sees in the first seconds of the battle (what pops in late)
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureStartup") >= 0)
             {
@@ -140,9 +146,14 @@ namespace SailingGame.World
                         window.OpenChoice();
                         window.playerIndex = i;
                         float wait = Time.realtimeSinceStartup + 60f;
-                        while (!window.StartNow() && Time.realtimeSinceStartup < wait) yield return null;
+                        while (!UI.BattleSession.Loading && !window.StartNow() && Time.realtimeSinceStartup < wait)
+                            yield return null;
+                        while (UI.BattleSession.Loading) yield return null;
+                        window = FindFirstObjectByType<UI.ShipSelectWindow>();
+                        if (window == null) break;
                         yield return null;
                         while (AI.BattleManager.Loading) yield return null;
+                        ApplyCaptureLook();
                         float settled = Time.realtimeSinceStartup + 4f;
                         while (Time.realtimeSinceStartup < settled) yield return null;
                         yield return DeckAimShots();

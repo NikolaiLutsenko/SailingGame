@@ -417,7 +417,7 @@ namespace SailingGame.AI
 
             int sinceMap = 0;
             bool firstMap = true;
-            bool freshScene = rollSeed != 0 && !Has("-arenaKeepScene");   // M20.12
+            bool freshScene = !(Has("-arenaPerf") && Has("-arenaKeepScene"));   // the old path is a performance comparator
             int playedHere = 0;
             if (islands != null) islands.openRadius = ArgF("-arenaOpenRadius", 220f);
             foreach (var sec in Core.PerfTimer.sections.Values) { sec.ticks = 0; sec.calls = 0; }
@@ -429,14 +429,14 @@ namespace SailingGame.AI
                 if (File.Exists(stopPath)) { state = "stopped"; break; }
                 if (Seeded) { k = Claim(); if (k < 0) break; }
                 else { if (total > 0 && PoolTaken() >= total) break; k = done; }
-                // M20.12: with the roll seed every battle after the copy's first starts from the scene loaded anew — ships,
-                // guns, the bot, the wind and the sea as in a copy just started, so battle k is the same battle whatever
-                // this copy played before (measured 2026-12-12: about 400 fields differed between a ship fresh and a ship
-                // after a battle; 22 of 22 first battles repeated exactly, 2 of 26 later ones)
+                // Reload the same templates as a worker's first battle. An unseeded run can still keep its chosen
+                // terrain data between rounds; its offset, world objects and ships are created in the new scene.
                 double tTurn = Time.realtimeSinceStartupAsDouble, tScene = tTurn;   // -arenaPerf: where the time between battles goes
                 if (freshScene && playedHere > 0)
                 {
                     state = "scene";
+                    bool reuseMap = !openSea && mapSeed == 0 && (mapEvery <= 0 || sinceMap + 1 < mapEvery);
+                    var installMap = reuseMap && islands != null ? islands.CurrentForNewScene() : null;
                     // The game's clock stands still from here to the battle, and the battle clock starts at 0: the scene
                     // wakes at second 0 of the battle clock, as a copy just started wakes at Time.time 0
                     Core.GameTime.Hold(this);
@@ -472,7 +472,8 @@ namespace SailingGame.AI
                     battle.randomWind = true;
                     islands = World.IslandMap.Instance;
                     if (islands != null) { islands.newMapEachBattle = false; islands.openRadius = ArgF("-arenaOpenRadius", 220f); }
-                    firstMap = true;
+                    if (islands != null) installMap?.Invoke(islands);
+                    firstMap = installMap == null;
                     tScene = Time.realtimeSinceStartupAsDouble;
                 }
                 playedHere++;
@@ -561,7 +562,12 @@ namespace SailingGame.AI
                 // M20.12: the wind the ships wake in (before the battle's weather sets its own) — its noise offset from the
                 // wind object's name, not its instance id, which differs in a scene loaded anew
                 if (rollSeed != 0 && WindSystem.Instance != null) WindSystem.Instance.RestartClock();
-                battle.Begin(BattleManager.BattleMode.Duel);
+                if (!battle.Begin(BattleManager.BattleMode.Duel))
+                {
+                    Debug.LogError($"[Arena] battle {k}: invalid start");
+                    Application.Quit(2);
+                    yield break;
+                }
                 // M20.12 (the ships wake in Begin, ShipBuoyancy.Setup; this is for those awake already): nothing is drawn, so the hulls need no smoothing between physics steps — and the smoothed pose the
                 // logic reads in Update depends on how far the game clock is ahead of the physics clock, which drifts with
                 // the copy's age (0.999999 of a step in a copy just started, 0.996 after one battle): the twins' aim

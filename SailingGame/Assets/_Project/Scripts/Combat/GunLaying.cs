@@ -382,7 +382,7 @@ namespace SailingGame.Combat
             if (onDeck)
             {
                 // The deck (step 4): the OS cursor hidden and locked, the mouse moves the point itself; freed over any
-                // window, the menu, the log, the pause and the battle's end (the point then stays where it is)
+                // window, the menu, the pause and the battle's end (the point then stays where it is)
                 // Alt held (either): the cursor free for the UI (minimap, log, HUD, windows), the aim still; out of focus too
                 bool alt = Keyboard.current != null && Keyboard.current.altKey.isPressed;
                 bool held = windows || DeckHeld() || alt || !Application.isFocused;
@@ -783,7 +783,7 @@ namespace SailingGame.Combat
 
         static bool PointerFree(Vector2 p) =>
             !SailingGame.UI.GameMenu.Blocks(p) && !SailingGame.UI.BattleMinimap.Blocks(p) && !SailingGame.UI.CrewOrdersHud.Blocks(p) &&
-            !SailingGame.UI.BattleLogPanel.Blocks(p) && !SailingGame.UI.WeatherOverlay.Blocks(p) && !SailingGame.UI.BattleSummaryWindow.Blocks(p);
+            !SailingGame.UI.CheckListPanel.Blocks(p) && !SailingGame.UI.WeatherOverlay.Blocks(p) && !SailingGame.UI.BattleSummaryWindow.Blocks(p);
 
         void AimAt(Broadside side, Vector3 p)
         {
@@ -953,12 +953,12 @@ namespace SailingGame.Combat
         Vector3 deckPoint;                      // the point on the water, ship frame (flat): it rides with her
         Vector2 deckCursor;                     // the mouse's moves summed, px: the RMB gesture's "cursor"
 
-        /// <summary>The deck view frees the cursor (and stops aiming) over these: the menu, any window, the log (not the check
-        /// list), the active pause, the battle's summary.</summary>
+        /// <summary>The deck view frees the cursor (and stops aiming) over these: the menu, any window, the active pause, the
+        /// battle's summary (the check list does not).</summary>
         static bool DeckHeld() =>
             SailingGame.UI.GameMenu.IsOpen || SailingGame.UI.SettingsWindow.IsOpen || SailingGame.UI.CaptainBuilderWindow.IsOpen ||
             SailingGame.UI.MainMenu.IsOpen || SailingGame.UI.BattleSummaryWindow.IsOpen || SailingGame.UI.WeatherOverlay.IsOpen ||
-            SailingGame.UI.BattleLogPanel.LogOpen || SailingGame.UI.ActivePause.On;
+            SailingGame.UI.ActivePause.On;
 
         /// <summary>The deck view's OS cursor: hidden and locked (on) or back as it was (off, only if we locked it). Not while
         /// the camera looks round: it holds the cursor itself, and lets it go when done (then it is locked again here).</summary>

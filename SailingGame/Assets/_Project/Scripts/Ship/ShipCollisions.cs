@@ -211,15 +211,6 @@ namespace SailingGame.Ship
         readonly List<Outline> outlines = new List<Outline>();
         readonly Dictionary<(int, int), float> lastDamage = new Dictionary<(int, int), float>();
 
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-        static void Bootstrap()
-        {
-            if (Instance != null) return;
-            var go = new GameObject("ShipCollisions");
-            DontDestroyOnLoad(go);
-            go.AddComponent<ShipCollisions>();
-        }
-
         void Awake()
         {
             if (Instance != null && Instance != this) { Destroy(gameObject); return; }
@@ -336,9 +327,9 @@ namespace SailingGame.Ship
                     }
                     o.rb.AddForceAtPosition(imp, p, ForceMode.Impulse);
                 }
-                o.rb.position += n * Mathf.Min(depth * pushOut, maxPushOut);
+                if (CanShift(o.rb)) o.rb.position += n * Mathf.Min(depth * pushOut, maxPushOut);
 
-                if (-vn < minShoreSpeed) continue;
+                if (k <= 0f || -vn < minShoreSpeed) continue;
                 int ship = o.ship.GetInstanceID();
                 if (lastShore.TryGetValue(ship, out float last) && Time.time - last < shoreCooldown) continue;
                 lastShore[ship] = Time.time;
@@ -396,10 +387,11 @@ namespace SailingGame.Ship
             }
 
             // Out of each other, the lighter more
-            float ia = 1f / a.rb.mass, ib = 1f / b.rb.mass;
+            float ia = CanShift(a.rb) ? 1f / a.rb.mass : 0f;
+            float ib = CanShift(b.rb) ? 1f / b.rb.mass : 0f;
             float move = Mathf.Min(depth * pushOut, maxPushOut);
-            a.rb.position += nW * (move * ia / (ia + ib));
-            b.rb.position -= nW * (move * ib / (ia + ib));
+            if (ia > 0f) a.rb.position += nW * (move * ia / (ia + ib));
+            if (ib > 0f) b.rb.position -= nW * (move * ib / (ia + ib));
 
             if (closing >= minDamageSpeed) Blow(a, b, p, nW, closing, energy);
         }
@@ -407,11 +399,18 @@ namespace SailingGame.Ship
         /// <summary>How easily a push along dir at p moves the ship there: 1/m plus the swing about her yaw axis.</summary>
         static float InvMass(Rigidbody rb, Vector3 p, Vector3 dir)
         {
+            if (!CanShift(rb)) return 0f;
             Vector3 r = p - rb.worldCenterOfMass;
             r.y = 0f;
             float cross = r.x * dir.z - r.z * dir.x;   // (r × dir).y, up to sign
             float yaw = Mathf.Max(rb.inertiaTensor.y, 1f);
             return 1f / Mathf.Max(rb.mass, 1f) + cross * cross / yaw;
+        }
+
+        static bool CanShift(Rigidbody rb)
+        {
+            const RigidbodyConstraints horizontal = RigidbodyConstraints.FreezePositionX | RigidbodyConstraints.FreezePositionZ;
+            return (rb.constraints & horizontal) != horizontal;
         }
 
         /// <summary>
@@ -672,7 +671,7 @@ namespace SailingGame.Ship
 
             // Back off the ground along its slope: the level distance to where it is as deep as her bottom there
             float across = best / Mathf.Max(slope, 0.2f);
-            o.rb.position += n * Mathf.Min(across * shorePushOut, maxShorePush);
+            if (CanShift(o.rb)) o.rb.position += n * Mathf.Min(across * shorePushOut, maxShorePush);
 
             if (closing < minShoreSpeed) return;
             int id = o.ship.GetInstanceID();

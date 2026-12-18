@@ -196,13 +196,18 @@ namespace SailingGame.CameraControl
             foreach (var r in s.GetComponentsInChildren<Renderer>())
             {
                 if (!(r is MeshRenderer || r is SkinnedMeshRenderer) || !r.enabled) continue;
-                Bounds w = r.bounds;
-                Vector3 wc = w.center, we = w.extents;
+                // Flags and their halyards have oversized culling bounds for their animation.
+                var material = r.sharedMaterial;
+                if (material != null && material.shader.name == ShipPennants.ShaderName) continue;
+
+                Bounds local = r.localBounds;
+                Matrix4x4 toShip = t.worldToLocalMatrix * r.localToWorldMatrix;
+                Vector3 centre = local.center, extents = local.extents;
                 for (int x = -1; x <= 1; x += 2)
                     for (int y = -1; y <= 1; y += 2)
                         for (int z = -1; z <= 1; z += 2)
                         {
-                            Vector3 p = t.InverseTransformPoint(wc + Vector3.Scale(we, new Vector3(x, y, z)));
+                            Vector3 p = toShip.MultiplyPoint3x4(centre + Vector3.Scale(extents, new Vector3(x, y, z)));
                             if (!any) { b = new Bounds(p, Vector3.zero); any = true; }
                             else b.Encapsulate(p);
                         }

@@ -124,7 +124,7 @@ namespace SailingGame.Ship
         const string TexturesPath = "Pennants/";
         const string EnsignsPath = "Ensigns/";
         const string NoNationFolder = "Other";
-        const string ShaderName = "SailingGame/Pennant";
+        internal const string ShaderName = "SailingGame/Pennant";
 
         class Pennant
         {
@@ -161,6 +161,17 @@ namespace SailingGame.Ship
         Pennant[] pennants = System.Array.Empty<Pennant>();
         /// <summary>Her side's flag in this battle (#214, M11.3): the ensign of this country; null — her own nation's.</summary>
         Nation? sideFlag;
+
+        /// <summary>The country whose ensign she flies: her side's, or her own nation's when the side has none (the HUD's flags, #221).</summary>
+        public Nation ShownEnsign
+        {
+            get
+            {
+                if (sideFlag.HasValue) return sideFlag.Value;
+                var team = GetComponent<ShipTeam>();
+                return team != null ? team.nation : Nation.None;
+            }
+        }
 
         /// <summary>The ensign of her side for this battle (null: her own nation's). Only the ensign: the pennants stay hers.</summary>
         public void SetFlag(Nation? nation)
@@ -354,7 +365,6 @@ namespace SailingGame.Ship
             }
             p.ropeMesh.vertices = p.ropeVerts;
             p.ropeMesh.triangles = tris;
-            p.ropeMesh.bounds = new Bounds(Vector3.zero, Vector3.one * 400f);
             go.AddComponent<MeshFilter>().sharedMesh = p.ropeMesh;
             var mr = go.AddComponent<MeshRenderer>();
             var mat = new Material(shader) { name = "EnsignHalyard" };
@@ -396,6 +406,7 @@ namespace SailingGame.Ship
                 p.ropeVerts[k + Sides] = toLocal.MultiplyPoint3x4(toWS + o);
             }
             p.ropeMesh.vertices = p.ropeVerts;
+            p.ropeMesh.RecalculateBounds();
             p.ropeMesh.RecalculateNormals();
         }
 

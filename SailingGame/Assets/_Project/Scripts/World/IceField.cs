@@ -43,16 +43,6 @@ namespace SailingGame.World
         readonly List<int> near = new List<int>();
         float highest;
 
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-        static void Bootstrap()
-        {
-            if (Instance != null) return;
-            var go = new GameObject("IceField");
-            DontDestroyOnLoad(go);
-            go.AddComponent<IceField>();
-            go.AddComponent<IceRenderer>();
-        }
-
         void Awake()
         {
             Instance = this;

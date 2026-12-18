@@ -195,6 +195,7 @@ namespace SailingGame.MapGen
             sIslet = MapHash.Hash(noiseSeed, 8);
             sCut = MapHash.Hash(noiseSeed, 9);
             BuildChannel();
+            CalibrateCliffs();
         }
 
         /// <summary>
@@ -396,16 +397,78 @@ namespace SailingGame.MapGen
         /// <summary>How much of a cliff the coast near this point is, 0 (beach) … 1 (cliff): slow noise along the shore.</summary>
         public float CliffFactor(float px, float pz)
         {
+            return MapMath.Smoothstep(cliffFrom, cliffFull, CliffRaw(px, pz));
+        }
+
+        // v20 (#223, the user: both islands on his shot walled by a cliff of one height all round — "even where a
+        // steep cliff is made, not everything may be like that"). Seeds 1–32: 27 islands had a wall (land over 20 m
+        // within 50 m of the water) on more than 70 % of the shore, beaches on 0–5 %. The coast type was
+        // 0.5 + 0.5·cliffiness + noise against 0.38…0.62: a mountain's cliffiness (0.1…0.45) alone was over the top,
+        // so the noise left hardly any beach; and the noise is as wide as a small island, which was then cliff or
+        // beach all round. Now the noise (hard rock, the swell, a cuesta's scarp) says only WHERE the cliffs are;
+        // HOW MUCH of the shore they take is the island's cliffiness (CliffShare), whatever the noise happens to be
+        // on this island: the thresholds are quantiles of the noise along its own coast (CalibrateCliffs) — the top
+        // 0.6 × share of the coast is full cliff, the next 0.7 × share sinks to the beach beside it
+        const float CliffBreak = 0.4f;
+        float cliffFrom, cliffFull;
+
+        /// <summary>v20: the share of the shore that is cliff: 3 % on a cay … 25 % at cliffiness 0 … 50 % at most.</summary>
+        float CliffShare => Math.Max(0.03f, Math.Min(0.5f, 0.25f + 0.3f * cliffiness));
+
+        /// <summary>Where the coast would rather be a cliff (higher) or a beach, before the island's threshold.</summary>
+        float CliffRaw(float px, float pz)
+        {
             // v16: the same noise as the coast's hardness (in the island's own coordinates), and the swell: cliffs on
-            // the side that faces it, beaches in its lee
-            float cfRaw = 0.5f + 0.5f * cliffiness + 0.9f * Hardness(px - x, pz - z) + 0.55f * exposure * Windward(px, pz);
+            // the side that faces it, beaches in its lee. v20: a mainland faces the swell with its whole front
+            // (Windward is one number for it), so there it does not count; and a second, finer noise for the breaks
+            float wind = type == IslandArchetype.Mainland ? 0f : 0.55f;
+            float cw = (type == IslandArchetype.Mainland ? mainDepth : radius) * 0.16f + 30f;
+            float raw = 0.9f * Hardness(px - x, pz - z) + wind * exposure * Windward(px, pz)
+                      + CliffBreak * Noise2D.Fbm(sCliff + 29, (px - x) / cw, (pz - z) / cw, 2);
             if (form == IslandForm.Cuesta)
             {
                 // cliffs under the escarpment, beaches at the foot of the long slope
                 float dx = px - x, dz = pz - z, len = (float)Math.Sqrt(dx * dx + dz * dz);
-                if (len > 1e-3f) cfRaw += 0.5f * (dx * (float)Math.Cos(formAng) + dz * (float)Math.Sin(formAng)) / len;
+                if (len > 1e-3f) raw += 0.5f * (dx * (float)Math.Cos(formAng) + dz * (float)Math.Sin(formAng)) / len;
             }
-            return MapMath.Smoothstep(0.38f, 0.62f, cfRaw);
+            return raw;
+        }
+
+        /// <summary>v20: cliffFrom, cliffFull — the values of <see cref="CliffRaw"/> that 1.3 × and 0.6 × CliffShare of this
+        /// island's coast are above (the coast: where the outline changes sign on a 72² grid over the island).</summary>
+        void CalibrateCliffs()
+        {
+            cliffFrom = 0.2f; cliffFull = 0.5f;
+            if (type == IslandArchetype.Atoll || type == IslandArchetype.Sandbank || radius <= 0f) return;
+            const int g = 72;
+            float half = type == IslandArchetype.Mainland ? (mainHalfLen + mainDepth) * 1.1f : BoundRadius;
+            float step = 2f * half / (g - 1);
+            var land = new bool[g * g];
+            for (int j = 0; j < g; j++)
+                for (int i = 0; i < g; i++)
+                    land[j * g + i] = Shape(x - half + i * step, z - half + j * step) > 0f;
+            var raw = new System.Collections.Generic.List<float>();
+            for (int j = 1; j < g - 1; j++)
+                for (int i = 1; i < g - 1; i++)
+                {
+                    int k = j * g + i;
+                    if (land[k] && !(land[k - 1] && land[k + 1] && land[k - g] && land[k + g]))
+                        raw.Add(CliffRaw(x - half + i * step, z - half + j * step));
+                }
+            if (raw.Count < 8) return;
+            raw.Sort();
+            float Q(float above) => raw[Math.Max(0, Math.Min(raw.Count - 1, (int)((1f - above) * raw.Count)))];
+            cliffFrom = Q(1.3f * CliffShare);
+            cliffFull = Math.Max(Q(0.6f * CliffShare), cliffFrom + 0.02f);
+        }
+
+        /// <summary>v20: how high the sea cliff may stand here, generator units: the island's cliffHeight × 0.3…1 by
+        /// a slow noise along the coast (it was one number for the whole island — a level curtain all round).</summary>
+        float CliffTop(float px, float pz)
+        {
+            float cw = (type == IslandArchetype.Mainland ? mainDepth : radius) * 0.3f + 45f;
+            float nz = Noise2D.Fbm(sCliff + 17, (px - x) / cw, (pz - z) / cw, 2);
+            return Math.Min(cliffHeight, peak * 0.85f) * MapMath.Lerp(0.3f, 1f, MapMath.Smoothstep(-0.4f, 0.4f, nz));
         }
 
         /// <summary>
@@ -536,7 +599,7 @@ namespace SailingGame.MapGen
             if (type == IslandArchetype.Atoll) return Math.Max(0.05f, AtollIslet(s, px, pz));
 
             float beachTop = Math.Min(2f, peak * 0.6f);
-            float cliffTop = Math.Min(cliffHeight, peak * 0.85f);
+            float cliffTop = CliffTop(px, pz);
             float beach = Math.Min(inland * 0.035f, beachTop);
             float cliff = cliffTop * MapMath.Smoothstep(0f, 22f, inland);
             float coastH = MapMath.Lerp(beach, cliff, cf);
@@ -544,6 +607,11 @@ namespace SailingGame.MapGen
             // v16: a coastal plain between the beach and the mountain's foot — wide in places, none in others (slow
             // noise), none under a sea cliff, wider in the lee; it rises 3° and the mountain starts behind it
             float plain = 0f;
+            // v20 (#223): where the coast is a beach the mountain does not start at the water's edge: a foot of
+            // 7…17 u (≈ 20…45 m) of beach first, on every island (a small tall island had no beach at all: its slope
+            // began at the waterline all round)
+            float foot = (7f + 10f * (0.5f + 0.5f * Noise2D.Fbm(sMassif + 31, (px - x) / 120f, (pz - z) / 120f, 2))) * (1f - cf);
+            foot = Math.Min(foot, inlandMax * 0.25f);
             if (plainWidth > 0f)
             {
                 float pn = Noise2D.Fbm(sMassif + 11, (px - x) / (radius * 0.5f), (pz - z) / (radius * 0.5f), 2);
@@ -551,6 +619,7 @@ namespace SailingGame.MapGen
                 plain = Math.Min(plain, inlandMax * 0.3f);
                 coastH += 0.05f * Math.Min(inland, plain) * (1f - cf);
             }
+            plain = Math.Max(plain, foot);
             // v17: the island's build
             float fdx = px - x, fdz = pz - z;
             float formMul = 1f, tilt = 0f;
@@ -583,6 +652,9 @@ namespace SailingGame.MapGen
             }
             float inl = Math.Max(0f, inland - plain);
             float rise = Math.Max(0f, peak * heightMul - MapMath.Lerp(beachTop, cliffTop, cf));
+            // v20 (#223): no spires — a small island is no higher than 0.7 of its half-width (≈ 35° from the shore to
+            // the top on average). A ridge 350 m across stood 430 m tall: a wall all round whatever its coast type
+            rise = Math.Min(rise, inlandMax * 0.7f);
             float t = MapMath.Saturate(inl / Math.Max(inlandMax - plain, 1f));
             // a cuesta's high side climbs from its coast at once: the escarpment
             if (tilt > 0f) t = MapMath.Lerp(t, MapMath.Saturate(t * 3.4f), tilt);

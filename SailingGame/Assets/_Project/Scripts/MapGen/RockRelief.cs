@@ -58,6 +58,13 @@ namespace SailingGame.MapGen
         const float TowerGrid = 85f;       // karst: one tower candidate per 85 u (≈ 230 m)
         const float StackGrid = 40f;       // sea stacks (≈ 110 m)
         const float TerraceStep = 7f;      // sandstone: ≈ 19 m a step
+        // v19 (#222): sea stacks in groups — the chance inside a group (was 14 % anywhere), the group noise's scale
+        // (≈ 600 m) and threshold (Fbm above it is a group, fully 0.2 higher; ≈ 40 % of the coast). Seeds 1–32: 312
+        // stacks, 203 of them off a gentle shore → 45, none
+        // v20 (#223): cliffs take half as much of the shore, so 0.2 → 0.3 inside a group (seeds 1–32: 24 stacks, none off a gentle shore)
+        const float StackChance = 0.3f;
+        const float StackGroupScale = 222f;
+        const float StackGroupFrom = -0.05f;
 
         /// <param name="soft">v16: cells of wave-built sand (bars, necks): no rock on them; null = none</param>
         public static void Apply(MapData map, float[] h, int[] owner, ulong seed, bool[] soft = null)
@@ -94,6 +101,9 @@ namespace SailingGame.MapGen
             // the highest ground within 4 cells (≈ 65 m): how high a sea cliff here would stand (v11)
             var ahead = (float[])h0.Clone();
             MaxFilter(ahead, res, 4);
+            // v19 (#222): the highest ground within 3 cells (≈ 50 m): a sea stack only off a shore that rises steeply
+            var cliffNear = (float[])h0.Clone();
+            MaxFilter(cliffNear, res, 3);
             var smooth = (float[])h0.Clone();
             Blur(smooth, res, 4); Blur(smooth, res, 4);
             // v18 (#76): the 3×3 mean, for the basalt crests (one cell standing alone is not a crest)
@@ -130,6 +140,9 @@ namespace SailingGame.MapGen
                         float inl = inland[k];
                         // headland cliffs: a wall at the sea, the land behind it sloping back gently over 6…14 cells
                         float hf = MapMath.Smoothstep(0.46f, 0.32f, landFrac[k]);
+                        // v20 (#223): only where the island's own coast is hard rock. A small island is a "headland"
+                        // all round by this measure, and got a wall 22–49 m high right round it, beach coast or not
+                        if (hf > 0f) hf *= MapMath.Smoothstep(0.15f, 0.6f, map.islands[o].CliffFactor(x, z));
                         if (hf > 0f)
                         {
                             float top = 8f + 10f * (Noise2D.Fbm(sCliff, x / 160f, z / 160f, 2) * 0.5f + 0.5f);
@@ -179,16 +192,71 @@ namespace SailingGame.MapGen
                     // decided by its centre's island (Towers); it is drawn on every cell it covers — it was only drawn
                     // where this cell was ≤ 5 u deep and owned by a rocky limestone island, so its foot was cut by a
                     // vertical plane along the isobath or the line between two islands
-                    v = Math.Max(v, Towers(map, h0, nearHigh, inland, x, z, TowerGrid, sTower, sWall, false, owner, geo, rocky));
-                    v = Math.Max(v, Towers(map, h0, nearHigh, inland, x, z, StackGrid, sStack, sWall, true, owner, geo, rocky));
+                    v = Math.Max(v, Towers(map, nearHigh, inland, cliffNear, x, z, TowerGrid, sTower, sWall, false, owner, geo, rocky));
+                    v = Math.Max(v, Towers(map, nearHigh, inland, cliffNear, x, z, StackGrid, sStack, sWall, true, owner, geo, rocky));
                     outH[k] = v;
                 }
             });
+            // #222: count the stacks for MapGenPreview — how many, how many off a gentle shore (before h changes: map.Sample reads it)
+            {
+                int g0x = (int)Math.Floor(map.WorldX(0) / StackGrid), g1x = (int)Math.Floor(map.WorldX(res - 1) / StackGrid);
+                int g0z = (int)Math.Floor(map.WorldZ(0) / StackGrid), g1z = (int)Math.Floor(map.WorldZ(res - 1) / StackGrid);
+                for (int gz = g0z; gz <= g1z; gz++)
+                    for (int gx = g0x; gx <= g1x; gx++)
+                        if (Candidate(map, nearHigh, inland, cliffNear, gx, gz, StackGrid, sStack, true, owner, geo, rocky,
+                                      out _, out _, out _, out _, out _, out _, out _, out int ck))
+                        {
+                            map.seaStacks++;
+                            if (cliffNear[ck] < 8f) map.seaStacksGentle++;
+                        }
+            }
             Array.Copy(outH, h, n);
         }
 
+        /// <summary>Whether the jittered grid cell (gx, gz) holds a tower (or a sea stack): its centre, ground and draws.</summary>
+        static bool Candidate(MapData map, float[] nearHigh, float[] inland, float[] cliffNear, int gx, int gz, float grid, ulong seed, bool stacks,
+                              int[] owner, byte[] geo, bool[] rocky, out ulong hsh, out float cx, out float cz, out float baseH, out float p,
+                              out float r2, out float r3, out int ck)
+        {
+            hsh = MapHash.Hash(seed, (ulong)(uint)gx, (ulong)(uint)gz);
+            float r0 = (hsh & 0xFFFF) / 65535f, r1 = ((hsh >> 16) & 0xFFFF) / 65535f;
+            r2 = ((hsh >> 32) & 0xFFFF) / 65535f; r3 = ((hsh >> 48) & 0xFFFF) / 65535f;
+            cx = (gx + 0.15f + 0.7f * r0) * grid; cz = (gz + 0.15f + 0.7f * r1) * grid;
+            baseH = map.Sample(cx, cz);
+            p = 0f;
+            int ci = Math.Max(0, Math.Min(map.resolution - 1, (int)Math.Round((cx - map.origin) / map.cellSize)));
+            int cj = Math.Max(0, Math.Min(map.resolution - 1, (int)Math.Round((cz - map.origin) / map.cellSize)));
+            ck = cj * map.resolution + ci;
+            // where a tower may stand: karst — in water down to 5 u and on the low land by the sea;
+            // stacks — only in the shallows 0.5…5 u deep, near the coast
+            // v12: the tower's own island decides (karst: limestone; stacks: limestone or basalt)
+            int co = owner[ck];
+            if (co < 0 || !rocky[co] || (stacks ? geo[co] == Sandstone : geo[co] != Limestone)) return false;
+            if (stacks)
+            {
+                if (!(baseH < -0.5f && baseH > -5f)) return false;
+                // v19 (#222, the user: spikes "along the sea very often, nearly everywhere" — a row of them in the
+                // lagoon before a beach under a tall hill): a stack is what the sea left of a cliff, so only where the
+                // land within ≈ 50 m (3 cells) rises steeply — over 8 u (≈ 22 m), fully from 16 u (≈ 43 m) — and in
+                // groups: a slow noise (≈ 600 m) leaves most of the coast without any, 20 % inside a group. Was 14 % on
+                // any shallows by high ground (2026-12-09 §8: 30 % → 14 %)
+                float group = MapMath.Smoothstep(StackGroupFrom, StackGroupFrom + 0.2f,
+                    Noise2D.Fbm(MapHash.Hash(seed, 0x6A0), cx / StackGroupScale, cz / StackGroupScale, 2));
+                p = StackChance * group * MapMath.Smoothstep(8f, 16f, cliffNear[ck]);
+            }
+            else if (baseH < 0f) p = baseH > -5f ? 0.55f : 0f;
+            // v10 (2026-12-09, the user: "towers in the middle of nearly flat islands look odd"): on land only
+            // within ≈ 8 cells (≈ 130 m) of the water, as on the references (Phi Phi, El Nido: the karst rises
+            // from the sea and the shore), no longer anywhere below 12 u
+            else p = baseH < 12f ? 0.35f * MapMath.Smoothstep(8f, 3f, inland[ck]) : 0f;
+            // only by high ground: none if nothing within ≈ 200 m rises over 12 u (≈ 32 m), all from 30 u (≈ 80 m);
+            // v10: towers on the land need a real massif — from 30 u, all from 55 u (≈ 150 m)
+            p *= stacks || baseH < 0f ? MapMath.Smoothstep(12f, 30f, nearHigh[ck]) : MapMath.Smoothstep(30f, 55f, nearHigh[ck]);
+            return r2 < p;
+        }
+
         /// <summary>The highest tower over (x, z) from the jittered grid around it; float.MinValue if none.</summary>
-        static float Towers(MapData map, float[] h0, float[] nearHigh, float[] inland, float x, float z, float grid, ulong seed, ulong sWall, bool stacks,
+        static float Towers(MapData map, float[] nearHigh, float[] inland, float[] cliffNear, float x, float z, float grid, ulong seed, ulong sWall, bool stacks,
                             int[] owner, byte[] geo, bool[] rocky)
         {
             float best = float.MinValue;
@@ -196,33 +264,8 @@ namespace SailingGame.MapGen
             for (int dz = -1; dz <= 1; dz++)
                 for (int dx = -1; dx <= 1; dx++)
                 {
-                    int gx = gx0 + dx, gz = gz0 + dz;
-                    ulong hsh = MapHash.Hash(seed, (ulong)(uint)gx, (ulong)(uint)gz);
-                    float r0 = (hsh & 0xFFFF) / 65535f, r1 = ((hsh >> 16) & 0xFFFF) / 65535f,
-                          r2 = ((hsh >> 32) & 0xFFFF) / 65535f, r3 = ((hsh >> 48) & 0xFFFF) / 65535f;
-                    float cx = (gx + 0.15f + 0.7f * r0) * grid, cz = (gz + 0.15f + 0.7f * r1) * grid;
-                    float baseH = map.Sample(cx, cz);
-                    // where a tower may stand: karst — on the land (fewer high up) and in water down to 5 u;
-                    // stacks — only in the shallows 0.5…5 u deep, near the coast
-                    int ci = Math.Max(0, Math.Min(map.resolution - 1, (int)Math.Round((cx - map.origin) / map.cellSize)));
-                    int cj = Math.Max(0, Math.Min(map.resolution - 1, (int)Math.Round((cz - map.origin) / map.cellSize)));
-                    int ck = cj * map.resolution + ci;
-                    // where a tower may stand: karst — in water down to 5 u and on the low land by the sea;
-                    // stacks — only in the shallows 0.5…5 u deep, near the coast
-                    // v12: the tower's own island decides (karst: limestone; stacks: limestone or basalt)
-                    int co = owner[ck];
-                    if (co < 0 || !rocky[co] || (stacks ? geo[co] == Sandstone : geo[co] != Limestone)) continue;
-                    float p;
-                    if (stacks) p = baseH < -0.5f && baseH > -5f ? 0.14f : 0f;   // 2026-12-09 (§8): was 0.3 — a ring of spikes round every basalt island
-                    else if (baseH < 0f) p = baseH > -5f ? 0.55f : 0f;
-                    // v10 (2026-12-09, the user: "towers in the middle of nearly flat islands look odd"): on land only
-                    // within ≈ 8 cells (≈ 130 m) of the water, as on the references (Phi Phi, El Nido: the karst rises
-                    // from the sea and the shore), no longer anywhere below 12 u
-                    else p = baseH < 12f ? 0.35f * MapMath.Smoothstep(8f, 3f, inland[ck]) : 0f;
-                    // only by high ground: none if nothing within ≈ 200 m rises over 12 u (≈ 32 m), all from 30 u (≈ 80 m);
-                    // v10: towers on the land need a real massif — from 30 u, all from 55 u (≈ 150 m)
-                    p *= stacks || baseH < 0f ? MapMath.Smoothstep(12f, 30f, nearHigh[ck]) : MapMath.Smoothstep(30f, 55f, nearHigh[ck]);
-                    if (r2 >= p) continue;
+                    if (!Candidate(map, nearHigh, inland, cliffNear, gx0 + dx, gz0 + dz, grid, seed, stacks, owner, geo, rocky,
+                                   out ulong hsh, out float cx, out float cz, out float baseH, out float p, out float r2, out float r3, out _)) continue;
                     // v10: no two towers alike — an outline stretched up to 2.2× along a random direction, and one of
                     // four forms: dome, tilted block, crown of spires, fin (a long blade with a ragged crest)
                     ulong h2 = MapHash.Hash(hsh, 0x70E7);

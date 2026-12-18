@@ -75,15 +75,6 @@ namespace SailingGame.Weather
         static readonly int MapId = Shader.PropertyToID("_FogMap"), MapAtId = Shader.PropertyToID("_FogMapAt"), LookId = Shader.PropertyToID("_FogLook"),
             ShapeId = Shader.PropertyToID("_FogShape"), ThinId = Shader.PropertyToID("_FogThin"), ShipId = Shader.PropertyToID("_FogShip");
 
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-        static void Create()
-        {
-            if (Instance != null) return;
-            var go = new GameObject("Sea Fog");
-            DontDestroyOnLoad(go);
-            go.AddComponent<FogEffect>();
-        }
-
         void Awake()
         {
             if (Instance != null && Instance != this) { Destroy(gameObject); return; }

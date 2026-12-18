@@ -381,7 +381,7 @@ namespace SailingGame.Combat
             if (fireWithLeftMouse && mouse.leftButton.wasPressedThisFrame && !SailingGame.UI.StatsWindow.IsOpen &&
                 !SailingGame.UI.ShipSelectWindow.IsOpen && !SailingGame.AI.BattleManager.PlayerFireHeld && !SailingGame.UI.ActivePause.On && !SailingGame.UI.GameMenu.Blocks(mouse.position.ReadValue()) &&
                 !SailingGame.UI.BattleMinimap.Blocks(mouse.position.ReadValue()) && !SailingGame.UI.CrewOrdersHud.Blocks(mouse.position.ReadValue()) &&
-                !SailingGame.UI.BattleLogPanel.Blocks(mouse.position.ReadValue()) && !SailingGame.UI.WeatherOverlay.Blocks(mouse.position.ReadValue()) &&
+                !SailingGame.UI.CheckListPanel.Blocks(mouse.position.ReadValue()) && !SailingGame.UI.WeatherOverlay.Blocks(mouse.position.ReadValue()) &&
                 !SailingGame.UI.BattleSummaryWindow.Blocks(mouse.position.ReadValue()))
             {
                 // Fire at the aim that was on the screen when the button went down: a jerk of the mouse in the same

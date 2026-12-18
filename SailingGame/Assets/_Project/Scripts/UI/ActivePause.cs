@@ -14,6 +14,8 @@ namespace SailingGame.UI
     {
         /// <summary>The active pause stands.</summary>
         public static bool On => GameTime.IsHeld(Key);
+        /// <summary>The lowest point the pause label takes this frame, px (0 when hidden): what sits at the top centre goes under it.</summary>
+        public static float Bottom { get; private set; }
 
         static readonly object Key = new object();
         GUIStyle big, small;
@@ -57,14 +59,15 @@ namespace SailingGame.UI
 
         void OnGUI()
         {
-            if (!On || GameMenu.IsOpen || ShipSelectWindow.IsOpen || StatsWindow.IsOpen) return;
+            if (!On || GameMenu.IsOpen || ShipSelectWindow.IsOpen || StatsWindow.IsOpen) { Bottom = 0f; return; }
             big ??= new GUIStyle(GUI.skin.label) { fontSize = 30, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
             small ??= new GUIStyle(GUI.skin.label) { fontSize = 15, alignment = TextAnchor.MiddleCenter };
             // a soft blink so the pause is not mistaken for a hang
             float a = 0.75f + 0.25f * Mathf.Cos(Time.unscaledTime * 3f);
-            var r = new Rect((Screen.width - 420f) * 0.5f, 70f, 420f, 40f);
+            var r = new Rect((Screen.width - 420f) * 0.5f, Mathf.Max(70f, TeamFlagsHud.Bottom + 6f), 420f, 40f);   // under the sides' flags (#224)
             Shadowed(r, "ПАУЗА", big, new Color(1f, 0.86f, 0.45f, a));
             Shadowed(new Rect(r.x, r.y + 38f, r.width, 22f), "Пробіл — продовжити · V — вільна камера", small, new Color(1f, 1f, 1f, 0.8f));
+            Bottom = r.y + 38f + 22f;
         }
 
         static void Shadowed(Rect r, string text, GUIStyle style, Color c)

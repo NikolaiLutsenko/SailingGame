@@ -509,6 +509,11 @@ namespace SailingGame.AI
             Str("weather", from.weather); Str("cloudiness", from.cloudiness ?? ""); Str("rain", from.rain ?? "");
         }
 
+        internal void FinishSession()
+        {
+            if (file != null) Close(battle != null && battle.Outcome != 0 ? battle.OutcomeText : "restarted");
+        }
+
         void Close(string why)
         {
             ScoreMoves(true);

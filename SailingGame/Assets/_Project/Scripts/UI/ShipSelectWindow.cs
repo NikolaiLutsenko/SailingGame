@@ -61,7 +61,7 @@ namespace SailingGame.UI
         readonly int[] flags = { -1, -1 };
         /// <summary>The start: every ship somewhere round the player (false: each side together).</summary>
         bool mixed;
-        /// <summary>Target practice: the dummy, no fleets.</summary>
+        /// <summary>Target practice: both fleets are stationary except for the player.</summary>
         bool practice;
         float listScroll;
         /// <summary>The AI copies of each ship type that battles take: the scene's two, then copies made here when a battle needs more.</summary>
@@ -80,7 +80,13 @@ namespace SailingGame.UI
         public string PlayerTitle => ships.Length > 0 && ships[Mathf.Clamp(playerIndex, 0, ships.Length - 1)] != null ? ships[Mathf.Clamp(playerIndex, 0, ships.Length - 1)].title : "";
         public string EnemyTitle => ships.Length > 0 && ships[Mathf.Clamp(enemyIndex, 0, ships.Length - 1)] != null ? ships[Mathf.Clamp(enemyIndex, 0, ships.Length - 1)].title : "";
 
-        bool chosenOnce;
+        bool chosenOnce, startFailed;
+
+        internal void ShowStartFailure()
+        {
+            OpenChoice();
+            startFailed = true;
+        }
 
         // ------------------------------------------------------------------ layout (unscaled; the whole window scales to fit the screen)
 
@@ -127,13 +133,15 @@ namespace SailingGame.UI
             Recall();
             SyncHeads();
             // only the chosen player's ship lives; the others wait switched off
-            for (int i = 0; i < ships.Length; i++) SetPlayerActive(i, i == playerIndex);
+            bool preview = !BattleSession.Loading && !QuickStart.Active && !ArenaRunner.On;
+            for (int i = 0; i < ships.Length; i++) SetPlayerActive(i, preview && i == playerIndex);
             // the game starts in the main menu: its «В бій» opens this (M11.8); the quick start begins its battle itself (M11.9)
-            if (!MainMenu.Wanted && !QuickStart.Active) Open();
+            if (!MainMenu.Wanted && !QuickStart.Active && !BattleSession.Loading && !ArenaRunner.On) Open();
         }
 
         void Update()
         {
+            if (BattleSession.Loading) return;
             // Esc and the pad's ○ / Options (#155): PadInput.Cancel, once a frame for the thing on top
             var kb = Keyboard.current;
             bool enter = kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame);
@@ -178,8 +186,9 @@ namespace SailingGame.UI
             if (IslandMap.Instance != null)
             {
                 var wdb = WeatherSystem.Instance != null ? WeatherSystem.Instance.database : null;
-                if (wdb != null && wdb.Biome != null) IslandMap.Instance.SetNextOpenSea(wdb.Biome.openSea);   // M21.1.1
-                IslandMap.Instance.EnsureNext();
+                if (wdb != null && wdb.Biome != null)
+                    IslandMap.Instance.ChooseNextBiome(wdb.Biome.openSea, IsNorth(wdb.Biome));
+                else IslandMap.Instance.EnsureNext();
             }
         }
 
@@ -202,40 +211,41 @@ namespace SailingGame.UI
         /// </summary>
         public bool StartNow()
         {
+            if (BattleSession.Loading) return false;
             if (!IsOpen) return true;
             if (!MapReady) return false;
             Apply();
-            return !IsOpen;
+            return !IsOpen && !BattleSession.Loading;
         }
 
-        /// <summary>The quick start's saved battle (M11.9), being begun by <see cref="StartSaved"/>; null for one chosen here.</summary>
-        QuickStart.Battle replay;
+        QuickStart.Battle currentRequest;
+        static readonly System.Random launchSeeds = new System.Random();
 
-        /// <summary>
-        /// The quick start (M11.9): the saved battle — its sides, captains, biome, weather and its seed, map, start —
-        /// begins at once, the window unopened. False if its ships are not in the game any more or the map is not made.
-        /// </summary>
-        public bool StartSaved(QuickStart.Battle b)
+        internal bool Restart(BattleManager.BattleMode mode, bool nextLevel)
         {
-            if (battle == null || !MapReady) return false;
-            if (!TakeSides(b.mine, b.foes, null, null, b.player, b.enemy, b.mode, b.difficulty, null)) return false;
-            flags[0] = b.flagMine;
-            flags[1] = b.flagFoes;
-            mixed = b.mixed;
-            practice = b.mode == (int)BattleManager.BattleMode.TargetPractice;
-            if (battle.difficulties != null && battle.difficulties.Length > 0) battle.difficultyIndex = Mathf.Clamp(b.difficulty, 0, battle.difficulties.Length - 1);
-            var db = WeatherSystem.Instance != null ? WeatherSystem.Instance.database : null;
-            if (db != null)
+            if (currentRequest == null || BattleSession.Loading) return false;
+            var request = JsonUtility.FromJson<QuickStart.Battle>(JsonUtility.ToJson(currentRequest));
+            request.mode = (int)mode;
+            request.x = request.z = request.yaw = 0f;
+            request.startSeed = launchSeeds.Next(1, int.MaxValue);
+            request.spotSeed = launchSeeds.Next(1, int.MaxValue);
+            request.weatherSeed = launchSeeds.Next(1, 1 << 24);
+            request.playerSails = request.enemySails = null;
+            if (mode == BattleManager.BattleMode.TargetPractice) request.mine[0].human = true;
+            if (nextLevel)
             {
-                var biome = QuickStart.Named(db.biomes, b.biome);
-                if (biome != null) db.chosenBiome = biome;
-                dials.SetRolled(QuickStart.Named(db.times, b.time), QuickStart.Named(db.states, b.state), QuickStart.Named(db.cloudiness, b.clouds),
-                                b.precipitation >= 0 ? (Precipitation)b.precipitation : (Precipitation?)null);
+                request.difficulty = (request.difficulty + 1) % Mathf.Max(1, battle.difficulties.Length);
+                foreach (var row in request.mine) row.level = request.difficulty;
+                foreach (var row in request.foes) row.level = request.difficulty;
             }
-            replay = b;
-            try { Apply(); }
-            finally { replay = null; }
-            return chosenOnce;
+            var map = IslandMap.Instance;
+            if (map != null)
+            {
+                var biome = WeatherSystem.Instance != null ? QuickStart.Named(WeatherSystem.Instance.database.biomes, request.biome) : null;
+                if (biome != null && biome.openSea) map.SetNextOpenSea(true);
+                else map.StartFirst(request.mapSeed, request.ice);
+            }
+            return BattleSession.StartNew(gameObject.scene.buildIndex, request, true);
         }
 
         // ------------------------------------------------------------------ the sides' data (#214)
@@ -388,145 +398,145 @@ namespace SailingGame.UI
             if (p != null) p.SetFlag(nation > 0 ? (Nation)nation : (Nation?)null);
         }
 
-        /// <summary>The chosen sides into the battle; a new battle starts.</summary>
         void Apply()
         {
-            using var perf = SailingGame.Core.PerfTimer.Measure("ShipSelect.Apply");
-            if (ships.Length == 0 || battle == null) { Close(); return; }
+            if (ships.Length == 0 || battle == null || BattleSession.Loading) return;
+            startFailed = false;
             CommitSeed();
-            if (!MapReady) return;   // the battle starts only on a finished map (the button waits too)
-            if (replay == null) SyncHeads();
-            else EnsureSides();
+            if (!MapReady) return;
+            SyncHeads();
+            if (!NotKept) Remember();
+            dials.RollUnchosen();
+            var map = IslandMap.Instance;
+            var biome = WeatherSystem.Instance != null ? WeatherSystem.Instance.database.Biome : null;
+            var request = new QuickStart.Battle
+            {
+                mine = Rows(teams[0]), foes = Rows(teams[1]),
+                player = PlayerTitle, enemy = EnemyTitle,
+                mode = (int)(practice && teams[0][0].human ? BattleManager.BattleMode.TargetPractice : BattleManager.BattleMode.Fleet),
+                difficulty = battle.difficultyIndex,
+                flagMine = flags[0], flagFoes = flags[1], mixed = mixed,
+                biome = biome != null ? biome.name : null,
+                time = dials.time != null ? dials.time.name : null,
+                state = dials.state != null ? dials.state.name : null,
+                clouds = dials.cloudsChoice != null ? dials.cloudsChoice.name : null,
+                precipitation = dials.precipitation.HasValue ? (int)dials.precipitation.Value : -1,
+                weatherSeed = launchSeeds.Next(1, 1 << 24),
+                mapSeed = map != null && !map.NextOpenSea ? map.NextSeed : 0,
+                ice = map != null && !map.NextOpenSea && map.NextIce,
+                startSeed = launchSeeds.Next(1, int.MaxValue), spotSeed = launchSeeds.Next(1, int.MaxValue),
+                captains = SelectedCaptains(),
+            };
+            if (BattleSession.StartNew(gameObject.scene.buildIndex, request, true)) Close();
+        }
+
+        QuickStart.CaptainEntry[] SelectedCaptains()
+        {
+            var entries = new List<QuickStart.CaptainEntry>();
+            void Add(Member member, string name)
+            {
+                if (member.captain != null)
+                    entries.Add(new QuickStart.CaptainEntry { ship = name, captain = member.captain.ToJson() });
+            }
+            if (!teams[0][0].human) Add(teams[0][0], "Flagship");
+            for (int i = 1; i < teams[0].Count; i++) Add(teams[0][i], i == 1 ? "Ally" : "Ally" + i);
+            for (int i = 0; i < teams[1].Count; i++) Add(teams[1][i], "Enemy" + (i + 1));
+            return entries.ToArray();
+        }
+
+        /// <summary>Bind a launch description to untouched templates in the newly loaded scene.</summary>
+        internal bool StartPrepared(QuickStart.Battle request, bool remember)
+        {
+            if (battle == null || !MapReady ||
+                !TakeSides(request.mine, request.foes, null, null, request.player, request.enemy, request.mode, request.difficulty, null))
+                return false;
+            var mode = (BattleManager.BattleMode)request.mode;
+            if (!System.Enum.IsDefined(typeof(BattleManager.BattleMode), mode)) return false;
+            bool drill = mode == BattleManager.BattleMode.TargetPractice;
             var mine = teams[0];
             var foes = teams[1];
-            foreach (var m in mine) m.ship = Mathf.Clamp(m.ship, 0, ships.Length - 1);
-            foreach (var m in foes) m.ship = Mathf.Clamp(m.ship, 0, ships.Length - 1);
-            PushHeads();
-            var head = mine[0];
-            bool drill = practice && head.human;   // target practice is the player's own
-            var me = ships[playerIndex];
-            var foe = ships[enemyIndex];
+            if (drill) mine[0].human = true;
+            flags[0] = request.flagMine;
+            flags[1] = request.flagFoes;
+            mixed = request.mixed;
+            practice = drill;
+            EnsureSides();
+            battle.difficultyIndex = Mathf.Clamp(request.difficulty, 0, Mathf.Max(0, battle.difficulties.Length - 1));
 
-            // the previous battle's ships away (all types and the copies made here), the chosen ones in
-            Transform old = battle.player != null ? battle.player.transform : null;
-            foreach (var e in ships)
-            {
-                if (e.enemy1 != null) e.enemy1.gameObject.SetActive(false);
-                if (e.enemy2 != null) e.enemy2.gameObject.SetActive(false);
-                if (e.ally != null) e.ally.gameObject.SetActive(false);
-            }
-            foreach (var list in pool.Values)
-                foreach (var a in list) if (a != null) a.gameObject.SetActive(false);
-            // the player's own ship stays as she is (switched on); the other types' player ships wait switched off
-            for (int i = 0; i < ships.Length; i++)
-                if (!(head.human && i == playerIndex)) SetPlayerActive(i, false);
-
-            // each bot takes the next copy of her type
             var taken = new Dictionary<int, int>();
             var levels = new Dictionary<ShipAI, AIDifficulty>();
-            var captains = new Dictionary<ShipAI, Captain>();
-            ShipAI Bot(Member m, string name)
+            ShipAI Bot(Member member, string name)
             {
-                taken.TryGetValue(m.ship, out int n);
-                taken[m.ship] = n + 1;
-                var ai = Take(m.ship, n);
+                taken.TryGetValue(member.ship, out int nth);
+                taken[member.ship] = nth + 1;
+                var ai = Take(member.ship, nth);
                 if (ai == null) return null;
-                ai.name = name;   // the logs', the replay's and the saved captains' key: one name a ship of the battle
-                var level = Level(m.level);
-                if (level != null) levels[ai] = level;
-                if (m.captain != null) captains[ai] = m.captain;
+                ai.name = name;
+                levels[ai] = Level(member.level);
                 return ai;
             }
 
-            // the player's place: his own ship, or a bot he watches (#214)
-            ShipAI ownAI = head.human ? null : Bot(head, "Flagship");
-            ShipTeam ship = ownAI != null ? ownAI.GetComponent<ShipTeam>() : me.player;
-            if (ownAI != null) ship.team = ShipTeam.PlayerTeam;
-            if (old != null && old != ship.transform)
-            {
-                // the new ship takes the old one's place and heading on the water
-                var hull = ship.GetComponent<ShipHull>();
-                Vector3 p = old.position;
-                p.y = hull != null ? -hull.waterlineY : ship.transform.position.y;
-                ship.transform.SetPositionAndRotation(p, Quaternion.Euler(0f, old.eulerAngles.y, 0f));
-            }
-            if (replay != null)   // where she was when the saved battle began (the map is laid round her)
-            {
-                var hull = ship.GetComponent<ShipHull>();
-                var at = new Vector3(replay.x, hull != null ? -hull.waterlineY : ship.transform.position.y, replay.z);
-                ship.transform.SetPositionAndRotation(at, Quaternion.Euler(0f, replay.yaw, 0f));
-            }
-            ship.gameObject.SetActive(true);
-            var body = ship.GetComponent<Rigidbody>();
-            if (body != null && !body.isKinematic) { body.linearVelocity = Vector3.zero; body.angularVelocity = Vector3.zero; }
+            var own = mine[0].human ? null : Bot(mine[0], "Flagship");
+            if (!mine[0].human && own == null) return false;
+            var ship = own != null ? own.GetComponent<ShipTeam>() : ships[playerIndex].player;
+            if (ship == null) return false;
+            var hull = ship.GetComponent<ShipHull>();
+            ship.transform.SetPositionAndRotation(
+                new Vector3(request.x, hull != null ? -hull.waterlineY : ship.transform.position.y, request.z),
+                Quaternion.Euler(0f, request.yaw, 0f));
+            ship.team = ShipTeam.PlayerTeam;
 
             var allies = new List<ShipAI>();
             var enemies = new List<ShipAI>();
-            if (!drill)
+            for (int i = 1; i < mine.Count; i++)
             {
-                for (int i = 1; i < mine.Count; i++)
-                {
-                    var ai = Bot(mine[i], i == 1 ? "Ally" : "Ally" + i);
-                    if (ai != null) allies.Add(ai);
-                }
-                for (int i = 0; i < foes.Count; i++)
-                {
-                    var ai = Bot(foes[i], "Enemy" + (i + 1));
-                    if (ai != null) enemies.Add(ai);
-                }
+                var ally = Bot(mine[i], i == 1 ? "Ally" : "Ally" + i);
+                if (ally == null) return false;
+                allies.Add(ally);
             }
+            for (int i = 0; i < foes.Count; i++)
+            {
+                var enemy = Bot(foes[i], "Enemy" + (i + 1));
+                if (enemy == null) return false;
+                enemies.Add(enemy);
+            }
+            if ((mode == BattleManager.BattleMode.OneVsTwo || mode == BattleManager.BattleMode.TwoVsTwo) && enemies.Count != 2 ||
+                mode == BattleManager.BattleMode.TwoVsTwo && allies.Count != 1) return false;
+
             battle.player = ship;
             battle.enemies = enemies.ToArray();
             battle.allies = allies.ToArray();
-            battle.ally = null;
-            battle.enemyCaptain = null;
+            battle.ally = mode == BattleManager.BattleMode.TwoVsTwo ? allies[0] : null;
             battle.levelOf = levels;
-            battle.captainOf = captains;
             battle.mixedStart = mixed;
-            // each side's ensign (M18.1): the chosen country's, or every ship her own
             Flag(ship, flags[0]);
-            foreach (var a in allies) Flag(a, flags[0]);
-            foreach (var e in enemies) Flag(e, flags[1]);
+            foreach (var ally in allies) Flag(ally, flags[0]);
+            foreach (var enemy in enemies) Flag(enemy, flags[1]);
 
-            if (replay == null && !NotKept) Remember();   // what was chosen, before the unchosen weather is rolled (#167)
-            begunMine = Rows(mine); begunFoes = Rows(foes);
-            begunFlagMine = flags[0]; begunFlagFoes = flags[1];
+            begunMine = Rows(mine);
+            begunFoes = Rows(foes);
+            begunFlagMine = flags[0];
+            begunFlagFoes = flags[1];
             begunMixed = mixed;
-            dials.RollUnchosen();
-            battle.battleTime = dials.time;
-            battle.battleState = dials.state;
-            battle.battleClouds = dials.cloudsChoice;
-            battle.battlePrecipitation = dials.precipitation;
-            if (shipCamera != null) { shipCamera.target = ship.transform; shipCamera.SnapToConfigured(); }
+            var weather = WeatherSystem.Instance;
+            if (weather != null && weather.database != null)
+            {
+                var db = weather.database;
+                db.chosenBiome = QuickStart.Named(db.biomes, request.biome);
+                battle.battleTime = QuickStart.Named(db.times, request.time);
+                battle.battleState = QuickStart.Named(db.states, request.state);
+                battle.battleClouds = QuickStart.Named(db.cloudiness, request.clouds);
+                battle.battlePrecipitation = request.precipitation >= 0 ? (Precipitation?)request.precipitation : null;
+            }
             var islands = IslandMap.Instance;
-            if (islands != null) islands.UseNext();   // the battle is fought on the map shown here
-
-            Close();
-            chosenOnce = true;
-            string Line(List<Member> side)
-            {
-                var parts = new List<string>();
-                foreach (var m in side)
-                    parts.Add($"{ships[m.ship].title} [{(m.human ? "you" : (m.captain != null ? m.captain.name : "random") + ", " + (Level(m.level) != null ? Level(m.level).name : "?"))}]");
-                return string.Join("; ", parts);
-            }
-            Debug.Log($"[Ships] {(drill ? "target practice" : $"{mine.Count} on {foes.Count}, {(mixed ? "mixed start" : "sides apart")}")}. " +
-                      $"Mine (flag {FlagName(flags[0])}): {Line(mine)}. Enemy (flag {FlagName(flags[1])}): {Line(foes)}. " +
-                      $"time: {(dials.time != null ? dials.time.displayName : "random")}, wind: {dials.state.displayName}, " +
-                      $"clouds: {dials.cloudsChoice.displayName}, precipitation: {(dials.precipitation.HasValue ? dials.precipitation.Value.ToString() : "not chosen")}, " +
-                      $"map seed: {(islands != null ? islands.NextSeed.ToString() : "none")}");
-            // the start's layout and the map's spot from seeds of our own, so the quick start can draw them again (M11.9)
-            int startSeed = replay != null ? replay.startSeed : Random.Range(1, int.MaxValue);
-            int spotSeed = replay != null ? replay.spotSeed : Random.Range(1, int.MaxValue);
-            battle.startRng = new System.Random(startSeed);
-            if (islands != null) islands.spotSeed = (ulong)(uint)spotSeed;
-            if (replay != null)
-            {
-                battle.weatherSeed = replay.weatherSeed;
-                battle.fixedCaptains = QuickStart.Captains(replay);
-                if (!string.IsNullOrEmpty(replay.playerSails)) SailSet.Next = (replay.playerSails, replay.enemySails);
-            }
-            try { battle.Begin(drill ? BattleManager.BattleMode.TargetPractice : BattleManager.BattleMode.Fleet); }
+            if (islands != null && !islands.NextOpenSea) islands.UseNext();
+            battle.startRng = new System.Random(request.startSeed);
+            if (islands != null) islands.spotSeed = (ulong)(uint)request.spotSeed;
+            battle.weatherSeed = request.weatherSeed;
+            battle.fixedCaptains = QuickStart.Captains(request);
+            if (!string.IsNullOrEmpty(request.playerSails)) SailSet.Next = (request.playerSails, request.enemySails);
+            bool started;
+            try { started = battle.Begin(mode); }
             finally
             {
                 battle.startRng = null;
@@ -535,12 +545,20 @@ namespace SailingGame.UI
                 SailSet.Next = null;
                 if (islands != null) islands.spotSeed = 0;
             }
-            if (replay == null)
+            if (!started) return false;
+            currentRequest = JsonUtility.FromJson<QuickStart.Battle>(JsonUtility.ToJson(request));
+            currentRequest.mine = begunMine;
+            currentRequest.foes = begunFoes;
+            if (shipCamera != null) { shipCamera.target = ship.transform; shipCamera.SnapToConfigured(); }
+            Close();
+            chosenOnce = true;
+            if (remember)
             {
-                var kept = QuickStart.Capture(battle, me.title, foe.title, startSeed, spotSeed);
+                var kept = QuickStart.Capture(battle, PlayerTitle, EnemyTitle, request.startSeed, request.spotSeed);
                 FillSides(kept);
                 QuickStart.Remember(kept);
             }
+            return true;
         }
 
         // ------------------------------------------------------------------ the last choice, kept between runs (#167, #214)
@@ -1091,8 +1109,7 @@ namespace SailingGame.UI
                         wdb.chosenBiome = b;
                         dials.FitBiome(b);
                         CommitSeed();
-                        islands.SetNextOpenSea(b.openSea);   // M21.1.1: no map for the open sea
-                        if (!b.openSea) islands.SetNextIce(IsNorth(b));
+                        islands.ChooseNextBiome(b.openSea, IsNorth(b));
                     }
                     bx += bw + 4f;
                 }
@@ -1217,12 +1234,13 @@ namespace SailingGame.UI
             GUI.enabled = was && !drill;
             if (PadNav.Button(new Rect(panel.x + 14, panel.y + 40, bw, 34), "Команди окремо", !mixed ? smallChosen : small)) mixed = false;
             if (PadNav.Button(new Rect(panel.x + 14 + bw + 8, panel.y + 40, bw, 34), "Усі впереміш", mixed ? smallChosen : small)) mixed = true;
-            GUI.enabled = was && teams[0][0].human;   // the dummy is for the player's own guns
-            if (PadNav.Button(new Rect(panel.x + 14, panel.y + 80, panel.width - 28, 34), "Стрільби по мішені", drill ? smallChosen : small)) practice = !drill;
+            GUI.enabled = was && teams[0][0].human;
+            if (PadNav.Button(new Rect(panel.x + 14, panel.y + 80, panel.width - 28, 34), "Стрільби", drill ? smallChosen : small)) practice = !drill;
             GUI.enabled = was;
-            string modeNote = drill ? "Манекен замість ворога, команди в бій не йдуть."
+            string modeNote = drill ? "Союзники ліворуч, вороги праворуч під усіма вітрилами. Крок між кораблями 100 м, ближче ті, хто вище в списку."
                 : mixed ? "Кораблі обох команд розкидані навколо тебе, кожен на своєму курсі."
                 : "Вороги разом за ~550 м, союзники поруч із тобою.";
+            if (startFailed) modeNote = "Не вдалося почати бій із цими налаштуваннями. Спробуй інший сід або розстановку.";
             if (!teams[0][0].human) modeNote += " Твоїм кораблем керує бот — бій дивишся збоку.";
             GUI.Label(new Rect(panel.x + 14, panel.y + 122, panel.width - 28, 60), modeNote, note);
 
