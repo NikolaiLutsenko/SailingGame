@@ -203,16 +203,7 @@ namespace SailingGame.EditorTools
         public const string GameScenePath = "Assets/_Project/Scenes/Game.unity";
         /// <summary>Aim overlay and spray materials: made once per scene build (every ship refers to the same ones).</summary>
         static bool sharedMaterialsMade;
-        static string checkScenePath;
-        public static string ScenePath => checkScenePath ?? GameScenePath;
-
-        internal static void CreateRig228CheckScene(string path)
-        {
-            checkScenePath = path;
-            try { Create(false); }
-            finally { checkScenePath = null; }
-        }
-
+        public static string ScenePath => GameScenePath;
         static string ShipPath => Profile.modelPath;
         static float ShipDraft => Profile.draft;
         static float ShipFreeboardToDeck => Profile.freeboardToDeck;
@@ -607,8 +598,7 @@ namespace SailingGame.EditorTools
 
             EditorSceneManager.SaveScene(scene, ScenePath);
             // the only scene of the game: File → Build uses it too
-            if (checkScenePath == null)
-                EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
+            EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
             Selection.activeGameObject = ocean;
             Debug.Log($"Game scene created: {ScenePath}. {weatherSky.Summary}");
         }
