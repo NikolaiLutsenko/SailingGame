@@ -214,6 +214,12 @@ if PR:
     PB = nbm(); placed = []
     keep_out = [(Vector((br.x, br.y, 0)) - Vector((ax_.x, ax_.y, 0)) * 0.6, 1.1) for br, ax_, L_, pp_, dz_ in GUNS_OPEN] \
         if "GUNS_OPEN" in globals() else []
+    # deck_items.helm_clear [across, along]: half sizes, m, of the deck the helmsmen need round the wheel (ShipHelmsman).
+    # A prop that falls there is chosen and placed as ever but not made: the rest of the deck stays as it was
+    HCL = DI.get("helm_clear") if DI.get("wheel") else None
+    def at_helm(x_, y_, r_):
+        return bool(HCL) and abs(x_) < HCL[0] + r_ and abs(y_ - yb(d2px(DI["wheel"][0]))) < HCL[1] + r_
+    nhelm = 0
     qd_px = TP["quarterdeck_step_px"]
     goal = PR.get("groups", 80); tries = 0; made = {}
 
@@ -280,7 +286,9 @@ if PR:
             probe = g.copy(); probe.transform(Matrix.Translation((0, 0, 0.03)))
             clash = TREE.overlap(BVHTree.FromBMesh(probe)); probe.free()
             if clash: g.free(); why["clash"] += 1; continue
-            put(PB, g); placed.append((Vector((q.x, q.y, 0)), R)); nshot[kind] += 1; done = True; break
+            if at_helm(q.x, q.y, R): g.free(); nhelm += 1
+            else: put(PB, g)
+            placed.append((Vector((q.x, q.y, 0)), R)); nshot[kind] += 1; done = True; break
         if not done: nshot["none"] += 1
     print(f"[props] shot by {len(GUNS_OPEN) if 'GUNS_OPEN' in globals() else 0} open-deck guns: {nshot} rejected {why}")
     px_lo, px_hi = stem_px(top_z(HEAD_X)) + 30, stern_px(top_z(stern_px(15))) - 25
@@ -307,13 +315,15 @@ if PR:
         probe = g.copy(); probe.transform(Matrix.Translation((0, 0, 0.03)))
         clash = TREE.overlap(BVHTree.FromBMesh(probe)); probe.free()
         if clash: g.free(); continue
-        put(PB, g)
+        if at_helm(x, y, R): g.free(); nhelm += 1
+        else: put(PB, g)
         placed.append((Vector((x, y, 0)), R)); made[kind] = made.get(kind, 0) + 1
     for f in PB.faces:
         if f.material_index == PI["PropRope"]: continue          # (ropes carry their own UVs)
         for l in f.loops:
             co = l.vert.co
             l[PB.loops.layers.uv.active].uv = ((co.y + co.x) / 1.2, co.z / 1.2) if abs(f.normal.z) < 0.7 else (co.x / 1.2, co.y / 1.2)
+    if HCL: print(f"[props] {nhelm} of them left out: the helmsmen stand there")
     nf_ = len(PB.faces)
     print(f"[props] {len(placed)} groups ({tries} tries): {made}, {nf_:,} faces ({time.time() - tp0:.1f}s)")
     if nf_:

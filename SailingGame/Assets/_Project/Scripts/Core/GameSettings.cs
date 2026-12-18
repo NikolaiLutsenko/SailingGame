@@ -45,8 +45,8 @@ namespace SailingGame.Core
         public const int LowSmoke = 0, MediumSmoke = 1, HighSmoke = 2;
         public const int SmokeMirrorOff = 0, SmokeMirrorShape = 1, SmokeMirrorFull = 2;
 
-        public const int DefaultFrameRateLimit = 30;
-        public static readonly int[] FrameRateLimits = { 30, 60, 120, -1 };
+        public const int DefaultFrameRateLimit = -1;   // no limit until the player sets one (the user, 2026-12-18; was 30)
+        public static readonly int[] FrameRateLimits = { 30, 60, 90, 120, -1 };
 
         const string VolumeKey = "Settings.Volume", VSyncKey = "Settings.VSync", FrameRateKey = "Settings.FrameRate",
             AntiAliasingKey = "Settings.AntiAliasing",
@@ -284,6 +284,17 @@ namespace SailingGame.Core
 
         // After the scene: PerfMonitor has switched VSync off by then, the camera is there
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void ApplyToFirstScene()
+        {
+            // Every battle loads the scene anew (#218): its PerfMonitor takes the frame limit off again and its camera
+            // comes without the player's smoothing (#124, #235: the battles ran without the limit, 4-36 ms a frame)
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded -= OnSceneLoaded;
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded += OnSceneLoaded;
+            ApplyToScene();
+        }
+
+        static void OnSceneLoaded(UnityEngine.SceneManagement.Scene scene, UnityEngine.SceneManagement.LoadSceneMode mode) => ApplyToScene();
+
         static void ApplyToScene()
         {
             // the sea's keyword must be set in every run, the arena and the captures too (their own defaults then):

@@ -19,7 +19,7 @@ namespace SailingGame.Audio
     /// - hits (<see cref="CannonballSystem.HitShip"/>): wood, canvas, rigging, grapeshot, a gun struck; misses: splashes;
     /// - masts going over and landing in the sea, fires lit / out / burning, a ship foundering, victory;
     /// - every ship: sails set or taken in, canvas luffing head to wind, yards braced round, crew hit, crew ordered to a
-    ///   job, pumps working; the player's helm and ammo choice; an anchor let go; the drum when a battle begins;
+    ///   job; the player's helm and ammo choice; an anchor let go; the drum when a battle begins;
     /// - beds: open sea, wind by its strength, gulls when it is quiet, water along the player's hull (the hull creaks under repairs).
     /// The ear sits between the camera and what it looks at. A shot is heard a moment after it is seen (sound travels),
     /// scaled down by <see cref="delayScale"/>: the true delay (1.6 s at 550 m) reads as lag in a game.
@@ -190,6 +190,7 @@ namespace SailingGame.Audio
         void OnEnable()
         {
             ShipCannons.AnyFired += OnFired;
+            ShipCannons.AnyRunOut += OnRunOut;
             CannonballSystem.HitShip += OnHit;
             CannonballSystem.Impact += OnImpact;
             ShipMasts.MastFell += OnMastFell;
@@ -206,6 +207,7 @@ namespace SailingGame.Audio
         void OnDisable()
         {
             ShipCannons.AnyFired -= OnFired;
+            ShipCannons.AnyRunOut -= OnRunOut;
             CannonballSystem.HitShip -= OnHit;
             CannonballSystem.Impact -= OnImpact;
             ShipMasts.MastFell -= OnMastFell;
@@ -460,14 +462,20 @@ namespace SailingGame.Audio
             if (far > 0.03f && !broadsideCovers) Play("cannon_fire_distant", p, Mathf.Sqrt(far));
 
             if (dist > crewSoundRange || c.pivot == null) return;
-            // The crew: hauls the gun out again after the recoil, and reloads during the broadside's reload
-            PlayLater(guns.recoilTime + guns.restTime + Random.Range(0f, 0.3f), "cannon_runout", c.pivot, p, 0.8f);
+            // The crew reloads during the broadside's reload; it hauls the gun out at the end of it (OnRunOut)
             if (newBroadside)
             {
-                float cycle = guns.recoilTime + guns.restTime + guns.runOutTime;
+                float start = guns.recoilTime + guns.restTime;
                 for (int k = 0; k < 3; k++)
-                    PlayLater(cycle * 0.5f + Random.Range(0f, Mathf.Max(1f, guns.reloadTime * 0.5f)), "cannon_reload", c.pivot, p, 0.8f);
+                    PlayLater(start + Random.Range(0f, Mathf.Max(1f, guns.reloadTime * 0.5f)), "cannon_reload", c.pivot, p, 0.8f);
             }
+        }
+
+        /// <summary>The crew hauls a gun out again: the last seconds of its reload (M5.1).</summary>
+        void OnRunOut(ShipCannons guns, Cannon c)
+        {
+            if (c.pivot == null || Distance(c.pivot.position) > crewSoundRange) return;
+            PlayLater(Random.Range(0f, 0.3f), "cannon_runout", c.pivot, c.pivot.position, 0.8f);
         }
 
         bool HasClips(string id)
@@ -814,10 +822,6 @@ namespace SailingGame.Audio
                     // men cut down by a hit
                     if (st.crew >= 0 && dmg.Crew <= st.crew - 2) Play("crew_wounded", at, Mathf.Clamp01((st.crew - dmg.Crew) / 10f) * 0.6f + 0.4f);
                     st.crew = dmg.Crew;
-
-                    // pumps going
-                    float pumping = dmg.pumpRate > 0f ? Mathf.Clamp01(dmg.PumpFlow / dmg.pumpRate) : 0f;
-                    SetLoop(dmg, "pump_loop", at, near && pumping > 0.02f ? 0.3f + 0.7f * pumping : 0f);
                 }
 
                 // A beaten ship (sinking, struck, unmanned) makes no more working sounds: the AI may still fiddle with her

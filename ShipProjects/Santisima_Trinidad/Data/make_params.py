@@ -217,6 +217,12 @@ P["shape"] = {
     "open_rails": [pts(R["poop_open_rail"])],
     "_measured": measured + ["deck spacing 3rd-4th"],
     "_formula": formula + ["deck camber 0.3 m (period practice, not on the plans)"]}
+# 2026-12-18 (#231), four men at the wheel: no props where they stand; the wheel 1440 -> 1458 (0.8 m aft, the forward pair
+# stood in the mizzen fife rail); the boom 0.3 m over the measured 18.9 m (its confidence is medium): the wheel of the
+# game's one size (0.80 m) turned its handles through it
+P["deck_items"]["wheel"] = [1458]
+P["deck_items"]["helm_clear"] = [1.8, 1.4]
+P["masts"]["Mizzen"]["boom_z"] = round(V(MR["boom_z"]) + 0.3, 2)
 json.dump(P, open(os.path.join(HERE, "build_params.json"), "w", encoding="utf-8"), indent=1, ensure_ascii=False)
 print("written: WL", WF, WA, "| masts", {k: (P["masts"][k]["heel_z"], P["masts"][k]["lower"][0]) for k in ("Fore", "Main", "Mizzen")},
       "| ports", [r["count"] for r in P["ports"]], "| measured", len(measured), "formula", len(formula))

@@ -32,6 +32,8 @@ namespace SailingGame.Ship
             var hull = GetComponent<ShipHull>();
             Vector3 bow = transform.forward * (hull != null ? hull.bowSign : 1f);
             axisSign = Vector3.Dot(wheel.forward, bow) >= 0f ? 1f : -1f;
+            // a man at the wheel (M3.15); he makes his figure only where the game is drawn
+            if (GetComponent<ShipHelmsman>() == null) gameObject.AddComponent<ShipHelmsman>();
         }
 
         void LateUpdate()

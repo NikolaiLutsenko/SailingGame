@@ -150,7 +150,7 @@ P["deck_items"] = {
  "companions": [[8360, 8450, 7060, 7150]],
  "bitts": [[5520, 6880, 7380], [9590, 6880, 7380]],
  "capstan": [4320],
- "wheel": [2770], "wheel_object": True, "wheel_radius": 0.72,
+ "wheel": [2770], "wheel_object": True, "wheel_radius": 0.80,
  "chimney": [[8600, 6950]],
  "carronades": [],
  "skids": {"y": [6250, 7600], "x": [7000, 7260], "height": 1.4},

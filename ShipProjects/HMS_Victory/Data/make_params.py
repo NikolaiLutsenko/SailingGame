@@ -188,6 +188,10 @@ formula += [f"bowsprit heel at the foremast (px {hpx}, {hz} m; length to the pla
 DI = P["deck_items"]
 DI["map_masts_disp"] = [[483, M["Fore"]["x_px"]], [1225, M["Main"]["x_px"]], [1747, M["Mizzen"]["x_px"]]]
 for c in DI["casks"]: c[0] += SHIFT
+# 2026-12-18 (#231, the user): the capstan bars went through the wheel (bars reach 3.05 m, the wheel stood 2.77 m abaft)
+# and four men work at it: 1590 -> 1650, ~1.85 m aft
+DI["wheel"] = [1650]
+DI["helm_clear"] = [1.8, 1.4]
 HDx = P["hull_details"]["extras"]
 HDx["belfry_px"] += SHIFT; HDx["binnacle_px"] += SHIFT; HDx["skylight"][0] += SHIFT
 for c in HDx["coils"]: c[0] += SHIFT

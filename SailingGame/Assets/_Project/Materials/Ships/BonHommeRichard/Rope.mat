@@ -40,6 +40,10 @@ Material:
         m_Texture: {fileID: 18700000, guid: bb2780173574e194282f2d83a5e76cea, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
+    - _MaskMap:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
     - _AODirt: 0.25
@@ -47,6 +51,7 @@ Material:
     - _AOStrength: 1
     - _Algae: 0
     - _BattleDamage: 0
+    - _BattleEnd: 0.12
     - _Brightness: 1
     - _BumpScale: 1
     - _ColorVariation: 0.05
@@ -72,15 +77,17 @@ Material:
     - _Smoothness: 0.04
     - _SmoothnessVariation: 0.02
     - _UseNormalMap: 1
-    - _WaterlineY: 0.0016002655
+    - _WaterlineY: 0
     - _Wear: 0
     - _WetDarken: 0.6
     - _WetHeight: 1.1
     - _WetSmoothness: 0.55
     m_Colors:
-    - _AOVolumeInvSize: {r: 0.0050188205, g: 0.07272727, b: 0.013333334, a: 0}
-    - _AOVolumeMin: {r: -99.52, g: -5.4384, b: -25.923761, a: 0}
+    - _AOVolumeInvSize: {r: 0.041237112, g: 0.06451613, b: 0.013333334, a: 0}
+    - _AOVolumeMin: {r: -12.114, g: -6.04, b: -25.923761, a: 0}
     - _BaseColor: {r: 0.85430574, g: 0.826657, b: 0.79773766, a: 1}
+    - _BattleParts: {r: 0, g: 0, b: 0, a: 0}
+    - _BattleSpan: {r: 0, g: 0, b: 0, a: 1}
     - _Glow: {r: 0, g: 0, b: 0, a: 0}
     - _GunThaw: {r: 0, g: 0, b: 0, a: 0}
     - _GunThawM0: {r: 0, g: 0, b: 0, a: 0}

@@ -211,3 +211,9 @@ blender -b --factory-startup -P Tools/Blender/ShipBuilder/build_ship.py -- ShipP
 
 - Готова фігура замість позолоченої з генератора: `Data/figurehead/Victory_Figurehead.glb`, `figure_model` у `make_params.py`. Опис — `MECHANICS.md` → M13.12, рецепт — `Tools/Textures/README_3D.md`.
 - Контрольна збірка без фігури збіглась із попередньою моделлю (179 зі 180 частин до байта); після заміни інша лише `HullDetails` (без старої фігури) і нова `Figurehead`. `[guns] 100 guns, 0 issues`, `rig.json` той самий, `[stats]` 481,294 → 491,858.
+
+## Версія 23 (2026-12-18) — штурвал далі від шпиля (#231)
+
+- `wheel` 1590 → 1650 у `Data/make_params.py`: вимбовки шпиля (до 3.05 м) проходили крізь штурвал (2.77 м від шпиля). Тепер 4.61 м, просвіт до колеса 0.9 м — там стоїть носова пара стернових (`MECHANICS.md` → M3.14, M3.15). Місце — рішення користувача, а не креслення.
+- `helm_clear` [1.8, 1.4]: без реквізиту біля штурвала.
+- Порівняння з попередньою моделлю: інші лише `HelmWheel`, `DeckFittings` (стояки), `DeckProps`; `[guns] 100 guns, 0 issues`.

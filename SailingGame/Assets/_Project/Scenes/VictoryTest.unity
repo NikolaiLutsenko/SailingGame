@@ -6518,7 +6518,6 @@ GameObject:
   - component: {fileID: 162712945}
   - component: {fileID: 162712944}
   - component: {fileID: 162712943}
-  - component: {fileID: 162712942}
   - component: {fileID: 162712941}
   - component: {fileID: 162712940}
   - component: {fileID: 162712939}
@@ -8677,31 +8676,6 @@ MonoBehaviour:
   markSize: {x: 2.6, y: 3.8}
   markBurnTime: 18
   maxMarks: 24
---- !u!114 &162712942
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 162712928}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 82665db492b2e4943998d984b073097c, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Ship.ShipPumpWater
-  spoutsPerSide: 2
-  spoutSpread: 0.22
-  spoutHeight: 0.6
-  fullFlow: 0.3
-  lumpRate: 70
-  lumpSize: {x: 0.1, y: 0.22}
-  spoutSpeed: {x: 2, y: 4.5}
-  flecksPerLump: 0.6
-  fleckSize: {x: 0.03, y: 0.08}
-  strokePeriod: 1.6
-  strokeSurge: 0.3
-  splashPerSpoutLump: 0.25
-  splashPuffSize: {x: 0.4, y: 0.9}
 --- !u!114 &162712943
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -18274,7 +18248,6 @@ GameObject:
   - component: {fileID: 368015903}
   - component: {fileID: 368015902}
   - component: {fileID: 368015901}
-  - component: {fileID: 368015900}
   - component: {fileID: 368015899}
   - component: {fileID: 368015898}
   - component: {fileID: 368015897}
@@ -20417,31 +20390,6 @@ MonoBehaviour:
   markSize: {x: 2.6, y: 3.8}
   markBurnTime: 18
   maxMarks: 24
---- !u!114 &368015900
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 368015887}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 82665db492b2e4943998d984b073097c, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Ship.ShipPumpWater
-  spoutsPerSide: 2
-  spoutSpread: 0.22
-  spoutHeight: 0.6
-  fullFlow: 0.3
-  lumpRate: 70
-  lumpSize: {x: 0.1, y: 0.22}
-  spoutSpeed: {x: 2, y: 4.5}
-  flecksPerLump: 0.6
-  fleckSize: {x: 0.03, y: 0.08}
-  strokePeriod: 1.6
-  strokeSurge: 0.3
-  splashPerSpoutLump: 0.25
-  splashPuffSize: {x: 0.4, y: 0.9}
 --- !u!114 &368015901
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -23684,7 +23632,6 @@ GameObject:
   - component: {fileID: 442982561}
   - component: {fileID: 442982560}
   - component: {fileID: 442982559}
-  - component: {fileID: 442982558}
   - component: {fileID: 442982557}
   - component: {fileID: 442982556}
   - component: {fileID: 442982555}
@@ -25827,31 +25774,6 @@ MonoBehaviour:
   markSize: {x: 2.6, y: 3.8}
   markBurnTime: 18
   maxMarks: 24
---- !u!114 &442982558
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 442982545}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 82665db492b2e4943998d984b073097c, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Ship.ShipPumpWater
-  spoutsPerSide: 2
-  spoutSpread: 0.22
-  spoutHeight: 0.6
-  fullFlow: 0.3
-  lumpRate: 70
-  lumpSize: {x: 0.1, y: 0.22}
-  spoutSpeed: {x: 2, y: 4.5}
-  flecksPerLump: 0.6
-  fleckSize: {x: 0.03, y: 0.08}
-  strokePeriod: 1.6
-  strokeSurge: 0.3
-  splashPerSpoutLump: 0.25
-  splashPuffSize: {x: 0.4, y: 0.9}
 --- !u!114 &442982559
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -69693,7 +69615,6 @@ GameObject:
   - component: {fileID: 1378130701}
   - component: {fileID: 1378130700}
   - component: {fileID: 1378130699}
-  - component: {fileID: 1378130698}
   - component: {fileID: 1378130697}
   - component: {fileID: 1378130696}
   - component: {fileID: 1378130695}
@@ -71880,31 +71801,6 @@ MonoBehaviour:
   markSize: {x: 2.6, y: 3.8}
   markBurnTime: 18
   maxMarks: 24
---- !u!114 &1378130698
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1378130683}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 82665db492b2e4943998d984b073097c, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Ship.ShipPumpWater
-  spoutsPerSide: 2
-  spoutSpread: 0.22
-  spoutHeight: 0.6
-  fullFlow: 0.3
-  lumpRate: 70
-  lumpSize: {x: 0.1, y: 0.22}
-  spoutSpeed: {x: 2, y: 4.5}
-  flecksPerLump: 0.6
-  fleckSize: {x: 0.03, y: 0.08}
-  strokePeriod: 1.6
-  strokeSurge: 0.3
-  splashPerSpoutLump: 0.25
-  splashPuffSize: {x: 0.4, y: 0.9}
 --- !u!114 &1378130699
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -86042,7 +85938,6 @@ GameObject:
   - component: {fileID: 1717466197}
   - component: {fileID: 1717466196}
   - component: {fileID: 1717466195}
-  - component: {fileID: 1717466194}
   - component: {fileID: 1717466193}
   - component: {fileID: 1717466192}
   - component: {fileID: 1717466191}
@@ -88185,31 +88080,6 @@ MonoBehaviour:
   markSize: {x: 2.6, y: 3.8}
   markBurnTime: 18
   maxMarks: 24
---- !u!114 &1717466194
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1717466181}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 82665db492b2e4943998d984b073097c, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::SailingGame.Ship.ShipPumpWater
-  spoutsPerSide: 2
-  spoutSpread: 0.22
-  spoutHeight: 0.6
-  fullFlow: 0.3
-  lumpRate: 70
-  lumpSize: {x: 0.1, y: 0.22}
-  spoutSpeed: {x: 2, y: 4.5}
-  flecksPerLump: 0.6
-  fleckSize: {x: 0.03, y: 0.08}
-  strokePeriod: 1.6
-  strokeSurge: 0.3
-  splashPerSpoutLump: 0.25
-  splashPuffSize: {x: 0.4, y: 0.9}
 --- !u!114 &1717466195
 MonoBehaviour:
   m_ObjectHideFlags: 0

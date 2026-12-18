@@ -321,7 +321,11 @@ namespace SailingGame.World
             Debug.Log($"[Map] seed {lastSeed}: {Map.theme}, {(Map.ice != null ? $"{Map.ice.iceShare:P0} ice, {Map.ice.bergs.Count} icebergs, {Map.ice.passages} passages ({Map.ice.blocked} choked)" : $"{Map.style}, {Map.islands.Count} islands")}; " +
                       $"start spot {(found ? "found" : "NOT found")} in {t.ElapsedMilliseconds} ms");
             Changed?.Invoke(this);
-            if (newMapEachBattle && SailingGame.Core.GameSettings.PrepareNextMap) StartNext();   // off: the new battle window begins it (issue 108)
+            if (newMapEachBattle && SailingGame.Core.GameSettings.PrepareNextMap)   // off: the new battle window begins it (issue 108)
+            {
+                if (SeededOnly || SailingGame.Core.Looks.Off) StartNext();   // the arena: at once, its next battle waits for it
+                else StartCoroutine(StartNextLater());
+            }
             return true;
         }
 
@@ -763,6 +767,16 @@ namespace SailingGame.World
         public void EnsureNext()
         {
             if (Application.isPlaying && pending == null && !SeededOnly && !nextOpen) StartNext();
+        }
+
+        const float NextMapDelay = 30f;
+
+        /// <summary>The battle after this one has its map made ahead, but not in this battle's first seconds (#124): the
+        /// worker's threads there made the frames uneven. The new battle window opened earlier begins it itself.</summary>
+        System.Collections.IEnumerator StartNextLater()
+        {
+            yield return new WaitForSecondsRealtime(NextMapDelay);
+            if (SailingGame.Core.GameSettings.PrepareNextMap) EnsureNext();
         }
 
         /// <summary>M21.1.1: the open-sea biome is chosen — the next battle has no map (none is made for it).</summary>

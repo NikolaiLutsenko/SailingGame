@@ -70,8 +70,12 @@ namespace SailingGame.UI
 
         void OnGUI()
         {
-            GUI.depth = -300;
-            GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.blackTexture);
+            GUI.depth = -1000;   // over everything, as BattleManager's loading screen that takes over from this one
+            // white tinted black: Texture2D.blackTexture has no alpha, the empty new scene showed through it (#235)
+            var colour = GUI.color;
+            GUI.color = Color.black;
+            GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
+            GUI.color = colour;
             var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 24 };
             GUI.Label(new Rect(0, 0, Screen.width, Screen.height), "Завантаження бою…", style);
         }
