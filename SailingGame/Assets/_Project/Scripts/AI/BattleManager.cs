@@ -371,13 +371,15 @@ namespace SailingGame.AI
         // loads in"; the battle must not start before the terrain is loaded). The terrain, the weather and the ships are
         // set within Begin, but the plants gather for the camera on the next frame, the water, the clouds and the
         // minimap settle over a few frames, and the first frames of a new map hitch. So the game stays stopped under a
-        // dark screen for at least LoadMinSeconds and LoadMinFrames, until the plants are gathered and a frame takes
-        // under LoadSmoothFrame s; at most LoadMaxSeconds
+        // dark screen for at least LoadMinSeconds and LoadMinFrames, until the plants are gathered and LoadSmoothFrames
+        // frames in a row go evenly (#124: one good frame between two bad ones used to be enough); at most LoadMaxSeconds.
+        // Evenly: under LoadSmoothFrame s, or on a slow machine not far over its own usual frame
         const float LoadMinSeconds = 1f, LoadMaxSeconds = 10f, LoadSmoothFrame = 0.05f;
-        const int LoadMinFrames = 30;
+        const int LoadMinFrames = 30, LoadSmoothFrames = 20;
         static readonly object LoadingKey = new object();
         float loadingSince = -1f;
-        int loadingFrames;
+        int loadingFrames, loadingSmooth;
+        float loadingUsual;
 
         /// <summary>The battle's world is still being made ready (the loading screen is up).</summary>
         public static bool Loading { get; private set; }
@@ -386,7 +388,8 @@ namespace SailingGame.AI
         {
             Loading = true;
             loadingSince = Time.realtimeSinceStartup;
-            loadingFrames = 0;
+            loadingFrames = loadingSmooth = 0;
+            loadingUsual = LoadSmoothFrame;
             SailingGame.Core.GameTime.Hold(LoadingKey);
         }
 
@@ -399,8 +402,11 @@ namespace SailingGame.AI
                 ? SailingGame.World.IslandMap.Instance.GetComponent<SailingGame.World.IslandFlora>() : null;
             var ocean = SailingGame.Ocean.OceanFFT.Instance;
             bool heightsReady = ocean == null || ocean.HeightsReady;
-            bool ready = heightsReady && waited >= LoadMinSeconds && loadingFrames >= LoadMinFrames
-                         && (flora == null || flora.Ready) && Time.unscaledDeltaTime < LoadSmoothFrame;
+            bool settled = heightsReady && (flora == null || flora.Ready);
+            float frame = Time.unscaledDeltaTime;
+            loadingSmooth = settled && frame < Mathf.Max(LoadSmoothFrame, loadingUsual * 1.5f) ? loadingSmooth + 1 : 0;
+            loadingUsual = Mathf.Lerp(loadingUsual, Mathf.Min(frame, 0.25f), 0.2f);
+            bool ready = settled && waited >= LoadMinSeconds && loadingFrames >= LoadMinFrames && loadingSmooth >= LoadSmoothFrames;
             // The arena draws nothing: a few frames for the terrain and the waves' heights to arrive, no more
             if (arena && !arenaView) ready = heightsReady && loadingFrames >= 8;
             if (!ready && waited < LoadMaxSeconds) return;
