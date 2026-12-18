@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using SailingGame.AI;
+using SailingGame.Ship;
+using UnityEngine.Rendering.Universal;
 using SailingGame.Weather;
 using UnityEngine;
 
@@ -43,18 +45,37 @@ namespace SailingGame.UI
         sealed class Binding
         {
             public readonly ControlInfo Info;
+            public readonly int[] Choices;
             public readonly Func<float?> Read;
             public readonly Action<float> Apply;
 
-            public Binding(string id, string label, string kind, float min, float max, Func<float?> read, Action<float> apply)
+            public Binding(string id, string label, string kind, float min, float max, Func<float?> read, Action<float> apply, params int[] choices)
             {
                 Info = new ControlInfo { id = id, label = label, kind = kind, min = min, max = max };
+                Choices = choices;
                 Read = read;
                 Apply = apply;
             }
         }
 
-        static readonly Binding[] bindings =
+        static UniversalRenderPipelineAsset Pipeline =>
+            UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
+
+        static readonly Binding[] shadowBindings =
+        {
+            new Binding("shadow.local", "Локальні тіні вітрил", "choice", 0, 2048,
+                () => LocalSailShadow.FixedResolution, v => LocalSailShadow.SetResolution((int)v),
+                0, 2048, 1024, 512, 256, 128),
+            new Binding("shadow.global", "Глобальна тінь", "choice", 1024, 4096,
+                () => Pipeline != null ? Pipeline.mainLightShadowmapResolution : (float?)null,
+                v => Pipeline.mainLightShadowmapResolution = (int)v, 4096, 2048, 1024),
+            new Binding("shadow.everyFrame", "Оновлювати локальні тіні щокадру", "toggle", 0, 1,
+                () => LocalSailShadow.EveryFrame ? 1 : 0, v => LocalSailShadow.EveryFrame = v > 0),
+            new Binding("shadow.info", "Відстань і тіні над кораблями", "toggle", 0, 1,
+                () => LocalSailShadow.ShowInfo ? 1 : 0, v => LocalSailShadow.ShowInfo = v > 0)
+        };
+
+        static readonly Binding[] bindings = new List<Binding>(shadowBindings)
         {
             new Binding("clouds.lifeSpeed", "Швидкість розвитку хмар ×", "slider", 0f, 40f,
                 () => WeatherClouds.Instance != null ? WeatherClouds.Instance.lifeSpeed : (float?)null,
@@ -63,7 +84,7 @@ namespace SailingGame.UI
                 () => WeatherClouds.Instance != null ? (WeatherClouds.Instance.show ? 1f : 0f) : (float?)null,
                 v => WeatherClouds.Instance.show = v > 0.5f),
             new Binding("wind.speed", "Швидкість вітру, м/с", "slider", 0f, 25f, ReadWindSpeed, ApplyWindSpeed)
-        };
+        }.ToArray();
 
         static float? ReadWindSpeed()
         {
@@ -364,6 +385,47 @@ namespace SailingGame.UI
             GUI.color = keep;
         }
 
+        static float DrawChoices(Rect row, Binding binding, float value, GUIStyle style, bool pad)
+        {
+            float step = row.width / binding.Choices.Length;
+            row.width = step - 2f;
+            foreach (int option in binding.Choices)
+            {
+                string label = option == 0 ? "Auto" : option.ToString();
+                var color = GUI.backgroundColor;
+                if (value == option) GUI.backgroundColor = Color.cyan;
+                bool clicked = pad ? PadNav.Button(row, label, style) : GUI.Button(row, label, style);
+                GUI.backgroundColor = color;
+                if (clicked) value = option;
+                row.x += step;
+            }
+            return value;
+        }
+
+        internal static float DrawShadows(float x, float y, float width, float height, GUIStyle text, GUIStyle style)
+        {
+            foreach (var binding in shadowBindings)
+            {
+                float? current = binding.Read();
+                if (!current.HasValue) continue;
+                GUI.Label(new Rect(x, y, width, height), binding.Info.label, text);
+                var row = new Rect(x, y + height, width, height);
+                float next = binding.Choices.Length > 0
+                    ? DrawChoices(row, binding, current.Value, style, true)
+                    : PadNav.Toggle(row, current > 0, current > 0 ? "Увімкнено" : "Вимкнено", GUI.skin.toggle) ? 1 : 0;
+                if (next != current)
+                {
+                    binding.Apply(next);
+                    if (Loaded)
+                        foreach (var item in result.items)
+                            foreach (var control in item.controls)
+                                if (control.id == binding.Info.id) { control.value = next; Save(); }
+                }
+                y += height * 2.5f;
+            }
+            return y;
+        }
+
         static void DrawControl(Rect row, ControlValue control)
         {
             var binding = Array.Find(bindings, b => b.Info.id == control.id);
@@ -375,7 +437,9 @@ namespace SailingGame.UI
             GUI.Label(row, control.label, wrap);
             row.y += row.height;
             float next;
-            if (isToggle)
+            if (binding.Choices.Length > 0)
+                next = DrawChoices(row, binding, value, button, false);
+            else if (isToggle)
                 next = GUI.Toggle(row, value > 0.5f, value > 0.5f ? "Увімкнено" : "Вимкнено", toggle) ? 1f : 0f;
             else
             {

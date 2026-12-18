@@ -79,7 +79,8 @@ namespace SailingGame.UI
                 new SettingsPage("Погода", DrawWeather),
                 new SettingsPage("Хмари", DrawClouds),
                 new SettingsPage("Море", DrawSea),
-                new SettingsPage("Снаряди", DrawProjectiles)
+                new SettingsPage("Снаряди", DrawProjectiles),
+                new SettingsPage("Тіні", (x, y, width) => CheckList.DrawShadows(x, y, width, Lh, text, button))
             };
         }
 
@@ -127,6 +128,7 @@ namespace SailingGame.UI
         void OnGUI()
         {
             using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.WeatherOverlay");   // #250: IMGUI is drawn inside the render pipeline
+            SailingGame.Ship.LocalSailShadow.DrawInfo();
             if (!IsOpen) return;
             int oldDepth = GUI.depth;
             GUI.depth = -110;

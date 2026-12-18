@@ -11,20 +11,58 @@ namespace SailingGame.Ship
     internal static class LocalSailShadow
     {
         const float Width = 136f;
-        const float BlendWidth = 100f;
+        const float BlendWidth = 50f;
         const float FadeStart = 1100f;
         const float FadeEnd = 1500f;
         const float RetainDistance = 10f;
         const int OffscreenRetainFrames = 20;
         // #250: the nearest map 1024, not 2048 to 200 m (the user, 2026-12-18): a quarter of the texels to fill and keep
-        static readonly int[] Resolutions = { 1024, 512, 256 };
-        static readonly float[] BlendStarts = { 600f, 900f };
+        static readonly int[] Resolutions = { 1024, 512, 256, 128 };
+        static readonly float[] BlendStarts = { 400f, 600f, 800f };
         // #250 (the maps cost the main thread 0.5 ms a frame in a duel, each caster a draw of its own): a ship's list of
         // casters is made again CasterPace times a second, not every frame; another ship's map past RedrawNear m is
         // drawn again every 2nd frame, past RedrawFar m every 3rd (the player's own ship: every frame). A map not drawn
         // stays where it was drawn, in the world: the sails read it as it is, a frame or two old
         const float CasterPace = 5f, RedrawNear = 200f, RedrawFar = 600f;
         static int shipCount;
+        internal static bool EveryFrame, ShowInfo;
+        internal static int FixedResolution { get; private set; }
+
+        internal static void SetResolution(int resolution)
+        {
+            if (FixedResolution == resolution) return;
+            FixedResolution = resolution;
+            // Manual mode uses just slot zero, at any distance.
+            foreach (var state in Ships.Values)
+            {
+                state.ClearReceiver();
+                state.ReleaseMaps();
+            }
+        }
+
+        static GUIStyle infoStyle;
+        internal static void DrawInfo()
+        {
+            if (!ShowInfo || Event.current.type != EventType.Repaint) return;
+            var camera = Camera.main;
+            if (!camera) return;
+            infoStyle ??= new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter,
+                fontStyle = FontStyle.Bold, padding = new RectOffset() };
+            int size = infoStyle.fontSize = Mathf.Clamp(Screen.height / 75, 12, 24);
+            foreach (var state in Ships.Values)
+            {
+                var origin = state.Ship.transform.position;
+                var point = camera.WorldToScreenPoint(origin + Vector3.up * 42f);
+                if (point.z <= 0 || point.y > Screen.height || point.y < 0)
+                    point = camera.WorldToScreenPoint(origin);
+                if (point.z <= 0 || point.x < 0 || point.x > Screen.width || point.y < 0 || point.y > Screen.height) continue;
+                var rect = new Rect(Mathf.Clamp(point.x - 10 * size, 0, Screen.width - 20 * size),
+                    Mathf.Clamp(Screen.height - point.y - size, 0, Screen.height - 2 * size), 20 * size, 2 * size);
+                GUI.DrawTexture(rect, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f,
+                    new Color(0f, 0f, 0f, 0.8f), 0f, 4f);
+                GUI.Label(rect, $"{Vector3.Distance(camera.transform.position, origin):0} м  ·  {state.Info}", infoStyle);
+            }
+        }
 
         static readonly int CameraEnabledId = Shader.PropertyToID("_LocalSailShadowCameraEnabled");
         static readonly int MapId = Shader.PropertyToID("_LocalSailShadowMap");
@@ -56,6 +94,9 @@ namespace SailingGame.Ship
             Visible.Clear();
             Materials.Clear();
             battle = null;
+            FixedResolution = 0;
+            EveryFrame = ShowInfo = false;
+            infoStyle = null;
             RenderPipelineManager.beginCameraRendering += OnCamera;
         }
 
@@ -132,6 +173,7 @@ namespace SailingGame.Ship
 
         static (int tier, float blend) SelectTier(float distance)
         {
+            if (FixedResolution != 0) return (0, 0f);
             for (int tier = 0; tier < BlendStarts.Length; tier++)
             {
                 float start = BlendStarts[tier];
@@ -189,16 +231,28 @@ namespace SailingGame.Ship
             bool drawnBlending;
             float castersAt = float.NegativeInfinity;
 
+            int Interval => EveryFrame || IsPlayer || Distance <= RedrawNear ? 1 : Distance > RedrawFar ? 3 : 2;
+            public string Info
+            {
+                get
+                {
+                    if (!bound || MainMap == null) return "без локальної мапи";
+                    string mapsText = MainMap.Texture.rt.width.ToString();
+                    if (FarMap != null) mapsText += $" → {FarMap.Texture.rt.width}";
+                    return mapsText + (Interval == 1 ? "  ·  щокадру" : $"  ·  кожні {Interval} кадри");
+                }
+            }
+
             public ShipShadow(ShipSails ship) => Ship = ship;
 
             /// <summary>Another ship far enough, her map drawn a frame or two ago for the same stretch of distance: not
             /// drawn this frame.</summary>
             public bool KeepsItsMap()
             {
-                if (IsPlayer || !bound || MainMap == null || Distance <= RedrawNear) return false;
+                if (!bound || MainMap == null || Interval == 1) return false;
                 var (tier, blend) = SelectTier(Distance);
                 if (tier != drawnTier || blend > 0f != drawnBlending) return false;
-                int every = Distance > RedrawFar ? 3 : 2, frame = Time.frameCount;
+                int every = Interval, frame = Time.frameCount;
                 if (frame - drawnFrame >= every || (frame + order) % every == 0) return false;
                 LastVisibleFrame = frame;
                 return true;
@@ -263,7 +317,7 @@ namespace SailingGame.Ship
                 var (tier, blend) = SelectTier(Distance);
                 bool blending = blend > 0f;
                 drawnFrame = Time.frameCount; drawnTier = tier; drawnBlending = blending;
-                MainMap = maps[tier] ??= new ShadowMap(Resolutions[tier]);
+                MainMap = maps[tier] ??= new ShadowMap(FixedResolution != 0 ? FixedResolution : Resolutions[tier]);
                 FarMap = blending ? (maps[tier + 1] ??= new ShadowMap(Resolutions[tier + 1])) : null;
 
                 Vector3 center = Ship.transform.position + Vector3.up * 25f;
@@ -284,6 +338,7 @@ namespace SailingGame.Ship
                 }
                 bound = true;
 
+                if (FixedResolution != 0) return;
                 // Keep maps near a boundary for reuse, but draw only the maps with weight this frame.
                 for (int i = 0; i < maps.Length; i++)
                 {

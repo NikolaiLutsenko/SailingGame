@@ -1058,8 +1058,8 @@ namespace SailingGame.EditorTools
             SetFloat("m_CascadeBorder", 0.5f);
             SetInt("m_ShadowCascadeCount", 3);
             var split3 = so.FindProperty("m_Cascade3Split");
-            if (split3 != null) split3.vector2Value = new Vector2(0.05f, 0.22f);
-            SetInt("m_MainLightShadowmapResolution", 4096);
+            if (split3 != null) split3.vector2Value = new Vector2(0.10f, 0.22f);
+            SetInt("m_MainLightShadowmapResolution", 2048);
             // soft shadows High: Medium (−0.1 ms of GPU) streaked the tree shadows on the slopes (2026-12-10, the user;
             // MECHANICS.md -> M15.2)
             SetInt("m_SoftShadowQuality", 3);
@@ -1071,7 +1071,7 @@ namespace SailingGame.EditorTools
             so.ApplyModifiedPropertiesWithoutUndo();
             EditorUtility.SetDirty(urp);
             AssetDatabase.SaveAssetIfDirty(urp);
-            Debug.Log($"URP asset '{urp.name}' configured: shadows 3 cascades 1000 m @ 4096, fade from 500 m, soft High, HDR 64-bit, HDR grading.");
+            Debug.Log($"URP asset '{urp.name}' configured: shadows 3 cascades 1000 m @ 2048, fade from 500 m, soft High, HDR 64-bit, HDR grading.");
         }
 
         // ------------------------------------------------------------------ sky

@@ -426,12 +426,13 @@ namespace SailingGame.Core
                     on = () => { foreach (var x in lights) x.l.shadows = x.s; },
                 });
 
-            // PLAN_Perf step 3: the sun's shadows in 2 cascades instead of 3 (the near one to 75 m), and at 2048
+            // PLAN_Perf step 3: the sun's shadows in 2 cascades instead of 3 (the near one to 75 m), and the other atlas size (#256)
             if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp)
             {
                 int wasCount = urp.shadowCascadeCount;
                 float wasSplit2 = urp.cascade2Split;
                 int wasRes = urp.mainLightShadowmapResolution;
+                int comparisonRes = wasRes == 2048 ? 4096 : 2048;
                 list.Add(new Step
                 {
                     name = "cascades2",
@@ -440,8 +441,8 @@ namespace SailingGame.Core
                 });
                 list.Add(new Step
                 {
-                    name = "shadowRes2048",
-                    off = () => urp.mainLightShadowmapResolution = 2048,
+                    name = $"shadowRes{comparisonRes}",
+                    off = () => urp.mainLightShadowmapResolution = comparisonRes,
                     on = () => urp.mainLightShadowmapResolution = wasRes,
                 });
             }
