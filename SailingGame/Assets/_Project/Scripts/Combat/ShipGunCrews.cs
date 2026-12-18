@@ -3,7 +3,10 @@ using System.Collections.Generic;
 using SailingGame.Core;
 using SailingGame.Ship;
 using UnityEngine;
-using UnityEngine.Rendering;
+using static SailingGame.Ship.CrewBody;
+using Gear = SailingGame.Ship.CrewGear;
+using HandT = SailingGame.Ship.CrewHand;
+using Target = SailingGame.Ship.CrewTarget;
 
 namespace SailingGame.Combat
 {
@@ -39,7 +42,6 @@ namespace SailingGame.Combat
         const float SightTime = 1.7f;           // s the captain sights along the barrel when the gun is out
         const float Brace = 0.3f;               // s before the shot the men know it comes ("Fire!")
         const float SameLevel = 1.0f;           // m: guns of one deck differ in height by the sheer, less than this
-        const float Balance = 0.3f;             // share of the ship's heel a man's body stands against
 
         /// <summary>What a man of this role (0 captain, 1 sponger, 2 loader) does with nothing to do, instead of his own choice
         /// (the editor's CrewPreview); null in the game.</summary>
@@ -283,43 +285,22 @@ namespace SailingGame.Combat
             return room;
         }
 
+        /// <summary>Every place the men of the guns stand at or walk over, the ship's space: nobody else's place is there
+        /// (Editor/SailRopeLeadsBuilder). Makes the crews if there are none yet; Clear takes them away again.</summary>
+        public List<Vector3> Ground()
+        {
+            var list = new List<Vector3>();
+            if (!made) { if (!Spawn()) return list; made = true; }
+            foreach (var st in stations) st.AddGround(list, cannons.RunIn(st.gun));
+            return list;
+        }
+
+        public void Clear() { OnDestroy(); stations.Clear(); made = false; }
+
         void OnDisable() => HideAll();
         void OnDestroy() { foreach (var st in stations) st.Destroy(); if (gear != null) gear.Destroy(); shadows.Destroy(); }
 
         // ============================================================================================ what a man is told
-
-        enum Mode { Hang, Point, Grip, Knee }
-
-        struct HandT
-        {
-            public Mode mode;
-            public Vector3 p, axis, palm;       // the station's space: the wrist (Point) or the place on a staff along `axis` (Grip)
-            public float curl, snap;
-            public bool own;                    // a place on his own body: goes with it, and the body never goes after it
-            public HandT Own() { own = true; return this; }
-            public bool turned, ahead;          // the hand turned as `fingers` and `faces` say; the elbow before the body, not behind
-            public Vector3 fingers, faces;      // by his body: x inward for this arm, y up, z ahead - where the fingers point and the palm looks
-            public HandT Turned(Vector3 fingers, Vector3 faces, bool ahead = false) { turned = true; this.fingers = fingers; this.faces = faces; this.ahead = ahead; return this; }
-            /// <summary>Laid on something from above.</summary>
-            public HandT Laid() => Turned(new Vector3(0.2f, -0.1f, 1f), Vector3.down);
-            public static HandT OnKnee => new HandT { mode = Mode.Knee, curl = 0.3f, snap = 0.16f };
-            public static HandT Hang => new HandT { mode = Mode.Hang, curl = 0.35f, snap = 0.22f }.Turned(new Vector3(0f, -1f, 0.12f), new Vector3(1f, 0f, -0.25f));
-            public static HandT At(Vector3 p, float curl = 0.3f, float snap = 0.16f) => new HandT { mode = Mode.Point, p = p, curl = curl, snap = snap };
-            public static HandT On(Vector3 p, Vector3 axis, Vector3 palm, float curl = 1f, float snap = 0.07f) =>
-                new HandT { mode = Mode.Grip, p = p, axis = axis, palm = palm, curl = curl, snap = snap };
-        }
-
-        struct Target
-        {
-            public Vector2 spot;                // where he stands: m to the right of the bore and out from the breech's place
-            public float yaw;                   // degrees he faces, from straight out toward the right
-            public float drop, lean, twist;     // m the hips are lowered; degrees the body leans forward, the chest is turned right
-            public float wide, lunge;           // m: half the feet's spread; the gun-side foot ahead of the other
-            public float heel, walk;            // degrees the heel of the other foot is raised; 0..1 he walks the way he faces
-            public bool calm;                   // nothing hurries him: he turns round step by step
-            public HandT gunHand, farHand;      // the hand on the gun's side as he faces out, and the other
-            public Vector3 look;                // what he looks at, the station's space
-        }
 
         enum Phase { Ready, Fire, Work, RunOut }
 
@@ -336,14 +317,13 @@ namespace SailingGame.Combat
 
         // ============================================================================================ a gun and its men
 
-        class Station
+        class Station : CrewPlace
         {
             ShipGunCrews o;
             public int gun;
             public float L, H, rb, rm, wC, rear;   // m: breech to muzzle, bore above the deck, breech and muzzle radius, half the carriage's width, the carriage abaft the breech
             float zWall, zLoad, zStay;          // m out from the breech's place: the side's inner face, where the muzzle men stand, where the tackle men do
             Vector3 deckLocal, outLocal, rightLocal;   // the ship's space
-            public Vector3 O, right, up, outw;  // this frame, world: the deck under the breech's place, and the axes
             public Man[] men;                   // captain, sponger, loader
             public bool shown;
             public bool lowDeck;                // something close overhead: shorter men, nothing held high
@@ -422,13 +402,9 @@ namespace SailingGame.Combat
             public void Frame()
             {
                 O = o.toWorld.MultiplyPoint3x4(deckLocal); up = o.shipRot * Vector3.up;
-                outw = o.shipRot * outLocal; right = o.shipRot * rightLocal;
+                ShipRot = o.shipRot; outw = o.shipRot * outLocal; right = o.shipRot * rightLocal;
             }
 
-            public Quaternion ShipRot => o.shipRot;
-            public Vector3 W(Vector3 p) => O + right * p.x + up * p.y + outw * p.z;
-            public Vector3 Dir(Vector3 p) => right * p.x + up * p.y + outw * p.z;
-            public Vector3 Loc(Vector3 w) { Vector3 d = w - O; return new Vector3(Vector3.Dot(d, right), Vector3.Dot(d, up), Vector3.Dot(d, outw)); }
 
             public void Show(bool on) { shown = on; if (!on) pace.Hidden(); if (!on && men != null) foreach (var m in men) if (m != null) m.rig.Shown = false; }
             public void Destroy() { if (men != null) foreach (var m in men) if (m != null) m.rig.Destroy(); }
@@ -498,15 +474,6 @@ namespace SailingGame.Combat
             static float Ramp(float a, float b, float x) => Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(a, b, x));
             /// <summary>1 inside a..b, with soft ends of `soft`.</summary>
             static float Span(float a, float b, float x, float soft = 0.015f) => Ramp(a - soft, a + soft, x) * (1f - Ramp(b - soft, b + soft, x));
-
-            /// <summary>A point by his body: m to his right, above the deck (standing straight; his crouch and lean are taken off), ahead of him.</summary>
-            static Vector3 By(in Target t, Man m, float r, float h, float f)
-            {
-                float y = t.yaw * Mathf.Deg2Rad, sn = Mathf.Sin(y), cs = Mathf.Cos(y);
-                float torso = Mathf.Max(0f, h - m.rig.hipHeight), ln = t.lean * Mathf.Deg2Rad;
-                float fwd = f + torso * Mathf.Sin(ln) - 0.1f * Mathf.Sin(ln), high = Mathf.Min(h, m.rig.hipHeight) + torso * Mathf.Cos(ln) - t.drop;
-                return new Vector3(t.spot.x + cs * r + sn * fwd, high, t.spot.y - sn * r + cs * fwd);
-            }
 
             /// <summary>How far through a pull on the tackles the men are, 0..1..0, for u = 0..1 of the run-out; out: they hold the rope.</summary>
             static float Pull(float u, out bool holds)
@@ -805,6 +772,21 @@ namespace SailingGame.Combat
                 return true;
             }
 
+            public void AddGround(List<Vector3> list, float runIn)
+            {
+                foreach (var m in men) list.Add(m.home);
+                for (int s = -1; s <= 1; s += 2)
+                {
+                    float x = s * (wC + 0.5f);
+                    list.Add(OnShip(new Vector2(x, zStay))); list.Add(OnShip(new Vector2(s * (wC + 0.42f), zWall - 0.95f)));
+                    list.Add(OnShip(new Vector2(s * (rm + 0.62f), zLoad - 0.42f)));
+                    float back = Mathf.Min(Mathf.Min(-0.55f, zStay - 0.85f), -rear - 0.6f);   // the captain's beat
+                    for (int k = 0; k <= 3; k++) list.Add(OnShip(new Vector2(x - s * Pace * k / 3f, back)));
+                }
+                // behind the breech, run in: the gun itself and the captain who shoves it
+                for (float z = zWall; z > -runIn - rear - 0.5f; z -= 0.4f) list.Add(OnShip(new Vector2(0f, z)));
+            }
+
             /// <summary>A place by this gun in the ship's space.</summary>
             public Vector3 OnShip(Vector2 spot) => deckLocal + rightLocal * spot.x + outLocal * spot.y;
 
@@ -925,21 +907,6 @@ namespace SailingGame.Combat
 
             static void RightHand(Man m, ref Target t, HandT h) { if (m.side > 0f) t.farHand = h; else t.gunHand = h; }
 
-            /// <summary>Down on his haunches: the feet close, one ahead, the heel of the other off the deck.</summary>
-            static void Haunches(Man m, ref Target t, float lean)
-            {
-                t.drop = (m.rig.hipHeight - 0.44f) / m.deep;   // all the way, whatever his own way of crouching
-                t.lean = lean; t.wide = 0.10f; t.lunge = 0.24f; t.heel = 38f;
-            }
-
-            /// <summary>Hands clasped behind his back.</summary>
-            static void Behind(Man m, ref Target t)
-            {
-                float s = m.side;
-                t.gunHand = HandT.At(By(t, m, -s * 0.07f, m.rig.hipHeight + 0.04f, -0.13f), 0.5f, 0.3f).Own().Turned(new Vector3(0.7f, -0.7f, 0f), Vector3.back);
-                t.farHand = HandT.At(By(t, m, s * 0.07f, m.rig.hipHeight + 0.02f, -0.13f), 0.5f, 0.3f).Own().Turned(new Vector3(0.7f, -0.7f, 0f), Vector3.back);
-            }
-
             // ---------------------------------------------------------------- the gear
 
             public void EmitGear(Gear g)
@@ -966,33 +933,19 @@ namespace SailingGame.Combat
             }
         }
 
-        static float Damp(float v, float to, ref float vel, float time, float dt) =>
-            dt > 1e-5f ? Mathf.SmoothDamp(v, to, ref vel, time, Mathf.Infinity, dt) : v;
-
         // ============================================================================================ one man
 
-        class Foot
+        class Man : CrewBody
         {
-            public Vector2 at, from, to;
-            public float yaw, yawFrom, yawTo, stepT = -1f, dur = 0.3f, heel;
-            public bool Stepping => stepT >= 0f;
-        }
-
-        class HandState { public Vector3 cur, vel; public float grip, curl = 0.35f; public bool init; }
-
-        class Man
-        {
-            public CrewRig rig;
             public bool stout;                  // the bearded gunner: folded arms do not go round him (the user, 2026-12-18)
             public Vector2 nudge;               // m his place is moved off his neighbours', the station's space
             public Vector3 home, claim;         // the ship's space: his place, and where he is wanted now
             public int role;                    // 0 captain, 1 sponger, 2 loader
-            public float side;                  // +1 he stands on the gun's right as it looks out of the port
             public float lag;                   // s he is behind the gun's clock
             public int ready, flinch;           // how he waits, how he takes the shot
-            public float idleYaw, now, gap;
+            public float idleYaw;
             public int act, more, more2;        // what he does with nothing to do (Idle); extra thumps of his rammer
-            public float actA, deep = 1f, bend = 1f;
+            public float actA;
             float actUntil, actStart;
             public float ActT => now - actStart;
             static readonly float[] ActMin = { 4f, 6f, 4f, 4f, 2f, 4f, 5f, 3f, 4f, 7f, 4f, 2.5f }, ActMax = { 10f, 14f, 8f, 8f, 3f, 8f, 10f, 5f, 6f, 13f, 8f, 4f };
@@ -1019,15 +972,6 @@ namespace SailingGame.Combat
             /// <summary>Back to his place for a while.</summary>
             public void Settle() { if (act != 0) { act = 0; actStart = now; } actUntil = Mathf.Max(actUntil, now + 2f); }
             public Vector3 GunWrist => (side > 0f ? rig.left : rig.right).hand.position;
-            System.Random rng;
-            readonly Foot leftFoot = new Foot(), rightFoot = new Foot();
-            readonly HandState leftHand = new HandState(), rightHand = new HandState();
-            public bool placed;                 // he has been posed at least once
-            float yaw, yawVel, drop, dropVel, lean, leanVel, twist, twistVel;
-            float lookYaw, lookPitch, lookYawVel, lookPitchVel;
-            float weight, weightTo, weightVel, nextShift, breath;
-            Vector3 pull, glance; float nextGlance;
-            Vector3 rideAt; Quaternion rideRot;   // the figure in the ship's space, for the frames it is not posed
 
             public static Man Make(Station st, int role, float side, string figure, string label)
             {
@@ -1041,7 +985,6 @@ namespace SailingGame.Combat
                 return m;
             }
 
-            float Rand(float a, float b) => Mathf.Lerp(a, b, (float)rng.NextDouble());
 
             /// <summary>A new shot: he takes it and waits for the next one his own way.</summary>
             public void NewShot()
@@ -1051,352 +994,9 @@ namespace SailingGame.Combat
                 act = 0; actStart = now; actUntil = now + Rand(1.5f, 5f);
             }
 
-            /// <summary>What he looks at: mostly `main`, now and then about him.</summary>
-            public Vector3 Glance(Station st, Vector3 main)
-            {
-                if (now >= nextGlance)
-                {
-                    double r = rng.NextDouble();
-                    glance = r < 0.55 ? Vector3.zero : r < 0.7 ? new Vector3(Rand(-6f, 6f), 1.5f, Rand(-6f, 2f)) : r < 0.85 ? new Vector3(side * -1f, 0.3f, 1f) : new Vector3(Rand(-3f, 3f), 9f, Rand(-2f, 4f));
-                    nextGlance = now + Rand(1.5f, 5f);
-                }
-                return glance == Vector3.zero ? main : glance;
-            }
-
-            /// <summary>Not posed this frame: he keeps his pose and goes with the ship.</summary>
-            public void Ride(Station st)
-            {
-                if (!placed) return;
-                rig.figure.transform.SetPositionAndRotation(st.W(rideAt), st.ShipRot * rideRot);
-            }
-
-            /// <summary>Long unseen: the next pose puts him where he is wanted at once.</summary>
-            public void Renew() { placed = false; leftHand.init = rightHand.init = false; leftFoot.stepT = rightFoot.stepT = -1f; pull = Vector3.zero; }
-
-            public readonly CrewShadow shadow = new CrewShadow();
-
-            public void Pose(Station st, float dt, ref Target t)
-            {
-                now += dt; gap = 0f;
-                if (!placed) { yaw = t.yaw; drop = t.drop; lean = t.lean; }
-                // right round in one go the legs would tangle: the feet turn a part of it at a step, the body with them
-                float face = t.yaw;
-                if (t.calm && placed) { float feet = (leftFoot.yaw + rightFoot.yaw) * 0.5f; face = feet + Mathf.Clamp(t.yaw - feet, -TurnStep, TurnStep); }
-                yaw = Damp(yaw, face, ref yawVel, 0.26f, dt);
-                drop = Damp(drop, t.drop, ref dropVel, 0.2f, dt);
-                lean = Damp(lean, t.lean, ref leanVel, 0.2f, dt);
-                twist = Damp(twist, t.twist, ref twistVel, 0.22f, dt);
-                Feet(dt, t, face);
-                placed = true;
-
-                float y = yaw * Mathf.Deg2Rad;
-                Vector3 U = st.up, F = st.Dir(new Vector3(Mathf.Sin(y), 0f, Mathf.Cos(y))), R = st.Dir(new Vector3(Mathf.Cos(y), 0f, -Mathf.Sin(y)));
-                Vector2 mid = (leftFoot.at + rightFoot.at) * 0.5f;
-                Vector3 stand = st.W(new Vector3(mid.x, 0f, mid.y));
-                rig.Begin(stand, F, U);
-                rideAt = st.Loc(rig.figure.transform.position);
-                rideRot = Quaternion.Inverse(st.ShipRot) * rig.figure.transform.rotation;
-
-                // from foot to foot now and then; breathing
-                if (now >= nextShift)
-                {
-                    double r = rng.NextDouble();
-                    weightTo = r < 0.4 ? -1f : r < 0.8 ? 1f : 0f;
-                    nextShift = now + Rand(5f, 13f);
-                }
-                bool walking = leftFoot.Stepping || rightFoot.Stepping;
-                float busy = Mathf.Clamp01(Mathf.Abs(t.drop - drop) * 8f + Mathf.Abs(t.lean - lean) / 15f);
-                weight = Damp(weight, walking ? (leftFoot.Stepping ? 0.7f : -0.7f) : weightTo * (1f - busy), ref weightVel, walking ? 0.12f : 0.9f, dt);
-                breath += dt * 1.9f;
-
-                // the hips: over the feet, lowered until both legs reach; back a little as he leans; after hands that fall short
-                float ln = lean * Mathf.Deg2Rad;
-                Vector3 shift = -F * (0.10f * Mathf.Sin(ln)) + R * (0.035f * weight) + st.Dir(new Vector3(pull.x, 0f, pull.z));
-                Vector3 aL = Ankle(st, rig.leftLeg, leftFoot, U), aR = Ankle(st, rig.rightLeg, rightFoot, U);
-                float d = Mathf.Max(Mathf.Min(drop - pull.y, rig.hipHeight - (t.heel > 0f ? 0.32f : 0.15f)), 0f);   // no hand pulls him through the deck
-                d = Mathf.Max(d, Need(rig.leftLeg, aL, shift, U), Need(rig.rightLeg, aR, shift, U));
-                rig.hips.position += shift - U * d;
-                rig.hips.rotation = Quaternion.AngleAxis(lean * 0.22f, R) * Quaternion.AngleAxis(-2.5f * weight, F) * rig.hips.rotation;
-                Vector3 lat = -R;
-                Leg(st, rig.leftLeg, leftFoot, aL, U);
-                Leg(st, rig.rightLeg, rightFoot, aR, U);
-
-                // the spine: forward, round, against the heel, breathing
-                var upright = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(U, Vector3.up), Balance);
-                if (rig.spine != null) rig.spine.rotation = Quaternion.AngleAxis(lean * 0.30f, R) * Quaternion.AngleAxis(2.5f * weight, F) * upright * rig.spine.rotation;
-                if (rig.spine1 != null) rig.spine1.rotation = Quaternion.AngleAxis(twist * 0.5f, U) * Quaternion.AngleAxis(lean * 0.26f, R) * rig.spine1.rotation;
-                if (rig.spine2 != null) rig.spine2.rotation = Quaternion.AngleAxis(twist * 0.5f, U) * Quaternion.AngleAxis(lean * 0.22f + 0.7f * Mathf.Sin(breath), R) * rig.spine2.rotation;
-
-                // the head: to what he looks at, as far as a neck goes
-                if (rig.head != null && rig.Level < Crew.Coarse)   // farther off he is a few pixels: the head goes with the back
-                {
-                    Vector3 to = st.W(t.look) - rig.head.position;
-                    float lx = Vector3.Dot(to, R), ly = Vector3.Dot(to, U), lz = Vector3.Dot(to, F);
-                    float wantYaw = Mathf.Clamp(Mathf.Atan2(lx, lz) * Mathf.Rad2Deg - twist, -72f, 72f);
-                    float wantPitch = Mathf.Clamp(-Mathf.Atan2(ly, Mathf.Sqrt(lx * lx + lz * lz)) * Mathf.Rad2Deg - lean, -50f, 35f);
-                    if (dt <= 1e-5f) { lookYaw = wantYaw; lookPitch = wantPitch; }
-                    lookYaw = Damp(lookYaw, wantYaw, ref lookYawVel, 0.3f, dt);
-                    lookPitch = Damp(lookPitch, wantPitch, ref lookPitchVel, 0.3f, dt);
-                    if (rig.neck != null) rig.neck.rotation = Quaternion.AngleAxis(lookYaw * 0.4f, U) * Quaternion.AngleAxis(lookPitch * 0.4f, R) * rig.neck.rotation;
-                    rig.head.rotation = Quaternion.AngleAxis(lookYaw * 0.6f, U) * Quaternion.AngleAxis(lookPitch * 0.6f, R) * rig.head.rotation;
-                }
-
-                // the arms
-                var gunArm = side > 0f ? rig.left : rig.right; var farArm = side > 0f ? rig.right : rig.left;
-                var gunState = side > 0f ? leftHand : rightHand; var farState = side > 0f ? rightHand : leftHand;
-                t.gunHand.p = OwnPlace(t, t.gunHand, mid); t.farHand.p = OwnPlace(t, t.farHand, mid);
-                Vector3 miss = Arm(st, gunArm, t.gunHand, gunState, dt, F, lat, U) + Arm(st, farArm, t.farHand, farState, dt, F, lat, U);
-                Vector3 local = new Vector3(Vector3.Dot(miss, st.right), Vector3.Dot(miss, st.up), Vector3.Dot(miss, st.outw));
-                pull = pull * Mathf.Exp(-2.5f * dt) + local * (1f - Mathf.Exp(-25f * dt));
-                var along = Vector2.ClampMagnitude(new Vector2(pull.x, pull.z), 0.22f);
-                pull = new Vector3(along.x, Mathf.Clamp(pull.y, -0.22f, 0.05f), along.y);
-            }
-
-            /// <summary>A place on his body, said as if he already stood where he is wanted: to where he stands now.</summary>
-            Vector3 OwnPlace(in Target t, in HandT h, Vector2 mid)
-            {
-                if (!h.own) return h.p;
-                Vector3 d = Quaternion.AngleAxis(yaw - t.yaw, Vector3.up) * new Vector3(h.p.x - t.spot.x, 0f, h.p.z - t.spot.y);
-                return new Vector3(mid.x + d.x, h.p.y, mid.y + d.z);
-            }
-
-            // ------------------------------------------------------------ the feet: they step after the place he is wanted at
-
-            const float TurnStep = 60f;         // degrees
-            const float WalkWide = 0.05f;       // m: half the spread of a walking man's feet
-
-            void Feet(float dt, in Target t, float face)
-            {
-                float y = face * Mathf.Deg2Rad;
-                Vector2 f = new Vector2(Mathf.Sin(y), Mathf.Cos(y)), r = new Vector2(Mathf.Cos(y), -Mathf.Sin(y));
-                float lead = side > 0f ? 1f : -1f;      // facing out the gun is on his left if he stands to its right: that foot leads
-                // who walks the way he faces, in no hurry, sets his feet near one line, toes ahead; to stand he spreads them again
-                float walk = t.walk;
-                if (placed && t.calm)
-                {
-                    Vector2 go = t.spot - (leftFoot.at + rightFoot.at) * 0.5f;
-                    walk = Mathf.Max(walk, Mathf.InverseLerp(0.25f, 0.6f, go.magnitude) * Mathf.Abs(Vector2.Dot(go.normalized, f)));
-                }
-                float wide = Mathf.Lerp(t.wide, Mathf.Min(t.wide, WalkWide), walk), splay = Mathf.Lerp(9f, 3f, walk);
-                Vector2 spot = t.spot + f * (0.13f * t.walk);   // pacing, the foot lands ahead of him
-                Vector2 wantL = spot - r * wide + f * (t.lunge * 0.5f * lead), wantR = spot + r * wide - f * (t.lunge * 0.5f * lead);
-                float yawL = face - splay, yawR = face + splay;
-                leftFoot.heel = Mathf.MoveTowards(leftFoot.heel, lead > 0f ? 0f : t.heel, dt * 120f); rightFoot.heel = Mathf.MoveTowards(rightFoot.heel, lead > 0f ? t.heel : 0f, dt * 120f);
-                if (!placed)
-                {
-                    leftFoot.at = wantL; rightFoot.at = wantR; leftFoot.yaw = yawL; rightFoot.yaw = yawR;
-                    leftFoot.heel = lead > 0f ? 0f : t.heel; rightFoot.heel = lead > 0f ? t.heel : 0f;
-                    return;
-                }
-                if (!leftFoot.Stepping && !rightFoot.Stepping)
-                {
-                    float eL = (wantL - leftFoot.at).magnitude + Mathf.Abs(yawL - leftFoot.yaw) / 90f * 0.25f;
-                    float eR = (wantR - rightFoot.at).magnitude + Mathf.Abs(yawR - rightFoot.yaw) / 90f * 0.25f;
-                    if (Mathf.Max(eL, eR) > Mathf.Lerp(0.09f, 0.26f, t.walk))
-                    {
-                        if (eL >= eR) Start(leftFoot, wantL, yawL, t.walk); else Start(rightFoot, wantR, yawR, t.walk);
-                    }
-                }
-                Advance(leftFoot, dt); Advance(rightFoot, dt);
-            }
-
-            static void Start(Foot foot, Vector2 want, float wantYaw, float pacing)
-            {
-                Vector2 go = want - foot.at;
-                float far = go.magnitude;
-                // a stride is no longer than a man's: the rest is the next step's
-                const float Stride = 0.8f;
-                float k = far > Stride ? Stride / far : 1f;
-                foot.from = foot.at; foot.to = foot.at + go * k;
-                foot.yawFrom = foot.yaw; foot.yawTo = Mathf.Lerp(foot.yaw, wantYaw, k);
-                foot.dur = Mathf.Lerp(0.2f, 0.3f, Mathf.Clamp01(far * k / Stride)) * (far > Stride ? 0.85f : 1f);
-                foot.dur = Mathf.Lerp(foot.dur, 0.45f, pacing);   // no hurry
-                foot.stepT = 0f;
-            }
-
-            static void Advance(Foot foot, float dt)
-            {
-                if (!foot.Stepping) return;
-                foot.stepT += dt / foot.dur;
-                float e = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(foot.stepT));
-                foot.at = Vector2.Lerp(foot.from, foot.to, e); foot.yaw = Mathf.Lerp(foot.yawFrom, foot.yawTo, e);
-                if (foot.stepT >= 1f) foot.stepT = -1f;
-            }
-
-            /// <summary>Degrees this heel is up now: as the pose wants, and off the toes in a step.</summary>
-            static float HeelOf(Foot foot) => foot.heel + (foot.Stepping ? 20f * Mathf.Sin(Mathf.PI * Mathf.Clamp01(foot.stepT)) : 0f);
-
-            static Vector3 Toes(Station st, Foot foot) { float y = foot.yaw * Mathf.Deg2Rad; return st.Dir(new Vector3(Mathf.Sin(y), 0f, Mathf.Cos(y))); }
-
-            Vector3 Ankle(Station st, CrewRig.Leg leg, Foot foot, Vector3 U)
-            {
-                float up = foot.Stepping ? 0.07f * Mathf.Sin(Mathf.PI * Mathf.Clamp01(foot.stepT)) : 0f;
-                return st.W(new Vector3(foot.at.x, rig.ankleHeight + up, foot.at.y)) + CrewRig.HeelShift(leg, HeelOf(foot), Toes(st, foot), U);
-            }
-
-            /// <summary>Metres the hips must come down for this leg to reach its ankle.</summary>
-            float Need(CrewRig.Leg leg, Vector3 ankle, Vector3 shift, Vector3 U)
-            {
-                Vector3 hip = leg.upper.position + shift, to = ankle - hip;
-                float downNow = -Vector3.Dot(to, U);
-                float flat = (to + U * downNow).magnitude, reach = leg.Length * 0.992f;
-                float can = Mathf.Sqrt(Mathf.Max(0.01f, reach * reach - flat * flat));
-                return Mathf.Max(0f, downNow - can);
-            }
-
-            /// <summary>The knee goes where the toes point, no farther out (#240).</summary>
-            void Leg(Station st, CrewRig.Leg leg, Foot foot, Vector3 ankle, Vector3 U) =>
-                rig.Plant(leg, ankle, Toes(st, foot), Quaternion.AngleAxis(foot.yaw - yaw, U), HeelOf(foot));
-
-            // ------------------------------------------------------------ an arm
-
-            Vector3 Arm(Station st, CrewRig.Arm a, in HandT h, HandState hs, float dt, Vector3 F, Vector3 lat, Vector3 U)
-            {
-                Vector3 S = a.upper.position;
-                Vector3 wrist = S - U * (a.Length * 0.96f) + lat * (a.side * 0.07f) + F * 0.05f;
-                Vector3 d = F, n = -U; float wantGrip = 0f;
-                if (h.mode == Mode.Point) wrist = st.W(h.p);
-                else if (h.mode == Mode.Grip)
-                {
-                    Vector3 G = st.W(h.p), ax = st.Dir(h.axis).normalized;
-                    d = (G - S).normalized * 0.5f + F * 0.5f; d = d - ax * Vector3.Dot(d, ax);
-                    d = d.sqrMagnitude > 1e-6f ? d.normalized : Vector3.Cross(ax, U).normalized;
-                    n = Vector3.Cross(ax, d).normalized;
-                    if (Vector3.Dot(n, st.Dir(h.palm)) < 0f) n = -n;
-                    wrist = G - d * 0.085f - n * 0.035f; wantGrip = 1f;
-                }
-                if (h.turned)
-                {
-                    Vector3 inward = -lat * a.side;
-                    d = (inward * h.fingers.x + U * h.fingers.y + F * h.fingers.z).normalized; n = (inward * h.faces.x + U * h.faces.y + F * h.faces.z).normalized; wantGrip = 1f;
-                }
-                else if (h.mode == Mode.Knee)
-                {
-                    wrist = (a.side > 0f ? rig.leftLeg : rig.rightLeg).mid + U * 0.09f - F * 0.06f;
-                    d = (F - U * 0.5f).normalized; n = -(U + F * 0.5f).normalized; wantGrip = 1f;
-                }
-                Vector3 local = st.Loc(wrist);
-                if (!hs.init || dt <= 1e-5f) { hs.cur = local; hs.init = true; }
-                else hs.cur = Vector3.SmoothDamp(hs.cur, local, ref hs.vel, h.snap, Mathf.Infinity, dt);
-                hs.grip = Mathf.MoveTowards(hs.grip, wantGrip, dt / 0.2f);
-                hs.curl = Mathf.MoveTowards(hs.curl, h.curl, dt / 0.15f);
-                Vector3 pole = lat * (a.side * 0.9f) + F * (h.ahead ? 0.5f : -0.25f) - U;
-                Vector3 miss = rig.Reach(a, st.W(hs.cur), pole);
-                if (hs.grip > 0f) rig.Turn(a, d, n, hs.grip);
-                rig.Grip(a, hs.curl);
-                if (h.mode == Mode.Hang || h.mode == Mode.Knee || h.own) return Vector3.zero;
-                if (h.mode == Mode.Grip) gap = Mathf.Max(gap, miss.magnitude);
-                return miss;
-            }
         }
 
         // ============================================================================================ what they hold
 
-        /// <summary>Staffs, ropes, a cartridge, a shot: rods and balls of three plain materials, all of a ship in a few instanced draws.</summary>
-        public class Gear
-        {
-            public const int Wood = 0, Hemp = 1, Iron = 2;
-            static readonly Color[] Colours = { new Color(0.30f, 0.21f, 0.13f), new Color(0.62f, 0.54f, 0.40f), new Color(0.07f, 0.07f, 0.075f) };
-            static Mesh rod, ball;
-            static readonly Material[] materials = new Material[3];
-            readonly List<Matrix4x4>[] rods = { new List<Matrix4x4>(), new List<Matrix4x4>(), new List<Matrix4x4>() };
-            readonly List<Matrix4x4> balls = new List<Matrix4x4>();
-            readonly List<GameObject> objects = new List<GameObject>();
-            Matrix4x4[] buffer = new Matrix4x4[64];
-
-            public void Clear() { foreach (var l in rods) l.Clear(); balls.Clear(); }
-
-            public void Rod(Vector3 a, Vector3 b, float radius, int material)
-            {
-                Vector3 d = b - a; float len = d.magnitude;
-                if (len < 1e-4f) return;
-                rods[material].Add(Matrix4x4.TRS(a, Quaternion.FromToRotation(Vector3.up, d / len), new Vector3(radius, len, radius)));
-            }
-
-            public void Ball(Vector3 at, float radius) => balls.Add(Matrix4x4.TRS(at, Quaternion.identity, Vector3.one * radius));
-
-            static void Ensure()
-            {
-                if (rod == null) { rod = CrewShadows.RodMesh(8); ball = BallMesh(8, 6); }
-                if (materials[0] != null) return;
-                var like = Resources.Load<Material>("Crew/Gunner_Mat");
-                for (int i = 0; i < 3; i++)
-                {
-                    // the figures' own material, plain: its shader is in the build for certain
-                    var m = like != null ? new Material(like) : new Material(Shader.Find("Universal Render Pipeline/Lit"));
-                    m.name = "CrewGear" + i; m.hideFlags = HideFlags.HideAndDontSave;
-                    m.SetTexture("_BaseMap", Texture2D.whiteTexture); m.SetTexture("_BumpMap", Texture2D.normalTexture);
-                    m.SetColor("_BaseColor", Colours[i]); m.SetFloat("_Smoothness", i == Iron ? 0.35f : 0.1f);
-                    m.enableInstancing = true;
-                    materials[i] = m;
-                }
-            }
-
-            public void Draw(Bounds bounds, bool asObjects)
-            {
-                Ensure();
-                if (asObjects) { AsObjects(); return; }
-                for (int i = 0; i < 3; i++) Instanced(rods[i], rod, materials[i], bounds);
-                Instanced(balls, ball, materials[Iron], bounds);
-            }
-
-            void Instanced(List<Matrix4x4> list, Mesh mesh, Material material, Bounds bounds)
-            {
-                if (list.Count == 0) return;
-                if (buffer.Length < list.Count) buffer = new Matrix4x4[Mathf.NextPowerOfTwo(list.Count)];
-                list.CopyTo(buffer);
-                var rp = new RenderParams(material) { worldBounds = bounds, shadowCastingMode = ShadowCastingMode.Off, receiveShadows = true, lightProbeUsage = LightProbeUsage.Off };
-                Graphics.RenderMeshInstanced(rp, mesh, 0, buffer, list.Count);
-            }
-
-            void AsObjects()
-            {
-                int n = 0;
-                void Put(Matrix4x4 m, Mesh mesh, Material material)
-                {
-                    if (n == objects.Count)
-                    {
-                        var go = new GameObject("~gear") { hideFlags = HideFlags.HideAndDontSave };
-                        go.AddComponent<MeshFilter>(); go.AddComponent<MeshRenderer>();
-                        objects.Add(go);
-                    }
-                    var o = objects[n++];
-                    o.SetActive(true);
-                    o.GetComponent<MeshFilter>().sharedMesh = mesh; o.GetComponent<MeshRenderer>().sharedMaterial = material;
-                    o.transform.SetPositionAndRotation(m.GetColumn(3), m.rotation); o.transform.localScale = m.lossyScale;
-                }
-                for (int i = 0; i < 3; i++) foreach (var m in rods[i]) Put(m, rod, materials[i]);
-                foreach (var m in balls) Put(m, ball, materials[Iron]);
-                for (int i = n; i < objects.Count; i++) objects[i].SetActive(false);
-            }
-
-            public void Hide() { foreach (var o in objects) if (o != null) o.SetActive(false); }
-
-            public void Destroy()
-            {
-                foreach (var o in objects) if (o != null) { if (Application.isPlaying) UnityEngine.Object.Destroy(o); else UnityEngine.Object.DestroyImmediate(o); }
-                objects.Clear();
-            }
-
-            static Mesh BallMesh(int around, int down)
-            {
-                var v = new List<Vector3>(); var tri = new List<int>();
-                for (int j = 0; j <= down; j++)
-                    for (int i = 0; i <= around; i++)
-                    {
-                        float a = i * Mathf.PI * 2f / around, b = j * Mathf.PI / down;
-                        v.Add(new Vector3(Mathf.Sin(b) * Mathf.Cos(a), Mathf.Cos(b), Mathf.Sin(b) * Mathf.Sin(a)));
-                    }
-                for (int j = 0; j < down; j++)
-                    for (int i = 0; i < around; i++)
-                    {
-                        int k = j * (around + 1) + i;
-                        tri.AddRange(new[] { k, k + 1, k + around + 1, k + 1, k + around + 2, k + around + 1 });
-                    }
-                var m = new Mesh { name = "CrewBall", hideFlags = HideFlags.HideAndDontSave };
-                m.SetVertices(v); m.SetNormals(v); m.SetTriangles(tri, 0); m.RecalculateBounds();
-                return m;
-            }
-        }
     }
 }

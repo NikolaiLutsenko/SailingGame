@@ -529,6 +529,7 @@ namespace SailingGame.Core
                     {
                         foreach (var c in FindObjectsByType<ShipGunCrews>(FindObjectsSortMode.None)) monitor.Note($"[crew] {show}: {c.name} {c.MenShown} figures");
                         foreach (var c in FindObjectsByType<ShipHelmsman>(FindObjectsSortMode.None)) monitor.Note($"[crew] {show}: {c.name} {c.MenShown} helmsmen");
+                        foreach (var c in FindObjectsByType<ShipSailCrews>(FindObjectsSortMode.None)) monitor.Note($"[crew] {show}: {c.name} {c.MenShown} men at the sails' ropes");
                         Crew.SweepShow = Crew.Sweep.Game;
                     },
                 });

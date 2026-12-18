@@ -145,14 +145,17 @@ namespace SailingGame.EditorTools
                     c.backMetres = cannons.BackAt(c.sinceShot, c.left) * cannons.RunIn(i);
                     return c;
                 }
-                crews.Tick(0f, ship.transform.position, Cycle);
+                // the men at the sails' ropes stand among them (ShipSailCrews, M3.19)
+                var sailors = ship.AddComponent<ShipSailCrews>();
+                System.Func<int, int> canvas = _ => mode == "fight" ? 1 : 0;
+                crews.Tick(0f, ship.transform.position, Cycle); sailors.Tick(0f, ship.transform.position, canvas);
                 var hips = new List<Transform>();
                 foreach (var b in Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None))
-                    if (b.root.name.StartsWith("gunner") && (b.name == "Hips" || b.name.EndsWith(":Hips"))) hips.Add(b);
+                    if ((b.root.name.StartsWith("gunner") || b.root.name.StartsWith("sailhand")) && (b.name == "Hips" || b.name.EndsWith(":Hips"))) hips.Add(b);
                 var pairs = new Dictionary<(int, int), (int n, float least, float at)>(); int steps = 0;
                 for (; t < length; t += Step)
                 {
-                    crews.Tick(Step, ship.transform.position, Cycle);
+                    crews.Tick(Step, ship.transform.position, Cycle); sailors.Tick(Step, ship.transform.position, canvas);
                     if (t < 1f) continue;
                     steps++;
                     for (int a = 0; a < hips.Count; a++)
@@ -172,7 +175,13 @@ namespace SailingGame.EditorTools
                 for (int i = 0; i < Mathf.Min(6, worst.Count); i++)
                     text.Append($"; {hips[worst[i].Key.Item1].root.name} + {hips[worst[i].Key.Item2].root.name} {worst[i].Value.n * Step:F0} s, least {worst[i].Value.least * 100f:F0} cm");
                 Debug.Log(text.ToString());
-                foreach (var h in hips) Object.DestroyImmediate(h.root.gameObject);
+                foreach (var w in worst)
+                {
+                    string a = hips[w.Key.Item1].root.name, b = hips[w.Key.Item2].root.name;
+                    if (a.StartsWith("sailhand") || b.StartsWith("sailhand")) Debug.Log($"[CrewPreview] spacing {ship.name} {mode}: {a} + {b} {w.Value.n * Step:F1} s, least {w.Value.least * 100f:F0} cm");
+                }
+                sailors.Remove(); Object.DestroyImmediate(sailors);
+                foreach (var h in hips) if (h != null) Object.DestroyImmediate(h.root.gameObject);
                 Object.DestroyImmediate(crews);
             }
             ShipGunCrews.ShowAct = null;
@@ -309,6 +318,131 @@ namespace SailingGame.EditorTools
             foreach (var r in Object.FindObjectsByType<SkinnedMeshRenderer>(FindObjectsInactive.Include, FindObjectsSortMode.None))
                 if (r != null && r.transform.root.name.StartsWith("gunner")) Object.DestroyImmediate(r.transform.root.gameObject);   // no OnDestroy in the editor
             Object.DestroyImmediate(crews); Object.DestroyImmediate(floor); cam.targetTexture = null; Object.DestroyImmediate(go); rt.Release();
+        }
+
+        // ------------------------------------------------------------------ the men at the sails' ropes (Ship/ShipSailCrews, M3.19)
+
+        /// <summary>
+        /// Every ship: each man at work and standing by, close by, and the whole deck, with the men of the guns in their places;
+        /// the ship of -crewShip also a film of two men while sail is set and taken in. Into Screenshots/auto/sailcrews/ship name.
+        /// </summary>
+        public static void Sails()
+        {
+            string want = "Ajax";
+            var args = System.Environment.GetCommandLineArgs();
+            for (int i = 0; i + 1 < args.Length; i++) if (args[i] == "-crewShip") want = args[i + 1];
+            EditorSceneManager.OpenScene(GraphicsTestSceneBuilder.ScenePath);
+            var window = Object.FindFirstObjectByType<SailingGame.UI.ShipSelectWindow>(FindObjectsInactive.Include);
+            foreach (var e in window.ships)
+            {
+                if (e.player == null) continue;
+                foreach (var o in window.ships) if (o.player != null) o.player.gameObject.SetActive(o == e);
+                FilmSails(e.player.gameObject, e.player.name.IndexOf(want, System.StringComparison.OrdinalIgnoreCase) >= 0);
+            }
+        }
+
+        /// <summary>The places found anew, the pictures and the spacing, in one start of Unity.</summary>
+        public static void SailsAll() { SailRopeLeadsBuilder.Batch(); Sails(); Spacing(); }
+
+        static void FilmSails(GameObject ship, bool film)
+        {
+            Crew.AsObjects = true;
+            var cannons = ship.GetComponentInChildren<ShipCannons>();
+            var guns = cannons != null ? cannons.gameObject.AddComponent<ShipGunCrews>() : null;
+            GunCycle Idle(int i) => new GunCycle { sinceShot = float.PositiveInfinity, firesIn = float.NaN, served = true };
+            var men = ship.AddComponent<ShipSailCrews>();
+            int go = 0; float t = 0f; Vector3 eye = ship.transform.position;
+            men.Tick(0f, eye, _ => go);
+            if (guns != null) guns.Tick(0f, eye, Idle);
+            if (men.Count == 0) { Debug.Log($"[CrewPreview] {ship.name}: no men at the sails' ropes"); return; }
+            string dir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "Screenshots", "auto", "sailcrews", ship.name));
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            Directory.CreateDirectory(dir);
+            var lamp = new GameObject("~CrewCam"); var cam = lamp.AddComponent<Camera>();
+            if (Camera.main != null && Camera.main != cam) cam.CopyFrom(Camera.main);
+            cam.fieldOfView = 40f; cam.nearClipPlane = 0.05f;
+            var rt = new RenderTexture(W, H, 24); cam.targetTexture = rt;
+            var tex = new Texture2D(W, H, TextureFormat.RGB24, false);
+            // several pictures in one editor frame would all show the first skinning: baked copies are drawn instead
+            var copies = new Dictionary<SkinnedMeshRenderer, (Mesh mesh, GameObject copy)>();
+            void Bake()
+            {
+                foreach (var r in Object.FindObjectsByType<SkinnedMeshRenderer>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                {
+                    if (!r.transform.root.name.StartsWith("gunner") && !r.transform.root.name.StartsWith("sailhand")) continue;
+                    if (!copies.TryGetValue(r, out var c))
+                    {
+                        c = (new Mesh(), new GameObject("~baked"));
+                        c.copy.AddComponent<MeshFilter>().sharedMesh = c.mesh;
+                        var mr = c.copy.AddComponent<MeshRenderer>(); mr.sharedMaterial = r.sharedMaterial; mr.shadowCastingMode = r.shadowCastingMode;
+                        copies[r] = c; r.forceRenderingOff = true;
+                    }
+                    bool on = r.enabled && r.gameObject.activeInHierarchy;
+                    c.copy.SetActive(on);
+                    if (!on) continue;
+                    r.BakeMesh(c.mesh, true);
+                    c.copy.transform.SetPositionAndRotation(r.transform.position, r.transform.rotation); c.copy.transform.localScale = r.transform.lossyScale;
+                }
+            }
+            void Shot(string name, Vector3 from, Vector3 to)
+            {
+                lamp.transform.SetPositionAndRotation(from, Quaternion.LookRotation(to - from, ship.transform.up));
+                cam.Render();
+                RenderTexture.active = rt; tex.ReadPixels(new Rect(0, 0, W, H), 0, 0); tex.Apply(); RenderTexture.active = null;
+                File.WriteAllBytes(Path.Combine(dir, name + ".png"), tex.EncodeToPNG());
+            }
+            void Man(string name, int k)
+            {
+                var p = men.PlaceOf(k);
+                Shot($"{name}_{k:D2}_back", p.W(new Vector3(1.7f, 2.3f, -2.6f)), p.W(new Vector3(0f, 1f, 0.1f)));
+                Shot($"{name}_{k:D2}_side", p.W(new Vector3(-2.7f, 1.7f, 0.3f)), p.W(new Vector3(0f, 1f, 0.1f)));
+            }
+            float worst = 0f; string who = ""; int loose = 0, steps = 0;
+            void Run(float until, System.Action<int> each = null)
+            {
+                for (int i = 0; t < until; i++)
+                {
+                    men.Tick(1f / Sim, eye, _ => go);
+                    if (guns != null && i % 4 == 0) guns.Tick(4f / Sim, eye, Idle);
+                    t += 1f / Sim; steps++;
+                    if (men.WorstGap > 0.03f) loose++;
+                    if (men.WorstGap > worst) { worst = men.WorstGap; who = $"{men.WorstWho} at {t:F1} s"; }
+                    each?.Invoke(i);
+                }
+            }
+            Run(2f); Bake();
+            for (int k = 0; k < men.Count; k++) Man("idle", k);
+            go = 1; Run(4.5f); Bake();
+            for (int k = 0; k < men.Count; k++) Man("set", k);
+            Vector3 up = ship.transform.up, bow = ship.transform.forward * ship.GetComponent<ShipHull>().bowSign, port = -Vector3.Cross(up, bow), mid = Vector3.zero;
+            for (int k = 0; k < men.Count; k++) mid += men.PlaceOf(k).O / men.Count;
+            Shot("deck_quarter", mid - bow * 26f + port * 15f + up * 16f, mid);
+            Shot("deck_beam", mid + port * 24f + up * 13f, mid);
+            Shot("deck_game", mid - bow * 36f + up * 17f, mid + up * 3f);
+            if (film)
+            {
+                int other = men.Count - 1, frame = 0;
+                for (int k = 0; k < men.Count; k++) if (men.PlaceOf(k).Loc(men.PlaceOf(0).O).magnitude > 6f) { other = k; break; }
+                t = 0f; go = 0;
+                var ends = new[] { 4f, 10f, 15f, 24f, 28f };
+                for (int part = 0; part < ends.Length; part++)
+                {
+                    go = part == 1 ? 1 : part == 3 ? -1 : 0;
+                    Run(ends[part], i =>
+                    {
+                        if (i % (Sim / PerSecond) != 0) return;
+                        Bake();
+                        foreach (int k in new[] { 0, other }) Man($"film_{frame:D3}", k);
+                        frame++;
+                    });
+                }
+            }
+            else { go = -1; Run(8f); }
+            Debug.Log($"[CrewPreview] {ship.name}: {men.Count} men at the sails' ropes, worst gap of a hand on its rope {worst * 100f:F1} cm ({who}), {loose} of {steps} steps over 3 cm");
+            foreach (var c in copies) { Object.DestroyImmediate(c.Value.copy); Object.DestroyImmediate(c.Value.mesh); }
+            men.Remove(); Object.DestroyImmediate(men);
+            if (guns != null) { guns.Clear(); Object.DestroyImmediate(guns); }
+            cam.targetTexture = null; Object.DestroyImmediate(lamp); rt.Release();
         }
 
         static GameObject OpenShip()
