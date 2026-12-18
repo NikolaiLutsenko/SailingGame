@@ -16,8 +16,15 @@ namespace SailingGame.Ship
         const float FadeEnd = 1500f;
         const float RetainDistance = 10f;
         const int OffscreenRetainFrames = 20;
-        static readonly int[] Resolutions = { 2048, 1024, 512, 256 };
-        static readonly float[] BlendStarts = { 200f, 600f, 900f };
+        // #250: the nearest map 1024, not 2048 to 200 m (the user, 2026-12-18): a quarter of the texels to fill and keep
+        static readonly int[] Resolutions = { 1024, 512, 256 };
+        static readonly float[] BlendStarts = { 600f, 900f };
+        // #250 (the maps cost the main thread 0.5 ms a frame in a duel, each caster a draw of its own): a ship's list of
+        // casters is made again CasterPace times a second, not every frame; another ship's map past RedrawNear m is
+        // drawn again every 2nd frame, past RedrawFar m every 3rd (the player's own ship: every frame). A map not drawn
+        // stays where it was drawn, in the world: the sails read it as it is, a frame or two old
+        const float CasterPace = 5f, RedrawNear = 200f, RedrawFar = 600f;
+        static int shipCount;
 
         static readonly int CameraEnabledId = Shader.PropertyToID("_LocalSailShadowCameraEnabled");
         static readonly int MapId = Shader.PropertyToID("_LocalSailShadowMap");
@@ -95,10 +102,14 @@ namespace SailingGame.Ship
             {
                 state.Distance = Vector3.Distance(eye, state.Ship.transform.position);
                 state.IsPlayer = player != null && player.transform == state.Ship.transform;
-                if (state.Distance < FadeEnd && state.HasVisibleSails(camera.cullingMask) && state.PrepareCasters(towardSun))
+                if (state.Distance < FadeEnd && state.HasVisibleSails(camera.cullingMask))
                 {
-                    Visible.Add(state);
-                    continue;
+                    if (state.KeepsItsMap()) continue;
+                    if (state.PrepareCasters(towardSun))
+                    {
+                        Visible.Add(state);
+                        continue;
+                    }
                 }
                 state.ClearReceiver();
                 if (state.Distance > FadeEnd + RetainDistance ||
@@ -173,7 +184,25 @@ namespace SailingGame.Ship
             public ShadowMap MainMap { get; private set; }
             public ShadowMap FarMap { get; private set; }
 
+            readonly int order = shipCount++;   // the ships take turns: not all redrawn in the same frame
+            int drawnFrame = -1000, drawnTier = -1;
+            bool drawnBlending;
+            float castersAt = float.NegativeInfinity;
+
             public ShipShadow(ShipSails ship) => Ship = ship;
+
+            /// <summary>Another ship far enough, her map drawn a frame or two ago for the same stretch of distance: not
+            /// drawn this frame.</summary>
+            public bool KeepsItsMap()
+            {
+                if (IsPlayer || !bound || MainMap == null || Distance <= RedrawNear) return false;
+                var (tier, blend) = SelectTier(Distance);
+                if (tier != drawnTier || blend > 0f != drawnBlending) return false;
+                int every = Distance > RedrawFar ? 3 : 2, frame = Time.frameCount;
+                if (frame - drawnFrame >= every || (frame + order) % every == 0) return false;
+                LastVisibleFrame = frame;
+                return true;
+            }
 
             public bool HasVisibleSails(int cullingMask)
             {
@@ -186,6 +215,9 @@ namespace SailingGame.Ship
 
             public bool PrepareCasters(Vector3 towardSun)
             {
+                float now = Time.unscaledTime;
+                if (Casters.Count > 0 && now >= castersAt && now - castersAt < 1f / CasterPace) return true;
+                castersAt = now;
                 Casters.Clear();
                 float sailBottom = float.PositiveInfinity;
                 foreach (var sail in Ship.SailRenderers)
@@ -230,6 +262,7 @@ namespace SailingGame.Ship
                 TowardSun = towardSun;
                 var (tier, blend) = SelectTier(Distance);
                 bool blending = blend > 0f;
+                drawnFrame = Time.frameCount; drawnTier = tier; drawnBlending = blending;
                 MainMap = maps[tier] ??= new ShadowMap(Resolutions[tier]);
                 FarMap = blending ? (maps[tier + 1] ??= new ShadowMap(Resolutions[tier + 1])) : null;
 
@@ -338,7 +371,8 @@ namespace SailingGame.Ship
                 cmd.SetGlobalVector(BiasId, new Vector4(-0.02f, -0.05f, 0f, 0f));
                 cmd.SetGlobalDepthBias(1f, 2.5f);
                 foreach (var draw in data.casters)
-                    cmd.DrawRenderer(draw.renderer, draw.material, draw.submesh, draw.pass);
+                    if (draw.renderer != null && draw.material != null)   // the list is up to 1 / CasterPace s old: a part may be gone
+                        cmd.DrawRenderer(draw.renderer, draw.material, draw.submesh, draw.pass);
                 cmd.SetGlobalDepthBias(0f, 0f);
                 cmd.SetViewProjectionMatrices(data.cameraView, data.cameraProjection);
             }
