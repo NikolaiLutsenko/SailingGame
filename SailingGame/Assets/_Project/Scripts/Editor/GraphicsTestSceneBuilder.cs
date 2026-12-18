@@ -56,7 +56,7 @@ namespace SailingGame.EditorTools
 
         static void BuildFrigateRig(GameObject ship, ShipHull hull)
         {
-            SailRigBuilder.Build(ship, hull, FrigateRudder);
+            SailRigBuilder.Build(ship, hull, FrigateRudder, helmSpec: FrigateHelm);
             // The model's two capstans have no bars: add them (drumheads measured from the model, mesh space)
             var model = ship.transform.Find("Model");
             var modelFilter = model != null ? model.GetComponentInChildren<MeshFilter>() : null;
@@ -203,7 +203,16 @@ namespace SailingGame.EditorTools
         public const string GameScenePath = "Assets/_Project/Scenes/Game.unity";
         /// <summary>Aim overlay and spray materials: made once per scene build (every ship refers to the same ones).</summary>
         static bool sharedMaterialsMade;
-        public static string ScenePath => GameScenePath;
+        static string checkScenePath;
+        public static string ScenePath => checkScenePath ?? GameScenePath;
+
+        internal static void CreateRig228CheckScene(string path)
+        {
+            checkScenePath = path;
+            try { Create(false); }
+            finally { checkScenePath = null; }
+        }
+
         static string ShipPath => Profile.modelPath;
         static float ShipDraft => Profile.draft;
         static float ShipFreeboardToDeck => Profile.freeboardToDeck;
@@ -253,6 +262,14 @@ namespace SailingGame.EditorTools
             hingeBottom = new Vector2(21.375f, -4.08f),
             hingeTop = new Vector2(22.08f, 1.67f),
             headTop = 2.30f,
+        };
+
+        // Measured on the imported mesh, transformed into the frigate's ship space.
+        static readonly SailRigBuilder.HelmSpec FrigateHelm = new SailRigBuilder.HelmSpec
+        {
+            wheelAxle = new Vector3(-0.141f, 3.956f, -17.727f),
+            tiller = new Vector3(-0.142f, 3.736f, -20.564f),
+            aftGunStation = -19.45f,
         };
         // Waves come from this many degrees off the bow
         const float WaveAngleFromBow = 60f;
@@ -590,7 +607,8 @@ namespace SailingGame.EditorTools
 
             EditorSceneManager.SaveScene(scene, ScenePath);
             // the only scene of the game: File → Build uses it too
-            EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
+            if (checkScenePath == null)
+                EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
             Selection.activeGameObject = ocean;
             Debug.Log($"Game scene created: {ScenePath}. {weatherSky.Summary}");
         }

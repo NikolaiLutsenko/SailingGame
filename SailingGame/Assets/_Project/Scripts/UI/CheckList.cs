@@ -18,7 +18,7 @@ namespace SailingGame.UI
     {
         const string MessageControl = "checkMessage";
 
-        [Serializable] class Source { public string title; public string[] items; public ControlRequest[] controls; }
+        [Serializable] class Source { public string title; public string[] items; public ControlRequest[] controls; public bool rigTests; }
         [Serializable] class Item
         {
             public string text, state;
@@ -85,6 +85,7 @@ namespace SailingGame.UI
         static readonly List<ControlRequest> pendingControls = new List<ControlRequest>();
         static readonly HashSet<string> attachedControls = new HashSet<string>();
         static Result result;
+        static bool rigTests;
         static string resultPath, messagesPath, answersPath, controlsPath;
         static string draft = "", saveError = "";
         static long answersSize, controlsSize;
@@ -101,6 +102,7 @@ namespace SailingGame.UI
         static void Load()
         {
             result = null;
+            rigTests = false;
             Typing = false;
             scroll = Vector2.zero;
             draft = saveError = "";
@@ -118,6 +120,7 @@ namespace SailingGame.UI
             {
                 var source = JsonUtility.FromJson<Source>(File.ReadAllText(path));
                 if (source?.items == null || source.items.Length == 0) { Debug.LogWarning($"[CheckList] {path}: no items"); return; }
+                rigTests = source.rigTests;
                 result = new Result
                 {
                     runId = Guid.NewGuid().ToString("N"),
@@ -280,7 +283,7 @@ namespace SailingGame.UI
 
         static float HistoryHeight(float width, float lh)
         {
-            float h = 0f;
+            float h = rigTests ? lh * 5f : 0f;
             foreach (var item in result.items) h += RowHeight(item, width, lh) + item.controls.Count * (lh * 2f + 4f);
             for (int i = 0; i < result.messages.Count; i++)
             {
@@ -306,6 +309,11 @@ namespace SailingGame.UI
             scroll = GUI.BeginScrollView(history, scroll, new Rect(0f, 0f, inner, HistoryHeight(inner, lh)));
             Color keep = GUI.color;
             float y = 0f, bw = ButtonWidth(lh);
+            if (rigTests)
+            {
+                DrawRigTests(inner, lh);
+                y += lh * 5f;
+            }
             for (int i = 0; i < result.items.Length; i++)
             {
                 var item = result.items[i];
@@ -362,6 +370,44 @@ namespace SailingGame.UI
             Typing = GUI.GetNameOfFocusedControl() == MessageControl && GUIUtility.keyboardControl != 0;
             if (GUI.Button(new Rect(footerX, input.yMax + 6f, lh * 6f, lh * 1.3f), "Закрити гру", button)) Application.Quit();
             GUI.color = keep;
+        }
+
+        // Keep the #228 controls available while the mizzen corrections are being checked.
+        static void DrawRigTests(float width, float lh)
+        {
+            SailingGame.Ship.ShipMasts rig = null;
+            bool own = false;
+            foreach (var ship in SailingGame.Ship.ShipTeam.All)
+            {
+                if (ship.Hull == null || ship.Hull.shipClass != "AleksandrFrigate" ||
+                    !ship.TryGetComponent(out SailingGame.Ship.ShipMasts candidate)) continue;
+                rig = candidate;
+                own = ship.team == SailingGame.Ship.ShipTeam.PlayerTeam;
+                if (!own) break;
+            }
+
+            GUI.Label(new Rect(4f, 0f, width - 8f, lh), rig == null ? "Вибери «Олександра» для перевірки" :
+                own ? "Щогли свого «Олександра»" : "Щогли «Олександра»-мішені", wrap);
+            string[] names = { "Фок", "Грот", "Бізань" };
+            float column = (width - 8f) / 3f;
+            bool enabled = GUI.enabled;
+            for (int i = 0; i < names.Length; i++)
+            {
+                float x = 4f + i * column;
+                GUI.enabled = enabled && rig != null && i < rig.masts.Length;
+                GUI.Label(new Rect(x, lh, column, lh), names[i], wrap);
+                if (GUI.Button(new Rect(x, lh * 2f, column - 4f, lh), "Нахилити", button))
+                    rig.Lean(i, rig.transform.right);
+                if (GUI.Button(new Rect(x, lh * 3f, column - 4f, lh), "Зламати в основі", button))
+                    rig.Fall(i, rig.transform.right);
+            }
+            GUI.enabled = enabled && rig != null;
+            if (GUI.Button(new Rect(4f, lh * 4f, column * 2f - 4f, lh), "Відновити всі щогли", button))
+                rig.Restore();
+            if (GUI.Button(new Rect(4f + column * 2f, lh * 4f, column - 4f, lh), "Вітрила", button) &&
+                rig.TryGetComponent(out SailingGame.Ship.ShipSails sails))
+                sails.SetTier(SailingGame.Ship.ShipSails.TierCount);
+            GUI.enabled = enabled;
         }
 
         static void DrawControl(Rect row, ControlValue control)

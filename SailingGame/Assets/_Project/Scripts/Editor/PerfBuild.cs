@@ -40,6 +40,14 @@ namespace SailingGame.EditorTools
             EditorApplication.Exit(ok ? 0 : 1);
         }
 
+        public static void BuildRig228Check()
+        {
+            const string scene = "Assets/_Project/Scenes/Rig228Check.unity";
+            GraphicsTestSceneBuilder.CreateRig228CheckScene(scene);
+            bool ok = Build(scene, "Builds/Game", "", false, false);
+            EditorApplication.Exit(ok ? 0 : 1);
+        }
+
         static bool Build(string scenePath, string outputDir, string createMenu, bool dev, bool scriptsOnly)
         {
             if (EditorApplication.isPlaying)

@@ -70,7 +70,7 @@ namespace SailingGame.Ship
             for (int mast = 0; mast < masts.Length && mast < 10; mast++)
                 foreach (var go in masts[mast].rigging)
                 {
-                    if (go == null) continue;
+                    if (go == null || go.name == "JibLeads") continue;
                     foreach (var mf in go.GetComponentsInChildren<MeshFilter>(true)) TrackStandingRope(mf, mast, seen);
                 }
 
@@ -183,14 +183,30 @@ namespace SailingGame.Ship
             for (int i = 0; i < v.Length; i++) mask[i] = mask[root[i]];
             var layout = new RopeLayout { parts = mask };
             bool ownShrouds = at.name.StartsWith("Shrouds_", System.StringComparison.Ordinal)
-                || at.name.StartsWith("Ratlines_", System.StringComparison.Ordinal);
-            if (fixedRope) BuildFixedRopeEnds(layout, root, v, toShip, owner, ownShrouds);
+                || at.name.StartsWith("Ratlines_", System.StringComparison.Ordinal)
+                || (owner >= 0 && at.name == $"Rigging_Mast{owner + 1}");
+            if (fixedRope) BuildFixedRopeEnds(layout, root, v, toShip, owner, ownShrouds, at.name == "MizzenLeads");
             foreach (int bits in mask) layout.mask |= bits;
             return RopeParts[key] = layout;
         }
 
-        void BuildFixedRopeEnds(RopeLayout layout, int[] roots, Vector3[] vertices, Matrix4x4 toShip, int owner, bool ownShrouds)
+        void BuildFixedRopeEnds(RopeLayout layout, int[] roots, Vector3[] vertices, Matrix4x4 toShip, int owner,
+                                bool ownShrouds, bool mizzenLeads)
         {
+            int releaseMask = mizzenLeads && owner >= 0 ? 1 << (owner * 3) : 0;
+            var spar = releaseMask != 0 ? masts[owner].lowerSpars : null;
+            ShipSails.Sail sail = null;
+            if (spar != null && sails != null)
+                foreach (var candidate in sails.sails)
+                    if (candidate.kind == ShipSails.SailKind.Gaff && candidate.frame == spar)
+                    {
+                        sail = candidate;
+                        break;
+                    }
+            Matrix4x4 toHull = sail != null ? transform.worldToLocalMatrix * spar.localToWorldMatrix : Matrix4x4.identity;
+            Vector3 peak = sail != null ? toHull.MultiplyPoint3x4(sail.p2) : Vector3.zero;
+            Vector3 clew = sail != null ? toHull.MultiplyPoint3x4(sail.p3) : Vector3.zero;
+
             // Seek the two far ends of each connected rope. The span between them supplies a weight per vertex.
             int count = vertices.Length;
             var endA = (int[])roots.Clone();
@@ -219,16 +235,27 @@ namespace SailingGame.Ship
                 layout.along[i] = Mathf.Clamp01(Vector3.Dot(vertices[i] - a, span) / Mathf.Max(0.0001f, span.sqrMagnitude));
                 if (root != i) continue;
                 Vector3 shipA = toShip.MultiplyPoint3x4(a), shipB = toShip.MultiplyPoint3x4(b);
-                int pieceA = FixedRopePiece(shipA), pieceB = FixedRopePiece(shipB);
+                int pieceA = PieceAt(shipA), pieceB = PieceAt(shipB);
                 int fallback = UnresolvedRopeMask(owner, shipA, pieceA, ownShrouds)
                     | UnresolvedRopeMask(owner, shipB, pieceB, ownShrouds);
                 layout.ends[i] = new RopeEnds
                 {
-                    a = shipA, b = shipB, pieceA = pieceA, pieceB = pieceB, unresolvedMask = fallback,
+                    a = shipA, b = shipB, pieceA = pieceA, pieceB = pieceB, unresolvedMask = fallback | releaseMask,
                     localA = FixedRopeLocal(pieceA, shipA), localB = FixedRopeLocal(pieceB, shipB)
                 };
             }
+            if (releaseMask != 0)
+                for (int i = 0; i < layout.parts.Length; i++) layout.parts[i] |= releaseMask;
             BindShroudPanels(layout, vertices, toShip, owner, ownShrouds);
+
+            int PieceAt(Vector3 point)
+            {
+                const float tipDistanceSq = 0.65f * 0.65f;
+                if (sail != null && ((point - peak).sqrMagnitude < tipDistanceSq ||
+                                     (point - clew).sqrMagnitude < tipDistanceSq))
+                    return owner * 3;
+                return FixedRopePiece(point);
+            }
         }
 
         int UnresolvedRopeMask(int owner, Vector3 point, int piece, bool ownShrouds)

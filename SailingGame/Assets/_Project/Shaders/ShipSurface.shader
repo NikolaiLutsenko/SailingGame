@@ -34,6 +34,7 @@ Shader "SailingGame/ShipSurface"
 
         [Header(Hull Planking At The Waterline)]
         [Toggle] _HullWet ("Hull Planking", Float) = 0
+        _MastRime ("Mast rime around the spar", Range(0, 1)) = 0
         _WaterlineY ("Waterline (ship space)", Float) = 0
         _WetHeight ("Wet Band Height (m)", Range(0, 3)) = 1.1
         _WetDarken ("Wet Wood Brightness", Range(0, 1)) = 0.6

@@ -119,17 +119,19 @@ namespace SailingGame.EditorTools
                 }
                 if (s.kind == ShipSails.SailKind.Gaff)
                 {
+                    Vector3 clew = s.frame == null ? s.p3 :
+                        hull.transform.InverseTransformPoint(s.frame.TransformPoint(s.p3));
                     // Straight down to the deck; a clew on a boom needs none
-                    if (OnBoom(s.p3)) { Debug.Log($"[RopeLeads]   {s.name}: its clew is on a boom, no rope"); return; }
+                    if (OnBoom(clew)) { Debug.Log($"[RopeLeads]   {s.name}: its clew is on a boom, no rope"); return; }
                     // A clew out over the stern: to the taffrail (the aftmost of her under it, above the deck)
                     for (int k = 0; k < 80; k++)
                     {
-                        float z = s.p3.z + bow * 0.1f * k;
-                        if (!Top(body, hull.centerX, z, s.p3.y - 0.5f, out float y, out string on) || y < hull.deckY) continue;
+                        float z = clew.z + bow * 0.1f * k;
+                        if (!Top(body, hull.centerX, z, clew.y - 0.5f, out float y, out string on) || y < hull.deckY) continue;
                         Vector3 at = new Vector3(hull.centerX, y, z);
                         list.Add(new SailRopeLeads.Corner { sail = i, kind = SailRopeLeads.Kind.Deck, radius = 0.035f, end = at });
-                        Debug.Log($"[RopeLeads]   {s.name}: {at.ToString("F2")} on {on}; its clew {s.p3.ToString("F2")}");
-                        CheckPath(s.name, s.p3, at);
+                        Debug.Log($"[RopeLeads]   {s.name}: {at.ToString("F2")} on {on}; its clew {clew.ToString("F2")}");
+                        CheckPath(s.name, clew, at);
                         return;
                     }
                     Debug.LogWarning($"[RopeLeads]   {s.name}: no deck under its clew, no rope");
@@ -280,7 +282,7 @@ namespace SailingGame.EditorTools
             {
                 foreach (var r in hull.GetComponentsInChildren<MeshRenderer>(true))
                 {
-                    if (!r.name.Contains("Boom")) continue;
+                    if (!r.name.Contains("Boom") && r.name != "MizzenSpars") continue;
                     var b = r.bounds;
                     b.Expand(1.5f);
                     if (b.Contains(hull.transform.TransformPoint(p))) return true;
