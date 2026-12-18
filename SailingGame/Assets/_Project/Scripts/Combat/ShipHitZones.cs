@@ -5,7 +5,7 @@ using UnityEngine;
 namespace SailingGame.Combat
 {
     /// <summary>What a ball hit. Deck = it flew low across the open deck (over the rail), through the crew there.</summary>
-    public enum HitPart { Hull, Mast, Yard, Sail, Deck }
+    public enum HitPart { Hull, Mast, Yard, Sail, Deck, Bowsprit }
 
     /// <summary>
     /// Where cannonballs can hit a ship. Built for any ship from what was measured on its model:
@@ -69,19 +69,43 @@ namespace SailingGame.Combat
                     yardColliders[i].enabled = on && (YardMast(i) < 0 || YardMast(i) >= mastColliders.Count || mastColliders[YardMast(i)] == null || mastColliders[YardMast(i)].enabled);
         }
 
-        /// <summary>The top of mast i's zone, ship space (NaN = back to its full height): a part shot away is not there to hit.</summary>
-        public void SetMastTop(int mast, float top)
+        readonly List<float> mastTop = new List<float>();
+        readonly List<(Transform pivot, Quaternion tilt)> mastPose = new List<(Transform, Quaternion)>();
+        CapsuleCollider bowspritCollider;
+
+        public void AddBowsprit(Vector3 heel, Vector3 tip)
         {
-            if (mast < 0 || mast >= mastColliders.Count || !(mastColliders[mast] is CapsuleCollider cap)) return;
-            float bottom = Hull.deckY, full = mastList[mast].top;
-            float t = float.IsNaN(top) ? full : Mathf.Clamp(top, bottom + 1f, full);
-            cap.height = t - bottom;
-            cap.transform.localPosition = new Vector3(cap.transform.localPosition.x, (bottom + t) * 0.5f, cap.transform.localPosition.z);
+            if (zoneRoot == null || bowspritCollider != null) return;
+            var go = new GameObject("Bowsprit");
+            go.transform.SetParent(zoneRoot, false);
+            go.transform.localPosition = (heel + tip) * 0.5f;
+            go.transform.localRotation = Quaternion.FromToRotation(Vector3.up, tip - heel);
+            bowspritCollider = go.AddComponent<CapsuleCollider>();
+            bowspritCollider.radius = Mathf.Max(0.25f, mastRadius);
+            bowspritCollider.height = Vector3.Distance(heel, tip);
+            zoneOf[bowspritCollider] = (this, HitPart.Bowsprit, 0);
         }
 
-        /// <summary>The top of mast i's zone now, ship space.</summary>
-        public float MastTopNow(int mast) =>
-            mast >= 0 && mast < mastColliders.Count && mastColliders[mast] is CapsuleCollider cap ? Hull.deckY + cap.height : float.NaN;
+        public void SetBowspritActive(bool on)
+        {
+            if (bowspritCollider != null) bowspritCollider.enabled = on;
+        }
+
+        public void SetMastTilt(int mast, Transform pivot, Quaternion lean)
+        {
+            if (mast < 0 || mast >= mastPose.Count || pivot == null) return;
+            var parent = pivot.parent;
+            Quaternion parentRotation = parent != null ? Quaternion.Inverse(transform.rotation) * parent.rotation : Quaternion.identity;
+            mastPose[mast] = (pivot, parentRotation * lean * Quaternion.Inverse(parentRotation));
+        }
+
+        public void SetMastTop(int mast, float top)
+        {
+            if (mast < 0 || mast >= mastTop.Count) return;
+            mastTop[mast] = float.IsNaN(top) ? mastList[mast].top : Mathf.Clamp(top, Hull.deckY + 1f, mastList[mast].top);
+        }
+
+        public float MastTopNow(int mast) => mast >= 0 && mast < mastTop.Count ? mastTop[mast] : float.NaN;
 
         /// <summary>The yard pivot (as in ShipSails.yards) of a Yard zone index.</summary>
         public Transform YardSource(int yardIndex) => yardIndex >= 0 && yardIndex < yardZones.Count ? yardZones[yardIndex].source : null;
@@ -203,6 +227,20 @@ namespace SailingGame.Combat
             var t = transform;
             zoneRoot.SetPositionAndRotation(t.position, t.rotation);
             Quaternion inv = Quaternion.Inverse(t.rotation);
+            for (int i = 0; i < mastColliders.Count; i++)
+            {
+                if (!(mastColliders[i] is CapsuleCollider cap) || !cap.enabled) continue;
+                cap.height = mastTop[i] - Hull.deckY;
+                var (pivot, tilt) = mastPose[i];
+                Vector3 centre = new Vector3(Hull.centerX, Hull.deckY + cap.height * 0.5f, mastList[i].z);
+                if (pivot != null)
+                {
+                    Vector3 heel = t.InverseTransformPoint(pivot.position);
+                    centre = heel + tilt * (centre - heel);
+                }
+                cap.transform.localPosition = centre;
+                cap.transform.localRotation = tilt;
+            }
             foreach (var (zone, source) in yardZones)
             {
                 if (source == null) continue;
@@ -264,6 +302,8 @@ namespace SailingGame.Combat
                     zoneOf[cap] = (this, HitPart.Mast, i);
                     mastColliders.Add(cap);
                     mastList.Add((masts[i].z, top));
+                    mastTop.Add(top);
+                    mastPose.Add((null, Quaternion.identity));
 
                     foreach (var y in masts[i].yards)
                     {

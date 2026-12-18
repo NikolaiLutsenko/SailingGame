@@ -55,6 +55,7 @@ namespace SailingGame.Ship
         /// </summary>
         public const float SecondK = 1.6f, SecondSpeed = 0.87f;
         public float rippleAmount, flogAmount, slack, hit;
+        public float2 yardPulse, yardPulsePrevious;  // age in seconds, signed height in metres
         // square: the furled roll on the yard (yard frame): its middle, full radius, half its length
         public float3 rollCentre;
         public float rollRadius, rollHalf;
@@ -275,6 +276,14 @@ namespace SailingGame.Ship
         static float Amp(in SailFrame f, float edge) =>
             f.rippleAmount * (0.4f + 0.6f * edge) * (1f + GustBoost * f.hit) + f.flogAmount * f.slack;
 
+        static float YardPulse(float2 pulse, float delay)
+        {
+            // A finite travelling pulse with zero displacement and slope at either end.
+            float phase = math.saturate((pulse.x - delay) / 0.21f);
+            float window = 4f * phase * (1f - phase);
+            return pulse.y * window * window;
+        }
+
         /// <summary>A gust hitting the belly adds at most this much to the waves (a gust hits every sail at once: more pulsed them all).</summary>
         const float GustBoost = 0.35f;
 
@@ -313,6 +322,13 @@ namespace SailingGame.Ship
             float alongFlow = u * (f.w0 + f.w1) * 0.5f * f.flowSign + a * height * 0.35f;
             float wave = Wave(f, alongFlow) * Mod(f, a * height);
             float wobble = f.depth * wave * Amp(f, edge) * (0.5f + 0.5f * across) * a * (1f - pinned) + 0.04f * g * wave * a;   // gathered: a little flap
+            if (f.yardPulse.y != 0f || f.yardPulsePrevious.y != 0f)
+            {
+                float delay = a * math.clamp(height / 24f, 0.20f, 0.48f);
+                float pulse = math.clamp(YardPulse(f.yardPulse, delay) + YardPulse(f.yardPulsePrevious, delay), -0.60f, 0.60f);
+                float clews = math.smoothstep(0.70f, 1f, a) * math.smoothstep(0.72f, 1f, math.abs(u));
+                wobble += pulse * math.smoothstep(0f, 0.16f, a) * (1f - clews) * (1f - 0.15f * a);
+            }
             // The free edges flutter: the side edges (the lee one, where the wind leaves the sail, more), and the foot
             float side = SideFlutter * set * col.side * arch;
             if (side > 0.01f) wobble += side * EdgeFlutter(f, a * height, 5f * height / rows, u > 0f ? 0.7f : 3.9f, u > 0f ? f.burstA : f.burstB);

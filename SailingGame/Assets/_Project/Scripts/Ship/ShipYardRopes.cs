@@ -28,6 +28,8 @@ namespace SailingGame.Ship
             public Vector3[] rest, verts;
             public bool[] gone;                     // ropes taken out: made fast to a mast that fell (ShipMasts.UpdateRopes)
             public float[] t;                       // 0 at end A .. 1 at end B
+            public int[] ropeOf, mastA, mastB;
+            public Vector3[] shiftA, shiftB;
             public Matrix4x4 invA, invB, lastA, lastB;
             public bool dirty = true;
         }
@@ -50,6 +52,7 @@ namespace SailingGame.Ship
                 r.filter.sharedMesh = mesh;
                 var st = new State { mesh = mesh, rest = mesh.vertices };
                 st.t = new float[st.rest.Length];
+                st.ropeOf = new int[st.rest.Length];
                 var shift = new Vector3[r.endsA.Length];
                 // Braces led elsewhere than in the model: those cut through sails (SailRopeLeads)
                 if (leads?.braces != null)
@@ -69,6 +72,7 @@ namespace SailingGame.Ship
                         float d = (r.endsA[k] + ab * t - p).sqrMagnitude;
                         if (d < bestD) { bestD = d; st.t[v] = t; rope = k; }
                     }
+                    st.ropeOf[v] = rope;
                     if (rope >= 0) st.rest[v] = p + shift[rope] * st.t[v];
                 }
                 st.verts = (Vector3[])st.rest.Clone();
@@ -94,6 +98,30 @@ namespace SailingGame.Ship
             st.gone ??= new bool[st.rest.Length];
             for (int v = 0; v < st.gone.Length; v++) st.gone[v] = (parts[v] & down) != 0;
             st.dirty = true;
+        }
+
+        public void UpdateStandingEnds(int i, ShipMasts masts)
+        {
+            var st = states[i];
+            var rope = ropes[i];
+            if (st == null || rope.filter == null) return;
+            Matrix4x4 toShip = transform.worldToLocalMatrix * rope.filter.transform.localToWorldMatrix;
+            Matrix4x4 toRope = toShip.inverse;
+            if (rope.yardA == null) UpdateStandingEnd(rope.endsA, ref st.mastA, ref st.shiftA);
+            if (rope.yardB == null) UpdateStandingEnd(rope.endsB, ref st.mastB, ref st.shiftB);
+            st.dirty = true;
+
+            void UpdateStandingEnd(Vector3[] ends, ref int[] atMast, ref Vector3[] offsets)
+            {
+                if (atMast == null)
+                {
+                    atMast = new int[ends.Length];
+                    offsets = new Vector3[ends.Length];
+                    for (int j = 0; j < ends.Length; j++) atMast[j] = masts.RopeEndMast(toShip.MultiplyPoint3x4(ends[j]));
+                }
+                for (int j = 0; j < ends.Length; j++)
+                    offsets[j] = toRope.MultiplyVector(masts.RopeEndShift(atMast[j], toShip.MultiplyPoint3x4(ends[j])));
+            }
         }
 
         static bool Same(in Matrix4x4 a, in Matrix4x4 b)
@@ -125,6 +153,12 @@ namespace SailingGame.Ship
                     if (st.gone != null && st.gone[v]) { st.verts[v] = st.rest[0]; continue; }
                     if (r.yardA != null) moved += (1f - t) * (a.MultiplyPoint3x4(p) - p);
                     if (r.yardB != null) moved += t * (b.MultiplyPoint3x4(p) - p);
+                    int rope = st.ropeOf[v];
+                    if (rope >= 0)
+                    {
+                        if (st.shiftA != null) moved += (1f - t) * st.shiftA[rope];
+                        if (st.shiftB != null) moved += t * st.shiftB[rope];
+                    }
                     st.verts[v] = moved;
                 }
                 st.mesh.vertices = st.verts;

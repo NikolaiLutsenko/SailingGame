@@ -214,15 +214,6 @@ namespace SailingGame.Weather
             SunDirId = Shader.PropertyToID("_WeatherSunDir"), BowId = Shader.PropertyToID("_Rainbow"),
             BowTexId = Shader.PropertyToID("_RainbowTex");
 
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-        static void Create()
-        {
-            if (Instance != null) return;
-            var go = new GameObject("Rain");
-            DontDestroyOnLoad(go);
-            go.AddComponent<RainEffect>();
-        }
-
         void Awake()
         {
             if (Instance != null && Instance != this) { Destroy(gameObject); return; }

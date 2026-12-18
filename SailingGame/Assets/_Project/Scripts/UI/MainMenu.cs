@@ -334,11 +334,19 @@ namespace SailingGame.UI
             PrecipitationRules.Allows(p, sel.time) && PrecipitationRules.Allows(p, sel.state) && PrecipitationRules.Allows(p, sel.cloudiness);
 
         /// <summary>The first battle begins: the ship, the camera, the HUD and the keys go back to the game; the menu is over.</summary>
-        void OnBattle(BattleManager.BattleMode mode)
+        internal static void LeaveForBattle()
+        {
+            if (instance != null) instance.CloseForBattle();
+        }
+
+        void OnBattle(BattleManager.BattleMode mode) => CloseForBattle();
+
+        void CloseForBattle()
         {
             if (ended) return;
             ended = true;
             IsOpen = false;
+            Wanted = false;
             if (shipCamera != null) shipCamera.Director = null;
             if (autoHelm != null) Destroy(autoHelm);
             // (her sails and shot go back to the battle's start in BattleManager.Begin, as for every new battle: #75)

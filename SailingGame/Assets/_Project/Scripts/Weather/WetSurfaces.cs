@@ -32,15 +32,6 @@ namespace SailingGame.Weather
         public static bool Frosted { get; private set; }
         bool atOnce = true;
 
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-        static void Create()
-        {
-            if (FindAnyObjectByType<WetSurfaces>() != null) return;
-            var go = new GameObject("Wet Surfaces");
-            DontDestroyOnLoad(go);
-            go.AddComponent<WetSurfaces>();
-        }
-
         void OnEnable() => WeatherSystem.Changed += OnWeather;
 
         void Start()

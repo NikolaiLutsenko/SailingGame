@@ -497,6 +497,11 @@ namespace SailingGame.Ship
 
         public bool IsFrozen(int sail) => frozen != null && sail >= 0 && sail < frozen.Length && frozen[sail];
 
+        const float ReturnBundledSailSeconds = 1.8f;
+        bool[] hiddenBeforeRepair;
+        float[] bundleReturnEnd;
+        int bundlesReturning;
+
         /// <summary>
         /// Sail i stops where it is: its shape no longer follows the wind (a fallen mast takes it along). A sail not hung
         /// from a yard moves under <paramref name="carrier"/>; <paramref name="hide"/> = it is gone (it was set on a stay).
@@ -504,7 +509,9 @@ namespace SailingGame.Ship
         public void FreezeSail(int i, Transform carrier, bool hide)
         {
             if (frozen == null || i < 0 || i >= sails.Length || frozen[i]) return;
+            EndBundleReturn(i);
             frozen[i] = true;
+            hiddenBeforeRepair[i] = hide;
             var s = sails[i];
             if (hide)
             {
@@ -518,6 +525,67 @@ namespace SailingGame.Ship
             if (s.furled != null && !s.furled.IsChildOf(carrier)) s.furled.SetParent(carrier, true);
         }
 
+        struct ForeSailRest
+        {
+            public Vector3 p0, p1, p2, p3, mastFoot, mastHead;
+            public int footMast, headMast;
+            public float clewAlong;
+        }
+
+        ForeSailRest[] leanRest;
+
+        internal void MoveForeSailsWithMasts(ShipMasts rig, int[] headMast, int[] footMast)
+        {
+            if (headMast == null || footMast == null) return;
+            if (leanRest == null)
+            {
+                leanRest = new ForeSailRest[sails.Length];
+                for (int i = 0; i < sails.Length; i++)
+                {
+                    var s = sails[i];
+                    if (s.frame != null || s.kind == SailKind.Square) continue;
+                    int head = headMast[i], foot = footMast[i];
+                    if (s.kind == SailKind.Gaff) foot = head;
+                    else if (foot < 0) foot = rig.RopeEndMast(s.p0);
+                    var luff = s.p1 - s.p0;
+                    float t = Mathf.Clamp01(Vector3.Dot(s.p2 - s.p0, luff) / Mathf.Max(0.001f, luff.sqrMagnitude));
+                    leanRest[i] = new ForeSailRest
+                    {
+                        p0 = s.p0, p1 = s.p1, p2 = s.p2, p3 = s.p3,
+                        mastFoot = s.mastFoot, mastHead = s.mastHead,
+                        headMast = head, footMast = foot, clewAlong = t
+                    };
+                }
+            }
+
+            for (int i = 0; i < sails.Length; i++)
+            {
+                var s = sails[i];
+                if (s.frame != null || s.kind == SailKind.Square) continue;
+                var rest = leanRest[i];
+                Vector3 foot = rig.RopeEndShift(rest.footMast, rest.p0);
+                Vector3 head = rig.RopeEndShift(rest.headMast, rest.p1);
+                Vector3 tack = rest.p0 + foot, peak = rest.p1 + head;
+                if ((tack - s.p0).sqrMagnitude + (peak - s.p1).sqrMagnitude < 0.0000001f) continue;
+                s.p0 = tack;
+                s.p1 = peak;
+                if (s.kind == SailKind.Gaff)
+                {
+                    s.p2 = rest.p2 + rig.RopeEndShift(rest.headMast, rest.p2);
+                    s.p3 = rest.p3 + rig.RopeEndShift(rest.headMast, rest.p3);
+                    s.mastFoot = rest.mastFoot + rig.RopeEndShift(rest.headMast, rest.mastFoot);
+                    s.mastHead = rest.mastHead + rig.RopeEndShift(rest.headMast, rest.mastHead);
+                }
+                else s.p2 = rest.p2 + Vector3.Lerp(foot, head, rest.clewAlong);
+                if (furledShaped != null) furledShaped[i] = false;
+                if (s.furled != null && s.furled.parent == transform && furledHome != null && furledHome[i].parent == transform)
+                {
+                    s.furled.localPosition = furledHome[i].pos + foot;
+                    s.furled.localRotation = Quaternion.FromToRotation(rest.p1 - rest.p0, peak - tack) * furledHome[i].rot;
+                }
+            }
+        }
+
         /// <summary>A yard that no longer turns with the braces (it went over the side).</summary>
         public void FreezeYard(Transform yard) { if (yard != null) frozenYards.Add(yard); }
 
@@ -526,22 +594,34 @@ namespace SailingGame.Ship
         {
             frozenYards.Clear();
             if (frozen == null) return;
-            for (int i = 0; i < sails.Length; i++) UnfreezeSail(i);
+            for (int i = 0; i < sails.Length; i++)
+            {
+                EndBundleReturn(i);
+                UnfreezeSail(i);
+            }
         }
 
         /// <summary>A yard turns with the braces again (its mast was raised).</summary>
         public void ThawYard(Transform yard) { if (yard != null) frozenYards.Remove(yard); }
 
         /// <summary>Sail i back in its place and working (its mast was raised).</summary>
-        public void UnfreezeSail(int i)
+        public void UnfreezeSail(int i, bool easeBundledCanvas = false)
         {
             if (frozen == null || i < 0 || i >= sails.Length || !frozen[i]) return;
-            frozen[i] = wrecked[i] = false;
+            bool showBundle = easeBundledCanvas && hiddenBeforeRepair[i] && sails[i].kind != SailKind.Square &&
+                Shown(i) <= 0.005f && !SailingGame.Core.Looks.Off;
+            frozen[i] = wrecked[i] = hiddenBeforeRepair[i] = false;
             hurtDirty = true;
             var t = renderers[i].transform;
             t.SetParent(sails[i].frame != null ? sails[i].frame : transform, false);
             t.localPosition = Vector3.zero;
             t.localRotation = Quaternion.identity;
+            if (showBundle)
+            {
+                bundleReturnEnd[i] = Time.time + ReturnBundledSailSeconds;
+                bundlesReturning++;
+                SetBundleReturnPose(i, 0.035f);
+            }
             var f = sails[i].furled;
             if (f != null && furledHome[i].parent != null)
             {
@@ -550,6 +630,40 @@ namespace SailingGame.Ship
                 f.localRotation = furledHome[i].rot;
             }
             if (uvOut != null && i < uvOut.Length) uvOut[i] = -1f;   // rewrite its UVs
+        }
+
+        void SetBundleReturnPose(int i, float growth)
+        {
+            var t = renderers[i].transform;
+            t.localScale = Vector3.one * growth;
+            t.localPosition = sails[i].p0 * (1f - growth);
+        }
+
+        void EndBundleReturn(int i)
+        {
+            if (bundleReturnEnd == null || bundleReturnEnd[i] <= 0f) return;
+            bundleReturnEnd[i] = 0f;
+            bundlesReturning--;
+            SetBundleReturnPose(i, 1f);
+        }
+
+        void UpdateBundledSailReturns()
+        {
+            if (bundlesReturning == 0) return;
+            float now = Time.time;
+            for (int i = 0; i < bundleReturnEnd.Length; i++)
+            {
+                float end = bundleReturnEnd[i];
+                if (end <= 0f) continue;
+                // The appearance only affects a furled bundle, which is already outside the live sail hit tests.
+                if (now >= end || Shown(i) > 0.005f)
+                {
+                    EndBundleReturn(i);
+                    continue;
+                }
+                float t = Mathf.Clamp01(1f - (end - now) / ReturnBundledSailSeconds);
+                SetBundleReturnPose(i, Mathf.Lerp(0.035f, 1f, Mathf.SmoothStep(0f, 1f, t)));
+            }
         }
 
         /// <summary>The look of this ship's canvas (MECHANICS.md -> M2.4); null = the material as it is.</summary>
@@ -663,6 +777,8 @@ namespace SailingGame.Ship
                 renderers[i] = r;
             }
             frozen = new bool[sails.Length];
+            hiddenBeforeRepair = new bool[sails.Length];
+            bundleReturnEnd = new float[sails.Length];
             freeLeft = new float[sails.Length];
             freeRight = new float[sails.Length];
             rags = new float[sails.Length];
@@ -779,6 +895,7 @@ namespace SailingGame.Ship
                 sailOut[i] = Mathf.MoveTowards(sailOut[i], target, rate * Time.deltaTime);
             }
             UpdateShown(Time.time, Time.deltaTime, crew);
+            UpdateBundledSailReturns();
             if (shown != null && !SailingGame.Core.Looks.Off) ShownHandling(out goingOut, out goingIn);
             Handling = goingOut + goingIn > 0f;
             HandlingOut = goingOut >= goingIn;
@@ -791,6 +908,7 @@ namespace SailingGame.Ship
                 UpdateBellySprings(Time.deltaTime, Time.time);
             }
             TurnYards(Time.deltaTime);
+            if (!Still && !SailingGame.Core.Looks.Off) SampleYardMotion(Time.time);
             FadeKicks(Time.deltaTime);
             // The arena (MECHANICS.md M20.2): the canvas is shaped every n-th frame only. Balls are still tested against
             // it (RaycastSails reads these meshes), so it is not skipped — its shape is at most n frames old.
@@ -1179,6 +1297,7 @@ namespace SailingGame.Ship
             float sideLength = Mathf.Sqrt(height * height + (f.w1 - f.w0) * (f.w1 - f.w0));
             block.SetVector(SailCornerEdgesId, new Vector4(2f * f.w0, 2f * f.w1, sideLength, sideLength));
             PushShaderState(index, new Vector2(f.flowSign, 0.35f), 2f * Mathf.Max(f.w0, f.w1), height, deployed);
+            SetYardPulses(index, ref f);
             return f;
         }
 
@@ -1292,6 +1411,8 @@ namespace SailingGame.Ship
             // -30% of the drive) starts from this battle's heading and wind, not from where the last one ended
             shapedOnce = false;
             windFromScratch = true;
+            yardSampleTime = float.NegativeInfinity;
+            if (yardMotion != null) Array.Clear(yardMotion, 0, yardMotion.Length);
         }
         bool windFromScratch;
 

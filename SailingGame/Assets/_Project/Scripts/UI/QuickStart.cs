@@ -250,7 +250,7 @@ namespace SailingGame.UI
         public static bool Covering => instance != null;
 
         /// <summary>A saved battle is being begun: the capture tools wait for it.</summary>
-        public static bool Busy => instance != null || Active;
+        public static bool Busy => instance != null || Active || BattleSession.Loading;
 
         /// <summary>A battle begun from the window: kept as the newest slot (not in the arena or the capture runs).</summary>
         public static void Remember(Battle b)
@@ -295,7 +295,7 @@ namespace SailingGame.UI
         /// <summary>F11: this slot's battle begins now and the current one ends.</summary>
         public static void Play(Slot s)
         {
-            if (s == null || s.battle == null || instance != null) return;
+            if (s == null || s.battle == null || instance != null || BattleSession.Loading) return;
             Data.last = s.id;
             Write();
             Run(s.battle);
@@ -340,18 +340,20 @@ namespace SailingGame.UI
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Create()
         {
-            if (Active && instance == null) Run(Launch);
+            if (Active && instance == null) Run(Launch, true);
         }
 
-        internal static void Run(Battle b)
+        internal static void Run(Battle b, bool boot = false)
         {
             var go = new GameObject("Quick Start");
             DontDestroyOnLoad(go);
             instance = go.AddComponent<QuickStart>();
             instance.battle = b;
+            instance.boot = boot;
         }
 
         Battle battle;
+        bool boot;
         string stage = "Швидкий старт…";
         GUIStyle label;
 
@@ -374,8 +376,17 @@ namespace SailingGame.UI
                 if (islands != null) stage = $"Тестовий бій · мапа {b.mapSeed}: {islands.NextStage} {islands.NextProgress * 100f:F0}%";
                 yield return null;
             }
+            bool ok = false;
+            if (window != null && ShipSelectWindow.MapReady)
+            {
+                if (boot)
+                {
+                    Core.BattleRng.Rebase();
+                    ok = window.StartPrepared(b, false);
+                }
+                else ok = BattleSession.StartNew(window.gameObject.scene.buildIndex, b, false);
+            }
             Core.GameTime.Release(this);
-            bool ok = window != null && ShipSelectWindow.MapReady && window.StartSaved(b);
             active = false;
             if (!ok)
             {
@@ -458,13 +469,15 @@ namespace SailingGame.UI
             string mode = b.mode >= 0 && b.mode < ModeNames.Length ? ModeNames[b.mode] : b.mode.ToString();
             if (b.mode == (int)BattleManager.BattleMode.Fleet && b.mine != null && b.foes != null && b.mine.Length > 0)
                 mode = $"{b.mine.Length} на {b.foes.Length}" + (b.mine[0].human ? "" : ", глядач") + (b.mixed ? ", впереміш" : "");
+            if (b.mode == (int)BattleManager.BattleMode.TargetPractice && b.mine != null && b.foes != null)
+                mode += $" {b.mine.Length} на {b.foes.Length}";
             var parts = new List<string> { $"{ShortShip(b.player)} — {ShortShip(b.enemy)}", mode };
             if (db != null)
             {
                 parts.Add(Shown(db.biomes, b.biome) + (b.ice ? ", лід" : ""));
                 parts.Add($"{Shown(db.times, b.time)}, {Shown(db.states, b.state)}, {Shown(db.cloudiness, b.clouds)}");
             }
-            else parts.Add(b.ice ? "лід" : "острови");
+            else parts.Add(b.biome == "OpenSea" ? "Океан" : b.ice ? "лід" : "острови");
             if (b.precipitation >= 0) parts.Add(((Weather.Precipitation)b.precipitation).ToString());
             return string.Join(" · ", parts);
         }

@@ -132,12 +132,8 @@ namespace SailingGame.Ship
         public const float ChainSailKick = 1.5f, RoundSailKick = 1f, ChainSailRipple = 3f, RoundSailRipple = 1.5f;
         [Tooltip("HP of each mast's section (spar, yards, sails) against the hits above (2026-12-07: x1.5 = 150; 2026-12-08: +33% = 200, MECHANICS.md M2.1)")]
         public float sectionHP = 220f;   // 2026-12-09: +10% (was 200), MECHANICS.md M2.1
-        [Tooltip("A section this hurt (of 100) loses its topgallant mast, with its yards and sails (MECHANICS.md M2.2)")]
-        public float topgallantAt = 45f;
-        [Tooltip("...and at this its topmast (the topsail tier)")]
-        public float topmastAt = 75f;
-        [Tooltip("A mast breaks in one place: the chance of its top (topgallant mast), of half way up (topmast); else at the foot")]
-        [Range(0f, 1f)] public float breakTopChance = 0.35f, breakMiddleChance = 0.35f;
+        const float leanAt = 60f, topgallantAt = 70f, topmastAt = 85f;
+        const float leanChance = 0.5f, breakTopChance = 0.10f, breakMiddleChance = 0.15f, secondBreakChance = 0.80f;
         [Tooltip("Ship speed with every section at 0 HP (share of full speed); between, speed follows the sections' average")]
         [Range(0f, 1f)] public float speedWithNoRig = 0f;
 
@@ -719,7 +715,7 @@ namespace SailingGame.Ship
         /// </summary>
         public float MastRepairNeeded(float toHealth)
         {
-            float sum = 0f;
+            float sum = masts != null ? masts.BowspritRepairNeeded(toHealth) : 0f;
             for (int i = 0; i < sectionDamage.Length; i++)
                 if (sectionDamage[i] < 100f) sum += Mathf.Max(0f, toHealth - MastHealth(i));
             return sum;
@@ -738,6 +734,8 @@ namespace SailingGame.Ship
         }
 
         /// <summary>A mast on its way back up.</summary>
+        public bool RaisingBowsprit => masts != null && masts.BowspritRaising;
+
         public bool RaisingMast
         {
             get
@@ -776,7 +774,7 @@ namespace SailingGame.Ship
 
         /// <summary>
         /// Arena scenarios only (AI/ArenaScenarios, MECHANICS.md M20.13; nothing in the game calls it): her rig as if shot —
-        /// every mast's section at <paramref name="health"/>, mast <paramref name="down"/> (−1: none) over the side as when a
+        /// every mast's section at <paramref name="health"/>, mast <paramref name="down"/> (−1: none) down as when a
         /// shot takes it at the foot (section 100, ShipMasts.Fall, as the magazine blast does it). Sails wear by it as by
         /// hits; topmasts and topgallants are not broken apart (no BreakPart): SailPower and RigHealth are what it sets.
         /// </summary>
@@ -794,6 +792,7 @@ namespace SailingGame.Ship
         public void RepairMasts(float toHealth, float share)
         {
             float target = (1f - toHealth) * 100f;
+            masts?.RepairBowsprit(target, share);
             for (int i = 0; i < sectionDamage.Length; i++)
             {
                 if (sectionDamage[i] >= 100f || sectionDamage[i] <= target) continue;
@@ -1161,7 +1160,7 @@ namespace SailingGame.Ship
             float dmg = h.part switch
             {
                 HitPart.Hull => hullHitDamage * ammo.hullDamage,
-                HitPart.Mast => mastHitDamage * ammo.mastDamage,
+                HitPart.Mast or HitPart.Bowsprit => mastHitDamage * ammo.mastDamage,
                 HitPart.Yard => yardHitDamage * ammo.yardDamage,
                 _ => sailHitDamage * ammo.sailDamage,
             } * (h.part == HitPart.Hull ? force : rigForce) * punch / (h.part == HitPart.Hull ? 1f : Mathf.Max(rigToughness, 0.1f));
@@ -1198,6 +1197,7 @@ namespace SailingGame.Ship
                 UpdateWear(mast);
                 BreakMast(mast, h.velocity);
             }
+            if (h.part == HitPart.Bowsprit) masts?.DamageBowsprit(dmg, sectionHP, h.velocity);
             if (h.part == HitPart.Sail && sails != null) sails.AddHole(h.index, h.uv, ammo.sailHoleRadius, ammo.sailHoleStretch, punch);
 
             if (h.part == HitPart.Hull)
@@ -1265,35 +1265,47 @@ namespace SailingGame.Ship
                 if (!entry || info.pen) TryIgnite(h, ammo, energy);
                 if (ammo.holeScale > 0f) AddHole(h, ammo.holeScale * Mathf.Sqrt(punch));   // the hole's area (the leak) ×punch
             }
-            else if (h.part != HitPart.Sail && (h.part == HitPart.Mast ? ammo.mastDamage : ammo.yardDamage) >= 0.5f)
+            else if (h.part != HitPart.Sail && (h.part is HitPart.Mast or HitPart.Bowsprit ? ammo.mastDamage : ammo.yardDamage) >= 0.5f)
                 Kill(killedSpar, punch, true);
             info.loc = loc;
             LastHit = info;
         }
 
-        /// <summary>
-        /// A mast breaks in one place only (M2.10; 2026-12-11, the user): its top, half way up, or at the foot — over the
-        /// side. What still stands of it only has its sails torn to rags. Falling spars kill men on deck.
-        /// </summary>
+        const int WholeMast = 2;
+        static readonly int RngLean = BattleRng.Key("mastLean");
+        static readonly int RngSecondBreak = BattleRng.Key("mastSecondBreak");
+        int[] breakPlace;
+        bool[] leanRolled, finalRolled;
+
         void BreakMast(int mast, Vector3 shot)
         {
             if (masts == null || masts.IsDown(mast)) return;
             float d = sectionDamage[mast];
-            if (d < topgallantAt) return;
-            int place = BreakPlace(mast);
-            if (place == WholeMast)
-            {
-                // The section is done: the mast goes over the side, away from the shot
-                if (d >= 100f) masts.Fall(mast, shot);
-                return;
-            }
-            if (d < (place == ShipMasts.PartTopmast ? topmastAt : topgallantAt) || masts.IsPartDown(mast, place)) return;
-            masts.BreakPart(mast, place, shot);
-            Kill(killedSpar, 0.5f, true);
-        }
+            if (d < leanAt) return;
 
-        const int WholeMast = 2;
-        int[] breakPlace;       // per mast: PartTopmast, PartTopgallant or WholeMast; -1 = not drawn yet
+            int place = BreakPlace(mast);
+            float threshold = place == ShipMasts.PartTopgallant ? topgallantAt : topmastAt;
+            if (!leanRolled[mast])
+            {
+                leanRolled[mast] = true;
+                if (d < (place == WholeMast ? 100f : threshold) &&
+                    BattleRng.Value(RngShip, BattleRng.Src.Module, RngLean + mast) < leanChance)
+                    masts.Lean(mast, shot);
+            }
+
+            if (place != WholeMast && d >= threshold && !masts.IsPartDown(mast, place))
+            {
+                masts.BreakPart(mast, place, shot);
+                Kill(killedSpar, 0.5f, true);
+            }
+
+            if (d < 100f || finalRolled[mast]) return;
+            finalRolled[mast] = true;
+            if (place == WholeMast || BattleRng.Value(RngShip, BattleRng.Src.Module, RngSecondBreak + mast) < secondBreakChance)
+                masts.Fall(mast, shot);
+            else
+                masts.Lean(mast, shot);
+        }
 
         /// <summary>Where this mast breaks: drawn as she is first hurt that far, anew after a repair (M2.10).</summary>
         int BreakPlace(int mast)
@@ -1301,6 +1313,8 @@ namespace SailingGame.Ship
             if (breakPlace == null || breakPlace.Length != sectionDamage.Length)
             {
                 breakPlace = new int[sectionDamage.Length];
+                leanRolled = new bool[sectionDamage.Length];
+                finalRolled = new bool[sectionDamage.Length];
                 for (int i = 0; i < breakPlace.Length; i++) breakPlace[i] = -1;
             }
             if (breakPlace[mast] < 0)
@@ -1344,8 +1358,16 @@ namespace SailingGame.Ship
         /// <summary>The sails of a mast look as battered as the mast's section is hurt.</summary>
         void UpdateWear(int mast)
         {
+            if (sectionDamage[mast] < leanAt)
+            {
+                masts?.ClearLean(mast);
+                if (breakPlace != null)
+                {
+                    breakPlace[mast] = -1;
+                    leanRolled[mast] = finalRolled[mast] = false;
+                }
+            }
             if (sails == null) return;
-            if (breakPlace != null && mast < breakPlace.Length && sectionDamage[mast] < topgallantAt) breakPlace[mast] = -1;
             float w = 1f - MastHealth(mast);
             for (int i = 0; i < sailMast.Length; i++)
                 if (sailMast[i] == mast) sails.SetWear(i, w);
@@ -1531,6 +1553,7 @@ namespace SailingGame.Ship
                 }
 
             // The stem struck: bowsprit and foremast stays
+            if (rig > 0f) masts?.DamageBowsprit(rig / Mathf.Max(rigToughness, 0.1f), sectionHP, push);
             if (rig > 0f && zones != null && sectionDamage.Length > 0)
             {
                 int mast = zones.NearestMast(hull.bowSign > 0f ? hull.zMax : hull.zMin);

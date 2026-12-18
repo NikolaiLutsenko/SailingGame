@@ -44,15 +44,6 @@ namespace SailingGame.Weather
         static readonly int RectId = Shader.PropertyToID("_CloudShadowRect"), SunDirId = Shader.PropertyToID("_WeatherSunDir"),
             ParamsId = Shader.PropertyToID("_ShaftParams"), InsideId = Shader.PropertyToID("_ShaftInside"), DepthId = Shader.PropertyToID("_ShaftDepth");
 
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-        static void Create()
-        {
-            if (Instance != null) return;
-            var go = new GameObject("Sun Shafts");
-            DontDestroyOnLoad(go);
-            go.AddComponent<SunShafts>();
-        }
-
         void Awake()
         {
             if (Instance != null && Instance != this) { Destroy(gameObject); return; }

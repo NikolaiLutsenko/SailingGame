@@ -32,8 +32,17 @@ namespace SailingGame.Weather
 
         static readonly System.Random seeds = new System.Random();
 
-        void OnEnable() => Instance = this;
+        WeatherDatabase sessionDatabase;
+
+        void OnEnable()
+        {
+            if (Application.isPlaying && database != null && sessionDatabase == null)
+                database = sessionDatabase = Instantiate(database);
+            Instance = this;
+        }
+
         void OnDisable() { if (Instance == this) Instance = null; }
+        void OnDestroy() { if (sessionDatabase != null) Destroy(sessionDatabase); }
 
         /// <summary>
         /// A new battle's weather, applied at once: random inside the database's battle wind limit, except what the

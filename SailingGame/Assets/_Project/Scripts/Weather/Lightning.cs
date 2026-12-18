@@ -97,16 +97,6 @@ namespace SailingGame.Weather
         float due = 1f;          // flashes to wait for, in the mean number of them (exponential: a Poisson process)
         float lastStart = -10f;
 
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-        static void Create()
-        {
-            if (Instance != null) return;
-            var go = new GameObject("Lightning");
-            DontDestroyOnLoad(go);
-            go.AddComponent<Lightning>();
-            go.AddComponent<LightningLate>();
-        }
-
         void Awake()
         {
             if (Instance != null && Instance != this) { Destroy(gameObject); return; }

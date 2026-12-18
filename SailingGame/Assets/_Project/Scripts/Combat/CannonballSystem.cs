@@ -716,7 +716,7 @@ namespace SailingGame.Combat
                         var h = rayHits[k];
                         if (h.collider == b.cutSpar || h.distance >= best) continue;
                         if (!ShipHitZones.Lookup(h.collider, out var z, out var p, out int idx) || z.gameObject == b.ownerShip) continue;
-                        if (p != HitPart.Mast && p != HitPart.Yard) continue;
+                        if (p != HitPart.Mast && p != HitPart.Yard && p != HitPart.Bowsprit) continue;
                         Vector3 centre = a + dir * h.distance;
                         // Started overlapping: no contact point given; take the nearest point of the spar
                         if (h.distance <= 0f && h.point == Vector3.zero) { h.point = h.collider.ClosestPoint(centre); h.normal = (centre - h.point).normalized; }
@@ -804,7 +804,7 @@ namespace SailingGame.Combat
                         b.exitNormalLocal = ship.ZoneRoot.InverseTransformDirection(back.normal);
                         break;
                     }
-                    case 0 when part == HitPart.Mast:
+                    case 0 when part == HitPart.Mast || part == HitPart.Bowsprit:
                         point = hit.point;
                         Raise(ref b, ship, part, index, point, hit.normal, b.vel, false, true);
                         return false;

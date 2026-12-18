@@ -2,23 +2,12 @@ using System;
 using System.Collections.Generic;
 using SailingGame.Combat;
 using SailingGame.Core;
-using SailingGame.Ocean;
 using UnityEngine;
 using Time = SailingGame.Core.BattleTime;   // UnityEngine.Time, but the battle clock with the arena's roll seed (M20.12)
 
 namespace SailingGame.Ship
 {
-    /// <summary>
-    /// Masts that can be shot away (any ship; the masts are cut out of the model by the scene builder).
-    /// When a mast's section is done (<see cref="ShipDamage"/>) it snaps at the cut and topples like a falling rod,
-    /// away from the shot that finished it — each mast a little differently (direction, speed, twist, how it lies).
-    /// It ends up over the side with its top in the water: the yards and the sails go with it frozen in their shape,
-    /// the shrouds and stays of that mast are gone, the stays' sails with them. Lying alongside, the wreck drags in the
-    /// water (the ship slows and is pulled round toward it) and its weight heels her a few degrees.
-    /// Nothing on a fallen mast can be hit any more. <see cref="Raise"/> hauls one back up (all hands to repairs: it swings
-    /// up out of the water with its yards and sails, then the shrouds and stays are set up again);
-    /// <see cref="Restore"/> puts everything back at once (a new battle).
-    /// </summary>
+    /// <summary>Masts that lean, hang from their rigging or fall and remain attached to the ship.</summary>
     [DefaultExecutionOrder(-50)]   // before ShipHull.Awake: the masts are cut into parts before the shadow twins are made
     public partial class ShipMasts : MonoBehaviour
     {
@@ -41,14 +30,8 @@ namespace SailingGame.Ship
         public Vector2 fallSpeed = new Vector2(0.75f, 1.2f);
         [Tooltip("The fall goes this many degrees either way from straight away from the shot")]
         public float directionJitter = 25f;
-        [Tooltip("A mast always goes over a side at least this much (0..1, the rest along the ship)")]
-        [Range(0f, 1f)] public float minSideways = 0.7f;
-        [Tooltip("Turn about its own axis while falling, degrees either way (on top of the turn that lays the yards flat)")]
+        [Tooltip("Turn about its own axis while falling, degrees either way")]
         public float twistJitter = 18f;
-        [Tooltip("The top ends this far under the water, m")]
-        public float tipUnderWater = 0.8f;
-        [Tooltip("How it lies varies by this many degrees either way")]
-        public float restJitter = 4f;
         [Tooltip("The ship's side stands this high above the deck: a falling mast or its yards stop on it, m")]
         public float railHeight = 1.1f;
         [Tooltip("A falling mast keeps at least this clear of the yardarms of a mast still standing, m")]
@@ -56,20 +39,13 @@ namespace SailingGame.Ship
         [Tooltip("Splinters where it snaps")]
         public int splinters = 45;
 
-        [Header("Wreck alongside")]
-        [Tooltip("Drag of a wreck in the water, 1/s of the speed of the side it lies on (slows the ship, pulls it round to that side)")]
+        [Header("Bowsprit wreck")]
+        [Tooltip("Drag of the broken bowsprit, per second")]
         public float wreckDrag = 0.12f;
-        [Tooltip("Heel from a wreck hanging over the side, degrees min..max")]
-        public Vector2 wreckHeel = new Vector2(3f, 4f);
-        [Tooltip("All the wrecks together never heel the ship more than this, degrees (two masts on one side don't put the deck under)")]
-        public float maxWreckHeel = 5f;
-        [Tooltip("Seconds for the drag and the heel to build up once it is in the water")]
+        [Tooltip("Seconds for the drag to build up")]
         public float wreckSettle = 2.5f;
 
-        [Header("Mast in parts (MECHANICS.md M2.2)")]
-        [Tooltip("A topmast or topgallant mast shot away hangs off its cap at this angle from upright, degrees min..max " +
-                 "(held by its rigging)")]
-        public Vector2 partHang = new Vector2(100f, 125f);
+        [Header("Mast in parts (MECHANICS.md M2.10)")]
         [Tooltip("Seconds to send a topmast shot away back up (repairs; MECHANICS.md M2.10). 2026-12-11: was 4 s for any part — " +
                  "the player's chain brought a topmast down and it stood again before his guns were reloaded")]
         public float topmastRaiseTime = 30f;
@@ -85,16 +61,20 @@ namespace SailingGame.Ship
 
         class State
         {
-            public bool down, landed, reported, raising;
+            public bool down, landed, raising, alongside;
+            public LineRenderer tether;
+            public GameObject stumpFace, wreckFace;
             public float raiseStart, raiseTime, raiseFrom;
-            public float angle, speed, rest, restPlan, twist, gravityK, heel, landedAt, bounce;
+            public float angle, speed, rest, restPlan, twist, gravityK, landedAt, bounce;
             public Vector3 dir, axis;
+            public Quaternion lean = Quaternion.identity, leanTarget = Quaternion.identity, fallFrom = Quaternion.identity;
             public Vector3 homePos;
             public readonly List<Vector3> probes = new List<Vector3>();   // points of the mast and its yardarms (pivot space)
             public Quaternion homeRot;
         }
 
         State[] state;
+        readonly List<Mesh> fractureMeshes = new List<Mesh>();
         int[] sailMast, sailFoot;
         ShipSails sails;
         ShipHitZones zones;
@@ -121,7 +101,7 @@ namespace SailingGame.Ship
         }
         /// <summary>The wrecks over the side now: their weight on the rail, N (ShipBuoyancy's RealSea added mass takes it as
         /// weight she carries).</summary>
-        public float WreckLoad { get; private set; }
+        public float WreckLoad => 0f;
 
         const float WaterDensity = 1025f;
 
@@ -142,10 +122,12 @@ namespace SailingGame.Ship
                 if (masts[i].pivot != null) { state[i].homePos = masts[i].pivot.localPosition; state[i].homeRot = masts[i].pivot.localRotation; }
             }
             BuildParts();
+            BuildBowsprit();
         }
 
         void Start()
         {
+            if (HasBowsprit) zones?.AddBowsprit(bowspritHeel, bowspritTip);
             // Which mast carries each sail: a square sail hangs from one of its yards; the others go with the nearest mast
             // to their head (jibs and staysails are set on that mast's stays, the spanker on its gaff)
             if (sails != null)
@@ -198,14 +180,27 @@ namespace SailingGame.Ship
 
         static float Hash(int i) => Mathf.Repeat(Mathf.Sin(i * 12.9898f + 3.1f) * 43758.5453f, 1f);
 
-        float SeaLevel => OceanFFT.Instance != null ? OceanFFT.Instance.SeaLevel : 0f;
 
         /// <summary>A mast of any ship starts to go over the side: the ship and the foot of the mast (world).</summary>
         public static event Action<ShipMasts, Vector3> MastFell;
         /// <summary>A fallen mast comes down on the water (or settles): the ship and the foot of the mast (world).</summary>
         public static event Action<ShipMasts, Vector3> MastLanded;
 
-        /// <summary>Mast i goes over the side, away from a shot travelling along <paramref name="shotVelocity"/> (world).</summary>
+        /// <summary>Mast i falls onto the deck, away from a shot travelling along <paramref name="shotVelocity"/> (world).</summary>
+        public void Lean(int i, Vector3 shotVelocity)
+        {
+            var m = masts[i];
+            if (state[i].down || m.pivot == null) return;
+            Vector3 d = m.pivot.parent.InverseTransformDirection(shotVelocity);
+            float side = d.x < 0f ? -1f : 1f;
+            state[i].leanTarget = Quaternion.AngleAxis(-side * Mathf.Lerp(8f, 12f, Hash(i)), Vector3.forward);
+        }
+
+        public void ClearLean(int i)
+        {
+            if (state != null && i >= 0 && i < state.Length) state[i].leanTarget = Quaternion.identity;
+        }
+
         public void Fall(int i, Vector3 shotVelocity)
         {
             if (state == null || i < 0 || i >= masts.Length || state[i].down) return;
@@ -227,18 +222,24 @@ namespace SailingGame.Ship
             if (d.sqrMagnitude < 1e-4f) d = new Vector3(R() < 0.5f ? -1f : 1f, 0f, 0f);
             d.Normalize();
             d = Quaternion.AngleAxis((trait * 1.2f - 0.6f + (R() - 0.5f) * 0.8f) * directionJitter, Vector3.up) * d;
-            if (Mathf.Abs(d.x) < minSideways)
+            // A broadside hit often drops the mast toward the rail. Other falls can lie across the deck.
+            Vector3 shipDirection = transform.InverseTransformDirection(parent.TransformDirection(d));
+            float side = shipDirection.x < 0f ? -1f : 1f;
+            float fore = shipDirection.z < 0f ? -1f : 1f;
+            st.alongside = R() < Mathf.Lerp(0.22f, 0.73f, Mathf.Abs(shipDirection.x));
+            float lateral = st.alongside ? Mathf.Lerp(0.72f, 0.96f, R()) : Mathf.Lerp(0.22f, 0.43f, R());
+            if (hull != null && !st.alongside)
             {
-                float sx = d.x >= 0f ? 1f : -1f, sz = d.z >= 0f ? 1f : -1f;
-                d = new Vector3(sx * minSideways, 0f, sz * Mathf.Sqrt(1f - minSideways * minSideways));
+                float z = transform.InverseTransformPoint(m.pivot.position).z;
+                float forwardSpace = hull.zMax - z, aftSpace = z - hull.zMin;
+                if (Mathf.Abs(forwardSpace - aftSpace) > 12f)
+                    fore = forwardSpace >= aftSpace ? 1f : -1f;
             }
-            // Never through a mast still standing: swing the fall further over the side until it clears its yardarms
-            d.Normalize();
-            for (int k = 0; k < 18 && !ClearOfMasts(i, d); k++)
-            {
-                float a = 5f * (d.x >= 0f ? 1f : -1f) * (d.z >= 0f ? 1f : -1f);
-                d = Quaternion.AngleAxis(a, Vector3.up) * d;
-            }
+            Vector3 aim = new Vector3(side * lateral, 0f, fore * Mathf.Sqrt(1f - lateral * lateral));
+            d = Vector3.ProjectOnPlane(parent.InverseTransformDirection(transform.TransformDirection(aim)), Vector3.up).normalized;
+            Vector3 outward = parent.InverseTransformDirection(transform.right * side);
+            for (int k = 0; k < 4 && !ClearOfMasts(i, d); k++)
+                d = Vector3.Lerp(d, outward, 0.075f).normalized;
             st.dir = d.normalized;
             st.axis = Vector3.Cross(Vector3.up, st.dir).normalized;
 
@@ -261,12 +262,23 @@ namespace SailingGame.Ship
             st.gravityK = Mathf.Lerp(fallSpeed.x, fallSpeed.y, Mathf.Clamp01(0.6f * trait + 0.4f * R()));
             st.speed = 0.04f + 0.12f * R();   // the first lurch, rad/s
 
-            // It comes to rest with its top just under the water
-            float above = m.pivot.position.y - SeaLevel;
-            float c0 = Mathf.Clamp(-(above + tipUnderWater) / Mathf.Max(m.length, 2f), -0.5f, 0.2f);
-            st.rest = Mathf.Clamp(Mathf.Acos(c0) * Mathf.Rad2Deg + (R() * 2f - 1f) * restJitter, 78f, 112f);
+            st.rest = st.alongside ? Mathf.Lerp(98f, 110f, R()) : Mathf.Lerp(86f, 91f, R());
+            if (st.alongside) st.tether = EnableTether(i, st.tether);
             st.restPlan = st.rest;
-            st.heel = Mathf.Lerp(wreckHeel.x, wreckHeel.y, R());
+            st.fallFrom = st.lean;
+            if (zones != null) zones.SetMastTilt(i, m.pivot, Quaternion.identity);
+            for (int k = 0; k < 2; k++)
+            {
+                if (!IsPartDown(i, k)) continue;
+                var piece = parts[i, k];
+                piece.raising = piece.waitingForBase = piece.hoistAfterBase = piece.settled = false;
+                piece.quietFor = 0f;
+                piece.position = transform.InverseTransformPoint(piece.pivot.position);
+                piece.rotation = Quaternion.Inverse(transform.rotation) * piece.pivot.rotation;
+                var anchor = transform.InverseTransformPoint(piece.pivot.parent.TransformPoint(piece.homePos));
+                Vector3 tie = piece.position + piece.rotation * (Vector3.up * piece.tieHeight);
+                piece.slackLength = Mathf.Max(3f, Vector3.Distance(anchor, tie) + 1.4f);
+            }
             // Points that must not go into the ship: along the mast and the ends of its yards
             st.probes.Clear();
             for (float s2 = 2f; s2 <= m.length; s2 += 1.5f) st.probes.Add(Vector3.up * s2);
@@ -282,9 +294,11 @@ namespace SailingGame.Ship
             }
             st.angle = 0f;
             st.down = true;
-            st.landed = st.reported = false;
+            st.landed = false;
+            ShowBaseFracture(i, true);
 
-            foreach (var go in m.rigging) if (go != null) go.SetActive(false);
+            foreach (var go in m.rigging)
+                if (go != null && !ManagedStandingRig(go)) go.SetActive(false);
             if (zones != null) zones.SetMastActive(i, false);
             if (sails != null)
             {
@@ -295,16 +309,15 @@ namespace SailingGame.Ship
                             sails.FreezeSail(s, m.pivot, sails.sails[s].kind == ShipSails.SailKind.Staysail);
             }
 
-            UpdateRopes();
+            UpdateRopes(true);
             Vector3 carrier = rb != null ? rb.GetPointVelocity(m.pivot.position) : Vector3.zero;
             HitEffects.Instance?.Splinters(m.pivot.position + m.pivot.up * 0.3f, parent.TransformDirection(st.dir), carrier, splinters);
-            Debug.Log($"[Masts] {name}: {m.name} goes over the side (fall {st.gravityK:F2}x, twist {st.twist:F0}°, " +
+            Debug.Log($"[Masts] {name}: {m.name} falls {(st.alongside ? "alongside" : "onto the ship")} (fall {st.gravityK:F2}x, twist {st.twist:F0}°, " +
                       $"lies at {st.rest:F0}°, {m.length:F0} m)", this);
         }
 
         /// <summary>
-        /// Haul fallen mast i back up over <paramref name="seconds"/>: it stops dragging in the water at once and swings up
-        /// (slowly at first and at the end) with its yards and sails; when it stands, its rigging is set up again and its
+        /// Haul fallen mast i back up over <paramref name="seconds"/> with its yards and sails; when it stands, its rigging is set up again and its
         /// sails work. A mast still standing (broken higher up) is rigged anew in that time. False if already on its way.
         /// </summary>
         public bool Raise(int i, float seconds)
@@ -313,10 +326,23 @@ namespace SailingGame.Ship
             var st = state[i];
             if (st.raising) return false;
             st.raising = true;      // (not over the side, broken higher up: the same time to rig it anew, where it stands)
-            st.landed = false;   // no more drag or heel from the wreck
+            st.landed = false;
             st.raiseStart = Time.time;
             st.raiseTime = Mathf.Max(seconds, 0.5f);
             st.raiseFrom = st.angle;
+            if (st.down)
+                for (int k = 0; k < 2; k++)
+                {
+                    if (!IsPartDown(i, k)) continue;
+                    var piece = parts[i, k];
+                    piece.raising = false;
+                    piece.waitingForBase = piece.hoistAfterBase = true;
+                    if (!Looks.Off)
+                    {
+                        piece.hoistFrom = transform.InverseTransformPoint(piece.pivot.position);
+                        piece.hoistRotation = Quaternion.Inverse(transform.rotation) * piece.pivot.rotation;
+                    }
+                }
             Debug.Log($"[Masts] {name}: hauling {masts[i].name} up ({st.raiseTime:F0} s)", this);
             return true;
         }
@@ -327,24 +353,42 @@ namespace SailingGame.Ship
             var m = masts[i];
             st.down = st.landed = st.raising = false;
             st.angle = 0f;
+            st.lean = st.leanTarget = Quaternion.identity;
+            if (st.tether != null) st.tether.enabled = false;
+            ShowBaseFracture(i, false);
             m.pivot.localPosition = st.homePos;
             m.pivot.localRotation = st.homeRot;
-            foreach (var go in m.rigging) if (go != null) go.SetActive(RiggingStands(go));
-            if (zones != null) zones.SetMastActive(i, true);
-            ResetParts(i);
+            foreach (var go in m.rigging) if (go != null) go.SetActive(ManagedStandingRig(go) || RiggingStands(go));
+            if (zones != null)
+            {
+                zones.SetMastActive(i, true);
+                zones.SetMastTop(i, float.NaN);
+            }
+            bool middleDown = IsPartDown(i, PartTopmast);
+            bool topDown = IsPartDown(i, PartTopgallant);
+            if ((middleDown || topDown) && HasPart(i, PartTopgallant))
+                HideRigOf(i, parts[i, PartTopgallant]);
+            if (middleDown) HideRigOf(i, parts[i, PartTopmast]);
+            for (int k = 0; k < 2; k++)
+                if (HasPart(i, k)) parts[i, k].waitingForBase = false;
             UpdateRopes();
             if (sails != null)
             {
-                foreach (var y in sails.yards) if (y != null && y.IsChildOf(m.pivot)) sails.ThawYard(y);
-                // Its sails work again; a staysail also needs the mast its stay runs down to
+                foreach (var y in sails.yards)
+                    if (y != null && y.IsChildOf(m.pivot) && !CarriesLoosePart(y)) sails.ThawYard(y);
                 if (sailMast != null)
                     for (int s = 0; s < sailMast.Length; s++)
                     {
                         if (sailMast[s] != i && sailFoot[s] != i) continue;
-                        if (IsDown(sailMast[s]) || IsDown(sailFoot[s]) || StayGone(s)) continue;
-                        sails.UnfreezeSail(s);
+                        var frame = sails.sails[s].frame;
+                        if (IsDown(sailMast[s]) || IsDown(sailFoot[s]) || StayGone(s) || frame != null && CarriesLoosePart(frame)) continue;
+                        sails.UnfreezeSail(s, easeBundledCanvas: true);
                     }
             }
+
+            bool CarriesLoosePart(Transform t) =>
+                middleDown && t.IsChildOf(parts[i, PartTopmast].pivot) ||
+                topDown && t.IsChildOf(parts[i, PartTopgallant].pivot);
             Debug.Log($"[Masts] {name}: {m.name} stands again", this);
             Raised?.Invoke(i);
         }
@@ -358,6 +402,11 @@ namespace SailingGame.Ship
                 var st = state[i];
                 var m = masts[i];
                 st.raising = false;
+                st.lean = st.leanTarget = Quaternion.identity;
+                if (st.tether != null) st.tether.enabled = false;
+                ShowBaseFracture(i, false);
+                if (m.pivot != null) m.pivot.localRotation = st.homeRot;
+                if (zones != null) zones.SetMastTilt(i, m.pivot, Quaternion.identity);
                 if (!st.down) continue;
                 st.down = st.landed = st.raising = false;
                 st.angle = 0f;
@@ -366,8 +415,89 @@ namespace SailingGame.Ship
                 if (zones != null) zones.SetMastActive(i, true);
             }
             for (int i = 0; i < masts.Length; i++) ResetParts(i);
-            UpdateRopes();
+            RestoreBowsprit();
+            UpdateRopes(true);
             if (sails != null) sails.Unfreeze();
+        }
+
+        void ShowBaseFracture(int mast, bool show)
+        {
+            if (Looks.Off) return;
+            var st = state[mast];
+            if (show && st.wreckFace == null)
+            {
+                var m = masts[mast];
+                var source = m.pivot.Find("Wreck");
+                if (source == null) source = m.pivot;
+                var wood = source.GetComponentInChildren<MeshRenderer>();
+                if (wood == null || wood.sharedMaterial == null) return;
+                float radius = Mathf.Clamp(m.length * 0.013f, 0.24f, 0.85f);
+                if (wood.TryGetComponent(out MeshFilter mf) && mf.sharedMesh != null && mf.sharedMesh.isReadable)
+                {
+                    Matrix4x4 toFoot = m.pivot.worldToLocalMatrix * mf.transform.localToWorldMatrix;
+                    float measured = 0f;
+                    foreach (var v in mf.sharedMesh.vertices)
+                    {
+                        Vector3 q = toFoot.MultiplyPoint3x4(v);
+                        if (q.y < -0.12f || q.y > 0.65f) continue;
+                        float r = Mathf.Sqrt(q.x * q.x + q.z * q.z);
+                        if (r < 1.6f) measured = Mathf.Max(measured, r);
+                    }
+                    if (measured >= 0.2f) radius = measured;
+                }
+
+                st.stumpFace = MakeFractureFace("Mast stump fracture", m.pivot.parent, st.homePos, st.homeRot, wood, radius, 1f);
+                st.wreckFace = MakeFractureFace("Mast wreck fracture", m.pivot, Vector3.zero, Quaternion.identity, wood, radius, -1f);
+            }
+            if (st.stumpFace != null) st.stumpFace.SetActive(show);
+            if (st.wreckFace != null) st.wreckFace.SetActive(show);
+        }
+
+        GameObject MakeFractureFace(string partName, Transform parent, Vector3 pos, Quaternion rot, MeshRenderer wood, float radius, float facing)
+        {
+            const int sides = 11;
+            var points = new Vector3[1 + 2 * sides];
+            var uv = new Vector2[points.Length];
+            var triangles = new int[9 * sides];
+            points[0] = Vector3.up * (0.075f * facing);
+            uv[0] = new Vector2(0.5f, 0.5f);
+            for (int i = 0; i < sides; i++)
+            {
+                float a = 2f * Mathf.PI * i / sides;
+                Vector3 radial = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * radius;
+                int ring = i + 1, edge = sides + ring;
+                points[ring] = radial * 0.97f - Vector3.up * (radius * 0.17f * facing);
+                points[edge] = radial * Mathf.Lerp(0.79f, 1.01f, Hash(i + 120)) +
+                    Vector3.up * (radius * (0.19f + Hash(i + 40) * 0.53f) * facing);
+                uv[ring] = uv[edge] = new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * 0.5f + Vector2.one * 0.5f;
+                int next = (i + 1) % sides + 1, nextEdge = sides + next;
+                int tri = 9 * i;
+                SetFace(tri, 0, nextEdge, edge);
+                SetFace(tri + 3, ring, edge, next);
+                SetFace(tri + 6, next, edge, nextEdge);
+            }
+
+            var mesh = new Mesh { name = partName, vertices = points, uv = uv, triangles = triangles };
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            fractureMeshes.Add(mesh);
+            var go = new GameObject(partName);
+            go.layer = wood.gameObject.layer;
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = pos;
+            go.transform.localRotation = rot;
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var renderer = go.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial = wood.sharedMaterial;
+            renderer.renderingLayerMask = wood.renderingLayerMask;
+            return go;
+
+            void SetFace(int start, int a, int b, int c)
+            {
+                triangles[start] = a;
+                triangles[start + 1] = facing > 0f ? b : c;
+                triangles[start + 2] = facing > 0f ? c : b;
+            }
         }
 
         /// <summary>Half length of a yard (its spar) and the spar's centre in the yard's space; 0 = no spar.</summary>
@@ -408,19 +538,20 @@ namespace SailingGame.Ship
             if (hull == null) return false;
             var parent = m.pivot.parent != null ? m.pivot.parent : transform;
             float progress = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(angle / Mathf.Max(st.restPlan, 1f)));
-            Quaternion rot = Quaternion.AngleAxis(angle, st.axis) * Quaternion.AngleAxis(st.twist * progress, Vector3.up) * st.homeRot;
+            Quaternion rot = Quaternion.AngleAxis(angle, st.axis) * Quaternion.AngleAxis(st.twist * progress, Vector3.up) *
+                Quaternion.Slerp(st.fallFrom, Quaternion.identity, progress) * st.homeRot;
             float top = hull.deckY + railHeight;
             foreach (var probe in st.probes)
             {
-                Vector3 p = transform.InverseTransformPoint(parent.TransformPoint(st.homePos + rot * probe));
+                Vector3 p = transform.InverseTransformPoint(parent.TransformPoint(FallingFoot(st, progress) + rot * probe));
                 if (p.y > top || p.y < hull.keelY || p.z < hull.zMin || p.z > hull.zMax) continue;
                 if (Mathf.Abs(p.x - hull.centerX) < hull.HalfWidthAt(p.z)) return true;
             }
             return false;
         }
 
-        Vector3 MastDirection(State st) =>
-            Quaternion.AngleAxis(st.angle, st.axis) * Vector3.up;
+        static Vector3 FallingFoot(State st, float progress) =>
+            st.homePos + st.dir * (0.72f * progress) + Vector3.up * (0.28f * Mathf.Sin(Mathf.PI * progress));
 
         void Update()
         {
@@ -428,7 +559,8 @@ namespace SailingGame.Ship
             if (ropeMeshes == null) FindRopes();
             using var perf = PerfTimer.Measure("Masts");
             float dt = Time.deltaTime;
-            UpdateParts(dt);
+            bool leanChanged = false;
+            UpdateBowsprit(dt);
             for (int i = 0; i < masts.Length; i++)
             {
                 var st = state[i];
@@ -436,11 +568,15 @@ namespace SailingGame.Ship
                 if (m.pivot == null) continue;
                 if (!st.down)
                 {
-                    if (st.raising && Time.time - st.raiseStart >= st.raiseTime)
+                    if (st.lean != st.leanTarget)
                     {
-                        st.raising = false;
-                        Raised?.Invoke(i);
+                        st.lean = Quaternion.RotateTowards(st.lean, st.leanTarget, dt * 15f);
+                        leanChanged = true;
+                        m.pivot.localRotation = st.lean * st.homeRot;
+                        if (zones != null) zones.SetMastTilt(i, m.pivot, st.lean);
                     }
+                    if (st.raising && Time.time - st.raiseStart >= st.raiseTime)
+                        FinishRaise(i);
                     continue;
                 }
                 if (st.raising)
@@ -448,7 +584,9 @@ namespace SailingGame.Ship
                     float t = Mathf.Clamp01((Time.time - st.raiseStart) / st.raiseTime);
                     st.angle = st.raiseFrom * (1f - Mathf.SmoothStep(0f, 1f, t));
                     float pr = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(st.angle / Mathf.Max(st.restPlan, 1f)));
-                    m.pivot.localRotation = Quaternion.AngleAxis(st.angle, st.axis) * Quaternion.AngleAxis(st.twist * pr, Vector3.up) * st.homeRot;
+                    m.pivot.localPosition = FallingFoot(st, pr);
+                    m.pivot.localRotation = Quaternion.AngleAxis(st.angle, st.axis) * Quaternion.AngleAxis(st.twist * pr, Vector3.up) * Quaternion.Slerp(st.fallFrom, Quaternion.identity, pr) * st.homeRot;
+                    DrawLowerTether(m, st);
                     if (t >= 1f) FinishRaise(i);
                     continue;
                 }
@@ -473,35 +611,36 @@ namespace SailingGame.Ship
                         st.landed = true;
                         st.landedAt = Time.time;
                         st.bounce = Mathf.Min(5f, st.speed * Mathf.Rad2Deg * 0.04f);
-                        SplashAlong(m, st);
                         MastLanded?.Invoke(this, m.pivot.position);
                     }
                 }
                 float angle = st.angle;
                 if (st.landed)
                 {
-                    // A small rebound off the water, then it lies there
+                    // A small rebound as the spars settle on deck.
                     float t = Time.time - st.landedAt;
                     angle = st.rest - st.bounce * Mathf.Exp(-t / 0.6f) * Mathf.Abs(Mathf.Sin(t * Mathf.PI * 1.4f));
                 }
                 float progress = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(angle / Mathf.Max(st.restPlan, 1f)));
-                m.pivot.localRotation = Quaternion.AngleAxis(angle, st.axis) * Quaternion.AngleAxis(st.twist * progress, Vector3.up) * st.homeRot;
-
-                if (st.landed && !st.reported && Time.time - st.landedAt > wreckSettle + 3f)
-                {
-                    st.reported = true;
-                    float heel = Mathf.Asin(Mathf.Clamp(transform.right.y, -1f, 1f)) * Mathf.Rad2Deg;
-                    Debug.Log($"[Masts] {name}: {m.name} lies alongside, heel now {heel:F1}° (wanted {st.heel:F1}°), " +
-                              $"speed {(rb != null ? rb.linearVelocity.magnitude : 0f):F1} m/s", this);
-                }
+                m.pivot.localPosition = FallingFoot(st, progress);
+                m.pivot.localRotation = Quaternion.AngleAxis(angle, st.axis) *
+                    Quaternion.AngleAxis(st.twist * progress, Vector3.up) *
+                    Quaternion.Slerp(st.fallFrom, Quaternion.identity, progress) * st.homeRot;
+                DrawLowerTether(m, st);
+            }
+            UpdateParts(dt);
+            if (!Looks.Off)
+            {
+                bool followWreck = Time.time >= nextWreckRopePose && WreckRopesMoving();
+                if (followWreck) nextWreckRopePose = Time.time + 0.05f;
+                if (leanChanged || followWreck) UpdateRopes(leanChanged, followWreck);
             }
         }
 
         // ------------------------------------------------------------------ the mast in parts (MECHANICS.md M2.2)
         // Cut at load time for every ship (no model or scene work): above the lower mast, the topmast (the topsail's
         // tier and up) and the topgallant mast (the tier above) get their own hinges on the caps. A part shot away
-        // drops off its cap with its yards and sails and hangs there by its rigging; the whole mast going over takes
-        // the parts with it as they are.
+        // drops off its cap with its yards and sails and hangs by its rigging.
 
         public const int PartTopmast = 0, PartTopgallant = 1;
 
@@ -511,9 +650,14 @@ namespace SailingGame.Ship
             public Vector3 homePos;
             public Quaternion homeRot;
             public float cutY;                 // along the mast, the mast pivot's space
-            public bool down, landed, raising;
-            public float angle, speed, rest, raiseStart, raiseFrom, raiseTime;
-            public Vector3 axis;
+            public bool down, raising, settled, waitingForBase, hoistAfterBase;
+            public float rest, raiseStart, raiseTime, quietFor, hoistDegrees;
+            public Vector3 direction, angularVelocity, raisePos, position, velocity, hoistFrom;
+            public Quaternion raiseRot, rotation, hoistRotation;
+            public float movingFor, length, tieHeight, slackLength;
+            public readonly List<Vector3> probes = new List<Vector3>();
+            public LineRenderer tether;
+            public int support = -1;
             public readonly List<Transform> yards = new List<Transform>();
             public readonly List<GameObject> hidden = new List<GameObject>();
         }
@@ -804,12 +948,22 @@ namespace SailingGame.Ship
             if (d.sqrMagnitude < 1e-4f) d = new Vector3(BattleRng.Value(RngShip, BattleRng.Src.Mast, sub) < 0.5f ? -1f : 1f, 0f, 0f);
             d = Quaternion.AngleAxis(BattleRng.Range(RngShip, BattleRng.Src.Mast, -directionJitter, directionJitter, sub), Vector3.up) * d.normalized;
             if (Mathf.Abs(d.x) < 0.6f) d = new Vector3((d.x >= 0f ? 1f : -1f) * 0.6f, 0f, (d.z >= 0f ? 1f : -1f) * 0.8f);
-            p.axis = Vector3.Cross(Vector3.up, d.normalized).normalized;
+            p.direction = transform.InverseTransformDirection(parent.TransformDirection(d)).normalized;
+            p.support = FindPartSupport(i, p);
             p.down = true;
-            p.landed = p.raising = false;
-            p.angle = 0f;
-            p.speed = 0.1f + 0.15f * BattleRng.Value(RngShip, BattleRng.Src.Mast, sub);
-            p.rest = Mathf.Lerp(partHang.x, partHang.y, BattleRng.Value(RngShip, BattleRng.Src.Mast, sub));
+            p.raising = p.waitingForBase = p.hoistAfterBase = p.settled = false;
+            p.quietFor = 0f;
+            p.position = transform.InverseTransformPoint(p.pivot.position);
+            p.rotation = Quaternion.Inverse(transform.rotation) * p.pivot.rotation;
+            p.velocity = p.direction * 1.05f;
+            p.angularVelocity = Vector3.Cross(Vector3.up, p.direction) * 6f;
+            p.movingFor = 0f;
+            p.length = Mathf.Max(2f, masts[i].length - p.cutY);
+            p.tieHeight = Mathf.Clamp(p.length * 0.19f, 1.2f, 4f);
+            if (!Looks.Off) BuildPartProbes(p);
+            bool flips = BattleRng.Value(RngShip, BattleRng.Src.Mast, sub) < 0.5f;
+            p.rest = flips ? 155f : 58f;
+            p.tether = EnableTether(i, p.tether);
             HideRigOf(i, p);
             UpdateRopes();
             // (the masthead pennant hangs on the topmost part from the start, PivotAt: it goes with it)
@@ -854,7 +1008,11 @@ namespace SailingGame.Ship
                     r.filter.gameObject.SetActive(false);
                     p.hidden.Add(r.filter.gameObject);
                 }
-            if (zones != null) zones.SetMastTop(i, Mathf.Min(zones.MastTopNow(i), transform.InverseTransformPoint(p.pivot.position).y));
+            if (zones != null)
+            {
+                Vector3 cap = p.pivot.parent.TransformPoint(p.homePos);
+                zones.SetMastTop(i, Mathf.Min(zones.MastTopNow(i), transform.InverseTransformPoint(cap).y));
+            }
         }
 
         /// <summary>A part of mast i is sent back up (repairs; MECHANICS.md M2.2).</summary>
@@ -866,15 +1024,32 @@ namespace SailingGame.Ship
             p.raising = true;
             p.raiseStart = Time.time;
             p.raiseTime = Mathf.Max(PartRaiseTime(part), 0.2f);
-            p.raiseFrom = p.angle;
+            p.raiseRot = p.pivot.localRotation;
+            p.raisePos = p.pivot.localPosition;
+            if (p.hoistAfterBase && !Looks.Off)
+            {
+                p.hoistFrom = transform.InverseTransformPoint(p.pivot.position);
+                p.hoistRotation = Quaternion.Inverse(transform.rotation) * p.pivot.rotation;
+                var parent = p.pivot.parent;
+                Vector3 cap = transform.InverseTransformPoint(parent.TransformPoint(p.homePos));
+                Quaternion upright = Quaternion.Inverse(transform.rotation) * parent.rotation * p.homeRot;
+                Vector3 axis = Vector3.Cross(Vector3.up, p.direction).normalized;
+                p.hoistDegrees = 100f;
+                for (float angle = 180f; angle >= 100f; angle -= 5f)
+                {
+                    if (PartDeckLift(p, cap, Quaternion.AngleAxis(angle, axis) * upright, out _) > 0f) continue;
+                    p.hoistDegrees = angle;
+                    break;
+                }
+            }
             Debug.Log($"[Masts] {name}: {masts[i].name} {(part == PartTopmast ? "topmast" : "topgallant mast")} sent back up ({p.raiseTime:F0} s)", this);
         }
 
         void FinishPart(int i, int part)
         {
             var p = parts[i, part];
-            p.down = p.landed = p.raising = false;
-            p.angle = 0f;
+            p.down = p.raising = p.waitingForBase = p.hoistAfterBase = false;
+            if (p.tether != null) p.tether.enabled = false;
             p.pivot.localPosition = p.homePos;
             p.pivot.localRotation = p.homeRot;
             foreach (var go in p.hidden) if (go != null) go.SetActive(true);
@@ -902,7 +1077,7 @@ namespace SailingGame.Ship
                     bool stillDown = false;
                     for (int k = 0; k < 2; k++)
                         if (k != part && IsPartDown(i, k) && sl.frame != null && sl.frame.IsChildOf(parts[i, k].pivot)) stillDown = true;
-                    if (!stillDown) sails.UnfreezeSail(s);
+                    if (!stillDown) sails.UnfreezeSail(s, easeBundledCanvas: true);
                 }
             }
         }
@@ -916,92 +1091,299 @@ namespace SailingGame.Ship
             if (zones != null) zones.SetMastTop(i, float.NaN);
         }
 
+        int FindPartSupport(int mast, Part part)
+        {
+            int nearest = -1;
+            float distance = float.PositiveInfinity;
+            for (int i = 0; i < masts.Length; i++)
+            {
+                if (i == mast || IsDown(i) || masts[i].pivot == null) continue;
+                float d = (masts[i].pivot.position - part.pivot.position).sqrMagnitude;
+                if (d >= distance) continue;
+                distance = d;
+                nearest = i;
+            }
+            return nearest;
+        }
+
+        LineRenderer EnableTether(int mast, LineRenderer line)
+        {
+            if (Looks.Off) return line;
+            if (line == null)
+            {
+                Material material = null;
+                foreach (var rig in masts[mast].rigging)
+                {
+                    if (rig == null) continue;
+                    var renderer = rig.GetComponentInChildren<MeshRenderer>(true);
+                    if (renderer == null) continue;
+                    material = renderer.sharedMaterial;
+                    if (material != null) break;
+                }
+                if (material == null) return null;
+                var go = new GameObject("Wreck stay");
+                go.transform.SetParent(transform, false);
+                line = go.AddComponent<LineRenderer>();
+                line.sharedMaterial = material;
+                line.startWidth = line.endWidth = 0.075f;
+                line.positionCount = 2;
+                line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+            line.enabled = true;
+            return line;
+        }
+
+        void DrawLowerTether(Mast mast, State st)
+        {
+            if (st.tether == null || !st.tether.enabled || hull == null) return;
+            Vector3 heel = transform.InverseTransformPoint(mast.pivot.parent.TransformPoint(st.homePos));
+            float side = transform.InverseTransformDirection(mast.pivot.parent.TransformDirection(st.dir)).x < 0f ? -1f : 1f;
+            float half = Mathf.Max(1f, hull.HalfWidthAt(heel.z));
+            Vector3 cleat = new Vector3(hull.centerX + side * half * 0.85f, hull.deckY + 0.65f, heel.z);
+            st.tether.SetPosition(0, transform.TransformPoint(cleat));
+            st.tether.SetPosition(1, mast.pivot.TransformPoint(Vector3.up * (half + 1.5f)));
+        }
+
+        void BuildPartProbes(Part p)
+        {
+            p.probes.Clear();
+            p.probes.Add(Vector3.zero);
+            for (float h = 1.1f; h < p.length; h += 1.1f) p.probes.Add(Vector3.up * h);
+            p.probes.Add(Vector3.up * p.length);
+            if (sails == null) return;
+            foreach (var yard in sails.yards)
+            {
+                if (yard == null || !yard.IsChildOf(p.pivot)) continue;
+                float half = SparHalf(yard, out Vector3 centre);
+                if (half <= 0f) continue;
+                p.probes.Add(p.pivot.InverseTransformPoint(yard.TransformPoint(centre)));
+                p.probes.Add(p.pivot.InverseTransformPoint(yard.TransformPoint(centre - Vector3.right * half)));
+                p.probes.Add(p.pivot.InverseTransformPoint(yard.TransformPoint(centre + Vector3.right * half)));
+            }
+        }
+
+        Vector3 PartAnchor(Part p, Vector3 cap, bool lowerFalling)
+        {
+            if (lowerFalling || p.support < 0 || IsDown(p.support)) return cap;
+            var neighbor = masts[p.support];
+            float h = Mathf.Min(neighbor.length * 0.8f, p.cutY + 2f);
+            if (IsPartDown(p.support, PartTopmast)) h = Mathf.Min(h, parts[p.support, PartTopmast].cutY);
+            else if (IsPartDown(p.support, PartTopgallant)) h = Mathf.Min(h, parts[p.support, PartTopgallant].cutY);
+            return transform.InverseTransformPoint(neighbor.pivot.TransformPoint(Vector3.up * h));
+        }
+
+        void MoveBrokenPart(Part p, Vector3 cap, Vector3 support, bool lowerFalling, float settling, float dt)
+        {
+            if (p.settled)
+            {
+                p.pivot.SetPositionAndRotation(transform.TransformPoint(p.position), transform.rotation * p.rotation);
+                return;
+            }
+
+            Vector3 gravity = transform.InverseTransformDirection(Physics.gravity);
+            Vector3 down = gravity.normalized;
+            Vector3 side = p.direction;
+            bool flipped = p.rest > 90f;
+            Vector3 lean = Vector3.Slerp(-down, side, Mathf.Min(90f, p.rest) / 90f);
+            Vector3 target = flipped ? Vector3.Slerp(side, down, (p.rest - 90f) / 90f) : lean;
+            Vector3 offset = side * (flipped ? 1.35f : 0.95f) + down * 1.2f;
+            offset += Vector3.ClampMagnitude(support - cap, 2.5f) * 0.3f;
+
+            int steps = Mathf.Max(1, Mathf.CeilToInt(dt / 0.0125f));
+            float step = dt / steps;
+            for (int i = 0; i < steps; i++)
+            {
+                p.movingFor += step;
+                p.velocity += gravity * step;
+                if (lowerFalling)
+                {
+                    // After the foot breaks, the piece moves independently. A slack stay cannot pull on it.
+                    PullTautStay(p, cap, step);
+                    p.velocity *= Mathf.Exp(-Mathf.Lerp(0.35f, 3.2f, settling) * step);
+                    p.angularVelocity *= Mathf.Exp(-Mathf.Lerp(0.42f, 3.7f, settling) * step);
+                }
+                else
+                {
+                    float catchRope = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.28f, 0.8f, p.movingFor));
+                    Vector3 tension = ((cap + offset - p.position) * 19f - p.velocity * 5f - gravity * 0.85f) * catchRope;
+                    p.velocity += tension * step;
+
+                    float turn = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.12f, flipped ? 2.1f : 1.25f, p.movingFor));
+                    Vector3 aim = Vector3.Slerp(-down, target, turn);
+                    Quaternion.FromToRotation(p.rotation * Vector3.up, aim).ToAngleAxis(out float degrees, out Vector3 axis);
+                    if (degrees > 180f) degrees -= 360f;
+                    p.angularVelocity += axis * (degrees * Mathf.Lerp(1.5f, 3.1f, catchRope) * step);
+                    p.angularVelocity *= Mathf.Exp(-1.9f * step);
+                }
+
+                p.position += p.velocity * step;
+                p.angularVelocity = Vector3.ClampMagnitude(p.angularVelocity, flipped ? 68f : 52f);
+                float speed = p.angularVelocity.magnitude;
+                if (speed > 0.01f)
+                    p.rotation = Quaternion.AngleAxis(speed * step, p.angularVelocity / speed) * p.rotation;
+
+                bool contact = KeepPartAboveDeck(p, step, lowerFalling, settling);
+                if (settling <= 0f) continue;
+                Vector3 tie = p.position + p.rotation * (Vector3.up * p.tieHeight);
+                bool held = contact || Vector3.Distance(cap, tie) >= p.slackLength - 0.08f;
+                bool slow = p.velocity.sqrMagnitude < 0.12f && p.angularVelocity.sqrMagnitude < 9f;
+                p.quietFor = held && slow ? p.quietFor + step : 0f;
+                if (p.quietFor >= 0.5f)
+                {
+                    p.settled = true;
+                    break;
+                }
+            }
+            p.pivot.SetPositionAndRotation(transform.TransformPoint(p.position), transform.rotation * p.rotation);
+        }
+
+        static void PullTautStay(Part p, Vector3 anchor, float dt)
+        {
+            Vector3 along = p.rotation * Vector3.up;
+            Vector3 span = anchor - (p.position + along * p.tieHeight);
+            float distance = span.magnitude;
+            if (distance <= p.slackLength) return;
+            Vector3 direction = span / distance;
+            Vector3 arm = along * (p.tieHeight - p.length * 0.5f);
+            Vector3 tieVelocity = p.velocity + Vector3.Cross(p.angularVelocity * Mathf.Deg2Rad, arm);
+            float stretch = distance - p.slackLength;
+            float speedAway = Mathf.Max(0f, -Vector3.Dot(tieVelocity, direction));
+            Vector3 pull = direction * Mathf.Min(65f, 29f * stretch + 4f * speedAway);
+            p.velocity += pull * dt;
+            p.angularVelocity += Vector3.Cross(arm, pull) * (12f * Mathf.Rad2Deg * dt / (p.length * p.length));
+        }
+
+        float PartDeckLift(Part p, Vector3 position, Quaternion rotation, out Vector3 contact)
+        {
+            contact = Vector3.zero;
+            if (hull == null) return 0f;
+            float lift = 0f;
+            foreach (Vector3 probe in p.probes)
+            {
+                Vector3 arm = rotation * probe;
+                Vector3 point = position + arm;
+                if (point.z < hull.zMin || point.z > hull.zMax) continue;
+                if (Mathf.Abs(point.x - hull.centerX) > hull.HalfWidthAt(point.z) + 0.35f) continue;
+                float rail = zones != null ? zones.RailTopAt(point.z) : float.NaN;
+                float deck = float.IsNaN(rail) ? hull.deckY : Mathf.Max(hull.deckY, rail - 0.85f);
+                float penetration = deck + 0.28f - point.y;
+                if (penetration <= lift) continue;
+                lift = penetration;
+                contact = arm;
+            }
+            return lift;
+        }
+
+        bool KeepPartAboveDeck(Part p, float dt, bool loose, float settling)
+        {
+            float lift = PartDeckLift(p, p.position, p.rotation, out Vector3 contact);
+            if (lift <= 0f) return false;
+            p.position.y += lift;
+            if (loose)
+            {
+                Vector3 lever = contact - p.rotation * (Vector3.up * (p.length * 0.5f));
+                float impact = Mathf.Min(5f, Mathf.Max(0f, -p.velocity.y - Vector3.Cross(p.angularVelocity * Mathf.Deg2Rad, lever).y));
+                p.angularVelocity += Vector3.Cross(lever, Vector3.up * (impact * (1f - settling))) *
+                    (6f * Mathf.Rad2Deg / (p.length * p.length));
+                p.velocity *= Mathf.Exp(-4f * dt);
+            }
+            p.velocity.y = Mathf.Max(p.velocity.y, 0f);
+            p.angularVelocity *= 0.86f;
+            return true;
+        }
+
+        void HoistLoosePart(Part p, float progress, float dt)
+        {
+            var parent = p.pivot.parent;
+            Vector3 cap = transform.InverseTransformPoint(parent.TransformPoint(p.homePos));
+            Quaternion upright = Quaternion.Inverse(transform.rotation) * parent.rotation * p.homeRot;
+            Vector3 side = Vector3.ProjectOnPlane(p.direction, Vector3.up).normalized;
+            Vector3 axis = Vector3.Cross(Vector3.up, side).normalized;
+            Vector3 clearance = side * Mathf.Clamp(p.length * 0.13f, 1.25f, 4.5f);
+            Quaternion inverted = Quaternion.AngleAxis(p.hoistDegrees, axis) * upright;
+            Vector3 approach = new Vector3(cap.x, p.hoistFrom.y, cap.z) + clearance;
+            if (hull != null)
+            {
+                float topBelowFoot = p.length * Mathf.Max(0f, -Mathf.Cos(p.hoistDegrees * Mathf.Deg2Rad));
+                approach.y = Mathf.Max(approach.y, hull.deckY + topBelowFoot + 0.28f);
+            }
+            approach.y = Mathf.Min(approach.y, cap.y - 0.9f);
+
+            // Hoist only to the cap. Once the broken faces meet, rotate about that contact point.
+            float gather = Phase(0f, 0.27f);
+            float lift = Phase(0.27f, 0.73f);
+            float turn = Phase(0.73f, 1f);
+            p.position = progress < 0.27f ? Vector3.Lerp(p.hoistFrom, approach, gather) : Vector3.Lerp(approach, cap, lift);
+            p.rotation = progress < 0.27f ? Quaternion.Slerp(p.hoistRotation, inverted, gather)
+                : Quaternion.AngleAxis(Mathf.Lerp(p.hoistDegrees, 0f, turn), axis) * upright;
+            p.velocity = p.angularVelocity = Vector3.zero;
+            if (progress < 0.73f)
+            {
+                KeepPartAboveDeck(p, dt, false, 0f);
+                p.position.y = Mathf.Min(p.position.y, cap.y);
+            }
+            p.pivot.SetPositionAndRotation(transform.TransformPoint(p.position), transform.rotation * p.rotation);
+            DrawPartHaul(p, transform.TransformPoint(cap), progress < 1f);
+
+            float Phase(float start, float end) => Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(start, end, progress));
+        }
+
+        static void DrawPartHaul(Part p, Vector3 anchor, bool show)
+        {
+            if (p.tether == null) return;
+            Vector3 tie = p.pivot.TransformPoint(Vector3.up * p.tieHeight);
+            p.tether.SetPosition(0, anchor);
+            p.tether.SetPosition(1, tie);
+            p.tether.enabled = show;
+        }
+
         void UpdateParts(float dt)
         {
             if (parts == null) return;
+            dt = Mathf.Min(dt, 0.05f);
             for (int i = 0; i < masts.Length; i++)
                 for (int k = 0; k < 2; k++)
                 {
                     var p = parts[i, k];
                     if (p == null || !p.down) continue;
-                    if (p.raising)
+                    if (p.waitingForBase)
                     {
-                        float t = Mathf.Clamp01((Time.time - p.raiseStart) / Mathf.Max(p.raiseTime, 0.2f));
-                        p.angle = p.raiseFrom * (1f - Mathf.SmoothStep(0f, 1f, t));
-                        p.pivot.localRotation = Quaternion.AngleAxis(p.angle, p.axis) * p.homeRot;
-                        if (t >= 1f) FinishPart(i, k);
+                        if (Looks.Off) continue;
+                        p.pivot.SetPositionAndRotation(transform.TransformPoint(p.hoistFrom), transform.rotation * p.hoistRotation);
+                        Vector3 capAt = p.pivot.parent.TransformPoint(p.homePos);
+                        Vector3 tie = p.pivot.TransformPoint(Vector3.up * p.tieHeight);
+                        DrawPartHaul(p, capAt, (capAt - tie).sqrMagnitude <= 4f * p.slackLength * p.slackLength);
                         continue;
                     }
-                    if (p.landed) continue;
-                    // A rod toppling off its cap, stopped by its rigging (a small rebound)
-                    float L = 8f;
-                    p.speed += 1.5f * Physics.gravity.magnitude / L * Mathf.Sin(Mathf.Max(p.angle * Mathf.Deg2Rad, 0.05f)) * dt;
-                    p.angle += p.speed * Mathf.Rad2Deg * dt;
-                    if (p.angle >= p.rest) { p.angle = p.rest; p.landed = true; }
-                    p.pivot.localRotation = Quaternion.AngleAxis(p.angle, p.axis) * p.homeRot;
+                    if (p.raising)
+                    {
+                        float progress = Mathf.Clamp01((Time.time - p.raiseStart) / p.raiseTime);
+                        if (progress >= 1f) { FinishPart(i, k); continue; }
+                        if (Looks.Off) continue;
+                        if (p.hoistAfterBase) HoistLoosePart(p, progress, dt);
+                        else
+                        {
+                            float t = Mathf.SmoothStep(0f, 1f, progress);
+                            p.pivot.localRotation = Quaternion.Slerp(p.raiseRot, p.homeRot, t);
+                            p.pivot.localPosition = Vector3.Lerp(p.raisePos, p.homePos, t);
+                        }
+                        if (p.hoistAfterBase) continue;
+                    }
+
+                    if (Looks.Off) continue;
+                    bool lowerFalling = IsDown(i) && !IsRaising(i);
+                    Vector3 cap = transform.InverseTransformPoint(p.pivot.parent.TransformPoint(p.homePos));
+                    Vector3 anchor = PartAnchor(p, cap, lowerFalling);
+                    float settling = lowerFalling && state[i].landed
+                        ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.3f, 1.8f, Time.time - state[i].landedAt))
+                        : 0f;
+                    if (!p.raising) MoveBrokenPart(p, cap, anchor, lowerFalling, settling, dt);
+                    if (p.tether != null)
+                    {
+                        p.tether.SetPosition(0, transform.TransformPoint(anchor));
+                        p.tether.SetPosition(1, p.pivot.TransformPoint(Vector3.up * p.tieHeight));
+                    }
                 }
-        }
-
-        void SplashAlong(Mast m, State st)
-        {
-            var balls = CannonballSystem.Instance;
-            if (balls == null) return;
-            var parent = m.pivot.parent != null ? m.pivot.parent : transform;
-            Vector3 along = parent.TransformDirection(MastDirection(st));
-            float sea = SeaLevel;
-            int n = 0;
-            for (float f = 0.4f; f <= 1.001f && n < 5; f += 0.15f)
-            {
-                Vector3 p = m.pivot.position + along * (m.length * f);
-                if (p.y > sea + 2f) continue;
-                p.y = OceanFFT.Instance != null ? OceanFFT.Instance.GetWaterHeight(p, 1) : sea;
-                balls.Splash(p, Vector3.down * 12f, Mathf.Lerp(0.6f, 1.2f, f));
-                n++;
-            }
-        }
-
-        /// <summary>Scale on each wreck's heel so that all of them together stay within <see cref="maxWreckHeel"/>.</summary>
-        float HeelShare()
-        {
-            float sum = 0f;
-            foreach (var st in state) if (st.down && st.landed) sum += st.heel;
-            return sum > maxWreckHeel ? maxWreckHeel / sum : 1f;
-        }
-
-        void FixedUpdate()
-        {
-            WreckLoad = 0f;
-            if (state == null || rb == null) return;
-            float stiffness = RollStiffness;
-            for (int i = 0; i < masts.Length; i++)
-            {
-                var st = state[i];
-                var m = masts[i];
-                if (!st.down || !st.landed || m.pivot == null) continue;
-                float k = Mathf.Clamp01((Time.time - st.landedAt) / Mathf.Max(wreckSettle, 0.1f));
-                var parent = m.pivot.parent != null ? m.pivot.parent : transform;
-
-                // Where it lies across the rail
-                Vector3 local = transform.InverseTransformPoint(m.pivot.position);
-                Vector3 dirShip = transform.InverseTransformDirection(parent.TransformDirection(st.dir));
-                float half = hull != null ? hull.HalfWidthAt(local.z) : 4f;
-                float side = Mathf.Abs(dirShip.x) > 0.05f ? Mathf.Sign(dirShip.x) : 1f;
-                Vector3 rail = transform.TransformPoint(new Vector3((hull != null ? hull.centerX : 0f) + side * half, local.y, local.z));
-
-                // Drag in the water: the side it lies on is held back
-                Vector3 v = rb.GetPointVelocity(rail);
-                v.y = 0f;
-                rb.AddForceAtPosition(-v * (wreckDrag * rb.mass * k), rail, ForceMode.Force);
-
-                // Its weight on the rail heels her
-                if (stiffness > 0f)
-                {
-                    float lever = Mathf.Max(half, 1f);
-                    float force = stiffness * st.heel * HeelShare() * Mathf.Deg2Rad / lever;
-                    rb.AddForceAtPosition(Vector3.down * (force * k), rail, ForceMode.Force);
-                    WreckLoad += force * k;
-                }
-            }
         }
     }
 }

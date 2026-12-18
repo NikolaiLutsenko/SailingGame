@@ -346,7 +346,7 @@ namespace SailingGame.Ship
                     sails.Mend(sailMendSpeed * rate * dt, rate * dt / Mathf.Max(sailMendTime, 1f));
                 }
                 // 5. Pump her dry
-                bool mastsDone = t >= mastsEnd && !damage.RaisingMast && damage.FallenMasts == 0 && !damage.RaisingPart;
+                bool mastsDone = t >= mastsEnd && !damage.RaisingMast && !damage.RaisingBowsprit && damage.FallenMasts == 0 && !damage.RaisingPart;
                 if (!pumpPhase && mastsDone)
                 {
                     pumpPhase = true;
