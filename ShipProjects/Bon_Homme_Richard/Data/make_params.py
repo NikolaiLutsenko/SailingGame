@@ -167,6 +167,7 @@ Q["masts"] = {"_comment": "shape_measured.json: heights off sheet 1 (1.tif), len
               "Mizzen": mast("Mizzen", P["masts"]["Mizzen"], [0.49, 0.32], [0.26, 0.16])}
 MR = SM["mizzen_rig"]; le = V(MR["lateen_ends"])
 Q["masts"]["Mizzen"]["lateen"] = {"fwd": le[0], "aft": le[1], "dia": 0.48}
+Q["masts"]["Mizzen"]["spanker_bundle"] = False  # the game furls the spanker against the mast
 measured.append(f"mizzen lateen yard {V(MR['lateen_len'])} m at {V(MR['lateen_angle_deg'])} deg (no boom, no gaff)")
 BS = SM["bowsprit"]; st_ = V(BS["steeve_deg"]); heel_ = V(BS["heel"])
 import math

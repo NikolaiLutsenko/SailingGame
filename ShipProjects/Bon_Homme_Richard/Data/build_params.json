@@ -719,6 +719,7 @@
    ]
   },
   "Mizzen": {
+   "spanker_bundle": false,
    "x_px": 1113.0,
    "rake": 0.0,
    "heel_z": 8.976,

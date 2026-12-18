@@ -644,6 +644,7 @@
    ]
   },
   "Mizzen": {
+   "spanker_bundle": false,
    "x_px": 1332,
    "heel_z": 1.0,
    "rake": 1.0,

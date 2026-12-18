@@ -166,6 +166,7 @@ M["Mizzen"]["shrouds"][1] = None
 MR = SM["mizzen_rig"]
 M["Mizzen"]["boom"] = [mm(V(MR["boom_len"])), 6, 3]
 M["Mizzen"]["gaff"] = [mm(V(MR["gaff_len"])), 5, 2.5]
+M["Mizzen"]["spanker_bundle"] = False  # the game furls the spanker against the mast
 measured.append("mizzen boom 20.8 m and gaff 17.1 m (Table08)")
 formula += ["gaff height and angle (40 deg)", "boom height"]
 # bowsprit: steeve 31 deg, the outer end on sheet 4; it enters the bow at (231.3, 13.38). The heel is taken where the
