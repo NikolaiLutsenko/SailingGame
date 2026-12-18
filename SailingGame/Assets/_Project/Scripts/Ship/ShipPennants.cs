@@ -148,6 +148,7 @@ namespace SailingGame.Ship
             public Vector3[] verts, normals;
             public Vector3 lastDir, lastRoot;
             public bool started;
+            public float due;             // time since it was last moved, s (#253)
             // ensign (#207): its halyard — the hoist lashed along it from the peak, the line on down to the taffrail
             public bool halyard;
             public bool halyardOnSpars;
@@ -529,6 +530,7 @@ namespace SailingGame.Ship
             var cam = UnityEngine.Camera.main;
             if (wind == null) return;   // no wind yet: nothing to fly in (it comes up in the first frames)
             float dt = Mathf.Min(Time.deltaTime, 0.05f);
+            float every = settling < SettleTime ? 0f : MoveEvery(SailingGame.Core.Looks.ViewDistance(transform.position));
             settling += dt;   // capped as dt: a long loading frame does not use the settling up
             float t = Time.time;
             for (int k = 0; k < pennants.Length; k++)
@@ -541,10 +543,18 @@ namespace SailingGame.Ship
                 if (down) continue;
                 if (p.started && !p.renderer.isVisible) continue;
                 if (p.started && cam != null && (cam.transform.position - p.root.position).sqrMagnitude > updateDistance * updateDistance) continue;
-                Simulate(p, wind, dt, t);
+                // Far off, not every frame: between two moves the cloth rides with its mast (the mesh is the truck's child)
+                p.due += dt;
+                if (p.started && p.due < every) continue;
+                Simulate(p, wind, Mathf.Min(p.due, 0.1f), t);
                 Write(p, t);
+                // while she settles each gets its own share of the wait, so that they do not all move in one frame
+                p.due = settling < SettleTime ? Mathf.Repeat(p.seed, 1f) * MoveEvery(float.MaxValue) : 0f;
             }
         }
+
+        /// <summary>#253: how often a flag moves, s, by how far she looks: every frame to 150 m, 30 times a second to 400 m, 15 beyond.</summary>
+        static float MoveEvery(float view) => view < 150f ? 0f : view < 400f ? 1f / 30f : 1f / 15f;
 
         float settling;
         float bow = 1f;   // +1: her bow is +z

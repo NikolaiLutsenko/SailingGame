@@ -75,7 +75,9 @@ namespace SailingGame.Core
         {
             if (!Running) return;
             float left = (steps.Count * 2 - index) * (settle + measure) + Mathf.Max(0f, phaseEnd - Time.realtimeSinceStartup) + (measuring ? 0f : measure);
-            GUI.Box(new Rect(Screen.width * 0.5f - 150f, 8f, 300f, 26f), $"Замір, гра на паузі: ще {(int)left / 60}:{(int)left % 60:00}");
+            // under the sides' flags and the pause label at the top centre: they hid it (the user, 2026-12-18, #250)
+            float top = Mathf.Max(8f, Mathf.Max(SailingGame.UI.TeamFlagsHud.Bottom, SailingGame.UI.ActivePause.Bottom) + 6f);
+            GUI.Box(new Rect(Screen.width * 0.5f - 150f, top, 300f, 26f),$"Замір, гра на паузі: ще {(int)left / 60}:{(int)left % 60:00}");
         }
 
         /// <summary>Starts the sweep (Ctrl+F3, or IslandViewCapture -capturePerf).</summary>
@@ -266,6 +268,38 @@ namespace SailingGame.Core
             Debug.Log("[ocean shots] → " + dir);
         }
 
+        /// <summary>
+        /// #243 (M3.18). -capturePerf -crewAt 40,165,260 (IslandViewCapture): what the men on the decks cost with the camera
+        /// so many metres from the middle of the player's ship, abeam to starboard (the side that fights in the sweep).
+        /// -sweepRepeat as in any sweep.
+        /// </summary>
+        public System.Collections.IEnumerator CrewBench()
+        {
+            var cam = FindFirstObjectByType<SailingGame.CameraControl.ShipCamera>();
+            if (cam == null || cam.target == null) { Debug.Log("[Perf] crew bench: no ship"); yield break; }
+            float wasSettle = settle, wasMeasure = measure;
+            settle = 0.5f; measure = 2.5f;
+            foreach (var text in ArgList("-crewAt", "40,100,165,260,320"))
+            {
+                if (!float.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float far)) continue;
+                Vector3 ship = cam.target.position, side = Vector3.ProjectOnPlane(cam.target.right, Vector3.up).normalized;
+                var hull = cam.target.GetComponentInParent<ShipHull>();
+                if (hull != null && hull.bowSign < 0f) side = -side;
+                Vector3 from = (side + Vector3.up * 0.35f).normalized;
+                var pose = new SailingGame.CameraControl.CameraPose(ship + from * far, Quaternion.LookRotation(-from, Vector3.up), 40f);
+                cam.Director = dt => pose;
+                float until = Time.realtimeSinceStartup + 1.5f;
+                while (Time.realtimeSinceStartup < until) yield return null;
+                viewTag = text + "m ";
+                monitor.Note($"=== crew bench: camera {far:F0} m from {cam.target.name} ===");
+                Begin();
+                while (Running) yield return null;
+            }
+            viewTag = "";
+            settle = wasSettle; measure = wasMeasure;
+            cam.Director = null;
+        }
+
         static string[] ArgList(string name, string fallback)
         {
             var args = Environment.GetCommandLineArgs();
@@ -412,6 +446,23 @@ namespace SailingGame.Core
                 });
             }
 
+            // #250: the sun's shadows as far as before #202 (300 m, then 500 m; now 1000 m), and without the ships' own
+            // sail shadow maps (LocalSailShadow) - what the longer reach costs the main thread in shadow casters
+            if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urpS)
+            {
+                float wasDist = urpS.shadowDistance, wasBorder = urpS.cascadeBorder;
+                Vector2 wasSplit3 = urpS.cascade3Split;
+                void Reach(string step, float dist, Vector2 split, float border) => list.Add(new Step
+                {
+                    name = step,
+                    off = () => { urpS.shadowDistance = dist; urpS.cascade3Split = split; urpS.cascadeBorder = border; },
+                    on = () => { urpS.shadowDistance = wasDist; urpS.cascade3Split = wasSplit3; urpS.cascadeBorder = wasBorder; },
+                });
+                Reach("shadowDist300", 300f, new Vector2(0.167f, 0.4f), 0.108f);
+                Reach("shadowDist500", 500f, new Vector2(0.1f, 0.24f), 0.2f);
+            }
+            list.Add(new Step { name = "localSailShadows", off = () => LocalSailShadow.SweepOff = true, on = () => LocalSailShadow.SweepOff = false });
+
             // PLAN_Perf step 5: SSAO (a renderer feature: needs its own depth-normals pass of the whole scene) off, at half
             // resolution, and MSAA 2× instead of 4× — read through reflection, a diagnostic only
             if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urpA)
@@ -497,6 +548,7 @@ namespace SailingGame.Core
                     {
                         foreach (var c in FindObjectsByType<ShipGunCrews>(FindObjectsSortMode.None)) monitor.Note($"[crew] {show}: {c.name} {c.MenShown} figures");
                         foreach (var c in FindObjectsByType<ShipHelmsman>(FindObjectsSortMode.None)) monitor.Note($"[crew] {show}: {c.name} {c.MenShown} helmsmen");
+                        foreach (var c in FindObjectsByType<ShipSailCrews>(FindObjectsSortMode.None)) monitor.Note($"[crew] {show}: {c.name} {c.MenShown} men at the sails' ropes");
                         Crew.SweepShow = Crew.Sweep.Game;
                     },
                 });

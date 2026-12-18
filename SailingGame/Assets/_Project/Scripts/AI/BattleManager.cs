@@ -68,6 +68,10 @@ namespace SailingGame.AI
         public float allyDistance = 160f;
         const float PracticeEnemyDistance = 150f;
         const float PracticeGap = 100f;
+        /// <summary>A side of more ships than this starts in two rows (#251, M11.3), so the outer ones are not left far from the fight.</summary>
+        const int RowShips = 5;
+        /// <summary>Between the two rows of a big side, m.</summary>
+        const float RowGap = 200f;
 
         [Header("Weather")]
         [Tooltip("Every battle starts with new weather (WeatherSystem: a new seed, state, wind; the wind limit is in the WeatherDatabase)")]
@@ -230,10 +234,10 @@ namespace SailingGame.AI
                     break;
                 case BattleMode.TargetPractice:
                     for (int i = 0; i < enemies.Length; i++)
-                        fleetEnemies.Add((enemies[i], p + right * (PracticeEnemyDistance + i * PracticeGap), 0f));
+                        fleetEnemies.Add((enemies[i], p + right * (PracticeEnemyDistance + i % RowShips * PracticeGap) + bow * (i / RowShips * RowGap), 0f));
                     if (allies != null)
                         for (int i = 0; i < allies.Length; i++)
-                            fleetAllies.Add((allies[i], p - right * (allyDistance + i * PracticeGap), 0f));
+                            fleetAllies.Add((allies[i], p - right * (allyDistance + i % RowShips * PracticeGap) + bow * (i / RowShips * RowGap), 0f));
                     break;
                 case BattleMode.Duel:
                     fleetEnemies.Add((enemies[0], duelEnemy, startTurn));
@@ -419,8 +423,8 @@ namespace SailingGame.AI
         /// <summary>
         /// A fleet battle's start (#214, M11.3). Sides apart: the enemies in a line across the bearing to them, startDistance
         /// off, all on about one heading; the allies beside the player, by turns to port and starboard, each pair further
-        /// astern. Mixed: every bot somewhere in a circle round the player (wider with more ships), no two nearer than
-        /// mixGap, on any heading. Drawn from the start's seed, so a saved battle lays out the same.
+        /// astern; a side of more than RowShips has a second row RowGap behind the first (#251). Mixed: every bot
+        /// somewhere in a circle round the player (wider with more ships), no two nearer than mixGap, on any heading. Drawn from the start's seed, so a saved battle lays out the same.
         /// </summary>
         bool LayFleet(Vector3 p, Vector3 bow, Vector3 right,
                       System.Collections.Generic.List<(ShipAI ai, Vector3 at, float turn)> own,
@@ -432,7 +436,10 @@ namespace SailingGame.AI
             if (enemies != null) foreach (var e in enemies) if (e != null) theirs.Add(e);
             if (mixedStart)
             {
-                float radius = 300f + 70f * (mine.Count + theirs.Count);
+                // 70 m a bot up to 5 on 5, 30 m beyond: at 70 all the way, one start in eight of 10 on 10 found no room
+                // among the islands (#251, 400 starts on 100 maps; at 1200–1300 m all of them did)
+                int bots = mine.Count + theirs.Count;
+                float radius = 300f + 70f * Mathf.Min(bots, 9) + 30f * Mathf.Max(0, bots - 9);
                 var taken = new System.Collections.Generic.List<Vector3> { p };
                 bool valid = true;
                 Vector3 Spot()
@@ -454,14 +461,22 @@ namespace SailingGame.AI
             }
             for (int j = 0; j < mine.Count; j++)
             {
-                float side = j % 2 == 0 ? -1f : 1f;
-                int rank = j / 2 + 1;
-                own.Add((mine[j], p + right * (side * allyDistance * rank) - bow * (40f * rank), 0f));
+                // the first row has the player in its middle; the second, the same wedge, a ship right astern of him
+                int place = (j + 1) % RowShips, row = (j + 1) / RowShips;
+                float side = place % 2 == 1 ? -1f : 1f;
+                int rank = (place + 1) / 2;
+                own.Add((mine[j], p + right * (side * allyDistance * rank) - bow * (40f * rank + RowGap * row), 0f));
             }
             Vector3 centre = p + Rotate(bow, startBearing) * startDistance;
             Vector3 across = Rotate(bow, startBearing + 90f);
+            Vector3 away = Rotate(bow, startBearing);
+            int front = theirs.Count > RowShips ? (theirs.Count + 1) / 2 : theirs.Count;
             for (int i = 0; i < theirs.Count; i++)
-                foes.Add((theirs[i], centre + across * ((i - (theirs.Count - 1) * 0.5f) * fleetGap), startTurn + (randomStart ? StartDraw(-20f, 20f) : 0f)));
+            {
+                int row = i / front, inRow = row == 0 ? front : theirs.Count - front;
+                foes.Add((theirs[i], centre + across * ((i % front - (inRow - 1) * 0.5f) * fleetGap) + away * (row * RowGap),
+                          startTurn + (randomStart ? StartDraw(-20f, 20f) : 0f)));
+            }
             return true;
         }
 
@@ -707,6 +722,7 @@ namespace SailingGame.AI
 
         void OnGUI()
         {
+            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.BattleManager");   // #250: IMGUI is drawn inside the render pipeline
             if (Loading)
             {
                 // over everything else on screen (the HUD draws at depth 0)

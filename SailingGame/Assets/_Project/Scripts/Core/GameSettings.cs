@@ -54,7 +54,7 @@ namespace SailingGame.Core
             SeaAnisoKey = "Settings.SeaAniso", RestAnisoKey = "Settings.RestAniso", RippleKey = "Settings.RippleReach",
             ShipMirrorKey = "Settings.ShipMirror", IslandMirrorKey = "Settings.IslandMirror",
             SmokeQualityKey = "Settings.SmokeQuality", SmokeMirrorKey = "Settings.SmokeMirror",
-            ShipPanelKey = "Settings.ShipPanelScale", MinimapKey = "Settings.MinimapScale", EnemyPanelKey = "Settings.EnemyPanelScale";
+            ShipPanelKey = "Settings.ShipPanelScale", MinimapKey = "Settings.MinimapScale", EnemyPanelKey = "Settings.EnemyPanelScale", ShowCrewKey = "Settings.ShowCrew";
 
         static float volume = 1f, shipPanelScale = 1f, minimapScale = 1f, enemyPanelScale = 1f;
         static bool vsync;
@@ -63,7 +63,7 @@ namespace SailingGame.Core
         static int seaAniso = 4, restAniso = 16;   // the sea 4x: the user's pick by eye (#118), ~0.6 ms under 16x
         static float rippleReach = 300f;
         static bool ignored, capture;
-        static bool prepareNextMap = true;
+        static bool prepareNextMap = true, showCrew = true;
         static int islandCoarseness = 1;
         static int shipMirror = DefaultShipMirror, islandMirror = DefaultIslandMirror;
         static int smokeQuality = HighSmoke, smokeMirror = SmokeMirrorFull;
@@ -136,6 +136,13 @@ namespace SailingGame.Core
         {
             get => prepareNextMap && !capture;
             set { prepareNextMap = value; PlayerPrefs.SetInt(PrepareMapKey, value ? 1 : 0); }
+        }
+
+        /// <summary>The men on the ships' decks (M3.18, #243): looks only, the crew of the battle's rules stays. At once.</summary>
+        public static bool ShowCrew
+        {
+            get => showCrew;
+            set { showCrew = value; PlayerPrefs.SetInt(ShowCrewKey, value ? 1 : 0); }
         }
 
         /// <summary>The ships in the sea's mirror: one of <see cref="ShipMirrorLevels"/>. At once.</summary>
@@ -221,7 +228,7 @@ namespace SailingGame.Core
                           $" | aniso sea {seaAniso}x rest {restAniso}x | ripples {(rippleReach == 0f ? "all" : rippleReach < 0f ? "off" : rippleReach.ToString("F0") + " m")}" +
                           $" | mirror ships {MirrorName(shipMirror)} islands {MirrorName(islandMirror)}" +
                           $" | ship panel {shipPanelScale * 100f:F0}% enemy panel {enemyPanelScale * 100f:F0}% minimap {minimapScale * 100f:F0}%" +
-                          $" | smoke {smokeQuality} mirror {MirrorName(smokeMirror)}";
+                          $" | smoke {smokeQuality} mirror {MirrorName(smokeMirror)} | crew {(showCrew ? "on" : "off")}";
             Debug.Log(line);
             HitchLog.Write?.Invoke(line);
         }
@@ -244,6 +251,7 @@ namespace SailingGame.Core
             antiAliasing = OneOf(AntiAliasingLevels, PlayerPrefs.GetInt(AntiAliasingKey, DefaultAntiAliasing), DefaultAntiAliasing);
             textureSize = OneOf(TextureSizes, PlayerPrefs.GetInt(TextureKey, 4096), 4096);
             prepareNextMap = PlayerPrefs.GetInt(PrepareMapKey, 1) != 0;
+            showCrew = PlayerPrefs.GetInt(ShowCrewKey, 1) != 0;
             islandCoarseness = OneOf(IslandCoarseness, PlayerPrefs.GetInt(IslandKey, 1), 1);
             seaAniso = OneOf(AnisoLevels, PlayerPrefs.GetInt(SeaAnisoKey, 4), 4);
             restAniso = OneOf(AnisoLevels, PlayerPrefs.GetInt(RestAnisoKey, 16), 16);

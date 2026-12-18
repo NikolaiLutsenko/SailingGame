@@ -24,8 +24,10 @@ namespace SailingGame.Ship
 
         public class Leg
         {
-            public Transform upper, lower, foot;
+            public Transform upper, lower, foot, toe;
             public float l1, l2, side;
+            public float ball, ballDrop;        // m from the ankle to the toe joint: ahead and down
+            public Quaternion toeBind, toeFacing, toeLocal; public bool heelUp;
             public Quaternion footBind, footFacing;   // the foot's rotation in the file, and as Begin left it: toes the way he faces
             public Vector3 from, mid, end;      // where Plant put the hip joint, the knee and the ankle, world
             public float Length => l1 + l2;
@@ -46,7 +48,6 @@ namespace SailingGame.Ship
         Quaternion modelRotInv;
         float scale;
         SkinnedMeshRenderer[] levels;           // most triangles first
-        bool shadow = true;
 
         /// <summary>Makes the figure Crew/name, `stature` metres from sole to crown (sole: m from the toe joint down to the sole). Null: no such figure, or not a Mixamo skeleton.</summary>
         public static CrewRig Make(string name, string label, float stature, float sole = 0.012f)
@@ -62,7 +63,9 @@ namespace SailingGame.Ship
             {
                 if (material != null) m.sharedMaterial = material;
                 m.updateWhenOffscreen = false; m.skinnedMotionVectors = false;
+                m.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;   // CrewShadow casts it
             }
+            Skin(r.levels);
             r.bones = body.GetComponentsInChildren<Transform>();
             Transform crown = r.Bone("HeadTop_End"), lToe = r.Bone("LeftToeBase"), rToe = r.Bone("RightToeBase");
             r.hips = r.Bone("Hips"); r.spine = r.Bone("Spine"); r.spine1 = r.Bone("Spine1"); r.spine2 = r.Bone("Spine2"); r.neck = r.Bone("Neck"); r.head = r.Bone("Head");
@@ -105,6 +108,10 @@ namespace SailingGame.Ship
                 leg.l1 = (leg.lower.position - leg.upper.position).magnitude * s;
                 leg.l2 = (leg.foot.position - leg.lower.position).magnitude * s;
                 leg.footBind = leg.foot.rotation;   // the figure stands unturned here
+                leg.toe = leg == r.leftLeg ? lToe : rToe;
+                leg.toeBind = leg.toe.rotation; leg.toeLocal = leg.toe.localRotation;
+                Vector3 toToe = leg.toe.position - leg.foot.position;
+                leg.ball = Vector3.Dot(toToe, forwardBind) * s; leg.ballDrop = -Vector3.Dot(toToe, upBind) * s;
             }
             var posed = new System.Collections.Generic.List<Transform> { r.hips, r.spine, r.spine1, r.spine2, r.neck, r.head };
             foreach (var a in new[] { r.left, r.right }) { posed.Add(a.upper); posed.Add(a.fore); posed.Add(a.hand); }
@@ -131,21 +138,20 @@ namespace SailingGame.Ship
             if (Application.isPlaying) Object.Destroy(figure); else Object.DestroyImmediate(figure);
         }
 
-        /// <summary>Draws the copy of the figure that suits the distance: copy i within within[i] metres (the last one beyond
-        /// too), with a shadow only near. A level is left `hysteresis` times farther than it is entered.</summary>
-        public void Detail(float far, float[] within, float shadowWithin, float hysteresis = 1.08f)
+        /// <summary>The copies of a figure, most triangles first: the far ones follow fewer bones.</summary>
+        public static void Skin(SkinnedMeshRenderer[] levels)
         {
-            int want = levels.Length - 1;
-            for (int i = 0; i < within.Length && i < levels.Length - 1; i++)
-                if (far < within[i] * (Level >= 0 && Level <= i ? hysteresis : 1f)) { want = i; break; }
-            bool wantShadow = far < shadowWithin * (shadow ? hysteresis : 1f);
-            if (want == Level && wantShadow == shadow) return;
-            Level = want; shadow = wantShadow;
-            for (int i = 0; i < levels.Length; i++)
-            {
-                levels[i].enabled = i == Level;
-                levels[i].shadowCastingMode = shadow ? UnityEngine.Rendering.ShadowCastingMode.On : UnityEngine.Rendering.ShadowCastingMode.Off;
-            }
+            if (levels.Length > Crew.Middle) levels[Crew.Middle].quality = SkinQuality.Bone2;
+            if (levels.Length > Crew.Coarse) levels[Crew.Coarse].quality = SkinQuality.Bone1;
+        }
+
+        /// <summary>Draws the copy of the figure for this level (Crew.LevelAt).</summary>
+        public void Detail(int level)
+        {
+            if (level == Level) return;
+            Level = level;
+            int drawn = Mathf.Min(level, levels.Length - 1);
+            for (int i = 0; i < levels.Length; i++) levels[i].enabled = i == drawn;
         }
 
         /// <summary>Stands him straight with the point between his soles at `stand`, facing `face`: every pose starts from this.</summary>
@@ -156,18 +162,35 @@ namespace SailingGame.Ship
             for (int i = 0; i < posed.Length; i++) posed[i].localRotation = bindLocal[i];
             hips.localPosition = hipsBindLocal;
             leftLeg.footFacing = rot * leftLeg.footBind; rightLeg.footFacing = rot * rightLeg.footBind;
+            leftLeg.toeFacing = rot * leftLeg.toeBind; rightLeg.toeFacing = rot * rightLeg.toeBind;
         }
 
         /// <summary>The leg from where the hip is now to an ankle at `ankle`, the knee to kneeTo's side, the toes turned
-        /// `toes` (a rotation from the way he faces).</summary>
-        public void Plant(Leg leg, Vector3 ankle, Vector3 kneeTo, Quaternion toes)
+        /// `toes` (a rotation from the way he faces). `heel`: degrees the heel is raised on the toes; the ankle is then
+        /// HeelShift from where it is with the foot flat.</summary>
+        public void Plant(Leg leg, Vector3 ankle, Vector3 kneeTo, Quaternion toes, float heel = 0f)
         {
             Vector3 hip = leg.upper.position;
             TwoBone(hip, ankle, leg.l1, leg.l2, kneeTo, out Vector3 knee, out Vector3 end);
             leg.upper.rotation = Quaternion.FromToRotation(leg.lower.position - leg.upper.position, knee - hip) * leg.upper.rotation;
             leg.lower.rotation = Quaternion.FromToRotation(leg.foot.position - leg.lower.position, end - leg.lower.position) * leg.lower.rotation;
             leg.foot.rotation = toes * leg.footFacing;
+            if (heel > 0.5f)
+            {
+                Vector3 up = figure.transform.rotation * Quaternion.Inverse(modelRotInv) * Vector3.up, ahead = toes * (figure.transform.rotation * Quaternion.Inverse(modelRotInv) * Vector3.forward);
+                leg.foot.rotation = Quaternion.AngleAxis(heel, Vector3.Cross(up, ahead)) * leg.foot.rotation;
+                leg.toe.rotation = toes * leg.toeFacing;   // the toes stay flat on the deck
+                leg.heelUp = true;
+            }
+            else if (leg.heelUp) { leg.toe.localRotation = leg.toeLocal; leg.heelUp = false; }
             leg.from = hip; leg.mid = knee; leg.end = end;
+        }
+
+        /// <summary>Where the ankle goes as the heel rises `heel` degrees with the toes in place.</summary>
+        public static Vector3 HeelShift(Leg leg, float heel, Vector3 ahead, Vector3 up)
+        {
+            float sn = Mathf.Sin(heel * Mathf.Deg2Rad), cs = Mathf.Cos(heel * Mathf.Deg2Rad);
+            return ahead * (leg.ball * (1f - cs) + leg.ballDrop * sn) + up * (leg.ball * sn - leg.ballDrop * (1f - cs));
         }
 
         /// <summary>The arm with its wrist at `wrist`, the elbow to the pole's side. Returns what it did not reach by.</summary>
@@ -185,7 +208,7 @@ namespace SailingGame.Ship
         /// most of the twist, or the wrist wrings like a rag.</summary>
         public void Turn(Arm a, Vector3 fingers, Vector3 palm, float weight)
         {
-            if (weight <= 0.001f) return;
+            if (weight <= 0.001f || Level >= Crew.Middle) return;   // far off the hand goes on from the forearm
             Quaternion natural = a.hand.rotation;
             Quaternion target = Quaternion.Slerp(natural, Quaternion.LookRotation(fingers, palm) * a.palmFrameInv, weight);
             Quaternion delta = target * Quaternion.Inverse(natural);
@@ -202,7 +225,7 @@ namespace SailingGame.Ship
         }
 
         /// <summary>Closes the fingers: 0 open, 1 round a staff. The four fingers bend as one.</summary>
-        public void Grip(Arm a, float close) => a.fingers.Close(close);
+        public void Grip(Arm a, float close) { if (Level < Crew.Middle) a.fingers.Close(close); }
 
         /// <summary>His shadow from the pose just made (after Plant and Reach of both legs and arms).</summary>
         public void Shadow(CrewShadow shadow, in Matrix4x4 toShip, Vector3 up) => shadow.Shape(toShip, up, ankleHeight,

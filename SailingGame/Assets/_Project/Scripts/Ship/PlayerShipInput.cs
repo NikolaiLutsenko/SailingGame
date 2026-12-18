@@ -326,6 +326,7 @@ namespace SailingGame.Ship
 
         void OnGUI()
         {
+            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.PlayerShipInput");   // #250: IMGUI is drawn inside the render pipeline
             // (2026-12-11, the user: «з лівого верхнього кута прибрати всі написи білим — вони все псують») the white
             // help lines (sails, speed, wind, rudder, keys) are gone; the helm, the sail gauge and the duty stay
             if (WindSystem.Instance == null) return;

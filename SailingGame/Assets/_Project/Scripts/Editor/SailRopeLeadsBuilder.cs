@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.IO;
+using SailingGame.Combat;
 using SailingGame.Ship;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -91,7 +92,7 @@ namespace SailingGame.EditorTools
                 var feet = ShroudFeet();
                 var corners = new List<SailRopeLeads.Corner>();
                 for (int i = 0; i < sails.sails.Length; i++) AddCorners(i, feet, corners);
-                return new SailRopeLeads.ShipLeads { key = key, corners = corners.ToArray(), braces = Braces(), masts = Masts() };
+                return new SailRopeLeads.ShipLeads { key = key, corners = corners.ToArray(), braces = Braces(), masts = Masts(), hands = Hands() };
             }
 
             void AddCorners(int i, List<float> feet, List<SailRopeLeads.Corner> list)
@@ -201,9 +202,17 @@ namespace SailingGame.EditorTools
             /// <summary>Warns of a rope that goes through the ship on its way (its last 0.3 m aside).</summary>
             void CheckPath(string what, Vector3 from, Vector3 to)
             {
+                float first = FirstHit(from, to, out string on), length = (to - from).magnitude;
+                if (first <= 1f) Debug.LogWarning($"[RopeLeads]   {what}: goes through {on} {(1f - first) * length:F1} m before its end, at {(from + (to - from) * first).ToString("F1")}");
+                else Debug.Log($"[RopeLeads]   {what}: clear from {from.ToString("F1")}, {length:F1} m");
+            }
+
+            /// <summary>Share of the way at which a straight rope meets the ship, its last 0.3 m aside; over 1: nowhere.</summary>
+            float FirstHit(Vector3 from, Vector3 to, out string on)
+            {
                 Vector3 dir = to - from;
                 float length = dir.magnitude, first = float.MaxValue;
-                string on = "";
+                on = "";
                 foreach (var list in new[] { body, masts })
                 foreach (var t in list)
                 {
@@ -216,8 +225,7 @@ namespace SailingGame.EditorTools
                     first = h;
                     on = t.name;
                 }
-                if (first <= 1f) Debug.LogWarning($"[RopeLeads]   {what}: goes through {on} {(1f - first) * length:F1} m before its end, at {(from + dir * first).ToString("F1")}");
-                else Debug.Log($"[RopeLeads]   {what}: clear from {from.ToString("F1")}, {length:F1} m");
+                return first;
             }
 
             /// <summary>The top of the ship's side at z (ship space): the highest surface in the outer metre of her there.</summary>
@@ -405,6 +413,237 @@ namespace SailingGame.EditorTools
                     list.Add(m);
                 }
                 return list.ToArray();
+            }
+
+            // ---------------------------------------------------------------- the men at the sails' ropes (M3.19)
+
+            const float Cell = 0.1f, Foot = 0.28f, Tall = 1.95f, PinAhead = 0.46f, Apart = 0.62f;   // m
+
+            /// <summary>A place on the deck for every man of ShipSailCrews: one a side at each mast with square sails, two on a ship
+            /// of the line. By the ship's side a little abaft the mast where the deck is free, else by the mast itself; never
+            /// where the men of the guns or of the wheel are.</summary>
+            SailRopeLeads.Hand[] Hands()
+            {
+                var list = new List<SailRopeLeads.Hand>();
+                var rig = hull.GetComponent<ShipMasts>();
+                if (rig == null) return list.ToArray();
+                List<Vector3> taken = new(), mates = new();     // the guns' men; those already placed here
+                var cannons = hull.GetComponentInChildren<ShipCannons>(true);
+                if (cannons != null)
+                {
+                    var crews = cannons.gameObject.AddComponent<ShipGunCrews>();
+                    taken.AddRange(crews.Ground());
+                    crews.Clear();
+                    Object.DestroyImmediate(crews);
+                }
+                var helm = hull.GetComponentInChildren<ShipHelmWheel>(true);
+                Vector3 wheel = helm != null && helm.wheel != null ? hull.transform.InverseTransformPoint(helm.wheel.position) : Vector3.one * 1e4f;
+                for (int m = 0; m < rig.masts.Length; m++)
+                {
+                    Vector3 foot = hull.transform.InverseTransformPoint(rig.masts[m].pivot.position);
+                    float yard = float.MaxValue;
+                    foreach (var y in sails.yards)
+                    {
+                        Vector3 c = hull.transform.InverseTransformPoint(y.position);
+                        if (Mathf.Abs(c.z - foot.z) < 3f) yard = Mathf.Min(yard, c.y);
+                    }
+                    if (yard == float.MaxValue || rig.masts[m].name.Contains("Bowsprit")) continue;
+                    for (int side = -1; side <= 1; side += 2)
+                        for (int n = 0; n < (hull.shipOfTheLine ? 2 : 1); n++)
+                        {
+                            var h = Place(m, foot, yard, side, taken, mates, wheel);
+                            if (h == null) { Debug.LogWarning($"[SailCrews]   {hull.name} {rig.masts[m].name} side {side}: no room for man {n}"); continue; }
+                            h.eases = n == 1;
+                            list.Add(h);
+                            mates.Add(h.at);
+                        }
+                }
+                Debug.Log($"[SailCrews] {hull.name}: {list.Count} men at the sails' ropes");
+                return list.ToArray();
+            }
+
+            SailRopeLeads.Hand Place(int mast, Vector3 foot, float yard, int side, List<Vector3> taken, List<Vector3> hands, Vector3 wheel)
+            {
+                const float Reach = 4.6f;       // m along the deck from the mast
+                if (!Rail("sail crew", foot.z, side, out var rail)) return null;
+                int nx = Mathf.CeilToInt((beam + 0.5f) / Cell), nz = Mathf.CeilToInt(2f * Reach / Cell);
+                float X(int i) => hull.centerX + side * (i + 0.5f) * Cell;
+                float Z(int j) => foot.z - Reach + (j + 0.5f) * Cell;
+                float Out(Vector3 p) => side * (p.x - hull.centerX);
+                // every surface over each cell of the deck on this side; the trunk of the mast has no top down here: kept off by its axis
+                var over = new List<float>[nx, nz];
+                foreach (var tris in new[] { body, masts })
+                    foreach (var t in tris)
+                    {
+                        float x0 = Mathf.Min(Out(t.a), Mathf.Min(Out(t.b), Out(t.c))), x1 = Mathf.Max(Out(t.a), Mathf.Max(Out(t.b), Out(t.c)));
+                        float z0 = Mathf.Min(t.a.z, Mathf.Min(t.b.z, t.c.z)), z1 = Mathf.Max(t.a.z, Mathf.Max(t.b.z, t.c.z));
+                        if (x1 < 0f || z1 < foot.z - Reach || z0 > foot.z + Reach) continue;
+                        if (Mathf.Min(t.a.y, Mathf.Min(t.b.y, t.c.y)) > rail.y + 2.5f || Mathf.Max(t.a.y, Mathf.Max(t.b.y, t.c.y)) < rail.y - 4.2f) continue;
+                        float d = (t.b.z - t.c.z) * (t.a.x - t.c.x) + (t.c.x - t.b.x) * (t.a.z - t.c.z);
+                        if (Mathf.Abs(d) < 1e-8f) continue;
+                        for (int i = Mathf.Max(0, (int)(x0 / Cell - 0.5f)); i < nx && (i + 0.5f) * Cell <= x1; i++)
+                            for (int j = Mathf.Max(0, (int)((z0 - foot.z + Reach) / Cell - 0.5f)); j < nz && Z(j) <= z1; j++)
+                            {
+                                float u = ((t.b.z - t.c.z) * (X(i) - t.c.x) + (t.c.x - t.b.x) * (Z(j) - t.c.z)) / d;
+                                float v = ((t.c.z - t.a.z) * (X(i) - t.c.x) + (t.a.x - t.c.x) * (Z(j) - t.c.z)) / d;
+                                if (u < 0f || v < 0f || u + v > 1f) continue;
+                                (over[i, j] ??= new List<float>()).Add(u * t.a.y + v * t.b.y + (1f - u - v) * t.c.y);
+                            }
+                    }
+                // where a foot would stand: the first surface down from the rail's top, if a man has room over it
+                float highest = rail.y - 0.3f;
+                float Walk(List<float> l)
+                {
+                    if (l == null) return float.NaN;
+                    l.Sort();
+                    for (int k = l.Count - 1; k >= 0; k--)
+                    {
+                        if (l[k] > rail.y + 1.2f) continue;
+                        bool deckLike = l[k] < highest && l[k] > rail.y - 3.7f;
+                        return !deckLike || (k + 1 < l.Count && l[k + 1] - l[k] < Tall) ? float.NaN : l[k];
+                    }
+                    return float.NaN;
+                }
+                var walk = new float[nx, nz];
+                for (int i = 0; i < nx; i++) for (int j = 0; j < nz; j++) walk[i, j] = Walk(over[i, j]);
+                int f = Mathf.CeilToInt(Foot / Cell);
+                bool Stands(int i, int j)
+                {
+                    if (j - f < 0 || j + f >= nz) return false;
+                    float y = walk[i, j];
+                    if (float.IsNaN(y)) return false;
+                    for (int a = -f; a <= f; a++)
+                        for (int b = -f; b <= f; b++)
+                        {
+                            if ((a * a + b * b) * Cell * Cell > Foot * Foot) continue;
+                            int q = i + a;
+                            if (q < 0) q = -q - 1;      // over the middle line: as on this side
+                            if (q >= nx || float.IsNaN(walk[q, j + b]) || Mathf.Abs(walk[q, j + b] - y) > 0.07f) return false;
+                        }
+                    return true;
+                }
+                // the deck goes on inboard of him: not the channel outside her, nor the top of the bulwark
+                bool Aboard(int i, int j, float far)
+                {
+                    float y = walk[i, j];
+                    for (int a = 1; a <= far / Cell && i - a >= 0; a++)
+                    {
+                        if (float.IsNaN(walk[i - a, j]) || Mathf.Abs(walk[i - a, j] - y) > 0.12f) return false;
+                        y = walk[i - a, j];
+                    }
+                    return true;
+                }
+                // m the things at p stand above the deck, what a rope is made fast to first; 0: nothing there
+                float TopAt(Vector3 p)
+                {
+                    int i = Mathf.FloorToInt(Out(p) / Cell), j = Mathf.FloorToInt((p.z - foot.z + Reach) / Cell);
+                    if (i < 0 || i >= nx || j < 0 || j >= nz || over[i, j] == null) return 0f;
+                    float pins = 0f, wall = 0f;
+                    foreach (float y in over[i, j])
+                    {
+                        float h = y - p.y;
+                        if (h > 0.7f && h < 1.35f) pins = Mathf.Max(pins, h); else if (h >= 1.35f && h < 2.8f) wall = h;
+                    }
+                    return pins > 0f ? pins : wall;
+                }
+                // something stands where his knee and chest come when he pulls
+                bool Cramped(Vector3 p, Vector3 ahead)
+                {
+                    Vector3 across = Vector3.Cross(Vector3.up, ahead);
+                    for (int s = -1; s <= 1; s++)
+                        for (float r = 0.32f; r < 0.43f; r += 0.05f)
+                        {
+                            Vector3 q = p + ahead * r + across * (0.2f * s);
+                            int i = Mathf.FloorToInt(Out(q) / Cell), j = Mathf.FloorToInt((q.z - foot.z + Reach) / Cell);
+                            if (i < 0 || i >= nx || j < 0 || j >= nz || over[i, j] == null) continue;
+                            if (over[i, j].Exists(y => y > p.y + 0.15f && y < p.y + 1.8f)) return true;
+                        }
+                    return false;
+                }
+                SailRopeLeads.Hand best = null;
+                float least = float.MaxValue;
+                string how = "";
+                // first with all the room wanted, the guns' men stroll; a crowded deck (the Aleksandr's) with less
+                for (int pass = 0; pass < 4 && best == null; pass++)
+                for (int j = 0; j < nz; j++)
+                {
+                    if (pass == 3 && j == 0)
+                    {
+                        // a deck with no bulwark round it (the Aleksandr's poop): level with the top of the side
+                        highest = rail.y + 0.2f;
+                        for (int a = 0; a < nx; a++) for (int b = 0; b < nz; b++) walk[a, b] = Walk(over[a, b]);
+                    }
+                    float apart = pass == 0 ? 0.95f : pass == 1 ? Apart : 0.5f;
+                    for (int i = nx - 1; i >= 0; i--)
+                    {
+                        if (!Stands(i, j)) continue;
+                        var at = new Vector3(X(i), walk[i, j], Z(j));
+                        bool bySide = Out(at) > 0.45f * hull.HalfWidthAt(at.z);
+                        Vector3 toMast = new Vector3(foot.x - at.x, 0f, foot.z - at.z);
+                        float off = toMast.magnitude;
+                        if (off < 0.9f || (bySide ? !Aboard(i, j, pass == 0 ? 1.2f : 0.7f) : off > 2.4f)) continue;
+                        if (new Vector2(at.x - wheel.x, at.z - wheel.z).magnitude < 2.1f) continue;
+                        if (taken.Exists(p => new Vector2(at.x - p.x, at.z - p.z).sqrMagnitude < apart * apart && Mathf.Abs(at.y - p.y) < 1.5f)) continue;
+                        if (hands.Exists(p => new Vector2(at.x - p.x, at.z - p.z).sqrMagnitude < Apart * Apart)) continue;
+                        Vector3 ahead = bySide ? Vector3.right * side : toMast / off;
+                        float top = 0f, pinAt = PinAhead;
+                        for (float r = 0.34f; r <= 0.64f; r += 0.06f)
+                        {
+                            float y = TopAt(at + ahead * r);
+                            if (y <= 0f) continue;
+                            top = y;
+                            pinAt = Mathf.Min(r + 0.06f, 0.56f);
+                            break;
+                        }
+                        if (top == 0f)
+                        {
+                            // no rail round the mast: the rope is made fast on the mast itself, if it is in reach
+                            if (bySide || off > 1.1f) continue;
+                            pinAt = Mathf.Clamp(off - 0.42f, 0.42f, 0.6f);
+                        }
+                        float abaft = (foot.z - at.z) * bow;     // the ropes come down abaft the mast
+                        float cost = Mathf.Abs(abaft - 1.4f) * 0.35f + (bySide ? 0f : 1.2f + (off - 0.9f)) + (top > 1.35f ? 0.5f : 0f) + (Out(at) < 0.3f ? 0.8f : 0f) + (Cramped(at, ahead) ? 0.4f : 0f);
+                        if (cost >= least) continue;
+                        Vector3 pin = at + ahead * pinAt + Vector3.up * (top > 0f && top < 1.35f ? Mathf.Clamp(top, 0.9f, 1.15f) : 1.05f);
+                        Vector3 block = new Vector3(foot.x + side * 0.6f, yard - 0.6f, foot.z - bow * 0.6f);
+                        Vector3 inward = Vector3.ProjectOnPlane(block - pin, Vector3.up);
+                        // led further inboard where the hammock rail hangs over the pins
+                        Vector3 fairlead = Vector3.zero;
+                        bool clear = false;
+                        foreach (float lean in new[] { 0.3f, 0.7f, 1.2f, 1.8f })
+                        {
+                            fairlead = pin + Vector3.up * Mathf.Min(4.2f, 0.5f * (yard - pin.y)) + Vector3.ClampMagnitude(inward, lean);
+                            clear = FirstHit(fairlead, pin, out _) > 1f && FirstHit(block, fairlead, out _) > 1f;
+                            if (clear) break;
+                        }
+                        if (!clear && (cost += 2f) >= least) continue;
+                        least = cost;
+                        best = new SailRopeLeads.Hand
+                        {
+                            mast = mast, side = side, at = at, pin = pin, block = block,
+                            fairlead = fairlead,
+                        };
+                        how = $"{(bySide ? "by the side" : "by the mast")}, {(top > 0f ? $"made fast {top:F2} m up" : "on the mast")}, {abaft:F1} m abaft the mast";
+                    }
+                }
+                if (best == null)
+                {
+                    int stand = 0, board = 0, clear = 0;
+                    for (int i = 0; i < nx; i++) for (int j = 0; j < nz; j++)
+                    {
+                        if (!Stands(i, j)) continue;
+                        stand++;
+                        if (!Aboard(i, j, 0.7f)) continue;
+                        board++;
+                        if (!taken.Exists(p => new Vector2(X(i) - p.x, Z(j) - p.z).sqrMagnitude < 0.25f)) clear++;
+                    }
+                    Debug.Log($"[SailCrews]   {hull.name} mast {mast} side {side}: cells to stand on {stand}, aboard {board}, clear of the guns' men {clear}; rail {rail.y:F2}, mast at {foot.ToString("F2")}");
+                    return null;
+                }
+                Debug.Log($"[SailCrews]   {hull.name} mast {mast} side {side}: {best.at.ToString("F2")}, rail {rail.y:F2}; {how}");
+                CheckPath("his rope, low", best.fairlead, best.pin);
+                CheckPath("his rope, high", best.block, best.fairlead);
+                return best;
             }
 
             Vector3 ToShip(Transform t, Vector3 p) => hull.transform.InverseTransformPoint(t.TransformPoint(p));

@@ -22,6 +22,8 @@ Tools/githooks/*  text eol=lf
 *.overrideController text eol=lf merge=unityyamlmerge
 *.physicMaterial text eol=lf merge=unityyamlmerge
 *.meta           text eol=lf merge=unityyamlmerge
+*.terrainlayer   text eol=lf merge=unityyamlmerge
+*.txt            text eol=lf
 *.inputactions   text eol=lf
 *.shadergraph    text eol=lf
 *.shadersubgraph text eol=lf

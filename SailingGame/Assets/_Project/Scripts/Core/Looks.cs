@@ -9,6 +9,18 @@ namespace SailingGame.Core
     {
         public static bool Off;
 
+        /// <summary>
+        /// How far a place looks from the camera, m: the distance, less when the view is zoomed in (a field of view under
+        /// 60°). What is worked out less often far off goes by this (#253). 0 without a camera.
+        /// </summary>
+        public static float ViewDistance(UnityEngine.Vector3 position)
+        {
+            var camera = UnityEngine.Camera.main;
+            if (camera == null) return 0f;
+            float zoom = UnityEngine.Mathf.Tan(camera.fieldOfView * 0.5f * UnityEngine.Mathf.Deg2Rad) / 0.57735f;
+            return UnityEngine.Vector3.Distance(camera.transform.position, position) * UnityEngine.Mathf.Min(1f, zoom);
+        }
+
         public static float SplashDetail(UnityEngine.Vector3 position)
         {
             var camera = UnityEngine.Camera.main;

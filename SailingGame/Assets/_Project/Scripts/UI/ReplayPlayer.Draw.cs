@@ -51,6 +51,7 @@ namespace SailingGame.UI
 
         void OnGUI()
         {
+            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.ReplayPlayer");   // #250: IMGUI is drawn inside the render pipeline
             if (!listOpen && !live) return;
             Styles();
             // one layout for a 1080-line screen, scaled
@@ -221,6 +222,10 @@ namespace SailingGame.UI
             if (Event.current.type == EventType.Layout) panels.Add(new Rect(r.x * u, r.y * u, r.width * u, r.height * u));
         }
 
+        /// <summary>A bot's panel is never narrower than this; the bots that do not fit are on further pages (#251).</summary>
+        const float BotMinW = 260f;
+        int botPage;
+
         void Panels(float sw, float sh, float u)
         {
             const float gap = 10f, lineH = 104f, panelH = 326f;
@@ -231,10 +236,23 @@ namespace SailingGame.UI
             // the player, the bots, the chat
             float chatW = Mathf.Clamp(sw * 0.3f, 380f, 620f), left = sw - 3f * gap - chatW, y = line.y - gap - panelH;
             int bots = Mathf.Max(1, data.ships.Length - 1);
-            float mineW = Mathf.Min(380f, left * 0.34f), botW = Mathf.Min(620f, (left - mineW - gap * bots) / bots);
+            float mineW = Mathf.Min(380f, left * 0.34f);
+            int shown = Mathf.Clamp(Mathf.FloorToInt((left - mineW) / (BotMinW + gap)), 1, bots), pages = (bots + shown - 1) / shown;
+            botPage = Mathf.Clamp(botPage, 0, pages - 1);
+            float botW = Mathf.Min(620f, (left - mineW - gap * shown) / shown);
+            int from = 1 + botPage * shown, to = Mathf.Min(from + shown, data.ships.Length);   // the bots of this page: from … to − 1
+            if (pages > 1)
+            {
+                var bar = new Rect(gap + mineW + gap, y - gap - 38f, 400f, 38f);
+                Panel(bar, u);
+                if (GUI.Button(new Rect(bar.x + 4f, bar.y + 4f, 90f, 30f), "Назад", button)) botPage = (botPage + pages - 1) % pages;
+                GUI.Label(new Rect(bar.x + 106f, bar.y + 8f, 190f, 22f), $"кораблі {from}–{to - 1} з {bots}", bold);
+                if (GUI.Button(new Rect(bar.xMax - 94f, bar.y + 4f, 90f, 30f), "Далі", button)) botPage = (botPage + 1) % pages;
+            }
             float x = gap;
             for (int i = 0; i < data.ships.Length; i++)
             {
+                if (i > 0 && (i < from || i >= to)) continue;
                 var r = new Rect(x, y, i == 0 ? mineW : botW, panelH);
                 Panel(r, u);
                 ShipPanel(r, i);

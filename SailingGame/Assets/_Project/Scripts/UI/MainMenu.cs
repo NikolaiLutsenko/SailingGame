@@ -445,6 +445,7 @@ namespace SailingGame.UI
 
         void OnGUI()
         {
+            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.MainMenu");   // #250: IMGUI is drawn inside the render pipeline
             if (ended) return;
             GUI.depth = -60;   // over the HUD; the new battle window and the settings draw over it
             Styles();

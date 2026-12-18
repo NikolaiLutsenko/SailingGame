@@ -814,6 +814,7 @@ namespace SailingGame.Ship
             UpdateVisuals(0f);
             FinishShapes();
             if (GetComponent<ShipSailRopes>() == null) gameObject.AddComponent<ShipSailRopes>();
+            if (!SailingGame.Core.Looks.Off && GetComponent<ShipSailCrews>() == null) gameObject.AddComponent<ShipSailCrews>();   // M3.19
         }
 
         SailRopeLeads.Mast[] mastBehind;        // square sails: the mast behind (null = not known)

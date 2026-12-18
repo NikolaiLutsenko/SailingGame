@@ -27,6 +27,7 @@ namespace SailingGame.UI
 
         void OnGUI()
         {
+            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.AmmoHud");   // #250: IMGUI is drawn inside the render pipeline
             if (cannons == null || Event.current.type != EventType.Repaint) return;
             keyStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 12, fontStyle = FontStyle.Bold, alignment = TextAnchor.UpperLeft };
             int count = Mathf.Min(3, cannons.ammoTypes.Length);

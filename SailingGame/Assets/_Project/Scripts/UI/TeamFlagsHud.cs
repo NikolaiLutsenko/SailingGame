@@ -81,10 +81,11 @@ namespace SailingGame.UI
         const float WavesPerSecond = 1.2f, Amplitude = 0.06f;
         Material material;
 
-        void OnDestroy() { if (material != null) Destroy(material); }
+        void OnDestroy() { if (material != null) Destroy(material); if (mesh != null) Destroy(mesh); }
 
         void OnGUI()
         {
+            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.TeamFlagsHud");   // #250: IMGUI is drawn inside the render pipeline
             if (!shown || Event.current.type != EventType.Repaint) return;
             float u = Mathf.Max(1f, Screen.height / 1080f);
             float w = FlagW * u, h = FlagH * u, top = Top * u;
@@ -124,7 +125,15 @@ namespace SailingGame.UI
         const float Waves = 1.25f;   // wavelengths across the flag
         const int Cols = 28, Rows = 6;
 
-        /// <summary>The flag as a grid of quads (GL, not pixel-snapped strips): a shadow, a dark edge, then the cloth.</summary>
+        /// <summary>
+        /// The flag as a grid of quads (not pixel-snapped strips): a shadow, a dark edge, then the cloth. One mesh of
+        /// (Cols + 1) × (Rows + 1) points, its wave taken once a point and drawn three times (#250: the wave taken for
+        /// every corner of every quad of every pass and sent through GL a vertex at a time cost 0.72 ms a frame).
+        /// </summary>
+        Mesh mesh;
+        Vector3[] points;
+        Color[] lights;
+
         void DrawFlag(Rect r, Texture2D tex, float amp, float seed, float u)
         {
             if (material == null)
@@ -133,38 +142,60 @@ namespace SailingGame.UI
                 if (shader == null) return;
                 material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
             }
+            int across = Cols + 1, down = Rows + 1;
+            if (mesh == null)
+            {
+                mesh = new Mesh { name = "TeamFlagsHud", hideFlags = HideFlags.HideAndDontSave };
+                mesh.MarkDynamic();
+                points = new Vector3[across * down];
+                lights = new Color[across * down];
+                var uv = new Vector2[across * down];
+                var quads = new int[Cols * Rows * 6];
+                for (int i = 0; i < across; i++)
+                    for (int j = 0; j < down; j++)
+                        uv[i * down + j] = new Vector2((float)i / Cols, 1f - (float)j / Rows);
+                int q = 0;
+                for (int i = 0; i < Cols; i++)
+                    for (int j = 0; j < Rows; j++)
+                    {
+                        int a = i * down + j, b = a + down, c = b + 1, d = a + 1;
+                        quads[q++] = a; quads[q++] = b; quads[q++] = c;
+                        quads[q++] = a; quads[q++] = c; quads[q++] = d;
+                    }
+                mesh.vertices = points;
+                mesh.uv = uv;
+                mesh.triangles = quads;
+            }
+            for (int i = 0; i < across; i++)
+                for (int j = 0; j < down; j++)
+                {
+                    float s = (float)i / Cols, v = (float)j / Rows;
+                    float dy = Wave(s, v, amp, seed, out float light);
+                    points[i * down + j] = new Vector3(r.x + s * r.width, r.y + v * r.height + dy, 0f);
+                    lights[i * down + j] = new Color(light, light, light, 1f);
+                }
+            mesh.SetVertices(points);
+            mesh.SetColors(lights);
+
             GL.PushMatrix();
             GL.LoadPixelMatrix(0f, Screen.width, Screen.height, 0f);   // y down, as the GUI
             for (int pass = 0; pass < 3; pass++)
             {
                 material.mainTexture = pass == 2 && tex != null ? tex : Texture2D.whiteTexture;
+                material.color = pass == 0 ? new Color(0f, 0f, 0f, 0.35f) : pass == 1 ? new Color(0f, 0f, 0f, 0.6f) : Color.white;
                 material.SetPass(0);
-                Vector2 shift = pass == 0 ? new Vector2(2f, 3f) * u : Vector2.zero;
-                float grow = pass == 1 ? u : 0f;                   // the edge: a pixel past the cloth all round
-                Color tint = pass == 0 ? new Color(0f, 0f, 0f, 0.35f) : pass == 1 ? new Color(0f, 0f, 0f, 0.6f) : Color.white;
-                GL.Begin(GL.QUADS);
-                for (int i = 0; i < Cols; i++)
-                    for (int j = 0; j < Rows; j++)
-                    {
-                        Corner(r, i, j, amp, seed, shift, grow, tint, pass == 2);
-                        Corner(r, i + 1, j, amp, seed, shift, grow, tint, pass == 2);
-                        Corner(r, i + 1, j + 1, amp, seed, shift, grow, tint, pass == 2);
-                        Corner(r, i, j + 1, amp, seed, shift, grow, tint, pass == 2);
-                    }
-                GL.End();
+                Matrix4x4 m = Matrix4x4.identity;
+                if (pass == 0) m = Matrix4x4.Translate(new Vector3(2f * u, 3f * u, 0f));
+                else if (pass == 1)
+                {
+                    // the edge: a pixel past the cloth all round — the same cloth a little bigger about its middle
+                    var mid = new Vector3(r.center.x, r.center.y, 0f);
+                    var grow = new Vector3((r.width + 2f * u) / r.width, (r.height + 2f * u) / r.height, 1f);
+                    m = Matrix4x4.Translate(mid) * Matrix4x4.Scale(grow) * Matrix4x4.Translate(-mid);
+                }
+                Graphics.DrawMeshNow(mesh, m);
             }
             GL.PopMatrix();
-        }
-
-        void Corner(Rect r, int i, int j, float amp, float seed, Vector2 shift, float grow, Color tint, bool lit)
-        {
-            float s = (float)i / Cols, v = (float)j / Rows;
-            float dy = Wave(s, v, amp, seed, out float light);
-            float x = r.x + s * r.width + (i == 0 ? -grow : i == Cols ? grow : 0f);
-            float y = r.y + v * r.height + dy + (j == 0 ? -grow : j == Rows ? grow : 0f);
-            GL.Color(lit ? new Color(tint.r * light, tint.g * light, tint.b * light, tint.a) : tint);
-            GL.TexCoord2(s, 1f - v);
-            GL.Vertex3(x + shift.x, y + shift.y, 0f);
         }
 
         void DrawNumber(Rect r, int t, float u)

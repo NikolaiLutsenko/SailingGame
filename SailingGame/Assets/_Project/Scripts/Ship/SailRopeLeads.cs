@@ -33,7 +33,18 @@ namespace SailingGame.Ship
         /// <summary>The mast behind a square sail: how far before the yard's pivot its fore side is (negative = behind), at the sail's head and foot, m.</summary>
         [Serializable] public class Mast { public int sail; public float head, foot; }
 
-        [Serializable] public class ShipLeads { public string key; public Corner[] corners; public Brace[] braces; public Mast[] masts; }
+        /// <summary>The place of a man who works the ropes of a mast's sails (<see cref="ShipSailCrews"/>): the deck under him, where
+        /// the rope is made fast before him, and where it goes up from there: a fairlead over his head, then a block at the mast.</summary>
+        [Serializable]
+        public class Hand
+        {
+            [Tooltip("Index in ShipMasts.masts")] public int mast;
+            [Tooltip("Of the ship, local x")] public int side;
+            [Tooltip("The second man of a side: pays out what the first one hauls against")] public bool eases;
+            public Vector3 at, pin, fairlead, block;
+        }
+
+        [Serializable] public class ShipLeads { public string key; public Corner[] corners; public Brace[] braces; public Mast[] masts; public Hand[] hands; }
 
         [Serializable] public class File { public List<ShipLeads> ships = new List<ShipLeads>(); }
 

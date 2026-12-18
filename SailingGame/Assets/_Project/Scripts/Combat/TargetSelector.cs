@@ -39,6 +39,11 @@ namespace SailingGame.Combat
         /// <summary>The picked enemy, or null. Becomes null if her object is gone.</summary>
         public ShipTeam Current => current != null && current.isActiveAndEnabled ? current : null;
 
+        /// <summary>The pick was dropped because she was beaten, not by the player: the range fans stay (#254).</summary>
+        bool keepFans;
+        /// <summary>The range fans show: an enemy is picked, or was until she was beaten; dropped by the player — no (M10.2).</summary>
+        public bool FansOn => Current != null || keepFans;
+
         /// <summary>The picked enemy changed (null = none).</summary>
         public event Action<ShipTeam> Changed;
 
@@ -65,11 +70,13 @@ namespace SailingGame.Combat
             Debug.Log($"[Target] Release (defeated) {(current != null ? current.name : "-")}", this);
             defeatedFor = 0f;
             current = null;
+            keepFans = true;
             Changed?.Invoke(null);
         }
 
         public void Set(ShipTeam ship)
         {
+            keepFans = false;
             if (ship == current) return;
             current = ship;
             Changed?.Invoke(ship);

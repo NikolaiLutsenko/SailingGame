@@ -54,6 +54,14 @@ namespace SailingGame.Ship
         /// <summary>What is seen of sail i now, 0 (furled) .. 1 (set); #165, the ship's shape in the sea's mirror.</summary>
         public float SeenOut(int i) => sailOut == null || i < 0 || i >= sailOut.Length ? 0f : Shown(i);
 
+        /// <summary>Sail i as it is seen goes out now (1), comes in (-1), stays (0): for the men at its ropes (ShipSailCrews).</summary>
+        public int CanvasMoves(int i)
+        {
+            if (shown == null || i < 0 || i >= shown.Length || (frozen != null && frozen[i])) return 0;
+            float d = shown[i] - shownBefore[i];
+            return d > 1e-6f ? 1 : d < -1e-6f ? -1 : 0;
+        }
+
         bool ShownFurled(int i) => !SailingGame.Core.Looks.Off && Shown(i) < FurledShown;
 
         int MastKey(int i) => mastOf != null && i < mastOf.Length ? mastOf[i] : -1 - i;

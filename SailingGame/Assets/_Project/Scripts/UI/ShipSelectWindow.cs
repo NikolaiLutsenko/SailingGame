@@ -45,7 +45,8 @@ namespace SailingGame.UI
         public ShipCamera shipCamera;
         public int playerIndex, enemyIndex;
         // ---- the two sides (#214, M11.3): 0 — mine (its first ship is the player's place), 1 — the enemy's
-        public const int MaxTeam = 5;
+        /// <summary>Ships a side at most (#214, #251). Not over 10: the replay's roles 10 + i and 20 + j would meet (ReplayRecorder).</summary>
+        public const int MaxTeam = 10;
         /// <summary>One ship of a side: her type, who commands her (null captain — a new random one each battle) and the bot's level.</summary>
         class Member
         {

@@ -116,7 +116,7 @@ namespace SailingGame.CameraControl
         float ScreenX(CameraContext ctx) => 0.5f + ctx.Shift * maxShift;
 
         // The pad's ✕ (#155, M10.9): the distance in steps — near, middle, far, then near again
-        static readonly float[] PadSteps = { 40f, 90f, 220f };
+        static readonly float[] PadSteps = { 40f, 165f, 260f };
 
         /// <summary>Back from the deck by ✕: the near step.</summary>
         public void PadNear() => distance = PadSteps[0];
