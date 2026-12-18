@@ -232,6 +232,8 @@ namespace SailingGame.World
                 }
                 // #118 (kept with the bench, PerfSweep): -captureOcean — the sea alone from fixed views (PerfSweep.OceanBench)
                 if (sweep != null && OceanBench) yield return sweep.OceanBench();
+                // #243: -crewAt 40,165,260 - the men on the decks from fixed distances (PerfSweep.CrewBench)
+                else if (sweep != null && Arg("-crewAt", "") != "") yield return sweep.CrewBench();
                 else if (sweep != null)
                 {
                     sweep.Begin();

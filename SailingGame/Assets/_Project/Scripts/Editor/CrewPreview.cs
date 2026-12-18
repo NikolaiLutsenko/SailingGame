@@ -38,7 +38,7 @@ namespace SailingGame.EditorTools
             if (helm == null || helm.wheel == null) { Debug.Log($"[CrewPreview] {ship.name}: no wheel"); return; }
             Crew.AsObjects = true;
             var men = ship.AddComponent<ShipHelmsman>();
-            men.Tick(0f, 5f);
+            men.Tick(0f, 5f, 5f);
             // several pictures in one editor frame would all show the first skinning: baked copies are drawn instead
             var copies = new List<(SkinnedMeshRenderer, Mesh, Transform)>();
             foreach (var r in Object.FindObjectsByType<SkinnedMeshRenderer>(FindObjectsSortMode.None))
@@ -68,7 +68,7 @@ namespace SailingGame.EditorTools
                 float t = i / (float)Sim;
                 angle += Speed(t) / Sim;
                 helm.wheel.localRotation = rest * Quaternion.AngleAxis(angle, Vector3.forward);
-                men.Tick(1f / Sim, 5f);
+                men.Tick(1f / Sim, 5f, 5f);
                 if (men.WorstGap > 0.02f) loose++;
                 if (men.WorstGap > worst) { worst = men.WorstGap; worstAt = t; }
                 if (i % (Sim / PerSecond) != 0) continue;

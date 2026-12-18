@@ -48,7 +48,6 @@ namespace SailingGame.Ship
         Quaternion modelRotInv;
         float scale;
         SkinnedMeshRenderer[] levels;           // most triangles first
-        bool shadow = true;
 
         /// <summary>Makes the figure Crew/name, `stature` metres from sole to crown (sole: m from the toe joint down to the sole). Null: no such figure, or not a Mixamo skeleton.</summary>
         public static CrewRig Make(string name, string label, float stature, float sole = 0.012f)
@@ -64,7 +63,9 @@ namespace SailingGame.Ship
             {
                 if (material != null) m.sharedMaterial = material;
                 m.updateWhenOffscreen = false; m.skinnedMotionVectors = false;
+                m.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;   // CrewShadow casts it
             }
+            Skin(r.levels);
             r.bones = body.GetComponentsInChildren<Transform>();
             Transform crown = r.Bone("HeadTop_End"), lToe = r.Bone("LeftToeBase"), rToe = r.Bone("RightToeBase");
             r.hips = r.Bone("Hips"); r.spine = r.Bone("Spine"); r.spine1 = r.Bone("Spine1"); r.spine2 = r.Bone("Spine2"); r.neck = r.Bone("Neck"); r.head = r.Bone("Head");
@@ -137,21 +138,20 @@ namespace SailingGame.Ship
             if (Application.isPlaying) Object.Destroy(figure); else Object.DestroyImmediate(figure);
         }
 
-        /// <summary>Draws the copy of the figure that suits the distance: copy i within within[i] metres (the last one beyond
-        /// too), with a shadow only near. A level is left `hysteresis` times farther than it is entered.</summary>
-        public void Detail(float far, float[] within, float shadowWithin, float hysteresis = 1.08f)
+        /// <summary>The copies of a figure, most triangles first: the far ones follow fewer bones.</summary>
+        public static void Skin(SkinnedMeshRenderer[] levels)
         {
-            int want = levels.Length - 1;
-            for (int i = 0; i < within.Length && i < levels.Length - 1; i++)
-                if (far < within[i] * (Level >= 0 && Level <= i ? hysteresis : 1f)) { want = i; break; }
-            bool wantShadow = far < shadowWithin * (shadow ? hysteresis : 1f);
-            if (want == Level && wantShadow == shadow) return;
-            Level = want; shadow = wantShadow;
-            for (int i = 0; i < levels.Length; i++)
-            {
-                levels[i].enabled = i == Level;
-                levels[i].shadowCastingMode = shadow ? UnityEngine.Rendering.ShadowCastingMode.On : UnityEngine.Rendering.ShadowCastingMode.Off;
-            }
+            if (levels.Length > Crew.Middle) levels[Crew.Middle].quality = SkinQuality.Bone2;
+            if (levels.Length > Crew.Coarse) levels[Crew.Coarse].quality = SkinQuality.Bone1;
+        }
+
+        /// <summary>Draws the copy of the figure for this level (Crew.LevelAt).</summary>
+        public void Detail(int level)
+        {
+            if (level == Level) return;
+            Level = level;
+            int drawn = Mathf.Min(level, levels.Length - 1);
+            for (int i = 0; i < levels.Length; i++) levels[i].enabled = i == drawn;
         }
 
         /// <summary>Stands him straight with the point between his soles at `stand`, facing `face`: every pose starts from this.</summary>
@@ -208,7 +208,7 @@ namespace SailingGame.Ship
         /// most of the twist, or the wrist wrings like a rag.</summary>
         public void Turn(Arm a, Vector3 fingers, Vector3 palm, float weight)
         {
-            if (weight <= 0.001f) return;
+            if (weight <= 0.001f || Level >= Crew.Middle) return;   // far off the hand goes on from the forearm
             Quaternion natural = a.hand.rotation;
             Quaternion target = Quaternion.Slerp(natural, Quaternion.LookRotation(fingers, palm) * a.palmFrameInv, weight);
             Quaternion delta = target * Quaternion.Inverse(natural);
@@ -225,7 +225,7 @@ namespace SailingGame.Ship
         }
 
         /// <summary>Closes the fingers: 0 open, 1 round a staff. The four fingers bend as one.</summary>
-        public void Grip(Arm a, float close) => a.fingers.Close(close);
+        public void Grip(Arm a, float close) { if (Level < Crew.Middle) a.fingers.Close(close); }
 
         /// <summary>His shadow from the pose just made (after Plant and Reach of both legs and arms).</summary>
         public void Shadow(CrewShadow shadow, in Matrix4x4 toShip, Vector3 up) => shadow.Shape(toShip, up, ankleHeight,

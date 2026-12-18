@@ -189,7 +189,7 @@ namespace SailingGame.UI
         {
             switch (t)
             {
-                case Graphics: return 11f * step + rowH;   // 12 rows
+                case Graphics: return 12f * step + rowH;   // 13 rows
                 case Audio: return rowH;
                 case Play: return 4f * (rowH + 46f);       // four rows with their hints
                 case ControlsTab: return 2f * step + Mathf.Max(GuideHeight(false, inner), GuideHeight(true, inner));
@@ -296,6 +296,12 @@ namespace SailingGame.UI
             at = System.Array.IndexOf(GameSettings.IslandCoarseness, GameSettings.IslandDetail);
             pick = Choice(row, "Деталізація островів", IslandNames, at);
             if (pick != at) GameSettings.IslandDetail = GameSettings.IslandCoarseness[pick];
+
+            // #243: the men on the decks; looks only
+            row.y += step;
+            at = GameSettings.ShowCrew ? 1 : 0;
+            pick = Choice(row, "Команда на палубах", OnOff, at);
+            if (pick != at) GameSettings.ShowCrew = pick == 1;
         }
 
         void PlayTab(Rect row)

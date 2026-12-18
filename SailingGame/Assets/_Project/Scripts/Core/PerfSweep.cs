@@ -266,6 +266,38 @@ namespace SailingGame.Core
             Debug.Log("[ocean shots] → " + dir);
         }
 
+        /// <summary>
+        /// #243 (M3.18). -capturePerf -crewAt 40,165,260 (IslandViewCapture): what the men on the decks cost with the camera
+        /// so many metres from the middle of the player's ship, abeam to starboard (the side that fights in the sweep).
+        /// -sweepRepeat as in any sweep.
+        /// </summary>
+        public System.Collections.IEnumerator CrewBench()
+        {
+            var cam = FindFirstObjectByType<SailingGame.CameraControl.ShipCamera>();
+            if (cam == null || cam.target == null) { Debug.Log("[Perf] crew bench: no ship"); yield break; }
+            float wasSettle = settle, wasMeasure = measure;
+            settle = 0.5f; measure = 2.5f;
+            foreach (var text in ArgList("-crewAt", "40,100,165,260,320"))
+            {
+                if (!float.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float far)) continue;
+                Vector3 ship = cam.target.position, side = Vector3.ProjectOnPlane(cam.target.right, Vector3.up).normalized;
+                var hull = cam.target.GetComponentInParent<ShipHull>();
+                if (hull != null && hull.bowSign < 0f) side = -side;
+                Vector3 from = (side + Vector3.up * 0.35f).normalized;
+                var pose = new SailingGame.CameraControl.CameraPose(ship + from * far, Quaternion.LookRotation(-from, Vector3.up), 40f);
+                cam.Director = dt => pose;
+                float until = Time.realtimeSinceStartup + 1.5f;
+                while (Time.realtimeSinceStartup < until) yield return null;
+                viewTag = text + "m ";
+                monitor.Note($"=== crew bench: camera {far:F0} m from {cam.target.name} ===");
+                Begin();
+                while (Running) yield return null;
+            }
+            viewTag = "";
+            settle = wasSettle; measure = wasMeasure;
+            cam.Director = null;
+        }
+
         static string[] ArgList(string name, string fallback)
         {
             var args = Environment.GetCommandLineArgs();

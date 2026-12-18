@@ -14,8 +14,28 @@ namespace SailingGame.Ship
         public enum Sweep { Game, Nobody, Fight }
         public static Sweep SweepShow = Sweep.Game;
 
+        /// <summary>No figures are wanted: the arena, or the player's setting. Every kind of crew asks first: none are made then,
+        /// those made are hidden.</summary>
+        public static bool Off => SailingGame.Core.Looks.Off || !SailingGame.Core.GameSettings.ShowCrew;
+
         /// <summary>The editor's preview (CrewPreview) draws gear and shadows as objects: instanced draws do not reach its pictures.</summary>
         public static bool AsObjects;
+
+        // m from the camera to the middle of the ship, one table for every man of every kind (#243; the user's numbers, after the
+        // camera's steps 40 / 165 / 260 m): the full figure on the deck and at 40 m, the middle one, the coarse one, nobody
+        public const float FullWithin = 60f, MiddleWithin = 250f, HideBeyond = 300f;
+        public const float GearWithin = 130f;    // m, the same way: staffs, ropes, shot
+        const float Back = 1.05f;                // a finer level, or the men themselves, come back only so much inside the border: no flicker
+        public const int Full = 0, Middle = 1, Coarse = 2, Gone = 3;
+
+        /// <summary>How the men of a ship `far` metres off are shown; was: how they were the last time (Gone at first).</summary>
+        public static int LevelAt(float far, int was)
+        {
+            int level = far <= FullWithin ? Full : far <= MiddleWithin ? Middle : far <= HideBeyond ? Coarse : Gone;
+            if (level >= was) return level;
+            float held = far * Back;             // nearer than it was
+            return Mathf.Min(was, held <= FullWithin ? Full : held <= MiddleWithin ? Middle : held <= HideBeyond ? Coarse : Gone);
+        }
 
         static readonly Plane[] planes = new Plane[6];
         static int frame = -1;
@@ -32,11 +52,13 @@ namespace SailingGame.Ship
     }
 
     /// <summary>When a group of men is posed: so many times a second, not every frame; men at work oftener than those who stand
-    /// by, far off more seldom, out of the view not at all. Between the poses they ride the ship.</summary>
+    /// by, the farther the more seldom (#243), out of the view not at all. Between the poses they ride the ship.</summary>
     public class CrewPace
     {
         public const float BusyEvery = 1f / 60f, IdleEvery = 1f / 30f;   // s between the poses of a man at work and of one who stands by
-        public const float Near = 25f, Middle = 70f, Far = 150f;         // m: nearer, what moves under their hands is followed every frame; beyond, half as often; a third
+        public const float Near = 25f;                                   // m: nearer, what moves under their hands is followed every frame
+        // m, and how many times longer between the poses beyond: at work 60 a second, then 30, 15 and 6
+        const float Half = Crew.FullWithin, Quarter = 150f, Tenth = Crew.MiddleWithin;
         public const float LostSight = 1f;                               // s without a pose after which he is put where he is wanted, not walked there
 
         readonly float stagger;      // 0..1: this group's own place in the turn, or one frame would pose them all
@@ -53,7 +75,7 @@ namespace SailingGame.Ship
         public bool Due(float dt, float real, float far, bool seen, bool busy, bool moves, out float step, out bool renew)
         {
             owed += dt; wait -= real;
-            float period = (busy ? BusyEvery : IdleEvery) * (far < Middle ? 1f : far < Far ? 2f : 3f);
+            float period = (busy ? BusyEvery : IdleEvery) * (far < Half ? 1f : far < Quarter ? 2f : far < Tenth ? 4f : 10f);
             bool turn = wait <= real * 0.5f, pose = fresh || (seen && (turn || (moves && far < Near)));
             step = 0f; renew = false;
             if (!pose) return false;
@@ -105,7 +127,7 @@ namespace SailingGame.Ship
     /// trunk with the coat's skirts, head, arms. Thinner than he is, or they would shade his own front.</summary>
     public class CrewShadow
     {
-        public const float Within = 60f;   // m from the camera
+        public const float Within = 60f;   // m from the camera to the man himself: beyond, no man has any shadow (#243)
         public readonly Matrix4x4[] rods = new Matrix4x4[10];
         public bool made;
 
