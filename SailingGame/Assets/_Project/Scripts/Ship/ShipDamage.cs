@@ -1924,6 +1924,11 @@ namespace SailingGame.Ship
             }
         }
 
+        /// <summary>#253: an ally's panel (and her bot's line, ShipAI) is not drawn past this (Looks.ViewDistance), m.</summary>
+        const float AllyPanelView = 300f;
+        /// <summary>She is an ally too far off for her panel.</summary>
+        public bool PanelFar { get; private set; }
+
         GUIStyle dangerStyle;
 
         void OnGUI()
@@ -1953,6 +1958,8 @@ namespace SailingGame.Ship
             if (own && selector == null) selector = GetComponent<TargetSelector>();
             if (!own && !InFocus) return;
             bool picked = !own && shipCamera != null && shipCamera.PickedEnemy == transform;
+            PanelFar = !own && !picked && SailingGame.Core.Looks.ViewDistance(transform.position) > AllyPanelView;
+            if (PanelFar) return;
             bool onScreen = ShipBottomOnScreen(cam, out float cx, out float shipBottom);
             // GunLaying (M10.8): the reload indicator replaces the gun icons, and the own panel is always in its corner
             bool rack = cannons != null && SailingGame.Combat.GunLaying.On(cannons);

@@ -201,12 +201,31 @@ namespace SailingGame.Ship
             return ps;
         }
 
+        /// <summary>#253: past this (Looks.ViewDistance) every other physics step, past FarView none — drops of 4–12 cm are not seen there, m.</summary>
+        const float HalfRateView = 150f, FarView = 350f;
+        int stepsSince;
+        bool asleep;
+
         void FixedUpdate()
         {
             using var perf = SailingGame.Core.PerfTimer.Measure("Spray");
             var ocean = OceanFFT.Instance;
             if (ocean == null || probes == null) return;
-            float dt = Time.fixedDeltaTime;
+            float view = SailingGame.Core.Looks.ViewDistance(transform.position);
+            if (view > FarView)
+            {
+                if (asleep) return;
+                // the last samples are forgotten: coming back in sight must not read as a blow of the sea
+                asleep = true;
+                stepsSince = 0;
+                for (int i = 0; i < probes.Length; i++) probes[i].valid = false;
+                bowContact.hasSample = sternContact.hasSample = keelContact.hasSample = false;
+                return;
+            }
+            asleep = false;
+            if (++stepsSince < (view > HalfRateView ? 2 : 1)) return;
+            float dt = Time.fixedDeltaTime * stepsSince;
+            stepsSince = 0;
             float now = Time.time;
             Vector3 windDir = ocean.WindVector;
             float strongestSideImpact = 0f;
