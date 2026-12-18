@@ -19,7 +19,7 @@ POSE = ("full body video game character, {who}, {wear}, late 18th century age of
         "standing in a strict T-pose, both arms stretched straight out horizontally to the sides at shoulder height, "
         "elbows straight, open empty hands with palms facing forward, legs slightly apart, feet pointing forward, "
         "front view facing the camera, symmetrical pose, the whole figure in frame from head to feet, "
-        "stylized realistic 3D character render, clean readable shapes, soft even studio lighting, "
+        "realistic 3D character render with adult proportions, sharp focus, crisp details, soft even studio lighting, "
         "plain pure white background, holding nothing, no weapons, no props, no text")
 
 # role: label for the sheet, what he wears, three looks (face, build, small differences)
