@@ -16,7 +16,7 @@ namespace SailingGame.UI
 
         static SettingsWindow instance;
         static readonly string[] OnOff = { "Вимк", "Увімк" };
-        static readonly string[] FrameRateNames = { "30 FPS", "60 FPS", "120 FPS", "Без обмеження" };
+        static readonly string[] FrameRateNames = { "30 FPS", "60 FPS", "90 FPS", "120 FPS", "Без обмеження" };
         static readonly string[] AntiAliasingNames = { "Вимк", "SMAA", "2×", "4×" };
         static readonly string[] TextureNames = { "1K", "2K", "4K" };
         static readonly string[] AnisoNames = { "Вимк", "2×", "4×", "8×", "16×" };

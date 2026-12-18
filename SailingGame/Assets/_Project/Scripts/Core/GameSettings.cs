@@ -45,8 +45,8 @@ namespace SailingGame.Core
         public const int LowSmoke = 0, MediumSmoke = 1, HighSmoke = 2;
         public const int SmokeMirrorOff = 0, SmokeMirrorShape = 1, SmokeMirrorFull = 2;
 
-        public const int DefaultFrameRateLimit = 30;
-        public static readonly int[] FrameRateLimits = { 30, 60, 120, -1 };
+        public const int DefaultFrameRateLimit = -1;   // no limit until the player sets one (the user, 2026-12-18; was 30)
+        public static readonly int[] FrameRateLimits = { 30, 60, 90, 120, -1 };
 
         const string VolumeKey = "Settings.Volume", VSyncKey = "Settings.VSync", FrameRateKey = "Settings.FrameRate",
             AntiAliasingKey = "Settings.AntiAliasing",
