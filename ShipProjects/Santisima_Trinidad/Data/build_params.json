@@ -890,7 +890,7 @@
     6,
     3
    ],
-   "boom_z": 18.9,
+   "boom_z": 19.2,
    "gaff": [
     172.9,
     5,
@@ -1026,7 +1026,7 @@
   ],
   "capstan": [],
   "wheel": [
-   1440
+   1458
   ],
   "wheel_object": true,
   "wheel_radius": 0.8,
@@ -1119,7 +1119,11 @@
    ],
    "filled": true
   },
-  "_boats_comment": "two boats side by side inside the well's width (2 x 2.4 m): the third one stuck into the hammock nettings at the well's edges (user feedback 2026-12-08)"
+  "_boats_comment": "two boats side by side inside the well's width (2 x 2.4 m): the third one stuck into the hammock nettings at the well's edges (user feedback 2026-12-08)",
+  "helm_clear": [
+   1.8,
+   1.4
+  ]
  },
  "hull_details": {
   "_comment": "Head, catheads/anchors, channels, entry steps measured on sheets 1/3/8 (issue #105); stern galleries as before (Plano 2 stpopa, 4 tiers).",

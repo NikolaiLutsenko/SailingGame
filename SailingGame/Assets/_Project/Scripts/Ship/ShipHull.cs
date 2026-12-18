@@ -21,6 +21,8 @@ namespace SailingGame.Ship
 
         [Tooltip("Which ship this is: the scene builder's profile name (HMSVictory, SantisimaTrinidad...); empty = unknown")]
         public string shipClass = "";
+        [Tooltip("A ship of the line, not a frigate: four men at her wheel instead of two (ShipHelmsman)")]
+        public bool shipOfTheLine;
         [Tooltip("Hull centerline offset along X (local)")]
         public float centerX;
         [Tooltip("Underwater hull extent along local Z")]

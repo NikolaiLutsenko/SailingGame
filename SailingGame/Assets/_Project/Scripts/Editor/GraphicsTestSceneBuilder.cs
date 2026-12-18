@@ -28,6 +28,7 @@ namespace SailingGame.EditorTools
             public string title, note;
             /// <summary>The country she sails for (pennants, MECHANICS.md -> M18).</summary>
             public Nation nation = Nation.None;
+            public bool shipOfTheLine;   // not a frigate (ShipHull.shipOfTheLine)
             public float draft, freeboardToDeck;
             public float centerOfMassBelowWaterline = 2.6f;   // 2026-12-11: the frigate capsized in storms at 1.8 (M8.6)
             public bool buoyancyFollowsHeel = true;
@@ -75,6 +76,7 @@ namespace SailingGame.EditorTools
             name = "HMSVictory",
             title = "HMS Victory (1765)",
             nation = Nation.England,
+            shipOfTheLine = true,
             note = "Британський лінійний корабель 1-го рангу: три гарматні палуби.",
             modelPath = VictoryFolder + "/HMSVictory.gltf",
             generatedFolder = VictoryFolder + "/Generated",
@@ -108,6 +110,7 @@ namespace SailingGame.EditorTools
             name = "SantisimaTrinidad",
             title = "Santísima Trinidad (1769)",
             nation = Nation.Spain,
+            shipOfTheLine = true,
             note = "Іспанський велетень: чотири гарматні палуби, найбільший корабель свого часу.",
             modelPath = TrinidadFolder + "/SantisimaTrinidad.gltf",
             generatedFolder = TrinidadFolder + "/Generated",
@@ -616,6 +619,7 @@ namespace SailingGame.EditorTools
             model.transform.SetParent(ship.transform, false);
             var hull = ship.AddComponent<ShipHull>();
             hull.shipClass = Profile.name;   // per-ship tables (ShipLanterns) find the ship by it; copies keep it
+            hull.shipOfTheLine = Profile.shipOfTheLine;
             MeasureHull(ship, hull);
             bowDir = FindBowDirection(ship, hull);
             hull.bowSign = ship.transform.InverseTransformDirection(bowDir).z >= 0f ? 1f : -1f;
