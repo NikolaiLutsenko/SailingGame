@@ -1203,8 +1203,6 @@ namespace SailingGame.Ship
         {
             // A torn sail can't hold the wind: it hangs slacker and shivers more
             float slack = Mathf.Max(Slack, Wear(i) * 0.6f);
-            // Keep this sail's map and world-to-shadow matrix between shadow updates (#256).
-            renderers[i].GetPropertyBlock(block);
             block.SetVector(SailStateId, new Vector4(slack, 0.25f + 0.75f * slack, i * 0.37f, Mathf.Clamp01(fill)));
             EnsureDamageArrays();
             block.SetVectorArray(SailHolesId, holes[i]);
