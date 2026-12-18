@@ -81,7 +81,8 @@ namespace SailingGame.Combat
             Tick(Time.deltaTime, cam.transform.position, fromGuns, Time.unscaledDeltaTime, cam);
         }
 
-        void HideAll() { level = Crew.Gone; foreach (var st in stations) st.Show(false); if (gear != null) gear.Hide(); }
+        void HideAll() { level = Crew.Gone; away = true; foreach (var st in stations) st.Show(false); if (gear != null) gear.Hide(); }
+        bool away;   // too far for any man to be shown, and they are hidden: nothing of them is gone through (#257)
 
         GunCycle FromGuns(int i)
         {
@@ -119,6 +120,13 @@ namespace SailingGame.Combat
             Bounds bounds = default; bool any = false;
             float shipFar = (eye - ship.position).magnitude;
             level = Crew.LevelAt(shipFar, level);
+            if (level == Crew.Gone)
+            {
+                // a ship this far: her men are hidden once, and no gun is asked anything until she is near again
+                if (!away) { away = true; foreach (var st in stations) st.Show(false); gear.Draw(default, Crew.AsObjects); shadows.Draw(default); }
+                return;
+            }
+            away = false;
             foreach (var st in stations)
             {
                 st.Frame();

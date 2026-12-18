@@ -37,6 +37,7 @@ namespace SailingGame.Ship
         int[] mastOfSail, moves;
         bool made, tried;
         int level = Crew.Gone;
+        bool away;   // nobody is shown, and they are hidden
         Func<int, int> fromSails;
 
         void LateUpdate()
@@ -45,7 +46,7 @@ namespace SailingGame.Ship
             var cam = Camera.main;
             if (cam == null) return;
             using var _ = PerfTimer.Measure("SailCrews");
-            if (made)
+            if (made && !away)
             {
                 Array.Clear(moves, 0, moves.Length);
                 for (int i = 0; i < mastOfSail.Length; i++)
@@ -71,6 +72,13 @@ namespace SailingGame.Ship
             level = Crew.LevelAt(shipFar, level);
             bool afloat = (damage == null || (!damage.Foundering && !damage.Exploded)) && Crew.SweepShow != Crew.Sweep.Nobody;
             gear.Clear(); shadows.Clear(); WorstGap = 0f;
+            if (!afloat || level == Crew.Gone)
+            {
+                // too far, or she is lost: the men are hidden once, and nothing of them is gone through until that changes (#257)
+                if (!away) { away = true; foreach (var m in men) m.Hide(); gear.Draw(default, Crew.AsObjects); shadows.Draw(default); }
+                return;
+            }
+            away = false;
             Matrix4x4 toWorld = transform.localToWorldMatrix, toShip = transform.worldToLocalMatrix;
             float slow = sails != null ? Mathf.Clamp(sails.CrewTimeScale, 1f, 1.6f) : 1f;
             for (int i = 0; i < men.Count; i++)
@@ -135,7 +143,7 @@ namespace SailingGame.Ship
             return true;
         }
 
-        void HideAll() { level = Crew.Gone; foreach (var m in men) m.Hide(); if (gear != null) gear.Hide(); }
+        void HideAll() { level = Crew.Gone; away = true; foreach (var m in men) m.Hide(); if (gear != null) gear.Hide(); }
         void OnDisable() => HideAll();
         void OnDestroy() => Remove();
         /// <summary>Takes the figures away (the editor's preview calls it: there is no OnDestroy there).</summary>
