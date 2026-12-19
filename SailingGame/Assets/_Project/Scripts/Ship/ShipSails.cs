@@ -686,6 +686,7 @@ namespace SailingGame.Ship
             }
             set.ApplyTo(canvasMaterial, Mathf.Abs(GetInstanceID() % 997) * 0.731f);
             foreach (var r in renderers) if (r != null) r.sharedMaterial = canvasMaterial;
+            BakeCanvas();
         }
 
         /// <summary>How battered a sail is: its mast's damage or its own shot holes, whichever is worse.</summary>
@@ -1230,6 +1231,7 @@ namespace SailingGame.Ship
             if (lanterns == null) lanterns = GetComponent<ShipLanterns>();
             block.SetFloat(SailLampsId, lanterns != null ? lanterns.LampSlot + 1 : 0f);   // what lights her at night (M17.16)
             block.SetFloat(SailFarId, Mathf.InverseLerp(ShadowHolesFadeFrom, ShadowHolesFadeTo, camDist));
+            BindCanvasBake(i);
             renderers[i].SetPropertyBlock(block);
         }
 
@@ -1321,13 +1323,11 @@ namespace SailingGame.Ship
             float foot = Vector3.Distance(s.p0, s.p2);
             // Seen along the stay: the clew hangs at "reach" from it, straight under it at rest (down), and swings round it
             Vector3 stay = (s.p1 - s.p0) / Mathf.Max(luff, 0.1f);
-            float clewAlongStay = Vector3.Dot(s.p2 - s.p0, stay);
-            Vector3 hub = s.p0 + stay * clewAlongStay;
-            float reach = Mathf.Max((s.p2 - hub).magnitude, 0.1f);
             // Flat cloth coordinates and the three edge distances use the original rig triangle.
-            float leech = Vector3.Distance(s.p1, s.p2);
-            block.SetVector(SailTriangleId, new Vector4(clewAlongStay, reach,
-                luff * reach / Mathf.Max(foot, 0.1f), luff * reach / Mathf.Max(leech, 0.1f)));
+            Vector4 flat = FlatStaysail(s, luff, foot);
+            Vector3 hub = s.p0 + stay * flat.x;
+            float reach = flat.y;
+            block.SetVector(SailTriangleId, flat);
             PushShaderState(index, new Vector2(0.25f, 1f), luff, foot, deployed);
             Vector3 down = (s.p2 - hub) / reach;
             var f = BaseFrame(s, deployed, time, index, 0.25f * reach, index * 2.3f);
@@ -1690,6 +1690,7 @@ namespace SailingGame.Ship
         void OnDestroy()
         {
             shapeJob.Complete();
+            ReleaseCanvasBakes();
             if (jobVerts.IsCreated) jobVerts.Dispose();
             if (jobUVs.IsCreated) jobUVs.Dispose();
             if (jobFrames.IsCreated) jobFrames.Dispose();

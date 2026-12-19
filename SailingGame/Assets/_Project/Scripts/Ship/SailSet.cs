@@ -98,13 +98,24 @@ namespace SailingGame.Ship
             }
             PlayerSet = All[a];
             EnemySet = All[b];
+            long bakeStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+            int bakedSails = 0;
+            long bakedBytes = 0;
             foreach (var t in ShipTeam.All)
             {
                 if (t == null) continue;
                 var sails = t.GetComponent<ShipSails>();
-                if (sails != null) sails.ApplySet(t.team == ShipTeam.PlayerTeam ? PlayerSet : EnemySet);
+                if (sails == null) continue;
+                sails.ApplySet(t.team == ShipTeam.PlayerTeam ? PlayerSet : EnemySet);
+                bakedSails += sails.BakedSailCount;
+                bakedBytes += sails.BakedSailBytes;
             }
             Debug.Log($"[Sails] player's side: {PlayerSet.name}, enemy: {EnemySet.name}");
+            if (bakedSails > 0)
+            {
+                double submitMs = 1000.0 * (System.Diagnostics.Stopwatch.GetTimestamp() - bakeStarted) / System.Diagnostics.Stopwatch.Frequency;
+                Debug.Log($"[SailBake] {bakedSails} canvas bakes, {bakedBytes / (1024.0 * 1024):F1} MiB including mips, submitted in {submitMs:F1} ms");
+            }
         }
     }
 }

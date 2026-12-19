@@ -54,7 +54,7 @@ namespace SailingGame.Ship
                     top = Mathf.Max(top, head.y);
                     zLo = Mathf.Min(zLo, foot.z - 3f);
                     zHi = Mathf.Max(zHi, foot.z + 3f);
-                    if (sails == null) continue;
+                    if (sails == null || !sails.isActiveAndEnabled) continue;
                     // The square sails set on this mast and still on it: one trapezoid from the lowest foot to the highest head
                     float lo = float.MaxValue, hi = float.MinValue, wLo = 0f, wHi = 0f, depth = 0f;
                     for (int s = 0; s < sails.sails.Length; s++)
