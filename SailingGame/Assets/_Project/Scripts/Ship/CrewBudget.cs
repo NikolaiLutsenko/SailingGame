@@ -150,7 +150,6 @@ namespace SailingGame.Ship
     {
         public Vector3 from, mid, end;
         public CrewLimb(Vector3 from, Vector3 mid, Vector3 end) { this.from = from; this.mid = mid; this.end = end; }
-        public static CrewLimb Of(Transform from, Transform mid, Transform end) => new CrewLimb(from.position, mid.position, end.position);
     }
 
     /// <summary>What casts one man's shadow in place of his mesh, the ship's space: ten rods inside his body - thighs, shins,
@@ -179,8 +178,14 @@ namespace SailingGame.Ship
         void Rod(int i, in Matrix4x4 toShip, Vector3 a, Vector3 b, float wide, float deep, Vector3 across)
         {
             Vector3 d = b - a, front = Vector3.Cross(across, d);
-            var rot = front.sqrMagnitude > 1e-8f ? Quaternion.LookRotation(front, d) : Quaternion.FromToRotation(Vector3.up, d);
-            rods[i] = toShip * Matrix4x4.TRS(a, rot, new Vector3(wide, Mathf.Max(d.magnitude, 1e-3f), deep));
+            float len = Mathf.Max(d.magnitude, 1e-3f);
+            // the rod along d, its flat side to the front: the three axes as they are, no quaternion between
+            if (front.sqrMagnitude > 1e-8f)
+            {
+                Vector3 y = d / len, z = front.normalized, x = Vector3.Cross(y, z);
+                rods[i] = toShip * CrewGear.Axes(x * wide, d, z * deep, a);
+            }
+            else rods[i] = toShip * CrewGear.RodMatrix(a, d, len, wide);
         }
     }
 

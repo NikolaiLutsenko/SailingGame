@@ -32,6 +32,20 @@ namespace SailingGame.EditorTools
             }
         }
 
+        /// <summary>The man a part belongs to: the figure under the ship's CrewDeck (or at the scene's root).</summary>
+        static Transform Figure(Transform part)
+        {
+            while (part.parent != null && !part.parent.name.StartsWith("~crew ")) part = part.parent;
+            return part;
+        }
+
+        /// <summary>Takes away the decks the men stood on: no OnDestroy in the editor.</summary>
+        static void ClearDecks()
+        {
+            foreach (var t in Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                if (t != null && t.parent == null && t.name.StartsWith("~crew ")) Object.DestroyImmediate(t.gameObject);
+        }
+
         static void Film(GameObject ship)
         {
             var helm = ship.GetComponent<ShipHelmWheel>();
@@ -43,7 +57,7 @@ namespace SailingGame.EditorTools
             var copies = new List<(SkinnedMeshRenderer, Mesh, Transform)>();
             foreach (var r in Object.FindObjectsByType<SkinnedMeshRenderer>(FindObjectsSortMode.None))
             {
-                if (!r.transform.root.name.Contains("helmsman") || !r.enabled) continue;
+                if (!Figure(r.transform).name.Contains("helmsman") || !r.enabled) continue;
                 var c = new GameObject("~baked"); var mesh = new Mesh();
                 c.AddComponent<MeshFilter>().sharedMesh = mesh; var cr = c.AddComponent<MeshRenderer>(); cr.sharedMaterial = r.sharedMaterial; cr.shadowCastingMode = r.shadowCastingMode;   // the men's shadows are not their own (#236)
                 copies.Add((r, mesh, c.transform)); r.forceRenderingOff = true;
@@ -87,8 +101,9 @@ namespace SailingGame.EditorTools
                 frame++;
             }
             Debug.Log($"[CrewPreview] {ship.name}: {frame} frames, worst hand gap {worst * 100f:F1} cm at {worstAt:F2} s, {loose} of {total} steps over 2 cm");
-            foreach (var (r, mesh, c) in copies) { Object.DestroyImmediate(r.transform.root.gameObject); Object.DestroyImmediate(c.gameObject); Object.DestroyImmediate(mesh); }
+            foreach (var (r, mesh, c) in copies) { Object.DestroyImmediate(Figure(r.transform).gameObject); Object.DestroyImmediate(c.gameObject); Object.DestroyImmediate(mesh); }
             foreach (var g in Resources.FindObjectsOfTypeAll<MeshRenderer>()) if (g.name == "~crewshadow") Object.DestroyImmediate(g.gameObject);   // no OnDestroy in the editor
+            ClearDecks();
             Object.DestroyImmediate(men); cam.targetTexture = null; Object.DestroyImmediate(go); rt.Release();
         }
         // ------------------------------------------------------------------ the gun crews (Combat/ShipGunCrews, M3.17)
@@ -151,7 +166,7 @@ namespace SailingGame.EditorTools
                 crews.Tick(0f, ship.transform.position, Cycle); sailors.Tick(0f, ship.transform.position, canvas);
                 var hips = new List<Transform>();
                 foreach (var b in Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None))
-                    if ((b.root.name.StartsWith("gunner") || b.root.name.StartsWith("sailhand")) && (b.name == "Hips" || b.name.EndsWith(":Hips"))) hips.Add(b);
+                    if ((Figure(b).name.StartsWith("gunner") || Figure(b).name.StartsWith("sailhand")) && (b.name == "Hips" || b.name.EndsWith(":Hips"))) hips.Add(b);
                 var pairs = new Dictionary<(int, int), (int n, float least, float at)>(); int steps = 0;
                 for (; t < length; t += Step)
                 {
@@ -173,16 +188,16 @@ namespace SailingGame.EditorTools
                 long all = 0; foreach (var w in worst) all += w.Value.n;
                 var text = new System.Text.StringBuilder($"[CrewPreview] spacing {ship.name} {mode}: {hips.Count} men, {pairs.Count} pairs ever nearer than {Near * 100f:F0} cm, {all * Step:F0} pair-seconds of {steps * Step:F0} s");
                 for (int i = 0; i < Mathf.Min(6, worst.Count); i++)
-                    text.Append($"; {hips[worst[i].Key.Item1].root.name} + {hips[worst[i].Key.Item2].root.name} {worst[i].Value.n * Step:F0} s, least {worst[i].Value.least * 100f:F0} cm");
+                    text.Append($"; {Figure(hips[worst[i].Key.Item1]).name} + {Figure(hips[worst[i].Key.Item2]).name} {worst[i].Value.n * Step:F0} s, least {worst[i].Value.least * 100f:F0} cm");
                 Debug.Log(text.ToString());
                 foreach (var w in worst)
                 {
-                    string a = hips[w.Key.Item1].root.name, b = hips[w.Key.Item2].root.name;
+                    string a = Figure(hips[w.Key.Item1]).name, b = Figure(hips[w.Key.Item2]).name;
                     if (a.StartsWith("sailhand") || b.StartsWith("sailhand")) Debug.Log($"[CrewPreview] spacing {ship.name} {mode}: {a} + {b} {w.Value.n * Step:F1} s, least {w.Value.least * 100f:F0} cm");
                 }
                 sailors.Remove(); Object.DestroyImmediate(sailors);
-                foreach (var h in hips) if (h != null) Object.DestroyImmediate(h.root.gameObject);
-                Object.DestroyImmediate(crews);
+                foreach (var h in hips) if (h != null) Object.DestroyImmediate(Figure(h).gameObject);
+                Object.DestroyImmediate(crews); ClearDecks();
             }
             ShipGunCrews.ShowAct = null;
         }
@@ -207,7 +222,7 @@ namespace SailingGame.EditorTools
             var byGun = new Dictionary<string, List<GameObject>>();
             foreach (var r in Object.FindObjectsByType<SkinnedMeshRenderer>(FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
-                var root = r.transform.root.gameObject;
+                var root = Figure(r.transform).gameObject;
                 if (!root.name.StartsWith("gunner")) continue;
                 string gun = root.name.Substring(0, root.name.LastIndexOf(" ("));
                 if (!byGun.TryGetValue(gun, out var list)) byGun[gun] = list = new List<GameObject>();
@@ -316,7 +331,8 @@ namespace SailingGame.EditorTools
             ShipGunCrews.ShowAct = null;
             foreach (var c in copies) { Object.DestroyImmediate(c.copy); Object.DestroyImmediate(c.mesh); }
             foreach (var r in Object.FindObjectsByType<SkinnedMeshRenderer>(FindObjectsInactive.Include, FindObjectsSortMode.None))
-                if (r != null && r.transform.root.name.StartsWith("gunner")) Object.DestroyImmediate(r.transform.root.gameObject);   // no OnDestroy in the editor
+                if (r != null && Figure(r.transform).name.StartsWith("gunner")) Object.DestroyImmediate(Figure(r.transform).gameObject);   // no OnDestroy in the editor
+            ClearDecks();
             Object.DestroyImmediate(crews); Object.DestroyImmediate(floor); cam.targetTexture = null; Object.DestroyImmediate(go); rt.Release();
         }
 
@@ -330,14 +346,17 @@ namespace SailingGame.EditorTools
         {
             string want = "Ajax";
             var args = System.Environment.GetCommandLineArgs();
+            bool only = System.Array.IndexOf(args, "-crewOnly") >= 0;   // that ship alone, no film: some seven minutes a ship
             for (int i = 0; i + 1 < args.Length; i++) if (args[i] == "-crewShip") want = args[i + 1];
             EditorSceneManager.OpenScene(GraphicsTestSceneBuilder.ScenePath);
             var window = Object.FindFirstObjectByType<SailingGame.UI.ShipSelectWindow>(FindObjectsInactive.Include);
             foreach (var e in window.ships)
             {
                 if (e.player == null) continue;
+                bool wanted = e.player.name.IndexOf(want, System.StringComparison.OrdinalIgnoreCase) >= 0;
+                if (only && !wanted) continue;
                 foreach (var o in window.ships) if (o.player != null) o.player.gameObject.SetActive(o == e);
-                FilmSails(e.player.gameObject, e.player.name.IndexOf(want, System.StringComparison.OrdinalIgnoreCase) >= 0);
+                FilmSails(e.player.gameObject, wanted && !only);
             }
         }
 
@@ -369,7 +388,7 @@ namespace SailingGame.EditorTools
             {
                 foreach (var r in Object.FindObjectsByType<SkinnedMeshRenderer>(FindObjectsInactive.Include, FindObjectsSortMode.None))
                 {
-                    if (!r.transform.root.name.StartsWith("gunner") && !r.transform.root.name.StartsWith("sailhand")) continue;
+                    if (!Figure(r.transform).name.StartsWith("gunner") && !Figure(r.transform).name.StartsWith("sailhand")) continue;
                     if (!copies.TryGetValue(r, out var c))
                     {
                         c = (new Mesh(), new GameObject("~baked"));
@@ -557,7 +576,7 @@ namespace SailingGame.EditorTools
             {
                 foreach (var r in Object.FindObjectsByType<SkinnedMeshRenderer>(FindObjectsInactive.Include, FindObjectsSortMode.None))
                 {
-                    if (!r.transform.root.name.StartsWith("gunner")) continue;
+                    if (!Figure(r.transform).name.StartsWith("gunner")) continue;
                     if (!copies.TryGetValue(r, out var c))
                     {
                         c = (new Mesh(), new GameObject("~baked"));
@@ -597,6 +616,7 @@ namespace SailingGame.EditorTools
                       $"worst gap of a hand on its hold {worst * 100f:F1} cm at {worstAt:F2} s ({who}), {loose} of {total} steps over 2 cm");
             foreach (var c in copies) { Object.DestroyImmediate(c.Value.copy); Object.DestroyImmediate(c.Value.mesh); }
             for (int i = 0; i < n; i++) if (cannons.cannons[i].gun != null) cannons.cannons[i].gun.localPosition = was[i];
+            ClearDecks();
             Object.DestroyImmediate(crews); cam.targetTexture = null; Object.DestroyImmediate(go); rt.Release();
         }
     }

@@ -6,14 +6,16 @@ namespace SailingGame.Ship
     /// One figure of Art/Crew/Resources/Crew (MECHANICS.md M3.16) on its Mixamo skeleton, for code that poses it bone by
     /// bone every frame (the gun crews, Combat/ShipGunCrews, M3.17): the bones, their sizes in metres, the copy of the
     /// mesh that suits the distance, and the few moves every pose is made of: stand here, feet there, a wrist to a
-    /// point, a hand round a staff. No clips. The figure is not a child of the ship (the ship's scans of its renderers
+    /// point, a hand round a staff. No clips. The bones are reckoned in CrewSkeleton: a pose is Begin, the moves, Write.
+    /// The figure is not a child of the ship (the ship's scans of its renderers
     /// must not find it): Begin puts it in place each frame.
     /// </summary>
     public class CrewRig
     {
         public class Arm
         {
-            public Transform upper, fore, hand, f1, f2, f3, t1, t2;
+            public CrewJoint upper, fore, hand;
+            public Transform f1, f2, f3, t1, t2;
             public Quaternion palmFrameInv;     // hand rotation = LookRotation(fingers, palm normal) * this
             public Vector3 dirLocal, palmLocal;
             public float l1, l2, side;          // side: +1 his left arm, -1 his right one
@@ -24,10 +26,10 @@ namespace SailingGame.Ship
 
         public class Leg
         {
-            public Transform upper, lower, foot, toe;
+            public CrewJoint upper, lower, foot, toe;
             public float l1, l2, side;
             public float ball, ballDrop;        // m from the ankle to the toe joint: ahead and down
-            public Quaternion toeBind, toeFacing, toeLocal; public bool heelUp;
+            public Quaternion toeBind, toeFacing;
             public Quaternion footBind, footFacing;   // the foot's rotation in the file, and as Begin left it: toes the way he faces
             public Vector3 from, mid, end;      // where Plant put the hip joint, the knee and the ankle, world
             public float Length => l1 + l2;
@@ -36,16 +38,15 @@ namespace SailingGame.Ship
         public GameObject figure;
         public readonly Arm left = new Arm { side = 1f }, right = new Arm { side = -1f };
         public readonly Leg leftLeg = new Leg { side = 1f }, rightLeg = new Leg { side = -1f };
-        public Transform hips, spine, spine1, spine2, neck, head;
+        public CrewJoint hips, spine, spine1, spine2, neck, head;
         /// <summary>Metres, standing straight: crown, shoulders, hip joints and ankles above the soles; half the width between the hip joints.</summary>
         public float stature, shoulderHeight, hipHeight, ankleHeight, hipHalfWidth;
         public int Level { get; private set; } = -1;
 
         Transform[] bones;
-        Transform[] posed;                      // the bones a pose turns, the fingers aside: Begin puts only these back
-        Quaternion[] bindLocal;
-        Vector3 hipsBindLocal, anchor;          // anchor: the point under his hips at sole height, in the figure's space
-        Quaternion modelRotInv;
+        CrewSkeleton skeleton;                  // the bones a pose turns, the fingers aside
+        Vector3 anchor;                         // the point under his hips at sole height, in the figure's space
+        Quaternion modelRotInv, facing;         // facing: the way he stands in the pose being made
         float scale;
         SkinnedMeshRenderer[] levels;           // most triangles first
 
@@ -67,10 +68,11 @@ namespace SailingGame.Ship
             }
             Skin(r.levels);
             r.bones = body.GetComponentsInChildren<Transform>();
-            Transform crown = r.Bone("HeadTop_End"), lToe = r.Bone("LeftToeBase"), rToe = r.Bone("RightToeBase");
-            r.hips = r.Bone("Hips"); r.spine = r.Bone("Spine"); r.spine1 = r.Bone("Spine1"); r.spine2 = r.Bone("Spine2"); r.neck = r.Bone("Neck"); r.head = r.Bone("Head");
+            r.skeleton = new CrewSkeleton(r.figure.transform);
+            Transform crown = r.Bone("HeadTop_End");
+            r.hips = r.Joint("Hips"); r.spine = r.Joint("Spine"); r.spine1 = r.Joint("Spine1"); r.spine2 = r.Joint("Spine2"); r.neck = r.Joint("Neck"); r.head = r.Joint("Head");
             if (!r.ArmBones(r.left, "Left") || !r.ArmBones(r.right, "Right") || !r.LegBones(r.leftLeg, "Left") || !r.LegBones(r.rightLeg, "Right")
-                || r.hips == null || crown == null || lToe == null || rToe == null)
+                || r.hips == null || crown == null)
             {
                 Debug.LogWarning($"[Crew] {name} has no Mixamo skeleton (mixamorig:Hips, ...Arm, ...ForeArm, ...Hand, ...UpLeg, ...Leg, ...Foot)");
                 r.Destroy();
@@ -78,7 +80,7 @@ namespace SailingGame.Ship
             }
 
             // the figure's own up, forward and size, measured from its bones as it stands in the file
-            Vector3 toes = (lToe.position + rToe.position) * 0.5f;
+            Vector3 toes = (r.leftLeg.toe.position + r.rightLeg.toe.position) * 0.5f;
             Vector3 upBind = (crown.position - toes); upBind -= Vector3.Project(upBind, r.right.upper.position - r.left.upper.position); upBind.Normalize();
             float tall = Vector3.Dot(crown.position - toes, upBind);
             float s = r.scale = (stature - sole) / tall;
@@ -101,27 +103,18 @@ namespace SailingGame.Ship
                 fingers = (fingers - forwardBind * Vector3.Dot(fingers, forwardBind)).normalized;
                 a.dirLocal = Quaternion.Inverse(a.hand.rotation) * fingers;
                 a.palmFrameInv = Quaternion.Inverse(Quaternion.LookRotation(a.dirLocal, a.palmLocal));
-                a.fingers = new CrewFingers(a.hand, a.dirLocal, a.palmLocal, a.f1, a.f2, a.f3, a.t1, a.t2);
+                a.fingers = new CrewFingers(a.hand.bone, a.dirLocal, a.palmLocal, a.f1, a.f2, a.f3, a.t1, a.t2);
             }
             foreach (var leg in new[] { r.leftLeg, r.rightLeg })
             {
                 leg.l1 = (leg.lower.position - leg.upper.position).magnitude * s;
                 leg.l2 = (leg.foot.position - leg.lower.position).magnitude * s;
                 leg.footBind = leg.foot.rotation;   // the figure stands unturned here
-                leg.toe = leg == r.leftLeg ? lToe : rToe;
-                leg.toeBind = leg.toe.rotation; leg.toeLocal = leg.toe.localRotation;
+                leg.toeBind = leg.toe.rotation;
                 Vector3 toToe = leg.toe.position - leg.foot.position;
                 leg.ball = Vector3.Dot(toToe, forwardBind) * s; leg.ballDrop = -Vector3.Dot(toToe, upBind) * s;
             }
-            var posed = new System.Collections.Generic.List<Transform> { r.hips, r.spine, r.spine1, r.spine2, r.neck, r.head };
-            foreach (var a in new[] { r.left, r.right }) { posed.Add(a.upper); posed.Add(a.fore); posed.Add(a.hand); }
-            foreach (var leg in new[] { r.leftLeg, r.rightLeg }) { posed.Add(leg.upper); posed.Add(leg.lower); posed.Add(leg.foot); }
-            posed.RemoveAll(b => b == null);
-            r.posed = posed.ToArray();
-            r.bindLocal = new Quaternion[r.posed.Length];
-            for (int i = 0; i < r.posed.Length; i++) r.bindLocal[i] = r.posed[i].localRotation;
-            r.hipsBindLocal = r.hips.localPosition;
-            r.figure.transform.localScale = Vector3.one * s;
+            r.skeleton.Scale(s);
             r.Shown = false;   // in the file's pose at the world's origin: not seen before he is posed and shown (#235)
             return r;
         }
@@ -158,12 +151,14 @@ namespace SailingGame.Ship
         public void Begin(Vector3 stand, Vector3 face, Vector3 up)
         {
             var rot = Quaternion.LookRotation(face, up) * modelRotInv;
-            figure.transform.SetPositionAndRotation(stand - rot * (anchor * scale), rot);
-            for (int i = 0; i < posed.Length; i++) posed[i].localRotation = bindLocal[i];
-            hips.localPosition = hipsBindLocal;
+            skeleton.Begin(stand - rot * (anchor * scale), rot);
+            facing = rot * Quaternion.Inverse(modelRotInv);
             leftLeg.footFacing = rot * leftLeg.footBind; rightLeg.footFacing = rot * rightLeg.footBind;
             leftLeg.toeFacing = rot * leftLeg.toeBind; rightLeg.toeFacing = rot * rightLeg.toeBind;
         }
+
+        /// <summary>The pose is made: the bones are put so (only now does Unity hear of it).</summary>
+        public void Write() => skeleton.Write();
 
         /// <summary>The leg from where the hip is now to an ankle at `ankle`, the knee to kneeTo's side, the toes turned
         /// `toes` (a rotation from the way he faces). `heel`: degrees the heel is raised on the toes; the ankle is then
@@ -177,12 +172,10 @@ namespace SailingGame.Ship
             leg.foot.rotation = toes * leg.footFacing;
             if (heel > 0.5f)
             {
-                Vector3 up = figure.transform.rotation * Quaternion.Inverse(modelRotInv) * Vector3.up, ahead = toes * (figure.transform.rotation * Quaternion.Inverse(modelRotInv) * Vector3.forward);
+                Vector3 up = facing * Vector3.up, ahead = toes * (facing * Vector3.forward);
                 leg.foot.rotation = Quaternion.AngleAxis(heel, Vector3.Cross(up, ahead)) * leg.foot.rotation;
                 leg.toe.rotation = toes * leg.toeFacing;   // the toes stay flat on the deck
-                leg.heelUp = true;
             }
-            else if (leg.heelUp) { leg.toe.localRotation = leg.toeLocal; leg.heelUp = false; }
             leg.from = hip; leg.mid = knee; leg.end = end;
         }
 
@@ -256,9 +249,11 @@ namespace SailingGame.Ship
             return null;
         }
 
+        CrewJoint Joint(string n) => skeleton.Joint(Bone(n));
+
         bool ArmBones(Arm a, string which)
         {
-            a.upper = Bone(which + "Arm"); a.fore = Bone(which + "ForeArm"); a.hand = Bone(which + "Hand");
+            a.upper = Joint(which + "Arm"); a.fore = Joint(which + "ForeArm"); a.hand = Joint(which + "Hand");
             foreach (var finger in new[] { "Index", "Middle" })
             {
                 a.f1 = Bone(which + "Hand" + finger + "1");
@@ -272,8 +267,8 @@ namespace SailingGame.Ship
 
         bool LegBones(Leg leg, string which)
         {
-            leg.upper = Bone(which + "UpLeg"); leg.lower = Bone(which + "Leg"); leg.foot = Bone(which + "Foot");
-            return leg.upper != null && leg.lower != null && leg.foot != null;
+            leg.upper = Joint(which + "UpLeg"); leg.lower = Joint(which + "Leg"); leg.foot = Joint(which + "Foot"); leg.toe = Joint(which + "ToeBase");
+            return leg.upper != null && leg.lower != null && leg.foot != null && leg.toe != null;
         }
     }
 }

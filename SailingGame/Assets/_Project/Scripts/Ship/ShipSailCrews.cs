@@ -409,21 +409,10 @@ namespace SailingGame.Ship
                     // the tail runs down to a loose heap by his foot
                     var heap = new Vector3(0.30f, 0.03f, Mathf.Min(0.22f, pin.z - 0.2f));
                     Line(from, heap);
-                    Vector3 last = heap;
-                    for (int i = 1; i <= 22; i++)
-                    {
-                        float a = i * Mathf.PI / 5.5f, r = 0.17f - 0.02f * Mathf.Sin(i * 1.7f) - 0.0025f * i;
-                        Vector3 next = heap + new Vector3(r * Mathf.Cos(a), 0.0015f * i, r * Mathf.Sin(a));
-                        Line(last, next); last = next;
-                    }
+                    g.Rope(CrewGear.Shape.Heap, place, heap);
                     return;
                 }
-                // a coil hung on the pin: long narrow loops
-                for (int i = -1; i <= 1; i++)
-                {
-                    Vector3 top = pin + new Vector3(0.02f * i, 0.02f, -0.04f), l = pin + new Vector3(-0.07f + 0.02f * i, -0.40f, -0.05f), r = pin + new Vector3(0.07f + 0.02f * i, -0.42f, -0.05f);
-                    Line(top, l); Line(l, r); Line(r, top);
-                }
+                g.Rope(CrewGear.Shape.Hank, place, pin);   // a coil hung on the pin
             }
         }
     }
