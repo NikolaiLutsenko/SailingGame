@@ -1,7 +1,9 @@
 """Work with the chat and item controls of one visual run using its .result.json path."""
 
 import argparse
+import ctypes
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -44,6 +46,84 @@ def append_events(path, events):
         stream.write("\n" + "".join(json.dumps(event, ensure_ascii=False) + "\n" for event in events))
 
 
+def pending_messages(result, answers_path, start=0, *, acknowledge=False):
+    messages = result["messages"]
+    run_id = result["runId"]
+    answers, received = read_chat(answers_path, run_id, len(messages))
+    pending = [(n, messages[n - 1]) for n in range(start + 1, len(messages) + 1) if n not in answers]
+    if acknowledge:
+        events = [{"runId": run_id, "n": n, "received": True} for n, _ in pending if n not in received]
+        if events:
+            append_events(answers_path, events)
+    return pending
+
+
+def watch(result_path, answers_path, pid):
+    # Hold the exact process handle, even if Windows later reuses its PID.
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = (ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong)
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    kernel.WaitForSingleObject.argtypes = (ctypes.c_void_p, ctypes.c_ulong)
+    kernel.WaitForSingleObject.restype = ctypes.c_ulong
+    kernel.CloseHandle.argtypes = (ctypes.c_void_p,)
+    handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+    if not handle and ctypes.get_last_error() != 87:  # ERROR_INVALID_PARAMETER: PID is gone
+        raise ctypes.WinError(ctypes.get_last_error())
+
+    def emit(event, **data):
+        print(json.dumps({"event": event, **data}, ensure_ascii=False), flush=True)
+
+    seen = 0
+    states = []
+    run_id = None
+    result_available = False
+    try:
+        closed = not handle
+        emit("watching", pid=pid)
+        while True:
+            try:
+                result = json.loads(result_path.read_text(encoding="utf-8-sig"))
+            except (FileNotFoundError, PermissionError, json.JSONDecodeError, UnicodeDecodeError):
+                # The result may not exist yet or may be in the middle of replacement.
+                result_available = False
+            else:
+                result_available = True
+                if not result.get("runId"):
+                    raise ValueError("this run was recorded by a build without chat replies")
+                if run_id is None:
+                    run_id = result["runId"]
+                elif run_id != result["runId"]:
+                    raise ValueError("the result file now belongs to a different run")
+                count = len(result["messages"])
+                if count > seen:
+                    try:
+                        pending = pending_messages(result, answers_path, seen, acknowledge=True)
+                    except PermissionError:
+                        if closed:
+                            raise
+                    else:
+                        for n, text in pending:
+                            emit("message", id=f"{run_id}/{n}", text=text)
+                        seen = count
+                updated = [item["state"] for item in result["items"]]
+                for n, state in enumerate(updated, 1):
+                    previous = states[n - 1] if n <= len(states) else "unseen"
+                    if state != previous:
+                        emit("mark", item=n, state=state)
+                states = updated
+
+            if closed:
+                emit("closed", marks=states, messages=seen, result_available=result_available)
+                return
+            status = kernel.WaitForSingleObject(handle, 400)
+            if status == 0xFFFFFFFF:  # WAIT_FAILED
+                raise ctypes.WinError(ctypes.get_last_error())
+            closed = status == 0  # WAIT_OBJECT_0
+    finally:
+        if handle:
+            kernel.CloseHandle(handle)
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
@@ -51,6 +131,8 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("questions", help="list messages still waiting for a reply")
     commands.add_parser("receive", help="accept pending messages into the active agent session")
+    monitor = commands.add_parser("watch", help="stream new messages, marks and process exit as JSON lines")
+    monitor.add_argument("pid", type=int, help="the game PID printed by lock.ps1 launch")
     commands.add_parser("summary", help="show the checklist and conversation together as JSON")
     commands.add_parser("controls", help="list available controls and their current checklist attachments")
     attach = commands.add_parser("attach", help="attach an available control to a checklist item")
@@ -66,6 +148,16 @@ def main():
     run_file = args.result.name.removesuffix(RESULT_SUFFIX)
     answers_path = args.result.with_name(run_file + ".answers.jsonl")
     try:
+        if args.command == "watch":
+            if os.name != "nt":
+                parser.error("watch requires Windows")
+            if not 0 < args.pid <= 0xFFFFFFFF:
+                parser.error("expected a positive Windows process ID")
+            try:
+                watch(args.result, answers_path, args.pid)
+            except KeyboardInterrupt:
+                pass
+            return
         result = json.loads(args.result.read_text(encoding="utf-8-sig"))
         if args.command in ("controls", "attach"):
             items = result["items"]
@@ -114,18 +206,14 @@ def main():
             append_events(answers_path, [entry])
             return
 
-        answers, received = read_chat(answers_path, run_id, len(messages))
         if args.command in ("questions", "receive"):
             if not run_id:
                 parser.error("this run was recorded by a build without chat replies")
-            pending = [(n, text) for n, text in enumerate(messages, 1) if n not in answers]
-            if args.command == "receive":
-                events = [{"runId": run_id, "n": n, "received": True} for n, _ in pending if n not in received]
-                if events:
-                    append_events(answers_path, events)
+            pending = pending_messages(result, answers_path, acknowledge=args.command == "receive")
             for n, text in pending:
                 print(f"{run_id}/{n} {text}")
         else:
+            answers, received = read_chat(answers_path, run_id, len(messages))
             result["chat"] = [
                 {"id": f"{run_id}/{n}" if run_id else None, "text": text, "received": n in received, "answer": answers.get(n)}
                 for n, text in enumerate(messages, 1)

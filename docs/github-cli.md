@@ -2,12 +2,22 @@
 
 Потрібен `gh` зі scope `project` (`gh auth status`).
 
-```sh
-# що на дошці
-gh project item-list 2 --owner NikolaiLutsenko --limit 200
+## Читання дошки
 
+Для старту покажи тільки потрібні колонки активних карток. Заміни `Tools` системою задачі. Картки без системи теж потрапляють у вибірку.
+
+```sh
+gh project item-list 2 --owner NikolaiLutsenko --limit 500 --format json --jq '.items[] | select(.status == "In Progress" and (.system == "Tools" or .system == null or .system == "")) | [.content.number, .title, .status, .system, (.assignees // [] | join(", "))] | @tsv'
+gh issue view <номер> --repo NikolaiLutsenko/SailingGame --json title,body,state,assignees
+```
+
+Для Git почни з `git status --porcelain | Group-Object { $_.Substring(0, 2) } | Select-Object Name, Count` у PowerShell (у Bash — `git status --porcelain | cut -c1-2 | sort | uniq -c`). Гілка — `git branch --show-current`, нові коміти колеги після fetch — `git log --oneline HEAD..origin/main`. Перелік змін показуй за шляхами задачі: `git status --short -- <шляхи>`, `git diff --stat -- <шляхи>`.
+
+## Робота із задачею
+
+```sh
 # створити issue й додати на дошку
-gh issue create --repo NikolaiLutsenko/SailingGame --title "..." --body "..." --label bug
+gh issue create --repo NikolaiLutsenko/SailingGame --title "..." --body-file <файл> --assignee @me
 gh project item-add 2 --owner NikolaiLutsenko --url <посилання на issue> --format json   # → id картки
 
 # призначити (@me або логін)
