@@ -182,7 +182,7 @@ namespace SailingGame.Ship
         /// companions. The hull, its details, deck fittings, masts, yards, shrouds and stays keep theirs.
         /// </summary>
         public static readonly string[] NoShadowParts =
-            { "DeckProps", "DeckDressing", "Running", "Cap_", "Crosstrees_", "Hoops_", "TopLantern", "Companions" };
+            { "DeckProps", "DeckDressing", "Running", "Cap_", "Crosstrees_", "Hoops_", "TopLantern", "Companions", "HammockNets" };
 
         void Awake()
         {

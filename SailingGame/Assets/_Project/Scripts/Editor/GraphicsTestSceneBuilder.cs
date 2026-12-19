@@ -200,9 +200,35 @@ namespace SailingGame.EditorTools
             hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "HullBlack", "HullOchre", "BottomWood", "HullWhite" }, maxAboveDeck = 3f },
         };
 
+        // HMS Victory V2 (#268, Tools/Blender/ShipBuilder/import_victory_v2.py, ShipProjects/HMS_Victory_V2): a finished model of
+        // the same ship, cut into the nodes of our rig; origin at the waterline amidships, the keel 7.02 m below it. The user,
+        // 2026-12-19: the numbers of HMS Victory; only the deck's height is the model's own
+        const string VictoryV2Folder = "Assets/_Project/Art/Ships/HMSVictoryV2";
+        static readonly ShipProfile VictoryV2 = new ShipProfile
+        {
+            name = "HMSVictoryV2",
+            title = "HMS Victory V2 (1765)",
+            nation = Nation.England,
+            shipOfTheLine = true,
+            note = "Британський лінійний корабель 1-го рангу: інша модель, ті самі характеристики.",
+            modelPath = VictoryV2Folder + "/HMSVictoryV2.gltf",
+            generatedFolder = VictoryV2Folder + "/Generated",
+            materialFolder = "Assets/_Project/Materials/Ships/HMSVictoryV2",
+            texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",   // shared textures
+            draft = 7.02f, freeboardToDeck = 8f,
+            centerOfMassBelowWaterline = 3.67f,
+            buoyancyFollowsHeel = true,
+            crewMax = 850,
+            hullToughness = 1.6f, rigToughness = 1.5f,
+            hullHP = 3400f,
+            buildRig = (ship, hull) => VictoryRigBuilder.Build(ship, hull, VictoryV2Folder + "/HMSVictoryV2.rig.json",
+                                                               VictoryV2Folder + "/HMSVictoryV2_LOD.gltf", VictoryV2Folder + "/Generated"),
+            hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "V2_Side", "V2_Board" }, maxAboveDeck = 3f },
+        };
+
         static ShipProfile Profile = Frigate;
         /// <summary>Every ship of the game, in the order of the choice window; the first one is the default.</summary>
-        static ShipProfile[] AllShips => new[] { Frigate, Victory, Trinidad, Richard, Ajax };
+        static ShipProfile[] AllShips => new[] { Frigate, Victory, Trinidad, Richard, Ajax, VictoryV2 };   // (the old Victory first: the arena takes the first title with its word)
         public const string GameScenePath = "Assets/_Project/Scenes/Game.unity";
         /// <summary>Aim overlay and spray materials: made once per scene build (every ship refers to the same ones).</summary>
         static bool sharedMaterialsMade;
