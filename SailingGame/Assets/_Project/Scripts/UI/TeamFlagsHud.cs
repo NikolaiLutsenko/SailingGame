@@ -106,7 +106,7 @@ namespace SailingGame.UI
                 DrawNumber(new Rect(r.x, r.y + dy, w, h), t, u);
             }
             GUI.color = Color.white;
-            Outlined(new Rect(cx - gap, top, gap * 2f, h), "VS", vs, new Color(1f, 1f, 1f, 0.85f), u, 1f);
+            Outlined(new Rect(cx - gap, top, gap * 2f, h), HudText.Of("VS"), vs, new Color(1f, 1f, 1f, 0.85f), u, 1f);
             GUI.color = old;
             Bottom = top + h + amp + 4f * u;
         }
@@ -204,11 +204,11 @@ namespace SailingGame.UI
             float red = since < RedTime ? 1f : since < RedTime + FadeTime ? 1f - (since - RedTime) / FadeTime : 0f;
             float pop = since < PopTime ? 1f + 0.35f * (1f - since / PopTime) : 1f;
             number.fontSize = Mathf.RoundToInt(36f * u * pop);
-            Outlined(r, alive[t].ToString(), number, Color.Lerp(Color.white, Red, red), u, 2f);
+            Outlined(r, HudText.Num("", alive[t]), number, Color.Lerp(Color.white, Red, red), u, 2f);
         }
 
         /// <summary>Text with a dark edge all round (eight copies under it), readable on any flag.</summary>
-        static void Outlined(Rect r, string text, GUIStyle style, Color c, float u, float edge)
+        static void Outlined(Rect r, GUIContent text, GUIStyle style, Color c, float u, float edge)
         {
             GUI.color = Color.white;
             style.normal.textColor = new Color(0.03f, 0.04f, 0.07f, 0.92f * c.a);

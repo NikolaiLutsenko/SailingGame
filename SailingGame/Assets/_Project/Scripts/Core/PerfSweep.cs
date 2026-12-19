@@ -372,6 +372,9 @@ namespace SailingGame.Core
                 string tag = $"live {(n + 1) * Window:F0}s";
                 monitor.FlushNow(tag);
                 if (n % 3 == 2) NoteDraws(tag, drawCalls.LastValue, casters.LastValue);
+                // -markers (a development build): the engine's markers once, a minute in, the battle going on; its frames are in no line
+                if (n == 5 && Array.IndexOf(Environment.GetCommandLineArgs(), "-markers") >= 0)
+                    yield return MarkerBreakdown.Run(10f);
             }
             // the same frame standing: what of the cost is the simulation's
             SailingGame.Core.GameTime.Hold(this);

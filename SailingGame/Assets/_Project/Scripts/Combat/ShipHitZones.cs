@@ -153,19 +153,36 @@ namespace SailingGame.Combat
             if (hullMesh != null) Destroy(hullMesh);
         }
 
-        static int syncedFrame = -1;
+        int syncedFrame = -1;
 
-        /// <summary>Moves every ship's zones to where the ship is now (call before testing balls against them).</summary>
+        /// <summary>Moves every ship's zones to where the ship is now (call before testing anything against them).</summary>
         public static void SyncAll()
         {
-            // Outside the physics step the ships do not move again within a frame: the aim (ShipAiming) and the balls
-            // (CannonballSystem) both asking in one frame sync once (Physics.SyncTransforms flushes every moved transform)
-            bool step = Time.inFixedTimeStep;
-            if (!step && syncedFrame == Time.frameCount) return;
-            syncedFrame = step ? -1 : Time.frameCount;
-            foreach (var z in All) z.Sync();
-            Physics.SyncTransforms();
+            bool moved = false;
+            foreach (var z in All) moved |= z.SyncOnce();
+            if (moved) Physics.SyncTransforms();
         }
+
+        /// <summary>
+        /// Moves this ship's zones to where she is now; false if that was done this frame already. Outside the physics step
+        /// the ships do not move again within a frame: the aim (ShipAiming) and the balls (CannonballSystem) sync a ship once.
+        /// The caller then calls Physics.SyncTransforms, once for all the ships it moved.
+        /// </summary>
+        public bool SyncOnce()
+        {
+            bool step = Time.inFixedTimeStep;
+            if (!step && syncedFrame == Time.frameCount) return false;
+            syncedFrame = step ? -1 : Time.frameCount;
+            Sync();
+            return true;
+        }
+
+        /// <summary>Her zones are where she is. If not, they stand where she was when something was last near her (#250):
+        /// a ray that meets them there has met nothing.</summary>
+        public bool SyncedNow => syncedFrame == Time.frameCount;
+
+        /// <summary>No part of her (hull, spars, canvas) is farther than this from her transform, m, with room to spare (#250).</summary>
+        public float Reach { get; private set; }
 
         public static bool Lookup(Collider c, out ShipHitZones ship, out HitPart part, out int index)
         {
@@ -325,6 +342,11 @@ namespace SailingGame.Combat
                     }
                 }
             }
+            float tall = Hull.deckY;
+            foreach (var m in mastList) tall = Mathf.Max(tall, m.top);
+            if (hullTopY.Length > 0) tall = Mathf.Max(tall, hullMaxTop);
+            // Half as long again as the hull for the jib-boom and the spanker's boom; lengths added, not squared
+            Reach = 1.5f * Mathf.Max(Mathf.Abs(Hull.zMin), Mathf.Abs(Hull.zMax)) + Mathf.Max(tall, 0f) + 10f;
             Sync();
         }
 

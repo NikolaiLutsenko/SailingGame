@@ -143,7 +143,8 @@ switch ($Command) {
             $tree = Split-Path (Split-Path (Split-Path (Split-Path ([IO.Path]::GetFullPath($Exe)) -Parent) -Parent) -Parent) -Parent
             $c = (git -C $tree rev-parse --short HEAD 2>$null)
             if ($c -and (git -C $tree status --porcelain -- SailingGame/Assets 2>$null)) { $c += '+changes' }
-            $dll = Join-Path (Split-Path $Exe -Parent) 'SailingGame_Data\Managed\Assembly-CSharp.dll'
+            $dll = Join-Path (Split-Path $Exe -Parent) 'GameAssembly.dll'   # the game's code (IL2CPP, #250)
+            if (-not (Test-Path $dll)) { $dll = Join-Path (Split-Path $Exe -Parent) 'SailingGame_Data\Managed\Assembly-CSharp.dll' }   # a frozen build of before it
             $cfg | Add-Member -NotePropertyName commit -NotePropertyValue $(if ($c) { "$c" } else { '' }) -Force
             $cfg | Add-Member -NotePropertyName built -NotePropertyValue $(if (Test-Path $dll) { (Get-Item $dll).LastWriteTime.ToString('yyyy-MM-dd HH:mm') } else { '' }) -Force
         }
