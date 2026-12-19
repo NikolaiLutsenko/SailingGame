@@ -376,9 +376,9 @@ port_row = sorted([p for p in LOW if p.c.x > CX], key=lambda p: p.c.y)
 low_proto = min((p for p in port_row if p.c.z < 10.2), key=lambda p: p.b.y - p.a.y)
 low_lite, L_low = gun_mesh("V2CannonLite", [low_proto], low_proto)
 high_row = sorted([p for p in HIGH if p.c.x > CX], key=lambda p: p.c.y)
-# 106 guns in the model, 100 as our Victory: without the foremost of the middle deck, the forecastle's and the last one aft
-rows = (("Lower", [p for p in port_row if p.c.z < 10.2], L_low, .2), ("Middle", [p for p in port_row if p.c.z >= 10.2][1:], L_low, .19),
-        ("Upper", [p for p in high_row if p.c.z < 14.6], L_full, .17), ("Quarter", [p for p in high_row if p.c.z >= 14.6][1:-1], L_full, .15))
+# All 106 guns of the model (our Victory has 100); the first of the "Quarter" row stands on the forecastle
+rows = (("Lower", [p for p in port_row if p.c.z < 10.2], L_low, .2), ("Middle", [p for p in port_row if p.c.z >= 10.2], L_low, .19),
+        ("Upper", [p for p in high_row if p.c.z < 14.6], L_full, .17), ("Quarter", [p for p in high_row if p.c.z >= 14.6], L_full, .15))
 print("[guns] per side", [(n, len(r)) for n, r, _, _ in rows])
 CANNONS, GUNS = [], []
 for nm, row, L, rad in rows:
@@ -686,18 +686,22 @@ node("Rudder", take(lambda p: p.src in (1, 2, 3)), None, Matrix.Translation(top 
 
 # ---------------------------------------------------------------- wheel
 # In the model it stands under the poop (1.9 m of headroom, the mizzen right behind it). Our helmsmen need 2.34 m over it and
-# a metre of free deck on both sides: out onto the open quarterdeck with its binnacle, the rim 0.80 m as on every ship (#229)
+# a metre of free deck on both sides: out onto the open quarterdeck with its binnacle. The wheel itself is our Victory's: the
+# helmsmen's hands are made for its 10 spokes, rim of 0.80 m and axle 1.35 m over the deck (#229); the model's has 8 spokes
 WY, WDECK, C0, FOOT = 74.0, 15.13, Vector((CX, 77.94, 16.14)), 15.16
-K = .80 / .685      # (the rim as ShipHelmWheel measures it in the game: .66 gave 0.83 m)
-C1 = Vector((CX, WY, WDECK + 1.28))
-xw = Matrix.Translation(C1) @ Matrix.Scale(K, 4) @ Matrix.Translation(-C0)
-wheel = take(lambda p: p.src in (50, 61) and p.n not in (30, 35) and p.a.y > 77.5 and p.b.y < 78.36 and abs(p.c.x - CX) < 1 and p.a.z > 15.2, xw)
-node("HelmWheel", wheel, None, Matrix.Translation(C1 + OFF) @ Matrix.Rotation(math.pi / 2, 4, "X"))
-xs = Matrix.Translation((CX, WY, WDECK)) @ Matrix.Diagonal((K, K, 1.28 / (C0.z - FOOT), 1)) @ Matrix.Translation((-CX, -C0.y, -FOOT))
+K = .80 / .685      # (the stand's width to our rim)
+C1 = Vector((CX, WY, WDECK + 1.35))
+wheel = take(lambda p: p.src in (50, 61) and p.n not in (30, 35) and p.a.y > 77.5 and p.b.y < 78.36 and abs(p.c.x - CX) < 1 and p.a.z > 15.2)      # (not used)
+hw = ours["HelmWheel"]
+me = hw.data.copy()
+me.name = "HelmWheel"
+# turned as on our Victory: ShipHelmWheel turns it about its local Z, the axle
+add("HelmWheel", me, None, Matrix.Translation(C1 + OFF) @ hw.matrix_world.to_quaternion().to_matrix().to_4x4())
+xs = Matrix.Translation((CX, WY, WDECK)) @ Matrix.Diagonal((K, K, 1.35 / (C0.z - FOOT), 1)) @ Matrix.Translation((-CX, -C0.y, -FOOT))
 stand = take(lambda p: p.src == 61 and p.a.y > 77.3 and p.b.y < 78.6 and abs(p.c.x - CX) < 1.1 and p.a.z < 15.4, xs)
 binn = take(lambda p: p.src == 50 and p.a.y > 76.9 and p.b.y < 77.56 and abs(p.c.x - CX) < .8 and p.b.z < 16.4,
             Matrix.Translation((0, 71.4 - 77.2, 0)))
-print("[wheel] faces", len(wheel), "stand", len(stand), "binnacle", len(binn))
+print("[wheel] the model's own, dropped:", len(wheel), "stand", len(stand), "binnacle", len(binn))
 
 # ---------------------------------------------------------------- the hull and what stands on it
 air = [p for p in parts if not p.done and p.src in (7, 45, 46, 47, 70, 71) and p.a.z > 20.5]
