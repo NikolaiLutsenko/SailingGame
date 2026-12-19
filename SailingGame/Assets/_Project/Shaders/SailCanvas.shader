@@ -62,6 +62,10 @@ Shader "SailingGame/SailCanvas"
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
         #include "RigFade.hlsl"
 
+        // The side turned from the sun (chosen by the user in the check chat, 2026-12-19): sun through the cloth,
+        // scattered sun, dimming, and the pull of its colour to the warm tone of a shadow cast by another sail
+        static const half SailBackSun = 0.2h, SailBackScatter = 0.1h, SailBackDim = 0.1h, SailBackTone = 0.1h;
+
         CBUFFER_START(UnityPerMaterial)
             half4 _Color;
             float _PanelWidth;
@@ -813,15 +817,16 @@ Shader "SailingGame/SailCanvas"
                 float solarTrans = trans * (1.0 + thinCloth * CanvasLook.x) * (1.0 + thinCloth * CanvasLook.y * wearPattern);
                 float toSun = saturate(dot(-V, light.direction));
                 float glow = 1.0 + _ForwardGlow * (1.0 + thinCloth * CanvasLook.w) * pow(toSun, 6.0);
+                half backW = 1.0h - sunlitSide;
                 // White cloth also scatters sunlight inside the weave: a share of it whatever the angle
                 half3 sheen = _Sheen * pow(1.0 - saturate(dot(N, V)), 5.0) * saturate(NdotL);
                 half3 sunlightAtCloth = light.color * atten;
                 half3 transmittedSun = _TransColor.rgb * sunlightAtCloth;
                 half transmittedLuma = Luminance(transmittedSun);
                 transmittedSun = lerp(transmittedSun, transmittedLuma.xxx, CanvasOptics.y);
-                half3 reflectedSun = (albedo * front + sheen) * (1.0 - CanvasOptics.z) + albedo * _Scatter;
+                half3 reflectedSun = (albedo * front + sheen) * (1.0 - CanvasOptics.z) + albedo * _Scatter * lerp(1.0h, SailBackScatter, backW);
                 half3 color = reflectedSun * sunlightAtCloth
-                            + albedo * transmittedSun * (back * solarTrans * glow);
+                            + albedo * transmittedSun * (back * solarTrans * glow * lerp(1.0h, SailBackSun, backW));
 
                 // Sky light on this side, and a little through the cloth from the other
                 // (the side away from the sun sees less sky: the sail's own body and the rig block part of it)
@@ -832,6 +837,10 @@ Shader "SailingGame/SailCanvas"
                 half maskedSky = (1.0 - shadow) * cloudShade * sunlight;
                 half skyAbsorption = lerp(0.30, 0.10, sunlitSide);
                 color += ambient * (1.0 - skyAbsorption * shadowDepth * maskedSky);
+                color *= 1.0h - SailBackDim * backW;
+                // The shaded side takes the warm tone of a shadow cast by another sail (their colours must not clash side by side)
+                half3 shadowTone = _TransColor.rgb / max(Luminance(_TransColor.rgb), 0.001h);
+                color *= lerp(half3(1, 1, 1), shadowTone, SailBackTone * backW);
 
                 // Gun flashes and fires at night, and her own ship's lanterns: on this side, and through the cloth from the other
                 float3 glowSum = 0.0;
