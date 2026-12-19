@@ -206,7 +206,7 @@ float2 OceanWakeSlope(float2 xz)
 }
 
 // Hull masks (set by ShipHull.cs): hide the water surface inside every ship (up to OCEAN_MAX_HULLS)
-#define OCEAN_MAX_HULLS 4
+#define OCEAN_MAX_HULLS 20   // ShipHull.MaxMaskedHulls
 float4x4 _OceanHullsWorldToLocal[OCEAN_MAX_HULLS];
 float4 _OceanHullsParams[OCEAN_MAX_HULLS];   // zMin, zMax, bottomY, topY (ship local space)
 float4 _OceanHullsParams2[OCEAN_MAX_HULLS];  // x = enabled, y = centerX, z = waterlineY, w = deckY
@@ -216,11 +216,24 @@ float4 _OceanHullsParams3[OCEAN_MAX_HULLS];  // xy = the hull shell's z range: t
 #define OCEAN_HULL_LEVELS 8
 #define OCEAN_HULL_STRIDE (16 * OCEAN_HULL_LEVELS)
 float _OceanHullsWidths[OCEAN_MAX_HULLS * OCEAN_HULL_STRIDE];
-float _OceanHullCount;
 
 // --- Bow wave and the foam along the sides of a moving ship (every ship; MECHANICS.md M8.3)
 float4 _OceanHullsBow[OCEAN_MAX_HULLS];   // xy = stem at the waterline (world x, z), zw = forward (world x, z)
 float4 _OceanHullsWave[OCEAN_MAX_HULLS];  // x = crest height (m), y = speed (0..1 of the full bow wave), z = stem (local z), w = hull length (m)
+
+// Which hulls are near a point of the sea, a bit each: a 32 x 32 grid over the fleet, made once a frame (ShipHull.PushGrid).
+// A cell holds every hull whose box of OceanNearHulls touches it, and all of a hull's own work is inside that box: the
+// loops below go over these hulls only, none for most of the sea (20 hulls in every pixel several times over before)
+#define OCEAN_HULL_GRID 32   // ShipHull.GridCells
+float4 _OceanHullGrid[OCEAN_HULL_GRID * OCEAN_HULL_GRID / 4];
+float4 _OceanHullGridAt;     // xy = the corner (world x, z), zw = cells in a metre
+uint OceanHullsAt(float2 xz)
+{
+    float2 c = (xz - _OceanHullGridAt.xy) * _OceanHullGridAt.zw;
+    if (any(c < 0.0) || any(c >= OCEAN_HULL_GRID)) return 0;
+    uint i = (uint)c.y * OCEAN_HULL_GRID + (uint)c.x;
+    return (uint)(_OceanHullGrid[i >> 2][i & 3] + 0.5);
+}
 
 // #118: is the point near any hull at all — one box per hull round all the hull's own work: bow wave and side foam
 // (OceanHullSide: -8 m ahead .. length + 8 aft, 35 m off), hits on the sides, the water mask (-12 .. +12, 22 m). The
@@ -228,9 +241,9 @@ float4 _OceanHullsWave[OCEAN_MAX_HULLS];  // x = crest height (m), y = speed (0.
 // False for most of the sea: everything about the ships is skipped there with one cheap loop
 bool OceanNearHulls(float2 xz)
 {
-    int n = min((int)_OceanHullCount, OCEAN_MAX_HULLS);
-    for (int h = 0; h < n; h++)
+    [loop] for (uint m = OceanHullsAt(xz); m != 0; m &= m - 1)
     {
+        int h = (int)firstbitlow(m);
         float4 bow = _OceanHullsBow[h];
         float2 rel = xz - bow.xy;
         float aft = -dot(rel, bow.zw);
@@ -274,9 +287,9 @@ bool OceanHullSide(int h, float2 xz, out float aft, out float off, out float2 ou
 float OceanHullHit(float2 xz, float3 posWS, float height)
 {
     float hit = 0.0;
-    int n = min((int)_OceanHullCount, OCEAN_MAX_HULLS);
-    for (int h = 0; h < n; h++)
+    [loop] for (uint m = OceanHullsAt(xz); m != 0; m &= m - 1)
     {
+        int h = (int)firstbitlow(m);
         float aft, off;
         float2 outward;
         if (!OceanHullSide(h, xz, aft, off, outward)) continue;
@@ -294,9 +307,9 @@ float OceanHullHit(float2 xz, float3 posWS, float height)
 float3 OceanHullWave(float2 xz)
 {
     float3 sum = 0.0;
-    int n = min((int)_OceanHullCount, OCEAN_MAX_HULLS);
-    for (int h = 0; h < n; h++)
+    [loop] for (uint m = OceanHullsAt(xz); m != 0; m &= m - 1)
     {
+        int h = (int)firstbitlow(m);
         float4 wave = _OceanHullsWave[h];
         float speed = wave.y;
         if (speed < 0.02) continue;
@@ -498,10 +511,9 @@ bool OceanInsideOneHull(int h, float3 positionWS)
 
 bool OceanInsideHull(float3 positionWS)
 {
-    if (!OceanNearHulls(positionWS.xz)) return false;
-    int n = min((int)_OceanHullCount, OCEAN_MAX_HULLS);
-    for (int h = 0; h < n; h++)
+    [loop] for (uint m = OceanHullsAt(positionWS.xz); m != 0; m &= m - 1)
     {
+        int h = (int)firstbitlow(m);
         // #118: a box round the hull first (stem and heading as the bow wave's, OceanHullSide), the matrix only in it.
         // Wide margins: the stern's galleries hang past the waterline's length, a beam is at most ~16 m, a heeled hull leans out by its height
         float4 bow = _OceanHullsBow[h];
@@ -516,10 +528,12 @@ bool OceanInsideHull(float3 positionWS)
 // --- The ships in the sea's mirror (#165, Ship/ShipMirror.cs; per masked hull h, the ship's local space)
 #define OCEAN_MIRROR_MASTS 4
 float4 _OceanMirrorBoxMin[OCEAN_MAX_HULLS];   // xyz: the box round the hull, rig and bowsprit; w: standing masts
-float4 _OceanMirrorBoxMax[OCEAN_MAX_HULLS];
+float4 _OceanMirrorBoxMax[OCEAN_MAX_HULLS];   // w: how much of SSR she has in SSR mode (the ships nearest to the camera), 0 = her shape alone
+float4 _OceanMirrorRound[OCEAN_MAX_HULLS];    // xy: the box's middle (world x, z), z: the radius² round it
 float4 _OceanMirrorMast[OCEAN_MAX_HULLS * OCEAN_MIRROR_MASTS];       // x, z, foot y, top y
 float4 _OceanMirrorSail[OCEAN_MAX_HULLS * OCEAN_MIRROR_MASTS];       // the set square sails: bottom y, top y, half-width there
 float4 _OceanMirrorSailDepth[OCEAN_MAX_HULLS * OCEAN_MIRROR_MASTS];  // x: half-depth fore and aft (bracing, belly)
+float _OceanMirrorHulls;  // a bit for each hull that can be in the mirror of this view at all (ShipMirror.InView)
 float _OceanShipMirror;   // 0 off, 1 shape, 2 SSR (GameSettings.ShipMirror)
 float _OceanIslandMirror; // the islands' (and icebergs'), the same levels (#169, GameSettings.IslandMirror)
 float _OceanShipMirrorCalm;    // how far toward up the mirror of the ships and the islands takes the sea's normal (GameSettings.ShipMirrorCalm)
@@ -641,10 +655,14 @@ int OceanMirrorShipBox(float3 pos, float3 R, out float2 span)
 {
     span = float2(1e9, -1.0);
     int best = -1;
-    int n = min((int)_OceanHullCount, OCEAN_MAX_HULLS);
-    for (int h = 0; h < n; h++)
+    [loop] for (uint m = (uint)(_OceanMirrorHulls + 0.5); m != 0; m &= m - 1)
     {
+        int h = (int)firstbitlow(m);
         if (_OceanHullsParams2[h].x < 0.5 || _OceanMirrorBoxMax[h].y <= _OceanMirrorBoxMin[h].y) continue;
+        // a fleet of 20: the ray passes by most ships' circle on the sea, no matrix for those
+        float2 to = _OceanMirrorRound[h].xy - pos.xz;
+        float r2 = _OceanMirrorRound[h].z, side = to.x * R.z - to.y * R.x;
+        if (side * side > r2 * dot(R.xz, R.xz) || (dot(to, R.xz) < 0.0 && dot(to, to) > r2)) continue;
         float4x4 M = _OceanHullsWorldToLocal[h];
         float3 o = mul(M, float4(pos, 1.0)).xyz, d = mul((float3x3)M, R);
         float2 s = OceanRayBox(o, 1.0 / (d + 1e-6), _OceanMirrorBoxMin[h].xyz, _OceanMirrorBoxMax[h].xyz);

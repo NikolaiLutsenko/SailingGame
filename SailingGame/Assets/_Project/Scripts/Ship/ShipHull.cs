@@ -91,8 +91,11 @@ namespace SailingGame.Ship
             }
         }
 
-        /// <summary>Most ships the ocean can hide water inside at once (OCEAN_MAX_HULLS in OceanCommon.hlsl).</summary>
-        public const int MaxMaskedHulls = 4;
+        /// <summary>Most ships the ocean knows at once — mask, bow wave, foam, mirror (OCEAN_MAX_HULLS in OceanCommon.hlsl):
+        /// two whole teams (ShipSelectWindow.MaxTeam). With 4 the other ships of a fleet had none of it.</summary>
+        public const int MaxMaskedHulls = 20;
+        /// <summary>Most hulls the powder smoke flows round (the arrays in PowderSmoke.shader).</summary>
+        public const int MaxSmokeHulls = 4;
         static readonly int MatrixId = Shader.PropertyToID("_OceanHullsWorldToLocal");
         static readonly int ParamsId = Shader.PropertyToID("_OceanHullsParams");
         static readonly int Params2Id = Shader.PropertyToID("_OceanHullsParams2");
@@ -100,7 +103,11 @@ namespace SailingGame.Ship
         static readonly int WidthsId = Shader.PropertyToID("_OceanHullsWidths");
         static readonly int BowId = Shader.PropertyToID("_OceanHullsBow");
         static readonly int WaveId = Shader.PropertyToID("_OceanHullsWave");
-        static readonly int CountId = Shader.PropertyToID("_OceanHullCount");
+        static readonly int GridId = Shader.PropertyToID("_OceanHullGrid");
+        static readonly int GridAtId = Shader.PropertyToID("_OceanHullGridAt");
+        const int GridCells = 32;   // OCEAN_HULL_GRID in OceanCommon.hlsl
+        static readonly int[] gridBits = new int[GridCells * GridCells];
+        static readonly Vector4[] gridBuffer = new Vector4[GridCells * GridCells / 4];
         static readonly int ShipCenterId = Shader.PropertyToID("_OceanShipCenter");
         static readonly int ShipAxisId = Shader.PropertyToID("_OceanShipAxis");
         static readonly int ShipSizeId = Shader.PropertyToID("_OceanShipSize");
@@ -116,6 +123,7 @@ namespace SailingGame.Ship
         bool mirrorLooked;
         ShipMasts mirrorMasts;
         ShipSails mirrorSails;
+        internal float mirrorSsr = -1f;   // how much of SSR her mirror has now, 0 = the shape alone (ShipMirror.Push); -1 = not set yet
 
         /// <summary>
         /// CPU copy of OceanShelter() in OceanCommon.hlsl: 1 = open water, lower = short waves damped by this hull.
@@ -380,7 +388,63 @@ namespace SailingGame.Ship
             Shader.SetGlobalVectorArray(BowId, bowBuffer);
             Shader.SetGlobalVectorArray(WaveId, waveBuffer);
             Shader.SetGlobalFloatArray(WidthsId, widthBuffer);
-            Shader.SetGlobalFloat(CountId, n);
+            PushGrid(n);
+        }
+
+        /// <summary>
+        /// Which hulls are near each cell of the sea (OceanHullsAt in OceanCommon.hlsl), from the bow buffers just filled: the
+        /// sea's shader then asks only about those. The box is that of OceanNearHulls; a cell that touches it has the hull's
+        /// bit (a float holds 24 bits exactly, MaxMaskedHulls is under that).
+        /// </summary>
+        static void PushGrid(int n)
+        {
+            const float Ends = 18.5f, Side = 42.5f;   // OceanNearHulls' 18 and 42 m, and a little for rounding
+            System.Array.Clear(gridBits, 0, gridBits.Length);
+            Vector4 at = Vector4.zero;
+            if (n > 0)
+            {
+                Vector2 lo = Vector2.positiveInfinity, hi = Vector2.negativeInfinity;
+                for (int h = 0; h < n; h++)
+                {
+                    Box(h, out Vector2 c, out Vector2 f, out float half);
+                    var e = new Vector2(Mathf.Abs(f.x) * half + Mathf.Abs(f.y) * Side, Mathf.Abs(f.y) * half + Mathf.Abs(f.x) * Side);
+                    lo = Vector2.Min(lo, c - e);
+                    hi = Vector2.Max(hi, c + e);
+                }
+                Vector2 cell = (hi - lo) / GridCells;
+                for (int h = 0; h < n; h++)
+                {
+                    Box(h, out Vector2 c, out Vector2 f, out float half);
+                    var e = new Vector2(Mathf.Abs(f.x) * half + Mathf.Abs(f.y) * Side, Mathf.Abs(f.y) * half + Mathf.Abs(f.x) * Side);
+                    int x0 = Mathf.Clamp(Mathf.FloorToInt((c.x - e.x - lo.x) / cell.x), 0, GridCells - 1);
+                    int x1 = Mathf.Clamp(Mathf.FloorToInt((c.x + e.x - lo.x) / cell.x), 0, GridCells - 1);
+                    int z0 = Mathf.Clamp(Mathf.FloorToInt((c.y - e.y - lo.y) / cell.y), 0, GridCells - 1);
+                    int z1 = Mathf.Clamp(Mathf.FloorToInt((c.y + e.y - lo.y) / cell.y), 0, GridCells - 1);
+                    // the cell's half-size along the ship and across her
+                    float ca = 0.5f * (Mathf.Abs(f.x) * cell.x + Mathf.Abs(f.y) * cell.y), cs = 0.5f * (Mathf.Abs(f.y) * cell.x + Mathf.Abs(f.x) * cell.y);
+                    for (int z = z0; z <= z1; z++)
+                        for (int x = x0; x <= x1; x++)
+                        {
+                            float dx = lo.x + (x + 0.5f) * cell.x - c.x, dz = lo.y + (z + 0.5f) * cell.y - c.y;
+                            if (Mathf.Abs(dx * f.x + dz * f.y) <= half + ca && Mathf.Abs(dx * f.y - dz * f.x) <= Side + cs)
+                                gridBits[z * GridCells + x] |= 1 << h;
+                        }
+                }
+                at = new Vector4(lo.x, lo.y, 1f / cell.x, 1f / cell.y);
+            }
+            for (int i = 0; i < gridBuffer.Length; i++)
+                gridBuffer[i] = new Vector4(gridBits[i * 4], gridBits[i * 4 + 1], gridBits[i * 4 + 2], gridBits[i * 4 + 3]);
+            Shader.SetGlobalVectorArray(GridId, gridBuffer);
+            Shader.SetGlobalVector(GridAtId, at);
+
+            static void Box(int h, out Vector2 c, out Vector2 f, out float half)
+            {
+                Vector4 bow = bowBuffer[h];
+                float length = waveBuffer[h].w;
+                f = new Vector2(bow.z, bow.w);
+                c = new Vector2(bow.x, bow.y) - f * (0.5f * length);
+                half = 0.5f * length + Ends;
+            }
         }
 
         void Push()
