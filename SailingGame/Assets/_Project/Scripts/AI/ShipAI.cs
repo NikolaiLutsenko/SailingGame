@@ -6410,7 +6410,8 @@ namespace SailingGame.AI
             {
                 var side = (Broadside)s;
                 if (!cannons.IsReady(side)) { goodSince[s] = -1f; noShot[s] = "reloading"; continue; }
-                var gun = MiddleGun(side);
+                Cannon gun;
+                using (SailingGame.Core.PerfTimer.Measure("AI.Guns")) gun = MiddleGun(side);
                 if (gun == null) continue;
                 var a = cannons.LoadedAmmo(side);
                 // GrapeAhead (M6.4) / RigFollowUp (M6.12.8): a loaded side drawn for grape going in, or chain whose work is done
@@ -6449,7 +6450,7 @@ namespace SailingGame.AI
                 // Clearly out of this side's arc or reach: no ballistics this frame
                 Vector3 raw = Flat(point - muzzle);
                 // M5.9 (the honest fan): the arc is any of the side's guns', not the middle one's
-                cannons.ScanSide(side);   // #255: for every "which guns bear" below
+                using (SailingGame.Core.PerfTimer.Measure("AI.Guns")) cannons.ScanSide(side);   // #255: for every "which guns bear" below
                 bool farOff = Bearing(side, point, out _, 15f) == 0;
                 if (raw.sqrMagnitude < 1f || raw.magnitude > range[(int)a.kind] * 1.2f || farOff)
                 {
@@ -6482,6 +6483,8 @@ namespace SailingGame.AI
                 Vector3 p = point, carried = Vector3.zero;
                 float tof = rawDist / Mathf.Max(a.muzzleSpeed, 1f);
                 float leadFactor = difficulty.leadAccuracy + leadNoise[s] * RangeScale(rawDist);
+                var gunNow = cannons.ReadGun(gun);
+                using (SailingGame.Core.PerfTimer.Measure("AI.Lay"))
                 for (int it = 0; it < 3; it++)
                 {
                     p = point + LeadOffset(vel, tof * leadFactor);
@@ -6491,11 +6494,12 @@ namespace SailingGame.AI
                     // flights every time — this was most of the bot's gunnery, every frame, three times a side.
                     // The guns themselves still lay each for itself when they fire (ShipCannons.Fire)
                     int hk = s * 3 + it;
-                    cannons.LayFor(gun, a, laid, out float e, out float y, SlowLay ? float.NaN : layHint[hk]);
+                    // #250: the flight that found the elevation also tells where and when the ball comes down
+                    cannons.Lay(gunNow, a, laid, out float e, out float y, out var flight, SlowLay ? float.NaN : layHint[hk]);
                     layHint[hk] = e;
-                    Vector3 fireLine = cannons.FireLine(gun, y);
-                    float stop = Vector3.Dot(laid - muzzle, fireLine);
-                    cannons.Predict(gun, a, e, 0f, y, out Vector3 falls, out tof, null, 0.08f, stop);
+                    Vector3 fireLine = gunNow.FireLine(y), falls = flight.hit;
+                    tof = flight.time;
+                    if (VerifySweep) CheckFlight(gun, a, e, y, Vector3.Dot(laid - muzzle, cannons.FireLine(gun, y)), flight);
                     Vector3 acrossLine = Vector3.Cross(Vector3.up, fireLine);
                     carried += acrossLine * Vector3.Dot(Flat(falls - p), acrossLine);
                 }
@@ -6536,6 +6540,7 @@ namespace SailingGame.AI
                 if (Mathf.Abs(enemyYaw) > 0.5f) tBow = Quaternion.AngleAxis(Mathf.Clamp(enemyYaw * tof * leadFactor, -60f, 60f), Vector3.up) * tBow;
                 float sinA = Mathf.Abs(Vector3.Cross(tBow, lineDir).y);
                 // The spread now, as converged as the side is, and once it has converged as far as he waits for (M5.6)
+                using var chancePerf = SailingGame.Core.PerfTimer.Measure("AI.Chance");
                 float layNow = cannons.SpreadScale(side), bloomNow = cannons.Bloom(side), wantBloom = WantBloomFor(side);
                 float chance = HitChance((int)a.kind, a, dist, sinA, layNow, aimOff) * bearShare;
                 float settled = bloomNow > wantBloom ? HitChance((int)a.kind, a, dist, sinA, cannons.SpreadScaleAt(wantBloom), aimOff) * bearShare : chance;
@@ -6633,6 +6638,17 @@ namespace SailingGame.AI
                     if (fireTurnSide == s) fireTurnSide = -1;   // fired: back to the course
                 }
             }
+        }
+
+        /// <summary>-arenaVerify (#250): the flight kept from the laying against the same flown afresh from the gun.</summary>
+        void CheckFlight(Cannon gun, AmmoType a, float e, float yaw, float range, in ShipCannons.BallFlight f)
+        {
+            CheckPlan("ball's height", f.height, cannons.HeightAtRange(gun, a, e, yaw, range));
+            cannons.Predict(gun, a, e, 0f, yaw, out Vector3 hit, out float time, null, 0.08f, range);
+            CheckPlan("ball's fall x", f.hit.x, hit.x);
+            CheckPlan("ball's fall y", f.hit.y, hit.y);
+            CheckPlan("ball's fall z", f.hit.z, hit.z);
+            CheckPlan("ball's flight time", f.time, time);
         }
 
         readonly string[] noShotSeen = new string[2];
@@ -7090,9 +7106,23 @@ namespace SailingGame.AI
         }
 
         static float[] gunAlong;   // MiddleGun's: each gun's place along the ship
-        /// <summary>The live gun nearest the middle of a side (no allocation).</summary>
+        /// <summary>The live gun nearest the middle of a side (no allocation). -arenaVerify: its distance from the middle against
+        /// the one found afresh (two guns as near as each other, on two decks, are one answer: to a centimetre).</summary>
         Cannon MiddleGun(Broadside side)
         {
+            var gun = cannons.MiddleGun(side);
+            if (VerifySweep)
+            {
+                var old = MiddleGunAfresh(side, out float mid);
+                float Off(Cannon c) => c == null ? -1f : Mathf.Abs(Vector3.Dot(c.pivot.position, transform.forward) - mid);
+                CheckPlan("middle gun", Mathf.Abs(Off(gun) - Off(old)) < 0.01f ? 1f : 0f, 1f);
+            }
+            return gun;
+        }
+
+        Cannon MiddleGunAfresh(Broadside side, out float mid)
+        {
+            mid = 0f;
             Vector3 fwd = transform.forward;
             float lo = float.MaxValue, hi = float.MinValue;
             if (gunAlong == null || gunAlong.Length < cannons.cannons.Length) gunAlong = new float[cannons.cannons.Length];
@@ -7105,7 +7135,8 @@ namespace SailingGame.AI
                 lo = Mathf.Min(lo, f); hi = Mathf.Max(hi, f);
             }
             if (lo > hi) return null;
-            float mid = 0.5f * (lo + hi), bestD = float.MaxValue;
+            mid = 0.5f * (lo + hi);
+            float bestD = float.MaxValue;
             Cannon best = null;
             for (int i = 0; i < cannons.cannons.Length; i++)
             {
@@ -7117,7 +7148,14 @@ namespace SailingGame.AI
         }
 
         /// <summary>The side of a ship whose guns point most toward a point.</summary>
-        static Broadside SideFacing(ShipCannons c, Vector3 point)
+        Broadside SideFacing(ShipCannons c, Vector3 point)
+        {
+            var side = c.SideFacing(point);
+            if (VerifySweep) CheckPlan("side facing", (int)side, (int)SideFacingAfresh(c, point));
+            return side;
+        }
+
+        static Broadside SideFacingAfresh(ShipCannons c, Vector3 point)
         {
             Vector3 port = Vector3.zero, starboard = Vector3.zero, centre = c.transform.position;
             foreach (var g in c.cannons)

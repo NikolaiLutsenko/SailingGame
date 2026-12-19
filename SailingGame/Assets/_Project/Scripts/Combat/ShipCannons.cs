@@ -102,13 +102,95 @@ namespace SailingGame.Combat
         {
             scanCount = 0;
             if (side == Broadside.Other || cannons == null) return;
+            ReadPose();
             if (scanMuzzle == null || scanMuzzle.Length < cannons.Length) { scanMuzzle = new Vector3[cannons.Length]; scanLine = new Vector3[cannons.Length]; }
             for (int i = 0; i < cannons.Length; i++)
             {
-                if (cannons[i].side != side || !CanFire(i)) continue;
-                scanMuzzle[scanCount] = cannons[i].MuzzlePosition;
-                scanLine[scanCount++] = FireLine(cannons[i]);
+                if (cannons[i].side != side || !homes[i].there || !CanFire(i)) continue;
+                scanMuzzle[scanCount] = pose.MultiplyPoint3x4(homes[i].muzzle);
+                scanLine[scanCount++] = LineNow(i);
             }
+        }
+
+        // ---- #250: the guns stand fast in the ship (only the barrel, a child of the pivot, recoils), so where each is and
+        // points is asked of the engine once, in her own space; after that one read of the ship a frame serves them all
+
+        struct GunHome { public bool there; public Vector3 muzzle, forward; public float along; }
+        GunHome[] homes;
+        Cannon[] homesOf;
+        Matrix4x4 pose;
+        Quaternion poseTurn;
+        int poseFrame = -1;
+        Vector3 portLines, starboardLines;
+
+        void ReadPose()
+        {
+            if (homesOf != cannons || homes.Length != cannons.Length)
+            {
+                homesOf = cannons;
+                homes = new GunHome[cannons.Length];
+                for (int i = 0; i < homes.Length; i++)
+                {
+                    var c = cannons[i];
+                    if (c.pivot == null) continue;
+                    homes[i] = new GunHome
+                    {
+                        there = true, muzzle = transform.InverseTransformPoint(c.MuzzlePosition),
+                        forward = Quaternion.Inverse(transform.rotation) * c.pivot.forward,
+                        along = transform.InverseTransformPoint(c.pivot.position).z,
+                    };
+                }
+                poseFrame = -1;
+            }
+            if (poseFrame == UnityEngine.Time.frameCount) return;
+            poseFrame = UnityEngine.Time.frameCount;
+            pose = transform.localToWorldMatrix;
+            poseTurn = transform.rotation;
+            portLines = starboardLines = Vector3.zero;
+            for (int i = 0; i < homes.Length; i++)
+            {
+                if (!homes[i].there) continue;
+                if (cannons[i].side == Broadside.Port) portLines += LineNow(i);
+                else if (cannons[i].side == Broadside.Starboard) starboardLines += LineNow(i);
+            }
+        }
+
+        /// <summary><see cref="FireLine"/> of gun i, by the last ReadPose.</summary>
+        Vector3 LineNow(int i)
+        {
+            Vector3 f = poseTurn * homes[i].forward;
+            f.y = 0f;
+            return f.sqrMagnitude > 1e-8f ? f.normalized : Vector3.forward;
+        }
+
+        /// <summary>The side whose guns point most toward a point (in Update only: her place is read once a frame).</summary>
+        public Broadside SideFacing(Vector3 point)
+        {
+            ReadPose();
+            Vector3 to = point - pose.GetPosition();
+            return Vector3.Dot(to, portLines) > Vector3.Dot(to, starboardLines) ? Broadside.Port : Broadside.Starboard;
+        }
+
+        /// <summary>The gun of a side that can fire nearest the middle of those that can; null if none.</summary>
+        public Cannon MiddleGun(Broadside side)
+        {
+            ReadPose();
+            float lo = float.MaxValue, hi = float.MinValue;
+            for (int i = 0; i < homes.Length; i++)
+            {
+                if (cannons[i].side != side || !homes[i].there || !CanFire(i)) continue;
+                lo = Mathf.Min(lo, homes[i].along); hi = Mathf.Max(hi, homes[i].along);
+            }
+            if (lo > hi) return null;
+            float mid = 0.5f * (lo + hi), bestD = float.MaxValue;
+            Cannon best = null;
+            for (int i = 0; i < homes.Length; i++)
+            {
+                if (cannons[i].side != side || !homes[i].there || !CanFire(i)) continue;
+                float d = Mathf.Abs(homes[i].along - mid);
+                if (d < bestD) { bestD = d; best = cannons[i]; }
+            }
+            return best;
         }
 
         /// <summary><see cref="BearingGuns"/> for the side of the last <see cref="ScanSide"/>, as it stood then.</summary>
@@ -872,14 +954,97 @@ namespace SailingGame.Combat
         public void LayFor(Cannon c, Vector3 point, out float elevationDeg, out float yaw) =>
             LayFor(c, LoadedAmmo(c.side), point, out elevationDeg, out yaw);
 
-        public void LayFor(Cannon c, AmmoType ammo, Vector3 point, out float elevationDeg, out float yaw, float hint = float.NaN)
+        public void LayFor(Cannon c, AmmoType ammo, Vector3 point, out float elevationDeg, out float yaw, float hint = float.NaN) =>
+            Lay(ReadGun(c), ammo, point, out elevationDeg, out yaw, out _, hint);
+
+        /// <summary>Where a gun stands, points and moves now: read once for all the flights reckoned from it (#250).</summary>
+        public struct GunNow
         {
-            Vector3 muzzle = c.MuzzlePosition;
-            Vector3 to = point - muzzle;
+            public Vector3 muzzle, shipVelocity, gravity;
+            public float sea;
+            internal Vector3 line, flat, right;
+            internal Quaternion rotation;
+            internal bool toHorizon;
+
+            /// <summary><see cref="ShipCannons.FireLine"/>.</summary>
+            public Vector3 FireLine(float yaw) => yaw == 0f ? line : Quaternion.AngleAxis(yaw, Vector3.up) * line;
+
+            /// <summary><see cref="ShotDirection"/> with no pitch.</summary>
+            internal Vector3 Direction(float elevationDeg, float yaw) => toHorizon
+                ? Quaternion.AngleAxis(yaw, Vector3.up) * (Quaternion.AngleAxis(-elevationDeg, right) * flat)
+                : rotation * (Quaternion.Euler(-elevationDeg, yaw, 0f) * Vector3.forward);
+        }
+
+        public GunNow ReadGun(Cannon c)
+        {
+            Vector3 muzzle = c.MuzzlePosition, fwd = c.pivot.forward;
+            var flat = new Vector3(fwd.x, 0f, fwd.z);
+            float long2 = flat.sqrMagnitude;
+            var g = new GunNow
+            {
+                muzzle = muzzle, gravity = BallGravity, rotation = c.pivot.rotation, toHorizon = holdElevationToHorizon,
+                sea = OceanFFT.Instance != null ? OceanFFT.Instance.SeaLevel : 0f,
+                shipVelocity = body == null ? Vector3.zero : holdElevationToHorizon ? body.linearVelocity : body.GetPointVelocity(muzzle),
+                line = long2 > 1e-8f ? flat.normalized : Vector3.forward,
+                flat = long2 > 1e-6f ? flat.normalized : Vector3.forward,
+            };
+            g.right = Vector3.Cross(Vector3.up, g.flat);
+            return g;
+        }
+
+        /// <summary>A ball's flight to a plane across the line of fire: its height there, and where and when it comes down
+        /// (on that plane, or in the sea before it) — what <see cref="HeightAtRange"/> and <see cref="Predict"/> give.</summary>
+        public struct BallFlight { public float height, time; public Vector3 hit; }
+
+        /// <summary><see cref="LayFor"/> for a gun already read, with the flight of the ball so laid.</summary>
+        public void Lay(in GunNow g, AmmoType ammo, Vector3 point, out float elevationDeg, out float yaw, out BallFlight flight, float hint = float.NaN)
+        {
+            Vector3 to = point - g.muzzle;
             to.y = 0f;
-            yaw = to.sqrMagnitude > 1e-4f ? Mathf.Clamp(Vector3.SignedAngle(FireLine(c), to, Vector3.up), -TraverseLimit, TraverseLimit) : 0f;
-            float range = Vector3.Dot(point - muzzle, FireLine(c, yaw));
-            elevationDeg = ElevationToHit(c, ammo, range, point.y, yaw, hint);
+            yaw = to.sqrMagnitude > 1e-4f ? Mathf.Clamp(Vector3.SignedAngle(g.line, to, Vector3.up), -TraverseLimit, TraverseLimit) : 0f;
+            float range = Vector3.Dot(point - g.muzzle, g.FireLine(yaw));
+            elevationDeg = ElevationToHit(g, ammo, range, point.y, yaw, hint, out flight);
+        }
+
+        /// <summary>The flight, in the steps of CannonballSystem.Step (written out: this is most of what the bots' gunnery costs).</summary>
+        static float Fly(in GunNow g, AmmoType ammo, float elevationDeg, float yaw, float range, out BallFlight f)
+        {
+            const float Step = 0.02f, MaxTime = 12f;
+            float dragK = ammo.DragK, sea = g.sea;
+            Vector3 vel = g.Direction(elevationDeg, yaw) * ammo.muzzleSpeed + g.shipVelocity, line = g.FireLine(yaw);
+            float mx = g.muzzle.x, my = g.muzzle.y, mz = g.muzzle.z, x = mx, y = my, z = mz;
+            float vx = vel.x, vy = vel.y, vz = vel.z, gx = g.gravity.x, gy = g.gravity.y, gz = g.gravity.z;
+            float lx = line.x, ly = line.y, lz = line.z, along = 0f, t = 0f;
+            bool down = false;
+            f = default;
+            while (t < MaxTime)
+            {
+                float px = x, py = y, pz = z, prevAlong = along;
+                float drag = dragK * (float)Math.Sqrt(vx * vx + vy * vy + vz * vz);
+                vx += (gx - vx * drag) * Step; vy += (gy - vy * drag) * Step; vz += (gz - vz * drag) * Step;
+                x += vx * Step; y += vy * Step; z += vz * Step;
+                t += Step;
+                along = (x - mx) * lx + (y - my) * ly + (z - mz) * lz;
+                if (!down && y <= sea)
+                {
+                    down = true;
+                    float s = (py - sea) / Mathf.Max(py - y, 1e-5f);
+                    f.hit = Vector3.Lerp(new Vector3(px, py, pz), new Vector3(x, y, z), s);
+                    f.time = t - Step * (1f - s);
+                }
+                if (along < range) continue;
+                float k = (range - prevAlong) / Mathf.Max(along - prevAlong, 1e-5f);
+                f.height = Mathf.Lerp(py, y, k);
+                if (!down)
+                {
+                    f.hit = Vector3.Lerp(new Vector3(px, py, pz), new Vector3(x, y, z), k);
+                    f.time = t - Step * (1f - k);
+                }
+                return f.height;
+            }
+            f.height = float.NegativeInfinity;
+            if (!down) { f.hit = new Vector3(x, y, z); f.time = t; }
+            return f.height;
         }
 
         /// <summary>
@@ -889,7 +1054,11 @@ namespace SailingGame.Combat
         public float ElevationToHit(Cannon c, float range, float height, float yaw = 0f) =>
             ElevationToHit(c, LoadedAmmo(c.side), range, height, yaw);
 
-        public float ElevationToHit(Cannon c, AmmoType ammo, float range, float height, float yaw = 0f, float hint = float.NaN)
+        public float ElevationToHit(Cannon c, AmmoType ammo, float range, float height, float yaw = 0f, float hint = float.NaN) =>
+            ElevationToHit(ReadGun(c), ammo, range, height, yaw, hint, out _);
+
+        /// <summary>...and the flight at that elevation.</summary>
+        float ElevationToHit(in GunNow g, AmmoType ammo, float range, float height, float yaw, float hint, out BallFlight flight)
         {
             Vector2 lim = ElevationLimits(ammo);
             float lo = lim.x, hi = lim.y;
@@ -897,27 +1066,29 @@ namespace SailingGame.Combat
             if (!float.IsNaN(hint))
             {
                 const float Tolerance = 0.02f;   // m of height at the target
-                float e0 = Mathf.Clamp(hint, lo, hi), f0 = HeightAtRange(c, ammo, e0, yaw, range) - height;
+                float e0 = Mathf.Clamp(hint, lo, hi), f0 = Fly(g, ammo, e0, yaw, range, out flight) - height;
                 if (Mathf.Abs(f0) < Tolerance) return e0;
-                float e1 = Mathf.Clamp(e0 + (f0 > 0f ? -0.15f : 0.15f), lo, hi), f1 = HeightAtRange(c, ammo, e1, yaw, range) - height;
+                float e1 = Mathf.Clamp(e0 + (f0 > 0f ? -0.15f : 0.15f), lo, hi), f1 = Fly(g, ammo, e1, yaw, range, out flight) - height;
                 for (int k = 0; k < 4 && Mathf.Abs(f1) >= Tolerance; k++)
                 {
                     float den = f1 - f0;
                     if (Mathf.Abs(den) < 1e-5f || float.IsInfinity(den) || float.IsNaN(den)) break;
                     float e2 = Mathf.Clamp(e1 - f1 * (e1 - e0) / den, lo, hi);
                     e0 = e1; f0 = f1;
-                    e1 = e2; f1 = HeightAtRange(c, ammo, e2, yaw, range) - height;
+                    e1 = e2; f1 = Fly(g, ammo, e2, yaw, range, out flight) - height;
                 }
                 if (Mathf.Abs(f1) < Tolerance) return e1;
             }
-            if (HeightAtRange(c, ammo, lo, yaw, range) >= height) return lo;
-            if (HeightAtRange(c, ammo, hi, yaw, range) <= height) return hi;
+            if (Fly(g, ammo, lo, yaw, range, out flight) >= height) return lo;
+            if (Fly(g, ammo, hi, yaw, range, out flight) <= height) return hi;
             for (int k = 0; k < 12; k++)
             {
                 float mid = 0.5f * (lo + hi);
-                if (HeightAtRange(c, ammo, mid, yaw, range) < height) lo = mid; else hi = mid;
+                if (Fly(g, ammo, mid, yaw, range, out _) < height) lo = mid; else hi = mid;
             }
-            return 0.5f * (lo + hi);
+            float e = 0.5f * (lo + hi);
+            Fly(g, ammo, e, yaw, range, out flight);
+            return e;
         }
 
         /// <summary>Height (world Y) of this gun's ball when it has flown <paramref name="range"/> m along the line of fire.</summary>

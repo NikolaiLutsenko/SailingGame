@@ -181,6 +181,7 @@ namespace SailingGame.AI
             fixedLevel = Arg("-arenaLevel", "");
             pairs = Arg("-arenaPairs", "");
             ShipAI.VerifySweep = Has("-arenaVerify");
+            CannonballSystem.VerifyNear = ShipAI.VerifySweep;
             ShipAI.SlowShore = Has("-arenaSlowShore");
             ShipAI.SlowLay = Has("-arenaSlowLay");
             ShipAI.AmmoProbeChance = Mathf.Clamp01(ArgF("-arenaAmmoProbe", 0.12f));
@@ -676,6 +677,7 @@ namespace SailingGame.AI
             list.Sort((x, y) => y.Value.ticks.CompareTo(x.Value.ticks));
             Debug.Log($"[Arena] sea: worked out {SailingGame.Ocean.OceanFFT.Sims} times, its heights reached the hulls {SailingGame.Ocean.OceanFFT.Readbacks} times in {frames} frames " +
                       $"(every {(float)frames / Mathf.Max(SailingGame.Ocean.OceanFFT.Readbacks, 1):F1} frames)");
+            if (ShipAI.VerifySweep) Debug.Log($"[Arena] balls check: {CannonballSystem.FarChecks} ships left out as too far, {CannonballSystem.FarMet} would have been met");
             if (ShipAI.VerifySweep) Debug.Log($"[Arena] shore check: {ShipAI.ShoreChecks} answers by blocks compared with cell by cell, {ShipAI.ShoreMismatches} differ; " +
                                                   $"plan check: {ShipAI.PlanChecks} values read once compared with the same read afresh, {ShipAI.PlanMismatches} differ");
             var s = new StringBuilder($"[Arena] perf: {frames} frames, {real / frames:F3} ms a frame in all;");

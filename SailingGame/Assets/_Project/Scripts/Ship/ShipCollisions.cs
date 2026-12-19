@@ -549,6 +549,7 @@ namespace SailingGame.Ship
             else if (kind == Kind.Sides) { length = Mathf.Clamp(3f + 0.4f * energy, 3f, 9f); height = 0.6f; up = 1.5f; }
             else { length = Mathf.Clamp(2f + 0.2f * energy, 2f, 7f); height = Mathf.Clamp(0.9f + 0.04f * energy, 0.9f, 2f); up = 0.8f; }
             Vector3 from = p + outward * 8f + Vector3.up * up;
+            if (o.zones.SyncOnce()) Physics.SyncTransforms();
             if (o.zones.HullCollider.Raycast(new Ray(from, -outward), out var hit, 16f))
                 fx.CrushMark(o.zones, hit.point, hit.normal, length, height);
         }
@@ -775,6 +776,7 @@ namespace SailingGame.Ship
                     float length = rock ? Mathf.Clamp(2f + 0.2f * pct, 2f, 7f) : Mathf.Clamp(3f + 0.15f * pct, 3f, 6f);
                     float height = rock ? Mathf.Clamp(0.9f + 0.05f * pct, 0.9f, 2f) : 0.6f;
                     Vector3 from = imp.point - n * 8f + Vector3.up * (rock ? 0.8f : 0.3f);
+                    if (o.zones.SyncOnce()) Physics.SyncTransforms();
                     if (o.zones.HullCollider.Raycast(new Ray(from, n), out var hit, 16f))
                         fx.CrushMark(o.zones, hit.point, hit.normal, length, height);
                 }
