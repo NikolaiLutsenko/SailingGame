@@ -205,7 +205,8 @@ namespace SailingGame.Ship
             public ShipHitZones zones;
             public Vector2[] pts = new Vector2[0];
             public Vector2 centre;
-            public float radius, waterY;
+            public float radius, waterY, bottomY, topY;
+            public bool foundering;
         }
 
         readonly List<Outline> outlines = new List<Outline>();
@@ -235,11 +236,13 @@ namespace SailingGame.Ship
             var map = SailingGame.World.IslandMap.Instance;
             if (map != null && map.Map != null)
                 using (PerfTimer.Measure("ShoreContact"))
-                    for (int i = 0; i < outlines.Count; i++) Shore(outlines[i], map);
+                        for (int i = 0; i < outlines.Count; i++)
+                            if (!outlines[i].foundering) Shore(outlines[i], map);
             var ice = SailingGame.World.IceField.Instance;
             if (ice != null && ice.On)
                 using (PerfTimer.Measure("IceContact"))
-                    for (int i = 0; i < outlines.Count; i++) Ice(outlines[i], ice);
+                        for (int i = 0; i < outlines.Count; i++)
+                            if (!outlines[i].foundering) Ice(outlines[i], ice);
         }
 
         void BuildOutlines()
@@ -248,10 +251,10 @@ namespace SailingGame.Ship
             foreach (var s in ShipTeam.All)
             {
                 if (s == null || !s.isActiveAndEnabled || s.Hull == null || s.Body == null || s.Body.isKinematic) continue;
-                if (s.Damage != null && s.Damage.Foundering) continue;   // going down: the sea has her
                 if (used == outlines.Count) outlines.Add(new Outline());
                 var o = outlines[used++];
                 o.ship = s; o.hull = s.Hull; o.rb = s.Body; o.damage = s.Damage;
+                o.foundering = o.damage != null && o.damage.Foundering;
                 if (o.zones == null || o.zones.gameObject != s.gameObject) o.zones = s.GetComponent<ShipHitZones>();
                 Fill(o);
             }
@@ -266,6 +269,7 @@ namespace SailingGame.Ship
             var h = o.hull;
             var t = h.transform;
             Vector2 sum = Vector2.zero;
+            float low = float.PositiveInfinity, high = float.NegativeInfinity;
             for (int i = 0; i < k; i++)
             {
                 float z = Mathf.Lerp(h.zMin, h.zMax, i / (float)(k - 1));
@@ -275,12 +279,20 @@ namespace SailingGame.Ship
                 o.pts[i] = new Vector2(a.x, a.z);
                 o.pts[2 * k - 1 - i] = new Vector2(b.x, b.z);
                 sum += o.pts[i] + o.pts[2 * k - 1 - i];
+                low = Mathf.Min(low, Mathf.Min(a.y, b.y));
+                high = Mathf.Max(high, Mathf.Max(a.y, b.y));
             }
             o.centre = sum / (2 * k);
             float r = 0f;
             foreach (var p in o.pts) r = Mathf.Max(r, (p - o.centre).sqrMagnitude);
             o.radius = Mathf.Sqrt(r);
             o.waterY = t.TransformPoint(new Vector3(h.centerX, h.waterlineY, (h.zMin + h.zMax) * 0.5f)).y;
+            // Extend the sampled waterline vertically toward the keel and deck, accounting for heel and pitch.
+            float vertical = t.localToWorldMatrix.m11;
+            float keel = (h.keelY - h.waterlineY) * vertical;
+            float deck = (h.deckY - h.waterlineY) * vertical;
+            o.bottomY = low + Mathf.Min(keel, deck);
+            o.topY = high + Mathf.Max(keel, deck);
         }
 
         // ------------------------------------------------------------------ ice (M21)
@@ -348,6 +360,16 @@ namespace SailingGame.Ship
             float reach = a.radius + b.radius;
             if ((a.centre - b.centre).sqrMagnitude > reach * reach) return;
 
+            float contactY = 0.5f * (a.waterY + b.waterY);
+            if (a.foundering || b.foundering)
+            {
+                // A sinking hull is still an obstacle until the other hull can pass above it.
+                float bottom = Mathf.Max(a.bottomY, b.bottomY);
+                float top = Mathf.Min(a.topY, b.topY);
+                if (bottom >= top) return;
+                contactY = Mathf.Clamp(contactY, bottom, top);
+            }
+
             // The deepest point of either outline inside the other. n pushes a away from b
             float depth = 0f;
             Vector2 at = default, n = default;
@@ -356,7 +378,7 @@ namespace SailingGame.Ship
             if (depth <= 0f) return;
 
             Vector3 nW = new Vector3(n.x, 0f, n.y);
-            Vector3 p = new Vector3(at.x, 0.5f * (a.waterY + b.waterY), at.y);
+            Vector3 p = new Vector3(at.x, contactY, at.y);
             Vector3 va = a.rb.GetPointVelocity(p), vb = b.rb.GetPointVelocity(p);
             Vector3 rel = va - vb;
             rel.y = 0f;
