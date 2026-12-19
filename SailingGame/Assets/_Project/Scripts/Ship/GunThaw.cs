@@ -63,6 +63,7 @@ namespace SailingGame.Ship
 
         void LateUpdate()
         {
+            using var perfTimer = SailingGame.Core.PerfTimer.Measure("GunThaw");
             float t = Time.time, dt = Time.deltaTime;
             for (int i = 0; i < heat.Length; i++)
             {

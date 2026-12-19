@@ -1797,10 +1797,6 @@ namespace SailingGame.Ship
             return tris;
         }
 
-        void OnEnable() => LocalSailShadow.Register(this);
-
-        void OnDisable() => LocalSailShadow.Unregister(this);
-
         void OnDestroy()
         {
             shapeJob.Complete();

@@ -73,6 +73,7 @@ namespace SailingGame.UI
 
         void Awake()
         {
+            SailingGame.Core.GuiPainter.Add(this, () => IsOpen, DrawGui);
             pages = new[]
             {
                 new SettingsPage("Збережені сцени", DrawScenes),
@@ -125,10 +126,9 @@ namespace SailingGame.UI
 
         // ------------------------------------------------------------------ drawing
 
-        void OnGUI()
+        void DrawGui()
         {
             using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.WeatherOverlay");   // #250: IMGUI is drawn inside the render pipeline
-            SailingGame.Ship.LocalSailShadow.DrawInfo();
             if (!IsOpen) return;
             int oldDepth = GUI.depth;
             GUI.depth = -110;

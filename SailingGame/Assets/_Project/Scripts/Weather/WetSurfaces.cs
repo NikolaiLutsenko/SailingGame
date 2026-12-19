@@ -86,6 +86,7 @@ namespace SailingGame.Weather
 
         void LateUpdate()
         {
+            using var perfTimer = SailingGame.Core.PerfTimer.Measure("WetSurfaces");
             if (Looks.Off) return;
             Vector4 icy = FrostTarget();
             Vector2 to = Target();

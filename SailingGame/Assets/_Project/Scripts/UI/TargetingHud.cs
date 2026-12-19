@@ -43,7 +43,12 @@ namespace SailingGame.UI
         ShipTeam locked;
         float sinceLock = 99f;
 
-        void Awake() => selector = GetComponent<TargetSelector>();
+        void Awake()
+        {
+            selector = GetComponent<TargetSelector>();
+            // the AI ships are copies of the player's and carry this too: nothing to show, an OnGUI each (#250)
+            if (GetComponent<PlayerShipInput>() == null) enabled = false;
+        }
 
         void Update()
         {

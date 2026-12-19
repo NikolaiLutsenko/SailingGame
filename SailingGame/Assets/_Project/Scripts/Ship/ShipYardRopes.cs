@@ -163,6 +163,7 @@ namespace SailingGame.Ship
         internal void ApplyPending()
         {
             if (pending.Count == 0) return;
+            using var perfTimer = PerfTimer.Measure("YardRopes");
             foreach (var st in pending)
             {
                 if (st.renderer.forceRenderingOff) continue;

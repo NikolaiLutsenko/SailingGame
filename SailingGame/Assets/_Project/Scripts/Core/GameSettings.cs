@@ -45,6 +45,12 @@ namespace SailingGame.Core
         public const int LowSmoke = 0, MediumSmoke = 1, HighSmoke = 2;
         public const int SmokeMirrorOff = 0, SmokeMirrorShape = 1, SmokeMirrorFull = 2;
 
+        /// <summary>The sun's shadow (#265): the atlas of the global map and whether the sails take it. 0 low: 1024, the sails take
+        /// no shadow; 1 medium: 2048; 2 high: 4096. The cascades (4, to 1200 m) are the project's.</summary>
+        public static readonly int[] ShadowQualityLevels = { 0, 1, 2 };
+        public const int DefaultShadowQuality = 1;
+        static readonly int[] ShadowAtlas = { 1024, 2048, 4096 };
+
         public const int DefaultFrameRateLimit = -1;   // no limit until the player sets one (the user, 2026-12-18; was 30)
         public static readonly int[] FrameRateLimits = { 30, 60, 90, 120, -1 };
 
@@ -53,7 +59,7 @@ namespace SailingGame.Core
             TextureKey = "Settings.TextureSize", PrepareMapKey = "Settings.PrepareNextMap", IslandKey = "Settings.IslandCoarseness",
             SeaAnisoKey = "Settings.SeaAniso", RestAnisoKey = "Settings.RestAniso", RippleKey = "Settings.RippleReach",
             ShipMirrorKey = "Settings.ShipMirror", IslandMirrorKey = "Settings.IslandMirror",
-            SmokeQualityKey = "Settings.SmokeQuality", SmokeMirrorKey = "Settings.SmokeMirror",
+            SmokeQualityKey = "Settings.SmokeQuality", ShadowQualityKey = "Settings.ShadowQuality", SmokeMirrorKey = "Settings.SmokeMirror",
             ShipPanelKey = "Settings.ShipPanelScale", MinimapKey = "Settings.MinimapScale", EnemyPanelKey = "Settings.EnemyPanelScale", ShowCrewKey = "Settings.ShowCrew";
 
         static float volume = 1f, shipPanelScale = 1f, minimapScale = 1f, enemyPanelScale = 1f;
@@ -66,7 +72,7 @@ namespace SailingGame.Core
         static bool prepareNextMap = true, showCrew = true;
         static int islandCoarseness = 1;
         static int shipMirror = DefaultShipMirror, islandMirror = DefaultIslandMirror;
-        static int smokeQuality = HighSmoke, smokeMirror = SmokeMirrorFull;
+        static int smokeQuality = HighSmoke, smokeMirror = SmokeMirrorFull, shadowQuality = DefaultShadowQuality;
 
         public static float Volume
         {
@@ -157,6 +163,20 @@ namespace SailingGame.Core
         {
             get => islandMirror;
             set { islandMirror = value; PlayerPrefs.SetInt(IslandMirrorKey, value); ApplyIslandMirror(value); }
+        }
+
+        /// <summary>The sun's shadow quality: one of <see cref="ShadowQualityLevels"/>. At once.</summary>
+        public static int ShadowQuality
+        {
+            get => shadowQuality;
+            set { shadowQuality = OneOf(ShadowQualityLevels, value, DefaultShadowQuality); PlayerPrefs.SetInt(ShadowQualityKey, shadowQuality); ApplyShadowQuality(); }
+        }
+
+        static void ApplyShadowQuality()
+        {
+            if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp)
+                urp.mainLightShadowmapResolution = ShadowAtlas[Mathf.Clamp(shadowQuality, 0, ShadowAtlas.Length - 1)];
+            Ship.SailSunShadow.SailsTakeShadow = shadowQuality > 0;
         }
 
         public static int SmokeQuality
@@ -260,6 +280,7 @@ namespace SailingGame.Core
             shipMirror = OneOf(ShipMirrorLevels, PlayerPrefs.GetInt(ShipMirrorKey, DefaultShipMirror), DefaultShipMirror);
             islandMirror = OneOf(ShipMirrorLevels, PlayerPrefs.GetInt(IslandMirrorKey, DefaultIslandMirror), DefaultIslandMirror);
             smokeQuality = OneOf(SmokeQualityLevels, PlayerPrefs.GetInt(SmokeQualityKey, HighSmoke), HighSmoke);
+            shadowQuality = OneOf(ShadowQualityLevels, PlayerPrefs.GetInt(ShadowQualityKey, DefaultShadowQuality), DefaultShadowQuality);
             smokeMirror = OneOf(ShipMirrorLevels, PlayerPrefs.GetInt(SmokeMirrorKey, shipMirror), SmokeMirrorFull);
             if (!PlayerPrefs.HasKey(SmokeMirrorKey))
             {
@@ -354,6 +375,7 @@ namespace SailingGame.Core
             }
             ApplyShipMirror(shipMirror);
             ApplyIslandMirror(islandMirror);
+            ApplyShadowQuality();
             ApplyFramePacing();
             ApplyAntiAliasing();
             Report();

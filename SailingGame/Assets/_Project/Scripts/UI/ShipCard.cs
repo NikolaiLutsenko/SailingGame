@@ -29,6 +29,7 @@ namespace SailingGame.UI
         static readonly Dictionary<string, (float tons, bool rough)> Tons = new Dictionary<string, (float, bool)>
         {
             { "HMSVictory", (3500f, false) },          // ~3 500 t at load (2 142 tons burthen)
+            { "HMSVictoryV2", (3500f, false) },        // the same ship, another model (#268)
             { "SantisimaTrinidad", (4950f, false) },   // 4 950 t after the 1795 rebuild
             { "BonHommeRichard", (1000f, true) },      // Duc de Duras, ~900–1 000 tons burthen
             { "HMSAjax", (700f, true) },               // a 12-pdr frigate of the 1760s: ~680–720 tons burthen

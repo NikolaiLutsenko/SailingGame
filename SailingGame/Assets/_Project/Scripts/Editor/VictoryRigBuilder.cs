@@ -339,7 +339,7 @@ namespace SailingGame.EditorTools
             var r2 = all.Where(r => !lod1.Contains(r) && !replaced.Contains(r) && !Small(r) && !IsUnderGuns(r)).ToArray();
             // Small things on deck (DeckProps, DeckDressing) cast no shadow once simplified: at that size it is a speck
             foreach (var r in lod1.Concat(lod2))
-                r.shadowCastingMode = r.name.StartsWith("DeckProps") || r.name.StartsWith("DeckDressing")
+                r.shadowCastingMode = r.name.StartsWith("DeckProps") || r.name.StartsWith("DeckDressing") || r.name.StartsWith("HammockNets")
                     ? UnityEngine.Rendering.ShadowCastingMode.Off : UnityEngine.Rendering.ShadowCastingMode.On;
             var group = ship.GetComponent<LODGroup>();
             if (group == null) group = ship.AddComponent<LODGroup>();

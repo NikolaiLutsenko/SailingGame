@@ -448,6 +448,7 @@ namespace SailingGame.Ship
             public float scale, topScale;
             public LanternInstancer.Kind kind;   // her class's lantern, cut out of the first ship of the class met
             public float mastSide;      // this far before and behind a mast, m
+            public float topIn, topDrop;   // a top without a rail: this far in from its after edge and lower than a rail, m
             public Vector3[] hull;      // bow and stern
             public Vector3[] tops;      // per mast, for a model whose tops are not parts of their own
             public OnMast[] masts;      // per mast (bow to stern); null = one behind and one before every mast
@@ -472,6 +473,10 @@ namespace SailingGame.Ship
             new Spots { ship = "HMSVictory", zMin = -30f, scale = 0.8f, topScale = 0.55f, mastSide = 0.68f,
                 masts = new[] { new OnMast(true, true, 0f, 0.1f), new OnMast(true, true, 0f, 0.1f), new OnMast(true, true, 0f, 0.15f) },
                 hull = new[] { new Vector3(1.6f, 8.92f, 29f), new Vector3(-1.6f, 8.92f, 29f) } },   // Victory: 8.28 -> 9.37 (plan WL 0.65 m down, forecastle 0.43 m up) -> 8.92 (historical WL 0.745 m up, bow 0.29 m up by the trim; 2026-12-12)
+            // Victory V2 (#268): the cap of the beakhead bulkhead; her tops have no rail - the lantern stands on the planks
+            new Spots { ship = "HMSVictoryV2", zMin = -30.7f, scale = 0.8f, topScale = 0.55f, mastSide = 0.74f, topIn = 0.6f, topDrop = 1.21f,
+                masts = new[] { new OnMast(true, true), new OnMast(true, true), new OnMast(true, true, 0f, 0.1f) },
+                hull = new[] { new Vector3(1.6f, 8.92f, 27f), new Vector3(-1.6f, 8.92f, 27f) } },
             // Santisima Trinidad: a round bow since the 1795 rebuild (no beakhead bulkhead, issue #105) - on the forecastle's
             // cap rail just aft of the catheads; zMin = the rudder's aft edge under the drawn WL (was -31.2 with Victory's rudder)
             new Spots { ship = "SantisimaTrinidad", zMin = -30.15f, scale = 0.8f, topScale = 0.55f, mastSide = 0.68f,
@@ -551,7 +556,7 @@ namespace SailingGame.Ship
                 bool has = false;
                 foreach (var o in GetComponentsInChildren<MeshRenderer>(true)) if (o.name == "TopLantern_" + n.Substring(4)) has = true;
                 if (has) continue;
-                Vector3 edge = mf.transform.TransformPoint(new Vector3(0f, 1.21f, mf.sharedMesh.bounds.min.z - 0.1f));
+                Vector3 edge = mf.transform.TransformPoint(new Vector3(0f, 1.21f - spots.topDrop, mf.sharedMesh.bounds.min.z - 0.1f + spots.topIn));
                 Put(mf.transform.parent, transform.InverseTransformPoint(edge), spots.topScale, false);
             }
             int count = 0;

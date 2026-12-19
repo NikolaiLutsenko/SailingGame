@@ -63,16 +63,9 @@ namespace SailingGame.UI
 
         static readonly Binding[] shadowBindings =
         {
-            new Binding("shadow.local", "Локальні тіні вітрил", "choice", 0, 2048,
-                () => LocalSailShadow.FixedResolution, v => LocalSailShadow.SetResolution((int)v),
-                0, 2048, 1024, 512, 256, 128),
             new Binding("shadow.global", "Глобальна тінь", "choice", 1024, 4096,
                 () => Pipeline != null ? Pipeline.mainLightShadowmapResolution : (float?)null,
-                v => Pipeline.mainLightShadowmapResolution = (int)v, 4096, 2048, 1024),
-            new Binding("shadow.everyFrame", "Оновлювати локальні тіні щокадру", "toggle", 0, 1,
-                () => LocalSailShadow.EveryFrame ? 1 : 0, v => LocalSailShadow.EveryFrame = v > 0),
-            new Binding("shadow.info", "Відстань і тіні над кораблями", "toggle", 0, 1,
-                () => LocalSailShadow.ShowInfo ? 1 : 0, v => LocalSailShadow.ShowInfo = v > 0)
+                v => Pipeline.mainLightShadowmapResolution = (int)v, 4096, 2048, 1024)
         };
 
         static readonly Binding[] bindings = new List<Binding>(shadowBindings)

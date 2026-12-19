@@ -256,11 +256,14 @@ namespace SailingGame.Ship
 
             Vector3 Point(SparVertex v) => Vector3.Lerp(vertices[v.a], vertices[v.b], v.t);
             int capStart = corners.Count;
-            if (cutRim.Count >= 3)
+            // One cap per separate piece cut: a mesh may hold many (a bowsprit with its ropes), and one cap over them all
+            // is a black sheet stretched from rope to rope (#268)
+            foreach (var rim in CutRims())
             {
+                int rimStart = corners.Count;
                 Vector3 centre = Vector3.zero;
-                foreach (var v in cutRim) centre += Point(v);
-                centre /= cutRim.Count;
+                foreach (var v in rim) centre += Point(v);
+                centre /= rim.Count;
                 Vector3 x = Vector3.Cross(normal, Mathf.Abs(normal.y) < 0.9f ? Vector3.up : Vector3.right).normalized;
                 Vector3 y = Vector3.Cross(normal, x);
                 float Key(SparVertex v)
@@ -268,14 +271,14 @@ namespace SailingGame.Ship
                     Vector3 d = Point(v) - centre;
                     return Mathf.Atan2(Vector3.Dot(y, d), Vector3.Dot(x, d));
                 }
-                cutRim.Sort((a, b) => Key(a).CompareTo(Key(b)));
-                corners.AddRange(cutRim);
+                rim.Sort((a, b) => Key(a).CompareTo(Key(b)));
+                corners.AddRange(rim);
                 for (int lod = 0; lod < levels; lod++)
-                    for (int i = 1; i + 1 < cutRim.Count; i++)
+                    for (int i = 1; i + 1 < rim.Count; i++)
                     {
-                        indices[0, lod].Add(capStart);
-                        indices[0, lod].Add(capStart + i);
-                        indices[0, lod].Add(capStart + i + 1);
+                        indices[0, lod].Add(rimStart);
+                        indices[0, lod].Add(rimStart + i);
+                        indices[0, lod].Add(rimStart + i + 1);
                     }
             }
 
@@ -337,6 +340,44 @@ namespace SailingGame.Ship
             }
             result.RecalculateBounds();
             return result;
+
+            // cutRim holds the cut's segments, two ends each; segments that touch (to 1 mm: seams double the vertices) are one piece
+            List<List<SparVertex>> CutRims()
+            {
+                var ids = new Dictionary<Vector3Int, int>();
+                var parent = new List<int>();
+                var ends = new int[cutRim.Count];
+                for (int i = 0; i < cutRim.Count; i++)
+                {
+                    var key = Vector3Int.RoundToInt(Point(cutRim[i]) * 1000f);
+                    if (!ids.TryGetValue(key, out ends[i]))
+                    {
+                        ids.Add(key, ends[i] = parent.Count);
+                        parent.Add(ends[i]);
+                    }
+                }
+                for (int i = 0; i + 1 < ends.Length; i += 2) parent[Root(ends[i])] = Root(ends[i + 1]);
+                var byRoot = new Dictionary<int, List<SparVertex>>();
+                var rims = new List<List<SparVertex>>();
+                for (int i = 0; i < cutRim.Count; i++)
+                {
+                    int root = Root(ends[i]);
+                    if (!byRoot.TryGetValue(root, out var rim))
+                    {
+                        byRoot.Add(root, rim = new List<SparVertex>());
+                        rims.Add(rim);
+                    }
+                    rim.Add(cutRim[i]);
+                }
+                rims.RemoveAll(rim => rim.Count < 6);   // fewer than three segments close nothing
+                return rims;
+
+                int Root(int i)
+                {
+                    while (parent[i] != i) i = parent[i] = parent[parent[i]];
+                    return i;
+                }
+            }
 
             int AddCorner(SparVertex v)
             {
@@ -477,6 +518,7 @@ namespace SailingGame.Ship
 
         void FixedUpdate()
         {
+            using var perfTimer = SailingGame.Core.PerfTimer.Measure("Bowsprit");
             if (rb == null || !BowspritDown) return;
             float settle = Mathf.Clamp01((Time.time - bowspritBrokeAt) / Mathf.Max(wreckSettle, 0.1f));
             if (BowspritRaising) settle *= 1f - Mathf.Clamp01(bowspritRaiseAge / BowspritRaiseSeconds);

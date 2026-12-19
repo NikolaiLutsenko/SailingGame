@@ -44,7 +44,11 @@ namespace SailingGame.Core
         bool live;
         float liveEnd;
 
-        void Awake() => monitor = GetComponent<PerfMonitor>();
+        void Awake()
+        {
+            monitor = GetComponent<PerfMonitor>();
+            SailingGame.Core.GuiPainter.Add(this, () => live || Running, DrawGui);
+        }
 
         void Update()
         {
@@ -76,7 +80,7 @@ namespace SailingGame.Core
         }
 
         // How long is left: the game stands paused for minutes, and it looked broken (2026-12-11, the user)
-        void OnGUI()
+        void DrawGui()
         {
             if (live)
             {
@@ -806,6 +810,24 @@ namespace SailingGame.Core
             // #250 (M15.9): "off" here is the saving turned off — the layout call of every OnGUI back, as it was; the
             // step's difference is what GuiNoLayout saves, with the other sign
             list.Add(new Step { name = "guiNoLayout", off = () => GuiNoLayout.Apply(true), on = () => GuiNoLayout.Apply() });
+            // The same way round: the closed windows' and the bots' empty OnGUI back, as before GuiPainter
+            var idleHud = new List<SailingGame.UI.TargetingHud>();
+            list.Add(new Step
+            {
+                name = "guiIdle",
+                off = () =>
+                {
+                    GuiPainter.SweepAll = true;
+                    foreach (var h in FindObjectsByType<SailingGame.UI.TargetingHud>(FindObjectsSortMode.None))
+                        if (!h.enabled) { h.enabled = true; idleHud.Add(h); }
+                },
+                on = () =>
+                {
+                    GuiPainter.SweepAll = false;
+                    foreach (var h in idleHud) if (h != null) h.enabled = false;
+                    idleHud.Clear();
+                },
+            });
 
             var lights = new List<(Light l, LightShadows s)>();
             foreach (var l in FindObjectsByType<Light>(FindObjectsSortMode.None))
@@ -840,7 +862,7 @@ namespace SailingGame.Core
             }
 
             // #250: the sun's shadows as far as before #202 (300 m, then 500 m; now 1000 m), and without the ships' own
-            // sail shadow maps (LocalSailShadow) - what the longer reach costs the main thread in shadow casters
+            // sail shadow maps (gone in #265) - what the longer reach costs the main thread in shadow casters
             if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urpS)
             {
                 float wasDist = urpS.shadowDistance, wasBorder = urpS.cascadeBorder;
@@ -854,7 +876,6 @@ namespace SailingGame.Core
                 Reach("shadowDist300", 300f, new Vector2(0.167f, 0.4f), 0.108f);
                 Reach("shadowDist500", 500f, new Vector2(0.1f, 0.24f), 0.2f);
             }
-            list.Add(new Step { name = "localSailShadows", off = () => LocalSailShadow.SweepOff = true, on = () => LocalSailShadow.SweepOff = false });
 
             // PLAN_Perf step 5: SSAO (a renderer feature: needs its own depth-normals pass of the whole scene) off, at half
             // resolution, and MSAA 2× instead of 4× — read through reflection, a diagnostic only
@@ -1030,8 +1051,22 @@ namespace SailingGame.Core
             foreach (var r in FindObjectsByType<ParticleSystemRenderer>(FindObjectsSortMode.None))
                 if (!fires.Contains(r) && (GunSmoke.Instance == null || !r.transform.IsChildOf(GunSmoke.Instance.transform))) particles.Add(r);
             AddRenderers(list, "particles", particles);
+            // #250: the spars and standing rigging of the ships past 150 m, gone altogether: the most that drawing them as
+            // one mesh a ship could save
+            var eye = Camera.main;
+            var spars = new List<Renderer>();
+            if (eye != null)
+                foreach (var h in FindObjectsByType<ShipHull>(FindObjectsSortMode.None))
+                {
+                    if ((h.transform.position - eye.transform.position).magnitude < 150f) continue;
+                    foreach (var r in h.GetComponentsInChildren<MeshRenderer>())
+                        if (Array.Exists(SparNames, n => r.name.StartsWith(n, StringComparison.Ordinal))) spars.Add(r);
+                }
+            AddRenderers(list, "farSpars", spars);
             return list;
         }
+
+        static readonly string[] SparNames = { "Yard", "Mast", "Cap", "Crosstrees", "Top", "Bowsprit", "Shrouds", "Stays", "Gaff", "Boom" };
 
         void AddRenderers(List<Step> list, string name, List<Renderer> renderers)
         {

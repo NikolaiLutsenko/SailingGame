@@ -214,6 +214,7 @@ namespace SailingGame.UI
                 player.TryGetComponent(out ShipHull hull);
                 DrawShip(player, hull, ToScreen(player.position), r, arrowPx * 1.15f, PlayerColor);
             }
+            HudMesh.Flush(arrow);   // all the arrows as one mesh (#250)
 
             // the flying camera: where it is and the way it looks
             if (flying)
@@ -251,11 +252,10 @@ namespace SailingGame.UI
             float heading = Mathf.Atan2(bow.x, bow.z) * Mathf.Rad2Deg;
             p = ClampInto(p, r, px * 0.4f, out bool outside);
             if (outside) { px *= 0.75f; c.a *= 0.6f; }
-            var m = GUI.matrix;
-            GUIUtility.RotateAroundPivot(heading, p);
-            Draw(arrow, Centered(p + new Vector2(1.5f, 1.5f), px), new Color(0f, 0f, 0f, 0.6f * c.a));   // shadow
-            Draw(arrow, Centered(p, px), c);
-            GUI.matrix = m;
+            // the shadow lies 1.5 px off along the arrow's own axes, as it did when the GUI was turned
+            float a = heading * Mathf.Deg2Rad, cos = Mathf.Cos(a), sin = Mathf.Sin(a);
+            HudMesh.Turned(p + 1.5f * new Vector2(cos - sin, sin + cos), px, heading, new Color(0f, 0f, 0f, 0.6f * c.a));
+            HudMesh.Turned(p, px, heading, c);
         }
 
         static Vector2 ClampInto(Vector2 p, Rect r, float inset, out bool outside)

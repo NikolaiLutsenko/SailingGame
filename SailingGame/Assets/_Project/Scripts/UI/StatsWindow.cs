@@ -75,7 +75,9 @@ namespace SailingGame.UI
 
         // ------------------------------------------------------------------ drawing
 
-        void OnGUI()
+        void Awake() => SailingGame.Core.GuiPainter.Add(this, () => IsOpen, DrawGui);
+
+        void DrawGui()   // OnGUI, only while there is something to draw (#250)
         {
             using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.StatsWindow");   // #250: IMGUI is drawn inside the render pipeline
             if (!IsOpen || sections == null) return;
