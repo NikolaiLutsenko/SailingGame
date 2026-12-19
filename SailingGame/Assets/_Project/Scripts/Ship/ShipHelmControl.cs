@@ -323,6 +323,7 @@ namespace SailingGame.Ship
 
         void FixedUpdate()
         {
+            using var perfTimer = SailingGame.Core.PerfTimer.Measure("HelmControl");
             var wind = WindSystem.Instance;
             Vector3 bow = Bow;
             ApplyWindHeel(wind, bow);

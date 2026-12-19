@@ -38,6 +38,7 @@ namespace SailingGame.Ship
 
         void LateUpdate()
         {
+            using var perfTimer = SailingGame.Core.PerfTimer.Measure("HelmWheel");
             if (Looks.Off || wheel == null || steering == null) return;
             float target = steering.Rudder;
             shown = smoothTime > 0f ? Mathf.Lerp(shown, target, 1f - Mathf.Exp(-Time.deltaTime / smoothTime)) : target;

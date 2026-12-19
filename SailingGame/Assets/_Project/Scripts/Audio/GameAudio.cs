@@ -621,6 +621,7 @@ namespace SailingGame.Audio
 
         void LateUpdate()
         {
+            using var perfTimer = SailingGame.Core.PerfTimer.Measure("Audio");
             PlaceEar();
             if (Time.unscaledTime >= nextScan) Scan();
             RunScheduled();

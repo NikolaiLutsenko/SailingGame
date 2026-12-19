@@ -309,7 +309,7 @@ namespace SailingGame.Ship
             Push();
         }
 
-        void LateUpdate() => Push();
+        void LateUpdate() { using var perfTimer = SailingGame.Core.PerfTimer.Measure("Hull"); Push(); }
 
         void OnDisable()
         {
