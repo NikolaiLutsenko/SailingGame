@@ -128,3 +128,27 @@ CLAUDE.local.md
 
 # The weather dials' pictures: painted before every build (DialArtBaker)
 /SailingGame/Assets/_Project/Shaders/Resources/DialArtBaked.asset*
+
+# Made by code (#261): never edited by hand, rebuilt by CreateBatch / PerfBuild (the build skill). Unity re-saves them on
+# every run, which made noise and conflicts on pull. Hand-made files must not live in these places.
+# Materials: GraphicsTestSceneBuilder, ShipSurfaceBuilder, SailRigBuilder, IslandArtBuilder (CreateBatch)
+/SailingGame/Assets/_Project/Materials/*.mat
+/SailingGame/Assets/_Project/Materials/*.mat.meta
+/SailingGame/Assets/_Project/Materials/Ships/
+/SailingGame/Assets/_Project/Materials/Ships.meta
+# Island terrain layers and materials (IslandArtBuilder.Setup, CreateBatch)
+/SailingGame/Assets/_Project/Art/Islands/Generated/
+/SailingGame/Assets/_Project/Art/Islands/Generated.meta
+# Santisima Trinidad rig/LOD/surface meshes (same as the other ships above)
+/SailingGame/Assets/_Project/Art/Ships/SantisimaTrinidad/Generated/
+/SailingGame/Assets/_Project/Art/Ships/SantisimaTrinidad/Generated.meta
+# Flora leaf materials and slice means (IslandArtBuilder.EnsureFloraExtras / EnsureSliceMeans, before every build)
+/SailingGame/Assets/_Project/Shaders/Resources/FloraLeafFan.mat*
+/SailingGame/Assets/_Project/Shaders/Resources/FloraLeafPandanus.mat*
+/SailingGame/Assets/_Project/Shaders/Resources/FloraLeafCasuarina.mat*
+/SailingGame/Assets/_Project/Shaders/Resources/FloraGrassTuft.mat*
+/SailingGame/Assets/_Project/Shaders/Resources/IslandSliceMeans.txt*
+# Post-processing profile of the game scene (GraphicsTestSceneBuilder)
+/SailingGame/Assets/_Project/Settings/GraphicsTestPost.asset*
+# Test scene on generated materials, dropped from git
+/SailingGame/Assets/_Project/Scenes/VictoryTest.unity*
