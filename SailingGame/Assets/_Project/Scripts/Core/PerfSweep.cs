@@ -300,6 +300,34 @@ namespace SailingGame.Core
             cam.Director = null;
         }
 
+        /// <summary>
+        /// #250 (M15.9). -capturePerf -sweepFleetView: the sweep with the fleets in the view —
+        /// the camera 70 m behind the player's ship and 25 m up, looking over her at the middle of the other ships (the
+        /// game's own camera at the start of a battle may hold 2 ships of 20: the sweep then says little of a fleet).
+        /// </summary>
+        public System.Collections.IEnumerator FleetBench()
+        {
+            var cam = FindFirstObjectByType<SailingGame.CameraControl.ShipCamera>();
+            if (cam == null || cam.target == null) { Debug.Log("[Perf] fleet view: no ship"); yield break; }
+            var own = cam.target.GetComponentInParent<ShipHull>();
+            Vector3 ship = cam.target.position, middle = Vector3.zero;
+            int others = 0;
+            foreach (var h in FindObjectsByType<ShipHull>(FindObjectsSortMode.None))
+                if (h != own) { middle += h.transform.position; others++; }
+            Vector3 to = others > 0 ? Vector3.ProjectOnPlane(middle / others - ship, Vector3.up) : cam.target.forward;
+            float far = to.magnitude;
+            to = far > 1f ? to / far : Vector3.forward;
+            Vector3 at = ship - to * 70f + Vector3.up * 25f;
+            var pose = new SailingGame.CameraControl.CameraPose(at, Quaternion.LookRotation(ship + to * 200f + Vector3.up * 5f - at, Vector3.up), 60f);
+            cam.Director = dt => pose;
+            float until = Time.realtimeSinceStartup + 1.5f;
+            while (Time.realtimeSinceStartup < until) yield return null;
+            monitor.Note($"=== fleet view: camera 70 m behind {cam.target.name}, the middle of the other {others} ships {far:F0} m ahead ===");
+            Begin();
+            while (Running) yield return null;
+            cam.Director = null;
+        }
+
         static string[] ArgList(string name, string fallback)
         {
             var args = Environment.GetCommandLineArgs();
@@ -414,6 +442,10 @@ namespace SailingGame.Core
                 bool was = camData.renderPostProcessing;
                 list.Add(new Step { name = "post", off = () => camData.renderPostProcessing = false, on = () => camData.renderPostProcessing = was });
             }
+
+            // #250 (M15.9): "off" here is the saving turned off — the layout call of every OnGUI back, as it was; the
+            // step's difference is what GuiNoLayout saves, with the other sign
+            list.Add(new Step { name = "guiNoLayout", off = () => GuiNoLayout.Apply(true), on = () => GuiNoLayout.Apply() });
 
             var lights = new List<(Light l, LightShadows s)>();
             foreach (var l in FindObjectsByType<Light>(FindObjectsSortMode.None))

@@ -274,7 +274,8 @@ namespace SailingGame.Ship
         /// <summary>
         /// Distances from the camera (m) past which her canvas is reshaped every 2nd / every 3rd frame only (2026-12-12,
         /// optimisation: the ship moves smoothly, the cloth is in her own space; its waving is 2-5 Hz, still 20-30
-        /// shapes a second).
+        /// shapes a second). A ship with no canvas drawn (out of every view and shadow pass): every 3rd at any distance
+        /// (#250; not skipped: a ball's flight is tested against these meshes).
         /// </summary>
         const float ShapeHalfFrom = 300f, ShapeThirdFrom = 600f;
         float camDist;
@@ -858,6 +859,13 @@ namespace SailingGame.Ship
         /// <summary>The side the wind blows to, -1..1 (ship's local x).</summary>
         public float Leeward => leeward;
 
+        bool AnyCanvasOnScreen()
+        {
+            for (int i = 0; i < renderers.Length; i++)
+                if (renderers[i] != null && renderers[i].isVisible) return true;
+            return false;
+        }
+
         internal bool CanvasOnScreen(int i) => renderers != null && renderers[i] != null && renderers[i].isVisible;
 
         /// <summary>
@@ -931,6 +939,8 @@ namespace SailingGame.Ship
                 var cam = Camera.main;
                 camDist = cam != null ? Vector3.Distance(cam.transform.position, transform.position) : 0f;
                 int every = camDist > ShapeThirdFrom ? 3 : camDist > ShapeHalfFrom ? 2 : 1;
+                // #250: none of her canvas drawn last frame (no camera's view, no shadow pass): as a far ship's
+                if (every < 3 && shapedOnce && !AnyCanvasOnScreen()) every = 3;
                 if (every > 1 && (Time.frameCount + GetInstanceID()) % every != 0 && shapedOnce) return;
             }
             shapedOnce = true;
@@ -954,8 +964,9 @@ namespace SailingGame.Ship
         void FinishShapes()
         {
             if (!shapeJobPending) return;
-            shapeJob.Complete();
+            using (SailingGame.Core.PerfTimer.Measure("Sails.Wait")) shapeJob.Complete();   // #250: the job not done yet is run here
             shapeJobPending = false;
+            using var perfUpload = SailingGame.Core.PerfTimer.Measure("Sails.Upload");
             int n = vertsPerSail;
             for (int i = 0; i < sails.Length; i++)
             {
@@ -1026,6 +1037,7 @@ namespace SailingGame.Ship
         {
             if (meshes == null) return;
             FinishShapes();
+            using var perfFrames = SailingGame.Core.PerfTimer.Measure("Sails.Frames");   // #250: each sail's frame for the shape job, its values for the shader
             EnsureTiers();
             bool uvChanged = false;
             // The time since the last shaping (a far ship is shaped every 2nd / 3rd frame only), so tears go at their pace
@@ -1201,6 +1213,7 @@ namespace SailingGame.Ship
         /// <summary>Per-sail values for the canvas shader: slack, ripple strength, flow direction (in UV metres), size, kind.</summary>
         void PushShaderState(int i, Vector2 flow, float width, float height, float deployed)
         {
+            using var perfPush = SailingGame.Core.PerfTimer.Measure("Sails.Push");
             // A torn sail can't hold the wind: it hangs slacker and shivers more
             float slack = Mathf.Max(Slack, Wear(i) * 0.6f);
             block.SetVector(SailStateId, new Vector4(slack, 0.25f + 0.75f * slack, i * 0.37f, Mathf.Clamp01(fill)));
