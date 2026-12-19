@@ -31,6 +31,7 @@ namespace SailingGame.Ship
 
         void LateUpdate()
         {
+            using var perfTimer = SailingGame.Core.PerfTimer.Measure("Rudder");
             if (pivot == null || steering == null) return;
             // Turning to starboard swings the trailing edge to starboard
             pivot.localRotation = rest * Quaternion.AngleAxis(-steering.Rudder * maxAngle, Vector3.up);

@@ -194,6 +194,7 @@ namespace SailingGame.Weather
         /// <summary>The only thing here that runs per frame, and only under the northern lights: their map, every other frame.</summary>
         void Update()
         {
+            using var perfTimer = SailingGame.Core.PerfTimer.Measure("Sky");
             if (auroraNow > 0f && Application.isPlaying && (Time.frameCount & 1) == 0) DrawAurora();
         }
 

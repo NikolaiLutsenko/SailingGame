@@ -176,12 +176,16 @@ Shader "SailingGame/GunSmoke"
 
             float HullCoverage(float3 positionWS, float4 centerWS)
             {
-                if (!OceanNearHulls(positionWS.xz)) return 1.0;
                 float coverage = 1.0;
-                int count = min((int)_OceanHullCount, OCEAN_MAX_HULLS);
-                for (int h = 0; h < count; h++)
+                [loop] for (uint m = OceanHullsAt(positionWS.xz); m != 0; m &= m - 1)
                 {
+                    int h = (int)firstbitlow(m);
                     if (_OceanHullsParams2[h].x < 0.5) continue;
+                    // the box of OceanNearHulls first, the matrix only in it
+                    float4 bow = _OceanHullsBow[h];
+                    float2 rel = positionWS.xz - bow.xy;
+                    float aft = -dot(rel, bow.zw);
+                    if (aft < -18.0 || aft > _OceanHullsWave[h].w + 18.0 || abs(dot(rel, float2(bow.w, -bow.z))) > 42.0) continue;
                     float4 box = _OceanHullsParams[h], hull = _OceanHullsParams2[h];
                     float3 p = mul(_OceanHullsWorldToLocal[h], float4(positionWS, 1.0)).xyz;
                     float along = (p.z - box.x) / max(box.y - box.x, 0.01);

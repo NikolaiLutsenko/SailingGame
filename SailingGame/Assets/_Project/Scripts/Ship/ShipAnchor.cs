@@ -28,6 +28,7 @@ namespace SailingGame.Ship
 
         void FixedUpdate()
         {
+            using var perfTimer = SailingGame.Core.PerfTimer.Measure("Anchor");
             float w = 2f * Mathf.PI / Mathf.Max(period, 1f);
             Vector3 off = transform.position - anchor;
             off.y = 0f;

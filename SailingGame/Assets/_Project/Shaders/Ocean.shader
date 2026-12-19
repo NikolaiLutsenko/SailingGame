@@ -448,17 +448,17 @@ Shader "SailingGame/Ocean"
                 half3 shipCol = 0.0h;
                 half shipMix = 0.0h;
                 float shipT = 1e9;
-                [branch] if (_OceanShipMirror > 0.5 && _OceanHullCount > 0.5 && dist < 2500.0)
+                [branch] if (_OceanShipMirror > 0.5 && _OceanMirrorHulls > 0.5 && dist < 2500.0)
                 {
                     float2 span;
                     int sh = OceanMirrorShipBox(posWS, Rm, span);
                     [branch] if (sh >= 0 && span.x < isleT)
                     {
-                        int what;
-                        float shapeT = OceanMirrorShape(sh, posWS, Rm, span, what);
                         half3 shipSeen = 0.0h;
                         half shipA = 0.0h;
-                        [branch] if (_OceanShipMirror > 1.5)
+                        // SSR for the ships nearest to the camera, the shape for the rest; between the two it fades (ShipMirror.Rank)
+                        half ssr = _OceanShipMirror > 1.5 ? (half)_OceanMirrorBoxMax[sh].w : 0.0h;
+                        [branch] if (ssr > 0.0h)
                         {
                             // SSR: 20 steps through the box, then 5 halvings; a hit is a point just behind the depth there
                             float t0 = max(span.x, 0.05), t1 = min(span.y, t0 + 400.0);
@@ -508,17 +508,23 @@ Shader "SailingGame/Ocean"
                                     float2 pix = clamp(hitUV * _ScaledScreenParams.xy + o, 0.0, _ScaledScreenParams.xy - 1.0);
                                     skyBy += LinearEyeDepth(LoadSceneDepth(uint2(pix)), _ZBufferParams) > _ProjectionParams.z * 0.9 ? 0.25 : 0.0;
                                 }
-                                shipA = (half)(edge.x * edge.y * (1.0 - skyBy));
+                                shipA = (half)(edge.x * edge.y * (1.0 - skyBy)) * ssr;
                                 shipSeen = OceanSceneColorLod(hitUV);
                                 if (shipA > 0.05h) shipT = hitT;
                             }
                         }
-                        [branch] if (shapeT > 0.0 && shipA < 0.999h)
+                        // The shape only where SSR has not the whole answer: traced for every pixel before, and thrown away
+                        int what = -1;
+                        float shapeT = -1.0;
+                        [branch] if (shipA < 0.999h) shapeT = OceanMirrorShape(sh, posWS, Rm, span, what);
+                        [branch] if (shapeT > 0.0)
                         {
                             // the shape lit flat: the sky's light and the sun's on her; the sails the canvas' colour. Not by
                             // this point's shadow: the ship's own shadow on the sea lies right where her mirror is, and the
                             // mirrored sails came out black (2026-12-14)
-                            half3 albedo = what == 2 ? half3(0.62h, 0.58h, 0.50h) : what == 1 ? half3(0.10h, 0.075h, 0.05h) : half3(0.05h, 0.042h, 0.035h);
+                            // #266 (the user: the black too deep, the sails too bright): set by the SSR picture of the same ships —
+                            // the canvas has its own shade there and the hull its light strakes, the flat shape has neither
+                            half3 albedo = what == 2 ? half3(0.37h, 0.35h, 0.30h) : what == 1 ? half3(0.10h, 0.075h, 0.05h) : half3(0.12h, 0.10h, 0.085h);
                             half3 lit = albedo * mirLight;
                         #if defined(FOG_EXP)
                             half seen = exp2(-unity_FogParams.x * shapeT);   // as the islands': the sea's own fog comes on top
@@ -532,7 +538,7 @@ Shader "SailingGame/Ocean"
                             // #176: SSR — where the shape's point is on the screen, the frame knows better than the shape (one wide
                             // trapezoid a mast: white bands round every sail in the mirror). The ship there: her own colour;
                             // the sky, the sea or land far behind: no sail there, nothing drawn. Off the screen: the shape as it is
-                            [branch] if (_OceanShipMirror > 1.5)
+                            [branch] if (ssr > 0.0h)
                             {
                                 float3 q = posWS + Rm * shapeT;
                                 float4 cs = TransformWorldToHClip(q);
@@ -541,7 +547,7 @@ Shader "SailingGame/Ocean"
                                 [branch] if (cs.w > 0.0 && all(uv > 0.0) && all(uv < 1.0))
                                 {
                                     float2 edge = saturate(min(uv, 1.0 - uv) / 0.06);
-                                    half on = (half)(edge.x * edge.y);
+                                    half on = (half)(edge.x * edge.y) * ssr;
                                     float sceneEye = LinearEyeDepth(LoadSceneDepth(uint2(uv * _ScaledScreenParams.xy)), _ZBufferParams);
                                     // the height of what the frame has there: under the sea it is the bottom, not the ship
                                     float sceneY = _WorldSpaceCameraPos.y + (q.y - _WorldSpaceCameraPos.y) * sceneEye / cs.w;
@@ -564,7 +570,7 @@ Shader "SailingGame/Ocean"
                             shipA += rest;
                         }
                         shipCol = shipSeen * _ReflectionStrength;
-                        shipMix = shipA;
+                        shipMix = shipA * 0.88h;   // #266: a little of the sea through every ship's mirror, by SSR too
                     }
                 }
 
