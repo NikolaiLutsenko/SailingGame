@@ -17,7 +17,7 @@ namespace SailingGame.Core
     /// </summary>
     public static class PerfTimer
     {
-        internal class Section { public long ticks, frameTicks; public int calls; }   // frameTicks: this frame's (HitchLog)
+        internal class Section { public long ticks, frameTicks, gcExact, gcHeap; public int calls; }   // frameTicks: this frame's (HitchLog)
 
         internal static readonly Dictionary<string, Section> sections = new Dictionary<string, Section>();
         internal static readonly Dictionary<string, float> values = new Dictionary<string, float>();
@@ -26,8 +26,14 @@ namespace SailingGame.Core
         public readonly struct Scope : IDisposable
         {
             readonly Section section;
-            readonly long start;
-            internal Scope(Section s) { section = s; start = Stopwatch.GetTimestamp(); }
+            readonly long start, gcExact, gcHeap;
+            internal Scope(Section s)
+            {
+                section = s;
+                gcExact = gcHeap = 0;
+                if (GcMeter.Sections) GcMeter.Now(out gcExact, out gcHeap);
+                start = Stopwatch.GetTimestamp();
+            }
             public void Dispose()
             {
                 if (section == null) return;
@@ -35,6 +41,10 @@ namespace SailingGame.Core
                 section.ticks += spent;
                 section.frameTicks += spent;
                 section.calls++;
+                if (!GcMeter.Sections) return;
+                GcMeter.Now(out long exact, out long heap);
+                if (exact > gcExact) section.gcExact += exact - gcExact;
+                if (heap > gcHeap) section.gcHeap += heap - gcHeap;
             }
         }
 
@@ -104,6 +114,7 @@ namespace SailingGame.Core
                 Application.targetFrameRate = -1;
             }
             windowStart = Time.realtimeSinceStartup + warmupSeconds;
+            GcMeter.Install();
             OpenLog();
             HitchLog.Write = Append;
             if (!Application.isEditor) MainThreadBreakdown.Install();
@@ -192,6 +203,7 @@ namespace SailingGame.Core
             setPassSum += setPass.LastValue;
             trisSum += triangles.LastValue;
             gcSum += gcAlloc.LastValue;
+            GcMeter.Frame(Time.unscaledDeltaTime * 1000.0);
             mainSum += mainThread.LastValue * 1e-6;
             statFrames++;
             CountStates();
@@ -232,7 +244,8 @@ namespace SailingGame.Core
             frameMs.Clear();
             cpuMain = cpuRender = gpu = 0; timingFrames = 0;
             batchesSum = setPassSum = trisSum = gcSum = mainSum = 0; statFrames = 0;
-            foreach (var s in PerfTimer.sections.Values) { s.ticks = 0; s.calls = 0; }
+            foreach (var s in PerfTimer.sections.Values) { s.ticks = s.gcExact = s.gcHeap = 0; s.calls = 0; }
+            GcMeter.Reset();
             MainThreadBreakdown.Reset();
             foreach (var d in stateFrames.Values) d.Clear();
             windowStart = Mathf.Max(windowStart, Time.realtimeSinceStartup);
@@ -271,8 +284,11 @@ namespace SailingGame.Core
             else if (mainSum > 0)
                 sb.AppendFormat(ci, " | main thread {0:F2} ms (no GPU timing)", mainSum / statFrames);
             if (statFrames > 0)
-                sb.AppendFormat(ci, " | batches {0:F0} setpass {1:F0} tris {2:F0}k gc {3:F1} KB/frame",
-                    batchesSum / statFrames, setPassSum / statFrames, trisSum / statFrames / 1000.0, gcSum / statFrames / 1024.0);
+            {
+                sb.AppendFormat(ci, " | batches {0:F0} setpass {1:F0} tris {2:F0}k", batchesSum / statFrames, setPassSum / statFrames, trisSum / statFrames / 1000.0);
+                if (UnityEngine.Debug.isDebugBuild) sb.AppendFormat(ci, " gc {0:F1} KB/frame", gcSum / statFrames / 1024.0);   // a release build does not count it
+                GcMeter.Report(sb);
+            }
 
             if (VideoMemory.Read(out int vramUsed, out int vramBudget)) sb.AppendFormat(ci, " | vram {0} of {1} MB", vramUsed, vramBudget);
 
@@ -305,6 +321,7 @@ namespace SailingGame.Core
               .Append(Application.isFocused ? "" : " | UNFOCUSED");
 #endif
             Append(sb.ToString());
+            if (GcMeter.Sections) Append(GcMeter.SectionsLine(tag, n));
             hudText = sb.ToString().Replace(" | ", "\n");
             windowStart = now;
             ResetWindow();

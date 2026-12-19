@@ -63,10 +63,11 @@ namespace SailingGame.UI
                 if (starboard == i && starboard != selected) GUI.DrawTexture(new Rect(r.xMax - d - 4f, r.yMax - d - 4f, d, d), white);
 
                 GUI.color = Color.white;
+                var key = HudText.Of(Keys[i]);
                 keyStyle.normal.textColor = new Color(0f, 0f, 0f, 0.8f);
-                GUI.Label(new Rect(r.x + 5f, r.y + 3f, 20f, 18f), Keys[i], keyStyle);
+                GUI.Label(new Rect(r.x + 5f, r.y + 3f, 20f, 18f), key, keyStyle);
                 keyStyle.normal.textColor = on ? frameColor : new Color(1f, 1f, 1f, 0.75f);
-                GUI.Label(new Rect(r.x + 4f, r.y + 2f, 20f, 18f), Keys[i], keyStyle);
+                GUI.Label(new Rect(r.x + 4f, r.y + 2f, 20f, 18f), key, keyStyle);
             }
             GUI.color = old;
         }

@@ -232,7 +232,9 @@ namespace SailingGame.World
                 }
                 // #118 (kept with the bench, PerfSweep): -captureOcean — the sea alone from fixed views (PerfSweep.OceanBench)
                 // #250: -markers — a development build's profiler markers on the main thread (MarkerBreakdown), no sweep
-                if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-markers") >= 0)
+                // (with -sweepLive it is taken inside the live battle: PerfSweep.FleetLive)
+                if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-markers") >= 0
+                    && System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sweepLive") < 0)
                     yield return SailingGame.Core.MarkerBreakdown.Run(8f);
                 else if (sweep != null && Arg("-sailBench", "") is "side" or "close" or "both")
                 {

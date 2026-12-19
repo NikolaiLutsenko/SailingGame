@@ -31,39 +31,14 @@ namespace SailingGame.EditorTools
         /// SailingGame.EditorTools.PerfBuild.BuildBatch [-dev] [-scripts]. -scripts is Build Scripts Only.
         /// -dev builds a development build into Builds/GameDev (the
         /// GPU timers of CloudGpuTimers work only there). Exits with 1 on failure.
-        /// #250, a trial: -il2cpp builds the same game with the IL2CPP scripting backend (needs the C++ build tools) into
-        /// Builds/GameIl2cpp, to measure against the Mono build in Builds/Game; the project's own setting is put back.
+        /// Every build is IL2CPP (ProjectSettings, #250: about 1.6 times the FPS of Mono in a fleet battle); it needs the
+        /// C++ build tools of Visual Studio.
         /// </summary>
         public static void BuildBatch()
         {
             bool dev = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-dev") >= 0;
             bool scriptsOnly = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-scripts") >= 0;
-            bool il2cpp = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-il2cpp") >= 0;
-            var standalone = UnityEditor.Build.NamedBuildTarget.Standalone;
-            var wasBackend = PlayerSettings.GetScriptingBackend(standalone);
-            var wasStripping = PlayerSettings.GetManagedStrippingLevel(standalone);
-            var wasConfig = PlayerSettings.GetIl2CppCompilerConfiguration(standalone);
-            bool ok;
-            try
-            {
-                if (il2cpp)
-                {
-                    PlayerSettings.SetScriptingBackend(standalone, ScriptingImplementation.IL2CPP);
-                    PlayerSettings.SetIl2CppCompilerConfiguration(standalone, Il2CppCompilerConfiguration.Release);
-                    // nothing of the game's code cut away: types found by name and by reflection stay
-                    PlayerSettings.SetManagedStrippingLevel(standalone, ManagedStrippingLevel.Minimal);
-                }
-                ok = Build(GraphicsTestSceneBuilder.GameScenePath, il2cpp ? "Builds/GameIl2cpp" : dev ? "Builds/GameDev" : "Builds/Game", "SailingGame → Create Game Scene", dev, scriptsOnly);
-            }
-            finally
-            {
-                if (il2cpp)
-                {
-                    PlayerSettings.SetScriptingBackend(standalone, wasBackend);
-                    PlayerSettings.SetManagedStrippingLevel(standalone, wasStripping);
-                    PlayerSettings.SetIl2CppCompilerConfiguration(standalone, wasConfig);
-                }
-            }
+            bool ok = Build(GraphicsTestSceneBuilder.GameScenePath, dev ? "Builds/GameDev" : "Builds/Game", "SailingGame → Create Game Scene", dev, scriptsOnly);
             EditorApplication.Exit(ok ? 0 : 1);
         }
 
@@ -88,6 +63,23 @@ namespace SailingGame.EditorTools
                 if (Application.isBatchMode) Debug.LogError($"Build Game: no scene {scenePath}");
                 else EditorUtility.DisplayDialog("Build Game", $"Create the game scene first ({createMenu}).", "OK");
                 return false;
+            }
+
+            // A Mono build of before #250 in the folder: its code cannot be patched, and its files must not stay beside the new ones
+            string mono = Path.Combine(Path.GetDirectoryName(exe), "MonoBleedingEdge");
+            if (Directory.Exists(mono))
+            {
+                if (scriptsOnly)
+                {
+                    string msg = $"Build Scripts Only: {Path.GetDirectoryName(exe)} holds an old Mono build. Run Build Game first.";
+                    if (Application.isBatchMode) Debug.LogError(msg);
+                    else EditorUtility.DisplayDialog("Build Scripts Only", msg, "OK");
+                    return false;
+                }
+                // the player only: battles, replays, captains, quick starts and logs lie beside it and stay
+                Directory.Delete(Path.Combine(Path.GetDirectoryName(exe), Path.GetFileNameWithoutExtension(ExeName) + "_Data"), true);
+                Directory.Delete(mono, true);
+                Debug.Log($"Build Game: the old Mono player in {Path.GetDirectoryName(exe)} is removed");
             }
 
             if (scriptsOnly && !File.Exists(exe))

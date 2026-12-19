@@ -260,43 +260,68 @@ namespace SailingGame.Ship
             if (crew == null || Event.current.type != EventType.Repaint) return;
             bannerStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 16, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
             float y = Screen.height - 26f - 56f - 18f - 10f - 30f;
-            string text;
+            // The text is made anew only when what it says changes (#250): which: the sentence, left and n: its numbers
+            int which, left = 0, n = 0;
             Color color;
             if (crew.Busy)
             {
-                text = $"{ShipCrewOrders.DutyText(crew.Duty)}   {Mathf.CeilToInt(crew.JobLeft)} s";
+                left = Mathf.CeilToInt(crew.JobLeft);
+                which = 10 * (int)crew.Duty;
                 if (crew.Duty == CrewDuty.Leaks && damage != null)
                 {
-                    float holesLeft = crew.HolesTime - crew.JobElapsed;
-                    if (crew.Pumping) text += $"   (pumping the hold dry: {damage.Flooding * 100f:F0}% water)";
-                    else if (holesLeft > 0f) text += $"   (holes plugged in {Mathf.CeilToInt(holesLeft)} s, then the sides, the masts, the pumps)";
-                    else if (holesLeft + crew.RudderTime > 0f) text += $"   (mending the rudder: {Mathf.CeilToInt(holesLeft + crew.RudderTime)} s, then the sides, the masts, the pumps)";
-                    else if (holesLeft + crew.RudderTime + crew.ZonesTime > 0f) text += $"   (shoring up the sides: {Mathf.CeilToInt(holesLeft + crew.RudderTime + crew.ZonesTime)} s, then the masts, the pumps)";
-                    else if (damage.RaisingMast || damage.FallenMasts > 0)
-                        text += $"   (hauling up the masts: {damage.FallenMasts + (damage.RaisingMast ? 1 : 0)} to go, then the pumps)";
-                    else text += "   (fishing the masts, then the pumps)";
+                    float holes = crew.HolesTime - crew.JobElapsed, rudder = holes + crew.RudderTime, sides = rudder + crew.ZonesTime;
+                    if (crew.Pumping) { which += 1; n = Percent(damage.Flooding); }
+                    else if (holes > 0f) { which += 2; n = Mathf.CeilToInt(holes); }
+                    else if (rudder > 0f) { which += 3; n = Mathf.CeilToInt(rudder); }
+                    else if (sides > 0f) { which += 4; n = Mathf.CeilToInt(sides); }
+                    else if (damage.RaisingMast || damage.FallenMasts > 0) { which += 5; n = damage.FallenMasts + (damage.RaisingMast ? 1 : 0); }
+                    else which += 6;
                 }
                 color = new Color(1f, 0.78f, 0.35f, 0.75f + 0.25f * Mathf.Sin(Time.time * 4f));
             }
             else if (damage != null && (damage.LeakingHoles > 0 || damage.Flooding > 0.05f))
             {
+                n = Percent(damage.Flooding);
                 if (damage.NeedsAllHands)
                 {
-                    text = $"taking water {damage.Flooding * 100f:F0}% — too many holes for the carpenters: order repairs";
+                    which = -1;
                     color = new Color(1f, 0.6f, 0.45f, 0.8f + 0.2f * Mathf.Sin(Time.time * 5f));
                 }
                 else
                 {
-                    text = $"taking water {damage.Flooding * 100f:F0}%" + (damage.UnderwaterHoles > 0 ? " — carpenters at the holes" : "");
+                    which = damage.UnderwaterHoles > 0 ? -2 : -3;
                     color = new Color(0.75f, 0.88f, 1f, 0.85f);
                 }
             }
             else return;
+            if (banner == null || bannerOf != (which, left, n)) { bannerOf = (which, left, n); banner = new GUIContent(DutyBanner(which, left, n)); }
             var r = new Rect(0f, y, Screen.width, 24f);
             bannerStyle.normal.textColor = new Color(0f, 0f, 0f, 0.7f * color.a);
-            GUI.Label(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), text, bannerStyle);
+            GUI.Label(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), banner, bannerStyle);
             bannerStyle.normal.textColor = color;
-            GUI.Label(r, text, bannerStyle);
+            GUI.Label(r, banner, bannerStyle);
+        }
+
+        GUIContent banner;
+        (int which, int left, int n) bannerOf;
+
+        static int Percent(float share) => (int)System.Math.Round(share * 100f, System.MidpointRounding.AwayFromZero);
+
+        string DutyBanner(int which, int left, int n)
+        {
+            if (which == -1) return $"taking water {n}% — too many holes for the carpenters: order repairs";
+            if (which < 0) return $"taking water {n}%" + (which == -2 ? " — carpenters at the holes" : "");
+            string text = $"{ShipCrewOrders.DutyText((CrewDuty)(which / 10))}   {left} s";
+            return text + (which % 10) switch
+            {
+                1 => $"   (pumping the hold dry: {n}% water)",
+                2 => $"   (holes plugged in {n} s, then the sides, the masts, the pumps)",
+                3 => $"   (mending the rudder: {n} s, then the sides, the masts, the pumps)",
+                4 => $"   (shoring up the sides: {n} s, then the masts, the pumps)",
+                5 => $"   (hauling up the masts: {n} to go, then the pumps)",
+                6 => "   (fishing the masts, then the pumps)",
+                _ => "",
+            };
         }
 
         string BroadsideText(Broadside side)

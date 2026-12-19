@@ -719,6 +719,23 @@ namespace SailingGame.AI
         }
 
         GUIStyle loadingStyle;
+        GUIContent head;
+        long headOf;
+
+        /// <summary>What the line at the top right is made of, as one number: it is written anew only when this changes (#250).</summary>
+        long HeadOf()
+        {
+            long k = (int)Mode + 1;
+            void Mix(int v) => k = unchecked(k * 1099511628211L + v + 1);
+            Mix(Difficulty != null ? Difficulty.GetInstanceID() : 0);
+            foreach (var a in battleAIs) Mix(a != null && a.difficulty != null ? a.difficulty.GetInstanceID() : 0);
+            if (allies != null) foreach (var a in allies) Mix(a != null ? 1 : 0);
+            Mix(-7);
+            if (enemies != null)
+                foreach (var e in enemies)
+                    Mix(e == null ? 0 : !e.gameObject.activeInHierarchy || e.Captain == null ? 1 : e.Captain.name != null ? e.Captain.name.GetHashCode() : 2);
+            return k;
+        }
 
         void OnGUI()
         {
@@ -737,18 +754,23 @@ namespace SailingGame.AI
             }
             smallStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 15, alignment = TextAnchor.UpperRight };
             smallStyle.normal.textColor = new Color(1f, 1f, 1f, 0.85f);
-            string diff = LevelLabel;
-            string mode = Mode switch
+            long of = HeadOf();
+            if (head == null || of != headOf)
             {
-                BattleMode.TargetPractice => "target practice",
-                BattleMode.Duel => "duel 1 on 1",
-                BattleMode.OneVsTwo => "1 against 2",
-                BattleMode.TwoVsTwo => "2 on 2",
-                _ => ModeLabel,
-            };
+                headOf = of;
+                string mode = Mode switch
+                {
+                    BattleMode.TargetPractice => "target practice",
+                    BattleMode.Duel => "duel 1 on 1",
+                    BattleMode.OneVsTwo => "1 against 2",
+                    BattleMode.TwoVsTwo => "2 on 2",
+                    _ => ModeLabel,
+                };
+                head = new GUIContent($"{mode} · AI {LevelLabel}{Captains()}");
+            }
             float right = Screen.width - 20f - SailingGame.UI.BattleMinimap.ReservedWidth;   // left of the minimap (M10.5)
-            GUI.Label(new Rect(right - 600f, 52f, 600f, 22f), $"{mode} · AI {diff}{Captains()}", smallStyle);
-            GUI.Label(new Rect(right - 600f, 74f, 600f, 22f), "F4 new battle · F5 target · F9 difficulty · F10 stats · F11 weather · Space pause · V camera · M map", smallStyle);
+            GUI.Label(new Rect(right - 600f, 52f, 600f, 22f), head, smallStyle);
+            GUI.Label(new Rect(right - 600f, 74f, 600f, 22f), SailingGame.UI.HudText.Of("F4 new battle · F5 target · F9 difficulty · F10 stats · F11 weather · Space pause · V camera · M map"), smallStyle);
 
             int outcome = Outcome;
             if (outcome == 0) return;

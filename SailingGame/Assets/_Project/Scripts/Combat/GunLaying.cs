@@ -5,6 +5,7 @@ using SailingGame.Ship;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
+using HudText = SailingGame.UI.HudText;
 
 namespace SailingGame.Combat
 {
@@ -2680,11 +2681,11 @@ namespace SailingGame.Combat
 
         const int BigSize = 18, ArrowSize = 30;   // px: the lead's range and the arrow (user 2026-12-14: 12 too small)
 
-        void Big(System.Action draw, int size = BigSize)
+        void Big(Rect r, GUIContent text, Color color, TextAnchor anchor = TextAnchor.UpperLeft, int size = BigSize)
         {
             int was = labelStyle.fontSize;
             labelStyle.fontSize = size;
-            draw();
+            Shadowed(r, text, color, anchor);
             labelStyle.fontSize = was;
         }
 
@@ -2705,7 +2706,7 @@ namespace SailingGame.Combat
                 float y = Mathf.Clamp(Mathf.Lerp(a.y, b.y, 0.6f), lo, hi);
                 float t = Mathf.Abs(b.y - a.y) > 1f ? (y - a.y) / (b.y - a.y) : 0f;
                 float x = Mathf.Lerp(a.x, b.x, t);
-                Big(() => Shadowed(new Rect(x + 8f, Screen.height - y - 13f, 160f, 26f), $"{leadRange:F0} м", LeadColor));
+                Big(new Rect(x + 8f, Screen.height - y - 13f, 160f, 26f), HudText.Num("", leadRange, " м"), LeadColor);
                 return;
             }
             if (seen || !AimAssist.Arrow) return;
@@ -2720,10 +2721,10 @@ namespace SailingGame.Combat
             float angle = Mathf.Atan2(-d.y, d.x) * Mathf.Rad2Deg;
             var keep = GUI.matrix;
             GUIUtility.RotateAroundPivot(angle, gui);
-            Big(() => Shadowed(new Rect(gui.x - 20f, gui.y - 18f, 40f, 36f), "►", LeadColor, TextAnchor.MiddleCenter), ArrowSize);
+            Big(new Rect(gui.x - 20f, gui.y - 18f, 40f, 36f), HudText.Of("►"), LeadColor, TextAnchor.MiddleCenter, ArrowSize);
             GUI.matrix = keep;
             Vector2 lab = gui - new Vector2(d.x, -d.y).normalized * 48f;
-            Big(() => Shadowed(new Rect(lab.x - 70f, lab.y - 13f, 140f, 26f), $"{Flat(focusPoint - transform.position):F0} м", LeadColor, TextAnchor.MiddleCenter));
+            Big(new Rect(lab.x - 70f, lab.y - 13f, 140f, 26f), HudText.Num("", Flat(focusPoint - transform.position), " м"), LeadColor, TextAnchor.MiddleCenter);
         }
 
         /// <summary>The key that fires a side's broadside (PlayerShipInput: Q port, E starboard).</summary>
@@ -2831,9 +2832,9 @@ namespace SailingGame.Combat
                 var info = new Color(0.9f, 0.92f, 0.95f, 0.95f);
                 float lx = sp.x - rPx - 308f, cy = Screen.height - sp.y;
                 float keyHalf = SailingGame.Core.PadInput.UsingPad ? 0f : 12f;
-                if (keyHalf > 0f) Big(() => Shadowed(new Rect(lx, cy - 12f, 300f, 24f), KeyOf(side), KeyShown(side), TextAnchor.MiddleRight), KeySize);
-                Shadowed(new Rect(lx, cy - keyHalf - 18f, 300f, 18f), $"aim {cannons.Convergence(side) * 100f:F0}%", info, TextAnchor.MiddleRight);
-                string under = wont ?? (reload > 0f ? $"{Mathf.Ceil(reload):F0} s" : null);
+                if (keyHalf > 0f) Big(new Rect(lx, cy - 12f, 300f, 24f), HudText.Of(KeyOf(side)), KeyShown(side), TextAnchor.MiddleRight, KeySize);
+                Shadowed(new Rect(lx, cy - keyHalf - 18f, 300f, 18f), HudText.Num("aim ", cannons.Convergence(side) * 100f, "%"), info, TextAnchor.MiddleRight);
+                var under = wont != null ? HudText.Of(wont) : reload > 0f ? HudText.Num("", Mathf.CeilToInt(reload), " s") : null;
                 if (under != null) Shadowed(new Rect(lx, cy + keyHalf, 300f, 18f), under, info, TextAnchor.MiddleRight);
             }
             // The lead's range over everything (the spike itself hides behind ships): beside the spike, on its part in view
@@ -2847,22 +2848,22 @@ namespace SailingGame.Combat
             // Right of the ring, clear of it (user 2026-12-14: the height and the range lay over the mark)
             float ringPx = Mathf.Max(MinMarkPixels, SpreadRadius(candSide, Flat(shown - transform.position)) / (pixelSize * a.z));
             var at = new Rect(a.x + ringPx + 8f, Screen.height - a.y - 17f, 300f, 20f);   // right of the ring; the range under it
-            if (outOfReach) Shadowed(at, "поза дальністю", CeilingColor);
+            if (outOfReach) Shadowed(at, HudText.Of("поза дальністю"), CeilingColor);
             else if (Mathf.Abs(setHeight - shownHeight) > 0.05f)
             {
                 // Over the ceiling or under the floor: the set height struck through in red, then the height the guns reach ("16 12 м")
-                string set = $"{setHeight:F0}";
-                float sw = labelStyle.CalcSize(new GUIContent(set)).x;
+                var set = HudText.Num("", setHeight);
+                float sw = labelStyle.CalcSize(set).x;
                 Shadowed(at, set, CeilingColor);
                 var strike = new Rect(at.x + 2f, at.y + at.height * 0.5f - 1f, sw - 4f, 2f);
                 GUI.DrawTexture(new Rect(strike.x + 1f, strike.y + 1f, strike.width, strike.height), Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, new Color(0f, 0f, 0f, 0.7f), 0f, 0f);
                 GUI.DrawTexture(strike, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, CeilingColor, 0f, 0f);
-                Shadowed(new Rect(at.x + sw, at.y, at.width, at.height), $" {shownHeight:F0} м", Color.white);
+                Shadowed(new Rect(at.x + sw, at.y, at.width, at.height), HudText.Num(" ", shownHeight, " м"), Color.white);
             }
-            else if (AimAssist.Labels) Shadowed(at, $"{shownHeight:F0} м", Color.white);
+            else if (AimAssist.Labels) Shadowed(at, HudText.Num("", shownHeight, " м"), Color.white);
             // The range by the crosshair's mark, under its height (user 2026-12-14: at the arc's end it went unseen)
             if (!outOfReach && AimAssist.Labels)
-                Shadowed(new Rect(at.x, at.y + 15f, 300f, 20f), $"{(hasRangeTip ? rangeShown : Flat(candidate - transform.position)):F0} м", CrossLabelColor);
+                Shadowed(new Rect(at.x, at.y + 15f, 300f, 20f), HudText.Num("", hasRangeTip ? rangeShown : Flat(candidate - transform.position), " м"), CrossLabelColor);
             // The deck view's range scale: the point's range by its mark, the ticks' ranges where they don't crowd it or each other
             if (scaleLabels.Count > 0)
             {
@@ -2874,7 +2875,7 @@ namespace SailingGame.Combat
                     Vector3 m = cam.WorldToScreenPoint(new Vector3(l.x, l.y, l.z));
                     if (m.z <= 0f) continue;
                     markY = Screen.height - m.y;
-                    Shadowed(new Rect(m.x - 304f, markY - 9f, 300f, 20f), $"{-l.w:F0} м", CrossLabelColor, TextAnchor.UpperRight);
+                    Shadowed(new Rect(m.x - 304f, markY - 9f, 300f, 20f), HudText.Num("", -l.w, " м"), CrossLabelColor, TextAnchor.UpperRight);
                 }
                 foreach (var l in scaleLabels)
                 {
@@ -2882,13 +2883,13 @@ namespace SailingGame.Combat
                     Vector3 m = cam.WorldToScreenPoint(new Vector3(l.x, l.y, l.z));
                     float gy = Screen.height - m.y;
                     if (m.z <= 0f || Mathf.Abs(gy - markY) < Gap || Mathf.Abs(gy - lastY) < Gap) continue;
-                    Shadowed(new Rect(m.x - 303f, gy - 9f, 300f, 20f), $"{l.w:F0}", ScaleLabelColor, TextAnchor.UpperRight);
+                    Shadowed(new Rect(m.x - 303f, gy - 9f, 300f, 20f), HudText.Num("", l.w), ScaleLabelColor, TextAnchor.UpperRight);
                     lastY = gy;
                 }
             }
         }
 
-        void Shadowed(Rect r, string text, Color color, TextAnchor anchor = TextAnchor.UpperLeft)
+        void Shadowed(Rect r, GUIContent text, Color color, TextAnchor anchor = TextAnchor.UpperLeft)
         {
             labelStyle.alignment = anchor;
             labelStyle.normal.textColor = new Color(0f, 0f, 0f, 0.7f);
