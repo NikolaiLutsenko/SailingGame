@@ -14,6 +14,7 @@ namespace SailingGame.Ship
         [Serializable]
         public class Mast
         {
+            public Transform lowerSpars;
             public string name;
             [Tooltip("Turns about the cut; local up = along the mast")]
             public Transform pivot;
@@ -36,8 +37,6 @@ namespace SailingGame.Ship
         public float railHeight = 1.1f;
         [Tooltip("A falling mast keeps at least this clear of the yardarms of a mast still standing, m")]
         public float yardClearance = 1f;
-        [Tooltip("Splinters where it snaps")]
-        public int splinters = 45;
 
         [Header("Bowsprit wreck")]
         [Tooltip("Drag of the broken bowsprit, per second")]
@@ -122,7 +121,25 @@ namespace SailingGame.Ship
                 if (masts[i].pivot != null) { state[i].homePos = masts[i].pivot.localPosition; state[i].homeRot = masts[i].pivot.localRotation; }
             }
             BuildParts();
+            if (!Looks.Off && hull != null && hull.shipClass == "AleksandrFrigate")
+                SetFrigateMastRime();
             BuildBowsprit();
+        }
+
+        void SetFrigateMastRime()
+        {
+            int rime = Shader.PropertyToID("_MastRime");
+            var block = new MaterialPropertyBlock();
+            foreach (var renderer in GetComponentsInChildren<MeshRenderer>(true))
+            {
+                string part = renderer.name;
+                if (part != "Wreck" && !part.StartsWith("Wreck_Part", StringComparison.Ordinal) &&
+                    !(part.StartsWith("Mast", StringComparison.Ordinal) && part.EndsWith("_Stump", StringComparison.Ordinal)))
+                    continue;
+                renderer.GetPropertyBlock(block);
+                block.SetFloat(rime, 0.45f);
+                renderer.SetPropertyBlock(block);
+            }
         }
 
         void Start()
@@ -310,8 +327,6 @@ namespace SailingGame.Ship
             }
 
             UpdateRopes(true);
-            Vector3 carrier = rb != null ? rb.GetPointVelocity(m.pivot.position) : Vector3.zero;
-            HitEffects.Instance?.Splinters(m.pivot.position + m.pivot.up * 0.3f, parent.TransformDirection(st.dir), carrier, splinters);
             Debug.Log($"[Masts] {name}: {m.name} falls {(st.alongside ? "alongside" : "onto the ship")} (fall {st.gravityK:F2}x, twist {st.twist:F0}°, " +
                       $"lies at {st.rest:F0}°, {m.length:F0} m)", this);
         }
@@ -775,6 +790,7 @@ namespace SailingGame.Ship
                 for (int k = 0; k < stack.Count; k++)
                 {
                     var (t, parentSection) = stack[k];
+                    if (t == masts[i].lowerSpars) continue;
                     int section;
                     if (yardTier.TryGetValue(t, out int tier))
                     {
@@ -828,75 +844,34 @@ namespace SailingGame.Ship
                 Debug.LogWarning($"[Masts] {name}: {t.name} is not readable, goes whole with its middle", this);
                 return ByHeight(centre.y);
             }
-            // Each mesh LOD level is cut the same way, so the parts keep their LODs (and their LOD shadows, M15.4)
-            var v = mesh.vertices;
-            int levels = Mathf.Max(1, mesh.lodCount), subs = mesh.subMeshCount;
-            var lists = new List<int>[3, subs, levels];
-            var count = new int[3];
-            for (int sub = 0; sub < subs; sub++)
-                for (int lod = 0; lod < levels; lod++)
-                {
-                    var tris = levels > 1 ? mesh.GetIndices(sub, lod, true) : mesh.GetTriangles(sub);
-                    for (int a = 0; a < 3; a++) lists[a, sub, lod] = new List<int>();
-                    for (int k = 0; k + 2 < tris.Length; k += 3)
-                    {
-                        float h = (toMast.MultiplyPoint3x4(v[tris[k]]).y + toMast.MultiplyPoint3x4(v[tris[k + 1]]).y +
-                                   toMast.MultiplyPoint3x4(v[tris[k + 2]]).y) / 3f;
-                        int sec = ByHeight(h) + 1;
-                        var l = lists[sec, sub, lod];
-                        l.Add(tris[k]); l.Add(tris[k + 1]); l.Add(tris[k + 2]);
-                        if (lod == 0) count[sec]++;
-                    }
-                }
-            int used = (count[0] > 0 ? 1 : 0) + (count[1] > 0 ? 1 : 0) + (count[2] > 0 ? 1 : 0);
-            if (used <= 1) return ByHeight(centre.y);
-            int own = count[0] > 0 ? 0 : count[1] > 0 ? 1 : 2;
-            var group = GetComponentInChildren<LODGroup>(true);
-            for (int sec = 0; sec < 3; sec++)
+            float low = float.PositiveInfinity, high = float.NegativeInfinity;
+            foreach (var v in mesh.vertices)
             {
-                if (count[sec] == 0) continue;
-                var m = new Mesh { name = mesh.name + "_part" + sec, indexFormat = mesh.indexFormat };
-                m.vertices = v;
-                var nrm = mesh.normals; if (nrm.Length == v.Length) m.normals = nrm;
-                var tan = mesh.tangents; if (tan.Length == v.Length) m.tangents = tan;
-                // Every UV channel: 2 and 3 hold the ship-space position and normal (ShipSurfaceBuilder) the surface's noise
-                // reads; without them frost, wear and damage fell in stripes and wedges, one value per triangle
-                var uvs = new List<Vector4>();
-                for (int ch = 0; ch < 8; ch++)
+                float h = toMast.MultiplyPoint3x4(v).y;
+                low = Mathf.Min(low, h);
+                high = Mathf.Max(high, h);
+            }
+            int own = ByHeight(low);
+            int last = ByHeight(high);
+            if (own == last) return own;
+            var group = GetComponentInChildren<LODGroup>(true);
+            for (int sec = own; sec <= last; sec++)
+            {
+                Mesh m = mesh;
+                if (sec > own) m = ClipMastAtHeight(mesh, toMast, sec == 0 ? cutMid : cutTop, true);
+                if (sec < last)
                 {
-                    if (!mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord0 + ch)) continue;
-                    mesh.GetUVs(ch, uvs);
-                    if (uvs.Count == v.Length) m.SetUVs(ch, uvs);
+                    Mesh below = ClipMastAtHeight(m, toMast, sec == -1 ? cutMid : cutTop, false);
+                    if (m != mesh) Destroy(m);
+                    m = below;
                 }
-                var col = mesh.colors32; if (col.Length == v.Length) m.colors32 = col;
-                m.subMeshCount = subs;
-                var ranges = new MeshLodRange[subs, levels];
-                for (int sub = 0; sub < subs; sub++)
-                {
-                    var all = new List<int>();
-                    for (int lod = 0; lod < levels; lod++)
-                    {
-                        ranges[sub, lod] = new MeshLodRange((uint)all.Count, (uint)lists[sec, sub, lod].Count);
-                        all.AddRange(lists[sec, sub, lod]);
-                    }
-                    m.SetIndices(all, MeshTopology.Triangles, sub);
-                }
-                if (levels > 1)
-                {
-                    m.lodCount = levels;
-                    m.lodSelectionCurve = mesh.lodSelectionCurve;
-                    var row = new MeshLodRange[levels];
-                    for (int sub = 0; sub < subs; sub++)
-                    {
-                        for (int lod = 0; lod < levels; lod++) row[lod] = ranges[sub, lod];
-                        m.SetLods(row, sub);
-                    }
-                }
-                m.RecalculateBounds();
+                m.name = mesh.name + "_part" + (sec + 1);
+                fractureMeshes.Add(m);
                 if (sec == own) { mf.sharedMesh = m; continue; }
-                var go = new GameObject($"{t.name}_Part{sec}");
+                if (m.vertexCount == 0) continue;
+                var go = new GameObject($"{t.name}_Part{sec + 1}");
                 go.layer = t.gameObject.layer;
-                go.transform.SetParent(pivotOf(sec - 1), false);
+                go.transform.SetParent(pivotOf(sec), false);
                 go.transform.SetPositionAndRotation(t.position, t.rotation);
                 Vector3 ps = go.transform.parent.lossyScale;
                 go.transform.localScale = Vector3.Scale(t.lossyScale, new Vector3(1f / ps.x, 1f / ps.y, 1f / ps.z));
@@ -911,7 +886,7 @@ namespace SailingGame.Ship
                 if (group != null) AddToLods(group, r, nr);
             }
             cutMeshes++;
-            return own - 1;
+            return own;
         }
 
         /// <summary>A new renderer drawn at the same LOD levels as the one it was cut from.</summary>
@@ -967,8 +942,6 @@ namespace SailingGame.Ship
             HideRigOf(i, p);
             UpdateRopes();
             // (the masthead pennant hangs on the topmost part from the start, PivotAt: it goes with it)
-            Vector3 carrier = rb != null ? rb.GetPointVelocity(p.pivot.position) : Vector3.zero;
-            HitEffects.Instance?.Splinters(p.pivot.position, parent.TransformDirection(d), carrier, splinters / 2);
             MastFell?.Invoke(this, p.pivot.position);
             Debug.Log($"[Masts] {name}: {masts[i].name} {(part == PartTopmast ? "topmast" : "topgallant mast")} shot away", this);
         }

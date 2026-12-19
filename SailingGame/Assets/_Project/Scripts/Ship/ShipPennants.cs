@@ -151,7 +151,8 @@ namespace SailingGame.Ship
             public float due;             // time since it was last moved, s (#253)
             // ensign (#207): its halyard — the hoist lashed along it from the peak, the line on down to the taffrail
             public bool halyard;
-            public Vector3 halyardFoot;   // the spanker's clew + LeechGap (or on the taffrail), in the ship's space
+            public bool halyardOnSpars;
+            public Vector3 halyardFoot;   // in the mast's space along the leech, otherwise in the ship's space
             public int gaffSail = -1;     // ensign: its gaff sail (the spanker) in ShipSails
             public Vector3 g0, g1, g2, g3;   // ...its corners (tack, throat, peak, clew), the ship's space
             public Mesh ropeMesh;
@@ -277,9 +278,6 @@ namespace SailingGame.Ship
             // (SailShapeJob.Gaff), and the belly moves them < 0.15 m (the spanker stays in her middle line, no frame)
             var hullA = GetComponent<ShipHull>();
             bow = hullA != null && hullA.bowSign < 0f ? -1f : 1f;
-            Vector3 aft = transform.TransformDirection(Vector3.back * bow) * LeechGap;
-            Vector3 peak = space.TransformPoint(gaff.p2) + aft;
-            Vector3 clew = space.TransformPoint(gaff.p3) + aft;
             float throatZ = transform.InverseTransformPoint(space.TransformPoint(gaff.p1)).z;
             // Its mast: the one nearest the throat along the ship (as ShipMasts gives the spanker its mast)
             int best = -1;
@@ -292,6 +290,12 @@ namespace SailingGame.Ship
             }
             if (best < 0) return null;
             var m = masts.masts[best];
+            // The imported sail's frame carries the actual gaff and boom: its
+            // corners are those spars' ends and take the halyard directly.
+            float leechGap = m.lowerSpars != null && space == m.lowerSpars ? 0f : LeechGap;
+            Vector3 aft = transform.TransformDirection(Vector3.back * bow) * leechGap;
+            Vector3 peak = space.TransformPoint(gaff.p2) + aft;
+            Vector3 clew = space.TransformPoint(gaff.p3) + aft;
             var hull = GetComponent<ShipHull>();
             float shipLength = hull != null && hull.Length > 1f ? hull.Length : 50f;
             float length = shipLength * ensignLength;
@@ -307,7 +311,7 @@ namespace SailingGame.Ship
             p.g2 = transform.InverseTransformPoint(space.TransformPoint(gaff.p2));
             p.g3 = transform.InverseTransformPoint(space.TransformPoint(gaff.p3));
             Build(p, "Ensign", m.pivot, peak, m.pivot.rotation, EnsignDesign(nation));
-            BuildHalyard(p, peak, clew, hull);
+            BuildHalyard(p, peak, clew, hull, leechGap);
             return p;
         }
 
@@ -316,14 +320,16 @@ namespace SailingGame.Ship
         /// halyard — the hoist runs from the gaff's peak down along it and the line goes on to the taffrail, under the peak
         /// at the stern. Found by a ray down onto her own colliders; none: the deck + the bulwark. The fly stays free.
         /// </summary>
-        void BuildHalyard(Pennant p, Vector3 peakWS, Vector3 clewWS, ShipHull hull)
+        void BuildHalyard(Pennant p, Vector3 peakWS, Vector3 clewWS, ShipHull hull, float leechGap)
         {
+            Transform mast = p.mast.pivot;
             // along the leech, to the clew (the boom's end), if the hoist fits on it; else down to the taffrail as before
             Vector3 clewL = transform.InverseTransformPoint(clewWS);
             if (Vector3.Distance(peakWS, clewWS) >= p.width + 0.5f)
             {
-                p.halyardFoot = clewL;
-                Debug.Log($"[Pennants] {name}: ensign halyard along the spanker's leech, {LeechGap:F1} m abaft it, from the peak {transform.InverseTransformPoint(peakWS)} to the clew {clewL}");
+                p.halyardOnSpars = true;
+                p.halyardFoot = mast.InverseTransformPoint(clewWS);
+                Debug.Log($"[Pennants] {name}: ensign halyard along the spanker's leech, {leechGap:F1} m abaft it, from the peak {transform.InverseTransformPoint(peakWS)} to the clew {clewL}");
                 MakeHalyardRope(p);
                 return;
             }
@@ -378,7 +384,7 @@ namespace SailingGame.Ship
 
         /// <summary>The halyard's foot, world: the spanker's clew (or the taffrail).</summary>
         Vector3 HalyardFoot(Pennant p) =>
-            transform.TransformPoint(p.halyardFoot);
+            (p.halyardOnSpars ? p.mast.pivot : transform).TransformPoint(p.halyardFoot);
 
         /// <summary>
         /// #209: the way the ensign's hoist stands, foot to peak, world (no halyard: plumb). Every column of the cloth
@@ -389,22 +395,22 @@ namespace SailingGame.Ship
         /// </summary>
         Vector3 HoistUp(Pennant p) => p.halyard ? (p.pos[0] - HalyardFoot(p)).normalized : Vector3.up;
 
-        /// <summary>The halyard as a thin tube from the hoist's foot to the taffrail (its own mesh, ship space).</summary>
+        /// <summary>The exposed halyard as a thin tube, drawn from the hoist to the foot.</summary>
         void WriteHalyard(Pennant p, Vector3 fromWS)
         {
             const int Sides = 6;
             const float Radius = 0.03f;
-            Vector3 toWS = HalyardFoot(p);
-            Vector3 axis = (toWS - fromWS).normalized;
+            Vector3 foot = HalyardFoot(p);
+            Vector3 axis = (foot - fromWS).normalized;
             Vector3 u = Vector3.Cross(axis, Mathf.Abs(axis.y) < 0.9f ? Vector3.up : Vector3.right).normalized;
             Vector3 v = Vector3.Cross(axis, u);
             var toLocal = p.rope.transform.worldToLocalMatrix;
             for (int k = 0; k < Sides; k++)
             {
-                float a = k * Mathf.PI * 2f / Sides;
-                Vector3 o = (u * Mathf.Cos(a) + v * Mathf.Sin(a)) * Radius;
-                p.ropeVerts[k] = toLocal.MultiplyPoint3x4(fromWS + o);
-                p.ropeVerts[k + Sides] = toLocal.MultiplyPoint3x4(toWS + o);
+                float angle = k * Mathf.PI * 2f / Sides;
+                Vector3 offset = (u * Mathf.Cos(angle) + v * Mathf.Sin(angle)) * Radius;
+                p.ropeVerts[k] = toLocal.MultiplyPoint3x4(fromWS + offset);
+                p.ropeVerts[k + Sides] = toLocal.MultiplyPoint3x4(foot + offset);
             }
             p.ropeMesh.vertices = p.ropeVerts;
             p.ropeMesh.RecalculateBounds();

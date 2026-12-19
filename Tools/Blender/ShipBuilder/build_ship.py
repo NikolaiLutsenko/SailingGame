@@ -1306,6 +1306,7 @@ for mname in ("Fore", "Main", "Mizzen"):
 # mizzen boom and gaff
 mz = M["Mizzen"]; lower = masts["Mizzen"][0]; head1 = masts["Mizzen"][5]
 LAT = mz.get("lateen")
+spanker_bundle = None
 if LAT:
     # lateen mizzen (shape: the yard's ends [keel px, z] off the rigged profile, HMS Ajax 1765): no boom, no gaff; the
     # yard crosses the mast on its fore side (a little to port, clear of it) and the fore-and-aft sail is set aft of
@@ -1323,9 +1324,10 @@ if LAT:
     # where it crosses the mast (fraction along the yard from its fore end)
     _mpx = M["Mizzen"]["x_px"]
     t_c = min(0.8, max(0.1, (_mpx - LAT["fwd"][0]) / (LAT["aft"][0] - LAT["fwd"][0])))
-    sb2 = spar_bm(llen * (1 - t_c) * 0.85, [0.15, 0.35, 0.4, 0.3, 0.12], segs=8, along="X", start=llen * (t_c + 0.04))
-    sb2.transform(_Wl @ Ml @ Matrix.Translation((0, 0, -0.35)))
-    new_obj("Sail_Mizzen_Spanker", sb2, ["Sail"], parent=lower)
+    if mz.get("spanker_bundle", True):
+        sb2 = spar_bm(llen * (1 - t_c) * 0.85, [0.15, 0.35, 0.4, 0.3, 0.12], segs=8, along="X", start=llen * (t_c + 0.04))
+        sb2.transform(_Wl @ Ml @ Matrix.Translation((0, 0, -0.35)))
+        spanker_bundle = new_obj("Sail_Mizzen_Spanker", sb2, ["Sail"], parent=lower)
     blen = (stern_px(TP["taffrail_z"]) - _mpx) * SK - 1.2       # the clew sheeted aft, where a boom's end would be
 else:
     # optional measured "boom_z" / "gaff_z" (m above the keel bottom, off the rigged profile) and "gaff_angle" (deg
@@ -1341,8 +1343,9 @@ else:
     glen = mz["gaff"][0] * KIT
     gaff = new_obj("Gaff_Mizzen", spar_bm(glen, taper(mz["gaff"][1], mz["gaff"][2]), segs=8, along="X"),
                    ["YardWood"], parent=lower, loc=(0, 0.5, _gz), rot=(0, math.radians(-mz.get("gaff_angle", 40)), math.radians(90)))
-    sb2 = spar_bm(glen * 0.85, [0.15, 0.35, 0.4, 0.3, 0.12], segs=8, along="X", start=0.6)
-    new_obj("Sail_Mizzen_Spanker", sb2, ["Sail"], parent=gaff, loc=(0, 0, -0.35))
+    if mz.get("spanker_bundle", True):
+        sb2 = spar_bm(glen * 0.85, [0.15, 0.35, 0.4, 0.3, 0.12], segs=8, along="X", start=0.6)
+        spanker_bundle = new_obj("Sail_Mizzen_Spanker", sb2, ["Sail"], parent=gaff, loc=(0, 0, -0.35))
 
 # bowsprit
 bs = M["Bowsprit"]
@@ -1410,16 +1413,18 @@ stay_sail("Jib", 3, mast="Fore")
 stay_sail("FlyingJib", 6, mast="Fore")
 stay_sail("MainTopmastStaysail", 4, head_t=0.82, mast="Main")
 stay_sail("MizzenStaysail", 2, head_t=0.544, mast="Mizzen")
+spanker = {"name": "Spanker", "kind": "Gaff", "mast": "Mizzen"}
+if spanker_bundle is not None:
+    spanker["furled"] = spanker_bundle.name
 if LAT:      # tack low on the mast, throat where the yard crosses it, peak near the yard's after end, clew sheeted aft
     _ml = masts["Mizzen"][0]
     _lat_pt = lambda t: pf.lerp(pa, t)
-    RIG["sails"].append({"name": "Spanker", "kind": "Gaff", "mast": "Mizzen", "furled": "Sail_Mizzen_Spanker",
-                         "p": v3(wpos(_ml, (0, 0.9, 3.95))) + v3(_lat_pt(t_c + 0.02) + Vector((-xoff, 0.3, -0.3))) +
-                              v3(_lat_pt(0.95) + Vector((-xoff, 0, -0.25))) + v3(wpos(_ml, (0, 0.5 + blen * 0.93, 3.9)))})
+    spanker["p"] = (v3(wpos(_ml, (0, 0.9, 3.95))) + v3(_lat_pt(t_c + 0.02) + Vector((-xoff, 0.3, -0.3))) +
+                    v3(_lat_pt(0.95) + Vector((-xoff, 0, -0.25))) + v3(wpos(_ml, (0, 0.5 + blen * 0.93, 3.9))))
 else:
-    RIG["sails"].append({"name": "Spanker", "kind": "Gaff", "mast": "Mizzen", "furled": "Sail_Mizzen_Spanker",
-                         "p": v3(wpos(boom, (0.4, 0, 0.35))) + v3(wpos(gaff, (0.3, 0, -0.25))) +
-                              v3(wpos(gaff, (glen * 0.95, 0, -0.2))) + v3(wpos(boom, (blen * 0.93, 0, 0.3)))})
+    spanker["p"] = (v3(wpos(boom, (0.4, 0, 0.35))) + v3(wpos(gaff, (0.3, 0, -0.25))) +
+                    v3(wpos(gaff, (glen * 0.95, 0, -0.2))) + v3(wpos(boom, (blen * 0.93, 0, 0.3))))
+RIG["sails"].append(spanker)
 
 # running rigging: lifts and braces of each yard in their own object (they follow the yard when it is braced round);
 # bobstays static

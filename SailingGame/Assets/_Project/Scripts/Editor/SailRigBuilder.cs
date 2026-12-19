@@ -99,7 +99,14 @@ namespace SailingGame.EditorTools
             public int alongAxis = 1, upAxis = 2;
         }
 
-        public static void Build(GameObject ship, ShipHull hull, RudderSpec rudderSpec = null, CannonSpec cannonSpec = null)
+        public class HelmSpec
+        {
+            public Vector3 wheelAxle, tiller;
+            public float aftGunStation;
+        }
+
+        public static void Build(GameObject ship, ShipHull hull, RudderSpec rudderSpec = null, CannonSpec cannonSpec = null,
+                                 HelmSpec helmSpec = null)
         {
             var root = ship.transform;
             float bow = hull.bowSign;
@@ -200,18 +207,10 @@ namespace SailingGame.EditorTools
             // ---------- fore-and-aft furled sails: remaining sail pieces above the deck, grouped by touching cells
             var clusters = ClusterSailIslands(islands, hull.deckY + 0.5f);
 
-            // ---------- gaskets go with their bundle (they disappear when the sail is set)
+            // The painted-on bundles have been replaced by live furled canvas.
+            // Their separate gasket loops no longer have anything to wrap around.
             foreach (var isl in islands)
-            {
-                if (isl.used || !IsMat(isl, GasketMaterial) || Mathf.Max(isl.Size.x, Mathf.Max(isl.Size.y, isl.Size.z)) > 8f) continue;
-                var cell = CellOf(isl.Center);
-                foreach (var y in yards)
-                    if (Near(y.bundleCells, cell) && isl.Center.x > y.xMin - 0.5f && isl.Center.x < y.xMax + 0.5f)
-                    { y.bundle.Add(isl); isl.used = true; break; }
-                if (isl.used) continue;
-                foreach (var c in clusters)
-                    if (Near(c.cells, cell)) { c.islands.Add(isl); isl.used = true; break; }
-            }
+                if (IsMat(isl, GasketMaterial)) isl.used = true;
 
             // ---------- the rest of each yard: wood, iron bands, blocks, ropes lying along it
             foreach (var isl in islands)
@@ -417,17 +416,18 @@ namespace SailingGame.EditorTools
             // looked at; set from the bundles alone they stood off their stays, centred where the rope runs to one side).
             // In 3D: the ropes are the long edges of the rope meshes (a stay joined with other ropes into one piece is still
             // found), merged into straight lines; the spars are the long thin wood pieces. MECHANICS.md M7.4
-            SetForeAftOnRigging(islands, sails, bundleOf, mastFs, cx, bow);
+            var mizzenStructure = SetForeAftOnRigging(islands, sails, bundleOf, mastFs, cx, bow);
 
 
             // ---------- rudder: cut out by triangles (the blade touches the sternpost along the hinge)
             if (rudderSpec != null && sources.Count > 0) BuildRudder(ship, hull, sources, rudderSpec, generated);
+            bool hasTiller = helmSpec != null && BuildImportedHelm(ship, islands, helmSpec, generated);
 
             // ---------- cannons: barrel + carriage of every gun become one object that can recoil
-            BuildCannons(ship, hull, islands, cannonSpec ?? new CannonSpec(), generated);
+            BuildCannons(ship, hull, islands, cannonSpec ?? new CannonSpec(), generated, hasTiller ? helmSpec : null);
 
             // ---------- masts: cut above the deck, so they can be shot away (the yards move under them)
-            BuildMasts(ship, hull, islands, masts, pivots, rigRoot, generated, yardRopes);
+            BuildMasts(ship, hull, islands, masts, pivots, rigRoot, generated, yardRopes, sails, mizzenStructure);
 
             // ---------- the spanker's mast: its heap lies against the mast's axis (as VictoryRigBuilder), MECHANICS.md M7.4
             var shipMasts = ship.GetComponent<ShipMasts>();
@@ -435,6 +435,7 @@ namespace SailingGame.EditorTools
             {
                 if (sl.kind != ShipSails.SailKind.Gaff) continue;
                 float best = 3f;
+                Transform sparFrame = null;
                 if (shipMasts != null)
                     foreach (var m in shipMasts.masts)
                     {
@@ -446,14 +447,29 @@ namespace SailingGame.EditorTools
                         if (d >= best) continue;
                         best = d;
                         sl.onMast = true; sl.mastFoot = foot; sl.mastHead = head;
+                        sparFrame = m.lowerSpars;
                     }
+                if (sparFrame != null)
+                {
+                    Matrix4x4 toFrame = sparFrame.worldToLocalMatrix * root.localToWorldMatrix;
+                    sl.frame = sparFrame;
+                    sl.p0 = toFrame.MultiplyPoint3x4(sl.p0);
+                    sl.p1 = toFrame.MultiplyPoint3x4(sl.p1);
+                    sl.p2 = toFrame.MultiplyPoint3x4(sl.p2);
+                    sl.p3 = toFrame.MultiplyPoint3x4(sl.p3);
+                    sl.mastFoot = toFrame.MultiplyPoint3x4(sl.mastFoot);
+                    sl.mastHead = toFrame.MultiplyPoint3x4(sl.mastHead);
+                }
                 if (sl.onMast) Debug.Log($"Rig: {sl.name} on its mast, luff {best:0.00} m off the axis");
                 else Debug.LogError($"Rig: {sl.name}: no mast within 3 m of its luff; its furled heap will hang off the luff");
             }
 
             // ---------- the model without the cut-out pieces
+            var ropeMaterial = sources.Find(s => s.matName.EndsWith("_Rope_02", System.StringComparison.Ordinal))?.material;
             foreach (var s in sources)
             {
+                if (ropeMaterial != null && IsCannonBreeching(s.matName))
+                    s.filter.GetComponent<MeshRenderer>().sharedMaterial = ropeMaterial;
                 foreach (var isl in s.islands)
                     if (isl.used) foreach (int t in isl.triStarts) s.removed[t / 3] = true;
                 if (System.Array.IndexOf(s.removed, true) < 0) continue;
@@ -534,6 +550,48 @@ namespace SailingGame.EditorTools
             if (rudder == null) rudder = ship.AddComponent<ShipRudder>();
             rudder.pivot = pivot;
             Debug.Log($"Rudder: {count} triangles cut out, hinge {Vector3.Distance(bottom, top):F1} m.");
+        }
+
+        static bool BuildImportedHelm(GameObject ship, List<Island> islands, HelmSpec spec, List<Mesh> generated)
+        {
+            var wheelParts = new List<Island>();
+            Island tiller = null;
+            foreach (var island in islands)
+            {
+                if (island.used || !island.src.matName.Contains("WoodPlain_02")) continue;
+                Bounds b = island.bounds;
+                Vector3 fromAxle = b.center - spec.wheelAxle;
+                bool inWheel = Mathf.Abs(fromAxle.x) + b.extents.x <= 0.97f &&
+                    Mathf.Abs(fromAxle.y) + b.extents.y <= 0.93f && b.min.z >= spec.wheelAxle.z - 0.14f &&
+                    b.max.z <= spec.wheelAxle.z + 0.16f;
+                bool onAxle = Mathf.Abs(fromAxle.x) + b.extents.x < 0.17f &&
+                    Mathf.Abs(fromAxle.y) + b.extents.y < 0.22f && fromAxle.z < 0f && fromAxle.z > -0.33f &&
+                    b.max.z >= spec.wheelAxle.z;
+                // The feet and broad supports are deck-mounted.
+                if ((inWheel || onAxle) && (b.min.y > spec.wheelAxle.y - 0.85f || b.size.x < 0.2f))
+                    wheelParts.Add(island);
+                if (Vector3.Distance(b.center, spec.tiller) < 0.16f && b.size.z > 3.8f && b.size.x < 0.4f)
+                    tiller = island;
+            }
+
+            if (wheelParts.Count > 0)
+            {
+                foreach (var island in wheelParts) island.used = true;
+                var wheel = ship.AddComponent<ShipHelmWheel>();
+                wheel.wheel = MakePart(ship.transform, "HelmWheel", wheelParts, spec.wheelAxle, Quaternion.identity, generated);
+            }
+            else Debug.LogError($"[HelmWheel] {ship.name}: no imported wheel found.");
+
+            var rudder = ship.GetComponent<ShipRudder>();
+            if (tiller == null || rudder == null || rudder.pivot == null)
+            {
+                Debug.LogError($"[HelmWheel] {ship.name}: the tiller could not be attached to the rudder pivot.");
+                return false;
+            }
+            tiller.used = true;
+            MakePart(rudder.pivot, "Tiller", new List<Island> { tiller }, Vector3.zero, Quaternion.identity, generated);
+            Debug.Log($"[HelmWheel] {ship.name}: {wheelParts.Count} wheel pieces; tiller attached to the rudder.");
+            return true;
         }
 
         // ------------------------------------------------------------------ helpers
@@ -670,7 +728,7 @@ namespace SailingGame.EditorTools
             return v;
         }
 
-        static void SetForeAftOnRigging(List<Island> islands, List<ShipSails.Sail> sails, Dictionary<ShipSails.Sail, List<Vector3>> bundleOf,
+        static List<Island> SetForeAftOnRigging(List<Island> islands, List<ShipSails.Sail> sails, Dictionary<ShipSails.Sail, List<Vector3>> bundleOf,
                                         List<float> mastFs, float cx, float bow)
         {
             // Ropes: long edges merged into lines
@@ -704,7 +762,8 @@ namespace SailingGame.EditorTools
             }
             ropes.RemoveAll(l => l.Len < 4f);
             // Spars: long thin wood pieces
-            var spars = new List<Line3>();
+            var spars = new List<(Line3 line, Island island)>();
+            var mizzenStructure = new List<Island>();
             foreach (var isl in islands)
             {
                 if (!isl.src.matName.Contains("Wood")) continue;
@@ -720,7 +779,7 @@ namespace SailingGame.EditorTools
                     wid = Mathf.Max(wid, Vector3.Distance(q, mn + ax * t));
                 }
                 if (t1 - t0 < 4f || wid > 0.3f) continue;
-                spars.Add(new Line3 { a = mn + ax * t0, b = mn + ax * t1 });
+                spars.Add((new Line3 { a = mn + ax * t0, b = mn + ax * t1 }, isl));
             }
             float F(Vector3 p) => p.z * bow;
             float foreF = mastFs[0];
@@ -735,19 +794,36 @@ namespace SailingGame.EditorTools
                 {
                     // Gaff and boom: the spars off the mast toward the peak and the clew; the corners at their ends
                     Line3? gaff = null, boom = null;
+                    Island gaffIsland = null, boomIsland = null;
                     float bestG = 2f, bestB = 2.5f;
-                    foreach (var s in spars)
+                    foreach (var (s, island) in spars)
                     {
                         if (Mathf.Abs(s.Dir.y) > 0.8f) continue;                                // a mast, not a spar
                         Vector3 near = Mathf.Abs(F(s.a) - F(sl.p1)) < Mathf.Abs(F(s.b) - F(sl.p1)) ? s.a : s.b;
                         Vector3 far = near == s.a ? s.b : s.a;
                         if (F(far) > F(near) - 3f) continue;                                    // runs aft from the mast
                         float g = Vector3.Distance(near, sl.p1) + Vector3.Distance(far, sl.p2) * 0.5f;
-                        if (g < bestG + 2f && Vector3.Distance(near, sl.p1) < bestG) { bestG = Vector3.Distance(near, sl.p1); gaff = new Line3 { a = near, b = far }; }
-                        if (Vector3.Distance(near, sl.p0) < bestB && Mathf.Abs(near.y - sl.p0.y) < 2f) { bestB = Vector3.Distance(near, sl.p0); boom = new Line3 { a = near, b = far }; }
+                        if (g < bestG + 2f && Vector3.Distance(near, sl.p1) < bestG)
+                        {
+                            bestG = Vector3.Distance(near, sl.p1);
+                            gaff = new Line3 { a = near, b = far };
+                            gaffIsland = island;
+                        }
+                        if (Vector3.Distance(near, sl.p0) < bestB && Mathf.Abs(near.y - sl.p0.y) < 2f)
+                        {
+                            bestB = Vector3.Distance(near, sl.p0);
+                            boom = new Line3 { a = near, b = far };
+                            boomIsland = island;
+                        }
                     }
                     if (gaff.HasValue) { sl.p1 = gaff.Value.a; sl.p2 = gaff.Value.b; }
                     if (boom.HasValue) { sl.p0 = boom.Value.a; sl.p3 = boom.Value.b; }
+                    foreach (var island in new[] { gaffIsland, boomIsland })
+                    {
+                        if (island == null || island.used) continue;
+                        island.used = true;
+                        mizzenStructure.Add(island);
+                    }
                     if (gaff.HasValue && boom.HasValue) Debug.Log($"Rig: {sl.name} on its gaff ({gaff.Value.Len:0.0} m) and boom ({boom.Value.Len:0.0} m)");
                     else Debug.LogError($"Rig: {sl.name}: gaff {(gaff.HasValue ? "found" : "not found")}, boom {(boom.HasValue ? "found" : "not found")}");
                     continue;
@@ -798,7 +874,7 @@ namespace SailingGame.EditorTools
                 sl.p2.x = (np0.x + np1.x) * 0.5f;
                 string foot = "";
                 // a spar under its foot (a staysail boom): the clew on it
-                foreach (var s in spars)
+                foreach (var (s, _) in spars)
                 {
                     if (Mathf.Abs(s.Dir.y) > 0.3f) continue;
                     float tc = Vector3.Dot(sl.p2 - s.a, s.Dir);
@@ -812,6 +888,7 @@ namespace SailingGame.EditorTools
                 }
                 Debug.Log($"Rig: {sl.name} on its stay ({st.Len:0.0} m, {Mathf.Abs(st.a.x - cx):0.00}/{Mathf.Abs(st.b.x - cx):0.00} m off the centreline), tack moved {Vector3.Distance(moved0, np0):0.00} m{foot}");
             }
+            return mizzenStructure;
         }
 
         static Vector2 PrincipalAxis(List<Vector2> pts, Vector2 mean)

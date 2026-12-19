@@ -184,11 +184,23 @@ namespace SailingGame.Ship
             public SparVertex(int a, int b, float t) { this.a = a; this.b = b; this.t = t; }
         }
 
-        static Mesh ClipSpar(Mesh source, Vector3[] vertices, float[] side, Vector3 normal, bool outer)
+        // The imported mast's faces span its break planes. Clip their edges before
+        // either half moves. The fracture face at the foot is shown by ShipMasts.
+        public static Mesh ClipMastAtHeight(Mesh source, Matrix4x4 toMast, float height, bool above)
+        {
+            Vector3[] vertices = source.vertices;
+            var side = new float[vertices.Length];
+            for (int i = 0; i < vertices.Length; i++)
+                side[i] = toMast.MultiplyPoint3x4(vertices[i]).y - height;
+            return ClipSpar(source, vertices, side, above ? Vector3.down : Vector3.up, above, false);
+        }
+
+        static Mesh ClipSpar(Mesh source, Vector3[] vertices, float[] side, Vector3 normal, bool outer, bool closeFace = true)
         {
             int subs = source.subMeshCount;
             int levels = Mathf.Max(1, source.lodCount);
             var corners = new List<SparVertex>();
+            var cornerIndices = new Dictionary<(int, int), int>();
             var polygon = new List<SparVertex>(4);
             var cutRim = new List<SparVertex>();
             var indices = new List<int>[subs, levels];
@@ -210,19 +222,24 @@ namespace SailingGame.Ship
                             {
                                 var edge = new SparVertex(last, next, side[last] / (side[last] - side[next]));
                                 polygon.Add(edge);
-                                if (lod == 0) cutRim.Add(edge);
+                                if (closeFace && lod == 0) cutRim.Add(edge);
                             }
                             if (nextIn) polygon.Add(new SparVertex(next, next, 0f));
                             last = next;
                         }
                         if (polygon.Count < 3) continue;
-                        int start = corners.Count;
-                        corners.AddRange(polygon);
+                        int start = AddCorner(polygon[0]);
+                        int previous = AddCorner(polygon[1]);
                         for (int j = 1; j + 1 < polygon.Count; j++)
                         {
-                            dst.Add(start);
-                            dst.Add(start + j);
-                            dst.Add(start + j + 1);
+                            int next = AddCorner(polygon[j + 1]);
+                            if (start != previous && previous != next && start != next)
+                            {
+                                dst.Add(start);
+                                dst.Add(previous);
+                                dst.Add(next);
+                            }
+                            previous = next;
                         }
                     }
                 }
@@ -310,6 +327,18 @@ namespace SailingGame.Ship
             }
             result.RecalculateBounds();
             return result;
+
+            int AddCorner(SparVertex v)
+            {
+                if (v.t <= 0f) v = new SparVertex(v.a, v.a, 0f);
+                else if (v.t >= 1f) v = new SparVertex(v.b, v.b, 0f);
+                var key = (Mathf.Min(v.a, v.b), Mathf.Max(v.a, v.b));
+                if (cornerIndices.TryGetValue(key, out int index)) return index;
+                index = corners.Count;
+                corners.Add(v);
+                cornerIndices.Add(key, index);
+                return index;
+            }
         }
 
         bool IsBowspritSail(ShipSails.Sail sail)

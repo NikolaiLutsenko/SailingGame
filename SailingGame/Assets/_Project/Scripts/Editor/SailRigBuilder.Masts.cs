@@ -42,7 +42,8 @@ namespace SailingGame.EditorTools
         static float MastHash(int i) => Mathf.Repeat(Mathf.Sin(i * 12.9898f + 3.1f) * 43758.5453f, 1f);
 
         static void BuildMasts(GameObject ship, ShipHull hull, List<Island> islands, List<List<Yard>> masts,
-                               List<Transform> pivots, Transform rigRoot, List<Mesh> generated, List<YardRope> yardRopes)
+                               List<Transform> pivots, Transform rigRoot, List<Mesh> generated, List<YardRope> yardRopes,
+                               List<ShipSails.Sail> sails, List<Island> mizzenStructure)
         {
             int count = masts.Count;
             var axis = new Vector2[count];       // (x, z) of each mast
@@ -60,6 +61,18 @@ namespace SailingGame.EditorTools
             bool IsRope(Island i) => i.src.matName.Contains("Rope");
             bool IsSail(Island i) => i.src.matName.Contains(SailMaterial);
             bool Tall(Island i) => i.Size.y > 3f && i.Size.x < 1.5f && i.Size.z < 1.5f;
+            var jibLuffs = new List<Line3>();
+            var mizzenSpars = new List<Line3>();
+            foreach (var sail in sails)
+            {
+                if (sail.name == "Jib" || sail.name == "FlyingJib")
+                    jibLuffs.Add(new Line3 { a = sail.p0, b = sail.p1 });
+                if (sail.kind == ShipSails.SailKind.Gaff)
+                {
+                    mizzenSpars.Add(new Line3 { a = sail.p1, b = sail.p2 });
+                    mizzenSpars.Add(new Line3 { a = sail.p0, b = sail.p3 });
+                }
+            }
 
             // The lower mast standing up through the deck gives the true axis
             for (int mi = 0; mi < count; mi++)
@@ -79,36 +92,99 @@ namespace SailingGame.EditorTools
                 b.min.z > axis[mi].y - MastColumnAlong && b.max.z < axis[mi].y + MastColumnAlong &&
                 b.min.x > axis[mi].x - MastColumnAcross && b.max.x < axis[mi].x + MastColumnAcross;
 
+            bool IsMastPlatform(Island island, int mast)
+            {
+                if (!island.src.matName.Contains("Plank") || island.Size.y > 0.4f || island.Size.x < 1.25f)
+                    return false;
+                // An aft lip or crosspiece can protrude beyond the narrow mast column.
+                return Mathf.Abs(island.Center.x - axis[mast].x) < 0.35f &&
+                    Mathf.Abs(island.bounds.min.z - axis[mast].y) < MastColumnAlong + 0.25f &&
+                    Mathf.Abs(island.bounds.max.z - axis[mast].y) < MastColumnAlong + 0.25f;
+            }
+
+            bool IsFixedHelm(Island island)
+            {
+                // The imported wheel and its stand sit directly abaft the mizzen.
+                // Their upper handles overlap the mast and standing-rig search bounds.
+                if (count == 0 || !island.src.matName.Contains("WoodPlain_02")) return false;
+                Bounds b = island.bounds;
+                Vector2 mizzen = axis[count - 1];
+                float aft = (mizzen.y - b.center.z) * hull.bowSign;
+                return aft - b.extents.z >= 1.2f && aft + b.extents.z <= 2.3f &&
+                    Mathf.Abs(b.center.x - mizzen.x) + b.extents.x <= 1.1f &&
+                    b.min.y >= 2.85f && b.max.y <= 4.95f;
+            }
+
+            bool IsFixedDeckRope(Island island) => IsRope(island) &&
+                (island.src.matName.Contains("CannonRope") ||
+                 (island.bounds.max.y < hull.deckY + 5.5f && island.Size.z > 8f));
+
+            var shroudLines = new List<(Line3 line, int mast)>();
+            foreach (var island in islands)
+            {
+                if (island.used || !IsRope(island) || IsFixedDeckRope(island) || island.Size.y < 3.5f) continue;
+                var source = island.src;
+                foreach (int triangle in island.triStarts)
+                for (int edge = 0; edge < 3; edge++)
+                {
+                    Vector3 low = source.local[source.tris[triangle + edge]];
+                    Vector3 high = source.local[source.tris[triangle + (edge + 1) % 3]];
+                    if (low.y > high.y) (low, high) = (high, low);
+                    if (high.y - low.y < 3.5f) continue;
+                    for (int mi = 0; mi < count; mi++)
+                    {
+                        if (low.y > breakY[mi] + 3.5f || Mathf.Abs(low.x - axis[mi].x) < 1.4f ||
+                            Mathf.Abs(high.x - axis[mi].x) > 1.3f || Mathf.Abs(high.z - axis[mi].y) > 1.8f) continue;
+                        shroudLines.Add((new Line3 { a = low, b = high }, mi));
+                        break;
+                    }
+                }
+            }
+
+            int ShroudFittingOwner(Island island)
+            {
+                bool rung = IsRope(island) && island.Size.y <= 0.75f && island.Size.x <= 5f && island.Size.z <= 2f;
+                if (!rung && (island.Size.x > 0.9f || island.Size.y > 0.9f || island.Size.z > 0.9f)) return -1;
+                foreach (var (line, mast) in shroudLines)
+                {
+                    if (island.bounds.min.y < breakY[mast] + 2f ||
+                        Mathf.Abs(island.Center.x - axis[mast].x) < 0.7f) continue;
+                    if (TouchesShroud(island.Center, line)) return mast;
+                    if (!rung) continue;
+                    foreach (int vertex in IslandVertices(island))
+                        if (TouchesShroud(island.src.local[vertex], line)) return mast;
+                }
+                return -1;
+
+                bool TouchesShroud(Vector3 p, Line3 line)
+                {
+                    float along = Vector3.Dot(p - line.a, line.Dir);
+                    return along > 0f && along < line.Len && OffLine(line, p) < 0.42f;
+                }
+            }
+
             var wreck = new List<Island>[count];
             var tops = new float[count];
             for (int mi = 0; mi < count; mi++) { wreck[mi] = new List<Island>(); tops[mi] = breakY[mi]; }
-            int cutTris = 0;
 
             // ---- 1. What falls: the mast through the cut (triangles above it) and every piece in the mast's column above it
             foreach (var isl in islands)
             {
-                if (isl.used || IsSail(isl)) continue;
-                var s = isl.src;
+                if (isl.used || IsSail(isl) || IsRope(isl) || IsFixedHelm(isl) || ShroudFittingOwner(isl) >= 0) continue;
                 for (int mi = 0; mi < count; mi++)
                 {
                     float by = breakY[mi];
-                    if (!IsRope(isl) && Tall(isl) && Mathf.Abs(isl.Center.z - axis[mi].y) < MastColumnAlong &&
+                    if (Tall(isl) && Mathf.Abs(isl.Center.z - axis[mi].y) < MastColumnAlong &&
                         Mathf.Abs(isl.Center.x - axis[mi].x) < 1f && isl.bounds.min.y < by && isl.bounds.max.y > by)
                     {
-                        var part = new Island { src = s, bounds = isl.bounds };
-                        foreach (int t in isl.triStarts)
-                        {
-                            if (s.removed[t / 3]) continue;
-                            float cy = (s.local[s.tris[t]].y + s.local[s.tris[t + 1]].y + s.local[s.tris[t + 2]].y) / 3f;
-                            if (cy <= by) continue;
-                            part.triStarts.Add(t);
-                            s.removed[t / 3] = true;
-                        }
-                        if (part.triStarts.Count > 0) { wreck[mi].Add(part); cutTris += part.triStarts.Count; }
+                        // Keep the whole shaft here and remove it from the static import.
+                        // Its long triangles must be cut through the pivot, not assigned by their centre.
+                        wreck[mi].Add(isl);
+                        isl.used = true;
                         tops[mi] = Mathf.Max(tops[mi], isl.bounds.max.y);
                         break;
                     }
-                    if (InColumn(isl.bounds, mi) && isl.bounds.min.y > by + 1f)
+                    if (isl.bounds.min.y > by + 1f && (InColumn(isl.bounds, mi) || IsMastPlatform(isl, mi)))
                     {
                         wreck[mi].Add(isl);
                         isl.used = true;
@@ -136,22 +212,45 @@ namespace SailingGame.EditorTools
             // (blocks on a stay) — only pieces entirely up in the air, so nothing on deck goes with them.
             var rigging = new Dictionary<int, List<Island>>();
             var riggingCells = new Dictionary<int, HashSet<Vector3Int>>();
+            var jibLeads = new List<Island>();
+            var mizzenLeads = new List<Island>();
             for (int pass = 0; pass < 2; pass++)
             {
                 foreach (var isl in islands)
                 {
-                    if (isl.used || IsSail(isl) || isl.bounds.max.y < hull.deckY + 1.5f) continue;
+                    if (isl.used || IsSail(isl) || IsFixedHelm(isl) || IsFixedDeckRope(isl) ||
+                        isl.bounds.max.y < hull.deckY + 1.5f) continue;
+                    bool isRope = IsRope(isl);
+                    int shroudOwner = ShroudFittingOwner(isl);
+                    if (!isRope && shroudOwner < 0 &&
+                        (isl.bounds.min.y < hull.deckY + 4.5f || isl.Size.x > 1.2f || isl.Size.y > 1.2f || isl.Size.z > 1.2f))
+                        continue;
                     if (pass == 1 && isl.bounds.min.y < hull.deckY + 3f) continue;
-                    int mask = 0;
+                    // Imported gaff and boom leads start well abaft the mast's column.
+                    if (pass == 0 && IsRope(isl) && IsMizzenLead(isl, mizzenSpars))
+                    {
+                        mizzenLeads.Add(isl);
+                        isl.used = true;
+                        continue;
+                    }
+                    int mask = shroudOwner >= 0 ? 1 << shroudOwner : 0;
                     foreach (int v in IslandVertices(isl))
                     {
                         Vector3 p = isl.src.local[v];
                         var c = Cell3(p);
                         for (int mi = 0; mi < count; mi++)
                             if ((mask & (1 << mi)) == 0 && p.y > breakY[mi] + 0.3f && Near3(cells[mi], c)) mask |= 1 << mi;
-                        if (pass == 1)
+                        if (pass == 1 && shroudOwner < 0)
                             foreach (var kv in riggingCells)
                                 if ((mask & kv.Key) != kv.Key && Near3(kv.Value, c)) mask |= kv.Key;
+                    }
+                    // The imported aft leads run down to the deck from the jib's
+                    // stay, so they can miss both the mast and the elevated rigging pass.
+                    if (pass == 0 && mask == 0 && IsRope(isl) && IsAftJibLead(isl, jibLuffs, hull.bowSign))
+                    {
+                        jibLeads.Add(isl);
+                        isl.used = true;
+                        continue;
                     }
                     if (mask == 0) continue;
                     if (!rigging.TryGetValue(mask, out var list)) { rigging[mask] = list = new List<Island>(); }
@@ -171,17 +270,52 @@ namespace SailingGame.EditorTools
                 var pivot = new GameObject($"Mast{mi + 1}").transform;
                 pivot.SetParent(rigRoot, false);
                 pivot.localPosition = new Vector3(axis[mi].x, breakY[mi], axis[mi].y);
-                MakePart(pivot, "Wreck", wreck[mi], Vector3.zero, Quaternion.identity, generated);
+                var wreckObject = MakePart(pivot, "Wreck", wreck[mi], Vector3.zero, Quaternion.identity, generated);
+                if (wreckObject.TryGetComponent(out MeshFilter wreckFilter) && wreckFilter.sharedMesh.bounds.min.y < 0f)
+                {
+                    var source = wreckFilter.sharedMesh;
+                    var stumpMesh = ShipMasts.ClipMastAtHeight(source, Matrix4x4.identity, 0f, false);
+                    var movingMesh = ShipMasts.ClipMastAtHeight(source, Matrix4x4.identity, 0f, true);
+                    stumpMesh.name = pivot.name + "_Stump";
+                    movingMesh.name = source.name;
+                    generated.Remove(source);
+                    generated.Add(stumpMesh);
+                    generated.Add(movingMesh);
+                    wreckFilter.sharedMesh = movingMesh;
+
+                    var stump = new GameObject(pivot.name + "_Stump");
+                    stump.transform.SetParent(rigRoot, false);
+                    stump.transform.localPosition = pivot.localPosition;
+                    stump.AddComponent<MeshFilter>().sharedMesh = stumpMesh;
+                    stump.AddComponent<MeshRenderer>().sharedMaterials = wreckObject.GetComponent<MeshRenderer>().sharedMaterials;
+                    Object.DestroyImmediate(source);
+                }
                 string prefix = $"Mast{mi + 1}_Yard";
                 foreach (var y in pivots)
                     if (y.name.StartsWith(prefix)) y.SetParent(pivot, true);
                 foreach (var y in masts[mi]) tops[mi] = Mathf.Max(tops[mi], y.y);
+                Transform lowerSpars = null;
+                if (mi == count - 1 && mizzenStructure.Count > 0)
+                    lowerSpars = MakePart(pivot, "MizzenSpars", mizzenStructure, Vector3.zero, Quaternion.identity, generated);
                 mastObjects[mi] = new ShipMasts.Mast
                 {
-                    name = pivot.name, pivot = pivot, length = tops[mi] - breakY[mi], rigging = new List<GameObject>(),
+                    name = pivot.name, pivot = pivot, length = tops[mi] - breakY[mi],
+                    lowerSpars = lowerSpars, rigging = new List<GameObject>(),
                 };
             }
             int ropes = 0;
+            if (jibLeads.Count > 0)
+            {
+                var leads = MakePart(rigRoot, "JibLeads", jibLeads, Vector3.zero, Quaternion.identity, generated);
+                mastObjects[0].rigging.Add(leads.gameObject);
+                Debug.Log($"[Masts] {ship.name}: {jibLeads.Count} imported aft jib leads");
+            }
+            if (mizzenLeads.Count > 0)
+            {
+                var leads = MakePart(rigRoot, "MizzenLeads", mizzenLeads, Vector3.zero, Quaternion.identity, generated);
+                mastObjects[count - 1].rigging.Add(leads.gameObject);
+                Debug.Log($"[Masts] {ship.name}: {mizzenLeads.Count} imported mizzen leads");
+            }
             foreach (var kv in rigging)
             {
                 string name = "Rigging";
@@ -243,7 +377,44 @@ namespace SailingGame.EditorTools
             for (int mi = 0; mi < count; mi++)
                 Debug.Log($"Masts: Mast{mi + 1} cut at {breakY[mi] - hull.deckY:F1} m above the deck, {mastObjects[mi].length:F1} m above the cut, " +
                           $"{wreck[mi].Count} pieces, {mastObjects[mi].rigging.Count} rigging groups");
-            Debug.Log($"Masts: {count} masts, {cutTris} mast triangles cut, {ropes} rigging ropes, {ropesFollowing} ropes follow the yards ({ropeEntries.Count} objects).");
+            Debug.Log($"Masts: {count} masts, {ropes} rigging ropes, {ropesFollowing} ropes follow the yards ({ropeEntries.Count} objects).");
+        }
+
+        static bool IsAftJibLead(Island rope, List<Line3> luffs, float bow)
+        {
+            if (rope.Size.y < 1.3f || rope.Size.z < 1f || luffs.Count == 0) return false;
+            Vector3 high = Vector3.down * float.MaxValue, low = Vector3.up * float.MaxValue;
+            foreach (int vertex in IslandVertices(rope))
+            {
+                Vector3 p = rope.src.local[vertex];
+                if (p.y > high.y) high = p;
+                if (p.y < low.y) low = p;
+            }
+            if ((high.z - low.z) * bow < 1f) return false;
+            foreach (var luff in luffs)
+            {
+                float along = Vector3.Dot(high - luff.a, luff.Dir);
+                if (along >= -0.5f && along <= luff.Len && OffLine(luff, high) < 0.5f) return true;
+            }
+            return false;
+        }
+
+        static bool IsMizzenLead(Island rope, List<Line3> spars)
+        {
+            if (rope.Size.y < 1.5f || spars.Count == 0) return false;
+            float highY = rope.bounds.max.y - 0.12f;
+            foreach (int vertex in IslandVertices(rope))
+            {
+                Vector3 p = rope.src.local[vertex];
+                if (p.y < highY) continue;
+                foreach (var spar in spars)
+                {
+                    float along = Vector3.Dot(p - spar.a, spar.Dir);
+                    if (along >= 0.6f * spar.Len && along <= spar.Len + 0.25f && OffLine(spar, p) < 0.55f)
+                        return true;
+                }
+            }
+            return false;
         }
     }
 }

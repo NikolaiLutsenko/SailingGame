@@ -28,6 +28,7 @@ CBUFFER_START(UnityPerMaterial)
     half _AODirt;               // crevices are dirtier (darker albedo)
     // Hull planking at the waterline: wet dark wood, weed below, a little salt above
     half _HullWet;              // 0 = not hull planking
+    half _MastRime;             // how much clear-weather rime reaches the shaded side of a mast
     float _WaterlineY;          // ship space
     half _WetHeight;
     half _WetDarken;
@@ -352,7 +353,7 @@ void ApplyShipFrost(inout SurfaceData s, half upWS, float3 shipPos, float viewDi
     {
         half rope = step(5.5, _DetailSlice) * step(_DetailScale, 0.35);   // Rope: Hessian, the finest scale
         half c = rope > 0.5 ? _ShipFrost.x : lerp(_ShipFrost.y, _ShipFrost.x, saturate(upWS * 2.5 - 1.0))
-                                             * max(_ShipFrost.w, smoothstep(0.1, 0.5, upWS));   // soft: thin round spars
+                          * max(max(_ShipFrost.w, _MastRime), smoothstep(0.1, 0.5, upWS));   // soft: thin round spars
                                                                                               // rolling made a sharp line crawl
         // Hull planking: none under water or in the wet spray band above it (M14.3)
         c *= _HullWet > 0.5 ? smoothstep(_WetHeight, _WetHeight + 0.5, shipPos.y - _WaterlineY) : 1.0;

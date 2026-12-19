@@ -36,7 +36,8 @@ namespace SailingGame.EditorTools
             public Broadside side;
         }
 
-        static void BuildCannons(GameObject ship, ShipHull hull, List<Island> islands, CannonSpec spec, List<Mesh> generated)
+        static void BuildCannons(GameObject ship, ShipHull hull, List<Island> islands, CannonSpec spec, List<Mesh> generated,
+                                 HelmSpec helmSpec)
         {
             bool HasMat(Island i, string[] names)
             {
@@ -138,6 +139,8 @@ namespace SailingGame.EditorTools
             barrels.Sort((x, y) => (y.breech.z * hull.bowSign).CompareTo(x.breech.z * hull.bowSign)); // bow first
             var result = new List<Cannon>();
             var perSide = new int[3];
+            var rudder = helmSpec != null ? ship.GetComponent<ShipRudder>() : null;
+            var aftGuns = helmSpec != null ? new List<Cannon>(2) : null;
             foreach (var br in barrels)
             {
                 string name = $"Cannon_{br.side}_{++perSide[(int)br.side]:00}";
@@ -146,17 +149,152 @@ namespace SailingGame.EditorTools
                 pivot.localPosition = br.breech;
                 pivot.localRotation = Quaternion.LookRotation(br.dir, Vector3.up);
                 var gun = MakePart(pivot, "Gun", br.parts, Vector3.zero, Quaternion.identity, generated);
-                result.Add(new Cannon
+                var cannon = new Cannon
                 {
                     name = name, pivot = pivot, gun = gun, length = br.length, muzzleRadius = br.muzzleRadius, side = br.side,
-                });
+                };
+                result.Add(cannon);
+                if (aftGuns != null && br.side != Broadside.Other &&
+                    Mathf.Abs(br.breech.z - helmSpec.aftGunStation) < 0.5f &&
+                    Mathf.Abs(br.breech.y - helmSpec.tiller.y) < 0.55f)
+                    aftGuns.Add(cannon);
             }
 
             var comp = ship.GetComponent<ShipCannons>();
             if (comp == null) comp = ship.AddComponent<ShipCannons>();
             comp.cannons = result.ToArray();
+            if (aftGuns != null)
+            {
+                if (aftGuns.Count == 2 && aftGuns[0].side != aftGuns[1].side && rudder != null)
+                {
+                    Vector3 firstAt = aftGuns[0].pivot.localPosition;
+                    Vector3 secondAt = aftGuns[1].pivot.localPosition;
+                    ClearTillerSweep(hull, rudder, aftGuns[0], aftGuns[1]);
+                    MoveAftGunRopes(hull, root, islands, generated, aftGuns[0], firstAt, aftGuns[1], secondAt);
+                }
+                else Debug.LogError($"[HelmWheel] {ship.name}: did not find the two opposed aft guns for tiller clearance.");
+            }
             Debug.Log($"Cannons: {result.Count} guns (port {perSide[0]}, starboard {perSide[1]}, other {perSide[2]}), " +
                       $"{carriagePieces} carriage pieces, barrel length {barrels[0].length:F2} m.");
+        }
+
+        static bool IsCannonBreeching(string material) =>
+            material.EndsWith("_CannonRope", System.StringComparison.Ordinal);
+
+        static void MoveAftGunRopes(ShipHull hull, Transform root, List<Island> islands, List<Mesh> generated,
+                                    Cannon first, Vector3 firstAt, Cannon second, Vector3 secondAt)
+        {
+            Material rope = null;
+            foreach (var island in islands)
+                if (island.src.matName.EndsWith("_Rope_02", System.StringComparison.Ordinal))
+                {
+                    rope = island.src.material;
+                    break;
+                }
+            var firstParts = new List<Island>();
+            var secondParts = new List<Island>();
+            foreach (var island in islands)
+            {
+                if (island.used || !IsCannonBreeching(island.src.matName)) continue;
+                Vector3 p = island.Center;
+                if (Mathf.Abs(p.z - (firstAt.z + secondAt.z) * 0.5f) > 1.36f ||
+                    p.y < firstAt.y - 1.05f || p.y > firstAt.y + 0.36f) continue;
+                bool onFirstSide = (p.x - hull.centerX) * (firstAt.x - hull.centerX) >= 0f;
+                (onFirstSide ? firstParts : secondParts).Add(island);
+                island.used = true;
+                if (rope != null) island.src.material = rope;
+            }
+            Move(first, firstAt, firstParts);
+            Move(second, secondAt, secondParts);
+
+            void Move(Cannon gun, Vector3 home, List<Island> parts)
+            {
+                if (parts.Count == 0)
+                {
+                    Debug.LogWarning($"[HelmWheel] {hull.name}: no breeching ropes found for {gun.name}.");
+                    return;
+                }
+                var rig = MakePart(root, gun.name + "_Breeching", parts, Vector3.zero, Quaternion.identity, generated);
+                rig.localPosition = gun.pivot.localPosition - home;
+                Debug.Log($"[HelmWheel] {hull.name}: moved {parts.Count} breeching pieces with {gun.name}.");
+            }
+        }
+
+        static void ClearTillerSweep(ShipHull hull, ShipRudder rudder, Cannon first, Cannon second)
+        {
+            float bow = hull.bowSign;
+            float station = Mathf.Min(first.pivot.localPosition.z * bow - TillerClearance(hull, first.gun, rudder),
+                second.pivot.localPosition.z * bow - TillerClearance(hull, second.gun, rudder));
+            foreach (var gun in new[] { first, second })
+            {
+                Vector3 at = gun.pivot.localPosition;
+                float shift = at.z * bow - station;
+                at.z = station * bow;
+                gun.pivot.localPosition = at;
+                Debug.Log($"[HelmWheel] {hull.name}: {gun.name} moved {shift:F2} m aft to station {at.z:F2}.");
+            }
+        }
+
+        static float TillerClearance(ShipHull hull, Transform gun, ShipRudder rudder)
+        {
+            Transform ship = hull.transform;
+            var tiller = rudder.pivot.Find("Tiller").GetComponent<MeshFilter>();
+            Matrix4x4 hingeToShip = ship.worldToLocalMatrix * rudder.pivot.localToWorldMatrix;
+            Matrix4x4 tillerToHinge = rudder.pivot.worldToLocalMatrix * tiller.transform.localToWorldMatrix;
+            Vector3[] tillerVertices = tiller.sharedMesh.vertices;
+            float minY = float.PositiveInfinity, maxY = float.NegativeInfinity;
+            for (int step = -6; step <= 6; step++)
+            {
+                float angle = rudder.maxAngle * step / 6f;
+                Matrix4x4 pose = hingeToShip * Matrix4x4.Rotate(Quaternion.AngleAxis(angle, Vector3.up)) * tillerToHinge;
+                foreach (var vertex in tillerVertices)
+                {
+                    float y = pose.MultiplyPoint3x4(vertex).y;
+                    minY = Mathf.Min(minY, y);
+                    maxY = Mathf.Max(maxY, y);
+                }
+            }
+            minY -= 0.06f;
+            maxY += 0.06f;
+
+            Matrix4x4 toShip = ship.worldToLocalMatrix * gun.localToWorldMatrix;
+            Mesh mesh = gun.GetComponent<MeshFilter>().sharedMesh;
+            Vector3[] vertices = mesh.vertices;
+            for (int i = 0; i < vertices.Length; i++) vertices[i] = toShip.MultiplyPoint3x4(vertices[i]);
+
+            Vector3 stock = ship.InverseTransformPoint(rudder.pivot.position);
+            Vector3 stockUp = ship.InverseTransformDirection(rudder.pivot.up);
+            float tan = Mathf.Tan(rudder.maxAngle * Mathf.Deg2Rad);
+            // Leave clearance around the timber at the height of the sweep.
+            // Wheels and the lower carriage can safely sit underneath it.
+            const float edgeClearance = 0.27f;
+            float shift = 0f;
+            foreach (var point in vertices) Consider(point);
+            int[] triangles = mesh.triangles;
+            for (int i = 0; i + 2 < triangles.Length; i += 3)
+            {
+                ConsiderEdge(vertices[triangles[i]], vertices[triangles[i + 1]]);
+                ConsiderEdge(vertices[triangles[i + 1]], vertices[triangles[i + 2]]);
+                ConsiderEdge(vertices[triangles[i + 2]], vertices[triangles[i]]);
+            }
+            return shift;
+
+            void Consider(Vector3 point)
+            {
+                if (point.y < minY - 0.0001f || point.y > maxY + 0.0001f) return;
+                Vector3 axle = stock + stockUp * ((point.y - stock.y) / stockUp.y);
+                float inner = Mathf.Max(0f, Mathf.Abs(point.x - axle.x) - edgeClearance);
+                shift = Mathf.Max(shift, (point.z - axle.z) * hull.bowSign - inner / tan);
+            }
+
+            void ConsiderEdge(Vector3 a, Vector3 b)
+            {
+                float height = b.y - a.y;
+                if (Mathf.Abs(height) < 0.0001f) return;
+                float low = (minY - a.y) / height, high = (maxY - a.y) / height;
+                if (low > 0f && low < 1f) Consider(Vector3.LerpUnclamped(a, b, low));
+                if (high > 0f && high < 1f) Consider(Vector3.LerpUnclamped(a, b, high));
+            }
         }
 
         /// <summary>Main direction of a point cloud (power iteration on the covariance).</summary>
