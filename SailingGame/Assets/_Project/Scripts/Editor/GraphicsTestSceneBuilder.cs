@@ -226,9 +226,36 @@ namespace SailingGame.EditorTools
             hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "V2_Side", "V2_Board" }, maxAboveDeck = 3f },
         };
 
+        // Santisima Trinidad 2 (#270, Tools/Blender/ShipBuilder/import_santisima_2.py, ShipProjects/Santisima_Trinidad_2): a
+        // finished model of the same ship, cut into the nodes of our rig; origin at the waterline amidships, the keel 7.6 m
+        // below it. The user, 2026-12-20: the numbers of our Trinidad, but every gun of the model (138); the deck's height
+        // is the model's own
+        const string Trinidad2Folder = "Assets/_Project/Art/Ships/SantisimaTrinidad2";
+        static readonly ShipProfile Trinidad2 = new ShipProfile
+        {
+            name = "SantisimaTrinidad2",
+            title = "Santísima Trinidad 2 (1769)",
+            nation = Nation.Spain,
+            shipOfTheLine = true,
+            note = "Іспанський велетень: інша модель, ті самі характеристики, 138 гармат.",
+            modelPath = Trinidad2Folder + "/SantisimaTrinidad2.gltf",
+            generatedFolder = Trinidad2Folder + "/Generated",
+            materialFolder = "Assets/_Project/Materials/Ships/SantisimaTrinidad2",
+            texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",   // shared textures
+            draft = 7.6f, freeboardToDeck = 7.65f,
+            centerOfMassBelowWaterline = 3.9f,
+            buoyancyFollowsHeel = true,
+            crewMax = 1050,
+            hullToughness = 1.7f, rigToughness = 1.5f,
+            hullHP = 3600f,
+            buildRig = (ship, hull) => VictoryRigBuilder.Build(ship, hull, Trinidad2Folder + "/SantisimaTrinidad2.rig.json",
+                                                               Trinidad2Folder + "/SantisimaTrinidad2_LOD.gltf", Trinidad2Folder + "/Generated"),
+            hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "T2_Side" }, maxAboveDeck = 3f },
+        };
+
         static ShipProfile Profile = Frigate;
         /// <summary>Every ship of the game, in the order of the choice window; the first one is the default.</summary>
-        static ShipProfile[] AllShips => new[] { Frigate, Victory, Trinidad, Richard, Ajax, VictoryV2 };   // (the old Victory first: the arena takes the first title with its word)
+        static ShipProfile[] AllShips => new[] { Frigate, Victory, Trinidad, Richard, Ajax, VictoryV2, Trinidad2 };   // (the old Victory and Trinidad first: the arena takes the first title with its word)
         public const string GameScenePath = "Assets/_Project/Scenes/Game.unity";
         /// <summary>Aim overlay and spray materials: made once per scene build (every ship refers to the same ones).</summary>
         static bool sharedMaterialsMade;

@@ -482,6 +482,10 @@ namespace SailingGame.Ship
             new Spots { ship = "SantisimaTrinidad", zMin = -30.15f, scale = 0.8f, topScale = 0.55f, mastSide = 0.68f,
                 masts = new[] { new OnMast(true, true, 0f, 0.1f), new OnMast(true, true, 0f, 0.1f), new OnMast(true, true, 0f, 0.15f) },
                 hull = new[] { new Vector3(4.5f, 9.1f, 26.7f), new Vector3(-4.5f, 9.1f, 26.7f) } },
+            // Santisima Trinidad 2 (#270): the two posts at the ends of the beakhead bulkhead; her tops have no rail, as Victory V2's
+            new Spots { ship = "SantisimaTrinidad2", zMin = -32.25f, scale = 0.8f, topScale = 0.55f, mastSide = 0.74f, topIn = 0.6f, topDrop = 1.21f,
+                masts = new[] { new OnMast(true, true), new OnMast(true, true), new OnMast(true, true, 0f, 0.1f) },
+                hull = new[] { new Vector3(5.49f, 10.55f, 29.3f), new Vector3(-5.49f, 10.55f, 29.3f) } },
             // Bon Homme Richard: the rail cap of the beakhead bulkhead, each side of the bowsprit. Issue #105 (2026-12-12):
             // heights as drawn, WL 5.44 m - the cap 14.23 m above the keel (y 7.09 -> 8.85), the measured rudder reaches
             // 21.41 m aft under the WL (zMin -21.2 -> -21.41; HMS Ajax -21.33 is near: found by shipClass)
