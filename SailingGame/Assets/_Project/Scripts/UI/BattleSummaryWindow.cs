@@ -96,7 +96,9 @@ namespace SailingGame.UI
 
         static string OutcomeUa(int o) => o switch { 1 => "ПЕРЕМОГА", -1 => "ПОРАЗКА", 2 => "ВОРОГ ВТІК", -2 => "ТИ ВТІК", _ => "" };
 
-        void OnGUI()
+        void Awake() => SailingGame.Core.GuiPainter.Add(this, () => battle != null && battle.Outcome != 0, DrawGui);
+
+        void DrawGui()   // OnGUI, only while there is something to draw (#250)
         {
             using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.BattleSummaryWindow");   // #250: IMGUI is drawn inside the render pipeline
             if (battle == null || battle.Outcome == 0 || ShipSelectWindow.IsOpen || CaptainBuilderWindow.IsOpen) return;

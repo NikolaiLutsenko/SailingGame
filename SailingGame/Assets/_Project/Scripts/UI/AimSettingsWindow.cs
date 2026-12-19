@@ -59,7 +59,9 @@ namespace SailingGame.UI
             section.normal.textColor = Gold;
         }
 
-        void OnGUI()
+        void Awake() => SailingGame.Core.GuiPainter.Add(this, () => open, DrawGui);
+
+        void DrawGui()   // OnGUI, only while there is something to draw (#250)
         {
             using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.AimSettingsWindow");   // #250: IMGUI is drawn inside the render pipeline
             if (!open) return;

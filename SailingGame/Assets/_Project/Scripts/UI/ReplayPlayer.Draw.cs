@@ -49,7 +49,9 @@ namespace SailingGame.UI
             GUI.color = was;
         }
 
-        void OnGUI()
+        void Awake() => SailingGame.Core.GuiPainter.Add(this, () => listOpen || live, DrawGui);
+
+        void DrawGui()   // OnGUI, only while there is something to draw (#250)
         {
             using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.ReplayPlayer");   // #250: IMGUI is drawn inside the render pipeline
             if (!listOpen && !live) return;
