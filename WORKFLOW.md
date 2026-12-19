@@ -102,29 +102,6 @@
 ## Після push або pull
 
 - Передкомітні перевірки: один логічний коміт, короткий заголовок англійською, у тілі причина, зміни й відповідні пункти M… або `Mechanics: none`. Файли, які Unity лише перезберегла, включай тільки за проханням.
-- **Згенеровані ассети не в git (#261).** Усе, що пишуть будівники й бейкери (матеріали в `Materials/` і `Materials/Ships/`, `Art/Islands/Generated/`, `Art/Ships/*/Generated/`, листя флори й `IslandSliceMeans.txt` у `Shaders/Resources/`, `Settings/GraphicsTestPost.asset`, `Game.unity`), лежить в `.gitignore` і відновлюється `CreateBatch` та `PerfBuild`. Нове, що генерує код, пиши в окрему теку `Generated/` і одразу вноси її в `.gitignore`; вручну створене не клади в ці теки. Помітив у `git status` змінений відстежуваний ассет після білда — це помилка: спершу `git diff`, потім відкат або розслідування, а не коміт чи тихе ігнорування. Як перейти з локальною роботою — [нижче](#перехід-на-ассети-поза-git-261).
+- **Згенеровані ассети не в git (#261).** Усе, що пишуть будівники й бейкери (матеріали в `Materials/` і `Materials/Ships/`, `Art/Islands/Generated/`, `Art/Ships/*/Generated/`, листя флори й `IslandSliceMeans.txt` у `Shaders/Resources/`, `Settings/GraphicsTestPost.asset`, `Game.unity`), лежить в `.gitignore` і відновлюється `CreateBatch` та `PerfBuild`. Нове, що генерує код, пиши в окрему теку `Generated/` і одразу вноси її в `.gitignore`; вручну створене не клади в ці теки. Помітив у `git status` змінений відстежуваний ассет після білда — це помилка: спершу `git diff`, потім відкат або розслідування, а не коміт чи тихе ігнорування.
 - Після успішного `git push` перевір закриття issue й заповни [ченджлог](#ченджлог), якщо пуш додав нове. Покажи користувачеві рівень і текст.
 - Після успішного `git pull` покажи записи High і Medium від колеги з часу попереднього pull або скажи, що їх немає. Потім збери гру за [навичкою build](.claude/skills/build/SKILL.md).
-
-### Перехід на ассети поза git (#261)
-
-Хто має локальну роботу на момент першого `git pull` після #261. Тека: корінь репозиторію, Git Bash. Ці файли після pull git видаляє з диска, а `CreateBatch` створює їх заново. Вручну в них нічого не правилось: усе, що дає код, живе в будівниках.
-
-```sh
-P=SailingGame/Assets/_Project
-G="$P/Materials/*.mat $P/Materials/*.mat.meta $P/Materials/Ships $P/Materials/Ships.meta \
-$P/Art/Islands/Generated $P/Art/Islands/Generated.meta \
-$P/Art/Ships/SantisimaTrinidad/Generated $P/Art/Ships/SantisimaTrinidad/Generated.meta \
-$P/Shaders/Resources/FloraLeafFan.mat* $P/Shaders/Resources/FloraLeafPandanus.mat* \
-$P/Shaders/Resources/FloraLeafCasuarina.mat* $P/Shaders/Resources/FloraGrassTuft.mat* \
-$P/Shaders/Resources/IslandSliceMeans.txt* $P/Settings/GraphicsTestPost.asset* $P/Scenes/VictoryTest.unity*"
-```
-
-1. **Закрий Unity й гру.** Нічого не комітити з цих шляхів. Свою роботу (код, документи, свої нові файли) закоміть або `git stash` як звичайно.
-2. **Свої файли в цих теках.** Якщо ти створив там щось, чого не робить код, — перенеси в теку, що не в `.gitignore`, до кроку 3. `VictoryTest.unity` потрібна — скопіюй її поза репозиторій: pull видалить її з диска.
-3. **Відкинь Unity-перезбережене в цих шляхах** (воно відновиться): `git restore --staged --worktree -- $G`.
-4. **`git pull`.** Файли зникнуть із диска. Це очікувано.
-5. **Конфлікт «deleted by them» у цих шляхах** (бо ти їх комітив локально): `git rm -r --cached -q -- $G`, потім `git commit --no-edit`.
-6. **Відновлення:** `CreateBatch`, потім повний `BuildBatch` — команди й лок у [навичці `build`](.claude/skills/build/SKILL.md) (пункт «Згенеровані ассети не в git»).
-7. **Перевірка:** `git status` не має показувати змінених відстежуваних ассетів. Є — не комітити, розібратися (`git diff`) і написати в задачу #261.
-
