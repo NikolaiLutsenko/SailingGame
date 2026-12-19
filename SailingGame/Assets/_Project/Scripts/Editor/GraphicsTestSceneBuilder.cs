@@ -1061,12 +1061,13 @@ namespace SailingGame.EditorTools
             void SetFloat(string name, float v) { var p = so.FindProperty(name); if (p != null) p.floatValue = v; else Debug.LogWarning($"URP field {name} not found"); }
             void SetInt(string name, int v) { var p = so.FindProperty(name); if (p != null) p.intValue = v; else Debug.LogWarning($"URP field {name} not found"); }
 
-            // 3 cascades to 1000 m (MECHANICS.md -> M15.2), fading from 500 m. Give the middle cascade up to 220 m.
-            SetFloat("m_ShadowDistance", 1000f);
+            // 4 cascades to 1200 m (#265, M15.2): 48 / 144 / 420 / 1200 m; the sails take the sun's shadow from this map
+            // (the local per-ship maps are gone)
+            SetFloat("m_ShadowDistance", 1200f);
             SetFloat("m_CascadeBorder", 0.5f);
-            SetInt("m_ShadowCascadeCount", 3);
-            var split3 = so.FindProperty("m_Cascade3Split");
-            if (split3 != null) split3.vector2Value = new Vector2(0.10f, 0.22f);
+            SetInt("m_ShadowCascadeCount", 4);
+            var split4 = so.FindProperty("m_Cascade4Split");
+            if (split4 != null) split4.vector3Value = new Vector3(0.04f, 0.12f, 0.35f);
             SetInt("m_MainLightShadowmapResolution", 2048);
             // soft shadows High: Medium (−0.1 ms of GPU) streaked the tree shadows on the slopes (2026-12-10, the user;
             // MECHANICS.md -> M15.2)

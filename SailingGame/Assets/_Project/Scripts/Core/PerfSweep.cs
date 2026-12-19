@@ -840,7 +840,7 @@ namespace SailingGame.Core
             }
 
             // #250: the sun's shadows as far as before #202 (300 m, then 500 m; now 1000 m), and without the ships' own
-            // sail shadow maps (LocalSailShadow) - what the longer reach costs the main thread in shadow casters
+            // sail shadow maps (gone in #265) - what the longer reach costs the main thread in shadow casters
             if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urpS)
             {
                 float wasDist = urpS.shadowDistance, wasBorder = urpS.cascadeBorder;
@@ -854,7 +854,6 @@ namespace SailingGame.Core
                 Reach("shadowDist300", 300f, new Vector2(0.167f, 0.4f), 0.108f);
                 Reach("shadowDist500", 500f, new Vector2(0.1f, 0.24f), 0.2f);
             }
-            list.Add(new Step { name = "localSailShadows", off = () => LocalSailShadow.SweepOff = true, on = () => LocalSailShadow.SweepOff = false });
 
             // PLAN_Perf step 5: SSAO (a renderer feature: needs its own depth-normals pass of the whole scene) off, at half
             // resolution, and MSAA 2× instead of 4× — read through reflection, a diagnostic only

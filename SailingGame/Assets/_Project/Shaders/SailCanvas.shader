@@ -17,8 +17,6 @@ Shader "SailingGame/SailCanvas"
     Properties
     {
         _Color ("Canvas Colour", Color) = (0.86, 0.81, 0.71, 1)
-        [HideInInspector] _LocalSailShadowMap ("Local sail shadow", 2D) = "black" {}
-        [HideInInspector] _LocalSailShadowFarMap ("Local sail shadow, lower resolution", 2D) = "black" {}
         _PanelWidth ("Panel Width (m)", Range(0.3, 1.2)) = 0.6
         _Dirt ("Weather Stains", Range(0, 1)) = 0.15
         _Translucency ("Light Through The Cloth", Range(0, 1)) = 0.45
@@ -324,13 +322,7 @@ Shader "SailingGame/SailCanvas"
             #include "WeatherFog.hlsl"
             #include "NightGlow.hlsl"
 
-            TEXTURE2D_SHADOW(_LocalSailShadowMap);
-            TEXTURE2D_SHADOW(_LocalSailShadowFarMap);
-            float4x4 _LocalSailWorldToShadow;
-            float4x4 _LocalSailFarWorldToShadow;
-            float4 _LocalSailShadowParams; // local blend weight, one texel in UV, inverse width in metres, shadow strength
-            float4 _LocalSailShadowDetail; // far map texel in UV, resolution blend weight
-            float _LocalSailShadowCameraEnabled;
+            float _SailNoGlobalShadow;   // #265: 1 = the sails take no sun shadow from the global map (the lowest shadow setting)
 
             half FilterCanvasShadow(TEXTURE2D_SHADOW_PARAM(atlas, atlasSampler), float3 center,
                                     float3 sa, float3 sb, float2 lower, float2 upper)
@@ -347,28 +339,11 @@ Shader "SailingGame/SailCanvas"
                 return sum / 32.0;
             }
 
-            bool TrySampleLocalCanvasShadow(TEXTURE2D_SHADOW_PARAM(atlas, atlasSampler), float4x4 worldToShadow,
-                                            float texel, float3 lifted, float3 tangent, float3 bitangent, out half lit)
-            {
-                lit = 1.0h;
-                float3 uvz = mul(worldToShadow, float4(lifted, 1.0)).xyz;
-                float radius = _ShadowSoftness * 1.1;
-                float edge = radius * _LocalSailShadowParams.z + texel;
-                if (any(uvz.xy <= edge) || any(uvz.xy >= 1.0 - edge) || uvz.z <= 0.0 || uvz.z >= 1.0)
-                    return false;
-
-                float3 sa = mul((float3x3)worldToShadow, tangent) * radius;
-                float3 sb = mul((float3x3)worldToShadow, bitangent) * radius;
-                float2 inset = (texel * 0.5).xx;
-                lit = FilterCanvasShadow(TEXTURE2D_SHADOW_ARGS(atlas, atlasSampler),
-                                         uvz, sa, sb, inset, 1.0 - inset);
-                return true;
-            }
-
             #if defined(_MAIN_LIGHT_SHADOWS) || defined(_MAIN_LIGHT_SHADOWS_CASCADE)
             half SampleCanvasShadow(int cascade, float3 lifted, float3 tangent, float3 bitangent,
                                     float filterTexels)
             {
+                if (_SailNoGlobalShadow > 0.5) return 1.0h;
                 float4x4 worldToShadow = _MainLightWorldToShadow[cascade];
                 float3 center = mul(worldToShadow, float4(lifted, 1.0)).xyz;
                 float2 texel = _MainLightShadowmapSize.xy;
@@ -722,8 +697,7 @@ Shader "SailingGame/SailCanvas"
                 #if defined(_MAIN_LIGHT_SHADOWS) || defined(_MAIN_LIGHT_SHADOWS_CASCADE)
                 shadowFade = smoothstep(0.0, 1.0, GetMainLightShadowFade(posWS));
                 #endif
-                float availableLocalWeight = _LocalSailShadowCameraEnabled * _LocalSailShadowParams.x;
-                [branch] if (shadowFade < 1.0h || availableLocalWeight > 0.0)
+                [branch] if (shadowFade < 1.0h)
                 {
                     float3 towardSun = light.direction;
                     float planeFilter = saturate(shadowDepth) * smoothstep(0.25, 0.6, abs(sideL));
@@ -737,30 +711,8 @@ Shader "SailingGame/SailCanvas"
                     float3 planeStep = towardSun * (planeFilter * invIncidence);
                     float3 tangent = ta - planeStep * dot(baseN, ta);
                     float3 bitangent = tb - planeStep * dot(baseN, tb);
-                    half localWeight = 0.0h;
-                    half localShadow = 1.0h;
-                    [branch] if (availableLocalWeight > 0.0)
-                    {
-                        float detailBlend = _LocalSailShadowDetail.y;
-                        half nearLit = 1.0h;
-                        half farLit = 1.0h;
-                        bool nearValid = false;
-                        bool farValid = false;
-                        [branch] if (detailBlend < 1.0)
-                            nearValid = TrySampleLocalCanvasShadow(TEXTURE2D_SHADOW_ARGS(_LocalSailShadowMap, sampler_LinearClampCompare),
-                                _LocalSailWorldToShadow, _LocalSailShadowParams.y, lifted, tangent, bitangent, nearLit);
-                        [branch] if (detailBlend > 0.0)
-                            farValid = TrySampleLocalCanvasShadow(TEXTURE2D_SHADOW_ARGS(_LocalSailShadowFarMap, sampler_LinearClampCompare),
-                                _LocalSailFarWorldToShadow, _LocalSailShadowDetail.x, lifted, tangent, bitangent, farLit);
-                        if (nearValid || farValid)
-                        {
-                            localWeight = availableLocalWeight;
-                            half lit = nearValid && farValid ? lerp(nearLit, farLit, detailBlend) : (nearValid ? nearLit : farLit);
-                            localShadow = lerp(1.0h, lit, _LocalSailShadowParams.w);
-                        }
-                    }
                     #if defined(_MAIN_LIGHT_SHADOWS) || defined(_MAIN_LIGHT_SHADOWS_CASCADE)
-                    [branch] if (localWeight < 1.0h && shadowFade < 1.0h)
+                    [branch] if (shadowFade < 1.0h)
                     {
                         #if defined(_MAIN_LIGHT_SHADOWS_CASCADE)
                         int cascade = (int)ComputeCascadeIndex(lifted);
@@ -788,7 +740,6 @@ Shader "SailingGame/SailCanvas"
                         }
                     }
                     #endif
-                    shadow = lerp(shadow, localShadow, localWeight);
                 }
                 half cloudShade = CloudShadow(posWS);
                 light.color *= CloudGapTint(cloudShade);

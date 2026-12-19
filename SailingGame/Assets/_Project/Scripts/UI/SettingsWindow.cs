@@ -24,6 +24,7 @@ namespace SailingGame.UI
         static readonly string[] IslandNames = { "Низька", "Середня", "Висока" };
         static readonly string[] ShipMirrorNames = { "Вимк", "Силует", "SSR" };
         static readonly string[] SmokeQualityNames = { "Низька", "Середня", "Висока" };
+        static readonly string[] ShadowQualityNames = { "Низька (без тіней на вітрилах)", "Середня (2К)", "Висока (4К)" };
         static readonly string[] SmokeMirrorNames = { "Нема", "Силует", "Повне" };
         static readonly Color Back = new Color(0.06f, 0.07f, 0.09f, 0.97f);
         static readonly Color Gold = new Color(1f, 0.82f, 0.38f);
@@ -190,7 +191,7 @@ namespace SailingGame.UI
         {
             switch (t)
             {
-                case Graphics: return 12f * step + rowH;   // 13 rows
+                case Graphics: return 13f * step + rowH;   // 14 rows
                 case Audio: return rowH;
                 case Play: return 4f * (rowH + 46f);       // four rows with their hints
                 case ControlsTab: return 2f * step + Mathf.Max(GuideHeight(false, inner), GuideHeight(true, inner));
@@ -276,6 +277,12 @@ namespace SailingGame.UI
             at = System.Array.IndexOf(GameSettings.ShipMirrorLevels, GameSettings.ShipMirror);
             pick = Choice(row, "Відбиття кораблів", ShipMirrorNames, at);
             if (pick != at) GameSettings.ShipMirror = GameSettings.ShipMirrorLevels[pick];
+
+            // #265: the sun's shadow (the global map's atlas; the lowest takes no shadow on the sails)
+            row.y += step;
+            at = System.Array.IndexOf(GameSettings.ShadowQualityLevels, GameSettings.ShadowQuality);
+            pick = Choice(row, "Тіні", ShadowQualityNames, at);
+            if (pick != at) GameSettings.ShadowQuality = GameSettings.ShadowQualityLevels[pick];
 
             row.y += step;
             at = System.Array.IndexOf(GameSettings.SmokeQualityLevels, GameSettings.SmokeQuality);

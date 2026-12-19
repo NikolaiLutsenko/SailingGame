@@ -128,7 +128,6 @@ namespace SailingGame.UI
         void OnGUI()
         {
             using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.WeatherOverlay");   // #250: IMGUI is drawn inside the render pipeline
-            SailingGame.Ship.LocalSailShadow.DrawInfo();
             if (!IsOpen) return;
             int oldDepth = GUI.depth;
             GUI.depth = -110;
