@@ -953,7 +953,14 @@ namespace SailingGame.Ship
             // the shaping only, so they are advanced when it is due, by the time since (the same phase, the same springs)
             // Looks only (the arena's Still has none): the ripples, the springs, the shudder of hits and shots are for what is
             // seen; a ship out of every camera's view keeps the basics that set the canvas's shape and size
-            onScreen = Still || !shapedOnce || AnyCanvasOnScreen();
+            // asked ten times a second, not every frame (a native call for each renderer): the ship comes in view a frame or
+            // six late at most, and what depends on it (the springs, the 3rd-frame shaping) is not seen in that time
+            if (Still || !shapedOnce) onScreen = true;
+            else if (Time.time >= onScreenAt)
+            {
+                onScreen = AnyCanvasOnScreen();
+                onScreenAt = Time.time + 0.08f + 0.01f * (GetInstanceID() & 3);
+            }
             CountOffScreen();
             bool due = ShapeDue();
             springDt += Time.deltaTime;
@@ -1038,7 +1045,17 @@ namespace SailingGame.Ship
         bool onScreen = true;   // some of the canvas was drawn last frame (a camera's view or a shadow pass)
 
         /// <summary>The ship the player steers: the only one whose canvas shudders from hits and shots (everyone else's is for the looks at a distance).</summary>
-        bool IsPlayerShip => TryGetComponent<PlayerShipInput>(out _);
+        bool IsPlayerShip
+        {
+            get
+            {
+                // looked for once a second (the player changes ships rarely), not on each frame of each ship
+                if (Time.time >= playerCheckAt) { isPlayer = TryGetComponent<PlayerShipInput>(out _); playerCheckAt = Time.time + 1f; }
+                return isPlayer;
+            }
+        }
+        bool isPlayer;
+        float playerCheckAt, onScreenAt;
         /// <summary>No ripples and no breathing of the canvas (looks only). Set by the arena, which draws nothing.</summary>
         public static bool Still;
 
