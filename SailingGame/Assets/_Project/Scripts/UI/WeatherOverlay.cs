@@ -73,7 +73,7 @@ namespace SailingGame.UI
 
         void Awake()
         {
-            SailingGame.Core.GuiPainter.Add(this, () => IsOpen || SailingGame.Ship.LocalSailShadow.ShowInfo, DrawGui);
+            SailingGame.Core.GuiPainter.Add(this, () => IsOpen, DrawGui);
             pages = new[]
             {
                 new SettingsPage("Збережені сцени", DrawScenes),
