@@ -951,21 +951,30 @@ namespace SailingGame.Ship
             }
             // #265: whether this frame reshapes the canvas is known now: the ripples and the springs of the belly are read by
             // the shaping only, so they are advanced when it is due, by the time since (the same phase, the same springs)
+            // Looks only (the arena's Still has none): the ripples, the springs, the shudder of hits and shots are for what is
+            // seen; a ship out of every camera's view keeps the basics that set the canvas's shape and size
+            onScreen = Still || !shapedOnce || AnyCanvasOnScreen();
+            CountOffScreen();
             bool due = ShapeDue();
             springDt += Time.deltaTime;
             if (!Still && due)
             {
                 using (SailingGame.Core.PerfTimer.Measure("Sails.Springs"))
                 {
-                    AdvanceRipples(springDt);
-                    UpdateBellySprings(springDt, Time.time);
+                    if (onScreen)
+                    {
+                        AdvanceRipples(springDt);
+                        UpdateBellySprings(springDt, Time.time);
+                    }
+                    else SnapBelly();
                 }
             }
             if (due) springDt = 0f;
             using (SailingGame.Core.PerfTimer.Measure("Sails.Yards"))
             {
                 TurnYards(Time.deltaTime);
-                if (!Still && !SailingGame.Core.Looks.Off) SampleYardMotion(Time.time);
+                // The jolt of the yards (a broadside's recoil, hits) shudders the canvas of the player's ship only
+                if (!Still && !SailingGame.Core.Looks.Off && IsPlayerShip) SampleYardMotion(Time.time);
                 FadeKicks(Time.deltaTime);
             }
             if (!due) return;
@@ -1004,12 +1013,32 @@ namespace SailingGame.Ship
                 camDist = cam != null ? Vector3.Distance(cam.transform.position, transform.position) : 0f;
                 int every = camDist > ShapeThirdFrom ? 3 : camDist > ShapeHalfFrom ? 2 : 1;
                 // #250: none of her canvas drawn last frame (no camera's view, no shadow pass): as a far ship's
-                if (every < 3 && shapedOnce && !AnyCanvasOnScreen()) every = 3;
+                if (every < 3 && !onScreen) every = 3;
                 return !(every > 1 && (Time.frameCount + GetInstanceID()) % every != 0 && shapedOnce);
             }
         }
 
         bool shapedOnce;
+        // perf.log: ships whose canvas is out of every view (their ripples and springs are not worked out), and ships in all
+        static int offScreenFrame, offScreenNow, shipsNow;
+        void CountOffScreen()
+        {
+            if (offScreenFrame != Time.frameCount)
+            {
+                if (offScreenFrame != 0)
+                {
+                    SailingGame.Core.PerfTimer.SetValue("sailShipsOffScreen", offScreenNow);
+                    SailingGame.Core.PerfTimer.SetValue("sailShips", shipsNow);
+                }
+                offScreenFrame = Time.frameCount; offScreenNow = shipsNow = 0;
+            }
+            shipsNow++;
+            if (!onScreen) offScreenNow++;
+        }
+        bool onScreen = true;   // some of the canvas was drawn last frame (a camera's view or a shadow pass)
+
+        /// <summary>The ship the player steers: the only one whose canvas shudders from hits and shots (everyone else's is for the looks at a distance).</summary>
+        bool IsPlayerShip => TryGetComponent<PlayerShipInput>(out _);
         /// <summary>No ripples and no breathing of the canvas (looks only). Set by the arena, which draws nothing.</summary>
         public static bool Still;
 
@@ -1195,6 +1224,21 @@ namespace SailingGame.Ship
             return amount * targetGustRaw * local * (1f + runningBelly * run) * (1f + bellyFlicker * own);
         }
 
+        /// <summary>
+        /// A ship out of view: the belly is what the wind asks of it at once (no gust of its own, no breathing, no spring), so the
+        /// shape and the size of the canvas stay right for the shots and for the moment she comes into view.
+        /// </summary>
+        void SnapBelly()
+        {
+            if (dyn == null) return;
+            for (int i = 0; i < sails.Length; i++)
+            {
+                float amount = sails[i].kind == SailKind.Square ? Mathf.Lerp(BellyAmount, -abackBelly, aback) * SkewedWind(i) : BellyAmount;
+                dyn[i] = amount * targetGustRaw * (1f + runningBelly * run);
+                dynVel[i] = 0f;
+            }
+        }
+
         const float PuffEvery = 0.1f;
         float[] puffAt;
         Bounds[] lastBounds;
@@ -1260,7 +1304,7 @@ namespace SailingGame.Ship
         /// </summary>
         public void Kick(int i, float strength, float height, Vector2 uv, Vector3 velocity)
         {
-            if (kick == null || i < 0 || i >= kick.Length || SailingGame.Core.Looks.Off) return;
+            if (kick == null || i < 0 || i >= kick.Length || SailingGame.Core.Looks.Off || !IsPlayerShip) return;
             if (frozen != null && frozen[i]) return;
             float set = Shown(i);
             kick[i] = Mathf.Max(kick[i], strength * set);
