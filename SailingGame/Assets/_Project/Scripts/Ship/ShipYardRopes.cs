@@ -132,6 +132,7 @@ namespace SailingGame.Ship
 
         void LateUpdate()
         {
+            using var perfTimer = SailingGame.Core.PerfTimer.Measure("YardRopes");
             if (states == null) return;
             for (int i = 0; i < ropes.Length; i++)
             {

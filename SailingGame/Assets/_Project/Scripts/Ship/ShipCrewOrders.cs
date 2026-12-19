@@ -294,6 +294,7 @@ namespace SailingGame.Ship
 
         void Update()
         {
+            using var perfTimer = SailingGame.Core.PerfTimer.Measure("CrewOrders");
             if (Busy) Work(Time.deltaTime);
             // Repairs under way and a fire aboard: some of the hands fight it too
             if (Duty == CrewDuty.Leaks && fire != null)

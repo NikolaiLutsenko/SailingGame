@@ -102,6 +102,7 @@ namespace SailingGame.Weather
 
         void LateUpdate()
         {
+            using var perfTimer = SailingGame.Core.PerfTimer.Measure("Fog");
             Core.PerfTimer.SetState("fog", show ? level.ToString() : "hidden");
             amount = level == FogLevel.None ? 0f : Mathf.MoveTowards(amount, 1f, Time.unscaledDeltaTime / FadeTime);
             var wind = WindSystem.Instance;

@@ -368,6 +368,7 @@ namespace SailingGame.Weather
         // The perf log's lines say what rain there was
         void LateUpdate()
         {
+            using var perfTimer = SailingGame.Core.PerfTimer.Measure("Rain");
             Core.PerfTimer.SetState("rain", show ? mode.ToString() : "hidden");
             SunShadows();
             var now = show && strength > 0f ? mode : RainMode.None;

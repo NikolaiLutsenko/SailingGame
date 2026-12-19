@@ -91,6 +91,7 @@ namespace SailingGame.AI
 
         void Update()
         {
+            using var perfTimer = SailingGame.Core.PerfTimer.Measure("ManoeuvreWatch");
             var rec = BattleRecorder.Instance;
             if (rec == null || !rec.Recording || Time.time < next) return;
             next = Time.time + interval;

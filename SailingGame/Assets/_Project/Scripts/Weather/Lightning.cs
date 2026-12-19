@@ -127,6 +127,7 @@ namespace SailingGame.Weather
 
         void Update()
         {
+            using var perfTimer = SailingGame.Core.PerfTimer.Measure("Lightning");
             AmbientBack();
             foreach (var f in flashes) if (f.active && f.Over(Time.time)) f.active = false;
 
@@ -452,6 +453,7 @@ namespace SailingGame.Weather
     {
         void LateUpdate()
         {
+            using var perfTimer = SailingGame.Core.PerfTimer.Measure("Lightning");
             if (Lightning.Instance != null) Lightning.Instance.ShowLight();
         }
     }

@@ -477,6 +477,7 @@ namespace SailingGame.Ship
 
         void FixedUpdate()
         {
+            using var perfTimer = SailingGame.Core.PerfTimer.Measure("Bowsprit");
             if (rb == null || !BowspritDown) return;
             float settle = Mathf.Clamp01((Time.time - bowspritBrokeAt) / Mathf.Max(wreckSettle, 0.1f));
             if (BowspritRaising) settle *= 1f - Mathf.Clamp01(bowspritRaiseAge / BowspritRaiseSeconds);
