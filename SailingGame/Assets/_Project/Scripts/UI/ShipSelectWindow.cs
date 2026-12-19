@@ -1259,7 +1259,9 @@ namespace SailingGame.UI
 
         // ------------------------------------------------------------------ the window
 
-        void OnGUI()
+        void Awake() => SailingGame.Core.GuiPainter.Add(this, () => IsOpen, DrawGui);
+
+        void DrawGui()   // OnGUI, only while there is something to draw (#250)
         {
             if (!IsOpen || CaptainBuilderWindow.IsOpen || SettingsWindow.IsOpen) return;
             using var perf = SailingGame.Core.PerfTimer.Measure("ShipSelect.OnGUI");

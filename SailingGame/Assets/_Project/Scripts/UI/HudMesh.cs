@@ -40,6 +40,24 @@ namespace SailingGame.UI
         /// <summary>A plain rectangle.</summary>
         public static void Fill(float x, float y, float w, float h, Color color) => Add(new Rect(x, y, w, h), ShipStatusPanel.White, color);
 
+        /// <summary>A square of the whole texture given to <see cref="Flush"/>, turned clockwise about its middle, deg; the panels' Fade does not touch it.</summary>
+        public static void Turned(Vector2 mid, float side, float heading, Color color)
+        {
+            float a = color.a;
+            if (QualitySettings.activeColorSpace == ColorSpace.Linear) color = color.linear;
+            color.a = a;
+            float r = heading * Mathf.Deg2Rad, h = side * 0.5f;
+            Vector3 x = new Vector3(Mathf.Cos(r), Mathf.Sin(r), 0f) * h, y = new Vector3(-x.y, x.x, 0f), c = mid;   // y down
+            int n = points.Count;
+            points.Add(c - x - y); uvs.Add(new Vector2(0f, 1f));
+            points.Add(c + x - y); uvs.Add(new Vector2(1f, 1f));
+            points.Add(c + x + y); uvs.Add(new Vector2(1f, 0f));
+            points.Add(c - x + y); uvs.Add(new Vector2(0f, 0f));
+            for (int k = 0; k < 4; k++) colors.Add(color);
+            corners.Add(n); corners.Add(n + 1); corners.Add(n + 2);
+            corners.Add(n); corners.Add(n + 2); corners.Add(n + 3);
+        }
+
         /// <summary>From here on nothing is drawn: it is gathered for <see cref="Keep"/>.</summary>
         public static void Hold() { Clear(); holding = true; }
 
@@ -51,20 +69,20 @@ namespace SailingGame.UI
             Clear();
         }
 
-        /// <summary>Draws what was added (nothing while held).</summary>
-        public static void Flush()
+        /// <summary>Draws what was added (nothing while held), with the panels' texture or <paramref name="texture"/>.</summary>
+        public static void Flush(Texture texture = null)
         {
             if (holding) return;
             if (points.Count > 0 && Event.current != null && Event.current.type == EventType.Repaint)
             {
                 Write(ref shared);
-                Draw(shared, Vector2.zero);
+                Draw(shared, Vector2.zero, texture);
             }
             Clear();
         }
 
         /// <summary>Draws a kept mesh with its origin at <paramref name="at"/>, px.</summary>
-        public static void Draw(Mesh mesh, Vector2 at)
+        public static void Draw(Mesh mesh, Vector2 at, Texture texture = null)
         {
             if (mesh == null) return;
             if (material == null)
@@ -73,7 +91,7 @@ namespace SailingGame.UI
                 if (shader == null) return;
                 material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
             }
-            material.mainTexture = ShipStatusPanel.Atlas;
+            material.mainTexture = texture != null ? texture : ShipStatusPanel.Atlas;
             GL.PushMatrix();
             GL.LoadPixelMatrix(0f, Screen.width, Screen.height, 0f);   // y down, as the GUI
             material.SetPass(0);

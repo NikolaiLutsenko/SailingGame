@@ -109,7 +109,9 @@ namespace SailingGame.Core
         }
 
         /// <summary>While it warms: "Шейдери: built / all" in small white letters in the top right corner.</summary>
-        void OnGUI()
+        void Awake() => SailingGame.Core.GuiPainter.Add(this, () => warmingOn, DrawGui);
+
+        void DrawGui()   // OnGUI, only while there is something to draw (#250)
         {
             if (!warmingOn || warmed == null) return;
             style ??= new GUIStyle(GUI.skin.label) { fontSize = Mathf.Max(11, Screen.height / 90), alignment = TextAnchor.UpperRight, normal = { textColor = Color.white } };

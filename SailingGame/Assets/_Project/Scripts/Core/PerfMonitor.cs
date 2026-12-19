@@ -327,7 +327,9 @@ namespace SailingGame.Core
             ResetWindow();
         }
 
-        void OnGUI()
+        void Awake() => SailingGame.Core.GuiPainter.Add(this, () => show, DrawGui);
+
+        void DrawGui()   // OnGUI, only while there is something to draw (#250)
         {
             if (!show) return;
             var style = new GUIStyle(GUI.skin.box);

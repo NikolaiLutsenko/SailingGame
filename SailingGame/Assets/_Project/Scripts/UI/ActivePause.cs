@@ -15,7 +15,8 @@ namespace SailingGame.UI
         /// <summary>The active pause stands.</summary>
         public static bool On => GameTime.IsHeld(Key);
         /// <summary>The lowest point the pause label takes this frame, px (0 when hidden): what sits at the top centre goes under it.</summary>
-        public static float Bottom { get; private set; }
+        public static float Bottom { get => On ? bottom : 0f; private set => bottom = value; }
+        static float bottom;
 
         static readonly object Key = new object();
         GUIStyle big, small;
@@ -57,7 +58,9 @@ namespace SailingGame.UI
             Set(!On);
         }
 
-        void OnGUI()
+        void Awake() => SailingGame.Core.GuiPainter.Add(this, () => On, DrawGui);
+
+        void DrawGui()   // OnGUI, only while there is something to draw (#250)
         {
             using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.ActivePause");   // #250: IMGUI is drawn inside the render pipeline
             if (!On || GameMenu.IsOpen || ShipSelectWindow.IsOpen || StatsWindow.IsOpen) { Bottom = 0f; return; }

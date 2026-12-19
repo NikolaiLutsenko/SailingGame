@@ -270,7 +270,9 @@ namespace SailingGame.World
             if (!busy && kb != null && kb.f12Key.wasPressedThisFrame) StartCoroutine(Run());
         }
 
-        void OnGUI()
+        void Awake() => SailingGame.Core.GuiPainter.Add(this, () => Time.unscaledTime <= noteUntil && !string.IsNullOrEmpty(note), DrawGui);
+
+        void DrawGui()   // OnGUI, only while there is something to draw (#250)
         {
             if (Time.unscaledTime > noteUntil || string.IsNullOrEmpty(note)) return;
             GUI.Label(new Rect(20, Screen.height - 60, 900, 24), note);
