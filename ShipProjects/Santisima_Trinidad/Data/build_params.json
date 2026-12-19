@@ -321,6 +321,7 @@
    "gangway": 1.5,
    "lift": 2.2,
    "gun_row": "Upper",
+   "gangway_gun_row": "Quarter",
    "rail": "hammocks"
   }
  },

@@ -30,6 +30,7 @@ namespace SailingGame.Core
         int index = -1;      // position in the run: even = the full scene, odd = steps[index / 2] off
         float phaseEnd;
         bool measuring;
+        bool sweepPaused;
         int wasSync;         // the player's VSync: off for the sweep, or every step would measure the monitor
         int wasTargetFrameRate;
         readonly List<Renderer> turnedOff = new List<Renderer>();
@@ -88,7 +89,8 @@ namespace SailingGame.Core
             float left = (steps.Count * 2 - index) * (settle + measure) + Mathf.Max(0f, phaseEnd - Time.realtimeSinceStartup) + (measuring ? 0f : measure);
             // under the sides' flags and the pause label at the top centre: they hid it (the user, 2026-12-18, #250)
             float top = Mathf.Max(8f, Mathf.Max(SailingGame.UI.TeamFlagsHud.Bottom, SailingGame.UI.ActivePause.Bottom) + 6f);
-            GUI.Box(new Rect(Screen.width * 0.5f - 150f, top, 300f, 26f),$"Замір, гра на паузі: ще {(int)left / 60}:{(int)left % 60:00}");
+            string caption = sweepPaused ? "Замір, гра на паузі" : "Замір у реальному часі";
+            GUI.Box(new Rect(Screen.width * 0.5f - 150f, top, 300f, 26f), $"{caption}: ще {(int)left / 60}:{(int)left % 60:00}");
         }
 
         /// <summary>Starts the sweep (Ctrl+F3, or IslandViewCapture -capturePerf).</summary>
@@ -453,6 +455,100 @@ namespace SailingGame.Core
                          $"submesh draws {draws} ({shadowDraws} of them cast a shadow) | group renderers/draws/casting:{sb} | the other {Mathf.Max(0, order.Count - 40)} groups {rest}");
         }
 
+        /// <summary>Fixed side view of all ten targets for the sail rendering A/B.</summary>
+        public System.Collections.IEnumerator SailBench(bool close, bool live, string shot)
+        {
+            var camera = FindFirstObjectByType<SailingGame.CameraControl.ShipCamera>();
+            var targets = new List<ShipTeam>();
+            foreach (var team in ShipTeam.All)
+                if (team != null && team.team != ShipTeam.PlayerTeam && team.isActiveAndEnabled) targets.Add(team);
+            if (camera == null || camera.target == null || targets.Count != 10)
+            {
+                Debug.LogError($"[SailBench] expected a player camera and 10 targets, found {targets.Count}");
+                yield break;
+            }
+
+            Vector3 centre = Vector3.zero;
+            foreach (var target in targets) centre += target.transform.position;
+            centre = centre / targets.Count + Vector3.up * 24f;
+            Vector3 bow = Vector3.ProjectOnPlane(camera.target.forward, Vector3.up).normalized;
+            Vector3 side = Vector3.Cross(Vector3.up, bow);
+            if (Vector3.Dot(side, centre - camera.target.position) < 0f) side = -side;
+            // A quartering view separates ships in both depth rows while showing their broadsides.
+            Vector3 offset = 630f * side - 370f * bow + 190f * Vector3.up;
+            if (close)
+            {
+                var first = targets.Find(target => target.name == "Enemy1");
+                if (first == null) { Debug.LogError("[SailBench] missing Enemy1 for close view"); yield break; }
+                centre = first.transform.position + Vector3.up * 30f;
+                offset = 43f * side - 56f * bow + 11f * Vector3.up;
+            }
+            var pose = new SailingGame.CameraControl.CameraPose(centre + offset, Quaternion.LookRotation(-offset), 42f);
+            camera.Director = _ => pose;
+            if (!live) GameTime.Hold(this);
+            float gameStart = Time.time;
+            float warmup = Time.realtimeSinceStartup + 3f;
+            while (Time.realtimeSinceStartup < warmup) yield return null;
+
+            var ships = FindObjectsByType<ShipSails>(FindObjectsSortMode.None);
+            var canvas = new List<Renderer>();
+            foreach (var ship in ships)
+            {
+                foreach (var sail in ship.SailRenderers)
+                    if (sail != null) canvas.Add(sail);
+                foreach (var sail in ship.sails)
+                    if (sail.furled != null) canvas.AddRange(sail.furled.GetComponentsInChildren<Renderer>());
+            }
+            int visibleTargets = 0;
+            foreach (var target in targets)
+                if (target.TryGetComponent<ShipSails>(out var sails) &&
+                    System.Linq.Enumerable.Any(sails.SailRenderers, r => r != null && r.enabled && r.isVisible))
+                    visibleTargets++;
+            float gameElapsed = Time.time - gameStart;
+            Debug.Log($"[SailBench] {visibleTargets}/10 targets with sails in view, {canvas.Count} canvas renderers, camera {pose.position}, {Screen.width}x{Screen.height}, simulation {gameElapsed:F2} s in warmup");
+            if (live && (GameTime.Paused || gameElapsed <= 0f))
+            {
+                Debug.LogError("[SailBench] live benchmark needs the simulation running");
+                camera.Director = null;
+                yield break;
+            }
+            if (!close && visibleTargets != targets.Count)
+            {
+                Debug.LogError("[SailBench] the camera must show all ten targets' sails");
+                GameTime.Release(this);
+                camera.Director = null;
+                yield break;
+            }
+            if (close && !string.IsNullOrEmpty(shot))
+                ScreenCapture.CaptureScreenshot(shot);
+            viewTag = close ? "close " : "";
+            var hiddenShips = new List<ShipSails>();
+            var hiddenCanvas = new List<Renderer>();
+            var toggle = new Step
+            {
+                name = $"sails({canvas.Count})",
+                off = () =>
+                {
+                    foreach (var ship in ships)
+                        if (ship.enabled) { ship.enabled = false; hiddenShips.Add(ship); }
+                    foreach (var sail in canvas)
+                        if (sail.enabled) { sail.enabled = false; hiddenCanvas.Add(sail); }
+                },
+                on = () =>
+                {
+                    foreach (var sail in hiddenCanvas) sail.enabled = true;
+                    foreach (var ship in hiddenShips) ship.enabled = true;
+                    hiddenCanvas.Clear();
+                    hiddenShips.Clear();
+                },
+            };
+            steps = new List<Step> { toggle, toggle, toggle };
+            Run(pause: !live);
+            while (Running) yield return null;
+            camera.Director = null;
+            viewTag = "";
+        }
+
         static string[] ArgList(string name, string fallback)
         {
             var args = Environment.GetCommandLineArgs();
@@ -461,9 +557,10 @@ namespace SailingGame.Core
             return s.ToLowerInvariant().Split(',');
         }
 
-        void Run()
+        void Run(bool pause = true)
         {
-            SailingGame.Core.GameTime.Hold(this);
+            sweepPaused = pause;
+            if (pause) GameTime.Hold(this);
             wasSync = QualitySettings.vSyncCount;
             wasTargetFrameRate = Application.targetFrameRate;
             QualitySettings.vSyncCount = 0;
@@ -472,7 +569,8 @@ namespace SailingGame.Core
             measuring = false;
             phaseEnd = Time.realtimeSinceStartup + settle;
             NoteShips();
-            monitor.Note($"=== sweep start: {steps.Count} parts, {settle + measure:F0} s each with the full scene between, game paused ===");
+            string timeMode = pause ? "game paused" : "simulation running";
+            monitor.Note($"=== sweep start: {steps.Count} parts, {settle + measure:F0} s each with the full scene between, {timeMode} ===");
             Debug.Log("[Perf] sweep started (Ctrl+F3 stops it); keep the camera still");
         }
 
