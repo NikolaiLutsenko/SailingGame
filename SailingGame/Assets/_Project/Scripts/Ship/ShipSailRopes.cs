@@ -68,6 +68,7 @@ namespace SailingGame.Ship
         readonly List<Rope> ropes = new List<Rope>();
         ShipSails sails;
         ShipHull hull;
+        ShipMasts masts;
         Mesh mesh;
         MeshRenderer view;
         NativeArray<Span> spans;
@@ -81,6 +82,7 @@ namespace SailingGame.Ship
         {
             sails = GetComponent<ShipSails>();
             hull = GetComponent<ShipHull>();
+            masts = GetComponent<ShipMasts>();
             var material = RopeMaterial();
             if (sails == null || hull == null || material == null) { enabled = false; return; }
             var leads = SailRopeLeads.Of(hull, sails);
@@ -129,7 +131,7 @@ namespace SailingGame.Ship
                 int v = (s * Rings + r) * Sides + k, next = (s * Rings + r) * Sides + (k + 1) % Sides;
                 var lead = ropes[s].lead;
                 Vector3 e = lead.end;
-                if (lead.kind == SailRopeLeads.Kind.Yard) e = transform.InverseTransformPoint(sails.sails[lead.sail].frame.TransformPoint(e));
+                if (lead.kind == SailRopeLeads.Kind.Yard) e = sails.SailFrameToShip(sails.sails[lead.sail].frame).MultiplyPoint3x4(e);
                 fixedData[v * 8] = (float)k / Sides;
                 fixedData[v * 8 + 1] = r * 6f;
                 fixedData[v * 8 + 2] = e.x; fixedData[v * 8 + 3] = e.y + 4f; fixedData[v * 8 + 4] = e.z;
@@ -188,7 +190,7 @@ namespace SailingGame.Ship
                 float sheetOut = lee ? sails.SeenOut(r.lead.sail) : 1f;
                 float exposedClew = lee ? SailShapeJob.StaysailClewSpread(sheetOut) : 1f;
                 float radius = r.lead.radius * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(LeeSheetStart, LeeSheetFull, exposedClew));
-                if (radius <= 0f || sails.ClewLoose(r.lead.sail, r.lead.side) || !sails.Clew(r.lead.sail, r.lead.side, out var clew))
+                if (radius <= 0f || masts != null && masts.SailRiggingHidden(r.lead.sail) || sails.ClewLoose(r.lead.sail, r.lead.side) || !sails.Clew(r.lead.sail, r.lead.side, out var clew))
                 {
                     spans[i] = default;
                     r.length = 0f;
@@ -210,7 +212,7 @@ namespace SailingGame.Ship
                     _ => r.lead.end,
                 };
                 if (r.lead.kind == SailRopeLeads.Kind.Yard)
-                    end = transform.InverseTransformPoint(sails.sails[r.lead.sail].frame.TransformPoint(end + sails.ClewShift(r.lead.sail, r.lead.side)));
+                    end = sails.SailFrameToShip(sails.sails[r.lead.sail].frame).MultiplyPoint3x4(end + sails.ClewShift(r.lead.sail, r.lead.side));
                 // The crew keeps it at that length; a quick swing of the canvas pulls it taut or lets it sag
                 float d = Vector3.Distance(clew, end);
                 float paidOut = d * slack;

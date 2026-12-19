@@ -559,7 +559,7 @@ namespace SailingGame.Ship
                     if (s.frame != null || s.kind == SailKind.Square) continue;
                     int head = headMast[i], foot = footMast[i];
                     if (s.kind == SailKind.Gaff) foot = head;
-                    else if (foot < 0) foot = rig.RopeEndMast(s.p0);
+                    else if (foot < 0) foot = rig.ForeSailFootMast(i);
                     var luff = s.p1 - s.p0;
                     float t = Mathf.Clamp01(Vector3.Dot(s.p2 - s.p0, luff) / Mathf.Max(0.001f, luff.sqrMagnitude));
                     leanRest[i] = new ForeSailRest
@@ -576,18 +576,18 @@ namespace SailingGame.Ship
                 var s = sails[i];
                 if (s.frame != null || s.kind == SailKind.Square) continue;
                 var rest = leanRest[i];
-                Vector3 foot = rig.RopeEndShift(rest.footMast, rest.p0);
-                Vector3 head = rig.RopeEndShift(rest.headMast, rest.p1);
+                Vector3 foot = rig.MastLeanShift(rest.footMast, rest.p0);
+                Vector3 head = rig.MastLeanShift(rest.headMast, rest.p1);
                 Vector3 tack = rest.p0 + foot, peak = rest.p1 + head;
                 if ((tack - s.p0).sqrMagnitude + (peak - s.p1).sqrMagnitude < 0.0000001f) continue;
                 s.p0 = tack;
                 s.p1 = peak;
                 if (s.kind == SailKind.Gaff)
                 {
-                    s.p2 = rest.p2 + rig.RopeEndShift(rest.headMast, rest.p2);
-                    s.p3 = rest.p3 + rig.RopeEndShift(rest.headMast, rest.p3);
-                    s.mastFoot = rest.mastFoot + rig.RopeEndShift(rest.headMast, rest.mastFoot);
-                    s.mastHead = rest.mastHead + rig.RopeEndShift(rest.headMast, rest.mastHead);
+                    s.p2 = rest.p2 + rig.MastLeanShift(rest.headMast, rest.p2);
+                    s.p3 = rest.p3 + rig.MastLeanShift(rest.headMast, rest.p3);
+                    s.mastFoot = rest.mastFoot + rig.MastLeanShift(rest.headMast, rest.mastFoot);
+                    s.mastHead = rest.mastHead + rig.MastLeanShift(rest.headMast, rest.mastHead);
                 }
                 else s.p2 = rest.p2 + Vector3.Lerp(foot, head, rest.clewAlong);
                 if (furledShaped != null) furledShaped[i] = false;
@@ -886,6 +886,19 @@ namespace SailingGame.Ship
 
         internal bool CanvasOnScreen(int i) => renderers != null && renderers[i] != null && renderers[i].isVisible;
 
+        readonly System.Collections.Generic.Dictionary<Transform, Matrix4x4> sailFramePoses =
+            new System.Collections.Generic.Dictionary<Transform, Matrix4x4>();
+
+        internal void InvalidateSailFramePoses() => sailFramePoses.Clear();
+
+        internal Matrix4x4 SailFrameToShip(Transform frame)
+        {
+            if (frame == null) return Matrix4x4.identity;
+            if (!sailFramePoses.TryGetValue(frame, out var pose))
+                sailFramePoses.Add(frame, pose = transform.worldToLocalMatrix * frame.localToWorldMatrix);
+            return pose;
+        }
+
         /// <summary>
         /// Where the canvas of sail i has its lower corner now, in the ship's space (square: side -1 / +1; the others have
         /// one). False: no canvas out, or it went over the side with its mast.
@@ -898,7 +911,7 @@ namespace SailingGame.Ship
             if (jobFrames[i].visible == 0) return false;
             int last = i * vertsPerSail + GridRows * (columns + 1);     // the foot's first column
             int col = sails[i].kind == SailKind.Square ? (side < 0 ? 0 : columns) : columns;
-            point = transform.InverseTransformPoint(renderers[i].transform.TransformPoint(jobVerts[last + col].position));
+            point = SailFrameToShip(sails[i].frame).MultiplyPoint3x4(jobVerts[last + col].position);
             return true;
         }
 

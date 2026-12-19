@@ -16,6 +16,7 @@ namespace SailingGame.Ship
         {
             public int sail = -1;                   // the square sail bent to it
             public int group;                       // the yards of one mast
+            public Quaternion rotation;
             public float tilt, turn;                // now, degrees
             public Vector2 luck;                    // how far (0..1), tilt / turn
         }
@@ -30,6 +31,7 @@ namespace SailingGame.Ship
         bool[] lastSails;
 
         YardState[] yardState;
+        ShipYardRopes yardRopes;
         int[] yardOfSail;                       // per sail: the yard it is bent to (-1: none)
         readonly List<MastLuck> mastLuck = new List<MastLuck>();
         // Square sails sheeted to a yard below: which, and where its yardarms hold the clews (that yard's space)
@@ -39,6 +41,7 @@ namespace SailingGame.Ship
 
         void FindYards()
         {
+            yardRopes = GetComponent<ShipYardRopes>();
             yardState = new YardState[yards.Length];
             for (int k = 0; k < yards.Length; k++)
             {
@@ -140,9 +143,14 @@ namespace SailingGame.Ship
                 if (Mathf.Abs(brace + toTurn) > MaxTurn) toTurn = -toTurn;      // the other way, where there is room
                 st.tilt = Mathf.MoveTowards(st.tilt, toTilt, dt * 30f);
                 st.turn = Mathf.MoveTowards(st.turn, toTurn, dt * 30f);
-                y.localRotation = st.tilt == 0f && st.turn == 0f ? Quaternion.AngleAxis(brace, Vector3.up)
+                Quaternion rotation = st.tilt == 0f && st.turn == 0f ? Quaternion.AngleAxis(brace, Vector3.up)
                                 : Quaternion.AngleAxis(Mathf.Clamp(brace + st.turn, -MaxTurn, MaxTurn), Vector3.up) * Quaternion.AngleAxis(st.tilt, Vector3.forward);
+                if (st.rotation.Equals(rotation)) continue;
+                st.rotation = y.localRotation = rotation;
+                sailFramePoses.Remove(y);
+                if (yardRopes != null) yardRopes.YardTurned(y);
             }
+            if (yardRopes != null) yardRopes.ApplyPending();
         }
 
         // Measure both ends in world space: hull heave, roll and changes to the yard itself all reach the cloth.

@@ -16,7 +16,6 @@ namespace SailingGame.Ship
         Quaternion bowspritRaiseRotation;
         float bowspritRaiseAge, bowspritRepairTarget, bowspritRepairFrom;
         const float BowspritRaiseSeconds = 4.5f;
-        LineRenderer bowspritTether;
         readonly List<Mesh> bowspritSlices = new List<Mesh>();
         readonly List<int> jibs = new List<int>();
 
@@ -30,51 +29,9 @@ namespace SailingGame.Ship
         {
             if (hull == null) return;
             var spars = new List<MeshFilter>();
-            var positions = new List<Vector3>();
-            var filters = GetComponentsInChildren<MeshFilter>(true);
-            foreach (var mf in filters)
-            {
-                string n = mf.name;
-                if (n != "Bowsprit" && !n.StartsWith("Bowsprit_", StringComparison.Ordinal)) continue;
-                if (mf.sharedMesh == null) continue;
-                spars.Add(mf);
-                if (n.Contains("_LOD")) continue;
-                Matrix4x4 local = transform.worldToLocalMatrix * mf.transform.localToWorldMatrix;
-                if (mf.sharedMesh.isReadable)
-                {
-                    foreach (Vector3 v in mf.sharedMesh.vertices) positions.Add(local.MultiplyPoint3x4(v));
-                }
-                else
-                {
-                    Bounds b = mf.sharedMesh.bounds;
-                    positions.Add(local.MultiplyPoint3x4(b.center - Vector3.forward * b.extents.z));
-                    positions.Add(local.MultiplyPoint3x4(b.center + Vector3.forward * b.extents.z));
-                }
-            }
-            if (positions.Count < 2) return;
-
+            if (!MeasureBowsprit(hull, GetComponentsInChildren<MeshFilter>(true), spars,
+                    out bowspritHeel, out bowspritTip, out float cut)) return;
             Vector3 forward = Vector3.forward * hull.bowSign;
-            float min = float.PositiveInfinity, max = float.NegativeInfinity;
-            foreach (var point in positions)
-            {
-                float z = Vector3.Dot(point, forward);
-                min = Mathf.Min(min, z);
-                max = Mathf.Max(max, z);
-            }
-            if (max - min < 1f) return;
-            int nearCount = 0, farCount = 0;
-            foreach (var point in positions)
-            {
-                float z = Vector3.Dot(point, forward);
-                if (z - min < 0.6f) { bowspritHeel += point; nearCount++; }
-                if (max - z < 0.6f) { bowspritTip += point; farCount++; }
-            }
-            bowspritHeel /= nearCount;
-            bowspritTip /= farCount;
-            float figure = FigureheadFront(filters, forward);
-            float cut = Mathf.Clamp(figure + 0.4f, Mathf.Lerp(min, max, 0.23f), Mathf.Lerp(min, max, 0.76f));
-            float cutT = Mathf.InverseLerp(Vector3.Dot(bowspritHeel, forward), Vector3.Dot(bowspritTip, forward), cut);
-            bowspritHeel = Vector3.Lerp(bowspritHeel, bowspritTip, cutT);
             bowsprit = new GameObject("BowspritDamagePivot").transform;
             bowsprit.SetParent(transform, false);
             bowsprit.localPosition = bowspritHeel;
@@ -96,7 +53,60 @@ namespace SailingGame.Ship
             Debug.Log($"[Masts] {name}: bowsprit split at the figurehead ({spars.Count} spar meshes, {jibs.Count} sails, {cut:F1} m along)", this);
         }
 
-        float FigureheadFront(MeshFilter[] filters, Vector3 forward)
+        bool MeasureBowsprit(ShipHull shipHull, MeshFilter[] filters, List<MeshFilter> spars,
+                             out Vector3 heel, out Vector3 tip, out float cut)
+        {
+            heel = tip = Vector3.zero;
+            cut = 0f;
+            if (shipHull == null) return false;
+            var positions = new List<Vector3>();
+            foreach (var mf in filters)
+            {
+                string n = mf.name;
+                if (n != "Bowsprit" && !n.StartsWith("Bowsprit_", StringComparison.Ordinal)) continue;
+                if (mf.sharedMesh == null) continue;
+                spars?.Add(mf);
+                if (n.Contains("_LOD")) continue;
+                Matrix4x4 local = transform.worldToLocalMatrix * mf.transform.localToWorldMatrix;
+                if (mf.sharedMesh.isReadable)
+                {
+                    foreach (Vector3 v in mf.sharedMesh.vertices) positions.Add(local.MultiplyPoint3x4(v));
+                }
+                else
+                {
+                    Bounds b = mf.sharedMesh.bounds;
+                    positions.Add(local.MultiplyPoint3x4(b.center - Vector3.forward * b.extents.z));
+                    positions.Add(local.MultiplyPoint3x4(b.center + Vector3.forward * b.extents.z));
+                }
+            }
+            if (positions.Count < 2) return false;
+
+            Vector3 forward = Vector3.forward * shipHull.bowSign;
+            float min = float.PositiveInfinity, max = float.NegativeInfinity;
+            foreach (var point in positions)
+            {
+                float z = Vector3.Dot(point, forward);
+                min = Mathf.Min(min, z);
+                max = Mathf.Max(max, z);
+            }
+            if (max - min < 1f) return false;
+            int nearCount = 0, farCount = 0;
+            foreach (var point in positions)
+            {
+                float z = Vector3.Dot(point, forward);
+                if (z - min < 0.6f) { heel += point; nearCount++; }
+                if (max - z < 0.6f) { tip += point; farCount++; }
+            }
+            heel /= nearCount;
+            tip /= farCount;
+            float figure = FigureheadFront(shipHull, filters, forward);
+            cut = Mathf.Clamp(figure + 0.4f, Mathf.Lerp(min, max, 0.23f), Mathf.Lerp(min, max, 0.76f));
+            float cutT = Mathf.InverseLerp(Vector3.Dot(heel, forward), Vector3.Dot(tip, forward), cut);
+            heel = Vector3.Lerp(heel, tip, cutT);
+            return true;
+        }
+
+        float FigureheadFront(ShipHull shipHull, MeshFilter[] filters, Vector3 forward)
         {
             float front = float.NegativeInfinity;
             foreach (var mf in filters)
@@ -117,7 +127,7 @@ namespace SailingGame.Ship
                 float extent = Vector3.Dot(new Vector3(Mathf.Abs(z.x), Mathf.Abs(z.y), Mathf.Abs(z.z)), bounds.extents);
                 front = Mathf.Max(front, Vector3.Dot(toShip.MultiplyPoint3x4(bounds.center), forward) + extent);
             }
-            return float.IsNegativeInfinity(front) ? Mathf.Max(hull.zMin * hull.bowSign, hull.zMax * hull.bowSign) : front;
+            return float.IsNegativeInfinity(front) ? Mathf.Max(shipHull.zMin * shipHull.bowSign, shipHull.zMax * shipHull.bowSign) : front;
         }
 
         void SplitBowspritSpar(MeshFilter filter, Vector3 forward, float cut, LODGroup group)
@@ -349,12 +359,13 @@ namespace SailingGame.Ship
                 (sail.name.IndexOf("jib", StringComparison.OrdinalIgnoreCase) >= 0 || AtBowsprit(sail.p0));
         }
 
-        bool AtBowsprit(Vector3 point)
+        bool AtBowsprit(Vector3 point) => HasBowsprit && AtBowsprit(point, bowspritHeel, bowspritTip);
+
+        static bool AtBowsprit(Vector3 point, Vector3 heel, Vector3 tip)
         {
-            if (!HasBowsprit) return false;
-            Vector3 axis = bowspritTip - bowspritHeel;
-            float t = Vector3.Dot(point - bowspritHeel, axis) / axis.sqrMagnitude;
-            return t >= 0.25f && t <= 1.12f && (point - bowspritHeel - t * axis).sqrMagnitude < 4f;
+            Vector3 axis = tip - heel;
+            float t = Vector3.Dot(point - heel, axis) / axis.sqrMagnitude;
+            return t >= 0.25f && t <= 1.12f && (point - heel - t * axis).sqrMagnitude < 4f;
         }
 
         public void DamageBowsprit(float damage, float sectionHP, Vector3 shot)
@@ -368,11 +379,10 @@ namespace SailingGame.Ship
             bowspritFallAge = 0f;
             bowspritVelocity = new Vector3(0.65f * bowspritSide, 0f, 0.48f * hull.bowSign);
             bowspritAngular = Vector3.zero;
-            if (masts.Length > 0) bowspritTether = EnableTether(0, bowspritTether);
             zones?.SetBowspritActive(false);
             foreach (int i in jibs)
                 sails.FreezeSail(i, bowsprit, true);
-            UpdateRopes();
+            RefreshRigging();
             Debug.Log($"[Masts] {name}: bowsprit broke and hangs alongside", this);
         }
 
@@ -401,13 +411,13 @@ namespace SailingGame.Ship
         void RestoreBowspritPose(bool easeBundledCanvas = false)
         {
             BowspritDown = BowspritRaising = false;
-            if (bowspritTether != null) bowspritTether.enabled = false;
             bowsprit.localPosition = bowspritHeel;
             bowsprit.localRotation = Quaternion.identity;
             zones?.SetBowspritActive(true);
+            sails?.InvalidateSailFramePoses();
             foreach (int i in jibs)
                 if (!StayGone(i)) sails.UnfreezeSail(i, easeBundledCanvas);
-            UpdateRopes();
+            RefreshRigging();
         }
 
         void UpdateBowsprit(float dt)
@@ -448,7 +458,6 @@ namespace SailingGame.Ship
             if (speed > 0.01f)
                 bowsprit.localRotation = Quaternion.AngleAxis(speed * dt, bowspritAngular / speed) * bowsprit.localRotation;
 
-            DrawBowspritTether(half, axis, spar.magnitude);
         }
 
         void AnimateBowspritRepair(float dt)
@@ -462,17 +471,8 @@ namespace SailingGame.Ship
                 bowsprit.localPosition = Vector3.Lerp(bowspritRaiseFrom, bowspritHeel, t) +
                     Vector3.up * (Mathf.Sin(Mathf.PI * t) * 1.1f);
                 bowsprit.localRotation = Quaternion.Slerp(bowspritRaiseRotation, Quaternion.identity, t);
-                Vector3 spar = bowspritTip - bowspritHeel;
-                DrawBowspritTether(hull.HalfWidthAt(bowspritHeel.z), spar.normalized, spar.magnitude);
             }
             if (time >= 1f && bowspritDamage <= bowspritRepairTarget + 0.01f) RestoreBowspritPose(easeBundledCanvas: true);
-        }
-
-        void DrawBowspritTether(float half, Vector3 axis, float length)
-        {
-            if (bowspritTether == null || !bowspritTether.enabled) return;
-            bowspritTether.SetPosition(0, transform.TransformPoint(bowspritHeel + new Vector3(half * bowspritSide * 0.7f, 0.35f, 0f)));
-            bowspritTether.SetPosition(1, bowsprit.TransformPoint(axis * Mathf.Min(3f, length * 0.25f)));
         }
 
         void FixedUpdate()

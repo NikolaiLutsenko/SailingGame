@@ -663,6 +663,7 @@ namespace SailingGame.EditorTools
             ShipMeshLods.Generate(ship);
             // A ship with decimated copies of her own: the copies made again from LOD0, UV-safe (#73, MECHANICS.md -> M15)
             ShipLodRemesh.Apply(ship, Profile.generatedFolder);
+            ship.GetComponent<ShipMasts>()?.BakeRigging();
             var shipCannons = ship.GetComponent<ShipCannons>();
             if (shipCannons != null)
             {
