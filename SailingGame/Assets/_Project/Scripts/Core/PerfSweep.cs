@@ -353,24 +353,8 @@ namespace SailingGame.Core
             var cam = FindFirstObjectByType<SailingGame.CameraControl.ShipCamera>();
             if (cam == null || cam.target == null) { Debug.Log("[Perf] live fleet: no ship"); yield break; }
             Transform target = cam.target;
-            var own = target.GetComponentInParent<ShipHull>();
             var hulls = FindObjectsByType<ShipHull>(FindObjectsSortMode.None);
-            Vector3 to = Vector3.ProjectOnPlane(target.forward, Vector3.up).normalized;
-            var pose = new SailingGame.CameraControl.CameraPose(target.position, Quaternion.identity, 60f);
-            cam.Director = dt =>
-            {
-                if (target == null) return pose;   // she is gone: the view stays
-                Vector3 ship = target.position, middle = Vector3.zero;
-                int others = 0;
-                foreach (var h in hulls)
-                    if (h != null && h != own) { middle += h.transform.position; others++; }
-                Vector3 d = others > 0 ? Vector3.ProjectOnPlane(middle / others - ship, Vector3.up) : Vector3.zero;
-                // turned slowly: the middle of a melee runs about, and a swinging camera is its own load
-                if (d.sqrMagnitude > 1f) to = Vector3.Slerp(to, d.normalized, 1f - Mathf.Exp(-dt * 0.5f)).normalized;
-                Vector3 at = new Vector3(ship.x, 0f, ship.z) - to * 70f + Vector3.up * 25f;
-                pose = new SailingGame.CameraControl.CameraPose(at, Quaternion.LookRotation(new Vector3(ship.x, 5f, ship.z) + to * 200f - at, Vector3.up), 60f);
-                return pose;
-            };
+            cam.Director = FleetView(target, hulls);
             int sync = QualitySettings.vSyncCount, rate = Application.targetFrameRate;
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = -1;
@@ -405,6 +389,156 @@ namespace SailingGame.Core
             live = false;
             cam.Director = null;
             monitor.Note("=== live done ===");
+        }
+
+        /// <summary>The fleet runs' camera: 70 m behind the player's ship, looking over her at the middle of the other ships.</summary>
+        static System.Func<float, SailingGame.CameraControl.CameraPose> FleetView(Transform target, ShipHull[] hulls)
+        {
+            var own = target.GetComponentInParent<ShipHull>();
+            Vector3 to = Vector3.ProjectOnPlane(target.forward, Vector3.up).normalized;
+            var pose = new SailingGame.CameraControl.CameraPose(target.position, Quaternion.identity, 60f);
+            return dt =>
+            {
+                if (target == null) return pose;   // she is gone: the view stays
+                Vector3 ship = target.position, middle = Vector3.zero;
+                int others = 0;
+                foreach (var h in hulls)
+                    if (h != null && h != own) { middle += h.transform.position; others++; }
+                Vector3 d = others > 0 ? Vector3.ProjectOnPlane(middle / others - ship, Vector3.up) : Vector3.zero;
+                // turned slowly: the middle of a melee runs about, and a swinging camera is its own load
+                if (d.sqrMagnitude > 1f) to = Vector3.Slerp(to, d.normalized, 1f - Mathf.Exp(-dt * 0.5f)).normalized;
+                Vector3 at = new Vector3(ship.x, 0f, ship.z) - to * 70f + Vector3.up * 25f;
+                pose = new SailingGame.CameraControl.CameraPose(at, Quaternion.LookRotation(new Vector3(ship.x, 5f, ship.z) + to * 200f - at, Vector3.up), 60f);
+                return pose;
+            };
+        }
+
+        /// <summary>
+        /// #265. -captureIslands -capturePerf -sailScript -captureMedium -slotFile Tools/Perf/fleet_live.json: the sails'
+        /// cost on events, the same each run. The battle runs, the bots do not (no fire, no orders of theirs): what happens to
+        /// the rigs is the script's, from fixed seeds, in this order, a perf.log line to a phase ("script &lt;phase&gt;"):
+        /// base (all canvas set), furl (all in, ship after ship), set (all out again), holes (shot holes and worn cloth),
+        /// break (a mast of every ship over the side, the others shot through), repair (the masts fished and set up again,
+        /// the sails mended), base2 (cleared, as at the start: nothing carried over). A "[SailScript]" line after each: how far
+        /// the ships have drifted from the camera (they sail on without the bots) and how many sails are seen.
+        /// </summary>
+        public System.Collections.IEnumerator SailScript()
+        {
+            var cam = FindFirstObjectByType<SailingGame.CameraControl.ShipCamera>();
+            if (cam == null || cam.target == null) { Debug.Log("[SailScript] no ship"); yield break; }
+            var ships = new List<ShipSails>(FindObjectsByType<ShipSails>(FindObjectsSortMode.None));
+            ships.RemoveAll(s => s == null || s.sails.Length == 0);
+            ships.Sort((a, b) => string.CompareOrdinal(a.name, b.name));   // the seeds go to the same ship in every run
+            if (ships.Count == 0) { Debug.Log("[SailScript] no sails"); yield break; }
+            var damages = ships.ConvertAll(s => s.GetComponent<ShipDamage>());
+            var bots = new List<SailingGame.AI.ShipAI>(SailingGame.AI.ShipAI.All);
+            foreach (var bot in bots) if (bot != null) bot.enabled = false;
+            var hulls = FindObjectsByType<ShipHull>(FindObjectsSortMode.None);
+            cam.Director = FleetView(cam.target, hulls);
+            int sync = QualitySettings.vSyncCount, rate = Application.targetFrameRate;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+            foreach (var s in ships) s.SetNow(ShipSails.TierCount);
+            var rng = new System.Random(265);
+
+            // (name, seconds measured, what starts it)
+            var phases = new List<(string name, float seconds, Action begin)>
+            {
+                ("base", 12f, null),
+                ("furl", 18f, () => StartCoroutine(Staggered(ships, 0.2f, (i, s) => s.SetTier(0)))),
+                ("set", 14f, () => StartCoroutine(Staggered(ships, 0.2f, (i, s) => s.SetTier(ShipSails.TierCount)))),
+                ("holes", 12f, () =>
+                {
+                    for (int i = 0; i < ships.Count; i++)
+                    {
+                        Wound(ships[i], rng);
+                        if (damages[i] != null) damages[i].BreakRigForScenario(0.65f, -1, Vector3.zero);
+                    }
+                }),
+                ("break", 12f, () =>
+                {
+                    for (int i = 0; i < ships.Count; i++)
+                        if (damages[i] != null && damages[i].MastCount > 0)
+                            damages[i].BreakRigForScenario(0.5f, i % damages[i].MastCount, ships[i].transform.right * (i % 2 == 0 ? 10f : -10f) + Vector3.up * 5f);
+                }),
+                ("repair", 14f, () =>
+                {
+                    foreach (var d in damages)
+                        if (d != null) { d.RepairMasts(0.9f, 1f); d.RaiseNextMast(8f, 0.8f); }
+                }),
+                ("base2", 12f, () =>
+                {
+                    for (int i = 0; i < ships.Count; i++)
+                    {
+                        ships[i].ClearDamage();
+                        if (damages[i] != null) damages[i].RepairMasts(1f, 1f);
+                    }
+                }),
+            };
+            float total = 6f + 2f;
+            foreach (var p in phases) total += p.seconds;
+            live = true;
+            liveEnd = Time.realtimeSinceStartup + total;
+            monitor.Note($"=== sail script: {ships.Count} ships with sails, {phases.Count} phases, {total:F0} s, the bots off; the camera 70 m behind {cam.target.name} ===");
+            float warm = Time.realtimeSinceStartup + 4f;
+            while (Time.realtimeSinceStartup < warm) yield return null;
+            foreach (var phase in phases)
+            {
+                phase.begin?.Invoke();
+                // a rig just broken or cleared settles first; the measured window is the work that goes on after it
+                float settleFor = phase.name == "base2" ? 2f : 0f;
+                float until = Time.realtimeSinceStartup + settleFor;
+                while (Time.realtimeSinceStartup < until) yield return null;
+                monitor.RestartWindow();
+                until = Time.realtimeSinceStartup + phase.seconds;
+                while (Time.realtimeSinceStartup < until) yield return null;
+                monitor.FlushNow("script " + phase.name);
+                NoteSailScene(phase.name, ships);
+            }
+            foreach (var bot in bots) if (bot != null) bot.enabled = true;
+            QualitySettings.vSyncCount = sync;
+            Application.targetFrameRate = rate;
+            live = false;
+            cam.Director = null;
+            monitor.Note("=== sail script done ===");
+        }
+
+        static System.Collections.IEnumerator Staggered(List<ShipSails> ships, float step, Action<int, ShipSails> act)
+        {
+            for (int i = 0; i < ships.Count; i++)
+            {
+                if (ships[i] != null) act(i, ships[i]);
+                yield return new WaitForSecondsRealtime(step);
+            }
+        }
+
+        /// <summary>Shot holes in every sail of a ship: where and how big from the seed, the same in every run.</summary>
+        static void Wound(ShipSails ship, System.Random rng)
+        {
+            for (int i = 0; i < ship.sails.Length; i++)
+            {
+                var k = ship.sails[i];
+                bool square = k.kind == ShipSails.SailKind.Square;
+                float width = square ? 2f * Mathf.Max(k.w0, k.w1) : Vector3.Distance(k.p0, k.p2);
+                float height = square ? Mathf.Abs(k.p0.y - k.p1.y) : Vector3.Distance(k.p0, k.p1);
+                for (int j = 0; j < 5; j++)
+                    ship.AddHole(i, new Vector2((0.2f + 0.6f * (float)rng.NextDouble()) * width, (0.2f + 0.6f * (float)rng.NextDouble()) * height),
+                        0.25f + 0.6f * (float)rng.NextDouble(), 1f + 2f * (float)rng.NextDouble());
+            }
+        }
+
+        void NoteSailScene(string phase, List<ShipSails> ships)
+        {
+            var eye = Camera.main != null ? Camera.main.transform.position : Vector3.zero;
+            float far = 0f;
+            int sails = 0, seen = 0;
+            foreach (var s in ships)
+            {
+                if (s == null) continue;
+                far += Vector3.Distance(eye, s.transform.position);
+                foreach (var r in s.SailRenderers) { sails++; if (r != null && r.enabled && r.isVisible) seen++; }
+            }
+            monitor.Note($"[SailScript] {phase}: mean distance of the ships from the camera {far / Mathf.Max(1, ships.Count):F0} m, sails seen {seen} of {sails}");
         }
 
         /// <summary>
