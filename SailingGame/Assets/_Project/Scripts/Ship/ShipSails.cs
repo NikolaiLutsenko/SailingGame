@@ -256,7 +256,19 @@ namespace SailingGame.Ship
         float[] dyn, dynVel;          // per sail: belly with inertia (a damped spring)
         float[] puff;                 // per sail: local gust (1 = plain wind)
         float[] flowSigns;            // per square sail: which way the wind crosses it (kept until clearly reversed)
-        MaterialPropertyBlock block;
+        MaterialPropertyBlock[] blocks;      // #265: one a sail, kept: set again and handed to the renderer only when something in it changed
+        PushedState[] pushed;
+        Vector4 pendEdges, pendTriangle;     // what the frame function of the sail being pushed has to say (PushShaderState)
+
+        /// <summary>What the last push put in a sail's block: the next push compares to it (#265).</summary>
+        struct PushedState
+        {
+            public bool valid;
+            public Vector4 state, flow, size, edges, triangle, bakeSize;
+            public float damage, lamps, far, holeCount;
+            public Texture bakeColor;
+            public Vector4[] holes;
+        }
         float windSpeed, targetGustRaw = 1f, run;
         static readonly int SailStateId = Shader.PropertyToID("_SailState");
         static readonly int SailFlowId = Shader.PropertyToID("_SailFlow");
@@ -752,7 +764,12 @@ namespace SailingGame.Ship
             flowSigns = new float[sails.Length];
             for (int i = 0; i < flowSigns.Length; i++) flowSigns[i] = 1f;
             for (int i = 0; i < puff.Length; i++) puff[i] = 1f;
-            block = new MaterialPropertyBlock();
+            blocks = new MaterialPropertyBlock[sails.Length];
+            for (int i = 0; i < blocks.Length; i++) blocks[i] = new MaterialPropertyBlock();
+            pushed = new PushedState[sails.Length];
+            puffAt = new float[sails.Length];
+            for (int i = 0; i < puffAt.Length; i++) puffAt[i] = 0.01f * (i % 10) - PuffEvery;   // not all at once
+            lastBounds = new Bounds[sails.Length];
             int[] tris = sailTris = BuildTriangles();
             meshes = new Mesh[sails.Length];
             renderers = new Renderer[sails.Length];
@@ -904,26 +921,59 @@ namespace SailingGame.Ship
                 float rate = (target > sailOut[i] ? 1f / Mathf.Max(setTime, 0.1f) : 1f / Mathf.Max(furlTime, 0.1f)) / crew;
                 sailOut[i] = Mathf.MoveTowards(sailOut[i], target, rate * Time.deltaTime);
             }
-            UpdateShown(Time.time, Time.deltaTime, crew);
-            UpdateBundledSailReturns();
-            if (shown != null && !SailingGame.Core.Looks.Off) ShownHandling(out goingOut, out goingIn);
-            Handling = goingOut + goingIn > 0f;
-            HandlingOut = goingOut >= goingIn;
-            UpdateDeployedShare();
-            UpdateWind(windFromScratch);
-            windFromScratch = false;
-            if (!Still)
+            // #265: the parts of Update, each its own timer in perf.log (nested in "Sails")
+            using (SailingGame.Core.PerfTimer.Measure("Sails.Shown"))
             {
-                AdvanceRipples(Time.deltaTime);
-                UpdateBellySprings(Time.deltaTime, Time.time);
+                UpdateShown(Time.time, Time.deltaTime, crew);
+                UpdateBundledSailReturns();
+                if (shown != null && !SailingGame.Core.Looks.Off) ShownHandling(out goingOut, out goingIn);
+                Handling = goingOut + goingIn > 0f;
+                HandlingOut = goingOut >= goingIn;
+                UpdateDeployedShare();
             }
-            TurnYards(Time.deltaTime);
-            if (!Still && !SailingGame.Core.Looks.Off) SampleYardMotion(Time.time);
-            FadeKicks(Time.deltaTime);
-            // The arena (MECHANICS.md M20.2): the canvas is shaped every n-th frame only. Balls are still tested against
-            // it (RaycastSails reads these meshes), so it is not skipped — its shape is at most n frames old.
-            // Still (no ripples, no breathing): only while sail is being set or taken in, and once a second besides
-            // (a mast gone, the yards braced round)
+            using (SailingGame.Core.PerfTimer.Measure("Sails.Wind"))
+            {
+                UpdateWind(windFromScratch);
+                windFromScratch = false;
+            }
+            // #265: whether this frame reshapes the canvas is known now: the ripples and the springs of the belly are read by
+            // the shaping only, so they are advanced when it is due, by the time since (the same phase, the same springs)
+            bool due = ShapeDue();
+            springDt += Time.deltaTime;
+            if (!Still && due)
+            {
+                using (SailingGame.Core.PerfTimer.Measure("Sails.Springs"))
+                {
+                    AdvanceRipples(springDt);
+                    UpdateBellySprings(springDt, Time.time);
+                }
+            }
+            if (due) springDt = 0f;
+            using (SailingGame.Core.PerfTimer.Measure("Sails.Yards"))
+            {
+                TurnYards(Time.deltaTime);
+                if (!Still && !SailingGame.Core.Looks.Off) SampleYardMotion(Time.time);
+                FadeKicks(Time.deltaTime);
+            }
+            if (!due) return;
+            shapedOnce = true;
+            ShapeSerial++;
+            UpdateVisuals(SailingGame.Core.BattleRng.Time);   // the battle's clock on the arena with the roll seed (M20.12), else Time.time
+        }
+
+        float springDt;
+
+        /// <summary>Counts the frames the canvas was shaped in (#265): what follows its corners (the ropes) is worked out again only then.</summary>
+        internal int ShapeSerial { get; private set; }
+
+        /// <summary>
+        /// Whether the canvas is shaped in this frame. The arena (MECHANICS.md M20.2): every n-th frame only. Balls are still
+        /// tested against it (RaycastSails reads these meshes), so it is not skipped — its shape is at most n frames old.
+        /// Still (no ripples, no breathing): only while sail is being set or taken in, and once a second besides
+        /// (a mast gone, the yards braced round)
+        /// </summary>
+        bool ShapeDue()
+        {
             if (ShapeEvery > 1)
             {
                 int every = Still && !Handling ? ShapeEvery * 10 : ShapeEvery;
@@ -932,7 +982,7 @@ namespace SailingGame.Ship
                 int phase = SailingGame.Core.BattleRng.On
                     ? SailingGame.Core.BattleRng.Frame + (TryGetComponent<ShipTeam>(out var side) ? side.team : 0)
                     : Time.frameCount + GetInstanceID();
-                if (phase % every != 0 && shapedOnce) return;
+                return !(phase % every != 0 && shapedOnce);
             }
             else
             {
@@ -942,10 +992,8 @@ namespace SailingGame.Ship
                 int every = camDist > ShapeThirdFrom ? 3 : camDist > ShapeHalfFrom ? 2 : 1;
                 // #250: none of her canvas drawn last frame (no camera's view, no shadow pass): as a far ship's
                 if (every < 3 && shapedOnce && !AnyCanvasOnScreen()) every = 3;
-                if (every > 1 && (Time.frameCount + GetInstanceID()) % every != 0 && shapedOnce) return;
+                return !(every > 1 && (Time.frameCount + GetInstanceID()) % every != 0 && shapedOnce);
             }
-            shapedOnce = true;
-            UpdateVisuals(SailingGame.Core.BattleRng.Time);   // the battle's clock on the arena with the roll seed (M20.12), else Time.time
         }
 
         bool shapedOnce;
@@ -976,7 +1024,13 @@ namespace SailingGame.Ship
                 mesh.SetVertexBufferData(jobVerts, i * n, 0, n, 0, NoChecks);
                 if (shapeJobWritesUV) mesh.SetVertexBufferData(jobUVs, i * n, 0, n, 1, NoChecks);
                 Vector3 mn = jobMin[i], mx = jobMax[i];
-                mesh.bounds = new Bounds((mn + mx) * 0.5f, mx - mn);
+                // #265: the bounds are handed over when they moved by more than 5 cm (a native call a sail a frame before)
+                var box = new Bounds((mn + mx) * 0.5f, mx - mn);
+                if ((box.center - lastBounds[i].center).sqrMagnitude > 0.0025f || (box.size - lastBounds[i].size).sqrMagnitude > 0.0025f)
+                {
+                    mesh.bounds = box;
+                    lastBounds[i] = box;
+                }
             }
         }
 
@@ -1128,6 +1182,10 @@ namespace SailingGame.Ship
             return amount * targetGustRaw * local * (1f + runningBelly * run) * (1f + bellyFlicker * own);
         }
 
+        const float PuffEvery = 0.1f;
+        float[] puffAt;
+        Bounds[] lastBounds;
+
         /// <summary>The canvas has mass: the belly follows the wind as a damped spring, so a gust fills it with a small snap.</summary>
         void UpdateBellySprings(float dt, float time)
         {
@@ -1138,8 +1196,13 @@ namespace SailingGame.Ship
             var wind = WindSystem.Instance;
             for (int i = 0; i < sails.Length; i++)
             {
-                // A puff hits each sail where it is: the fore sails first, then the ones aft
-                puff[i] = wind != null && renderers[i] != null ? wind.GustAt(renderers[i].bounds.center) : 1f;
+                // A puff hits each sail where it is: the fore sails first, then the ones aft. #265: asked ten times a second a
+                // sail, not every frame (a puff is metres wide, and the spring below smooths what it brings)
+                if (time - puffAt[i] >= PuffEvery)
+                {
+                    puffAt[i] = time;
+                    puff[i] = wind != null && renderers[i] != null ? wind.GustAt(renderers[i].bounds.center) : 1f;
+                }
                 float target = BellyTarget(i, time);
                 for (int k = 0; k < steps; k++)
                 {
@@ -1216,23 +1279,62 @@ namespace SailingGame.Ship
         {
             using var perfPush = SailingGame.Core.PerfTimer.Measure("Sails.Push");
             // A torn sail can't hold the wind: it hangs slacker and shivers more
-            float slack = Mathf.Max(Slack, Wear(i) * 0.6f);
-            block.SetVector(SailStateId, new Vector4(slack, 0.25f + 0.75f * slack, i * 0.37f, Mathf.Clamp01(fill)));
+            float wear = Wear(i);
+            float slack = Mathf.Max(Slack, wear * 0.6f);
             EnsureDamageArrays();
-            block.SetVectorArray(SailHolesId, holes[i]);
-            block.SetFloat(SailHoleCountId, holeCount[i]);
-            block.SetFloat(SailDamageId, Wear(i));
             canvasArea[i] = width * height;
             flow = flow.sqrMagnitude > 1e-6f ? flow.normalized : Vector2.right;
-            block.SetVector(SailFlowId, new Vector4(flow.x, flow.y, rags[i], Mathf.Max(pierced[i], Wear(i))));
             // kind; + 4: a fore-and-aft sail furled in its own canvas (the shader lays the furled wrinkles on its heap)
             float kind = (float)sails[i].kind + (sails[i].kind != SailKind.Square && ownFurlShip ? 4f : 0f);
-            block.SetVector(SailSizeId, new Vector4(width, height, kind, deployed));
             if (lanterns == null) lanterns = GetComponent<ShipLanterns>();
-            block.SetFloat(SailLampsId, lanterns != null ? lanterns.LampSlot + 1 : 0f);   // what lights her at night (M17.16)
-            block.SetFloat(SailFarId, Mathf.InverseLerp(ShadowHolesFadeFrom, ShadowHolesFadeTo, camDist));
-            BindCanvasBake(i);
-            renderers[i].SetPropertyBlock(block);
+            float lamps = lanterns != null ? lanterns.LampSlot + 1 : 0f;   // what lights her at night (M17.16)
+            float far = Mathf.InverseLerp(ShadowHolesFadeFrom, ShadowHolesFadeTo, camDist);
+            var state = new Vector4(slack, 0.25f + 0.75f * slack, i * 0.37f, Mathf.Clamp01(fill));
+            var flowV = new Vector4(flow.x, flow.y, rags[i], Mathf.Max(pierced[i], wear));
+            var size = new Vector4(width, height, kind, deployed);
+            var bake = canvasBakes != null ? canvasBakes[i] : default;
+            ref var p = ref pushed[i];
+            // #265: the block goes to the renderer only when something in it moved by more than the eye could see. Before, every
+            // sail of every ship was set and handed over every frame (the holes' 16 vectors and two textures too)
+            bool same = p.valid && p.holeCount == holeCount[i] && p.lamps == lamps && p.bakeColor == bake.color &&
+                        Near(p.state, state, 0.002f) && Near(p.flow, flowV, 0.002f) && Near(p.size, size, 0.002f) &&
+                        Near(p.edges, pendEdges, 0.002f) && Near(p.triangle, pendTriangle, 0.002f) && Near(p.bakeSize, bake.size, 0.002f) &&
+                        Mathf.Abs(p.damage - wear) < 0.002f && Mathf.Abs(p.far - far) < 1f / 128f && SameHoles(ref p, i);
+            if (!same)
+            {
+                var block = blocks[i];
+                block.SetVector(SailStateId, state);
+                block.SetVectorArray(SailHolesId, holes[i]);
+                block.SetFloat(SailHoleCountId, holeCount[i]);
+                block.SetFloat(SailDamageId, wear);
+                block.SetVector(SailFlowId, flowV);
+                block.SetVector(SailSizeId, size);
+                block.SetFloat(SailLampsId, lamps);
+                block.SetFloat(SailFarId, far);
+                block.SetVector(SailCornerEdgesId, pendEdges);
+                block.SetVector(SailTriangleId, pendTriangle);
+                BindCanvasBake(i);
+                renderers[i].SetPropertyBlock(block);
+                p.valid = true;
+                p.state = state; p.flow = flowV; p.size = size; p.edges = pendEdges; p.triangle = pendTriangle;
+                p.damage = wear; p.lamps = lamps; p.far = far; p.holeCount = holeCount[i];
+                p.bakeColor = bake.color; p.bakeSize = bake.size;
+                p.holes ??= new Vector4[MaxHolesPerSail];
+                System.Array.Copy(holes[i], p.holes, MaxHolesPerSail);
+            }
+            pendEdges = pendTriangle = Vector4.zero;
+        }
+
+        static bool Near(Vector4 a, Vector4 b, float eps) =>
+            Mathf.Abs(a.x - b.x) <= eps && Mathf.Abs(a.y - b.y) <= eps && Mathf.Abs(a.z - b.z) <= eps && Mathf.Abs(a.w - b.w) <= eps;
+
+        bool SameHoles(ref PushedState p, int i)
+        {
+            if (p.holes == null) return holeCount[i] == 0;
+            var now = holes[i];
+            for (int k = 0; k < MaxHolesPerSail; k++)
+                if (now[k] != p.holes[k]) return false;
+            return true;
         }
 
         SailFrame BaseFrame(Sail s, float deployed, float time, int index, float depth, float phase)
@@ -1311,7 +1413,7 @@ namespace SailingGame.Ship
             f.rollHalf = f.squareFestoons != 0 ? s.w0 / 0.95f : rollHalf[index];
             ShiftClews(index, ref f);
             float sideLength = Mathf.Sqrt(height * height + (f.w1 - f.w0) * (f.w1 - f.w0));
-            block.SetVector(SailCornerEdgesId, new Vector4(2f * f.w0, 2f * f.w1, sideLength, sideLength));
+            pendEdges = new Vector4(2f * f.w0, 2f * f.w1, sideLength, sideLength);
             PushShaderState(index, new Vector2(f.flowSign, 0.35f), 2f * Mathf.Max(f.w0, f.w1), height, deployed);
             SetYardPulses(index, ref f);
             return f;
@@ -1327,7 +1429,7 @@ namespace SailingGame.Ship
             Vector4 flat = FlatStaysail(s, luff, foot);
             Vector3 hub = s.p0 + stay * flat.x;
             float reach = flat.y;
-            block.SetVector(SailTriangleId, flat);
+            pendTriangle = flat;
             PushShaderState(index, new Vector2(0.25f, 1f), luff, foot, deployed);
             Vector3 down = (s.p2 - hub) / reach;
             var f = BaseFrame(s, deployed, time, index, 0.25f * reach, index * 2.3f);
@@ -1380,8 +1482,7 @@ namespace SailingGame.Ship
         {
             float luff = Vector3.Distance(s.p0, s.p1);
             float head = Vector3.Distance(s.p1, s.p2);
-            block.SetVector(SailCornerEdgesId, new Vector4(head, Vector3.Distance(s.p0, s.p3),
-                luff, Vector3.Distance(s.p2, s.p3)));
+            pendEdges = new Vector4(head, Vector3.Distance(s.p0, s.p3), luff, Vector3.Distance(s.p2, s.p3));
             PushShaderState(index, new Vector2(1f, 0.15f), head, luff, deployed);
             return BaseFrame(s, deployed, time, index, foreAftBelly * Mathf.Max(luff, head) * deployed, index * 3.1f);
         }
