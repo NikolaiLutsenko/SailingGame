@@ -158,9 +158,17 @@ namespace SailingGame.Ship
         void LateUpdate()
         {
             if (view == null || !view.isVisible && !LeeSailOnScreen()) return;
+            // #265: the canvas not shaped since, its corners are where they were: the ropes stay (the time owed goes into the next)
+            ropeDt += Time.deltaTime;
+            if (sails.ShapeSerial == lastSerial) return;
             using var perf = SailingGame.Core.PerfTimer.Measure("SailRopes");
-            UpdateRopes(Time.deltaTime);
+            lastSerial = sails.ShapeSerial;
+            UpdateRopes(ropeDt);
+            ropeDt = 0f;
         }
+
+        int lastSerial = -1;
+        float ropeDt;
 
         bool LeeSailOnScreen()
         {

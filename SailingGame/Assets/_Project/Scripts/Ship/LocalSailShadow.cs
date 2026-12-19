@@ -126,6 +126,7 @@ namespace SailingGame.Ship
                            sun.shadows != LightShadows.None && !SweepOff;
             Shader.SetGlobalFloat(CameraEnabledId, enabled ? 1f : 0f);
             if (!mainCamera) return;
+            using var perf = SailingGame.Core.PerfTimer.Measure("SailShadow");   // #265: the receivers' binding and the maps' lists, on the main thread
             if (!enabled)
             {
                 foreach (var state in Ships.Values)
@@ -155,7 +156,10 @@ namespace SailingGame.Ship
                 foreach (var other in Ships.Values)
                     if (!other.IsPlayer && other.Distance < state.Distance) nearer++;
                 state.InFleet = nearer >= NearestCount;
-                if (state.Distance < FadeEnd && state.HasVisibleSails(camera.cullingMask))
+                bool seen;
+                using (SailingGame.Core.PerfTimer.Measure("SailShadow.Seen"))
+                    seen = state.Distance < FadeEnd && state.HasVisibleSails(camera.cullingMask);
+                if (seen)
                 {
                     if (state.KeepsItsMap()) { state.Bind(sun.shadowStrength); continue; }
                     if (state.PrepareCasters(towardSun))
@@ -362,6 +366,7 @@ namespace SailingGame.Ship
             /// way and her roll since are taken off, so the shadow stays on the canvas.</summary>
             public void Bind(float strength)
             {
+                using var perf = SailingGame.Core.PerfTimer.Measure("SailShadow.Bind");
                 float blend = SelectTier(Distance).blend;
                 Matrix4x4 since = drawnFrame == Time.frameCount ? Matrix4x4.identity : drawnPose * Ship.transform.worldToLocalMatrix;
                 float weight = Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(FadeStart, FadeEnd, Distance));

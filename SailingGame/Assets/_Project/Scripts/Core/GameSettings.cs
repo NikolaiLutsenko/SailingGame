@@ -285,6 +285,17 @@ namespace SailingGame.Core
                 if (at >= 0 && at + 1 < args.Length && int.TryParse(args[at + 1], out int level))
                     smokeMirror = OneOf(ShipMirrorLevels, level, SmokeMirrorFull);
             }
+            // #265: -captureMedium — a capture run on the middle settings, not the defaults' highest (those do not fit in the
+            // 3.4 GB of video memory of the bench machine): textures 2048, the rest's anisotropy 8x, the ships' and islands'
+            // mirror as their shape, the smoke at medium with its shape mirror. The player's saved settings stay untouched.
+            if (capture && Array.IndexOf(args, "-captureMedium") >= 0)
+            {
+                QualitySettings.globalTextureMipmapLimit = 1;
+                restAniso = 8;
+                shipMirror = islandMirror = 1;
+                smokeQuality = MediumSmoke;
+                smokeMirror = SmokeMirrorShape;
+            }
             if (Array.IndexOf(args, "-smokeLowQuality") < 0) return;
             smokeQuality = LowSmoke;
             smokeMirror = Mathf.Min(smokeMirror, SmokeMirrorShape);

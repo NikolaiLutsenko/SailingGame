@@ -129,6 +129,7 @@ namespace SailingGame.Ship
         void BindCanvasBake(int i)
         {
             var bake = canvasBakes != null ? canvasBakes[i] : default;
+            var block = blocks[i];
             if (bake.color != null)
             {
                 block.SetTexture(BakedColorId, bake.color);
