@@ -81,7 +81,8 @@ namespace SailingGame.Combat
             Tick(Time.deltaTime, cam.transform.position, fromGuns, Time.unscaledDeltaTime, cam);
         }
 
-        void HideAll() { level = Crew.Gone; foreach (var st in stations) st.Show(false); if (gear != null) gear.Hide(); }
+        void HideAll() { level = Crew.Gone; away = true; foreach (var st in stations) st.Show(false); if (gear != null) gear.Hide(); }
+        bool away;   // too far for any man to be shown, and they are hidden: nothing of them is gone through (#257)
 
         GunCycle FromGuns(int i)
         {
@@ -92,6 +93,8 @@ namespace SailingGame.Combat
             };
             int s = (int)cannons.cannons[i].side;
             if (c.left > 0f || !float.IsNaN(c.firesIn)) engagedUntil[s] = Time.time + EngagedLinger;
+            // a shot nobody saw (the ship was out of the view, no gun was asked): the side is in the fight at least so long after it
+            else if (c.sinceShot < EngagedLinger) engagedUntil[s] = Mathf.Max(engagedUntil[s], Time.time + EngagedLinger - c.sinceShot);
             c.engaged = Time.time < engagedUntil[s];
             if (Crew.SweepShow == Crew.Sweep.Nobody) c.served = false;
             else if (Crew.SweepShow == Crew.Sweep.Fight) c.engaged = cannons.cannons[i].side == Broadside.Starboard;
@@ -99,6 +102,8 @@ namespace SailingGame.Combat
         }
 
         readonly CrewShadows shadows = new CrewShadows();
+        readonly CrewDeck deck = new CrewDeck();   // the men ride the ship on it between their poses
+        float reach, missed, missedReal;           // m from the ship's middle to her farthest man and round him; s out of the view, the game's and the player's
         Matrix4x4 toWorld, toLocal; Quaternion shipRot;   // the ship this frame
 
         void ShipNow() { toWorld = ship.localToWorldMatrix; toLocal = ship.worldToLocalMatrix; shipRot = ship.rotation; }
@@ -112,6 +117,13 @@ namespace SailingGame.Combat
             {
                 if (tried || !Spawn()) { tried = true; enabled = false; return; }
                 made = true;
+                ShipNow(); reach = 0f;
+                foreach (var st in stations)
+                {
+                    st.Frame(); reach = Mathf.Max(reach, (st.O - ship.position).magnitude);
+                    foreach (var m in st.men) deck.Take(ship, m.rig.figure);
+                }
+                reach += 10f;
             }
             WorstGap = 0f;
             ShipNow();
@@ -119,6 +131,17 @@ namespace SailingGame.Combat
             Bounds bounds = default; bool any = false;
             float shipFar = (eye - ship.position).magnitude;
             level = Crew.LevelAt(shipFar, level);
+            if (level == Crew.Gone)
+            {
+                // a ship this far: her men are hidden once, and no gun is asked anything until she is near again
+                if (!away) { away = true; foreach (var st in stations) st.Show(false); gear.Draw(default, Crew.AsObjects); shadows.Draw(default); }
+                return;
+            }
+            away = false;
+            deck.Ride(ship);
+            // the whole ship out of the view: her men go with her and nothing else is done (#257); the time is owed to them
+            if (view != null && !Crew.Sees(view, ship.position, reach)) { missed += dt; missedReal += real; return; }
+            dt += missed; real += missedReal; missed = missedReal = 0f;
             foreach (var st in stations)
             {
                 st.Frame();
@@ -298,7 +321,7 @@ namespace SailingGame.Combat
         public void Clear() { OnDestroy(); stations.Clear(); made = false; }
 
         void OnDisable() => HideAll();
-        void OnDestroy() { foreach (var st in stations) st.Destroy(); if (gear != null) gear.Destroy(); shadows.Destroy(); }
+        void OnDestroy() { foreach (var st in stations) st.Destroy(); if (gear != null) gear.Destroy(); shadows.Destroy(); deck.Destroy(); }
 
         // ============================================================================================ what a man is told
 
@@ -442,7 +465,7 @@ namespace SailingGame.Combat
                     // all three at every gun, fight or not (#236); never before his first pose (#235): the pace poses them at once
                     m.rig.Shown = true;
                     m.rig.Detail(o.level);
-                    if (!pose) { m.Ride(this); continue; }
+                    if (!pose) continue;   // he goes with the ship: CrewDeck
                     var k = ClockOf(c, m.lag + (i == 0 ? 0f : lag), runOut);
                     var t = new Target { wide = 0.12f, gunHand = HandT.Hang, farHand = HandT.Hang };
                     if (i == 0) Captain(m, k, ref t); else if (i == 1) Sponger(m, k, ref t, step); else Loader(m, k, ref t);

@@ -96,6 +96,7 @@ namespace SailingGame.Ship
         readonly CrewPace pace = new CrewPace(0);
         int level = Crew.Gone;                  // Crew.LevelAt
         readonly CrewShadows shadows = new CrewShadows();
+        readonly CrewDeck deck = new CrewDeck();   // the men ride the ship on it between their poses
 
         /// <summary>Figures drawn now.</summary>
         public int MenShown { get { int n = 0; foreach (var m in men) if (m.figure.activeSelf) n++; return n; } }
@@ -128,6 +129,7 @@ namespace SailingGame.Ship
             {
                 if (tried || !Spawn()) { tried = true; enabled = false; return; }
                 made = true;
+                foreach (var m in men) deck.Take(transform, m.figure);
             }
             bool afloat = (damage == null || (!damage.Foundering && !damage.Exploded)) && Crew.SweepShow != Crew.Sweep.Nobody;
             shadows.Clear();
@@ -142,6 +144,7 @@ namespace SailingGame.Ship
                 any |= show; busy |= m.Busy;
             }
             if (!any) { pace.Hidden(); WorstGap = 0f; shadows.Draw(default); return; }
+            deck.Ride(transform);
             float slipped = Quaternion.Angle(wheel.localRotation, wheelWas);
             bool pose = pace.Due(dt, real, far, seen, busy || slipped > HandSlip, slipped > HandSlip, out float step, out bool renew);
             if (pose) Pose(step, renew);
@@ -149,9 +152,7 @@ namespace SailingGame.Ship
             foreach (var m in men)
             {
                 if (!m.figure.activeSelf) continue;
-                if (!pose) m.Ride();
-                else if (far < CrewShadow.Within * 1.2f) m.CastShadow(toShip);
-                else m.shadow.made = false;
+                if (pose) { if (far < CrewShadow.Within * 1.2f) m.CastShadow(toShip); else m.shadow.made = false; }   // not posed: he goes with the ship (CrewDeck)
                 if (far < CrewShadow.Within) shadows.Add(toWorld, m.shadow);
             }
             shadows.Draw(new Bounds(wheel.position, Vector3.one * 10f));
@@ -233,7 +234,7 @@ namespace SailingGame.Ship
 
         void OnDisable() => HideAll();
         void HideAll() { level = Crew.Gone; foreach (var m in men) if (m != null && m.figure != null) m.figure.SetActive(false); pace.Hidden(); }
-        void OnDestroy() { foreach (var m in men) if (m != null && m.figure != null) Destroy(m.figure); shadows.Destroy(); }
+        void OnDestroy() { foreach (var m in men) if (m != null && m.figure != null) Destroy(m.figure); shadows.Destroy(); deck.Destroy(); }
 
         /// <summary>One of the men. He knows only his own wheel and the way to it: for the forward pair "bow" is the stern, the whole
         /// figure is that of the after pair turned about.</summary>
@@ -256,7 +257,6 @@ namespace SailingGame.Ship
             int level = -1;
             public readonly CrewShadow shadow = new CrewShadow();
             float ankleHeight;
-            Vector3 rideAt; Quaternion rideRot;     // the figure in the ship's space, for the frames it is not posed
             Quaternion[] bindLocal;
             Transform hips, spine, spine1, spine2, neck, head;
             Vector3 hipsBindLocal;
@@ -297,8 +297,6 @@ namespace SailingGame.Ship
 
             public bool Busy => working || left.Moving || right.Moving || leftLeg.stepT >= 0f || rightLeg.stepT >= 0f;
 
-            /// <summary>Not posed this frame: he keeps his pose and goes with the ship.</summary>
-            public void Ride() => figure.transform.SetPositionAndRotation(o.transform.TransformPoint(rideAt), o.transform.rotation * rideRot);
 
             public void CastShadow(in Matrix4x4 toShip) => shadow.Shape(toShip, o.up, ankleHeight,
                 CrewLimb.Of(leftLeg.upper, leftLeg.lower, leftLeg.foot), CrewLimb.Of(rightLeg.upper, rightLeg.lower, rightLeg.foot),
@@ -344,7 +342,6 @@ namespace SailingGame.Ship
                 var rot = Quaternion.LookRotation(face, o.up) * modelRotInv;
                 Vector3 stand = O - o.up * o.axle + outb * (o.radius + StandOut) - bow * StandBack;
                 figure.transform.SetPositionAndRotation(stand - rot * (anchor * scale), rot);
-                rideAt = o.transform.InverseTransformPoint(figure.transform.position); rideRot = Quaternion.Inverse(o.transform.rotation) * rot;
                 for (int i = 0; i < posed.Length; i++) posed[i].localRotation = bindLocal[i];
                 hips.localPosition = hipsBindLocal;
 

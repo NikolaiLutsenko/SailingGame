@@ -11,7 +11,7 @@ static const float2 SunDisk[12] =
     float2(-0.6030, -0.1069), float2( 0.5710, -0.3638), float2(-0.1905,  0.7110), float2(-0.3638, -0.7015),
     float2( 0.7890,  0.2874), float2(-0.8188,  0.3486), float2( 0.3883, -0.8512), float2( 0.2986,  0.9321),
 };
-half SunShadowSoft(float4 shadowCoord)
+half SunDiskShadow(float4 shadowCoord)
 {
 #if !defined(MAIN_LIGHT_CALCULATE_SHADOWS)
     return 1.0h;
@@ -25,13 +25,34 @@ half SunShadowSoft(float4 shadowCoord)
 #endif
 }
 
+half SunShadowSoft(float4 shadowCoord, float3 positionWS)
+{
+    half lit = SunDiskShadow(shadowCoord);
+#if defined(_MAIN_LIGHT_SHADOWS_CASCADE) && defined(MAIN_LIGHT_CALCULATE_SHADOWS)
+    // Only pay for a second disk within the outer tenth of a split sphere.
+    int cascade = (int)ComputeCascadeIndex(positionWS);
+    [branch] if (cascade < 2)
+    {
+        float3 delta = positionWS - (cascade == 0 ? _CascadeShadowSplitSpheres0.xyz : _CascadeShadowSplitSpheres1.xyz);
+        float3 outer = positionWS - (cascade == 0 ? _CascadeShadowSplitSpheres1.xyz : _CascadeShadowSplitSpheres2.xyz);
+        float ratio = dot(delta, delta) / max(0.001, _CascadeShadowSplitSphereRadii[cascade]);
+        [branch] if (ratio > 0.81 && dot(outer, outer) < _CascadeShadowSplitSphereRadii[cascade + 1])
+        {
+            float4 next = mul(_MainLightWorldToShadow[cascade + 1], float4(positionWS, 1));
+            lit = lerp(lit, SunDiskShadow(next), smoothstep(0.81, 1.0, ratio));
+        }
+    }
+#endif
+    return lit;
+}
+
 // GetMainLight(InputData, …) of URP with that. Past the shadows' reach URP answers "lit" only after all the soft shadow's
 // taps (M8.5): none are taken there
 Light SunLight(InputData d, AmbientOcclusionFactor ao)
 {
     Light light = GetMainLight();
     [branch] if (!(BEYOND_SHADOW_FAR(d.shadowCoord)))
-        light.shadowAttenuation = lerp(SunShadowSoft(d.shadowCoord), 1.0h, GetMainLightShadowFade(d.positionWS));
+        light.shadowAttenuation = lerp(SunShadowSoft(d.shadowCoord, d.positionWS), 1.0h, GetMainLightShadowFade(d.positionWS));
 #if defined(_SCREEN_SPACE_OCCLUSION) && !defined(_SURFACE_TYPE_TRANSPARENT)
     light.color *= ao.directAmbientOcclusion;
 #endif

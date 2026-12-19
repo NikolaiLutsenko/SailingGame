@@ -235,12 +235,30 @@ namespace SailingGame.Ship
         public float IceSpeedFactor => Time.fixedTime - iceAt <= 0.1f ? iceSpeed : 1f;
 
         /// <summary>The same at another speed through the water and sail set (0..1 of the canvas): for planning a turn.</summary>
-        public float TurnRateAt(float speed, float sailSet)
+        public float TurnRateAt(float speed, float sailSet) =>
+            TurnRateAt(speed, sailSet, crew != null ? crew.TurnFactor : 1f, DamageTurnFactor, ShoalTurnFactor);
+
+        /// <summary>#255: what a plan takes from her state, read once for all its steps (every read goes over all the masts).</summary>
+        public struct PlanState { public float crewTurn, damageTurn, shoalTurn, accel, drag, take; }
+
+        public PlanState ReadPlanState()
+        {
+            float drag = rb != null ? rb.linearDamping : 0.4f;
+            return new PlanState
+            {
+                crewTurn = crew != null ? crew.TurnFactor : 1f, damageTurn = DamageTurnFactor, shoalTurn = ShoalTurnFactor,
+                accel = DamageAccelerationFactor, drag = drag, take = WaterTake(drag),
+            };
+        }
+
+        public float TurnRateAt(float speed, float sailSet, in PlanState s) => TurnRateAt(speed, sailSet, s.crewTurn, s.damageTurn, s.shoalTurn);
+
+        float TurnRateAt(float speed, float sailSet, float crewTurn, float damageTurn, float shoalTurnNow)
         {
             float steerSpeed = Mathf.Max(Mathf.Abs(speed), minSteerSpeed);
             Vector2 sailTurn = Vector2.Lerp(noSailTurn, fullSailTurn, sailSet);
             float rate = Mathf.Min(steerSpeed / Mathf.Max(TurnRadiusAt(speed, sailSet), 1f), maxTurnRate * sailTurn.y * Mathf.Deg2Rad) *
-                         (crew != null ? crew.TurnFactor : 1f) * DamageTurnFactor * ShoalTurnFactor;
+                         crewTurn * damageTurn * shoalTurnNow;
             return rate * Mathf.Rad2Deg;
         }
 
@@ -388,13 +406,19 @@ namespace SailingGame.Ship
         /// the hull's way (GainSlower / CoastSlower; not going astern, nor with <paramref name="carry"/> false). The same
         /// numbers FixedUpdate uses: for planning (the bot's turn and way models).
         /// </summary>
-        public float WayRate(float speed, float target, float drag, bool carry = true)
+        public float WayRate(float speed, float target, float drag, bool carry = true) =>
+            WayRate(speed, target, drag, DamageAccelerationFactor, WaterTake(drag), carry);
+
+        /// <summary>The same for a plan's steps (#255).</summary>
+        public float WayRate(float speed, float target, in PlanState s) => WayRate(speed, target, s.drag, s.accel, s.take, true);
+
+        float WayRate(float speed, float target, float drag, float accelFactor, float take, bool carry)
         {
             target = Mathf.Max(target, 0f);
-            float gain = maxAcceleration * DamageAccelerationFactor;   // slowing down is the water's work: not less with a wrecked rig
+            float gain = maxAcceleration * accelFactor;   // slowing down is the water's work: not less with a wrecked rig
             float extra = Mathf.Clamp((target - speed) * 0.5f, -maxAcceleration, gain);
             // The push (as before 2026-12-13) against the drag a physics step really takes: zero at her old top speed
-            float net = (target > 0f ? Mathf.Max(0f, target * drag + extra) : 0f) - WaterTake(drag) * speed;
+            float net = (target > 0f ? Mathf.Max(0f, target * drag + extra) : 0f) - take * speed;
             if (speed <= 0f) return net;
             if (net > 0f) return net / GainSlower;
             return carry ? net / CoastSlower : net;

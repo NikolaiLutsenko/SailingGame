@@ -657,7 +657,8 @@ namespace SailingGame.AI
             list.Sort((x, y) => y.Value.ticks.CompareTo(x.Value.ticks));
             Debug.Log($"[Arena] sea: worked out {SailingGame.Ocean.OceanFFT.Sims} times, its heights reached the hulls {SailingGame.Ocean.OceanFFT.Readbacks} times in {frames} frames " +
                       $"(every {(float)frames / Mathf.Max(SailingGame.Ocean.OceanFFT.Readbacks, 1):F1} frames)");
-            if (ShipAI.VerifySweep) Debug.Log($"[Arena] shore check: {ShipAI.ShoreChecks} answers by blocks compared with cell by cell, {ShipAI.ShoreMismatches} differ");
+            if (ShipAI.VerifySweep) Debug.Log($"[Arena] shore check: {ShipAI.ShoreChecks} answers by blocks compared with cell by cell, {ShipAI.ShoreMismatches} differ; " +
+                                                  $"plan check: {ShipAI.PlanChecks} values read once compared with the same read afresh, {ShipAI.PlanMismatches} differ");
             var s = new StringBuilder($"[Arena] perf: {frames} frames, {real / frames:F3} ms a frame in all;");
             foreach (var kv in list)
                 s.Append($" {kv.Key} {kv.Value.ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / frames:F3}");
