@@ -29,7 +29,7 @@ namespace SailingGame.UI
         ShipFire fire;
         GUIStyle small, big;
 
-        struct Button { public CrewDuty duty; public Texture2D icon; public string key, title; }
+        struct Button { public CrewDuty duty; public Texture2D icon; public string key, stop, title; }
         Button[] buttons;
 
         void Awake()
@@ -38,8 +38,8 @@ namespace SailingGame.UI
             fire = GetComponent<ShipFire>();
             buttons = new[]
             {
-                new Button { duty = CrewDuty.Leaks, icon = HudIcons.Hammer, key = "G", title = "REPAIR" },
-                new Button { duty = CrewDuty.Fire, icon = HudIcons.Flame, key = "F", title = "FIRE" },
+                new Button { duty = CrewDuty.Leaks, icon = HudIcons.Hammer, key = "G", stop = "G: stop", title = "REPAIR" },
+                new Button { duty = CrewDuty.Fire, icon = HudIcons.Flame, key = "F", stop = "F: stop", title = "FIRE" },
             };
         }
 
@@ -107,21 +107,21 @@ namespace SailingGame.UI
             GUI.DrawTexture(new Rect(r.x + pad, r.y + pad, r.width - pad * 2f, r.height - pad * 2f), b.icon);
 
             // Title above, key in the corner, time below (or the countdown on the button while it runs)
-            Label(new Rect(r.x - 10f, r.y - 17f, r.width + 20f, 16f), b.title, small,
+            Label(new Rect(r.x - 10f, r.y - 17f, r.width + 20f, 16f), HudText.Of(b.title), small,
                   running ? activeColor : new Color(1f, 1f, 1f, can ? 0.85f : 0.4f));
-            Label(new Rect(r.x + 2f, r.y + 1f, 16f, 16f), b.key, small, new Color(1f, 1f, 1f, can ? 0.75f : 0.3f));
+            Label(new Rect(r.x + 2f, r.y + 1f, 16f, 16f), HudText.Of(b.key), small, new Color(1f, 1f, 1f, can ? 0.75f : 0.3f));
             if (running)
             {
-                Label(r, $"{Mathf.CeilToInt(crew.JobLeft)}", big, activeColor);
-                string stop = crew.CanCancel ? $"{b.key}: stop" : $"stop in {Mathf.CeilToInt(crew.CancelIn)}";
+                Label(r, HudText.Num("", Mathf.CeilToInt(crew.JobLeft)), big, activeColor);
+                var stop = crew.CanCancel ? HudText.Of(b.stop) : HudText.Num("stop in ", Mathf.CeilToInt(crew.CancelIn));
                 Label(new Rect(r.x - 10f, r.yMax + 2f, r.width + 20f, 16f), stop, small, new Color(1f, 1f, 1f, crew.CanCancel ? 0.9f : 0.5f));
             }
             else
             {
                 float t = crew.EstimateTime(b.duty);
-                string time = t > 0f ? $"{Mathf.CeilToInt(t)} s" : "—";
-                if (crew.Busy && t > 0f) time = "wait";
-                else if (b.duty == CrewDuty.Fire && crew.FireReadyIn > 0f) time = $"spreads {Mathf.CeilToInt(crew.FireReadyIn)}";
+                var time = t > 0f ? HudText.Num("", Mathf.CeilToInt(t), " s") : HudText.Of("—");
+                if (crew.Busy && t > 0f) time = HudText.Of("wait");
+                else if (b.duty == CrewDuty.Fire && crew.FireReadyIn > 0f) time = HudText.Num("spreads ", Mathf.CeilToInt(crew.FireReadyIn));
                 Label(new Rect(r.x - 10f, r.yMax + 2f, r.width + 20f, 16f), time, small, new Color(1f, 1f, 1f, can ? 0.9f : 0.4f));
             }
             GUI.color = old;
@@ -137,7 +137,7 @@ namespace SailingGame.UI
             GUI.DrawTexture(new Rect(r.xMax - f, r.y, f, r.height), white);
         }
 
-        static void Label(Rect r, string text, GUIStyle style, Color color)
+        static void Label(Rect r, GUIContent text, GUIStyle style, Color color)
         {
             GUI.color = Color.white;
             style.normal.textColor = new Color(0f, 0f, 0f, 0.75f * color.a);

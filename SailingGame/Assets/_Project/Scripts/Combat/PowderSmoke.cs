@@ -524,7 +524,7 @@ namespace SailingGame.Combat
         {
             const int Downsample = 2;
             const int GridX = 40, GridY = 24, GridZ = 32; // also in PowderSmokeDensity.compute
-            const int HullCount = ShipHull.MaxMaskedHulls;
+            const int HullCount = ShipHull.MaxSmokeHulls;
             static readonly int RectId = Shader.PropertyToID("_PowderRect");
             static readonly int CentreId = Shader.PropertyToID("_PowderCentre");
             static readonly int AxisId = Shader.PropertyToID("_PowderAxis");

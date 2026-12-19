@@ -232,11 +232,29 @@ namespace SailingGame.World
                 }
                 // #118 (kept with the bench, PerfSweep): -captureOcean — the sea alone from fixed views (PerfSweep.OceanBench)
                 // #250: -markers — a development build's profiler markers on the main thread (MarkerBreakdown), no sweep
-                if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-markers") >= 0)
+                // (with -sweepLive it is taken inside the live battle: PerfSweep.FleetLive)
+                if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-markers") >= 0
+                    && System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sweepLive") < 0)
                     yield return SailingGame.Core.MarkerBreakdown.Run(8f);
+                else if (sweep != null && Arg("-sailBench", "") is "side" or "close" or "both")
+                {
+                    string sailView = Arg("-sailBench", "");
+                    bool live = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sailBenchLive") >= 0;
+                    if (sailView != "close") yield return sweep.SailBench(false, live, "");
+                    if (sailView != "side") yield return sweep.SailBench(true, live, Arg("-sailBenchShot", ""));
+                }
                 else if (sweep != null && OceanBench) yield return sweep.OceanBench();
                 // #243: -crewAt 40,165,260 - the men on the decks from fixed distances (PerfSweep.CrewBench)
                 else if (sweep != null && Arg("-crewAt", "") != "") yield return sweep.CrewBench();
+                // #265: -sailScript - the sails' events (set, furl, holes, masts down and up) from fixed seeds (PerfSweep.SailScript)
+                else if (sweep != null && System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sailScript") >= 0)
+                    yield return sweep.SailScript();
+                // #250: -sweepLive [seconds] - the fleets' battle measured going on, not paused (PerfSweep.FleetLive)
+                else if (sweep != null && System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sweepLive") >= 0)
+                    yield return sweep.FleetLive(float.TryParse(Arg("-sweepLive", ""), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float liveFor) ? Mathf.Clamp(liveFor, 20f, 600f) : 150f);
+                // #250: -sweepFleetView - the sweep with the fleets in the view (PerfSweep.FleetBench)
+                else if (sweep != null && System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sweepFleetView") >= 0)
+                    yield return sweep.FleetBench();
                 else if (sweep != null)
                 {
                     sweep.Begin();

@@ -437,7 +437,7 @@ namespace SailingGame.Combat
             float tailOpacity = Looks.Off ? 0f : 1f - AirTailTransparencyPercent / 100f;
             bool drawAirTails = !Looks.Off && airTailMesh != null && cam != null && tailOpacity > 0f;
             bool ships = ShipHitZones.All.Count > 0;
-            if (ships) ShipHitZones.SyncAll();
+            if (ships) using (PerfTimer.Measure("BallSync")) SyncNearShips(dt);
 
             ExpireVolleys();
             var islands = SailingGame.World.IslandMap.Instance;
@@ -446,6 +446,7 @@ namespace SailingGame.Combat
             {
                 var b = balls[i];
                 Vector3 prev = b.pos;
+                if (ships) FindNear(b, dt);
                 // Under water: heavy drag, and it sinks slowly (iron is ~7.6 times as dense as water)
                 if (b.underwater) Step(ref b.pos, ref b.vel, b.dragK * underwaterDragScale, gravity * 0.87f, dt);
                 else Step(ref b.pos, ref b.vel, b.dragK, gravity, dt);
@@ -575,6 +576,56 @@ namespace SailingGame.Combat
             PerfTimer.SetValue("balls", balls.Count);
         }
 
+        // ------------------------------------------------------------------ the ships near a ball (#250)
+
+        struct ShipNow { public ShipHitZones zones; public GameObject ship; public Vector3 pos; public float reach; }
+        readonly List<ShipNow> shipsNow = new List<ShipNow>(32);
+        readonly List<ShipHitZones> near = new List<ShipHitZones>(32);
+
+        /// <summary>-arenaVerify: the ships left out of a ball's move are asked too; any that it would have met is an error.</summary>
+        public static bool VerifyNear;
+        public static int FarChecks, FarMet;
+
+        /// <summary>Where every ship is now; the zones of those a ball may meet this frame are moved there.</summary>
+        void SyncNearShips(float dt)
+        {
+            shipsNow.Clear();
+            foreach (var z in ShipHitZones.All)
+                if (z != null) shipsNow.Add(new ShipNow { zones = z, ship = z.gameObject, pos = z.transform.position, reach = z.Reach });
+            bool moved = false;
+            for (int i = 0; i < balls.Count; i++)
+            {
+                FindNear(balls[i], dt);
+                foreach (var z in near) moved |= z.SyncOnce();
+            }
+            if (moved) Physics.SyncTransforms();
+        }
+
+        /// <summary>The ships this ball may meet in this frame's move (never the one that fired it), into <see cref="near"/>.</summary>
+        void FindNear(in Ball b, float dt)
+        {
+            near.Clear();
+            float move = b.vel.magnitude * dt + BallGravity.magnitude * dt * dt + 1f;   // at most; a ball only loses speed in a hit
+            for (int i = 0; i < shipsNow.Count; i++)
+            {
+                var s = shipsNow[i];
+                float r = s.reach + move;
+                if ((s.pos - b.pos).sqrMagnitude > r * r || ReferenceEquals(s.ship, b.ownerShip)) continue;
+                if (s.zones != null && s.zones.isActiveAndEnabled) near.Add(s.zones);
+            }
+        }
+
+        void CheckFar(in Ball b, Vector3 from, Vector3 to)
+        {
+            foreach (var z in ShipHitZones.All)
+            {
+                if (z.gameObject == b.ownerShip || near.Contains(z)) continue;
+                FarChecks++;
+                if (!z.CrossesDeck(from, to, out _) && (z.Sails == null || !z.Sails.RaycastSails(from, to, -1, out _, out _, out _, out _))) continue;
+                if (++FarMet <= 20) Debug.LogError($"[Balls] a ball at {from} met {z.name}, left out as too far ({Vector3.Distance(from, z.transform.position):F0} m, reach {z.Reach:F0} m)");
+            }
+        }
+
         void AddAirTail(Vector3 head, Vector3 forward, Vector3 cameraPosition, float radius, float length)
         {
             Vector3 across = Vector3.Cross(forward, cameraPosition - head).normalized * (0.85f * radius);
@@ -661,9 +712,9 @@ namespace SailingGame.Combat
         /// <summary>A ball flying low across a ship's open deck (above the rail) sweeps the crew there: reported once per ship.</summary>
         void SweepDecks(ref Ball b, Vector3 from)
         {
-            foreach (var z in ShipHitZones.All)
+            foreach (var z in near)
             {
-                if (z.gameObject == b.ownerShip || z == b.deckShip) continue;
+                if (z == b.deckShip) continue;
                 if (!z.CrossesDeck(from, b.pos, out Vector3 point)) continue;
                 b.deckShip = z;
                 bool hitBefore = b.hitShip;
@@ -678,6 +729,8 @@ namespace SailingGame.Combat
         /// </summary>
         bool TraceShips(ref Ball b, Vector3 from, OceanFFT ocean)
         {
+            if (VerifyNear) CheckFar(b, from, b.pos);
+            if (near.Count == 0 && b.insideHull == null) return true;   // open sea
             Vector3 a = from, end = b.pos;
             for (int guard = 0; guard < 8; guard++)
             {
@@ -703,7 +756,7 @@ namespace SailingGame.Combat
                 {
                     var h = rayHits[k];
                     if (h.collider == b.insideHull || h.collider == b.cutSpar || h.distance >= best) continue;
-                    if (!ShipHitZones.Lookup(h.collider, out var z, out var p, out int idx) || z.gameObject == b.ownerShip) continue;
+                    if (!ShipHitZones.Lookup(h.collider, out var z, out var p, out int idx) || !z.SyncedNow || z.gameObject == b.ownerShip) continue;
                     kind = 0; best = h.distance; hit = h; ship = z; part = p; index = idx;
                 }
                 // Chain shot: the whole spinning span meets masts and yards (the hull still by its centre: it sticks there)
@@ -715,7 +768,7 @@ namespace SailingGame.Combat
                     {
                         var h = rayHits[k];
                         if (h.collider == b.cutSpar || h.distance >= best) continue;
-                        if (!ShipHitZones.Lookup(h.collider, out var z, out var p, out int idx) || z.gameObject == b.ownerShip) continue;
+                        if (!ShipHitZones.Lookup(h.collider, out var z, out var p, out int idx) || !z.SyncedNow || z.gameObject == b.ownerShip) continue;
                         if (p != HitPart.Mast && p != HitPart.Yard && p != HitPart.Bowsprit) continue;
                         Vector3 centre = a + dir * h.distance;
                         // Started overlapping: no contact point given; take the nearest point of the spar
@@ -725,9 +778,9 @@ namespace SailingGame.Combat
                 }
                 Vector3 across = halfSpan > 0f ? ChainAxis(b) * halfSpan : Vector3.zero;
                 using (PerfTimer.Measure("BallSails"))
-                foreach (var z in ShipHitZones.All)
+                foreach (var z in near)
                 {
-                    if (z.gameObject == b.ownerShip || z.Sails == null) continue;
+                    if (z.Sails == null) continue;
                     // A chain shot tears the canvas with both halves and the chain between them
                     for (int r = 0; r < (halfSpan > 0f ? 3 : 1); r++)
                     {

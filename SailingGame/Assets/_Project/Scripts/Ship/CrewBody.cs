@@ -192,6 +192,7 @@ namespace SailingGame.Ship
             var gunState = side > 0f ? leftHand : rightHand; var farState = side > 0f ? rightHand : leftHand;
             t.gunHand.p = OwnPlace(t, t.gunHand, mid); t.farHand.p = OwnPlace(t, t.farHand, mid);
             Vector3 miss = Arm(st, gunArm, t.gunHand, gunState, dt, F, lat, U) + Arm(st, farArm, t.farHand, farState, dt, F, lat, U);
+            rig.Write();
             Vector3 local = new Vector3(Vector3.Dot(miss, st.right), Vector3.Dot(miss, st.up), Vector3.Dot(miss, st.outw));
             pull = pull * Mathf.Exp(-2.5f * dt) + local * (1f - Mathf.Exp(-25f * dt));
             var along = Vector2.ClampMagnitude(new Vector2(pull.x, pull.z), 0.22f);

@@ -20,6 +20,8 @@ namespace SailingGame.Core
     {
         static readonly List<string> names = new List<string>();
         static long[] ticks = new long[0], frameTicks = new long[0];   // the window's, this frame's
+        static long[] gcExact = new long[0], gcHeap = new long[0];   // GcMeter
+        static long lastExact, lastHeap;
         static long last, srpStart, srpTicks, srpFrameTicks;
         static bool installed;
 
@@ -49,6 +51,8 @@ namespace SailingGame.Core
             }
             ticks = new long[names.Count];
             frameTicks = new long[names.Count];
+            gcExact = new long[names.Count];
+            gcHeap = new long[names.Count];
             loop.subSystemList = phases;
             PlayerLoop.SetPlayerLoop(loop);
             last = Stopwatch.GetTimestamp();
@@ -72,6 +76,13 @@ namespace SailingGame.Core
                 ticks[slot] += now - last;
                 frameTicks[slot] += now - last;
                 last = now;
+                if (GcMeter.Sections)
+                {
+                    GcMeter.Now(out long exact, out long heap);
+                    if (exact > lastExact) gcExact[slot] += exact - lastExact;   // less: the counter began a new frame
+                    if (heap > lastHeap) gcHeap[slot] += heap - lastHeap;
+                    lastExact = exact; lastHeap = heap;
+                }
                 if (!frameEnds) return;
                 HitchLog.FrameEnded(now);
                 System.Array.Clear(frameTicks, 0, frameTicks.Length);
@@ -82,7 +93,14 @@ namespace SailingGame.Core
         public static void Reset()
         {
             System.Array.Clear(ticks, 0, ticks.Length);
+            System.Array.Clear(gcExact, 0, gcExact.Length);
+            System.Array.Clear(gcHeap, 0, gcHeap.Length);
             srpTicks = 0;
+        }
+
+        internal static void GcRows(List<(string name, long exact, long heap)> rows)
+        {
+            for (int i = 0; i < gcExact.Length; i++) rows.Add((names[i], gcExact[i], gcHeap[i]));
         }
 
         /// <summary>Appends " | main: step ms …" — this frame's steps of 3 ms and more, the longest first (HitchLog).</summary>

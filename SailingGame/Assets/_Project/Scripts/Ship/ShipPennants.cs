@@ -546,8 +546,8 @@ namespace SailingGame.Ship
                 // Far off, not every frame: between two moves the cloth rides with its mast (the mesh is the truck's child)
                 p.due += dt;
                 if (p.started && p.due < every) continue;
-                Simulate(p, wind, Mathf.Min(p.due, 0.1f), t);
-                Write(p, t);
+                using (var sim = SailingGame.Core.PerfTimer.Measure("Pennants.Sim")) Simulate(p, wind, Mathf.Min(p.due, 0.1f), t);
+                using (var write = SailingGame.Core.PerfTimer.Measure("Pennants.Write")) Write(p, t);
                 // while she settles each gets its own share of the wait, so that they do not all move in one frame
                 p.due = settling < SettleTime ? Mathf.Repeat(p.seed, 1f) * MoveEvery(float.MaxValue) : 0f;
             }
@@ -860,7 +860,13 @@ namespace SailingGame.Ship
                 }
             }
             p.mesh.vertices = verts;
-            if (p.isEnsign) p.mesh.RecalculateNormals();
+            if (p.isEnsign)
+            {
+                // #250, measured in a fleet battle: 0.03 ms a frame for all the ensigns. Normals reckoned here from the
+                // grid cost 0.13 ms and stood up to 25° off at the folds: Unity's own stay
+                using var perf = SailingGame.Core.PerfTimer.Measure("Pennants.Normals");
+                p.mesh.RecalculateNormals();
+            }
             else p.mesh.normals = normals;
             if (p.halyard) WriteHalyard(p, p.pos[0] - halyUp * p.width);
         }

@@ -138,7 +138,26 @@ namespace SailingGame.AI
         int nextTry;
         bool swept;
         static readonly int Me = System.Diagnostics.Process.GetCurrentProcess().Id;
-        static readonly long MeStarted = System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks;
+        static readonly long MeStarted = Started(Me);
+
+        /// <summary>When a running process started, ticks; 0 — no such process. Asked of Windows itself: IL2CPP has no Process.StartTime, HasExited or ProcessName (#250).</summary>
+        static long Started(int pid)
+        {
+            System.IntPtr h = OpenProcess(0x1000, false, pid);   // PROCESS_QUERY_LIMITED_INFORMATION
+            if (h == System.IntPtr.Zero) return 0;
+            try
+            {
+                // a process that ended stays openable while anyone holds it: its exit code is no longer STILL_ACTIVE
+                if (!GetExitCodeProcess(h, out uint code) || code != 259) return 0;
+                return GetProcessTimes(h, out long created, out _, out _, out _) ? System.DateTime.FromFileTimeUtc(created).Ticks : 0;
+            }
+            finally { CloseHandle(h); }
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern System.IntPtr OpenProcess(uint access, bool inherit, int pid);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(System.IntPtr process, out uint code);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool GetProcessTimes(System.IntPtr process, out long created, out long exited, out long kernel, out long user);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool CloseHandle(System.IntPtr handle);
 
         UI.ShipSelectWindow window;
         BattleManager battle;
@@ -162,6 +181,7 @@ namespace SailingGame.AI
             fixedLevel = Arg("-arenaLevel", "");
             pairs = Arg("-arenaPairs", "");
             ShipAI.VerifySweep = Has("-arenaVerify");
+            CannonballSystem.VerifyNear = ShipAI.VerifySweep;
             ShipAI.SlowShore = Has("-arenaSlowShore");
             ShipAI.SlowLay = Has("-arenaSlowLay");
             ShipAI.AmmoProbeChance = Mathf.Clamp01(ArgF("-arenaAmmoProbe", 0.12f));
@@ -657,6 +677,7 @@ namespace SailingGame.AI
             list.Sort((x, y) => y.Value.ticks.CompareTo(x.Value.ticks));
             Debug.Log($"[Arena] sea: worked out {SailingGame.Ocean.OceanFFT.Sims} times, its heights reached the hulls {SailingGame.Ocean.OceanFFT.Readbacks} times in {frames} frames " +
                       $"(every {(float)frames / Mathf.Max(SailingGame.Ocean.OceanFFT.Readbacks, 1):F1} frames)");
+            if (ShipAI.VerifySweep) Debug.Log($"[Arena] balls check: {CannonballSystem.FarChecks} ships left out as too far, {CannonballSystem.FarMet} would have been met");
             if (ShipAI.VerifySweep) Debug.Log($"[Arena] shore check: {ShipAI.ShoreChecks} answers by blocks compared with cell by cell, {ShipAI.ShoreMismatches} differ; " +
                                                   $"plan check: {ShipAI.PlanChecks} values read once compared with the same read afresh, {ShipAI.PlanMismatches} differ");
             var s = new StringBuilder($"[Arena] perf: {frames} frames, {real / frames:F3} ms a frame in all;");
@@ -836,14 +857,8 @@ namespace SailingGame.AI
         /// <summary>The claim's copy still runs: the same PID and the same start time (Windows gives a dead copy's PID to new processes).</summary>
         static bool Alive(int pid, long started)
         {
-            try
-            {
-                var p = System.Diagnostics.Process.GetProcessById(pid);
-                if (p.HasExited || p.ProcessName.IndexOf("SailingGame", System.StringComparison.OrdinalIgnoreCase) < 0) return false;
-                return started == 0 || p.StartTime.ToUniversalTime().Ticks == started;
-            }
-            catch (System.ArgumentException) { return false; }
-            catch (System.InvalidOperationException) { return false; }
+            long now = Started(pid);
+            return now != 0 && (started == 0 || now == started);
         }
 
         /// <summary>The battles are in the index: their claims say "done" and are never taken over.</summary>

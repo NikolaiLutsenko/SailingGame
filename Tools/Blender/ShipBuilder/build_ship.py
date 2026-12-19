@@ -907,16 +907,17 @@ def cannon_bm(L, r0, r1, drop=None):
 CANNONS = []; GUNS_OPEN = []; GUN_ISSUES = []
 GUN = {"Lower": (3.0, 0.3, 0.2), "Middle": (2.9, 0.28, 0.19), "Upper": (2.7, 0.25, 0.17), "Quarter": (2.0, 0.21, 0.15)}
 GUN.update({k: tuple(v) for k, v in P.get("guns", {}).items()})   # barrel length, breech and muzzle radius per row
-# The guns are the Aleksandr frigate's (extract_cannon.py): the full gun with its tackle and trucks where the deck
-# under it is open to view, a lite one (barrel and carriage) on the closed gun decks; one shared mesh each,
-# scaled to the row's barrel length
+# Open guns use the Aleksandr frigate's carriage. Enclosed guns use only our turned barrel and bore.
+# Each variant shares one mesh, scaled to the row's barrel length.
 GUN_LIB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "AleksandrCannon.blend")
 with bpy.data.libraries.load(GUN_LIB, link=False) as (lib_src, lib_dst):
-    lib_dst.objects = ["AleksandrCannon", "AleksandrCannonLite"]
-GUN_FULL, GUN_LITE = lib_dst.objects
+    lib_dst.objects = ["AleksandrCannon"]
+GUN_FULL = lib_dst.objects[0]
+GUN_LITE = bpy.data.meshes.new("AleksandrCannonLite")
+GUN_LITE.materials.append(next(m for m in GUN_FULL.data.materials if m and "CannonMetal" in m.name))
 # Victory's guns: black iron barrels, hemp-coloured tackle (tint multiplied over the frigate's textures)
 GUN_TINT = {"CannonMetal": (0.28, 0.27, 0.27), "CannonRope": (0.62, 0.52, 0.38), "CannonRope_Holder": (0.62, 0.52, 0.38)}
-for gm in {m for o in (GUN_FULL, GUN_LITE) for m in o.data.materials if m}:
+for gm in {m for m in GUN_FULL.data.materials if m}:
     tint = next((t for k, t in GUN_TINT.items() if gm.name.split(".")[0].endswith(k)), None)
     if not tint or not gm.use_nodes: continue
     nt = gm.node_tree; bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
@@ -945,27 +946,49 @@ BARREL_PROFILE = [(-0.25, 0.0), (-0.23, 0.06), (-0.16, 0.05), (-0.1, 0.09), (-0.
                   (2.38, 0.212), (2.385, 0.2), (2.385, 0.092), (2.0, 0.092), (2.0, 0.0)]
 BORE_FROM = 20                                  # band index where the bore (GunBore) starts (band 19 = the iron muzzle face)
 material("GunBore", color=(0.015, 0.014, 0.013), rough=0.9)
-def turned_barrel(me):
+
+def closed_barrel_limit(port_depth, axis_dot_normal, barrel_scale, radial_scale):
+    # Recess back is 0.60 m behind the port, plus 0.10 m of clearance. A 26° cone covers
+    # 12.5° traverse, 19° elevation and the muzzle's brief rise at the shot. Recoil slides inward.
+    tilt = math.radians(26)
+    angle = math.acos(max(0.0, min(1.0, axis_dot_normal)))
+    forward = math.cos(max(0.0, angle - tilt))
+    radial = math.sin(min(math.pi / 2, angle + tilt))
+    return (port_depth - 0.70 - 0.252 * radial_scale * radial) / (barrel_scale * forward)
+
+def turned_barrel(me, cut=None):
     bm_ = bmesh.new(); bm_.from_mesh(me)
     uvl = bm_.loops.layers.uv.active or bm_.loops.layers.uv.new()
     mi_ = next(i for i, m in enumerate(me.materials) if m and "CannonMetal" in m.name)
     bmesh.ops.delete(bm_, geom=[f_ for f_ in bm_.faces if f_.material_index == mi_], context="FACES")
     if "GunBore" not in [m.name for m in me.materials if m]: me.materials.append(MATS["GunBore"])
     bi_ = [m.name for m in me.materials].index("GunBore")
-    SEG = 12; rings = []
-    for x_, r_ in BARREL_PROFILE:
+    profile = BARREL_PROFILE.copy()
+    start = 0
+    if cut is not None and cut > profile[0][0]:
+        start = next(i for i, (x_, _) in enumerate(profile) if x_ > cut) - 1
+        x0, r0_ = profile[start]; x1, r1_ = profile[start + 1]
+        profile[start] = (cut, r0_ + (r1_ - r0_) * (cut - x0) / (x1 - x0))
+    SEG = 12; rings = [None] * start
+    for x_, r_ in profile[start:]:
         if r_ == 0.0: rings.append([bm_.verts.new((x_, 0, 0))]); continue
         rings.append([bm_.verts.new((x_, r_ * math.cos(2 * math.pi * k / SEG), r_ * math.sin(2 * math.pi * k / SEG))) for k in range(SEG)])
     vacc = [0.0]
     for (x0, r0_), (x1, r1_) in zip(BARREL_PROFILE, BARREL_PROFILE[1:]): vacc.append(vacc[-1] + math.hypot(x1 - x0, r1_ - r0_))
-    for i in range(len(rings) - 1):
+    if cut is not None and cut > BARREL_PROFILE[0][0]:
+        vacc[start] += math.dist(profile[start], BARREL_PROFILE[start])
+        cap = bm_.faces.new(list(reversed(rings[start])))
+        cap.material_index = mi_
+        for l_ in cap.loops:
+            l_[uvl].uv = (0.33 + l_.vert.co.y, vacc[start] / 3.0 + l_.vert.co.z)
+    for i in range(start, len(rings) - 1):
         A, B = rings[i], rings[i + 1]; mat_ = bi_ if i >= BORE_FROM else mi_
         for k in range(SEG):
             k2 = (k + 1) % SEG
             vs_ = ([A[0], B[k2], B[k]] if len(A) == 1 else [A[k], A[k2], B[0]] if len(B) == 1 else [A[k], A[k2], B[k2], B[k]])
             f_ = bm_.faces.new(vs_); f_.material_index = mat_
             # smooth round, flat on the shoulders of the rings and the muzzle face (hard edges there)
-            f_.smooth = abs(BARREL_PROFILE[i][0] - BARREL_PROFILE[i + 1][0]) > 1e-4
+            f_.smooth = abs(profile[i][0] - profile[i + 1][0]) > 1e-4
             for l_ in f_.loops:
                 kk = next((j for j in range(SEG) if (len(A) > 1 and l_.vert is A[j]) or (len(B) > 1 and l_.vert is B[j])), k)
                 if kk == 0 and k == SEG - 1: kk = SEG
@@ -973,8 +996,10 @@ def turned_barrel(me):
                 l_[uvl].uv = (0.02 + 0.62 * kk / SEG, vacc[ii] / 3.0)
     bmesh.ops.recalc_face_normals(bm_, faces=[f_ for f_ in bm_.faces if f_.material_index in (mi_, bi_)])
     bm_.to_mesh(me); bm_.free()
-for _g in (GUN_FULL, GUN_LITE): turned_barrel(_g.data)
+turned_barrel(GUN_FULL.data)
 ROW_H = {r["row"]: r["size"][1] for r in P["ports"]}
+full_guns = 0
+closed_cut = 0.9   # retain the forward reinforce ring even if all the ports would allow a shorter gun
 for sname, rname, k, p, nrm, tan, up in cannons:
     L, r0, r1 = GUN[rname]
     sc = L / GUN_LEN
@@ -988,7 +1013,10 @@ for sname, rname, k, p, nrm, tan, up in cannons:
         dz_ = deck_kz(gpx) - camber_at(gpx, 0.0, deck_kz(gpx))
         deck_here += camber_at(gpx, abs(p.x) - 1.2, dz_) - camber_at(gpx, 0.0, dz_)
     open_deck = 0.2 < p.z - deck_here < 1.5         # the open deck right below: trucks stand on it
-    gun = GUN_FULL if open_deck else GUN_LITE
+    # A gun on a gangway over the well stands on the upper deck. Keep its authored port height.
+    on_gangway = in_well(gpx) and rname == WELL_CFG.get("gangway_gun_row")
+    gun_mesh = GUN_FULL.data if open_deck or on_gangway else GUN_LITE
+    if open_deck or on_gangway: full_guns += 1
     if open_deck:                                   # trucks on the deck, the bore kept inside the port opening
         lim = ROW_H[rname] / 2 - 0.12
         want = deck_here + GUN_DROP * sc * P.get("gun_height_scale", {}).get(rname, 1.0)
@@ -998,8 +1026,10 @@ for sname, rname, k, p, nrm, tan, up in cannons:
     breech.z = p.z if not open_deck else max(p.z - lim, min(p.z + lim, want))
     # (gun_height_scale: a lower carriage where the drawn ports sit low over their deck - HMS Ajax's battery)
     sz = sc * P.get("gun_height_scale", {}).get(rname, 1.0)
+    if gun_mesh == GUN_LITE:
+        closed_cut = min(closed_cut, closed_barrel_limit((p - breech).dot(nrm), ax_.dot(nrm), sc, max(sc, sz)))
     name = f"Cannon_{sname}_{rname}_{k:02d}"
-    ob = bpy.data.objects.new(name, gun.data)
+    ob = bpy.data.objects.new(name, gun_mesh)
     coll.objects.link(ob)
     ob.parent = root
     ob.location = breech; ob.rotation_euler = (0, 0, yaw); ob.scale = (sc, sc, sz)
@@ -1017,7 +1047,8 @@ for sname, rname, k, p, nrm, tan, up in cannons:
     if open_deck and in_well(gpx) and breech.z + r0 > zb(deck_top(gpx)) - 0.08: bad.append("breech under the gangway")
     if bad: GUN_ISSUES.append(f"{name}: " + "; ".join(bad))
 
-print(f"[guns] {len(CANNONS)} guns, {len(GUNS_OPEN)} on open decks, {len(GUN_ISSUES)} issues")
+turned_barrel(GUN_LITE, cut=closed_cut)
+print(f"[guns] {len(CANNONS)} guns, {full_guns} on open decks, {len(GUN_ISSUES)} issues; closed barrels start at {closed_cut:.3f}")
 for g_ in GUN_ISSUES: print("  [gun]", g_)
 
 # ---------------------------------------------------------------- masts, yards, furled sails, shrouds

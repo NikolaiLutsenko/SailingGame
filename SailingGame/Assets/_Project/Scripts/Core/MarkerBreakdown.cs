@@ -38,7 +38,7 @@ namespace SailingGame.Core
             {
                 var d = ProfilerRecorderHandle.GetDescription(h);
                 if (d.UnitType != ProfilerMarkerDataUnit.TimeNanoseconds) continue;
-                var r = new ProfilerRecorder(h, 1, ProfilerRecorderOptions.SumAllSamplesInFrame);   // this (the main) thread only
+                var r = new ProfilerRecorder(h, 1, ProfilerRecorderOptions.SumAllSamplesInFrame | ProfilerRecorderOptions.CollectOnlyOnCurrentThread);   // this (the main) thread only: without the flag every thread is summed
                 r.Start();
                 recs.Add(r);
                 names.Add(d.Name);

@@ -60,6 +60,7 @@ fud, ftol = cv(ud), cv(tol)
 deck = [p for p in ud if p[0] <= 1305] + [[1308.0, round(fud(1308), 3)], [1312.0, round(ftol(1312), 3)]] + \
        [p for p in tol if p[0] >= 1321]
 P["top"]["deck"] = sorted(deck)
+P["top"]["well"]["gangway_gun_row"] = "Quarter"  # fourth battery along the open gangways above the well
 P["top"]["_comment"] = ("rail = top of the side, deck = 4th deck / poop on the centre line, both measured "
                         "(shape_measured.json; no parabola added). Well = foso del combes (Plano 3), its floor = 3rd battery deck.")
 measured += ["rail (forecastle, waist, quarterdeck steps at px 940 / 1030, poop)", "4th deck and poop lines",

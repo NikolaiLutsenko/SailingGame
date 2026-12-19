@@ -92,7 +92,7 @@ namespace SailingGame.UI
                 int col = Mathf.FloorToInt(slot.u * last + 0.5f), row = upperDeckOnTop ? slot.row : rows - 1 - slot.row;
                 Square(guns, slot.gun, x0 + Mathf.Round((last - col) * step), top + row * (cell + gap), cell, slot.gun == chosen);
             }
-            Flush();
+            HudMesh.Flush();
         }
 
         static void Square(ShipCannons guns, int gun, float x, float y, float c, bool chosen = false)
@@ -115,55 +115,9 @@ namespace SailingGame.UI
             Fill(x, y + c - f, c, f, LoadedColor);
         }
 
-        // #250: a side's squares go out as one mesh, not a GUI.DrawTexture each (two or three a gun, some 300 a frame
-        // on a ship of the line: 0.4 ms of the main thread in the HUD)
-        static readonly List<Vector3> quadPoints = new List<Vector3>(1024);
-        static readonly List<Color> quadColors = new List<Color>(1024);
-        static readonly List<int> quadCorners = new List<int>(1536);
-        static Mesh quadMesh;
-        static Material quadMaterial;
-
-        static void Fill(float x, float y, float w, float h, Color c)
-        {
-            if (w <= 0f || h <= 0f) return;
-            c.a *= ShipStatusPanel.Fade;
-            // the mesh's colours are taken as linear; the GUI's are picked in sRGB
-            if (QualitySettings.activeColorSpace == ColorSpace.Linear) { float a = c.a; c = c.linear; c.a = a; }
-            int n = quadPoints.Count;
-            quadPoints.Add(new Vector3(x, y, 0f));
-            quadPoints.Add(new Vector3(x + w, y, 0f));
-            quadPoints.Add(new Vector3(x + w, y + h, 0f));
-            quadPoints.Add(new Vector3(x, y + h, 0f));
-            for (int k = 0; k < 4; k++) quadColors.Add(c);
-            quadCorners.Add(n); quadCorners.Add(n + 1); quadCorners.Add(n + 2);
-            quadCorners.Add(n); quadCorners.Add(n + 2); quadCorners.Add(n + 3);
-        }
-
-        static void Flush()
-        {
-            if (quadPoints.Count > 0 && Event.current != null && Event.current.type == EventType.Repaint)
-            {
-                if (quadMaterial == null)
-                {
-                    var shader = Shader.Find("UI/Default");
-                    if (shader != null) quadMaterial = new Material(shader) { hideFlags = HideFlags.HideAndDontSave, mainTexture = Texture2D.whiteTexture };
-                }
-                if (quadMaterial != null)
-                {
-                    if (quadMesh == null) { quadMesh = new Mesh { name = "GunRack", hideFlags = HideFlags.HideAndDontSave }; quadMesh.MarkDynamic(); }
-                    quadMesh.Clear();
-                    quadMesh.SetVertices(quadPoints);
-                    quadMesh.SetColors(quadColors);
-                    quadMesh.SetTriangles(quadCorners, 0, false);
-                    GL.PushMatrix();
-                    GL.LoadPixelMatrix(0f, Screen.width, Screen.height, 0f);   // y down, as the GUI
-                    quadMaterial.SetPass(0);
-                    Graphics.DrawMeshNow(quadMesh, GUI.matrix);
-                    GL.PopMatrix();
-                }
-            }
-            quadPoints.Clear(); quadColors.Clear(); quadCorners.Clear();
-        }
+        // #250: a side's squares go out as one mesh (HudMesh), not a GUI.DrawTexture each (two or three a gun, some 300 a
+        // frame on a ship of the line: 0.4 ms of the main thread in the HUD)
+        static void Fill(float x, float y, float w, float h, Color c) => HudMesh.Fill(x, y, w, h, c);
 
         /// <summary>The ship's guns laid out once (they don't move on the hull); again if their number changes.</summary>
         static Layout Get(ShipCannons guns)

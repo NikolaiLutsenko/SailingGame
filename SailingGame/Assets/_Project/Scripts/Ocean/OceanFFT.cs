@@ -533,7 +533,8 @@ namespace SailingGame.Ocean
             Vector3 Get(int x, int y)
             {
                 int i = (y * Size + x) * 4;
-                return new Vector3(Mathf.HalfToFloat(d[i]), Mathf.HalfToFloat(d[i + 1]), Mathf.HalfToFloat(d[i + 2]));
+                // (Mathf.HalfToFloat is a call into the engine: 96 of them for one height)
+                return new Vector3(Unity.Mathematics.math.f16tof32((uint)d[i]), Unity.Mathematics.math.f16tof32((uint)d[i + 1]), Unity.Mathematics.math.f16tof32((uint)d[i + 2]));
             }
             return Vector3.Lerp(Vector3.Lerp(Get(ax, ay), Get(bx, ay), tx),
                                 Vector3.Lerp(Get(ax, by), Get(bx, by), tx), ty);

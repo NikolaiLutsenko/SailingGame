@@ -251,6 +251,22 @@ namespace SailingGame.AI
             return g;
         }
         readonly float[] noShotLoggedAt = new float[2];
+
+        // #250: the reasons with numbers in them are for the log and the replay only; each is written at most once a second a
+        // side (they were written every frame, the largest garbage of the battle). What he does never reads them
+        enum NoFire { FarOff, OutOfReach, LowChance, Swinging, BetterSoon, Count }
+        const float WhyEvery = 1f;
+        readonly string[] whyText = new string[2 * (int)NoFire.Count];
+        readonly float[] whyAt = new float[2 * (int)NoFire.Count];
+
+        /// <summary>The reason's text is a second old or more: time to write it again.</summary>
+        bool WhyDue(int s, NoFire why, out int slot)
+        {
+            slot = s * (int)NoFire.Count + (int)why;
+            if (whyText[slot] != null && Time.time >= whyAt[slot] && Time.time - whyAt[slot] < WhyEvery) return false;
+            whyAt[slot] = Time.time;
+            return true;
+        }
         string loggedDutyWhy = "";
 
         // His character's rolls of this battle and of the moment (MECHANICS.md M6.9)
@@ -6394,7 +6410,8 @@ namespace SailingGame.AI
             {
                 var side = (Broadside)s;
                 if (!cannons.IsReady(side)) { goodSince[s] = -1f; noShot[s] = "reloading"; continue; }
-                var gun = MiddleGun(side);
+                Cannon gun;
+                using (SailingGame.Core.PerfTimer.Measure("AI.Guns")) gun = MiddleGun(side);
                 if (gun == null) continue;
                 var a = cannons.LoadedAmmo(side);
                 // GrapeAhead (M6.4) / RigFollowUp (M6.12.8): a loaded side drawn for grape going in, or chain whose work is done
@@ -6433,11 +6450,12 @@ namespace SailingGame.AI
                 // Clearly out of this side's arc or reach: no ballistics this frame
                 Vector3 raw = Flat(point - muzzle);
                 // M5.9 (the honest fan): the arc is any of the side's guns', not the middle one's
-                cannons.ScanSide(side);   // #255: for every "which guns bear" below
+                using (SailingGame.Core.PerfTimer.Measure("AI.Guns")) cannons.ScanSide(side);   // #255: for every "which guns bear" below
                 bool farOff = Bearing(side, point, out _, 15f) == 0;
                 if (raw.sqrMagnitude < 1f || raw.magnitude > range[(int)a.kind] * 1.2f || farOff)
                 {
-                    noShot[s] = $"far off: {Vector3.Angle(Flat(cannons.FireLine(gun)), raw):F0}° from the guns, {raw.magnitude:F0} m";
+                    if (WhyDue(s, NoFire.FarOff, out int w0)) whyText[w0] = $"far off: {Vector3.Angle(Flat(cannons.FireLine(gun)), raw):F0}° from the guns, {raw.magnitude:F0} m";
+                    noShot[s] = whyText[w0];
                     goodSince[s] = -1f;
                     LogNoShot(s);
                     continue;
@@ -6465,6 +6483,8 @@ namespace SailingGame.AI
                 Vector3 p = point, carried = Vector3.zero;
                 float tof = rawDist / Mathf.Max(a.muzzleSpeed, 1f);
                 float leadFactor = difficulty.leadAccuracy + leadNoise[s] * RangeScale(rawDist);
+                var gunNow = cannons.ReadGun(gun);
+                using (SailingGame.Core.PerfTimer.Measure("AI.Lay"))
                 for (int it = 0; it < 3; it++)
                 {
                     p = point + LeadOffset(vel, tof * leadFactor);
@@ -6474,11 +6494,12 @@ namespace SailingGame.AI
                     // flights every time — this was most of the bot's gunnery, every frame, three times a side.
                     // The guns themselves still lay each for itself when they fire (ShipCannons.Fire)
                     int hk = s * 3 + it;
-                    cannons.LayFor(gun, a, laid, out float e, out float y, SlowLay ? float.NaN : layHint[hk]);
+                    // #250: the flight that found the elevation also tells where and when the ball comes down
+                    cannons.Lay(gunNow, a, laid, out float e, out float y, out var flight, SlowLay ? float.NaN : layHint[hk]);
                     layHint[hk] = e;
-                    Vector3 fireLine = cannons.FireLine(gun, y);
-                    float stop = Vector3.Dot(laid - muzzle, fireLine);
-                    cannons.Predict(gun, a, e, 0f, y, out Vector3 falls, out tof, null, 0.08f, stop);
+                    Vector3 fireLine = gunNow.FireLine(y), falls = flight.hit;
+                    tof = flight.time;
+                    if (VerifySweep) CheckFlight(gun, a, e, y, Vector3.Dot(laid - muzzle, cannons.FireLine(gun, y)), flight);
                     Vector3 acrossLine = Vector3.Cross(Vector3.up, fireLine);
                     carried += acrossLine * Vector3.Dot(Flat(falls - p), acrossLine);
                 }
@@ -6519,6 +6540,7 @@ namespace SailingGame.AI
                 if (Mathf.Abs(enemyYaw) > 0.5f) tBow = Quaternion.AngleAxis(Mathf.Clamp(enemyYaw * tof * leadFactor, -60f, 60f), Vector3.up) * tBow;
                 float sinA = Mathf.Abs(Vector3.Cross(tBow, lineDir).y);
                 // The spread now, as converged as the side is, and once it has converged as far as he waits for (M5.6)
+                using var chancePerf = SailingGame.Core.PerfTimer.Measure("AI.Chance");
                 float layNow = cannons.SpreadScale(side), bloomNow = cannons.Bloom(side), wantBloom = WantBloomFor(side);
                 float chance = HitChance((int)a.kind, a, dist, sinA, layNow, aimOff) * bearShare;
                 float settled = bloomNow > wantBloom ? HitChance((int)a.kind, a, dist, sinA, cannons.SpreadScaleAt(wantBloom), aimOff) * bearShare : chance;
@@ -6540,10 +6562,18 @@ namespace SailingGame.AI
                 };
                 if (!good)
                 {
-                    noShot[s] = !inArc ? "out of arc: no gun bears"
-                              : !inReach ? $"out of reach {dist:F0} m of {range[(int)a.kind] * 0.95f:F0}"
-                              : Mathf.Max(chance, settled) < need ? $"hit chance only {Mathf.Max(chance, settled) * 100f:F0}% (wants {need * 100f:F0}%)"
-                              : "a friend in the way";
+                    if (!inArc) noShot[s] = "out of arc: no gun bears";
+                    else if (!inReach)
+                    {
+                        if (WhyDue(s, NoFire.OutOfReach, out int w1)) whyText[w1] = $"out of reach {dist:F0} m of {range[(int)a.kind] * 0.95f:F0}";
+                        noShot[s] = whyText[w1];
+                    }
+                    else if (Mathf.Max(chance, settled) < need)
+                    {
+                        if (WhyDue(s, NoFire.LowChance, out int w2)) whyText[w2] = $"hit chance only {Mathf.Max(chance, settled) * 100f:F0}% (wants {need * 100f:F0}%)";
+                        noShot[s] = whyText[w2];
+                    }
+                    else noShot[s] = "a friend in the way";
                     goodSince[s] = -1f;
                     LogNoShot(s);
                     continue;
@@ -6551,7 +6581,8 @@ namespace SailingGame.AI
                 // Memory (M6.12.3): she turns or brakes out of his broadsides — a side loaded less than 4 s waits while she swings hard
                 if (dodgeGuard && !lastChance && cannons.LoadedFor(side) < 4f && (Mathf.Abs(enemyYaw) > 3f || enemyAccel < -0.8f))
                 {
-                    noShot[s] = $"she is swinging ({enemyYaw:+0.0;-0.0}°/s, {enemyAccel:+0.0;-0.0} m/s²): waits for her to steady";
+                    if (WhyDue(s, NoFire.Swinging, out int w3)) whyText[w3] = $"she is swinging ({enemyYaw:+0.0;-0.0}°/s, {enemyAccel:+0.0;-0.0} m/s²): waits for her to steady";
+                    noShot[s] = whyText[w3];
                     goodSince[s] = -1f;
                     LogNoShot(s);
                     continue;
@@ -6559,7 +6590,8 @@ namespace SailingGame.AI
                 if (waits || chance < WorthFloor)
                 {
                     if (goodSince[s] < 0f) goodSince[s] = Time.time;
-                    noShot[s] = $"a better shot soon: {laterChance[s] * 100f:F0}% in {laterIn[s]:F1} s (now {chance * 100f:F0}%)";
+                    if (WhyDue(s, NoFire.BetterSoon, out int w4)) whyText[w4] = $"a better shot soon: {laterChance[s] * 100f:F0}% in {laterIn[s]:F1} s (now {chance * 100f:F0}%)";
+                    noShot[s] = whyText[w4];
                     LogNoShot(s);
                     continue;
                 }
@@ -6608,14 +6640,30 @@ namespace SailingGame.AI
             }
         }
 
+        /// <summary>-arenaVerify (#250): the flight kept from the laying against the same flown afresh from the gun.</summary>
+        void CheckFlight(Cannon gun, AmmoType a, float e, float yaw, float range, in ShipCannons.BallFlight f)
+        {
+            CheckPlan("ball's height", f.height, cannons.HeightAtRange(gun, a, e, yaw, range));
+            cannons.Predict(gun, a, e, 0f, yaw, out Vector3 hit, out float time, null, 0.08f, range);
+            CheckPlan("ball's fall x", f.hit.x, hit.x);
+            CheckPlan("ball's fall y", f.hit.y, hit.y);
+            CheckPlan("ball's fall z", f.hit.z, hit.z);
+            CheckPlan("ball's flight time", f.time, time);
+        }
+
+        readonly string[] noShotSeen = new string[2];
+        static readonly char[] NoShotEnds = { ':', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '(', '-' };
+
         /// <summary>A loaded side that does not fire: why, each time the reason changes (at most once a second a side).</summary>
         void LogNoShot(int s)
         {
-            if (!log) return;
+            if (!log || Time.time - noShotLoggedAt[s] < 1f) return;
             string kind = noShot[s];
-            int cut = kind.IndexOfAny(new[] { ':', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '(', '-' });
+            if (ReferenceEquals(kind, noShotSeen[s])) return;   // the very text looked at last time (#250)
+            noShotSeen[s] = kind;
+            int cut = kind.IndexOfAny(NoShotEnds);
             if (cut > 0) kind = kind.Substring(0, cut).Trim();
-            if (kind == loggedNoShot[s] || Time.time - noShotLoggedAt[s] < 1f) return;
+            if (kind == loggedNoShot[s]) return;
             loggedNoShot[s] = kind;
             noShotLoggedAt[s] = Time.time;
             Debug.Log($"[AI] {name}: {(Broadside)s} loaded, holds fire — {noShot[s]}");
@@ -7058,9 +7106,23 @@ namespace SailingGame.AI
         }
 
         static float[] gunAlong;   // MiddleGun's: each gun's place along the ship
-        /// <summary>The live gun nearest the middle of a side (no allocation).</summary>
+        /// <summary>The live gun nearest the middle of a side (no allocation). -arenaVerify: its distance from the middle against
+        /// the one found afresh (two guns as near as each other, on two decks, are one answer: to a centimetre).</summary>
         Cannon MiddleGun(Broadside side)
         {
+            var gun = cannons.MiddleGun(side);
+            if (VerifySweep)
+            {
+                var old = MiddleGunAfresh(side, out float mid);
+                float Off(Cannon c) => c == null ? -1f : Mathf.Abs(Vector3.Dot(c.pivot.position, transform.forward) - mid);
+                CheckPlan("middle gun", Mathf.Abs(Off(gun) - Off(old)) < 0.01f ? 1f : 0f, 1f);
+            }
+            return gun;
+        }
+
+        Cannon MiddleGunAfresh(Broadside side, out float mid)
+        {
+            mid = 0f;
             Vector3 fwd = transform.forward;
             float lo = float.MaxValue, hi = float.MinValue;
             if (gunAlong == null || gunAlong.Length < cannons.cannons.Length) gunAlong = new float[cannons.cannons.Length];
@@ -7073,7 +7135,8 @@ namespace SailingGame.AI
                 lo = Mathf.Min(lo, f); hi = Mathf.Max(hi, f);
             }
             if (lo > hi) return null;
-            float mid = 0.5f * (lo + hi), bestD = float.MaxValue;
+            mid = 0.5f * (lo + hi);
+            float bestD = float.MaxValue;
             Cannon best = null;
             for (int i = 0; i < cannons.cannons.Length; i++)
             {
@@ -7085,7 +7148,14 @@ namespace SailingGame.AI
         }
 
         /// <summary>The side of a ship whose guns point most toward a point.</summary>
-        static Broadside SideFacing(ShipCannons c, Vector3 point)
+        Broadside SideFacing(ShipCannons c, Vector3 point)
+        {
+            var side = c.SideFacing(point);
+            if (VerifySweep) CheckPlan("side facing", (int)side, (int)SideFacingAfresh(c, point));
+            return side;
+        }
+
+        static Broadside SideFacingAfresh(ShipCannons c, Vector3 point)
         {
             Vector3 port = Vector3.zero, starboard = Vector3.zero, centre = c.transform.position;
             foreach (var g in c.cannons)
@@ -7145,12 +7215,19 @@ namespace SailingGame.AI
             if (target != null) Debug.DrawLine(pos, target.transform.position + up, new Color(1f, 0.3f, 0.2f));
         }
 
-        void OnGUI()
+        Mode lineMode;
+        AmmoKind lineAmmo;
+        ShipTeam lineTarget;
+        int lineRange;
+        string line;
+        readonly GUIContent lineShown = new GUIContent();
+
+        /// <summary>The bot's line under her panel, or that she has struck (ShipsHud, the GUI's repaint).</summary>
+        public void DrawHud(Camera cam)
         {
-            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.ShipAI");   // #250: IMGUI is drawn inside the render pipeline
-            if (Event.current.type != EventType.Repaint) return;
-            var cam = Camera.main;
             if (cam == null) return;
+            bool struck = mode == Mode.Struck;
+            if (!struck && (!showDebug || passive || (damage != null && !damage.InFocus))) return;
             float x, y;
             // Under the ship's status panel, if it is shown (the picked enemy's is in the lower-right corner, #220)
             if (damage != null && !float.IsNaN(damage.StatusBottom)) { x = damage.StatusCenterX; y = damage.StatusBottom + 2f; }
@@ -7160,18 +7237,29 @@ namespace SailingGame.AI
                 if (sp.z <= 0f) return;
                 x = sp.x; y = Screen.height - sp.y;
             }
-            if (mode == Mode.Struck)
+            if (struck)
             {
-                struckStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 18, fontStyle = FontStyle.Bold, alignment = TextAnchor.UpperCenter };
-                struckStyle.normal.textColor = new Color(1f, 0.85f, 0.4f);
-                GUI.Label(new Rect(x - 150f, y, 300f, 26f), "STRUCK HER COLOURS", struckStyle);
+                if (struckStyle == null)
+                {
+                    struckStyle = new GUIStyle(GUI.skin.label) { fontSize = 18, fontStyle = FontStyle.Bold, alignment = TextAnchor.UpperCenter };
+                    struckStyle.normal.textColor = new Color(1f, 0.85f, 0.4f);
+                }
+                GUI.Label(new Rect(x - 150f, y, 300f, 26f), SailingGame.UI.HudText.Of("STRUCK HER COLOURS"), struckStyle);
                 return;
             }
-            if (!showDebug || passive || (damage != null && (!damage.InFocus || damage.PanelFar))) return;
-            style ??= new GUIStyle(GUI.skin.label) { fontSize = 13, alignment = TextAnchor.UpperCenter };
-            style.normal.textColor = new Color(1f, 1f, 1f, 0.85f);
-            string t = target != null ? $" → {target.name} {Flat(target.transform.position - transform.position).magnitude:F0} m" : "";
-            GUI.Label(new Rect(x - 200f, y, 400f, 22f), $"{mode} · {ammo}{t}", style);
+            if (style == null)
+            {
+                style = new GUIStyle(GUI.skin.label) { fontSize = 13, alignment = TextAnchor.UpperCenter };
+                style.normal.textColor = new Color(1f, 1f, 1f, 0.85f);
+            }
+            int range = target != null ? Mathf.RoundToInt(Flat(target.transform.position - transform.position).magnitude) : -1;
+            if (line == null || mode != lineMode || ammo != lineAmmo || target != lineTarget || range != lineRange)
+            {
+                lineMode = mode; lineAmmo = ammo; lineTarget = target; lineRange = range;
+                line = $"{mode} · {ammo}" + (target != null ? $" → {target.name} {range} m" : "");
+                lineShown.text = line;
+            }
+            GUI.Label(new Rect(x - 200f, y, 400f, 22f), lineShown, style);
         }
     }
 }

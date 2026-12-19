@@ -10,7 +10,7 @@ namespace SailingGame.UI
     /// sides and the structure empty toward the stern, the bow and the stern toward the hull; shot away — dark. No numbers
     /// (#189). A whole piece is a calm bone colour: colour comes with damage. A piece that has just been hit flashes.
     /// Beside the plan her rig (DrawRig), under all of it a dark plate (Plate); everything of the panel is drawn through
-    /// Fade, so the whole of it is a little see-through. Drawn by ShipDamage.OnGUI for the player's ship and the picked enemy.
+    /// Fade, so the whole of it is a little see-through. Drawn by ShipDamage.DrawHud for the player's ship and the picked enemy.
     /// </summary>
     public static class ShipStatusPanel
     {
@@ -24,12 +24,32 @@ namespace SailingGame.UI
 
         static Color F(Color c) { c.a *= Fade; return c; }
 
+        // #250: the masks in one texture, so a whole panel is one draw (HudMesh): the six masks of the plan one over
+        // another, the mast, a white patch; each with its edge pixels repeated round it
+        const int AtlasEdge = 2, AtlasW = TexW + 2 * AtlasEdge, MaskH = TexH + 2 * AtlasEdge;
+        const int MastY = 6 * MaskH, WhiteY = MastY + MastH + 2 * AtlasEdge, AtlasH = WhiteY + 8;
+        static Texture2D atlas;
+        /// <summary>The panels' texture.</summary>
+        public static Texture2D Atlas { get { if (atlas == null) Build(); return atlas; } }
+        /// <summary>The middle of its white patch.</summary>
+        public static readonly Rect White = new Rect(4f / AtlasW, (WhiteY + 4f) / AtlasH, 0f, 0f);
+
+        /// <summary>A part (0..1) of the picture w × h px at row y of the atlas.</summary>
+        static Rect Part(int y, int w, int h, float u0, float v0, float u1, float v1) =>
+            Rect.MinMaxRect((AtlasEdge + u0 * w) / AtlasW, (y + AtlasEdge + v0 * h) / AtlasH, (AtlasEdge + u1 * w) / AtlasW, (y + AtlasEdge + v1 * h) / AtlasH);
+
+        static void Put(Color32[] to, int y, Color32[] px, int w, int h)
+        {
+            for (int j = -AtlasEdge; j < h + AtlasEdge; j++)
+                for (int i = -AtlasEdge; i < w + AtlasEdge; i++)
+                    to[(y + AtlasEdge + j) * AtlasW + AtlasEdge + i] = px[Mathf.Clamp(j, 0, h - 1) * w + Mathf.Clamp(i, 0, w - 1)];
+        }
+
         const int TexW = 256, TexH = 88;
         // The plan, px of the mask: the stern and bow pieces, how thick the sides are, the gap between pieces
         const float SternEnd = SideFrom * TexW, BowStart = SideTo * TexW, Shell = 17f, Gap = 1.3f;
         // order: port, starboard, bow, stern (ShipDamage.HullPart), then the structure and the whole hull (the backing)
         const int Structure = 4, Whole = 5;
-        static Texture2D[] masks;
 
         static readonly Color Good = new Color(0.80f, 0.77f, 0.68f), Worn = new Color(0.96f, 0.76f, 0.20f),
                               Bad = new Color(0.95f, 0.22f, 0.13f), Gone = new Color(0.27f, 0.07f, 0.05f),
@@ -65,7 +85,6 @@ namespace SailingGame.UI
 
         static void Build()
         {
-            masks = new Texture2D[6];
             var px = new Color32[6][];
             for (int m = 0; m < 6; m++) px[m] = new Color32[TexW * TexH];
             const int S = 3;   // samples a side for smooth edges
@@ -85,27 +104,27 @@ namespace SailingGame.UI
                     for (int m = 0; m < 6; m++)
                         px[m][y * TexW + x] = new Color32(255, 255, 255, (byte)(255 * count[m] / (S * S)));
                 }
-            for (int m = 0; m < 6; m++)
-            {
-                masks[m] = new Texture2D(TexW, TexH, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, hideFlags = HideFlags.HideAndDontSave };
-                masks[m].SetPixels32(px[m]);
-                masks[m].Apply(false, true);
-            }
+            var all = new Color32[AtlasW * AtlasH];
+            for (int k = WhiteY * AtlasW; k < all.Length; k++) all[k] = new Color32(255, 255, 255, 255);
+            for (int m = 0; m < 6; m++) Put(all, m * MaskH, px[m], TexW, TexH);
+            Put(all, MastY, MastPixels(), MastW, MastH);
+            atlas = new Texture2D(AtlasW, AtlasH, TextureFormat.RGBA32, false) { name = "Ship panels", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, hideFlags = HideFlags.HideAndDontSave };
+            atlas.SetPixels32(all);
+            atlas.Apply(false, true);
         }
 
         /// <summary>Piece <paramref name="m"/> as full as <paramref name="fill"/> (0..1).</summary>
         static void Piece(Rect r, int m, Color c, float fill = 1f)
         {
             if (fill <= 0f || c.a <= 0f) return;
-            GUI.color = F(c);
-            if (fill >= 1f) { GUI.DrawTexture(r, masks[m]); return; }
+            if (fill >= 1f) { HudMesh.Add(r, Part(m * MaskH, TexW, TexH, 0f, 0f, 1f, 1f), c); return; }
             // What is left of it, as a span of the mask: the bow keeps its part by the hull, so does the stern; the sides and
             // the structure keep their after part
             float s = SternEnd / TexW, b = BowStart / TexW, u0, u1;
             if (m == (int)ShipDamage.HullPart.Bow) { u0 = b; u1 = b + (1f - b) * fill; }
             else if (m == (int)ShipDamage.HullPart.Stern) { u0 = s - s * fill; u1 = s; }
             else { u0 = s; u1 = s + (b - s) * fill; }
-            GUI.DrawTextureWithTexCoords(new Rect(r.x + r.width * u0, r.y, r.width * (u1 - u0), r.height), masks[m], new Rect(u0, 0f, u1 - u0, 1f));
+            HudMesh.Add(new Rect(r.x + r.width * u0, r.y, r.width * (u1 - u0), r.height), Part(m * MaskH, TexW, TexH, u0, 0f, u1, 1f), c);
         }
 
         /// <summary>
@@ -121,7 +140,6 @@ namespace SailingGame.UI
         // square sails edge-on, each bellying forward of the pole and smaller than the one under it
         const int MastW = 40, MastH = 64;
         const float PoleX = 10f;
-        static Texture2D mast;
 
         static bool InSail(float dx, float y, float y0, float y1, float belly)
         {
@@ -139,7 +157,7 @@ namespace SailingGame.UI
                 || InSail(dx, y, 47f, 60f, 12.5f);       // topgallant
         }
 
-        static void BuildMast()
+        static Color32[] MastPixels()
         {
             var px = new Color32[MastW * MastH];
             const int S = 3;
@@ -152,9 +170,7 @@ namespace SailingGame.UI
                             if (InMast(x + (sx + 0.5f) / S, y + (sy + 0.5f) / S)) count++;
                     px[y * MastW + x] = new Color32(255, 255, 255, (byte)(255 * count / (S * S)));
                 }
-            mast = new Texture2D(MastW, MastH, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, hideFlags = HideFlags.HideAndDontSave };
-            mast.SetPixels32(px);
-            mast.Apply(false, true);
+            return px;
         }
 
         /// <summary>
@@ -164,8 +180,7 @@ namespace SailingGame.UI
         /// </summary>
         public static void DrawRig(Rect r, float[] health, Color canvas, Color gone)
         {
-            if (mast == null) BuildMast();
-            var old = GUI.color;
+            Rect whole = Part(MastY, MastW, MastH, 0f, 0f, 1f, 1f);
             int n = health.Length;
             float step = r.width / n;
             for (int i = 0; i < n; i++)
@@ -175,17 +190,11 @@ namespace SailingGame.UI
                 float mw = Mathf.Min(mh * MastW / MastH, step * 1.05f);
                 var m = new Rect(r.xMax - step * (i + 1) + (step - mw) * 0.5f, r.yMax - mh, mw, mh);
                 float hp = Mathf.Clamp01(health[i]);
-                GUI.color = F(Back);
-                GUI.DrawTexture(new Rect(m.x + 1f, m.y + 1f, m.width, m.height), mast);
-                GUI.color = F(hp <= 0f ? gone : Empty);
-                GUI.DrawTexture(m, mast);
-                if (hp > 0f)
-                {
-                    GUI.color = F(canvas);
-                    GUI.DrawTextureWithTexCoords(new Rect(m.x, m.y + m.height * (1f - hp), m.width, m.height * hp), mast, new Rect(0f, 0f, 1f, hp));
-                }
+                HudMesh.Add(new Rect(m.x + 1f, m.y + 1f, m.width, m.height), whole, Back);
+                HudMesh.Add(m, whole, hp <= 0f ? gone : Empty);
+                if (hp > 0f) HudMesh.Add(new Rect(m.x, m.y + m.height * (1f - hp), m.width, m.height * hp), Part(MastY, MastW, MastH, 0f, 0f, 1f, hp), canvas);
             }
-            GUI.color = old;
+            HudMesh.Flush();
         }
 
         static readonly Color PlateColor = new Color(0.02f, 0.04f, 0.055f, 0.47f);
@@ -204,8 +213,6 @@ namespace SailingGame.UI
         /// </summary>
         public static void Draw(Rect r, float[] armour, float st, float[] hitTime, float structureHit)
         {
-            if (masks == null || masks[0] == null) Build();
-            var old = GUI.color;
             float now = Time.unscaledTime;
             Piece(new Rect(r.x - 1f, r.y - 1f, r.width + 2f, r.height + 2f), Whole, Back);
 
@@ -225,8 +232,7 @@ namespace SailingGame.UI
             if (st < 0.25f) sc.a = 0.6f + 0.4f * Mathf.Sin(now * 8f);
             float sflash = 1f - Mathf.Clamp01((now - structureHit) / 0.45f);
             Piece(r, Structure, Color.Lerp(sc, Color.white, sflash * 0.8f), st);
-
-            GUI.color = old;
+            HudMesh.Flush();
         }
     }
 }

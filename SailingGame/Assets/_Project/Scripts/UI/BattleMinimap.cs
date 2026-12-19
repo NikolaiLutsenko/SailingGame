@@ -232,14 +232,15 @@ namespace SailingGame.UI
             // north, scale bar
             label ??= new GUIStyle(GUI.skin.label) { fontSize = 12, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(0, 0, 0, 0) };
             north ??= new GUIStyle(label) { fontSize = 14, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-            Shadow(new Rect(r.center.x - 10f, r.y + 2f, 20f, 18f), "Пн", north, Color.white);
+            Shadow(new Rect(r.center.x - 10f, r.y + 2f, 20f, 18f), HudText.Of("Пн"), north, Color.white);
 
             float barM = NiceLength(half * 0.5f);
             float barPx = barM * k;
             var bar = new Rect(r.x + 10f, r.yMax - 12f, barPx, 3f);
             Fill(new Rect(bar.x - 1f, bar.y - 1f, bar.width + 2f, bar.height + 2f), new Color(0f, 0f, 0f, 0.6f));
             Fill(bar, Color.white);
-            Shadow(new Rect(bar.x, bar.y - 17f, 120f, 16f), barM >= 1000f ? $"{barM / 1000f:0.#} км" : $"{barM:0} м", label, Color.white);
+            if (scaleText == null || barM != scaleOf) { scaleOf = barM; scaleText = new GUIContent(barM >= 1000f ? $"{barM / 1000f:0.#} км" : $"{barM:0} м"); }
+            Shadow(new Rect(bar.x, bar.y - 17f, 120f, 16f), scaleText, label, Color.white);
             // no caption under the map (#190, the user; was "wheel — zoom · M to hide" and the flying camera's speed)
         }
 
@@ -276,7 +277,10 @@ namespace SailingGame.UI
             GUI.color = old;
         }
 
-        static void Shadow(Rect r, string text, GUIStyle style, Color c)
+        GUIContent scaleText;
+        float scaleOf;
+
+        static void Shadow(Rect r, GUIContent text, GUIStyle style, Color c)
         {
             style.normal.textColor = new Color(0f, 0f, 0f, 0.8f * c.a);
             GUI.Label(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), text, style);

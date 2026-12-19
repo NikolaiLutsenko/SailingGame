@@ -1,0 +1,875 @@
+{
+ "id": 639332950334968917,
+ "label": "HMS Victory — Santísima Trinidad · 10 на 10 · Temperate · Evening, Light, Squall clouds · HeavyRain",
+ "when": "19.12 16:37",
+ "pinned": false,
+ "battle": {
+  "player": "HMS Victory (1765)",
+  "enemy": "Santísima Trinidad (1769)",
+  "mode": 4,
+  "difficulty": 1,
+  "captains": [
+   {
+    "ship": "Enemy1",
+    "captain": {
+     "name": "Коммодор Блискавка",
+     "preset": false,
+     "axes": {
+      "aggression": 0.6399999856948853,
+      "risk": 0.23999999463558197,
+      "range": 0.5600000023841858,
+      "fireDiscipline": 0.12999999523162842,
+      "rigTarget": 0.6200000047683716,
+      "crewTarget": 0.9399999976158142,
+      "manoeuvre": 0.10000000149011612,
+      "seamanship": 0.3400000035762787,
+      "cunning": 0.17000000178813934,
+      "nerve": 0.8500000238418579,
+      "repairDelay": 0.550000011920929,
+      "predation": 0.9700000286102295,
+      "stubbornness": 0.0,
+      "unpredictability": 0.8399999737739563,
+      "learning": 0.8199999928474426,
+      "temper": 0.7699999809265137,
+      "mind": 0.03999999910593033
+     },
+     "tricks": {
+      "cripple": 0.10000000149011612,
+      "feint": 0.10000000149011612,
+      "tacticalRepair": 0.5,
+      "crossBow": 0.20000000298023224,
+      "mastHunt": 0.75,
+      "weatherGauge": 0.20000000298023224,
+      "hitRepairer": 0.8999999761581421,
+      "chase": 0.5
+     },
+     "habits": [
+      "neverThroughWind",
+      "strikesEarly"
+     ]
+    }
+   },
+   {
+    "ship": "Enemy2",
+    "captain": {
+     "name": "Капітан Сивий",
+     "preset": false,
+     "axes": {
+      "aggression": 0.7300000190734863,
+      "risk": 0.5,
+      "range": 0.5199999809265137,
+      "fireDiscipline": 0.9300000071525574,
+      "rigTarget": 0.009999999776482582,
+      "crewTarget": 0.009999999776482582,
+      "manoeuvre": 0.8500000238418579,
+      "seamanship": 0.3400000035762787,
+      "cunning": 0.23999999463558197,
+      "nerve": 0.8100000023841858,
+      "repairDelay": 0.3199999928474426,
+      "predation": 0.1899999976158142,
+      "stubbornness": 0.11999999731779099,
+      "unpredictability": 0.029999999329447746,
+      "learning": 0.6299999952316284,
+      "temper": 0.07000000029802322,
+      "mind": 0.7200000286102295
+     },
+     "tricks": {
+      "cripple": 0.75,
+      "feint": 0.05000000074505806,
+      "tacticalRepair": 0.25,
+      "crossBow": 0.8500000238418579,
+      "mastHunt": 0.05000000074505806,
+      "weatherGauge": 0.8999999761581421,
+      "hitRepairer": 0.8999999761581421,
+      "chase": 0.10000000149011612
+     },
+     "habits": [
+      "strikesEarly"
+     ]
+    }
+   },
+   {
+    "ship": "Enemy3",
+    "captain": {
+     "name": "Капітан Барракуда",
+     "preset": false,
+     "axes": {
+      "aggression": 0.9800000190734863,
+      "risk": 0.8299999833106995,
+      "range": 0.47999998927116394,
+      "fireDiscipline": 0.7699999809265137,
+      "rigTarget": 0.6399999856948853,
+      "crewTarget": 0.009999999776482582,
+      "manoeuvre": 0.03999999910593033,
+      "seamanship": 0.019999999552965164,
+      "cunning": 0.8399999737739563,
+      "nerve": 0.6399999856948853,
+      "repairDelay": 0.1899999976158142,
+      "predation": 0.5199999809265137,
+      "stubbornness": 0.3199999928474426,
+      "unpredictability": 0.8999999761581421,
+      "learning": 0.6299999952316284,
+      "temper": 0.5699999928474426,
+      "mind": 0.05000000074505806
+     },
+     "tricks": {
+      "cripple": 0.20000000298023224,
+      "feint": 0.800000011920929,
+      "tacticalRepair": 0.05000000074505806,
+      "crossBow": 0.20000000298023224,
+      "mastHunt": 0.05000000074505806,
+      "weatherGauge": 0.05000000074505806,
+      "hitRepairer": 0.949999988079071,
+      "chase": 0.10000000149011612
+     },
+     "habits": [
+      "strikesEarly"
+     ]
+    }
+   },
+   {
+    "ship": "Enemy4",
+    "captain": {
+     "name": "Коммодор Якір",
+     "preset": false,
+     "axes": {
+      "aggression": 0.5099999904632568,
+      "risk": 0.47999998927116394,
+      "range": 0.11999999731779099,
+      "fireDiscipline": 0.7200000286102295,
+      "rigTarget": 0.9800000190734863,
+      "crewTarget": 0.6899999976158142,
+      "manoeuvre": 0.7099999785423279,
+      "seamanship": 0.9300000071525574,
+      "cunning": 0.3400000035762787,
+      "nerve": 0.8399999737739563,
+      "repairDelay": 0.20999999344348907,
+      "predation": 0.1599999964237213,
+      "stubbornness": 0.9100000262260437,
+      "unpredictability": 0.07000000029802322,
+      "learning": 0.23999999463558197,
+      "temper": 0.12999999523162842,
+      "mind": 0.2199999988079071
+     },
+     "tricks": {
+      "cripple": 0.25,
+      "feint": 0.6499999761581421,
+      "tacticalRepair": 0.15000000596046448,
+      "crossBow": 0.550000011920929,
+      "mastHunt": 0.5,
+      "weatherGauge": 0.20000000298023224,
+      "hitRepairer": 0.699999988079071,
+      "chase": 0.15000000596046448
+     },
+     "habits": []
+    }
+   },
+   {
+    "ship": "Enemy5",
+    "captain": {
+     "name": "Шкіпер Лоцман",
+     "preset": false,
+     "axes": {
+      "aggression": 0.5699999928474426,
+      "risk": 0.8399999737739563,
+      "range": 0.75,
+      "fireDiscipline": 0.7300000190734863,
+      "rigTarget": 0.7799999713897705,
+      "crewTarget": 0.23999999463558197,
+      "manoeuvre": 0.7400000095367432,
+      "seamanship": 1.0,
+      "cunning": 0.2800000011920929,
+      "nerve": 0.5400000214576721,
+      "repairDelay": 0.1599999964237213,
+      "predation": 0.7200000286102295,
+      "stubbornness": 0.0,
+      "unpredictability": 0.5899999737739563,
+      "learning": 0.5799999833106995,
+      "temper": 0.7099999785423279,
+      "mind": 0.8600000143051147
+     },
+     "tricks": {
+      "cripple": 0.25,
+      "feint": 0.15000000596046448,
+      "tacticalRepair": 0.15000000596046448,
+      "crossBow": 0.6000000238418579,
+      "mastHunt": 0.15000000596046448,
+      "weatherGauge": 0.0,
+      "hitRepairer": 0.800000011920929,
+      "chase": 0.15000000596046448
+     },
+     "habits": []
+    }
+   },
+   {
+    "ship": "Enemy6",
+    "captain": {
+     "name": "Капітан Шрам",
+     "preset": false,
+     "axes": {
+      "aggression": 0.8999999761581421,
+      "risk": 0.9800000190734863,
+      "range": 0.550000011920929,
+      "fireDiscipline": 0.14000000059604645,
+      "rigTarget": 0.20000000298023224,
+      "crewTarget": 0.4099999964237213,
+      "manoeuvre": 0.4399999976158142,
+      "seamanship": 0.47999998927116394,
+      "cunning": 0.17000000178813934,
+      "nerve": 0.8600000143051147,
+      "repairDelay": 0.9900000095367432,
+      "predation": 0.6899999976158142,
+      "stubbornness": 0.4000000059604645,
+      "unpredictability": 0.25,
+      "learning": 0.17000000178813934,
+      "temper": 1.0,
+      "mind": 0.25
+     },
+     "tricks": {
+      "cripple": 0.30000001192092896,
+      "feint": 0.699999988079071,
+      "tacticalRepair": 0.05000000074505806,
+      "crossBow": 0.25,
+      "mastHunt": 0.05000000074505806,
+      "weatherGauge": 0.8999999761581421,
+      "hitRepairer": 0.949999988079071,
+      "chase": 0.15000000596046448
+     },
+     "habits": [
+      "sparesMen"
+     ]
+    }
+   },
+   {
+    "ship": "Enemy7",
+    "captain": {
+     "name": "Капітан Кремінь",
+     "preset": false,
+     "axes": {
+      "aggression": 0.9800000190734863,
+      "risk": 0.10000000149011612,
+      "range": 0.25,
+      "fireDiscipline": 0.7599999904632568,
+      "rigTarget": 0.14000000059604645,
+      "crewTarget": 0.4099999964237213,
+      "manoeuvre": 0.17000000178813934,
+      "seamanship": 0.5699999928474426,
+      "cunning": 0.7099999785423279,
+      "nerve": 0.4300000071525574,
+      "repairDelay": 0.8299999833106995,
+      "predation": 0.0,
+      "stubbornness": 0.36000001430511475,
+      "unpredictability": 0.6899999976158142,
+      "learning": 0.9200000166893005,
+      "temper": 0.03999999910593033,
+      "mind": 0.949999988079071
+     },
+     "tricks": {
+      "cripple": 0.15000000596046448,
+      "feint": 0.8999999761581421,
+      "tacticalRepair": 0.15000000596046448,
+      "crossBow": 0.0,
+      "mastHunt": 0.15000000596046448,
+      "weatherGauge": 0.30000001192092896,
+      "hitRepairer": 0.5,
+      "chase": 0.25
+     },
+     "habits": [
+      "vengeful",
+      "strikesEarly"
+     ]
+    }
+   },
+   {
+    "ship": "Enemy8",
+    "captain": {
+     "name": "Капітан Чайка",
+     "preset": false,
+     "axes": {
+      "aggression": 0.4000000059604645,
+      "risk": 0.8799999952316284,
+      "range": 0.1599999964237213,
+      "fireDiscipline": 0.7200000286102295,
+      "rigTarget": 0.3400000035762787,
+      "crewTarget": 0.05000000074505806,
+      "manoeuvre": 0.07999999821186066,
+      "seamanship": 0.27000001072883606,
+      "cunning": 0.14000000059604645,
+      "nerve": 0.46000000834465027,
+      "repairDelay": 0.11999999731779099,
+      "predation": 0.019999999552965164,
+      "stubbornness": 0.9599999785423279,
+      "unpredictability": 0.7900000214576721,
+      "learning": 0.8299999833106995,
+      "temper": 0.3700000047683716,
+      "mind": 0.09000000357627869
+     },
+     "tricks": {
+      "cripple": 0.8500000238418579,
+      "feint": 0.05000000074505806,
+      "tacticalRepair": 0.8999999761581421,
+      "crossBow": 0.10000000149011612,
+      "mastHunt": 0.6499999761581421,
+      "weatherGauge": 0.20000000298023224,
+      "hitRepairer": 0.05000000074505806,
+      "chase": 0.10000000149011612
+     },
+     "habits": [
+      "vengeful"
+     ]
+    }
+   },
+   {
+    "ship": "Enemy9",
+    "captain": {
+     "name": "Капітан Кит",
+     "preset": false,
+     "axes": {
+      "aggression": 0.6000000238418579,
+      "risk": 0.7699999809265137,
+      "range": 0.5299999713897705,
+      "fireDiscipline": 0.7200000286102295,
+      "rigTarget": 0.8600000143051147,
+      "crewTarget": 0.5699999928474426,
+      "manoeuvre": 0.7400000095367432,
+      "seamanship": 0.5400000214576721,
+      "cunning": 1.0,
+      "nerve": 0.5099999904632568,
+      "repairDelay": 0.4699999988079071,
+      "predation": 0.5699999928474426,
+      "stubbornness": 0.3700000047683716,
+      "unpredictability": 0.7799999713897705,
+      "learning": 0.8500000238418579,
+      "temper": 0.3799999952316284,
+      "mind": 0.8199999928474426
+     },
+     "tricks": {
+      "cripple": 0.25,
+      "feint": 0.550000011920929,
+      "tacticalRepair": 0.15000000596046448,
+      "crossBow": 0.949999988079071,
+      "mastHunt": 0.25,
+      "weatherGauge": 0.05000000074505806,
+      "hitRepairer": 0.10000000149011612,
+      "chase": 0.20000000298023224
+     },
+     "habits": []
+    }
+   },
+   {
+    "ship": "Enemy10",
+    "captain": {
+     "name": "Коммодор Сивий",
+     "preset": false,
+     "axes": {
+      "aggression": 0.46000000834465027,
+      "risk": 0.49000000953674316,
+      "range": 0.8500000238418579,
+      "fireDiscipline": 0.38999998569488525,
+      "rigTarget": 0.5699999928474426,
+      "crewTarget": 0.3700000047683716,
+      "manoeuvre": 0.75,
+      "seamanship": 1.0,
+      "cunning": 0.5899999737739563,
+      "nerve": 0.7699999809265137,
+      "repairDelay": 0.6200000047683716,
+      "predation": 0.6200000047683716,
+      "stubbornness": 0.25,
+      "unpredictability": 0.5600000023841858,
+      "learning": 0.7799999713897705,
+      "temper": 0.8199999928474426,
+      "mind": 0.8999999761581421
+     },
+     "tricks": {
+      "cripple": 0.30000001192092896,
+      "feint": 0.20000000298023224,
+      "tacticalRepair": 0.25,
+      "crossBow": 0.8999999761581421,
+      "mastHunt": 0.20000000298023224,
+      "weatherGauge": 0.949999988079071,
+      "hitRepairer": 0.800000011920929,
+      "chase": 0.75
+     },
+     "habits": [
+      "neverStrikes"
+     ]
+    }
+   },
+   {
+    "ship": "Ally",
+    "captain": {
+     "name": "Капітан Одноокий",
+     "preset": false,
+     "axes": {
+      "aggression": 0.6600000262260437,
+      "risk": 0.8899999856948853,
+      "range": 0.09000000357627869,
+      "fireDiscipline": 0.20000000298023224,
+      "rigTarget": 0.8600000143051147,
+      "crewTarget": 0.7099999785423279,
+      "manoeuvre": 0.6000000238418579,
+      "seamanship": 0.019999999552965164,
+      "cunning": 0.8799999952316284,
+      "nerve": 0.9200000166893005,
+      "repairDelay": 0.009999999776482582,
+      "predation": 0.5799999833106995,
+      "stubbornness": 0.4099999964237213,
+      "unpredictability": 0.6000000238418579,
+      "learning": 0.7400000095367432,
+      "temper": 0.6899999976158142,
+      "mind": 0.2800000011920929
+     },
+     "tricks": {
+      "cripple": 0.05000000074505806,
+      "feint": 0.550000011920929,
+      "tacticalRepair": 0.25,
+      "crossBow": 0.10000000149011612,
+      "mastHunt": 0.15000000596046448,
+      "weatherGauge": 0.10000000149011612,
+      "hitRepairer": 0.10000000149011612,
+      "chase": 0.6000000238418579
+     },
+     "habits": [
+      "strikesEarly",
+      "sparesMen"
+     ]
+    }
+   },
+   {
+    "ship": "Ally2",
+    "captain": {
+     "name": "Капітан Риф",
+     "preset": false,
+     "axes": {
+      "aggression": 0.3499999940395355,
+      "risk": 0.6000000238418579,
+      "range": 0.20000000298023224,
+      "fireDiscipline": 0.5,
+      "rigTarget": 0.8899999856948853,
+      "crewTarget": 0.949999988079071,
+      "manoeuvre": 0.07999999821186066,
+      "seamanship": 0.38999998569488525,
+      "cunning": 0.8199999928474426,
+      "nerve": 0.7799999713897705,
+      "repairDelay": 0.20999999344348907,
+      "predation": 0.8199999928474426,
+      "stubbornness": 0.8299999833106995,
+      "unpredictability": 0.949999988079071,
+      "learning": 0.9200000166893005,
+      "temper": 0.25999999046325684,
+      "mind": 0.8799999952316284
+     },
+     "tricks": {
+      "cripple": 0.800000011920929,
+      "feint": 0.10000000149011612,
+      "tacticalRepair": 0.30000001192092896,
+      "crossBow": 0.6499999761581421,
+      "mastHunt": 0.20000000298023224,
+      "weatherGauge": 0.05000000074505806,
+      "hitRepairer": 0.8500000238418579,
+      "chase": 0.8999999761581421
+     },
+     "habits": [
+      "vengeful",
+      "neverStrikes"
+     ]
+    }
+   },
+   {
+    "ship": "Ally3",
+    "captain": {
+     "name": "Шкіпер Туман",
+     "preset": false,
+     "axes": {
+      "aggression": 0.38999998569488525,
+      "risk": 0.9599999785423279,
+      "range": 0.9200000166893005,
+      "fireDiscipline": 0.8299999833106995,
+      "rigTarget": 0.5799999833106995,
+      "crewTarget": 0.47999998927116394,
+      "manoeuvre": 0.9200000166893005,
+      "seamanship": 0.699999988079071,
+      "cunning": 1.0,
+      "nerve": 0.5899999737739563,
+      "repairDelay": 0.1899999976158142,
+      "predation": 0.8299999833106995,
+      "stubbornness": 0.49000000953674316,
+      "unpredictability": 0.7799999713897705,
+      "learning": 0.699999988079071,
+      "temper": 0.4000000059604645,
+      "mind": 0.550000011920929
+     },
+     "tricks": {
+      "cripple": 0.15000000596046448,
+      "feint": 0.949999988079071,
+      "tacticalRepair": 0.10000000149011612,
+      "crossBow": 0.699999988079071,
+      "mastHunt": 0.800000011920929,
+      "weatherGauge": 0.10000000149011612,
+      "hitRepairer": 0.0,
+      "chase": 0.800000011920929
+     },
+     "habits": [
+      "fearsFire"
+     ]
+    }
+   },
+   {
+    "ship": "Ally4",
+    "captain": {
+     "name": "Капітан Кремінь",
+     "preset": false,
+     "axes": {
+      "aggression": 0.4300000071525574,
+      "risk": 0.41999998688697815,
+      "range": 0.14000000059604645,
+      "fireDiscipline": 0.9800000190734863,
+      "rigTarget": 0.9900000095367432,
+      "crewTarget": 0.3700000047683716,
+      "manoeuvre": 0.4699999988079071,
+      "seamanship": 0.1899999976158142,
+      "cunning": 0.5099999904632568,
+      "nerve": 0.7200000286102295,
+      "repairDelay": 0.949999988079071,
+      "predation": 0.38999998569488525,
+      "stubbornness": 0.7900000214576721,
+      "unpredictability": 0.11999999731779099,
+      "learning": 0.25,
+      "temper": 0.03999999910593033,
+      "mind": 0.9399999976158142
+     },
+     "tricks": {
+      "cripple": 0.05000000074505806,
+      "feint": 0.20000000298023224,
+      "tacticalRepair": 0.8500000238418579,
+      "crossBow": 0.800000011920929,
+      "mastHunt": 0.20000000298023224,
+      "weatherGauge": 0.25,
+      "hitRepairer": 0.20000000298023224,
+      "chase": 0.75
+     },
+     "habits": []
+    }
+   },
+   {
+    "ship": "Ally5",
+    "captain": {
+     "name": "Капітан Кремінь",
+     "preset": false,
+     "axes": {
+      "aggression": 0.1899999976158142,
+      "risk": 0.17000000178813934,
+      "range": 1.0,
+      "fireDiscipline": 1.0,
+      "rigTarget": 0.6200000047683716,
+      "crewTarget": 0.11999999731779099,
+      "manoeuvre": 0.4099999964237213,
+      "seamanship": 0.949999988079071,
+      "cunning": 0.3400000035762787,
+      "nerve": 1.0,
+      "repairDelay": 0.0,
+      "predation": 0.800000011920929,
+      "stubbornness": 0.4000000059604645,
+      "unpredictability": 0.18000000715255737,
+      "learning": 0.5,
+      "temper": 0.0,
+      "mind": 0.4399999976158142
+     },
+     "tricks": {
+      "cripple": 0.0,
+      "feint": 0.6000000238418579,
+      "tacticalRepair": 0.800000011920929,
+      "crossBow": 0.0,
+      "mastHunt": 0.550000011920929,
+      "weatherGauge": 0.25,
+      "hitRepairer": 0.550000011920929,
+      "chase": 0.15000000596046448
+     },
+     "habits": [
+      "strikesEarly"
+     ]
+    }
+   },
+   {
+    "ship": "Ally6",
+    "captain": {
+     "name": "Капітан Бурун",
+     "preset": false,
+     "axes": {
+      "aggression": 0.41999998688697815,
+      "risk": 0.6700000166893005,
+      "range": 0.6399999856948853,
+      "fireDiscipline": 0.6200000047683716,
+      "rigTarget": 0.8600000143051147,
+      "crewTarget": 0.36000001430511475,
+      "manoeuvre": 1.0,
+      "seamanship": 0.6800000071525574,
+      "cunning": 0.6100000143051147,
+      "nerve": 0.6899999976158142,
+      "repairDelay": 0.46000000834465027,
+      "predation": 0.9800000190734863,
+      "stubbornness": 0.4300000071525574,
+      "unpredictability": 0.23000000417232513,
+      "learning": 0.33000001311302185,
+      "temper": 0.27000001072883606,
+      "mind": 0.8399999737739563
+     },
+     "tricks": {
+      "cripple": 0.699999988079071,
+      "feint": 0.10000000149011612,
+      "tacticalRepair": 0.949999988079071,
+      "crossBow": 0.05000000074505806,
+      "mastHunt": 0.15000000596046448,
+      "weatherGauge": 0.30000001192092896,
+      "hitRepairer": 0.800000011920929,
+      "chase": 0.05000000074505806
+     },
+     "habits": [
+      "neverStrikes"
+     ]
+    }
+   },
+   {
+    "ship": "Ally7",
+    "captain": {
+     "name": "Коммодор Бурун",
+     "preset": false,
+     "axes": {
+      "aggression": 0.9800000190734863,
+      "risk": 0.8199999928474426,
+      "range": 0.6200000047683716,
+      "fireDiscipline": 0.18000000715255737,
+      "rigTarget": 0.0,
+      "crewTarget": 0.5400000214576721,
+      "manoeuvre": 0.5899999737739563,
+      "seamanship": 0.44999998807907104,
+      "cunning": 0.11999999731779099,
+      "nerve": 0.8500000238418579,
+      "repairDelay": 0.7799999713897705,
+      "predation": 0.23999999463558197,
+      "stubbornness": 0.3799999952316284,
+      "unpredictability": 0.1599999964237213,
+      "learning": 0.20999999344348907,
+      "temper": 0.9200000166893005,
+      "mind": 0.23999999463558197
+     },
+     "tricks": {
+      "cripple": 0.30000001192092896,
+      "feint": 0.10000000149011612,
+      "tacticalRepair": 0.25,
+      "crossBow": 0.6499999761581421,
+      "mastHunt": 0.0,
+      "weatherGauge": 0.20000000298023224,
+      "hitRepairer": 0.6499999761581421,
+      "chase": 0.699999988079071
+     },
+     "habits": [
+      "fearsFire",
+      "vengeful"
+     ]
+    }
+   },
+   {
+    "ship": "Ally8",
+    "captain": {
+     "name": "Шкіпер Ворон",
+     "preset": false,
+     "axes": {
+      "aggression": 0.8199999928474426,
+      "risk": 0.47999998927116394,
+      "range": 0.12999999523162842,
+      "fireDiscipline": 0.8399999737739563,
+      "rigTarget": 0.8799999952316284,
+      "crewTarget": 0.1599999964237213,
+      "manoeuvre": 0.9300000071525574,
+      "seamanship": 0.6000000238418579,
+      "cunning": 0.949999988079071,
+      "nerve": 0.14000000059604645,
+      "repairDelay": 0.27000001072883606,
+      "predation": 0.14000000059604645,
+      "stubbornness": 0.14000000059604645,
+      "unpredictability": 0.9900000095367432,
+      "learning": 0.15000000596046448,
+      "temper": 0.1599999964237213,
+      "mind": 0.1599999964237213
+     },
+     "tricks": {
+      "cripple": 0.5,
+      "feint": 0.05000000074505806,
+      "tacticalRepair": 0.800000011920929,
+      "crossBow": 0.0,
+      "mastHunt": 0.20000000298023224,
+      "weatherGauge": 0.20000000298023224,
+      "hitRepairer": 0.6000000238418579,
+      "chase": 0.05000000074505806
+     },
+     "habits": [
+      "hatesChain",
+      "neverStrikes"
+     ]
+    }
+   },
+   {
+    "ship": "Ally9",
+    "captain": {
+     "name": "Шкіпер Ворон",
+     "preset": false,
+     "axes": {
+      "aggression": 0.4699999988079071,
+      "risk": 0.17000000178813934,
+      "range": 0.6299999952316284,
+      "fireDiscipline": 0.6200000047683716,
+      "rigTarget": 0.27000001072883606,
+      "crewTarget": 0.3799999952316284,
+      "manoeuvre": 0.9700000286102295,
+      "seamanship": 0.6200000047683716,
+      "cunning": 0.47999998927116394,
+      "nerve": 0.8799999952316284,
+      "repairDelay": 0.05000000074505806,
+      "predation": 0.7300000190734863,
+      "stubbornness": 0.4300000071525574,
+      "unpredictability": 0.12999999523162842,
+      "learning": 0.8600000143051147,
+      "temper": 0.0,
+      "mind": 0.8100000023841858
+     },
+     "tricks": {
+      "cripple": 0.20000000298023224,
+      "feint": 0.15000000596046448,
+      "tacticalRepair": 0.05000000074505806,
+      "crossBow": 0.10000000149011612,
+      "mastHunt": 0.30000001192092896,
+      "weatherGauge": 0.05000000074505806,
+      "hitRepairer": 0.75,
+      "chase": 0.75
+     },
+     "habits": [
+      "strikesEarly"
+     ]
+    }
+   }
+  ],
+  "biome": "Temperate",
+  "time": "Evening",
+  "state": "Light",
+  "clouds": "Squally",
+  "precipitation": 4,
+  "weatherSeed": 10094255,
+  "mapSeed": 1305075567,
+  "ice": false,
+  "startSeed": 966723026,
+  "spotSeed": 1755595773,
+  "x": 0.0,
+  "z": 0.0,
+  "yaw": 0.0,
+  "playerSails": "Seasoned",
+  "enemySails": "Old hemp",
+  "mine": [
+   {
+    "ship": "HMS Victory (1765)",
+    "level": 1,
+    "human": true
+   },
+   {
+    "ship": "HMS Victory (1765)",
+    "level": 1,
+    "human": false
+   },
+   {
+    "ship": "HMS Victory (1765)",
+    "level": 1,
+    "human": false
+   },
+   {
+    "ship": "HMS Victory (1765)",
+    "level": 1,
+    "human": false
+   },
+   {
+    "ship": "HMS Victory (1765)",
+    "level": 1,
+    "human": false
+   },
+   {
+    "ship": "HMS Victory (1765)",
+    "level": 1,
+    "human": false
+   },
+   {
+    "ship": "HMS Victory (1765)",
+    "level": 1,
+    "human": false
+   },
+   {
+    "ship": "HMS Victory (1765)",
+    "level": 1,
+    "human": false
+   },
+   {
+    "ship": "HMS Victory (1765)",
+    "level": 1,
+    "human": false
+   },
+   {
+    "ship": "HMS Victory (1765)",
+    "level": 1,
+    "human": false
+   }
+  ],
+  "foes": [
+   {
+    "ship": "Santísima Trinidad (1769)",
+    "level": 1,
+    "human": false
+   },
+   {
+    "ship": "Santísima Trinidad (1769)",
+    "level": 1,
+    "human": false
+   },
+   {
+    "ship": "Santísima Trinidad (1769)",
+    "level": 1,
+    "human": false
+   },
+   {
+    "ship": "Santísima Trinidad (1769)",
+    "level": 1,
+    "human": false
+   },
+   {
+    "ship": "Santísima Trinidad (1769)",
+    "level": 1,
+    "human": false
+   },
+   {
+    "ship": "Santísima Trinidad (1769)",
+    "level": 1,
+    "human": false
+   },
+   {
+    "ship": "Santísima Trinidad (1769)",
+    "level": 1,
+    "human": false
+   },
+   {
+    "ship": "Santísima Trinidad (1769)",
+    "level": 1,
+    "human": false
+   },
+   {
+    "ship": "Santísima Trinidad (1769)",
+    "level": 1,
+    "human": false
+   },
+   {
+    "ship": "Santísima Trinidad (1769)",
+    "level": 1,
+    "human": false
+   }
+  ],
+  "flagMine": 2,
+  "flagFoes": 5,
+  "mixed": false
+ }
+}

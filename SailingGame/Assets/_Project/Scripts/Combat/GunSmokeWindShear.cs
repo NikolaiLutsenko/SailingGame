@@ -36,7 +36,7 @@ namespace SailingGame.Combat
             hulls.Clear();
             foreach (var hull in ShipHull.ActiveHulls)
             {
-                if (hulls.Length == ShipHull.MaxMaskedHulls) break;
+                if (hulls.Length == ShipHull.MaxSmokeHulls) break;
                 if (hull == null || !hull.isActiveAndEnabled || hull.maskZMax <= hull.maskZMin) continue;
                 Matrix4x4 map = hull.transform.worldToLocalMatrix * transform.localToWorldMatrix;
                 var sample = new Hull

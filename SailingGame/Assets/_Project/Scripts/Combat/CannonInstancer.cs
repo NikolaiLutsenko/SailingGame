@@ -25,7 +25,6 @@ namespace SailingGame.Combat
             public bool receiveShadows;
             public int layer;
             public uint renderingLayers;
-            public bool closeOnly;                  // a closed-deck gun's carriage: drawn only while the ship is at LOD0
             public readonly List<Transform> parts = new List<Transform>();
             public int[] index;                     // parts[i] in the instancer's list of distinct guns
             public Matrix4x4[] matrices;
@@ -44,7 +43,6 @@ namespace SailingGame.Combat
         GunThaw thaw;
         LODGroup lodGroup;
         float cullBelow;   // the guns' last LOD ends at this screen height (0 = always drawn)
-        float detailBelow; // LOD0 ends here: below it the closed decks' carriages go (only their barrels show in the ports)
 
         void Start()
         {
@@ -65,7 +63,6 @@ namespace SailingGame.Combat
                     foreach (var r in lods[l].renderers)
                         if (r == renderers[0]) { last = l; break; }
                 cullBelow = last >= 0 ? lods[last].screenRelativeTransitionHeight : 0f;
-                detailBelow = lods.Length > 1 ? lods[0].screenRelativeTransitionHeight : 0f;
                 if (last < 0) lodGroup = null;
             }
 
@@ -103,9 +100,6 @@ namespace SailingGame.Combat
                         {
                             mesh = drawMesh, subMesh = ds, material = Instanced(mats[s]), shadows = shadows,
                             receiveShadows = r.receiveShadows, layer = r.gameObject.layer, renderingLayers = r.renderingLayerMask,
-                            // the lite gun (closed decks, build_ship.py): all but the barrel and its bore is the carriage
-                            closeOnly = mf.sharedMesh.name.Contains("Lite") && mats[s] != null &&
-                                        !mats[s].name.Contains("CannonMetal") && !mats[s].name.Contains("GunBore"),
                         };
                         byKey[key] = b;
                         batches.Add(b);
@@ -240,7 +234,6 @@ namespace SailingGame.Combat
             if (SweepHidden) return;
             float h = lodGroup != null ? ScreenHeight() : 1f;
             if (lodGroup != null && cullBelow > 0f && h < cullBelow) return;
-            bool far = lodGroup != null && h < detailBelow;
             Bounds bounds = default;
             bool any = false;
             for (int k = 0; k < guns.Count; k++)
@@ -255,7 +248,6 @@ namespace SailingGame.Combat
             if (!any) return;
             foreach (var b in batches)
             {
-                if (far && b.closeOnly) continue;
                 for (int i = 0; i < b.index.Length; i++) b.matrices[i] = gunMatrices[b.index[i]];
             }
             bounds.Expand(6f);   // the guns' own size, askew ones too
@@ -264,7 +256,6 @@ namespace SailingGame.Combat
             if (thaw != null || TryGetComponent(out thaw)) thaw.Apply(shipSpace);   // M14.8
             foreach (var b in batches)
             {
-                if (far && b.closeOnly) continue;
                 var rp = new RenderParams(b.material)
                 {
                     worldBounds = bounds,

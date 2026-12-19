@@ -31,6 +31,8 @@ namespace SailingGame.EditorTools
         /// SailingGame.EditorTools.PerfBuild.BuildBatch [-dev] [-scripts]. -scripts is Build Scripts Only.
         /// -dev builds a development build into Builds/GameDev (the
         /// GPU timers of CloudGpuTimers work only there). Exits with 1 on failure.
+        /// Every build is IL2CPP (ProjectSettings, #250: about 1.6 times the FPS of Mono in a fleet battle); it needs the
+        /// C++ build tools of Visual Studio.
         /// </summary>
         public static void BuildBatch()
         {
@@ -61,6 +63,23 @@ namespace SailingGame.EditorTools
                 if (Application.isBatchMode) Debug.LogError($"Build Game: no scene {scenePath}");
                 else EditorUtility.DisplayDialog("Build Game", $"Create the game scene first ({createMenu}).", "OK");
                 return false;
+            }
+
+            // A Mono build of before #250 in the folder: its code cannot be patched, and its files must not stay beside the new ones
+            string mono = Path.Combine(Path.GetDirectoryName(exe), "MonoBleedingEdge");
+            if (Directory.Exists(mono))
+            {
+                if (scriptsOnly)
+                {
+                    string msg = $"Build Scripts Only: {Path.GetDirectoryName(exe)} holds an old Mono build. Run Build Game first.";
+                    if (Application.isBatchMode) Debug.LogError(msg);
+                    else EditorUtility.DisplayDialog("Build Scripts Only", msg, "OK");
+                    return false;
+                }
+                // the player only: battles, replays, captains, quick starts and logs lie beside it and stay
+                Directory.Delete(Path.Combine(Path.GetDirectoryName(exe), Path.GetFileNameWithoutExtension(ExeName) + "_Data"), true);
+                Directory.Delete(mono, true);
+                Debug.Log($"Build Game: the old Mono player in {Path.GetDirectoryName(exe)} is removed");
             }
 
             if (scriptsOnly && !File.Exists(exe))
