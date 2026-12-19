@@ -138,7 +138,14 @@ namespace SailingGame.AI
         int nextTry;
         bool swept;
         static readonly int Me = System.Diagnostics.Process.GetCurrentProcess().Id;
-        static readonly long MeStarted = System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks;
+        static readonly long MeStarted = StartTicks(System.Diagnostics.Process.GetCurrentProcess());
+
+        /// <summary>When a process started, ticks; 0 — not known: IL2CPP gives no process times (#250), and 0 passes for any.</summary>
+        static long StartTicks(System.Diagnostics.Process p)
+        {
+            try { return p.StartTime.ToUniversalTime().Ticks; }
+            catch (System.Exception) { return 0; }
+        }
 
         UI.ShipSelectWindow window;
         BattleManager battle;
@@ -840,7 +847,8 @@ namespace SailingGame.AI
             {
                 var p = System.Diagnostics.Process.GetProcessById(pid);
                 if (p.HasExited || p.ProcessName.IndexOf("SailingGame", System.StringComparison.OrdinalIgnoreCase) < 0) return false;
-                return started == 0 || p.StartTime.ToUniversalTime().Ticks == started;
+                long now = StartTicks(p);
+                return started == 0 || now == 0 || now == started;
             }
             catch (System.ArgumentException) { return false; }
             catch (System.InvalidOperationException) { return false; }

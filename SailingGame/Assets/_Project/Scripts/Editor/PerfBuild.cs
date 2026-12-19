@@ -31,12 +31,39 @@ namespace SailingGame.EditorTools
         /// SailingGame.EditorTools.PerfBuild.BuildBatch [-dev] [-scripts]. -scripts is Build Scripts Only.
         /// -dev builds a development build into Builds/GameDev (the
         /// GPU timers of CloudGpuTimers work only there). Exits with 1 on failure.
+        /// #250, a trial: -il2cpp builds the same game with the IL2CPP scripting backend (needs the C++ build tools) into
+        /// Builds/GameIl2cpp, to measure against the Mono build in Builds/Game; the project's own setting is put back.
         /// </summary>
         public static void BuildBatch()
         {
             bool dev = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-dev") >= 0;
             bool scriptsOnly = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-scripts") >= 0;
-            bool ok = Build(GraphicsTestSceneBuilder.GameScenePath, dev ? "Builds/GameDev" : "Builds/Game", "SailingGame → Create Game Scene", dev, scriptsOnly);
+            bool il2cpp = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-il2cpp") >= 0;
+            var standalone = UnityEditor.Build.NamedBuildTarget.Standalone;
+            var wasBackend = PlayerSettings.GetScriptingBackend(standalone);
+            var wasStripping = PlayerSettings.GetManagedStrippingLevel(standalone);
+            var wasConfig = PlayerSettings.GetIl2CppCompilerConfiguration(standalone);
+            bool ok;
+            try
+            {
+                if (il2cpp)
+                {
+                    PlayerSettings.SetScriptingBackend(standalone, ScriptingImplementation.IL2CPP);
+                    PlayerSettings.SetIl2CppCompilerConfiguration(standalone, Il2CppCompilerConfiguration.Release);
+                    // nothing of the game's code cut away: types found by name and by reflection stay
+                    PlayerSettings.SetManagedStrippingLevel(standalone, ManagedStrippingLevel.Minimal);
+                }
+                ok = Build(GraphicsTestSceneBuilder.GameScenePath, il2cpp ? "Builds/GameIl2cpp" : dev ? "Builds/GameDev" : "Builds/Game", "SailingGame → Create Game Scene", dev, scriptsOnly);
+            }
+            finally
+            {
+                if (il2cpp)
+                {
+                    PlayerSettings.SetScriptingBackend(standalone, wasBackend);
+                    PlayerSettings.SetManagedStrippingLevel(standalone, wasStripping);
+                    PlayerSettings.SetIl2CppCompilerConfiguration(standalone, wasConfig);
+                }
+            }
             EditorApplication.Exit(ok ? 0 : 1);
         }
 

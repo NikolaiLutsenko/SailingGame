@@ -38,6 +38,10 @@ namespace SailingGame.Core
         // draws the same frame; the per-frame scripts still run (their own cost stays in), the simulation stands
 
         public bool Running => index >= 0;
+        /// <summary>The sweep or the live run (<see cref="FleetLive"/>) writes perf.log's lines itself: PerfMonitor's own wait.</summary>
+        public bool Holding => Running || live;
+        bool live;
+        float liveEnd;
 
         void Awake() => monitor = GetComponent<PerfMonitor>();
 
@@ -73,6 +77,13 @@ namespace SailingGame.Core
         // How long is left: the game stands paused for minutes, and it looked broken (2026-12-11, the user)
         void OnGUI()
         {
+            if (live)
+            {
+                float rest = Mathf.Max(0f, liveEnd - Time.realtimeSinceStartup);
+                float under = Mathf.Max(8f, Mathf.Max(SailingGame.UI.TeamFlagsHud.Bottom, SailingGame.UI.ActivePause.Bottom) + 6f);
+                GUI.Box(new Rect(Screen.width * 0.5f - 150f, under, 300f, 26f), $"Замір живого бою: ще {(int)rest / 60}:{(int)rest % 60:00}");
+                return;
+            }
             if (!Running) return;
             float left = (steps.Count * 2 - index) * (settle + measure) + Mathf.Max(0f, phaseEnd - Time.realtimeSinceStartup) + (measuring ? 0f : measure);
             // under the sides' flags and the pause label at the top centre: they hid it (the user, 2026-12-18, #250)
@@ -326,6 +337,120 @@ namespace SailingGame.Core
             Begin();
             while (Running) yield return null;
             cam.Director = null;
+        }
+
+        /// <summary>
+        /// #250 (M15.9). -capturePerf -sweepLive [seconds, default 150]: the fleets' battle going on, not paused — what the
+        /// frame costs while the bots think, the guns fire and the smoke hangs (paused, the simulation stands and whatever
+        /// is paced by the game's time, as the far flags, is not counted at all). The camera keeps 70 m behind the
+        /// player's ship, looking over her at the middle of the other ships. A perf.log line every 10 s ("live 30s"),
+        /// every third with a "[draws]" line: what is drawn, by groups. At the end the same frame paused for 5 s.
+        /// </summary>
+        public System.Collections.IEnumerator FleetLive(float seconds)
+        {
+            var cam = FindFirstObjectByType<SailingGame.CameraControl.ShipCamera>();
+            if (cam == null || cam.target == null) { Debug.Log("[Perf] live fleet: no ship"); yield break; }
+            Transform target = cam.target;
+            var own = target.GetComponentInParent<ShipHull>();
+            var hulls = FindObjectsByType<ShipHull>(FindObjectsSortMode.None);
+            Vector3 to = Vector3.ProjectOnPlane(target.forward, Vector3.up).normalized;
+            var pose = new SailingGame.CameraControl.CameraPose(target.position, Quaternion.identity, 60f);
+            cam.Director = dt =>
+            {
+                if (target == null) return pose;   // she is gone: the view stays
+                Vector3 ship = target.position, middle = Vector3.zero;
+                int others = 0;
+                foreach (var h in hulls)
+                    if (h != null && h != own) { middle += h.transform.position; others++; }
+                Vector3 d = others > 0 ? Vector3.ProjectOnPlane(middle / others - ship, Vector3.up) : Vector3.zero;
+                // turned slowly: the middle of a melee runs about, and a swinging camera is its own load
+                if (d.sqrMagnitude > 1f) to = Vector3.Slerp(to, d.normalized, 1f - Mathf.Exp(-dt * 0.5f)).normalized;
+                Vector3 at = new Vector3(ship.x, 0f, ship.z) - to * 70f + Vector3.up * 25f;
+                pose = new SailingGame.CameraControl.CameraPose(at, Quaternion.LookRotation(new Vector3(ship.x, 5f, ship.z) + to * 200f - at, Vector3.up), 60f);
+                return pose;
+            };
+            int sync = QualitySettings.vSyncCount, rate = Application.targetFrameRate;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+            var drawCalls = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Draw Calls Count");
+            var casters = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Shadow Casters Count");
+            const float Window = 10f;
+            live = true;
+            liveEnd = Time.realtimeSinceStartup + seconds;
+            monitor.Note($"=== live fleet battle: {hulls.Length} ships, {seconds:F0} s not paused, a line every {Window:F0} s; camera 70 m behind {target.name} ===");
+            for (int n = 0; Time.realtimeSinceStartup < liveEnd; n++)
+            {
+                monitor.RestartWindow();
+                float until = Time.realtimeSinceStartup + Window;
+                while (Time.realtimeSinceStartup < until) yield return null;
+                string tag = $"live {(n + 1) * Window:F0}s";
+                monitor.FlushNow(tag);
+                if (n % 3 == 2) NoteDraws(tag, drawCalls.LastValue, casters.LastValue);
+            }
+            // the same frame standing: what of the cost is the simulation's
+            SailingGame.Core.GameTime.Hold(this);
+            float wait = Time.realtimeSinceStartup + 1f;
+            while (Time.realtimeSinceStartup < wait) yield return null;
+            monitor.RestartWindow();
+            wait = Time.realtimeSinceStartup + 5f;
+            while (Time.realtimeSinceStartup < wait) yield return null;
+            monitor.FlushNow("live end, paused");
+            NoteDraws("live end, paused", drawCalls.LastValue, casters.LastValue);
+            SailingGame.Core.GameTime.Release(this);
+            drawCalls.Dispose(); casters.Dispose();
+            QualitySettings.vSyncCount = sync;
+            Application.targetFrameRate = rate;
+            live = false;
+            cam.Director = null;
+            monitor.Note("=== live done ===");
+        }
+
+        /// <summary>
+        /// #250: what is drawn in this frame, as a "[draws]" line of perf.log — the renderers seen by any camera (the
+        /// shadows' too), by groups: a ship's part ("ship:"), particles, the rest ("world:"), each with its renderers /
+        /// submesh draws / of them casting a shadow. Instanced draws (guns, lanterns, flora) have no renderer: they are
+        /// in the engine's count only.
+        /// </summary>
+        void NoteDraws(string when, long drawCalls, long casters)
+        {
+            var groups = new Dictionary<string, int[]>();
+            var ships = new HashSet<ShipHull>();
+            var mats = new List<Material>();
+            int seen = 0, draws = 0, shadowDraws = 0;
+            foreach (var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+            {
+                if (!r.enabled || r.forceRenderingOff || !r.isVisible) continue;
+                string g = r.name;
+                int cut = g.IndexOfAny(new[] { '_', ' ', '(' });
+                if (cut > 0) g = g.Substring(0, cut);
+                g = g.TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9');
+                int subs = 1;
+                if (r is ParticleSystemRenderer) g = "particles:" + g;
+                else
+                {
+                    var hull = r.GetComponentInParent<ShipHull>();
+                    if (hull != null) ships.Add(hull);
+                    g = (hull != null ? "ship:" : "world:") + g;
+                    r.GetSharedMaterials(mats);
+                    subs = Mathf.Max(1, mats.Count);
+                }
+                bool cast = r.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.Off;
+                seen++; draws += subs;
+                if (cast) shadowDraws += subs;
+                if (!groups.TryGetValue(g, out var c)) groups[g] = c = new int[3];
+                c[0]++; c[1] += subs; c[2] += cast ? subs : 0;
+            }
+            var order = new List<KeyValuePair<string, int[]>>(groups);
+            order.Sort((a, b) => b.Value[1].CompareTo(a.Value[1]));
+            var sb = new System.Text.StringBuilder();
+            int rest = 0;
+            for (int i = 0; i < order.Count; i++)
+            {
+                if (i < 40) sb.Append($" {order[i].Key} {order[i].Value[0]}/{order[i].Value[1]}/{order[i].Value[2]}");
+                else rest += order[i].Value[1];
+            }
+            monitor.Note($"[draws] {when}: engine draw calls {drawCalls}, shadow casters {casters}; renderers seen {seen} on {ships.Count} ships and off them, " +
+                         $"submesh draws {draws} ({shadowDraws} of them cast a shadow) | group renderers/draws/casting:{sb} | the other {Mathf.Max(0, order.Count - 40)} groups {rest}");
         }
 
         static string[] ArgList(string name, string fallback)
