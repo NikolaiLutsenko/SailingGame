@@ -113,7 +113,7 @@ namespace SailingGame.EditorTools
             var made = new List<Mesh>();
             var filters = new List<MeshFilter>();
             long before = 0, after = 0;
-            var cache = new Dictionary<(Mesh, int), Mesh>();   // (LOD0 mesh, level share in ‰) -> the copy
+            var cache = new Dictionary<(Mesh, bool), Mesh>();   // (LOD0 mesh, is LOD1) -> the copy; a file for each level, also when both are whole (one file shared by both lost Hull_LOD2)
             foreach (var mf in ship.GetComponentsInChildren<MeshFilter>(true))
             {
                 string n = mf.name;
@@ -121,15 +121,16 @@ namespace SailingGame.EditorTools
                 if (k < 0 || k + 5 != n.Length || mf.transform.parent == null) continue;
                 var orig = mf.transform.parent.GetComponent<MeshFilter>();
                 var old = mf.sharedMesh;
-                if (orig == null || orig.sharedMesh == null || old == null || mf.transform.parent.name != n.Substring(0, k)) continue;
+                if (orig == null || orig.sharedMesh == null || mf.transform.parent.name != n.Substring(0, k)) continue;
                 var src = orig.sharedMesh;
                 // the copy's share of triangles: from its level (LOD1 ~30%, LOD2 ~8%), not from the mesh it has now
                 // (a second run would read its own copies)
-                float share = n.EndsWith("_LOD1") ? Lod1Share : Lod2Share;
-                if (!cache.TryGetValue((src, (int)(share * 1000f)), out var mesh))
-                    cache[(src, (int)(share * 1000f))] = mesh = Simplified(src, share, n);
+                bool first = n.EndsWith("_LOD1");
+                float share = ShareOf(n.Substring(0, k), first, Triangles(src));
+                if (!cache.TryGetValue((src, first), out var mesh))
+                    cache[(src, first)] = mesh = Simplified(src, share, n);
                 if (mesh == null) continue;
-                before += Triangles(old);
+                if (old != null) before += Triangles(old);   // (a copy whose file is gone is made again too)
                 after += Triangles(mesh);
                 // the copy's materials are its part's (the same submeshes now)
                 var cr = mf.GetComponent<MeshRenderer>();
@@ -155,6 +156,25 @@ namespace SailingGame.EditorTools
         }
 
         const float Lod1Share = 0.3f, Lod2Share = 0.08f;
+        // No copy of a painted part is coarser than the first Victory's (#273, 2026-12-20). The finished models have hulls of
+        // 13-14k triangles against her 80k, their bands are in the pictures: at 30% the bands bent and tore along the side.
+        // Part, triangles at LOD1, at LOD2; a lighter part is kept whole.
+        static readonly (string part, int lod1, int lod2)[] Floors =
+        {
+            ("Hull", 24000, 6400), ("HullDetails", 26000, 7000), ("DeckFittings", 14800, 3900), ("Figurehead", 4400, 1100),
+        };
+
+        const int LightHull = 15000;   // a hull this light is whole at LOD2 too: at 6k it lost the bulwarks and the port lids
+
+        static float ShareOf(string part, bool first, int triangles)
+        {
+            float share = first ? Lod1Share : Lod2Share;
+            if (part == "Hull" && triangles <= LightHull) return 1f;
+            foreach (var f in Floors)
+                if (f.part == part) return Mathf.Clamp((first ? f.lod1 : f.lod2) / (float)Mathf.Max(1, triangles), share, 1f);
+            return share;
+        }
+
         const int MinTriangles = 12;   // a submesh this small is kept whole
 
         /// <summary>
@@ -200,7 +220,7 @@ namespace SailingGame.EditorTools
         /// <summary>One submesh's triangles simplified (indices into the part's vertices); the submesh whole if that fails.</summary>
         static int[] SimplifySubmesh(Mesh src, int[] full, float share, string label)
         {
-            if (full.Length / 3 <= MinTriangles) return full;
+            if (full.Length / 3 <= MinTriangles || share > 0.7f) return full;   // (the levels halve: the nearest to 0.98 may be a half)
             var pos = src.vertices; var nrm = src.normals; var tan = src.tangents; var col = src.colors32;
             var uvs = new List<Vector4>[4];
             for (int u = 0; u < 4; u++) { uvs[u] = new List<Vector4>(); src.GetUVs(u, uvs[u]); }

@@ -353,67 +353,50 @@ for p in parts:
         p.done = True
 
 # ---------------------------------------------------------------- guns: every one of the model (the user, 2026-12-20), 69 a side
-# One mesh of each kind, along +X out of the port, the origin on the bore's axis at the breech. "Cannon" = the full gun
-# of the open decks (ShipGunCrews gives it its men), "Lite" = the barrel alone (closed decks)
+# The meshes are our old ships' own, as on HMS Victory (the user, 2026-12-20), in her sizes: along +X out of the port, the origin on
+# the bore's axis at the breech, 2.381 long at scale 1. "Cannon" = the full gun of the open decks (ShipGunCrews gives it its men),
+# "Lite" = the barrel alone (closed decks)
 HIGH = [p for p in parts if 3 <= p.src <= 36 and p.n == 642]
 LOW = [p for p in parts if p.src == 38 and p.n in (144, 146, 194)]
 
 
-def gun_mesh(name, ps, barrel):
-    vs = verts_of(barrel)
-    x0, x1 = barrel.a.x, barrel.b.x
-    cm, cb = mean(v for v in vs if v.x > x1 - .25), mean(v for v in vs if v.x < (x0 + x1) / 2)
-    d = (cm - cb).normalized()
-    o = cb + d * ((x0 - cb.x) / d.x)
-    R = Matrix.Rotation(-math.atan2(d.y, d.x), 4, "Z")
-    if len(ps) == 1:      # (a gun with its carriage stays level)
-        R = Matrix.Rotation(math.atan2(d.z, math.hypot(d.x, d.y)), 4, "Y") @ R
-    me = build_mesh(name, [(p.mat, f) for p in ps for f in p.faces], R @ Matrix.Translation(-o))
-    L = (x1 - x0) / d.x
-    print("[gun mesh]", name, "L", round(L, 2), "tris", sum(len(f.vertices) - 2 for f in me.polygons),
-          "yaw", round(math.degrees(math.atan2(d.y, d.x)), 1))
-    return me, L
-
-proto = next(p for p in HIGH if p.src == 30)
-full_mesh, L_full = gun_mesh("T2Cannon", [p for p in parts if p.src == 30], proto)
-BIG = 1.2            # the waist's guns: the quarterdeck's gun in the size of the upper deck's barrels
-waist_mesh = full_mesh.copy()
-waist_mesh.name = "T2CannonWaist"
-waist_mesh.transform(Matrix.Scale(BIG, 4))
+FULL, LITE = ours["Cannon_L_Quarter_01"].data, ours["Cannon_L_Lower_01"].data
+assert [sum(len(f.vertices) - 2 for f in m.polygons) for m in (FULL, LITE)] == [1608, 370]
+FULL.name, LITE.name = "AleksandrCannon", "AleksandrCannonLite"      # (their own names again: the game knows a closed deck's gun by "Lite")
+assert (FULL.name, LITE.name) == ("AleksandrCannon", "AleksandrCannonLite")
+GUN_L, TRUCKS = 2.381, .926
+FOOT, FOOT_WAIST = .806, .967        # the model's own carriages: the trucks under the bore (the waist's guns were 1.2 as big)
 low_row = sorted([p for p in LOW if p.c.x > CX], key=lambda p: p.c.y)
 level = lambda a, b: [p for p in low_row if a <= p.c.z < b]
 lower, middle, upper = level(9, 11.2), level(11.2, 13.3), level(13.3, 16)
 quarter = sorted([p for p in HIGH if p.c.x > CX], key=lambda p: p.c.y)
 
 
-def straight(row, n):          # (the foremost ones point off the bow: the mesh is cut from one that looks abeam)
-    return min((p for p in row if p.n == n), key=lambda p: p.b.y - p.a.y)
-
-
-low_lite, L_low = gun_mesh("T2CannonLite", [q := straight(lower, 146)], q)
-hi_lite, L_hi = gun_mesh("T2CannonLiteUpper", [q := straight(upper, 194)], q)
 CANNONS, GUNS = [], []
-for nm, row, rad in (("Lower", lower, .2), ("Middle", middle, .19), ("Upper", upper, .17), ("Quarter", quarter, .15)):
+for nm, row, sc, rad in (("Lower", lower, 1.26, .2), ("Middle", middle, 1.218, .19), ("Upper", upper, 1.134, .17), ("Quarter", quarter, .84, .15)):
+    L = GUN_L * sc
     for i, p in enumerate(row, 1):
         waist = nm == "Upper" and 50 < p.c.y < 63.5        # seen through the open well amidships, as on our Trinidad
-        me, L = ((full_mesh, L_full) if nm == "Quarter" else (waist_mesh, L_full * BIG) if waist else
-                 (hi_lite, L_hi) if p.n == 194 else (low_lite, L_low))
+        full = nm == "Quarter" or waist
+        me, foot = FULL if full else LITE, FOOT_WAIST if waist else FOOT
+        sz = min(sc, (foot + .08) / TRUCKS) if full else sc          # (the bore at most 8 cm higher in the port)
+        dz = TRUCKS * sz - foot if full else 0
         vs = verts_of(p)
         tip = mean(v for v in vs if v.x > p.b.x - .2)
         back = mean(v for v in vs if v.x < p.a.x + .5)
         for sd, sg in (("L", 1), ("R", -1)):
             # abeam, through the same place in the side, as every gun of ours
-            pos = Vector((sg * (p.b.x - CX - L), back.y * .25 + tip.y * .75 - OY, (tip.z + back.z) / 2 - WL))
+            pos = Vector((sg * (p.b.x - CX - L), back.y * .25 + tip.y * .75 - OY, (tip.z + back.z) / 2 + dz - WL))
             n = f"Cannon_{sd}_{nm}_{i:02d}"
-            GUNS.append((n, me, pos, sg))
+            GUNS.append((n, me, pos, sg, (sc, sc, sz)))
             CANNONS.append({"node": n, "side": "Port" if sg > 0 else "Starboard", "breech": v3(pos),
                             "muzzle": v3(pos + Vector((sg * L, 0, 0))), "radius": rad})
 print("[guns] per side", len(lower), len(middle), len(upper), len(quarter), "all", len(CANNONS))
 for p in parts:       # node 37 is node 38 once more
     if 3 <= p.src <= 38:
         p.done = True
-for n, me, pos, sg in GUNS:
-    add(n, me, None, Matrix.Translation(pos) @ (Matrix.Rotation(math.pi, 4, "Z") if sg < 0 else Matrix()))
+for n, me, pos, sg, sc in GUNS:
+    add(n, me, None, Matrix.Translation(pos) @ (Matrix.Rotation(math.pi, 4, "Z") if sg < 0 else Matrix()) @ Matrix.Diagonal((*sc, 1)))
 
 # ---------------------------------------------------------------- masts
 MASTS = {   # the lower mast's own part, the belt of y on deck, the top and the crosstrees (z)
@@ -950,5 +933,9 @@ for o, me in zip(lods, done):
     o.data = me
 print("[lod] triangles", [sum(tris(o) for o in lods if o.name.endswith(str(i))) for i in (1, 2)])
 export(os.path.join(OUT, NAME + "_LOD.gltf"), lods)
+used = {os.path.basename(i["uri"]) for s in ("", "_LOD") for i in json.load(open(os.path.join(OUT, NAME + s + ".gltf"), encoding="utf-8"))["images"]}
+for fn in os.listdir(TEX):          # (the model's own guns' pictures)
+    if fn not in used:
+        os.remove(os.path.join(TEX, fn))
 for o in lods:
     bpy.data.objects.remove(o)

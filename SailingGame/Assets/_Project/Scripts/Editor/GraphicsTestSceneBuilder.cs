@@ -253,9 +253,35 @@ namespace SailingGame.EditorTools
             hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "T2_Side" }, maxAboveDeck = 3f },
         };
 
+        // HMS Implacable (#273, Tools/Blender/ShipBuilder/import_implacable.py, ShipProjects/HMS_Implacable): a finished model cut into
+        // the nodes of our rig; origin at the waterline amidships, the keel 7.0 m below it. 90 guns in the model's places, the
+        // meshes our old Victory's. The numbers are the user's choice (2026-12-20): a two-decker between Bon Homme Richard and Victory
+        const string ImplacableFolder = "Assets/_Project/Art/Ships/HMSImplacable";
+        static readonly ShipProfile Implacable = new ShipProfile
+        {
+            name = "HMSImplacable",
+            title = "HMS Implacable (1805)",
+            nation = Nation.England,
+            shipOfTheLine = true,
+            note = "Британський двопалубний лінійний корабель: 90 гармат, 670 людей.",
+            modelPath = ImplacableFolder + "/HMSImplacable.gltf",
+            generatedFolder = ImplacableFolder + "/Generated",
+            materialFolder = "Assets/_Project/Materials/Ships/HMSImplacable",
+            texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",   // shared textures
+            draft = 7f, freeboardToDeck = 5.42f,
+            centerOfMassBelowWaterline = 3.65f,   // Victory's share of the draught (3.67 / 7.02)
+            buoyancyFollowsHeel = true,
+            crewMax = 670,
+            hullToughness = 1.45f, rigToughness = 1.4f,
+            hullHP = 2700f,
+            buildRig = (ship, hull) => VictoryRigBuilder.Build(ship, hull, ImplacableFolder + "/HMSImplacable.rig.json",
+                                                               ImplacableFolder + "/HMSImplacable_LOD.gltf", ImplacableFolder + "/Generated"),
+            hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "IM_Side" }, maxAboveDeck = 3f },
+        };
+
         static ShipProfile Profile = Frigate;
         /// <summary>Every ship of the game, in the order of the choice window; the first one is the default.</summary>
-        static ShipProfile[] AllShips => new[] { Frigate, Victory, Trinidad, Richard, Ajax, VictoryV2, Trinidad2 };   // (the old Victory and Trinidad first: the arena takes the first title with its word)
+        static ShipProfile[] AllShips => new[] { Frigate, Victory, Trinidad, Richard, Ajax, VictoryV2, Trinidad2, Implacable };   // (the old Victory and Trinidad first: the arena takes the first title with its word)
         public const string GameScenePath = "Assets/_Project/Scenes/Game.unity";
         /// <summary>Aim overlay and spray materials: made once per scene build (every ship refers to the same ones).</summary>
         static bool sharedMaterialsMade;
