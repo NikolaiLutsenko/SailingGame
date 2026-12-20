@@ -12,6 +12,7 @@ namespace SailingGame.EditorTools
     /// </summary>
     public static class ShipHitZonesBuilder
     {
+        [System.Serializable]
         public class HullSpec
         {
             public string[] materials = { "Plank", "WoodBrown", "WoodPlain_02" };

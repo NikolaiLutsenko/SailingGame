@@ -36,19 +36,22 @@ namespace SailingGame.EditorTools
             GraphicsTestSceneBuilder.UpdateSavedRopeLeads(scene);
         }
 
-        internal static void BuildFor(UI.ShipSelectWindow window, IReadOnlyDictionary<string, string> sources, bool allShips)
+        internal static void BuildFor(UI.ShipSelectWindow window, IReadOnlyDictionary<string, string> sources)
         {
             string previous = File.Exists(OutputPath) ? File.ReadAllText(OutputPath) : "";
             var blocks = ReadBlocks(previous);
             var result = new SortedDictionary<string, string>(StringComparer.Ordinal);
-            if (!allShips)
-                foreach (var pair in blocks) result.Add(pair.Key, pair.Value.Raw);
-
             int updated = 0;
             foreach (var ship in window.ships)
             {
                 var hull = ship.player.GetComponent<ShipHull>();
-                if (!sources.TryGetValue(hull.shipClass, out string source)) continue;
+                if (!sources.TryGetValue(hull.shipClass, out string source))
+                {
+                    if (!blocks.TryGetValue(hull.shipClass, out var existing) || existing.Input != hull.ropeLeadsInput)
+                        throw new InvalidDataException($"{hull.shipClass}: saved rope leads do not match the unchanged ship.");
+                    result.Add(hull.shipClass, existing.Raw);
+                    continue;
+                }
                 var sails = hull.GetComponent<ShipSails>();
                 if (sails == null || sails.sails.Length == 0)
                     throw new InvalidOperationException($"{hull.shipClass}: no sails in the generated ship.");

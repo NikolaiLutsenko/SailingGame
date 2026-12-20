@@ -41,8 +41,10 @@ namespace SailingGame.EditorTools
 
         public static void Build(GameObject ship, ShipHull hull, string rigPath, string lodModelPath, string generatedFolder)
         {
-            if (!File.Exists(rigPath)) { Debug.LogError($"[VictoryRig] rig data not found: {rigPath}"); return; }
+            if (!File.Exists(rigPath)) throw new FileNotFoundException($"[VictoryRig] {hull.shipClass}: rig data not found: {rigPath}", rigPath);
             var data = JsonUtility.FromJson<RigData>(File.ReadAllText(rigPath));
+            if (data?.@ref == null || data.masts == null || data.sails == null)
+                throw new InvalidDataException($"[VictoryRig] {hull.shipClass}: expected reference, masts and sails in {rigPath}.");
             var root = ship.transform;
 
             // The model must be unpacked: pieces are moved under new pivots
@@ -58,7 +60,7 @@ namespace SailingGame.EditorTools
 
             // ---------------- Blender space -> ship space, from a reference object (handedness of the importer)
             var refNode = Node(data.@ref.node);
-            if (refNode == null) { Debug.LogError($"[VictoryRig] reference node {data.@ref.node} missing"); return; }
+            if (refNode == null) throw new InvalidDataException($"[VictoryRig] {hull.shipClass}: reference node '{data.@ref.node}' missing ({rigPath}).");
             Vector3 refB = V(data.@ref.pos, 0);
             Vector3 refU = root.InverseTransformPoint(refNode.position);
             float sx = Mathf.Sign(refU.x * refB.x), sz = Mathf.Sign(refU.z * refB.y);
