@@ -6447,10 +6447,22 @@ namespace SailingGame.AI
         /// <summary>-arenaSlowLay: the bot's elevation by a full bisection every time, as before 2026-12-11 (an A/B).</summary>
         public static bool SlowLay;
 
+        /// <summary>Seconds of game time between his looks along the guns: just under the arena's shortest frame (0.02 s).</summary>
+        const float GunneryEvery = 0.019f;
+        float gunneryDue = -99f;
+
         void Gunnery()
         {
             if (cannons == null || target == null || !target.Fighting) return;
             LogStatus();
+            // #250: he looks along his guns GunneryEvery s of game time apart, not every drawn frame — the arena's frame
+            // (ArenaRunner: 0.02 s or longer), so there he looks every frame as before; in the game at 150 frames a second
+            // every third. Each bot starts from his own moment, so they do not all look in the same frame
+            if (gunneryDue < -1f) gunneryDue = Time.time - ((GetInstanceID() & 0x7fffffff) % 8) * (GunneryEvery / 8f);
+            if (gunneryDue > Time.time + GunneryEvery) gunneryDue = Time.time;   // the clock went back (a new battle in the arena)
+            if (Time.time < gunneryDue) return;
+            gunneryDue += GunneryEvery;
+            if (gunneryDue < Time.time) gunneryDue = Time.time;
             gunneryAt = Time.time;
             for (int s = 0; s < 2; s++)
             {

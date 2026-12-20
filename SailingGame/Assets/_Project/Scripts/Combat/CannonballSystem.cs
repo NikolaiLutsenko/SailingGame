@@ -442,6 +442,8 @@ namespace SailingGame.Combat
             ExpireVolleys();
             var islands = SailingGame.World.IslandMap.Instance;
             var ice = SailingGame.World.IceField.Instance;
+            // #250: a ball above the sea's highest crest of the moment does not ask the sea for its height (most of a flight)
+            float waterTop = ocean != null ? ocean.SeaLevel + ocean.CrestTop(2) : 0f;
             for (int i = balls.Count - 1; i >= 0; i--)
             {
                 var b = balls[i];
@@ -489,7 +491,7 @@ namespace SailingGame.Combat
                 }
                 // #250: the sea's height is asked only for a ball that can meet it (not for one inside a hull)
                 float water = 0f;
-                if (b.insideHull == null && b.pos.y <= (water = ocean != null ? ocean.GetWaterHeight(b.pos, 2) : 0f))
+                if (b.insideHull == null && b.pos.y <= waterTop && b.pos.y <= (water = ocean != null ? ocean.GetWaterHeight(b.pos, 2) : 0f))
                 {
                     speed = b.vel.magnitude;
                     float angle = Mathf.Asin(Mathf.Clamp(-b.vel.y / Mathf.Max(speed, 0.01f), -1f, 1f)) * Mathf.Rad2Deg;

@@ -234,7 +234,7 @@ namespace SailingGame.World
         void OnDisable()
         {
             if (Instance == this) Instance = null;
-            if (OceanFFT.WaveScaleAt == (System.Func<float, float, Vector2>)WaveScale) OceanFFT.WaveScaleAt = null;
+            if (OceanFFT.WaveScaleAt == (System.Func<float, float, Vector2>)WaveScale) { OceanFFT.WaveScaleAt = null; OceanFFT.WaveScaleTop = 1f; }
             SailingGame.Ocean.SeaTune.ZonesChanged -= RebakeZones;
             Shader.SetGlobalVector(WaterParams2Id, Vector4.zero);
             Shader.SetGlobalVector(MirrorInfoId, Vector4.zero);
@@ -723,12 +723,15 @@ namespace SailingGame.World
         /// <summary>Bakes the zones for the map in use and hands them to the sea (a new map; the F11 sea window's knobs).</summary>
         void RebakeZones()
         {
-            if (Map == null || Map.ice != null) { zoneLong = zoneShort = null; return; }
+            if (Map == null || Map.ice != null) { zoneLong = zoneShort = null; OceanFFT.WaveScaleTop = 1f; return; }
             int res = Map.resolution, n = res * res;
             if (zoneLong == null || zoneLong.Length != n) { zoneLong = new float[n]; zoneShort = new float[n]; }
             var rgba = new byte[n * 4];
             var t = System.Diagnostics.Stopwatch.StartNew();
             Zones(Map, zoneExposure, Mathf.Max(waveCalmDepth, 0.01f), waveScaleAtShore, Mathf.Max(waveZeroDepth, 0.01f), zoneLong, zoneShort, rgba);
+            float scaleTop = 1f;   // #250: the most the zones raise the waves, for OceanFFT.CrestTop
+            for (int i = 0; i < n; i++) scaleTop = Mathf.Max(scaleTop, Mathf.Max(zoneLong[i], zoneShort[i]));
+            OceanFFT.WaveScaleTop = scaleTop;
             if (exposureTex == null || exposureTex.width != res)
             {
                 if (exposureTex != null) DestroyImmediate(exposureTex);
@@ -1103,6 +1106,7 @@ namespace SailingGame.World
         void ApplyIce(Built b)
         {
             Map = b.map;
+            OceanFFT.WaveScaleTop = 1f;
             zoneLong = zoneShort = null;   // no zones in the north: the open sea's waves (× the ice's own, M21.7)
             if (b.iceMirror != null)
             {

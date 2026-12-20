@@ -510,6 +510,7 @@ namespace SailingGame.Ocean
             }
             cpuValid = true;
             heightSpectrum = requestSpectrum;
+            if (requestSpectrum != spectrumVersion) crestAt = -1f;   // another sea: its highest point is looked for anew
             if (requestSpectrum != spectrumVersion) ResetVelocity();   // read before the sea changed: not with what comes next
             else NewField(requestTime);
             if (CpuCheck) { checkTime = requestTime; CheckAgainstCpu(); }
@@ -648,6 +649,38 @@ namespace SailingGame.Ocean
         public Vector3 WindVector
         {
             get { float r = windDirection * Mathf.Deg2Rad; return new Vector3(Mathf.Sin(r), 0f, Mathf.Cos(r)); }
+        }
+
+        /// <summary>The most the sea's zones raise the waves (IslandMap.RebakeZones; 1 in the open sea).</summary>
+        public static float WaveScaleTop = 1f;
+        float crestTop, crestAt = -1f;
+        int crestCascades;
+
+        /// <summary>
+        /// #250: no higher than this above <see cref="SeaLevel"/> does <see cref="GetWaterHeight"/> answer anywhere now — for
+        /// the many (cannonballs) that fly clear of the sea and need not ask it. The highest point of the field read from
+        /// the card, looked for four times a second, with half as much again and 0.5 m over for the fields until the next
+        /// look. The arena's sea (CpuSim): no bound, every one asks as before.
+        /// </summary>
+        public float CrestTop(int cascadeCount = Cascades)
+        {
+            if (CpuSim) return float.PositiveInfinity;
+            if (!cpuValid) return 0f;
+            if (crestAt >= 0f && crestCascades == cascadeCount && Time.unscaledTime - crestAt < 0.25f) return crestTop;
+            float sum = 0f;
+            for (int c = 0; c < Mathf.Min(cascadeCount, Cascades); c++)
+            {
+                // half floats above zero sort as their bits do; a field with no number in it (infinity, NaN) sorts above all
+                var d = cpuDisp[c];
+                ushort top = 0;
+                for (int i = 1; i < d.Length; i += 4)
+                    if (d[i] < 0x8000 && d[i] > top) top = d[i];
+                sum += top >= 0x7C00 ? float.PositiveInfinity : Unity.Mathematics.math.f16tof32((uint)top);
+            }
+            crestTop = sum * Mathf.Max(WaveScaleTop, 1f) * 1.5f + 0.5f;
+            crestAt = Time.unscaledTime;
+            crestCascades = cascadeCount;
+            return crestTop;
         }
 
         /// <summary>World-space height of the water surface at the given world position (about 1-2 frames late).</summary>

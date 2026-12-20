@@ -919,10 +919,19 @@ namespace SailingGame.Combat
                 smokeWind.z = w.z;
             }
             PerfTimer.SetValue("smoke", (smoke != null ? smoke.particleCount : 0) + (jetSmoke != null ? jetSmoke.particleCount : 0));
-            powderSmoke?.PublishMirror(jetSmoke, seaLevel,
-                SmokeMirror != GameSettings.SmokeMirrorOff,
-                (Optimization & SmokeOptimization.LocalReflection) != 0,
-                (Optimization & SmokeOptimization.DistanceLod) != 0);
+            // #250: the smoke's mirror in the water is its clouds as wholes (each one's middle and spread, from every live jet
+            // particle: 0.3 ms with 4000 of them). Worked out 50 times a second, not every frame: a cloud drifts a few
+            // centimetres in that time. At once when a setting changes; -smokeMirrorEveryFrame: as before
+            int mirrorKey = SmokeMirror * 4 + ((Optimization & SmokeOptimization.LocalReflection) != 0 ? 2 : 0) + ((Optimization & SmokeOptimization.DistanceLod) != 0 ? 1 : 0);
+            if (MirrorEveryFrame || mirrorKey != mirrorKeyWas || Time.unscaledTime - mirrorAt >= 0.02f)
+            {
+                mirrorAt = Time.unscaledTime;
+                mirrorKeyWas = mirrorKey;
+                using (PerfTimer.Measure("Smoke.Mirror")) powderSmoke?.PublishMirror(jetSmoke, seaLevel,
+                    SmokeMirror != GameSettings.SmokeMirrorOff,
+                    (Optimization & SmokeOptimization.LocalReflection) != 0,
+                    (Optimization & SmokeOptimization.DistanceLod) != 0);
+            }
             foreach (var b in lights)
             {
                 if (!b.light.enabled) continue;
@@ -933,6 +942,10 @@ namespace SailingGame.Combat
                 SailingGame.Weather.NightGlow.Add(b.light, 1.5f, 50f, 1f, b.toward);   // sails, sea and smoke at night (M17.16)
             }
         }
+
+        static readonly bool MirrorEveryFrame = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-smokeMirrorEveryFrame") >= 0;
+        float mirrorAt = -1f;
+        int mirrorKeyWas = -1;
 
         static Vector3 UpperWindExtra(Vector3 surfaceWind)
         {

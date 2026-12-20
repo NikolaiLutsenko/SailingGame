@@ -1752,17 +1752,26 @@ namespace SailingGame.Ship
             {
                 allSailsFrame = Time.frameCount;
                 anySail = false;
+                // #250: each sail's own box and whether a ball can meet it are found here once a frame, so that a ball
+                // inside the ship's box asks the engine nothing for the sails it does not cross
+                if (sailBox == null || sailBox.Length != meshes.Length) { sailBox = new Bounds[meshes.Length]; sailMet = new bool[meshes.Length]; }
                 for (int i = 0; i < meshes.Length; i++)
                 {
-                    if (!SailHittable(i)) continue;
-                    if (!anySail) { allSails = renderers[i].bounds; anySail = true; }
-                    else allSails.Encapsulate(renderers[i].bounds);
+                    if (!(sailMet[i] = SailHittable(i))) continue;
+                    Bounds one = renderers[i].bounds;
+                    if (!anySail) { allSails = one; anySail = true; }
+                    else allSails.Encapsulate(one);
+                    one.Expand(0.6f);
+                    sailBox[i] = one;
                 }
                 if (anySail) allSails.Expand(0.6f);
             }
             box = allSails;
             return anySail;
         }
+
+        Bounds[] sailBox;
+        bool[] sailMet;
 
         static bool SegmentHitsBox(Bounds box, Vector3 a, Vector3 b)
         {
@@ -1850,29 +1859,9 @@ namespace SailingGame.Ship
             return hitUVs[i];
         }
 
-        Bounds[] hitBox;
-        int[] hitBoxFrame;
 
         /// <summary>#250: sail i's box in the world, 0.6 m wider, asked of its renderer once a frame (a native call for every
         /// ball and sail before: the balls all move in one Update, the sails do not move meanwhile).</summary>
-        Bounds HitBox(int i)
-        {
-            if (hitBox == null || hitBox.Length != renderers.Length)
-            {
-                hitBox = new Bounds[renderers.Length];
-                hitBoxFrame = new int[renderers.Length];
-                for (int k = 0; k < hitBoxFrame.Length; k++) hitBoxFrame[k] = -1;
-            }
-            if (hitBoxFrame[i] != Time.frameCount)
-            {
-                var wb = renderers[i].bounds;
-                wb.Expand(0.6f);
-                hitBox[i] = wb;
-                hitBoxFrame[i] = Time.frameCount;
-            }
-            return hitBox[i];
-        }
-
         /// <summary>
         /// The first sail a ball's move from <paramref name="a"/> to <paramref name="b"/> (world) goes through, skipping
         /// <paramref name="skipSail"/> (the one it just tore). Point, normal (toward the ball) and UV on that sail.
@@ -1885,9 +1874,9 @@ namespace SailingGame.Ship
             float best = float.MaxValue;
             for (int i = 0; i < meshes.Length; i++)
             {
-                if (i == skipSail || !SailHittable(i)) continue;
-                var wb = HitBox(i);
-                if (!SegmentHitsBox(wb, a, b)) continue;
+                // (frozen: a sail lost to a hit earlier in this frame is not met again)
+                if (i == skipSail || !sailMet[i] || frozen[i]) continue;
+                if (!SegmentHitsBox(sailBox[i], a, b)) continue;
                 var t = renderers[i].transform;
                 Vector3 la = t.InverseTransformPoint(a), lb = t.InverseTransformPoint(b);
                 Vector3 d = lb - la;
