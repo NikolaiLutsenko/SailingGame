@@ -21,6 +21,7 @@ namespace SailingGame.Core
         public static readonly int[] TextureSizes = { 1024, 2048, 4096 };
         /// <summary>Anisotropic filtering levels (#118): 1 = off. The sea and the rest each have their own.</summary>
         public static readonly int[] AnisoLevels = { 1, 2, 4, 8, 16 };
+        public const int MainPresetSeaAnisotropy = 2;
         /// <summary>How far from the camera the sea's ripples (the 12 m waves' normals) are drawn, m (#118): on = 300 m
         /// (farther they cost and barely show), off = none (-1). Past it the sea's pixel takes one texture read less.</summary>
         public static readonly float[] RippleReaches = { 300f, -1f };
@@ -291,11 +292,61 @@ namespace SailingGame.Core
             shipPanelScale = Mathf.Clamp(PlayerPrefs.GetFloat(ShipPanelKey, 1f), ShipPanelMin, ShipPanelMax);
             minimapScale = Mathf.Clamp(PlayerPrefs.GetFloat(MinimapKey, 1f), ShipPanelMin, ShipPanelMax);
             enemyPanelScale = Mathf.Clamp(PlayerPrefs.GetFloat(EnemyPanelKey, 1f), ShipPanelMin, ShipPanelMax);
+#if SAILINGGAME_SHADER_DIAGNOSTICS
+            if (!ApplyDiagnosticGraphicsPreset(args)) return;
+#endif
 #if UNITY_EDITOR
             RestoreOnExit();
 #endif
             ApplyTextures();
         }
+
+#if SAILINGGAME_SHADER_DIAGNOSTICS
+        static bool ApplyDiagnosticGraphicsPreset(string[] args)
+        {
+            int at = Array.IndexOf(args, "-graphicsPreset");
+#if SAILINGGAME_SHADER_PRESET_CHECK
+            const int lastAvailablePreset = 1;
+#else
+            const int lastAvailablePreset = 4;
+            if (at < 0) return true;
+#endif
+            int number = 1;
+            if (at >= 0 && (at + 1 >= args.Length || !int.TryParse(args[at + 1], out number) ||
+                number < 1 || number > lastAvailablePreset))
+            {
+                Debug.LogError($"[Shader Diagnostics] -graphicsPreset supports 1–{lastAvailablePreset} in this build.");
+                Application.Quit(2);
+                return false;
+            }
+
+            (string name, int aa, int textures, int sea, int rest, int shadows, int smokeReflection) = number switch
+            {
+                1 => ("Середня якість", SmaaOnly, 2048, MainPresetSeaAnisotropy, 4, 1, SmokeMirrorShape),
+                2 => ("Вище середньої", 2, 2048, 4, 4, 2, SmokeMirrorFull),
+                3 => ("Висока якість", 4, 4096, 8, 8, 2, SmokeMirrorFull),
+                _ => ("Низька якість", 1, 1024, 1, 1, 0, SmokeMirrorOff),
+            };
+
+            // Override only the active run. Loading textures and applying scene settings still follow the usual paths.
+            bool low = number == 4;
+            vsync = false;
+            antiAliasing = aa;
+            textureSize = textures;
+            seaAniso = sea;
+            restAniso = rest;
+            rippleReach = 300f;
+            shipMirror = islandMirror = low ? 0 : 2;
+            shadowQuality = shadows;
+            smokeQuality = low ? LowSmoke : HighSmoke;
+            smokeMirror = smokeReflection;
+            islandCoarseness = number == 1 || low ? 3 : 1;
+            showCrew = !low;
+
+            Debug.Log($"[Shader Diagnostics] graphics preset {number} ({name}), shadow atlas {ShadowAtlas[shadowQuality]}");
+            return true;
+        }
+#endif
 
         static void ApplySmokeLaunchOptions(string[] args)
         {
@@ -389,6 +440,9 @@ namespace SailingGame.Core
         /// quality's forced level of the rest does not change it.</summary>
         public static void ApplySeaAniso(int level)
         {
+#if SAILINGGAME_SHADER_PRESET_CHECK
+            level = MainPresetSeaAnisotropy;
+#endif
             int k = Mathf.Max(0, Array.IndexOf(AnisoLevels, level));
             for (int i = 0; i < SeaAnisoKeywords.Length; i++)
                 if (i == k) Shader.EnableKeyword(SeaAnisoKeywords[i]); else Shader.DisableKeyword(SeaAnisoKeywords[i]);

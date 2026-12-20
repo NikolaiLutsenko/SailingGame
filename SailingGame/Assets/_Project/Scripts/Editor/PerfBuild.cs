@@ -12,6 +12,8 @@ namespace SailingGame.EditorTools
     public static class PerfBuild
     {
         const string ExeName = "SailingGame.exe";
+        const string ShaderDiagnosticsDir = "Builds/ShaderDiagnostics";
+        const string ShaderPresetCheckDir = "Builds/ShaderPresetCheck";
 
         /// <summary>The game (Game scene: ship choice at the start) into Builds/Game.</summary>
         [MenuItem("SailingGame/Build Game")]
@@ -26,9 +28,14 @@ namespace SailingGame.EditorTools
         public static void BuildScripts() =>
             Build(GraphicsTestSceneBuilder.GameScenePath, "Builds/Game", "SailingGame → Create Game Scene", false, true);
 
+        [MenuItem("SailingGame/Build Shader Diagnostics")]
+        public static void BuildShaderDiagnostics() =>
+            Build(GraphicsTestSceneBuilder.GameScenePath, ShaderDiagnosticsDir, "SailingGame → Create Game Scene", true, false, true);
+
         /// <summary>
         /// From the command line (editor closed): Unity.exe -batchmode -quit -projectPath … -executeMethod
-        /// SailingGame.EditorTools.PerfBuild.BuildBatch [-dev] [-scripts]. -scripts is Build Scripts Only.
+        /// SailingGame.EditorTools.PerfBuild.BuildBatch [-dev] [-scripts] [-shaderDiagnostics | -shaderPresetCheck].
+        /// -shaderDiagnostics builds a development player and exports its shader variant matrix.
         /// -dev builds a development build into Builds/GameDev (the
         /// GPU timers of CloudGpuTimers work only there). Exits with 1 on failure.
         /// Every build is IL2CPP (ProjectSettings, #250: about 1.6 times the FPS of Mono in a fleet battle); it needs the
@@ -36,13 +43,25 @@ namespace SailingGame.EditorTools
         /// </summary>
         public static void BuildBatch()
         {
-            bool dev = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-dev") >= 0;
-            bool scriptsOnly = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-scripts") >= 0;
-            bool ok = Build(GraphicsTestSceneBuilder.GameScenePath, dev ? "Builds/GameDev" : "Builds/Game", "SailingGame → Create Game Scene", dev, scriptsOnly);
+            string[] args = System.Environment.GetCommandLineArgs();
+            bool shaderPresetCheck = System.Array.IndexOf(args, "-shaderPresetCheck") >= 0;
+            bool shaderDiagnostics = shaderPresetCheck || System.Array.IndexOf(args, "-shaderDiagnostics") >= 0;
+            bool dev = shaderDiagnostics || System.Array.IndexOf(args, "-dev") >= 0;
+            bool scriptsOnly = System.Array.IndexOf(args, "-scripts") >= 0;
+            if (shaderDiagnostics && scriptsOnly)
+            {
+                Debug.LogError("Shader diagnostics and preset checks need a player data build and cannot be used with -scripts.");
+                EditorApplication.Exit(1);
+                return;
+            }
+
+            string outputDir = shaderPresetCheck ? ShaderPresetCheckDir : shaderDiagnostics ? ShaderDiagnosticsDir : dev ? "Builds/GameDev" : "Builds/Game";
+            bool ok = Build(GraphicsTestSceneBuilder.GameScenePath, outputDir, "SailingGame → Create Game Scene", dev, scriptsOnly, shaderDiagnostics, shaderPresetCheck);
             EditorApplication.Exit(ok ? 0 : 1);
         }
 
-        static bool Build(string scenePath, string outputDir, string createMenu, bool dev, bool scriptsOnly)
+        static bool Build(string scenePath, string outputDir, string createMenu, bool dev, bool scriptsOnly,
+            bool shaderDiagnostics = false, bool shaderPresetCheck = false)
         {
             if (EditorApplication.isPlaying)
             {
@@ -124,7 +143,15 @@ namespace SailingGame.EditorTools
                 options = dev ? BuildOptions.Development : BuildOptions.None,
             };
             if (scriptsOnly) options.options |= BuildOptions.BuildScriptsOnly;
-            var report = BuildPipeline.BuildPlayer(options);
+            if (shaderDiagnostics)
+            {
+                // Re-run the content callbacks even when Unity could reuse the previous player data.
+                options.options |= BuildOptions.CleanBuildCache;
+                options.extraScriptingDefines = shaderPresetCheck
+                    ? new[] { "SAILINGGAME_SHADER_DIAGNOSTICS", "SAILINGGAME_SHADER_PRESET_CHECK" }
+                    : new[] { "SAILINGGAME_SHADER_DIAGNOSTICS" };
+            }
+            var report = shaderDiagnostics ? ShaderVariantBuildReport.Build(options, shaderPresetCheck) : BuildPipeline.BuildPlayer(options);
             var summary = report.summary;
             if (summary.result == BuildResult.Succeeded)
             {

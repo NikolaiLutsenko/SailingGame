@@ -51,6 +51,12 @@ namespace SailingGame.Core
         {
             if (Application.isEditor || instance != null) return;
             if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null) return;   // the arena's -nographics runs
+#if SAILINGGAME_SHADER_DIAGNOSTICS
+            GraphicsSettings.logWhenShaderIsCompiled = true;
+            Debug.Log($"[Shader Diagnostics] build {Application.buildGUID}, API {SystemInfo.graphicsDeviceType}. Unity logs shader variants as they are used.");
+            // Capture programs requested by the game, without the automatic PSO warm-up adding its own.
+            if (!Has("-tracePso")) return;
+#endif
             var go = new GameObject("PSO Cache");
             DontDestroyOnLoad(go);
             instance = go.AddComponent<PsoCache>();

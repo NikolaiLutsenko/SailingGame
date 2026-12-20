@@ -260,9 +260,13 @@ namespace SailingGame.UI
 
             // #118: the sea and the rest each with their own anisotropic filtering; the sea's ripples by distance
             row.y += step;
+#if SAILINGGAME_SHADER_PRESET_CHECK
+            GUI.Label(row, $"Анізотропія: море — {GameSettings.MainPresetSeaAnisotropy}×");
+#else
             at = System.Array.IndexOf(GameSettings.AnisoLevels, GameSettings.SeaAniso);
             pick = Choice(row, "Анізотропія: море", AnisoNames, at);
             if (pick != at) GameSettings.SeaAniso = GameSettings.AnisoLevels[pick];
+#endif
 
             row.y += step;
             at = System.Array.IndexOf(GameSettings.AnisoLevels, GameSettings.RestAniso);
