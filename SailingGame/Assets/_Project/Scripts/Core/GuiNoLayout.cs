@@ -11,7 +11,8 @@ namespace SailingGame.Core
     /// (GUILayout), once to draw. The game draws its HUD and windows with GUI.* at rects of its own and uses no
     /// GUILayout and no GUI.Window, so the first call does nothing but cost: a fleet battle has ~65 such behaviours
     /// (two a ship). Turned off for all of them when the scene is loaded and when a battle begins (the ships come
-    /// then). A behaviour that starts to use GUILayout must set useGUILayout = true itself, after this.
+    /// then). A behaviour that starts to use GUILayout must set useGUILayout = true itself, after this. EventType.Layout
+    /// never comes to them: what is to be done once a frame goes on EventType.Repaint.
     /// </summary>
     public static class GuiNoLayout
     {

@@ -1129,7 +1129,7 @@ namespace SailingGame.UI
             var px = islands.NextMinimap;
             // v16: a ship that grounds on the shoals (M16.6) sees them marked on the map
             if (PlayerDrawsDeep() && islands.NextMinimapDeep != null) px = islands.NextMinimapDeep;
-            if (px != null && px != shownPixels && Event.current.type == EventType.Layout)
+            if (px != null && px != shownPixels && Event.current.type == EventType.Repaint)
             {
                 if (minimap == null)
                     minimap = new Texture2D(IslandMap.MinimapSize, IslandMap.MinimapSize, TextureFormat.RGBA32, false)
@@ -1187,7 +1187,7 @@ namespace SailingGame.UI
                 seedEditedAt = Time.realtimeSinceStartup;
             }
             seedFocused = GUI.GetNameOfFocusedControl() == "seed";
-            if (seedDirty && (commitSeedNow || Time.realtimeSinceStartup - seedEditedAt > 0.7f) && Event.current.type == EventType.Layout)
+            if (seedDirty && (commitSeedNow || Time.realtimeSinceStartup - seedEditedAt > 0.7f) && Event.current.type == EventType.Repaint)
             {
                 if (commitSeedNow) GUI.FocusControl(null);
                 commitSeedNow = false;

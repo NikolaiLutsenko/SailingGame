@@ -221,7 +221,7 @@ namespace SailingGame.UI
         void Panel(Rect r, float u)
         {
             Fill(r, Back);
-            if (Event.current.type == EventType.Layout) panels.Add(new Rect(r.x * u, r.y * u, r.width * u, r.height * u));
+            if (Event.current.type == EventType.Repaint) panels.Add(new Rect(r.x * u, r.y * u, r.width * u, r.height * u));
         }
 
         /// <summary>A bot's panel is never narrower than this; the bots that do not fit are on further pages (#251).</summary>
@@ -231,7 +231,7 @@ namespace SailingGame.UI
         void Panels(float sw, float sh, float u)
         {
             const float gap = 10f, lineH = 104f, panelH = 326f;
-            if (Event.current.type == EventType.Layout) panels.Clear();
+            if (Event.current.type == EventType.Repaint) panels.Clear();
             var line = new Rect(gap, sh - lineH - gap, sw - 2f * gap, lineH);
             Panel(line, u);
             TimelineBar(line);
