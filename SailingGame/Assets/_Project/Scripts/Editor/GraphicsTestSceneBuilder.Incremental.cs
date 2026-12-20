@@ -81,8 +81,7 @@ namespace SailingGame.EditorTools
                 stage.Restart();
                 common = CommonInputs();
                 inputs = ShipInputs(profiles); // generators may have corrected import settings
-                var sources = RopeSources(profiles, common, inputs, all ? null : changed);
-                SailRopeLeadsBuilder.BuildFor(selection, sources);
+                SailRopeLeadsBuilder.BuildFor(selection, all ? null : changed);
                 Debug.Log($"[CreateBatch] Rope inputs and points: {stage.Elapsed.TotalSeconds:F2} s");
                 baked = true;
             }
@@ -283,15 +282,10 @@ namespace SailingGame.EditorTools
                 }
                 throw new InvalidOperationException("Generate the current game scene with CreateBatch before updating rope leads.");
             }
-            SailRopeLeadsBuilder.BuildFor(window, RopeSources(profiles, common, inputs, null));
+            SailRopeLeadsBuilder.BuildFor(window, null);
             if (scene.isDirty && !EditorSceneManager.SaveScene(scene)) throw new IOException($"Could not save {ScenePath}");
             SaveSceneCache(common, roster, inputs);
         }
-
-        static Dictionary<string, string> RopeSources(ShipProfile[] profiles, string common, string[] inputs, HashSet<string> selection) =>
-            profiles.Select((profile, i) => (profile.name, input: common + inputs[i]))
-                .Where(p => selection == null || selection.Contains(p.name))
-                .ToDictionary(p => p.name, p => p.input, StringComparer.Ordinal);
 
         static SceneCache ReadSceneCache()
         {
@@ -373,9 +367,10 @@ namespace SailingGame.EditorTools
                     path.Contains("/IslandSliceMeans.txt") || path.Contains("/Shaders/Resources/Flora"))
                     continue;
                 hash.Append(path);
-                if (new FileInfo(path).Length < 1024 * 1024 || path.EndsWith(".bin", StringComparison.Ordinal) ||
+                bool normalizeText = IsSceneInputText(path);
+                if (normalizeText || new FileInfo(path).Length < 1024 * 1024 || path.EndsWith(".bin", StringComparison.Ordinal) ||
                     !path.StartsWith("Assets/", StringComparison.Ordinal))
-                    hash.Append(FileStamp(path));
+                    hash.Append(FileStamp(path, normalizeText));
                 else
                     hash.Append(AssetDatabase.GetAssetDependencyHash(path).ToString());
             }
@@ -388,11 +383,33 @@ namespace SailingGame.EditorTools
             }
         }
 
-        static string FileStamp(string path)
+        static bool IsSceneInputText(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+        {
+            ".cs" or ".meta" or ".json" or ".gltf" or ".shader" or ".compute" or ".hlsl" or ".cginc" or
+            ".shadergraph" or ".shadersubgraph" or ".unity" or ".prefab" or ".mat" or ".asset" or ".anim" or
+            ".controller" or ".overridecontroller" or ".vfx" or ".inputactions" or ".terrainlayer" or
+            ".physicmaterial" or ".txt" or ".md" or ".xml" or ".uss" or ".uxml" or ".asmdef" or ".asmref" => true,
+            _ => false,
+        };
+
+        static string FileStamp(string path, bool normalizeText = false)
         {
             if (!File.Exists(path)) return "";
+            byte[] bytes = File.ReadAllBytes(path);
+            int length = bytes.Length;
+            // Some Unity asset extensions can also contain binary data.
+            if (normalizeText && Array.IndexOf(bytes, (byte)0) < 0 && Array.IndexOf(bytes, (byte)'\r') >= 0)
+            {
+                length = 0;
+                for (int i = 0; i < bytes.Length; i++)
+                {
+                    byte b = bytes[i];
+                    if (b == '\r' && i + 1 < bytes.Length && bytes[i + 1] == '\n') continue;
+                    bytes[length++] = b;
+                }
+            }
             var hash = new Hash128();
-            hash.Append(File.ReadAllBytes(path));
+            hash.Append(bytes, 0, length);
             return hash.ToString();
         }
     }
