@@ -23,6 +23,7 @@ namespace SailingGame.UI
 
         void OnGUI()
         {
+            using var hud = SailingGame.UI.HudBatch.Scope();
             if (Event.current.type != EventType.Repaint) return;
             var cam = Camera.main;
             using (PerfTimer.Measure("GUI.ShipDamage"))

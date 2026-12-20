@@ -55,6 +55,7 @@ namespace SailingGame.UI
 
         void OnGUI()
         {
+            using var hud = SailingGame.UI.HudBatch.Scope();
             using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.CrewOrdersHud");   // #250: IMGUI is drawn inside the render pipeline
             if (crew == null) return;
             small ??= new GUIStyle(GUI.skin.label) { fontSize = 11, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
@@ -88,13 +89,13 @@ namespace SailingGame.UI
             var white = HudIcons.White;
             var old = GUI.color;
             GUI.color = hover && can ? BackHover : Back;
-            GUI.DrawTexture(r, white);
+            SailingGame.UI.HudBatch.Texture(r, white);
             if (running)
             {
                 // Filled from the bottom as the work gets done
                 float h = r.height * crew.JobProgress;
                 GUI.color = Fill;
-                GUI.DrawTexture(new Rect(r.x, r.yMax - h, r.width, h), white);
+                SailingGame.UI.HudBatch.Texture(new Rect(r.x, r.yMax - h, r.width, h), white);
             }
             bool burning = b.duty == CrewDuty.Fire && fire != null && fire.Count > 0 && !running;
             Color frame = running ? activeColor
@@ -104,7 +105,7 @@ namespace SailingGame.UI
 
             float pad = size * 0.16f;
             GUI.color = new Color(1f, 1f, 1f, running ? 0.35f : can ? 1f : 0.3f);
-            GUI.DrawTexture(new Rect(r.x + pad, r.y + pad, r.width - pad * 2f, r.height - pad * 2f), b.icon);
+            SailingGame.UI.HudBatch.Texture(new Rect(r.x + pad, r.y + pad, r.width - pad * 2f, r.height - pad * 2f), b.icon);
 
             // Title above, key in the corner, time below (or the countdown on the button while it runs)
             Label(new Rect(r.x - 10f, r.y - 17f, r.width + 20f, 16f), HudText.Of(b.title), small,
@@ -131,19 +132,19 @@ namespace SailingGame.UI
         {
             var white = HudIcons.White;
             GUI.color = c;
-            GUI.DrawTexture(new Rect(r.x, r.y, r.width, f), white);
-            GUI.DrawTexture(new Rect(r.x, r.yMax - f, r.width, f), white);
-            GUI.DrawTexture(new Rect(r.x, r.y, f, r.height), white);
-            GUI.DrawTexture(new Rect(r.xMax - f, r.y, f, r.height), white);
+            SailingGame.UI.HudBatch.Texture(new Rect(r.x, r.y, r.width, f), white);
+            SailingGame.UI.HudBatch.Texture(new Rect(r.x, r.yMax - f, r.width, f), white);
+            SailingGame.UI.HudBatch.Texture(new Rect(r.x, r.y, f, r.height), white);
+            SailingGame.UI.HudBatch.Texture(new Rect(r.xMax - f, r.y, f, r.height), white);
         }
 
         static void Label(Rect r, GUIContent text, GUIStyle style, Color color)
         {
             GUI.color = Color.white;
             style.normal.textColor = new Color(0f, 0f, 0f, 0.75f * color.a);
-            GUI.Label(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), text, style);
+            SailingGame.UI.HudBatch.Label(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), text, style);
             style.normal.textColor = color;
-            GUI.Label(r, text, style);
+            SailingGame.UI.HudBatch.Label(r, text, style);
         }
     }
 }

@@ -31,6 +31,8 @@ namespace SailingGame.UI
             public Tally t;
             public float shown;
             public List<(Texture2D icon, GUIContent text)> parts;   // made once: the broadside is over (#250)
+            public float[] textW;   // #250: each part's text width at font size textFont, measured once and not twice a frame
+            public int textFont;
         }
 
         readonly Dictionary<int, List<Tally>> open = new Dictionary<int, List<Tally>>();
@@ -123,8 +125,10 @@ namespace SailingGame.UI
 
         void DrawGui()   // OnGUI, only while there is something to draw (#250)
         {
+            using var hud = SailingGame.UI.HudBatch.Scope();
             using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.VolleyReport");   // #250: IMGUI is drawn inside the render pipeline
             if (popups.Count == 0) return;
+            if (Event.current.type != EventType.Repaint) return;   // #250: nothing here takes input
             var cam = Camera.main;
             if (cam == null) return;
             float lh = Screen.height * lineHeight;
@@ -150,31 +154,39 @@ namespace SailingGame.UI
 
                 // Lay out: [gun] -4   [man] -83   -120 HP   [-1 mast]
                 var parts = p.parts ??= Parts(p.t);
-                float width = 0f;
-                foreach (var part in parts)
+                if (p.textW == null || p.textFont != style.fontSize)
                 {
+                    p.textW ??= new float[parts.Count];
+                    p.textFont = style.fontSize;
+                    for (int k = 0; k < parts.Count; k++) p.textW[k] = style.CalcSize(parts[k].text).x;
+                }
+                float width = 0f;
+                for (int k = 0; k < parts.Count; k++)
+                {
+                    var part = parts[k];
                     if (part.icon != null) width += lh * part.icon.width / (float)part.icon.height * 0.9f + 4f;
-                    width += style.CalcSize(part.text).x + lh * 0.6f;
+                    width += p.textW[k] + lh * 0.6f;
                 }
                 float x = sp.x - width * 0.5f, y = Screen.height - sp.y - lh - rise;
                 // Backing
                 GUI.color = new Color(0f, 0f, 0f, 0.45f * alpha);
-                GUI.DrawTexture(new Rect(x - 6f, y - 2f, width + 8f, lh + 4f), HudIcons.White);
-                foreach (var part in parts)
+                SailingGame.UI.HudBatch.Texture(new Rect(x - 6f, y - 2f, width + 8f, lh + 4f), HudIcons.White);
+                for (int k = 0; k < parts.Count; k++)
                 {
+                    var part = parts[k];
                     if (part.icon != null)
                     {
                         float w = lh * part.icon.width / (float)part.icon.height * 0.9f;
                         GUI.color = new Color(tint.r, tint.g, tint.b, alpha);
-                        GUI.DrawTexture(new Rect(x, y + lh * 0.05f, w, lh * 0.9f), part.icon, ScaleMode.ScaleToFit);
+                        HudBatch.Fit(new Rect(x, y + lh * 0.05f, w, lh * 0.9f), part.icon);
                         x += w + 4f;
                     }
-                    var size = style.CalcSize(part.text);
+                    float tw = p.textW[k];
                     GUI.color = new Color(0f, 0f, 0f, alpha);
-                    GUI.Label(new Rect(x + 1f, y + 1f, size.x + 4f, lh), part.text, style);
+                    SailingGame.UI.HudBatch.Label(new Rect(x + 1f, y + 1f, tw + 4f, lh), part.text, style);
                     GUI.color = new Color(tint.r, tint.g, tint.b, alpha);
-                    GUI.Label(new Rect(x, y, size.x + 4f, lh), part.text, style);
-                    x += size.x + lh * 0.6f;
+                    SailingGame.UI.HudBatch.Label(new Rect(x, y, tw + 4f, lh), part.text, style);
+                    x += tw + lh * 0.6f;
                 }
             }
             GUI.color = keep;

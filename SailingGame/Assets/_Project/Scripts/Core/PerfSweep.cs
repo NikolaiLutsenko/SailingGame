@@ -351,8 +351,12 @@ namespace SailingGame.Core
         /// is paced by the game's time, as the far flags, is not counted at all). The camera keeps 70 m behind the
         /// player's ship, looking over her at the middle of the other ships. A perf.log line every 10 s ("live 30s"),
         /// every third with a "[draws]" line: what is drawn, by groups. At the end the same frame paused for 5 s.
+        /// -sweepLive end (<paramref name="toEnd"/>): until one side has no ship fighting (<paramref name="seconds"/> at
+        /// most), never paused; the camera goes over to the next ship of ours when hers is out. With -profileRaw (a
+        /// development build) the profiler writes <see cref="RawFrames"/> frames of every thread each minute to
+        /// Logs/profile/*.raw (Editor/ProfileReport reads them); those frames are in no line.
         /// </summary>
-        public System.Collections.IEnumerator FleetLive(float seconds)
+        public System.Collections.IEnumerator FleetLive(float seconds, bool toEnd = false)
         {
             var cam = FindFirstObjectByType<SailingGame.CameraControl.ShipCamera>();
             if (cam == null || cam.target == null) { Debug.Log("[Perf] live fleet: no ship"); yield break; }
@@ -368,34 +372,138 @@ namespace SailingGame.Core
             live = true;
             liveEnd = Time.realtimeSinceStartup + seconds;
             monitor.Note($"=== live fleet battle: {hulls.Length} ships, {seconds:F0} s not paused, a line every {Window:F0} s; camera 70 m behind {target.name} ===");
+            var battle = FindFirstObjectByType<SailingGame.AI.BattleManager>();
+            bool raw = UnityEngine.Debug.isDebugBuild && Array.IndexOf(Environment.GetCommandLineArgs(), "-profileRaw") >= 0;
+            int told = 0;
+            // -liveShots <name>: a screenshot at the end of every window, and at the end the same standing frame with the
+            // HUD drawn by HudBatch and by the engine's GUI (Screenshots/live/<name>)
+            int shotArg = Array.IndexOf(Environment.GetCommandLineArgs(), "-liveShots");
+            bool shots = shotArg >= 0 && shotArg + 1 < Environment.GetCommandLineArgs().Length;
+            string shotDir = shots ? System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "Screenshots", "live", Environment.GetCommandLineArgs()[shotArg + 1])) : null;
+            if (shots) System.IO.Directory.CreateDirectory(shotDir);
             for (int n = 0; Time.realtimeSinceStartup < liveEnd; n++)
             {
+                if (toEnd && battle != null)
+                {
+                    int ours = Fighters(battle, true, out Transform next), theirs = Fighters(battle, false, out _);
+                    monitor.Note($"[battle] {n * Window:F0}s of measuring, {Time.time - battle.StartedAt:F0} s of battle: {ours} of ours and {theirs} of theirs fight");
+                    if (battle.Outcome != told) { told = battle.Outcome; monitor.Note($"[battle] the game's outcome: {battle.OutcomeText}"); }
+                    if (ours == 0 || theirs == 0) break;
+                    var team = target != null ? target.GetComponentInParent<ShipTeam>() : null;
+                    if ((team == null || !team.Fighting || !team.gameObject.activeInHierarchy) && next != null)
+                    {
+                        target = next;
+                        cam.Director = FleetView(target, hulls);
+                        monitor.Note($"[battle] the camera goes over to {target.name}");
+                    }
+                }
+                if (raw && n % 6 == 1) yield return RawProfile($"live_{n * Window:0000}s");
                 monitor.RestartWindow();
                 float until = Time.realtimeSinceStartup + Window;
                 while (Time.realtimeSinceStartup < until) yield return null;
                 string tag = $"live {(n + 1) * Window:F0}s";
+                if (shots) ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(shotDir, $"live_{(n + 1) * Window:000}s.png"));
                 monitor.FlushNow(tag);
+                NoteParticles(tag);
                 if (n % 3 == 2) NoteDraws(tag, drawCalls.LastValue, casters.LastValue);
                 // -markers (a development build): the engine's markers once, a minute in, the battle going on; its frames are in no line
                 if (n == 5 && Array.IndexOf(Environment.GetCommandLineArgs(), "-markers") >= 0)
                     yield return MarkerBreakdown.Run(10f);
             }
             // the same frame standing: what of the cost is the simulation's
-            SailingGame.Core.GameTime.Hold(this);
-            float wait = Time.realtimeSinceStartup + 1f;
-            while (Time.realtimeSinceStartup < wait) yield return null;
-            monitor.RestartWindow();
-            wait = Time.realtimeSinceStartup + 5f;
-            while (Time.realtimeSinceStartup < wait) yield return null;
-            monitor.FlushNow("live end, paused");
-            NoteDraws("live end, paused", drawCalls.LastValue, casters.LastValue);
-            SailingGame.Core.GameTime.Release(this);
+            if (!toEnd)
+            {
+                SailingGame.Core.GameTime.Hold(this);
+                float wait = Time.realtimeSinceStartup + 1f;
+                while (Time.realtimeSinceStartup < wait) yield return null;
+                monitor.RestartWindow();
+                wait = Time.realtimeSinceStartup + 5f;
+                while (Time.realtimeSinceStartup < wait) yield return null;
+                monitor.FlushNow("live end, paused");
+                NoteDraws("live end, paused", drawCalls.LastValue, casters.LastValue);
+                if (shots)
+                {
+                    bool was = SailingGame.UI.HudBatch.Imgui;
+                    SailingGame.UI.HudBatch.Imgui = false;
+                    for (int k = 0; k < 3; k++) yield return null;
+                    ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(shotDir, "hud_batch.png"));
+                    for (int k = 0; k < 3; k++) yield return null;
+                    SailingGame.UI.HudBatch.Imgui = true;
+                    for (int k = 0; k < 3; k++) yield return null;
+                    ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(shotDir, "hud_imgui.png"));
+                    for (int k = 0; k < 3; k++) yield return null;
+                    SailingGame.UI.HudBatch.Imgui = was;
+                }
+                SailingGame.Core.GameTime.Release(this);
+            }
             drawCalls.Dispose(); casters.Dispose();
             QualitySettings.vSyncCount = sync;
             Application.targetFrameRate = rate;
             live = false;
             cam.Director = null;
             monitor.Note("=== live done ===");
+        }
+
+        const int RawFrames = 150;
+
+        /// <summary>#250: the live particles now, by system (the most first). Past about 8 thousand on screen their vertices
+        /// no longer fit the driver's scratch block and are a new video-memory resource every frame (about 1 ms of the main
+        /// thread: GfxDeviceD3D12.ReserveScratchMemory in a -profileRaw capture).</summary>
+        void NoteParticles(string tag)
+        {
+            var by = new Dictionary<string, (int systems, int alive, int seen)>();
+            int total = 0, visible = 0;
+            foreach (var ps in FindObjectsByType<ParticleSystem>(FindObjectsSortMode.None))
+            {
+                int c = ps.particleCount;
+                if (c == 0) continue;
+                var r = ps.GetComponent<ParticleSystemRenderer>();
+                bool seen = r != null && r.enabled && r.isVisible;
+                string mode = r != null ? r.renderMode.ToString() : "?";
+                string key = $"{ps.name}({mode})";
+                by.TryGetValue(key, out var v);
+                by[key] = (v.systems + 1, v.alive + c, v.seen + (seen ? c : 0));
+                total += c;
+                if (seen) visible += c;
+            }
+            var names = new List<string>(by.Keys);
+            names.Sort((a, b) => by[b].alive.CompareTo(by[a].alive));
+            var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < names.Count && i < 10; i++)
+                sb.Append($" {names[i]} x{by[names[i]].systems} {by[names[i]].alive}/{by[names[i]].seen}");
+            monitor.Note($"[particles] {tag}: alive {total}, on screen {visible}; system xN alive/on screen:{sb}");
+        }
+
+        static int Fighters(SailingGame.AI.BattleManager battle, bool ours, out Transform first)
+        {
+            int count = 0;
+            Transform found = null;
+            void Add(ShipTeam t)
+            {
+                if (t == null || !t.gameObject.activeInHierarchy || !t.Fighting) return;
+                count++;
+                if (found == null) found = t.transform;
+            }
+            if (ours) Add(battle.player);
+            var bots = ours ? battle.allies : battle.enemies;
+            if (bots != null) foreach (var ai in bots) if (ai != null) Add(ai.Team);
+            first = found;
+            return count;
+        }
+
+        /// <summary><see cref="RawFrames"/> frames of the profiler, every thread, to Logs/profile/&lt;name&gt;.raw.</summary>
+        static System.Collections.IEnumerator RawProfile(string name)
+        {
+            string dir = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "Logs", "profile"));
+            System.IO.Directory.CreateDirectory(dir);
+            UnityEngine.Profiling.Profiler.logFile = System.IO.Path.Combine(dir, name + ".raw");
+            UnityEngine.Profiling.Profiler.enableBinaryLog = true;
+            UnityEngine.Profiling.Profiler.enabled = true;
+            for (int i = 0; i < RawFrames; i++) yield return null;
+            UnityEngine.Profiling.Profiler.enabled = false;
+            UnityEngine.Profiling.Profiler.enableBinaryLog = false;
+            UnityEngine.Profiling.Profiler.logFile = "";
+            for (int i = 0; i < 30; i++) yield return null;   // the file's own cost is not the next line's
         }
 
         /// <summary>The fleet runs' camera: 70 m behind the player's ship, looking over her at the middle of the other ships.</summary>
@@ -410,7 +518,7 @@ namespace SailingGame.Core
                 Vector3 ship = target.position, middle = Vector3.zero;
                 int others = 0;
                 foreach (var h in hulls)
-                    if (h != null && h != own) { middle += h.transform.position; others++; }
+                    if (h != null && h != own && h.gameObject.activeInHierarchy) { middle += h.transform.position; others++; }
                 Vector3 d = others > 0 ? Vector3.ProjectOnPlane(middle / others - ship, Vector3.up) : Vector3.zero;
                 // turned slowly: the middle of a melee runs about, and a swinging camera is its own load
                 if (d.sqrMagnitude > 1f) to = Vector3.Slerp(to, d.normalized, 1f - Mathf.Exp(-dt * 0.5f)).normalized;

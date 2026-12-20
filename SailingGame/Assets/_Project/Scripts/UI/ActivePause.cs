@@ -62,6 +62,7 @@ namespace SailingGame.UI
 
         void DrawGui()   // OnGUI, only while there is something to draw (#250)
         {
+            using var hud = SailingGame.UI.HudBatch.Scope();
             using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.ActivePause");   // #250: IMGUI is drawn inside the render pipeline
             if (!On || GameMenu.IsOpen || ShipSelectWindow.IsOpen || StatsWindow.IsOpen) { Bottom = 0f; return; }
             big ??= new GUIStyle(GUI.skin.label) { fontSize = 30, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
@@ -77,9 +78,9 @@ namespace SailingGame.UI
         static void Shadowed(Rect r, string text, GUIStyle style, Color c)
         {
             style.normal.textColor = new Color(0f, 0f, 0f, c.a * 0.7f);
-            GUI.Label(new Rect(r.x + 2f, r.y + 2f, r.width, r.height), text, style);
+            SailingGame.UI.HudBatch.Label(new Rect(r.x + 2f, r.y + 2f, r.width, r.height), text, style);
             style.normal.textColor = c;
-            GUI.Label(r, text, style);
+            SailingGame.UI.HudBatch.Label(r, text, style);
         }
     }
 }

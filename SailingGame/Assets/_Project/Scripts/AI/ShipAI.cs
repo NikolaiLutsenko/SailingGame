@@ -7244,7 +7244,7 @@ namespace SailingGame.AI
                     struckStyle = new GUIStyle(GUI.skin.label) { fontSize = 18, fontStyle = FontStyle.Bold, alignment = TextAnchor.UpperCenter };
                     struckStyle.normal.textColor = new Color(1f, 0.85f, 0.4f);
                 }
-                GUI.Label(new Rect(x - 150f, y, 300f, 26f), SailingGame.UI.HudText.Of("STRUCK HER COLOURS"), struckStyle);
+                SailingGame.UI.HudBatch.Label(new Rect(x - 150f, y, 300f, 26f), SailingGame.UI.HudText.Of("STRUCK HER COLOURS"), struckStyle);
                 return;
             }
             if (style == null)
@@ -7259,6 +7259,7 @@ namespace SailingGame.AI
                 line = $"{mode} · {ammo}" + (target != null ? $" → {target.name} {range} m" : "");
                 lineShown.text = line;
             }
+            SailingGame.UI.HudBatch.Flush();
             GUI.Label(new Rect(x - 200f, y, 400f, 22f), lineShown, style);
         }
     }

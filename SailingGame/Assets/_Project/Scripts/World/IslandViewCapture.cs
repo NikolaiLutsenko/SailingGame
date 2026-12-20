@@ -251,7 +251,7 @@ namespace SailingGame.World
                     yield return sweep.SailScript();
                 // #250: -sweepLive [seconds] - the fleets' battle measured going on, not paused (PerfSweep.FleetLive)
                 else if (sweep != null && System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sweepLive") >= 0)
-                    yield return sweep.FleetLive(float.TryParse(Arg("-sweepLive", ""), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float liveFor) ? Mathf.Clamp(liveFor, 20f, 600f) : 150f);
+                    yield return Arg("-sweepLive", "") == "end" ? sweep.FleetLive(1800f, true) : sweep.FleetLive(float.TryParse(Arg("-sweepLive", ""), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float liveFor) ? Mathf.Clamp(liveFor, 20f, 600f) : 150f);
                 // #250: -sweepFleetView - the sweep with the fleets in the view (PerfSweep.FleetBench)
                 else if (sweep != null && System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sweepFleetView") >= 0)
                     yield return sweep.FleetBench();

@@ -130,6 +130,7 @@ namespace SailingGame.UI
 
         void OnGUI()
         {
+            using var hud = SailingGame.UI.HudBatch.Scope();
             using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.BattleMinimap");   // #250: IMGUI is drawn inside the render pipeline
             if (Event.current.type != EventType.Repaint) return;
             var r = ScreenRect;
@@ -186,6 +187,7 @@ namespace SailingGame.UI
                 {
                     float pu = r.width / (2f * h), pv = r.height / (2f * h);   // px per uv
                     var inside = new Rect(r.x + (u0 - (cu - h)) * pu, r.y + ((cv + h) - v1) * pv, (u1 - u0) * pu, (v1 - v0) * pv);
+                    HudBatch.Flush();
                     GUI.DrawTextureWithTexCoords(inside, map.HudMinimap, new Rect(u0, v0, u1 - u0, v1 - v0), false);
                 }
             }
@@ -273,7 +275,7 @@ namespace SailingGame.UI
         {
             var old = GUI.color;
             GUI.color = c;
-            GUI.DrawTexture(r, t);
+            SailingGame.UI.HudBatch.Texture(r, t);
             GUI.color = old;
         }
 
@@ -283,9 +285,9 @@ namespace SailingGame.UI
         static void Shadow(Rect r, GUIContent text, GUIStyle style, Color c)
         {
             style.normal.textColor = new Color(0f, 0f, 0f, 0.8f * c.a);
-            GUI.Label(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), text, style);
+            SailingGame.UI.HudBatch.Label(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), text, style);
             style.normal.textColor = c;
-            GUI.Label(r, text, style);
+            SailingGame.UI.HudBatch.Label(r, text, style);
         }
 
         /// <summary>1, 2 or 5 × a power of ten, not over <paramref name="m"/>.</summary>

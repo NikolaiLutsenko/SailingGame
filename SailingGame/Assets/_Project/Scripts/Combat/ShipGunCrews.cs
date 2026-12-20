@@ -64,7 +64,8 @@ namespace SailingGame.Combat
         /// <summary>Metres between a hand that holds something and its place on it, the worst of all hands this frame (for checks).</summary>
         public float WorstGap { get; private set; }
         /// <summary>Whose hand that is: the gun and the man (0 captain, 1 sponger, 2 loader).</summary>
-        public string WorstWho { get; private set; }
+        public string WorstWho => worstGun < 0 ? null : $"gun {worstGun} ({worstL:F1} m) man {worstMan}";   // written out only when asked (#250: was a string a frame)
+        int worstGun = -1, worstMan; float worstL;
         public int StationCount => stations.Count;
         public int StationGun(int k) => stations[k].gun;
         public float StationLength(int k) => stations[k].L;
@@ -78,6 +79,8 @@ namespace SailingGame.Combat
             if (cam == null) return;
             using var _ = PerfTimer.Measure("GunCrews");
             fromGuns ??= FromGuns;
+            // the same for every gun this frame: asked once, not gun by gun (#250)
+            timeNow = Time.time; lost = damage != null && (damage.Foundering || damage.Exploded);
             Tick(Time.deltaTime, cam.transform.position, fromGuns, Time.unscaledDeltaTime, cam);
         }
 
@@ -89,17 +92,19 @@ namespace SailingGame.Combat
             var c = new GunCycle
             {
                 sinceShot = cannons.SinceShot(i), left = cannons.CrewLeft(i), firesIn = cannons.FiresIn(i), backMetres = cannons.BackMetres(i),
-                served = !cannons.IsDestroyed(i) && cannons.IsManned(i) && (damage == null || (!damage.Foundering && !damage.Exploded)),
+                served = !cannons.IsDestroyed(i) && cannons.IsManned(i) && !lost,
             };
-            int s = (int)cannons.cannons[i].side;
-            if (c.left > 0f || !float.IsNaN(c.firesIn)) engagedUntil[s] = Time.time + EngagedLinger;
+            var side = cannons.cannons[i].side;
+            int s = (int)side;
+            if (c.left > 0f || !float.IsNaN(c.firesIn)) engagedUntil[s] = timeNow + EngagedLinger;
             // a shot nobody saw (the ship was out of the view, no gun was asked): the side is in the fight at least so long after it
-            else if (c.sinceShot < EngagedLinger) engagedUntil[s] = Mathf.Max(engagedUntil[s], Time.time + EngagedLinger - c.sinceShot);
-            c.engaged = Time.time < engagedUntil[s];
+            else if (c.sinceShot < EngagedLinger) engagedUntil[s] = Mathf.Max(engagedUntil[s], timeNow + EngagedLinger - c.sinceShot);
+            c.engaged = timeNow < engagedUntil[s];
             if (Crew.SweepShow == Crew.Sweep.Nobody) c.served = false;
-            else if (Crew.SweepShow == Crew.Sweep.Fight) c.engaged = cannons.cannons[i].side == Broadside.Starboard;
+            else if (Crew.SweepShow == Crew.Sweep.Fight) c.engaged = side == Broadside.Starboard;
             return c;
         }
+        float timeNow; bool lost;   // this frame's Time.time; she founders or has blown up (LateUpdate, #250)
 
         readonly CrewShadows shadows = new CrewShadows();
         readonly CrewDeck deck = new CrewDeck();   // the men ride the ship on it between their poses
@@ -147,7 +152,7 @@ namespace SailingGame.Combat
                 st.Frame();
                 float far = (eye - st.O).magnitude;
                 st.Tick(dt, real, far, Crew.Sees(view, st.O + st.up, 5f), source(st.gun), runOut);
-                if (st.gap > WorstGap) { WorstGap = st.gap; WorstWho = $"gun {st.gun} ({st.L:F1} m) man {st.gapMan}"; }
+                if (st.gap > WorstGap) { WorstGap = st.gap; worstGun = st.gun; worstL = st.L; worstMan = st.gapMan; }
                 if (!st.shown) continue;
                 if (shipFar < Crew.GearWithin) st.EmitGear(gear);
                 if (far < CrewShadow.Within) foreach (var m in st.men) shadows.Add(toWorld, m.shadow);
@@ -429,7 +434,8 @@ namespace SailingGame.Combat
             }
 
 
-            public void Show(bool on) { shown = on; if (!on) pace.Hidden(); if (!on && men != null) foreach (var m in men) if (m != null) m.rig.Shown = false; }
+            public void Show(bool on) { shown = on; if (!on) { pace.Hidden(); menOn = false; } if (!on && men != null) foreach (var m in men) if (m != null) m.rig.Shown = false; }
+            bool menOn;   // all three figures are switched on: Unity is not asked again every frame (#250)
             public void Destroy() { if (men != null) foreach (var m in men) if (m != null) m.rig.Destroy(); }
 
             public void Tick(float dt, float real, float far, bool seen, GunCycle c, float runOut)
@@ -463,7 +469,7 @@ namespace SailingGame.Combat
                 {
                     var m = men[i];
                     // all three at every gun, fight or not (#236); never before his first pose (#235): the pace poses them at once
-                    m.rig.Shown = true;
+                    if (!menOn) m.rig.Shown = true;
                     m.rig.Detail(o.level);
                     if (!pose) continue;   // he goes with the ship: CrewDeck
                     var k = ClockOf(c, m.lag + (i == 0 ? 0f : lag), runOut);
@@ -477,6 +483,7 @@ namespace SailingGame.Combat
                     if (i == 0 && lanyardW > 0.5f) lanyardHand = Loc(m.GunWrist);
                     if (m.gap > gap) { gap = m.gap; gapMan = i; }
                 }
+                menOn = true;
             }
 
             Clock ClockOf(GunCycle c, float manLag, float runOut)

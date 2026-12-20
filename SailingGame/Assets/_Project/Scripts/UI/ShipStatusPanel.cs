@@ -202,6 +202,7 @@ namespace SailingGame.UI
         /// <summary>The dark plate under the whole panel: it reads over any sea, and holds its pieces together.</summary>
         public static void Plate(Rect r, float radius)
         {
+            HudBatch.Flush();
             GUI.DrawTexture(r, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, F(PlateColor), 0f, radius);
         }
 

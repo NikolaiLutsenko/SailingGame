@@ -54,7 +54,47 @@ namespace SailingGame.UI
             tab = 0;
             listScroll = Vector2.zero;
             saved = "";
+            Forget();
         }
+
+        // ---- #250: the window's texts and the journal's rows are kept and made anew only when what they show changes
+        // (they were made on every GUI event: ~63 KB of garbage a frame and a text layout for every journal row)
+        readonly List<ShipAI> ais = new List<ShipAI>();
+        GUIContent titleText, modeText;
+        int titleOf = int.MinValue, modeOf;
+        GUIContent[] rowText = new GUIContent[0];
+        string[] rowName = new string[0];
+        int[] rowState = new int[0];
+        static GUIContent[] axisText;
+        readonly GUIContent[] axisValue = new GUIContent[Captain.AxisCount];
+        readonly float[] axisShown = new float[Captain.AxisCount];
+        ShipAI portraitAi; Captain portraitOf; string portraitName; int portraitKey = int.MinValue;
+        GUIContent portraitHead, portraitLine, portraitSketch, portraitMore;
+
+        class Row
+        {
+            public CaptainJournal.Entry e;
+            public GUIContent time, body, verdict;
+            public GUIStyle style;
+            public bool scored;
+            public float height;
+        }
+        readonly List<Row> rows = new List<Row>();
+        ShipAI journalAi; int journalCount = -1; float journalTextW = -1f, journalTotal;
+        GUIContent journalHead; int headN = -1, headYes, headG, headB, headEv;
+
+        void Forget()
+        {
+            titleOf = int.MinValue; modeText = null;
+            portraitKey = int.MinValue; portraitOf = null;
+            journalAi = null; journalCount = -1;
+            for (int i = 0; i < rowName.Length; i++) rowName[i] = null;
+        }
+
+        static readonly GUIContent measured = new GUIContent();
+        static GUIContent Measured(string t) { measured.text = t; return measured; }
+
+        static int StateOf(ShipAI a) => a.Team != null && a.Team.Struck ? 1 : a.Team != null && !a.Team.Fighting ? 2 : 0;
 
         void Update()
         {
@@ -101,17 +141,21 @@ namespace SailingGame.UI
         void DrawGui()   // OnGUI, only while there is something to draw (#250)
         {
             using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.BattleSummaryWindow");   // #250: IMGUI is drawn inside the render pipeline
-            if (battle == null || battle.Outcome == 0 || ShipSelectWindow.IsOpen || CaptainBuilderWindow.IsOpen) return;
+            if (battle == null || battle.Outcome == 0 || ShipSelectWindow.IsOpen || CaptainBuilderWindow.IsOpen)
+            {
+                if (CaptainBuilderWindow.IsOpen) Forget();   // a captain may be changed there
+                return;
+            }
             Styles();
             GUI.depth = -50;
             if (!open)
             {
                 reopen = new Rect(Screen.width / 2f - 110f, Screen.height * 0.22f + 66f, 220f, 34f);
-                if (GUI.Button(reopen, "Підсумок бою", button)) { open = true; scroll = Vector2.zero; }
+                if (GUI.Button(reopen, HudText.Of("Підсумок бою"), button)) { open = true; scroll = Vector2.zero; Forget(); }
                 return;
             }
             PadNav.Layer(PadNav.SummaryLayer);   // the pad's focus (#155); the reopen button above stays the mouse's
-            var ais = battle.Captained();
+            battle.Captained(ais);
             float w = Mathf.Min(1280f, Screen.width - 30f), h = Mathf.Min(800f, Screen.height - 30f);
             box = new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
             var back = GUI.color; GUI.color = Back;
@@ -120,11 +164,14 @@ namespace SailingGame.UI
 
             int outcome = battle.Outcome;
             title.normal.textColor = outcome == 1 ? new Color(1f, 0.85f, 0.4f) : outcome == -1 ? new Color(1f, 0.45f, 0.35f) : new Color(0.8f, 0.85f, 0.9f);
-            GUI.Label(new Rect(box.x + 20, box.y + 10, 400, 36), $"{OutcomeUa(outcome)} — підсумок бою", title);
-            GUI.Label(new Rect(box.x + 440, box.y + 22, w - 460, 20), $"{battle.ModeLabel} · {battle.LevelLabel}", small);
+            if (titleText == null || titleOf != outcome) { titleOf = outcome; titleText = new GUIContent($"{OutcomeUa(outcome)} — підсумок бою"); }
+            int labels = battle.LabelsKey;
+            if (modeText == null || modeOf != labels) { modeOf = labels; modeText = new GUIContent($"{battle.ModeLabel} · {battle.LevelLabel}"); }
+            GUI.Label(new Rect(box.x + 20, box.y + 10, 400, 36), titleText, title);
+            GUI.Label(new Rect(box.x + 440, box.y + 22, w - 460, 20), modeText, small);
             if (ais.Count == 0)
             {
-                GUI.Label(new Rect(box.x + 20, box.y + 60, w - 40, 24), "У цьому бою не було капітанів-ботів.", text);
+                GUI.Label(new Rect(box.x + 20, box.y + 60, w - 40, 24), HudText.Of("У цьому бою не було капітанів-ботів."), text);
                 Buttons(null);
                 return;
             }
@@ -157,20 +204,30 @@ namespace SailingGame.UI
             listScroll = GUI.BeginScrollView(r, listScroll, new Rect(0, 0, bw, Mathf.Max(total, r.height - 2)));
             int first = PadNav.Count;
             float y = 0f;
+            if (rowText.Length < ais.Count)
+            {
+                rowText = new GUIContent[ais.Count]; rowName = new string[ais.Count]; rowState = new int[ais.Count];
+            }
             for (int side = 0; side < 2; side++)
             {
                 bool ally = side == 0;
                 if ((ally ? allies : enemies) == 0) continue;
-                GUI.Label(new Rect(4, y, bw, ListHead), ally ? "Союзники" : "Вороги", small);
+                GUI.Label(new Rect(4, y, bw, ListHead), HudText.Of(ally ? "Союзники" : "Вороги"), small);
                 y += ListHead;
                 for (int i = 0; i < ais.Count; i++)
                 {
                     var a = ais[i];
                     if (Ally(a) != ally) continue;
-                    string state = a.Team != null && a.Team.Struck ? " · здався" : a.Team != null && !a.Team.Fighting ? " · вибув" : "";
+                    int state = StateOf(a);
+                    string captain = a.Captain.name;
+                    if (rowText[i] == null || !ReferenceEquals(rowName[i], captain) || rowState[i] != state)
+                    {
+                        rowName[i] = captain; rowState[i] = state;
+                        rowText[i] = new GUIContent(captain + (state == 1 ? " · здався" : state == 2 ? " · вибув" : ""));
+                    }
                     var st = i == tab ? listOn : listOff;
                     st.normal.textColor = st.hover.textColor = ally ? new Color(0.6f, 0.9f, 0.6f) : new Color(1f, 0.6f, 0.55f);
-                    if (PadNav.Button(new Rect(0, y, bw, ListRow - 4), $"{a.Captain.name}{state}", st)) { tab = i; scroll = Vector2.zero; }
+                    if (PadNav.Button(new Rect(0, y, bw, ListRow - 4), rowText[i], st)) { tab = i; scroll = Vector2.zero; }
                     y += ListRow;
                 }
             }
@@ -181,15 +238,32 @@ namespace SailingGame.UI
         /// <summary>The captain: name, where he came from, his axes as bars, tricks, habits.</summary>
         void Portrait(Rect r, ShipAI ai, Captain c)
         {
-            GUI.Label(new Rect(r.x, r.y, r.width, 22), c.name, head);
-            string state = ai.Team != null && ai.Team.Struck ? "спустив прапор" : ai.Team != null && !ai.Team.Fighting ? "вибув з бою" : $"режим: {ShipAI.Ua(ai.CurrentMode)}";
-            GUI.Label(new Rect(r.x, r.y + 22, r.width, 18), $"{ai.name} · {state} · {(c.preset ? "готовий капітан" : c.saved ? "твій капітан" : c.generated ? "згенерований" : "випадковий")}", small);
-            GUI.Label(new Rect(r.x, r.y + 40, r.width, 36), c.Sketch(4), wrap);
+            int state = StateOf(ai);
+            int key = state * 64 + (state == 0 ? (int)ai.CurrentMode : 0);
+            key = key * 4 + (c.preset ? 0 : c.saved ? 1 : c.generated ? 2 : 3);
+            for (int i = 0; i < Captain.AxisCount; i++) key = key * 397 ^ c.axes[i].GetHashCode();
+            if (!ReferenceEquals(portraitAi, ai) || !ReferenceEquals(portraitOf, c) || !ReferenceEquals(portraitName, c.name) || portraitKey != key)
+            {
+                portraitAi = ai; portraitOf = c; portraitName = c.name; portraitKey = key;
+                string stateText = state == 1 ? "спустив прапор" : state == 2 ? "вибув з бою" : $"режим: {ShipAI.Ua(ai.CurrentMode)}";
+                portraitHead = new GUIContent(c.name);
+                portraitLine = new GUIContent($"{ai.name} · {stateText} · {(c.preset ? "готовий капітан" : c.saved ? "твій капітан" : c.generated ? "згенерований" : "випадковий")}");
+                portraitSketch = new GUIContent(c.Sketch(4));
+                portraitMore = new GUIContent($"<b>Вміння:</b> {c.TricksText()}\n<b>Звички:</b> {c.HabitsText()}\n<b>Як бити:</b> {string.Join("; ", c.Weaknesses())}");
+            }
+            if (axisText == null)
+            {
+                axisText = new GUIContent[Captain.AxisCount];
+                for (int i = 0; i < Captain.AxisCount; i++) axisText[i] = new GUIContent(Captain.AxisTitle[i], $"0 — {Captain.AxisLow[i]}, 1 — {Captain.AxisHigh[i]}");
+            }
+            GUI.Label(new Rect(r.x, r.y, r.width, 22), portraitHead, head);
+            GUI.Label(new Rect(r.x, r.y + 22, r.width, 18), portraitLine, small);
+            GUI.Label(new Rect(r.x, r.y + 40, r.width, 36), portraitSketch, wrap);
             float y = r.y + 78f, row = Mathf.Min(24f, (r.height - 200f) / Captain.AxisCount);
             float labelW = 150f, barW = r.width - labelW - 40f;
             for (int i = 0; i < Captain.AxisCount; i++)
             {
-                GUI.Label(new Rect(r.x, y, labelW, row), new GUIContent(Captain.AxisTitle[i], $"0 — {Captain.AxisLow[i]}, 1 — {Captain.AxisHigh[i]}"), text);
+                GUI.Label(new Rect(r.x, y, labelW, row), axisText[i], text);
                 var bar = new Rect(r.x + labelW, y + row * 0.25f, barW, row * 0.5f);
                 var col = GUI.color;
                 GUI.color = new Color(1f, 1f, 1f, 0.12f);
@@ -198,57 +272,93 @@ namespace SailingGame.UI
                 GUI.color = Color.Lerp(new Color(0.45f, 0.65f, 0.9f), new Color(0.95f, 0.55f, 0.35f), v);
                 GUI.DrawTexture(new Rect(bar.x, bar.y, bar.width * v, bar.height), Texture2D.whiteTexture);
                 GUI.color = col;
-                GUI.Label(new Rect(bar.xMax + 6, y, 40, row), v.ToString("0.00"), small);
+                if (axisValue[i] == null || axisShown[i] != v) { axisShown[i] = v; axisValue[i] = new GUIContent(v.ToString("0.00")); }
+                GUI.Label(new Rect(bar.xMax + 6, y, 40, row), axisValue[i], small);
                 y += row;
             }
             y += 6f;
-            string more = $"<b>Вміння:</b> {c.TricksText()}\n<b>Звички:</b> {c.HabitsText()}\n<b>Як бити:</b> {string.Join("; ", c.Weaknesses())}";
-            GUI.Label(new Rect(r.x, y, r.width, r.yMax - y), more, wrap);
+            GUI.Label(new Rect(r.x, y, r.width, r.yMax - y), portraitMore, wrap);
             if (!string.IsNullOrEmpty(GUI.tooltip)) GUI.Label(new Rect(r.x, r.yMax - 16, r.width, 16), GUI.tooltip, small);
         }
 
         /// <summary>His decisions and events, oldest first, with how each went over 20 s.</summary>
         void Journal(Rect r, ShipAI ai)
         {
-            var list = new List<CaptainJournal.Entry>();
-            foreach (var e in CaptainJournal.Entries) if (e.ai == ai) list.Add(e);
-            int n = 0, g = 0, b = 0, ev = 0, yes = 0;
-            foreach (var e in list)
+            float timeW = 52f, verdictW = 96f, textW = r.width - timeW - verdictW - 30f;
+            var all = CaptainJournal.Entries;
+            // #250: his rows are picked out and their heights measured when he, the journal's length or the width changes
+            bool stale = !ReferenceEquals(journalAi, ai) || journalCount != all.Count;
+            if (stale)
             {
+                journalAi = ai; journalCount = all.Count;
+                rows.Clear();
+                foreach (var e in all)
+                {
+                    if (e.ai != ai) continue;
+                    rows.Add(new Row
+                    {
+                        e = e,
+                        time = HudText.Of($"{(int)(e.t / 60f)}:{(int)(e.t % 60f):00}"),
+                        body = new GUIContent(e.decision ? e.text : $"<i>{e.text}</i>"),
+                    });
+                }
+            }
+            if (stale || journalTextW != textW)
+            {
+                journalTextW = textW;
+                journalTotal = 0f;
+                foreach (var row in rows)
+                {
+                    row.height = Mathf.Max(20f, wrap.CalcHeight(Measured(row.e.text), textW)) + 4f;
+                    journalTotal += row.height;
+                }
+            }
+            int n = 0, g = 0, b = 0, ev = 0, yes = 0;
+            for (int i = 0; i < rows.Count; i++)
+            {
+                var e = rows[i].e;
                 if (!e.decision) continue;
                 n++;
                 if (e.go) yes++;
                 if (!e.scored) continue;
                 if (e.verdict == "good") g++; else if (e.verdict == "bad") b++; else ev++;
             }
-            GUI.Label(new Rect(r.x, r.y, r.width, 22), "Рішення капітана", head);
-            GUI.Label(new Rect(r.x, r.y + 22, r.width, 18),
-                $"рішень {n} (так — {yes}); оцінені: вдалих {g}, невдалих {b}, нейтральних {ev}. Оцінка — обмін шкодою за час дії: його втрати мінус наші (люди, корпус, вода, рангоут); «вдало» — у плюс і краще, ніж бій ішов і так; «невдало» — у мінус і гірше.", small);
-            float timeW = 52f, verdictW = 96f, textW = r.width - timeW - verdictW - 30f;
-            float total = 0f;
-            var heights = new float[list.Count];
-            for (int i = 0; i < list.Count; i++) { heights[i] = Mathf.Max(20f, wrap.CalcHeight(new GUIContent(list[i].text), textW)) + 4f; total += heights[i]; }
+            if (journalHead == null || n != headN || yes != headYes || g != headG || b != headB || ev != headEv)
+            {
+                headN = n; headYes = yes; headG = g; headB = b; headEv = ev;
+                journalHead = new GUIContent($"рішень {n} (так — {yes}); оцінені: вдалих {g}, невдалих {b}, нейтральних {ev}. Оцінка — обмін шкодою за час дії: його втрати мінус наші (люди, корпус, вода, рангоут); «вдало» — у плюс і краще, ніж бій ішов і так; «невдало» — у мінус і гірше.");
+            }
+            GUI.Label(new Rect(r.x, r.y, r.width, 22), HudText.Of("Рішення капітана"), head);
+            GUI.Label(new Rect(r.x, r.y + 22, r.width, 18), journalHead, small);
+            float total = journalTotal;
             var view = new Rect(r.x, r.y + 44, r.width, r.height - 44);
             scroll = GUI.BeginScrollView(view, scroll, new Rect(0, 0, r.width - 18, Mathf.Max(total, view.height - 2)));
             float y = 0f;
-            for (int i = 0; i < list.Count; i++)
+            for (int i = 0; i < rows.Count; i++)
             {
-                var e = list[i];
-                GUI.Label(new Rect(0, y, timeW, 20), $"{(int)(e.t / 60f)}:{(int)(e.t % 60f):00}", small);
-                string body = e.decision ? e.text : $"<i>{e.text}</i>";
-                GUI.Label(new Rect(timeW, y, textW, heights[i]), body, wrap);
-                GUIStyle st; string v;
-                if (e.move == null) { st = even; v = e.decision ? "" : ""; }
-                else if (!e.scored) { st = pending; v = "оцінюється…"; }
-                else
+                var row = rows[i];
+                var e = row.e;
+                // #250: a row out of the scroll's window is clipped away anyway (labels only: no control to keep)
+                if (y + Mathf.Max(row.height, 36f) < scroll.y || y > scroll.y + view.height) { y += row.height; continue; }
+                if (row.verdict == null || row.scored != e.scored)
                 {
-                    st = e.verdict == "good" ? good : e.verdict == "bad" ? bad : even;
-                    v = $"{(e.verdict == "good" ? "вдало" : e.verdict == "bad" ? "невдало" : "нейтрально")} {e.score * 100f:+0.0;-0.0}%";
-                    // Against how the battle was going anyway: that is what the verdict is given by
-                    if (Mathf.Abs(e.usual) >= 0.005f) v += $"\nбій і так: {e.usual * 100f:+0.0;-0.0}%";
+                    row.scored = e.scored;
+                    GUIStyle st; string v;
+                    if (e.move == null) { st = even; v = ""; }
+                    else if (!e.scored) { st = pending; v = "оцінюється…"; }
+                    else
+                    {
+                        st = e.verdict == "good" ? good : e.verdict == "bad" ? bad : even;
+                        v = $"{(e.verdict == "good" ? "вдало" : e.verdict == "bad" ? "невдало" : "нейтрально")} {e.score * 100f:+0.0;-0.0}%";
+                        // Against how the battle was going anyway: that is what the verdict is given by
+                        if (Mathf.Abs(e.usual) >= 0.005f) v += $"\nбій і так: {e.usual * 100f:+0.0;-0.0}%";
+                    }
+                    row.style = st; row.verdict = e.scored ? new GUIContent(v) : HudText.Of(v);
                 }
-                GUI.Label(new Rect(timeW + textW + 6, y, verdictW + 10, 36), v, st);
-                y += heights[i];
+                GUI.Label(new Rect(0, y, timeW, 20), row.time, small);
+                GUI.Label(new Rect(timeW, y, textW, row.height), row.body, wrap);
+                GUI.Label(new Rect(timeW + textW + 6, y, verdictW + 10, 36), row.verdict, row.style);
+                y += row.height;
             }
             PadNav.StickScroll(ref scroll);
             GUI.EndScrollView();
@@ -259,26 +369,26 @@ namespace SailingGame.UI
             float by = box.yMax - 48, w0 = box.width;
             if (c != null && !c.saved)
             {
-                if (PadNav.Button(new Rect(box.x + 20, by, 220, 34), "Зберегти цього капітана", button))
+                if (PadNav.Button(new Rect(box.x + 20, by, 220, 34), HudText.Of("Зберегти цього капітана"), button))
                 {
                     var copy = c.Clone();
                     copy.preset = false;
                     saved = CaptainLibrary.Save(copy, true) ? $"збережено: {copy.name} — він тепер у списку капітанів" : "не вдалося зберегти (див. лог)";
                 }
-                GUI.Label(new Rect(box.x + 250, by + 8, w0 - 860, 20), saved, small);
+                GUI.Label(new Rect(box.x + 250, by + 8, w0 - 860, 20), HudText.Of(saved), small);
             }
-            if (ReplayRecorder.LastId != null && PadNav.Button(new Rect(box.xMax - 590, by, 200, 34), "Повтор бою", button))
+            if (ReplayRecorder.LastId != null && PadNav.Button(new Rect(box.xMax - 590, by, 200, 34), HudText.Of("Повтор бою"), button))
             {
                 open = false;
                 ReplayPlayer.PlayLast();
             }
-            if (PadNav.Button(new Rect(box.xMax - 380, by, 200, 34), "Новий бій (F4)", button))
+            if (PadNav.Button(new Rect(box.xMax - 380, by, 200, 34), HudText.Of("Новий бій (F4)"), button))
             {
                 open = false;
                 var sel = FindFirstObjectByType<ShipSelectWindow>();
                 if (sel != null) sel.OpenChoice();
             }
-            if (PadNav.Button(new Rect(box.xMax - 170, by, 150, 34), Core.PadInput.UsingPad ? "Закрити (○)" : "Закрити (Esc)", button)) open = false;
+            if (PadNav.Button(new Rect(box.xMax - 170, by, 150, 34), HudText.Of(Core.PadInput.UsingPad ? "Закрити (○)" : "Закрити (Esc)"), button)) open = false;
         }
     }
 }

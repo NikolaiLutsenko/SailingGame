@@ -674,6 +674,27 @@ namespace SailingGame.AI
             return list;
         }
 
+        /// <summary>#250: the same into a list of the caller's (the summary asks on every GUI event).</summary>
+        public void Captained(System.Collections.Generic.List<ShipAI> into)
+        {
+            into.Clear();
+            foreach (var a in battleAIs) if (a != null && a.Captain != null) into.Add(a);
+        }
+
+        /// <summary>#250: changes whenever <see cref="ModeLabel"/> or <see cref="LevelLabel"/> may have — a text made
+        /// from them is kept while this stays the same.</summary>
+        public int LabelsKey
+        {
+            get
+            {
+                int k = (int)Mode;
+                if (allies != null) foreach (var x in allies) k = k * 31 + (x != null ? 1 : 2);
+                if (enemies != null) foreach (var x in enemies) k = k * 37 + (x != null ? 1 : 2);
+                foreach (var a in battleAIs) k = k * 397 ^ (a == null || a.difficulty == null ? 0 : a.difficulty.GetInstanceID());
+                return k * 397 ^ (Difficulty != null ? Difficulty.GetInstanceID() : 0);
+            }
+        }
+
         readonly System.Collections.Generic.List<ShipAI> battleAIs = new System.Collections.Generic.List<ShipAI>();
 
         /// <summary>The captains of this battle for the record: "ShipName: Чорний Лис; ShipName2: Капітан Сивий".</summary>
@@ -739,6 +760,7 @@ namespace SailingGame.AI
 
         void OnGUI()
         {
+            using var hud = SailingGame.UI.HudBatch.Scope();
             using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.BattleManager");   // #250: IMGUI is drawn inside the render pipeline
             if (Loading)
             {
@@ -752,6 +774,7 @@ namespace SailingGame.AI
                 GUI.Label(new Rect(0, 0, Screen.width, Screen.height), "Завантаження…", loadingStyle);
                 return;
             }
+            if (Event.current.type != EventType.Repaint) return;   // #250: labels only, nothing here takes input
             smallStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 15, alignment = TextAnchor.UpperRight };
             smallStyle.normal.textColor = new Color(1f, 1f, 1f, 0.85f);
             long of = HeadOf();
@@ -769,8 +792,8 @@ namespace SailingGame.AI
                 head = new GUIContent($"{mode} · AI {LevelLabel}{Captains()}");
             }
             float right = Screen.width - 20f - SailingGame.UI.BattleMinimap.ReservedWidth;   // left of the minimap (M10.5)
-            GUI.Label(new Rect(right - 600f, 52f, 600f, 22f), head, smallStyle);
-            GUI.Label(new Rect(right - 600f, 74f, 600f, 22f), SailingGame.UI.HudText.Of("F4 new battle · F5 target · F9 difficulty · F10 stats · F11 weather · Space pause · V camera · M map"), smallStyle);
+            SailingGame.UI.HudBatch.Label(new Rect(right - 600f, 52f, 600f, 22f), head, smallStyle);
+            SailingGame.UI.HudBatch.Label(new Rect(right - 600f, 74f, 600f, 22f), SailingGame.UI.HudText.Of("F4 new battle · F5 target · F9 difficulty · F10 stats · F11 weather · Space pause · V camera · M map"), smallStyle);
 
             int outcome = Outcome;
             if (outcome == 0) return;
@@ -778,9 +801,10 @@ namespace SailingGame.AI
             string text = outcome == 1 ? "VICTORY" : outcome == -1 ? "DEFEAT" : outcome == 2 ? "ENEMY ESCAPED" : outcome == 3 ? "TIME OUT" : outcome == 4 ? "BROKE OFF" : "YOU ESCAPED";
             var r = new Rect(0f, Screen.height * 0.22f, Screen.width, 60f);
             bigStyle.normal.textColor = new Color(0f, 0f, 0f, 0.6f);
-            GUI.Label(new Rect(r.x + 2f, r.y + 2f, r.width, r.height), text, bigStyle);
+            var textShown = SailingGame.UI.HudText.Of(text);   // #250
+            SailingGame.UI.HudBatch.Label(new Rect(r.x + 2f, r.y + 2f, r.width, r.height), textShown, bigStyle);
             bigStyle.normal.textColor = outcome == 1 ? new Color(1f, 0.85f, 0.4f) : outcome == -1 ? new Color(1f, 0.4f, 0.3f) : new Color(0.8f, 0.85f, 0.9f);
-            GUI.Label(r, text, bigStyle);
+            SailingGame.UI.HudBatch.Label(r, textShown, bigStyle);
         }
 
         /// <summary>Which ships have been switched on once (their components have woken up and can be repaired).</summary>

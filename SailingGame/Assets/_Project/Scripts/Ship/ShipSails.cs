@@ -1834,6 +1834,29 @@ namespace SailingGame.Ship
             return hitUVs[i];
         }
 
+        Bounds[] hitBox;
+        int[] hitBoxFrame;
+
+        /// <summary>#250: sail i's box in the world, 0.6 m wider, asked of its renderer once a frame (a native call for every
+        /// ball and sail before: the balls all move in one Update, the sails do not move meanwhile).</summary>
+        Bounds HitBox(int i)
+        {
+            if (hitBox == null || hitBox.Length != renderers.Length)
+            {
+                hitBox = new Bounds[renderers.Length];
+                hitBoxFrame = new int[renderers.Length];
+                for (int k = 0; k < hitBoxFrame.Length; k++) hitBoxFrame[k] = -1;
+            }
+            if (hitBoxFrame[i] != Time.frameCount)
+            {
+                var wb = renderers[i].bounds;
+                wb.Expand(0.6f);
+                hitBox[i] = wb;
+                hitBoxFrame[i] = Time.frameCount;
+            }
+            return hitBox[i];
+        }
+
         /// <summary>
         /// The first sail a ball's move from <paramref name="a"/> to <paramref name="b"/> (world) goes through, skipping
         /// <paramref name="skipSail"/> (the one it just tore). Point, normal (toward the ball) and UV on that sail.
@@ -1847,8 +1870,7 @@ namespace SailingGame.Ship
             for (int i = 0; i < meshes.Length; i++)
             {
                 if (i == skipSail || !SailHittable(i)) continue;
-                var wb = renderers[i].bounds;
-                wb.Expand(0.6f);
+                var wb = HitBox(i);
                 if (!SegmentHitsBox(wb, a, b)) continue;
                 var t = renderers[i].transform;
                 Vector3 la = t.InverseTransformPoint(a), lb = t.InverseTransformPoint(b);

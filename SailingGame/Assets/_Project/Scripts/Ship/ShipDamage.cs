@@ -2131,9 +2131,9 @@ namespace SailingGame.Ship
             var content = SailingGame.UI.HudText.Of(text);
             color.a *= SailingGame.UI.ShipStatusPanel.Fade;
             s.normal.textColor = new Color(0f, 0f, 0f, 0.75f * color.a);
-            GUI.Label(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), content, s);
+            SailingGame.UI.HudBatch.Label(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), content, s);
             s.normal.textColor = color;
-            GUI.Label(r, content, s);
+            SailingGame.UI.HudBatch.Label(r, content, s);
         }
 
         static void DrawShadowedTexture(Rect r, Texture tex, Color color)
@@ -2141,9 +2141,9 @@ namespace SailingGame.Ship
             var old = GUI.color;
             color.a *= SailingGame.UI.ShipStatusPanel.Fade;
             GUI.color = new Color(0f, 0f, 0f, 0.6f * color.a);
-            GUI.DrawTexture(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), tex);
+            SailingGame.UI.HudBatch.Texture(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), tex);
             GUI.color = color;
-            GUI.DrawTexture(r, tex);
+            SailingGame.UI.HudBatch.Texture(r, tex);
             GUI.color = old;
         }
 
@@ -2161,9 +2161,9 @@ namespace SailingGame.Ship
             var old = GUI.color;
             color.a *= SailingGame.UI.ShipStatusPanel.Fade;
             GUI.color = new Color(0f, 0f, 0f, 0.6f * color.a);
-            GUI.DrawTextureWithTexCoords(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), tex, uv);
+            SailingGame.UI.HudBatch.Texture(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), tex, uv);
             GUI.color = color;
-            GUI.DrawTextureWithTexCoords(r, tex, uv);
+            SailingGame.UI.HudBatch.Texture(r, tex, uv);
             GUI.color = old;
         }
     }

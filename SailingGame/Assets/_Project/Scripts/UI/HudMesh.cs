@@ -85,6 +85,7 @@ namespace SailingGame.UI
         public static void Draw(Mesh mesh, Vector2 at, Texture texture = null)
         {
             if (mesh == null) return;
+            HudBatch.Flush();   // what was added before this is under it
             if (material == null)
             {
                 var shader = Shader.Find("UI/Default");

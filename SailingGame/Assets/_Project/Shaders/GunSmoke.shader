@@ -86,6 +86,19 @@ Shader "SailingGame/GunSmoke"
                 float4 _SingleJetExpansion;
             CBUFFER_END
 
+            // #250: the jets drawn as GPU-instanced quads (GunSmoke.cs, InstanceJets): a particle is 64 bytes here instead
+            // of four 60-byte vertices. The layout follows the renderer's streams: Color, AnimFrame, StableRandomX, AgePercent.
+            struct SmokeInstanceData
+            {
+                float3x4 transform;
+                uint color;
+                float animFrame;
+                float random;
+                float age;
+            };
+            #define UNITY_PARTICLE_INSTANCE_DATA SmokeInstanceData
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/ParticlesInstancing.hlsl"
+
             struct Attributes
             {
                 float4 positionOS : POSITION;
@@ -93,6 +106,7 @@ Shader "SailingGame/GunSmoke"
                 float4 uv         : TEXCOORD0;   // xy = this frame, zw = next frame
                 float4 extra      : TEXCOORD1;   // blend, random, age, size (jet only)
                 float3 centerWS   : TEXCOORD2;   // particle centre (jet only)
+                UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
             struct Varyings
@@ -109,9 +123,29 @@ Shader "SailingGame/GunSmoke"
                 nointerpolation float4 centerWS : TEXCOORD7;
             };
 
+            #if defined(UNITY_PARTICLE_INSTANCING_ENABLED)
+            float2 SmokeTile(float frame, float2 uv)
+            {
+                return float2(fmod(frame, _Grid) + uv.x, _Grid - 1.0 - floor(frame / _Grid) + uv.y) / _Grid;
+            }
+            #endif
+
             Varyings vert(Attributes v)
             {
                 Varyings o;
+                UNITY_SETUP_INSTANCE_ID(v);
+                #if defined(UNITY_PARTICLE_INSTANCING_ENABLED)
+                {
+                    // what the billboard's vertex streams carried, from the instance
+                    SmokeInstanceData d = unity_ParticleInstanceData[unity_InstanceID];
+                    v.color = half4(d.color & 255, (d.color >> 8) & 255, (d.color >> 16) & 255, (d.color >> 24) & 255) * (1.0 / 255.0);
+                    float frame = floor(d.animFrame);
+                    float2 quad = v.uv.xy;
+                    v.uv = float4(SmokeTile(frame, quad), SmokeTile(min(frame + 1.0, _Grid * _Grid - 1.0), quad));
+                    v.centerWS = float3(d.transform._14, d.transform._24, d.transform._34);
+                    v.extra = float4(frac(d.animFrame), d.random, d.age, length(float3(d.transform._11, d.transform._21, d.transform._31)));
+                }
+                #endif
                 o.positionWS = TransformObjectToWorld(v.positionOS.xyz);
                 o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.color = v.color;
@@ -394,6 +428,8 @@ Shader "SailingGame/GunSmoke"
             HLSLPROGRAM
             #pragma target 4.5
             #pragma vertex vert
+            #pragma multi_compile_instancing
+            #pragma instancing_options procedural:ParticleInstancingSetup
             #pragma fragment frag
             #pragma multi_compile_fog
             half4 frag(Varyings i) : SV_Target
@@ -411,6 +447,8 @@ Shader "SailingGame/GunSmoke"
             HLSLPROGRAM
             #pragma target 4.5
             #pragma vertex vert
+            #pragma multi_compile_instancing
+            #pragma instancing_options procedural:ParticleInstancingSetup
             #pragma fragment frag
             #pragma multi_compile_fog
             half4 frag(Varyings i) : SV_Target
@@ -430,6 +468,8 @@ Shader "SailingGame/GunSmoke"
             HLSLPROGRAM
             #pragma target 4.5
             #pragma vertex vert
+            #pragma multi_compile_instancing
+            #pragma instancing_options procedural:ParticleInstancingSetup
             #pragma fragment frag
             #pragma multi_compile_fog
             struct SmokeTargets

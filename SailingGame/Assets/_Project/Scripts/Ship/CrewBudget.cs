@@ -195,15 +195,31 @@ namespace SailingGame.Ship
         const int Most = 1000;   // a call takes 1023 at most
         static Mesh rod;
         static Material material;
-        readonly List<Matrix4x4> list = new List<Matrix4x4>();
         readonly List<GameObject> objects = new List<GameObject>();
-        Matrix4x4[] buffer = new Matrix4x4[64];
+        Matrix4x4[] buffer = new Matrix4x4[64];   // what is drawn, written in place (#250: was a list copied out every frame)
+        int count;
 
-        public void Clear() => list.Clear();
+        public void Clear() => count = 0;
 
         public void Add(in Matrix4x4 toWorld, CrewShadow man)
         {
-            if (man.made) for (int i = 0; i < man.rods.Length; i++) list.Add(toWorld * man.rods[i]);
+            if (!man.made) return;
+            var rods = man.rods;
+            if (buffer.Length < count + rods.Length) System.Array.Resize(ref buffer, Mathf.NextPowerOfTwo(count + rods.Length));
+            for (int i = 0; i < rods.Length; i++) Times(toWorld, rods[i], out buffer[count++]);
+        }
+
+        /// <summary>a * b for two matrices of places (the last row 0 0 0 1): the same numbers, without the terms that are
+        /// nought (#250).</summary>
+        static void Times(in Matrix4x4 a, in Matrix4x4 b, out Matrix4x4 m)
+        {
+            m.m00 = a.m00 * b.m00 + a.m01 * b.m10 + a.m02 * b.m20; m.m01 = a.m00 * b.m01 + a.m01 * b.m11 + a.m02 * b.m21;
+            m.m02 = a.m00 * b.m02 + a.m01 * b.m12 + a.m02 * b.m22; m.m03 = a.m00 * b.m03 + a.m01 * b.m13 + a.m02 * b.m23 + a.m03;
+            m.m10 = a.m10 * b.m00 + a.m11 * b.m10 + a.m12 * b.m20; m.m11 = a.m10 * b.m01 + a.m11 * b.m11 + a.m12 * b.m21;
+            m.m12 = a.m10 * b.m02 + a.m11 * b.m12 + a.m12 * b.m22; m.m13 = a.m10 * b.m03 + a.m11 * b.m13 + a.m12 * b.m23 + a.m13;
+            m.m20 = a.m20 * b.m00 + a.m21 * b.m10 + a.m22 * b.m20; m.m21 = a.m20 * b.m01 + a.m21 * b.m11 + a.m22 * b.m21;
+            m.m22 = a.m20 * b.m02 + a.m21 * b.m12 + a.m22 * b.m22; m.m23 = a.m20 * b.m03 + a.m21 * b.m13 + a.m22 * b.m23 + a.m23;
+            m.m30 = 0f; m.m31 = 0f; m.m32 = 0f; m.m33 = 1f;
         }
 
         public void Draw(Bounds bounds)
@@ -221,16 +237,14 @@ namespace SailingGame.Ship
                 material.name = "CrewShadow"; material.hideFlags = HideFlags.HideAndDontSave; material.enableInstancing = true;
             }
             if (Crew.AsObjects) { Objects(); return; }
-            if (list.Count == 0) return;
-            if (buffer.Length < list.Count) buffer = new Matrix4x4[Mathf.NextPowerOfTwo(list.Count)];
-            list.CopyTo(buffer);
+            if (count == 0) return;
             var rp = new RenderParams(material) { worldBounds = bounds, shadowCastingMode = ShadowCastingMode.ShadowsOnly, receiveShadows = false, lightProbeUsage = LightProbeUsage.Off };
-            for (int from = 0; from < list.Count; from += Most) Graphics.RenderMeshInstanced(rp, rod, 0, buffer, Mathf.Min(Most, list.Count - from), from);
+            for (int from = 0; from < count; from += Most) Graphics.RenderMeshInstanced(rp, rod, 0, buffer, Mathf.Min(Most, count - from), from);
         }
 
         void Objects()
         {
-            while (objects.Count < list.Count)
+            while (objects.Count < count)
             {
                 var go = new GameObject("~crewshadow") { hideFlags = HideFlags.HideAndDontSave };
                 go.AddComponent<MeshFilter>().sharedMesh = rod;
@@ -239,9 +253,9 @@ namespace SailingGame.Ship
             }
             for (int i = 0; i < objects.Count; i++)
             {
-                objects[i].SetActive(i < list.Count);
-                if (i >= list.Count) continue;
-                var m = list[i];
+                objects[i].SetActive(i < count);
+                if (i >= count) continue;
+                var m = buffer[i];
                 objects[i].transform.SetPositionAndRotation(m.GetColumn(3), m.rotation); objects[i].transform.localScale = m.lossyScale;
             }
         }

@@ -1,4 +1,6 @@
 using SailingGame.Wind;
+using Unity.Collections;
+using Unity.Jobs;
 using UnityEngine;
 
 namespace SailingGame.Ship
@@ -145,7 +147,9 @@ namespace SailingGame.Ship
             public float side;            // ensign: which side of the sails it streams on with the wind astern (+1 starboard)
             public float yaw, yawVel;     // ensign: the way it streams, degrees clockwise from her bow, 60..300 (never across the bow), and its turning
             public Vector3[] pos, prev;   // world, centre line
-            public Vector3[] verts, normals;
+            // #250: the vertices are made by PennantWriteJob: its copy of the centre line, and what it writes
+            public NativeArray<Vector3> posN, verts, normals;
+            public Vector3 hoistNow;      // the hoist's line the vertices were last made with (HoistUp)
             public Vector3 lastDir, lastRoot;
             public bool started;
             public float due;             // time since it was last moved, s (#253)
@@ -427,8 +431,9 @@ namespace SailingGame.Ship
             int n = p.segs + 1, r = p.rows + 1;
             p.pos = new Vector3[n];
             p.prev = new Vector3[n];
-            p.verts = new Vector3[n * r];
-            p.normals = new Vector3[n * r];
+            p.posN = new NativeArray<Vector3>(n, Allocator.Persistent);
+            p.verts = new NativeArray<Vector3>(n * r, Allocator.Persistent);
+            p.normals = new NativeArray<Vector3>(n * r, Allocator.Persistent);
             p.mesh = new Mesh { name = objName };
             p.mesh.MarkDynamic();
             var uv = new Vector4[n * r];
@@ -450,7 +455,7 @@ namespace SailingGame.Ship
                     tris[t++] = a; tris[t++] = b; tris[t++] = c;
                     tris[t++] = c; tris[t++] = b; tris[t++] = d;
                 }
-            p.mesh.vertices = p.verts;
+            p.mesh.SetVertices(p.verts);
             p.mesh.SetUVs(0, uv);
             p.mesh.triangles = tris;
             // Big enough for any way it can blow, so the bounds never have to be recalculated
@@ -533,9 +538,13 @@ namespace SailingGame.Ship
             float every = settling < SettleTime ? 0f : MoveEvery(SailingGame.Core.Looks.ViewDistance(transform.position));
             settling += dt;   // capped as dt: a long loading frame does not use the settling up
             float t = Time.time;
-            for (int k = 0; k < pennants.Length; k++)
+            // #250: the ensign (the last, by far the most vertices) first: its vertices are made on a worker thread
+            // while the pennants are done here
+            Pennant flying = null;
+            JobHandle flyingJob = default;
+            for (int step = 0, count = pennants.Length; step < count; step++)
             {
-                var p = pennants[k];
+                var p = pennants[(step + count - 1) % count];
                 if (p.root == null) continue;
                 // Falls with the mast; hidden once it lies over the side, shown again as it is hauled up
                 bool down = masts.IsLying(p.mastIndex);
@@ -547,10 +556,21 @@ namespace SailingGame.Ship
                 p.due += dt;
                 if (p.started && p.due < every) continue;
                 using (var sim = SailingGame.Core.PerfTimer.Measure("Pennants.Sim")) Simulate(p, wind, Mathf.Min(p.due, 0.1f), t);
-                using (var write = SailingGame.Core.PerfTimer.Measure("Pennants.Write")) Write(p, t);
+                using (var write = SailingGame.Core.PerfTimer.Measure("Pennants.Write"))
+                {
+                    var job = WriteJob(p);
+                    if (p.isEnsign && flying == null) { flying = p; flyingJob = job.Schedule(); }
+                    else { job.Run(); Upload(p); }
+                }
                 // while she settles each gets its own share of the wait, so that they do not all move in one frame
                 p.due = settling < SettleTime ? Mathf.Repeat(p.seed, 1f) * MoveEvery(float.MaxValue) : 0f;
             }
+            if (flying != null)
+                using (var write = SailingGame.Core.PerfTimer.Measure("Pennants.Write"))
+                {
+                    flyingJob.Complete();
+                    Upload(flying);
+                }
         }
 
         /// <summary>#253: how often a flag moves, s, by how far she looks: every frame to 150 m, 30 times a second to 400 m, 15 beyond.</summary>
@@ -777,89 +797,42 @@ namespace SailingGame.Ship
             return world.sqrMagnitude > 1e-6f ? world.normalized : d;
         }
 
-        void Write(Pennant p, float time)
+        /// <summary>
+        /// The cloth's vertices from its centre line: what the job (PennantWriteJob, #250) needs of the ship, read here.
+        /// </summary>
+        PennantWriteJob WriteJob(Pennant p)
         {
-            int n = p.segs + 1, r = p.rows + 1;
-            var verts = p.verts;
-            var normals = p.normals;
-            var toLocal = p.root.worldToLocalMatrix;
-            Vector3 prevW = Vector3.up, prevN = transform.right;
+            p.posN.CopyFrom(p.pos);
             // #207: the ensign's hoist runs down its halyard (the spanker's leech + LeechGap); #209: and every column of
             // the cloth stands the same way, to the fly (HoistUp)
-            Vector3 halyUp = p.isEnsign ? HoistUp(p) : Vector3.up;
-            float foldK = 2f * Mathf.PI / Mathf.Max(EnsignFoldLength * p.length, 0.5f);
-            float foldMax = Mathf.Min(EnsignFoldDepth * p.length, 0.4f);
+            p.hoistNow = p.isEnsign ? HoistUp(p) : Vector3.up;
             // #207: beside the spanker every column of the ensign is moved out sideways, whole, past the canvas's belly
             bool offSail = p.isEnsign && p.gaffSail >= 0 && sailsRef != null;
-            float belly = offSail ? sailsRef.GaffBellyNow(p.gaffSail) : 0f;
             float flagSide = p.yaw < 180f ? 1f : -1f;
-            var toShip = transform.worldToLocalMatrix;
-            Vector3 outW = transform.right * flagSide;
-            for (int i = 0; i < n; i++)
+            Vector3 right = transform.right;
+            return new PennantWriteJob
             {
-                float s = i / (float)p.segs;
-                Vector3 tangent = i < n - 1 ? p.pos[i + 1] - p.pos[i] : p.pos[i] - p.pos[i - 1];
-                tangent.Normalize();
-                // Across the ribbon: as near to up as the line along it allows (a hanging pennant: toward the wind),
-                // keeping the same side as the previous point
-                Vector3 across;
-                if (p.isEnsign) across = halyUp;
-                else
-                {
-                    across = Vector3.up - tangent * Vector3.Dot(Vector3.up, tangent);
-                    // nearly along the line (it hangs straight down): the previous point's
-                    if (across.sqrMagnitude < 1e-4f) across = prevW - tangent * Vector3.Dot(prevW, tangent);
-                    across.Normalize();
-                    if (Vector3.Dot(across, prevW) < 0f) across = -across;
-                }
-                prevW = across;
-                Vector3 normal = Vector3.Cross(tangent, across);
-                // how square the cloth stands to its hoist here: 1 streaming out, less the more it slants
-                float square = normal.magnitude;
-                normal = square > 1e-4f ? normal / square : prevN;
-                prevN = normal;
-                float half = p.width * Mathf.Lerp(1f, p.taper, s) * 0.5f;
-                // The hoist is lashed to the mast (the ensign: to its halyard) from the truck down: the middle line runs
-                // half the hoist below it
-                Vector3 c = p.pos[i] - across * (p.width * 0.5f);
-                if (offSail && i > 0)
-                {
-                    float push = 0f;
-                    for (int j = 0; j <= 2; j++)
-                    {
-                        Vector3 l = toShip.MultiplyPoint3x4(c + across * ((j - 1) * half));
-                        push = Mathf.Max(push, OffSpanker(p, l, belly) - (l.x - p.g2.x) * flagSide);
-                    }
-                    c += outW * push;
-                }
-                Vector3 nl = toLocal.MultiplyVector(normal);
-                // An ensign's field ripples out of its plane too: slanting waves running to the fly, none at the hoist
-                float rip = p.isEnsign ? ensignRipple * p.width * s * p.calm : 0f;
-                float x = s * p.length;
-                // #209: slanting, the flag is narrower than its cloth is long: what is left over gathers into soft folds
-                // along the hoist, the deeper the more it droops (a sine of depth A and length L takes up (pi A / L)^2
-                // of its length); none at the hoist, deeper toward the foot
-                float fold = 0f;
-                if (p.isEnsign && ensignFolds)
-                {
-                    float spare = Mathf.Min(1f / Mathf.Max(square, 0.3f) - 1f, 0.5f);
-                    fold = Mathf.Min(0.6f * Mathf.Sqrt(Mathf.Max(spare, 0f)) / foldK * 2f, foldMax) * Mathf.SmoothStep(0f, 1f, s / 0.25f);
-                }
-                for (int j = 0; j < r; j++)
-                {
-                    float f = j / (float)p.rows;
-                    Vector3 q = c + across * ((f * 2f - 1f) * half);
-                    if (rip > 0f) q += normal * (rip * Mathf.Sin(p.k * 1.3f * x - p.ph4 + f * 2.6f + p.seed));
-                    if (fold > 0f)
-                    {
-                        float ph = foldK * x - 0.3f * p.ph3 + 0.9f * f + 1.9f * p.seed;
-                        q += normal * (fold * Mathf.Lerp(1f, 0.55f, f) * (Mathf.Sin(ph) + 0.35f * Mathf.Sin(2.3f * ph + 1.7f)));
-                    }
-                    verts[i * r + j] = toLocal.MultiplyPoint3x4(q);
-                    normals[i * r + j] = nl;
-                }
-            }
-            p.mesh.vertices = verts;
+                pos = p.posN, verts = p.verts, normals = p.normals,
+                segs = p.segs, rows = p.rows,
+                isEnsign = p.isEnsign, folds = ensignFolds, offSail = offSail,
+                length = p.length, width = p.width, taper = p.taper,
+                k = p.k, calm = p.calm, ph3 = p.ph3, ph4 = p.ph4, seed = p.seed,
+                ripple = ensignRipple,
+                foldK = 2f * Mathf.PI / Mathf.Max(EnsignFoldLength * p.length, 0.5f),
+                foldMax = Mathf.Min(EnsignFoldDepth * p.length, 0.4f),
+                belly = offSail ? sailsRef.GaffBellyNow(p.gaffSail) : 0f,
+                flagSide = flagSide,
+                leechGap = LeechGap, spankerMargin = SpankerMargin,
+                halyUp = p.hoistNow, shipRight = right, outW = right * flagSide,
+                g0 = p.g0, g1 = p.g1, g2 = p.g2, g3 = p.g3,
+                toLocal = p.root.worldToLocalMatrix, toShip = transform.worldToLocalMatrix,
+            };
+        }
+
+        /// <summary>The vertices the job made, to the mesh (and the ensign's halyard under its hoist).</summary>
+        void Upload(Pennant p)
+        {
+            p.mesh.SetVertices(p.verts);
             if (p.isEnsign)
             {
                 // #250, measured in a fleet battle: 0.03 ms a frame for all the ensigns. Normals reckoned here from the
@@ -867,8 +840,8 @@ namespace SailingGame.Ship
                 using var perf = SailingGame.Core.PerfTimer.Measure("Pennants.Normals");
                 p.mesh.RecalculateNormals();
             }
-            else p.mesh.normals = normals;
-            if (p.halyard) WriteHalyard(p, p.pos[0] - halyUp * p.width);
+            else p.mesh.SetNormals(p.normals);
+            if (p.halyard) WriteHalyard(p, p.pos[0] - p.hoistNow * p.width);
         }
 
         /// <summary>
@@ -881,7 +854,7 @@ namespace SailingGame.Ship
             lapped = 0; area = 0f; offHoist = 180f;
             foreach (var p in pennants)
             {
-                if (!p.isEnsign || p.verts == null) continue;
+                if (!p.isEnsign || !p.verts.IsCreated) continue;
                 int r = p.rows + 1;
                 for (int i = 0; i < p.segs; i++)
                 {
@@ -946,7 +919,13 @@ namespace SailingGame.Ship
 
         void OnDestroy()
         {
-            foreach (var p in pennants) if (p.mesh != null) Destroy(p.mesh);
+            foreach (var p in pennants)
+            {
+                if (p.mesh != null) Destroy(p.mesh);
+                if (p.posN.IsCreated) p.posN.Dispose();
+                if (p.verts.IsCreated) p.verts.Dispose();
+                if (p.normals.IsCreated) p.normals.Dispose();
+            }
         }
     }
 }

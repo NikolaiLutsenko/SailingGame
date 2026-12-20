@@ -446,7 +446,7 @@ namespace SailingGame.Combat
             {
                 var b = balls[i];
                 Vector3 prev = b.pos;
-                if (ships) FindNear(b, dt);
+                if (ships) NearFromSync(b, i, dt);
                 // Under water: heavy drag, and it sinks slowly (iron is ~7.6 times as dense as water)
                 if (b.underwater) Step(ref b.pos, ref b.vel, b.dragK * underwaterDragScale, gravity * 0.87f, dt);
                 else Step(ref b.pos, ref b.vel, b.dragK, gravity, dt);
@@ -487,8 +487,9 @@ namespace SailingGame.Combat
                     balls.RemoveAt(i);
                     continue;
                 }
-                float water = ocean != null ? ocean.GetWaterHeight(b.pos, 2) : 0f;
-                if (b.insideHull == null && b.pos.y <= water)
+                // #250: the sea's height is asked only for a ball that can meet it (not for one inside a hull)
+                float water = 0f;
+                if (b.insideHull == null && b.pos.y <= (water = ocean != null ? ocean.GetWaterHeight(b.pos, 2) : 0f))
                 {
                     speed = b.vel.magnitude;
                     float angle = Mathf.Asin(Mathf.Clamp(-b.vel.y / Mathf.Max(speed, 0.01f), -1f, 1f)) * Mathf.Rad2Deg;
@@ -546,7 +547,6 @@ namespace SailingGame.Combat
                 float tailLength = drawAirTails && b.insideHull == null && speed > 0.01f
                     ? speed * Mathf.Min(b.age, AirTailSeconds * TrailLengthScale * trailSize)
                     : 0f;
-                Vector3 ballScale = Vector3.one * (r * 2f);
                 if (am != null && am.chainSpan > 0f)
                 {
                     // Chain shot: two half-balls on a chain, spinning about the line of flight
@@ -555,8 +555,8 @@ namespace SailingGame.Combat
                     Vector3 offset = across * (span * 0.5f);
                     Vector3 first = b.pos + offset;
                     Vector3 second = b.pos - offset;
-                    matrices.Add(Matrix4x4.TRS(first, Quaternion.identity, ballScale));
-                    matrices.Add(Matrix4x4.TRS(second, Quaternion.identity, ballScale));
+                    matrices.Add(BallMatrix(first, r * 2f));
+                    matrices.Add(BallMatrix(second, r * 2f));
                     matrices.Add(Matrix4x4.TRS(b.pos, Quaternion.LookRotation(across), new Vector3(r * 0.5f, r * 0.5f, span)));
                     if (tailLength > 0f)
                     {
@@ -566,7 +566,7 @@ namespace SailingGame.Combat
                 }
                 else
                 {
-                    matrices.Add(Matrix4x4.TRS(b.pos, Quaternion.identity, ballScale));
+                    matrices.Add(BallMatrix(b.pos, r * 2f));
                     if (tailLength > 0f) AddAirTail(b.pos, fwd, camPos, tailRadius, tailLength);
                 }
             }
@@ -586,19 +586,66 @@ namespace SailingGame.Combat
         public static bool VerifyNear;
         public static int FarChecks, FarMet;
 
+        // #250: the ships in reach of each ball are found once a frame (here), not again in the ball's own move: for
+        // ball i they are shipsNow[nearOf[k]], k from nearEnd[i - 1] to nearEnd[i]; and a ship's zones are moved once
+        readonly List<int> nearOf = new List<int>(512), nearEnd = new List<int>(256);
+        readonly List<bool> shipSynced = new List<bool>(32);
+
+        /// <summary>A ball drawn at <paramref name="p"/>, <paramref name="size"/> across: Matrix4x4.TRS with no turn, written out (#250).</summary>
+        static Matrix4x4 BallMatrix(Vector3 p, float size)
+        {
+            var m = new Matrix4x4();
+            m.m00 = size; m.m11 = size; m.m22 = size; m.m33 = 1f;
+            m.m03 = p.x; m.m13 = p.y; m.m23 = p.z;
+            return m;
+        }
+
         /// <summary>Where every ship is now; the zones of those a ball may meet this frame are moved there.</summary>
         void SyncNearShips(float dt)
         {
             shipsNow.Clear();
+            shipSynced.Clear();
             foreach (var z in ShipHitZones.All)
-                if (z != null) shipsNow.Add(new ShipNow { zones = z, ship = z.gameObject, pos = z.transform.position, reach = z.Reach });
+                if (z != null) { shipsNow.Add(new ShipNow { zones = z, ship = z.gameObject, pos = z.transform.position, reach = z.Reach }); shipSynced.Add(false); }
+            nearOf.Clear();
+            nearEnd.Clear();
             bool moved = false;
-            for (int i = 0; i < balls.Count; i++)
+            float fall = BallGravity.magnitude * dt * dt;   // as in FindNear, reckoned once for all the balls
+            int count = balls.Count, shipCount = shipsNow.Count;
+            for (int i = 0; i < count; i++)
             {
-                FindNear(balls[i], dt);
-                foreach (var z in near) moved |= z.SyncOnce();
+                var b = balls[i];
+                float move = b.vel.magnitude * dt + fall + 1f;
+                for (int k = 0; k < shipCount; k++)
+                {
+                    var s = shipsNow[k];
+                    float r = s.reach + move;
+                    if ((s.pos - b.pos).sqrMagnitude > r * r || ReferenceEquals(s.ship, b.ownerShip)) continue;
+                    nearOf.Add(k);
+                    // SyncOnce does its work once a frame: a ship already moved this frame is not asked again
+                    if (shipSynced[k] || s.zones == null || !s.zones.isActiveAndEnabled) continue;
+                    shipSynced[k] = true;
+                    moved |= s.zones.SyncOnce();
+                }
+                nearEnd.Add(nearOf.Count);
             }
             if (moved) Physics.SyncTransforms();
+        }
+
+        /// <summary>
+        /// #250: <see cref="FindNear"/> for ball i from what <see cref="SyncNearShips"/> found this frame (the ball and
+        /// the ships' places are the same as then; a ball removed since was after i). Whether a ship still stands is
+        /// asked now, as FindNear does: a hit earlier in this frame may have taken her away.
+        /// </summary>
+        void NearFromSync(in Ball b, int i, float dt)
+        {
+            if (i >= nearEnd.Count) { FindNear(b, dt); return; }
+            near.Clear();
+            for (int k = i > 0 ? nearEnd[i - 1] : 0, end = nearEnd[i]; k < end; k++)
+            {
+                var z = shipsNow[nearOf[k]].zones;
+                if (z != null && z.isActiveAndEnabled) near.Add(z);
+            }
         }
 
         /// <summary>The ships this ball may meet in this frame's move (never the one that fired it), into <see cref="near"/>.</summary>

@@ -85,6 +85,7 @@ namespace SailingGame.UI
 
         void OnGUI()
         {
+            using var hud = SailingGame.UI.HudBatch.Scope();
             using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.TeamFlagsHud");   // #250: IMGUI is drawn inside the render pipeline
             if (!shown || Event.current.type != EventType.Repaint) return;
             float u = Mathf.Max(1f, Screen.height / 1080f);
@@ -216,10 +217,10 @@ namespace SailingGame.UI
             for (int k = 0; k < 8; k++)
             {
                 float a = k * Mathf.PI * 0.25f;
-                GUI.Label(new Rect(r.x + Mathf.Cos(a) * e, r.y + Mathf.Sin(a) * e, r.width, r.height), text, style);
+                SailingGame.UI.HudBatch.Label(new Rect(r.x + Mathf.Cos(a) * e, r.y + Mathf.Sin(a) * e, r.width, r.height), text, style);
             }
             style.normal.textColor = c;
-            GUI.Label(r, text, style);
+            SailingGame.UI.HudBatch.Label(r, text, style);
         }
     }
 }

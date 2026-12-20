@@ -63,6 +63,7 @@ namespace SailingGame.UI
 
         void OnGUI()
         {
+            using var hud = SailingGame.UI.HudBatch.Scope();
             using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.TargetingHud");   // #250: IMGUI is drawn inside the render pipeline
             if (Event.current.type != EventType.Repaint) return;
             var cam = Camera.main;
@@ -106,7 +107,7 @@ namespace SailingGame.UI
                 // Clockwise on the screen from 12 o'clock (GUI y grows downwards)
                 float a = i / (float)RingSegments * Mathf.PI * 2f - Mathf.PI * 0.5f;
                 GUI.color = i < on ? color : track;
-                GUI.DrawTexture(new Rect(at.x + Mathf.Cos(a) * ringRadius - ringWidth * 0.5f,
+                SailingGame.UI.HudBatch.Texture(new Rect(at.x + Mathf.Cos(a) * ringRadius - ringWidth * 0.5f,
                                          y + Mathf.Sin(a) * ringRadius - ringWidth * 0.5f, ringWidth, ringWidth), tex);
             }
             GUI.color = old;
@@ -129,10 +130,10 @@ namespace SailingGame.UI
             var tex = Texture2D.whiteTexture;
             var old = GUI.color;
             GUI.color = new Color(color.r, color.g, color.b, color.a * Mathf.Clamp01(alpha));
-            GUI.DrawTexture(new Rect(r.xMin, r.yMin, arm, w), tex); GUI.DrawTexture(new Rect(r.xMin, r.yMin, w, arm), tex);
-            GUI.DrawTexture(new Rect(r.xMax - arm, r.yMin, arm, w), tex); GUI.DrawTexture(new Rect(r.xMax - w, r.yMin, w, arm), tex);
-            GUI.DrawTexture(new Rect(r.xMin, r.yMax - w, arm, w), tex); GUI.DrawTexture(new Rect(r.xMin, r.yMax - arm, w, arm), tex);
-            GUI.DrawTexture(new Rect(r.xMax - arm, r.yMax - w, arm, w), tex); GUI.DrawTexture(new Rect(r.xMax - w, r.yMax - arm, w, arm), tex);
+            SailingGame.UI.HudBatch.Texture(new Rect(r.xMin, r.yMin, arm, w), tex); SailingGame.UI.HudBatch.Texture(new Rect(r.xMin, r.yMin, w, arm), tex);
+            SailingGame.UI.HudBatch.Texture(new Rect(r.xMax - arm, r.yMin, arm, w), tex); SailingGame.UI.HudBatch.Texture(new Rect(r.xMax - w, r.yMin, w, arm), tex);
+            SailingGame.UI.HudBatch.Texture(new Rect(r.xMin, r.yMax - w, arm, w), tex); SailingGame.UI.HudBatch.Texture(new Rect(r.xMin, r.yMax - arm, w, arm), tex);
+            SailingGame.UI.HudBatch.Texture(new Rect(r.xMax - arm, r.yMax - w, arm, w), tex); SailingGame.UI.HudBatch.Texture(new Rect(r.xMax - w, r.yMax - arm, w, arm), tex);
             GUI.color = old;
         }
     }

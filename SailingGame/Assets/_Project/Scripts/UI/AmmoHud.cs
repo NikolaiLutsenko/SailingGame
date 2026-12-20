@@ -27,6 +27,7 @@ namespace SailingGame.UI
 
         void OnGUI()
         {
+            using var hud = SailingGame.UI.HudBatch.Scope();
             using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.AmmoHud");   // #250: IMGUI is drawn inside the render pipeline
             if (cannons == null || Event.current.type != EventType.Repaint) return;
             keyStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 12, fontStyle = FontStyle.Bold, alignment = TextAnchor.UpperLeft };
@@ -42,32 +43,32 @@ namespace SailingGame.UI
                 bool on = i == selected;
                 var r = new Rect(x0 + i * (size + spacing), y, size, size);
                 GUI.color = on ? BackSelected : Back;
-                GUI.DrawTexture(r, white);
+                SailingGame.UI.HudBatch.Texture(r, white);
                 if (on)
                 {
                     GUI.color = frameColor;
                     const float f = 2f;
-                    GUI.DrawTexture(new Rect(r.x, r.y, r.width, f), white);
-                    GUI.DrawTexture(new Rect(r.x, r.yMax - f, r.width, f), white);
-                    GUI.DrawTexture(new Rect(r.x, r.y, f, r.height), white);
-                    GUI.DrawTexture(new Rect(r.xMax - f, r.y, f, r.height), white);
+                    SailingGame.UI.HudBatch.Texture(new Rect(r.x, r.y, r.width, f), white);
+                    SailingGame.UI.HudBatch.Texture(new Rect(r.x, r.yMax - f, r.width, f), white);
+                    SailingGame.UI.HudBatch.Texture(new Rect(r.x, r.y, f, r.height), white);
+                    SailingGame.UI.HudBatch.Texture(new Rect(r.xMax - f, r.y, f, r.height), white);
                 }
                 GUI.color = new Color(1f, 1f, 1f, on ? 1f : 0.55f);
                 float pad = size * 0.14f;
-                GUI.DrawTexture(new Rect(r.x + pad, r.y + pad, r.width - pad * 2f, r.height - pad * 2f), HudIcons.Ammo((int)cannons.Ammo(i).kind));
+                SailingGame.UI.HudBatch.Texture(new Rect(r.x + pad, r.y + pad, r.width - pad * 2f, r.height - pad * 2f), HudIcons.Ammo((int)cannons.Ammo(i).kind));
 
                 // Still in the guns although another kind is chosen: a dot per side
                 float d = 7f;
                 GUI.color = LoadedDot;
-                if (port == i && port != selected) GUI.DrawTexture(new Rect(r.x + 4f, r.yMax - d - 4f, d, d), white);
-                if (starboard == i && starboard != selected) GUI.DrawTexture(new Rect(r.xMax - d - 4f, r.yMax - d - 4f, d, d), white);
+                if (port == i && port != selected) SailingGame.UI.HudBatch.Texture(new Rect(r.x + 4f, r.yMax - d - 4f, d, d), white);
+                if (starboard == i && starboard != selected) SailingGame.UI.HudBatch.Texture(new Rect(r.xMax - d - 4f, r.yMax - d - 4f, d, d), white);
 
                 GUI.color = Color.white;
                 var key = HudText.Of(Keys[i]);
                 keyStyle.normal.textColor = new Color(0f, 0f, 0f, 0.8f);
-                GUI.Label(new Rect(r.x + 5f, r.y + 3f, 20f, 18f), key, keyStyle);
+                SailingGame.UI.HudBatch.Label(new Rect(r.x + 5f, r.y + 3f, 20f, 18f), key, keyStyle);
                 keyStyle.normal.textColor = on ? frameColor : new Color(1f, 1f, 1f, 0.75f);
-                GUI.Label(new Rect(r.x + 4f, r.y + 2f, 20f, 18f), key, keyStyle);
+                SailingGame.UI.HudBatch.Label(new Rect(r.x + 4f, r.y + 2f, 20f, 18f), key, keyStyle);
             }
             GUI.color = old;
         }

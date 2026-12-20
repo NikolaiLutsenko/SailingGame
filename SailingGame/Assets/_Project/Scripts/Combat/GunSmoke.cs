@@ -191,6 +191,7 @@ namespace SailingGame.Combat
                         ParticleSystemVertexStream.Center,
                     };
                     jetSmoke = CreateSystem("Gun Smoke Jets", 4096, jetMaterial, false, ParticleSystemSortMode.Distance, streams);
+                    if (JetsInstanced) InstanceJets(jetSmoke.GetComponent<ParticleSystemRenderer>(), jetMaterial);
                     var properties = new MaterialPropertyBlock();
                     properties.SetFloat(SingleJetId, 1f);
                     float growthScale = (JetGrowth - 1f) / (1f - Mathf.Exp(-JetGrowthEasing));
@@ -971,6 +972,40 @@ namespace SailingGame.Combat
             ParticleSystemVertexStream.StableRandomX,
             ParticleSystemVertexStream.AgePercent,
         };
+
+        /// <summary>#250: the jets as GPU-instanced quads (-jetBillboards: as billboards, as before, to compare). A jet particle is then 64 bytes of
+        /// instance data instead of four 60-byte vertices: the frame's particle vertices stay under the size past which
+        /// the driver makes a new video-memory resource every frame (about 1 ms of the main thread).</summary>
+        static readonly bool JetsInstanced = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-jetBillboards") < 0;
+        static Mesh jetQuad;
+
+        static void InstanceJets(ParticleSystemRenderer renderer, Material material)
+        {
+            if (jetQuad == null)
+            {
+                jetQuad = new Mesh { name = "Jet Quad" };
+                jetQuad.SetVertices(new List<Vector3> { new Vector3(-0.5f, -0.5f, 0f), new Vector3(0.5f, -0.5f, 0f), new Vector3(-0.5f, 0.5f, 0f), new Vector3(0.5f, 0.5f, 0f) });
+                jetQuad.SetUVs(0, new List<Vector2> { new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0f, 1f), new Vector2(1f, 1f) });
+                jetQuad.SetTriangles(new[] { 0, 2, 1, 2, 3, 1 }, 0);
+                jetQuad.RecalculateBounds();
+            }
+            material.enableInstancing = true;
+            renderer.renderMode = ParticleSystemRenderMode.Mesh;
+            renderer.mesh = jetQuad;
+            renderer.alignment = ParticleSystemRenderSpace.View;
+            renderer.enableGPUInstancing = true;
+            // the instance: transform, then these in order (GunSmoke.shader, SmokeInstanceData)
+            renderer.SetActiveVertexStreams(new List<ParticleSystemVertexStream>
+            {
+                ParticleSystemVertexStream.Position,
+                ParticleSystemVertexStream.Color,
+                ParticleSystemVertexStream.UV,
+                ParticleSystemVertexStream.AnimFrame,
+                ParticleSystemVertexStream.StableRandomX,
+                ParticleSystemVertexStream.AgePercent,
+            });
+            Debug.Log("[GunSmoke] the jets are drawn as GPU-instanced quads");
+        }
 
         ParticleSystem CreateSystem(string systemName, int maxParticles, Material material, bool stretched, ParticleSystemSortMode sort,
                                     List<ParticleSystemVertexStream> streams = null)
