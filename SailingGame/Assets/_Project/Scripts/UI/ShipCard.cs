@@ -28,10 +28,8 @@ namespace SailingGame.UI
         /// <summary>Tonnage by ShipHull.shipClass, t (displacement); rough = an estimate, shown with «≈».</summary>
         static readonly Dictionary<string, (float tons, bool rough)> Tons = new Dictionary<string, (float, bool)>
         {
-            { "HMSVictory", (3500f, false) },          // ~3 500 t at load (2 142 tons burthen)
-            { "HMSVictoryV2", (3500f, false) },        // the same ship, another model (#268)
-            { "SantisimaTrinidad", (4950f, false) },   // 4 950 t after the 1795 rebuild
-            { "SantisimaTrinidad2", (4950f, false) },  // the same ship, another model (#270)
+            { "HMSVictoryV2", (3500f, false) },        // ~3 500 t at load (2 142 tons burthen)
+            { "SantisimaTrinidad2", (4950f, false) },  // 4 950 t after the 1795 rebuild
             { "HMSImplacable", (3000f, true) },        // a French-built 74 of the 1800s: ~2 900–3 100 t at load, estimate (#273)
             { "HMSAgamemnon", (2200f, true) },         // a 64 of 1 384 tons burthen: ~2 200 t at load by Victory's proportion, estimate (#276)
             { "AdmiraalDeRuyter", (2600f, true) },     // the model's own bottom holds ~2 400 t at 5.8 m; between Agamemnon and Implacable, estimate (#277)

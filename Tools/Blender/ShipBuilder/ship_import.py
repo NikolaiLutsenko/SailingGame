@@ -12,6 +12,7 @@ from mathutils import Vector, Matrix
 from mathutils.bvhtree import BVHTree
 from collections import defaultdict
 
+SHIPS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../SailingGame/Assets/_Project/Art/Ships"))
 GUN_L, TRUCKS = 2.381, .926            # our Victory's gun at scale 1: its length, the bore over the trucks' feet
 WAIST_RISE = .08                       # a full gun in a low port may lift its bore by this much, or the barrel leaves the port
 
@@ -1031,7 +1032,7 @@ class Ship:
                 im["uri"] = "textures/" + fn
                 used.add(fn)
             elif fn in s.ours_uri:      # our own canvas and rope: the pictures stay where they are
-                im["uri"] = os.path.relpath(s.ours_uri[fn], os.path.join(os.path.dirname(os.path.dirname(s.ours_path)), s.name)).replace("\\", "/")
+                im["uri"] = os.path.relpath(s.ours_uri[fn], os.path.join(SHIPS, s.name)).replace("\\", "/")
             else:
                 raise RuntimeError("a picture without a home: " + fn)
         with open(path, "w", encoding="utf-8") as f:

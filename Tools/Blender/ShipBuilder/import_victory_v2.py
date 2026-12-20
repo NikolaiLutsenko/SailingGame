@@ -874,7 +874,7 @@ def export(path, objs):
         if os.path.exists(os.path.join(TEX, fn)):
             im["uri"] = "textures/" + fn
         elif fn in OURS_URI:      # our own canvas and rope: the pictures stay where they are
-            im["uri"] = os.path.relpath(OURS_URI[fn], os.path.join(os.path.dirname(os.path.dirname(OURS)), NAME)).replace("\\", "/")
+            im["uri"] = os.path.relpath(OURS_URI[fn], os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../SailingGame/Assets/_Project/Art/Ships", NAME))).replace("\\", "/")
         else:
             raise RuntimeError("a picture without a home: " + fn)
     with open(path, "w", encoding="utf-8") as f:

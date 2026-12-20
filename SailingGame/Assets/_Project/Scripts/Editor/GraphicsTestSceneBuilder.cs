@@ -67,71 +67,6 @@ namespace SailingGame.EditorTools
                     "Assets/_Project/Art/Ships/AleksandrFrigate/Generated/CapstanBars.asset");
         }
 
-        // HMS Victory (Tools/Blender/ShipBuilder): origin at the waterline amidships, keel 6.69 m below it there and 7.02 m
-        // at the stern post (historical draft, trim 0.6 m by the stern, 2026-12-12; was the plan's copper line 5.97),
-        // quarterdeck/forecastle ~7.6 m above
-        const string VictoryFolder = "Assets/_Project/Art/Ships/HMSVictory";
-        static readonly ShipProfile Victory = new ShipProfile
-        {
-            name = "HMSVictory",
-            title = "HMS Victory (1765)",
-            nation = Nation.England,
-            shipOfTheLine = true,
-            note = "Британський лінійний корабель 1-го рангу: три гарматні палуби.",
-            modelPath = VictoryFolder + "/HMSVictory.gltf",
-            generatedFolder = VictoryFolder + "/Generated",
-            materialFolder = "Assets/_Project/Materials/Ships/HMSVictory",
-            texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",   // shared textures
-            // draft = the lowest point under the WL ("[trim] lowest point" 7.019: the keel at the post). 2026-12-12 (#105):
-            // 6.6 / 7.4 -> 5.97 / 8.3 (plan line) -> 7.02 / 7.6 (historical draft, the user; deck 14.27 - WL 6.69)
-            draft = 7.02f, freeboardToDeck = 7.6f,
-            // ballast and the lower-deck 32-pounders: low in a deep hull, 3.02 m over the keel as before
-            // (WL amidships 5.97 -> 6.69: 2.95 -> 3.67)
-            centerOfMassBelowWaterline = 3.67f,
-            // deep hull: the keel is 3 m below the centre of mass, the push must follow the heel or she lies down in a turn
-            buoyancyFollowsHeel = true,
-            // Complement of a first-rate 100-gun ship: ~850 (821 aboard at Trafalgar, 1805)
-            crewMax = 850,
-            // Sides ~60 cm of oak at the lower gun deck, masts ~1 m thick at the deck: far tougher than a frigate
-            hullToughness = 1.6f, rigToughness = 1.5f,
-            // A first-rate: three gun decks of heavy frames, ~3x a frigate
-            hullHP = 3400f,   // 2026-12-11 (v30): 3000 -> 3400, Trinidad won 41:18 (the user: ~35:25, by the hull)
-            buildRig = (ship, hull) => VictoryRigBuilder.Build(ship, hull, VictoryFolder + "/HMSVictory.rig.json",
-                                                               VictoryFolder + "/HMSVictory_LOD.gltf", VictoryFolder + "/Generated"),
-            hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "HullBlack", "HullOchre", "Copper" }, maxAboveDeck = 3f },
-        };
-
-        // Santisima Trinidad (Tools/Blender/ShipBuilder, ShipProjects/Santisima_Trinidad): four gun decks; origin at the
-        // drawn waterline (sheets 5/6: 6.95 m at the stem, 7.60 m at the post, the model turned 0.66 deg by the stern;
-        // 7.27 m amidships), the top (4th) deck 14.26 m above the keel amidships (issue #105, MECHANICS.md M13.6)
-        const string TrinidadFolder = "Assets/_Project/Art/Ships/SantisimaTrinidad";
-        static readonly ShipProfile Trinidad = new ShipProfile
-        {
-            name = "SantisimaTrinidad",
-            title = "Santísima Trinidad (1769)",
-            nation = Nation.Spain,
-            shipOfTheLine = true,
-            note = "Іспанський велетень: чотири гарматні палуби, найбільший корабель свого часу.",
-            modelPath = TrinidadFolder + "/SantisimaTrinidad.gltf",
-            generatedFolder = TrinidadFolder + "/Generated",
-            materialFolder = "Assets/_Project/Materials/Ships/SantisimaTrinidad",
-            texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",   // shared textures
-            // draft = the lowest point under the WL ([trim] 7.599: the keel at the post); was 7.8 level (2026-12-12, #105)
-            draft = 7.6f, freeboardToDeck = 6.9f,   // 4th deck 14.26 - WL 7.27, less the camber at the side (was 6.2)
-            // four batteries of heavy guns and the ballast of a deeper, wider hull than Victory's; 0.54 x the draught
-            // amidships as before (4.2 / 7.8): 3.9 now that she floats at 7.27 amidships (proposal, #105)
-            centerOfMassBelowWaterline = 3.9f,
-            buoyancyFollowsHeel = true,
-            // Complement at Trafalgar (1805): ~1050 (1048 on the muster)
-            crewMax = 1050,
-            // the same oak and spars as a first-rate, one battery more: a little tougher than Victory
-            hullToughness = 1.7f, rigToughness = 1.5f,
-            hullHP = 3600f,
-            buildRig = (ship, hull) => VictoryRigBuilder.Build(ship, hull, TrinidadFolder + "/SantisimaTrinidad.rig.json",
-                                                               TrinidadFolder + "/SantisimaTrinidad_LOD.gltf", TrinidadFolder + "/Generated"),
-            hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "HullBlack", "HullRed", "HullWhite", "BottomWood" }, maxAboveDeck = 3f },
-        };
-
         // Bon Homme Richard (Tools/Blender/ShipBuilder, ShipProjects/Bon_Homme_Richard): John Paul Jones's frigate, 1779, a
         // converted French East Indiaman; origin at the waterline. Since 2026-12-12 night a LOW frigate silhouette after the
         // user's references (MECHANICS.md M13.8): low solid bulwark + open rail, open waist. Since 2026-12-15 (issue #191)
@@ -512,7 +447,7 @@ namespace SailingGame.EditorTools
 
         static ShipProfile Profile = Frigate;
         /// <summary>Every ship of the game, in the order of the choice window; the first one is the default.</summary>
-        static ShipProfile[] AllShips => new[] { Frigate, Victory, Trinidad, Richard, Ajax, VictoryV2, Trinidad2, Implacable, Agamemnon, Ruyter, Bucentaure, Pandora, Leopard, Constitution, Ingermanland, DutchShip, Pinnace };   // (the old Victory and Trinidad first: the arena takes the first title with its word)
+        static ShipProfile[] AllShips => new[] { Frigate, Richard, Ajax, VictoryV2, Trinidad2, Implacable, Agamemnon, Ruyter, Bucentaure, Pandora, Leopard, Constitution, Ingermanland, DutchShip, Pinnace };   // (the old Victory and Trinidad first: the arena takes the first title with its word)
         public const string GameScenePath = "Assets/_Project/Scenes/Game.unity";
         /// <summary>Aim overlay and spray materials: made once per scene build (every ship refers to the same ones).</summary>
         static bool sharedMaterialsMade;

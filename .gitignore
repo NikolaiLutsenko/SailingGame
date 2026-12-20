@@ -86,8 +86,6 @@ desktop.ini
 # Ship projects: third-party plans (copyrighted) and preview renders — local only
 /ShipProjects/*/Plans/
 /ShipProjects/*/Renders/
-/SailingGame/Assets/_Project/Art/Ships/HMSVictory/Generated/
-/SailingGame/Assets/_Project/Art/Ships/HMSVictory/Generated.meta
 /SailingGame/Assets/_Project/Art/Ships/HMSVictoryV2/Generated/
 /SailingGame/Assets/_Project/Art/Ships/HMSVictoryV2/Generated.meta
 /SailingGame/Assets/_Project/Art/Ships/HMSImplacable/Generated/
@@ -168,8 +166,6 @@ CLAUDE.local.md
 /SailingGame/Assets/_Project/Art/Islands/Generated/
 /SailingGame/Assets/_Project/Art/Islands/Generated.meta
 # Santisima Trinidad rig/LOD/surface meshes (same as the other ships above)
-/SailingGame/Assets/_Project/Art/Ships/SantisimaTrinidad/Generated/
-/SailingGame/Assets/_Project/Art/Ships/SantisimaTrinidad/Generated.meta
 # Flora leaf materials and slice means (IslandArtBuilder.EnsureFloraExtras / EnsureSliceMeans, before every build)
 /SailingGame/Assets/_Project/Shaders/Resources/FloraLeafFan.mat*
 /SailingGame/Assets/_Project/Shaders/Resources/FloraLeafPandanus.mat*
