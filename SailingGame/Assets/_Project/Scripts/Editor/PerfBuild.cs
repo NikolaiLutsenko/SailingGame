@@ -1,4 +1,5 @@
 using System.IO;
+using SailingGame.Core;
 using UnityEditor;
 using UnityEditor.Build.Reporting;
 using UnityEngine;
@@ -34,7 +35,8 @@ namespace SailingGame.EditorTools
 
         /// <summary>
         /// From the command line (editor closed): Unity.exe -batchmode -quit -projectPath … -executeMethod
-        /// SailingGame.EditorTools.PerfBuild.BuildBatch [-dev] [-scripts] [-shaderDiagnostics | -shaderPresetCheck].
+        /// SailingGame.EditorTools.PerfBuild.BuildBatch [-dev] [-scripts] [-quality medium|above-medium|high|low|presets]
+        /// [-shaderDiagnostics | -shaderPresetCheck]. Quality restrictions apply to release data builds.
         /// -shaderDiagnostics builds a development player and exports its shader variant matrix.
         /// -dev builds a development build into Builds/GameDev (the
         /// GPU timers of CloudGpuTimers work only there). Exits with 1 on failure.
@@ -48,6 +50,20 @@ namespace SailingGame.EditorTools
             bool shaderDiagnostics = shaderPresetCheck || System.Array.IndexOf(args, "-shaderDiagnostics") >= 0;
             bool dev = shaderDiagnostics || System.Array.IndexOf(args, "-dev") >= 0;
             bool scriptsOnly = System.Array.IndexOf(args, "-scripts") >= 0;
+            int qualityArg = System.Array.IndexOf(args, "-quality");
+            int buildQuality = GraphicsPresets.Free;
+            if (qualityArg >= 0)
+            {
+                if (qualityArg + 1 < args.Length)
+                    buildQuality = GraphicsPresets.ParseBuildQuality(args[qualityArg + 1]);
+                if (buildQuality == GraphicsPresets.Free || scriptsOnly || dev ||
+                    System.Array.LastIndexOf(args, "-quality") != qualityArg)
+                {
+                    Debug.LogError("Use one -quality medium|above-medium|high|low|presets on a release data build.");
+                    EditorApplication.Exit(1);
+                    return;
+                }
+            }
             if (shaderDiagnostics && scriptsOnly)
             {
                 Debug.LogError("Shader diagnostics and preset checks need a player data build and cannot be used with -scripts.");
@@ -56,12 +72,13 @@ namespace SailingGame.EditorTools
             }
 
             string outputDir = shaderPresetCheck ? ShaderPresetCheckDir : shaderDiagnostics ? ShaderDiagnosticsDir : dev ? "Builds/GameDev" : "Builds/Game";
-            bool ok = Build(GraphicsTestSceneBuilder.GameScenePath, outputDir, "SailingGame → Create Game Scene", dev, scriptsOnly, shaderDiagnostics, shaderPresetCheck);
+            bool ok = Build(GraphicsTestSceneBuilder.GameScenePath, outputDir, "SailingGame → Create Game Scene", dev, scriptsOnly,
+                shaderDiagnostics, shaderPresetCheck, buildQuality);
             EditorApplication.Exit(ok ? 0 : 1);
         }
 
         static bool Build(string scenePath, string outputDir, string createMenu, bool dev, bool scriptsOnly,
-            bool shaderDiagnostics = false, bool shaderPresetCheck = false)
+            bool shaderDiagnostics = false, bool shaderPresetCheck = false, int buildQuality = GraphicsPresets.Free)
         {
             if (EditorApplication.isPlaying)
             {
@@ -122,6 +139,7 @@ namespace SailingGame.EditorTools
                 SoundBankBuilder.Rebuild();   // new WAVs into the bank: its import hook runs on a delayCall, too late in batch mode
 
                 ShipPsoList(projectRoot);
+                SetBuildQualityAsset(buildQuality);
             }
             string outDir = Path.Combine(projectRoot, outputDir);
             Directory.CreateDirectory(outDir);
@@ -151,7 +169,8 @@ namespace SailingGame.EditorTools
                     ? new[] { "SAILINGGAME_SHADER_DIAGNOSTICS", "SAILINGGAME_SHADER_PRESET_CHECK" }
                     : new[] { "SAILINGGAME_SHADER_DIAGNOSTICS" };
             }
-            var report = shaderDiagnostics ? ShaderVariantBuildReport.Build(options, shaderPresetCheck) : BuildPipeline.BuildPlayer(options);
+            var report = shaderDiagnostics ? ShaderVariantBuildReport.Build(options, shaderPresetCheck)
+                : ShaderVariantBuildReport.BuildQualityPlayer(options, buildQuality);
             var summary = report.summary;
             if (summary.result == BuildResult.Succeeded)
             {
@@ -161,6 +180,24 @@ namespace SailingGame.EditorTools
             }
             Debug.LogError($"Game build failed: {summary.result}, {summary.totalErrors} errors (see the console).");
             return false;
+        }
+
+        // This Resources dependency invalidates cached player data when the stripping rules change.
+        static void SetBuildQualityAsset(int quality)
+        {
+            const string generated = "Assets/_Project/Generated";
+            const string folder = generated + "/BuildQuality";
+            const string resources = folder + "/Resources";
+            const string path = resources + "/" + GraphicsPresets.ResourceName + ".txt";
+            string content = quality.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (File.Exists(path) ? File.ReadAllText(path) == content : quality == GraphicsPresets.Free) return;
+
+            if (!AssetDatabase.IsValidFolder(generated)) AssetDatabase.CreateFolder("Assets/_Project", "Generated");
+            if (!AssetDatabase.IsValidFolder(folder)) AssetDatabase.CreateFolder(generated, "BuildQuality");
+            if (!AssetDatabase.IsValidFolder(resources)) AssetDatabase.CreateFolder(folder, "Resources");
+            File.WriteAllText(path, content);
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+            Debug.Log($"[Build Quality] Player data profile: {quality}");
         }
 
         /// <summary>

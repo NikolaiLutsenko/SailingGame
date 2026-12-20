@@ -84,6 +84,22 @@ namespace SailingGame.Core
                 warmed = null;
                 return;
             }
+            int quality = GameSettings.BuildQuality;
+            if (quality != GraphicsPresets.Free)
+            {
+                var variants = new List<GraphicsStateCollection.ShaderVariant>();
+                warmed.GetVariants(variants);
+                foreach (var variant in variants)
+                {
+                    if (variant.shader == null || variant.shader.name != GraphicsPresets.OceanShaderName) continue;
+                    foreach (var keyword in variant.keywords)
+                    {
+                        if (GraphicsPresets.AllowsOceanKeyword(quality, keyword.name)) continue;
+                        warmed.RemoveVariant(variant.shader, variant.passId, variant.keywords);
+                        break;
+                    }
+                }
+            }
             warmStart = Stopwatch.GetTimestamp();
             warming = warmed.WarmUpProgressively(Batch);
             warmingOn = true;

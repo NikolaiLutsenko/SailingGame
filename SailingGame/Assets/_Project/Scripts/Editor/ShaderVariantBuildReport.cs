@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using SailingGame.Core;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
@@ -17,25 +18,27 @@ namespace SailingGame.EditorTools
         static readonly string[] Shaders = { "SailingGame/ShipSurface", "SailingGame/IslandTerrain", "SailingGame/Ocean" };
         static SortedSet<string> rows;
         static HashSet<string> shadersSeen;
-        static bool mainPresetOnly;
+        static int buildQuality;
 
         public int callbackOrder => int.MaxValue;
 
         public void OnProcessShader(Shader shader, ShaderSnippetData snippet, IList<ShaderCompilerData> data)
         {
-            if (rows == null || Array.IndexOf(Shaders, shader.name) < 0) return;
-            if (mainPresetOnly && shader.name == "SailingGame/Ocean")
+            if (buildQuality != GraphicsPresets.Free && shader.name == GraphicsPresets.OceanShaderName)
             {
-                string keep = $"OCEAN_ANISO_{Core.GameSettings.MainPresetSeaAnisotropy}";
+                int before = data.Count;
                 // The no-keyword sampler fallback and all weather and lighting combinations remain available.
                 for (int i = data.Count - 1; i >= 0; --i)
                 {
                     if (data[i].shaderKeywordSet.GetShaderKeywords().Any(keyword =>
-                        keyword.name.StartsWith("OCEAN_ANISO_", StringComparison.Ordinal) && keyword.name != keep))
+                        !GraphicsPresets.AllowsOceanKeyword(buildQuality, keyword.name)))
                         data.RemoveAt(i);
                 }
+                if (before != data.Count)
+                    Debug.Log($"[Build Quality] {shader.name}/{snippet.passName} {snippet.shaderType}: {before} → {data.Count} variants");
             }
 
+            if (rows == null || Array.IndexOf(Shaders, shader.name) < 0) return;
             foreach (var variant in data)
             {
                 var keywords = variant.shaderKeywordSet.GetShaderKeywords().Select(keyword => keyword.name)
@@ -47,6 +50,13 @@ namespace SailingGame.EditorTools
             }
         }
 
+        internal static BuildReport BuildQualityPlayer(BuildPlayerOptions options, int quality)
+        {
+            buildQuality = quality;
+            try { return BuildPipeline.BuildPlayer(options); }
+            finally { buildQuality = GraphicsPresets.Free; }
+        }
+
         internal static BuildReport Build(BuildPlayerOptions options, bool checkMainPreset)
         {
             rows = new SortedSet<string>(StringComparer.Ordinal);
@@ -54,9 +64,8 @@ namespace SailingGame.EditorTools
             bool previousStrictMatching = PlayerSettings.strictShaderVariantMatching;
             try
             {
-                mainPresetOnly = checkMainPreset;
-                if (mainPresetOnly) PlayerSettings.strictShaderVariantMatching = true;
-                var report = BuildPipeline.BuildPlayer(options);
+                if (checkMainPreset) PlayerSettings.strictShaderVariantMatching = true;
+                var report = BuildQualityPlayer(options, checkMainPreset ? GraphicsPresets.Medium : GraphicsPresets.Free);
                 if (report.summary.result != BuildResult.Succeeded) return report;
 
                 var missing = Shaders.Where(shader => !shadersSeen.Contains(shader)).ToArray();
@@ -74,7 +83,6 @@ namespace SailingGame.EditorTools
             {
                 rows = null;
                 shadersSeen = null;
-                mainPresetOnly = false;
                 if (checkMainPreset) PlayerSettings.strictShaderVariantMatching = previousStrictMatching;
             }
         }
