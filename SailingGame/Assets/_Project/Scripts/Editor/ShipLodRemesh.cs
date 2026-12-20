@@ -242,6 +242,7 @@ namespace SailingGame.EditorTools
             one.SetIndices(tri, MeshTopology.Triangles, 0);
             float area = Area(one.vertices, tri);
             int[] result = full;
+            var surface = new Surface(one.vertices, tri);
             try
             {
                 MeshLodUtility.GenerateMeshLods(one, Levels);
@@ -263,6 +264,12 @@ namespace SailingGame.EditorTools
                     if (idx.Length == 0) continue;
                     float ratio = area > 1e-6f ? Area(v, idx) / area : 1f;
                     if (ratio > 1.5f) continue;
+                    float stray = surface.WorstStray(v, idx);
+                    if (stray > StrayArea)
+                    {
+                        Debug.Log($"[LodRemesh] {label}: level {l} ({idx.Length / 3} triangles) refused, {stray:F1} m2 of one triangle off the surface");
+                        continue;
+                    }
                     if (ratio < 0.6f) { if (ratio >= 0.3f && fallback == null) fallback = idx; continue; }
                     fallback = idx;
                     break;
@@ -276,6 +283,90 @@ namespace SailingGame.EditorTools
             }
             finally { Object.DestroyImmediate(one); }
             return result;
+        }
+
+        // A level may keep its area and still lay one triangle across the waist: a dark wedge from afar (#281, 2026-12-20).
+        // Off the surface by more than this (under a pixel at LOD2's 500 m), over more of one triangle than StrayArea
+        const float StrayFrom = 0.3f, StrayArea = 1f;
+
+        /// <summary>The real surface in a grid: is there any of it within StrayFrom of a point?</summary>
+        sealed class Surface
+        {
+            const float Cell = 0.6f;
+            const int Steps = 8;   // samples along a triangle's side
+            readonly Vector3[] v;
+            readonly int[] idx;
+            readonly Dictionary<Vector3Int, List<int>> cells = new Dictionary<Vector3Int, List<int>>();
+
+            public Surface(Vector3[] v, int[] idx)
+            {
+                this.v = v; this.idx = idx;
+                var pad = Vector3.one * StrayFrom;
+                for (int i = 0; i + 2 < idx.Length; i += 3)
+                {
+                    Vector3 a = v[idx[i]], b = v[idx[i + 1]], c = v[idx[i + 2]];
+                    var lo = CellOf(Vector3.Min(a, Vector3.Min(b, c)) - pad);
+                    var hi = CellOf(Vector3.Max(a, Vector3.Max(b, c)) + pad);
+                    for (int x = lo.x; x <= hi.x; x++)
+                        for (int y = lo.y; y <= hi.y; y++)
+                            for (int z = lo.z; z <= hi.z; z++)
+                            {
+                                var k = new Vector3Int(x, y, z);
+                                if (!cells.TryGetValue(k, out var list)) cells[k] = list = new List<int>();
+                                list.Add(i);
+                            }
+                }
+            }
+
+            static Vector3Int CellOf(Vector3 p) => Vector3Int.FloorToInt(p / Cell);
+
+            /// <summary>The largest area (m2) of one triangle that lies off the surface.</summary>
+            public float WorstStray(Vector3[] w, int[] tris)
+            {
+                float worst = 0f;
+                for (int i = 0; i + 2 < tris.Length; i += 3)
+                {
+                    Vector3 a = w[tris[i]], ab = w[tris[i + 1]] - a, ac = w[tris[i + 2]] - a;
+                    float area = Vector3.Cross(ab, ac).magnitude * 0.5f;
+                    if (area <= StrayArea || area <= worst) continue;
+                    int off = 0, all = 0;
+                    for (int p = 0; p < Steps; p++)
+                        for (int q = 0; p + q < Steps; q++, all++)
+                            if (!Near(a + ab * ((p + 1f / 3f) / Steps) + ac * ((q + 1f / 3f) / Steps))) off++;
+                    worst = Mathf.Max(worst, area * off / all);
+                }
+                return worst;
+            }
+
+            bool Near(Vector3 p)
+            {
+                if (!cells.TryGetValue(CellOf(p), out var list)) return false;
+                foreach (int i in list)
+                    if ((Closest(p, v[idx[i]], v[idx[i + 1]], v[idx[i + 2]]) - p).sqrMagnitude <= StrayFrom * StrayFrom) return true;
+                return false;
+            }
+
+            // the nearest point of a triangle (Ericson, Real-Time Collision Detection, 5.1.5)
+            static Vector3 Closest(Vector3 p, Vector3 a, Vector3 b, Vector3 c)
+            {
+                Vector3 ab = b - a, ac = c - a, ap = p - a;
+                float d1 = Vector3.Dot(ab, ap), d2 = Vector3.Dot(ac, ap);
+                if (d1 <= 0f && d2 <= 0f) return a;
+                Vector3 bp = p - b;
+                float d3 = Vector3.Dot(ab, bp), d4 = Vector3.Dot(ac, bp);
+                if (d3 >= 0f && d4 <= d3) return b;
+                float vc = d1 * d4 - d3 * d2;
+                if (vc <= 0f && d1 >= 0f && d3 <= 0f) return a + ab * (d1 / Mathf.Max(d1 - d3, 1e-12f));
+                Vector3 cp = p - c;
+                float d5 = Vector3.Dot(ab, cp), d6 = Vector3.Dot(ac, cp);
+                if (d6 >= 0f && d5 <= d6) return c;
+                float vb = d5 * d2 - d1 * d6;
+                if (vb <= 0f && d2 >= 0f && d6 <= 0f) return a + ac * (d2 / Mathf.Max(d2 - d6, 1e-12f));
+                float va = d3 * d6 - d5 * d4;
+                if (va <= 0f && d4 - d3 >= 0f && d5 - d6 >= 0f) return b + (c - b) * ((d4 - d3) / Mathf.Max(d4 - d3 + (d5 - d6), 1e-12f));
+                float sum = va + vb + vc;
+                return sum > 1e-12f ? a + ab * (vb / sum) + ac * (vc / sum) : a;
+            }
         }
 
         static float Area(Vector3[] v, int[] idx)
