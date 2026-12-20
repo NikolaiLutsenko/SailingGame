@@ -340,7 +340,7 @@ def part(srcs, n, y0, y1, z0, z1):
     return max(r, key=lambda p: (p.b - p.a).length)
 
 
-ROPE = our_mat("Rope")
+ROPE = mats["V2_RopeBlack"]     # the model's ropes are black: ours too (the user, 2026-12-20, #271)
 sail_parts = {p.src: verts_of(p) for p in parts if p.src in SAIL_SRC}
 for p in parts:
     if p.src in SAIL_SRC:
@@ -614,10 +614,6 @@ for p in parts:       # the blocks on those ropes go with them
             if any(id(q) in ids and any((v - p.c).length < .8 for v in verts_of(q)) for q in parts if q.src == 45):
                 ids.add(id(p))
                 break
-for mn in MASTS:
-    node(f"Stays_{mn}", take(lambda p: id(p) in stay[mn]), mast_ob[mn], mast_M[mn][0])
-node("Bowsprit_Rigging", take(lambda p: id(p) in stay["Bow"]), bow_ob, BW)
-print("[ropes]", {k: len(v) for k, v in stay.items()}, "left out (they held the old sails):", len(lost))
 for p in lost:
     p.done = True
 
@@ -657,14 +653,175 @@ def corners(k):
     return [Vector((0, v.y, v.z)) for v in (tack, max(vs, key=lambda v: v.z), max(vs, key=lambda v: v.y * .5 - v.z))]
 
 
-for n, k, mn in (("ForeStaysail", 69, "Fore"), ("Jib", 67, "Fore"), ("FlyingJib", 68, "Fore"),
-                 ("MainTopmastStaysail", 79, "Main"), ("MizzenStaysail", 82, "Mizzen")):
-    c = corners(k)
-    RIG["sails"].append({"name": n, "kind": "Staysail", "mast": mn, "p": sum(map(v3, c), [])})
-    print("[sail]", n, *map(v3, c))
+# The user's layout (#271, 2026-12-20; MECHANICS.md M2.12): three of them on every stay run, numbered from the top. Heights are
+# of our ship (up from the waterline), "a little over yard k" counted from the mast's lowest yard
+def segments(mn):
+    """The mast's spars bottom up (lower mast, topmast, topgallant): (z0, z1, heel, head, radius), source space."""
+    M, out = MASTS[mn], []
+    for p in parts:
+        if p.src == 47 and M["y"][0] - 1 < p.c.y < M["y"][1] + 1 and p.b.z - p.a.z > 3 and p.b.y - p.a.y < 2.5:
+            vs = verts_of(p)
+            a, b = mean(v for v in vs if v.z < p.a.z + .5), mean(v for v in vs if v.z > p.b.z - .5)
+            mid = [v for v in vs if abs(v.z - p.c.z) < .5] or vs
+            out.append((p.a.z, p.b.z, a, b, (max(v.x for v in mid) - min(v.x for v in mid)) / 2))
+    return sorted(out, key=lambda q: q[0])
+
+
+SEG = {mn: segments(mn) for mn in MASTS}
+for mn, ss in SEG.items():
+    print("[segments]", mn, [(round(z0 - WL, 2), round(z1 - WL, 2), round(a.y - OY, 2), round(b.y - OY, 2), round(r, 2)) for z0, z1, a, b, r in ss])
+
+
+def seg_at(mn, h):
+    """The lowest spar of the mast that reaches height h (ours): at a doubling, the lower one's head."""
+    z = h + WL
+    low = SEG[mn][0][1]       # the lower mast's head: thin things alongside it are fishes and hoops, not spars
+    main = [q for q in SEG[mn] if q[4] > .2 or q[1] > low + .1]
+    return next((q for q in main if q[0] - .1 <= z <= q[1] - .2), None) or \
+        min(main, key=lambda q: max(q[0] - z, z - q[1]), default=None)     # above a spar's head: the nearest one
+
+
+def on_mast(mn, h):
+    """The axis of the mast's own spar at height h (ours): topmasts stand off the lower mast's line (the user, #271)."""
+    q = seg_at(mn, h)
+    if q is None:
+        base, up = mast_M[mn][1:]
+        p = base + up * ((h + WL - base.z) / up.z)
+    else:
+        z0, z1, a, b, _ = q
+        p = a.lerp(b, (h + WL - a.z) / (b.z - a.z))
+    return Vector((0, p.y - OY, h))
+
+
+def mast_r(mn, h):
+    q = seg_at(mn, h)
+    return q[4] if q else .4
+
+
+def yard_h(mn, k):
+    """The height of the mast's k-th yard from the bottom (ours)."""
+    return WORLD[f"Yard_{mn}_" + (("Crossjack" if mn == "Mizzen" else "Course"), "Topsail", "Topgallant")[k - 1]].translation.z
+
+
+STAYS = defaultdict(list)       # the stay of every new sail, by the mast at its upper end
+
+
+MOVED = []      # our stays that take the place of a model's one from the same upper end, its lower end moved
+
+
+def add_stay(mn, a, b, moved=False):
+    STAYS[mn] += rope(a, b, .05, ROPE)
+    PLOT["stays"].append([v3(a), v3(b)])
+    if moved:
+        MOVED.append([v3(a), v3(b)])
+
+
+PLOT = {"stays": [], "sails": []}
+jib_tack = {k: corners(k)[0] for k in (67, 68, 69)}      # the model's: the boom's end, by the boom's yard, the cap
+cap = jib_tack[69]
+# 1. Fore mast to the bowsprit, triangles: the head a fifth to a quarter of the way down the stay, the tack on the bowsprit,
+# the clew free (each overlaps the one below a little: the user's drawing)
+for i, (h, down, tack, clew, sheet) in enumerate((
+        (yard_h("Fore", 3) + 1.4, .22, jib_tack[68], (-44.5, 21.5), None),
+        (yard_h("Fore", 2) + 1.5, .20, jib_tack[67], (-34.0, 16.5), None),
+        (yard_h("Fore", 1) + 1.4, .25, cap, (-31.6, 13.2), -36.5)), 1):
+    top = on_mast("Fore", h)
+    add_stay("Fore", top, tack + (tack - top).normalized() * .3)
+    head = top.lerp(tack, down)
+    c = Vector((0, *clew))
+    e = {"name": f"Jib_{i}", "kind": "Staysail", "mast": "Fore", "tier": i, "p": sum(map(v3, (tack, head, c)), [])}
+    if sheet:
+        e["sheet_at"] = [0, sheet, c.z]
+    RIG["sails"].append(e)
+QUAD_FORE = [29.4, 14.8]       # where the stays of the quads below meet the fore mast (h1 of the next one down)
+# 2. Middle mast to the fore one, four-sided: on the stay from 22% to 78% of the way, straight-sided down to the foot; the tack
+# made fast to the fore mast below the stay, the clew on its sheets just ahead of the middle mast
+for i, (h0, h1, hc, ht) in enumerate((
+        (yard_h("Main", 3) + 1.5, 43.0, 40.5, 39.5),
+        (yard_h("Main", 2) + 1.5, 29.4, 22.5, 21.5),
+        (yard_h("Main", 1) + 1.4, 14.8, 13.0, 12.4)), 1):
+    s0, s1 = on_mast("Main", h0), on_mast("Fore", h1)
+    add_stay("Main", s0, s1)
+    # the after edge 10% of the width forward (fifth look, the user: the square sails' bellies met them in a hard wind)
+    head, throat = s0.lerp(s1, .22 + .1 * (.78 - .22)), s0.lerp(s1, .78)
+    clew, tack = Vector((0, head.y, hc)), Vector((0, throat.y + .3, ht))
+    # made fast lower down the fore mast, the rope well aslant (the user in the game, #271): just above where the next
+    # staysail's stay meets it, the lowest one's a little above the deck
+    low = (QUAD_FORE[i - 1] + .5) if i <= len(QUAD_FORE) else MASTS["Fore"]["deck"] - WL + 1.2
+    fast = on_mast("Fore", low) + Vector((0, mast_r("Fore", low) + .03, 0))
+    RIG["sails"].append({"name": f"Staysail_Main_{i}", "kind": "Staysail", "mast": "Main", "tier": i, "quad": True,
+                         "tack_lead": v3(fast), "p": sum(map(v3, (tack, head, clew, throat)), [])})
+# 3. Back mast to the middle one, triangles with a right angle at the clew: the leech straight down from the head, the foot
+# level aft from the tack just abaft the middle mast. The user in the game (2026-12-20): the upper one higher, on the
+# model's stay from the head of the mizzen topmast, to halfway between the middle mast's 1st and 2nd yards; the middle one
+# to where the upper one was; the lower one on the model's lowest stay, its lower end moved up the middle mast
+for i, (h0, h1) in enumerate((
+        (48.0, (yard_h("Main", 1) + yard_h("Main", 2)) / 2),
+        (yard_h("Mizzen", 2) + 1.4, 31.0),
+        (23.7, (MASTS["Main"]["deck"] - WL + yard_h("Main", 1)) / 2)), 1):
+    s0, s1 = on_mast("Mizzen", h0), on_mast("Main", h1)
+    if i == 1:
+        s0 = Vector((0, 20.379, 48.025))     # the model's own stay's upper end (see [stay-double]; it drops as ours twice)
+    if i == 3:
+        # Third look (the user): the lowest one back, on the model's stay from the lower mizzen's head, made fast higher on
+        # the middle mast (halfway from the deck to its 1st yard, not 10.5 m): that rope is ours now
+        s0 = Vector((0, 19.869, 23.736))
+    add_stay("Mizzen", s0, s1, moved=i == 3)
+    tack = s1.lerp(s0, .6 / (s0 - s1).length)
+    k = .6 / (s0 - s1).length
+    head = s0.lerp(s1, .2 + .1 * (1 - k - .2))     # the after edge 10% of the width forward (fifth look, the user)
+    clew = Vector((0, head.y, tack.z))
+    RIG["sails"].append({"name": f"Staysail_Mizzen_{i}", "kind": "Staysail", "mast": "Mizzen", "tier": i,
+                         "p": sum(map(v3, (tack, head, clew)), [])})
+for mn, faces in STAYS.items():
+    node(f"Stays_{mn}_Sails", faces, mast_ob[mn], mast_M[mn][0])
+
+
+def doubles(p):
+    """A rope of the model that runs along one of our stays within 10°, nearer than 2 m or from the same upper end: it is ours
+    twice (the user in the game, #271)."""
+    vs = [v + OFF for v in verts_of(p)]
+    lo, hi = min(vs, key=lambda v: v.z), max(vs, key=lambda v: v.z)
+    if (hi - lo).length < 3:
+        return False
+    d = (hi - lo).normalized()
+    for a, b in PLOT["stays"]:
+        a, b = Vector(a), Vector(b)
+        u = (b - a).normalized()
+        near = lambda v: (v - a - u * max(0, min((b - a).length, (v - a).dot(u)))).length
+        if [v3(a), v3(b)] in MOVED and near(hi) < .6 and abs(d.dot(u)) > math.cos(math.radians(20)):
+            return True      # ours from its very upper end, its lower end moved (Staysail_Mizzen_3: the user, #271)
+        if abs(d.dot(u)) < math.cos(math.radians(10)):
+            continue
+        if near(lo) < 2 and near(hi) < 2 and near((lo + hi) / 2) < 2:
+            return True
+        if near(hi) < 1 and (hi - lo).length > 8:
+            return True      # from the same place on the upper mast, fanning out a little below ours (the user: it doubles it)
+    return False
+
+
+for m, ids in stay.items():
+    for p in parts:
+        if id(p) in ids and p.src != 46 and doubles(p):
+            ids.discard(id(p))
+            p.done = True
+            print("[stay-double]", m, v3(min(verts_of(p), key=lambda v: v.z) + OFF), v3(max(verts_of(p), key=lambda v: v.z) + OFF))
+            for q in parts:         # its blocks go with it
+                if id(q) in ids and q.src == 46 and any((v - q.c).length < .8 for v in verts_of(p)):
+                    ids.discard(id(q))
+                    q.done = True
+for mn in MASTS:
+    node(f"Stays_{mn}", take(lambda p: id(p) in stay[mn]), mast_ob[mn], mast_M[mn][0])
+node("Bowsprit_Rigging", take(lambda p: id(p) in stay["Bow"]), bow_ob, BW)
+print("[ropes]", {k: len(v) for k, v in stay.items()}, "left out (they held the old sails):", len(lost))
+for e in RIG["sails"]:
+    PLOT["sails"].append(e["p"])
+    print("[sail]", e["name"], e["p"])
+
 sp = [ba.lerp(bb, .03) + Vector((0, 0, .35)), ga.lerp(gb, .03) - Vector((0, 0, .25)),
       ga.lerp(gb, .95) - Vector((0, 0, .2)), ba.lerp(bb, .93) + Vector((0, 0, .3))]
 RIG["sails"].append({"name": "Spanker", "kind": "Gaff", "mast": "Mizzen", "furled": "Sail_Mizzen_Spanker", "p": sum(map(v3, sp), [])})
+PLOT["sails"].append(RIG["sails"][-1]["p"])
 
 # ---------------------------------------------------------------- rudder: the origin on the hinge at its head, local Z up the hinge
 vs = [v for p in parts if p.src == 1 for v in verts_of(p)]
@@ -844,6 +1001,90 @@ node("DeckFittings", stand + binn + boat + take(lambda p: p.src in (50, 61, 63, 
 node("DeckDressing", take(lambda p: p.src in (7, 45, 46, 47, 64, 70, 71)))
 left = [p for p in parts if not p.done]
 print("[left]", len(left), sorted({p.src for p in left}))
+
+# ---------------------------------------------------------------- the bowsprit's square sails
+# The spritsail's clews to the ends of the bumkins (thin spars out forward and down from the
+# bow, in DeckDressing), the sprit topsail's to the spritsail yard
+tips = [mean(v for v in (WORLD["DeckDressing"] @ w.co for w in made["DeckDressing"].data.vertices) if s * v.x > 4.6 and v.y < -33.5) for s in (-1, 1)]
+print("[bumkins]", v3(tips[0]), v3(tips[1]))
+spy = WORLD["Yard_Bowsprit_Spritsail"].translation
+tsh = max(abs(w.co.x) for w in made["Yard_Bowsprit_SpritTopsail"].data.vertices) * .95
+# In the game (the user, 2026-12-20): the spritsail's ropes were too short (it reached the bumkins), the sprit topsail had no
+# ropes (its clews sat on the spritsail yard) and hung aslant. Now the spritsail goes 0.65 of the way to the bumkins, the sprit
+# topsail hangs straight down 0.7 of the way to the spritsail yard's height; ropes from the clews to the leads
+ssh = max(abs(w.co.x) for w in made["Yard_Bowsprit_Spritsail"].data.vertices) * .95
+spt = WORLD["Yard_Bowsprit_SpritTopsail"].translation
+mid = (tips[0] + tips[1]) / 2
+# Second look: both 20% bigger (deeper and a wider foot); the sprit topsail's sheets to the spritsail yard as wide as its clews
+big = 1.2
+tlead = min(tsh * big, ssh)
+RIG["sprits"] = [
+    {"yard": "Yard_Bowsprit_Spritsail", "clews": v3(tips[0]) + v3(tips[1]), "foot": v3(spy.lerp(mid, .62)),   # (not deeper: its sheets to the bumkins too short again, the user)
+     "width": round(ssh * .85 * big, 3), "tier": 3, "free_foot": True},
+    {"yard": "Yard_Bowsprit_SpritTopsail", "clews": v3(spy + Vector((-tlead, 0, 0))) + v3(spy + Vector((tlead, 0, 0))),
+     "foot": v3(spt - Vector((0, 0, .7 * big * (spt.z - spy.z)))), "width": round(tsh * big, 3), "tier": 3, "free_foot": False},
+]
+PLOT["sprits"] = [[v3(WORLD[e["yard"]].translation), e["foot"], e["clews"]] for e in RIG["sprits"]]
+# What lies behind the bowsprit's square sails (the user, #271: a wind from ahead lays them back onto the bowsprit's ropes and
+# its head; they go through nothing). For each, about its yard: every part of the ship behind it, as the angle the cloth there
+# would swing back (foot aft and up) before it touched it. Kept as a grid over |x| / half width (BACK_X) and the distance from
+# the yard / its length (BACK_R): the least angle over every part, plus BACK_SLOPE per metre away from it (the cloth bends
+# round a rope), less BACK_ROOM of room. ShipSails.Sail.backLimit, MECHANICS.md M2.12
+BACK_X, BACK_R, BACK_SLOPE, BACK_SLOPE_X, BACK_ROOM, BACK_MAX = 7, 6, 18.0, 25.0, .15, 90.0
+for e in RIG["sprits"]:
+    Y, F = Vector(WORLD[e["yard"]].translation), Vector(e["foot"])
+    down = (F - Y).normalized()
+    aft = Vector((0, 1, 0)) - down * down.y            # in the plane across the yard, toward the stern (+y)
+    aft = (aft - Vector((aft.x, 0, 0))).normalized()
+    L = (F - Y).length
+    W = max(e["width"], max(abs(w.co.x) for w in made[e["yard"]].data.vertices) * .95)
+    pts = []
+    for n, ob in made.items():
+        if n.startswith(("Sail_", "Yard_Bowsprit", "Cannon")) or ob.type != "MESH":
+            continue
+        M_ = WORLD[n]
+        vw = [M_ @ w.co for w in ob.data.vertices]
+        near_ = [v for v in vw if abs(v.x - Y.x) < W + 1 and (v - Y).length < L * 1.15 + 30]
+        if not near_:
+            continue
+        samples = list(vw)
+        for ed in ob.data.edges:     # a rope is a long tube with its vertices at the ends only: points along every edge too
+            v0, v1 = vw[ed.vertices[0]], vw[ed.vertices[1]]
+            k = int((v1 - v0).length / .3)
+            samples += [v0.lerp(v1, (i + 1) / (k + 1)) for i in range(k)]
+        for v in samples:
+            d = v - Y
+            x = abs(d.x)
+            if x > W + 1:
+                continue
+            a_, b_ = d.dot(down), d.dot(aft)
+            r = math.hypot(a_, b_)
+            if r < .3 or r > L * 1.15 or b_ < -.05:
+                continue
+            phi = math.degrees(math.atan2(b_, a_))
+            if -5 < phi < BACK_MAX:
+                pts.append((x, r, max(phi - math.degrees(BACK_ROOM / r), 0)))
+    grid = []
+    for xi in range(BACK_X):
+        gx = W * xi / (BACK_X - 1)
+        for ri in range(BACK_R):
+            gr = L * (ri + 1) / BACK_R
+            lim = BACK_MAX
+            for x, r, phi in pts:
+                lim = min(lim, phi + BACK_SLOPE * abs(gr - r) + BACK_SLOPE_X * abs(gx - x))
+            grid.append(round(lim, 1))
+    e["back"] = grid
+    e["back_w"] = round(W, 3)
+    print("[sprit-back]", e["yard"], "length", round(L, 2), "half", round(W, 2), "parts", len(pts),
+          [grid[k * BACK_R:(k + 1) * BACK_R] for k in range(BACK_X)])
+# The tiers' shares of the canvas, for thrust and the sail orders: old Victory's (the user: her numbers; "[VictoryRig] HMSVictory:
+# tier shares" in Logs/scene-rebuild.log, 2026-12-20; this layout alone gives 0.235 / 0.683). MECHANICS.md M2.12
+RIG["tier_shares"] = [0.184, 0.698]
+PLOT["masts"] = [[m["base"], m["top"]] for m in RIG["masts"]]
+PLOT["yards"] = [v3(WORLD[n].translation) for n in WORLD if n.startswith("Yard_")]
+with open(os.path.join(OUT, NAME + ".sails_plot.json"), "w") as f:
+    json.dump(PLOT, f)
+
 
 # ---------------------------------------------------------------- export
 for o in list(src.values()) + list(ours.values()):

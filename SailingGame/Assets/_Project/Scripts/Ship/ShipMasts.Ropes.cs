@@ -224,7 +224,7 @@ namespace SailingGame.Ship
             {
                 var sail = shipSails.sails[i];
                 bool staysail = sail.frame == null && sail.kind == ShipSails.SailKind.Staysail;
-                foreSailFootMasts[i] = staysail ? MastAt(sail.p0) : -1;
+                foreSailFootMasts[i] = staysail ? MastAt(sail.FootFast) : -1;
             }
             Debug.Log($"[Rigging] {name}: {standingRig.Length} standing meshes, {yards?.ropes.Length ?? 0} brace meshes baked", this);
 

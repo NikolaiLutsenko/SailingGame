@@ -107,7 +107,7 @@ namespace SailingGame.EditorTools
                         float behind = (s.p2.z - hull.transform.InverseTransformPoint(y.position).z) * bow;
                         if (behind > 0.5f) gap = Mathf.Min(gap, behind);
                     }
-                    float z = s.p2.z - bow * 0.3f * gap;
+                    float z = s.sheetZ != 0f ? s.sheetZ : s.p2.z - bow * 0.3f * gap;
                     for (int k = 0; k < 200 && hull.HalfWidthAt(z) < 0.75f * beam; k++) z += (z > (hull.zMin + hull.zMax) * 0.5f ? -0.1f : 0.1f);
                     if (Rail(s.name, z, 1, out var right) && Rail(s.name, z, -1, out var left))
                     {
@@ -115,6 +115,12 @@ namespace SailingGame.EditorTools
                         Vector3 swing = Vector3.right * (0.5f * Vector3.Cross(s.p2 - s.p0, (s.p1 - s.p0).normalized).magnitude);
                         CheckPath(s.name + " x+", s.p2 + swing, right);
                         CheckPath(s.name + " x-", s.p2 - swing, left);
+                    }
+                    if (s.quad && s.tackLead != Vector3.zero)
+                    {
+                        // Four-sided: its tack is fast, to the mast ahead
+                        list.Add(new SailRopeLeads.Corner { sail = i, side = -1, kind = SailRopeLeads.Kind.Deck, radius = 0.035f, end = s.tackLead });
+                        Debug.Log($"[RopeLeads]   {s.name}: tack {s.p0.ToString("F2")} to {s.tackLead.ToString("F2")}");
                     }
                     return;
                 }
@@ -136,6 +142,21 @@ namespace SailingGame.EditorTools
                         return;
                     }
                     Debug.LogWarning($"[RopeLeads]   {s.name}: no deck under its clew, no rope");
+                    return;
+                }
+                if (s.clewLeadA != Vector3.zero && s.clewLeadB != Vector3.zero)
+                {
+                    // A yard that is not braced (the bowsprit's): its clews to the points the rig names
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        Vector3 to = side < 0 ? s.clewLeadA : s.clewLeadB;
+                        list.Add(new SailRopeLeads.Corner
+                        {
+                            sail = i, side = side, kind = SailRopeLeads.Kind.Deck,
+                            radius = Mathf.Clamp(s.w1 * 0.0035f, 0.03f, 0.055f) * 0.8f, end = to,
+                        });
+                        Debug.Log($"[RopeLeads]   {s.name} clew {side}: to {to.ToString("F2")}");
+                    }
                     return;
                 }
                 if (s.footBelly <= 0.5f) { AddYardSheets(i, list); return; }
@@ -389,6 +410,7 @@ namespace SailingGame.EditorTools
                 {
                     var s = sails.sails[i];
                     if (s.kind != ShipSails.SailKind.Square || s.frame == null) continue;
+                    if (s.clewLeadA != Vector3.zero) continue;      // (the bowsprit's: no mast behind)
                     Vector3 pivot = hull.transform.InverseTransformPoint(s.frame.position);
                     float top = pivot.y + s.p0.y, bottom = pivot.y + s.p1.y;
                     var m = new SailRopeLeads.Mast { sail = i, head = float.MinValue, foot = float.MinValue };
