@@ -20,6 +20,14 @@ namespace SailingGame.EditorTools
         internal const string OutputPath = "Assets/_Project/Data/Resources/" + SailRopeLeads.ResourceName + ".json";
 
         struct Tri { public Vector3 a, b, c; public string name; }
+        [Serializable]
+        struct RopeGeometry
+        {
+            public SailRopeLeads.Corner[] corners;
+            public SailRopeLeads.Brace[] braces;
+            public SailRopeLeads.Mast[] masts;
+            public SailRopeLeads.Hand[] hands;
+        }
 
         public static void Batch()
         {
@@ -36,38 +44,43 @@ namespace SailingGame.EditorTools
             GraphicsTestSceneBuilder.UpdateSavedRopeLeads(scene);
         }
 
-        internal static void BuildFor(UI.ShipSelectWindow window, IReadOnlyDictionary<string, string> sources, bool allShips)
+        // A null selection means that the editor must regenerate every entry.
+        internal static void BuildFor(UI.ShipSelectWindow window, HashSet<string> selection)
         {
             string previous = File.Exists(OutputPath) ? File.ReadAllText(OutputPath) : "";
             var blocks = ReadBlocks(previous);
             var result = new SortedDictionary<string, string>(StringComparer.Ordinal);
-            if (!allShips)
-                foreach (var pair in blocks) result.Add(pair.Key, pair.Value.Raw);
-
             int updated = 0;
             foreach (var ship in window.ships)
             {
                 var hull = ship.player.GetComponent<ShipHull>();
-                if (!sources.TryGetValue(hull.shipClass, out string source)) continue;
+                if (selection != null && !selection.Contains(hull.shipClass))
+                {
+                    if (!blocks.TryGetValue(hull.shipClass, out var existing) || existing.Input != hull.ropeLeadsInput)
+                        throw new InvalidDataException($"{hull.shipClass}: saved rope leads do not match the unchanged ship.");
+                    result.Add(hull.shipClass, existing.Raw);
+                    continue;
+                }
                 var sails = hull.GetComponent<ShipSails>();
                 if (sails == null || sails.sails.Length == 0)
                     throw new InvalidOperationException($"{hull.shipClass}: no sails in the generated ship.");
-                string input = InputOf(hull, sails, source);
-                if (blocks.TryGetValue(hull.shipClass, out var block) && block.Input == input)
-                    result[hull.shipClass] = block.Raw;
-                else
+                var entry = new Finder(hull, sails).Find(SailRopeLeads.KeyOf(hull, sails));
+                entry.shipClass = hull.shipClass;
+                // The scene and JSON share the geometry stamp. Build inputs live in Library.
+                entry.input = Hash128.Compute(JsonUtility.ToJson(new RopeGeometry
                 {
-                    var entry = new Finder(hull, sails).Find(SailRopeLeads.KeyOf(hull, sails));
-                    entry.shipClass = hull.shipClass;
-                    entry.input = input;
-                    result[hull.shipClass] = JsonUtility.ToJson(entry, true).Replace("\n", "\n        ");
-                    updated++;
-                }
+                    corners = entry.corners,
+                    braces = entry.braces,
+                    masts = entry.masts,
+                    hands = entry.hands,
+                })).ToString();
+                result[hull.shipClass] = JsonUtility.ToJson(entry, true).Replace("\n", "\n        ");
+                updated++;
                 foreach (var instance in new[] { hull, ship.enemy1.GetComponent<ShipHull>(), ship.enemy2.GetComponent<ShipHull>(),
                     ship.ally.GetComponent<ShipHull>(), window.battle.dummy.GetComponent<ShipHull>() })
                 {
-                    if (instance.shipClass != hull.shipClass || instance.ropeLeadsInput == input) continue;
-                    instance.ropeLeadsInput = input;
+                    if (instance.shipClass != hull.shipClass || instance.ropeLeadsInput == entry.input) continue;
+                    instance.ropeLeadsInput = entry.input;
                     EditorSceneManager.MarkSceneDirty(instance.gameObject.scene);
                 }
             }
@@ -84,30 +97,10 @@ namespace SailingGame.EditorTools
             Debug.Log($"[RopeLeads] {updated} updated, {result.Count} ship models");
         }
 
-        static string InputOf(ShipHull hull, ShipSails sails, string source)
-        {
-            var hash = new Hash128();
-            hash.Append(source);
-            var toShip = hull.transform.worldToLocalMatrix;
-            foreach (var sail in sails.sails)
-            {
-                hash.Append(sail.name);
-                hash.Append((int)sail.kind);
-                hash.Append(sail.w1);
-                hash.Append(sail.footBelly);
-                hash.Append(new[] { sail.p0, sail.p1, sail.p2, sail.p3 });
-                if (sail.frame != null)
-                {
-                    var frame = toShip * sail.frame.localToWorldMatrix;
-                    hash.Append(ref frame);
-                }
-            }
-            return hash.ToString();
-        }
-
         // Keep each unchanged JSON object verbatim, including its original numeric formatting.
         static Dictionary<string, (string Input, string Raw)> ReadBlocks(string text)
         {
+            text = text.Replace("\r\n", "\n").Replace('\r', '\n');
             var blocks = new Dictionary<string, (string, string)>(StringComparer.Ordinal);
             if (text.Length == 0) return blocks;
             int property = text.IndexOf("\"ships\"", StringComparison.Ordinal);

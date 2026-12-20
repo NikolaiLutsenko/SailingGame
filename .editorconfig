@@ -1,0 +1,7 @@
+root = true
+
+[**.{cs,shader,hlsl,cginc,compute,uss,uxml,json,gltf,md,py,ps1,sh,unity,prefab,asset,mat,anim,controller,overrideController,physicMaterial,meta,terrainlayer,txt,inputactions,shadergraph,shadersubgraph,vfx}]
+end_of_line = lf
+
+[**.{bat,cmd}]
+end_of_line = crlf
