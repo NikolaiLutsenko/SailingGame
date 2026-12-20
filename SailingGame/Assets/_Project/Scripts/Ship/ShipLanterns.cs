@@ -498,6 +498,10 @@ namespace SailingGame.Ship
             new Spots { ship = "AdmiraalDeRuyter", zMin = -29.77f, scale = 0.8f, topScale = 0.55f, mastSide = 0.74f, topIn = 0.6f, topDrop = 1.21f,
                 masts = new[] { new OnMast(true, true), new OnMast(true, true), new OnMast(true, true, 0f, 0.1f) },
                 hull = new[] { new Vector3(3.2f, 6.98f, 25.5f), new Vector3(-3.2f, 6.98f, 25.5f) } },
+            // Bucentaure (#278): the timberheads of the beakhead bulkhead; her tops as Victory V2's
+            new Spots { ship = "Bucentaure", zMin = -30.39f, scale = 0.8f, topScale = 0.55f, mastSide = 0.74f, topIn = 0.6f, topDrop = 1.21f,
+                masts = new[] { new OnMast(true, true), new OnMast(true, true), new OnMast(true, true, 0f, 0.1f) },
+                hull = new[] { new Vector3(3.2f, 7.28f, 26.5f), new Vector3(-3.2f, 7.28f, 26.5f) } },
             // Bon Homme Richard: the rail cap of the beakhead bulkhead, each side of the bowsprit. Issue #105 (2026-12-12):
             // heights as drawn, WL 5.44 m - the cap 14.23 m above the keel (y 7.09 -> 8.85), the measured rudder reaches
             // 21.41 m aft under the WL (zMin -21.2 -> -21.41; HMS Ajax -21.33 is near: found by shipClass)

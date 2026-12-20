@@ -331,9 +331,36 @@ namespace SailingGame.EditorTools
             hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "RU_Side" }, maxAboveDeck = 3f },
         };
 
+        // Bucentaure (#278, Tools/Blender/ShipBuilder/import_bucentaure.py, ShipProjects/Bucentaure): a finished model, enlarged 1.085
+        // times to the ship's breadth and cut into the nodes of our rig; origin at the waterline amidships, the keel 6.5 m below it. 88
+        // guns in the model's places, the meshes our old Victory's. The numbers are the user's choice (2026-12-20): between HMS
+        // Implacable and HMS Victory
+        const string BucentaureFolder = "Assets/_Project/Art/Ships/Bucentaure";
+        static readonly ShipProfile Bucentaure = new ShipProfile
+        {
+            name = "Bucentaure",
+            title = "Bucentaure (1803)",
+            nation = Nation.France,
+            shipOfTheLine = true,
+            note = "Французький двопалубний лінійний корабель: 88 гармат, 750 людей.",
+            modelPath = BucentaureFolder + "/Bucentaure.gltf",
+            generatedFolder = BucentaureFolder + "/Generated",
+            materialFolder = "Assets/_Project/Materials/Ships/Bucentaure",
+            texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",   // shared textures
+            draft = 6.5f, freeboardToDeck = 6.02f,
+            centerOfMassBelowWaterline = 3.4f,   // Victory's share of the draught (3.67 / 7.02)
+            buoyancyFollowsHeel = true,
+            crewMax = 750,
+            hullToughness = 1.5f, rigToughness = 1.45f,
+            hullHP = 2950f,
+            buildRig = (ship, hull) => VictoryRigBuilder.Build(ship, hull, BucentaureFolder + "/Bucentaure.rig.json",
+                                                               BucentaureFolder + "/Bucentaure_LOD.gltf", BucentaureFolder + "/Generated"),
+            hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "BU_Side" }, maxAboveDeck = 3f },
+        };
+
         static ShipProfile Profile = Frigate;
         /// <summary>Every ship of the game, in the order of the choice window; the first one is the default.</summary>
-        static ShipProfile[] AllShips => new[] { Frigate, Victory, Trinidad, Richard, Ajax, VictoryV2, Trinidad2, Implacable, Agamemnon, Ruyter };   // (the old Victory and Trinidad first: the arena takes the first title with its word)
+        static ShipProfile[] AllShips => new[] { Frigate, Victory, Trinidad, Richard, Ajax, VictoryV2, Trinidad2, Implacable, Agamemnon, Ruyter, Bucentaure };   // (the old Victory and Trinidad first: the arena takes the first title with its word)
         public const string GameScenePath = "Assets/_Project/Scenes/Game.unity";
         /// <summary>Aim overlay and spray materials: made once per scene build (every ship refers to the same ones).</summary>
         static bool sharedMaterialsMade;

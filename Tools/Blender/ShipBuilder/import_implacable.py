@@ -347,7 +347,11 @@ def part(srcs, n, y0, y1, z0, z1):
 
 
 ROPE = our_mat("Rope")
-sail_parts = {p.src: verts_of(p) for p in parts if p.src in SAIL_SRC and p.n != 80}      # (80: the stay a jib hangs on)
+# the canvas alone (#280): the sheets lie in the sails' own meshes, a rope's faces are narrow (80 faces: the stay a jib hangs on)
+sail_cloth = {}
+for p in parts:
+    if p.src in SAIL_SRC and p.n != 80:
+        sail_cloth.setdefault(p.src, []).extend(v for f in p.faces if min((a[0] - b[0]).length for a, b in zip(f, f[1:] + f[:1])) > .16 for v, _ in f)
 for p in parts:
     if p.src in SAIL_SRC:
         p.done = True
@@ -713,15 +717,24 @@ for ob, half, mn in YARD_OB:
 
 
 # ---------------------------------------------------------------- our fore-and-aft sails, on the corners of the model's own
+def stay_corner(vs):
+    """The fore corner on the stay: of a four-cornered staysail the upper one (the farthest over the line from the lower one to the head)"""
+    low, head = max(vs, key=lambda v: -v.y - v.z), max(vs, key=lambda v: v.z)
+    d = (head - low).normalized()
+    over = lambda v: (v.z - low.z) * d.y - (v.y - low.y) * d.z
+    top = max(vs, key=over)
+    return top if over(top) > .5 else low
+
+
 def corners(k):
-    vs = [v + OFF for v in sail_parts[k]]
-    fy = min(v.y for v in vs)
-    tack = max((v for v in vs if v.y < fy + .6), key=lambda v: v.z) if k >= 131 else min(vs, key=lambda v: v.y)
+    vs = [v + OFF for v in sail_cloth[k]]
+    tack = stay_corner(vs) if k >= 131 else min(vs, key=lambda v: v.y)
     return [Vector((0, v.y, v.z)) for v in (tack, max(vs, key=lambda v: v.z), max(vs, key=lambda v: v.y * .5 - v.z))]
 
 
 for n, k, mn in (("ForeStaysail", 2, "Fore"), ("Jib", 1, "Fore"), ("FlyingJib", 3, "Fore"),
-                 ("MainTopmastStaysail", 134, "Main"), ("MizzenStaysail", 136, "Mizzen")):
+                 ("MainStaysail", 132, "Main"), ("MainTopmastStaysail", 134, "Main"), ("MainTopgallantStaysail", 131, "Main"),
+                 ("MizzenStaysail", 135, "Mizzen"), ("MizzenTopmastStaysail", 136, "Mizzen"), ("MizzenTopgallantStaysail", 133, "Mizzen")):
     c = corners(k)
     RIG["sails"].append({"name": n, "kind": "Staysail", "mast": mn, "p": sum(map(v3, c), [])})
     print("[sail]", n, *map(v3, c))
