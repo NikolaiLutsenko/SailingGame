@@ -44,11 +44,19 @@ namespace SailingGame.Ship
             public Vector3 at, pin, fairlead, block;
         }
 
-        [Serializable] public class ShipLeads { public string key; public Corner[] corners; public Brace[] braces; public Mast[] masts; public Hand[] hands; }
+        [Serializable] public class ShipLeads
+        {
+            public string key, shipClass, input;
+            public Corner[] corners;
+            public Brace[] braces;
+            public Mast[] masts;
+            public Hand[] hands;
+        }
 
         [Serializable] public class File { public List<ShipLeads> ships = new List<ShipLeads>(); }
 
         static File file;
+        static readonly HashSet<string> warned = new HashSet<string>();
 
         /// <summary>The same for every ship of one model (the objects are named Ally, Enemy1 … in the scenes).</summary>
         public static string KeyOf(ShipHull hull, ShipSails sails) =>
@@ -63,8 +71,17 @@ namespace SailingGame.Ship
                 var text = Resources.Load<TextAsset>(ResourceName);
                 file = text != null ? JsonUtility.FromJson<File>(text.text) : new File();
             }
-            string key = KeyOf(hull, sails);
-            return file.ships.Find(s => s.key == key);
+            var entry = file.ships.Find(s => !string.IsNullOrEmpty(s.shipClass) && s.shipClass == hull.shipClass);
+            if (entry == null && string.IsNullOrEmpty(hull.ropeLeadsInput))
+            {
+                string legacyKey = KeyOf(hull, sails);
+                return file.ships.Find(s => string.IsNullOrEmpty(s.shipClass) && s.key == legacyKey);
+            }
+            if (entry != null && !string.IsNullOrEmpty(hull.ropeLeadsInput) && entry.input == hull.ropeLeadsInput)
+                return entry;
+            if (warned.Add(hull.shipClass))
+                Debug.LogWarning($"[RopeLeads] {hull.shipClass}: cached points are missing or stale. Run CreateBatch.");
+            return null;
         }
     }
 }

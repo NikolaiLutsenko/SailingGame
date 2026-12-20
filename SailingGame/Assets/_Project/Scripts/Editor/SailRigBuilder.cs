@@ -1055,7 +1055,6 @@ namespace SailingGame.EditorTools
         /// <summary>Sailcloth material (SailingGame/SailCanvas): panels, seams, light through the cloth, wrinkles.</summary>
         internal static Material CreateCanvasMaterial()
         {
-            AssetDatabase.DeleteAsset(CanvasMaterialPath);
             AssetDatabase.DeleteAsset(CanvasTexturePath); // the old tiled texture: the shader draws the canvas itself
             var shader = Shader.Find("SailingGame/SailCanvas");
             if (shader == null)
@@ -1071,8 +1070,20 @@ namespace SailingGame.EditorTools
                 mat.SetTexture("_ClothArray", cloth);
                 mat.SetFloat("_ClothSlice", ShipSurfaceBuilder.Canvas);
             }
-            AssetDatabase.CreateAsset(mat, CanvasMaterialPath);
-            return mat;
+            var existing = AssetDatabase.LoadAssetAtPath<Material>(CanvasMaterialPath);
+            if (existing == null)
+            {
+                AssetDatabase.CreateAsset(mat, CanvasMaterialPath);
+                return mat;
+            }
+
+            // All ships share this asset. Keep its identity while refreshing shader defaults.
+            mat.name = existing.name;
+            EditorUtility.CopySerialized(mat, existing);
+            EditorUtility.SetDirty(existing);
+            AssetDatabase.SaveAssetIfDirty(existing);
+            Object.DestroyImmediate(mat);
+            return existing;
         }
     }
 }

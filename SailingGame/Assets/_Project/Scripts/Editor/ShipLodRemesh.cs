@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.IO;
 using SailingGame.Ship;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -107,12 +108,18 @@ namespace SailingGame.EditorTools
         }
 
         /// <summary>Remakes every "_LOD1" / "_LOD2" copy under the ship from its LOD0 part. Returns how many.</summary>
-        public static int Apply(GameObject ship, string generatedFolder)
+        public static int Apply(GameObject ship, string generatedFolder, bool reuse = false)
         {
             if (ship.GetComponentInChildren<LODGroup>(true) == null) return 0;
+            string indexPath = "Library/ShipLods-" + GeneratedAssets.GuidFor(generatedFolder) + ".json";
+            var previous = reuse ? ReadCache(indexPath) : new Dictionary<string, string>();
+            File.Delete(indexPath);
             var made = new List<Mesh>();
             var filters = new List<MeshFilter>();
+            var keys = new Dictionary<Mesh, string>();
+            var sources = new Dictionary<Mesh, string>();
             long before = 0, after = 0;
+            int reused = 0;
             var cache = new Dictionary<(Mesh, int), Mesh>();   // (LOD0 mesh, level share in ‰) -> the copy
             foreach (var mf in ship.GetComponentsInChildren<MeshFilter>(true))
             {
@@ -126,8 +133,21 @@ namespace SailingGame.EditorTools
                 // the copy's share of triangles: from its level (LOD1 ~30%, LOD2 ~8%), not from the mesh it has now
                 // (a second run would read its own copies)
                 float share = n.EndsWith("_LOD1") ? Lod1Share : Lod2Share;
-                if (!cache.TryGetValue((src, (int)(share * 1000f)), out var mesh))
-                    cache[(src, (int)(share * 1000f))] = mesh = Simplified(src, share, n);
+                var identity = (src, (int)(share * 1000f));
+                if (!cache.TryGetValue(identity, out var mesh))
+                {
+                    if (!sources.TryGetValue(src, out string fingerprint))
+                        sources[src] = fingerprint = MeshInput(src);
+                    string key = n + ":" + identity.Item2 + ":" + fingerprint;
+                    if (previous.TryGetValue(key, out string path) &&
+                        Path.GetFileNameWithoutExtension(path) == n &&
+                        path.StartsWith(generatedFolder + "/Lods/", System.StringComparison.Ordinal))
+                        mesh = AssetDatabase.LoadAssetAtPath<Mesh>(path);
+                    if (mesh != null) reused++;
+                    else mesh = Simplified(src, share, n);
+                    cache[identity] = mesh;
+                    if (mesh != null) keys[mesh] = key;
+                }
                 if (mesh == null) continue;
                 before += Triangles(old);
                 after += Triangles(mesh);
@@ -148,10 +168,56 @@ namespace SailingGame.EditorTools
             foreach (var m in made) if (!unique.Contains(m)) unique.Add(m);
             var savedList = new List<Mesh>(unique);
             GeneratedAssets.SaveMeshes(savedList, generatedFolder + "/Lods");
+            var index = new LodIndex();
+            for (int i = 0; i < unique.Count; i++)
+                index.entries.Add(new LodEntry { key = keys[unique[i]], path = AssetDatabase.GetAssetPath(savedList[i]) });
+            File.WriteAllText(indexPath, JsonUtility.ToJson(index));
             for (int i = 0; i < made.Count; i++) filters[i].sharedMesh = savedList[unique.IndexOf(made[i])];
             foreach (var g in ship.GetComponentsInChildren<LODGroup>(true)) g.RecalculateBounds();
-            Debug.Log($"[LodRemesh] {ship.name}: {made.Count} copies, {before / 1000}k -> {after / 1000}k triangles (UV-safe)");
+            Debug.Log($"[LodRemesh] {ship.name}: {made.Count} copies, {reused} cached meshes, {before / 1000}k -> {after / 1000}k triangles (UV-safe)");
             return made.Count;
+        }
+
+        [System.Serializable] sealed class LodIndex { public List<LodEntry> entries = new List<LodEntry>(); }
+        [System.Serializable] sealed class LodEntry { public string key, path; }
+
+        static Dictionary<string, string> ReadCache(string path)
+        {
+            var result = new Dictionary<string, string>();
+            if (!File.Exists(path)) return result;
+            try
+            {
+                var index = JsonUtility.FromJson<LodIndex>(File.ReadAllText(path));
+                if (index?.entries != null)
+                    foreach (var entry in index.entries)
+                        if (!string.IsNullOrEmpty(entry.key) && !string.IsNullOrEmpty(entry.path))
+                            result[entry.key] = entry.path;
+            }
+            catch (System.ArgumentException) { result.Clear(); }
+            return result;
+        }
+
+        static string MeshInput(Mesh mesh)
+        {
+            var hash = new Hash128();
+            hash.Append(mesh.vertices);
+            hash.Append(mesh.normals);
+            hash.Append(mesh.tangents);
+            hash.Append(mesh.colors32);
+            var uvs = new List<Vector4>();
+            for (int channel = 0; channel < 4; channel++)
+            {
+                mesh.GetUVs(channel, uvs);
+                hash.Append(uvs.Count);
+                if (uvs.Count > 0) hash.Append(uvs);
+            }
+            for (int i = 0; i < mesh.subMeshCount; i++)
+            {
+                var indices = mesh.GetIndices(i);
+                hash.Append(indices.Length);
+                if (indices.Length > 0) hash.Append(indices);
+            }
+            return hash.ToString();
         }
 
         const float Lod1Share = 0.3f, Lod2Share = 0.08f;

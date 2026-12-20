@@ -56,14 +56,26 @@ namespace SailingGame.EditorTools
                 paths[i] = folder + "/" + name + ".asset";
             }
             var keep = new HashSet<string>(paths);
+            var pending = new List<Mesh>();
+            var destinations = new List<string>();
+            var indices = new List<int>();
+            for (int i = 0; i < meshes.Count; i++)
+            {
+                var mesh = meshes[i];
+                // A cached detail already at its destination needs no serialization or import.
+                if (AssetDatabase.GetAssetPath(mesh) == paths[i]) continue;
+                pending.Add(EditorUtility.IsPersistent(mesh) ? Object.Instantiate(mesh) : mesh);
+                destinations.Add(paths[i]);
+                indices.Add(i);
+            }
+            var saved = SaveEach(pending, destinations);
+            for (int i = 0; i < saved.Length; i++) meshes[indices[i]] = saved[i];
             foreach (var guid in AssetDatabase.FindAssets("", new[] { folder }))
             {
                 string p = AssetDatabase.GUIDToAssetPath(guid);
                 if (p.EndsWith(".asset") && Path.GetDirectoryName(p).Replace('\\', '/') == folder && !keep.Contains(p))
                     AssetDatabase.DeleteAsset(p);
             }
-            var saved = SaveEach(meshes.ToArray(), paths);
-            for (int i = 0; i < meshes.Count; i++) meshes[i] = saved[i];
         }
 
         /// <summary>Saves objs[i] as the asset at paths[i] (see the class). Returns the saved assets, same order.</summary>
@@ -97,16 +109,24 @@ namespace SailingGame.EditorTools
                 AssetDatabase.SaveAssets();
 
                 // 2. the files to their real paths, each with a .meta holding the GUID from its path
+                var changed = new List<string>();
                 for (int i = 0; i < objs.Count; i++)
                 {
                     string dst = Path.Combine(projectRoot, paths[i]);
                     Directory.CreateDirectory(Path.GetDirectoryName(dst));
-                    CopyOver(Path.Combine(projectRoot, temps[i]), dst, paths[i]);
-                    WriteMeta(dst + ".meta", GuidFor(paths[i]));
+                    string src = Path.Combine(projectRoot, temps[i]);
+                    string guid = GuidFor(paths[i]);
+                    if (AssetDatabase.AssetPathToGUID(paths[i]) == guid && SameBytes(src, dst)) continue;
+                    CopyOver(src, dst, paths[i]);
+                    WriteMeta(dst + ".meta", guid);
+                    changed.Add(paths[i]);
                 }
-                AssetDatabase.StartAssetEditing();
-                try { foreach (var p in paths) AssetDatabase.ImportAsset(p, ImportAssetOptions.ForceUpdate); }
-                finally { AssetDatabase.StopAssetEditing(); }
+                if (changed.Count > 0)
+                {
+                    AssetDatabase.StartAssetEditing();
+                    try { foreach (var p in changed) AssetDatabase.ImportAsset(p, ImportAssetOptions.ForceUpdate); }
+                    finally { AssetDatabase.StopAssetEditing(); }
+                }
 
                 // 3. the imported assets in place of the in-memory objects
                 var map = new Dictionary<int, Object>();
@@ -126,6 +146,29 @@ namespace SailingGame.EditorTools
                 AssetDatabase.DeleteAsset(TempFolder);
             }
             return result;
+        }
+
+        static bool SameBytes(string a, string b)
+        {
+            if (!File.Exists(b) || new FileInfo(a).Length != new FileInfo(b).Length) return false;
+            using var left = File.OpenRead(a);
+            using var right = File.OpenRead(b);
+            var leftBytes = new byte[65536];
+            var rightBytes = new byte[leftBytes.Length];
+            int count;
+            while ((count = left.Read(leftBytes, 0, leftBytes.Length)) > 0)
+            {
+                int total = 0;
+                while (total < count)
+                {
+                    int read = right.Read(rightBytes, total, count - total);
+                    if (read == 0) return false;
+                    total += read;
+                }
+                if (!System.MemoryExtensions.SequenceEqual<byte>(
+                    new System.ReadOnlySpan<byte>(leftBytes, 0, count), new System.ReadOnlySpan<byte>(rightBytes, 0, count))) return false;
+            }
+            return true;
         }
 
         /// <summary>
@@ -181,8 +224,7 @@ namespace SailingGame.EditorTools
             while (it.Next(enter))
             {
                 // don't walk vertex lists and the like: only PPtrs and structs/arrays that can hold them
-                enter = it.propertyType == SerializedPropertyType.Generic &&
-                        !(it.isArray && IsPlainElement(it.arrayElementType));
+                enter = CanContainReferences(it);
                 if (it.propertyType != SerializedPropertyType.ObjectReference) continue;
                 int id = it.objectReferenceInstanceIDValue;
                 if (id != 0 && map.TryGetValue(id, out var to))
@@ -194,6 +236,10 @@ namespace SailingGame.EditorTools
             if (changed) so.ApplyModifiedPropertiesWithoutUndo();
             return changed;
         }
+
+        internal static bool CanContainReferences(SerializedProperty property) =>
+            property.propertyType == SerializedPropertyType.Generic &&
+            !(property.isArray && IsPlainElement(property.arrayElementType));
 
         static bool IsPlainElement(string type) => type switch
         {
