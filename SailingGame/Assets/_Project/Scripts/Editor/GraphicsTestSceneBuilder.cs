@@ -18,7 +18,7 @@ namespace SailingGame.EditorTools
     /// Builds the Stage 0 test scene from scratch: the weather's sky and sun (Weather/WeatherSky, set at runtime), fog,
     /// post-processing, ocean, ship, camera. Also tunes the active URP asset (shadows, HDR).
     /// </summary>
-    public static class GraphicsTestSceneBuilder
+    public static partial class GraphicsTestSceneBuilder
     {
         /// <summary>Which ship the test scene is built around (model, draft, how its rig is made).</summary>
         public class ShipProfile
@@ -624,17 +624,27 @@ namespace SailingGame.EditorTools
         /// <summary>The game's only scene (Assets/_Project/Scenes/Game.unity): every ship of the game built in, the
         /// player picks his ship and the enemy's at the start (UI/ShipSelectWindow, MECHANICS.md → M11.3).</summary>
         [MenuItem("SailingGame/Create Game Scene")]
-        public static void Create() => Create(true);
+        public static void Create() => CreateIncrementally(force: true, ask: true);
 
         /// <summary>Batch: Unity -batchmode -projectPath … -executeMethod SailingGame.EditorTools.GraphicsTestSceneBuilder.CreateBatch</summary>
         public static void CreateBatch()
         {
-            Create(false);
-            EditorApplication.Exit(0);
+            try
+            {
+                CreateIncrementally();
+                EditorApplication.Exit(0);
+            }
+            catch (System.Exception error)
+            {
+                Debug.LogException(error);
+                EditorApplication.Exit(1);
+            }
         }
 
         /// <param name="ask">false: no dialogs (automated runs: ShipViewCapture)</param>
-        public static void Create(bool ask)
+        public static void Create(bool ask) => Create(ask, null);
+
+        static void Create(bool ask, System.Action<UnityEngine.SceneManagement.Scene> beforeSave)
         {
             if (EditorApplication.isPlaying)
             {
@@ -653,14 +663,16 @@ namespace SailingGame.EditorTools
             var oceanShader = Shader.Find("SailingGame/Ocean");
             if (oceanShader == null)
             {
+                if (!ask) throw new System.InvalidOperationException("Shader 'SailingGame/Ocean' not found.");
                 EditorUtility.DisplayDialog("Graphics Test Scene", "Shader 'SailingGame/Ocean' not found.", "OK");
                 return;
             }
 
+            File.Delete(SceneCachePath);
             ConfigureRenderPipeline();
 
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            try { Fill(scene, oceanShader); }
+            try { Fill(scene, oceanShader, beforeSave); }
             catch
             {
                 // Don't leave a half-built Untitled scene open (the next Create would ask where to save it): back to
@@ -686,7 +698,8 @@ namespace SailingGame.EditorTools
             return ask.Count == 0 || EditorSceneManager.SaveModifiedScenesIfUserWantsTo(ask.ToArray());
         }
 
-        static void Fill(UnityEngine.SceneManagement.Scene scene, Shader oceanShader)
+        static void Fill(UnityEngine.SceneManagement.Scene scene, Shader oceanShader,
+            System.Action<UnityEngine.SceneManagement.Scene> beforeSave)
         {
             // --- Sun and sky: placed, coloured and baked at runtime by WeatherSky (added with the weather below) ---
             var sunGo = new GameObject("Sun");
@@ -907,9 +920,11 @@ namespace SailingGame.EditorTools
             shipCamera.target = GameObject.Find(Profile.name)?.transform;
             shipCamera.SnapToConfigured();
             if (ship != null && battle != null)
-                BuildShipChoice(ship, battle, bowDir, shipCamera);
+                BuildShipChoice(ship, battle, bowDir, shipCamera, beforeSave != null);
 
-            EditorSceneManager.SaveScene(scene, ScenePath);
+            beforeSave?.Invoke(scene);
+            if (!EditorSceneManager.SaveScene(scene, ScenePath))
+                throw new System.IO.IOException($"Could not save {ScenePath}");
             // the only scene of the game: File → Build uses it too
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
             Selection.activeGameObject = ocean;
@@ -919,7 +934,7 @@ namespace SailingGame.EditorTools
         /// <summary>One ship of <see cref="Profile"/>, finished for the player (physics, rig, guns, damage, HUD): the
         /// test scene's ship, and in the Battle scene every ship one can choose. fft: the ocean whose waves are turned
         /// to come from ~60° off this ship's bow (null: leave them).</summary>
-        static GameObject BuildShip(OceanFFT fft, ref Vector3 bowDir, ref SailPolar propulsionPolar)
+        static GameObject BuildShip(OceanFFT fft, ref Vector3 bowDir, ref SailPolar propulsionPolar, bool reuseLods = false)
         {
             ShipSurfaceBuilder.PrepareTextures(ShipPath);   // before loading: may reimport the model
             if (Profile.texturesModelPath != null) ShipSurfaceBuilder.PrepareTextures(Profile.texturesModelPath);
@@ -972,7 +987,7 @@ namespace SailingGame.EditorTools
             // A ship without decimated copies of its own (no LODGroup) gets Unity's mesh LODs (MECHANICS.md -> M15.4)
             ShipMeshLods.Generate(ship);
             // A ship with decimated copies of her own: the copies made again from LOD0, UV-safe (#73, MECHANICS.md -> M15)
-            ShipLodRemesh.Apply(ship, Profile.generatedFolder);
+            ShipLodRemesh.Apply(ship, Profile.generatedFolder, reuseLods);
             GunLodBuilder.Apply(ship, Profile.generatedFolder);   // the guns' simple meshes for a distance (#275, M15.12)
             ship.GetComponent<ShipMasts>()?.BakeRigging();
             var shipCannons = ship.GetComponent<ShipCannons>();
@@ -1054,12 +1069,13 @@ namespace SailingGame.EditorTools
         }
 
         /// <summary>The target dummy: an AI ship that does nothing, at anchor off the starboard side.</summary>
-        static void CreateTargetDummy(GameObject player, Vector3 bowDir)
+        static GameObject CreateTargetDummy(GameObject player, Vector3 bowDir)
         {
             Vector3 starboard = Vector3.Cross(Vector3.up, bowDir).normalized;
             var dummy = CreateAIShip(player, "TargetFrigate", player.transform.position + starboard * DummyDistance, 1);
             dummy.GetComponent<SailingGame.AI.ShipAI>().passive = true;
             dummy.AddComponent<ShipAnchor>();
+            return dummy;
         }
 
         /// <summary>
@@ -1091,8 +1107,11 @@ namespace SailingGame.EditorTools
         /// window that picks the player's ship and the enemy's at the start.
         /// </summary>
         static void BuildShipChoice(GameObject firstShip, SailingGame.AI.BattleManager battle, Vector3 bowDir,
-                                    ShipCamera cam)
+                                    ShipCamera cam, bool validateReferences)
         {
+            var references = validateReferences ? new SceneAssetReferences() : null;
+            if (references != null)
+                foreach (var root in firstShip.scene.GetRootGameObjects()) references.Capture(root);
             var first = Profile;
             var entries = new List<SailingGame.UI.ShipSelectWindow.Entry>
             {
@@ -1123,7 +1142,10 @@ namespace SailingGame.EditorTools
                     enemy1 = e1.GetComponent<SailingGame.AI.ShipAI>(), enemy2 = e2.GetComponent<SailingGame.AI.ShipAI>(),
                     ally = al.GetComponent<SailingGame.AI.ShipAI>(),
                 });
+                if (references != null)
+                    foreach (var instance in new[] { ship, e1, e2, al }) references.Capture(instance);
             }
+            references?.Validate();
             Profile = first;
             battle.waitForShipChoice = true;
             var window = battle.gameObject.AddComponent<SailingGame.UI.ShipSelectWindow>();

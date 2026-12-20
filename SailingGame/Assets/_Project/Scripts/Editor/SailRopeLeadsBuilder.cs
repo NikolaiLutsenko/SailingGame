@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using SailingGame.Combat;
@@ -5,6 +6,7 @@ using SailingGame.Ship;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using Object = UnityEngine.Object;
 
 namespace SailingGame.EditorTools
 {
@@ -15,7 +17,7 @@ namespace SailingGame.EditorTools
     /// </summary>
     public static class SailRopeLeadsBuilder
     {
-        const string OutputPath = "Assets/_Project/Data/Resources/" + SailRopeLeads.ResourceName + ".json";
+        internal const string OutputPath = "Assets/_Project/Data/Resources/" + SailRopeLeads.ResourceName + ".json";
 
         struct Tri { public Vector3 a, b, c; public string name; }
 
@@ -28,20 +30,112 @@ namespace SailingGame.EditorTools
         [MenuItem("SailingGame/Find Sail Rope Leads")]
         public static void Build()
         {
-            var file = new SailRopeLeads.File();
-            foreach (var hull in Object.FindObjectsByType<ShipHull>(FindObjectsInactive.Include, FindObjectsSortMode.InstanceID))
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            if (scene.path != GraphicsTestSceneBuilder.GameScenePath)
+                throw new InvalidOperationException("Open the game scene to update sail rope leads.");
+            GraphicsTestSceneBuilder.UpdateSavedRopeLeads(scene);
+        }
+
+        internal static void BuildFor(UI.ShipSelectWindow window, IReadOnlyDictionary<string, string> sources, bool allShips)
+        {
+            string previous = File.Exists(OutputPath) ? File.ReadAllText(OutputPath) : "";
+            var blocks = ReadBlocks(previous);
+            var result = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            if (!allShips)
+                foreach (var pair in blocks) result.Add(pair.Key, pair.Value.Raw);
+
+            int updated = 0;
+            foreach (var ship in window.ships)
             {
+                var hull = ship.player.GetComponent<ShipHull>();
+                if (!sources.TryGetValue(hull.shipClass, out string source)) continue;
                 var sails = hull.GetComponent<ShipSails>();
-                if (sails == null) continue;
-                string key = SailRopeLeads.KeyOf(hull, sails);
-                if (file.ships.Exists(s => s.key == key)) continue;
-                file.ships.Add(new Finder(hull, sails).Find(key));
+                if (sails == null || sails.sails.Length == 0)
+                    throw new InvalidOperationException($"{hull.shipClass}: no sails in the generated ship.");
+                string input = InputOf(hull, sails, source);
+                if (blocks.TryGetValue(hull.shipClass, out var block) && block.Input == input)
+                    result[hull.shipClass] = block.Raw;
+                else
+                {
+                    var entry = new Finder(hull, sails).Find(SailRopeLeads.KeyOf(hull, sails));
+                    entry.shipClass = hull.shipClass;
+                    entry.input = input;
+                    result[hull.shipClass] = JsonUtility.ToJson(entry, true).Replace("\n", "\n        ");
+                    updated++;
+                }
+                foreach (var instance in new[] { hull, ship.enemy1.GetComponent<ShipHull>(), ship.enemy2.GetComponent<ShipHull>(),
+                    ship.ally.GetComponent<ShipHull>(), window.battle.dummy.GetComponent<ShipHull>() })
+                {
+                    if (instance.shipClass != hull.shipClass || instance.ropeLeadsInput == input) continue;
+                    instance.ropeLeadsInput = input;
+                    EditorSceneManager.MarkSceneDirty(instance.gameObject.scene);
+                }
             }
-            file.ships.Sort((a, b) => string.CompareOrdinal(a.key, b.key));
-            Directory.CreateDirectory(Path.GetDirectoryName(OutputPath));
-            File.WriteAllText(OutputPath, JsonUtility.ToJson(file, true) + "\n");
-            AssetDatabase.ImportAsset(OutputPath);
-            Debug.Log($"[RopeLeads] {file.ships.Count} ship models -> {OutputPath}");
+
+            string text = "{\n    \"ships\": [\n        " + string.Join(",\n        ", result.Values) + "\n    ]\n}\n";
+            if (text != previous)
+            {
+                string temp = OutputPath + ".tmp";
+                File.WriteAllText(temp, text);
+                if (File.Exists(OutputPath)) File.Replace(temp, OutputPath, null);
+                else File.Move(temp, OutputPath);
+                AssetDatabase.ImportAsset(OutputPath, ImportAssetOptions.ForceSynchronousImport);
+            }
+            Debug.Log($"[RopeLeads] {updated} updated, {result.Count} ship models");
+        }
+
+        static string InputOf(ShipHull hull, ShipSails sails, string source)
+        {
+            var hash = new Hash128();
+            hash.Append(source);
+            var toShip = hull.transform.worldToLocalMatrix;
+            foreach (var sail in sails.sails)
+            {
+                hash.Append(sail.name);
+                hash.Append((int)sail.kind);
+                hash.Append(sail.w1);
+                hash.Append(sail.footBelly);
+                hash.Append(new[] { sail.p0, sail.p1, sail.p2, sail.p3 });
+                if (sail.frame != null)
+                {
+                    var frame = toShip * sail.frame.localToWorldMatrix;
+                    hash.Append(ref frame);
+                }
+            }
+            return hash.ToString();
+        }
+
+        // Keep each unchanged JSON object verbatim, including its original numeric formatting.
+        static Dictionary<string, (string Input, string Raw)> ReadBlocks(string text)
+        {
+            var blocks = new Dictionary<string, (string, string)>(StringComparer.Ordinal);
+            if (text.Length == 0) return blocks;
+            int property = text.IndexOf("\"ships\"", StringComparison.Ordinal);
+            int array = property >= 0 ? text.IndexOf('[', property) : -1;
+            if (array < 0) throw new InvalidDataException("SailRopeLeads.json has no ships array.");
+            int depth = 0, start = 0;
+            bool quoted = false, escaped = false;
+            for (int i = array + 1; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (quoted)
+                {
+                    if (escaped) escaped = false;
+                    else if (c == '\\') escaped = true;
+                    else if (c == '"') quoted = false;
+                    continue;
+                }
+                if (c == '"') quoted = true;
+                else if (c == '{' && depth++ == 0) start = i;
+                else if (c == '}' && --depth == 0)
+                {
+                    string raw = text.Substring(start, i - start + 1);
+                    var entry = JsonUtility.FromJson<SailRopeLeads.ShipLeads>(raw);
+                    if (!string.IsNullOrEmpty(entry.shipClass)) blocks.Add(entry.shipClass, (entry.input, raw));
+                }
+                else if (c == ']' && depth == 0) return blocks;
+            }
+            throw new InvalidDataException("SailRopeLeads.json has an incomplete ships array.");
         }
 
         class Finder
@@ -76,6 +170,7 @@ namespace SailingGame.EditorTools
                     for (int i = 0; i < v.Length; i++) v[i] = m.MultiplyPoint3x4(v[i]);
                     for (int s = 0; s < mf.sharedMesh.subMeshCount; s++)
                     {
+                        if (mf.sharedMesh.GetTopology(s) != MeshTopology.Triangles) continue;
                         string mat = s < mats.Length && mats[s] != null ? mats[s].name : "";
                         if (mat.Contains("Rope") || mat.Contains("Sail") || mat.Contains("Glass") || mat == "Iron") continue;   // Iron: anchors, guns
                         var idx = mf.sharedMesh.GetTriangles(s);

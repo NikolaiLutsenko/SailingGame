@@ -17,6 +17,8 @@ namespace SailingGame.UI
         static SettingsWindow instance;
         static readonly string[] OnOff = { "Вимк", "Увімк" };
         static readonly string[] FrameRateNames = { "30 FPS", "60 FPS", "90 FPS", "120 FPS", "Без обмеження" };
+        static readonly int[] QualityPresets = { GraphicsPresets.Low, GraphicsPresets.Medium, GraphicsPresets.AboveMedium, GraphicsPresets.High };
+        static readonly string[] QualityNames = System.Array.ConvertAll(QualityPresets, preset => GraphicsPresets.Get(preset).Name);
         static readonly string[] AntiAliasingNames = { "Вимк", "SMAA", "2×", "4×" };
         static readonly string[] TextureNames = { "1K", "2K", "4K" };
         static readonly string[] AnisoNames = { "Вимк", "2×", "4×", "8×", "16×" };
@@ -193,7 +195,7 @@ namespace SailingGame.UI
         {
             switch (t)
             {
-                case Graphics: return 13f * step + rowH;   // 14 rows
+                case Graphics: return (GameSettings.BuildQuality == GraphicsPresets.Free ? 14f : 2f) * step + rowH;
                 case Audio: return rowH;
                 case Play: return 4f * (rowH + 46f);       // four rows with their hints
                 case ControlsTab: return 2f * step + Mathf.Max(GuideHeight(false, inner), GuideHeight(true, inner));
@@ -247,6 +249,19 @@ namespace SailingGame.UI
             at = GameSettings.VSync ? 1 : 0;
             pick = Choice(row, "Вертикальна синхронізація", OnOff, at);
             if (pick != at) GameSettings.VSync = pick == 1;
+
+            row.y += step;
+            int buildQuality = GameSettings.BuildQuality;
+            if (GraphicsPresets.IsPreset(buildQuality))
+            {
+                GUI.Label(Right(row, "Якість"), GraphicsPresets.Get(buildQuality).Name, value);
+                return;
+            }
+
+            at = System.Array.IndexOf(QualityPresets, GameSettings.CurrentGraphicsPreset);
+            pick = Choice(row, "Якість", QualityNames, at, nameWidth: 72f);
+            if (pick != at) GameSettings.SelectGraphicsPreset(QualityPresets[pick]);
+            if (buildQuality == GraphicsPresets.PresetsOnly) return;
 
             row.y += step;
             at = System.Array.IndexOf(GameSettings.AntiAliasingLevels, GameSettings.AntiAliasing);
@@ -405,18 +420,17 @@ namespace SailingGame.UI
         }
 
         /// <summary>The row's name on the left; returns the place for its control.</summary>
-        Rect Right(Rect row, string name)
+        Rect Right(Rect row, string name, float nameWidth = 240f)
         {
-            const float nameW = 240f;
-            GUI.Label(new Rect(row.x, row.y, nameW, row.height), name, label);
-            return new Rect(row.x + nameW, row.y, row.width - nameW, row.height);
+            GUI.Label(new Rect(row.x, row.y, nameWidth, row.height), name, label);
+            return new Rect(row.x + nameWidth, row.y, row.width - nameWidth, row.height);
         }
 
         /// <summary>A row of buttons, one of them chosen; returns the index chosen now.</summary>
-        int Choice(Rect row, string name, string[] options, int current)
+        int Choice(Rect row, string name, string[] options, int current, float nameWidth = 240f)
         {
             const float gap = 6f;
-            var r = Right(row, name);
+            var r = Right(row, name, nameWidth);
             float bw = (r.width - gap * (options.Length - 1)) / options.Length;
             for (int i = 0; i < options.Length; i++)
                 if (PadNav.Button(new Rect(r.x + i * (bw + gap), r.y, bw, r.height), options[i], i == current ? chosen : button)) current = i;
