@@ -45,7 +45,8 @@ s.tops()
 s.stays(bow_y=-27.5, rail_z=11)
 s.running(quarter=(4.9, 28.3, 10.0))
 s.fore_and_aft([("ForeStaysail", 7, "Fore", False), ("Jib", 6, "Fore", False), ("FlyingJib", 5, "Fore", False),
-                ("MainTopmastStaysail", 127, "Main", True), ("MizzenStaysail", 129, "Mizzen", True)])
+                ("MainStaysail", 118, "Main", True), ("MainTopmastStaysail", 127, "Main", True), ("MainTopgallantStaysail", 128, "Main", True),
+                ("MizzenStaysail", 129, "Mizzen", True), ("MizzenTopmastStaysail", 119, "Mizzen", True)], cloth=True)
 s.rudder({1, 2}, irons={1}, head_z=4.3)
 # The model's wheel stands under the poop, 1.9 m high. Ours stands before it, over the after end of the gratings
 posts = s.wheel(11.2, lambda p: p.src == 23 and 14.1 < p.c.y < 15.3 and abs(p.c.x) < .7 and p.a.z > 6.1 and p.b.z < 8.3, floor=6.2)

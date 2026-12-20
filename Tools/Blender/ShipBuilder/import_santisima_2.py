@@ -347,7 +347,11 @@ def part(srcs, n, y0, y1, z0, z1):
 
 
 ROPE = our_mat("Rope")
-sail_parts = {p.src: verts_of(p) for p in parts if p.src in SAIL_SRC}
+# the canvas alone (#280): the sheets lie in the sails' own meshes, a rope's faces are narrow
+sail_cloth = {}
+for p in parts:
+    if p.src in SAIL_SRC:
+        sail_cloth.setdefault(p.src, []).extend(v for f in p.faces if min((a[0] - b[0]).length for a, b in zip(f, f[1:] + f[:1])) > .16 for v, _ in f)
 for p in parts:
     if p.src in SAIL_SRC:
         p.done = True
@@ -708,15 +712,24 @@ for ob, half, mn in YARD_OB:
 
 
 # ---------------------------------------------------------------- our fore-and-aft sails, on the corners of the model's own
+def stay_corner(vs):
+    """The fore corner on the stay: of a four-cornered staysail the upper one (the farthest over the line from the lower one to the head)"""
+    low, head = max(vs, key=lambda v: -v.y - v.z), max(vs, key=lambda v: v.z)
+    d = (head - low).normalized()
+    over = lambda v: (v.z - low.z) * d.y - (v.y - low.y) * d.z
+    top = max(vs, key=over)
+    return top if over(top) > .5 else low
+
+
 def corners(k):
-    vs = [v + OFF for v in sail_parts[k]]
-    fy = min(v.y for v in vs)
-    tack = max((v for v in vs if v.y < fy + .6), key=lambda v: v.z) if k >= 75 else min(vs, key=lambda v: v.y)
+    vs = [v + OFF for v in sail_cloth[k]]
+    tack = stay_corner(vs) if k >= 75 else min(vs, key=lambda v: v.y)
     return [Vector((0, v.y, v.z)) for v in (tack, max(vs, key=lambda v: v.z), max(vs, key=lambda v: v.y * .5 - v.z))]
 
 
 for n, k, mn in (("ForeStaysail", 65, "Fore"), ("Jib", 41, "Fore"), ("FlyingJib", 40, "Fore"),
-                 ("MainTopmastStaysail", 75, "Main"), ("MizzenStaysail", 77, "Mizzen")):
+                 ("MainStaysail", 78, "Main"), ("MainTopmastStaysail", 75, "Main"), ("MainTopgallantStaysail", 79, "Main"),
+                 ("MizzenStaysail", 77, "Mizzen"), ("MizzenTopmastStaysail", 76, "Mizzen")):
     c = corners(k)
     RIG["sails"].append({"name": n, "kind": "Staysail", "mast": mn, "p": sum(map(v3, c), [])})
     print("[sail]", n, *map(v3, c))

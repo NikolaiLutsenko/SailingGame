@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.IO;
 using SailingGame.Ship;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -107,12 +108,18 @@ namespace SailingGame.EditorTools
         }
 
         /// <summary>Remakes every "_LOD1" / "_LOD2" copy under the ship from its LOD0 part. Returns how many.</summary>
-        public static int Apply(GameObject ship, string generatedFolder)
+        public static int Apply(GameObject ship, string generatedFolder, bool reuse = false)
         {
             if (ship.GetComponentInChildren<LODGroup>(true) == null) return 0;
+            string indexPath = "Library/ShipLods-" + GeneratedAssets.GuidFor(generatedFolder) + ".json";
+            var previous = reuse ? ReadCache(indexPath) : new Dictionary<string, string>();
+            File.Delete(indexPath);
             var made = new List<Mesh>();
             var filters = new List<MeshFilter>();
+            var keys = new Dictionary<Mesh, string>();
+            var sources = new Dictionary<Mesh, string>();
             long before = 0, after = 0;
+            int reused = 0;
             var cache = new Dictionary<(Mesh, bool), Mesh>();   // (LOD0 mesh, is LOD1) -> the copy; a file for each level, also when both are whole (one file shared by both lost Hull_LOD2)
             foreach (var mf in ship.GetComponentsInChildren<MeshFilter>(true))
             {
@@ -127,8 +134,21 @@ namespace SailingGame.EditorTools
                 // (a second run would read its own copies)
                 bool first = n.EndsWith("_LOD1");
                 float share = ShareOf(n.Substring(0, k), first, Triangles(src));
-                if (!cache.TryGetValue((src, first), out var mesh))
-                    cache[(src, first)] = mesh = Simplified(src, share, n);
+                var identity = (src, first);
+                if (!cache.TryGetValue(identity, out var mesh))
+                {
+                    if (!sources.TryGetValue(src, out string fingerprint))
+                        sources[src] = fingerprint = MeshInput(src);
+                    string key = n + ":" + System.BitConverter.SingleToInt32Bits(share) + ":" + fingerprint;
+                    if (previous.TryGetValue(key, out string path) &&
+                        Path.GetFileNameWithoutExtension(path) == n &&
+                        path.StartsWith(generatedFolder + "/Lods/", System.StringComparison.Ordinal))
+                        mesh = AssetDatabase.LoadAssetAtPath<Mesh>(path);
+                    if (mesh != null) reused++;
+                    else mesh = Simplified(src, share, n);
+                    cache[identity] = mesh;
+                    if (mesh != null) keys[mesh] = key;
+                }
                 if (mesh == null) continue;
                 if (old != null) before += Triangles(old);   // (a copy whose file is gone is made again too)
                 after += Triangles(mesh);
@@ -149,10 +169,56 @@ namespace SailingGame.EditorTools
             foreach (var m in made) if (!unique.Contains(m)) unique.Add(m);
             var savedList = new List<Mesh>(unique);
             GeneratedAssets.SaveMeshes(savedList, generatedFolder + "/Lods");
+            var index = new LodIndex();
+            for (int i = 0; i < unique.Count; i++)
+                index.entries.Add(new LodEntry { key = keys[unique[i]], path = AssetDatabase.GetAssetPath(savedList[i]) });
+            File.WriteAllText(indexPath, JsonUtility.ToJson(index));
             for (int i = 0; i < made.Count; i++) filters[i].sharedMesh = savedList[unique.IndexOf(made[i])];
             foreach (var g in ship.GetComponentsInChildren<LODGroup>(true)) g.RecalculateBounds();
-            Debug.Log($"[LodRemesh] {ship.name}: {made.Count} copies, {before / 1000}k -> {after / 1000}k triangles (UV-safe)");
+            Debug.Log($"[LodRemesh] {ship.name}: {made.Count} copies, {reused} cached meshes, {before / 1000}k -> {after / 1000}k triangles (UV-safe)");
             return made.Count;
+        }
+
+        [System.Serializable] sealed class LodIndex { public List<LodEntry> entries = new List<LodEntry>(); }
+        [System.Serializable] sealed class LodEntry { public string key, path; }
+
+        static Dictionary<string, string> ReadCache(string path)
+        {
+            var result = new Dictionary<string, string>();
+            if (!File.Exists(path)) return result;
+            try
+            {
+                var index = JsonUtility.FromJson<LodIndex>(File.ReadAllText(path));
+                if (index?.entries != null)
+                    foreach (var entry in index.entries)
+                        if (!string.IsNullOrEmpty(entry.key) && !string.IsNullOrEmpty(entry.path))
+                            result[entry.key] = entry.path;
+            }
+            catch (System.ArgumentException) { result.Clear(); }
+            return result;
+        }
+
+        static string MeshInput(Mesh mesh)
+        {
+            var hash = new Hash128();
+            hash.Append(mesh.vertices);
+            hash.Append(mesh.normals);
+            hash.Append(mesh.tangents);
+            hash.Append(mesh.colors32);
+            var uvs = new List<Vector4>();
+            for (int channel = 0; channel < 4; channel++)
+            {
+                mesh.GetUVs(channel, uvs);
+                hash.Append(uvs.Count);
+                if (uvs.Count > 0) hash.Append(uvs);
+            }
+            for (int i = 0; i < mesh.subMeshCount; i++)
+            {
+                var indices = mesh.GetIndices(i);
+                hash.Append(indices.Length);
+                if (indices.Length > 0) hash.Append(indices);
+            }
+            return hash.ToString();
         }
 
         const float Lod1Share = 0.3f, Lod2Share = 0.08f;
@@ -242,6 +308,7 @@ namespace SailingGame.EditorTools
             one.SetIndices(tri, MeshTopology.Triangles, 0);
             float area = Area(one.vertices, tri);
             int[] result = full;
+            var surface = new Surface(one.vertices, tri);
             try
             {
                 MeshLodUtility.GenerateMeshLods(one, Levels);
@@ -263,6 +330,12 @@ namespace SailingGame.EditorTools
                     if (idx.Length == 0) continue;
                     float ratio = area > 1e-6f ? Area(v, idx) / area : 1f;
                     if (ratio > 1.5f) continue;
+                    float stray = surface.WorstStray(v, idx);
+                    if (stray > StrayArea)
+                    {
+                        Debug.Log($"[LodRemesh] {label}: level {l} ({idx.Length / 3} triangles) refused, {stray:F1} m2 of one triangle off the surface");
+                        continue;
+                    }
                     if (ratio < 0.6f) { if (ratio >= 0.3f && fallback == null) fallback = idx; continue; }
                     fallback = idx;
                     break;
@@ -276,6 +349,90 @@ namespace SailingGame.EditorTools
             }
             finally { Object.DestroyImmediate(one); }
             return result;
+        }
+
+        // A level may keep its area and still lay one triangle across the waist: a dark wedge from afar (#281, 2026-12-20).
+        // Off the surface by more than this (under a pixel at LOD2's 500 m), over more of one triangle than StrayArea
+        const float StrayFrom = 0.3f, StrayArea = 1f;
+
+        /// <summary>The real surface in a grid: is there any of it within StrayFrom of a point?</summary>
+        sealed class Surface
+        {
+            const float Cell = 0.6f;
+            const int Steps = 8;   // samples along a triangle's side
+            readonly Vector3[] v;
+            readonly int[] idx;
+            readonly Dictionary<Vector3Int, List<int>> cells = new Dictionary<Vector3Int, List<int>>();
+
+            public Surface(Vector3[] v, int[] idx)
+            {
+                this.v = v; this.idx = idx;
+                var pad = Vector3.one * StrayFrom;
+                for (int i = 0; i + 2 < idx.Length; i += 3)
+                {
+                    Vector3 a = v[idx[i]], b = v[idx[i + 1]], c = v[idx[i + 2]];
+                    var lo = CellOf(Vector3.Min(a, Vector3.Min(b, c)) - pad);
+                    var hi = CellOf(Vector3.Max(a, Vector3.Max(b, c)) + pad);
+                    for (int x = lo.x; x <= hi.x; x++)
+                        for (int y = lo.y; y <= hi.y; y++)
+                            for (int z = lo.z; z <= hi.z; z++)
+                            {
+                                var k = new Vector3Int(x, y, z);
+                                if (!cells.TryGetValue(k, out var list)) cells[k] = list = new List<int>();
+                                list.Add(i);
+                            }
+                }
+            }
+
+            static Vector3Int CellOf(Vector3 p) => Vector3Int.FloorToInt(p / Cell);
+
+            /// <summary>The largest area (m2) of one triangle that lies off the surface.</summary>
+            public float WorstStray(Vector3[] w, int[] tris)
+            {
+                float worst = 0f;
+                for (int i = 0; i + 2 < tris.Length; i += 3)
+                {
+                    Vector3 a = w[tris[i]], ab = w[tris[i + 1]] - a, ac = w[tris[i + 2]] - a;
+                    float area = Vector3.Cross(ab, ac).magnitude * 0.5f;
+                    if (area <= StrayArea || area <= worst) continue;
+                    int off = 0, all = 0;
+                    for (int p = 0; p < Steps; p++)
+                        for (int q = 0; p + q < Steps; q++, all++)
+                            if (!Near(a + ab * ((p + 1f / 3f) / Steps) + ac * ((q + 1f / 3f) / Steps))) off++;
+                    worst = Mathf.Max(worst, area * off / all);
+                }
+                return worst;
+            }
+
+            bool Near(Vector3 p)
+            {
+                if (!cells.TryGetValue(CellOf(p), out var list)) return false;
+                foreach (int i in list)
+                    if ((Closest(p, v[idx[i]], v[idx[i + 1]], v[idx[i + 2]]) - p).sqrMagnitude <= StrayFrom * StrayFrom) return true;
+                return false;
+            }
+
+            // the nearest point of a triangle (Ericson, Real-Time Collision Detection, 5.1.5)
+            static Vector3 Closest(Vector3 p, Vector3 a, Vector3 b, Vector3 c)
+            {
+                Vector3 ab = b - a, ac = c - a, ap = p - a;
+                float d1 = Vector3.Dot(ab, ap), d2 = Vector3.Dot(ac, ap);
+                if (d1 <= 0f && d2 <= 0f) return a;
+                Vector3 bp = p - b;
+                float d3 = Vector3.Dot(ab, bp), d4 = Vector3.Dot(ac, bp);
+                if (d3 >= 0f && d4 <= d3) return b;
+                float vc = d1 * d4 - d3 * d2;
+                if (vc <= 0f && d1 >= 0f && d3 <= 0f) return a + ab * (d1 / Mathf.Max(d1 - d3, 1e-12f));
+                Vector3 cp = p - c;
+                float d5 = Vector3.Dot(ab, cp), d6 = Vector3.Dot(ac, cp);
+                if (d6 >= 0f && d5 <= d6) return c;
+                float vb = d5 * d2 - d1 * d6;
+                if (vb <= 0f && d2 >= 0f && d6 <= 0f) return a + ac * (d2 / Mathf.Max(d2 - d6, 1e-12f));
+                float va = d3 * d6 - d5 * d4;
+                if (va <= 0f && d4 - d3 >= 0f && d5 - d6 >= 0f) return b + (c - b) * ((d4 - d3) / Mathf.Max(d4 - d3 + (d5 - d6), 1e-12f));
+                float sum = va + vb + vc;
+                return sum > 1e-12f ? a + ab * (vb / sum) + ac * (vc / sum) : a;
+            }
         }
 
         static float Area(Vector3[] v, int[] idx)

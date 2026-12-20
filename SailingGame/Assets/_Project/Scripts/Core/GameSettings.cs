@@ -73,6 +73,10 @@ namespace SailingGame.Core
         static int islandCoarseness = 1;
         static int shipMirror = DefaultShipMirror, islandMirror = DefaultIslandMirror;
         static int smokeQuality = HighSmoke, smokeMirror = SmokeMirrorFull, shadowQuality = DefaultShadowQuality;
+        const string BuildPresetKey = "Settings.BuildGraphicsPreset";
+        public static int BuildQuality { get; private set; }
+        public static bool AllowsGraphicsPreset(int number) => GraphicsPresets.IsPreset(number) &&
+            (!GraphicsPresets.IsPreset(BuildQuality) || BuildQuality == number);
 
         public static float Volume
         {
@@ -239,6 +243,79 @@ namespace SailingGame.Core
             Report();
         }
 
+        public static int CurrentGraphicsPreset
+        {
+            get
+            {
+                for (int number = GraphicsPresets.Medium; number <= GraphicsPresets.Low; number++)
+                {
+                    var preset = GraphicsPresets.Get(number);
+                    bool low = number == GraphicsPresets.Low;
+                    int mirror = low ? 0 : 2;
+                    if (antiAliasing == preset.Aa && textureSize == preset.Textures && seaAniso == preset.Sea &&
+                        restAniso == preset.OtherAniso && shadowQuality == preset.Shadows && smokeMirror == preset.SmokeReflection &&
+                        rippleReach == 300f && shipMirror == mirror && islandMirror == mirror &&
+                        smokeQuality == (low ? LowSmoke : HighSmoke) && showCrew == !low &&
+                        islandCoarseness == (number == GraphicsPresets.Medium || low ? 3 : 1))
+                        return number;
+                }
+                return GraphicsPresets.Free;
+            }
+        }
+
+        public static void SelectGraphicsPreset(int number)
+        {
+            if (!AllowsGraphicsPreset(number)) return;
+            SetGraphicsPresetValues(number);
+            if (BuildQuality == GraphicsPresets.Free)
+            {
+                PlayerPrefs.SetInt(AntiAliasingKey, antiAliasing);
+                PlayerPrefs.SetInt(TextureKey, textureSize);
+                PlayerPrefs.SetInt(SeaAnisoKey, seaAniso);
+                PlayerPrefs.SetInt(RestAnisoKey, restAniso);
+                PlayerPrefs.SetInt(ShadowQualityKey, shadowQuality);
+                PlayerPrefs.SetInt(SmokeQualityKey, smokeQuality);
+                PlayerPrefs.SetInt(SmokeMirrorKey, smokeMirror);
+                PlayerPrefs.SetInt(ShipMirrorKey, shipMirror);
+                PlayerPrefs.SetInt(IslandMirrorKey, islandMirror);
+                PlayerPrefs.SetInt(IslandKey, islandCoarseness);
+                PlayerPrefs.SetInt(ShowCrewKey, showCrew ? 1 : 0);
+                PlayerPrefs.SetFloat(RippleKey, rippleReach);
+            }
+            else if (BuildQuality == GraphicsPresets.PresetsOnly)
+                PlayerPrefs.SetInt(BuildPresetKey, number);
+
+            ApplyTextures();
+            ApplyToScene();
+            World.IslandMap.Instance?.ApplyPixelError();
+            Combat.GunSmoke.Instance?.ApplySmokeQuality();
+            Combat.GunSmoke.Instance?.ApplySmokeMirror();
+        }
+
+        static void SetGraphicsPresetValues(int number)
+        {
+            var preset = GraphicsPresets.Get(number);
+            bool low = number == GraphicsPresets.Low;
+            antiAliasing = preset.Aa;
+            textureSize = preset.Textures;
+            seaAniso = preset.Sea;
+            restAniso = preset.OtherAniso;
+            rippleReach = 300f;
+            shipMirror = islandMirror = low ? 0 : 2;
+            shadowQuality = preset.Shadows;
+            smokeQuality = low ? LowSmoke : HighSmoke;
+            smokeMirror = preset.SmokeReflection;
+            islandCoarseness = number == GraphicsPresets.Medium || low ? 3 : 1;
+            showCrew = !low;
+        }
+
+        static int InitialBuildPreset()
+        {
+            if (GraphicsPresets.IsPreset(BuildQuality)) return BuildQuality;
+            int saved = PlayerPrefs.GetInt(BuildPresetKey, GraphicsPresets.Medium);
+            return GraphicsPresets.IsPreset(saved) ? saved : GraphicsPresets.Medium;
+        }
+
         // Into both logs: a frame time in perf.log means nothing without these
         static void Report()
         {
@@ -258,10 +335,19 @@ namespace SailingGame.Core
         static void Load()
         {
             var args = Environment.GetCommandLineArgs();
+            BuildQuality = GraphicsPresets.Free;
+            var buildQuality = Application.isEditor ? null : Resources.Load<TextAsset>(GraphicsPresets.ResourceName);
+            if (buildQuality != null && int.TryParse(buildQuality.text, out int mode) &&
+                (mode == GraphicsPresets.PresetsOnly || GraphicsPresets.IsPreset(mode)))
+                BuildQuality = mode;
+#if SAILINGGAME_SHADER_PRESET_CHECK
+            BuildQuality = GraphicsPresets.Medium;
+#endif
             capture = Array.Exists(args, a => a.StartsWith("-capture"));
             ignored = capture || Array.Exists(args, a => a == "-arena");
             if (ignored)
             {
+                if (BuildQuality != GraphicsPresets.Free) SetGraphicsPresetValues(InitialBuildPreset());
                 ApplySmokeLaunchOptions(args);
                 return;
             }
@@ -282,7 +368,7 @@ namespace SailingGame.Core
             smokeQuality = OneOf(SmokeQualityLevels, PlayerPrefs.GetInt(SmokeQualityKey, HighSmoke), HighSmoke);
             shadowQuality = OneOf(ShadowQualityLevels, PlayerPrefs.GetInt(ShadowQualityKey, DefaultShadowQuality), DefaultShadowQuality);
             smokeMirror = OneOf(ShipMirrorLevels, PlayerPrefs.GetInt(SmokeMirrorKey, shipMirror), SmokeMirrorFull);
-            if (!PlayerPrefs.HasKey(SmokeMirrorKey))
+            if (BuildQuality == GraphicsPresets.Free && !PlayerPrefs.HasKey(SmokeMirrorKey))
             {
                 PlayerPrefs.SetInt(SmokeMirrorKey, smokeMirror);
                 PlayerPrefs.Save();
@@ -291,11 +377,46 @@ namespace SailingGame.Core
             shipPanelScale = Mathf.Clamp(PlayerPrefs.GetFloat(ShipPanelKey, 1f), ShipPanelMin, ShipPanelMax);
             minimapScale = Mathf.Clamp(PlayerPrefs.GetFloat(MinimapKey, 1f), ShipPanelMin, ShipPanelMax);
             enemyPanelScale = Mathf.Clamp(PlayerPrefs.GetFloat(EnemyPanelKey, 1f), ShipPanelMin, ShipPanelMax);
+            if (BuildQuality != GraphicsPresets.Free)
+            {
+                int number = InitialBuildPreset();
+                SetGraphicsPresetValues(number);
+                Debug.Log($"[Build Quality] mode {BuildQuality}, preset {number} ({GraphicsPresets.Get(number).Name})");
+            }
+#if SAILINGGAME_SHADER_DIAGNOSTICS
+            if (!ApplyDiagnosticGraphicsPreset(args)) return;
+#endif
 #if UNITY_EDITOR
             RestoreOnExit();
 #endif
             ApplyTextures();
         }
+
+#if SAILINGGAME_SHADER_DIAGNOSTICS
+        static bool ApplyDiagnosticGraphicsPreset(string[] args)
+        {
+            int at = Array.IndexOf(args, "-graphicsPreset");
+#if SAILINGGAME_SHADER_PRESET_CHECK
+            const int lastAvailablePreset = 1;
+#else
+            const int lastAvailablePreset = 4;
+            if (at < 0) return true;
+#endif
+            int number = 1;
+            if (at >= 0 && (at + 1 >= args.Length || !int.TryParse(args[at + 1], out number) ||
+                number < 1 || number > lastAvailablePreset))
+            {
+                Debug.LogError($"[Shader Diagnostics] -graphicsPreset supports 1–{lastAvailablePreset} in this build.");
+                Application.Quit(2);
+                return false;
+            }
+
+            SetGraphicsPresetValues(number);
+            vsync = false;
+            Debug.Log($"[Shader Diagnostics] graphics preset {number} ({GraphicsPresets.Get(number).Name}), shadow atlas {ShadowAtlas[shadowQuality]}");
+            return true;
+        }
+#endif
 
         static void ApplySmokeLaunchOptions(string[] args)
         {
@@ -389,6 +510,8 @@ namespace SailingGame.Core
         /// quality's forced level of the rest does not change it.</summary>
         public static void ApplySeaAniso(int level)
         {
+            if (!GraphicsPresets.AllowsSeaAnisotropy(BuildQuality, level))
+                level = GraphicsPresets.Get(InitialBuildPreset()).Sea;
             int k = Mathf.Max(0, Array.IndexOf(AnisoLevels, level));
             for (int i = 0; i < SeaAnisoKeywords.Length; i++)
                 if (i == k) Shader.EnableKeyword(SeaAnisoKeywords[i]); else Shader.DisableKeyword(SeaAnisoKeywords[i]);

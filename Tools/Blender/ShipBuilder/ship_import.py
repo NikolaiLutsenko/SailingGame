@@ -112,10 +112,20 @@ def build_mesh(name, faces, inv=Matrix(), smooth=40):
     return me
 
 
-class Ship:
-    """One model on its way. sails, shrouds, nets, guns, standing / running (ropes), spars: sets of source numbers; the rest is the hull's."""
+def stay_corner(vs):
+    """The fore corner on the stay: of a four-cornered staysail the upper one (the farthest over the line from the lower one to the head)"""
+    low, head = max(vs, key=lambda v: -v.y - v.z), max(vs, key=lambda v: v.z)
+    d = (head - low).normalized()
+    over = lambda v: (v.z - low.z) * d.y - (v.y - low.y) * d.z
+    top = max(vs, key=over)
+    return top if over(top) > .5 else low
 
-    def __init__(s, src, ours, out, name, prefix, cx, oy, wl, mat_names, sails, shrouds, nets, guns, standing, running, spars, skip=(), number=None):
+
+class Ship:
+    """One model on its way. sails, shrouds, nets, guns, standing / running (ropes), spars: sets of source numbers; the rest is the hull's.
+    scale: the model is made this much larger first, every other number is in the enlarged frame."""
+
+    def __init__(s, src, ours, out, name, prefix, cx, oy, wl, mat_names, sails, shrouds, nets, guns, standing, running, spars, skip=(), number=None, scale=1):
         s.ours_path, s.out, s.name, s.prefix, s.cx = ours, out, name, prefix, cx
         s.off = Vector((-cx, -oy, -wl))
         s.tex = os.path.join(out, "textures")
@@ -129,6 +139,12 @@ class Ship:
         bpy.context.view_layer.update()
         number = number or (lambda o: int(o.name.split("_")[-1]))
         s.src = {number(o): o for o in bpy.data.objects if o.type == "MESH"}
+        if scale != 1:
+            for o in s.src.values():
+                w = Matrix.Scale(scale, 4) @ o.matrix_world
+                o.parent = None
+                o.matrix_world = w
+            bpy.context.view_layer.update()
         first = set(bpy.data.objects)
         bpy.ops.import_scene.gltf(filepath=ours)
         bpy.context.view_layer.update()
@@ -147,11 +163,12 @@ class Ship:
         s.rig = {"masts": [], "sails": [], "ropes": [], "cannons": [], "rudder": "Rudder"}
         s._split(set(skip))
         s._sides()
-        s.sail_parts = defaultdict(list)
+        s.sail_parts, s.sail_cloth = defaultdict(list), defaultdict(list)
         for p in s.parts:
             if p.src in s.SAILS:
                 p.done = True
                 s.sail_parts[p.src] += verts_of(p)
+                s.sail_cloth[p.src] += [v for f in p.faces if min((a[0] - b[0]).length for a, b in zip(f, f[1:] + f[:1])) > .16 for v, _ in f]
 
     # ------------------------------------------------------------ materials: one per picture
     def _mat_of(s, o):
@@ -384,22 +401,26 @@ class Ship:
         print("[guns] per side", {r[0]: len(r[3]) for r in rows}, "all", len(s.rig["cannons"]), "full, with men", crews)
 
     # ------------------------------------------------------------ masts and yards
-    def masts(s, masts, yards, boom_srcs, deck_y, yardarm_z=20):
+    def masts(s, masts, yards, boom_srcs, deck_y, yardarm_z=20, boom_n=()):
         """masts: name -> y (the belt on deck), lower (the lower mast's part), top / cross (z of the top's gear, of the crosstrees'),
         pole (a source whose highest part near the mast is its truck). yards: (node, sources, z from, z to). yardarm_z: running ropes
-        that reach over it away from the masts hung on the yards."""
+        that reach over it away from the masts hung on the yards. boom_n: the studding-sail booms lie in the yards' own meshes - their
+        parts by the number of faces."""
         s.MASTS, cx = masts, s.cx
         for M in masts.values():
             M["deck"] = max(s.deck_z(M["y"][1] + d, cx + x) for d in (0, .6) for x in (-1.3, 1.3))      # (beside the mast: a hatch may lie right abaft it)
         s.rig["deck_z"] = round(s.deck_z(deck_y) + s.off.z, 3)
         print("[decks] at the masts", {k: round(M["deck"], 2) for k, M in masts.items()}, "deck_z", s.rig["deck_z"])
         info, booms = {}, {}
+
+        def is_boom(p):
+            return p.src in boom_srcs or p.n in boom_n
         for n, srcs, z0, z1 in yards:
             ps = [p for p in s.parts if p.src in srcs and z0 <= p.c.z <= z1]
             spar = max((p for p in ps if p.a.x < cx < p.b.x), key=lambda p: p.b.x - p.a.x)
             ps = [p for p in ps if abs(p.c.z - spar.c.z) < 1.3]       # (the lifts' upper blocks are the mast's)
-            half = max(p.b.x for p in ps if p.src not in boom_srcs) - cx       # (the yardarms are parts of their own)
-            booms[n] = {id(p) for p in ps if p.src in boom_srcs}
+            half = max(p.b.x for p in ps if not is_boom(p)) - cx       # (the yardarms are parts of their own)
+            booms[n] = {id(p) for p in ps if is_boom(p)}
             # the footropes under the yard (the lifts are made anew: they follow the yard)
             ps += [p for p in s.parts if p.src in s.ROPES and not (p.n == 8 and (p.b - p.a).length > 3) and (p.b - p.a).length < 16
                    and abs(p.c.y - spar.c.y) < 1.2 and spar.c.z - 2.8 < p.c.z < spar.c.z + .8]
@@ -697,12 +718,12 @@ class Ship:
             s.node("Running_" + ob.name, faces)
             s.rig["ropes"].append({"object": "Running_" + ob.name, "yard": ob.name, "mast": mn, "mast_b": mb or "", "ends": ends})
 
-    def fore_and_aft(s, sails):
-        """Our own fore-and-aft sails on the corners of the model's: (name, source, mast, does it have four corners)."""
+    def fore_and_aft(s, sails, cloth=False):
+        """Our own fore-and-aft sails on the corners of the model's: (name, source, mast, does it have four corners). cloth: the sheets
+        lie in the sails' own meshes - the corners come from the canvas alone (a rope's faces are narrow), not from a sheet's end."""
         for n, k, mn, quad in sails:
-            vs = [v + s.off for v in s.sail_parts[k]]
-            fy = min(v.y for v in vs)
-            tack = max((v for v in vs if v.y < fy + .6), key=lambda v: v.z) if quad else min(vs, key=lambda v: v.y)
+            vs = [v + s.off for v in (s.sail_cloth[k] if cloth else s.sail_parts[k])]
+            tack = (stay_corner(vs) if cloth else max((v for v in vs if v.y < min(w.y for w in vs) + .6), key=lambda v: v.z)) if quad else min(vs, key=lambda v: v.y)
             c = [Vector((0, v.y, v.z)) for v in (tack, max(vs, key=lambda v: v.z), max(vs, key=lambda v: v.y * .5 - v.z))]
             s.rig["sails"].append({"name": n, "kind": "Staysail", "mast": mn, "p": sum(map(v3, c), [])})
             print("[sail]", n, *map(v3, c))

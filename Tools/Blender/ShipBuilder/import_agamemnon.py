@@ -53,7 +53,8 @@ s.tops()
 s.stays(bow_y=24, rail_z=16.8)
 s.running(quarter=(3.9, 75.3, 14.8))
 s.fore_and_aft([("ForeStaysail", 66, "Fore", False), ("Jib", 65, "Fore", False), ("FlyingJib", 64, "Fore", False),
-                ("MainTopmastStaysail", 80, "Main", True), ("MizzenStaysail", 79, "Mizzen", True)])
+                ("MainStaysail", 76, "Main", True), ("MainTopmastStaysail", 80, "Main", True), ("MainTopgallantStaysail", 77, "Main", True),
+                ("MizzenStaysail", 79, "Mizzen", True), ("MizzenTopmastStaysail", 78, "Mizzen", True)], cloth=True)
 s.rudder({1, 2, 3, 770772}, irons={3}, head_z=9.9)
 # The model's wheel stands under the poop, 1.9 m high. Ours stands before it, over the grating of the after hatch: the men stand a
 # metre off the centre line, beside the grating (0.79 m)

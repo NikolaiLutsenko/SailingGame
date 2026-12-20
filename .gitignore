@@ -96,6 +96,8 @@ desktop.ini
 /SailingGame/Assets/_Project/Art/Ships/HMSAgamemnon/Generated.meta
 /SailingGame/Assets/_Project/Art/Ships/AdmiraalDeRuyter/Generated/
 /SailingGame/Assets/_Project/Art/Ships/AdmiraalDeRuyter/Generated.meta
+/SailingGame/Assets/_Project/Art/Ships/Bucentaure/Generated/
+/SailingGame/Assets/_Project/Art/Ships/Bucentaure/Generated.meta
 /SailingGame/Assets/_Project/Art/Ships/SantisimaTrinidad2/Generated/
 /SailingGame/Assets/_Project/Art/Ships/SantisimaTrinidad2/Generated.meta
 /SailingGame/Assets/_Project/Art/Ships/BonHommeRichard/Generated/
@@ -141,6 +143,10 @@ CLAUDE.local.md
 
 # Made by code (#261): never edited by hand, rebuilt by CreateBatch / PerfBuild (the build skill). Unity re-saves them on
 # every run, which made noise and conflicts on pull. Hand-made files must not live in these places.
+# Player data profile (PerfBuild)
+/SailingGame/Assets/_Project/Generated.meta
+/SailingGame/Assets/_Project/Generated/BuildQuality/
+/SailingGame/Assets/_Project/Generated/BuildQuality.meta
 # Materials: GraphicsTestSceneBuilder, ShipSurfaceBuilder, SailRigBuilder, IslandArtBuilder (CreateBatch)
 /SailingGame/Assets/_Project/Materials/*.mat
 /SailingGame/Assets/_Project/Materials/*.mat.meta
