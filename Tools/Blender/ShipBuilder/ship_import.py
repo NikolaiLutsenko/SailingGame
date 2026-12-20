@@ -469,6 +469,27 @@ class Ship:
         up = Vector((0, 0, 1))
         s.spanker_p = [ba.lerp(bb, .03) + up * .35, ga.lerp(gb, .03) - up * .25, ga.lerp(gb, .95) - up * .2, ba.lerp(bb, .93) + up * .3]
 
+    def lateen(s, srcs, yard, throat_y, sail):
+        """A mizzen on a long slanting yard, without a boom: the sail hangs from the yard's part abaft the mast. throat_y: where the yard
+        passes the mast; sail: the source's own sail, its lower corners are ours."""
+        vs = verts_of(yard)
+        a, b = mean(v for v in vs if v.y < yard.a.y + .4), mean(v for v in vs if v.y > yard.b.y - .4)
+        a.x = b.x = yard.c.x
+        x = (b - a).normalized()
+        y = Vector((0, 0, 1)).cross(x).normalized()
+        ga, gb = a + x * ((throat_y - a.y) / x.y) + s.off, b + s.off
+        s.node("Gaff_Mizzen", s.take(lambda p: p.src in srcs), s.mast_ob["Mizzen"], Matrix.Translation(ga) @ Matrix((x, y, x.cross(y))).transposed().to_4x4())
+        o = s.ours["Sail_Mizzen_Spanker"]
+        me = o.data.copy()
+        me.name = "Sail_Mizzen_Spanker"
+        me.transform(Matrix.Diagonal(((gb - ga).length * .9 / max(v.co.x for v in me.vertices), 1, 1, 1)))
+        s.add("Sail_Mizzen_Spanker", me, s.made["Gaff_Mizzen"], s.world["Gaff_Mizzen"] @ (s.ours["Gaff_Mizzen"].matrix_world.inverted() @ o.matrix_world))
+        low = [v + s.off for v in s.sail_parts[sail]]
+        y0, y1 = min(v.y for v in low), max(v.y for v in low)
+        tack, clew = (min((v for v in low if abs(v.y - e) < 1.2), key=lambda v: v.z) for e in (y0, y1))
+        s.spanker_p = [Vector((0, v.y, v.z)) for v in (tack, ga.lerp(gb, .03), ga.lerp(gb, .95), clew)]
+        print("[lateen]", *map(v3, s.spanker_p))
+
     # ------------------------------------------------------------ shrouds
     def shrouds(s, deck_top=18):
         """The source's are flat pictures of ropes whose transparency is lost (and the ship's shader has none): real ropes instead.
@@ -698,12 +719,13 @@ class Ship:
         s.node("Rudder", s.take(lambda p: p.src in srcs), None, Matrix.Translation(top + s.off) @ rot_frame(ax))
 
     # ------------------------------------------------------------ wheel: our Victory's, with its posts (#229: every wheel is hers)
-    def wheel(s, y, old):
-        """y: where it stands (the helmsmen need 2.34 m over them and a metre of free deck on both sides); old: picks the model's own."""
+    def wheel(s, y, old, floor=None):
+        """y: where it stands (the helmsmen need 2.34 m over them and a metre of free deck on both sides); old: picks the model's own;
+        floor: what it stands on, if not the planks."""
         gone = [p for p in s.parts if not p.done and old(p)]
         for p in gone:
             p.done = True
-        ow, dz = s.ours["HelmWheel"], s.deck_z(y, s.cx + 1.0)
+        ow, dz = s.ours["HelmWheel"], floor or s.deck_z(y, s.cx + 1.0)
         c0 = ow.matrix_world.translation
         shift = Vector((0, y + s.off.y - c0.y, dz + s.off.z - (c0.z - 1.35)))       # (the axle 1.35 m over the deck, as hers)
         me = ow.data.copy()
@@ -727,11 +749,12 @@ class Ship:
         print("[air]", len(air), sum(p.n for p in air), [([round(x, 1) for x in p.a], p.n) for p in sorted(air, key=lambda p: -p.n)[:8]])
 
     # ------------------------------------------------------------ nettings along the rails
-    def nettings(s, mat, top_z, near=(1.25, .012), far=(5, .03), metric=False):
+    def nettings(s, mat, top_z, near=(1.25, .012), far=(5, .03), metric=False, outboard=True):
         """The source's picture has lost its transparency, so the cords are laid one by one on its own pattern (3 diamonds across and 2
         up in one unit of UV). The sheets' walls only: their floor lies on the rail. Over top_z: the tops' own, they would hang in the
         air when a mast falls. near, far: (cell, the cord's radius). metric: the picture is pulled out of shape - the cell is in metres
-        along the ship, and of a wall drawn from both sides only the face that looks outboard counts."""
+        along the ship, and of a wall drawn from both sides only the face that looks outboard counts (outboard=False:
+        the sheet is one wall, whichever way its first face looks)."""
         def q(v):
             return tuple(round(x, 2) for x in v)
 
@@ -746,7 +769,9 @@ class Ship:
                         continue
                     seen.add(key)
                     n = (f[1][0] - f[0][0]).cross(f[2][0] - f[0][0])
-                    if n.length < 1e-6 or abs(n.normalized().z) > .6 or (metric and n.x * (f[0][0].x - s.cx) <= 0):
+                    if n.length < 1e-6:
+                        continue
+                    if abs(n.normalized().z) > .6 or (metric and outboard and n.x * (f[0][0].x - s.cx) <= 0):
                         continue
                     for sg in (1, -1):
                         g = [((v.y + sg * v.z) if metric else (3 * u.x + sg * 2 * u.y)) / cell for v, u in f]

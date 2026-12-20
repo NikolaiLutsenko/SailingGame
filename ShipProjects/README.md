@@ -48,5 +48,6 @@ ShipProjects/
 | `Santisima_Trinidad_2` | Santísima Trinidad (1769), інша модель | Лінійний корабель, 4 гарматні палуби, 138 гармат | Готова модель з відкритого доступу, без креслень (`import_santisima_2.py`) | ~278k трикутників, характеристики Trinidad |
 | `HMS_Implacable` | HMS Implacable (1805) | Двопалубний лінійний корабель, 90 гармат у моделі | Готова модель з публічного джерела, без креслень (`import_implacable.py`) | ~206k трикутників, гармати старої Victory |
 | `HMS_Agamemnon` | HMS Agamemnon (1781) | Двопалубний лінійний корабель, 64 гармати | Готова модель з публічного джерела, без креслень (`import_agamemnon.py`) | ~205k трикутників, гармати старої Victory |
+| `Admiraal_de_Ruyter` | Admiraal de Ruyter (1808) | Двопалубний лінійний корабель, 78 гармат | Готова модель з публічного джерела, без креслень (`import_ruyter.py`) | ~203k трикутників, гармати старої Victory |
 | `Bon_Homme_Richard` | Bon Homme Richard (1779) | Фрегат, 42 гармати | Набір моделі «Fregata americana del 1779» (аркуші 1–4) | форми з креслень (`shape_measured.json`, issue #105), схема B чорне + червоний фриз, ~344k трикутників, у грі |
 | `HMS_Ajax` | HMS Ajax (1765) | Фрегат, 38 гармат (26×12 фн + 12×4 фн) | Euromodel «Fregata inglese AIAX», 1:72, аркуші 1–6 | v4: форми з креслень (~387k трикутників), у грі |
