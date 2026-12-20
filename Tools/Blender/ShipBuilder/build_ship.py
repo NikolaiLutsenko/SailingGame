@@ -413,6 +413,13 @@ material("MastOchre", "WoodPlain_01", tuple(P.get("mast_tint", (1.0, 0.72, 0.28)
 material("YardWood", "Plank_02", (1.0, 1.0, 1.0))
 material("Sail", "Sail.002", (1.0, 0.97, 0.9), rough=0.95)
 material("Rope", "Rope_01", (0.7, 0.65, 0.6))
+# optional rig look (issue #290, the ready-made ships' rigging): thinner ropes, standing rigging tarred dark, clewlines
+# with blocks, lower deadeyes with lanyards and chain plates. Absent -> as before
+RS = P.get("rig_style") or {}
+def rsr(key, default):
+    return RS.get("r", {}).get(key, default)
+TARRED = "RopeTarred" if RS else "Rope"
+if RS: material("RopeTarred", "Rope_01", tuple(RS.get("tarred_tint", (0.2, 0.17, 0.14))))
 material("Gasket", "Rope_01", (0.75, 0.7, 0.62))
 material("LanternGlass", color=(0.95, 0.75, 0.35), rough=0.15, metal=0.0)
 material("SpritYard", "Plank_02", (1.0, 1.0, 1.0))
@@ -1291,47 +1298,57 @@ for mname in ("Fore", "Main", "Mizzen"):
             h = hull_hb(spx, rail_z - 0.5) + 0.6
             a = Winv @ Vector((side * h, yb(spx), zb(chan_z(mname) + 0.03)))
             b = top_local + Vector((side * 0.06 * yard_course, 0, 0))
-            tmp = rope_bm(a, b, 0.07)
-            me = bpy.data.meshes.new("tmp"); tmp.to_mesh(me); tmp.free(); rb_all.from_mesh(me); bpy.data.meshes.remove(me)
             shr.append((a, b))
-            ruvl = rb_all.loops.layers.uv.active
             dpt = a + (b - a).normalized() * 1.0
-            bm_merge(rb_all, deadeye_bm(dpt, 1))                                    # upper deadeye
+            if RS:      # lower deadeye on the channel, lanyards up to the upper one, chain plate down the side
+                d_ = (b - a).normalized(); a0 = a + d_ * 0.25
+                tmp = rope_bm(dpt + d_ * 0.12, b, rsr("shroud", 0.045))
+                me = bpy.data.meshes.new("tmp"); tmp.to_mesh(me); tmp.free(); rb_all.from_mesh(me); bpy.data.meshes.remove(me)
+                bm_merge(rb_all, deadeye_bm(a0, 1, 0.17))
+                for k_ in (-1, 0, 1):
+                    o_ = Vector((0, k_ * 0.09, 0))
+                    rope_into(rb_all, a0 + o_, dpt + o_, rsr("lanyard", 0.012), mi=2)
+                rope_into(rb_all, a0 - d_ * 0.12, a0 - Vector((0, 0, 1.5)) - Vector((side * 0.05, 0, 0)), 0.025, segs=4, mi=3)
+            else:
+                tmp = rope_bm(a, b, 0.07)
+                me = bpy.data.meshes.new("tmp"); tmp.to_mesh(me); tmp.free(); rb_all.from_mesh(me); bpy.data.meshes.remove(me)
+            ruvl = rb_all.loops.layers.uv.active
+            bm_merge(rb_all, deadeye_bm(dpt, 1, 0.17 if RS else 0.2))              # upper deadeye
         if RAT:   # ratlines: horizontal rungs between neighbouring shrouds
             zlo = max(a.z for a, _ in shr) + RAT["start"]; zhi = min(b.z for _, b in shr) - RAT["stop"]
             zz = zlo
             while zz < zhi:
                 pts = [a + (b - a) * ((zz - a.z) / (b.z - a.z)) for a, b in shr]
                 for i in range(len(pts) - 1):
-                    rope_into(rb_all, pts[i], pts[i + 1], RAT["r"])
+                    rope_into(rb_all, pts[i], pts[i + 1], rsr("ratline", RAT["r"]))
                 zz += RAT["step"]
         hd_top = head1 - dbl1 + L2 - dbl2
         TWh = TW / 2 - 0.08 if m.get("top_platform") else 0.1 * yard_course    # (the topmast deadeyes on the rim)
         for i in range(NSH[1]):   # futtock shrouds under the top
             fi = 3 * i / max(1, NSH[1] - 1)
             a = top_local + Vector((side * TWh, -0.3 + 0.45 * fi, 0))
-            rope_into(rb_all, a, Vector((side * 0.35, -0.3 + 0.3 * fi, head1 - dbl1 - 2.6)), 0.04)
+            rope_into(rb_all, a, Vector((side * 0.35, -0.3 + 0.3 * fi, head1 - dbl1 - 2.6)), rsr("futtock", 0.04))
         for i in range(NSH[2]):   # topgallant shrouds from the crosstrees
             gi = 2 * i / max(1, NSH[2] - 1) if NSH[2] != 3 else i
             a = Vector((side * (mopt(m, "crosstrees", 0, 0.11 * yard_course) / 2), -0.75 - 0.3 + 0.3 * gi, hd_top))
-            rope_into(rb_all, a, Vector((0, -1.2, hd_top + 0.88 * L3)), 0.035)
+            rope_into(rb_all, a, Vector((0, -1.2, hd_top + 0.88 * L3)), rsr("tg_shroud", 0.035))
         bs_pts = [(px + 112, Vector((side * 0.15, -0.75, hd_top - 0.2))), (px + 128, Vector((side * 0.15, -0.75, hd_top - 0.2))),
                   (px + 146, Vector((side * 0.1, -1.2, hd_top + 0.85 * L3)))]
         for spx, top_ in bs_pts:   # backstays down to the channels aft of the shrouds
             rz = top_z(spx)
             low = Winv @ Vector((side * (hull_hb(spx, rz - 0.5) + 0.6), yb(spx),
                                  zb(chan_z(mname) + 0.03 if m.get("channel") else rz - CH_BELOW)))
-            rope_into(rb_all, low, top_, 0.055, segs=4)
+            rope_into(rb_all, low, top_, rsr("backstay", 0.055), segs=4)
             dpt = low + (top_ - low).normalized() * 1.0
-            bm_merge(rb_all, deadeye_bm(dpt, 1, 0.18))
+            bm_merge(rb_all, deadeye_bm(dpt, 1, 0.15 if RS else 0.18))
         # topmast shrouds from the top edge to the topmast head
         for i in range(NSH[1]):
             a = top_local + Vector((side * TWh, -0.2 + 1.5 * i / max(1, NSH[1] - 1), 0))
             b = Vector((0, -0.75, head1 - dbl1 + L2 - dbl2))
-            tmp = rope_bm(a, b, 0.05)
+            tmp = rope_bm(a, b, rsr("top_shroud", 0.05))
             me = bpy.data.meshes.new("tmp"); tmp.to_mesh(me); tmp.free(); rb_all.from_mesh(me); bpy.data.meshes.remove(me)
     ruv2 = rb_all.loops.layers.uv.active or rb_all.loops.layers.uv.new()
-    new_obj(f"Shrouds_{mname}", rb_all, ["Rope", "YardWood"], parent=lower)
+    new_obj(f"Shrouds_{mname}", rb_all, [TARRED, "YardWood", "Rope", "Iron"] if RS else ["Rope", "YardWood"], parent=lower)
     masts[mname] = (lower, topm, tg, base, rot, head1, dbl1, L2, dbl2, L3)
 
 # mizzen boom and gaff
@@ -1413,12 +1430,12 @@ stays = [("Fore", wpos(masts["Fore"][0], (0, 0, masts["Fore"][5] - masts["Fore"]
          ("Fore", wpos(masts["Fore"][2], (0, 0, masts["Fore"][9] * 0.95)), wpos(jib, (0, 0, jl * 0.98)))]
 stay_bm = {k: bmesh.new() for k in ("Fore", "Main", "Mizzen")}
 for mname, a, b in stays:
-    tmp = rope_bm(a, b, 0.09)
+    tmp = rope_bm(a, b, rsr("stay", 0.09))
     me = bpy.data.meshes.new("tmp"); tmp.to_mesh(me); tmp.free(); stay_bm[mname].from_mesh(me); bpy.data.meshes.remove(me)
 for mname, sbm in stay_bm.items():
     sbm.transform(masts[mname][0].matrix_world.inverted())
     if not sbm.loops.layers.uv.active: sbm.loops.layers.uv.new()
-    new_obj(f"Stays_{mname}", sbm, ["Rope"], parent=masts[mname][0])
+    new_obj(f"Stays_{mname}", sbm, [TARRED], parent=masts[mname][0])
 
 # ---------------------------------------------------------------- rig data for the game (written next to the glb)
 def v3(v): return [round(v.x, 4), round(v.y, 4), round(v.z, 4)]
@@ -1471,7 +1488,20 @@ for yobj, L, mname in YARDS:
     for s in (-1, 1):
         arm = wpos(yobj, (s * (L / 2 - 0.35), 0, -0.1))
         lift_top = yobj.parent.matrix_world @ (yobj.location + Vector((s * 0.35, 0.2, max(1.2, 0.17 * L))))
-        rope_into(YR, arm, lift_top, 0.035); ends += v3(arm) + v3(lift_top)
+        rope_into(YR, arm, lift_top, rsr("running", 0.035)); ends += v3(arm) + v3(lift_top)
+        if RS:          # blocks at the yardarm, a clewline from the yard's quarter down to the deck by the mast
+            for c_ in (arm + Vector((0, 0, -0.12)), wpos(yobj, (s * L * 0.3, 0, -0.2))):
+                bk = bmesh.new(); bk.loops.layers.uv.new()
+                bmesh.ops.create_uvsphere(bk, u_segments=6, v_segments=4, radius=1.0)
+                bk.transform(Matrix.Translation(c_) @ Matrix.Diagonal((0.06, 0.05, 0.1, 1.0)))
+                for f_ in bk.faces: f_.material_index = 1
+                bm_merge(YR, bk)
+            if RS.get("clewlines", True):
+                q_ = wpos(yobj, (s * L * 0.3, 0, -0.3))
+                mp_ = M[mname]["x_px"] + 25; rz_ = top_z(mp_)        # belayed on the rail abreast of the mast
+                foot = Vector((s * (hull_hb(mp_, rz_ - 0.3) - 0.35), yb(mp_), zb(rz_ - 0.1)))
+                if q_.z - foot.z > 2.0:
+                    rope_into(YR, q_, foot, rsr("clewline", 0.016)); ends += v3(q_) + v3(foot)
         if mname == "Fore":
             tgt = mast_point("Main", max(arm.z - 3.0, masts["Main"][3].z + 2.5), s)
         elif mname == "Main" and "Course" in yobj.name:
@@ -1486,12 +1516,12 @@ for yobj, L, mname in YARDS:
         else:
             tgt = mast_point("Main", arm.z - 1.5, s)
         mast_b = "Main" if mname in ("Fore", "Mizzen") else ("Mizzen" if "Course" not in yobj.name else None)
-        rope_into(YR, arm, tgt, 0.035); ends += v3(arm) + v3(tgt)
-    new_obj(f"Running_{yobj.name}", YR, ["Rope"], parent=root)
+        rope_into(YR, arm, tgt, rsr("running", 0.035)); ends += v3(arm) + v3(tgt)
+    new_obj(f"Running_{yobj.name}", YR, ["Rope", "YardWood"] if RS else ["Rope"], parent=root)
     RIG["ropes"].append({"object": f"Running_{yobj.name}", "yard": yobj.name, "mast": mname, "mast_b": mast_b or "", "ends": ends})
 stem_pt = Vector((0, yb(stem_px(WL + 1.2)) + 0.4, zb(WL + 1.2)))
 for t in (0.35, 0.6):
-    rope_into(RR, wpos(bow, (0, 0, bl * t)), stem_pt, 0.06, segs=4)
+    rope_into(RR, wpos(bow, (0, 0, bl * t)), stem_pt, rsr("bobstay", 0.06), segs=4)
 new_obj("RunningRigging", RR, ["Rope"], parent=root)
 
 # ---------------------------------------------------------------- deck fittings (sheet 4 top view)

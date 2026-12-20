@@ -1,7 +1,8 @@
 """Two ships from the same cameras, one above the other.
 
 blender -b --factory-startup -P render_compare.py -- <top.gltf> <bottom.gltf> <out dir> [top label] [bottom label]
-The "wheel" view aims at each ship's own HelmWheel; every other view has the same camera for both.
+Environment RENDER_EEVEE=1: lit EEVEE render with the full materials (colour factors such as tarred rope show), not
+Workbench. The "wheel" view aims at each ship's own HelmWheel; every other view has the same camera for both.
 """
 import bpy, sys, os
 import numpy as np
@@ -21,12 +22,25 @@ for k, path in enumerate(A[:2]):
     for im in bpy.data.images:
         if im.source == "FILE" and not im.packed_file and not os.path.exists(bpy.path.abspath(im.filepath)):
             print("[missing picture]", im.filepath)
-    sc.render.engine = "BLENDER_WORKBENCH"
-    sh = sc.display.shading
-    sh.light, sh.color_type, sh.show_cavity, sh.show_backface_culling = "STUDIO", "TEXTURE", True, True
-    sc.world = bpy.data.worlds.new("w")
-    sc.world.color = (.5, .6, .7)
-    sc.view_settings.view_transform = "Standard"
+    if os.environ.get("RENDER_EEVEE"):
+        import math
+        sc.render.engine = "BLENDER_EEVEE"
+        sc.world = bpy.data.worlds.new("w"); sc.world.use_nodes = True
+        bg = sc.world.node_tree.nodes["Background"]
+        bg.inputs[0].default_value, bg.inputs[1].default_value = (.55, .65, .78, 1), 1.0
+        sun = bpy.data.objects.new("sun", bpy.data.lights.new("sun", "SUN"))
+        sun.data.energy, sun.data.angle = 3.2, math.radians(2)
+        sun.rotation_euler = (math.radians(50), math.radians(10), math.radians(-35))
+        sc.collection.objects.link(sun)
+        sc.view_settings.view_transform = "AgX"
+        sc.eevee.taa_render_samples = 32
+    else:
+        sc.render.engine = "BLENDER_WORKBENCH"
+        sh = sc.display.shading
+        sh.light, sh.color_type, sh.show_cavity, sh.show_backface_culling = "STUDIO", "TEXTURE", True, True
+        sc.world = bpy.data.worlds.new("w")
+        sc.world.color = (.5, .6, .7)
+        sc.view_settings.view_transform = "Standard"
     sc.render.resolution_x, sc.render.resolution_y = W, H
     for a in dir(sc.render):
         if a.startswith("use_stamp_"):
