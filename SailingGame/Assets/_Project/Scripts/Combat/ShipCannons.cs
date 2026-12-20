@@ -1871,11 +1871,14 @@ namespace SailingGame.Combat
         public float BackMetres(int gun) => gunBack != null && gun >= 0 && gun < gunBack.Length ? gunBack[gun] * RunInOf(gun) : 0f;
 
         float[] gunBack;
+        Looks.FarPace recoilPace;
         bool[] haulingOut;
 
         void LateUpdate()
         {
             if (active == 0 || Looks.Off) return;   // the arena draws nothing (M20.2): its guns stand still
+            // #250: far off the guns are moved every second or third frame (by the time since the shot, so nothing is owed)
+            if (!recoilPace.Due(transform.position, GetInstanceID())) return;
             using var _ = PerfTimer.Measure("Cannons");
             float now = Time.time;
             if (gunBack == null || gunBack.Length != cannons.Length) { gunBack = new float[cannons.Length]; haulingOut = new bool[cannons.Length]; }

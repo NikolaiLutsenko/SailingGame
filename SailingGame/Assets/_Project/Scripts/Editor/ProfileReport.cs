@@ -13,7 +13,7 @@ namespace SailingGame.EditorTools
     /// <summary>
     /// Reads the profiler's files of a live run (PerfSweep.FleetLive, -profileRaw) without the Profiler window:
     /// -executeMethod SailingGame.EditorTools.ProfileReport.Batch -profileDir &lt;folder of *.raw&gt;. Writes there
-    /// threads.tsv (each thread, busy and waiting), tree.tsv (markers by path) and self.tsv (markers by their own time),
+    /// threads.tsv (each thread, busy and waiting), frames.tsv (each frame: who waits for whom), tree.tsv (markers by path) and self.tsv (markers by their own time),
     /// per file and over all ("ALL"), ms a frame. Threads of a group with numbers (Job.Worker 0…) are summed.
     /// </summary>
     public static class ProfileReport
@@ -26,6 +26,7 @@ namespace SailingGame.EditorTools
             public double frameMs;
             public readonly Dictionary<string, Cost> tree = new Dictionary<string, Cost>(), flat = new Dictionary<string, Cost>();
             public readonly Dictionary<string, HashSet<ulong>> threads = new Dictionary<string, HashSet<ulong>>();
+            public readonly List<string> frameRows = new List<string>();
 
             public static void Add(Dictionary<string, Cost> to, string key, double total, double self, long calls)
             {
@@ -76,6 +77,16 @@ namespace SailingGame.EditorTools
             catch (Exception e) { Debug.LogException(e); UnityEditor.EditorApplication.Exit(1); }
         }
 
+        /// <summary>Markers of frames.tsv: who waits for whom in each frame (start from the frame's start, time, calls).</summary>
+        static readonly string[] Watched =
+        {
+            "Main Thread\tDXGI.WaitOnSwapChain", "Main Thread\tPostLateUpdate.FinishFrameRendering",
+            "Render Thread\tGfx.WaitForGfxCommandsFromMainThread", "Render Thread\tGfx.PresentFrame",
+            "D3D12 Task/Worker\tGfxTask_Execute", "D3D12 Task/Worker\tGfxTask_Present", "D3D12 Task/Worker\tGfxDeviceD3D12.Swap",
+        };
+        class Seen { public double start = -1, end, sum; public int calls; }
+        static readonly Dictionary<string, Seen> seen = new Dictionary<string, Seen>();
+
         static Book Read()
         {
             var b = new Book();
@@ -84,17 +95,28 @@ namespace SailingGame.EditorTools
             for (int f = ProfilerDriver.firstFrameIndex + 1; f < ProfilerDriver.lastFrameIndex; f++)
             {
                 if (f < 1) continue;
+                seen.Clear();
+                foreach (var w in Watched) seen[w] = new Seen();
+                double frameStart = 0, frameMs = 0, gpuMs = 0;
                 for (int t = 0; ; t++)
                 {
                     using var view = ProfilerDriver.GetRawFrameDataView(f, t);
                     if (view == null || !view.valid) break;
-                    if (t == 0) { b.frames++; b.frameMs += view.frameTimeMs; }
+                    if (t == 0) { b.frames++; b.frameMs += view.frameTimeMs; frameStart = view.frameStartTimeMs; frameMs = view.frameTimeMs; gpuMs = view.frameGpuTimeMs; }
                     string thread = (string.IsNullOrEmpty(view.threadGroupName) ? "" : view.threadGroupName + "/") + view.threadName.TrimEnd(' ', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9');
                     if (!b.threads.TryGetValue(thread, out var ids)) b.threads[thread] = ids = new HashSet<ulong>();
                     ids.Add(view.threadId);
                     int i = 0;
                     while (i < view.sampleCount) i = Walk(b, view, i, thread, "", new HashSet<string>());
                 }
+                var row = new StringBuilder();
+                row.AppendFormat(CultureInfo.InvariantCulture, "{0}\t{1:F3}\t{2:F3}\t{3:F3}", f, frameStart, frameMs, gpuMs);
+                foreach (var w in Watched)
+                {
+                    var s = seen[w];
+                    row.AppendFormat(CultureInfo.InvariantCulture, "\t{0:F3}\t{1:F3}\t{2:F3}\t{3}", s.start < 0 ? 0 : s.start - frameStart, s.start < 0 ? 0 : s.end - frameStart, s.sum, s.calls);
+                }
+                b.frameRows.Add(row.ToString());
             }
             return b;
         }
@@ -108,6 +130,12 @@ namespace SailingGame.EditorTools
             string here = path.Length == 0 ? name : path + " > " + name;
             double total = view.GetSampleTimeMs(i), inside = 0;
             bool first = above.Add(name);
+            if (seen.TryGetValue(thread + "\t" + name, out var watch))
+            {
+                double at = view.GetSampleStartTimeMs(i);
+                if (watch.start < 0) watch.start = at;
+                watch.end = at + total; watch.sum += total; watch.calls++;
+            }
             int next = i + 1;
             for (int c = view.GetSampleChildrenCount(i); c > 0; c--)
             {
@@ -146,6 +174,16 @@ namespace SailingGame.EditorTools
                 Rows(tree, b.tree, c => c.total);
                 Rows(flat, b.flat, c => c.self);
             }
+            var frames = new StringBuilder("file\tframe\tstart ms\tframe ms\tgpu ms");
+            foreach (var w in Watched)
+            {
+                string n = w.Replace('\t', ':');
+                frames.Append('\t').Append(n).Append(" first start\t").Append(n).Append(" last end\t").Append(n).Append(" ms\t").Append(n).Append(" calls");
+            }
+            frames.Append('\n');
+            foreach (var (name, b) in books)
+                foreach (var row in b.frameRows) frames.Append(name).Append('\t').Append(row).Append('\n');
+            File.WriteAllText(Path.Combine(dir, "frames.tsv"), frames.ToString());
             File.WriteAllText(Path.Combine(dir, "threads.tsv"), threads.ToString());
             File.WriteAllText(Path.Combine(dir, "tree.tsv"), tree.ToString());
             File.WriteAllText(Path.Combine(dir, "self.tsv"), flat.ToString());

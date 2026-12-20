@@ -348,6 +348,12 @@ namespace SailingGame.Combat
             public int count;
             public Bounds localBounds;
             public bool dirty = true;
+            // #250: the marks in the world as they were drawn the last time; far off they are put on the hull again
+            // every second or third frame only (Looks.FarPace), drawn every frame
+            public Matrix4x4[] world;
+            public int worldCount = -1;
+            public Bounds worldBounds;
+            public SailingGame.Core.Looks.FarPace pace;
         }
 
         readonly Dictionary<GameObject, float> decalSeed = new Dictionary<GameObject, float>();
@@ -370,20 +376,26 @@ namespace SailingGame.Combat
             {
                 var b = kv.Value;
                 if (b.root == null) { deadQueues.Add(kv.Key); continue; }   // the ship is gone
+                bool gathered = b.dirty;
                 if (b.dirty) Gather(kv.Key, b);
                 if (SweepHidden || b.count == 0 || b.material == null || !b.root.gameObject.activeInHierarchy) continue;
-                Matrix4x4 m = b.root.localToWorldMatrix;   // the ship root is unscaled
-                for (int i = 0; i < b.count; i++) decalMatrices[i] = m * b.local[i];
-                var bounds = new Bounds(m.MultiplyPoint3x4(b.localBounds.center), Vector3.one * (2f * b.localBounds.extents.magnitude));
+                if (b.pace.Due(b.root.position, b.root.GetInstanceID()) || gathered || b.worldCount != b.count)
+                {
+                    if (b.world == null || b.world.Length < b.count) b.world = new Matrix4x4[Mathf.Min(MaxInstances, Mathf.NextPowerOfTwo(b.count))];
+                    Matrix4x4 m = b.root.localToWorldMatrix;   // the ship root is unscaled
+                    for (int i = 0; i < b.count; i++) b.world[i] = m * b.local[i];
+                    b.worldCount = b.count;
+                    b.worldBounds = new Bounds(m.MultiplyPoint3x4(b.localBounds.center), Vector3.one * (2f * b.localBounds.extents.magnitude));
+                }
                 var rp = new RenderParams(b.material)
                 {
-                    worldBounds = bounds,
+                    worldBounds = b.worldBounds,
                     shadowCastingMode = ShadowCastingMode.Off,
                     receiveShadows = false,
                     lightProbeUsage = LightProbeUsage.Off,
                     matProps = b.props,
                 };
-                Graphics.RenderMeshInstanced(rp, cube, 0, decalMatrices, b.count);
+                Graphics.RenderMeshInstanced(rp, cube, 0, b.world, b.count);
             }
             foreach (var q in deadQueues) decalBatches.Remove(q);
         }

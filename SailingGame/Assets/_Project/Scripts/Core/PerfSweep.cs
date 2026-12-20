@@ -366,6 +366,7 @@ namespace SailingGame.Core
             int sync = QualitySettings.vSyncCount, rate = Application.targetFrameRate;
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = -1;
+            monitor.Note($"[queue] frames queued for the video card: {QualitySettings.maxQueuedFrames} (-queuedFrames, GameSettings.QueuedFrames)");
             var drawCalls = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Draw Calls Count");
             var casters = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Shadow Casters Count");
             const float Window = 10f;
@@ -405,6 +406,7 @@ namespace SailingGame.Core
                 if (shots) ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(shotDir, $"live_{(n + 1) * Window:000}s.png"));
                 monitor.FlushNow(tag);
                 NoteParticles(tag);
+                NoteShips(tag, hulls);
                 if (n % 3 == 2) NoteDraws(tag, drawCalls.LastValue, casters.LastValue);
                 // -markers (a development build): the engine's markers once, a minute in, the battle going on; its frames are in no line
                 if (n == 5 && Array.IndexOf(Environment.GetCommandLineArgs(), "-markers") >= 0)
@@ -485,6 +487,19 @@ namespace SailingGame.Core
         }
 
         const int RawFrames = 150;
+
+        /// <summary>#250: how far the ships look from the camera now (Looks.ViewDistance) - what is worked out less often far off goes by it.</summary>
+        void NoteShips(string tag, ShipHull[] hulls)
+        {
+            int near = 0, mid = 0, far = 0, beyond = 0;
+            foreach (var h in hulls)
+            {
+                if (h == null) continue;
+                float d = Looks.ViewDistance(h.transform.position);
+                if (d < 150f) near++; else if (d < 300f) mid++; else if (d < 400f) far++; else beyond++;
+            }
+            monitor.Note($"[ships] {tag}: nearer than 150 m {near}, 150-300 m {mid}, 300-400 m {far}, beyond {beyond}");
+        }
 
         /// <summary>#250: the live particles now, by system (the most first). Past about 8 thousand on screen their vertices
         /// no longer fit the driver's scratch block and are a new video-memory resource every frame (about 1 ms of the main

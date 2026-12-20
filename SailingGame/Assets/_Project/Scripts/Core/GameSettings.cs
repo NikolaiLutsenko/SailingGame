@@ -330,11 +330,20 @@ namespace SailingGame.Core
             HitchLog.Write?.Invoke(line);
         }
 
+        /// <summary>
+        /// Frames the main thread may run ahead of the ones the video card has finished (M15.9, #250). With the engine's 2
+        /// a frame is never shorter than the render thread's time plus the video card's: the main thread waits for the
+        /// last frame shown (DXGI.WaitOnSwapChain), 0.4-1.5 ms a frame in a fleet battle. -queuedFrames n to compare.
+        /// </summary>
+        public const int QueuedFrames = 4;
+
         // Before the scene: its textures are loaded at their size at once
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void Load()
         {
             var args = Environment.GetCommandLineArgs();
+            int queueArg = Array.IndexOf(args, "-queuedFrames");
+            QualitySettings.maxQueuedFrames = queueArg >= 0 && queueArg + 1 < args.Length && int.TryParse(args[queueArg + 1], out int queue) ? queue : QueuedFrames;
             BuildQuality = GraphicsPresets.Free;
             var buildQuality = Application.isEditor ? null : Resources.Load<TextAsset>(GraphicsPresets.ResourceName);
             if (buildQuality != null && int.TryParse(buildQuality.text, out int mode) &&

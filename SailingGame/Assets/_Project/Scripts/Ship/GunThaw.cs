@@ -43,7 +43,10 @@ namespace SailingGame.Ship
             line = new Vector4(x, y, z0, (Stretches - 1) / Mathf.Max(z1 - z0, 1f));
         }
 
-        void OnEnable() { if (cannons != null) cannons.Fired += OnFired; }
+        const float Every = 0.05f;   // s between two steps of the heat
+        float owed;
+
+        void OnEnable() { owed = Mathf.Repeat(GetInstanceID() * 0.618f, 1f) * Every; if (cannons != null) cannons.Fired += OnFired; }
         void OnDisable() { if (cannons != null) cannons.Fired -= OnFired; }
 
         void OnFired(Cannon c)
@@ -63,8 +66,12 @@ namespace SailingGame.Ship
 
         void LateUpdate()
         {
+            // #250: 20 times a second (the heat is shown in steps of 2% and takes Melt s), each ship in its own frames
+            owed += Time.deltaTime;
+            if (owed < Every && !dirty) return;
             using var perfTimer = SailingGame.Core.PerfTimer.Measure("GunThaw");
-            float t = Time.time, dt = Time.deltaTime;
+            float t = Time.time, dt = owed;
+            owed = 0f;
             for (int i = 0; i < heat.Length; i++)
             {
                 if (meltAt[i] > 0f && t >= meltAt[i])
