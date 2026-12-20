@@ -145,9 +145,9 @@ namespace SailingGame.UI
             GUI.Label(new Rect(box.x, box.y + 14f, w, 34f), "Налаштування", title);
             PadNav.Layer(PadNav.SettingsLayer);   // the pad's focus (#155)
 
-            // the pad's L1 / R1: the tab before / after (once a frame: the Layout event comes first)
+            // the pad's L1 / R1: the tab before / after (once a frame: at the repaint; no Layout event comes, GuiNoLayout)
             var gp = PadInput.Pad;
-            if (Event.current.type == EventType.Layout && gp != null && PadNav.Active)
+            if (Event.current.type == EventType.Repaint && gp != null && PadNav.Active)
             {
                 int turn = PadInput.Take(gp.leftShoulder) ? -1 : PadInput.Take(gp.rightShoulder) ? 1 : 0;
                 if (turn != 0)

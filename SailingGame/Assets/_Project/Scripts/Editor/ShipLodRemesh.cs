@@ -120,7 +120,7 @@ namespace SailingGame.EditorTools
             var sources = new Dictionary<Mesh, string>();
             long before = 0, after = 0;
             int reused = 0;
-            var cache = new Dictionary<(Mesh, int), Mesh>();   // (LOD0 mesh, level share in ‰) -> the copy
+            var cache = new Dictionary<(Mesh, bool), Mesh>();   // (LOD0 mesh, is LOD1) -> the copy; a file for each level, also when both are whole (one file shared by both lost Hull_LOD2)
             foreach (var mf in ship.GetComponentsInChildren<MeshFilter>(true))
             {
                 string n = mf.name;
@@ -128,17 +128,18 @@ namespace SailingGame.EditorTools
                 if (k < 0 || k + 5 != n.Length || mf.transform.parent == null) continue;
                 var orig = mf.transform.parent.GetComponent<MeshFilter>();
                 var old = mf.sharedMesh;
-                if (orig == null || orig.sharedMesh == null || old == null || mf.transform.parent.name != n.Substring(0, k)) continue;
+                if (orig == null || orig.sharedMesh == null || mf.transform.parent.name != n.Substring(0, k)) continue;
                 var src = orig.sharedMesh;
                 // the copy's share of triangles: from its level (LOD1 ~30%, LOD2 ~8%), not from the mesh it has now
                 // (a second run would read its own copies)
-                float share = n.EndsWith("_LOD1") ? Lod1Share : Lod2Share;
-                var identity = (src, (int)(share * 1000f));
+                bool first = n.EndsWith("_LOD1");
+                float share = ShareOf(n.Substring(0, k), first, Triangles(src));
+                var identity = (src, first);
                 if (!cache.TryGetValue(identity, out var mesh))
                 {
                     if (!sources.TryGetValue(src, out string fingerprint))
                         sources[src] = fingerprint = MeshInput(src);
-                    string key = n + ":" + identity.Item2 + ":" + fingerprint;
+                    string key = n + ":" + System.BitConverter.SingleToInt32Bits(share) + ":" + fingerprint;
                     if (previous.TryGetValue(key, out string path) &&
                         Path.GetFileNameWithoutExtension(path) == n &&
                         path.StartsWith(generatedFolder + "/Lods/", System.StringComparison.Ordinal))
@@ -149,7 +150,7 @@ namespace SailingGame.EditorTools
                     if (mesh != null) keys[mesh] = key;
                 }
                 if (mesh == null) continue;
-                before += Triangles(old);
+                if (old != null) before += Triangles(old);   // (a copy whose file is gone is made again too)
                 after += Triangles(mesh);
                 // the copy's materials are its part's (the same submeshes now)
                 var cr = mf.GetComponent<MeshRenderer>();
@@ -221,6 +222,25 @@ namespace SailingGame.EditorTools
         }
 
         const float Lod1Share = 0.3f, Lod2Share = 0.08f;
+        // No copy of a painted part is coarser than the first Victory's (#273, 2026-12-20). The finished models have hulls of
+        // 13-14k triangles against her 80k, their bands are in the pictures: at 30% the bands bent and tore along the side.
+        // Part, triangles at LOD1, at LOD2; a lighter part is kept whole.
+        static readonly (string part, int lod1, int lod2)[] Floors =
+        {
+            ("Hull", 24000, 6400), ("HullDetails", 26000, 7000), ("DeckFittings", 14800, 3900), ("Figurehead", 4400, 1100),
+        };
+
+        const int LightHull = 15000;   // a hull this light is whole at LOD2 too: at 6k it lost the bulwarks and the port lids
+
+        static float ShareOf(string part, bool first, int triangles)
+        {
+            float share = first ? Lod1Share : Lod2Share;
+            if (part == "Hull" && triangles <= LightHull) return 1f;
+            foreach (var f in Floors)
+                if (f.part == part) return Mathf.Clamp((first ? f.lod1 : f.lod2) / (float)Mathf.Max(1, triangles), share, 1f);
+            return share;
+        }
+
         const int MinTriangles = 12;   // a submesh this small is kept whole
 
         /// <summary>
@@ -229,9 +249,9 @@ namespace SailingGame.EditorTools
         /// from one simplified chain (2026-12-11) went wrong: whole submeshes came out empty and others as triangles
         /// stretched across the ship (a grey sheet over the deck, the upper hull gone, from 130 m). Each submesh must keep
         /// its surface: if the chosen level's area is off by more than ×0.6…1.5, a finer level is taken, at worst the whole
-        /// submesh.
+        /// submesh. <paramref name="budget"/>: triangles wanted per submesh instead of the share (GunLodBuilder).
         /// </summary>
-        static Mesh Simplified(Mesh src, float share, string name)
+        internal static Mesh Simplified(Mesh src, float share, string name, int[] budget = null)
         {
             var pos = src.vertices; var nrm = src.normals; var tan = src.tangents; var col = src.colors32;
             var uvs = new List<Vector4>[4];
@@ -242,7 +262,7 @@ namespace SailingGame.EditorTools
             for (int s = 0; s < src.subMeshCount; s++)
             {
                 int[] full = src.GetIndices(s);   // absolute vertex indices
-                int[] idx = SimplifySubmesh(src, full, share, $"{name} #{s}");
+                int[] idx = SimplifySubmesh(src, full, budget != null ? budget[s] * 3f / full.Length : share, $"{name} #{s}");
                 // back to the part's vertices, then into the copy's own (only those used)
                 for (int i = 0; i < idx.Length; i++)
                 {
@@ -266,7 +286,7 @@ namespace SailingGame.EditorTools
         /// <summary>One submesh's triangles simplified (indices into the part's vertices); the submesh whole if that fails.</summary>
         static int[] SimplifySubmesh(Mesh src, int[] full, float share, string label)
         {
-            if (full.Length / 3 <= MinTriangles) return full;
+            if (full.Length / 3 <= MinTriangles || share > 0.7f) return full;   // (the levels halve: the nearest to 0.98 may be a half)
             var pos = src.vertices; var nrm = src.normals; var tan = src.tangents; var col = src.colors32;
             var uvs = new List<Vector4>[4];
             for (int u = 0; u < 4; u++) { uvs[u] = new List<Vector4>(); src.GetUVs(u, uvs[u]); }
@@ -288,6 +308,7 @@ namespace SailingGame.EditorTools
             one.SetIndices(tri, MeshTopology.Triangles, 0);
             float area = Area(one.vertices, tri);
             int[] result = full;
+            var surface = new Surface(one.vertices, tri);
             try
             {
                 MeshLodUtility.GenerateMeshLods(one, Levels);
@@ -309,6 +330,12 @@ namespace SailingGame.EditorTools
                     if (idx.Length == 0) continue;
                     float ratio = area > 1e-6f ? Area(v, idx) / area : 1f;
                     if (ratio > 1.5f) continue;
+                    float stray = surface.WorstStray(v, idx);
+                    if (stray > StrayArea)
+                    {
+                        Debug.Log($"[LodRemesh] {label}: level {l} ({idx.Length / 3} triangles) refused, {stray:F1} m2 of one triangle off the surface");
+                        continue;
+                    }
                     if (ratio < 0.6f) { if (ratio >= 0.3f && fallback == null) fallback = idx; continue; }
                     fallback = idx;
                     break;
@@ -322,6 +349,90 @@ namespace SailingGame.EditorTools
             }
             finally { Object.DestroyImmediate(one); }
             return result;
+        }
+
+        // A level may keep its area and still lay one triangle across the waist: a dark wedge from afar (#281, 2026-12-20).
+        // Off the surface by more than this (under a pixel at LOD2's 500 m), over more of one triangle than StrayArea
+        const float StrayFrom = 0.3f, StrayArea = 1f;
+
+        /// <summary>The real surface in a grid: is there any of it within StrayFrom of a point?</summary>
+        sealed class Surface
+        {
+            const float Cell = 0.6f;
+            const int Steps = 8;   // samples along a triangle's side
+            readonly Vector3[] v;
+            readonly int[] idx;
+            readonly Dictionary<Vector3Int, List<int>> cells = new Dictionary<Vector3Int, List<int>>();
+
+            public Surface(Vector3[] v, int[] idx)
+            {
+                this.v = v; this.idx = idx;
+                var pad = Vector3.one * StrayFrom;
+                for (int i = 0; i + 2 < idx.Length; i += 3)
+                {
+                    Vector3 a = v[idx[i]], b = v[idx[i + 1]], c = v[idx[i + 2]];
+                    var lo = CellOf(Vector3.Min(a, Vector3.Min(b, c)) - pad);
+                    var hi = CellOf(Vector3.Max(a, Vector3.Max(b, c)) + pad);
+                    for (int x = lo.x; x <= hi.x; x++)
+                        for (int y = lo.y; y <= hi.y; y++)
+                            for (int z = lo.z; z <= hi.z; z++)
+                            {
+                                var k = new Vector3Int(x, y, z);
+                                if (!cells.TryGetValue(k, out var list)) cells[k] = list = new List<int>();
+                                list.Add(i);
+                            }
+                }
+            }
+
+            static Vector3Int CellOf(Vector3 p) => Vector3Int.FloorToInt(p / Cell);
+
+            /// <summary>The largest area (m2) of one triangle that lies off the surface.</summary>
+            public float WorstStray(Vector3[] w, int[] tris)
+            {
+                float worst = 0f;
+                for (int i = 0; i + 2 < tris.Length; i += 3)
+                {
+                    Vector3 a = w[tris[i]], ab = w[tris[i + 1]] - a, ac = w[tris[i + 2]] - a;
+                    float area = Vector3.Cross(ab, ac).magnitude * 0.5f;
+                    if (area <= StrayArea || area <= worst) continue;
+                    int off = 0, all = 0;
+                    for (int p = 0; p < Steps; p++)
+                        for (int q = 0; p + q < Steps; q++, all++)
+                            if (!Near(a + ab * ((p + 1f / 3f) / Steps) + ac * ((q + 1f / 3f) / Steps))) off++;
+                    worst = Mathf.Max(worst, area * off / all);
+                }
+                return worst;
+            }
+
+            bool Near(Vector3 p)
+            {
+                if (!cells.TryGetValue(CellOf(p), out var list)) return false;
+                foreach (int i in list)
+                    if ((Closest(p, v[idx[i]], v[idx[i + 1]], v[idx[i + 2]]) - p).sqrMagnitude <= StrayFrom * StrayFrom) return true;
+                return false;
+            }
+
+            // the nearest point of a triangle (Ericson, Real-Time Collision Detection, 5.1.5)
+            static Vector3 Closest(Vector3 p, Vector3 a, Vector3 b, Vector3 c)
+            {
+                Vector3 ab = b - a, ac = c - a, ap = p - a;
+                float d1 = Vector3.Dot(ab, ap), d2 = Vector3.Dot(ac, ap);
+                if (d1 <= 0f && d2 <= 0f) return a;
+                Vector3 bp = p - b;
+                float d3 = Vector3.Dot(ab, bp), d4 = Vector3.Dot(ac, bp);
+                if (d3 >= 0f && d4 <= d3) return b;
+                float vc = d1 * d4 - d3 * d2;
+                if (vc <= 0f && d1 >= 0f && d3 <= 0f) return a + ab * (d1 / Mathf.Max(d1 - d3, 1e-12f));
+                Vector3 cp = p - c;
+                float d5 = Vector3.Dot(ab, cp), d6 = Vector3.Dot(ac, cp);
+                if (d6 >= 0f && d5 <= d6) return c;
+                float vb = d5 * d2 - d1 * d6;
+                if (vb <= 0f && d2 >= 0f && d6 <= 0f) return a + ac * (d2 / Mathf.Max(d2 - d6, 1e-12f));
+                float va = d3 * d6 - d5 * d4;
+                if (va <= 0f && d4 - d3 >= 0f && d5 - d6 >= 0f) return b + (c - b) * ((d4 - d3) / Mathf.Max(d4 - d3 + (d5 - d6), 1e-12f));
+                float sum = va + vb + vc;
+                return sum > 1e-12f ? a + ab * (vb / sum) + ac * (vc / sum) : a;
+            }
         }
 
         static float Area(Vector3[] v, int[] idx)
@@ -338,7 +449,7 @@ namespace SailingGame.EditorTools
             return r;
         }
 
-        static int Triangles(Mesh m)
+        internal static int Triangles(Mesh m)
         {
             int t = 0;
             for (int s = 0; s < m.subMeshCount; s++) t += (int)(m.GetIndexCount(s) / 3);

@@ -36,6 +36,13 @@ namespace SailingGame.Combat
         Matrix4x4[] gunMatrices;
 
         readonly List<Batch> batches = new List<Batch>();
+        // The same guns with their simple meshes, drawn from where the rest of the ship goes to its LOD1 (M15.12)
+        readonly List<Batch> farBatches = new List<Batch>();
+        // A ship without a LODGroup (the frigates): the heights of VictoryRigBuilder.LodFull / LodMid, and the size her group
+        // would have by her hull's length (the rig reaches past it)
+        const float FarBelow = 0.75f, GoneBelow = 0.2f, SizeOfLength = 1.4f;
+        float farBelow = FarBelow, ownSize;
+        Vector3 ownCentre;
         readonly List<MeshRenderer> hidden = new List<MeshRenderer>();
         static readonly Dictionary<Material, Material> instancedCopies = new Dictionary<Material, Material>();
         MaterialPropertyBlock shipSpace;   // the ship's world-to-local for ShipSurface: the shared gun mesh has no ship space of its own
@@ -64,9 +71,34 @@ namespace SailingGame.Combat
                         if (r == renderers[0]) { last = l; break; }
                 cullBelow = last >= 0 ? lods[last].screenRelativeTransitionHeight : 0f;
                 if (last < 0) lodGroup = null;
+                else if (last > 0) farBelow = lods[0].screenRelativeTransitionHeight;
+            }
+            var hull = GetComponentInParent<ShipHull>();
+            if (lodGroup == null && hull != null)
+            {
+                ownSize = hull.Length * SizeOfLength;
+                ownCentre = new Vector3(hull.centerX, hull.deckY, (hull.zMin + hull.zMax) * 0.5f);
+                cullBelow = GoneBelow;
             }
 
             var byKey = new Dictionary<(Mesh, int, Material, ShadowCastingMode, int), Batch>();
+            var farByKey = new Dictionary<(Mesh, int, Material, ShadowCastingMode, int), Batch>();
+            void Put(Dictionary<(Mesh, int, Material, ShadowCastingMode, int), Batch> keys, List<Batch> list, MeshRenderer r,
+                     Mesh mesh, int sub, Material mat, ShadowCastingMode shadows)
+            {
+                var key = (mesh, sub, mat, shadows, r.gameObject.layer);
+                if (!keys.TryGetValue(key, out var b))
+                {
+                    b = new Batch
+                    {
+                        mesh = mesh, subMesh = sub, material = Instanced(mat), shadows = shadows,
+                        receiveShadows = r.receiveShadows, layer = r.gameObject.layer, renderingLayers = r.renderingLayerMask,
+                    };
+                    keys[key] = b;
+                    list.Add(b);
+                }
+                b.parts.Add(r.transform);
+            }
             var twins = new GunTwins();
             foreach (var r in renderers)
             {
@@ -87,30 +119,25 @@ namespace SailingGame.Combat
                 // A gun cut out of a one-mesh model (the frigates, SailRigBuilder) has a mesh of its own, though it is the
                 // same gun as the rest: drawn with its kind's fullest mesh, 34 guns are 5 batches, not 170 (MECHANICS.md -> M15.3)
                 var (drawMesh, subOf) = twins.Find(mf.sharedMesh, mats, subs);
-                for (int s = 0; s < subs; s++)
-                {
-                    // The lite gun stands on a closed deck, inside the hull: the sun never reaches it, its shadow is
-                    // only a draw per cascade (MECHANICS.md -> M15.2)
-                    var shadows = mf.sharedMesh.name.Contains("Lite") ? ShadowCastingMode.Off : r.shadowCastingMode;
-                    int ds = subOf[s];
-                    var key = (drawMesh, ds, mats[s], shadows, r.gameObject.layer);
-                    if (!byKey.TryGetValue(key, out var b))
+                // The lite gun stands on a closed deck, inside the hull: the sun never reaches it, its shadow is
+                // only a draw per cascade (MECHANICS.md -> M15.2)
+                var shadows = mf.sharedMesh.name.Contains("Lite") ? ShadowCastingMode.Off : r.shadowCastingMode;
+                for (int s = 0; s < subs; s++) Put(byKey, batches, r, drawMesh, subOf[s], mats[s], shadows);
+                var simple = FarOf(cannons, drawMesh);
+                if (simple != null)
+                    for (int s = 0; s < simple.slots.Length; s++)
                     {
-                        b = new Batch
-                        {
-                            mesh = drawMesh, subMesh = ds, material = Instanced(mats[s]), shadows = shadows,
-                            receiveShadows = r.receiveShadows, layer = r.gameObject.layer, renderingLayers = r.renderingLayerMask,
-                        };
-                        byKey[key] = b;
-                        batches.Add(b);
+                        int own = System.Array.IndexOf(subOf, simple.slots[s]);   // the slot is the drawn mesh's, the material this gun's
+                        Put(farByKey, farBatches, r, simple.far, s, mats[Mathf.Max(0, own)], shadows);
                     }
-                    b.parts.Add(r.transform);
-                }
+                else   // no simple mesh: the full one at any distance
+                    for (int s = 0; s < subs; s++) Put(farByKey, farBatches, r, drawMesh, subOf[s], mats[s], shadows);
                 r.forceRenderingOff = true;
                 hidden.Add(r);
             }
             var gunIndex = new Dictionary<Transform, int>();
-            foreach (var b in batches)
+            foreach (var list in new[] { batches, farBatches })
+            foreach (var b in list)
             {
                 b.matrices = new Matrix4x4[b.parts.Count];
                 b.index = new int[b.parts.Count];
@@ -124,7 +151,23 @@ namespace SailingGame.Combat
             if (batches.Count == 0) enabled = false;
             Debug.Log($"[Guns] {name}: {hidden.Count} gun renderers drawn instanced in {batches.Count} batches" +
                       (twins.merged > 0 ? $" ({twins.merged} guns drawn with the mesh of another of their kind, {twins.Count} kinds)" : "") +
-                      (lodGroup != null ? $", hidden below {cullBelow:F3} of the screen" : ""));
+                      $"; far {farBatches.Count} batches, {Triangles(batches) / 1000f:F1}k -> {Triangles(farBatches) / 1000f:F1}k triangles below {farBelow:F2} of the screen" +
+                      $", hidden below {cullBelow:F3}");
+        }
+
+        static ShipCannons.FarGun FarOf(ShipCannons cannons, Mesh full)
+        {
+            if (cannons.farGuns != null)
+                foreach (var f in cannons.farGuns)
+                    if (f != null && f.full == full && f.far != null && f.slots != null && f.slots.Length == f.far.subMeshCount) return f;
+            return null;
+        }
+
+        static long Triangles(List<Batch> list)
+        {
+            long t = 0;
+            foreach (var b in list) t += b.mesh.GetIndexCount(b.subMesh) / 3 * b.parts.Count;
+            return t;
         }
 
         /// <summary>
@@ -136,7 +179,7 @@ namespace SailingGame.Combat
         /// hit tests). The ship-space position ShipSurface needs comes from world space for instanced guns
         /// (_ShipSpaceFromWorld), not from the mesh. MECHANICS.md -> M15.3
         /// </summary>
-        class GunTwins
+        public class GunTwins
         {
             const float Tolerance = 0.05f;      // m, bounds centre and size
             const float VertexSpread = 0.03f;   // of the vertex count
@@ -232,8 +275,9 @@ namespace SailingGame.Combat
             if (Looks.Off) return;   // the arena draws nothing (M20.2); a ship woken after the arena's switch-off still got here: 0.05 ms a frame
             using var _ = PerfTimer.Measure("GunDraw");
             if (SweepHidden) return;
-            float h = lodGroup != null ? ScreenHeight() : 1f;
-            if (lodGroup != null && cullBelow > 0f && h < cullBelow) return;
+            float h = ScreenHeight();
+            if (cullBelow > 0f && h < cullBelow) return;
+            var drawn = h < farBelow ? farBatches : batches;
             Bounds bounds = default;
             bool any = false;
             for (int k = 0; k < guns.Count; k++)
@@ -246,7 +290,7 @@ namespace SailingGame.Combat
                 else bounds.Encapsulate(p);
             }
             if (!any) return;
-            foreach (var b in batches)
+            foreach (var b in drawn)
             {
                 for (int i = 0; i < b.index.Length; i++) b.matrices[i] = gunMatrices[b.index[i]];
             }
@@ -254,7 +298,7 @@ namespace SailingGame.Combat
             if (shipSpace == null) { shipSpace = new MaterialPropertyBlock(); shipSpace.SetFloat(FromWorldId, 1f); }
             shipSpace.SetMatrix(WorldToShipId, transform.worldToLocalMatrix);
             if (thaw != null || TryGetComponent(out thaw)) thaw.Apply(shipSpace);   // M14.8
-            foreach (var b in batches)
+            foreach (var b in drawn)
             {
                 var rp = new RenderParams(b.material)
                 {
@@ -272,15 +316,16 @@ namespace SailingGame.Combat
             }
         }
 
-        /// <summary>The ship's height on the main camera's screen, as its LOD group measures it.</summary>
+        /// <summary>The ship's height on the main camera's screen, as its LOD group measures it (or would, without one).</summary>
         float ScreenHeight()
         {
             var cam = Camera.main;
             if (cam == null || cam.orthographic) return 1f;
-            var t = lodGroup.transform;
+            if (lodGroup == null && ownSize <= 0f) return 1f;
+            var t = lodGroup != null ? lodGroup.transform : transform;
             Vector3 s = t.lossyScale;
-            float size = lodGroup.size * Mathf.Max(Mathf.Abs(s.x), Mathf.Max(Mathf.Abs(s.y), Mathf.Abs(s.z)));
-            float dist = Vector3.Distance(cam.transform.position, t.TransformPoint(lodGroup.localReferencePoint));
+            float size = (lodGroup != null ? lodGroup.size : ownSize) * Mathf.Max(Mathf.Abs(s.x), Mathf.Max(Mathf.Abs(s.y), Mathf.Abs(s.z)));
+            float dist = Vector3.Distance(cam.transform.position, t.TransformPoint(lodGroup != null ? lodGroup.localReferencePoint : ownCentre));
             float tanHalf = Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad);
             return size * 0.5f / Mathf.Max(dist * tanHalf, 1e-4f) * QualitySettings.lodBias;
         }

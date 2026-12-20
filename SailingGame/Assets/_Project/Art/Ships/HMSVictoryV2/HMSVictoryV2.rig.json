@@ -507,7 +507,7 @@
    "node": "Cannon_L_Lower_01",
    "side": "Port",
    "breech": [
-    3.2278,
+    2.8371,
     -26.262,
     2.3639
    ],
@@ -522,7 +522,7 @@
    "node": "Cannon_R_Lower_01",
    "side": "Starboard",
    "breech": [
-    -3.2278,
+    -2.8371,
     -26.262,
     2.3639
    ],
@@ -537,7 +537,7 @@
    "node": "Cannon_L_Lower_02",
    "side": "Port",
    "breech": [
-    4.6276,
+    4.2368,
     -22.9795,
     2.2997
    ],
@@ -552,7 +552,7 @@
    "node": "Cannon_R_Lower_02",
    "side": "Starboard",
    "breech": [
-    -4.6276,
+    -4.2368,
     -22.9795,
     2.2997
    ],
@@ -567,7 +567,7 @@
    "node": "Cannon_L_Lower_03",
    "side": "Port",
    "breech": [
-    5.0937,
+    4.7029,
     -19.6465,
     2.1907
    ],
@@ -582,7 +582,7 @@
    "node": "Cannon_R_Lower_03",
    "side": "Starboard",
    "breech": [
-    -5.0937,
+    -4.7029,
     -19.6465,
     2.1907
    ],
@@ -597,7 +597,7 @@
    "node": "Cannon_L_Lower_04",
    "side": "Port",
    "breech": [
-    5.2518,
+    4.861,
     -16.2125,
     2.1103
    ],
@@ -612,7 +612,7 @@
    "node": "Cannon_R_Lower_04",
    "side": "Starboard",
    "breech": [
-    -5.2518,
+    -4.861,
     -16.2125,
     2.1103
    ],
@@ -627,7 +627,7 @@
    "node": "Cannon_L_Lower_05",
    "side": "Port",
    "breech": [
-    5.3878,
+    4.997,
     -12.767,
     2.0414
    ],
@@ -642,7 +642,7 @@
    "node": "Cannon_R_Lower_05",
    "side": "Starboard",
    "breech": [
-    -5.3878,
+    -4.997,
     -12.767,
     2.0414
    ],
@@ -657,7 +657,7 @@
    "node": "Cannon_L_Lower_06",
    "side": "Port",
    "breech": [
-    5.4476,
+    5.0568,
     -9.2584,
     2.0185
    ],
@@ -672,7 +672,7 @@
    "node": "Cannon_R_Lower_06",
    "side": "Starboard",
    "breech": [
-    -5.4476,
+    -5.0568,
     -9.2584,
     2.0185
    ],
@@ -687,7 +687,7 @@
    "node": "Cannon_L_Lower_07",
    "side": "Port",
    "breech": [
-    5.4385,
+    5.0477,
     -5.945,
     1.9725
    ],
@@ -702,7 +702,7 @@
    "node": "Cannon_R_Lower_07",
    "side": "Starboard",
    "breech": [
-    -5.4385,
+    -5.0477,
     -5.945,
     1.9725
    ],
@@ -717,7 +717,7 @@
    "node": "Cannon_L_Lower_08",
    "side": "Port",
    "breech": [
-    5.5015,
+    5.1107,
     -2.4306,
     2.0012
    ],
@@ -732,7 +732,7 @@
    "node": "Cannon_R_Lower_08",
    "side": "Starboard",
    "breech": [
-    -5.5015,
+    -5.1107,
     -2.4306,
     2.0012
    ],
@@ -747,7 +747,7 @@
    "node": "Cannon_L_Lower_09",
    "side": "Port",
    "breech": [
-    5.4828,
+    5.092,
     1.1068,
     2.0299
    ],
@@ -762,7 +762,7 @@
    "node": "Cannon_R_Lower_09",
    "side": "Starboard",
    "breech": [
-    -5.4828,
+    -5.092,
     1.1068,
     2.0299
    ],
@@ -777,7 +777,7 @@
    "node": "Cannon_L_Lower_10",
    "side": "Port",
    "breech": [
-    5.3771,
+    4.9863,
     5.2986,
     2.0988
    ],
@@ -792,7 +792,7 @@
    "node": "Cannon_R_Lower_10",
    "side": "Starboard",
    "breech": [
-    -5.3771,
+    -4.9863,
     5.2986,
     2.0988
    ],
@@ -807,7 +807,7 @@
    "node": "Cannon_L_Lower_11",
    "side": "Port",
    "breech": [
-    5.2634,
+    4.8726,
     8.7902,
     2.1907
    ],
@@ -822,7 +822,7 @@
    "node": "Cannon_R_Lower_11",
    "side": "Starboard",
    "breech": [
-    -5.2634,
+    -4.8726,
     8.7902,
     2.1907
    ],
@@ -837,7 +837,7 @@
    "node": "Cannon_L_Lower_12",
    "side": "Port",
    "breech": [
-    5.1107,
+    4.72,
     12.293,
     2.2826
    ],
@@ -852,7 +852,7 @@
    "node": "Cannon_R_Lower_12",
    "side": "Starboard",
    "breech": [
-    -5.1107,
+    -4.72,
     12.293,
     2.2826
    ],
@@ -867,7 +867,7 @@
    "node": "Cannon_L_Lower_13",
    "side": "Port",
    "breech": [
-    4.9538,
+    4.563,
     15.7384,
     2.4089
    ],
@@ -882,7 +882,7 @@
    "node": "Cannon_R_Lower_13",
    "side": "Starboard",
    "breech": [
-    -4.9538,
+    -4.563,
     15.7384,
     2.4089
    ],
@@ -897,7 +897,7 @@
    "node": "Cannon_L_Lower_14",
    "side": "Port",
    "breech": [
-    4.7331,
+    4.3423,
     19.2244,
     2.5554
    ],
@@ -912,7 +912,7 @@
    "node": "Cannon_R_Lower_14",
    "side": "Starboard",
    "breech": [
-    -4.7331,
+    -4.3423,
     19.2244,
     2.5554
    ],
@@ -927,7 +927,7 @@
    "node": "Cannon_L_Lower_15",
    "side": "Port",
    "breech": [
-    4.3526,
+    3.9619,
     22.727,
     2.6559
    ],
@@ -942,7 +942,7 @@
    "node": "Cannon_R_Lower_15",
    "side": "Starboard",
    "breech": [
-    -4.3526,
+    -3.9619,
     22.727,
     2.6559
    ],
@@ -957,7 +957,7 @@
    "node": "Cannon_L_Lower_16",
    "side": "Port",
    "breech": [
-    3.8545,
+    3.4637,
     25.9601,
     2.7592
    ],
@@ -972,7 +972,7 @@
    "node": "Cannon_R_Lower_16",
    "side": "Starboard",
    "breech": [
-    -3.8545,
+    -3.4637,
     25.9601,
     2.7592
    ],
@@ -987,7 +987,7 @@
    "node": "Cannon_L_Middle_01",
    "side": "Port",
    "breech": [
-    2.3425,
+    2.0517,
     -27.4577,
     4.6986
    ],
@@ -1002,7 +1002,7 @@
    "node": "Cannon_R_Middle_01",
    "side": "Starboard",
    "breech": [
-    -2.3425,
+    -2.0517,
     -27.4577,
     4.6986
    ],
@@ -1017,7 +1017,7 @@
    "node": "Cannon_L_Middle_02",
    "side": "Port",
    "breech": [
-    3.8007,
+    3.5099,
     -24.8875,
     4.6096
    ],
@@ -1032,7 +1032,7 @@
    "node": "Cannon_R_Middle_02",
    "side": "Starboard",
    "breech": [
-    -3.8007,
+    -3.5099,
     -24.8875,
     4.6096
    ],
@@ -1047,7 +1047,7 @@
    "node": "Cannon_L_Middle_03",
    "side": "Port",
    "breech": [
-    4.2486,
+    3.9578,
     -21.3914,
     4.5101
    ],
@@ -1062,7 +1062,7 @@
    "node": "Cannon_R_Middle_03",
    "side": "Starboard",
    "breech": [
-    -4.2486,
+    -3.9578,
     -21.3914,
     4.5101
    ],
@@ -1077,7 +1077,7 @@
    "node": "Cannon_L_Middle_04",
    "side": "Port",
    "breech": [
-    4.3754,
+    4.0846,
     -17.9063,
     4.3884
    ],
@@ -1092,7 +1092,7 @@
    "node": "Cannon_R_Middle_04",
    "side": "Starboard",
    "breech": [
-    -4.3754,
+    -4.0846,
     -17.9063,
     4.3884
    ],
@@ -1107,7 +1107,7 @@
    "node": "Cannon_L_Middle_05",
    "side": "Port",
    "breech": [
-    4.4278,
+    4.137,
     -14.5262,
     4.3441
    ],
@@ -1122,7 +1122,7 @@
    "node": "Cannon_R_Middle_05",
    "side": "Starboard",
    "breech": [
-    -4.4278,
+    -4.137,
     -14.5262,
     4.3441
    ],
@@ -1137,7 +1137,7 @@
    "node": "Cannon_L_Middle_06",
    "side": "Port",
    "breech": [
-    4.5049,
+    4.2142,
     -11.1241,
     4.2888
    ],
@@ -1152,7 +1152,7 @@
    "node": "Cannon_R_Middle_06",
    "side": "Starboard",
    "breech": [
-    -4.5049,
+    -4.2142,
     -11.1241,
     4.2888
    ],
@@ -1167,7 +1167,7 @@
    "node": "Cannon_L_Middle_07",
    "side": "Port",
    "breech": [
-    4.577,
+    4.2862,
     -7.6667,
     4.2169
    ],
@@ -1182,7 +1182,7 @@
    "node": "Cannon_R_Middle_07",
    "side": "Starboard",
    "breech": [
-    -4.577,
+    -4.2862,
     -7.6667,
     4.2169
    ],
@@ -1197,7 +1197,7 @@
    "node": "Cannon_L_Middle_08",
    "side": "Port",
    "breech": [
-    4.5732,
+    4.2824,
     -4.2368,
     4.2279
    ],
@@ -1212,7 +1212,7 @@
    "node": "Cannon_R_Middle_08",
    "side": "Starboard",
    "breech": [
-    -4.5732,
+    -4.2824,
     -4.2368,
     4.2279
    ],
@@ -1227,7 +1227,7 @@
    "node": "Cannon_L_Middle_09",
    "side": "Port",
    "breech": [
-    4.5737,
+    4.283,
     -0.4862,
     4.2777
    ],
@@ -1242,7 +1242,7 @@
    "node": "Cannon_R_Middle_09",
    "side": "Starboard",
    "breech": [
-    -4.5737,
+    -4.283,
     -0.4862,
     4.2777
    ],
@@ -1257,7 +1257,7 @@
    "node": "Cannon_L_Middle_10",
    "side": "Port",
    "breech": [
-    4.5218,
+    4.231,
     7.2911,
     4.4311
    ],
@@ -1272,7 +1272,7 @@
    "node": "Cannon_R_Middle_10",
    "side": "Starboard",
    "breech": [
-    -4.5218,
+    -4.231,
     7.2911,
     4.4311
    ],
@@ -1287,7 +1287,7 @@
    "node": "Cannon_L_Middle_11",
    "side": "Port",
    "breech": [
-    4.4876,
+    4.1968,
     10.5814,
     4.5094
    ],
@@ -1302,7 +1302,7 @@
    "node": "Cannon_R_Middle_11",
    "side": "Starboard",
    "breech": [
-    -4.4876,
+    -4.1968,
     10.5814,
     4.5094
    ],
@@ -1317,7 +1317,7 @@
    "node": "Cannon_L_Middle_12",
    "side": "Port",
    "breech": [
-    4.3742,
+    4.0834,
     14.0339,
     4.6045
    ],
@@ -1332,7 +1332,7 @@
    "node": "Cannon_R_Middle_12",
    "side": "Starboard",
    "breech": [
-    -4.3742,
+    -4.0834,
     14.0339,
     4.6045
    ],
@@ -1347,7 +1347,7 @@
    "node": "Cannon_L_Middle_13",
    "side": "Port",
    "breech": [
-    4.2547,
+    3.9639,
     17.2098,
     4.7365
    ],
@@ -1362,7 +1362,7 @@
    "node": "Cannon_R_Middle_13",
    "side": "Starboard",
    "breech": [
-    -4.2547,
+    -3.9639,
     17.2098,
     4.7365
    ],
@@ -1377,7 +1377,7 @@
    "node": "Cannon_L_Middle_14",
    "side": "Port",
    "breech": [
-    4.0417,
+    3.7509,
     20.9059,
     4.8762
    ],
@@ -1392,7 +1392,7 @@
    "node": "Cannon_R_Middle_14",
    "side": "Starboard",
    "breech": [
-    -4.0417,
+    -3.7509,
     20.9059,
     4.8762
    ],
@@ -1407,7 +1407,7 @@
    "node": "Cannon_L_Middle_15",
    "side": "Port",
    "breech": [
-    3.7876,
+    3.4968,
     24.1983,
     4.9927
    ],
@@ -1422,7 +1422,7 @@
    "node": "Cannon_R_Middle_15",
    "side": "Starboard",
    "breech": [
-    -3.7876,
+    -3.4968,
     24.1983,
     4.9927
    ],
@@ -1437,7 +1437,7 @@
    "node": "Cannon_L_Upper_01",
    "side": "Port",
    "breech": [
-    3.5665,
+    3.2964,
     -23.5585,
     6.6872
    ],
@@ -1452,7 +1452,7 @@
    "node": "Cannon_R_Upper_01",
    "side": "Starboard",
    "breech": [
-    -3.5665,
+    -3.2964,
     -23.5585,
     6.6872
    ],
@@ -1467,7 +1467,7 @@
    "node": "Cannon_L_Upper_02",
    "side": "Port",
    "breech": [
-    3.7943,
+    3.5242,
     -19.5913,
     6.5037
    ],
@@ -1482,7 +1482,7 @@
    "node": "Cannon_R_Upper_02",
    "side": "Starboard",
    "breech": [
-    -3.7943,
+    -3.5242,
     -19.5913,
     6.5037
    ],
@@ -1497,7 +1497,7 @@
    "node": "Cannon_L_Upper_03",
    "side": "Port",
    "breech": [
-    3.8671,
+    3.5969,
     -16.0881,
     6.399
    ],
@@ -1512,7 +1512,7 @@
    "node": "Cannon_R_Upper_03",
    "side": "Starboard",
    "breech": [
-    -3.8671,
+    -3.5969,
     -16.0881,
     6.399
    ],
@@ -1527,7 +1527,7 @@
    "node": "Cannon_L_Upper_04",
    "side": "Port",
    "breech": [
-    3.9019,
+    3.6318,
     -12.9634,
     6.3265
    ],
@@ -1542,7 +1542,7 @@
    "node": "Cannon_R_Upper_04",
    "side": "Starboard",
    "breech": [
-    -3.9019,
+    -3.6318,
     -12.9634,
     6.3265
    ],
@@ -1557,14 +1557,14 @@
    "node": "Cannon_L_Upper_05",
    "side": "Port",
    "breech": [
-    3.9361,
+    3.666,
     -9.3518,
-    6.3315
+    6.4115
    ],
    "muzzle": [
     6.366,
     -9.3518,
-    6.3315
+    6.4115
    ],
    "radius": 0.17
   },
@@ -1572,14 +1572,14 @@
    "node": "Cannon_R_Upper_05",
    "side": "Starboard",
    "breech": [
-    -3.9361,
+    -3.666,
     -9.3518,
-    6.3315
+    6.4115
    ],
    "muzzle": [
     -6.366,
     -9.3518,
-    6.3315
+    6.4115
    ],
    "radius": 0.17
   },
@@ -1587,14 +1587,14 @@
    "node": "Cannon_L_Upper_06",
    "side": "Port",
    "breech": [
-    3.9361,
+    3.666,
     -5.8734,
-    6.3294
+    6.4094
    ],
    "muzzle": [
     6.366,
     -5.8734,
-    6.3294
+    6.4094
    ],
    "radius": 0.17
   },
@@ -1602,14 +1602,14 @@
    "node": "Cannon_R_Upper_06",
    "side": "Starboard",
    "breech": [
-    -3.9361,
+    -3.666,
     -5.8734,
-    6.3294
+    6.4094
    ],
    "muzzle": [
     -6.366,
     -5.8734,
-    6.3294
+    6.4094
    ],
    "radius": 0.17
   },
@@ -1617,14 +1617,14 @@
    "node": "Cannon_L_Upper_07",
    "side": "Port",
    "breech": [
-    3.9361,
+    3.666,
     -2.4778,
-    6.3719
+    6.4519
    ],
    "muzzle": [
     6.366,
     -2.4778,
-    6.3719
+    6.4519
    ],
    "radius": 0.17
   },
@@ -1632,14 +1632,14 @@
    "node": "Cannon_R_Upper_07",
    "side": "Starboard",
    "breech": [
-    -3.9361,
+    -3.666,
     -2.4778,
-    6.3719
+    6.4519
    ],
    "muzzle": [
     -6.366,
     -2.4778,
-    6.3719
+    6.4519
    ],
    "radius": 0.17
   },
@@ -1647,14 +1647,14 @@
    "node": "Cannon_L_Upper_08",
    "side": "Port",
    "breech": [
-    3.9147,
+    3.6446,
     1.4549,
-    6.4396
+    6.5196
    ],
    "muzzle": [
     6.3447,
     1.4549,
-    6.4396
+    6.5196
    ],
    "radius": 0.17
   },
@@ -1662,14 +1662,14 @@
    "node": "Cannon_R_Upper_08",
    "side": "Starboard",
    "breech": [
-    -3.9147,
+    -3.6446,
     1.4549,
-    6.4396
+    6.5196
    ],
    "muzzle": [
     -6.3447,
     1.4549,
-    6.4396
+    6.5196
    ],
    "radius": 0.17
   },
@@ -1677,7 +1677,7 @@
    "node": "Cannon_L_Upper_09",
    "side": "Port",
    "breech": [
-    3.8967,
+    3.6266,
     5.2211,
     6.553
    ],
@@ -1692,7 +1692,7 @@
    "node": "Cannon_R_Upper_09",
    "side": "Starboard",
    "breech": [
-    -3.8967,
+    -3.6266,
     5.2211,
     6.553
    ],
@@ -1707,7 +1707,7 @@
    "node": "Cannon_L_Upper_10",
    "side": "Port",
    "breech": [
-    3.8162,
+    3.5461,
     8.8381,
     6.6761
    ],
@@ -1722,7 +1722,7 @@
    "node": "Cannon_R_Upper_10",
    "side": "Starboard",
    "breech": [
-    -3.8162,
+    -3.5461,
     8.8381,
     6.6761
    ],
@@ -1737,7 +1737,7 @@
    "node": "Cannon_L_Upper_11",
    "side": "Port",
    "breech": [
-    3.6962,
+    3.426,
     12.3912,
     6.8003
    ],
@@ -1752,7 +1752,7 @@
    "node": "Cannon_R_Upper_11",
    "side": "Starboard",
    "breech": [
-    -3.6962,
+    -3.426,
     12.3912,
     6.8003
    ],
@@ -1767,7 +1767,7 @@
    "node": "Cannon_L_Upper_12",
    "side": "Port",
    "breech": [
-    3.4556,
+    3.1855,
     15.7367,
     6.8006
    ],
@@ -1782,7 +1782,7 @@
    "node": "Cannon_R_Upper_12",
    "side": "Starboard",
    "breech": [
-    -3.4556,
+    -3.1855,
     15.7367,
     6.8006
    ],
@@ -1797,7 +1797,7 @@
    "node": "Cannon_L_Upper_13",
    "side": "Port",
    "breech": [
-    3.3968,
+    3.1267,
     19.2649,
     6.9466
    ],
@@ -1812,7 +1812,7 @@
    "node": "Cannon_R_Upper_13",
    "side": "Starboard",
    "breech": [
-    -3.3968,
+    -3.1267,
     19.2649,
     6.9466
    ],
@@ -1827,7 +1827,7 @@
    "node": "Cannon_L_Upper_14",
    "side": "Port",
    "breech": [
-    3.1611,
+    2.8909,
     22.6194,
     7.0887
    ],
@@ -1842,7 +1842,7 @@
    "node": "Cannon_R_Upper_14",
    "side": "Starboard",
    "breech": [
-    -3.1611,
+    -2.8909,
     22.6194,
     7.0887
    ],
@@ -1857,7 +1857,7 @@
    "node": "Cannon_L_Upper_15",
    "side": "Port",
    "breech": [
-    2.931,
+    2.6609,
     26.0498,
     7.1841
    ],
@@ -1872,7 +1872,7 @@
    "node": "Cannon_R_Upper_15",
    "side": "Starboard",
    "breech": [
-    -2.931,
+    -2.6609,
     26.0498,
     7.1841
    ],
@@ -1887,14 +1887,14 @@
    "node": "Cannon_L_Quarter_01",
    "side": "Port",
    "breech": [
-    3.5349,
+    3.9648,
     -23.9182,
-    8.7935
+    8.7394
    ],
    "muzzle": [
     5.9648,
     -23.9182,
-    8.7935
+    8.7394
    ],
    "radius": 0.15
   },
@@ -1902,14 +1902,14 @@
    "node": "Cannon_R_Quarter_01",
    "side": "Starboard",
    "breech": [
-    -3.5349,
+    -3.9648,
     -23.9182,
-    8.7935
+    8.7394
    ],
    "muzzle": [
     -5.9648,
     -23.9182,
-    8.7935
+    8.7394
    ],
    "radius": 0.15
   },
@@ -1917,14 +1917,14 @@
    "node": "Cannon_L_Quarter_02",
    "side": "Port",
    "breech": [
-    3.4808,
+    3.9106,
     9.9876,
-    8.6713
+    8.6172
    ],
    "muzzle": [
     5.9107,
     9.9876,
-    8.6713
+    8.6172
    ],
    "radius": 0.15
   },
@@ -1932,14 +1932,14 @@
    "node": "Cannon_R_Quarter_02",
    "side": "Starboard",
    "breech": [
-    -3.4808,
+    -3.9106,
     9.9876,
-    8.6713
+    8.6172
    ],
    "muzzle": [
     -5.9107,
     9.9876,
-    8.6713
+    8.6172
    ],
    "radius": 0.15
   },
@@ -1947,14 +1947,14 @@
    "node": "Cannon_L_Quarter_03",
    "side": "Port",
    "breech": [
-    3.3759,
+    3.8058,
     13.1314,
-    8.733
+    8.6789
    ],
    "muzzle": [
     5.8058,
     13.1314,
-    8.733
+    8.6789
    ],
    "radius": 0.15
   },
@@ -1962,14 +1962,14 @@
    "node": "Cannon_R_Quarter_03",
    "side": "Starboard",
    "breech": [
-    -3.3759,
+    -3.8058,
     13.1314,
-    8.733
+    8.6789
    ],
    "muzzle": [
     -5.8058,
     13.1314,
-    8.733
+    8.6789
    ],
    "radius": 0.15
   },
@@ -1977,14 +1977,14 @@
    "node": "Cannon_L_Quarter_04",
    "side": "Port",
    "breech": [
-    3.2847,
+    3.7145,
     16.5294,
-    8.8125
+    8.7583
    ],
    "muzzle": [
     5.7146,
     16.5294,
-    8.8125
+    8.7583
    ],
    "radius": 0.15
   },
@@ -1992,14 +1992,14 @@
    "node": "Cannon_R_Quarter_04",
    "side": "Starboard",
    "breech": [
-    -3.2847,
+    -3.7145,
     16.5294,
-    8.8125
+    8.7583
    ],
    "muzzle": [
     -5.7146,
     16.5294,
-    8.8125
+    8.7583
    ],
    "radius": 0.15
   },
@@ -2007,14 +2007,14 @@
    "node": "Cannon_L_Quarter_05",
    "side": "Port",
    "breech": [
-    3.047,
+    3.4768,
     19.8035,
-    9.0104
+    8.9563
    ],
    "muzzle": [
     5.4769,
     19.8035,
-    9.0104
+    8.9563
    ],
    "radius": 0.15
   },
@@ -2022,14 +2022,14 @@
    "node": "Cannon_R_Quarter_05",
    "side": "Starboard",
    "breech": [
-    -3.047,
+    -3.4768,
     19.8035,
-    9.0104
+    8.9563
    ],
    "muzzle": [
     -5.4769,
     19.8035,
-    9.0104
+    8.9563
    ],
    "radius": 0.15
   },
@@ -2037,14 +2037,14 @@
    "node": "Cannon_L_Quarter_06",
    "side": "Port",
    "breech": [
-    2.7792,
+    3.2091,
     24.0427,
-    9.3463
+    9.2921
    ],
    "muzzle": [
     5.2091,
     24.0427,
-    9.3463
+    9.2921
    ],
    "radius": 0.15
   },
@@ -2052,14 +2052,14 @@
    "node": "Cannon_R_Quarter_06",
    "side": "Starboard",
    "breech": [
-    -2.7792,
+    -3.2091,
     24.0427,
-    9.3463
+    9.2921
    ],
    "muzzle": [
     -5.2091,
     24.0427,
-    9.3463
+    9.2921
    ],
    "radius": 0.15
   },
@@ -2067,14 +2067,14 @@
    "node": "Cannon_L_Quarter_07",
    "side": "Port",
    "breech": [
-    2.3934,
+    2.8232,
     27.4354,
-    9.473
+    9.4189
    ],
    "muzzle": [
     4.8233,
     27.4354,
-    9.473
+    9.4189
    ],
    "radius": 0.15
   },
@@ -2082,14 +2082,14 @@
    "node": "Cannon_R_Quarter_07",
    "side": "Starboard",
    "breech": [
-    -2.3934,
+    -2.8232,
     27.4354,
-    9.473
+    9.4189
    ],
    "muzzle": [
     -4.8233,
     27.4354,
-    9.473
+    9.4189
    ],
    "radius": 0.15
   }
@@ -2099,7 +2099,7 @@
  "ref": {
   "node": "Cannon_L_Lower_01",
   "pos": [
-   3.2278,
+   2.8371,
    -26.262,
    2.3639
   ]

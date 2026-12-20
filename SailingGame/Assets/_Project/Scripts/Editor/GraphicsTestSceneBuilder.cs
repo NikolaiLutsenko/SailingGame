@@ -253,9 +253,114 @@ namespace SailingGame.EditorTools
             hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "T2_Side" }, maxAboveDeck = 3f },
         };
 
+        // HMS Implacable (#273, Tools/Blender/ShipBuilder/import_implacable.py, ShipProjects/HMS_Implacable): a finished model cut into
+        // the nodes of our rig; origin at the waterline amidships, the keel 7.0 m below it. 90 guns in the model's places, the
+        // meshes our old Victory's. The numbers are the user's choice (2026-12-20): a two-decker between Bon Homme Richard and Victory
+        const string ImplacableFolder = "Assets/_Project/Art/Ships/HMSImplacable";
+        static readonly ShipProfile Implacable = new ShipProfile
+        {
+            name = "HMSImplacable",
+            title = "HMS Implacable (1805)",
+            nation = Nation.England,
+            shipOfTheLine = true,
+            note = "Британський двопалубний лінійний корабель: 90 гармат, 670 людей.",
+            modelPath = ImplacableFolder + "/HMSImplacable.gltf",
+            generatedFolder = ImplacableFolder + "/Generated",
+            materialFolder = "Assets/_Project/Materials/Ships/HMSImplacable",
+            texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",   // shared textures
+            draft = 7f, freeboardToDeck = 5.42f,
+            centerOfMassBelowWaterline = 3.65f,   // Victory's share of the draught (3.67 / 7.02)
+            buoyancyFollowsHeel = true,
+            crewMax = 670,
+            hullToughness = 1.45f, rigToughness = 1.4f,
+            hullHP = 2700f,
+            buildRig = (ship, hull) => VictoryRigBuilder.Build(ship, hull, ImplacableFolder + "/HMSImplacable.rig.json",
+                                                               ImplacableFolder + "/HMSImplacable_LOD.gltf", ImplacableFolder + "/Generated"),
+            hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "IM_Side" }, maxAboveDeck = 3f },
+        };
+
+        // HMS Agamemnon (#276, Tools/Blender/ShipBuilder/import_agamemnon.py, ShipProjects/HMS_Agamemnon): a finished model cut into
+        // the nodes of our rig; origin at the waterline amidships, the keel 5.7 m below it. 64 guns in the model's places, the
+        // meshes our old Victory's. The numbers are the user's choice (2026-12-20): between Bon Homme Richard and HMS Implacable
+        const string AgamemnonFolder = "Assets/_Project/Art/Ships/HMSAgamemnon";
+        static readonly ShipProfile Agamemnon = new ShipProfile
+        {
+            name = "HMSAgamemnon",
+            title = "HMS Agamemnon (1781)",
+            nation = Nation.England,
+            shipOfTheLine = true,
+            note = "Британський двопалубний лінійний корабель: 64 гармати, 500 людей.",
+            modelPath = AgamemnonFolder + "/HMSAgamemnon.gltf",
+            generatedFolder = AgamemnonFolder + "/Generated",
+            materialFolder = "Assets/_Project/Materials/Ships/HMSAgamemnon",
+            texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",   // shared textures
+            draft = 5.7f, freeboardToDeck = 6.1f,
+            centerOfMassBelowWaterline = 2.98f,   // Victory's share of the draught (3.67 / 7.02)
+            buoyancyFollowsHeel = true,
+            crewMax = 500,
+            hullToughness = 1.35f, rigToughness = 1.3f,
+            hullHP = 2200f,
+            buildRig = (ship, hull) => VictoryRigBuilder.Build(ship, hull, AgamemnonFolder + "/HMSAgamemnon.rig.json",
+                                                               AgamemnonFolder + "/HMSAgamemnon_LOD.gltf", AgamemnonFolder + "/Generated"),
+            hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "AG_Side" }, maxAboveDeck = 3f },
+        };
+
+        // Admiraal de Ruyter (#277, Tools/Blender/ShipBuilder/import_ruyter.py, ShipProjects/Admiraal_de_Ruyter): a finished model cut
+        // into the nodes of our rig; origin at the waterline amidships, the keel 5.8 m below it. 78 guns in the model's places, the
+        // meshes our old Victory's. The numbers are the user's choice (2026-12-20): between HMS Agamemnon and HMS Implacable
+        const string RuyterFolder = "Assets/_Project/Art/Ships/AdmiraalDeRuyter";
+        static readonly ShipProfile Ruyter = new ShipProfile
+        {
+            name = "AdmiraalDeRuyter",
+            title = "Admiraal de Ruyter (1808)",
+            nation = Nation.Netherlands,
+            shipOfTheLine = true,
+            note = "Нідерландський двопалубний лінійний корабель: 78 гармат, 580 людей.",
+            modelPath = RuyterFolder + "/AdmiraalDeRuyter.gltf",
+            generatedFolder = RuyterFolder + "/Generated",
+            materialFolder = "Assets/_Project/Materials/Ships/AdmiraalDeRuyter",
+            texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",   // shared textures
+            draft = 5.8f, freeboardToDeck = 6.17f,
+            centerOfMassBelowWaterline = 3.03f,   // Victory's share of the draught (3.67 / 7.02)
+            buoyancyFollowsHeel = true,
+            crewMax = 580,
+            hullToughness = 1.4f, rigToughness = 1.35f,
+            hullHP = 2450f,
+            buildRig = (ship, hull) => VictoryRigBuilder.Build(ship, hull, RuyterFolder + "/AdmiraalDeRuyter.rig.json",
+                                                               RuyterFolder + "/AdmiraalDeRuyter_LOD.gltf", RuyterFolder + "/Generated"),
+            hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "RU_Side" }, maxAboveDeck = 3f },
+        };
+
+        // Bucentaure (#278, Tools/Blender/ShipBuilder/import_bucentaure.py, ShipProjects/Bucentaure): a finished model, enlarged 1.085
+        // times to the ship's breadth and cut into the nodes of our rig; origin at the waterline amidships, the keel 6.5 m below it. 88
+        // guns in the model's places, the meshes our old Victory's. The numbers are the user's choice (2026-12-20): between HMS
+        // Implacable and HMS Victory
+        const string BucentaureFolder = "Assets/_Project/Art/Ships/Bucentaure";
+        static readonly ShipProfile Bucentaure = new ShipProfile
+        {
+            name = "Bucentaure",
+            title = "Bucentaure (1803)",
+            nation = Nation.France,
+            shipOfTheLine = true,
+            note = "Французький двопалубний лінійний корабель: 88 гармат, 750 людей.",
+            modelPath = BucentaureFolder + "/Bucentaure.gltf",
+            generatedFolder = BucentaureFolder + "/Generated",
+            materialFolder = "Assets/_Project/Materials/Ships/Bucentaure",
+            texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",   // shared textures
+            draft = 6.5f, freeboardToDeck = 6.02f,
+            centerOfMassBelowWaterline = 3.4f,   // Victory's share of the draught (3.67 / 7.02)
+            buoyancyFollowsHeel = true,
+            crewMax = 750,
+            hullToughness = 1.5f, rigToughness = 1.45f,
+            hullHP = 2950f,
+            buildRig = (ship, hull) => VictoryRigBuilder.Build(ship, hull, BucentaureFolder + "/Bucentaure.rig.json",
+                                                               BucentaureFolder + "/Bucentaure_LOD.gltf", BucentaureFolder + "/Generated"),
+            hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "BU_Side" }, maxAboveDeck = 3f },
+        };
+
         static ShipProfile Profile = Frigate;
         /// <summary>Every ship of the game, in the order of the choice window; the first one is the default.</summary>
-        static ShipProfile[] AllShips => new[] { Frigate, Victory, Trinidad, Richard, Ajax, VictoryV2, Trinidad2 };   // (the old Victory and Trinidad first: the arena takes the first title with its word)
+        static ShipProfile[] AllShips => new[] { Frigate, Victory, Trinidad, Richard, Ajax, VictoryV2, Trinidad2, Implacable, Agamemnon, Ruyter, Bucentaure };   // (the old Victory and Trinidad first: the arena takes the first title with its word)
         public const string GameScenePath = "Assets/_Project/Scenes/Game.unity";
         /// <summary>Aim overlay and spray materials: made once per scene build (every ship refers to the same ones).</summary>
         static bool sharedMaterialsMade;
@@ -731,6 +836,7 @@ namespace SailingGame.EditorTools
             ShipMeshLods.Generate(ship);
             // A ship with decimated copies of her own: the copies made again from LOD0, UV-safe (#73, MECHANICS.md -> M15)
             ShipLodRemesh.Apply(ship, Profile.generatedFolder, reuseLods);
+            GunLodBuilder.Apply(ship, Profile.generatedFolder);   // the guns' simple meshes for a distance (#275, M15.12)
             ship.GetComponent<ShipMasts>()?.BakeRigging();
             var shipCannons = ship.GetComponent<ShipCannons>();
             if (shipCannons != null)

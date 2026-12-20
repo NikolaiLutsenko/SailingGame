@@ -353,53 +353,43 @@ HIGH = [p for p in parts if 9 <= p.src <= 42 and p.n == 558]
 LOW = [p for p in parts if p.src == 43 and p.n == 266]
 
 
-def gun_mesh(name, ps, barrel):
-    vs = verts_of(barrel)
-    x0, x1 = barrel.a.x, barrel.b.x
-    cm, cb = mean(v for v in vs if v.x > x1 - .25), mean(v for v in vs if v.x < (x0 + x1) / 2)
-    d = (cm - cb).normalized()
-    o = cb + d * ((x0 - cb.x) / d.x)
-    R = Matrix.Rotation(-math.atan2(d.y, d.x), 4, "Z")
-    if len(ps) == 1:      # (a gun with its carriage stays level)
-        R = Matrix.Rotation(math.atan2(d.z, math.hypot(d.x, d.y)), 4, "Y") @ R
-    me = build_mesh(name, [(p.mat, f) for p in ps for f in p.faces], R @ Matrix.Translation(-o))
-    L = (x1 - x0) / d.x
-    print("[gun mesh]", name, "L", round(L, 2), "tris", sum(len(f.vertices) - 2 for f in me.polygons),
-          "yaw", round(math.degrees(math.atan2(d.y, d.x)), 1))
-    return me, L
-
-
-proto = next(p for p in HIGH if p.src == 26)
-full_mesh, L_full = gun_mesh("V2Cannon", [p for p in parts if p.src == 26], proto)
-hi_lite, _ = gun_mesh("V2CannonLiteUpper", [proto], proto)
+# The user, 2026-12-20: the meshes are our old Victory's, in her sizes (2.381 long at scale 1), in the places of the model's own
+FULL, LITE = ours["Cannon_L_Quarter_01"].data, ours["Cannon_L_Lower_01"].data
+assert [sum(len(f.vertices) - 2 for f in m.polygons) for m in (FULL, LITE)] == [1608, 370]
+FULL.name, LITE.name = "AleksandrCannon", "AleksandrCannonLite"      # (their own names again: the game knows a closed deck's gun by "Lite")
+assert (FULL.name, LITE.name) == ("AleksandrCannon", "AleksandrCannonLite")
+GUN_L, TRUCKS = 2.381, .926
+FOOT_V2 = .832            # the model's own carriage: the trucks under the bore
 port_row = sorted([p for p in LOW if p.c.x > CX], key=lambda p: p.c.y)
-low_proto = min((p for p in port_row if p.c.z < 10.2), key=lambda p: p.b.y - p.a.y)
-low_lite, L_low = gun_mesh("V2CannonLite", [low_proto], low_proto)
 high_row = sorted([p for p in HIGH if p.c.x > CX], key=lambda p: p.c.y)
 # All 106 guns of the model (our Victory has 100); the first of the "Quarter" row stands on the forecastle
-rows = (("Lower", [p for p in port_row if p.c.z < 10.2], L_low, .2), ("Middle", [p for p in port_row if p.c.z >= 10.2], L_low, .19),
-        ("Upper", [p for p in high_row if p.c.z < 14.6], L_full, .17), ("Quarter", [p for p in high_row if p.c.z >= 14.6], L_full, .15))
+rows = (("Lower", [p for p in port_row if p.c.z < 10.2], 1.26, .2), ("Middle", [p for p in port_row if p.c.z >= 10.2], 1.218, .19),
+        ("Upper", [p for p in high_row if p.c.z < 14.6], 1.134, .17), ("Quarter", [p for p in high_row if p.c.z >= 14.6], .84, .15))
 print("[guns] per side", [(n, len(r)) for n, r, _, _ in rows])
 CANNONS, GUNS = [], []
-for nm, row, L, rad in rows:
+for nm, row, sc, rad in rows:
+    L = GUN_L * sc
     for i, p in enumerate(row, 1):
         openair = nm == "Quarter" or (nm == "Upper" and 48.5 < p.c.y < 62)
-        me = full_mesh if openair else hi_lite if nm == "Upper" else low_lite
+        me = FULL if openair else LITE
+        # (a bigger gun than the model's on the same deck: its carriage a little lower, the bore at most 8 cm higher in the port)
+        sz = min(sc, (FOOT_V2 + .08) / TRUCKS) if openair else sc
+        dz = TRUCKS * sz - FOOT_V2 if openair else 0
         vs = verts_of(p)
         tip = mean(v for v in vs if v.x > p.b.x - .2)
         back = mean(v for v in vs if v.x < p.a.x + .5)
         for sd, sg in (("L", 1), ("R", -1)):
             # abeam, through the same place in the side, as every gun of ours
-            pos = Vector((sg * (p.b.x - CX - L), back.y * .25 + tip.y * .75 - OY, (tip.z + back.z) / 2 - WL))
+            pos = Vector((sg * (p.b.x - CX - L), back.y * .25 + tip.y * .75 - OY, (tip.z + back.z) / 2 + dz - WL))
             n = f"Cannon_{sd}_{nm}_{i:02d}"
-            GUNS.append((n, me, pos, sg))
+            GUNS.append((n, me, pos, sg, (sc, sc, sz)))
             CANNONS.append({"node": n, "side": "Port" if sg > 0 else "Starboard", "breech": v3(pos),
                             "muzzle": v3(pos + Vector((sg * L, 0, 0))), "radius": rad})
 for p in parts:       # node 44 is node 43 once more
     if 9 <= p.src <= 42 or p.src == 44 or (p.src == 43 and p.n == 266):
         p.done = True
-for n, me, pos, sg in GUNS:
-    add(n, me, None, Matrix.Translation(pos) @ (Matrix.Rotation(math.pi, 4, "Z") if sg < 0 else Matrix()))
+for n, me, pos, sg, sc in GUNS:
+    add(n, me, None, Matrix.Translation(pos) @ (Matrix.Rotation(math.pi, 4, "Z") if sg < 0 else Matrix()) @ Matrix.Diagonal((*sc, 1)))
 
 # ---------------------------------------------------------------- masts
 MASTS = {   # the lower mast's own part, the belt of y on deck, the top and the crosstrees (z), the deck
@@ -916,6 +906,10 @@ for o, me in zip(lods, done):
     o.data = me
 print("[lod] triangles", [sum(tris(o) for o in lods if o.name.endswith(str(i))) for i in (1, 2)])
 export(os.path.join(OUT, NAME + "_LOD.gltf"), lods)
+used = {os.path.basename(i["uri"]) for s in ("", "_LOD") for i in json.load(open(os.path.join(OUT, NAME + s + ".gltf"), encoding="utf-8"))["images"]}
+for fn in os.listdir(TEX):          # (the model's own guns' pictures)
+    if fn not in used:
+        os.remove(os.path.join(TEX, fn))
 for o in lods:
     bpy.data.objects.remove(o)
 

@@ -27,6 +27,7 @@ paths:
 
 1. **Гармати — інстансингом по видах** (`CannonInstancer`, `MECHANICS.md` → M15, M15.3). Автоматично: `ShipCannons.instancedGuns` = true, `CannonInstancer.GunTwins` зливає гармати одного виду, навіть з окремими мешами. Нічого не вимикати й не обходити.
 2. **Рядок `[Guns]` у Player.log:** пакетів ≈ видів гармат × матеріалів гармати (десяток-два), а не гармат × матеріалів. Сотні — гармати не злились (інший матеріал, розмір, вершини поза допуском `GunTwins`): виправити до коміту.
+   - **Спрощені гармати на відстані** робить `GunLodBuilder` сам (M15.12): у лозі сцени рядок `[GunLod] <корабель> …`, знімок — `GunLodBuilder.Batch`.
 3. **Тінь — зі спрощеного рівня** (`ShipHull.ShadowsFromLod`, M15.4). З `LODGroup` — від копій `<частина>_LOD1` дочірніми об'єктами частини (як `VictoryRigBuilder.AttachLods`). Без `LODGroup` — mesh LOD (`Editor/ShipMeshLods` з `GraphicsTestSceneBuilder.BuildShip`). Перевірити рядки `[MeshLod]` і `[Shadows] …: N parts cast their shadow from mesh LOD1`.
 4. **Замір** `-capturePerf -capturePlayer <назва>` і рядки `[ships]` у perf.log (рендерери, draw call'и, трикутники, тіні) — порівняти з наявними кораблями. На прохання користувача.
 

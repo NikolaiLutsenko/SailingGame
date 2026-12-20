@@ -60,6 +60,73 @@ namespace SailingGame.EditorTools
             }
         }
 
+        /// <summary>
+        /// Batch: the simplified copies against the full model, before and after they are made again (ShipLodRemesh): one PNG a
+        /// ship in Screenshots/auto/lods, from the top LOD0, LOD1 before, LOD1 after, LOD2 before, LOD2 after. Saves the scene.
+        /// </summary>
+        public static void LodsBeforeAfter()
+        {
+            EditorSceneManager.OpenScene(GraphicsTestSceneBuilder.GameScenePath);
+            var ships = Object.FindFirstObjectByType<SailingGame.UI.ShipSelectWindow>(FindObjectsInactive.Include).ships;
+            var shots = new System.Collections.Generic.Dictionary<string, Color32[][]>();
+            void Shoot(int lod, int row)
+            {
+                foreach (var e in ships)
+                {
+                    if (e.player == null) continue;
+                    var active = System.Array.ConvertAll(ships, o => o.player != null && o.player.gameObject.activeSelf);
+                    foreach (var o in ships) if (o.player != null) o.player.gameObject.SetActive(o == e);
+                    var group = e.player.GetComponentInChildren<LODGroup>(true);
+                    if (group != null)
+                    {
+                        if (!shots.TryGetValue(e.player.name, out var rows)) shots[e.player.name] = rows = new Color32[5][];
+                        group.ForceLOD(lod);
+                        rows[row] = Side(e.player.GetComponent<ShipHull>());
+                        group.ForceLOD(-1);
+                    }
+                    for (int i = 0; i < ships.Length; i++) if (ships[i].player != null) ships[i].player.gameObject.SetActive(active[i]);
+                }
+            }
+            Shoot(0, 0); Shoot(1, 1); Shoot(2, 3);
+            ShipLodRemesh.Menu();
+            Shoot(1, 2); Shoot(2, 4);
+            string dir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "Screenshots", "auto", "lods"));
+            Directory.CreateDirectory(dir);
+            foreach (var kv in shots)
+            {
+                var sheet = new Texture2D(SideW, SideH * 5, TextureFormat.RGB24, false);
+                for (int r = 0; r < 5; r++) sheet.SetPixels32(0, SideH * (4 - r), SideW, SideH, kv.Value[r]);
+                File.WriteAllBytes(Path.Combine(dir, kv.Key + ".png"), sheet.EncodeToPNG());
+                Object.DestroyImmediate(sheet);
+            }
+            Debug.Log($"[Capture] LOD sheets of {shots.Count} ships written to {dir}");
+        }
+
+        const int SideW = 1600, SideH = 420;
+
+        static Color32[] Side(ShipHull hull)
+        {
+            var go = new GameObject("~CaptureCam") { hideFlags = HideFlags.DontSave };
+            var cam = go.AddComponent<Camera>();
+            if (Camera.main != null) cam.CopyFrom(Camera.main);
+            cam.fieldOfView = 15f; cam.nearClipPlane = 0.5f;
+            var rt = new RenderTexture(SideW, SideH, 24, RenderTextureFormat.ARGB32);
+            cam.targetTexture = rt;
+            float mid = (hull.zMin + hull.zMax) * 0.5f;
+            Vector3 at = hull.transform.TransformPoint(new Vector3(hull.centerX, hull.deckY - 1f, mid));
+            go.transform.position = hull.transform.TransformPoint(new Vector3(hull.centerX + hull.Length, hull.deckY + 6f, mid + hull.bowSign * hull.Length * 0.35f));
+            go.transform.rotation = Quaternion.LookRotation(at - go.transform.position, Vector3.up);
+            cam.Render();
+            RenderTexture.active = rt;
+            var tex = new Texture2D(SideW, SideH, TextureFormat.RGB24, false);
+            tex.ReadPixels(new Rect(0, 0, SideW, SideH), 0, 0);
+            RenderTexture.active = null;
+            var px = tex.GetPixels32();
+            cam.targetTexture = null;
+            Object.DestroyImmediate(tex); Object.DestroyImmediate(go); rt.Release(); Object.DestroyImmediate(rt);
+            return px;
+        }
+
         static void CaptureShip(GameObject ship, string tag)
         {
             DynamicGI.UpdateEnvironment();
