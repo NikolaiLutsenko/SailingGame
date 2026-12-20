@@ -433,6 +433,7 @@ namespace SailingGame.Core
                     ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(shotDir, "hud_imgui.png"));
                     for (int k = 0; k < 3; k++) yield return null;
                     SailingGame.UI.HudBatch.Imgui = was;
+                    yield return SprayShots(cam, shotDir);
                 }
                 SailingGame.Core.GameTime.Release(this);
             }
@@ -442,6 +443,45 @@ namespace SailingGame.Core
             live = false;
             cam.Director = null;
             monitor.Note("=== live done ===");
+        }
+
+        /// <summary>#250: the standing frame's ball trails, splash drops and splash mist from 14 m, each drawn by GPU
+        /// instancing and as billboards — the same particles in both shots (spray_<system>_instanced.png, _billboards.png).</summary>
+        System.Collections.IEnumerator SprayShots(SailingGame.CameraControl.ShipCamera cam, string dir)
+        {
+            var balls = SailingGame.Combat.CannonballSystem.Instance;
+            if (balls == null) yield break;
+            var buffer = new ParticleSystem.Particle[6000];
+            foreach (var ps in balls.SpraySystems)
+            {
+                if (ps == null) continue;
+                int n = ps.GetParticles(buffer);
+                if (n < 20) { monitor.Note($"[spray shots] {ps.name}: {n} particles alive, no shot"); continue; }
+                // where they are thickest: of 60 of them, the one with the most others within 5 m
+                int best = 0, bestNear = -1;
+                for (int k = 0; k < 60; k++)
+                {
+                    int i = k * n / 60, near = 0;
+                    for (int j = 0; j < n; j++)
+                        if ((buffer[j].position - buffer[i].position).sqrMagnitude < 25f) near++;
+                    if (near > bestNear) { bestNear = near; best = i; }
+                }
+                Vector3 at = buffer[best].position;
+                Vector3 away = Vector3.ProjectOnPlane(Camera.main.transform.position - at, Vector3.up).normalized;
+                Vector3 eye = at + away * 14f + Vector3.up * 3f;
+                var pose = new SailingGame.CameraControl.CameraPose(eye, Quaternion.LookRotation(at - eye, Vector3.up), 60f);
+                cam.Director = dt => pose;
+                monitor.Note($"[spray shots] {ps.name}: {n} particles alive, {bestNear} within 5 m of the point looked at");
+                string file = ps.name.Replace(' ', '_').ToLowerInvariant();
+                for (int mode = 0; mode < 2; mode++)
+                {
+                    balls.DrawSprayInstanced(mode == 0);
+                    for (int k = 0; k < 4; k++) yield return null;
+                    ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(dir, $"spray_{file}_{(mode == 0 ? "instanced" : "billboards")}.png"));
+                    for (int k = 0; k < 3; k++) yield return null;
+                }
+            }
+            balls.DrawSprayInstanced(SailingGame.Combat.CannonballSystem.SprayIsInstanced);
         }
 
         const int RawFrames = 150;

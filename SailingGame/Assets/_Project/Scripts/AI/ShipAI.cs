@@ -5350,6 +5350,7 @@ namespace SailingGame.AI
             }
             int headings = directVmg > 0f ? 73 : 72;
             ScanOthers();
+            HoldForHeadings(wind);
             for (int k = 0; k < headings; k++)
             {
                 float h = k < 72 ? k * 5f : goalRef;
@@ -5402,6 +5403,7 @@ namespace SailingGame.AI
                     if (free > freeBest) { freeBest = free; freeBestH = h; }
                 }
             }
+            headingsHeld = false;
             if (ArenaGoalOn) ArenaFreeHeading = freeBestH;
             choiceNote = float.NaN;
             {
@@ -5428,6 +5430,34 @@ namespace SailingGame.AI
             }
             LogPosition(wind, bestH, bestCell, bestPos, bestN);
             return bestH;
+        }
+
+        // #250: what every heading of one choice reads alike — her place, the ground watch's numbers, where the enemy will
+        // be — is worked out once for the 72 (ChooseHeading) and read from here by ShoreRiskNow and PositionWorth; the
+        // answers are the same to the bit. -arenaVerify checks the ground's against the one worked out afresh
+        bool headingsHeld, heldShore, heldWorth;
+        Vector3 heldPos, heldHer, heldHerBow, heldWindWay;
+        float heldSight, heldNeed, heldGuardTime;
+
+        void HoldForHeadings(WindSystem wind)
+        {
+            heldPos = transform.position;
+            var col = ShipCollisions.Instance;
+            heldShore = hull != null && col != null;
+            if (heldShore)
+            {
+                heldSight = ShoreSightNow;
+                heldNeed = col.SafeDepth(hull) + Cap.ShoreMargin + (col.DeepDraft(hull) ? 0f : smallShipShoreMargin);
+                heldGuardTime = ShoreGuardTime;
+            }
+            heldWorth = target != null && wind != null;
+            if (heldWorth)
+            {
+                heldHer = target.transform.position + Flat(target.Velocity) * positionLookAhead;
+                heldHerBow = target.Helm != null ? target.Helm.Bow : target.transform.forward;
+                heldWindWay = wind.DirectionVector;
+            }
+            headingsHeld = true;
         }
 
         /// <summary>#142: the pick is carried on to the no-turn-cost heading at most this much further the same way, °.</summary>
@@ -5480,10 +5510,21 @@ namespace SailingGame.AI
             if (!readsPositions || kd == null || kd.posN == null || kd.posN.Length < BotKnowledge.PositionCells || target == null || wind == null) return 0f;
             if (mode == Mode.Retreat || mode == Mode.Struck || mode == Mode.Idle) return 0f;
             if (ArenaGoalOn) return 0f;   // the arena's "steer" (#140): no fight, no pull of past positions
-            Vector3 me = transform.position + dir * speed * positionLookAhead;
-            Vector3 her = target.transform.position + Flat(target.Velocity) * positionLookAhead;
-            Vector3 herBow = target.Helm != null ? target.Helm.Bow : target.transform.forward;
-            cell = BotKnowledge.PositionCell(me, dir, her, herBow, wind.DirectionVector);
+            if (headingsHeld && heldWorth)
+            {
+                cell = BotKnowledge.PositionCell(heldPos + dir * speed * positionLookAhead, dir, heldHer, heldHerBow, heldWindWay);
+                if (VerifySweep)
+                    CheckPlan("position cell", cell, BotKnowledge.PositionCell(transform.position + dir * speed * positionLookAhead, dir,
+                        target.transform.position + Flat(target.Velocity) * positionLookAhead,
+                        target.Helm != null ? target.Helm.Bow : target.transform.forward, wind.DirectionVector));
+            }
+            else
+            {
+                Vector3 me = transform.position + dir * speed * positionLookAhead;
+                Vector3 her = target.transform.position + Flat(target.Velocity) * positionLookAhead;
+                Vector3 herBow = target.Helm != null ? target.Helm.Bow : target.transform.forward;
+                cell = BotKnowledge.PositionCell(me, dir, her, herBow, wind.DirectionVector);
+            }
             float mean = kd.Position(cell, out n);
             if (n < 5f) return 0f;
             return positionWeight * posPull * Mathf.Clamp(mean / 0.05f, -1f, 1f) * Mathf.Min(n / 30f, 1f);
@@ -5842,9 +5883,12 @@ namespace SailingGame.AI
             if (VerifySweep && !shoreChecking && !SlowShore)
             {
                 float quick = ShoreRiskNow(dir, speed, out firstT);
+                bool held = headingsHeld;
+                headingsHeld = false;   // and with her place and the watch's numbers read afresh (#250)
                 shoreChecking = SlowShore = true;
                 float slow = ShoreRiskNow(dir, speed, out float slowT);
                 shoreChecking = SlowShore = false;
+                headingsHeld = held;
                 ShoreChecks++;
                 if (quick != slow || firstT != slowT)
                 {
@@ -5863,7 +5907,9 @@ namespace SailingGame.AI
             var map = SailingGame.World.IslandMap.Instance;
             var col = ShipCollisions.Instance;
             if (map == null || map.Map == null || hull == null || col == null) return 0f;
-            float sight = ShoreSightNow, need = col.SafeDepth(hull) + Cap.ShoreMargin + (col.DeepDraft(hull) ? 0f : smallShipShoreMargin);
+            bool held = headingsHeld && heldShore;
+            float sight = held ? heldSight : ShoreSightNow;
+            float need = held ? heldNeed : col.SafeDepth(hull) + Cap.ShoreMargin + (col.DeepDraft(hull) ? 0f : smallShipShoreMargin);
             float half = hull.Length * 0.5f, beam = 0.12f * hull.Length + 4f;
             float v = Mathf.Max(speed, 2.5f);
             // v39 (2026-12-11, the user: look further the faster she goes): × 1 at 6 m/s … × 1.35 at 12 m/s. Run
@@ -5871,7 +5917,7 @@ namespace SailingGame.AI
             // the warning came a median of 8 s before the ground
             sight *= Mathf.Lerp(1f, 1.35f, Mathf.InverseLerp(6f, 12f, v));
             // v40: never shorter than the room the watch needs at her speed (slow, a wide circle is many seconds of way)
-            sight = Mathf.Max(sight, ShoreGuardTime * 1.15f);
+            sight = Mathf.Max(sight, (held ? heldGuardTime : ShoreGuardTime) * 1.15f);
             float reach = v * sight;
             // Along the line no further apart than the sea chart's cells (≈ 10 m, each its shallowest ground): a narrow strip of
             // shoal is not stepped over (2026-12-10: was 11 points on the 16 m map — 25+ m apart at speed)
@@ -5879,7 +5925,7 @@ namespace SailingGame.AI
             // v39: up to 140 points (was 80: at 10 m/s and 90 s of sight the points stood 14 m apart, over a 10 m cell — a
             // sea stack of a mountain map could fall between them)
             int count = Mathf.Clamp(Mathf.CeilToInt(reach / Mathf.Max(cell > 0f ? 0.8f * cell : reach / 10f, 1f)), 10, 140);
-            Vector3 pos = transform.position;
+            Vector3 pos = held ? heldPos : transform.position;
             Vector3 side = Vector3.Cross(Vector3.up, dir) * beam;
             // 2026-12-11 (M6.13.2, the arena's speed): the same answer with far fewer looks at the chart. Most headings
             // run over deep open water: the chart in blocks (IslandMap.NavDeepFar / NavDeepNear) says so in one read, and

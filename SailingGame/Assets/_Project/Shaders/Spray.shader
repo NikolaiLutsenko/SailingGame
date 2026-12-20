@@ -12,6 +12,7 @@ Shader "SailingGame/Spray"
         _GlowCap ("Glow Toward The Sun: soft cap (x sun)", Range(0.5, 10)) = 3
         _NearFade ("Fade Near The Camera (m)", Range(0, 6)) = 2.5
         _SunSaturation ("Sun Colour Saturation", Range(0, 1)) = 0.45
+        [HideInInspector] _Stretch ("Instanced: stretch along the velocity (x per m/s, y lengths)", Vector) = (0, 0, 0, 0)
     }
 
     SubShader
@@ -29,6 +30,8 @@ Shader "SailingGame/Spray"
             HLSLPROGRAM
             #pragma target 4.5
             #pragma vertex vert
+            #pragma multi_compile_instancing
+            #pragma instancing_options procedural:ParticleInstancingSetup
             #pragma fragment frag
             #pragma multi_compile_fog
             #pragma multi_compile_vertex _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
@@ -47,13 +50,27 @@ Shader "SailingGame/Spray"
                 half _NearFade;
                 half _GlowCap;
                 half _SunSaturation;
+                float4 _Stretch;
             CBUFFER_END
+
+            // #250: the particles drawn as GPU-instanced quads (CannonballSystem.InstanceSpray): a particle is 68 bytes here
+            // instead of four vertices. The layout follows the renderer's streams: Color, StableRandomX, Velocity.
+            struct SprayInstanceData
+            {
+                float3x4 transform;
+                uint color;
+                float random;
+                float3 velocity;
+            };
+            #define UNITY_PARTICLE_INSTANCE_DATA SprayInstanceData
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/ParticlesInstancing.hlsl"
 
             struct Attributes
             {
                 float4 positionOS : POSITION;
                 half4 color       : COLOR;
                 float4 uv         : TEXCOORD0; // xy = uv, zw = custom (z = random seed)
+                UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
             struct Varyings
@@ -69,7 +86,30 @@ Shader "SailingGame/Spray"
             Varyings vert(Attributes v)
             {
                 Varyings o;
+                UNITY_SETUP_INSTANCE_ID(v);
                 o.positionWS = TransformObjectToWorld(v.positionOS.xyz);
+                #if defined(UNITY_PARTICLE_INSTANCING_ENABLED)
+                {
+                    // what the billboard's vertex streams carried, from the instance
+                    SprayInstanceData d = unity_ParticleInstanceData[unity_InstanceID];
+                    v.color = half4(d.color & 255, (d.color >> 8) & 255, (d.color >> 16) & 255, (d.color >> 24) & 255) * (1.0 / 255.0);
+                    v.uv.z = d.random;
+                    // The engine's Stretch mode, which instancing lacks: the head at the particle, the tail behind it
+                    // along the velocity, size x _Stretch.y + speed x _Stretch.x long; as wide as the particle, facing the camera
+                    float speed = length(d.velocity);
+                    if (_Stretch.y > 0.0 && speed > 1e-4)
+                    {
+                        float3 center = float3(d.transform._14, d.transform._24, d.transform._34);
+                        float size = length(float3(d.transform._11, d.transform._21, d.transform._31));
+                        float3 dir = d.velocity / speed;
+                        float3 across = cross(dir, _WorldSpaceCameraPos - center);
+                        float acrossLength = length(across);
+                        if (acrossLength > 1e-5)
+                            o.positionWS = center + across * (v.positionOS.x * size / acrossLength)
+                                + dir * ((v.positionOS.y - 0.5) * (size * _Stretch.y + speed * _Stretch.x));
+                    }
+                }
+                #endif
                 o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.color = v.color;
                 o.uvSeed = float3(v.uv.xy, v.uv.z);

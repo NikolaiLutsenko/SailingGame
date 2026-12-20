@@ -575,7 +575,8 @@ namespace SailingGame.Ship
             if (hide)
             {
                 renderers[i].enabled = false;
-                if (s.furled != null) s.furled.gameObject.SetActive(false);
+                rendererOn[i] = 0;
+                if (s.furled != null) { s.furled.gameObject.SetActive(false); bundleOff[i] = true; }
                 return;
             }
             if (carrier == null) return;
@@ -867,6 +868,9 @@ namespace SailingGame.Ship
             limp = new float[sails.Length];
             wrecked = new bool[sails.Length];
             furledShaped = new bool[sails.Length];
+            rendererOn = new sbyte[sails.Length];
+            for (int i = 0; i < rendererOn.Length; i++) rendererOn[i] = -1;
+            bundleOff = new bool[sails.Length];
             hurtLuck = new Vector4[sails.Length];
             for (int i = 0; i < sails.Length; i++) hurtLuck[i].x = -1f;
             furledHome = new (Transform, Vector3, Quaternion)[sails.Length];
@@ -987,6 +991,8 @@ namespace SailingGame.Ship
 
         const MeshUpdateFlags NoChecks = MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontRecalculateBounds |
                                          MeshUpdateFlags.DontResetBoneBounds;
+        // #250: the vertices of a frame: the renderer is not told either (its box changes when mesh.bounds is set, FinishShapes)
+        const MeshUpdateFlags NewShape = NoChecks | MeshUpdateFlags.DontNotifyMeshUsers;
 
         void Update()
         {
@@ -1096,6 +1102,11 @@ namespace SailingGame.Ship
         }
 
         bool shapedOnce;
+        // #250: what this script last told sail i's renderer (-1: nothing yet) and whether its bundle was put away — told
+        // again only on a change (two or three native calls a sail a frame before). Nothing else switches them
+        sbyte[] rendererOn;
+        bool[] bundleOff;
+        Vector3 frameWind;   // the wind in the frame of the sail whose SailFrame is being made (BaseFrame)
         // perf.log: ships whose canvas is out of every view (their ripples and springs are not worked out), and ships in all
         static int offScreenFrame, offScreenNow, shipsNow;
         void CountOffScreen()
@@ -1150,8 +1161,8 @@ namespace SailingGame.Ship
             {
                 if (jobFrames[i].visible == 0) continue;
                 var mesh = meshes[i];
-                mesh.SetVertexBufferData(jobVerts, i * n, 0, n, 0, NoChecks);
-                if (shapeJobWritesUV) mesh.SetVertexBufferData(jobUVs, i * n, 0, n, 1, NoChecks);
+                mesh.SetVertexBufferData(jobVerts, i * n, 0, n, 0, NewShape);
+                if (shapeJobWritesUV) mesh.SetVertexBufferData(jobUVs, i * n, 0, n, 1, NewShape);
                 Vector3 mn = jobMin[i], mx = jobMax[i];
                 // #265: the bounds are handed over when they moved by more than 5 cm (a native call a sail a frame before)
                 var box = new Bounds((mn + mx) * 0.5f, mx - mn);
@@ -1236,9 +1247,13 @@ namespace SailingGame.Ship
                 bool square = s.kind == SailKind.Square;
                 if (s.furled != null)
                 {
-                    if (square || ownFurlShip) s.furled.gameObject.SetActive(false);   // the canvas rolls up itself
+                    if (square || ownFurlShip)
+                    {
+                        if (!bundleOff[i]) { s.furled.gameObject.SetActive(false); bundleOff[i] = true; }   // the canvas rolls up itself
+                    }
                     else
                     {
+                        bundleOff[i] = false;
                         // The bundle gets thinner as canvas comes off it; gone when the sail is fully set
                         float k = Mathf.Lerp(1f, 0.25f, d);
                         s.furled.localScale = new Vector3(k, k, 1f);
@@ -1248,7 +1263,7 @@ namespace SailingGame.Ship
                 // A fore-and-aft sail with no bundle in the model is furled in its own canvas: shown furled too (not on the arena)
                 bool ownFurl = !square && ownFurlShip;
                 bool visible = square || d > 0.005f || (ownFurl && !SailingGame.Core.Looks.Off);
-                renderers[i].enabled = visible;
+                if (rendererOn[i] != (visible ? 1 : 0)) { renderers[i].enabled = visible; rendererOn[i] = (sbyte)(visible ? 1 : 0); }
                 if (!visible) { jobFrames[i] = new SailFrame(); continue; }
                 switch (s.kind)
                 {
@@ -1486,6 +1501,7 @@ namespace SailingGame.Ship
 
         SailFrame BaseFrame(Sail s, float deployed, float time, int index, float depth, float phase)
         {
+            frameWind = (s.frame != null ? s.frame : transform).InverseTransformDirection(windWorld);
             return new SailFrame
             {
                 kind = (int)s.kind, visible = 1,
@@ -1496,7 +1512,7 @@ namespace SailingGame.Ship
                 rippleAmount = rippleAmount, flogAmount = flogHeight, slack = Mathf.Max(Slack, Mathf.Max(Wear(index) * 0.6f, 0.7f * Mathf.Max(freeLeft[index], freeRight[index]))), hit = GustHit(index),
                 freeA = freeLeft[index], freeB = freeRight[index], rags = rags[index], headA = headLeft[index], headB = headRight[index],
                 headShare = 0.5f + 0.4f * Mathf.Repeat(index * 0.618f + 0.2f, 1f),
-                blow = (s.frame != null ? s.frame : transform).InverseTransformDirection(windWorld) * Mathf.Clamp01(windSpeed / 12f),
+                blow = frameWind * Mathf.Clamp01(windSpeed / 12f),
                 rip0 = RippleOf(2 * index, out var d0), ripDir0 = d0, rip1 = RippleOf(2 * index + 1, out var d1), ripDir1 = d1,
             };
         }
@@ -1552,7 +1568,7 @@ namespace SailingGame.Ship
                 // back about the yard, the corners much further than the middle, onto what is behind them (SailShapeJob.
                 // SpritBack, the limits from the model: Sail.backLimit); their sheets go slack
                 Vector3 ahead = Quaternion.Inverse(s.frame.localRotation) * new Vector3(0f, 0f, hull.bowSign);
-                Vector3 windHere = s.frame.InverseTransformDirection(windWorld);
+                Vector3 windHere = frameWind;
                 float hard = aback * Mathf.Clamp01(windSpeed / 8f) * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.6f, 1f, deployed));
                 f.sprit = 1;
                 f.backAt = backAt != null ? backAt[index] : -1;
@@ -1566,7 +1582,7 @@ namespace SailingGame.Ship
             // While the sail comes down its foot hangs free; once fully set the sheets pull it to the yard below
             f.footBelly = Mathf.Lerp(0.8f, s.footBelly, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.85f, 1f, deployed)));
             // Wind across the sail (in the yard's frame): the deepest point moves toward leeward and the canvas leans downwind
-            Vector3 windLocal = (s.frame != null ? s.frame : transform).InverseTransformDirection(windWorld);
+            Vector3 windLocal = frameWind;
             f.windAcross = windLocal.x;
             f.skew = Mathf.Clamp(windLocal.x * bellySkew, -0.6f, 0.6f);
             if (Mathf.Abs(windLocal.x) > 0.3f) flowSigns[index] = Mathf.Sign(windLocal.x);

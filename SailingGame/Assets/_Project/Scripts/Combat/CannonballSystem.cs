@@ -1053,19 +1053,24 @@ namespace SailingGame.Combat
             var renderer = go.GetComponent<ParticleSystemRenderer>();
             if (stretched)
             {
-                renderer.renderMode = ParticleSystemRenderMode.Stretch;
                 renderer.velocityScale = 0.06f;
                 renderer.lengthScale = 1.5f;
                 renderer.sortMode = ParticleSystemSortMode.None;
             }
-            else
-            {
-                renderer.renderMode = ParticleSystemRenderMode.Billboard;
-                renderer.sortMode = ParticleSystemSortMode.Distance;
-            }
+            else renderer.sortMode = ParticleSystemSortMode.Distance;
             renderer.sharedMaterial = material;
             renderer.shadowCastingMode = ShadowCastingMode.Off;
             renderer.receiveShadows = false;
+            if (SprayInstanced) InstanceSpray(renderer, material, stretched);
+            else BillboardSpray(renderer, stretched);
+            ps.Play();
+            return ps;
+        }
+
+        static void BillboardSpray(ParticleSystemRenderer renderer, bool stretched)
+        {
+            renderer.enableGPUInstancing = false;
+            renderer.renderMode = stretched ? ParticleSystemRenderMode.Stretch : ParticleSystemRenderMode.Billboard;
             renderer.SetActiveVertexStreams(new List<ParticleSystemVertexStream>
             {
                 ParticleSystemVertexStream.Position,
@@ -1073,8 +1078,65 @@ namespace SailingGame.Combat
                 ParticleSystemVertexStream.UV,
                 ParticleSystemVertexStream.StableRandomX,
             });
-            ps.Play();
-            return ps;
+        }
+
+        /// <summary>The trail, the splash drops and the splash mist (the perf run's close-ups of them, PerfSweep.SprayShots).</summary>
+        public ParticleSystem[] SpraySystems => new[] { trail, splashDrops, splashMist };
+
+        /// <summary>The same live particles drawn the other way (the perf run's pairs of shots; the game itself: -ballBillboards).</summary>
+        public void DrawSprayInstanced(bool instanced)
+        {
+            var all = SpraySystems;
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (all[i] == null) continue;
+                var renderer = all[i].GetComponent<ParticleSystemRenderer>();
+                if (instanced) InstanceSpray(renderer, renderer.sharedMaterial, i == 1);
+                else BillboardSpray(renderer, i == 1);
+            }
+        }
+
+        public static bool SprayIsInstanced => SprayInstanced;
+
+        /// <summary>#250: ball trails and splashes as GPU-instanced quads (-ballBillboards: as billboards, as before, to compare).
+        /// A particle is then 68 bytes of instance data instead of four vertices, so the frame's particle vertices stay under
+        /// the size past which the driver makes a new video-memory resource every frame (MECHANICS.md M15.9).</summary>
+        static readonly bool SprayInstanced = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-ballBillboards") < 0;
+        static readonly int StretchId = Shader.PropertyToID("_Stretch");
+        static Mesh sprayQuad;
+
+        /// <summary>A particle renderer with a SailingGame/Spray material, set up as Billboard or Stretch → the same picture
+        /// by GPU instancing. Stretch is done in the shader from the renderer's velocityScale and lengthScale.</summary>
+        public static void InstanceSpray(ParticleSystemRenderer renderer, Material material, bool stretched)
+        {
+            if (sprayQuad == null)
+            {
+                sprayQuad = new Mesh { name = "Spray Quad" };
+                sprayQuad.SetVertices(new List<Vector3> { new Vector3(-0.5f, -0.5f, 0f), new Vector3(0.5f, -0.5f, 0f), new Vector3(-0.5f, 0.5f, 0f), new Vector3(0.5f, 0.5f, 0f) });
+                sprayQuad.SetUVs(0, new List<Vector2> { new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0f, 1f), new Vector2(1f, 1f) });
+                sprayQuad.SetTriangles(new[] { 0, 2, 1, 2, 3, 1 }, 0);
+                sprayQuad.RecalculateBounds();
+            }
+            material.enableInstancing = true;
+            if (stretched)
+            {
+                var properties = new MaterialPropertyBlock();
+                properties.SetVector(StretchId, new Vector4(renderer.velocityScale, renderer.lengthScale, 0f, 0f));
+                renderer.SetPropertyBlock(properties);
+            }
+            renderer.renderMode = ParticleSystemRenderMode.Mesh;
+            renderer.mesh = sprayQuad;
+            renderer.alignment = ParticleSystemRenderSpace.View;
+            renderer.enableGPUInstancing = true;
+            // the instance: transform, then these in order (Spray.shader, SprayInstanceData)
+            renderer.SetActiveVertexStreams(new List<ParticleSystemVertexStream>
+            {
+                ParticleSystemVertexStream.Position,
+                ParticleSystemVertexStream.Color,
+                ParticleSystemVertexStream.UV,
+                ParticleSystemVertexStream.StableRandomX,
+                ParticleSystemVertexStream.Velocity,
+            });
         }
     }
 }
