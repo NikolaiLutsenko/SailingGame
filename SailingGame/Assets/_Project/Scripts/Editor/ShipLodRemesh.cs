@@ -183,9 +183,9 @@ namespace SailingGame.EditorTools
         /// from one simplified chain (2026-12-11) went wrong: whole submeshes came out empty and others as triangles
         /// stretched across the ship (a grey sheet over the deck, the upper hull gone, from 130 m). Each submesh must keep
         /// its surface: if the chosen level's area is off by more than ×0.6…1.5, a finer level is taken, at worst the whole
-        /// submesh.
+        /// submesh. <paramref name="budget"/>: triangles wanted per submesh instead of the share (GunLodBuilder).
         /// </summary>
-        static Mesh Simplified(Mesh src, float share, string name)
+        internal static Mesh Simplified(Mesh src, float share, string name, int[] budget = null)
         {
             var pos = src.vertices; var nrm = src.normals; var tan = src.tangents; var col = src.colors32;
             var uvs = new List<Vector4>[4];
@@ -196,7 +196,7 @@ namespace SailingGame.EditorTools
             for (int s = 0; s < src.subMeshCount; s++)
             {
                 int[] full = src.GetIndices(s);   // absolute vertex indices
-                int[] idx = SimplifySubmesh(src, full, share, $"{name} #{s}");
+                int[] idx = SimplifySubmesh(src, full, budget != null ? budget[s] * 3f / full.Length : share, $"{name} #{s}");
                 // back to the part's vertices, then into the copy's own (only those used)
                 for (int i = 0; i < idx.Length; i++)
                 {
@@ -292,7 +292,7 @@ namespace SailingGame.EditorTools
             return r;
         }
 
-        static int Triangles(Mesh m)
+        internal static int Triangles(Mesh m)
         {
             int t = 0;
             for (int s = 0; s < m.subMeshCount; s++) t += (int)(m.GetIndexCount(s) / 3);

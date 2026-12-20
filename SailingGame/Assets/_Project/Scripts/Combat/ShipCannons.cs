@@ -224,6 +224,16 @@ namespace SailingGame.Combat
                  "The guns still move, recoil and get knocked askew as before")]
         public bool instancedGuns = true;
 
+        /// <summary>A gun's simple mesh for a distance (made by Editor/GunLodBuilder, drawn by CannonInstancer; M15.12).</summary>
+        [System.Serializable]
+        public class FarGun
+        {
+            public Mesh full, far;
+            [Tooltip("Per submesh of far: the material slot of the full gun it is drawn with")]
+            public int[] slots;
+        }
+        [HideInInspector] public FarGun[] farGuns;
+
         [Header("Kick on the ship and the water")]
         [Tooltip("Momentum of one shot (ball + powder gas), N·s; a 12-pounder ≈ 1600")]
         public float shotImpulse = 1600f;
