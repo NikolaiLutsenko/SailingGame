@@ -125,7 +125,9 @@ class Ship:
     """One model on its way. sails, shrouds, nets, guns, standing / running (ropes), spars: sets of source numbers; the rest is the hull's.
     scale: the model is made this much larger first, every other number is in the enlarged frame."""
 
-    def __init__(s, src, ours, out, name, prefix, cx, oy, wl, mat_names, sails, shrouds, nets, guns, standing, running, spars, skip=(), number=None, scale=1):
+    def __init__(s, src, ours, out, name, prefix, cx, oy, wl, mat_names, sails, shrouds, nets, guns, standing, running, spars, skip=(), number=None, scale=1, grow=1):
+        """grow: the finished ship is made this much larger (finish); our guns, wheel and lantern keep their own size on her."""
+        s.grow = grow
         s.ours_path, s.out, s.name, s.prefix, s.cx = ours, out, name, prefix, cx
         s.off = Vector((-cx, -oy, -wl))
         s.tex = os.path.join(out, "textures")
@@ -172,8 +174,9 @@ class Ship:
 
     # ------------------------------------------------------------ materials: one per picture
     def _mat_of(s, o):
-        im = next((n.image for n in o.data.materials[0].node_tree.nodes if n.type == "TEX_IMAGE" and n.image), None)
-        if im is None or im.name not in s.mat_names:      # sails, nets and shrouds: made anew
+        ims = [n.image for n in o.data.materials[0].node_tree.nodes if n.type == "TEX_IMAGE" and n.image]
+        im = next((i for i in ims if i.name in s.mat_names), None)      # (the others: normals, roughness)
+        if im is None:      # sails, nets and shrouds: made anew
             return None
         h = hashlib.md5(im.packed_file.data).hexdigest()
         if h not in s.by_hash:
@@ -326,6 +329,70 @@ class Ship:
         print("[well]", min(low), max(low))
         return min(low), max(low)
 
+    def planks(s, srcs, inside):
+        """Decks that are one sheet with the sides: the level faces inside() picks (by their middle) become parts of "Deck"."""
+        n = s.prefix + "Deck"
+        m = s.mats.setdefault(n, bpy.data.materials.get(n) or new_mat(n, None))
+        new, area = [], 0
+        for p in s.parts:
+            if p.src not in srcs:
+                continue
+            keep, flat = [], []
+            for f in p.faces:
+                c, k = mean(v for v, _ in f), (f[1][0] - f[0][0]).cross(f[2][0] - f[0][0])
+                up = k.length > 1e-9 and k.z / k.length > .93
+                (flat if up and inside(c) else keep).append(f)
+                area += k.length / 2 if up and inside(c) else 0
+            if flat:
+                q = Part()
+                q.faces, q.mat, q.src, q.n, q.done = flat, m, p.src, len(flat), False
+                vs = verts_of(q)
+                q.a, q.b = (Vector([g(v[i] for v in vs) for i in range(3)]) for g in (min, max))
+                q.c = (q.a + q.b) / 2
+                p.faces = keep
+                new.append(q)
+        s.parts = [p for p in s.parts if p.faces] + new
+        print("[planks]", sum(q.n for q in new), "faces", round(area), "m2")
+
+    def open_ports(s, ports, lids, w=.72, h=.68, up=100):
+        """A model with its ports shut: every port gets a dark opening over the lid and the lid itself, raised. ports: (y, z) of the
+        middles; lids: the parts of those lids that are parts of their own - they swing up, the others' are their copies. Gives
+        the raised lids' faces; the openings are "PortLining" (ShipLanterns lights them at night)."""
+        m = new_mat(s.prefix + "PortBlack", None)
+        m.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = m.diffuse_color = (.01, .01, .01, 1)
+        bv, bf = [], []
+        for p in s.parts:
+            if not p.done and p.src not in s.SPARS | s.ROPES | s.SAILS | s.SHROUDS:
+                for f in p.faces:
+                    bf.append(range(len(bv), len(bv) + len(f)))
+                    bv += [v for v, _ in f]
+        tree = BVHTree.FromPolygons(bv, bf)
+        dark, raised, places = [], [], []
+        for y, z in ports:
+            for sd in (1, -1):
+                hit = lambda y, z: tree.ray_cast(Vector((s.cx + sd * 30, y, z)), Vector((-sd, 0, 0)))[0]
+                mid = hit(y, z).x
+
+                def x(y, z):          # (a corner over the rail has no side behind it: the middle's)
+                    h = hit(y, z)
+                    return h.x if h and abs(h.x - mid) < .5 else mid
+                out = Vector((sd * .02, 0, 0))
+                q = [Vector((x(y + a * (w / 2 - .06), z + b * (h / 2 - .06)), y + a * w / 2, z + b * h / 2)) + out for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+                dark.append((m, [(v + s.off, Vector((0, 0))) for v in (q if sd > 0 else q[::-1])]))
+                lid = min((p for p in lids if (p.c.x - s.cx) * sd > 0), key=lambda p: (p.c - Vector((p.c.x, y, z))).length)
+                hinge = Vector(((q[2].x + q[3].x) / 2, y, z + h / 2))
+                turn = Matrix.Rotation(math.radians(-sd * up), 3, "Y")
+                old = Vector((max(v.x * sd for v in verts_of(lid) if v.z > lid.b.z - .1) * sd, lid.c.y, lid.b.z))
+                raised += [(lid.mat, [(hinge + turn @ (v - old) + s.off, u) for v, u in f]) for f in lid.faces]
+                if sd > 0:
+                    places.append((y, x(y, z), z))
+        for p in lids:
+            if any(abs(p.c.y - y) < .3 and abs(p.c.z - z) < .3 for y, z in ports):
+                p.done = True
+        s.node("PortLining", dark)
+        print("[ports]", len(places), "a side, side x", [round(x, 2) for _, x, _ in places])
+        return raised, places
+
     # ------------------------------------------------------------ building nodes
     def add(s, name, me, parent, world):
         ob = bpy.data.objects.new(name, me)
@@ -377,6 +444,7 @@ class Ship:
         assert (full.name, lite.name) == ("AleksandrCannon", "AleksandrCannonLite")
         crews = 0
         for nm, sc, rad, places, how in rows:
+            sc, rad = sc / s.grow, rad / s.grow
             L = GUN_L * sc
             for i, (y, tipx, z, foot) in enumerate(sorted(places), 1):
                 kind, sz = how(y), sc
@@ -492,7 +560,7 @@ class Ship:
 
     def lateen(s, srcs, yard, throat_y, sail):
         """A mizzen on a long slanting yard, without a boom: the sail hangs from the yard's part abaft the mast. throat_y: where the yard
-        passes the mast; sail: the source's own sail, its lower corners are ours."""
+        passes the mast; sail: the source's own sail, its lower corners are ours - or the corners themselves (tack, clew)."""
         vs = verts_of(yard)
         a, b = mean(v for v in vs if v.y < yard.a.y + .4), mean(v for v in vs if v.y > yard.b.y - .4)
         a.x = b.x = yard.c.x
@@ -505,24 +573,85 @@ class Ship:
         me.name = "Sail_Mizzen_Spanker"
         me.transform(Matrix.Diagonal(((gb - ga).length * .9 / max(v.co.x for v in me.vertices), 1, 1, 1)))
         s.add("Sail_Mizzen_Spanker", me, s.made["Gaff_Mizzen"], s.world["Gaff_Mizzen"] @ (s.ours["Gaff_Mizzen"].matrix_world.inverted() @ o.matrix_world))
-        low = [v + s.off for v in s.sail_parts[sail]]
-        y0, y1 = min(v.y for v in low), max(v.y for v in low)
-        tack, clew = (min((v for v in low if abs(v.y - e) < 1.2), key=lambda v: v.z) for e in (y0, y1))
+        if isinstance(sail, int):
+            low = [v + s.off for v in s.sail_parts[sail]]
+            y0, y1 = min(v.y for v in low), max(v.y for v in low)
+            tack, clew = (min((v for v in low if abs(v.y - e) < 1.2), key=lambda v: v.z) for e in (y0, y1))
+        else:
+            tack, clew = (v + s.off for v in sail)
         s.spanker_p = [Vector((0, v.y, v.z)) for v in (tack, ga.lerp(gb, .03), ga.lerp(gb, .95), clew)]
         print("[lateen]", *map(v3, s.spanker_p))
 
     # ------------------------------------------------------------ shrouds
-    def shrouds(s, deck_top=18):
+    def unknot(s, src, tubes):
+        """Shrouds that are one net, knotted at every ratline, go into black wedges far off (ShipLodRemesh, #284). The net's upright ropes
+        become parts of their own under the source `tubes`, for shrouds() to make ropes and ratlines of."""
+        made = 0
+        for p in [p for p in s.parts if p.src == src and not p.done]:
+            p.done = True
+            edges = [(a, c) for f in p.faces for (a, _), (c, _) in zip(f, f[1:] + f[:1])]
+
+            def cut(z):
+                """Where the ropes pass a height: the middles of the bunches of crossing points, along the ship."""
+                at = sorted(((lambda q: (round(q.y, 3), round(q.x, 3)))(a.lerp(c, (z - a.z) / (c.z - a.z))) for a, c in edges if (a.z - z) * (c.z - z) < 0))
+                out = []
+                for y, x in at:
+                    q = next((g for g in out if abs(g[-1][0] - y) < .05 and abs(g[-1][1] - x) < .09), None)
+                    q.append((y, x)) if q else out.append([(y, x)])
+                return [Vector((sum(x for _, x in g) / len(g), sum(y for y, _ in g) / len(g), z)) for g in out if max(y for y, _ in g) - min(y for y, _ in g) < .2]
+            h = p.b.z - p.a.z
+            cuts = {k: [cut(p.a.z + h * (k + i * .004)) for i in range(-8, 9)] for k in (.15, .6)}
+            n = min(max(map(len, c)) for c in cuts.values())          # (a cut through a ratline sees one long bunch)
+            lo, hi = (next(c for c in cs if len(c) == n) if any(len(c) == n for c in cs) else max(cs, key=len)[:n] for cs in cuts.values())
+            for a, c in zip(sorted(lo, key=lambda v: v.y), sorted(hi, key=lambda v: v.y)):
+                ends = []
+                for at, other, step in ((a, c, -.12), (c, a, .12)):       # (the model's ropes sag: each is followed to its end)
+                    d, last, z, gap = (at - other) / (at.z - other.z), at, at.z, 0
+                    while gap < 4 and p.a.z < z + step < p.b.z:
+                        z += step
+                        want = last + d * (z - last.z)
+                        near = min(cut(z), key=lambda v: (v - want).length, default=None)
+                        if near is None or (near - want).length > .1:
+                            gap += 1
+                            continue
+                        if abs(z - last.z) > .1:
+                            d = d.lerp((near - last) / (near.z - last.z), .3)
+                        last, gap = near, 0
+                    ends.append(last)
+                d = (c - a) / (c.z - a.z)
+                zs = [v.z for v in verts_of(p) if (v - (a + d * (v.z - a.z))).length < .12]      # (a straight one is lost where others join it)
+                if min(zs) < ends[0].z - .1:
+                    ends[0] = a + d * (min(zs) - a.z)
+                if max(zs) > ends[1].z + .1:
+                    ends[1] = a + d * (max(zs) - a.z)
+                q = Part()
+                q.src, q.mat, q.done = tubes, p.mat, False
+                q.faces = rope(*ends, .03, s.rope_mat)
+                q.faces = [f for _, f in q.faces]
+                vs = verts_of(q)
+                q.n, q.a, q.b = len(q.faces), *(Vector([g(v[i] for v in vs) for i in range(3)]) for g in (min, max))
+                q.c = (q.a + q.b) / 2
+                s.parts.append(q)
+                made += 1
+        s.SHROUDS = {tubes}
+        print("[unknot] ropes", made)
+
+    def shrouds(s, deck_top=18, inner=False, tubes=()):
         """The source's are flat pictures of ropes whose transparency is lost (and the ship's shader has none): real ropes instead.
         Every strip of a sheet lies between two ropes: the edges that run along V are the ropes. deck_top: a rope from below it comes
-        from the channels."""
+        from the channels. inner: the model's lower shrouds fork under the top, to the masthead and out to its rim - the masthead's are
+        the whole ropes, they come first. tubes: sources whose parts are whole ropes already, not pictures."""
         lines_of = defaultdict(list)
         for p in s.parts:
             if p.src not in s.SHROUDS:
                 continue
             p.done = True
             link, at = defaultdict(set), {}
-            for f in p.faces:
+            if p.src in tubes:
+                vs = verts_of(p)
+                at = {0: mean(v for v in vs if v.z < p.a.z + .05), 1: mean(v for v in vs if v.z > p.b.z - .05)}
+                link = {0: {1}, 1: {0}}
+            for f in () if p.src in tubes else p.faces:
                 for (v, u), (w, t) in zip(f, f[1:] + f[:1]):
                     if abs(u.x - t.x) < .02 and abs(u.y - t.y) > .05:
                         i, j = tuple(round(c, 2) for c in v), tuple(round(c, 2) for c in w)
@@ -547,10 +676,17 @@ class Ship:
                 zt, zc = s.MASTS[mn]["top"], s.MASTS[mn]["cross"]
                 tier = 0 if lo.z < deck_top else 3 if hi.z < zt[1] - .4 and lo.z < zt[0] else 1 if lo.z < zc[0] - 4 else 2
                 lines_of[mn, lo.x > s.cx, tier].append((lo, hi))
+        if inner:          # a lower shroud cut in two where the futtocks leave it
+            for (mn, side, tier), up in list(lines_of.items()):
+                heads = [l for l in up if tier == 3 and abs(l[1].x - s.cx) < 1]
+                if heads:
+                    lines_of[mn, side, 3] = [l for l in up if l not in heads]
+                    lines_of[mn, side, 0] = [(a, min(heads, key=lambda h: (h[0] - b).length)[1]) if min((h[0] - b).length for h in heads) < .3 else (a, b)
+                                             for a, b in lines_of[mn, side, 0]]
         faces_of = defaultdict(list)
         for (mn, side, tier), lines in sorted(lines_of.items()):
             uniq, gap = [], (.22, .16, .12, .12)[tier]
-            for l in sorted(lines, key=lambda l: (round(l[0].z * 2), l[1].z)):      # (the lowest feet first: a piece of a rope starts on the whole one)
+            for l in sorted(lines, key=(lambda l: abs(l[1].x - s.cx)) if inner and tier == 0 else lambda l: (round(l[0].z * 2), l[1].z)):      # (the lowest feet first: a piece of a rope starts on the whole one)
                 if all(off_rope(l[0], *k) > gap for k in uniq):
                     uniq.append(l)
             foot = sorted(a.z for a, _ in uniq)[len(uniq) // 2]
@@ -563,7 +699,7 @@ class Ship:
             if tier < 2 and len(uniq) > 1:
                 z0, z1 = max(a.z for a, _ in uniq) + .5, min(b.z for _, b in uniq) - .9
                 k = int((z1 - z0) / .42)
-                for i in range(k + 1):
+                for i in range(k + 1 if k else 0):
                     z = z0 + (z1 - z0) * i / k
                     at = [a.lerp(b, (z - a.z) / (b.z - a.z)) + s.off for a, b in uniq]
                     for q, r in zip(at, at[1:]):
@@ -577,6 +713,9 @@ class Ship:
         """sprit, jib: the parts of each spar; spritsail: its yard's part or None; heel_y: fittings close to the spar go with it up to here."""
         def ends(ps):
             vs = [v for p in ps for v in verts_of(p)]
+            lo, hi = min(v.z for v in vs), max(v.z for v in vs)
+            if hi - lo > 2 * (max(v.y for v in vs) - min(v.y for v in vs)):      # (a sprit topmast: it stands on the bowsprit's end)
+                return tuple(Vector((s.cx, c.y, c.z)) for c in (mean(v for v in vs if abs(v.z - e) < .6) for e in (lo, hi)))
             y1, y0 = max(v.y for v in vs), min(v.y for v in vs)
             a, b = mean(v for v in vs if v.y > y1 - .6), mean(v for v in vs if v.y < y0 + .6)
             a.x = b.x = s.cx
@@ -600,6 +739,7 @@ class Ship:
 
     # ------------------------------------------------------------ the rest of the spars, by mast and height
     def tops(s, rim_n=164, lantern="Main"):
+        """rim_n: the faces of the tops' rims, or each mast's own part."""
         for mn, M in s.MASTS.items():
             W, base, up = s.M[mn]
 
@@ -608,7 +748,7 @@ class Ship:
                 return p.src in s.SPARS and abs(p.c.y - y) < r and p.a.z > M["deck"] + .6
             (t0, t1), (z0, z1) = M["top"], M["cross"]
             # Top_* is the platform alone, its origin on the planks: ShipLanterns stands a lantern by its after edge
-            rim = next(p for p in s.parts if not p.done and p.n == rim_n and near(p))
+            rim = rim_n[mn] if isinstance(rim_n, dict) else next(p for p in s.parts if not p.done and p.n == rim_n and near(p))
             floor = rim.b.z
             ids = {id(p) for p in s.parts if not p.done and near(p) and floor - .8 <= p.a.z and p.b.z <= floor + .12 and
                    rim.a.y - .1 <= p.a.y and p.b.y <= rim.b.y + .1 and (p is rim or p.n == 8 or max(p.b.x - p.a.x, p.b.y - p.a.y) > 3)}
@@ -619,10 +759,10 @@ class Ship:
                 o = s.ours["TopLantern_Main"]
                 me = o.data.copy()
                 me.name = "TopLantern_Main"
-                me.transform(o.matrix_world)
+                me.transform(Matrix.Scale(1 / s.grow, 4) @ o.matrix_world)
                 lo = Vector([min(v.co[i] for v in me.vertices) for i in range(3)])
                 hi = Vector([max(v.co[i] for v in me.vertices) for i in range(3)])
-                me.transform(Matrix.Translation((0, max(v.co.y for v in s.made[f"Top_{mn}"].data.vertices) - .5 - (lo.y + hi.y) / 2, -lo.z)))
+                me.transform(Matrix.Translation((0, max(v.co.y for v in s.made[f"Top_{mn}"].data.vertices) - .5 / s.grow - (lo.y + hi.y) / 2, -lo.z)))
                 s.add("TopLantern_Main", me, s.mast_ob[mn], s.world[f"Top_{mn}"].copy())
             gear = s.take(lambda p: near(p) and t0 - .1 <= p.a.z and p.b.z <= t1 + .1)
             s.node(f"Crosstrees_{mn}", s.take(lambda p: near(p) and z0 - .1 <= p.a.z and p.b.z <= z1 + .1), s.mast_ob[mn], W)
@@ -631,8 +771,9 @@ class Ship:
             s.node(f"Mast_{mn}_TopGallant", s.take(lambda p: near(p) and p.c.z >= z0), s.mast_ob[mn], W)
 
     # ------------------------------------------------------------ standing ropes: to the mast (or the bowsprit) that holds their upper end
-    def stays(s, bow_y, rail_z):
-        """bow_y: before it the ropes are the bowsprit's; rail_z: the short things under it are lashings, the hull's."""
+    def stays(s, bow_y, rail_z, blocks=()):
+        """bow_y: before it the ropes are the bowsprit's; rail_z: the short things under it are lashings, the hull's. blocks: the sizes
+        (faces) of the model's blocks: those on no rope of ours are dropped."""
         stay, lost, kept = defaultdict(set), [], []
 
         def mast_at(v, r=2.2):
@@ -683,6 +824,8 @@ class Ship:
                 best = min(((min(off_rope(v, lo, hi) for v in ends), m) for m, lo, hi in kept), default=(9, None))
                 if best[0] < 1.3:
                     stay[best[1]].add(id(p))
+                elif p.n in blocks:
+                    p.done = True
         for mn in s.MASTS:
             s.node(f"Stays_{mn}", s.take(lambda p: id(p) in stay[mn]), s.mast_ob[mn], s.M[mn][0])
         s.node("Bowsprit_Rigging", s.take(lambda p: id(p) in stay["Bow"]), s.bow_ob, s.bow_w)
@@ -727,7 +870,8 @@ class Ship:
             c = [Vector((0, v.y, v.z)) for v in (tack, max(vs, key=lambda v: v.z), max(vs, key=lambda v: v.y * .5 - v.z))]
             s.rig["sails"].append({"name": n, "kind": "Staysail", "mast": mn, "p": sum(map(v3, c), [])})
             print("[sail]", n, *map(v3, c))
-        s.rig["sails"].append({"name": "Spanker", "kind": "Gaff", "mast": "Mizzen", "furled": "Sail_Mizzen_Spanker", "p": sum(map(v3, s.spanker_p), [])})
+        if hasattr(s, "spanker_p"):      # (a mizzen may carry square sails alone)
+            s.rig["sails"].append({"name": "Spanker", "kind": "Gaff", "mast": "Mizzen", "furled": "Sail_Mizzen_Spanker", "p": sum(map(v3, s.spanker_p), [])})
 
     # ------------------------------------------------------------ rudder: the origin on the hinge at its head, local Z up the hinge
     def rudder(s, srcs, irons, head_z):
@@ -748,16 +892,19 @@ class Ship:
             p.done = True
         ow, dz = s.ours["HelmWheel"], floor or s.deck_z(y, s.cx + 1.0)
         c0 = ow.matrix_world.translation
-        shift = Vector((0, y + s.off.y - c0.y, dz + s.off.z - (c0.z - 1.35)))       # (the axle 1.35 m over the deck, as hers)
+        shift = Vector((0, y + s.off.y - c0.y, dz + s.off.z - (c0.z - 1.35 / s.grow)))       # (the axle 1.35 m over the deck, as hers)
+        small = Matrix.Translation(c0) @ Matrix.Scale(1 / s.grow, 4) @ Matrix.Translation(-c0) if s.grow != 1 else Matrix()
         me = ow.data.copy()
         me.name = "HelmWheel"
+        if s.grow != 1:
+            me.transform(Matrix.Scale(1 / s.grow, 4))
         s.add("HelmWheel", me, None, Matrix.Translation(shift) @ ow.matrix_world)
         fit, posts = s.ours["DeckFittings"], []
         M0, uvl = fit.matrix_world, fit.data.uv_layers.active.data
         for f in fit.data.polygons:
             q = [M0 @ fit.data.vertices[i].co for i in f.vertices]
             if all(abs(v.x) < .31 and abs(v.y - c0.y) < .8 and c0.z - 1.5 < v.z < c0.z + .3 for v in q):
-                posts.append((fit.data.materials[f.material_index], [(v + shift, uvl[l].uv.copy()) for v, l in zip(q, f.loop_indices)]))
+                posts.append((fit.data.materials[f.material_index], [(small @ v + shift, uvl[l].uv.copy()) for v, l in zip(q, f.loop_indices)]))
         s.rig["helm_wheel"] = {"node": "HelmWheel", "axis": "z", "pos": v3(c0 + shift)}
         print("[wheel] axle", v3(c0 + shift), "deck", round(dz + s.off.z, 2), "faces of the posts", len(posts), "the old wheel's parts", len(gone))
         return posts
@@ -892,7 +1039,30 @@ class Ship:
         shutil.rmtree(os.path.join(s.out, "_tex_tmp"), ignore_errors=True)
         return used
 
+    def _grow(s):
+        """The whole ship about the waterline amidships: meshes and places; a gun's mesh is the game's own, so its node grows instead."""
+        k, done = s.grow, set()
+        for n, o in s.made.items():
+            m = o.matrix_basis.copy()
+            m.translation *= k
+            if n.startswith("Cannon_"):
+                m = m @ Matrix.Scale(k, 4)
+            elif o.data and o.data.name not in done:
+                done.add(o.data.name)
+                o.data.transform(Matrix.Scale(k, 4))
+            o.matrix_basis = m
+            w = s.world[n].copy()
+            w.translation *= k
+            s.world[n] = w
+
+        def far(x):
+            return round(x * k, 4) if isinstance(x, (int, float)) else [far(v) for v in x] if isinstance(x, (list, tuple)) else {a: far(v) for a, v in x.items()} if isinstance(x, dict) else x
+        s.rig = far(s.rig)
+        bpy.context.view_layer.update()
+
     def finish(s):
+        if s.grow != 1:
+            s._grow()
         left = [p for p in s.parts if not p.done]
         print("[left]", len(left), sorted({p.src for p in left}))
         for o in list(s.src.values()) + list(s.ours.values()):

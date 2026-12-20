@@ -358,9 +358,161 @@ namespace SailingGame.EditorTools
             hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "BU_Side" }, maxAboveDeck = 3f },
         };
 
+        // HMS Pandora (#282, Tools/Blender/ShipBuilder/import_pandora.py, ShipProjects/HMS_Pandora): a finished model cut into the
+        // nodes of our rig; origin at the waterline amidships, the keel 4.1 m below it. 30 guns in the model's places, the meshes our old
+        // Victory's. The numbers are provisional, the user has yet to settle them
+        const string PandoraFolder = "Assets/_Project/Art/Ships/HMSPandora";
+        static readonly ShipProfile Pandora = new ShipProfile
+        {
+            name = "HMSPandora",
+            title = "HMS Pandora (1779)",
+            nation = Nation.England,
+            note = "Малий англійський фрегат, 30 легких гармат на одній палубі й квартердеку. Найлегший із фрегатів: слабкий корпус, мала команда.",
+            modelPath = PandoraFolder + "/HMSPandora.gltf",
+            generatedFolder = PandoraFolder + "/Generated",
+            materialFolder = "Assets/_Project/Materials/Ships/HMSPandora",
+            texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",
+            draft = 4.1f, freeboardToDeck = 1.91f,
+            centerOfMassBelowWaterline = 2.15f,   // Victory's share of the draught (3.67 / 7.02)
+            buoyancyFollowsHeel = true,
+            crewMax = 160,
+            hullToughness = 1.05f, rigToughness = 1.05f,
+            hullHP = 1100f,
+            buildRig = (ship, hull) => VictoryRigBuilder.Build(ship, hull, PandoraFolder + "/HMSPandora.rig.json",
+                                                               PandoraFolder + "/HMSPandora_LOD.gltf", PandoraFolder + "/Generated"),
+            hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "PA_Side" }, maxAboveDeck = 3f },
+        };
+
+        // HMS Leopard (#283, Tools/Blender/ShipBuilder/import_leopard.py, ShipProjects/HMS_Leopard): a finished model cut into the nodes
+        // of our rig; origin at the waterline amidships, the keel 5.3 m below it. 50 guns in the model's ports, the meshes our old
+        // Victory's. The numbers are provisional, the user has yet to settle them
+        const string LeopardFolder = "Assets/_Project/Art/Ships/HMSLeopard";
+        static readonly ShipProfile Leopard = new ShipProfile
+        {
+            name = "HMSLeopard",
+            title = "HMS Leopard (1790)",
+            nation = Nation.England,
+            shipOfTheLine = true,
+            note = "Англійський двопалубник на 50 гармат. Найменший серед лінійних: сильніший за фрегат бортом, слабший за 64-гарматні.",
+            modelPath = LeopardFolder + "/HMSLeopard.gltf",
+            generatedFolder = LeopardFolder + "/Generated",
+            materialFolder = "Assets/_Project/Materials/Ships/HMSLeopard",
+            texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",
+            draft = 5.3f, freeboardToDeck = 5.107f,
+            centerOfMassBelowWaterline = 2.77f,   // Victory's share of the draught (3.67 / 7.02)
+            buoyancyFollowsHeel = true,
+            crewMax = 350,
+            hullToughness = 1.25f, rigToughness = 1.2f,
+            hullHP = 1950f,
+            buildRig = (ship, hull) => VictoryRigBuilder.Build(ship, hull, LeopardFolder + "/HMSLeopard.rig.json",
+                                                               LeopardFolder + "/HMSLeopard_LOD.gltf", LeopardFolder + "/Generated"),
+            hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "LE_Side" }, maxAboveDeck = 3f },
+        };
+
+        // USS Constitution (#284, Tools/Blender/ShipBuilder/import_constitution.py, ShipProjects/USS_Constitution): a finished model cut into the
+        // nodes of our rig; origin at the waterline amidships, the keel 7.0 m below it. 54 guns in the model's places, the meshes our
+        // old Victory's. The numbers are provisional, the user has yet to settle them
+        const string ConstitutionFolder = "Assets/_Project/Art/Ships/USSConstitution";
+        static readonly ShipProfile Constitution = new ShipProfile
+        {
+            name = "USSConstitution",
+            title = "USS Constitution (1798)",
+            nation = Nation.USA,
+            note = "Важкий американський фрегат: 54 гармати й товстий дубовий борт. Найсильніший із фрегатів, але з лінійними борт до борту не стоїть.",
+            modelPath = ConstitutionFolder + "/USSConstitution.gltf",
+            generatedFolder = ConstitutionFolder + "/Generated",
+            materialFolder = "Assets/_Project/Materials/Ships/USSConstitution",
+            texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",
+            draft = 7.0f, freeboardToDeck = 2.997f,
+            centerOfMassBelowWaterline = 3.66f,   // Victory's share of the draught (3.67 / 7.02)
+            buoyancyFollowsHeel = true,
+            crewMax = 450,
+            hullToughness = 1.35f, rigToughness = 1.3f,
+            hullHP = 2100f,
+            buildRig = (ship, hull) => VictoryRigBuilder.Build(ship, hull, ConstitutionFolder + "/USSConstitution.rig.json",
+                                                               ConstitutionFolder + "/USSConstitution_LOD.gltf", ConstitutionFolder + "/Generated"),
+            hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "UC_Side" }, maxAboveDeck = 3f },
+        };
+
+        // Ingermanland (#285, Tools/Blender/ShipBuilder/import_ingermanland.py, ShipProjects/Ingermanland): a finished model cut into the
+        // nodes of our rig; origin at the waterline amidships, the keel 5.6 m below it. 64 guns in the model's places, the meshes our
+        // old Victory's. The numbers are provisional, the user has yet to settle them
+        const string IngermanlandFolder = "Assets/_Project/Art/Ships/Ingermanland";
+        static readonly ShipProfile Ingermanland = new ShipProfile
+        {
+            name = "Ingermanland",
+            title = "Ingermanland (1715)",
+            nation = Nation.Russia,
+            shipOfTheLine = true,
+            note = "Флагман Петра I: 64 гармати на двох палубах. Менший за пізніші лінійні кораблі, зате сидить неглибоко.",
+            modelPath = IngermanlandFolder + "/Ingermanland.gltf",
+            generatedFolder = IngermanlandFolder + "/Generated",
+            materialFolder = "Assets/_Project/Materials/Ships/Ingermanland",
+            texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",
+            draft = 5.6f, freeboardToDeck = 2.995f,
+            centerOfMassBelowWaterline = 2.93f,   // Victory's share of the draught (3.67 / 7.02)
+            buoyancyFollowsHeel = true,
+            crewMax = 470,
+            hullToughness = 1.35f, rigToughness = 1.3f,
+            hullHP = 2200f,
+            buildRig = (ship, hull) => VictoryRigBuilder.Build(ship, hull, IngermanlandFolder + "/Ingermanland.rig.json",
+                                                               IngermanlandFolder + "/Ingermanland_LOD.gltf", IngermanlandFolder + "/Generated"),
+            hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "IN_Side" }, maxAboveDeck = 3f },
+        };
+
+        // the Dutch ship (#286, Tools/Blender/ShipBuilder/import_dutch.py, ShipProjects/Dutch_Ship): a finished model cut into the
+        // nodes of our rig; origin at the waterline amidships, the keel 4.06 m below it (1.4 times the model: its doors are 1.25 m high). 26 guns in the model's ports, which were
+        // shut; the meshes our old Victory's. The numbers are provisional, the user has yet to settle them
+        const string DutchShipFolder = "Assets/_Project/Art/Ships/DutchShip";
+        static readonly ShipProfile DutchShip = new ShipProfile
+        {
+            name = "DutchShip",
+            title = "Dutch Ship (17th century)",
+            nation = Nation.Netherlands,
+            note = "Озброєний голландський торговець XVII століття: 26 легких гармат, висока корма й латинська бізань.",
+            modelPath = DutchShipFolder + "/DutchShip.gltf",
+            generatedFolder = DutchShipFolder + "/Generated",
+            materialFolder = "Assets/_Project/Materials/Ships/DutchShip",
+            texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",
+            draft = 4.06f, freeboardToDeck = 2.678f,
+            centerOfMassBelowWaterline = 2.12f,   // Victory's share of the draught (3.67 / 7.02)
+            buoyancyFollowsHeel = true,
+            crewMax = 150,
+            hullToughness = 1.05f, rigToughness = 1.0f,
+            hullHP = 1150f,
+            buildRig = (ship, hull) => VictoryRigBuilder.Build(ship, hull, DutchShipFolder + "/DutchShip.rig.json",
+                                                               DutchShipFolder + "/DutchShip_LOD.gltf", DutchShipFolder + "/Generated"),
+            hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "DU_Side" }, maxAboveDeck = 3f },
+        };
+
+        // the Dutch pinnace (#287, Tools/Blender/ShipBuilder/import_pinnace.py, ShipProjects/Pinnace): a finished model cut into the
+        // nodes of our rig; origin at the waterline amidships, the keel 4.29 m below it (1.3 times the model: its doors are 1.36 m high). 32 guns in the model's ports, which were
+        // shut, and in the rails' openings; the meshes our old Victory's. The numbers are provisional, the user has yet to settle them
+        const string PinnaceFolder = "Assets/_Project/Art/Ships/Pinnace";
+        static readonly ShipProfile Pinnace = new ShipProfile
+        {
+            name = "Pinnace",
+            title = "Dutch Pinnace (c. 1700)",
+            nation = Nation.Netherlands,
+            note = "Голландський пінас: 32 гармати, половина з них легкі, на відкритих палубах. Прямі вітрила на всіх трьох щоглах.",
+            modelPath = PinnaceFolder + "/Pinnace.gltf",
+            generatedFolder = PinnaceFolder + "/Generated",
+            materialFolder = "Assets/_Project/Materials/Ships/Pinnace",
+            texturesModelPath = "Assets/_Project/Art/Ships/AleksandrFrigate/AleksandrFrigate.gltf",
+            draft = 4.29f, freeboardToDeck = 2.716f,
+            centerOfMassBelowWaterline = 2.24f,   // Victory's share of the draught (3.67 / 7.02)
+            buoyancyFollowsHeel = true,
+            crewMax = 170,
+            hullToughness = 1.1f, rigToughness = 1.05f,
+            hullHP = 1300f,
+            buildRig = (ship, hull) => VictoryRigBuilder.Build(ship, hull, PinnaceFolder + "/Pinnace.rig.json",
+                                                               PinnaceFolder + "/Pinnace_LOD.gltf", PinnaceFolder + "/Generated"),
+            hitZones = new ShipHitZonesBuilder.HullSpec { materials = new[] { "PN_Side" }, maxAboveDeck = 3f },
+        };
+
         static ShipProfile Profile = Frigate;
         /// <summary>Every ship of the game, in the order of the choice window; the first one is the default.</summary>
-        static ShipProfile[] AllShips => new[] { Frigate, Victory, Trinidad, Richard, Ajax, VictoryV2, Trinidad2, Implacable, Agamemnon, Ruyter, Bucentaure };   // (the old Victory and Trinidad first: the arena takes the first title with its word)
+        static ShipProfile[] AllShips => new[] { Frigate, Victory, Trinidad, Richard, Ajax, VictoryV2, Trinidad2, Implacable, Agamemnon, Ruyter, Bucentaure, Pandora, Leopard, Constitution, Ingermanland, DutchShip, Pinnace };   // (the old Victory and Trinidad first: the arena takes the first title with its word)
         public const string GameScenePath = "Assets/_Project/Scenes/Game.unity";
         /// <summary>Aim overlay and spray materials: made once per scene build (every ship refers to the same ones).</summary>
         static bool sharedMaterialsMade;

@@ -283,6 +283,7 @@ Utility AI або скінченний автомат зі станами:
 | 2026-12-20 | **Admiraal de Ruyter — третя з десяти готових моделей (#277), перший нідерландський корабель.** 78 гармат моделі, 580 людей, 2 450 HP: між HMS Agamemnon і HMS Implacable. Див. `MECHANICS.md` → M13.17. |
 | 2026-12-20 | **Готові кораблі мають усі стакселі своїх моделей (#280).** Спершу на кожен перенесли лише два. Victory V2 — окремо, у #271. Див. `MECHANICS.md` → M13.14–M13.18. |
 | 2026-12-20 | **Bucentaure — четверта з десяти готових моделей (#278), перший французький корабель.** 88 гармат моделі, 750 людей, 2 950 HP: між HMS Implacable і HMS Victory. Модель збільшено в 1.085 раза до історичної ширини. Див. `MECHANICS.md` → M13.18. |
+| 2026-12-20 | **Решта готових моделей додається без погодження наперед (#282–#287):** HMS Pandora, HMS Leopard, USS Constitution, Ingermanland, голландський корабель і пінас. Так вирішив користувач на час своєї відсутності; характеристики попередні, питання зібрані для нього списком. Див. `MECHANICS.md` → M13.19–M13.24. |
 | 2026-12-20 | **HMS Implacable — перша з десяти готових моделей (#273).** 90 гармат моделі, 670 людей, 2 700 HP. Гармати на всіх готових моделях — меші старої Victory, зокрема на Victory V2 і Trinidad 2. Характеристики кожної наступної моделі погоджуються до перенесення. Див. `MECHANICS.md` → M13.15. |
 | 2026-12-20 | **Santísima Trinidad 2 — окремий корабель із готової моделі (#270).** Характеристики старої Trinidad, але всі 138 гармат моделі; наші вітрила, злам щогл і команда. Палуба сіра, як у старої, речей на ній поки нема. Штурвал зі старої Trinidad. Див. `MECHANICS.md` → M13.14. |
 | 2026-12-19 | **HMS Victory V2 — окремий корабель із готової моделі (#268).** Модель друга користувача з нашими вітрилами, зламом щогл і командою. Гармати — вигляд моделі, механіка наша. Характеристики як у Victory, стара лишається. Сітки вздовж бортів — шнурами, палуба — як на старій, шлюпка лише за кормою й легка. Див. `MECHANICS.md` → M13.13. |
@@ -574,6 +575,18 @@ Utility AI або скінченний автомат зі станами:
 | Текстура «Rough Linen» (деталізація кораблів, вітрил) | Poly Haven | CC0 | https://polyhaven.com/a/rough_linen |
 | Текстура «Hessian 380» (деталізація кораблів, вітрил) | Poly Haven | CC0 | https://polyhaven.com/a/hessian_380 |
 | Aleksandr class archipelago frigate | Museovirasto Museiverket Finnish Heritage Agency (створено Zoan Oy) | CC-BY-4.0 | https://sketchfab.com/3d-models/aleksandr-class-archipelago-frigate-f82f40ca04d84a24868a453c4e3a16c2 |
+| Модель корабля «HMS Victory A Medieval Warship» (`HMSVictoryV2`) | Mixmamo.studio; першоавтор — Olympic HW | CC-BY-4.0 | https://sketchfab.com/3d-models/hms-victory-a-medieval-warship-01595c3b0e2f42a297084977a10df1e2 |
+| Модель корабля «Saintisima And Trinidad War Ship» (`SantisimaTrinidad2`) | Mixmamo.studio | CC-BY-4.0 | https://sketchfab.com/3d-models/saintisima-and-trinidad-war-ship-e2e565d1292845ec81e97f064ac55f8f |
+| Модель корабля «HMS Implacable 1805» (`HMSImplacable`) | Mixmamo.studio; першоавтор — Olympic HW | CC-BY-4.0 | https://sketchfab.com/3d-models/hms-implacable-1805-f44725d26b644ab1a9b3c953491b9524 |
+| Модель корабля «HMS Agamemnon» (`HMSAgamemnon`) | Mixmamo.studio; першоавтор — Olympic HW | CC-BY-4.0 | https://sketchfab.com/3d-models/hms-agamemnon-b696ae356b6d4b4d8f83d26dd5c33ae7 |
+| Модель корабля «Admiraal de Ruyter (Naval Action)» (`AdmiraalDeRuyter`) | KojfDiscord | CC-BY-4.0 | https://sketchfab.com/3d-models/admiraal-de-ruyter-naval-action-385877664437436a8d9ed8f4425bca36 |
+| Модель корабля «1802 Bucentaure-class ship» (`Bucentaure`) | Mixmamo.studio | CC-BY-4.0 | https://sketchfab.com/3d-models/1802-bucentaure-class-ship-ba59dedc523841b99d19fc17493d601f |
+| Модель корабля «HMS Pandora Warship» (`HMSPandora`) | Mixmamo.studio; першоавтор — Olympic HW | CC-BY-4.0 | https://sketchfab.com/3d-models/hms-pandora-warship-e37410e9d0d4410387472e68eacea86b |
+| Модель корабля «HMS_Leopard» (`HMSLeopard`) | LakoGibibi | CC-BY-4.0 | https://sketchfab.com/3d-models/hms-leopard-b820c81028c24d1b9a1f245282892ebf |
+| Модель корабля «1798 USS Constitution Ship» (`USSConstitution`) | Mixmamo.studio | CC-BY-4.0 | https://sketchfab.com/3d-models/1798-uss-constitution-ship-8177e5ec92a247ea82e3144890f55f9f |
+| Модель корабля «Russian ship of the line Ingermanland (1842)» (`Ingermanland`) | LakoGibibi | CC-BY-4.0 | https://sketchfab.com/3d-models/russian-ship-of-the-line-ingermanland-1842-f6e963e357b14e7e935bf1aff81b81e3 |
+| Модель корабля «Dutch Ship Large 01» (`DutchShip`) | James Ray Cock, Rico Cilliers, Nicolò Zubbini (Poly Haven) | CC0 (кредит не обов’язковий, але вказуємо) | https://polyhaven.com/a/dutch_ship_large_01 |
+| Модель корабля «Ship Pinnace» (`Pinnace`) | James Ray Cock, Rico Cilliers, Nicolò Zubbini, Yann Kervran (Poly Haven) | CC0 (кредит не обов’язковий, але вказуємо) | https://polyhaven.com/a/ship_pinnace |
 
 ---
 

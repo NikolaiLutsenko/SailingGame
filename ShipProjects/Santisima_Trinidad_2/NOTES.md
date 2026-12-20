@@ -4,7 +4,7 @@
 
 ## Джерело
 
-Готова модель `Blender/Santisima_Trinidad_2_source.glb` (архів `saintisima-and-trinidad-war-ship.zip`). За словами користувача — з відкритого доступу (2026-12-20); в архіві файла ліцензії нема. Креслень нема: форми, рангоут і фарбування — самої моделі.
+Готова модель `Blender/Santisima_Trinidad_2_source.glb` (архів `saintisima-and-trinidad-war-ship.zip`). Джерело — Sketchfab: [Saintisima And Trinidad War Ship](https://sketchfab.com/3d-models/saintisima-and-trinidad-war-ship-e2e565d1292845ec81e97f064ac55f8f), автор Mixmamo.studio, ліцензія CC-BY-4.0: автора треба вказувати (`license.txt` поруч із моделлю, `GAME_PLAN.md`, розділ 10). Креслень нема: форми, рангоут і фарбування — самої моделі.
 
 ## Як зібрати
 

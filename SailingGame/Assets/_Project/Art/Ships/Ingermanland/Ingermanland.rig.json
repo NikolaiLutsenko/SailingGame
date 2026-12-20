@@ -1,0 +1,1310 @@
+{
+ "masts": [
+  {
+   "name": "Fore",
+   "node": "Mast_Fore",
+   "base": [
+    0.0,
+    -17.564,
+    4.7271
+   ],
+   "break_z": 6.827,
+   "top": [
+    -0.0011,
+    -19.2837,
+    35.2274
+   ]
+  },
+  {
+   "name": "Main",
+   "node": "Mast_Main",
+   "base": [
+    0.0,
+    2.6338,
+    3.0222
+   ],
+   "break_z": 5.122,
+   "top": [
+    -0.0044,
+    1.0759,
+    45.1236
+   ]
+  },
+  {
+   "name": "Mizzen",
+   "node": "Mast_Mizzen",
+   "base": [
+    0.0,
+    15.7305,
+    5.4322
+   ],
+   "break_z": 7.532,
+   "top": [
+    -0.007,
+    16.0651,
+    39.1795
+   ]
+  }
+ ],
+ "sails": [
+  {
+   "name": "Spanker",
+   "kind": "Gaff",
+   "mast": "Mizzen",
+   "furled": "Sail_Mizzen_Spanker",
+   "p": [
+    0.0,
+    17.0,
+    9.7,
+    0.0,
+    17.161,
+    17.7149,
+    0.0,
+    25.1653,
+    25.9657,
+    0.0,
+    25.5046,
+    9.8993
+   ]
+  }
+ ],
+ "ropes": [
+  {
+   "object": "Running_Yard_Fore_Course",
+   "yard": "Yard_Fore_Course",
+   "mast": "Fore",
+   "mast_b": "Main",
+   "ends": [
+    -12.5675,
+    -19.8665,
+    20.2476,
+    -0.35,
+    -19.8174,
+    24.544,
+    -12.5675,
+    -19.8665,
+    20.2476,
+    -0.4,
+    2.1074,
+    17.2476,
+    12.5675,
+    -19.8665,
+    20.2476,
+    0.35,
+    -19.8174,
+    24.544,
+    12.5675,
+    -19.8665,
+    20.2476,
+    0.4,
+    2.1074,
+    17.2476
+   ]
+  },
+  {
+   "object": "Running_Yard_Fore_Topsail",
+   "yard": "Yard_Fore_Topsail",
+   "mast": "Fore",
+   "mast_b": "Main",
+   "ends": [
+    -8.0592,
+    -20.3187,
+    33.5423,
+    -0.35,
+    -20.2157,
+    36.3067,
+    -8.0592,
+    -20.3187,
+    33.5423,
+    -0.4,
+    1.6154,
+    30.5423,
+    8.0592,
+    -20.3187,
+    33.5423,
+    0.35,
+    -20.2157,
+    36.3067,
+    8.0592,
+    -20.3187,
+    33.5423,
+    0.4,
+    1.6154,
+    30.5423
+   ]
+  },
+  {
+   "object": "Running_Yard_Fore_Topgallant",
+   "yard": "Yard_Fore_Topgallant",
+   "mast": "Fore",
+   "mast_b": "Main",
+   "ends": [
+    -5.0354,
+    -20.6646,
+    40.8,
+    -0.35,
+    -20.5255,
+    42.537,
+    -5.0354,
+    -20.6646,
+    40.8,
+    -0.4,
+    1.3469,
+    37.8,
+    5.0354,
+    -20.6646,
+    40.8,
+    0.35,
+    -20.5255,
+    42.537,
+    5.0354,
+    -20.6646,
+    40.8,
+    0.4,
+    1.3469,
+    37.8
+   ]
+  },
+  {
+   "object": "Running_Yard_Main_Course",
+   "yard": "Yard_Main_Course",
+   "mast": "Main",
+   "mast_b": "",
+   "ends": [
+    -14.769,
+    0.6686,
+    20.8275,
+    -0.35,
+    0.8215,
+    25.8696,
+    -14.769,
+    0.6686,
+    20.8275,
+    -3.9,
+    23.2,
+    8.0,
+    14.769,
+    0.6686,
+    20.8275,
+    0.35,
+    0.8215,
+    25.8696,
+    14.769,
+    0.6686,
+    20.8275,
+    3.9,
+    23.2,
+    8.0
+   ]
+  },
+  {
+   "object": "Running_Yard_Main_Topsail",
+   "yard": "Yard_Main_Topsail",
+   "mast": "Main",
+   "mast_b": "Mizzen",
+   "ends": [
+    -8.9045,
+    0.4066,
+    36.0622,
+    -0.35,
+    0.5782,
+    39.1104,
+    -8.9045,
+    0.4066,
+    36.0622,
+    -0.4,
+    16.0094,
+    33.5622,
+    8.9045,
+    0.4066,
+    36.0622,
+    0.35,
+    0.5782,
+    39.1104,
+    8.9045,
+    0.4066,
+    36.0622,
+    0.4,
+    16.0094,
+    33.5622
+   ]
+  },
+  {
+   "object": "Running_Yard_Main_Topgallant",
+   "yard": "Yard_Main_Topgallant",
+   "mast": "Main",
+   "mast_b": "Mizzen",
+   "ends": [
+    -5.5823,
+    0.3155,
+    43.9755,
+    -0.35,
+    0.4976,
+    45.8943,
+    -5.5823,
+    0.3155,
+    43.9755,
+    -0.4,
+    16.0254,
+    35.1795,
+    5.5823,
+    0.3155,
+    43.9755,
+    0.35,
+    0.4976,
+    45.8943,
+    5.5823,
+    0.3155,
+    43.9755,
+    0.4,
+    16.0254,
+    35.1795
+   ]
+  },
+  {
+   "object": "Running_Yard_Mizzen_Crossjack",
+   "yard": "Yard_Mizzen_Crossjack",
+   "mast": "Mizzen",
+   "mast_b": "Main",
+   "ends": [
+    -8.8669,
+    14.8474,
+    19.4754,
+    -0.35,
+    15.1588,
+    22.4997,
+    -8.8669,
+    14.8474,
+    19.4754,
+    -0.4,
+    2.0805,
+    17.9754,
+    8.8669,
+    14.8474,
+    19.4754,
+    0.35,
+    15.1588,
+    22.4997,
+    8.8669,
+    14.8474,
+    19.4754,
+    0.4,
+    2.0805,
+    17.9754
+   ]
+  },
+  {
+   "object": "Running_Yard_Mizzen_Topsail",
+   "yard": "Yard_Mizzen_Topsail",
+   "mast": "Mizzen",
+   "mast_b": "Main",
+   "ends": [
+    -5.6367,
+    15.5842,
+    30.37,
+    -0.35,
+    15.8552,
+    32.2968,
+    -5.6367,
+    15.5842,
+    30.37,
+    -0.4,
+    1.6773,
+    28.87,
+    5.6367,
+    15.5842,
+    30.37,
+    0.35,
+    15.8552,
+    32.2968,
+    5.6367,
+    15.5842,
+    30.37,
+    0.4,
+    1.6773,
+    28.87
+   ]
+  }
+ ],
+ "cannons": [
+  {
+   "node": "Cannon_L_Lower_01",
+   "side": "Port",
+   "breech": [
+    2.3899,
+    -18.52,
+    2.08
+   ],
+   "muzzle": [
+    5.39,
+    -18.52,
+    2.08
+   ],
+   "radius": 0.2
+  },
+  {
+   "node": "Cannon_R_Lower_01",
+   "side": "Starboard",
+   "breech": [
+    -2.3899,
+    -18.52,
+    2.08
+   ],
+   "muzzle": [
+    -5.39,
+    -18.52,
+    2.08
+   ],
+   "radius": 0.2
+  },
+  {
+   "node": "Cannon_L_Lower_02",
+   "side": "Port",
+   "breech": [
+    2.8199,
+    -14.62,
+    2.0
+   ],
+   "muzzle": [
+    5.82,
+    -14.62,
+    2.0
+   ],
+   "radius": 0.2
+  },
+  {
+   "node": "Cannon_R_Lower_02",
+   "side": "Starboard",
+   "breech": [
+    -2.8199,
+    -14.62,
+    2.0
+   ],
+   "muzzle": [
+    -5.82,
+    -14.62,
+    2.0
+   ],
+   "radius": 0.2
+  },
+  {
+   "node": "Cannon_L_Lower_03",
+   "side": "Port",
+   "breech": [
+    3.0699,
+    -11.54,
+    2.0
+   ],
+   "muzzle": [
+    6.07,
+    -11.54,
+    2.0
+   ],
+   "radius": 0.2
+  },
+  {
+   "node": "Cannon_R_Lower_03",
+   "side": "Starboard",
+   "breech": [
+    -3.0699,
+    -11.54,
+    2.0
+   ],
+   "muzzle": [
+    -6.07,
+    -11.54,
+    2.0
+   ],
+   "radius": 0.2
+  },
+  {
+   "node": "Cannon_L_Lower_04",
+   "side": "Port",
+   "breech": [
+    3.1399,
+    -8.02,
+    1.92
+   ],
+   "muzzle": [
+    6.14,
+    -8.02,
+    1.92
+   ],
+   "radius": 0.2
+  },
+  {
+   "node": "Cannon_R_Lower_04",
+   "side": "Starboard",
+   "breech": [
+    -3.1399,
+    -8.02,
+    1.92
+   ],
+   "muzzle": [
+    -6.14,
+    -8.02,
+    1.92
+   ],
+   "radius": 0.2
+  },
+  {
+   "node": "Cannon_L_Lower_05",
+   "side": "Port",
+   "breech": [
+    3.1899,
+    -4.5,
+    2.0
+   ],
+   "muzzle": [
+    6.19,
+    -4.5,
+    2.0
+   ],
+   "radius": 0.2
+  },
+  {
+   "node": "Cannon_R_Lower_05",
+   "side": "Starboard",
+   "breech": [
+    -3.1899,
+    -4.5,
+    2.0
+   ],
+   "muzzle": [
+    -6.19,
+    -4.5,
+    2.0
+   ],
+   "radius": 0.2
+  },
+  {
+   "node": "Cannon_L_Lower_06",
+   "side": "Port",
+   "breech": [
+    3.1599,
+    -0.98,
+    2.0
+   ],
+   "muzzle": [
+    6.16,
+    -0.98,
+    2.0
+   ],
+   "radius": 0.2
+  },
+  {
+   "node": "Cannon_R_Lower_06",
+   "side": "Starboard",
+   "breech": [
+    -3.1599,
+    -0.98,
+    2.0
+   ],
+   "muzzle": [
+    -6.16,
+    -0.98,
+    2.0
+   ],
+   "radius": 0.2
+  },
+  {
+   "node": "Cannon_L_Lower_07",
+   "side": "Port",
+   "breech": [
+    3.1199,
+    2.46,
+    1.92
+   ],
+   "muzzle": [
+    6.12,
+    2.46,
+    1.92
+   ],
+   "radius": 0.2
+  },
+  {
+   "node": "Cannon_R_Lower_07",
+   "side": "Starboard",
+   "breech": [
+    -3.1199,
+    2.46,
+    1.92
+   ],
+   "muzzle": [
+    -6.12,
+    2.46,
+    1.92
+   ],
+   "radius": 0.2
+  },
+  {
+   "node": "Cannon_L_Lower_08",
+   "side": "Port",
+   "breech": [
+    3.0599,
+    6.06,
+    2.0
+   ],
+   "muzzle": [
+    6.06,
+    6.06,
+    2.0
+   ],
+   "radius": 0.2
+  },
+  {
+   "node": "Cannon_R_Lower_08",
+   "side": "Starboard",
+   "breech": [
+    -3.0599,
+    6.06,
+    2.0
+   ],
+   "muzzle": [
+    -6.06,
+    6.06,
+    2.0
+   ],
+   "radius": 0.2
+  },
+  {
+   "node": "Cannon_L_Lower_09",
+   "side": "Port",
+   "breech": [
+    2.9399,
+    9.58,
+    2.08
+   ],
+   "muzzle": [
+    5.94,
+    9.58,
+    2.08
+   ],
+   "radius": 0.2
+  },
+  {
+   "node": "Cannon_R_Lower_09",
+   "side": "Starboard",
+   "breech": [
+    -2.9399,
+    9.58,
+    2.08
+   ],
+   "muzzle": [
+    -5.94,
+    9.58,
+    2.08
+   ],
+   "radius": 0.2
+  },
+  {
+   "node": "Cannon_L_Lower_10",
+   "side": "Port",
+   "breech": [
+    2.8799,
+    13.1,
+    2.16
+   ],
+   "muzzle": [
+    5.88,
+    13.1,
+    2.16
+   ],
+   "radius": 0.2
+  },
+  {
+   "node": "Cannon_R_Lower_10",
+   "side": "Starboard",
+   "breech": [
+    -2.8799,
+    13.1,
+    2.16
+   ],
+   "muzzle": [
+    -5.88,
+    13.1,
+    2.16
+   ],
+   "radius": 0.2
+  },
+  {
+   "node": "Cannon_L_Lower_11",
+   "side": "Port",
+   "breech": [
+    2.6399,
+    16.62,
+    2.24
+   ],
+   "muzzle": [
+    5.64,
+    16.62,
+    2.24
+   ],
+   "radius": 0.2
+  },
+  {
+   "node": "Cannon_R_Lower_11",
+   "side": "Starboard",
+   "breech": [
+    -2.6399,
+    16.62,
+    2.24
+   ],
+   "muzzle": [
+    -5.64,
+    16.62,
+    2.24
+   ],
+   "radius": 0.2
+  },
+  {
+   "node": "Cannon_L_Lower_12",
+   "side": "Port",
+   "breech": [
+    2.2399,
+    20.1,
+    2.32
+   ],
+   "muzzle": [
+    5.24,
+    20.1,
+    2.32
+   ],
+   "radius": 0.2
+  },
+  {
+   "node": "Cannon_R_Lower_12",
+   "side": "Starboard",
+   "breech": [
+    -2.2399,
+    20.1,
+    2.32
+   ],
+   "muzzle": [
+    -5.24,
+    20.1,
+    2.32
+   ],
+   "radius": 0.2
+  },
+  {
+   "node": "Cannon_L_Upper_01",
+   "side": "Port",
+   "breech": [
+    2.2399,
+    -20.1,
+    4.12
+   ],
+   "muzzle": [
+    4.94,
+    -20.1,
+    4.12
+   ],
+   "radius": 0.17
+  },
+  {
+   "node": "Cannon_R_Upper_01",
+   "side": "Starboard",
+   "breech": [
+    -2.2399,
+    -20.1,
+    4.12
+   ],
+   "muzzle": [
+    -4.94,
+    -20.1,
+    4.12
+   ],
+   "radius": 0.17
+  },
+  {
+   "node": "Cannon_L_Upper_02",
+   "side": "Port",
+   "breech": [
+    2.7399,
+    -16.63,
+    4.01
+   ],
+   "muzzle": [
+    5.44,
+    -16.63,
+    4.01
+   ],
+   "radius": 0.17
+  },
+  {
+   "node": "Cannon_R_Upper_02",
+   "side": "Starboard",
+   "breech": [
+    -2.7399,
+    -16.63,
+    4.01
+   ],
+   "muzzle": [
+    -5.44,
+    -16.63,
+    4.01
+   ],
+   "radius": 0.17
+  },
+  {
+   "node": "Cannon_L_Upper_03",
+   "side": "Port",
+   "breech": [
+    2.9399,
+    -13.26,
+    4.04
+   ],
+   "muzzle": [
+    5.64,
+    -13.26,
+    4.04
+   ],
+   "radius": 0.17
+  },
+  {
+   "node": "Cannon_R_Upper_03",
+   "side": "Starboard",
+   "breech": [
+    -2.9399,
+    -13.26,
+    4.04
+   ],
+   "muzzle": [
+    -5.64,
+    -13.26,
+    4.04
+   ],
+   "radius": 0.17
+  },
+  {
+   "node": "Cannon_L_Upper_04",
+   "side": "Port",
+   "breech": [
+    3.0399,
+    -9.78,
+    4.04
+   ],
+   "muzzle": [
+    5.74,
+    -9.78,
+    4.04
+   ],
+   "radius": 0.17
+  },
+  {
+   "node": "Cannon_R_Upper_04",
+   "side": "Starboard",
+   "breech": [
+    -3.0399,
+    -9.78,
+    4.04
+   ],
+   "muzzle": [
+    -5.74,
+    -9.78,
+    4.04
+   ],
+   "radius": 0.17
+  },
+  {
+   "node": "Cannon_L_Upper_05",
+   "side": "Port",
+   "breech": [
+    3.0599,
+    -6.15,
+    4.0421
+   ],
+   "muzzle": [
+    5.76,
+    -6.15,
+    4.0421
+   ],
+   "radius": 0.17
+  },
+  {
+   "node": "Cannon_R_Upper_05",
+   "side": "Starboard",
+   "breech": [
+    -3.0599,
+    -6.15,
+    4.0421
+   ],
+   "muzzle": [
+    -5.76,
+    -6.15,
+    4.0421
+   ],
+   "radius": 0.17
+  },
+  {
+   "node": "Cannon_L_Upper_06",
+   "side": "Port",
+   "breech": [
+    3.0599,
+    -2.93,
+    4.0628
+   ],
+   "muzzle": [
+    5.76,
+    -2.93,
+    4.0628
+   ],
+   "radius": 0.17
+  },
+  {
+   "node": "Cannon_R_Upper_06",
+   "side": "Starboard",
+   "breech": [
+    -3.0599,
+    -2.93,
+    4.0628
+   ],
+   "muzzle": [
+    -5.76,
+    -2.93,
+    4.0628
+   ],
+   "radius": 0.17
+  },
+  {
+   "node": "Cannon_L_Upper_07",
+   "side": "Port",
+   "breech": [
+    3.0699,
+    0.74,
+    4.0865
+   ],
+   "muzzle": [
+    5.77,
+    0.74,
+    4.0865
+   ],
+   "radius": 0.17
+  },
+  {
+   "node": "Cannon_R_Upper_07",
+   "side": "Starboard",
+   "breech": [
+    -3.0699,
+    0.74,
+    4.0865
+   ],
+   "muzzle": [
+    -5.77,
+    0.74,
+    4.0865
+   ],
+   "radius": 0.17
+  },
+  {
+   "node": "Cannon_L_Upper_08",
+   "side": "Port",
+   "breech": [
+    3.0399,
+    4.22,
+    4.04
+   ],
+   "muzzle": [
+    5.74,
+    4.22,
+    4.04
+   ],
+   "radius": 0.17
+  },
+  {
+   "node": "Cannon_R_Upper_08",
+   "side": "Starboard",
+   "breech": [
+    -3.0399,
+    4.22,
+    4.04
+   ],
+   "muzzle": [
+    -5.74,
+    4.22,
+    4.04
+   ],
+   "radius": 0.17
+  },
+  {
+   "node": "Cannon_L_Upper_09",
+   "side": "Port",
+   "breech": [
+    2.9699,
+    7.7,
+    4.08
+   ],
+   "muzzle": [
+    5.67,
+    7.7,
+    4.08
+   ],
+   "radius": 0.17
+  },
+  {
+   "node": "Cannon_R_Upper_09",
+   "side": "Starboard",
+   "breech": [
+    -2.9699,
+    7.7,
+    4.08
+   ],
+   "muzzle": [
+    -5.67,
+    7.7,
+    4.08
+   ],
+   "radius": 0.17
+  },
+  {
+   "node": "Cannon_L_Upper_10",
+   "side": "Port",
+   "breech": [
+    2.9199,
+    11.22,
+    4.2
+   ],
+   "muzzle": [
+    5.62,
+    11.22,
+    4.2
+   ],
+   "radius": 0.17
+  },
+  {
+   "node": "Cannon_R_Upper_10",
+   "side": "Starboard",
+   "breech": [
+    -2.9199,
+    11.22,
+    4.2
+   ],
+   "muzzle": [
+    -5.62,
+    11.22,
+    4.2
+   ],
+   "radius": 0.17
+  },
+  {
+   "node": "Cannon_L_Upper_11",
+   "side": "Port",
+   "breech": [
+    2.7399,
+    14.7,
+    4.24
+   ],
+   "muzzle": [
+    5.44,
+    14.7,
+    4.24
+   ],
+   "radius": 0.17
+  },
+  {
+   "node": "Cannon_R_Upper_11",
+   "side": "Starboard",
+   "breech": [
+    -2.7399,
+    14.7,
+    4.24
+   ],
+   "muzzle": [
+    -5.44,
+    14.7,
+    4.24
+   ],
+   "radius": 0.17
+  },
+  {
+   "node": "Cannon_L_Upper_12",
+   "side": "Port",
+   "breech": [
+    2.4599,
+    18.22,
+    4.28
+   ],
+   "muzzle": [
+    5.16,
+    18.22,
+    4.28
+   ],
+   "radius": 0.17
+  },
+  {
+   "node": "Cannon_R_Upper_12",
+   "side": "Starboard",
+   "breech": [
+    -2.4599,
+    18.22,
+    4.28
+   ],
+   "muzzle": [
+    -5.16,
+    18.22,
+    4.28
+   ],
+   "radius": 0.17
+  },
+  {
+   "node": "Cannon_L_Upper_13",
+   "side": "Port",
+   "breech": [
+    2.2399,
+    20.58,
+    4.28
+   ],
+   "muzzle": [
+    4.94,
+    20.58,
+    4.28
+   ],
+   "radius": 0.17
+  },
+  {
+   "node": "Cannon_R_Upper_13",
+   "side": "Starboard",
+   "breech": [
+    -2.2399,
+    20.58,
+    4.28
+   ],
+   "muzzle": [
+    -4.94,
+    20.58,
+    4.28
+   ],
+   "radius": 0.17
+  },
+  {
+   "node": "Cannon_L_Quarter_01",
+   "side": "Port",
+   "breech": [
+    3.32,
+    7.62,
+    5.68
+   ],
+   "muzzle": [
+    5.32,
+    7.62,
+    5.68
+   ],
+   "radius": 0.15
+  },
+  {
+   "node": "Cannon_R_Quarter_01",
+   "side": "Starboard",
+   "breech": [
+    -3.32,
+    7.62,
+    5.68
+   ],
+   "muzzle": [
+    -5.32,
+    7.62,
+    5.68
+   ],
+   "radius": 0.15
+  },
+  {
+   "node": "Cannon_L_Quarter_02",
+   "side": "Port",
+   "breech": [
+    3.29,
+    10.18,
+    5.84
+   ],
+   "muzzle": [
+    5.29,
+    10.18,
+    5.84
+   ],
+   "radius": 0.15
+  },
+  {
+   "node": "Cannon_R_Quarter_02",
+   "side": "Starboard",
+   "breech": [
+    -3.29,
+    10.18,
+    5.84
+   ],
+   "muzzle": [
+    -5.29,
+    10.18,
+    5.84
+   ],
+   "radius": 0.15
+  },
+  {
+   "node": "Cannon_L_Quarter_03",
+   "side": "Port",
+   "breech": [
+    3.21,
+    12.58,
+    6.0
+   ],
+   "muzzle": [
+    5.21,
+    12.58,
+    6.0
+   ],
+   "radius": 0.15
+  },
+  {
+   "node": "Cannon_R_Quarter_03",
+   "side": "Starboard",
+   "breech": [
+    -3.21,
+    12.58,
+    6.0
+   ],
+   "muzzle": [
+    -5.21,
+    12.58,
+    6.0
+   ],
+   "radius": 0.15
+  },
+  {
+   "node": "Cannon_L_Quarter_04",
+   "side": "Port",
+   "breech": [
+    3.09,
+    14.98,
+    6.1185
+   ],
+   "muzzle": [
+    5.09,
+    14.98,
+    6.1185
+   ],
+   "radius": 0.15
+  },
+  {
+   "node": "Cannon_R_Quarter_04",
+   "side": "Starboard",
+   "breech": [
+    -3.09,
+    14.98,
+    6.1185
+   ],
+   "muzzle": [
+    -5.09,
+    14.98,
+    6.1185
+   ],
+   "radius": 0.15
+  },
+  {
+   "node": "Cannon_L_Quarter_05",
+   "side": "Port",
+   "breech": [
+    2.89,
+    17.38,
+    6.2518
+   ],
+   "muzzle": [
+    4.89,
+    17.38,
+    6.2518
+   ],
+   "radius": 0.15
+  },
+  {
+   "node": "Cannon_R_Quarter_05",
+   "side": "Starboard",
+   "breech": [
+    -2.89,
+    17.38,
+    6.2518
+   ],
+   "muzzle": [
+    -4.89,
+    17.38,
+    6.2518
+   ],
+   "radius": 0.15
+  },
+  {
+   "node": "Cannon_L_Quarter_06",
+   "side": "Port",
+   "breech": [
+    2.63,
+    19.86,
+    6.4573
+   ],
+   "muzzle": [
+    4.63,
+    19.86,
+    6.4573
+   ],
+   "radius": 0.15
+  },
+  {
+   "node": "Cannon_R_Quarter_06",
+   "side": "Starboard",
+   "breech": [
+    -2.63,
+    19.86,
+    6.4573
+   ],
+   "muzzle": [
+    -4.63,
+    19.86,
+    6.4573
+   ],
+   "radius": 0.15
+  },
+  {
+   "node": "Cannon_L_Quarter_07",
+   "side": "Port",
+   "breech": [
+    2.26,
+    22.34,
+    6.96
+   ],
+   "muzzle": [
+    4.26,
+    22.34,
+    6.96
+   ],
+   "radius": 0.15
+  },
+  {
+   "node": "Cannon_R_Quarter_07",
+   "side": "Starboard",
+   "breech": [
+    -2.26,
+    22.34,
+    6.96
+   ],
+   "muzzle": [
+    -4.26,
+    22.34,
+    6.96
+   ],
+   "radius": 0.15
+  }
+ ],
+ "rudder": "Rudder",
+ "deck_z": 2.995,
+ "helm_wheel": {
+  "node": "HelmWheel",
+  "axis": "z",
+  "pos": [
+   0.0,
+   18.6,
+   6.9159
+  ]
+ },
+ "ref": {
+  "node": "Cannon_L_Lower_01",
+  "pos": [
+   2.3899,
+   -18.52,
+   2.08
+  ]
+ }
+}

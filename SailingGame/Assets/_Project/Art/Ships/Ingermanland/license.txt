@@ -1,0 +1,14 @@
+Model Information:
+* title:	Russian ship of the line Ingermanland (1842)
+* source:	https://sketchfab.com/3d-models/russian-ship-of-the-line-ingermanland-1842-f6e963e357b14e7e935bf1aff81b81e3
+* author:	LakoGibibi (https://sketchfab.com/LakoGibibi)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Changes must be indicated. Commercial use is allowed.
+
+Changes:
+Converted for the game: split into hull, masts, yards and sails; guns, sails and rigging replaced or added; materials changed; distant copies made.
+
+Credit:
+This work is based on "Russian ship of the line Ingermanland (1842)" (https://sketchfab.com/3d-models/russian-ship-of-the-line-ingermanland-1842-f6e963e357b14e7e935bf1aff81b81e3) by LakoGibibi (https://sketchfab.com/LakoGibibi), licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/).

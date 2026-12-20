@@ -1,0 +1,14 @@
+Model Information:
+* title:	1798 USS Constitution Ship
+* source:	https://sketchfab.com/3d-models/1798-uss-constitution-ship-8177e5ec92a247ea82e3144890f55f9f
+* author:	Mixmamo.studio (https://sketchfab.com/mixmamo.studio)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Changes must be indicated. Commercial use is allowed.
+
+Changes:
+Converted for the game: split into hull, masts, yards and sails; guns, sails and rigging replaced or added; materials changed; distant copies made.
+
+Credit:
+This work is based on "1798 USS Constitution Ship" (https://sketchfab.com/3d-models/1798-uss-constitution-ship-8177e5ec92a247ea82e3144890f55f9f) by Mixmamo.studio (https://sketchfab.com/mixmamo.studio), licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/).

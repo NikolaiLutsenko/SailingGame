@@ -4,7 +4,7 @@
 
 ## Джерело
 
-Готова модель `Blender/Bucentaure_source.glb` (архів `1802-bucentaure-class-ship.zip`). За словами користувача — «Downloadable 3d моделі з публічних джерел» (2026-12-20); файла ліцензії в архіві нема. Креслень нема: форми, рангоут і фарбування — самої моделі.
+Готова модель `Blender/Bucentaure_source.glb` (архів `1802-bucentaure-class-ship.zip`). Джерело — Sketchfab: [1802 Bucentaure-class ship](https://sketchfab.com/3d-models/1802-bucentaure-class-ship-ba59dedc523841b99d19fc17493d601f), автор Mixmamo.studio, ліцензія CC-BY-4.0: автора треба вказувати (`license.txt` поруч із моделлю, `GAME_PLAN.md`, розділ 10). Креслень нема: форми, рангоут і фарбування — самої моделі.
 
 Розміри типу Bucentaure (59.28 × 15.27 м) — [Вікіпедія](https://en.wikipedia.org/wiki/Bucentaure-class_ship_of_the_line). Модель завширшки 14.07 м, тому конвертер збільшує її в 1.085 раза. Довжина на рівні нижньої гарматної палуби після цього — 57.9 м.
 

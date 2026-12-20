@@ -1,0 +1,14 @@
+Model Information:
+* title:	Admiraal de Ruyter (Naval Action)
+* source:	https://sketchfab.com/3d-models/admiraal-de-ruyter-naval-action-385877664437436a8d9ed8f4425bca36
+* author:	KojfDiscord (https://sketchfab.com/KojfDiscord)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Changes must be indicated. Commercial use is allowed.
+
+Changes:
+Converted for the game: split into hull, masts, yards and sails; guns, sails and rigging replaced or added; materials changed; distant copies made.
+
+Credit:
+This work is based on "Admiraal de Ruyter (Naval Action)" (https://sketchfab.com/3d-models/admiraal-de-ruyter-naval-action-385877664437436a8d9ed8f4425bca36) by KojfDiscord (https://sketchfab.com/KojfDiscord), licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/).

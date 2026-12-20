@@ -502,6 +502,30 @@ namespace SailingGame.Ship
             new Spots { ship = "Bucentaure", zMin = -30.39f, scale = 0.8f, topScale = 0.55f, mastSide = 0.74f, topIn = 0.6f, topDrop = 1.21f,
                 masts = new[] { new OnMast(true, true), new OnMast(true, true), new OnMast(true, true, 0f, 0.1f) },
                 hull = new[] { new Vector3(3.2f, 7.28f, 26.5f), new Vector3(-3.2f, 7.28f, 26.5f) } },
+            // HMS Pandora (#282): the rail at the bow, each side of the bowsprit; her tops as Victory V2's
+            new Spots { ship = "HMSPandora", zMin = -19.2f, scale = 0.7f, topScale = 0.5f, mastSide = 0.6f, topIn = 0.5f, topDrop = 1.21f,
+                masts = new[] { new OnMast(true, true), new OnMast(true, true), new OnMast(true, true, 0f, 0.1f) },
+                hull = new[] { new Vector3(2.4f, 4.25f, 15.38f), new Vector3(-2.4f, 4.25f, 15.38f) } },
+            // HMS Leopard (#283): the rail at the bow, each side of the bowsprit; her tops as Victory V2's
+            new Spots { ship = "HMSLeopard", zMin = -25.57f, scale = 0.8f, topScale = 0.55f, mastSide = 0.74f, topIn = 0.6f, topDrop = 1.21f,
+                masts = new[] { new OnMast(true, true), new OnMast(true, true), new OnMast(true, true, 0f, 0.1f) },
+                hull = new[] { new Vector3(2.4f, 4.33f, 21.36f), new Vector3(-2.4f, 4.33f, 21.36f) } },
+            // USS Constitution (#284): the rail at the bow, each side of the bowsprit; her tops as Victory V2's
+            new Spots { ship = "USSConstitution", zMin = -31.82f, scale = 0.8f, topScale = 0.55f, mastSide = 0.74f, topIn = 0.6f, topDrop = 1.21f,
+                masts = new[] { new OnMast(true, true), new OnMast(true, true), new OnMast(true, true, 0f, 0.1f) },
+                hull = new[] { new Vector3(3.4f, 5.47f, 24.0f), new Vector3(-3.4f, 5.47f, 24.0f) } },
+            // Ingermanland (#285): the rail at the bow, each side of the bowsprit; her tops as Victory V2's
+            new Spots { ship = "Ingermanland", zMin = -27.03f, scale = 0.8f, topScale = 0.55f, mastSide = 0.74f, topIn = 0.6f, topDrop = 1.21f,
+                masts = new[] { new OnMast(true, true), new OnMast(true, true), new OnMast(true, true, 0f, 0.1f) },
+                hull = new[] { new Vector3(2.4f, 6.1f, 21.1f), new Vector3(-2.4f, 6.1f, 21.1f) } },
+            // The Dutch ship (#286): the rail at the bow, each side of the bowsprit; her tops as Victory V2's
+            new Spots { ship = "DutchShip", zMin = -18.05f, scale = 0.7f, topScale = 0.5f, mastSide = 0.7f, topIn = 0.55f, topDrop = 1.21f,
+                masts = new[] { new OnMast(true, true), new OnMast(true, true), new OnMast(true, true, 0f, 0.1f) },
+                hull = new[] { new Vector3(2.24f, 5.95f, 14.42f), new Vector3(-2.24f, 5.95f, 14.42f) } },
+            // The pinnace (#287): the rail at the bow, each side of the bowsprit; her tops as Victory V2's
+            new Spots { ship = "Pinnace", zMin = -23.37f, scale = 0.8f, topScale = 0.55f, mastSide = 0.78f, topIn = 0.6f, topDrop = 1.21f,
+                masts = new[] { new OnMast(true, true), new OnMast(true, true), new OnMast(true, true, 0f, 0.1f) },
+                hull = new[] { new Vector3(2.6f, 6.44f, 16.07f), new Vector3(-2.6f, 6.44f, 16.07f) } },
             // Bon Homme Richard: the rail cap of the beakhead bulkhead, each side of the bowsprit. Issue #105 (2026-12-12):
             // heights as drawn, WL 5.44 m - the cap 14.23 m above the keel (y 7.09 -> 8.85), the measured rudder reaches
             // 21.41 m aft under the WL (zMin -21.2 -> -21.41; HMS Ajax -21.33 is near: found by shipClass)

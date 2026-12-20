@@ -4,7 +4,7 @@
 
 ## Джерело
 
-Готова модель з архіву `admiraal-de-ruyter-naval-action.zip` (.obj). За словами користувача — «Downloadable 3d моделі з публічних джерел» (2026-12-20); файла ліцензії в архіві нема. Креслень нема: форми, рангоут і фарбування — самої моделі. Розміри в метрах, масштабувати не треба.
+Готова модель з архіву `admiraal-de-ruyter-naval-action.zip` (.obj). Джерело — Sketchfab: [Admiraal de Ruyter (Naval Action)](https://sketchfab.com/3d-models/admiraal-de-ruyter-naval-action-385877664437436a8d9ed8f4425bca36), автор KojfDiscord, ліцензія CC-BY-4.0: автора треба вказувати (`license.txt` поруч із моделлю, `GAME_PLAN.md`, розділ 10). Креслень нема: форми, рангоут і фарбування — самої моделі. Розміри в метрах, масштабувати не треба.
 
 `Blender/Admiraal_de_Ruyter_source.glb` — та сама модель після `prep_ruyter.py`: один матеріал на меш, а фарба з матеріалів (`Kd`) запечена в картинки. Без цього борти були б сірими.
 

@@ -1,0 +1,14 @@
+Model Information:
+* title:	HMS Agamemnon
+* source:	https://sketchfab.com/3d-models/hms-agamemnon-b696ae356b6d4b4d8f83d26dd5c33ae7
+* author:	Mixmamo.studio, original creator: Olympic HW (https://sketchfab.com/mixmamo.studio)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Changes must be indicated. Commercial use is allowed.
+
+Changes:
+Converted for the game: split into hull, masts, yards and sails; guns, sails and rigging replaced or added; materials changed; distant copies made.
+
+Credit:
+This work is based on "HMS Agamemnon" (https://sketchfab.com/3d-models/hms-agamemnon-b696ae356b6d4b4d8f83d26dd5c33ae7) by Mixmamo.studio (https://sketchfab.com/mixmamo.studio), original creator: Olympic HW, licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/).

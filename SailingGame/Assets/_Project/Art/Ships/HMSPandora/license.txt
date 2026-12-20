@@ -1,0 +1,14 @@
+Model Information:
+* title:	HMS Pandora Warship
+* source:	https://sketchfab.com/3d-models/hms-pandora-warship-e37410e9d0d4410387472e68eacea86b
+* author:	Mixmamo.studio, original creator: Olympic HW (https://sketchfab.com/mixmamo.studio)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Changes must be indicated. Commercial use is allowed.
+
+Changes:
+Converted for the game: split into hull, masts, yards and sails; guns, sails and rigging replaced or added; materials changed; distant copies made.
+
+Credit:
+This work is based on "HMS Pandora Warship" (https://sketchfab.com/3d-models/hms-pandora-warship-e37410e9d0d4410387472e68eacea86b) by Mixmamo.studio (https://sketchfab.com/mixmamo.studio), original creator: Olympic HW, licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/).

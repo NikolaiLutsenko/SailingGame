@@ -4,7 +4,7 @@
 
 ## Джерело
 
-Готова модель `Blender/HMS_Agamemnon_source.glb` (архів `hms-agamemnon.zip`). За словами користувача — «Downloadable 3d моделі з публічних джерел» (2026-12-20); файла ліцензії в архіві нема. Креслень нема: форми, рангоут і фарбування — самої моделі. Розміри в метрах, масштабувати не треба.
+Готова модель `Blender/HMS_Agamemnon_source.glb` (архів `hms-agamemnon.zip`). Джерело — Sketchfab: [HMS Agamemnon](https://sketchfab.com/3d-models/hms-agamemnon-b696ae356b6d4b4d8f83d26dd5c33ae7), автор Mixmamo.studio, першоавтор — Olympic HW, ліцензія CC-BY-4.0: автора треба вказувати (`license.txt` поруч із моделлю, `GAME_PLAN.md`, розділ 10). Креслень нема: форми, рангоут і фарбування — самої моделі. Розміри в метрах, масштабувати не треба.
 
 ## Як зібрати
 

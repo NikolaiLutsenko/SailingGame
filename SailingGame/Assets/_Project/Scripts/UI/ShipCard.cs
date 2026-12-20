@@ -36,6 +36,12 @@ namespace SailingGame.UI
             { "HMSAgamemnon", (2200f, true) },         // a 64 of 1 384 tons burthen: ~2 200 t at load by Victory's proportion, estimate (#276)
             { "AdmiraalDeRuyter", (2600f, true) },     // the model's own bottom holds ~2 400 t at 5.8 m; between Agamemnon and Implacable, estimate (#277)
             { "Bucentaure", (3300f, true) },           // the model's own bottom holds ~3 250 t at 6.5 m, estimate (#278)
+            { "Pinnace", (900f, true) },               // the model's own bottom holds ~900 t at 4.29 m, estimate (#287)
+            { "DutchShip", (820f, true) },             // the model's own bottom holds ~820 t at 4.06 m, estimate (#286)
+            { "Ingermanland", (1650f, true) },         // the model's own bottom holds ~1 650 t at 5.6 m, estimate (#285)
+            { "USSConstitution", (2200f, false) },     // her displacement (#284)
+            { "HMSLeopard", (1600f, true) },           // between her class's ~1 050 tons bm and the model's bottom, ~1 390 t at 5.3 m, estimate (#283)
+            { "HMSPandora", (600f, true) },            // the model's own bottom holds ~600 t at 4.1 m, estimate (#282)
             { "BonHommeRichard", (1000f, true) },      // Duc de Duras, ~900–1 000 tons burthen
             { "HMSAjax", (700f, true) },               // a 12-pdr frigate of the 1760s: ~680–720 tons burthen
             { "AleksandrFrigate", (650f, true) },      // estimate from her size: 39.6 m × ~10 m × 3.1 m

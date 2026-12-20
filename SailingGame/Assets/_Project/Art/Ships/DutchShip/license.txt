@@ -1,0 +1,11 @@
+Model Information:
+* title:	Dutch Ship Large 01
+* source:	https://polyhaven.com/a/dutch_ship_large_01
+* author:	James Ray Cock, Rico Cilliers, Nicolò Zubbini (Poly Haven) (https://polyhaven.com)
+
+Model License:
+* license type:	CC0 (https://creativecommons.org/publicdomain/zero/1.0/)
+* requirements:	None. Credit is given voluntarily.
+
+Changes:
+Converted for the game: split into hull, masts, yards and sails; guns, sails and rigging replaced or added; materials changed; distant copies made.

@@ -4,7 +4,7 @@
 
 ## Джерело
 
-Готова модель `Blender/HMS_Implacable_source.glb` (архів `hms-implacable-1805.zip`). За словами користувача — з публічного джерела (2026-12-20); файла ліцензії в архіві нема. Креслень нема: форми, рангоут і фарбування — самої моделі.
+Готова модель `Blender/HMS_Implacable_source.glb` (архів `hms-implacable-1805.zip`). Джерело — Sketchfab: [HMS Implacable 1805](https://sketchfab.com/3d-models/hms-implacable-1805-f44725d26b644ab1a9b3c953491b9524), автор Mixmamo.studio, першоавтор — Olympic HW, ліцензія CC-BY-4.0: автора треба вказувати (`license.txt` поруч із моделлю, `GAME_PLAN.md`, розділ 10). Креслень нема: форми, рангоут і фарбування — самої моделі.
 
 ## Як зібрати
 

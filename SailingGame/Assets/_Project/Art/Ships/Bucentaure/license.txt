@@ -1,0 +1,14 @@
+Model Information:
+* title:	1802 Bucentaure-class ship
+* source:	https://sketchfab.com/3d-models/1802-bucentaure-class-ship-ba59dedc523841b99d19fc17493d601f
+* author:	Mixmamo.studio (https://sketchfab.com/mixmamo.studio)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Changes must be indicated. Commercial use is allowed.
+
+Changes:
+Converted for the game: split into hull, masts, yards and sails; guns, sails and rigging replaced or added; materials changed; distant copies made.
+
+Credit:
+This work is based on "1802 Bucentaure-class ship" (https://sketchfab.com/3d-models/1802-bucentaure-class-ship-ba59dedc523841b99d19fc17493d601f) by Mixmamo.studio (https://sketchfab.com/mixmamo.studio), licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/).
