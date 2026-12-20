@@ -54,7 +54,14 @@ namespace SailingGame.Ship
                 else
                 {
                     float luff = Vector3.Distance(sail.p0, sail.p1);
-                    if (sail.kind == SailKind.Staysail)
+                    if (sail.kind == SailKind.Staysail && sail.quad)
+                    {
+                        // Four-sided: as the spanker, by its four edges (ShipSails.StaysailFrame pushes the same size)
+                        edges = sail.QuadEdges;
+                        width = edges.x;
+                        height = 0.5f * (edges.z + edges.w);
+                    }
+                    else if (sail.kind == SailKind.Staysail)
                     {
                         width = luff;
                         height = Vector3.Distance(sail.p0, sail.p2);
@@ -82,7 +89,7 @@ namespace SailingGame.Ship
                     continue;
                 }
 
-                var size = new Vector4(width, height, (float)sail.kind, 1f);
+                var size = new Vector4(width, height, ShaderKind(sail), 1f);
                 properties.SetVector(SailSizeId, size);
                 properties.SetVector(SailStateId, new Vector4(0f, 0f, i * 0.37f, 1f));
                 properties.SetVector(SailCornerEdgesId, edges);

@@ -179,8 +179,9 @@ namespace SailingGame.Ship
                         {
                             if (masts[m].pivot == null || m == best) continue;
                             Vector3 cut = transform.InverseTransformPoint(masts[m].pivot.position);
-                            float d = Mathf.Abs(cut.z - sail.p0.z);
-                            if (d < footD && d < 3f && sail.p0.y > cut.y) { footD = d; sailFoot[s] = m; }
+                            Vector3 fast = sail.FootFast;
+                            float d = Mathf.Abs(cut.z - fast.z);
+                            if (d < footD && d < 3f && fast.y > cut.y) { footD = d; sailFoot[s] = m; }
                         }
                     }
                 }

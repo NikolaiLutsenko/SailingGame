@@ -68,9 +68,18 @@ namespace SailingGame.Ship
         public int ownFurl;
         public float furlRadius;
         public float3 mastShift0, mastShift1;   // spanker: from its luff's foot / head to the mast's axis (ShipSails.Sail.mastFoot/mastHead; none: 0)
+        // staysail, four-sided (ShipSails.Sail.quad): its luff on the stay runs from throat up to p1; p0 is its tack
+        public int quad;
+        public float3 throat;
         // square: the mast behind it (yard frame: x, z of its axis at the head and the foot of the sail); 0 = not known
         public int mast;
         public float2 mastHead, mastFoot;
+        // the bowsprit's square sails (MECHANICS.md M2.12): laid back by a wind from ahead about their yard (the frame's x axis
+        // through its origin) onto what is behind them (SailShapeJob.backLimits from backAt: BackX × BackR degrees), aftSign:
+        // which way the stern is along the frame's z; backWind: how far a full head wind takes the middle, backCorner the
+        // corners (radians, already × how hard); backSide: the wind across (-1..1, where it blows to); backHalf, backLength
+        public int sprit, backAt;
+        public float aftSign, backWind, backCorner, backSide, backHalf, backLength;
         // shot away (MECHANICS.md -> M2.11): the clews torn loose, 0..1 (square: A = at -x, B = at +x; the others: B), torn
         // to rags, and where the wind blows (the mesh's space; its length 0..1 = how hard)
         public float freeA, freeB, rags;
@@ -96,6 +105,11 @@ namespace SailingGame.Ship
     public struct SailShapeJob : IJobParallelFor
     {
         [ReadOnly] public NativeArray<SailFrame> frames;
+        /// <summary>The bowsprit's square sails: how far back the cloth may swing about the yard before it meets the ship,
+        /// degrees, BackX across (|x| / half width 0..1) × BackR down (distance from the yard / length, 1/BackR..1); made by
+        /// the ship's importer (import_victory_v2.py, "back"). Empty if no sail has one.</summary>
+        [ReadOnly] public NativeArray<float> backLimits;
+        public const int BackX = 7, BackR = 6;
         public int columns, rows;
         public bool writeUV;
 
@@ -234,7 +248,11 @@ namespace SailingGame.Ship
                     float2 m, u01;
                     switch (f.kind)
                     {
-                        case 0: Square(f, col, r, out p, out m, out u01); break;
+                        case 0:
+                            Square(f, col, r, out p, out m, out u01);
+                            if (f.sprit != 0) p = SpritBack(f, p);
+                            break;
+                        case 1 when f.quad != 0: Quad(f, r, c, out p, out m, out u01); break;
                         case 1: Staysail(f, r, c, out p, out m, out u01); break;
                         default: Gaff(f, r, c, out p, out m, out u01); break;
                     }
@@ -710,12 +728,15 @@ namespace SailingGame.Ship
             return 0.17f * cloth + 0.83f * fourth * fourth;
         }
 
-        static float3 StaysailHeapPoint(in SailFrame f, float3 dir, float heapLen, float cloth, float t, float left, float leftRoot, float packed)
+        static float3 StaysailHeapPoint(in SailFrame f, float3 dir, float heapLen, float cloth, float t, float left, float leftRoot, float packed) =>
+            StaysailHeapPoint(f, f.p0, dir, heapLen, cloth, t, left, leftRoot, packed);
+
+        static float3 StaysailHeapPoint(in SailFrame f, float3 foot, float3 dir, float heapLen, float cloth, float t, float left, float leftRoot, float packed)
         {
             float3 side = math.normalizesafe(new float3(0f, -1f, 0f) + dir * dir.y, new float3(0f, 0f, -1f));
             float3 across = math.cross(dir, side);
             float k = StaysailHeapAlong(cloth);
-            float3 centre = f.p0 + dir * (k * heapLen);
+            float3 centre = foot + dir * (k * heapLen);
 
             float lower = (0.46f + 0.54f * math.smoothstep(0f, 0.22f, k)) * (1f - math.smoothstep(0.2f, 0.65f, k));
             float radius = StaysailHeapThicknessScale * f.furlRadius * math.sqrt(leftRoot) * (math.lerp(0.28f, 0.09f, k) + 1.65f * lower);
@@ -805,6 +826,104 @@ namespace SailingGame.Ship
             }
             else p = f.p0 + (p - f.p0) * f.deployed;
             m = new float2(sL * luff, t * foot);
+            u01 = new float2(sL, t);
+        }
+
+        /// <summary>
+        /// A four-sided staysail (MECHANICS.md M2.12): rows from the stay (throat .. head) to the foot (tack .. clew), the cloth
+        /// from the fore edge to the after one. The tack is fast, the clew swings on its sheet (ShipSails.StaysailFrame), so the
+        /// cloth twists from the fore edge, flat over the tack, to the after one, out with the clew. Furled, it goes down its
+        /// stay into a heap at the throat, as a jib into its tack.
+        /// </summary>
+        /// <summary>
+        /// A bowsprit's square sail in a wind from ahead (the user, #271: its own kind of sail): every point of the cloth swings
+        /// back about the yard, the corners much further than the middle, the windward one further still, but no further than
+        /// what is behind it there (the bowsprit's ropes, the ship's head: backLimits, the cloth bending round them).
+        /// </summary>
+        float3 SpritBack(in SailFrame f, float3 p)
+        {
+            if (f.backWind <= 0f && f.backCorner <= 0f) return p;
+            float a = -p.y, b = f.aftSign * p.z;
+            float r = math.sqrt(a * a + b * b);
+            if (r < 0.05f) return p;
+            float u = math.saturate(math.abs(p.x) / math.max(f.backHalf, 0.1f));
+            float windward = math.saturate(1f - f.backSide * math.sign(p.x) * 0.5f);     // the side the wind comes from
+            float swing = math.lerp(f.backWind, f.backCorner, u * u) * math.lerp(1f, 1.5f * windward, u);
+            float limit = math.radians(BackLimit(f.backAt, u, r / math.max(f.backLength, 0.1f)));
+            float now = math.atan2(b, a);
+            float to = math.min(now + swing, limit);     // (a belly already further back stops there too)
+            return new float3(p.x, -r * math.cos(to), f.aftSign * r * math.sin(to));
+        }
+
+        float BackLimit(int at, float u, float v)
+        {
+            if (at < 0 || at + BackX * BackR > backLimits.Length) return 90f;
+            float fx = u * (BackX - 1), fr = math.clamp(v * BackR - 1f, 0f, BackR - 1);
+            int x0 = math.min((int)fx, BackX - 2), r0 = math.min((int)fr, BackR - 2);
+            float tx = fx - x0, tr = fr - r0;
+            float a = math.lerp(backLimits[at + x0 * BackR + r0], backLimits[at + x0 * BackR + r0 + 1], tr);
+            float c = math.lerp(backLimits[at + (x0 + 1) * BackR + r0], backLimits[at + (x0 + 1) * BackR + r0 + 1], tr);
+            return math.lerp(a, c, tx);
+        }
+
+        void Quad(in SailFrame f, int r, int c, out float3 p, out float2 m, out float2 u01)
+        {
+            float3 throat = f.throat;
+            float head = math.distance(throat, f.p1);
+            float foot = math.distance(f.p0, f.p2);
+            float height = 0.5f * (math.distance(throat, f.p0) + math.distance(f.p1, f.p2));
+            float t = (float)r / rows;                  // 0 on the stay, 1 at the foot
+            float sL = Across01(c);                     // 0 at the fore edge, 1 at the after one (the cloth)
+            float heapNow = 0f, sS = sL, packed = 0f;
+            if (f.ownFurl != 0)
+            {
+                packed = 1f - math.smoothstep(0f, StaysailTuckShare, f.deployed);
+                heapNow = math.lerp(InHeap(1f - sL, f.deployed), 1f, packed);
+                sS = f.deployed > 0f ? math.saturate(1f - (1f - sL) / f.deployed) : 0f;
+            }
+            float3 top = math.lerp(throat, f.p1, sS), bottom = math.lerp(f.p0, f.p2, sS);
+            p = math.lerp(top, bottom, t);
+            // Deepest between the stay and the foot, less by the fore edge; the free foot bellies too, but not at its corners
+            float across = math.sin(Pi * sS);
+            float belly = f.w0 * (4f * t * (1f - t) * math.lerp(0.25f, 1f, across) + 0.5f * t * t * across);
+            // Waves fade out toward the clew (held by its sheet) and the tack (made fast)
+            float corner = math.saturate((1f - t) * 2.5f + (1f - math.abs(sS * 2f - 1f)));
+            float clew = math.lerp(corner, 1f, f.freeB);
+            float wobble = f.depth * Wave(f, t * height) * Mod(f, sS * head) * Amp(f, t * clew) * math.min(t * 4f, 1f) * clew;
+            float free = math.max(math.smoothstep(0.75f, 1f, math.abs(sS * 2f - 1f)) * math.sin(Pi * t),
+                                  math.smoothstep(0.8f, 1f, t) * across);                  // the fore and after edges, the foot
+            if (free > 0.01f) wobble += SideFlutter * free * EdgeFlutter(f, t * height, 5f * height / rows, sS > 0.5f ? 1.1f : 4.2f, sS > 0.5f ? f.burstA : f.burstB);
+            if (f.freeB > 0.01f)
+                belly += f.freeB * foot * t * sS * (0.03f + 0.09f * math.length(f.blow))
+                       * (math.sin(f.flutter - 5f * t + 1.5f * sS + f.phase) + 0.4f * math.sin(2f * f.flutter - 9f * t + (3f + 5f * f.rags) * sS));
+            if (f.headB > 0.01f)
+                wobble += f.headB * math.sin(Pi * t) * 0.05f * height * (math.sin(17f * sS + f.phase) + 0.6f * math.sin(f.flutter - 4f * t + 5f * sS));
+            p += f.p3 * (belly + f.leeward * wobble);
+            // The tack torn off: the corner flaps about the line from the throat to the clew
+            p = Flap(f, p, throat, f.p2, f.p0, (1f - sS) * t, f.headA, 0.6f);
+            if (f.ownFurl != 0)
+            {
+                float heapLen = math.min(head, StaysailHeapLengthScale * HeapLength(head));
+                float left = 1f - f.deployed;
+                float3 dir = (f.p1 - throat) / math.max(head, 0.1f);
+                float leftRoot = math.sqrt(math.max(left, 0f));
+                float mouth = StaysailHeapAlong(left) * heapLen;
+                float headAlong = math.lerp(heapLen, head, f.deployed);
+                float foldedAlong = StaysailHeapAlong(sL) * heapLen;
+                float luffAlong = math.lerp(math.min(foldedAlong, mouth), headAlong, sS);
+                float luffShift = luffAlong - head * f.deployed * sS;
+                float spread = StaysailClewSpread(f.deployed);
+                float3 footStart = dir * (0.23f * heapLen);
+                float3 footShift = footStart * (1f - spread) + (bottom - throat) * (spread - f.deployed);
+                p = throat + (p - throat) * f.deployed + math.lerp(dir * luffShift, footShift, t);
+                if (heapNow > 0f)
+                {
+                    float3 heap = StaysailHeapPoint(f, throat, dir, heapLen, sL, t, left, leftRoot, packed);
+                    p = math.lerp(p, heap, heapNow);
+                }
+            }
+            else p = throat + (p - throat) * f.deployed;
+            m = new float2(sL * math.lerp(head, foot, t), t * height);
             u01 = new float2(sL, t);
         }
 

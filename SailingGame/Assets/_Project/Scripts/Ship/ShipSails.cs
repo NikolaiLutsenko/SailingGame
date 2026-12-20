@@ -35,9 +35,26 @@ namespace SailingGame.Ship
             public SailKind kind;
             [Tooltip("Square: the yard pivot (the sail turns with the yard). Others: empty = the ship")]
             public Transform frame;
-            [Tooltip("Square: p0 = head centre, p1 = foot centre. Staysail: p0 = tack, p1 = head, p2 = clew. " +
-                     "Gaff: p0 = tack, p1 = throat, p2 = peak, p3 = clew")]
+            [Tooltip("Square: p0 = head centre, p1 = foot centre. Staysail: p0 = tack, p1 = head, p2 = clew " +
+                     "(four-sided: p3 = the foot of its luff on the stay). Gaff: p0 = tack, p1 = throat, p2 = peak, p3 = clew")]
             public Vector3 p0, p1, p2, p3;
+            [Tooltip("Staysail: four-sided (MECHANICS.md M2.12): its luff on the stay runs from p3 up to the head p1, the tack p0 " +
+                     "hangs below p3 made fast to the mast ahead (tackLead), the clew p2 swings on its sheets")]
+            public bool quad;
+            [Tooltip("Four-sided staysail: where its tack's rope is made fast (ship space), on the mast ahead")]
+            public Vector3 tackLead;
+            [Tooltip("Square sail whose yard is not braced (the bowsprit's): where its clews are made fast, -x and +x (ship space); " +
+                     "zero: found on the model (SailRopeLeadsBuilder)")]
+            public Vector3 clewLeadA, clewLeadB;
+            [Tooltip("A bowsprit's square sail: how far back its cloth may swing about the yard before it meets the ship, degrees " +
+                     "(SailShapeJob.BackX across × BackR down; from the ship's importer); none: no limit")]
+            public float[] backLimit;
+            [Tooltip("The half width backLimit's columns span, m")]
+            public float backHalf;
+            [Tooltip("Staysail: its sheets go down to the sides here (ship-space z); 0: a little aft of the clew")]
+            public float sheetZ;
+            [Tooltip("1 upper, 2 middle, 3 lower (the sail orders of ShipSails.SetTier); 0: from the rig (EnsureTiers)")]
+            public int tier;
             [Tooltip("Square: half-width of the head and of the foot")]
             public float w0, w1;
             [Tooltip("Square: how much the foot bellies out (0 = held straight by the yard below, ~0.8 = free foot)")]
@@ -48,7 +65,18 @@ namespace SailingGame.Ship
                      "the rig builder (VictoryRigBuilder). The heap of a spanker furled in its own canvas lies against it")]
             public bool onMast;
             public Vector3 mastFoot, mastHead;
+
+            /// <summary>Where the foot of its luff is fast: a four-sided staysail's tack rope on the mast ahead, else the tack.</summary>
+            public Vector3 FootFast => quad && tackLead != Vector3.zero ? tackLead : p0;
+
+            /// <summary>A four-sided staysail's edges, m: on the stay (p3-p1), the foot (p0-p2), fore (p3-p0) and after (p1-p2).</summary>
+            public Vector4 QuadEdges => new Vector4(Vector3.Distance(p3, p1), Vector3.Distance(p0, p2),
+                                                    Vector3.Distance(p3, p0), Vector3.Distance(p1, p2));
         }
+
+        [Tooltip("Share of the whole canvas the upper tier (x) and the upper two tiers (y) give, for thrust and the sail " +
+                 "orders (AreaAtLevel); zero: as the canvas is. HMS Victory V2 keeps old Victory's (MECHANICS.md M2.12)")]
+        public Vector2 tierShares;
 
         public Sail[] sails = Array.Empty<Sail>();
         [Tooltip("Yard pivots, braced round to the wind")]
@@ -171,6 +199,7 @@ namespace SailingGame.Ship
                 sailArea[i] = sl.kind switch
                 {
                     SailKind.Square => (sl.w0 + sl.w1) * Mathf.Abs(sl.p0.y - sl.p1.y),
+                    SailKind.Staysail when sl.quad => 0.5f * Vector3.Cross(sl.p1 - sl.p0, sl.p2 - sl.p3).magnitude,
                     SailKind.Staysail => 0.5f * Vector3.Cross(sl.p1 - sl.p0, sl.p2 - sl.p0).magnitude,
                     _ => 0.5f * Vector3.Cross(sl.p2 - sl.p0, sl.p3 - sl.p1).magnitude,
                 };
@@ -192,6 +221,8 @@ namespace SailingGame.Ship
                 // on a tall mast (royals) the two highest are upper
                 sailTier[i] = k == 1 ? 2 : below == 0 ? 3 : above == 0 ? 1 : (k >= 4 && above == 1) ? 1 : 2;
             }
+            for (int i = 0; i < n; i++) if (sails[i].tier >= 1 && sails[i].tier <= TierCount) sailTier[i] = sails[i].tier;
+            WeighTiers();
             float start = Mathf.Clamp01(startLevel);
             Tier = Mathf.RoundToInt(start * TierCount);
             // uvOut = -1: the UVs are not written yet. A sail that starts rolled up never changed its amount, so its mesh
@@ -200,6 +231,21 @@ namespace SailingGame.Ship
             UpdateDeployedShare();
         }
 
+
+        /// <summary>
+        /// tierShares set: each sail's area counts as much as gives its tier that share of the whole (thrust, the sail orders,
+        /// the canvas held), the sum unchanged. The canvas as drawn is not touched.
+        /// </summary>
+        void WeighTiers()
+        {
+            if (tierShares.x <= 0f || tierShares.y <= tierShares.x || tierShares.y >= 1f) return;
+            var sum = new float[TierCount + 1];
+            float total = 0f;
+            for (int i = 0; i < sails.Length; i++) { sum[sailTier[i]] += sailArea[i]; total += sailArea[i]; }
+            if (sum[1] <= 0f || sum[2] <= 0f || sum[3] <= 0f) return;
+            float[] want = { 0f, tierShares.x, tierShares.y - tierShares.x, 1f - tierShares.y };
+            for (int i = 0; i < sails.Length; i++) sailArea[i] *= want[sailTier[i]] * total / sum[sailTier[i]];
+        }
 
         /// <summary>
         /// The share of the full canvas area (what <see cref="Deployed"/> will be) a sail order gives once set: the tier it
@@ -542,7 +588,7 @@ namespace SailingGame.Ship
         {
             public Vector3 p0, p1, p2, p3, mastFoot, mastHead;
             public int footMast, headMast;
-            public float clewAlong;
+            public float clewAlong, throatAlong;
         }
 
         ForeSailRest[] leanRest;
@@ -562,11 +608,12 @@ namespace SailingGame.Ship
                     else if (foot < 0) foot = rig.ForeSailFootMast(i);
                     var luff = s.p1 - s.p0;
                     float t = Mathf.Clamp01(Vector3.Dot(s.p2 - s.p0, luff) / Mathf.Max(0.001f, luff.sqrMagnitude));
+                    float t3 = Mathf.Clamp01(Vector3.Dot(s.p3 - s.p0, luff) / Mathf.Max(0.001f, luff.sqrMagnitude));
                     leanRest[i] = new ForeSailRest
                     {
                         p0 = s.p0, p1 = s.p1, p2 = s.p2, p3 = s.p3,
                         mastFoot = s.mastFoot, mastHead = s.mastHead,
-                        headMast = head, footMast = foot, clewAlong = t
+                        headMast = head, footMast = foot, clewAlong = t, throatAlong = t3
                     };
                 }
             }
@@ -589,7 +636,11 @@ namespace SailingGame.Ship
                     s.mastFoot = rest.mastFoot + rig.MastLeanShift(rest.headMast, rest.mastFoot);
                     s.mastHead = rest.mastHead + rig.MastLeanShift(rest.headMast, rest.mastHead);
                 }
-                else s.p2 = rest.p2 + Vector3.Lerp(foot, head, rest.clewAlong);
+                else
+                {
+                    s.p2 = rest.p2 + Vector3.Lerp(foot, head, rest.clewAlong);
+                    if (s.quad) s.p3 = rest.p3 + Vector3.Lerp(foot, head, rest.throatAlong);
+                }
                 if (furledShaped != null) furledShaped[i] = false;
                 if (s.furled != null && s.furled.parent == transform && furledHome != null && furledHome[i].parent == transform)
                 {
@@ -745,6 +796,16 @@ namespace SailingGame.Ship
             jobVerts = new NativeArray<SailVertex>(n * sails.Length, Allocator.Persistent);
             jobUVs = new NativeArray<SailUV>(n * sails.Length, Allocator.Persistent);
             jobFrames = new NativeArray<SailFrame>(sails.Length, Allocator.Persistent);
+            backAt = new int[sails.Length];
+            var back = new List<float>();
+            for (int i = 0; i < sails.Length; i++)
+            {
+                bool has = sails[i].backLimit != null && sails[i].backLimit.Length == SailShapeJob.BackX * SailShapeJob.BackR;
+                backAt[i] = has ? back.Count : -1;
+                if (has) back.AddRange(sails[i].backLimit);
+            }
+            jobBack = new NativeArray<float>(Mathf.Max(back.Count, 1), Allocator.Persistent);
+            for (int i = 0; i < back.Count; i++) jobBack[i] = back[i];
             jobMin = new NativeArray<Unity.Mathematics.float3>(sails.Length, Allocator.Persistent);
             jobMax = new NativeArray<Unity.Mathematics.float3>(sails.Length, Allocator.Persistent);
             var layout = new[]
@@ -837,6 +898,14 @@ namespace SailingGame.Ship
         }
 
         SailRopeLeads.Mast[] mastBehind;        // square sails: the mast behind (null = not known)
+        // The bowsprit's square sails, aback: the ropes behind them this far back from the yard (m) and from the foot (× its
+        // height), the cloth beside going back this much per metre out (a mast's: 0.6)
+        // The bowsprit's square sails, aback: how far a full head wind swings the middle and the corners back about the yard,
+        // degrees (as far as what is behind them lets it: Sail.backLimit)
+        const float SpritBackMiddle = 35f, SpritBackCorner = 75f;
+        const float QuadHardBelly = 0.5f;       // four-sided staysails: belly added in a hard wind, share (M2.12)
+        int[] backAt;                           // where each sail's backLimit is in jobBack (-1: none)
+        NativeArray<float> jobBack;
         float aback;                            // 0..1: the wind presses the square sails back onto the masts
         SailRopeLeads.Corner[] sheetLeads;      // jibs and staysails: where the sheet leads (null = not known)
         CourseRigLead[] courseLeads;
@@ -910,7 +979,8 @@ namespace SailingGame.Ship
             FinishShapes();
             if (jobFrames[i].visible == 0) return false;
             int last = i * vertsPerSail + GridRows * (columns + 1);     // the foot's first column
-            int col = sails[i].kind == SailKind.Square ? (side < 0 ? 0 : columns) : columns;
+            // (a four-sided staysail's tack, side -1, is the foot's first column too)
+            int col = (sails[i].kind == SailKind.Square || sails[i].quad) && side < 0 ? 0 : columns;
             point = SailFrameToShip(sails[i].frame).MultiplyPoint3x4(jobVerts[last + col].position);
             return true;
         }
@@ -1192,9 +1262,9 @@ namespace SailingGame.Ship
                     f.ownFurl = 1;
                     // The cloth over the heap's length: a staysail's (a triangle, half its box) along its stay's foot, the
                     // spanker's (~3/4 of its box) down the whole mast from the gaff to the boom
-                    float luff = Vector3.Distance(s.p0, s.p1);
+                    float luff = Vector3.Distance(s.quad ? s.p3 : s.p0, s.p1);
                     f.furlRadius = s.kind == SailKind.Staysail
-                        ? FurlRadius(0.5f * canvasArea[i] / SailShapeJob.HeapLength(luff))
+                        ? FurlRadius((s.quad ? 0.8f : 0.5f) * canvasArea[i] / SailShapeJob.HeapLength(luff))
                         : FurlRadius(0.75f * canvasArea[i] / Mathf.Max(luff, 1f));
                     if (s.onMast) { f.mastShift0 = s.mastFoot - s.p0; f.mastShift1 = s.mastHead - s.p1; }
                     jobFrames[i] = f;
@@ -1223,7 +1293,7 @@ namespace SailingGame.Ship
             shapeJobWritesUV = uvChanged;
             shapeJob = new SailShapeJob
             {
-                frames = jobFrames, columns = columns, rows = GridRows, writeUV = shapeJobWritesUV,
+                frames = jobFrames, backLimits = jobBack, columns = columns, rows = GridRows, writeUV = shapeJobWritesUV,
                 vertices = jobVerts, uvs = jobUVs, boundsMin = jobMin, boundsMax = jobMax,
             }.Schedule(sails.Length, 1);
             JobHandle.ScheduleBatchedJobs();
@@ -1348,6 +1418,9 @@ namespace SailingGame.Ship
             for (int i = 0; i < kick.Length; i++) kick[i] = kick[i] < 0.01f ? 0f : kick[i] * k;
         }
 
+        /// <summary>The canvas shader's kind of a sail: as SailKind, 3 = a four-sided staysail (SailCanvas.shader).</summary>
+        internal static float ShaderKind(Sail s) => s.kind == SailKind.Staysail && s.quad ? 3f : (float)s.kind;
+
         /// <summary>Per-sail values for the canvas shader: slack, ripple strength, flow direction (in UV metres), size, kind.</summary>
         void PushShaderState(int i, Vector2 flow, float width, float height, float deployed)
         {
@@ -1359,7 +1432,7 @@ namespace SailingGame.Ship
             canvasArea[i] = width * height;
             flow = flow.sqrMagnitude > 1e-6f ? flow.normalized : Vector2.right;
             // kind; + 4: a fore-and-aft sail furled in its own canvas (the shader lays the furled wrinkles on its heap)
-            float kind = (float)sails[i].kind + (sails[i].kind != SailKind.Square && ownFurlShip ? 4f : 0f);
+            float kind = ShaderKind(sails[i]) + (sails[i].kind != SailKind.Square && ownFurlShip ? 4f : 0f);
             if (lanterns == null) lanterns = GetComponent<ShipLanterns>();
             float lamps = lanterns != null ? lanterns.LampSlot + 1 : 0f;   // what lights her at night (M17.16)
             float far = Mathf.InverseLerp(ShadowHolesFadeFrom, ShadowHolesFadeTo, camDist);
@@ -1473,6 +1546,23 @@ namespace SailingGame.Ship
                 f.mastHead = dir * (mast.head - SailShapeJob.MastRadius);
                 f.mastFoot = dir * (mast.foot - SailShapeJob.MastRadius);
             }
+            else if (s.clewLeadA != Vector3.zero && s.frame != null)
+            {
+                // The bowsprit's (MECHANICS.md M2.12; the user, #271: their own kind of sail): a wind from ahead lays them
+                // back about the yard, the corners much further than the middle, onto what is behind them (SailShapeJob.
+                // SpritBack, the limits from the model: Sail.backLimit); their sheets go slack
+                Vector3 ahead = Quaternion.Inverse(s.frame.localRotation) * new Vector3(0f, 0f, hull.bowSign);
+                Vector3 windHere = s.frame.InverseTransformDirection(windWorld);
+                float hard = aback * Mathf.Clamp01(windSpeed / 8f) * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.6f, 1f, deployed));
+                f.sprit = 1;
+                f.backAt = backAt != null ? backAt[index] : -1;
+                f.aftSign = ahead.z >= 0f ? -1f : 1f;
+                f.backWind = hard * SpritBackMiddle * Mathf.Deg2Rad;
+                f.backCorner = hard * SpritBackCorner * Mathf.Deg2Rad;
+                f.backSide = Mathf.Clamp(windHere.x / Mathf.Max(windHere.magnitude, 0.01f), -1f, 1f);
+                f.backHalf = s.backHalf > 0f ? s.backHalf : Mathf.Max(s.w0, s.w1);
+                f.backLength = height;
+            }
             // While the sail comes down its foot hangs free; once fully set the sheets pull it to the yard below
             f.footBelly = Mathf.Lerp(0.8f, s.footBelly, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.85f, 1f, deployed)));
             // Wind across the sail (in the yard's frame): the deepest point moves toward leeward and the canvas leans downwind
@@ -1503,10 +1593,22 @@ namespace SailingGame.Ship
             Vector4 flat = FlatStaysail(s, luff, foot);
             Vector3 hub = s.p0 + stay * flat.x;
             float reach = flat.y;
-            pendTriangle = flat;
-            PushShaderState(index, new Vector2(0.25f, 1f), luff, foot, deployed);
+            if (s.quad)
+            {
+                // Four-sided: the cloth drawn by its own four edges (SailCanvas.shader kind 3), as the bake has it
+                Vector4 e = s.QuadEdges;
+                pendEdges = e;
+                PushShaderState(index, new Vector2(0.25f, 1f), e.x, 0.5f * (e.z + e.w), deployed);
+            }
+            else
+            {
+                pendTriangle = flat;
+                PushShaderState(index, new Vector2(0.25f, 1f), luff, foot, deployed);
+            }
             Vector3 down = (s.p2 - hub) / reach;
             var f = BaseFrame(s, deployed, time, index, 0.25f * reach, index * 2.3f);
+            // Four-sided: the clew swings about the line from its fixed tack to the head (the cloth between twists)
+            if (s.quad) { f.quad = 1; f.throat = s.p3; }
             // The belly, and the slope at which the cloth comes into the clew because of it
             float belly = jibBelly * Mathf.Clamp(dyn[index], -1f, 1.8f) * (1f - 0.45f * Wear(index)) * leeward;
             float slope = Mathf.Atan(4f * belly);
@@ -1540,12 +1642,15 @@ namespace SailingGame.Ship
             float sn = Mathf.Sin(angle), cs = Mathf.Cos(angle);
             f.p2 = hub + reach * (sn * Vector3.right + cs * down);
             f.p3 = cs * Vector3.right - sn * down;
+            // A four-sided one fills out more in a hard wind (its foot and leech are free, the user in the game, #271): up
+            // to QuadHardBelly more from 6 to 14 m/s (M2.12)
+            if (s.quad) belly *= 1f + QuadHardBelly * Mathf.InverseLerp(6f, 14f, windSpeed);
             f.w0 = belly * reach;
             if (f.headB > 0.01f)
             {
                 // The halyard gone: the head slides down the stay, the cloth bunches under it
                 float down01 = Mathf.SmoothStep(0f, 1f, f.headB);
-                f.p1 = Vector3.Lerp(s.p1, s.p0, down01 * Mathf.Lerp(0.5f, 0.7f, f.headShare));
+                f.p1 = Vector3.Lerp(s.p1, s.quad ? s.p3 : s.p0, down01 * Mathf.Lerp(0.5f, 0.7f, f.headShare));
                 f.p2 = (Vector3)f.p2 + Vector3.down * (0.15f * reach * down01);
                 f.slack = Mathf.Max(f.slack, 0.8f * down01);
             }
@@ -1865,6 +1970,7 @@ namespace SailingGame.Ship
             if (jobVerts.IsCreated) jobVerts.Dispose();
             if (jobUVs.IsCreated) jobUVs.Dispose();
             if (jobFrames.IsCreated) jobFrames.Dispose();
+            if (jobBack.IsCreated) jobBack.Dispose();
             if (jobMin.IsCreated) jobMin.Dispose();
             if (jobMax.IsCreated) jobMax.Dispose();
             if (ownMaterial && canvasMaterial != null) Destroy(canvasMaterial);

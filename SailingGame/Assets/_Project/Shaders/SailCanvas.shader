@@ -168,7 +168,9 @@ Shader "SailingGame/SailCanvas"
             return sqrt(max(dot(alongU, alongU), dot(alongV, alongV))) / max(abs(det), 1e-12);
         }
 
-        /// The sail's kind: 0 square, 1 staysail, 2 spanker (_SailSize.z, less the 4 of one furled in its own canvas)
+        /// The sail's kind: 0 square, 1 staysail, 2 spanker, 3 four-sided staysail (_SailSize.z, less the 4 of one furled in
+        /// its own canvas). A four-sided staysail's cloth is drawn by its four edges as the spanker's, but it hangs on hanks
+        /// from its stay and furls into a heap on it as a staysail
         float SailKindOf() { float z = _SailSize.z; return z > 3.5 ? z - 4.0 : z; }
 
         /// How much of the cloth here is furled, 0..1: a square sail rolled on its yard (SailShapeJob.RollOf), a fore-and-aft
@@ -181,7 +183,7 @@ Shader "SailingGame/SailCanvas"
             if (z < 3.5) return 0.0;
             float heap = smoothstep(d - 0.04, d + 0.04, 0.04 + 0.92 * (1.0 - n01.x));
             // SailShapeJob.StaysailTuckShare: the last loose cloth eases into the closed heap.
-            return z < 5.5 ? lerp(heap, 1.0, 1.0 - smoothstep(0.0, 0.055, d)) : heap;
+            return z < 5.5 || z > 6.5 ? lerp(heap, 1.0, 1.0 - smoothstep(0.0, 0.055, d)) : heap;
         }
 
         /// Damage on furled cloth (MECHANICS.md M7.4): no holes through it, a few dark torn and scorched patches on it
@@ -427,9 +429,9 @@ Shader "SailingGame/SailCanvas"
                 // spanker's head: robands every 0.45 m along the yard (gaff); a staysail: hanks every 1 m along its stay,
                 // sagging deeper; the spanker's luff: hoops every 0.65 m round the mast
                 float kind = SailKindOf();
-                if (kind < 0.5 || kind > 1.5) h += 0.04 * (abs(sin(PI * m.x / 0.45)) - 0.64) * exp(-m.y / 0.45);
-                else                          h += 0.06 * (abs(sin(PI * m.x / 1.0)) - 0.64) * exp(-m.y / 0.7);
-                if (kind > 1.5)               h += 0.04 * (abs(sin(PI * m.y / 0.65)) - 0.64) * exp(-m.x / 0.4);
+                if (kind < 0.5 || kind > 1.5 && kind < 2.5) h += 0.04 * (abs(sin(PI * m.x / 0.45)) - 0.64) * exp(-m.y / 0.45);
+                else                                        h += 0.06 * (abs(sin(PI * m.x / 1.0)) - 0.64) * exp(-m.y / 0.7);
+                if (kind > 1.5 && kind < 2.5)               h += 0.04 * (abs(sin(PI * m.y / 0.65)) - 0.64) * exp(-m.x / 0.4);
 
                 return h;
             }
@@ -471,7 +473,7 @@ Shader "SailingGame/SailCanvas"
                 // Staysails from 1.3x (their strip out of the heap; the user liked them so), the rest from 2x (2026-12-12: the
                 // spanker lost its pattern at 1.3x)
                 bool staysail = abs(SailKindOf() - 1.0) < 0.5;
-                float staysailK = staysail ? 1.0 : 0.0;
+                float staysailK = staysail || SailKindOf() > 2.5 ? 1.0 : 0.0;
                 // The screen-space stretch is faceted because it measures individual triangles. Use it
                 // for cloth still coming out of a roll or heap, then fade it out as the sail is set.
                 float deployedCloth = squareSail ? smoothstep(0.42, 0.55, _SailSize.w)
@@ -492,7 +494,7 @@ Shader "SailingGame/SailCanvas"
                 // A fore-and-aft sail furled in its own canvas (_SailSize.z + 4): its heap, along its stay (along the mast:
                 // the spanker, whose heap runs down its luff, UV y)
                 bool ownFurl = _SailSize.z > 3.5;
-                bool alongY = ownFurl && _SailSize.z > 5.5;
+                bool alongY = ownFurl && _SailSize.z > 5.5 && _SailSize.z < 6.5;
                 // SailShapeJob.InHeap: the cloth still in the heap (a staysail's head comes out first, a spanker's leech)
                 float heapAmt = ownFurl ? FurlCover(n01) : 0.0;
                 // The cloth between the heap and the sail (drawn out, see plain) is neither: plain canvas, no wrinkles,
@@ -662,17 +664,17 @@ Shader "SailingGame/SailCanvas"
                     float kindT = SailKindOf();
                     float2 aa = max(fwidth(m), 1e-4);
                     float tie = 0.0;
-                    if (kindT < 0.5 || kindT > 1.5)       // robands: short ropes over the head, every 0.45 m
+                    if (kindT < 0.5 || kindT > 1.5 && kindT < 2.5)   // robands: short ropes over the head, every 0.45 m
                     {
                         float dx = abs(frac(m.x / 0.45 + 0.5) - 0.5) * 0.45;
                         tie = max(tie, (1.0 - smoothstep(0.012, 0.012 + aa.x, dx)) * (1.0 - smoothstep(0.09, 0.09 + aa.y, m.y)));
                     }
-                    if (kindT > 0.5 && kindT < 1.5)       // hanks: rings on the stay, every 1 m
+                    if (kindT > 0.5 && kindT < 1.5 || kindT > 2.5)   // hanks: rings on the stay, every 1 m
                     {
                         float dx = abs(frac(m.x / 1.0 + 0.5) - 0.5) * 1.0;
                         tie = max(tie, (1.0 - smoothstep(0.035, 0.035 + aa.x, dx)) * (1.0 - smoothstep(0.07, 0.07 + aa.y, m.y)));
                     }
-                    if (kindT > 1.5)                      // hoops round the mast, every 0.65 m
+                    if (kindT > 1.5 && kindT < 2.5)                  // hoops round the mast, every 0.65 m
                     {
                         float dy = abs(frac(m.y / 0.65 + 0.5) - 0.5) * 0.65;
                         tie = max(tie, (1.0 - smoothstep(0.03, 0.03 + aa.y, dy)) * (1.0 - smoothstep(0.06, 0.06 + aa.x, m.x)));

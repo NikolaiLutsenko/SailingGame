@@ -22,7 +22,12 @@ namespace SailingGame.EditorTools
 
         // ---------------- rig data (JsonUtility: flat float arrays)
         [Serializable] class MastData { public string name, node; public float[] @base; public float break_z; public float[] top; }
-        [Serializable] class SailData { public string name, kind, mast, furled; public float[] p; }
+        // tier: 1..3 (0: from the rig); quad: a four-sided staysail (p: tack, head, clew, the luff's foot), its tack made fast at
+        // tack_lead; sheet_at: its sheets go down to the sides abreast this point (MECHANICS.md M2.12)
+        [Serializable] class SailData { public string name, kind, mast, furled; public float[] p, tack_lead, sheet_at; public int tier; public bool quad; }
+        // A square sail on a yard that is not braced (the bowsprit's): it hangs from the yard to the middle of its foot (foot;
+        // none: the middle of its leads), its clews width apart (half; 0: the leads'), on ropes to its leads (clews)
+        [Serializable] class SpritData { public string yard; public float[] clews, foot, back; public float width, back_w; public int tier; public bool free_foot; }
         [Serializable] class RopeData { public string @object, yard, mast, mast_b; public float[] ends; }
         [Serializable] class CannonData { public string node, side; public float[] breech, muzzle; public float radius; }
         [Serializable] class RefData { public string node; public float[] pos; }
@@ -31,6 +36,7 @@ namespace SailingGame.EditorTools
         {
             public MastData[] masts; public SailData[] sails; public RopeData[] ropes; public CannonData[] cannons;
             public RefData @ref; public float deck_z; public string rudder; public WheelData helm_wheel;
+            public SpritData[] sprits; public float[] tier_shares;
         }
 
         public static void Build(GameObject ship, ShipHull hull, string rigPath, string lodModelPath, string generatedFolder)
@@ -124,13 +130,48 @@ namespace SailingGame.EditorTools
                 }
             }
 
+            // ---------------- square sails of the bowsprit: their yards are not braced (not in ShipSails.yards). The frame
+            // looks from the yard down to the middle of its clews, so the canvas hangs along its local -y as any square sail's
+            if (data.sprits != null)
+                foreach (var sp in data.sprits)
+                {
+                    var y = Node(sp.yard);
+                    var sailNode = y != null ? y.Find(sp.yard.Replace("Yard_", "Sail_")) : null;
+                    if (y == null || sp.clews == null || sp.clews.Length != 6) { Debug.LogWarning($"[VictoryRig] {sp.yard}: not found"); continue; }
+                    Vector3 a = MapAt(sp.clews, 0), b = MapAt(sp.clews, 1);
+                    Vector3 c = root.InverseTransformPoint(y.position);
+                    Vector3 foot = sp.foot != null && sp.foot.Length == 3 ? MapAt(sp.foot, 0) : 0.5f * (a + b);
+                    Vector3 across = (b - a).x >= 0f ? (b - a).normalized : (a - b).normalized;
+                    Vector3 down = (foot - c).normalized;
+                    var pivot = new GameObject("Pivot_" + y.name).transform;
+                    pivot.SetParent(y.parent, false);
+                    pivot.position = y.position;
+                    pivot.rotation = root.rotation * Quaternion.LookRotation(Vector3.Cross(across, -down), -down);
+                    y.SetParent(pivot, true);
+                    Transform furled = sailNode != null ? Wrap(sailNode) : null;
+                    float half = HalfLength(y), length = Vector3.Distance(c, foot), spread = sp.width > 0f ? sp.width : 0.5f * Vector3.Distance(a, b);
+                    var sail = new ShipSails.Sail
+                    {
+                        name = y.name.Replace("Yard_", ""), kind = ShipSails.SailKind.Square, frame = pivot, furled = furled,
+                        p0 = new Vector3(0f, -0.15f, 0f), w0 = half * 0.95f, p1 = new Vector3(0f, -length, 0f),
+                        // a free foot is drawn 0.85 of its width (ShipSails.CourseFootScale): its clews still reach their leads
+                        w1 = sp.free_foot ? spread / 0.85f : spread, footBelly = sp.free_foot ? 0.8f : 0.3f, tier = sp.tier,
+                        clewLeadA = (b - a).x >= 0f ? a : b, clewLeadB = (b - a).x >= 0f ? b : a,
+                        backLimit = sp.back, backHalf = sp.back_w,
+                    };
+                    sails.Add(sail);
+                    Debug.Log($"[VictoryRig] {sail.name}: hangs {length:F1} m from its yard, clews {2f * spread:F1} m apart, leads {Vector3.Distance(a, b):F1} m apart");
+                }
+
             // ---------------- jibs, staysails, spanker: corners from the rig data (ship space)
             foreach (var sd in data.sails)
             {
                 var kind = (ShipSails.SailKind)Enum.Parse(typeof(ShipSails.SailKind), sd.kind);
-                var s = new ShipSails.Sail { name = sd.name, kind = kind };
+                var s = new ShipSails.Sail { name = sd.name, kind = kind, tier = sd.tier, quad = sd.quad && kind == ShipSails.SailKind.Staysail };
                 s.p0 = MapAt(sd.p, 0); s.p1 = MapAt(sd.p, 1); s.p2 = MapAt(sd.p, 2);
                 if (sd.p.Length >= 12) s.p3 = MapAt(sd.p, 3);
+                if (s.quad && sd.tack_lead != null && sd.tack_lead.Length == 3) s.tackLead = MapAt(sd.tack_lead, 0);
+                if (sd.sheet_at != null && sd.sheet_at.Length == 3) s.sheetZ = MapAt(sd.sheet_at, 0).z;
                 var fn = Node(sd.furled);
                 if (fn != null) s.furled = Wrap(fn);
                 sails.Add(s);
@@ -272,6 +313,8 @@ namespace SailingGame.EditorTools
             shipSails.sails = sails.ToArray();
             shipSails.yards = yardPivots.ToArray();
             shipSails.canvasMaterial = SailRigBuilder.CreateCanvasMaterial();
+            if (data.tier_shares != null && data.tier_shares.Length == 2) shipSails.tierShares = new Vector2(data.tier_shares[0], data.tier_shares[1]);
+            Debug.Log($"[VictoryRig] {ship.name}: tier shares {shipSails.AreaAtLevel(1f / 3f):F3} / {shipSails.AreaAtLevel(2f / 3f):F3}");
 
             // ---------------- LODs
             int lodCount = AttachLods(ship, nodes, lodModelPath);

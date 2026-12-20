@@ -10,8 +10,9 @@ namespace SailingGame.Ship
 {
     /// <summary>
     /// The ropes that hold the sails' free lower corners (MECHANICS.md -> M7.4), one a corner: a course's to the ship's side
-    /// (its sheet, led aft; the clew braced round forward: its tack, led forward), a jib's or staysail's sheet to the lee
-    /// side, the spanker's to the deck, an upper square sail's sheet to the yard below. They follow the canvas (<see cref="ShipSails.Clew"/>). One mesh and one draw call
+    /// (its sheet, led aft; the clew braced round forward: its tack, led forward), a jib's or staysail's two sheets, one to
+    /// each side (the lee one hauled taut, the weather one paid out slack: going about, the crew eases one and hauls the
+    /// other, MECHANICS.md M2.12), a four-sided staysail's tack to the mast ahead, the spanker's to the deck, an upper square sail's sheet to the yard below. They follow the canvas (<see cref="ShipSails.Clew"/>). One mesh and one draw call
     /// per ship, any ship: the leads are found on her model (<see cref="SailRopeLeads"/>). Looks only. Added by ShipSails.
     /// </summary>
     [DefaultExecutionOrder(50)] // after ShipSails has its shapes
@@ -19,12 +20,15 @@ namespace SailingGame.Ship
     {
         const int Rings = 6, Sides = 3;
         const float Taut = 1.004f, Loose = 1.012f;  // length of a rope, share of the distance it spans
+        const float Weather = 1.08f;                 // a weather sheet, paid out (its sag stops at 12% of the span)
         const float LeeSheetStart = 0.055f, LeeSheetFull = 0.23f;
 
         class Rope
         {
             public SailRopeLeads.Corner lead;
             public float length;
+            public int sheetSide;   // a staysail's sheet: to lead.end (+1, the side of local x +) or lead.other (-1)
+            public Vector3 End => sheetSide < 0 ? lead.other : lead.end;
         }
 
         struct Span { public float3 a, b; public float sag, radius; }
@@ -87,7 +91,13 @@ namespace SailingGame.Ship
             if (sails == null || hull == null || material == null) { enabled = false; return; }
             var leads = SailRopeLeads.Of(hull, sails);
             if (leads == null) Debug.LogWarning($"[SailRopes] {name}: no leads for this model ({SailRopeLeads.KeyOf(hull, sails)}), no ropes: run SailingGame → Find Sail Rope Leads");
-            else foreach (var c in leads.corners) ropes.Add(new Rope { lead = c });
+            else
+                foreach (var c in leads.corners)
+                {
+                    if (c.kind != SailRopeLeads.Kind.Lee) { ropes.Add(new Rope { lead = c }); continue; }
+                    ropes.Add(new Rope { lead = c, sheetSide = 1 });
+                    ropes.Add(new Rope { lead = c, sheetSide = -1 });
+                }
             if (ropes.Count == 0) { enabled = false; return; }
             BuildMesh(material);
         }
@@ -130,7 +140,7 @@ namespace SailingGame.Ship
             {
                 int v = (s * Rings + r) * Sides + k, next = (s * Rings + r) * Sides + (k + 1) % Sides;
                 var lead = ropes[s].lead;
-                Vector3 e = lead.end;
+                Vector3 e = ropes[s].End;
                 if (lead.kind == SailRopeLeads.Kind.Yard) e = sails.SailFrameToShip(sails.sails[lead.sail].frame).MultiplyPoint3x4(e);
                 fixedData[v * 8] = (float)k / Sides;
                 fixedData[v * 8 + 1] = r * 6f;
@@ -203,12 +213,14 @@ namespace SailingGame.Ship
                 }
                 else if (lee)
                 {
-                    slack = Mathf.Lerp(Loose, Taut, sails.Fill);
+                    // The lee sheet holds the clew, the weather one hangs slack; going about they change over
+                    float leeShare = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-0.6f, 0.6f, sails.Leeward * r.sheetSide));
+                    slack = Mathf.Lerp(Weather, Mathf.Lerp(Loose, Taut, sails.Fill), leeShare);
                 }
                 Vector3 end = r.lead.kind switch
                 {
                     SailRopeLeads.Kind.Course => sails.CourseLead(r.lead),
-                    SailRopeLeads.Kind.Lee => sails.SheetLead(r.lead),
+                    SailRopeLeads.Kind.Lee => r.End,
                     _ => r.lead.end,
                 };
                 if (r.lead.kind == SailRopeLeads.Kind.Yard)
