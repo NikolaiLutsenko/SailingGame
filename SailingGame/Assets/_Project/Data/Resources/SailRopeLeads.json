@@ -3,7 +3,7 @@
         {
             "key": "20 sails, hull -29.7..28.0",
             "shipClass": "AdmiraalDeRuyter",
-            "input": "68dcd725ad8811bb9f31566427c7dcdf",
+            "input": "048e04727d41990a3a72702bfcf0da25",
             "corners": [
                 {
                     "sail": 0,
@@ -975,7 +975,7 @@
         {
             "key": "16 sails, hull -22.9..16.9",
             "shipClass": "AleksandrFrigate",
-            "input": "3b949c2179e235c2040c99fb7345abec",
+            "input": "84e4c454ee7edc0b90f50cca5b519802",
             "corners": [
                 {
                     "sail": 0,
@@ -1566,7 +1566,7 @@
         {
             "key": "15 sails, hull -22.3..22.9",
             "shipClass": "BonHommeRichard",
-            "input": "8f55155b2134733397c042187f70a874",
+            "input": "36d1728ffe6db6e424f7e3f31319258b",
             "corners": [
                 {
                     "sail": 0,
@@ -2248,7 +2248,7 @@
         {
             "key": "18 sails, hull -30.4..30.1",
             "shipClass": "Bucentaure",
-            "input": "d511dc30acda7977783e65a47c933933",
+            "input": "3c06cae3c125baeb4cadc8889eee3026",
             "corners": [
                 {
                     "sail": 0,
@@ -3130,7 +3130,7 @@
         {
             "key": "5 sails, hull -15.8..16.4",
             "shipClass": "DutchShip",
-            "input": "7f0ddacdfe6adb96aed15f6278a672ec",
+            "input": "39f4425280797b6d19cb78b7e061519d",
             "corners": [
                 {
                     "sail": 0,
@@ -3443,7 +3443,7 @@
         {
             "key": "18 sails, hull -27.0..25.4",
             "shipClass": "HMSAgamemnon",
-            "input": "ea426a80187934b1d1baed47bc2dd308",
+            "input": "42278ca9e476bc8ddb67fe52e60b38da",
             "corners": [
                 {
                     "sail": 0,
@@ -4325,7 +4325,7 @@
         {
             "key": "14 sails, hull -20.1..21.9",
             "shipClass": "HMSAjax",
-            "input": "4ccc5bde1657775d201f7bc8355c1db5",
+            "input": "10cbcf3150ca4497e8ee2ac238a10882",
             "corners": [
                 {
                     "sail": 0,
@@ -4970,7 +4970,7 @@
         {
             "key": "19 sails, hull -30.2..29.0",
             "shipClass": "HMSImplacable",
-            "input": "2088855a8606943fdca1d78d93cb848f",
+            "input": "b17d0fa5042a5415ba1dcac6fc5ccb40",
             "corners": [
                 {
                     "sail": 0,
@@ -5868,7 +5868,7 @@
         {
             "key": "21 sails, hull -22.5..21.2",
             "shipClass": "HMSLeopard",
-            "input": "47827cb0f13780ea786131292a8d128b",
+            "input": "fc49fd453c1d1e23891047dc70324c97",
             "corners": [
                 {
                     "sail": 0,
@@ -6858,7 +6858,7 @@
         {
             "key": "20 sails, hull -17.6..17.4",
             "shipClass": "HMSPandora",
-            "input": "8585ef400a919b0b22e72edc0d0f43e5",
+            "input": "5c67e9f31e5d094d658c4506a217f447",
             "corners": [
                 {
                     "sail": 0,
@@ -7664,7 +7664,7 @@
         {
             "key": "23 sails, hull -30.4..30.1",
             "shipClass": "HMSVictoryV2",
-            "input": "4efcb9873a37e411646722cf5e88e2c2",
+            "input": "3d890ccded5f9eafac9baa69164686e3",
             "corners": [
                 {
                     "sail": 0,
@@ -8784,7 +8784,7 @@
         {
             "key": "9 sails, hull -23.9..24.2",
             "shipClass": "Ingermanland",
-            "input": "20c638061a6cad5b1405b6925c11f3eb",
+            "input": "cdca2a78e12d75207f657adda076eccf",
             "corners": [
                 {
                     "sail": 0,
@@ -9517,7 +9517,7 @@
         {
             "key": "9 sails, hull -21.2..18.1",
             "shipClass": "Pinnace",
-            "input": "11d8197b8ed55fb526b3a415a17db667",
+            "input": "d0f66f8d28e786f532a3f842b5981841",
             "corners": [
                 {
                     "sail": 0,
@@ -10121,7 +10121,7 @@
         {
             "key": "20 sails, hull -32.3..32.3",
             "shipClass": "SantisimaTrinidad2",
-            "input": "3381144e499c54227e09a151b3e95bbe",
+            "input": "565ae2a9198934611f4dce9feb6d33ea",
             "corners": [
                 {
                     "sail": 0,
@@ -11113,7 +11113,7 @@
         {
             "key": "18 sails, hull -29.5..26.3",
             "shipClass": "USSConstitution",
-            "input": "3cda491a66bcf84fd03c08426306a391",
+            "input": "66c8a179150de748041c50ea4c35ef6f",
             "corners": [
                 {
                     "sail": 0,
