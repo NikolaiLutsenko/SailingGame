@@ -45,7 +45,8 @@ namespace SailingGame.World
             key.Append(MapData.GeneratorVersion).Append('|').Append(GameCacheFormat).Append('|').Append(code).Append('|').Append(Schema)
                .Append('|').Append(JsonUtility.ToJson(st)).Append('|').Append(hr).Append(',').Append(ar).Append(',').Append(blur)
                .Append(',').Append(noEco).Append(',').Append(NoFlora);
-            if (fs.HasValue) key.Append('|').Append(fs.Value.tree.ToString("R", ci)).Append(',').Append(fs.Value.bush.ToString("R", ci)).Append(',').Append(fs.Value.rock.ToString("R", ci));
+            if (fs.HasValue) key.Append('|').Append(fs.Value.tree.ToString("R", ci)).Append(',').Append(fs.Value.bush.ToString("R", ci)).Append(',').Append(fs.Value.rock.ToString("R", ci))
+                                .Append(',').Append(fs.Value.forest.ToString("R", ci));   // the forest's density (settings)
             ulong h = Fnv(Encoding.UTF8.GetBytes(key.ToString()), 0, -1);
             return Path.Combine(GameCacheDir, $"{(ice ? "ice" : "isl")}_{s}_{h:x16}.map");
         }
@@ -258,7 +259,7 @@ namespace SailingGame.World
             var t = Stopwatch.StartNew();
             var st = new MapGenSettings();
             Built made = ice ? BuildIce(seed, st.mapSize * st.worldScale, new BuildProgress())
-                             : Build(seed, st, 4097, 1024, 3, new IslandFlora.Settings { tree = 1f, bush = 1f, rock = 1f }, new BuildProgress());
+                             : Build(seed, st, 4097, 1024, 3, new IslandFlora.Settings { tree = 1f, bush = 1f, rock = 1f, forest = 1f }, new BuildProgress());
             report.Append($"seed {seed} {(ice ? "ice" : "islands")}: made in {t.ElapsedMilliseconds} ms; ");
             string path = Path.Combine(dir, $"selftest_{seed}{(ice ? "_ice" : "")}.map");
             report.Append(WriteGameCache(path, seed, made)).Append("; ");

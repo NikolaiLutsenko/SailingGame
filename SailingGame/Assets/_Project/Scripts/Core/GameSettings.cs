@@ -60,7 +60,8 @@ namespace SailingGame.Core
             SeaAnisoKey = "Settings.SeaAniso", RestAnisoKey = "Settings.RestAniso", RippleKey = "Settings.RippleReach",
             ShipMirrorKey = "Settings.ShipMirror", IslandMirrorKey = "Settings.IslandMirror",
             SmokeQualityKey = "Settings.SmokeQuality", ShadowQualityKey = "Settings.ShadowQuality", SmokeMirrorKey = "Settings.SmokeMirror",
-            ShipPanelKey = "Settings.ShipPanelScale", MinimapKey = "Settings.MinimapScale", EnemyPanelKey = "Settings.EnemyPanelScale", ShowCrewKey = "Settings.ShowCrew";
+            ShipPanelKey = "Settings.ShipPanelScale", MinimapKey = "Settings.MinimapScale", EnemyPanelKey = "Settings.EnemyPanelScale", ShowCrewKey = "Settings.ShowCrew",
+            ForestKey = "Settings.ForestDensity";
 
         static float volume = 1f, shipPanelScale = 1f, minimapScale = 1f, enemyPanelScale = 1f;
         static bool vsync;
@@ -71,6 +72,7 @@ namespace SailingGame.Core
         static bool ignored, capture;
         static bool prepareNextMap = true, showCrew = true;
         static int islandCoarseness = 1;
+        static int forestDensity = 3;
         static int shipMirror = DefaultShipMirror, islandMirror = DefaultIslandMirror;
         static int smokeQuality = HighSmoke, smokeMirror = SmokeMirrorFull, shadowQuality = DefaultShadowQuality;
         const string BuildPresetKey = "Settings.BuildGraphicsPreset";
@@ -210,6 +212,14 @@ namespace SailingGame.Core
                 PlayerPrefs.SetInt(SmokeMirrorKey, smokeMirror);
                 if (Combat.GunSmoke.Instance != null) Combat.GunSmoke.Instance.ApplySmokeMirror();
             }
+        }
+
+        /// <summary>#295: how dense the island forest is — 0 none (no trees or palms), 1 few (the forest before #295),
+        /// 2 medium, 3 dense. A map is scattered with it (IslandFlora.Capture): from the next map. -forest N for the bench.</summary>
+        public static int ForestDensity
+        {
+            get => forestDensity;
+            set { forestDensity = Mathf.Clamp(value, 0, 3); PlayerPrefs.SetInt(ForestKey, forestDensity); }
         }
 
         /// <summary>The islands' mesh: IslandMap.pixelError × this. At once on the terrain there is.</summary>
@@ -360,6 +370,9 @@ namespace SailingGame.Core
             BuildQuality = GraphicsPresets.Medium;
 #endif
             capture = Array.Exists(args, a => a.StartsWith("-capture"));
+            int fa = Array.IndexOf(args, "-forest");
+            bool forestArg = fa >= 0 && fa + 1 < args.Length && int.TryParse(args[fa + 1], out forestDensity);
+            forestDensity = forestArg ? Mathf.Clamp(forestDensity, 0, 3) : 3;
             ignored = capture || Array.Exists(args, a => a == "-arena");
             if (ignored)
             {
@@ -375,6 +388,7 @@ namespace SailingGame.Core
             prepareNextMap = PlayerPrefs.GetInt(PrepareMapKey, 1) != 0;
             showCrew = PlayerPrefs.GetInt(ShowCrewKey, 1) != 0;
             islandCoarseness = OneOf(IslandCoarseness, PlayerPrefs.GetInt(IslandKey, 1), 1);
+            if (!forestArg) forestDensity = Mathf.Clamp(PlayerPrefs.GetInt(ForestKey, 3), 0, 3);
             seaAniso = OneOf(AnisoLevels, PlayerPrefs.GetInt(SeaAnisoKey, 4), 4);
             restAniso = OneOf(AnisoLevels, PlayerPrefs.GetInt(RestAnisoKey, 16), 16);
             rippleReach = PlayerPrefs.GetFloat(RippleKey, 300f);

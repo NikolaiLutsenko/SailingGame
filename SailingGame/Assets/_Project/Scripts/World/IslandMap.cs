@@ -2394,6 +2394,8 @@ namespace SailingGame.World
             customInstance.SetVectorArray("_LayerFar", farSmooth);
             customInstance.SetTexture(ControlArrId, controlTex);
             customInstance.SetVector(ControlUvId, new Vector4(1f / Map.size, 1f / Map.size, 0f, 0f));
+            // the forest density "none" (GameSettings.ForestDensity): no far canopy painted on the land either
+            customInstance.SetVector("_Canopy", customTerrainMaterial.GetVector("_Canopy") * (Core.GameSettings.ForestDensity == 0 ? 0f : 1f));
             customInstance.SetVectorArray(LayerStId, st);
             customInstance.SetVectorArray(LayerTintId, tint);
             customInstance.SetFloat(BlendDepthId, heightBlendDepth);

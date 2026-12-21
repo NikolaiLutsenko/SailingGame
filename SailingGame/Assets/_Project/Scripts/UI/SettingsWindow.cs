@@ -24,6 +24,7 @@ namespace SailingGame.UI
         static readonly string[] AnisoNames = { "Вимк", "2×", "4×", "8×", "16×" };
         static readonly string[] RippleNames = { "Увімк", "Вимк" };
         static readonly string[] IslandNames = { "Низька", "Середня", "Висока" };
+        static readonly string[] ForestNames = { "Немає", "Мало", "Середньо", "Густо" };
         static readonly string[] ShipMirrorNames = { "Вимк", "Силует", "SSR" };
         static readonly string[] SmokeQualityNames = { "Низька", "Середня", "Висока" };
         static readonly string[] ShadowQualityNames = { "Низька (без тіней на вітрилах)", "Середня (2К)", "Висока (4К)" };
@@ -195,7 +196,7 @@ namespace SailingGame.UI
         {
             switch (t)
             {
-                case Graphics: return (GameSettings.BuildQuality == GraphicsPresets.Free ? 14f : 2f) * step + rowH;
+                case Graphics: return (GameSettings.BuildQuality == GraphicsPresets.Free ? 15f : 3f) * step + rowH;   // #295: + the forest's density
                 case Audio: return rowH;
                 case Play: return 4f * (rowH + 46f);       // four rows with their hints
                 case ControlsTab: return 2f * step + Mathf.Max(GuideHeight(false, inner), GuideHeight(true, inner));
@@ -249,6 +250,12 @@ namespace SailingGame.UI
             at = GameSettings.VSync ? 1 : 0;
             pick = Choice(row, "Вертикальна синхронізація", OnOff, at);
             if (pick != at) GameSettings.VSync = pick == 1;
+
+            // #295: the island forest's density, in every build (the presets do not set it); from the next map
+            row.y += step;
+            at = GameSettings.ForestDensity;
+            pick = Choice(row, "Густота лісу", ForestNames, at);
+            if (pick != at) GameSettings.ForestDensity = pick;
 
             row.y += step;
             int buildQuality = GameSettings.BuildQuality;

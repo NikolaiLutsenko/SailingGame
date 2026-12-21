@@ -172,9 +172,18 @@ namespace SailingGame.World
         public struct Settings
         {
             public float tree, bush, rock;
+            /// <summary>The forest biome's trees × this (the player's "forest density": 1/3, 2/3, 1).</summary>
+            public float forest;
         }
 
-        public Settings Capture() => new Settings { tree = treeDensity, bush = bushDensity, rock = rockDensity };
+        /// <summary>The player's forest density (GameSettings.ForestDensity, 0 none … 3 dense): none takes every tree and
+        /// palm away, the others scale the forest biome's trees only — a third is the forest before #295 (≈ 55 a hectare),
+        /// all of it ≈ 165. A map is scattered with it: it takes hold from the next map.</summary>
+        public Settings Capture()
+        {
+            int lv = Core.GameSettings.ForestDensity;
+            return new Settings { tree = lv == 0 ? 0f : treeDensity, bush = bushDensity, rock = rockDensity, forest = lv / 3f };
+        }
 
         /// <summary>
         /// The rock of each island (0 karst limestone, 1 basalt, 2 sandstone; MECHANICS.md M19.6), per map cell from the
@@ -761,10 +770,12 @@ namespace SailingGame.World
                             // #295 (the references: a closed canopy, no ground between the crowns; Serious Sam 4 ≈ 160 trees
                             // a hectare): three times the draws — ≈ 4.3 trees a 16 m cell, ≈ 165 / ha (was ≈ 55 / ha, the
                             // crowns could cover at most ≈ 42 % of the ground). Beyond 350 m they are impostors (2 triangles)
+                            // × the player's forest density (Capture: a third is one draw's worth, as before #295)
                             for (int rep = 0; rep < ForestDraws; rep++)
                             {
-                                Tree(0.8f * (0.55f + 0.6f * clump) * cover); Tree(0.45f * (0.55f + 0.6f * clump) * cover);
-                                Tree((0.55f * (0.4f + 0.6f * clump) + 0.6f * chan) * cover); Tree(0.5f * chan * cover);
+                                float fd = s.forest;
+                                Tree(0.8f * (0.55f + 0.6f * clump) * cover * fd); Tree(0.45f * (0.55f + 0.6f * clump) * cover * fd);
+                                Tree((0.55f * (0.4f + 0.6f * clump) + 0.6f * chan) * cover * fd); Tree(0.5f * chan * cover * fd);
                             }
                             Bush(0.45f); Bush(0.35f * clump + 0.4f * chan); Bush(0.3f); Bush(0.2f * clump);
                             Bush(0.45f * Mathf.Clamp01(1f - cover)); Bush(0.45f * Mathf.Clamp01(1f - cover));   // #295: undergrowth fills the glades (was one draw)
