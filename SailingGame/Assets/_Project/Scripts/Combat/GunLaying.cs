@@ -184,7 +184,7 @@ namespace SailingGame.Combat
         readonly List<Color> colors = new List<Color>(512);
         readonly List<int> tris = new List<int>(1024);
         float pixelSize;
-        GUIStyle labelStyle;
+        SailingGame.UI.Toolkit.HudLabels labels;   // #293: the texts beside the marks, UI Toolkit
 
         // ------------------------------------------------------------------ the battle
 
@@ -204,6 +204,8 @@ namespace SailingGame.Combat
             g.Begin();
             Debug.Log($"[GunLaying] on for {playerGuns.name} (M10.8): aim height 0..{MaxAimHeight:F0} m, the broadside's cone on");
         }
+
+        void OnEnable() => SailingGame.UI.Toolkit.HudRoot.Late(TickLabels);
 
         void Awake()
         {
@@ -239,6 +241,8 @@ namespace SailingGame.Combat
 
         void OnDisable()
         {
+            SailingGame.UI.Toolkit.HudRoot.Unlate(TickLabels);
+            labels?.Hide();
             singleGun = -1;
             if (cannons != null) { cannons.ClearOrders(); cannons.PerGun = false; }
             if (mesh != null) mesh.Clear();
@@ -256,6 +260,7 @@ namespace SailingGame.Combat
 
         void OnDestroy()
         {
+            labels?.Remove();
             if (mesh != null) Destroy(mesh);
             if (material != null) Destroy(material);
             for (int s = 0; s < 3; s++) if (coneMesh[s] != null) Destroy(coneMesh[s]);
@@ -2681,13 +2686,8 @@ namespace SailingGame.Combat
 
         const int BigSize = 18, ArrowSize = 30;   // px: the lead's range and the arrow (user 2026-12-14: 12 too small)
 
-        void Big(Rect r, GUIContent text, Color color, TextAnchor anchor = TextAnchor.UpperLeft, int size = BigSize)
-        {
-            int was = labelStyle.fontSize;
-            labelStyle.fontSize = size;
-            Shadowed(r, text, color, anchor);
-            labelStyle.fontSize = was;
-        }
+        void Big(Rect r, GUIContent text, Color color, TextAnchor anchor = TextAnchor.UpperLeft, int size = BigSize, float turn = 0f) =>
+            labels.Text(r, text.text, color, anchor, size, true, null, turn);
 
         void FocusLabel()
         {
@@ -2719,10 +2719,7 @@ namespace SailingGame.Combat
             Vector2 at = c + d * k;
             Vector2 gui = new Vector2(at.x, Screen.height - at.y);
             float angle = Mathf.Atan2(-d.y, d.x) * Mathf.Rad2Deg;
-            var keep = GUI.matrix;
-            GUIUtility.RotateAroundPivot(angle, gui);
-            Big(new Rect(gui.x - 20f, gui.y - 18f, 40f, 36f), HudText.Of("►"), LeadColor, TextAnchor.MiddleCenter, ArrowSize);
-            GUI.matrix = keep;
+            Big(new Rect(gui.x - 20f, gui.y - 18f, 40f, 36f), HudText.Of("►"), LeadColor, TextAnchor.MiddleCenter, ArrowSize, angle);   // turned about its middle
             Vector2 lab = gui - new Vector2(d.x, -d.y).normalized * 48f;
             Big(new Rect(lab.x - 70f, lab.y - 13f, 140f, 26f), HudText.Num("", Flat(focusPoint - transform.position), " м"), LeadColor, TextAnchor.MiddleCenter);
         }
@@ -2810,12 +2807,21 @@ namespace SailingGame.Combat
             Ribbon(line, false, 1.2f, WithAlpha(CandidateColor, 0.7f));
         }
 
-        void OnGUI()
+        /// <summary>#293: the labels, every frame after the camera; what is not written this frame hides.</summary>
+        void TickLabels()
         {
-            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.GunLaying");   // #250: IMGUI is drawn inside the render pipeline
-            if (Looks.Off || cam == null || Event.current.type != EventType.Repaint) return;
+            using var perf = SailingGame.Core.PerfTimer.Measure("HUD.GunLaying");
+            if (Looks.Off || cam == null) { labels?.Hide(); return; }
+            labels ??= new SailingGame.UI.Toolkit.HudLabels(SailingGame.UI.Toolkit.HudLayer.Aim, "Gun laying labels");
+            if (!labels.Ready) return;
+            labels.Begin();
+            try { DrawLabels(); }
+            finally { labels.End(); }
+        }
+
+        void DrawLabels()
+        {
             float sea = OceanFFT.Instance != null ? OceanFFT.Instance.SeaLevel : 0f;
-            labelStyle ??= new GUIStyle(GUI.skin.label) { fontSize = LabelSize, fontStyle = FontStyle.Bold };
             // Beside each locked ring: how converged its side is (M5.6) and its reload (user 2026-12-14: by the ring, not the cross)
             for (int s = 0; s < 2; s++)
             {
@@ -2853,11 +2859,11 @@ namespace SailingGame.Combat
             {
                 // Over the ceiling or under the floor: the set height struck through in red, then the height the guns reach ("16 12 м")
                 var set = HudText.Num("", setHeight);
-                float sw = labelStyle.CalcSize(set).x;
+                float sw = labels.Width(set.text, LabelSize);
                 Shadowed(at, set, CeilingColor);
                 var strike = new Rect(at.x + 2f, at.y + at.height * 0.5f - 1f, sw - 4f, 2f);
-                GUI.DrawTexture(new Rect(strike.x + 1f, strike.y + 1f, strike.width, strike.height), Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, new Color(0f, 0f, 0f, 0.7f), 0f, 0f);
-                GUI.DrawTexture(strike, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, CeilingColor, 0f, 0f);
+                labels.Box(new Rect(strike.x + 1f, strike.y + 1f, strike.width, strike.height), new Color(0f, 0f, 0f, 0.7f));
+                labels.Box(strike, CeilingColor);
                 Shadowed(new Rect(at.x + sw, at.y, at.width, at.height), HudText.Num(" ", shownHeight, " м"), Color.white);
             }
             else if (AimAssist.Labels) Shadowed(at, HudText.Num("", shownHeight, " м"), Color.white);
@@ -2889,14 +2895,8 @@ namespace SailingGame.Combat
             }
         }
 
-        void Shadowed(Rect r, GUIContent text, Color color, TextAnchor anchor = TextAnchor.UpperLeft)
-        {
-            labelStyle.alignment = anchor;
-            labelStyle.normal.textColor = new Color(0f, 0f, 0f, 0.7f);
-            GUI.Label(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), text, labelStyle);
-            labelStyle.normal.textColor = color;
-            GUI.Label(r, text, labelStyle);
-        }
+        void Shadowed(Rect r, GUIContent text, Color color, TextAnchor anchor = TextAnchor.UpperLeft) =>
+            labels.Text(r, text.text, color, anchor, LabelSize);
 
         void Segment(Vector3 a, Vector3 b, float pixels, Color color)
         {

@@ -10,7 +10,8 @@ namespace SailingGame.UI
     /// sides and the structure empty toward the stern, the bow and the stern toward the hull; shot away — dark. No numbers
     /// (#189). A whole piece is a calm bone colour: colour comes with damage. A piece that has just been hit flashes.
     /// Beside the plan her rig (DrawRig), under all of it a dark plate (Plate); everything of the panel is drawn through
-    /// Fade, so the whole of it is a little see-through. Drawn by ShipDamage.DrawHud for the player's ship and the picked enemy.
+    /// the shape's Fade, so the whole of it is a little see-through. Drawn into a HudShape (UI Toolkit, #293) by ShipDamage's panel
+    /// for the player's ship and the picked enemy, and by the replay through HudShape.DrawNow.
     /// </summary>
     public static class ShipStatusPanel
     {
@@ -19,12 +20,7 @@ namespace SailingGame.UI
 
         /// <summary>Her sides on the plan, of its width: from the stern piece to the bow piece (her guns go along them).</summary>
         public const float SideFrom = 0.12f, SideTo = 0.80f;
-        /// <summary>Alpha of everything the panel draws while it is set (ShipDamage sets it for the panel and back to 1).</summary>
-        public static float Fade = 1f;
-
-        static Color F(Color c) { c.a *= Fade; return c; }
-
-        // #250: the masks in one texture, so a whole panel is one draw (HudMesh): the six masks of the plan one over
+        // #250: the masks in one texture, so a whole panel is one draw: the six masks of the plan one over
         // another, the mast, a white patch; each with its edge pixels repeated round it
         const int AtlasEdge = 2, AtlasW = TexW + 2 * AtlasEdge, MaskH = TexH + 2 * AtlasEdge;
         const int MastY = 6 * MaskH, WhiteY = MastY + MastH + 2 * AtlasEdge, AtlasH = WhiteY + 8;
@@ -114,26 +110,26 @@ namespace SailingGame.UI
         }
 
         /// <summary>Piece <paramref name="m"/> as full as <paramref name="fill"/> (0..1).</summary>
-        static void Piece(Rect r, int m, Color c, float fill = 1f)
+        static void Piece(SailingGame.UI.Toolkit.HudShape to, Rect r, int m, Color c, float fill = 1f)
         {
             if (fill <= 0f || c.a <= 0f) return;
-            if (fill >= 1f) { HudMesh.Add(r, Part(m * MaskH, TexW, TexH, 0f, 0f, 1f, 1f), c); return; }
+            if (fill >= 1f) { to.Quad(r, Atlas, Part(m * MaskH, TexW, TexH, 0f, 0f, 1f, 1f), c); return; }
             // What is left of it, as a span of the mask: the bow keeps its part by the hull, so does the stern; the sides and
             // the structure keep their after part
             float s = SternEnd / TexW, b = BowStart / TexW, u0, u1;
             if (m == (int)ShipDamage.HullPart.Bow) { u0 = b; u1 = b + (1f - b) * fill; }
             else if (m == (int)ShipDamage.HullPart.Stern) { u0 = s - s * fill; u1 = s; }
             else { u0 = s; u1 = s + (b - s) * fill; }
-            HudMesh.Add(new Rect(r.x + r.width * u0, r.y, r.width * (u1 - u0), r.height), Part(m * MaskH, TexW, TexH, u0, 0f, u1, 1f), c);
+            to.Quad(new Rect(r.x + r.width * u0, r.y, r.width * (u1 - u0), r.height), Atlas, Part(m * MaskH, TexW, TexH, u0, 0f, u1, 1f), c);
         }
 
         /// <summary>
         /// Her hull's plan in <paramref name="r"/> (height = width × Aspect).
         /// </summary>
-        public static void Draw(Rect r, ShipDamage d)
+        public static void Draw(SailingGame.UI.Toolkit.HudShape to, Rect r, ShipDamage d)
         {
             for (int i = 0; i < ShipDamage.PartCount; i++) { live[i] = d.ArmourHealth((ShipDamage.HullPart)i); liveHit[i] = d.PartHitTime(i); }
-            Draw(r, live, d.Foundering && d.StructureHP <= 0f ? 0f : d.StructureHealth, liveHit, d.StructureHitTime);
+            Draw(to, r, live, d.Foundering && d.StructureHP <= 0f ? 0f : d.StructureHealth, liveHit, d.StructureHitTime);
         }
 
         // A mast under sail, seen from abeam, her bow to the right like the plan's: the mask, px (y up) — the pole and three
@@ -178,7 +174,7 @@ namespace SailingGame.UI
         /// <paramref name="health"/> (0..1, the foremast first — it stands toward the bow, on the right), all on the lower
         /// edge. Each is a bar: full canvas while whole, emptying from the top down; gone — grey.
         /// </summary>
-        public static void DrawRig(Rect r, float[] health, Color canvas, Color gone)
+        public static void DrawRig(SailingGame.UI.Toolkit.HudShape to, Rect r, float[] health, Color canvas, Color gone)
         {
             Rect whole = Part(MastY, MastW, MastH, 0f, 0f, 1f, 1f);
             int n = health.Length;
@@ -190,21 +186,17 @@ namespace SailingGame.UI
                 float mw = Mathf.Min(mh * MastW / MastH, step * 1.05f);
                 var m = new Rect(r.xMax - step * (i + 1) + (step - mw) * 0.5f, r.yMax - mh, mw, mh);
                 float hp = Mathf.Clamp01(health[i]);
-                HudMesh.Add(new Rect(m.x + 1f, m.y + 1f, m.width, m.height), whole, Back);
-                HudMesh.Add(m, whole, hp <= 0f ? gone : Empty);
-                if (hp > 0f) HudMesh.Add(new Rect(m.x, m.y + m.height * (1f - hp), m.width, m.height * hp), Part(MastY, MastW, MastH, 0f, 0f, 1f, hp), canvas);
+                to.Quad(new Rect(m.x + 1f, m.y + 1f, m.width, m.height), Atlas, whole, Back);
+                to.Quad(m, Atlas, whole, hp <= 0f ? gone : Empty);
+                if (hp > 0f) to.Quad(new Rect(m.x, m.y + m.height * (1f - hp), m.width, m.height * hp), Atlas, Part(MastY, MastW, MastH, 0f, 0f, 1f, hp), canvas);
             }
-            HudMesh.Flush();
         }
 
-        static readonly Color PlateColor = new Color(0.02f, 0.04f, 0.055f, 0.47f);
+        /// <summary>The dark plate under the whole panel (a rounded box of its own): it reads over any sea, and holds its pieces together.</summary>
+        public static readonly Color PlateColor = new Color(0.02f, 0.04f, 0.055f, 0.47f);
 
-        /// <summary>The dark plate under the whole panel: it reads over any sea, and holds its pieces together.</summary>
-        public static void Plate(Rect r, float radius)
-        {
-            HudBatch.Flush();
-            GUI.DrawTexture(r, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, F(PlateColor), 0f, radius);
-        }
+        /// <summary>A plain rectangle in the panels' texture (its white patch), so it goes out with the masks in one piece.</summary>
+        public static void Fill(SailingGame.UI.Toolkit.HudShape to, float x, float y, float w, float h, Color c) => to.Quad(new Rect(x, y, w, h), Atlas, White, c);
 
         static readonly float[] live = new float[ShipDamage.PartCount], liveHit = new float[ShipDamage.PartCount];
 
@@ -212,10 +204,10 @@ namespace SailingGame.UI
         /// The same from plain numbers (the replay): the armour left of port, starboard, bow, stern (0..1), the structure
         /// left (0..1); <paramref name="hitTime"/> (unscaled, per part; null: no flashes).
         /// </summary>
-        public static void Draw(Rect r, float[] armour, float st, float[] hitTime, float structureHit)
+        public static void Draw(SailingGame.UI.Toolkit.HudShape to, Rect r, float[] armour, float st, float[] hitTime, float structureHit)
         {
             float now = Time.unscaledTime;
-            Piece(new Rect(r.x - 1f, r.y - 1f, r.width + 2f, r.height + 2f), Whole, Back);
+            Piece(to, new Rect(r.x - 1f, r.y - 1f, r.width + 2f, r.height + 2f), Whole, Back);
 
             // Armour: each piece a bar, as full as the HP it has left and coloured by it; shot away — dark
             for (int i = 0; i < ShipDamage.PartCount; i++)
@@ -224,16 +216,15 @@ namespace SailingGame.UI
                 Color c = HealthColor(hp);
                 if (hp < 0.25f) c = Color.Lerp(Gone, c, 0.6f + 0.4f * Mathf.Sin(now * 8f));
                 float flash = hitTime != null ? 1f - Mathf.Clamp01((now - hitTime[i]) / 0.45f) : 0f;
-                Piece(r, i, Color.Lerp(hp <= 0f ? Gone : Empty, Color.white, flash * 0.5f));
-                Piece(r, i, Color.Lerp(c, Color.white, flash * 0.8f), hp);
+                Piece(to, r, i, Color.Lerp(hp <= 0f ? Gone : Empty, Color.white, flash * 0.5f));
+                Piece(to, r, i, Color.Lerp(c, Color.white, flash * 0.8f), hp);
             }
             // Structure: a bar inside her, emptying toward the stern; low — it blinks
-            Piece(r, Structure, Empty);
+            Piece(to, r, Structure, Empty);
             Color sc = Color.Lerp(HealthColor(st), Frame, 0.25f);
             if (st < 0.25f) sc.a = 0.6f + 0.4f * Mathf.Sin(now * 8f);
             float sflash = 1f - Mathf.Clamp01((now - structureHit) / 0.45f);
-            Piece(r, Structure, Color.Lerp(sc, Color.white, sflash * 0.8f), st);
-            HudMesh.Flush();
+            Piece(to, r, Structure, Color.Lerp(sc, Color.white, sflash * 0.8f), st);
         }
     }
 }

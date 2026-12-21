@@ -101,7 +101,7 @@ namespace SailingGame.AI
         /// <summary>M20.1: quiet anyway this long after the last hit, whatever the distance meanwhile, s.</summary>
         const float QuietCap = 300f;
 
-        GUIStyle bigStyle, smallStyle;
+        UnityEngine.UIElements.Label headLabel, keysLabel, outcomeLabel;   // #293: texts of UI Toolkit
         float startedAt;
         bool announced;
         readonly System.Collections.Generic.HashSet<ShipDamage> wokenShips = new();
@@ -570,10 +570,14 @@ namespace SailingGame.AI
 
         static Vector3 Rotate(Vector3 dir, float degrees) => Quaternion.AngleAxis(degrees, Vector3.up) * dir;
 
-        void OnEnable() { fireHeldUntil = 0f; ShipDamage.HitDone += OnAnyHit; ShipCollisions.Collided += OnCollided; ShipCollisions.HitShore += OnHitShore; ShipCollisions.Shoal += OnShoal; }
+        void Awake() => SailingGame.Core.GuiPainter.Add(this, () => Loading, DrawLoading);   // the loading screen: the GUI, over everything, only while it stands (#293)
+
+        void OnEnable() { fireHeldUntil = 0f; ShipDamage.HitDone += OnAnyHit; ShipCollisions.Collided += OnCollided; ShipCollisions.HitShore += OnHitShore; ShipCollisions.Shoal += OnShoal; SailingGame.UI.Toolkit.HudRoot.Late(TickHud); }
         void OnDisable()
         {
             ShipDamage.HitDone -= OnAnyHit; ShipCollisions.Collided -= OnCollided; ShipCollisions.HitShore -= OnHitShore; ShipCollisions.Shoal -= OnShoal;
+            SailingGame.UI.Toolkit.HudRoot.Unlate(TickHud);
+            ShowHud(false, false);
             if (Loading) { Loading = false; SailingGame.Core.GameTime.Release(LoadingKey); }
         }
         void OnCollided(ShipCollisions.Impact i) { lastHit = Time.time; met = true; }
@@ -740,7 +744,6 @@ namespace SailingGame.AI
         }
 
         GUIStyle loadingStyle;
-        GUIContent head;
         long headOf;
 
         /// <summary>What the line at the top right is made of, as one number: it is written anew only when this changes (#250).</summary>
@@ -758,27 +761,45 @@ namespace SailingGame.AI
             return k;
         }
 
-        void OnGUI()
+        void DrawLoading()
         {
-            using var hud = SailingGame.UI.HudBatch.Scope();
-            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.BattleManager");   // #250: IMGUI is drawn inside the render pipeline
-            if (Loading)
+            if (!Loading) return;
+            // over everything else on screen (the HUD of UI Toolkit draws under the GUI)
+            GUI.depth = -1000;
+            GUI.color = Color.black;
+            GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+            loadingStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 30, alignment = TextAnchor.MiddleCenter };
+            loadingStyle.normal.textColor = new Color(1f, 1f, 1f, 0.85f);
+            GUI.Label(new Rect(0, 0, Screen.width, Screen.height), "Завантаження…", loadingStyle);
+        }
+
+        string headText;
+
+        void ShowHud(bool head, bool outcome)
+        {
+            if (headLabel == null) return;
+            SailingGame.UI.Toolkit.Ui.Show(headLabel, head);
+            SailingGame.UI.Toolkit.Ui.Show(keysLabel, head);
+            SailingGame.UI.Toolkit.Ui.Show(outcomeLabel, outcome);
+        }
+
+        /// <summary>The mode line and the keys at the top right, the outcome in the middle (#293: UI Toolkit, written when they change).</summary>
+        void TickHud()
+        {
+            using var perf = SailingGame.Core.PerfTimer.Measure("HUD.BattleManager");
+            if (headLabel == null)
             {
-                // over everything else on screen (the HUD draws at depth 0)
-                GUI.depth = -1000;
-                GUI.color = Color.black;
-                GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
-                GUI.color = Color.white;
-                loadingStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 30, alignment = TextAnchor.MiddleCenter };
-                loadingStyle.normal.textColor = new Color(1f, 1f, 1f, 0.85f);
-                GUI.Label(new Rect(0, 0, Screen.width, Screen.height), "Завантаження…", loadingStyle);
-                return;
+                var layer = SailingGame.UI.Toolkit.HudRoot.Layer(SailingGame.UI.Toolkit.HudLayer.Center);
+                if (layer == null) return;
+                headLabel = SailingGame.UI.Toolkit.Ui.Text(layer, 15, false, TextAnchor.UpperRight);
+                keysLabel = SailingGame.UI.Toolkit.Ui.Text(layer, 15, false, TextAnchor.UpperRight);
+                outcomeLabel = SailingGame.UI.Toolkit.Ui.Text(layer, 46, true, TextAnchor.MiddleCenter);
+                SailingGame.UI.Toolkit.Ui.Shadow(outcomeLabel, 2f, new Color(0f, 0f, 0f, 0.6f));
             }
-            if (Event.current.type != EventType.Repaint) return;   // #250: labels only, nothing here takes input
-            smallStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 15, alignment = TextAnchor.UpperRight };
-            smallStyle.normal.textColor = new Color(1f, 1f, 1f, 0.85f);
+            if (Loading) { ShowHud(false, false); return; }
             long of = HeadOf();
-            if (head == null || of != headOf)
+            if (headText == null || of != headOf)
             {
                 headOf = of;
                 string mode = Mode switch
@@ -789,22 +810,21 @@ namespace SailingGame.AI
                     BattleMode.TwoVsTwo => "2 on 2",
                     _ => ModeLabel,
                 };
-                head = new GUIContent($"{mode} · AI {LevelLabel}{Captains()}");
+                headText = $"{mode} · AI {LevelLabel}{Captains()}";
             }
             float right = Screen.width - 20f - SailingGame.UI.BattleMinimap.ReservedWidth;   // left of the minimap (M10.5)
-            SailingGame.UI.HudBatch.Label(new Rect(right - 600f, 52f, 600f, 22f), head, smallStyle);
-            SailingGame.UI.HudBatch.Label(new Rect(right - 600f, 74f, 600f, 22f), SailingGame.UI.HudText.Of("F4 new battle · F5 target · F9 difficulty · F10 stats · F11 weather · Space pause · V camera · M map"), smallStyle);
+            var white = new Color(1f, 1f, 1f, 0.85f);
+            SailingGame.UI.Toolkit.Ui.Place(headLabel, new Rect(right - 600f, 52f, 600f, 22f));
+            SailingGame.UI.Toolkit.Ui.Set(headLabel, headText, white);
+            SailingGame.UI.Toolkit.Ui.Place(keysLabel, new Rect(right - 600f, 74f, 600f, 22f));
+            SailingGame.UI.Toolkit.Ui.Set(keysLabel, "F4 new battle · F5 target · F9 difficulty · F10 stats · F11 weather · Space pause · V camera · M map", white);
 
             int outcome = Outcome;
+            ShowHud(true, outcome != 0);
             if (outcome == 0) return;
-            bigStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 46, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
             string text = outcome == 1 ? "VICTORY" : outcome == -1 ? "DEFEAT" : outcome == 2 ? "ENEMY ESCAPED" : outcome == 3 ? "TIME OUT" : outcome == 4 ? "BROKE OFF" : "YOU ESCAPED";
-            var r = new Rect(0f, Screen.height * 0.22f, Screen.width, 60f);
-            bigStyle.normal.textColor = new Color(0f, 0f, 0f, 0.6f);
-            var textShown = SailingGame.UI.HudText.Of(text);   // #250
-            SailingGame.UI.HudBatch.Label(new Rect(r.x + 2f, r.y + 2f, r.width, r.height), textShown, bigStyle);
-            bigStyle.normal.textColor = outcome == 1 ? new Color(1f, 0.85f, 0.4f) : outcome == -1 ? new Color(1f, 0.4f, 0.3f) : new Color(0.8f, 0.85f, 0.9f);
-            SailingGame.UI.HudBatch.Label(r, textShown, bigStyle);
+            SailingGame.UI.Toolkit.Ui.Place(outcomeLabel, new Rect(0f, Screen.height * 0.22f, Screen.width, 60f));
+            SailingGame.UI.Toolkit.Ui.Set(outcomeLabel, text, outcome == 1 ? new Color(1f, 0.85f, 0.4f) : outcome == -1 ? new Color(1f, 0.4f, 0.3f) : new Color(0.8f, 0.85f, 0.9f));
         }
 
         /// <summary>Which ships have been switched on once (their components have woken up and can be repaired).</summary>

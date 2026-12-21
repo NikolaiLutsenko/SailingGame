@@ -1,7 +1,9 @@
 using System.Collections.Generic;
 using SailingGame.Combat;
 using SailingGame.Ship;
+using SailingGame.UI.Toolkit;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace SailingGame.UI
 {
@@ -30,8 +32,10 @@ namespace SailingGame.UI
             public ShipDamage ship;
             public Tally t;
             public float shown;
-            public List<(Texture2D icon, GUIContent text)> parts;   // made once: the broadside is over (#250)
-            public float[] textW;   // #250: each part's text width at font size textFont, measured once and not twice a frame
+            public List<(Texture2D icon, string text)> parts;   // made once: the broadside is over (#250)
+            public VisualElement root;   // #293: its elements of UI Toolkit, laid out for font size textFont
+            public readonly List<Image> icons = new List<Image>();
+            public readonly List<Label> texts = new List<Label>();
             public int textFont;
         }
 
@@ -39,7 +43,6 @@ namespace SailingGame.UI
         readonly Dictionary<int, string> shooters = new Dictionary<int, string>();
         readonly List<Popup> popups = new List<Popup>();
         readonly Dictionary<ShipDamage, float> topHeight = new Dictionary<ShipDamage, float>();
-        GUIStyle style;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Create()
@@ -54,12 +57,16 @@ namespace SailingGame.UI
         {
             ShipDamage.HitDone += OnHitDone;
             CannonballSystem.VolleyLanded += OnVolleyLanded;
+            HudRoot.Late(Tick);
         }
 
         void OnDisable()
         {
             ShipDamage.HitDone -= OnHitDone;
             CannonballSystem.VolleyLanded -= OnVolleyLanded;
+            HudRoot.Unlate(Tick);
+            foreach (var p in popups) p.root?.RemoveFromHierarchy();
+            popups.Clear();
         }
 
         void OnHitDone(ShipDamage ship, CannonballSystem.ShipHit h, int crew, float hp, int guns, int masts)
@@ -94,7 +101,8 @@ namespace SailingGame.UI
                 Debug.Log($"[Volley] #{volley} {t.shooter} → {t.ship.name}: {t.hits} hits, -{t.guns} guns, -{t.crew} crew, " +
                           $"-{t.hp:F0} HP{(t.masts > 0 ? $", -{t.masts} masts" : "")} (now crew {t.ship.Crew}, HP {t.ship.HullHP:F0})");
                 // One report per ship: a new broadside replaces the one still shown
-                popups.RemoveAll(p => p.ship == t.ship);
+                for (int k = popups.Count - 1; k >= 0; k--)
+                    if (popups[k].ship == t.ship) { popups[k].root?.RemoveFromHierarchy(); popups.RemoveAt(k); }
                 popups.Add(new Popup { ship = t.ship, t = t, shown = Time.time });
             }
         }
@@ -110,86 +118,87 @@ namespace SailingGame.UI
             return top;
         }
 
-        static List<(Texture2D icon, GUIContent text)> Parts(Tally t)
+        static List<(Texture2D icon, string text)> Parts(Tally t)
         {
-            var parts = new List<(Texture2D icon, GUIContent text)>();
-            if (t.guns > 0) parts.Add((HudIcons.Gun, new GUIContent($"-{t.guns}")));
-            if (t.crew > 0) parts.Add((HudIcons.Crew, new GUIContent($"-{t.crew}")));
-            if (t.hp >= 0.5f) parts.Add((null, new GUIContent($"-{t.hp:F0} HP")));
-            if (t.masts > 0) parts.Add((null, new GUIContent($"-{t.masts} {(t.masts == 1 ? "mast" : "masts")}")));
-            if (parts.Count == 0) parts.Add((null, new GUIContent($"{t.hits} {(t.hits == 1 ? "hit" : "hits")}, no harm")));
+            var parts = new List<(Texture2D icon, string text)>();
+            if (t.guns > 0) parts.Add((HudIcons.Gun, $"-{t.guns}"));
+            if (t.crew > 0) parts.Add((HudIcons.Crew, $"-{t.crew}"));
+            if (t.hp >= 0.5f) parts.Add((null, $"-{t.hp:F0} HP"));
+            if (t.masts > 0) parts.Add((null, $"-{t.masts} {(t.masts == 1 ? "mast" : "masts")}"));
+            if (parts.Count == 0) parts.Add((null, $"{t.hits} {(t.hits == 1 ? "hit" : "hits")}, no harm"));
             return parts;
         }
 
-        void Awake() => SailingGame.Core.GuiPainter.Add(this, () => popups.Count > 0, DrawGui);
-
-        void DrawGui()   // OnGUI, only while there is something to draw (#250)
+        /// <summary>#293: each report a few elements of UI Toolkit, laid out once (again if the screen's height changes)
+        /// and moved with its ship every frame.</summary>
+        void Tick()
         {
-            using var hud = SailingGame.UI.HudBatch.Scope();
-            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.VolleyReport");   // #250: IMGUI is drawn inside the render pipeline
+            using var perf = SailingGame.Core.PerfTimer.Measure("HUD.VolleyReport");
             if (popups.Count == 0) return;
-            if (Event.current.type != EventType.Repaint) return;   // #250: nothing here takes input
             var cam = Camera.main;
-            if (cam == null) return;
             float lh = Screen.height * lineHeight;
-            style ??= new GUIStyle(GUI.skin.label)
-            {
-                fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft, wordWrap = false, clipping = TextClipping.Overflow,
-                padding = new RectOffset(0, 0, 0, 0), margin = new RectOffset(0, 0, 0, 0),
-            };
-            style.fontSize = Mathf.RoundToInt(lh * 0.75f);
-            Color keep = GUI.color;
+            int font = Mathf.RoundToInt(lh * 0.75f);
             for (int i = popups.Count - 1; i >= 0; i--)
             {
                 var p = popups[i];
                 float age = Time.time - p.shown;
-                if (p.ship == null || age > showTime) { popups.RemoveAt(i); continue; }
+                if (p.ship == null || age > showTime) { p.root?.RemoveFromHierarchy(); popups.RemoveAt(i); continue; }
+                // #293: only over the ship in focus (yours or the picked enemy; the user 2026-12-21: no texts over the others)
+                if (!p.ship.InFocus) { p.root?.Show(false); continue; }
+                if (p.root == null || p.textFont != font) { if (!Lay(p, lh, font)) continue; }
                 Vector3 world = p.ship.transform.position + Vector3.up * (Top(p.ship) + 4f);
-                Vector3 sp = cam.WorldToScreenPoint(world);
+                Vector3 sp = cam != null ? cam.WorldToScreenPoint(world) : Vector3.back;
+                p.root.Show(sp.z > 0f);
                 if (sp.z <= 0f) continue;
                 float alpha = Mathf.Clamp01(showTime - age);
                 float rise = age * lh * 0.5f;
-                bool ours = p.ship.GetComponent<PlayerShipInput>() != null;
-                Color tint = ours ? new Color(1f, 0.55f, 0.45f) : new Color(1f, 0.95f, 0.75f);
-
-                // Lay out: [gun] -4   [man] -83   -120 HP   [-1 mast]
-                var parts = p.parts ??= Parts(p.t);
-                if (p.textW == null || p.textFont != style.fontSize)
-                {
-                    p.textW ??= new float[parts.Count];
-                    p.textFont = style.fontSize;
-                    for (int k = 0; k < parts.Count; k++) p.textW[k] = style.CalcSize(parts[k].text).x;
-                }
-                float width = 0f;
-                for (int k = 0; k < parts.Count; k++)
-                {
-                    var part = parts[k];
-                    if (part.icon != null) width += lh * part.icon.width / (float)part.icon.height * 0.9f + 4f;
-                    width += p.textW[k] + lh * 0.6f;
-                }
-                float x = sp.x - width * 0.5f, y = Screen.height - sp.y - lh - rise;
-                // Backing
-                GUI.color = new Color(0f, 0f, 0f, 0.45f * alpha);
-                SailingGame.UI.HudBatch.Texture(new Rect(x - 6f, y - 2f, width + 8f, lh + 4f), HudIcons.White);
-                for (int k = 0; k < parts.Count; k++)
-                {
-                    var part = parts[k];
-                    if (part.icon != null)
-                    {
-                        float w = lh * part.icon.width / (float)part.icon.height * 0.9f;
-                        GUI.color = new Color(tint.r, tint.g, tint.b, alpha);
-                        HudBatch.Fit(new Rect(x, y + lh * 0.05f, w, lh * 0.9f), part.icon);
-                        x += w + 4f;
-                    }
-                    float tw = p.textW[k];
-                    GUI.color = new Color(0f, 0f, 0f, alpha);
-                    SailingGame.UI.HudBatch.Label(new Rect(x + 1f, y + 1f, tw + 4f, lh), part.text, style);
-                    GUI.color = new Color(tint.r, tint.g, tint.b, alpha);
-                    SailingGame.UI.HudBatch.Label(new Rect(x, y, tw + 4f, lh), part.text, style);
-                    x += tw + lh * 0.6f;
-                }
+                // moved, not laid out anew: the holder goes to the point, its row stands back by half its own width
+                p.root.Move(Mathf.Round(sp.x), Mathf.Round(Screen.height - sp.y - lh - rise));
+                if (p.root.style.opacity.value != alpha) p.root.style.opacity = alpha;
             }
-            GUI.color = keep;
+        }
+
+        /// <summary>Lays a report out: [gun] -4   [man] -83   -120 HP   [-1 mast], on a dark backing — a row of
+        /// elements, as wide as its texts.</summary>
+        bool Lay(Popup p, float lh, int font)
+        {
+            var layer = HudRoot.Layer(HudLayer.Popups);
+            if (layer == null) return false;
+            p.root?.RemoveFromHierarchy();
+            p.icons.Clear(); p.texts.Clear();
+            p.textFont = font;
+            p.root = Ui.Box(layer, null, "Volley report");
+            p.root.style.left = 0f; p.root.style.top = 0f;
+            var row = Ui.Row(p.root);
+            row.style.left = 0f; row.style.top = 0f;
+            row.style.alignItems = Align.Center;
+            row.style.height = lh + 4f;
+            row.style.paddingLeft = 6f; row.style.paddingRight = 2f;   // after the last text its own margin, as the backing was
+            row.style.translate = new Translate(Length.Percent(-50f), -2f);
+            row.Fill(new Color(0f, 0f, 0f, 0.45f));
+            bool ours = p.ship.GetComponent<PlayerShipInput>() != null;
+            Color tint = ours ? new Color(1f, 0.55f, 0.45f) : new Color(1f, 0.95f, 0.75f);
+            var parts = p.parts ??= Parts(p.t);
+            foreach (var part in parts)
+            {
+                if (part.icon != null)
+                {
+                    float w = lh * part.icon.width / (float)part.icon.height * 0.9f;
+                    var icon = Ui.Picture(row, part.icon, ScaleMode.ScaleToFit);
+                    icon.style.position = Position.Relative;
+                    icon.style.width = w; icon.style.height = lh * 0.9f;
+                    icon.style.marginRight = 4f;
+                    icon.Tint(tint);
+                    p.icons.Add(icon);
+                }
+                var l = Ui.Text(row, font, true, TextAnchor.MiddleLeft).InRow();
+                l.style.paddingLeft = 0f; l.style.paddingRight = 0f; l.style.paddingTop = 0f; l.style.paddingBottom = 0f;
+                l.style.marginRight = lh * 0.6f;
+                l.Set(part.text, tint);
+                l.Shadow(1f, Color.black);
+                p.texts.Add(l);
+            }
+            return true;
         }
     }
 }

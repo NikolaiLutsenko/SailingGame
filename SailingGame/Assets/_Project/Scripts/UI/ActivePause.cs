@@ -1,5 +1,7 @@
 using SailingGame.Core;
+using SailingGame.UI.Toolkit;
 using UnityEngine;
+using UnityEngine.UIElements;
 using UnityEngine.InputSystem;
 
 namespace SailingGame.UI
@@ -19,7 +21,7 @@ namespace SailingGame.UI
         static float bottom;
 
         static readonly object Key = new object();
-        GUIStyle big, small;
+        Label big, small;   // #293: texts of UI Toolkit
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Create()
@@ -30,12 +32,18 @@ namespace SailingGame.UI
             go.AddComponent<ActivePause>();
         }
 
-        void OnEnable() => SailingGame.AI.BattleManager.Began += OnBattle;
+        void OnEnable()
+        {
+            SailingGame.AI.BattleManager.Began += OnBattle;
+            HudRoot.Late(Tick);
+        }
 
         void OnDisable()
         {
             SailingGame.AI.BattleManager.Began -= OnBattle;
+            HudRoot.Unlate(Tick);
             Set(false);
+            if (big != null) { big.Show(false); small.Show(false); }
         }
 
         void OnBattle(SailingGame.AI.BattleManager.BattleMode mode) => Set(false);
@@ -58,29 +66,33 @@ namespace SailingGame.UI
             Set(!On);
         }
 
-        void Awake() => SailingGame.Core.GuiPainter.Add(this, () => On, DrawGui);
-
-        void DrawGui()   // OnGUI, only while there is something to draw (#250)
+        void Tick()
         {
-            using var hud = SailingGame.UI.HudBatch.Scope();
-            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.ActivePause");   // #250: IMGUI is drawn inside the render pipeline
-            if (!On || GameMenu.IsOpen || ShipSelectWindow.IsOpen || StatsWindow.IsOpen) { Bottom = 0f; return; }
-            big ??= new GUIStyle(GUI.skin.label) { fontSize = 30, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-            small ??= new GUIStyle(GUI.skin.label) { fontSize = 15, alignment = TextAnchor.MiddleCenter };
+            bool shown = On && !GameMenu.IsOpen && !ShipSelectWindow.IsOpen && !StatsWindow.IsOpen;
+            if (!shown) Bottom = 0f;
+            if (big == null)
+            {
+                if (!shown) return;
+                var layer = HudRoot.Layer(HudLayer.Center);
+                if (layer == null) return;
+                big = Ui.Text(layer, 30, true, TextAnchor.MiddleCenter);
+                small = Ui.Text(layer, 15, false, TextAnchor.MiddleCenter);
+            }
+            big.Show(shown); small.Show(shown);
+            if (!shown) return;
             // a soft blink so the pause is not mistaken for a hang
             float a = 0.75f + 0.25f * Mathf.Cos(Time.unscaledTime * 3f);
             var r = new Rect((Screen.width - 420f) * 0.5f, Mathf.Max(70f, TeamFlagsHud.Bottom + 6f), 420f, 40f);   // under the sides' flags (#224)
-            Shadowed(r, "ПАУЗА", big, new Color(1f, 0.86f, 0.45f, a));
-            Shadowed(new Rect(r.x, r.y + 38f, r.width, 22f), "Пробіл — продовжити · V — вільна камера", small, new Color(1f, 1f, 1f, 0.8f));
+            Shadowed(big, r, "ПАУЗА", new Color(1f, 0.86f, 0.45f, a));
+            Shadowed(small, new Rect(r.x, r.y + 38f, r.width, 22f), "Пробіл — продовжити · V — вільна камера", new Color(1f, 1f, 1f, 0.8f));
             Bottom = r.y + 38f + 22f;
         }
 
-        static void Shadowed(Rect r, string text, GUIStyle style, Color c)
+        static void Shadowed(Label l, Rect r, string text, Color c)
         {
-            style.normal.textColor = new Color(0f, 0f, 0f, c.a * 0.7f);
-            SailingGame.UI.HudBatch.Label(new Rect(r.x + 2f, r.y + 2f, r.width, r.height), text, style);
-            style.normal.textColor = c;
-            SailingGame.UI.HudBatch.Label(r, text, style);
+            l.Place(r);
+            l.Set(text, c);
+            l.Shadow(2f, new Color(0f, 0f, 0f, c.a * 0.7f));
         }
     }
 }

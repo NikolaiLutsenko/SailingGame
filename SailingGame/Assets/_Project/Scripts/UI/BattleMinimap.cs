@@ -1,9 +1,11 @@
 using System.Collections.Generic;
 using SailingGame.CameraControl;
 using SailingGame.Ship;
+using SailingGame.UI.Toolkit;
 using SailingGame.World;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.UIElements;
 
 namespace SailingGame.UI
 {
@@ -39,7 +41,11 @@ namespace SailingGame.UI
         bool hidden;
         float radius, radiusGoal;
         Texture2D arrow, ring, cone, white;
-        GUIStyle label, north;
+        HudShape shape;
+        const float Pace = 30f;
+        float nextDraw;
+        Rect drawnRect;
+        Label north, scale;
 
         /// <summary>The map's rectangle on the screen (GUI coordinates, y down); empty when hidden.</summary>
         public static Rect ScreenRect { get; private set; }
@@ -71,12 +77,15 @@ namespace SailingGame.UI
         {
             Instance = this;
             radius = radiusGoal = startRadius;
+            HudRoot.Late(Tick);
         }
 
         void OnDisable()
         {
             if (Instance == this) Instance = null;
             ScreenRect = Rect.zero;
+            HudRoot.Unlate(Tick);
+            if (shape != null) { shape.Show(false); north.Show(false); scale.Show(false); }
         }
 
         void OnDestroy()
@@ -128,14 +137,31 @@ namespace SailingGame.UI
             return new Color(rs[m], gs[m], bs[m], 1f);
         }
 
-        void OnGUI()
+        /// <summary>#293: the map as a mesh of UI Toolkit (HudShape), made anew 30 times a second while shown (the ships move),
+        /// north and the scale as texts of its own.</summary>
+        void Tick()
         {
-            using var hud = SailingGame.UI.HudBatch.Scope();
-            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.BattleMinimap");   // #250: IMGUI is drawn inside the render pipeline
-            if (Event.current.type != EventType.Repaint) return;
+            using var perf = SailingGame.Core.PerfTimer.Measure("HUD.BattleMinimap");
             var r = ScreenRect;
-            if (r.width <= 0f) return;
+            if (shape == null)
+            {
+                if (r.width <= 0f) return;
+                var layer = HudRoot.Layer(HudLayer.Minimap);
+                if (layer == null) return;
+                shape = new HudShape(layer, "Minimap");
+                north = Ui.Text(layer, 14, true, TextAnchor.MiddleCenter);
+                scale = Ui.Text(layer, 12, false, TextAnchor.MiddleLeft);
+                foreach (var l in new[] { north, scale }) { l.style.paddingLeft = 0f; l.style.paddingRight = 0f; l.style.paddingTop = 0f; l.style.paddingBottom = 0f; l.Shadow(1f, new Color(0f, 0f, 0f, 0.8f)); }
+            }
+            bool shown = r.width > 0f;
+            shape.Show(shown); north.Show(shown); scale.Show(shown);
+            if (!shown) return;
+            // #293: the map drawn anew Pace times a second (at once when it moves or grows), not every frame
+            if (Time.unscaledTime < nextDraw && r == drawnRect) return;
+            nextDraw = Time.unscaledTime + 1f / Pace;
+            drawnRect = r;
             MakeArt();
+            shape.Clear();
 
             var cam = Camera.main;
             var shipCam = cam != null ? cam.GetComponent<ShipCamera>() : null;
@@ -187,8 +213,7 @@ namespace SailingGame.UI
                 {
                     float pu = r.width / (2f * h), pv = r.height / (2f * h);   // px per uv
                     var inside = new Rect(r.x + (u0 - (cu - h)) * pu, r.y + ((cv + h) - v1) * pv, (u1 - u0) * pu, (v1 - v0) * pv);
-                    HudBatch.Flush();
-                    GUI.DrawTextureWithTexCoords(inside, map.HudMinimap, new Rect(u0, v0, u1 - u0, v1 - v0), false);
+                    shape.Quad(inside, map.HudMinimap, new Rect(u0, v0, u1 - u0, v1 - v0), Color.white);
                 }
             }
 
@@ -216,7 +241,6 @@ namespace SailingGame.UI
                 player.TryGetComponent(out ShipHull hull);
                 DrawShip(player, hull, ToScreen(player.position), r, arrowPx * 1.15f, PlayerColor);
             }
-            HudMesh.Flush(arrow);   // all the arrows as one mesh (#250)
 
             // the flying camera: where it is and the way it looks
             if (flying)
@@ -225,25 +249,23 @@ namespace SailingGame.UI
                 float yaw = Mathf.Atan2(f.x, f.z) * Mathf.Rad2Deg;
                 Vector2 p = ClampInto(ToScreen(cam.transform.position), r, 4f, out _);
                 float c = r.width * 0.32f;
-                var m = GUI.matrix;
-                GUIUtility.RotateAroundPivot(yaw, p);
-                Draw(cone, new Rect(p.x - c * 0.5f, p.y - c, c, c), new Color(1f, 1f, 1f, 0.45f));
-                GUI.matrix = m;
-                Draw(white, Centered(p, 6f), Color.white);
+                shape.Turned(new Rect(p.x - c * 0.5f, p.y - c, c, c), p, yaw, cone, new Color(1f, 1f, 1f, 0.45f));
+                Fill(Centered(p, 6f), Color.white);
             }
 
             // north, scale bar
-            label ??= new GUIStyle(GUI.skin.label) { fontSize = 12, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(0, 0, 0, 0) };
-            north ??= new GUIStyle(label) { fontSize = 14, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-            Shadow(new Rect(r.center.x - 10f, r.y + 2f, 20f, 18f), HudText.Of("Пн"), north, Color.white);
+            north.Place(new Rect(r.center.x - 10f, r.y + 2f, 20f, 18f));
+            north.Set("Пн", Color.white);
 
             float barM = NiceLength(half * 0.5f);
             float barPx = barM * k;
             var bar = new Rect(r.x + 10f, r.yMax - 12f, barPx, 3f);
             Fill(new Rect(bar.x - 1f, bar.y - 1f, bar.width + 2f, bar.height + 2f), new Color(0f, 0f, 0f, 0.6f));
             Fill(bar, Color.white);
-            if (scaleText == null || barM != scaleOf) { scaleOf = barM; scaleText = new GUIContent(barM >= 1000f ? $"{barM / 1000f:0.#} км" : $"{barM:0} м"); }
-            Shadow(new Rect(bar.x, bar.y - 17f, 120f, 16f), scaleText, label, Color.white);
+            if (scaleText == null || barM != scaleOf) { scaleOf = barM; scaleText = barM >= 1000f ? $"{barM / 1000f:0.#} км" : $"{barM:0} м"; }
+            scale.Place(new Rect(bar.x, bar.y - 17f, 120f, 16f));
+            scale.Set(scaleText, Color.white);
+            shape.Done();
             // no caption under the map (#190, the user; was "wheel — zoom · M to hide" and the flying camera's speed)
         }
 
@@ -256,8 +278,8 @@ namespace SailingGame.UI
             if (outside) { px *= 0.75f; c.a *= 0.6f; }
             // the shadow lies 1.5 px off along the arrow's own axes, as it did when the GUI was turned
             float a = heading * Mathf.Deg2Rad, cos = Mathf.Cos(a), sin = Mathf.Sin(a);
-            HudMesh.Turned(p + 1.5f * new Vector2(cos - sin, sin + cos), px, heading, new Color(0f, 0f, 0f, 0.6f * c.a));
-            HudMesh.Turned(p, px, heading, c);
+            shape.Turned(p + 1.5f * new Vector2(cos - sin, sin + cos), px, heading, arrow, new Color(0f, 0f, 0f, 0.6f * c.a));
+            shape.Turned(p, px, heading, arrow, c);
         }
 
         static Vector2 ClampInto(Vector2 p, Rect r, float inset, out bool outside)
@@ -269,26 +291,12 @@ namespace SailingGame.UI
 
         static Rect Centered(Vector2 p, float side) => new Rect(p.x - side * 0.5f, p.y - side * 0.5f, side, side);
 
-        void Fill(Rect r, Color c) => Draw(white, r, c);
+        void Fill(Rect r, Color c) => shape.Fill(r, c);
 
-        static void Draw(Texture t, Rect r, Color c)
-        {
-            var old = GUI.color;
-            GUI.color = c;
-            SailingGame.UI.HudBatch.Texture(r, t);
-            GUI.color = old;
-        }
+        void Draw(Texture t, Rect r, Color c) => shape.Quad(r, t, c);
 
-        GUIContent scaleText;
+        string scaleText;
         float scaleOf;
-
-        static void Shadow(Rect r, GUIContent text, GUIStyle style, Color c)
-        {
-            style.normal.textColor = new Color(0f, 0f, 0f, 0.8f * c.a);
-            SailingGame.UI.HudBatch.Label(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), text, style);
-            style.normal.textColor = c;
-            SailingGame.UI.HudBatch.Label(r, text, style);
-        }
 
         /// <summary>1, 2 or 5 × a power of ten, not over <paramref name="m"/>.</summary>
         static float NiceLength(float m)

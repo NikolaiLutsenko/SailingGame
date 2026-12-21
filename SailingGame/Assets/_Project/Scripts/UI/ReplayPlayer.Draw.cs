@@ -272,6 +272,7 @@ namespace SailingGame.UI
         string Who(int ship) => ship == 0 ? "Ти" : Enemy(ship) ? "Бот" : "Союзник";
 
         readonly float[] planArmour = new float[4];
+        SailingGame.UI.Toolkit.HudShape replayPlan;   // the hull's plan, drawn by the GUI here (#293)
 
         void ShipPanel(Rect r, int i)
         {
@@ -300,7 +301,10 @@ namespace SailingGame.UI
             {
                 float pw = Mathf.Min(200f, w * 0.5f), ph = pw * ShipStatusPanel.Aspect;
                 planArmour[0] = p.a0; planArmour[1] = p.a1; planArmour[2] = p.a2; planArmour[3] = p.a3;
-                ShipStatusPanel.Draw(new Rect(x, y + 2f, pw, ph), planArmour, s.head.hpMax > 0f ? Mathf.Clamp01(p.hp / s.head.hpMax) : 0f, null, -9f);
+                replayPlan ??= new SailingGame.UI.Toolkit.HudShape();
+                replayPlan.Clear();
+                ShipStatusPanel.Draw(replayPlan, new Rect(0f, 0f, pw, ph), planArmour, s.head.hpMax > 0f ? Mathf.Clamp01(p.hp / s.head.hpMax) : 0f, null, -9f);
+                replayPlan.DrawNow(new Vector2(x, y + 2f));
                 float tx = x + pw + 12f, tw = w - pw - 12f;
                 GUI.Label(new Rect(tx, y, tw, 20f), $"броня: Л {p.a0 * 100f:F0}% · П {p.a1 * 100f:F0}%", small);
                 GUI.Label(new Rect(tx, y + 17f, tw, 20f), $"ніс {p.a2 * 100f:F0}% · корма {p.a3 * 100f:F0}%", small);

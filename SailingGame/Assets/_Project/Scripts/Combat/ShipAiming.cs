@@ -152,7 +152,7 @@ namespace SailingGame.Combat
         bool outOfRange;
         Cannon aimReference;   // the middle gun of the aimed side
         float aimElevation, aimYaw;
-        GUIStyle labelStyle;
+        SailingGame.UI.Toolkit.HudLabels labels;   // #293: the range, flight time and readiness texts, UI Toolkit
         Camera cam;
         SailingGame.CameraControl.ShipCamera shipCamera;
         TargetSelector selector;
@@ -184,11 +184,14 @@ namespace SailingGame.Combat
                 hitMaterial.SetFloat("_HiddenAlpha", 0f);
             }
             CannonballSystem.Impact += OnImpact;
+            SailingGame.UI.Toolkit.HudRoot.Late(TickLabels);
         }
 
         void OnDisable()
         {
             CannonballSystem.Impact -= OnImpact;
+            SailingGame.UI.Toolkit.HudRoot.Unlate(TickLabels);
+            labels?.Hide();
             if (zoneMesh != null) Destroy(zoneMesh);
             if (arcMesh != null) Destroy(arcMesh);
             if (zoneMaterial != null) Destroy(zoneMaterial);
@@ -947,13 +950,24 @@ namespace SailingGame.Combat
             AimOverlay.Draw(mesh, material, Matrix4x4.identity);   // over the fog (user 2026-12-14)
         }
 
-        void OnGUI()
+        void OnDestroy() => labels?.Remove();
+
+        /// <summary>#293: the labels, every frame after the camera; what is not written this frame hides.</summary>
+        void TickLabels()
         {
-            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.ShipAiming");   // #250: IMGUI is drawn inside the render pipeline
-            if (!HasAim || cam == null || Event.current.type != EventType.Repaint) return;
+            using var perf = SailingGame.Core.PerfTimer.Measure("HUD.ShipAiming");
+            if (!HasAim || cam == null) { labels?.Hide(); return; }
+            labels ??= new SailingGame.UI.Toolkit.HudLabels(SailingGame.UI.Toolkit.HudLayer.Aim, "Aim labels");
+            if (!labels.Ready) return;
+            labels.Begin();
+            try { DrawLabels(); }
+            finally { labels.End(); }
+        }
+
+        void DrawLabels()
+        {
             Vector3 a = cam.WorldToScreenPoint(labelLeft), b = cam.WorldToScreenPoint(labelRight), n = cam.WorldToScreenPoint(labelNear);
             if (a.z <= 0f || b.z <= 0f) return;
-            labelStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 16, fontStyle = FontStyle.Bold };
             // GUI space: y down
             float ax = Mathf.Min(a.x, b.x), bx = Mathf.Max(a.x, b.x);
             float top = Screen.height - Mathf.Max(a.y, b.y);
@@ -984,14 +998,7 @@ namespace SailingGame.Combat
             }
         }
 
-        void Shadowed(Rect r, string text, TextAnchor anchor, Color color)
-        {
-            labelStyle.alignment = anchor;
-            labelStyle.normal.textColor = new Color(0f, 0f, 0f, 0.7f);
-            GUI.Label(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), text, labelStyle);
-            labelStyle.normal.textColor = color;
-            GUI.Label(r, text, labelStyle);
-        }
+        void Shadowed(Rect r, string text, TextAnchor anchor, Color color) => labels.Text(r, text, color, anchor, 16);
 
         Vector3 OnWater(Vector3 p, OceanFFT ocean)
         {

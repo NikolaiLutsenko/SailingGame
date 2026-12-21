@@ -2,7 +2,9 @@ using System.Collections.Generic;
 using SailingGame.Combat;
 using SailingGame.Core;
 using SailingGame.Ocean;
+using SailingGame.UI.Toolkit;
 using UnityEngine;
+using UnityEngine.UIElements;
 using Time = SailingGame.Core.BattleTime;   // UnityEngine.Time, but the battle clock with the arena's roll seed (M20.12)
 
 namespace SailingGame.Ship
@@ -999,10 +1001,10 @@ namespace SailingGame.Ship
 
         void OnDestroy()
         {
+            OnDestroyHud();
             All.Remove(this);
             if (masts != null) masts.Raised -= OnMastRaised;
             foreach (var m in ownMaterials) if (m != null) Destroy(m);
-            if (panelMesh != null) Destroy(panelMesh);
         }
 
         /// <summary>Takes HP off her structure, past her armour (fire, a blast, a raking ball's run); at 0 her frames give way and she goes down.</summary>
@@ -1070,7 +1072,13 @@ namespace SailingGame.Ship
         }
 
         void OnEnable() => CannonballSystem.HitShip += OnHit;
-        void OnDisable() => CannonballSystem.HitShip -= OnHit;
+        void OnDisable()
+        {
+            CannonballSystem.HitShip -= OnHit;
+            view?.root.Show(false);   // ShipsHud updates only the ships at work
+            dangerLabel?.Show(false);
+            StatusBottom = float.NaN;
+        }
 
         /// <summary>0..1 health of a part (1 = untouched). Index as in <see cref="ShipHitZones"/>.</summary>
         public float PartHealth(HitPart part, int index) =>
@@ -1884,7 +1892,6 @@ namespace SailingGame.Ship
         // 152 × 30 px at 1080), and everything of the panel sized from it; over another ship that much smaller at close
         // range. PanelFade: the whole panel a little see-through
         const float PlanWidthOfScreen = 0.169f, PanelFade = 0.85f;
-        GUIStyle infoStyle;
 
         /// <summary>Her HUD shows: the ship the camera follows, or the enemy the player has picked (M10.6); allies have none (2026-12-19).</summary>
         public bool InFocus
@@ -1896,26 +1903,80 @@ namespace SailingGame.Ship
             }
         }
 
-        GUIStyle dangerStyle;
         string dangerText;
         int dangerShown;
         bool dangerMine;
 
         // #250: the panel's bars, plan, rig and squares are one mesh, laid out from the plate's corner and made anew
-        // PanelPace times a second (and at once when its size or what is on it changes); its place is set every frame
+        // PanelPace times a second (and at once when its size or what is on it changes); its place is set every frame.
+        // #293: the mesh is a HudShape of UI Toolkit, the texts and icons elements of the panel's own; nothing of it is
+        // drawn by the GUI
         const float PanelPace = 30f;
-        Mesh panelMesh;
         float panelNext;
         (float w, int masts, bool rack, bool wet, Broadside fire, int crew) panelOf;
 
-        /// <summary>Her status panel and the danger of her magazine (ShipsHud, the GUI's repaint).</summary>
-        public void DrawHud(Camera cam)
+        /// <summary>The elements of her panel (made the first time she is in focus, hidden while she is not).</summary>
+        sealed class PanelView
         {
-            if (!showStatus) { StatusBottom = float.NaN; return; }
+            public VisualElement root, plate, nameRow;
+            public HudShape shape;
+            public Label name, mark, port, starboard, crew, water, info;
+            public Image portGun, portGunShadow, starGun, starGunShadow, crewIcon, crewShadow, drop, dropShadow;
+        }
+        PanelView view;
+        Label dangerLabel;   // the magazine's danger at the top of the screen: made only once it comes
+
+        PanelView View()
+        {
+            if (view != null) return view;
+            var layer = HudRoot.Layer(HudLayer.Ships);
+            if (layer == null) return null;
+            var v = new PanelView();
+            v.root = Ui.Box(layer, null, "Ship panel " + name);
+            v.plate = Ui.Box(v.root);
+            v.shape = new HudShape(v.root);
+            Image Pic(Texture t) => Ui.Picture(v.root, t);
+            v.portGunShadow = Pic(SailingGame.UI.HudIcons.Gun); v.portGun = Pic(SailingGame.UI.HudIcons.Gun);
+            v.starGunShadow = Pic(SailingGame.UI.HudIcons.Gun); v.starGun = Pic(SailingGame.UI.HudIcons.Gun);
+            foreach (var g in new[] { v.portGunShadow, v.portGun, v.starGunShadow, v.starGun }) g.style.scale = new Scale(new Vector2(-1f, 1f));   // muzzle to the right
+            v.crewShadow = Pic(SailingGame.UI.HudIcons.Crew); v.crewIcon = Pic(SailingGame.UI.HudIcons.Crew);
+            v.dropShadow = Pic(SailingGame.UI.HudIcons.Drop); v.drop = Pic(SailingGame.UI.HudIcons.Drop);
+            // her name and whose she is side by side, as wide as their texts: packed left (hers) or right (the enemy's)
+            v.nameRow = Ui.Row(v.root);
+            v.name = Ui.Text(v.nameRow, 17, true, TextAnchor.LowerLeft).InRow();
+            v.mark = Ui.Text(v.nameRow, 17, true, TextAnchor.LowerLeft).InRow();
+            foreach (var l in new[] { v.name, v.mark }) { l.style.paddingLeft = 0f; l.style.paddingRight = 0f; l.style.paddingTop = 0f; l.style.paddingBottom = 0f; }
+            v.port = Ui.Text(v.root, 13, true, TextAnchor.MiddleRight);
+            v.starboard = Ui.Text(v.root, 13, true, TextAnchor.MiddleRight);
+            v.crew = Ui.Text(v.root, 12, true, TextAnchor.MiddleRight);
+            v.water = Ui.Text(v.root, 12, true, TextAnchor.MiddleRight);
+            v.info = Ui.Text(v.root, 12, false, TextAnchor.UpperCenter);
+            return view = v;
+        }
+
+        void OnDestroyHud()
+        {
+            dangerLabel?.RemoveFromHierarchy();
+            dangerLabel = null;
+            if (view == null) return;
+            view.root.RemoveFromHierarchy();
+            view = null;
+        }
+
+        /// <summary>Her status panel and the danger of her magazine (ShipsHud, every frame after the camera).</summary>
+        public void UpdateHud(Camera cam)
+        {
+            StatusBottom = float.NaN;
             // A magazine in danger: both sides see it, at the top of the screen (M3.11)
-            if (MagazineDanger)
+            bool danger = showStatus && MagazineDanger;
+            if (danger && dangerLabel == null)
             {
-                dangerStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 20, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+                var center = HudRoot.Layer(HudLayer.Center);
+                if (center != null) dangerLabel = Ui.Text(center, 20, true, TextAnchor.MiddleCenter);
+            }
+            dangerLabel?.Show(danger);
+            if (danger && dangerLabel != null)
+            {
                 bool mine = TryGetComponent<PlayerShipInput>(out _);
                 int dangerLeft = Mathf.CeilToInt(MagazineCountdown);
                 if (dangerText == null || dangerLeft != dangerShown || mine != dangerMine)
@@ -1925,20 +1986,20 @@ namespace SailingGame.Ship
                 }
                 float pulse = 0.65f + 0.35f * Mathf.Sin(Time.time * 9f);
                 float dangerTop = Mathf.Max(70f, SailingGame.UI.TeamFlagsHud.Bottom + 10f, SailingGame.UI.ActivePause.Bottom + 6f);   // under the sides' flags (#221) and the pause label (#224)
-                Shadowed(new Rect(Screen.width * 0.5f - 400f, dangerTop + 28f * All.IndexOf(this), 800f, 28f),
-                         dangerText, dangerStyle,
-                         new Color(1f, 0.35f, 0.2f, pulse));
+                dangerLabel.Place(Screen.width * 0.5f - 400f, dangerTop + 28f * All.IndexOf(this), 800f, 28f);
+                dangerLabel.Set(dangerText, new Color(1f, 0.35f, 0.2f, pulse));
+                dangerLabel.Shadow(1f, new Color(0f, 0f, 0f, 0.75f * pulse));
             }
-            StatusBottom = float.NaN;
-            if (cam == null) return;
             // Two panels at most (2026-12-19, the user): the ship the camera follows in the lower-left corner, the picked
-            // enemy in the lower-right, the same size (#220)
-            if (!InFocus) return;
+            // enemy in the lower-right, the same size (#220). #293: a ship's panel is made only once she is in focus
+            bool shown = showStatus && cam != null && InFocus;
+            if (!shown) { view?.root.Show(false); return; }
+            var v = View();
+            if (v == null) return;
+            v.root.Show(true);
             bool own = shipCamera.Target == transform, picked = !own;
             // GunLaying (M10.8): the reload indicator replaces the gun icons
             bool rack = cannons != null && SailingGame.Combat.GunLaying.On(cannons);
-            style ??= new GUIStyle(GUI.skin.label) { fontSize = 13, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleRight };
-            infoStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 12, alignment = TextAnchor.UpperCenter };
 
             // u: the panel's px for a px of a 1440-high screen
             // The own ship's panel and the picked enemy's each have their size in the settings (#193)
@@ -1971,10 +2032,13 @@ namespace SailingGame.Ship
             if (picked && checkList.width > 0f && checkList.yMax > py - nameH) right = Mathf.Min(right, checkList.xMin - 12f);
             float px = Mathf.Round(picked ? right - plateW : 24f);
             float cx = px + plateW * 0.5f;
-            SailingGame.UI.ShipStatusPanel.Fade = PanelFade;
-            DrawName(new Rect(px + 2f * u, py - nameH - 2f * u, plateW - 4f * u, nameH), picked, u);
-            SailingGame.UI.ShipStatusPanel.Plate(new Rect(px, py, plateW, plateH), 7f * u);
-            float x0 = px + pad, top = py + pad, x = x0 + rigW + 6f * u + countW, yHull = top + sideH + sideGap;
+            // Everything of the panel from here is placed from the plate's corner
+            v.root.Place(px, py, plateW, plateH);
+            v.plate.Place(0f, 0f, plateW, plateH);
+            v.plate.Round(7f * u);
+            v.plate.Fill(Faded(SailingGame.UI.ShipStatusPanel.PlateColor));
+            DrawName(v, new Rect(2f * u, -nameH - 2f * u, plateW - 4f * u, nameH), picked, u);
+            float x0 = pad, top = pad, x = x0 + rigW + 6f * u + countW, yHull = top + sideH + sideGap;
 
             // Her rig (#189): full canvas at first, a mast empties from the top down as its section is shot up
             if (rigShown == null || rigShown.Length != n) rigShown = new float[n];
@@ -1987,33 +2051,34 @@ namespace SailingGame.Ship
             float numW = 30f * u, barX = x0 + rowH + 4f * u, barW = inner - rowH - 4f * u - numW - 4f * u;
             float yCrew = top + block + 7f * u, yWater = yCrew + rowH + 2f * u;
             var of = (w, n, rack, wet, fire, Crew);
-            if (panelMesh == null || UnityEngine.Time.unscaledTime >= panelNext || !of.Equals(panelOf))
+            if (v.shape.Empty || UnityEngine.Time.unscaledTime >= panelNext || !of.Equals(panelOf))
             {
                 panelOf = of;
                 panelNext = UnityEngine.Time.unscaledTime + 1f / PanelPace;
-                SailingGame.UI.HudMesh.Hold();
-                try
+                var s = v.shape;
+                s.Clear();
+                s.Fade = PanelFade;
+                SailingGame.UI.ShipStatusPanel.DrawRig(s, new Rect(x0, top + (block - rigH) * 0.5f, rigW, rigH), rigShown, CanvasColor, CanvasGone);
+                // Her hull (M3.8): the armour of her sides, bow and stern, her structure inside them
+                SailingGame.UI.ShipStatusPanel.Draw(s, new Rect(x, yHull, w, planH), this);
+                // the side's guns as squares (GunLaying, M10.8: a thin yellow frame round the side LMB would fire)
+                if (rack)
                 {
-                    SailingGame.UI.ShipStatusPanel.DrawRig(new Rect(x0 - px, top - py + (block - rigH) * 0.5f, rigW, rigH), rigShown, CanvasColor, CanvasGone);
-                    // Her hull (M3.8): the armour of her sides, bow and stern, her structure inside them
-                    SailingGame.UI.ShipStatusPanel.Draw(new Rect(x - px, yHull - py, w, planH), this);
-                    // the side's guns as squares (GunLaying, M10.8: a thin yellow frame round the side LMB would fire)
-                    if (rack)
-                    {
-                        SailingGame.UI.GunRack.Draw(cannons, Broadside.Port, new Rect(x - px + sideX, top - py + sideH - rackP, sideW, rackP), gunGap, gunCell, true, fire == Broadside.Port);
-                        SailingGame.UI.GunRack.Draw(cannons, Broadside.Starboard, new Rect(x - px + sideX, yHull - py + planH + sideGap, sideW, rackS), gunGap, gunCell, false, fire == Broadside.Starboard);
-                    }
-                    Bar(barX - px, yCrew - py + (rowH - barH) * 0.5f, barW, barH, crew, crewColor);
-                    if (wet) Bar(barX - px, yWater - py + (rowH - barH) * 0.5f, barW, barH, water, waterNow);
+                    SailingGame.UI.GunRack.Draw(s, cannons, Broadside.Port, new Rect(x + sideX, top + sideH - rackP, sideW, rackP), gunGap, gunCell, true, fire == Broadside.Port);
+                    SailingGame.UI.GunRack.Draw(s, cannons, Broadside.Starboard, new Rect(x + sideX, yHull + planH + sideGap, sideW, rackS), gunGap, gunCell, false, fire == Broadside.Starboard);
                 }
-                finally { SailingGame.UI.HudMesh.Keep(ref panelMesh); }
+                Bar(s, barX, yCrew + (rowH - barH) * 0.5f, barW, barH, crew, crewColor);
+                if (wet) Bar(s, barX, yWater + (rowH - barH) * 0.5f, barW, barH, water, waterNow);
+                s.Done();
             }
-            SailingGame.UI.HudMesh.Draw(panelMesh, new Vector2(px, py));
 
             int fs = Mathf.Clamp(Mathf.RoundToInt(15f * u), 10, 16);
-            style.fontSize = fs;
             // Guns that can still fire: the count before each side; a gun icon when the squares are off
-            if (cannons != null)
+            bool guns = cannons != null;
+            v.port.Show(guns); v.starboard.Show(guns);
+            Icon(v.portGun, v.portGunShadow, default, Color.clear);
+            Icon(v.starGun, v.starGunShadow, default, Color.clear);
+            if (guns)
             {
                 int pa = cannons.AliveCount(Broadside.Port), sa = cannons.AliveCount(Broadside.Starboard);
                 int pt = cannons.GunCount(Broadside.Port), st = cannons.GunCount(Broadside.Starboard);
@@ -2027,12 +2092,11 @@ namespace SailingGame.Ship
                 Color pc = pa * 2 < pt ? GunsLow : GunsOk, scol = sa * 2 < st ? GunsLow : GunsOk;
                 if (!rack)
                 {
-                    Icon(new Rect(x + sideX, yP + (sideH - ih) * 0.5f, ih * 2f, ih), true, pc);
-                    Icon(new Rect(x + sideX, yS + (sideH - ih) * 0.5f, ih * 2f, ih), true, scol);
+                    Icon(v.portGun, v.portGunShadow, new Rect(x + sideX, yP + (sideH - ih) * 0.5f, ih * 2f, ih), pc);
+                    Icon(v.starGun, v.starGunShadow, new Rect(x + sideX, yS + (sideH - ih) * 0.5f, ih * 2f, ih), scol);
                 }
-                style.alignment = TextAnchor.MiddleRight;
-                Shadowed(new Rect(x - 4f * u - 44f, yP + sideH * 0.5f - 11f, 44f, 22f), portText, style, pc);
-                Shadowed(new Rect(x - 4f * u - 44f, yS + sideH * 0.5f - 11f, 44f, 22f), starboardText, style, scol);
+                Shadowed(v.port, new Rect(x - 4f * u - 44f, yP + sideH * 0.5f - 11f, 44f, 22f), portText, fs, pc);
+                Shadowed(v.starboard, new Rect(x - 4f * u - 44f, yS + sideH * 0.5f - 11f, 44f, 22f), starboardText, fs, scol);
             }
 
             // Crew: a man to the waist says what the bar is, the men left after it (#189; was: a line under the bars, with
@@ -2040,22 +2104,22 @@ namespace SailingGame.Ship
             float y = yCrew;
             if (crewText == null || crewShown != Crew) { crewShown = Crew; crewText = Crew.ToString(); }
             Color crewLabel = crew < 0.35f ? Color.Lerp(CrewLow, TextColor, 0.25f) : TextColor;
-            DrawShadowedTexture(new Rect(x0, y, rowH, rowH), SailingGame.UI.HudIcons.Crew, crewLabel);
-            style.fontSize = Mathf.Clamp(Mathf.RoundToInt(12f * u), 10, 12);
-            style.alignment = TextAnchor.MiddleRight;
-            Shadowed(new Rect(x0 + inner - 60f, y + rowH * 0.5f - 10f, 60f, 20f), crewText, style, crewLabel);
+            Icon(v.crewIcon, v.crewShadow, new Rect(x0, y, rowH, rowH), crewLabel);
+            int small = Mathf.Clamp(Mathf.RoundToInt(12f * u), 10, 12);
+            Shadowed(v.crew, new Rect(x0 + inner - 60f, y + rowH * 0.5f - 10f, 60f, 20f), crewText, small, crewLabel);
             y = yWater;
             // Water: its row comes once she takes water — a drop, the bar filling as she floods (it blinks while the water
             // comes in fast), the share of her reserve
+            v.water.Show(wet);
             if (wet)
             {
                 int percent = Mathf.RoundToInt(water * 100f);
                 if (waterText == null || waterShown != percent) { waterShown = percent; waterText = percent + "%"; }
-                DrawShadowedTexture(new Rect(x0, y, rowH, rowH), SailingGame.UI.HudIcons.Drop, waterNow);
-                Shadowed(new Rect(x0 + inner - 60f, y + rowH * 0.5f - 10f, 60f, 20f), waterText, style, WaterDanger);
+                Icon(v.drop, v.dropShadow, new Rect(x0, y, rowH, rowH), waterNow);
+                Shadowed(v.water, new Rect(x0 + inner - 60f, y + rowH * 0.5f - 10f, 60f, 20f), waterText, small, WaterDanger);
             }
-            y = py + plateH + 3f;
-            style.fontSize = fs;
+            else Icon(v.drop, v.dropShadow, default, Color.clear);
+            y = plateH + 3f;
 
             // Small debug line while the balance is tuned
             int heel = Mathf.RoundToInt(Heel);
@@ -2073,46 +2137,41 @@ namespace SailingGame.Ship
                            (RudderHealth < 0.995f ? $"   стерно {RudderHealth * 100f:F0}%" : "") + (RudderJammed ? " ЗАКЛИНИЛО" : "") +
                            (WheelDown ? "   штурвал розбито" : "") + (PumpsHit ? "   помпи пошкоджено" : "");
             }
-            if (holes.Count > 0 || Mathf.Abs(heel) > 2 || Foundering || duty != CrewDuty.Normal || helmState != 800)
+            bool infoShown = holes.Count > 0 || Mathf.Abs(heel) > 2 || Foundering || duty != CrewDuty.Normal || helmState != 800;
+            v.info.Show(infoShown);
+            if (infoShown)
             {
-                infoStyle.fontSize = Mathf.Max(11, fs - 2);
-                Shadowed(new Rect(cx - 150f, y, 300f, 20f), infoText, infoStyle,
+                Shadowed(v.info, new Rect(plateW * 0.5f - 150f, y, 300f, 20f), infoText, Mathf.Max(11, fs - 2),
                          Foundering ? new Color(1f, 0.5f, 0.4f) : new Color(TextColor.r, TextColor.g, TextColor.b, 0.85f));
                 y += 18f;
             }
-            SailingGame.UI.ShipStatusPanel.Fade = 1f;
-            StatusBottom = y;
+            StatusBottom = py + y;
             StatusCenterX = cx;
         }
 
         string shipName;
-        GUIStyle nameStyle;
-        float nameW, markW;   // px, measured when the size or whose she is changes
-        bool nameOfEnemy;
-        static readonly GUIContent nameContent = new GUIContent();
         static readonly Color OwnMark = new Color(1f, 0.82f, 0.35f), EnemyMark = new Color(1f, 0.45f, 0.35f);
 
         /// <summary>Her name over her panel and whose she is (#220): «HMS Victory * Ви» on the left, «… * Ворог» on
         /// the right, flush with the panel's outer edge.</summary>
-        void DrawName(Rect r, bool enemy, float u)
+        void DrawName(PanelView v, Rect r, bool enemy, float u)
         {
             shipName ??= SailingGame.UI.ShipCard.NameOf(gameObject);
-            nameStyle ??= new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, padding = new RectOffset(0, 0, 0, 0), clipping = TextClipping.Overflow };
             string mark = enemy ? "  * Ворог" : "  * Ви";
             int size = Mathf.Clamp(Mathf.RoundToInt(17f * u), 12, 20);
-            if (size != nameStyle.fontSize || enemy != nameOfEnemy || nameW <= 0f)
-            {
-                nameStyle.fontSize = size;
-                nameStyle.alignment = TextAnchor.LowerLeft;
-                nameOfEnemy = enemy;
-                nameContent.text = shipName;
-                nameW = nameStyle.CalcSize(nameContent).x;
-                nameContent.text = mark;
-                markW = nameStyle.CalcSize(nameContent).x;
-            }
-            float x = enemy ? r.xMax - nameW - markW : r.x;
-            Shadowed(new Rect(x, r.y, nameW + 2f, r.height), shipName, nameStyle, TextColor);
-            Shadowed(new Rect(x + nameW, r.y, markW + 2f, r.height), mark, nameStyle, enemy ? EnemyMark : OwnMark);
+            v.nameRow.Place(r);
+            var pack = enemy ? Justify.FlexEnd : Justify.FlexStart;
+            if (v.nameRow.style.justifyContent.value != pack) v.nameRow.style.justifyContent = pack;
+            Named(v.name, shipName, size, TextColor);
+            Named(v.mark, mark, size, enemy ? EnemyMark : OwnMark);
+        }
+
+        static void Named(Label l, string text, int size, Color color)
+        {
+            color.a *= PanelFade;
+            l.Size(size);
+            l.Set(text, color);
+            l.Shadow(1f, new Color(0f, 0f, 0f, 0.75f * color.a));
         }
 
         /// <summary>Sail handlers left (M3.4).</summary>
@@ -2126,45 +2185,34 @@ namespace SailingGame.Ship
         SailingGame.CameraControl.ShipCamera shipCamera;
         ShipTeam team;
 
-        static void Shadowed(Rect r, string text, GUIStyle s, Color color)
+        static Color Faded(Color c) { c.a *= PanelFade; return c; }
+
+        static void Shadowed(Label l, Rect r, string text, int size, Color color)
         {
-            var content = SailingGame.UI.HudText.Of(text);
-            color.a *= SailingGame.UI.ShipStatusPanel.Fade;
-            s.normal.textColor = new Color(0f, 0f, 0f, 0.75f * color.a);
-            SailingGame.UI.HudBatch.Label(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), content, s);
-            s.normal.textColor = color;
-            SailingGame.UI.HudBatch.Label(r, content, s);
+            color.a *= PanelFade;
+            l.Place(r);
+            l.Size(size);
+            l.Set(text, color);
+            l.Shadow(1f, new Color(0f, 0f, 0f, 0.75f * color.a));
         }
 
-        static void DrawShadowedTexture(Rect r, Texture tex, Color color)
+        /// <summary>An icon with a dark shadow a pixel off; <paramref name="color"/> clear hides it.</summary>
+        static void Icon(Image icon, Image shadow, Rect r, Color color)
         {
-            var old = GUI.color;
-            color.a *= SailingGame.UI.ShipStatusPanel.Fade;
-            GUI.color = new Color(0f, 0f, 0f, 0.6f * color.a);
-            SailingGame.UI.HudBatch.Texture(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), tex);
-            GUI.color = color;
-            SailingGame.UI.HudBatch.Texture(r, tex);
-            GUI.color = old;
+            bool shown = color.a > 0f && r.width > 0f;
+            icon.Show(shown); shadow.Show(shown);
+            if (!shown) return;
+            color.a *= PanelFade;
+            shadow.Place(new Rect(r.x + 1f, r.y + 1f, r.width, r.height));
+            shadow.Tint(new Color(0f, 0f, 0f, 0.6f * color.a));
+            icon.Place(r);
+            icon.Tint(color);
         }
 
-        static void Bar(float x, float y, float w, float h, float fill, Color color)
+        static void Bar(HudShape s, float x, float y, float w, float h, float fill, Color color)
         {
-            SailingGame.UI.HudMesh.Fill(x - 1f, y - 1f, w + 2f, h + 2f, BarBack);
-            SailingGame.UI.HudMesh.Fill(x, y, w * Mathf.Clamp01(fill), h, color);
-        }
-
-        /// <summary>The gun icon with a dark shadow; <paramref name="mirror"/> = muzzle to the right.</summary>
-        static void Icon(Rect r, bool mirror, Color color)
-        {
-            var tex = SailingGame.UI.HudIcons.Gun;
-            var uv = mirror ? new Rect(1f, 0f, -1f, 1f) : new Rect(0f, 0f, 1f, 1f);
-            var old = GUI.color;
-            color.a *= SailingGame.UI.ShipStatusPanel.Fade;
-            GUI.color = new Color(0f, 0f, 0f, 0.6f * color.a);
-            SailingGame.UI.HudBatch.Texture(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), tex, uv);
-            GUI.color = color;
-            SailingGame.UI.HudBatch.Texture(r, tex, uv);
-            GUI.color = old;
+            SailingGame.UI.ShipStatusPanel.Fill(s, x - 1f, y - 1f, w + 2f, h + 2f, BarBack);
+            SailingGame.UI.ShipStatusPanel.Fill(s, x, y, w * Mathf.Clamp01(fill), h, color);
         }
     }
 }

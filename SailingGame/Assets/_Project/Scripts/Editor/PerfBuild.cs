@@ -136,6 +136,7 @@ namespace SailingGame.EditorTools
                 if (IslandArtBuilder.EnsureTerrainArrays(false) == null) Debug.LogWarning("Build Game: no terrain texture arrays — the islands fall back to URP Terrain/Lit");
 
                 DialArtBaker.Ensure();   // the weather dials' pictures
+                HudPanelBuilder.Ensure();   // the HUD's panel (UI Toolkit, #293): holds its shaders for the build
                 SoundBankBuilder.Rebuild();   // new WAVs into the bank: its import hook runs on a delayCall, too late in batch mode
 
                 ShipPsoList(projectRoot);

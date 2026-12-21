@@ -376,8 +376,8 @@ namespace SailingGame.Core
             var battle = FindFirstObjectByType<SailingGame.AI.BattleManager>();
             bool raw = UnityEngine.Debug.isDebugBuild && Array.IndexOf(Environment.GetCommandLineArgs(), "-profileRaw") >= 0;
             int told = 0;
-            // -liveShots <name>: a screenshot at the end of every window, and at the end the same standing frame with the
-            // HUD drawn by HudBatch and by the engine's GUI (Screenshots/live/<name>)
+            // -liveShots <name>: a screenshot at the end of every window, and at the end the standing frame with its HUD
+            // (hud.png; UI Toolkit since #293) (Screenshots/live/<name>)
             int shotArg = Array.IndexOf(Environment.GetCommandLineArgs(), "-liveShots");
             bool shots = shotArg >= 0 && shotArg + 1 < Environment.GetCommandLineArgs().Length;
             string shotDir = shots ? System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "Screenshots", "live", Environment.GetCommandLineArgs()[shotArg + 1])) : null;
@@ -425,16 +425,9 @@ namespace SailingGame.Core
                 NoteDraws("live end, paused", drawCalls.LastValue, casters.LastValue);
                 if (shots)
                 {
-                    bool was = SailingGame.UI.HudBatch.Imgui;
-                    SailingGame.UI.HudBatch.Imgui = false;
                     for (int k = 0; k < 3; k++) yield return null;
-                    ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(shotDir, "hud_batch.png"));
+                    ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(shotDir, "hud.png"));
                     for (int k = 0; k < 3; k++) yield return null;
-                    SailingGame.UI.HudBatch.Imgui = true;
-                    for (int k = 0; k < 3; k++) yield return null;
-                    ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(shotDir, "hud_imgui.png"));
-                    for (int k = 0; k < 3; k++) yield return null;
-                    SailingGame.UI.HudBatch.Imgui = was;
                     yield return SprayShots(cam, shotDir);
                 }
                 SailingGame.Core.GameTime.Release(this);
@@ -973,23 +966,12 @@ namespace SailingGame.Core
             // #250 (M15.9): "off" here is the saving turned off — the layout call of every OnGUI back, as it was; the
             // step's difference is what GuiNoLayout saves, with the other sign
             list.Add(new Step { name = "guiNoLayout", off = () => GuiNoLayout.Apply(true), on = () => GuiNoLayout.Apply() });
-            // The same way round: the closed windows' and the bots' empty OnGUI back, as before GuiPainter
-            var idleHud = new List<SailingGame.UI.TargetingHud>();
+            // The same way round: the closed windows' empty OnGUI back, as before GuiPainter
             list.Add(new Step
             {
                 name = "guiIdle",
-                off = () =>
-                {
-                    GuiPainter.SweepAll = true;
-                    foreach (var h in FindObjectsByType<SailingGame.UI.TargetingHud>(FindObjectsSortMode.None))
-                        if (!h.enabled) { h.enabled = true; idleHud.Add(h); }
-                },
-                on = () =>
-                {
-                    GuiPainter.SweepAll = false;
-                    foreach (var h in idleHud) if (h != null) h.enabled = false;
-                    idleHud.Clear();
-                },
+                off = () => GuiPainter.SweepAll = true,
+                on = () => GuiPainter.SweepAll = false,
             });
 
             var lights = new List<(Light l, LightShadows s)>();

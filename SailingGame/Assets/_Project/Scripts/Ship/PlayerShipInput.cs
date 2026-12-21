@@ -1,8 +1,10 @@
 using SailingGame.Combat;
 using SailingGame.Core;
+using SailingGame.UI.Toolkit;
 using SailingGame.Wind;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.UIElements;
 
 namespace SailingGame.Ship
 {
@@ -33,7 +35,8 @@ namespace SailingGame.Ship
         ShipCannons cannons;
         ShipDamage damage;
         ShipCrewOrders crew;
-        GUIStyle style, bannerStyle;
+        HudShape gauges;   // #293: the helm and the sail gauge, a mesh of UI Toolkit
+        Label bannerLabel;
         float steerInput;   // the helm as moved with A / D, -1..1: stays where it was left
         const float PadHelmDead = 0.25f;   // the left stick moves the helm past this (#155)
         const float PadAmmoSettle = 0.5f;  // s with no D-pad ← / → before the guns draw their charge for the shot chosen
@@ -206,28 +209,19 @@ namespace SailingGame.Ship
         /// <summary>Helm indicator above the shot selector: the centre mark, the helm as ordered (gold), the rudder (white).</summary>
         void DrawHelm()
         {
-            if (Event.current.type != EventType.Repaint) return;
             const float w = 188f, h = 10f;
             float x = (Screen.width - w) * 0.5f, y = Screen.height - 26f - 56f - 18f - h;
-            var white = Texture2D.whiteTexture;
-            var old = GUI.color;
-            GUI.color = HelmBack;
-            SailingGame.UI.HudBatch.Texture(new Rect(x, y, w, h), white);
+            gauges.Fill(new Rect(x, y, w, h), HelmBack);
             float c = x + w * 0.5f;
-            GUI.color = new Color(1f, 1f, 1f, 0.12f);
             float dz = helmDeadZone * w * 0.5f;
-            SailingGame.UI.HudBatch.Texture(new Rect(c - dz, y, dz * 2f, h), white);
-            GUI.color = new Color(1f, 1f, 1f, 0.6f);
-            SailingGame.UI.HudBatch.Texture(new Rect(c - 0.5f, y - 3f, 1f, h + 6f), white);
+            gauges.Fill(new Rect(c - dz, y, dz * 2f, h), new Color(1f, 1f, 1f, 0.12f));
+            gauges.Fill(new Rect(c - 0.5f, y - 3f, 1f, h + 6f), new Color(1f, 1f, 1f, 0.6f));
             // Rudder (where it actually is): a white bar from the centre
             float r = helm.Rudder * w * 0.5f;
-            GUI.color = new Color(1f, 1f, 1f, 0.55f);
-            SailingGame.UI.HudBatch.Texture(new Rect(Mathf.Min(c, c + r), y + 3f, Mathf.Abs(r), h - 6f), white);
+            gauges.Fill(new Rect(Mathf.Min(c, c + r), y + 3f, Mathf.Abs(r), h - 6f), new Color(1f, 1f, 1f, 0.55f));
             // Helm order: a gold marker
             float o = c + helm.HelmOrder * w * 0.5f;
-            GUI.color = HelmGold;
-            SailingGame.UI.HudBatch.Texture(new Rect(o - 2f, y - 2f, 4f, h + 4f), white);
-            GUI.color = old;
+            gauges.Fill(new Rect(o - 2f, y - 2f, 4f, h + 4f), HelmGold);
         }
 
         /// <summary>
@@ -236,29 +230,22 @@ namespace SailingGame.Ship
         /// </summary>
         void DrawSailGauge()
         {
-            if (sails == null || Event.current.type != EventType.Repaint) return;
+            if (sails == null) return;
             const float w = 10f, h = 56f, selectorHalf = 94f, gap = 16f;
             float x = Screen.width * 0.5f - selectorHalf - gap - w, y = Screen.height - 26f - h;
-            var white = Texture2D.whiteTexture;
-            var old = GUI.color;
-            GUI.color = HelmBack;
-            SailingGame.UI.HudBatch.Texture(new Rect(x, y, w, h), white);
-            GUI.color = new Color(1f, 1f, 1f, 0.55f);
+            gauges.Fill(new Rect(x, y, w, h), HelmBack);
             float out_ = Mathf.Clamp01(sails.Deployed) * h;
-            SailingGame.UI.HudBatch.Texture(new Rect(x + 3f, y + h - out_, w - 6f, out_), white);
-            GUI.color = new Color(1f, 1f, 1f, 0.35f);
-            for (int k = 1; k < ShipSails.TierCount; k++) SailingGame.UI.HudBatch.Texture(new Rect(x - 3f, y + h * k / ShipSails.TierCount, 3f, 1f), white);
+            gauges.Fill(new Rect(x + 3f, y + h - out_, w - 6f, out_), new Color(1f, 1f, 1f, 0.55f));
+            for (int k = 1; k < ShipSails.TierCount; k++) gauges.Fill(new Rect(x - 3f, y + h * k / ShipSails.TierCount, 3f, 1f), new Color(1f, 1f, 1f, 0.35f));
             float o = y + h - Mathf.Clamp01(sails.Level) * h;
-            GUI.color = HelmGold;
-            SailingGame.UI.HudBatch.Texture(new Rect(x - 2f, o - 2f, w + 4f, 4f), white);
-            GUI.color = old;
+            gauges.Fill(new Rect(x - 2f, o - 2f, w + 4f, 4f), HelmGold);
         }
 
         /// <summary>All hands on one job: a banner above the helm indicator; otherwise a hint while she takes water.</summary>
         void DrawDuty()
         {
-            if (crew == null || Event.current.type != EventType.Repaint) return;
-            bannerStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 16, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+            bannerLabel.Show(false);
+            if (crew == null) return;
             float y = Screen.height - 26f - 56f - 18f - 10f - 30f;
             // The text is made anew only when what it says changes (#250): which: the sentence, left and n: its numbers
             int which, left = 0, n = 0;
@@ -294,15 +281,14 @@ namespace SailingGame.Ship
                 }
             }
             else return;
-            if (banner == null || bannerOf != (which, left, n)) { bannerOf = (which, left, n); banner = new GUIContent(DutyBanner(which, left, n)); }
-            var r = new Rect(0f, y, Screen.width, 24f);
-            bannerStyle.normal.textColor = new Color(0f, 0f, 0f, 0.7f * color.a);
-            SailingGame.UI.HudBatch.Label(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), banner, bannerStyle);
-            bannerStyle.normal.textColor = color;
-            SailingGame.UI.HudBatch.Label(r, banner, bannerStyle);
+            if (banner == null || bannerOf != (which, left, n)) { bannerOf = (which, left, n); banner = DutyBanner(which, left, n); }
+            bannerLabel.Show(true);
+            bannerLabel.Place(new Rect(0f, y, Screen.width, 24f));
+            bannerLabel.Set(banner, color);
+            bannerLabel.Shadow(1f, new Color(0f, 0f, 0f, 0.7f * color.a));
         }
 
-        GUIContent banner;
+        string banner;
         (int which, int left, int n) bannerOf;
 
         static int Percent(float share) => (int)System.Math.Round(share * 100f, System.MidpointRounding.AwayFromZero);
@@ -349,15 +335,35 @@ namespace SailingGame.Ship
             _ => "all (upper + middle + lower)",
         };
 
-        void OnGUI()
+        void OnEnable() => HudRoot.Late(TickHud);
+
+        void OnDisable()
         {
-            using var hud = SailingGame.UI.HudBatch.Scope();
-            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.PlayerShipInput");   // #250: IMGUI is drawn inside the render pipeline
+            HudRoot.Unlate(TickHud);
+            if (gauges != null) { gauges.Show(false); bannerLabel.Show(false); }
+        }
+
+        void OnDestroy() { gauges?.RemoveFromHierarchy(); bannerLabel?.RemoveFromHierarchy(); }
+
+        void TickHud()
+        {
+            using var perf = SailingGame.Core.PerfTimer.Measure("HUD.PlayerShipInput");
             // (2026-12-11, the user: «з лівого верхнього кута прибрати всі написи білим — вони все псують») the white
             // help lines (sails, speed, wind, rudder, keys) are gone; the helm, the sail gauge and the duty stay
-            if (WindSystem.Instance == null) return;
+            if (gauges == null)
+            {
+                var layer = HudRoot.Layer(HudLayer.Bottom);
+                if (layer == null) return;
+                gauges = new HudShape(layer, "Helm and sails");
+                bannerLabel = Ui.Text(layer, 16, true, TextAnchor.MiddleCenter);
+            }
+            bool shown = WindSystem.Instance != null;
+            gauges.Show(shown);
+            if (!shown) { bannerLabel.Show(false); return; }
+            gauges.Clear();
             DrawHelm();
             DrawSailGauge();
+            gauges.Done();
             DrawDuty();
         }
     }

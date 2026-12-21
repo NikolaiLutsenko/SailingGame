@@ -382,7 +382,6 @@ namespace SailingGame.AI
         readonly int[] volleysBySide = new int[2];
         float sumDist, sumChance, sumInterval, lastVolleyAt = -1f, battleStart;
         bool summaryLogged;
-        GUIStyle style, struckStyle;
 
         // ------------------------------------------------------------------ life
 
@@ -1109,6 +1108,7 @@ namespace SailingGame.AI
             CannonballSystem.VolleyLanded -= OnVolleyLandedForCalibration;
             BattleRecorder.MoveScored -= OnMoveScored;
             All.Remove(this);
+            HideHud();
             LogSummary("disabled");
         }
 
@@ -7278,47 +7278,56 @@ namespace SailingGame.AI
         ShipTeam lineTarget;
         int lineRange;
         string line;
-        readonly GUIContent lineShown = new GUIContent();
+        UnityEngine.UIElements.Label lineLabel;   // #293: the line, an element of the HUD (UI Toolkit)
 
-        /// <summary>The bot's line under her panel, or that she has struck (ShipsHud, the GUI's repaint).</summary>
-        public void DrawHud(Camera cam)
+        /// <summary>The bot's line under her panel, or that she has struck — for the ship in focus only (ShipsHud, every frame after the camera).</summary>
+        public void UpdateHud(Camera cam)
         {
-            if (cam == null) return;
             bool struck = mode == Mode.Struck;
-            if (!struck && (!showDebug || passive || (damage != null && !damage.InFocus))) return;
-            float x, y;
-            // Under the ship's status panel, if it is shown (the picked enemy's is in the lower-right corner, #220)
-            if (damage != null && !float.IsNaN(damage.StatusBottom)) { x = damage.StatusCenterX; y = damage.StatusBottom + 2f; }
-            else
+            // #293: only for the ship in focus (the user 2026-12-21: no texts over the ships not in focus), under her panel
+            bool shown = cam != null && (damage == null || damage.InFocus) && (struck || (showDebug && !passive));
+            float x = 0f, y = 0f;
+            if (shown)
             {
-                Vector3 sp = cam.WorldToScreenPoint(transform.position - Vector3.up * 3f);
-                if (sp.z <= 0f) return;
-                x = sp.x; y = Screen.height - sp.y;
+                // Under the ship's status panel, if it is shown (the picked enemy's is in the lower-right corner, #220)
+                if (damage != null && !float.IsNaN(damage.StatusBottom)) { x = damage.StatusCenterX; y = damage.StatusBottom + 2f; }
+                else
+                {
+                    Vector3 sp = cam.WorldToScreenPoint(transform.position - Vector3.up * 3f);
+                    if (sp.z <= 0f) shown = false;
+                    x = sp.x; y = Screen.height - sp.y;
+                }
             }
+            if (lineLabel == null)
+            {
+                if (!shown) return;
+                lineLabel = SailingGame.UI.Toolkit.Ui.Text(SailingGame.UI.Toolkit.HudRoot.Layer(SailingGame.UI.Toolkit.HudLayer.Ships), 13, false, TextAnchor.UpperCenter, "Bot line " + name);
+                if (lineLabel == null) return;
+            }
+            SailingGame.UI.Toolkit.Ui.Show(lineLabel, shown);
+            if (!shown) return;
             if (struck)
             {
-                if (struckStyle == null)
-                {
-                    struckStyle = new GUIStyle(GUI.skin.label) { fontSize = 18, fontStyle = FontStyle.Bold, alignment = TextAnchor.UpperCenter };
-                    struckStyle.normal.textColor = new Color(1f, 0.85f, 0.4f);
-                }
-                SailingGame.UI.HudBatch.Label(new Rect(x - 150f, y, 300f, 26f), SailingGame.UI.HudText.Of("STRUCK HER COLOURS"), struckStyle);
+                SailingGame.UI.Toolkit.Ui.Place(lineLabel, new Rect(x - 150f, y, 300f, 26f));
+                SailingGame.UI.Toolkit.Ui.Size(lineLabel, 18);
+                lineLabel.style.unityFontStyleAndWeight = FontStyle.Bold;
+                SailingGame.UI.Toolkit.Ui.Set(lineLabel, "STRUCK HER COLOURS", new Color(1f, 0.85f, 0.4f));
                 return;
-            }
-            if (style == null)
-            {
-                style = new GUIStyle(GUI.skin.label) { fontSize = 13, alignment = TextAnchor.UpperCenter };
-                style.normal.textColor = new Color(1f, 1f, 1f, 0.85f);
             }
             int range = target != null ? Mathf.RoundToInt(Flat(target.transform.position - transform.position).magnitude) : -1;
             if (line == null || mode != lineMode || ammo != lineAmmo || target != lineTarget || range != lineRange)
             {
                 lineMode = mode; lineAmmo = ammo; lineTarget = target; lineRange = range;
                 line = $"{mode} · {ammo}" + (target != null ? $" → {target.name} {range} m" : "");
-                lineShown.text = line;
             }
-            SailingGame.UI.HudBatch.Flush();
-            GUI.Label(new Rect(x - 200f, y, 400f, 22f), lineShown, style);
+            SailingGame.UI.Toolkit.Ui.Place(lineLabel, new Rect(x - 200f, y, 400f, 22f));
+            SailingGame.UI.Toolkit.Ui.Size(lineLabel, 13);
+            lineLabel.style.unityFontStyleAndWeight = FontStyle.Normal;
+            SailingGame.UI.Toolkit.Ui.Set(lineLabel, line, new Color(1f, 1f, 1f, 0.85f));
         }
+
+        void HideHud() { if (lineLabel != null) SailingGame.UI.Toolkit.Ui.Show(lineLabel, false); }
+
+        void OnDestroy() { if (lineLabel != null) { lineLabel.RemoveFromHierarchy(); lineLabel = null; } }
     }
 }

@@ -157,6 +157,9 @@ CLAUDE.local.md
 /SailingGame/Assets/_Project/Generated.meta
 /SailingGame/Assets/_Project/Generated/BuildQuality/
 /SailingGame/Assets/_Project/Generated/BuildQuality.meta
+# The HUD's PanelSettings, holding UI Toolkit's shaders for the build (HudPanelBuilder, PerfBuild; #293)
+/SailingGame/Assets/_Project/Generated/Resources/
+/SailingGame/Assets/_Project/Generated/Resources.meta
 # Materials: GraphicsTestSceneBuilder, ShipSurfaceBuilder, SailRigBuilder, IslandArtBuilder (CreateBatch)
 /SailingGame/Assets/_Project/Materials/*.mat
 /SailingGame/Assets/_Project/Materials/*.mat.meta

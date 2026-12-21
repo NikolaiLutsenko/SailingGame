@@ -66,7 +66,7 @@ namespace SailingGame.UI
         /// right; the height from <see cref="Height"/>); <paramref name="upperDeckOnTop"/> — the upper deck's row on top
         /// (the side drawn over the plan), else at the bottom (the side under it); <paramref name="fireSide"/> — a thin
         /// yellow frame round it (the side LMB fires).</summary>
-        public static void Draw(ShipCannons guns, Broadside side, Rect r, float gap, float maxCell, bool upperDeckOnTop, bool fireSide)
+        public static void Draw(SailingGame.UI.Toolkit.HudShape to, ShipCannons guns, Broadside side, Rect r, float gap, float maxCell, bool upperDeckOnTop, bool fireSide)
         {
             if (Looks.Off || guns == null || side == Broadside.Other) return;
             var l = Get(guns);
@@ -77,10 +77,10 @@ namespace SailingGame.UI
             if (fireSide)
             {
                 float fx = x0 - FramePad, fy = top - FramePad, fw = Mathf.Round(r.width) + 2f * FramePad, fh = h + 2f * FramePad;
-                Fill(fx, fy, fw, 1f, FrameColor);
-                Fill(fx, fy + fh - 1f, fw, 1f, FrameColor);
-                Fill(fx, fy + 1f, 1f, fh - 2f, FrameColor);
-                Fill(fx + fw - 1f, fy + 1f, 1f, fh - 2f, FrameColor);
+                Fill(to, fx, fy, fw, 1f, FrameColor);
+                Fill(to, fx, fy + fh - 1f, fw, 1f, FrameColor);
+                Fill(to, fx, fy + 1f, 1f, fh - 2f, FrameColor);
+                Fill(to, fx + fw - 1f, fy + 1f, 1f, fh - 2f, FrameColor);
             }
             // Each gun on the column nearest its place, the columns spread over her side: a row's guns are a column or
             // more apart, so the gaps always show
@@ -90,34 +90,33 @@ namespace SailingGame.UI
             foreach (var slot in l.slots[s])
             {
                 int col = Mathf.FloorToInt(slot.u * last + 0.5f), row = upperDeckOnTop ? slot.row : rows - 1 - slot.row;
-                Square(guns, slot.gun, x0 + Mathf.Round((last - col) * step), top + row * (cell + gap), cell, slot.gun == chosen);
+                Square(to, guns, slot.gun, x0 + Mathf.Round((last - col) * step), top + row * (cell + gap), cell, slot.gun == chosen);
             }
-            HudMesh.Flush();
         }
 
-        static void Square(ShipCannons guns, int gun, float x, float y, float c, bool chosen = false)
+        static void Square(SailingGame.UI.Toolkit.HudShape to, ShipCannons guns, int gun, float x, float y, float c, bool chosen = false)
         {
-            Fill(x - 1f, y - 1f, c + 2f, c + 2f, BackColor);   // each square its own dark edge: empty slots stay clear
-            if (guns.IsDestroyed(gun)) { Fill(x, y, c, c, WreckColor); return; }
-            if (guns.IsDrowned(gun)) { Fill(x, y, c, c, DrownColor); return; }
+            Fill(to, x - 1f, y - 1f, c + 2f, c + 2f, BackColor);   // each square its own dark edge: empty slots stay clear
+            if (guns.IsDestroyed(gun)) { Fill(to, x, y, c, c, WreckColor); return; }
+            if (guns.IsDrowned(gun)) { Fill(to, x, y, c, c, DrownColor); return; }
             float load = guns.GunLoad(gun);
             if (load >= 1f)
             {
                 // The outline inside the square: the gaps stay. The picked gun (LMB fires it next): a white one, 2 px, blinking
                 float edge = chosen && c >= 6f ? 2f : 1f;
                 bool lit = chosen && Mathf.Repeat(Time.unscaledTime * 2.5f, 1f) < 0.5f;   // blinks (user 2026-12-14: hard to see)
-                Fill(x, y, c, c, lit ? ChosenColor : chosen ? LoadedColor : OutlineColor);
-                Fill(x + edge, y + edge, c - 2f * edge, c - 2f * edge, LoadedColor);
+                Fill(to, x, y, c, c, lit ? ChosenColor : chosen ? LoadedColor : OutlineColor);
+                Fill(to, x + edge, y + edge, c - 2f * edge, c - 2f * edge, LoadedColor);
                 return;
             }
-            Fill(x, y, c, c, EmptyColor);
+            Fill(to, x, y, c, c, EmptyColor);
             float f = Mathf.Round(c * Mathf.Clamp01(load));
-            Fill(x, y + c - f, c, f, LoadedColor);
+            Fill(to, x, y + c - f, c, f, LoadedColor);
         }
 
-        // #250: a side's squares go out as one mesh (HudMesh), not a GUI.DrawTexture each (two or three a gun, some 300 a
-        // frame on a ship of the line: 0.4 ms of the main thread in the HUD)
-        static void Fill(float x, float y, float w, float h, Color c) => HudMesh.Fill(x, y, w, h, c);
+        // #250: a side's squares go out as one mesh with the panel (#293: the panel's HudShape), not a GUI.DrawTexture each
+        // (two or three a gun, some 300 a frame on a ship of the line: 0.4 ms of the main thread in the HUD)
+        static void Fill(SailingGame.UI.Toolkit.HudShape to, float x, float y, float w, float h, Color c) => ShipStatusPanel.Fill(to, x, y, w, h, c);
 
         /// <summary>The ship's guns laid out once (they don't move on the hull); again if their number changes.</summary>
         static Layout Get(ShipCannons guns)

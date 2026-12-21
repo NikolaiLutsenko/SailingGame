@@ -1,5 +1,6 @@
 using SailingGame.Combat;
 using SailingGame.Ship;
+using SailingGame.UI.Toolkit;
 using UnityEngine;
 
 namespace SailingGame.UI
@@ -10,6 +11,7 @@ namespace SailingGame.UI
     /// hold will drop the pick), and a frame grows out of the enemy's hull (mostly upwards), brightening, a little
     /// past her size. When the pick takes, the frame snaps in to her size — locked. Dropping the pick: her frame
     /// shrinks back into her hull and fades.
+    /// #293: a mesh of UI Toolkit (HudShape), made anew each frame while something shows (it follows the ship), empty otherwise.
     /// </summary>
     [RequireComponent(typeof(TargetSelector))]
     public class TargetingHud : MonoBehaviour
@@ -42,6 +44,7 @@ namespace SailingGame.UI
         TargetSelector selector;
         ShipTeam locked;
         float sinceLock = 99f;
+        HudShape shape;
 
         void Awake()
         {
@@ -61,11 +64,33 @@ namespace SailingGame.UI
             sinceLock += Time.unscaledDeltaTime;
         }
 
-        void OnGUI()
+        void OnEnable() => HudRoot.Late(Tick);
+
+        void OnDisable()
         {
-            using var hud = SailingGame.UI.HudBatch.Scope();
-            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.TargetingHud");   // #250: IMGUI is drawn inside the render pipeline
-            if (Event.current.type != EventType.Repaint) return;
+            HudRoot.Unlate(Tick);
+            if (shape != null && !shape.Empty) { shape.Clear(); shape.Done(); }
+        }
+
+        void OnDestroy() => shape?.RemoveFromHierarchy();
+
+        void Tick()
+        {
+            using var perf = SailingGame.Core.PerfTimer.Measure("HUD.TargetingHud");
+            if (shape == null)
+            {
+                var layer = HudRoot.Layer(HudLayer.Aim);
+                if (layer == null) return;
+                shape = new HudShape(layer, "Targeting");
+            }
+            bool had = !shape.Empty;
+            shape.Clear();
+            Draw();
+            if (had || !shape.Empty) shape.Done();
+        }
+
+        void Draw()
+        {
             var cam = Camera.main;
             if (cam == null) return;
 
@@ -97,8 +122,6 @@ namespace SailingGame.UI
         /// <summary>A solid ring at a screen point (pixels from the bottom-left), filled clockwise from the top.</summary>
         void CursorRing(Vector2 at, float fill)
         {
-            var tex = Texture2D.whiteTexture;
-            var old = GUI.color;
             float y = Screen.height - at.y;
             int on = Mathf.RoundToInt(Mathf.Clamp01(fill) * RingSegments);
             Color track = new Color(color.r, color.g, color.b, color.a * ringTrack);
@@ -106,11 +129,9 @@ namespace SailingGame.UI
             {
                 // Clockwise on the screen from 12 o'clock (GUI y grows downwards)
                 float a = i / (float)RingSegments * Mathf.PI * 2f - Mathf.PI * 0.5f;
-                GUI.color = i < on ? color : track;
-                SailingGame.UI.HudBatch.Texture(new Rect(at.x + Mathf.Cos(a) * ringRadius - ringWidth * 0.5f,
-                                         y + Mathf.Sin(a) * ringRadius - ringWidth * 0.5f, ringWidth, ringWidth), tex);
+                shape.Fill(new Rect(at.x + Mathf.Cos(a) * ringRadius - ringWidth * 0.5f,
+                                    y + Mathf.Sin(a) * ringRadius - ringWidth * 0.5f, ringWidth, ringWidth), i < on ? color : track);
             }
-            GUI.color = old;
         }
 
         /// <summary>
@@ -124,17 +145,15 @@ namespace SailingGame.UI
             float left = box.xMin - framePad, right = box.xMax + framePad;
             float top = Screen.height - box.yMax - framePad, bottom = Screen.height - box.yMin + framePad;
             float px = (left + right) * 0.5f, py = Mathf.Lerp(bottom, top, growFrom);
-            Rect r = Rect.MinMaxRect(px + (left - px) * scale, py + (top - py) * scale,
-                                     px + (right - px) * scale, py + (bottom - py) * scale);
+            // whole pixels: a frame that has not moved by one is the same mesh, and UI Toolkit is not asked to draw it anew (#293)
+            Rect r = Rect.MinMaxRect(Mathf.Round(px + (left - px) * scale), Mathf.Round(py + (top - py) * scale),
+                                     Mathf.Round(px + (right - px) * scale), Mathf.Round(py + (bottom - py) * scale));
             float arm = Mathf.Clamp(Mathf.Min(r.width, r.height) * 0.18f, 4f, 26f), w = 2f;
-            var tex = Texture2D.whiteTexture;
-            var old = GUI.color;
-            GUI.color = new Color(color.r, color.g, color.b, color.a * Mathf.Clamp01(alpha));
-            SailingGame.UI.HudBatch.Texture(new Rect(r.xMin, r.yMin, arm, w), tex); SailingGame.UI.HudBatch.Texture(new Rect(r.xMin, r.yMin, w, arm), tex);
-            SailingGame.UI.HudBatch.Texture(new Rect(r.xMax - arm, r.yMin, arm, w), tex); SailingGame.UI.HudBatch.Texture(new Rect(r.xMax - w, r.yMin, w, arm), tex);
-            SailingGame.UI.HudBatch.Texture(new Rect(r.xMin, r.yMax - w, arm, w), tex); SailingGame.UI.HudBatch.Texture(new Rect(r.xMin, r.yMax - arm, w, arm), tex);
-            SailingGame.UI.HudBatch.Texture(new Rect(r.xMax - arm, r.yMax - w, arm, w), tex); SailingGame.UI.HudBatch.Texture(new Rect(r.xMax - w, r.yMax - arm, w, arm), tex);
-            GUI.color = old;
+            var c = new Color(color.r, color.g, color.b, color.a * Mathf.Clamp01(alpha));
+            shape.Fill(new Rect(r.xMin, r.yMin, arm, w), c); shape.Fill(new Rect(r.xMin, r.yMin, w, arm), c);
+            shape.Fill(new Rect(r.xMax - arm, r.yMin, arm, w), c); shape.Fill(new Rect(r.xMax - w, r.yMin, w, arm), c);
+            shape.Fill(new Rect(r.xMin, r.yMax - w, arm, w), c); shape.Fill(new Rect(r.xMin, r.yMax - arm, w, arm), c);
+            shape.Fill(new Rect(r.xMax - arm, r.yMax - w, arm, w), c); shape.Fill(new Rect(r.xMax - w, r.yMax - arm, w, arm), c);
         }
     }
 }

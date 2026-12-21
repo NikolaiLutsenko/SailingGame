@@ -1,5 +1,8 @@
+using System.Collections.Generic;
 using SailingGame.Ship;
+using SailingGame.UI.Toolkit;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace SailingGame.UI
 {
@@ -26,7 +29,9 @@ namespace SailingGame.UI
         readonly Texture2D[] picture = new Texture2D[2];
         readonly Nation?[] pictureOf = new Nation?[2];
         bool shown;
-        GUIStyle number, vs;
+        HudShape cloth;
+        readonly Label[] number = new Label[2];
+        Label vs;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Create()
@@ -79,24 +84,51 @@ namespace SailingGame.UI
 
         /// <summary>One steady breeze for the HUD's flags, whatever the battle's wind: 1.2 waves a second, amplitude 6% of the flag.</summary>
         const float WavesPerSecond = 1.2f, Amplitude = 0.06f;
-        Material material;
 
-        void OnDestroy() { if (material != null) Destroy(material); if (mesh != null) Destroy(mesh); }
+        /// <summary>The flags' wave is drawn anew this many times a second (#293).</summary>
+        const float Pace = 30f;
+        float next;
+        int paceHeight;
 
-        void OnGUI()
+        void OnEnable() => HudRoot.Late(Tick);
+
+        void OnDisable()
         {
-            using var hud = SailingGame.UI.HudBatch.Scope();
-            using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.TeamFlagsHud");   // #250: IMGUI is drawn inside the render pipeline
-            if (!shown || Event.current.type != EventType.Repaint) return;
+            HudRoot.Unlate(Tick);
+            Show(false);
+        }
+
+        void Show(bool on)
+        {
+            if (cloth == null) return;
+            cloth.Show(on); vs.Show(on); number[0].Show(on); number[1].Show(on);
+        }
+
+        /// <summary>#293: the flags as a mesh of UI Toolkit (made anew 30 times a second: the cloth waves), the numbers and "VS"
+        /// texts with an outline of their own.</summary>
+        void Tick()
+        {
+            using var perf = SailingGame.Core.PerfTimer.Measure("HUD.TeamFlagsHud");
+            if (cloth == null)
+            {
+                if (!shown) return;
+                var layer = HudRoot.Layer(HudLayer.Flags);
+                if (layer == null) return;
+                cloth = new HudShape(layer, "Team flags");
+                for (int t = 0; t < 2; t++) number[t] = Ui.Text(layer, 36, true, TextAnchor.MiddleCenter);
+                vs = Ui.Text(layer, 16, true, TextAnchor.MiddleCenter);
+            }
+            Show(shown);
+            if (!shown) return;
+            // #293: the cloth and the numbers on it waved anew Pace times a second, not every frame
+            if (Time.unscaledTime < next && Screen.height == paceHeight) return;
+            next = Time.unscaledTime + 1f / Pace;
+            paceHeight = Screen.height;
             float u = Mathf.Max(1f, Screen.height / 1080f);
             float w = FlagW * u, h = FlagH * u, top = Top * u;
-            number ??= new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, clipping = TextClipping.Overflow };
-            vs ??= new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-            vs.fontSize = Mathf.RoundToInt(16f * u);
-
             float cx = Screen.width * 0.5f, gap = Between * u * 0.5f;
-            var old = GUI.color;
             float amp = h * Amplitude;
+            cloth.Clear();
             for (int t = 0; t < 2; t++)
             {
                 var r = new Rect(t == 0 ? cx - gap - w : cx + gap, top, w, h);
@@ -104,11 +136,12 @@ namespace SailingGame.UI
                 DrawFlag(r, picture[t], amp, seed, u);
                 // the number on the flag, moving with the cloth at its middle
                 float dy = Wave(0.5f, 0.5f, amp, seed, out _);
-                DrawNumber(new Rect(r.x, r.y + dy, w, h), t, u);
+                DrawNumber(number[t], new Rect(r.x, r.y + dy, w, h), t, u);
             }
-            GUI.color = Color.white;
-            Outlined(new Rect(cx - gap, top, gap * 2f, h), HudText.Of("VS"), vs, new Color(1f, 1f, 1f, 0.85f), u, 1f);
-            GUI.color = old;
+            cloth.Done();
+            vs.Size(Mathf.RoundToInt(16f * u));
+            vs.Place(new Rect(cx - gap, top, gap * 2f, h));
+            Outlined(vs, "VS", new Color(1f, 1f, 1f, 0.85f), u, 1f);
             Bottom = top + h + amp + 4f * u;
         }
 
@@ -127,100 +160,47 @@ namespace SailingGame.UI
         const int Cols = 28, Rows = 6;
 
         /// <summary>
-        /// The flag as a grid of quads (not pixel-snapped strips): a shadow, a dark edge, then the cloth. One mesh of
-        /// (Cols + 1) × (Rows + 1) points, its wave taken once a point and drawn three times (#250: the wave taken for
-        /// every corner of every quad of every pass and sent through GL a vertex at a time cost 0.72 ms a frame).
+        /// The flag as a grid of quads (not pixel-snapped strips): a shadow, a dark edge, then the cloth. One grid of
+        /// (Cols + 1) × (Rows + 1) points, its wave taken once a point and put in three times (#250: the wave taken for
+        /// every corner of every quad of every pass cost 0.72 ms a frame).
         /// </summary>
-        Mesh mesh;
-        Vector3[] points;
-        Color[] lights;
+        readonly List<Vector2> points = new List<Vector2>((Cols + 1) * (Rows + 1));
+        readonly List<Color> lights = new List<Color>((Cols + 1) * (Rows + 1));
 
         void DrawFlag(Rect r, Texture2D tex, float amp, float seed, float u)
         {
-            if (material == null)
-            {
-                var shader = Shader.Find("UI/Default");
-                if (shader == null) return;
-                material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
-            }
             int across = Cols + 1, down = Rows + 1;
-            if (mesh == null)
-            {
-                mesh = new Mesh { name = "TeamFlagsHud", hideFlags = HideFlags.HideAndDontSave };
-                mesh.MarkDynamic();
-                points = new Vector3[across * down];
-                lights = new Color[across * down];
-                var uv = new Vector2[across * down];
-                var quads = new int[Cols * Rows * 6];
-                for (int i = 0; i < across; i++)
-                    for (int j = 0; j < down; j++)
-                        uv[i * down + j] = new Vector2((float)i / Cols, 1f - (float)j / Rows);
-                int q = 0;
-                for (int i = 0; i < Cols; i++)
-                    for (int j = 0; j < Rows; j++)
-                    {
-                        int a = i * down + j, b = a + down, c = b + 1, d = a + 1;
-                        quads[q++] = a; quads[q++] = b; quads[q++] = c;
-                        quads[q++] = a; quads[q++] = c; quads[q++] = d;
-                    }
-                mesh.vertices = points;
-                mesh.uv = uv;
-                mesh.triangles = quads;
-            }
+            points.Clear(); lights.Clear();
             for (int i = 0; i < across; i++)
                 for (int j = 0; j < down; j++)
                 {
                     float s = (float)i / Cols, v = (float)j / Rows;
                     float dy = Wave(s, v, amp, seed, out float light);
-                    points[i * down + j] = new Vector3(r.x + s * r.width, r.y + v * r.height + dy, 0f);
-                    lights[i * down + j] = new Color(light, light, light, 1f);
+                    points.Add(new Vector2(r.x + s * r.width, r.y + v * r.height + dy));
+                    lights.Add(new Color(light, light, light, 1f));
                 }
-            mesh.SetVertices(points);
-            mesh.SetColors(lights);
-
-            GL.PushMatrix();
-            GL.LoadPixelMatrix(0f, Screen.width, Screen.height, 0f);   // y down, as the GUI
-            for (int pass = 0; pass < 3; pass++)
-            {
-                material.mainTexture = pass == 2 && tex != null ? tex : Texture2D.whiteTexture;
-                material.color = pass == 0 ? new Color(0f, 0f, 0f, 0.35f) : pass == 1 ? new Color(0f, 0f, 0f, 0.6f) : Color.white;
-                material.SetPass(0);
-                Matrix4x4 m = Matrix4x4.identity;
-                if (pass == 0) m = Matrix4x4.Translate(new Vector3(2f * u, 3f * u, 0f));
-                else if (pass == 1)
-                {
-                    // the edge: a pixel past the cloth all round — the same cloth a little bigger about its middle
-                    var mid = new Vector3(r.center.x, r.center.y, 0f);
-                    var grow = new Vector3((r.width + 2f * u) / r.width, (r.height + 2f * u) / r.height, 1f);
-                    m = Matrix4x4.Translate(mid) * Matrix4x4.Scale(grow) * Matrix4x4.Translate(-mid);
-                }
-                Graphics.DrawMeshNow(mesh, m);
-            }
-            GL.PopMatrix();
+            // the edge: a pixel past the cloth all round — the same cloth a little bigger about its middle
+            var grow = new Vector2((r.width + 2f * u) / r.width, (r.height + 2f * u) / r.height);
+            cloth.Grid(points, lights, across, down, null, new Color(0f, 0f, 0f, 0.35f), new Vector2(2f * u, 3f * u), Vector2.one, r.center);
+            cloth.Grid(points, lights, across, down, null, new Color(0f, 0f, 0f, 0.6f), Vector2.zero, grow, r.center);
+            cloth.Grid(points, lights, across, down, tex, Color.white, Vector2.zero, Vector2.one, r.center);
         }
 
-        void DrawNumber(Rect r, int t, float u)
+        void DrawNumber(Label l, Rect r, int t, float u)
         {
             float since = Time.unscaledTime - redSince[t];
             float red = since < RedTime ? 1f : since < RedTime + FadeTime ? 1f - (since - RedTime) / FadeTime : 0f;
             float pop = since < PopTime ? 1f + 0.35f * (1f - since / PopTime) : 1f;
-            number.fontSize = Mathf.RoundToInt(36f * u * pop);
-            Outlined(r, HudText.Num("", alive[t]), number, Color.Lerp(Color.white, Red, red), u, 2f);
+            l.Size(Mathf.RoundToInt(36f * u * pop));
+            l.Place(r);
+            Outlined(l, HudText.Num("", alive[t]).text, Color.Lerp(Color.white, Red, red), u, 2f);
         }
 
-        /// <summary>Text with a dark edge all round (eight copies under it), readable on any flag.</summary>
-        static void Outlined(Rect r, GUIContent text, GUIStyle style, Color c, float u, float edge)
+        /// <summary>Text with a dark edge all round, readable on any flag.</summary>
+        static void Outlined(Label l, string text, Color c, float u, float edge)
         {
-            GUI.color = Color.white;
-            style.normal.textColor = new Color(0.03f, 0.04f, 0.07f, 0.92f * c.a);
-            float e = edge * u;
-            for (int k = 0; k < 8; k++)
-            {
-                float a = k * Mathf.PI * 0.25f;
-                SailingGame.UI.HudBatch.Label(new Rect(r.x + Mathf.Cos(a) * e, r.y + Mathf.Sin(a) * e, r.width, r.height), text, style);
-            }
-            style.normal.textColor = c;
-            SailingGame.UI.HudBatch.Label(r, text, style);
+            l.Set(text, c);
+            l.Outline(edge * u, new Color(0.03f, 0.04f, 0.07f, 0.92f * c.a));
         }
     }
 }
