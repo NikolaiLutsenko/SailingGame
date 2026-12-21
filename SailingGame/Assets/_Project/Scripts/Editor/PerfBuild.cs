@@ -1,6 +1,7 @@
 using System.IO;
 using SailingGame.Core;
 using UnityEditor;
+using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEngine;
 
@@ -29,19 +30,27 @@ namespace SailingGame.EditorTools
         public static void BuildScripts() =>
             Build(GraphicsTestSceneBuilder.GameScenePath, "Builds/Game", "SailingGame → Create Game Scene", false, true);
 
+        [MenuItem("SailingGame/Build Game (Mono)")]
+        public static void BuildMono() =>
+            Build(GraphicsTestSceneBuilder.GameScenePath, "Builds/GameMono", "SailingGame → Create Game Scene", false, false, mono: true);
+
+        [MenuItem("SailingGame/Build Scripts Only (Mono)")]
+        public static void BuildMonoScripts() =>
+            Build(GraphicsTestSceneBuilder.GameScenePath, "Builds/GameMono", "SailingGame → Create Game Scene", false, true, mono: true);
+
         [MenuItem("SailingGame/Build Shader Diagnostics")]
         public static void BuildShaderDiagnostics() =>
             Build(GraphicsTestSceneBuilder.GameScenePath, ShaderDiagnosticsDir, "SailingGame → Create Game Scene", true, false, true);
 
         /// <summary>
         /// From the command line (editor closed): Unity.exe -batchmode -quit -projectPath … -executeMethod
-        /// SailingGame.EditorTools.PerfBuild.BuildBatch [-dev] [-scripts] [-quality medium|above-medium|high|low|presets]
+        /// SailingGame.EditorTools.PerfBuild.BuildBatch [-mono | -il2cpp] [-dev] [-scripts]
+        /// [-quality medium|above-medium|high|low|presets]
         /// [-shaderDiagnostics | -shaderPresetCheck]. Quality restrictions apply to release data builds.
         /// -shaderDiagnostics builds a development player and exports its shader variant matrix.
         /// -dev builds a development build into Builds/GameDev (the
         /// GPU timers of CloudGpuTimers work only there). Exits with 1 on failure.
-        /// Every build is IL2CPP (ProjectSettings, #250: about 1.6 times the FPS of Mono in a fleet battle); it needs the
-        /// C++ build tools of Visual Studio.
+        /// IL2CPP is the default. Mono puts its player in Builds/GameMono or Builds/GameDevMono.
         /// </summary>
         public static void BuildBatch()
         {
@@ -50,6 +59,13 @@ namespace SailingGame.EditorTools
             bool shaderDiagnostics = shaderPresetCheck || System.Array.IndexOf(args, "-shaderDiagnostics") >= 0;
             bool dev = shaderDiagnostics || System.Array.IndexOf(args, "-dev") >= 0;
             bool scriptsOnly = System.Array.IndexOf(args, "-scripts") >= 0;
+            bool mono = System.Array.IndexOf(args, "-mono") >= 0;
+            if (mono && System.Array.IndexOf(args, "-il2cpp") >= 0)
+            {
+                Debug.LogError("Choose either -mono or -il2cpp.");
+                EditorApplication.Exit(1);
+                return;
+            }
             int qualityArg = System.Array.IndexOf(args, "-quality");
             int buildQuality = GraphicsPresets.Free;
             if (qualityArg >= 0)
@@ -72,13 +88,15 @@ namespace SailingGame.EditorTools
             }
 
             string outputDir = shaderPresetCheck ? ShaderPresetCheckDir : shaderDiagnostics ? ShaderDiagnosticsDir : dev ? "Builds/GameDev" : "Builds/Game";
+            if (mono) outputDir += "Mono";
             bool ok = Build(GraphicsTestSceneBuilder.GameScenePath, outputDir, "SailingGame → Create Game Scene", dev, scriptsOnly,
-                shaderDiagnostics, shaderPresetCheck, buildQuality);
+                shaderDiagnostics, shaderPresetCheck, buildQuality, mono);
             EditorApplication.Exit(ok ? 0 : 1);
         }
 
         static bool Build(string scenePath, string outputDir, string createMenu, bool dev, bool scriptsOnly,
-            bool shaderDiagnostics = false, bool shaderPresetCheck = false, int buildQuality = GraphicsPresets.Free)
+            bool shaderDiagnostics = false, bool shaderPresetCheck = false, int buildQuality = GraphicsPresets.Free,
+            bool mono = false)
         {
             if (EditorApplication.isPlaying)
             {
@@ -102,8 +120,10 @@ namespace SailingGame.EditorTools
             }
 
             // A Mono build of before #250 in the folder: its code cannot be patched, and its files must not stay beside the new ones
-            string mono = Path.Combine(Path.GetDirectoryName(exe), "MonoBleedingEdge");
-            if (Directory.Exists(mono))
+            string playerDir = Path.GetDirectoryName(exe);
+            string monoRuntime = Path.Combine(playerDir, "MonoBleedingEdge");
+            string playerData = Path.Combine(playerDir, Path.GetFileNameWithoutExtension(ExeName) + "_Data");
+            if (!mono && Directory.Exists(monoRuntime))
             {
                 if (scriptsOnly)
                 {
@@ -113,14 +133,21 @@ namespace SailingGame.EditorTools
                     return false;
                 }
                 // the player only: battles, replays, captains, quick starts and logs lie beside it and stay
-                Directory.Delete(Path.Combine(Path.GetDirectoryName(exe), Path.GetFileNameWithoutExtension(ExeName) + "_Data"), true);
-                Directory.Delete(mono, true);
+                if (Directory.Exists(playerData)) Directory.Delete(playerData, true);
+                Directory.Delete(monoRuntime, true);
                 Debug.Log($"Build Game: the old Mono player in {Path.GetDirectoryName(exe)} is removed");
             }
 
-            if (scriptsOnly && !File.Exists(exe))
+            string playerCode = mono ? Path.Combine(playerData, "Managed", "Assembly-CSharp.dll")
+                : Path.Combine(playerDir, "GameAssembly.dll");
+            if (mono && File.Exists(Path.Combine(playerDir, "GameAssembly.dll")))
             {
-                string msg = $"Build Scripts Only: no {exe}. Run Build Game first.";
+                Debug.LogError($"Build Game (Mono): {playerDir} contains an IL2CPP player. Use a separate Mono output folder.");
+                return false;
+            }
+            if (scriptsOnly && (!File.Exists(exe) || !File.Exists(playerCode)))
+            {
+                string msg = $"Build Scripts Only: no complete player in {playerDir}. Run a data build with the same backend first.";
                 if (Application.isBatchMode) Debug.LogError(msg);
                 else EditorUtility.DisplayDialog("Build Scripts Only", msg, "OK");
                 return false;
@@ -170,8 +197,21 @@ namespace SailingGame.EditorTools
                     ? new[] { "SAILINGGAME_SHADER_DIAGNOSTICS", "SAILINGGAME_SHADER_PRESET_CHECK" }
                     : new[] { "SAILINGGAME_SHADER_DIAGNOSTICS" };
             }
-            var report = shaderDiagnostics ? ShaderVariantBuildReport.Build(options, shaderPresetCheck)
-                : ShaderVariantBuildReport.BuildQualityPlayer(options, buildQuality);
+            var target = NamedBuildTarget.Standalone;
+            var backend = mono ? ScriptingImplementation.Mono2x : ScriptingImplementation.IL2CPP;
+            var previousBackend = PlayerSettings.GetScriptingBackend(target);
+            BuildReport report;
+            try
+            {
+                if (previousBackend != backend) PlayerSettings.SetScriptingBackend(target, backend);
+                Debug.Log($"[Build Backend] {backend}: {options.locationPathName}");
+                report = shaderDiagnostics ? ShaderVariantBuildReport.Build(options, shaderPresetCheck)
+                    : ShaderVariantBuildReport.BuildQualityPlayer(options, buildQuality);
+            }
+            finally
+            {
+                if (previousBackend != backend) PlayerSettings.SetScriptingBackend(target, previousBackend);
+            }
             var summary = report.summary;
             if (summary.result == BuildResult.Succeeded)
             {
@@ -202,13 +242,13 @@ namespace SailingGame.EditorTools
         }
 
         /// <summary>
-        /// The newest pipeline-state list recorded with -tracePso (Builds/Game/PSO or Builds/GameDev/PSO) into
+        /// The newest pipeline-state list recorded with -tracePso in a game build into
         /// StreamingAssets/PSO, if newer than the one there: the build warms those states up at start (PsoCache, M15.8).
         /// </summary>
         static void ShipPsoList(string projectRoot)
         {
             string shipDir = Path.Combine(Application.dataPath, "StreamingAssets", Core.PsoCache.Folder);
-            foreach (string build in new[] { "Builds/Game", "Builds/GameDev" })
+            foreach (string build in new[] { "Builds/Game", "Builds/GameDev", "Builds/GameMono", "Builds/GameDevMono" })
             {
                 string dir = Path.Combine(projectRoot, build, Core.PsoCache.Folder);
                 if (!Directory.Exists(dir)) continue;

@@ -9,5 +9,35 @@
     "build": "GameDev",
     "args": [],
     "note": "Візуальна перевірка в dev-білді (Builds/GameDev), коли задача працює в ньому (бенчі, профайлінг): там і збираємо."
+  },
+  "visual-mono": {
+    "kind": "visual",
+    "build": "GameMono",
+    "args": []
+  },
+  "visual-dev-mono": {
+    "kind": "visual",
+    "build": "GameDevMono",
+    "args": []
+  },
+  "perf": {
+    "kind": "perf",
+    "build": "Game",
+    "args": []
+  },
+  "perf-dev": {
+    "kind": "perf",
+    "build": "GameDev",
+    "args": []
+  },
+  "perf-mono": {
+    "kind": "perf",
+    "build": "GameMono",
+    "args": []
+  },
+  "perf-dev-mono": {
+    "kind": "perf",
+    "build": "GameDevMono",
+    "args": []
   }
 }
