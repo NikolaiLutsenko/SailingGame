@@ -14,15 +14,27 @@ namespace SailingGame.World
     {
         public const int Grid = 8, Frame = 96, MaxSlices = 40;   // M19.24: 33 plants (was 18)
         const float Cutout = 0.4f;
-        const int DeepestMip = 3;   // 12 px a frame: deeper and the frames of the atlas run into one another
+        const int DeepestMip = 3;
+        /// <summary>#295: beyond this, m, an impostor shows its one nearest baked view, not three blended (Ryan Brucks'
+        /// octahedral impostors, Fortnite: one frame far away): a third of the texture reads a pixel. A plant there is
+        /// ≈ 25 px tall, a view's step 1–3 px of it.</summary>
+        public const float OneFrameFrom = 1000f;   // 12 px a frame: deeper and the frames of the atlas run into one another
 
         RenderTexture albedo, normal;
         readonly Material capture, draw;
         readonly MaterialPropertyBlock mpb = new MaterialPropertyBlock();
         readonly Vector4[] bounds = new Vector4[MaxSlices];
         GraphicsBuffer buffer;
-        Vector4[] cpu = new Vector4[8192];
+        Vector4[] cpu = new Vector4[8192], sorted = new Vector4[8192];
+        ushort[] band = new ushort[4096];
+        int[] bandCount = new int[Bands + 1];
+        Vector3 eye;
         int count;
+        /// <summary>#295: the far plants are uploaded nearest first, by distance in bands of this many metres (a counting
+        /// sort, no comparisons: the list is remade only on a re-gather). The GPU then rejects a plant hidden behind the
+        /// ones nearer before its pixels are shaded, instead of shading it and painting over it.</summary>
+        const float BandM = 25f;
+        const int Bands = 400;   // 10 km
 
         public bool Ok { get; private set; }
         public int Count => count;
@@ -111,7 +123,7 @@ namespace SailingGame.World
                                 props.SetVector("_BaseMap_ST", new Vector4(sc.x, sc.y, of.x, of.y));
                                 props.SetColor("_BaseColor", src.HasProperty("_BaseColor") ? src.GetColor("_BaseColor") : Color.white);
                                 props.SetFloat("_Cutoff", src.HasProperty("_Cutoff") ? src.GetFloat("_Cutoff") : 0.5f);
-                                props.SetFloat("_Clip", src.IsKeywordEnabled("_ALPHATEST_ON") ? 1f : 0f);
+                                props.SetFloat("_Clip", src.IsKeywordEnabled("_ALPHATEST_ON") || (src.HasProperty("_Leaf") && src.GetFloat("_Leaf") > 0.5f) ? 1f : 0f);   // #295: FloraFoliage marks leaves by _Leaf
                                 props.SetFloat("_Out", pass);
                                 cmd.DrawMesh(mesh, Matrix4x4.identity, capture, sub, 0, props);   // the block is copied here
                             }
@@ -133,18 +145,22 @@ namespace SailingGame.World
             mpb.SetTexture("_ImpNormal", normal);
             mpb.SetVectorArray("_ImpBounds", bounds);
             mpb.SetVector("_ImpParams", new Vector4(Grid, Frame, Cutout, DeepestMip));
+            mpb.SetFloat("_ImpOneFrom", OneFrameFrom);
             // -impostorDebug N: 1 colour unlit, 2 normals, 3 sunlight (checking the bake in a build)
             var args = System.Environment.GetCommandLineArgs();
             for (int a = 0; a + 1 < args.Length; a++)
                 if (args[a] == "-impostorDebug" && float.TryParse(args[a + 1], out float dbg)) mpb.SetFloat("_ImpDebug", dbg);
         }
 
-        public void Begin() => count = 0;
+        public void Begin(Vector3 camera) { count = 0; eye = camera; }
 
         /// <summary>A far plant: its base (world), scale, yaw (degrees) and slice.</summary>
         public void Add(float x, float y, float z, float scale, float yawDeg, int slice)
         {
-            if ((count + 1) * 2 > cpu.Length) System.Array.Resize(ref cpu, cpu.Length * 2);
+            if ((count + 1) * 2 > cpu.Length) { System.Array.Resize(ref cpu, cpu.Length * 2); System.Array.Resize(ref sorted, cpu.Length); }
+            if (count >= band.Length) System.Array.Resize(ref band, band.Length * 2);
+            float dx = x - eye.x, dy = y - eye.y, dz = z - eye.z;
+            band[count] = (ushort)Mathf.Min(Bands, (int)(Mathf.Sqrt(dx * dx + dy * dy + dz * dz) * (1f / BandM)));
             cpu[count * 2] = new Vector4(x, y, z, scale);
             cpu[count * 2 + 1] = new Vector4(yawDeg * Mathf.Deg2Rad, slice, 0f, 0f);
             count++;
@@ -159,7 +175,17 @@ namespace SailingGame.World
                 buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, Mathf.NextPowerOfTwo(count * 2), 16);
                 mpb.SetBuffer("_ImpInst", buffer);
             }
-            buffer.SetData(cpu, 0, 0, count * 2);
+            // counting sort by distance band, nearest first
+            System.Array.Clear(bandCount, 0, bandCount.Length);
+            for (int i = 0; i < count; i++) bandCount[band[i]]++;
+            for (int b = 0, at = 0; b <= Bands; b++) { int c = bandCount[b]; bandCount[b] = at; at += c; }
+            for (int i = 0; i < count; i++)
+            {
+                int to = bandCount[band[i]]++;
+                sorted[to * 2] = cpu[i * 2];
+                sorted[to * 2 + 1] = cpu[i * 2 + 1];
+            }
+            buffer.SetData(sorted, 0, 0, count * 2);
         }
 
         public void Draw(int layer)

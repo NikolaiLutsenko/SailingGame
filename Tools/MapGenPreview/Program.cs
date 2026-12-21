@@ -209,6 +209,73 @@ namespace MapGenPreview
                         Console.WriteLine($"all shores: beach {100f * tb / ta:F0}%  wall {100f * tw / ta:F0}%  islands walled over 70 %: {tn:F0}");
                         return 0;
                     }
+                    case "--biomes":
+                    {
+                        // #295: how much of each island's land is forest, grass, rock, sand — and where the grass lies
+                        // (height over the island's peak, slope), to see why wooded slopes read as lawns
+                        int bs = int.Parse(Next());
+                        var m = ArchipelagoGenerator.Generate(bs, settings);
+                        int res = m.resolution, n = m.islands.Count;
+                        var cnt = new int[n + 1, 8];
+                        var hist = new int[n + 1, 2, 5];   // grass / forest by height band (share of peak, fifths)
+                        for (int j = 1; j < res - 1; j++)
+                            for (int i = 1; i < res - 1; i++)
+                            {
+                                int k = j * res + i;
+                                if (m.height[k] <= 0f) continue;
+                                int o = m.owner != null && m.owner[k] >= 0 ? m.owner[k] : n;
+                                var b = (Biome)m.biome[k];
+                                int c = b == Biome.Forest ? 0 : b == Biome.Grass ? 1 : b == Biome.Rock ? 2 : b == Biome.Cliff ? 3 : b == Biome.Sand ? 4 : 5;
+                                cnt[o, c]++;
+                                if (c <= 1 && o < n)
+                                {
+                                    float pk = Math.Max(1f, m.islands[o].peak);
+                                    hist[o, c, Math.Min(4, (int)(m.height[k] / pk * 5f))]++;
+                                }
+                            }
+                        float ha = m.cellSize * m.cellSize / 10000f;
+                        Console.WriteLine($"seed {bs}: cell {m.cellSize:F1} m");
+                        // the forest biome's own thinning (IslandFlora.ForestCover × MapMoisture.Cover, copied here: the
+                        // World code is not in this tool): the glades turn its floor to grass where this is under 0.85
+                        {
+                            ulong fs = MapHash.Hash((ulong)(uint)m.seed, 0xF10A), s4 = MapHash.Hash(fs, 4);
+                            var moist = m.Moisture;
+                            var band = new int[6]; var mband = new int[5]; int tot = 0;
+                            double sumCover = 0;
+                            for (int j = 1; j < res - 1; j++)
+                                for (int i = 1; i < res - 1; i++)
+                                {
+                                    int k = j * res + i;
+                                    if (m.height[k] <= 0f || (Biome)m.biome[k] != Biome.Forest) continue;
+                                    float x = m.WorldX(i), z = m.WorldZ(j);
+                                    float nn = 0.6f * Noise2D.Fbm(s4, x / 320f, z / 320f, 2) + 0.3f * Noise2D.Fbm(s4 + 1, x / 90f, z / 90f, 2) + 0.1f * Noise2D.Fbm(s4 + 2, x / 28f, z / 28f, 1);
+                                    float S(float v) => v <= 0f ? 0f : v >= 1f ? 1f : v * v * (3f - 2f * v);
+                                    float open = S((nn + 0.3f) / 0.12f);
+                                    float fc = open * (1f + 0.45f * S((nn - 0.1f) / 0.2f));
+                                    float mo = moist != null ? moist[k] : 0.5f;
+                                    float c = fc * MapMoisture.Cover(mo);
+                                    sumCover += c; tot++;
+                                    band[c < 0.25f ? 0 : c < 0.5f ? 1 : c < 0.85f ? 2 : c < 1.1f ? 3 : c < 1.4f ? 4 : 5]++;
+                                    mband[Math.Min(4, (int)(mo * 5f))]++;
+                                }
+                            string B(int[] a, int q) => $"{100f * a[q] / Math.Max(1, tot):F0}%";
+                            Console.WriteLine($"forest biome {tot * ha:F0} ha: density mask × moisture mean {sumCover / Math.Max(1, tot):F2}; " +
+                                              $"<0.25 {B(band, 0)}, 0.25-0.5 {B(band, 1)}, 0.5-0.85 {B(band, 2)} (floor partly grass), 0.85-1.1 {B(band, 3)}, 1.1-1.4 {B(band, 4)}, >1.4 {B(band, 5)}");
+                            Console.WriteLine($"   moisture 0-0.2 {B(mband, 0)}, 0.2-0.4 {B(mband, 1)}, 0.4-0.6 {B(mband, 2)}, 0.6-0.8 {B(mband, 3)}, 0.8-1 {B(mband, 4)}");
+                        }
+                        for (int o = 0; o < n; o++)
+                        {
+                            var isl = m.islands[o];
+                            int land = 0; for (int c = 0; c < 6; c++) land += cnt[o, c];
+                            if (land == 0) continue;
+                            string P(int c) => $"{100f * cnt[o, c] / land:F0}%";
+                            Console.WriteLine($"island {o} {isl.type}: land {land * ha:F0} ha, peak {isl.peak:F0}, forest param {isl.forest:F2}, rockLine {isl.rockLine:F0} | forest {P(0)} grass {P(1)} rock {P(2)} cliff {P(3)} sand {P(4)}");
+                            var sb = new System.Text.StringBuilder("   grass share of green by height (0-20..80-100% of peak): ");
+                            for (int q = 0; q < 5; q++) { int g = hist[o, 1, q], f = hist[o, 0, q]; sb.Append(g + f > 0 ? $"{100f * g / (g + f):F0}% ({(g + f) * ha:F0} ha)  " : "-  "); }
+                            Console.WriteLine(sb);
+                        }
+                        return 0;
+                    }
                     case "--time":
                     {
                         // where the generator spends its time (PLAN_Perf step 6): the same seed 3 times, marks of the last

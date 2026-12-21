@@ -226,6 +226,10 @@ namespace SailingGame.World
                     // -captureFall None|Weak|Heavy|Storm|Snow|Blizzard: what falls, as the dials would set it
                     if (System.Enum.TryParse(Arg("-captureFall", ""), out RainMode fall) && RainEffect.Instance != null)
                         RainEffect.Instance.mode = fall;
+                    // #295: the battle's random fog (BattleManager, from its precipitation) stayed over the views and its
+                    // grade with it — two runs of the same build differed. -captureFog None|Light|Heavy, default none
+                    if (FogEffect.Instance != null)
+                        FogEffect.Instance.level = System.Enum.TryParse(Arg("-captureFog", "None"), out FogLevel fogLevel) ? fogLevel : FogLevel.None;
                     WetSurfaces.SoakNow();   // wet and frosted at once, not over the next half minute
                     float settle = Time.realtimeSinceStartup + 3f;
                     while (Time.realtimeSinceStartup < settle) yield return null;

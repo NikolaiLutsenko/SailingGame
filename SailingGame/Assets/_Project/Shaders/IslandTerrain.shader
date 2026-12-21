@@ -23,7 +23,7 @@ Shader "SailingGame/IslandTerrain"
         _Parallax ("Rock parallax (x: depth, m; y: fade end, m)", Vector) = (0.35, 40, 0, 0)
         _Foreign ("Beds of another rock in the rock (x: amount)", Vector) = (0.75, 0, 0, 0)
         _FarCut ("Far away fewer layers (x: from, y: to, m; z: the third layer only over this share; w: walls from above only by, m)", Vector) = (300, 600, 0.15, 2000)
-        _CanopyShade ("Under the crowns (x: ambient off, y: colour, z: sun off far away, w: from, m)", Vector) = (0.45, 0.12, 0.7, 230)
+        _CanopyShade ("Under the crowns (x: ambient off, y: colour, z: sun off far away, w: from, m)", Vector) = (0.45, 0.25, 0.6, 90)
         [NoScaleOffset] _AOTex ("Baked AO (set from script)", 2D) = "white" {}
         _Eco ("Sub-biomes (set from script): dry/wet tint of green ground, far canopy by moisture", Vector) = (0, 0, 0, 0)
         [NoScaleOffset] _LandNrm ("Land normals RG (set from script)", 2D) = "bump" {}
@@ -599,6 +599,13 @@ Shader "SailingGame/IslandTerrain"
                 }
                 float wAll = max(wTop * (wTop > 0.02) + wX * (wX > 0.02) + wZ * (wZ > 0.02), 1e-4);
                 albedo /= wAll; smooth /= wAll;
+                // the baked AO texture: r AO, g rock kind, b the crowns' cover, a moisture (IslandMap.AmbientOcclusion)
+                half4 aoS = SAMPLE_TEXTURE2D(_AOTex, sampler_AOTex, xz * _ControlUV.xy);
+                // #295: under closed crowns the floor stays dark — the drifts of dry leaves and the dry tint below only
+                // in the open (they lit the ground between the trees like a lawn)
+                // (× 1.8: the crowns' discs cover ≈ half of a wood at its density — a wood is shade all through, gaps too)
+                half crownShade = saturate(aoS.b);   // #295: × 1.8 dropped — at 3 × the trees the crowns cover the ground themselves; the user: «too dark under the trees»
+                half openSky = 1.0h - 0.8h * crownShade;
                 // M19.17 (the user: the forest floor "very saturated and too patterned from above"): drifts of dry leaves and
                 // bare earth over it, ≈ 6–15 m patches of a brown version of the same texture (its grain stays), so the
                 // ferns' tile no longer repeats over whole slopes
@@ -609,7 +616,7 @@ Shader "SailingGame/IslandTerrain"
                         float n = 0.6 * ValueNoise(xz / 13.0 + 31.7) + 0.4 * ValueNoise(xz / 4.7 + 8.9);
                         half lum = dot(albedo, half3(0.3h, 0.59h, 0.11h));
                         half3 dry = lum * half3(1.55h, 1.05h, 0.6h);
-                        albedo = lerp(albedo, dry, (half)(fs * saturate(n * 1.6 + 0.1) * _ForestFloor.x));
+                        albedo = lerp(albedo, dry, (half)(fs * saturate(n * 1.6 + 0.1) * _ForestFloor.x) * openSky);
                     }
                 }
                 // M19.16 (the user: the rock stands out of the green — one flat dark tone): weather streaks down rock walls,
@@ -642,12 +649,11 @@ Shader "SailingGame/IslandTerrain"
                 // windward side and the cloudy tops wet, the lee dry, each island its own climate, wetter along the
                 // river courses). Green ground (grass, forest floor, litter) turns to straw where it is dry and to a
                 // dark lush green where it is wet; the border is broken by a 60 m noise so it is not a smooth gradient
-                half4 aoS = SAMPLE_TEXTURE2D(_AOTex, sampler_AOTex, xz * _ControlUV.xy);
                 float ecoM = aoS.a + 0.16 * (ValueNoise(xz / 60.0 + 41.3) - 0.5) * _Eco.x;
                 float ecoDry = saturate((0.5 - ecoM) * 2.4) * _Eco.x, ecoWet = saturate((ecoM - 0.5) * 2.4) * _Eco.x;
                 {
                     float greenW = saturate((w[1] + w[2] + w[15]) / max(wSum, 1e-4));
-                    sd.albedo *= lerp(half3(1, 1, 1), half3(1.42, 1.12, 0.6), (half)(ecoDry * greenW));
+                    sd.albedo *= lerp(half3(1, 1, 1), half3(1.42, 1.12, 0.6), (half)(ecoDry * greenW) * openSky);
                     sd.albedo *= lerp(half3(1, 1, 1), half3(0.74, 0.9, 0.78), (half)(ecoWet * greenW));
                 }
                 // Forest from afar (v11, PLAN_MapGen next step 3, PLAN_TerrainAAA 7.1; MECHANICS.md M19.9): from 250 m out
@@ -684,7 +690,7 @@ Shader "SailingGame/IslandTerrain"
                 // sky is hidden — less ambient, a little darker colour, everywhere; the sun in dappled patches (≈ 3 m) only
                 // beyond the real shadows' reach (trees cast their own nearer), not where the canopy texture is drawn
                 {
-                    half cover = aoS.b * (half)(1.0 - canopy);
+                    half cover = crownShade * (half)(1.0 - canopy);
                     sd.occlusion *= 1.0h - cover * (half)_CanopyShade.x;
                     sd.albedo *= 1.0h - cover * (half)_CanopyShade.y;
                     float farSun = smoothstep(_CanopyShade.w, _CanopyShade.w + 70.0, viewDist);

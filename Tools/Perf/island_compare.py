@@ -17,8 +17,14 @@ a = ap.parse_args()
 shots = lambda tag: os.path.join(GAME, "Screenshots", "islands", a.seed, tag)
 
 if a.cmd == "extract":
-    import glob   # the game moves perf.log to perf_<time>.log when it quits: the newest log with a bench in it
+    import glob   # the game moves perf.log to perf_<time>.log when it quits
     logs = sorted(glob.glob(os.path.join(GAME, "Logs", "perf*.log")), key=os.path.getmtime, reverse=True)
+    # #295: the log of this tag's run — the first one written after its last frame (was: simply the newest, so an
+    # extract run late took another run's numbers)
+    pngs = glob.glob(os.path.join(shots(a.tags[0]), "bench_*.png"))
+    if not pngs: sys.exit(f"no bench frames for tag {a.tags[0]}")
+    shot = max(os.path.getmtime(f) for f in pngs)
+    logs = sorted((f for f in logs if os.path.getmtime(f) >= shot), key=os.path.getmtime)
     lines = next((t for t in (open(f, encoding="utf-8", errors="replace").read().splitlines() for f in logs)
                   if any("island bench view" in l for l in t)), [])
     # the last run: from the last "sweep start" that follows a line of another kind than the bench's own

@@ -33,14 +33,16 @@ namespace SailingGame.World
         [Header("Distances (levels of detail), m")]
         // #137: per plant now (was per 400 m chunk): the full tree to 150 m, the lighter one to 350 m, the lightest on to
         // the impostors (not serialized: a scene built earlier would keep its old numbers)
-        [System.NonSerialized] public Vector3 treeLod = new Vector3(150f, 350f, 4500f);
+        [System.NonSerialized] public Vector3 treeLod = new Vector3(100f, 350f, 4500f);   // #295: the full tree to 100 m (was 150: 3 × the trees)
         public Vector3 bushLod = new Vector3(150f, 400f, 800f);
         public Vector3 smallRockLod = new Vector3(150f, 500f, 1200f);
         public Vector3 bigRockLod = new Vector3(400f, 1600f, 6000f);
         public Vector3 cliffLod = new Vector3(260f, 1000f, 6000f);
         [Tooltip("Plants beyond this distance, m, are impostors (one quad each, FloraImpostors, M19.14); the last mesh level " +
                  "is no longer drawn")]
-        public float treeImpostorFrom = 700f;
+        // #295: from 350 m (was 700): an impostor there is ≈ 80 px tall on a 3440 px screen, its frame 96 px; the meshes'
+        // lightest level (≈ 30 triangles) is no longer drawn for trees (not serialized: the scene keeps old numbers)
+        [System.NonSerialized] public float treeImpostorFrom = 350f;
         public float bushImpostorFrom = 350f;
         [Tooltip("Off: the meshes' own last level far away, as before M19.14")]
         public bool impostors = true;
@@ -118,6 +120,8 @@ namespace SailingGame.World
         public const int ReefBase = FrondBase + FloraMeshes.DryFrondVariants;
         public const int ProtoCount = ReefBase + FloraMeshes.ReefShapes;
         public const float ChunkSize = 400f;
+        /// <summary>#295: how many times the forest biome draws its trees per cell (1 before: ≈ 55 trees a hectare).</summary>
+        public const int ForestDraws = 3;
 
         public static int RockProto(int shape, bool big, int kind) => RockBase + (shape * 2 + (big ? 1 : 0)) * RockKinds + kind;
         public static int CliffProto(int shape, int kind) => CliffBase + shape * RockKinds + kind;
@@ -754,10 +758,16 @@ namespace SailingGame.World
                             // whose floor is the darkest; undergrowth ≈ 1.2 a cell (was 0.4), of six kinds (FloraMeshes.Bush)
                             // M19.24 (10.3): × the density mask — glades, thickets, denser in the valleys, thinner on crests;
                             // shrubs come up in the glades
-                            Tree(0.8f * (0.55f + 0.6f * clump) * cover); Tree(0.45f * (0.55f + 0.6f * clump) * cover);
-                            Tree((0.55f * (0.4f + 0.6f * clump) + 0.6f * chan) * cover); Tree(0.5f * chan * cover);
+                            // #295 (the references: a closed canopy, no ground between the crowns; Serious Sam 4 ≈ 160 trees
+                            // a hectare): three times the draws — ≈ 4.3 trees a 16 m cell, ≈ 165 / ha (was ≈ 55 / ha, the
+                            // crowns could cover at most ≈ 42 % of the ground). Beyond 350 m they are impostors (2 triangles)
+                            for (int rep = 0; rep < ForestDraws; rep++)
+                            {
+                                Tree(0.8f * (0.55f + 0.6f * clump) * cover); Tree(0.45f * (0.55f + 0.6f * clump) * cover);
+                                Tree((0.55f * (0.4f + 0.6f * clump) + 0.6f * chan) * cover); Tree(0.5f * chan * cover);
+                            }
                             Bush(0.45f); Bush(0.35f * clump + 0.4f * chan); Bush(0.3f); Bush(0.2f * clump);
-                            Bush(0.45f * Mathf.Clamp01(1f - cover));
+                            Bush(0.45f * Mathf.Clamp01(1f - cover)); Bush(0.45f * Mathf.Clamp01(1f - cover));   // #295: undergrowth fills the glades (was one draw)
                             if (slope > 0.5f) Rock(0.05f, false, 1.2f, 3.5f, 0.35f);
                             if (screeHere > 0.05f) { Rock(0.3f * screeHere, false, 0.8f, 3f, 0.3f); Rock(0.25f * screeHere, false, 0.5f, 1.6f, 0.3f); }
                             break;
@@ -1144,6 +1154,29 @@ namespace SailingGame.World
                 protos[ReefBase + sh] = p;
             }
 
+            // #295 (before the render params are made from the materials): palms, trees and bushes drawn by FloraFoliage.shader (the impostors' light, the clouds' shadow, the
+            // land's haze, the crown's shade, the sun through the leaves) — the same textures and colours as the URP Lit
+            // materials they were made with
+            var foliageBase = Resources.Load<Material>("FloraFoliage");
+            if (foliageBase != null && foliage)
+            {
+                Shader.SetGlobalVector("_FoliageParams", FoliageParams);
+                var made = new Dictionary<Material, Material>();
+                for (int p = 0; p < RockBase; p++)
+                {
+                    var ms = protos[p].mats;
+                    var lod0 = protos[p].lods[0];
+                    for (int s = 0; s < ms.Length; s++)
+                    {
+                        bool leaf = lod0 == null || lod0.subMeshCount < 2 || s == 1;
+                        if (ms[s] == null) continue;
+                        if (!made.TryGetValue(ms[s], out var fm)) made[ms[s]] = fm = Foliage(foliageBase, ms[s], leaf);
+                        ms[s] = fm;
+                    }
+                }
+            }
+            else if (foliage) Debug.LogWarning("[Flora] FloraFoliage material missing (Resources): URP Lit kept");
+
             rp = new RenderParams[ProtoCount * 2 * 3];
             for (int p = 0; p < ProtoCount; p++)
                 for (int s = 0; s < 2; s++)
@@ -1160,6 +1193,7 @@ namespace SailingGame.World
                             worldBounds = new Bounds(Vector3.zero, Vector3.one * 1e6f),
                         };
                 }
+
             buffers = new Matrix4x4[ProtoCount * 3][];
             counts = new int[ProtoCount * 3];
 
@@ -1183,6 +1217,37 @@ namespace SailingGame.World
 
         FloraImpostors imp;
         int[] impSlice;
+
+        /// <summary>#295: -foliageLit draws the plants with URP Lit as before (for an A/B).</summary>
+        static bool foliage => System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-foliageLit") < 0;
+
+        /// <summary>#295, FloraFoliage.shader: x the sun through the leaves, y the forest's shade on the low parts of a plant
+        /// (× the terrain's crown cover), z how much the crown's own shade takes of the sun on the leaves, w on the bark.</summary>
+        public static readonly Vector4 FoliageParams = new Vector4(0.2f, 0.6f, 0.5f, 0.8f);   // x 0.6 → 0.2 (the user: the near trees glowed against a low sun behind the island) and the leaves turned from the sun 0.2 → 0.05 (the shaders): the near palms' hanging fronds glowed (the user)
+
+        static Material Foliage(Material baseMat, Material src, bool leaf)
+        {
+            var m = new Material(baseMat) { name = src.name + " (foliage)", hideFlags = HideFlags.DontSave, enableInstancing = true };
+            if (src.HasProperty("_BaseMap"))
+            {
+                m.SetTexture("_BaseMap", src.GetTexture("_BaseMap"));
+                m.SetTextureScale("_BaseMap", src.GetTextureScale("_BaseMap"));
+                m.SetTextureOffset("_BaseMap", src.GetTextureOffset("_BaseMap"));
+            }
+            if (src.HasProperty("_BaseColor")) m.SetColor("_BaseColor", src.GetColor("_BaseColor"));
+            if (src.HasProperty("_BumpMap") && src.IsKeywordEnabled("_NORMALMAP") && src.GetTexture("_BumpMap") != null)
+            {
+                m.SetTexture("_BumpMap", src.GetTexture("_BumpMap"));
+                m.SetFloat("_BumpScale", src.HasProperty("_BumpScale") ? src.GetFloat("_BumpScale") : 1f);
+            }
+            else m.SetFloat("_BumpScale", 0f);
+            if (src.HasProperty("_Cutoff")) m.SetFloat("_Cutoff", src.GetFloat("_Cutoff"));
+            m.SetFloat("_Leaf", leaf ? 1f : 0f);
+            m.SetFloat("_Cull", leaf ? 0f : 2f);
+            m.SetFloat("_AlphaToMask", leaf && (!src.HasProperty("_AlphaToMask") || src.GetFloat("_AlphaToMask") > 0.5f) ? 1f : 0f);
+            m.renderQueue = leaf ? (int)UnityEngine.Rendering.RenderQueue.AlphaTest : (int)UnityEngine.Rendering.RenderQueue.Geometry;
+            return m;
+        }
 
         void Update()
         {
@@ -1367,7 +1432,7 @@ namespace SailingGame.World
             var proj = Matrix4x4.Perspective(vfov, aspect, 0.3f, cam.farClipPlane + regatherMove);
             GeometryUtility.CalculateFrustumPlanes(proj * (cam.worldToCameraMatrix * back), planes);
             System.Array.Clear(counts, 0, counts.Length);
-            imp?.Begin();
+            imp?.Begin(cp);
             float far = Mathf.Max(treeLod.z, Mathf.Max(bigRockLod.z, cliffLod.z));
             int cx = data.chunksX;
             int lastChunk = -1;
@@ -1404,7 +1469,7 @@ namespace SailingGame.World
                         float d = Mathf.Sqrt(dx * dx + dy * dy + dz * dz);
                         if (d >= impFrom)
                         {
-                            if (d < ld.z) imp.Add(it.x + offset.x, it.y, it.z + offset.z, it.scale, it.yaw, sl);
+                            if (d < ld.z && FarKeep(q, d, run.proto, out float grow)) imp.Add(it.x + offset.x, it.y, it.z + offset.z, it.scale * grow, it.yaw, sl);
                             continue;
                         }
                         int lv = d < ld.x ? 0 : d < l1 ? 1 : d < ld.z ? 2 : -1;
@@ -1434,7 +1499,9 @@ namespace SailingGame.World
                         for (int q = run.start, e = run.start + run.count; q < e; q++)
                         {
                             var it = items[q];
-                            imp.Add(it.x + offset.x, it.y, it.z + offset.z, it.scale, it.yaw, sl);
+                            float dx = it.x + offset.x - cp.x, dz = it.z + offset.z - cp.z;
+                            if (FarKeep(q, Mathf.Sqrt(dx * dx + dz * dz), run.proto, out float grow))
+                                imp.Add(it.x + offset.x, it.y, it.z + offset.z, it.scale * grow, it.yaw, sl);
                         }
                         continue;
                     }
@@ -1454,6 +1521,24 @@ namespace SailingGame.World
             }
             imp?.Upload();
         }
+
+        /// <summary>#295, distance thinning (Far Cry 5, Horizon Zero Dawn: far vegetation drawn sparser, each kept plant
+        /// bigger so the crowns cover the same ground): a tree impostor beyond <see cref="ThinFrom"/> is kept with the share
+        /// ThinFrom / distance (down to <see cref="ThinMin"/>), the kept ones grown by 1 / √share in size (the same crown
+        /// area). Which plant stays is fixed by its index: the same ones every frame, no flicker. Bushes are not thinned.</summary>
+        static bool FarKeep(int index, float dist, int proto, out float grow)
+        {
+            grow = 1f;
+            if (proto >= BushBase || dist <= ThinFrom) return true;
+            float keep = Mathf.Max(ThinMin, ThinFrom / dist);
+            uint h = (uint)index * 2654435761u; h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
+            if ((h & 0xFFFF) * (1f / 65536f) >= keep) return false;
+            grow = 1f / Mathf.Sqrt(keep);
+            return true;
+        }
+        /// <summary>#295: thinning of far tree impostors starts here, m; at 3 × this distance a third is left (the count
+        /// before the forest was made 3 × denser).</summary>
+        public const float ThinFrom = 600f, ThinMin = 1f / 3f;
 
         /// <summary>PerfSweep: the flora (meshes, impostors) or its shadows left out, to measure what they cost.</summary>
         public static bool SweepHidden, SweepImpostorsHidden, SweepNoShadows;

@@ -108,7 +108,10 @@ namespace SailingGame.Core
             if (k >= 0 && k + 1 < args.Length)
             {
                 var only = args[k + 1].Split(',');
-                steps.RemoveAll(st => Array.FindIndex(only, o => st.name.StartsWith(o, StringComparison.OrdinalIgnoreCase)) < 0);
+                // a name ending in '=' is matched whole ("flora=" is the flora alone, not floraImpostors too)
+                steps.RemoveAll(st => Array.FindIndex(only, o => o.EndsWith("=")
+                    ? st.name.Equals(o.TrimEnd('='), StringComparison.OrdinalIgnoreCase)
+                    : st.name.StartsWith(o, StringComparison.OrdinalIgnoreCase)) < 0);
             }
             // -sweepRepeat n: the parts over and over, n times, to see the noise
             k = Array.IndexOf(args, "-sweepRepeat");
@@ -327,15 +330,17 @@ namespace SailingGame.Core
             var cam = FindFirstObjectByType<SailingGame.CameraControl.ShipCamera>();
             if (cam == null) { Debug.Log("[Perf] island bench: no camera"); yield break; }
             float wasSettle = settle, wasMeasure = measure;
-            settle = 0.5f; measure = 2.5f;
+            // #295 (the user: «make the bench shorter»): the camera stands still and the game is paused, the frame steady
+            // to ±0.05 ms — 1.5 s a window is enough (was 2.5 s, and 0.5 s settling)
+            settle = 0.3f; measure = 1.5f;
             bool first = true;
             foreach (var (tag, pose) in views)
             {
                 cam.Director = dt => pose;
                 // the first view waits for the weather's sky to settle (its frame was shot under a half-made sky)
-                if (first) { first = false; float sky = Time.realtimeSinceStartup + 8f; while (Time.realtimeSinceStartup < sky) yield return null; }
+                if (first) { first = false; float sky = Time.realtimeSinceStartup + 6f; while (Time.realtimeSinceStartup < sky) yield return null; }
                 // the plants are gathered for the new view and the far textures stream in
-                float until = Time.realtimeSinceStartup + 3f;
+                float until = Time.realtimeSinceStartup + 2f;
                 while (Time.realtimeSinceStartup < until) yield return null;
                 if (!string.IsNullOrEmpty(shotDir))
                 {

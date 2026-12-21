@@ -18,6 +18,7 @@ Shader "Hidden/SailingGame/FloraImpostor"
         StructuredBuffer<float4> _ImpInst;          // per plant two: (base position, scale), (yaw rad, slice, 0, 0)
         float4 _ImpBounds[40];                      // per slice: the mesh's bounding sphere, centre xyz and radius
         float4 _ImpParams;
+        float _ImpOneFrom;                          // #295 (FloraImpostors.OneFrameFrom): beyond, m, the one nearest view
         float _ImpDebug;                            // 1: colour unlit, 2: normal (world), 3: N·L (FloraImpostors: -impostorDebug)                          // x: grid (frames a side), y: frame size, px, z: cut-out, w: deepest mip
         TEXTURE2D_ARRAY(_ImpAlbedo); SAMPLER(sampler_ImpAlbedo);
         TEXTURE2D_ARRAY(_ImpNormal);
@@ -72,13 +73,11 @@ Shader "Hidden/SailingGame/FloraImpostor"
             float3 V = normalize(_WorldSpaceCameraPos - C);
             float3 r, u;
             Basis(V, r, u);
-            float3 P = C + (r * c.x + u * c.y) * R;
 
             // the view in the plant's own frame; from below, the horizon's views
             float3 dl = UnrotY(V, cy, sy);
             dl.y = max(dl.y, 0.0);
             dl = normalize(dl + float3(0, 1e-4, 0));
-            float3 Q = UnrotY(P - C, cy, sy) / s;   // the vertex, plant space, from the centre
 
             float N1 = _ImpParams.x - 1.0;
             float2 g = HemiOctEncode(dl) * N1;
@@ -86,6 +85,15 @@ Shader "Hidden/SailingGame/FloraImpostor"
             float2 fA, fB, fC; float3 w;
             if (f.x + f.y < 1.0) { fA = g0; fB = g0 + float2(1, 0); fC = g0 + float2(0, 1); w = float3(1.0 - f.x - f.y, f.x, f.y); }
             else { fA = g0 + float2(1, 1); fB = g0 + float2(1, 0); fC = g0 + float2(0, 1); w = float3(f.x + f.y - 1.0, 1.0 - f.y, 1.0 - f.x); }
+            // #295: far away the one nearest view only (its weight the largest), in place of the three blended
+            [branch] if (distance(C, _WorldSpaceCameraPos) > _ImpOneFrom)
+            {
+                fA = w.x >= w.y && w.x >= w.z ? fA : (w.y >= w.z ? fB : fC);
+                w = float3(1, 0, 0);
+            }
+
+            float3 P = C + (r * c.x + u * c.y) * R;
+            float3 Q = UnrotY(P - C, cy, sy) / s;   // the vertex, plant space, from the centre
 
             float2 uvk[3];
             float2 fr[3] = { fA, fB, fC };
@@ -113,7 +121,9 @@ Shader "Hidden/SailingGame/FloraImpostor"
             return o;
         }
 
-        // the three views blended: colour (premultiplied) and normal (plant space), coverage in a
+        // the three views blended: colour (premultiplied) and normal (plant space), coverage in a. #295: the colour first
+        // and the cut-out right after it — the normals are read only for the pixels kept (half the samples of a pixel
+        // that is thrown away, and most of a far wood's quad is)
         void ImpostorSample(Varyings i, out half3 albedo, out half alpha, out float3 nOS)
         {
             float N = _ImpParams.x;
@@ -125,32 +135,91 @@ Shader "Hidden/SailingGame/FloraImpostor"
             float2 uv[3] = { i.uv01.xy, i.uv01.zw, i.uv2 };
             float wk[3] = { i.weights.x, i.weights.y, i.weights.z };
             half4 acc = 0; float4 nacc = 0;
+            float2 auv[3];
+            bool use[3];
             [unroll] for (int k = 0; k < 3; k++)
             {
                 float2 q = uv[k];
-                if (wk[k] < 1e-3 || any(q < 0.0) || any(q > 1.0)) continue;
-                float2 auv = (fr[k] + q) / N;
-                acc += SAMPLE_TEXTURE2D_ARRAY_LOD(_ImpAlbedo, sampler_ImpAlbedo, auv, slice, lod) * (half)wk[k];
-                nacc += SAMPLE_TEXTURE2D_ARRAY_LOD(_ImpNormal, sampler_ImpAlbedo, auv, slice, lod) * wk[k];
+                use[k] = !(wk[k] < 1e-3 || any(q < 0.0) || any(q > 1.0));
+                auv[k] = (fr[k] + q) / N;
+                [branch] if (use[k]) acc += SAMPLE_TEXTURE2D_ARRAY_LOD(_ImpAlbedo, sampler_ImpAlbedo, auv[k], slice, lod) * (half)wk[k];
             }
             alpha = acc.a;
+            clip(alpha - _ImpParams.z);
+            [unroll] for (int k2 = 0; k2 < 3; k2++)
+                [branch] if (use[k2]) nacc += SAMPLE_TEXTURE2D_ARRAY_LOD(_ImpNormal, sampler_ImpAlbedo, auv[k2], slice, lod) * wk[k2];
             albedo = SRGBToLinear(acc.rgb / max(acc.a, 1e-3h));   // stored gamma-encoded (FloraImpostorCapture)
             nOS = normalize(nacc.rgb / max(nacc.a, 1e-3) * 2.0 - 1.0);
         }
+
+        // #295: the coverage alone (the depth prepass): the same views, weights and mip as ImpostorSample, so the same
+        // pixels are kept
+        half ImpostorAlpha(Varyings i)
+        {
+            float N = _ImpParams.x;
+            float slice = i.frame2w.z;
+            float2 dx = ddx(i.uv01.xy), dy = ddy(i.uv01.xy);
+            float lod = clamp(0.5 * log2(max(dot(dx, dx), dot(dy, dy)) * _ImpParams.y * _ImpParams.y), 0.0, _ImpParams.w);
+            float2 fr[3] = { i.frame01.xy, i.frame01.zw, i.frame2w.xy };
+            float2 uv[3] = { i.uv01.xy, i.uv01.zw, i.uv2 };
+            float wk[3] = { i.weights.x, i.weights.y, i.weights.z };
+            half a = 0;
+            [unroll] for (int k = 0; k < 3; k++)
+            {
+                float2 q = uv[k];
+                [branch] if (!(wk[k] < 1e-3 || any(q < 0.0) || any(q > 1.0)))
+                    a += SAMPLE_TEXTURE2D_ARRAY_LOD(_ImpAlbedo, sampler_ImpAlbedo, (fr[k] + q) / N, slice, lod).a * (half)wk[k];
+            }
+            return a;
+        }
         ENDHLSL
+
+        // #295 (Horizon Zero Dawn's foliage, the terrain's own prepass #116): the impostors' depth first, into the camera's
+        // own depth before the opaques (Core/TerrainPrepass draws every "TerrainPrepass" pass there, MSAA or not), one
+        // texture read a pixel. The lit pass then shades only the plant seen at a pixel — in a dense wood the quads lie
+        // over one another, and each was shaded in turn. Pushed back a hair (Offset), as the terrain's, so the lit pass's
+        // own depth is never behind it. (#295's first try leaned on SSAO's depth-normals prepass instead: with MSAA that
+        // fills its own texture, not the camera's depth — the pale blocks on the ridges)
+        Pass
+        {
+            Name "TerrainPrepass"
+            Tags { "LightMode" = "TerrainPrepass" }
+            ZWrite On
+            ZTest LEqual
+            ColorMask 0
+            Offset 1, 1
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex ImpostorVert
+            #pragma fragment fragPre
+            half4 fragPre(Varyings i) : SV_Target
+            {
+                clip(ImpostorAlpha(i) - _ImpParams.z);
+                return 0;
+            }
+            ENDHLSL
+        }
 
         Pass
         {
             Name "ForwardLit"
             Tags { "LightMode" = "UniversalForward" }
+            // (#295 tried ZWrite Off here, counting on the depth-normals prepass: with MSAA and no depth priming that prepass
+            // fills its own texture, not this pass's depth buffer — the clouds and the haze drawn later covered the far trees
+            // on the ridges, pale blocks against the sky; the user's photo 2026-12-21 19-10-01. The depth is written)
 
             HLSLPROGRAM
             #pragma target 4.5
             #pragma vertex ImpostorVert
             #pragma fragment frag
+            // #295: the sun's shadows (a mountain's shade lies on the far wood too: lit, it stood out bright in it)
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Fog.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "../WeatherFog.hlsl"
+            float4 _FoliageParams;   // IslandFlora.FoliageParams (x: the sun through the leaves)
 
             half4 frag(Varyings i) : SV_Target
             {
@@ -161,11 +230,21 @@ Shader "Hidden/SailingGame/FloraImpostor"
                 half3 n = (half3)RotY(nOS, cos(yaw), sin(yaw));
                 // as URP Lit lights the leaves (IslandArtBuilder: matte, no reflections, no highlights): the diffuse
                 // share of a dielectric (0.96) under the sun and the sky; beyond the shadow distance, no shadow
-                Light sun = GetMainLight();
+                // #295: the shadow map at the plant (the quad's point; impostors cast none themselves, so no acne), faded
+                // out toward the shadow distance as URP fades it on the meshes
+                Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS), i.positionWS, half4(1, 1, 1, 1));
                 half3 diffuse = albedo * 0.96h;
                 // (no sun.distanceAttenuation: it comes from the per-object unity_LightData, which a procedural draw never gets —
                 // it read 0 and the impostors were lit by the sky alone, ≈ 3 × darker than the meshes)
-                half3 col = diffuse * (sun.color * saturate(dot(n, sun.direction)) + SampleSH(n));
+                // #295: the clouds' shadow and the sun through the leaves, as FloraFoliage.shader lights the meshes nearer
+                // (the crown's own shade is baked into the atlas: FloraImpostorCapture × the vertex shade)
+                half cloud = CloudShadow(i.positionWS);
+                half3 sunC = sun.color * CloudGapTint(cloud);
+                half onSun = min(sun.shadowAttenuation, cloud);
+                half3 col = diffuse * (sunC * (saturate(dot(n, sun.direction)) * onSun) + SampleSH(n));
+                half toSun = saturate(dot(-GetWorldSpaceNormalizeViewDir(i.positionWS), sun.direction));
+                half through = (half)_FoliageParams.x * (toSun * toSun * toSun * toSun * 0.8h + 0.05h * saturate(-dot(n, sun.direction)));
+                col += diffuse * sunC * half3(1.0h, 1.05h, 0.55h) * (through * onSun * 0.65h);
                 if (_ImpDebug > 0.5) return half4(_ImpDebug < 1.5 ? albedo : _ImpDebug < 2.5 ? n * 0.5h + 0.5h : saturate(dot(n, sun.direction)).xxx, 1.0h);
                 col = LandFog(col, GetWorldSpaceNormalizeViewDir(i.positionWS), InitializeInputDataFog(float4(i.positionWS, 1.0), i.fogFactor));   // M19.18: the land's haze, as the terrain under it
                 return half4(col, 1.0h);

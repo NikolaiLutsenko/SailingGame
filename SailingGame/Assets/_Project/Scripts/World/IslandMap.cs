@@ -1349,6 +1349,11 @@ namespace SailingGame.World
         /// on the land greyed 65 % toward its brightness (x) and 30 % thinner (y) — WeatherFog.hlsl LandFog.</summary>
         static readonly Vector4 LandHaze = new Vector4(0.65f, 0.3f, 0f, 0f);
         static readonly Vector4 ForestFloorTone = new Vector4(1.9f, 1.0f, 1.2f, 1f);
+        /// <summary>M19.24 (9.6), #295 (the user's references: the gaps between crowns are shade, not grass): under the
+        /// crowns the ambient × (1 − 0.7 cover), the colour × (1 − 0.55 cover) (was 0.45 / 0.12; the user: «a little stronger»), and the sun dappled down
+        /// to 15 % from 90–160 m (was 230–300 m: between 150 m, where the trees' own shadows end, and 230 m nothing shaded
+        /// the ground under them). Set here, not in the material: a material made earlier keeps its old numbers.</summary>
+        static readonly Vector4 CanopyShade = new Vector4(0.45f, 0.25f, 0.6f, 90f);   // #295: was 0.7 / 0.55 / 0.85 — the user, with 3 × the trees: «too dark under the trees»
         static readonly Vector4 BasaltTone = new Vector4(1.7f, 1.65f, 1.55f, 1f), LimestoneTone = new Vector4(1.6f, 1.35f, 1.2f, 1f);
 
         /// <summary>Every <paramref name="step"/>-th sample of a heightmap ((n − 1) / step + 1 a side).</summary>
@@ -1976,8 +1981,8 @@ namespace SailingGame.World
 
         /// <summary>
         /// Glades in the forest (M19.24, PLAN_TerrainAAA 10.3): where the forest's density mask
-        /// (<see cref="IslandFlora.ForestCover"/>, the same the trees take) is low, its floor turns to grass (60 %) and the
-        /// light floor (40 %) — so a glade reads from afar as a glade, not as forest floor without trees.
+        /// (<see cref="IslandFlora.ForestCover"/>, the same the trees take) is low, a dry wood's floor turns to grass;
+        /// a wet wood's glade keeps its dark forest floor under undergrowth (#295; was grass 60 % and light litter 40 %).
         /// </summary>
         static void Glades(float[,,] alpha, MapData map)
         {
@@ -1999,11 +2004,13 @@ namespace SailingGame.World
                                                      + Mathf.Clamp((int)((wx - map.origin) / map.cellSize), 0, map.resolution - 1)] : 0.5f;
                     float open = 1f - Mathf.Clamp01(IslandFlora.ForestCover(fs, wx, wz) * MapMoisture.Cover(mo) / 0.85f);
                     if (open <= 0.01f) continue;
+                    // #295 (the user: «undergrowth instead of the light grass»): a glade in a wet wood keeps the dark
+                    // forest floor under its undergrowth — only 15 % turns to grass (was 60 %, the rest light litter: the
+                    // glades read as lawns on every wooded slope); a dry wood still opens to grass (90 %, M19.29)
                     float m = f * open;
-                    float toGrass = Mathf.Lerp(0.9f, 0.6f, Mathf.Clamp01(mo * 2f));
-                    alpha[z, x, LForest] -= m;
+                    float toGrass = Mathf.Lerp(0.9f, 0.15f, Mathf.Clamp01(mo * 2f));
+                    alpha[z, x, LForest] -= m * toGrass;
                     alpha[z, x, LGrass] += m * toGrass;
-                    alpha[z, x, LLitter] += m * (1f - toGrass);
                 }
             });
         }
@@ -2364,6 +2371,7 @@ namespace SailingGame.World
                 customInstance.SetTexture("_AOTex", aoTex);
                 // M19.29: the texture's alpha is the ground's moisture — switch the tint on (0 without the texture)
                 customInstance.SetVector("_Eco", new Vector4(noEco ? 0f : 1f, noEco ? 0f : 1f, 0f, 0f));
+                customInstance.SetVector("_CanopyShade", CanopyShade);
             }
             if (b.nrm != null)
             {

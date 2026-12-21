@@ -29,8 +29,8 @@ Shader "Hidden/SailingGame/FloraImpostorCapture"
             float4 _BaseColor;
             float _Cutoff, _Clip, _Out;
 
-            struct A { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; };
-            struct V { float4 positionCS : SV_POSITION; float3 normalOS : TEXCOORD0; float2 uv : TEXCOORD1; };
+            struct A { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; float4 color : COLOR; };
+            struct V { float4 positionCS : SV_POSITION; float3 normalOS : TEXCOORD0; float2 uv : TEXCOORD1; half shade : TEXCOORD2; };
 
             V vert(A v)
             {
@@ -38,6 +38,7 @@ Shader "Hidden/SailingGame/FloraImpostorCapture"
                 // the mesh is drawn at the origin of its own space: model = identity
                 o.positionCS = mul(UNITY_MATRIX_VP, float4(v.positionOS.xyz, 1.0));
                 o.normalOS = v.normalOS;
+                o.shade = (half)v.color.r;   // #295: the crown's own shade (FloraMeshes.Shade), baked into the colour
                 o.uv = v.uv * _BaseMap_ST.xy + _BaseMap_ST.zw;
                 return o;
             }
@@ -50,7 +51,7 @@ Shader "Hidden/SailingGame/FloraImpostorCapture"
                 if (_Out > 0.5) return half4(normalize(i.normalOS) * 0.5 + 0.5, 1.0h);
                 // gamma-encoded by hand into a plain (UNORM) target, decoded by FloraImpostor.shader: no dependence on how
                 // a render texture's sRGB flag survives the copy into the array (it did not: the colour came out ≈ 3 × dark)
-                return half4(LinearToSRGB(c.rgb), 1.0h);
+                return half4(LinearToSRGB(c.rgb * i.shade), 1.0h);
             }
             ENDHLSL
         }

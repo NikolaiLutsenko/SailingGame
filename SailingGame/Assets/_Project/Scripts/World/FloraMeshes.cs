@@ -37,11 +37,50 @@ namespace SailingGame.World
                 return Vert(p, normal, t);
             }
 
+            /// <summary>#295 (SpeedTree's and the big forests' baked crown shade; read by FloraFoliage.shader): COLOR.r the
+            /// plant's own shade — a leaf deep in the crown (its bounds as an ellipsoid) and low in it darker, down to
+            /// ≈ 0.4; the trunk under the crown ≈ 0.5 at the ground to ≈ 0.7 below the leaves, the boughs in it 0.45.
+            /// COLOR.g the vertex's height in the plant (0 ground, 1 top): the forest's shade falls on the low parts.</summary>
+            void Shade(int leafSub)
+            {
+                int count = v.Count;
+                var leaf = new bool[count];
+                foreach (int i in tris[leafSub]) leaf[i] = true;
+                Vector3 lo = Vector3.positiveInfinity, hi = Vector3.negativeInfinity;
+                float top = 0.1f;
+                for (int i = 0; i < count; i++)
+                {
+                    top = Mathf.Max(top, v[i].y);
+                    if (!leaf[i]) continue;
+                    lo = Vector3.Min(lo, v[i]); hi = Vector3.Max(hi, v[i]);
+                }
+                col.Clear();
+                bool any = hi.x >= lo.x;
+                Vector3 c = any ? (lo + hi) * 0.5f : Vector3.zero;
+                Vector3 r = any ? Vector3.Max((hi - lo) * 0.5f, Vector3.one * 0.3f) : Vector3.one;
+                for (int i = 0; i < count; i++)
+                {
+                    Vector3 p = v[i];
+                    float ao;
+                    if (!any) ao = 1f;
+                    else if (leaf[i])
+                    {
+                        Vector3 q = new Vector3((p.x - c.x) / r.x, (p.y - c.y) / r.y, (p.z - c.z) / r.z);
+                        float depth = Mathf.Clamp01(q.magnitude);              // 0 the crown's middle, 1 its skin
+                        float h = Mathf.Clamp01((p.y - lo.y) / Mathf.Max(0.1f, hi.y - lo.y));
+                        ao = Mathf.Lerp(0.4f, 1f, depth * depth * (3f - 2f * depth)) * Mathf.Lerp(0.72f, 1f, h);
+                    }
+                    else ao = p.y < lo.y ? Mathf.Lerp(0.5f, 0.7f, Mathf.Clamp01(p.y / Mathf.Max(0.1f, lo.y))) : 0.45f;
+                    col.Add(new Color(ao, Mathf.Clamp01(p.y / top), 0f, 1f));
+                }
+            }
+
             public void Tri(int sub, int a, int b, int c) { tris[sub].Add(a); tris[sub].Add(b); tris[sub].Add(c); }
             public void Quad(int sub, int a, int b, int c, int d) { Tri(sub, a, b, c); Tri(sub, a, c, d); }
 
-            public Mesh Build(string name)
+            public Mesh Build(string name, int leafSub = -1)
             {
+                if (leafSub >= 0) Shade(leafSub);
                 int subs = tris[1].Count > 0 ? 2 : 1;
                 var m = new Mesh { name = name, hideFlags = HideFlags.DontSave };
                 if (v.Count > 65000) m.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
@@ -111,7 +150,8 @@ namespace SailingGame.World
             float bow = Random.Range(0.3f, 0.7f);
             Vector3 Path(float t) => new Vector3(lean * H * Mathf.Pow(t, 1f + bow), H * t, 0f);
             float Rad(float t) => Mathf.Lerp(0.26f, 0.15f, t) * (1f + 0.6f * Mathf.Pow(1f - t, 8f));
-            int sides = lod == 0 ? 8 : lod == 1 ? 5 : 3, rings = lod == 0 ? 12 : lod == 1 ? 4 : 1;
+            // #295 (the near trees 3 × as many): 6 sides, 8 rings near (was 8 / 12): 96 triangles instead of 192
+            int sides = lod == 0 ? 6 : lod == 1 ? 5 : 3, rings = lod == 0 ? 8 : lod == 1 ? 4 : 1;
             Tube(b, 0, Path, Rad, sides, rings, 1.6f, 1f);
             // M19.15 (the user's reference: roots and other ground under a palm on the sand): a flare of short roots
             // from the foot, arching down into the sand (the palm stands 0.4 m deep: they leave it at 0.45–0.9)
@@ -126,13 +166,15 @@ namespace SailingGame.World
                     float L = Random.Range(0.55f, 1.1f), y0 = Random.Range(0.55f, 0.9f), r0 = Random.Range(0.05f, 0.085f);
                     Vector3 RootPath(float t) => d * (0.2f + L * t) + Vector3.up * (y0 * (1f - t * t) + 0.05f - 0.25f * t);
                     float RootRad(float t) => Mathf.Lerp(r0, r0 * 0.3f, t);
-                    Tube(b, 0, RootPath, RootRad, lod == 0 ? 5 : 3, lod == 0 ? 3 : 1, 0.6f, 0.5f);
+                    // #295 (the user: «a third of the triangles in the roots»): 3 sides, 2 rings (was 5 / 3 near): ≈ 85
+                    // triangles a palm instead of ≈ 255; the same random draws, so the fronds keep their shapes
+                    Tube(b, 0, RootPath, RootRad, 3, lod == 0 ? 2 : 1, 0.6f, 0.5f);
                 }
             }
 
             Vector3 top = Path(1f);
             int fronds = lod == 0 ? Random.Range(10, 14) : lod == 1 ? 8 : 5;
-            int segs = lod == 0 ? 7 : lod == 1 ? 3 : 1;
+            int segs = lod == 0 ? 5 : lod == 1 ? 3 : 1;   // #295: 5 near (was 7): 20 triangles a frond instead of 28
             float a0 = Random.Range(0f, 360f);
             for (int f = 0; f < fronds; f++)
             {
@@ -167,7 +209,7 @@ namespace SailingGame.World
                 }
             }
             Random.state = old;
-            return b.Build($"Palm {variant} LOD{lod}");
+            return b.Build($"Palm {variant} LOD{lod}", 1);
         }
 
         // ------------------------------------------------------------------ broadleaf tree
@@ -181,7 +223,7 @@ namespace SailingGame.World
             Vector3 lean = new Vector3(Random.Range(-0.6f, 0.6f), 0f, Random.Range(-0.6f, 0.6f));
             Vector3 TrunkPath(float t) => new Vector3(0f, trunkH * t, 0f) + lean * t * t;
             float r0 = Random.Range(0.3f, 0.42f);
-            int sides = lod == 0 ? 8 : lod == 1 ? 5 : 3;
+            int sides = lod == 0 ? 6 : lod == 1 ? 5 : 3;   // #295: 6 near (was 8)
             Tube(b, 0, TrunkPath, t => r0 * Mathf.Lerp(1f, 0.7f, t) * (1f + 0.5f * Mathf.Pow(1f - t, 6f)), sides, lod == 0 ? 5 : 1, 2.5f, 1f);
 
             // crown: clumps on an ellipsoid above the trunk, each a ball of leaf cards
@@ -200,12 +242,12 @@ namespace SailingGame.World
                 {
                     Vector3 from = fork, to = Vector3.Lerp(fork, p, 0.85f);
                     Tube(b, 0, t => Vector3.Lerp(from, to, t) + Vector3.up * Mathf.Sin(t * Mathf.PI) * 0.6f,
-                         t => Mathf.Lerp(r0 * 0.55f, r0 * 0.18f, t), lod == 0 ? 5 : 3, lod == 0 ? 3 : 1, 2.5f, 0.5f);
+                         t => Mathf.Lerp(r0 * 0.55f, r0 * 0.18f, t), lod == 0 ? 4 : 3, lod == 0 ? 2 : 1, 2.5f, 0.5f);   // #295: 4 sides, 2 rings near (was 5 / 3)
                 }
             }
             centres.Add(crownC + Vector3.up * crownH * 0.7f);   // the top
             int cardsPer = lod == 0 ? 9 : lod == 1 ? 4 : 2;
-            float cardSize = lod == 0 ? 4.2f : lod == 1 ? 5.6f : 7.5f;
+            float cardSize = lod == 0 ? 4.2f : lod == 1 ? 6.3f : 8.9f;   // #295: the lower levels carry the same leaf area as LOD0 (fewer, bigger cards — was −21…−29 %: the crowns thinned with distance)
             foreach (var cc in centres)
             {
                 float clumpR = crownR * Random.Range(0.45f, 0.65f);
@@ -213,7 +255,7 @@ namespace SailingGame.World
                     Card(b, 1, cc + Random.insideUnitSphere * clumpR * 0.7f, cardSize * Random.Range(0.8f, 1.15f), crownC, cc);
             }
             Random.state = old;
-            return b.Build($"Tree {variant} LOD{lod}");
+            return b.Build($"Tree {variant} LOD{lod}", 1);
         }
 
         /// <summary>A leaf card at <paramref name="p"/>, facing a random way biased upward; normals out of the crown.</summary>
@@ -283,7 +325,7 @@ namespace SailingGame.World
                     }
                 }
                 Random.state = old;
-                return b.Build($"Fern {variant} LOD{lod}");
+                return b.Build($"Fern {variant} LOD{lod}", 0);
             }
             // leaf-card shrubs of different builds
             float hMul = variant == 3 ? 1.6f : variant == 5 ? 0.55f : variant == 1 ? 1.15f : 1f;
@@ -292,7 +334,7 @@ namespace SailingGame.World
             float R = BushHeight * Random.Range(0.6f, 0.85f) * rMul;
             Vector3 centre = new Vector3(0f, H * 0.35f, 0f);
             int cards = (lod == 0 ? 14 : lod == 1 ? 6 : 3) * (variant == 5 || variant == 1 ? 2 : 1) / (lod == 2 ? 1 : 1);
-            float size = (lod == 0 ? 2f : lod == 1 ? 2.6f : 3.2f) * (variant == 5 ? 0.85f : 1f);
+            float size = (lod == 0 ? 2f : lod == 1 ? 3.05f : 4.3f) * (variant == 5 ? 0.85f : 1f);   // #295: the lower levels carry the same leaf area as LOD0 (fewer, bigger cards — was −21…−29 %: the crowns thinned with distance)
             for (int k = 0; k < cards; k++)
             {
                 Vector3 p = centre + Vector3.Scale(Random.insideUnitSphere, new Vector3(R * 0.7f, H * 0.3f, R * 0.7f));
@@ -300,7 +342,7 @@ namespace SailingGame.World
                 Card(b, 0, p, size * Random.Range(0.8f, 1.2f), centre - Vector3.up * H * 0.4f, centre);
             }
             Random.state = old;
-            return b.Build($"Bush {variant} LOD{lod}");
+            return b.Build($"Bush {variant} LOD{lod}", 0);
         }
 
         // ------------------------------------------------------------------ ground under palms (M19.15)
@@ -441,7 +483,7 @@ namespace SailingGame.World
                 CardGrid(b, 1, end, upv, side, face, 2f * R, 2f * R, lod == 0 ? 2 : 1, lod == 0 ? 2 : 1, lod == 2 ? 0f : 0.12f, 0.15f, top);
             }
             Random.state = old;
-            return b.Build($"FanPalm {variant} LOD{lod}");
+            return b.Build($"FanPalm {variant} LOD{lod}", 1);
         }
 
         /// <summary>A pandanus (screw pine): a short trunk on a cone of stilt roots, forking into 2–4 bare boughs, each with a
@@ -466,7 +508,7 @@ namespace SailingGame.World
                     float y0 = rootTop * Random.Range(0.6f, 1.1f), reach = Random.Range(0.7f, 1.5f);
                     Vector3 from = new Vector3(0f, y0, 0f) + d * 0.12f, to = d * reach - Vector3.up * 0.3f;
                     Tube(b, 0, t => Vector3.Lerp(from, to, t) + d * Mathf.Sin(t * Mathf.PI) * 0.15f, t => Mathf.Lerp(0.07f, 0.05f, t),
-                         lod == 0 ? 4 : 3, lod == 0 ? 3 : 1, 0.8f, 0.4f);
+                         3, lod == 0 ? 2 : 1, 0.8f, 0.4f);   // #295: 3 sides, 2 rings (was 4 / 3 near): half the triangles
                 }
             }
             Vector3 fork = Trunk(1f);
@@ -480,7 +522,7 @@ namespace SailingGame.World
                 Tuft(b, 1, end - Vector3.up * 0.2f, Random.Range(2.3f, 3.2f), lod == 2 ? 2 : 3, fork + Vector3.up);
             }
             Random.state = old;
-            return b.Build($"Pandanus {variant} LOD{lod}");
+            return b.Build($"Pandanus {variant} LOD{lod}", 1);
         }
 
         /// <summary>A tuft: <paramref name="cards"/> crossed cards of a whole-tuft texture standing on <paramref name="at"/>,
@@ -532,7 +574,7 @@ namespace SailingGame.World
             }
             Vector3 crownC = new Vector3(0f, crownY - 1.5f, 0f);
             int cardsPer = lod == 0 ? 7 : lod == 1 ? 3 : 2;
-            float cardSize = lod == 0 ? 4.4f : lod == 1 ? 5.8f : 7.5f;
+            float cardSize = lod == 0 ? 4.4f : lod == 1 ? 6.7f : 8.2f;   // #295: the lower levels carry the same leaf area as LOD0 (fewer, bigger cards — was −21…−29 %: the crowns thinned with distance)
             foreach (var cc in centres)
                 for (int k = 0; k < cardsPer; k++)
                 {
@@ -540,7 +582,7 @@ namespace SailingGame.World
                     FlatCard(b, 1, p, cardSize * Random.Range(0.8f, 1.15f), crownC);
                 }
             Random.state = old;
-            return b.Build($"Umbrella {variant} LOD{lod}");
+            return b.Build($"Umbrella {variant} LOD{lod}", 1);
         }
 
         /// <summary>A leaf card turned mostly to the sky (a flat crown's layer).</summary>
@@ -591,7 +633,7 @@ namespace SailingGame.World
             }
             centres.Add(crownC + Vector3.up * crownR * 0.5f);
             int cardsPer = lod == 0 ? 9 : lod == 1 ? 4 : 2;
-            float cardSize = lod == 0 ? 3.2f : lod == 1 ? 4.2f : 5.6f;
+            float cardSize = lod == 0 ? 3.2f : lod == 1 ? 4.8f : 6.8f;   // #295: the lower levels carry the same leaf area as LOD0 (fewer, bigger cards — was −21…−29 %: the crowns thinned with distance)
             foreach (var cc in centres)
             {
                 float clumpR = crownR * Random.Range(0.4f, 0.55f);
@@ -599,7 +641,7 @@ namespace SailingGame.World
                     Card(b, 1, cc + Random.insideUnitSphere * clumpR * 0.7f, cardSize * Random.Range(0.8f, 1.15f), crownC, cc);
             }
             Random.state = old;
-            return b.Build($"CloudTree {variant} LOD{lod}");
+            return b.Build($"CloudTree {variant} LOD{lod}", 1);
         }
 
         /// <summary>A casuarina (she-oak, ironwood: windswept ridges, dry slopes and sandy backshores): a tall straight
@@ -636,7 +678,7 @@ namespace SailingGame.World
                 }
             }
             Random.state = old;
-            return b.Build($"Casuarina {variant} LOD{lod}");
+            return b.Build($"Casuarina {variant} LOD{lod}", 1);
         }
 
         /// <summary>A grass tuft for the ground near the camera (M19.24, PLAN_TerrainAAA 9.5): three crossed cards of the
