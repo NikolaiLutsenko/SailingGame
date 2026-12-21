@@ -318,6 +318,41 @@ namespace SailingGame.Core
         }
 
         /// <summary>
+        /// #137. -capturePerf -sweepIsland 100,700,a400 (IslandViewCapture makes the views): the sweep from fixed views
+        /// of the largest island, one after another; each view's frame is saved to <paramref name="shotDir"/> first
+        /// (bench_&lt;tag&gt;.png), and its tag stands in front of every perf.log line. -sweepOnly / -sweepRepeat as in any sweep.
+        /// </summary>
+        public System.Collections.IEnumerator ViewBench(List<(string tag, SailingGame.CameraControl.CameraPose pose)> views, string shotDir)
+        {
+            var cam = FindFirstObjectByType<SailingGame.CameraControl.ShipCamera>();
+            if (cam == null) { Debug.Log("[Perf] island bench: no camera"); yield break; }
+            float wasSettle = settle, wasMeasure = measure;
+            settle = 0.5f; measure = 2.5f;
+            bool first = true;
+            foreach (var (tag, pose) in views)
+            {
+                cam.Director = dt => pose;
+                // the first view waits for the weather's sky to settle (its frame was shot under a half-made sky)
+                if (first) { first = false; float sky = Time.realtimeSinceStartup + 8f; while (Time.realtimeSinceStartup < sky) yield return null; }
+                // the plants are gathered for the new view and the far textures stream in
+                float until = Time.realtimeSinceStartup + 3f;
+                while (Time.realtimeSinceStartup < until) yield return null;
+                if (!string.IsNullOrEmpty(shotDir))
+                {
+                    ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(shotDir, $"bench_{tag}.png"));
+                    yield return null; yield return null; yield return null;
+                }
+                viewTag = tag + " ";
+                monitor.Note($"=== island bench view {tag}: camera at {pose.position.x:F0},{pose.position.y:F0},{pose.position.z:F0} ===");
+                Begin();
+                while (Running) yield return null;
+            }
+            viewTag = "";
+            settle = wasSettle; measure = wasMeasure;
+            cam.Director = null;
+        }
+
+        /// <summary>
         /// #250 (M15.9). -capturePerf -sweepFleetView: the sweep with the fleets in the view —
         /// the camera 70 m behind the player's ship and 25 m up, looking over her at the middle of the other ships (the
         /// game's own camera at the start of a battle may hold 2 ships of 20: the sweep then says little of a fleet).

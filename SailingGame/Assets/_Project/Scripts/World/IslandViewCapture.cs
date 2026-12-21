@@ -255,6 +255,31 @@ namespace SailingGame.World
                 // #250: -sweepFleetView - the sweep with the fleets in the view (PerfSweep.FleetBench)
                 else if (sweep != null && System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sweepFleetView") >= 0)
                     yield return sweep.FleetBench();
+                // #137: -sweepIsland 100,700,a400 - the sweep from fixed views of the largest island, a frame of each saved
+                // (PerfSweep.ViewBench). A number: from a deck (8 m up) so many metres off the shore; aN: from the air,
+                // N m off the shore and 0.6 N up
+                else if (sweep != null && Arg("-sweepIsland", "") != "")
+                {
+                    var land = FindFirstObjectByType<Terrain>();
+                    if (land != null && FindIsland(land, out Vector3 centre, out float radius, out Vector3 shore, out Vector3 outward))
+                    {
+                        var views = new List<(string, SailingGame.CameraControl.CameraPose)>();
+                        foreach (var text in Arg("-sweepIsland", "").Split(','))
+                        {
+                            bool air = text.StartsWith("a");
+                            if (!float.TryParse(air ? text.Substring(1) : text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float far)) continue;
+                            Vector3 at = shore + outward * far;
+                            float ground = Mathf.Max(0f, land.SampleHeight(at) + land.transform.position.y);
+                            at.y = ground + (air ? far * 0.6f : 8f);
+                            Vector3 look = new Vector3(centre.x, air ? centre.y : Mathf.Max(centre.y, 15f), centre.z);
+                            views.Add((air ? $"air{far:F0}m" : $"deck{far:F0}m", new SailingGame.CameraControl.CameraPose(at, Quaternion.LookRotation(look - at, Vector3.up), 60f)));
+                        }
+                        string seedName = IslandMap.Instance != null && IslandMap.Instance.Map != null ? IslandMap.Instance.Map.seed.ToString() : "map";
+                        string shots = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Screenshots", "islands", seedName, Arg("-captureTag", "bench")));
+                        Directory.CreateDirectory(shots);
+                        yield return sweep.ViewBench(views, shots);
+                    }
+                }
                 else if (sweep != null)
                 {
                     sweep.Begin();

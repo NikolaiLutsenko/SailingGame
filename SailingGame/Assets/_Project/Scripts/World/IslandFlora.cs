@@ -31,7 +31,9 @@ namespace SailingGame.World
         public Material[] rockAlt2 = new Material[3];
 
         [Header("Distances (levels of detail), m")]
-        public Vector3 treeLod = new Vector3(300f, 1200f, 4500f);
+        // #137: per plant now (was per 400 m chunk): the full tree to 150 m, the lighter one to 350 m, the lightest on to
+        // the impostors (not serialized: a scene built earlier would keep its old numbers)
+        [System.NonSerialized] public Vector3 treeLod = new Vector3(150f, 350f, 4500f);
         public Vector3 bushLod = new Vector3(150f, 400f, 800f);
         public Vector3 smallRockLod = new Vector3(150f, 500f, 1200f);
         public Vector3 bigRockLod = new Vector3(400f, 1600f, 6000f);
@@ -1387,6 +1389,39 @@ namespace SailingGame.World
                 }
                 if (!visible) continue;
                 Vector3 ld = protos[run.proto].lodDist;
+                // #137: a chunk near enough to hold more than one level is sorted plant by plant (was: the whole 400 m
+                // chunk at the level of its nearest corner — thousands of full trees 400 m away, and a chunk blinking over)
+                float impFrom = imp != null && impSlice[run.proto] >= 0 ? (run.proto >= BushBase ? bushImpostorFrom : treeImpostorFrom) : float.MaxValue;
+                if (dist < Mathf.Min(ld.z, impFrom))
+                {
+                    float l1 = ld.y;
+                    int sl = impFrom < float.MaxValue ? impSlice[run.proto] : -1;
+                    var items = data.items;
+                    for (int q = run.start, e = run.start + run.count; q < e; q++)
+                    {
+                        var it = items[q];
+                        float dx = it.x + offset.x - cp.x, dy = it.y - cp.y, dz = it.z + offset.z - cp.z;
+                        float d = Mathf.Sqrt(dx * dx + dy * dy + dz * dz);
+                        if (d >= impFrom)
+                        {
+                            if (d < ld.z) imp.Add(it.x + offset.x, it.y, it.z + offset.z, it.scale, it.yaw, sl);
+                            continue;
+                        }
+                        int lv = d < ld.x ? 0 : d < l1 ? 1 : d < ld.z ? 2 : -1;
+                        if (lv < 0) continue;
+                        int bi = run.proto * 3 + lv, c0 = counts[bi];
+                        var bf = buffers[bi];
+                        if (bf == null || bf.Length <= c0)
+                        {
+                            var bigger = new Matrix4x4[Mathf.Max(1024, Mathf.NextPowerOfTwo(c0 + 1))];
+                            if (bf != null) System.Array.Copy(bf, bigger, c0);
+                            buffers[bi] = bf = bigger;
+                        }
+                        bf[c0] = world[q];
+                        counts[bi] = c0 + 1;
+                    }
+                    continue;
+                }
                 if (imp != null && impSlice[run.proto] >= 0)
                 {
                     // M19.14: near meshes (levels 0 and 1) up to the impostor distance, then one quad a plant
@@ -1403,7 +1438,6 @@ namespace SailingGame.World
                         }
                         continue;
                     }
-                    ld.y = Mathf.Max(ld.y, from);   // level 1 reaches the impostors: level 2 is never drawn
                 }
                 int lod = dist < ld.x ? 0 : dist < ld.y ? 1 : dist < ld.z ? 2 : -1;
                 if (lod < 0) continue;
