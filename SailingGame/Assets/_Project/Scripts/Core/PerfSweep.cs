@@ -362,7 +362,15 @@ namespace SailingGame.Core
             if (cam == null || cam.target == null) { Debug.Log("[Perf] live fleet: no ship"); yield break; }
             Transform target = cam.target;
             var hulls = FindObjectsByType<ShipHull>(FindObjectsSortMode.None);
-            cam.Director = FleetView(target, hulls);
+            // #291: -liveOwnCamera — the game's own camera, as the player has it without touching it;
+            // -liveSweepAtGpu <ms> — after the first window (30 s in or later) whose video card time is that or more the
+            // battle is held and the sweep runs on that very frame (-sweepOnly picks its parts)
+            bool ownCamera = Array.IndexOf(Environment.GetCommandLineArgs(), "-liveOwnCamera") >= 0;
+            int gpuArg = Array.IndexOf(Environment.GetCommandLineArgs(), "-liveSweepAtGpu");
+            float sweepAtGpu = gpuArg >= 0 && gpuArg + 1 < Environment.GetCommandLineArgs().Length && float.TryParse(Environment.GetCommandLineArgs()[gpuArg + 1],
+                System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float atMs) ? atMs : -1f;
+            bool sweepNow = false;
+            if (!ownCamera) cam.Director = FleetView(target, hulls);
             int sync = QualitySettings.vSyncCount, rate = Application.targetFrameRate;
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = -1;
@@ -394,7 +402,7 @@ namespace SailingGame.Core
                     if ((team == null || !team.Fighting || !team.gameObject.activeInHierarchy) && next != null)
                     {
                         target = next;
-                        cam.Director = FleetView(target, hulls);
+                        if (!ownCamera) cam.Director = FleetView(target, hulls);
                         monitor.Note($"[battle] the camera goes over to {target.name}");
                     }
                 }
@@ -408,6 +416,12 @@ namespace SailingGame.Core
                 NoteParticles(tag);
                 NoteShips(tag, hulls);
                 if (n % 3 == 2) NoteDraws(tag, drawCalls.LastValue, casters.LastValue);
+                if (sweepAtGpu > 0f && (n + 1) * Window >= 30f && monitor.LastGpuMs >= sweepAtGpu)
+                {
+                    sweepNow = true;
+                    monitor.Note($"[live] the video card took {monitor.LastGpuMs:F2} ms a frame in this window: the sweep on this frame");
+                    break;
+                }
                 // -markers (a development build): the engine's markers once, a minute in, the battle going on; its frames are in no line
                 if (n == 5 && Array.IndexOf(Environment.GetCommandLineArgs(), "-markers") >= 0)
                     yield return MarkerBreakdown.Run(10f);
@@ -429,6 +443,17 @@ namespace SailingGame.Core
                     ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(shotDir, "hud.png"));
                     for (int k = 0; k < 3; k++) yield return null;
                     yield return SprayShots(cam, shotDir);
+                }
+                if (sweepNow)
+                {
+                    string spikeDir = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "Screenshots", "live"));
+                    System.IO.Directory.CreateDirectory(spikeDir);
+                    ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(spikeDir, "gpu_spike.png"));
+                    for (int k = 0; k < 3; k++) yield return null;
+                    Begin();   // holds the game itself
+                    SailingGame.Core.GameTime.Release(this);
+                    while (Running) yield return null;
+                    SailingGame.Core.GameTime.Hold(this);
                 }
                 SailingGame.Core.GameTime.Release(this);
             }
@@ -1124,6 +1149,9 @@ namespace SailingGame.Core
             {
                 AddRenderers(list, "gunSmoke", new List<Renderer>(gunSmoke.GetComponentsInChildren<Renderer>()));
                 list.Add(new Step { name = "powderSmoke", off = () => gunSmoke.ShowPowderSmoke = false, on = () => gunSmoke.ShowPowderSmoke = true });
+                // #291: the smoke in the sea's mirror (its own pass over the sprites)
+                int mirrorWas = GameSettings.SmokeMirror;
+                list.Add(new Step { name = "smokeMirrorOff", off = () => GameSettings.SmokeMirrorForSweep(GameSettings.SmokeMirrorOff), on = () => GameSettings.SmokeMirrorForSweep(mirrorWas) });
             }
 
             // The islands (2026-12-10: the 4097 heightmap, M19.17, and the flora — their share was not measured)

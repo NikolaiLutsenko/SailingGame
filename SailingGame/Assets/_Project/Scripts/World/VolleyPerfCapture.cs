@@ -73,6 +73,12 @@ namespace SailingGame.World
             }
             int ri = System.Array.IndexOf(args, "-volleyRepeats");
             int Repeats = ri >= 0 && ri + 1 < args.Length && int.TryParse(args[ri + 1], out int rr) ? Mathf.Max(1, rr) : 2;
+            // #291: -volleyWindow <s>: a longer window after the order (the cloud grows for tens of seconds);
+            // -volleyKeepSmoke: the smoke of the broadsides before stays, as in a fleet battle
+            int wi = System.Array.IndexOf(args, "-volleyWindow");
+            float volleyWindow = wi >= 0 && wi + 1 < args.Length && float.TryParse(args[wi + 1], System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out float ww) ? Mathf.Clamp(ww, 1f, 60f) : VolleyWindow;
+            bool keepSmoke = System.Array.IndexOf(args, "-volleyKeepSmoke") >= 0;
             monitor.Note($"=== volley capture: {player.name}, {Repeats} {side} broadsides per variant, {QualitySettings.vSyncCount} vsync ===");
             foreach (var (name, off, on) in variants)
             {
@@ -85,14 +91,14 @@ namespace SailingGame.World
                     float deadline = Time.realtimeSinceStartup + 8f;
                     while (guns.RipplePending(side) && Time.realtimeSinceStartup < deadline)
                         yield return null;
-                    GunSmoke.Instance?.ClearAll();
+                    if (!keepSmoke || k == 0) GunSmoke.Instance?.ClearAll();
                     if (readyAt?.GetValue(guns) is float[] ready) ready[(int)side] = 0f;
                     if (singleReady?.GetValue(guns) is float[] perGunReady)
                         System.Array.Fill(perGunReady, float.NegativeInfinity);
                     bool fired = guns.Fire(side);
                     if (!fired) Debug.LogWarning($"[VolleyPerf] {name}: won't fire — {guns.WontFireReason(side)}");
                     monitor.RestartWindow();
-                    yield return Wait(VolleyWindow);
+                    yield return Wait(volleyWindow);
                     monitor.FlushNow((fired ? "volley " : "skipped ") + name);
                 }
                 on?.Invoke();

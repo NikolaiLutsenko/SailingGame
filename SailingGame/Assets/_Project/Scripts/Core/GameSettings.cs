@@ -194,6 +194,13 @@ namespace SailingGame.Core
             }
         }
 
+        /// <summary>The smoke's mirror for a step of the perf sweep (#291): applied, not kept as the player's choice.</summary>
+        internal static void SmokeMirrorForSweep(int level)
+        {
+            smokeMirror = OneOf(ShipMirrorLevels, level, SmokeMirrorFull);
+            if (Combat.GunSmoke.Instance != null) Combat.GunSmoke.Instance.ApplySmokeMirror();
+        }
+
         public static int SmokeMirror
         {
             get => smokeMirror;

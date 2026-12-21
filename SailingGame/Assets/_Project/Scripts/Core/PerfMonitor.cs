@@ -222,6 +222,9 @@ namespace SailingGame.Core
         /// <summary>Writes the window so far as one line tagged with <paramref name="tag"/> (PerfSweep).</summary>
         public void FlushNow(string tag) => Flush(Time.realtimeSinceStartup, tag);
 
+        /// <summary>The video card's time in the window last written, ms a frame (PerfSweep.FleetLive, #291); 0 = not known.</summary>
+        public float LastGpuMs { get; private set; }
+
         /// <summary>Writes a line as it is.</summary>
         public void Note(string line) => Append(line);
 
@@ -278,6 +281,7 @@ namespace SailingGame.Core
               .Append(tag != null ? " [" + tag + "]" : "")
               .AppendFormat(ci, " fps {0:F0} | frame avg {1:F2} p95 {2:F2} max {3:F2} ms", 1000f / avg, avg, p95, max);
             if (stalls > 0) sb.AppendFormat(ci, " | stalls {0} ({1:F1} s, not in fps)", stalls, stallMs / 1000f);
+            LastGpuMs = timingFrames > 0 ? (float)(gpu / timingFrames) : 0f;
             if (timingFrames > 0)
                 sb.AppendFormat(ci, " | cpu main {0:F2} render {1:F2} gpu {2:F2} ms",
                     cpuMain / timingFrames, cpuRender / timingFrames, gpu / timingFrames);
@@ -315,6 +319,12 @@ namespace SailingGame.Core
                 if (st.Value.Count == 0) continue;
                 sb.Append(" | ").Append(st.Key);
                 foreach (var kv in st.Value) sb.AppendFormat(ci, " {0} {1:F0}%", kv.Key, 100f * kv.Value / statFrames);
+            }
+            var view = Camera.main;   // #291: what the GPU's time depends on — where the camera is and where it looks
+            if (view != null)
+            {
+                Vector3 at = view.transform.position, to = view.transform.eulerAngles;
+                sb.AppendFormat(ci, " | cam at {0:F0} {1:F0} {2:F0} yaw {3:F0} pitch {4:F0}", at.x, at.y, at.z, to.y, Mathf.DeltaAngle(0f, to.x));
             }
 #if UNITY_EDITOR
             sb.Append(" | scene views ").Append(UnityEditor.SceneView.sceneViews.Count)

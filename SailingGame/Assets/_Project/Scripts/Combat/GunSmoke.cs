@@ -294,6 +294,11 @@ namespace SailingGame.Combat
             foregroundSmoke.SpriteDivisor = LowDetail ? (veilResolution ? 10 : 8)
                 : MediumDetail ? (distantResolution ? 4 : 3)
                 : veilResolution ? 5 : distantResolution ? 3 : 2;
+            if (camera == Camera.main)
+            {
+                PerfTimer.SetValue("smokeScreenShare", screenRect.width * screenRect.height);   // #291: of the frame, the sprites' box
+                PerfTimer.SetValue("smokeDivisor", foregroundSmoke.SpriteDivisor);
+            }
             var renderer = camera.GetUniversalAdditionalCameraData().scriptableRenderer;
             if (renderer == null) return;
             if (SmokeMirror == GameSettings.SmokeMirrorFull && camera == Camera.main
