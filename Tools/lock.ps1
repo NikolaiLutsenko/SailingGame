@@ -48,7 +48,12 @@ $prio = @{ visual = 0; build = 1; perf = 2; arena = 2; series = 2 }
 # Lock without a process and without -Minutes: alive until release, at most this long from the take. Visual needs a process within 10 s (launch attaches it at once).
 $maxAgeSec = @{ visual = 10; arena = 60 }
 
-function Get-Json([string]$path) { Get-Content $path -Raw | ConvertFrom-Json }
+# PowerShell 7 reads ISO dates as DateTime, 5.1 as text. Always text here: a live lock is known by its exact procStart, or status drops it as dead.
+function Get-Json([string]$path) {
+    $o = Get-Content $path -Raw | ConvertFrom-Json
+    foreach ($p in $o.PSObject.Properties) { if ($p.Value -is [datetime]) { $p.Value = $p.Value.ToString('o') } }
+    $o
+}
 function Save-Json($obj, [string]$path) { $obj | ConvertTo-Json -Depth 5 | Set-Content $path -Encoding utf8 }
 
 # Check-and-take runs under one short guard file, so two agents cannot both pass the check (CreateNew is atomic).
